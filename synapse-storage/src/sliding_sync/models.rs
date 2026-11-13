@@ -83,6 +83,10 @@ pub struct SlidingSyncRoom {
     pub is_tombstoned: bool,
     /// The `is_invited` field.
     pub is_invited: bool,
+    /// B7: the room's `m.room.create` `type` (`m.space`, custom app types, …),
+    /// or `None` for an ordinary conversation. Projected from `events` when the
+    /// room is materialised; backs the `room_types` / `not_room_types` filters.
+    pub room_type: Option<String>,
     /// The `name` field.
     pub name: Option<String>,
     /// The `avatar` field.

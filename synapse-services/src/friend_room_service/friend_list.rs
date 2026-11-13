@@ -8,10 +8,20 @@ pub(crate) fn merge_friend_list_shards(shards: &[(String, Value)]) -> Value {
         return json!({ "friends": [], "version": 1 });
     }
     let mut all_friends: Vec<Value> = Vec::new();
+    // W5 分片迁移期同一个好友可能同时留在 legacy `""` 通道和字母 shard 中：
+    // 直接 extend 会让 `/friends` 返回重复项，`total` 与 cursor 分页偏移一并失真。
+    // 按 `user_id` 去重并保留首次出现（shards 按 state_key 字典序，`""` 排最前，
+    // 因此 legacy 里的旧条目胜出）。
+    let mut seen_friend_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut max_version: i64 = 0;
     for (_state_key, content) in shards {
         if let Some(arr) = content.get("friends").and_then(|f| f.as_array()) {
-            all_friends.extend(arr.iter().cloned());
+            for friend in arr {
+                match friend.get("user_id").and_then(|u| u.as_str()) {
+                    Some(friend_id) if !seen_friend_ids.insert(friend_id) => continue,
+                    _ => all_friends.push(friend.clone()),
+                }
+            }
         }
         if let Some(v) = content.get("version").and_then(|x| x.as_i64()) {
             if v > max_version {
@@ -103,4 +113,44 @@ pub(crate) fn resolve_cursor_start_index(items: &[FriendListEntry], request: &Fr
     items.partition_point(|item| {
         FriendRoomService::compare_friend_entry_to_cursor(item, cursor, &request.sort_by) != Ordering::Greater
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn friend(user_id: &str, display_name: &str) -> Value {
+        json!({ "user_id": user_id, "display_name": display_name })
+    }
+
+    #[test]
+    fn merge_drops_the_same_friend_duplicated_across_legacy_and_letter_shards() {
+        let shards = vec![
+            ("".to_string(), json!({ "friends": [friend("@bob:example.com", "legacy")], "version": 3 })),
+            ("b".to_string(), json!({ "friends": [friend("@bob:example.com", "letter")], "version": 7 })),
+        ];
+
+        let merged = merge_friend_list_shards(&shards);
+
+        let friends = merged["friends"].as_array().expect("friends array");
+        assert_eq!(friends.len(), 1, "同一个 user_id 只应出现一次: {merged}");
+        assert_eq!(friends[0]["display_name"], "legacy", "legacy `\"\"` 通道先合并，其中的条目胜出");
+        assert_eq!(merged["version"], 7, "version 仍取各 shard 最大值");
+    }
+
+    #[test]
+    fn merge_keeps_distinct_friends_and_entries_without_a_user_id() {
+        let shards = vec![
+            ("a".to_string(), json!({ "friends": [friend("@alice:example.com", "Alice")] })),
+            (
+                "b".to_string(),
+                json!({ "friends": [friend("@bob:example.com", "Bob"), json!({ "display_name": "no id" })] }),
+            ),
+        ];
+
+        let merged = merge_friend_list_shards(&shards);
+
+        let friends = merged["friends"].as_array().expect("friends array");
+        assert_eq!(friends.len(), 3, "不同 user_id 与缺 user_id 的条目都要保留: {merged}");
+    }
 }

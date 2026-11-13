@@ -831,10 +831,29 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         let pending = self.pending.read().await;
         let logs = self.logs.read().await;
         let settings = self.settings.read().await;
+        // B8: 与 PG 实现同口径——先按 room_id 归约到「最新一行」再计数
+        // （`ORDER BY updated_ts DESC NULLS LAST, created_ts DESC`），
+        // 否则同一房间里每个成员各有一行时会把 `rooms_enabled` 放大。
+        let rank = |row: &crate::burn_after_read::BurnSettingsRow| {
+            (row.updated_ts.is_some(), row.updated_ts.unwrap_or(i64::MIN), row.created_ts)
+        };
+        let mut latest_by_room: std::collections::HashMap<&str, &crate::burn_after_read::BurnSettingsRow> =
+            std::collections::HashMap::new();
+        for ((uid, room_id), row) in settings.iter() {
+            if uid != user_id {
+                continue;
+            }
+            match latest_by_room.get(room_id.as_str()) {
+                Some(current) if rank(current) >= rank(row) => {}
+                _ => {
+                    latest_by_room.insert(room_id.as_str(), row);
+                }
+            }
+        }
         Ok(crate::burn_after_read::BurnStatsRow {
             total_burned: logs.iter().filter(|l| l.user_id == user_id).count() as i64,
             total_pending: pending.iter().filter(|p| p.user_id == user_id && !p.is_processed).count() as i64,
-            rooms_enabled: settings.iter().filter(|((uid, _), s)| uid == user_id && s.is_enabled).count() as i64,
+            rooms_enabled: latest_by_room.values().filter(|row| row.is_enabled).count() as i64,
         })
     }
 
@@ -1080,8 +1099,16 @@ async fn sliding_sync_token_create_and_get() {
     let fetched = store.get_token("@alice:ex.com", "DEV1", Some("conn1")).await.unwrap().unwrap();
     assert_eq!(fetched.id, token.id);
 
-    assert!(store.validate_pos("@alice:ex.com", "DEV1", Some("conn1"), &token.pos.to_string()).await.unwrap());
-    assert!(!store.validate_pos("@alice:ex.com", "DEV1", Some("conn1"), "bad_pos").await.unwrap());
+    // B9: 已签发的位点可续传，并返回它自己的 timeline 水位线
+    assert_eq!(
+        store
+            .resolve_pos("@alice:ex.com", "DEV1", Some("conn1"), &token.pos.to_string())
+            .await
+            .unwrap()
+            .map(|t| t.event_stream_pos),
+        Some(token.event_stream_pos)
+    );
+    assert!(store.resolve_pos("@alice:ex.com", "DEV1", Some("conn1"), "bad_pos").await.unwrap().is_none());
 }
 
 #[tokio::test]

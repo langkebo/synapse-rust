@@ -52,40 +52,60 @@ async fn token_written_through_dyn_is_readable_and_validated() {
         "同一条行必须对固有读路径也可见"
     );
 
-    // upsert 语义：第二次写同一个连接必须是**更新同一行**（id 不变、pos 前进），
-    // 而不是插新行（否则每次同步都长一行，行数无界）。
+    // B9: 每轮同步插入新行（唯一键在 token），同一连接最多保留有界窗口，
+    // 行数因此仍然有界；`get_token` 必须返回最新一行。
     let updated = api
         .create_or_update_token(&user, &device, Some("conn"), 99)
         .await
-        .expect("dyn create_or_update_token (update)");
-    assert_eq!(updated.id, token.id, "同连接必须是同一行（id 不变）");
-    assert!(updated.pos > token.pos, "更新必须推进 pos 序列，而不是复用旧值");
-    assert_eq!(updated.event_stream_pos, 99, "更新必须覆盖 event_stream_pos");
+        .expect("dyn create_or_update_token (second round)");
+    assert_ne!(updated.token, token.token, "每轮签发独立 token");
+    assert!(updated.pos > token.pos, "新一轮必须推进 pos 序列，而不是复用旧值");
+    assert_eq!(updated.event_stream_pos, 99, "新一轮必须写入本轮水位线");
+    assert_eq!(
+        api.get_token(&user, &device, Some("conn")).await.expect("dyn get_token after second round").map(|t| t.pos),
+        Some(updated.pos),
+        "get_token 必须返回最新一行"
+    );
 }
 
 #[tokio::test]
-async fn validate_pos_forwards_the_pos_parameter_verbatim() {
+async fn resume_window_forwards_the_pos_parameter_verbatim() {
     let (_isolated, pool) = test_pool().await;
     let api: Arc<dyn SlidingSyncStoreApi> = Arc::new(SlidingSyncStorage::new(pool.clone()));
     let user = unique_id("@dyn_user");
     let device = unique_id("DEV");
 
-    let token = api.create_or_update_token(&user, &device, None, 42).await.expect("dyn create_or_update_token");
-    let good = token.pos.to_string();
-    let stale = (token.pos - 1).to_string();
+    let first = api.create_or_update_token(&user, &device, None, 42).await.expect("dyn create_or_update_token");
+    let second = api.create_or_update_token(&user, &device, None, 77).await.expect("dyn create_or_update_token");
 
-    assert!(
-        api.validate_pos(&user, &device, None, &good).await.expect("dyn validate_pos"),
-        "已存的 pos={good} 必须校验通过"
+    // B9：已消费的旧 pos 仍可续传，且必须返回**它自己的**水位线（不是最新 token 的）。
+    // 若转发层把查询接到最新行上，这里会拿到 77，客户端会永久跳过中间的 timeline 事件。
+    assert_eq!(
+        api.resolve_pos(&user, &device, None, &first.pos.to_string())
+            .await
+            .expect("dyn resume consumed pos")
+            .map(|t| t.event_stream_pos),
+        Some(42),
+        "旧 pos 必须返回它签发时的水位线"
     );
-    assert!(
-        !api.validate_pos(&user, &device, None, &stale).await.expect("dyn validate_pos"),
-        "过期的 pos={stale} 必须校验失败；恒 true 说明参数被吞或转到别的查询"
+    assert_eq!(
+        api.resolve_pos(&user, &device, None, &second.pos.to_string())
+            .await
+            .expect("dyn resume current pos")
+            .map(|t| t.event_stream_pos),
+        Some(77),
+        "当前 pos 必须返回最新水位线"
     );
-    // 未知连接：`fetch_optional` 走 None 分支，必须是 Ok(false) 而不是 Err。
+
+    // 非数字 / 从未签发 / 不存在的连接都是 Ok(None)：转发层若吞掉 pos 参数会恒返回 Some。
+    assert!(api.resolve_pos(&user, &device, None, "not-a-pos").await.expect("garbage pos").is_none());
+    assert!(api.resolve_pos(&user, &device, None, "999999999").await.expect("unknown pos").is_none());
     assert!(
-        !api.validate_pos(&unique_id("@nobody"), &device, None, &good).await.expect("dyn validate_pos"),
-        "不存在的连接必须返回 Ok(false)"
+        api.resolve_pos(&unique_id("@nobody"), &device, None, &second.pos.to_string())
+            .await
+            .expect("nonexistent connection")
+            .is_none(),
+        "不存在的连接必须返回 Ok(None)"
     );
 }
 

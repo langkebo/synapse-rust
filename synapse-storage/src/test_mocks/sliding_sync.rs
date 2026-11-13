@@ -25,6 +25,13 @@ pub struct InMemorySlidingSyncStore {
         std::sync::Arc<tokio::sync::RwLock<std::collections::HashMap<(String, String), serde_json::Value>>>,
     receipts: std::sync::Arc<tokio::sync::RwLock<std::collections::HashMap<String, serde_json::Value>>>,
     next_id: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    /// B9: per-connection window of recently issued token rows, mirroring the
+    /// bounded token list kept in `sliding_sync_tokens` (one row per sync).
+    resume_window: std::sync::Arc<
+        tokio::sync::RwLock<
+            std::collections::HashMap<(String, String, Option<String>), Vec<crate::sliding_sync::SlidingSyncToken>>,
+        >,
+    >,
     /// S12: when true, `materialize_room_from_activity` returns a simulated
     /// sqlx::Error so tests can verify error-handling paths.
     fail_materialize: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -69,7 +76,15 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
             expires_at: Some(now + 1_800_000),
             event_stream_pos,
         };
-        self.tokens.write().await.insert(key, token.clone());
+        self.tokens.write().await.insert(key.clone(), token.clone());
+
+        // B9: append to the bounded resume window (newest last), keeping 20.
+        let mut window = self.resume_window.write().await;
+        let rows = window.entry(key).or_default();
+        rows.push(token.clone());
+        let retain_from = rows.len().saturating_sub(20);
+        rows.drain(..retain_from);
+
         Ok(token)
     }
 
@@ -82,17 +97,22 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
         Ok(self.tokens.read().await.get(&Self::key(user_id, device_id, conn_id)).cloned())
     }
 
-    async fn validate_pos(
+    async fn resolve_pos(
         &self,
         user_id: &str,
         device_id: &str,
         conn_id: Option<&str>,
         pos: &str,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<Option<crate::sliding_sync::SlidingSyncToken>, sqlx::Error> {
         let Ok(pos_i64) = pos.parse::<i64>() else {
-            return Ok(false);
+            return Ok(None);
         };
-        Ok(self.tokens.read().await.get(&Self::key(user_id, device_id, conn_id)).is_some_and(|t| t.pos == pos_i64))
+        let now = current_timestamp_millis();
+        let window = self.resume_window.read().await;
+        let hit = window
+            .get(&Self::key(user_id, device_id, conn_id))
+            .and_then(|rows| rows.iter().find(|t| t.pos == pos_i64 && t.expires_at.is_none_or(|e| e > now)).cloned());
+        Ok(hit)
     }
 
     async fn save_list(
@@ -193,6 +213,8 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
             is_encrypted,
             is_tombstoned,
             is_invited,
+            // B7: 内存替身不模拟 `m.room.create` 投影，一律按普通房间处理。
+            room_type: None,
             name: name.map(|s| s.to_string()),
             avatar: avatar.map(|s| s.to_string()),
             timestamp: Some(timestamp),
@@ -317,6 +339,60 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
         Ok(())
     }
 
+    async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        // 内存 fake 没有 `room_memberships`：把「该用户已物化的房间」当作成员
+        // 关系全集。这样 B6 的 reconcile 对 fake 退化成幂等 no-op，不会删掉测试
+        // 直接 `upsert_room` 预置的房间。
+        let rooms = self.rooms.read().await;
+        let mut room_ids: Vec<String> = rooms
+            .keys()
+            .filter(|(room_user, _, _, _)| room_user == user_id)
+            .map(|(_, _, _, room_id)| room_id.clone())
+            .collect();
+        room_ids.sort();
+        room_ids.dedup();
+        Ok(room_ids)
+    }
+
+    async fn get_materialized_room_ids(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let rooms = self.rooms.read().await;
+        let cid = conn_id.map(|s| s.to_string());
+        let mut room_ids: Vec<String> = rooms
+            .keys()
+            .filter(|(room_user, room_device, room_conn, _)| {
+                room_user == user_id && room_device == device_id && *room_conn == cid
+            })
+            .map(|(_, _, _, room_id)| room_id.clone())
+            .collect();
+        room_ids.sort();
+        room_ids.dedup();
+        Ok(room_ids)
+    }
+
+    async fn delete_departed_rooms(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<u64, sqlx::Error> {
+        // 内存 fake 没有 `room_memberships`，`get_membership_room_ids` 以「该用户已物化
+        // 的房间」为成员全集 ⇒ 这条清理对它恒为空操作，但仍按真实参数语义过滤。
+        let keep: std::collections::HashSet<String> =
+            self.get_membership_room_ids(user_id).await?.into_iter().collect();
+        let cid = conn_id.map(|s| s.to_string());
+        let mut rooms = self.rooms.write().await;
+        let before = rooms.len();
+        rooms.retain(|(room_user, room_device, room_conn, room_id), _| {
+            !(room_user == user_id && room_device == device_id && *room_conn == cid && !keep.contains(room_id))
+        });
+        Ok((before - rooms.len()) as u64)
+    }
+
     async fn update_notification_counts(
         &self,
         user_id: &str,
@@ -359,17 +435,17 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
 
     async fn list_room_token_sync(
         &self,
-        room_id: &str,
+        _room_id: &str,
         limit: i64,
         _from: Option<&crate::sliding_sync::RoomTokenSyncCursor>,
     ) -> Result<Vec<crate::sliding_sync::AdminRoomTokenSyncEntry>, sqlx::Error> {
-        let _rid = room_id.to_string();
+        // mock-ignores-param: 内存 fake 只按 (user, device, conn) 存 token，没有 room 维度与
+        // (room_updated_ts, user_id, device_id) 游标序，无法据参数过滤/翻页
         let mut entries: Vec<_> = self
             .tokens
             .read()
             .await
             .iter()
-            .filter(|((_, _, _), _t)| true)
             .take(limit as usize)
             .map(|((uid, did, cid), t)| crate::sliding_sync::AdminRoomTokenSyncEntry {
                 user_id: uid.clone(),
@@ -398,6 +474,7 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
     }
 
     async fn count_room_token_sync(&self, _room_id: &str) -> Result<i64, sqlx::Error> {
+        // mock-ignores-param: token 在该 fake 里没有 room 维度，计数即全部 token
         Ok(self.tokens.read().await.len() as i64)
     }
 
@@ -448,6 +525,8 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
         let cid = conn_id.map(|s| s.to_string());
         // Remove tokens
         self.tokens.write().await.remove(&Self::key(user_id, device_id, conn_id));
+        // B9: the resume window dies with the connection
+        self.resume_window.write().await.remove(&Self::key(user_id, device_id, conn_id));
         // Remove lists
         self.lists.write().await.retain(|(u, d, c, _), _| !(*u == uid && *d == did && *c == cid));
         // Remove rooms

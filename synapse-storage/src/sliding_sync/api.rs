@@ -22,14 +22,14 @@ pub trait SlidingSyncStoreApi: Send + Sync {
         device_id: &str,
         conn_id: Option<&str>,
     ) -> Result<Option<SlidingSyncToken>, sqlx::Error>;
-    /// See [`validate_pos`].
-    async fn validate_pos(
+    /// See [`resolve_pos`].
+    async fn resolve_pos(
         &self,
         user_id: &str,
         device_id: &str,
         conn_id: Option<&str>,
         pos: &str,
-    ) -> Result<bool, sqlx::Error>;
+    ) -> Result<Option<SlidingSyncToken>, sqlx::Error>;
     /// See [`save_list`].
     async fn save_list(
         &self,
@@ -124,6 +124,33 @@ pub trait SlidingSyncStoreApi: Send + Sync {
         conn_id: Option<&str>,
     ) -> Result<(), sqlx::Error>;
 
+    /// B6: room ids the user currently belongs to with `join` or `invite`.
+    /// Drives per-sync reconciliation of the materialised room set.
+    async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error>;
+
+    /// B6: room ids already materialised and visible to this connection.
+    ///
+    /// Uses the same visibility rule as list reads: rows stored without a
+    /// `conn_id` are visible to every connection.
+    async fn get_materialized_room_ids(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error>;
+
+    /// B6: drop materialised rows for rooms the user has explicitly left.
+    ///
+    /// Only rooms with a `room_memberships` row whose membership is neither
+    /// `join` nor `invite` are removed — a row with no membership row at all
+    /// is left untouched.
+    async fn delete_departed_rooms(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<u64, sqlx::Error>;
+
     /// B-1.5: Batch counterpart of [`delete_room`]. Returns the number of
     /// rows deleted across all room_ids. The default implementation calls
     /// [`delete_room`] once per id; Postgres-backed stores should override
@@ -212,14 +239,14 @@ impl SlidingSyncStoreApi for SlidingSyncStorage {
     ) -> Result<Option<SlidingSyncToken>, sqlx::Error> {
         self.get_token(user_id, device_id, conn_id).await
     }
-    async fn validate_pos(
+    async fn resolve_pos(
         &self,
         user_id: &str,
         device_id: &str,
         conn_id: Option<&str>,
         pos: &str,
-    ) -> Result<bool, sqlx::Error> {
-        self.validate_pos(user_id, device_id, conn_id, pos).await
+    ) -> Result<Option<SlidingSyncToken>, sqlx::Error> {
+        self.resolve_pos(user_id, device_id, conn_id, pos).await
     }
     async fn save_list(
         &self,
@@ -340,6 +367,25 @@ impl SlidingSyncStoreApi for SlidingSyncStorage {
         conn_id: Option<&str>,
     ) -> Result<(), sqlx::Error> {
         self.delete_room(user_id, device_id, room_id, conn_id).await
+    }
+    async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        self.get_membership_room_ids(user_id).await
+    }
+    async fn get_materialized_room_ids(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        self.get_materialized_room_ids(user_id, device_id, conn_id).await
+    }
+    async fn delete_departed_rooms(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<u64, sqlx::Error> {
+        self.delete_departed_rooms(user_id, device_id, conn_id).await
     }
     async fn delete_rooms_batch(
         &self,

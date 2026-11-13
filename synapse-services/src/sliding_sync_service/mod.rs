@@ -364,35 +364,33 @@ impl SlidingSyncService {
 
         let is_initial = request.pos.is_none();
 
-        if let Some(pos_str) = &request.pos {
-            if !self
-                .storage
-                .validate_pos(user_id, device_id, conn_id, pos_str)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to validate pos", e))?
-            {
-                // MSC4186: 非法/过期的 pos 用专用 M_UNKNOWN_POS errcode，
-                // 客户端据此 resetup 重同步，而非把其他 400 误判为 pos 过期。
-                return Err(ApiError::unknown_pos("Invalid or expired position token"));
-            }
-        }
+        // ── B9: 已消费 pos 的续传窗口 ─────────────────────────────────────
+        // 上游 Synapse 的 `SlidingSyncConnection` 用有界 token 列表保留最近若干
+        // 个位点，客户端重放上一轮（或乱序重试更早一轮）请求时仍能续传；本实现
+        // 由存储层保留同样的窗口，并返回该位点**自己那一行**的 timeline 水位线。
+        // 窗口外的位点才回 M_UNKNOWN_POS（MSC4186：客户端据此 resetup）。
+        let resumed_event_stream_pos: Option<i64> = match &request.pos {
+            None => None,
+            Some(pos_str) => Some(
+                self.storage
+                    .resolve_pos(user_id, device_id, conn_id, pos_str)
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to validate pos", e))?
+                    .ok_or_else(|| ApiError::unknown_pos("Invalid or expired position token"))?
+                    .event_stream_pos,
+            ),
+        };
 
         // ── S14/SS-10: 增量 timeline 水位线 ────────────────────────────────
-        // prev_event_stream_pos：上一轮同步（token 行）记录的事件流水快照，
+        // prev_event_stream_pos：这一轮续接的位点签发时的流水快照，
         // 本轮增量同步的 timeline 只下发 stream_ordering 大于它的事件。
+        // 续传旧 pos 时必须用**该 pos** 的水位线（而不是最新 token 的），
+        // 否则 [旧 pos, 最新水位线] 之间的事件会被静默跳过。
         // stream_snapshot：本轮读阶段开始时的最大流水号，在同步结束时写回
         // token 行，作为下一轮的水位线。在读阶段开始前取快照可保证：
         // 快照之后到达的事件要么被本轮读到（stream_ordering > 上一轮水位线
         // 仍成立），要么留待下一轮 —— 不会漏发。
-        let prev_event_stream_pos: Option<i64> = if is_initial {
-            None
-        } else {
-            self.storage
-                .get_token(user_id, device_id, conn_id)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to load token watermark", e))?
-                .map(|token| token.event_stream_pos)
-        };
+        let prev_event_stream_pos = resumed_event_stream_pos;
         let stream_snapshot: i64 = self.event_reader.get_max_stream_ordering().await.unwrap_or(0);
 
         for (list_key, list_data) in &request.lists {
@@ -414,6 +412,16 @@ impl SlidingSyncService {
                 .map_err(|e| ApiError::internal_with_cause("Failed to save list", e))?;
         }
 
+        // B6: reconcile on every sync, not only the initial one. Skipping it on
+        // incremental syncs meant a client resuming from a persisted `pos` never
+        // saw rooms joined since its last sync — the only recovery was to drop
+        // `pos` and restart the app. Invite rooms were never materialised at all
+        // because the membership predicate only accepted `join`.
+        //
+        // Runs before `unsubscribe_rooms` so an explicit unsubscribe in this
+        // request is not immediately undone by the reconcile's re-materialise.
+        self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+
         if let Some(unsubs) = &request.unsubscribe_rooms {
             // B-1.5: Previously each room in `unsubscribe_rooms` triggered an
             // independent delete_room round-trip.  Replace the loop with a single
@@ -422,72 +430,6 @@ impl SlidingSyncService {
                 .delete_rooms_batch(user_id, device_id, unsubs, conn_id)
                 .await
                 .map_err(|e| ApiError::internal_with_cause("Failed to unsubscribe rooms", e))?;
-        }
-
-        if is_initial {
-            // S12: Previously `if let Ok` + `let _ =` silently swallowed all
-            // errors from both get_joined_rooms and materialize_room_from_activity.
-            // Now we log warnings so failures are visible in production without
-            // crashing the sync (materialization is best-effort — the room will
-            // be materialized on the next incremental sync or room subscription).
-            match self.member_storage.get_joined_rooms(user_id).await {
-                Ok(joined_rooms) => {
-                    // P3: Materialize rooms concurrently with bounded parallelism
-                    // instead of sequential for-loop.  Each materialize_room_from_activity
-                    // call is an independent write to the sliding-sync store, so
-                    // running them concurrently with buffer_unordered(8) reduces
-                    // initial sync latency for users in many rooms.
-                    const MAX_CONCURRENT_MATERIALIZE: usize = 8;
-
-                    let storage = Arc::clone(&self.storage);
-                    let user_id = user_id.to_string();
-                    let device_id = device_id.to_string();
-                    let conn_id = conn_id.map(|s| s.to_string());
-
-                    let results: Vec<(String, Result<Option<_>, _>)> = stream::iter(joined_rooms.into_iter())
-                        .map(|room_id| {
-                            let storage = Arc::clone(&storage);
-                            let user_id = user_id.clone();
-                            let device_id = device_id.clone();
-                            let conn_id = conn_id.clone();
-                            async move {
-                                let result = storage
-                                    .materialize_room_from_activity(
-                                        &user_id,
-                                        &device_id,
-                                        &room_id,
-                                        conn_id.as_deref(),
-                                        None,
-                                    )
-                                    .await;
-                                (room_id, result)
-                            }
-                        })
-                        .buffer_unordered(MAX_CONCURRENT_MATERIALIZE)
-                        .collect()
-                        .await;
-
-                    for (room_id, result) in results {
-                        if let Err(e) = result {
-                            tracing::warn!(
-                                user_id = %user_id,
-                                device_id = %device_id,
-                                room_id = %room_id,
-                                error = %e,
-                                "S12: Failed to materialize room during initial sync"
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        user_id = %user_id,
-                        device_id = %device_id,
-                        error = %e,
-                        "S12: Failed to get joined rooms for initial sync materialization"
-                    );
-                }
-            }
         }
 
         // ── Long-poll waiter registration ────────────────────────────────────
@@ -513,15 +455,28 @@ impl SlidingSyncService {
                 // empty Vec, causing sliding-sync to stall until the long-poll
                 // timeout. Propagate the error so the route layer returns 500
                 // M_UNKNOWN and the client retries via its backoff loop.
-                let room_ids = self.member_storage.get_joined_rooms(user_id).await.map_err(|e| {
-                    tracing::error!(
-                        user_id = %user_id,
-                        device_id = %device_id,
-                        error = %e,
-                        "B-10: failed to load joined rooms for long-poll subscription; aborting sync"
-                    );
-                    ApiError::internal_with_cause("Failed to load joined rooms", e)
-                })?;
+                //
+                // B6: subscribe `join` **and** `invite`. Reconcile materialises
+                // invite rooms too, so a long poll that only listened to joined
+                // rooms would sleep through a newly received invite until the
+                // timeout expired.
+                let room_ids = self
+                    .member_storage
+                    .get_sync_rooms(user_id, false)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(
+                            user_id = %user_id,
+                            device_id = %device_id,
+                            error = %e,
+                            "B-10: failed to load membership rooms for long-poll subscription; aborting sync"
+                        );
+                        ApiError::internal_with_cause("Failed to load membership rooms", e)
+                    })?
+                    .into_iter()
+                    .filter(|m| matches!(m.membership.as_str(), "join" | "invite"))
+                    .map(|m| m.room_id)
+                    .collect::<Vec<_>>();
                 notifier.slots_for(user_id, &room_ids)
             }
             // An initial sync always returns data, so it never parks.
@@ -722,6 +677,91 @@ impl SlidingSyncService {
         match conn_id {
             Some(cid) => format!("{user_id}:{device_id}:{cid}"),
             None => format!("{user_id}:{device_id}:"),
+        }
+    }
+
+    /// B6: reconcile the materialised room set with the user's current
+    /// membership, on every sync.
+    ///
+    /// Two kinds of drift are repaired:
+    ///
+    /// * rooms joined or invited since the last sync are materialised, so an
+    ///   incremental sync resuming from a persisted `pos` still surfaces them
+    ///   (upstream Synapse recomputes the room list per request for the same
+    ///   reason — `synapse/handlers/sliding_sync/room_lists.py`);
+    /// * rooms the user has left (or been kicked/banned from) are deleted, so
+    ///   a stale row does not keep appearing in the list.
+    ///
+    /// Best-effort: a storage failure is logged and the sync continues with
+    /// whatever is already materialised instead of failing the whole request.
+    async fn reconcile_materialized_rooms(&self, user_id: &str, device_id: &str, conn_id: Option<&str>) {
+        use std::collections::HashSet;
+
+        let current = match self.storage.get_membership_room_ids(user_id).await {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(
+                    user_id = %user_id,
+                    device_id = %device_id,
+                    error = %error,
+                    "B6: failed to load membership rooms; skipping reconcile"
+                );
+                return;
+            }
+        };
+        let materialized = match self.storage.get_materialized_room_ids(user_id, device_id, conn_id).await {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(
+                    user_id = %user_id,
+                    device_id = %device_id,
+                    error = %error,
+                    "B6: failed to load materialised rooms; skipping reconcile"
+                );
+                return;
+            }
+        };
+
+        let current: HashSet<String> = current.into_iter().collect();
+        let materialized: HashSet<String> = materialized.into_iter().collect();
+
+        // Rooms the user has left. Only explicit non-member membership rows
+        // trigger removal — see `delete_departed_rooms`.
+        if let Err(error) = self.storage.delete_departed_rooms(user_id, device_id, conn_id).await {
+            tracing::warn!(
+                user_id = %user_id,
+                device_id = %device_id,
+                error = %error,
+                "B6: failed to delete departed rooms"
+            );
+        }
+
+        // Rooms missing from the materialised set: create their rows with the
+        // same bounded parallelism the initial-sync path used.
+        let missing: Vec<String> = current.difference(&materialized).cloned().collect();
+        if missing.is_empty() {
+            return;
+        }
+        const MAX_CONCURRENT_MATERIALIZE: usize = 8;
+        let results: Vec<(String, Result<_, _>)> = stream::iter(missing)
+            .map(|room_id| async move {
+                let result =
+                    self.storage.materialize_room_from_activity(user_id, device_id, &room_id, conn_id, None).await;
+                (room_id, result)
+            })
+            .buffer_unordered(MAX_CONCURRENT_MATERIALIZE)
+            .collect()
+            .await;
+        for (room_id, result) in results {
+            if let Err(error) = result {
+                tracing::warn!(
+                    user_id = %user_id,
+                    device_id = %device_id,
+                    room_id = %room_id,
+                    error = %error,
+                    "B6: failed to materialise room"
+                );
+            }
         }
     }
 

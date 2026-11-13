@@ -121,11 +121,11 @@ Summary [ 417.432s] 1641 tests run: 1635 passed, 6 failed, 0 skipped
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=347
+BASELINE_INDEXES=348
 CLIPPY_ALLOW_FILES=0
 CLIPPY_ALLOW_SITES=0
 DERIVED_TABLE_ROWS=985
-INDEXES_DOC_ROWS=134
+INDEXES_DOC_ROWS=135
 LIVE_ROUTES=983
 ROUTE_TABLE_GOLDEN=901
 ROUTE_TABLE_SDK=983

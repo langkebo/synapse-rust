@@ -116,11 +116,19 @@ impl RoomSyncServices {
         // used to depend on a pusher existing (delivery path). Attach the
         // recorder here so a committed message produces an inbox row for every
         // notifiable local member regardless of push registration.
+        //
+        // The HTTP pusher dispatcher is attached to the same pipeline so the
+        // `kind: "http"` pushers registered through `POST /pushers/set` are
+        // actually delivered to, instead of only being stored.
+        let notification_push_storage = Arc::new(synapse_storage::push::PushStorage::new(infra.pool.clone()));
+        let local_server_name = infra.config.server.get_server_name().to_string();
+        let http_pusher = Arc::new(crate::push::http_pusher::HttpPusher::new(
+            notification_push_storage.clone(),
+            local_server_name.clone(),
+        ));
         let notifying_writer_inner = notifying_writer_inner.with_notification_recorder(Arc::new(
-            crate::notification_pipeline::NotificationPipeline::new(
-                Arc::new(synapse_storage::push::PushStorage::new(infra.pool.clone())),
-                infra.config.server.get_server_name().to_string(),
-            ),
+            crate::notification_pipeline::NotificationPipeline::new(notification_push_storage, local_server_name)
+                .with_http_pusher(http_pusher),
         ));
         let notifying_writer: Arc<dyn synapse_storage::event::EventWriter> = Arc::new(notifying_writer_inner);
         let graph_metadata_resolver = Arc::new(crate::graph_metadata::GraphMetadataResolver::new(Arc::new(

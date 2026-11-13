@@ -1,5 +1,7 @@
 /// The `gateway` module.
 pub mod gateway;
+/// `kind: "http"` pusher 的事件投递。
+pub mod http_pusher;
 /// The `providers` module.
 pub mod providers;
 /// The `service` module.

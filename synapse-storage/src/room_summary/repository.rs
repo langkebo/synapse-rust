@@ -175,6 +175,43 @@ impl RoomSummaryStorage {
         Err(sqlx::Error::RowNotFound)
     }
 
+    /// See [`set_room_type`].
+    ///
+    /// `room_type` mirrors the room's `m.room.create` `type` (`m.space`,
+    /// custom app types, …) and is what the sliding sync `room_types` /
+    /// `not_room_types` filters match against. Rooms that enter through
+    /// federation never pass the `createRoom` path which seeds it, so it is
+    /// projected from the create event. `is_space` is derived, never supplied.
+    ///
+    /// The row is materialised when missing: the create event can be projected
+    /// before any other summary write has created the aggregate root.
+    /// `room_type = NULL` means "no type" and therefore leaves an existing value
+    /// untouched, exactly like the other projections in [`update_summary`].
+    pub async fn set_room_type(&self, room_id: &str, room_type: Option<&str>) -> Result<(), sqlx::Error> {
+        let now = current_timestamp_millis();
+
+        sqlx::query(
+            r"
+            INSERT INTO room_summaries (room_id, room_type, is_space, updated_ts, created_ts)
+            VALUES ($1, $2, COALESCE($2 = 'm.space', FALSE), $3, $3)
+            ON CONFLICT (room_id) DO UPDATE SET
+                room_type = COALESCE(EXCLUDED.room_type, room_summaries.room_type),
+                is_space = CASE
+                    WHEN EXCLUDED.room_type IS NULL THEN room_summaries.is_space
+                    ELSE EXCLUDED.room_type = 'm.space'
+                END,
+                updated_ts = EXCLUDED.updated_ts
+            ",
+        )
+        .bind(room_id)
+        .bind(room_type)
+        .bind(now)
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
     /// See [`set_canonical_alias`].
     pub async fn set_canonical_alias(
         &self,

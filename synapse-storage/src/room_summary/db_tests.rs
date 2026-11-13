@@ -342,6 +342,74 @@ async fn test_set_canonical_alias_sets_and_clears() {
     cleanup_summary_data(&pool, &suffix).await;
 }
 
+// ── set_room_type ───────────────────────────────────────────────
+
+/// B7：`m.room.create` 的 `type`（`m.space`、自定义应用类型…）投影到
+/// `room_summaries.room_type`。create 事件可能早于任何其它 summary 写入被投影，
+/// 因此行不存在时必须自行物化。
+#[tokio::test]
+async fn test_set_room_type_materialises_missing_summary() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = make_suffix();
+    let room_id = format!("!rs_srt_new_{suffix}:localhost");
+    cleanup_summary_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+
+    let storage = RoomSummaryStorage::new(&pool);
+    assert!(storage.get_summary(&room_id).await.unwrap().is_none());
+
+    storage.set_room_type(&room_id, Some("m.space")).await.unwrap();
+
+    let summary = storage.get_summary(&room_id).await.unwrap().expect("summary 应被物化");
+    assert_eq!(summary.room_type.as_deref(), Some("m.space"));
+    assert!(summary.is_space, "m.space 必须同时打开 is_space");
+
+    cleanup_summary_data(&pool, &suffix).await;
+}
+
+/// B7：`type` 缺失（普通会话）意味着「无类型」，不得覆盖已有类型，也不得把
+/// `is_space` 打开/关掉；自定义类型不是 space。
+#[tokio::test]
+async fn test_set_room_type_none_keeps_existing_value() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = make_suffix();
+    let room_id = format!("!rs_srt_none_{suffix}:localhost");
+    cleanup_summary_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+
+    let storage = RoomSummaryStorage::new(&pool);
+    storage
+        .create_summary(CreateRoomSummaryRequest {
+            room_id: room_id.clone(),
+            room_type: Some("m.space".to_string()),
+            name: None,
+            topic: None,
+            avatar_url: None,
+            canonical_alias: None,
+            join_rule: None,
+            history_visibility: None,
+            guest_access: None,
+            is_direct: None,
+            is_space: Some(true),
+        })
+        .await
+        .unwrap();
+
+    // 无类型的 create 事件不得把已有类型抹掉
+    storage.set_room_type(&room_id, None).await.unwrap();
+    let summary = storage.get_summary(&room_id).await.unwrap().unwrap();
+    assert_eq!(summary.room_type.as_deref(), Some("m.space"));
+    assert!(summary.is_space);
+
+    // 自定义应用类型覆盖旧值，且不是 space
+    storage.set_room_type(&room_id, Some("io.example.app")).await.unwrap();
+    let summary = storage.get_summary(&room_id).await.unwrap().unwrap();
+    assert_eq!(summary.room_type.as_deref(), Some("io.example.app"));
+    assert!(!summary.is_space, "自定义类型不是 space");
+
+    cleanup_summary_data(&pool, &suffix).await;
+}
+
 // ── delete_summary ──────────────────────────────────────────────
 
 #[tokio::test]

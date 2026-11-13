@@ -2194,8 +2194,17 @@ BASELINE_DYNAMIC_PRODUCTION=105
 BASELINE_DYNAMIC_TEST_INFRA=853
 BASELINE_STATIC=1360
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1335
+SQLX_CACHE_ENTRIES=1343
 <!-- sqlx-plan-numbers:end -->
+
+> **2026-11-14 更新（B6/B7/B9 + HTTP pusher 投递）**，数字块一项：
+> - `SQLX_CACHE_ENTRIES` **1335 → 1343**（+8，全部在 `synapse-storage`）：
+>   `sliding_sync/repository.rs` 的 6 条 —— `sliding_sync_rooms` 的 upsert（新增 `room_type`）
+>   与读取、`sliding_sync_tokens` 的每轮 INSERT（`nextval('sliding_sync_pos_seq')`）、
+>   取最新一行的 SELECT、按 `pos` 解析续传的 SELECT、按连接裁剪旧行的 DELETE；
+>   `push/mod.rs::get_room_member_http_pushers` 的 pushers⋈memberships SELECT；
+>   `burn_after_read.rs` 统计口径改为 `DISTINCT ON (room_id)` 后的聚合 SELECT。
+>   生产 105 / 测试 853 / 静态下限 1360 / QueryBuilder 17 均不变（新语句不计入动态棘轮）。
 
 > **2026-11-10 更新（D17：阅后即焚开关改为房间级）**，数字块一项：
 > - `SQLX_CACHE_ENTRIES` **1334 → 1335**（+1）：`synapse-storage/src/burn_after_read.rs`

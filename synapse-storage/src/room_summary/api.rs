@@ -22,6 +22,8 @@ pub trait RoomSummaryStoreApi: Send + Sync {
         room_id: &str,
         canonical_alias: Option<&str>,
     ) -> Result<RoomSummary, sqlx::Error>;
+    /// See [`set_room_type`].
+    async fn set_room_type(&self, room_id: &str, room_type: Option<&str>) -> Result<(), sqlx::Error>;
     /// See [`delete_summary`].
     async fn delete_summary(&self, room_id: &str) -> Result<(), sqlx::Error>;
     /// See [`get_summaries_by_ids`].
@@ -149,6 +151,9 @@ impl RoomSummaryStoreApi for RoomSummaryStorage {
         canonical_alias: Option<&str>,
     ) -> Result<RoomSummary, sqlx::Error> {
         self.set_canonical_alias(room_id, canonical_alias).await
+    }
+    async fn set_room_type(&self, room_id: &str, room_type: Option<&str>) -> Result<(), sqlx::Error> {
+        self.set_room_type(room_id, room_type).await
     }
     async fn delete_summary(&self, room_id: &str) -> Result<(), sqlx::Error> {
         self.delete_summary(room_id).await

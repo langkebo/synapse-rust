@@ -191,6 +191,7 @@ fn test_sliding_sync_room_struct() {
         is_encrypted: true,
         is_tombstoned: false,
         is_invited: false,
+        room_type: Some("m.space".to_string()),
         name: Some("Test Room".to_string()),
         avatar: None,
         timestamp: Some(1234567890000),

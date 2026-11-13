@@ -355,6 +355,56 @@ impl PushStorage {
         .await
     }
 
+    /// 房间内**当前成员**登记且启用的 HTTP pusher（`kind = 'http'`，`data.url` 非空）。
+    ///
+    /// 客户端通过 `/pushers/set` 登记 `kind: "http"` 的 pusher 后，事件提交时要
+    /// 按 `data.url` 投递；本查询是投递选择的唯一数据来源。`room_memberships` 对
+    /// `(room_id, user_id)` 有唯一约束，一行即当前成员关系，无需归约历史；
+    /// 发送者自己的 pusher 排除在外（自消息不推送）。
+    pub async fn get_room_member_http_pushers(
+        &self,
+        room_id: &str,
+        exclude_user_id: &str,
+    ) -> Result<Vec<(String, PusherRow)>, sqlx::Error> {
+        sqlx::query!(
+            r#"
+            SELECT p.user_id, p.pushkey, p.kind, p.app_id, p.app_display_name,
+                   p.device_display_name, p.profile_tag, p.lang AS "lang!", p.data, p.device_id
+            FROM pushers p
+            JOIN room_memberships m ON m.user_id = p.user_id
+            WHERE m.room_id = $1
+              AND m.membership = 'join'
+              AND p.is_enabled = TRUE
+              AND p.kind = 'http'
+              AND p.user_id <> $2
+              AND p.data->>'url' IS NOT NULL
+            ORDER BY p.user_id, p.device_id, p.pushkey
+            "#,
+            room_id,
+            exclude_user_id,
+        )
+        .fetch_all(&*self.pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    let pusher = PusherRow {
+                        pushkey: row.pushkey,
+                        kind: row.kind,
+                        app_id: row.app_id,
+                        app_display_name: row.app_display_name,
+                        device_display_name: row.device_display_name,
+                        profile_tag: row.profile_tag,
+                        lang: row.lang,
+                        data: row.data,
+                        device_id: row.device_id,
+                    };
+                    (row.user_id, pusher)
+                })
+                .collect()
+        })
+    }
+
     /// See [`upsert_pusher`].
     // reason: `upsert_pusher` 是协议/存储字段的直传签名：参数逐个来自调用点，打包成结构体只会把同一份字段列表抄两遍
     #[allow(clippy::too_many_arguments)]

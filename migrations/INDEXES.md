@@ -28,8 +28,8 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=347
-INDEXES_DOC_ROWS=134
+BASELINE_INDEXES=348
+INDEXES_DOC_ROWS=135
 
 <!-- doc-metrics:end -->
 
@@ -217,8 +217,9 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | friend_requests | idx_friend_requests_sender_status | sender_id, status, created_ts DESC | 否 | 按发送者和状态查询好友请求 |
 | sliding_sync_lists | idx_sliding_sync_lists_unique | user_id, device_id, COALESCE(conn_id, ''), list_key | UNIQUE | Sliding Sync 列表唯一约束 |
 | sliding_sync_lists | idx_sliding_sync_lists_user_device | user_id, device_id | 否 | 按用户和设备查询同步列表 |
-| sliding_sync_tokens | idx_sliding_sync_tokens_unique | user_id, device_id, COALESCE(conn_id, '') | UNIQUE | Sliding Sync Token 唯一约束 |
+| sliding_sync_tokens | idx_sliding_sync_tokens_token | token | UNIQUE | B9: 每轮同步插入新行，唯一键落在 token |
 | sliding_sync_tokens | idx_sliding_sync_tokens_user | user_id, device_id | 否 | 按用户和设备查询同步 Token |
+| sliding_sync_tokens | idx_sliding_sync_tokens_conn_pos | user_id, device_id, conn_id, pos DESC | 否 | B9 续传窗口：连接内按 pos 命中与裁剪 |
 | sliding_sync_rooms | idx_sliding_sync_rooms_unique | user_id, device_id, room_id, COALESCE(conn_id, '') | UNIQUE | Sliding Sync 房间唯一约束 |
 | sliding_sync_rooms | idx_sliding_sync_rooms_user_device | user_id, device_id | 否 | 按用户和设备查询同步房间 |
 | to_device_messages | idx_to_device_ordered | recipient_user_id, recipient_device_id, stream_id | 否 | 按收件人+设备有序取消息；文档旧名 `idx_to_device_recipient` / `idx_to_device_stream` 在 baseline 中从未存在（baseline 注释已于 Task 5 commit `d77d1fcf` 更正，见 DB_REVIEW §14.5） |
@@ -253,7 +254,7 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 > 复核工具：`scripts/report_orphan_db_objects.py`（只读）。
 > | `device_keys.idx_device_keys_fallback` | `uq_device_keys_user_device_key` | 均在 | **§2 分类有误**：前者是**部分索引** `WHERE is_fallback AND NOT fallback_used`，谓词选择性与体积收益真实存在，**不是**长索引的严格前缀（本文件 §1 已把它记为有意的部分索引） |
 > | `room_memberships.idx_room_memberships_user_membership` | `idx_room_memberships_user_status` | 均在 | **不可删**：`synapse-storage/src/schema_health_check.rs` 的 `REQUIRED_INDEXES` 把它列为必需索引，删除会让启动健康检查持续报缺失 |
-> | `sliding_sync_tokens.idx_sliding_sync_tokens_user` | `idx_sliding_sync_tokens_unique`（含 `COALESCE(conn_id,'')` 表达式） | 均在 | 前导列为普通列，可前缀扫描；未实测 |
+> | ~~`sliding_sync_tokens.idx_sliding_sync_tokens_user`~~ | ~~`idx_sliding_sync_tokens_unique`~~ | **不再成立** | B9：唯一键已从 `(user_id, device_id, COALESCE(conn_id,''))` 改为 `token`，二者不再是前缀关系；`idx_sliding_sync_tokens_user` 继续服务按 (user, device) 取最新位点，**保留** |
 > | `sliding_sync_lists.idx_sliding_sync_lists_user_device` | `idx_sliding_sync_lists_unique`（含表达式） | 均在 | 同上 |
 >
 > **本轮不改 baseline 的依据**：删除判据要求"`EXPLAIN` 证明该索引在任何查询形状下不被选中，

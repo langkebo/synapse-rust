@@ -368,6 +368,26 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 - 可选时间戳: `*_at` (BIGINT NULLABLE)
 - 布尔字段: `is_*` 前缀
 
+## 数据回填脚本（非 schema 迁移）
+
+有些数据形态变化不改变 schema，只在既有行上搬家，这类脚本**不放进 `migrations/`**，
+而是放在 `scripts/migration/` 并按需手动执行（重复执行幂等）：
+
+| 脚本 | 作用 | 用法 |
+|------|------|------|
+| `scripts/migration/backfill_friend_list_shards.py` | 把 v4 legacy `m.friends.list`（全部写在 `state_key=''`）按首字母搬到 W5 分片，并把 `''` 清空 | `--dry-run` 预览 / 无参执行 / `--verify` 校验不变量 |
+
+```bash
+export DATABASE_URL=postgresql://user:pass@host:port/db
+python3 scripts/migration/backfill_friend_list_shards.py --dry-run
+python3 scripts/migration/backfill_friend_list_shards.py
+python3 scripts/migration/backfill_friend_list_shards.py --verify
+```
+
+> 未回填期间读路径会把 `''` 与各字母 shard 合并并按 `user_id` 去重，
+> 因此回填只影响写入侧的整洁度与后续迁移，不是读正确性的前置条件。
+> 执行时请让好友写入静默（停服或只读），避免与并发的 `add_friend` 相互覆盖。
+
 ## 合并历史
 
 ### 第六轮合并 (2026-08-31) — v11 基线

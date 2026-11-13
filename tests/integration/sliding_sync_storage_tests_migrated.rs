@@ -38,7 +38,7 @@ async fn test_create_or_update_token_with_conn_id() {
 }
 
 #[tokio::test]
-async fn test_create_or_update_token_upserts_existing() {
+async fn test_create_or_update_token_inserts_a_new_row_per_round() {
     let pool = crate::require_test_pool().await;
     let storage = SlidingSyncStorage::new(pool.clone());
     let suffix = unique_id();
@@ -48,8 +48,15 @@ async fn test_create_or_update_token_upserts_existing() {
 
     let token2 = storage.create_or_update_token(&user_id, "DEV1", None, 0).await.unwrap();
 
-    assert_eq!(token1.id, token2.id);
+    // B9：每轮签发一个新的 pos 并新插一行，保留最近若干行以便旧 pos 续传。
+    assert_ne!(token1.id, token2.id, "每轮应插入新行，而不是覆盖旧行");
+    assert_ne!(token1.token, token2.token);
     assert!(token2.pos > token1.pos);
+
+    // `get_token` 必须返回最新一轮（pos 最大）的那行。
+    let latest = storage.get_token(&user_id, "DEV1", None).await.unwrap().expect("token row");
+    assert_eq!(latest.token, token2.token);
+    assert_eq!(latest.pos, token2.pos);
 }
 
 #[tokio::test]
@@ -98,22 +105,34 @@ async fn test_get_token_null_conn_id_distinction() {
     assert_eq!(conn_token.conn_id, Some("conn_x".to_string()));
 }
 
+// ── B9: 已消费 pos 的续传窗口 ─────────────────────────────────────
+//
+// 上游 Synapse 的 `SlidingSyncConnection` 用有界 token 列表保留最近若干个位点，
+// 客户端重放上一轮（或乱序重试更早一轮）请求时仍可续传。本实现由
+// `sliding_sync_tokens` 每轮插入一行、每连接保留最近 20 行，窗口外的位点才回
+// `M_UNKNOWN_POS` 让客户端 resetup。
+
 #[tokio::test]
-async fn test_validate_pos_valid() {
+async fn test_resume_pos_returns_the_pos_own_watermark() {
     let pool = crate::require_test_pool().await;
     let storage = SlidingSyncStorage::new(pool.clone());
     let suffix = unique_id();
     let user_id = format!("@valid_pos_{suffix}:localhost");
 
-    let token = storage.create_or_update_token(&user_id, "DEV1", None, 0).await.unwrap();
+    let first = storage.create_or_update_token(&user_id, "DEV1", None, 10).await.unwrap();
+    let second = storage.create_or_update_token(&user_id, "DEV1", None, 20).await.unwrap();
 
-    let is_valid = storage.validate_pos(&user_id, "DEV1", None, &token.pos.to_string()).await.unwrap();
+    let resumed_old =
+        storage.resolve_pos(&user_id, "DEV1", None, &first.pos.to_string()).await.unwrap().map(|t| t.event_stream_pos);
+    assert_eq!(resumed_old, Some(10), "已消费的旧 pos 必须可续传，并返回它自己的水位线");
 
-    assert!(is_valid);
+    let resumed_current =
+        storage.resolve_pos(&user_id, "DEV1", None, &second.pos.to_string()).await.unwrap().map(|t| t.event_stream_pos);
+    assert_eq!(resumed_current, Some(20), "当前 pos 必须返回最新水位线");
 }
 
 #[tokio::test]
-async fn test_validate_pos_invalid() {
+async fn test_resume_pos_unknown_is_none() {
     let pool = crate::require_test_pool().await;
     let storage = SlidingSyncStorage::new(pool.clone());
     let suffix = unique_id();
@@ -121,19 +140,39 @@ async fn test_validate_pos_invalid() {
 
     storage.create_or_update_token(&user_id, "DEV1", None, 0).await.unwrap();
 
-    let is_valid = storage.validate_pos(&user_id, "DEV1", None, "999999").await.unwrap();
-
-    assert!(!is_valid);
+    // 从未签发过的位点 ⇒ None（调用方回 M_UNKNOWN_POS，客户端 resetup）
+    let resumed = storage.resolve_pos(&user_id, "DEV1", None, "999999").await.unwrap();
+    assert!(resumed.is_none());
 }
 
 #[tokio::test]
-async fn test_validate_pos_missing_user() {
+async fn test_resume_pos_missing_user_is_none() {
     let pool = crate::require_test_pool().await;
     let storage = SlidingSyncStorage::new(pool.clone());
 
-    let is_valid = storage.validate_pos("@missing:localhost", "DEV1", None, "1").await.unwrap();
+    let resumed = storage.resolve_pos("@missing:localhost", "DEV1", None, "1").await.unwrap();
 
-    assert!(!is_valid);
+    assert!(resumed.is_none());
+}
+
+#[tokio::test]
+async fn test_resume_pos_expired_token_is_none() {
+    let pool = crate::require_test_pool().await;
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let suffix = unique_id();
+    let user_id = format!("@expired_pos_{suffix}:localhost");
+
+    let token = storage.create_or_update_token(&user_id, "DEV1", None, 0).await.unwrap();
+    sqlx::query("UPDATE sliding_sync_tokens SET expires_at = $1 WHERE id = $2")
+        .bind(current_timestamp_millis() - 1_000)
+        .bind(token.id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    // B9 验收：过期 token 仍要回 M_UNKNOWN_POS（这里表现为 None），不能被续传窗口救活。
+    let resumed = storage.resolve_pos(&user_id, "DEV1", None, &token.pos.to_string()).await.unwrap();
+    assert!(resumed.is_none(), "过期 token 不得续传");
 }
 
 #[tokio::test]
@@ -1390,6 +1429,158 @@ async fn test_room_name_like_filter() {
     let rooms = storage.get_rooms_for_list(query).await.unwrap();
     assert_eq!(rooms.len(), 1);
     assert_eq!(rooms[0].name, Some("Project Alpha".to_string()));
+}
+
+/// B7：把房间的 `m.room.create` 事件写进 `events`。滑动同步物化房间时直接从该
+/// 事件投影 `sliding_sync_rooms.room_type`（`m.space`、自定义类型…），`None`
+/// 表示普通房间（`content.type` 缺失）。`events` 对 `rooms` 有外键，先补房间行。
+async fn seed_room_create_event(pool: &sqlx::PgPool, room_id: &str, room_type: Option<&str>) {
+    crate::ensure_test_room(pool, room_id).await;
+    let content = match room_type {
+        Some(room_type) => serde_json::json!({ "type": room_type }),
+        None => serde_json::json!({}),
+    };
+    sqlx::query(
+        "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, state_key)
+         VALUES ($1, $2, '@creator:localhost', 'm.room.create', $3, 1700000000000, '')",
+    )
+    // event_id 必须满足基线的 `ck_events_event_id_format`：
+    // `^\$[a-zA-Z0-9._=+$/-]+:[a-zA-Z0-9.-]+$`。room_id 含 `!` 与 `:`，
+    // 直接拼进去会被约束拒绝，用测试计数器生成合法且唯一的 id。
+    .bind(format!("$create-{}:localhost", unique_id()))
+    .bind(room_id)
+    .bind(content)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// B7 / MSC3575: `room_types` 必须只返回 `m.room.create` 的 `type` 命中列表的
+/// 房间。此前该字段被忽略，spaces 列表（`room_types: ["m.space"]`）返回的全是
+/// 普通会话。普通会话（无 `type` 或无 create 事件）必须被排除。
+#[tokio::test]
+async fn test_b7_room_types_filter_returns_only_matching_type() {
+    let pool = crate::require_test_pool().await;
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let suffix = unique_id();
+    let user_id = format!("@room_types_{suffix}:localhost");
+
+    let space_id = format!("!space_{suffix}:localhost");
+    let typed_chat_id = format!("!chat_typed_{suffix}:localhost");
+    let untyped_chat_id = format!("!chat_untyped_{suffix}:localhost");
+
+    seed_room_create_event(&pool, &space_id, Some("m.space")).await;
+    // 有 create 事件但没有 `type`：普通房间
+    seed_room_create_event(&pool, &typed_chat_id, None).await;
+    // `untyped_chat_id` 连 create 事件都没有：同样按「无类型」处理
+
+    for (room_id, bump_stamp) in [(&space_id, 100_i64), (&typed_chat_id, 200), (&untyped_chat_id, 300)] {
+        storage
+            .upsert_room(
+                &user_id,
+                "DEV1",
+                room_id,
+                None,
+                Some("main"),
+                bump_stamp,
+                0,
+                0,
+                false,
+                false,
+                false,
+                false,
+                None,
+                None,
+                1700000000000,
+            )
+            .await
+            .unwrap();
+    }
+
+    let filters = SlidingSyncFilters { room_types: Some(vec!["m.space".to_string()]), ..Default::default() };
+    let query = SlidingSyncListQuery {
+        user_id: &user_id,
+        device_id: "DEV1",
+        conn_id: None,
+        list_key: "main",
+        start: 0,
+        end: 10,
+        filters: Some(&filters),
+    };
+
+    let rooms = storage.get_rooms_for_list(query).await.unwrap();
+    assert_eq!(
+        rooms.len(),
+        1,
+        "room_types 只应命中 space，实际: {:?}",
+        rooms.iter().map(|r| &r.room_id).collect::<Vec<_>>()
+    );
+    assert_eq!(rooms[0].room_id, space_id);
+
+    // P0-2：count 与 range 必须使用同一谓词
+    let count = storage.count_rooms_for_list(&user_id, "DEV1", None, "main", Some(&filters)).await.unwrap();
+    assert_eq!(count, 1);
+}
+
+/// B7 / MSC3575: `not_room_types` 排除指定类型，普通会话必须保留。这里同时覆盖
+/// 「create 事件无 `type`」与「完全没有 create 事件」两种普通会话形态。
+#[tokio::test]
+async fn test_b7_not_room_types_filter_excludes_matching_type() {
+    let pool = crate::require_test_pool().await;
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let suffix = unique_id();
+    let user_id = format!("@not_room_types_{suffix}:localhost");
+
+    let space_id = format!("!space_{suffix}:localhost");
+    let typed_chat_id = format!("!chat_typed_{suffix}:localhost");
+    let untyped_chat_id = format!("!chat_untyped_{suffix}:localhost");
+
+    seed_room_create_event(&pool, &space_id, Some("m.space")).await;
+    seed_room_create_event(&pool, &typed_chat_id, None).await;
+
+    for (room_id, bump_stamp) in [(&space_id, 100_i64), (&typed_chat_id, 200), (&untyped_chat_id, 300)] {
+        storage
+            .upsert_room(
+                &user_id,
+                "DEV1",
+                room_id,
+                None,
+                Some("main"),
+                bump_stamp,
+                0,
+                0,
+                false,
+                false,
+                false,
+                false,
+                None,
+                None,
+                1700000000000,
+            )
+            .await
+            .unwrap();
+    }
+
+    let filters = SlidingSyncFilters { not_room_types: Some(vec!["m.space".to_string()]), ..Default::default() };
+    let query = SlidingSyncListQuery {
+        user_id: &user_id,
+        device_id: "DEV1",
+        conn_id: None,
+        list_key: "main",
+        start: 0,
+        end: 10,
+        filters: Some(&filters),
+    };
+
+    let rooms = storage.get_rooms_for_list(query).await.unwrap();
+    let returned: Vec<&str> = rooms.iter().map(|r| r.room_id.as_str()).collect();
+    assert_eq!(rooms.len(), 2, "not_room_types 只应排除 space，实际: {returned:?}");
+    assert!(!returned.contains(&space_id.as_str()), "space 必须被排除");
+    assert!(returned.contains(&typed_chat_id.as_str()), "无 type 的普通会话必须保留");
+    assert!(returned.contains(&untyped_chat_id.as_str()), "无 create 事件的普通会话必须保留");
+
+    let count = storage.count_rooms_for_list(&user_id, "DEV1", None, "main", Some(&filters)).await.unwrap();
+    assert_eq!(count, 2);
 }
 
 #[tokio::test]

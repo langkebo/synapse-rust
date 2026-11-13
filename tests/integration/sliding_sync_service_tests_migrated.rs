@@ -15,6 +15,7 @@ use synapse_storage::device::DeviceStorage;
 use synapse_storage::event::EventStorage;
 use synapse_storage::membership::RoomMemberStorage;
 use synapse_storage::sliding_sync::{SlidingSyncFilters, SlidingSyncListData, SlidingSyncRequest, SlidingSyncStorage};
+use synapse_storage::state_groups::StateGroupStorage;
 use synapse_storage::PresenceStorage;
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -23,19 +24,14 @@ fn unique_id() -> u64 {
     TEST_COUNTER.fetch_add(1, Ordering::SeqCst)
 }
 
-/// MSC3575 / MSC4186（NEW-17）：`rooms` 是 `{join, invite, leave}` 三层对象，
-/// 而本文件的用例只关心 joined 房间 —— 统一从 `join` 层取。
-///
-/// 直接对顶层 `rooms` 做 `contains_key(room_id)` / `len()` 是 NEW-17 之前的旧口径，
-/// 会让断言永远失败（顶层键是 `join`/`invite`/`leave`，不是房间 id）。
+/// MSC3575 / MSC4186：滑窗的 `rooms` 是**扁平**的 `room_id → 房间对象`，
+/// 没有 `/sync` v2 的 `{join, invite, leave}` 信封（见
+/// `SlidingSyncService::sync` 里 NEW-17 的注释）。本文件的用例只关心列表里的
+/// 房间，因此统一按 `room_id` 直接取。
 fn joined_rooms(
     response: &synapse_storage::sliding_sync::SlidingSyncResponse,
 ) -> &serde_json::Map<String, serde_json::Value> {
-    response
-        .rooms
-        .get("join")
-        .and_then(|value| value.as_object())
-        .expect("rooms 必须是 {join, invite, leave} 三层对象（NEW-17）")
+    response.rooms.as_object().expect("rooms 必须是扁平的 room_id → 房间对象")
 }
 
 fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
@@ -146,6 +142,17 @@ async fn remove_room(
     conn_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     SlidingSyncStorage::new(pool.clone()).delete_room(user_id, device_id, room_id, conn_id).await
+}
+
+/// A4/A1：当前状态读取是 fail-closed 的 —— 房间没有 `state_groups` 记录时，
+/// `build_required_state_events` 会直接报错（即使 `required_state` 是空数组）。
+/// 需要 timeline / required_state 的用例直接往 `events` 插字面行、绕过了写路径
+/// 的播种，因此要像 `scripts/migration/backfill_state_groups.py` 那样补一条记录。
+async fn seed_state_group(pool: &Arc<sqlx::PgPool>, room_id: &str, anchor_event_id: &str, suffix: u64) -> i64 {
+    StateGroupStorage::new(pool)
+        .create_state_group(room_id, anchor_event_id, &format!("hash_p15_{suffix}"), 1000)
+        .await
+        .expect("create_state_group")
 }
 
 #[tokio::test]
@@ -312,6 +319,50 @@ async fn test_incremental_sync_with_invalid_pos_returns_error() {
 
     let result = service.sync(&user_id, "DEV1", request).await;
     assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn test_b9_consumed_pos_can_be_resumed() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@resume_{suffix}:localhost");
+
+    let mut lists = HashMap::new();
+    lists.insert(
+        "main".to_string(),
+        SlidingSyncListData {
+            ranges: vec![vec![0, 20]],
+            sort: vec!["by_recency".to_string()],
+            filters: None,
+            timeline_limit: None,
+            required_state: None,
+            slow_by: None,
+            bump_event_types: None,
+        },
+    );
+
+    let make_request = |pos: Option<String>| SlidingSyncRequest {
+        conn_id: None,
+        lists: lists.clone(),
+        room_subscriptions: None,
+        unsubscribe_rooms: None,
+        extensions: None,
+        pos,
+        timeout: None,
+        client_timeout: None,
+        txn_id: None,
+    };
+
+    let first = service.sync(&user_id, "DEV1", make_request(None)).await.unwrap();
+    let second = service.sync(&user_id, "DEV1", make_request(Some(first.pos.clone()))).await.unwrap();
+
+    // B9：`first.pos` 已被上一轮消费，但仍在续传窗口内 ⇒ 客户端重放必须成功，
+    // 而不是回 `M_UNKNOWN_POS` 被迫 resetup（上游 Synapse 的
+    // `SlidingSyncConnection` 用有界 token 列表保留最近若干位点，语义相同）。
+    let replayed =
+        service.sync(&user_id, "DEV1", make_request(Some(first.pos.clone()))).await.expect("已消费的 pos 必须可续传");
+    assert_ne!(replayed.pos, second.pos, "续传也必须签发新的 pos");
 }
 
 #[tokio::test]
@@ -1115,18 +1166,26 @@ async fn test_p1_5_required_state_change_reflected_immediately() {
         .unwrap();
 
     // 写入 m.room.name 状态事件到 events 表（供 required_state 查询）
+    let name_event_id = format!("$name_{suffix}:localhost");
     sqlx::query(
         r#"
         INSERT INTO events (event_id, room_id, user_id, sender, event_type, content, state_key, depth, origin_server_ts, processed_at, not_before, is_redacted, status, origin)
         VALUES ($1, $2, $3, $3, 'm.room.name', '{"name": "Room A"}', '', 1, 1000, 1000, 0, FALSE, 'processed', 'localhost')
         "#,
     )
-    .bind(format!("$name_{suffix}:localhost"))
+    .bind(&name_event_id)
     .bind(&room_a)
     .bind(&user_id)
     .execute(pool.as_ref())
     .await
     .unwrap();
+
+    // 直插 events 绕过了写路径的当前状态播种，补记录后 required_state 才可读。
+    let group_id = seed_state_group(&pool, &room_a, &name_event_id, suffix).await;
+    StateGroupStorage::new(&pool)
+        .set_state_entry(group_id, "m.room.name", "", &name_event_id)
+        .await
+        .expect("set_state_entry");
 
     // 第一次 sync：订阅 room_A，required_state = []（空，不返回任何状态）
     let request1 = make_p1_5_request(
@@ -1219,6 +1278,10 @@ async fn test_p1_5_timeline_limit_change_reflected_immediately() {
         .await
         .unwrap();
     }
+
+    // 直插 events 绕过了写路径的当前状态播种；该用例 required_state 为空，
+    // 但状态读取本身仍是 fail-closed，所以要补一条（无状态条目的）记录。
+    seed_state_group(&pool, &room_a, &format!("$msg0_{suffix}:localhost"), suffix).await;
 
     // 第一次 sync：timeline_limit = 1
     let request1 = make_p1_5_request(
@@ -1540,4 +1603,133 @@ async fn test_s7_presence_dedup_survives_local_cache_loss() {
         "跨实例后 presence 去重必须仍然生效（S7 复发开关），got: {:?}",
         ext3["presence"]
     );
+}
+
+// ── B6：每轮 sync 按 membership 对账物化房间集合 ─────────────────────────────
+//
+// 回归场景（TJG 前后端联调报告 §7.3.1 B6，唯一 P0）：客户端持久化 `pos` 后再次
+// 增量同步。修复前物化只在 `pos == null` 的初始同步里执行，且只认 `join`：
+//   * 上次同步之后新加入的房间永远不会出现在列表里（只能删掉 App 重来）；
+//   * 被邀请的房间从来不会被物化（`is_invited` 恒 false）。
+// 上游 Synapse 在 `handlers/sliding_sync/room_lists.py` 里每轮都按 token 重算
+// membership 与已发送房间的差集，这里对齐同一语义。
+
+async fn seed_membership(pool: &Arc<sqlx::PgPool>, user_id: &str, room_id: &str, membership: &str) {
+    crate::ensure_test_user(pool, user_id).await;
+    crate::ensure_test_room(pool, room_id).await;
+    sqlx::query(
+        r#"
+        INSERT INTO room_memberships (room_id, user_id, membership)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (room_id, user_id) DO UPDATE SET membership = EXCLUDED.membership
+        "#,
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .bind(membership)
+    .execute(pool.as_ref())
+    .await
+    .expect("seed room membership");
+}
+
+fn make_list_request(pos: Option<String>) -> SlidingSyncRequest {
+    let mut lists = HashMap::new();
+    lists.insert(
+        "main".to_string(),
+        SlidingSyncListData {
+            ranges: vec![vec![0, 20]],
+            sort: vec!["by_recency".to_string()],
+            filters: None,
+            timeline_limit: None,
+            required_state: None,
+            slow_by: None,
+            bump_event_types: None,
+        },
+    );
+    SlidingSyncRequest {
+        conn_id: None,
+        lists,
+        room_subscriptions: None,
+        unsubscribe_rooms: None,
+        extensions: None,
+        pos,
+        // timeout=0：空闲长轮询立即返回，测试不 park
+        timeout: Some(0),
+        client_timeout: None,
+        txn_id: None,
+    }
+}
+
+#[tokio::test]
+async fn test_b6_incremental_sync_materialises_newly_joined_room() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@b6_incr_{suffix}:localhost");
+    let room_a = format!("!b6_incr_a_{suffix}:localhost");
+    let room_b = format!("!b6_incr_b_{suffix}:localhost");
+
+    seed_membership(&pool, &user_id, &room_a, "join").await;
+    let resp1 = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
+    assert!(joined_rooms(&resp1).contains_key(&room_a), "初始同步应包含已加入房间 A");
+
+    // 客户端两次同步之间加入新房间 B（并落一条消息，确保响应不是空闲分支）
+    seed_membership(&pool, &user_id, &room_b, "join").await;
+    insert_wm_message_event(
+        &pool,
+        &format!("$b6_incr_{suffix}:localhost"),
+        &room_b,
+        &user_id,
+        current_timestamp_millis(),
+    )
+    .await;
+
+    let resp2 = service.sync(&user_id, "DEV1", make_list_request(Some(resp1.pos.clone()))).await.unwrap();
+    assert!(
+        joined_rooms(&resp2).contains_key(&room_b),
+        "增量同步必须把新加入的房间 B 物化进列表（B6：修复前需重启 App 才出现）"
+    );
+}
+
+#[tokio::test]
+async fn test_b6_initial_sync_materialises_invited_room() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@b6_invite_{suffix}:localhost");
+    let room_id = format!("!b6_invite_{suffix}:localhost");
+
+    seed_membership(&pool, &user_id, &room_id, "invite").await;
+
+    let resp = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
+    let room = joined_rooms(&resp)
+        .get(&room_id)
+        .unwrap_or_else(|| panic!("被邀请的房间必须出现在滑窗列表里（B6：旧谓词只认 join）"));
+    assert_eq!(
+        room.get("invited").and_then(|value| value.as_bool()),
+        Some(true),
+        "邀请房间的 invited 必须为 true，got: {room:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_b6_incremental_sync_removes_left_room() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@b6_leave_{suffix}:localhost");
+    let room_id = format!("!b6_leave_{suffix}:localhost");
+
+    seed_membership(&pool, &user_id, &room_id, "join").await;
+    let resp1 = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
+    assert!(joined_rooms(&resp1).contains_key(&room_id), "初始同步应包含已加入房间");
+
+    // 离开房间后，增量同步必须把物化行清掉，否则列表会永久残留已退出的会话
+    seed_membership(&pool, &user_id, &room_id, "leave").await;
+    let resp2 = service.sync(&user_id, "DEV1", make_list_request(Some(resp1.pos.clone()))).await.unwrap();
+    assert!(!joined_rooms(&resp2).contains_key(&room_id), "离开房间后增量同步必须把它从列表移除（B6）");
+
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let materialised = storage.get_room(&user_id, "DEV1", &room_id, None).await.unwrap();
+    assert!(materialised.is_none(), "离开房间后物化行应被删除，got: {materialised:?}");
 }

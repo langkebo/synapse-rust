@@ -26,12 +26,24 @@ pub struct SlidingSyncStorage {
 }
 
 impl SlidingSyncStorage {
+    /// B9: 每条连接保留多少个已签发位点供续传。
+    ///
+    /// 对齐上游 Synapse `SlidingSyncConnection` 的有界 token 列表语义：最近若干个
+    /// 位点仍可复用（客户端重放/乱序重试），更早的位点淘汰后回 `M_UNKNOWN_POS`
+    /// 让客户端 resetup。窗口越大越宽容，但每连接多留几行宽表成本可忽略。
+    const RESUME_TOKEN_WINDOW: i64 = 20;
+
     /// See [`new`].
     pub fn new(pool: Arc<Pool<Postgres>>) -> Self {
         Self { pool }
     }
 
     /// See [`create_or_update_token`].
+    ///
+    /// B9: 每轮同步插入**新行**（唯一键在 `token` 上），并在同事务内把该连接的位点
+    /// 裁剪到最近 [`Self::RESUME_TOKEN_WINDOW`] 个——对齐上游 Synapse
+    /// `SlidingSyncConnectionStore` 的有界 token 列表：窗口内的旧 pos 仍可续传，
+    /// 只有 truly unknown（或已过期）才回 `M_UNKNOWN_POS`。
     pub async fn create_or_update_token(
         &self,
         user_id: &str,
@@ -44,17 +56,15 @@ impl SlidingSyncStorage {
 
         let token = uuid::Uuid::new_v4().simple().to_string();
 
+        let mut tx = self.pool.begin().await?;
+
         // S14: event_stream_pos 记录本轮同步开始时的事件流水快照，
         // 下一轮增量同步据此过滤 timeline（只下发更新的）。
-        sqlx::query_as!(
+        let issued = sqlx::query_as!(
             SlidingSyncToken,
             r"
             INSERT INTO sliding_sync_tokens (user_id, device_id, token, conn_id, pos, created_ts, expires_at, event_stream_pos)
             VALUES ($1, $2, $3, $4, nextval('sliding_sync_pos_seq'), $5, $6, $7)
-            ON CONFLICT (user_id, device_id, COALESCE(conn_id, ''::text)) DO UPDATE SET
-                pos = nextval('sliding_sync_pos_seq'),
-                expires_at = EXCLUDED.expires_at,
-                event_stream_pos = EXCLUDED.event_stream_pos
             RETURNING id, user_id, device_id, conn_id, token, pos, created_ts, expires_at, event_stream_pos
             ",
             user_id,
@@ -65,8 +75,32 @@ impl SlidingSyncStorage {
             expires_at,
             event_stream_pos
         )
-        .fetch_one(&*self.pool)
-        .await
+        .fetch_one(&mut *tx)
+        .await?;
+
+        // B9: 只保留该连接最近的 N 个位点（`pos` 来自序列，天然唯一）。
+        sqlx::query!(
+            r"
+            DELETE FROM sliding_sync_tokens
+            WHERE user_id = $1 AND device_id = $2 AND conn_id IS NOT DISTINCT FROM $3
+              AND pos NOT IN (
+                  SELECT pos FROM sliding_sync_tokens
+                  WHERE user_id = $1 AND device_id = $2 AND conn_id IS NOT DISTINCT FROM $3
+                  ORDER BY pos DESC
+                  LIMIT $4
+              )
+            ",
+            user_id,
+            device_id,
+            conn_id,
+            Self::RESUME_TOKEN_WINDOW
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(issued)
     }
 
     /// See [`get_token`].
@@ -81,6 +115,8 @@ impl SlidingSyncStorage {
             r"
             SELECT id, user_id, device_id, conn_id, token, pos, created_ts, expires_at, event_stream_pos FROM sliding_sync_tokens
             WHERE user_id = $1 AND device_id = $2 AND (conn_id = $3 OR ($3 IS NULL AND conn_id IS NULL))
+            ORDER BY pos DESC
+            LIMIT 1
             ",
             user_id,
             device_id,
@@ -90,30 +126,44 @@ impl SlidingSyncStorage {
         .await
     }
 
-    /// See [`validate_pos`].
-    pub async fn validate_pos(
+    /// See [`resolve_pos`].
+    ///
+    /// B9: 接受**已消费**的位点——只要它落在这条连接最近
+    /// [`Self::RESUME_TOKEN_WINDOW`] 个已签发位点内。返回命中的 token 行（含 `pos`
+    /// 与 `event_stream_pos`）：调用方必须用**该行**的 `event_stream_pos` 截 timeline，
+    /// 而不是最新 token 的水位线，否则两者之间的 timeline 事件会被永久跳过。
+    /// `None` 表示未知、已淘汰或已过期，调用方回 `M_UNKNOWN_POS`。
+    pub async fn resolve_pos(
         &self,
         user_id: &str,
         device_id: &str,
         conn_id: Option<&str>,
         pos: &str,
-    ) -> Result<bool, sqlx::Error> {
-        // `pos = $4` is an expression column without a relation origin, so sqlx infers
-        // it as nullable; the explicit `!` preserves the old non-Option `(bool,)` decode.
-        let matches = sqlx::query_scalar!(
-            r#"
-            SELECT (pos = $4) AS "matches!" FROM sliding_sync_tokens
+    ) -> Result<Option<SlidingSyncToken>, sqlx::Error> {
+        let Ok(pos) = pos.parse::<i64>() else {
+            return Ok(None);
+        };
+        let now = current_timestamp_millis();
+
+        sqlx::query_as!(
+            SlidingSyncToken,
+            r"
+            SELECT id, user_id, device_id, conn_id, token, pos, created_ts, expires_at, event_stream_pos
+            FROM sliding_sync_tokens
             WHERE user_id = $1 AND device_id = $2 AND (conn_id = $3 OR ($3 IS NULL AND conn_id IS NULL))
-            "#,
+              AND pos = $4
+              AND (expires_at IS NULL OR expires_at > $5)
+            ORDER BY pos DESC
+            LIMIT 1
+            ",
             user_id,
             device_id,
             conn_id,
-            pos.parse::<i64>().unwrap_or(0)
+            pos,
+            now
         )
         .fetch_optional(&*self.pool)
-        .await?;
-
-        Ok(matches.unwrap_or(false))
+        .await
     }
 
     /// See [`save_list`].
@@ -238,8 +288,14 @@ impl SlidingSyncStorage {
             r#"
             INSERT INTO sliding_sync_rooms
                 (user_id, device_id, room_id, conn_id, list_key, bump_stamp, highlight_count, notification_count,
-                 is_dm, is_encrypted, is_tombstoned, is_invited, name, avatar, timestamp, created_ts, updated_ts)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)
+                 is_dm, is_encrypted, is_tombstoned, is_invited, room_type, name, avatar, timestamp, created_ts, updated_ts)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                -- B7: 从 `m.room.create` 直接投影 room_type。不 JOIN `room_summaries`
+                -- ——那是派生表，新鲜度不可控，且联邦房间可能尚未回填。
+                (SELECT e.content->>'type' FROM events e
+                 WHERE e.room_id = $3 AND e.event_type = 'm.room.create' AND e.state_key = ''
+                 ORDER BY e.stream_ordering DESC LIMIT 1),
+                $13, $14, $15, $16, $16)
             ON CONFLICT (user_id, device_id, room_id, COALESCE(conn_id, '')) DO UPDATE SET
                 list_key = COALESCE(EXCLUDED.list_key, sliding_sync_rooms.list_key),
                 bump_stamp = GREATEST(sliding_sync_rooms.bump_stamp, EXCLUDED.bump_stamp),
@@ -249,6 +305,8 @@ impl SlidingSyncStorage {
                 is_encrypted = EXCLUDED.is_encrypted,
                 is_tombstoned = EXCLUDED.is_tombstoned,
                 is_invited = EXCLUDED.is_invited,
+                -- create 事件不可变，已有值优先；仅当此前投影为空时用新值补齐
+                room_type = COALESCE(sliding_sync_rooms.room_type, EXCLUDED.room_type),
                 name = COALESCE(EXCLUDED.name, sliding_sync_rooms.name),
                 avatar = COALESCE(EXCLUDED.avatar, sliding_sync_rooms.avatar),
                 timestamp = EXCLUDED.timestamp,
@@ -256,7 +314,7 @@ impl SlidingSyncStorage {
             RETURNING id, user_id, device_id, room_id, conn_id, list_key, bump_stamp,
                 highlight_count AS "highlight_count!", notification_count AS "notification_count!",
                 is_dm AS "is_dm!", is_encrypted AS "is_encrypted!", is_tombstoned AS "is_tombstoned!",
-                is_invited AS "is_invited!", name, avatar, timestamp, created_ts, updated_ts
+                is_invited AS "is_invited!", room_type, name, avatar, timestamp, created_ts, updated_ts
             "#,
             user_id,
             device_id,
@@ -287,7 +345,7 @@ impl SlidingSyncStorage {
         let SlidingSyncListQuery { user_id, device_id, conn_id, list_key, start, end, filters } = query_params;
         let mut query = QueryBuilder::<Postgres>::new(
             r"
-            SELECT id, user_id, device_id, room_id, conn_id, list_key, bump_stamp, highlight_count, notification_count, is_dm, is_encrypted, is_tombstoned, is_invited, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
+            SELECT id, user_id, device_id, room_id, conn_id, list_key, bump_stamp, highlight_count, notification_count, is_dm, is_encrypted, is_tombstoned, is_invited, room_type, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
             WHERE user_id = ",
         );
         query.push_bind(user_id);
@@ -369,7 +427,7 @@ impl SlidingSyncStorage {
             SELECT id, user_id, device_id, room_id, conn_id, list_key, bump_stamp,
                 highlight_count AS "highlight_count!", notification_count AS "notification_count!",
                 is_dm AS "is_dm!", is_encrypted AS "is_encrypted!", is_tombstoned AS "is_tombstoned!",
-                is_invited AS "is_invited!", name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
+                is_invited AS "is_invited!", room_type, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
             WHERE user_id = $1 AND device_id = $2 AND room_id = $3 AND (conn_id = $4 OR ($4 IS NULL AND conn_id IS NULL))
             "#,
             user_id,
@@ -402,7 +460,7 @@ impl SlidingSyncStorage {
             r#"
             SELECT id, user_id, device_id, room_id, conn_id, list_key, bump_stamp,
                 highlight_count, notification_count, is_dm, is_encrypted, is_tombstoned,
-                is_invited, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
+                is_invited, room_type, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
             WHERE user_id = $1 AND device_id = $2 AND room_id = ANY($3)
                 AND (conn_id = $4 OR ($4 IS NULL AND conn_id IS NULL))
             "#,
@@ -426,24 +484,30 @@ impl SlidingSyncStorage {
         conn_id: Option<&str>,
         bump_event_types: Option<&[String]>,
     ) -> Result<Option<SlidingSyncRoom>, sqlx::Error> {
-        // Query 1: membership check (short-circuits if not a member)
-        let is_member = sqlx::query_scalar!(
-            r#"
-            SELECT EXISTS(
-                SELECT 1
-                FROM room_memberships
-                WHERE room_id = $1 AND user_id = $2 AND membership = 'join'
-            ) AS "is_member!"
-            "#,
-            room_id,
-            user_id
+        // Query 1: membership check (short-circuits if the user is neither
+        // joined nor invited). B6: invites must be materialised too — a pending
+        // invite is a room the client has to show, and it never had a row
+        // because the old predicate only accepted `join`.
+        //
+        // Runtime query (not the `query_scalar!` macro) so this needs no
+        // `.sqlx` offline metadata refresh.
+        let membership: Option<String> = sqlx::query_scalar::<_, String>(
+            r"
+            SELECT membership
+            FROM room_memberships
+            WHERE room_id = $1 AND user_id = $2
+            ",
         )
-        .fetch_one(&*self.pool)
+        .bind(room_id)
+        .bind(user_id)
+        .fetch_optional(&*self.pool)
         .await?;
 
-        if !is_member {
-            return Ok(None);
-        }
+        let is_invited = match membership.as_deref() {
+            Some("join") => false,
+            Some("invite") => true,
+            _ => return Ok(None),
+        };
 
         let now = current_timestamp_millis();
 
@@ -500,7 +564,7 @@ impl SlidingSyncStorage {
                 existing_room.as_ref().is_some_and(|room| room.is_dm),
                 existing_room.as_ref().is_some_and(|room| room.is_encrypted),
                 existing_room.as_ref().is_some_and(|room| room.is_tombstoned),
-                existing_room.as_ref().is_some_and(|room| room.is_invited),
+                is_invited,
                 room_info.as_deref().or(existing_room.as_ref().and_then(|room| room.name.as_deref())),
                 avatar_info.as_deref().or(existing_room.as_ref().and_then(|room| room.avatar.as_deref())),
                 now,
@@ -508,6 +572,82 @@ impl SlidingSyncStorage {
             .await?;
 
         Ok(Some(room))
+    }
+
+    /// See [`get_membership_room_ids`].
+    pub async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar::<_, String>(
+            r"
+            SELECT room_id
+            FROM room_memberships
+            WHERE user_id = $1 AND membership IN ('join', 'invite')
+            ",
+        )
+        .bind(user_id)
+        .fetch_all(&*self.pool)
+        .await
+    }
+
+    /// See [`get_materialized_room_ids`].
+    pub async fn get_materialized_room_ids(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        // Must mirror `push_list_membership_filter`: rows written without a
+        // `conn_id` are visible to every connection, so counting them as
+        // already materialised avoids inserting a duplicate per connection.
+        sqlx::query_scalar::<_, String>(
+            r"
+            SELECT room_id
+            FROM sliding_sync_rooms
+            WHERE user_id = $1 AND device_id = $2 AND (conn_id = $3 OR conn_id IS NULL)
+            ",
+        )
+        .bind(user_id)
+        .bind(device_id)
+        .bind(conn_id)
+        .fetch_all(&*self.pool)
+        .await
+    }
+
+    /// See [`delete_departed_rooms`].
+    ///
+    /// Only rows backed by an explicit non-member membership row (`leave`,
+    /// `ban`, `knock`, …) are removed. A materialised row without any
+    /// membership row is left alone: that is the state produced by tests that
+    /// seed `sliding_sync_rooms` directly, and deleting it would be a guess.
+    pub async fn delete_departed_rooms(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            r"
+            DELETE FROM sliding_sync_rooms r
+            WHERE r.user_id = $1
+              AND r.device_id = $2
+              AND (
+                  ($3::text IS NULL AND r.conn_id IS NULL)
+                  OR ($3::text IS NOT NULL AND (r.conn_id = $3 OR r.conn_id IS NULL))
+              )
+              AND EXISTS (
+                  SELECT 1
+                  FROM room_memberships m
+                  WHERE m.room_id = r.room_id
+                    AND m.user_id = r.user_id
+                    AND m.membership NOT IN ('join', 'invite')
+              )
+            ",
+        )
+        .bind(user_id)
+        .bind(device_id)
+        .bind(conn_id)
+        .execute(&*self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// See [`push_room_filters`].
@@ -539,6 +679,24 @@ impl SlidingSyncStorage {
         if let Some(room_name_like) = filters.room_name_like.as_deref() {
             query.push(" AND COALESCE(name, '') ILIKE ");
             query.push_bind(format!("%{room_name_like}%"));
+        }
+
+        // B7 / MSC3575: `room_types` / `not_room_types` match the room's
+        // `m.room.create` `type` (`m.space`, custom app types, …), projected
+        // into `sliding_sync_rooms.room_type` at materialisation time.
+        // Ordinary conversations have no type, i.e. a NULL `room_type`:
+        // - `room_types` 只匹配列出的类型，NULL 永不命中（`NULL = ANY` 为 NULL）；
+        // - `not_room_types` 必须显式放行 NULL，否则普通房间会被 `NOT NULL` 隐式排除。
+        if let Some(room_types) = filters.room_types.as_ref() {
+            query.push(" AND room_type = ANY(");
+            query.push_bind(room_types.clone());
+            query.push(")");
+        }
+
+        if let Some(not_room_types) = filters.not_room_types.as_ref() {
+            query.push(" AND (room_type IS NULL OR NOT room_type = ANY(");
+            query.push_bind(not_room_types.clone());
+            query.push("))");
         }
     }
 

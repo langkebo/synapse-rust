@@ -15,8 +15,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Request body for [`enable_burn`].
+///
+/// B8: 刻意**不加** `deny_unknown_fields`。`GET` 返回的房间级视图带
+/// `scope: "room"`，前端常见的「读出来改一个字段再 PUT 回去」会把 `scope` 原样
+/// 回传；严格拒绝未知字段会让这类请求 400。未知字段一律忽略（与 Matrix 客户端
+/// API 对未知字段的宽容口径一致）。
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EnableBurnRequest {
     /// Whether burn-after-read is enabled for the room (defaults to true).
     pub enabled: Option<bool>,

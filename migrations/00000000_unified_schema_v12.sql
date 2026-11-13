@@ -2699,6 +2699,12 @@ CREATE TABLE IF NOT EXISTS sliding_sync_lists (
     updated_ts BIGINT NOT NULL
 );
 
+-- B9: 每条连接保留有界的一批 token（见 `SlidingSyncStorage::create_or_update_token`）。
+--
+-- 对齐上游 Synapse `SlidingSyncConnectionStore` 语义：只要 pos 仍落在该连接最近
+-- N 个已签发 pos 内就允许续传，只有 truly unknown（或已过期）才回
+-- `M_UNKNOWN_POS`。因此这里每轮同步**插入新行**而不是原地覆盖，
+-- 唯一键因此落在 `token` 上（见 `idx_sliding_sync_tokens_token`）。
 CREATE TABLE IF NOT EXISTS sliding_sync_tokens (
     id BIGSERIAL PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -2708,7 +2714,9 @@ CREATE TABLE IF NOT EXISTS sliding_sync_tokens (
     pos BIGINT NOT NULL,
     created_ts BIGINT NOT NULL,
     expires_at BIGINT,
-    -- S14: 增量同步 timeline 水位线（events.stream_ordering 快照）
+    -- S14: 增量同步 timeline 水位线（events.stream_ordering 快照）。
+    -- 续传旧 pos 必须用该 pos 自己那一行的水位线，否则
+    -- [旧 pos, 最新水位线] 之间的 timeline 事件会被永久跳过。
     event_stream_pos BIGINT NOT NULL DEFAULT 0
 );
 
@@ -2726,6 +2734,9 @@ CREATE TABLE IF NOT EXISTS sliding_sync_rooms (
     is_encrypted BOOLEAN DEFAULT FALSE,
     is_tombstoned BOOLEAN DEFAULT FALSE,
     is_invited BOOLEAN DEFAULT FALSE,
+    -- B7 / MSC3575: 房间 `m.room.create` 事件的 `type`（space ⇒ 'm.space'，
+    -- 普通房间 ⇒ NULL）。物化时从 `events` 投影，客户端自定义类型也原样保存。
+    room_type TEXT,
     name TEXT,
     avatar TEXT,
     timestamp BIGINT DEFAULT 0,
@@ -3881,8 +3892,12 @@ CREATE INDEX IF NOT EXISTS idx_secure_backup_session_keys_backup ON secure_backu
 -- Sliding sync
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_lists_unique ON sliding_sync_lists(user_id, device_id, COALESCE(conn_id, ''), list_key);
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_lists_user_device ON sliding_sync_lists(user_id, device_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_tokens_unique ON sliding_sync_tokens(user_id, device_id, COALESCE(conn_id, ''));
+-- B9: token 是每次调用新生成的 UUID，唯一键落在 token 上；同一连接可以有多行
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_tokens_token ON sliding_sync_tokens(token);
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_tokens_user ON sliding_sync_tokens(user_id, device_id);
+-- B9: 续传查询（连接 + pos 精确命中）与每轮窗口裁剪（取最近 N 个 pos）共用此前缀
+CREATE INDEX IF NOT EXISTS idx_sliding_sync_tokens_conn_pos
+    ON sliding_sync_tokens(user_id, device_id, conn_id, pos DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_rooms_unique ON sliding_sync_rooms(user_id, device_id, room_id, COALESCE(conn_id, ''));
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_rooms_user_device ON sliding_sync_rooms(user_id, device_id);
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_rooms_bump_stamp ON sliding_sync_rooms(bump_stamp DESC)

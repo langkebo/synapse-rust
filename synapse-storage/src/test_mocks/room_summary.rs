@@ -135,6 +135,47 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
         Ok(summary.clone())
     }
 
+    async fn set_room_type(&self, room_id: &str, room_type: Option<&str>) -> Result<(), sqlx::Error> {
+        let mut summaries = self.summaries.write().await;
+        let now = current_timestamp_millis();
+        // 与真实存储的 upsert 对齐：行不存在时按 `room_summaries` 的列默认值物化，
+        // `room_type = None`（无类型的 create 事件）不覆盖已有值。
+        let summary = summaries.entry(room_id.to_string()).or_insert_with(|| crate::room_summary::RoomSummary {
+            id: Some(self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+            room_id: room_id.to_string(),
+            room_type: None,
+            name: None,
+            topic: None,
+            avatar_url: None,
+            canonical_alias: None,
+            join_rule: "invite".to_string(),
+            history_visibility: "shared".to_string(),
+            guest_access: "forbidden".to_string(),
+            is_direct: false,
+            is_space: false,
+            is_encrypted: false,
+            member_count: Some(0),
+            joined_member_count: Some(0),
+            invited_member_count: Some(0),
+            hero_users: serde_json::json!([]),
+            last_event_id: None,
+            last_event_ts: None,
+            last_message_ts: None,
+            unread_notifications: 0,
+            unread_highlight: 0,
+            updated_ts: Some(now),
+            created_ts: Some(now),
+        });
+
+        if let Some(room_type) = room_type {
+            summary.room_type = Some(room_type.to_string());
+            summary.is_space = room_type == "m.space";
+        }
+        summary.updated_ts = Some(now);
+
+        Ok(())
+    }
+
     async fn delete_summary(&self, room_id: &str) -> Result<(), sqlx::Error> {
         self.summaries.write().await.remove(room_id);
         Ok(())
@@ -228,6 +269,7 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
         _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<crate::room_summary::RoomSummaryMember, sqlx::Error> {
         // In-memory mock: no real tx, delegate to add_member.
+        // mock-ignores-param: 内存替身没有可执行的 SQL 事务，写入直接落在 self.members
         self.add_member(request).await
     }
 
@@ -299,6 +341,7 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
         user_id: &str,
         _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: 内存替身没有可执行的 SQL 事务，删除直接落在 self.members
         self.members.write().await.remove(&(room_id.to_string(), user_id.to_string()));
         Ok(())
     }

@@ -307,19 +307,19 @@ fn sync_timeline_limited(sync_response: &Value, room_id: &str) -> bool {
     sync_response["rooms"]["join"][room_id]["timeline"]["limited"].as_bool().unwrap_or(false)
 }
 
-/// 滑动同步：`rooms.join[room_id].timeline[].event_id`（`timeline` 是数组，不是 `{events: []}`）。
+/// 滑动同步：`rooms[room_id].timeline[]`（`timeline` 是数组，不是 `{events: []}`）。
 ///
-/// ⚠️ NEW-17（`2377043e5`）之后 `rooms` 已按 MSC3575/MSC4186 分桶成 `{join, invite, leave}`，
-/// 本文件的三条 ARCH-02 用例当时没跟着改，从那一笔起就一直红（产品行为是对的，
-/// 是测试侧的读取路径过期）。这里统一收口到 `rooms.join[…]`。
+/// `rooms` 是**扁平**的 `room_id → 房间对象`（MSC3575/MSC4186）。NEW-17 曾把它按
+/// `{join, invite, leave}` 分组，matrix-js-sdk 的 `SlidingSync` 会把这三层当房间 id 遍历，
+/// 导致滑窗客户端看不到任何房间；分组随后被移除，本文件随之回到扁平读取。
 fn sliding_room<'a>(rooms: &'a Value, room_id: &str) -> &'a Value {
-    &rooms["join"][room_id]
+    &rooms[room_id]
 }
 
 fn sliding_event_ids(rooms: &Value, room_id: &str) -> Vec<String> {
     sliding_room(rooms, room_id)["timeline"]
         .as_array()
-        .unwrap_or_else(|| panic!("滑动同步的 rooms.join[{room_id}].timeline 不是数组：{rooms}"))
+        .unwrap_or_else(|| panic!("滑动同步的 rooms[{room_id}].timeline 不是数组：{rooms}"))
         .iter()
         .map(|event| event["event_id"].as_str().unwrap_or_default().to_string())
         .collect()
@@ -438,11 +438,11 @@ fn sync_state_events(sync_response: &Value, room_id: &str, field: &str) -> Vec<V
 
 /// 滑动同步里房间的 state 事件（同步实现同时写 `required_state` 与 `state`，这里取前者）。
 ///
-/// NEW-17 之后 `rooms` 是 `{join, invite, leave}` 三桶，房间对象在 `join` 下。
+/// `rooms` 是扁平的 `room_id → 房间对象`，房间对象在 `rooms[room_id]` 下。
 fn sliding_state_events(rooms: &Value, room_id: &str) -> Vec<Value> {
-    rooms["join"][room_id]["required_state"]
+    rooms[room_id]["required_state"]
         .as_array()
-        .unwrap_or_else(|| panic!("滑动同步的 rooms.join[{room_id}].required_state 不是数组：{rooms}"))
+        .unwrap_or_else(|| panic!("滑动同步的 rooms[{room_id}].required_state 不是数组：{rooms}"))
         .clone()
 }
 

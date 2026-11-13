@@ -83,6 +83,21 @@ impl RoomSummaryService {
             Some("m.room.encryption") => {
                 request.is_encrypted = Some(true);
             }
+            Some("m.room.create") => {
+                // B7: `room_summaries.room_type` mirrors the create event's
+                // `type` (`m.space`, custom app types, …) and is what the sliding
+                // sync `room_types` / `not_room_types` filters match against.
+                // Rooms that enter through federation never pass the `createRoom`
+                // path which seeds it on insert, so it has to be projected from
+                // the create event — this also repairs summaries whose type is
+                // still NULL.
+                let room_type = content.get("type").and_then(|v| v.as_str());
+                self.storage
+                    .set_room_type(room_id, room_type)
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to update room type in summary", e))?;
+                return Ok(());
+            }
             _ => return Ok(()),
         }
 

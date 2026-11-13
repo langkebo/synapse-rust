@@ -92,19 +92,62 @@ async fn test_get_token_returns_inserted_token() {
 }
 
 #[tokio::test]
-async fn test_validate_pos_valid_and_invalid() {
+async fn test_resume_pos_returns_the_pos_own_watermark() {
     let (_isolated, pool) = test_pool().await;
     let storage = SlidingSyncStorage::new(pool.clone());
     let user_id = unique_id("@user");
     let device_id = unique_id("DEV");
 
-    let token = storage.create_or_update_token(&user_id, &device_id, None, 0).await.unwrap();
-    let valid_pos = token.pos.to_string();
-    assert!(storage.validate_pos(&user_id, &device_id, None, &valid_pos).await.expect("validate_pos valid"));
-    // A wrong pos should not validate
-    assert!(!storage.validate_pos(&user_id, &device_id, None, "999999999").await.expect("validate_pos invalid"));
-    // Nonexistent token should not validate
-    assert!(!storage.validate_pos("@nobody:x", "NOPE", None, "1").await.expect("validate_pos nonexistent"));
+    let first = storage.create_or_update_token(&user_id, &device_id, None, 10).await.unwrap();
+    let second = storage.create_or_update_token(&user_id, &device_id, None, 20).await.unwrap();
+
+    let resume = |pos: String| {
+        let storage = storage.clone();
+        let user_id = user_id.clone();
+        let device_id = device_id.clone();
+        async move { storage.resolve_pos(&user_id, &device_id, None, &pos).await.map(|t| t.map(|t| t.event_stream_pos)) }
+    };
+
+    // B9: 已消费的 first.pos 仍可续传，且返回的是**它自己的**水位线（不是最新的）
+    assert_eq!(resume(first.pos.to_string()).await.expect("resume consumed"), Some(10));
+    assert_eq!(resume(second.pos.to_string()).await.expect("resume current"), Some(20));
+
+    // 未知位点 / 非数字 / 不存在的连接都是 Ok(None)
+    assert_eq!(resume("999999999".to_string()).await.expect("unknown pos"), None);
+    assert_eq!(resume("not-a-pos".to_string()).await.expect("garbage pos"), None);
+    assert!(storage.resolve_pos("@nobody:x", "NOPE", None, "1").await.expect("nonexistent").is_none());
+
+    storage.delete_connection_data(&user_id, &device_id, None).await.expect("cleanup");
+}
+
+#[tokio::test]
+async fn test_resume_pos_window_prunes_evicted_positions() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let user_id = unique_id("@user");
+    let device_id = unique_id("DEV");
+
+    let mut issued = Vec::new();
+    for i in 0..24 {
+        issued.push(storage.create_or_update_token(&user_id, &device_id, None, i).await.unwrap());
+    }
+
+    // 窗口 20：最近 20 个位点可续传
+    for token in &issued[4..] {
+        let resumed = storage
+            .resolve_pos(&user_id, &device_id, None, &token.pos.to_string())
+            .await
+            .expect("resume in window")
+            .map(|t| t.event_stream_pos);
+        assert_eq!(resumed, Some(token.event_stream_pos), "窗口内位点必须可续传且水位线正确");
+    }
+
+    // 更早的四个已被淘汰
+    for token in &issued[..4] {
+        let resumed =
+            storage.resolve_pos(&user_id, &device_id, None, &token.pos.to_string()).await.expect("resume evicted");
+        assert!(resumed.is_none(), "窗口外位点必须淘汰，由客户端 resetup");
+    }
 
     storage.delete_connection_data(&user_id, &device_id, None).await.expect("cleanup");
 }

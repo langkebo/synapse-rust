@@ -16,11 +16,14 @@
 //! [`PushStorage::record_room_event_notifications`]; see that method for the
 //! suppression rules.
 //!
-//! # Not a delivery path
+//! # Delivery
 //!
-//! Recording a row does **not** send a push notification. Delivery stays in
-//! `PushNotificationService`, and the two are deliberately decoupled: an inbox
-//! entry is durable state, a push is best-effort.
+//! Recording a row is durable state; delivering a push is best-effort and must
+//! never fail the write. When an [`HttpPusher`](crate::push::http_pusher::HttpPusher)
+//! is attached via [`NotificationPipeline::with_http_pusher`], each recorded
+//! event is additionally POSTed to the `data.url` of every enabled `kind: "http"`
+//! pusher belonging to a current member — in a spawned task, so a slow gateway
+//! never stalls the sender.
 
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -55,12 +58,20 @@ pub struct NotificationPipeline {
     /// This server's name; users not ending in `:<server_name>` are remote and
     /// have no inbox here.
     local_server_name: String,
+    /// `kind: "http"` pusher 的投递器。`None` 时只落 inbox 不投递（测试与最小部署）。
+    http_pusher: Option<Arc<crate::push::http_pusher::HttpPusher>>,
 }
 
 impl NotificationPipeline {
     /// Builds the pipeline for a server whose local users are `@localpart:<server_name>`.
     pub fn new(push_storage: Arc<PushStorage>, local_server_name: impl Into<String>) -> Self {
-        Self { push_storage, local_server_name: local_server_name.into() }
+        Self { push_storage, local_server_name: local_server_name.into(), http_pusher: None }
+    }
+
+    /// 挂上 HTTP pusher 投递器：每条被记录的通知同时按 `data.url` 投递。
+    pub fn with_http_pusher(mut self, http_pusher: Arc<crate::push::http_pusher::HttpPusher>) -> Self {
+        self.http_pusher = Some(http_pusher);
+        self
     }
 }
 
@@ -153,6 +164,14 @@ impl EventNotificationRecorder for NotificationPipeline {
                     notified_members = count,
                     "Recorded event notifications"
                 );
+                // Delivery is best-effort and must not delay the committed write:
+                // the inbox rows are already durable, so a slow gateway would only
+                // stall the sender's HTTP request.
+                if let Some(dispatcher) = &self.http_pusher {
+                    let dispatcher = Arc::clone(dispatcher);
+                    let event = event.clone();
+                    tokio::spawn(async move { dispatcher.deliver_event(&event).await });
+                }
             }
             // The event is already committed: surfacing this as a request error
             // would report a failure for work that succeeded.

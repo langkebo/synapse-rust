@@ -656,6 +656,56 @@ fn friend_domain_indexes_keep_their_intended_shape() {
         assert_eq!(drops, 2, "{index} 需要「旧定义重建」与「无效索引清理」两个自愈分支，实际 {drops} 个");
     }
 
+    // DO 块与 CREATE INDEX 不得漂移：自愈块的判定条件必须与上面钉死的定义同向，
+    // 否则改了定义而没人改判定时，重放会「保留旧索引」或「永远判不出旧定义」。
+    let do_blocks: Vec<&str> = sql.split("DO $$").skip(1).filter_map(|rest| rest.split("END $$;").next()).collect();
+    let blocks_for =
+        |name: &str| -> Vec<&str> { do_blocks.iter().copied().filter(|block| block.contains(name)).collect() };
+
+    let sync_blocks = blocks_for("idx_events_sync_covering");
+    assert_eq!(
+        sync_blocks.len(),
+        2,
+        "idx_events_sync_covering 应只有「旧定义重建」+「无效索引清理」两个 DO 块: {sync_blocks:?}"
+    );
+    assert!(
+        sync_blocks.iter().any(|block| block.contains("pg_get_indexdef(i.indexrelid) LIKE '%INCLUDE%content%'")),
+        "sync_covering 的旧定义判定必须比对 INCLUDE 是否含 content（与上面断言的新定义同向）"
+    );
+    assert!(
+        sync_blocks.iter().any(|block| block.contains("NOT i.indisvalid")),
+        "sync_covering 必须有 indisvalid=FALSE 残骸清理分支"
+    );
+
+    // 好友列表的旧定义判定走 `indnkeyatts`（键列边界），因此新增 INCLUDE 列不会误判；
+    // 同时它要求 state_key 出现在键列里，必须与新定义一致。
+    let friend_blocks = blocks_for("idx_events_friend_list");
+    assert_eq!(
+        friend_blocks.len(),
+        2,
+        "idx_events_friend_list 应只有「旧定义重建」+「无效索引清理」两个 DO 块: {friend_blocks:?}"
+    );
+    let friend_old_def = friend_blocks
+        .iter()
+        .find(|block| block.contains("state_key"))
+        .unwrap_or_else(|| panic!("idx_events_friend_list 缺少按键列判定旧定义的 DO 块: {friend_blocks:?}"));
+    assert!(
+        friend_old_def.contains("k.ord <= i.indnkeyatts"),
+        "好友列表旧定义判定必须只看键列（indnkeyatts），否则将来加 INCLUDE 列会被误判为旧定义: {friend_old_def}"
+    );
+    assert!(
+        friend_blocks.iter().any(|block| block.contains("NOT i.indisvalid")),
+        "idx_events_friend_list 必须有 indisvalid=FALSE 残骸清理分支"
+    );
+
+    // 两个残骸清理块的存在前提是「并发建索引」：非并发建索引不会留下 indisvalid=FALSE 残骸。
+    for ddl in [sync_ddl, friend_ddl] {
+        assert!(
+            ddl.contains("CREATE INDEX CONCURRENTLY IF NOT EXISTS"),
+            "自愈块按 CONCURRENTLY 会留残骸来设计，定义必须是并发建索引: {ddl}"
+        );
+    }
+
     // 可追溯性：基线没有新增版本行，改动必须记在文件头的版本历史里。
     assert!(sql.contains("v12.0.3 (2026-11-12)"), "基线版本历史必须记录 W5 分片索引改动（B5 可追溯性）");
 }

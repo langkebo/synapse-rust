@@ -524,13 +524,27 @@ impl BurnAfterReadStorage {
         // 三个聚合都是"无关系来源的表达式"（子查询 + COALESCE）⇒ 宏一律推可空，而
         // `BurnStatsRow` 的字段是非 `Option` 的 `i64`。按 R4 断言非空：**`COALESCE(…, 0)`
         // 本身就是"谁保证非空"的答案**（最坏情况返回 0，不可能是 NULL）。
+        //
+        // B8（D17 房间级视图）：焚毁开关是**房间级**的，`get_room_settings` 取该房间
+        // 最新一行（任意成员写的）。若这里按 caller 自己的行计数，同一房间内多位成员
+        // 各写一行就会把 `rooms_enabled` 放大。这里先按房间归约到最新一行再计数，
+        // 与房间级视图保持同一口径。
         let row = sqlx::query_as!(
             BurnStatsRow,
             r#"
             SELECT
                 COALESCE((SELECT COUNT(*) FROM burn_after_read_log WHERE user_id = $1), 0) AS "total_burned!",
                 COALESCE((SELECT COUNT(*) FROM burn_after_read_pending WHERE user_id = $1 AND is_processed = FALSE), 0) AS "total_pending!",
-                COALESCE((SELECT COUNT(*) FROM burn_after_read_settings WHERE user_id = $1 AND is_enabled = TRUE), 0) AS "rooms_enabled!"
+                COALESCE((
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT DISTINCT ON (room_id) room_id, is_enabled
+                        FROM burn_after_read_settings
+                        WHERE user_id = $1
+                        ORDER BY room_id, updated_ts DESC NULLS LAST, created_ts DESC
+                    ) latest
+                    WHERE latest.is_enabled = TRUE
+                ), 0) AS "rooms_enabled!"
             "#,
             user_id,
         )
