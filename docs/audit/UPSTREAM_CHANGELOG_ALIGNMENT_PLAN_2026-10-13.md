@@ -281,7 +281,7 @@ bash scripts/quality/preflight.sh
 1. `tests/integration/snapshots/integration__api_route_snapshots_tests__versions_endpoint.snap`（追加 3 个版本）
 2. `AGENTS.md` §"Current external baselines"（`v1.1–v1.14` → **`v1.1–v1.17`**）
 3. `docs/synapse-rust/API_COVERAGE_REPORT.md`（标注该报告**尚未**按 v1.15–v1.17 重新取证）
-4. `docs/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`（保留历史快照口径，另加一行指针说明上限已移动）
+4. `docs/archive/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`（保留历史快照口径，另加一行指针说明上限已移动）
 5. `scripts/api_test/response_schemas.json` 是**探针采集存档**，**不手工改**；下次跑 `probe_responses.py` 自然刷新
 
 ### A1 记下的缺口（进入批次 B/C 的输入）

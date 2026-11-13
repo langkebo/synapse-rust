@@ -673,7 +673,7 @@ CREATE INDEX idx_refresh_tokens_user_revoked ON refresh_tokens(user_id, is_revok
 - API 覆盖度: `docs/synapse-rust/API_COVERAGE_REPORT.md`
 - 数据迁移说明: `migrations/README.md`
 - 索引清单: `migrations/INDEXES.md`
-- 遗留问题审计: `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（当前权威；历史报告见 `docs/audit/archive/`）
+- 遗留问题审计: `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（当前权威；历史报告见 `docs/archive/audit/`）
 
 ---
 
@@ -765,5 +765,5 @@ cargo audit
 | 2.3.0 | 2026-06-13 | 新增第十七节"依赖管理最佳实践"：依赖添加原则、定期检查命令、重复依赖治理策略、已消除重复依赖记录 |
 | 2.4.0 | 2026-06-20 | 新增第十七节 17.5"当前 SemVer 不兼容的深层重复依赖"：记录 11 组版本分裂的根因与消除路径；`cargo update` 统一 4 个兼容补丁 + 清理 12 个未使用传递依赖 |
 | 2.5.0 | 2026-10-06 | DOC-01 修复：重写 §1.3 目录结构为真实 workspace crate 布局（8 个成员 crate，`migrations/` 仅 1 个统一基线 SQL），修正 §7.0 `container.rs` 链接为 `synapse-services/src/container.rs` |
-| 2.5.1 | 2026-10-06 | DOC-09 连带修复：§16「遗留问题审计」指向更新为当前权威 `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（原 `LEGACY_ISSUES_REPORT_20261004.md` 已归档至 `docs/audit/archive/`），消除本地守卫 `workspace_rules_reference_paths_exist` 的失效引用 |
+| 2.5.1 | 2026-10-06 | DOC-09 连带修复：§16「遗留问题审计」指向更新为当前权威 `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（原 `LEGACY_ISSUES_REPORT_20261004.md` 已归档至 `docs/archive/audit/`），消除本地守卫 `workspace_rules_reference_paths_exist` 的失效引用 |
 | 2.5.2 | 2026-10-28 | 发布 v6.3.0：§1.1「当前版本」同步为 v6.3.0（唯一版本源仍是 `Cargo.toml` 的 `[workspace.package].version`） |

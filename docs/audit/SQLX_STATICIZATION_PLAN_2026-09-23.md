@@ -2,7 +2,7 @@
 
 > **本文档只保留三样东西**：阶段总结（§0）、**仍存在的问题**（§7）、**优化方案**（§8）。  
 > 已关闭缺陷的逐条明细与各批次执行记录（C1–C34 / W1–W5）在冻结快照  
-> [`docs/synapse-rust/archive/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md`](../synapse-rust/archive/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md)  
+> [`docs/archive/synapse-rust/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md`](../archive/synapse-rust/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md)  
 > —— 它保留原 **§7.2 / §8.x** 编号，因此代码注释与提交信息里的旧引用仍可查。  
 > 规则与门禁的唯一来源是 `AGENTS.md` 的 **R1–R13**（本文档不复制其正文）。
 
@@ -32,7 +32,7 @@
 ① 生产计数虚高、② **测试区棘轮少报违规**。引入提交 `db2ba7916`（外置 4 个超限文件的  
 测试模块），影响面 6 处（`synapse-e2ee/src/megolm/storage/db_tests.rs`）。**已修**  
 （`collect_test_gated_files` 现覆盖两种布局），完整取证见  
-[`SQLX_STATICIZATION_REVIEW_2026-10-15.md`](SQLX_STATICIZATION_REVIEW_2026-10-15.md) §4 P1/P2。
+[`SQLX_STATICIZATION_REVIEW_2026-10-15.md`](../archive/audit/SQLX_STATICIZATION_REVIEW_2026-10-15.md) §4 P1/P2。
 
 **当前实测（2026-10-15）**：
 
@@ -321,7 +321,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
   显式拒绝（`M_INVALID_PARAM`）、D-110 federation 侧 `filter` 接线上并与 C-S 侧共用解析器、  
   D-111 `RoomNetwork`（`include_all_networks` / `third_party_instance_id`）改按规范的**顶层**层级  
   判定，不再"读了但读错地方"）。
-- ⚠️ **已关闭项的去向**：`docs/synapse-rust/archive/…_HISTORY.md` 的 §7.2 按 AGENTS.md 是**冻结快照**  
+- ⚠️ **已关闭项的去向**：`docs/archive/synapse-rust/…_HISTORY.md` 的 §7.2 按 AGENTS.md 是**冻结快照**  
   （最后一批明细停在 C34 前后）⇒ C35 之后的关闭项明细一律记在本文档 **§8.3 的批次条目**与各提交  
   信息里（R13 的"单一登记处"指的是**未关闭项与结构性例外**的计数，不要求把已关闭项抄进冻结文件）。
 - 本文档**只显示**未关闭项与结构性例外；已关闭项的明细在 HISTORY §7.2（冻结，不参与当前计数），  

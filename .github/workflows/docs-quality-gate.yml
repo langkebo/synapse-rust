@@ -108,6 +108,17 @@ jobs:
         with:
           args: --base . --exclude-loopback ${{ steps.docs.outputs.files }}
 
+      # 离线断链守卫（文档清理报告 §7-4）。
+      #
+      # 与上一步的分工：lychee 判"访问得到"（外链 / HTTP 状态），需要联网；本步只判
+      # "仓库内是否真有这个文件"，所以本地改完文档可以先跑一遍，并且扫到 lychee 用
+      # `-not -path "*/archive/*"` 整体排除的归档区 —— 那里只告警，不判红。
+      #
+      # 判据：非归档区断链 ⇒ 红；归档区断链 ⇒ 只告警（归档正文是历史快照，
+      # 见 docs/archive/README.md 的免责声明）。
+      - name: Doc link targets (offline)
+        run: python3 scripts/ci/check_doc_links.py
+
       # 文档度量一致性（审计 TEST-07 / DOC-02 / DOC-09 / PERF-12 / DOC-07）。
       #
       # 这些数字（测试文件数、基线索引数）此前在四处文档里各手抄一份，代码一改就

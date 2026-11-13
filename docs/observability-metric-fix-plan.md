@@ -1,6 +1,7 @@
 # Synapse-Rust 观测面建设指南
 
-> **权威来源**：现存问题与待办见 `docs/audit/GATE_INTEGRITY_FOLLOWUP_2026-09-19.md`；
+> **权威来源**：现存问题与待办见 [`docs/audit/INDEX.md`](audit/INDEX.md)。本文档引用的
+> `GATE_INTEGRITY_FOLLOWUP_2026-09-19.md` 已随 2026-09 批次归档至 `docs/archive/audit/`；
 > 本轮（2026-09-22）的逐条核实细节见 `docs/archive/GATE_INTEGRITY_FOLLOWUP_2026-09-19_LOG.md §14.19`。
 >
 > 本文档是**建设性参考**（provisioning 陷阱、PromQL 向量匹配、比率 vs 百分位、指标名对照），

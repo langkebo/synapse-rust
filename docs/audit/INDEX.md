@@ -1,5 +1,13 @@
 # Synapse-Rust 审计文档索引
 
+> 最后更新: 2026-11-13（文档体系清理：重新标注快照/现行边界，删除 4 份已失效专题报告，
+> 归档 2026-07 的 issue tracker）
+>
+> **状态口径**：只有 `COMPREHENSIVE_AUDIT_2026-10-22.md`（living audit）、
+> `REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md`、Room v12 计划状态、
+> 测试质量/门禁四份、上游对齐与 Worker 拓扑为**现行**；其余带 2026-09/10 日期的文档
+> 都是**当时结论的快照**，不代表当前状态。与代码冲突时以代码为准。
+
 ## 📋 活跃文档（当前有效）
 
 ### 核心问题追踪
@@ -11,13 +19,13 @@
 |------|------|----------|
 | **[COMPREHENSIVE_AUDIT_2026-10-22.md](COMPREHENSIVE_AUDIT_2026-10-22.md)** | **未解决问题清单（living audit，逐轮更新；已关闭条目正文在 `archive/` 的 closed-detail）** | 2026-10-24（第七轮） |
 | **[REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md](REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md)** | **剩余问题与优化建议（第八轮复核，快照 96d64c34d）**：10 条未解决（P1×4 / P2×3 / P3×3）+ 8 条被证伪的旧结论 + 对照上游 v1.163.0 的三批方案；含"工作区函数型门禁"方法论备注 | 2026-10-29 |
-| **[UNRESOLVED_ISSUES_SUMMARY.md](UNRESOLVED_ISSUES_SUMMARY.md)** | 当前仍存问题总结（权威来源） | 2026-10-06 |
-| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-10-06 |
-| **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)** | **全面系统遗留问题排查报告（当前权威）** | 2026-10-06 |
-| **[FINAL_AUDIT_SUMMARY_20261006.md](FINAL_AUDIT_SUMMARY_20261006.md)** | **遗留问题审计最终总结报告（结项收敛；明细见全面报告）** | 2026-10-06 |
-| **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md](archive/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)** | 全面系统遗留问题排查报告（上一版，已被取代，已归档） | 2026-10-04 |
-| **[PERMISSION_RBAC_AUDIT_2026-10-05.md](PERMISSION_RBAC_AUDIT_2026-10-05.md)** | 权限/RBAC 专项审计（P0/P1 已修复） | 2026-10-05 |
-| **[FULL_SYSTEM_TEST_REPORT_2026-10-05.md](FULL_SYSTEM_TEST_REPORT_2026-10-05.md)** | 全系统测试报告 | 2026-10-05 |
+| **[UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)** | 未解决问题总览（2026-10-06 快照；头部已标 `STATUS: HISTORICAL`，仅作沿革保留，现行口径见上方 living audit 与 10-29 清单） | 🗄 历史 |
+| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-11-13 |
+| **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)** | 全面系统遗留问题排查报告（2026-10-06 基线，`project_rules.md` §16 引用） | 2026-10-06 |
+| **[FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md)** | 遗留问题审计最终总结（历史快照；明细见全面报告） | 2026-10-06 |
+| **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md](../archive/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)** | 全面系统遗留问题排查报告（上一版，已被取代，已归档） | 2026-10-04 |
+| **[PERMISSION_RBAC_AUDIT_2026-10-05.md](../archive/audit/PERMISSION_RBAC_AUDIT_2026-10-05.md)** | 权限/RBAC 专项审计（P0/P1 已修复；已归档，现行断言由 `admin_rbac_*` 守卫承接） | 📦 已归档 |
+| **[FULL_SYSTEM_TEST_REPORT_2026-10-05.md](../archive/audit/FULL_SYSTEM_TEST_REPORT_2026-10-05.md)** | 全系统测试报告（一次性快照；已归档） | 📦 已归档 |
 
 ### Room v12 合规
 
@@ -35,15 +43,15 @@
 |------|------|------|
 | **[A5_LIVE_FEDERATION_INTEROP_TESTING.md](A5_LIVE_FEDERATION_INTEROP_TESTING.md)** | A5 联邦互操作测试 | ✅ Verified (2026-09-28) |
 | **[v12-pdu-graph-fields-integration.md](v12-pdu-graph-fields-integration.md)** | PDU 图字段集成 | ✅ Active |
-| **[MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md](archive/MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md)** | Mutation 测试失败分析 | 📦 已归档 |
-| **[MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md](archive/MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md)** | Mutation 重新设计 | 📦 已归档 |
+| **[MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md](../archive/audit/MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md)** | Mutation 测试失败分析 | 📦 已归档 |
+| **[MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md](../archive/audit/MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md)** | Mutation 重新设计 | 📦 已归档 |
 
 ### MSC 与实验性功能
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
 | **[sdk-encapsulation-audit.md](sdk-encapsulation-audit.md)** | SDK 封装审计 | ✅ Active |
-| **[CAS_ROUTER_PREFIX_MISSING_2026-09-29.md](CAS_ROUTER_PREFIX_MISSING_2026-09-29.md)** | CAS 路由器前缀缺失 | ✅ Active |
+| **[CAS_ROUTER_PREFIX_MISSING_2026-09-29.md](../archive/audit/CAS_ROUTER_PREFIX_MISSING_2026-09-29.md)** | CAS 路由器前缀缺失（修复已落地，已归档） | 📦 已归档 |
 
 ### 上游对齐
 
@@ -66,22 +74,49 @@
 | **[TEST_COMPROMISE_AUDIT_2026-10-25.md](TEST_COMPROMISE_AUDIT_2026-10-25.md)** | 测试降标审计：测试基础设施 fail-open 导致 9 条安全边界用例静默假绿；覆盖率门禁三缺口（含**基线可被一次不完整 lcov 清零**）；性能验收只有报告没有断言；mock 语义漂移。**§7 是"改了什么"的一页索引**（门禁 / 缺陷 / 可测性 / 复核命令 / 0% 分流（分母订正为 32：**10 陈旧**（全部已实测非零）/ 4 真 0 / 3 `feature` 关（已补 feature 集）/ **5 无可测行** / **2 跨 crate 转发层**（已补 `&dyn` 契约测试）/ **8 已消除**） / 覆盖率车道解耦（H）/ 地板抬升 20 条（I） / 途中被证伪的十四个判断；**§3.1.3 = P2「提升到 30%」的逐文件台账**（`scripts/ci/coverage_raise_queue.json` + `check_coverage_raise_queue.py`：`target` 不是 floor，达成即删，记账起点不得高于基线；**2026-10-28 已关账** —— 三条实测 82.9 / 68.54 / 48.24 存入 `closed.measurements`，判据 9–12 钉住"删空≠关账""测到了≠基线收了"）；**§3.1.7 = 「低于基线」的两种成因分不开**（基线加 `lines_found` 且**必须与 `line_pct` 成对**（回归分支只留旧分母、老条目保持缺失）；分类器新增 `DENOM`/`LOST-HITS`，未知打 `?→N` 不填 0；迁移 608 条：417 带分母、257 收紧、0 下降、**74 个新文件刻意不写入**（否则把 70 条 `[NEW]` 洗成"不回退即可"）；§3.1.7.6 把遗留 128 条压成人看 16 条：**20 条可证**（2 零改动 + 4 纯新增 + 14 内联测试外移）+ **92 条最简解释是分母增长**（净增长，非证明）+ **16 条必须人看**（core 4），并记了一个**试过并否掉**的行数外推估计器（拿 6 条已证样本校准就破，误差来自内联测试外移）；**§3.1.7.7 = 四条 core L4 的逐行裁决**（读 lcov `DA:` 而不是看比例：`auth_discovery.rs` 7/36=19.4% 是**成功路径零测试**的真缺口，已补两条集成用例 + 两处变异自证；`login.rs` 96.9% / `device_keys/models.rs` 98.9% 判定无需动作）；**§3.1.7.8 = `admin/register.rs` 的门禁分支**（60 条未命中行全在**非默认配置**：IP 白名单 / captcha / 人工审批 / 未启用 / 验签映射 —— 这些是**授权控制**，默认关着所以从没被测过；补 9 条集成用例 + 3 处变异自证，并纠正"既有 XFF 用例其实测的是 LocalhostGuard 而非 handler 白名单"）；**§3.1.7.9 = 十二条非 core L4 的裁决**（判据多加一栏"该函数在 floor 那一刻存在吗"——结论是**没有一条是本轮引入的回归**：5 条有可定位缺口（SAML 配置脱敏 `sanitized_base_config`、`verify_device` 审计、批量停用、缓存健康度指标、login 错误分支），7 条是量化效应/口径；附两条方法论备注：`DA:` 是 `LF` 的子集；`grep` 的 BRE 竖线转义写法在本 CLI 会静默返回空））；**§3.1.4 = PR 覆盖率车道**（`pr-coverage` job + `affected_crates.py` / `run_pr_coverage.sh` / `check_changed_line_coverage.py`：只跑受影响 crate，判据是**变更行下界**而非比对基线 —— 实测 `src/bin/*` 合并 10.91–59.06% 对单腿 0.00%，比基线会常态假红）；**§3.1.3.1 = `logging.rs` 实施记录**（补测试时撞出两个真缺陷：二次安装是 panic 而非 `Err` ⇒ 调用方错误分支不可达、`RUST_LOG=` 空值让全进程静默连 `Logging initialized` 都不打）；**§3.1.7.10/11 = A 组补测与两条改判**（SAML 脱敏 4 条；`user_storage` 批量停用 + appservice 分组计数 5 条，含 1 处变异自证；`verify_device` **证伪为死代码** —— N+1 消除（`a5fbae44b`）把唯一调用点内联掉，且 `DeviceInfo` 字段全私有无构造函数 ⇒ 整个 `CrossSigningVerificationService` 无生产消费方，补测只能用模块内后门，A 组由 5 条降为 4 条；顺带修掉 census 认不出 `#[path]` 子模块的分区缺陷 —— 同一次误判让生产棘轮**假红 +15**、测试区棘轮**假绿 −15**，并浮出 `prune_tests.rs` 两条此前不可见的自建 schema DDL）；**§3.1.7.12 = A 组第 4 条**（`cache/error.rs` 的 `hit_rate`/`degradation_rate` 补 6 条 —— NaN/inf 会让告警比较全变 false、分母口径决定命中率是否击穿 `[0,100]`；变异实测红成 150%/200%；另记「新增一个测试文件牵动 5 处镜像数字」）；**`verify_device` 的处置已拍板为「接线」（2026-10-29）**：新增 `POST /_synapse/admin/v1/users/{user_id}/devices/{device_id}/verify` + `verify_device_for_user`（按路径 user_id 取设备表再定位，别人的设备一律 404），4 条集成用例 + 1 处变异自证（设备查找去掉 user 过滤 ⇒ 返回 200 且回显另一台设备）；**§3.1.7.13 = A 组最后一条（改判）**（那 6 行是 `login` 的**签名块**（`pub async fn login(` + 5 个参数行）而不是分支：lcov 里 141/174 都等于 1、函数体 142–172 **没有任何 region**（`#[tracing::instrument]` 把 body 搬进生成代码）、同一份代码在另一组合下实测 135–140 = 5 与 CI 的 0 直接矛盾、且探针 DA 集合是 CI 的超集 ⇒ 行数缺口不能当"行为未测"的证据；真缺口是它包着的指标语义：补 3 条（首次使用才注册 / 失败仍记耗时但不得计成功 / 复用句柄不清零）+ 3 处**互不重叠**的变异自证（删 else ⇒ 三条全红；计数器挪到 `result?` 前 ⇒ 只有失败路径红；每次重注册 ⇒ 只有复用那条红 `left:1/right:2`）；顺带查出 `get_profiles`/`set_displayname`/`set_avatar_url` 三个转发方法**零调用方**，与 `verify_device` 同类待决策）；**§3.1.7.14 = 新 admin 端点的 RBAC 表态**（新增写路由落进现有前缀就自动对普通 admin 开放，`admin_rbac_tests` 要求**显式**表态：按 `allowlist.rs` 的 `UserDevices` 规则登记进 `admin_rbac_write_allowlist.txt`（权限严格低于普通 admin 已能做的 `DELETE …/devices/{id}`），并重生成 `admin_rbac_decision_matrix.txt`（7 行纯新增 / 0 删除）；5/5 守卫绿）） | ✅ Active（2026-10-29 第 18 轮） |
 | **[TEST_QUALITY_FINDINGS_2026-10-28.md](TEST_QUALITY_FINDINGS_2026-10-28.md)** | 测试代码质量整改的**问题总账**：把 A 类（判据把绿判成红，8 条假红，含 pre-push 把 advisory-db 拉取失败当漏洞）、B 类（判据结构上看不到，`skipped` ≠ 绿）、C 类（门禁修对后浮出的 7 条真实缺陷）逐条列状态，再单列 **10 条现存未解决问题**（覆盖率 134+6 **已出实测分档**（2026-10-29：`LOST-HITS 3 / DROP 101 / DENOM 77` + 4 类非退化，677 文件 vs 683 基线）/ 棘轮 `max` 只上不下 / 大盘近 12 次无绿 / 门禁拆 job / `always()` 依赖前置产出 / `ROUTE_CONTRACT` 跨午夜漂移 / 行数棘轮与 worktree 互斥 / 判据仍建在日志文本上）。**§6 是这 10 条的逐条处置记录**（2026-10-28 第二轮，提交 `21881328f`）：机制化判据 2 条、归因分离 2 条、棘轮出口 1 条、CI 结构 2 条，另有 **2 条推翻原诊断**（`No files` 实为 warning 不失败；行数棘轮与 worktree 的互斥 10-23 就已修好）；**§7 = 两条刻意「不设门槛」的决定（2026-10-29 拍板）**：46 个残留测试库与 core-path 79 个 <70% 都**不加门禁** —— 前者是"上次跑崩的症状"、真实判据已在 §6.6 做过归因分离；后者 79 条里多是 feature 门控/声明文件/转发层的**口径问题**，一刀切会重演「188 文件红」。存量改走逐文件台账，core 前缀只用于标注风险面） | ✅ Active（2026-10-29） |
 
-### 其他规划文档
+### 其他规划与历史快照（2026-09 批次，结论按当时）
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
-| **[REMAINING_ISSUES_VERIFICATION_AND_OPTIMIZATION_PLAN_2026-09-25.md](REMAINING_ISSUES_VERIFICATION_AND_OPTIMIZATION_PLAN_2026-09-25.md)** | 剩余问题验证与优化计划 | ✅ Active |
-| **[ISSUE_REVIEW_2026-09-28.md](ISSUE_REVIEW_2026-09-28.md)** | 问题审查总结 | ✅ Active |
-| **[SQLX_STATICIZATION_PLAN_2026-09-23.md](SQLX_STATICIZATION_PLAN_2026-09-23.md)** | SQLX 静态化计划 | ✅ Active |
-| **[DB_REVIEW_2026-09-17.md](DB_REVIEW_2026-09-17.md)** | 数据库审查 | ✅ Active |
-| **[D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md](D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md)** | 事件报告历史统计修复计划 | ✅ Active |
+| **[REMAINING_ISSUES_VERIFICATION_AND_OPTIMIZATION_PLAN_2026-09-25.md](REMAINING_ISSUES_VERIFICATION_AND_OPTIMIZATION_PLAN_2026-09-25.md)** | 剩余问题验证与优化计划（历史快照） | 🗄 快照 |
+| **[ISSUE_REVIEW_2026-09-28.md](../archive/audit/ISSUE_REVIEW_2026-09-28.md)** | 问题审查总结（历史快照） | 🗄 快照 |
+| **[SQLX_STATICIZATION_PLAN_2026-09-23.md](SQLX_STATICIZATION_PLAN_2026-09-23.md)** | SQLX 静态化计划（仍存在的问题 + 优化方案；明细已在 `../archive/synapse-rust/`） | ✅ 现行 |
+| **[DB_REVIEW_2026-09-17.md](DB_REVIEW_2026-09-17.md)** | 数据库审查（历史快照；现行见 `DB_REVIEW_2026-10-15.md`） | 🗄 快照 |
+| **[D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md](../archive/audit/D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md)** | 事件报告历史统计修复计划（历史快照） | 🗄 快照 |
 
 ### 技术策略
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
-| **[A3_v1_deprecation_strategy.md](A3_v1_deprecation_strategy.md)** | v1 弃用策略 | ✅ Active |
-| **[P5_engineering_2026-09-11.md](P5_engineering_2026-09-11.md)** | 工程问题分类 | ✅ Active |
+| **[A3_v1_deprecation_strategy.md](A3_v1_deprecation_strategy.md)** | v1 弃用策略（v1 前缀仍在服务，策略未执行完） | ✅ 现行 |
+| **[P5_engineering_2026-09-11.md](P5_engineering_2026-09-11.md)** | 工程问题分类（被 `synapse-storage/src/test_mocks/` 引用，保留） | 快照（被引用） |
+
+### 2026-10/11 专题（方案 / 复核 / 任务卡 / 治理）
+
+> 以下各份此前未在本索引登记（存在于 `docs/audit/` 顶层但无入口）。按"结论是否仍对应当前代码"分两档。
+> 「✅ 现行」= 方案已落地或仍是当前口径；「🗄 快照」= 一次性排查结论，仅供溯源。
+
+| 文档 | 描述 | 状态 |
+|------|------|------|
+| **[DOCS_CLEANUP_REPORT_2026-11-13.md](DOCS_CLEANUP_REPORT_2026-11-13.md)** | 2026-11-13 文档体系清理报告（删除 14 / 归档 7 / 更新 20+ / 待确认 9 + 结构优化建议 + 校验结果） | ✅ 现行 |
+| **[ADMIN_RBAC_SURFACE_2026-10-21.md](ADMIN_RBAC_SURFACE_2026-10-21.md)** | 管理端口 RBAC 提权面审计（基于 299 条 `/_synapse/admin/**` 路由）；结论已进 `admin_rbac_*` 守卫 | ✅ 现行 |
+| **[WORKER_STREAM_WRITE_FORWARDING_DESIGN_2026-10-22.md](WORKER_STREAM_WRITE_FORWARDING_DESIGN_2026-10-22.md)** | Worker 流写入转发设计（W-I 第 0–5 阶段全部落地） | ✅ 现行 |
+| **[WORKER_TOPOLOGY_VERIFICATION_AUDIT_2026-10-16.md](WORKER_TOPOLOGY_VERIFICATION_AUDIT_2026-10-16.md)** | Worker 拓扑验证现状审计（见上方「Worker 与水平扩展」） | ✅ 现行 |
+| **[TEST_DB_ISOLATION_DESIGN_2026-10-20.md](TEST_DB_ISOLATION_DESIGN_2026-10-20.md)** | 测试库隔离设计（P0–P4 全部接线，待首轮全量结果） | ✅ 现行 |
+| **[W8_TASK_CARDS_2026-10-24.md](../archive/audit/W8_TASK_CARDS_2026-10-24.md)** | 依附 living audit 的 15 张任务卡（W-8 批次；已归档） | 📦 已归档 |
+| **[SQLX_STATICIZATION_REVIEW_2026-10-15.md](../archive/audit/SQLX_STATICIZATION_REVIEW_2026-10-15.md)** | SQLX 静态化计划的复核增量（主账仍为 `SQLX_STATICIZATION_PLAN_2026-09-23.md` §7；复核增量已并入主账，已归档） | 📦 已归档 |
+| **[DEPENDENCY_UPGRADE_BATCH2_2026-10-21.md](../archive/audit/DEPENDENCY_UPGRADE_BATCH2_2026-10-21.md)** | 依赖升级第二批（口径汇总见 `synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md`；已归档） | 📦 已归档 |
+| **[DB_OPTIMIZATION_PLAN_2026-10-15.md](DB_OPTIMIZATION_PLAN_2026-10-15.md)** | 数据库优化计划（取代 `DB_REVIEW_2026-09-17.md` 的现行口径） | ✅ 现行 |
+| **[BACKEND_CONTRACT_SURFACE_VERIFICATION_2026-10-19.md](BACKEND_CONTRACT_SURFACE_VERIFICATION_2026-10-19.md)** | 后端契约面核查结论 | ✅ 现行 |
+| **[BACKEND_CONTRACT_SURFACE_PLAN_REVIEW_2026-10-19.md](BACKEND_CONTRACT_SURFACE_PLAN_REVIEW_2026-10-19.md)** | 上文的计划评审（配套文档） | ✅ 现行 |
+| **[LIVE_INTEGRATION_BACKEND_FINDINGS_AUDIT_2026-10-18.md](LIVE_INTEGRATION_BACKEND_FINDINGS_AUDIT_2026-10-18.md)** | 真实集成环境后端发现项审计 | ✅ 现行 |
+| **[逐用户邀请策略提案](INVITE_PERUSER_POLICY_PROPOSAL_2026-10-16.md)**（`INVITE_PERUSER_POLICY_PROPOSAL_2026-10-16.md`） | 逐用户邀请策略提案（已按 §4 实施） | ✅ 现行 |
+| **[MIXED_MODULE_PRIVATE_ROUTES_PLAN_2026-10-08.md](MIXED_MODULE_PRIVATE_ROUTES_PLAN_2026-10-08.md)** | 混合模块私有路由治理计划（`/_matrix/vendor/v1` 迁移） | ✅ 现行 |
+| **[V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md](../archive/audit/V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md)** | Room v12 + 动画缩略图实施计划（已交付，已归档） | 📦 已归档 |
+| **[PROJECT_REMAINING_ISSUES_2026-09-14.md](PROJECT_REMAINING_ISSUES_2026-09-14.md)** | 2026-09-14 遗留问题清单（已被 10-29 清单取代） | 🗄 快照 |
+| **[REMAINING_ISSUES_SWEEP_2026-10-17.md](../archive/audit/REMAINING_ISSUES_SWEEP_2026-10-17.md)** | 2026-10-17 遗留问题清扫记录 | 🗄 快照 |
+| **[SHIT_MOUNTAIN_AUDIT_2026-10-23.md](../archive/audit/SHIT_MOUNTAIN_AUDIT_2026-10-23.md)** | 2026-10-23 存量质量问题排查（一次性） | 🗄 快照 |
+| **[TEST_FAILURE_TRIAGE_2026-10-23.md](../archive/audit/TEST_FAILURE_TRIAGE_2026-10-23.md)** | 2026-10-23 测试失败分诊记录（一次性） | 🗄 快照 |
 
 ---
 
@@ -101,12 +136,11 @@
 - 测试隔离模板与设计
 - 被取代的遗留问题报告（`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_ROUND3_20261004.md`）与已结案的 Mutation 报告（`MUTATION_6_*`，2026-10-06 归档）
 
-👉 **访问方式**: `docs/audit/archive/` 目录
+👉 **访问方式**: `docs/archive/audit/` 目录
 
-> **不在本索引范围的计划文档**：[`docs/superpowers/plans/`](../superpowers/plans/) 下的
-> 实施计划（约 36 个 `.md`）由 `gstack` 自动化工作流生成，已被 [`.gitignore:110`](../../.gitignore#L110)
-> 忽略、**不入库**，故不登记为本目录的审计文档。本索引仅覆盖 `docs/audit/` 下入仓的
-> 审计/报告/计划，以及 `archive/` 中的历史归档。
+> **不在本索引范围的计划文档**：`docs/superpowers/plans/` 下的实施计划由外部工作流在本地生成，
+> 已被 `.gitignore` 忽略、**不入库**，故不登记为本目录的审计文档。本索引仅覆盖 `docs/audit/` 下
+> 入仓的审计/报告/计划，以及 `archive/` 中的历史归档。
 
 ---
 
@@ -164,12 +198,12 @@
 
 ### 快速查阅
 
-1. **了解当前问题**: 阅读 [UNRESOLVED_ISSUES_SUMMARY.md](UNRESOLVED_ISSUES_SUMMARY.md)
+1. **了解当前问题**: 阅读 [UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)
 2. **查看整体报告**: 阅读 [COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)
-3. **查看结项总结**: 阅读 [FINAL_AUDIT_SUMMARY_20261006.md](FINAL_AUDIT_SUMMARY_20261006.md)
+3. **查看结项总结**: 阅读 [FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md)
 4. **追踪 Room v12 进度**: 查看 `ROOM_V12_*` 系列文档
 5. **联邦互操作验证**: 查看 `A5_LIVE_FEDERATION_INTEROP_TESTING.md`
-6. **权限专项**: 查看 [PERMISSION_RBAC_AUDIT_2026-10-05.md](PERMISSION_RBAC_AUDIT_2026-10-05.md)
+6. **权限专项**: 查看 [PERMISSION_RBAC_AUDIT_2026-10-05.md](../archive/audit/PERMISSION_RBAC_AUDIT_2026-10-05.md)
 
 ### 深入分析
 
@@ -371,12 +405,12 @@
 
 ### 2026-10-06
 
-- ✅ **全量测试与性能门禁运行验证（2026-10-06）**：四条 CI 测试车道 + 三个性能门禁全部 PASS——lib **6683/0**、unit **1824/0**（2 skipped）、integration **1534/0/0**（4121.50s）、e2e **20/0**（7 ignored）；计算性能门禁 `17/0/0`、Sliding Sync `33/33`（p95≈0.70–0.90ms）、分页 keyset 较 offset **10.54×**。运行中修复 1 处集成存量红（判定为**测试过时**，见下）。证据登记于 [FINAL_AUDIT_SUMMARY_20261006.md](FINAL_AUDIT_SUMMARY_20261006.md) §3.1 与全面报告 §1.5。
+- ✅ **全量测试与性能门禁运行验证（2026-10-06）**：四条 CI 测试车道 + 三个性能门禁全部 PASS——lib **6683/0**、unit **1824/0**（2 skipped）、integration **1534/0/0**（4121.50s）、e2e **20/0**（7 ignored）；计算性能门禁 `17/0/0`、Sliding Sync `33/33`（p95≈0.70–0.90ms）、分页 keyset 较 offset **10.54×**。运行中修复 1 处集成存量红（判定为**测试过时**，见下）。证据登记于 [FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md) §3.1 与全面报告 §1.5。
 - ✅ 创建 [COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)（当前权威全面报告）：
   - 基线门禁实测：clippy/deny/fmt/分层/契约/预算/ratchet 等全部通过
   - 定级：**0 个 P0、3 个 P1、26 个 P2、27 个 P3**
   - 新发现两处门禁盲区：`cargo machete` 未接入、`.sqlx` 新鲜度未校验
-- ✅ 刷新 [UNRESOLVED_ISSUES_SUMMARY.md](UNRESOLVED_ISSUES_SUMMARY.md)：
+- ✅ 刷新 [UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)：
   - 移除 5 条已解决/过时条目（事务去重、Profile、Admin 媒体、ledger、v12/v13）
   - 修正破路径；`FED-01`（send_join 缺 `event`）登记为 P1（已于同日闭环，见下）
   - 复核确认 RBAC P0-1 / P1-1 / P1-2 已修复
@@ -427,7 +461,7 @@
   - `CQ-05`（最小方案）：`resolve_membership_from` 不可解析值改 `ApiError::internal`（fail-closed）；`state_map_auth.rs` 的 `membership_of` 改 `warn!` + `None`（降级可见）
   - **结果**：§2.B「P2 级问题（26）」仅余 **`COMPAT-05`**（`pgcrypto`/`pg_trgm` 扩展前置）未闭环
 - ✅ **P3 剩余批次闭环（2026-10-06，全面报告 §8.10）**：
-  - **批 A 文档与链接卫生**：`DOC-06`（链接已在 §8.2 修正，复核确认）、`DOC-07`/`DOC-08`（`migrations/README.md` 两类断链就地修复）、`DOC-09`（归档 5 份重复报告至 `docs/audit/archive/`；v12 系列被生产代码引用故保留）、`DOC-10`（`docs/audit/INDEX.md` 补 `docs/superpowers/plans/` 说明）、`CQ-08`（迁移/索引计数口径订正：218 表 / 342 索引，`INDEXES.md` 升 v1.4.0）
+  - **批 A 文档与链接卫生**：`DOC-06`（链接已在 §8.2 修正，复核确认）、`DOC-07`/`DOC-08`（`migrations/README.md` 两类断链就地修复）、`DOC-09`（归档 5 份重复报告至 `docs/archive/audit/`；v12 系列被生产代码引用故保留）、`DOC-10`（`docs/audit/INDEX.md` 补 `docs/superpowers/plans/` 说明）、`CQ-08`（迁移/索引计数口径订正：218 表 / 342 索引，`INDEXES.md` 升 v1.4.0）
   - **批 B 代码质量与低风险安全**：`CQ-06`（`voice.rs` 裸 allow 补 `reason`；ratchet 基线 164/99 → **163/98**）、`SEC-02`（删 `cross_signing` 两处死代码 `upload_key_signature`/`upload_signatures`）、`SEC-03`（`csrf.rs` `session_id` 改 `secure_compare` 恒时比较）、`SEC-06`（`verify-security.sh` 硬编码密码改 `${PRO_PASS:-…}`）、`PERF-08`（`media_service` 构造函数改 async + `tokio::fs`，全部调用点刷 `.await`）
   - **验证**：`cargo check`（三 crate）+ `cargo check --test unit --features test-utils` 均 exit 0；clippy（lib）无告警；`.sqlx` 静态新鲜度 1357/1357 命中；allow-ratchet `OK`
   - **门禁终验补充**：`fmt` 棘轮曾因更早轮次遗留回退至 **51 处**（本轮文件仅占 2 处，已就地修正）；经用户决策执行 `cargo fmt --all` 清空全部存量并固化 `scripts/.fmt-baseline` 为 **0**，`check_fmt_ratchet.sh`、allow-ratchet（163/98）、doc-credibility 守卫（10 passed）复跑均绿
@@ -439,7 +473,7 @@
   - **验证**：`cargo check`（三 crate）exit 0；clippy（lib）无告警；`.sqlx` 静态新鲜度 **1357/1357** 命中；allow-ratchet **163/98 OK**；`fmt` 棘轮 **0/0 OK**；`doc_credibility_guard` **10 passed**；`cross_signing` 单测 **44 passed**（含新增 4 项）
   - **结果**：**§2.B 26 条 P2 全部闭环**（末项 `COMPAT-05`）；**§2.C 27 条 P3 全部处置**（21 闭环 + 6 by-design）
 - ✅ **既有编译错误排查（2026-10-06，全面报告 §8.12）**：`cargo check/clippy --all-targets` **不带** `--features test-utils` 时的 **312 errors**（`E0282×190`/`E0432×47`/`E0433×75`，`synapse-services`/`synapse-web` lib test）查明为**缺 feature 的调用假阳性**——`test_mocks` 以 `#[cfg(any(test, feature = "test-utils"))]` 门控，跨 crate 需 feature 传播。证据：带 `--features test-utils` → **EXIT=0 / 0 error**。**结论：by-design，非缺陷，不改代码**（CI/preflight/`.cargo/config.toml`/`.rust-analyzer.toml` 已一致落实该 flag）
-- ✅ **创建 [FINAL_AUDIT_SUMMARY_20261006.md](FINAL_AUDIT_SUMMARY_20261006.md)（遗留问题审计最终总结报告）**：结项收敛——0 P0 / 3 P1 / 26 P2 / 27 P3 全部闭环或 by-design，9 条历史结论证伪；汇总基线门禁全绿终态、§8.1–§8.12 闭环批次与 6 项 by-design 残余；明细指向权威全面报告，不重复
+- ✅ **创建 [FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md)（遗留问题审计最终总结报告）**：结项收敛——0 P0 / 3 P1 / 26 P2 / 27 P3 全部闭环或 by-design，9 条历史结论证伪；汇总基线门禁全绿终态、§8.1–§8.12 闭环批次与 6 项 by-design 残余；明细指向权威全面报告，不重复
 - ✅ 更新本索引：新增报告条目、刷新待处理问题表与使用指南
 
 ### 2026-10-04

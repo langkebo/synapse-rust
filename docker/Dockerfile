@@ -6,7 +6,7 @@ ARG RUST_BUILDER_IMAGE=rust:1.93.0-slim-bookworm@sha256:776861219cd851131c1cec3b
 # `--target tools`），而它让 `Base Image Scan` 永久红在 `libssl3` 的 CVE-2026-84782 上 ——
 # 实测该 pin **就是** `cc-debian12:latest` 本身（上游未重建），本仓无从修复。
 # 证据与裁决见 `docs/audit/CI_LANE_BLINDNESS_2026-10-27.md` §7.2；这条改动同时是
-# `docs/audit/archive/DOCKER_REVIEW_2026-09-19.md` P0-1/O1-1「B. 废弃」的落地。
+# `docs/archive/audit/DOCKER_REVIEW_2026-09-19.md` P0-1/O1-1「B. 废弃」的落地。
 # 2026-09-20 升 digest 清 Trivy 的 3 个 HIGH：旧 pin（2026-07-30 的 7b140f37…）里
 # libpcre2-8-0 是 10.42-1，而 DLA-4772-1 的修复版本 10.42-1+deb12u1 已在当前官方
 # 镜像内（同批还修了 liblzma5 5.4.1-1+deb12u1 → +deb12u2）。此 digest 为 index，

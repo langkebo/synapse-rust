@@ -264,9 +264,9 @@ impl ResourceManager {
 
 ## 相关文档
 
-- [SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md](../docs/audit/SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md) - 完整的根因分析
-- [SIGTERM_QUICK_REFERENCE.md](../docs/SIGTERM_QUICK_REFERENCE.md) - 快速参考手册
-- [AUDIT_SUMMARY_2026-09-12.md](../docs/audit/AUDIT_SUMMARY_2026-09-12.md) - Gate 漂移分析
+- [SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md](archive/audit/SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md) - 完整的根因分析
+- [SIGTERM_QUICK_REFERENCE.md](SIGTERM_QUICK_REFERENCE.md) - 快速参考手册
+- [AUDIT_SUMMARY_2026-09-12.md](archive/audit/AUDIT_SUMMARY_2026-09-12.md) - Gate 漂移分析
 
 ## 更新日志
 

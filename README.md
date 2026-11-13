@@ -165,11 +165,13 @@ cargo run --release
 
 - 路由契约清单（权威）：`docs/synapse-rust/ROUTE_CONTRACT.md`
 - API 覆盖率报告（vs Synapse v1.162.0）：`docs/synapse-rust/API_COVERAGE_REPORT.md`
-- 上游 Synapse 能力差距分析：`docs/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`
+- 上游 Synapse 能力差距分析：`docs/synapse-rust-vs-synapse-comparison.md` §19（现行，基线 v1.163.0）；
+  `docs/archive/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md` 为 v1.156.0 历史快照
 - 依赖升级追踪：`docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md`
 - 管理员注册指南：`docs/synapse-rust/admin-registration-guide.md`
 - room v12（MSC4304）实施计划与**实时完成度**：`docs/audit/ROOM_V12_COMPLETION_PLAN_2026-09-27.md`、`docs/audit/ROOM_V12_PLAN_STATUS_2026-09-27.md`
 - 文档索引：`docs/INDEX.md`
+- 审计/问题追踪索引：`docs/audit/INDEX.md`
 - 测试语义与 CI 门禁：`TESTING.md`
 - API 文档：由路由 ledger 生成，作 CI artifact 上传（**不入库**；本地用 `scripts/api_test/gen_client_yaml.py` 重新生成该 spec）
 - 数据库迁移指引：`migrations/README.md`

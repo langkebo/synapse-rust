@@ -14,7 +14,7 @@
 所以本脚本只在**解析规则明确**的前提下判红：
 
 * 域：受版本控制的活文件（`.rs/.sh/.py/.yml/.yaml/.md/.toml/.json/.mjs/.js`），
-  **跳过** `docs/archive/`、`docs/audit/archive/`、`.workbuddy/`（历史与笔记，允许提消失的东西）；
+  **跳过** `docs/archive/`、`docs/archive/audit/`、`.workbuddy/`（历史与笔记，允许提消失的东西）；
 * 解析顺序：① 仓库根相对；② `docker/deploy/` 相对（部署文档的默认工作目录）；
 * 命中即通过；两条都不中 ⇒ 红。**唯一允许的例外**写在 `scripts/ci/script_ref_exceptions`：
   `<引用路径>|<为什么它不必存在>`（例如"文件名本身是反例，不是引用"）。
@@ -51,7 +51,7 @@ SCANNED_SUFFIXES = (
 )
 SKIP_PREFIXES = (
     "docs/archive/",
-    "docs/audit/archive/",
+    "docs/archive/audit/",
     ".workbuddy/",
     "target/",
     "vendor/",

@@ -249,7 +249,7 @@ U-20 `7ab85a87f`（由并发会话先行并入）；U-8 `111a4df28`、U-13-R9 �
    ⚠️ **v13 不存在**：规范稳定列表止于 v12（matrix-spec `content/rooms/_index.md`）；上游
    Synapse 1.161.0 只识别 `1..12` + 三个 unstable（`org.matrix.hydra.11`、
    `org.matrix.msc3757.10/11`）；MSC4304 的 prior-art 链同样止于 v12。
-   详见 `docs/audit/V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md` §1.1。
+   详见 `docs/archive/audit/V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md` §1.1。
 7. **MSC3912 是单层语义**：只撤直接关联的子事件，不做递归；空列表不是错误（U-19 待修）。
 8. **不升 `/versions` 到 v1.16**：只补错误码，不做版本面升级。
 

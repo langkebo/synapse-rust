@@ -342,7 +342,7 @@
 | F7 | ✅ 已修复 | `docker/deploy/README.md` 漏选项、流程不符 | 中｜P2 | — |
 | F8 | ✅ 已归档 | 文档噪音：`docs/audit/*.md`=46、`docs/archive/**/*.md`=58、`docs/superpowers/plans/*.md`=36 | 低｜P3 | `docs/INDEX.md §六/§七` 已为三处目录提供入口，并声明「历史/一次性报告统一进入 `archive/`，仅溯源、不再作契约引用」「归档文档只读、不再维护」，残留为 **by-design 历史留存**；本轮补入 `superpowers/plans/` 索引项 |
 | **F9** | ✅ 已修复 | `docs/INDEX.md:32` 称 `LEDGER_EXPORT_SCHEMA.md` **不存在**，实际存在于 `docs/synapse-rust/LEDGER_EXPORT_SCHEMA.md` | 高｜**P1** | 已从「均已不存在」列表移除，并在 §二 契约索引补入正向条目 |
-| **F10** | ✅ 已修复 | `docs/synapse-rust/archive/README.md:9,12,19` 权威来源指向不存在文件（含 4 处死链），且与 `INDEX.md` 自相矛盾 | 高｜**P1** | 已改为指向现行 `docs/INDEX.md`，删除失效文件名（替代文件确不存在，内容已融入现行文档） |
+| **F10** | ✅ 已修复 | `docs/archive/synapse-rust/README.md:9,12,19` 权威来源指向不存在文件（含 4 处死链），且与 `INDEX.md` 自相矛盾 | 高｜**P1** | 已改为指向现行 `docs/INDEX.md`，删除失效文件名（替代文件确不存在，内容已融入现行文档） |
 | **F11** | ✅ 已修复 | `MSC_SEMANTICS.md` 记 MSC3912「客户端撤回不级联」，与代码矛盾（`events.rs` 在 `with_rel_types` 非空时**会**级联） | 高｜**P1** | 已订正为「单层级联、不递归、不触碰父事件」并补入代码证据 `events.rs:1134-1169` |
 | **F12** | ✅ 已修复 | `docs/sdk/` 除 README 外 111 处使用 `r0` 前缀，与代码 v3 不符 | 高｜**P1** | 已批量替换为 v3（e2ee 17、rooms 38、authentication 27、messages 29），`/_matrix/client/r0/` 零残留 |
 | **F13** | ✅ 已修复 | `issues/` 与 `E2EE_VODOZEMAC_MIGRATION.md` 多处死链 | 中｜**P2** | **部分证伪 + 修复**：`E2EE_VODOZEMAC_MIGRATION.md` 全部相对链接（含 `src/e2ee/mod.rs`、`synapse-e2ee/src/...`、`Cargo.toml`、`../../sdk/e2ee.md`）解析目标均存在，无死链；真实死链仅在 `issues/M3-ISSUE-1`、`M3-ISSUE-2` 的 `Origin` 行指向已删除的 `M3_BATCH1_EXECUTION_PLAN.md`（全库不存在），已改为纯文本并注明「原始计划文档已不再保留」，与 `issues/README.md` 口径一致 |

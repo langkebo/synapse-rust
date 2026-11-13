@@ -645,7 +645,7 @@ grep -r "event_reports/stats" /path/to/tjg/frontend
 - A′: 删 `/history`，`/stats` 改实时聚合（✅ 已实施）
 - B: 建 `event_report_history` / `event_report_stats` 两张表 + 落地三个空壳方法（未采纳：需改 schema baseline，
   且 `event_report_stats` 与 `event_reports` 数据重复 —— 仓库既有审计
-  `docs/synapse-rust/archive/REDUNDANT_TABLE_DELETION_PLAN.md` 已把该表列为冗余删除对象）
+  `docs/archive/synapse-rust/REDUNDANT_TABLE_DELETION_PLAN.md` 已把该表列为冗余删除对象）
 
 **决策因素**: 是否符合 Matrix 规范 / 业务需求 / 维护成本 / 前端依赖情况 / 仓库既有"单一实现、无兼容残渣"铁律
 

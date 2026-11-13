@@ -1,5 +1,10 @@
 # A-3: v1/v3 双前缀退役策略
 
+> **状态（2026-11-13）**：**策略未执行** —— `/v1` 前缀仍在服务，本文是 v1 退役的唯一策略依据，
+> 属**现行**文档，不因"结论尚未落地"而过期。
+> 下文「现状（2026-09-17 实测）」中的路由数是**当时快照**；当前条数一律以
+> `python3 scripts/contract/route_metrics.py` 为准（本文件不重复维护数字）。
+
 ## 现状（2026-09-17 实测）
 
 | 前缀 | 路由数 | 说明 |
@@ -85,7 +90,7 @@ Tjg 专有 v1 (60):
 
 ## 相关文档
 
-- [PROJECT_ACTUAL_ISSUES_2026-09-14.md](./archive/PROJECT_ACTUAL_ISSUES_2026-09-14.md) §18.1
+- [PROJECT_ACTUAL_ISSUES_2026-09-14.md](../archive/audit/PROJECT_ACTUAL_ISSUES_2026-09-14.md) §18.1
 - [SDK fork 审计](./sdk-encapsulation-audit.md) — SDK 已支持 v3
 
 ---

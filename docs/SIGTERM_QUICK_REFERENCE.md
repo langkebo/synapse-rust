@@ -57,8 +57,8 @@ export TEST_DB_URL=postgresql://synapse:synapse@localhost:5432/synapse_test
 
 ## 📚 相关文档
 
-- [SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md](./SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md) - 完整分析报告
-- [docs/audit/AUDIT_SUMMARY_2026-09-12.md](./AUDIT_SUMMARY_2026-09-12.md) - Gate 漂移分析
+- [SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md](archive/audit/SIGTERM_ROOT_CAUSE_ANALYSIS_2026-09-23.md) - 完整分析报告
+- [audit/archive/AUDIT_SUMMARY_2026-09-12.md](archive/audit/AUDIT_SUMMARY_2026-09-12.md) - Gate 漂移分析
 
 ## 🆘 紧急联系
 

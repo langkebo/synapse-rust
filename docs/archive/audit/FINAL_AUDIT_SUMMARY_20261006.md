@@ -107,7 +107,7 @@
 
 - **权威全面报告**：[`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)（本总结的上游来源；取代已归档的 20261004 版）
 - **权威问题清单**：[`UNRESOLVED_ISSUES_SUMMARY.md`](UNRESOLVED_ISSUES_SUMMARY.md)（当前仍存问题）
-- **安全专项**：[`PERMISSION_RBAC_AUDIT_2026-10-05.md`](PERMISSION_RBAC_AUDIT_2026-10-05.md)（其 P0/P1 已复核为已修复）
+- **安全专项**：[`PERMISSION_RBAC_AUDIT_2026-10-05.md`](archive/PERMISSION_RBAC_AUDIT_2026-10-05.md)（其 P0/P1 已复核为已修复）
 - **索引**：[`INDEX.md`](INDEX.md)
 
 **后续唯一持续项**：文档防漂移门禁仍覆盖过窄（`DOC-11` 已扩容，但无法完全自动拦截回归），需在后续新增/变更权威文档时维持人工核对。

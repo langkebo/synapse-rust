@@ -459,7 +459,7 @@ Target: distroless/cc-debian12
 
 #### 处置：删死路径，而不是压制
 
-`docs/audit/archive/DOCKER_REVIEW_2026-09-19.md` 的 P0-1 / O1-1 早就给过两条路：
+`docs/archive/audit/DOCKER_REVIEW_2026-09-19.md` 的 P0-1 / O1-1 早就给过两条路：
 「A. 让 `runtime-distroless` 真能跑」或「B. 明确废弃、删掉 Stage 2/3」。当时取了 A，
 但**随后没有任何构建/部署入口接上它**，于是它以"永久红门禁"的形式还了债。
 

@@ -846,7 +846,7 @@ async fn handle_profile_update_edu(
 /// to reconstruct a delayed event (`device_id`/`event_type`/`content`/`delay_ms`
 /// are absent). Persisting it would require inventing protocol fields outside
 /// MSC4140, so this handler deliberately stops at validation + acknowledgement.
-/// See `docs/audit/archive/LEGACY_ISSUES_REPORT_20261004.md` (A1).
+/// See `docs/archive/audit/LEGACY_ISSUES_REPORT_20261004.md` (A1).
 #[allow(clippy::unused_async)] // intentionally validate-only: there is nothing to persist
 async fn handle_delayed_event_edu(
     ctx: &FederationContext,

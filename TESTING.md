@@ -151,7 +151,7 @@ TEST_FILES_UNIT=137
 | 端到端测试 | `tests/e2e/*.rs` | ⚠️ **默认不验证端到端行为**（见下方注） | 真实 E2E 需 `E2E_RUN=1` + 运行中的服务 |
 
 > ✅ **CI 的 lib 步骤已覆盖 workspace（2026-09-12 修复）**
-> （原缺口记录见 `docs/audit/P5_ci_test_scope_gap_2026-09-11.md`）：
+> （原缺口记录见 `docs/archive/audit/P5_ci_test_scope_gap_2026-09-11.md`）：
 >
 > | 范围 | 测试数 |
 > |---|---|
@@ -547,7 +547,7 @@ GitHub Actions 中已将 Criterion 基准与 `performance_manual` 分离；后�
 > ⚠️ **为什么删掉了原来的 P95 数字**
 >
 > 本节此前声明三组目标（搜索 P95≤500ms、同步 P95≤1000ms、DB 查询 P95≤100ms）。
-> 实测核查（`docs/audit/P4_performance_baseline_2026-09-11.md` §5.1）发现：
+> 实测核查（`docs/archive/audit/P4_performance_baseline_2026-09-11.md` §5.1）发现：
 >
 > 1. **没有任何执行者** —— 没有测试断言它们，没有 CI 步骤读取它们；
 > 2. 代码里唯一存在的阈值是 `sliding_sync_perf_gate.sh` 的 **5000ms**，
@@ -642,7 +642,7 @@ bash scripts/ci/run_complement_tests.sh TestRegisterLogin
 |-----|------|---------|
 | 纯计算基准均值 | Criterion `mean`（state resolution / auth chain / membership 转移） | `scripts/ci/compute_perf_gate.sh`（上限写在脚本内，约 10× 基线） |
 | sliding sync P95 | 长轮询热路径的 p95 延迟 | `scripts/ci/sliding_sync_perf_gate.sh`（需 Postgres） |
-| P95/P99 延迟 | 95%/99% 请求的响应时间 | ⬜ **未设门禁**：仅在采集到的基线上人工比对，见 `docs/audit/P4_performance_baseline_2026-09-11.md` §4 |
+| P95/P99 延迟 | 95%/99% 请求的响应时间 | ⬜ **未设门禁**：仅在采集到的基线上人工比对，见 `docs/archive/audit/P4_performance_baseline_2026-09-11.md` §4 |
 | 吞吐量 | 每秒处理的请求数 | ⬜ 未设门禁（同上） |
 | 错误率 | 失败请求的比例 | ⬜ 未设门禁（同上） |
 
@@ -758,7 +758,7 @@ cargo test --test unit --features test-utils placeholder_scan_tests
 | 功能模块 | 测试场景 | 预期结果 |
 |---------|---------|---------|
 | 用户认证 | 注册→登录→修改密码 | 全部成功 |
-| 用户目录 | 搜索→列表→分页 | 功能性通过（延迟基线见 `docs/audit/P4_performance_baseline_2026-09-11.md` §4，**无门禁**） |
+| 用户目录 | 搜索→列表→分页 | 功能性通过（延迟基线见 `docs/archive/audit/P4_performance_baseline_2026-09-11.md` §4，**无门禁**） |
 | 房间功能 | 创建→加入→发送消息 | 状态正确 |
 | 好友系统 | 发送请求→接受→删除 | 状态同步 |
 | 事件举报 | 提交举报→更新分数 | 数据正确 |
@@ -939,7 +939,7 @@ bash scripts/cleanup_test_schemas.sh --apply
 > 小时。直接重建测试库（`DROP DATABASE` + `CREATE DATABASE` + 重放迁移）是秒级
 > 的，且能一次性绕过 `max_locks_per_transaction` 限制。
 >
-> 完整报告与实测原始输出：`docs/audit/P5_test_schema_accumulation_2026-09-12.md`。
+> 完整报告与实测原始输出：`docs/archive/audit/P5_test_schema_accumulation_2026-09-12.md`。
 
 #### ✅ 自动回收现状（2026-10-03 复核，口径已更新）
 
@@ -984,8 +984,8 @@ bash scripts/cleanup_test_schemas.sh --apply
 
 ## 十、相关文档
 
-- [API错误文档](docs/api-error.md)
-- [安全审计文档](docs/audit/P1_security_2026-09-10.md)
+- [审计与测试报告索引](docs/audit/INDEX.md)
+- [CI 安全评级](docs/security/ci-security-grading.md)
 - [部署运维手册](docker/deploy/README.md)
 
 ---
@@ -993,7 +993,7 @@ bash scripts/cleanup_test_schemas.sh --apply
 ## 当前约束
 
 - 不再在本文件中给出“457/457”“100% 通过”“E2E 默认已通过”这类脱离当前证据的静态结论
-- 当前测试状态、验证强度与发布判断，必须回指 `docs/INDEX.md` 和 `docs/INDEX.md`
+- 当前测试状态、验证强度与发布判断，必须回指 `docs/INDEX.md` 和 `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md`
 
 ## 修订历史
 

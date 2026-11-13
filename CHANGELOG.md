@@ -192,7 +192,7 @@
 
 > 🚧 **预发布基线**。CI 全绿、`cargo clippy -D warnings` 0 错误 0 警告、
 > `cargo check --all-features --locked` 0 错误。
-> 关联基线：[`COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md`](./docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md)。
+> 关联基线：`docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md`（该报告已在 2026-11 文档清理中移除，历史结论见 `docs/audit/INDEX.md`）。
 
 ### Added（新增）
 
@@ -381,7 +381,7 @@
 
 | 文档 | 用途 |
 |------|------|
-| [`docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md`](./docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md) | 全面审查报告（本 changelog 的依据） |
+| `docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md` | 全面审查报告（本 changelog 的依据；已于 2026-11 文档清理中移除） |
 | [`docs/INDEX.md`](./docs/INDEX.md) | 文档导航中枢 |
 | [`README.md`](./README.md) | 项目门面 |
 | `Cargo.toml` | 当前版本号机器源 |

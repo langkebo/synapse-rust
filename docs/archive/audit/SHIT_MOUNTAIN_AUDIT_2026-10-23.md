@@ -129,7 +129,7 @@ self.storage.add_history(job_name, "completed", ...).await.ok(); // ← 吞
 grep -rn "pickle_persist" . | grep -v '\.worktrees' | grep -v '^./target'
 # docker/deploy/prometheus/alerting-rules.yml:331   expr: rate(megolm_vodozemac_pickle_persist_errors_total[5m]) > 0
 # docker/deploy/prometheus/recording-rules.yml:105  同上
-# docs/synapse-rust/archive/E2EE_VODOZEMAC_MIGRATION.md:445  （计划文档里列的「待加指标」）
+# docs/archive/synapse-rust/E2EE_VODOZEMAC_MIGRATION.md:445  （计划文档里列的「待加指标」）
 # 没有任何 .rs 发射点
 ```
 

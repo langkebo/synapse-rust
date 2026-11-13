@@ -1298,7 +1298,7 @@ git ls-files '*.rs' | grep -vE '(^|/)tests?/|/tests?\.rs$|_tests\.rs$|^tests/' \
 - **位置**：`migrations/00000000_unified_schema_v12.sql:4418`（建表）；`synapse-storage/src/user/storage.rs:1468-1550`（`lock_user`/`unlock_user`/计数/列表）
 - **证据**：生产调用方**只有** `synapse-storage/src/test_mocks/mod.rs:53` 与 `db_tests.rs`、`user_store_fake.rs`；服务层 `user_lock_service` 已在"审查 #23"中删除（`synapse-services/src/wiring/extensions.rs:16-17` 自述）。
 - **影响**：一张有写入语义（行锁）却无人调用的表，加一套完整的存储 API，构成"半删除"状态；后来者会以为存在并发用户锁机制。
-- **建议**：按 `docs/synapse-rust/archive/REDUNDANT_TABLE_DELETION_PLAN.md` 的先例走"先删调用 → 观察窗口 → 删表 + 删方法"。
+- **建议**：按 `docs/archive/synapse-rust/REDUNDANT_TABLE_DELETION_PLAN.md` 的先例走"先删调用 → 观察窗口 → 删表 + 删方法"。
 - **状态：已删除（2026-10-23，W6 批次 4）**。原文记 4 个方法，**实测 5 个**：`lock_user`/`unlock_user`/`is_user_locked`/`get_active_user_lock`/`get_locked_users`，连同 `LockedUser` 模型、基线 SQL 的建表块与 2 个索引、`UserStore` trait、`UserStorage` 实现/转发、`user_store_fake` 与 `db_tests` 的对应用例一并移除。**观察窗口压缩进同一提交**：本轮已逐点核实生产调用方为 0（唯一命中是 `test_mocks`/`db_tests`/`user_store_fake`，且服务层 `user_lock_service` 早已删除），再挂一个空观察期不会产生新信息。
 
 #### RD-22（P3）`users` 三个密码生命周期列生产零读取

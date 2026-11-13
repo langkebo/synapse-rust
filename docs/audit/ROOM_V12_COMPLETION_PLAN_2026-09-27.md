@@ -196,7 +196,7 @@
 
 | 文件 | 要不要改 | 一句话结论 |
 |---|---|---|
-| `docs/audit/V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md` | **要改** | L18 把 `MSC4239` 当 v12 定义（错，那是 v11 release），L41 的"差距：无（v12 已完全对齐上游）"与 L594-599 的"✅"是**过度声明**，须改为 MSC4304 四项未实现；**注意**：该文件的更正已在未合并分支 `docs/room-version-12-13-correction`（worktree `.worktrees/roomver-docs`，commit `d3a12ca73`），本分支基线**没有**那些更正 ⇒ **不要在本计划中改它**，合并后不冲突但需与本计划同步 |
+| `docs/archive/audit/V12_ROOM_VERSION_AND_ANIMATED_THUMBNAIL_IMPLEMENTATION_PLAN.md` | **要改** | L18 把 `MSC4239` 当 v12 定义（错，那是 v11 release），L41 的"差距：无（v12 已完全对齐上游）"与 L594-599 的"✅"是**过度声明**，须改为 MSC4304 四项未实现；**注意**：该文件的更正已在未合并分支 `docs/room-version-12-13-correction`（worktree `.worktrees/roomver-docs`，commit `d3a12ca73`），本分支基线**没有**那些更正 ⇒ **不要在本计划中改它**，合并后不冲突但需与本计划同步 |
 | `docs/audit/REMAINING_ISSUES_VERIFICATION_AND_OPTIMIZATION_PLAN_2026-09-25.md` | **要改** | U-11（L184）把"v12 升 stable"记为"已修复"、L227-228/L284 仍写"v12/v13 仍 parse-only…放开前必须逐项复核"，与现状（已放开创建）矛盾，须改写为"已声明 stable/default 但四项 MSC 未实现" |
 | `docs/audit/CURRENT_ISSUES_AND_PLAN.md` | **要改** | ❌7（L92-97）只讲 v13 parse-only，**漏掉 v12 的过度声明**；应新增一条 ❌ |
 | `docs/audit/AUDIT_SUMMARY_2026-09-12.md` | **要改** | L8/L79/L83/L157/L212 记录的"v12/v13 降级为 parse-only / ✅ 已解决（fail-safe）"已被 O-1 反转，需加 superseded 横幅 |

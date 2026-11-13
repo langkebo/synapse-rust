@@ -168,7 +168,7 @@
 > （总数一致，仅归属不同），故本版三口径**以「全部」列为准**，分桶列按现配方重算。
 > ② 同步刷新 §1.1 表、差额注、§八配方注释值、§九时效行与页脚。
 > ③ 新增回归门禁 `check_client_prefix_vendor_twins`（判据：client 前缀 ∩ vendor 孪生 ⇒ 必须删除或在
-> `MSC_KEEP` 登记）+ `mutation#9`，见 `docs/后端冗余清除与功能完善优化方案-2026-10-08.md` §3 Batch 2。
+> `MSC_KEEP` 登记）+ `mutation#9`，见 `docs/audit/后端冗余清除与功能完善优化方案-2026-10-08.md` §3 Batch 2。
 > ④ ~~⚠️ **§二（Client）/ §三（Admin）分类表仍停留在 v1.11 口径**~~ —— **v1.20 已作废**（规则已入库，见页首）。
 > 本轮**不重算**任何 MSC/功能判定（§五/§六/§七 沿用 v1.11）。
 
@@ -238,7 +238,7 @@
 
 > 🚨 **对历史版本的纠正**：v1.3 及更早版本声称"HEAD 真实注册路由条目约 **883**"、"Client ~237 / Admin ~174 / 总计 ~411"。
 > 883 与 237/174 均**无机器来源**，且与 2026-09-21 的 `ROUTE_CONTRACT.md` 不符。本版一律改为上表实测值。
-> （同批次缺陷亦记录在 [`docs/audit/COMPARISON_REPORT_REVIEW_2026-09-22.md`](../audit/COMPARISON_REPORT_REVIEW_2026-09-22.md) §2/§3。）
+> （同批次缺陷亦记录在 [`docs/audit/COMPARISON_REPORT_REVIEW_2026-09-22.md`](../archive/audit/COMPARISON_REPORT_REVIEW_2026-09-22.md) §2/§3。）
 
 ### 1.2 分类归属规则
 
@@ -622,7 +622,7 @@
 ## 七、优化建议
 
 > 原则：**不做人日估算**；每条给"现象 → 动作 → 验收判据"。与
-> [`docs/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md`](../audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md)
+> [`docs/archive/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md`](../archive/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md)
 > 和 [`PROJECT_REMAINING_ISSUES_2026-09-14.md`](../audit/PROJECT_REMAINING_ISSUES_2026-09-14.md) 交叉引用，**本文档不新开 backlog**。
 
 ### A. 文档可信度（本文档自身）
@@ -739,10 +739,10 @@ grep -rn 'redact_event_content\|cascade_redact_related_events' --include='*.rs' 
 |---|---|---|
 | [`ROUTE_CONTRACT.md`](./ROUTE_CONTRACT.md) | **路由机器权威**（逐模块 `(method, path)`） | 随每次契约链生成；条数一律取 `route_metrics.py`，不在此手抄 |
 | [`MSC_SEMANTICS.md`](./MSC_SEMANTICS.md) | **MSC 编号语义唯一真相源**（含"借用编号"登记） | 2026-09-14 |
-| [`ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`](./ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md) | 对标 v1.156.0 的功能级差距分析（历史快照；现行上游基线 **v1.162.0** 即本文档） | 2026-07-28 |
-| [`../audit/COMPARISON_REPORT_REVIEW_2026-09-22.md`](../audit/COMPARISON_REPORT_REVIEW_2026-09-22.md) | 对 `synapse-rust-vs-synapse-comparison.md` 的复核（含 v1.157–1.161 逐条实测） | 2026-09-22 |
-| [`../audit/2026-09-23-msc3912-cascade-redaction.md`](../audit/2026-09-23-msc3912-cascade-redaction.md) | MSC3912 关系性级联撤回的实现说明（§5.2 / §6.2 引用） | 2026-09-23 |
-| [`../audit/D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md`](../audit/D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md) | D-12（`event_reports` `/history` 删除 + `/stats` 静态聚合）的收口记录 —— **§三「安全 −1」的来源** | 2026-09-25 |
+| [`ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`](../archive/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md) | 对标 v1.156.0 的功能级差距分析（历史快照；现行上游基线 **v1.162.0** 即本文档） | 2026-07-28 |
+| [`../audit/archive/COMPARISON_REPORT_REVIEW_2026-09-22.md`](../archive/audit/COMPARISON_REPORT_REVIEW_2026-09-22.md) | 对 `synapse-rust-vs-synapse-comparison.md` 的复核（含 v1.157–1.161 逐条实测） | 2026-09-22 |
+| [`../audit/archive/2026-09-23-msc3912-cascade-redaction.md`](../archive/audit/2026-09-23-msc3912-cascade-redaction.md) | MSC3912 关系性级联撤回的实现说明（§5.2 / §6.2 引用） | 2026-09-23 |
+| [`../audit/D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md`](../archive/audit/D-12_EVENT_REPORT_HISTORY_STATS_FIX_PLAN.md) | D-12（`event_reports` `/history` 删除 + `/stats` 静态聚合）的收口记录 —— **§三「安全 −1」的来源** | 2026-09-25 |
 | [`../audit/PROJECT_REMAINING_ISSUES_2026-09-14.md`](../audit/PROJECT_REMAINING_ISSUES_2026-09-14.md) | 仓库级「现存问题清单」（本文档 §七 的建议归口于此，不新开 backlog） | 2026-09-14（主线基线；`opt/consolidated` 差异见其 §20 之后追加的轮次） |
 | [`LEDGER_EXPORT_SCHEMA.md`](./LEDGER_EXPORT_SCHEMA.md) | ledger 导出格式与 SDK 契约同步口径 | — |
 

@@ -11,9 +11,9 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 - Format check: `cargo fmt --all` before every commit — the **real CI gate** is `./scripts/check_fmt_ratchet.sh` (ratchet, baseline 0, both `current > baseline` and `current < baseline` fail). It counts **standalone `rustfmt --check`'s `Diff in` blocks**: one file can contribute several (measured: two disjoint hunks in one file = 2), and `cargo fmt -- --check` prints no such marker at all — which is exactly why the old counter reported `current=0` for 56 unformatted files across 21 CI runs. After `cargo fmt --all` you are at `current=0=baseline` and pass.
 - Clippy (CI runs both matrix entries — `features-args` empty and `--all-features`): `SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils [--all-features] --locked -- -D warnings`. `--all-targets` covers test code workspace-wide; the old gap (CI checked only `-p synapse-services --tests`) was closed in `ci.yml:301`. **第三条入口（CODE-01）**：`--workspace --lib --bins --all-features … -- -D warnings -D clippy::unreachable` —— 只作用于**会进产物**的代码，禁 `unreachable!()` 这类 panic 宏；三处副本（ci.yml / `.githooks/pre-push` / `preflight.sh --clippy`）由 `tests/unit/ci_test_scope_tests.rs::production_code_denies_unreachable_macro` 守着，删任一处即红。
 - Doc tests: `cargo test --doc --locked` — ⚠️ **this is currently an empty gate** (root crate has 0 doc tests; workspace-wide there are only 4 and all are `#[ignore]`d). A real rustdoc-only compile error (E0106) once shipped green through this gate. Prefer `cargo test --doc --locked --workspace` when touching doc examples, and note rustdoc catches lifetime elision errors that `cargo check`/`clippy` miss entirely.
-- Full test suite: `cargo test --workspace --all-features --locked -- --test-threads=4` — ⚠️ `--workspace` 不可省：root `Cargo.toml` 没有 `default-members`，从 root 跑不带 `--workspace` 的 `cargo test` **只执行 root package 自己的 target**，8 个 workspace member 的 lib 单测一个都不跑（2026-09-22 实测：漏掉 **6139** 个用例，比它实际跑的 3308 还多，等于给出"全量绿"的假结论）。CI 同款入口是下一行的 `scripts/ci_backend_validation.sh`（其 lib 批次本就是 `--workspace --lib`）。判据见 `docs/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §5。
+- Full test suite: `cargo test --workspace --all-features --locked -- --test-threads=4` — ⚠️ `--workspace` 不可省：root `Cargo.toml` 没有 `default-members`，从 root 跑不带 `--workspace` 的 `cargo test` **只执行 root package 自己的 target**，8 个 workspace member 的 lib 单测一个都不跑（2026-09-22 实测：漏掉 **6139** 个用例，比它实际跑的 3308 还多，等于给出"全量绿"的假结论）。CI 同款入口是下一行的 `scripts/ci_backend_validation.sh`（其 lib 批次本就是 `--workspace --lib`）。判据见 `docs/archive/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §5。
 - Local CI run (⚠️ **not** the CI entrypoint): `bash scripts/ci_backend_validation.sh` — it runs `ci.yml`'s three nextest batches **verbatim** (lib / unit / integration at `--test-threads 4`), so it cannot drift from CI. The former second implementation `scripts/run_ci_tests.sh` was deleted (sweep A13; it still ran the 4 CI-unstable manual perf smokes via `--ignored`). For what CI actually runs, read `ci.yml` / `TESTING.md`.
-- Git hooks (version-controlled under `.githooks/`): enable **once per clone** with `git config core.hooksPath .githooks` — without that setting the files in `.githooks/` **never execute** (the active default is `.git/hooks`, which held only `*.sample`). `pre-commit` blocks on `./scripts/check_fmt_ratchet.sh` (the CI gate itself, so a local pass means a CI pass; whole-tree, not staged-only), skips the multi-minute clippy stage unless `SYNAPSE_PRECOMMIT_CLIPPY=1`, and keeps cargo-audit advisory. `pre-push` blocks on the CI-shaped clippy (`SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings`) and then keeps the original cargo-deny advisories check. Emergency bypass: `git commit --no-verify` / `git push --no-verify`. **判据**：2026-09-22 的事故正是"hook 早已写好但从未启用"—— 两次提交在没跑格式化的前提下入库，fmt 债务 0 → 49 → 106、违规文件 4 → 7 个，CI 变红；随后两轮又各自入库了**从未在 `--all-features` 下编译过**的测试（CI 的 blocking lib 批次两次直接 exit 101）。格式由 `pre-commit` 拦，编译由 `pre-push` 拦 —— 两者都是 CI 的同一实现，因此本地过 = CI 过（见 `docs/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §7）。
+- Git hooks (version-controlled under `.githooks/`): enable **once per clone** with `git config core.hooksPath .githooks` — without that setting the files in `.githooks/` **never execute** (the active default is `.git/hooks`, which held only `*.sample`). `pre-commit` blocks on `./scripts/check_fmt_ratchet.sh` (the CI gate itself, so a local pass means a CI pass; whole-tree, not staged-only), skips the multi-minute clippy stage unless `SYNAPSE_PRECOMMIT_CLIPPY=1`, and keeps cargo-audit advisory. `pre-push` blocks on the CI-shaped clippy (`SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings`) and then keeps the original cargo-deny advisories check. Emergency bypass: `git commit --no-verify` / `git push --no-verify`. **判据**：2026-09-22 的事故正是"hook 早已写好但从未启用"—— 两次提交在没跑格式化的前提下入库，fmt 债务 0 → 49 → 106、违规文件 4 → 7 个，CI 变红；随后两轮又各自入库了**从未在 `--all-features` 下编译过**的测试（CI 的 blocking lib 批次两次直接 exit 101）。格式由 `pre-commit` 拦，编译由 `pre-push` 拦 —— 两者都是 CI 的同一实现，因此本地过 = CI 过（见 `docs/archive/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §7）。
 - ⚠️ **`CARGO_TARGET_DIR` 不得在两个 `git worktree` 之间共享。** 实测（2026-09-26）：两个 worktree
   指向同一个 `target/` 时，cargo 会**跨树复用产物** —— 主树的 `synapse-web`（新签名）与
   本树的 `tests/unit/*`（旧调用点）被链在一起，报出 **9 处 E0061**，而报错注释里的
@@ -134,7 +134,7 @@ start the stack **by these service names**) and `docker/deploy/docker-compose.ym
 在 **prepare 阶段**就报 22P02 导致整条 DAG 写入必败）。
 
 > **唯一登记处**：`docs/audit/SQLX_STATICIZATION_PLAN_2026-09-23.md` **§7**（**只登记未关闭项
-> 与结构性保留**；已关闭项的明细在 `docs/synapse-rust/archive/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md`
+> 与结构性保留**；已关闭项的明细在 `docs/archive/synapse-rust/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md`
 > 的 §7.2，冻结不再更新）。新发现的问题追加到 §7；状态计数也以 §7 表为准 —— 不要在别处再开第二份清单。
 
 本节规则的目标：**别再制造新的同类缺陷，也别让已经修好的面退化。**
@@ -351,7 +351,7 @@ python3 scripts/ci/check_trait_ratchet.py
 
 - **红着的门禁等于没有门禁**。新增/修改任何守卫、棘轮、脚本，都要**用故意制造的违规证明它
   会失败**，并把该实验写进提交信息或 `docs/audit/SQLX_STATICIZATION_PLAN_2026-09-23.md`
-  （历史批次记录在 `docs/synapse-rust/archive/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md` 的 §8.x）
+  （历史批次记录在 `docs/archive/synapse-rust/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md` 的 §8.x）
   —— 本战役一共撞到 **5 次门禁失效**
   （3 次红：D-50 / D-52 / D-56；2 次假绿：D-51 / D-57），其中两次是**长期存在**的。
 - 遇到与本批无关的**既有红门禁**：按"先修再转"**独立提交**修掉，不得绕过、不得加
@@ -382,7 +382,7 @@ python3 scripts/ci/check_trait_ratchet.py
 （已修 / 部分已修 / 未修 / 结构性保留 / 文档级），不要在别处另算一套 ——
 双份计数已导致过 D-16 型漂移。
 缺陷关闭后，其逐条明细移入
-`docs/synapse-rust/archive/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md` 的 §7.2，
+`docs/archive/synapse-rust/SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md` 的 §7.2，
 **§7 只保留未关闭项与结构性保留**（关闭项不再占正文篇幅，但仍可在 HISTORY 里按编号查到）。
 
 ## High-level architecture
@@ -479,7 +479,7 @@ The codebase generally follows `route (synapse-web/src/) -> service (synapse-ser
 - For test expectations and gate definitions, use `TESTING.md` as the current source for what counts as main gate vs extended/manual verification.
 - For current capability/status documents, start from the docs index in `README.md` under `docs/synapse-rust/`.
 - This repository is broad and heavily modularized; when changing behavior, confirm all three layers affected by the feature: route, service, and storage.
-- For the current Matrix/Synapse gap analysis and phased optimization backlog, start from `docs/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md`.
+- For the current Matrix/Synapse gap analysis, start from `docs/synapse-rust-vs-synapse-comparison.md` §19（上游 v1.163.0 对照）；2026-09 的分阶段优化 backlog `docs/archive/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md` 仅为历史快照。
 - Keep route declarations in sync with `synapse-web/src/routes/route_ledger.rs` and the route manifests. New routes should have manifest entries and duplicate-route coverage.
 - If a test requires Postgres setup and hangs in local integration setup, first run the same target with `--no-run` to distinguish compile failures from environment blockers.
 - **Format debt is at zero and the CI ratchet is strict (`baseline=0`, both increase AND decrease fail).** Run `cargo fmt --all` before every commit rather than avoiding it — with debt at 0 there is no drift to "hide", and a stale format will fail CI. After large multi-file changes, always verify with `./scripts/check_fmt_ratchet.sh`.

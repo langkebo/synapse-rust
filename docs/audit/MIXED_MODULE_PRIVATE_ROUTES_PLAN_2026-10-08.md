@@ -4,9 +4,9 @@
 > **基线**：`main` @ `86b44d65c`（2026-10-08）  
 > **上游基准**：Matrix Client-Server API（稳定端点集）+ 项目自述的私有面规范位  
 > `/_matrix/vendor/v1`（`synapse-web/src/routes/assembly.rs:93-98`）  
-> **关联**：[`后端冗余清除与功能完善优化方案-2026-10-08.md`](../后端冗余清除与功能完善优化方案-2026-10-08.md) §3 Batch 4、  
+> **关联**：[`后端冗余清除与功能完善优化方案-2026-10-08.md`](后端冗余清除与功能完善优化方案-2026-10-08.md) §3 Batch 4、  
 > [`前缀命名空间治理方案-2026-10-08.md`](../前缀命名空间治理方案-2026-10-08.md)、  
-> [`UNRESOLVED_ISSUES_SUMMARY.md`](./UNRESOLVED_ISSUES_SUMMARY.md)  
+> [`UNRESOLVED_ISSUES_SUMMARY.md`](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)  
 > **方法**：先取证再动手。每条给「判据 + 路径证据 + 复现命令」；每批给「删除/迁移后能力由谁承接」与「变异自证」。
 
 ---

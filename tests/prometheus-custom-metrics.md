@@ -711,7 +711,6 @@ datasources:
 ## 🔗 相关文档
 
 - [load-test-problem-report.md](../tests/load-test-problem-report.md) - 负载测试问题分析
-- [prometheus-bottleneck-diagnosis](../../skills/prometheus-bottleneck-diagnosis/SKILL.md) - Prometheus 瓶颈诊断技能
 - [Grafana Dashboard Guidelines](https://grafana.com/docs/grafana/latest/dashboards/)
 
 ---

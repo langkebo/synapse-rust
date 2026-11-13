@@ -3,7 +3,7 @@
 > 项目：synapse-rust v6.2.0（Rust Matrix homeserver，Cargo workspace，~10 万行）
 > 报告日期：2026-10-06
 > 基准：Synapse v1.163.0 / Matrix Spec v1.15（v12 房间版本）
-> 上一版全面报告：[`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`](archive/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)（已归档）
+> 上一版全面报告：[`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`](../archive/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)（已归档）
 > 排查手段：**静态代码审查 + 现有门禁/扫描**（clippy、cargo deny/audit、machete、ci 脚本、安全扫描）；**未**执行全量测试与性能基准
 > 结论摘要：**未发现未修复的 P0**；确认或新发现 **3 个 P1**（已于 2026-10-06 全部闭环，见 §8.1/§8.2）、**26 个 P2**（另列依赖卫生 `DEAD-01`，已于 2026-10-06 闭环，见 §8.3）、**28 个 P3**（含 2026-10-27 补登记的 `DOC-24`，此前被正文引用却无条目，见 §8.14）；复核推翻（证伪/已修复）**9 条**历史遗留结论。
 
@@ -96,7 +96,7 @@
 - **严重程度**：P1（联邦互操作 / 协议合规）
 - **描述**：`/send_join` 的两个版本响应体只有 `origin` / `room_id` / `event_id` / `state` / `auth_chain`，**缺少规范要求的 `event`**（即已签名的 m.room.member join PDU 正文）。代码在 `re_sign_pdu_locally` 后**确实签了**事件，却未把它放进响应。
 - **影响范围**：远端（发起入群）服务器无法取得/校验 join 事件 PDU，可能拒绝完成入群流程或 DAG 断裂 → 跨服入群互操作失败。
-- **证据**：[join.rs v1 响应](../../synapse-web/src/routes/federation/membership/join.rs#L229-L235)、[join.rs v2 响应](../../synapse-web/src/routes/federation/membership/join.rs#L364-L370)、[签名动作 :328](../../synapse-web/src/routes/federation/membership/join.rs#L325-L328)；权威清单登记 [`UNRESOLVED_ISSUES_SUMMARY.md:249`](UNRESOLVED_ISSUES_SUMMARY.md#L249)（P0-1「已收窄：字段补齐但语义不合规」）。
+- **证据**：[join.rs v1 响应](../../synapse-web/src/routes/federation/membership/join.rs#L229-L235)、[join.rs v2 响应](../../synapse-web/src/routes/federation/membership/join.rs#L364-L370)、[签名动作 :328](../../synapse-web/src/routes/federation/membership/join.rs#L325-L328)；权威清单登记 [`UNRESOLVED_ISSUES_SUMMARY.md:249`](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L249)（P0-1「已收窄：字段补齐但语义不合规」）。
 - **建议方案**：在响应对象追加 `"event": <signed join PDU>`（v1 为 `[200, {...}]` 内），复用 `build_pdus`/投影后的权威 PDU；补联邦集成测试断言 `event` 存在且 `hashes`/`signatures` 可校验。
 
 #### DOC-01 `.trae/rules/project_rules.md` 目录结构与迁移计数严重失实
@@ -111,7 +111,7 @@
 - **严重程度**：P1（权威问题清单失真）
 - **描述**：作为「当前仍存问题」的权威来源，其中多条标「仍存」的条目经复核实为**已修复**（详见 5.2），引用的代码路径也已不存在（`synapse-web/src/routes/room/messaging/messages.rs` 整个目录已不存在）。
 - **影响范围**：跟踪清单失真会让团队重复排查已解决项、遗漏真实残留，直接损害工程决策。
-- **证据**：[`UNRESOLVED_ISSUES_SUMMARY.md:25-37`](UNRESOLVED_ISSUES_SUMMARY.md#L25-L37)（事务去重「仍存」实为已修复）、[:126-139](UNRESOLVED_ISSUES_SUMMARY.md#L126-L139)（Profile「仍存」实为已注册）、[:143-155](UNRESOLVED_ISSUES_SUMMARY.md#L143-L155)、[:159-169](UNRESOLVED_ISSUES_SUMMARY.md#L159-L169)、[:190-201](UNRESOLVED_ISSUES_SUMMARY.md#L190-L201)。
+- **证据**：[`UNRESOLVED_ISSUES_SUMMARY.md:25-37`](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L25-L37)（事务去重「仍存」实为已修复）、[:126-139](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L126-L139)（Profile「仍存」实为已注册）、[:143-155](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L143-L155)、[:159-169](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L159-L169)、[:190-201](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md#L190-L201)。
 - **建议方案**：本报告已同步刷新该文件（见第四节）；后续将其纳入文档防漂移门禁（`DOC-24`），并在 CI 中断言引用的 `file:line` 可达。（`DOC-24` 现状：反引号路径与 markdown 链接两种形态均已解析，扫描面覆盖 `migrations/` 与 `docs/security/`，见 §8.14；`file:line` 行号可达性尚未校验。）
 
 ### 2.B P2 级问题（26）
@@ -243,7 +243,7 @@
 | 文件 | 变更 |
 |------|------|
 | [`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md) | 本报告（新建，取代 20261004 版为当前权威） |
-| [`UNRESOLVED_ISSUES_SUMMARY.md`](UNRESOLVED_ISSUES_SUMMARY.md) | 刷新：移除/更正已解决与过时条目、修正破路径、更新日期与基准 |
+| [`UNRESOLVED_ISSUES_SUMMARY.md`](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md) | 刷新：移除/更正已解决与过时条目、修正破路径、更新日期与基准 |
 | [`INDEX.md`](INDEX.md) | 新增本报告索引；更新「当前待处理问题」与更新日志 |
 
 ---
@@ -323,9 +323,9 @@ python3 scripts/ci/run_cargo_geiger.py        # CI 门禁；本地全量运行�
 - `check_feature_matrix.py` 的 `all-extensions` 组合 `cargo check` 超时（>300s），本身登记为 `COMPAT-08`。
 
 ### 7.3 报告关系
-- 本报告取代 [`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`](archive/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)（已归档）为**当前权威**全面报告。
-- 安全/权限专项见 [`PERMISSION_RBAC_AUDIT_2026-10-05.md`](PERMISSION_RBAC_AUDIT_2026-10-05.md)（其 P0/P1 已在本轮复核为已修复）。
-- 系统测试见 [`FULL_SYSTEM_TEST_REPORT_2026-10-05.md`](FULL_SYSTEM_TEST_REPORT_2026-10-05.md)。
+- 本报告取代 [`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`](../archive/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)（已归档）为**当前权威**全面报告。
+- 安全/权限专项见 [`PERMISSION_RBAC_AUDIT_2026-10-05.md`](../archive/audit/PERMISSION_RBAC_AUDIT_2026-10-05.md)（其 P0/P1 已在本轮复核为已修复）。
+- 系统测试见 [`FULL_SYSTEM_TEST_REPORT_2026-10-05.md`](../archive/audit/FULL_SYSTEM_TEST_REPORT_2026-10-05.md)。
 
 ---
 
@@ -466,7 +466,7 @@ python3 scripts/ci/run_cargo_geiger.py        # CI 门禁；本地全量运行�
 |----|------|
 | **DOC-06** | `.trae/rules/project_rules.md` §7.0 的指向链接 `src/services/container.rs` 已在 §8.2 随 `DOC-01` 修为 `synapse-services/src/container.rs`（规则 v2.5.0 版本历史已记录）；本轮复核确认闭环。 |
 | **DOC-07/08** | [`migrations/README.md`](../../migrations/README.md) 两类断链就地修复：① :362 引用不存在的 `docs/synapse-rust/COMPREHENSIVE_AUDIT_REPORT_2026-06-03.md` 与 `.scratch/db-schema-audit-2026-09-04.md` → 改指现存权威文件；② :363 断链路径统一指向 `migrations/INDEXES.md`/`docs/audit/` 现存文档。 |
-| **DOC-09** | `docs/audit/` 归档 **5 份**重复报告至 [`docs/audit/archive/`](../../docs/audit/archive/)（`git mv`）：`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_ROUND3_20261004.md`、`MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md`、`MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md`。**连带修复**：`.trae/rules/project_rules.md` §16「遗留问题审计」原指向已归档的 `LEGACY_ISSUES_REPORT_20261004.md` → 更新为当前权威 `COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（规则升 **v2.5.1**），使本地守卫 `workspace_rules_reference_paths_exist` 复绿。 |
+| **DOC-09** | `docs/audit/` 归档 **5 份**重复报告至 [`docs/archive/audit/`](../../docs/archive/audit/)（`git mv`）：`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_20261004.md`、`LEGACY_ISSUES_REPORT_ROUND3_20261004.md`、`MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md`、`MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md`。**连带修复**：`.trae/rules/project_rules.md` §16「遗留问题审计」原指向已归档的 `LEGACY_ISSUES_REPORT_20261004.md` → 更新为当前权威 `COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（规则升 **v2.5.1**），使本地守卫 `workspace_rules_reference_paths_exist` 复绿。 |
 | **DOC-10** | [`docs/audit/INDEX.md`](INDEX.md) 补 `docs/superpowers/plans/`（~35 文件，被 [`.gitignore:109-110`](../../.gitignore#L109-L110) 忽略）的说明段。 |
 | **CQ-08** | 订正迁移/索引计数三处矛盾口径：[`migrations/README.md`](../../migrations/README.md) 统至 **218 张表 / 342 个索引**；[`migrations/INDEXES.md`](../../migrations/INDEXES.md) 升 **v1.4.0**（`351→342`、`141→134`），加 2026-10-06 订正块。 |
 

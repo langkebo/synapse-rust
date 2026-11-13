@@ -151,7 +151,7 @@ cp .env.example .env
 ### 🟡 中优先级
 - [x] ~~RUSTSEC-2023-0071 豁免过期~~ → **订正（2026-10-28）**：`deny.toml` 的 review-by 已延到 **2026-12-21**，豁免仍在有效期内；下次评审前需确认 RSA 使用面（仅签名/生成，无 PKCS#1 v1.5 解密路径）
 - [x] ~~CI 加 `cargo audit --no-fetch`~~ → **作废（2026-10-28）**：此方向是反的。`ci.yml` 已不直接调用 `cargo audit`，审计统一走 `scripts/ci/supply_chain_gate.sh`，该脚本明确要求 advisory DB 每轮都是新鲜的，**禁止** `--no-fetch`
-- [ ] **清理 `docs/archive/`**：当前 7 个条目，重复命名混乱，建议压缩归档或建索引
+- [x] **清理 `docs/archive/`**：2026-11-13 文档体系清理中已补 `README.md` 索引与免责声明，历史正文不逐条改写
 
 ### 💭 低优先级
 - [x] ~~删除根目录 5 个 `.profraw`~~ → **订正（2026-10-28）**：实测只剩 1 个（`default_15756436196812376674_0_9751.profraw`），且已被 `.gitignore`（`*.profraw`）忽略，不会进版本库

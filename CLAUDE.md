@@ -21,7 +21,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   `cargo nextest run --test unit --features test-utils --locked --test-threads 4`
   ⚠️ `--workspace` 不可省：不带它时 lib 批次只覆盖 root package（root `Cargo.toml` 无 `default-members`），
   8 个 member crate 的 lib 单测不会执行（2026-09-22 实测漏 6139 个用例，判据见
-  `docs/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §5）。`cargo nt --lib` 同样只覆盖 root。
+  `docs/archive/audit/FULL_SUITE_ISOLATION_VERIFY_2026-09-22.md` §5）。`cargo nt --lib` 同样只覆盖 root。
 - **Lib tests only:** `cargo nt --lib`
 - **Unit test target only:** `cargo nt --test unit`
 - **Single named test:**
@@ -151,7 +151,7 @@ The codebase generally follows `route (synapse-web/src/) -> service (synapse-ser
 
 **推论（结合 ledger 契约链教训）**：
 - 后端 `SCHEMA_VERSION` 一旦变更，必须同步 SDK 侧 `LEDGER_SCHEMA_VERSION` pin
-  与两条车道 fixture（见 `docs/audit/LEDGER_CONTRACT_ISSUES_2026-09-13.md`）。
+  与两条车道 fixture（见 `docs/archive/audit/LEDGER_CONTRACT_ISSUES_2026-09-13.md`）。
 - 新增的路由元数据字段（如 `module`/`status`）若没有下游消费方，属于冗余，
   应按第 1 条删除或补齐消费方，不得以"保留备用"为由滞留。
 

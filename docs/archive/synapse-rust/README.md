@@ -13,6 +13,8 @@
 | `SYNAPSE_UPSTREAM_RESEARCH_2026-05-27.md` | 2026-06-17 | 上游研究快照，已融入审计报告 |
 | `E2EE_VODOZEMAC_MIGRATION.md` | 2026-06-17 | Vodozemac 迁移已完成 |
 | `SQLX_STATICIZATION_PLAN_2026-09-23_HISTORY.md` | 2026-09-25 | SQLx 静态化的历史快照：主文档只保留「仍存在的问题 + 优化方案」，已关闭缺陷的逐条明细与各批次执行记录移入此处（保留原 §7.2／§8.x 编号） |
+| `issues/` | 2026-11-13 | 2026-07-23 的 M3 / ROUND2 issue tracker（7 份），已停止维护、不对应现行代码，整目录归档 |
+| `ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md` | 2026-11-13 | 上游差距分析，基线 v1.156.0；现行上游基线为 v1.162.0（见 `docs/synapse-rust/API_COVERAGE_REPORT.md`）与 v1.163.0（见 `docs/synapse-rust-vs-synapse-comparison.md` §19） |
 
 ## 当前文档
 

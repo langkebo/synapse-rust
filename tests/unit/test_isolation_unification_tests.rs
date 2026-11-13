@@ -1377,7 +1377,7 @@ fn collect_rs_sources(dir: &std::path::Path, out: &mut String, visited: &mut usi
 
 /// Guard 8: every test name the P1-D design document pins must exist in Rust.
 ///
-/// `docs/audit/archive/P1D_seed_allowlist_design_2026-09-14.md` is the written contract
+/// `docs/archive/audit/P1D_seed_allowlist_design_2026-09-14.md` is the written contract
 /// for the seed allowlist. It used to promise `seed_reference_tables_match_baseline`
 /// (the real guard is `the_seed_allowlist_matches_what_the_baseline_seeds`) and
 /// `allowlist_clone_matches_full_clone_row_for_row` (folded into
@@ -1390,7 +1390,7 @@ fn collect_rs_sources(dir: &std::path::Path, out: &mut String, visited: &mut usi
 /// needs no database.
 #[test]
 fn every_test_name_the_design_document_pins_exists() {
-    const DESIGN_DOC: &str = "docs/audit/archive/P1D_seed_allowlist_design_2026-09-14.md";
+    const DESIGN_DOC: &str = "docs/archive/audit/P1D_seed_allowlist_design_2026-09-14.md";
 
     let pinned = pinned_test_names(&read(DESIGN_DOC));
 

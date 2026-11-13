@@ -60,9 +60,9 @@ P99 响应时间: 150ms
 
 > **PERF-06 更正（2026-10-06）**：本节原记「数据库连接池：5/100 (5%)」，
 > 分母 100 与代码不符——生产连接池上限由
-> [`DatabaseConfig::max_size`](../../synapse-common/src/config/database.rs) 决定，
+> [`DatabaseConfig::max_size`](../synapse-common/src/config/database.rs) 决定，
 > 其默认值为 **50**（对齐 Synapse ≥50），
-> 由 [`server/database.rs`](../../src/server/database.rs) 的
+> 由 [`server/database.rs`](../src/server/database.rs) 的
 > `PgPoolOptions::max_connections(db_cfg.max_size)` 生效；`pool_size` 字段已废弃且零引用。
 > 故 5 个活跃连接的正确利用率是 5/50 = **10%**。部署侧不变式（`50 × 进程数 + 保留 ≤ max_connections`）
 > 见 `docker/deploy/README.md`。
