@@ -29,6 +29,11 @@
 --                         （W5：好友列表按 shard 存储，旧定义缺 state_key 维度）；
 --                         旧定义与 indisvalid=FALSE 残骸在基线重放时由 DO 块自愈重建。
 --                         语义由 tests/unit/migration_consistency_tests.rs 守卫
+--   v12.0.4 (2026-11-14): B7 新增 sliding_sync_rooms.room_type（取自 m.room.create 的
+--                         content.type）；B9 把 sliding_sync_tokens 的唯一键从
+--                         (user_id, device_id, COALESCE(conn_id,'')) 改为 token（每轮插新行）。
+--                         两处都是"改既有表形态"，已部署库靠 ADD COLUMN IF NOT EXISTS
+--                         与 DROP INDEX IF EXISTS 自愈（基线重放是 add-only）
 --
 -- 不变式（tests/unit/migration_consistency_tests.rs 守着前两条）:
 --   - migrations/ 下只允许存在一个 `00000000_unified_schema_v*.sql` 基线
@@ -2744,6 +2749,13 @@ CREATE TABLE IF NOT EXISTS sliding_sync_rooms (
     updated_ts BIGINT NOT NULL
 );
 
+-- 基线重放是 add-only：`CREATE TABLE IF NOT EXISTS` 对**已部署**的
+-- `sliding_sync_rooms` 整体空转，不会补上新增的 `room_type` 列
+-- （2026-11-14 实测：部署后 `information_schema.columns` 里 room_type 计数仍为 0，
+--  而 B7 的物化路径会写这一列 ⇒ 线上 upsert 直接 42703 column does not exist）。
+-- 因此新增列必须自带一条幂等 ALTER，新库由上面的 CREATE TABLE 覆盖。
+ALTER TABLE sliding_sync_rooms ADD COLUMN IF NOT EXISTS room_type TEXT;
+
 -- ============================================================================
 -- Part 19: Thread Tables
 -- ============================================================================
@@ -3893,6 +3905,11 @@ CREATE INDEX IF NOT EXISTS idx_secure_backup_session_keys_backup ON secure_backu
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_lists_unique ON sliding_sync_lists(user_id, device_id, COALESCE(conn_id, ''), list_key);
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_lists_user_device ON sliding_sync_lists(user_id, device_id);
 -- B9: token 是每次调用新生成的 UUID，唯一键落在 token 上；同一连接可以有多行
+--
+-- 基线重放是 add-only，`CREATE UNIQUE INDEX IF NOT EXISTS` 不会移除旧索引：
+-- 已部署库仍挂着 B9 之前的 `(user_id, device_id, COALESCE(conn_id,''))` 唯一索引，
+-- 而"每轮插新行"正是为了绕开它 ⇒ 必须显式丢弃，否则同一连接第二轮同步就 23505。
+DROP INDEX IF EXISTS idx_sliding_sync_tokens_unique;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sliding_sync_tokens_token ON sliding_sync_tokens(token);
 CREATE INDEX IF NOT EXISTS idx_sliding_sync_tokens_user ON sliding_sync_tokens(user_id, device_id);
 -- B9: 续传查询（连接 + pos 精确命中）与每轮窗口裁剪（取最近 N 个 pos）共用此前缀

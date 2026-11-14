@@ -323,7 +323,12 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // 自检：复算改动前的 `HEAD:migrations/…v12.sql`（262564 字节）得 `005fdb83213e0aa5`，
 // 与当时的常量 `5c7f1e0c449268fa` 不一致 —— W5 索引改动（`785d10653`）合入基线时漏同步本常量，
 // 本次一并纠正。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "c78e9ee4a7cf8dc7";
+// 2026-11-14（B7/B9 基线自愈：`room_type` 列 + token 唯一键改 token + 旧索引 DROP）：
+// baseline 263021 → 265522 字节 ⇒ 按 R10 第①条独立复算 FNV-1a 64 得 `f159b11a69fdbdc2`。
+// 自检：复算改动前的 `HEAD:migrations/…v12.sql`（264160 字节）得 `49cb0bb1193742d3`，
+// 与当时的常量 `c78e9ee4a7cf8dc7` 不一致（该值对应 `HEAD~1` 的 263021 字节）——
+// B7/B9 合入基线时（`8edc4113f`）漏同步本常量，本次一并纠正。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "f159b11a69fdbdc2";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
