@@ -927,6 +927,112 @@ pub async fn ensure_test_room(pool: &sqlx::PgPool, room_id: &str) {
     .unwrap_or_else(|e| panic!("failed to seed test room {room_id}: {e}"));
 }
 
+/// Insert `room_id` **and its resolved current state**, unless already there.
+///
+/// [`ensure_test_room`] seeds only the `rooms` row. That is enough for storage
+/// tests that just count rows, but any path that builds `auth_events` reads the
+/// current state, and since A4/A1 `get_state_events` is **fail-closed** for a
+/// room with no `state_groups` record (deriving the state from
+/// `origin_server_ts` can name the losing branch of a conflict). A real server
+/// seeds that record on the room's first state event, so this helper reproduces
+/// the same shape: a synthetic `m.room.create` / `m.room.member` (join) /
+/// `m.room.power_levels` triple plus the `state_groups` + `state_group_state`
+/// rows that make it resolvable.
+///
+/// Deliberately seeds **no** `m.room.history_visibility`: a room without it
+/// resolves to `shared`, which is what the visibility-agnostic suites assume.
+/// `member` is the user seeded as joined (and named as the create event's
+/// `creator`); pass the user the test sends as, so `select_auth_events` finds
+/// its `m.room.member`.
+pub async fn ensure_test_room_with_state(pool: &sqlx::PgPool, room_id: &str, member: &str) {
+    ensure_test_room(pool, room_id).await;
+
+    // Idempotent: the test schemas are truncated between runs, but a single
+    // test may seed the same room twice.
+    let existing: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM state_groups WHERE room_id = $1 ORDER BY id DESC LIMIT 1")
+            .bind(room_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or_else(|e| panic!("failed to look up the state group of {room_id}: {e}"));
+    if existing.is_some() {
+        return;
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let suffix = room_id.trim_start_matches('!').replace(':', "_");
+    let states = [
+        ("m.room.create", "", serde_json::json!({"creator": member, "room_version": "10"})),
+        ("m.room.member", member, serde_json::json!({"membership": "join"})),
+        (
+            "m.room.power_levels",
+            "",
+            serde_json::json!({
+                "users": { (member): 100 },
+                "users_default": 0,
+                "events_default": 0,
+                "state_default": 50,
+                "ban": 50,
+                "kick": 50,
+                "redact": 50,
+                "invite": 0,
+            }),
+        ),
+    ];
+
+    let mut state_entries: Vec<(String, String, String)> = Vec::with_capacity(states.len());
+    for (index, (event_type, state_key, content)) in states.iter().enumerate() {
+        // Shape required by `ck_events_event_id_format`: `$<opaque>:<server>`.
+        let event_id = format!("$fixture_{suffix}_{index}:localhost");
+        sqlx::query(
+            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, state_key, is_redacted)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE)
+             ON CONFLICT (event_id) DO NOTHING",
+        )
+        .bind(&event_id)
+        .bind(room_id)
+        .bind(member)
+        .bind(event_type)
+        .bind(content)
+        .bind(now)
+        .bind(state_key)
+        .execute(pool)
+        .await
+        .unwrap_or_else(|e| panic!("failed to seed state event {event_type} of {room_id}: {e}"));
+        state_entries.push((event_type.to_string(), state_key.to_string(), event_id));
+    }
+
+    // The record's `event_id` is the room's create event, matching the write
+    // path's seeding (`synapse_services::room::state_resolution`).
+    let state_group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO state_groups (room_id, event_id, state_hash, created_ts)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id",
+    )
+    .bind(room_id)
+    .bind(&state_entries[0].2)
+    .bind(format!("fixture-{suffix}"))
+    .bind(now)
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|e| panic!("failed to seed the state group of {room_id}: {e}"));
+
+    for (event_type, state_key, event_id) in &state_entries {
+        sqlx::query(
+            "INSERT INTO state_group_state (state_group_id, event_type, state_key, event_id)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (state_group_id, event_type, state_key) DO NOTHING",
+        )
+        .bind(state_group_id)
+        .bind(event_type)
+        .bind(state_key)
+        .bind(event_id)
+        .execute(pool)
+        .await
+        .unwrap_or_else(|e| panic!("failed to seed the state group state of {room_id}: {e}"));
+    }
+}
+
 /// Insert `device_id` (owned by `user_id`) into `devices`, seeding the user first.
 pub async fn ensure_test_device(pool: &sqlx::PgPool, user_id: &str, device_id: &str) {
     ensure_test_user(pool, user_id).await;
