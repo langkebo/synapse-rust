@@ -131,6 +131,9 @@ impl RelationsStoreApi for InMemoryRelationsStore {
                 content: r.content.clone(),
                 is_redacted: r.is_redacted,
                 created_ts: r.created_ts,
+                // 内存 mock 没有 `events` 表，等价于真实查询里的孤儿行，
+                // 事件类型按 `COALESCE(e.event_type, '')` 回退为空串。
+                event_type: String::new(),
                 // 内存 mock 没有 `events` 表：排序键回退到该关系行自己的
                 // `origin_server_ts`，与真实查询对孤儿行的回退一致。
                 stream_ordering: r.origin_server_ts,

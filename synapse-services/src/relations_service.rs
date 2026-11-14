@@ -518,7 +518,11 @@ impl RelationsService {
             .into_iter()
             .map(|r| {
                 serde_json::json!({
-                    "type": "m.relates_to",
+                    // spec：`chunk[].type` 是**事件自身**的类型，不是关系类型。
+                    // 硬编码 `m.relates_to` 会让客户端按 `getType()` 做的分类
+                    // （matrix-js-sdk 的 reaction 聚合就把 event type 当分桶键）
+                    // 全部失效，只能退化成读 `content["m.relates_to"].rel_type`。
+                    "type": r.event_type,
                     "event_id": r.event_id,
                     "sender": r.sender,
                     "origin_server_ts": r.origin_server_ts,

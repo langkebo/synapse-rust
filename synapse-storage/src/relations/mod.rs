@@ -102,6 +102,15 @@ pub struct OrderedEventRelation {
     pub room_id: String,
     /// The `event_id` field.
     pub event_id: String,
+    /// 被关联事件**自身**的 `events.event_type`（如 `m.reaction` / `m.room.message`）。
+    ///
+    /// 不要与 [`Self::relation_type`] 混淆：后者是 `m.annotation` / `m.replace` / …
+    /// 这一列正是 `GET /relations` 响应里 `chunk[].type` 的来源 —— spec 要求它是事件
+    /// 自己的类型（Synapse 亦然），客户端据此区分 reaction / 消息 / redaction。
+    ///
+    /// `event_relations.event_id` 没有外键，孤儿行（仅测试夹具可构造）没有事件类型，
+    /// 与查询里的 `COALESCE(e.event_type, '')` 一致地取空串。
+    pub event_type: String,
     /// The `relates_to_event_id` field.
     pub relates_to_event_id: String,
     /// The `relation_type` field.
@@ -416,7 +425,7 @@ impl RelationsStorage {
                    relation_type AS "relation_type!", sender AS "sender!",
                    origin_server_ts AS "origin_server_ts!", content AS "content!",
                    is_redacted AS "is_redacted!", created_ts AS "created_ts!",
-                   stream_ordering AS "stream_ordering!"
+                   event_type AS "event_type!", stream_ordering AS "stream_ordering!"
             FROM relation_tree
             WHERE ($8 = '' OR relation_type = $8)
               AND ($10 = '' OR event_type = $10)

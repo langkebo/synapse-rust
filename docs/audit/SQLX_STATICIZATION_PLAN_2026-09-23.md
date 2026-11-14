@@ -2194,8 +2194,16 @@ BASELINE_DYNAMIC_PRODUCTION=105
 BASELINE_DYNAMIC_TEST_INFRA=853
 BASELINE_STATIC=1360
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1343
+SQLX_CACHE_ENTRIES=1336
 <!-- sqlx-plan-numbers:end -->
+
+> **2026-11-14 更新（B10 + 缓存孤儿条目清理）**，数字块一项：
+> - `SQLX_CACHE_ENTRIES` **1343 → 1336**（净 −7 = −8 孤儿 + 1 新条目）：
+>   B10 把 `/relations` 的 `chunk[].type` 改为事件真实类型，`relations/mod.rs::get_relations`
+>   的 SQL 因此变化（旧 `query-5efb48ec…` 成孤儿，新增 1 条）；其余 7 条是此前
+>   B7/B8/B9 改 SQL 后残留的旧文本条目（`sliding_sync_rooms` 读写、`sliding_sync_tokens`
+>   读/写、`pos` 比对、`burn_after_read` 统计、以及一条已删除的 `is_member` 查询），
+>   本次 `sqlx prepare` 一次性收敛。生产 105 / 测试 853 / 静态下限 1360 / QueryBuilder 17 均不变。
 
 > **2026-11-14 更新（B6/B7/B9 + HTTP pusher 投递）**，数字块一项：
 > - `SQLX_CACHE_ENTRIES` **1335 → 1343**（+8，全部在 `synapse-storage`）：

@@ -348,7 +348,10 @@ async fn test_get_relations_with_data() {
     assert_eq!(response.chunk.len(), 1);
     assert_eq!(response.total, Some(1));
     let item = &response.chunk[0];
-    assert_eq!(item["type"], "m.relates_to");
+    // B10：`chunk[].type` 必须是**事件自身**的类型（annotation 落库为 m.reaction），
+    // 不是关系类型 `m.relates_to`；客户端（matrix-js-sdk 的 RelationsContainer）
+    // 用它做第三层分桶键，写错会让 reaction 聚合整体失效。
+    assert_eq!(item["type"], "m.reaction");
     assert_eq!(item["sender"], sender);
 }
 
@@ -436,6 +439,13 @@ async fn test_get_relations_filtered_by_event_type() {
     let all = service.get_relations(&room_id, TEST_CALLER, &relates_to, RelationQuery::default()).await.unwrap();
     assert_eq!(all.chunk.len(), 2);
     assert_eq!(all.total, Some(2));
+
+    // B10：`chunk[].type` 是**事件自身**的类型，不是关系类型 `m.relates_to`。
+    // annotation 落库为 `m.reaction`，reference 落库为 `m.room.message`；
+    // 客户端（matrix-js-sdk）就是拿它当 `RelationsContainer` 的第三层分桶键。
+    let mut types: Vec<&str> = all.chunk.iter().filter_map(|c| c["type"].as_str()).collect();
+    types.sort_unstable();
+    assert_eq!(types, vec!["m.reaction", "m.room.message"]);
 
     let reactions = service
         .get_relations(
