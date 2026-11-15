@@ -328,6 +328,17 @@ fi
 step "路由鉴权口径（SEC-15）"
 run "check_route_auth.py" python3 scripts/contract/check_route_auth.py
 
+# 401 错误码边界（BE-2）：`M_UNAUTHORIZED` 只允许出现在**非 access-token** 凭据上
+# （federation X-Matrix、复制密钥、OIDC/SAML、as_token）。客户端 access token 缺失/无效
+# 必须是 `M_MISSING_TOKEN` / `M_UNKNOWN_TOKEN`。
+# 为什么需要门禁：这条规则此前只写在 `synapse-common/src/error.rs` 的注释里，于是签名媒体
+# 下载（`synapse-web/src/routes/media/download.rs`）长期返回自造码 `M_UNAUTHORIZED`，直到
+# 2026-11-15 才修 —— 注释不是门禁。本步静态扫描 `synapse-web/src`，每个构造点都必须在
+# `scripts/ci/unauthorized_errcode_allowlist.txt` 里带理由登记；登记项陈旧也判红。
+# 只读源码 + 白名单，不与 HEAD 比，因此不受上面契约链 SKIP 分支影响。~0.1s。
+step "401 错误码边界：M_UNAUTHORIZED 仅限非 access-token 凭据（BE-2）"
+run "check_unauthorized_errcode.py" python3 scripts/ci/check_unauthorized_errcode.py
+
 # 事件写路由（P1-3）：`write_stream_map.txt` 的棘轮（`tests/unit/worker_write_stream_tests.rs`）
 # 比的是**路由集合**，它的头注释自认盲区：「一条已经存在的路由**开始**写事件，这份清单不会变红」。
 # 这一步填那个洞：静态扫描每条路由的 handler（含 3 层 helper 传递）是否出现造事件的入口

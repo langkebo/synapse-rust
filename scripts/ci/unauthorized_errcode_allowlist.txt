@@ -1,0 +1,39 @@
+# Files allowed to construct `ApiError::unauthorized` (i.e. 401 `M_UNAUTHORIZED`).
+#
+# Format: `path<TAB>kind<TAB>reason`
+#   * Lines starting with `#` are comments; blank lines are skipped.
+#   * EXACTLY two tabs follow the path: kind, then a free-text reason. A missing
+#     tab is a parse error so a stray tab can never silently become the kind.
+#   * `kind` is one of:
+#       federation - X-Matrix request signature / replication shared key; the
+#                    credential is not a Matrix access token
+#       oidc       - OIDC / SAML / OpenID Connect flow; the credential is a
+#                    code / client secret / id_token, not a client access token
+#       appservice - as_token / hs_token (MSC3202); not a client access token
+#       other      - anything else; the reason must say which credential it is
+#
+# Why this table exists (BE-2)
+# ----------------------------
+# `M_UNAUTHORIZED` is only valid for credentials that are NOT Matrix access
+# tokens. The C-S / vendor / admin / media / appservice surfaces must answer
+# 401 with `M_MISSING_TOKEN` (no/ill-formed Authorization) or
+# `M_UNKNOWN_TOKEN` (invalid, expired, revoked). That rule lived only in a
+# comment on `ApiError::unauthorized`, so it was silently broken once already:
+# the signed media download handlers were returning `M_UNAUTHORIZED` until
+# 2026-11-15.
+#
+# The invariant enforced by `scripts/ci/check_unauthorized_errcode.py`:
+#
+#   every file under `synapse-web/src` that constructs
+#   `ApiError::unauthorized` must appear here with a non-empty reason.
+#
+# Bidirectional: an entry whose file no longer constructs it is RED (stale), so
+# the list cannot rot into a blanket exemption. Adding a new usage anywhere else
+# is RED until someone records why that credential is not an access token.
+
+synapse-web/src/middleware/federation_auth.rs	federation	X-Matrix request signature / replication shared key: not an access token
+synapse-web/src/routes/federation/mod.rs	federation	S2S federation endpoints: signature is the credential, M_UNAUTHORIZED is the federation-spec errcode
+synapse-web/src/routes/oidc/builtin.rs	oidc	builtin OIDC provider: client authentication, no client access token exists at this point
+synapse-web/src/routes/oidc/mod.rs	oidc	OIDC token / userinfo surface: credential is the OIDC code or id_token
+synapse-web/src/routes/oidc/provider.rs	oidc	OIDC provider discovery & client auth: not a Matrix access token
+synapse-web/src/routes/oidc/sso.rs	oidc	SSO login flow: the caller has no Matrix access token yet
