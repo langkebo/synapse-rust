@@ -12,8 +12,13 @@
 //! `.redact(...)` selectors — see `.claude/skills/tdd-rust/SKILL.md` §5.
 //!
 //! To accept new snapshots locally:
-//!     cargo insta test --test integration --features test-utils -- --nocapture
+//!     cargo insta test --test integration --all-features -- --nocapture
 //!     cargo insta review
+//!
+//! `--all-features` (not `--features test-utils`): the versions snapshot locks
+//! feature-gated unstable keys too — e.g. `org.matrix.msc3245` is derived from
+//! the voice-extension route surface, so a default-feature build (voice-extended
+//! off) legitimately drops it. CI runs this lane with `--all-features`.
 //!
 //! Snapshots live under `tests/integration/snapshots/`.
 

@@ -359,6 +359,12 @@ impl CapabilityGovernance {
         // 故取值由路由面推导（见 `msc4354_capability` 的注释）。此前**只实现不宣告**，
         // 客户端因此发现不了该功能。
         unstable_features.insert("org.matrix.msc4354".to_string(), json!(self.msc4354_capability().enabled()));
+        // MSC2666: mutual rooms — 此前**只实现不宣告**，客户端因此永远发现不了该功能
+        // （matrix-js-sdk 的 `_unstable_getSharedRooms` 先查不稳定特性再选路径）。
+        // 键名必须带 `.query_mutual_rooms`：只宣告短名会让 SDK 退回本仓不服务的
+        // `/user/shared_rooms/{userId}`（见 `msc2666_capability` 的注释）。
+        unstable_features
+            .insert("uk.half-shot.msc2666.query_mutual_rooms".to_string(), json!(self.msc2666_capability().enabled()));
         // MSC4155: Invite permission config — account-level invite policy
         unstable_features.insert("org.matrix.msc4155".to_string(), json!(true));
         // MSC3873: Ignore user for invites — block invites from ignored users
@@ -429,10 +435,14 @@ impl CapabilityGovernance {
         )
     }
 
-    /// MSC3245 (Room summary) unstable feature is driven by the route surface:
-    /// declared only when the room summary endpoint is registered.
+    /// MSC3245 (Voice messages) unstable feature is driven by the route surface:
+    /// declared only when the voice extension endpoints are registered.
+    ///
+    /// 这里曾错绑 `room_summary_capability()`（房间摘要属 MSC3266），导致未编译
+    /// `voice-extended` 的构建也在 `/versions` 宣告 `org.matrix.msc3245`，而客户端
+    /// 把这个裸键当语音可用信号，最终打 voice 路由 404（与 BE-01 同型）。
     fn msc3245_capability(&self) -> CapabilityFlag {
-        self.room_summary_capability()
+        self.voice_capability()
     }
 
     /// MSC3983 (Thread) unstable feature is driven by the route surface:
@@ -500,6 +510,24 @@ impl CapabilityGovernance {
                 "POST",
                 "/_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events",
             ),
+        )
+    }
+
+    /// MSC2666 (Mutual rooms): declared when the mutual-rooms route is registered
+    /// (`GET /_matrix/client/unstable/uk.half-shot.msc2666/user/mutual_rooms`).
+    ///
+    /// 键名取 `uk.half-shot.msc2666.query_mutual_rooms`，这是**该路由**对应的不稳定
+    /// 特性名（ruma-client-api 的 `mutual_rooms` 端点即以此名绑定上述路径）。不能
+    /// 只宣告更短的 `uk.half-shot.msc2666`：matrix-js-sdk 见到它而没见到
+    /// `query_mutual_rooms` 时会退到 `/user/shared_rooms/{userId}` 旧路径，而本仓
+    /// 不服务该路径 ⇒ 宣告了一个必然 404 的能力。
+    ///
+    /// 与 `msc4354_capability` 同型：本仓该路由无条件注册、无配置开关，
+    /// 故取值由路由面推导 —— 硬写 `true` 会在路由缺席时撒谎，硬写 `false` 会让
+    /// 已实现的功能永远发现不了（此前正是"只实现不宣告"）。
+    fn msc2666_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(
+            self.manifest_has_route("GET", "/_matrix/client/unstable/uk.half-shot.msc2666/user/mutual_rooms"),
         )
     }
 
@@ -969,6 +997,9 @@ mod tests {
             "org.matrix.msc3981.stable",
             // MSC4354: sticky events — 上游 v1.163.0 宣告该名；本仓由路由面推导
             "org.matrix.msc4354",
+            // MSC2666: 共同房间 —— 键名与 `GET /uk.half-shot.msc2666/user/mutual_rooms`
+            // 绑定（只宣告短名会让 matrix-js-sdk 退回本仓不服务的 shared_rooms 路径）
+            "uk.half-shot.msc2666.query_mutual_rooms",
         ];
         for key in expected_unstable {
             assert!(unstable.contains_key(*key), "missing unstable feature: {key}");
@@ -1007,6 +1038,43 @@ mod tests {
             not_served.build_client_versions()["unstable_features"]["org.matrix.msc4354"],
             json!(false),
             "sticky write route absent => MSC4354 must NOT be advertised"
+        );
+    }
+
+    /// MSC2666 must be **derived from the served route surface**, not hardcoded.
+    ///
+    /// Same two-direction guard as [`Self::test_msc4354_is_declared_from_the_sticky_route_surface_only`]:
+    /// the route being registered must advertise the feature (otherwise the
+    /// implemented endpoint stays undiscoverable), and its absence must not
+    /// (otherwise the server promises a path it does not serve).
+    #[test]
+    fn test_msc2666_is_declared_from_the_mutual_rooms_route_surface_only() {
+        const MUTUAL_ROOMS: &str = "/_matrix/client/unstable/uk.half-shot.msc2666/user/mutual_rooms";
+        let config = Config::default();
+
+        let served = governance_with_routes(&config, vec![("GET", MUTUAL_ROOMS)]);
+        assert_eq!(
+            served.build_client_versions()["unstable_features"]["uk.half-shot.msc2666.query_mutual_rooms"],
+            json!(true),
+            "mutual_rooms 路由在服务 => MSC2666 必须被宣告"
+        );
+
+        // Negative control: same config, route absent.
+        let not_served = governance_with_routes(&config, vec![("GET", "/_matrix/client/v3/createRoom")]);
+        assert_eq!(
+            not_served.build_client_versions()["unstable_features"]["uk.half-shot.msc2666.query_mutual_rooms"],
+            json!(false),
+            "mutual_rooms 路由缺席 => MSC2666 不得被宣告"
+        );
+
+        // 只有短名不够：matrix-js-sdk 见短名而不见 `.query_mutual_rooms` 时会退到
+        // `/user/shared_rooms/{userId}`（本仓不服务）。短名不得代替长名存在。
+        assert!(
+            !not_served.build_client_versions()["unstable_features"]
+                .as_object()
+                .expect("unstable_features")
+                .contains_key("uk.half-shot.msc2666"),
+            "不得只宣告短名 `uk.half-shot.msc2666`"
         );
     }
 
@@ -1301,6 +1369,24 @@ mod tests {
 
         let g = governance_with_routes(&Config::default(), vec![("GET", "/_matrix/vendor/v1/voice/config")]);
         assert!(g.voice_capability().enabled(), "voice extension route must declare m.voice");
+    }
+
+    /// 同 BE-01 型：`/versions` 的裸键 `org.matrix.msc3245` 必须跟随 voice 扩展，
+    /// **不能**由房间摘要（MSC3266）路由带成 `true` —— 客户端把裸键当语音可用信号。
+    #[test]
+    fn test_msc3245_versions_key_follows_voice_route_not_room_summary() {
+        let summary_only =
+            governance_with_routes(&Config::default(), vec![("GET", "/_matrix/client/v1/rooms/{room_id}/summary")]);
+        assert!(
+            !summary_only.build_client_versions()["unstable_features"]["org.matrix.msc3245"].as_bool().unwrap(),
+            "room summary (MSC3266) must not imply voice messages (MSC3245)"
+        );
+
+        let voice = governance_with_routes(&Config::default(), vec![("GET", "/_matrix/vendor/v1/voice/config")]);
+        assert!(
+            voice.build_client_versions()["unstable_features"]["org.matrix.msc3245"].as_bool().unwrap(),
+            "voice extension route must declare the MSC3245 unstable feature"
+        );
     }
 
     #[test]

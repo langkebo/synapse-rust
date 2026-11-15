@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 'Synapse-Rust Client-Server API (profile: all)'
-  version: 6.2.0
+  version: 6.3.0
   description: 'Auto-generated OpenAPI 3 specification for synapse-rust Client-Server API.
 
 

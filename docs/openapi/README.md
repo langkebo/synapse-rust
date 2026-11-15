@@ -58,7 +58,7 @@ python3 scripts/contract/check_route_surface_reconciliation.py
 
 - **端点**: 898 operations / 704 paths
 - **覆盖**: 仅 `/_matrix/client/` 前缀 (Client-Server API)
-- **版本**: synapse-rust 6.2.0, 来自 ledger schema_version=1
+- **版本**: synapse-rust 6.3.0, 来自 ledger schema_version=1
 - **生成方式**: `scripts/api_test/generate_openapi.py`
 - **Auth 覆盖率**: **100%** (启发式推断 + ledger 字段优先)
   - `optional`: 50 端点 (login, register, capabilities, versions 等公开端点)

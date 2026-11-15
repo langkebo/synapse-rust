@@ -48,7 +48,7 @@
 
 | 方法 | 端点 | 响应（实测/按实现） |
 |---|---|---|
-| `GET` | `/server_version` | `{"server_version": "6.2.0", "implementation": "synapse-rust"}` |
+| `GET` | `/server_version` | `{"server_version": "6.3.0", "implementation": "synapse-rust"}` |
 | `GET` | `/status` | `{"db_ok": true, "server_ok": true, "up": true}` |
 | `GET` | `/config` | `{"server_name", "public_baseurl", "registration_enabled", "max_upload_size"}` |
 | `GET` | `/whoami` | 当前管理员 `{user_id, ...}` |

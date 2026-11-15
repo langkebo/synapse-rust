@@ -3,7 +3,7 @@
 客户端启动时的第一个阶段：确定服务端在哪个地址、支持哪些协议版本、哪些不稳定特性可用。
 **不要按"产品版本号"硬编码分支**——一切以本页的响应为准。
 
-本页所有示例均取自本仓 `6.2.0` 源码在默认配置（default profile）下的实际生成结果。
+本页所有示例均取自本仓 `6.3.0` 源码在默认配置（default profile）下的实际生成结果。
 
 ## 目录
 
@@ -31,6 +31,8 @@
   "versions": ["v1.1", "v1.2", "v1.3", "v1.4", "v1.5", "v1.6", "v1.7", "v1.8", "v1.9",
                "v1.10", "v1.11", "v1.12", "v1.13", "v1.14", "v1.15", "v1.16", "v1.17"],
   "unstable_features": {
+    "io.hula.burn_after_read": true,
+    "io.hula.friends": true,
     "m.lazy_load_members": true,
     "m.require_identity_server": false,
     "m.supports_login_via_phone_number": false,
@@ -54,6 +56,7 @@
     "org.matrix.msc4445.initial_sync_timeline_topological_ordering": true,
     "org.matrix.msc4446": true,
     "org.matrix.simplified_msc3575": true,
+    "uk.half-shot.msc2666.query_mutual_rooms": true,
     "uk.tcpip.msc4133": true
   }
 }
@@ -258,8 +261,8 @@
 
 | 端点 | 认证 | 响应 |
 |---|---|---|
-| `GET /_matrix/server_version` | 无 | `{"python_version":"Rust","server_name":"matrix.test","server_version":"6.2.0"}` |
-| `GET /_synapse/admin/v1/server_version` | 管理员 | `{"server_version":"6.2.0","implementation":"synapse-rust"}` |
+| `GET /_matrix/server_version` | 无 | `{"python_version":"Rust","server_name":"matrix.test","server_version":"6.3.0"}` |
+| `GET /_synapse/admin/v1/server_version` | 管理员 | `{"server_version":"6.3.0","implementation":"synapse-rust"}` |
 | `GET /health` | 无 | `{"status":"ok","rate_limit_config":{...},"timestamp":"<RFC3339>"}` |
 | `GET /_health` | 无 | `{"checks":{"database":{"status":"healthy","duration_ms":0,"message":"Connection successful"},"rate_limit_config":{...}}}` |
 
