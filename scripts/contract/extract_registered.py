@@ -1573,27 +1573,11 @@ EXPECTED_ANNOTATIONS = {
     ("POST", "/_matrix/federation/v1/thirdparty/invite"): {"body_opaque": True},
     ("POST", "/_matrix/federation/v1/user/keys/claim"): {"body_opaque": True},
     ("POST", "/_matrix/federation/v1/user/keys/query"): {"body_opaque": True},
-    ("POST", "/_matrix/federation/v1/user/keys/upload"): {
-        "body_opaque": True,
-        "unsupported": True,
-    },
     ("POST", "/_matrix/federation/v2/user/keys/query"): {"body_opaque": True},
     ("POST", "/_matrix/key/v2/query"): {"body_opaque": True},
     ("POST", "/_matrix/vendor/v1/rooms/{room_id}/keys/claim"): {"body_opaque": True},
     ("POST", "/_matrix/vendor/v1/rooms/{room_id}/search"): {"body_opaque": True},
     ("POST", "/_matrix/vendor/v1/widgets"): {"body_opaque": True},
-    ("POST", "/_synapse/federation/v1/keys/claim"): {
-        "body_opaque": True,
-        "unsupported": True,
-    },
-    ("POST", "/_synapse/federation/v1/keys/query"): {
-        "body_opaque": True,
-        "unsupported": True,
-    },
-    ("POST", "/_synapse/federation/v1/keys/upload"): {
-        "body_opaque": True,
-        "unsupported": True,
-    },
     ("POST", "/_synapse/federation/v2/key/clone"): {"body_opaque": True},
     ("PUT", "/_matrix/app/v1/transactions/{as_id}/{txn_id}"): {"body_opaque": True},
     ("PUT", "/_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}"): {
@@ -2142,9 +2126,6 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/client/v3/rooms/{room_id}/keys/distribution"): {
         "unsupported": True
     },
-    # Synapse's legacy federation key endpoints, superseded by the
-    # `/_matrix/key/v2/*` notary routes; all answer 404 `M_UNRECOGNIZED`.
-    ("GET", "/_synapse/federation/v1/query/auth"): {"unsupported": True},
     # Synapse moderation extension this server does not model; the typed body is
     # accepted only so a client gets a stable 403 instead of a 400.
     ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score"): {

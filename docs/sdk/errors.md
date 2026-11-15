@@ -60,7 +60,7 @@ interface MatrixError {
 | 状态码 | 说明 | 常见错误码 |
 |--------|------|------------|
 | 400 Bad Request | 请求参数错误 | `M_BAD_JSON`, `M_INVALID_PARAM`, `M_MISSING_PARAM` |
-| 401 Unauthorized | 未认证或认证失败 | `M_MISSING_TOKEN`, `M_UNKNOWN_TOKEN`, `M_UNAUTHORIZED` |
+| 401 Unauthorized | 未认证或认证失败 | `M_MISSING_TOKEN`, `M_UNKNOWN_TOKEN` |
 | 403 Forbidden | 无权限访问 | `M_FORBIDDEN`, `M_USER_DEACTIVATED`, `M_GUEST_ACCESS_FORBIDDEN` |
 | 404 Not Found | 资源不存在 | `M_NOT_FOUND`, `M_UNKNOWN_DEVICE` |
 | 405 Method Not Allowed | 路径存在但方法不允许 | `M_UNRECOGNIZED` |
@@ -126,9 +126,11 @@ interface MatrixError {
 
 | 错误码 | 说明 |
 |--------|------|
-| `M_MISSING_TOKEN` | 缺少访问令牌（仅 `whoami` 等少数端点显式区分） |
-| `M_UNKNOWN_TOKEN` | 无效或过期的访问令牌 |
-| `M_UNAUTHORIZED` | 需要认证 / `Authorization` 头缺失或格式错误（大多数端点的实际返回） |
+| `M_MISSING_TOKEN` | 缺少访问令牌（`Authorization` 头缺失/格式错误，或签名媒体 URL 缺 `signature`） |
+| `M_UNKNOWN_TOKEN` | 令牌无效/过期/已撤销（含签名媒体的签名错误或过期） |
+
+> `M_UNAUTHORIZED` **不是 C-S 规范 errcode**，本服务只把它保留给非 access-token 的凭据校验
+> （federation `X-Matrix` 签名、OpenID token、OIDC/SAML 凭据）。客户端 C-S 端点不应收到它。
 
 ---
 
@@ -264,14 +266,14 @@ const response = await fetch(`${BASE_URL}/_matrix/client/v3/sync`, {
 **响应 (401):**
 ```json
 {
-  "errcode": "M_UNAUTHORIZED",
+  "errcode": "M_MISSING_TOKEN",
   "error": "Missing or invalid authorization header"
 }
 ```
 
-> 主流 client 端点的鉴权抽取器只认 `Authorization: Bearer`，缺头或头格式错误统一返回
-> `M_UNAUTHORIZED`。只有少数显式区分「缺 token」的端点（如
-> `GET /_matrix/client/v3/account/whoami`）才返回 `M_MISSING_TOKEN` + `Missing access token`。
+> 鉴权抽取器只认 `Authorization: Bearer`：缺头、头格式错误、空 token 一律返回
+> `M_MISSING_TOKEN`；头里带了 token 但校验不通过（无效/过期/已撤销）返回
+> `M_UNKNOWN_TOKEN`。两者都不应被客户端理解为 `M_UNAUTHORIZED`（该码不属于 C-S 面）。
 
 **处理方式:**
 ```typescript

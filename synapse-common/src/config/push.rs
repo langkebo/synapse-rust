@@ -35,6 +35,22 @@ pub struct PushConfig {
     #[serde(default)]
     /// `push_gateway_url` field.
     pub push_gateway_url: Option<String>,
+
+    /// Explicit escape hatch for the push-gateway SSRF policy.
+    ///
+    /// By default a gateway must be an `https` URL with a DNS name on a public
+    /// address; IP literals, `localhost`, `.local` and private / link-local
+    /// ranges are rejected (see `validate_push_gateway_url`). That policy is
+    /// right for internet gateways but blocks self-hosted gateways on a LAN or
+    /// plain-`http` sidecar.
+    ///
+    /// Entries here are matched exactly (case-insensitive) against either the
+    /// host (`gw.internal`) or `host:port` (`gw.internal:8080`); a URL may also
+    /// be used as an entry. A matching URL skips the scheme / address checks,
+    /// but must still parse and carry a host. Keep this list empty unless you
+    /// really do run your own gateway.
+    #[serde(default)]
+    pub gateway_allowlist: Vec<String>,
 }
 
 /// APNs push configuration marker.

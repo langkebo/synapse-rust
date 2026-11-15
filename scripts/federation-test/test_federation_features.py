@@ -842,33 +842,36 @@ def main() -> int:
     )
     record(
         "synapse-ext",
-        "v1/keys/claim (stub)",
+        "v1/keys/claim (removed)",
         "POST",
         "A",
         "/_synapse/federation/v1/keys/claim",
         {},
         via="app",
-        expect=(400,),
+        # 路由已删除，404 来自未匹配路由 fallback
+        expect=(404,),
     )
     record(
         "synapse-ext",
-        "v1/keys/query (stub)",
+        "v1/keys/query (removed)",
         "POST",
         "A",
         "/_synapse/federation/v1/keys/query",
         {},
         via="app",
-        expect=(400,),
+        # 路由已删除，404 来自未匹配路由 fallback
+        expect=(404,),
     )
     record(
         "synapse-ext",
-        "v1/keys/upload (stub)",
+        "v1/keys/upload (removed)",
         "POST",
         "A",
         "/_synapse/federation/v1/keys/upload",
         {},
         via="app",
-        expect=(400,),
+        # 路由已删除，404 来自未匹配路由 fallback
+        expect=(404,),
     )
     record(
         "synapse-ext",
@@ -881,12 +884,13 @@ def main() -> int:
     )
     record(
         "synapse-ext",
-        "v1/query/auth (stub)",
+        "v1/query/auth (removed)",
         "GET",
         "A",
         "/_synapse/federation/v1/query/auth",
         via="app",
-        expect=(400, 404),
+        # 路由已删除，404 来自未匹配路由 fallback
+        expect=(404,),
     )
     record(
         "synapse-ext",

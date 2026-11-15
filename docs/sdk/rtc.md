@@ -428,7 +428,7 @@ Widget 全部挂在 **`/_matrix/vendor/v1`**，**没有** `/_matrix/client/v1|v3
 
 | 场景 | HTTP | `errcode` |
 |---|---|---|
-| 缺/坏 `Authorization` | `401` | `M_UNAUTHORIZED` |
+| 缺/坏 `Authorization` | `401` | `M_MISSING_TOKEN` |
 | token 无效/过期 | `401` | `M_UNKNOWN_TOKEN` |
 | guest 被禁止使用 TURN | `403` | `M_FORBIDDEN` |
 | 非房间成员访问 call / widget | `403` | `M_FORBIDDEN` |

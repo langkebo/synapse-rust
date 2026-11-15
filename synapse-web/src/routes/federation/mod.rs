@@ -379,7 +379,6 @@ pub fn create_federation_router(state: &AppState) -> Router<AppState> {
         .route("/_matrix/federation/v1/query/profile/{user_id}", get(events::profile_query_legacy))
         .route("/_matrix/federation/v1/hierarchy/{room_id}", get(events::get_room_hierarchy))
         .route("/_matrix/federation/v1/backfill/{room_id}", get(events::backfill))
-        .route("/_matrix/federation/v1/user/keys/upload", post(keys::keys_upload))
         .route("/_matrix/federation/v1/user/keys/claim", post(keys::keys_claim))
         .route("/_matrix/federation/v1/user/keys/query", post(keys::keys_query))
         .route("/_matrix/federation/v2/user/keys/query", post(keys::keys_query))
@@ -388,15 +387,11 @@ pub fn create_federation_router(state: &AppState) -> Router<AppState> {
         .route("/_matrix/federation/v1/media/download/{server_name}/{media_id}", get(media::media_download))
         .route("/_matrix/federation/v1/media/thumbnail/{server_name}/{media_id}", get(media::media_thumbnail))
         // P3-09: Non-standard trusted-federation extensions live under the
-        // `/_synapse/federation/v1/` namespace to keep the `/_matrix/federation/`
+        // `/_synapse/federation/` namespace to keep the `/_matrix/federation/`
         // surface spec-compliant. These endpoints are still federated-auth
         // protected.
         .route("/_synapse/federation/v2/key/clone", post(keys::key_clone))
-        .route("/_synapse/federation/v1/keys/claim", post(keys::legacy_keys_claim))
-        .route("/_synapse/federation/v1/keys/query", post(keys::legacy_keys_query))
-        .route("/_synapse/federation/v1/keys/upload", post(keys::keys_upload))
         .route("/_synapse/federation/v1/room_auth/{room_id}", get(events::get_room_auth))
-        .route("/_synapse/federation/v1/query/auth", get(keys::query_auth))
         // MSC3720: account status over federation. Unstable-only, matching
         // upstream. All requested users must be local (else 400 M_INVALID_PARAM);
         // the handler fails closed with 403 unless `experimental.msc3720_enabled`

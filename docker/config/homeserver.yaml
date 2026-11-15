@@ -400,6 +400,13 @@ url_preview:
 
 push:
   enabled: false
+  # HTTP push gateway. By default the URL must be https on a public DNS name:
+  # IP literals, localhost/.local and private/link-local ranges are rejected
+  # (SSRF guard). For a self-hosted LAN or plain-http gateway, list its host or
+  # host:port under gateway_allowlist to bypass those checks on purpose.
+  # push_gateway_url: "https://push.example.com/_matrix/push/v1/notify"
+  # gateway_allowlist:
+  #   - "gw.internal:8080"
 
 retention:
   lifecycle_cleanup_enabled: true

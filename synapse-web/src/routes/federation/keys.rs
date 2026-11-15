@@ -256,56 +256,6 @@ pub(super) async fn keys_query(
     })))
 }
 
-/// See [`keys_upload`].
-pub(super) async fn keys_upload(
-    State(_ctx): State<FederationContext>,
-    Extension(auth): Extension<FederationRequestAuth>,
-    MatrixJson(_body): MatrixJson<Value>,
-) -> Result<Json<Value>, ApiError> {
-    ::tracing::info!(
-        target: "security_audit",
-        event = "federation_keys_upload",
-        origin = ?auth.origin,
-        "Federation keys upload request rejected: use user/keys endpoints instead"
-    );
-
-    Err(ApiError::unrecognized("Federation keys upload is not supported. Use client-side user/keys endpoints instead."))
-}
-
-/// See [`legacy_keys_claim`].
-pub(super) async fn legacy_keys_claim(
-    State(_ctx): State<FederationContext>,
-    Extension(_auth): Extension<FederationRequestAuth>,
-    MatrixJson(_body): MatrixJson<Value>,
-) -> Result<Json<Value>, ApiError> {
-    Err(ApiError::unrecognized(
-        "Legacy federation keys claim endpoint is not supported. Please use /_matrix/federation/v1/user/keys/claim instead.",
-    ))
-}
-
-/// See [`legacy_keys_query`].
-pub(super) async fn legacy_keys_query(
-    State(_ctx): State<FederationContext>,
-    Extension(_auth): Extension<FederationRequestAuth>,
-    MatrixJson(_body): MatrixJson<Value>,
-) -> Result<Json<Value>, ApiError> {
-    Err(ApiError::unrecognized(
-        "Legacy federation keys query endpoint is not supported. Please use /_matrix/federation/v1/user/keys/query instead.",
-    ))
-}
-
-/// See [`query_auth`].
-pub(super) async fn query_auth(State(_ctx): State<FederationContext>) -> Result<Json<Value>, ApiError> {
-    // Previously this returned `{"auth_chain": []}` as a stub, which could
-    // mislead federation peers into thinking the room has no auth events.
-    // The standard endpoint `/_matrix/federation/v1/get_event_auth/{room_id}/{event_id}`
-    // is fully implemented and should be used instead. Return a clear error
-    // rather than an empty chain that could corrupt state resolution.
-    Err(ApiError::unrecognized(
-        "Non-standard /_synapse/federation/v1/query/auth endpoint is not supported. Use /_matrix/federation/v1/get_event_auth/{room_id}/{event_id} instead.",
-    ))
-}
-
 async fn resolve_server_keys(ctx: &FederationContext) -> Result<Value, ApiError> {
     let config = &ctx.config.federation;
     if !config.enabled {

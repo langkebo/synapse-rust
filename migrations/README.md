@@ -1,6 +1,30 @@
 # 数据库迁移说明
 
-> 最后更新: 2026-09-18
+> 最后更新: 2026-11-15
+
+## `schema_migrations` 的稳态（2 行，by-design）
+
+统一基线只有一个迁移文件，因此 `schema_migrations` 的稳态就是 **2 行**：
+
+| version | 来源 |
+|---|---|
+| `0` | 容器初始化时由 `docker/deploy/scripts/init-db.sql` 写入 |
+| `00000000_unified_schema_v12` | `docker/db_migrate.sh` 记录的统一基线 |
+
+**基线内容原地变更（add-only 自愈）不会新增行**：`db_migrate.sh` 用**文件内容哈希**
+判定「已应用但内容变了」，命中时会重放该基线并 `ON CONFLICT (version) DO UPDATE`
+刷新 `checksum` / `applied_ts`（不新增版本行，否则会撞 `uq_schema_migrations_version`）。
+所以「仍是 2 行」是正确状态，并不代表自愈没生效。核对方法是比对库里的
+`checksum` 与当前文件的 MD5：
+
+```console
+$ docker exec synapse-postgres psql -U synapse -d synapse \
+    -tAc "SELECT version, checksum, applied_ts FROM schema_migrations ORDER BY id;"
+$ md5sum migrations/00000000_unified_schema_v12.sql   # macOS: md5 -q
+```
+
+> 2026-11-15 实测：`00000000_unified_schema_v12` 的 `checksum` 与当前文件 MD5 一致，
+> 说明 `71dbc3f33` 的 add-only 自愈已随最近一次迁移重放生效。
 
 ## 唯一真相源（single source of truth）
 

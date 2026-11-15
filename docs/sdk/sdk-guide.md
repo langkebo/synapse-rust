@@ -164,14 +164,13 @@ export async function call<T>(
 
 | `errcode` | 含义 | SDK 动作 |
 |---|---|---|
-| `M_UNAUTHORIZED` | 缺/坏 `Authorization` 头，或 token 无效/过期/已登出 | 若本地有 refresh_token 就尝试一次 refresh；失败再清会话并跳登录 |
-| `M_MISSING_TOKEN` | 少数端点（如 `whoami`）显式区分「缺 token」 | 不要 refresh，补上 token 重试；仍失败则视为 SDK bug |
-| `M_UNKNOWN_TOKEN` | 仅 `whoami` 在 token 无效时返回 | 同 `M_UNAUTHORIZED` 的刷新路径 |
+| `M_MISSING_TOKEN` | 没带令牌：`Authorization` 头缺失/格式错误/空 token（`?access_token=` 也归这里） | 不要 refresh，补上 token 重试；仍失败则视为 SDK bug |
+| `M_UNKNOWN_TOKEN` | 令牌无效/过期/已登出/已撤销 | 若有 refresh_token 就 refresh 一次；失败再清会话并跳登录 |
 
-**关键**：本服务把 token 无效/过期也归到 `M_UNAUTHORIZED`，因此不能只对
-`M_UNKNOWN_TOKEN` 触发 refresh；除 `M_MISSING_TOKEN` 外的 401 都应尝试 refresh。
+**关键**：客户端 C-S 面的 401 只有这两个 errcode（BE-2）。`M_UNAUTHORIZED` 不属于 C-S 规范面，
+只用于 federation / OpenID / OIDC/SAML 等非 access-token 凭据校验 —— 在 C-S 端点上看到它属于服务端缺陷。
 
-注意：`?access_token=` 查询参数被服务端忽略，带 query token 的请求会得到 `M_UNAUTHORIZED`。
+注意：`?access_token=` 查询参数被服务端忽略，带 query token 的请求会得到 `M_MISSING_TOKEN`。
 
 ### 不能用状态码判断业务错误
 
@@ -523,7 +522,7 @@ curl -s http://127.0.0.1:8008/.well-known/matrix/client | jq .
 
 | 错误做法 | 后果 | 正确做法 |
 |---|---|---|
-| 用 `?access_token=` 传 token | 401 `M_UNAUTHORIZED` | 只用 `Authorization: Bearer` |
+| 用 `?access_token=` 传 token | 401 `M_MISSING_TOKEN` | 只用 `Authorization: Bearer` |
 | 把 `expires_in` 当毫秒 | token 提前 1000 倍过期 | 按秒处理 |
 | 401 一律清 token 跳登录 | 网络抖动导致误登出 | 仅 `M_UNKNOWN_TOKEN` 且 refresh 失败才登出 |
 | 每个 401 各自 refresh | refresh token 轮换互相作废 | 单飞 refresh |

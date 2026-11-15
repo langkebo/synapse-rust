@@ -300,11 +300,15 @@ impl ApiError {
     }
 
     /// Builds a 401 error with `M_UNAUTHORIZED` Matrix code.
-    /// Builds a 401 Unauthorized error with `M_UNAUTHORIZED` errcode.
     ///
-    /// NOTE: `M_UNAUTHORIZED` is not a client-server spec errcode. It is kept
-    /// for federation / server-to-server paths only; client-facing token
-    /// failures must use [`ApiError::missing_token`] / [`ApiError::unknown_token`].
+    /// NOTE: `M_UNAUTHORIZED` is not a client-server spec errcode. Reserved for
+    /// **non-access-token** credential failures on paths where the client's
+    /// session token is not the thing being checked: federation X-Matrix
+    /// signatures and replication secrets, OpenID token verification, and
+    /// OIDC/SAML credentials. Client-facing access-token, appservice
+    /// (`as_token`/`hs_token`) *or* signed-media failures must use
+    /// [`ApiError::missing_token`] / [`ApiError::unknown_token`] so SDKs can
+    /// branch without being misled into a session re-login.
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self {
             kind: ApiErrorKind::Unauthorized,

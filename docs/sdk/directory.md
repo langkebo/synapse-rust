@@ -21,7 +21,7 @@ SDK 必须按家族分别建模，**不要假设它们共享同一个用户对�
 
 ## 一、用户目录 `user_directory/*`
 
-三条端点，全部需要 `Authorization: Bearer`（缺头/坏头 → 401 `M_UNAUTHORIZED`）。
+三条端点，全部需要 `Authorization: Bearer`（缺头/坏头 → 401 `M_MISSING_TOKEN`，token 无效 → `M_UNKNOWN_TOKEN`）。
 
 ### 1.1 搜索用户
 
@@ -327,18 +327,21 @@ SDK 必须按家族分别建模，**不要假设它们共享同一个用户对�
 |---|---|---|
 | `GET` | `/thirdparty/protocols` | 聚合所有已注册 Application Service 的协议对象 → `{}` 形如 `{protocol_name: {...}}` |
 | `GET` | `/thirdparty/protocol/{protocol}` | 返回该协议详情；未注册 → 404 `M_NOT_FOUND` |
-| `GET` | `/thirdparty/location/{protocol}` | **恒 404 `M_UNRECOGNIZED`** |
-| `GET` | `/thirdparty/location` | **恒 404 `M_UNRECOGNIZED`** |
-| `GET` | `/thirdparty/user/{protocol}` | **恒 404 `M_UNRECOGNIZED`** |
-| `GET` | `/thirdparty/user` | **恒 404 `M_UNRECOGNIZED`** |
+| `GET` | `/thirdparty/location/{protocol}` | **恒 404 `M_NOT_FOUND`** |
+| `GET` | `/thirdparty/location` | **恒 404 `M_NOT_FOUND`** |
+| `GET` | `/thirdparty/user/{protocol}` | **恒 404 `M_NOT_FOUND`** |
+| `GET` | `/thirdparty/user` | **恒 404 `M_NOT_FOUND`** |
 
 **这两类 404 是设计行为，不是路由缺失**：
 
 - `location*` → `error` = `No third-party location bridges configured`
 - `user*` → `error` = `No third-party user bridges configured`
-- errcode 是 **`M_UNRECOGNIZED`**（`ApiError::unrecognized` → HTTP 404），
-  与 `/thirdparty/protocol/{protocol}` 未注册时的 `M_NOT_FOUND` **不同**。
-  两者都是 404，SDK 若只按 errcode 分支会误判，应按端点语义分支。
+- errcode 是 **`M_NOT_FOUND`**（`ApiError::not_found` → HTTP 404），
+  与 `/thirdparty/protocol/{protocol}` 未注册时**同一 errcode**。
+  刻意不用 `M_UNRECOGNIZED`：本服务器对「路由不存在」正是返回该 errcode，
+  若这里也用，客户端就无法区分「未配置 bridge」与「端点缺失」——
+  而这四条保留注册的全部意义就是让两者可区分（BE-05）。
+  SDK 应按端点语义 + `error` 文案分支，不要用 errcode 判断「端点是否缺失」。
 
 **Query 参数严格校验**（DTO 均 `deny_unknown_fields`）：
 
@@ -453,7 +456,8 @@ function normalizeUser(raw: any): DirectoryUser {
   `search_recipients` 是本仓扩展：**不要假设其它 homeserver 有**。
   建议在 SDK 初始化时用一次 404 探测或配置开关隔离。
 - `privacy-ext` 默认关闭，意味着 `user_directory/profiles` 的 403 分支在默认部署下是死代码。
-- `thirdparty/*` 的 4 条 `M_UNRECOGNIZED` 是设计行为，不要计入错误率监控。
+- `thirdparty/*` 的 4 条 `M_NOT_FOUND`（「未配置 bridge」）是设计行为，不要计入错误率监控，
+  也不要据此判定端点不存在（端点存在，只是没有可查询的 bridge）。
 
 ### 9.4 限流
 

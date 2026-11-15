@@ -188,20 +188,25 @@ impl AdminServices {
         // (pushes then fail closed with that same clear error) rather than panic
         // or be handed to the SSRF-checked sender as if it were trusted.
         let push_notification_service = match config.push.push_gateway_url.as_deref() {
-            Some(url) => match crate::push::gateway::validate_push_gateway_url(url).await {
-                Ok(()) => {
-                    let gateway_config = crate::push::gateway::PushGatewayConfig::default();
-                    let gateway = Arc::new(crate::push::gateway::PushGateway::new(&gateway_config));
-                    push_notification_service.with_push_gateway(gateway)
+            Some(url) => {
+                match crate::push::gateway::validate_push_gateway_url(url, &config.push.gateway_allowlist).await {
+                    Ok(()) => {
+                        let gateway_config = crate::push::gateway::PushGatewayConfig {
+                            allowlist: config.push.gateway_allowlist.clone(),
+                            ..Default::default()
+                        };
+                        let gateway = Arc::new(crate::push::gateway::PushGateway::new(&gateway_config));
+                        push_notification_service.with_push_gateway(gateway)
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            "push.push_gateway_url is set but invalid; upstream push delivery stays disabled"
+                        );
+                        push_notification_service
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        "push.push_gateway_url is set but invalid; upstream push delivery stays disabled"
-                    );
-                    push_notification_service
-                }
-            },
+            }
             None => push_notification_service,
         };
         // Providers are configured by rows in the `push_config` table. Without this

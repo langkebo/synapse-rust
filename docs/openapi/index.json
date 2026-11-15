@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "generated_at": "2026-10-21T04:54:20Z",
+  "generated_at": "2026-11-15T06:56:39Z",
   "primary_profile": "default",
   "specs": {
     "default": {
@@ -11,9 +11,9 @@
         "worker_enabled": false,
         "saml_enabled": false
       },
-      "ledger_generated_at": "2026-10-21T04:54:11Z",
-      "client_server_endpoints": 394,
-      "operations": 394,
+      "ledger_generated_at": "2026-11-15T06:56:23Z",
+      "client_server_endpoints": 327,
+      "operations": 327,
       "tags": 42
     },
     "oidc": {
@@ -24,9 +24,9 @@
         "worker_enabled": false,
         "saml_enabled": false
       },
-      "ledger_generated_at": "2026-10-21T04:54:14Z",
-      "client_server_endpoints": 402,
-      "operations": 402,
+      "ledger_generated_at": "2026-11-15T06:56:28Z",
+      "client_server_endpoints": 335,
+      "operations": 335,
       "tags": 43
     },
     "worker": {
@@ -37,9 +37,9 @@
         "worker_enabled": true,
         "saml_enabled": false
       },
-      "ledger_generated_at": "2026-10-21T04:54:17Z",
-      "client_server_endpoints": 394,
-      "operations": 394,
+      "ledger_generated_at": "2026-11-15T06:56:31Z",
+      "client_server_endpoints": 327,
+      "operations": 327,
       "tags": 42
     },
     "saml": {
@@ -50,9 +50,9 @@
         "worker_enabled": false,
         "saml_enabled": true
       },
-      "ledger_generated_at": "2026-10-21T04:54:18Z",
-      "client_server_endpoints": 402,
-      "operations": 402,
+      "ledger_generated_at": "2026-11-15T06:56:35Z",
+      "client_server_endpoints": 335,
+      "operations": 335,
       "tags": 43
     },
     "all": {
@@ -63,9 +63,9 @@
         "worker_enabled": true,
         "saml_enabled": true
       },
-      "ledger_generated_at": "2026-10-21T04:54:20Z",
-      "client_server_endpoints": 402,
-      "operations": 402,
+      "ledger_generated_at": "2026-11-15T06:56:39Z",
+      "client_server_endpoints": 335,
+      "operations": 335,
       "tags": 43
     }
   }

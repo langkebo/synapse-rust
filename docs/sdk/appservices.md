@@ -105,7 +105,8 @@ Application Service 不是"另一种客户端"。它同时存在**两个方向**
 ## 回调面：`/_matrix/app/v1/*`
 
 这一组端点由 homeserver 实现，供 **AS 自检/握手**使用；`Authorization` 必须是
-`Bearer <as_token>`。缺失时是 `401 M_UNAUTHORIZED`（`Missing or invalid authorization header`）。
+`Bearer <as_token>`。缺失时是 `401 M_MISSING_TOKEN`（`Missing or invalid authorization header`）；
+带了但校验不过则是 `401 M_UNKNOWN_TOKEN`。
 
 ### `POST /_matrix/app/v1/ping`
 
@@ -160,7 +161,7 @@ Application Service 不是"另一种客户端"。它同时存在**两个方向**
 `/_matrix/client/v1/proxy/{as_id}/{*path}` 是同一 handler 的别名，两者行为完全一致。
 
 - 认证：`Authorization: Bearer <hs_token>`，必须与该 AS 注册的 `hs_token` 逐字节相等，
-  否则 `401 M_UNAUTHORIZED`（`Invalid HS token`）。
+  否则 `401 M_UNKNOWN_TOKEN`（`Invalid HS token`）；头缺失/格式错误则是 `401 M_MISSING_TOKEN`。
 - AS 被禁用 → `400 M_BAD_JSON`（`Application service is disabled`）。
 - `url: null` → `503`（无端点可转发）。
 - 转发目标：`{url}/_matrix/app/v1/{path}`；入站的 `.../proxy/{as_id}` 前缀**不进入**上游路径。
@@ -393,11 +394,11 @@ AS 在注册配置里声明 `proxy_prefix` + `proxy_url`（也接受
 
 | 场景 | 状态 | errcode |
 |---|---|---|
-| 回调面缺/坏 `Authorization` | 401 | `M_UNAUTHORIZED` |
-| `as_token` 无效 | 401 | `M_UNAUTHORIZED` |
+| 回调面缺/坏 `Authorization` | 401 | `M_MISSING_TOKEN` |
+| `as_token` 无效 | 401 | `M_UNKNOWN_TOKEN` |
 | `as_id` 与 token 不匹配 | 403 | `M_FORBIDDEN` |
 | user/alias 不在 AS 命名空间 | 403 | `M_FORBIDDEN` |
-| 代理时 `hs_token` 错误 | 401 | `M_UNAUTHORIZED` |
+| 代理时 `hs_token` 错误 | 401 | `M_UNKNOWN_TOKEN` |
 | 代理时 AS 已禁用 | 400 | `M_BAD_JSON` |
 | 代理时 AS `url: null` | 503 | `M_UNKNOWN` |
 | 注册体缺 `sender`/`sender_localpart` | 400 | `M_BAD_JSON` |

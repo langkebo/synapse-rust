@@ -211,9 +211,9 @@
 <!-- ROUTE_METRICS:TOTALS BEGIN — 由 scripts/contract/route_metrics.py --write 生成，勿手改 -->
 | 口径 | 含义 | 全部 | `/_matrix/client` | `/_synapse/admin` | 其他命名空间 |
 |---|---|---:|---:|---:|---:|
-| **注册条目** | 唯一 `(method, absolute_path)` 对 | **983** | 335 | 300 | 348 |
-| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **782** | 248 | 233 | 301 |
-| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **763** | 231 | 231 | 301 |
+| **注册条目** | 唯一 `(method, absolute_path)` 对 | **978** | 335 | 300 | 343 |
+| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **777** | 248 | 233 | 296 |
+| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **758** | 231 | 231 | 296 |
 <!-- ROUTE_METRICS:TOTALS END -->
 
 > 🔒 **本节数字不是手写的**：上表由 `scripts/contract/route_metrics.py` 从
@@ -612,10 +612,11 @@
 | 能力 | 路径 | 判定 | 依据 / 决策 |
 |---|---|---|---|
 | 上游 admin 备份管理（实验性） | `/_synapse/admin/v1/backups` | 设计决策：不注册（本仓无备份管理 API） | FUNC-05：只登记不下架；若将来上游转正再按端点排期 |
-| 第三方网络查询（4 条） | `/_matrix/client/v3/thirdparty/{location,user}[/{protocol}]` | 设计决策：登记为 by-design unsupported（不实现） | RD-15：路由在册、恒定 404 `M_UNRECOGNIZED`，契约见 `ROUTE_CONTRACT.md`「有意不实现的端点」 |
-| 联邦 legacy 设备密钥交换（5 条） | `/_matrix/federation/v1/user/keys/upload`、`/_synapse/federation/v1/keys/{upload,claim,query}`、`/_synapse/federation/v1/query/auth` | 设计决策：登记为 by-design unsupported（不实现） | FUNC-05：与 RD-15 同批登记（RD 族详表见审计归档）；对端若依赖该族，需要一次独立的联邦兼容性评估 |
+| 第三方网络查询（4 条） | `/_matrix/client/v3/thirdparty/{location,user}[/{protocol}]` | 设计决策：登记为 by-design unsupported（不实现） | RD-15 / BE-05：路由在册、恒定 404 `M_NOT_FOUND`（不用 `M_UNRECOGNIZED`，否则与「路由不存在」不可区分），契约见 `ROUTE_CONTRACT.md`「有意不实现的端点」 |
 | MSC3245 语音服务端处理（3 条） | `/_matrix/vendor/v1/voice/{media_id}/{convert,optimize,transcription}` | 设计决策：登记为 by-design unsupported（不实现） | DOC-03：MSC3245 规定编码/转写在客户端完成，服务端不实现即符合规范 |
 | 房间密钥分发 | `/_matrix/client/v3/rooms/{room_id}/keys/distribution` | 设计决策：登记为 by-design unsupported（恒 403） | RD-19：服务端内部簿记，客户端无合法用途 |
+
+> 2026-11-15：原 FUNC-05 的 5 条联邦 legacy stub 已按反冗余铁律 1 删除（路由不再注册）。
 
 ---
 

@@ -36,7 +36,7 @@
 ## 认证与通用约定
 
 - **只认 `Authorization: Bearer <admin_token>`**；`?access_token=` 无效。
-- 缺头 → **401 `M_UNAUTHORIZED`**（不是 `M_MISSING_TOKEN`，与 client API 不同）。
+- 缺头 → **401 `M_MISSING_TOKEN`**；头里带了 token 但无效/过期 → **401 `M_UNKNOWN_TOKEN`**（与 client API 一致，BE-2）。
 - 非管理员 token → **403 `M_FORBIDDEN`**。
 - 成功响应平铺；但注意少数端点返回 `{"status":"ok", "action":"..."}`（见
   [管理端已知形状差异](#管理端已知形状差异)）。
@@ -725,7 +725,7 @@ AS 对象（`AppServiceResponse`）关键字段：
 
 | 差异 | 说明 |
 |---|---|
-| **401 的 errcode** | 管理面缺 token / token 无效都是 `M_UNAUTHORIZED`；client API 同样以 `M_UNAUTHORIZED` 为主，只有 `whoami` 显式返回 `M_MISSING_TOKEN` / `M_UNKNOWN_TOKEN` |
+| **401 的 errcode** | 管理面与 client API 一致：缺 token → `M_MISSING_TOKEN`，token 无效/过期 → `M_UNKNOWN_TOKEN`（BE-2；`M_UNAUTHORIZED` 不属于 C-S 面） |
 | **`{"status":"ok"}` 确实存在** | 仅 `/invite/blocklist`、`/invite/allowlist` 等少数写端点如此；其余平铺 |
 | **偏移分页已废** | `/users` 等传 `offset>0` → 400 `M_BAD_JSON` |
 | **`/status` 只有三个布尔** | 数量统计在 `/statistics` |

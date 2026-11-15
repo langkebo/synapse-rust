@@ -33,9 +33,9 @@
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8008/_matrix/media/v3/download/matrix.test/nonexistent
 # → 404
 
-# 鉴权面：缺头直接 401 M_UNAUTHORIZED
+# 鉴权面：缺头直接 401 M_MISSING_TOKEN
 curl -s http://127.0.0.1:8008/_matrix/client/v1/media/download/matrix.test/nonexistent
-# → {"errcode":"M_UNAUTHORIZED","error":"Missing or invalid authorization header"}
+# → {"errcode":"M_MISSING_TOKEN","error":"Missing or invalid authorization header"}
 ```
 
 ⚠️ **`?access_token=` 不被接受**（服务端只读 `Authorization` 头，已实测 401）。
@@ -114,7 +114,7 @@ async function uploadFile(base: string, token: string, file: File) {
 
 | 场景 | 状态 | errcode |
 |---|---|---|
-| 缺 token | 401 | `M_UNAUTHORIZED` |
+| 缺 token | 401 | `M_MISSING_TOKEN`（带了但无效 → `M_UNKNOWN_TOKEN`） |
 | 空 body | 400 | `M_BAD_JSON`（`No file content provided`） |
 | 超过 `max_upload_size` | 413 | `M_TOO_LARGE`（全局 body limit 在中间件层先拦） |
 | 超过用户配额 | 403 | `M_RESOURCE_LIMIT_EXCEEDED` |
@@ -223,7 +223,7 @@ async function uploadFile(base: string, token: string, file: File) {
 ## 媒体配置
 
 三条路径读**同一份配置**，且**全都要求 `Authorization`**（实测：缺 token 一律 401
-`M_UNAUTHORIZED`，包括 `/_matrix/media/v3/config` 与 `/_matrix/media/v1/config`）：
+`M_MISSING_TOKEN`，包括 `/_matrix/media/v3/config` 与 `/_matrix/media/v1/config`）：
 
 | 端点 | 鉴权 |
 |---|---|
@@ -281,7 +281,7 @@ async function uploadFile(base: string, token: string, file: File) {
 
 | 场景 | 状态 | errcode / 说明 |
 |---|---|---|
-| 缺 token（任何媒体写操作） | 401 | `M_UNAUTHORIZED` |
+| 缺 token（任何媒体写操作） | 401 | `M_MISSING_TOKEN` |
 | 媒体不存在 | 404 | `M_NOT_FOUND`（`Media not found`） |
 | `server_name` 不是本机（指定 ID 上传） | 400 | `M_BAD_JSON` |
 | 空内容上传 | 400 | `M_BAD_JSON`（`No file content provided`） |

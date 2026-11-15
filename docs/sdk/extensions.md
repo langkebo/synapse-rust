@@ -367,7 +367,7 @@
 | `GET` | `/rooms/{room_id}/keys`、`/keys/{event_id}`、`/keys/count`、`/keys/version` | 房间密钥视图（`/keys/{event_id}` 为 by-design 未实现，恒返回 404 `M_UNRECOGNIZED`，见 [路由契约](../synapse-rust/ROUTE_CONTRACT.md)） |
 | `POST` | `/rooms/{room_id}/keys/claim` | 认领房间密钥 |
 | `GET`/`PUT` | `/rooms/{room_id}/room_keys/keys` | 房间密钥存取 |
-| `GET` | `/rooms/{room_id}/keys/distribution` | 密钥分发状态（标准面另有 `/client/v1/...`） |
+| `GET` | `/rooms/{room_id}/keys/distribution` | 密钥分发状态（标准面仅 `/_matrix/client/v3/rooms/{room_id}/keys/distribution`；v1 双注册已退役，不要再拼 `/client/v1/...`） |
 | `GET` | `/rooms/{room_id}/membership/{user_id}`、`/members/recent` | 成员视图 |
 | `POST` | `/rooms/{room_id}/get_membership_events` | 成员变更历史 |
 | `GET` | `/rooms/{room_id}/receipts/{receipt_type}/{event_id}` | 回执 |

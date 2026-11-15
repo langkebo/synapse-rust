@@ -15,19 +15,34 @@ use tracing::{debug, error, info};
 /// - host = private (RFC 1918 + RFC 4193)
 /// - host = IP literal (any family) — push gateways should be DNS-named
 ///
+/// `allowlist` is the explicit escape hatch (config `push.gateway_allowlist`):
+/// an entry matching the URL's host or `host:port` (case-insensitive) skips the
+/// scheme / address checks, so a self-hosted LAN or `http` gateway can be used
+/// on purpose. An empty slice keeps the strict public-`https`-only policy.
+///
 /// Returns `ApiError::bad_request` for malformed URLs, `ApiError::forbidden`
 /// for SSRF-blocked hosts (distinguish for client UX).
-pub async fn validate_push_gateway_url(url: &str) -> Result<(), ApiError> {
+pub async fn validate_push_gateway_url(url: &str, allowlist: &[String]) -> Result<(), ApiError> {
     if url.is_empty() {
         return Err(ApiError::bad_request("push gateway url is empty"));
     }
     let parsed = url::Url::parse(url).map_err(|e| ApiError::bad_request(format!("invalid gateway url: {e}")))?;
-    if parsed.scheme() != "https" {
+    let host = parsed.host_str();
+    let allowlisted = host.is_some_and(|h| gateway_allowlisted(allowlist, h, parsed.port()));
+
+    // 1) Scheme. An allowlisted host is an explicit opt-out of the scheme check,
+    // which is what lets a self-hosted plain-`http` gateway be used on purpose.
+    if !allowlisted && parsed.scheme() != "https" {
         return Err(ApiError::bad_request(format!("push gateway url must be https (got scheme: {})", parsed.scheme())));
     }
-    let host = parsed.host_str().ok_or_else(|| ApiError::bad_request("push gateway url missing host"))?;
+    let Some(host) = host else {
+        return Err(ApiError::bad_request("push gateway url missing host"));
+    };
+    if allowlisted {
+        return Ok(());
+    }
 
-    // 1) IP literal — push gateways should be DNS-named for cert rotation.
+    // 2) IP literal — push gateways should be DNS-named for cert rotation.
     // `url::Url::host_str()` returns the bracketed form `[::1]` for IPv6, so the
     // brackets are stripped before parsing to catch both IPv4 and IPv6 literals.
     let ip_host = synapse_common::security::strip_ipv6_brackets(host);
@@ -35,13 +50,13 @@ pub async fn validate_push_gateway_url(url: &str) -> Result<(), ApiError> {
         return Err(ApiError::forbidden(format!("push gateway host is IP literal: {ip}")));
     }
 
-    // 2) Name-based blocklist for localhost/loopback variants
+    // 3) Name-based blocklist for localhost/loopback variants
     let lower = host.to_ascii_lowercase();
     if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
         return Err(ApiError::forbidden(format!("push gateway host not allowed: {host}")));
     }
 
-    // 3) Resolve hostname → IP, block private/loopback/link-local ranges.
+    // 4) Resolve hostname → IP, block private/loopback/link-local ranges.
     // B15: `to_socket_addrs` is a blocking resolver call; run it on the blocking
     // pool so it never stalls the async runtime. Resolution failure is
     // non-fatal — the TLS handshake surfaces it at request time (we don't
@@ -67,6 +82,35 @@ pub async fn validate_push_gateway_url(url: &str) -> Result<(), ApiError> {
     }
 
     Ok(())
+}
+
+/// PUSH-01: Whether `host[:port]` is covered by the configured allowlist.
+///
+/// Entries are matched case-insensitively against `host` and `host:port`; an
+/// entry written as a full URL (`https://gw.internal:8080/path`) is reduced to
+/// its host/port before comparison. Empty entries are ignored.
+fn gateway_allowlisted(allowlist: &[String], host: &str, port: Option<u16>) -> bool {
+    if allowlist.is_empty() {
+        return false;
+    }
+    let host = host.trim().to_ascii_lowercase();
+    let host_port = port.map(|p| format!("{host}:{p}"));
+    allowlist.iter().any(|entry| {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            return false;
+        }
+        let normalized = url::Url::parse(entry)
+            .ok()
+            .and_then(|u| {
+                u.host_str().map(|h| match u.port() {
+                    Some(p) => format!("{}:{p}", h.to_ascii_lowercase()),
+                    None => h.to_ascii_lowercase(),
+                })
+            })
+            .unwrap_or_else(|| entry.to_ascii_lowercase());
+        normalized == host || host_port.as_deref() == Some(normalized.as_str())
+    })
 }
 
 /// PUSH-01: Check whether an IP address belongs to a blocked range
@@ -191,11 +235,13 @@ pub struct PushGatewayConfig {
     pub timeout_secs: u64,
     /// The `max_retries` field.
     pub max_retries: u32,
+    /// `push.gateway_allowlist` — see [`validate_push_gateway_url`].
+    pub allowlist: Vec<String>,
 }
 
 impl Default for PushGatewayConfig {
     fn default() -> Self {
-        Self { timeout_secs: 30, max_retries: 3 }
+        Self { timeout_secs: 30, max_retries: 3, allowlist: Vec::new() }
     }
 }
 
@@ -203,6 +249,7 @@ impl Default for PushGatewayConfig {
 #[derive(Debug)]
 pub struct PushGateway {
     client: Client,
+    allowlist: Vec<String>,
 }
 
 impl PushGateway {
@@ -214,7 +261,7 @@ impl PushGateway {
             synapse_common::http_client::default_client()
         });
 
-        Self { client }
+        Self { client, allowlist: config.allowlist.clone() }
     }
 
     /// See [`send_notification`].
@@ -225,10 +272,9 @@ impl PushGateway {
     ) -> Result<PushGatewayResponse, ApiError> {
         // PUSH-01: Validate gateway URL before issuing HTTP request. SSRF
         // defense — reject http://, IP literals, localhost, private/link-local
-        // ranges (cloud metadata at 169.254.169.254). No callers in the
-        // production path today, but the worker pusher type is defined and
-        // the gateway can be wired up at any time.
-        validate_push_gateway_url(gateway_url).await?;
+        // ranges (cloud metadata at 169.254.169.254). `push.gateway_allowlist`
+        // is the explicit, opt-in escape hatch for self-hosted LAN gateways.
+        validate_push_gateway_url(gateway_url, &self.allowlist).await?;
 
         info!(has_gateway_url = !gateway_url.is_empty(), "Sending notification to push gateway");
 
@@ -383,7 +429,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_validate_push_gateway_url_rejects_empty() {
-        let err = validate_push_gateway_url("").await.expect_err("empty url must be rejected");
+        let err = validate_push_gateway_url("", &[]).await.expect_err("empty url must be rejected");
         assert!(err.to_string().contains("empty"), "got: {err}");
     }
 
@@ -397,7 +443,7 @@ mod tests {
             "javascript:alert(1)",
             "data:text/plain,foo",
         ] {
-            let err = match validate_push_gateway_url(bad).await {
+            let err = match validate_push_gateway_url(bad, &[]).await {
                 Ok(()) => panic!("{bad} should be rejected, got ok"),
                 Err(e) => e,
             };
@@ -413,7 +459,7 @@ mod tests {
     async fn test_validate_push_gateway_url_rejects_ip_literal() {
         for bad in ["https://1.2.3.4", "https://127.0.0.1", "https://0.0.0.0", "https://[::1]", "https://[2001:db8::1]"]
         {
-            let err = match validate_push_gateway_url(bad).await {
+            let err = match validate_push_gateway_url(bad, &[]).await {
                 Ok(()) => panic!("{bad} should be rejected, got ok"),
                 Err(e) => e,
             };
@@ -426,7 +472,7 @@ mod tests {
     async fn test_validate_push_gateway_url_rejects_localhost_and_private() {
         // "localhost" / ".local" are rejected without DNS lookup
         for bad in ["https://localhost", "https://api.localhost", "https://gateway.local"] {
-            let err = validate_push_gateway_url(bad).await.unwrap_err();
+            let err = validate_push_gateway_url(bad, &[]).await.unwrap_err();
             assert!(err.to_string().contains("not allowed"), "got: {err} for {bad}");
         }
         // Private DNS names may or may not resolve in CI; if they do, we
@@ -441,8 +487,24 @@ mod tests {
     async fn test_validate_push_gateway_url_accepts_legitimate_https() {
         // Use a real, widely-resolving DNS name with a non-default port
         // to ensure both scheme + host checks pass cleanly.
-        validate_push_gateway_url("https://push.example.com:8443/path")
+        validate_push_gateway_url("https://push.example.com:8443/path", &[])
             .await
             .expect("legitimate https URL must be accepted");
+    }
+
+    #[tokio::test]
+    async fn test_validate_push_gateway_url_allowlist_is_explicit_escape_hatch() {
+        let allowlist = vec!["gw.internal:8080".to_string(), "gateway.self-hosted".to_string()];
+
+        // http + private host passes only because it is allowlisted.
+        validate_push_gateway_url("http://gw.internal:8080/_matrix/push/v1/notify", &allowlist)
+            .await
+            .expect("allowlisted LAN gateway must be accepted");
+        validate_push_gateway_url("https://gateway.self-hosted/notify", &allowlist)
+            .await
+            .expect("allowlisted host (any port) must be accepted");
+
+        // A different host is still rejected by the default policy.
+        assert!(validate_push_gateway_url("http://other.internal:8080/notify", &allowlist).await.is_err());
     }
 }

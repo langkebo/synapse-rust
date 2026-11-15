@@ -343,12 +343,12 @@ pub(crate) async fn download_media_signed(
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
     let signature =
-        query.signature.as_deref().ok_or_else(|| ApiError::unauthorized("Missing signature parameter".to_string()))?;
+        query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
 
     let expires: u64 = query.expires.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0);
 
     if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, expires) {
-        return Err(ApiError::unauthorized("Invalid or expired media signature".to_string()));
+        return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
     }
 
     // Check quarantine status — signed URLs prove ownership, not admin privilege
@@ -365,12 +365,12 @@ pub(crate) async fn download_media_signed_with_filename(
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
     let signature =
-        query.signature.as_deref().ok_or_else(|| ApiError::unauthorized("Missing signature parameter".to_string()))?;
+        query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
 
     let expires: u64 = query.expires.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0);
 
     if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, expires) {
-        return Err(ApiError::unauthorized("Invalid or expired media signature".to_string()));
+        return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
     }
 
     // Check quarantine status — signed URLs prove ownership, not admin privilege

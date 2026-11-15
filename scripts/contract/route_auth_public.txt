@@ -121,7 +121,6 @@ GET /_synapse/cas/proxy	public	CAS protocol endpoint hit by the IdP/browser (no 
 GET /_synapse/cas/proxyValidate	public	CAS protocol endpoint hit by the IdP/browser (no access token)
 GET /_synapse/cas/serviceValidate	public	CAS protocol endpoint hit by the IdP/browser (no access token)
 GET /_synapse/federation/v1/get_joining_rules/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
-GET /_synapse/federation/v1/query/auth	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 GET /_synapse/federation/v1/room_auth/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 GET /_synapse/worker/v1/events	secret	worker shared secret (replication_http_auth_middleware)
 GET /_synapse/worker/v1/replication/{worker_id}/position	secret	worker shared secret (replication_http_auth_middleware)
@@ -160,16 +159,12 @@ POST /_matrix/federation/v1/publicRooms	federation	signed with X-Matrix by feder
 POST /_matrix/federation/v1/thirdparty/invite	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/user/keys/claim	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/user/keys/query	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
-POST /_matrix/federation/v1/user/keys/upload	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v2/user/keys/query	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/key/v2/query	public	server signing-key lookup the spec keeps public (no X-Matrix)
 POST /_synapse/admin/v1/register	secret	shared-secret HMAC + IP allowlist (config.admin_registration.shared_secret)
 POST /_synapse/admin/v1/saml/logout	middleware	admin surface: route_layer admin_auth_middleware
 POST /_synapse/admin/v1/saml/metadata/refresh	middleware	admin surface: route_layer admin_auth_middleware
 POST /_synapse/external/webhook/{service_id}	secret	webhook HMAC guard (webhook_auth_guard)
-POST /_synapse/federation/v1/keys/claim	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
-POST /_synapse/federation/v1/keys/query	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
-POST /_synapse/federation/v1/keys/upload	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_synapse/federation/v2/key/clone	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_synapse/worker/v1/commands/{command_id}/complete	secret	worker shared secret (replication_http_auth_middleware)
 POST /_synapse/worker/v1/commands/{command_id}/fail	secret	worker shared secret (replication_http_auth_middleware)

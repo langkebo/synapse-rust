@@ -150,15 +150,11 @@ POST /_matrix/federation/v1/publicRooms	body_opaque=true
 POST /_matrix/federation/v1/thirdparty/invite	body_opaque=true
 POST /_matrix/federation/v1/user/keys/claim	body_opaque=true
 POST /_matrix/federation/v1/user/keys/query	body_opaque=true
-POST /_matrix/federation/v1/user/keys/upload	body_opaque=true unsupported=true
 POST /_matrix/federation/v2/user/keys/query	body_opaque=true
 POST /_matrix/key/v2/query	body_opaque=true
 POST /_matrix/vendor/v1/rooms/{room_id}/keys/claim	body_opaque=true
 POST /_matrix/vendor/v1/rooms/{room_id}/search	body_opaque=true
 POST /_matrix/vendor/v1/widgets	body_opaque=true
-POST /_synapse/federation/v1/keys/claim	body_opaque=true unsupported=true
-POST /_synapse/federation/v1/keys/query	body_opaque=true unsupported=true
-POST /_synapse/federation/v1/keys/upload	body_opaque=true unsupported=true
 POST /_synapse/federation/v2/key/clone	body_opaque=true
 PUT /_matrix/app/v1/transactions/{as_id}/{txn_id}	body_opaque=true
 PUT /_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}	query_params=after,before
@@ -426,11 +422,6 @@ POST /_matrix/vendor/v1/voice/{media_id}/transcription	unsupported=true
 # Server-internal endpoint (Synapse exposes it for its own key-distribution
 # bookkeeping); a client has no legitimate use for it, so it answers 403.
 GET /_matrix/client/v3/rooms/{room_id}/keys/distribution	unsupported=true
-# Synapse's legacy federation key endpoints are superseded by
-# `/_matrix/federation/v1/user/keys/*` (itself unimplemented here because the
-# Rust server never fetches third-party device keys on behalf of a room) and by
-# the `/_matrix/key/v2/*` notary routes; all answer 404 `M_UNRECOGNIZED`.
-GET /_synapse/federation/v1/query/auth	unsupported=true
 # Report score is a Synapse moderation extension that this server does not
 # model; the typed body is accepted only so a client gets a stable 403 instead
 # of a deserialization error.

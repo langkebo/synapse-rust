@@ -86,10 +86,11 @@
 
 同名文件、不同 feature 集，条数不同：
 
-| 目录 | feature | `all` profile 条数 | 谁在用 |
-|---|---|---|---|
-| `tests/unit/fixtures/ledger_export/` | 默认（无扩展） | 1320 | `tests/unit/ledger_export_tests.rs` 的金文件比对；该测试有 `cfg(not(any(feature = "all-extensions", ...)))` 门控 |
-| `tests/unit/fixtures/ledger_export_sdk/` | `all-extensions` | 1407 | SDK 的 `contract-sync.mjs` 默认 ingest 源 |
+| 目录 | feature | `default` profile 条数 | `all` profile 条数 | 谁在用 |
+|---|---|---|---|---|
+| `tests/unit/fixtures/ledger_export/` | 默认（无扩展） | 896 | 914 | `tests/unit/ledger_export_tests.rs` 的金文件比对；该测试有 `cfg(not(any(feature = "all-extensions", ...)))` 门控 |
+| `tests/unit/fixtures/ledger_export_sdk/` | `all-extensions` | 959 | 978 | SDK 的 `contract-sync.mjs` 默认 ingest 源 |
 
-**这 87 条的差集不是漂移，是 feature 集差异**（SAML 16 / voice 29 / RTC 10 / 其余 32）。
+**`default` profile 下 63 条的差集不是漂移，是 feature 集差异**（SAML 16 / `admin::notification` 15 /
+CAS 14 / voice 13 / `assembly::voip_tracking` 5；实测于 2026-11-15，路由增删后需重算）。
 把它误当成"SDK 领先后端"会得出错误结论。

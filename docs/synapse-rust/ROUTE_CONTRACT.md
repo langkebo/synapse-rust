@@ -1,6 +1,6 @@
 # synapse-rust 路由契约（Route Contract）
 
-> 自动生成于 2026-11-14，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
+> 自动生成于 2026-11-15，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
 >
 > 本文件是后端 HTTP 契约的**事实来源之一**（机器侧权威为 `derived_routes.rs` 生成的 `RouteLedger`，启动时校验、集成测试 PATCH 探测）。人工文档（INDEX.md / API_COVERAGE_REPORT.md）须与之保持一致。
 >
@@ -12,12 +12,12 @@
 > 数据源为本目录的 `ROUTE_HANDLERS.json`；`route_metrics.py --check` 会拿本节三个数字与 sidecar 对账，
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
-- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**983**
-  · `/_matrix/client` 335 · `/_synapse/admin` 300 · 其他命名空间 348
-- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**782**
-  · `/_matrix/client` 248 · `/_synapse/admin` 233 · 其他命名空间 301
-- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**763**
-  · `/_matrix/client` 231 · `/_synapse/admin` 231 · 其他命名空间 301
+- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**978**
+  · `/_matrix/client` 335 · `/_synapse/admin` 300 · 其他命名空间 343
+- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**777**
+  · `/_matrix/client` 248 · `/_synapse/admin` 233 · 其他命名空间 296
+- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**758**
+  · `/_matrix/client` 231 · `/_synapse/admin` 231 · 其他命名空间 296
 - 含路由注册的模块文件：**67**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
 - `derived_routes.rs` 中的 `registered_by` 标签：**76**
 - 非默认 profile 门控的路由（`default` 构建不注册）：**19**（worker **11** · oidc **8**，明细见「运行时 Profile 门控」）
@@ -78,7 +78,7 @@
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 985 行去重为 983 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 980 行去重为 978 条的来源。
 
 当前共 **2** 条双档注册：
 
@@ -111,7 +111,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 以下端点**已注册且可达**，但规范描述的行为被有意不实现：handler 恒定返回同一个错误码，而不是给出一个可能被误当成真实结果的占位 200。登记表是 `scripts/contract/ledger_annotations.txt` 的 `unsupported=true`，守卫 `check_unsupported_endpoints.py` 把它与 handler 源码**双向**比对（漏登记 / 陈旧登记都转红），因此这张表不会悄悄漂移。
 
-当前共 **16** 条：
+当前共 **11** 条：
 
 | Method | Path |
 |---|---|
@@ -121,16 +121,13 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 | `GET` | `/_matrix/client/v3/thirdparty/user` |
 | `GET` | `/_matrix/client/v3/thirdparty/user/{protocol}` |
 | `GET` | `/_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}` |
-| `GET` | `/_synapse/federation/v1/query/auth` |
 | `POST` | `/_matrix/client/v3/keys/backup/secure/{backup_id}/verify` |
-| `POST` | `/_matrix/federation/v1/user/keys/upload` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/convert` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/optimize` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/transcription` |
-| `POST` | `/_synapse/federation/v1/keys/claim` |
-| `POST` | `/_synapse/federation/v1/keys/query` |
-| `POST` | `/_synapse/federation/v1/keys/upload` |
 | `PUT` | `/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score` |
+
+> **thirdparty 4 条的语义**：`location` / `location/{protocol}` / `user` / `user/{protocol}` 恒 404 表示「未配置应用服务 bridge」，errcode 为 **`M_NOT_FOUND`**（BE-05），与 `thirdparty/protocol/{protocol}` 未注册时**同一 errcode**。只有在部署了 AS bridge（`thirdparty/protocol` 能列出协议）后才会返回真实结果；客户端不得据此判定端点缺失。
 
 ## 模块级路由清单（逐模块）
 
@@ -1120,9 +1117,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 - `GET` `/_synapse/admin/info`
 
-### 联邦 (Federation) （70 条）
+### 联邦 (Federation) （65 条）
 
-#### `federation/mod.rs` — 40 条 ✅派生表
+#### `federation/mod.rs` — 35 条 ✅派生表
 
 - `GET` `/_matrix/federation/v1`
 - `GET` `/_matrix/federation/v1/backfill/{room_id}`
@@ -1149,19 +1146,14 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_matrix/key/v2/query/{server_name}`
 - `GET` `/_matrix/key/v2/query/{server_name}/{key_id}`
 - `GET` `/_matrix/key/v2/server`
-- `GET` `/_synapse/federation/v1/query/auth`
 - `GET` `/_synapse/federation/v1/room_auth/{room_id}`
 - `POST` `/_matrix/federation/unstable/org.matrix.msc3720/account_status`
 - `POST` `/_matrix/federation/v1/get_missing_events/{room_id}`
 - `POST` `/_matrix/federation/v1/publicRooms`
 - `POST` `/_matrix/federation/v1/user/keys/claim`
 - `POST` `/_matrix/federation/v1/user/keys/query`
-- `POST` `/_matrix/federation/v1/user/keys/upload`
 - `POST` `/_matrix/federation/v2/user/keys/query`
 - `POST` `/_matrix/key/v2/query`
-- `POST` `/_synapse/federation/v1/keys/claim`
-- `POST` `/_synapse/federation/v1/keys/query`
-- `POST` `/_synapse/federation/v1/keys/upload`
 - `POST` `/_synapse/federation/v2/key/clone`
 - `PUT` `/_matrix/federation/v1/send/{txn_id}`
 
@@ -1881,10 +1873,10 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 > 本附录为人工维护，基于 **SDK Manager 源码 + 后端 handler 源码双侧实读**，逐条核对「已封装后端功能」的完整性；重新生成脚本不覆盖本段。
 > **审计对象**：`@langkebo/matrix-js-sdk@40.2.0-langkebo.5`（`/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）。
-> **后端事实源**：本文件路由面（**983** 条注册条目；另两个口径 782 / 763 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
-> 　· 计数口径（2026-11-09 复核）：**983** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
+> **后端事实源**：本文件路由面（**978** 条注册条目；另两个口径 777 / 758 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
+> 　· 计数口径（2026-11-15 复核）：**978** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
-> 　　以及 `derived_route_table_*.inc.rs` 的 985 行去重结果（964 `always` + 11 `worker` + 10 `oidc`）。
+> 　　以及 `derived_route_table_*.inc.rs` 的 980 行去重结果（959 `always` + 11 `worker` + 10 `oidc`）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
 > 　　① **生成器口径**（本文件「总览」那两行用的就是它）：`artifacts/registered_routes.json["modules"]` 中**有路由的模块** = **67**；
 > 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **76** 个标签；
@@ -2054,7 +2046,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 **已核实无问题**（防复报）：401 三态（`M_MISSING_TOKEN` / `M_UNKNOWN_TOKEN` / 200）、403 admin 面、404 分 `M_UNRECOGNIZED` 与 `M_NOT_FOUND`、405、`400 M_INVALID_PARAM`（非法用户/房间 ID）、非成员读单房间 `/summary` 返回 403、`M_UIA_REQUIRED` 注销流程。
 
-**401 口径（BE-2）**：客户端 C-S API 的 access/refresh token 失败**只允许**两种 errcode —— 未携带令牌 `M_MISSING_TOKEN`，令牌无效/过期/撤销/重放 `M_UNKNOWN_TOKEN`。`M_UNAUTHORIZED` 仅保留给 federation / appservice / SSO 等非客户端 token 面（如 `middleware/federation_auth.rs` 的联邦请求重放检测），不得出现在 C-S API。
+**401 口径（BE-2）**：客户端 C-S API 的 access/refresh token 失败**只允许**两种 errcode —— 未携带令牌 `M_MISSING_TOKEN`，令牌无效/过期/撤销/重放 `M_UNKNOWN_TOKEN`；签名媒体的 `signature` 缺失/失效同理（`media/download.rs`）。`M_UNAUTHORIZED` 仅保留给**非 access-token 凭据**：federation `X-Matrix` 签名与重放检测、OpenID token 校验、OIDC/SAML 凭据（`middleware/federation_auth.rs`、`routes/oidc/*`、`routes/federation/mod.rs`），不得出现在任何 client/vendor/admin/media/appservice 端点。
 
 **一处需澄清的"疑似越权"**：普通用户 `/summaries` 返回的 12 条非 joined 房间，经 `room_memberships` 对拍确认全部是 **invite**（invite 用户看摘要符合语义），**不构成越权**；越权判据必须对拍成员关系，不能只看列表内容。
 
@@ -2355,9 +2347,9 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 | 产物 | 坐标 | 条数 | 用途 |
 |---|---|---|---|
-| `docs/openapi/route-table.json` | golden × default | **901** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
-| `docs/openapi/route-table-sdk.json` | sdk × all | **983** | SDK 实际摄入的最大完整面 |
-| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（实测 901/912/919、964/975/983）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
+| `docs/openapi/route-table.json` | golden × default | **896** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
+| `docs/openapi/route-table-sdk.json` | sdk × all | **978** | SDK 实际摄入的最大完整面 |
+| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（实测 896/907/914、959/970/978）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
 
 > **这三行不再手抄数字的理由**：2026-10-24 复核发现它们全是旧读数（`968 / 975` 与
 > `968/979/986、1029/1040/1048`），而 R6 门禁只比对 `route-table-sdk.json` 与 fixture，

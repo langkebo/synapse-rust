@@ -96,7 +96,7 @@
 ### 2. Token 只能放 `Authorization` 头
 
 服务端只从 `Authorization: Bearer <token>` 取 token（`utils/auth.rs::extract_token`）；
-**`?access_token=` 查询参数会被静默忽略**，请求随即 401 `M_UNAUTHORIZED`（已实测）。
+**`?access_token=` 查询参数会被静默忽略**，请求随即 401 `M_MISSING_TOKEN`（已实测）。
 
 ```bash
 # 有效
@@ -109,18 +109,22 @@ curl "http://127.0.0.1:8008/_matrix/client/v3/sync?access_token=$TOKEN"   # → 
 与 `/_matrix/media/v3/thumbnail/...`**（无需 token），或由前端 `fetch` 拿到 blob 再 `createObjectURL`。
 详见 [media.md](./media.md)。
 
-### 3. 401 的 errcode 分三种
+### 3. 401 的 errcode 只有两种（BE-2）
+
+客户端 C-S 面的 401 只允许两种规范 errcode：**没带令牌** `M_MISSING_TOKEN`、**令牌无效/过期/撤销** `M_UNKNOWN_TOKEN`。
 
 | 场景 | errcode | 说明 |
 |---|---|---|
-| 缺/坏 `Authorization` 头（**绝大多数**端点：client、vendor、admin、media、federation） | `M_UNAUTHORIZED` | `Missing or invalid authorization header`；`?access_token=` 也落在这里 |
-| 缺 token 且端点显式区分（如 `GET /_matrix/client/v3/account/whoami`） | `M_MISSING_TOKEN` | `Missing access token` |
-| token 无效/过期/已登出（主流端点） | `M_UNAUTHORIZED` | `error` 分别为 `Invalid token` / `Token expired` / `Token has been revoked` |
-| token 无效（仅 `whoami`） | `M_UNKNOWN_TOKEN` | `Invalid token` |
+| 缺/坏 `Authorization` 头（client、vendor、admin、media、appservice） | `M_MISSING_TOKEN` | `Missing or invalid authorization header`；`?access_token=` 也落在这里 |
+| token 无效 / 过期 / 已登出 / 已撤销 | `M_UNKNOWN_TOKEN` | `error` 分别为 `Invalid token` / `Token expired` / `Token has been revoked` |
+| 签名媒体 URL 缺 `signature` | `M_MISSING_TOKEN` | `Missing signature parameter` |
+| 签名媒体 URL 签名错误/过期 | `M_UNKNOWN_TOKEN` | `Invalid or expired media signature` |
 
-**SDK 的处理口径**：不要用 errcode 判断是否需要 refresh —— 除 `M_MISSING_TOKEN` 外，
-401 一律走「尝试 refresh，失败再重新登录」。服务端在本服务中把 token 无效/过期也归到
-`M_UNAUTHORIZED`，只有 `whoami` 会返回 `M_UNKNOWN_TOKEN`。
+`M_UNAUTHORIZED` **不属于 C-S 规范面**，只保留给非 access-token 的凭据校验（federation `X-Matrix` 签名、
+OpenID token 校验、OIDC/SAML 凭据）；客户端不应在 C-S 端点上看到它。
+
+**SDK 的处理口径**：`M_UNKNOWN_TOKEN` → 有 refresh_token 就 refresh 一次，失败再清会话跳登录；
+`M_MISSING_TOKEN` → 直接视为未登录（不要 refresh）。
 
 ## API 版本前缀
 

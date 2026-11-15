@@ -8,7 +8,7 @@
     "worker_enabled": false,
     "saml_enabled": false
   },
-  "entry_count": 901,
+  "entry_count": 896,
   "entries": [
     {
       "method": "GET",
@@ -3486,13 +3486,6 @@
     {
       "method": "POST",
       "path": "/_matrix/federation/v1/user/keys/query",
-      "registered_by": "federation",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_matrix/federation/v1/user/keys/upload",
       "registered_by": "federation",
       "path_params": [],
       "query_params": []
@@ -8103,34 +8096,6 @@
       "path_params": [
         "room_id"
       ],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/federation/v1/keys/claim",
-      "registered_by": "federation",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/federation/v1/keys/query",
-      "registered_by": "federation",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/federation/v1/keys/upload",
-      "registered_by": "federation",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/federation/v1/query/auth",
-      "registered_by": "federation",
-      "path_params": [],
       "query_params": []
     },
     {
