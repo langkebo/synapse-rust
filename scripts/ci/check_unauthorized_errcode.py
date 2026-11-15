@@ -14,8 +14,12 @@
 
 不变式
 ------
-    `synapse-web/src` 下每个构造 `ApiError::unauthorized` 的文件，都必须在
-    `scripts/ci/unauthorized_errcode_allowlist.txt` 里带着理由登记。
+    `synapse-web/src` 与 `synapse-services/src` 下每个构造 `ApiError::unauthorized`
+    的文件，都必须在 `scripts/ci/unauthorized_errcode_allowlist.txt` 里带着理由登记。
+
+    只扫 `synapse-web/src` 是不够的（N-02）：`M_UNAUTHORIZED` 的构造点也在服务层，
+    而 appservice `as_token`、space 可选鉴权这类 C-S 语义判断发生在 `synapse-services`，
+    漏掉那一半会让门禁在残留存在时仍然发绿。
 
 双向判定
 --------
@@ -38,7 +42,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-SCAN_ROOT = ROOT / "synapse-web" / "src"
+SCAN_ROOTS = (ROOT / "synapse-web" / "src", ROOT / "synapse-services" / "src")
 ALLOWLIST = ROOT / "scripts" / "ci" / "unauthorized_errcode_allowlist.txt"
 
 # `ApiError::unauthorized(` 是唯一的构造入口（其它写法如 `ApiError::Unauthorized`
@@ -162,7 +166,9 @@ def main() -> int:
         return self_test()
 
     entries, problems = parse_allowlist(ALLOWLIST.read_text(encoding="utf-8"))
-    hits = scan(SCAN_ROOT)
+    hits: dict[str, list[int]] = {}
+    for root in SCAN_ROOTS:
+        hits.update(scan(root))
     existing = {path for path in entries if (ROOT / path).is_file()}
     problems += evaluate(hits, entries, existing)
 

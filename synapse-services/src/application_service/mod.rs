@@ -219,7 +219,10 @@ impl ApplicationServiceManager {
     /// See [`validate_token`].
     #[instrument(skip(self))]
     pub async fn validate_token(&self, as_token: &str) -> Result<ApplicationService, ApiError> {
-        self.get_by_token(as_token).await?.ok_or_else(|| ApiError::unauthorized("Invalid application service token"))
+        // The caller already extracted an `as_token` from the Authorization header, so a
+        // miss here means "presented but unknown", not "absent". Application Service API
+        // (§Authentication) and `docs/sdk/appservices.md` both require M_UNKNOWN_TOKEN.
+        self.get_by_token(as_token).await?.ok_or_else(|| ApiError::unknown_token("Invalid application service token"))
     }
 
     /// See [`set_state`].

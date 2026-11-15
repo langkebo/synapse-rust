@@ -151,7 +151,9 @@ impl SpaceService {
             .ok_or_else(|| ApiError::not_found("Space not found"))?;
 
         if !space.is_public {
-            let user_id = user_id.ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+            // `None` means the client sent no access token at all — that is M_MISSING_TOKEN,
+            // never the non-spec 401 code (BE-2).
+            let user_id = user_id.ok_or_else(|| ApiError::missing_token("Authentication required"))?;
             let can_see = self
                 .space_storage
                 .check_user_can_see_space(space_id, user_id)

@@ -65,7 +65,9 @@ impl RoomStateService {
             .get_user_by_id(requester_id)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get user", e))?
-            .ok_or_else(|| ApiError::unauthorized("Requester not found"))?;
+            // The token validated, so the credential exists but its subject does not:
+            // that is M_UNKNOWN_TOKEN rather than the non-spec M_UNAUTHORIZED.
+            .ok_or_else(|| ApiError::unknown_token("Requester not found"))?;
 
         let is_creator = room.creator_user_id.as_deref() == Some(requester_id);
         let is_admin = requester.is_admin;
