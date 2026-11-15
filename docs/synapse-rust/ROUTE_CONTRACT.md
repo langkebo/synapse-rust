@@ -127,8 +127,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/transcription` |
 | `PUT` | `/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score` |
 
-> **thirdparty 4 条的语义**：`location` / `location/{protocol}` / `user` / `user/{protocol}` 恒 404 表示「未配置应用服务 bridge」，errcode 为 **`M_NOT_FOUND`**（BE-05），与 `thirdparty/protocol/{protocol}` 未注册时**同一 errcode**。只有在部署了 AS bridge（`thirdparty/protocol` 能列出协议）后才会返回真实结果；客户端不得据此判定端点缺失。
-
 ## 模块级路由清单（逐模块）
 
 ### CAS （14 条）
@@ -2618,3 +2616,16 @@ Matrix 没有为 409/501/503 定义更贴切的 errcode，这些语义都落到 
 | `503` | `M_UNKNOWN` | `ApiError::service_unavailable()` | 依赖（队列/下游）暂不可用 | 按 `Retry-After` 退避重试 |
 
 不在本表的能力缺失一律走 `404 M_UNRECOGNIZED`（F 表 #1），**不得**用 500 冒充。
+
+### F.3 thirdparty 4 条的语义（BE-05，2026-11-15）
+
+> 本节写在「`## 附录`」之后，由 `gen_contract_doc.py` 原样保留；正文的 by-design 表只列路径，
+> 语义留在这里，避免手写注记被重新生成覆盖。
+
+by-design 表中的 `thirdparty/location`、`thirdparty/location/{protocol}`、`thirdparty/user`、
+`thirdparty/user/{protocol}` 四条**恒定返回 `404 M_NOT_FOUND`**：它表示「该部署未配置应用服务（AS）
+bridge」，而不是「端点不存在」。errcode 与 `thirdparty/protocol/{protocol}`（未注册时）保持**同一取值**，
+客户端因此无法、也不应据此区分"打错路径"与"这个部署没接 AS"。
+
+只有在部署了 AS bridge（`thirdparty/protocol` 能列出至少一个协议）之后，这四条才会返回真实结果。
+客户端遇到 `M_NOT_FOUND` 时的正确动作是提示用户/管理员配置 AS，而不是重试或判定版本过旧。
