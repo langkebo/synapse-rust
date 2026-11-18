@@ -1,92 +1,85 @@
 state_resolution_chain_10
-                        time:   [272.20 ns 277.62 ns 282.69 ns]
-                        change: [-3.4018% -0.5688% +2.5128%] (p = 0.71 > 0.05)
-                        No change in performance detected.
-Found 4 outliers among 20 measurements (20.00%)
-  4 (20.00%) low mild
+                        time:   [256.31 ns 262.44 ns 267.19 ns]
+                        change: [-6.2635% -3.5207% -0.3284%] (p = 0.03 < 0.05)
+                        Change within noise threshold.
 
 state_resolution_chain_100
-                        time:   [284.58 ns 287.02 ns 289.81 ns]
-                        change: [-0.8204% +0.3746% +1.4030%] (p = 0.55 > 0.05)
-                        No change in performance detected.
-Found 4 outliers among 20 measurements (20.00%)
-  3 (15.00%) low mild
-  1 (5.00%) high mild
+                        time:   [295.30 ns 296.67 ns 297.97 ns]
+                        change: [+5.0842% +5.8614% +6.6122%] (p = 0.00 < 0.05)
+                        Performance has regressed.
 
-auth_chain_build_10     time:   [6.0935 µs 6.1060 µs 6.1231 µs]
-                        change: [-13.187% -13.083% -12.954%] (p = 0.00 < 0.05)
-                        Performance has improved.
-Found 2 outliers among 20 measurements (10.00%)
-  1 (5.00%) high mild
+auth_chain_build_10     time:   [8.5166 µs 8.5245 µs 8.5352 µs]
+                        change: [-1.1250% -0.9732% -0.8284%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 1 outliers among 20 measurements (5.00%)
   1 (5.00%) high severe
 
 membership_transitions/ban_to_join
-                        time:   [2.4925 ns 2.5166 ns 2.5491 ns]
-Found 13 outliers among 100 measurements (13.00%)
-  6 (6.00%) high mild
-  7 (7.00%) high severe
+                        time:   [2.0202 ns 2.0220 ns 2.0241 ns]
+Found 9 outliers among 100 measurements (9.00%)
+  3 (3.00%) high mild
+  6 (6.00%) high severe
 membership_transitions/ban_to_invite
-                        time:   [2.4883 ns 2.4892 ns 2.4901 ns]
-Found 10 outliers among 100 measurements (10.00%)
-  3 (3.00%) high mild
-  7 (7.00%) high severe
+                        time:   [2.0242 ns 2.0271 ns 2.0307 ns]
+Found 11 outliers among 100 measurements (11.00%)
+  2 (2.00%) high mild
+  9 (9.00%) high severe
 membership_transitions/ban_to_knock
-                        time:   [2.1970 ns 2.1998 ns 2.2031 ns]
-Found 8 outliers among 100 measurements (8.00%)
+                        time:   [2.0205 ns 2.0252 ns 2.0321 ns]
+Found 13 outliers among 100 measurements (13.00%)
   5 (5.00%) high mild
-  3 (3.00%) high severe
+  8 (8.00%) high severe
 membership_transitions/self_ban
-                        time:   [2.1800 ns 2.1817 ns 2.1836 ns]
-Found 8 outliers among 100 measurements (8.00%)
-  4 (4.00%) high mild
-  4 (4.00%) high severe
-membership_transitions/banned_self_leave
-                        time:   [2.0275 ns 2.0305 ns 2.0336 ns]
-Found 4 outliers among 100 measurements (4.00%)
-  3 (3.00%) high mild
-  1 (1.00%) high severe
-membership_transitions/invite_of_banned
-                        time:   [2.2708 ns 2.2772 ns 2.2838 ns]
-Found 2 outliers among 100 measurements (2.00%)
-  1 (1.00%) high mild
-  1 (1.00%) high severe
-membership_transitions/join_restricted_not_invited
-                        time:   [3.1099 ns 3.1108 ns 3.1118 ns]
-Found 8 outliers among 100 measurements (8.00%)
-  1 (1.00%) low mild
+                        time:   [1.7412 ns 1.7433 ns 1.7459 ns]
+Found 14 outliers among 100 measurements (14.00%)
   5 (5.00%) high mild
-  2 (2.00%) high severe
-membership_transitions/invite_to_join
-                        time:   [2.0291 ns 2.0339 ns 2.0398 ns]
-Found 6 outliers among 100 measurements (6.00%)
-  1 (1.00%) high mild
+  9 (9.00%) high severe
+membership_transitions/banned_self_leave
+                        time:   [1.7316 ns 1.7323 ns 1.7331 ns]
+Found 8 outliers among 100 measurements (8.00%)
+  3 (3.00%) high mild
   5 (5.00%) high severe
+membership_transitions/invite_of_banned
+                        time:   [2.0266 ns 2.0271 ns 2.0276 ns]
+Found 9 outliers among 100 measurements (9.00%)
+  7 (7.00%) high mild
+  2 (2.00%) high severe
+membership_transitions/join_restricted_not_invited
+                        time:   [2.2615 ns 2.2673 ns 2.2741 ns]
+Found 10 outliers among 100 measurements (10.00%)
+  10 (10.00%) high severe
+membership_transitions/invite_to_join
+                        time:   [1.7338 ns 1.7357 ns 1.7379 ns]
+Found 16 outliers among 100 measurements (16.00%)
+  7 (7.00%) high mild
+  9 (9.00%) high severe
 membership_transitions/leave_to_invite
-                        time:   [2.2253 ns 2.2290 ns 2.2328 ns]
+                        time:   [2.0596 ns 2.0611 ns 2.0634 ns]
 Found 3 outliers among 100 measurements (3.00%)
   1 (1.00%) high mild
   2 (2.00%) high severe
 membership_transitions/knock_to_join
-                        time:   [2.1994 ns 2.2025 ns 2.2072 ns]
-Found 8 outliers among 100 measurements (8.00%)
-  1 (1.00%) high mild
-  7 (7.00%) high severe
+                        time:   [2.0194 ns 2.0211 ns 2.0231 ns]
+Found 10 outliers among 100 measurements (10.00%)
+  2 (2.00%) high mild
+  8 (8.00%) high severe
 membership_transitions/leave_to_leave
-                        time:   [2.1218 ns 2.1260 ns 2.1303 ns]
-Found 1 outliers among 100 measurements (1.00%)
-  1 (1.00%) high severe
+                        time:   [1.7334 ns 1.7348 ns 1.7366 ns]
+Found 11 outliers among 100 measurements (11.00%)
+  5 (5.00%) high mild
+  6 (6.00%) high severe
 membership_transitions/join_to_join
-                        time:   [2.0482 ns 2.0594 ns 2.0719 ns]
+                        time:   [1.7338 ns 1.7363 ns 1.7393 ns]
 Found 9 outliers among 100 measurements (9.00%)
-  6 (6.00%) high mild
-  3 (3.00%) high severe
+  2 (2.00%) high mild
+  7 (7.00%) high severe
 membership_transitions/knock_to_knock
-                        time:   [2.1065 ns 2.1094 ns 2.1124 ns]
-Found 2 outliers among 100 measurements (2.00%)
-  1 (1.00%) high mild
-  1 (1.00%) high severe
+                        time:   [2.0187 ns 2.0215 ns 2.0253 ns]
+Found 10 outliers among 100 measurements (10.00%)
+  4 (4.00%) high mild
+  6 (6.00%) high severe
 membership_transitions/none_to_join
-                        time:   [2.2345 ns 2.2440 ns 2.2540 ns]
-Found 6 outliers among 100 measurements (6.00%)
-  6 (6.00%) high mild
+                        time:   [2.0203 ns 2.0227 ns 2.0256 ns]
+Found 9 outliers among 100 measurements (9.00%)
+  9 (9.00%) high severe
 
