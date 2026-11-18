@@ -142,6 +142,22 @@ def self_test() -> int:
     expect("allowlisted usage", evaluate({"a.rs": [3]}, entries, {"a.rs"}), False)
     expect("stale entry (no usage)", evaluate({}, entries, {"a.rs"}), True)
     expect("stale entry (file gone)", evaluate({}, entries, set()), True)
+    # N-05: the scan must cover the service layer too, otherwise a services-only
+    # violation is green (the original N-02 blind spot in a different guise).
+    expect(
+        "unlisted service-layer usage",
+        evaluate(
+            {"synapse-services/src/b.rs": [3]},
+            entries,
+            {"a.rs", "synapse-services/src/b.rs"},
+        ),
+        True,
+    )
+    roots = {root.relative_to(ROOT).as_posix() for root in SCAN_ROOTS}
+    if "synapse-services/src" not in roots:
+        failures.append(
+            f"SCAN_ROOTS must cover synapse-services/src (N-05), got {sorted(roots)}"
+        )
 
     format_cases = {
         "missing tabs": "a.rs federation because",
@@ -157,7 +173,7 @@ def self_test() -> int:
         for failure in failures:
             print(f"  FAIL {failure}")
         return 1
-    print("  ✅ self-test: 4 verdict cases + 4 format cases behave as declared")
+    print("  ✅ self-test: 5 verdict cases + 4 format cases behave as declared")
     return 0
 
 

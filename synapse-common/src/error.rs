@@ -305,8 +305,7 @@ impl ApiError {
     /// **non-access-token** credential failures on paths where the client's
     /// session token is not the thing being checked: federation X-Matrix
     /// signatures and replication secrets, OpenID token verification,
-    /// OIDC/SAML credentials, and capability keys such as the MSC4108
-    /// rendezvous session key. Client-facing access-token, appservice
+    /// OIDC/SAML credentials. Client-facing access-token, appservice
     /// (`as_token`/`hs_token`) *or* signed-media failures must use
     /// [`ApiError::missing_token`] / [`ApiError::unknown_token`] so SDKs can
     /// branch without being misled into a session re-login.

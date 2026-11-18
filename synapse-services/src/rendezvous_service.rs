@@ -79,7 +79,7 @@ impl RendezvousService {
             }
 
             tracing::warn!(request_id = %request_id, session_id = %session_id, action, "Invalid rendezvous key");
-            return Err(ApiError::unauthorized(format!("Invalid rendezvous key for {action}")));
+            return Err(ApiError::unknown_token(format!("Invalid rendezvous key for {action}")));
         }
 
         if let (Some(auth_user_id), Some(bound_user_id)) = (bound_caller, session.user_id.as_deref()) {
@@ -99,7 +99,7 @@ impl RendezvousService {
         }
 
         tracing::warn!(request_id = %request_id, session_id = %session_id, action, "Missing rendezvous access credentials");
-        Err(ApiError::unauthorized(format!(
+        Err(ApiError::missing_token(format!(
             "Rendezvous access to {action} requires the {RENDEZVOUS_KEY_HEADER} header or the bound user"
         )))
     }
@@ -195,7 +195,7 @@ impl RendezvousService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synapse_common::ApiErrorKind;
+    use synapse_common::{ApiErrorKind, MatrixErrorCode};
     use synapse_storage::test_mocks::rendezvous::InMemoryRendezvousStore;
 
     fn service() -> RendezvousService {
@@ -234,6 +234,7 @@ mod tests {
             .await
             .expect_err("wrong key must not fall through to the login check");
         assert_eq!(err.kind, ApiErrorKind::Unauthorized);
+        assert_eq!(err.code, MatrixErrorCode::UnknownToken);
     }
 
     #[tokio::test]
@@ -243,6 +244,7 @@ mod tests {
 
         let err = service.authorize(&session.session_id, None, None, "req-3", "update").await.unwrap_err();
         assert_eq!(err.kind, ApiErrorKind::Unauthorized);
+        assert_eq!(err.code, MatrixErrorCode::MissingToken);
         assert!(err.message.contains(RENDEZVOUS_KEY_HEADER), "got: {}", err.message);
     }
 

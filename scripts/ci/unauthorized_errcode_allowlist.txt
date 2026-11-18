@@ -44,6 +44,5 @@ synapse-services/src/oidc_session_service.rs	oidc	OIDC authorization session sta
 synapse-services/src/builtin_oidc_provider.rs	oidc	builtin OIDC provider (client auth / token endpoint): no Matrix access token exists here
 synapse-services/src/saml_service.rs	oidc	SAML assertion / SLO credentials: SSO flow, no Matrix access token yet
 synapse-services/src/auth/mas_validator.rs	oidc	MSC3861 MAS token introspection: the MAS/OIDC token is the credential
-synapse-services/src/rendezvous_service.rs	other	MSC4108 rendezvous session key is a capability URL secret; the route takes no access token
 synapse-services/src/external_service_integration.rs	other	outbound webhook credential (shared secret), not a Matrix access token
 synapse-services/src/test_mocks.rs	other	test-only mock stubs mirroring the paths above; never compiled into the binary
