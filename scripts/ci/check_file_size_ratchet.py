@@ -82,8 +82,13 @@ def _is_generated(name: str) -> bool:
     return name.endswith(".inc.rs")
 
 
-def scan() -> dict[str, int]:
-    """Return {relative-path: physical line count} for every scanned .rs file."""
+def scan(only: set[str] | None = None) -> dict[str, int]:
+    """Return {relative-path: physical line count} for every scanned .rs file.
+
+    `only` (repo-relative paths) restricts the scan to those files. Used by
+    `--staged` so a pre-commit hook can judge just the files being committed
+    without re-failing on pre-existing offenders elsewhere in the tree.
+    """
     counts: dict[str, int] = {}
     for root in ROOTS:
         base = ROOT / root
@@ -108,8 +113,11 @@ def scan() -> dict[str, int]:
                 if not name.endswith(".rs") or _is_generated(name):
                     continue
                 path = Path(dirpath) / name
+                rel = path.relative_to(ROOT).as_posix()
+                if only is not None and rel not in only:
+                    continue
                 text = path.read_text(encoding="utf-8", errors="replace")
-                counts[path.relative_to(ROOT).as_posix()] = text.count("\n") + (
+                counts[rel] = text.count("\n") + (
                     0 if text.endswith("\n") or text == "" else 1
                 )
     return counts
@@ -178,8 +186,30 @@ def plan_tightening(
     return tightened, lowered, dropped
 
 
+def staged_rs_files() -> set[str]:
+    """Repo-relative `.rs` paths staged for this commit (A/C/M only)."""
+    import subprocess
+
+    out = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {
+        line.strip() for line in out.stdout.splitlines() if line.strip().endswith(".rs")
+    }
+
+
 def main() -> int:
-    counts = scan()
+    staged_mode = "--staged" in sys.argv
+    # `--staged` 只判本次提交涉及的 .rs：存量红留给 CI 的全量扫描，
+    # 否则 pre-commit 会因与本次提交无关的历史超限文件而拦住每一个人。
+    counts = scan(staged_rs_files() if staged_mode else None)
+    if staged_mode and not counts:
+        print("file_size(staged): 本次没有改动的 .rs，跳过")
+        return 0
     if not counts:
         print(
             "FAIL: scanned zero .rs files — the scanner is broken (fail-closed)",

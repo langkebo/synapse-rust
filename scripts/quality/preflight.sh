@@ -83,6 +83,14 @@ step "Rust 格式化"
 run "cargo fmt --all" cargo fmt --all
 run "./scripts/check_fmt_ratchet.sh" ./scripts/check_fmt_ratchet.sh
 
+# 文件体积棘轮（--staged）：只判本次提交涉及的 .rs。
+#
+# 此前这道门禁**只在 CI 跑**，本地提交拦不住，于是 36 个「已认领」文件悄悄长过
+# 自己的上限、另有 2 个新文件长过 600 行也没人拦（实测 2026-11-20）。
+# 用 --staged 而不是全量，是因为全量此刻本来就有存量红：挂在 pre-commit 上全量
+# 会让**任何人的任何提交**都被无关的历史文件拦住。存量清理由 CI 的全量扫描负责。
+run "file_size_ratchet --staged" python3 scripts/ci/check_file_size_ratchet.py --staged
+
 if [ -n "$py" ] || [ -n "$rs" ] || [ -n "$(printf '%s\n' "$changed" | grep -E '\.(json|ya?ml|sh)$' || true)" ]; then
     step "Format Governance 同款入口（ruff / shfmt / yamllint / check-json / format_audit）"
     run "scripts/quality/format_check.sh" bash scripts/quality/format_check.sh
