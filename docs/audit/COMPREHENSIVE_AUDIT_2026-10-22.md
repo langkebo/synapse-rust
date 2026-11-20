@@ -196,8 +196,8 @@
 | 测试文件 | **406**（`.rs` **318**；unit **137** / integration **170** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 基线索引定义 | **348** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **978** / **980** / **135** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
-| clippy allow | **161 处 / 112 文件**（扫描 **848** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
-| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **517** 行 / **194** 文件；全仓 **1617** 行 / **360** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
+| clippy allow | **161 处 / 116 文件**（扫描 **981** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
+| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **529** 行 / **202** 文件；全仓 **1617** 行 / **369** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
 | `tokio::time::sleep` | **104** 站点（PROD **26** / TEST_INLINE **34** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
 | `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2786**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
 | 依赖分裂 | crate 名 **47** / 多版本 **32** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合 |
@@ -239,6 +239,15 @@
 > `synapse-federation/src/event_broadcaster.rs`），它同时让生产桶少了 7 行、1 个文件；
 > 本轮只新增了一个测试文件（`tests/unit/coverage_drift_attribution_tests.rs`，落在 `tests/`
 > 口径，不影响生产桶）。该会话提交后需再对一次读数。
+>
+> **529 / 202（2026-11-21）**：+12 行 / +8 文件全部来自体积拆分——把内联
+> `#[cfg(test)] mod db_tests { … }` 的**块体**移出到 `src/**/db_tests/` 下的独立文件后，
+> 这些文件不再命中路径规则（`*/tests.rs`、`*_tests.rs`、`test*.rs`），也不再被
+> 内联块屏蔽，于是被计入生产桶。它们是纯测试代码（父模块以 `#[cfg(test)] mod db_tests;`
+> 引入，不进产物），**不是新增债务**；要彻底消除该口径盲区，需把 `db_tests/` 整块外置到
+> `tests/`，或在分类器里做 `#[cfg(test)] mod` 闭包传播（与
+> `sqlx_query_census.py` 2026-11-21 的修法同型）。clippy allow 的 112→116 文件、
+> 848→981 扫描文件同理：拆分让每文件各自持有 allow 站点/总文件数增加，站点总数仍 161。
 
 > 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
 > 除「依赖分裂」「`check_*` 门禁脚本数」「`>2000` 行明细」三行外，其余数字都由

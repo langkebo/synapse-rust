@@ -105,7 +105,7 @@ synapse-e2ee/src/key_rotation/service/tests.rs::key_rotation_log_stays_user_devi
 #    于本节注释，收敛时同批处理。
 synapse-services/src/test_utils.rs::ensure_test_schema_contract
 synapse-services/src/room/membership/federation.rs::join_persistence_failure_tests::join_fails_closed_without_claiming_membership_when_event_persistence_fails
-synapse-services/src/room/messaging/messages.rs::txn_dedup_compensation_tests::dedup_marker_failure_soft_fails_the_created_event
+synapse-services/src/room/messaging/messages/tests.rs::txn_dedup_compensation_tests::dedup_marker_failure_soft_fails_the_created_event
 synapse-storage/src/device/tests.rs::test_lazy_loaded_members_are_cleaned_up_with_device_lifecycle
 synapse-storage/src/feature_flags.rs::tests::ensure_feature_flag_tables
 synapse-storage/src/oauth_client_storage.rs::tests::setup_oauth_client_db

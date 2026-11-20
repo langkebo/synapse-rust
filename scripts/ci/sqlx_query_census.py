@@ -259,57 +259,96 @@ def collect_test_gated_files(sources: list[Path]) -> set[Path]:
     """
     gated: set[Path] = set()
     for path in sources:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        if "cfg(" not in text or "mod " not in text:
+        _collect_gated_from(path, gated)
+
+    # 布局 ④：已判定为 test 区的文件，其**内部**的子模块声明同样整份属于 test 区。
+    # 2026-11-20 补：把 `foo/db_tests.rs` 拆成 `foo/db_tests/{a,b,c}.rs` 后，`db_tests/mod.rs`
+    # 属于 gated，但它里面的 `mod a;`（无 `#[cfg(test)]`，因为父模块已门控）不会被上面的
+    # `TEST_MOD_DECL_RE` 命中 ⇒ 拆出去的 33 处测试区动态 SQL 全被算进生产区（105 → 138）。
+    # 语义上 `#[cfg(test)] mod x;` 之下的整棵模块树都是测试代码，必须按闭包传播。
+    worklist = list(gated)
+    while worklist:
+        current = worklist.pop()
+        for name in _plain_mod_decls(current):
+            for candidate in _submodule_candidates(current, name):
+                if candidate.is_file() and candidate not in gated:
+                    gated.add(candidate)
+                    worklist.append(candidate)
+    return gated
+
+
+def _submodule_candidates(path: Path, name: str) -> tuple[Path, ...]:
+    """`mod name;` 在两种子模块布局下的候选文件（与下面的解析口径一致）。"""
+    return (
+        path.parent / f"{name}.rs",
+        path.parent / name / "mod.rs",
+        path.with_suffix("") / f"{name}.rs",
+        path.with_suffix("") / name / "mod.rs",
+    )
+
+
+PLAIN_MOD_DECL_RE = re.compile(
+    r"(?:^|\n)\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
+)
+
+
+def _plain_mod_decls(path: Path) -> list[str]:
+    """列出文件里的 `mod x;`（不含 `#[cfg(test)]` 前置条件，供闭包传播使用）。"""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if "mod " not in text:
+        return []
+    return PLAIN_MOD_DECL_RE.findall("\n".join(strip_code(text)))
+
+
+def _collect_gated_from(path: Path, gated: set[Path]) -> None:
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if "cfg(" not in text or "mod " not in text:
+        return
+    code_lines = strip_code(text)
+    code = "\n".join(code_lines)
+    for name in TEST_MOD_DECL_RE.findall(code):
+        for candidate in (
+            # 布局 ①：声明方是模块根（`foo/mod.rs`）⇒ 子模块在同目录
+            path.parent / f"{name}.rs",
+            path.parent / name / "mod.rs",
+            # 布局 ②：声明方是普通文件（`foo.rs`）⇒ 子模块在 `foo/` 目录下
+            path.with_suffix("") / f"{name}.rs",
+            path.with_suffix("") / name / "mod.rs",
+        ):
+            if candidate.is_file():
+                gated.add(candidate.resolve())
+
+    # 布局 ③：`#[path = "…"] mod x;` —— 文件名由属性显式给出，推不出来。
+    # 2026-10-28 补：拆文件时（`test_isolation.rs` 的 prune 回归挪到
+    # `test_isolation/tests/prune_tests.rs`）这条路径没被解析，15 处**测试区**
+    # 动态 SQL 被算进生产区 ⇒ 生产棘轮虚高 15（真实 105，门禁报 120）、
+    # 测试区棘轮虚低 15。基准目录按 Rust 参考：非 mod-rs 文件（`foo.rs`）从
+    # `foo/` 起算，`mod.rs`/`lib.rs`/`main.rs` 从同目录起算；属性位于内联模块块内时
+    # 再把内联模块名逐级拼上。
+    if "path" not in text:
+        return
+    inline_chain = enclosing_inline_modules(code_lines)
+    test_lines = {
+        idx for idx, (_, in_test) in enumerate(iter_region_lines(code_lines)) if in_test
+    }
+    bases = [path.parent]
+    if path.stem not in ("mod", "lib", "main"):
+        bases.insert(0, path.with_suffix(""))
+    # 属性与 `mod x;` 常分两行，必须按全文匹配后换算行号（逐行扫会漏）。
+    for match in PATH_MOD_DECL_RE.finditer(text):
+        lineno = text.count("\n", 0, match.start())
+        if lineno not in test_lines:
             continue
-        code_lines = strip_code(text)
-        code = "\n".join(code_lines)
-        for name in TEST_MOD_DECL_RE.findall(code):
-            for candidate in (
-                # 布局 ①：声明方是模块根（`foo/mod.rs`）⇒ 子模块在同目录
-                path.parent / f"{name}.rs",
-                path.parent / name / "mod.rs",
-                # 布局 ②：声明方是普通文件（`foo.rs`）⇒ 子模块在 `foo/` 目录下
-                path.with_suffix("") / f"{name}.rs",
-                path.with_suffix("") / name / "mod.rs",
-            ):
+        # 注释里的 `#[path]` 已被 `strip_code` 抹掉，该行不再含 `path`。
+        if lineno >= len(code_lines) or "path" not in code_lines[lineno]:
+            continue
+        rel = match.group(1)
+        names = inline_chain[lineno] if lineno < len(inline_chain) else ()
+        for base in bases:
+            for depth in (len(names), 0):
+                candidate = base.joinpath(*names[:depth], rel)
                 if candidate.is_file():
                     gated.add(candidate.resolve())
-
-        # 布局 ③：`#[path = "…"] mod x;` —— 文件名由属性显式给出，推不出来。
-        # 2026-10-28 补：拆文件时（`test_isolation.rs` 的 prune 回归挪到
-        # `test_isolation/tests/prune_tests.rs`）这条路径没被解析，15 处**测试区**
-        # 动态 SQL 被算进生产区 ⇒ 生产棘轮虚高 15（真实 105，门禁报 120）、
-        # 测试区棘轮虚低 15。基准目录按 Rust 参考：非 mod-rs 文件（`foo.rs`）从
-        # `foo/` 起算，`mod.rs`/`lib.rs`/`main.rs` 从同目录起算；属性位于内联模块块内时
-        # 再把内联模块名逐级拼上。
-        if "path" not in text:
-            continue
-        inline_chain = enclosing_inline_modules(code_lines)
-        test_lines = {
-            idx
-            for idx, (_, in_test) in enumerate(iter_region_lines(code_lines))
-            if in_test
-        }
-        bases = [path.parent]
-        if path.stem not in ("mod", "lib", "main"):
-            bases.insert(0, path.with_suffix(""))
-        # 属性与 `mod x;` 常分两行，必须按全文匹配后换算行号（逐行扫会漏）。
-        for match in PATH_MOD_DECL_RE.finditer(text):
-            lineno = text.count("\n", 0, match.start())
-            if lineno not in test_lines:
-                continue
-            # 注释里的 `#[path]` 已被 `strip_code` 抹掉，该行不再含 `path`。
-            if lineno >= len(code_lines) or "path" not in code_lines[lineno]:
-                continue
-            rel = match.group(1)
-            names = inline_chain[lineno] if lineno < len(inline_chain) else ()
-            for base in bases:
-                for depth in (len(names), 0):
-                    candidate = base.joinpath(*names[:depth], rel)
-                    if candidate.is_file():
-                        gated.add(candidate.resolve())
-    return gated
 
 
 def iter_region_lines(code: list[str], force_test: bool = False):

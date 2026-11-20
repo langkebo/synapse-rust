@@ -149,6 +149,7 @@ PUT	/_matrix/client/v3/room_keys/keys/{room_id}/{session_id}	-
 POST	/_matrix/client/v3/room_keys/recover	-
 POST	/_matrix/client/v3/room_keys/request	-
 DELETE	/_matrix/client/v3/room_keys/request/{request_id}	-
+POST	/_matrix/client/v3/room_keys/request/{request_id}/fulfill	-
 POST	/_matrix/client/v3/room_keys/version	-
 DELETE	/_matrix/client/v3/room_keys/version/{version}	-
 PUT	/_matrix/client/v3/room_keys/version/{version}	-

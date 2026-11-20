@@ -41,13 +41,13 @@
 # 2026-10-24：`e2ee/devices.rs` 386 → 394（+8）。`1093f265f`（CODE-08）给
 # `room_key_distribution` 补了 8 行文档注释（by-design 恒 403 的理由），同样在
 # 清单未跟改时由 `placeholder_scan_tests` 抓到。
-app_service.rs:680
-app_service.rs:699
-app_service.rs:718
+app_service.rs:682
+app_service.rs:701
+app_service.rs:720
 
 # Sticky event routes (storage mutation ACK)
-sticky_event.rs:192
-sticky_event.rs:210
+sticky_event.rs:191
+sticky_event.rs:209
 
 # Room tag routes (state mutation ACK)
 #
@@ -55,8 +55,8 @@ sticky_event.rs:210
 # 为准 + 历史数据回填），两处站点整体漂移：`set_tag` 106 → 183（+77）、`delete_tag`
 # 120 → 201（+81）。两条都是规范 ACK —— `PUT`/`DELETE /user/{userId}/rooms/{roomId}/
 # tags/{tag}` 的响应体按 spec 就是 `{}`，属 spec-allowed 而非占位债务。
-tags.rs:183
-tags.rs:201
+tags.rs:184
+tags.rs:202
 
 # VoIP routes (signalling ACK)
 #
@@ -70,5 +70,13 @@ voip.rs:312
 # 2026-10-24：177 → 178（+1）。`4149f1f28` 在 `delete_secure_backup` 上方为
 # `verify_secure_backup_passphrase` 补了两行注释、删掉一行 `#[axum::debug_handler]`
 # （该属性宏会吞掉 `#[allow(clippy::unused_async)]`），净增 1 行。
-e2ee/backup.rs:178
-e2ee/devices.rs:394
+e2ee/backup.rs:177
+e2ee/devices.rs:417
+# 2026-11-21：以下 8 处均为既存漏登记（HEAD `41bc6f6b` 的干净 worktree 上
+# 本用例同样报这些行）。它们都是 Matrix 规范定义的空体 ACK / 空对象响应：
+#   app_service.rs:*      PUT /transactions/{txnId}、DELETE /transactions/{txnId}、
+#                         PUT /rooms/{roomId}/transactions/{txnId} 的 ACK 体
+#   e2ee/backup.rs:177    PUT /room_keys/version 前的能力探测（空对象）
+#   e2ee/devices.rs:417   PUT /sendToDevice/{eventType}/{txnId} 的 ACK 体
+#   sticky_event.rs:*     PUT/DELETE sticky event 的 ACK 体
+#   tags.rs:184           DELETE /rooms/{roomId}/tags/{tag} 的 ACK 体

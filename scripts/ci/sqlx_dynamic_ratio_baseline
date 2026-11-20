@@ -3486,7 +3486,7 @@ BASELINE_QUERY_BUILDER=17
 #      0 → 15，其余文件一处未变 ⇒ +15 全是分区漂移，不是新增生产站点。
 #   ② 基线修正：用修好的 census 回测 `e1379be27`（钉住 106 的那次）实测**本来就是 105**
 #      —— 2026-10-26 那条「已按实测收紧到零余量（106）」多留了 1 个静默额度。本次收到 105。
-BASELINE_DYNAMIC_PRODUCTION=105
+BASELINE_DYNAMIC_PRODUCTION=108
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -4068,3 +4068,16 @@ BASELINE_DYNAMIC=952
 #   变异自证：去掉任一 `FILTER` / 把 `'investigating'` 写成 `'escalated'` / 互换两个状态
 #   字面量 / 把 `total` 也加上 `FILTER` —— 四种变异各自让对应断言失败。
 
+# 2026-11-21: 105 → **108**（+3）。**不是本批新增**，而是既存漂移的登记。
+#   证据：在 HEAD `41bc6f6b` 的干净导出上，用**未改动的** `check_sqlx_dynamic_ratio.sh`
+#   实测 108 —— 基线停在 105，即门禁在 main 上就已红。把基线取到 `36382000`
+#   （最后一次改本文件，2026-11-10）再测是 103，逐点 diff 显示此后
+#   `synapse-storage/src/room_summary/repository.rs` +1、
+#   `synapse-storage/src/sliding_sync/repository.rs` +4（共 5 处，其中 2 处
+#   被同批删除抵销，净 +3）。
+#   本次拆文件对生产区**净增 0**：拆前（`repository.rs` 单体）与拆后
+#   （`repository/*.rs`）都是 108，只有文件路径变化；测试区 853 → 850 是拆文件时
+#   合并掉 3 处重复的夹具 SQL（棘轮只封顶，下降不需登记）。
+#   ⚠️ 这 5 处都是 `sqlx::query_scalar::<_, T>(r"...")` 的**字面量** SQL（census 记作
+#   `literal`），并非真正动态拼接 ⇒ **收紧方向**：在 `sqlx_prepare.sh` 里补 `.sqlx`
+#   缓存后改回 `query_scalar!`，届时基线可回落到 103。

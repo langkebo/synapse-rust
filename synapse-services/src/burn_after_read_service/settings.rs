@@ -1,0 +1,97 @@
+//! Room switch and per-user default configuration.
+
+use super::*;
+
+impl BurnAfterReadService {
+    /// See [`set_burn_enabled`].
+    pub async fn set_burn_enabled(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        enabled: bool,
+        burn_after_ms: i64,
+    ) -> ApiResult<()> {
+        validate_burn_after_ms(burn_after_ms)?;
+
+        self.storage
+            .set_settings(user_id, room_id, enabled, burn_after_ms)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to set burn settings", e))?;
+
+        Ok(())
+    }
+
+    /// See [`get_burn_settings`].
+    ///
+    /// D17: the effective switch is **room-level**. Any member's latest write
+    /// applies to the whole room, so a reader who never touched the toggle
+    /// (e.g. B in a room configured by A) still sees it as enabled and may
+    /// mark events. Per-user rows are kept only as write history.
+    pub async fn get_burn_settings(&self, room_id: &str) -> ApiResult<Option<BurnSettings>> {
+        let row = self
+            .storage
+            .get_room_settings(room_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to get burn settings", e))?;
+
+        Ok(row.map(|r| BurnSettings {
+            is_enabled: r.is_enabled,
+            burn_after_ms: sanitize_stored_burn_after_ms(r.burn_after_ms),
+        }))
+    }
+
+    /// See [`set_user_default`].
+    pub async fn set_user_default(&self, user_id: &str, default_burn_ms: i64) -> ApiResult<()> {
+        validate_burn_after_ms(default_burn_ms)?;
+
+        self.storage
+            .set_user_default(user_id, default_burn_ms)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to set user default", e))?;
+
+        Ok(())
+    }
+
+    /// See [`get_user_default`].
+    pub async fn get_user_default(&self, user_id: &str) -> ApiResult<Option<i64>> {
+        let row = self
+            .storage
+            .get_user_default(user_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to get user default", e))?;
+
+        Ok(row.map(|r| r.default_burn_ms))
+    }
+
+    /// Resolve the effective delay for a room-level `burn_after_ms` setting.
+    ///
+    /// Precedence: the value supplied with the request, then the reader's
+    /// stored default (`PUT /_matrix/vendor/v1/user/burn/config`), then
+    /// [`DEFAULT_BURN_AFTER_MS`]. Without this lookup the stored default is a
+    /// write-only setting and every room silently falls back to one minute.
+    pub async fn resolve_burn_after_ms(&self, user_id: &str, explicit: Option<i64>) -> ApiResult<i64> {
+        if let Some(ms) = explicit {
+            validate_burn_after_ms(ms)?;
+            return Ok(ms);
+        }
+
+        // A stored default may predate validation; never let a legacy bad value
+        // reject every later enable request.
+        Ok(self.get_user_default(user_id).await?.map(sanitize_stored_burn_after_ms).unwrap_or(DEFAULT_BURN_AFTER_MS))
+    }
+
+    /// See [`get_user_stats`].
+    pub async fn get_user_stats(&self, user_id: &str) -> ApiResult<BurnStats> {
+        let row = self
+            .storage
+            .get_user_stats(user_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to get user stats", e))?;
+
+        Ok(BurnStats {
+            total_burned: row.total_burned,
+            total_pending: row.total_pending,
+            rooms_enabled: row.rooms_enabled,
+        })
+    }
+}

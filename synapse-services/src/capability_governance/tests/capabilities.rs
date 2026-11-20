@@ -1,0 +1,278 @@
+use super::*;
+
+// -----------------------------------------------------------------------
+// Capabilities response tests
+// -----------------------------------------------------------------------
+
+#[test]
+fn test_capabilities_public_surface_hides_private_extensions() {
+    let g = governance_with_full_routes(&Config::default());
+    let body = g.build_capabilities_response(false);
+    let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
+
+    assert_eq!(capabilities["m.change_password"]["enabled"], g.change_password_capability().enabled());
+    assert_eq!(capabilities["m.set_displayname"]["enabled"], g.set_displayname_capability().enabled());
+    assert_eq!(capabilities["m.set_avatar_url"]["enabled"], g.set_avatar_url_capability().enabled());
+    assert_eq!(capabilities["m.3pid_changes"]["enabled"], g.threepid_changes_capability().enabled());
+    assert_eq!(capabilities["m.room.summary"]["enabled"], g.room_summary_capability().enabled());
+    assert_eq!(capabilities["m.room.suggested"]["enabled"], g.room_suggested_capability().enabled());
+    assert_eq!(capabilities["m.voice"]["enabled"], g.voice_capability().enabled());
+    assert_eq!(capabilities["m.thread"]["enabled"], g.thread_capability().enabled());
+    assert!(capabilities.contains_key("m.room_versions"));
+    assert!(!capabilities.contains_key("m.sso"));
+    assert!(!capabilities.contains_key("io.hula.friends"));
+    assert!(!capabilities.contains_key("io.hula.widget"));
+    assert!(!capabilities.contains_key("io.hula.burn_after_read"));
+    // Private sliding sync capability must not leak to the public surface;
+    // clients discover sliding sync via the standard MSC3886 identifier.
+    assert!(!capabilities.contains_key("io.hula.sliding_sync"));
+}
+
+#[test]
+fn test_msc3720_capability_requires_both_config_and_route() {
+    let route = ("POST", "/_matrix/client/unstable/org.matrix.msc3720/account_status");
+
+    // Config off + route present -> disabled (fail closed).
+    let g = governance_with_routes(&Config::default(), vec![route]);
+    assert!(!g.msc3720_capability().enabled(), "MSC3720 must be off by default");
+
+    // Config on + route absent -> disabled (capability can never advertise
+    // a route the server does not serve).
+    let mut config = Config::default();
+    config.experimental.msc3720_enabled = true;
+    let g = governance_with_routes(&config, vec![]);
+    assert!(!g.msc3720_capability().enabled(), "no route => no capability");
+
+    // Config on + route present -> enabled and advertised.
+    let g = governance_with_routes(&config, vec![route]);
+    assert!(g.msc3720_capability().enabled());
+    let body = g.build_capabilities_response(true);
+    assert_eq!(
+        body["capabilities"]["org.matrix.msc3720.account_status"]["enabled"], true,
+        "enabled MSC3720 must be advertised under the unstable identifier"
+    );
+
+    // Config off + route present -> advertised as disabled, not omitted.
+    let g = governance_with_routes(&Config::default(), vec![route]);
+    let body = g.build_capabilities_response(true);
+    assert_eq!(body["capabilities"]["org.matrix.msc3720.account_status"]["enabled"], false);
+}
+
+#[test]
+fn test_capabilities_authenticated_surface_tracks_config_and_feature_flags() {
+    let mut config = Config::default();
+    config.saml.enabled = true;
+    // `SamlConfig::is_enabled()` 还要求 metadata，`/login/sso/redirect` 同判据。
+    config.saml.metadata_url = Some("https://idp.example.com/metadata".to_string());
+
+    let g = governance_with_full_routes(&config);
+    let body = g.build_capabilities_response(true);
+    let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
+
+    assert_eq!(capabilities["m.sso"]["enabled"], g.sso_capability().enabled());
+    // saml 只有在 `saml-sso` 编译进来的构建里才会出现在 providers 中：声明
+    // 的 brand 必须能落到真实路由上（BE-01 同类不变量）。
+    let declared_providers = capabilities["m.sso"]["providers"].as_array().expect("providers should be an array");
+    assert_eq!(declared_providers.contains(&serde_json::Value::String("saml".to_string())), cfg!(feature = "saml-sso"));
+    assert_eq!(capabilities["io.hula.friends"], g.friends_capability().enabled());
+    assert_eq!(capabilities["external_services"]["enabled"], g.external_services_capability().enabled());
+    assert_eq!(capabilities["io.hula.voice_extended"]["enabled"], g.voice_extended_capability().enabled());
+    assert_eq!(capabilities["io.hula.burn_after_read"]["enabled"], g.burn_after_read_capability().enabled());
+    assert_eq!(body["unstable_features"]["org.matrix.msc3245.voice"], g.voice_capability().enabled());
+    assert_eq!(body["unstable_features"]["org.matrix.msc3983.thread"], g.thread_capability().enabled());
+    assert_eq!(body["unstable_features"]["org.matrix.msc3886.sliding_sync"], g.sliding_sync_capability().enabled());
+    // Private io.hula.* extensions remain on the authenticated
+    // `/capabilities.unstable_features` surface for opt-in clients.
+    assert_eq!(body["unstable_features"]["io.hula.friends"], g.friends_capability().enabled());
+    assert_eq!(body["unstable_features"]["io.hula.burn_after_read"], g.burn_after_read_capability().enabled());
+}
+
+#[test]
+fn test_declare_private_extensions_suppresses_hula_capabilities() {
+    // When `declare_private_extensions = false`, all `io.hula.*`
+    // capabilities should be disabled regardless of feature gates.
+    let mut config = Config::default();
+    config.experimental.declare_private_extensions = false;
+    let g = governance_with_full_routes(&config);
+
+    assert!(!g.friends_capability().enabled(), "friends should be suppressed");
+    assert!(!g.voice_extended_capability().enabled(), "voice_extended should be suppressed");
+    assert!(!g.burn_after_read_capability().enabled(), "burn_after_read should be suppressed");
+
+    // Governance switches to ConfigControlled when suppressed.
+    assert_eq!(g.friends_capability().governance(), GovernanceClass::ConfigControlled);
+    assert_eq!(g.voice_extended_capability().governance(), GovernanceClass::ConfigControlled);
+    assert_eq!(g.burn_after_read_capability().governance(), GovernanceClass::ConfigControlled);
+
+    // The /capabilities response should not declare them as enabled.
+    let body = g.build_capabilities_response(true);
+    assert_eq!(body["capabilities"]["io.hula.friends"], false);
+    assert_eq!(body["capabilities"]["io.hula.voice_extended"]["enabled"], false);
+    assert_eq!(body["capabilities"]["io.hula.burn_after_read"]["enabled"], false);
+}
+
+/// BE-01：`m.voice` 必须随 voice 扩展的路由面变化，**不能**被恒注册的
+/// `/voip/turnServer` 带成 `true`。正反双证：只有 TURN 路由时为 false，
+/// 只有 voice 扩展路由时为 true。
+#[test]
+fn test_voice_capability_follows_voice_extension_route_not_turn_route() {
+    let g = governance_with_routes(&Config::default(), vec![("GET", "/_matrix/client/v3/voip/turnServer")]);
+    assert!(!g.voice_capability().enabled(), "turnServer must not imply voice messages");
+    let body = g.build_capabilities_response(true);
+    assert_eq!(body["capabilities"]["m.voice"]["enabled"], false);
+    assert_eq!(body["unstable_features"]["org.matrix.msc3245.voice"], false);
+
+    let g = governance_with_routes(&Config::default(), vec![("GET", "/_matrix/vendor/v1/voice/config")]);
+    assert!(g.voice_capability().enabled(), "voice extension route must declare m.voice");
+}
+
+/// 同 BE-01 型：`/versions` 的裸键 `org.matrix.msc3245` 必须跟随 voice 扩展，
+/// **不能**由房间摘要（MSC3266）路由带成 `true` —— 客户端把裸键当语音可用信号。
+#[test]
+fn test_msc3245_versions_key_follows_voice_route_not_room_summary() {
+    let summary_only =
+        governance_with_routes(&Config::default(), vec![("GET", "/_matrix/client/v1/rooms/{room_id}/summary")]);
+    assert!(
+        !summary_only.build_client_versions()["unstable_features"]["org.matrix.msc3245"].as_bool().unwrap(),
+        "room summary (MSC3266) must not imply voice messages (MSC3245)"
+    );
+
+    let voice = governance_with_routes(&Config::default(), vec![("GET", "/_matrix/vendor/v1/voice/config")]);
+    assert!(
+        voice.build_client_versions()["unstable_features"]["org.matrix.msc3245"].as_bool().unwrap(),
+        "voice extension route must declare the MSC3245 unstable feature"
+    );
+}
+
+#[test]
+fn test_capability_governance_classifies_route_and_config_sources() {
+    let g = governance_with_full_routes(&Config::default());
+
+    assert_eq!(g.room_summary_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.room_suggested_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.voice_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.thread_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.sliding_sync_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.change_password_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.set_displayname_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.set_avatar_url_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.threepid_changes_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.friends_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.external_services_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.voice_extended_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.widget_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.burn_after_read_capability().governance(), GovernanceClass::RouteSurface);
+    assert_eq!(g.sso_capability().governance(), GovernanceClass::ConfigControlled);
+}
+
+#[test]
+fn test_capabilities_response_snapshot_public_surface() {
+    let g = governance_with_full_routes(&Config::default());
+    let body = g.build_capabilities_response(false);
+    let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
+
+    let expected_public: &[&str] = &[
+        "m.change_password",
+        "m.room_versions",
+        "m.set_displayname",
+        "m.set_avatar_url",
+        "m.3pid_changes",
+        "m.room.summary",
+        "m.room.suggested",
+        "m.voice",
+        "m.thread",
+    ];
+    for key in expected_public {
+        assert!(capabilities.contains_key(*key), "missing public capability: {key}");
+    }
+
+    let private_only: &[&str] =
+        &["m.sso", "io.hula.friends", "io.hula.widget", "io.hula.burn_after_read", "io.hula.sliding_sync"];
+    for key in private_only {
+        assert!(!capabilities.contains_key(*key), "private capability leaked to unauthenticated user: {key}");
+    }
+}
+
+#[test]
+fn test_capabilities_response_snapshot_authenticated_surface() {
+    let g = governance_with_full_routes(&Config::default());
+    let body = g.build_capabilities_response(true);
+    let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
+
+    let authenticated_only: &[&str] =
+        &["io.hula.friends", "m.sso", "external_services", "io.hula.voice_extended", "io.hula.burn_after_read"];
+    for key in authenticated_only {
+        assert!(capabilities.contains_key(*key), "missing authenticated capability: {key}");
+    }
+}
+
+#[test]
+fn test_all_capabilities_have_governance_classification() {
+    let g = governance_with_full_routes(&Config::default());
+    let body = g.build_capabilities_response(true);
+    let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
+
+    let known_keys: &[&str] = &[
+        "m.change_password",
+        "m.room_versions",
+        "m.set_displayname",
+        "m.set_avatar_url",
+        "m.3pid_changes",
+        "m.room.summary",
+        "m.room.suggested",
+        "m.voice",
+        "m.thread",
+        "m.profile_fields",
+        "m.forget_forced_upon_leave",
+        "io.hula.friends",
+        "m.sso",
+        "external_services",
+        "io.hula.voice_extended",
+        "io.hula.burn_after_read",
+        "m.preview_url",
+        "io.element.msc4452.preview_url",
+        "org.matrix.msc3720.account_status",
+    ];
+
+    for key in capabilities.keys() {
+        assert!(known_keys.contains(&key.as_str()), "unexpected capability key in response: {key}");
+    }
+
+    for key in known_keys {
+        if *key != "m.room_versions" {
+            // m.room_versions is a special case with its own structure
+            assert!(capabilities.contains_key(*key), "known capability missing from response: {key}");
+        }
+    }
+}
+
+#[test]
+fn test_no_residual_static_stable_governance() {
+    // After P1-03.2 cleanup, no capability should use the legacy
+    // StaticStable governance.  All capabilities must be either
+    // RouteSurface or ConfigControlled.
+    let g = governance_with_full_routes(&Config::default());
+    let all_capabilities: &[CapabilityFlag] = &[
+        g.change_password_capability(),
+        g.set_displayname_capability(),
+        g.set_avatar_url_capability(),
+        g.threepid_changes_capability(),
+        g.room_summary_capability(),
+        g.room_suggested_capability(),
+        g.voice_capability(),
+        g.thread_capability(),
+        g.sliding_sync_capability(),
+        g.sso_capability(),
+        g.friends_capability(),
+        g.external_services_capability(),
+        g.voice_extended_capability(),
+        g.widget_capability(),
+        g.burn_after_read_capability(),
+    ];
+
+    for flag in all_capabilities {
+        match flag.governance() {
+            GovernanceClass::RouteSurface | GovernanceClass::ConfigControlled => {}
+        }
+    }
+}

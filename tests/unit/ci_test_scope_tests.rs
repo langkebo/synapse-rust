@@ -1651,8 +1651,23 @@ fn production_code_denies_unreachable_macro() {
 /// （用触发器让清理必然失败，断言设备行仍在）；这条守的是"别把 warn 写法拷回来"。
 #[test]
 fn device_deletion_never_reintroduces_partial_state_warns() {
-    const SRC: &str = "synapse-storage/src/device/mod.rs";
-    let src = fs::read_to_string(repo_root().join(SRC)).expect("read device storage");
+    // 2026-11-20：`device/mod.rs` 拆成 `mod.rs` + `delete.rs` + `crud.rs` + `queries.rs` …
+    // 四个删除入口现在都在 `delete.rs`。守卫按**整个模块树**断言：只读 `mod.rs` 会把
+    // "入口被挪进子模块"误判成"入口消失"，而放宽成"随便哪个文件出现字样"会退回
+    // CODE-03 之前的失效形态（字样在断言文案里就满足）。所以拼全文、按函数体精确判。
+    let device_dir = repo_root().join("synapse-storage/src/device");
+    let mut children: Vec<_> = fs::read_dir(&device_dir)
+        .expect("read device storage dir")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    children.sort();
+    let mut src = String::new();
+    for path in children {
+        src.push_str(&fs::read_to_string(&path).expect("read device storage submodule"));
+        src.push('\n');
+    }
+    const SRC: &str = "synapse-storage/src/device/";
 
     let fingerprints = ["lazy-loaded member rows were not cleaned up", "device-list changes were not recorded"];
     let found: Vec<&str> = fingerprints.iter().copied().filter(|needle| src.contains(needle)).collect();

@@ -15,20 +15,14 @@ use synapse_common::ApiError;
 use synapse_common::MatrixErrorCode;
 use synapse_storage::DehydratedDeviceStorage;
 
+mod helpers;
+
+use helpers::{is_local_user_id, one_time_key_algorithm};
+
 /// Maximum number of one-time keys a single device may hold per algorithm.
 ///
 /// Mirrors Synapse's `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE` (PR #20162).
 const MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE: i64 = 500;
-
-/// Derives the one-time-key algorithm for a key identified by `key_id` with
-/// value `key_data`, matching the derivation used when persisting the key.
-fn one_time_key_algorithm<'a>(key_id: &'a str, key_data: &'a Value) -> &'a str {
-    if key_data.is_string() {
-        "curve25519"
-    } else {
-        key_id.split(':').next().unwrap_or("signed_curve25519")
-    }
-}
 
 #[derive(Clone)]
 /// The `DeviceKeyService` type.
@@ -809,13 +803,6 @@ impl DeviceKeyService {
             }
         }
     }
-}
-
-fn is_local_user_id(user_id: &str, local_server_name: &str) -> bool {
-    user_id
-        .strip_prefix('@')
-        .and_then(|user| user.rsplit_once(':'))
-        .is_some_and(|(_, server_name)| server_name == local_server_name)
 }
 
 #[cfg(test)]

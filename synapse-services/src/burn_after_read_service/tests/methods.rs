@@ -1,0 +1,242 @@
+//! Per-method service coverage (settings, pending rows, stats, resolution).
+
+use super::*;
+
+#[tokio::test]
+async fn set_burn_enabled_calls_storage_set_settings() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+    svc.set_burn_enabled("@alice:ex.com", "!room:ex.com", true, 60_000).await.unwrap();
+    let calls = store.state.lock().expect("mutex poisoned").set_settings_calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "@alice:ex.com");
+    assert_eq!(calls[0].1, "!room:ex.com");
+    assert!(calls[0].2);
+    assert_eq!(calls[0].3, 60_000);
+}
+
+#[tokio::test]
+async fn get_burn_settings_returns_none_when_unconfigured() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store);
+    let result = svc.get_burn_settings("!room:ex.com").await.unwrap();
+    assert!(result.is_none());
+}
+
+#[tokio::test]
+async fn get_burn_settings_returns_some_when_configured() {
+    let store = Arc::new(FakeBurnStore::with_settings(BurnSettingsRow {
+        user_id: "@alice:ex.com".into(),
+        room_id: "!room:ex.com".into(),
+        is_enabled: true,
+        burn_after_ms: 30_000,
+        created_ts: 0,
+        updated_ts: None,
+    }));
+    let svc = make_service(store);
+    let result = svc.get_burn_settings("!room:ex.com").await.unwrap();
+    let settings = result.expect("settings should be Some");
+    assert!(settings.is_enabled);
+    assert_eq!(settings.burn_after_ms, 30_000);
+}
+
+#[tokio::test]
+async fn get_pending_burns_returns_empty_when_none() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store);
+    let result = svc.get_pending_burns("@alice:ex.com", "!room:ex.com").await.unwrap();
+    assert!(result.is_empty());
+}
+
+#[tokio::test]
+async fn get_pending_burns_maps_rows_to_burn_events() {
+    let store = Arc::new(FakeBurnStore::with_pending_burns(vec![BurnPendingRow {
+        id: 7,
+        user_id: "@alice:ex.com".into(),
+        room_id: "!room:ex.com".into(),
+        event_id: "$event1:ex.com".into(),
+        created_ts: 100,
+        delete_ts: 200,
+        is_processed: false,
+        retry_count: 0,
+        last_error: None,
+        is_dead_letter: false,
+    }]));
+    let svc = make_service(store);
+    let result = svc.get_pending_burns("@alice:ex.com", "!room:ex.com").await.unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].id, 7);
+    assert_eq!(result[0].event_id, "$event1:ex.com");
+    assert_eq!(result[0].delete_ts, 200);
+}
+
+#[tokio::test]
+async fn cancel_burn_calls_storage_cancel_burn() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+    svc.cancel_burn("@alice:ex.com", "!room:ex.com", "$event:ex.com").await.unwrap();
+    let calls = store.state.lock().expect("mutex poisoned").cancel_burn_calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].2, "$event:ex.com");
+}
+
+#[tokio::test]
+async fn schedule_burn_passes_now_plus_burn_after_as_delete_ts() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+    let result = svc.schedule_burn("@alice:ex.com", "!room:ex.com", "$event:ex.com", 5_000).await.unwrap();
+    let calls = store.state.lock().expect("mutex poisoned").schedule_burn_calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].2, "$event:ex.com");
+    // The service must return the *stored* delete_ts so the client can show
+    // the real deadline (which may be earlier than now + burn_after_ms when
+    // an existing row is kept).
+    assert_eq!(result, calls[0].3);
+    // delete_ts should be roughly now + 5_000 (allow 2s skew for test latency)
+    let now = current_timestamp_millis();
+    let delete_ts = calls[0].3;
+    assert!(delete_ts >= now + 4_900 && delete_ts <= now + 5_100, "delete_ts={delete_ts}, now+5000={}", now + 5_000);
+}
+
+#[tokio::test]
+async fn set_user_default_calls_storage_set_user_default() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+    svc.set_user_default("@alice:ex.com", 120_000).await.unwrap();
+    let calls = store.state.lock().expect("mutex poisoned").set_user_default_calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "@alice:ex.com");
+    assert_eq!(calls[0].1, 120_000);
+}
+
+#[tokio::test]
+async fn get_user_stats_maps_row_to_burn_stats() {
+    let store =
+        Arc::new(FakeBurnStore::with_stats(BurnStatsRow { total_burned: 5, total_pending: 2, rooms_enabled: 3 }));
+    let svc = make_service(store);
+    let stats = svc.get_user_stats("@alice:ex.com").await.unwrap();
+    assert_eq!(stats.total_burned, 5);
+    assert_eq!(stats.total_pending, 2);
+    assert_eq!(stats.rooms_enabled, 3);
+}
+
+#[tokio::test]
+async fn process_expired_burns_with_no_expired_returns_empty() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store);
+    let result = svc.process_expired_burns().await.unwrap();
+    assert!(result.is_empty());
+}
+
+#[tokio::test]
+async fn process_expired_burns_with_expired_rows_marks_and_logs_each() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![
+        BurnPendingRow {
+            id: 1,
+            user_id: "@alice:ex.com".into(),
+            room_id: "!room:ex.com".into(),
+            event_id: "$event1:ex.com".into(),
+            created_ts: 100,
+            delete_ts: 200,
+            is_processed: false,
+            retry_count: 0,
+            last_error: None,
+            is_dead_letter: false,
+        },
+        BurnPendingRow {
+            id: 2,
+            user_id: "@bob:ex.com".into(),
+            room_id: "!room2:ex.com".into(),
+            event_id: "$event2:ex.com".into(),
+            created_ts: 150,
+            delete_ts: 250,
+            is_processed: false,
+            retry_count: 0,
+            last_error: None,
+            is_dead_letter: false,
+        },
+    ]));
+    let svc = make_service(store.clone());
+    let expired = svc.process_expired_burns().await.unwrap();
+    assert_eq!(expired.len(), 2);
+    assert_eq!(expired[0].event_id, "$event1:ex.com");
+    assert_eq!(expired[1].event_id, "$event2:ex.com");
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert_eq!(s.mark_processed_calls.len(), 2, "each expired row must be marked processed");
+    assert!(s.mark_processed_calls.contains(&1));
+    assert!(s.mark_processed_calls.contains(&2));
+    assert_eq!(s.log_burned_calls.len(), 2, "each expired row must be logged");
+    assert_eq!(s.log_burned_calls[0].0, "@alice:ex.com");
+    assert_eq!(s.log_burned_calls[1].0, "@bob:ex.com");
+}
+
+#[tokio::test]
+async fn delete_burned_message_only_writes_audit_and_never_redacts_the_event() {
+    // Plan B: a burn is a per-reader deadline, not a room-wide deletion.
+    // The service must record the burn in the audit log and leave the
+    // shared room event untouched.
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+    svc.delete_burned_message("@alice:ex.com", "!room:ex.com", "$event:ex.com").await.unwrap();
+    let s = store.state.lock().expect("mutex poisoned");
+    assert_eq!(s.log_burned_calls.len(), 1, "log_burned_event must be called");
+    assert_eq!(s.log_burned_calls[0].0, "@alice:ex.com");
+    assert_eq!(s.log_burned_calls[0].2, "$event:ex.com");
+    assert!(s.mark_processed_calls.is_empty(), "delete_burned_message must not touch the pending burn row");
+}
+
+#[tokio::test]
+async fn recover_pending_burns_with_no_expired_logs_nothing_and_does_not_panic() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store);
+    // recover_pending_burns returns () — just verify it doesn't panic.
+    svc.recover_pending_burns().await;
+}
+
+#[tokio::test]
+async fn recover_pending_burns_with_expired_processes_them() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![BurnPendingRow {
+        id: 42,
+        user_id: "@alice:ex.com".into(),
+        room_id: "!room:ex.com".into(),
+        event_id: "$event:ex.com".into(),
+        created_ts: 0,
+        delete_ts: 0,
+        is_processed: false,
+        retry_count: 0,
+        last_error: None,
+        is_dead_letter: false,
+    }]));
+    let svc = make_service(store.clone());
+    svc.recover_pending_burns().await;
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(s.mark_processed_calls.contains(&42), "expired burn must be processed during recovery");
+}
+
+#[tokio::test]
+async fn resolve_burn_after_ms_prefers_the_explicit_value() {
+    let store = Arc::new(FakeBurnStore::with_user_default(300_000));
+    let svc = make_service(store);
+
+    let resolved = svc.resolve_burn_after_ms("@alice:ex.com", Some(1_000)).await.unwrap();
+    assert_eq!(resolved, 1_000, "an explicit request value must not be overridden by the stored default");
+}
+
+#[tokio::test]
+async fn resolve_burn_after_ms_uses_the_stored_user_default() {
+    let store = Arc::new(FakeBurnStore::with_user_default(300_000));
+    let svc = make_service(store);
+
+    let resolved = svc.resolve_burn_after_ms("@alice:ex.com", None).await.unwrap();
+    assert_eq!(resolved, 300_000, "the value written by PUT /user/burn/config must be read back");
+}
+
+#[tokio::test]
+async fn resolve_burn_after_ms_falls_back_to_the_constant() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store);
+
+    let resolved = svc.resolve_burn_after_ms("@alice:ex.com", None).await.unwrap();
+    assert_eq!(resolved, DEFAULT_BURN_AFTER_MS);
+}

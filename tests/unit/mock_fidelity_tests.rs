@@ -145,8 +145,24 @@ fn function_body<'a>(source: &'a str, name: &str) -> Option<&'a str> {
 /// `svc.block_room(...)` call therefore left the guard green (sweep B12).
 #[test]
 fn block_status_test_documents_that_it_tests_the_mock_not_the_service() {
-    let src = fs::read_to_string(repo_root().join("synapse-services/src/room/state/info.rs"))
+    let mut src = fs::read_to_string(repo_root().join("synapse-services/src/room/state/info.rs"))
         .expect("info.rs must be readable");
+    // 2026-11-20 拆文件后，`#[cfg(test)] mod tests` 从 `info.rs` 挪到了 `info/tests.rs`。
+    // 守卫必须跟着模块树走：只读 `info.rs` 的话，"测试被挪走"与"测试被删除"是同一个
+    // 失败信号，而前者是合法的结构变化 —— 把断言放宽成"整个目录随便出现字样"又会
+    // 退回 B12 那个失效形态。所以这里把模块根的所有子文件拼起来，仍按函数体精确断言。
+    let module_dir = repo_root().join("synapse-services/src/room/state/info");
+    if module_dir.is_dir() {
+        let mut children: Vec<_> = fs::read_dir(&module_dir)
+            .expect("info/ must be readable")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+            .collect();
+        children.sort();
+        for path in children {
+            src.push_str(&fs::read_to_string(&path).expect("info/ submodule must be readable"));
+        }
+    }
     assert!(
         src.contains("get_room_block_status_is_unmodelled_by_the_in_memory_store"),
         "该测试应明确命名它测的是 mock 的未建模行为；\

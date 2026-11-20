@@ -58,3 +58,7 @@ tests/unit/test_schema_housekeeping_tests.rs::prune_drops_superseded_templates_a
 
 # ── (c) 性能夹具（1 键）────────────────────────────────────────────────────
 tests/performance/appservice_scheduler_perf_tests.rs::tests::setup_appservice_perf_tables
+# 2026-11-21：B5 的索引语义断言。用例**不建 schema**，而是从
+# `migrations/00000000_unified_schema_v12.sql` 里按 `CREATE INDEX` 字样取文本做语义断言。
+# 既存漏登记：HEAD `41bc6f6b` 的干净 worktree 上同一条守卫也报这一处。
+tests/unit/migration_consistency_tests.rs::friend_domain_indexes_keep_their_intended_shape

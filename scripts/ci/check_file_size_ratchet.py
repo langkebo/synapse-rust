@@ -297,6 +297,16 @@ def main() -> int:
         )
         return 1
 
+    # 🔴 `--staged` 是**部分扫描**：`over` 里没有某条，只代表「本次没扫到」，
+    # 不代表「它已经缩小」。若不在这里短路，下面的 plan_tightening 会把
+    # baseline 里所有未出现的条目判成 dropped 并删除 —— 实测一次性清空了
+    # 225 条基线（2026-11-20），棘轮等于报废。收紧只能基于全量扫描。
+    if staged_mode:
+        print(
+            f"file_size(staged): {len(counts)} file(s) checked, no violation; baseline untouched"
+        )
+        return 0
+
     # No hard violation. The ratchet still has to move: lower every ceiling the
     # file no longer needs, and drop entries whose file is gone. Doing this here
     # (rather than asking a human to run --update) is what makes it one-way.

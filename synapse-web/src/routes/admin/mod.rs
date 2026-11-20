@@ -10,6 +10,7 @@ pub mod federation;
 pub mod invite_lists;
 /// The `media` module.
 pub mod media;
+pub mod media_response;
 /// The `notification` module.
 pub mod notification;
 /// The `policy` module.

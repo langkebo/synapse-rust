@@ -397,7 +397,7 @@
 | 上游条目 | 版本 | 本仓实测 | 证据 |
 |---|---|---|---|
 | **`rc_reports` 限流应用于房间举报端点** | 1.161 | **TRUE（已实现，2026-09-25 复核）** | `synapse-web/src/routes/directory_reporting.rs:235,293` 在 `report_room`/`report_user` 内按用户取桶（`take_rc_reports_token`，`:638-645`）；规则可配（`rate_limit.rc_reports`） |
-| `M_APPSERVICE_LOGIN_UNSUPPORTED`（Matrix 1.17 稳定码） | 1.161 | **TRUE（已实现，2026-10-24 订正）** | AS 登录：`synapse-web/src/routes/auth_compat.rs:455-468`（as_token + 命名空间校验 + 设备物化 + 令牌签发）；错误码：定义 `synapse-common/src/error/code.rs:46,140,266`、构造器 `error.rs:389`（400，与上游同码同状态）、使用点 `auth_compat.rs:210`（`POST /register` 未带 `inhibit_login: true` 时返回）。**原判「全仓 0 命中」不成立**，审计 FUNC-04 已订正 |
+| `M_APPSERVICE_LOGIN_UNSUPPORTED`（Matrix 1.17 稳定码） | 1.161 | **TRUE（已实现，2026-10-24 订正）** | AS 登录：`synapse-web/src/routes/auth_compat/login.rs:148`（as_token + 命名空间校验 + 设备物化 + 令牌签发）；错误码：定义 `synapse-common/src/error/code.rs:46,140,266`、构造器 `error.rs:389`（400，与上游同码同状态）、使用点 `auth_compat.rs:216`（`POST /register` 未带 `inhibit_login: true` 时返回）。**原判「全仓 0 命中」不成立**，审计 FUNC-04 已订正 |
 | MSC4178 3PID `requestToken` 非法邮箱/国家码返回 `M_INVALID_PARAM` | 1.161 | **未核对** | — |
 | MSC3866：`GET /_synapse/admin/v2/users` 在未启用时省略 approval 标记 | 1.161 | **未核对** | — |
 | Profile 自定义字段：PUT/DELETE 返回 403 + `M_FORBIDDEN` | 1.161 | **已实现（另一触发路径）** | `account_compat.rs:205,237`（标准字段）、`extended_profile.rs:160,186`（自定义字段）在调用者 ≠ 目标用户时返回 `forbidden("Access denied")` |
@@ -434,7 +434,7 @@
 | 上游条目 | 本仓实测 | 证据 |
 |---|---|---|
 | #19723 MSC4311 invite/knock 严格校验延后至 **2027-06-01** | **TRUE（以配置开关承载）** | `synapse-common/src/config/federation.rs:228-245` `msc4311_strict_validation`（默认 `false` ＝宽限期宽松，注释显式写 2027-06-01 截止）；联邦侧发全量 PDU 见 `synapse-services/src/room/membership/federation.rs:653` |
-| #19768 第三方规则回调 `check_event_allowed()` 兼容 MSC4291 房间 | **TRUE** | `synapse-services/src/module_service.rs:145-167` `EventAdmissionGate` trait + `ModuleService` 实现；`:189-239` 共享踏板 `consult_event_admission`（`has_event_rules()` 快路径短路、读房间状态构建 `ThirdPartyRuleContext`、拒绝返 `403 M_FORBIDDEN`、`modified_content` 仅本地可改写）；本地两咽喉 `room/messaging/events.rs:212`（`create_event`，可改写）/:408（`create_event_with_graph` 联邦入站，不改写）；membership 本地/远端各写点 `room/membership/{actions,moderation,federation}.rs` 于**状态变更之前**挂载；v12/MSC4291 房间 id 仅作字符串查表 ⇒ 天然兼容；触发侧 `third_party_rules` 配置（`synapse-common/src/config/mod.rs:254,2111` `ThirdPartyRulesConfig`）经 `ModuleService::register_configured_third_party_rules`（`module_service.rs:737`）在 `synapse-services/src/wiring/admin.rs:240` 装配时注册进与执行面共享的同一 `Arc<ModuleService>` ⇒ 钩子生产可达（`has_event_rules()` 自启动即为真）；规则亦可携带 `modification`（`event_types` + 改写后的 `content`，`synapse-common/src/config/mod.rs:2135` `ThirdPartyRuleModification`）经 `SimpleThirdPartyRule::with_modification` 返回改写，使 `(True, dict)` 改写路径生产可达 |
+| #19768 第三方规则回调 `check_event_allowed()` 兼容 MSC4291 房间 | **TRUE** | `synapse-services/src/module_service.rs:145-167` `EventAdmissionGate` trait + `ModuleService` 实现；`:189-239` 共享踏板 `consult_event_admission`（`has_event_rules()` 快路径短路、读房间状态构建 `ThirdPartyRuleContext`、拒绝返 `403 M_FORBIDDEN`、`modified_content` 仅本地可改写）；本地两咽喉 `room/messaging/events/writes.rs:25`（`create_event`，可改写）/`room/messaging/events/writes.rs:318`（`create_event_with_graph` 联邦入站，不改写）；membership 本地/远端各写点 `room/membership/{actions,moderation,federation}.rs` 于**状态变更之前**挂载；v12/MSC4291 房间 id 仅作字符串查表 ⇒ 天然兼容；触发侧 `third_party_rules` 配置（`synapse-common/src/config/mod.rs:254,2111` `ThirdPartyRulesConfig`）经 `ModuleService::register_configured_third_party_rules`（`module_service.rs:737`）在 `synapse-services/src/wiring/admin.rs:240` 装配时注册进与执行面共享的同一 `Arc<ModuleService>` ⇒ 钩子生产可达（`has_event_rules()` 自启动即为真）；规则亦可携带 `modification`（`event_types` + 改写后的 `content`，`synapse-common/src/config/mod.rs:2135` `ThirdPartyRuleModification`）经 `SimpleThirdPartyRule::with_modification` 返回改写，使 `(True, dict)` 改写路径生产可达 |
 | #20100 本地媒体缩略图异步打开 | **TRUE** | `synapse-services/src/media_service.rs:502` `tokio::fs::read(&thumbnail_path)`；`MediaStreamPayload` 持 `tokio::fs::File`（`media/mod.rs:65-71,487,523`） |
 | #20115 丢弃不合规（grandfathered）历史 user_id 的联邦设备列表更新 | **TRUE** | `synapse-web/src/federation/edu.rs:108-116` `validate_device_list_update_content` 按 localpart 调 `is_compliant_user_id_localpart` 丢弃（注释引 PR #20115） |
 | #20145 未设置的 displayname/avatar_url 不再当作 `null` 字段 | **TRUE** | `synapse-services/src/user_service.rs:458` 注释；`synapse-web/src/routes/account_compat.rs:154-163` `single_profile_field` 对 `null`/缺省/空串返回空对象 |
@@ -472,7 +472,7 @@
 | #20166 联邦传输代码重构（事务准备/完成分离） | **未核对** | 内部重构，无 API 契约影响 |
 | #20185 为 state resolution 增加按 conflicted 事件键控的缓存 | **等价实现（已交付，M-5）** | 取证更正（2026-10-02）：此前"**生产 0 调用点**、仅 `benches/performance_federation_benchmarks.rs:41,64`"的判定**不实** —— `resolve_state_for_version_with_rules`（内含 `full_conflicted_set` / `conflicted_state_subgraph`）在**生产路径**上：`create_event_with_graph` → `StateRecord::after_state_event` → `resolve_forked_state` → `StateWalker::resolve`（`synapse-services/src/room/state_record.rs:192,212,471`）。本仓已新增按冲突输入键控的结果缓存（`ResolutionCache`）：键 = `room_version` + 状态集合排序 `(key,event_id)` 投影 + 已加载事件 id 集合；进程内跨请求共享（`Arc<Mutex>`，由 `room/service.rs` 创建、经两个 `ServiceConfig` 穿入），上限 64、超限清空；HIT/MISS 返回逐字节相同状态图（红证 `resolution_cache_is_shared_across_walks`） |
 | #20193 改进测试中 `assertEqual` 集合不等错误的渲染 | **N/A** | 测试基建 |
-| #20205 修复 `/room_summary` 返回过期 `join_rules` | **TRUE** | `synapse-services/src/room/summary/state.rs:90-92` 状态变更即 `update_summary`（写 `join_rules` 列，`synapse-storage/src/room_summary/repository.rs:131`）⇒ 摘要列随状态刷新 |
+| #20205 修复 `/room_summary` 返回过期 `join_rules` | **TRUE** | `synapse-services/src/room/summary/state.rs:90-92` 状态变更即 `update_summary`（写 `join_rules` 列，`synapse-storage/src/room_summary/repository/summaries.rs:78`）⇒ 摘要列随状态刷新 |
 | #20207 修复 Schema Diff CI 对 fork PR 无法评论 | **N/A** | CI |
 | #20216 docs 构建依赖移入 `pyproject.toml` 的 `docs` 组 | **N/A** | Python 构建基建 |
 | #20224 `.dockerignore` 注释与私有分支对齐 | **N/A** | 构建基建 |
@@ -505,7 +505,7 @@
 | 事件举报 API（`event_reports` 全家族 15 条，含 `rate_limit/{user_id}/block`） | v1.3 完全未列 | **已实现且超出上游文档面**（2026-09-24：`/{id}/history` 已按 D-12 删除，16 → 15） |
 | **`rc_reports` 专项限流** | §5.2 判 `MISSING` | **已实现**（`synapse-web/src/routes/directory_reporting.rs:235,293`，桶函数 `:638-645`） |
 | **MSC4512 AS 命名空间代理** | §5.1 / §6.2 判 `MISSING` | **已实现**（`synapse-web/src/routes/app_service.rs:724-725` + handler `proxy_to_as`） |
-| **AS 登录 `m.login.application_service`** | §5.2 / §6.2 判 `MISSING` | **已实现**（`synapse-web/src/routes/auth_compat.rs:455-468`） |
+| **AS 登录 `m.login.application_service`** | §5.2 / §6.2 判 `MISSING` | **已实现**（`synapse-web/src/routes/auth_compat/login.rs:148`） |
 | **MSC4140 联邦 EDU** | §5.1 判缺失 | **已实现**（`synapse-federation/src/edu.rs:37,67,83`；消费点 `synapse-web/src/federation/edu.rs:631`） |
 | **MSC3912 关系性级联撤回** | §5.2 / §6.2 判 `MISSING` | **已实现**（`synapse-storage/src/event/cascade.rs` + `synapse-services/src/event_redaction_service.rs:58,120` + 管理端点；**订正（2026-10-04）**：客户端撤回路径在 `with_rel_types` 非空时同样级联，`synapse-web/src/routes/handlers/room/events.rs:1321-1347` 调 `cascade_redact_related_events`；原"客户端撤回路径不级联"旧判作废） |
 | **Content Scanner** | §11.2（对比报告）判"未装配、从未被构造、未接入 config" | **已装配且已接入生产路径**（`synapse-services/src/wiring/core.rs:66,180` 构造 + `synapse-common/src/config/mod.rs:242` 配置项；消费点 `synapse-web/src/routes/media/upload.rs:89,137` `scan_when_enabled`、`synapse-web/src/routes/handlers/room/events.rs:317` `scan_text_when_enabled`）——**"零调用点/孤儿模块"旧判已作废**；仍无持久化（扫描 verdict 不落库） |
@@ -519,7 +519,7 @@
 
 | 项 | 状态（2026-09-25 复核） | 影响 |
 |---|---|---|
-| **App Service 登录**（`m.login.application_service`） | ✅ **已实现**（`auth_compat.rs:455-468`）；~~整体缺失~~ | 仍缺 pushers、设备管理、虚拟用户以 C-S 身份调用（稳定错误码 `M_APPSERVICE_LOGIN_UNSUPPORTED` 已于 2026-10-24 订正为已实现，见 §5.2） |
+| **App Service 登录**（`m.login.application_service`） | ✅ **已实现**（`auth_compat/login.rs:148`）；~~整体缺失~~ | 仍缺 pushers、设备管理、虚拟用户以 C-S 身份调用（稳定错误码 `M_APPSERVICE_LOGIN_UNSUPPORTED` 已于 2026-10-24 订正为已实现，见 §5.2） |
 | **MSC4512** App Service 命名空间代理 | ✅ **代理已实现**（`app_service.rs:724-725`）；~~缺失~~ | 联邦侧代理请求（上游 #19977 的另一半）未做；上游整体仍 experimental + opt-in |
 | **MSC3912 / v11 撤回格式** | ✅ **已实现**（格式已修且级联已通：v11+ 写 `content.redacts`；**订正（2026-10-04）**：客户端与管理端均可达级联——`handlers/room/events.rs:1321-1347` 在 `with_rel_types` 非空时调 `cascade_redact_related_events`；原"仅管理端可达 / `:990` 不级联"旧判作废） | `with_rel_types` 为空时与上游一致仅撤回单条；非空时单层级联（不递归、不触碰父事件） |
 | **v12/v13 房间创建** | ✅ **已实现**（仅 v12 可创建；2026-09-27 G-1，`7489b247f`；`room_versions.rs:151` `stable("12")`） | v1–v11 为 `stable_no_create`、v13 已移除（Q5(b)）；**订正（2026-10-02）**：MSC4297（state resolution v2.1）已实现并接线到生产路径（写入分叉时 `resolve_forked_state` → `resolve_state_for_version_with_rules`），已无遗留项 |

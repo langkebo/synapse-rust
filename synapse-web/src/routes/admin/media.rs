@@ -1,3 +1,4 @@
+use crate::routes::admin::media_response::media_row_to_json;
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
@@ -121,28 +122,7 @@ pub async fn get_all_media(
 
     let page = ctx.admin_media_service.get_all_media(limit, cursor).await?;
 
-    let media_list: Vec<Value> = page
-        .media
-        .iter()
-        .map(|row| {
-            // 前端要靠 media_id 构造 `mxc://<server>/<id>` 才能渲染缩略图/预览；
-            // 只给裸 media_id 不够（拿不到 server），所以这里补 server_name，
-            // 并直接给出拼好的 content_uri（与 `GET /media/{server}/{id}` 的返回保持一致）。
-            let content_uri = format!("mxc://{}/{}", row.server_name, row.media_id);
-            json!({
-                "media_id": row.media_id,
-                "media_type": row.content_type,
-                "upload_name": row.file_name,
-                "created_ts": row.created_ts,
-                "last_access_ts": row.last_accessed_at,
-                "media_length": row.size,
-                "user_id": row.uploader_user_id,
-                "quarantined": row.quarantined,
-                "server_name": row.server_name,
-                "content_uri": content_uri
-            })
-        })
-        .collect();
+    let media_list: Vec<Value> = page.media.iter().map(media_row_to_json).collect();
 
     Ok(Json(json!({
         "media": media_list,
@@ -161,16 +141,7 @@ pub async fn get_media_info(
     let media = ctx.admin_media_service.get_media_info(&media_id).await?;
 
     match media {
-        Some(row) => Ok(Json(json!({
-            "media_id": row.media_id,
-            "media_type": row.content_type,
-            "upload_name": row.file_name,
-            "created_ts": row.created_ts,
-            "last_access_ts": row.last_accessed_at,
-            "media_length": row.size,
-            "user_id": row.uploader_user_id,
-            "quarantined": row.quarantined
-        }))),
+        Some(row) => Ok(Json(media_row_to_json(&row))),
         None => Err(ApiError::not_found("Media not found".to_string())),
     }
 }
@@ -241,19 +212,7 @@ pub async fn get_user_media(
 
     let (_canonical_user_id, page) = ctx.admin_media_service.get_user_media(&user_id, limit, cursor).await?;
 
-    let media_list: Vec<Value> = page
-        .media
-        .iter()
-        .map(|row| {
-            json!({
-                "media_id": row.media_id,
-                "media_type": row.content_type,
-                "upload_name": row.file_name,
-                "created_ts": row.created_ts,
-                "media_length": row.size
-            })
-        })
-        .collect();
+    let media_list: Vec<Value> = page.media.iter().map(media_row_to_json).collect();
 
     Ok(Json(json!({ "media": media_list, "total": media_list.len(), "next_batch": page.next_batch })))
 }
@@ -392,19 +351,7 @@ pub async fn get_room_media(
 
     let page = ctx.admin_media_service.get_room_media(&room_id, limit, cursor).await?;
 
-    let media_list: Vec<Value> = page
-        .media
-        .iter()
-        .map(|row| {
-            json!({
-                "media_id": row.media_id,
-                "media_type": row.content_type,
-                "upload_name": row.file_name,
-                "created_ts": row.created_ts,
-                "media_length": row.size
-            })
-        })
-        .collect();
+    let media_list: Vec<Value> = page.media.iter().map(media_row_to_json).collect();
 
     Ok(Json(json!({
         "media": media_list,
