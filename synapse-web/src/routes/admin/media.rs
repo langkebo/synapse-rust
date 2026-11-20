@@ -125,6 +125,10 @@ pub async fn get_all_media(
         .media
         .iter()
         .map(|row| {
+            // 前端要靠 media_id 构造 `mxc://<server>/<id>` 才能渲染缩略图/预览；
+            // 只给裸 media_id 不够（拿不到 server），所以这里补 server_name，
+            // 并直接给出拼好的 content_uri（与 `GET /media/{server}/{id}` 的返回保持一致）。
+            let content_uri = format!("mxc://{}/{}", row.server_name, row.media_id);
             json!({
                 "media_id": row.media_id,
                 "media_type": row.content_type,
@@ -133,7 +137,9 @@ pub async fn get_all_media(
                 "last_access_ts": row.last_accessed_at,
                 "media_length": row.size,
                 "user_id": row.uploader_user_id,
-                "quarantined": row.quarantined
+                "quarantined": row.quarantined,
+                "server_name": row.server_name,
+                "content_uri": content_uri
             })
         })
         .collect();

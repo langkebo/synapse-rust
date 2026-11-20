@@ -418,6 +418,7 @@ mod tests {
             created_ts: 1_700_000_000_000,
             last_accessed_at: None,
             quarantined: false,
+            server_name: "ex.com".to_string(),
         }
     }
 

@@ -46,6 +46,11 @@ pub struct AdminMediaInfo {
     pub last_accessed_at: Option<i64>,
     /// The `quarantined` field.
     pub quarantined: bool,
+    /// 媒体所属服务器（`media_metadata.server_name`，NOT NULL）。
+    ///
+    /// 前端据此拼 `mxc://<server_name>/<media_id>`；缺了它就只能拿到一个裸
+    /// media_id，无法构造可请求的 URL（此前 `/media` 列表接口因此无法做预览）。
+    pub server_name: String,
 }
 
 /// The `AdminMediaPage` struct.
@@ -76,6 +81,7 @@ struct AdminMediaRow {
     created_ts: i64,
     last_accessed_at: Option<i64>,
     quarantine_status: Option<String>,
+    server_name: String,
 }
 
 fn quarantine_status_to_bool(value: Option<&str>) -> bool {
@@ -92,6 +98,7 @@ fn map_media_row(row: AdminMediaRow) -> AdminMediaInfo {
         created_ts: row.created_ts,
         last_accessed_at: row.last_accessed_at,
         quarantined: quarantine_status_to_bool(row.quarantine_status.as_deref()),
+        server_name: row.server_name,
     }
 }
 
@@ -264,11 +271,11 @@ impl AdminMediaStorage {
 
     /// See [`get_all_media`].
     pub async fn get_all_media(&self, limit: i64, cursor: Option<MediaCursor>) -> Result<AdminMediaPage, ApiError> {
-        // 8 列与 `AdminMediaRow` 8 字段一一对应（可空列 ⇒ `Option` 字段，R4 一致）；
+        // 9 列与 `AdminMediaRow` 9 字段一一对应（可空列 ⇒ `Option` 字段，R4 一致）；
         // 游标两参是 `Option<i64>` / `Option<&str>`，按值绑定。
         let media: Vec<AdminMediaRow> = sqlx::query_as!(
             AdminMediaRow,
-            r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts, last_accessed_at, quarantine_status
+            r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts, last_accessed_at, quarantine_status, server_name
                FROM media_metadata
                WHERE ($1::BIGINT IS NULL AND $2::TEXT IS NULL)
                   OR created_ts < $1
@@ -298,7 +305,7 @@ impl AdminMediaStorage {
     pub async fn get_media_info(&self, media_id: &str) -> Result<Option<AdminMediaInfo>, ApiError> {
         let media: Option<AdminMediaRow> = sqlx::query_as!(
             AdminMediaRow,
-            r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts, last_accessed_at, quarantine_status
+            r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts, last_accessed_at, quarantine_status, server_name
                FROM media_metadata WHERE media_id = $1"#,
             media_id,
         )
@@ -350,7 +357,7 @@ impl AdminMediaStorage {
         // 与 `AdminMediaRow` 的 `Option` 字段一致。
         let mut media: Vec<AdminMediaRow> = sqlx::query_as::<_, AdminMediaRow>(
             r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts,
-               NULL::BIGINT AS last_accessed_at, NULL::TEXT AS quarantine_status
+               NULL::BIGINT AS last_accessed_at, NULL::TEXT AS quarantine_status, server_name
                FROM media_metadata WHERE uploader_user_id = $1
                  AND (($2::BIGINT IS NULL AND $3::TEXT IS NULL) OR created_ts < $2
                       OR (created_ts = $2 AND media_id < $3))
@@ -405,7 +412,7 @@ impl AdminMediaStorage {
         // `server_name/media_id`. SPLIT_PART(..., '/', 2) extracts `media_id`.
         let media: Vec<AdminMediaRow> = sqlx::query_as!(
             AdminMediaRow,
-            "SELECT DISTINCT mm.media_id, mm.content_type, mm.file_name, mm.size, mm.uploader_user_id, mm.created_ts, mm.last_accessed_at, mm.quarantine_status FROM room_events re INNER JOIN media_metadata mm ON mm.media_id = SPLIT_PART(SUBSTRING(re.content->>'url' FROM 7), '/', 2) WHERE re.room_id = $1 AND re.content->>'url' LIKE 'mxc://%%' AND mm.content_type IS NOT NULL AND (($2::BIGINT IS NULL AND $3::TEXT IS NULL) OR mm.created_ts < $2 OR (mm.created_ts = $2 AND mm.media_id < $3)) ORDER BY mm.created_ts DESC, mm.media_id DESC LIMIT $4",
+            "SELECT DISTINCT mm.media_id, mm.content_type, mm.file_name, mm.size, mm.uploader_user_id, mm.created_ts, mm.last_accessed_at, mm.quarantine_status, mm.server_name FROM room_events re INNER JOIN media_metadata mm ON mm.media_id = SPLIT_PART(SUBSTRING(re.content->>'url' FROM 7), '/', 2) WHERE re.room_id = $1 AND re.content->>'url' LIKE 'mxc://%%' AND mm.content_type IS NOT NULL AND (($2::BIGINT IS NULL AND $3::TEXT IS NULL) OR mm.created_ts < $2 OR (mm.created_ts = $2 AND mm.media_id < $3)) ORDER BY mm.created_ts DESC, mm.media_id DESC LIMIT $4",
             room_id,
             cursor.as_ref().map(|cursor| cursor.created_ts),
             cursor.as_ref().map(|cursor| cursor.media_id.as_str()),
@@ -795,6 +802,7 @@ mod cursor_tests {
             created_ts: 1_700_000_000_000,
             last_accessed_at: Some(1_700_000_001_000),
             quarantine_status: None,
+            server_name: "ex.com".to_string(),
         }
     }
 
@@ -810,6 +818,7 @@ mod cursor_tests {
         assert_eq!(info.created_ts, 1_700_000_000_000);
         assert_eq!(info.last_accessed_at, Some(1_700_000_001_000));
         assert!(!info.quarantined);
+        assert_eq!(info.server_name, "ex.com");
     }
 
     #[test]
