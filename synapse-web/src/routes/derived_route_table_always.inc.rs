@@ -2566,14 +2566,17 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/static/client/login/", "assembly::auth_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
+    #[cfg(feature = "friends")]
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/vendor/v1/create_dm", "dm");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
+    #[cfg(feature = "friends")]
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/direct", "dm");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
+    #[cfg(feature = "friends")]
     {
         let e = RouteEntry::new(axum::http::Method::PUT, "/_matrix/vendor/v1/direct/{room_id}", "dm");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -2914,10 +2917,12 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/rooms/{room_id}/device/{device_id}", "room");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
+    #[cfg(feature = "friends")]
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/rooms/{room_id}/dm", "dm");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
+    #[cfg(feature = "friends")]
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/rooms/{room_id}/dm/partner", "dm");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
