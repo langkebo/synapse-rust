@@ -1,13 +1,33 @@
 # Synapse-Rust 与 Synapse (Python) 地址：https://github.com/element-hq/synapse 对比分析报告
 
-> **状态（2026-10-16）**：**当前口径是 §19（v1.11 对照 Synapse v1.163.0）**。§18 为上一轮口径（v1.10 对照
-> v1.162.0），§1–§17 为更早的历史轮次记录。§11.2/§11.3/§12.4/§12.5/§15.3 有若干已被后续提交修掉却仍写作
-> "缺失"的**假缺口**，清单见 §18.5；§19.6 另给出**对 §18 自身口径**的作废清单（含 §18.4 中已过时的两条）。
+> **状态（2026-11-21）**：**当前口径是 §20（v1.12 对照 Synapse v1.165.0）**。§19 为上一轮口径（v1.11 对照
+> v1.163.0），§18 再上一轮（v1.10 对照 v1.162.0），§1–§17 为更早的历史轮次记录。
+> §11.2/§11.3/§12.4/§12.5/§15.3 有若干已被后续提交修掉却仍写作
+> "缺失"的**假缺口**，清单见 §18.5；§19.6 另给出**对 §18 自身口径**的作废清单（含 §18.4 中已过时的两条），
+> §20.5 给出本轮对 §19 的作废/更正。
 > 另：本文多处记"v12/v13 为 `stable_parse_only`、不可创建"，已过时：v12 是**唯一可创建**版本（G-1），
 > 版本 13 已从能力表移除（Q5(b)）。v12 语义落地情况见 `docs/audit/ROOM_V12_PLAN_STATUS_2026-09-27.md`。
 
-> **文档版本**: v1.11
-> **更新日期**: 2026-10-16
+> **文档版本**: v1.12
+> **更新日期**: 2026-11-21
+> **v1.12 更新说明**:
+> - **上游基线升级到 Synapse v1.165.0**（2026-11-10；同轮覆盖 `v1.164.0`、`v1.164.1/.2` 与
+>   `v1.166.0rc1`），新增 **§20**（当前口径）。§19 的基线 `v1.163.0` 已落后两个 minor 加一个 rc。
+> - **本轮结论**：协议宣告与 MSC4210/A4210、MSC4222 稳定化、MSC4140 归属与可发送性、
+>   MSC4354 的撤回/过期/时长/补发、`request_token_inhibit_3pid_errors` 默认值、AS `url: null`、
+>   `users` 的 `LOWER(username)` 索引 —— 均**已对齐**（逐条证据见 §20.3）。
+> - **新识别的真实差距（UG-12…UG-22）**：① **历史（非合规）用户 ID 过滤只覆盖联邦 device_list**
+>   （上游 #20338 已扩到 presence/typing/receipt/to-device/签名密钥与 `/sync` 两面）；② **`listeners:`
+>   段与三个 TLS 配置键是孤儿类型**（`ListenersConfig` 未接入 `Config`，`deny_unknown_fields`
+>   会把上游风格配置直接顶掉，且无任何读取方）；③ **MSC4480 滑同步 sticky 扩展形态过时**
+>   （无全局 `pos`、无 MSC4508 作用域）；④ **房间升级不复制可转移状态**：`preset: private_chat` 把
+>   公开房升级成仅邀请，头像/别名/访客策略/`m.rtc.slot` 全丢（`CreateRoomConfig.initial_state` 有却没用）；
+>   同时缺稳定版 `/_matrix/client/v1/rtc/transports`；⑤ **`m.preview_url` 开关与上游配置面不兼容**
+>   （`media_store` 同样未接入）；
+>   ⑥ **扩展 profile 接受 `null` 字段值**（上游默认 400）；⑦ `HEAD` 媒体仍读盘；
+>   ⑧ MSC4242 **上游方向已反转**（v1.164 起支持联邦加入），§19.11.3 的"永久删除"口径需降级为暂缓。
+> - **口径更正**：§20.5 记录 4 条（`m.preview_url` 已宣告但开关不同源；MSC4242 方向反转；
+>   两条维持原判）。**本轮不改代码**，只取证与更新文档。
 > **v1.11 更新说明**:
 > - **上游基线升级到 Synapse v1.163.0（2026-10-14 发布；rc1 2026-10-06）**，新增 **§19**（当前口径）。
 >   本轮**不再以既有文档为基线**，而是回到上游 `v1.162.0...v1.163.0` 的 147 个变更文件逐项取证，
@@ -2323,3 +2343,265 @@ MSC4242（state DAG）至今没有房间版本指派，上游实现 PR 已关闭
 基线因此从 `237691` 降到 `236554` 字节，模板指纹 `65b6701ed356b3d1 → 16a162d3c01f87ce`
 （`test_isolation_unification_tests` 的常量已同步，5 处 `include_str!` 副本全部指向同一文件）。
 若 MSC4242 定稿，重新折入那条迁移即可 —— git 历史保留原实现与全部测试。
+
+---
+
+## 20. v1.12 对照 Synapse v1.165.0（2026-11-21，当前口径）
+
+### 20.1 方法与基线
+
+- **上游基线**：`v1.164.0`（2026-10-27）+ `v1.164.1`/`v1.164.2` + `v1.165.0`（2026-11-10）+
+  `v1.166.0rc1`（2026-11-17，未发布）。§19 的基线 `v1.163.0` 已落后 **两个 minor 加一个 rc**。
+- **取证方式**：先取三个版本 `CHANGES.md` 的全文逐条，再对本仓 `HEAD`（`5bde6111`）源码逐条实测。
+  只有能在源码里指出落点的才记「已对齐」；取证不到的进 §20.6 待核实，不按「看起来应该有」下结论。
+- **判定记号**：✅ 已对齐 · ⚠️ 部分对齐 / 口径不同 · ❌ 缺失 · ⚪ 结构性不适用（附本仓理由） · ❓ 待核实。
+- **与 §19 的关系**：§19 的 UG-1…UG-11 保持「已修」，本轮抽查 4 条（注销管线、AS 临时数据、
+  sticky catch-up、延迟事件归属）落点仍在；本轮新增 **UG-12…UG-20**。
+
+### 20.2 上游变更归纳（三个版本，按性质分类）
+
+| 类别 | 版本 | 变更（PR） |
+|---|---|---|
+| 协议宣告 | 1.164 | 宣告 Matrix v1.16（#20333）、v1.17（#20334） |
+| MSC4222 | 1.164 | 稳定化 `use_state_after` 与 `state_after`，删除 `msc4222_enabled`（#20170） |
+| MSC4140 | 1.164 | 专用调度端点（#19354）· 管理端点要求鉴权并限定本人事件、允许访客（#20257）· 拒绝「发送者当时发不出」的排期（#20266）· 不再因**他人**的 state 事件取消（#19495） |
+| MSC4140 × MSC4354 | 1.165 | 排期事件可携带 sticky 时长（#20378） |
+| MSC4354 | 1.164 | 新加入成员补发（#20337）· 传统 sync 对 sticky 发送者做 lazy-load（#20362）· 撤回即取消置顶（#20322/#20323）· 过期口径与服务端一致（#20324）· 时长必须为正（#20350）· 历史可见性豁免覆盖全部 C-S 端点（#20295） |
+| MSC4354 滑同步 | 1.165 | MSC4480 扩展改用**全局 `pos`** 加 MSC4508 scoping（#20363）· 同步处理期间过期的 sticky 不得作为过期事件返回（#20349） |
+| MSC4452 | 1.164 | `m.preview_url` 能力稳定化（#20298） |
+| MSC4388 | 1.165 / 1.166 | 按 MSC 最新修订连续两次更新（#19906、#20404） |
+| MSC4143 / MSC4195 | 1.165 / 1.166 | `/rtc/transports` 稳定化并在房间升级时复制 `m.rtc.slot`（#20425）· 访客可用（#20299） |
+| MSC4210 | 1.164 | 默认移除 legacy mention 规则（#20220） |
+| MSC4242 | 1.164 / 1.166 | 支持经联邦加入（#20194）· `get_missing_events` 过滤跨房 `latest_events`（#20436） |
+| MSC4536 | 1.166 | 实验性 profiles 查询端点（#20332） |
+| 安全 / 合规 | 1.164 | 默认拒绝 `null` profile 字段值（#20153）· `request_token_inhibit_3pid_errors` 默认 `true`（#20243）· 历史用户 ID 过滤扩面（#20338） |
+| 媒体 | 1.164 / 1.165 / 1.166 | 超限上传遗留孤儿文件（#20006）· `HEAD` 请求不读盘（#20368）· 失败下载遗留空文件（#20282、#20429） |
+| 其他 | 1.165 / 1.166 | 服务端公告房（#20372 系列）· `synapse_thread_cpu_seconds_total`（#20405）· `users` 的 `lower(name)` 索引（#20369）· MSRV 提到 1.85（#19996）· RTC 推送规则改用 `event_property_is`（#20366） |
+
+### 20.3 逐条对照（本仓实测）
+
+| 上游项 | 本仓现状 | 证据 | 判定 |
+|---|---|---|---|
+| Matrix v1.16 / v1.17 宣告（#20333/#20334） | 两条都已宣告 | `synapse-services/src/capability_governance.rs:102`、`:104` | ✅ |
+| MSC4140 专用调度端点（#19354） | `/_matrix/client/unstable/org.matrix.msc4140` 下已挂载 | `synapse-web/src/routes/assembly.rs:255` | ✅ |
+| MSC4140 管理端点只管本人事件（#20257） | 归属 fail-closed：`event.user_id` 与调用者不一致即拒 | `synapse-services/src/delayed_event_service.rs`、`synapse-web/src/routes/delayed_events.rs:283` | ✅ |
+| MSC4140 拒绝不可发送的排期（#20266） | 复用消息/状态写权限校验 | `synapse-web/src/routes/delayed_events.rs:28` | ✅ |
+| MSC4140 不再因他人 state 事件取消（#19495） | 未见「他人 state 触发取消」的逻辑 | 需按 §20.6 V-20-5 实测 | ❓ |
+| MSC4222 稳定化 + 删开关（#20170） | `use_state_after` / `state_after` 已实现，配置层没有 `msc4222_enabled` | `synapse-services/src/sync_service/response.rs:235`、`:617` | ✅ |
+| `m.preview_url` 能力（#20298） | 稳定名与旧别名都宣告，但开关取自实验开关而非媒体开关 | `synapse-services/src/capability_governance/capabilities.rs:349` | ⚠️（见 UG-16） |
+| MSC4354 新成员定向补发（#20337） | `backfill_sticky_events_to_destination` 已接在 `send_join` 之后 | `synapse-services/src/room/sticky_catch_up.rs` | ✅ |
+| MSC4354 传统 sync lazy-load 发送者（#20362） | sticky 载荷只含 `event_type` / `event_id` / `is_sticky`，不含发送者字段 | `synapse-services/src/sync_service/response.rs:281` | ⚪（客户端仍需按 `event_id` 取事件） |
+| MSC4354 撤回即取消置顶（#20322/#20323） | 撤回事务内直接删 sticky 行 | `synapse-storage/src/event/redaction.rs:175` | ✅ |
+| MSC4354 过期口径一致（#20324） | `resolve_sticky_expiry` 用**同一个** `now_ms` 同时算 `duration` 与 `expires_at` | `synapse-storage/src/sticky_event.rs:83` | ✅ |
+| MSC4354 时长必须为正（#20350） | 非整数 / `<=0` / 越界 → 400 | `synapse-web/src/routes/sticky_event.rs:65` | ✅ |
+| MSC4354 同步期间过期不返回（#20349） | 读取即按 `expires_at > now` 过滤 | `synapse-storage/src/sticky_event.rs:276` | ✅ |
+| MSC4354 历史可见性豁免覆盖全部 C-S 端点（#20295） | sticky 载荷不含事件体，可见面由 `/sync` 房间归属决定；未见逐端点豁免实现 | 需按 §20.6 V-20-4 核对 | ❓ |
+| MSC4480 扩展用全局 `pos` + MSC4508 scoping（#20363） | 滑同步把 `sticky_events` 内联在房间对象里，没有扩展级 `pos`、没有 lists/room_subscriptions 作用域 | `synapse-services/src/sliding_sync_service/filters.rs:236` | ❌（见 UG-14） |
+| MSC4143 稳定 `/rtc/transports`（#20425） | 只有不稳定路径（稳定路径是 `/_matrix/client/v1/rtc/transports`） | `synapse-web/src/routes/assembly.rs:219` | ❌（见 UG-15b） |
+| MSC4195 升级复制 `m.rtc.slot`（#20425） | 升级只重填六个字段，`CreateRoomConfig.initial_state` 有却没用 ⇒ 复制清单整体缺失 | `synapse-services/src/room/service.rs:471` | ❌（见 UG-15，含 join_rules 回归） |
+| MSC4388 QR 登录（#19906/#20404） | 有 `/login/qr_token` 与 MSC4108 rendezvous 面；但实现早于 MSC 的两次修订 | `synapse-web/src/routes/assembly.rs:369` | ⚠️（见 UG-21） |
+| MSC4210 默认移除 legacy 规则（#20220） | 默认 `true` 且真的摘掉三条 legacy 规则 | `synapse-common/src/config/experimental.rs:120`、`synapse-common/src/push_rules.rs:258` | ✅ |
+| 拒绝 `null` profile 字段（#20153） | 扩展 profile 直接把 JSON 值存进去，`null` 也接受 | `synapse-web/src/routes/handlers/extended_profile.rs:164` | ❌（见 UG-17） |
+| `request_token_inhibit_3pid_errors` 默认 true（#20243） | 默认 `true`，并额外关掉 `/submitToken` 的会话预言机 | `synapse-common/src/config/server.rs:449` | ✅ |
+| 历史用户 ID 过滤扩面（#20338） | 只在联邦 `device_list_update` 一处过滤 | `synapse-web/src/federation/edu.rs:137` | ❌（见 UG-12） |
+| AS `url: null` 不入队（#20273） | 入队与临时数据两侧都先判 `url.is_none()` | `synapse-services/src/application_service/mod.rs:313`、`transaction.rs:255` | ✅ |
+| 超限上传遗留孤儿文件（#20006） | 请求体整体缓冲 + 路由级 body limit，落盘前就拒绝 | `synapse-web/src/routes/media/upload.rs:20` | ⚪（代价见 UG-22） |
+| `HEAD` 媒体不读盘（#20368） | 下载 handler 对任何方法都 `File::open` + `ReaderStream` | `synapse-web/src/routes/media/download.rs:268` | ❌（见 UG-18） |
+| 失败下载遗留空文件（#20282/#20429） | 远端媒体是流式转发，不经临时文件 | `synapse-web/src/routes/media/download.rs:247` | ⚪ |
+| `users` 的 `lower(name)` 索引（#20369） | 已有 `LOWER(username)` 索引 | `migrations/00000000_unified_schema_v12.sql:3378` | ✅ |
+| MSRV 1.85（#19996） | 本仓固定 1.93.0 | `Cargo.toml:8` | ✅（超前） |
+| RTC 推送规则改 `event_property_is`（#20366） | 条件是 `event_match` + `event_property_contains`，语义等价但规则文本不同 | `synapse-common/src/push_rules.rs:87` | ⚠️（低） |
+| MSC4242 联邦加入（#20194） | 存储面已整体清空，无 state DAG | §19.11.3 | ❌（见 UG-19） |
+| MSC4536 profiles 查询（#20332） | 只有 `/user_directory/profiles/{user_id}`，不是该 MSC 的查询端点 | `synapse-web/src/routes/assembly.rs:407` | ❌（见 UG-20） |
+| 服务端公告房（#20372 系列） | 未实现 | 全仓检索 | ❌（见 UG-20） |
+| `synapse_thread_cpu_seconds_total`（#20405） | 无该指标 | 指标清单 | ❌（见 UG-20，可选） |
+| TLS 监听只提供 P-256（#20374） | 本仓不自建 TLS（`ListenersConfig` 未接入 `Config`） | `synapse-common/src/config/mod.rs:508`、`:1369` | ⚪（但见 UG-13） |
+| 3PID 邀请时身份服务器错误变 500（#20401） | 无身份服务器的 3PID 邀请调用面 | — | ⚪ |
+| notary 密钥过期早于已存密钥（#20406） | 未实现 notary 查询（`/_matrix/key/v2/query` 只回本地密钥） | `synapse-federation/src/client.rs:854` 注释 | ⚪ |
+| 初始同步并发竞态缺成员（#20433/#20435） | 未取到按设备串行化的对应物 | 需按 §20.6 V-20-6 实测 | ❓ |
+| `/leave` `/invite` `/ban` `/kick` 在「服务器不在房间」时 500（#20499） | 未取证到该错误形态 | 需按 §20.6 V-20-7 实测 | ❓ |
+| 滑同步把 displayname 变更判成新加入（#20339） | 本仓无同名「newly joined」概念 | `synapse-services/src/sliding_sync_service/` 检索 | ❓ |
+| `device_lists.changed` 漏「邀请后加入」（#20487） | 未取证 | 需按 §20.6 V-20-8 实测 | ❓ |
+| 空 `m.invite_permission_config` 抢在 MSC4155 规则前（#20476） | `account_policy_denies` 只在 `default_action == block` 时才拒，空事件等于放行 | `synapse-services/src/invite_blocklist_service.rs:208` | ✅ |
+
+### 20.4 真实剩余差距（按优先级）
+
+> 编号续接 §19.4 的 `UG-` 系列，**只在 §20 内引用**。
+
+#### UG-12（P2）历史（非合规）用户 ID 的过滤只覆盖联邦 device_list 一类
+
+**为什么是真差距**：上游 #20115 只做了 device list，本轮 #20338 把它扩到**接收面全谱** ——
+presence、typing、read receipt、to-device、签名密钥更新一律丢弃，且 `/sync` 的 device list
+变更与新加入成员的 presence 也要排除。本仓只有 device list 一处过滤，其余入口会把远端
+"祖父级"非法 localpart 的用户原样吐给客户端，客户端侧的用户标识与 UIA 处理会出错。
+
+**证据**：`synapse-web/src/federation/edu.rs:137` 是 `is_compliant_user_id_localpart` 的**唯一**
+调用点（`synapse-common/src/validation.rs:73` 为定义）。
+
+**改法**：把过滤下沉到联邦入站统一入口（receipt / typing / presence / to_device / keys 五个
+handler 的公共解析层），并在 `/sync` 组装 device list 变更与新加入成员 presence 时按同一谓词
+剔除。**验收**：构造 `@bad user:remote` 的 typing + receipt + to-device 三条 EDU，断言三条都
+不进客户端视图、且 `device_lists.changed` 不含该用户。
+
+#### UG-13（P2）`listeners` 段与 TLS 配置是孤儿类型 ⇒ 从 Synapse 迁移的配置直接起不来
+
+**为什么是真差距**：`synapse-common/src/config/mod.rs` 里 `ListenersConfig` / `ListenerConfig`
+（含 `tls`、`tls_certificate_path`、`tls_private_key_path`）**已定义但没有接入 `Config`** ——
+同一文件 `:1364-1372` 的注释把「取消注释并加进 `Config`」写成待办。而 `Config` 带
+`deny_unknown_fields`（`:126`），所以照搬上游 `listeners:` 段的配置会在启动时
+报 `unknown field` 而不是「静默用明文」—— 这一点比静默降级好，但仍是**迁移阻断点**，
+且源码里留着这三个字段会让人误以为「本仓支持自建 TLS」。
+
+**顺带**：`tls` / `tls_certificate_path` / `tls_private_key_path` 三个键**没有任何读取方**
+（`src/server/mod.rs:360` 只用 `server.host` + `server.port` 与 `federation.federation_port`
+绑定明文 TCP）。生产上 TLS 只由 nginx 终止。
+
+**改法（二选一，都不动运行时）**：
+1. 删掉 `ListenersConfig` / `ListenerConfig` 与那两个 TLS 路径字段，把「TLS 由反代终止」写进
+   `docker/deploy/README.md`，并在配置加载处对 `listeners` 给出**定向错误信息**
+   （"本仓不支持 `listeners:`，请用 `server.host` / `server.port`；TLS 由反代终止"）；
+2. 或真正接入：把 `listeners` 加进 `Config`，按 `tls` 决定是否用 rustls 起 listener。
+**验收**：① 在 homeserver.yaml 加一段 `listeners:`，启动报**定向**错误而非裸 `unknown field`；
+② 删掉字段后 `cargo clippy --workspace --all-targets` 仍绿。
+
+#### UG-14（P2）滑同步的 sticky 扩展形态过时（无全局 `pos`、无 MSC4508 作用域）
+
+**为什么是真差距**：上游 v1.165（#20363）把 MSC4480 扩展改成用**全局 `pos`** 增量，并按
+MSC4508 把作用域限定到 `lists` / `room_subscriptions`。本仓把 `sticky_events` 当作房间对象里的
+一个内联数组、每次全量返回 —— 客户端拿不到增量位点，房间多时是**每房一次查询**（`filters.rs:236`
+在房间循环里），且无法按订阅范围裁剪。
+
+**改法**：新增扩展级对象 `extensions.sticky_events = { pos, rooms }`，`pos` 用
+`room_sticky_events.revision`（该列已存在，正是 #20165 的 catch-up 位点），按 MSC4508 的
+`room_subscriptions` 过滤；保留**旧的内联字段**一版做兼容，并在 `/versions` 宣告新标识。
+**验收**：两次滑同步请求（`pos` 相同）第二次只回增量；未订阅的房间不出现。
+
+#### UG-15（P1）房间升级不复制可转移状态 ⇒ 头像、加入规则、访客策略、`m.rtc.slot` 全丢
+
+**为什么是真差距**：上游 `clone_existing_room` 有一份**显式复制清单**（`m.room.avatar`、`m.room.join_rules`、
+`m.room.guest_access`、`m.room.canonical_alias`、`m.room.server_acl`、`m.room.power_levels`、
+`m.room.encryption`，v1.165 又加 `m.rtc.slot`，见 #20425）。本仓的 `upgrade_room` 只用
+`CreateRoomConfig` 重填 `visibility` / `name` / `topic` / `preset` / `encryption` / `history_visibility`
+六个字段，**而结构体本身有 `initial_state` 可用却没用**（`synapse-services/src/room/service.rs:471`
+的 `make_config` 与 `:76` 的字段声明）。后果按严重度：
+
+1. **`preset: private_chat` 把 join_rules 钉成仅邀请** —— 公开房间升级后**变成只能被邀请加入**，
+   这是功能性回归，不只是"少复制一条状态"；
+2. avatar / canonical_alias 丢失 ⇒ 别名与房间头像在升级后失效（客户端要重新发现）；
+3. guest_access / server_acl / retention 丢失 ⇒ 上下游互通策略在升级后静默放开或收紧；
+4. `m.rtc.slot` 丢失 ⇒ 升级后 MatrixRTC 来电失效（正是上游 #20425 修的那条）。
+
+**改法**：把升级改成"复制显式清单"：读旧房当前状态，按清单（含 `m.room.avatar`、`m.room.join_rules`、
+`m.room.guest_access`、`m.room.canonical_alias`、`m.room.server_acl`、`m.room.power_levels`、
+`m.rtc.slot`、`m.space.parent`/`m.space.child`）经 `initial_state` 灌进新房；`preset` 只作为
+"清单缺失时的兜底"，不再覆盖旧房的 join_rules。**验收**：公开房升级后 `join_rule` 仍为 `public`；
+新建用例断言 avatar / canonical_alias / `m.rtc.slot` 三条状态在新房存在。
+
+#### UG-15b（P2）缺稳定版 `/_matrix/client/v1/rtc/transports`
+
+**为什么是真差距**：上游 v1.165 起该端点在**稳定**路径 `/_matrix/client/v1/rtc/transports` 提供服务，
+不稳定路径改为受 `experimental_features.msc4143_enabled` 控制；v1.166 又允许访客访问（#20299）。
+本仓只有 `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`（`synapse-web/src/routes/assembly.rs:219`），
+按稳定路径调用的客户端会拿到 404。
+
+**改法**：把同一 handler 同时挂到 `/_matrix/client/v1/rtc/transports`；访客策略与鉴权层对齐
+（访客可读、写入仍需登录）。**注意**：新增路由字面量要整条链同步（注解 → 3 张派生表 → 6 份 fixture →
+`ROUTE_CONTRACT.md` → `route-table.json`）。**验收**：契约门禁绿 + 稳定路径 200。
+
+#### UG-16（P2）`m.preview_url` 的开关口径与上游不兼容
+
+**为什么是真差距**：上游该能力取 `media.url_preview_enabled`；本仓 `MediaStoreConfig` 同样
+**没接进 `Config`**（`synapse-common/src/config/mod.rs:1370` 在注释块里），于是能力位与端点门控
+都退回到 `experimental.msc4452_enabled`（`capabilities.rs:350`、`routes/media/preview.rs:72`）。
+后果：① 运维按上游写法配 `media: url_preview_enabled: true` 会因 `deny_unknown_fields` 启动失败；
+② 能力位与路由门控虽自洽，但与上游**配置面**无法互换。
+
+**改法**：把 `media_store`（至少 `url_preview_enabled` 一个键）真正接入 `Config`，能力位改读它；
+`experimental.msc4452_enabled` 保留为**覆盖**（旧配置兼容），并在加载时把两者不一致打成一条
+`log_warning`。**验收**：`media.url_preview_enabled: false` + `experimental.msc4452_enabled: true`
+时能力位为 `false`，且 `/preview_url` 返回 403（能力位与端点必须同源）。
+
+#### UG-17（P2）扩展 profile 接受 `null` 字段值
+
+**为什么是真差距**：上游 v1.164（#20153）默认**拒绝** `null` profile 字段值（避免客户端把
+互操作性搞坏），v1.164.1 只为 `include_profile_updates_in_sync` 开着时保留一段兼容期。本仓
+`put_extended_profile_field` 把请求体原样 `insert`，`null` 会被当成合法字段值存下来，`GET` 再原样
+返回 —— 与"未设置"无法区分。
+
+**改法**：`null` 一律 400 `M_BAD_JSON`；确有"清空"需求走 `DELETE`（已有该路由）。若要与上游
+兼容期对齐，再按 `include_profile_updates_in_sync` 做例外。**验收**：`PUT .../profile/{u}/{k}`
+带 `null` → 400；`DELETE` → 200 且随后 `GET` 不含该键。
+
+#### UG-18（P3）`HEAD` 媒体请求仍会读盘
+
+**为什么是真差距**：上游 #20368 明确"回答 `HEAD` 时不读媒体文件"。本仓下载 handler 不区分方法，
+`HEAD` 也会 `File::open` 并构造 `ReaderStream`（`download.rs:268`）—— 大文件批量 HEAD 探测
+（客户端预取、爬虫）会把磁盘 IO 打满，而响应体本来就会被丢掉。
+
+**改法**：在 `download_media_stream_common` 里按 `Method::HEAD` 提前返回
+（`Content-Length` / `Content-Type` 从元数据取，body 用 `Body::empty()`）；需要路径/大小就用
+媒体元数据行，不要 open 文件。**验收**：`HEAD` 请求的 `strace`/审计日志无 `openat` 到媒体目录。
+
+#### UG-19（P3）MSC4242 方向反转：上游已在做联邦加入，本仓已清空存储面
+
+**为什么要注意**：§19.11.3 的决策（"上游 PR 已关闭未合并 ⇒ 整模块删除"）在 v1.164 之后**前提变了**：
+上游新增"支持经联邦加入 MSC4242 房间"（#20194），v1.166 还在修 `get_missing_events`（#20436）。
+本仓现在连 `prev_state_events` 列都没有。
+
+**不改代码，改口径**：把 §19.11.3 从"永久删除"降级为"**暂缓，等上游定房间版本**"，并在
+`docs/audit/` 的 living audit 里登记重估触发条件（上游把 MSC4242 绑到某个 `room_version` 时）。
+**验收**：文档口径一致，不再出现"上游已放弃"的表述。
+
+#### UG-20（P3）上游新增面未实现（按需，不急）
+
+| 面 | 上游 | 本仓 | 说明 |
+|---|---|---|---|
+| 服务端公告房 | #20372 系列（实验） | 无 | 可选；对自建部署价值中等 |
+| MSC4536 profiles 查询 | #20332（实验） | 只有 `/user_directory/profiles/{user_id}` | 语义不同，不能顶替 |
+| `/rtc/livekit/*` + 访客 | #20299 | 无 | 与是否支持 livekit 传输绑定 |
+| `synapse_thread_cpu_seconds_total` | #20405 | 无 | 观测面可选增强 |
+
+#### UG-22（P3）上传整体缓冲（与 `#20006` 的反面）
+
+`upload.rs` 的 handler 用 `Bytes` 收全量请求体，单请求峰值内存 ≈ `server.max_upload_size`
+（默认 50 MB）乘并发数。上游的孤儿文件问题在本仓**不会发生**（落盘前就拒绝），但代价是
+内存尖峰。若将来接入对象存储或提高上限，应改成流式写入 + 边写边计数。
+
+### 20.5 本轮作废 / 更正
+
+| # | 旧表述 | 现状 |
+|---|---|---|
+| a | §19 未记录 `m.preview_url` 能力 | 已宣告（稳定名 + 旧别名），但开关口径不同，见 UG-16 |
+| b | §19.11.3「MSC4242 上游实现 PR 已关闭未合并 ⇒ 整模块删除」 | **上游已改方向**（#20194 联邦加入），本仓决策应降级为暂缓，见 UG-19 |
+| c | §19.4 UG-9「stream token timeout 指标缺失」 | 仍为结构性不适用（本仓无 Twisted notifier 的等流位置机制），不改判 |
+| d | §19.4 P-6「DB 维护无需动作」 | 仍成立；本轮未发现新的维护任务缺口 |
+
+### 20.6 待核实项（附可复现命令与预期）
+
+| # | 验证点 | 方法 | 预期 |
+|---|---|---|---|
+| V-20-1 | `listeners:` 是否真的被拒（UG-13 的前提） | `cargo test -p synapse-common --lib config::tests::test_config_rejects_unknown_top_level_key`，再把 `listeners: [{port: 8008, tls: true}]` 喂给配置加载 | 报 `unknown field` 且指向 `listeners`；若反而启动成功 ⇒ 说明某处做了未知键剥离，UG-13 需改判 |
+| V-20-2 | `HEAD` 是否读盘（UG-18） | 对一个大文件发 `HEAD`，同时 `sudo fs_usage -w -f filesys` 观察 | 期望**无**媒体目录 `open`；若有则 UG-18 成立 |
+| V-20-3 | 无 `media:` 段时 `m.preview_url` 的取值 | `GET /_matrix/client/v3/capabilities` | 期望 `m.preview_url: false`（默认关）；配 `experimental.msc4452_enabled: true` 后为 `true` |
+| V-20-4 | MSC4354 历史可见性豁免（#20295） | 建 `history_visibility: joined` 的房间，A 置顶一条事件，B 后加入，`GET /rooms/{id}/sticky_events` | 与上游语义逐条比对后决定是否需要"逐端点豁免"；本仓载荷不含事件体，风险面偏小 |
+| V-20-5 | MSC4140 是否因他人 state 事件取消（#19495） | 用户 A 排期一条 state 事件，用户 B 随后发同 key 的 state 事件，观察 A 的排期是否被取消 | 期望**不**被取消（上游 #19495 后的语义） |
+| V-20-6 | 初始同步并发竞态（#20433/#20435） | 同一设备并发发两次 `/sync`（首次 `since` 为空），比对成员集合 | 期望两次都含完整成员；缺则需引入按设备串行化 |
+| V-20-7 | `/leave` 在"服务器不在房间"时（#20499） | 对已拒绝邀请且联邦发送失败的房间再 `POST /leave` | 期望 400/403 带 `M_*`，不得 500 |
+| V-20-8 | `device_lists.changed` 漏"邀请后加入"（#20487） | 受邀 → 加入 → 另一设备 `/sync` | 期望 `device_lists.changed` 含该用户 |
+| V-20-9 | MSC4388 与最新修订的差距（UG-21） | 对照 MSC4388 当前文本逐个端点比对本仓 `qr_login` 面 | 差异项列成子任务；本仓实现早于 #19906/#20404 两次修订 |
+
+### 20.7 建议执行顺序
+
+1. **UG-15**（P1，功能性回归）：升级复制清单 + `preset` 不再覆盖 join_rules；公开房升级变仅邀请是
+   用户可见的破坏，优先级高于其余各条。
+2. **UG-16 + UG-17**（P2，配置与 API 语义）：`media_store` 接入 + `null` 拒绝，两条都自带验收。
+3. **UG-12**（P2，规范合规，改动局部）：五个联邦入站 handler 复用同一过滤谓词。
+4. **UG-13**（P2，迁移阻断）：先加**定向错误信息**（10 行），再决定是否删孤儿类型。
+5. **UG-14 / UG-15b**（P2，互通）：滑同步扩展位点、稳定 `/_matrix/client/v1/rtc/transports`
+   （后者要同步契约链）。
+6. **UG-18**（P3，性能，1 处分支）。
+7. **UG-19**（P3，只改口径）。
+8. **UG-20 / UG-22**（P3，按产品需要排期）。
+
+> ⚠️ 本轮**未改动任何代码**，只做取证与文档更新；以上每条都标了可失败的验收判据，
+> 落地时按 §19.5 的批次约定（独立提交 + 独立验证 + 契约链连带重生成）执行。
