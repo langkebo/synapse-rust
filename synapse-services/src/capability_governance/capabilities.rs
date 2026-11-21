@@ -259,22 +259,13 @@ impl CapabilityGovernance {
         sso_provider_brands(&self.config)
     }
 
+    /// `GET /_matrix/client/v3/capabilities` 的 `unstable_features` 段。
+    ///
+    /// 与 `/versions.unstable_features` **同源**（[`Self::unstable_feature_flags`]）：两个端点
+    /// 宣告同一套键与取值，客户端只读其中一个时不会漏判。此前的实现各自列一份，实测出现
+    /// `/capabilities` 少 6 个键、且 `msc3245` / `msc3983` 拼写与 `/versions` 不同的漂移。
     pub(super) fn build_capabilities_unstable_features(&self) -> Value {
-        json!({
-            "io.hula.friends": self.friends_capability().enabled(),
-            "org.matrix.msc3245.voice": self.voice_capability().enabled(),
-            "org.matrix.msc3983.thread": self.thread_capability().enabled(),
-            "org.matrix.msc3886.sliding_sync": self.sliding_sync_capability().enabled(),
-            "org.matrix.simplified_msc3575": self.sliding_sync_capability().enabled(),
-            "org.matrix.msc4186": self.msc4186_capability().enabled(),
-            "org.matrix.msc4155": true,
-            "org.matrix.msc3873": true,
-            "io.hula.burn_after_read": self.burn_after_read_capability().enabled(),
-            // MSC4108: Sign in with QR code — rendezvous endpoints are always available
-            "org.matrix.msc4108": true,
-            // MSC4133: Extended profile (about/sex/region/birthday) — endpoints implemented in extended_profile.rs
-            "uk.tcpip.msc4133": true
-        })
+        Value::Object(self.unstable_feature_flags())
     }
 
     /// Build the `GET /_matrix/client/v3/capabilities` response body.
@@ -342,11 +333,10 @@ impl CapabilityGovernance {
         // migrate away from MSC4452"），本仓沿用该别名。
         //
         // GAP（相对上游）：上游两者都取 `media.url_preview_enabled`，但本仓**没有**
-        // media 级开关 —— 承载 `url_preview_enabled` 的 `MediaStoreConfig` 在
-        // `synapse-common/src/config/mod.rs` 里仍是整段注释掉的未实现 stub，而
-        // 生效的 `url_preview` 只有 `ip_range_blacklist`。因此这里报的是**端点实际
-        // 执行的那个开关**（`experimental.msc4452_enabled`），保证能力声明与
-        // `GET /_matrix/media/v3/preview_url` 的 403 门控不会互相矛盾。
+        // media 级开关 —— 生效的 `url_preview` 只有 `ip_range_blacklist`（承载
+        // `url_preview_enabled` 的 `MediaStoreConfig` stub 已于 2026-11-21 删除）。
+        // 因此这里报的是**端点实际执行的那个开关**（`experimental.msc4452_enabled`），
+        // 保证能力声明与 `GET /_matrix/media/v3/preview_url` 的 403 门控不会互相矛盾。
         let url_preview_enabled = self.config.experimental.msc4452_enabled;
         self.insert_enabled_capability(&mut capabilities, "m.preview_url", url_preview_enabled);
         self.insert_enabled_capability(&mut capabilities, "io.element.msc4452.preview_url", url_preview_enabled);

@@ -276,3 +276,53 @@ fn test_no_residual_static_stable_governance() {
         }
     }
 }
+
+// -----------------------------------------------------------------------
+// Cross-surface invariant
+// -----------------------------------------------------------------------
+
+/// `/versions.unstable_features` 与 `/capabilities.unstable_features` 必须**键集与取值逐一相等**。
+///
+/// 事由（2026-11-21）：两面各自维护一份列表时发生漂移 —— `/capabilities` 只有 11 个键，
+/// `/versions` 有 31 个；`msc4143` / `msc4354` / `msc3814` / `msc3266` / `msc2666` / `msc4140`
+/// 只在 `/versions` 出现，`msc3245` / `msc3983` 两面的拼写还不同。只读 `/capabilities`
+/// 的客户端因此漏判这些特性。现在两面共用 [`CapabilityGovernance::unstable_feature_flags`]，
+/// 本测试锁死该不变量：把任何一面改回"自己列一份"都会立刻判红。
+#[test]
+fn test_unstable_features_are_identical_on_both_surfaces() {
+    let g = governance_with_full_routes(&Config::default());
+    let versions = g.build_client_versions();
+    // 未认证面也要一致：`unstable_features` 位于 `capabilities` 对象之外，与登录态无关。
+    let capabilities = g.build_capabilities_response(false);
+
+    let from_versions = versions["unstable_features"].as_object().expect("versions.unstable_features 应为对象");
+    let from_capabilities =
+        capabilities["unstable_features"].as_object().expect("capabilities.unstable_features 应为对象");
+
+    let mut versions_keys: Vec<&str> = from_versions.keys().map(String::as_str).collect();
+    let mut capabilities_keys: Vec<&str> = from_capabilities.keys().map(String::as_str).collect();
+    versions_keys.sort_unstable();
+    capabilities_keys.sort_unstable();
+    assert_eq!(versions_keys, capabilities_keys, "两面的 unstable_features 键集必须一致");
+
+    for key in &versions_keys {
+        assert_eq!(from_versions[*key], from_capabilities[*key], "`{key}` 在两面的取值必须一致");
+    }
+
+    // 反向守住"用删键的方式让两面相等"：这批键曾只在 `/versions` 出现，必须留在能力面。
+    for key in [
+        "org.matrix.msc4140",
+        "org.matrix.msc4143",
+        "org.matrix.msc4354",
+        "org.matrix.msc3814",
+        "org.matrix.msc3266",
+        "uk.half-shot.msc2666.query_mutual_rooms",
+    ] {
+        assert!(from_capabilities.contains_key(key), "`/capabilities` 必须宣告 `{key}`");
+    }
+    // 拼写别名：客户端按后缀名探测，两个拼写都要在。
+    for key in ["org.matrix.msc3245", "org.matrix.msc3245.voice", "org.matrix.msc3983", "org.matrix.msc3983.thread"] {
+        assert!(from_capabilities.contains_key(key), "`/capabilities` 必须同时宣告别名 `{key}`");
+        assert!(from_versions.contains_key(key), "`/versions` 必须同时宣告别名 `{key}`");
+    }
+}
