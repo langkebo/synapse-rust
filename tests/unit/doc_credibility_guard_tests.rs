@@ -17,8 +17,11 @@
 //!     （[`workspace_rules_reference_paths_exist`]，后者仅在本地工作树运行 —— `.trae/` gitignored，CI 缺席）；
 //!   * [`count_violations`]：文档声明的 route 条目数与模块数必须等于 `ROUTE_CONTRACT.md` 总览里的数字；
 //!   * [`stale_claim_violations`]：**已被后续提交证伪的结论**要么删掉、要么用 `~~…~~` 就地标记为历史
-//!     （DOC-04 的更正风格），否则读者会把作废判定当成现状 —— 这正是 §18.5(a) 那批"假缺口"的成因。
-//!     该谓词先剥离删除线段落再检查，故"已更正行"天然不命中。
+//!     （DOC-04 的更正风格），否则读者会把作废判定当成现状 —— 这正是历史轮次里那批"假缺口"的成因。
+//!     该谓词先剥离删除线段落再检查，故"已更正行"天然不命中；
+//!   * [`stale_section_violations`]：**归档章节**必须点名每条被合并的旧章节 id，并指向当前状态章节
+//!     （v2.0 重构把 §11.2/§11.3/§12.4/§12.5/§15.3 的逐轮正文合并为一节；本节守卫保证"合并"不等于
+//!     "悄悄删掉"）。
 //!
 //! **判据（红）**：[`the_path_checker_rejects_a_fabricated_reference`]（反引号伪造引用）、
 //! [`the_path_checker_resolves_markdown_links`]（链接形态伪造引用 —— 证明链接确实被解析，而非空转）、
@@ -42,16 +45,21 @@ const TOP_LEVEL: [&str; 8] = ["docs/", "src/", "scripts/", "docker/", "migration
 /// 允许的文件后缀，避免把 `migration 1`、`v1/threads/subscribed` 这类片段当路径。
 const EXTENSIONS: [&str; 10] = [".md", ".rs", ".toml", ".yaml", ".yml", ".json", ".sh", ".py", ".sql", ".lock"];
 
-/// 「历史轮次」章节 —— 状态列已被后续提交修掉，但正文按 §18.5 的处理约定**不改写**
-/// （保留历史轨迹）。这些章节**必须**在标题后紧跟一条指向 §18 的口径指针，否则读者
-/// 会把它们当成现状排期 —— 这正是 §18.5(a) 那批"假缺口"（已修却仍写缺失）的成因。
+/// **归档章节** —— 原 §11.2 / §11.3 / §12.4 / §12.5 / §15.3 的逐轮正文已合并进这一节（v2.0 重构），
+/// 原文保留在 git 历史里。归档节必须满足两件事：
 ///
-/// 改名/删除章节时本守卫会判"找不到标题"而失败：这是有意的，防止守卫在章节被搬走后
+/// 1. 点名每一条被合并的旧章节 id（[`RETIRED_SECTION_IDS`]）—— 否则读者无从追溯"旧结论去哪了"；
+/// 2. 给出指向当前状态章节（[`CURRENT_SCOPE_MARKER`]）的指针 —— 否则归档会被当成现状排期。
+///
+/// 改名/删除本节时本守卫会判"找不到归档章节"而失败：这是有意的，防止守卫在章节被搬走后
 /// 静默失效（铁律 8）。
-const HISTORICAL_SECTIONS: [&str; 5] = ["### 11.2 ", "### 11.3 ", "### 12.4 ", "### 12.5 ", "### 15.3 "];
+const ARCHIVE_SECTION: &str = "## 8. 历史轮次归档";
 
-/// 历史章节标题后必须出现的口径指针（指向 §18.5 的假缺口清单）。
-const CURRENT_SCOPE_MARKER: &str = "§18.5";
+/// 已被合并进归档节、必须在归档节里被点名的旧章节 id。
+const RETIRED_SECTION_IDS: [&str; 5] = ["11.2", "11.3", "12.4", "12.5", "15.3"];
+
+/// 归档节必须出现的口径指针（指向本文的当前状态章节）。
+const CURRENT_SCOPE_MARKER: &str = "§4.1";
 
 /// 文档中**有意提到的不存在路径**。
 ///
@@ -289,24 +297,35 @@ fn count_violations(doc: &str, contract: &str) -> Vec<String> {
     found
 }
 
-/// 每个历史章节标题后的前 6 行内必须出现指向 §18 的口径指针。
+/// 归档节必须（a）存在、（b）点名每条被合并的旧章节 id、（c）指向当前状态章节。
 ///
-/// 纯谓词：给它一段"有标题、无指针"的文本就能变红，因此红证明不需要篡改真实文档。
+/// 纯谓词：给它一段"有标题、无指针"或"有标题、缺点名"的文本就能变红，因此红证明
+/// 不需要篡改真实文档。
 fn stale_section_violations(doc: &str) -> Vec<String> {
     let lines: Vec<&str> = doc.lines().collect();
     let mut violations = Vec::new();
 
-    for heading in HISTORICAL_SECTIONS {
-        let Some(index) = lines.iter().position(|line| line.starts_with(heading)) else {
+    let Some(start) = lines.iter().position(|line| line.starts_with(ARCHIVE_SECTION)) else {
+        violations.push(format!("找不到归档章节 `{ARCHIVE_SECTION}`：章节被改名/删除后本守卫会静默失效，请同步常量"));
+        return violations;
+    };
+    // 归档节的正文 = 从标题起到下一个二级标题之前。用切片而不是"标题后 N 行"，
+    // 因为归档表会随轮次变长，固定行窗会让指针在表变长后"凭空消失"。
+    let end = lines[start..]
+        .iter()
+        .skip(1)
+        .position(|line| line.starts_with("## "))
+        .map_or(lines.len(), |offset| start + 1 + offset);
+    let body = lines[start..end].join("\n");
+
+    if !body.contains(CURRENT_SCOPE_MARKER) {
+        violations
+            .push(format!("`{ARCHIVE_SECTION}` 缺少指向 `{CURRENT_SCOPE_MARKER}` 的口径指针：归档不得被当作现状引用"));
+    }
+    for id in RETIRED_SECTION_IDS {
+        if !body.contains(id) {
             violations.push(format!(
-                "找不到历史章节标题 `{heading}`：章节被改名/删除后本守卫会静默失效，请同步 {HISTORICAL_SECTIONS:?}"
-            ));
-            continue;
-        };
-        let end = (index + 7).min(lines.len());
-        if !lines[index..end].iter().any(|line| line.contains(CURRENT_SCOPE_MARKER)) {
-            violations.push(format!(
-                "`{heading}` 缺少指向 `{CURRENT_SCOPE_MARKER}` 的口径指针：历史状态列不得被当作现状引用"
+                "`{ARCHIVE_SECTION}` 未点名已合并章节 `{id}`：旧结论的去向必须可追溯（否则等同于悄悄删掉）"
             ));
         }
     }
@@ -401,25 +420,37 @@ fn historical_sections_point_at_the_current_scope() {
     let violations = stale_section_violations(&read(DOC));
     assert!(
         violations.is_empty(),
-        "以下历史章节缺少「当前口径见 §18」的指针（§18.5 处理约定 / 报告 V-13）：\n{}",
+        "归档章节必须点名旧章节 id 并指向当前状态章节（§8.1 处理约定）：\n{}",
         violations.join("\n")
     );
 }
 
-/// **红证明**：同一批标题、去掉指针后必须被判违规 —— 否则上面的断言可能"因为谓词什么都
-/// 不返回"而假通过；顺带证明"章节被改名"这种失效模式也会报错。
+/// **红证明**：三种失效模式各造一个样本，逐条必须被判违规 —— 否则上面的断言可能
+/// "因为谓词什么都不返回"而假通过。
+///
+/// 1. 归档节缺失指针；
+/// 2. 归档节被改名（找不到标题）；
+/// 3. 归档节缺点名（悄悄删掉某条旧章节的去向）。
 #[test]
 fn the_stale_section_checker_rejects_a_missing_pointer() {
-    let without_pointer = HISTORICAL_SECTIONS
-        .iter()
-        .map(|heading| format!("{heading}示例标题\n\n| 表头 |\n|---|\n| 已修却仍写缺失 |\n"))
-        .collect::<String>();
+    // 1) 有标题、有全部点名，但缺指针
+    let without_pointer = format!(
+        "{ARCHIVE_SECTION}\n\n| 旧章节 | 现状 |\n|---|---|\n| 11.2 | 见 §5 |\n| 11.3 | 见 §4.4 |\n| 12.4 | 见 §5 |\n| 12.5 | 见 §10 |\n| 15.3 | 见 §5 |\n\n## 9. 下一节\n"
+    );
     let violations = stale_section_violations(&without_pointer);
-    assert_eq!(violations.len(), HISTORICAL_SECTIONS.len(), "每个缺指针的历史章节都必须被判违规：{violations:?}");
+    assert_eq!(violations.len(), 1, "缺指针必须判 1 条违规：{violations:?}");
+    assert!(violations[0].contains("缺少指向"), "{violations:?}");
 
-    let renamed = stale_section_violations("### 11.2 扩展功能（改名后）\n\n> 见 §18.5\n");
-    assert_eq!(renamed.len(), HISTORICAL_SECTIONS.len() - 1, "改名后的章节必须报「找不到标题」");
-    assert!(renamed[0].contains("找不到历史章节标题"), "{renamed:?}");
+    // 2) 章节被改名 —— 必须报"找不到归档章节"，而不是静默通过
+    let renamed = stale_section_violations("## 8. 往期记录\n\n> 见 §4.1\n");
+    assert_eq!(renamed.len(), 1, "改名必须报错：{renamed:?}");
+    assert!(renamed[0].contains("找不到归档章节"), "{renamed:?}");
+
+    // 3) 有指针但缺点名 —— 每缺一个 id 判一条
+    let missing_ids = format!("{ARCHIVE_SECTION}\n\n> 见 {CURRENT_SCOPE_MARKER}\n\n| 11.2 | 11.3 |\n");
+    let violations = stale_section_violations(&missing_ids);
+    assert_eq!(violations.len(), RETIRED_SECTION_IDS.len() - 2, "缺 3 个点名必须判 3 条违规：{violations:?}");
+    assert!(violations.iter().all(|v| v.contains("未点名已合并章节")), "{violations:?}");
 }
 
 #[test]
