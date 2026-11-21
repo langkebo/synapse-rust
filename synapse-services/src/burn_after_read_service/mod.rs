@@ -29,7 +29,8 @@ pub const MIN_BURN_AFTER_MS: i64 = 1_000;
 
 /// Largest accepted burn delay (7 days). Bounds an absurd client value from
 /// pinning a pending row effectively forever.
-pub const MAX_BURN_AFTER_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+/// 30 分钟。产品口径：可选 1 / 5 / 30 分钟，不接受更长的存续期。
+pub const MAX_BURN_AFTER_MS: i64 = 30 * 60 * 1_000;
 
 /// How long a processed pending row stays visible to `/burn/pending` so an
 /// offline client can still learn that the message burned.

@@ -47,6 +47,8 @@ pub(crate) async fn send_receipt(
 
     ctx.room_service.messaging().send_receipt(&room_id, &auth_user.user_id, &event_id, &receipt_type, &body).await?;
 
+    maybe_schedule_burn_on_read(&ctx, &auth_user.user_id, &room_id, &event_id, &receipt_type).await;
+
     Ok(Json(json!({
         "room_id": room_id,
         "event_id": event_id,
@@ -131,3 +133,67 @@ pub(crate) async fn set_read_markers(
 }
 
 use crate::routes::extractors::{EventId, RoomId};
+
+/// 读到焚毁消息时由服务端代为登记销毁时间。
+///
+/// 为什么放在这里：客户端的「已读」本来就要发 `m.read` 回执，这是**正常阅读行为**；
+/// 让服务端在这里顺手建行，就不必再依赖客户端额外调
+/// `PUT /rooms/{room_id}/burn/{event_id}`。后者是纯自愿行为——改个包就能不调，
+/// 消息于是永不进入倒计时。
+///
+/// 边界（与 `burn_after_read::schedule_burn` 保持一致，避免两套语义）：
+/// - 只在 `m.read` 回执上触发；`m.fully_read` 等标记不算「读到某条具体消息」。
+/// - 房间必须开启了阅后即焚（否则建行毫无意义，还会污染 pending 列表）。
+/// - 发送方自己不发：允许的话就能替别人驱动焚毁状态。
+/// - 任何失败都只记日志，**不能**影响回执本身——回执是主流程，
+///   焚毁登记是附带动作，失败了下一次 sweep/回执还能补。
+#[cfg(feature = "burn-after-read")]
+async fn maybe_schedule_burn_on_read(
+    ctx: &RoomContext,
+    user_id: &str,
+    room_id: &str,
+    event_id: &str,
+    receipt_type: &str,
+) {
+    if receipt_type != "m.read" {
+        return;
+    }
+
+    let Ok(Some(record)) = ctx.room_service.messaging().get_event_record(event_id).await else {
+        return;
+    };
+    if record.room_id != room_id || record.user_id == user_id {
+        // 跨房间（不该发生）或自己发的消息：都不该由本端触发。
+        return;
+    }
+    if record.content.get("m.burn_after_read").is_none() {
+        return;
+    }
+
+    let Ok(Some(settings)) = ctx.burn_after_read.get_burn_settings(room_id).await else {
+        return;
+    };
+    if !settings.is_enabled {
+        return;
+    }
+
+    if let Err(e) = ctx.burn_after_read.schedule_burn(user_id, room_id, event_id, settings.burn_after_ms).await {
+        ::tracing::warn!(
+            error = %e,
+            room_id,
+            event_id,
+            "read receipt landed but burn scheduling failed; will retry on next receipt/sweep"
+        );
+    }
+}
+
+/// 非 `burn-after-read` 构建下保持调用点编译通过（该 feature 关闭时不做任何事）。
+#[cfg(not(feature = "burn-after-read"))]
+async fn maybe_schedule_burn_on_read(
+    _ctx: &RoomContext,
+    _user_id: &str,
+    _room_id: &str,
+    _event_id: &str,
+    _receipt_type: &str,
+) {
+}
