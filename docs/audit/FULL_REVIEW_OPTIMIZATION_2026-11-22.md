@@ -12,6 +12,7 @@
 | 编译告警 | 0（`cargo clippy --workspace --all-targets` 两档 feature 均 `-D warnings` 通过） |
 | 格式化 | 0 差异（`cargo fmt --all -- --check`） |
 | 运行时/测试失败 | 0（修复 2 条真实的测试缺陷，见 §2.7 / §2.8；另 3 条 interop 用例需 `E2EE_INTEROP=1`，属环境门禁设计，见 §6.3） |
+| 测试全量 | **11,148 个用例全过**（unit 2063 / integration 1815 / lib 7250 / e2e 20，见 §6.1、§6.4） |
 | 依赖漏洞 | 1 项（RUSTSEC-2026-0459，不可达），已按"证据 + 到期日"登记忽略 |
 | 安全专项 | 未发现可证实的注入 / 鉴权缺失 / 敏感信息泄露；4 类高风险面逐项复核（§4） |
 | 已修复 | 9 项（§2.1–§2.9） |
@@ -200,6 +201,8 @@
 |------|------|------|
 | 单元 | `cargo nextest run --test unit --all-features --test-threads 4 --no-fail-fast` | **2063 run: 2063 passed, 2 skipped**（107.7 s） |
 | 集成 | `env -u TEST_DB_TEMPLATE_SCHEMA TEST_DB_ISOLATION=database cargo nextest run --test integration --all-features --test-threads 4 --no-fail-fast` | **1815 run: 1815 passed, 0 skipped**（533.4 s） |
+| lib（workspace） | `env -u TEST_DB_TEMPLATE_SCHEMA -u TEST_DB_ISOLATION cargo nextest run --workspace --all-features --lib --test-threads 4 --no-fail-fast` | **7250 run: 7250 passed, 3 skipped**（3672.2 s，4 slow） |
+| e2e | `env -u TEST_DB_TEMPLATE_SCHEMA -u TEST_DB_ISOLATION cargo nextest run --test e2e --all-features --test-threads 4` | **20 run: 20 passed, 7 skipped** |
 | `url_preview` 单测 | `cargo nextest run -p synapse-services --lib --features test-utils -E 'test(url_preview)' --test-threads 1` | **18/18 passed**（含移入 `url_preview::html` 的解码用例） |
 | pooled-schema 单测（schema 隔离） | `env -u TEST_DB_TEMPLATE_SCHEMA -u TEST_DB_ISOLATION cargo nextest run -p synapse-test-utils --lib -E 'test(pooled_schema_reseed)' --test-threads 1` | **PASS**（真实执行克隆 + 重置；耗时随模板缓存 11.9 s / 53.7 s 波动） |
 | pooled-schema 单测（整库隔离） | 同上 + `TEST_DB_ISOLATION=database` | **PASS**（按 §2.8 的设计跳过） |
@@ -227,9 +230,42 @@
    模板 schema（互删）；串行重跑 45/45 PASS。
 4. 本机同时有两个 PostgreSQL（5432 deploy 栈 / 55432 测试容器），最初在 5432 上核对模板得到"模板不存在"，
    属**查错实例**；以 `TEST_DATABASE_URL` 指向的 55432 复核后结论成立。
+5. 提交后首轮全量集成测试中 2 条用例失败
+   （`test_search_rooms_contract_hides_private_rooms_from_outsiders`、
+   `test_set_deactivation_status_batch_is_symmetric_for_reactivation`）：报错均在整库克隆后连接新库时出现
+   `unknown message type '\0'`（sqlx 读到非 PostgreSQL 协议字节），属连接层瞬态错误。两条单跑均 PASS，
+   整车道重跑 **1815/1815 全绿**，定性为**环境抖动**而非代码缺陷；按 `.config/nextest.toml` 的既有策略
+   （`retries = 0`、`flaky-result = "fail"`，CI 曾因重试掩盖 11 个真实克隆失败而收回重试）不加重试掩盖。
 
 另外：`CI=true` 由 IDE 注入，未设 `E2EE_INTEROP=1` 时 3 条 interop 用例会失败——这是"禁止静默跳过"的门禁设计，
 不是回归（见 §7）。
+
+### 6.4 提交后全量复验（2026-11-23）
+
+在 `b7dde213` 之上重跑四条车道，共 **11,148 个用例**：unit 2063 / integration 1815 /
+lib（workspace）7250 / e2e 20，全部通过（跳过 12 条均为环境门控）。无源码改动需要提交。
+
+随后以 `bash docker/deploy/deploy.sh --all` 重新部署：exit 0，26 个步骤全过——健康检查与 API 基础接口
+（`server_holds_room_keys=false`）、`https://matrix.test` 与 `/health` HTTPS 验证、数据库版本一致性
+（canonical=1 / 失败=0）、日志告警分析（无 ERROR / 无未知 WARNING）、监控栈启动；
+`synapse-app` / `synapse-nginx` / `synapse-postgres` / `synapse-redis` 均 `healthy`。
+
+### 6.5 API 响应快照刷新（`probe_responses.py --check`）
+
+部署复验后，preflight 的「API 响应快照新鲜度（P4-5）」报 5 条不一致：
+CAS `redirect` / `redirect/callback` 由 `400` 变 `404`，两个 `/versions` 端点的响应结构变化。定性如下：
+
+- **CAS 404 是当前真相**：`4f490b03`（P4-2）把 `cas-sso` 从 `all-extensions` 移除，但同一次提交重采快照时
+  连接的是**旧镜像**（仍带 CAS），因此存档停在 `400`。按 HEAD 重新构建部署后这 14 条路由不再注册，
+  返回 `404` 正确，属基线过期而非回归。
+- **`/versions` 是能力新增**：`unstable_features` 自上次采集后新增 `org.matrix.msc3245.voice`、
+  `org.matrix.msc3983.thread` 等键（与源码 `capability_governance/versions.rs` 一致）；`org.matrix.msc4140`
+  由 `true` 变 `false`，因为它由配置 `msc4140_capability()` 决定，当前部署配置未启用。
+
+处置：用 `python3 scripts/api_test/probe_responses.py` 重采（`51 probed: 7×2xx / 44×4xx / 0 error`），
+`--check` 复验 `OK: 51 条路由一致`；`docs/openapi/client.yaml` 无差异。重采保持**匿名口径**
+（`config.yaml` 的 `test2` 在部署库中不存在，登录 403）：若带 token 重采，38 条鉴权端点会由 `401` 变
+`200`，那是语义漂移而不是本门禁要守的响应形状。
 
 ## 7. 待跟进事项
 
@@ -241,6 +277,7 @@
 | P3 | `E2EE_INTEROP` 的本地体验 | `CI=true` 环境下未设 `E2EE_INTEROP=1` 会让 3 条 interop 用例失败（设计如此，防静默跳过）；建议在 `TESTING.md` 的本地命令示例里显式带上该变量 |
 | P3 | 全量测试耗时 | 全量约 9 小时（`TESTING.md`），本地只跑 lib + unit + integration 关键路径；e2e / performance 建议留在 CI |
 | P3 | `deny.toml` 的 Windows 重复版本提示 | `windows-sys` / `windows-targets` 多版本，仅影响 Windows 目标，非本仓库发布面 |
+| P3 | 快照门禁的采集口径 | `probe_responses.py` 能登录时会带 token 重采（38 条鉴权端点由 `401` 变 `200`），与当前的匿名存档不一致；建议增加显式 `--anonymous` 开关固定口径（见 §6.5） |
 
 ## 8. 后续质量提升建议
 
@@ -264,6 +301,7 @@
 | `scripts/ci/trait_count_baseline` | TOTAL 76→77 + 理由块 |
 | `synapse-services/src/url_preview.rs` | 实体解码改单次扫描；`title_tag` / `decode_entities` 与单测移入 `url_preview/html.rs`（§2.9） |
 | `synapse-services/src/url_preview/html.rs` | 新增：HTML 取标题与实体解码（单次扫描）+ 单测 |
+| `scripts/api_test/response_schemas.json` | 按 HEAD 部署重采（CAS 404 / `/versions` 新能力，§6.5） |
 | `scripts/ci/file_size_baseline` | 棘轮就地收紧（`2786 -> 2724`，删除 `url_preview.rs` 条目） |
 | `scripts/contract/gen_derived_routes.py` | 新增 `out_of_sdk_lane()`：按原始 `#[cfg]` 剔除 14 条 SDK 车道外的 CAS 路由 |
 | `synapse-web/src/routes/derived_routes.rs` | 生成器重生成（新增剔除函数 + fixture 测试按集合过滤） |

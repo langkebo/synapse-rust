@@ -366,7 +366,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 966,
+      "body_size": 1531,
       "schema": {
         "type": "object",
         "properties": {
@@ -578,13 +578,49 @@
               "io.hula.friends": {
                 "type": "boolean"
               },
+              "m.lazy_load_members": {
+                "type": "boolean"
+              },
+              "m.require_identity_server": {
+                "type": "boolean"
+              },
+              "m.supports_login_via_phone_number": {
+                "type": "boolean"
+              },
+              "org.matrix.msc1763": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3245": {
+                "type": "boolean"
+              },
               "org.matrix.msc3245.voice": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3266": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3814": {
                 "type": "boolean"
               },
               "org.matrix.msc3873": {
                 "type": "boolean"
               },
+              "org.matrix.msc3882": {
+                "type": "boolean"
+              },
               "org.matrix.msc3886.sliding_sync": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3912": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3981": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3981.stable": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3983": {
                 "type": "boolean"
               },
               "org.matrix.msc3983.thread": {
@@ -593,13 +629,31 @@
               "org.matrix.msc4108": {
                 "type": "boolean"
               },
+              "org.matrix.msc4140": {
+                "type": "boolean"
+              },
+              "org.matrix.msc4143": {
+                "type": "boolean"
+              },
               "org.matrix.msc4155": {
                 "type": "boolean"
               },
               "org.matrix.msc4186": {
                 "type": "boolean"
               },
+              "org.matrix.msc4354": {
+                "type": "boolean"
+              },
+              "org.matrix.msc4445.initial_sync_timeline_topological_ordering": {
+                "type": "boolean"
+              },
+              "org.matrix.msc4446": {
+                "type": "boolean"
+              },
               "org.matrix.simplified_msc3575": {
+                "type": "boolean"
+              },
+              "uk.half-shot.msc2666.query_mutual_rooms": {
                 "type": "boolean"
               },
               "uk.tcpip.msc4133": {
@@ -609,14 +663,32 @@
             "required": [
               "io.hula.burn_after_read",
               "io.hula.friends",
+              "m.lazy_load_members",
+              "m.require_identity_server",
+              "m.supports_login_via_phone_number",
+              "org.matrix.msc1763",
+              "org.matrix.msc3245",
               "org.matrix.msc3245.voice",
+              "org.matrix.msc3266",
+              "org.matrix.msc3814",
               "org.matrix.msc3873",
+              "org.matrix.msc3882",
               "org.matrix.msc3886.sliding_sync",
+              "org.matrix.msc3912",
+              "org.matrix.msc3981",
+              "org.matrix.msc3981.stable",
+              "org.matrix.msc3983",
               "org.matrix.msc3983.thread",
               "org.matrix.msc4108",
+              "org.matrix.msc4140",
+              "org.matrix.msc4143",
               "org.matrix.msc4155",
               "org.matrix.msc4186",
+              "org.matrix.msc4354",
+              "org.matrix.msc4445.initial_sync_timeline_topological_ordering",
+              "org.matrix.msc4446",
               "org.matrix.simplified_msc3575",
+              "uk.half-shot.msc2666.query_mutual_rooms",
               "uk.tcpip.msc4133"
             ]
           }
@@ -680,14 +752,32 @@
         "unstable_features": {
           "io.hula.burn_after_read": true,
           "io.hula.friends": true,
+          "m.lazy_load_members": true,
+          "m.require_identity_server": false,
+          "m.supports_login_via_phone_number": false,
+          "org.matrix.msc1763": true,
+          "org.matrix.msc3245": true,
           "org.matrix.msc3245.voice": true,
+          "org.matrix.msc3266": true,
+          "org.matrix.msc3814": true,
           "org.matrix.msc3873": true,
+          "org.matrix.msc3882": true,
           "org.matrix.msc3886.sliding_sync": true,
+          "org.matrix.msc3912": true,
+          "org.matrix.msc3981": true,
+          "org.matrix.msc3981.stable": true,
+          "org.matrix.msc3983": true,
           "org.matrix.msc3983.thread": true,
           "org.matrix.msc4108": true,
+          "org.matrix.msc4140": false,
+          "org.matrix.msc4143": true,
           "org.matrix.msc4155": true,
           "org.matrix.msc4186": true,
+          "org.matrix.msc4354": true,
+          "org.matrix.msc4445.initial_sync_timeline_topological_ordering": true,
+          "org.matrix.msc4446": true,
           "org.matrix.simplified_msc3575": true,
+          "uk.half-shot.msc2666.query_mutual_rooms": true,
           "uk.tcpip.msc4133": true
         }
       },
@@ -856,7 +946,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 196,
+      "body_size": 87,
       "schema": {
         "type": "object",
         "properties": {
@@ -887,19 +977,6 @@
           {
             "get_login_token": true,
             "type": "m.login.token"
-          },
-          {
-            "type": "m.login.cas"
-          },
-          {
-            "identity_providers": [
-              {
-                "brand": "cas",
-                "id": "cas",
-                "name": "CAS"
-              }
-            ],
-            "type": "m.login.sso"
           }
         ]
       },
@@ -934,11 +1011,11 @@
     "get /_matrix/client/v3/login/sso/redirect/cas": {
       "method": "get",
       "path": "/_matrix/client/v3/login/sso/redirect/cas",
-      "status": 400,
+      "status": 404,
       "is_2xx": false,
       "is_4xx": true,
       "needs_auth": false,
-      "body_size": 88,
+      "body_size": 59,
       "schema": {
         "type": "object",
         "properties": {
@@ -960,11 +1037,11 @@
     "get /_matrix/client/v3/login/sso/redirect/cas/callback": {
       "method": "get",
       "path": "/_matrix/client/v3/login/sso/redirect/cas/callback",
-      "status": 400,
+      "status": 404,
       "is_2xx": false,
       "is_4xx": true,
       "needs_auth": false,
-      "body_size": 88,
+      "body_size": 59,
       "schema": {
         "type": "object",
         "properties": {
@@ -1696,7 +1773,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 985,
+      "body_size": 1051,
       "schema": {
         "type": "object",
         "properties": {
@@ -1724,6 +1801,9 @@
               "org.matrix.msc3245": {
                 "type": "boolean"
               },
+              "org.matrix.msc3245.voice": {
+                "type": "boolean"
+              },
               "org.matrix.msc3266": {
                 "type": "boolean"
               },
@@ -1749,6 +1829,9 @@
                 "type": "boolean"
               },
               "org.matrix.msc3983": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3983.thread": {
                 "type": "boolean"
               },
               "org.matrix.msc4108": {
@@ -1793,6 +1876,7 @@
               "m.supports_login_via_phone_number",
               "org.matrix.msc1763",
               "org.matrix.msc3245",
+              "org.matrix.msc3245.voice",
               "org.matrix.msc3266",
               "org.matrix.msc3814",
               "org.matrix.msc3873",
@@ -1802,6 +1886,7 @@
               "org.matrix.msc3981",
               "org.matrix.msc3981.stable",
               "org.matrix.msc3983",
+              "org.matrix.msc3983.thread",
               "org.matrix.msc4108",
               "org.matrix.msc4140",
               "org.matrix.msc4143",
@@ -1836,6 +1921,7 @@
           "m.supports_login_via_phone_number": false,
           "org.matrix.msc1763": true,
           "org.matrix.msc3245": true,
+          "org.matrix.msc3245.voice": true,
           "org.matrix.msc3266": true,
           "org.matrix.msc3814": true,
           "org.matrix.msc3873": true,
@@ -1845,8 +1931,9 @@
           "org.matrix.msc3981": true,
           "org.matrix.msc3981.stable": true,
           "org.matrix.msc3983": true,
+          "org.matrix.msc3983.thread": true,
           "org.matrix.msc4108": true,
-          "org.matrix.msc4140": true,
+          "org.matrix.msc4140": false,
           "org.matrix.msc4143": true,
           "org.matrix.msc4155": true,
           "org.matrix.msc4186": true,
@@ -1964,7 +2051,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 985,
+      "body_size": 1051,
       "schema": {
         "type": "object",
         "properties": {
@@ -1992,6 +2079,9 @@
               "org.matrix.msc3245": {
                 "type": "boolean"
               },
+              "org.matrix.msc3245.voice": {
+                "type": "boolean"
+              },
               "org.matrix.msc3266": {
                 "type": "boolean"
               },
@@ -2017,6 +2107,9 @@
                 "type": "boolean"
               },
               "org.matrix.msc3983": {
+                "type": "boolean"
+              },
+              "org.matrix.msc3983.thread": {
                 "type": "boolean"
               },
               "org.matrix.msc4108": {
@@ -2061,6 +2154,7 @@
               "m.supports_login_via_phone_number",
               "org.matrix.msc1763",
               "org.matrix.msc3245",
+              "org.matrix.msc3245.voice",
               "org.matrix.msc3266",
               "org.matrix.msc3814",
               "org.matrix.msc3873",
@@ -2070,6 +2164,7 @@
               "org.matrix.msc3981",
               "org.matrix.msc3981.stable",
               "org.matrix.msc3983",
+              "org.matrix.msc3983.thread",
               "org.matrix.msc4108",
               "org.matrix.msc4140",
               "org.matrix.msc4143",
@@ -2104,6 +2199,7 @@
           "m.supports_login_via_phone_number": false,
           "org.matrix.msc1763": true,
           "org.matrix.msc3245": true,
+          "org.matrix.msc3245.voice": true,
           "org.matrix.msc3266": true,
           "org.matrix.msc3814": true,
           "org.matrix.msc3873": true,
@@ -2113,8 +2209,9 @@
           "org.matrix.msc3981": true,
           "org.matrix.msc3981.stable": true,
           "org.matrix.msc3983": true,
+          "org.matrix.msc3983.thread": true,
           "org.matrix.msc4108": true,
-          "org.matrix.msc4140": true,
+          "org.matrix.msc4140": false,
           "org.matrix.msc4143": true,
           "org.matrix.msc4155": true,
           "org.matrix.msc4186": true,
