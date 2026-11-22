@@ -552,6 +552,17 @@ async fn voip_tracking_routes_are_declared_when_feature_enabled() {
 const LEDGER_MIRROR_FIXTURE: &str = "tests/unit/fixtures/ledger_export_sdk/all.json";
 /// 需要扫描的 router 源码根（相对仓库根）。
 const ROUTE_SOURCE_ROOT: &str = "synapse-web/src/routes";
+/// 源码里存在、但 SDK lane fixture **有意不覆盖**的 router 子目录。
+///
+/// P4-2 把 CAS SSO 降级为 experimental 并移出 `all-extensions`，而
+/// `tests/unit/fixtures/ledger_export_sdk/` 的唯一合法来源就是 `all-extensions`
+/// 的导出，于是该 fixture 不再含 `/_synapse/cas/*`。CAS 源码仍可经
+/// `--features cas-sso` 编入，若在这里硬做"源码 ⊆ fixture"就会假红。
+///
+/// 豁免只对**不在 `all-extensions` 内**的特性开放：
+/// `lane_excluded_route_dirs_are_still_gated_outside_all_extensions` 会在
+/// 该前提失效（特性被加回 `all-extensions`、或 module 不再被 cfg 门控）时变红。
+const LANE_EXCLUDED_ROUTE_SUBDIRS: [&str; 1] = ["cas"];
 /// `any()` 展开后的全部方法。
 const ALL_HTTP_METHODS: [&str; 7] = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"];
 
@@ -856,7 +867,15 @@ fn source_route_sites_are_declared_in_ledger_mirror() {
 
     let mut scanned = 0usize;
     let mut missing = Vec::new();
+    let source_root = root.join(ROUTE_SOURCE_ROOT);
     for path in &files {
+        // 豁免 SDK lane 有意不覆盖的子树（见 `LANE_EXCLUDED_ROUTE_SUBDIRS`）。
+        let rel: &Path = path.strip_prefix(&source_root).unwrap_or(path);
+        if let Some(first) = rel.components().next() {
+            if LANE_EXCLUDED_ROUTE_SUBDIRS.contains(&first.as_os_str().to_string_lossy().as_ref()) {
+                continue;
+            }
+        }
         let raw = fs::read_to_string(path).expect("router 源码必须可按 UTF-8 读取");
         for (method, literal) in route_sites_in_source(&raw, &re) {
             scanned += 1;
@@ -868,7 +887,6 @@ fn source_route_sites_are_declared_in_ledger_mirror() {
                 mirror.iter().any(|(m, p)| m == &method && p.ends_with(&literal))
             };
             if !covered {
-                let rel = path.strip_prefix(&root).unwrap_or(path);
                 missing.push(format!("{}: {method} {literal}", rel.display()));
             }
         }
@@ -883,4 +901,61 @@ fn source_route_sites_are_declared_in_ledger_mirror() {
         missing.len(),
         missing.join("\n")
     );
+}
+
+/// `LANE_EXCLUDED_ROUTE_SUBDIRS` 的前提守卫：被豁免的子目录必须仍被
+/// `#[cfg(feature = ...)]` 门控，且该特性不在任何 `all-extensions` 里。
+///
+/// 任一前提失效（特性被加回 `all-extensions`、module 变成无条件编译），
+/// 豁免就会掩盖真实的"新增路由未进 fixture"问题 —— 该测试随之变红。
+#[test]
+fn lane_excluded_route_dirs_are_still_gated_outside_all_extensions() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let routes_mod = fs::read_to_string(root.join("synapse-web/src/routes/mod.rs")).expect("routes/mod.rs 应可读");
+    let gated = Regex::new(
+        r#"(?m)^\s*#\[cfg\(feature\s*=\s*"([^"]+)"\)\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*;"#,
+    )
+    .expect("合法的 gated-mod 正则");
+
+    for dir in LANE_EXCLUDED_ROUTE_SUBDIRS {
+        let feature = gated
+            .captures_iter(&routes_mod)
+            .find_map(|c| (c.get(2).map(|m| m.as_str()) == Some(dir)).then(|| c[1].to_string()))
+            .unwrap_or_else(|| {
+                panic!("`{dir}` 必须在 routes/mod.rs 里以 `#[cfg(feature = ...)] mod {dir};` 门控，否则不能豁免")
+            });
+
+        for manifest in ["Cargo.toml", "synapse-web/Cargo.toml"] {
+            let text = fs::read_to_string(root.join(manifest)).expect("manifest 应可读");
+            let block = all_extensions_block(&text);
+            assert!(
+                !block.contains(&format!("\"{feature}\"")),
+                "{manifest} 的 `all-extensions` 又包含 `{feature}`，`{dir}` 的 fixture 豁免已不成立 —— \
+                 请删除该豁免并重新生成 SDK fixture（bash scripts/generate_sdk_ledger_fixtures.sh）"
+            );
+        }
+    }
+}
+
+/// 取出 manifest 中 `[features]` 段内 `all-extensions = [ ... ]` 的文本块。
+fn all_extensions_block(manifest: &str) -> String {
+    let mut block = String::new();
+    let mut in_block = false;
+    for line in manifest.lines() {
+        if !in_block {
+            if line.trim_start().starts_with("all-extensions") && line.contains('[') {
+                in_block = true;
+                block.push_str(line);
+                if line.contains(']') {
+                    break;
+                }
+            }
+            continue;
+        }
+        block.push_str(line);
+        if line.contains(']') {
+            break;
+        }
+    }
+    block
 }

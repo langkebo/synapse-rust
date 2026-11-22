@@ -153,6 +153,7 @@ fn create_test_config() -> Config {
         voip: VoipConfig::default(),
         push: synapse_rust::common::config::PushConfig::default(),
         url_preview: synapse_rust::common::config::UrlPreviewConfig::default(),
+        media: synapse_rust::common::config::MediaConfig::default(),
         oidc: synapse_rust::common::config::OidcConfig::default(),
         builtin_oidc: synapse_rust::common::config::BuiltinOidcConfig::default(),
         saml: synapse_rust::common::config::SamlConfig::default(),

@@ -1,6 +1,7 @@
 mod api;
 mod api_trait;
 mod data_fetch;
+mod device_lists;
 mod event_fetch;
 mod filter;
 mod history_visibility;

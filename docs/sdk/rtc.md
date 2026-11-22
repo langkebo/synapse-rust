@@ -5,7 +5,7 @@
 | 能力 | 命名空间 | 默认可用 | 用途 |
 |---|---|---|---|
 | TURN/STUN 凭据 | `/_matrix/client/v3/voip/*` | ✅ | 1:1 或群组通话的 ICE 服务器 |
-| MatrixRTC transports（MSC4143） | `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports` | ✅ | 新版 MatrixRTC/Element Call 的 ICE 服务器 |
+| MatrixRTC transports（MSC4143） | `/_matrix/client/v1/rtc/transports`（旧版：`/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`） | ✅ | 新版 MatrixRTC/Element Call 的 ICE 服务器 |
 | Widget API（MSC4261） | `/_matrix/vendor/v1/*` | ✅ | 房间内嵌应用（Jitsi、白板等） |
 | MSC3079 call 事件 | `/_matrix/client/v3/rooms/{room_id}/send/m.call.*` | ⚠️ **需 `voip-tracking` 构建特性** | 服务端托管通话状态机 |
 
@@ -134,13 +134,20 @@
 ### 端点
 
 ```http
+GET /_matrix/client/v1/rtc/transports
+Authorization: Bearer <token>
+```
+
+旧版客户端仍在用的不稳定路径（上游 v1.165 #20425 起改为实验开关控制，本仓继续保留）：
+
+```http
 GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports
 Authorization: Bearer <token>
 ```
 
 这是 Element Call / MatrixRTC 使用的入口，返回 MSC4403 形状的 ICE server transport。
-本仓**无条件注册**该路由（不依赖 `voip-tracking`），但只有 `/versions` 的
-`org.matrix.msc4143` 为 `true` 时才应调用。
+两条路径指向同一个 handler、响应完全一致。本仓**无条件注册**该路由（不依赖 `voip-tracking`），
+但只有 `/versions` 的 `org.matrix.msc4143` 为 `true` 时才应调用。
 
 ### 响应
 

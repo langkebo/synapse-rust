@@ -38,10 +38,26 @@
 //! created with a fork (two events sharing a parent), the linear assumption here
 //! would be wrong — creation does not fork, and a test pins that.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::graph_metadata::EventGraphMetadata;
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
+
+/// One state event the creation transaction has emitted.
+///
+/// Third-party admission rules are evaluated against the state **as of the event
+/// being written**. During creation those rows are not committed yet — the room
+/// gets its `state_groups` record only after the transaction commits and
+/// `seed_new_room` runs — so `get_state_events` is fail-closed and cannot serve
+/// the state. The sequence therefore keeps its own copy (A4/A1).
+#[derive(Debug, Clone)]
+struct CreationStateEvent {
+    event_id: String,
+    sender: String,
+    event_type: String,
+    content: Value,
+    state_key: String,
+}
 
 /// Accumulates the DAG position of each event a creation transaction emits.
 #[derive(Debug, Clone)]
@@ -53,12 +69,41 @@ pub(crate) struct CreationGraph {
     tip: Option<String>,
     /// State as established by the events recorded so far.
     state: AuthStateSnapshot,
+    /// The state events emitted so far, in creation order.
+    creation_state: Vec<CreationStateEvent>,
+    /// Index in `creation_state` of the entry recorded by the latest [`CreationGraph::next`].
+    last_state_index: Option<usize>,
 }
 
 impl CreationGraph {
     /// Starts a graph in a room of `room_version`.
     pub(crate) fn new(room_version: &str) -> Self {
-        Self { room_version: room_version.to_string(), depth: 0, tip: None, state: AuthStateSnapshot::default() }
+        Self {
+            room_version: room_version.to_string(),
+            depth: 0,
+            tip: None,
+            state: AuthStateSnapshot::default(),
+            creation_state: Vec::new(),
+            last_state_index: None,
+        }
+    }
+
+    /// The state a third-party admission rule must see for the **next** event:
+    /// exactly the state events this transaction has emitted so far, shaped like
+    /// [`crate::module_service::ThirdPartyRuleContext::state_events`].
+    pub(crate) fn state_events_for_rules(&self) -> Vec<Value> {
+        self.creation_state
+            .iter()
+            .map(|event| {
+                json!({
+                    "event_id": event.event_id,
+                    "sender": event.sender,
+                    "type": event.event_type,
+                    "content": event.content,
+                    "state_key": event.state_key,
+                })
+            })
+            .collect()
     }
 
     /// Computes the graph fields for the next event and records it.
@@ -79,6 +124,16 @@ impl CreationGraph {
 
         if let Some(state_key) = state_key {
             self.state.insert(event_type, state_key, event_id);
+            self.creation_state.push(CreationStateEvent {
+                event_id: event_id.to_string(),
+                sender: sender.to_string(),
+                event_type: event_type.to_string(),
+                content: content.clone(),
+                state_key: state_key.to_string(),
+            });
+            self.last_state_index = Some(self.creation_state.len() - 1);
+        } else {
+            self.last_state_index = None;
         }
         self.tip = Some(event_id.to_string());
         self.depth = depth;
@@ -104,6 +159,10 @@ impl CreationGraph {
     pub(crate) fn rekey_last(&mut self, persisted_event_id: &str, event_type: &str, state_key: Option<&str>) {
         if let Some(state_key) = state_key {
             self.state.insert(event_type, state_key, persisted_event_id);
+            let last_state_index = self.last_state_index.take();
+            if let Some(entry) = last_state_index.and_then(|index| self.creation_state.get_mut(index)) {
+                entry.event_id = persisted_event_id.to_string();
+            }
         }
         self.tip = Some(persisted_event_id.to_string());
     }

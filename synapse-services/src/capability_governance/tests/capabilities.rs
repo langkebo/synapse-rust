@@ -1,5 +1,9 @@
 use super::*;
 
+/// `docs/sdk/discovery.md` 的内容（编译期内联）：用于校验文档里的 `unstable_features`
+/// 快照没有与代码漂移。路径相对本文件：`…/src/capability_governance/tests/` → 仓库根。
+const DISCOVERY_DOC: &str = include_str!("../../../../docs/sdk/discovery.md");
+
 // -----------------------------------------------------------------------
 // Capabilities response tests
 // -----------------------------------------------------------------------
@@ -325,4 +329,84 @@ fn test_unstable_features_are_identical_on_both_surfaces() {
         assert!(from_capabilities.contains_key(key), "`/capabilities` 必须同时宣告别名 `{key}`");
         assert!(from_versions.contains_key(key), "`/versions` 必须同时宣告别名 `{key}`");
     }
+}
+
+/// **反向守卫**：宣告 `true` 的键必须"有实现可查"。
+///
+/// 判据用的是"空路由面"这个极端输入：此时任何仍为 `true` 的键都不可能来自
+/// `manifest_has_route()`，因此必须登记在 [`BEHAVIOR_ONLY_UNSTABLE_FEATURES`] 里
+/// （附理由）。这样"新增一个幻影键"或"把路由条件编译掉但忘了改宣告"都会立刻判红 ——
+/// 只断言两面一致的守卫是抓不到这两类问题的。
+///
+/// 反向也查一遍：白名单里的每个键都必须真实出现在输出里，否则白名单会腐化成死条目。
+#[test]
+fn test_unstable_features_require_a_route_probe_or_whitelist_entry() {
+    let g = governance_with_default_config();
+    let features =
+        g.build_client_versions()["unstable_features"].as_object().cloned().expect("unstable_features 应为对象");
+
+    let mut unbacked: Vec<&str> = Vec::new();
+    for (key, value) in &features {
+        if value.as_bool() != Some(true) {
+            continue;
+        }
+        if !BEHAVIOR_ONLY_UNSTABLE_FEATURES.iter().any(|(whitelisted, _)| whitelisted == key) {
+            unbacked.push(key);
+        }
+    }
+    // 非空性：白名单里那 9 条"恒为 true"的键必须在，否则下面的断言会**空洞通过**
+    // （全部为 false ⇒ unbacked 恒空 ⇒ 守卫形同不存在）。
+    let true_count = features.values().filter(|value| value.as_bool() == Some(true)).count();
+    assert!(true_count >= 9, "空路由面上仍应为 true 的键少于预期（实际 {true_count}），守卫可能已空洞化");
+    assert!(
+        unbacked.is_empty(),
+        "以下不稳定特性在空路由面上仍宣告 true，却既没有路由探针、也不在行为型白名单里：{unbacked:?}"
+    );
+
+    for (key, reason) in BEHAVIOR_ONLY_UNSTABLE_FEATURES {
+        assert!(features.contains_key(*key), "白名单条目 `{key}`（{reason}）已不在输出里，请同步白名单");
+    }
+}
+
+/// `docs/sdk/discovery.md` 的两段 `unstable_features` 快照必须与代码实际输出一致。
+///
+/// 事由（2026-11-21）：该文档手工抄了两份快照 —— `/versions` 停在 27 键（缺
+/// `msc3245.voice` / `msc3983.thread`），`/capabilities` 还停在修复前的 11 键。两面
+/// 代码统一后文档没有同步，读者会按过期快照判断服务器能力。
+///
+/// 守卫只覆盖 `unstable_features`（以及 `/versions` 的版本数组）；快照里的其余字段
+/// （`capabilities` 对象本身）仍是人工内容，改动时需人工核对。
+#[test]
+fn test_discovery_doc_unstable_feature_snapshots_match_the_code() {
+    /// 取 `marker` 之后第一个 ```json 代码块并解析。
+    fn json_block_after(marker: &str) -> serde_json::Value {
+        let start = DISCOVERY_DOC
+            .find(marker)
+            .unwrap_or_else(|| std::panic::panic_any(format!("docs/sdk/discovery.md 里找不到标记 `{marker}`")));
+        let rest = &DISCOVERY_DOC[start..];
+        let fence = rest.find("```json").expect("标记之后应有 json 代码块");
+        let body = &rest[fence + "```json".len()..];
+        let end = body.find("```").expect("json 代码块未闭合");
+        serde_json::from_str(body[..end].trim()).expect("docs/sdk/discovery.md 的 json 代码块必须可解析")
+    }
+
+    let g = governance_with_full_routes(&Config::default());
+
+    let versions_doc = json_block_after("**响应（实测）**");
+    let versions_code = g.build_client_versions();
+    assert_eq!(
+        versions_doc["versions"], versions_code["versions"],
+        "docs/sdk/discovery.md 的 `versions` 数组与 `declared_client_api_versions()` 不一致"
+    );
+    assert_eq!(
+        versions_doc["unstable_features"], versions_code["unstable_features"],
+        "docs/sdk/discovery.md 的 `/versions.unstable_features` 快照已过期（实际输出见左）"
+    );
+
+    let capabilities_doc = json_block_after("**响应（实测整份）**");
+    let capabilities_code = g.build_capabilities_response(false);
+    assert_eq!(
+        capabilities_doc["unstable_features"], capabilities_code["unstable_features"],
+        "docs/sdk/discovery.md 的 `/capabilities.unstable_features` 快照已过期（实际输出见左）"
+    );
 }

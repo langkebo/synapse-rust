@@ -12,8 +12,11 @@
   R2  route-table.json 的 total_routes 与路由集合
       （method, path, registered_by, path_params, query_params）与
       `ledger_export/default.json` 逐条一致；
-  R3  `ROUTE_CONTRACT.md` 总览计数 == `ledger_export_sdk/all.json` 的 entry_count
-      （= sdk lane × all profile = 权威计数；数值以该 fixture 为准，不在文档里写死）；
+  R3  `ROUTE_CONTRACT.md` 总览计数 == 派生表里的**全部**注册路由（源码可见面，含
+      `#[cfg(feature = …)]` 门控行）；而 `ledger_export_sdk/all.json` 只覆盖
+      **出货组合**（default + `all-extensions`）。两者的差额必须**全部**是
+      "仅由未随 `all-extensions` 出货的 feature 门控"的路由（P4-2 起 `cas-sso`
+      即属此类），不允许出现无门控解释的缺口；
   R4  每个 lane 的 profile 单调性（按 `(method, path)`）：default ⊆ worker ⊆ all；
   R5  6 份 fixture 的 schema_version 一致；`saml_enabled` 仅在 sdk lane × all
       profile 为 true（它只在 `saml`/`all` 两个 profile 由
@@ -114,6 +117,72 @@ def contract_route_total(text: str) -> int:
     )
 
 
+def _feature_table() -> dict:
+    """`Cargo.toml` 的 `[features]` 表（Python 3.11+ 的 tomllib）。"""
+    import tomllib
+
+    return tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["features"]
+
+
+def _closure(seed: list[str], table: dict) -> set[str]:
+    seen: set[str] = set()
+    stack = list(seed)
+    while stack:
+        feature = stack.pop()
+        if feature in seen:
+            continue
+        seen.add(feature)
+        stack.extend(table.get(feature, []))
+    return seen
+
+
+def shipped_features() -> set[str]:
+    """出货组合的 feature 闭包 = `default` + `all-extensions`。"""
+    table = _feature_table()
+    return _closure(["default", "all-extensions"], table)
+
+
+def derived_route_surface() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """从派生表解析 `(全部注册路由, 未随出货组合编译的路由)`。
+
+    派生表是**源码可见面**（含 `#[cfg(feature = …)]` 行），而 ledger 是某个
+    编译产物。两者唯一的合法差额是"门控 feature 不在出货闭包里"的行——目前
+    只有 P4-2 移出 `all-extensions` 的 `cas-sso`。
+    """
+    shipped = shipped_features()
+    everything: set[tuple[str, str]] = set()
+    not_shipped: set[tuple[str, str]] = set()
+    cfg_re = re.compile(r'#\[cfg\(feature = "([^"]+)"\)\]')
+    entry_re = re.compile(r'RouteEntry::new\(\s*axum::http::Method::(\w+),\s*"([^"]+)"')
+    for name in ("always", "worker", "oidc"):
+        path = (
+            ROOT
+            / "synapse-web"
+            / "src"
+            / "routes"
+            / f"derived_route_table_{name}.inc.rs"
+        )
+        text = path.read_text(encoding="utf-8")
+        events: list[tuple[int, str, object]] = [
+            (match.start(), "cfg", match.group(1)) for match in cfg_re.finditer(text)
+        ]
+        events += [
+            (match.start(), "entry", (match.group(1), match.group(2)))
+            for match in entry_re.finditer(text)
+        ]
+        pending: str | None = None
+        for _, kind, value in sorted(events):
+            if kind == "cfg":
+                pending = value  # type: ignore[assignment]
+                continue
+            key = value  # type: ignore[assignment]
+            everything.add(key)
+            if pending is not None and pending not in shipped:
+                not_shipped.add(key)
+            pending = None
+    return everything, not_shipped
+
+
 def reconcile(route_table: dict, route_table_sdk: dict | None) -> list[str]:
     """Return the list of violations (empty == reconciled)."""
     found: list[str] = []
@@ -161,14 +230,27 @@ def reconcile(route_table: dict, route_table_sdk: dict | None) -> list[str]:
         for key in only_lg[:5]:
             found.append(f"    fixture 独有: {key}")
 
-    # R3 — ROUTE_CONTRACT.md (union/all-feature lane) must equal sdk lane × all.
+    # R3 — ROUTE_CONTRACT.md counts every route the source can serve; the sdk lane
+    # only covers what `default + all-extensions` compiles. The gap must be fully
+    # explained by feature gates that are outside the shipped closure, so a route
+    # that silently stops being shipped (ungated) still turns this red.
     contract_total = contract_route_total(CONTRACT.read_text(encoding="utf-8"))
-    sdk_all = fixture("sdk", "all")["entry_count"]
-    if contract_total != sdk_all:
+    source_surface, not_shipped = derived_route_surface()
+    sdk_all = fixture("sdk", "all")
+    sdk_keys = {entry_path_key(e) for e in sdk_all["entries"]}
+    if contract_total != len(source_surface):
         found.append(
-            f"R3 ROUTE_CONTRACT.md 计数 {contract_total} != sdk lane all profile "
-            f"entry_count {sdk_all}（权威口径）"
+            f"R3 ROUTE_CONTRACT.md 计数 {contract_total} != 派生表全部注册路由 "
+            f"{len(source_surface)}（源码可见面）"
         )
+    unexplained = sorted(source_surface - sdk_keys - not_shipped)
+    if unexplained:
+        found.append(
+            f"R3 sdk lane（{len(sdk_keys)} 条）缺 {len(unexplained)} 条代码里注册、"
+            f"却既不在出货组合也不在 feature 门控解释内的路由"
+        )
+        for key in unexplained[:5]:
+            found.append(f"    未解释: {key}")
 
     # R4 — per-lane monotonicity on (method, path): default ⊆ worker ⊆ all.
     for lane in LANES:
@@ -382,12 +464,14 @@ def main() -> int:
         return 1
 
     contract_total = contract_route_total(CONTRACT.read_text(encoding="utf-8"))
+    source_surface, not_shipped = derived_route_surface()
     print(
         "✅ 路由面口径对账通过：route-table.json = "
         f"{LANE_DIR[RT_LANE]}/{RT_PROFILE}（{route_table['total_routes']} 条）；"
         f"route-table-sdk.json = {LANE_DIR[RT_SDK_LANE]}/{RT_SDK_PROFILE}"
-        f"（{route_table_sdk['total_routes']} 条）；"
-        f"权威计数 (sdk × all) = ROUTE_CONTRACT.md = {contract_total} 条"
+        f"（{route_table_sdk['total_routes']} 条，出货组合）；"
+        f"ROUTE_CONTRACT.md = {contract_total} 条（源码可见面 = 出货 {len(source_surface - not_shipped)} "
+        f"+ 未随 all-extensions 出货的 feature 门控 {len(not_shipped)} 条）"
     )
     return 0
 

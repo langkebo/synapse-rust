@@ -146,6 +146,7 @@ mod tests {
             voip: VoipConfig::default(),
             push: PushConfig::default(),
             url_preview: UrlPreviewConfig::default(),
+            media: MediaConfig::default(),
             oidc: OidcConfig::default(),
             builtin_oidc: BuiltinOidcConfig::default(),
             saml: SamlConfig::default(),
@@ -301,6 +302,7 @@ mod tests {
             voip: VoipConfig::default(),
             push: PushConfig::default(),
             url_preview: UrlPreviewConfig::default(),
+            media: MediaConfig::default(),
             oidc: OidcConfig::default(),
             saml: SamlConfig::default(),
             retention: RetentionConfig::default(),
@@ -354,11 +356,6 @@ mod tests {
         assert_eq!(config.port, 8080);
         assert!(config.enable_registration);
         assert!(config.registration_shared_secret.is_some());
-    }
-
-    #[test]
-    fn test_dehydrated_device_cleanup_interval_default() {
-        assert_eq!(default_dehydrated_device_cleanup_interval_secs(), 3600);
     }
 
     #[test]
@@ -563,6 +560,7 @@ mod tests {
             voip: VoipConfig::default(),
             push: PushConfig::default(),
             url_preview: UrlPreviewConfig::default(),
+            media: MediaConfig::default(),
             oidc: OidcConfig::default(),
             builtin_oidc: BuiltinOidcConfig::default(),
             saml: SamlConfig::default(),
@@ -598,17 +596,6 @@ mod tests {
         assert_eq!(config.server.map_style_url.as_deref(), Some("https://tiles.example.com/style.json"));
 
         Ok(())
-    }
-
-    #[test]
-    fn test_circuit_breaker_config_defaults() {
-        let config = CircuitBreakerConfig::default();
-
-        assert!(config.enabled);
-        assert_eq!(config.failure_threshold, 10);
-        assert_eq!(config.success_threshold, 3);
-        assert_eq!(config.timeout_ms, 60_000);
-        assert_eq!(config.window_size_seconds, 120);
     }
 
     #[test]
@@ -733,3 +720,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod defaults;

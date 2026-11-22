@@ -4,7 +4,8 @@
 # 的「2026-10-22 复核」与「2026-10-22 第三批」两节）：
 #   A. MSC/规范把稳定前缀定为 v1 —— MSC3266 summary / MSC3856 threads / MSC3916 media /
 #      MSC4108 rendezvous / MSC2965 auth_metadata / MSC2946 hierarchy / MSC3882 login token /
-#      spec v1.6 timestamp_to_event / Matrix v1.11 media config；
+#      spec v1.6 timestamp_to_event / Matrix v1.11 media config / MSC4143 rtc/transports
+#      (upstream v1.165 #20425 stabilised it under client/v1)；
 #   B. MSC4512 的 AS 协议路径 —— proxy/*（7 方法）、appservice/fed_proxy。
 #      ⚠️ 它们就该在 client/v1：治理文档 §13.24 的「移出客户端面」指的是**SDK 不封装**，
 #      不是改 URL。别照那句话把它们挪到 vendor。
@@ -49,5 +50,6 @@ POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/replies
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/subscribe
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/unsubscribe
 GET /_matrix/client/v1/rooms/{room_id}/timestamp_to_event
+GET /_matrix/client/v1/rtc/transports
 POST /_matrix/client/v1/sync
 GET /_matrix/client/v1/user/{user_id}/appservice

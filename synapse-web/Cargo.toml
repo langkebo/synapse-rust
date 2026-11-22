@@ -31,7 +31,7 @@ external-services = ["synapse-services/external-services"]
 builtin-oidc = ["synapse-services/builtin-oidc"]
 all-extensions = [
     "friends", "voice-extended",
-    "saml-sso", "cas-sso",
+    "saml-sso",
     "beacons", "voip-tracking", "widgets", "server-notifications",
     "burn-after-read", "privacy-ext", "external-services",
     "builtin-oidc"

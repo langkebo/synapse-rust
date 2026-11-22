@@ -285,6 +285,48 @@ impl StickyEventStorage {
         .await
     }
 
+    /// 增量读：滑同步 `sticky_events` 扩展（MSC4508 通用格式）用。
+    ///
+    /// 与 [`Self::get_all_is_sticky_events`] 的差别只有两点，都是为了"增量"：
+    /// - 只取 `revision > since_revision` 的行（`revision` 每次写入含清除都递增）；
+    /// - **不过滤 `is_sticky = false`**：清除是一条墓碑，增量下发时必须让客户端
+    ///   看见"这条置顶没了"，否则对方界面上会永远留着它（与联邦补发同一语义）。
+    ///
+    /// 可见性与去重规则与全量读一致：本人行优先、房级行兜底，每个
+    /// `(room_id, event_type)` 只出一条；过期行照旧过滤。
+    ///
+    /// 返回行按 `(room_id, event_type)` 排序，调用方可直接按序组装稳定载荷。
+    pub async fn get_sticky_events_since(
+        &self,
+        room_ids: &[String],
+        user_id: &str,
+        since_revision: i64,
+    ) -> Result<Vec<StickyEventDelta>, sqlx::Error> {
+        if room_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let now = current_timestamp_millis();
+        sqlx::query_as!(
+            StickyEventDelta,
+            r"
+            SELECT DISTINCT ON (room_id, event_type)
+                   room_id, event_type, event_id, is_sticky, revision
+            FROM room_sticky_events
+            WHERE room_id = ANY($1) AND revision > $3
+              AND (expires_at IS NULL OR expires_at > $4)
+              AND (user_id = $2 OR user_id NOT LIKE '@%')
+            ORDER BY room_id, event_type, (user_id = $2) DESC, updated_ts DESC, id DESC
+            ",
+            room_ids,
+            user_id,
+            since_revision,
+            now,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
     /// Clear is_sticky event for a room, user, and event type
     ///
     /// 行**不删除**，只置 `is_sticky = false`：这就是联邦补发要用的墓碑 ——
@@ -352,6 +394,25 @@ impl StickyEventStorage {
 
         Ok(rows)
     }
+}
+
+/// 滑同步 `sticky_events` 扩展的一行增量（比 [`StickyEvent`] 少了载荷字段，
+/// 多了联邦补发位点 `revision`）。
+///
+/// `revision` 同时充当扩展响应里的 `pos` 游标：客户端回传上次收到的最大值，
+/// 服务端只下发 `revision` 更大的行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickyEventDelta {
+    /// The `room_id` field.
+    pub room_id: String,
+    /// The `event_type` field.
+    pub event_type: String,
+    /// The `event_id` field.
+    pub event_id: String,
+    /// `false` 表示这是一条**清除**墓碑，客户端应移除该 `event_type`。
+    pub is_sticky: bool,
+    /// 写入位点（`room_sticky_events.revision`）。
+    pub revision: i64,
 }
 
 /// Sticky Event - Following project field naming standards

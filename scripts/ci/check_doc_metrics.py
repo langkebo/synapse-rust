@@ -330,6 +330,14 @@ METRICS = {
     "TEST_FILES_INTEGRATION": lambda: _rs_under("tests/integration/"),
     "TEST_FILES_E2E": lambda: _rs_under("tests/e2e/"),
     "TEST_FILES_PERFORMANCE": lambda: _rs_under("tests/performance/"),
+    # 代码规模与配置面行数：两者都只增不减地会在文档里腐坏（对比文档曾长期停在旧值）。
+    # 与文档里的可复现命令保持一致：按换行符计数，等同 `cat ... | wc -l`。
+    "RS_LINES": lambda: sum(
+        (REPO / p).read_text(encoding="utf-8").count("\n") for p in git_files("*.rs")
+    ),
+    "CONFIG_MOD_LINES": lambda: (
+        REPO / "synapse-common/src/config/mod.rs"
+    ).read_text(encoding="utf-8").count("\n"),
     "BASELINE_INDEXES": lambda: len(baseline_index_names()),
     "INDEXES_DOC_ROWS": indexes_doc_rows,
     "CLIPPY_ALLOW_SITES": lambda: clippy_allow_counts()[0],
@@ -424,6 +432,18 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
         "TEST_FILES_PERFORMANCE",
         r"`tests/performance`\((?P<v>\d+)\)",
         "对比文档「测试分层」行：performance",
+    ),
+    (
+        "docs/synapse-rust-vs-synapse-comparison.md",
+        "RS_LINES",
+        r"`\.rs` / (?P<v>[\d,]+) 行",
+        "对比文档「代码规模」行：.rs 总行数",
+    ),
+    (
+        "docs/synapse-rust-vs-synapse-comparison.md",
+        "CONFIG_MOD_LINES",
+        r"`config/mod\.rs` 1404 → \d+（当前 (?P<v>\d+)）",
+        "§10.1 P4-1 行：config/mod.rs 当前行数",
     ),
     (
         ".trae/rules/project_rules.md",
@@ -708,7 +728,7 @@ def check_inline(values: dict[str, int], problems: list[str], notes: list[str]) 
             )
             continue
         checked += 1
-        if int(m.group("v")) != values[key]:
+        if int(m.group("v").replace(",", "")) != values[key]:
             problems.append(f"{rel}: {desc} 写着 {m.group('v')}，实测 {values[key]}")
     return checked
 

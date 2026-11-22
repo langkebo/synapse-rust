@@ -9,6 +9,15 @@ Week 2 Task 5 — Probe 活服务器 → 补 response schema 进 OpenAPI
   4. 更新 OpenAPI spec 的 responses.200.content.application/json.schema
   5. 同时采集真实 errcode 分布,补充 4xx schema 细节
 
+两种模式:
+  * 默认（采集）: 重采并覆写 `scripts/api_test/response_schemas.json` 与 OpenAPI spec。
+  * `--check`（新鲜度门禁，P4-5）: 不写任何文件；重采**存档里已有**的那批路由并比对
+    `status` + 归一化的响应结构（忽略 `required` 这类随样本浮动的字段）。路由响应改了
+    而没重采 ⇒ 退出码 1。没有活服务器 / 缺 curl 或 PyYAML ⇒ 打印 `SKIP` 并退出 0
+    （显式跳过，不允许静默通过）。
+  * `--record-only`: 只刷新 `response_schemas.json`，不改写 OpenAPI spec（用于更新
+    `--check` 的参照基线）。
+
 输出:
   - scripts/api_test/probe_responses.py (主脚本)
   - scripts/api_test/response_schemas.json (采集到的 schemas)
@@ -19,6 +28,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -186,33 +196,19 @@ def infer_schema(value, max_depth: int = 8) -> dict:
     return {"type": "string"}
 
 
-def main() -> int:
-    import yaml
-
-    # 探测可用服务器
+def detect_server() -> Optional[tuple[str, bool]]:
+    """按固定顺序探测可用服务器，返回 `(base_url, verify_tls)`。"""
     for candidate in ("http://localhost:8008", "https://matrix.test"):
         status, _, _ = curl_request(
             f"{candidate}/_matrix/client/v3/versions", timeout=5
         )
         if status == 200:
-            base_url = candidate
-            verify_tls = candidate.startswith("https")
-            print(f"[probe] Using server: {base_url}")
-            break
-    else:
-        print(
-            "[probe] ERROR: no server reachable (tried localhost:8008, matrix.test)",
-            file=sys.stderr,
-        )
-        return 1
+            return candidate, candidate.startswith("https")
+    return None
 
-    import copy
 
-    # 读 spec — 必须 deep copy 否则 YAML alias 共享导致 patch 相互覆盖
-    raw = yaml.safe_load(SPEC_PATH.read_text())
-    spec = copy.deepcopy(raw)
-
-    # 收集所有可探测的端点
+def collect_targets(spec: dict) -> list[tuple[str, str]]:
+    """从 OpenAPI spec 收集全部可安全探测的 GET 端点。"""
     targets = []
     for path, path_item in spec.get("paths", {}).items():
         for method in ("get",):  # 只 GET
@@ -222,6 +218,134 @@ def main() -> int:
             if not is_safe_to_probe(method, path):
                 continue
             targets.append((method, path))
+    return targets
+
+
+def schema_signature(schema) -> Optional[tuple]:
+    """把 JSON Schema 归一化成可比较的结构签名。
+
+    刻意**忽略** `required`：它是按样本里哪个键恰好存在生成的，同一路由两次采集
+    都可能不同；`type` 与属性名树才是"响应变了"的真实信号。
+    """
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return ("raw", repr(schema))
+    kind = schema.get("type")
+    if kind == "object":
+        props = schema.get("properties") or {}
+        return (
+            "object",
+            tuple(sorted((k, schema_signature(v)) for k, v in props.items())),
+        )
+    if kind == "array":
+        return ("array", schema_signature(schema.get("items")))
+    return (kind,)
+
+
+def parse_body(parsed_headers: dict, body: str):
+    """仅当 content-type 是 JSON 时解析 body。"""
+    if body and "application/json" in parsed_headers.get("content_type", ""):
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def check_mode() -> int:
+    """`--check`：重采存档里的路由并比对，不写任何文件。"""
+    if not OUTPUT_JSON.exists():
+        print(f"[probe] SKIP: 参照基线不存在（{OUTPUT_JSON.relative_to(ROOT)}）")
+        return 0
+    try:
+        import yaml
+    except ImportError:
+        print("[probe] SKIP: PyYAML 不可用，无法解析 docs/openapi/client.yaml")
+        return 0
+    if shutil.which("curl") is None:
+        print("[probe] SKIP: curl 不可用")
+        return 0
+
+    detected = detect_server()
+    if detected is None:
+        print(
+            "[probe] SKIP: 无活服务器（tried localhost:8008, matrix.test）—— 本步只在有服务端时比对"
+        )
+        return 0
+    base_url, verify_tls = detected
+
+    archived = json.loads(OUTPUT_JSON.read_text())
+    results: dict = archived.get("results") or {}
+    if not results:
+        print("[probe] SKIP: response_schemas.json 没有 results")
+        return 0
+
+    spec = yaml.safe_load(SPEC_PATH.read_text()) or {}
+    token = (
+        get_user_token(base_url, verify_tls)
+        if base_url == "http://localhost:8008"
+        else None
+    )
+
+    drift: list[str] = []
+    for key, old in results.items():
+        method = old["method"]
+        path = old["path"]
+        needs_auth = old.get("needs_auth", endpoint_requires_auth(spec, path, method))
+        hdrs = {"Authorization": f"Bearer {token}"} if needs_auth and token else None
+        status, out_headers, body = curl_request(base_url + path, method, hdrs)
+        if status != old.get("status"):
+            drift.append(f"{key}: status {old.get('status')} → {status}")
+            continue
+        parsed = parse_body(out_headers, body)
+        new_schema = infer_schema(parsed) if parsed is not None else None
+        if schema_signature(new_schema) != schema_signature(old.get("schema")):
+            drift.append(f"{key}: 响应结构已变（status {status} 未变）")
+
+    # spec 新增了可探测路由但存档没跟上，同样是"快照过期"。
+    for method, path in collect_targets(spec):
+        if f"{method} {path}" not in results:
+            drift.append(f"{method} {path}: 新增可探测路由，尚未采集")
+
+    if drift:
+        print(f"[probe] FAIL: {len(drift)} 条与 response_schemas.json 不一致")
+        for line in drift[:40]:
+            print(f"  - {line}")
+        if len(drift) > 40:
+            print(f"  ... 另 {len(drift) - 40} 条")
+        print("[probe] 重采: python3 scripts/api_test/probe_responses.py（需活服务器）")
+        return 1
+
+    print(f"[probe] OK: {len(results)} 条路由与 response_schemas.json 一致")
+    return 0
+
+
+def main() -> int:
+    if "--check" in sys.argv[1:]:
+        return check_mode()
+
+    import yaml
+
+    # 探测可用服务器
+    detected = detect_server()
+    if detected is None:
+        print(
+            "[probe] ERROR: no server reachable (tried localhost:8008, matrix.test)",
+            file=sys.stderr,
+        )
+        return 1
+    base_url, verify_tls = detected
+    print(f"[probe] Using server: {base_url}")
+
+    import copy
+
+    # 读 spec — 必须 deep copy 否则 YAML alias 共享导致 patch 相互覆盖
+    raw = yaml.safe_load(SPEC_PATH.read_text())
+    spec = copy.deepcopy(raw)
+
+    # 收集所有可探测的端点
+    targets = collect_targets(spec)
 
     print(f"[probe] {len(targets)} GET endpoints (no path params, no unstable)")
     print(f"[probe] base_url = {base_url}")
@@ -306,6 +430,10 @@ def main() -> int:
         )
     )
     print(f"[probe] wrote: {OUTPUT_JSON}")
+
+    if "--record-only" in sys.argv[1:]:
+        print("[probe] --record-only: 跳过 OpenAPI spec 改写")
+        return 0
 
     # Patch OpenAPI: 只更新 is_2xx + has schema 的端点
     patched = 0

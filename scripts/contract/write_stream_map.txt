@@ -31,6 +31,9 @@
 #    必须回来重看这一列。
 #
 # 生成方式：先按真实路由表逐条填写，之后只手工维护。
+POST	/_matrix/client/unstable/io.element.msc4388/rendezvous	-
+DELETE	/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}	-
+PUT	/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}	-
 POST	/_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy	-
 POST	/_matrix/client/unstable/org.matrix.msc3575/sync	-
 POST	/_matrix/client/unstable/org.matrix.msc3720/account_status	-

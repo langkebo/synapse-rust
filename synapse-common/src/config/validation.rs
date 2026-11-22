@@ -33,6 +33,21 @@ impl Config {
                 .to_string());
         }
 
+        // P2-2: two switches now feed the same feature. `media.url_preview_enabled`
+        // wins (see `Config::url_preview_enabled`); shout when the legacy
+        // `experimental.msc4452_enabled` says the opposite so a half-migrated
+        // homeserver.yaml is visible at startup instead of silently overridden.
+        if let Some(enabled) = self.media.url_preview_enabled {
+            if enabled != self.experimental.msc4452_enabled {
+                tracing::warn!(
+                    media_url_preview_enabled = enabled,
+                    experimental_msc4452_enabled = self.experimental.msc4452_enabled,
+                    "media.url_preview_enabled and experimental.msc4452_enabled disagree; \
+                     media.url_preview_enabled takes precedence"
+                );
+            }
+        }
+
         // 审查 Ticket #16：csrf_secret 显式配置为空字符串时会绕过 default_fn，
         // 导致 CSRF token 签名密钥为空，使 CSRF 保护完全失效。强制要求非空。
         if self.security.csrf_secret.is_empty() {

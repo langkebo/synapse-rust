@@ -1024,7 +1024,8 @@ async fn test_appservice_device_management_skips_uia_msc4190() {
     let delete_batch_response = app.clone().oneshot(delete_batch).await.unwrap();
     assert_eq!(delete_batch_response.status(), StatusCode::OK, "AS POST /delete_devices 应免 UIA 直接成功");
 
-    // 8. 安全边界：AS 不得 upsert 属于其他用户的设备
+    // 8. device_id 按用户命名空间（D20）：`devices` 主键是 (user_id, device_id)，
+    //    AS 用同一个字符串写设备只会落在自己名下，不会碰到其他用户那一行。
     let register_other = Request::builder()
         .method("POST")
         .uri("/_matrix/client/v3/register")
@@ -1054,8 +1055,26 @@ async fn test_appservice_device_management_skips_uia_msc4190() {
     let put_foreign_response = app.clone().oneshot(put_foreign).await.unwrap();
     assert_eq!(
         put_foreign_response.status(),
-        StatusCode::NOT_FOUND,
-        "AS 不得 upsert 属于其他用户的设备（应返回 404，与「无此设备」不可区分）"
+        StatusCode::CREATED,
+        "device_id 按 (user_id, device_id) 唯一：AS 在自己命名空间内创建同名设备是合法的"
+    );
+
+    // 该行落在 AS 自己的设备列表里，而不是「接管」了别人的设备。
+    let list_as = Request::builder()
+        .method("GET")
+        .uri("/_matrix/client/v3/devices")
+        .header("Authorization", format!("Bearer {as_access_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let list_as_response = app.clone().oneshot(list_as).await.unwrap();
+    assert_eq!(list_as_response.status(), StatusCode::OK);
+    let list_body = axum::body::to_bytes(list_as_response.into_body(), 64 * 1024).await.unwrap();
+    let list_value: serde_json::Value = serde_json::from_slice(&list_body).unwrap();
+    let as_device_ids: Vec<&str> =
+        list_value["devices"].as_array().unwrap().iter().filter_map(|d| d["device_id"].as_str()).collect();
+    assert!(
+        as_device_ids.contains(&other_device_id.as_str()),
+        "同名 device_id 应出现在 AS 自己的命名空间；实际 = {as_device_ids:?}"
     );
 }
 

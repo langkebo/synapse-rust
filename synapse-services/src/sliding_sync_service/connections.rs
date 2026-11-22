@@ -1,4 +1,5 @@
 use futures::stream::{self, StreamExt};
+use std::collections::HashSet;
 
 use super::*;
 
@@ -25,9 +26,17 @@ impl SlidingSyncService {
     ///
     /// Best-effort: a storage failure is logged and the sync continues with
     /// whatever is already materialised instead of failing the whole request.
-    pub(super) async fn reconcile_materialized_rooms(&self, user_id: &str, device_id: &str, conn_id: Option<&str>) {
-        use std::collections::HashSet;
-
+    ///
+    /// Returns the room ids materialised by **this** call — rooms the
+    /// connection had never seen before. `build_rooms_response` uses that set
+    /// to emit `initial: true` (MSC3575) instead of keying on `pos` alone:
+    /// a room joined after `pos` must be initial even on an incremental sync.
+    pub(super) async fn reconcile_materialized_rooms(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        conn_id: Option<&str>,
+    ) -> HashSet<String> {
         let current = match self.storage.get_membership_room_ids(user_id).await {
             Ok(ids) => ids,
             Err(error) => {
@@ -37,7 +46,7 @@ impl SlidingSyncService {
                     error = %error,
                     "B6: failed to load membership rooms; skipping reconcile"
                 );
-                return;
+                return HashSet::new();
             }
         };
         let materialized = match self.storage.get_materialized_room_ids(user_id, device_id, conn_id).await {
@@ -49,7 +58,7 @@ impl SlidingSyncService {
                     error = %error,
                     "B6: failed to load materialised rooms; skipping reconcile"
                 );
-                return;
+                return HashSet::new();
             }
         };
 
@@ -71,7 +80,7 @@ impl SlidingSyncService {
         // same bounded parallelism the initial-sync path used.
         let missing: Vec<String> = current.difference(&materialized).cloned().collect();
         if missing.is_empty() {
-            return;
+            return HashSet::new();
         }
         const MAX_CONCURRENT_MATERIALIZE: usize = 8;
         let results: Vec<(String, Result<_, _>)> = stream::iter(missing)
@@ -83,17 +92,24 @@ impl SlidingSyncService {
             .buffer_unordered(MAX_CONCURRENT_MATERIALIZE)
             .collect()
             .await;
+        let mut newly_materialized = HashSet::new();
         for (room_id, result) in results {
-            if let Err(error) = result {
-                tracing::warn!(
-                    user_id = %user_id,
-                    device_id = %device_id,
-                    room_id = %room_id,
-                    error = %error,
-                    "B6: failed to materialise room"
-                );
+            match result {
+                Ok(_) => {
+                    newly_materialized.insert(room_id);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        user_id = %user_id,
+                        device_id = %device_id,
+                        room_id = %room_id,
+                        error = %error,
+                        "B6: failed to materialise room"
+                    );
+                }
             }
         }
+        newly_materialized
     }
 
     /// Returns true if any list in a sliding-sync lists response carries a

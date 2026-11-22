@@ -134,6 +134,7 @@ PUT /_matrix/federation/v2/send_join/{room_id}/{event_id}	body_opaque=true
 PUT /_matrix/federation/v2/send_leave/{room_id}/{event_id}	body_opaque=true
 PUT /_matrix/vendor/v1/rooms/{room_id}/room_keys/keys	body_opaque=true
 DELETE /_matrix/client/v3/devices/{device_id}	body_opaque=true
+PUT /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}	body_opaque=true
 POST /_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy	body_opaque=true
 POST /_matrix/client/v1/appservice/fed_proxy	body_opaque=true
 POST /_matrix/client/v3/delete_devices	body_opaque=true

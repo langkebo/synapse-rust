@@ -1,15 +1,7 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn test_config_rejects_unknown_top_level_key() {
-    // deny_unknown_fields：未知顶层配置键应在反序列化时报 "unknown field"，
-    // 而非被 serde 静默丢弃（审查 #11，防止运维配置了不存在的字段却误以为生效）。
-    let json = serde_json::json!({"unknown_key": "x"});
-    let err = serde_json::from_value::<Config>(json).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("unknown field"), "应报 unknown field，实际：{msg}");
-}
+mod upstream_field_mapping;
 
 /// RD-11/RD-12/RD-13 删除配置键后的迁移语义：
 /// - 顶层 section（如 `livekit`）受 `deny_unknown_fields` 保护 ⇒ 旧配置必须报错，
@@ -178,6 +170,7 @@ fn test_config_database_url() {
         voip: VoipConfig::default(),
         push: PushConfig::default(),
         url_preview: UrlPreviewConfig::default(),
+        media: MediaConfig::default(),
         oidc: OidcConfig::default(),
         builtin_oidc: BuiltinOidcConfig::default(),
         saml: SamlConfig::default(),
@@ -328,6 +321,7 @@ fn test_config_redis_url() {
         voip: VoipConfig::default(),
         push: PushConfig::default(),
         url_preview: UrlPreviewConfig::default(),
+        media: MediaConfig::default(),
         oidc: OidcConfig::default(),
         saml: SamlConfig::default(),
         retention: RetentionConfig::default(),
@@ -587,6 +581,7 @@ fn test_resolve_env_variables_resolves_redis_password() -> Result<(), String> {
         voip: VoipConfig::default(),
         push: PushConfig::default(),
         url_preview: UrlPreviewConfig::default(),
+        media: MediaConfig::default(),
         oidc: OidcConfig::default(),
         builtin_oidc: BuiltinOidcConfig::default(),
         saml: SamlConfig::default(),

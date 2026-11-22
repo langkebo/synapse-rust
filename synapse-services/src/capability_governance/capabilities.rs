@@ -105,6 +105,43 @@ impl CapabilityGovernance {
         CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v4/sync"))
     }
 
+    /// MSC3882 (Login token): declared when `POST /_matrix/client/v1/login/get_token`
+    /// is registered.
+    ///
+    /// 该键曾经在 `BASE_UNSTABLE_FEATURES` 里硬写 `true` —— 与"其余能力由路由面反推"的口径
+    /// 不一致（路由被门控掉时会静默撒谎）。改为路由驱动后，行为由
+    /// `test_unstable_features_require_a_route_probe_or_whitelist_entry` 保证。
+    pub(super) fn msc3882_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v1/login/get_token"))
+    }
+
+    /// MSC4108 (Sign in with QR code): declared when the QR-token entry point is
+    /// registered (`POST /_matrix/client/v1/login/qr_token`). rendezvous 侧的路由
+    /// 另有 `create_msc4108_rendezvous_router`，但客户端发起流程必先取 qr_token，
+    /// 故以它作为探针（更贴近"客户端能否用起来"）。
+    pub(super) fn msc4108_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v1/login/qr_token"))
+    }
+
+    /// MSC4140 (Cancellable delayed events): declared when the delayed-events
+    /// collection route is registered
+    /// (`POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events`).
+    ///
+    /// 此前该键在 `BASE_UNSTABLE_FEATURES` 里硬写 `true`；改为路由驱动后，"定时发送"的宣告
+    /// 与实际挂载的端点严格同源（客户端据此决定是否显示"定时发送"入口）。
+    pub(super) fn msc4140_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(
+            self.manifest_has_route("POST", "/_matrix/client/unstable/org.matrix.msc4140/delayed_events"),
+        )
+    }
+
+    /// MSC4267 (`m.forget_forced_upon_leave`): `forget` 是 `POST /rooms/{room_id}/leave`
+    /// 的 body 参数，没有独立路由 —— 以"该路由是否注册"作为探针，避免能力位硬写 `true`
+    /// 后与路由漂移（此前是 `insert_enabled_capability(..., true)`）。
+    pub(super) fn forget_forced_upon_leave_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v3/rooms/{room_id}/leave"))
+    }
+
     /// MSC4354 (Sticky events): declared when the sticky-events write route is
     /// registered (`POST /_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events`).
     ///
@@ -318,7 +355,11 @@ impl CapabilityGovernance {
         // in the same transaction as the leave event, preventing a race window
         // where a subsequent explicit /forget call could be reordered.
         // Enabled so clients know they can use the combined leave+forget flow.
-        self.insert_enabled_capability(&mut capabilities, "m.forget_forced_upon_leave", true);
+        self.insert_enabled_capability(
+            &mut capabilities,
+            "m.forget_forced_upon_leave",
+            self.forget_forced_upon_leave_capability().enabled(),
+        );
         // Sliding sync is declared via the standard `org.matrix.msc3886.sliding_sync`
         // unstable feature in `/versions` and `/capabilities.unstable_features`.
         // The private `io.hula.sliding_sync` capability is intentionally omitted
@@ -332,12 +373,11 @@ impl CapabilityGovernance {
         // 稳定化前的 `io.element.msc4452.preview_url`（"Keep around while clients
         // migrate away from MSC4452"），本仓沿用该别名。
         //
-        // GAP（相对上游）：上游两者都取 `media.url_preview_enabled`，但本仓**没有**
-        // media 级开关 —— 生效的 `url_preview` 只有 `ip_range_blacklist`（承载
-        // `url_preview_enabled` 的 `MediaStoreConfig` stub 已于 2026-11-21 删除）。
-        // 因此这里报的是**端点实际执行的那个开关**（`experimental.msc4452_enabled`），
-        // 保证能力声明与 `GET /_matrix/media/v3/preview_url` 的 403 门控不会互相矛盾。
-        let url_preview_enabled = self.config.experimental.msc4452_enabled;
+        // P2-2：能力位与 `GET /_matrix/media/v3/preview_url` 的 403 门控都取
+        // `Config::url_preview_enabled()` —— `media.url_preview_enabled`（上游拼写）
+        // 优先，未配置时回退到旧的 `experimental.msc4452_enabled`。单一来源保证两者
+        // 不会互相矛盾。
+        let url_preview_enabled = self.config.url_preview_enabled();
         self.insert_enabled_capability(&mut capabilities, "m.preview_url", url_preview_enabled);
         self.insert_enabled_capability(&mut capabilities, "io.element.msc4452.preview_url", url_preview_enabled);
 

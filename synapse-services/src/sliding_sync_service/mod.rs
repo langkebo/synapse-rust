@@ -13,6 +13,7 @@ use synapse_storage::SlidingSyncStoreApi;
 
 mod connections;
 mod extensions;
+mod extensions_sticky;
 mod filters;
 mod state;
 mod sync;

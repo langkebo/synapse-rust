@@ -8,8 +8,11 @@
 #   2026-10-02 实测两次"红进主干"，成因都不是"改错"而是"跑漏门禁"：
 #     * 416ece3c8 漏 `cargo fmt`（当时提交用了 --no-verify，把本可拦住它的 Stage 1 绕过了）；
 #     * cf845cb35 漏 `ruff format`（**旧 Stage 1 根本不覆盖 Python**，即便不绕过也拦不住）。
-#   故把 CI 的同名入口（fmt 棘轮 + scripts/quality/format_check.sh + 逐文件 aspell/markdownlint
-#   + 契约 gate）在提交前一次跑全 —— 本地判绿与 CI 判绿是同一个实现（AGENTS.md 铁律 2）。
+#   故把 CI 的同名入口（fmt 棘轮 + 逐文件 aspell/markdownlint + 契约面静态检查）
+#   在提交前一次跑全 —— 本地判绿与 CI 判绿是同一个实现（AGENTS.md 铁律 2）。
+#   P4-6 起 preflight 分快 / 慢档：`format_check.sh`（实测 204 s）、契约重生成链
+#   （26 s）、doc_credibility 守卫（含 cargo 编译）移入 `--slow`，由 CI 同名车道兜底；
+#   要本地全量复核用 `bash scripts/quality/preflight.sh --slow`。
 #
 # ⚠️ preflight 检查的是**整棵树 / 改动集**（含未跟踪新文件），不是"仅暂存内容"：这正是 CI 语义。
 #    它内部的 `cargo fmt --all` 会直接改工作区文件 —— 若它改动了文件，说明暂存内容已过期，

@@ -10,7 +10,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "total_routes": 978,
+  "total_routes": 970,
   "_meta": {
     "generated_by": "gen_route_table.py",
     "note": "本文件由 CI 自动生成，禁止手改。如需刷新: python3 scripts/api_test/gen_route_table.py"
@@ -194,6 +194,53 @@
       "registered_by": "app_service",
       "path_params": [
         "as_id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "DELETE",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "PUT",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id",
+        "txn_id"
       ],
       "query_params": [],
       "auth": null
@@ -962,6 +1009,14 @@
     },
     {
       "method": "GET",
+      "path": "/_matrix/client/v1/rtc/transports",
+      "registered_by": "assembly::create_router",
+      "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
       "path": "/_matrix/client/v1/spaces/{space_id}/hierarchy",
       "registered_by": "space",
       "path_params": [
@@ -1557,27 +1612,6 @@
       "query_params": [
         "redirectUrl",
         "redirect_url"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/v3/login/sso/redirect/cas",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "redirect_after"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/v3/login/sso/redirect/cas/callback",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "redirect_after",
-        "ticket"
       ],
       "auth": null
     },
@@ -7080,52 +7114,6 @@
       "auth": null
     },
     {
-      "method": "GET",
-      "path": "/_synapse/admin/v1/cas/services",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/admin/v1/cas/services",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "DELETE",
-      "path": "/_synapse/admin/v1/cas/services/{service_id}",
-      "registered_by": "cas",
-      "path_params": [
-        "service_id"
-      ],
-      "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/admin/v1/cas/users/{user_id}/attributes",
-      "registered_by": "cas",
-      "path_params": [
-        "user_id"
-      ],
-      "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/admin/v1/cas/users/{user_id}/attributes",
-      "registered_by": "cas",
-      "path_params": [
-        "user_id"
-      ],
-      "query_params": [],
-      "auth": null
-    },
-    {
       "method": "POST",
       "path": "/_synapse/admin/v1/cleanup/all",
       "registered_by": "admin::cleanup",
@@ -9582,86 +9570,6 @@
         "user_id"
       ],
       "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/login",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "gateway",
-        "renew",
-        "service"
-      ],
-      "auth": null
-    },
-    {
-      "method": "POST",
-      "path": "/_synapse/cas/login",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/logout",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "service"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/p3/serviceValidate",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "pgt_url",
-        "renew",
-        "service",
-        "ticket"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/proxy",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "pgt",
-        "target_service"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/proxyValidate",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "pgt_url",
-        "renew",
-        "service",
-        "ticket"
-      ],
-      "auth": null
-    },
-    {
-      "method": "GET",
-      "path": "/_synapse/cas/serviceValidate",
-      "registered_by": "cas",
-      "path_params": [],
-      "query_params": [
-        "pgt_url",
-        "renew",
-        "service",
-        "ticket"
-      ],
       "auth": null
     },
     {

@@ -4,7 +4,7 @@ token_manager.py — Matrix Access Token 管理器 (Week 2 Task 2)
 
 职责:
   - 从 config.yaml 读取 user/admin 凭据
-  - 调 /_matrix/client/r0/login 拿 user + admin token
+  - 调 /_matrix/client/v3/login 拿 user + admin token
   - 缓存 token 直到过期
   - 提供 get_user_token() / get_admin_token() 接口
 
@@ -140,8 +140,8 @@ class TokenManager:
     def _login(
         self, username: str, password: str, mfa_code: Optional[str] = None
     ) -> Optional[dict]:
-        """调 /_matrix/client/r0/login 拿 access_token + user_id."""
-        url = f"{self.base_url}/_matrix/client/r0/login"
+        """调 /_matrix/client/v3/login 拿 access_token + user_id."""
+        url = f"{self.base_url}/_matrix/client/v3/login"
         body: dict = {
             "identifier": {"type": "m.id.user", "user": username},
             "password": password,

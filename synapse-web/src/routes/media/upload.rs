@@ -67,6 +67,94 @@ pub(crate) fn ensure_local_media_server_name(ctx: &MediaContext, server_name: &s
 }
 
 // ---------------------------------------------------------------------------
+// Upload body spooling
+// ---------------------------------------------------------------------------
+
+/// Bytes kept from the head of the body so `infer` can sniff the MIME type.
+const SNIFF_PREFIX_BYTES: usize = 8192;
+
+/// A request body spooled to a temp file inside the media directory.
+struct SpooledUpload {
+    path: std::path::PathBuf,
+    size: usize,
+    /// Leading bytes of the body, for MIME sniffing only.
+    prefix: Vec<u8>,
+}
+
+/// Spool `body` to a temp file while counting bytes (P3-5).
+///
+/// The handlers used to extract `Bytes`, so a single upload held
+/// `max_upload_size` of heap and the peak scaled with concurrent uploads.
+/// Streaming keeps peak memory at one body chunk; the temp file lives in the
+/// media directory so committing it is a rename, not a second copy.
+///
+/// `max_upload_size` is enforced here because axum's `DefaultBodyLimit` only
+/// applies to body-collecting extractors.
+async fn spool_upload_body(ctx: &MediaContext, body: axum::body::Body) -> Result<SpooledUpload, ApiError> {
+    use futures::StreamExt as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    let limit = ctx.config.server.max_upload_size as usize;
+    let path = ctx.media_domain_service.new_upload_temp_path().await?;
+
+    let result = async {
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to create upload temp file: {e}")))?;
+        let mut stream = body.into_data_stream();
+        let mut size = 0usize;
+        let mut prefix: Vec<u8> = Vec::new();
+
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ApiError::bad_request(format!("Failed to read upload body: {e}")))?;
+            size = size.saturating_add(chunk.len());
+            if size > limit {
+                return Err(ApiError::too_large(format!(
+                    "Uploaded content exceeds the maximum allowed size of {limit} bytes"
+                )));
+            }
+            if prefix.len() < SNIFF_PREFIX_BYTES {
+                let take = (SNIFF_PREFIX_BYTES - prefix.len()).min(chunk.len());
+                prefix.extend_from_slice(&chunk[..take]);
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| ApiError::internal(format!("Failed to write upload temp file: {e}")))?;
+        }
+        file.flush().await.map_err(|e| ApiError::internal(format!("Failed to flush upload temp file: {e}")))?;
+        drop(file);
+
+        if size == 0 {
+            return Err(ApiError::bad_request("No file content provided".to_string()));
+        }
+        Ok(SpooledUpload { path: path.clone(), size, prefix })
+    }
+    .await;
+
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    result
+}
+
+/// Delete a spooled temp file after the store call failed (best effort).
+async fn discard_spooled(path: &std::path::Path) {
+    let _ = tokio::fs::remove_file(path).await;
+}
+
+/// MSC3806 content type used for the pre-store scan, from sniffed-or-declared MIME.
+fn scan_content_type(prefix: &[u8], declared: &str) -> (String, ContentType) {
+    let ct = infer::get(prefix).map_or(declared, |m| m.mime_type());
+    let kind = match ct {
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/svg+xml" => ContentType::MediaImage,
+        "video/mp4" | "video/webm" => ContentType::MediaVideo,
+        "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/flac" => ContentType::MediaAudio,
+        _ => ContentType::MediaFile,
+    };
+    (ct.to_string(), kind)
+}
+
+// ---------------------------------------------------------------------------
 // Upload common helpers
 // ---------------------------------------------------------------------------
 
@@ -76,7 +164,7 @@ pub(crate) async fn upload_media_common(
     user_id: &str,
     params: &UploadQuery,
     headers: &HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     let content_type = params
         .content_type
@@ -86,33 +174,38 @@ pub(crate) async fn upload_media_common(
         .unwrap_or("application/octet-stream");
 
     let filename = parse_upload_filename(headers, params);
-    let content_bytes = body.to_vec();
+    let spooled = spool_upload_body(ctx, body).await?;
 
-    if content_bytes.is_empty() {
-        return Err(ApiError::bad_request("No file content provided".to_string()));
-    }
+    let (ct, content_type_enum) = scan_content_type(&spooled.prefix, content_type);
 
     // MSC3806: scan the media before storing — fail-closed: any scanner
     // error blocks the upload with M_CONTENT_SCAN_FAILED (502).
-    let ct = infer::get(&content_bytes).map_or(content_type, |m| m.mime_type());
-    let content_type_enum = match ct {
-        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/svg+xml" => ContentType::MediaImage,
-        "video/mp4" | "video/webm" => ContentType::MediaVideo,
-        "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/flac" => ContentType::MediaAudio,
-        _ => ContentType::MediaFile,
+    // Disabled ⇒ pass-through; enabled ⇒ the scanner needs the whole payload,
+    // so only then do we read the spooled file back.
+    let scan_payload = if ctx.content_scanner.is_enabled() {
+        tokio::fs::read(&spooled.path)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to read upload temp file: {e}")))?
+    } else {
+        Vec::new()
     };
-    // Disabled ⇒ pass-through; enabled ⇒ fail-closed on scanner errors and
-    // refuse a `safe: false` verdict (see `content_scanner::scan_when_enabled`).
     synapse_services::content_scanner::scan_when_enabled(
         ctx.content_scanner.as_ref(),
         ctx.metrics.as_ref(),
         user_id,
-        content_bytes.clone(),
+        scan_payload,
         content_type_enum,
     )
     .await?;
 
-    Ok(Json(ctx.media_domain_service.upload_media(user_id, &content_bytes, content_type, filename.as_deref()).await?))
+    let response = ctx
+        .media_domain_service
+        .upload_media_from_file(user_id, spooled.path.clone(), spooled.size, &ct, filename.as_deref())
+        .await;
+    if response.is_err() {
+        discard_spooled(&spooled.path).await;
+    }
+    Ok(Json(response?))
 }
 
 /// See [`upload_media_with_id_common`].
@@ -123,7 +216,7 @@ pub(crate) async fn upload_media_with_id_common(
     media_id: &str,
     params: &UploadQuery,
     headers: &HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     if server_name != ctx.server_name {
         return Err(ApiError::bad_request(format!("server_name must match local server: {}", ctx.server_name)));
@@ -137,34 +230,35 @@ pub(crate) async fn upload_media_with_id_common(
         .unwrap_or("application/octet-stream");
 
     let filename = parse_upload_filename(headers, params);
-    let content_bytes = body.to_vec();
+    let spooled = spool_upload_body(ctx, body).await?;
 
-    if content_bytes.is_empty() {
-        return Err(ApiError::bad_request("No file content provided".to_string()));
-    }
+    let (ct, content_type_enum) = scan_content_type(&spooled.prefix, content_type);
 
     // MSC3806: scan the media before storing — fail-closed.
-    let ct = infer::get(&content_bytes).map_or(content_type, |m| m.mime_type());
-    let content_type_enum = match ct {
-        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/svg+xml" => ContentType::MediaImage,
-        "video/mp4" | "video/webm" => ContentType::MediaVideo,
-        "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/flac" => ContentType::MediaAudio,
-        _ => ContentType::MediaFile,
+    let scan_payload = if ctx.content_scanner.is_enabled() {
+        tokio::fs::read(&spooled.path)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to read upload temp file: {e}")))?
+    } else {
+        Vec::new()
     };
     synapse_services::content_scanner::scan_when_enabled(
         ctx.content_scanner.as_ref(),
         ctx.metrics.as_ref(),
         media_id,
-        content_bytes.clone(),
+        scan_payload,
         content_type_enum,
     )
     .await?;
 
-    Ok(Json(
-        ctx.media_domain_service
-            .upload_media_with_id(user_id, media_id, &content_bytes, content_type, filename.as_deref())
-            .await?,
-    ))
+    let response = ctx
+        .media_domain_service
+        .upload_media_with_id_from_file(user_id, media_id, spooled.path.clone(), spooled.size, &ct, filename.as_deref())
+        .await;
+    if response.is_err() {
+        discard_spooled(&spooled.path).await;
+    }
+    Ok(Json(response?))
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +271,7 @@ pub(crate) async fn upload_media_v3(
     auth_user: AuthenticatedUser,
     MatrixQuery(params): MatrixQuery<UploadQuery>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     upload_media_common(&ctx, &auth_user.user_id, &params, &headers, body).await
 }
@@ -188,7 +282,7 @@ pub(crate) async fn upload_media_v1(
     auth_user: AuthenticatedUser,
     MatrixQuery(params): MatrixQuery<UploadQuery>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     upload_media_common(&ctx, &auth_user.user_id, &params, &headers, body).await
 }
@@ -200,7 +294,7 @@ pub(crate) async fn upload_media_with_id(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(params): MatrixQuery<UploadQuery>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     upload_media_with_id_common(&ctx, &auth_user.user_id, &server_name, &media_id, &params, &headers, body).await
 }

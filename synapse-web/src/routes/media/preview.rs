@@ -63,13 +63,13 @@ pub(crate) async fn preview_url(
     MatrixQuery(params): MatrixQuery<PreviewUrlParams>,
 ) -> Result<Json<Value>, ApiError> {
     // P2-11: MSC4452 endpoint-level 403 enforcement (Synapse v1.154 #19715).
-    // When the `io.element.msc4452.preview_url` capability is disabled
-    // (controlled by `config.experimental.msc4452_enabled`, default false),
-    // the preview_url endpoint MUST return 403 Forbidden, matching the
-    // capability declaration in capability_governance.rs. This is a
-    // capability-driven feature gate, not a permission check — fail-closed
-    // when the feature is off.
-    if !ctx.config.experimental.msc4452_enabled {
+    // When URL previews are disabled, the preview_url endpoint MUST return 403,
+    // matching the `m.preview_url` / `io.element.msc4452.preview_url` capability
+    // declaration. P2-2: both sides read `Config::url_preview_enabled()`, so the
+    // upstream `media.url_preview_enabled` switch and the legacy
+    // `experimental.msc4452_enabled` cannot disagree. This is a capability-driven
+    // feature gate, not a permission check — fail-closed when the feature is off.
+    if !ctx.config.url_preview_enabled() {
         return Err(ApiError::forbidden("URL preview is disabled (MSC4452 not enabled)".to_string()));
     }
 

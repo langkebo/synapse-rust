@@ -209,21 +209,29 @@ python3 scripts/api_test/schemathesis_authenticated_test.py --limit 10 --max-cas
 **目标**: 探活 localhost:8008 活服务器,采集 2xx 响应 JSON 结构 → 补进 OpenAPI spec 的 `responses.200.schema`。
 
 ```bash
-# 探测所有无 path param 的 GET 端点,补 response schema
+# 采集并改写 OpenAPI spec
 python3 scripts/api_test/probe_responses.py
+# 只刷新 response_schemas.json（--check 的参照基线），不改 spec
+python3 scripts/api_test/probe_responses.py --record-only
+# 新鲜度门禁：重采存档里的路由并比对，漂移即红（preflight.sh 已接入）
+python3 scripts/api_test/probe_responses.py --check
 ```
 
 **原理**:
-1. 从 `docs/openapi/client.yaml` 读所有 GET 端点,过滤无 path param 且非 unstable 的 (138 个)
+1. 从 `docs/openapi/client.yaml` 读所有 GET 端点，过滤无 path param 且非 unstable 的
 2. 根据 spec `security` 字段决定是否带 token — 公开端点不带,需要认证端点带
-3. 逐端点发 curl 请求,采集 200 响应 JSON → 用 `infer_schema()` 转 JSON Schema
+3. 逐端点发 curl 请求，采集 200 响应 JSON → 用 `infer_schema()` 转 JSON Schema
 4. 更新 spec 的 `responses.200.content.application/json.schema`
-5. `scripts/api_test/response_schemas.json` 存档原始采集结果
+5. `scripts/api_test/response_schemas.json` 存档原始采集结果（`--check` 的基线）
 
-**当前成果**:
-- 107/138 GET 端点探到 2xx 响应,补上精确 JSON Schema
-- Schema 包含真实字段名 (如 `sync.next_batch`, `devices[].last_seen_ts` 等)
-- 31 个端点返回 4xx (SAML/SSO 禁用、需 query param、需要管理员权限等)
+**`--check` 的判据**：逐条比对 `status` 与归一化后的响应结构签名（`schema_signature()`，
+刻意忽略 `required` —— 它随样本里哪个键恰好存在浮动）。无活服务器 / 缺 `curl` 或
+PyYAML 时打印 `SKIP` 并退出 0（显式跳过，不允许静默通过）；有新可探测路由但存档没跟上
+也算漂移。
+
+**当前成果（2026-11-21 重采）**: 51 个可探测 GET 端点（spec 已全部迁到 `/v3` 前缀，
+旧存档里的 `/r0` 路径随之作废）；7 个 2xx、44 个 4xx（SAML/SSO 禁用、需 query param、
+需管理员权限，或本机未提供测试账号 token 导致 401）。
 
 **关键技术问题**:
 - **YAML alias 污染**: 原始 spec 用 YAML anchors/aliases 共享 `responses.200` 对象 → 修一个等于修全部。

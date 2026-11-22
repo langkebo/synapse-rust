@@ -55,6 +55,8 @@ pub mod feature_flags;
 /// 测试替身，不得进入默认构建产物（RD-08）：与 [`test_mocks`] 同一道门禁。
 #[cfg(any(test, feature = "test-utils"))]
 pub mod federation_test_keys;
+/// Module `file_hash`.
+pub mod file_hash;
 /// Module `friend_shard`.
 pub mod friend_shard;
 /// Module `health`.
@@ -130,6 +132,8 @@ pub mod test_schema_guard;
 /// behind `test-utils` together with the janitor it drives.
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_schema_orphans;
+/// Module `thread_cpu_metrics`.
+pub mod thread_cpu_metrics;
 /// Module `time`.
 pub mod time;
 /// Module `tracing`.
@@ -215,6 +219,8 @@ pub use feature_flags::{
 pub use federation_test_keys::{
     generate_federation_test_keypair, sign_federation_request, verify_federation_signature, FederationTestKeypair,
 };
+/// Re-exported item.
+pub use file_hash::content_hash_file;
 /// Re-exported item.
 pub use friend_shard::{shard_for_user_id, shard_to_state_key, sort_letter_for};
 /// Re-exported item.

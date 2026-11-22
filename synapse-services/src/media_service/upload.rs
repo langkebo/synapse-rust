@@ -1,0 +1,378 @@
+//! Upload storage: buffered and spooled payloads, temp-file ownership, and the
+//! single place that stores bytes under a known id.
+//!
+//! Split out of [`super`] so the streaming (P3-5) surface, the temp-file guard,
+//! and `store_media_payload` stay together; the parent keeps the type definition
+//! and every non-upload method.
+
+use synapse_common::*;
+
+use super::MediaService;
+
+impl MediaService {
+    /// See [`upload_media`], for content the HTTP layer has already spooled to
+    /// `temp_path` inside the media directory.
+    ///
+    /// The spooled file is owned by this call: it is renamed into place on
+    /// success and deleted on every failure path.
+    pub async fn upload_media_from_file(
+        &self,
+        user_id: &str,
+        temp_path: std::path::PathBuf,
+        size: usize,
+        content_type: &str,
+        filename: Option<&str>,
+    ) -> ApiResult<serde_json::Value> {
+        let media_id = random_string(32);
+        self.store_media_payload(
+            user_id,
+            &media_id,
+            UploadPayload::Spooled { path: temp_path, size },
+            content_type,
+            filename,
+        )
+        .await
+    }
+
+    /// See [`upload_media_with_id`], for content the HTTP layer has already
+    /// spooled to `temp_path`.
+    ///
+    /// Same ownership contract as [`upload_media_from_file`]: the spooled file
+    /// is renamed into place on success and deleted on every failure path.
+    pub async fn upload_media_with_id_from_file(
+        &self,
+        user_id: &str,
+        media_id: &str,
+        temp_path: std::path::PathBuf,
+        size: usize,
+        content_type: &str,
+        filename: Option<&str>,
+    ) -> ApiResult<serde_json::Value> {
+        Self::validate_media_id(media_id)?;
+        self.store_media_payload(
+            user_id,
+            media_id,
+            UploadPayload::Spooled { path: temp_path, size },
+            content_type,
+            filename,
+        )
+        .await
+    }
+
+    /// Reserve a unique temp path *inside* the media directory, so the later
+    /// rename into place stays on one filesystem (atomic, no second copy).
+    pub async fn new_upload_temp_path(&self) -> ApiResult<std::path::PathBuf> {
+        self.ensure_media_dir().await?;
+        Ok(self.media_path.join(format!(".upload-{}.tmp", random_string(16))))
+    }
+
+    pub(super) async fn store_media_with_id(
+        &self,
+        user_id: &str,
+        media_id: &str,
+        content: &[u8],
+        content_type: &str,
+        filename: Option<&str>,
+    ) -> ApiResult<serde_json::Value> {
+        self.store_media_payload(user_id, media_id, UploadPayload::Buffered(content), content_type, filename).await
+    }
+
+    /// Create the media directory if it is missing.
+    async fn ensure_media_dir(&self) -> ApiResult<()> {
+        if tokio::fs::try_exists(&self.media_path).await.unwrap_or(false) {
+            return Ok(());
+        }
+        ::tracing::warn!(
+            media_path = %self.media_path.display(),
+            "Media path does not exist, attempting to create"
+        );
+        if let Err(e) = tokio::fs::create_dir_all(&self.media_path).await {
+            ::tracing::error!(
+                media_path = %self.media_path.display(),
+                error = %e,
+                "Failed to create media directory"
+            );
+            return Err(ApiError::internal("An internal error occurred".to_string()));
+        }
+        Ok(())
+    }
+
+    async fn store_media_payload(
+        &self,
+        user_id: &str,
+        media_id: &str,
+        payload: UploadPayload<'_>,
+        content_type: &str,
+        filename: Option<&str>,
+    ) -> ApiResult<serde_json::Value> {
+        let size = payload.size();
+        // Deletes the spooled temp file if anything below returns early; the
+        // successful rename into place disarms it.
+        let mut spooled_guard = match &payload {
+            UploadPayload::Spooled { path, .. } => Some(SpooledTempFileGuard(Some(path.clone()))),
+            UploadPayload::Buffered(_) => None,
+        };
+        let extension = Self::get_extension_from_content_type(content_type);
+        let file_name = if let Some(fname) = filename {
+            let safe: String = fname
+                .chars()
+                .filter(|c: &char| !c.is_control() && *c != '\0' && *c != '/' && *c != '\\')
+                .take(200)
+                .collect::<String>();
+            if safe.is_empty() {
+                format!("{media_id}.{extension}")
+            } else {
+                format!("{media_id}_{safe}")
+            }
+        } else {
+            format!("{media_id}.{extension}")
+        };
+        let file_path = self.media_path.join(&file_name);
+        let media_path_display = self.media_path.display().to_string();
+
+        ::tracing::info!(
+            media_id = %media_id,
+            user_id = %user_id,
+            file_name = %file_name,
+            content_type = %content_type,
+            size = size,
+            file_path = %file_path.display(),
+            "Uploading media"
+        );
+
+        self.ensure_media_dir().await?;
+
+        if self.find_media_file_name(media_id).await?.is_some() {
+            return Err(ApiError::conflict(format!("Media ID already exists: {media_id}")));
+        }
+
+        // Hash-level automatic quarantine (U-3 §6.2 item 2). Upstream Synapse
+        // (`media_repository.py`, release-v1.161) computes this hash on the
+        // write path and asks `store.get_is_hash_quarantined`; a hit means this
+        // upload is written straight into the quarantined state, so byte-
+        // identical content never needs a second scanner round-trip.
+        let content_hash = match &payload {
+            UploadPayload::Buffered(content) => synapse_common::content_hash(content),
+            UploadPayload::Spooled { path, .. } => {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || synapse_common::content_hash_file(&path))
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Hash task panicked", e))?
+                    .map_err(|e| ApiError::internal(format!("Failed to hash uploaded content: {e}")))?
+            }
+        };
+        let hash_quarantined = match &self.admin_media_storage {
+            Some(storage) => storage.get_is_hash_quarantined(&content_hash).await.map_err(|e| {
+                // Fail-closed: if the quarantine ruling cannot be read, store
+                // nothing. Treating a DB error as "not quarantined" would turn
+                // an outage into a quarantine bypass.
+                ::tracing::error!(
+                    media_id = %media_id,
+                    user_id = %user_id,
+                    content_hash = %content_hash,
+                    error = %e,
+                    "Hash-quarantine lookup failed; refusing upload (fail-closed)"
+                );
+                ApiError::internal("An internal error occurred".to_string())
+            })?,
+            // Metadata storage disabled ⇒ quarantine bookkeeping is disabled,
+            // exactly as before this change.
+            None => false,
+        };
+
+        // Clone the path into the blocking task so the original stays available
+        // for the fail-closed cleanup below.
+        let file_path_for_write = file_path.clone();
+        let write_result: Result<(), std::io::Error> = match payload {
+            UploadPayload::Buffered(content) => {
+                let content_vec = content.to_vec();
+                tokio::task::spawn_blocking(move || std::fs::write(&file_path_for_write, content_vec))
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Write task panicked", e))?
+            }
+            // The HTTP layer already wrote the body to a temp file in this same
+            // directory, so committing it is a rename rather than a second copy.
+            UploadPayload::Spooled { path, .. } => {
+                tokio::task::spawn_blocking(move || std::fs::rename(&path, &file_path_for_write))
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Write task panicked", e))?
+            }
+        };
+
+        if let Err(e) = write_result {
+            ::tracing::error!(
+                media_id = %media_id,
+                user_id = %user_id,
+                file_name = %file_name,
+                content_type = %content_type,
+                size = size,
+                error = %e,
+                "Failed to save media file"
+            );
+
+            let error_msg = match e.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    format!(
+                        "Permission denied writing to media directory. Please run: chmod 755 {media_path_display} && chown -R synapse:synapse {media_path_display}"
+                    )
+                }
+                std::io::ErrorKind::NotFound => {
+                    format!("Media directory not found: {media_path_display}")
+                }
+                std::io::ErrorKind::StorageFull => "Storage full. Please free up disk space.".to_string(),
+                _ => format!("Failed to save media: {e}"),
+            };
+
+            return Err(ApiError::internal(error_msg));
+        }
+
+        if let Some(guard) = spooled_guard.as_mut() {
+            guard.disarm();
+        }
+
+        ::tracing::info!(
+            media_id = %media_id,
+            user_id = %user_id,
+            file_name = %file_name,
+            content_type = %content_type,
+            size = size,
+            "Saved media file"
+        );
+
+        if let Some(storage) = &self.admin_media_storage {
+            let now = current_timestamp_millis();
+            // Known-quarantined content is still stored (upstream semantics),
+            // but the row is written directly in the quarantined state so the
+            // download path blocks it.
+            let quarantine_status = hash_quarantined.then_some("quarantined");
+            let upsert_result = storage
+                .upsert_media_metadata(
+                    media_id,
+                    &self.server_name,
+                    content_type,
+                    filename.unwrap_or(&file_name),
+                    size as i64,
+                    user_id,
+                    now,
+                    Some(&content_hash),
+                    quarantine_status,
+                )
+                .await;
+
+            if let Err(e) = upsert_result {
+                if hash_quarantined {
+                    // `download_media` reads the file straight off disk and the
+                    // quarantine check returns `false` for a missing row, so an
+                    // orphaned file here would be served to non-admin users.
+                    // Remove it and refuse the upload instead of failing open.
+                    if let Err(cleanup_error) = tokio::fs::remove_file(&file_path).await {
+                        ::tracing::error!(
+                            media_id = %media_id,
+                            file_path = %file_path.display(),
+                            error = %cleanup_error,
+                            "Failed to remove quarantined media file after metadata write failure"
+                        );
+                    }
+                    ::tracing::error!(
+                        media_id = %media_id,
+                        user_id = %user_id,
+                        content_hash = %content_hash,
+                        error = %e,
+                        "Hash is quarantined but its metadata row could not be written; refusing upload"
+                    );
+                    return Err(ApiError::internal("An internal error occurred".to_string()));
+                }
+
+                ::tracing::warn!(
+                    media_id = %media_id,
+                    user_id = %user_id,
+                    file_name = %file_name,
+                    content_type = %content_type,
+                    error = %e,
+                    "Failed to store media metadata in DB"
+                );
+            }
+        }
+
+        if hash_quarantined {
+            ::tracing::warn!(
+                media_id = %media_id,
+                user_id = %user_id,
+                content_hash = %content_hash,
+                "Upload matched an already-quarantined content hash; stored in quarantined state without scanning"
+            );
+            if let Some(metrics) = &self.metrics {
+                metrics.inc_counter("media_hash_quarantine_uploads_total");
+            }
+        }
+
+        if let Some(queue) = &self.task_queue {
+            let job = BackgroundJob::ProcessMedia { file_id: file_name.clone() };
+            if let Err(e) = queue.submit(job).await {
+                ::tracing::warn!(
+                    media_id = %media_id,
+                    user_id = %user_id,
+                    file_name = %file_name,
+                    error = %e,
+                    "Failed to submit media processing task"
+                );
+            } else {
+                ::tracing::info!(media_id = %media_id, file_name = %file_name, "Submitted media processing task");
+            }
+        }
+
+        let media_url = synapse_common::media_locator::MediaLocator {
+            server_name: self.server_name.clone(),
+            media_id: media_id.to_string(),
+        }
+        .to_mxc_url();
+
+        Ok(serde_json::json!({
+            "content_uri": media_url,
+            "media_id": media_id
+        }))
+    }
+}
+
+/// Where the bytes of an incoming upload live when they reach the storage layer.
+enum UploadPayload<'a> {
+    /// Fully buffered content: the in-memory API (`upload_media`), voice
+    /// messages, and tests.
+    Buffered(&'a [u8]),
+    /// Spooled to a temp file in the media directory by the HTTP layer, which is
+    /// what keeps peak memory flat instead of `max_upload_size`-sized.
+    Spooled { path: std::path::PathBuf, size: usize },
+}
+
+impl UploadPayload<'_> {
+    fn size(&self) -> usize {
+        match self {
+            Self::Buffered(content) => content.len(),
+            Self::Spooled { size, .. } => *size,
+        }
+    }
+}
+
+/// Deletes a spooled temp file unless the upload committed it (renamed into place).
+struct SpooledTempFileGuard(Option<std::path::PathBuf>);
+
+impl SpooledTempFileGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SpooledTempFileGuard {
+    fn drop(&mut self) {
+        let Some(path) = self.0.take() else { return };
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                ::tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "Failed to remove spooled upload temp file"
+                );
+            }
+        }
+    }
+}

@@ -382,7 +382,7 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 ```
 
 可用功能名称（与 Cargo feature flags 一致）：
-`friends`, `voice-extended`, `saml-sso`, `cas-sso`,
+`friends`, `voice-extended`, `saml-sso`,
 `beacons`, `voip-tracking`, `widgets`, `server-notifications`,
 `burn-after-read`, `privacy-ext`, `external-services`
 

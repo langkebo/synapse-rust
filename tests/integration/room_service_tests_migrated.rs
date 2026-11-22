@@ -12,6 +12,7 @@ use synapse_rust::common::Validator;
 use synapse_services::application_service::{ApplicationServiceManager, ApplicationServiceScheduler};
 use synapse_services::room::service::{CreateRoomConfig, RoomService};
 use synapse_services::room::summary::RoomSummaryService;
+use synapse_services::room::UPGRADE_MIGRATED_STATE_TYPES;
 use synapse_storage::application_service::{ApplicationServiceStorage, RegisterApplicationServiceRequest};
 use synapse_storage::event::EventStorage;
 use synapse_storage::membership::RoomMemberStorage;
@@ -132,6 +133,9 @@ fn build_room_service(
         cache,
         key_rotation_storage: None,
         db_pool: None,
+        // P2-3: real storage, so the join path's device-list bump is exercised
+        // rather than silently skipped by a `None` seam.
+        device_list_storage: Some(Arc::new(synapse_storage::device::DeviceStorage::new(pool))),
         policy_service: None,
         invite_policy_gate,
         // No third-party rules are registered in these tests, so the gate takes
@@ -374,6 +378,54 @@ async fn test_join_room_enqueues_appservice_membership_event() {
         .count();
 
     assert_eq!(after_member_events, before_member_events + 1);
+}
+
+/// P2-3: a member transitioning to `join` must bump their `device_lists_stream`
+/// entry. `/sync` filters that table by shared rooms, so without the bump a user
+/// who uploaded keys *before* joining is invisible to peers whose sync tokens
+/// are already past the upload — their clients never fetch the new member's keys
+/// and E2EE messages from the joiner cannot be decrypted (upstream #20487).
+#[tokio::test]
+async fn test_join_records_device_list_change_for_new_member() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let alice_name = format!("alice_{id}");
+    let bob_id = format!("@bob_{id}:localhost");
+    let bob_name = format!("bob_{id}");
+    create_test_user(&pool, &alice_id, &alice_name).await;
+    create_test_user(&pool, &bob_id, &bob_name).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service(&pool, cache);
+
+    let room_val = room_service
+        .lifecycle
+        .create_room(&alice_id, CreateRoomConfig { visibility: Some("public".to_string()), ..Default::default() })
+        .await
+        .expect("room creation should succeed");
+    let room_id = room_val["room_id"].as_str().expect("room_id should be present");
+
+    let device_storage = synapse_storage::device::DeviceStorage::new(&pool);
+    let before = device_storage
+        .get_max_device_list_stream_id_for_user(&bob_id)
+        .await
+        .expect("device list stream id should load");
+
+    room_service.membership.join_room(room_id, &bob_id).await.expect("join_room should succeed");
+
+    let after = device_storage
+        .get_max_device_list_stream_id_for_user(&bob_id)
+        .await
+        .expect("device list stream id should load");
+    assert!(after > before, "the join must record a new device-list change for the joiner");
+
+    let changed = device_storage
+        .get_device_list_changed_users(before, after, &alice_id)
+        .await
+        .expect("changed users should load");
+    assert!(changed.contains(&bob_id), "alice's sync must report bob's device list as changed: {changed:?}");
 }
 
 #[tokio::test]
@@ -906,6 +958,149 @@ async fn test_upgrade_room_invites_all_former_local_members() {
         assert!(
             memberships.iter().any(|m| m.user_id == *former),
             "former member {former} should be invited to replacement room {new_room_id}"
+        );
+    }
+}
+
+/// Regression test for P1-1 (`D-100` deleted the old `copy_room_state` and
+/// nothing replaced it): the replacement room must inherit the old room's
+/// user-visible state. Pre-fix every upgrade passed `preset: private_chat` and
+/// copied nothing, so a public room came back invite-only and space type /
+/// avatar / guest access were lost.
+#[tokio::test]
+async fn test_upgrade_room_inherits_join_rules_and_state() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let alice_name = format!("alice_{id}");
+    create_test_user(&pool, &alice_id, &alice_name).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service(&pool, cache.clone());
+
+    let config = CreateRoomConfig {
+        room_version: Some("12".to_string()),
+        preset: Some("public_chat".to_string()),
+        name: Some("Old Name".to_string()),
+        initial_state: Some(vec![
+            json!({
+                "type": "m.room.avatar",
+                "state_key": "",
+                "content": { "url": "mxc://localhost/old-avatar" },
+            }),
+            json!({
+                "type": "m.room.guest_access",
+                "state_key": "",
+                "content": { "guest_access": "can_join" },
+            }),
+        ]),
+        ..Default::default()
+    };
+    let room_val = room_service.lifecycle.create_room(&alice_id, config).await.unwrap();
+    let old_room_id = room_val["room_id"].as_str().unwrap().to_string();
+
+    let new_room_id =
+        room_service.upgrade_room(&old_room_id, "12", &alice_id, &[]).await.expect("upgrade_room should succeed");
+
+    // `rooms.join_rule` follows the copied `m.room.join_rules` (create.rs's
+    // `initial_join_rule`), so both the state event and the row agree.
+    let new_room = room_service.get_room(&new_room_id).await.expect("new room should exist");
+    assert_eq!(new_room["join_rule"], "public", "a public room must not become invite-only on upgrade, got {new_room}");
+
+    let event_storage = EventStorage::new(&pool, "localhost".to_string());
+    let state = event_storage.get_state_events(&new_room_id).await.expect("state read");
+    let content_of = |event_type: &str| {
+        state.iter().find(|e| e.event_type.as_deref() == Some(event_type)).map(|e| e.content.clone())
+    };
+
+    assert_eq!(
+        content_of("m.room.join_rules").and_then(|c| c.get("join_rule").cloned()),
+        Some(json!("public")),
+        "join rules must be copied"
+    );
+    assert_eq!(
+        content_of("m.room.avatar").and_then(|c| c.get("url").cloned()),
+        Some(json!("mxc://localhost/old-avatar")),
+        "avatar must be copied"
+    );
+    assert_eq!(
+        content_of("m.room.guest_access").and_then(|c| c.get("guest_access").cloned()),
+        Some(json!("can_join")),
+        "guest access must be copied"
+    );
+}
+
+/// §10.3-2 防回归：`UPGRADE_MIGRATED_STATE_TYPES` 是「房间升级要转移哪些状态」的
+/// 单一真相源。本用例遍历该清单，为每一种类型在原房间写一条带唯一探针的状态，
+/// 升级后逐条断言新房间里该类型仍存在、且内容就是原房间那一条。
+///
+/// 这样新增一个类型而 `upgrade_room` 没有真的复制它 ⇒ 这里直接红；反之从清单里
+/// 删掉某一项，覆盖也随之少一项，判据不会静默缩小。
+#[tokio::test]
+async fn test_upgrade_transfers_every_listed_state_type() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let alice_name = format!("alice_{id}");
+    create_test_user(&pool, &alice_id, &alice_name).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    // Production wires the event writer through `GraphMetadataWriter`, which is
+    // what persists `event_edges`. The raw `EventStorage` writer does not, so
+    // every event would look like a DAG tip and `upgrade_room`'s join would
+    // appear to fork the creation chain — an artifact of the test harness.
+    let room_service = create_room_service_with_finalizing_writer(&pool, cache.clone());
+
+    // 每种类型都带同一个探针字段，用来证明复制的是「原房间那一条」而不是默认值。
+    let seeded: Vec<serde_json::Value> = UPGRADE_MIGRATED_STATE_TYPES
+        .iter()
+        .map(|event_type| {
+            let mut content = json!({ "com.hula.upgrade_probe": event_type });
+            let state_key = match *event_type {
+                // 带状态键的类型给出非空键，其余用空串。
+                "m.space.child" | "m.space.parent" | "m.rtc.slot" => format!("key-{event_type}"),
+                _ => String::new(),
+            };
+            match *event_type {
+                // create 路径会读取 join_rule 回写 `rooms.join_rule`，给一个合法值。
+                "m.room.join_rules" => content["join_rule"] = json!("public"),
+                "m.room.guest_access" => content["guest_access"] = json!("can_join"),
+                "m.room.history_visibility" => content["history_visibility"] = json!("world_readable"),
+                "m.room.encryption" => content["algorithm"] = json!("m.megolm.v1.aes-sha2"),
+                "m.room.server_acl" => content["allow"] = json!(["*"]),
+                "m.room.avatar" => content["url"] = json!("mxc://localhost/upgrade-avatar"),
+                "m.space.child" | "m.space.parent" => content["via"] = json!(["localhost"]),
+                _ => {}
+            }
+            json!({ "type": event_type, "state_key": state_key, "content": content })
+        })
+        .collect();
+
+    let config = CreateRoomConfig {
+        room_version: Some("12".to_string()),
+        preset: Some("public_chat".to_string()),
+        initial_state: Some(seeded),
+        ..Default::default()
+    };
+    let room_val = room_service.lifecycle.create_room(&alice_id, config).await.unwrap();
+    let old_room_id = room_val["room_id"].as_str().unwrap().to_string();
+
+    let new_room_id =
+        room_service.upgrade_room(&old_room_id, "12", &alice_id, &[]).await.expect("upgrade_room should succeed");
+
+    let event_storage = EventStorage::new(&pool, "localhost".to_string());
+    let state = event_storage.get_state_events(&new_room_id).await.expect("state read");
+
+    for event_type in UPGRADE_MIGRATED_STATE_TYPES {
+        let event = state.iter().find(|e| e.event_type.as_deref() == Some(event_type)).unwrap_or_else(|| {
+            panic!("upgrade dropped `{event_type}`: UPGRADE_MIGRATED_STATE_TYPES 列了它，新房间里却没有")
+        });
+        assert_eq!(
+            event.content.get("com.hula.upgrade_probe").and_then(|v| v.as_str()),
+            Some(event_type),
+            "`{event_type}` 被复制了，但内容不是原房间那一条"
         );
     }
 }

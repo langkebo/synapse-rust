@@ -405,6 +405,7 @@ fn test_top_level_inline_manifest_contributes_routes_to_default_profile() {
         "/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device",
         "/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device/status",
         "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",
+        "/_matrix/client/v1/rtc/transports",
         "/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}",
     ];
 

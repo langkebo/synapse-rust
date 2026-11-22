@@ -1,6 +1,9 @@
 /// The `chunked_upload` module.
 pub mod chunked_upload;
 
+mod download;
+mod upload_source;
+
 pub use chunked_upload::{ChunkedUploadService, CompleteUploadRequest};
 
 // Media domain group — re-exports media_service types under `media::`.
@@ -19,6 +22,8 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::random_string;
 use synapse_common::ApiError;
 use synapse_storage::media_quota::{QuotaCheckResult, QuotaRejection};
+
+use upload_source::UploadSource;
 
 /// The `MediaFinalizationResponse` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,31 +350,15 @@ impl MediaDomainService {
         content_type: &str,
         filename: Option<&str>,
     ) -> Result<Value, ApiError> {
-        self.upload_media_with_id_accounted(user_id, media_id, content, content_type, filename, None).await
-    }
-
-    /// The only place that stores a file under a known id **and** bills it.
-    ///
-    /// FUNC-03: keeping the quota check and the usage record together means a new
-    /// upload path cannot store bytes without being billed.
-    async fn upload_media_with_id_accounted(
-        &self,
-        user_id: &str,
-        media_id: &str,
-        content: &[u8],
-        content_type: &str,
-        filename: Option<&str>,
-        exclude_upload_id: Option<&str>,
-    ) -> Result<Value, ApiError> {
-        let file_size = content.len() as i64;
-        self.ensure_upload_allowed(user_id, file_size, exclude_upload_id).await?;
-
-        let response =
-            self.media_service.upload_media_with_id(user_id, media_id, content, content_type, filename).await?;
-
-        self.record_upload_usage(user_id, media_id, file_size, content_type).await;
-
-        Ok(response)
+        self.upload_media_with_id_accounted(
+            user_id,
+            media_id,
+            UploadSource::Buffered(content),
+            content_type,
+            filename,
+            None,
+        )
+        .await
     }
 
     /// See [`start_chunked_upload`].
@@ -428,7 +417,7 @@ impl MediaDomainService {
             .upload_media_with_id_accounted(
                 user_id,
                 &media_id,
-                &completed.data,
+                UploadSource::Buffered(&completed.data),
                 content_type,
                 completed.filename.as_deref(),
                 Some(upload_id),
@@ -503,84 +492,6 @@ impl MediaDomainService {
         let headers = build_media_response_headers(content_type, content.len(), response_filename);
 
         Ok(MediaResponsePayload { content, headers })
-    }
-
-    /// Stream-oriented variant of [`download_media`].
-    ///
-    /// Instead of reading the entire file into a `Vec<u8>`, this method opens
-    /// the file with `tokio::fs::File` and returns a [`MediaStreamPayload`]
-    /// containing the file handle plus pre-built HTTP headers.  The web layer
-    /// converts the handle to a streaming HTTP body, avoiding OOM on large
-    /// media downloads.
-    ///
-    /// Content-type is resolved from stored metadata when available; otherwise
-    /// a small prefix (first 1 KB) is read for magic-byte detection and the
-    /// file is seeked back to position 0 before returning.
-    pub async fn download_media_stream(
-        &self,
-        server_name: &str,
-        media_id: &str,
-        response_filename: Option<&str>,
-    ) -> Result<MediaStreamPayload, ApiError> {
-        let file_path = self
-            .media_service
-            .get_media_file_path(server_name, media_id)
-            .await
-            .ok_or_else(|| ApiError::not_found("Media not found".to_string()))?;
-
-        let file = tokio::fs::File::open(&file_path).await.map_err(|e| {
-            // A concurrent delete between path resolution and open is a
-            // legitimate "gone" condition, not a server fault.
-            if e.kind() == std::io::ErrorKind::NotFound {
-                ApiError::not_found("Media not found".to_string())
-            } else {
-                ApiError::internal(format!("Failed to open media file: {e}"))
-            }
-        })?;
-
-        let content_length = file.metadata().await.map(|m| m.len()).unwrap_or(0);
-
-        let metadata = self.media_service.get_media_metadata(server_name, media_id).await.unwrap_or(Value::Null);
-
-        let stored_content_type =
-            metadata.get("content_type").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
-
-        let stored_filename =
-            metadata.get("filename").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
-        let response_filename = response_filename.or(stored_filename.as_deref());
-
-        // Determine content type: prefer stored metadata, fall back to
-        // magic-byte detection from a small prefix read.
-        let content_type = if let Some(ct) = stored_content_type {
-            ct
-        } else {
-            // Read up to 1 KB for type detection, then seek back to start.
-            use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
-
-            let mut file_for_detection = file;
-            let mut prefix = vec![0u8; 1024];
-            let n = file_for_detection.read(&mut prefix).await.unwrap_or(0);
-            prefix.truncate(n);
-            let _ = file_for_detection.seek(SeekFrom::Start(0)).await;
-
-            guess_content_type(stored_filename.as_deref().unwrap_or(media_id), &prefix).to_string()
-        };
-
-        let headers = build_media_response_headers(content_type, content_length as usize, response_filename);
-
-        // Re-open the file to ensure a clean handle at position 0.
-        // (The detection read may have consumed bytes even after seek.)
-        let file = tokio::fs::File::open(&file_path).await.map_err(|e| {
-            // The file may have been deleted between the detection read and
-            // this re-open; treat as 404 rather than 500.
-            if e.kind() == std::io::ErrorKind::NotFound {
-                ApiError::not_found("Media not found".to_string())
-            } else {
-                ApiError::internal(format!("Failed to reopen media file for streaming: {e}"))
-            }
-        })?;
-
-        Ok(MediaStreamPayload { file, content_length, headers })
     }
 
     /// See [`get_thumbnail`].

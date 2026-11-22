@@ -219,6 +219,13 @@ pub fn create_router(state: AppState) -> Router {
             "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",
             get(handlers::rtc_transports::get_rtc_transports),
         )
+        // MSC4143 stable path (upstream v1.165 #20425 stabilised it and moved
+        // the unstable path behind an experimental flag). Same handler: the
+        // response body is identical, only the namespace differs.
+        .route(
+            "/_matrix/client/v1/rtc/transports",
+            get(handlers::rtc_transports::get_rtc_transports),
+        )
         // MSC3720: account status. Unstable-only, matching upstream Synapse
         // (the MSC has not been stabilised). Always registered; the handler
         // fails closed with 403 unless `experimental.msc3720_enabled` is set,
@@ -299,6 +306,7 @@ pub fn create_router(state: AppState) -> Router {
         .merge(crate::routes::handlers::thread::create_thread_routes(state.clone()))
         .merge(create_rendezvous_router(state.clone()))
         .merge(create_msc4108_rendezvous_router(state.clone()))
+        .merge(create_msc4388_rendezvous_router(state.clone()))
         .merge(create_presence_router());
 
     // Fallback handler: unmatched routes return M_UNRECOGNIZED per Matrix spec.

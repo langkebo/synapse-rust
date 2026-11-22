@@ -112,8 +112,9 @@ const BASE_UNSTABLE_FEATURES: &[(&str, bool)] = &[
     // prevents clients from offering a login-via-phone path that cannot
     // complete. See WEB_FRONTEND_BACKEND_EXECUTION_CHECKLIST feature gap.
     ("m.supports_login_via_phone_number", false),
-    ("org.matrix.msc3882", true),
-    ("uk.tcpip.msc4133", true),
+    // MSC4133 / MSC3882 / MSC4140 曾经在此以字面量 `true` 宣告，与"其余能力由路由面反推"
+    // 的口径不一致（同一能力两个来源，可各自漂移）。现统一改为 capability 探针，
+    // 见 `versions.rs::unstable_feature_flags`。
     // MSC1763 Extensible Events: server-side text extraction is always
     // available (see `extensible_events::extract_text_from_event_content`),
     // so we declare the unstable feature unconditionally. Clients use this
@@ -132,21 +133,45 @@ const BASE_UNSTABLE_FEATURES: &[(&str, bool)] = &[
     // MSC landed in client-server v1.10 — the stable feature name are declared.
     ("org.matrix.msc3981", true),
     ("org.matrix.msc3981.stable", true),
-    // MSC4140: Cancellable delayed events. The management endpoint
-    // (POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delay_id})
-    // is implemented with cancel/restart/send actions. Clients use this flag to
-    // decide whether to offer delayed/scheduled message sending.
-    ("org.matrix.msc4140", true),
     // MSC4446: Allow moving the fully read marker to older events. The
     // `allow_backward` body flag on /read_markers and /receipt endpoints
     // enables backward movement of `m.fully_read` (read receipts still
     // enforce monotonicity).
     ("org.matrix.msc4446", true),
-    // MSC3912: Cascade redaction of related events. Client-side single-layer
-    // cascade via `PUT /rooms/{roomId}/redact/{eventId}/{txnId}` with
-    // `with_rel_types` body parameter. Note: This is content erasure only
-    // (not creating real redaction events); see docs/audit/2026-09-23-msc3912-cascade-redaction.md.
+    // MSC3912: **部分实现**。本仓只做"内容擦除 + 单层级联"——通过
+    // `PUT /rooms/{roomId}/redact/{eventId}/{txnId}` 的 `with_rel_types` 参数把**直接关联**
+    // 事件的内容一并擦除，**不创建**真正的 redaction 事件，因此：
+    //   * 擦除不可被客户端从 /sync 的 redaction 事件流中观察到；
+    //   * 只有一层（不递归 `m.replaces` → 更深层的关系）。
+    // 仍然宣告 `true` 是因为客户端可见效果（相关内容不再返回）成立；边界记录在
+    // `docs/archive/audit/2026-09-23-msc3912-cascade-redaction.md` 与 `docs/sdk/discovery.md`，
+    // 补齐真正级联前不得把该键当作"完全支持"的凭据。
     ("org.matrix.msc3912", true),
+];
+
+/// 「行为型」不稳定特性白名单：这些键的能力体现为**路由内的参数、事件内容处理或策略判断**，
+/// 没有可探测的独立路由，只能以字面量宣告。
+///
+/// 与 `BASE_UNSTABLE_FEATURES` 的区别只是"为什么必须硬写"，不是"允许随便加"：
+/// 新增键时若能找到承载它的路由，就必须走 capability 探针（如 MSC3882 / MSC4108 / MSC4133 /
+/// MSC4140 那样），只有在确实没有路由可探时才加进本表，并写明理由。
+///
+/// 不变量由 `tests::capabilities::test_unstable_features_require_a_route_probe_or_whitelist_entry`
+/// 强制：在**空路由面**上取值为 `true` 的每个键都必须在此表中，且本表的每个键都必须真实出现在
+/// 输出里（防止白名单腐化成死条目）。这条守卫针对"宣告 true 但路由被条件编译掉"——
+/// 只断言两面一致是发现不了的。
+pub(crate) const BEHAVIOR_ONLY_UNSTABLE_FEATURES: &[(&str, &str)] = &[
+    ("m.lazy_load_members", "/sync 的 filter 行为，无独立路由"),
+    ("m.require_identity_server", "策略：本仓不要求身份服务器（恒 false）"),
+    ("m.supports_login_via_phone_number", "策略：无短信通道（恒 false）"),
+    ("org.matrix.msc1763", "事件内容侧的文本提取（extensible events），无路由"),
+    ("org.matrix.msc3981", "`/relations` 的 `recurse` 参数（参数级能力，路由本身常驻）"),
+    ("org.matrix.msc3981.stable", "同上；MSC 已进 client-server v1.10，稳定名与不稳定名同时宣告"),
+    ("org.matrix.msc3912", "`/redact` 的 `with_rel_types` 参数；仅内容擦除 + 单层，见上方注释"),
+    ("org.matrix.msc4445.initial_sync_timeline_topological_ordering", "timeline 排序语义（origin_server_ts），无路由"),
+    ("org.matrix.msc4446", "`/read_markers` 的 `allow_backward` 参数"),
+    ("org.matrix.msc4155", "账户级邀请策略（account_data 内容），无路由"),
+    ("org.matrix.msc3873", "`m.ignored_user_list` 行为，无路由"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -233,6 +258,8 @@ pub struct CapabilityGovernance {
 ///   内置 provider（`builtin-oidc`）**不进**这里：它有自己的 `m.login.oidc` 流与
 ///   `POST /_matrix/client/v3/oidc/login`，`/login/sso/redirect` 并不服务它。
 /// * `cas` —— 无配置面，只要编入 `cas-sso` 即注册路由（并有独立的 `m.login.cas` 流）。
+///   P4-2 起 `cas-sso` 已从 `all-extensions` 移除（实验性、无配置面 ⇒ 指不到真实
+///   IdP），生产组合默认不含 CAS；仅显式 `--features cas-sso` 构建时才宣告。
 pub fn sso_provider_brands(config: &Config) -> Vec<&'static str> {
     let mut brands = Vec::new();
     if cfg!(feature = "saml-sso") && config.saml.is_enabled() {

@@ -1426,7 +1426,7 @@ async fn prometheus_auth_middleware(
 async fn render_prometheus_metrics(
     axum::extract::State(state): axum::extract::State<PrometheusMetricsState>,
 ) -> impl IntoResponse {
-    let mut rendered = state.metrics.to_prometheus_format();
+    let mut rendered = state.metrics.to_prometheus_format_with_thread_cpu();
 
     match state.app_service_manager.get_statistics().await {
         Ok(appservice_statistics) => {

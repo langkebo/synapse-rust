@@ -8,7 +8,7 @@
     "worker_enabled": false,
     "saml_enabled": false
   },
-  "entry_count": 896,
+  "entry_count": 902,
   "entries": [
     {
       "method": "GET",
@@ -170,6 +170,48 @@
       "registered_by": "app_service",
       "path_params": [
         "as_id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "PUT",
+      "path": "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}",
+      "registered_by": "msc4388_rendezvous",
+      "path_params": [
+        "id",
+        "txn_id"
       ],
       "query_params": []
     },
@@ -871,6 +913,13 @@
         "dir",
         "ts"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/client/v1/rtc/transports",
+      "registered_by": "assembly::create_router",
+      "path_params": [],
+      "query_params": []
     },
     {
       "method": "GET",

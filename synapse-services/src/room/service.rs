@@ -143,6 +143,12 @@ pub struct RoomServiceConfig {
     /// Optional DB pool for wrapping multi-event persistence (federation join)
     /// in a single transaction instead of N+1 implicit transactions.
     pub db_pool: Option<sqlx::PgPool>,
+    /// P2-3: device-list change recorder threaded into the membership
+    /// sub-service so a member transitioning to `join` bumps their entry in
+    /// `device_lists_stream` (otherwise clients that already advanced past the
+    /// user's key upload never re-fetch their devices). `None` in pool-less
+    /// unit setups, matching [`Self::db_pool`].
+    pub device_list_storage: Option<Arc<dyn synapse_storage::device::DeviceListStoreApi>>,
     /// MSC4284 — Policy server service for room/user/content moderation.
     /// `None` in test setups or when the policy server is not configured.
     pub policy_service: Option<Arc<PolicyService>>,
@@ -222,6 +228,7 @@ impl RoomService {
             key_rotation_storage: config.key_rotation_storage.clone(),
             app_service_manager: config.app_service_manager.clone(),
             db_pool: config.db_pool.clone(),
+            device_list_storage: config.device_list_storage.clone(),
             policy_service: config.policy_service.clone(),
             invite_policy_gate: config.invite_policy_gate.clone(),
             event_admission_gate: config.event_admission_gate.clone(),
@@ -468,6 +475,44 @@ impl RoomService {
         // `predecessor.event_id` is deprecated by MSC4291 for exactly this reason
         // (the tombstone cannot be named before it exists) and is omitted;
         // `predecessor.room_id` stays, because the old room does exist.
+        // P1-1: `D-100` deleted the old `copy_room_state` helper and nothing
+        // replaced it, so a v12 upgrade silently dropped the old room's state —
+        // a public room came back invite-only, and power levels / aliases /
+        // ACLs / avatar / guest access / room type were all lost.
+        //
+        // Upstream `RoomUpgradeHandler._upgrade_room` copies exactly these types
+        // through `initial_state`; the create transaction then writes them as
+        // real state events (`create.rs` uses the copied `m.room.join_rules` to
+        // update `rooms.join_rule` too, so sync and the directory stay honest).
+        //
+        // `name` / `topic` still travel through their dedicated `CreateRoomConfig`
+        // fields. `history_visibility` / `encryption` are copied from state as
+        // well because the `rooms` columns can be stale; `create.rs` skips its
+        // own encryption write when `initial_state` already carries one.
+        let old_state = self
+            .event_reader
+            .get_state_events(old_room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read old room state for migration", e))?;
+        let mut migrated_state = Vec::new();
+        let mut old_room_type: Option<String> = None;
+        for event in &old_state {
+            let Some(event_type) = event.event_type.as_deref() else { continue };
+            if event_type == "m.room.create" {
+                // Spaces (`m.space`) must stay spaces after an upgrade.
+                old_room_type = event.content.get("type").and_then(|v| v.as_str()).map(str::to_string);
+                continue;
+            }
+            if !super::UPGRADE_MIGRATED_STATE_TYPES.contains(&event_type) {
+                continue;
+            }
+            migrated_state.push(json!({
+                "type": event_type,
+                "state_key": event.state_key.clone().unwrap_or_default(),
+                "content": event.content.clone(),
+            }));
+        }
+
         let make_config = |creation_content: serde_json::Value| CreateRoomConfig {
             visibility: Some(if old_room.is_public { "public".to_string() } else { "private".to_string() }),
             room_alias_name: None,
@@ -478,9 +523,10 @@ impl RoomService {
             encryption: old_room.encryption.clone(),
             history_visibility: Some(old_room.history_visibility.clone()),
             is_direct: None,
-            room_type: None,
+            room_type: old_room_type.clone(),
             room_version: Some(new_version.to_string()),
             creation_content: Some(creation_content),
+            initial_state: if migrated_state.is_empty() { None } else { Some(migrated_state.clone()) },
             ..Default::default()
         };
 
@@ -812,151 +858,5 @@ impl From<crate::friend_room_service::FriendRoomCreateRoomConfig> for CreateRoom
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use synapse_common::generate_room_id;
-
-    #[test]
-    fn test_room_id_format() {
-        let room_id = generate_room_id("example.com");
-        assert!(room_id.starts_with('!'));
-        assert!(room_id.contains(":example.com"));
-    }
-
-    #[test]
-    fn test_event_id_format() {
-        let event_id = generate_event_id("example.com");
-        assert!(event_id.starts_with('$'));
-    }
-
-    #[test]
-    fn test_create_room_response_format() {
-        let room_id = "!testroom:example.com";
-        let room_alias = "#test:example.com";
-
-        let response = json!({
-            "room_id": room_id,
-            "room_alias": room_alias
-        });
-
-        assert_eq!(response["room_id"], room_id);
-        assert_eq!(response["room_alias"], room_alias);
-    }
-
-    #[test]
-    fn test_message_response_format() {
-        let response = json!({
-            "event_id": "$test_event",
-            "room_id": "!testroom:example.com"
-        });
-
-        assert!(response["event_id"].is_string());
-        assert!(response["room_id"].is_string());
-    }
-
-    #[test]
-    fn test_public_room_visibility() {
-        let is_public = true;
-        assert!(is_public);
-    }
-
-    #[test]
-    fn test_private_room_visibility() {
-        let is_public = false;
-        assert!(!is_public);
-    }
-
-    #[test]
-    fn test_join_rule_public() {
-        let join_rule = "public";
-        assert_eq!(join_rule, "public");
-    }
-
-    #[test]
-    fn test_join_rule_invite() {
-        let join_rule = "invite";
-        assert_eq!(join_rule, "invite");
-    }
-
-    #[test]
-    fn test_join_rule_trusted_private() {
-        let preset = "trusted_private_chat";
-        let join_rule = match preset {
-            "trusted_private_chat" => "invite",
-            _ => "other",
-        };
-        assert_eq!(join_rule, "invite");
-    }
-
-    #[test]
-    fn test_trusted_private_chat_preset_config() {
-        let config = CreateRoomConfig { preset: Some("trusted_private_chat".to_string()), ..Default::default() };
-        assert_eq!(config.preset.as_deref(), Some("trusted_private_chat"));
-    }
-
-    #[test]
-    fn test_burn_after_read_metadata_detection() {
-        let content = json!({
-            "body": "secret message",
-            "msgtype": "m.text",
-            "burn_after_read": true
-        });
-
-        let has_metadata = content.as_object().is_some_and(|c| c.contains_key("burn_after_read"));
-
-        assert!(has_metadata);
-    }
-
-    #[test]
-    fn test_room_state_format() {
-        let state = json!({
-            "m.room.name": json!({
-                "name": "Test Room"
-            }),
-            "m.room.topic": json!({
-                "topic": "Test Topic"
-            })
-        });
-
-        assert!(state.is_object());
-        assert!(state.get("m.room.name").is_some());
-    }
-
-    #[test]
-    fn test_room_list_response_format() {
-        let room_list = vec![
-            json!({
-                "room_id": "!room1:example.com",
-                "name": "Room 1",
-                "member_count": 5
-            }),
-            json!({
-                "room_id": "!room2:example.com",
-                "name": "Room 2",
-                "member_count": 10
-            }),
-        ];
-
-        let response = json!({
-            "chunk": room_list,
-            "total_room_count_estimate": 2
-        });
-
-        assert_eq!(response["chunk"].as_array().unwrap().len(), 2);
-        assert_eq!(response["total_room_count_estimate"], 2);
-    }
-
-    /// B-1: the friend-DM config is converted into the generic create-room
-    /// config, so the encryption setting must survive that conversion.
-    #[cfg(feature = "friends")]
-    #[test]
-    fn test_friend_room_config_preserves_encryption() {
-        let friend_config = crate::friend_room_service::FriendRoomCreateRoomConfig {
-            encryption: Some("m.megolm.v1.aes-sha2".to_string()),
-            ..Default::default()
-        };
-
-        let config: CreateRoomConfig = friend_config.into();
-        assert_eq!(config.encryption.as_deref(), Some("m.megolm.v1.aes-sha2"));
-    }
-}
+#[path = "service_tests.rs"]
+mod tests;

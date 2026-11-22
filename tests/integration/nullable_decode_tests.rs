@@ -157,7 +157,8 @@ async fn sliding_sync_room_decodes_null_bump_stamp_and_timestamp() {
          NULL::text AS conn_id, NULL::text AS list_key, NULL::bigint AS bump_stamp, \
          0::int AS highlight_count, 0::int AS notification_count, true AS is_dm, \
          true AS is_encrypted, true AS is_tombstoned, true AS is_invited, NULL::text AS name, \
-         NULL::text AS avatar, NULL::bigint AS timestamp, 0::bigint AS created_ts, 0::bigint AS updated_ts",
+         NULL::text AS avatar, NULL::text AS room_type, NULL::bigint AS timestamp, \
+         0::bigint AS created_ts, 0::bigint AS updated_ts",
     )
     .fetch_one(&*ctx.pool)
     .await

@@ -105,6 +105,34 @@ pub struct ExperimentalConfig {
     #[serde(default)]
     /// `msc4512_enabled` field.
     pub msc4512_enabled: bool,
+
+    /// MSC4388: secure out-of-band channel for sign in with QR.
+    ///
+    /// Controls whether the `/_matrix/client/unstable/io.element.msc4388/rendezvous`
+    /// endpoints are served at all, and who may create a session:
+    ///
+    /// - `off` (default): every endpoint answers `404 M_UNRECOGNIZED`, matching
+    ///   upstream Synapse's default and the MSC's "server administrators might not
+    ///   want to run an unauthenticated relay" note.
+    /// - `open`: anyone may create a session, including unauthenticated callers
+    ///   (the MSC4108 QR flow needs the scanning device to act before login).
+    /// - `authenticated`: only a valid access token may create a session, and
+    ///   `GET /rendezvous` advertises `create_available: false` to anonymous callers.
+    #[serde(default)]
+    pub msc4388_mode: Msc4388Mode,
+}
+
+/// MSC4388 rendezvous serving policy — see [`ExperimentalConfig::msc4388_mode`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Msc4388Mode {
+    /// The endpoints are not served (`404 M_UNRECOGNIZED`).
+    #[default]
+    Off,
+    /// Anyone may create a session.
+    Open,
+    /// Only a valid access token may create a session.
+    Authenticated,
 }
 
 fn default_true() -> bool {
@@ -120,6 +148,7 @@ impl Default for ExperimentalConfig {
             msc4210_enabled: true,
             msc4075_enabled: false,
             msc4512_enabled: false,
+            msc4388_mode: Msc4388Mode::Off,
         }
     }
 }
@@ -143,6 +172,7 @@ mod tests {
             !cfg.msc4512_enabled,
             "msc4512 should default to false — same as upstream's experimental.msc4512_enabled"
         );
+        assert_eq!(cfg.msc4388_mode, Msc4388Mode::Off, "msc4388_mode should default to off (endpoints not served)");
     }
 
     #[test]
@@ -161,11 +191,12 @@ mod tests {
         assert!(cfg.msc4210_enabled);
         assert!(!cfg.msc4075_enabled, "a missing msc4075_enabled key must fall back to false");
         assert!(!cfg.msc4512_enabled, "a missing msc4512_enabled key must fall back to false");
+        assert_eq!(cfg.msc4388_mode, Msc4388Mode::Off, "a missing msc4388_mode key must fall back to off");
     }
 
     #[test]
     fn deserialize_explicit_values_override_defaults() {
-        let yaml = "msc4452_enabled: true\nmsc3720_enabled: true\ndeclare_private_extensions: false\nmsc4210_enabled: false\nmsc4075_enabled: true\nmsc4512_enabled: true\n";
+        let yaml = "msc4452_enabled: true\nmsc3720_enabled: true\ndeclare_private_extensions: false\nmsc4210_enabled: false\nmsc4075_enabled: true\nmsc4512_enabled: true\nmsc4388_mode: authenticated\n";
         let cfg: ExperimentalConfig = serde_norway::from_str(yaml).expect("explicit YAML should override defaults");
         assert!(cfg.msc4452_enabled);
         assert!(cfg.msc3720_enabled);
@@ -179,6 +210,14 @@ mod tests {
             cfg.msc4512_enabled,
             "an explicit true must survive deserialization — otherwise the appservice proxy could never be switched on"
         );
+        assert_eq!(cfg.msc4388_mode, Msc4388Mode::Authenticated, "an explicit msc4388_mode must survive");
+    }
+
+    #[test]
+    fn msc4388_mode_rejects_unknown_values() {
+        let err = serde_norway::from_str::<ExperimentalConfig>("msc4388_mode: sometimes\n")
+            .expect_err("an unknown mode must fail closed rather than silently falling back to off");
+        assert!(err.to_string().contains("msc4388_mode") || err.to_string().contains("unknown variant"), "got: {err}");
     }
 
     #[test]
@@ -190,6 +229,7 @@ mod tests {
             msc4210_enabled: false,
             msc4075_enabled: true,
             msc4512_enabled: true,
+            msc4388_mode: Msc4388Mode::Open,
         };
         let cloned = cfg.clone();
         assert_eq!(cfg.msc4452_enabled, cloned.msc4452_enabled);
@@ -198,6 +238,7 @@ mod tests {
         assert_eq!(cfg.msc4210_enabled, cloned.msc4210_enabled);
         assert_eq!(cfg.msc4075_enabled, cloned.msc4075_enabled);
         assert_eq!(cfg.msc4512_enabled, cloned.msc4512_enabled);
+        assert_eq!(cfg.msc4388_mode, cloned.msc4388_mode);
     }
 
     #[test]

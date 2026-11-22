@@ -344,7 +344,11 @@ def check_positive_contract(per: dict) -> None:
         print("  skip positive contract check (fixtures absent)")
         return
 
-    undeclared = ex.undeclared_routes(router_set, ledger_all)
+    # The predicate (including the P4-2 exemption for a declared-but-unshipped
+    # feature gate) lives in the extractor so `main()`'s EXTRACT_STRICT self-check
+    # and this guard cannot disagree. Keep the probe below independent of it:
+    # calling the bare `undeclared_routes` keeps the guard able to fail.
+    undeclared = ex.unexplained_undeclared(router_set, ledger_all)
     check(
         "every served route is declared in some ledger lane (S-14)",
         not undeclared,
@@ -357,7 +361,7 @@ def check_positive_contract(per: dict) -> None:
     probe = ("PATCH", "/_matrix/does-not-exist/probe")
     check(
         "the S-14 predicate flags a route that no lane declares (not vacuous)",
-        ex.undeclared_routes(router_set | {probe}, ledger_all) == [probe],
+        ex.unexplained_undeclared(router_set | {probe}, ledger_all) == [probe],
         "expected exactly the injected probe to be flagged",
     )
 
@@ -814,8 +818,14 @@ def check_lane_profile_modeling() -> None:
             'all(feature = "widgets", not(feature = "voice-extended"))', golden
         )
         is True
-        and ex.cfg_allows('any(feature = "nope", feature = "cas-sso")', golden) is False
-        and ex.cfg_allows('any(feature = "nope", feature = "cas-sso")', sdk) is True,
+        and ex.cfg_allows('any(feature = "nope", feature = "saml-sso")', golden)
+        is False
+        and ex.cfg_allows('any(feature = "nope", feature = "saml-sso")', sdk) is True,
+    )
+    check(
+        "cas-sso is declared but not shipped (P4-2): off in both lanes",
+        ex.cfg_allows('feature = "cas-sso"', golden) is False
+        and ex.cfg_allows('feature = "cas-sso"', sdk) is False,
     )
     check(
         "an unknown bare cfg flag evaluates to off (no cfg(test) code survives extraction)",

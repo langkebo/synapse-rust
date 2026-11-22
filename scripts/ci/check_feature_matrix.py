@@ -72,6 +72,7 @@ NON_CAPABILITY = {"default", "test-utils", "performance-tests", "all-extensions"
 # `all-extensions` 不必包含的特性：元特性（其成员已被 all-extensions 覆盖）。
 ALL_EXTENSIONS_EXEMPT = {
     "core-private-chat": "元特性：成员 friends / burn-after-read 已在 all-extensions 内",
+    "cas-sso": "P4-2：experimental 且无配置面，已从 all-extensions 移除（生产不启用）",
 }
 
 # 能力台账（S4）：每个 `[features]` 键都必须在这里登记，且只登记一次。
@@ -391,7 +392,7 @@ def compile_lanes() -> list[str]:
         #   * C2 是 `--all-features`（多带 test-utils / performance-tests，属另一套
         #     cfg 组合，证明不了出货组合能编译）；
         #   * C3 是 `--no-default-features`（一个 feature 都不开）；
-        #   * C4 是逐个特性单独开（证明不了"12 个一起开"）。
+        #   * C4 是逐个特性单独开（证明不了"全部能力一起开"）。
         # 此前这条组合只在 `ci.yml` 的 `build` job 里编，而那个 job 的 `if` 把 PR 排除在外
         # ⇒ **PR 期从来没验过出货组合**，要等合并后才知道。本车道挂在 `feature-matrix`
         # job 上（该 job 无 `if`，每次 PR 都跑），把这段补回来。

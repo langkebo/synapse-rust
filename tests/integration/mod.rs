@@ -103,6 +103,8 @@ mod metrics_tests;
 // 与 `tests/unit/msc4108_rendezvous_route_tests.rs`（只锁路由台账面）互补，
 // 后者此前有 12 个"断言自己抄的字面量"的用例，改坏生产代码也不会红。
 mod msc4108_rendezvous_route_tests;
+// MSC4388：sequence_token CAS 中转（真 router + 真 HTTP）。
+mod msc4388_rendezvous_route_tests;
 mod password_hash_pool_tests;
 mod protocol_compliance_tests;
 mod regex_cache_tests;

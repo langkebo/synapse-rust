@@ -178,7 +178,9 @@ async fn test_admin_worker_endpoints_still_require_admin_jwt() {
         return;
     };
 
-    // 只有共享 secret、没有 admin JWT ⇒ 401（这条守住"worker 凭据 ≠ 管理员凭据"）
+    // 只有共享 secret、没有 admin JWT ⇒ 401（这条守住"worker 凭据 ≠ 管理员凭据"）。
+    // errcode 用 M_MISSING_TOKEN：请求根本没带 Authorization 头，属「缺少 access
+    // token」；BE-2 口径下 M_UNAUTHORIZED 只用于「带了非 access-token 凭据」。
     let request = Request::builder()
         .method("GET")
         .uri("/_synapse/worker/v1/workers")
@@ -188,7 +190,7 @@ async fn test_admin_worker_endpoints_still_require_admin_jwt() {
     assert_error(
         send(&app, request).await,
         StatusCode::UNAUTHORIZED,
-        "M_UNAUTHORIZED",
+        "M_MISSING_TOKEN",
         "worker 列表只带共享 secret、不带 admin JWT",
     );
 

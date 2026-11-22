@@ -223,6 +223,7 @@ pub fn build_test_config() -> Config {
         voip: synapse_common::config::VoipConfig::default(),
         push: synapse_common::config::PushConfig::default(),
         url_preview: synapse_common::config::UrlPreviewConfig::default(),
+        media: synapse_common::config::MediaConfig::default(),
         oidc: synapse_common::config::OidcConfig::default(),
         saml: synapse_common::config::SamlConfig::default(),
         retention: synapse_common::config::RetentionConfig::default(),

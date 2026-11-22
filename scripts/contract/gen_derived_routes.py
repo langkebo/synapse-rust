@@ -111,7 +111,11 @@ def build_rows():
     feats_sdk = frozenset(lanes[LANE_SDK])
     feats_gold = frozenset(lanes[LANE_DEFAULT])
 
-    res_sdk = _build_lane(feats_sdk)
+    # 派生表描述的是**编译器能看到的全部注册面**，运行期是否注册由
+    # `#[cfg(feature = "…")]` 决定。P4-2 把 `cas-sso` 从 `all-extensions` 移除后，
+    # sdk lane 不再包含 CAS 行；若仍按 lane 建表，显式 `--features cas-sso`
+    # 构建就会因为表里没有这些行而静默失效（路由永远不注册）。
+    res_sdk = _build_lane(ex.all_declared_features())
     PROFS_SDK = ex.profile_sets(res_sdk)
     origins = ex.load_ledger_origins()
     annotations = ex.load_ledger_annotations()

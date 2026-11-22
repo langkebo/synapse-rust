@@ -1,11 +1,13 @@
 //! Rendezvous sessions — QR sign-in session lifecycle, access control and
 //! opaque message relay.
 //!
-//! Two transports share one store:
+//! Three transports share one service:
 //!
 //! * the legacy `/_matrix/client/v1/rendezvous` JSON surface (session key or
-//!   bound user authorises access, opaque `type`/`content` messages), and
-//! * the MSC4108 `text/plain` ETag surface (conditional `If-Match` updates).
+//!   bound user authorises access, opaque `type`/`content` messages),
+//! * the MSC4108 `text/plain` ETag surface (conditional `If-Match` updates), and
+//! * the MSC4388 `sequence_token` surface, which is in-memory and ephemeral —
+//!   see [`crate::msc4388_rendezvous`].
 //!
 //! The service owns access control and the storage→`ApiError` mapping; the HTTP
 //! layer keeps request parsing and response/header rendering (Content-Type
@@ -14,6 +16,9 @@
 use std::sync::Arc;
 use synapse_common::ApiError;
 use synapse_storage::rendezvous::{RendezvousStoreApi, StoredRendezvousMessage};
+use tokio::sync::Mutex;
+
+use crate::msc4388_rendezvous::{Msc4388Created, Msc4388RendezvousStore, Msc4388SendOutcome, Msc4388Snapshot};
 
 pub use synapse_storage::rendezvous::{
     CreateRendezvousSessionParams, Msc4108UpdateOutcome, RendezvousIntent, RendezvousMessage, RendezvousSession,
@@ -30,12 +35,46 @@ const MSC4108_TTL_MS: i64 = 5 * 60 * 1000;
 /// Session lifecycle, authorisation and message relay for rendezvous.
 pub struct RendezvousService {
     storage: Arc<dyn RendezvousStoreApi>,
+    /// MSC4388 sessions are process-local by design (see the module docs).
+    msc4388: Mutex<Msc4388RendezvousStore>,
 }
 
 impl RendezvousService {
     /// See [`new`].
     pub fn new(storage: Arc<dyn RendezvousStoreApi>) -> Self {
-        Self { storage }
+        Self { storage, msc4388: Mutex::new(Msc4388RendezvousStore::new()) }
+    }
+
+    // ── MSC4388 sequence-token surface ───────────────────────────────────
+
+    /// Create an MSC4388 session holding `data`.
+    pub async fn msc4388_create(&self, data: String, authenticated: bool) -> Result<Msc4388Created, ApiError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.msc4388.lock().await.create(data, authenticated, now_ms)
+    }
+
+    /// Read a live MSC4388 session.
+    pub async fn msc4388_get(&self, id: &str) -> Result<Msc4388Snapshot, ApiError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.msc4388.lock().await.get(id, now_ms)
+    }
+
+    /// Conditionally overwrite an MSC4388 session's payload.
+    pub async fn msc4388_send(
+        &self,
+        id: &str,
+        txn_id: &str,
+        sequence_token: &str,
+        data: String,
+    ) -> Result<Msc4388SendOutcome, ApiError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.msc4388.lock().await.send(id, txn_id, sequence_token, data, now_ms)
+    }
+
+    /// Close an MSC4388 session.
+    pub async fn msc4388_delete(&self, id: &str) -> Result<(), ApiError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.msc4388.lock().await.delete(id, now_ms)
     }
 
     // ── Legacy JSON surface ───────────────────────────────────────────────

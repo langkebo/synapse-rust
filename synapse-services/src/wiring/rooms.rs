@@ -195,6 +195,7 @@ impl RoomSyncServices {
                     as Arc<dyn synapse_e2ee::key_rotation::KeyRotationStorageApi>,
             ),
             db_pool: Some(infra.pool.as_ref().clone()),
+            device_list_storage: Some(device_storage.clone()),
             policy_service: policy_service.clone(),
             invite_policy_gate: invite_policy_gate.clone(),
             event_admission_gate: event_admission_gate.clone(),

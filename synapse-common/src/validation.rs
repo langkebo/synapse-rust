@@ -64,15 +64,9 @@ pub fn is_well_formed_user_id(user_id: &str) -> bool {
         && server.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
 }
 
-/// Returns `true` if `localpart` is a **compliant** user-ID localpart.
-///
-/// Per the Matrix spec appendices ("Historical user IDs"), a user ID is
-/// non-compliant if its localpart is empty or contains any character outside the
-/// range `U+0021..=U+007E`. Servers must ignore such "historical" user IDs in
-/// inbound device list updates (upstream parity with Synapse PR #20115).
-pub fn is_compliant_user_id_localpart(localpart: &str) -> bool {
-    !localpart.is_empty() && localpart.chars().all(|c| ('\u{21}'..='\u{7E}').contains(&c))
-}
+mod compliance;
+
+pub use compliance::{is_compliant_user_id, is_compliant_user_id_localpart};
 
 #[derive(Debug, Clone)]
 /// Represents Validator.

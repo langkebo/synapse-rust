@@ -38,6 +38,7 @@
     "m.supports_login_via_phone_number": false,
     "org.matrix.msc1763": true,
     "org.matrix.msc3245": true,
+    "org.matrix.msc3245.voice": true,
     "org.matrix.msc3266": true,
     "org.matrix.msc3814": true,
     "org.matrix.msc3873": true,
@@ -47,6 +48,7 @@
     "org.matrix.msc3981": true,
     "org.matrix.msc3981.stable": true,
     "org.matrix.msc3983": true,
+    "org.matrix.msc3983.thread": true,
     "org.matrix.msc4108": true,
     "org.matrix.msc4140": true,
     "org.matrix.msc4143": true,
@@ -122,18 +124,41 @@
   "unstable_features": {
     "io.hula.burn_after_read": true,
     "io.hula.friends": true,
+    "m.lazy_load_members": true,
+    "m.require_identity_server": false,
+    "m.supports_login_via_phone_number": false,
+    "org.matrix.msc1763": true,
+    "org.matrix.msc3245": true,
     "org.matrix.msc3245.voice": true,
+    "org.matrix.msc3266": true,
+    "org.matrix.msc3814": true,
     "org.matrix.msc3873": true,
+    "org.matrix.msc3882": true,
     "org.matrix.msc3886.sliding_sync": true,
+    "org.matrix.msc3912": true,
+    "org.matrix.msc3981": true,
+    "org.matrix.msc3981.stable": true,
+    "org.matrix.msc3983": true,
     "org.matrix.msc3983.thread": true,
     "org.matrix.msc4108": true,
+    "org.matrix.msc4140": true,
+    "org.matrix.msc4143": true,
     "org.matrix.msc4155": true,
     "org.matrix.msc4186": true,
+    "org.matrix.msc4354": true,
+    "org.matrix.msc4445.initial_sync_timeline_topological_ordering": true,
+    "org.matrix.msc4446": true,
     "org.matrix.simplified_msc3575": true,
+    "uk.half-shot.msc2666.query_mutual_rooms": true,
     "uk.tcpip.msc4133": true
   }
 }
 ```
+
+> 上面两段 `unstable_features` 与 `/versions` 是**同一份定义**
+> （`CapabilityGovernance::unstable_feature_flags()`），键集与取值必然相同；两段快照由
+> `test_discovery_doc_unstable_feature_snapshots_match_the_code` 校验，过期会判红。
+> 快照里的 `capabilities` 对象本身仍是人工内容，改代码时需人工核对。
 
 ### 逐项语义
 
@@ -143,7 +168,7 @@
 | `m.change_password` | `false` 时客户端应隐藏改密入口（`POST /account/password` 仍会按既有密码校验处理） |
 | `m.set_displayname` / `m.set_avatar_url` | 对应 `PUT /profile/{user_id}/displayname`、`/avatar_url` 是否开放 |
 | `m.3pid_changes` | 绑定/解绑邮箱手机是否开放 |
-| `m.forget_forced_upon_leave` | 支持 `POST /rooms/{room_id}/leave?forget=true`（离开与遗忘同一事务） |
+| `m.forget_forced_upon_leave` | 支持 `POST /rooms/{room_id}/leave?forget=true`（离开与遗忘同一事务）。取值由该路由的存在性推导（`forget` 是 body 参数，没有独立路由） |
 | `m.room.summary` | 房间摘要（`GET /_matrix/client/v1/rooms/{room_id}/summary` + `/_matrix/vendor/v1` 同名路径）。由 v1 路由存在性推导，默认 `true`；**没有 v3 路径** |
 | `m.room.suggested` | `m.room.suggested` 事件支持 |
 | `m.thread` | 线程（`/_matrix/client/v1/rooms/{id}/threads`） |
@@ -152,10 +177,28 @@
 | `org.matrix.msc3720.account_status` | 账户状态（`POST /_matrix/client/unstable/org.matrix.msc3720/account_status`，受 `experimental.msc3720_enabled` 控制；关闭时该路由返回 403） |
 
 > 上表与 `capabilities` 是**同一份事实**：`CapabilityGovernance` 用路由表
-> （`declared_ledger_all()`，即最宽特性面）反推能力，因此"声明为 true 但路由不存在"
-> 在本仓不会发生。少数能力还会叠加配置开关（`declare_private_extensions`、
-> `experimental.msc3720_enabled`、`experimental.msc4452_enabled`）。
-> 客户端可把能力位当作开关直接使用。
+> （`declared_ledger_all()`，即最宽特性面）反推能力。少数能力还会叠加配置开关
+> （`declare_private_extensions`、`experimental.msc3720_enabled`、`experimental.msc4452_enabled`）。
+>
+> **"路由存在才宣告"不是无条件的。** 有一批特性的能力体现为**路由内的参数、事件内容处理或
+> 账户级策略**，没有可探测的独立路由，只能字面量宣告 —— 它们登记在
+> `capability_governance.rs` 的 `BEHAVIOR_ONLY_UNSTABLE_FEATURES`（每条写明理由），并由
+> `test_unstable_features_require_a_route_probe_or_whitelist_entry` 保证"在空路由面上仍为
+> `true` 的键必须在该白名单里，且白名单条目必须真实存在"。当前白名单共 11 条：
+> `m.lazy_load_members`、`m.require_identity_server`、`m.supports_login_via_phone_number`、
+> `org.matrix.msc1763`、`org.matrix.msc3981`、`org.matrix.msc3981.stable`、
+> `org.matrix.msc3912`、`org.matrix.msc4445.initial_sync_timeline_topological_ordering`、
+> `org.matrix.msc4446`、`org.matrix.msc4155`、`org.matrix.msc3873`。
+> 其余键（`msc3882` / `msc4108` / `msc4133` / `msc4140` / `msc3266` / `msc3814` / `msc4143` /
+> `msc4186` / `msc4354` / `msc3245` / `msc3983` / 滑同步两条 / `io.hula.*`）
+> 一律由 `manifest_has_route()` 驱动。
+>
+> ⚠️ **`org.matrix.msc3912` 是部分实现**：只做"内容擦除 + 单层级联"（`/redact` 的
+> `with_rel_types` 参数），**不创建**真正的 redaction 事件、也不递归更深层关系。客户端可以用它
+> 判断"相关内容不再返回"，但不能据此认为级联撤回会被其他客户端作为 redaction 事件观察到。
+> 边界记录在 `docs/audit/2026-09-23-msc3912-cascade-redaction.md`。
+>
+> 客户端可把能力位当作开关直接使用；要兜底仍可直接调用目标端点、以 404 判断不可用。
 
 ### 能力探针口径（历史缺陷已修复）
 

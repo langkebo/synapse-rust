@@ -14,6 +14,10 @@ pub use synapse_storage::module::{
 };
 use tracing::{error, info, instrument};
 
+mod admission;
+
+use admission::apply_admission_verdict;
+
 /// The `SpamCheckResultType` enum.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum SpamCheckResultType {
@@ -254,51 +258,30 @@ pub async fn consult_event_admission(
         })
         .collect();
 
-    let context = ThirdPartyRuleContext {
-        event_id: params.event_id.clone(),
-        room_id: params.room_id.clone(),
-        sender: params.user_id.clone(),
-        event_type: params.event_type.clone(),
-        content: params.content.clone(),
-        state_events,
-    };
+    apply_admission_verdict(gate, params, state_events, allow_modification).await
+}
 
-    // P-19: a rule gets its own deadline, and running out of it is a **refusal**
-    // (fail-closed), not a server error. Before this the only bound was the whole
-    // request budget (`request_timeout_middleware`): a hung rule consumed it and
-    // the client saw an unrelated `408 M_REQUEST_TIMEOUT`, while an inbound
-    // federation transaction held a request slot until then.
-    let rule_timeout = gate.event_rule_timeout();
-    let outcome = match tokio::time::timeout(rule_timeout, gate.check_event_allowed(&context)).await {
-        Ok(result) => result?,
-        Err(_) => {
-            ::tracing::warn!(
-                room_id = %params.room_id,
-                event_type = %params.event_type,
-                sender = %params.user_id,
-                timeout_ms = rule_timeout.as_millis() as u64,
-                "Third-party admission rule timed out; refusing the event (fail-closed)"
-            );
-            return Err(ApiError::forbidden(format!(
-                "Event refused by a third-party rule: no verdict within {}ms",
-                rule_timeout.as_millis()
-            )));
-        }
-    };
-
-    if !outcome.is_allowed {
-        return Err(ApiError::forbidden(
-            outcome.reason.unwrap_or_else(|| "Event refused by a third-party rule".to_string()),
-        ));
+/// Same contract as [`consult_event_admission`], for an event whose room has no
+/// committed state yet — i.e. the creation transaction.
+///
+/// Room creation writes its whole initial state inside one transaction, and the
+/// room's state record is only seeded once that transaction commits
+/// (`seed_new_room`). A current-state read during creation is therefore
+/// fail-closed (`missing_state_group`, A4/A1), which used to turn every
+/// `createRoom` into `500` as soon as an admission rule was configured. The
+/// caller passes the state the transaction has emitted so far, which is exactly
+/// the state "before" the event being written.
+pub async fn consult_event_admission_with_state(
+    gate: &dyn EventAdmissionGate,
+    state_events: Vec<serde_json::Value>,
+    params: &mut synapse_storage::CreateEventParams,
+    allow_modification: bool,
+) -> Result<(), ApiError> {
+    if !gate.has_event_rules().await {
+        return Ok(());
     }
 
-    if allow_modification {
-        if let Some(modified) = outcome.modified_content {
-            params.content = modified;
-        }
-    }
-
-    Ok(())
+    apply_admission_verdict(gate, params, state_events, allow_modification).await
 }
 
 /// The `PasswordAuthContext` struct.

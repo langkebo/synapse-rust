@@ -14,7 +14,7 @@ use synapse_common::error::ApiError;
 ///   semantics).
 ///
 /// Returns `false` when the entry is absent or explicitly disabled.
-fn is_extension_enabled(request_extensions: &serde_json::Value, name: &str) -> bool {
+pub(super) fn is_extension_enabled(request_extensions: &serde_json::Value, name: &str) -> bool {
     request_extensions
         .get(name)
         .and_then(|v| {
@@ -567,9 +567,8 @@ impl SlidingSyncService {
         user_id: &str,
         since_stream_id: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
-        let (changed, _) =
-            self.device_storage.get_device_lists_since_with_shared_rooms(since_stream_id, user_id).await?;
-        Ok(changed)
+        // P4-3: 与 `/sync` 共用同一份读取 + 合规过滤实现，避免两条路径漂移。
+        crate::sync_helpers::changed_device_lists_since(self.device_storage.as_ref(), user_id, since_stream_id).await
     }
 
     async fn get_current_shared_users(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {

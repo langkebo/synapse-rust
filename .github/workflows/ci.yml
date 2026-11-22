@@ -277,6 +277,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_sleep_ratchet.py
 
+      # P4-1：`synapse-common/src/config/mod.rs` 曾躺着 867 行注释掉的 `pub struct`
+      # （25 个，加一句"取消注释即可启用"）。它们不参与编译、不会让任何测试变红，
+      # 读代码的人却会以为配置段已实现。源码已删，本步防它再长回来。
+      - name: No commented-out declarations in source
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/ci/check_no_commented_structs.py
+          python3 scripts/ci/check_no_commented_structs.py --mutation-check
+
+      # §10.3-1：配置段"定义了但没接上"。P2-1 / P2-2 都新增了 `*Config` 却没接进
+      # 聚合 `Config`，config.toml 里写了也不生效，编译/测试/clippy 全都不红。
+      - name: Every config section is wired into a struct field
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/ci/check_config_sections_wired.py
+          python3 scripts/ci/check_config_sections_wired.py --mutation-check
+
       # 元门禁：每个 `check_*` 脚本都必须真的被某条车道调用，或显式登记为手动入口。
       # 没有它，"新增一道门禁"与"新增一个永远不跑的文件"在外观上完全一致 ——
       # TEST-04 记的正是这一类（本条自己也是被它约束的对象之一）。

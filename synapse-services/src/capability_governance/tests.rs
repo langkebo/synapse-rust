@@ -49,6 +49,17 @@ fn governance_with_full_routes(config: &Config) -> CapabilityGovernance {
         ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/burn"),
         ("POST", "/_matrix/client/unstable/org.matrix.msc3720/account_status"),
         ("POST", "/_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events"),
+        // login 面：MSC3882（登录令牌）与 MSC4108（QR 登录）现在由路由驱动。
+        ("POST", "/_matrix/client/v1/login/get_token"),
+        ("POST", "/_matrix/client/v1/login/qr_token"),
+        // MSC4140 定时发送：管理端点注册即宣告。
+        ("POST", "/_matrix/client/unstable/org.matrix.msc4140/delayed_events"),
+        // MSC2666（共同房间）：只认带 `.query_mutual_rooms` 的那个端点。
+        ("GET", "/_matrix/client/unstable/uk.half-shot.msc2666/user/mutual_rooms"),
+        // MSC4186（简化滑同步）：稳定 v4 sync。
+        ("POST", "/_matrix/client/v4/sync"),
+        // MSC4267 `m.forget_forced_upon_leave`：forget 是 leave 的 body 参数，以该路由为探针。
+        ("POST", "/_matrix/client/v3/rooms/{room_id}/leave"),
     ];
     CapabilityGovernance::new(
         config,

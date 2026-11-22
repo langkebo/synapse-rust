@@ -1551,6 +1551,9 @@ EXPECTED_ANNOTATIONS = {
     },
     ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/room_keys/keys"): {"body_opaque": True},
     ("DELETE", "/_matrix/client/v3/devices/{device_id}"): {"body_opaque": True},
+    ("PUT", "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}"): {
+        "body_opaque": True
+    },
     ("POST", "/_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy"): {
         "body_opaque": True
     },
@@ -2263,7 +2266,16 @@ def check_annotation_fidelity(res=None) -> list:
         for (m, p), row in annotations.items()
         if row.get("query_params")
     }
+    # The handler/query layers below need the evaluated union surface anyway;
+    # compute it once here so layer 4 can tell "shipped but missing from the
+    # fixture" (a real failure) from "declared but not shipped" (P4-2: a route
+    # gated on a feature `all-extensions` no longer enables, e.g. `cas-sso`).
+    guard_res = res
+    if guard_res is None:
+        guard_res = Resolver(load_sources())
+    routes = guard_res.all_routes()
     fixture_query: dict = {}
+    fixture_all: set = set()
     fixture_conflicts: list = []
     query_fixtures_seen = 0
     for lane in ("ledger_export", "ledger_export_sdk"):
@@ -2275,6 +2287,7 @@ def check_annotation_fidelity(res=None) -> list:
             with open(fp) as fh:
                 for entry in json.load(fh)["entries"]:
                     key = (entry["method"], entry["path"])
+                    fixture_all.add(key)
                     names = sorted(entry.get("query_params") or [])
                     prev = fixture_query.get(key)
                     if prev is not None and prev != names and (prev or names):
@@ -2290,7 +2303,17 @@ def check_annotation_fidelity(res=None) -> list:
         )
     if query_fixtures_seen:
         missing = sorted(set(fixture_query) - set(annotated_query))
-        extra = sorted(set(annotated_query) - set(fixture_query))
+        extra = []
+        stale = []
+        for key in sorted(set(annotated_query) - set(fixture_query)):
+            if key in fixture_all:
+                # The lane serves this route but its fixture carries no
+                # `query_params`: the generator did not emit them.
+                extra.append(key)
+            elif key not in routes:
+                stale.append(key)
+            # else: route exists in source but no lane ships it — the
+            # declared-but-unshipped feature gate, covered by S-14 instead.
         changed = sorted(
             k
             for k in set(annotated_query) & set(fixture_query)
@@ -2304,6 +2327,10 @@ def check_annotation_fidelity(res=None) -> list:
             failures.append(
                 f"ledger_annotations.txt declares `query_params` no fixture carries: {extra[:10]}"
             )
+        if stale:
+            failures.append(
+                f"ledger_annotations.txt declares `query_params` for routes absent from the source surface: {stale[:10]}"
+            )
         if changed:
             failures.append(
                 "ledger_annotations.txt `query_params` disagree with the fixtures: "
@@ -2316,11 +2343,7 @@ def check_annotation_fidelity(res=None) -> list:
     # layer 5: query_params <-> the handler source — the reverse guard. This is
     # the only layer that catches a *new* `Query<Struct>` on a route nobody
     # annotated, and the only one that catches an annotation whose handler no
-    # longer parses a declared name.
-    guard_res = res
-    if guard_res is None:
-        guard_res = Resolver(load_sources())
-    routes = guard_res.all_routes()
+    # longer parses a declared name. `guard_res` / `routes` were evaluated above.
     parsed: dict = {}
     for key in sorted(routes):
         status, fields = guard_res.handler_query_fields(key[0], key[1])
@@ -3747,6 +3770,21 @@ def load_lanes() -> dict:
     }
 
 
+def all_declared_features() -> frozenset:
+    """`Cargo.toml` 声明的**全部** feature 闭包（并集，不按 lane 裁剪）。
+
+    P4-2 起 `cas-sso` 是"已声明、但不随 `all-extensions` 出货"的 feature。
+    它仍会参与编译（`#[cfg(feature = "cas-sso")]`），所以：
+      * 派生表必须按本函数建表，否则显式开该 feature 时路由会静默消失；
+      * S-14 / R3 用它识别"合法缺席 ledger"的门控路由。
+    """
+    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as fh:
+        table = cargo_feature_table(fh.read())
+    if not table:
+        return frozenset()
+    return frozenset(feature_closure(list(table), table))
+
+
 def profile_sets(res: "Resolver") -> dict:
     """`{profile: {(method, path)}}` from a guarded extraction.
 
@@ -3802,6 +3840,39 @@ def undeclared_routes(router_set: set, ledger_all: set) -> list:
     way for the contract to become wrong.
     """
     return sorted(router_set - ledger_all)
+
+
+def unexplained_undeclared(router_set: set, ledger_all: set) -> list:
+    """S-14 predicate with the P4-2 exemption applied.
+
+    A route gated **solely** on a feature that `Cargo.toml` declares but that no
+    ledger lane compiles (currently `cas-sso`, removed from `all-extensions`)
+    may legitimately be absent from both fixtures: it is served only when a
+    caller opts into that feature explicitly, and the shipped combination does
+    not include it. Anything else missing from both lanes is a genuine omission.
+
+    The gate is read from a resolver built with *all declared* features, so the
+    `#[cfg]` predicates exist; `all_routes()` is required because that pass — not
+    the constructor — populates `registrars` / `cfg_of`, and therefore `gate_of`.
+    """
+    missing = undeclared_routes(router_set, ledger_all)
+    if not missing:
+        return []
+    lanes = load_lanes()
+    shipped = frozenset(lanes.get("ledger_export", ())) | frozenset(
+        lanes.get("ledger_export_sdk", ())
+    )
+    declared = all_declared_features()
+    srcs = load_sources(declared)
+    res = Resolver(srcs, declared, mod_gated_files(dict(srcs)))
+    res.all_routes()  # populates registrars/cfg_of, hence gate_of
+    out = []
+    for route in missing:
+        gate = res.gate_of(route)
+        if gate and not cfg_all_allow(list(gate), shipped):
+            continue
+        out.append(route)
+    return out
 
 
 def main() -> int:
@@ -3953,7 +4024,8 @@ def main() -> int:
     undeclared: list = []
     if ledger_all:
         missed = sorted(ledger_all - router_set)
-        undeclared = undeclared_routes(router_set, ledger_all)
+        undeclared = unexplained_undeclared(router_set, ledger_all)
+        gated_out = len(undeclared_routes(router_set, ledger_all)) - len(undeclared)
         print(
             f"\n-- cross-check vs ledger fixtures "
             f"(golden {len(ledger)}, sdk {len(ledger_sdk)}, union {len(ledger_all)}) --"
@@ -3961,7 +4033,10 @@ def main() -> int:
         print(f"ledger routes NOT derived  : {len(missed)}   <- must be 0")
         for m, p in missed[:20]:
             print(f"    {m:6} {p}")
-        print(f"derived but not in ledger  : {len(undeclared)}   <- must be 0 (S-14)")
+        print(
+            f"derived but not in ledger  : {len(undeclared)}   <- must be 0 (S-14)"
+            f"   [exempt: {gated_out} gated on a declared-but-unshipped feature]"
+        )
         for m, p in undeclared[:40]:
             print(f"    {m:6} {p}   <- {mods_for.get((m, p), '?')}")
 

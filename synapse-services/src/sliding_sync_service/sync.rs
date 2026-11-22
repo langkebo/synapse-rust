@@ -2,6 +2,7 @@ use std::time::Instant;
 use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 
+use super::filters::InitialRoomFlags;
 use super::*;
 
 impl SlidingSyncService {
@@ -224,7 +225,10 @@ impl SlidingSyncService {
         //
         // Runs before `unsubscribe_rooms` so an explicit unsubscribe in this
         // request is not immediately undone by the reconcile's re-materialise.
-        self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+        //
+        // The returned set is the rooms this connection sees for the first
+        // time; `build_rooms_response` turns it into `initial: true` (P3-2).
+        let newly_materialized = self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
 
         if let Some(unsubs) = &request.unsubscribe_rooms {
             // B-1.5: Previously each room in `unsubscribe_rooms` triggered an
@@ -302,7 +306,14 @@ impl SlidingSyncService {
             .map_err(|e| ApiError::internal_with_cause("Failed to build lists response", e))?;
 
         let mut rooms_response = self
-            .build_rooms_response(user_id, device_id, conn_id, &request, prev_event_stream_pos, subscriptions_changed)
+            .build_rooms_response(
+                user_id,
+                device_id,
+                conn_id,
+                &request,
+                prev_event_stream_pos,
+                InitialRoomFlags { force_initial: subscriptions_changed, newly_materialized: &newly_materialized },
+            )
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to build rooms response", e))?;
 
@@ -317,6 +328,16 @@ impl SlidingSyncService {
             )
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to build extensions response", e))?;
+
+        self.apply_sticky_events_extension(
+            user_id,
+            device_id,
+            conn_id,
+            &request,
+            &rooms_response,
+            &mut extensions_response,
+        )
+        .await;
 
         // ── Long-poll / backpressure (self-excitation loop-breaker) ───────────
         // A Matrix sliding-sync client keeps one connection open and expects
@@ -412,7 +433,10 @@ impl SlidingSyncService {
                         conn_id,
                         &request,
                         prev_event_stream_pos,
-                        subscriptions_changed,
+                        InitialRoomFlags {
+                            force_initial: subscriptions_changed,
+                            newly_materialized: &newly_materialized,
+                        },
                     )
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to rebuild rooms response", e))?;
@@ -428,6 +452,16 @@ impl SlidingSyncService {
                     )
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to rebuild extensions response", e))?;
+
+                self.apply_sticky_events_extension(
+                    user_id,
+                    device_id,
+                    conn_id,
+                    &request,
+                    &rooms_response,
+                    &mut extensions_response,
+                )
+                .await;
             } else {
                 // Timed out without a wake-up: by definition there is no new data.
                 // The response built before parking carries room summaries plus the

@@ -7,11 +7,31 @@
 # 单跑某一个门的习惯不可靠，故把 CI 的同名入口按改动集一次跑完。
 #
 # 用法：
-#   bash scripts/quality/preflight.sh            # 快档（默认）
+#   bash scripts/quality/preflight.sh            # 快档（默认，目标 < 30 s）
+#   bash scripts/quality/preflight.sh --slow     # 快档 + 慢档（重生成链 / format_check / 文档守卫）
 #   bash scripts/quality/preflight.sh --clippy   # 追加两档 clippy（约 7 分钟）
 # 退出码：0 = 全部通过；非 0 = 有失败项（明细已在 stdout）。
+#
+# P4-6：快 / 慢分档。慢档的三个步骤实测耗时：`format_check.sh` ≈ 204 s，
+# `check_route_contract.sh` ≈ 26 s，`doc_credibility_guard_tests` 含 cargo 编译。
+# 它们都已在 CI 同名车道运行（format-governance.yml / route-contract.yml /
+# ci.yml 的 `--test unit`），所以从 pre-commit 里移出不是放宽判据，而是把
+# 反馈延迟从"分钟级"压回"秒级"；慢档仍可用 `--slow` 手工跑。
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+
+slow=0
+clippy=0
+for arg in "$@"; do
+    case "$arg" in
+        --slow | --full) slow=1 ;;
+        --clippy) clippy=1 ;;
+        *)
+            echo "未知参数：$arg（可用：--slow / --clippy）" >&2
+            exit 2
+            ;;
+    esac
+done
 
 # `npm_config_cache` 可能被环境预设成一个**当前用户不可写**的目录：实测
 # `npm_config_cache=$HOME/.npm` 而该目录含 root 属主的 `_cacache` 文件 ⇒ `npx` 以
@@ -92,8 +112,12 @@ run "./scripts/check_fmt_ratchet.sh" ./scripts/check_fmt_ratchet.sh
 run "file_size_ratchet --staged" python3 scripts/ci/check_file_size_ratchet.py --staged
 
 if [ -n "$py" ] || [ -n "$rs" ] || [ -n "$(printf '%s\n' "$changed" | grep -E '\.(json|ya?ml|sh)$' || true)" ]; then
-    step "Format Governance 同款入口（ruff / shfmt / yamllint / check-json / format_audit）"
-    run "scripts/quality/format_check.sh" bash scripts/quality/format_check.sh
+    if [ "$slow" -eq 1 ]; then
+        step "Format Governance 同款入口（ruff / shfmt / yamllint / check-json / format_audit）"
+        run "scripts/quality/format_check.sh" bash scripts/quality/format_check.sh
+    else
+        echo "NOTE 慢档未跑：format_check.sh（≈ 204 s；--slow 或 CI format-governance.yml）"
+    fi
 fi
 
 step "文档：逐文件 aspell + markdownlint"
@@ -190,6 +214,20 @@ run "check_changed_line_coverage.py" python3 scripts/ci/check_changed_line_cover
 # `sleep` 站点棘轮（TEST-05）：分三桶计数，只许下降。~0.3s，只读 .rs 源码。
 step "测试：sleep 站点棘轮"
 run "check_sleep_ratchet.py" python3 scripts/ci/check_sleep_ratchet.py
+
+# 注释掉的源码声明（P4-1 防复发）：`synapse-common/src/config/mod.rs` 曾积累 867 行
+# 注释掉的 `pub struct`，编译不报错、测试也不会红，只有读代码的人会信以为真。
+# 每次都跑（~0.2s，只读 git ls-files 命中的 .rs），与改动集无关。
+step "源码：注释掉的声明（P4-1 防复发）"
+run "check_no_commented_structs.py" python3 scripts/ci/check_no_commented_structs.py
+run "check_no_commented_structs.py --mutation-check" python3 scripts/ci/check_no_commented_structs.py --mutation-check
+
+# 配置段"定义了但没接上"（§10.3-1）：P2-1 / P2-2 都新增了 `*Config` 却没把它
+# 接进聚合 `Config`，于是 config.toml 写了也不生效，编译与测试全都不红。
+# ~20ms，只读源码，与改动集无关 ⇒ 每次都跑。
+step "配置：配置段必须被字段引用（§10.3-1）"
+run "check_config_sections_wired.py" python3 scripts/ci/check_config_sections_wired.py
+run "check_config_sections_wired.py --mutation-check" python3 scripts/ci/check_config_sections_wired.py --mutation-check
 
 # 整文件 feature 门控的测试文件（TEST-06）：`#![cfg(feature = "X")]` 写在测试文件里时，
 # X 不在测试车道的 feature 集里就**整个文件不参与编译**，nextest 连"0 个用例"都不报。
@@ -308,33 +346,35 @@ sys.exit(0 if norm(old) != norm(new) else 1)
 PY
 }
 
-step "契约 gate"
-contract_chain=$(
-    printf '%s\n' "$changed" |
-        grep -E 'ledger_annotations|extract_registered|derived_route|ledger_export|route-table\.json|route_ledger' ||
-        true
-)
-if [ -z "$contract_chain" ] && ! route_contract_structurally_changed; then
-    run "check_route_contract.sh" bash scripts/contract/check_route_contract.sh
+step "契约 sidecar 新鲜度（快档也跑）"
+run "gen_route_handlers.py --check" python3 scripts/contract/gen_route_handlers.py --check
+
+if [ "$slow" -eq 1 ]; then
+    step "契约 gate（慢档：重生成链）"
+    contract_chain=$(
+        printf '%s\n' "$changed" |
+            grep -E 'ledger_annotations|extract_registered|derived_route|ledger_export|route-table\.json|route_ledger' ||
+            true
+    )
+    if [ -z "$contract_chain" ] && ! route_contract_structurally_changed; then
+        run "check_route_contract.sh" bash scripts/contract/check_route_contract.sh
+    else
+        echo "SKIP 本次改动了契约链文件 ⇒ 该 gate 在提交前构造性红（它把重生成的 ROUTE_CONTRACT.md 与 HEAD 比），"
+        echo "     改在提交后复核（参见 docs/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md §8.3 L-6）"
+        echo "     （仅日期漂移不算：判据是 route_contract_structurally_changed，与 gate 自身的 normalize 同口径）"
+    fi
 else
-    echo "SKIP 本次改动了契约链文件 ⇒ 该 gate 在提交前构造性红（它把重生成的 ROUTE_CONTRACT.md 与 HEAD 比），"
-    echo "     改在提交后复核（参见 docs/audit/OPTIMIZATION_EXECUTION_PLAN_2026-09-15.md §8.3 L-6）"
-    echo "     （仅日期漂移不算：判据是 route_contract_structurally_changed，与 gate 自身的 normalize 同口径）"
-    # D-5：sidecar 新鲜度不依赖 HEAD（只把源码抽取结果与已提交的 ROUTE_HANDLERS.json 比），
-    # 因此必须在这里也跑。跳过的恰好是「改了路由/ledger 注解但忘了同提交重生成」这一形态。
-    run "gen_route_handlers.py --check" python3 scripts/contract/gen_route_handlers.py --check
+    echo "NOTE 慢档未跑：check_route_contract.sh 重生成链（≈ 26 s；--slow 或 CI route-contract.yml）"
 fi
 
-# 路由鉴权口径（SEC-15）：每条路由要么由 `AuthenticatedUser`/`AdminUser` 等提取器把住，
-# 要么在 `scripts/contract/route_auth_public.txt` 里逐条登记不这么做的理由。
-# 为什么独立成 step 而不是并进上面的契约 gate：`route_layer` 上的鉴权中间件
-# （federation X-Matrix / admin / replication / webhook guard）在路由抽取器里是**不可见**的
-# （`apply_call` 把 `layer`/`route_layer` 当透明装饰器），所以判据不能靠抽取器推断，
-# 只能靠逐条白名单；而这一步只读源码 + 白名单、不与 HEAD 比，因此在"改了契约链文件"的
-# 分支里也必须照跑 —— 放进上面的 if/else 会被 SKIP 分支吞掉。
-# 双向：漏登记 ⇒ 红；登记了但路由已消失 / 现已带提取器 ⇒ 也红。~1s。
-step "路由鉴权口径（SEC-15）"
-run "check_route_auth.py" python3 scripts/contract/check_route_auth.py
+# 契约面静态检查（P4-6：9 个门禁的单一入口）。
+# 此前只有鉴权口径（SEC-15）挂在 pre-commit，其余 7 个散在 CI 各车道，没人说得清
+# "谁在跑"。现在统一走 `scripts/contract/gates.py fast`（8 个只读静态检查，≈ 5 s）：
+# 路由鉴权白名单、三口径对账、client/v1 退役棘轮、query_unknown 裁决表、
+# by-design 不支持端点、能力台账、可疑空响应、SDK ⊆ ledger。
+# 重生成链（`gates.py slow`，≈ 26 s）改由慢档 / CI route-contract.yml 运行。
+step "契约面静态检查（gates.py fast）"
+run "gates.py fast" python3 scripts/contract/gates.py fast
 
 # 401 错误码边界（BE-2）：`M_UNAUTHORIZED` 只允许出现在**非 access-token** 凭据上
 # （federation X-Matrix、复制密钥、OIDC/SAML）。客户端 access token 与 appservice
@@ -366,14 +406,32 @@ run "check_event_writer_routes.py" python3 scripts/ci/check_event_writer_routes.
 # `ROUTE_CONTRACT.md` 更新到 1,154 后，对比报告三处仍写 1,152，守卫长期**判红**
 # 而无人察觉 —— "守卫存在"不等于"守卫在跑"（AGENTS.md 铁律 8 推论）。
 # 只在文档或契约链变动时运行：守卫读的两个文件都没变时它的结论不可能变。
+# P4-6：本步含 cargo 编译，归入慢档；CI 侧由 ci.yml 的 `cargo nextest run --test unit`
+# 兜底（该 target 包含 doc_credibility_guard_tests）。
 step "文档可信度守卫（计数 / 路径 / 历史章节指针）"
-if [ -n "$md" ] || [ -n "$(printf '%s\n' "$changed" | grep -E 'ROUTE_CONTRACT|route_ledger|ledger_export|derived_route' || true)" ]; then
+if [ "$slow" -ne 1 ]; then
+    echo "NOTE 慢档未跑：doc_credibility_guard_tests（含 cargo 编译；--slow 或 CI ci.yml）"
+elif [ -n "$md" ] || [ -n "$(printf '%s\n' "$changed" | grep -E 'ROUTE_CONTRACT|route_ledger|ledger_export|derived_route' || true)" ]; then
     run "doc_credibility_guard_tests" env SQLX_OFFLINE=true cargo nextest run --test unit --features test-utils -E 'test(doc_credibility_guard_tests)'
 else
     echo "SKIP 本次未改动 .md / 契约链 ⇒ 守卫读的文件未变"
 fi
 
-if [ "${1:-}" = "--clippy" ]; then
+# API 响应快照新鲜度（P4-5）：`scripts/api_test/response_schemas.json` 是 `--check` 的
+# 参照基线。没有活服务器 / 缺 curl 或 PyYAML 时它打印 `SKIP`（退出 0）——显式跳过，
+# 不允许"没跑也算绿"。有服务器时重采同一批路由，`status` 或归一化响应结构漂移即红。
+# 故障形态：改了某条公开路由的响应却没同步重采 ⇒ 存档变成"看起来权威的过期事实"。
+# 不用 run：`run` 会吞掉成功时的 stdout，SKIP 理由就看不见了。
+step "API 响应快照新鲜度（P4-5）"
+if python3 scripts/api_test/probe_responses.py --check >/tmp/preflight_probe.log 2>&1; then
+    tail -2 /tmp/preflight_probe.log
+else
+    echo "FAIL probe_responses.py --check"
+    tail -20 /tmp/preflight_probe.log
+    fail=1
+fi
+
+if [ "$clippy" -eq 1 ]; then
     step "clippy（两档，CI 同款）"
     run "clippy (test-utils)" env SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --locked -- -D warnings
     run "clippy (all-features)" env SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings
@@ -390,10 +448,14 @@ if [ "$fail" -eq 0 ]; then
     # 删掉 `notify_device_revocation` 后 `json`/`BackgroundJob` 变成未用导入 ——
     # 两次都是 `-D warnings` 会红，而提交时看到的是"OK 一大片 + 全部通过"，
     # 直到手工跑 CI 那条 clippy 才发现。结论行必须把这件事说出来。
-    if [ "${1:-}" = "--clippy" ]; then
+    if [ "$clippy" -eq 1 ]; then
         echo "全部通过（CI 同名门禁 + clippy 两档）"
     else
         echo "通过（⚠️ 未跑 clippy：加 --clippy 或设 SYNAPSE_PRECOMMIT_CLIPPY=1 才会跑；CI 每 push 跑两档）"
+    fi
+    if [ "$slow" -eq 0 ]; then
+        echo "NOTE 慢档未跑（--slow）：format_check.sh / 契约重生成链 / doc_credibility；"
+        echo "     CI 同名车道：format-governance.yml / route-contract.yml / ci.yml 的 --test unit"
     fi
 else
     echo "有失败项 —— 修完再提交"

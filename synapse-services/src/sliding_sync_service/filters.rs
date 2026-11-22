@@ -1,10 +1,21 @@
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use synapse_storage::sliding_sync::{
     SlidingSyncFilters, SlidingSyncListData, SlidingSyncListQuery, SlidingSyncRequest, SlidingSyncRoom,
 };
 
 use super::{RoomSubscriptionConfig, SlidingListRangeSnapshot, SlidingListWindowSnapshot, SlidingSyncService};
+
+/// 「本次同步首次出现」相关的入参集合（P3-2）。
+///
+/// 两个字段都只影响房间是否按 `initial: true` 返回：
+/// `force_initial` 是订阅关系发生变化时对本连接的强制标记，
+/// `newly_materialized` 是本请求新物化（首次出现）的房间集合。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct InitialRoomFlags<'a> {
+    pub force_initial: bool,
+    pub newly_materialized: &'a HashSet<String>,
+}
 
 impl SlidingSyncService {
     /// See [`build_lists_response`].
@@ -111,6 +122,11 @@ impl SlidingSyncService {
     }
 
     /// See [`build_rooms_response`].
+    ///
+    /// `initial_flags` 汇聚「首次出现」相关的两个判据（见 [`InitialRoomFlags`]）。
+    /// `newly_materialized` 持有的是本连接本次请求新物化的房间：它们正在被
+    /// 第一次展示，因此即使请求是增量的也必须带 `initial: true` —— 只用
+    /// `pos.is_none()` 判断会让 `pos` 之后加入的房间看起来像普通更新。
     pub(super) async fn build_rooms_response(
         &self,
         user_id: &str,
@@ -118,7 +134,7 @@ impl SlidingSyncService {
         conn_id: Option<&str>,
         request: &SlidingSyncRequest,
         since_stream: Option<i64>,
-        force_initial: bool,
+        initial_flags: InitialRoomFlags<'_>,
     ) -> Result<serde_json::Value, sqlx::Error> {
         let mut rooms_json = serde_json::Map::new();
         let mut room_configs: HashMap<String, RoomSubscriptionConfig> = HashMap::new();
@@ -132,22 +148,29 @@ impl SlidingSyncService {
 
                 for (room_id, config_value) in subs_obj {
                     room_configs.insert(room_id.clone(), Self::subscription_config_from_value(Some(config_value)));
-                    let room = match rooms.remove(room_id) {
-                        Some(room) => Some(room),
-                        None => {
+                    // Missing from the batch read means the row was never
+                    // materialised for this connection: the room is first seen now.
+                    let (room, first_seen) = match rooms.remove(room_id) {
+                        Some(room) => (Some(room), false),
+                        None => (
                             self.storage
                                 .materialize_room_from_activity(user_id, device_id, room_id, conn_id, None)
-                                .await?
-                        }
+                                .await?,
+                            true,
+                        ),
                     };
 
                     if let Some(room) = room {
+                        let initial = request.pos.is_none()
+                            || initial_flags.force_initial
+                            || first_seen
+                            || initial_flags.newly_materialized.contains(room_id);
                         let payload = self
                             .build_room_json(
                                 user_id,
                                 &room,
                                 room_configs.get(room_id).unwrap_or(&RoomSubscriptionConfig::default()),
-                                request.pos.is_none() || force_initial,
+                                initial,
                                 since_stream,
                             )
                             .await?;
@@ -182,12 +205,13 @@ impl SlidingSyncService {
                             .or_insert_with(|| Self::subscription_config_from_list(list_data));
 
                         if !rooms_json.contains_key(&room_id) {
+                            let initial = request.pos.is_none() || initial_flags.newly_materialized.contains(&room_id);
                             let payload = self
                                 .build_room_json(
                                     user_id,
                                     &room,
                                     room_configs.get(&room_id).unwrap_or(&RoomSubscriptionConfig::default()),
-                                    request.pos.is_none(),
+                                    initial,
                                     since_stream,
                                 )
                                 .await?;

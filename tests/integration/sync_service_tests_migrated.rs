@@ -89,6 +89,7 @@ fn create_room_service(
         cache,
         key_rotation_storage: None,
         db_pool: None,
+        device_list_storage: Some(Arc::new(synapse_storage::device::DeviceStorage::new(pool))),
         policy_service: None,
         invite_policy_gate,
         // No third-party rules are registered in these tests, so the gate takes

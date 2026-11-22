@@ -12,16 +12,16 @@
 > 数据源为本目录的 `ROUTE_HANDLERS.json`；`route_metrics.py --check` 会拿本节三个数字与 sidecar 对账，
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
-- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**978**
-  · `/_matrix/client` 335 · `/_synapse/admin` 300 · 其他命名空间 343
-- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**777**
-  · `/_matrix/client` 248 · `/_synapse/admin` 233 · 其他命名空间 296
-- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**758**
-  · `/_matrix/client` 231 · `/_synapse/admin` 231 · 其他命名空间 296
-- 含路由注册的模块文件：**67**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
-- `derived_routes.rs` 中的 `registered_by` 标签：**76**
+- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**984**
+  · `/_matrix/client` 341 · `/_synapse/admin` 300 · 其他命名空间 343
+- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**781**
+  · `/_matrix/client` 252 · `/_synapse/admin` 233 · 其他命名空间 296
+- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**761**
+  · `/_matrix/client` 234 · `/_synapse/admin` 231 · 其他命名空间 296
+- 含路由注册的模块文件：**68**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
+- `derived_routes.rs` 中的 `registered_by` 标签：**77**
 - 非默认 profile 门控的路由（`default` 构建不注册）：**19**（worker **11** · oidc **8**，明细见「运行时 Profile 门控」）
-- 已被派生表覆盖的模块：**67**
+- 已被派生表覆盖的模块：**68**
 
 > **路径为何是绝对的**：本清单由 `extract_registered.py` 从真实 router 构造解析得到，
 > 已递归应用 `.nest("/prefix", ..)` 的前缀。
@@ -78,7 +78,7 @@
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 980 行去重为 978 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 986 行去重为 984 条的来源。
 
 当前共 **2** 条双档注册：
 
@@ -172,7 +172,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/v3/oidc/logout` 〔仅 `oidc` profile〕
 - `POST` `/_matrix/client/v3/oidc/token` 〔仅 `oidc` profile〕
 
-### Rendezvous （6 条）
+### Rendezvous （11 条）
 
 #### `rendezvous.rs` — 6 条 ✅派生表
 
@@ -182,6 +182,14 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/v1/rendezvous`
 - `POST` `/_matrix/client/v1/rendezvous/{session_id}/messages`
 - `PUT` `/_matrix/client/v1/rendezvous/{session_id}`
+
+#### `msc4388_rendezvous.rs` — 5 条 ✅派生表
+
+- `DELETE` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`
+- `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
+- `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`
+- `POST` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
+- `PUT` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}`
 
 ### SAML （16 条）
 
@@ -1191,9 +1199,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `PUT` `/_matrix/federation/v2/send_join/{room_id}/{event_id}`
 - `PUT` `/_matrix/federation/v2/send_leave/{room_id}/{event_id}`
 
-### 装配 (Assembly) （89 条）
+### 装配 (Assembly) （90 条）
 
-#### `assembly.rs` — 89 条 ✅派生表
+#### `assembly.rs` — 90 条 ✅派生表
 
 - `DELETE` `/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}`
 - `DELETE` `/_matrix/client/v3/directory/room/{room_alias}`
@@ -1211,6 +1219,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_matrix/client/v1/auth_metadata`
 - `GET` `/_matrix/client/v1/config/client`
 - `GET` `/_matrix/client/v1/media/config`
+- `GET` `/_matrix/client/v1/rtc/transports`
 - `GET` `/_matrix/client/v3/account/3pid`
 - `GET` `/_matrix/client/v3/account/whoami`
 - `GET` `/_matrix/client/v3/auth/{auth_type}/fallback/web`
@@ -1689,13 +1698,13 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 | `["oidc"]` | 仅当合并 `oidc_enabled` 路由器（`oidc.enabled = true`）时可达 |
 
 - 推导自提取器的 `guards`，其累积集合是 `default ⊆ worker ⊆ all`；本字段发布的是**边际**（最小可服务档位），因此与本文档 §「运行时 Profile 门控」的 19 条门控路由（worker 11 + oidc 8）逐条对应。
-- 实测分布（2026-10-24）：`"" = 960` / `worker = 11` / `oidc = 8`，合计 **979**（= `ROUTE_HANDLERS.json` 的 `counts.profile`）。
+- 实测分布（2026-11-21）：`"" = 965` / `worker = 11` / `oidc = 8`，合计 **984**（= `ROUTE_HANDLERS.json` 的 `counts.profile`）。
 - 下游用途：端点生成器/SDK 门禁可直接过滤掉默认部署下必然 404 的 worker / oidc 路由，不再需要自己解析 `derived_route_table_*.inc.rs`。
 - 守卫：某条路由若不属于三个档位中的任何一档（被一个没有任何部署会合并的 cfg 守卫包住），生成器**直接失败**而不是发布 `[]`（那等于谎称可达）。
 
 #### 2. `attribution` / `attribution_note`：归属是「推导」还是「钉死」（P2-10）
 
-- `derived`（976 条）：`file` / `handler` 由注册点静态解析得到。
+- `derived`（981 条）：`file` / `handler` 由注册点静态解析得到。
 - `explicit`（3 条）：解析器**按构造**无法给出唯一定义，在 `gen_route_handlers.py` 的 `EXPLICIT_ROUTE_HANDLERS` 中带证据钉死，`attribution_note` 说明原因：
 
 | Method | Path | `file` / `handler` | 原因 |
@@ -1708,9 +1717,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 #### 3. 结果：`status` / `confidence` 不再有不确定档
 
-- `status`：`exact = 979`（`ambiguous` 0、`unresolved` 0）；`confidence`：`high = 979`（`low` 0、`none` 0）。数字取自 `ROUTE_HANDLERS.json` 的 `counts.status` / `counts.confidence`（2026-10-24）。
+- `status`：`exact = 984`（`ambiguous` 0、`unresolved` 0）；`confidence`：`high = 984`（`low` 0、`none` 0）。数字取自 `ROUTE_HANDLERS.json` 的 `counts.status` / `counts.confidence`（2026-11-21）。
 - 因此 `ledger_annotations.txt` 的 `dynamic=true` 清单与 `EXPECTED_ANNOTATIONS` 中的对应项**已清空**（原唯一成员就是 `GET /`）。`check_dynamic_allowlist()` 的双向相等约束保留，空集是预期稳态。
-- `body` / `query` 的 `ambiguous` 桶随之归零（2026-10-24 实测：`body` `none` 658 / `opaque` 80 / `typed` 226 / `foreign` 15；`query` `typed` 190 / `none` 789 —— 均取自 `counts`）。
+- `body` / `query` 的 `ambiguous` 桶随之归零（2026-11-21 实测：`body` `none` 665 / `opaque` 78 / `typed` 226 / `foreign` 15；`query` `typed` 191 / `none` 793 —— 均取自 `counts`）。
 
 ### A.11 2026-10-21 sidecar schema v5：`query_unknown` / `query_ignored`（P2-7 + P2-8）
 
@@ -1871,10 +1880,10 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 > 本附录为人工维护，基于 **SDK Manager 源码 + 后端 handler 源码双侧实读**，逐条核对「已封装后端功能」的完整性；重新生成脚本不覆盖本段。
 > **审计对象**：`@langkebo/matrix-js-sdk@40.2.0-langkebo.5`（`/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）。
-> **后端事实源**：本文件路由面（**978** 条注册条目；另两个口径 777 / 758 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
-> 　· 计数口径（2026-11-15 复核）：**978** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
+> **后端事实源**：本文件路由面（**984** 条注册条目；另两个口径 781 / 761 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
+> 　· 计数口径（2026-11-21 复核）：**984** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
-> 　　以及 `derived_route_table_*.inc.rs` 的 980 行去重结果（959 `always` + 11 `worker` + 10 `oidc`）。
+> 　　以及 `derived_route_table_*.inc.rs` 的 986 行去重结果（965 `always` + 11 `worker` + 10 `oidc`）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
 > 　　① **生成器口径**（本文件「总览」那两行用的就是它）：`artifacts/registered_routes.json["modules"]` 中**有路由的模块** = **67**；
 > 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **76** 个标签；
@@ -1934,7 +1943,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 |---|---|---|---|---|
 | G-01 | app_service 通配代理 | `synapse-web/src/routes/app_service.rs:722-723`（`any(proxy_to_as)`，`/_matrix/app/v1/proxy/{as_id}/{*path}` + `/_matrix/client/v1/proxy/{as_id}/{*path}`） | 通配代理的全部 method（对应 gap report §2 客户端面缺口 7 条）；SDK 无任何消费者。属纯代理性质，是否需 SDK 封装待定 | P2 |
 | G-02 | admin.media protect/unprotect | `synapse-web/src/routes/admin/media.rs:57`、`:59`（`protect/{server_name}/{media_id}` 与 `protect/{media_id}`）、`:66`（`unprotect/{media_id}`） | SDK `admin/sub-managers/admin-media-manager.ts` 仅封装 quarantine（:117）/unquarantine（:141），**无 protect/unprotect** → 媒体保护功能缺失 | P2 |
-| G-03 | account 邮箱验证 submitToken | `synapse-web/src/routes/assembly.rs:384`（`account/password/email/submitToken`）、`:390`（`account/3pid/email/submitToken`） | SDK `account/index.ts:257` 仅硬编码 `/register/email/submitToken`；密码重置 / 3PID 绑定的邮箱验证码提交流程无封装 | P2 |
+| G-03 | account 邮箱验证 submitToken | `synapse-web/src/routes/assembly.rs:391`（`account/password/email/submitToken`）、`:397`（`account/3pid/email/submitToken`） | SDK `account/index.ts:257` 仅硬编码 `/register/email/submitToken`；密码重置 / 3PID 绑定的邮箱验证码提交流程无封装 | P2 |
 
 ### B.3 接口不匹配（路径或响应包裹结构）
 
@@ -2345,9 +2354,9 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 | 产物 | 坐标 | 条数 | 用途 |
 |---|---|---|---|
-| `docs/openapi/route-table.json` | golden × default | **896** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
-| `docs/openapi/route-table-sdk.json` | sdk × all | **978** | SDK 实际摄入的最大完整面 |
-| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（实测 896/907/914、959/970/978）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
+| `docs/openapi/route-table.json` | golden × default | **902** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
+| `docs/openapi/route-table-sdk.json` | sdk × all | **970** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 984 见 §1） |
+| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（2026-11-21 实测 902/913/920、951/962/970）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
 
 > **这三行不再手抄数字的理由**：2026-10-24 复核发现它们全是旧读数（`968 / 975` 与
 > `968/979/986、1029/1040/1048`），而 R6 门禁只比对 `route-table-sdk.json` 与 fixture，
@@ -2373,7 +2382,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 ### E.13 本轮计数变化
 
 > ⚠️ **历史增量表（2026-09 那一轮，当时值）**：下面的 `1048 / 968 / 1339` 是**那次改动的前后差**，
-> 不是当前值。当前值：sdk × all **979**、golden × default **899**（见 E.12）。
+> 不是当前值。当前值：sdk × all **970**、golden × default **902**（见 E.12）。
 > 保留它是因为它记录了"为什么多了这两条路由"，删掉会丢失动机；但**不要拿它当读数**。
 
 | 指标 | 修复前 | 修复后 | 差值来源 |
@@ -2385,7 +2394,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 ### E.14 2026-10-21 B-29 / B-20 残留与工具面类型化 query
 
-本轮**不改路由数**（当时为 golden × default 968、sdk × all 1048；**2026-10-24 当前值：899 / 979**，见 E.12），只补齐三处可选参数的
+本轮**不改路由数**（当时为 golden × default 968、sdk × all 1048；**2026-11-21 当前值：902 / 970**，见 E.12），只补齐三处可选参数的
 真实语义、一处「接受但忽略」，并把 5 条动态 query 提取器改为类型化 `Query<T>`。
 口径统一为：**能力要么真实现，要么显式 400**，不存在「接受后静默丢弃」。
 

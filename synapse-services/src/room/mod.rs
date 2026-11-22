@@ -37,6 +37,39 @@ pub const DM_MEGOLM_ROTATION_PERIOD_MSGS: i64 = 50;
 ///
 /// 注意：retention 只删除本服务器事件，不会联邦删除、也不删媒体（见交接文档 §3）。
 pub const PRIVATE_DM_RETENTION_MAX_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// State event types carried from the old room into its replacement by
+/// [`RoomService::upgrade_room`] (§10.3-2 的单一真相源).
+///
+/// Upstream `RoomUpgradeHandler._upgrade_room` copies exactly these types through
+/// `initial_state`; the create transaction then writes them as real state events
+/// (`create.rs` uses the copied `m.room.join_rules` to update `rooms.join_rule`
+/// too, so sync and the directory stay honest). `name` / `topic` travel through
+/// their dedicated `CreateRoomConfig` fields instead.
+///
+/// **Adding a type here is not enough**: the integration test
+/// `room_service_tests_migrated::test_upgrade_transfers_every_listed_state_type`
+/// iterates this slice, seeds one event per entry, and asserts each survives the
+/// upgrade — a new entry without copy support turns that test red. Conversely,
+/// dropping a type from this slice makes the same test verify one less type, so
+/// the list cannot silently shrink either.
+pub const UPGRADE_MIGRATED_STATE_TYPES: [&str; 12] = [
+    "m.room.join_rules",
+    "m.room.power_levels",
+    "m.room.canonical_alias",
+    "m.room.server_acl",
+    "m.room.avatar",
+    "m.room.guest_access",
+    "m.room.retention",
+    "m.room.history_visibility",
+    "m.room.encryption",
+    "m.space.child",
+    "m.space.parent",
+    // MSC4143: upstream v1.165 #20425 explicitly added the RTC slot to the
+    // clone list so a call keeps working after an upgrade.
+    "m.rtc.slot",
+];
+
 /// Outbound federation PDU construction/broadcast (single implementation).
 pub(crate) mod federation_broadcast;
 /// The `infrastructure` module.

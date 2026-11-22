@@ -6,7 +6,7 @@ use crate::{AuthenticatedUser, OptionalAuthenticatedUser};
 use axum::{
     body::Body,
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -214,6 +214,7 @@ async fn fetch_remote_media_stream_via_federation(
     server_name: &str,
     media_id: &str,
     response_filename: Option<&str>,
+    is_head: bool,
 ) -> Result<(HeaderMap, Body), ApiError> {
     let federation_client = ctx.federation_client.clone();
     let resp = federation_client
@@ -243,6 +244,11 @@ async fn fetch_remote_media_stream_via_federation(
     let headers = build_proxy_media_headers(content_type, content_length, response_filename);
     let header_map = media_response_headers(&headers);
 
+    // HEAD keeps the remote response headers but forwards no bytes.
+    if is_head {
+        return Ok((header_map, Body::empty()));
+    }
+
     // Stream the remote body directly — no buffering into Vec<u8>.
     let body = Body::from_stream(resp.bytes_stream());
     Ok((header_map, body))
@@ -253,6 +259,10 @@ async fn fetch_remote_media_stream_via_federation(
 /// For local media: opens the file and streams it via `ReaderStream`.
 /// For remote media: forwards the federation response body as a stream.
 ///
+/// When `is_head` is set the body is always empty: local media is served from
+/// [`MediaDomainService::download_media_headers`] (a `stat`, no file `open`),
+/// and the remote branch keeps the upstream headers without forwarding bytes.
+///
 /// Returns `(StatusCode, HeaderMap, Body)` ready to be converted into a
 /// `Response` via `IntoResponse`.
 pub(crate) async fn download_media_stream_common(
@@ -260,8 +270,16 @@ pub(crate) async fn download_media_stream_common(
     server_name: &str,
     media_id: &str,
     response_filename: Option<&str>,
+    is_head: bool,
 ) -> Result<(StatusCode, HeaderMap, Body), ApiError> {
     if server_name == ctx.server_name {
+        if is_head {
+            // HEAD must not read the media file: headers come from metadata.
+            let headers =
+                ctx.media_domain_service.download_media_headers(server_name, media_id, response_filename).await?;
+            return Ok((StatusCode::OK, media_response_headers(&headers), Body::empty()));
+        }
+
         // Local media: stream from file handle.
         let payload = ctx.media_domain_service.download_media_stream(server_name, media_id, response_filename).await?;
         let headers = media_response_headers(&payload.headers);
@@ -270,7 +288,7 @@ pub(crate) async fn download_media_stream_common(
     } else {
         // Remote media: stream from federation response.
         let (headers, body) =
-            fetch_remote_media_stream_via_federation(ctx, server_name, media_id, response_filename).await?;
+            fetch_remote_media_stream_via_federation(ctx, server_name, media_id, response_filename, is_head).await?;
         Ok((StatusCode::OK, headers, body))
     }
 }
@@ -317,28 +335,33 @@ pub(crate) async fn thumbnail_response_common(
 /// See [`download_media`].
 pub(crate) async fn download_media(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, None).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// See [`download_media_with_filename`].
 pub(crate) async fn download_media_with_filename(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename)).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// Signed media download — verifies HMAC signature before serving.
 pub(crate) async fn download_media_signed(
     State(ctx): State<MediaContext>,
+    method: Method,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
@@ -354,13 +377,15 @@ pub(crate) async fn download_media_signed(
     // Check quarantine status — signed URLs prove ownership, not admin privilege
     ctx.media_domain_service.ensure_media_not_quarantined(false, &server_name, &media_id).await?;
 
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, None).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// Signed media download with filename.
 pub(crate) async fn download_media_signed_with_filename(
     State(ctx): State<MediaContext>,
+    method: Method,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
@@ -376,35 +401,41 @@ pub(crate) async fn download_media_signed_with_filename(
     // Check quarantine status — signed URLs prove ownership, not admin privilege
     ctx.media_domain_service.ensure_media_not_quarantined(false, &server_name, &media_id).await?;
 
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename)).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// See [`download_media_authenticated`].
 pub(crate) async fn download_media_authenticated(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: AuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, None).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// See [`download_media_authenticated_with_filename`].
 pub(crate) async fn download_media_authenticated_with_filename(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: AuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    let (status, headers, body) = download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename)).await?;
+    let (status, headers, body) =
+        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
 }
 
 /// See [`download_media_v1`].
 pub(crate) async fn download_media_v1(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Response {
@@ -414,7 +445,7 @@ pub(crate) async fn download_media_v1(
         let (status, headers, body) = media_error_response(&error);
         return (status, headers, body).into_response();
     }
-    match download_media_stream_common(&ctx, &server_name, &media_id, None).await {
+    match download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await {
         Ok((status, headers, body)) => (status, headers, body).into_response(),
         Err(error) => {
             let (status, headers, body) = media_error_response(&error);
@@ -426,6 +457,7 @@ pub(crate) async fn download_media_v1(
 /// See [`download_media_v1_with_filename`].
 pub(crate) async fn download_media_v1_with_filename(
     State(ctx): State<MediaContext>,
+    method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
 ) -> Response {
@@ -435,7 +467,7 @@ pub(crate) async fn download_media_v1_with_filename(
         let (status, headers, body) = media_error_response(&error);
         return (status, headers, body).into_response();
     }
-    match download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename)).await {
+    match download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await {
         Ok((status, headers, body)) => (status, headers, body).into_response(),
         Err(error) => {
             let (status, headers, body) = media_error_response(&error);

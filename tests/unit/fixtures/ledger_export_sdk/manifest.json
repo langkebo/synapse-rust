@@ -4,16 +4,16 @@
   "ledger_schema_version": "4",
   "profiles": {
     "all": {
-      "entry_count": 978,
-      "route_surface_sha256": "62810d3170d2876d147234103cbb0fb108817c385e2af775de6043d99aa1feab"
+      "entry_count": 970,
+      "route_surface_sha256": "3ef3a0622ee6e8720b57999ee9ca6e5ac0f7ce59ec5b94a50839520aeb915358"
     },
     "default": {
-      "entry_count": 959,
-      "route_surface_sha256": "2d6ec71d72ce20ce29c4f06ddc63066c0728e9e3a46ee43048e8c04d93b090a1"
+      "entry_count": 951,
+      "route_surface_sha256": "59b2453cfc625487bd250f0469b345d333adf15d5ebbe41cf1bc3d37ac4266af"
     },
     "worker": {
-      "entry_count": 970,
-      "route_surface_sha256": "3cfdf9b331b8d20411d1ceff36b804840cc45277dc3f083b4ca7e7495b8c08fb"
+      "entry_count": 962,
+      "route_surface_sha256": "b9365b12bc87057ade9de54496f81cc7a03412d0645e002d7f7bf2749e2a5fd4"
     }
   }
 }

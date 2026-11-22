@@ -31,6 +31,8 @@
 # unauthenticated route is RED until someone records why it is not authenticated.
 
 DELETE /_matrix/app/v1/proxy/{as_id}/{*path}	manual	as_token bearer check inside the handler (extract_as_token + validate_token)
+DELETE /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}	public	MSC4388 rendezvous: the session id is the capability; msc4388_mode gates creation
+GET /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}	public	MSC4388 rendezvous: the session id is the capability; msc4388_mode gates reads
 DELETE /_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}	public	MSC4108 rendezvous: the session URL is the capability, no access token
 DELETE /_matrix/client/v1/proxy/{as_id}/{*path}	manual	as_token bearer check inside the handler (extract_as_token + validate_token)
 DELETE /_synapse/admin/v1/saml/mapping/{name_id}	middleware	admin surface: route_layer admin_auth_middleware
@@ -175,6 +177,7 @@ POST /_synapse/worker/v1/workers/{worker_id}/disconnect	secret	worker shared sec
 POST /_synapse/worker/v1/workers/{worker_id}/heartbeat	secret	worker shared secret (replication_http_auth_middleware)
 PUT /_matrix/app/v1/proxy/{as_id}/{*path}	manual	as_token bearer check inside the handler (extract_as_token + validate_token)
 PUT /_matrix/app/v1/transactions/{as_id}/{txn_id}	manual	as_token bearer check inside the handler (extract_as_token + validate_token)
+PUT /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}	public	MSC4388 rendezvous: the session id plus sequence_token are the capability
 PUT /_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}	public	MSC4108 rendezvous: the session URL is the capability, no access token
 PUT /_matrix/client/v1/proxy/{as_id}/{*path}	manual	as_token bearer check inside the handler (extract_as_token + validate_token)
 PUT /_matrix/federation/v1/exchange_third_party_invite/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token

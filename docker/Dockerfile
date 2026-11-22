@@ -33,8 +33,10 @@ ARG MIRROR_URL=
 # cas-sso,saml-sso,friends），于是 `docker compose build` 出来的镜像比
 # `deploy.sh --all` 少 5 项能力（beacons / voip-tracking / server-notifications /
 # privacy-ext / builtin-oidc）；更严重的是 Trivy 扫的就是那 7 项镜像，
-# **扫的镜像 ≠ 发的镜像**。收敛到 `all-extensions`（= 12 项可单独开关能力，
+# **扫的镜像 ≠ 发的镜像**。收敛到 `all-extensions`（= 11 项可单独开关能力，
 # 见 `scripts/ci/check_feature_matrix.py` 的 S2 闭包门禁）后两者必然一致。
+# `cas-sso` 于 P4-2 从 `all-extensions` 移除（实验性、无配置面），
+# 需要时显式 `--features cas-sso` 另行构建。
 #
 # ⚠️ `--no-default-features` 不可省：Cargo 的 `default` 含 `beacons`，但本串
 #    已经显式列出全部能力；留着 default 只会让"默认集"多一个隐形来源。

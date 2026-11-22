@@ -60,6 +60,8 @@ pub mod moderation;
 pub mod module;
 /// The `msc4108_rendezvous` module.
 pub mod msc4108_rendezvous;
+/// The `msc4388_rendezvous` module.
+pub mod msc4388_rendezvous;
 /// The `msc4512_proxy` module.
 pub mod msc4512_proxy;
 /// The `oidc` module.
@@ -232,6 +234,7 @@ pub use media::create_media_router;
 pub use moderation::create_moderation_router;
 pub use module::create_module_router;
 pub use msc4108_rendezvous::create_msc4108_rendezvous_router;
+pub use msc4388_rendezvous::create_msc4388_rendezvous_router;
 pub use oidc::create_oidc_router;
 pub use presence::create_presence_router;
 pub use push::create_push_router;

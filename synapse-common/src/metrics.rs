@@ -388,7 +388,7 @@ pub struct MetricInventory {
 /// 必要性：`f64` 的 `Sum` 实现以 `-0.0` 为加法单位元，因此**空**直方图的
 /// `get_sum()` 返回 `-0.0`，直接渲染就是 `..._sum -0`——语法上 Prometheus 能解析，
 /// 但毫无意义，而且看起来像渲染 bug，会误导排障。
-fn normalize_negative_zero(value: f64) -> f64 {
+pub(crate) fn normalize_negative_zero(value: f64) -> f64 {
     value + 0.0
 }
 
@@ -412,7 +412,7 @@ fn push_label_value(output: &mut String, value: &str) {
 /// - 标签按 key 排序：`HashMap` 的迭代序每个进程都不同，排序后输出才稳定可比。
 /// - `le` 由 `bound` 传入并**固定排在最后**；若标签集合里本就带 `le`，会被剔除，
 ///   避免出现重复标签名——重复标签同样会让该条样本被 Prometheus 拒收。
-fn render_labels(labels: &HashMap<String, String>, bound: Option<&str>) -> String {
+pub(crate) fn render_labels(labels: &HashMap<String, String>, bound: Option<&str>) -> String {
     let mut keys: Vec<&str> = labels.keys().map(String::as_str).filter(|key| *key != "le").collect();
     keys.sort_unstable();
 

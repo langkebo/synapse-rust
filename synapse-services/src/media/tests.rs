@@ -11,6 +11,8 @@ use synapse_common::error::MatrixErrorCode;
 use synapse_storage::media_quota::MediaQuotaStorage;
 use synapse_storage::user::UserStorage;
 
+mod head_download;
+
 pub(super) async fn prepare_media_test_pool() -> Result<Arc<sqlx::PgPool>, String> {
     // Use the shared isolated test pool which clones from the v11 baseline.
     // This ensures all required tables (users, upload_progress, media_metadata,
@@ -587,19 +589,6 @@ async fn chunked_upload_reserves_pending_quota() {
         .start_chunked_upload(&user.user_id, Some("second.bin"), Some("application/octet-stream"), Some(6), 1)
         .await
         .expect("after the cancel the quota is free again");
-}
-
-#[test]
-fn test_guess_content_type_prefers_detected_bytes_over_filename_extension() {
-    let png_bytes = b"\x89PNG\r\n\x1a\nrest";
-
-    assert_eq!(guess_content_type("document.txt", png_bytes), "image/png");
-}
-
-#[test]
-fn test_guess_content_type_falls_back_to_filename_extension() {
-    assert_eq!(guess_content_type("notes.json", b"plain text"), "application/json");
-    assert_eq!(guess_content_type("archive.unknown", b"plain text"), "application/octet-stream");
 }
 
 #[test]

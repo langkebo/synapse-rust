@@ -21,7 +21,10 @@ impl Config {
             .add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
             .build()?;
 
-        let mut config_values: Self = config.try_deserialize()?;
+        let mut config_values: Self = match config.clone().try_deserialize() {
+            Ok(values) => values,
+            Err(err) => return Err(explain_upstream_only_section(&config, err)),
+        };
 
         tracing::info!("Configuration loaded, resolving environment variables...");
         tracing::debug!(
@@ -210,6 +213,52 @@ impl Config {
 
         Ok(())
     }
+}
+
+/// Turn a `deny_unknown_fields` failure into actionable advice when the file
+/// contains a section that exists upstream but is deliberately not modelled here
+/// (P2-1).
+///
+/// Copying an upstream `homeserver.yaml` used to fail with a bare
+/// `unknown field 'listeners'`, which reads like a typo. These sections are
+/// intentional omissions, so the error names the replacement instead; anything
+/// else keeps the original serde message as the fallback.
+pub(super) fn explain_upstream_only_section(
+    config: &ConfigBuilder,
+    err: config::ConfigError,
+) -> Box<dyn std::error::Error> {
+    const UPSTREAM_ONLY: [(&str, &str); 3] = [
+        (
+            "listeners",
+            "synapse-rust does not read `listeners:`. Bind with `server.host` + `server.port` \
+             (client/federation share the port) and `federation.federation_port`; TLS is terminated \
+             by a reverse proxy in front of this process.",
+        ),
+        (
+            "media_store",
+            "synapse-rust does not read `media_store:`. The only supported media switch is \
+             `media.url_preview_enabled` (URL previews); storage providers/thumbnailing are not modelled.",
+        ),
+        (
+            "sentry",
+            "synapse-rust has no Sentry integration. Use `logging.*` for output and `telemetry.*` \
+             (OpenTelemetry) or `prometheus.*` for metrics.",
+        ),
+    ];
+
+    for (key, advice) in UPSTREAM_ONLY {
+        // The sections differ in shape upstream (`listeners:` is a sequence,
+        // `media_store:`/`sentry:` are maps), so probe both containers instead of
+        // assuming `get_table` — that would miss `listeners:` and fall back to the
+        // bare serde message.
+        if config.get_array(key).is_ok() || config.get_table(key).is_ok() {
+            return Box::new(config::ConfigError::Message(format!(
+                "Configuration section `{key}:` is not supported by synapse-rust. {advice}"
+            )));
+        }
+    }
+
+    Box::new(err)
 }
 
 /// Resolve `${ENV_VAR}` placeholders in a string value.

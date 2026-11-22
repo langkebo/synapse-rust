@@ -127,6 +127,8 @@ pub mod media_quota_service;
 pub mod media_service;
 /// The `module_service` module.
 pub mod module_service;
+/// The `msc4388_rendezvous` module — in-memory sequence-token relay for MSC4388 QR sign-in.
+pub mod msc4388_rendezvous;
 /// The `notification_pipeline` module — event → `/notifications` inbox (D16).
 pub mod notification_pipeline;
 /// Wake-up decorator around the storage-layer event writer, used to release

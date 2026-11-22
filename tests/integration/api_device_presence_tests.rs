@@ -206,7 +206,7 @@ async fn test_device_management() {
 }
 
 #[tokio::test]
-async fn test_login_rejects_device_id_owned_by_another_user() {
+async fn test_login_allows_same_device_id_across_users() {
     let Some(app) = setup_test_app().await else {
         return;
     };
@@ -223,9 +223,12 @@ async fn test_login_rejects_device_id_owned_by_another_user() {
     assert_eq!(alice_status, StatusCode::OK);
     assert_eq!(alice_json["device_id"], shared_device_id);
 
+    // D20：`devices` 主键是 (user_id, device_id)，device_id 按用户命名空间唯一。
+    // 同一字符串在 bob 名下是**另一行**，不构成设备接管，因此必须登录成功
+    // （旧实现「已属他人即 403」会把这种合法登录直接拒掉）。
     let (bob_status, bob_json) = login_user_with_device(&app, &bob, &shared_device_id).await;
-    assert_eq!(bob_status, StatusCode::FORBIDDEN);
-    assert_eq!(bob_json["errcode"], "M_FORBIDDEN");
+    assert_eq!(bob_status, StatusCode::OK, "跨用户同名 device_id 不得被拒；实际 body = {bob_json}");
+    assert_eq!(bob_json["device_id"], shared_device_id);
 }
 
 #[tokio::test]

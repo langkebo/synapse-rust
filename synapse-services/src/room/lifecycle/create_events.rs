@@ -87,9 +87,15 @@ impl LifecycleService {
         // surrounding transaction back, no partial room survives. The rewrite
         // (when `allow_modification`) lands before `graph.next`, so the recorded
         // DAG metadata describes the bytes actually persisted.
-        crate::module_service::consult_event_admission(
+        //
+        // The room has no committed state yet (creation writes everything in one
+        // transaction, and the state record is seeded only after it commits), so
+        // the rules get the state this transaction has emitted so far — reading
+        // current state here is fail-closed (A4/A1) and would 500 every createRoom
+        // that has an admission rule configured.
+        crate::module_service::consult_event_admission_with_state(
             self.event_admission_gate.as_ref(),
-            self.event_reader.as_ref(),
+            graph.state_events_for_rules(),
             &mut params,
             allow_modification,
         )

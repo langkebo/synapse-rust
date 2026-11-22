@@ -137,6 +137,18 @@ pub fn user_matches_origin(user_id: &str, origin: &str) -> bool {
     user_id.rsplit_once(':').is_some_and(|(_, server_name)| server_name == origin)
 }
 
+/// Accept an inbound-federation user id only when it is both owned by `origin`
+/// and spec-compliant.
+///
+/// Per the Matrix spec appendices ("Historical user IDs"), user ids whose
+/// localpart is empty or contains characters outside `U+0021..=U+007E` must not
+/// surface outside events. Sinking the predicate here — instead of only in the
+/// device-list handler — keeps typing / presence / receipts / to-device / keys /
+/// profile / delayed-event parsing on one rule (P2-4).
+pub fn user_is_acceptable_from_origin(user_id: &str, origin: &str) -> bool {
+    user_matches_origin(user_id, origin) && synapse_common::validation::is_compliant_user_id(user_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +270,20 @@ mod tests {
     #[test]
     fn test_user_matches_origin_empty_origin() {
         assert!(!user_matches_origin("@alice:example.com", ""));
+    }
+
+    // --- user_is_acceptable_from_origin ---
+
+    #[test]
+    fn test_user_is_acceptable_from_origin_requires_compliance() {
+        // Compliant + same origin → accepted.
+        assert!(user_is_acceptable_from_origin("@alice:example.com", "example.com"));
+        // Historical id (space in localpart) from the right origin → rejected.
+        assert!(!user_is_acceptable_from_origin("@bad user:example.com", "example.com"));
+        // Empty localpart → rejected.
+        assert!(!user_is_acceptable_from_origin("@:example.com", "example.com"));
+        // Compliant but wrong origin → rejected.
+        assert!(!user_is_acceptable_from_origin("@alice:other.com", "example.com"));
     }
 
     // --- Display / FromStr round-trip (template §1: 三张表必须同步) ---

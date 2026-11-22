@@ -211,9 +211,9 @@
 <!-- ROUTE_METRICS:TOTALS BEGIN — 由 scripts/contract/route_metrics.py --write 生成，勿手改 -->
 | 口径 | 含义 | 全部 | `/_matrix/client` | `/_synapse/admin` | 其他命名空间 |
 |---|---|---:|---:|---:|---:|
-| **注册条目** | 唯一 `(method, absolute_path)` 对 | **978** | 335 | 300 | 343 |
-| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **777** | 248 | 233 | 296 |
-| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **758** | 231 | 231 | 296 |
+| **注册条目** | 唯一 `(method, absolute_path)` 对 | **984** | 341 | 300 | 343 |
+| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **781** | 252 | 233 | 296 |
+| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **761** | 234 | 231 | 296 |
 <!-- ROUTE_METRICS:TOTALS END -->
 
 > 🔒 **本节数字不是手写的**：上表由 `scripts/contract/route_metrics.py` 从
@@ -258,15 +258,15 @@
 <!-- ROUTE_METRICS:CLIENT BEGIN — 由 scripts/contract/route_metrics.py --write 生成，勿手改 -->
 | 类别 | 逻辑端点 | 唯一路径 | 注册条目 |
 |------|---------:|--------:|--------:|
-| 房间 | 82 | 84 | 107 |
+| 房间 | 82 | 85 | 108 |
 | 设备与密钥 | 42 | 42 | 65 |
-| 认证 | 45 | 48 | 58 |
+| 认证 | 48 | 51 | 63 |
 | 用户 | 23 | 24 | 42 |
 | 消息 | 16 | 22 | 29 |
 | 同步 | 14 | 18 | 24 |
 | 媒体 | 7 | 8 | 8 |
 | 搜索 | 2 | 2 | 2 |
-| **合计** | **231** | **248** | **335** |
+| **合计** | **234** | **252** | **341** |
 <!-- ROUTE_METRICS:CLIENT END -->
 
 **类别归属说明**（无数字，仅语义；规则见 §1.2 指向的 `CLIENT_RULES`）：
@@ -337,7 +337,7 @@
 <!-- ROUTE_METRICS:UPSTREAM_CLIENT BEGIN — 由 scripts/contract/route_metrics.py --write 生成，勿手改 -->
 | 类别 | synapse-rust（逻辑端点，机器） | 上游 Synapse `[人工口径]` | 差额 |
 |------|------------------------------:|-------------------------:|-----:|
-| 认证 | 45 | 35 | +10 |
+| 认证 | 48 | 35 | +13 |
 | 房间 | 82 | 50 | +32 |
 | 消息 | 16 | 40 | -24 |
 | 媒体 | 7 | 20 | -13 |
@@ -345,7 +345,7 @@
 | 设备与密钥 | 42 | 18 | +24 |
 | 同步 | 14 | 15 | -1 |
 | 搜索 | 2 | 10 | -8 |
-| **合计** | **231** | **213** | **+18** |
+| **合计** | **234** | **213** | **+21** |
 <!-- ROUTE_METRICS:UPSTREAM_CLIENT END -->
 
 ### Admin API
@@ -400,11 +400,11 @@
 | `M_APPSERVICE_LOGIN_UNSUPPORTED`（Matrix 1.17 稳定码） | 1.161 | **TRUE（已实现，2026-10-24 订正）** | AS 登录：`synapse-web/src/routes/auth_compat/login.rs:148`（as_token + 命名空间校验 + 设备物化 + 令牌签发）；错误码：定义 `synapse-common/src/error/code.rs:46,140,266`、构造器 `error.rs:389`（400，与上游同码同状态）、使用点 `auth_compat.rs:216`（`POST /register` 未带 `inhibit_login: true` 时返回）。**原判「全仓 0 命中」不成立**，审计 FUNC-04 已订正 |
 | MSC4178 3PID `requestToken` 非法邮箱/国家码返回 `M_INVALID_PARAM` | 1.161 | **未核对** | — |
 | MSC3866：`GET /_synapse/admin/v2/users` 在未启用时省略 approval 标记 | 1.161 | **未核对** | — |
-| Profile 自定义字段：PUT/DELETE 返回 403 + `M_FORBIDDEN` | 1.161 | **已实现（另一触发路径）** | `account_compat.rs:205,237`（标准字段）、`extended_profile.rs:160,186`（自定义字段）在调用者 ≠ 目标用户时返回 `forbidden("Access denied")` |
+| Profile 自定义字段：PUT/DELETE 返回 403 + `M_FORBIDDEN` | 1.161 | **已实现（另一触发路径）** | `account_compat.rs:205,237`（标准字段）、`extended_profile.rs:172,199`（自定义字段）在调用者 ≠ 目标用户时返回 `forbidden("Access denied")` |
 | Profile 不存在用户写自定义字段返回 404 而非 500 | 1.161 | **TRUE（已对齐，2026-09）** | `synapse-storage/src/user/storage.rs:726` 的 `user_exists` 为纯行存在性判定（**对已停用账户亦为 true**，见 `:718-725` 注释，对齐上游 #20172）；`extended_profile.rs:62-73` 用它 ⇒ 仅"真正不存在"返回 404、"已停用但存在"写字段成功。需要"可操作账户"的调用点另用 `active_user_exists`（`:738`） |
 | MSC4222 `/sync` 左房 `state_after` 成员泄漏修复 | 1.161 | **PARTIAL（订正：本仓已有 MSC4222 `state_after` 支持）** | ~~全仓 `state_after` / `MSC4222` = 0~~（旧判已作废）：`synapse-services/src/sync_service/types.rs:192,195,238`、`synapse-web/src/routes/handlers/sync.rs:35,80,164,185` 均有 `state_after` 透传；本仓**未做** v1.162 #20171 的「since 落在持久化批次内」worker 边界修复（见 §5.4） |
 | MSC3912 关系性撤回（room version > 10 时 `redacts` 置入 `content`） | 1.161 | **已实现（格式已修 + 客户端/管理端级联均通）** | ① **格式**：Phase 1 起由服务层按房间版本注入 `content.redacts`（v11+），出站 PDU 不再重复写顶层 `redacts`，有回归用例锁定；② **级联**：`synapse-storage/src/event/cascade.rs` + `synapse-services/src/event_redaction_service.rs:58,120` + 端点 `POST /_synapse/admin/v1/rooms/{room_id}/cascade_redact`（深度默认 5、上限 10）；**订正（2026-10-04）**：客户端撤回路径在 `with_rel_types` 非空时亦调 `cascade_redact_related_events`（`synapse-web/src/routes/handlers/room/events.rs:1321-1347`），为单层级联、不递归、不触碰父事件；原"客户端路径不级联 / `:990` 只撤回单条 / 级联仅管理端可达"旧判作废 |
-| MSC4242 State DAG（联邦客户端 + 存储） | 1.161 | **PARTIAL（仅存储层；受阻）** | 官方 MSC4242 = **"State DAGs"**（*proposals*，Open / In Review，`requires-room-version`、**尚无房间版本指派**）。本仓 `dag.rs` 不实注释**已修正（2026-10-02）**（如实陈述：无生产调用点、仅 `db_tests` 覆盖）；上游本身亦为 experimental，其 #20133 serving 是把 MSC4242 接进**既有**联邦端点、**不新增路由**，受阻于房间版本 + `experimental_features`（对照报告 §18.4 L-2） |
+| MSC4242 State DAG（联邦客户端 + 存储） | 1.161 | **MISSING（受阻）** | 官方 MSC4242 = **"State DAGs"**（*proposals*，Open / In Review，`requires-room-version`、**尚无房间版本指派**）。本仓 MSC4242 专用存储面已于 **2026-10-17 撤回**（`events.prev_state_events` + 2 个 partial index，见 `migrations/00000000_unified_schema_v12.sql` 的撤回注释）；`dag.rs` 仅剩通用 DAG 遍历（`find_missing_event_ids`，无生产调用点、仅 `db_tests` 覆盖）。上游本身亦为 experimental，其 #20133 serving 是把 MSC4242 接进**既有**联邦端点、**不新增路由**，受阻于房间版本 + `experimental_features`（对照报告 §18.4 L-2） |
 | **v1.157.2 安全版本**（ELEMENTSEC / GHSA） | 1.157.2 | **已判定（2026-09-23，11 条）** | 逐条"受影响/不受影响 + 证据"对照表见 [`../synapse-rust-vs-synapse-comparison.md`](../synapse-rust-vs-synapse-comparison.md) §14.5：3 条需动作/决策（push rule 上限、别名劫持、multipart Content-Type）、2 条需代理侧复核、其余 6 条本仓已有守卫。⚠️ 公告计数是 **11** 而非 12（三处交叉验证：Releases 正文 / tag `CHANGES.md` / advisory 列表） |
 
 ### 5.3 外部依赖类（非路由，但影响能力声明）
@@ -466,7 +466,7 @@
 | #19979 把 logcontext 机制移植到 Rust | **N/A** | 本仓本就为 Rust；`logcontext`/`LoggingContext` **0 命中**，无 Python logcontext 对应结构 |
 | #20011 Rust 代码改为单一处存放 per-homeserver 状态 | **N/A** | Python/Rust 桥接层结构重构，本仓无对应 |
 | #20097 `synapse_storage_stream_current_position` 指标 | **已补（per-stream 多标签，2026-10-02 合流后）** | `synapse-common/src/server_metrics.rs` 的 `storage_stream_current_position` 为**同名多标签** gauge（`{stream=…}`），标签集合 = `StreamPosition::ALL` 的 6 条：`events` / `to_device` / `device_lists` / `sliding_sync` / `quarantined_media` / `worker_events`（登记表与查询由 `tests/integration/stream_position_tests.rs` 逐字守卫）；数据源是 `synapse-storage/src/stream_positions.rs` 的**单条 `UNION ALL` 查询**（`get_stream_positions`），由 `src/server/mod.rs` 的 30s 指标循环周期刷新（不再依赖 admin `/statistics` 被访问）。**配套修复（合流时并入）**：`MetricsCollector::to_prometheus_format()` 按 metric family 去重 `# HELP`/`# TYPE`（此前动态 counter 多系列重复输出，Prometheus 会拒绝整个 scrape）。**未覆盖**：presence/typing/receipts/account_data/push_rules/e2ee/backfill/federation 无位置列；`sync_stream_id`、`device_lists_outbound_pokes` 有列但无生产写者（恒 0）；`worker_events` 已接线（P-5，worker 模式下推进） |
-| #20133 为未来 MSC4242 增加 HTTP serving 函数 | **MISSING（受阻）** | 取证更正（2026-10-02）：上游 #20133 是把 MSC4242 接进**既有**联邦端点（`/make_join`、`/send_join`、`/get_missing_events` 的状态 DAG 回溯、`/send` 目的地按 `prev_state_events` 计算），**不新增路由**；前置是 MSC4242 房间版本 + `experimental_features` opt-in，本仓 `SUPPORTED_ROOM_VERSIONS` 仅至 v12 ⇒ 无接线落点。本仓 MSC4242 仅到存储层（`prev_state_events`，`synapse-storage/src/event/create.rs:257-265`），无 HTTP serving 函数（详见对照报告 §18.4 L-2） |
+| #20133 为未来 MSC4242 增加 HTTP serving 函数 | **MISSING（受阻）** | 取证更正（2026-10-02）：上游 #20133 是把 MSC4242 接进**既有**联邦端点（`/make_join`、`/send_join`、`/get_missing_events` 的状态 DAG 回溯、`/send` 目的地按 `prev_state_events` 计算），**不新增路由**；前置是 MSC4242 房间版本 + `experimental_features` opt-in，本仓 `SUPPORTED_ROOM_VERSIONS` 仅至 v12 ⇒ 无接线落点。本仓 MSC4242 专用存储面已于 2026-10-17 撤回（见 `migrations/00000000_unified_schema_v12.sql` 的撤回注释），`dag.rs` 仅剩通用 DAG 遍历，无 HTTP serving 函数（详见对照报告 §18.4 L-2） |
 | #20160 为"当前房间状态的单项"增加缓存 | **维持等价（正式收口，2026-10-02）** | 本仓有 `room_state:{room_id}` **整房 state 列表**缓存（`synapse-services/src/sliding_sync_service/state.rs:20-36`，TTL 300；`synapse-cache/src/local.rs:47-49,91-92` 命名空间 `room_state` 20_000/1200），非上游按 `(type,state_key)` 单项缓存；**已属等价、无需重复实现**（决策 D-5：维持等价、不新增 per-item 缓存） |
 | #20161 即使标准 Complement 套件失败也在 CI 跑 in-repo Complement | **N/A** | CI/测试基建 |
 | #20166 联邦传输代码重构（事务准备/完成分离） | **未核对** | 内部重构，无 API 契约影响 |

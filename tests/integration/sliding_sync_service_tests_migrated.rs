@@ -16,6 +16,7 @@ use synapse_storage::event::EventStorage;
 use synapse_storage::membership::RoomMemberStorage;
 use synapse_storage::sliding_sync::{SlidingSyncFilters, SlidingSyncListData, SlidingSyncRequest, SlidingSyncStorage};
 use synapse_storage::state_groups::StateGroupStorage;
+use synapse_storage::sticky_event::StickyEventStorage;
 use synapse_storage::PresenceStorage;
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -39,6 +40,23 @@ fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
 }
 
 fn create_service_with_cache(pool: &Arc<sqlx::PgPool>, cache: Arc<CacheManager>) -> SlidingSyncService {
+    create_service_with_optional_sticky(pool, cache, None)
+}
+
+/// P2-5：带 MSC4354 置顶存储的服务实例，用于验证 `sticky_events` 扩展。
+fn create_service_with_sticky(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
+    create_service_with_optional_sticky(
+        pool,
+        Arc::new(CacheManager::new(&CacheConfig::default())),
+        Some(Arc::new(StickyEventStorage::new(pool.clone()))),
+    )
+}
+
+fn create_service_with_optional_sticky(
+    pool: &Arc<sqlx::PgPool>,
+    cache: Arc<CacheManager>,
+    sticky_event_storage: Option<Arc<StickyEventStorage>>,
+) -> SlidingSyncService {
     let storage = Arc::new(SlidingSyncStorage::new(pool.clone()));
     let event_storage = Arc::new(EventStorage::new(pool, "localhost".to_string()));
     let typing_service = Arc::new(TypingService::default());
@@ -63,7 +81,7 @@ fn create_service_with_cache(pool: &Arc<sqlx::PgPool>, cache: Arc<CacheManager>)
         user_storage,
         metrics,
         PerformanceConfig::default(),
-        None,
+        sticky_event_storage,
     )
 }
 
@@ -1685,10 +1703,23 @@ async fn test_b6_incremental_sync_materialises_newly_joined_room() {
     .await;
 
     let resp2 = service.sync(&user_id, "DEV1", make_list_request(Some(resp1.pos.clone()))).await.unwrap();
-    assert!(
-        joined_rooms(&resp2).contains_key(&room_b),
-        "增量同步必须把新加入的房间 B 物化进列表（B6：修复前需重启 App 才出现）"
+    let rooms2 = joined_rooms(&resp2);
+    let room_b_json = rooms2.get(&room_b).unwrap_or_else(|| panic!("增量同步必须把新加入的房间 B 物化进列表"));
+    // P3-2：`initial` 不能再只看 `pos.is_none()`。B 是连接里第一次出现的房间，
+    // 即使本次是增量同步也必须 `initial: true`，否则客户端拿到的 timeline 被
+    // 水位线裁过、状态却不完整。
+    assert_eq!(
+        room_b_json.get("initial").and_then(|value| value.as_bool()),
+        Some(true),
+        "pos 之后新加入的房间必须 initial=true（P3-2），got: {room_b_json:?}"
     );
+    if let Some(room_a_json) = rooms2.get(&room_a) {
+        assert_eq!(
+            room_a_json.get("initial").and_then(|value| value.as_bool()),
+            Some(false),
+            "已出现过的房间在增量同步里不应再标 initial（P3-2），got: {room_a_json:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1732,4 +1763,106 @@ async fn test_b6_incremental_sync_removes_left_room() {
     let storage = SlidingSyncStorage::new(pool.clone());
     let materialised = storage.get_room(&user_id, "DEV1", &room_id, None).await.unwrap();
     assert!(materialised.is_none(), "离开房间后物化行应被删除，got: {materialised:?}");
+}
+
+// ── P2-5：MSC4508 通用扩展格式的 `sticky_events` 扩展 ────────────────────────
+
+#[tokio::test]
+async fn test_p2_5_sticky_events_extension_is_scoped_deduplicated_and_incremental() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service_with_sticky(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@p25_sticky_{suffix}:localhost");
+    let room_id = format!("!p25_sticky_{suffix}:localhost");
+    let other_room = format!("!p25_other_{suffix}:localhost");
+
+    seed_membership(&pool, &user_id, &room_id, "join").await;
+    // `other_room` 用户没有成员关系：它的置顶属于"不可见房间"，扩展不得泄漏。
+    crate::ensure_test_room(&pool, &other_room).await;
+
+    let sticky = StickyEventStorage::new(pool.clone());
+    sticky.set_is_sticky_event(&room_id, &user_id, "$p25_pin:localhost", "m.room.message", true, None).await.unwrap();
+    sticky
+        .set_is_sticky_event(&other_room, &user_id, "$p25_leak:localhost", "m.room.message", true, None)
+        .await
+        .unwrap();
+
+    let mut request = make_list_request(None);
+    request.extensions = Some(serde_json::json!({ "sticky_events": { "enabled": true } }));
+
+    let resp1 = service.sync(&user_id, "DEV1", request).await.unwrap();
+    let sticky1 = resp1
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.get("sticky_events"))
+        .unwrap_or_else(|| panic!("初始同步必须下发 sticky_events，got: {:?}", resp1.extensions));
+    let pos1 =
+        sticky1.get("pos").and_then(|value| value.as_str()).expect("sticky_events.pos 必须是字符串游标").to_string();
+    let rooms1 = sticky1.get("rooms").and_then(|value| value.as_object()).expect("rooms 必须是对象");
+    assert!(rooms1.contains_key(&room_id), "已加入房间的置顶必须下发，got: {rooms1:?}");
+    assert!(!rooms1.contains_key(&other_room), "不可见房间的置顶不得下发（作用域过滤），got: {rooms1:?}");
+    let entries1 = rooms1[&room_id].as_array().expect("每个房间的置顶是数组");
+    assert_eq!(entries1.len(), 1, "初始同步只回当前生效的置顶，got: {entries1:?}");
+    assert_eq!(entries1[0]["event_id"], "$p25_pin:localhost");
+
+    // 同一 pos 再同步：没有新 revision，扩展必须省略而不是重复整份。
+    // 先落一条普通消息，确保本次走的是"有新数据"分支（否则空闲分支本来就不带扩展）。
+    insert_wm_message_event(
+        &pool,
+        &format!("$p25_msg_{suffix}:localhost"),
+        &room_id,
+        &user_id,
+        current_timestamp_millis(),
+    )
+    .await;
+    let mut request2 = make_list_request(Some(resp1.pos.clone()));
+    request2.extensions = Some(serde_json::json!({ "sticky_events": { "enabled": true, "pos": pos1 } }));
+    let resp2 = service.sync(&user_id, "DEV1", request2).await.unwrap();
+    assert!(
+        resp2.extensions.as_ref().and_then(|extensions| extensions.get("sticky_events")).is_none(),
+        "同一 pos 的第二次同步不应重复下发 sticky_events，got: {:?}",
+        resp2.extensions
+    );
+
+    // 置顶变化会推进 revision：下一次同 pos 请求只回这一条增量。
+    sticky.set_is_sticky_event(&room_id, &user_id, "$p25_topic:localhost", "m.room.topic", true, None).await.unwrap();
+    // 置顶写入本身不产生房间事件；补一条普通消息，让本次同步走"有新数据"分支。
+    insert_wm_message_event(
+        &pool,
+        &format!("$p25_msg2_{suffix}:localhost"),
+        &room_id,
+        &user_id,
+        current_timestamp_millis(),
+    )
+    .await;
+    let mut request3 = make_list_request(Some(resp2.pos.clone()));
+    request3.extensions = Some(serde_json::json!({ "sticky_events": { "enabled": true, "pos": pos1 } }));
+    let resp3 = service.sync(&user_id, "DEV1", request3).await.unwrap();
+    let sticky3 = resp3
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.get("sticky_events"))
+        .unwrap_or_else(|| panic!("变化的置顶必须下发增量，got: {:?}", resp3.extensions));
+    let entries3 = sticky3["rooms"][&room_id].as_array().expect("增量房间条目是数组");
+    assert_eq!(entries3.len(), 1, "增量只应包含 revision 之后变化的条目，got: {entries3:?}");
+    assert_eq!(entries3[0]["event_type"], "m.room.topic");
+    assert_ne!(sticky3["pos"].as_str(), Some(pos1.as_str()), "pos 必须随 revision 前移");
+
+    // 清除置顶（墓碑）后重新初始同步：墓碑只对增量有意义，初始同步必须剔除。
+    sticky.set_is_sticky_event(&room_id, &user_id, "$p25_topic:localhost", "m.room.topic", false, None).await.unwrap();
+    let mut request4 = make_list_request(None);
+    request4.extensions = Some(serde_json::json!({ "sticky_events": { "enabled": true } }));
+    let resp4 = service.sync(&user_id, "DEV1", request4).await.unwrap();
+    let sticky4 = resp4
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.get("sticky_events"))
+        .unwrap_or_else(|| panic!("仍有生效置顶时应下发扩展，got: {:?}", resp4.extensions));
+    let event_types4: Vec<&str> = sticky4["rooms"][&room_id]
+        .as_array()
+        .expect("房间条目是数组")
+        .iter()
+        .filter_map(|entry| entry["event_type"].as_str())
+        .collect();
+    assert_eq!(event_types4, vec!["m.room.message"], "初始同步不得下发墓碑，got: {sticky4:?}");
 }

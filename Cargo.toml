@@ -56,7 +56,7 @@ builtin-oidc = ["synapse-services/builtin-oidc", "synapse-web/builtin-oidc"]
 # Meta-feature: enable all extensions (default for backwards compatibility)
 all-extensions = [
     "friends", "voice-extended",
-    "saml-sso", "cas-sso",
+    "saml-sso",
     "beacons", "voip-tracking", "widgets", "server-notifications",
     "burn-after-read", "privacy-ext", "external-services",
     "builtin-oidc",

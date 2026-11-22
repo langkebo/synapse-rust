@@ -86,19 +86,28 @@ async fn test_login_rejects_overlong_device_display_name() {
 }
 
 #[tokio::test]
-async fn test_login_rejects_device_id_owned_by_different_user() {
+/// D20：`device_id` 按 `(user_id, device_id)` 唯一。两个用户用同一字符串登录
+/// 各自得到自己的设备行；旧实现「device_id 已属他人即 403」会把这种跨用户
+/// 同名 device_id 的合法登录直接拒掉（`247ad28a` 去掉）。
+async fn test_login_allows_same_device_id_across_users() {
     let h = super::test_harness::build_test_auth_service();
 
     // 先用 bob 的身份登录一次创建 device。
     let bob_hash = hash_password_with_params("bob-pw", 65536, 3, 1).unwrap();
     h.user_store.seed_user(make_test_user("@bob:test", Some(&bob_hash), false, false)).await;
-    h.service.login("@bob:test", "bob-pw", Some("BOBDEV"), None).await.expect("bob login should succeed");
+    let (_bob, _bob_access, _bob_refresh, bob_device) =
+        h.service.login("@bob:test", "bob-pw", Some("BOBDEV"), None).await.expect("bob login should succeed");
+    assert_eq!(bob_device, "BOBDEV");
 
-    // 然后 alice 试图用同一 device_id 登录 — 必须被拒（防 device 接管）。
+    // alice 用同一 device_id 登录：落到 alice 自己的命名空间，必须成功。
     let alice_hash = hash_password_with_params("alice-pw", 65536, 3, 1).unwrap();
     h.user_store.seed_user(make_test_user("@alice:test", Some(&alice_hash), false, false)).await;
-    let err = h.service.login("@alice:test", "alice-pw", Some("BOBDEV"), None).await.unwrap_err();
-    assert_eq!(err.kind, synapse_common::ApiErrorKind::Forbidden, "cross-user device_id must be 403");
+    let (_alice, _alice_access, _alice_refresh, alice_device) = h
+        .service
+        .login("@alice:test", "alice-pw", Some("BOBDEV"), None)
+        .await
+        .expect("cross-user device_id must be namespaced per user, not rejected");
+    assert_eq!(alice_device, "BOBDEV");
 }
 
 // ============================================================================

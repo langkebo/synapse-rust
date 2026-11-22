@@ -57,6 +57,21 @@ fn validate_extended_profile_field(key_name: &str, body_len: usize) -> Result<()
     Ok(())
 }
 
+/// `null` is not a profile value: MSC4133 and upstream Synapse (#20153) reserve
+/// "field is gone" for `DELETE`, so accepting `null` would make a set field
+/// indistinguishable from a missing one. Refused as `M_BAD_JSON` (400) — the
+/// property was present but carries no JSON value.
+///
+/// Pure function so the refusal stays unit-testable without a request context.
+fn reject_null_profile_value(body: &serde_json::Value) -> Result<(), ApiError> {
+    if body.is_null() {
+        return Err(ApiError::bad_request(
+            "Extended profile field values must not be null; use DELETE to remove the field".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 async fn ensure_extended_profile_user_exists(ctx: &RoomContext, user_id: &str) -> Result<(), ApiError> {
     // U-2 / upstream #20172: the profile-field family intentionally succeeds for
     // *existing but deactivated* users, so this stays on the row-existence
@@ -157,6 +172,7 @@ pub async fn put_extended_profile_field(
     if auth_user.user_id != user_id {
         return Err(ApiError::forbidden("Access denied".to_string()));
     }
+    reject_null_profile_value(&body)?;
     let body_str = serde_json::to_string(&body).map_err(|e| ApiError::bad_request(format!("Invalid JSON: {e}")))?;
     validate_extended_profile_field(&key_name, body_str.len())?;
 
@@ -230,5 +246,18 @@ mod tests {
     fn empty_key_is_missing_param() {
         let error = validate_extended_profile_field("", 2).expect_err("empty key must be refused");
         assert!(error.code_is(MatrixErrorCode::MissingParam), "got {}", error.code_str());
+    }
+
+    /// A `null` body would otherwise be stored verbatim and read back as a set
+    /// field, which no client can distinguish from "unset".
+    #[test]
+    fn null_value_is_bad_json() {
+        let error = reject_null_profile_value(&serde_json::Value::Null).expect_err("null must be refused");
+        assert_eq!(error.http_status(), axum::http::StatusCode::BAD_REQUEST);
+        assert!(error.code_is(MatrixErrorCode::BadJson), "got {}", error.code_str());
+        assert_eq!(error.code_str(), "M_BAD_JSON");
+
+        assert!(reject_null_profile_value(&json!("blue")).is_ok());
+        assert!(reject_null_profile_value(&json!({ "nested": null })).is_ok());
     }
 }
