@@ -185,6 +185,10 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 #### `msc4388_rendezvous.rs` — 5 条 ✅派生表
 
+> 受配置开关 `experimental.msc4388_mode` 门控：默认 `off` 时 5 条路由**全部返回 404
+> `M_UNRECOGNIZED`**（路由已注册但服务关闭）；置为 `open` / `authenticated` 才真正服务。
+> `/versions` 中**没有** `io.element.msc4388` 宣告键，SDK 只能靠端点探测判断可用性。
+
 - `DELETE` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`
 - `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
 - `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`

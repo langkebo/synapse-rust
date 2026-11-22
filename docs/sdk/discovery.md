@@ -255,8 +255,11 @@
   - 内置 OIDC provider（`builtin-oidc`）**不出现在** `identity_providers` / `m.sso.providers`，
     它通过独立的 `m.login.oidc` 流表达（且需运行时配置了内置 provider）。
 
-- 参考部署（`--features all-extensions`，SAML 未启用、无外部 OIDC）编译了 `cas-sso`，
-  因此 `flows` 形如：
+- 参考部署（`--features all-extensions`）**不含 `cas-sso`**（CAS 是显式 opt-in，需要单独
+  `--features cas-sso`），SAML 未启用、无外部 OIDC，因此 `flows` 与上面的默认构建一致，
+  仍只有 `m.login.password` / `m.login.token`。
+- 显式编入 `--features cas-sso` 后，`flows` 会多出 `m.login.cas` 与带 `cas` provider 的
+  `m.login.sso`，形如：
 
 ```json
 {

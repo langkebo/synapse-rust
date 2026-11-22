@@ -193,15 +193,16 @@ interface LoginRequest {
 
 | `type` | 启用条件 | 参考部署 |
 |---|---|---|
-| `m.login.cas` | 仅看编译特性 `cas-sso`（CAS 没有配置面，编进来即注册路由） | 出现在 `flows` 中 |
-| `m.login.sso` | 编译了 `cas-sso`，或编译了 `saml-sso` 且运行时 SAML 可用，或运行时配置了外部 OIDC（`providers` 非空） | 出现在 `flows` 中（cas） |
+| `m.login.cas` | 仅看编译特性 `cas-sso`（CAS 没有配置面，编进来即注册路由） | 不出现（`all-extensions` 不含 `cas-sso`，需显式编入） |
+| `m.login.sso` | 编译了 `cas-sso`，或编译了 `saml-sso` 且运行时 SAML 可用，或运行时配置了外部 OIDC（`providers` 非空） | 不出现（三个条件均不满足） |
 | `m.login.oidc` | 编译时 `builtin-oidc` feature，**且**配置了内置 OIDC provider | 未配置时不出现在 `flows` |
 
 > `m.login.password` 与 `m.login.token` 在默认构建中**始终**出现在 `flows` 里。
 > `m.login.sso` 的 `identity_providers` 与 `GET /capabilities` 的 `m.sso.providers`
 > **同源**（`capability_governance::sso_provider_brands`）：`saml` 需要
 > `saml.enabled` **且**已配置 metadata，`oidc` 只认外部 IdP，`cas` 只看编译特性。
-> 参考部署（`--features all-extensions`，SAML 未启用）因此只列出 `cas` 一个 provider。
+> 参考部署（`--features all-extensions`，不含 `cas-sso`、SAML 未启用、无外部 OIDC）
+> 因此 `flows` 里没有 `m.login.sso`，也没有任何 provider。
 > 详见 [discovery.md](./discovery.md#登录流程发现-get-login)。
 
 **错误**
