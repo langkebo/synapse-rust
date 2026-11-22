@@ -39,6 +39,10 @@ ignore = [
     # rsa 仅用于签名/生成，无 PKCS#1 v1.5 解密路径。
     # Review-by 2026-12-21.
     "RUSTSEC-2023-0071",
+    # libsqlite3-sys 0.30.1（sqlx-sqlite 的可选依赖）不在任何 feature 的构建图中，
+    # 不被编译、也不打开任何 SQLite 文件；详见 .cargo/audit.toml 的复核证据。
+    # Review-by 2026-12-31.
+    "RUSTSEC-2026-0459",
     # chrono 全版本被标记 unmaintained（RUSTSEC-2026-0543），无安全升级路径；
     # 经由 sqlx / serde 等依赖面广泛使用，暂无可迁移替代。出现替代方案时复审。
     # Review-by 2026-12-31.
@@ -76,15 +80,12 @@ deny = []
 # 维护义务：上游 crate 升级到新主版本后，请移除对应 skip 条目并验证。
 # 审计周期：每季度检查上游是否已迁移（rsa 0.10+、sqlx 0.9+、dashmap 7.x）。
 skip = [
-    # Dev-only 工具，其依赖树不影响生产二进制
-    { name = "criterion", version = "*" },
-    { name = "quickcheck", version = "*" },
-    { name = "quickcheck_macros", version = "*" },
-    { name = "arbitrary", version = "*" },
-    { name = "mockall", version = "*" },
-    { name = "wiremock", version = "*" },
-    { name = "tempfile", version = "*" },
-    { name = "fake", version = "*" },
+    # 2026-11-22：删除 8 条 dev-only 通配 skip（criterion / quickcheck /
+    # quickcheck_macros / arbitrary / mockall / wiremock / tempfile / fake）。
+    # `cargo deny check bans` 对它们全部报 `unmatched-skip` 或 `unnecessary-skip`：
+    # 这些 crate 在当前锁文件里都没有多版本并存，skip 从来没生效过 ——
+    # 按本文件开头的原则（"放检测不到的条目就是死配置"）清掉；将来真出现重复版本时，
+    # 警告会重新出现，届时再按实际版本号加回精确条目，而不是通配。
     # DC5: rand/rand_core 旧主版本，由 rsa 0.9.10（JWT 签名）和 sqlx-postgres 0.8.6（数据库）传递
     # rsa 0.9.10 依赖 num-bigint-dig → rand 0.8；sqlx-postgres 因为 uuid 特性依赖 rand 0.8
     { name = "rand", version = "0.8" },

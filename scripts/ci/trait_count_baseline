@@ -1,7 +1,21 @@
 # Trait-count ratchet baseline (A5 / B4-1). See scripts/ci/check_trait_ratchet.py.
 # The numbers may only go DOWN. Bump them deliberately and say why.
-TOTAL=76
+TOTAL=77
 STORE_API=33
+#
+# 2026-11-22  TOTAL 76 -> 77 (+1) —— 本地通知管线的 mock 接缝（D16）
+#   来源：`36382000`（`synapse-services/src/notification_pipeline.rs:50`）
+#         `pub trait EventNotificationRecorder: Send + Sync`（`record_event`）。
+#   为什么放行（与既有"为可测性而存在的接缝"同一判据）：
+#     · 生产实现一条：`impl EventNotificationRecorder for NotificationPipeline`（同文件 :126），
+#       写 `notifications` 表；
+#     · 测试替身一条：`notifying_event_writer/tests.rs:337` 的 `RecordingRecorder`，
+#       用来断言"提交后恰好记录一次 / 无 recorder 时不记录"以及并发 `ON CONFLICT` 幂等；
+#     · 注入点：`NotifyingEventWriter { notification_recorder: Option<Arc<dyn …>> }`
+#       （`notifying_event_writer.rs:69`，`with_notification_recorder`），生产由 container 装配。
+#   属于"提交后钩子"的依赖反转：删掉它就得让写入装饰器直接持有 `NotificationPipeline`，
+#   那批用例将无法在不连库的情况下断言去重与静音语义。
+#   `*StoreApi` 未增加（33 == 33），存储抽象棘轮没有被放宽。
 #
 # 2026-10-29  TOTAL 75 -> 76 (+1) —— sticky 补发循环的 mock 接缝（审计 P1-4 / 清单 #5）
 #   来源：synapse-services/src/room/sticky_catch_up.rs

@@ -135,6 +135,73 @@ mod derived_manifest_tests {
     use crate::routes::route_module::ProfileFlags as PFlags;
     use std::collections::HashMap;
 
+    /// Rows compiled in only by non-shipped features (P4-2: `cas-sso`).
+    ///
+    /// The SDK fixtures are rendered from `all-extensions`; an
+    /// `--all-features` build serves these extra rows, so the comparison
+    /// below must drop them first (984 source-visible vs 970 shipped).
+    fn out_of_sdk_lane() -> std::collections::HashSet<(&'static str, &'static str)> {
+        #[allow(unused_mut)]
+        let mut rows: std::collections::HashSet<(&'static str, &'static str)> = std::collections::HashSet::new();
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_matrix/client/v3/login/sso/redirect/cas"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_matrix/client/v3/login/sso/redirect/cas/callback"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/admin/v1/cas/services"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("POST", "/_synapse/admin/v1/cas/services"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("DELETE", "/_synapse/admin/v1/cas/services/{service_id}"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/admin/v1/cas/users/{user_id}/attributes"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("POST", "/_synapse/admin/v1/cas/users/{user_id}/attributes"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/login"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("POST", "/_synapse/cas/login"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/logout"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/p3/serviceValidate"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/proxy"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/proxyValidate"));
+        }
+        #[cfg(feature = "cas-sso")]
+        {
+            rows.insert(("GET", "/_synapse/cas/serviceValidate"));
+        }
+        rows
+    }
+
     fn parse_fixture(bytes: &[u8]) -> Vec<(String, String, String)> {
         let art: LedgerArtifact = serde_json::from_slice(bytes).unwrap();
         art.entries.into_iter().map(|e| (e.method, e.path, e.registered_by)).collect()
@@ -149,6 +216,11 @@ mod derived_manifest_tests {
                 _ => unreachable!(),
             };
             let got = derived_route_manifest(&flags);
+            // Strip rows that only non-shipped features compile in (see
+            // `out_of_sdk_lane` above): the fixtures describe the shipped
+            // `all-extensions` surface, not the `--all-features` one.
+            let out_of_lane = out_of_sdk_lane();
+            let got: Vec<_> = got.into_iter().filter(|e| !out_of_lane.contains(&(e.method.as_str(), e.path))).collect();
             let want = parse_fixture(include_bytes!($fixture));
             assert_eq!(got.len(), want.len(), "{} profile entry count mismatch", stringify!($profile));
             let mut got_map: HashMap<(String, String, String), ()> = HashMap::new();

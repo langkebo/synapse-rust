@@ -465,6 +465,26 @@ def main():
     else:
         print(f"gen_derived_routes: table reproduces all {len(rows)} rows.")
 
+    # Rows that only features *outside* the shipped SDK lane compile in.
+    #
+    # `build_rows()` uses `all_declared_features()` because the table must also
+    # serve explicit `--features cas-sso` builds (P4-2 removed `cas-sso` from
+    # `all-extensions`, so the SDK fixture is 970 while the source-visible
+    # surface is 984 — see ROUTE_CONTRACT.md "route-table-sdk"). An
+    # `--all-features` build (what CI's `--lib` step runs) compiles those extra
+    # rows in, so the derived-manifest test must subtract exactly them before
+    # comparing against the SDK fixture, or it compares two different surfaces.
+    sdk_keys = set()
+    for prof in PROFILES:
+        sdk_keys |= set(reconstruct(rows, feats_sdk, prof))
+    out_of_lane = [
+        r
+        for r in rows
+        if r[3]
+        and not ex.cfg_all_allow(list(r[3]), feats_sdk)
+        and (r[0], r[1]) not in sdk_keys
+    ]
+
     # Generate per-profile data files
     always_data, worker_data, oidc_data = emit_data_per_profile(rows)
 
@@ -472,7 +492,7 @@ def main():
     # Normalised through `_rustfmt` for the same reason the `.inc.rs` bodies are:
     # the header/test-module templates are hand-laid text, and the committed file
     # must stay byte-identical to what rustfmt produces.
-    rs_content = _rustfmt(_generate_rs_header() + _generate_test_module())
+    rs_content = _rustfmt(_generate_rs_header() + _generate_test_module(out_of_lane))
 
     outputs = {
         OUT_DATA_ALWAYS: always_data,
@@ -651,7 +671,46 @@ pub fn derived_route_manifest(flags: &ProfileFlags) -> Vec<RouteEntry> {
 """
 
 
-def _generate_test_module():
+def _out_of_lane_fn(out_of_lane):
+    """Emit `out_of_sdk_lane()` for the derived-manifest test.
+
+    These are the routes that only features declared *outside* the shipped
+    `all-extensions` set compile in (today: `cas-sso`, whose 14 rows are the
+    documented 984-vs-970 widening in ROUTE_CONTRACT.md). Each insertion is
+    wrapped in the row's own `#[cfg]`, so an `all-extensions` build emits an
+    empty set (those rows are not compiled at all) while an `--all-features`
+    build subtracts exactly them before comparing with the SDK fixture.
+    """
+    blocks = []
+    for method, path, _label, cfg, _rank, _auth, _exempt, _query in out_of_lane:
+        preds = sorted(cfg)
+        attr = (
+            "#[cfg(all(" + ", ".join(preds) + "))]\n"
+            if len(preds) > 1
+            else f"#[cfg({preds[0]})]\n"
+        )
+        blocks.append(
+            f"    {attr}    {{\n"
+            f"        rows.insert(({_s(method)}, {_s(path)}));\n"
+            "    }\n"
+        )
+    return (
+        "    /// Rows compiled in only by non-shipped features (P4-2: `cas-sso`).\n"
+        "    ///\n"
+        "    /// The SDK fixtures are rendered from `all-extensions`; an\n"
+        "    /// `--all-features` build serves these extra rows, so the comparison\n"
+        "    /// below must drop them first (984 source-visible vs 970 shipped).\n"
+        "    fn out_of_sdk_lane() -> std::collections::HashSet<(&'static str, &'static str)> {\n"
+        "        #[allow(unused_mut)]\n"
+        "        let mut rows: std::collections::HashSet<(&'static str, &'static str)> =\n"
+        "            std::collections::HashSet::new();\n"
+        f"{''.join(blocks)}"
+        "        rows\n"
+        "    }\n"
+    )
+
+
+def _generate_test_module(out_of_lane):
     """Generate the test module for derived_routes.rs."""
     fixtures_dir = 'concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/unit/fixtures")'
     return f"""
@@ -662,6 +721,7 @@ mod derived_manifest_tests {{
     use crate::routes::route_module::ProfileFlags as PFlags;
     use std::collections::HashMap;
 
+{_out_of_lane_fn(out_of_lane)}
     fn parse_fixture(bytes: &[u8]) -> Vec<(String, String, String)> {{
         let art: LedgerArtifact = serde_json::from_slice(bytes).unwrap();
         art.entries.into_iter().map(|e| (e.method, e.path, e.registered_by)).collect()
@@ -676,6 +736,14 @@ mod derived_manifest_tests {{
                 _ => unreachable!(),
             }};
             let got = derived_route_manifest(&flags);
+            // Strip rows that only non-shipped features compile in (see
+            // `out_of_sdk_lane` above): the fixtures describe the shipped
+            // `all-extensions` surface, not the `--all-features` one.
+            let out_of_lane = out_of_sdk_lane();
+            let got: Vec<_> = got
+                .into_iter()
+                .filter(|e| !out_of_lane.contains(&(e.method.as_str(), e.path)))
+                .collect();
             let want = parse_fixture(include_bytes!($fixture));
             assert_eq!(got.len(), want.len(), "{{}} profile entry count mismatch", stringify!($profile));
             let mut got_map: HashMap<(String, String, String), ()> = HashMap::new();

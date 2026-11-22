@@ -54,7 +54,7 @@ axum = { workspace = true, features = ["macros", "multipart"] }
 # features are additive, so this only makes the requirement explicit where it is used.
 reqwest = { workspace = true, features = ["stream"] }
 tower = { workspace = true }
-tower-http = { workspace = true, features = ["fs", "cors", "trace", "compression-gzip", "limit"] }
+tower-http = { workspace = true, features = ["compression-gzip"] }
 http = { workspace = true }
 ipnetwork = "0.20"
 

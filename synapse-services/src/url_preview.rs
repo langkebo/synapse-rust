@@ -34,10 +34,14 @@
 //! `mxc://` would be worse. Title and description are the useful half of a preview
 //! and carry none of that risk.
 
+mod html;
+
 use std::net::IpAddr;
 use std::time::Duration;
 
 use synapse_common::ApiError;
+
+use html::{decode_entities, title_tag};
 
 /// Hard ceilings for one preview fetch.
 ///
@@ -387,38 +391,6 @@ fn parse_attributes(body: &str) -> std::collections::HashMap<String, String> {
         attributes.insert(name, decode_entities(&value));
     }
     attributes
-}
-
-/// The document `<title>`, if present and non-empty.
-fn title_tag(html: &str) -> Option<String> {
-    let lowered = html.to_ascii_lowercase();
-    let start = lowered.find("<title")?;
-    let after_open = start + "<title".len();
-    let open_end = after_open + html[after_open..].find('>')?;
-    let content_start = open_end + 1;
-    let close_offset = lowered[content_start..].find("</title")?;
-    let raw = html[content_start..content_start + close_offset].trim();
-    (!raw.is_empty()).then(|| decode_entities(raw))
-}
-
-/// Decode the five entities that actually appear in metadata.
-///
-/// A full HTML entity table (≈2200 entries) is not worth carrying for preview
-/// text; anything else is left as written, which is what a client would show
-/// anyway rather than dropping the character.
-fn decode_entities(value: &str) -> String {
-    if !value.contains('&') {
-        return value.trim().to_string();
-    }
-    let decoded = value
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'");
-    decoded.trim().to_string()
 }
 
 /// Reject the URL outright when it is not `http(s)`.
