@@ -243,6 +243,45 @@ def schema_signature(schema) -> Optional[tuple]:
     return (kind,)
 
 
+def schema_compatible(archived, observed) -> bool:
+    """存档 schema 与实测 schema 是否**结构兼容**。
+
+    为什么不直接用签名相等：数组在采集那一刻可能恰好为空，`infer_schema([])` 只能给出
+    `{"type": "array", "items": {}}` —— 元素结构是**未知**，不是"元素是空对象"。若拿它和
+    后来的非空数组比签名，就会把"数据从 0 条变成 1 条"误判成"响应结构变了"：
+    实测就撞过一次 —— `GET /publicRooms` 的存档里 `chunk` 是空数组，dev 库里出现一个公开
+    房间后守卫转红，而响应结构一个字都没改。
+
+    放宽只发生在**存档侧的未知数组元素**上，且必须向下递归（响应根几乎总是 object，
+    空数组在 `properties.<name>.items` 里，只看根节点是抓不到的）。反向（存档有元素结构、
+    实测变空）仍按严格签名比较，避免"真的删了字段还绿"。
+    """
+    if schema_signature(archived) == schema_signature(observed):
+        return True
+    if not isinstance(archived, dict) or not isinstance(observed, dict):
+        return False
+    if archived.get("type") != observed.get("type"):
+        return False
+
+    kind = archived.get("type")
+    if kind == "array":
+        items = archived.get("items")
+        if items in (None, {}):
+            # 采集时数组为空 ⇒ 元素结构未知，接受任何数组。
+            return True
+        return schema_compatible(items, observed.get("items"))
+    if kind == "object":
+        archived_props = archived.get("properties") or {}
+        observed_props = observed.get("properties") or {}
+        if set(archived_props) != set(observed_props):
+            return False
+        return all(
+            schema_compatible(archived_props[key], observed_props[key])
+            for key in archived_props
+        )
+    return False
+
+
 def parse_body(parsed_headers: dict, body: str):
     """仅当 content-type 是 JSON 时解析 body。"""
     if body and "application/json" in parsed_headers.get("content_type", ""):
@@ -289,6 +328,7 @@ def check_mode() -> int:
     )
 
     drift: list[str] = []
+    wildcard: list[str] = []
     for key, old in results.items():
         method = old["method"]
         path = old["path"]
@@ -300,13 +340,26 @@ def check_mode() -> int:
             continue
         parsed = parse_body(out_headers, body)
         new_schema = infer_schema(parsed) if parsed is not None else None
-        if schema_signature(new_schema) != schema_signature(old.get("schema")):
-            drift.append(f"{key}: 响应结构已变（status {status} 未变）")
+        if schema_signature(new_schema) == schema_signature(old.get("schema")):
+            continue
+        if schema_compatible(old.get("schema"), new_schema):
+            # 存档是空数组、实测有元素：元素结构无从比对，只能放过。显式列出来，
+            # 避免"守卫悄悄放宽了"这件事没人知道。
+            wildcard.append(key)
+            continue
+        drift.append(f"{key}: 响应结构已变（status {status} 未变）")
 
     # spec 新增了可探测路由但存档没跟上，同样是"快照过期"。
     for method, path in collect_targets(spec):
         if f"{method} {path}" not in results:
             drift.append(f"{method} {path}: 新增可探测路由，尚未采集")
+
+    if wildcard:
+        print(
+            f"[probe] NOTE: {len(wildcard)} 条端点采集时数组为空，元素结构无从比对（按兼容放行）："
+        )
+        for key in wildcard[:10]:
+            print(f"  - {key}")
 
     if drift:
         print(f"[probe] FAIL: {len(drift)} 条与 response_schemas.json 不一致")
