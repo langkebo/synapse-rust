@@ -331,8 +331,9 @@ pub(crate) async fn create_room_key_request(
 
     // D5：请求必须真正送达同用户的其它设备，否则持有密钥的设备永远不会回
     // `m.forwarded_room_key`，请求也就永远无法兑现。
+    // `sender_key` 由请求方自带（curve25519 身份密钥），收端靠它匹配会话；缺省时转发空串。
     let action = if request.action == "cancellation" { "cancellation" } else { "request" };
-    forward_room_key_request(&ctx, &auth_user.user_id, device_id, action, &request).await?;
+    forward_room_key_request(&ctx, &auth_user.user_id, device_id, action, &request, body.sender_key.as_deref()).await?;
 
     Ok(Json(serde_json::json!({
         "request_id": request.request_id
@@ -412,7 +413,9 @@ pub(crate) async fn delete_room_key_request(
     ctx.key_request_service.cancel_request(&request_id).await?;
 
     // D5：把撤销意图转发出去，避免对端设备已开始处理却仍回一个没人要的密钥。
-    forward_room_key_request(&ctx, &auth_user.user_id, device_id, "cancellation", &request).await?;
+    // `DELETE` 没有 body，拿不到 `sender_key` ⇒ 转发空串（与历史行为一致）；需要带 key 的
+    // 撤销用 `POST /room_keys/request` + `request_type: "cancellation"`。
+    forward_room_key_request(&ctx, &auth_user.user_id, device_id, "cancellation", &request, None).await?;
 
     Ok(empty_json())
 }

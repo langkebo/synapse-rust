@@ -316,6 +316,13 @@ interface DeviceKeys {
 
 所有端点都有 `/client/v1/` 与 `/client/v3/` 两套前缀，语义一致。
 
+> **`POST /room_keys/request` 的 body**：`algorithm`、`room_id`、`session_id` 必填；
+> 可选 `request_type`（`request` / `cancellation`）与 `request_id`；另有
+> **`sender_key`**（请求方设备的 curve25519 身份密钥）。服务端会把它原样写进转发给同用户
+> 其它设备的 `m.room_key_request.body.sender_key`。**不带时仍发空串**（旧行为），但收端
+> 无法据此匹配会话 —— 非 Matrix SDK 的客户端应显式携带。该值不落库、不参与服务端校验
+> （`DELETE` 没有 body，其撤销报文仍为空串；需要带 key 的撤销用 `request_type: "cancellation"`）。
+
 ---
 
 ## 服务端安全备份 `keys/backup/secure`
