@@ -31,10 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
-from typing import Optional
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_PATH = ROOT / "docs/openapi/client.yaml"
@@ -67,7 +64,7 @@ DEFAULT_PATH_PARAMS = {
 }
 
 
-def get_user_token(base_url: str, verify_tls: bool = False) -> Optional[str]:
+def get_user_token(base_url: str, verify_tls: bool = False) -> str | None:
     """登录拿 token (复用 token_manager 的逻辑)."""
     try:
         sys.path.insert(0, str(ROOT / "scripts/api_test"))
@@ -75,7 +72,9 @@ def get_user_token(base_url: str, verify_tls: bool = False) -> Optional[str]:
 
         tm = TokenManager(base_url=base_url, config_path=str(CONFIG_PATH))
         return tm.get_user_token()
-    except Exception as e:
+    # 故意宽捕获：这里只做"尽力拿 token"，登录/导入/网络任一环节失败都不应让
+    # `--check` 直接崩；失败会以 token=None 继续跑匿名探针（并在 stderr 说明）。
+    except Exception as e:  # noqa: BLE001
         print(f"[token] failed: {e}", file=sys.stderr)
         return None
 
@@ -101,7 +100,7 @@ def substitute_path_params(path: str, params: dict[str, str]) -> str:
 def curl_request(
     url: str,
     method: str = "GET",
-    headers: Optional[dict] = None,
+    headers: dict | None = None,
     timeout: int = 10,
     verify_tls: bool = False,
 ) -> tuple[int, dict, str]:
@@ -126,7 +125,7 @@ def curl_request(
         cmd += ["-k"]
     try:
         result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout + 5
+            cmd, capture_output=True, text=True, timeout=timeout + 5, check=False
         )
         parts = result.stdout.rsplit("\n", 2)
         body = parts[0] if len(parts) > 0 else ""
@@ -135,7 +134,7 @@ def curl_request(
         return status, {"content_type": ct}, body
     except subprocess.TimeoutExpired:
         return 0, {}, ""
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         return 0, {}, str(e)
 
 
@@ -152,9 +151,7 @@ def is_safe_to_probe(method: str, path: str) -> bool:
         return False  # 需要 path params
     if "/unstable/" in path:
         return False
-    if "/_synapse/admin/" in path:
-        return False
-    return True
+    return "/_synapse/admin/" not in path
 
 
 # JSON Schema 生成
@@ -196,7 +193,7 @@ def infer_schema(value, max_depth: int = 8) -> dict:
     return {"type": "string"}
 
 
-def detect_server() -> Optional[tuple[str, bool]]:
+def detect_server() -> tuple[str, bool] | None:
     """按固定顺序探测可用服务器，返回 `(base_url, verify_tls)`。"""
     for candidate in ("http://localhost:8008", "https://matrix.test"):
         status, _, _ = curl_request(
@@ -221,7 +218,7 @@ def collect_targets(spec: dict) -> list[tuple[str, str]]:
     return targets
 
 
-def schema_signature(schema) -> Optional[tuple]:
+def schema_signature(schema) -> tuple | None:
     """把 JSON Schema 归一化成可比较的结构签名。
 
     刻意**忽略** `required`：它是按样本里哪个键恰好存在生成的，同一路由两次采集
