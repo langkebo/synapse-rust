@@ -224,9 +224,9 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Python dependencies
-        run: pip install psycopg2-binary
-
+      # 2026-11-25：此处曾 `pip install psycopg2-binary`，但本 job 的 6 个 Python 步骤
+      # 全是静态分析（正则扫 Rust 源码）或 subprocess 调 psql，没有一处 import 它。
+      # DB 脚本的真实依赖见 scripts/migration/requirements.txt。
       - name: Install PostgreSQL tools
         run: |
           sudo apt-get update

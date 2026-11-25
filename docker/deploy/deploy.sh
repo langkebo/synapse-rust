@@ -2196,7 +2196,7 @@ backfill_room_state_groups() {
     fi
     if ! python3 -c 'import asyncpg, dotenv' >/dev/null 2>&1; then
         log_error "待回填房间数=${pending}，但 python3 缺少回填依赖（asyncpg / python-dotenv）"
-        log_error "  修复: python3 -m pip install asyncpg python-dotenv 后重跑部署"
+        log_error "  修复: python3 -m pip install -r ${PROJECT_ROOT}/scripts/migration/requirements.txt 后重跑部署"
         return 1
     fi
 

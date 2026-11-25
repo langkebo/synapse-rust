@@ -1,0 +1,23 @@
+# DB 侧 Python 脚本的依赖锁（不是打包用的项目文件，只是一份可复现的安装清单）。
+#
+# 谁在用：
+#   * scripts/migration/backfill_state_groups.py
+#       —— docker/deploy/deploy.sh 的「存量房间 state group 回填」步骤会调用它；
+#          缺依赖时部署会停在 `python3 缺少回填依赖（asyncpg / python-dotenv）`。
+#   * scripts/migration/setup_test_db.py
+#   * scripts/migration/backfill_friend_list_shards.py（dotenv 是可选导入，asyncpg 必需）
+#
+# 安装：
+#   python3 -m pip install -r scripts/migration/requirements.txt
+#
+# 版本选择依据（2026-11-25 核对 PyPI）：
+#   * asyncpg==0.32.0       最新稳定版，requires_python >=3.9；
+#   * python-dotenv==1.1.0  **刻意不用 1.2.x**：1.2 起 requires_python >=3.10，
+#     而 macOS 自带的 /usr/bin/python3 是 3.9.6 —— 在那种解释器上会直接装失败，
+#     而 deploy.sh 只做 `import asyncpg, dotenv` 探测，报错会指向"缺依赖"而不是
+#     "版本要求不满足"，排查成本高。1.1.0 同时覆盖 3.9 与 3.11+。
+#
+# 升级时请同步：本文件 + deploy.sh 的安装提示 + 实际跑一次
+#   python3 -c 'import asyncpg, dotenv; print(asyncpg.__version__)'
+asyncpg==0.32.0
+python-dotenv==1.1.0

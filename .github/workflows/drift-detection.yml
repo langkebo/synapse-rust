@@ -89,10 +89,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Python dependencies
-        run: |
-          pip install psycopg2-binary pg8000
-
+      # 2026-11-25：此处曾 `pip install psycopg2-binary pg8000`，但全仓没有任何脚本
+      # import 它们 —— 本 job 只跑 check_migration_consistency.py（纯正则静态检查），
+      # 需要连库的地方一律 subprocess 调 psql。DB 脚本的真实依赖见
+      # scripts/migration/requirements.txt（asyncpg / python-dotenv）。
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
