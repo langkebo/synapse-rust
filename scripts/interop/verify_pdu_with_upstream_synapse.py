@@ -96,7 +96,7 @@ def main() -> None:
                 )
 
     # ── 1. content hash ─────────────────────────────────────────────────────
-    name, digest = compute_content_hash(dict(pdu), hashlib.sha256)
+    _, digest = compute_content_hash(dict(pdu), hashlib.sha256)
     upstream_hash = encode_base64(digest)
     ours = pdu.get("hashes", {}).get("sha256")
     if upstream_hash != ours:
@@ -129,7 +129,7 @@ def main() -> None:
         to_verify.pop(drop, None)
     try:
         verify_signed_json(to_verify, server_name, verify_key)
-    except Exception as error:  # signedjson raises a plain Exception subclass
+    except Exception as error:  # noqa: BLE001 - signedjson raises a plain Exception subclass
         _fail(f"signature verification failed: {error!r}")
     print(f"OK   signature     {server_name} {fixture['signing_key_id']}")
 

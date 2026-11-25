@@ -189,7 +189,7 @@ def baseline_kv(rel: str) -> dict[str, int]:
 
 def _is_test_only_attr(line: str) -> bool:
     s = line.strip()
-    return s.startswith("#[cfg(test)]") or s.startswith("#[cfg(all(test")
+    return s.startswith(("#[cfg(test)]", "#[cfg(all(test"))
 
 
 def _cfg_test_line_mask(lines: list[str]) -> list[bool]:
@@ -336,8 +336,10 @@ METRICS = {
         (REPO / p).read_text(encoding="utf-8").count("\n") for p in git_files("*.rs")
     ),
     "CONFIG_MOD_LINES": lambda: (
-        REPO / "synapse-common/src/config/mod.rs"
-    ).read_text(encoding="utf-8").count("\n"),
+        (REPO / "synapse-common/src/config/mod.rs")
+        .read_text(encoding="utf-8")
+        .count("\n")
+    ),
     "BASELINE_INDEXES": lambda: len(baseline_index_names()),
     "INDEXES_DOC_ROWS": indexes_doc_rows,
     "CLIPPY_ALLOW_SITES": lambda: clippy_allow_counts()[0],

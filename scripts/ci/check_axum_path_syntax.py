@@ -55,7 +55,7 @@ SCAN_ROOT = os.path.join(ROOT, "synapse-web", "src")
 # `.route("...")`, `.route_service("...")`, `.nest("...")` — the literal may sit
 # on the same line or on the next one, so whitespace (including newlines) is
 # allowed between the opening paren and the literal.
-RE_PATH_CALL = re.compile(r'\.(?:route|route_service|nest)\(\s*"([^"]*)"', re.S)
+RE_PATH_CALL = re.compile(r'\.(?:route|route_service|nest)\(\s*"([^"]*)"', re.DOTALL)
 
 
 def scan(root: str) -> list[tuple[str, str]]:
@@ -99,7 +99,7 @@ def main() -> int:
     )
     for rel, literal in violations:
         print(f"  {rel}: {literal}", file=sys.stderr)
-    print("", file=sys.stderr)
+    print(file=sys.stderr)
     print(
         "  Use `{param}` / `{*wildcard}` instead. `:param` is a LITERAL segment in matchit 0.8,",
         file=sys.stderr,

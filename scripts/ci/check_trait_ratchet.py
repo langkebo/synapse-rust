@@ -51,7 +51,7 @@ EXCLUDED = (
     "/artifacts/",
 )
 
-TRAIT_RE = re.compile(r"^pub trait\s+([A-Za-z0-9_]+)", re.M)
+TRAIT_RE = re.compile(r"^pub trait\s+([A-Za-z0-9_]+)", re.MULTILINE)
 
 
 def count() -> tuple[int, int]:

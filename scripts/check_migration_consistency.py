@@ -8,7 +8,6 @@ import re
 import sys
 from pathlib import Path
 
-
 TIMESTAMP_RE = re.compile(r"^\d{14}_.*\.sql$")
 BASELINE_PREFIX = "00000000_unified_schema_v"
 EXTENSION_PREFIX = "00000001_extensions"

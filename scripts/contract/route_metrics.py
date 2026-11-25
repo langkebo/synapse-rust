@@ -73,7 +73,7 @@ def other_breakdown(paths):
     """「其他命名空间」的四个来源，报告 §1.1 需要它们自洽。"""
     c = Counter()
     for p in paths:
-        if p.startswith(CLIENT_PREFIX) or p.startswith(ADMIN_PREFIX):
+        if p.startswith((CLIENT_PREFIX, ADMIN_PREFIX)):
             continue
         if p.startswith("/_matrix/"):
             c["matrix_non_client"] += 1
@@ -91,8 +91,10 @@ def other_breakdown(paths):
 CLIENT_RULES = [
     (
         "认证",
-        r"/(login|logout|register|refresh|oidc|saml|cas|rendezvous)"
-        r"|/account/(password|deactivate|3pid)|msc2965|msc4108|msc3882|/organizations",
+        (
+            r"/(login|logout|register|refresh|oidc|saml|cas|rendezvous)"
+            r"|/account/(password|deactivate|3pid)|msc2965|msc4108|msc3882|/organizations"
+        ),
     ),
     (
         "同步",
@@ -100,8 +102,10 @@ CLIENT_RULES = [
     ),
     (
         "设备与密钥",
-        r"/devices|/keys|/room_keys"
-        r"|/cross_signing|/dehydrated_device|msc3814",
+        (
+            r"/devices|/keys|/room_keys"
+            r"|/cross_signing|/dehydrated_device|msc3814"
+        ),
     ),
     ("搜索", r"/search"),
     ("媒体", r"/media|/upload|/thumbnail|/preview_url"),
@@ -111,8 +115,10 @@ CLIENT_RULES = [
     ),
     (
         "消息",
-        r"/rooms/[^/]+/(send|messages|receipt|typing|redact|report|read_markers)"
-        r"|/sendToDevice|msc4140|/rooms/[^/]+/event/",
+        (
+            r"/rooms/[^/]+/(send|messages|receipt|typing|redact|report|read_markers)"
+            r"|/sendToDevice|msc4140|/rooms/[^/]+/event/"
+        ),
     ),
     ("房间", r"."),
 ]
@@ -120,21 +126,27 @@ CLIENT_RULES = [
 ADMIN_RULES = [
     (
         "用户管理",
-        r"/users|/user_sessions|/registration_tokens|/register|/account_validity"
-        r"|/whois|/whoami|/account|/password_auth_providers|/user_stats|/invite",
+        (
+            r"/users|/user_sessions|/registration_tokens|/register|/account_validity"
+            r"|/whois|/whoami|/account|/password_auth_providers|/user_stats|/invite"
+        ),
     ),
     ("媒体", r"/media|/quarantine_media|/purge_media_cache|/media_callbacks"),
     ("联邦", r"/federation|/destinations|/server|/version|/rate-limit-status"),
     (
         "安全",
-        r"/event_reports|/reports|/policy|/audit|/feature-flags|/experimental_features"
-        r"|/background_updates",
+        (
+            r"/event_reports|/reports|/policy|/audit|/feature-flags|/experimental_features"
+            r"|/background_updates"
+        ),
     ),
     (
         "房间管理",
-        r"/rooms|/retention|/purge_room|/purge_history|/shutdown_room|/spaces"
-        r"|/room_stats|/stats|/statistics|/server_notices|/send_server_notice"
-        r"|/jitsi|/cleanup|/config|/captcha",
+        (
+            r"/rooms|/retention|/purge_room|/purge_history|/shutdown_room|/spaces"
+            r"|/room_stats|/stats|/statistics|/server_notices|/send_server_notice"
+            r"|/jitsi|/cleanup|/config|/captcha"
+        ),
     ),
     ("服务器", r"."),
 ]
@@ -261,15 +273,21 @@ def render_totals(m):
         [
             "| 口径 | 含义 | 全部 | `/_matrix/client` | `/_synapse/admin` | 其他命名空间 |",
             "|---|---|---:|---:|---:|---:|",
-            f"| **注册条目** | 唯一 `(method, absolute_path)` 对 "
-            f"| **{C['registered_entries']['total']}** | {C['registered_entries']['client']} "
-            f"| {C['registered_entries']['admin']} | {C['registered_entries']['other']} |",
-            f"| **唯一路径** | 去掉方法后的唯一 `absolute_path` "
-            f"| **{C['unique_paths']['total']}** | {C['unique_paths']['client']} "
-            f"| {C['unique_paths']['admin']} | {C['unique_paths']['other']} |",
-            f"| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） "
-            f"| **{C['logical_endpoints']['total']}** | {C['logical_endpoints']['client']} "
-            f"| {C['logical_endpoints']['admin']} | {C['logical_endpoints']['other']} |",
+            (
+                f"| **注册条目** | 唯一 `(method, absolute_path)` 对 "
+                f"| **{C['registered_entries']['total']}** | {C['registered_entries']['client']} "
+                f"| {C['registered_entries']['admin']} | {C['registered_entries']['other']} |"
+            ),
+            (
+                f"| **唯一路径** | 去掉方法后的唯一 `absolute_path` "
+                f"| **{C['unique_paths']['total']}** | {C['unique_paths']['client']} "
+                f"| {C['unique_paths']['admin']} | {C['unique_paths']['other']} |"
+            ),
+            (
+                f"| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） "
+                f"| **{C['logical_endpoints']['total']}** | {C['logical_endpoints']['client']} "
+                f"| {C['logical_endpoints']['admin']} | {C['logical_endpoints']['other']} |"
+            ),
         ]
     )
 
@@ -351,7 +369,7 @@ def contract_caliber_drift(text, m):
     drift = []
     for label, key in CONTRACT_CALIBERS:
         hit = re.search(
-            rf"^\s*[-*]\s*\*\*{label}\*\*[^\n]*?\*\*(\d+)\*\*", section, re.M
+            rf"^\s*[-*]\s*\*\*{label}\*\*[^\n]*?\*\*(\d+)\*\*", section, re.MULTILINE
         )
         actual = m["calibers"][key]["total"]
         if not hit:
@@ -454,7 +472,7 @@ def main():
             r"\g<1>9999\g<2>",
             contract,
             count=1,
-            flags=re.M,
+            flags=re.MULTILINE,
         )
         if not contract_caliber_drift(tampered_contract, m):
             raise SystemExit(

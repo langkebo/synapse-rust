@@ -65,7 +65,9 @@ def export_ledger(profile: str) -> Path:
         f"--profile={profile}",
         f"--output={output_path}",
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_ROOT)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, cwd=PROJECT_ROOT, check=False
+    )
     if result.returncode != 0:
         print(f"  [export] FAILED: {result.stderr[:500]}", file=sys.stderr)
         raise RuntimeError(f"export_ledger.sh failed for profile={profile}")
@@ -82,7 +84,9 @@ def run_generator(profiles: list[str]) -> None:
         "--profiles",
         ",".join(profiles),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_ROOT)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, cwd=PROJECT_ROOT, check=False
+    )
     print(result.stdout, end="")
     if result.returncode != 0:
         print(f"  [generate] FAILED: {result.stderr[:500]}", file=sys.stderr)

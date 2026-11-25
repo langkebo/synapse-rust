@@ -20,11 +20,9 @@ This script:
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, Set
 
 
 def compute_sqlx_hash(query: str) -> str:
@@ -37,7 +35,7 @@ def compute_sqlx_hash(query: str) -> str:
     return hashlib.sha512(normalized.encode()).hexdigest()[:64]
 
 
-def extract_queries_from_rust_files(rust_dir: Path) -> Dict[str, str]:
+def extract_queries_from_rust_files(rust_dir: Path) -> dict[str, str]:
     """Extract all sqlx::query! macro content from Rust files."""
     queries = {}
 
@@ -79,7 +77,7 @@ def extract_queries_from_rust_files(rust_dir: Path) -> Dict[str, str]:
     return queries
 
 
-def extract_hashes_from_sqlx_cache(sqlx_dir: Path) -> Dict[str, str]:
+def extract_hashes_from_sqlx_cache(sqlx_dir: Path) -> dict[str, str]:
     """Extract all cached query hashes from .sqlx directory."""
     hashes = {}
 
@@ -90,7 +88,6 @@ def extract_hashes_from_sqlx_cache(sqlx_dir: Path) -> Dict[str, str]:
         try:
             data = json.loads(json_file.read_text())
             cached_hash = data.get("hash", "")
-            query = data.get("query", "")
 
             if cached_hash:
                 hashes[cached_hash] = json_file.name
@@ -103,8 +100,8 @@ def extract_hashes_from_sqlx_cache(sqlx_dir: Path) -> Dict[str, str]:
 
 
 def identify_stale_files(
-    sqlx_hashes: Dict[str, str], source_queries: Dict[str, str]
-) -> Set[str]:
+    sqlx_hashes: dict[str, str], source_queries: dict[str, str]
+) -> set[str]:
     """
     Identify .sqlx files that are stale.
 
@@ -127,7 +124,7 @@ def identify_stale_files(
     cached_count = len(sqlx_hashes)
     source_count = len(source_queries)
 
-    print(f"\n📊 Summary:")
+    print("\n📊 Summary:")
     print(f"   Cached .sqlx files: {cached_count}")
     print(f"   SQL queries in source: {source_count}")
     print(f"   Difference: {abs(cached_count - source_count)}")
@@ -136,7 +133,7 @@ def identify_stale_files(
         # Assume excess files might be stale
         excess_count = cached_count - source_count
         print(f"\n⚠️  Found {excess_count} more .sqlx files than source queries")
-        print(f"   These might be stale or duplicate hashes")
+        print("   These might be stale or duplicate hashes")
 
         # Return all hashes for manual inspection
         return set(sqlx_hashes.keys())

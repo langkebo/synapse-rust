@@ -4,7 +4,6 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 
-
 HOST = os.environ.get("MOCK_APPSERVICE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MOCK_APPSERVICE_PORT", "9100"))
 _FAILURE_LOCK = Lock()

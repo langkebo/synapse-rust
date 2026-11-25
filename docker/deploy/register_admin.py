@@ -6,13 +6,13 @@
 HMAC-SHA256 消息格式使用字节拼接
 """
 
-import hmac
 import hashlib
+import hmac
 import json
-import urllib.request
-import urllib.error
-import sys
 import os
+import sys
+import urllib.error
+import urllib.request
 
 SERVER = os.environ.get("SYNAPSE_SERVER", "http://localhost:8008")
 USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
@@ -78,12 +78,12 @@ def register_admin():
         print(f"   Nonce: {nonce[:40]}...")
 
         # 2. 计算 HMAC
-        print(f"2. 计算 HMAC-SHA256")
+        print("2. 计算 HMAC-SHA256")
         mac = calculate_mac(SHARED_SECRET, nonce, USERNAME, PASSWORD, admin=True)
         print(f"   MAC: {mac}")
 
         # 3. 注册
-        print(f"3. 注册管理员账号")
+        print("3. 注册管理员账号")
         data = {
             "nonce": nonce,
             "username": USERNAME,
@@ -101,16 +101,16 @@ def register_admin():
 
         with urllib.request.urlopen(req) as resp:
             result = json.loads(resp.read())
-            print(f"\n✅ 注册成功!")
+            print("\n✅ 注册成功!")
             print(f"   User ID: {result.get('user_id')}")
             print(f"   Access Token: {result.get('access_token', 'N/A')[:80]}...")
-            print(f"\n保存以下信息用于测试:")
+            print("\n保存以下信息用于测试:")
             print(f"   ADMIN_TOKEN='{result.get('access_token')}'")
 
             # 保存到文件
             with open("/tmp/admin_token.txt", "w") as f:
                 f.write(result.get("access_token", ""))
-            print(f"\n   Token 已保存到 /tmp/admin_token.txt")
+            print("\n   Token 已保存到 /tmp/admin_token.txt")
 
             return result
 
@@ -118,14 +118,14 @@ def register_admin():
         error_body = e.read().decode()
         print(f"\n❌ HTTP Error {e.code}: {error_body}")
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 顶层请求兜底，任何失败仅打印并返回 None
         print(f"\n❌ Error: {type(e).__name__}: {e}")
         return None
 
 
 def test_admin_login():
     """测试管理员登录"""
-    print(f"\n4. 测试管理员登录")
+    print("\n4. 测试管理员登录")
     try:
         data = {
             "type": "m.login.password",
@@ -142,7 +142,7 @@ def test_admin_login():
 
         with urllib.request.urlopen(req) as resp:
             result = json.loads(resp.read())
-            print(f"   ✅ 登录成功!")
+            print("   ✅ 登录成功!")
             print(f"   User ID: {result.get('user_id')}")
             print(f"   Access Token: {result.get('access_token', 'N/A')[:60]}...")
             return result

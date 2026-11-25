@@ -53,8 +53,9 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 ROOT_TOML = REPO_ROOT / "Cargo.toml"
@@ -374,7 +375,12 @@ def static_checks() -> list[str]:
 def cargo(args: list[str]) -> tuple[int, str]:
     cmd = ["cargo", "check", "--locked", *args]
     proc = subprocess.run(
-        cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=DEFAULT_TIMEOUT_SECS
+        cmd,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=DEFAULT_TIMEOUT_SECS,
+        check=False,
     )
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 

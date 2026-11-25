@@ -16,7 +16,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVICE_ROOT = REPO_ROOT / "src" / "services"
 CANONICAL_SERVICE_ROOT = REPO_ROOT / "synapse-services" / "src"

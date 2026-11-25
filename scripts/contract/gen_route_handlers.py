@@ -367,7 +367,8 @@ def derived_table_counts() -> dict:
     for profile, name in DERIVED_TABLES.items():
         path = os.path.join(ROUTES_DIR, name)
         try:
-            text = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
         except OSError as exc:
             raise SystemExit(
                 f"gen_route_handlers: cannot read {name}: {exc}. "
@@ -438,8 +439,10 @@ def check_dynamic_allowlist(rows, annotations) -> None:
     if not undeclared and not stale:
         return
     lines = [
-        "gen_route_handlers: dynamic allowlist drift — `confidence: none` and "
-        "`dynamic=true` must coincide in both directions."
+        (
+            "gen_route_handlers: dynamic allowlist drift — `confidence: none` and "
+            "`dynamic=true` must coincide in both directions."
+        )
     ]
     if undeclared:
         lines.append(f"  blind spots without `dynamic=true` ({len(undeclared)}):")

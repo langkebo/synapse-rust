@@ -19,20 +19,19 @@ This is a MANUAL GATE only (not CI).
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Set
 
 # Path to upstream implementation
 UPSTREAM_STATE_V2 = Path("/tmp/up_state_v2.py")
 
 
-def load_upstream_algorithm() -> Dict:
+def load_upstream_algorithm() -> dict:
     """Parse upstream /tmp/up_state_v2.py and extract algorithm details."""
     if not UPSTREAM_STATE_V2.exists():
         return {
             "error": "Upstream not found. Run: curl -sSL -o /tmp/up_state_v2.py https://raw.githubusercontent.com/element-hq/synapse/refs/heads/release-v1.161/synapse/state/v2.py"
         }
 
-    content = UPSTREAM_STATE_V2.read_text()
+    UPSTREAM_STATE_V2.read_text()
 
     return {
         "base_state_v2_1": "{} (empty dict)",
@@ -43,7 +42,7 @@ def load_upstream_algorithm() -> Dict:
     }
 
 
-def verify_fixture_structure(fixture: Dict, fixture_path: str) -> List[str]:
+def verify_fixture_structure(fixture: dict, fixture_path: str) -> list[str]:
     """Verify the fixture has the correct structure."""
     errors = []
 
@@ -62,7 +61,7 @@ def verify_fixture_structure(fixture: Dict, fixture_path: str) -> List[str]:
     return errors
 
 
-def verify_msc4297_v2_1_algorithm(fixture: Dict, fixture_path: str) -> List[str]:
+def verify_msc4297_v2_1_algorithm(fixture: dict, fixture_path: str) -> list[str]:
     """
     Verify the fixture matches MSC4297 v2.1 algorithm (upstream /tmp/up_state_v2.py).
 
@@ -106,14 +105,14 @@ def verify_msc4297_v2_1_algorithm(fixture: Dict, fixture_path: str) -> List[str]
             all_events.update(state_set.values())
 
         print(f"✓ Computed conflicted_set for V2_1: {len(all_events)} events")
-        print(f"  (union of all state_sets values)")
+        print("  (union of all state_sets values)")
 
     # Verify full_conflicted_set = conflicted_set ∪ auth_diff
     # Upstream line 138-142
     if "expected_auth_diff" in fixture and "expected_conflicted_set" in fixture:
-        expected_conflicted = set(
+        expected_conflicted = {
             json.dumps(e, sort_keys=True) for e in fixture["expected_conflicted_set"]
-        )
+        }
         expected_auth_diff = set(fixture["expected_auth_diff"])
         expected_full = expected_conflicted | expected_auth_diff
 
@@ -133,7 +132,7 @@ def verify_msc4297_v2_1_algorithm(fixture: Dict, fixture_path: str) -> List[str]
     return errors
 
 
-def verify_fixtures(fixtures_dir: Path, specific_fixture: str = None) -> bool:
+def verify_fixtures(fixtures_dir: Path, specific_fixture: str | None = None) -> bool:
     """Verify all state_res fixtures."""
     print("=" * 60)
     print("MSC4297 v2.1 State Resolution Cross-Validation Oracle")
@@ -204,7 +203,7 @@ def verify_fixtures(fixtures_dir: Path, specific_fixture: str = None) -> bool:
         except json.JSONDecodeError as e:
             print(f"✗ JSON parse error: {e}")
             results.append((fixture_path.name, False))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - per-fixture best-effort, failure is reported
             print(f"✗ Error loading fixture: {e}")
             results.append((fixture_path.name, False))
 

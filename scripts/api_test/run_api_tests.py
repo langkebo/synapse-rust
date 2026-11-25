@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 =============================================================================
 Synapse-Rust 全量 API 路由健康测试执行器
@@ -47,16 +46,14 @@ import hmac
 import json
 import os
 import re
-import ssl
 import struct
 import subprocess
 import sys
 import time
-import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import requests
 import yaml
@@ -103,7 +100,7 @@ class ProbeSpec:
     label: str  # anonymous | authed
     method: str
     url: str  # 已实例化的完整 URL（不含 base_url）
-    body: Optional[str] = None
+    body: str | None = None
     is_write: bool = False
 
 
@@ -113,14 +110,14 @@ class ProbeResult:
 
     spec: ProbeSpec
     verdict: str = VERDICT_FAIL
-    http_status: Optional[int] = None
+    http_status: int | None = None
     duration_ms: float = 0.0
     content_type: str = ""
     body: str = ""
-    parsed_json: Optional[Any] = None
-    checks: List[str] = field(default_factory=list)  # 人类可读的校验说明
-    issues: List[str] = field(default_factory=list)  # 失败/警告原因
-    error: Optional[str] = None  # 连接错误等
+    parsed_json: Any | None = None
+    checks: list[str] = field(default_factory=list)  # 人类可读的校验说明
+    issues: list[str] = field(default_factory=list)  # 失败/警告原因
+    error: str | None = None  # 连接错误等
     # 本探测**实际**是否带了访问令牌。
     #
     # 存在的理由（2026-10-10）：报告此前只记录「写探测开/关」，于是**认证完全失败、
@@ -138,7 +135,7 @@ class CaseResult:
     method: str
     path: str
     registered_by: str
-    probes: List[ProbeResult] = field(default_factory=list)
+    probes: list[ProbeResult] = field(default_factory=list)
 
     @property
     def verdict(self) -> str:
@@ -152,8 +149,8 @@ class CaseResult:
     def max_duration_ms(self) -> float:
         return max((p.duration_ms for p in self.probes), default=0.0)
 
-    def all_issues(self) -> List[str]:
-        out: List[str] = []
+    def all_issues(self) -> list[str]:
+        out: list[str] = []
         for p in self.probes:
             for i in p.issues:
                 out.append(f"[{p.label} {p.spec.method}] {i}")
@@ -243,15 +240,19 @@ def load_config(cli: argparse.Namespace) -> dict:
     return cfg
 
 
-def _find_mkcert_ca() -> Optional[str]:
+def _find_mkcert_ca() -> str | None:
     """定位 mkcert 根 CA（rootCA.pem），供 requests 校验自签/本地 CA 证书。"""
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     caroot = os.environ.get("MKCERT_CAROOT")
     if caroot:
         candidates.append(Path(caroot) / "rootCA.pem")
     try:
         proc = subprocess.run(
-            ["mkcert", "-CAROOT"], capture_output=True, text=True, timeout=10
+            ["mkcert", "-CAROOT"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
         )
         if proc.returncode == 0:
             candidates.append(Path(proc.stdout.strip()) / "rootCA.pem")
@@ -270,7 +271,7 @@ def _find_mkcert_ca() -> Optional[str]:
 # ---------------------------------------------------------------------------
 # 路由清单加载（RouteLedger 导出 JSON）
 # ---------------------------------------------------------------------------
-def export_ledger(profile: str = "default") -> Optional[Path]:
+def export_ledger(profile: str = "default") -> Path | None:
     """调用 cargo 编译并运行 synapse_ledger_export，返回导出 JSON 路径。
 
     使用与 `deploy.sh --all`（all-extensions）部署镜像一致的 features，
@@ -281,7 +282,7 @@ def export_ledger(profile: str = "default") -> Optional[Path]:
     out = (
         SCRIPT_DIR
         / "reports"
-        / f"ledger_{profile}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        / f"ledger_{profile}_{datetime.now(tz=timezone.utc).astimezone().strftime('%Y%m%d_%H%M%S')}.json"
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -300,7 +301,12 @@ def export_ledger(profile: str = "default") -> Optional[Path]:
     print(f"[ledger] 编译并导出路由清单（首次较慢）：{' '.join(cmd)}")
     t0 = time.time()
     proc = subprocess.run(
-        cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=3600
+        cmd,
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=3600,
+        check=False,
     )
     if proc.returncode != 0:
         print(
@@ -312,7 +318,7 @@ def export_ledger(profile: str = "default") -> Optional[Path]:
     return out
 
 
-def resolve_ledger(cfg: dict) -> Optional[Path]:
+def resolve_ledger(cfg: dict) -> Path | None:
     """解析**显式**指定的路由清单（`config.yaml#ledger_path` 或 `--ledger`）。
 
     ⚠️ 刻意**没有**「回退到提交进仓库的某份 ledger」这一分支：`scripts/api_test/ledger.json`
@@ -331,7 +337,7 @@ def resolve_ledger(cfg: dict) -> Optional[Path]:
     return p
 
 
-def load_ledger(path: Path) -> List[dict]:
+def load_ledger(path: Path) -> list[dict]:
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     entries = data.get("entries") or data.get("routes") or []
@@ -346,7 +352,7 @@ PLACEHOLDER_PATTERN = re.compile(r"\{([^}]+)\}")
 GENERIC_VALUE = "apitest-placeholder"
 
 # 参数名 → 值（与 config.yaml path_params 合并，这里提供启发式兜底）
-DEFAULT_PARAM_VALUES: Dict[str, str] = {
+DEFAULT_PARAM_VALUES: dict[str, str] = {
     "user_id": "@testuser1:matrix.test",
     "user": "testuser1",
     "user_name": "testuser1",
@@ -373,9 +379,7 @@ DEFAULT_PARAM_VALUES: Dict[str, str] = {
 }
 
 
-def instantiate_path(
-    path: str, param_values: Dict[str, str]
-) -> Tuple[str, Optional[str]]:
+def instantiate_path(path: str, param_values: dict[str, str]) -> tuple[str, str | None]:
     """把 /rooms/{room_id}/messages 实例化为可请求路径。
 
     返回 (url, error)。无法实例化时 error 非空（如未知参数、参数值含非法字符）。
@@ -400,7 +404,7 @@ def instantiate_path(
 # ---------------------------------------------------------------------------
 def auto_login(
     cfg: dict, base_url: str, verify: Any, timeout: float
-) -> Tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     """尝试用普通用户凭据登录获取 token。返回 (token, error)。"""
     username = (cfg.get("auth") or {}).get("username")
     password = (cfg.get("auth") or {}).get("password")
@@ -430,7 +434,7 @@ def auto_login(
 
 def auto_login_admin(
     cfg: dict, base_url: str, verify: Any, timeout: float
-) -> Tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     admin_cfg = cfg.get("admin") or {}
     # 优先使用直接注入的 admin token（配置 admin.auth_token 或环境变量 API_TEST_ADMIN_TOKEN）
     preset = admin_cfg.get("auth_token") or os.environ.get("API_TEST_ADMIN_TOKEN") or ""
@@ -463,7 +467,7 @@ def auto_login_admin(
             token = (resp.json() or {}).get("access_token")
             if token:
                 return token, None
-            return None, f"admin 登录返回 200 但缺少 access_token"
+            return None, "admin 登录返回 200 但缺少 access_token"
         return None, f"admin 登录失败 HTTP {resp.status_code}"
     except requests.RequestException as e:
         return None, f"admin 登录请求异常：{e}"
@@ -489,7 +493,7 @@ _SENSITIVE_ADMIN_READ_PREFIXES = (
 )
 
 
-def _load_admin_mfa_secret(cfg: dict) -> Optional[str]:
+def _load_admin_mfa_secret(cfg: dict) -> str | None:
     """定位 admin MFA 共享密钥（base32）。优先级：环境变量 > config > deploy/.env。"""
     secret = os.environ.get(ADMIN_MFA_SECRET_ENV) or ""
     if not secret:
@@ -532,7 +536,7 @@ def _decode_base32_secret(secret: str) -> bytes:
     return bytes(output)
 
 
-def _generate_totp(secret: str, at_time: Optional[float] = None) -> str:
+def _generate_totp(secret: str, at_time: float | None = None) -> str:
     """按 RFC 6238 生成 6 位 TOTP（HMAC-SHA1、30s 步长），与服务端算法一致。"""
     key = _decode_base32_secret(secret)
     step = int((time.time() if at_time is None else at_time) // 30)
@@ -587,14 +591,13 @@ AUTH_WRITE_DESTRUCTIVE_ROUTES = {
 }
 
 
-def build_plan(entries: List[dict], cfg: dict) -> Tuple[List[CaseResult], List[str]]:
+def build_plan(entries: list[dict], cfg: dict) -> tuple[list[CaseResult], list[str]]:
     """为每条路由生成探测计划。返回 (cases, skipped_reasons)。"""
-    cases: List[CaseResult] = []
-    skipped: List[str] = []
+    cases: list[CaseResult] = []
+    skipped: list[str] = []
     param_values = cfg.get("path_params") or {}
     allow_write = bool(cfg.get("allow_write"))
     token = cfg.get("_token")
-    admin_token = cfg.get("_admin_token")
 
     for e in entries:
         method = (e.get("method") or "GET").upper()
@@ -606,7 +609,7 @@ def build_plan(entries: List[dict], cfg: dict) -> Tuple[List[CaseResult], List[s
             skipped.append(f"{method} {path} — {err}")
             continue
 
-        probes: List[ProbeResult] = []
+        probes: list[ProbeResult] = []
         is_write = method in WRITE_METHODS
         bearer_inapplicable = url.startswith(AUTH_BEARER_INAPPLICABLE_PREFIXES)
 
@@ -624,12 +627,6 @@ def build_plan(entries: List[dict], cfg: dict) -> Tuple[List[CaseResult], List[s
         # 2) 认证探测（无副作用方法：GET/HEAD；管理员端点使用 admin token）
         #    对 bearer 不适用的端点跳过（federation 签名 / appservice token）
         if method in SAFE_METHODS and token and not bearer_inapplicable:
-            if "/_synapse/admin" in url or re.search(
-                r"/_matrix/client/(?:r0|v1|v3)/admin", url
-            ):
-                use_token = admin_token or token
-            else:
-                use_token = token
             probes.append(
                 ProbeSpec(
                     label="authed", method=method, url=url, body=None, is_write=False
@@ -667,8 +664,8 @@ def build_plan(entries: List[dict], cfg: dict) -> Tuple[List[CaseResult], List[s
 # 请求执行
 # ---------------------------------------------------------------------------
 def _build_headers(
-    probe: ProbeSpec, token: Optional[str], extra: Optional[Dict[str, str]] = None
-) -> Dict[str, str]:
+    probe: ProbeSpec, token: str | None, extra: dict[str, str] | None = None
+) -> dict[str, str]:
     headers = {"User-Agent": "synapse-rust-api-test/1.0"}
     if probe.body is not None:
         headers["Content-Type"] = "application/json"
@@ -695,8 +692,8 @@ def _retry_after_seconds(resp, attempt: int) -> float:
 def execute_probe(
     probe: ProbeSpec,
     cfg: dict,
-    token: Optional[str],
-    extra_headers: Optional[Dict[str, str]] = None,
+    token: str | None,
+    extra_headers: dict[str, str] | None = None,
 ) -> ProbeResult:
     res = ProbeResult(spec=probe)
     base_url = cfg["base_url"]
@@ -767,7 +764,7 @@ def _status_is_success(status: int) -> bool:
     return 200 <= status < 300
 
 
-def _status_is_5xx(status: Optional[int]) -> bool:
+def _status_is_5xx(status: int | None) -> bool:
     return status is not None and 500 <= status < 600
 
 
@@ -831,11 +828,12 @@ def validate_schema(result: ProbeResult, rule: dict, method: str, path: str) -> 
             result.issues.append(f"顶层不是对象，无法校验字段 {fname!r}")
     # 非空约束
     for fname in rule.get("non_empty") or []:
-        if isinstance(result.parsed_json, dict) and isinstance(
-            result.parsed_json.get(fname), (list, dict, str)
+        if (
+            isinstance(result.parsed_json, dict)
+            and isinstance(result.parsed_json.get(fname), (list, dict, str))
+            and len(result.parsed_json[fname]) == 0
         ):
-            if len(result.parsed_json[fname]) == 0:
-                result.issues.append(f"字段 {fname!r} 不允许为空")
+            result.issues.append(f"字段 {fname!r} 不允许为空")
 
 
 def apply_override_checks(
@@ -859,14 +857,16 @@ def apply_override_checks(
                 result.issues.append(
                     f"业务字段 {k!r} 异常：实际 {actual!r}，期望 {v!r}"
                 )
-    if "expect_body_text" in override:
-        if result.body.strip() != override["expect_body_text"]:
-            result.issues.append(
-                f"响应体文本不符：实际 {result.body.strip()[:120]!r}，期望 {override['expect_body_text']!r}"
-            )
+    if (
+        "expect_body_text" in override
+        and result.body.strip() != override["expect_body_text"]
+    ):
+        result.issues.append(
+            f"响应体文本不符：实际 {result.body.strip()[:120]!r}，期望 {override['expect_body_text']!r}"
+        )
 
 
-def _extract_errcode(result: ProbeResult) -> Optional[str]:
+def _extract_errcode(result: ProbeResult) -> str | None:
     """从响应体中提取 Matrix errcode。"""
     if isinstance(result.parsed_json, dict):
         return result.parsed_json.get("errcode")
@@ -993,10 +993,10 @@ def score_grade(score: float) -> str:
 # 报告生成
 # ---------------------------------------------------------------------------
 def build_report(
-    cases: List[CaseResult],
+    cases: list[CaseResult],
     cfg: dict,
     ledger_meta: dict,
-    skipped: List[str],
+    skipped: list[str],
     started_at: str,
     duration_total: float,
 ) -> dict:
@@ -1095,9 +1095,9 @@ def build_report(
                     )
 
     # 按模块（registered_by）统计
-    from collections import Counter, defaultdict
+    from collections import defaultdict
 
-    by_module: Dict[str, Dict[str, int]] = defaultdict(
+    by_module: dict[str, dict[str, int]] = defaultdict(
         lambda: {VERDICT_PASS: 0, VERDICT_WARN: 0, VERDICT_FAIL: 0, VERDICT_SKIP: 0}
     )
     for c in cases:
@@ -1243,10 +1243,12 @@ def render_markdown(report: dict) -> str:
     # 不能据此判断接口功能正确性。把这句话直接写进报告，避免读者误读评分。
     if s.get("auth_coverage") is not None and s["auth_coverage"] < 100.0:
         lines += [
-            "> ⚠️ **本次认证覆盖率不足 100%**："
-            f"应带 token 的探测共 {s['authed_probes']} 个，实际带上 token 的只有 "
-            f"{s['authed_probes_with_token']} 个（user token={'有' if s['user_token_obtained'] else '无'}，"
-            f"admin token={'有' if s['admin_token_obtained'] else '无'}）。",
+            (
+                "> ⚠️ **本次认证覆盖率不足 100%**："
+                f"应带 token 的探测共 {s['authed_probes']} 个，实际带上 token 的只有 "
+                f"{s['authed_probes_with_token']} 个（user token={'有' if s['user_token_obtained'] else '无'}，"
+                f"admin token={'有' if s['admin_token_obtained'] else '无'}）。"
+            ),
             "> 未带 token 的探测退化为**匿名 401 探测** —— 它只能证明「匿名访问被正确拒绝」，",
             "> **不能**证明接口功能正确。上方的通过率与健康度分数只覆盖匿名部分，请勿据此判定可用性。",
             "",
@@ -1483,7 +1485,7 @@ def escape_html(s: str) -> str:
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-def parse_args(argv: List[str]) -> argparse.Namespace:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Synapse-Rust 全量 API 路由健康测试",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -1531,7 +1533,7 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     cli = parse_args(argv if argv is not None else sys.argv[1:])
     cfg = load_config(cli)
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1585,7 +1587,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     admin_token, admin_err = auto_login_admin(cfg, cfg["base_url"], verify, timeout)
     if admin_token:
-        print(f"[auth] admin token 获取成功（用于 /admin 端点认证探测）")
+        print("[auth] admin token 获取成功（用于 /admin 端点认证探测）")
     else:
         print(f"[auth] 未获取到 admin token（{admin_err}），admin 端点仅做匿名探测")
     cfg["_admin_token"] = admin_token
@@ -1624,14 +1626,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     done = 0
     fail_count = 0
 
-    def work(item: Tuple[CaseResult, Dict[str, Any]]) -> Tuple[str, str]:
+    def work(item: tuple[CaseResult, dict[str, Any]]) -> tuple[str, str]:
         case, ctx = item
-        anonymous_status: Optional[int] = None
         for idx, probe in enumerate(case.probes):
             # 匿名探测不带 token；authed / authed-write 探测带 token，
             # admin 路径优先使用 admin token（缺失时回退普通用户 token）
-            use_token: Optional[str] = None
-            extra_headers: Dict[str, str] = {}
+            use_token: str | None = None
+            extra_headers: dict[str, str] = {}
             if probe.spec.label in ("authed", "authed-write"):
                 is_admin_path = "/_synapse/admin" in probe.spec.url or re.search(
                     r"/_matrix/client/(?:r0|v1|v3)/admin", probe.spec.url
@@ -1661,10 +1662,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             override = overrides.get(key) or {}
             # 判断端点是否需要认证：force_auth 显式标注，或匿名探测被 401/403 拒绝
             needs_auth = bool(override.get("force_auth"))
-            if probe.spec.label == "anonymous":
-                anonymous_status = res.http_status
-                if res.http_status in AUTH_REJECT_CODES:
-                    needs_auth = True
+            if probe.spec.label == "anonymous" and res.http_status in AUTH_REJECT_CODES:
+                needs_auth = True
             is_authed = probe.spec.label != "anonymous"
             # schema 精确校验应用条件：
             #   - force_public 端点：匿名探测也校验
@@ -1778,7 +1777,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         or (cfg.get("admin") or {}).get("username")
         or (cfg.get("admin") or {}).get("password")
     )
-    degraded: List[str] = []
+    degraded: list[str] = []
     if user_expected and not cfg.get("_token"):
         degraded.append("普通用户 token 未获取到（全部 authed 探测已退化为匿名探测）")
     if admin_expected and not cfg.get("_admin_token"):

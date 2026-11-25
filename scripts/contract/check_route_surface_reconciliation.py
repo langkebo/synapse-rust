@@ -39,6 +39,7 @@ import argparse
 import json
 import re
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -258,7 +259,7 @@ def reconcile(route_table: dict, route_table_sdk: dict | None) -> list[str]:
             profile: {entry_path_key(e) for e in fixture(lane, profile)["entries"]}
             for profile in PROFILES
         }
-        for low, high in zip(PROFILES, PROFILES[1:]):
+        for low, high in pairwise(PROFILES):
             missing = keys[low] - keys[high]
             if missing:
                 found.append(

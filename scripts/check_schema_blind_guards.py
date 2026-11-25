@@ -130,8 +130,10 @@ PATTERNS: list[tuple[str, str, str, str]] = [
     (
         "SBG-02",
         r"""current_schema\(\)\s*[=!]=\s*(?:Some\()?["']public["']""",
-        "hardcoded 'public' comparison against current_schema() — guard is schema-blind "
-        "(fails on isolated test schemas); use the configured schema name instead",
+        (
+            "hardcoded 'public' comparison against current_schema() — guard is schema-blind "
+            "(fails on isolated test schemas); use the configured schema name instead"
+        ),
         "error",
     ),
     # 3. SQL catalog 查询硬编码 table_schema='public'（守卫只看 public → 盲区）
@@ -141,8 +143,10 @@ PATTERNS: list[tuple[str, str, str, str]] = [
     (
         "SBG-03",
         r"table_schema\s*=\s*['\"]public['\"]",
-        "hardcoded table_schema='public' in catalog query — verify this is intentional "
-        "(guards must cover the active schema, not just public)",
+        (
+            "hardcoded table_schema='public' in catalog query — verify this is intentional "
+            "(guards must cover the active schema, not just public)"
+        ),
         "warning",
     ),
     # 4. PGOPTIONS 显式把 public 挂进 search_path
@@ -286,7 +290,7 @@ def main() -> int:
 
     # 告警预算判定：未登记 / 已过期 / 超预算 的 warning 一律升级为 error。
     # 这样 "PASSED with warnings" 只可能出现在"预算内且未过期"的情形。
-    today = datetime.date.today().isoformat()
+    today = datetime.date.today().isoformat()  # noqa: DTZ011 - 与 WARNING_BUDGET 的本地日期语义一致
     budget_violations: list[str] = []
     upgraded_ids: set[int] = set()
     counted: dict[str, int] = {}

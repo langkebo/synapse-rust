@@ -42,7 +42,7 @@ import os
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import asyncpg
 
@@ -109,7 +109,7 @@ VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 1)
 """
 
 
-def _friends(content: Any) -> List[Dict[str, Any]]:
+def _friends(content: Any) -> list[dict[str, Any]]:
     if isinstance(content, str):
         content = json.loads(content)
     if not isinstance(content, dict):
@@ -128,7 +128,7 @@ def _version(content: Any) -> int:
     return 1
 
 
-def _dedupe(friends: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _dedupe(friends: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen = set()
     out = []
     for friend in friends:
@@ -148,9 +148,9 @@ def plan_room(
     room_id: str,
     sender: str,
     legacy_content: Any,
-    shards: List[Tuple[str, Any]],
+    shards: list[tuple[str, Any]],
     now_ms: int,
-) -> Tuple[List[Tuple[str, Dict[str, Any]]], set]:
+) -> tuple[list[tuple[str, dict[str, Any]]], set]:
     """Return `[(new_state_key, new_content)]` and the expected friend-id set."""
     if isinstance(legacy_content, str):
         legacy_content = json.loads(legacy_content)
@@ -160,18 +160,18 @@ def plan_room(
     if not legacy_friends:
         return [], set()
 
-    existing: Dict[str, Dict[str, Any]] = {}
+    existing: dict[str, dict[str, Any]] = {}
     for state_key, content in shards:
         if isinstance(content, str):
             content = json.loads(content)
         existing[state_key] = content if isinstance(content, dict) else {}
 
-    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for friend in legacy_friends:
         grouped.setdefault(shard_state_key(friend["user_id"]), []).append(friend)
 
     legacy_version = _version(legacy_content)
-    writes: List[Tuple[str, Dict[str, Any]]] = []
+    writes: list[tuple[str, dict[str, Any]]] = []
     expected = {f["user_id"] for f in legacy_friends}
     for content in existing.values():
         expected.update(f["user_id"] for f in _friends(content))
@@ -202,54 +202,53 @@ def plan_room(
 
 async def process_room(
     pool: asyncpg.Pool, row: asyncpg.Record, now_ms: int
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     room_id = row["room_id"]
     sender = row["sender"]
     legacy_content = row["content"]
 
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            shards = await conn.fetch(LATEST_SHARDS_SQL, room_id, EVENT_TYPE)
-            writes, expected = plan_room(
+    async with pool.acquire() as conn, conn.transaction():
+        shards = await conn.fetch(LATEST_SHARDS_SQL, room_id, EVENT_TYPE)
+        writes, expected = plan_room(
+            room_id,
+            sender,
+            legacy_content,
+            [(r["state_key"], r["content"]) for r in shards],
+            now_ms,
+        )
+        if not writes:
+            return 0, 0
+
+        for state_key, content in writes:
+            await conn.execute(
+                INSERT_SQL,
+                _event_id(),
                 room_id,
                 sender,
-                legacy_content,
-                [(r["state_key"], r["content"]) for r in shards],
+                EVENT_TYPE,
+                state_key,
+                json.dumps(content, separators=(",", ":"), ensure_ascii=False),
                 now_ms,
             )
-            if not writes:
-                return 0, 0
 
-            for state_key, content in writes:
-                await conn.execute(
-                    INSERT_SQL,
-                    _event_id(),
-                    room_id,
-                    sender,
-                    EVENT_TYPE,
-                    state_key,
-                    json.dumps(content, separators=(",", ":"), ensure_ascii=False),
-                    now_ms,
-                )
-
-            # Post-write invariant: the union of all shard friends must equal what the
-            # pre-write state (legacy ∪ existing shards) contained. Guards against a
-            # merge bug dropping an entry.
-            after = await conn.fetch(LATEST_SHARDS_SQL, room_id, EVENT_TYPE)
-            actual = set()
-            for shard in after:
-                actual.update(f["user_id"] for f in _friends(shard["content"]))
-            if actual != expected:
-                raise RuntimeError(
-                    f"invariant failed for {room_id}: expected {len(expected)} friends, got {len(actual)} "
-                    f"(missing={sorted(expected - actual)[:5]}, extra={sorted(actual - expected)[:5]})"
-                )
+        # Post-write invariant: the union of all shard friends must equal what the
+        # pre-write state (legacy ∪ existing shards) contained. Guards against a
+        # merge bug dropping an entry.
+        after = await conn.fetch(LATEST_SHARDS_SQL, room_id, EVENT_TYPE)
+        actual = set()
+        for shard in after:
+            actual.update(f["user_id"] for f in _friends(shard["content"]))
+        if actual != expected:
+            raise RuntimeError(
+                f"invariant failed for {room_id}: expected {len(expected)} friends, got {len(actual)} "
+                f"(missing={sorted(expected - actual)[:5]}, extra={sorted(actual - expected)[:5]})"
+            )
 
     moved = len(expected)
     return moved, len([k for k, _ in writes if k])
 
 
-async def run(database_url: str, dry_run: bool, limit: Optional[int]) -> int:
+async def run(database_url: str, dry_run: bool, limit: int | None) -> int:
     pool = await asyncpg.create_pool(database_url, min_size=1, max_size=4)
     try:
         rows = await pool.fetch(LATEST_LEGACY_SQL, EVENT_TYPE)

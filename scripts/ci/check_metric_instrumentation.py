@@ -47,7 +47,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SERVER_METRICS_SRC = ROOT / "synapse-common" / "src" / "server_metrics.rs"
@@ -83,7 +82,7 @@ _POSIX_SPACE = "[[:space:]]"
 _POSIX_WORD_START = "(^|[^[:alnum:]_])"
 
 
-def _fn_definition_pattern(names: Set[str], *, for_git_grep: bool) -> str:
+def _fn_definition_pattern(names: set[str], *, for_git_grep: bool) -> str:
     """`fn <name>(` / `fn <name><` 的定义模式。
 
     `for_git_grep=True` 产出 **POSIX ERE**（给 `git grep -E`）；
@@ -97,7 +96,7 @@ def _fn_definition_pattern(names: Set[str], *, for_git_grep: bool) -> str:
     return f"{word_start}fn{space}+({alternation}){space}*[(<]"
 
 
-def _method_call_pattern(names: Set[str], *, for_git_grep: bool) -> str:
+def _method_call_pattern(names: set[str], *, for_git_grep: bool) -> str:
     """`.<name>(` 的调用点模式（同样分 POSIX / Python 两种语法）。"""
     space = _POSIX_SPACE if for_git_grep else r"\s"
     alternation = "|".join(sorted(map(re.escape, names)))
@@ -156,7 +155,7 @@ def is_test_path(rel_path: str) -> bool:
     return any(name.endswith(suffix) for suffix in TEST_FILE_SUFFIXES)
 
 
-def run_git(args: List[str]) -> str:
+def run_git(args: list[str]) -> str:
     """执行 git 子命令；失败即抛 GateError（宁 fail-loud 也不静默通过）。"""
     try:
         completed = subprocess.run(
@@ -177,7 +176,7 @@ def run_git(args: List[str]) -> str:
     return completed.stdout
 
 
-def list_rust_files() -> List[str]:
+def list_rust_files() -> list[str]:
     """列出参与判定的生产 .rs 文件（tracked + untracked，排除测试路径与定义文件）。"""
     out = run_git(
         ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.rs"]
@@ -194,7 +193,7 @@ def list_rust_files() -> List[str]:
     return kept
 
 
-def grep(pattern: str) -> List[Tuple[str, int, str]]:
+def grep(pattern: str) -> list[tuple[str, int, str]]:
     """在生产 .rs 文件里检索正则，返回 (相对路径, 行号, 行内容)。
 
     `--untracked` 保证尚未 `git add` 的新文件也参与判定。
@@ -213,7 +212,7 @@ def grep(pattern: str) -> List[Tuple[str, int, str]]:
             "*.rs",
         ]
     )
-    hits: List[Tuple[str, int, str]] = []
+    hits: list[tuple[str, int, str]] = []
     for line in out.splitlines():
         # 形如 "path/to/file.rs:123:content"
         parts = line.split(":", 2)
@@ -228,7 +227,7 @@ def grep(pattern: str) -> List[Tuple[str, int, str]]:
     return hits
 
 
-def extract_instrumentation_methods() -> List[str]:
+def extract_instrumentation_methods() -> list[str]:
     """从 `impl ServerMetrics { … }` 中抽出埋点方法名。"""
     if not SERVER_METRICS_SRC.exists():
         raise GateError(f"missing {SERVER_METRICS_SRC}")
@@ -244,7 +243,7 @@ def extract_instrumentation_methods() -> List[str]:
             "could not locate `impl ServerMetrics {` — the scan anchor moved"
         )
 
-    names: List[str] = []
+    names: list[str] = []
     fn_pattern = re.compile(r"^\s+pub fn ([a-z_][a-z0-9_]*)\s*\(")
     for line in lines[impl_start + 1 :]:
         if re.match(r"^\}", line):
@@ -266,7 +265,7 @@ def extract_instrumentation_methods() -> List[str]:
     return checked
 
 
-def find_ambiguous_names(names: Set[str]) -> Set[str]:
+def find_ambiguous_names(names: set[str]) -> set[str]:
     """找出在**其它类型**上同名的函数，纯文本扫描无法安全判定这些名字。
 
     定义文件本身（`synapse-common/src/server_metrics.rs`）必须排除：它里面的
@@ -275,7 +274,7 @@ def find_ambiguous_names(names: Set[str]) -> Set[str]:
     规则把整份基线误报成"已过期"。
     """
     pattern = _fn_definition_pattern(names, for_git_grep=True)
-    ambiguity: Dict[str, Set[str]] = {name: set() for name in names}
+    ambiguity: dict[str, set[str]] = {name: set() for name in names}
     for rel, _line_no, text in grep(pattern):
         if is_test_path(rel) or _is_definition_file(rel):
             continue
@@ -285,7 +284,7 @@ def find_ambiguous_names(names: Set[str]) -> Set[str]:
     return {name for name, files in ambiguity.items() if files}
 
 
-def cfg_test_lines(rel_path: str) -> Set[int]:
+def cfg_test_lines(rel_path: str) -> set[int]:
     """返回该文件中位于 `#[cfg(test)]` 块内的行号集合（花括号配平）。
 
     只对**有候选命中**的少数文件调用，避免全仓逐文件读取。
@@ -297,7 +296,7 @@ def cfg_test_lines(rel_path: str) -> Set[int]:
     except OSError:
         return set()
     cfg_test_pattern = re.compile(r"#\[cfg\s*\(\s*test\s*\)\s*\]")
-    inside: Set[int] = set()
+    inside: set[int] = set()
     depth = 0
     block_start_depth = None
     pending = False
@@ -342,7 +341,7 @@ def cfg_test_lines(rel_path: str) -> Set[int]:
     return inside
 
 
-def find_production_call_sites(names: Set[str]) -> Tuple[Dict[str, List[str]], int]:
+def find_production_call_sites(names: set[str]) -> tuple[dict[str, list[str]], int]:
     """在生产代码里查找 `.<name>(` 调用点。
 
     Returns:
@@ -357,7 +356,7 @@ def find_production_call_sites(names: Set[str]) -> Tuple[Dict[str, List[str]], i
         )
 
     pattern = _method_call_pattern(names, for_git_grep=True)
-    candidates: Dict[str, List[Tuple[str, int]]] = {name: [] for name in names}
+    candidates: dict[str, list[tuple[str, int]]] = {name: [] for name in names}
     for rel, line_no, text in grep(pattern):
         # 定义文件既不是调用点来源（它的 `pub fn X(` 没有点号，本来也不会命中），
         # 也与 `list_rust_files()` 的口径保持一致：定义文件不参与判定。
@@ -371,7 +370,7 @@ def find_production_call_sites(names: Set[str]) -> Tuple[Dict[str, List[str]], i
     needed = {rel for hits in candidates.values() for rel, _ in hits}
     test_line_cache = {rel: cfg_test_lines(rel) for rel in sorted(needed)}
 
-    call_sites: Dict[str, List[str]] = {name: [] for name in names}
+    call_sites: dict[str, list[str]] = {name: [] for name in names}
     for name, hits in candidates.items():
         for rel, line_no in hits:
             if line_no in test_line_cache.get(rel, set()):
@@ -380,7 +379,7 @@ def find_production_call_sites(names: Set[str]) -> Tuple[Dict[str, List[str]], i
     return call_sites, scanned
 
 
-def read_baseline() -> Set[str]:
+def read_baseline() -> set[str]:
     if not BASELINE.exists():
         return set()
     entries = set()
@@ -392,7 +391,7 @@ def read_baseline() -> Set[str]:
     return entries
 
 
-def write_baseline(unreachable: List[str], ambiguous: Set[str]) -> None:
+def write_baseline(unreachable: list[str], ambiguous: set[str]) -> None:
     body = [
         "# 埋点可达性 ratchet 基线 —— 已知**尚未接通**的 ServerMetrics 埋点方法。",
         "# 由 scripts/ci/check_metric_instrumentation.py --update 生成/收紧。",
@@ -419,7 +418,7 @@ def run_self_test() -> int:
     四条断言：① POSIX 模式在本机命中定义；② Python 模式与它判断一致；
     ③ 定义文件不算同名冲突；④ 真正跨类型重名仍被检出（正对照，防"修好①却关掉冲突检查"）。
     """
-    failures: List[str] = []
+    failures: list[str] = []
 
     hits = grep(_fn_definition_pattern({"record_auth_attempt"}, for_git_grep=True))
     definition_hit = [text for rel, _line, text in hits if _is_definition_file(rel)]

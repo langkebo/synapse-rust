@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify TOML count assertions in Markdown audit documents."""
 
-import sys
 import re
+import sys
 from pathlib import Path
 
 MARKDOWN_DIR = Path(__file__).parent.parent / "docs" / "audit"
@@ -31,13 +31,12 @@ def count_toml_patterns():
             content = toml_file.read_text(encoding="utf-8")
             matches = re.findall(patterns["ext_starts"], content, re.MULTILINE)
             ext_count += len(matches)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - best-effort: unreadable TOML counts as 0
             pass
     counts["ext_starts"] = ext_count
 
     # Count synapse-web routes entries
     route_count = 0
-    struct_count = 0
     struct_annotated = 0
     enum_annotated = 0
     union_annotated = 0
@@ -68,7 +67,7 @@ def count_toml_patterns():
                     re.MULTILINE,
                 )
             )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - best-effort: unreadable TOML counts as 0
             pass
 
     counts["synapse_web_routes"] = route_count
@@ -88,7 +87,7 @@ def count_toml_patterns():
             services_count += len(
                 re.findall(patterns["synapse_services_structs"], content, re.MULTILINE)
             )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - best-effort: unreadable TOML counts as 0
             pass
 
     counts["synapse_services_structs"] = services_count
@@ -137,7 +136,7 @@ def verify_markdown_assertions():
                     actual = counts["synapse_web_routes_union_annotated"]
                     assertions.append((md_file.name, line.strip(), expected, actual))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - per-file best-effort, error is reported to stderr
             print(f"Error reading {md_file}: {e}", file=sys.stderr)
 
     # Report results

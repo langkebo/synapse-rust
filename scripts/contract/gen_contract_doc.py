@@ -12,7 +12,12 @@ Human-maintained content under "## 附录" (e.g. 附录 A) is preserved across r
 is never overwritten by the auto-generated body.
 """
 
-import os, re, json, glob, subprocess, sys
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.environ.get("SYNAPSE_RUST_ROOT") or os.path.dirname(
@@ -24,8 +29,8 @@ ROOT = os.environ.get("SYNAPSE_RUST_ROOT") or os.path.dirname(
 # handler sources). Importing the loader keeps this doc from growing a second,
 # drifting copy of the list.
 sys.path.insert(0, SCRIPT_DIR)
-from extract_registered import load_ledger_annotations  # noqa: E402
-from route_metrics import compute as compute_route_metrics  # noqa: E402
+from extract_registered import load_ledger_annotations
+from route_metrics import compute as compute_route_metrics
 
 
 def _generated_stamp() -> str:
@@ -54,7 +59,8 @@ def _generated_stamp() -> str:
     return out.stdout.strip() or "unknown"
 
 
-reg_raw = json.load(open(f"{ROOT}/artifacts/registered_routes.json"))
+with open(f"{ROOT}/artifacts/registered_routes.json") as _reg_f:
+    reg_raw = json.load(_reg_f)
 reg = reg_raw["modules"]
 non_ns = reg_raw.get("non_namespace_routes", [])
 OUT = f"{ROOT}/docs/synapse-rust/ROUTE_CONTRACT.md"
@@ -107,7 +113,7 @@ if not derived_labels:
 # a profile guard changes these files. The row-count reconciliation below turns a
 # layout change into a hard failure instead of silently un-annotating every row.
 _ROW_RE = re.compile(
-    r'RouteEntry::new\(\s*axum::http::Method::([A-Z]+),\s*"([^"]*)"', re.S
+    r'RouteEntry::new\(\s*axum::http::Method::([A-Z]+),\s*"([^"]*)"', re.DOTALL
 )
 profile_rows = {}  # profile name -> [(method, path)]
 for _profile in ("always", "worker", "oidc"):
@@ -271,7 +277,7 @@ def category(mod):
     base = os.path.basename(mod).replace(".rs", "")
     # 优先按 basename 精确匹配（避免 friend_room.rs 被 'room' 子串误归到「房间」）
     for k, v in CAT.items():
-        if base == k or base.startswith(k + "_") or base.startswith(k + "."):
+        if base == k or base.startswith((k + "_", k + ".")):
             return v
     for k, v in CAT.items():
         if k in mod:

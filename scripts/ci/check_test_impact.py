@@ -40,7 +40,9 @@ VALID_ACTIONS = ("nextest:", "shell:", "note:")
 
 
 def _git(*args: str) -> list[str]:
-    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
+    )
     return (
         [line.strip() for line in result.stdout.splitlines() if line.strip()]
         if result.returncode == 0
@@ -141,7 +143,7 @@ def main() -> int:
     for _, action, reason, _ in hits:
         unique.setdefault(render(action), []).append(reason or action.partition(":")[2])
     print("\n  汇总（去重，命令可直接粘贴）：")
-    for command, reasons in unique.items():
+    for command in unique:
         if command.startswith(("cargo", "bash", "python3")):
             print(f"    {command}")
         else:

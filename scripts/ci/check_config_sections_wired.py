@@ -57,12 +57,18 @@ def field_reference_re(name: str) -> re.Pattern[str]:
 
 def definitions(text: str) -> list[tuple[str, int]]:
     """返回 [(结构体名, 行号)]。"""
-    return [(m.group(1), text.count("\n", 0, m.start()) + 1) for m in DEF_RE.finditer(text)]
+    return [
+        (m.group(1), text.count("\n", 0, m.start()) + 1) for m in DEF_RE.finditer(text)
+    ]
 
 
 def unwired(names: list[str], corpus: dict[str, str]) -> list[str]:
     """`names` 中没有任何字段引用的那些。"""
-    return [n for n in names if not any(field_reference_re(n).search(t) for t in corpus.values())]
+    return [
+        n
+        for n in names
+        if not any(field_reference_re(n).search(t) for t in corpus.values())
+    ]
 
 
 def read_files(globs: tuple[str, ...]) -> dict[str, str]:
@@ -82,7 +88,9 @@ def scan_repo() -> list[str]:
         found.extend((name, rel, line) for name, line in definitions(text))
 
     if not found:
-        return [f"未在 {DEF_GLOB} 里找到任何 `pub struct *Config` —— 扫描口径可能被改坏了"]
+        return [
+            f"未在 {DEF_GLOB} 里找到任何 `pub struct *Config` —— 扫描口径可能被改坏了"
+        ]
 
     violations = [
         f"{rel}:{line}: `{name}` 没有任何结构体字段引用它（配置段定义了但没接进聚合配置）"
@@ -115,7 +123,9 @@ MUTATIONS = [
     ),
     (
         "pub struct LeakyConfig {\n    pub a: i32,\n}\n",
-        {"agg.rs": "pub struct Config {\n    pub per_app: HashMap<String, LeakyConfig>,\n}\n"},
+        {
+            "agg.rs": "pub struct Config {\n    pub per_app: HashMap<String, LeakyConfig>,\n}\n"
+        },
         0,
         "HashMap<K, ..> 包裹",
     ),
@@ -154,7 +164,11 @@ def main(argv: list[str]) -> int:
         return mutation_check()
 
     if "--print" in argv:
-        found = [(n, rel, line) for rel, text in read_files((DEF_GLOB,)).items() for n, line in definitions(text)]
+        found = [
+            (n, rel, line)
+            for rel, text in read_files((DEF_GLOB,)).items()
+            for n, line in definitions(text)
+        ]
         for name, rel, line in sorted(found):
             print(f"  {rel}:{line}: {name}")
         print(f"共 {len(found)} 个 `*Config` 定义")
@@ -162,7 +176,9 @@ def main(argv: list[str]) -> int:
 
     violations = scan_repo()
     if violations:
-        print("FAIL 发现未接上的配置段（编译与测试都不会红，读 config.toml 的人却以为它生效）：")
+        print(
+            "FAIL 发现未接上的配置段（编译与测试都不会红，读 config.toml 的人却以为它生效）："
+        )
         for v in violations:
             print(f"  - {v}")
         print("\n处理方式：把该配置段作为字段接进聚合 `Config`（或删除这个结构体）。")

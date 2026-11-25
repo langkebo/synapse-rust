@@ -58,24 +58,23 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 # 复用同一份 lcov 解析（单一真源）；插入 sys.path 之后导入是有意的。
-from merge_lcov import parse_lcov
-
 # core 前缀**必须与主车道的 `--core-files` 是同一份文件**（同一个 git 版本），
 # 否则 PR 车道护的集合和主分支护的集合会悄悄分叉。前缀的匹配口径也复用主车道的
 # `_normalize_path`（crate 限定键），两处不能各写一套。
-from check_file_coverage import (  # noqa: E402
+from check_file_coverage import (
     _matches_prefix,
     _normalize_path,
     load_prefix_list,
     stale_prefixes,
 )
+from merge_lcov import parse_lcov
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 PLUS_HEADER = re.compile(r"^\+\+\+ b/(.+)$")

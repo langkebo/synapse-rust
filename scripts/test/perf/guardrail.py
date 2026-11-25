@@ -146,15 +146,15 @@ def generate_report(json_path, verbose=False):
     # 检测文件格式并分析
     try:
         metrics = analyze_flat_results(json_path)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 格式探测：任一解析器抛错都尝试下一种布局
         try:
             metrics = analyze_nested_results(json_path)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 兜底转成用户可见提示后退出
             print_colored(f"无法解析文件：{e}", Colors.RED)
             sys.exit(1)
 
     # 输出基础信息
-    print(f"\n基础信息:")
+    print("\n基础信息:")
     print(f"  请求总数:  {metrics.get('http_reqs', 0):,.0f}")
     print(f"  测试时长:  {metrics.get('duration_sec', 0):.1f}s")
     print(
@@ -163,7 +163,7 @@ def generate_report(json_path, verbose=False):
 
     # 错误率
     error_rate = metrics.get("error_rate", 0)
-    print(f"\n错误率:")
+    print("\n错误率:")
     if error_rate < 1:
         print_colored(f"  ✓ 错误率：{error_rate:.2f}% (< 1%)", Colors.GREEN)
     elif error_rate < 5:
@@ -216,7 +216,7 @@ def generate_report(json_path, verbose=False):
 
         results = []
         for name, actual, threshold, op in thresholds:
-            passed, icon = check_threshold(name, actual, threshold, op)
+            passed, _icon = check_threshold(name, actual, threshold, op)
             results.append(passed)
 
         # 总结
@@ -242,7 +242,7 @@ def generate_report(json_path, verbose=False):
 def main():
     if len(sys.argv) < 2:
         print(f"用法：python {sys.argv[0]} <result.json> [--verbose]")
-        print(f"\n示例:")
+        print("\n示例:")
         print(f"  python {sys.argv[0]} results/smoke_20260930_120000.json")
         print(f"  python {sys.argv[0]} results/light_20260930_120000.json --verbose")
         sys.exit(1)

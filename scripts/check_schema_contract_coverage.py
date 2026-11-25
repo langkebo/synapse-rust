@@ -10,11 +10,10 @@ Usage:
 """
 
 import argparse
+import json
 import pathlib
 import re
 import sys
-import json
-from typing import Dict, List, Set, Tuple
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = ROOT / "migrations"
@@ -33,7 +32,7 @@ CONSTRAINT_PATTERN = re.compile(
 )
 COLUMN_PATTERN = re.compile(r"^([a-z_][a-z0-9_]*)\s+", re.IGNORECASE)
 
-TABLE_CONTRACTS: Dict[str, Dict[str, List[str]]] = {
+TABLE_CONTRACTS: dict[str, dict[str, list[str]]] = {
     "account_data": {
         "columns": ["user_id", "data_type", "content", "created_ts", "updated_ts"],
         "indexes": ["idx_account_data_user"],
@@ -204,16 +203,16 @@ TABLE_CONTRACTS: Dict[str, Dict[str, List[str]]] = {
 }
 
 
-def iter_sql_files() -> List[pathlib.Path]:
+def iter_sql_files() -> list[pathlib.Path]:
     return sorted(MIGRATIONS_DIR.rglob("*.sql"))
 
 
-def collect_schema_metadata() -> Tuple[
-    Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]
+def collect_schema_metadata() -> tuple[
+    dict[str, set[str]], dict[str, set[str]], dict[str, set[str]]
 ]:
-    table_columns: Dict[str, Set[str]] = {}
-    table_constraints: Dict[str, Set[str]] = {}
-    table_indexes: Dict[str, Set[str]] = {}
+    table_columns: dict[str, set[str]] = {}
+    table_constraints: dict[str, set[str]] = {}
+    table_indexes: dict[str, set[str]] = {}
 
     for path in iter_sql_files():
         text = path.read_text()
@@ -256,14 +255,14 @@ def print_contract_scope_note() -> None:
 
 
 def calculate_coverage(
-    table_columns: Dict[str, Set[str]],
-    table_indexes: Dict[str, Set[str]],
-    table_constraints: Dict[str, Set[str]],
-) -> Tuple[int, int, List[str]]:
+    table_columns: dict[str, set[str]],
+    table_indexes: dict[str, set[str]],
+    table_constraints: dict[str, set[str]],
+) -> tuple[int, int, list[str]]:
     """Calculate coverage percentage and return (passed, total, failures)."""
     total_checks = 0
     passed_checks = 0
-    failures: List[str] = []
+    failures: list[str] = []
 
     for table_name, contract in sorted(TABLE_CONTRACTS.items()):
         # Check table existence
@@ -301,7 +300,7 @@ def calculate_coverage(
 
 
 def generate_coverage_report(
-    passed: int, total: int, failures: List[str], output_path: str
+    passed: int, total: int, failures: list[str], output_path: str
 ) -> None:
     """Generate detailed coverage report in Markdown format."""
     coverage_pct = (passed / total * 100) if total > 0 else 0
@@ -318,8 +317,7 @@ def generate_coverage_report(
 
         if failures:
             f.write("## Failures\n\n")
-            for failure in failures:
-                f.write(f"{failure}\n")
+            f.writelines(f"{failure}\n" for failure in failures)
             f.write("\n")
 
         f.write("## Contract Details\n\n")
@@ -345,7 +343,7 @@ def write_json_report(output_path: str | None, payload: dict) -> None:
     )
 
 
-def structured_failures(failures: List[str], threshold: float) -> List[dict]:
+def structured_failures(failures: list[str], threshold: float) -> list[dict]:
     output = []
     reproduce = (
         f"python3 scripts/check_schema_contract_coverage.py --threshold {threshold:g}"

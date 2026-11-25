@@ -107,9 +107,11 @@ MSC_KEEP = {
     # 两条都**不是**死别名：一条有活的 SDK 消费者，另一条是刻意的兼容位。
     ("GET", "/_matrix/client/unstable/uk.half-shot.msc2666/user/mutual_rooms"): (
         2666,
-        "MSC2666 mutual rooms 的 **unstable 特性探测位** —— SDK 的 server-capabilities "
-        "用它判断服务端是否支持（matrix-js-sdk/src/server-capabilities/index.ts:424），"
-        "稳定入口是 `/_matrix/vendor/v1/user/mutual_rooms`，两者用途不同 ⇒ 保留",
+        (
+            "MSC2666 mutual rooms 的 **unstable 特性探测位** —— SDK 的 server-capabilities "
+            "用它判断服务端是否支持（matrix-js-sdk/src/server-capabilities/index.ts:424），"
+            "稳定入口是 `/_matrix/vendor/v1/user/mutual_rooms`，两者用途不同 ⇒ 保留"
+        ),
     ),
 }
 

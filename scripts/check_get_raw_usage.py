@@ -31,7 +31,6 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 # 豁免规则（**路径谓词**，不是 glob 字符串 —— 旧版的 glob 实现实测全部失效）。
 # 每条都写明理由；新增前请确认它真的不可能跨实例。
@@ -59,7 +58,7 @@ def is_allowed_path(rel_path: str) -> bool:
     return name == "tests.rs" or name.endswith("_tests.rs")
 
 
-def find_get_raw_usages(root_dir: str) -> Tuple[Dict[str, List[Tuple[int, str]]], int]:
+def find_get_raw_usages(root_dir: str) -> tuple[dict[str, list[tuple[int, str]]], int]:
     """
     递归扫描 Rust 源文件，找出生产路径上的 `get_raw(...)` 调用。
 
@@ -67,7 +66,7 @@ def find_get_raw_usages(root_dir: str) -> Tuple[Dict[str, List[Tuple[int, str]]]
         (usages, scanned)：usages 映射文件路径到 [(行号, 代码)]；
         scanned 是实际读到的 .rs 文件数，供调用方做"空扫描"断言。
     """
-    usages: Dict[str, List[Tuple[int, str]]] = {}
+    usages: dict[str, list[tuple[int, str]]] = {}
     root = Path(root_dir)
     scanned = 0
 
@@ -82,7 +81,7 @@ def find_get_raw_usages(root_dir: str) -> Tuple[Dict[str, List[Tuple[int, str]]]
         try:
             with open(rs_file, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
-        except IOError:
+        except OSError:
             continue
         scanned += 1
 

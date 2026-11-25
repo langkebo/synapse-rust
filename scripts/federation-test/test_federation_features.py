@@ -341,13 +341,14 @@ def run_real_invite() -> dict:
     # 从 A 的 DB 取这次邀请事件的 event_id
     # 注意：events 表列名为 event_type（非 type），且无 membership 列，
     # membership 存在 content->>'membership'。
+    room_id_sql = room_id.replace("'", "''")
+    user_b_sql = USER_B.replace("'", "''")
     row = psql(
         INSTANCES["A"],
-        "SELECT event_id FROM events WHERE room_id = '%s' "
-        "AND event_type = 'm.room.member' AND state_key = '%s' "
-        "AND content->>'membership' = 'invite' "
-        "ORDER BY origin_server_ts DESC LIMIT 1"
-        % (room_id.replace("'", "''"), USER_B.replace("'", "''")),
+        f"SELECT event_id FROM events WHERE room_id = '{room_id_sql}' "
+        f"AND event_type = 'm.room.member' AND state_key = '{user_b_sql}' "
+        f"AND content->>'membership' = 'invite' "
+        f"ORDER BY origin_server_ts DESC LIMIT 1",
     )
     if row:
         result["invite_event_id"] = row.splitlines()[0]
@@ -356,9 +357,8 @@ def run_real_invite() -> dict:
     # 验证 B 侧收到 invite（联邦入站 /v2/invite 生效）
     b_row = psql(
         INSTANCES["B"],
-        "SELECT membership FROM room_memberships WHERE room_id = '%s' "
-        "AND user_id = '%s' ORDER BY joined_ts DESC LIMIT 1"
-        % (room_id.replace("'", "''"), USER_B.replace("'", "''")),
+        f"SELECT membership FROM room_memberships WHERE room_id = '{room_id_sql}' "
+        f"AND user_id = '{user_b_sql}' ORDER BY joined_ts DESC LIMIT 1",
     )
     if b_row.strip() == "invite":
         result["ok"] = True

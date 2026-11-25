@@ -98,7 +98,7 @@ def load_queue(path: pathlib.Path) -> tuple[list[dict], object]:
     if not isinstance(data, dict) or "entries" not in data:
         raise ValueError(f"queue {path} has no `entries` array")
     if not isinstance(data["entries"], list):
-        raise ValueError(f"queue {path}: `entries` must be a list")
+        raise TypeError(f"queue {path}: `entries` must be a list")
     return data["entries"], data.get("closed")
 
 
@@ -294,7 +294,7 @@ def audit_absorption(
 
     errors: list[str] = []
     pending: list[str] = []
-    for path, pct in measurements.items():
+    for path in measurements:
         if path not in baseline:
             errors.append(
                 f"`closed.measurements[{path!r}]`: no entry in coverage_baseline.json — the closure "

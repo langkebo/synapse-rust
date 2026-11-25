@@ -63,6 +63,7 @@ def ensure_schemathesis() -> str:
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr[:300]}")
@@ -80,7 +81,8 @@ def check_server(base_url: str) -> bool:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status == 200
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # 可用性探测：任意异常（连接/证书/超时）都等价于"服务未就绪"。
         return False
 
 
@@ -121,7 +123,8 @@ def test_endpoint(schema, method: str, path: str, max_cases: int) -> dict[str, A
                     "body_preview": (response.text or "")[:80],
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
+            # 逐个 case best-effort：任一异常只影响该 case，继续跑其余 case。
             err_str = str(e)[:150]
             cases_summary.append({"case": i + 1, "exception": err_str})
             # 区分网络异常和服务器错误

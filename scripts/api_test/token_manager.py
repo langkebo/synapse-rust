@@ -23,13 +23,11 @@ import json
 import os
 import struct
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Optional
 
 import yaml
-
 
 # admin 部署默认强制 MFA（ADMIN_MFA_REQUIRED=true）：admin 登录需附带当前 TOTP。
 # 密钥来源优先级：环境变量 API_TEST_ADMIN_MFA_SECRET > config.admin.mfa_secret
@@ -38,7 +36,7 @@ _ADMIN_MFA_SECRET_ENV = "API_TEST_ADMIN_MFA_SECRET"
 _DEPLOY_ENV_FILE = Path(__file__).resolve().parents[2] / "docker" / "deploy" / ".env"
 
 
-def _load_admin_mfa_secret(cfg: dict) -> Optional[str]:
+def _load_admin_mfa_secret(cfg: dict) -> str | None:
     """定位 admin MFA 共享密钥（base32）。"""
     secret = os.environ.get(_ADMIN_MFA_SECRET_ENV) or ""
     if not secret:
@@ -111,9 +109,9 @@ class TokenManager:
         """
         self.base_url = base_url.rstrip("/")
         self.config_path = Path(config_path)
-        self._user_token: Optional[str] = None
+        self._user_token: str | None = None
         self._user_token_time: float = 0
-        self._admin_token: Optional[str] = None
+        self._admin_token: str | None = None
         self._admin_token_time: float = 0
         self._config = self._load_config()
         if verify_tls is None:
@@ -138,8 +136,8 @@ class TokenManager:
             return yaml.safe_load(f) or {}
 
     def _login(
-        self, username: str, password: str, mfa_code: Optional[str] = None
-    ) -> Optional[dict]:
+        self, username: str, password: str, mfa_code: str | None = None
+    ) -> dict | None:
         """调 /_matrix/client/v3/login 拿 access_token + user_id."""
         url = f"{self.base_url}/_matrix/client/v3/login"
         body: dict = {
@@ -161,11 +159,12 @@ class TokenManager:
         except urllib.error.HTTPError as e:
             err_body = e.read().decode()[:200]
             print(f"[token] login FAILED for {username}: {e.code} {err_body}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
+            # 登录是 best-effort：网络/解析等任意异常统一降级为"无 token"。
             print(f"[token] login ERROR for {username}: {e}")
         return None
 
-    def get_user_token(self, force_refresh: bool = False) -> Optional[str]:
+    def get_user_token(self, force_refresh: bool = False) -> str | None:
         """获取 user token. 缓存 50 分钟 (Matrix tokens 默认无过期,但保守刷新)."""
         if (
             not force_refresh
@@ -189,7 +188,7 @@ class TokenManager:
             print(f"[token] user token obtained for {data.get('user_id', '?')}")
         return self._user_token
 
-    def get_admin_token(self, force_refresh: bool = False) -> Optional[str]:
+    def get_admin_token(self, force_refresh: bool = False) -> str | None:
         """获取 admin token."""
         if (
             not force_refresh

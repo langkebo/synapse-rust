@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Optional
 
 # =============================================================================
 # Matrix 标准 errcode 全集
@@ -39,7 +38,6 @@ STANDARD_ERRCODES = {
     "M_UNRECOGNIZED",
     "M_NOT_FOUND",
     # 用户/账号
-    "M_USER_IN_USE",
     "M_USER_SUSPENDED",
     "M_INVALID_USERNAME",
     "M_INVALID_PASSWORD",
@@ -389,7 +387,7 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
 # =============================================================================
 # 校验入口
 # =============================================================================
-def _find_rule(path: str, method: str) -> Optional[set[str]]:
+def _find_rule(path: str, method: str) -> set[str] | None:
     """返回 (path, method) 命中的允许 errcode 集合;找不到返回 None.
 
     匹配规则: keyword 必须作为完整 path segment 出现 (即 keyword 后面必须是

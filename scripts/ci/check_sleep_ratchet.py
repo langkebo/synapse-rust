@@ -63,8 +63,7 @@ def is_test_file(rel: str) -> bool:
     return (
         rel.startswith("tests/")
         or "/tests/" in rel
-        or rel.endswith("_tests.rs")
-        or rel.endswith("/tests.rs")
+        or rel.endswith(("_tests.rs", "/tests.rs"))
     )
 
 
@@ -193,8 +192,7 @@ def main(argv: list[str]) -> int:
 
     if UNANNOTATED:
         print(
-            "FAIL 测试域有 %d 处 `sleep` 没有 `// sleep-reason:` 注解（新增等待前先说明它为什么不是 flake 源）："
-            % len(UNANNOTATED),
+            f"FAIL 测试域有 {len(UNANNOTATED)} 处 `sleep` 没有 `// sleep-reason:` 注解（新增等待前先说明它为什么不是 flake 源）：",
             file=sys.stderr,
         )
         for site in UNANNOTATED[:10]:
@@ -205,8 +203,8 @@ def main(argv: list[str]) -> int:
     pinned = baseline.get("TEST_FILE_SRC_UNANNOTATED", 0)
     if len(UNANNOTATED_SRC) > pinned:
         print(
-            "FAIL `synapse-*/src/**/*tests.rs` 里未注解的 `sleep` 从 %d 涨到 %d（只许下降；"
-            "W8 的分工见审计 TEST-05）" % (pinned, len(UNANNOTATED_SRC)),
+            f"FAIL `synapse-*/src/**/*tests.rs` 里未注解的 `sleep` 从 {pinned} 涨到 {len(UNANNOTATED_SRC)}（只许下降；"
+            "W8 的分工见审计 TEST-05）",
             file=sys.stderr,
         )
         for site in UNANNOTATED_SRC[:10]:

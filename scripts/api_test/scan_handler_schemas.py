@@ -27,7 +27,6 @@ import argparse
 import json
 import re
 from pathlib import Path
-from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTES_DIR = ROOT / "synapse-web/src/routes"
@@ -161,7 +160,7 @@ def scan_handler_signatures() -> dict[str, str]:
 # ============ Stage B2: Struct 字段 → JSON Schema ============
 
 
-def extract_struct_fields(content: str, struct_name: str) -> Optional[list[dict]]:
+def extract_struct_fields(content: str, struct_name: str) -> list[dict] | None:
     pattern = re.compile(
         r"#\s*\[\s*derive\s*\(([^)]*\bDeserialize\b[^)]*)\)\s*\][^\n]*\n"
         r"(?:#\s*\[[^\]]*\]\s*\n)*?"
@@ -279,7 +278,7 @@ def build_object_schema(struct_name: str, fields: list[dict]) -> dict:
     return schema
 
 
-def struct_to_schema(file_path: Path, struct_name: str) -> Optional[dict]:
+def struct_to_schema(file_path: Path, struct_name: str) -> dict | None:
     content = file_path.read_text()
     fields = extract_struct_fields(content, struct_name)
     if not fields:
@@ -303,7 +302,8 @@ def build_struct_index(routes_dir: Path) -> dict[str, Path]:
             continue
         try:
             content = f.read_text()
-        except Exception:
+        except Exception:  # noqa: BLE001, S112
+            # 逐文件 best-effort：单个 .rs 读取失败只跳过该文件。
             continue
         for m in _STRUCT_DEF_RE.finditer(content):
             type_name = m.group(1)
@@ -380,7 +380,7 @@ def patch_openapi(joined_map: dict, type_schemas: dict) -> tuple[dict, int, int,
                         (method, path, operation.get("operationId", ""))
                     )
                 continue
-            rel_path, _, type_name = joined_map[key]
+            _, _, type_name = joined_map[key]
             if type_name not in type_schemas:
                 unmatched += 1
                 continue
@@ -420,7 +420,7 @@ def patch_openapi(joined_map: dict, type_schemas: dict) -> tuple[dict, int, int,
     return spec, patched, unmatched, unmatched_samples
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="补 OpenAPI requestBody schema 扫描")
     parser.add_argument(
         "--archive-only",

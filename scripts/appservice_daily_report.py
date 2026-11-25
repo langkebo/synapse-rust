@@ -9,7 +9,6 @@ from pathlib import Path
 
 import appservice_extended_soak as soak
 
-
 DAY_SCENARIOS = {
     "D1": ("event-only", "transaction-only", "mixed"),
     "D2": ("mixed-backoff", "recovery", "continuous-ingress"),
@@ -182,7 +181,8 @@ def run_stress_scenario(args: argparse.Namespace, name: str) -> dict:
     preflight_payload = json.loads(
         (results_dir / "outlet-consistency-preflight.json").read_text(encoding="utf-8")
     )
-    postrun_payload = json.loads(
+    # 读取校验：post-run 产物必须存在且是合法 JSON（内容暂不进入报告）。
+    json.loads(
         (results_dir / "outlet-consistency-post-run.json").read_text(encoding="utf-8")
     )
     return {

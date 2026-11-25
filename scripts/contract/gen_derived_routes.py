@@ -251,7 +251,8 @@ def verify_fixtures(rows, feats_gold, feats_sdk):
     for lane, cfgset in ((LANE_DEFAULT, feats_gold), (LANE_SDK, feats_sdk)):
         for prof in PROFILES:
             fp = os.path.join(ROOT, "tests", "unit", "fixtures", lane, f"{prof}.json")
-            entries = json.load(open(fp, encoding="utf-8"))["entries"]
+            with open(fp, encoding="utf-8") as fh:
+                entries = json.load(fh)["entries"]
             want = {(e["method"], e["path"]): e["registered_by"] for e in entries}
             got = reconstruct(rows, cfgset, prof)
             if set(want) != set(got):
@@ -345,6 +346,7 @@ def _rustfmt(text):
             ["rustfmt", "--edition", "2021", "--emit", "stdout", tmp],
             capture_output=True,
             text=True,
+            check=False,
         )
     except OSError as exc:
         raise RuntimeError(

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-import urllib.request
-import urllib.parse
 import json
 import ssl
 import time
-import base64
-import os
+import urllib.parse
+import urllib.request
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -41,15 +39,15 @@ def api(
         with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
             try:
                 return json.loads(resp.read().decode()), resp.status, dict(resp.headers)
-            except:
+            except Exception:  # noqa: BLE001 -- 响应非 JSON 时回退空 dict（best-effort）
                 return {}, resp.status, dict(resp.headers)
     except urllib.error.HTTPError as e:
         try:
             err_body = e.read().decode()
             return json.loads(err_body), e.code, {}
-        except:
+        except Exception:  # noqa: BLE001 -- 错误体非 JSON 时回退 raw_error（best-effort）
             return {"raw_error": str(e)}, e.code, {}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 请求层兜底，连接错误统一返回 connection_error
         return {"connection_error": str(e)}, 0, {}
 
 
@@ -146,7 +144,7 @@ if code == 200 and isinstance(resp, dict):
     elif "events" in resp:
         fail_count += 1
         results.append("❌ State Event Format (no slash): events wrapper")
-        print(f"  ❌ /state/m.room.name: returns events wrapper")
+        print("  ❌ /state/m.room.name: returns events wrapper")
     else:
         fail_count += 1
         results.append(f"❌ State Event Format: unexpected {list(resp.keys())}")
@@ -237,7 +235,7 @@ if EVENT_ID:
 sync, code, _ = api("GET", "/_matrix/client/v3/sync?timeout=0", TOKEN1)
 found_typing = False
 found_receipt = False
-for rid, room_data in sync.get("rooms", {}).get("join", {}).items():
+for room_data in sync.get("rooms", {}).get("join", {}).values():
     ephemeral = room_data.get("ephemeral", {}).get("events", [])
     for evt in ephemeral:
         if evt.get("type") == "m.typing":
@@ -248,20 +246,20 @@ for rid, room_data in sync.get("rooms", {}).get("join", {}).items():
 if found_typing:
     pass_count += 1
     results.append("✅ Sync Typing Ephemeral")
-    print(f"  ✅ Typing in sync")
+    print("  ✅ Typing in sync")
 else:
     fail_count += 1
     results.append("❌ Sync Typing Ephemeral: not found")
-    print(f"  ❌ Typing not in sync")
+    print("  ❌ Typing not in sync")
 
 if found_receipt:
     pass_count += 1
     results.append("✅ Sync Receipt Ephemeral")
-    print(f"  ✅ Receipt in sync")
+    print("  ✅ Receipt in sync")
 else:
     fail_count += 1
     results.append("❌ Sync Receipt Ephemeral: not found")
-    print(f"  ❌ Receipt not in sync")
+    print("  ❌ Receipt not in sync")
 
 # ============================================================
 # P1-6: Media Content-Type

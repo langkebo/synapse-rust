@@ -19,7 +19,7 @@ import hashlib
 import json
 import sys
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import Path
 
 import asyncpg
 from dotenv import load_dotenv
@@ -71,7 +71,7 @@ async def drop_databases(pool: asyncpg.Pool):
             try:
                 await conn.execute(f"DROP DATABASE IF EXISTS {dbname}")
                 print(f"  ✓ Dropped {dbname}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - best-effort drop, warning is enough
                 print(f"  ⚠️  Warning dropping {dbname}: {e}")
 
 
@@ -101,8 +101,7 @@ async def apply_migrations(pool: asyncpg.Pool, db_name: str):
     # Read the migration file
     migration_path = "migrations/00000000_unified_schema_v12.sql"
     try:
-        with open(migration_path, "r") as f:
-            migration_sql = f.read()
+        migration_sql = await asyncio.to_thread(Path(migration_path).read_text)
         print(f"  ✓ Loaded migration from {migration_path}")
     except FileNotFoundError:
         print(f"  ❌ Migration file not found: {migration_path}")
@@ -116,7 +115,7 @@ async def apply_migrations(pool: asyncpg.Pool, db_name: str):
         await migration_conn.execute(migration_sql)
         print(f"  ✓ Applied unified schema v12 to {db_name}")
         return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any SQL/DB error becomes a user-facing failure
         print(f"  ❌ Migration failed: {e}")
         return False
     finally:
@@ -336,7 +335,7 @@ async def seed_sample_data(pool: asyncpg.Pool):
                     group_id,
                 )
 
-            print(f"      ✓ Created and bound 3 messages")
+            print("      ✓ Created and bound 3 messages")
 
         # 4. Create a forked room scenario (for testing A3 fork resolution)
         print("  🔀 Creating forked room scenario...")
@@ -499,7 +498,7 @@ async def verify_test_environment(pool: asyncpg.Pool):
                 f"  ✅ Found {unfilled} unfilled rooms (ready for A4 backfill testing)"
             )
         else:
-            print(f"  ⚠️  No unfilled rooms found (all v12 rooms have state groups)")
+            print("  ⚠️  No unfilled rooms found (all v12 rooms have state groups)")
 
         # Check migration fingerprint
         fingerprint = await conn.fetchval("""
@@ -508,7 +507,7 @@ async def verify_test_environment(pool: asyncpg.Pool):
         if fingerprint:
             print(f"  ✓ Room v12 fingerprint: {fingerprint}")
         else:
-            print(f"  ⚠️  Could not verify room v12 fingerprint")
+            print("  ⚠️  Could not verify room v12 fingerprint")
 
         print("\n✅ Test environment verification complete")
 
@@ -554,7 +553,7 @@ async def main():
         await postgres_pool.close()
         return 0
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - top-level boundary: report fatal error, exit 1
         print(f"\n❌ Error: {e}")
         import traceback
 

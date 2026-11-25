@@ -466,9 +466,7 @@ def _starts_string_literal(text: str, i: int) -> bool:
     j = i
     if text.startswith("br", j) or text.startswith("rb", j):
         j += 2
-    elif text[j] == "r":
-        j += 1
-    elif text[j] == "b" and j + 1 < len(text) and text[j + 1] == '"':
+    elif text[j] == "r" or text[j] == "b" and j + 1 < len(text) and text[j + 1] == '"':
         j += 1
     else:
         return False

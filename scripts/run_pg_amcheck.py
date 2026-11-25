@@ -22,7 +22,7 @@ def parse_database_url(database_url: str) -> dict[str, str]:
 
 def run_command(command: list[str], env: dict[str, str]) -> int:
     print("Running:", " ".join(command))
-    completed = subprocess.run(command, env=env)
+    completed = subprocess.run(command, env=env, check=False)
     return completed.returncode
 
 
@@ -30,7 +30,7 @@ def run_command_captured(
     command: list[str], env: dict[str, str]
 ) -> subprocess.CompletedProcess:
     print("Running:", " ".join(command))
-    return subprocess.run(command, env=env, capture_output=True, text=True)
+    return subprocess.run(command, env=env, capture_output=True, text=True, check=False)
 
 
 def write_report(

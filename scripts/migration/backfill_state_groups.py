@@ -28,7 +28,6 @@ import hashlib
 import os
 import sys
 from datetime import datetime, timezone
-from typing import Optional
 
 import asyncpg
 from dotenv import load_dotenv
@@ -96,8 +95,8 @@ async def create_initial_state_group(
     pool: asyncpg.Pool,
     room_id: str,
     state_events: list,
-    last_event_id: Optional[str] = None,
-) -> Optional[int]:
+    last_event_id: str | None = None,
+) -> int | None:
     """
     Create initial state group and bind state events.
 
@@ -117,53 +116,52 @@ async def create_initial_state_group(
     state_hash = compute_state_hash(room_id, state_events)
 
     # Create state group in a transaction
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            # Insert state_group. `state_hash` is globally unique
-            # (`uq_state_groups_hash`) and already includes `room_id`, so a
-            # conflict can only be this script re-running for the same room ⇒
-            # reuse the row instead of failing.
-            group_id = await conn.fetchval(
-                """
-                INSERT INTO state_groups (room_id, event_id, state_hash, created_ts)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (state_hash) DO UPDATE SET state_hash = EXCLUDED.state_hash
-                RETURNING id
-            """,
-                room_id,
-                last_event_id,
-                state_hash,
-                int(datetime.now(timezone.utc).timestamp() * 1000),
-            )
+    async with pool.acquire() as conn, conn.transaction():
+        # Insert state_group. `state_hash` is globally unique
+        # (`uq_state_groups_hash`) and already includes `room_id`, so a
+        # conflict can only be this script re-running for the same room ⇒
+        # reuse the row instead of failing.
+        group_id = await conn.fetchval(
+            """
+            INSERT INTO state_groups (room_id, event_id, state_hash, created_ts)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (state_hash) DO UPDATE SET state_hash = EXCLUDED.state_hash
+            RETURNING id
+        """,
+            room_id,
+            last_event_id,
+            state_hash,
+            int(datetime.now(timezone.utc).timestamp() * 1000),
+        )
 
-            for event in state_events:
-                await conn.execute(
-                    """
-                    INSERT INTO state_group_state (state_group_id, event_type, state_key, event_id)
-                    VALUES ($1, $2, $3, $4)
-                    ON CONFLICT (state_group_id, event_type, state_key) DO NOTHING
-                """,
-                    group_id,
-                    event["event_type"],
-                    event["state_key"],
-                    event["event_id"],
-                )
-
-            # `event_to_state_groups` records **which event the group was
-            # resolved at** — one row per event, and only the anchor event has
-            # this group. Binding every state event here would claim each of them
-            # was resolved at the same (newer) state, which is false.
+        for event in state_events:
             await conn.execute(
                 """
-                INSERT INTO event_to_state_groups (event_id, state_group_id)
-                VALUES ($1, $2)
-                ON CONFLICT (event_id) DO UPDATE SET state_group_id = $2
+                INSERT INTO state_group_state (state_group_id, event_type, state_key, event_id)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (state_group_id, event_type, state_key) DO NOTHING
             """,
-                last_event_id,
                 group_id,
+                event["event_type"],
+                event["state_key"],
+                event["event_id"],
             )
 
-            return group_id
+        # `event_to_state_groups` records **which event the group was
+        # resolved at** — one row per event, and only the anchor event has
+        # this group. Binding every state event here would claim each of them
+        # was resolved at the same (newer) state, which is false.
+        await conn.execute(
+            """
+            INSERT INTO event_to_state_groups (event_id, state_group_id)
+            VALUES ($1, $2)
+            ON CONFLICT (event_id) DO UPDATE SET state_group_id = $2
+        """,
+            last_event_id,
+            group_id,
+        )
+
+        return group_id
 
 
 async def backfill_room(pool: asyncpg.Pool, room_id: str) -> dict:
@@ -302,7 +300,7 @@ async def main():
                 else:
                     print(f"⚠️  {result['status']}")
                     fail_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - per-room best-effort, keep backfilling
                 print(f"❌ Error: {e}")
                 fail_count += 1
 
@@ -321,7 +319,7 @@ async def main():
         await pool.close()
         return 0
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - top-level boundary: report fatal error, exit 1
         print(f"\n❌ Fatal error: {e}")
         import traceback
 

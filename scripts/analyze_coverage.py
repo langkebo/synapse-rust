@@ -27,7 +27,6 @@ import pathlib
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_LCOV = ROOT / "coverage" / "lcov.info"
@@ -66,7 +65,7 @@ class FileCoverage:
 @dataclass
 class CrateStats:
     crate: str
-    files: List[FileCoverage] = field(default_factory=list)
+    files: list[FileCoverage] = field(default_factory=list)
     total_lf: int = 0
     total_lh: int = 0
 
@@ -85,7 +84,7 @@ class CrateStats:
         return sum(f.pct for f in self.files) / len(self.files)
 
     @property
-    def failing_files(self) -> List[FileCoverage]:
+    def failing_files(self) -> list[FileCoverage]:
         return [f for f in self.files if f.status in ("FAIL", "ZERO")]
 
 
@@ -108,7 +107,7 @@ def classify(pct: float, lh: int, threshold: float, warn_floor: float) -> str:
 
 def parse_lcov(
     path: pathlib.Path, threshold: float, warn_floor: float
-) -> List[FileCoverage]:
+) -> list[FileCoverage]:
     """Parse lcov.info and return list of FileCoverage records.
 
     Only files under src/ directories (any crate) with .rs extension are kept.
@@ -116,8 +115,8 @@ def parse_lcov(
     if not path.exists():
         raise FileNotFoundError(f"lcov.info not found: {path}")
 
-    results: List[FileCoverage] = []
-    current_path: Optional[str] = None
+    results: list[FileCoverage] = []
+    current_path: str | None = None
     current_lf: int = 0
     current_lh: int = 0
 
@@ -176,7 +175,7 @@ def parse_lcov(
     return results
 
 
-def _to_rel(abs_path: str) -> Optional[str]:
+def _to_rel(abs_path: str) -> str | None:
     """Convert an absolute SF: path to a repo-relative path."""
     try:
         rel = str(pathlib.Path(abs_path).relative_to(ROOT))
@@ -186,18 +185,18 @@ def _to_rel(abs_path: str) -> Optional[str]:
 
 
 def render_markdown(
-    files: List[FileCoverage],
+    files: list[FileCoverage],
     threshold: float,
     warn_floor: float,
-    crate_filter: Optional[str],
+    crate_filter: str | None,
 ) -> str:
     """Render the full markdown report."""
-    out: List[str] = []
+    out: list[str] = []
 
     # ---- Header ----
     out.append("# synapse-rust 测试覆盖率分析报告")
     out.append("")
-    out.append(f"- 数据来源: `coverage/lcov.info`")
+    out.append("- 数据来源: `coverage/lcov.info`")
     out.append(
         f"- 阈值: 达标 ≥ {threshold:.0f}% | 警告 ≥ {warn_floor:.0f}% | 不达标 < {warn_floor:.0f}% | 零覆盖 LH=0"
     )
@@ -243,7 +242,7 @@ def render_markdown(
     out.append("")
 
     # ---- 按 crate 分组 ----
-    crate_stats: Dict[str, CrateStats] = defaultdict(lambda: CrateStats(crate=""))
+    crate_stats: dict[str, CrateStats] = defaultdict(lambda: CrateStats(crate=""))
     for f in files:
         cs = crate_stats[f.crate]
         cs.crate = f.crate

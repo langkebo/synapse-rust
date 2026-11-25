@@ -72,7 +72,9 @@ def run_cargo_export(commit: str | None, timestamp: str) -> Path:
         cmd.append(f"--commit={commit}")
 
     print(f"[gen_client_yaml] Running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_ROOT)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, cwd=PROJECT_ROOT, check=False
+    )
     if result.returncode != 0:
         print(
             f"[gen_client_yaml] cargo export FAILED:\n{result.stderr}", file=sys.stderr
@@ -93,7 +95,9 @@ def run_openapi_generator(ledger_path: Path, output_path: Path) -> None:
         str(output_path),
     ]
     print(f"[gen_client_yaml] Running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_ROOT)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, cwd=PROJECT_ROOT, check=False
+    )
     if result.returncode != 0:
         print(f"[gen_client_yaml] generator FAILED:\n{result.stderr}", file=sys.stderr)
         sys.exit(1)

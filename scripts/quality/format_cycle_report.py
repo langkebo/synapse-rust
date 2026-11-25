@@ -9,8 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from format_audit import build_report_data, has_drift
-
+from format_audit import build_report_data
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "quality" / "FORMAT_DRIFT_TRACKING.md"
@@ -225,11 +224,13 @@ def render_report(history: list[dict[str, Any]]) -> str:
             f"- Generated at: `{latest['generated_at']}`",
             f"- Changed files in range: `{latest['changed_file_count']}`",
             f"- Changed format-scoped files in range: `{latest['changed_format_file_count']}`",
-            "- Drift totals: "
-            f"`trailing_ws={latest['drift_totals']['trailing_ws']}`, "
-            f"`crlf={latest['drift_totals']['crlf']}`, "
-            f"`tabs={latest['drift_totals']['tabs']}`, "
-            f"`missing_final_newline={latest['drift_totals']['missing_final_newline']}`",
+            (
+                "- Drift totals: "
+                f"`trailing_ws={latest['drift_totals']['trailing_ws']}`, "
+                f"`crlf={latest['drift_totals']['crlf']}`, "
+                f"`tabs={latest['drift_totals']['tabs']}`, "
+                f"`missing_final_newline={latest['drift_totals']['missing_final_newline']}`"
+            ),
             f"- Tracked nested formatter configs: `{latest['nested_config_count']}`",
         ]
     )

@@ -72,7 +72,7 @@ import json
 import os
 import pathlib
 import sys
-from typing import Collection, Dict, List, Optional, Tuple
+from collections.abc import Collection
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -88,7 +88,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # 见 `check_file_coverage` 里的注释）；有 1 行命中（33%）仍是真信号，照常判红。
 DECL_ONLY_MAX_LINES = 3
 
-TEST_ONLY_MARKERS: Tuple[str, ...] = (
+TEST_ONLY_MARKERS: tuple[str, ...] = (
     "test_mocks/",
     "synapse-test-utils/",
     "/test_utils.rs",
@@ -100,7 +100,7 @@ TEST_ONLY_MARKERS: Tuple[str, ...] = (
 # `[CORE-KNOWN]` 的分档目标（见模块 docstring）。`target` **必须持久化**在基线条目里，
 # 不能每轮从 `prev` 重新推导：那样 `target >= prev` 恒成立，`min(target, prev)` 就永远
 # 退化成 `prev`，"到点必须达标"那一半规则永远不生效。
-CORE_TARGET_TIERS: Tuple[Tuple[float, float], ...] = (
+CORE_TARGET_TIERS: tuple[tuple[float, float], ...] = (
     (10.0, 30.0),
     (30.0, 40.0),
     (50.0, 55.0),
@@ -131,9 +131,9 @@ def is_test_only(path: str) -> bool:
 
 def load_baseline(
     path: pathlib.Path,
-    lines_found: Optional[Dict[str, int]] = None,
-    targets: Optional[Dict[str, float]] = None,
-) -> Dict[str, float]:
+    lines_found: dict[str, int] | None = None,
+    targets: dict[str, float] | None = None,
+) -> dict[str, float]:
     """Load prior coverage baseline (file_path -> line_pct).
 
     `lines_found`, when given, is filled with each entry's recorded `LF`
@@ -186,7 +186,7 @@ def load_baseline(
     return {}
 
 
-def require_baseline(path: pathlib.Path, baseline: Dict[str, float]) -> Optional[str]:
+def require_baseline(path: pathlib.Path, baseline: dict[str, float]) -> str | None:
     """Refuse to run the ratchet without a baseline.
 
     With an empty baseline every file takes the `is_new` branch
@@ -223,8 +223,8 @@ def require_baseline(path: pathlib.Path, baseline: Dict[str, float]) -> Optional
 def _baseline_entry(
     path_key: str,
     line_pct: float,
-    lines_found: Optional[int],
-    target: Optional[float] = None,
+    lines_found: int | None,
+    target: float | None = None,
 ) -> dict:
     """One `files[]` row. `lines_found`/`target` 只在**已知且与 line_pct 同源**时写出。"""
     entry = {"path": path_key, "line_pct": round(line_pct, 2)}
@@ -237,13 +237,13 @@ def _baseline_entry(
 
 def save_baseline(
     path: pathlib.Path,
-    files: Dict[str, float],
-    previous: Optional[Dict[str, float]] = None,
+    files: dict[str, float],
+    previous: dict[str, float] | None = None,
     allow_lower: Collection[str] = (),
-    lines_found: Optional[Dict[str, int]] = None,
-    previous_lines: Optional[Dict[str, int]] = None,
-    targets: Optional[Dict[str, float]] = None,
-    core_prefixes: Optional[List[str]] = None,
+    lines_found: dict[str, int] | None = None,
+    previous_lines: dict[str, int] | None = None,
+    targets: dict[str, float] | None = None,
+    core_prefixes: list[str] | None = None,
 ) -> int:
     """Save the coverage snapshot, never LOWERING a recorded floor — unless told to.
 
@@ -336,8 +336,8 @@ def save_baseline(
     targets = targets or {}
     core_prefixes = core_prefixes or []
     lower_set = set(allow_lower)
-    merged: Dict[str, float] = {}
-    merged_lines: Dict[str, int] = {}
+    merged: dict[str, float] = {}
+    merged_lines: dict[str, int] = {}
     lowered = 0
     for path_key in set(previous) | set(files):
         prev_value = float(previous.get(path_key, 0.0))
@@ -363,7 +363,7 @@ def save_baseline(
         merged[path_key] = prev_value
         if prev_lf is not None:
             merged_lines[path_key] = prev_lf
-    merged_targets: Dict[str, float] = {}
+    merged_targets: dict[str, float] = {}
     for path_key in merged:
         if not core_prefixes or not _matches_prefix(path_key, core_prefixes):
             continue
@@ -390,7 +390,7 @@ def save_baseline(
     return lowered
 
 
-def load_prefix_list(path: Optional[pathlib.Path]) -> List[str]:
+def load_prefix_list(path: pathlib.Path | None) -> list[str]:
     """Load list of path prefixes (one per line, supports dir/ prefix matching).
 
     Shared by `--core-files` and `--non-unit-coverable`; comments (`#`) and blank
@@ -403,7 +403,7 @@ def load_prefix_list(path: Optional[pathlib.Path]) -> List[str]:
 
 
 @functools.lru_cache(maxsize=1)
-def _normalized_source_paths() -> List[str]:
+def _normalized_source_paths() -> list[str]:
     """Normalized paths of every .rs file in the repo (excluding build/vendor).
 
     Skipped directories are pruned *before* descending. The previous
@@ -413,7 +413,7 @@ def _normalized_source_paths() -> List[str]:
     guard went red for a filesystem race instead of a coverage verdict.
     """
     skip = {"target", "vendor", ".git", ".claude", "node_modules"}
-    out: List[str] = []
+    out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(str(ROOT)):
         dirnames[:] = [d for d in dirnames if d not in skip]
         for name in filenames:
@@ -422,7 +422,7 @@ def _normalized_source_paths() -> List[str]:
     return out
 
 
-def stale_prefixes(prefixes: List[str]) -> List[str]:
+def stale_prefixes(prefixes: list[str]) -> list[str]:
     """Prefixes that match no file on disk.
 
     Used for both `--core-files` and `--non-unit-coverable`. Each list was
@@ -436,7 +436,7 @@ def stale_prefixes(prefixes: List[str]) -> List[str]:
     return [p for p in prefixes if not any(n.startswith(p) for n in normalized)]
 
 
-def _matches_prefix(path: str, prefixes: List[str]) -> bool:
+def _matches_prefix(path: str, prefixes: list[str]) -> bool:
     """Check if a path matches any prefix in `prefixes` (directory or file prefix)."""
     for prefix in prefixes:
         if path.startswith(prefix):
@@ -446,8 +446,8 @@ def _matches_prefix(path: str, prefixes: List[str]) -> bool:
 
 def parse_lcov(
     report_path: pathlib.Path,
-    lines_found: Optional[Dict[str, int]] = None,
-) -> Dict[str, float]:
+    lines_found: dict[str, int] | None = None,
+) -> dict[str, float]:
     """Parse an lcov.info report and return {rel_path: line_pct}.
 
     lcov records use ``SF:<path>`` / ``LF:<lines found>`` / ``LH:<lines hit>``,
@@ -456,8 +456,8 @@ def parse_lcov(
     crate-qualified key (``synapse-services/error.rs``), so a file in one crate
     can no longer overwrite the same-named file in another.
     """
-    result: Dict[str, float] = {}
-    current_path: Optional[str] = None
+    result: dict[str, float] = {}
+    current_path: str | None = None
     current_lf = 0
     current_lh = 0
 
@@ -527,9 +527,9 @@ def _normalize_path(p: str) -> str:
     else:
         # Already repo-relative (`lcov` paths differ from `Path.rglob` output)
         # which is absolute). Normalise both to the same key.
-        rel = p[2:] if p.startswith("./") else p
+        rel = p.removeprefix("./")
 
-    if rel.startswith("src/") or rel.startswith("tests/"):
+    if rel.startswith(("src/", "tests/")):
         return rel
 
     marker = "/src/"
@@ -567,17 +567,17 @@ def _count(entry) -> int:
 
 
 def check_file_coverage(
-    current: Dict[str, float],
-    baseline: Dict[str, float],
+    current: dict[str, float],
+    baseline: dict[str, float],
     global_threshold: float,
     new_file_threshold: float,
-    core_prefixes: List[str],
+    core_prefixes: list[str],
     core_threshold: float,
-    non_unit_prefixes: List[str],
+    non_unit_prefixes: list[str],
     report_path: pathlib.Path,
     allow_lower: Collection[str] = (),
-    lines_found: Optional[Dict[str, int]] = None,
-    core_targets: Optional[Dict[str, float]] = None,
+    lines_found: dict[str, int] | None = None,
+    core_targets: dict[str, float] | None = None,
 ) -> int:
     """Enforce per-file coverage thresholds.  Returns exit code.
 
@@ -597,11 +597,11 @@ def check_file_coverage(
     by `save_baseline`). See the module docstring for why `min()` and not
     `target` alone — a core file recorded at 3% must not go red overnight.
     """
-    failures: List[str] = []
-    warnings: List[str] = []
-    core_failures: List[str] = []
-    exemptions: List[str] = []
-    lowered: List[str] = []
+    failures: list[str] = []
+    warnings: list[str] = []
+    core_failures: list[str] = []
+    exemptions: list[str] = []
+    lowered: list[str] = []
     core_known_total = 0
     core_known_met = 0
     lower_set = set(allow_lower)
@@ -769,7 +769,7 @@ def check_file_coverage(
     return 0
 
 
-def load_raise_queue(path: pathlib.Path) -> Tuple[List[dict], Optional[dict]]:
+def load_raise_queue(path: pathlib.Path) -> tuple[list[dict], dict | None]:
     """Load the coverage raise ledger → `(entries, closed)`.
 
     Fail-closed like `--core-files` / `--non-unit-coverable`: a missing file, a
@@ -796,7 +796,9 @@ def load_raise_queue(path: pathlib.Path) -> Tuple[List[dict], Optional[dict]]:
     with open(path) as f:
         data = json.load(f)
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-        raise ValueError(f"raise queue {path} has no `entries` array")
+        # 保持 ValueError：调用方（main）捕获 (OSError, ValueError, JSONDecodeError)
+        # 转成友好报错，改 TypeError 会让它逃出该分支。
+        raise ValueError(f"raise queue {path} has no `entries` array")  # noqa: TRY004
     closed = data.get("closed")
     closed = closed if isinstance(closed, dict) and closed else None
     if not data["entries"]:
@@ -810,9 +812,9 @@ def load_raise_queue(path: pathlib.Path) -> Tuple[List[dict], Optional[dict]]:
 
 
 def report_raise_queue(
-    current: Dict[str, float],
-    entries: List[dict],
-    closed: Optional[dict] = None,
+    current: dict[str, float],
+    entries: list[dict],
+    closed: dict | None = None,
 ) -> None:
     """Print progress for the `coverage_raise_queue.json` entries.
 
@@ -997,10 +999,10 @@ def main() -> int:
         print(f"Coverage report not found: {args.report}", file=sys.stderr)
         return 1
 
-    lines_found: Dict[str, int] = {}
+    lines_found: dict[str, int] = {}
     current = {} if args.seed_targets else parse_lcov(args.report, lines_found)
-    baseline_lines: Dict[str, int] = {}
-    baseline_targets: Dict[str, float] = {}
+    baseline_lines: dict[str, int] = {}
+    baseline_targets: dict[str, float] = {}
     baseline = load_baseline(args.baseline, baseline_lines, baseline_targets)
 
     # A ratchet without its baseline cannot enforce anything (see
@@ -1155,8 +1157,8 @@ def main() -> int:
 
     # The raise ledger is read before the ratchet runs so a malformed ledger is
     # reported as exit 2 (unusable input), not confused with a coverage failure.
-    raise_entries: List[dict] = []
-    raise_closed: Optional[dict] = None
+    raise_entries: list[dict] = []
+    raise_closed: dict | None = None
     if args.raise_queue is not None:
         try:
             raise_entries, raise_closed = load_raise_queue(args.raise_queue)

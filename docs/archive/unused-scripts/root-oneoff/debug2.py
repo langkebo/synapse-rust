@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-import re, os
+import os
+import re
 
 STORAGE_DIR = "/Users/ljf/Desktop/hu_ts/synapse-rust/src/storage"
 filepath = os.path.join(STORAGE_DIR, "application_service.rs")

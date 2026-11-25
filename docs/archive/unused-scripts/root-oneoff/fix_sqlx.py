@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fix sqlx::query_as! macro type annotations in storage files."""
 
-import re
 import os
+import re
 
 STORAGE_DIR = "/Users/ljf/Desktop/hu_ts/synapse-rust/src/storage"
 
@@ -61,18 +61,6 @@ def parse_struct_fields(file_content):
                 rm = re.search(r'#\[sqlx\s*\(\s*rename\s*=\s*"([^"]+)"\s*\)', lines[j])
                 if rm:
                     sqlx_rename = rm.group(1)
-                    break
-                j -= 1
-
-            # Check for serde rename attribute
-            serde_rename = None
-            j = i - 1
-            while j >= 0 and (
-                lines[j].strip().startswith("#[") or lines[j].strip().startswith("//")
-            ):
-                rm = re.search(r'#\[serde\s*\(\s*rename\s*=\s*"([^"]+)"\s*\)', lines[j])
-                if rm:
-                    serde_rename = rm.group(1)
                     break
                 j -= 1
 

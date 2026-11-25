@@ -93,9 +93,7 @@ def is_checkable(target: str) -> bool:
     if target.startswith(SKIP_PREFIXES):
         return False
     # 站点绝对路径、模板占位符、以及 `<...>` 写法
-    if target.startswith("/") or "{{" in target or target.startswith("<"):
-        return False
-    return True
+    return not (target.startswith(("/", "<")) or "{{" in target)
 
 
 def resolve(doc: Path, target: str) -> Path | None:

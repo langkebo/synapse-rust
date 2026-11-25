@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Extract all table definitions from migration SQL files and compare with Rust structs."""
 
-import re
-import os
 import glob
 import json
+import os
+import re
 
 MIGRATIONS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations"
@@ -116,7 +116,7 @@ def extract_rust_structs():
             try:
                 with open(fpath) as f:
                     content = f.read()
-            except Exception:
+            except Exception:  # noqa: BLE001, S112 -- 跳过不可读文件（best-effort 遍历）
                 continue
 
             # Find struct blocks preceded by FromRow derive
@@ -127,10 +127,6 @@ def extract_rust_structs():
                 fields = {}
                 rename_map = {}
                 skip_fields = set()
-
-                # Collect sqlx(rename) and sqlx(skip) attributes before the struct body
-                block_start = m.start()
-                preceding = content[block_start : m.start()]
 
                 # Parse each field, tracking preceding attribute lines
                 pending_rename = None
@@ -224,7 +220,7 @@ def _extract_struct_table_mapping(rust_dir, structs):
             try:
                 with open(fpath) as f:
                     content = f.read()
-            except Exception:
+            except Exception:  # noqa: BLE001, S112 -- 跳过不可读文件（best-effort 遍历）
                 continue
 
             for m in re.finditer(
@@ -472,7 +468,6 @@ def compare_schema_vs_code(sql_tables, rust_structs):
             if db_name not in sql_cols:
                 continue
             cdef = sql_cols[db_name].upper()
-            inferred_sql = rust_type_to_sql_type(ftype).upper()
 
             # Check nullable mismatch
             is_sql_nullable = ("NOT NULL" not in cdef) or "DEFAULT" in cdef
@@ -559,7 +554,7 @@ def main():
         f"> **Date**: {__import__('datetime').date.today().isoformat()}"
     )
     report_lines.append(
-        f"> **Scope**: All active migration files vs all `FromRow` Rust structs"
+        "> **Scope**: All active migration files vs all `FromRow` Rust structs"
     )
     report_lines.append(
         f"> **SQL Tables**: {len(sql_tables)} | **Rust Structs**: {len(rust_structs)} | **Matched Pairs**: {len(result['matched_pairs'])}"
@@ -570,8 +565,8 @@ def main():
     total_issues = sum(len(v) for v in issues.values())
     report_lines.append("## Issue Summary")
     report_lines.append("")
-    report_lines.append(f"| Severity | Count | Description |")
-    report_lines.append(f"|----------|-------|-------------|")
+    report_lines.append("| Severity | Count | Description |")
+    report_lines.append("|----------|-------|-------------|")
     report_lines.append(
         f"| CRITICAL | {len(issues['critical'])} | Runtime crash (missing column / type panic) |"
     )
@@ -591,12 +586,8 @@ def main():
     # Matched pairs
     report_lines.append("## Matched Table-Struct Pairs")
     report_lines.append("")
-    report_lines.append(
-        f"| SQL Table | Rust Struct | SQL Cols | Rust Fields | Source |"
-    )
-    report_lines.append(
-        f"|----------|-------------|----------|--------------|--------|"
-    )
+    report_lines.append("| SQL Table | Rust Struct | SQL Cols | Rust Fields | Source |")
+    report_lines.append("|----------|-------------|----------|--------------|--------|")
     for tname, sname in sorted(result["matched_pairs"], key=lambda x: x[0]):
         scols = len(sql_tables[tname]["columns"])
         rfields = len(rust_structs[sname]["fields"])
@@ -690,7 +681,7 @@ def main():
     print(f"  Matched Pairs:    {len(result['matched_pairs'])}")
     print(f"  Orphan Tables:    {len(result['sql_orphans'])}")
     print(f"  Orphan Structs:   {len(result['rust_orphans'])}")
-    print(f"  ---")
+    print("  ---")
     print(f"  CRITICAL issues:  {len(issues['critical'])}")
     print(f"  HIGH issues:      {len(issues['high'])}")
     print(f"  MEDIUM issues:    {len(issues['medium'])}")

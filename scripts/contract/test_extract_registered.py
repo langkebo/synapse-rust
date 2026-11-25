@@ -64,11 +64,11 @@ def check(label: str, cond: bool, detail: str = "") -> None:
         FAILURES.append(label)
 
 
-def resolve() -> "ex.Resolver":
+def resolve() -> ex.Resolver:
     return ex.Resolver(ex.load_sources())
 
 
-def derived(res: "ex.Resolver") -> dict:
+def derived(res: ex.Resolver) -> dict:
     """Run the same extraction `main()` performs, returning `{module: {(m, p)}}`."""
     per: dict[str, set] = {}
     for owner, name, body in res.roots():
@@ -213,7 +213,8 @@ def check_nest_prefixes(per: dict) -> None:
     # The doc itself is what consumers read.
     doc = os.path.join(ROOT, "docs", "synapse-rust", "ROUTE_CONTRACT.md")
     if os.path.exists(doc):
-        text = open(doc, encoding="utf-8").read()
+        with open(doc, encoding="utf-8") as fh:
+            text = fh.read()
         check(
             "ROUTE_CONTRACT.md lists prefixed space routes",
             # 第二批后：私有空间面在 vendor，MSC2946 hierarchy 仍在 client v1+v3。
@@ -366,7 +367,7 @@ def check_positive_contract(per: dict) -> None:
     )
 
 
-def check_bytes_manual_json_body(res: "ex.Resolver") -> None:
+def check_bytes_manual_json_body(res: ex.Resolver) -> None:
     """A `Bytes` extractor + hand-written `serde_json` parse is an opaque body.
 
     `search_friend_directory` (registered for GET and POST) reads
@@ -393,7 +394,7 @@ def check_bytes_manual_json_body(res: "ex.Resolver") -> None:
     )
 
 
-def check_literal_query_evidence(res: "ex.Resolver") -> None:
+def check_literal_query_evidence(res: ex.Resolver) -> None:
     """Query-key evidence: join/knock are typed, P3 literals still resolve.
 
     `join_room_by_id_or_alias` and `knock_room` used to take
@@ -947,7 +948,7 @@ def check_emitted_gates() -> None:
         )
 
 
-def check_ratchet(res: "ex.Resolver") -> None:
+def check_ratchet(res: ex.Resolver) -> None:
     allow_path = os.path.join(SCRIPT_DIR, "extract_unresolved_allowlist.txt")
     allowed = set()
     if os.path.exists(allow_path):
@@ -1423,7 +1424,7 @@ def mutation_check() -> int:
                 # 分支语义已由 if/else 表达，落到函数尾即可。
                 # 符合预期，不再进行漂移检查
             else:
-                print(f"  FAIL mutation#6 合成测试无法产生 gate_of != scope_only 差异")
+                print("  FAIL mutation#6 合成测试无法产生 gate_of != scope_only 差异")
                 bad += 1
         else:
             lanes = ex.load_lanes()
@@ -1724,18 +1725,24 @@ def check_struct_container_attrs() -> None:
     """
     deny_cases = {
         "pub struct": (
-            "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
-            "pub struct A { pub x: u8 }\n",
+            (
+                "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
+                "pub struct A { pub x: u8 }\n"
+            ),
             True,
         ),
         "private struct": (
-            "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
-            "struct B { x: u8 }\n",
+            (
+                "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
+                "struct B { x: u8 }\n"
+            ),
             True,
         ),
         "pub(crate) struct": (
-            "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
-            "pub(crate) struct C { x: u8 }\n",
+            (
+                "#[derive(Deserialize)]\n#[serde(deny_unknown_fields)]\n"
+                "pub(crate) struct C { x: u8 }\n"
+            ),
             True,
         ),
         "pub(in path) struct": (

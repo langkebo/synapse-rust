@@ -155,7 +155,7 @@ def _parse_attribute(inner: str) -> tuple[list[str], bool]:
 
 
 class Site:
-    __slots__ = ("path", "line", "lints", "justified")
+    __slots__ = ("justified", "line", "lints", "path")
 
     def __init__(self, path: str, line: int, lints: list[str], justified: bool) -> None:
         self.path = path
@@ -203,7 +203,6 @@ def _scan_file(path: Path, relpath: str) -> list[Site]:
             continue  # pure rustc-lint allow (dead_code, missing_docs, …): out of scope
 
         line_no = text.count("\n", 0, match.start()) + 1
-        close_line_no = text.count("\n", 0, i) + 1
 
         justified = inline_reason
         if not justified:

@@ -270,12 +270,10 @@ def infer_auth(entry: dict[str, Any]) -> str | None:
         if ptype == "default":
             return auth
         try:
-            if ptype == "path":
-                if _re.search(pat, path):
-                    return auth
-            elif ptype == "module":
-                if pat in module:
-                    return auth
+            if (ptype == "path" and _re.search(pat, path)) or (
+                ptype == "module" and pat in module
+            ):
+                return auth
         except _re.error:
             pass
     return None  # 极少见路径不做假设
@@ -432,17 +430,21 @@ def build_openapi(
     desc_lines = [
         "Auto-generated OpenAPI 3 specification for synapse-rust Client-Server API.",
         "",
-        f"**Source**: `synapse_ledger_export` binary, schema_version={ledger.get('schema_version', '?')}, "
-        f"profile=`{profile_label}`",
+        (
+            f"**Source**: `synapse_ledger_export` binary, schema_version={ledger.get('schema_version', '?')}, "
+            f"profile=`{profile_label}`"
+        ),
         f"**Profile flags**: {profile_flags}",
         f"**Generated at**: {ledger.get('generated_at', '?')}",
         f"**Endpoint count**: {len(entries)} (Client-Server only)",
-        f"**Auth coverage (heuristic)**: "
+        "**Auth coverage (heuristic)**: "
         + ", ".join(f"{k}={v}" for k, v in sorted(auth_counts.items())),
         "",
-        "**Coverage**: This spec currently exposes endpoint **metadata** (path, method, auth, path/query params) "
-        "auto-derived from the `RouteLedger`. **Request and response schemas are TODOs** — they will be filled in "
-        "iteratively:",
+        (
+            "**Coverage**: This spec currently exposes endpoint **metadata** (path, method, auth, path/query params) "
+            "auto-derived from the `RouteLedger`. **Request and response schemas are TODOs** — they will be filled in "
+            "iteratively:"
+        ),
         "- Week 1 Task 1: metadata + status codes (default profile)",
         "- Week 1 Task 2: profile-driven splitting (default/oidc/worker/saml/all) + auth heuristic",
         "- Week 2: scan handler signatures for request body schemas",

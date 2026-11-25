@@ -9,7 +9,7 @@ for table in tables:
     try:
         cur.execute(f"ALTER TABLE {table} ALTER COLUMN token DROP NOT NULL")
         print(f"Fixed {table}.token NOT NULL")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
         print(f"{table}.token: {e}")
 
 cur.close()

@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-
 DEFAULT_TABLES = [
     "users",
     "rooms",
@@ -104,7 +103,9 @@ def run_psql(connection: DatabaseConnection, sql: str) -> str:
             "-c",
             sql,
         ]
-    completed = subprocess.run(command, env=env, capture_output=True, text=True)
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False
+    )
     if completed.returncode != 0:
         raise RuntimeError(completed.stderr.strip() or completed.stdout.strip())
     return completed.stdout.strip()

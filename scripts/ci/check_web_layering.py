@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 WEB = ROOT / "synapse-web" / "src"
 ALLOWLIST = ROOT / "scripts" / "ci" / "web_layering_allowlist.txt"
 
-COMMENT_BLOCK = re.compile(r"/\*.*?\*/", re.S)
+COMMENT_BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
 COMMENT_LINE = re.compile(r"//[^\n]*")
 REFERENCE = re.compile(r"\bsynapse_storage\b")
 

@@ -28,7 +28,7 @@ for idx_name, table, cols in indexes:
     try:
         cur.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table}({cols})")
         print(f"Created index {idx_name}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
         print(f"Index {idx_name}: {e}")
 
 # Clean orphan data before adding FK constraints
@@ -52,7 +52,7 @@ for table, col, ref_table, ref_col in orphan_cleanups:
         deleted = cur.rowcount
         if deleted > 0:
             print(f"Cleaned {deleted} orphan rows from {table}.{col}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
         print(f"Clean orphan {table}.{col}: {e}")
 
 # Now add FK constraints
@@ -108,7 +108,7 @@ for table, name, sql in constraints:
     try:
         cur.execute(sql)
         print(f"Added constraint {name}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
         if "already exists" in str(e):
             print(f"Constraint {name} already exists")
         else:
@@ -120,7 +120,7 @@ try:
         "ALTER TABLE room_children ADD CONSTRAINT uq_room_children_parent_child UNIQUE (parent_room_id, child_room_id)"
     )
     print("Added uq_room_children_parent_child")
-except Exception as e:
+except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
     if "already exists" in str(e):
         print("uq_room_children_parent_child already exists")
     else:
@@ -132,7 +132,7 @@ try:
         "ALTER TABLE retention_cleanup_queue ADD CONSTRAINT uq_retention_cleanup_queue_room_event UNIQUE (room_id, event_id)"
     )
     print("Added uq_retention_cleanup_queue_room_event")
-except Exception as e:
+except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
     if "already exists" in str(e):
         print("uq_retention_cleanup_queue_room_event already exists")
     else:
@@ -144,7 +144,7 @@ try:
         "ALTER TABLE room_summary_state ADD CONSTRAINT uq_room_summary_state_room_type_state UNIQUE (room_id, state_type, state_key)"
     )
     print("Added uq_room_summary_state_room_type_state")
-except Exception as e:
+except Exception as e:  # noqa: BLE001 -- 逐项 best-effort，失败仅打印并继续
     if "already exists" in str(e):
         print("uq_room_summary_state_room_type_state already exists")
     else:

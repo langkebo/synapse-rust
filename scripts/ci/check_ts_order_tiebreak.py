@@ -93,11 +93,7 @@ def single_key_locations(text: str) -> list[int]:
         # 把散文当 SQL 计数会让基线虚高，还会让"新增一句注释"变成假红
         # （同类教训：SQLx 计数器的注释缺陷）。
         stripped = line.lstrip()
-        if (
-            stripped.startswith("//")
-            or stripped.startswith("*")
-            or stripped.startswith("#")
-        ):
+        if stripped.startswith(("//", "*", "#")):
             continue
         m = ORDER_BY.search(line)
         if not m:
@@ -109,7 +105,10 @@ def single_key_locations(text: str) -> list[int]:
             if idx != -1:
                 clause = clause[:idx]
         clause = re.split(
-            r"\b(LIMIT|OFFSET|RETURNING|FOR\s+UPDATE)\b", clause, maxsplit=1, flags=re.I
+            r"\b(LIMIT|OFFSET|RETURNING|FOR\s+UPDATE)\b",
+            clause,
+            maxsplit=1,
+            flags=re.IGNORECASE,
         )[0]
         clause = clause.strip()
         if not clause:

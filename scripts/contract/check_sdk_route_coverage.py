@@ -202,7 +202,7 @@ def load_methods(sdk: pathlib.Path) -> dict[str, str]:
     text = (sdk / "src/http-api/method.ts").read_text(errors="ignore")
     return {
         m.group(1): m.group(2)
-        for m in re.finditer(r'^\s*(\w+)\s*=\s*"([A-Z]+)"', text, re.M)
+        for m in re.finditer(r'^\s*(\w+)\s*=\s*"([A-Z]+)"', text, re.MULTILINE)
     }
 
 

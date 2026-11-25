@@ -9,9 +9,9 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-import tomllib
 from typing import Any
 
+import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 IGNORED_PARTS = {

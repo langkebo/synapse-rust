@@ -66,7 +66,7 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -98,7 +98,9 @@ def run_geiger(extra: list[str]) -> dict:
     """Run one cargo-geiger scan and return the parsed SafetyReport."""
     cmd = GEIGER_BASE_CMD + extra
     print(f">>> {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT_DIR)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, cwd=ROOT_DIR, check=False
+    )
     # cargo-geiger exits non-zero when it finds unsafe, but still prints JSON.
     try:
         return json.loads(result.stdout)
@@ -301,7 +303,7 @@ def validate_baseline_keys(baseline: dict, path: Path) -> str | None:
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             return f"{path}: {key} must be a non-negative integer, got {value!r}"
 
-    today = date.today().isoformat()
+    today = datetime.now(timezone.utc).date().isoformat()
     for total_key, sites_key in (
         ("prod_unsafe_total", "prod_unsafe_sites"),
         ("test_unsafe_total", "test_unsafe_sites"),

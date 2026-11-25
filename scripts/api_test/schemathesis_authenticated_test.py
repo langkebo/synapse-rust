@@ -41,8 +41,8 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # 添加当前目录到 sys.path 以便导入 token_manager / errcode_validator
 sys.path.insert(0, str(SCRIPT_DIR))
-from token_manager import TokenManager  # noqa: E402
-from errcode_validator import validate_errcode  # noqa: E402
+from errcode_validator import validate_errcode
+from token_manager import TokenManager
 
 
 def ensure_schemathesis() -> str:
@@ -64,6 +64,7 @@ def ensure_schemathesis() -> str:
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr[:300]}")
@@ -81,7 +82,8 @@ def check_server(base_url: str) -> bool:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status == 200
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # 可用性探测：任意异常（连接/证书/超时）都等价于"服务未就绪"。
         return False
 
 
@@ -177,7 +179,8 @@ def test_endpoint(
                 try:
                     body_json = response.json()
                     errcode = body_json.get("errcode")
-                except Exception:
+                except Exception:  # noqa: BLE001
+                    # 非 JSON 响应体：记为 unparseable，由 validator 判为合法。
                     errcode = "unparseable"
             if is_5xx:
                 server_err += 1
@@ -215,7 +218,8 @@ def test_endpoint(
                     "body_preview": body_text[:60],
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
+            # 逐个 case best-effort：任一异常只影响该 case，继续跑其余 case。
             err_str = str(e)[:120]
             cases_summary.append({"case": i + 1, "exception": err_str})
             is_network = any(
@@ -391,7 +395,7 @@ def print_summary(data: dict) -> None:
     print(f"✗ Failed: {len(failed)}/{len(results)}")
 
     if failed:
-        print(f"\nFailed endpoints (first 10):")
+        print("\nFailed endpoints (first 10):")
         for k, r in failed[:10]:
             err_str = ""
             if r.get("server_errors_5xx", 0) > 0:
@@ -407,7 +411,7 @@ def print_summary(data: dict) -> None:
         for code, count in r.get("error_breakdown", {}).items():
             all_breakdown[code] = all_breakdown.get(code, 0) + count
     if all_breakdown:
-        print(f"\nError code distribution:")
+        print("\nError code distribution:")
         for code, count in sorted(all_breakdown.items(), key=lambda x: -x[1]):
             print(f"  {code}: {count}")
 
@@ -422,12 +426,11 @@ def print_summary(data: dict) -> None:
             )
             for k, r in endpoints_with_unexpected[:10]:
                 unexpected = r["unexpected_errcodes"]
-                codes = list(unexpected.keys())
                 print(f"  ⚠ {k}")
                 for ec, info in unexpected.items():
                     print(f"     {ec}: {info['count']} cases — {info['reason']}")
         else:
-            print(f"\n✓ Errcode Validation: all endpoints returned expected errcodes")
+            print("\n✓ Errcode Validation: all endpoints returned expected errcodes")
 
 
 def main() -> int:

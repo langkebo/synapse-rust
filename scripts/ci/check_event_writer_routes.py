@@ -372,7 +372,7 @@ def self_test() -> int:
     expect("map comments skipped", problems, [])
     expect("map shape problem", len(parse_map("POST\t/a/b\n")[1]), 1)
 
-    allow, aproblems = parse_allowlist("h POST /a/b  # local write\n")
+    allow, _ = parse_allowlist("h POST /a/b  # local write\n")
     expect(
         "allowlist parses", [(a[0], a[1], a[2]) for a in allow], [("h", "POST", "/a/b")]
     )
@@ -398,9 +398,11 @@ def self_test() -> int:
         "declared stream passes, dash and unmapped are RED, allowlist silences one",
         analyze(findings, map_entries, allow_entries, [], []),
         [
-            "POST /a/c (handler `other` in f.rs) reaches `.create_event(` via helper but "
-            "write_stream_map.txt declares `-` for /a/c — fix the stream column, or record "
-            "the local-write exception in scripts/contract/event_writer_allowlist.txt"
+            (
+                "POST /a/c (handler `other` in f.rs) reaches `.create_event(` via helper but "
+                "write_stream_map.txt declares `-` for /a/c — fix the stream column, or record "
+                "the local-write exception in scripts/contract/event_writer_allowlist.txt"
+            )
         ],
     )
     expect(

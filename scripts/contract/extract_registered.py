@@ -153,13 +153,8 @@ def strip_comments(src: str) -> str:
     return "".join(out)
 
 
-_CLOSER = {"(": ")", "[": "]", "{": "}"}
-
-
 def match_delim(src: str, i: int) -> int:
     """Given `src[i]` is an opening delimiter, return the index of its match."""
-    opener = src[i]
-    closer = _CLOSER[opener]
     depth = 0
     n = len(src)
     while i < n:
@@ -272,7 +267,7 @@ def split_statements(body: str) -> list[str]:
                 _preds, head = strip_leading_attrs("".join(cur))
                 head = head.lstrip()
                 if head.startswith("{") or re.match(
-                    r"(?:%s)\b" % "|".join(_BLOCK_KEYWORDS), head
+                    r"(?:" + "|".join(_BLOCK_KEYWORDS) + r")\b", head
                 ):
                     stmts.append("".join(cur))
                     cur = []
@@ -357,7 +352,7 @@ def strip_leading_attrs(text: str) -> tuple[list[str], str]:
                 preds.append(body[4:-1])
             s = s[close + 1 :].lstrip()
             continue
-        if s.startswith("///") or s.startswith("//!"):
+        if s.startswith(("///", "//!")):
             nl = s.find("\n")
             if nl == -1:
                 return preds, ""
@@ -1044,8 +1039,10 @@ def parse_use_tree(text: str, prefix=None) -> list:
 # lane that cannot compile it, and a route it promises in a profile whose router
 # is never merged.
 
-_CARGO_FEATURES_HEAD = re.compile(r"^\[features\]\s*$", re.M)
-_CARGO_FEATURE_ENTRY = re.compile(r"^([A-Za-z0-9_-]+)\s*=\s*\[(.*?)\]", re.M | re.S)
+_CARGO_FEATURES_HEAD = re.compile(r"^\[features\]\s*$", re.MULTILINE)
+_CARGO_FEATURE_ENTRY = re.compile(
+    r"^([A-Za-z0-9_-]+)\s*=\s*\[(.*?)\]", re.MULTILINE | re.DOTALL
+)
 _CFG_FEATURE = re.compile(r'feature\s*=\s*"([^"]+)"')
 
 # Flag stems as they appear in a `merge_into` condition -> the `ProfileFlags`
@@ -1069,7 +1066,7 @@ def cargo_feature_table(cargo_toml: str) -> dict:
     if not head:
         return {}
     body = cargo_toml[head.end() :]
-    nxt = re.search(r"^\[", body, re.M)
+    nxt = re.search(r"^\[", body, re.MULTILINE)
     if nxt:
         body = body[: nxt.start()]
     table: dict = {}
@@ -1178,7 +1175,7 @@ def default_origin(owner: str) -> str:
     distinct names from one file. Those live in `ledger_origins.txt`, and a
     route whose origin cannot be resolved is a hard failure, never a guess.
     """
-    stem = owner[:-3] if owner.endswith(".rs") else owner
+    stem = owner.removesuffix(".rs")
     parts = [part for part in stem.split("/") if part and part != "mod"]
     return "::".join(parts)
 
@@ -2701,14 +2698,14 @@ class Resolver:
     def eval_value(self, text: str, env: dict, owner: str):
         """Evaluate to a tagged value: ('routes', [...]) | ('prefixes', [...]) | ('str', s)."""
         t = text.strip()
-        while t.startswith("&") or t.startswith("*"):
+        while t.startswith(("&", "*")):
             t = t[1:].strip()
         t = t.rstrip(",").strip()
         if not t:
             return ("routes", [])
 
         # `vec![(Method::GET, "/p"), ...]` / `&[(Method::GET, "/p"), ...]`
-        if t.startswith("vec![") or t.startswith("["):
+        if t.startswith(("vec![", "[")):
             return ("routes", self._tuples(t, owner))
 
         # bare identifier: local binding or const
@@ -2744,7 +2741,7 @@ class Resolver:
             return []
         # array literal of `(Method::X, "/path")` tuples, e.g.
         # `[(Method::GET, "/"), ..].into_iter().map(..)`
-        if b.startswith("[") or b.startswith("vec!["):
+        if b.startswith(("[", "vec![")):
             return self._tuples(b, owner)
         # bare local variable (possibly `router` shell)
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", b):
@@ -2755,9 +2752,6 @@ class Resolver:
         m = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)\s*\(", b)
         if m:
             name = m.group(1)
-            args_start = b.index("(", m.end() - 1)
-            close = match_delim(b, args_start)
-            args = b[args_start + 1 : close] if close != -1 else ""
             # a router-builder fn call
             found = self.lookup_fn(name, owner)
             if found is not None:
@@ -2799,7 +2793,7 @@ class Resolver:
             preds, s = strip_leading_attrs(stmt)
             if not s:
                 continue
-            if s.startswith("//") or s.startswith("#"):
+            if s.startswith(("//", "#")):
                 continue
             # `#[cfg(feature = "x")] { router = router.route(..) }`, and the same
             # gate on a plain statement, only exist in a lane whose feature set
@@ -2823,7 +2817,9 @@ class Resolver:
 
             # `let [mut] name[: Type] = EXPR`
             m = re.match(
-                r"let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=", s, re.S
+                r"let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=",
+                s,
+                re.DOTALL,
             )
             if m:
                 name_b = m.group(1)
@@ -2840,7 +2836,7 @@ class Resolver:
             # The result comes from the tail expression (`entries` / `out`).
             m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\.(push|extend)\s*\(", s)
             if m:
-                var, op = m.group(1), m.group(2)
+                var = m.group(1)
                 astart = s.index("(", m.end() - 1)
                 aclose = match_delim(s, astart)
                 args = s[astart + 1 : aclose] if aclose != -1 else ""
@@ -3151,7 +3147,7 @@ class Resolver:
     @staticmethod
     def _module_path_of(file: str) -> list[str]:
         """`handlers/room/events.rs` -> `["handlers","room","events"]`."""
-        rel = file[:-3] if file.endswith(".rs") else file
+        rel = file.removesuffix(".rs")
         parts = [p for p in rel.split("/") if p]
         if parts and parts[-1] == "mod":
             parts.pop()
@@ -3254,7 +3250,7 @@ class Resolver:
         vis: dict = {f: {} for f in self.files}
         for rel, name, _body in self.fn_all:
             vis.setdefault(rel, {}).setdefault(name, set()).add(rel)
-        for (rel, name), _fields in self.query_structs.items():
+        for rel, name in self.query_structs:
             vis.setdefault(rel, {}).setdefault(name, set()).add(rel)
         edges: list = []
         for f in self.files:
@@ -3273,10 +3269,9 @@ class Resolver:
                         if not files <= vis[src].setdefault(n, set()):
                             vis[src][n] |= files
                             changed = True
-                elif name in tgt:
-                    if not tgt[name] <= vis[src].setdefault(alias, set()):
-                        vis[src][alias] |= tgt[name]
-                        changed = True
+                elif name in tgt and not tgt[name] <= vis[src].setdefault(alias, set()):
+                    vis[src][alias] |= tgt[name]
+                    changed = True
         self._visible_all = vis
         return vis
 
@@ -3679,7 +3674,9 @@ class Resolver:
 # --------------------------------------------------------------------------
 
 
-_MOD_DECL = re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.M)
+_MOD_DECL = re.compile(
+    r"^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.MULTILINE
+)
 
 
 def mod_gated_files(rel_sources: dict) -> dict:
@@ -3785,7 +3782,7 @@ def all_declared_features() -> frozenset:
     return frozenset(feature_closure(list(table), table))
 
 
-def profile_sets(res: "Resolver") -> dict:
+def profile_sets(res: Resolver) -> dict:
     """`{profile: {(method, path)}}` from a guarded extraction.
 
     A route is served in a profile when at least one router that registers it is

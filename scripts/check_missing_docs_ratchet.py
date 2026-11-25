@@ -50,7 +50,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-
 REPO_ROOT = (
     Path(__file__).resolve().parent.parent
 )  # scripts/check_missing_docs_ratchet.py -> synapse-rust/
@@ -310,6 +309,7 @@ def count_total_debt() -> int:
             env=env,
             capture_output=True,
             text=True,
+            check=False,
         )
         combined = (proc.stdout or "") + (proc.stderr or "")
         n = sum(1 for ln in combined.splitlines() if "missing documentation" in ln)
@@ -349,7 +349,6 @@ def main() -> int:
 
     # 1. 增量文件扫描：新增文件（全量检查），修改文件（仅新增行中的 pub）
     added, modified = list_changed_rs_files(args.base)
-    total = len(added) + len(modified)
     print(
         f"[1/2] scanning {len(added)} new + {len(modified)} modified .rs files vs {args.base}"
     )
@@ -374,7 +373,7 @@ def main() -> int:
         print("[2/2] skipping clippy debt count (--no-clippy)")
         return 0
 
-    print(f"[2/2] counting clippy missing_docs warnings across workspace...")
+    print("[2/2] counting clippy missing_docs warnings across workspace...")
     try:
         current = count_total_debt()
     except MeasurementFailed as error:
@@ -419,7 +418,7 @@ def main() -> int:
             f"\n::error::missing_docs debt decreased: {current} < {baseline}",
             file=sys.stderr,
         )
-        print(f"  Good — tighten the baseline:", file=sys.stderr)
+        print("  Good — tighten the baseline:", file=sys.stderr)
         print(f"    {sys.argv[0]} --update", file=sys.stderr)
         return 1
 

@@ -19,7 +19,6 @@ schemathesis_extended_test.py — 扩展冒烟测试 (Week 2 Task 1)
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import time
@@ -52,6 +51,7 @@ def ensure_schemathesis() -> str:
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr[:300]}")
@@ -69,7 +69,8 @@ def check_server(base_url: str) -> bool:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status == 200
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # 可用性探测：任意异常（连接/证书/超时）都等价于"服务未就绪"。
         return False
 
 
@@ -135,7 +136,8 @@ def test_endpoint(schema, method: str, path: str, max_cases: int) -> dict[str, A
                     "body_preview": (response.text or "")[:60],
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
+            # 逐个 case best-effort：任一异常只影响该 case，继续跑其余 case。
             err_str = str(e)[:120]
             cases_summary.append({"case": i + 1, "exception": err_str})
             is_network = any(
@@ -179,7 +181,7 @@ def run_extended_test(max_cases: int, base_url: str) -> dict[str, Any]:
         return {"error": "no optional endpoints discovered", "results": {}}
 
     # 显示 targets
-    print(f"[test] targets:")
+    print("[test] targets:")
     for method, path in targets[:10]:
         print(f"  - {method} {path}")
     if len(targets) > 10:
@@ -276,7 +278,7 @@ def print_summary(data: dict) -> None:
                 print(f"      {code}: {count}")
 
     # 错误码分布
-    print(f"\nError code distribution (all endpoints):")
+    print("\nError code distribution (all endpoints):")
     all_breakdown: dict[str, int] = {}
     for r in results.values():
         for code, count in r.get("error_breakdown", {}).items():

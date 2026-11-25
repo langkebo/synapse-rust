@@ -18,11 +18,9 @@ Mock Data Generator for Synapse-Rust Monitoring
 Prometheus 可以配置为抓取这些数据。
 """
 
-import os
-import sys
-import time
-import random
 import datetime
+import random
+import time
 from pathlib import Path
 
 # 输出目录
@@ -312,7 +310,7 @@ def main():
     print()
 
     # 生成时间戳
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")  # noqa: DTZ005 - 报告按本地时间展示
     print(f"⏰ 生成时间：{timestamp}")
     print()
 
@@ -347,7 +345,7 @@ def main():
         f.write(db_cache + "\n")
 
     print()
-    print(f"✅ 模拟数据已生成!")
+    print("✅ 模拟数据已生成!")
     print(f"📁 输出文件：{output_file.absolute()}")
     print()
     print("📋 下一步:")
