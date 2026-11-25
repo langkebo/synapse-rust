@@ -13,6 +13,7 @@ errcode_validator.py — 4xx errcode 验证规则 (Week 2 Task 3)
 from __future__ import annotations
 
 import json
+import sys
 from typing import Optional
 
 # =============================================================================

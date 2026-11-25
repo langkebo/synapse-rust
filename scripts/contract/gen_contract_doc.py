@@ -263,9 +263,7 @@ CAT = {
     "pinned": "置顶",
     "event_report": "事件举报",
     "invite_blocklist": "邀请黑名单",
-    "room_summary": "房间摘要",
     "sticky_event": "粘性事件",
-    "pinned": "置顶",
 }
 
 
