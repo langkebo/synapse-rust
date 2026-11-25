@@ -1,6 +1,6 @@
 # synapse-rust 路由契约（Route Contract）
 
-> 自动生成于 2026-11-22，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
+> 自动生成于 2026-11-25，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
 >
 > 本文件是后端 HTTP 契约的**事实来源之一**（机器侧权威为 `derived_routes.rs` 生成的 `RouteLedger`，启动时校验、集成测试 PATCH 探测）。人工文档（INDEX.md / API_COVERAGE_REPORT.md）须与之保持一致。
 >
@@ -184,10 +184,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `PUT` `/_matrix/client/v1/rendezvous/{session_id}`
 
 #### `msc4388_rendezvous.rs` — 5 条 ✅派生表
-
-> 受配置开关 `experimental.msc4388_mode` 门控：默认 `off` 时 5 条路由**全部返回 404
-> `M_UNRECOGNIZED`**（路由已注册但服务关闭）；置为 `open` / `authenticated` 才真正服务。
-> `/versions` 中**没有** `io.element.msc4388` 宣告键，SDK 只能靠端点探测判断可用性。
 
 - `DELETE` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`
 - `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
@@ -2642,3 +2638,21 @@ bridge」，而不是「端点不存在」。errcode 与 `thirdparty/protocol/{p
 
 只有在部署了 AS bridge（`thirdparty/protocol` 能列出至少一个协议）之后，这四条才会返回真实结果。
 客户端遇到 `M_NOT_FOUND` 时的正确动作是提示用户/管理员配置 AS，而不是重试或判定版本过旧。
+
+### F.4 MSC4388 rendezvous 五条路由受开关门控（N-02，2026-11-25）
+
+> 本节写在「`## 附录`」之后，由 `gen_contract_doc.py` 原样保留（原因同 F.3：正文派生表只表达
+> 「已注册」，门控信息必须留在不会被重新生成覆盖的地方）。
+
+`msc4388_rendezvous.rs` 的 5 条路由（`/_matrix/client/unstable/io.element.msc4388/rendezvous…`）
+确实已注册，因此计入派生表与 ledger（970 条口径），但它们**受配置开关
+`experimental.msc4388_mode` 门控**（枚举取值小写）：
+
+| 取值 | 行为 |
+|---|---|
+| `off`（**默认**） | 5 条全部返回 **404 `M_UNRECOGNIZED`**（路由已注册，但服务关闭） |
+| `open` | 无需认证；`create_available` 恒为 `true` |
+| `authenticated` | 需要有效 access token，否则 403 `M_FORBIDDEN` |
+
+`/versions` 与 `/capabilities` 中**没有** `io.element.msc4388` 宣告键，客户端无法从发现面判断
+可用性，只能调用目标端点、以 404 判断不可用（SDK 侧对应端点探测）。
