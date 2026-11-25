@@ -127,13 +127,19 @@ COPY synapse-federation/Cargo.toml  ./synapse-federation/Cargo.toml
 COPY synapse-services/Cargo.toml    ./synapse-services/Cargo.toml
 COPY synapse-web/Cargo.toml         ./synapse-web/Cargo.toml
 COPY synapse-test-utils/Cargo.toml  ./synapse-test-utils/Cargo.toml
+# `synapse-alert-handler` 是第 9 个 workspace 成员（monitoring 栈的独立二进制）。
+# 漏掉它会让下面这层的 `cargo fetch --locked` 直接报
+# `failed to load manifest for workspace member /workspace/synapse-alert-handler`
+#（2026-11-25 实测：--no-cache 全量重建时暴露）。
+COPY synapse-alert-handler/Cargo.toml ./synapse-alert-handler/Cargo.toml
 COPY vendor/                       ./vendor/
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/workspace/target,sharing=locked \
     mkdir -p src src/bin synapse-common/src synapse-cache/src synapse-storage/src synapse-e2ee/src \
-             synapse-federation/src synapse-services/src synapse-web/src synapse-test-utils/src && \
+             synapse-federation/src synapse-services/src synapse-web/src synapse-test-utils/src \
+             synapse-alert-handler/src && \
     echo "fn main() {}" > src/main.rs && \
     echo "fn main() {}" > src/bin/healthcheck.rs && \
     echo "pub fn stub() {}" > synapse-common/src/lib.rs && \
@@ -144,9 +150,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     echo "pub fn stub() {}" > synapse-services/src/lib.rs && \
     echo "pub fn stub() {}" > synapse-web/src/lib.rs && \
     echo "pub fn stub() {}" > synapse-test-utils/src/lib.rs && \
+    echo "fn main() {}" > synapse-alert-handler/src/main.rs && \
     cargo fetch --locked && \
     rm -rf src/ synapse-common/src synapse-cache/src synapse-storage/src synapse-e2ee/src \
-           synapse-federation/src synapse-services/src synapse-web/src synapse-test-utils/src
+           synapse-federation/src synapse-services/src synapse-web/src synapse-test-utils/src \
+           synapse-alert-handler/src
 
 # 复制真正的源码 + 迁移脚本 + 启动脚本
 #
