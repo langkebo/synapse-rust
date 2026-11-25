@@ -239,6 +239,7 @@ members = [
     "synapse-services",
     "synapse-test-utils",
     "synapse-web",
+    "synapse-alert-handler",
 ]
 # `vendor/pastey` is a `[patch.crates-io]` fork (see the T-PASTE-PATCH note
 # below) and is intentionally NOT a workspace member. It must still be listed

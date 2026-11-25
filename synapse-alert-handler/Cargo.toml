@@ -1,0 +1,30 @@
+[package]
+name = "synapse-alert-handler"
+version.workspace = true
+edition = "2021"
+rust-version = "1.93.0"
+authors = ["Synapse Rust Team"]
+description = "Alertmanager webhook receiver for the monitoring stack"
+license = "AGPL-3.0-only"
+publish = false
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+
+# 刻意**不**继承 workspace 的 reqwest 默认 feature 集：那是 native-tls（openssl）。
+# 本 crate 是独立二进制，只发 HTTPS POST；用 rustls 能把 openssl 完全挡在告警接收器
+# 镜像之外（运行镜像因此不需要 libssl3，也不必为它跟 CVE）。版本仍是 0.12，
+# 与 workspace 一致，不会产生第二个 reqwest。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

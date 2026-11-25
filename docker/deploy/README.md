@@ -140,9 +140,8 @@ docker/deploy/
 │   ├── grafana.ini
 │   ├── dashboards/               # 预置面板 JSON
 │   └── provisioning/             # 数据源与面板自动装载
-├── alert-handler/                # 告警 webhook 接收器（Flask + gunicorn）
-│   ├── Dockerfile
-│   └── app.py
+├── alert-handler/                # 告警 webhook 接收器（Rust/axum，源码见 synapse-alert-handler/）
+│   └── Dockerfile
 ├── ssl/                          # TLS 证书（deploy.sh 自动生成）
 │   ├── cert.pem
 │   └── key.pem
