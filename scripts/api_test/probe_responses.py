@@ -466,7 +466,9 @@ def main() -> int:
 
     print(f"[probe] done: {summary}")
 
-    # 写 JSON
+    # 写 JSON（显式补结尾换行：仓库里的快照文件是带换行的，`json.dumps` 不带，
+    # 否则每次刷新都会留下一个只差文件末换行的 diff，被 pre-commit 的
+    # end-of-file-fixer 反复修正）
     OUTPUT_JSON.write_text(
         json.dumps(
             {
@@ -478,6 +480,7 @@ def main() -> int:
             ensure_ascii=False,
             default=str,
         )
+        + "\n"
     )
     print(f"[probe] wrote: {OUTPUT_JSON}")
 
