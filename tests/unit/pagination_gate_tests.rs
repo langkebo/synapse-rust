@@ -473,6 +473,80 @@ fn sliding_gate_require_names_a_registered_group() {
     }
 }
 
+/// Sliding-sync 门禁的 p95 阈值必须按**房间数分档**，且档位与 bench 的
+/// `SYNC_ROOM_COUNTS` 一一对应。
+///
+/// 为什么钉这条：`PerformanceConfig` 的 5000 ms 是**服务端在线告警**阈值，而本机实测
+/// 三档 manual_p95 最大值是 2.07 / 1.40 / 1.24 ms —— 拿 5000 ms 当回归门禁差三个数量级，
+/// 每房查询退化成 N+1 也推不红（PERF-11 的原判定）。分档后 10/100 房 10 ms、1000 房 20 ms，
+/// 余量降到 5–16 倍。
+///
+/// 两个失效模式都要拦住：
+/// ① bench 新增档位而门禁没跟 ⇒ 该档回退 `threshold_ms=5000`，等于没门禁；
+/// ② 某档阈值被写成 ≥ 5000 ⇒ 同上。
+#[test]
+fn sliding_gate_thresholds_are_tiered_per_room_count() {
+    let bench_src = fs::read_to_string(repo_root().join("benches/performance_sliding_sync_benchmarks.rs"))
+        .expect("sliding sync bench must be readable");
+
+    // `const SYNC_ROOM_COUNTS: [usize; 3] = [10, 100, 1000];`
+    // 取**最后**一个 `[` 才是数组字面量（前面还有 `[usize; 3]`）。
+    let line = bench_src
+        .lines()
+        .find(|line| line.contains("SYNC_ROOM_COUNTS") && line.contains('['))
+        .expect("bench 必须声明 SYNC_ROOM_COUNTS");
+    let open = line.rfind('[').expect("SYNC_ROOM_COUNTS 必须有数组字面量");
+    let close = line[open..].find(']').expect("SYNC_ROOM_COUNTS 数组必须闭合") + open;
+    let counts: Vec<u32> =
+        line[open + 1..close].split(',').filter_map(|item| item.trim().parse::<u32>().ok()).collect();
+    assert!(counts.len() >= 2, "至少要有两档才谈得上分档: {counts:?}");
+
+    let gate = fs::read_to_string(repo_root().join("scripts/ci/sliding_sync_perf_gate.sh"))
+        .expect("sliding sync gate script must be readable");
+    let tier_block =
+        gate.split_once("tier_threshold_ms()").map(|(_, rest)| rest).expect("门禁必须定义 tier_threshold_ms()");
+    let tier_block = tier_block.split_once("esac").map(|(body, _)| body).expect("tier_threshold_ms 必须有 case/esac");
+
+    for count in &counts {
+        let marker = format!("{count}) echo ");
+        let arm = tier_block
+            .lines()
+            .find(|line| line.trim_start().starts_with(&marker))
+            .unwrap_or_else(|| panic!("门禁缺少 rooms={count} 的阈值分支：bench 有该档，门禁没跟就会回退 5000ms"));
+        let threshold: u32 = arm
+            .trim()
+            .trim_start_matches(&marker)
+            .trim_end_matches(';')
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("rooms={count} 的阈值必须是整数: {arm}"));
+        assert!(
+            (1..5000).contains(&threshold),
+            "rooms={count} 的阈值 {threshold}ms 必须落在 (0, 5000) —— ≥5000 等于退回 \
+             PerformanceConfig 的在线告警阈值，N+1 回归推不红"
+        );
+    }
+
+    // 反向：门禁不能声明 bench 里不存在的档位（那条分支永远不命中，是死代码）。
+    let declared: Vec<u32> = tier_block
+        .lines()
+        .filter_map(|line| {
+            let digits: String = line.trim().chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() {
+                None
+            } else {
+                digits.parse().ok()
+            }
+        })
+        .collect();
+    for declared_count in declared {
+        assert!(
+            counts.contains(&declared_count),
+            "门禁声明了 rooms={declared_count} 的分支，但 bench 的 SYNC_ROOM_COUNTS 没有这一档: {counts:?}"
+        );
+    }
+}
+
 // =============================================================================
 // helpers
 // =============================================================================

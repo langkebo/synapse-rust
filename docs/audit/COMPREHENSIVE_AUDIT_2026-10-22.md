@@ -192,7 +192,7 @@
 | 编号 | 级别 | 一句话 | 为什么不做 |
 |---|---|---|---|
 | **CODE-10** | P2 | 生产 **533 行** `let _ =` / `unwrap_or_default()`（205 文件） | 大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
-| **PERF-11** | P3 | N+1 查询**剩 1 处**（原 3 处中 2 处已消除，风险可控） | 该路径已有 bench 组覆盖，但无测量指认它是热点 |
+| **PERF-11** | P3 | N+1 查询**剩 1 处**（原 3 处中 2 处已消除） | bench 已带 `required_state`、阈值已按房间数分档（2026-11-25），但**空库三档实测无梯度**（2.07 / 1.40 / 1.24 ms）⇒ 需真实数据才能判定是否热点 |
 | **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
 
 ## 0.3 复核历史（压缩）
@@ -558,17 +558,39 @@
   的 `sync_response` 走 `service.sync()` 全链路，`sliding_sync_p95_p99_latency` 出 p95/p99，
   由 `scripts/ci/sliding_sync_perf_gate.sh` 强制要求执行），但**没有任何一次测量指认它是热点**。
   批量取状态需要新的 storage API 并改变内存形状 ⇒ 按 §10.2「无测量依据不做」处理。
-- **2026-10-28 复核：逐房查询是条件性的，现有仪器也分辨不到它**（结论不变，理由写准）：
-  - 三条腿都**不是**固定每房 3 次 —— `build_required_state_events` 在 `required_state` 为 `None`
-    时直接返回空（0 次），否则走 `cached_room_state`（缓存未命中才 1 次）；`build_timeline`
-    在 `timeline_limit` 为 `None`/`0` 时返回空（0 次），否则每房 1 次；sticky 只在配置了
-    `sticky_event_storage` 时每房 1 次。典型形态是每房 1 次（timeline），不是 3 次。
-  - **bench 只覆盖 timeline 那条腿**：`build_initial_sync_request` 的 `required_state` 为 `None`，
-    `timeline_limit` 为 `Some(10)`，状态腿（缓存未命中时的那次查询）**从未进过 bench**。
-  - **门禁阈值没有分辨力**：`PerformanceConfig::default().sliding_sync_latency_threshold_ms = 5000`
-    而实测 p95 为 0.7–11ms（100 房）；500 房 × 每房数 ms 也够不到 5000ms ⇒ N+1 回归推不红门禁。
-  - 因此准确表述是「**仪器在、但只测了一条腿、阈值也分辨不到**」，不等于「测量证明它不是热点」。
-    要让这条变成"有据可改"，前置条件是：bench 带上 `required_state`，且阈值按房间数分档收紧。
+- **2026-10-28 复核：逐房查询是条件性的**（不是固定每房 3 次）：
+  - `build_required_state_events` 在 `required_state` 为 `None` 时直接返回空（0 次），
+    否则走 `cached_room_state`（缓存未命中才 1 次）；`build_timeline` 在 `timeline_limit`
+    为 `None`/`0` 时返回空（0 次），否则每房 1 次；sticky 只在配置了 `sticky_event_storage`
+    时每房 1 次。典型形态是**每房 1–2 次**，不是 3 次。
+- **2026-11-25 复核：两条前置条件都已就位，并跑出首轮实测**
+  - ✅ **bench 早已带 `required_state`**：`build_initial_sync_request` 传的是
+    `Some([m.room.name / topic / avatar / canonical_alias / join_rules / member($ME)])`，
+    并注释说明「`None` 会让 per-room required-state 查询从测量里消失」。
+    **上一版写的"`required_state` 为 `None`、状态腿从未进过 bench"是过期结论**。
+  - ✅ **阈值已按房间数分档**（本次）：`scripts/ci/sliding_sync_perf_gate.sh` 新增
+    `tier_threshold_ms()` —— `rooms=10/100 → 15ms`、`rooms=1000 → 25ms`，未知档位回退
+    `threshold_ms`（5000）。`benchmark_sync_p95_p99_latency` 的输出补了 `rooms=100`
+    （门禁靠它选档，缺了会静默回退 5000）。守护测试
+    `pagination_gate_tests::sliding_gate_thresholds_are_tiered_per_room_count` 双向钉住
+    「bench 档位 ↔ 门禁分支」；变异自证 2 条（阈值写 5000 ⇒ 红；删掉 100 档 ⇒ 红）。
+  - **首轮实测**（空库，本机，每档 30–50 个 manual 采样）：
+
+    | 档位 | manual_p95 最大值 | 稳定样本 | 门禁阈值 | 余量 |
+    |---|---|---|---|---|
+    | `rooms=10` | 2.07 ms | 0.9–1.7 ms | 15 ms | 7× |
+    | `rooms=100` | 1.40 ms | 0.6–1.6 ms | 15 ms | 11× |
+    | `rooms=1000` | 1.24 ms | 0.95–1.24 ms | 25 ms | 20× |
+
+  - **结论：空库下房间数 ×100，p95 几乎不变（2.07 → 1.24 ms）**。bench 用虚构 `room_id`，
+    每房查询全部 miss，总耗时被固定开销主导 ⇒ **N+1 在空库上测不出来**。所以现在的状态
+    不是"仪器不全"，而是"**仪器齐了、但没有带数据的量级**"。
+  - 要判定它是否热点，需要一份**真实规模数据**（≥100 房、每房有真实事件与状态）在预发或
+    CI 上重跑同一条 bench：只有当 `rooms=100/1000` 的 p95 相对 `rooms=10` 出现明显非线性
+    增长，才构成"有据可改"；否则继续按 §10.2「无测量依据不做」登记。
+  - 门禁里的三个阈值是**空库标定**。真实数据下若基线整体抬高，应先在预发重标三档，再用
+    `SLIDING_SYNC_P95_THRESHOLD_MS` 做临时对照，**不要直接放宽脚本里的表**（那会让门禁
+    失去分辨力，回到 5000ms 的老问题）。
 
 ### PERF-12 / MAINT-07（P3）`INDEXES.md` 与 SQL 的计数漂移（整份生成明确不做）
 

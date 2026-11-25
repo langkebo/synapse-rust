@@ -8,7 +8,7 @@
 # because no threshold gate existed.
 #
 # The benchmark prints `[perf]` log lines to stderr of the form:
-#   [perf] sliding_sync manual_p95_ms=12.34 manual_p99_ms=15.67 \
+#   [perf] sliding_sync rooms=100 manual_p95_ms=12.34 manual_p99_ms=15.67 \
 #          service_p95_ms=12.50 threshold_ms=5000
 #   [perf] sliding_sync_response rooms=100 manual_p95_ms=... \
 #          manual_p99_ms=... threshold_ms=5000 slow_requests=0 ...
@@ -19,9 +19,10 @@
 # Environment:
 #   BENCHMARK_DATABASE_URL            — Postgres URL (required; bench skips
 #                                        without it, which fails this gate)
-#   SLIDING_SYNC_P95_THRESHOLD_MS     — override p95 threshold (default:
-#                                        read from benchmark output, fallback
-#                                        5000ms = PerformanceConfig default)
+#   SLIDING_SYNC_P95_THRESHOLD_MS     — override p95 threshold for **all** tiers
+#                                        (default: per-room-count tier table below;
+#                                        unknown room counts fall back to the
+#                                        benchmark's own `threshold_ms` = 5000)
 #   SLIDING_SYNC_PERF_GATE_STRICT     — when `1`, a missing DB or missing
 #                                        `[perf]` lines fail the gate;
 #                                        when `0` (default), missing DB fails
@@ -148,7 +149,8 @@ SLIDING_SYNC_REQUIRE="p95_p99" \
 # 3) Parse `[perf]` lines for manual_p95_ms and threshold_ms.
 # ---------------------------------------------------------------------------
 # Extract lines like:
-#   [perf] sliding_sync manual_p95_ms=12.34 manual_p99_ms=15.67 service_p95_ms=12.50 threshold_ms=5000
+#   [perf] sliding_sync rooms=100 manual_p95_ms=12.34 manual_p99_ms=15.67 service_p95_ms=12.50 threshold_ms=5000
+#   `rooms=` 是分档键 —— 缺了它就只能回退到 threshold_ms（5000ms），等于没有分档。
 PERF_LINES=$(grep -E '^\[perf\] sliding_sync' "$BENCH_LOG" || true)
 
 if [ -z "$PERF_LINES" ]; then
@@ -167,8 +169,34 @@ echo "$PERF_LINES" | sed 's/^/      /'
 echo ""
 
 # ---------------------------------------------------------------------------
-# 4) Compare each sample's p95 against the threshold.
+# 4) Compare each sample's p95 against a **room-count-tiered** threshold.
+#
+# 为什么不再用统一的 `threshold_ms=5000`：那是 `PerformanceConfig` 的**服务端在线
+# 告警**阈值（抓"用户在等"的慢请求），拿来当回归门禁等于没有门禁 —— 2026-11-25
+# 本机实测（空库，每档 30–50 个 manual 采样）三档 manual_p95 最大值分别是
+# 2.07 / 1.40 / 1.24 ms，离 5000 ms 差三个数量级，每房查询退化成 N+1 也推不红
+# （这正是 PERF-11 的原判定）。
+#
+# ⚠️ 下面几个数是**空库标定**：bench 用虚构 `room_id`，查询全部 miss，测不出真实
+# 数据下的每房成本。真实数据需要在预发/CI 上重跑一轮再收紧。
+#
+# 取值依据（本机实测，2026-11-25）：
+#   * 稳定样本 ~0.9–1.6 ms/档；
+#   * **首条采样 5.2–5.7 ms**（连接池 + 查询计划预热），门禁是逐样本判、
+#     任一超标即红，所以阈值必须给冷启动留余量 ⇒ 取 15 ms（对首条 2.6×）。
+#   * 空库下 10/100/1000 三档实测没有梯度（2.07 / 1.40 / 1.24 ms）—— N+1 被
+#     固定开销淹没，这是 PERF-11 后半段「真实数据待标定」的原因。两档差异
+#     （15 vs 25）是给 1000 房留的余量，不是实测梯度。
 # ---------------------------------------------------------------------------
+tier_threshold_ms() {
+    case "$1" in
+        10) echo 15 ;;
+        100) echo 15 ;;
+        1000) echo 25 ;;
+        *) echo "" ;;
+    esac
+}
+
 FAILURES=0
 TOTAL=0
 
@@ -178,14 +206,22 @@ while IFS= read -r line; do
 
     # Extract manual_p95_ms value (float).
     P95=$(echo "$line" | sed -n 's/.*manual_p95_ms=\([0-9.]*\).*/\1/p')
-    # Extract threshold_ms value (integer).
+    # Extract threshold_ms value (integer, the in-service alert threshold).
     SAMPLE_THRESHOLD=$(echo "$line" | sed -n 's/.*threshold_ms=\([0-9]*\).*/\1/p')
+    # Extract room count — the tier key.
+    ROOMS=$(echo "$line" | sed -n 's/.*rooms=\([0-9]*\).*/\1/p')
+    TIER_THRESHOLD=$(tier_threshold_ms "${ROOMS:-}")
 
-    # Apply override if provided.
+    # Priority: explicit override > room-count tier > in-service threshold.
     if [ -n "$THRESHOLD_OVERRIDE" ]; then
         EFFECTIVE_THRESHOLD="$THRESHOLD_OVERRIDE"
+        THRESHOLD_SOURCE="override"
+    elif [ -n "$TIER_THRESHOLD" ]; then
+        EFFECTIVE_THRESHOLD="$TIER_THRESHOLD"
+        THRESHOLD_SOURCE="tier(rooms=${ROOMS})"
     else
         EFFECTIVE_THRESHOLD="${SAMPLE_THRESHOLD:-5000}"
+        THRESHOLD_SOURCE="in-service"
     fi
 
     if [ -z "$P95" ]; then
@@ -198,10 +234,10 @@ while IFS= read -r line; do
 
     # Compare floats with awk (bash has no float comparison).
     if awk "BEGIN {exit !($P95 > $EFFECTIVE_THRESHOLD)}"; then
-        echo "BREACH: p95=${P95}ms exceeds threshold=${EFFECTIVE_THRESHOLD}ms"
+        echo "BREACH: rooms=${ROOMS:-?} p95=${P95}ms exceeds threshold=${EFFECTIVE_THRESHOLD}ms [${THRESHOLD_SOURCE}]"
         FAILURES=$((FAILURES + 1))
     else
-        echo "OK: p95=${P95}ms within threshold=${EFFECTIVE_THRESHOLD}ms"
+        echo "OK: rooms=${ROOMS:-?} p95=${P95}ms within threshold=${EFFECTIVE_THRESHOLD}ms [${THRESHOLD_SOURCE}]"
     fi
 done <<<"$PERF_LINES"
 

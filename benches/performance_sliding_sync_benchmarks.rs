@@ -58,6 +58,13 @@ use synapse_storage::sliding_sync::{SlidingSyncListData, SlidingSyncRequest, Sli
 /// Room counts used to parameterise the sync response time benchmark.
 const SYNC_ROOM_COUNTS: [usize; 3] = [10, 100, 1000];
 
+/// `sliding_sync_p95_p99_latency` 用的固定房数。
+///
+/// 门禁脚本按 `[perf]` 行里的 `rooms=` 选阈值档位（`tier_threshold_ms`），
+/// 所以这个数必须**出现在输出行里**；只写在调用点会让门禁取不到档位、静默回退
+/// 到 5000ms（等于没有分档）。
+const P95_ROOM_COUNT: usize = 100;
+
 /// Number of iterations used by the manual p95/p99 latency collector.
 const LATENCY_SAMPLE_SIZE: usize = 50;
 
@@ -445,7 +452,7 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         let user_suffix = BENCH_USER_COUNTER.fetch_add(1, Ordering::SeqCst);
         let user_id = format!("@bench_p95_{user_suffix}:localhost");
         let device_id = "BENCHDEVICE".to_string();
-        let room_ids = generate_room_ids("p95", 100);
+        let room_ids = generate_room_ids("p95", P95_ROOM_COUNT);
 
         // Seed the connection.
         rt.block_on(async {
@@ -456,7 +463,7 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         let mut samples: Vec<f64> = Vec::with_capacity(LATENCY_SAMPLE_SIZE);
 
         b.iter(|| {
-            let request = build_initial_sync_request(100);
+            let request = build_initial_sync_request(P95_ROOM_COUNT);
             let started = Instant::now();
             let _ = rt.block_on(async { service.sync(&user_id, &device_id, request).await });
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -472,7 +479,7 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         let threshold = service.latency_threshold_ms();
         let service_p95 = service.sync_latency_p95_ms().unwrap_or(0.0);
         eprintln!(
-            "[perf] sliding_sync manual_p95_ms={p95:.2} manual_p99_ms={p99:.2} \
+            "[perf] sliding_sync rooms={P95_ROOM_COUNT} manual_p95_ms={p95:.2} manual_p99_ms={p99:.2} \
              service_p95_ms={service_p95:.2} threshold_ms={threshold}"
         );
     });
