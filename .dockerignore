@@ -134,6 +134,10 @@ docker/complement/
 .gstack/
 .workbuddy/
 .cursor/
+# git worktree 目录（见 `.gitignore` 的 `.worktrees/`）。本机实测 38GB，
+# 且位于仓库根 ⇒ 构建上下文是仓库根时会被整棵推给 daemon，
+# 与上面 `.claude/` 是同一条路径（上下文从十几 MB 膨胀到几十 GB）。
+.worktrees/
 
 # 仓库根目录的运行时数据: media 上传 / db 备份 / 签名密钥, 构建期完全不需要
 # (docker/ 里还有一份 docker/data/ 已排除; 这里排除的是仓库根 data/, 占 ~15MB)
