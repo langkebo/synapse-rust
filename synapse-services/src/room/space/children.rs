@@ -198,6 +198,26 @@ impl SpaceService {
         .await
     }
 
+    /// Filter space children down to the rooms `user_id` is allowed to see.
+    ///
+    /// The legacy hierarchy response used to echo every child row, so a
+    /// non-member could enumerate private child rooms (IDs, order, suggested
+    /// flags). Visibility is the same predicate the paginated v1 path applies.
+    pub async fn filter_visible_children(
+        &self,
+        children: &[SpaceChild],
+        user_id: Option<&str>,
+    ) -> Result<Vec<SpaceChild>, ApiError> {
+        let room_ids: Vec<String> = children.iter().map(|child| child.room_id.clone()).collect();
+        let visible = self
+            .space_storage
+            .filter_visible_rooms(&room_ids, user_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to filter visible space children", e))?;
+
+        Ok(children.iter().filter(|child| visible.contains(&child.room_id)).cloned().collect())
+    }
+
     /// See [`get_space_hierarchy_v1`].
     #[instrument(skip(self))]
     pub async fn get_space_hierarchy_v1(
@@ -229,7 +249,7 @@ impl SpaceService {
         }
 
         self.space_storage
-            .get_space_hierarchy_paginated(space_id, max_depth, suggested_only, limit, from)
+            .get_space_hierarchy_paginated(space_id, max_depth, suggested_only, limit, from, user_id)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get space hierarchy", e))
     }

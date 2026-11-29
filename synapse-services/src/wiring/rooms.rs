@@ -122,9 +122,17 @@ impl RoomSyncServices {
         // actually delivered to, instead of only being stored.
         let notification_push_storage = Arc::new(synapse_storage::push::PushStorage::new(infra.pool.clone()));
         let local_server_name = infra.config.server.get_server_name().to_string();
+        // P-2: the delivery path must use the same gateway policy as
+        // registration (`POST /pushers/set` validates `data.url` against
+        // `push.gateway_allowlist`).
+        let push_gateway_config = crate::push::gateway::PushGatewayConfig {
+            allowlist: infra.config.push.gateway_allowlist.clone(),
+            ..Default::default()
+        };
         let http_pusher = Arc::new(crate::push::http_pusher::HttpPusher::new(
             notification_push_storage.clone(),
             local_server_name.clone(),
+            &push_gateway_config,
         ));
         let notifying_writer_inner = notifying_writer_inner.with_notification_recorder(Arc::new(
             crate::notification_pipeline::NotificationPipeline::new(notification_push_storage, local_server_name)

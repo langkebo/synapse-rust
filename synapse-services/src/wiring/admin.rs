@@ -190,7 +190,7 @@ impl AdminServices {
         let push_notification_service = match config.push.push_gateway_url.as_deref() {
             Some(url) => {
                 match crate::push::gateway::validate_push_gateway_url(url, &config.push.gateway_allowlist).await {
-                    Ok(()) => {
+                    Ok(_) => {
                         let gateway_config = crate::push::gateway::PushGatewayConfig {
                             allowlist: config.push.gateway_allowlist.clone(),
                             ..Default::default()

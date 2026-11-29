@@ -20,9 +20,83 @@ use tracing::{debug, error, info};
 /// scheme / address checks, so a self-hosted LAN or `http` gateway can be used
 /// on purpose. An empty slice keeps the strict public-`https`-only policy.
 ///
+/// The checks above need no network access and are also exposed on their own as
+/// [`validate_push_gateway_url_syntax`] for callers that only persist the URL.
+///
+/// Returns the resolved addresses of `host` so the caller can pin them on the
+/// actual request. Without pinning the host would be resolved a second time at
+/// connect time, which lets an attacker answer with a public IP for this check
+/// and an internal IP for the request (DNS rebinding). An allowlisted host that
+/// does not resolve yet yields an empty list (the address policy is waived).
+///
 /// Returns `ApiError::bad_request` for malformed URLs, `ApiError::forbidden`
-/// for SSRF-blocked hosts (distinguish for client UX).
-pub async fn validate_push_gateway_url(url: &str, allowlist: &[String]) -> Result<(), ApiError> {
+/// for SSRF-blocked hosts or names that fail to resolve (distinguish for client
+/// UX).
+pub async fn validate_push_gateway_url(url: &str, allowlist: &[String]) -> Result<Vec<IpAddr>, ApiError> {
+    let CheckedGatewayUrl { host, port, allowlisted } = check_gateway_url_syntax(url, allowlist)?;
+
+    // 4) Resolve the host exactly once and hand the addresses back for pinning.
+    // B15: `to_socket_addrs` is a blocking resolver call; run it on the blocking
+    // pool so it never stalls the async runtime. The URL's own port is used so
+    // the pinned socket address matches the request (an allowlisted gateway may
+    // live on a non-443 port).
+    //
+    // Resolution failure is now fatal for non-allowlisted hosts: without a
+    // verified address there is nothing to pin, and the request would fall back
+    // to a second, attacker-controlled lookup (DNS rebinding). An allowlisted
+    // host is the explicit opt-out of the address policy, so it may resolve
+    // later; it then yields an empty pin list and uses the no-redirect client.
+    let host_owned = host.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        std::net::ToSocketAddrs::to_socket_addrs(&(host_owned.as_str(), port))
+            .map(|addrs| addrs.map(|a| a.ip()).collect::<Vec<IpAddr>>())
+    })
+    .await
+    .map_err(|e| ApiError::internal_with_cause("push gateway DNS lookup task failed", e))?;
+
+    let resolved = match resolved {
+        Ok(addrs) if !addrs.is_empty() => addrs,
+        Ok(_) | Err(_) if allowlisted => return Ok(Vec::new()),
+        Ok(_) => return Err(ApiError::forbidden(format!("push gateway host did not resolve: {host}"))),
+        Err(e) => {
+            return Err(ApiError::forbidden(format!("push gateway host could not be resolved: {host}: {e}")));
+        }
+    };
+
+    if allowlisted {
+        return Ok(resolved);
+    }
+    for ip in &resolved {
+        if is_blocked_ip(ip) {
+            return Err(ApiError::forbidden(format!("push gateway host resolves to blocked address: {ip}")));
+        }
+    }
+
+    Ok(resolved)
+}
+
+/// A gateway URL that passed the network-free half of
+/// [`validate_push_gateway_url`].
+struct CheckedGatewayUrl {
+    /// Host to hand to the resolver (IPv6 brackets stripped).
+    host: String,
+    port: u16,
+    allowlisted: bool,
+}
+
+/// PUSH-01: The non-network half of [`validate_push_gateway_url`] — scheme,
+/// IP-literal and localhost-style name checks.
+///
+/// Pusher registration only *persists* the URL, so it uses this variant: a DNS
+/// lookup there would make `POST /pushers` fail whenever the gateway's resolver
+/// is temporarily unavailable, and would resolve on every registration. The
+/// address policy is still enforced at delivery time by
+/// [`validate_push_gateway_url`], which resolves once and pins the result.
+pub fn validate_push_gateway_url_syntax(url: &str, allowlist: &[String]) -> Result<(), ApiError> {
+    check_gateway_url_syntax(url, allowlist).map(|_| ())
+}
+
+fn check_gateway_url_syntax(url: &str, allowlist: &[String]) -> Result<CheckedGatewayUrl, ApiError> {
     if url.is_empty() {
         return Err(ApiError::bad_request("push gateway url is empty"));
     }
@@ -38,50 +112,25 @@ pub async fn validate_push_gateway_url(url: &str, allowlist: &[String]) -> Resul
     let Some(host) = host else {
         return Err(ApiError::bad_request("push gateway url missing host"));
     };
-    if allowlisted {
-        return Ok(());
-    }
-
     // 2) IP literal — push gateways should be DNS-named for cert rotation.
     // `url::Url::host_str()` returns the bracketed form `[::1]` for IPv6, so the
     // brackets are stripped before parsing to catch both IPv4 and IPv6 literals.
     let ip_host = synapse_common::security::strip_ipv6_brackets(host);
-    if let Ok(ip) = ip_host.parse::<IpAddr>() {
-        return Err(ApiError::forbidden(format!("push gateway host is IP literal: {ip}")));
+    if !allowlisted && ip_host.parse::<IpAddr>().is_ok() {
+        return Err(ApiError::forbidden(format!("push gateway host is IP literal: {ip_host}")));
     }
 
     // 3) Name-based blocklist for localhost/loopback variants
     let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+    if !allowlisted && (lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local")) {
         return Err(ApiError::forbidden(format!("push gateway host not allowed: {host}")));
     }
 
-    // 4) Resolve hostname → IP, block private/loopback/link-local ranges.
-    // B15: `to_socket_addrs` is a blocking resolver call; run it on the blocking
-    // pool so it never stalls the async runtime. Resolution failure is
-    // non-fatal — the TLS handshake surfaces it at request time (we don't
-    // pre-reject gateways with flaky DNS at config/persist time).
-    //
-    // Note: this is a defense-in-depth check. The real protection is
-    // gateway-side firewall + the fact that `data.url` is server-controlled
-    // at the user input level (set_pusher already requires auth).
-    let host_owned = ip_host.to_string();
-    let resolved: Result<Vec<IpAddr>, _> = tokio::task::spawn_blocking(move || {
-        std::net::ToSocketAddrs::to_socket_addrs(&(host_owned.as_str(), 443u16))
-            .map(|addrs| addrs.map(|a| a.ip()).collect())
+    Ok(CheckedGatewayUrl {
+        host: ip_host.to_string(),
+        port: parsed.port_or_known_default().unwrap_or(443),
+        allowlisted,
     })
-    .await
-    .unwrap_or_else(|_| Ok(Vec::new()));
-
-    if let Ok(addrs) = resolved {
-        for ip in addrs {
-            if is_blocked_ip(&ip) {
-                return Err(ApiError::forbidden(format!("push gateway host resolves to blocked address: {ip}")));
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// PUSH-01: Whether `host[:port]` is covered by the configured allowlist.
@@ -248,20 +297,26 @@ impl Default for PushGatewayConfig {
 /// The `PushGateway` struct.
 #[derive(Debug)]
 pub struct PushGateway {
+    /// Fallback client used when there is no address to pin (allowlisted host
+    /// that did not resolve at validation time). It never follows redirects.
     client: Client,
+    timeout: Duration,
     allowlist: Vec<String>,
 }
 
 impl PushGateway {
     /// See [`new`].
     pub fn new(config: &PushGatewayConfig) -> Self {
-        let client = Client::builder().timeout(Duration::from_secs(config.timeout_secs)).build().unwrap_or_else(|e| {
-            // F-1: builder 失败不再静默退化，记录 warn 并回退共享默认 client
-            tracing::warn!(error = %e, "Failed to build push gateway HTTP client, using shared default");
-            synapse_common::http_client::default_client()
-        });
-
-        Self { client, allowlist: config.allowlist.clone() }
+        let timeout = Duration::from_secs(config.timeout_secs);
+        Self {
+            // PUSH-01: reqwest follows up to 10 redirects by default. A gateway
+            // that answers `302 Location: http://169.254.169.254/...` would
+            // bypass the URL check entirely, so redirects are disabled here and
+            // on the per-request pinned client.
+            client: synapse_common::http_client::no_redirect_client_with_timeout(timeout),
+            timeout,
+            allowlist: config.allowlist.clone(),
+        }
     }
 
     /// See [`send_notification`].
@@ -274,12 +329,21 @@ impl PushGateway {
         // defense — reject http://, IP literals, localhost, private/link-local
         // ranges (cloud metadata at 169.254.169.254). `push.gateway_allowlist`
         // is the explicit, opt-in escape hatch for self-hosted LAN gateways.
-        validate_push_gateway_url(gateway_url, &self.allowlist).await?;
+        //
+        // The verified addresses are pinned onto the request so the connection
+        // goes to exactly the IPs that passed the check (no TOCTOU / DNS
+        // rebinding between validation and connect).
+        let pinned_ips = validate_push_gateway_url(gateway_url, &self.allowlist).await?;
+        let client = if pinned_ips.is_empty() {
+            self.client.clone()
+        } else {
+            synapse_common::http_client::pinned_client_for_url(gateway_url, &pinned_ips, self.timeout, true)
+                .map_err(|e| ApiError::internal(format!("Failed to build pinned push gateway client: {e}")))?
+        };
 
         info!(has_gateway_url = !gateway_url.is_empty(), "Sending notification to push gateway");
 
-        let response = self
-            .client
+        let response = client
             .post(gateway_url)
             .header("Content-Type", "application/json")
             .json(notification)
@@ -424,8 +488,10 @@ mod tests {
     //   - localhost / .local
     //   - hosts resolving to loopback / link-local / private / multicast
     //
-    // Acceptance: https://push.example.com and https://push.example.com:8443
-    // pass; everything malicious fails.
+    // Acceptance: a resolvable public https host passes and returns its
+    // addresses for pinning; everything malicious fails. A host that does not
+    // resolve is rejected (fail-closed) — see the DNS-rebinding note on the
+    // validator.
 
     #[tokio::test]
     async fn test_validate_push_gateway_url_rejects_empty() {
@@ -444,7 +510,7 @@ mod tests {
             "data:text/plain,foo",
         ] {
             let err = match validate_push_gateway_url(bad, &[]).await {
-                Ok(()) => panic!("{bad} should be rejected, got ok"),
+                Ok(_) => panic!("{bad} should be rejected, got ok"),
                 Err(e) => e,
             };
             let msg = err.to_string();
@@ -460,7 +526,7 @@ mod tests {
         for bad in ["https://1.2.3.4", "https://127.0.0.1", "https://0.0.0.0", "https://[::1]", "https://[2001:db8::1]"]
         {
             let err = match validate_push_gateway_url(bad, &[]).await {
-                Ok(()) => panic!("{bad} should be rejected, got ok"),
+                Ok(_) => panic!("{bad} should be rejected, got ok"),
                 Err(e) => e,
             };
             let msg = err.to_string();
@@ -485,11 +551,23 @@ mod tests {
 
     #[tokio::test]
     async fn test_validate_push_gateway_url_accepts_legitimate_https() {
-        // Use a real, widely-resolving DNS name with a non-default port
-        // to ensure both scheme + host checks pass cleanly.
-        validate_push_gateway_url("https://push.example.com:8443/path", &[])
+        // `example.com` is guaranteed to resolve in any environment with DNS.
+        // The non-default port must be used for the lookup, and the resolved
+        // addresses are returned so the sender can pin them.
+        let ips = validate_push_gateway_url("https://example.com:8443/path", &[])
             .await
             .expect("legitimate https URL must be accepted");
+        assert!(!ips.is_empty(), "a resolvable host must yield addresses to pin");
+    }
+
+    #[tokio::test]
+    async fn test_validate_push_gateway_url_rejects_unresolvable_host() {
+        // RFC 2606 reserves `.invalid`: it can never resolve. Rejecting here is
+        // what prevents a second, attacker-controlled lookup at connect time.
+        let err = validate_push_gateway_url("https://push.example.invalid/notify", &[])
+            .await
+            .expect_err("unresolvable host must be rejected");
+        assert!(err.to_string().contains("resolve"), "got: {err}");
     }
 
     #[tokio::test]
@@ -506,5 +584,25 @@ mod tests {
 
         // A different host is still rejected by the default policy.
         assert!(validate_push_gateway_url("http://other.internal:8080/notify", &allowlist).await.is_err());
+    }
+
+    #[test]
+    fn test_validate_push_gateway_url_syntax_needs_no_dns() {
+        // Registration only persists the URL, so the syntax variant must pass
+        // without resolving — including hosts that can never resolve.
+        validate_push_gateway_url_syntax("https://push.example.invalid/notify", &[])
+            .expect("unresolvable-but-syntactically-valid hosts are persisted");
+        validate_push_gateway_url_syntax("https://push.example.com/_matrix/push/v1/notify", &[])
+            .expect("valid https url must pass");
+
+        // The SSRF-relevant syntactic checks still apply.
+        assert!(validate_push_gateway_url_syntax("http://push.example.com", &[]).is_err());
+        assert!(validate_push_gateway_url_syntax("https://169.254.169.254/latest", &[]).is_err());
+        assert!(validate_push_gateway_url_syntax("https://localhost/notify", &[]).is_err());
+
+        // Allowlisted hosts remain the explicit escape hatch.
+        let allowlist = vec!["gw.internal:8080".to_string()];
+        validate_push_gateway_url_syntax("http://gw.internal:8080/_matrix/push/v1/notify", &allowlist)
+            .expect("allowlisted http gateway must pass the syntax check");
     }
 }

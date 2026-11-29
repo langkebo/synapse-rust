@@ -671,3 +671,58 @@ fn ssrf_accepts_hostname_with_hyphens_and_numbers() {
     // Out-of-range octet: also does NOT parse as IPv4 — must pass.
     assert!(validate_federation_host_not_ssrf("999.999.999.999").is_ok());
 }
+
+// ----------------------------------------------------------------------
+// M-1: 联邦目标必须在任何网络 I/O 之前完成格式 / 端口校验
+// ----------------------------------------------------------------------
+
+#[test]
+fn parse_host_port_handles_dns_ipv6_and_explicit_ports() {
+    assert_eq!(parse_host_port("example.com"), Some(("example.com".to_string(), DEFAULT_FEDERATION_PORT)));
+    assert_eq!(parse_host_port("example.com:443"), Some(("example.com".to_string(), 443)));
+    assert_eq!(parse_host_port("[2001:db8::1]:8448"), Some(("2001:db8::1".to_string(), 8448)));
+    assert_eq!(parse_host_port("[2001:db8::1]"), Some(("2001:db8::1".to_string(), DEFAULT_FEDERATION_PORT)));
+    // 畸形输入必须 fail-closed，而不是被 `unwrap_or` 悄悄修正成 8448。
+    assert_eq!(parse_host_port("example.com:abc"), None);
+    assert_eq!(parse_host_port("[::1"), None);
+}
+
+#[test]
+fn federation_destination_accepts_standard_ports_and_dns_names() {
+    assert!(validate_federation_destination("matrix.org", 8448).is_ok());
+    assert!(validate_federation_destination("matrix.org", 443).is_ok());
+    assert!(validate_federation_destination("a-b.s1.example.com", 8448).is_ok());
+}
+
+#[test]
+fn federation_destination_rejects_non_federation_ports() {
+    for port in [0u16, 22, 80, 8080, 65535] {
+        let err = validate_federation_destination("matrix.org", port).unwrap_err();
+        assert!(err.contains("port"), "port {port} must be rejected: got {err}");
+    }
+}
+
+#[test]
+fn federation_destination_rejects_non_dns_characters() {
+    // 这些字符能把恶意 `m.server` 拼成别的 URL（`//`、`@`、`?`、`#`）或注入
+    // 端口/路径，必须在联网前拒绝。
+    for host in ["", "evil host", "matrix.org/evil", "user@matrix.org", "matrix.org?x=1", "matrix.org#frag"] {
+        assert!(
+            validate_federation_destination(host, 8448).is_err(),
+            "host {host:?} must be rejected as a federation destination"
+        );
+    }
+    let too_long = "a".repeat(256);
+    assert!(validate_federation_destination(&too_long, 8448).is_err(), "over-long host must be rejected");
+}
+
+#[test]
+fn resolve_server_rejects_non_federation_port_without_network() {
+    // M-1: 显式 `host:port` 分支只做纯格式校验，不触发 DNS —— 离线也应稳定拒绝。
+    let (rt, client) = create_test_client();
+    let err = rt.block_on(client.resolve_server("example.com:22")).expect_err("non-federation port must be blocked");
+    assert!(err.to_string().contains("port"), "error should mention the rejected port: {err}");
+
+    let err = rt.block_on(client.resolve_server("example.com:abc")).expect_err("malformed port must be blocked");
+    assert!(err.to_string().contains("invalid federation server name"), "error should flag malformed authority: {err}");
+}

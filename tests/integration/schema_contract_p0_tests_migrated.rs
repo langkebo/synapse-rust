@@ -1530,8 +1530,18 @@ async fn test_schema_contract_space_children_and_hierarchy_query_and_write_read_
     assert!(!recursive[1].is_space);
     assert_eq!(recursive[1].depth, 1);
 
+    // The hierarchy hides children the viewer cannot see. Give the leaf room a
+    // public `rooms` row so `root_member` (not a member of the leaf) may see it;
+    // the private-room exclusion itself is covered by
+    // `api_space_routes_tests::hierarchy_hides_child_rooms_the_caller_cannot_see`.
+    sqlx::query("INSERT INTO rooms (room_id, created_ts, is_public) VALUES ($1, 0, TRUE) ON CONFLICT DO NOTHING")
+        .bind(&leaf_room_id)
+        .execute(&*pool)
+        .await
+        .expect("Failed to insert leaf room fixture");
+
     let paginated = storage
-        .get_space_hierarchy_paginated(&root_space.space_id, 3, false, Some(1), None)
+        .get_space_hierarchy_paginated(&root_space.space_id, 3, false, Some(1), None, Some(&root_member))
         .await
         .expect("Failed to query paginated space hierarchy");
     assert_eq!(paginated.rooms.len(), 1);

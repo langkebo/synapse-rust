@@ -21,7 +21,13 @@ use synapse_common::config::worker::InstanceLocationConfig;
 use tower::ServiceExt;
 
 /// Shared secret the test app's `replication_http_auth_middleware` expects.
-const WORKER_SECRET: &str = "test_worker_secret";
+///
+/// Must not be a value published in this repository (`test_worker_secret` and
+/// friends): W-1 makes `validate_replication_http_secret` reject those in every
+/// build mode, including the non-strict validation this topology endpoint runs.
+/// `#[cfg(test)]` cannot exempt integration tests — they link the dependency
+/// crates compiled without `cfg(test)` — so the fixture itself has to be strong.
+const WORKER_SECRET: &str = "4c1f8a3b5d7e90261f8c3a5e7b9d2046";
 
 /// Every stream writer route this build can express. Kept as a literal here so
 /// a stream silently disappearing from the response fails the test.

@@ -18,7 +18,11 @@ use synapse_rust::worker::heartbeat::collect_load_stats;
 use tower::ServiceExt;
 
 /// Shared secret the test app's `replication_http_auth_middleware` expects.
-const WORKER_SECRET: &str = "test_worker_secret";
+///
+/// Not `test_worker_secret`: W-1 rejects repository-published values in every
+/// build mode, and `#[cfg(test)]` exemptions do not reach integration tests
+/// (they link dependencies built without `cfg(test)`).
+const WORKER_SECRET: &str = "4c1f8a3b5d7e90261f8c3a5e7b9d2046";
 
 /// Columns asserted on both the raw row and the statistics API.
 const LOAD_STATS_COLUMNS: &str = "cpu_usage, memory_usage, active_connections, \

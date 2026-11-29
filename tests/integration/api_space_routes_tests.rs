@@ -264,6 +264,81 @@ async fn test_space_children_hierarchy_suite_keeps_nested_chain_verified() {
     assert_eq!(parents_json[0]["room_id"], child_space_room_id);
 }
 
+/// A caller who can see a public space must not learn about private child rooms
+/// through either hierarchy endpoint (room IDs, ordering, suggested flags).
+#[tokio::test]
+async fn hierarchy_hides_child_rooms_the_caller_cannot_see() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+
+    let owner_token = register_user(&app, "space_hier_owner").await;
+    let outsider_token = register_user(&app, "space_hier_outsider").await;
+
+    let root_room_id = create_room(&app, &owner_token, "Hierarchy Visibility Root").await;
+    let private_child_room_id = create_room(&app, &owner_token, "Hierarchy Visibility Private Child").await;
+
+    // Public root space: the outsider is allowed to see the space itself.
+    let root_space = create_space(
+        &app,
+        &owner_token,
+        &root_room_id,
+        json!({
+            "room_id": root_room_id,
+            "name": "Hierarchy Visibility Root",
+            "join_rule": "public",
+            "visibility": "public",
+            "is_public": true
+        }),
+    )
+    .await;
+    let root_space_id = root_space["space_id"].as_str().unwrap().to_string();
+    // Child room is `private_chat` created by the owner: the outsider is not a member.
+    add_child(&app, &owner_token, &root_room_id, &private_child_room_id, false).await;
+
+    for path in [
+        format!("/_matrix/client/v1/spaces/{root_space_id}/hierarchy/v1?max_depth=3"),
+        format!("/_matrix/client/v1/spaces/{root_space_id}/hierarchy"),
+    ] {
+        let request = Request::builder()
+            .method("GET")
+            .uri(&path)
+            .header("Authorization", format!("Bearer {outsider_token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+
+        let body = axum::body::to_bytes(response.into_body(), 16384).await.unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["rooms"].as_array().map(Vec::len),
+            Some(0),
+            "private child room leaked into rooms for {path}: {json}"
+        );
+        if json.get("children").is_some() {
+            assert_eq!(
+                json["children"].as_array().map(Vec::len),
+                Some(0),
+                "private child room leaked into children for {path}: {json}"
+            );
+        }
+    }
+
+    // The owner is joined to the child room and must still receive it.
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/client/v1/spaces/{root_space_id}/hierarchy/v1?max_depth=3"))
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 16384).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["rooms"][0]["room_id"], private_child_room_id);
+}
+
 #[tokio::test]
 async fn test_space_membership_state_suite_keeps_invite_join_leave_closure_verified() {
     let Some(app) = super::setup_fresh_test_app().await else {

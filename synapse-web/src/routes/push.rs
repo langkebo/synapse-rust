@@ -259,19 +259,23 @@ async fn set_pusher(
         kind.unwrap_or_else(|| if body.data.is_some() { "http".to_string() } else { "null".to_string() });
 
     if kind != "null" {
-        // PUSH-01: When user registers an http-kind pusher, the `data.url` is
-        // the gateway our server will POST notifications to. Validate it
-        // for SSRF before persisting: reject IP literals, localhost, private
-        // ranges, and non-https schemes. Mirrors the runtime check inside
-        // `PushGateway::send_notification` (defense in depth — protects even
-        // if a future code path bypasses the gateway helper).
-        if kind == "http" {
-            if let Some(url) = body.data.as_ref().and_then(|d| d.get("url")).and_then(|u| u.as_str()) {
-                synapse_services::push::gateway::validate_push_gateway_url(url, &ctx.config.push.gateway_allowlist)
-                    .await?;
-            }
+        // PUSH-01: when a pusher carries `data.url`, that URL is an address the
+        // server may POST notifications to. Validate it for SSRF before
+        // persisting — regardless of `kind`, so a custom kind cannot be used to
+        // store a private/metadata URL that a future delivery path might pick
+        // up. Mirrors the runtime check inside `PushGateway::send_notification`
+        // (defense in depth — protects even if a future code path bypasses the
+        // gateway helper).
+        //
+        // Registration only persists the URL, so the network-free variant is
+        // used here; `PushGateway::send_notification` re-validates, resolves and
+        // pins the address right before any request is sent.
+        if let Some(url) = body.data.as_ref().and_then(|d| d.get("url")).and_then(|u| u.as_str()) {
+            synapse_services::push::gateway::validate_push_gateway_url_syntax(url, &ctx.config.push.gateway_allowlist)?;
         }
 
+        // `kind` itself stays open: Matrix allows arbitrary kind strings, and
+        // only `kind == "http"` is read by the delivery query today.
         let created_ts: i64 = ctx
             .client_push_service
             .upsert_pusher(synapse_services::client_push_service::UpsertPusherRequest {

@@ -299,7 +299,7 @@ const MISSING_REPLICATION_SECRET: &str =
 const KNOWN_WEAK_REPLICATION_SECRETS: &[&str] = &[
     "CHANGE_ME",                      // docker/deploy/.env.example placeholder
     "worker_replication_secret_2026", // this crate's test fixture value
-    "test_worker_secret",             // integration-test fixture
+    "test_worker_secret",             // former integration-test fixture; still worth catching if copied
 ];
 
 /// Validate the worker HTTP replication secret.
@@ -316,8 +316,12 @@ const KNOWN_WEAK_REPLICATION_SECRETS: &[&str] = &[
 ///
 /// * The **presence** check always applies: both switches on with neither `secret`
 ///   nor `secret_path` cannot authenticate anything.
-/// * The **strength** checks (known-public values, minimum length) apply only when
-///   `strict`: dev/test fixtures legitimately use short placeholders.
+/// * The **known-public value** check also always applies. These values are
+///   published in this repository, so any deployment using one has an
+///   unauthenticated replication surface — a `cargo build` (debug) binary must
+///   not start with one just because `strict` is false. This is the W-1 fix.
+/// * The **minimum length** check applies only when `strict`: dev/test fixtures
+///   legitimately use short values that are not published anywhere.
 pub fn validate_replication_http_secret(config: &WorkerConfig, strict: bool) -> Result<(), String> {
     if !config.enabled || !config.replication.http.enabled {
         // The surface is not mounted at all, so there is nothing to protect.
@@ -329,18 +333,20 @@ pub fn validate_replication_http_secret(config: &WorkerConfig, strict: bool) -> 
         return Err(MISSING_REPLICATION_SECRET.to_string());
     }
 
-    if !strict {
-        return Ok(());
-    }
-
     let secret = match (&http.secret, &http.secret_path) {
         (Some(secret), _) => secret.clone(),
-        (None, Some(path)) => std::fs::read_to_string(path).map_err(|error| {
-            format!(
-                "worker.replication.http.secret_path '{path}' cannot be read ({error}); \
-                 the replication surface would reject every request"
-            )
-        })?,
+        (None, Some(path)) => match std::fs::read_to_string(path) {
+            Ok(secret) => secret,
+            Err(error) if strict => {
+                return Err(format!(
+                    "worker.replication.http.secret_path '{path}' cannot be read ({error}); \
+                     the replication surface would reject every request"
+                ));
+            }
+            // Non-strict (dev/debug): the file is missing, so there is no value
+            // to inspect for placeholders. Length is not enforced here either.
+            Err(_) => return Ok(()),
+        },
         // 上面那道 presence 检查刚拒绝过这一组。**返回 Err 而不是 `unreachable!()`**：
         // 类型上这条臂是可达的（两个 Option 都 None），只是逻辑上先被挡掉了；
         // 写成 panic 就等于把「配置缺失」在执行期变成一次 abort —— 而且它发生在**启动路径**上，
@@ -354,6 +360,15 @@ pub fn validate_replication_http_secret(config: &WorkerConfig, strict: bool) -> 
     // unreachable — a check that can never fire. Matching is by substring so that a
     // placeholder padded to satisfy the length rule ("CHANGE_ME" + digits) is still
     // caught; a real random secret containing these literals is not a realistic risk.
+    //
+    // W-1: this runs in *both* modes. `strict` no longer gates it, because a debug
+    // build deployed by accident is exactly the case the check exists for.
+    //
+    // A `#[cfg(test)]` exemption cannot express "allow fixtures": the integration
+    // tests that drive the real router link this crate compiled *without* `cfg(test)`,
+    // so only this crate's own unit tests would ever see the exemption. The test
+    // fixtures therefore use unpublished strong values instead (see
+    // `tests/integration/api_worker_*_tests.rs`).
     if let Some(weak) = KNOWN_WEAK_REPLICATION_SECRETS.iter().find(|weak| secret.contains(**weak)) {
         return Err(format!(
             "worker.replication.http secret contains the known placeholder/test value '{weak}'. \
@@ -361,6 +376,9 @@ pub fn validate_replication_http_secret(config: &WorkerConfig, strict: bool) -> 
              (replication positions, event stream, worker/task state) is effectively \
              unauthenticated. Generate a random secret, e.g. `openssl rand -hex 32`."
         ));
+    }
+    if !strict {
+        return Ok(());
     }
     if secret.len() < MIN_REPLICATION_SECRET_LEN {
         return Err(format!(
@@ -493,9 +511,13 @@ mod tests {
 
     #[test]
     fn replication_secret_validation_is_lenient_outside_strict_mode() {
-        // Dev/test fixtures legitimately use short placeholders; strict mode is what
-        // a release build selects.
-        assert!(validate_replication_http_secret(&http_config(Some("test_worker_secret")), false).is_ok());
+        // Dev/test fixtures may use short values... as long as they are not
+        // published in the repository.
+        assert!(validate_replication_http_secret(&http_config(Some("short-dev-secret")), false).is_ok());
+        // W-1: published values are rejected in every build mode.
+        let error = validate_replication_http_secret(&http_config(Some("test_worker_secret")), false)
+            .expect_err("published placeholder must be rejected even when non-strict");
+        assert!(error.contains("known placeholder"), "{error}");
     }
 
     #[test]

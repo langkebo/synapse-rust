@@ -19,6 +19,13 @@ mod upload;
 /// eviction never affects correctness—only how often a scan happens.
 const MAX_FILE_NAME_CACHE_ENTRIES: usize = 4096;
 
+/// MEDIA-01 / M-3：缩略图输出单边上限。
+///
+/// 即使请求方传入 10000×10000，输出也收敛到 2048×2048（人眼可辨阈值 + 防 CPU /
+/// 内存 / 磁盘耗尽）。缓存文件名同样必须用这个收敛后的值 —— 否则
+/// `?width=1999999999` 这类请求会为每个不同数字生成一份独立的磁盘文件。
+const MAX_THUMB_OUTPUT_DIMENSION: u32 = 2048;
+
 /// The `ThumbnailMethod` enum.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ThumbnailMethod {
@@ -303,6 +310,11 @@ impl MediaService {
     ) -> Result<Vec<u8>, ApiError> {
         Self::validate_media_id(media_id)?;
         let thumbnail_method = ThumbnailMethod::from_str(method).map_err(ApiError::bad_request)?;
+        // M-3: 先收敛尺寸再拼缓存键。生成阶段本来就会 clamp，但文件名曾用未收敛的
+        // 原始请求值 ⇒ 每个不同的超大 width/height 都会留下一个独立文件（磁盘耗尽）。
+        // 下界 1 防止 `width=0` 产生退化尺寸的文件名与解码路径。
+        let width = width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        let height = height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
         // Cache key includes animated flag to distinguish animated vs static thumbnails
         // Animated thumbnails use .webp extension, static use .jpg
         let (animated_suffix, output_ext) = if animated { ("_animated", "webp") } else { ("", "jpg") };
@@ -359,8 +371,9 @@ impl MediaService {
     /// queryable index of what has been generated, so failures are logged and
     /// swallowed — a request must never fail because the index is unwritable.
     ///
-    /// `width` / `height` are the requested dimensions (identical to the cache
-    /// key and the file name), not the clamped output size; see
+    /// `width` / `height` are the clamped request dimensions (identical to the
+    /// cache key and the file name), not the decoded output size (which
+    /// `Scale` may shrink to preserve aspect ratio); see
     /// [`AdminMediaStorage::upsert_thumbnail`].
     async fn register_thumbnail(
         &self,
@@ -454,13 +467,10 @@ impl MediaService {
         // Synapse's conservative max_image_pixels upper bound.
         const MAX_IMAGE_DIMENSION: u32 = 8192;
 
-        // MEDIA-01 (P1): Thumbnail output size limit. Even if client requests 10000×10000,
-        // cap to 2048×2048 (human visual threshold + prevent CPU/memory/disk exhaustion).
-        // Rendered size = target_width * target_height pixels, 2048² ≈ 4.2MP,
-        // keeping JPEG output < 2MB while preserving detail.
-        const MAX_THUMB_OUTPUT_DIMENSION: u32 = 2048;
-        let target_width = target_width.min(MAX_THUMB_OUTPUT_DIMENSION);
-        let target_height = target_height.min(MAX_THUMB_OUTPUT_DIMENSION);
+        // MEDIA-01: 输出尺寸收敛到 MAX_THUMB_OUTPUT_DIMENSION（2048² ≈ 4.2MP，
+        // JPEG < 2MB）。缓存键在 `get_thumbnail` 已用同一常量收敛，两处必须一致。
+        let target_width = target_width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        let target_height = target_height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
 
         // Phase 1/2: Animated thumbnail support
         // When animated=true and source is animated (GIF/WebP):
@@ -535,10 +545,9 @@ impl MediaService {
         // Review #1: Decompression bomb protection
         const MAX_IMAGE_DIMENSION: u32 = 8192;
 
-        // MEDIA-01 (P1): Thumbnail output size limit
-        const MAX_THUMB_OUTPUT_DIMENSION: u32 = 2048;
-        let target_width = target_width.min(MAX_THUMB_OUTPUT_DIMENSION);
-        let target_height = target_height.min(MAX_THUMB_OUTPUT_DIMENSION);
+        // MEDIA-01: 与静态路径共用同一输出尺寸上限。
+        let target_width = target_width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        let target_height = target_height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
 
         // Decode all frames from source (GIF or WebP)
         let frames = Self::decode_all_frames(image_data, MAX_IMAGE_DIMENSION)?;
@@ -1253,6 +1262,34 @@ mod tests {
 
         let result_pdf = service.upload_media("@user:example.com", content, "application/pdf", None).await;
         assert!(result_pdf.is_ok());
+    }
+
+    #[tokio::test]
+    async fn thumbnail_cache_key_uses_clamped_dimensions() {
+        // M-3: `?width=999999&height=999999` 必须落到 2048×2048 的同一缓存文件，
+        // 而不是每个不同的超大数字都新建一份（磁盘耗尽）。
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let media_path = temp_dir.path().to_str().unwrap();
+        let service = MediaService::new(media_path, None, "test.server").await;
+
+        let img = image::RgbImage::from_pixel(64, 64, image::Rgb([10u8, 20, 30]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        service.upload_media_with_id("@u:test.server", "m3clamp", &png, "image/png", None).await.unwrap();
+
+        let first = service.get_thumbnail("test.server", "m3clamp", 999_999, 999_999, "scale", false).await.unwrap();
+        assert!(!first.is_empty());
+
+        let expected = service.thumbnail_path.join("m3clamp_2048x2048_scale.jpg");
+        assert!(expected.exists(), "cache file must use clamped dimensions: {expected:?}");
+        assert!(
+            !service.thumbnail_path.join("m3clamp_999999x999999_scale.jpg").exists(),
+            "unclamped dimensions must never appear in a file name"
+        );
+
+        // 同一收敛键的第二个请求必须命中缓存。
+        let second = service.get_thumbnail("test.server", "m3clamp", 2048, 2048, "scale", false).await.unwrap();
+        assert_eq!(first, second);
     }
 
     #[tokio::test]

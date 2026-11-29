@@ -1,5 +1,6 @@
 use super::{AppState, AuthenticatedUser};
 use crate::routes::context::E2eeRoomContext;
+use crate::routes::extractors::BackupId;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::RoomId;
@@ -170,7 +171,7 @@ async fn get_all_backup_versions(
 async fn get_backup_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let backup = ctx.e2ee_backup_service.get_backup(&auth_user.user_id, &version).await?;
 
@@ -195,7 +196,7 @@ async fn get_backup_version(
 async fn update_backup_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
     MatrixJson(body): MatrixJson<UpdateBackupVersionBody>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     if let Err(e) = body.validate() {
@@ -215,7 +216,7 @@ async fn update_backup_version(
 async fn delete_backup_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let backup = ctx.e2ee_backup_service.get_backup(&auth_user.user_id, &version).await?;
 
@@ -306,7 +307,7 @@ async fn get_room_keys_all(
 async fn get_room_keys_all_legacy(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     read_all_rooms(&ctx, &auth_user.user_id, &version).await
 }
@@ -427,7 +428,7 @@ async fn put_room_keys_all(
 async fn put_room_keys_all_legacy(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
     MatrixJson(body): MatrixJson<RoomKeysBody>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     write_all_rooms(&ctx, &auth_user.user_id, &version, body).await
@@ -540,7 +541,7 @@ async fn delete_room_keys_all(
 async fn delete_room_keys_all_legacy(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     delete_all_rooms_impl(&ctx, &auth_user.user_id, &version).await
 }
@@ -647,7 +648,7 @@ async fn recover_keys(
 async fn get_recovery_progress(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let progress = ctx.e2ee_backup_service.get_recovery_progress(&auth_user.user_id, &version).await?;
 
@@ -658,7 +659,7 @@ async fn get_recovery_progress(
 async fn verify_backup(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let verification = ctx.e2ee_backup_service.verify_backup(&auth_user.user_id, &version).await?;
 
@@ -763,7 +764,7 @@ async fn export_keys(
 async fn export_keys_by_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let backup_keys = ctx.e2ee_backup_service.get_keys_for_version(&auth_user.user_id, &version).await?;
 
@@ -857,7 +858,7 @@ async fn import_keys(
 async fn import_keys_by_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath(version): MatrixPath<RoomId>,
+    MatrixPath(version): MatrixPath<BackupId>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, synapse_common::error::ApiError> {
     let room_keys = body

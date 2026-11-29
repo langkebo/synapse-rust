@@ -58,6 +58,10 @@ const SHUTDOWN_BROADCAST_CAPACITY: usize = 3;
 /// Fallback for [`ServerConfig::federation_retry_max_count`] when config is 0.
 const FEDERATION_RETRY_MAX_COUNT: u64 = 5;
 
+/// M-3: 缩略图缓存保留天数。缩略图是可再生的派生数据，超过该天数的变体只会
+/// 占用磁盘；`cleanup_old_thumbnails` 会同时删除文件与索引行，下次请求时按需重建。
+const THUMBNAIL_RETENTION_DAYS: u64 = 30;
+
 /// Fallback for [`ServerConfig::drain_timeout_secs`] when config is 0.
 const DRAIN_TIMEOUT_SECS: u64 = 30;
 
@@ -653,6 +657,11 @@ impl SynapseServer {
                                     if let Err(e) = media_service.purge_media_cache(cutoff_ts).await {
                                         ::tracing::warn!("Local media cleanup failed: {}", e);
                                     }
+                                }
+                                // M-3: `cleanup_old_thumbnails` 此前全仓无调用者，缩略图
+                                // 目录只增不减。与媒体清理同一节奏（约每 60 个 tick）执行。
+                                if let Err(e) = media_service.cleanup_old_thumbnails(THUMBNAIL_RETENTION_DAYS).await {
+                                    ::tracing::warn!("Thumbnail cleanup failed: {}", e);
                                 }
                             }
                             federation_retry_counter += 1;
@@ -1527,15 +1536,13 @@ fn append_prometheus_gauge(output: &mut String, name: &str, help: &str, value: f
 /// Startup gate for the worker HTTP replication secret.
 ///
 /// `validate_replication_http_secret` returns `Ok` unless the surface is mounted
-/// (`worker.enabled && worker.replication.http.enabled`) and enforces the strength
-/// policy (minimum length, known-published values) only in `strict` mode. Strength is
-/// a release-only requirement because dev/test configs legitimately use short
-/// fixtures.
+/// (`worker.enabled && worker.replication.http.enabled`). Published placeholder
+/// values are rejected in **every** build mode (W-1); only the minimum-length
+/// requirement is release-only, because dev/test configs legitimately use short
+/// but unpublished fixtures.
 ///
 /// Kept as a named helper rather than inlined in the bootstrap path so the
-/// build-mode policy is unit-testable: writing `cfg!(debug_assertions)` here
-/// (inverted) would silently disable the gate in production, and only a test that
-/// runs in debug mode can catch that.
+/// policy is unit-testable.
 fn worker_replication_secret_check(worker: &synapse_common::config::worker::WorkerConfig) -> Result<(), String> {
     synapse_common::config::worker::validate_replication_http_secret(worker, !cfg!(debug_assertions))
 }
@@ -1570,22 +1577,20 @@ mod tests {
         assert!(error.contains("neither worker.replication.http.secret"), "{error}");
     }
 
-    // `cfg`-gated rather than asserted inside: `cargo test --release` runs with
-    // `debug_assertions` off, where the check below legitimately rejects the fixture.
+    // W-1: a debug build (e.g. `cargo build` artifact deployed by accident) must
+    // not start with a value that is published in this repository.
     #[cfg(debug_assertions)]
     #[test]
-    fn worker_replication_secret_check_does_not_use_strict_mode_in_debug_builds() {
-        // Guards against inverting the build-mode switch: if this helper read
-        // `cfg!(debug_assertions)` (or hard-coded `true`), the repository's own
-        // fixtures would make every developer's server refuse to start. The tests
-        // that prove the *release* branch rejects these values live next to
-        // `validate_replication_http_secret` in `synapse-common` (they pass `strict`
-        // explicitly, which is why the parameter exists).
+    fn worker_replication_secret_check_rejects_published_values_in_debug_builds() {
         let mut config = synapse_common::config::worker::WorkerConfig { enabled: true, ..Default::default() };
         config.replication.http.enabled = true;
-        config.replication.http.secret = Some("test_worker_secret".to_string());
 
-        assert!(worker_replication_secret_check(&config).is_ok());
+        for weak in ["test_worker_secret", "CHANGE_ME", "worker_replication_secret_2026"] {
+            config.replication.http.secret = Some(weak.to_string());
+            let error = worker_replication_secret_check(&config)
+                .expect_err("published placeholder must be fatal even in debug builds");
+            assert!(error.contains("known placeholder"), "{weak}: {error}");
+        }
     }
 
     #[test]

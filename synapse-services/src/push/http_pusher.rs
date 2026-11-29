@@ -27,12 +27,17 @@ pub struct HttpPusher {
 
 impl HttpPusher {
     /// Builds the dispatcher for a server whose local users are `@localpart:<server_name>`.
-    pub fn new(push_storage: Arc<PushStorage>, local_server_name: impl Into<String>) -> Self {
-        Self {
-            push_storage,
-            gateway: PushGateway::new(&PushGatewayConfig::default()),
-            local_server_name: local_server_name.into(),
-        }
+    ///
+    /// `gateway_config` must be the same `push.gateway_allowlist` /
+    /// `push.timeout` the registration path validates against. Building it from
+    /// `PushGatewayConfig::default()` here would let a pusher pass registration
+    /// (configured allowlist) and then be refused at delivery (empty allowlist).
+    pub fn new(
+        push_storage: Arc<PushStorage>,
+        local_server_name: impl Into<String>,
+        gateway_config: &PushGatewayConfig,
+    ) -> Self {
+        Self { push_storage, gateway: PushGateway::new(gateway_config), local_server_name: local_server_name.into() }
     }
 
     /// 把事件投递给房间内所有启用的 HTTP pusher（best-effort）。
@@ -90,7 +95,16 @@ impl HttpPusher {
 }
 
 fn is_local_user(user_id: &str, server_name: &str) -> bool {
-    user_id.ends_with(&format!(":{server_name}"))
+    // Matrix user IDs are `@localpart:servername`. Matching on a raw suffix
+    // (`":example.com"`) would accept malformed IDs such as `@a:x:example.com`
+    // as local; parse the structure first and compare the server segment.
+    let Some(rest) = user_id.strip_prefix('@') else {
+        return false;
+    };
+    match rest.split_once(':') {
+        Some((localpart, server)) => !localpart.is_empty() && server == server_name,
+        None => false,
+    }
 }
 
 /// `data.url`，客户端没登记或类型不对时返回 `None`。
@@ -199,5 +213,10 @@ mod tests {
         assert!(is_local_user("@bob:example.com", "example.com"));
         assert!(!is_local_user("@bob:other.example.com", "example.com"));
         assert!(!is_local_user("@bob:example.com.evil", "example.com"));
+        // Malformed IDs must not be treated as local just because they end
+        // with the server name.
+        assert!(!is_local_user("@a:x:example.com", "example.com"));
+        assert!(!is_local_user("bob:example.com", "example.com"));
+        assert!(!is_local_user("@:example.com", "example.com"));
     }
 }

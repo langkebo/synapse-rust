@@ -9,6 +9,15 @@ use synapse_services::ServiceContainer;
 use synapse_web::routes::state::AppState;
 use tower::ServiceExt;
 
+/// 测试应用里 `replication_http_auth_middleware` 期望的共享密钥。
+///
+/// **不能用 `test_worker_secret` 之类的公开占位值**：W-1 之后
+/// `validate_replication_http_secret` 在**任何构建模式**下都会拒绝仓库里公开过的值
+/// （它是 worker 复制面的唯一凭据，公开值等于认证绕过）。`#[cfg(test)]` 豁免也救不了
+/// 集成测试 —— 它们链接的是未开启 `cfg(test)` 的依赖库，只有 crate 自身的单测能看到
+/// 该 cfg。所以这里用一个 32 字节十六进制值：满足 release 的长度规则，且不在仓库别处出现。
+const WORKER_REPLICATION_SECRET: &str = "4c1f8a3b5d7e90261f8c3a5e7b9d2046";
+
 /// 发请求并返回 `(状态码, 响应体)`。
 ///
 /// **2026-10-24（审计 TEST-02）**：本文件原先只断言状态码，于是"401 但 errcode 不是
@@ -48,7 +57,7 @@ async fn setup_test_app_with_replication_secret() -> Option<(axum::Router, Strin
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).worker.enabled = true;
     super::config_mut(&mut container).worker.replication.http.enabled = true;
-    super::config_mut(&mut container).worker.replication.http.secret = Some("test_worker_secret".to_string());
+    super::config_mut(&mut container).worker.replication.http.secret = Some(WORKER_REPLICATION_SECRET.to_string());
     super::config_mut(&mut container).worker.replication.http.secret_path = None;
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
@@ -113,7 +122,7 @@ async fn test_worker_endpoints_require_replication_secret_when_enabled() {
     );
 
     // ③ 正确凭据 ⇒ 200 且响应体是 `{status:"ok"}`
-    let (status, body) = send(&app, heartbeat_request(&worker_id, Some("test_worker_secret"))).await;
+    let (status, body) = send(&app, heartbeat_request(&worker_id, Some(WORKER_REPLICATION_SECRET))).await;
     assert_eq!(status, StatusCode::OK, "正确 secret 必须被接受；实际 body = {body}");
     assert_eq!(
         body["status"], "ok",
@@ -142,7 +151,7 @@ async fn test_worker_body_endpoints_are_not_mounted_when_replication_http_disabl
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).worker.enabled = true;
     super::config_mut(&mut container).worker.replication.http.enabled = false;
-    super::config_mut(&mut container).worker.replication.http.secret = Some("test_worker_secret".to_string());
+    super::config_mut(&mut container).worker.replication.http.secret = Some(WORKER_REPLICATION_SECRET.to_string());
     super::config_mut(&mut container).worker.replication.http.secret_path = None;
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
@@ -184,7 +193,7 @@ async fn test_admin_worker_endpoints_still_require_admin_jwt() {
     let request = Request::builder()
         .method("GET")
         .uri("/_synapse/worker/v1/workers")
-        .header("x-synapse-worker-secret", "test_worker_secret")
+        .header("x-synapse-worker-secret", WORKER_REPLICATION_SECRET)
         .body(Body::empty())
         .unwrap();
     assert_error(

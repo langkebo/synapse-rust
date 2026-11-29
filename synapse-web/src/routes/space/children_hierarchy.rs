@@ -74,14 +74,18 @@ pub(super) async fn get_space_hierarchy(
 ) -> Result<impl IntoResponse, ApiError> {
     let max_depth = query.max_depth.unwrap_or(1).clamp(1, 10);
 
-    with_visible_space(ctx, space_id.to_string(), auth_user, |ctx, space, _auth_user| async move {
+    with_visible_space(ctx, space_id.to_string(), auth_user, |ctx, space, auth_user| async move {
         let hierarchy = ctx.space_service.get_space_hierarchy(&space.space_id, max_depth).await?;
 
-        let rooms = ctx.space_service.build_hierarchy_rooms(&hierarchy.children).await;
+        // Only echo children the caller may see; otherwise the hierarchy leaks
+        // private child room IDs/order to anyone who can see the parent space.
+        let children =
+            ctx.space_service.filter_visible_children(&hierarchy.children, auth_user.user_id.as_deref()).await?;
+        let rooms = ctx.space_service.build_hierarchy_rooms(&children).await;
 
         let response = SpaceHierarchyResponse {
             space: SpaceResponse::from(hierarchy.space),
-            children: json_vec_from::<_, SpaceChildResponse>(hierarchy.children).0,
+            children: json_vec_from::<_, SpaceChildResponse>(children).0,
             members: json_vec_from::<_, SpaceMemberResponse>(hierarchy.members).0,
             rooms,
         };

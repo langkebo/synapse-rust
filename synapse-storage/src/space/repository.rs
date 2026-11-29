@@ -774,6 +774,69 @@ impl SpaceStorage {
         Ok(())
     }
 
+    /// Which of `room_ids` is `user_id` allowed to see?
+    ///
+    /// MSC2946/space hierarchy must not leak rooms the caller cannot see. A room
+    /// is visible when any of these holds:
+    ///
+    /// * the user is joined/invited (`room_memberships`), or
+    /// * the room is public (`rooms.is_public`), or
+    /// * its history is `world_readable`, or
+    /// * for child spaces, the space is public or the user is a joined member.
+    ///
+    /// `user_id == None` (anonymous caller) only matches the public/world-readable
+    /// branches. Unknown room IDs stay invisible (fail-closed).
+    pub async fn filter_visible_rooms(
+        &self,
+        room_ids: &[String],
+        user_id: Option<&str>,
+    ) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+        if room_ids.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+
+        let rows = sqlx::query_as::<_, (String,)>(
+            r#"
+            SELECT c.room_id
+            FROM unnest($1::text[]) AS c(room_id)
+            WHERE
+                EXISTS (
+                    SELECT 1 FROM spaces s
+                    WHERE (s.space_id = c.room_id OR s.room_id = c.room_id)
+                      AND (
+                          COALESCE(s.is_public, FALSE)
+                          OR EXISTS (
+                              SELECT 1 FROM space_members sm
+                              WHERE sm.space_id = s.space_id
+                                AND sm.user_id = $2
+                                AND sm.membership = 'join'
+                          )
+                      )
+                )
+                OR EXISTS (
+                    SELECT 1 FROM rooms r
+                    WHERE r.room_id = c.room_id
+                      AND (
+                          COALESCE(r.is_public, FALSE)
+                          OR r.history_visibility = 'world_readable'
+                          OR EXISTS (
+                              SELECT 1 FROM room_memberships rm
+                              WHERE rm.room_id = r.room_id
+                                AND rm.user_id = $2
+                                AND rm.membership IN ('join', 'invite')
+                          )
+                      )
+                )
+            "#,
+        )
+        .bind(room_ids)
+        .bind(user_id)
+        .fetch_all(&*self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|(room_id,)| room_id).collect())
+    }
+
     /// See [`get_space_hierarchy_paginated`].
     pub async fn get_space_hierarchy_paginated(
         &self,
@@ -782,9 +845,16 @@ impl SpaceStorage {
         suggested_only: bool,
         limit: Option<i32>,
         from: Option<&str>,
+        viewer: Option<&str>,
     ) -> Result<SpaceHierarchyResponse, sqlx::Error> {
         let limit = limit.unwrap_or(100);
-        let all_children = self.get_recursive_hierarchy(space_id, max_depth, suggested_only).await?;
+        let mut all_children = self.get_recursive_hierarchy(space_id, max_depth, suggested_only).await?;
+
+        // Filter before pagination: filtering a page after the fact would return
+        // short/empty pages and a `next_batch` that points into hidden rooms.
+        let room_ids: Vec<String> = all_children.iter().map(|c| c.room_id.clone()).collect();
+        let visible = self.filter_visible_rooms(&room_ids, viewer).await?;
+        all_children.retain(|child| visible.contains(&child.room_id));
 
         let start_index = if let Some(from_token) = from {
             all_children.iter().position(|c| c.room_id == from_token).unwrap_or(0)

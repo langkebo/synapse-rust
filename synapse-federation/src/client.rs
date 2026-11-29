@@ -7,6 +7,7 @@ use ed25519_dalek::SigningKey as DalekSigningKey;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use synapse_common::current_timestamp_millis;
@@ -160,6 +161,11 @@ fn validate_remote_server_keys(keys: &ServerKeys, expected_server: &str) -> Resu
 }
 
 const DEFAULT_FEDERATION_PORT: u16 = 8448;
+
+/// M-1: 允许的联邦目标端口。Matrix 默认联邦端口是 8448，经 TLS 终止在 443 的
+/// 部署由 `.well-known` 委派到 443；其它端口一律拒绝 —— `server_name` 由房间别名
+/// 或 `?via=` 参数控制，攻击者不应能把它指到内部主机的任意端口。
+const ALLOWED_FEDERATION_PORTS: [u16; 2] = [443, DEFAULT_FEDERATION_PORT];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// The `ServerKeys` type.
@@ -549,6 +555,63 @@ pub(crate) fn validate_federation_host_not_ssrf(host: &str) -> Result<(), String
     Ok(())
 }
 
+/// M-1: `host[:port]` 拆解，支持 `.well-known` 的 IPv6 方括号形式。
+///
+/// 端口缺省为 [`DEFAULT_FEDERATION_PORT`]；显式端口必须能解析为 `u16`，否则
+/// 返回 `None` 让调用方 fail-closed（不再像旧实现那样 `unwrap_or` 成 8448 ——
+/// 那会把 `host:abc` 这类畸形输入悄悄"修正"成一个可连接的目标）。
+fn parse_host_port(authority: &str) -> Option<(String, u16)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let close = rest.find(']')?;
+        let host = rest[..close].to_string();
+        let after = &rest[close + 1..];
+        if after.is_empty() {
+            return Some((host, DEFAULT_FEDERATION_PORT));
+        }
+        let port = after.strip_prefix(':')?.parse().ok()?;
+        return Some((host, port));
+    }
+    match authority.rfind(':') {
+        Some(pos) => Some((authority[..pos].to_string(), authority[pos + 1..].parse().ok()?)),
+        None => Some((authority.to_string(), DEFAULT_FEDERATION_PORT)),
+    }
+}
+
+/// M-1: 纯同步的目标格式校验（不做 DNS）。
+///
+/// 覆盖 `server_name`、`.well-known` 返回的 `m.server`、以及显式 `host:port`
+/// 三条来源：拒绝 IP 字面量（沿用 F-04）、非 DNS 字符（防止把 `//`、`@`、`?`
+/// 之类塞进 URL）、超长主机名、以及非联邦端口。
+///
+/// 之所以不在这里做 DNS：`resolve_server` 的 `host:port` 分支必须在离线测试里
+/// 可用；需要解析的场景走 [`resolve_federation_destination`]。
+fn validate_federation_destination(host: &str, port: u16) -> Result<(), String> {
+    validate_federation_host_not_ssrf(host)?;
+    if host.is_empty() {
+        return Err("M-1: empty federation host not allowed".to_string());
+    }
+    if host.len() > 255 {
+        return Err("M-1: federation host longer than 255 bytes not allowed".to_string());
+    }
+    if !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
+        return Err(format!("M-1: federation host contains characters not allowed in a DNS name: {host}"));
+    }
+    if !ALLOWED_FEDERATION_PORTS.contains(&port) {
+        return Err(format!("M-1: federation port {port} not allowed (expected 443 or 8448)"));
+    }
+    Ok(())
+}
+
+/// M-1: 目标格式校验 + DNS 解析，并要求解析出的**每个**地址都在 SSRF 黑名单外。
+///
+/// 返回已验证的 IP 集合，供调用方钉扎进 HTTP client（"校验用的地址 == 连接用的
+/// 地址"），从而消除校验与连接之间的 DNS rebinding 窗口。解析失败或结果为空时
+/// fail-closed。
+fn resolve_federation_destination(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
+    validate_federation_destination(host, port)?;
+    synapse_common::security::resolve_host_checked(host, &synapse_common::security::ssrf_blacklist())
+}
+
 /// The `FederationClient` type.
 pub struct FederationClient {
     http_client: Client,
@@ -661,43 +724,38 @@ impl FederationClient {
             }
         }
 
-        let resolved = if server_name.starts_with('[') {
-            if let Some(close) = server_name.find(']') {
-                let host = server_name[1..close].to_string();
-                let port = if close + 1 < server_name.len() && server_name[close + 1..].starts_with(':') {
-                    server_name[close + 2..].parse().unwrap_or(DEFAULT_FEDERATION_PORT)
-                } else {
-                    DEFAULT_FEDERATION_PORT
-                };
-                ResolvedServer { server_name: server_name.to_string(), host, port }
-            } else {
-                ResolvedServer {
-                    server_name: server_name.to_string(),
-                    host: server_name.to_string(),
-                    port: DEFAULT_FEDERATION_PORT,
-                }
-            }
-        } else if let Some(colon_pos) = server_name.rfind(':') {
-            let host = server_name[..colon_pos].to_string();
-            let port = server_name[colon_pos + 1..].parse().unwrap_or(DEFAULT_FEDERATION_PORT);
+        // M-1: `server_name` 来自房间别名 / `?via=`，是攻击者可控输入，任何网络
+        // I/O 之前必须先校验。三条来源分别处理：
+        //  1. 显式 `host[:port]`：纯格式校验（IP 字面量、字符集、端口白名单），不联网；
+        //  2. `.well-known` 委派：请求**发出前**做 DNS 黑名单校验并钉扎 IP；
+        //  3. 无委派回退：`server_name` 已在第 2 步通过 DNS 校验。
+        let resolved = if server_name.starts_with('[') || server_name.rfind(':').is_some() {
+            let Some((host, port)) = parse_host_port(server_name) else {
+                return Err(FederationClientError::ServerBlocked(format!(
+                    "M-1: invalid federation server name {server_name}"
+                )));
+            };
+            validate_federation_destination(&host, port)
+                .map_err(|reason| FederationClientError::ServerBlocked(format!("{reason} (host={host})")))?;
             ResolvedServer { server_name: server_name.to_string(), host, port }
         } else {
-            self.resolve_via_well_known(server_name).await.unwrap_or_else(|| ResolvedServer {
-                server_name: server_name.to_string(),
-                host: server_name.to_string(),
-                port: DEFAULT_FEDERATION_PORT,
-            })
+            match self.resolve_via_well_known(server_name).await {
+                Ok(Some(resolved)) => resolved,
+                Ok(None) => {
+                    validate_federation_destination(server_name, DEFAULT_FEDERATION_PORT).map_err(|reason| {
+                        FederationClientError::ServerBlocked(format!("{reason} (host={server_name})"))
+                    })?;
+                    ResolvedServer {
+                        server_name: server_name.to_string(),
+                        host: server_name.to_string(),
+                        port: DEFAULT_FEDERATION_PORT,
+                    }
+                }
+                Err(reason) => {
+                    return Err(FederationClientError::ServerBlocked(format!("{reason} (host={server_name})")));
+                }
+            }
         };
-
-        // F-04: After resolving the server_name via well-known / fallback, the
-        // resulting host may still be an IP literal (e.g. `server_name =
-        // "192.168.1.1:8448"` or a delegated `m.server` of `10.0.0.1:443`).
-        // Both must be rejected as potential SSRF targets — Matrix federation
-        // is expected to use DNS-resolved hostnames, not IP literals, as
-        // destination servers.
-        if let Err(reason) = validate_federation_host_not_ssrf(&resolved.host) {
-            return Err(FederationClientError::ServerBlocked(format!("{} (host={})", reason, resolved.host)));
-        }
 
         {
             let mut cache = self.server_resolution_cache.write().await;
@@ -711,29 +769,38 @@ impl FederationClient {
         Ok(resolved)
     }
 
-    async fn resolve_via_well_known(&self, server_name: &str) -> Option<ResolvedServer> {
+    /// M-1: 拉取 `m.server` 委派，但在请求**发出之前**校验目标，并把 DNS 结果
+    /// 钉扎进 HTTP client（禁止重定向），消除"先请求、后校验"的 SSRF 窗口以及
+    /// 校验/连接之间的 DNS rebinding。
+    ///
+    /// 返回 `Err` 表示 `server_name` 本身不是合法联邦目标（调用方不得回退到它）；
+    /// `Ok(None)` 表示没有可用委派，走直连 8448 的默认路径。
+    async fn resolve_via_well_known(&self, server_name: &str) -> Result<Option<ResolvedServer>, String> {
+        let verified_ips = resolve_federation_destination(server_name, 443)?;
+
         let url = format!("https://{server_name}/.well-known/matrix/server");
-        let client = http_client::client_with_timeout(Duration::from_secs(WELL_KNOWN_TIMEOUT_SECS));
+        let client = http_client::pinned_client_for_url(
+            &url,
+            &verified_ips,
+            Duration::from_secs(WELL_KNOWN_TIMEOUT_SECS),
+            true,
+        )?;
 
-        let response = client.get(&url).send().await.ok()?;
+        let Ok(response) = client.get(&url).send().await else { return Ok(None) };
         if !response.status().is_success() {
-            return None;
+            return Ok(None);
         }
 
-        let body: serde_json::Value = response.json().await.ok()?;
-        let delegated = body.get("m.server")?.as_str()?.to_string();
+        let Ok(body) = response.json::<serde_json::Value>().await else { return Ok(None) };
+        let Some(delegated) = body.get("m.server").and_then(|v| v.as_str()) else { return Ok(None) };
 
-        if let Some(colon_pos) = delegated.rfind(':') {
-            let host = delegated[..colon_pos].to_string();
-            let port = delegated[colon_pos + 1..].parse().ok()?;
-            Some(ResolvedServer { server_name: server_name.to_string(), host, port })
-        } else {
-            Some(ResolvedServer {
-                server_name: server_name.to_string(),
-                host: delegated,
-                port: DEFAULT_FEDERATION_PORT,
-            })
+        // 委派结果同样由对端控制：先校验（含 DNS 黑名单）再交给调用方 ——
+        // 它随后会真的连过去。不合法就当作"没有委派"，回退到已校验的 server_name。
+        let Some((host, port)) = parse_host_port(delegated) else { return Ok(None) };
+        if resolve_federation_destination(&host, port).is_err() {
+            return Ok(None);
         }
+        Ok(Some(ResolvedServer { server_name: server_name.to_string(), host, port }))
     }
 
     fn build_url(resolved: &ResolvedServer, path: &str) -> String {

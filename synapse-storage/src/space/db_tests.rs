@@ -840,7 +840,7 @@ async fn test_get_space_hierarchy_paginated_no_children() {
     let space = storage.create_space(request).await.unwrap();
 
     let response = storage
-        .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(10), None)
+        .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(10), None, None)
         .await
         .expect("get_space_hierarchy_paginated should succeed");
     assert!(response.rooms.is_empty(), "no children means no rooms in hierarchy");
@@ -871,8 +871,14 @@ async fn test_get_space_hierarchy_paginated_with_from() {
     };
     let space = storage.create_space(request).await.unwrap();
 
-    // Add two child rooms (non-space children, so build_hierarchy_room returns a default room)
+    // Add two child rooms (non-space children, so build_hierarchy_room returns a default room).
+    // The hierarchy filters children by visibility, so give them public `rooms` rows.
     for child_room in [&child_room_1, &child_room_2] {
+        sqlx::query("INSERT INTO rooms (room_id, created_ts, is_public) VALUES ($1, 0, TRUE) ON CONFLICT DO NOTHING")
+            .bind(child_room)
+            .execute(&*pool)
+            .await
+            .unwrap();
         storage
             .add_child(AddChildRequest {
                 space_id: space.space_id.clone(),
@@ -887,7 +893,7 @@ async fn test_get_space_hierarchy_paginated_with_from() {
 
     // First page with limit=1
     let response = storage
-        .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(1), None)
+        .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(1), None, Some("@pf:example.com"))
         .await
         .expect("first page should succeed");
     assert_eq!(response.rooms.len(), 1, "first page should have 1 room");
@@ -895,7 +901,7 @@ async fn test_get_space_hierarchy_paginated_with_from() {
     // If there's a next_batch, fetch the second page using it as the from cursor
     if let Some(next) = response.next_batch {
         let response2 = storage
-            .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(1), Some(&next))
+            .get_space_hierarchy_paginated(&space.space_id, 3, false, Some(1), Some(&next), Some("@pf:example.com"))
             .await
             .expect("second page should succeed");
         assert!(
