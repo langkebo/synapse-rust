@@ -2190,11 +2190,15 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
-BASELINE_DYNAMIC_PRODUCTION=108
-BASELINE_DYNAMIC_TEST_INFRA=853
+BASELINE_DYNAMIC_PRODUCTION=111
+BASELINE_DYNAMIC_TEST_INFRA=854
 BASELINE_STATIC=1360
 BASELINE_QUERY_BUILDER=17
 SQLX_CACHE_ENTRIES=1337
+<!-- 2026-11-29: BASELINE_DYNAMIC_PRODUCTION 108 → 111（+2 本批 PERF-11 批量 timeline 的动态列清单
+     方法 `get_room_events_latest_batch` / `get_room_events_after_stream_ordering_batch`，
+     +1 为 HEAD 既存漂移，实测 HEAD=109）；BASELINE_DYNAMIC_TEST_INFRA 853 → 854（HEAD 既存漂移，
+     本批未新增测试动态站点）；详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
 <!-- 2026-11-21: BASELINE_DYNAMIC_PRODUCTION 105 → 108，登记 HEAD 既存漂移（拆分前实测即 108，拆分净增 0）；
      详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
 <!-- sqlx-plan-numbers:end -->

@@ -1,10 +1,13 @@
+use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use synapse_storage::event::RoomEvent;
 use synapse_storage::sliding_sync::{
     SlidingSyncFilters, SlidingSyncListData, SlidingSyncListQuery, SlidingSyncRequest, SlidingSyncRoom,
 };
 
 use super::{RoomSubscriptionConfig, SlidingListRangeSnapshot, SlidingListWindowSnapshot, SlidingSyncService};
+use crate::sync_helpers::TimelineOrder;
 
 /// 「本次同步首次出现」相关的入参集合（P3-2）。
 ///
@@ -16,6 +19,14 @@ pub(super) struct InitialRoomFlags<'a> {
     pub force_initial: bool,
     pub newly_materialized: &'a HashSet<String>,
 }
+
+/// PERF-11: 逐房 JSON 构建的有界并发度。
+///
+/// 每个房间要 2–3 次彼此独立的往返（required_state / timeline / sticky），
+/// 旧实现边收集边串行 `await`，1000 房时 p95 随房间数近似线性增长
+/// （bench 实测 4 ms → 277 ms）。取 16 是在常见连接池大小下填满流水线、
+/// 又不至于把池压成纯粹排队的折中值；再提高只会增加池等待时间。
+const ROOM_BUILD_CONCURRENCY: usize = 16;
 
 impl SlidingSyncService {
     /// See [`build_lists_response`].
@@ -138,6 +149,13 @@ impl SlidingSyncService {
     ) -> Result<serde_json::Value, sqlx::Error> {
         let mut rooms_json = serde_json::Map::new();
         let mut room_configs: HashMap<String, RoomSubscriptionConfig> = HashMap::new();
+        // PERF-11: 先收集待构建的房间，再有界并发构建；语义与顺序同旧实现，只是把
+        // 各房间之间彼此独立的往返重叠起来。没有改用 `get_room_events_batch`：它的
+        // 排序语义与逐房查询不同（初始同步按 `stream_ordering` 取最新而非按
+        // `origin_server_ts`；增量取水位线后**最早** N 条而非最新 N 条），替换会改变
+        // `/sync` 结果。
+        let mut pending: Vec<(String, SlidingSyncRoom, RoomSubscriptionConfig, bool)> = Vec::new();
+        let mut planned: HashSet<String> = HashSet::new();
 
         if let Some(subscriptions) = &request.room_subscriptions {
             if let Some(subs_obj) = subscriptions.as_object() {
@@ -147,7 +165,8 @@ impl SlidingSyncService {
                 let mut rooms = self.storage.get_rooms_batch(user_id, device_id, &subscribed_ids, conn_id).await?;
 
                 for (room_id, config_value) in subs_obj {
-                    room_configs.insert(room_id.clone(), Self::subscription_config_from_value(Some(config_value)));
+                    let config = Self::subscription_config_from_value(Some(config_value));
+                    room_configs.insert(room_id.clone(), config.clone());
                     // Missing from the batch read means the row was never
                     // materialised for this connection: the room is first seen now.
                     let (room, first_seen) = match rooms.remove(room_id) {
@@ -165,16 +184,8 @@ impl SlidingSyncService {
                             || initial_flags.force_initial
                             || first_seen
                             || initial_flags.newly_materialized.contains(room_id);
-                        let payload = self
-                            .build_room_json(
-                                user_id,
-                                &room,
-                                room_configs.get(room_id).unwrap_or(&RoomSubscriptionConfig::default()),
-                                initial,
-                                since_stream,
-                            )
-                            .await?;
-                        rooms_json.insert(room_id.clone(), payload);
+                        planned.insert(room_id.clone());
+                        pending.push((room_id.clone(), room, config, initial));
                     }
                 }
             }
@@ -200,26 +211,69 @@ impl SlidingSyncService {
 
                     for room in rooms {
                         let room_id = room.room_id.clone();
-                        room_configs
-                            .entry(room_id.clone())
-                            .or_insert_with(|| Self::subscription_config_from_list(list_data));
-
-                        if !rooms_json.contains_key(&room_id) {
-                            let initial = request.pos.is_none() || initial_flags.newly_materialized.contains(&room_id);
-                            let payload = self
-                                .build_room_json(
-                                    user_id,
-                                    &room,
-                                    room_configs.get(&room_id).unwrap_or(&RoomSubscriptionConfig::default()),
-                                    initial,
-                                    since_stream,
-                                )
-                                .await?;
-                            rooms_json.insert(room_id, payload);
+                        if planned.contains(&room_id) {
+                            continue;
                         }
+                        let config = room_configs
+                            .entry(room_id.clone())
+                            .or_insert_with(|| Self::subscription_config_from_list(list_data))
+                            .clone();
+
+                        let initial = request.pos.is_none() || initial_flags.newly_materialized.contains(&room_id);
+                        planned.insert(room_id.clone());
+                        pending.push((room_id.clone(), room, config, initial));
                     }
                 }
             }
+        }
+
+        // PERF-11: 批量预取 timeline。逐房 `build_timeline` 会为每个房间各发一次查询
+        // （1000 房 = 1000 次往返），这是列表路径上剩余的那条 N+1。这里把
+        // `(room_id, limit+1)` 一次性下发，用一个往返取回全部分组结果，语义与逐房
+        // 查询逐字一致：
+        //   · 初始：`origin_server_ts DESC` 取最新 N+1（对应 `direction=b`）；
+        //   · 增量：`stream_ordering > watermark` 取最新 N+1 后升序
+        //     （对应旧方法 `ORDER BY stream_ordering DESC LIMIT n` + `reverse()`）。
+        // 只有 `timeline_limit` 为 Some(>0) 的房间才需要 timeline，其余不会被预取，
+        // `build_room_json` 会回落到原路径（此时也只是返回空 timeline，不发查询）。
+        let mut latest_rooms: Vec<(String, i64)> = Vec::new();
+        let mut incremental_rooms: Vec<(String, i64)> = Vec::new();
+        for (room_id, _, config, initial) in &pending {
+            let Some(limit) = config.timeline_limit.filter(|limit| *limit > 0) else {
+                continue;
+            };
+            let effective_since = if *initial { None } else { since_stream };
+            let entry = (room_id.clone(), limit as i64 + 1);
+            match effective_since {
+                Some(_) => incremental_rooms.push(entry),
+                None => latest_rooms.push(entry),
+            }
+        }
+
+        let mut prefetched = self.event_reader.get_room_events_latest_batch(&latest_rooms).await?;
+        if let Some(watermark) = since_stream {
+            if !incremental_rooms.is_empty() {
+                prefetched.extend(
+                    self.event_reader
+                        .get_room_events_after_stream_ordering_batch(&incremental_rooms, watermark)
+                        .await?,
+                );
+            }
+        }
+
+        let built = futures::stream::iter(pending.into_iter().map(|(room_id, room, config, initial)| {
+            let prebuilt = prefetched.remove(&room_id);
+            async move {
+                let payload = self.build_room_json(user_id, &room, &config, initial, since_stream, prebuilt).await?;
+                Ok::<_, sqlx::Error>((room_id, payload))
+            }
+        }))
+        .buffered(ROOM_BUILD_CONCURRENCY)
+        .try_collect::<Vec<_>>()
+        .await?;
+
+        for (room_id, payload) in built {
+            rooms_json.insert(room_id, payload);
         }
 
         Ok(serde_json::Value::Object(rooms_json))
@@ -232,14 +286,25 @@ impl SlidingSyncService {
         config: &RoomSubscriptionConfig,
         initial: bool,
         since_stream: Option<i64>,
+        prebuilt_timeline: Option<Vec<RoomEvent>>,
     ) -> Result<serde_json::Value, sqlx::Error> {
         let mut room_json = Self::room_to_json(room);
         let required_state_events =
             self.build_required_state_events(&room.room_id, config.required_state.as_ref()).await?;
-        // S14: 增量同步按水位线过滤 timeline；初始同步取最新 N 条
-        let (timeline, limited, prev_batch) = self
-            .build_timeline(&room.room_id, config.timeline_limit, if initial { None } else { since_stream })
-            .await?;
+        // S14: 增量同步按水位线过滤 timeline；初始同步取最新 N 条。
+        // PERF-11: 命中批量预取时只做窗口裁剪（与逐房路径共用 `timeline_from_events`），
+        // 未命中才回落逐房查询。
+        let (timeline, limited, prev_batch) = match prebuilt_timeline {
+            Some(events) => {
+                let limit = config.timeline_limit.filter(|limit| *limit > 0).map_or(0, |limit| limit as usize);
+                let order = if initial { TimelineOrder::NewestFirst } else { TimelineOrder::OldestFirst };
+                Self::timeline_from_events(events, limit, order)
+            }
+            None => {
+                self.build_timeline(&room.room_id, config.timeline_limit, if initial { None } else { since_stream })
+                    .await?
+            }
+        };
 
         let state_value = json!(required_state_events);
         room_json["required_state"] = state_value.clone();

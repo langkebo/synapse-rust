@@ -998,6 +998,46 @@ impl crate::event::reader::EventReader for InMemoryEventStore {
         Ok(matched)
     }
 
+    async fn get_room_events_latest_batch(
+        &self,
+        rooms: &[(String, i64)],
+    ) -> Result<HashMap<String, Vec<crate::event::RoomEvent>>, sqlx::Error> {
+        let events = self.events.read().await;
+        let mut result: HashMap<String, Vec<crate::event::RoomEvent>> = HashMap::new();
+        for (room_id, limit) in rooms {
+            let mut matched: Vec<_> = events.values().filter(|e| &e.room_id == room_id).cloned().collect();
+            matched.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
+            matched.truncate(*limit as usize);
+            if !matched.is_empty() {
+                result.insert(room_id.clone(), matched);
+            }
+        }
+        Ok(result)
+    }
+
+    async fn get_room_events_after_stream_ordering_batch(
+        &self,
+        rooms: &[(String, i64)],
+        after: i64,
+    ) -> Result<HashMap<String, Vec<crate::event::RoomEvent>>, sqlx::Error> {
+        let events = self.events.read().await;
+        let mut result: HashMap<String, Vec<crate::event::RoomEvent>> = HashMap::new();
+        for (room_id, limit) in rooms {
+            let mut matched: Vec<_> = events
+                .values()
+                .filter(|e| &e.room_id == room_id && e.stream_ordering.unwrap_or(0) > after)
+                .cloned()
+                .collect();
+            matched.sort_by_key(|e| std::cmp::Reverse(e.stream_ordering.unwrap_or(0)));
+            matched.truncate(*limit as usize);
+            matched.reverse();
+            if !matched.is_empty() {
+                result.insert(room_id.clone(), matched);
+            }
+        }
+        Ok(result)
+    }
+
     async fn get_max_stream_ordering(&self) -> Result<i64, sqlx::Error> {
         let events = self.events.read().await;
         Ok(events.values().filter_map(|e| e.stream_ordering).max().unwrap_or(0))

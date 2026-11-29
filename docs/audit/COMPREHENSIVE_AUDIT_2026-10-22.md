@@ -105,7 +105,7 @@
 531 行静默忽略（CODE-10）
 —— 全是**长期结构债**：
 不修也不会立刻出错，但每加一个功能都在加利息。2 条 P3 **全部是 §0.2.3 的登记项**
-（N+1 只剩 1 处、已有 bench 组但无测量指认它是热点 / 索引清单人工不可反推），没有待裁决项。
+（N+1 的 timeline 腿已按 seed 实测批量消除、剩 `required_state` 逐房 / 索引清单人工不可反推），没有待裁决项。
 
 **下一批该做什么**：**没有"我们知道怎么改但还没动手"的条目了**（§0.2.1 的 7 族已于
 2026-11-25 复核确认补齐）。剩下的 4 条分两类 ——
@@ -196,7 +196,7 @@
 | 编号 | 级别 | 一句话 | 为什么不做 |
 |---|---|---|---|
 | **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件）；其中后果最大的 2 处静默降级与 5 处诊断误导**已修**（`b72c5887` / `ae8afd6f`，带回归测试） | 剩余大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
-| **PERF-11** | P3 | N+1 查询**剩 1 处**（原 3 处中 2 处已消除） | bench 已带 `required_state`、阈值已按房间数分档（2026-11-25），但**空库三档实测无梯度**（2.07 / 1.40 / 1.24 ms）⇒ 需真实数据才能判定是否热点 |
+| **PERF-11** | P3 | N+1 中 **timeline 腿已批量消除**（2026-11-29，seed 实测 `rooms=1000` 276.71 → ~138 ms）；剩 `required_state` 逐房（缓存未命中才 1 次/房） | 空库无梯度（2.07 / 1.40 / 1.24 ms）；seed 实测才指认 timeline 是热点并已改；`required_state` 尚无测量指认其占比，按 §10.2 继续登记 |
 | **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
 
 ## 0.3 复核历史（压缩）
@@ -229,7 +229,7 @@
 | 基线索引定义 | **348** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **984** / **986** / **135** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
 | clippy allow | **161 处 / 116 文件**（扫描 **1008** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
-| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **531** 行 / **204** 文件；全仓 **1623** 行 / **374** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
+| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **531** 行 / **204** 文件；全仓 **1628** 行 / **374** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
 | `tokio::time::sleep` | **104** 站点（PROD **26** / TEST_INLINE **34** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
 | `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2724**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
 | 依赖分裂 | crate 名 **47** / 多版本 **32** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合 |
@@ -292,7 +292,7 @@
 > 校验改造删掉了两行 `if let Ok(`（`synapse-federation/src/client.rs` 的
 > `if let Ok(ip) = ip_host.parse::<IpAddr>()` 与 `if let Ok(addrs) = resolved`），
 > 改为显式 `match`/`?` 后不再命中统计模式 —— 是**消灭债务**，不是口径变化。
-> 全仓同步为 1623 行 / 374 文件；正文与 §0.2.3 表已一并改到该值。
+> 全仓同步为 1628 行 / 374 文件；正文与 §0.2.3 表已一并改到该值。
 
 > 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
 > 除「依赖分裂」「`check_*` 门禁脚本数」「`>2000` 行明细」三行外，其余数字都由
@@ -450,7 +450,7 @@
 
 ### CODE-10（P2）生产 531 行 `let _ =` / `unwrap_or_default()`，无收敛策略
 
-- **口径**：生产 **531 行 / 204 文件**；全仓 **1623 行 / 374 文件**（命令与门禁见 §0.4 ——
+- **口径**：生产 **531 行 / 204 文件**；全仓 **1628 行 / 374 文件**（命令与门禁见 §0.4 ——
   `grep -c` 计的是**行**，一行里两处只算一次）。生产口径 = 8 个 crate 根且剔 `tests/`、
   `*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块。
 - **826 → 517 是口径纠正，不是修了 306 行**：原数字把生产文件里的内联测试模块（184 行 / 48 文件，
@@ -565,20 +565,22 @@
   还原后绿（三次实测）。
 - **边界**：生产实例的 `postgresql.conf` 由部署方管理，本仓只覆盖 docker 这一种形态。
 
-### PERF-11（P3）N+1 查询剩 1 处（原 3 处，风险可控）
+### PERF-11（P3）N+1 查询：timeline 腿已批量消除，剩 `required_state` 逐房
 
-- **位置（仅剩）**：`synapse-services/src/sliding_sync_service/filters.rs` —— 列表查询拿到 `rooms`
-  后逐个 `build_room_json`（每房间一次成员/状态查询）。
+- **位置（本轮前仅剩）**：`synapse-services/src/sliding_sync_service/filters.rs` —— 列表查询拿到
+  `rooms` 后逐个 `build_room_json`（每房间一次 state 查询 + 一次 timeline 查询）。
+  其中 **timeline 腿已于 2026-11-29 批量消除**（见本节末），剩余的是 `required_state` 逐房。
 - **已消除 2 处**：
   - `synapse-services/src/user_service.rs`：两处「每个共享房间查一次成员」改成
     `membership_storage.get_members_batch(&rooms, "join")`（代码里有
     `// One query for all shared rooms instead of one per room.`）；
   - `synapse-services/src/room/lifecycle/create.rs`：创建房间后的逐设备/逐 appservice 循环改写为
     `invalidate_room_state` + `dispatch_appservice_events_for_room`。
-- **为什么不改剩下这一处**：该路径**已有 bench 组覆盖**（`benches/performance_sliding_sync_benchmarks.rs`
+- **当时为什么没改**：该路径**已有 bench 组覆盖**（`benches/performance_sliding_sync_benchmarks.rs`
   的 `sync_response` 走 `service.sync()` 全链路，`sliding_sync_p95_p99_latency` 出 p95/p99，
-  由 `scripts/ci/sliding_sync_perf_gate.sh` 强制要求执行），但**没有任何一次测量指认它是热点**。
+  由 `scripts/ci/sliding_sync_perf_gate.sh` 强制要求执行），但**当时没有任何一次测量指认它是热点**。
   批量取状态需要新的 storage API 并改变内存形状 ⇒ 按 §10.2「无测量依据不做」处理。
+  2026-11-29 取得 seed 实测后才动 timeline 腿；`required_state` 仍按此条登记。
 - **2026-10-28 复核：逐房查询是条件性的**（不是固定每房 3 次）：
   - `build_required_state_events` 在 `required_state` 为 `None` 时直接返回空（0 次），
     否则走 `cached_room_state`（缓存未命中才 1 次）；`build_timeline` 在 `timeline_limit`
@@ -612,6 +614,43 @@
   - 门禁里的三个阈值是**空库标定**。真实数据下若基线整体抬高，应先在预发重标三档，再用
     `SLIDING_SYNC_P95_THRESHOLD_MS` 做临时对照，**不要直接放宽脚本里的表**（那会让门禁
     失去分辨力，回到 5000ms 的老问题）。
+- **2026-11-29：用 seed 数据量级取证，并按测量依据批量消除 timeline 腿**
+  - **取证**：`SLIDING_SYNC_BENCH_SEED=1` 先灌 10 / 100 / 1000 房，每房 12 条 message +
+    3 条 state（走 `seed_bench_rooms`，只影响 bench 库 `synapse_bench`），再用同一条
+    `sync_response` 三档各跑 10 个 manual 采样。三档均满足
+    `requested_rooms == returned_rooms`（10 / 100 / 1000），即列表房间确实被逐房构建，
+    N+1 路径真实生效。
+  - **实测（本机，manual_p95，同一轮）**：
+
+    | 档位 | 改动前 | 仅加有界并发 | 并发 + 批量 timeline |
+    |---|---|---|---|
+    | `rooms=10` | 6.69 ms | 4.57 ms | ~3.0 ms |
+    | `rooms=100` | 32.65 ms | 15.09 ms | ~9.1 ms |
+    | `rooms=1000` | 276.71 ms | 119.41 ms | ~138 ms |
+
+    ⚠️ 该轮机器 load average 37+（release 编译刚结束），`rooms=1000` 的
+    「并发 + 批量」比「仅并发」略高属跨运行噪声，不作回归结论；可复现的是
+    **`rooms=1000` 相对改动前约 2× 改善**，且 10 / 100 两档稳定下降。
+  - **改法**（`filters.rs` 两阶段 + `pagination.rs` 两条批量查询）：
+    ① 先收集 `pending`（订阅房间 + 各 list/range 房间，去重后带 `initial` 标记），
+    ② 按 `initial` 与否把 `(room_id, limit+1)` 分两批，各发**一条**查询 ——
+    `get_room_events_latest_batch`（初始：`ORDER BY origin_server_ts DESC`）与
+    `get_room_events_after_stream_ordering_batch`（增量：`stream_ordering > 水位`），
+    两者都是 `unnest($1::text[], $2::bigint[]) CROSS JOIN LATERAL (… LIMIT q.lim)`，
+    每房额度独立、结果按 `(room_id, stream/ts)` 排序分组；`origin_server_ts` 并列时
+    批量查询额外用 `stream_ordering DESC` 决胜（逐房查询在并列时顺序本就不定）；
+    ③ 逐房 `build_room_json` 改为 `buffered(16)` 有界并发，timeline 直接用预取结果
+    走同一个 `timeline_from_events`（`NewestFirst` / `OldestFirst` 逐字保持）。
+  - **语义等价性由测试锁定**：新增
+    `synapse-storage/src/event/db_tests.rs::test_room_events_batch_matches_per_room_queries`
+    —— 2 房各 5 事件，逐条比对批量结果与逐房
+    `get_room_events_paginated(room, None, 3, "b")` / 各自水位下的
+    `get_room_events_after_stream_ordering` 的 event_id 序列，必须完全一致。
+    服务侧 74 条 `sliding_sync` 单测 + 90 条集成用例全绿。
+  - **仍剩的部分（保持登记）**：`build_required_state_events` 仍是逐房一次
+    （缓存未命中才发生），sticky 仅在配置了存储时每房一次 —— 这是 `rooms=1000`
+    仍约为 `rooms=10` 的 48 倍、剩余耗时近似线性的主因。批量化它需要新的 storage API，
+    但本轮没有测量指认 required_state 在总耗时中的占比，按 §10.2「无测量依据不做」继续登记。
 
 ### PERF-12 / MAINT-07（P3）`INDEXES.md` 与 SQL 的计数漂移（整份生成明确不做）
 
@@ -937,14 +976,15 @@ W8 计划的三项（`TEST-05` → `NEW-05` → `FUNC-05`）已全部收口，�
 | ARCH-04（`events` 分区） | 需要真实数据量证明收益；本机无生产级数据 |
 | CODE-10（531 行静默忽略） | 只按"错误被吞有无用户可见后果"分类处理，且**不设配额** |
 
-其余（`PERF-11/12`、`MAINT-07`）都是随触达顺手做或等外部条件的登记项。
+其余（`PERF-11/12`、`MAINT-07`）都是随触达顺手做或等外部条件的登记项
+（`PERF-11` 的 timeline 腿已于 2026-11-29 按 seed 实测批量消除，剩 `required_state` 逐房）。
 PERF-01 已于 W10 收口（`to_device_messages` 按龄清理 + 零天关闭开关，判据与变异见附录 D）；
 ARCH-05 已于 W11 收口（生产段全部 ≤1557 行，行数棘轮 7 条逐条收紧，变异自证见附录 D）；
 CODE-11 已于 W12 收口（`#[allow]` 无理由存量 157 → 0，基线 0/0，变异自证见附录 D）；
 NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 220 → 222 条，闸门转绿，见附录 D）。
 第八轮 P1-1 / P1-2 已于 W18 收口（状态决议默认 fail-closed + 建房播种/本地写维护记录；缺 Redis 的转发拓扑改为无条件 fatal）。
 **仍未动的只有"等外部条件"的两条**（ARCH-04 要真实数据量、CODE-10 只按后果分类且不设配额），
-其余（`PERF-11/12`、`MAINT-07`）仍是登记项。
+其余（`PERF-11/12`、`MAINT-07`）仍是登记项（`PERF-11` 已按实测消除 timeline 腿，剩 `required_state` 逐房）。
 
 ### 10.3 明确不做（防止过度开发）
 

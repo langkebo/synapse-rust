@@ -201,6 +201,71 @@ async fn test_get_room_events_paginated() {
     let _ = storage.delete_room_events(&room_id).await;
 }
 
+/// PERF-11: 批量 timeline 查询必须与逐房查询**逐条一致**（顺序、裁剪、水位线过滤），
+/// 否则 sliding sync 在「命中批量预取」与「回落逐房」之间会返回不同 timeline。
+#[tokio::test]
+async fn test_room_events_batch_matches_per_room_queries() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = EventStorage::new(&pool, test_server_name());
+    let user_id = "@batch:example.com";
+    ensure_test_user(&pool, user_id).await;
+
+    let base = current_timestamp_millis();
+    let rooms: Vec<String> = (0..2).map(|i| format!("!evt_batch_{}_{}:example.com", i, uuid::Uuid::new_v4())).collect();
+    for (ri, room_id) in rooms.iter().enumerate() {
+        ensure_test_room(&pool, room_id).await;
+        for i in 0..5i64 {
+            let params = CreateEventParams {
+                event_id: format!("$batch_{}_{}:example.com", ri, uuid::Uuid::new_v4()),
+                room_id: room_id.clone(),
+                user_id: user_id.to_string(),
+                event_type: "m.room.message".to_string(),
+                content: serde_json::json!({ "body": format!("m{i}") }),
+                state_key: None,
+                origin_server_ts: base + (ri as i64) * 1000 + i,
+                redacts: None,
+            };
+            storage.create_event(params, None).await.expect("seed batch event");
+        }
+    }
+
+    let spec: Vec<(String, i64)> = rooms.iter().map(|room_id| (room_id.clone(), 3)).collect();
+
+    // 初始语义：每房按 origin_server_ts DESC 取最新 3 条。
+    let batch_latest = storage.get_room_events_latest_batch(&spec).await.expect("latest batch");
+    for room_id in &rooms {
+        let per_room = storage.get_room_events_paginated(room_id, None, 3, "b").await.expect("paginated");
+        let expected: Vec<String> = per_room.iter().map(|event| event.event_id.clone()).collect();
+        let actual: Vec<String> =
+            batch_latest.get(room_id).cloned().unwrap_or_default().iter().map(|event| event.event_id.clone()).collect();
+        assert_eq!(actual, expected, "latest batch must match per-room order for {room_id}");
+    }
+
+    // 增量语义：水位线之后最新 3 条，升序输出。取第二早事件的 stream_ordering 作为水位线。
+    let all_first_room =
+        storage.get_room_events_after_stream_ordering(&rooms[0], 0, 10).await.expect("first room events");
+    let watermark = all_first_room.get(1).and_then(|event| event.stream_ordering).expect("watermark");
+    let batch_incremental =
+        storage.get_room_events_after_stream_ordering_batch(&spec, watermark).await.expect("incremental batch");
+    for room_id in &rooms {
+        let per_room =
+            storage.get_room_events_after_stream_ordering(room_id, watermark, 3).await.expect("per-room incremental");
+        let expected: Vec<String> = per_room.iter().map(|event| event.event_id.clone()).collect();
+        let actual: Vec<String> = batch_incremental
+            .get(room_id)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|event| event.event_id.clone())
+            .collect();
+        assert_eq!(actual, expected, "incremental batch must match per-room order for {room_id}");
+    }
+
+    for room_id in &rooms {
+        let _ = storage.delete_room_events(room_id).await;
+    }
+}
+
 /// ISSUE-03: txn 去重的 DB 持久化 —— 同一 (user, room, txn) 只能记录一次，
 /// 缓存失效后仍能查到原始 event_id。
 #[tokio::test]

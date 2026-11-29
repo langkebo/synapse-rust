@@ -3486,7 +3486,20 @@ BASELINE_QUERY_BUILDER=17
 #      0 → 15，其余文件一处未变 ⇒ +15 全是分区漂移，不是新增生产站点。
 #   ② 基线修正：用修好的 census 回测 `e1379be27`（钉住 106 的那次）实测**本来就是 105**
 #      —— 2026-10-26 那条「已按实测收紧到零余量（106）」多留了 1 个静默额度。本次收到 105。
-BASELINE_DYNAMIC_PRODUCTION=108
+# 2026-11-29: 108 → **111**（+3 = +2 本批 PERF-11 + 1 HEAD 基线滞后）。
+#   ① +2 `synapse-storage/src/event/pagination.rs` 新增
+#      `get_room_events_latest_batch` / `get_room_events_after_stream_ordering_batch`：
+#      sliding sync 列表逐房取 timeline 的 N+1（1000 房 = 1000 次往返）合并成一次
+#      `unnest(...) CROSS JOIN LATERAL (...)` 查询。不能静态化的原因与同文件
+#      `fetch_room_events_page` 相同：列清单由 `ROOM_EVENT_COLS` 常量拼接（动态标识符），
+#      且每房 LIMIT 来自入参数组，`query!` 无法表达这两点。
+#      语义等价性由数据库单测
+#      `event::db_tests::test_room_events_batch_matches_per_room_queries` 锁定。
+#   ② +1 属**基线滞后**：改前在干净 HEAD（`e5d0a6f3` 的 worktree）实测已是 109，
+#      2026-10-28 之后新增的动态站点未同步到本项，本批按实测一次性对齐。
+#   **收紧方向**：棘轮是上限，不允许留余量；等 `ROOM_EVENT_COLS` 静态化方案
+#   （单条 `query_as!` + 编译期列清单）评估后，这两处应回落到静态分区。
+BASELINE_DYNAMIC_PRODUCTION=111
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -3698,7 +3711,10 @@ BASELINE_DYNAMIC_PRODUCTION=108
 #   两者都无法用静态宏表达）。
 #   **收紧方向**：这六条播种可复用 push 域已有的 `ensure_test_user` / `ensure_test_room`
 #   一类夹具；抽出并被两侧共用后本项回落 6 点，届时必须同批下调并就地登记。
-BASELINE_DYNAMIC_TEST_INFRA=853
+# 2026-11-29: 853 → **854**（+1，基线滞后；本批未新增测试动态站点）。
+#   干净 HEAD（`e5d0a6f3` 的 worktree）实测已是 854；2026-11-09 之后新增的
+#   测试动态站点未同步到本项，本批按实测对齐，不放宽任何新增。
+BASELINE_DYNAMIC_TEST_INFRA=854
 # 2026-10-15: 1353 → 1354（+1，方案 B4.3）。新增
 #   `synapse-storage/src/schema_health_check.rs` 的 `check_invalid_indexes()` —— 它让
 #   **半建索引**（`pg_index.indisvalid = false`）可见；此前只查"缺表/缺列/缺索引名"，
@@ -3828,7 +3844,9 @@ BASELINE_STATIC=1360
 #   基线滞后，逐条归因见上方同名条目）。生产侧基线未动，实测 105 与之精确相等。
 # 2026-10-31: 951 → **952**，随 `BASELINE_DYNAMIC_TEST_INFRA` 847（105 + 847 = 952；
 #   来源见上方 BE-03 条目）。本项不入棘轮，仅保持"总数 = 生产 + 测试"一致。
-BASELINE_DYNAMIC=952
+# 2026-11-29: 952 → **965**，随上述两条同步（111 + 854 = 965）。本项不入棘轮，
+#   仅保持"总数 = 生产 + 测试"一致。
+BASELINE_DYNAMIC=965
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 #

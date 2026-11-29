@@ -290,6 +290,294 @@ fn generate_room_ids(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("!{prefix}_{i}:localhost")).collect()
 }
 
+// ---------------------------------------------------------------------------
+//  Optional real-data seeding (`SLIDING_SYNC_BENCH_SEED=1`)
+// ---------------------------------------------------------------------------
+//
+// Without rows in the DB the list query returns zero rooms, so the per-room
+// `build_room_json` path (1 timeline query + 1 state query per room) is never
+// exercised and the reported p95 is flat. This seed inserts the minimum real
+// rows needed for `generate_room_ids(...)` to resolve to actual rooms. It is
+// off by default and only ever runs when the env var is exactly `1`, so the
+// `[perf]` output and gate behaviour are unchanged.
+
+/// Whether seed data should be written before measuring.
+fn seed_enabled() -> bool {
+    matches!(std::env::var("SLIDING_SYNC_BENCH_SEED").as_deref(), Ok("1"))
+}
+
+/// Row counts written by [`seed_bench_rooms`].
+struct SeedStats {
+    rooms: usize,
+    events: usize,
+    state_groups: usize,
+    state_rows: usize,
+}
+
+/// Inserts minimal-but-real rooms/events/state for `room_ids` into the bench
+/// database so the sliding sync list path actually returns them.
+///
+/// Tables touched: `users`, `rooms`, `room_memberships`, `events`,
+/// `state_groups`, `state_group_state`. Existing rows for the same room ids are
+/// deleted first, so re-runs are idempotent.
+async fn seed_bench_rooms(pool: &sqlx::PgPool, user_id: &str, room_ids: &[String]) -> Result<SeedStats, sqlx::Error> {
+    const MESSAGES_PER_ROOM: usize = 12;
+    const STATE_PER_ROOM: usize = 3;
+    if room_ids.is_empty() {
+        return Ok(SeedStats { rooms: 0, events: 0, state_groups: 0, state_rows: 0 });
+    }
+
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+
+    let mut tx = pool.begin().await?;
+
+    // Idempotent re-runs: drop any previous seed rows for these room ids.
+    for stmt in [
+        "DELETE FROM state_group_state WHERE state_group_id IN \
+         (SELECT id FROM state_groups WHERE room_id = ANY($1))",
+        "DELETE FROM state_groups WHERE room_id = ANY($1)",
+        "DELETE FROM events WHERE room_id = ANY($1)",
+        "DELETE FROM sliding_sync_rooms WHERE room_id = ANY($1)",
+        "DELETE FROM room_memberships WHERE room_id = ANY($1)",
+        "DELETE FROM rooms WHERE room_id = ANY($1)",
+    ] {
+        sqlx::query(stmt).bind(room_ids).execute(&mut *tx).await?;
+    }
+
+    // `users`: the initial sync touches presence, which references users.
+    let username = user_id.trim_start_matches('@').replace(':', "_");
+    sqlx::query(
+        "INSERT INTO users (user_id, username, created_ts) VALUES ($1, $2, $3) \
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(&username)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+
+    // `rooms`
+    let creators = vec![user_id.to_string(); room_ids.len()];
+    let room_names: Vec<Option<String>> = room_ids.iter().map(|room_id| Some(format!("Bench {room_id}"))).collect();
+    let created = vec![now; room_ids.len()];
+    sqlx::query(
+        "INSERT INTO rooms (room_id, creator, created_ts, name, last_activity_ts) \
+         SELECT * FROM UNNEST($1::text[], $2::text[], $3::bigint[], $4::text[], $5::bigint[])",
+    )
+    .bind(room_ids)
+    .bind(&creators)
+    .bind(&created)
+    .bind(&room_names)
+    .bind(&created)
+    .execute(&mut *tx)
+    .await?;
+
+    // `room_memberships` (join)
+    let memberships = vec!["join".to_string(); room_ids.len()];
+    sqlx::query(
+        "INSERT INTO room_memberships (room_id, user_id, membership, joined_ts, sender) \
+         SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[])",
+    )
+    .bind(room_ids)
+    .bind(&creators)
+    .bind(&memberships)
+    .bind(&created)
+    .bind(&creators)
+    .execute(&mut *tx)
+    .await?;
+
+    // `events`: 3 state events + 12 messages per room.
+    let total = room_ids.len() * (STATE_PER_ROOM + MESSAGES_PER_ROOM);
+    let mut event_ids: Vec<String> = Vec::with_capacity(total);
+    let mut ev_rooms: Vec<String> = Vec::with_capacity(total);
+    let mut ev_senders: Vec<String> = Vec::with_capacity(total);
+    let mut ev_types: Vec<String> = Vec::with_capacity(total);
+    let mut ev_contents: Vec<String> = Vec::with_capacity(total);
+    let mut ev_ts: Vec<i64> = Vec::with_capacity(total);
+    let mut ev_state_keys: Vec<Option<String>> = Vec::with_capacity(total);
+    let mut ev_depths: Vec<i64> = Vec::with_capacity(total);
+    // (event_type, state_key, event_id) for `state_group_state`, in room order.
+    let mut state_rows: Vec<(String, String, String)> = Vec::with_capacity(room_ids.len() * STATE_PER_ROOM);
+
+    for (i, room_id) in room_ids.iter().enumerate() {
+        // Give each room a distinct, increasing timestamp so `by_recency` is stable.
+        let base = now - ((room_ids.len() - i) as i64) * 1000;
+        // `ck_events_event_id_format` requires `$localpart:server`, so derive a
+        // colon-free localpart from the room id.
+        let slug = room_id.trim_start_matches('!').replace(':', "_");
+        let states: [(&str, Option<String>, serde_json::Value); STATE_PER_ROOM] = [
+            ("m.room.create", Some(String::new()), json!({ "creator": user_id, "room_version": "6" })),
+            ("m.room.member", Some(user_id.to_string()), json!({ "membership": "join" })),
+            ("m.room.name", Some(String::new()), json!({ "name": format!("Bench {room_id}") })),
+        ];
+        for (offset, (event_type, state_key, content)) in states.into_iter().enumerate() {
+            let event_id = format!("$bench_{slug}_state{offset}:localhost");
+            event_ids.push(event_id.clone());
+            ev_rooms.push(room_id.clone());
+            ev_senders.push(user_id.to_string());
+            ev_types.push(event_type.to_string());
+            ev_contents.push(content.to_string());
+            ev_ts.push(base + offset as i64);
+            ev_depths.push((offset + 1) as i64);
+            state_rows.push((event_type.to_string(), state_key.clone().unwrap_or_default(), event_id));
+            ev_state_keys.push(state_key);
+        }
+        for m in 0..MESSAGES_PER_ROOM {
+            event_ids.push(format!("$bench_{slug}_msg{m}:localhost"));
+            ev_rooms.push(room_id.clone());
+            ev_senders.push(user_id.to_string());
+            ev_types.push("m.room.message".to_string());
+            ev_contents.push(json!({ "msgtype": "m.text", "body": format!("message {m}") }).to_string());
+            ev_ts.push(base + 10 + m as i64);
+            ev_state_keys.push(None);
+            ev_depths.push((STATE_PER_ROOM + m + 1) as i64);
+        }
+    }
+
+    let soft_failed = vec![false; total];
+    sqlx::query(
+        "INSERT INTO events \
+         (event_id, room_id, sender, user_id, event_type, content, origin_server_ts, \
+          state_key, depth, origin, soft_failed) \
+         SELECT event_id, room_id, sender, user_id, event_type, content::jsonb, \
+                origin_server_ts, state_key, depth, 'localhost', soft_failed \
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
+                     $7::bigint[], $8::text[], $9::bigint[], $10::boolean[]) \
+         AS t(event_id, room_id, sender, user_id, event_type, content, origin_server_ts, \
+              state_key, depth, soft_failed)",
+    )
+    .bind(&event_ids)
+    .bind(&ev_rooms)
+    .bind(&ev_senders)
+    .bind(&ev_senders)
+    .bind(&ev_types)
+    .bind(&ev_contents)
+    .bind(&ev_ts)
+    .bind(&ev_state_keys)
+    .bind(&ev_depths)
+    .bind(&soft_failed)
+    .execute(&mut *tx)
+    .await?;
+
+    // `state_groups`: one resolved-state record per room. Current-state reads
+    // are fail-closed without a `state_groups` row, so this is mandatory.
+    let state_group_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT nextval('state_groups_id_seq') FROM generate_series(1, $1)")
+            .bind(room_ids.len() as i64)
+            .fetch_all(&mut *tx)
+            .await?;
+    let sg_events: Vec<String> = room_ids
+        .iter()
+        .map(|room_id| {
+            let slug = room_id.trim_start_matches('!').replace(':', "_");
+            format!("$bench_{slug}_state0:localhost")
+        })
+        .collect();
+    let sg_hashes: Vec<String> = room_ids
+        .iter()
+        .map(|room_id| {
+            let slug = room_id.trim_start_matches('!').replace(':', "_");
+            format!("bench_{slug}")
+        })
+        .collect();
+    sqlx::query(
+        "INSERT INTO state_groups (id, room_id, event_id, state_hash, created_ts) \
+         SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[], $4::text[], $5::bigint[])",
+    )
+    .bind(&state_group_ids)
+    .bind(room_ids)
+    .bind(&sg_events)
+    .bind(&sg_hashes)
+    .bind(&created)
+    .execute(&mut *tx)
+    .await?;
+
+    // `state_group_state`: 3 rows per room, aligned with `state_group_ids` order.
+    let sgs_group_ids: Vec<i64> =
+        state_group_ids.iter().flat_map(|id| std::iter::repeat(*id).take(STATE_PER_ROOM)).collect();
+    let sgs_types: Vec<String> = state_rows.iter().map(|(t, _, _)| t.clone()).collect();
+    let sgs_keys: Vec<String> = state_rows.iter().map(|(_, k, _)| k.clone()).collect();
+    let sgs_events: Vec<String> = state_rows.iter().map(|(_, _, e)| e.clone()).collect();
+    sqlx::query(
+        "INSERT INTO state_group_state (state_group_id, event_type, state_key, event_id) \
+         SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[], $4::text[])",
+    )
+    .bind(&sgs_group_ids)
+    .bind(&sgs_types)
+    .bind(&sgs_keys)
+    .bind(&sgs_events)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(SeedStats { rooms: room_ids.len(), events: total, state_groups: room_ids.len(), state_rows: state_rows.len() })
+}
+
+/// Seeds `room_ids` (when enabled) and logs the row counts and wall time.
+fn maybe_seed(rt: &Runtime, pool: &Arc<sqlx::PgPool>, user_id: &str, room_ids: &[String]) {
+    if !seed_enabled() {
+        return;
+    }
+    let started = Instant::now();
+    match rt.block_on(seed_bench_rooms(pool.as_ref(), user_id, room_ids)) {
+        Ok(stats) => eprintln!(
+            "[bench-seed] user={user_id} seeded rooms={} events={} state_groups={} state_rows={} in {:.1}ms",
+            stats.rooms,
+            stats.events,
+            stats.state_groups,
+            stats.state_rows,
+            started.elapsed().as_secs_f64() * 1000.0
+        ),
+        Err(error) => eprintln!("[bench-seed] seeding failed: {error}"),
+    }
+}
+
+/// Clears the `sliding_sync_tokens` row for this (user, device, conn).
+///
+/// Every request in this bench uses `pos: None`, so after the first sync a token
+/// row exists; a second sync would make `create_or_update_token` violate
+/// `idx_sliding_sync_tokens_unique` (23505) and fail before it can be counted.
+/// Only used when seeding is enabled, so gate behaviour is untouched.
+fn clear_sync_token(rt: &Runtime, pool: &Arc<sqlx::PgPool>, user_id: &str, device_id: &str) {
+    let _ = rt.block_on(
+        sqlx::query(
+            "DELETE FROM sliding_sync_tokens \
+             WHERE user_id = $1 AND device_id = $2 AND conn_id = $3",
+        )
+        .bind(user_id)
+        .bind(device_id)
+        .bind("bench-conn")
+        .execute(pool.as_ref()),
+    );
+}
+
+/// Runs one probe sync and logs how many rooms the response actually contains,
+/// so a broken seed (0 rooms) is unmistakable.
+fn maybe_probe(
+    rt: &Runtime,
+    pool: &Arc<sqlx::PgPool>,
+    service: &SlidingSyncService,
+    user_id: &str,
+    device_id: &str,
+    room_count: usize,
+) {
+    if !seed_enabled() {
+        return;
+    }
+    // The seed subscribe already wrote a token for this (user, device, conn).
+    clear_sync_token(rt, pool, user_id, device_id);
+    let request = build_initial_sync_request(room_count);
+    match rt.block_on(service.sync(user_id, device_id, request)) {
+        Ok(response) => {
+            let returned = response.rooms.as_object().map(|rooms| rooms.len()).unwrap_or(0);
+            eprintln!("[bench-seed] requested_rooms={room_count} returned_rooms={returned}");
+        }
+        Err(error) => eprintln!("[bench-seed] probe sync failed: {error:?}"),
+    }
+}
+
 /// Computes the p95 and p99 from a sorted slice of latency samples (ms).
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
@@ -348,6 +636,11 @@ fn benchmark_sync_response_time(c: &mut Criterion) {
             let device_id = "BENCHDEVICE".to_string();
             let room_ids = generate_room_ids("sync", room_count);
 
+            // Optional real-data seeding (`SLIDING_SYNC_BENCH_SEED=1`). Must
+            // run before the subscribe below so reconcile sees the membership
+            // rows and actually materialises these rooms.
+            maybe_seed(&rt, &pool, &user_id, &room_ids);
+
             // Seed the connection with an initial sync so subsequent
             // iterations measure steady-state sync cost.
             rt.block_on(async {
@@ -355,11 +648,18 @@ fn benchmark_sync_response_time(c: &mut Criterion) {
                 let _ = service.sync(&user_id, &device_id, seed_request).await;
             });
 
+            // With seeding enabled, confirm the list path really returns the
+            // requested room count (a 0 here means the seed is wrong).
+            maybe_probe(&rt, &pool, &service, &user_id, &device_id, room_count);
+
             // Manual latency collector: gather LATENCY_SAMPLE_SIZE samples
             // to compute p95/p99 alongside criterion's statistics.
             let mut manual_samples: Vec<f64> = Vec::with_capacity(LATENCY_SAMPLE_SIZE);
 
             b.iter(|| {
+                if seed_enabled() {
+                    clear_sync_token(&rt, &pool, &user_id, &device_id);
+                }
                 let request = build_initial_sync_request(room_count);
                 let started = Instant::now();
                 let _ = rt.block_on(async { service.sync(&user_id, &device_id, request).await });
@@ -454,15 +754,24 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         let device_id = "BENCHDEVICE".to_string();
         let room_ids = generate_room_ids("p95", P95_ROOM_COUNT);
 
+        // Optional real-data seeding (`SLIDING_SYNC_BENCH_SEED=1`).
+        maybe_seed(&rt, &pool, &user_id, &room_ids);
+
         // Seed the connection.
         rt.block_on(async {
             let seed_request = build_subscribe_request(&room_ids);
             let _ = service.sync(&user_id, &device_id, seed_request).await;
         });
 
+        // Confirm the seed resolved to real rooms before measuring.
+        maybe_probe(&rt, &pool, &service, &user_id, &device_id, P95_ROOM_COUNT);
+
         let mut samples: Vec<f64> = Vec::with_capacity(LATENCY_SAMPLE_SIZE);
 
         b.iter(|| {
+            if seed_enabled() {
+                clear_sync_token(&rt, &pool, &user_id, &device_id);
+            }
             let request = build_initial_sync_request(P95_ROOM_COUNT);
             let started = Instant::now();
             let _ = rt.block_on(async { service.sync(&user_id, &device_id, request).await });

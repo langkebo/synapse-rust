@@ -1,5 +1,7 @@
 //! Pagination and cursor-based traversal methods for [`EventStorage`].
 
+use std::collections::HashMap;
+
 use super::models::{EventQueryFilter, RoomEvent};
 use super::EventStorage;
 use super::ROOM_EVENT_COLS;
@@ -85,6 +87,78 @@ impl EventStorage {
         .await?;
         events.reverse();
         Ok(events)
+    }
+
+    /// PERF-11: 逐房「最新 N 条」查询的批量版本，语义与逐房
+    /// [`get_room_events_paginated`]`(room_id, None, limit, "b")` 完全一致：
+    /// 过滤 `soft_failed`，按 `origin_server_ts DESC` 每房取 `limit` 条。
+    ///
+    /// `rooms` 为 `(room_id, limit)`，允许每房上限不同；返回按 room_id 分组，
+    /// 组内保持 `origin_server_ts DESC`（同毫秒并列时以 `stream_ordering DESC` 决胜，
+    /// 逐房查询在并列时顺序不定，这里额外保证确定性）。一次往返替代 N 次查询，
+    /// 用于 sliding sync 列表里逐房取 timeline 的热路径。
+    pub async fn get_room_events_latest_batch(
+        &self,
+        rooms: &[(String, i64)],
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error> {
+        let (ids, limits) = split_batch_rooms(rooms);
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = sqlx::query_as::<_, RoomEvent>(&format!(
+            "SELECT latest.*
+             FROM unnest($1::text[], $2::bigint[]) AS q(room_id, lim)
+             CROSS JOIN LATERAL (
+                 SELECT {ROOM_EVENT_COLS}
+                 FROM events
+                 WHERE events.room_id = q.room_id AND events.soft_failed = FALSE
+                 ORDER BY events.origin_server_ts DESC, events.stream_ordering DESC
+                 LIMIT q.lim
+             ) AS latest
+             ORDER BY latest.room_id, latest.origin_server_ts DESC, latest.stream_ordering DESC"
+        ))
+        .bind(&ids)
+        .bind(&limits)
+        .fetch_all(&*self.pool)
+        .await?;
+        Ok(group_batch_rows(rows))
+    }
+
+    /// PERF-11: 逐房「水位线之后最新 N 条」查询的批量版本，语义与逐房
+    /// [`get_room_events_after_stream_ordering`] 完全一致：取
+    /// `stream_ordering > after` 的最新 `limit` 条，再翻转为升序输出。
+    pub async fn get_room_events_after_stream_ordering_batch(
+        &self,
+        rooms: &[(String, i64)],
+        after: i64,
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error> {
+        let (ids, limits) = split_batch_rooms(rooms);
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = sqlx::query_as::<_, RoomEvent>(&format!(
+            "SELECT latest.*
+             FROM unnest($1::text[], $2::bigint[]) AS q(room_id, lim)
+             CROSS JOIN LATERAL (
+                 SELECT recent.*
+                 FROM (
+                     SELECT {ROOM_EVENT_COLS}
+                     FROM events
+                     WHERE events.room_id = q.room_id
+                       AND events.stream_ordering > $3
+                       AND events.soft_failed = FALSE
+                     ORDER BY events.stream_ordering DESC
+                     LIMIT q.lim
+                 ) AS recent
+             ) AS latest
+             ORDER BY latest.room_id, latest.stream_ordering ASC"
+        ))
+        .bind(&ids)
+        .bind(&limits)
+        .bind(after)
+        .fetch_all(&*self.pool)
+        .await?;
+        Ok(group_batch_rows(rows))
     }
 
     /// Find the event closest to a given timestamp
@@ -344,4 +418,19 @@ impl EventStorage {
         };
         self.get_room_events_paginated(room_id, from_ts, limit, "b").await
     }
+}
+
+/// 把 `(room_id, limit)` 拆成 `unnest` 需要的两个平行数组。
+fn split_batch_rooms(rooms: &[(String, i64)]) -> (Vec<String>, Vec<i64>) {
+    rooms.iter().cloned().unzip()
+}
+
+/// 把批量查询结果按 room_id 分组；`unnest ... CROSS JOIN LATERAL` 是逐行
+/// 嵌套循环执行，同一房间的行相邻且保持 LATERAL 内定义的顺序。
+fn group_batch_rows(rows: Vec<RoomEvent>) -> HashMap<String, Vec<RoomEvent>> {
+    let mut grouped: HashMap<String, Vec<RoomEvent>> = HashMap::new();
+    for event in rows {
+        grouped.entry(event.room_id.clone()).or_default().push(event);
+    }
+    grouped
 }

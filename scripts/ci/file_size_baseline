@@ -4,7 +4,7 @@
 # Regenerate: python3 scripts/ci/check_file_size_ratchet.py --update
 # Threshold: 600 lines.
 
-3850 synapse-storage/src/event/db_tests.rs
+3915 synapse-storage/src/event/db_tests.rs
 3375 synapse-common/src/test_isolation.rs
 2724 synapse-test-utils/src/lib.rs
 2510 synapse-services/src/sync_service/tests.rs
@@ -26,7 +26,7 @@
 1527 synapse-storage/src/push_notification.rs
 1521 synapse-storage/src/federation_blacklist.rs
 1515 synapse-federation/src/client.rs
-1472 synapse-storage/src/test_mocks/event.rs
+1512 synapse-storage/src/test_mocks/event.rs
 1442 synapse-common/src/server_metrics.rs
 1435 synapse-services/src/media_service.rs
 1425 synapse-storage/src/beacon.rs
@@ -158,6 +158,7 @@
 721 synapse-storage/src/room_account_data.rs
 716 synapse-services/src/account_data_service.rs
 713 synapse-services/src/test_mocks.rs
+711 synapse-storage/src/event/reader.rs
 703 synapse-storage/src/saml/repository.rs
 700 synapse-services/src/room/membership/actions.rs
 697 synapse-web/src/routes/admin/room/management.rs
@@ -165,7 +166,6 @@
 690 synapse-services/src/media/mod.rs
 689 synapse-storage/src/openid_token.rs
 688 synapse-storage/src/migration_checks.rs
-680 synapse-storage/src/event/reader.rs
 675 src/bin/synapse_worker.rs
 674 synapse-web/src/routes/handlers/room/mod.rs
 652 synapse-services/src/user_service.rs

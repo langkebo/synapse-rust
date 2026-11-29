@@ -42,7 +42,7 @@ impl SlidingSyncService {
         Ok(Self::timeline_from_events(fetched, limit, incoming))
     }
 
-    fn timeline_from_events(
+    pub(super) fn timeline_from_events(
         events: Vec<RoomEvent>,
         limit: usize,
         incoming: TimelineOrder,

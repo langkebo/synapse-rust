@@ -307,6 +307,22 @@ pub trait EventReader: Send + Sync {
         limit: i64,
     ) -> Result<Vec<RoomEvent>, sqlx::Error>;
 
+    /// PERF-11: batched form of
+    /// `get_room_events_paginated(room_id, None, limit, "b")` — newest
+    /// `limit` events per room by `origin_server_ts DESC`, grouped by room.
+    async fn get_room_events_latest_batch(
+        &self,
+        rooms: &[(String, i64)],
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error>;
+
+    /// PERF-11: batched form of [`get_room_events_after_stream_ordering`] —
+    /// newest `limit` events per room above `after`, returned ascending.
+    async fn get_room_events_after_stream_ordering_batch(
+        &self,
+        rooms: &[(String, i64)],
+        after: i64,
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error>;
+
     /// Returns the current maximum `stream_ordering` across all events
     /// (0 when the events table is empty). Snapshot taken at the start of a
     /// sync becomes the watermark stored on the sliding-sync token.
@@ -627,6 +643,21 @@ impl crate::event::reader::EventReader for super::EventStorage {
         limit: i64,
     ) -> Result<Vec<RoomEvent>, sqlx::Error> {
         self.get_room_events_after_stream_ordering(room_id, after, limit).await
+    }
+
+    async fn get_room_events_latest_batch(
+        &self,
+        rooms: &[(String, i64)],
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error> {
+        self.get_room_events_latest_batch(rooms).await
+    }
+
+    async fn get_room_events_after_stream_ordering_batch(
+        &self,
+        rooms: &[(String, i64)],
+        after: i64,
+    ) -> Result<HashMap<String, Vec<RoomEvent>>, sqlx::Error> {
+        self.get_room_events_after_stream_ordering_batch(rooms, after).await
     }
 
     async fn get_max_stream_ordering(&self) -> Result<i64, sqlx::Error> {
