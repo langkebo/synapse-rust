@@ -66,7 +66,7 @@ sha1 = { workspace = true }
 sha2 = { workspace = true, features = ["oid"] }
 hmac = { workspace = true }
 base64 = { workspace = true }
-ed25519-dalek = "2.0"
+ed25519-dalek = "3.0"
 
 tracing = { workspace = true, features = ["attributes"] }
 chrono = { workspace = true, features = ["serde"] }

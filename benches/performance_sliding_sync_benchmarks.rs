@@ -495,7 +495,7 @@ async fn seed_bench_rooms(pool: &sqlx::PgPool, user_id: &str, room_ids: &[String
 
     // `state_group_state`: 3 rows per room, aligned with `state_group_ids` order.
     let sgs_group_ids: Vec<i64> =
-        state_group_ids.iter().flat_map(|id| std::iter::repeat(*id).take(STATE_PER_ROOM)).collect();
+        state_group_ids.iter().flat_map(|id| std::iter::repeat_n(*id, STATE_PER_ROOM)).collect();
     let sgs_types: Vec<String> = state_rows.iter().map(|(t, _, _)| t.clone()).collect();
     let sgs_keys: Vec<String> = state_rows.iter().map(|(_, k, _)| k.clone()).collect();
     let sgs_events: Vec<String> = state_rows.iter().map(|(_, _, e)| e.clone()).collect();
@@ -571,7 +571,7 @@ fn maybe_probe(
     let request = build_initial_sync_request(room_count);
     match rt.block_on(service.sync(user_id, device_id, request)) {
         Ok(response) => {
-            let returned = response.rooms.as_object().map(|rooms| rooms.len()).unwrap_or(0);
+            let returned = response.rooms.as_object().map_or(0, |rooms| rooms.len());
             eprintln!("[bench-seed] requested_rooms={room_count} returned_rooms={returned}");
         }
         Err(error) => eprintln!("[bench-seed] probe sync failed: {error:?}"),

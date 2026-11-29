@@ -1,7 +1,7 @@
 # DEPENDENCY_UPGRADE_TRACKER.md
 
 > 深层重复依赖跟踪表，记录无法通过本地 `[patch]` 解决的 SemVer 不兼容重复依赖。
-> 最后更新: 2026-10-21
+> 最后更新: 2026-11-30
 > 基线: `cargo tree -d --workspace`（在 `cargo update` 后、无本地 `[patch]` 覆盖）
 > 权威口径: 本文件是「SemVer 不兼容深层重复依赖」的**唯一权威来源**；`project_rules.md §17.5` 仅作摘要与指引。
 
@@ -27,11 +27,15 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
    `cargo tree -i <crate>@<version> --depth 1 --workspace --locked` 补。
 
 2026-10-24 实测：**101 个列 0 行 → 47 个 crate 名 → 32 个分裂组 + 15 个同版本多来源**。
+2026-11-30 实测（`ed25519-dalek 2 → 3` 升级后）：**95 个列 0 行 → 44 个 crate 名 → 33 个分裂组 +
+15 个同版本多来源**。同口径的升级前基线（HEAD `904d1512`）为 **36 组 / 47 名 / 15 同版本** ——
+也就是说 10-24 记的 32 组在本次升级前已漂移到 36 组；本次升级净消除 3 组
+（`curve25519-dalek`、`ed25519`、`ed25519-dalek`），其余组数与 10-24 清单一致。
 
-**当前基线统计（2026-10-24 复核）：**
+**当前基线统计（2026-11-30 复核）：**
 
-> 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **47** 个 crate 名，其中
-> **32 个真正多版本**、**15 个同版本多来源**。
+> 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **44** 个 crate 名，其中
+> **29 个真正多版本（33 组）**、**15 个同版本多来源**。
 > ⚠️ **`--workspace` 不可省**：不加时实测是 80 个 crate 名 / 31 组 —— 那是另一个口径（少了成员 crate 的
 > dev 依赖），与本节数字不可比。2026-10-24 第一遍就是不加该 flag，得出了"38 → 31"的错误结论。
 > ⚠️ 也不要用 `Cargo.lock` 直接数「同名包的 major.minor 不同」来复算本表：该口径会把「同版本多来源」
@@ -39,14 +43,15 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组（同名 ≥2 个不同版本） | **32 组**（2026-10-21 记 38；`Cargo.lock` 在 10-24 有 46 处版本变更） |
-| 同版本多来源出现（非 SemVer 分裂） | 15 个 crate（见 §5；2026-10-21 记 16） |
+| 版本分裂组（同名 ≥2 个不同版本） | **33 组**（2026-11-30 实测；升级前同口径 36 组） |
+| 同版本多来源出现（非 SemVer 分裂） | 15 个 crate（见 §5） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本，`[patch]` 只能锁定同主版本） |
-| 最大根因 | `vodozemac 0.11`（新一代码）与本项目直连的旧一代 RustCrypto 并存 |
+| 最大根因 | `vodozemac 0.11`（新一代码）与 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2`（旧一代码）并存 |
 
-> **§2 的逐族拆分已按 32 组重算（2026-10-24）**：族 A 16 / 族 B 4 / 族 C 3 / 族 D 2 / 族 E–K 各 1，
-> 合计 32 组、11 族。与 10-04 的 10 族 / 38 组不可直接比较：消失的 8 组（`aes` 一族）与
-> `socket2` 见 §1，新出现的 `deadpool` / `num-bigint` 见 §3.4。逐组引入者已按当前树重跑。
+> **§2 的逐族拆分已按 33 组重算（2026-11-30）**：族 A 13 / 族 B 7 / 族 C 4 / 族 D 2 / 族 E–K 各 1，
+> 合计 33 组、11 族。与 10-24 的 32 组不可直接比较：本次消除 3 组（`curve25519-dalek` /
+> `ed25519` / `ed25519-dalek`，见 §1），同时按当前树重数了族 B/C 的 `rand_core` / `getrandom` /
+> `foldhash` 项。逐组引入者已按当前树重跑。
 
 ---
 
@@ -58,20 +63,21 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | `socket2` | 0.5.10（via `redis 0.29.5`）/ 0.6.5 | `redis` 升到 1.x 后两侧都落在 `socket2 0.6` | 2026-10-24 复核确认 | ✅ **已消除**（`cargo tree -d` 里不再出现该 crate） |
 | `aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` | RustCrypto 旧一代（`aes 0.8` / `chacha20poly1305 0.10` / `cipher 0.4` …） | 本项目直连侧已升到新一代（`aes 0.9` / `chacha20poly1305 0.11` / `cipher 0.5`），不再双向并存 | 2026-10-24 复核确认 | ✅ **8 组已消除**（族 A 因此从 24 组降到 16 组，见 §3.1） |
 | `typenum` | 同版本多来源（旧 §5 记为 16 个之一） | 依赖图收敛为单一来源 | 2026-10-24 复核确认 | ✅ **已消除**（§5 因此从 16 个降到 15 个） |
+| `curve25519-dalek` / `ed25519` / `ed25519-dalek` | `curve25519-dalek 4.1.3` / `ed25519 2.2.3` / `ed25519-dalek 2.2.0`（本项目 5 个 crate 直连旧一代；新一代 5.0.0 / 3.0.0 仅经 `vodozemac 0.11`） | 直连 `ed25519-dalek` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版（消除 `RUSTSEC-2026-0620`） | 2026-11-30 | ✅ **3 组已消除**（族 A 从 16 组降到 13 组；API 面零源码改动） |
 
 ---
 
 ## 2. 根因族总览
 
-**32 组版本分裂可归入 11 个根因族**（2026-10-24 按当前树重算，逐组见 §3）。其中 **A 族（RustCrypto 新老两代）仍是主体**：`vodozemac 0.11` 走新一代码，而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码。
+**33 组版本分裂可归入 11 个根因族**（2026-11-30 按当前树实测重算，逐组见 §3）。其中 **A 族（RustCrypto 新老两代）仍是主体**：`vodozemac 0.11` 走新一代码，而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码。**本项目直连的 `ed25519-dalek` 已于 2026-11-30 升到 3.0**，因此族 A 里不再有"本项目自己踩在旧一代"的项。
 
 > ⚠️ 与 2026-10-04 的 10 族 / 38 组相比，本表是**重算结果**，不是平移：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已消失**（本项目直连的 RustCrypto 依赖已升到新一代，见 §1），`socket2` 也已收敛；新增 `num-bigint`（`redis` 1.x 侧）与 `deadpool` / `deadpool-runtime`（`wiremock` 0.12 ↔ `deadpool-redis` 0.13）两个族。
 
 | 族 | 主题 | 组数 | 优先级 |
 |----|------|------|--------|
-| A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 / `ed25519-dalek` 2↔3 …） | 16 | P1 |
-| B | `rand` 三代并存（0.8 / 0.9 / 0.10）+ `getrandom` | 4 | P0 |
-| C | `hashbrown` / `hashlink` / `foldhash` | 3 | P2 |
+| A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 …） | 13 | P1 |
+| B | `rand` 三代并存（0.8 / 0.9 / 0.10）+ `getrandom` | 7 | P0 |
+| C | `hashbrown` / `hashlink` / `foldhash` | 4 | P2 |
 | D | `deadpool` / `deadpool-runtime`（`wiremock` ↔ `deadpool-redis`） | 2 | P3 |
 | E | `num-bigint`（`sqlx-postgres`/`bigdecimal`/`simple_asn1` ↔ `redis` 1.x） | 1 | P2 |
 | F | `nom`（`config` 锁 7，`lettre`/`av1-grain` 用 8） | 1 | P2 |
@@ -89,11 +95,11 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 > 「引入者」为 `cargo tree -i <crate>@<ver> --depth 1` 的直接依赖者；`●` 标记**本项目直连**的依赖（本地可主动升级的一侧）。
 
-### 3.1 族 A — RustCrypto 新老两代（16 组）
+### 3.1 族 A — RustCrypto 新老两代（13 组）
 
-**根因**：`vodozemac 0.11.0` 走新一代码（`hpke 0.14` → `digest 0.11` / `cipher 0.5` / `aead 0.6` / `sha2 0.11` / `curve25519-dalek 5` / `ed25519-dalek 3`）；而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码（`digest 0.10` / `cipher 0.4` / `aead 0.5` / `sha2 0.10` / `curve25519-dalek 4` / `ed25519-dalek 2`）。
+**根因**：`vodozemac 0.11.0` 走新一代码（`hpke 0.14` → `digest 0.11` / `sha2 0.11` / `curve25519-dalek 5` / `ed25519-dalek 3`）；而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码（`digest 0.10` / `sha2 0.10`）。本项目直连的 `ed25519-dalek` 已于 2026-11-30 升到 3.0，因此族 A 里不再有「本项目自己踩在旧一代」的项。
 
-> **2026-10-24 重算**：本族从 24 组降到 **16 组**。`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已经收敛**（本项目直连的那一侧已升到新一代），不再是分裂项 —— 见 §1。下表逐行用 `cargo tree -d --workspace --locked` 的树形输出取直接依赖者（`●` = 本项目直连）。
+> **2026-10-24 重算**：本族从 24 组降到 **16 组**。`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已经收敛**（本项目直连的那一侧已升到新一代），不再是分裂项 —— 见 §1。下表逐行用 `cargo tree -d --workspace --locked` 的树形输出取直接依赖者（`●` = 本项目直连）。**2026-11-30**：本族再降到 **13 组** —— `curve25519-dalek` / `ed25519` / `ed25519-dalek` 三组已消除（见 §1）。
 
 | crate | 版本 | 直接依赖者（`cargo tree -i <crate>@<ver> --depth 1`） |
 |-------|------|-----------|
@@ -105,16 +111,10 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | | 0.3.0 | `aes`、`polyval`、`sha1`、`sha2 0.11.0` |
 | `crypto-common` | 0.1.7 | `digest 0.10.7` |
 | | 0.2.2 | `aead`、`cipher`、`digest 0.11.3`、`elliptic-curve 0.14.1`、`primefield`、`universal-hash` |
-| `curve25519-dalek` | 4.1.3 | `ed25519-dalek 2.2.0`（● 本项目直连 `ed25519-dalek 2.2.0`） |
-| | 5.0.0 | `ed25519-dalek 3.0.0`、`vodozemac 0.11.0`、`x25519-dalek 3.0.0` |
 | `der` | 0.7.10 | `pkcs1 0.7.5`、`pkcs8 0.10.2`、`spki 0.7.3`、`x509-cert 0.2.5` |
 | | 0.8.1 | `ecdsa 0.17.0`、`pkcs8 0.11.0`、`sec1 0.8.1`、`spki 0.8.0` |
-| `digest` | 0.10.7 | `curve25519-dalek 4.1.3`、`hmac 0.12.1`、`md-5 0.10.6`、`rsa 0.9.10`、`sha2 0.10.9`、`signature 2.2.0` |
-| | 0.11.3 | `blake2 0.11.0`、`curve25519-dalek 5.0.0`、`ecdsa 0.17.0`、`elliptic-curve 0.14.1`、`hmac 0.13.0`、`sha1 0.11.0`、`sha2 0.11.0`、`signature 3.0.0` |
-| `ed25519` | 2.2.3 | `ed25519-dalek 2.2.0` |
-| | 3.0.0 | `ed25519-dalek 3.0.0` |
-| `ed25519-dalek` | 2.2.0 | ● `synapse-common` / `synapse-e2ee` / `synapse-federation` / `synapse-rust` / `synapse-web` |
-| | 3.0.0 | `vodozemac 0.11.0` |
+| `digest` | 0.10.7 | `hmac 0.12.1`、`md-5 0.10.6`、`rsa 0.9.10`、`sha2 0.10.9`、`signature 2.2.0` |
+| | 0.11.3 | `blake2 0.11.0`、`curve25519-dalek 5.1.0`、`ecdsa 0.17.0`、`elliptic-curve 0.14.1`、`hmac 0.13.0`、`sha1 0.11.0`、`sha2 0.11.0`、`signature 3.0.0` |
 | `hkdf` | 0.12.4 | `sqlx-postgres 0.8.6` |
 | | 0.13.0 | `hpke 0.14.1`、`vodozemac 0.11.0`、● `synapse-common`、● `synapse-e2ee` |
 | `hmac` | 0.12.1 | `hkdf 0.12.4`、`sqlx-postgres 0.8.6` |
@@ -123,14 +123,14 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | | 1.0.0 | `der 0.8.1`、`elliptic-curve 0.14.1` |
 | `pkcs8` | 0.10.2 | `pkcs1 0.7.5`、`rsa 0.9.10` |
 | | 0.11.0 | `elliptic-curve 0.14.1` |
-| `sha2` | 0.10.9 | `ed25519-dalek 2.2.0`、`rsa 0.9.10`、`sqlx-core`/`sqlx-postgres`/`sqlx-macros-core 0.8.6` |
+| `sha2` | 0.10.9 | `rsa 0.9.10`、`sqlx-core`/`sqlx-postgres`/`sqlx-macros-core 0.8.6` |
 | | 0.11.0 | `ed25519-dalek 3.0.0`、`hpke 0.14.1`、`p256 0.14.0`、`vodozemac 0.11.0`、● 多数 workspace crate（含 `synapse-test-utils`） |
-| `signature` | 2.2.0 | `ed25519 2.2.3`、`rsa 0.9.10` |
+| `signature` | 2.2.0 | `rsa 0.9.10` |
 | | 3.0.0 | `ecdsa 0.17.0`、`ed25519 3.0.0`、`ed25519-dalek 3.0.0` |
 | `spki` | 0.7.3 | `pkcs1 0.7.5`、`pkcs8 0.10.2`、`rsa 0.9.10`、`x509-cert 0.2.5` |
 | | 0.8.0 | `ecdsa 0.17.0`、`pkcs8 0.11.0` |
 
-**消除路径（已变，2026-10-24）**：旧版写的"把本项目直连的旧一代同步升级"**已经做了一大半** —— `sha2` / `hkdf` / `hmac` 的直连侧现在都在**新**一代（0.11 / 0.13 / 0.13），旧一代只剩 `sqlx 0.8`（`sqlx-postgres` 的 `hkdf 0.12` / `hmac 0.12` / `sha2 0.10`）与 `rsa 0.9` 在拖。**唯一还能本地动的一条**是 `ed25519-dalek 2.2.0 → 3.0.0`（它由 5 个 workspace crate 直连，是 `curve25519-dalek 4` / `ed25519 2` / `signature 2` 这条链的根）。其余 15 组要等 `sqlx 0.9`（MSRV 1.94）与 `rsa 0.10` 发布。
+**消除路径（2026-11-30 更新）**：本项目直连侧的 RustCrypto 已全部落在新一代 —— `sha2` / `hkdf` / `hmac` 直连侧是 0.11 / 0.13 / 0.13，`ed25519-dalek` 已于 2026-11-30 升到 3.0（连带消除 `curve25519-dalek` / `ed25519` 两组）。**本族剩余 13 组已无本地可动项**，旧一代全部由上游持有：`sqlx 0.8`（`sqlx-postgres` 的 `hkdf 0.12` / `hmac 0.12` / `sha2 0.10` / `digest 0.10`）、`rsa 0.9`（`signature 2.2` / `sha2 0.10` / `digest 0.10`）与 `x509-cert 0.2`。要等 `sqlx 0.9`（MSRV 1.94）与 `rsa 0.10` 发布后收敛。
 
 **检查频率**：每月
 
@@ -143,7 +143,7 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | | 0.10.2 | `quickcheck 1.1.0`（dev）、`vodozemac 0.11.0` |
 | `rand_core` | 0.6.4 | `crypto-common 0.1.7`、`password-hash 0.5.0`、`rand 0.8.7`、`rand_chacha 0.3.1`、`rsa 0.9.10`、`signature 2.2.0` |
 | | 0.9.5 | `rand 0.9.5`、`rand_chacha 0.9.0` |
-| | 0.10.1 | `crypto-bigint`、`crypto-common 0.2.2`、`curve25519-dalek 5.0.0`、`ed25519-dalek 3.0.0`、`elliptic-curve 0.14.1`、`ff`、`getrandom`、`group`、`hpke 0.14.1`、`primefield`、`rand 0.10.2`、`signature 3.0.0`、`x25519-dalek 3.0.0` |
+| | 0.10.1 | `crypto-bigint`、`crypto-common 0.2.2`、`curve25519-dalek 5.1.0`、`ed25519-dalek 3.0.0`、`elliptic-curve 0.14.1`、`ff`、`getrandom`、`group`、`hpke 0.14.1`、`primefield`、`rand 0.10.2`、`signature 3.0.0`、`x25519-dalek 3.0.0` |
 | `rand_chacha` | 0.3.1 | `rand 0.8.7` |
 | | 0.9.0 | `rand 0.9.5` |
 | `getrandom` | 0.2.17 | `rand_core 0.6.4`、`ring` |
@@ -225,10 +225,10 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组数 | 32 组（2026-10-24 复核；§2 的逐族拆分已按同一份数据重算：16 / 4 / 3 / 2 / 1×7） |
+| 版本分裂组数 | **33 组**（2026-11-30 复核；§2 的逐族拆分已按同一份数据重算：13 / 7 / 4 / 2 / 1×7） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本） |
-| 需上游升级 | 31 组（唯一可本地收窄的是 `ed25519-dalek 2 → 3` 那条链，见 §3.1） |
-| 最高杠杆本地动作 | 升级本项目直连的旧一代 RustCrypto（族 A）+ 统一 `rand` 到单一主版本（族 B） |
+| 需上游升级 | **33 组**（0 组可本地收窄；`ed25519-dalek 2 → 3` 那条链已于 2026-11-30 消除，见 §1） |
+| 最高杠杆本地动作 | 统一 `rand` 到单一主版本（族 B） |
 | 主要阻塞上游 | `sqlx 0.8`、`rsa 0.9`、`argon2 0.5`、`vodozemac 0.11`、`redis 0.29`、`config 0.14`、`dashmap 6`、`opentelemetry` |
 | 编译体积影响 | 较小（Cargo 已做去重/LTO，重复主要体现为编译时间与 target 目录体积） |
 | 运行时影响 | 无（链接期已去重，各版本独立符号） |
@@ -266,3 +266,4 @@ cargo audit
 | 2026-10-14 | **安全升级 `ammonia` 4.1.4 → 4.2.3**，消除 `RUSTSEC-2021-0157`（CSS `url("")` 转义注入）与 `RUSTSEC-2021-0158`（SVG `animateMotion`/`animateTransform`/`animateColor` XSS）。`"4.1"` 是 caret 语义 ⇒ 连带升级 `cssparser` 0.37→0.38、`html5ever` 0.39→0.40.1、`markup5ever` 0.39→0.40、`phf`×4 0.13.1→0.14、`string_cache` 0.9→0.11、`string_cache_codegen`、`web_atoms`，**共 11 个包**；依赖图核查确认它们**只属 ammonia → html5ever → markup5ever → web_atoms 这一条链**，workspace 内无其他消费者 ⇒ 影响面收敛在净化器。清单下限显式抬到 `"4.2.3"`，防止 `-Z minimal-versions` 或一次 lock 重建把依赖降回脆弱版本。行为由新增 golden（`tests/unit/sanitizer_golden_tests.rs`，45 例，含两条 advisory 的 PoC 形状）锁定为**升级前后逐字节一致**。**遗留 1 条**：`cargo deny` 当时仍报 `RUSTSEC-2024-0449`（`unsafe-libyaml` 未维护，经 `serde_yaml 0.9` 传入；无已知漏洞，消除需迁出 serde_yaml）—— **2026-10-14 已消除**，见本表同日的 `RUSTSEC-2024-0449` 行。 |
 | 2026-10-24 | **重算版本分裂组数：38 → 32 组**（crate 名 54 → 47、同版本多来源 16 → 15；口径 `cargo tree -d --workspace --locked` 按 crate 名聚合）。组数下降 6 的来源未逐族归因 —— §2 的逐族表仍是旧快照，见 §0 的说明。同时把「必须带 `--workspace`」写进复现命令：不加时实测 80 名 / 31 组，是不可比的口径（审计 NEW-03）。 |
 | 2026-10-24（W8 / NEW-03） | **§2 逐族表按 32 组重算，并把「哪 6 组消失了」回答掉**：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组已收敛（本项目直连侧升到新一代），`socket2` / `typenum` 也收敛 ⇒ §1 逐条登记；新增 `deadpool` / `deadpool-runtime` / `num-bigint` 三组归入新的族 D/E（§3.4）。族数 10 → 11、族 A 24 → **16**、`需上游升级` 32 → **31**（`ed25519-dalek 2→3` 是唯一还能本地收窄的链）。§3.1 的 14 行逐组引入者全部按 `cargo tree -i <crate>@<ver> --depth 1 --workspace --locked` 重跑，订正了旧表里「本项目直连旧一代 RustCrypto」的整体判断（`sha2` / `hkdf` / `hmac` 直连侧现在都在**新**一代）。**统计口径**：树形输出的列 0 行按 crate 名连续聚合（`101` 个列 0 行 → `47` 名 → `32` 分裂组 + `15` 同版本多来源），脚本与命令写在 §0。 |
+| 2026-11-30 | **消除 `RUSTSEC-2026-0620`（`curve25519-dalek` AVX-512 后端越界，仅 x86_64 + AVX-512）**：把 5 个 workspace crate 直连的 `ed25519-dalek` 从 `2.0` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版。升级后 `curve25519-dalek` 仅剩 5.1.0、`ed25519-dalek` / `ed25519` 各剩 3.0.0 ⇒ 连带消除 **3 组**版本分裂（族 A 16 → **13**，见 §1）。API 零源码改动（`ed25519-dalek` 2.2 / 3.0 的 `pub fn` 清单 diff 为空）。验证：`cargo check --workspace --all-targets --all-features` 通过；`E2EE_INTEROP=1 cargo nextest run -p synapse-common -p synapse-e2ee -p synapse-federation --all-features` = **1723 passed**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 36 → **33**（同口径，升级前 `HEAD 904d1512` 已漂移到 36 组）。 |

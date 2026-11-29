@@ -82,7 +82,7 @@ serde_json = { workspace = true }
 
 base64 = { workspace = true }
 
-ed25519-dalek = "2.0"
+ed25519-dalek = "3.0"
 
 tracing = { workspace = true, features = ["attributes"] }
 opentelemetry_sdk = { version = "0.31", features = ["rt-tokio"] }

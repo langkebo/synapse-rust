@@ -108,6 +108,7 @@ authsource
 autocommit
 autoplan
 autovacuum
+avx
 awk
 axum
 backend
