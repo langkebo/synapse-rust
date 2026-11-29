@@ -2,6 +2,8 @@
 
 > 起点：2026-10-22 全维度审查（8 维度 + 冗余专项，原 104 条）
 > 本版：**2026-10-24 第七轮**；基线 `01345e38f`
+> 局部更新：**2026-11-29**（CODE-10 计数复核为 **531/204** —— M-1 的联邦目标校验改造
+> 移除了 2 处 `if let Ok(`，不再命中统计模式；明细见 §0.4 注）
 > 局部更新：**2026-11-25**（① CODE-10 计数同步为 533/205；② 复核确认 §0.1.1 的 7 个
 > "真缺口族"已于 2026-10-25 补齐并 **38/38 通过**，§0.2.1 的登记撤销，计数回到 4）
 > **本文档只写"还没解决"的东西。** 已关闭条目的完整正文在
@@ -98,7 +100,7 @@
 `routes/device.rs::broadcast_device_list_update`（签名事务），死的是 `device_sync` 里那条
 零调用者的重复实现，已删除；更正过程记在[附录 D](#附录-d已关闭条目索引)。
 剩下的 4 条里，**没有一条会造成数据丢失或越权**；2 条 P2 分别是 `events` 未分区（ARCH-04）、
-533 行静默忽略（CODE-10）
+531 行静默忽略（CODE-10）
 —— 全是**长期结构债**：
 不修也不会立刻出错，但每加一个功能都在加利息。2 条 P3 **全部是 §0.2.3 的登记项**
 （N+1 只剩 1 处、已有 bench 组但无测量指认它是热点 / 索引清单人工不可反推），没有待裁决项。
@@ -191,7 +193,7 @@
 
 | 编号 | 级别 | 一句话 | 为什么不做 |
 |---|---|---|---|
-| **CODE-10** | P2 | 生产 **533 行** `let _ =` / `unwrap_or_default()`（205 文件） | 大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
+| **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件） | 大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
 | **PERF-11** | P3 | N+1 查询**剩 1 处**（原 3 处中 2 处已消除） | bench 已带 `required_state`、阈值已按房间数分档（2026-11-25），但**空库三档实测无梯度**（2.07 / 1.40 / 1.24 ms）⇒ 需真实数据才能判定是否热点 |
 | **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
 
@@ -283,6 +285,12 @@
 > 那两处不在 `check_doc_metrics.py` 的锚点里，门禁抓不到，只能人工对。
 > CODE-10 正文里「517 行里 22 处」这类派生数字保留为**当时样本**的表述，不按现值重算
 > （分桶脚本未入库，重算无法复现）。
+>
+> **531 / 204（2026-11-29）**：在 533/205 上 **−2 行 / −1 文件**，来源是 M-1 的联邦目标
+> 校验改造删掉了两行 `if let Ok(`（`synapse-federation/src/client.rs` 的
+> `if let Ok(ip) = ip_host.parse::<IpAddr>()` 与 `if let Ok(addrs) = resolved`），
+> 改为显式 `match`/`?` 后不再命中统计模式 —— 是**消灭债务**，不是口径变化。
+> 全仓同步为 1623 行 / 374 文件；正文与 §0.2.3 表已一并改到该值。
 
 > 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
 > 除「依赖分裂」「`check_*` 门禁脚本数」「`>2000` 行明细」三行外，其余数字都由
@@ -438,9 +446,9 @@
   读代码的人分不清"预留"与"忘了删"。
 - **修法**：补 `reason = "by-design unsupported: …"` 指向契约条目。
 
-### CODE-10（P2）生产 533 行 `let _ =` / `unwrap_or_default()`，无收敛策略
+### CODE-10（P2）生产 531 行 `let _ =` / `unwrap_or_default()`，无收敛策略
 
-- **口径**：生产 **533 行 / 205 文件**；全仓 **1625 行 / 375 文件**（命令与门禁见 §0.4 ——
+- **口径**：生产 **531 行 / 204 文件**；全仓 **1623 行 / 374 文件**（命令与门禁见 §0.4 ——
   `grep -c` 计的是**行**，一行里两处只算一次）。生产口径 = 8 个 crate 根且剔 `tests/`、
   `*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块。
 - **826 → 517 是口径纠正，不是修了 306 行**：原数字把生产文件里的内联测试模块（184 行 / 48 文件，
@@ -452,7 +460,7 @@
 - **下一轮可做的**：按"错误被吞后有没有用户可见后果"分类，只处理前两类；不要动 `unwrap_or_default()`
   在 `Option` 语义下的合法用法。
 - **2026-10-28 复核（在当时的 517 行样本上）："DB 错误 ≡ 未找到"只有 22 处**。生产桶中 `if let Ok(` 共
-  **145 行 / 62 文件**（占当时 517 的 28%；总量现已漂到 533，见 §0.4 注），按被吞掉的错误来源分桶：fs/serde/parse **59**、
+  **145 行 / 62 文件**（占当时 517 的 28%；总量现已漂到 531，见 §0.4 注），按被吞掉的错误来源分桶：fs/serde/parse **59**、
   cache **26**、other **24**、疑似 DB **22**、其余 `await` **14**。前两桶是合法降级
   （缓存失效、`Option` 解析、磁盘回退），不是债务。22 处 DB 吞错按**用户可见后果**分档：
   - **静默降级（2 处，后果最大）**：`/keys/query` 在 `get_cross_signing_keys_batch` 失败时以
@@ -914,7 +922,7 @@ W8 计划的三项（`TEST-05` → `NEW-05` → `FUNC-05`）已全部收口，�
 | 待办 | 前提 |
 |---|---|
 | ARCH-04（`events` 分区） | 需要真实数据量证明收益；本机无生产级数据 |
-| CODE-10（533 行静默忽略） | 只按"错误被吞有无用户可见后果"分类处理，且**不设配额** |
+| CODE-10（531 行静默忽略） | 只按"错误被吞有无用户可见后果"分类处理，且**不设配额** |
 
 其余（`PERF-11/12`、`MAINT-07`）都是随触达顺手做或等外部条件的登记项。
 PERF-01 已于 W10 收口（`to_device_messages` 按龄清理 + 零天关闭开关，判据与变异见附录 D）；
@@ -1061,4 +1069,4 @@ NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 2
 | ARCH-05 | 7 个生产文件 >2000 行（`room/mod.rs` 2531、`membership/mod.rs` 2502、`refresh_token/mod.rs` 2478、`error.rs` 2442、`device/mod.rs` 2382、`config/mod.rs` 2324、`client.rs` 2086） | **已修（W11）**。**原判定错在"要证明拆分后行为不变"**：这 7 个文件超 2000 行的主因是**内联测试模块**（`error.rs` 生产段只到 1229 行，测试块 1251 行；`config/mod.rs` 1374 + 916；`room/mod.rs` 1532 + 967），把测试块外移**本身就是零行为变更**，模块路径仍是 `<父模块>::<name>`、`use super::*` 语义不变。**落地**：9 个内联测试模块外移到同级文件（`room/db_tests.rs`、`membership/{tests,db_tests}.rs`、`refresh_token/tests.rs`、`error/tests.rs`、`device/{tests,db_tests}.rs`、`config/tests.rs`、`client/tests.rs`），父文件只留 `#[cfg(test)] mod X;`（`#[allow(...)]` 留在声明上，lint 属性对模块内容同样生效）；拆后 7 个文件分别为 1557 / 1187 / 1258 / 1230 / 1373 / 1408 / 1448，**生产 `>2000` 行数 7 → 0**。**判据（可失败）**：`scripts/ci/file_size_baseline` 的 7 条逐条收紧（不是整表 `--update`）；给 `room/mod.rs` 追加 20 行 ⇒ 闸门报 `room/mod.rs: 1557 -> 1577`，删掉后该条目消失（两次实测）。编译：`cargo check` 覆盖 `synapse-common`/`synapse-federation`/`synapse-storage` 的 `--all-targets` 全绿零警告；测试：`error::tests` **78 passed**、`config::tests` **67 passed**、`room::db_tests` **44 passed**（真库）、`client::tests` **34 passed**、`membership::` **39**、`refresh_token::` **41**、`device::` **54**（后三条含真库 db 用例）。**连带**：外移出的 9 个测试文件里 7 个 >600 行按现状入册；并发现 `check_file_size_ratchet.py` 先前就在 HEAD 上红（67 条无关增长 + 2 个新增超限文件），登记为 **NEW-20**，未整表 `--update` |
 | **CODE-11** | `#[allow(...)]` 存量 **157 处无 `// reason:`（94 文件）**，棘轮当时只防"新增无理由"，存量理由一直是空白 | **已修（W12，2026-10-26）**：棘轮现算 **159 site / 0 处无 `// reason:`（0 文件）**，基线 0/0（关闭前 157 处 / 94 文件）。**落地**：94 个文件插入 **129 条** `// reason:`（其中 28 个属性同时抑制 2–3 个 lint，故 129 个属性位覆盖 157 个 lint 计数），理由按 lint 类给出而不是模板字面量 —— `too_many_arguments` 分三种（依赖注入构造器 / 与 SQL bind 列序一一对应的存储方法 / 测试夹具逐列造行）、`unwrap_used+expect_used+panic` 全部落在 `#[cfg(test)]` 模块或 test-mocks（"夹具/断言失败即应 panic"）、`unused_async` 落在 axum handler（"签名约束，body 无 await 不等于能去 async"）、`type_complexity` 落在 `Arc<RwLock<…>>` 的 fake 状态（复合键 HashMap / Vec 队列）与多字段元组返回、`module_inception` 落在既有 `search/mod.rs` 与 `config/tests.rs` 布局。**顺带修掉棘轮的自相矛盾**：`main()` 原把**空基线**判 `exit 2`，而 0 处无理由正是它的目标态（禁止自己成功），改为只有**基线文件缺失**才 fail-closed，扫描器为空的保护（`files == 0 or not sites`）保留；`doc_credibility_guard_tests::clippy_allow_counts_in_the_audit_match_the_ratchet_baseline` 的 `assert!(files > 0)` 同步换成说明注释（0 文件是合法终态）。**判据（三条实测）**：① `--update` 后门禁输出 `159 site(s) in 828 file(s); 0 unjustified in 0 file(s) (baseline 0 in 0 file(s))` / `OK` / `exit 0`；② **变异 1**：删掉 `synapse-common/src/regex_cache.rs` 的一条 `// reason:` ⇒ `FAIL: 1 file(s) have unjustified clippy allow(s) not in the baseline` / `exit 1`，还原 ⇒ 绿；③ **变异 2**：临时移走 `scripts/ci/clippy_allow_baseline` ⇒ `FAIL: baseline … missing — regenerate with --update (fail-closed)` / `exit 2`，还原 ⇒ 绿。**零编译影响**：改动只有注释行（`git diff --numstat` = 94 files / +129 / −0），不触碰任何 `#[allow]` 的属性内容与代码；**行数棘轮**：其中 18 个文件恰好被这 1–3 行顶过各自 ceiling，已逐条上调到新值（其余 67 条既有超限与 2 个未入册文件一概不动，`grown` 计数保持 67 ⇒ 未把 NEW-20 做大）；**格式化棘轮**：HEAD 上本就是红的 9 处（ARCH-05 外移出的 `config/tests.rs` 与 `client/tests.rs` 首行空行、`test_mocks/event.rs` 的对齐组），本笔一并清到 0 —— `check_fmt_ratchet.sh` 报 `current=0 baseline=0`、`cargo fmt --all -- --check` 0 退出 |
 | MAINT-01 | `synapse-common` 的 4 个测试基建模块（`test_database_guard` / `test_isolation` / `test_schema_guard` / `test_schema_orphans`）无条件编译，随每个生产二进制进入依赖图 | **已修（本提交）**：4 个模块改为 `#[cfg(any(test, feature = "test-utils"))]`。**为什么只能在测试侧打开**：依赖方的 `#[cfg(test)]` 对被依赖 crate 不可见，所以 `synapse-storage` / `synapse-e2ee` / `synapse-federation` / `synapse-services` / `synapse-web` 的**库内测试代码**看不到被关掉的模块 —— 只有把 `synapse-common/test-utils` 写进各自的 `[dev-dependencies]` 才成立；而 dev-dependency 的 feature 不并入非测试构建（resolver v2），生产依赖图因此保持干净。`synapse-test-utils` 是测试基建 crate 本身，走普通 `[dependencies]`。**判据**：`doc_credibility_guard_tests::test_infrastructure_is_feature_gated_and_never_ships_in_production` 四段断言（每个 `pub mod test_*;` 的紧邻上一行必须恰为 gate / 6 份消费者 manifest 的 `[dev-dependencies]` 必须含 `test-utils` 且 `[dependencies]` 必须不含 / `synapse-test-utils` 必须含 / 根 manifest 的 `synapse-test-utils` 必须 `optional` 且 `test-utils` feature 必须 `dep:synapse-test-utils`）；`cargo check --workspace --lib`（生产形态）与 `cargo check --workspace --all-targets --features test-utils`（规范测试形态）均 0 退出。**变异**：删掉 `test_isolation` 前的 gate ⇒ 红；去掉 `synapse-storage` dev 段的 `features = ["test-utils"]` ⇒ 红（两条均实测，还原后全绿） |
-| **NEW-20** | `check_file_size_ratchet.py` **在 HEAD 上就是红的**：67 个已入册文件涨过各自 ceiling，另有 2 个新增 >600 行文件未入册（`media/tests.rs` 646、`url_preview.rs` 607） | **已关闭（W13，2026-10-27）。处理方式由人拍板为「整表 `--update` 一次性批准」**：不逐条回溯、不拆文件，67 条增长与 2 个新增文件**全部入册**，基线 220 → **222** 条。**归因备查**（说明这次批准不是盲批）：以 `6fa889a45`（2026-10-20 上一次全表重设）为钉版，用 `git log 6fa889a45..HEAD --numstat -- <file>` 对 67 条**逐文件**回溯，合计 **+4201 行**，全部落在 **33 个已提交批次**里、**零条无人认领**；贡献最大的六批是 `157a911d0` 池化隔离 +868、`1ced60cd5` RustCrypto 升级 +357、`3cf5c006a` PERF-06/13/14 +346、`5f4a35d5e` 跨进程 schema 复用 +323、`1c8e706a6` B-19~B-21 +316、`575a2d5b8` push rules 排序锚点 +314；同期另有 **19 个文件缩小 261 行**。② **两个新增文件入册，不拆**：`synapse-services/src/url_preview.rs` **607**、`synapse-services/src/media/tests.rs` **646** 各自成为 grandfathered 条目（自此合法，且**只许降**）。③ **重设只改数字**：67 条上调 + 2 条新增、19 条**下调**（−261），不是单向放宽；门禁输出 `825 files scanned, 222 over 600 (baseline 222)` / `OK` / `exit 0`。**判据（两条变异实测，还原后均绿）**：① 给 `synapse-services/src/admin_user_service.rs` 追加 1 行 ⇒ `FAIL: 1 grandfathered file(s) grew past their ceiling: … 965 -> 966`；② 新建 601 行的 `synapse-services/src/tmp_new_offender.rs` ⇒ `FAIL: 1 file(s) exceed 600 lines and are not grandfathered` ⇒ 闸门对"下一条新增长"仍然有效。**代价写在这里**：基线里 67 条新 ceiling 等于"承认这 6 天的增长"，2 个新增文件 607 / 646 自此合法；`--update` 只做这一次，之后仍只许降。此前试过的「归因 + 拆分」版本（`848a736ed`）已按拍板撤回。**未做的事**：ARCH-04（`events` 分区）仍等真实数据量，CODE-10（837 处静默忽略）仍是登记项且不设配额 |
+| **NEW-20** | `check_file_size_ratchet.py` **在 HEAD 上就是红的**：67 个已入册文件涨过各自 ceiling，另有 2 个新增 >600 行文件未入册（`media/tests.rs` 646、`url_preview.rs` 607） | **已关闭（W13，2026-10-27）。处理方式由人拍板为「整表 `--update` 一次性批准」**：不逐条回溯、不拆文件，67 条增长与 2 个新增文件**全部入册**，基线 220 → **222** 条。**归因备查**（说明这次批准不是盲批）：以 `6fa889a45`（2026-10-20 上一次全表重设）为钉版，用 `git log 6fa889a45..HEAD --numstat -- <file>` 对 67 条**逐文件**回溯，合计 **+4201 行**，全部落在 **33 个已提交批次**里、**零条无人认领**；贡献最大的六批是 `157a911d0` 池化隔离 +868、`1ced60cd5` RustCrypto 升级 +357、`3cf5c006a` PERF-06/13/14 +346、`5f4a35d5e` 跨进程 schema 复用 +323、`1c8e706a6` B-19~B-21 +316、`575a2d5b8` push rules 排序锚点 +314；同期另有 **19 个文件缩小 261 行**。② **两个新增文件入册，不拆**：`synapse-services/src/url_preview.rs` **607**、`synapse-services/src/media/tests.rs` **646** 各自成为 grandfathered 条目（自此合法，且**只许降**）。③ **重设只改数字**：67 条上调 + 2 条新增、19 条**下调**（−261），不是单向放宽；门禁输出 `825 files scanned, 222 over 600 (baseline 222)` / `OK` / `exit 0`。**判据（两条变异实测，还原后均绿）**：① 给 `synapse-services/src/admin_user_service.rs` 追加 1 行 ⇒ `FAIL: 1 grandfathered file(s) grew past their ceiling: … 965 -> 966`；② 新建 601 行的 `synapse-services/src/tmp_new_offender.rs` ⇒ `FAIL: 1 file(s) exceed 600 lines and are not grandfathered` ⇒ 闸门对"下一条新增长"仍然有效。**代价写在这里**：基线里 67 条新 ceiling 等于"承认这 6 天的增长"，2 个新增文件 607 / 646 自此合法；`--update` 只做这一次，之后仍只许降。此前试过的「归因 + 拆分」版本（`848a736ed`）已按拍板撤回。**未做的事**：ARCH-04（`events` 分区）仍等真实数据量，CODE-10（当时 826 处静默忽略）仍是登记项且不设配额 |
