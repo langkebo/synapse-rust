@@ -288,13 +288,17 @@ async fn test_revoke_device_deletes_tokens_and_devices() {
     let hash = hash_password_with_params(password, 65536, 3, 1).unwrap();
     h.user_store.seed_user(make_test_user("@alice:test", Some(&hash), false, false)).await;
 
-    // login 获取设备
-    let (_user, _access, _refresh, device_id) =
+    // login 获取设备与 access token
+    let (_user, access, _refresh, device_id) =
         h.service.login("@alice:test", password, None, None).await.expect("login should succeed");
+    assert!(h.service.validate_token(&access).await.is_ok(), "token must be valid before revoke");
 
     // 撤销设备
     let count = h.service.revoke_device("@alice:test", &device_id).await.expect("revoke device should succeed");
     assert_eq!(count, 1, "existing device should return 1 affected row");
+
+    // 撤销设备后 access token 必须失效
+    assert!(h.service.validate_token(&access).await.is_err(), "revoke_device must invalidate the access token");
 }
 
 #[tokio::test]
