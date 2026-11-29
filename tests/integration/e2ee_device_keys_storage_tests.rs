@@ -19,9 +19,13 @@
 
 use std::sync::Arc;
 
+use chrono::Utc;
 use sqlx::PgPool;
+use synapse_cache::CacheManager;
 use synapse_common::test_isolation::IsolatedTestPool;
-use synapse_e2ee::device_keys::{DeviceKeyStorage, DeviceKeyStoreApi};
+use synapse_e2ee::cross_signing::CrossSigningStorage;
+use synapse_e2ee::device_keys::{DeviceKey, DeviceKeyService, DeviceKeyStorage, DeviceKeyStoreApi, KeyQueryRequest};
+use synapse_e2ee::test_mocks::InMemoryDeviceKeyStore;
 
 const BASELINE_SQL: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql");
 
@@ -186,4 +190,54 @@ async fn claim_one_time_key_hands_out_the_oldest_key_first() {
         vec!["OLDEST".to_string(), "MIDDLE".to_string(), "NEWEST".to_string()],
         "claims must follow `added_ts, id` (oldest first), not arbitrary heap order"
     );
+}
+
+// =============================================================================
+// CODE-10: `/keys/query` 不得把交叉签名存储故障降级成"对端没有 CS 密钥"
+// =============================================================================
+
+/// **RED**：旧实现用 `unwrap_or_default` 吞掉批次查询错误，于是返回 `200` +
+/// 空 `master_keys`，调用方据此判定"对端未上传交叉签名"，安全码验证被迫中止或走错分支。
+/// 现在 `?` 上抛 ⇒ 500，调用方知道是服务端故障而不是对方状态。
+#[tokio::test]
+async fn query_keys_surfaces_cross_signing_storage_failure() {
+    let (_isolated, pool) = test_pool().await;
+
+    // 让真实的批次查询失败。注入点是**删掉查询要选的一列**，而不是删表：
+    // 隔离池的 `search_path` 是 `"<schema>", public`，删表会让未限定表名的查询
+    // 静默回落到 `public.cross_signing_keys` 并成功（CI 上 public 有全量表），
+    // 那样本用例就测不到任何东西。删列则仍解析到本 schema 的表，必然报错。
+    sqlx::query("ALTER TABLE cross_signing_keys DROP COLUMN signatures CASCADE")
+        .execute(&*pool)
+        .await
+        .expect("drop cross_signing_keys.signatures as failure injector");
+
+    let user_id = format!("@{}:test.local", unique("cs"));
+    let store = Arc::new(InMemoryDeviceKeyStore::new());
+    store
+        .seed_key(DeviceKey {
+            user_id: user_id.clone(),
+            device_id: "DEV1".to_string(),
+            display_name: None,
+            algorithm: "m.olm.v1.curve25519-aes-sha2".to_string(),
+            key_id: "curve25519:DEV1".to_string(),
+            public_key: "pubkey".to_string(),
+            signatures: serde_json::json!({}),
+            created_ts: Utc::now(),
+            updated_ts: Utc::now(),
+        })
+        .await;
+
+    let service = DeviceKeyService::new(store, Arc::new(CacheManager::new(&synapse_cache::CacheConfig::default())))
+        .with_cross_signing_storage(Arc::new(CrossSigningStorage::new(&pool)));
+
+    let mut requested = serde_json::Map::new();
+    requested.insert(user_id, serde_json::json!([]));
+
+    let err = service
+        .query_keys(KeyQueryRequest { timeout: None, device_keys: serde_json::Value::Object(requested), token: None })
+        .await
+        .expect_err("CS 存储故障必须上抛，不能 200 返回空 master_keys");
+
+    assert!(err.is_internal(), "错误必须是 Internal（HTTP 500），实际为 {err:?}");
 }

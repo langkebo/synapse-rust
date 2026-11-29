@@ -17,9 +17,12 @@ use std::sync::Arc;
 use synapse_common::event_id::resolve_received_event_id;
 use synapse_common::pdu::{build_pdu, PduParts};
 use synapse_common::test_isolation::IsolatedTestPool;
+use synapse_federation::event_broadcaster::FederationBroadcastError;
 use synapse_federation::event_finalize::finalize_local_pdu;
 use synapse_federation::signing::{compute_event_content_hash, sign_and_hash_event};
+use synapse_federation::EventBroadcaster;
 use synapse_storage::event::{EventStorage, StateEvent};
+use synapse_storage::membership::RoomMemberStorage;
 use synapse_web::federation::signing::canonical_federation_request_bytes;
 use tower::ServiceExt;
 
@@ -1159,4 +1162,41 @@ async fn test_send_transaction_rejects_unresolvable_auth_event_v12() {
         first["error"].as_str().unwrap_or_else(|| panic!("an unresolvable auth event must produce an error: {first}"));
     assert!(error.contains(&phantom), "the rejection must name the unresolvable entry, got: {error}");
     assert!(!fixture.topic_persisted().await, "a fail-closed rejection must not persist the PDU");
+}
+
+// =============================================================================
+// CODE-10: 广播路径不得把成员表读取故障降级成"没有远端服务器"
+// =============================================================================
+
+/// **RED**：旧实现把 `get_joined_members` 的 `Err` 折叠成空表、只打一条 `warn`，
+/// `broadcast_event` 于是以 `Ok(())` 返回 —— 事件既没入队也没发出，调用方完全无感。
+/// 现在 `map_err` 成 [`FederationBroadcastError::StorageError`] 上抛。
+#[tokio::test]
+async fn broadcast_event_surfaces_membership_lookup_failure() {
+    let isolated =
+        IsolatedTestPool::new(BASELINE_SQL).await.expect("isolated schema for the membership-lookup failure probe");
+    let pool = isolated.pool();
+
+    // 让真实的 `get_joined_members` 失败。注入点是**删掉查询要选的一列**，而不是删表：
+    // 隔离池的 `search_path` 是 `"<schema>", public`，删表会让未限定表名的查询
+    // 静默回落到 `public.room_memberships` 并成功（CI 上 public 有全量表），
+    // 那样本用例就测不到任何东西。删列则仍解析到本 schema 的表，必然报错。
+    sqlx::query("ALTER TABLE room_memberships DROP COLUMN join_reason CASCADE")
+        .execute(&*pool)
+        .await
+        .expect("drop room_memberships.join_reason as failure injector");
+
+    let member_store = Arc::new(RoomMemberStorage::new(&pool, "origin.example.com"));
+    let broadcaster = EventBroadcaster::new("origin.example.com".to_string()).with_membership_storage(member_store);
+
+    let err = broadcaster
+        .broadcast_event(
+            "!room:origin.example.com",
+            &json!({"event_id": "$evt:origin.example.com", "type": "m.room.message"}),
+            "origin.example.com",
+        )
+        .await
+        .expect_err("成员查询失败不能伪造成「没有远端」并返回 Ok");
+
+    assert!(matches!(err, FederationBroadcastError::StorageError(_)), "错误必须保留为 StorageError，实际为 {err:?}");
 }

@@ -2,7 +2,9 @@
 
 > 起点：2026-10-22 全维度审查（8 维度 + 冗余专项，原 104 条）
 > 本版：**2026-10-24 第七轮**；基线 `01345e38f`
-> 局部更新：**2026-11-29**（CODE-10 计数复核为 **531/204** —— M-1 的联邦目标校验改造
+> 局部更新：**2026-11-29**（① CODE-10 中后果最大的 2 处静默降级与 5 处诊断误导已确认于
+> 2026-10-28 修复（`b72c5887` / `ae8afd6f`），本轮补齐回归测试并同步本节陈述；
+> ② CODE-10 计数复核为 **531/204** —— M-1 的联邦目标校验改造
 > 移除了 2 处 `if let Ok(`，不再命中统计模式；明细见 §0.4 注）
 > 局部更新：**2026-11-25**（① CODE-10 计数同步为 533/205；② 复核确认 §0.1.1 的 7 个
 > "真缺口族"已于 2026-10-25 补齐并 **38/38 通过**，§0.2.1 的登记撤销，计数回到 4）
@@ -193,7 +195,7 @@
 
 | 编号 | 级别 | 一句话 | 为什么不做 |
 |---|---|---|---|
-| **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件） | 大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
+| **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件）；其中后果最大的 2 处静默降级与 5 处诊断误导**已修**（`b72c5887` / `ae8afd6f`，带回归测试） | 剩余大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
 | **PERF-11** | P3 | N+1 查询**剩 1 处**（原 3 处中 2 处已消除） | bench 已带 `required_state`、阈值已按房间数分档（2026-11-25），但**空库三档实测无梯度**（2.07 / 1.40 / 1.24 ms）⇒ 需真实数据才能判定是否热点 |
 | **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
 
@@ -463,20 +465,31 @@
   **145 行 / 62 文件**（占当时 517 的 28%；总量现已漂到 531，见 §0.4 注），按被吞掉的错误来源分桶：fs/serde/parse **59**、
   cache **26**、other **24**、疑似 DB **22**、其余 `await` **14**。前两桶是合法降级
   （缓存失效、`Option` 解析、磁盘回退），不是债务。22 处 DB 吞错按**用户可见后果**分档：
-  - **静默降级（2 处，后果最大）**：`/keys/query` 在 `get_cross_signing_keys_batch` 失败时以
-    **200 返回空 cross-signing keys**（`synapse-e2ee/src/device_keys/service.rs:204`）—— 客户端会
-    判定对端未上传 CS key；`get_joined_members` 失败时联邦接收方为空、事件**静默不外发**
-    （`synapse-federation/src/event_broadcaster.rs:465`，上层只有 `tracing::warn!`）。
-  - **fail-closed 但诊断误导（5 处）**：`cross_signing/service.rs` 的 225 / 240 / 444 / 621 / 820
-    把 DB 错误包装成 400「no ed25519 device key found / master key not found」，
-    排查会去查密钥缺失而不是数据库。
+  - **静默降级（2 处，后果最大）—— ✅ 已修复（`b72c5887` / `ae8afd6f`）**：
+    - `/keys/query` 在 `get_cross_signing_keys_batch` 失败时曾以 **200 返回空 cross-signing keys**
+      （`synapse-e2ee/src/device_keys/service.rs`，客户端会判定对端未上传 CS key）；现改为
+      `?` 上抛 ⇒ 500。回归测试：
+      `tests/integration/e2ee_device_keys_storage_tests.rs::query_keys_surfaces_cross_signing_storage_failure`。
+    - `get_joined_members` 失败时联邦接收方曾为空、事件**静默不外发**
+      （`synapse-federation/src/event_broadcaster.rs::get_eligible_destinations`，上层只有
+      `tracing::warn!`）；现改为 `map_err` 返回 `FederationBroadcastError::StorageError`。回归测试：
+      `tests/integration/api_federation_transaction_tests.rs::broadcast_event_surfaces_membership_lookup_failure`。
+    - 两个用例都用真实故障注入（在本 schema 内 `DROP COLUMN` 让真实 SQL 报错，**不删表** ——
+      隔离池 `search_path` 含 `public`，删表会让未限定表名的查询静默回落并成功），
+      撤掉修复即变红。
+  - **fail-closed 但诊断误导（5 处）—— ✅ 已修复（`b72c5887`）**：`cross_signing/service.rs`
+    的 225 / 240 / 444 / 621 / 820 曾把 DB 错误包装成 400「no ed25519 device key found /
+    master key not found」，排查会去查密钥缺失而不是数据库；现 DB 错误直接上抛，只有真正的
+    `None` 才报 400。
   - **局部视图退化（1 处）**：presence 成员集退化成只剩自己
     （`synapse-services/src/sliding_sync_service/extensions.rs:208`）。
   - **有兜底 / 设计如此（不算债务）**：`friend_room_service/mod.rs` 的 103 / 139 / 153 把 DB
     错误当成"没有好友房"，靠 `room_memberships` 的 UNIQUE 兜底；`cross_signing/service.rs:735`
     有 fallback 分支；`media_service.rs:1021` 是设计上的磁盘回退。
-  - **裁决**：本轮按 §10.2「无用户影响证据不做」**只登记不修**。前两档若要修，代价是把
-    `if let Ok(..)` 换成 `?`（200/400 变 500），必须同步改对应测试 ⇒ 下一轮独立改动。
+  - **裁决**：后果最大的前两档（静默降级 2 处、诊断误导 5 处）**已修并补回归测试**（见上，
+    `b72c5887` / `ae8afd6f`）。第三档「局部视图退化」1 处与「有兜底 / 设计如此」各行仍按下述
+    理由维持现状；本条剩余的 145 行 / 62 文件 `if let Ok(` 仍是开放债务，按
+    「错误被吞后有没有用户可见后果」继续分类处理。
 
 ### CODE-11（P3）棘轮口径 **159 site / 0 处无 `// reason:`（0 文件）**，基线 **0/0** —— ✅ 已关闭（W12，见附录 D）
 
