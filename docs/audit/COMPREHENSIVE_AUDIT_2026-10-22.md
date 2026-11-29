@@ -196,7 +196,7 @@
 | 编号 | 级别 | 一句话 | 为什么不做 |
 |---|---|---|---|
 | **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件）；其中后果最大的 2 处静默降级与 5 处诊断误导**已修**（`b72c5887` / `ae8afd6f`，带回归测试） | 剩余大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
-| **PERF-11** | P3 | N+1 中 **timeline 腿已批量消除**（2026-11-29，seed 实测 `rooms=1000` 276.71 → ~138 ms）；剩 `required_state` 逐房（缓存未命中才 1 次/房） | 空库无梯度（2.07 / 1.40 / 1.24 ms）；seed 实测才指认 timeline 是热点并已改；`required_state` 尚无测量指认其占比，按 §10.2 继续登记 |
+| **PERF-11** | P3 | N+1 中 **timeline 腿已批量消除**（2026-11-29，seed 实测 `rooms=1000` 276.71 → ~138 ms）；剩 `required_state` 逐房（缓存未命中才 1 次/房），批量化解法与触发条件已登记（§四 PERF-11 末） | 空库无梯度（2.07 / 1.40 / 1.24 ms）；seed 实测才指认 timeline 是热点并已改；`required_state` 尚无测量指认其占比，按 §10.2 继续登记 |
 | **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
 
 ## 0.3 复核历史（压缩）
@@ -651,6 +651,43 @@
     （缓存未命中才发生），sticky 仅在配置了存储时每房一次 —— 这是 `rooms=1000`
     仍约为 `rooms=10` 的 48 倍、剩余耗时近似线性的主因。批量化它需要新的 storage API，
     但本轮没有测量指认 required_state 在总耗时中的占比，按 §10.2「无测量依据不做」继续登记。
+    **优化方案与触发条件已于 2026-11-30 登记在下方。**
+
+#### PERF-11 遗留：`required_state` 批量化解法（2026-11-30 登记，待测量触发）
+
+- **触发条件（先测量，后动手）**：同一条 seed bench 在 `rooms=1000` 档分别跑
+  `required_state = Some(6 键)` 与 `None`，且**每轮清空 `room_state:*` 强制冷缓存**；
+  只有两者 p95 差 ≥ 总耗时的 25%（或 ≥50 ms）才构成"有据可改"。
+  注意当前 bench 每轮不清缓存：第 2 次迭代起全部命中 L2，测到的是缓存路径，
+  **不能**直接拿来做依据。
+- **语义必须保持（否则是换实现，不是优化）**：
+  - 当前状态 = `state_groups` 里该房 `MAX(id)` 对应的 `state_group_state → events`
+    （`state_events_of_group`），**不是**按 `origin_server_ts DESC` 从事件日志推导；
+  - 无 state group 时 fail-closed（`missing_state_group`）；只有设置
+    `STATE_TS_FALLBACK_ENV` 才退回 `derive_state_from_event_log` 并 warn；
+  - 组内顺序 `origin_server_ts DESC, event_id ASC`，`required_state_matches` 在取数之后过滤；
+  - 缓存键 / TTL（300 s）/ 失效契约不变，唯一登记处仍是 `crate::room_state_cache`。
+- **已知坑**：`EventStorage::get_state_events_batch` 已存在但**不能直接用** —— 它走
+  `DISTINCT ON (room_id, event_type, state_key) … origin_server_ts DESC` 的事件日志推导
+  （`derive_state_from_event_log` 的注释明确：晚到但更旧的联邦状态事件会判错），
+  且对缺 state group 的房间返回空 `Vec` 而不是 fail-closed。直接替换会改变语义。
+- **拟改法（两步批量，均走 `sqlx::query_as!` 静态查询，需 `cargo sqlx prepare`）**：
+  1. `SELECT room_id, MAX(id) AS state_group_id FROM state_groups
+     WHERE room_id = ANY($1) GROUP BY room_id`；
+  2. `SELECT sgs.state_group_id, … FROM events e
+     JOIN state_group_state sgs ON sgs.event_id = e.event_id
+     WHERE sgs.state_group_id = ANY($1::bigint[])
+     ORDER BY sgs.state_group_id, origin_server_ts DESC, event_id ASC`，
+     按 `state_group_id → room_id` 分组；
+  3. 缺 state group 的房间保持原语义（fail-closed 或 fallback），只对它们走逐房路径；
+  4. 缓存：先对所有 `room_state:{room_id}` 批量 `get`（`CacheManager` 无批量 API 就循环取，
+     不进 DB），仅 miss 的房间查库并逐个 `set`（TTL 300 s）；
+  5. `required_state_matches` 原样复用，避免出现第二套匹配实现。
+- **行数上限**：沿用 `STATE_BATCH_MAX_ROWS = 50_000`；命中上限时**回退逐房取数**，
+  而不是像现有 batch 那样 warn + 截断 —— 同步响应不能接受状态静默缺失。
+- **验收**：① 新增 DB 等价性测试（≥3 房：正常 / 无 state group / 同毫秒并列），批量与
+  逐房结果逐条一致；② 现有 sliding_sync 单测 + 集成用例全绿；③ seed 冷缓存 bench 的
+  1000 房 p95 有可复现下降；④ 缓存失效契约测试不改仍绿；⑤ 保留逐房分支，失败可一键回退。
 
 ### PERF-12 / MAINT-07（P3）`INDEXES.md` 与 SQL 的计数漂移（整份生成明确不做）
 
