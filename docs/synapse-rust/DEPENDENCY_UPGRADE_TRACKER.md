@@ -31,11 +31,13 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 15 个同版本多来源**。同口径的升级前基线（HEAD `904d1512`）为 **36 组 / 47 名 / 15 同版本** ——
 也就是说 10-24 记的 32 组在本次升级前已漂移到 36 组；本次升级净消除 3 组
 （`curve25519-dalek`、`ed25519`、`ed25519-dalek`），其余组数与 10-24 清单一致。
+2026-11-30 实测（族 C 治理，`config 0.14 → =0.15.22` 后）：**42 个 crate 名 → 27 个多版本名 → 31 个分裂组 +
+15 个同版本多来源**。净消除 2 组（`hashlink`、`nom`），`ahash 0.8.12` 整包消失。
 
-**当前基线统计（2026-11-30 复核）：**
+**当前基线统计（2026-11-30 族 C 治理后复核）：**
 
-> 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **44** 个 crate 名，其中
-> **29 个真正多版本（33 组）**、**15 个同版本多来源**。
+> 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **42** 个 crate 名，其中
+> **27 个真正多版本（31 组）**、**15 个同版本多来源**。
 > ⚠️ **`--workspace` 不可省**：不加时实测是 80 个 crate 名 / 31 组 —— 那是另一个口径（少了成员 crate 的
 > dev 依赖），与本节数字不可比。2026-10-24 第一遍就是不加该 flag，得出了"38 → 31"的错误结论。
 > ⚠️ 也不要用 `Cargo.lock` 直接数「同名包的 major.minor 不同」来复算本表：该口径会把「同版本多来源」
@@ -43,15 +45,15 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组（同名 ≥2 个不同版本） | **33 组**（2026-11-30 实测；升级前同口径 36 组） |
+| 版本分裂组（同名 ≥2 个不同版本） | **31 组**（2026-11-30 族 C 治理后实测；同日 `ed25519-dalek` 升级前为 36 组） |
 | 同版本多来源出现（非 SemVer 分裂） | 15 个 crate（见 §5） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本，`[patch]` 只能锁定同主版本） |
 | 最大根因 | `vodozemac 0.11`（新一代码）与 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2`（旧一代码）并存 |
 
-> **§2 的逐族拆分已按 33 组重算（2026-11-30）**：族 A 13 / 族 B 7 / 族 C 4 / 族 D 2 / 族 E–K 各 1，
-> 合计 33 组、11 族。与 10-24 的 32 组不可直接比较：本次消除 3 组（`curve25519-dalek` /
-> `ed25519` / `ed25519-dalek`，见 §1），同时按当前树重数了族 B/C 的 `rand_core` / `getrandom` /
-> `foldhash` 项。逐组引入者已按当前树重跑。
+> **§2 的逐族拆分已按 31 组重算（2026-11-30 族 C 治理后）**：族 A 13 / 族 B 7 / 族 C 3 / 族 D 2 /
+> 族 E、G、H、I、J、K 各 1，合计 31 组、**10 族**（族 F `nom` 已整族消除）。与 10-24 的 32 组不可直接比较：
+> 同日先做了 `ed25519-dalek` 升级（消除 3 组），再做了 `config 0.15.22` 升级（消除 `hashlink` / `nom` 2 组）。
+> 逐组引入者已按当前树重跑。
 
 ---
 
@@ -64,12 +66,13 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | `aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` | RustCrypto 旧一代（`aes 0.8` / `chacha20poly1305 0.10` / `cipher 0.4` …） | 本项目直连侧已升到新一代（`aes 0.9` / `chacha20poly1305 0.11` / `cipher 0.5`），不再双向并存 | 2026-10-24 复核确认 | ✅ **8 组已消除**（族 A 因此从 24 组降到 16 组，见 §3.1） |
 | `typenum` | 同版本多来源（旧 §5 记为 16 个之一） | 依赖图收敛为单一来源 | 2026-10-24 复核确认 | ✅ **已消除**（§5 因此从 16 个降到 15 个） |
 | `curve25519-dalek` / `ed25519` / `ed25519-dalek` | `curve25519-dalek 4.1.3` / `ed25519 2.2.3` / `ed25519-dalek 2.2.0`（本项目 5 个 crate 直连旧一代；新一代 5.0.0 / 3.0.0 仅经 `vodozemac 0.11`） | 直连 `ed25519-dalek` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版（消除 `RUSTSEC-2026-0620`） | 2026-11-30 | ✅ **3 组已消除**（族 A 从 16 组降到 13 组；API 面零源码改动） |
+| `hashlink` / `nom`（连带 `ahash`） | `hashlink 0.8.4`（via `yaml-rust2 0.8.1` ← `config 0.14.1`）/ `nom 7.1.3`（仅 `config 0.14.1`） | `synapse-common` 的 `config` 从 `0.14` 精确锁到 `=0.15.22`：`yaml-rust2` 升到 0.10.4（`hashlink ^0.10`，与 `sqlx-core` 收敛），`nom` 换为 `winnow`；`ahash 0.8.12`（`hashbrown 0.14` 的默认哈希实现，由 `hashlink 0.8.4` 打开）随之整包消失 | 2026-11-30 | ✅ **2 组已消除**（族 C 4 → 3、族 F 整族消失）；`hashbrown 0.14.5` 仍由 `dashmap 6.2.1` 锁定 |
 
 ---
 
 ## 2. 根因族总览
 
-**33 组版本分裂可归入 11 个根因族**（2026-11-30 按当前树实测重算，逐组见 §3）。其中 **A 族（RustCrypto 新老两代）仍是主体**：`vodozemac 0.11` 走新一代码，而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码。**本项目直连的 `ed25519-dalek` 已于 2026-11-30 升到 3.0**，因此族 A 里不再有"本项目自己踩在旧一代"的项。
+**31 组版本分裂可归入 10 个根因族**（2026-11-30 族 C 治理后按当前树实测重算，逐组见 §3）。其中 **A 族（RustCrypto 新老两代）仍是主体**：`vodozemac 0.11` 走新一代码，而 `sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 仍停在旧一代码。**本项目直连的 `ed25519-dalek` 已于 2026-11-30 升到 3.0**，因此族 A 里不再有"本项目自己踩在旧一代"的项。
 
 > ⚠️ 与 2026-10-04 的 10 族 / 38 组相比，本表是**重算结果**，不是平移：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已消失**（本项目直连的 RustCrypto 依赖已升到新一代，见 §1），`socket2` 也已收敛；新增 `num-bigint`（`redis` 1.x 侧）与 `deadpool` / `deadpool-runtime`（`wiremock` 0.12 ↔ `deadpool-redis` 0.13）两个族。
 
@@ -77,10 +80,10 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 |----|------|------|--------|
 | A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 …） | 13 | P1 |
 | B | `rand` 三代并存（0.8 / 0.9 / 0.10）+ `getrandom` | 7 | P0 |
-| C | `hashbrown` / `hashlink` / `foldhash` | 4 | P2 |
+| C | `hashbrown` / `foldhash`（`hashlink` 已消除） | 3 | P2 |
 | D | `deadpool` / `deadpool-runtime`（`wiremock` ↔ `deadpool-redis`） | 2 | P3 |
 | E | `num-bigint`（`sqlx-postgres`/`bigdecimal`/`simple_asn1` ↔ `redis` 1.x） | 1 | P2 |
-| F | `nom`（`config` 锁 7，`lettre`/`av1-grain` 用 8） | 1 | P2 |
+| F | ~~`nom`~~（`config 0.15` 已改用 `winnow`，树中只剩 `nom 8`） | 0 | — |
 | G | `base64`（`lettre`/`vodozemac` 用 0.23） | 1 | P2 |
 | H | `syn` 2↔3（proc-macro 生态换代） | 1 | P2 |
 | I | `itertools`（`criterion` dev-only） | 1 | P3 |
@@ -88,6 +91,8 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | K | `libwebp-sys2`（图像 WebP 链） | 1 | P3 |
 
 **族数为什么从 10 变 11**：老的 D 族（`socket2`）整族消失，新的 D/E 两族（`deadpool`、`num-bigint`）各自独立成族 —— 不是把老族拆开，而是分裂集合本身变了（`git log --oneline -- Cargo.lock` 可见 10-24 的 46 处版本变更）。
+
+**2026-11-30 族数 11 → 10**：族 F（`nom`）随 `config 0.14 → 0.15.22` 整族消失（`config 0.15` 用 `winnow` 解析，树中只剩 `nom 8`）；族 C 由 4 组降到 3 组（`hashlink` 收敛，见 §3.3）。
 
 ---
 
@@ -169,20 +174,28 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 **检查频率**：每月
 
-### 3.3 族 C — `hashbrown` / `hashlink` / `foldhash`
+### 3.3 族 C — `hashbrown` / `foldhash`（`hashlink` 已于 2026-11-30 消除）
 
 | crate | 版本 | 主要引入者 | 根本原因 |
 |-------|------|-----------|----------|
-| `hashbrown` | 0.14.5 | `dashmap 6.2.1`、`hashlink 0.8.4` | `dashmap 6.x` 锁 `hashbrown 0.14` |
-| | 0.15.5 | `hashlink 0.10.0`、`sqlx-core 0.8.6` | `sqlx` 用 `hashlink 0.10` |
-| | 0.17.1 | `indexmap 2.14.0`、`lru 0.18.4` | `indexmap 2.x` 升级到 `hashbrown 0.17` |
-| `hashlink` | 0.8.4 | `yaml-rust2 0.8.1`（via `config 0.14.1`） | `config` 依赖旧版 yaml 解析器 |
-| | 0.10.0 | `sqlx-core 0.8.6` | `sqlx` 用新版 |
-| `foldhash` | 0.1.5 / 0.2.0 | 由 `hashbrown` 0.14/0.15 与 0.17 分别引入 | 随 `hashbrown` 分裂 |
+| `hashbrown` | 0.14.5 | `dashmap 6.2.1` | `dashmap` 稳定版仍锁 `hashbrown 0.14`（`7.x` 只有 rc） |
+| | 0.15.5 | `hashlink 0.10.0`（← `sqlx-core 0.8.6`、`yaml-rust2 0.10.4`） | `sqlx` 与新版 `yaml-rust2` 都用 `hashlink 0.10` |
+| | 0.17.1 | `indexmap 2.14.0`、`lru 0.18.4`、`vodozemac 0.11.2` | 新一代 `indexmap` / `lru` / `vodozemac` 使用 `hashbrown 0.17` |
+| `foldhash` | 0.1.5 | `hashbrown 0.15.5` | 随 `hashbrown 0.15` |
+| | 0.2.0 | `hashbrown 0.17.1` | 随 `hashbrown 0.17` |
 
-**消除路径**：需上游统一（`dashmap`↔`config`↔`sqlx`↔`indexmap`），短期不可行。
+**2026-11-30 已消除 `hashlink`（4 → 3 组）**：`synapse-common` 直连的 `config` 从 `0.14` 精确锁到 `=0.15.22`，
+`yaml-rust2` 因此从 0.8.1 升到 0.10.4（依赖 `hashlink ^0.10`），与 `sqlx-core` 的 `hashlink 0.10.0` 收敛，
+`hashlink 0.8.4` 从树中消失。同一改动顺带消除族 F（`nom 7.1.3` 只来自 `config 0.14`）与 `ahash 0.8.12`
+（`hashbrown 0.14` 的默认哈希实现，原仅由 `hashlink 0.8.4` 打开该 feature），见 §1。
 
-**检查频率**：每月
+**为什么必须精确锁 `=0.15.22`**：`config 0.15.23+` 把 `yaml-rust2` 升到 0.11（→ `hashlink 0.11` → `hashbrown 0.16`），
+会给 `hashbrown` 再加一版、净收益归零；`0.15.17–0.15.22` 是唯一走 `yaml-rust2 0.10` 的窗口。验证方式：
+① `docker/config/homeserver.yaml` 经 `config` 0.14.1 与 0.15.22 解析后 JSON **逐字节一致**；
+② `synapse-common` 1027 项测试全绿；③ `cargo check --workspace --all-targets --all-features` 通过。
+
+**剩余消除路径**：`hashbrown 0.14.5` 只能等 `dashmap 7` 正式版（当前仅 `7.0.0-rc2`，用 `hashbrown ^0.15.2`）；
+`hashbrown 0.15.5` 等 `sqlx 0.9`；`hashbrown 0.17.1` 一侧已是最新，`foldhash` 随之自动收敛。**检查频率**：每月
 
 ### 3.4 族 D / E — `deadpool`（`wiremock` ↔ `deadpool-redis`）与 `num-bigint`（16 → 新增）
 
@@ -199,18 +212,18 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 **消除路径**：`deadpool` 一组**只影响 dev**（`wiremock` 生产不消费），优先级 P3；`num-bigint` 需 `redis` 与 `sqlx` 两侧对齐 `num-bigint` 主版本，本地不可动。**检查频率**：每季度
 
-### 3.5 族 F / G / H — `nom` / `base64` / `syn`
+### 3.5 族 G / H — `base64` / `syn`（族 F `nom` 已消除）
+
+> 2026-11-30：`config 0.14 → =0.15.22` 后树中只剩 `nom 8.0.0`（`av1-grain`、`lettre`），
+> `nom 7.1.3`（仅 `config 0.14` 使用）退出 ⇒ 族 F 整族消除，本表不再列出 `nom`。
 
 | crate | 版本 | 主要引入者 |
 |-------|------|-----------|
-| `nom` | 7.1.3 | `config 0.14.1` |
-| | 8.0.0 | `av1-grain`、`lettre` |
 | `base64` | 0.22.1 | `sqlx-core`/`sqlx-postgres 0.8.6`、`reqwest`、`jsonwebtoken`、`tonic`、`pem`、`hyper-util`、`wiremock`、● 多数 workspace crate |
 | | 0.23.1 | `lettre`、`email-encoding`、`vodozemac 0.11.0` |
 | `syn` | 2.0.119 | `axum-macros`、`darling`、`derive_arbitrary`、`mockall_derive`、`prost-derive`、`quickcheck_macros`、`sqlx-macros`、`thiserror`（旧）等大量 proc-macro |
 | | 3.0.3 | `async-trait`、`displaydoc`、`educe`、`enum-ordinalize-derive`、`proc-macro-error3`、`serde_derive`、`thiserror-impl`、`tokio-macros` |
 
-**`nom` 消除路径**：`config` 升级到 0.15+（改用 `nom 8`），或 `lettre` 降级。**检查频率**：每季度
 **`base64` 消除路径**：待 `lettre`/`vodozemac` 与 `sqlx`/`reqwest` 两侧对齐同一主版本；本项目直连的 `base64 0.22` 可在其余依赖就绪后升到 0.23。**检查频率**：每季度
 **`syn` 消除路径**：纯 proc-macro 生态换代，随各宏 crate 自然收敛，无本地动作。**检查频率**：每季度
 
@@ -232,11 +245,11 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组数 | **33 组**（2026-11-30 复核；§2 的逐族拆分已按同一份数据重算：13 / 7 / 4 / 2 / 1×7） |
+| 版本分裂组数 | **31 组**（2026-11-30 族 C 治理后复核；§2 的逐族拆分已按同一份数据重算：13 / 7 / 3 / 2 / 1×6） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本） |
-| 需上游升级 | **33 组**（0 组可本地收窄；`ed25519-dalek 2 → 3` 那条链已于 2026-11-30 消除，见 §1） |
-| 最高杠杆本地动作 | 暂无（族 B 曾被视为最高杠杆，但 2026-11-30 复核发现 `opentelemetry_sdk ≤0.33.1` 仍锁 `rand 0.9`，单升直连 `rand` 无收益，详见 §3.2） |
-| 主要阻塞上游 | `sqlx 0.8`、`rsa 0.9`、`argon2 0.5`、`vodozemac 0.11`、`redis 0.29`、`config 0.14`、`dashmap 6`、`opentelemetry` |
+| 需上游升级 | **31 组**（同日两条本地升级链已消除 5 组：`ed25519-dalek 2 → 3` 与 `config 0.14 → =0.15.22`，见 §1；剩余 31 组本地无可收窄项） |
+| 最高杠杆本地动作 | 暂无剩余（族 B 复核为上游全锁定，详见 §3.2；族 C 的 `config 0.15.22` 已于 2026-11-30 落地，消除 `hashlink` / `nom` 2 组，详见 §3.3） |
+| 主要阻塞上游 | `sqlx 0.8`、`rsa 0.9`、`argon2 0.5`、`vodozemac 0.11`、`redis 0.29`、`dashmap 6`、`opentelemetry` |
 | 编译体积影响 | 较小（Cargo 已做去重/LTO，重复主要体现为编译时间与 target 目录体积） |
 | 运行时影响 | 无（链接期已去重，各版本独立符号） |
 
@@ -275,3 +288,4 @@ cargo audit
 | 2026-10-24（W8 / NEW-03） | **§2 逐族表按 32 组重算，并把「哪 6 组消失了」回答掉**：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组已收敛（本项目直连侧升到新一代），`socket2` / `typenum` 也收敛 ⇒ §1 逐条登记；新增 `deadpool` / `deadpool-runtime` / `num-bigint` 三组归入新的族 D/E（§3.4）。族数 10 → 11、族 A 24 → **16**、`需上游升级` 32 → **31**（`ed25519-dalek 2→3` 是唯一还能本地收窄的链）。§3.1 的 14 行逐组引入者全部按 `cargo tree -i <crate>@<ver> --depth 1 --workspace --locked` 重跑，订正了旧表里「本项目直连旧一代 RustCrypto」的整体判断（`sha2` / `hkdf` / `hmac` 直连侧现在都在**新**一代）。**统计口径**：树形输出的列 0 行按 crate 名连续聚合（`101` 个列 0 行 → `47` 名 → `32` 分裂组 + `15` 同版本多来源），脚本与命令写在 §0。 |
 | 2026-11-30 | **消除 `RUSTSEC-2026-0620`（`curve25519-dalek` AVX-512 后端越界，仅 x86_64 + AVX-512）**：把 5 个 workspace crate 直连的 `ed25519-dalek` 从 `2.0` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版。升级后 `curve25519-dalek` 仅剩 5.1.0、`ed25519-dalek` / `ed25519` 各剩 3.0.0 ⇒ 连带消除 **3 组**版本分裂（族 A 16 → **13**，见 §1）。API 零源码改动（`ed25519-dalek` 2.2 / 3.0 的 `pub fn` 清单 diff 为空）。验证：`cargo check --workspace --all-targets --all-features` 通过；`E2EE_INTEROP=1 cargo nextest run -p synapse-common -p synapse-e2ee -p synapse-federation --all-features` = **1723 passed**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 36 → **33**（同口径，升级前 `HEAD 904d1512` 已漂移到 36 组）。 |
 | 2026-11-30 | **族 B（`rand` 三代）复核：7 组全部上游锁定，本地 0 组可消除**。实测本地 crate 索引：`opentelemetry_sdk` 直到最新 **0.33.1** 的 manifest 仍是 `rand ^0.9`，因此旧版「把直连 `rand` 统一到 0.10」**不能消除 0.9**（直连侧走了，opentelemetry_sdk 仍把它拉回），组数不变，属无收益迁移 ⇒ 撤回该建议。0.8 分支仍卡 `sqlx 0.9`（MSRV 1.94）与 `rsa 0.10`（rc）；0.10 分支由 `vodozemac 0.11` 固定。连带 `rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 均随 0.9 分支一起等 opentelemetry_sdk。§3.2 与 §4「最高杠杆本地动作」已同步改写。 |
+| 2026-11-30 | **族 C 治理：`config 0.14 → =0.15.22`，消除 `hashlink`、`nom` 共 2 组分裂，`ahash 0.8.12` 整包退出**。`synapse-common` 直连的 `config` 精确锁到 `=0.15.22`（`0.15.23+` 会把 `yaml-rust2` 升到 0.11 → `hashlink 0.11` → 新增 `hashbrown 0.16`，反而多一组）。`yaml-rust2 0.8.1 → 0.10.4` 使 `hashlink ^0.10` 与 `sqlx-core` 收敛；`config 0.15` 改用 `winnow`，`nom 7.1.3` 退出（树中只剩 `nom 8`）；`ahash` 随 `hashlink 0.8.4` 打开的 `hashbrown 0.14` 默认哈希实现一并消失。`Cargo.lock` **4 个包删除、0 个新增**。验证：`cargo check --workspace --all-targets --all-features` 通过；`synapse-common` **1027** 项测试全绿；`docker/config/homeserver.yaml` 经 `config` 0.14.1 与 0.15.22 解析的 JSON **逐字节一致**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 33 → **31**（族 C 4 → 3、族数 11 → 10）。 |
