@@ -150,7 +150,14 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | | 0.3.4 | `rand_core 0.9.5` |
 | | 0.4.3 | `crypto-bigint`、`crypto-common 0.2.2`、`hpke 0.14.1`、`rand 0.10.2`、`tempfile`、`uuid`、`vodozemac 0.11.0` |
 
-**消除路径**：`rand` 0.8（旧一代 RustCrypto/sqlx）与 0.10（新一代码）不受本项目控制；本项目可先把直连的 `rand` 统一到与 `vodozemac 0.11` 相同的 **0.10**（或等 `opentelemetry` 支持）。`getrandom` 随 `rand` 链自动收敛。
+**消除路径（2026-11-30 复核，结论：0 组可本地消除）**：
+
+- **0.8 分支**仍由 `sqlx-postgres 0.8.6` 与 `num-bigint-dig`（via `rsa 0.9.10`）拉着 —— 两处分别卡在 `sqlx 0.9`（MSRV 1.94 > 本项目 1.93）与 `rsa 0.10`（仍为 rc）。
+- **0.9 分支**：`opentelemetry_sdk` **直到最新 0.33.1 的 manifest 仍是 `rand ^0.9`**（本地 crate 索引实测）。因此旧版写的"把直连 `rand` 统一到 0.10"**并不能消除 0.9** —— 直连侧走了，`opentelemetry_sdk` 仍会把它拉回来，组数不变；该动作只会引入无收益的跨大版本迁移，已据此撤回。
+- **0.10 分支**由 `vodozemac 0.11`（本项目 E2EE 依赖）与 `quickcheck`（dev）固定，不可移除。
+- 连带项 `rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 全部只挂在 `rand 0.9` 之下，随 0.9 分支一起等 `opentelemetry_sdk` 迁到 `rand 0.10`。
+
+**结论**：族 B 的 7 组**全部**只能等上游（`sqlx 0.9` + 工具链 1.94、`rsa 0.10`、`opentelemetry_sdk` 迁 `rand 0.10`），本地无可收窄项。
 
 **0.8 分支的父节点全在上游手里（2026-10-21 实测）**：
 
@@ -228,7 +235,7 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 | 版本分裂组数 | **33 组**（2026-11-30 复核；§2 的逐族拆分已按同一份数据重算：13 / 7 / 4 / 2 / 1×7） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本） |
 | 需上游升级 | **33 组**（0 组可本地收窄；`ed25519-dalek 2 → 3` 那条链已于 2026-11-30 消除，见 §1） |
-| 最高杠杆本地动作 | 统一 `rand` 到单一主版本（族 B） |
+| 最高杠杆本地动作 | 暂无（族 B 曾被视为最高杠杆，但 2026-11-30 复核发现 `opentelemetry_sdk ≤0.33.1` 仍锁 `rand 0.9`，单升直连 `rand` 无收益，详见 §3.2） |
 | 主要阻塞上游 | `sqlx 0.8`、`rsa 0.9`、`argon2 0.5`、`vodozemac 0.11`、`redis 0.29`、`config 0.14`、`dashmap 6`、`opentelemetry` |
 | 编译体积影响 | 较小（Cargo 已做去重/LTO，重复主要体现为编译时间与 target 目录体积） |
 | 运行时影响 | 无（链接期已去重，各版本独立符号） |
@@ -267,3 +274,4 @@ cargo audit
 | 2026-10-24 | **重算版本分裂组数：38 → 32 组**（crate 名 54 → 47、同版本多来源 16 → 15；口径 `cargo tree -d --workspace --locked` 按 crate 名聚合）。组数下降 6 的来源未逐族归因 —— §2 的逐族表仍是旧快照，见 §0 的说明。同时把「必须带 `--workspace`」写进复现命令：不加时实测 80 名 / 31 组，是不可比的口径（审计 NEW-03）。 |
 | 2026-10-24（W8 / NEW-03） | **§2 逐族表按 32 组重算，并把「哪 6 组消失了」回答掉**：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组已收敛（本项目直连侧升到新一代），`socket2` / `typenum` 也收敛 ⇒ §1 逐条登记；新增 `deadpool` / `deadpool-runtime` / `num-bigint` 三组归入新的族 D/E（§3.4）。族数 10 → 11、族 A 24 → **16**、`需上游升级` 32 → **31**（`ed25519-dalek 2→3` 是唯一还能本地收窄的链）。§3.1 的 14 行逐组引入者全部按 `cargo tree -i <crate>@<ver> --depth 1 --workspace --locked` 重跑，订正了旧表里「本项目直连旧一代 RustCrypto」的整体判断（`sha2` / `hkdf` / `hmac` 直连侧现在都在**新**一代）。**统计口径**：树形输出的列 0 行按 crate 名连续聚合（`101` 个列 0 行 → `47` 名 → `32` 分裂组 + `15` 同版本多来源），脚本与命令写在 §0。 |
 | 2026-11-30 | **消除 `RUSTSEC-2026-0620`（`curve25519-dalek` AVX-512 后端越界，仅 x86_64 + AVX-512）**：把 5 个 workspace crate 直连的 `ed25519-dalek` 从 `2.0` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版。升级后 `curve25519-dalek` 仅剩 5.1.0、`ed25519-dalek` / `ed25519` 各剩 3.0.0 ⇒ 连带消除 **3 组**版本分裂（族 A 16 → **13**，见 §1）。API 零源码改动（`ed25519-dalek` 2.2 / 3.0 的 `pub fn` 清单 diff 为空）。验证：`cargo check --workspace --all-targets --all-features` 通过；`E2EE_INTEROP=1 cargo nextest run -p synapse-common -p synapse-e2ee -p synapse-federation --all-features` = **1723 passed**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 36 → **33**（同口径，升级前 `HEAD 904d1512` 已漂移到 36 组）。 |
+| 2026-11-30 | **族 B（`rand` 三代）复核：7 组全部上游锁定，本地 0 组可消除**。实测本地 crate 索引：`opentelemetry_sdk` 直到最新 **0.33.1** 的 manifest 仍是 `rand ^0.9`，因此旧版「把直连 `rand` 统一到 0.10」**不能消除 0.9**（直连侧走了，opentelemetry_sdk 仍把它拉回），组数不变，属无收益迁移 ⇒ 撤回该建议。0.8 分支仍卡 `sqlx 0.9`（MSRV 1.94）与 `rsa 0.10`（rc）；0.10 分支由 `vodozemac 0.11` 固定。连带 `rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 均随 0.9 分支一起等 opentelemetry_sdk。§3.2 与 §4「最高杠杆本地动作」已同步改写。 |
