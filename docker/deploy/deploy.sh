@@ -489,6 +489,16 @@ cleanup_logging() {
 }
 
 on_error() {
+    # 只处理主 shell 的失败。`set -E`（errtrace）会把 ERR trap 继承进命令替换
+    # `$(...)` 与子 shell —— 这是 run_step 能在普通函数内捕获失败所必需的，但副作用
+    # 是：子 shell 里"探测型"命令的正常非零返回（给可能不存在的路径套 `realpath`
+    # 判存在性、用 `[[ "$arg" =~ ^- ]]` 判参数形状）也会触发本函数。子 shell 里
+    # `exit 1` 只终止子 shell（主流程继续），却会在日志留下"部署失败"的假象。
+    # 用 BASH_SUBSHELL>0 精确识别子 shell 并放行：主 shell 的真实失败仍照常报告/回滚。
+    # 注：macOS 自带 bash 3.2 没有 BASHPID，故用从 3.0 起就存在的 BASH_SUBSHELL。
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
+        return 0
+    fi
     local line_no="$1"
     local exit_code="${2:-1}"
     local failed_step="${CURRENT_STEP:-$DEPLOYMENT_PHASE}"
