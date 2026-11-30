@@ -574,7 +574,7 @@ impl PushNotificationService {
                     room_alias: None,
                     user_is_target: None,
                     counts: super::gateway::NotificationCounts {
-                        missed_calls: payload.counts.as_ref().map(|c| c.missed_calls).unwrap_or(0),
+                        missed_calls: payload.counts.as_ref().map_or(0, |c| c.missed_calls),
                         unread: payload.counts.as_ref().map(|c| c.unread),
                     },
                     devices: None,

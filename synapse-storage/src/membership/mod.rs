@@ -849,7 +849,7 @@ impl RoomMemberStorage {
         from_user_id: Option<&str>,
         dir: Option<&str>,
     ) -> Result<Vec<(RoomMember, Option<String>, Option<String>)>, sqlx::Error> {
-        let is_backward = dir.map(|d| d == "b").unwrap_or(false);
+        let is_backward = dir.is_some_and(|d| d == "b");
         let limit = limit.min(1000);
 
         // BE-03: `room_memberships.event_id` is deliberately never written —

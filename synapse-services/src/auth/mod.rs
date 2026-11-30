@@ -280,7 +280,7 @@ impl AuthService {
         let guest_num = rand::random::<u64>();
         let username = format!("guest_{guest_num}");
         let user_id = format!("@{}:{}", username, self.server_name);
-        let device_id = device_id.map(str::to_owned).unwrap_or_else(|| format!("guest_device_{guest_num}"));
+        let device_id = device_id.map_or_else(|| format!("guest_device_{guest_num}"), str::to_owned);
         let display_name = display_name.unwrap_or("Guest Device");
 
         let user = self.user_storage.create_user(&user_id, &username, None, false).await.map_err(|e| {

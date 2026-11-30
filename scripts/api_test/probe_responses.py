@@ -17,6 +17,8 @@ Week 2 Task 5 — Probe 活服务器 → 补 response schema 进 OpenAPI
     （显式跳过，不允许静默通过）。
   * `--record-only`: 只刷新 `response_schemas.json`，不改写 OpenAPI spec（用于更新
     `--check` 的参照基线）。
+  * `--anonymous`: 不获取用户 token（按匿名请求探测）。适合只验证公开端点，
+    或不想因为探测而在服务器上创建/登录测试用户。
 
 输出:
   - scripts/api_test/probe_responses.py (主脚本)
@@ -402,7 +404,9 @@ def main() -> int:
 
     # 尝试拿 token (对需要 auth 的端点)
     token = None
-    if base_url == "http://localhost:8008":
+    if "--anonymous" in sys.argv[1:]:
+        print("[probe] --anonymous: 不获取 token，全部按匿名请求探测")
+    elif base_url == "http://localhost:8008":
         # localhost 可能没有注册用户,尝试拿 token
         token = get_user_token(base_url, verify_tls)
         if token:

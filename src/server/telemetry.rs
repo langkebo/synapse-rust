@@ -36,7 +36,7 @@ pub fn init_telemetry(config: &Config) -> TracingGuard {
         }
     };
 
-    if let Err(e) = crate::common::logging::init_logging(&config.logging, tracer_provider) {
+    if let Err(e) = crate::common::logging::init_logging(&config.logging, tracer_provider.as_ref()) {
         // init_logging 失败会返回 Err 且 tracing subscriber 可能已部分 setup。
         // 用 tracing::error! 记录结构化错误，便于日志聚合和排查。
         tracing::error!("Failed to initialize logging: {e}");

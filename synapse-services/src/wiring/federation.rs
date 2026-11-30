@@ -20,7 +20,7 @@ pub struct FederationServices {
 
 impl FederationServices {
     /// See [`new`].
-    pub async fn new(pool: &Arc<sqlx::PgPool>, config: &Config) -> Self {
+    pub fn new(pool: &Arc<sqlx::PgPool>, config: &Config) -> Self {
         let server_name = if config.federation.server_name.is_empty() {
             config.server.name.clone()
         } else {
@@ -43,7 +43,7 @@ impl FederationServices {
         // that failed transactions are persisted for audit and manual retry.
         let dlq = Arc::new(PgDeadLetterQueue::new(pool.clone()));
         let federation_client =
-            Arc::new(FederationClient::new(server_name.clone(), Arc::new(key_rotation_manager.clone())).with_dlq(dlq));
+            Arc::new(FederationClient::new(server_name, Arc::new(key_rotation_manager.clone())).with_dlq(dlq));
 
         Self { key_rotation_manager, key_rotation_service, federation_client }
     }

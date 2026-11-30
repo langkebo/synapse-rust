@@ -152,7 +152,7 @@ mod tests {
         m.fail_closed_total.inc();
 
         let all = collector.collect_metrics();
-        let value = |name: &str| -> u64 { all.iter().find(|x| x.name == name).map(|x| x.value as u64).unwrap_or(0) };
+        let value = |name: &str| -> u64 { all.iter().find(|x| x.name == name).map_or(0, |x| x.value as u64) };
         assert_eq!(value("rate_limit_requests_total"), 1);
         assert_eq!(value("rate_limit_requests_allowed_total"), 1);
         assert_eq!(value("rate_limit_requests_rejected_total"), 0, "未 inc 应保持 0");

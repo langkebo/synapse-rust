@@ -137,7 +137,7 @@ impl SlidingSyncService {
         to_device_storage: ToDeviceStorage,
         user_storage: Arc<dyn synapse_storage::user::UserStore>,
         metrics: Arc<MetricsCollector>,
-        performance: PerformanceConfig,
+        performance: &PerformanceConfig,
         sticky_event_storage: Option<Arc<synapse_storage::sticky_event::StickyEventStorage>>,
     ) -> Self {
         let connection_tracker = moka::sync::Cache::builder()

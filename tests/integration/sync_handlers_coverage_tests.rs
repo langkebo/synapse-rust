@@ -75,7 +75,7 @@ fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
         to_device_storage,
         user_storage,
         metrics,
-        PerformanceConfig::default(),
+        &PerformanceConfig::default(),
         None,
     )
 }

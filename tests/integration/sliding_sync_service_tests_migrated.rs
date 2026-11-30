@@ -80,7 +80,7 @@ fn create_service_with_optional_sticky(
         to_device_storage,
         user_storage,
         metrics,
-        PerformanceConfig::default(),
+        &PerformanceConfig::default(),
         sticky_event_storage,
     )
 }

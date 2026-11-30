@@ -437,7 +437,7 @@ impl ApplicationServiceScheduler {
         let tick_interval_ms = self.tick_interval_ms;
         let max_events_per_txn = self.max_events_per_txn;
         let max_services_per_tick = self.max_services_per_tick;
-        let scheduler = self.clone();
+        let scheduler = self;
 
         let handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(tick_interval_ms));
@@ -868,7 +868,7 @@ impl ApplicationServiceScheduler {
     }
 
     async fn is_recoverer_ready(&self, as_id: &str) -> bool {
-        self.recoverers.lock().await.get(as_id).map(|r| r.is_ready()).unwrap_or(true)
+        self.recoverers.lock().await.get(as_id).is_none_or(|r| r.is_ready())
     }
 }
 

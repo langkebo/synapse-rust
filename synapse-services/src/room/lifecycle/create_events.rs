@@ -19,7 +19,7 @@ use synapse_storage::{CreateEventParams, PduGraphFields};
 /// * SQLSTATE `23505`（unique violation）—— 保留给仍用裸 INSERT 的调用点（例如
 ///   `RoomStoreApi` 的实现替身或未来新增的旁路），语义相同。
 fn is_room_id_already_taken(err: &sqlx::Error) -> bool {
-    matches!(err, sqlx::Error::RowNotFound) || err.as_database_error().map(|e| e.is_unique_violation()).unwrap_or(false)
+    matches!(err, sqlx::Error::RowNotFound) || err.as_database_error().is_some_and(|e| e.is_unique_violation())
 }
 
 impl LifecycleService {
@@ -69,7 +69,7 @@ impl LifecycleService {
         allow_modification: bool,
         tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
     ) -> ApiResult<String> {
-        let placeholder_id = event_id.map(str::to_string).unwrap_or_else(|| generate_event_id(&self.server_name));
+        let placeholder_id = event_id.map_or_else(|| generate_event_id(&self.server_name), str::to_string);
 
         let mut params = CreateEventParams {
             event_id: placeholder_id,

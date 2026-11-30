@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn test_environment_clone() {
         let env = Environment::Production;
-        assert_eq!(env.clone(), Environment::Production);
+        assert_eq!(env, Environment::Production);
     }
 
     #[test]

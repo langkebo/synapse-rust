@@ -2,6 +2,9 @@
 //!
 //! 2026-11-21 继续外置：父文件受 `check_file_size_ratchet.py` 冻结。
 
+// 父模块提供 `build_membership_service` / `seed_moderation_fixture` 与录制钩子类型；
+// 仅在 `friends` feature 下有用，故同样条件编译，避免 feature 关闭时成为未使用导入。
+#[cfg(feature = "friends")]
 use super::*;
 
 #[cfg(feature = "friends")]
@@ -9,7 +12,9 @@ use super::*;
 async fn admin_moderation_dispatches_friend_dm_sync() {
     let (svc, user_store) = build_membership_service();
     let hook = Arc::new(RecordingFriendDmSync::default());
-    svc.install_friend_dm_sync(hook.clone());
+    svc.install_friend_dm_sync(
+        &(hook.clone() as Arc<dyn crate::room::membership::friend_dm_sync::FriendDmMembershipSync>),
+    );
 
     let room_id = "!hook-admin:test.localhost";
     let target = "@hooktarget:test.localhost";
@@ -62,7 +67,9 @@ async fn moderation_survives_absent_or_failing_hook() {
     // Failing hook: the moderation write already happened, so the error is swallowed.
     let (svc, user_store) = build_membership_service();
     let hook = Arc::new(RecordingFriendDmSync { fail: true, ..Default::default() });
-    svc.install_friend_dm_sync(hook.clone());
+    svc.install_friend_dm_sync(
+        &(hook.clone() as Arc<dyn crate::room::membership::friend_dm_sync::FriendDmMembershipSync>),
+    );
     let room_id = "!hook-failing:test.localhost";
     let target = "@hookfailing:test.localhost";
     seed_moderation_fixture(&svc, &user_store, room_id, target, actor).await;

@@ -679,9 +679,8 @@ impl EventAuthChain {
             "m.room.join_rules",
             "m.room.history_visibility",
         ];
-        let is_auth_event = |eid: &str| -> bool {
-            events.get(eid).map(|e| auth_event_types.contains(&e.event_type.as_str())).unwrap_or(false)
-        };
+        let is_auth_event =
+            |eid: &str| -> bool { events.get(eid).is_some_and(|e| auth_event_types.contains(&e.event_type.as_str())) };
 
         let auth_eids: Vec<String> = all_conflicted_eids.iter().filter(|e| is_auth_event(e)).cloned().collect();
         let non_auth_eids: Vec<String> = all_conflicted_eids.iter().filter(|e| !is_auth_event(e)).cloned().collect();

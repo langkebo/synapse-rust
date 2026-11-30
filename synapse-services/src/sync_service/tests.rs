@@ -895,7 +895,7 @@ fn test_filter_sync_rooms_respects_not_membership() {
         not_membership: Some(vec!["invite".to_string()]),
     };
 
-    let filtered = SyncService::filter_sync_rooms(memberships.clone(), Some(&room_filter));
+    let filtered = SyncService::filter_sync_rooms(memberships, Some(&room_filter));
 
     assert_eq!(filtered.len(), 3);
     assert_eq!(filtered[0].membership, "join");
@@ -1234,7 +1234,7 @@ fn test_aggregate_ephemeral_events_typing_only() {
         "type": "m.typing",
         "content": { "user_ids": ["@alice:example.com"] }
     });
-    let result = SyncService::aggregate_ephemeral_events(vec![typing.clone()]);
+    let result = SyncService::aggregate_ephemeral_events(vec![typing]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0]["type"], "m.typing");
 }
@@ -1309,7 +1309,7 @@ fn test_aggregate_ephemeral_events_mixed_receipts_and_typing() {
         "type": "m.typing",
         "content": { "user_ids": ["@a:example.com"] }
     });
-    let result = SyncService::aggregate_ephemeral_events(vec![receipt, typing.clone()]);
+    let result = SyncService::aggregate_ephemeral_events(vec![receipt, typing]);
     // Receipt aggregated first, then typing appended
     assert_eq!(result.len(), 2);
     assert_eq!(result[0]["type"], "m.receipt");
@@ -1322,7 +1322,7 @@ fn test_aggregate_ephemeral_events_unknown_type_passed_through() {
         "type": "org.example.custom",
         "content": { "foo": "bar" }
     });
-    let result = SyncService::aggregate_ephemeral_events(vec![custom.clone()]);
+    let result = SyncService::aggregate_ephemeral_events(vec![custom]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0]["type"], "org.example.custom");
     assert_eq!(result[0]["content"]["foo"], "bar");
@@ -1459,7 +1459,7 @@ fn make_timeline_event(user_id: &str, event_type: &str, state_key: Option<&str>)
 fn test_lazy_load_timeline_limited_non_members_pass_through() {
     let state_events = vec![make_non_member_event("m.room.topic"), make_non_member_event("m.room.name")];
     let (filtered, known_now) = SyncService::apply_lazy_load_members_with_cache(
-        state_events.clone(),
+        state_events,
         &[],
         "@alice:b",
         &LazyLoadedMemberState::default(),

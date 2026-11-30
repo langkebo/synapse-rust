@@ -854,7 +854,7 @@ impl SearchService {
         Ok(EventStorage::new(&pool, String::new()))
     }
 
-    fn context_entry_from_value(value: Value) -> EventContextEntry {
+    fn context_entry_from_value(value: &Value) -> EventContextEntry {
         EventContextEntry {
             event_id: value.get("event_id").and_then(|value| value.as_str()).unwrap_or_default().to_string(),
             sender: value.get("sender").and_then(|value| value.as_str()).unwrap_or_default().to_string(),
@@ -1007,8 +1007,8 @@ impl SearchService {
             .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
 
         Ok(EventContextWindow {
-            events_before: events_before.into_iter().map(Self::context_entry_from_value).collect(),
-            events_after: events_after.into_iter().map(Self::context_entry_from_value).collect(),
+            events_before: events_before.into_iter().map(|value| Self::context_entry_from_value(&value)).collect(),
+            events_after: events_after.into_iter().map(|value| Self::context_entry_from_value(&value)).collect(),
         })
     }
 

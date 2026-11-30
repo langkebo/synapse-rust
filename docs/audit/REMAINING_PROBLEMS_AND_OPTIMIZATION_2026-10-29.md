@@ -3,6 +3,10 @@
 > **快照声明**：本文件全部结论基于提交 `96d64c34d`（工作区 clean，无未提交改动）。
 > 任何"存在 / 不存在"的判断都与快照绑定 —— 本仓常有并发写入，隔几小时就可能失效。
 > **引用本文件的任何结论时，请连同快照提交号一起引用。**
+>
+> **本文件不是最新清单**：最新一轮见 [`FULL_REVIEW_OPTIMIZATION_2026-11-22.md`](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)
+> §7「待跟进事项」；未解决问题总账（living audit）见
+> [`COMPREHENSIVE_AUDIT_2026-10-22.md`](COMPREHENSIVE_AUDIT_2026-10-22.md)。
 
 ## 0. 取证口径
 

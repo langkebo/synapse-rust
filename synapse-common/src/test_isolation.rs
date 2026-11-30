@@ -749,7 +749,7 @@ async fn prune_isolation_templates(conn: &mut sqlx::PgConnection, keep: &str) ->
                     Err(error) => return Err(format!("failed to read marker age for {schema}: {error}")),
                 };
 
-                stale_secs.map(|secs| secs > TEMPLATE_PRUNE_GRACE.as_secs() as i64).unwrap_or(false)
+                stale_secs.is_some_and(|secs| secs > TEMPLATE_PRUNE_GRACE.as_secs() as i64)
             }
         };
 

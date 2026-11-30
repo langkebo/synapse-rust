@@ -21,6 +21,7 @@ clippy::redundant_clone         # clone 保留以匹配既有 API 签名与所�
 clippy::should_implement_trait  # 方法与 std trait 同名但语义不同，故意不实现该 trait
 clippy::too_many_arguments      # 构造函数/处理函数参数来自协议字段，拆分需引入中间结构体（另任务）
 clippy::type_complexity         # 封闭泛型/关联类型签名，抽 type alias 反而降低可读性
+clippy::unimplemented           # in-memory 替身的 pool() 无真实连接池：保留 unimplemented! 使误用 fail-loud
 clippy::unreadable_literal      # 协议常量/哈希/测试向量按位分组书写，加分隔符会破坏对照
 clippy::unused_async            # trait 实现要求 async 签名统一，即使当前分支无 await
 clippy::unwrap_used             # 启动期/测试：失败即致命，unwrap 比错误传播更直接

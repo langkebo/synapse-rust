@@ -339,7 +339,7 @@ impl From<sqlx::Error> for ApiError {
         // is populated by the Postgres driver from the 23505 unique_violation
         // code, so localized/custom messages can't cause false negatives or
         // positives (审查 #19).
-        let is_unique_violation = err.as_database_error().map(|e| e.is_unique_violation()).unwrap_or(false);
+        let is_unique_violation = err.as_database_error().is_some_and(|e| e.is_unique_violation());
 
         // Metrics: this `From` impl is the single point every storage-layer
         // `sqlx::Error` funnels through on its way to an `ApiError`, so it is the
@@ -464,8 +464,7 @@ where
             self.errcode
                 .as_deref()
                 .and_then(MatrixErrorCode::from_str)
-                .map(|code| code.http_status())
-                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                .map_or(StatusCode::INTERNAL_SERVER_ERROR, |code| code.http_status())
         };
         (status_code, Json(self)).into_response()
     }

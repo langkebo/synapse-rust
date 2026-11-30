@@ -18,8 +18,7 @@ impl FriendRoomService {
         let links = content
             .get("friends")
             .and_then(|value| value.as_array())
-            .map(|arr| arr.as_slice())
-            .unwrap_or(&[])
+            .map_or(&[][..], |arr| arr.as_slice())
             .iter()
             .filter_map(|friend| {
                 let friend_id = friend.get("user_id").and_then(|value| value.as_str())?;

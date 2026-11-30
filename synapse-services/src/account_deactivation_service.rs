@@ -676,7 +676,7 @@ mod tests {
         fail_listing: bool,
         fail_rooms: Vec<&str>,
         credential_auth_fails: bool,
-        purger: PurgerSpec,
+        purger: &PurgerSpec,
     ) -> Harness {
         harness_with_events_ownership(joined, pending, fail_listing, fail_rooms, credential_auth_fails, purger, true)
     }
@@ -689,7 +689,7 @@ mod tests {
         fail_listing: bool,
         fail_rooms: Vec<&str>,
         credential_auth_fails: bool,
-        purger: PurgerSpec,
+        purger: &PurgerSpec,
         owns_events: bool,
     ) -> Harness {
         let log = Arc::new(Log::default());
@@ -736,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn deactivate_cancels_delayed_events_enqueues_parting_and_tears_down() {
-        let h = harness(vec!["!a:example.com", "!b:example.com"], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec!["!a:example.com", "!b:example.com"], vec![], false, vec![], false, &PurgerSpec::default());
         let delayed = seed_delayed_event(&h.delayed_store, "@alice:example.com").await;
 
         let report = h.service.deactivate("@alice:example.com").await.expect("deactivate");
@@ -780,7 +780,7 @@ mod tests {
     /// the request path.
     #[tokio::test]
     async fn irreversible_teardown_is_the_last_synchronous_step() {
-        let h = harness(vec!["!a:example.com"], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec!["!a:example.com"], vec![], false, vec![], false, &PurgerSpec::default());
 
         h.service.deactivate("@alice:example.com").await.expect("deactivate");
 
@@ -804,7 +804,7 @@ mod tests {
             false,
             vec!["!broken:example.com"],
             false,
-            PurgerSpec::default(),
+            &PurgerSpec::default(),
         );
 
         h.service.deactivate("@alice:example.com").await.expect("deactivation must still complete");
@@ -823,7 +823,7 @@ mod tests {
     /// nothing irreversible, may have run.
     #[tokio::test]
     async fn a_failed_room_listing_aborts_before_the_irreversible_step() {
-        let h = harness(vec![], vec![], true, vec![], false, PurgerSpec::default());
+        let h = harness(vec![], vec![], true, vec![], false, &PurgerSpec::default());
 
         let err = h.service.deactivate("@alice:example.com").await.expect_err("listing failure must be fatal");
 
@@ -844,7 +844,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_teardown_surfaces_as_an_error() {
-        let h = harness(vec!["!a:example.com"], vec![], false, vec![], true, PurgerSpec::default());
+        let h = harness(vec!["!a:example.com"], vec![], false, vec![], true, &PurgerSpec::default());
 
         let err = h.service.deactivate("@alice:example.com").await.expect_err("teardown failure must propagate");
 
@@ -853,7 +853,7 @@ mod tests {
 
     #[tokio::test]
     async fn deactivate_without_rooms_or_delayed_events_still_enqueues_and_tears_down() {
-        let h = harness(vec![], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec![], vec![], false, vec![], false, &PurgerSpec::default());
 
         let report = h.service.deactivate("@alice:example.com").await.expect("deactivate");
 
@@ -871,7 +871,7 @@ mod tests {
     /// user's pushers, and `pushers` has no FK to `devices` to fall back on.
     #[tokio::test]
     async fn deactivate_deletes_the_users_pushers() {
-        let h = harness(vec![], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec![], vec![], false, vec![], false, &PurgerSpec::default());
         h.push_store
             .upsert_pusher(
                 "@alice:example.com",
@@ -910,7 +910,7 @@ mod tests {
             false,
             vec![],
             false,
-            PurgerSpec::default(),
+            &PurgerSpec::default(),
         );
 
         let report = h.service.deactivate("@alice:example.com").await.expect("deactivate");
@@ -953,7 +953,7 @@ mod tests {
             thread_read_receipts_deleted: 9,
             presence_deleted: 10,
         };
-        let h = harness(vec![], vec![], false, vec![], false, PurgerSpec { purged, fail: false });
+        let h = harness(vec![], vec![], false, vec![], false, &PurgerSpec { purged, fail: false });
 
         let report = h.service.deactivate("@alice:example.com").await.expect("deactivate");
 
@@ -966,8 +966,14 @@ mod tests {
     /// account rather than a deactivated one that still holds data.
     #[tokio::test]
     async fn a_failed_purge_aborts_before_the_irreversible_step() {
-        let h =
-            harness(vec![], vec![], false, vec![], false, PurgerSpec { purged: PurgedUserData::default(), fail: true });
+        let h = harness(
+            vec![],
+            vec![],
+            false,
+            vec![],
+            false,
+            &PurgerSpec { purged: PurgedUserData::default(), fail: true },
+        );
 
         let err = h.service.deactivate("@alice:example.com").await.expect_err("purge failure must be fatal");
 
@@ -984,7 +990,7 @@ mod tests {
     /// instead of spinning, and the next tick retries.
     #[tokio::test]
     async fn process_pending_parts_keeps_the_row_when_listing_fails() {
-        let h = harness(vec!["!a:example.com"], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec!["!a:example.com"], vec![], false, vec![], false, &PurgerSpec::default());
         h.pending.seed("@alice:example.com");
         h.rooms.fail_listing.store(true, Ordering::SeqCst);
 
@@ -1003,7 +1009,7 @@ mod tests {
     /// removed.
     #[tokio::test]
     async fn process_pending_parts_drains_every_queued_user() {
-        let h = harness(vec![], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec![], vec![], false, vec![], false, &PurgerSpec::default());
         h.pending.seed("@alice:example.com");
         h.pending.seed("@bob:example.com");
 
@@ -1022,7 +1028,7 @@ mod tests {
     /// the enqueue wakes the drain loop directly.
     #[tokio::test]
     async fn deactivate_wakes_the_background_drain_loop() {
-        let h = harness(vec![], vec![], false, vec![], false, PurgerSpec::default());
+        let h = harness(vec![], vec![], false, vec![], false, &PurgerSpec::default());
         let notify = h.service.pending_parting_notify();
 
         h.service.deactivate("@alice:example.com").await.expect("deactivate");
@@ -1045,7 +1051,7 @@ mod tests {
             false,
             vec![],
             false,
-            PurgerSpec::default(),
+            &PurgerSpec::default(),
             false,
         );
         h.pending.seed("@alice:example.com");

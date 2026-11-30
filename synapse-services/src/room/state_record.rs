@@ -863,7 +863,7 @@ mod db_tests {
 
         let storage = Arc::new(EventStorage::new(pool, "example.com".to_string()));
         let event_reader: Arc<dyn EventReader> = storage.clone();
-        let event_writer: Arc<dyn EventWriter> = storage.clone();
+        let event_writer: Arc<dyn EventWriter> = storage;
         crate::room::messaging::service::MessagingService::new(MessagingServiceConfig {
             event_reader: event_reader.clone(),
             event_writer,

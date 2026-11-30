@@ -94,7 +94,7 @@ fn test_burn_pending_row_exposes_retry_fields() {
         is_dead_letter: true,
         retry_count: 5,
         last_error: Some("cap reached [moved to dead-letter]".into()),
-        ..row.clone()
+        ..row
     };
     assert!(dead.is_dead_letter);
     assert_eq!(dead.retry_count, 5);

@@ -228,8 +228,7 @@ impl AdminServices {
 
         let media_quota_storage: Arc<synapse_storage::media_quota::MediaQuotaStorage> =
             Arc::new(synapse_storage::media_quota::MediaQuotaStorage::new(pool));
-        let media_quota_service =
-            Arc::new(crate::media_quota_service::MediaQuotaService::new(media_quota_storage.clone()));
+        let media_quota_service = Arc::new(crate::media_quota_service::MediaQuotaService::new(media_quota_storage));
 
         let telemetry_alert_service =
             Arc::new(crate::telemetry_service::TelemetryAlertService::new(pool.clone(), config.database.max_size));
@@ -245,13 +244,17 @@ impl AdminServices {
         let app_service_storage: Arc<synapse_storage::application_service::ApplicationServiceStorage> =
             Arc::new(ApplicationServiceStorage::new(pool));
         let app_service_event_concrete = Arc::new(EventStorage::new(pool, config.server.get_server_name().to_owned()));
-        let app_service_event_reader: Arc<dyn synapse_storage::event::EventReader> = app_service_event_concrete.clone();
+        let app_service_event_reader: Arc<dyn synapse_storage::event::EventReader> = app_service_event_concrete;
         // MSC2409: the manager needs a room-store seam to page `event_receipts`
         // and deliver ephemeral (receipt) EDUs to appservices.
         let app_service_room_store: Arc<dyn synapse_storage::room::RoomStoreApi> = Arc::new(RoomStorage::new(pool));
+        // `external-services`（由 web crate 开启）需要在 manager 取得所有权后再拿一份句柄；
+        // feature 关闭时这个 clone 不存在，因此单 crate 构建下不会触发 redundant_clone。
+        #[cfg(feature = "external-services")]
+        let app_service_storage_for_external = app_service_storage.clone();
         let app_service_manager = Arc::new(
             crate::application_service::ApplicationServiceManager::new(
-                app_service_storage.clone(),
+                app_service_storage,
                 app_service_event_reader.clone(),
                 config.server.get_server_name().to_owned(),
             )
@@ -268,7 +271,7 @@ impl AdminServices {
         #[cfg(feature = "external-services")]
         let external_service_integration =
             Arc::new(crate::external_service_integration::ExternalServiceIntegration::new(
-                app_service_storage.clone(),
+                app_service_storage_for_external,
                 config.server.get_server_name().to_owned(),
             ));
 
@@ -307,7 +310,7 @@ impl AdminServices {
             crate::worker::spawn_worker_topology_metrics(
                 worker_manager.clone(),
                 config.worker.clone(),
-                metrics.clone(),
+                metrics,
                 shutdown_token.clone(),
             );
         }

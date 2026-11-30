@@ -202,12 +202,11 @@ async fn w5_new_friend_writes_target_shard_not_legacy() {
     let has_friend = shard
         .get("friends")
         .and_then(|f| f.as_array())
-        .map(|arr| arr.iter().any(|f| f.get("user_id").and_then(|u| u.as_str()) == Some(friend.as_str())))
-        .unwrap_or(false);
+        .is_some_and(|arr| arr.iter().any(|f| f.get("user_id").and_then(|u| u.as_str()) == Some(friend.as_str())));
     assert!(has_friend, "新好友必须写入目标 shard {target}，否则 W5 分片永不生效");
 
     let legacy = storage.get_friend_list_content(&room).await.expect("read legacy").expect("legacy marker");
-    let legacy_len = legacy.get("friends").and_then(|f| f.as_array()).map(|a| a.len()).unwrap_or(0);
+    let legacy_len = legacy.get("friends").and_then(|f| f.as_array()).map_or(0, |a| a.len());
     assert_eq!(legacy_len, 0, "legacy \"\" shard 必须保持空，新好友不能再回退写进去");
 }
 

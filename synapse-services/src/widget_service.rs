@@ -544,7 +544,7 @@ mod tests {
 
         // reason: 多字段返回值的既有形状，调用点一次性解构，未抽命名结构体
         #[allow(clippy::type_complexity)]
-        async fn pop_field<T>(field: &Arc<std::sync::Mutex<Option<Result<T, sqlx::Error>>>>) -> Result<T, sqlx::Error> {
+        fn pop_field<T>(field: &Arc<std::sync::Mutex<Option<Result<T, sqlx::Error>>>>) -> Result<T, sqlx::Error> {
             // reason: 测试替身：`Mutex` 中毒即夹具写坏，unwrap 是期望行为
             #[allow(clippy::unwrap_used)]
             let r = field.lock().unwrap().take().unwrap_or(Err(sqlx::Error::RowNotFound));
@@ -555,16 +555,16 @@ mod tests {
     #[async_trait]
     impl WidgetStoreApi for MockWidgetStore {
         async fn create_widget(&self, _: CreateWidgetParams) -> Result<Widget, sqlx::Error> {
-            Self::pop_field(&self.create_widget).await
+            Self::pop_field(&self.create_widget)
         }
         async fn get_widget(&self, _: &str) -> Result<Option<Widget>, sqlx::Error> {
-            Self::pop_field(&self.get_widget).await
+            Self::pop_field(&self.get_widget)
         }
         async fn get_room_widgets(&self, _: &str) -> Result<Vec<Widget>, sqlx::Error> {
-            Self::pop_field(&self.get_room_widgets).await
+            Self::pop_field(&self.get_room_widgets)
         }
         async fn get_user_widgets(&self, _: &str) -> Result<Vec<Widget>, sqlx::Error> {
-            Self::pop_field(&self.get_user_widgets).await
+            Self::pop_field(&self.get_user_widgets)
         }
         async fn update_widget(
             &self,
@@ -573,10 +573,10 @@ mod tests {
             _: Option<&str>,
             _: Option<&serde_json::Value>,
         ) -> Result<Option<Widget>, sqlx::Error> {
-            Self::pop_field(&self.update_widget).await
+            Self::pop_field(&self.update_widget)
         }
         async fn delete_widget(&self, _: &str) -> Result<bool, sqlx::Error> {
-            Self::pop_field(&self.delete_widget).await
+            Self::pop_field(&self.delete_widget)
         }
         async fn set_widget_permission(
             &self,
@@ -584,16 +584,16 @@ mod tests {
             _: &str,
             _: serde_json::Value,
         ) -> Result<WidgetPermission, sqlx::Error> {
-            Self::pop_field(&self.set_permission).await
+            Self::pop_field(&self.set_permission)
         }
         async fn get_widget_permissions(&self, _: &str) -> Result<Vec<WidgetPermission>, sqlx::Error> {
-            Self::pop_field(&self.get_permissions).await
+            Self::pop_field(&self.get_permissions)
         }
         async fn get_user_widget_permission(&self, _: &str, _: &str) -> Result<Option<WidgetPermission>, sqlx::Error> {
-            Self::pop_field(&self.get_user_permission).await
+            Self::pop_field(&self.get_user_permission)
         }
         async fn delete_widget_permission(&self, _: &str, _: &str) -> Result<bool, sqlx::Error> {
-            Self::pop_field(&self.delete_permission).await
+            Self::pop_field(&self.delete_permission)
         }
         async fn create_session(
             &self,
@@ -603,22 +603,22 @@ mod tests {
             _: Option<&str>,
             _: Option<i64>,
         ) -> Result<WidgetSession, sqlx::Error> {
-            Self::pop_field(&self.create_session).await
+            Self::pop_field(&self.create_session)
         }
         async fn get_session(&self, _: &str) -> Result<Option<WidgetSession>, sqlx::Error> {
-            Self::pop_field(&self.get_session).await
+            Self::pop_field(&self.get_session)
         }
         async fn update_session_activity(&self, _: &str) -> Result<bool, sqlx::Error> {
-            Self::pop_field(&self.update_activity).await
+            Self::pop_field(&self.update_activity)
         }
         async fn terminate_session(&self, _: &str) -> Result<bool, sqlx::Error> {
-            Self::pop_field(&self.terminate_session).await
+            Self::pop_field(&self.terminate_session)
         }
         async fn get_widget_sessions(&self, _: &str) -> Result<Vec<WidgetSession>, sqlx::Error> {
-            Self::pop_field(&self.get_sessions).await
+            Self::pop_field(&self.get_sessions)
         }
         async fn cleanup_expired_sessions(&self) -> Result<u64, sqlx::Error> {
-            Self::pop_field(&self.cleanup_expired).await
+            Self::pop_field(&self.cleanup_expired)
         }
     }
 

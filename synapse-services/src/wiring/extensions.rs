@@ -96,7 +96,7 @@ pub struct ExtensionServicesDeps<'a> {
 
 impl ExtensionServices {
     /// See [`new`].
-    pub async fn new(deps: ExtensionServicesDeps<'_>) -> Self {
+    pub fn new(deps: ExtensionServicesDeps<'_>) -> Self {
         let ExtensionServicesDeps {
             infra,
             rooms,
@@ -134,7 +134,9 @@ impl ExtensionServices {
         // `MembershipService`), so the moderation mirroring hook is installed
         // after construction and held weakly by the membership service.
         #[cfg(feature = "friends")]
-        rooms.room_service.membership.install_friend_dm_sync(friend_room_service.clone());
+        rooms.room_service.membership.install_friend_dm_sync(
+            &(friend_room_service.clone() as Arc<dyn crate::room::membership::friend_dm_sync::FriendDmMembershipSync>),
+        );
         // Suppress unused-variable warnings when `friends` feature is disabled:
         // rooms/presence_storage/federation/user_storage are only consumed by the block above.
         #[cfg(not(feature = "friends"))]

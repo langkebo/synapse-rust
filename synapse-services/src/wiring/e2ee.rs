@@ -53,7 +53,7 @@ impl E2eeServices {
     /// stop startup with the operator-facing message from [`resolve_at_rest_key`].
     /// It used to be `-> Self` with a scoped `#[allow(clippy::panic)]` pending
     /// exactly this change (gate-integrity sweep, §1.6 of the follow-up doc).
-    pub async fn new(
+    pub fn new(
         pool: &Arc<sqlx::PgPool>,
         cache: &Arc<CacheManager>,
         user_storage: &Arc<dyn UserStore>,
@@ -70,7 +70,7 @@ impl E2eeServices {
 
         let device_keys_service = DeviceKeyService::new(device_key_storage_arc.clone(), cache.clone())
             .with_cross_signing_storage(cross_signing_storage_arc)
-            .with_dehydrated_device_storage(dehydrated_device_storage.clone());
+            .with_dehydrated_device_storage(dehydrated_device_storage);
 
         // Propagated, not panicked: the message names the two config keys and is
         // surfaced by the composition root as a startup error.

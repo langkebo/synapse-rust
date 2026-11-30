@@ -7,7 +7,7 @@ fn test_service() -> (AdminMediaService, Arc<InMemoryAdminMediaStore>, Arc<InMem
     let store = Arc::new(InMemoryAdminMediaStore::new());
     let quarantine_store = Arc::new(InMemoryQuarantineMediaChangeStore::new());
     let user_store = shared_fake_user_store();
-    let user_service = Arc::new(crate::account::UserService::new(user_store.clone()));
+    let user_service = Arc::new(crate::account::UserService::new(user_store));
     let svc = AdminMediaService::new(store.clone(), quarantine_store.clone(), user_service, "example.com".to_string());
     (svc, store, quarantine_store)
 }

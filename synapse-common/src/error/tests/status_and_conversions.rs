@@ -102,7 +102,7 @@ fn test_api_response_status_converges_with_matrix_error_code_http_status() {
         let resp = ApiResponse::<serde_json::Value>::error("x".to_string(), errcode.clone());
         let status = resp.into_response().status();
         let expected =
-            MatrixErrorCode::from_str(&errcode).map(|c| c.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            MatrixErrorCode::from_str(&errcode).map_or(StatusCode::INTERNAL_SERVER_ERROR, |c| c.http_status());
         assert_eq!(
             status, expected,
             "ApiResponse 状态码 {status} 与 from_str({errcode})→http_status {expected:?} 漂移"

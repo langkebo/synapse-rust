@@ -27,6 +27,8 @@ impl InMemoryPresenceStore {
 
 #[async_trait::async_trait]
 impl PresenceStoreApi for InMemoryPresenceStore {
+    // reason: 内存替身没有真实连接池；调用即 panic 才能 fail-loud，而不是静默返回无效池
+    #[allow(clippy::unimplemented)]
     fn pool(&self) -> &Arc<sqlx::PgPool> {
         unimplemented!("InMemoryPresenceStore has no database pool")
     }

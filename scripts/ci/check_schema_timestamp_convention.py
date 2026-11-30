@@ -19,7 +19,8 @@
 * `LOOSE`（可空）计数**增加** ⇒ 新表/新列又选了可空 ⇒ exit 1（要么改 NOT NULL，要么先改规则）；
 * `STRICT`（NOT NULL）计数**减少** ⇒ 有人把已有列放宽了 ⇒ exit 1；
 * 两个方向的"改善"（LOOSE 减少 / STRICT 增加）也必须跑 `--update` 收紧基线 ——
-  单向棘轮，基线只能朝"更严格"走，防止它腐烂成"已知债务清单"。
+  单向棘轮，基线只能朝"更严格"走，防止它腐烂成"已知债务清单"。**未收紧会直接 exit 1**，
+  否则文档侧 `check_doc_metrics.py` 会继续按旧基线报数，出现「门禁全绿但数字失真」。
 
 用法
 ----
@@ -160,6 +161,22 @@ def main(argv: list[str]) -> int:
     if problems:
         print(
             "FAIL `updated_ts` 约束形态棘轮：\n  - " + "\n  - ".join(problems),
+            file=sys.stderr,
+        )
+        return 1
+
+    # 改善（NOT NULL 变多 / 可空变少）不会破约束，但基线若不同步收紧，
+    # `check_doc_metrics.py` 会继续按旧基线报数 —— 门禁全绿而文档数字失真。
+    improved: list[str] = []
+    if len(strict) > baseline["STRICT"]:
+        improved.append(f"NOT NULL {baseline['STRICT']}→{len(strict)}")
+    if len(loose) < baseline["LOOSE"]:
+        improved.append(f"可空 {baseline['LOOSE']}→{len(loose)}")
+    if improved:
+        print(
+            "FAIL 检测到约束改善但基线未收紧（" + "、".join(improved) + "）：\n"
+            f"  请运行 `python3 {Path(__file__).name} --update` 收紧 {BASELINE}。\n"
+            "  否则文档度量会按旧基线报数，形成「门禁绿、数字假」的漂移。",
             file=sys.stderr,
         )
         return 1

@@ -280,7 +280,7 @@ impl RefreshTokenService {
                         let rotations = self.storage.get_rotations(&family_id).await.map_err(|e| {
                             ApiError::internal_with_cause("Failed to read rotations for replay window", e)
                         })?;
-                        let last_rotated_ts = rotations.first().map(|r| r.rotated_ts).unwrap_or(0);
+                        let last_rotated_ts = rotations.first().map_or(0, |r| r.rotated_ts);
                         current_timestamp_millis() - last_rotated_ts <= CONCURRENT_REFRESH_WINDOW_MS
                     } else {
                         false

@@ -42,8 +42,7 @@ impl SlidingSyncStorage {
         // Falls back to DEFAULT_BUMP_EVENT_TYPES (which includes m.beacon_info)
         // when the caller does not supply an explicit set.
         let bump_types: Vec<String> = bump_event_types
-            .map(|types| types.to_vec())
-            .unwrap_or_else(|| DEFAULT_BUMP_EVENT_TYPES.iter().map(|s| s.to_string()).collect());
+            .map_or_else(|| DEFAULT_BUMP_EVENT_TYPES.iter().map(|s| s.to_string()).collect(), |types| types.to_vec());
         let bump_stamp = sqlx::query_scalar!(
             r"
             SELECT MAX(origin_server_ts)

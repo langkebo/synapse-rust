@@ -153,7 +153,7 @@ fn build_subscriber(config: &LoggingConfig, has_tracer: bool) -> BoxedSubscriber
 /// in the log, whereas `.init()` aborted with an opaque panic message.
 pub fn init_logging(
     config: &LoggingConfig,
-    tracer_provider: Option<TracerProvider>,
+    tracer_provider: Option<&TracerProvider>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let subscriber = build_subscriber(config, tracer_provider.is_some());
     tracing::subscriber::set_global_default(subscriber)?;

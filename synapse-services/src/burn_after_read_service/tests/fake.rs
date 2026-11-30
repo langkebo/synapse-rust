@@ -370,6 +370,6 @@ pub(super) fn make_service(storage: Arc<dyn BurnAfterReadStoreApi>) -> Arc<BurnA
     Arc::new(BurnAfterReadService::new(storage))
 }
 
-pub(super) fn assert_bad_request(err: synapse_common::ApiError) {
+pub(super) fn assert_bad_request(err: &synapse_common::ApiError) {
     assert_eq!(err.kind, synapse_common::ApiErrorKind::BadRequest, "expected a 400, got {err:?}");
 }

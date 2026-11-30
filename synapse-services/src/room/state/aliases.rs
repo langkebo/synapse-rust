@@ -13,7 +13,7 @@ use super::service::RoomStateService;
 /// [`sqlx::Error::RowNotFound`]（`ON CONFLICT ... DO NOTHING` 的 0 行受影响形态）与 SQLSTATE
 /// `23505`（unique violation，裸 INSERT 或实现替身）都要认，避免"换一种写法就漏判"。
 fn is_alias_taken(err: &sqlx::Error) -> bool {
-    matches!(err, sqlx::Error::RowNotFound) || err.as_database_error().map(|e| e.is_unique_violation()).unwrap_or(false)
+    matches!(err, sqlx::Error::RowNotFound) || err.as_database_error().is_some_and(|e| e.is_unique_violation())
 }
 
 impl RoomStateService {

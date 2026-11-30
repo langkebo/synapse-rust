@@ -1535,6 +1535,9 @@ pub fn is_schema_input(file_name: &str) -> bool {
 /// Split out of [`compute_template_schema_fingerprint`] so that "which files
 /// count as schema input" is directly testable against a scratch directory,
 /// without the workspace ``migrations/`` path or `tempfile`.
+// reason: 指纹构建器读取迁移目录/文件失败时直接 panic —— 静默跳过会让指纹不再描述 schema，
+// 导致继续复用旧模板（sweep D1）；该函数仅用于测试基础设施，失败即夹具环境损坏。
+#[allow(clippy::panic)]
 pub fn template_schema_manifest(migrations_dir: &std::path::Path) -> String {
     let mut manifest =
         format!("schema-rev:{TEST_TEMPLATE_SCHEMA_REVISION};contract-sql:{};", ensure_test_schema_contract_sql());

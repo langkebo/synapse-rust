@@ -35,8 +35,7 @@ impl SyncService {
             let stream_ord = since_token
                 .as_ref()
                 .filter(|t| t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN)
-                .map(|t| t.stream_id)
-                .unwrap_or(0);
+                .map_or(0, |t| t.stream_id);
 
             let events = match event_filter.as_ref() {
                 Some(filter) => {

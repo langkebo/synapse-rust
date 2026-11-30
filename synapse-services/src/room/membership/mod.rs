@@ -352,7 +352,7 @@ impl MembershipService {
     /// See [`get_invited_members_count`].
     pub async fn get_invited_members_count(&self, room_id: &str) -> ApiResult<i64> {
         let summary = self.room_summary_service.get_summary(room_id).await?;
-        Ok(summary.map(|summary| summary.invited_member_count).unwrap_or(0))
+        Ok(summary.map_or(0, |summary| summary.invited_member_count))
     }
 
     /// See [`add_member`].

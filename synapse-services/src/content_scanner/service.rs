@@ -51,8 +51,8 @@ impl ContentScanner {
             .map_err(|e| ApiError::internal_with_cause("Task join error", e));
 
         match result {
-            Ok(inner) => inner.map_err(|e| self.on_scan_failure(e)),
-            Err(e) => Err(self.on_scan_failure(e)),
+            Ok(inner) => inner.map_err(|e| self.on_scan_failure(&e)),
+            Err(e) => Err(self.on_scan_failure(&e)),
         }
     }
 
@@ -126,20 +126,20 @@ impl ContentScanner {
 
         let response = match timeout(Duration::from_millis(self.config.scan_timeout_ms), req_builder.send()).await {
             Ok(Ok(response)) => response,
-            Ok(Err(e)) => return Err(self.on_scan_failure(ApiError::internal_with_cause("Webhook request failed", e))),
-            Err(e) => return Err(self.on_scan_failure(ApiError::internal_with_cause("Webhook request timeout", e))),
+            Ok(Err(e)) => return Err(self.on_scan_failure(&ApiError::internal_with_cause("Webhook request failed", e))),
+            Err(e) => return Err(self.on_scan_failure(&ApiError::internal_with_cause("Webhook request timeout", e))),
         };
 
         if !response.status().is_success() {
             return Err(
-                self.on_scan_failure(ApiError::internal_with_context("Webhook scan failed", &response.status()))
+                self.on_scan_failure(&ApiError::internal_with_context("Webhook scan failed", &response.status()))
             );
         }
 
         let scan_response: WebhookScanResponse = match response.json().await {
             Ok(parsed) => parsed,
             Err(e) => {
-                return Err(self.on_scan_failure(ApiError::internal_with_cause("Failed to parse webhook response", e)))
+                return Err(self.on_scan_failure(&ApiError::internal_with_cause("Failed to parse webhook response", e)))
             }
         };
 
@@ -153,7 +153,7 @@ impl ContentScanner {
 
     /// Maps a scan failure to `M_CONTENT_SCAN_FAILED` (fail-closed).
     /// All scanner types — ClamAV and webhook — must route through here.
-    fn on_scan_failure(&self, source: ApiError) -> ApiError {
+    fn on_scan_failure(&self, source: &ApiError) -> ApiError {
         tracing::error!(%source, "Content scan failed");
         ApiError::content_scan_failed(source.to_string())
     }

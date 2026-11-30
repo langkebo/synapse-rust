@@ -211,7 +211,7 @@ impl KeyBackupService {
     pub fn validate_auth_data_update(current: &KeyBackup, new_auth_data: &serde_json::Value) -> Result<(), ApiError> {
         // The new auth_data must contain a non-empty public_key.
         let new_public_key = new_auth_data.get("public_key").and_then(|v| v.as_str());
-        if new_public_key.is_none() || new_public_key.map(str::is_empty).unwrap_or(true) {
+        if new_public_key.is_none_or(str::is_empty) {
             return Err(ApiError::invalid_param("Backup auth_data must contain a non-empty public_key"));
         }
 
@@ -1175,7 +1175,7 @@ mod tests {
             "mgmt_key": "key"
         });
         let pub_key = auth_data_no_key.get("public_key").and_then(|v| v.as_str());
-        assert!(pub_key.is_none() || pub_key.map(str::is_empty).unwrap_or(true));
+        assert!(pub_key.is_none_or(str::is_empty));
     }
 
     // -------------------------------------------------------------------------

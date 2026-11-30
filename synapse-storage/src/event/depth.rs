@@ -72,7 +72,7 @@ impl EventStorage {
         let mut result = std::collections::HashMap::new();
 
         for room_id in room_ids {
-            let prev_events = prev_events_map.get(room_id).map(|v| v.as_slice()).unwrap_or(&[]);
+            let prev_events = prev_events_map.get(room_id).map_or(&[] as &[_], |v| v.as_slice());
             let depth = self.calculate_event_depth(room_id, prev_events).await?;
             result.insert(room_id.clone(), depth);
         }

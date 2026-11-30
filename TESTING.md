@@ -324,8 +324,9 @@ cargo test --test integration -- --test-threads=1
 # 仅端到端测试（显式执行 ignored 用例）
 cargo test --test e2e -- --ignored --nocapture
 
-# E2EE 三观察面组合门
-cargo test --test unit --features test-utils e2ee_api_tests
+# E2EE 三观察面组合门 + interop 用例
+# （IDE 会注入 CI=true；缺少 E2EE_INTEROP=1 时 3 条 interop 用例会 fail-closed 而非静默跳过）
+E2EE_INTEROP=1 cargo test --test unit --features test-utils e2ee_api_tests
 ```
 
 补充说明：
@@ -335,6 +336,7 @@ cargo test --test unit --features test-utils e2ee_api_tests
 - **已知问题**：部分集成测试在高并发时会因数据库连接池耗尽而失败，使用 `--test-threads=1` 或 `--test-threads=2` 可避免此问题。详见 `docs/INDEX.md` 第 3.1 节。
 - **不要用 `cargo nextest run` 跑本地全量集成**：nextest 一用例一进程，`synapse-test-utils` 进程内的 `SCHEMA_POOL` 无法跨用例复用，每个用例都要完整克隆 ~255 表模板（实测 40–88s/例，全量 ~5.9h）。`cargo test` 单进程跑同一二进制时池生效，实测 ~0.26s/例。详见 §9.1.1。
 - `cargo test --test unit --features test-utils e2ee_api_tests` 会默认以 `TEST_ISOLATED_SCHEMAS=1` 顺序运行 3 条 `test_key_changes_*` 精确用例，以及 `test_sync_device_lists_`、`sliding_sync_extensions_e2ee_` 两组 composite regression，适合作为 nightly smoke 或本地回归入口
+- `synapse-e2ee` 的 interop 用例由 `E2EE_INTEROP=1` 门控：未设置时本地默认跳过，但 `CI=true`（部分 IDE 会自动注入）下缺少该变量会**故意 fail-closed 并 panic**，而不是静默跳过。本地跑 E2EE 相关测试建议显式带上 `E2EE_INTEROP=1`
 - `user_flow_tests.rs` 的真实 HTTP 流程（7 条 `#[ignore]`）只能对着运行中的 homeserver 跑：
   `bash scripts/ci_backend_validation.sh e2e`（本地，与 CI 同一份实现）或
   `.github/workflows/e2e-http.yml`（dispatch / 每晚 03:30 UTC）。该脚本会叠加

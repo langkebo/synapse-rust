@@ -92,7 +92,7 @@ synapse-rust/                          # workspace 根（thin binary crate）
 | 字段类型 | 后缀 | 数据类型 | 可空性 | 说明 |
 |----------|------|----------|--------|------|
 | 创建时间 | `created_ts` | BIGINT | NOT NULL | 毫秒级时间戳 |
-| 更新时间 | `updated_ts` | BIGINT | **两种并存：`NOT NULL` 或可空，新表必须显式选一个** | 毫秒级时间戳。基线 SQL 里两种写法各占约一半（`NOT NULL` 43 / 可空 42），谁也不是笔误 ⇒ 不强制统一，但**必须显式选**：计数由 `scripts/ci/check_schema_timestamp_convention.py` 的棘轮冻结（只许朝 `NOT NULL` 方向变，当前值见 `scripts/ci/schema_timestamp_baseline`）。选 `NOT NULL` 时务必带 `DEFAULT`，否则每条 `INSERT` 都要自己写 |
+| 更新时间 | `updated_ts` | BIGINT | **两种并存：`NOT NULL` 或可空，新表必须显式选一个** | 毫秒级时间戳。基线 SQL 里两种写法各占约一半（`NOT NULL` 44 / 可空 42），谁也不是笔误 ⇒ 不强制统一，但**必须显式选**：计数由 `scripts/ci/check_schema_timestamp_convention.py` 的棘轮冻结（只许朝 `NOT NULL` 方向变，当前值见 `scripts/ci/schema_timestamp_baseline`）。选 `NOT NULL` 时务必带 `DEFAULT`，否则每条 `INSERT` 都要自己写 |
 | 过期时间 | `expires_at` | BIGINT | NULLABLE | 毫秒级时间戳 |
 | 撤销时间 | `revoked_at` | BIGINT | NULLABLE | 毫秒级时间戳 |
 | 最后使用时间 | `last_used_ts` | BIGINT | NULLABLE | 毫秒级时间戳 |
@@ -673,7 +673,9 @@ CREATE INDEX idx_refresh_tokens_user_revoked ON refresh_tokens(user_id, is_revok
 - API 覆盖度: `docs/synapse-rust/API_COVERAGE_REPORT.md`
 - 数据迁移说明: `migrations/README.md`
 - 索引清单: `migrations/INDEXES.md`
-- 遗留问题审计: `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（当前权威；历史报告见 `docs/archive/audit/`）
+- 未解决问题总账（living audit）: `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md`
+- 最新待跟进事项: `docs/audit/FULL_REVIEW_OPTIMIZATION_2026-11-22.md` §7（快照 `4f490b03`）
+- 遗留问题基线报告: `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（2026-10-06 基线；历史报告见 `docs/archive/audit/`）
 
 ---
 

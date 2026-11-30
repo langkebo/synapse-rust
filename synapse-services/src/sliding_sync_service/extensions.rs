@@ -119,8 +119,8 @@ impl SlidingSyncService {
                 "rooms": rooms,
             }))
             .unwrap_or_default();
-            let changed = since_pos.is_none()
-                || self.cache.get_raw_shared(&cache_key).await.map(|prev| prev != canonical).unwrap_or(true);
+            let changed =
+                since_pos.is_none() || self.cache.get_raw_shared(&cache_key).await.is_none_or(|prev| prev != canonical);
 
             if changed {
                 response_extensions.insert(
@@ -243,7 +243,7 @@ impl SlidingSyncService {
                 serde_json::to_string(&serde_json::json!({ "events": canonical_events })).unwrap_or_default();
 
             let changed = since_pos.is_none()
-                || self.cache.get_raw_shared(&cache_key).await.map(|prev| prev != payload_str).unwrap_or(true);
+                || self.cache.get_raw_shared(&cache_key).await.is_none_or(|prev| prev != payload_str);
 
             if changed {
                 response_extensions.insert("presence".to_string(), payload);
@@ -297,8 +297,7 @@ impl SlidingSyncService {
                     .await
                     .ok()
                     .flatten()
-                    .map(|token| token.created_ts)
-                    .unwrap_or(0)
+                    .map_or(0, |token| token.created_ts)
             }
             None => return Ok(None),
         };

@@ -251,7 +251,7 @@ impl RoomService {
             key_rotation_manager: infra.key_rotation_manager.clone(),
             room_summary_service: config.room_summary_service.clone(),
             cache: config.cache.clone(),
-            resolution_cache: resolution_cache.clone(),
+            resolution_cache,
             event_admission_gate: config.event_admission_gate.clone(),
         };
         let messaging = MessagingService::new(messaging_cfg);

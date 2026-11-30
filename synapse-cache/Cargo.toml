@@ -7,10 +7,8 @@ authors = ["Synapse Rust Team"]
 description = "Cache layer for Synapse Rust"
 license = "AGPL-3.0-only"
 
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 synapse-common = { path = "../synapse-common" }

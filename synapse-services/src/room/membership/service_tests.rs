@@ -203,7 +203,7 @@ async fn inbound_service(members: &[(&str, &str)]) -> MembershipService {
 
     let event_store = StdArc::new(InMemoryEventStore::new());
     let event_reader: StdArc<dyn EventReader> = event_store.clone();
-    let event_writer: StdArc<dyn EventWriter> = event_store.clone();
+    let event_writer: StdArc<dyn EventWriter> = event_store;
     let member_storage: StdArc<dyn MemberStoreApi> = StdArc::new(member_store);
     let room_storage: StdArc<dyn RoomStoreApi> = StdArc::new(room_store);
     let user_storage: StdArc<dyn UserStore> = StdArc::new(FakeUserStore::new());
@@ -319,7 +319,7 @@ async fn mutual_service(members: &[(&str, &str, &str)]) -> MembershipService {
 
     let event_store = StdArc::new(InMemoryEventStore::new());
     let event_reader: StdArc<dyn EventReader> = event_store.clone();
-    let event_writer: StdArc<dyn EventWriter> = event_store.clone();
+    let event_writer: StdArc<dyn EventWriter> = event_store;
     let member_storage: StdArc<dyn MemberStoreApi> = StdArc::new(member_store);
     let room_storage: StdArc<dyn RoomStoreApi> = StdArc::new(room_store);
     let user_storage: StdArc<dyn UserStore> = StdArc::new(FakeUserStore::new());

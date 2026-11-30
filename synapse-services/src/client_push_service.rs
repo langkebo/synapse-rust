@@ -138,7 +138,7 @@ fn notification_json(row: &NotificationRow) -> Value {
 /// compact JSON encoding, not a pretty-printed one. An absent (`None`)
 /// `conditions` value contributes zero bytes.
 fn push_rule_size(conditions: Option<&Value>, actions: &Value) -> usize {
-    let conditions_len = conditions.map(|c| c.to_string().len()).unwrap_or(0);
+    let conditions_len = conditions.map_or(0, |c| c.to_string().len());
     conditions_len + actions.to_string().len()
 }
 
@@ -163,11 +163,11 @@ fn ensure_push_rule_within_limits(rule_id: &str, conditions: Option<&Value>, act
 /// Shared by the per-kind reader and the full-document builder so the two
 /// cannot drift apart.
 fn rule_to_json(
-    rule_id: String,
+    rule_id: &str,
     is_default: bool,
     is_enabled: bool,
-    pattern: Option<String>,
-    conditions: Option<Value>,
+    pattern: Option<&str>,
+    conditions: Option<&Value>,
     actions: Option<Value>,
 ) -> Value {
     json!({
@@ -205,7 +205,14 @@ pub(crate) fn rules_to_content(rows: Vec<PushRuleScopedRow>) -> Value {
             continue;
         };
         let Some(bucket) = bucket else { continue };
-        let rule = rule_to_json(row.rule_id, row.is_default, row.is_enabled, row.pattern, row.conditions, row.actions);
+        let rule = rule_to_json(
+            &row.rule_id,
+            row.is_default,
+            row.is_enabled,
+            row.pattern.as_deref(),
+            row.conditions.as_ref(),
+            row.actions,
+        );
         if let Some(rules) = bucket.entry(row.kind).or_insert_with(|| json!([])).as_array_mut() {
             rules.push(rule);
         }
@@ -381,7 +388,14 @@ impl ClientPushService {
         Ok(rules
             .into_iter()
             .map(|row| {
-                rule_to_json(row.rule_id, row.is_default, row.is_enabled, row.pattern, row.conditions, row.actions)
+                rule_to_json(
+                    &row.rule_id,
+                    row.is_default,
+                    row.is_enabled,
+                    row.pattern.as_deref(),
+                    row.conditions.as_ref(),
+                    row.actions,
+                )
             })
             .collect())
     }

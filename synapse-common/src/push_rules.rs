@@ -571,7 +571,7 @@ mod tests {
         }
         assert!(on_ids.iter().any(|id| id == "com.example.custom"), "用户自定义规则不能被连带丢掉：{on_ids:?}");
 
-        let mut off = stored.clone();
+        let mut off = stored;
         merge_default_push_rules(&mut off, "@alice:example.com", "alice", false, false);
         let off_ids = all_rule_ids(&off);
         for legacy in MSC4210_LEGACY_MENTION_RULE_IDS {
@@ -722,7 +722,7 @@ mod tests {
         );
         assert!(off_ids.iter().any(|id| id == "com.example.custom"), "用户自定义规则不能被连带丢掉：{off_ids:?}");
 
-        let mut on = stored.clone();
+        let mut on = stored;
         merge_default_push_rules(&mut on, "@alice:example.com", "alice", true, true);
         let on_ids = all_rule_ids(&on);
         assert!(

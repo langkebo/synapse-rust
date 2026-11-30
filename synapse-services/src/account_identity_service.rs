@@ -49,6 +49,8 @@ impl AccountIdentityService {
     }
 
     /// See [`can_view_profile_for_requester_batch`].
+    // reason: 此 cfg 分支为恒真空实现，但 privacy-ext 分支是 async；保持签名一致以免调用点分叉
+    #[allow(clippy::unused_async)]
     #[cfg(not(feature = "privacy-ext"))]
     pub async fn can_view_profile_for_requester_batch(
         &self,

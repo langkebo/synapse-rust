@@ -420,7 +420,7 @@ mod tests {
             "url": "mxc://example.com/file"
         });
         let redacted = redact_content("m.room.message", &content);
-        assert!(redacted.as_object().map(|o| o.is_empty()).unwrap_or(true));
+        assert!(redacted.as_object().is_none_or(|o| o.is_empty()));
     }
 
     #[test]

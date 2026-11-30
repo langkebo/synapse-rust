@@ -112,7 +112,7 @@
 | 文档 | 用途 | 状态 |
 |------|------|------|
 | [`COMPREHENSIVE_AUDIT_2026-10-22.md`](./audit/COMPREHENSIVE_AUDIT_2026-10-22.md) | 综合审计（含度量数字，受 CI 守卫约束） | **现行** |
-| [`REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md`](./audit/REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md) | 最新遗留问题与优化清单 | **现行** |
+| [`REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md`](./audit/REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md) | 第八轮复核快照（`96d64c34d`）；最新待跟进见 2026-11-22 报告 §7 | 🗄 快照 |
 | [`COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`](./audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md) | 遗留问题综合报告（`project_rules.md` §16 引用） | 现行基线 |
 | [`UNRESOLVED_ISSUES_SUMMARY.md`](archive/audit/UNRESOLVED_ISSUES_SUMMARY.md) | 未解决问题总览（2026-10-06，头部已标 `STATUS: HISTORICAL`，仅作沿革保留） | 🗄 历史 |
 | [`ROOM_V12_COMPLETION_PLAN_2026-09-27.md`](./audit/ROOM_V12_COMPLETION_PLAN_2026-09-27.md) / [`ROOM_V12_PLAN_STATUS_2026-09-27.md`](./audit/ROOM_V12_PLAN_STATUS_2026-09-27.md) | Room v12（MSC4304）实施计划与实时完成度 | 现行 |

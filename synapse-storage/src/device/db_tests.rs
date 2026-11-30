@@ -33,7 +33,7 @@ async fn ensure_test_user(pool: &Pool<Postgres>, user_id: &str) {
 async fn test_create_device_returns_valid_record() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_create_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_create_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@testuser:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -52,7 +52,7 @@ async fn test_create_device_returns_valid_record() {
 async fn test_create_device_without_display_name() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_nodesc_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_nodesc_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@nodesc:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -70,7 +70,7 @@ async fn test_create_device_without_display_name() {
 async fn test_get_device_finds_created_device() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_get_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_get_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@getuser:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -99,7 +99,7 @@ async fn test_get_device_not_found_returns_none() {
 async fn test_get_user_devices_returns_all() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@multidev_{}:example.com", suffix);
     let d1 = format!("multi_1_{}", suffix);
     let d2 = format!("multi_2_{}", suffix);
@@ -135,7 +135,7 @@ async fn test_get_user_devices_empty_for_new_user() {
 async fn test_update_device_display_name() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_updname_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_updname_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@updatename:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -151,7 +151,7 @@ async fn test_update_device_display_name() {
 async fn test_update_user_device_display_name_returns_rows_affected() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_upduser_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_upduser_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@upduser:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -169,7 +169,7 @@ async fn test_update_user_device_display_name_returns_rows_affected() {
 async fn test_update_user_device_display_name_wrong_user_returns_zero() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_wrongusr_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_wrongusr_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@rightuser:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -187,7 +187,7 @@ async fn test_update_user_device_display_name_wrong_user_returns_zero() {
 async fn test_update_device_last_seen() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_seen_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_seen_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@seen:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -204,7 +204,7 @@ async fn test_update_device_last_seen() {
 async fn test_delete_user_device_returns_rows_affected() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_del_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_del_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@deleteusr:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -235,9 +235,8 @@ async fn test_delete_user_device_nonexistent_returns_zero() {
 async fn test_device_exists_returns_true_for_created_device() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_exists_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
-    let user_id =
-        &format!("@exists_{}:example.com", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(8).0);
+    let device_id = &format!("dev_exists_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
+    let user_id = &format!("@exists_{}:example.com", uuid::Uuid::new_v4().simple().to_string().split_at(8).0);
 
     ensure_test_user(&pool, user_id).await;
     storage.create_device(device_id, user_id, None).await.expect("create_device");
@@ -257,7 +256,7 @@ async fn test_device_exists_returns_false_for_unknown_device() {
 async fn test_get_device_count_counts_correctly() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@countusr_{}:example.com", suffix);
 
     ensure_test_user(&pool, &user_id).await;
@@ -278,8 +277,8 @@ async fn test_delete_user_devices_removes_all() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
     let user_id = "@purge:example.com";
-    let d1 = &format!("purge_1_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
-    let d2 = &format!("purge_2_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let d1 = &format!("purge_1_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
+    let d2 = &format!("purge_2_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
 
     ensure_test_user(&pool, user_id).await;
     storage.create_device(d1, user_id, None).await.expect("create d1");
@@ -294,7 +293,7 @@ async fn test_delete_user_devices_removes_all() {
 async fn test_get_user_device_finds_by_user_and_device() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_userdev_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_userdev_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@userdev:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -310,7 +309,7 @@ async fn test_get_user_device_finds_by_user_and_device() {
 async fn test_get_user_device_returns_none_for_wrong_user() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_wrongusr2_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_wrongusr2_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@owner:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -327,8 +326,8 @@ async fn test_get_devices_batch_returns_requested_devices() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
     let user_id = "@batchusr:example.com";
-    let d1 = &format!("batch_1_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
-    let d2 = &format!("batch_2_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let d1 = &format!("batch_1_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
+    let d2 = &format!("batch_2_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
 
     ensure_test_user(&pool, user_id).await;
     storage.create_device(d1, user_id, None).await.expect("create d1");
@@ -356,7 +355,7 @@ async fn test_get_devices_batch_empty_input_returns_empty() {
 async fn test_filter_existing_users_returns_only_users_with_devices() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@filterusr_{}:example.com", suffix);
     let no_device_user = format!("@nodevusr_{}:example.com", suffix);
 
@@ -401,7 +400,7 @@ async fn test_device_list_stream_id_advances_after_create_device() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
     let user_id = "@streamusr:example.com";
-    let device_id = &format!("stream_dev_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("stream_dev_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
 
     ensure_test_user(&pool, user_id).await;
 
@@ -417,7 +416,7 @@ async fn test_device_list_stream_id_advances_after_create_device() {
 async fn test_delete_device_by_id_cleans_up_record() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let device_id = &format!("dev_delbyid_{}", uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0);
+    let device_id = &format!("dev_delbyid_{}", uuid::Uuid::new_v4().simple().to_string().split_at(12).0);
     let user_id = "@delbyid:example.com";
 
     ensure_test_user(&pool, user_id).await;
@@ -518,7 +517,7 @@ async fn test_delete_device_rolls_back_when_lazy_member_cleanup_fails() {
 async fn test_create_device_commits_atomically() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@txcreate_{}:example.com", suffix);
     let device_id = format!("ATOMCREATE_{}", suffix);
 
@@ -556,7 +555,7 @@ async fn test_create_device_commits_atomically() {
 async fn test_delete_user_device_is_atomic() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@txdel_{}:example.com", suffix);
     let device_id = format!("ATOMDEL_{}", suffix);
 
@@ -594,7 +593,7 @@ async fn test_delete_user_device_is_atomic() {
 async fn test_delete_devices_batch_uses_batch_side_effects() {
     let (_isolated, pool) = test_pool().await;
     let storage = DeviceStorage::new(&pool);
-    let suffix = uuid::Uuid::new_v4().simple().to_string().to_string().split_at(12).0.to_string();
+    let suffix = uuid::Uuid::new_v4().simple().to_string().split_at(12).0.to_string();
     let user_id = format!("@bdel_{}:example.com", suffix);
     let did1 = format!("BDEL1_{}", suffix);
     let did2 = format!("BDEL2_{}", suffix);

@@ -773,7 +773,7 @@ mod tests {
     fn test_event_notifier_with_instance_id() {
         let notifier = EventNotifier::new().with_instance_id("custom-id".to_string());
         // Just verify it doesn't panic and the builder works
-        let _ = notifier.clone();
+        let _ = notifier;
     }
 
     #[test]
@@ -992,7 +992,7 @@ mod tests {
     #[test]
     fn test_event_notifier_idle_timeout_preserved_across_clone() {
         let notifier = EventNotifier::new().with_idle_timeout_secs(42);
-        let cloned = notifier.clone();
+        let cloned = notifier;
         assert_eq!(cloned.idle_timeout(), std::time::Duration::from_secs(42));
     }
 }

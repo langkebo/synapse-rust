@@ -12,6 +12,13 @@
 # enforced in CI by `scripts/ci/check_file_size_ratchet.py` (job `repo-sanity`,
 # step "File-size ratchet"), which reads `scripts/ci/file_size_baseline`. Keep
 # this value and that script's THRESHOLD in sync.
+# Test code may use unwrap/expect/panic for assertions; production code is still
+# denied by `[workspace.lints.clippy]` (unwrap_used / expect_used / panic).
+# Requires clippy >= 1.84 (project uses rustc 1.93).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
 cognitive-complexity-threshold = 25
 type-complexity-threshold = 200
 single-char-binding-names-threshold = 4

@@ -117,10 +117,10 @@ impl WorkerTopologyMetrics {
 pub fn spawn_worker_topology_metrics(
     manager: Arc<WorkerManager>,
     config: WorkerConfig,
-    collector: Arc<MetricsCollector>,
+    collector: &Arc<MetricsCollector>,
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
-    let metrics = WorkerTopologyMetrics::register(&collector);
+    let metrics = WorkerTopologyMetrics::register(collector);
     let heartbeat_timeout_secs = crate::worker::health::HealthCheckConfig::default().heartbeat_timeout_secs;
 
     tokio::spawn(async move {

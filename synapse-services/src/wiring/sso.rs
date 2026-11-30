@@ -43,7 +43,7 @@ pub struct SsoServices {
 
 impl SsoServices {
     /// See [`new`].
-    pub async fn new(pool: &Arc<sqlx::PgPool>, config: &Config) -> Self {
+    pub fn new(pool: &Arc<sqlx::PgPool>, config: &Config) -> Self {
         #[cfg(feature = "saml-sso")]
         let saml_storage: Arc<synapse_storage::saml::SamlStorage> =
             Arc::new(synapse_storage::saml::SamlStorage::new(pool));

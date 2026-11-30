@@ -43,8 +43,8 @@ static RESOLVED_TEST_DB_URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| 
 /// Exposed for test modules that build their own schema outside this module
 /// (e.g. `media::prepare_media_test_pool`). Keeps the lifetime rule in one
 /// place instead of letting each module re-invent it.
-pub fn register_pending_schema_drop_for_media(pool: &Arc<PgPool>, schema_name: String, database_url: String) {
-    register_schema_cleanup(pool, &schema_name, SchemaCleanup::drop_only(&database_url, &schema_name));
+pub fn register_pending_schema_drop_for_media(pool: &Arc<PgPool>, schema_name: &str, database_url: &str) {
+    register_schema_cleanup(pool, schema_name, SchemaCleanup::drop_only(database_url, schema_name));
 }
 
 /// Take the schema's **connection lease** on `conn`.

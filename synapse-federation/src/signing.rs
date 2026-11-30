@@ -693,7 +693,7 @@ mod tests {
         other_body["content"] = serde_json::json!({"body": "goodbye", "msgtype": "m.text"});
         assert_ne!(compute_event_content_hash(&other_body).unwrap(), baseline, "content is hashed unredacted");
 
-        let mut with_noise = base.clone();
+        let mut with_noise = base;
         with_noise["unsigned"] = serde_json::json!({"age_ts": 1, "transaction_id": "t"});
         with_noise["signatures"] = serde_json::json!({"domain": {"ed25519:1": "sig"}});
         with_noise["hashes"] = serde_json::json!({"sha256": "placeholder"});
@@ -1188,7 +1188,7 @@ mod tests {
         });
 
         let mut v10 = base.clone();
-        let mut v11 = base.clone();
+        let mut v11 = base;
         sign_and_hash_event("10", "server", "ed25519:1", &secret_b64, &mut v10).unwrap();
         sign_and_hash_event("11", "server", "ed25519:1", &secret_b64, &mut v11).unwrap();
 

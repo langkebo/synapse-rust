@@ -61,7 +61,7 @@ async fn setup_test_media_domain_users_with_quota(
         .expect("failed to set user quota");
     }
 
-    let chunked_upload_service = Arc::new(chunked_upload::ChunkedUploadService::new(pool.clone(), 100 * 1024 * 1024));
+    let chunked_upload_service = Arc::new(chunked_upload::ChunkedUploadService::new(&pool, 100 * 1024 * 1024));
     let media_domain_service =
         MediaDomainService::new(media_service.clone(), media_quota_service, chunked_upload_service);
 
@@ -405,7 +405,7 @@ async fn test_completed_upload_refuses_more_chunks_than_declared() {
         .await
         .expect("failed to create test user");
 
-    let service = chunked_upload::ChunkedUploadService::new(pool.clone(), 1024 * 1024);
+    let service = chunked_upload::ChunkedUploadService::new(&pool, 1024 * 1024);
 
     let upload_id = service
         .start_upload(&user.user_id, Some("overflow.bin"), Some("application/octet-stream"), Some(2), 1)

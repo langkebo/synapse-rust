@@ -126,6 +126,8 @@ impl InMemoryMemberStore {
 
 #[async_trait::async_trait]
 impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
+    // reason: 内存替身没有真实连接池；调用即 panic 才能 fail-loud，而不是静默返回无效池
+    #[allow(clippy::unimplemented)]
     fn pool(&self) -> &Arc<sqlx::PgPool> {
         unimplemented!("InMemoryMemberStore has no database pool")
     }
@@ -422,7 +424,7 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         dir: Option<&str>,
     ) -> Result<Vec<(crate::membership::RoomMember, Option<String>, Option<String>)>, sqlx::Error> {
         let members = self.members.read().await;
-        let is_backward = dir.map(|d| d == "b").unwrap_or(false);
+        let is_backward = dir.is_some_and(|d| d == "b");
         let limit = limit.clamp(1, 1000);
 
         let mut filtered: Vec<crate::membership::RoomMember> = members

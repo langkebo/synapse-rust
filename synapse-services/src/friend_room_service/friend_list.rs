@@ -80,8 +80,7 @@ fn shard_contains_friend(content: &serde_json::Value, friend_id: &str) -> bool {
     content
         .get("friends")
         .and_then(|f| f.as_array())
-        .map(|arr| arr.iter().any(|f| f.get("user_id").and_then(|u| u.as_str()) == Some(friend_id)))
-        .unwrap_or(false)
+        .is_some_and(|arr| arr.iter().any(|f| f.get("user_id").and_then(|u| u.as_str()) == Some(friend_id)))
 }
 
 /// W6: cursor 翻页起点解析。

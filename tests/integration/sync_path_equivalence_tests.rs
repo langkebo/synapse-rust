@@ -189,7 +189,7 @@ impl SharedFixture {
             ToDeviceStorage::new(&pool),
             user_storage,
             Arc::new(MetricsCollector::new()),
-            PerformanceConfig::default(),
+            &PerformanceConfig::default(),
             None,
         );
 

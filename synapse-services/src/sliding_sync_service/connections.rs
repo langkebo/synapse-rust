@@ -117,13 +117,9 @@ impl SlidingSyncService {
     /// Used by the idle long-poll check to decide whether a sync actually has
     /// something to return (vs. being empty and eligible for backpressure).
     pub(super) fn has_list_operations(lists: &serde_json::Value) -> bool {
-        lists
-            .as_object()
-            .map(|obj| {
-                obj.values()
-                    .any(|list| list.get("ops").and_then(|ops| ops.as_array()).map(|a| !a.is_empty()).unwrap_or(false))
-            })
-            .unwrap_or(false)
+        lists.as_object().is_some_and(|obj| {
+            obj.values().any(|list| list.get("ops").and_then(|ops| ops.as_array()).is_some_and(|a| !a.is_empty()))
+        })
     }
 
     /// S14: Returns true when any room in the rooms response carries a
@@ -135,17 +131,11 @@ impl SlidingSyncService {
     /// branch would drop the rooms payload while the token write-back advances
     /// the watermark past those events, permanently losing them for the client.
     pub(super) fn has_new_timeline_events(rooms: &serde_json::Value) -> bool {
-        rooms
-            .as_object()
-            .map(|obj| {
-                obj.values().any(|room| {
-                    room.get("timeline")
-                        .and_then(|timeline| timeline.as_array())
-                        .map(|a| !a.is_empty())
-                        .unwrap_or(false)
-                })
+        rooms.as_object().is_some_and(|obj| {
+            obj.values().any(|room| {
+                room.get("timeline").and_then(|timeline| timeline.as_array()).is_some_and(|a| !a.is_empty())
             })
-            .unwrap_or(false)
+        })
     }
 
     /// 判断 extensions 响应里是否有「实际新数据」，用于 is_idle 判定。

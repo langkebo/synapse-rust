@@ -277,13 +277,13 @@ impl EventAuthChain {
         }
 
         let comparator = |a: &str, b: &str| -> std::cmp::Ordering {
-            let power_a = events.get(a).map(&power_of).unwrap_or(0);
-            let power_b = events.get(b).map(&power_of).unwrap_or(0);
+            let power_a = events.get(a).map_or(0, &power_of);
+            let power_b = events.get(b).map_or(0, &power_of);
             power_b
                 .cmp(&power_a)
                 .then_with(|| {
-                    let ts_a = events.get(a).map(|e| e.origin_server_ts).unwrap_or(0);
-                    let ts_b = events.get(b).map(|e| e.origin_server_ts).unwrap_or(0);
+                    let ts_a = events.get(a).map_or(0, |e| e.origin_server_ts);
+                    let ts_b = events.get(b).map_or(0, |e| e.origin_server_ts);
                     ts_a.cmp(&ts_b)
                 })
                 .then_with(|| a.cmp(b))
@@ -326,7 +326,7 @@ impl EventAuthChain {
 
 /// `origin_server_ts` of `event_id`, or `0` when unknown.
 fn ts_of(events: &HashMap<String, EventData>, event_id: &String) -> i64 {
-    events.get(event_id).map(|event| event.origin_server_ts).unwrap_or(0)
+    events.get(event_id).map_or(0, |event| event.origin_server_ts)
 }
 
 #[cfg(test)]
@@ -345,7 +345,7 @@ mod tests {
             event_id: event_id.into(),
             room_id: room_id.into(),
             event_type: event_type.into(),
-            auth_events: auth_events.iter().map(|s| s.to_string()).collect(),
+            auth_events: auth_events.into_iter().map(str::to_string).collect(),
             prev_events: Vec::new(),
             state_key: Some(serde_json::Value::String("".into())),
             content: Some(serde_json::json!({})),

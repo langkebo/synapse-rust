@@ -823,7 +823,7 @@ struct RedactionPeriodProbe {
     redaction_allowed_period: Option<i64>,
 }
 
-fn parse_redaction_period(value: serde_json::Value) -> Result<Option<i64>, serde_json::Error> {
+fn parse_redaction_period(value: &serde_json::Value) -> Result<Option<i64>, serde_json::Error> {
     serde_json::from_value::<RedactionPeriodProbe>(json!({ "redaction_allowed_period": value }))
         .map(|probe| probe.redaction_allowed_period)
 }
@@ -839,14 +839,14 @@ fn test_redaction_allowed_period_accepts_duration_strings() {
         (json!("90s"), 90_000),
         (json!("2w"), 1_209_600_000),
     ] {
-        let parsed = parse_redaction_period(raw.clone()).unwrap();
+        let parsed = parse_redaction_period(&raw).unwrap();
         assert_eq!(parsed, Some(expected), "raw={raw}");
     }
 }
 
 #[test]
 fn test_redaction_allowed_period_accepts_integer_millis() {
-    let parsed = parse_redaction_period(json!(3_600_000)).unwrap();
+    let parsed = parse_redaction_period(&json!(3_600_000)).unwrap();
     assert_eq!(parsed, Some(3_600_000));
 }
 
@@ -855,16 +855,16 @@ fn test_redaction_allowed_period_defaults_to_none() {
     // 缺省与显式 null 都应关闭时限。
     let absent: RedactionPeriodProbe = serde_json::from_value(json!({})).unwrap();
     assert_eq!(absent.redaction_allowed_period, None);
-    let explicit = parse_redaction_period(serde_json::Value::Null).unwrap();
+    let explicit = parse_redaction_period(&serde_json::Value::Null).unwrap();
     assert_eq!(explicit, None);
 }
 
 #[test]
 fn test_redaction_allowed_period_rejects_invalid_values() {
     // 非法 duration 字符串与浮点数都应硬失败（静默降级会掩盖写错的配置）。
-    let err = parse_redaction_period(json!("never")).unwrap_err();
+    let err = parse_redaction_period(&json!("never")).unwrap_err();
     assert!(err.to_string().contains("redaction_allowed_period"), "实际：{err}");
-    let err = parse_redaction_period(json!(1.5)).unwrap_err();
+    let err = parse_redaction_period(&json!(1.5)).unwrap_err();
     assert!(err.to_string().contains("redaction_allowed_period"), "实际：{err}");
 }
 
@@ -874,7 +874,7 @@ fn test_redaction_allowed_period_rejects_non_scalar_shapes() {
     // 报错文本从未被断言过：配置写成 `redaction_allowed_period: true` 会不会被
     // 当成 0 静默放行，取决于这条分支。
     for raw in [json!(true), json!([1]), json!({"ms": 1})] {
-        let err = parse_redaction_period(raw.clone()).unwrap_err();
+        let err = parse_redaction_period(&raw).unwrap_err();
         assert!(
             err.to_string().contains("duration string or an integer number of milliseconds"),
             "raw={raw} 实际：{err}"

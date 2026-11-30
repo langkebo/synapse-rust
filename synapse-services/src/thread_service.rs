@@ -325,7 +325,7 @@ fn threaded_in_reply_to(content: &serde_json::Value) -> Option<String> {
 /// `ensure_thread_root_for_reply`），不是错误；其它任何数据库错误都必须上报，
 /// 否则真故障会被当成"重复"静默吞掉。
 fn is_duplicate_thread_reply(err: &sqlx::Error) -> bool {
-    err.as_database_error().map(|e| e.is_unique_violation()).unwrap_or(false)
+    err.as_database_error().is_some_and(|e| e.is_unique_violation())
 }
 
 /// The `ThreadService` struct.
@@ -1359,8 +1359,8 @@ mod tests {
 
         let err = rt
             .block_on(service.subscribe(super::SubscribeRequest {
-                room_id: room_id.clone(),
-                thread_id: thread_id.clone(),
+                room_id,
+                thread_id,
                 user_id: "@subscriber:example.com".to_string(),
                 notification_level: "all".to_string(),
             }))
@@ -1383,8 +1383,8 @@ mod tests {
 
         let sub = rt
             .block_on(service.subscribe(super::SubscribeRequest {
-                room_id: room_id.clone(),
-                thread_id: thread_id.clone(),
+                room_id,
+                thread_id,
                 user_id: "@subscriber:example.com".to_string(),
                 notification_level: "all".to_string(),
             }))

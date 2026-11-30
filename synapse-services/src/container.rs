@@ -152,7 +152,7 @@ impl ServiceContainer {
         task_queue: Option<Arc<RedisTaskQueue>>,
     ) -> Result<Self, String> {
         // Phase 1: Build shared infrastructure
-        let infra_phase = Self::build_infrastructure(pool, cache, config, task_queue).await;
+        let infra_phase = Self::build_infrastructure(pool, cache, config, task_queue);
 
         // Phase 2: Build auth service + core storage layer
         let storage_phase = Self::build_storage_layer(
@@ -160,14 +160,13 @@ impl ServiceContainer {
             &infra_phase.infra.cache,
             &infra_phase.infra.metrics,
             &infra_phase.infra.config,
-        )
-        .await;
+        );
 
         // Phase 3: Build domain assemblies (linearized DAG)
         let domain_phase = Self::build_domains(&infra_phase, &storage_phase).await?;
 
         // Phase 4: Build extensions + account services + assemble container
-        let container = Self::build_container(&infra_phase, &storage_phase, domain_phase).await;
+        let container = Self::build_container(&infra_phase, &storage_phase, domain_phase);
 
         // Phase 5: Post-construction side effects (burn-after-read processor)
         Self::start_burn_after_read_processor(&container, &infra_phase.infra.config).await;
@@ -179,7 +178,7 @@ impl ServiceContainer {
     // Phase 1: Infrastructure
     // -------------------------------------------------------------------------
 
-    async fn build_infrastructure(
+    fn build_infrastructure(
         pool: &Arc<sqlx::PgPool>,
         cache: Arc<CacheManager>,
         config: Config,
@@ -206,8 +205,7 @@ impl ServiceContainer {
             &metrics,
         );
 
-        let infra =
-            SharedInfra { pool: pool.clone(), cache: cache.clone(), config: config.clone(), task_queue, metrics };
+        let infra = SharedInfra { pool: pool.clone(), cache, config, task_queue, metrics };
 
         let shutdown_token = tokio_util::sync::CancellationToken::new();
 
@@ -218,7 +216,7 @@ impl ServiceContainer {
     // Phase 2: Auth + Storage layer
     // -------------------------------------------------------------------------
 
-    async fn build_storage_layer(
+    fn build_storage_layer(
         pool: &Arc<sqlx::PgPool>,
         cache: &Arc<CacheManager>,
         metrics: &Arc<MetricsCollector>,
@@ -376,8 +374,7 @@ impl ServiceContainer {
             &storage.user_storage,
             config.server.megolm_encryption_key_path.as_deref(),
             config.server.macaroon_secret_key.as_deref(),
-        )
-        .await?;
+        )?;
 
         // B-4: device-key purging is a late-bound dependency. Auth is assembled
         // in the storage phase (before E2EE exists), so the purger is bound here
@@ -403,7 +400,7 @@ impl ServiceContainer {
         .await;
 
         // Federation — builds key_rotation_manager + federation_client; no rooms dependency
-        let federation = wiring::FederationServices::new(pool, config).await;
+        let federation = wiring::FederationServices::new(pool, config);
 
         // Reuse member_storage created in build_storage_layer (for MSC4204 profile notifications)
         let member_storage = storage.member_storage.clone();
@@ -496,14 +493,19 @@ impl ServiceContainer {
 
         // Rooms — receives member_storage + the 4 injected services directly
         // B-4204: user_storage is needed for profile_updates extension
+        // Invite policy gate — same instance the account phase exposes to
+        // the admin blocklist routes. Coerced to the gate trait object here
+        // because the room wiring borrows it as `&Arc<dyn InvitePolicyGate>`.
+        let invite_policy_gate: Arc<dyn crate::invite_blocklist_service::InvitePolicyGate> =
+            storage.invite_blocklist_service.clone();
         let rooms = wiring::RoomSyncServices::new(
             &infra.infra,
             &storage.room_auth,
             &storage.validator,
             &storage.presence_storage,
             &e2ee.to_device_storage,
-            member_storage.clone(),
-            storage.user_storage.clone(),
+            &member_storage,
+            &storage.user_storage,
             event_broadcaster.clone(),
             admin.modules.app_service_manager.clone(),
             Arc::new(federation.key_rotation_manager.clone()),
@@ -514,17 +516,16 @@ impl ServiceContainer {
             Some(admin.modules.policy_service.clone()),
             // Invite policy gate — same instance the account phase exposes to
             // the admin blocklist routes.
-            storage.invite_blocklist_service.clone(),
+            &invite_policy_gate,
             // Event admission gate — the same `ModuleService` the admin module
             // routes register third-party rules through, so registration and
             // enforcement share one registry.
             admin.modules.module_service.clone(),
             worker_event_sink,
-        )
-        .await;
+        );
 
         // SSO — needs pool, config
-        let sso = wiring::SsoServices::new(pool, config).await;
+        let sso = wiring::SsoServices::new(pool, config);
 
         // Core — needs infra, auth, server_metrics + the pre-built broadcaster
         let core = wiring::CoreServices::new(
@@ -543,14 +544,14 @@ impl ServiceContainer {
         // Media domain service — needs core.media_service + admin.media.media_quota_service
         // G-1: 分块上传的整文件上限统一读权威配置 server.max_upload_size
         let chunked_upload_service = Arc::new(crate::media::chunked_upload::ChunkedUploadService::new(
-            pool.clone(),
+            pool,
             config.server.max_upload_size as usize,
         ));
         let media_domain_service = Arc::new({
             let svc = crate::media::MediaDomainService::new(
                 core.media_service.clone(),
                 admin.media.media_quota_service.clone(),
-                chunked_upload_service.clone(),
+                chunked_upload_service,
             );
             let quarantine_storage: Arc<dyn synapse_storage::media::QuarantinedMediaChangeStoreApi> =
                 Arc::new(synapse_storage::media::QuarantinedMediaChangeStorage::new(pool));
@@ -565,7 +566,7 @@ impl ServiceContainer {
     // Phase 4: Extensions + Account + Container assembly
     // -------------------------------------------------------------------------
 
-    async fn build_container(infra: &InfraPhase, storage: &StoragePhase, domains: DomainPhase) -> Self {
+    fn build_container(infra: &InfraPhase, storage: &StoragePhase, domains: DomainPhase) -> Self {
         let DomainPhase { e2ee, rooms, admin, federation, sso, core, media_domain_service, event_broadcaster } =
             domains;
 
@@ -576,10 +577,9 @@ impl ServiceContainer {
 
         // MSC4262: Wire federation event broadcaster into user_service for outbound
         // profile_update EDU broadcast on local profile changes.
-        storage.user_service.set_federation_broadcaster(
-            event_broadcaster.clone(),
-            infra.infra.config.server.get_server_name().to_string(),
-        );
+        storage
+            .user_service
+            .set_federation_broadcaster(event_broadcaster, infra.infra.config.server.get_server_name().to_string());
 
         // Extensions — needs most domains + storage
         let extensions = wiring::ExtensionServices::new(wiring::ExtensionServicesDeps {
@@ -593,8 +593,7 @@ impl ServiceContainer {
             media_domain_service: &media_domain_service,
             ui_auth_session_timeout: infra.ui_auth_session_timeout,
             user_service: storage.user_service.clone(),
-        })
-        .await;
+        });
 
         // Account identity service (cfg-gated — privacy-ext adds a privacy store dep)
         #[cfg(feature = "privacy-ext")]
@@ -690,6 +689,8 @@ impl ServiceContainer {
         }
     }
 
+    // reason: 该 feature 关闭分支为空实现，但 feature 开启分支是 async；调用点统一 .await，去掉 async 会破坏另一构建
+    #[allow(clippy::unused_async)]
     #[cfg(not(feature = "burn-after-read"))]
     async fn start_burn_after_read_processor(_container: &Self, _config: &Config) {
         // No-op when burn-after-read feature is disabled.

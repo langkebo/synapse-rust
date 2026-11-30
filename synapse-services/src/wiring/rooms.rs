@@ -55,14 +55,14 @@ impl RoomSyncServices {
     /// See [`new`].
     // reason: `new` 是依赖注入构造器：参数就是该类型的全部依赖，改 builder 只是把同一份列表挪到另一处
     #[allow(clippy::too_many_arguments)]
-    pub async fn new(
+    pub fn new(
         infra: &SharedInfra,
         room_auth: &Arc<dyn RoomAuth>,
         validator: &Arc<synapse_common::validation::Validator>,
         presence_storage: &Arc<dyn synapse_storage::presence::PresenceStoreApi>,
         to_device_storage: &synapse_e2ee::to_device::ToDeviceStorage,
-        member_storage: Arc<dyn synapse_storage::membership::MemberStoreApi>,
-        user_storage: Arc<dyn synapse_storage::user::UserStore>,
+        member_storage: &Arc<dyn synapse_storage::membership::MemberStoreApi>,
+        user_storage: &Arc<dyn synapse_storage::user::UserStore>,
         event_broadcaster: Arc<synapse_federation::event_broadcaster::EventBroadcaster>,
         app_service_manager: Arc<crate::application_service::ApplicationServiceManager>,
         key_rotation_manager: Arc<synapse_federation::KeyRotationManager>,
@@ -75,7 +75,7 @@ impl RoomSyncServices {
         // The invite policy gate (room lists + invitee account policy). The
         // same `Arc` is handed to `AccountServices` so the admin routes and the
         // enforcement path can never diverge onto two different instances.
-        invite_policy_gate: Arc<dyn crate::invite_blocklist_service::InvitePolicyGate>,
+        invite_policy_gate: &Arc<dyn crate::invite_blocklist_service::InvitePolicyGate>,
         // The third-party event admission gate (`check_event_allowed`). The same
         // `Arc<ModuleService>` that the admin routes register rules through, so
         // the registration surface and the enforcement path can never diverge.
@@ -140,10 +140,7 @@ impl RoomSyncServices {
         ));
         let notifying_writer: Arc<dyn synapse_storage::event::EventWriter> = Arc::new(notifying_writer_inner);
         let graph_metadata_resolver = Arc::new(crate::graph_metadata::GraphMetadataResolver::new(Arc::new(
-            crate::graph_metadata::StorageGraphMetadataSource::new(
-                event_storage_concrete.clone(),
-                room_storage.clone(),
-            ),
+            crate::graph_metadata::StorageGraphMetadataSource::new(event_storage_concrete, room_storage.clone()),
         )));
         let event_writer: Arc<dyn synapse_storage::event::EventWriter> =
             Arc::new(crate::graph_metadata::GraphMetadataWriter::new(
@@ -204,7 +201,7 @@ impl RoomSyncServices {
             ),
             db_pool: Some(infra.pool.as_ref().clone()),
             device_list_storage: Some(device_storage.clone()),
-            policy_service: policy_service.clone(),
+            policy_service,
             invite_policy_gate: invite_policy_gate.clone(),
             event_admission_gate: event_admission_gate.clone(),
         }));
@@ -266,8 +263,8 @@ impl RoomSyncServices {
             to_device_storage.clone(),
             user_storage.clone(),
             infra.metrics.clone(),
-            infra.config.performance.clone(),
-            Some(sticky_event_storage.clone()),
+            &infra.config.performance,
+            Some(sticky_event_storage),
         )
         // Enables sliding-sync long-polling: an idle incremental sync parks
         // here and is woken the moment an event is written for the user or one
@@ -277,7 +274,7 @@ impl RoomSyncServices {
 
         let space_storage: Arc<synapse_storage::space::SpaceStorage> = Arc::new(SpaceStorage::new(&infra.pool));
         let space_service = Arc::new(crate::room::space::SpaceService::new(
-            space_storage.clone(),
+            space_storage,
             room_storage.clone(),
             infra.config.server.name.clone(),
         ));

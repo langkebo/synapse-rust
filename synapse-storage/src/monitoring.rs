@@ -281,8 +281,9 @@ impl DatabaseMonitor {
         )
         .fetch_optional(&self.pool)
         .await?
-        .map(|r| (r.xact_commit, r.xact_rollback, r.blks_hit, r.blks_read, r.deadlocks, r.stats_reset))
-        .unwrap_or((0, 0, 0, 0, 0, None));
+        .map_or((0, 0, 0, 0, 0, None), |r| {
+            (r.xact_commit, r.xact_rollback, r.blks_hit, r.blks_read, r.deadlocks, r.stats_reset)
+        });
 
         let cache_hit_ratio =
             if db_stats.2 + db_stats.3 > 0 { db_stats.2 as f64 / (db_stats.2 + db_stats.3) as f64 } else { 0.0 };

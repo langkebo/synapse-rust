@@ -199,8 +199,8 @@ impl MembershipService {
     /// service owns a strong reference to `RoomService` (and therefore to this
     /// service), so a strong back-reference would leak both.
     #[cfg(feature = "friends")]
-    pub fn install_friend_dm_sync(&self, hook: Arc<dyn super::friend_dm_sync::FriendDmMembershipSync>) {
-        if self.friend_dm_sync.set(Arc::downgrade(&hook)).is_err() {
+    pub fn install_friend_dm_sync(&self, hook: &Arc<dyn super::friend_dm_sync::FriendDmMembershipSync>) {
+        if self.friend_dm_sync.set(Arc::downgrade(hook)).is_err() {
             ::tracing::warn!("Friend-DM membership sync hook installed more than once; keeping the first");
         }
     }
@@ -536,7 +536,7 @@ impl MembershipService {
     }
 
     /// Get the federation client, returning an error if not configured.
-    pub(crate) async fn require_federation_client(
+    pub(crate) fn require_federation_client(
         &self,
     ) -> ApiResult<Arc<dyn synapse_federation::client_api::FederationClientApi>> {
         self.federation_client.clone().ok_or_else(|| ApiError::internal("Federation client not configured".to_string()))
@@ -950,7 +950,7 @@ impl MembershipService {
                 .collect();
 
             // next_batch = user_id of last member for forward, first for backward
-            let next = if dir.map(|d| d == "b").unwrap_or(false) {
+            let next = if dir.is_some_and(|d| d == "b") {
                 chunk.first().and_then(|c| c.get("state_key").and_then(|v| v.as_str()).map(String::from))
             } else {
                 chunk.last().and_then(|c| c.get("state_key").and_then(|v| v.as_str()).map(String::from))

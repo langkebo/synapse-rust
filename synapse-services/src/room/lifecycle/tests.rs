@@ -23,7 +23,7 @@ mod tests {
         room_store: InMemoryRoomStore,
         member_store: InMemoryMemberStore,
         event_store: InMemoryEventStore,
-        user_store: Arc<dyn UserStore>,
+        user_store: &Arc<dyn UserStore>,
     ) -> LifecycleService {
         test_lifecycle_service_with_gate(
             room_store,
@@ -40,11 +40,11 @@ mod tests {
         room_store: InMemoryRoomStore,
         member_store: InMemoryMemberStore,
         event_store: InMemoryEventStore,
-        user_store: Arc<dyn UserStore>,
+        user_store: &Arc<dyn UserStore>,
         event_admission_gate: Arc<dyn crate::module_service::EventAdmissionGate>,
     ) -> LifecycleService {
         let event_reader: Arc<dyn synapse_storage::event::EventReader> = Arc::new(event_store.clone());
-        let event_writer: Arc<dyn synapse_storage::event::EventWriter> = Arc::new(event_store.clone());
+        let event_writer: Arc<dyn synapse_storage::event::EventWriter> = Arc::new(event_store);
         let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
         LifecycleService::new(LifecycleServiceConfig {
             room_storage: Arc::new(room_store),
@@ -73,11 +73,12 @@ mod tests {
     #[tokio::test]
     async fn write_creation_event_is_refused_by_denying_gate_and_persists_nothing() {
         let event_store = InMemoryEventStore::new();
+        let user_store: Arc<dyn UserStore> = Arc::new(synapse_storage::test_mocks::FakeUserStore::new());
         let svc = test_lifecycle_service_with_gate(
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             event_store.clone(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &user_store,
             Arc::new(crate::test_mocks::FakeEventAdmissionGate::denying("room creation is closed")),
         );
 
@@ -115,11 +116,12 @@ mod tests {
     #[tokio::test]
     async fn create_event_is_still_refused_when_modification_is_disallowed() {
         let event_store = InMemoryEventStore::new();
+        let user_store: Arc<dyn UserStore> = Arc::new(synapse_storage::test_mocks::FakeUserStore::new());
         let svc = test_lifecycle_service_with_gate(
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             event_store.clone(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &user_store,
             Arc::new(crate::test_mocks::FakeEventAdmissionGate::denying("create denied")),
         );
 
@@ -153,7 +155,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let result = svc.get_tombstone_event("!room:example.com").await.unwrap();
         assert!(result.is_none());
@@ -180,7 +182,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             event_store,
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let result = svc.get_tombstone_event("!room:example.com").await.unwrap();
         assert!(result.is_none());
@@ -206,7 +208,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             event_store,
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let result = svc.get_tombstone_event("!room:example.com").await.unwrap();
         let tombstone = result.expect("should find tombstone event");
@@ -230,7 +232,7 @@ mod tests {
             room_store,
             member_store,
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let allowed = svc.is_room_upgrade_allowed("!test:example.com", "@creator:example.com").await.unwrap();
         assert!(allowed);
@@ -246,7 +248,7 @@ mod tests {
             room_store,
             member_store,
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let allowed = svc.is_room_upgrade_allowed("!test:example.com", "@other:example.com").await.unwrap();
         assert!(!allowed);
@@ -261,7 +263,7 @@ mod tests {
             room_store,
             member_store,
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let allowed = svc.is_room_upgrade_allowed("!test:example.com", "@outsider:example.com").await.unwrap();
         assert!(!allowed);
@@ -273,7 +275,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let err = svc.is_room_upgrade_allowed("!nonexistent:example.com", "@user:example.com").await.unwrap_err();
         assert!(err.to_string().contains("not found"));
@@ -313,7 +315,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         let alias = svc.format_room_alias(Some("testroom"));
         assert_eq!(alias, Some("#testroom:example.com".to_string()));
@@ -325,7 +327,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
         assert_eq!(svc.format_room_alias(None), None);
     }
@@ -370,7 +372,7 @@ mod tests {
             InMemoryRoomStore::new(),
             InMemoryMemberStore::new(),
             InMemoryEventStore::new(),
-            Arc::new(synapse_storage::test_mocks::FakeUserStore::new()),
+            &(Arc::new(synapse_storage::test_mocks::FakeUserStore::new()) as Arc<dyn UserStore>),
         );
 
         let config = CreateRoomConfig { room_version: Some("999".to_string()), ..Default::default() };

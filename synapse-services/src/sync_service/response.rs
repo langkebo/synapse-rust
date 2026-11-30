@@ -462,10 +462,13 @@ impl SyncService {
         } = request;
         let since_ts = Self::event_since_ts(&since_token.cloned());
         // S6: always use StreamOrdering for membership state key queries.
-        let since_stream_ord = since_token
-            .as_ref()
-            .map(|t| if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN { t.stream_id } else { 0 })
-            .unwrap_or(0);
+        let since_stream_ord = since_token.as_ref().map_or(0, |t| {
+            if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN {
+                t.stream_id
+            } else {
+                0
+            }
+        });
 
         // `m.room.history_visibility`: applied here, at the one place a per-room
         // timeline is assembled, and **before** the timeline limit below — so

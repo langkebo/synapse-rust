@@ -538,7 +538,7 @@ pub struct DynamicCounterTemplate {
 impl DynamicCounterTemplate {
     /// Creates a new dynamic counter template.
     fn new(name: String, label_names: Vec<&str>, counters: Arc<parking_lot::Mutex<HashMap<String, Counter>>>) -> Self {
-        Self { name, label_names: label_names.iter().map(|s| s.to_string()).collect(), counters }
+        Self { name, label_names: label_names.into_iter().map(str::to_string).collect(), counters }
     }
 
     /// Observes a value with the given label values.
@@ -612,7 +612,7 @@ pub struct DynamicGaugeTemplate {
 impl DynamicGaugeTemplate {
     /// Creates a new dynamic gauge template.
     fn new(name: String, label_names: Vec<&str>, gauges: Arc<parking_lot::Mutex<HashMap<String, Gauge>>>) -> Self {
-        Self { name, label_names: label_names.iter().map(|s| s.to_string()).collect(), gauges }
+        Self { name, label_names: label_names.into_iter().map(str::to_string).collect(), gauges }
     }
 
     /// Sets the gauge for the given label values, creating it on first use.
@@ -663,7 +663,7 @@ impl DynamicHistogramTemplate {
         label_names: Vec<&str>,
         histograms: Arc<parking_lot::Mutex<HashMap<String, Histogram>>>,
     ) -> Self {
-        Self { name, label_names: label_names.iter().map(|s| s.to_string()).collect(), histograms }
+        Self { name, label_names: label_names.into_iter().map(str::to_string).collect(), histograms }
     }
 
     /// Observes a value with the given label values.

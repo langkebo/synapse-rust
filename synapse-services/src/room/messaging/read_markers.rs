@@ -101,6 +101,8 @@ mod tests {
         make_service_with_store().await.0
     }
 
+    // reason: 测试装配辅助按 async 约定保留，调用点统一 .await；函数体无异步操作
+    #[allow(clippy::unused_async)]
     async fn make_service_with_store() -> (MessagingService, Arc<InMemoryRoomStore>) {
         let event_store = Arc::new(InMemoryEventStore::new());
         let room_summary_service = Arc::new(RoomSummaryService {

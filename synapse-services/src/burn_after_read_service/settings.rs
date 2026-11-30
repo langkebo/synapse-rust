@@ -77,7 +77,7 @@ impl BurnAfterReadService {
 
         // A stored default may predate validation; never let a legacy bad value
         // reject every later enable request.
-        Ok(self.get_user_default(user_id).await?.map(sanitize_stored_burn_after_ms).unwrap_or(DEFAULT_BURN_AFTER_MS))
+        Ok(self.get_user_default(user_id).await?.map_or(DEFAULT_BURN_AFTER_MS, sanitize_stored_burn_after_ms))
     }
 
     /// See [`get_user_stats`].

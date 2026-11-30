@@ -41,6 +41,7 @@ impl CircuitState {
 /// bool 位置参数：后者在调用点写成 `emit_outcome(false, false, true, false)`
 /// 时，读者无法一眼判断第 3 个位置代表什么，写错一个位置编译器也无法
 /// 察觉（类型全相同）。枚举让调用点自解释，且新增 outcome 时无法漏改。
+#[derive(Clone, Copy)]
 enum Outcome {
     Success,
     Failure,
@@ -940,9 +941,8 @@ mod tests {
 
         // 通过 collect_metrics 拿 f64 计数（counter 内部 u64 → f64 cast）
         let all = collector.collect_metrics();
-        let counter_value = |metric_name: &str| -> u64 {
-            all.iter().find(|m| m.name == metric_name).map(|m| m.value as u64).unwrap_or(0)
-        };
+        let counter_value =
+            |metric_name: &str| -> u64 { all.iter().find(|m| m.name == metric_name).map_or(0, |m| m.value as u64) };
 
         assert_eq!(counter_value("circuit_breaker_requests_total_success"), 2);
         assert_eq!(
@@ -1008,11 +1008,8 @@ mod tests {
         }
 
         let all = collector.collect_metrics();
-        let rejected = all
-            .iter()
-            .find(|m| m.name == "circuit_breaker_requests_total_rejected")
-            .map(|m| m.value as u64)
-            .unwrap_or(0);
+        let rejected =
+            all.iter().find(|m| m.name == "circuit_breaker_requests_total_rejected").map_or(0, |m| m.value as u64);
         assert_eq!(rejected, 5, "5 次拒绝应全部 inc rejected counter");
     }
 

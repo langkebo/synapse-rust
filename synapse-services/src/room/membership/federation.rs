@@ -155,7 +155,7 @@ impl MembershipService {
         // Check room ACL before contacting the remote server
         self.check_outbound_server_acl(room_id, destination).await?;
 
-        let federation_client = self.require_federation_client().await?;
+        let federation_client = self.require_federation_client()?;
 
         // 1. make_join: get the template event from the remote server.
         let make_join_response = federation_client.make_join(destination, room_id, user_id).await.map_err(|e| {
@@ -244,8 +244,7 @@ impl MembershipService {
             event_template
                 .get("event_id")
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| generate_event_id(&self.server_name))
+                .map_or_else(|| generate_event_id(&self.server_name), |s| s.to_string())
         };
         if let Some(obj) = event_template.as_object_mut() {
             obj.insert("event_id".to_string(), Value::String(event_id.clone()));
@@ -610,7 +609,7 @@ impl MembershipService {
         // Check room ACL before contacting the remote server
         self.check_outbound_server_acl(room_id, destination).await?;
 
-        let federation_client = self.require_federation_client().await?;
+        let federation_client = self.require_federation_client()?;
 
         // 1. make_leave: get the template event from the remote server.
         let make_leave_response = federation_client.make_leave(destination, room_id, user_id).await.map_err(|e| {
@@ -681,8 +680,7 @@ impl MembershipService {
         let event_id = event_template
             .get("event_id")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| generate_event_id(&self.server_name));
+            .map_or_else(|| generate_event_id(&self.server_name), |s| s.to_string());
 
         // Third-party event admission (Synapse `check_event_allowed`) for the
         // outbound federated leave. The template is the resident server's PDU
@@ -808,7 +806,7 @@ impl MembershipService {
         // Check room ACL before contacting the remote server
         self.check_outbound_server_acl(room_id, &destination).await?;
 
-        let federation_client = self.require_federation_client().await?;
+        let federation_client = self.require_federation_client()?;
 
         // Build the invite event with complete PDU graph fields (MSC4311).
         //
@@ -1040,7 +1038,7 @@ impl MembershipService {
             "Exchanging third-party invite via federation"
         );
 
-        let federation_client = self.require_federation_client().await?;
+        let federation_client = self.require_federation_client()?;
 
         let signed_event =
             federation_client.exchange_third_party_invite(destination, room_id, invite_event).await.map_err(|e| {

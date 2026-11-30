@@ -31,6 +31,8 @@ struct TestService {
     summary_store: InMemoryRoomSummaryStore,
 }
 
+// reason: 测试装配辅助按 async 约定保留，调用点统一 .await；函数体无异步操作
+#[allow(clippy::unused_async)]
 async fn build_service() -> TestService {
     let member_store = InMemoryMemberStore::new();
     let room_store = InMemoryRoomStore::new();
@@ -38,7 +40,7 @@ async fn build_service() -> TestService {
 
     let event_store = StdArc::new(InMemoryEventStore::new());
     let event_reader: StdArc<dyn EventReader> = event_store.clone();
-    let event_writer: StdArc<dyn EventWriter> = event_store.clone();
+    let event_writer: StdArc<dyn EventWriter> = event_store;
     let member_storage: StdArc<dyn MemberStoreApi> = StdArc::new(member_store.clone());
     let room_storage: StdArc<dyn RoomStoreApi> = StdArc::new(room_store.clone());
     let user_storage: StdArc<dyn UserStore> = StdArc::new(FakeUserStore::new());

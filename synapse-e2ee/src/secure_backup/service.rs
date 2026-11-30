@@ -174,9 +174,7 @@ impl SecureBackupService {
 
         let sessions = encrypted_keys
             .into_iter()
-            .filter(|(room_id, _session_id, _encrypted)| {
-                allowed_rooms.as_ref().map(|a| a.contains(room_id)).unwrap_or(true)
-            })
+            .filter(|(room_id, _session_id, _encrypted)| allowed_rooms.as_ref().is_none_or(|a| a.contains(room_id)))
             .map(|(room_id, session_id, session_key)| EncryptedSessionKey { room_id, session_id, session_key })
             .collect();
 

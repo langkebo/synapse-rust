@@ -71,9 +71,7 @@ impl E2eeAuditService {
         user_id: &str,
         device_id: &str,
     ) -> Result<DeviceVerificationStatus, ApiError> {
-        CrossSigningVerificationService::new(self.pool.clone(), self.clone())
-            .verify_device_for_user(user_id, device_id)
-            .await
+        CrossSigningVerificationService::new(&self.pool, self.clone()).verify_device_for_user(user_id, device_id).await
     }
 
     /// See [`log_key_operation`].
@@ -133,9 +131,9 @@ pub struct CrossSigningVerificationService {
 
 impl CrossSigningVerificationService {
     /// See [`new`].
-    pub fn new(pool: Arc<PgPool>, audit: Arc<E2eeAuditService>) -> Self {
-        let device_storage = DeviceStorage::new(&pool);
-        let cross_signing_storage = CrossSigningStorage::new(&pool);
+    pub fn new(pool: &Arc<PgPool>, audit: Arc<E2eeAuditService>) -> Self {
+        let device_storage = DeviceStorage::new(pool);
+        let cross_signing_storage = CrossSigningStorage::new(pool);
 
         Self { device_storage, cross_signing_storage, audit }
     }

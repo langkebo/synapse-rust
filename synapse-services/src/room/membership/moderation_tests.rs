@@ -501,7 +501,9 @@ async fn seed_moderation_fixture(
 async fn ban_and_unban_dispatch_friend_dm_sync() {
     let (svc, user_store) = build_membership_service();
     let hook = Arc::new(RecordingFriendDmSync::default());
-    svc.install_friend_dm_sync(hook.clone());
+    svc.install_friend_dm_sync(
+        &(hook.clone() as Arc<dyn crate::room::membership::friend_dm_sync::FriendDmMembershipSync>),
+    );
 
     let room_id = "!hook-ban:test.localhost";
     let target = "@hookbad:test.localhost";
@@ -537,7 +539,9 @@ async fn ban_and_unban_dispatch_friend_dm_sync() {
 async fn kick_dispatch_friend_dm_sync() {
     let (svc, user_store) = build_membership_service();
     let hook = Arc::new(RecordingFriendDmSync::default());
-    svc.install_friend_dm_sync(hook.clone());
+    svc.install_friend_dm_sync(
+        &(hook.clone() as Arc<dyn crate::room::membership::friend_dm_sync::FriendDmMembershipSync>),
+    );
 
     let room_id = "!hook-kick:test.localhost";
     let target = "@hookkicked:test.localhost";

@@ -64,7 +64,7 @@ impl DehydratedDeviceService {
     /// See [`put_device`].
     pub async fn put_device(&self, user_id: &str, body: Value) -> Result<String, ApiError> {
         let existing_device_id = self.existing_device_id(user_id).await;
-        let normalized = Self::normalize_put_payload(body, existing_device_id)?;
+        let normalized = Self::normalize_put_payload(&body, existing_device_id)?;
 
         self.storage
             .upsert_for_user(UpsertDehydratedDeviceParams {
@@ -178,7 +178,7 @@ impl DehydratedDeviceService {
     }
 
     fn normalize_put_payload(
-        body: Value,
+        body: &Value,
         existing_device_id: Option<String>,
     ) -> Result<NormalizedDehydratedDevicePayload, ApiError> {
         let mut payload =
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn test_normalize_put_payload_promotes_legacy_nested_device_keys() {
         let normalized = DehydratedDeviceService::normalize_put_payload(
-            json!({
+            &json!({
                 "algorithm": "org.matrix.msc3814.v1.olm",
                 "account": { "pickle": "opaque-account" },
                 "device_data": {
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn test_normalize_put_payload_rejects_missing_device_keys() {
         let error = DehydratedDeviceService::normalize_put_payload(
-            json!({
+            &json!({
                 "device_id": "DEV1",
                 "device_data": {
                     "algorithm": "org.matrix.msc3814.v1.olm"

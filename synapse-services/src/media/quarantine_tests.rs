@@ -35,14 +35,13 @@ async fn setup_test_media_domain_with_quarantine(
     let media_service = MediaService::with_pool(media_path, None, "test.server", Some(pool.clone())).await;
     let media_quota_storage = Arc::new(MediaQuotaStorage::new(&pool));
     let media_quota_service = Arc::new(MediaQuotaService::new(media_quota_storage));
-    let chunked_upload_service = Arc::new(chunked_upload::ChunkedUploadService::new(pool.clone(), 100 * 1024 * 1024));
+    let chunked_upload_service = Arc::new(chunked_upload::ChunkedUploadService::new(&pool, 100 * 1024 * 1024));
 
     // Create quarantine storage for testing
     let quarantine_storage = Arc::new(synapse_storage::media::QuarantinedMediaChangeStorage::new(&pool));
 
-    let media_domain_service =
-        MediaDomainService::new(media_service.clone(), media_quota_service, chunked_upload_service)
-            .with_quarantine_stream(quarantine_storage, None /* cache_invalidation */);
+    let media_domain_service = MediaDomainService::new(media_service, media_quota_service, chunked_upload_service)
+        .with_quarantine_stream(quarantine_storage, None /* cache_invalidation */);
 
     (media_domain_service, user, temp_dir)
 }

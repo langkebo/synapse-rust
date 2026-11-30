@@ -12,7 +12,7 @@ fn validate_burn_after_ms_accepts_the_inclusive_bounds() {
 #[test]
 fn validate_burn_after_ms_rejects_zero_negative_and_out_of_range() {
     for ms in [0, -1, MIN_BURN_AFTER_MS - 1, MAX_BURN_AFTER_MS + 1, i64::MAX] {
-        assert_bad_request(validate_burn_after_ms(ms).expect_err("out-of-range must be rejected"));
+        assert_bad_request(&validate_burn_after_ms(ms).expect_err("out-of-range must be rejected"));
     }
 }
 
@@ -25,7 +25,7 @@ async fn resolve_burn_after_ms_rejects_an_explicit_out_of_range_value() {
         .resolve_burn_after_ms("@alice:ex.com", Some(MAX_BURN_AFTER_MS + 1))
         .await
         .expect_err("an explicit absurd delay must be rejected");
-    assert_bad_request(err);
+    assert_bad_request(&err);
 }
 
 #[tokio::test]
@@ -61,7 +61,7 @@ async fn set_burn_enabled_rejects_out_of_range_without_touching_storage() {
     let svc = make_service(store.clone());
 
     let err = svc.set_burn_enabled("@alice:ex.com", "!room:ex.com", true, 0).await.expect_err("must reject");
-    assert_bad_request(err);
+    assert_bad_request(&err);
     assert!(store.state.lock().expect("mutex poisoned").set_settings_calls.is_empty());
 }
 
@@ -71,7 +71,7 @@ async fn set_user_default_rejects_out_of_range_without_touching_storage() {
     let svc = make_service(store.clone());
 
     let err = svc.set_user_default("@alice:ex.com", MAX_BURN_AFTER_MS + 1).await.expect_err("must reject");
-    assert_bad_request(err);
+    assert_bad_request(&err);
     assert!(store.state.lock().expect("mutex poisoned").set_user_default_calls.is_empty());
 }
 

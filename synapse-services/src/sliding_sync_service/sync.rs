@@ -387,8 +387,7 @@ impl SlidingSyncService {
             let wait = std::time::Duration::from_millis(
                 request
                     .timeout
-                    .map(|t| (t as u64).min(MAX_SLIDING_SYNC_IDLE_WAIT_MS))
-                    .unwrap_or(DEFAULT_SLIDING_SYNC_IDLE_WAIT_MS),
+                    .map_or(DEFAULT_SLIDING_SYNC_IDLE_WAIT_MS, |t| (t as u64).min(MAX_SLIDING_SYNC_IDLE_WAIT_MS)),
             );
             let parked_at = std::time::Instant::now();
             let mut woken_by_event = false;

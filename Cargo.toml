@@ -262,7 +262,7 @@ version = "6.3.0"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
-panic = "allow"
+panic = "deny"
 todo = "warn"
 unimplemented = "warn"
 unused_async = "deny"

@@ -248,7 +248,7 @@ mod tests {
 
         // `hashes` is a *protected* top-level field: unlike signatures/unsigned
         // it survives redaction and therefore must change the event ID.
-        let mut without_hashes = event.clone();
+        let mut without_hashes = event;
         without_hashes.as_object_mut().unwrap().remove("hashes");
         assert_ne!(compute_event_id("10", &without_hashes).unwrap(), baseline);
     }
@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(compute_event_id("10", &other_body).unwrap(), baseline);
 
         // depth is a protected top-level field.
-        let mut other_depth = event.clone();
+        let mut other_depth = event;
         other_depth["depth"] = json!(25);
         assert_ne!(compute_event_id("10", &other_depth).unwrap(), baseline);
     }

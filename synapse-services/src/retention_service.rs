@@ -774,13 +774,13 @@ mod db_tests {
         sqlx::query_scalar("SELECT current_schema()").fetch_one(&**pool).await.expect("current_schema")
     }
 
-    fn build_retention_service(pool: Arc<PgPool>) -> super::RetentionService {
+    fn build_retention_service(pool: &Arc<PgPool>) -> super::RetentionService {
         let metrics = Arc::new(MetricsCollector::new());
         super::RetentionService::new(
-            Arc::new(synapse_storage::retention::RetentionStorage::new(&pool)),
-            Arc::new(ChunkedUploadStorage::new(&pool)),
+            Arc::new(synapse_storage::retention::RetentionStorage::new(pool)),
+            Arc::new(ChunkedUploadStorage::new(pool)),
             &metrics,
-            Arc::new(AuditEventStorage::new(&pool)),
+            Arc::new(AuditEventStorage::new(pool)),
         )
     }
 
@@ -822,7 +822,7 @@ mod db_tests {
     #[tokio::test]
     async fn test_set_and_get_room_policy() {
         let pool = test_pool().await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_1:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 
@@ -852,7 +852,7 @@ mod db_tests {
     async fn test_effective_policy_room_over_server() {
         let pool = test_pool().await;
         reset_server_policy(&pool).await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_2:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 
@@ -892,7 +892,7 @@ mod db_tests {
     async fn test_effective_policy_server_fallback() {
         let pool = test_pool().await;
         reset_server_policy(&pool).await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_3:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 
@@ -921,7 +921,7 @@ mod db_tests {
     async fn test_run_cleanup_requires_room_policy() {
         let pool = test_pool().await;
         reset_server_policy(&pool).await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_4:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 
@@ -946,7 +946,7 @@ mod db_tests {
     #[tokio::test]
     async fn test_set_room_policy_rejects_negative_max_lifetime() {
         let pool = test_pool().await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_5:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 
@@ -972,7 +972,7 @@ mod db_tests {
     #[tokio::test]
     async fn test_run_cleanup_deletes_expired_events() {
         let pool = test_pool().await;
-        let service = build_retention_service(pool.clone());
+        let service = build_retention_service(&pool);
         let room_id = format!("!test_room_6:example.com{}", unique_test_suffix());
         ensure_test_room(&pool, &room_id).await;
 

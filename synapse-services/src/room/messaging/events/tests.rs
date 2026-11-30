@@ -13,6 +13,8 @@ use synapse_storage::test_mocks::{
 
 /// Build a minimal MessagingService backed by in-memory stores, with the
 /// given event admission gate injected at the seam.
+// reason: 测试装配辅助按 async 约定保留，调用点统一 .await；函数体无异步操作
+#[allow(clippy::unused_async)]
 async fn make_service_with_gate(gate: Arc<dyn crate::module_service::EventAdmissionGate>) -> MessagingService {
     let event_store = Arc::new(InMemoryEventStore::new());
     let room_summary_service = Arc::new(RoomSummaryService {

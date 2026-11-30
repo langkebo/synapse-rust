@@ -78,8 +78,7 @@ impl BackgroundUpdateStoreApi for InMemoryBackgroundUpdateStore {
                 let ts = ts.parse::<i64>().ok()?;
                 sorted.iter().position(|u| u.created_ts == Some(ts) && u.job_name == name)
             })
-            .map(|p| p + 1)
-            .unwrap_or(0);
+            .map_or(0, |p| p + 1);
         let page: Vec<BackgroundUpdate> = sorted.into_iter().skip(from_idx).take(limit as usize).collect();
         let next = if page.len() as i64 == limit {
             page.last().map(|u| format!("{}|{}", u.created_ts.unwrap_or(0), u.job_name))

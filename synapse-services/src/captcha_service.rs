@@ -270,8 +270,7 @@ impl CaptchaService {
             "sms" => self
                 .sms_provider
                 .as_ref()
-                .map(|provider| provider.provider_name().to_string())
-                .unwrap_or_else(|| "sms".to_string()),
+                .map_or_else(|| "sms".to_string(), |provider| provider.provider_name().to_string()),
             "image" => "image".to_string(),
             other => other.to_string(),
         }

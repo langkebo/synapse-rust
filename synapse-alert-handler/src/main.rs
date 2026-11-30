@@ -58,26 +58,26 @@ fn router(state: AppState) -> Router {
 }
 
 async fn alerts_default(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(state, "default", &body)
+    handle(&state, "default", &body)
 }
 
 async fn alerts_critical(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(state, "critical", &body)
+    handle(&state, "critical", &body)
 }
 
 async fn alerts_warning(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(state, "warning", &body)
+    handle(&state, "warning", &body)
 }
 
 async fn alerts_legacy(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(state, "legacy", &body)
+    handle(&state, "legacy", &body)
 }
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "healthy" })))
 }
 
-fn handle(state: AppState, severity: &'static str, body: &[u8]) -> (StatusCode, Json<Value>) {
+fn handle(state: &AppState, severity: &'static str, body: &[u8]) -> (StatusCode, Json<Value>) {
     let payload = format::parse_payload(body);
     let count = payload.get("alerts").and_then(Value::as_array).map_or(0, Vec::len);
     tracing::info!(
