@@ -997,6 +997,85 @@ async fn test_anti_screenshot_contract_allows_members() {
 }
 
 #[tokio::test]
+async fn test_privacy_state_merge_preserves_other_field() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+
+    let owner = format!("privacy_merge_owner_{}", rand::random::<u32>());
+    let (owner_token, _) = register_user(&app, &owner).await;
+    let room_id = create_room(&app, &owner_token, "Privacy State Merge Contract").await;
+    let encoded_room_id = encode_room_id(&room_id);
+
+    let put = |path: String, body: Value| {
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/_matrix/vendor/v1/rooms/{}/{}", encoded_room_id, path))
+            .header("Authorization", format!("Bearer {}", owner_token))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let get = |path: String| {
+        Request::builder()
+            .method("GET")
+            .uri(format!("/_matrix/vendor/v1/rooms/{}/{}", encoded_room_id, path))
+            .header("Authorization", format!("Bearer {}", owner_token))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    // 先标记私密，再开防截屏：防截屏的写入不得抹掉 is_private。
+    let response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), put("private".into(), json!({ "is_private": true })))
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), put("anti_screenshot".into(), json!({ "enabled": true })))
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), get("private".into())).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json, json!({ "is_private": true }));
+
+    // 再关防截屏：同样不得抹掉 is_private。
+    let response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), put("anti_screenshot".into(), json!({ "enabled": false })))
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), get("private".into())).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json, json!({ "is_private": true }));
+
+    // 反向：关私密不得抹掉已开启的防截屏。
+    let response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), put("anti_screenshot".into(), json!({ "enabled": true })))
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), put("private".into(), json!({ "is_private": false })))
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = ServiceExt::<Request<Body>>::oneshot(app, get("anti_screenshot".into())).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json, json!({ "enabled": true }));
+}
+
+#[tokio::test]
 async fn test_anti_screenshot_read_contract_rejects_non_members() {
     let Some(app) = super::setup_fresh_test_app().await else {
         return;

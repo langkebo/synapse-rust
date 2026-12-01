@@ -10,7 +10,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "total_routes": 970,
+  "total_routes": 972,
   "_meta": {
     "generated_by": "gen_route_table.py",
     "note": "本文件由 CI 自动生成，禁止手改。如需刷新: python3 scripts/api_test/gen_route_table.py"
@@ -5474,6 +5474,26 @@
       "path_params": [
         "room_id",
         "event_id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/vendor/v1/rooms/{room_id}/private",
+      "registered_by": "room",
+      "path_params": [
+        "room_id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "PUT",
+      "path": "/_matrix/vendor/v1/rooms/{room_id}/private",
+      "registered_by": "room",
+      "path_params": [
+        "room_id"
       ],
       "query_params": [],
       "auth": null

@@ -28,10 +28,10 @@
   | lane（编译期 `#[cfg(feature = "…")]`） | `golden` / `sdk` | golden = 默认特性闭包；sdk = `default + all-extensions`。差值不是单一开关，而是整组 `all-extensions` 编译进来的门控路由：sdk 相对 golden 在 default profile 多 49 条（`saml-sso` 16 / `server-notifications` 15 / `voice-extended` 13 / `voip-tracking` 5），在 all profile 多 50 条。`cas-sso` 自 P4-2 起刻意不在 `all-extensions` 内（实验性、无配置面），它的 14 条路由只出现在源码可见面 |
   | profile（运行期 guard） | `default ⊂ worker ⊂ all` | 由 `ProfileFlags` 的 `worker_enabled`/`oidc_enabled`/`saml_enabled` 决定，派生表按 `RouteProfile` 单调过滤（按 `(method,path)`；高 rank 的碰撞孪生会**替换**低 rank 条目，不新增 path） |
 
-- **权威计数** = sdk lane × all profile = **970**（出货组合的最大完整面，SDK 实际摄入的
+- **权威计数** = sdk lane × all profile = **972**（出货组合的最大完整面，SDK 实际摄入的
   lane；等于 `tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`）。其余数字
   都是该坐标的**子集**，不是并列权威。`ROUTE_CONTRACT.md` 的总览计数是**源码可见面**
-  **984** = 970 + 14 条仅由 `cas-sso`（P4-2 起不随 `all-extensions` 出货）门控的路由。
+  **986** = 972 + 14 条仅由 `cas-sso`（P4-2 起不随 `all-extensions` 出货）门控的路由。
 - 6 个合法坐标的 fixture 落在 `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json`。
 - `docs/openapi/route-table.json` 是 **golden lane × default profile** 的扁平视图；其头部
   `lane` / `profile` / `profile_flags` / `ledger_schema_version` **自描述**该坐标与来源 ledger

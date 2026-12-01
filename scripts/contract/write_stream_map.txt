@@ -247,6 +247,7 @@ DELETE	/_matrix/vendor/v1/push/devices/{device_id}	-
 POST	/_matrix/vendor/v1/push/send	-
 POST	/_matrix/vendor/v1/rooms/create_private	events
 PUT	/_matrix/vendor/v1/rooms/{room_id}/anti_screenshot	events
+PUT	/_matrix/vendor/v1/rooms/{room_id}/private	events
 PUT	/_matrix/vendor/v1/rooms/{room_id}/burn	-
 DELETE	/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}	-
 POST	/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}	-

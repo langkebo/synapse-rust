@@ -203,6 +203,7 @@ fn every_room_dag_entry_point_is_attributed_to_events() {
         ("POST", "/_matrix/vendor/v1/friends/dm/@a:b"),
         ("POST", "/_matrix/vendor/v1/invites/claim"),
         ("PUT", "/_matrix/vendor/v1/rooms/!r/anti_screenshot"),
+        ("PUT", "/_matrix/vendor/v1/rooms/!r/private"),
         ("POST", "/_matrix/vendor/v1/rooms/!r/pinned_events"),
         ("PUT", "/_matrix/vendor/v1/rooms/!r/relations/$e/m.annotation/t1"),
     ];

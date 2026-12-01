@@ -8,7 +8,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "entry_count": 970,
+  "entry_count": 972,
   "entries": [
     {
       "method": "GET",
@@ -4949,6 +4949,24 @@
       "path_params": [
         "room_id",
         "event_id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/vendor/v1/rooms/{room_id}/private",
+      "registered_by": "room",
+      "path_params": [
+        "room_id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "PUT",
+      "path": "/_matrix/vendor/v1/rooms/{room_id}/private",
+      "registered_by": "room",
+      "path_params": [
+        "room_id"
       ],
       "query_params": []
     },

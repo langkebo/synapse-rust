@@ -496,6 +496,7 @@ pub fn stream_for_write(method: &str, path: &str) -> Option<WriteStream> {
         ["rooms", _room_id, "pinned_events", ..] => Some(WriteStream::Events),
         ["rooms", _room_id, "relations", _event_id, _rel_type, _txn_id] => Some(WriteStream::Events),
         ["rooms", _room_id, "anti_screenshot"] => Some(WriteStream::Events),
+        ["rooms", _room_id, "private"] => Some(WriteStream::Events),
         ["admin", "room", _room_id, "redact"] => Some(WriteStream::Events),
 
         // ── federation: PDU intake ───────────────────────────────────────────

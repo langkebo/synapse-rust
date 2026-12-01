@@ -156,6 +156,9 @@ fn create_room_vendor_router() -> Router<AppState> {
         .route("/rooms/{room_id}/message_queue", get(get_room_message_queue))
         .route("/rooms/{room_id}/keys/{event_id}", get(get_event_keys))
         .route("/rooms/{room_id}/anti_screenshot", get(get_anti_screenshot).put(set_anti_screenshot))
+        // 私密标记：与 anti_screenshot 共用 `com.hula.privacy`，两者必须合并写，
+        // 否则任意一方覆盖都会抹掉另一方字段。
+        .route("/rooms/{room_id}/private", get(get_private_room).put(set_private_room))
 }
 
 /// See [`create_room_router`].
@@ -226,6 +229,59 @@ struct AntiScreenshotPayload {
     enabled: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrivateRoomPayload {
+    is_private: bool,
+}
+
+/// 读取 `com.hula.privacy` 当前内容（空 state key 的规范事件）。
+///
+/// 该 state event 同时承载 `action`（防截屏）与 `is_private`（私密标记），
+/// 两个写入口都必须**先读旧内容再合并**，否则会抹掉对方字段。
+async fn current_privacy_content(
+    ctx: &RoomContext,
+    room_id: &RoomId,
+) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+    let events: Vec<serde_json::Value> =
+        ctx.room_service.messaging().get_state_events_by_type(room_id, "com.hula.privacy").await?;
+
+    Ok(events
+        .into_iter()
+        .find(|e| e.get("state_key").and_then(|v| v.as_str()).is_none_or(|s| s.is_empty()))
+        .and_then(|e| e.get("content").and_then(|c| c.as_object()).cloned())
+        .unwrap_or_default())
+}
+
+async fn write_privacy_content(
+    ctx: &RoomContext,
+    auth_user: &AuthenticatedUser,
+    room_id: &RoomId,
+    content: serde_json::Value,
+) -> Result<(), ApiError> {
+    let event_id: String = format!("${}:{}", uuid::Uuid::new_v4(), ctx.server_name);
+    let now_ts: i64 = current_timestamp_millis();
+
+    ctx.room_service
+        .messaging()
+        .create_event(
+            synapse_services::event::CreateEventParams {
+                event_id,
+                room_id: room_id.to_string(),
+                user_id: auth_user.user_id.clone(),
+                event_type: "com.hula.privacy".to_string(),
+                content,
+                state_key: Some("".to_string()),
+                origin_server_ts: now_ts,
+                redacts: None,
+            },
+            None,
+        )
+        .await?;
+
+    Ok(())
+}
+
 async fn get_anti_screenshot(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
@@ -233,15 +289,8 @@ async fn get_anti_screenshot(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to get anti-screenshot").await?;
 
-    // Check room state for com.hula.privacy event with block_screenshot action
-    let events: Vec<serde_json::Value> =
-        ctx.room_service.messaging().get_state_events_by_type(&room_id, "com.hula.privacy").await?;
-
-    let enabled = events
-        .into_iter()
-        .find(|e| e.get("state_key").and_then(|v| v.as_str()).is_none_or(|s| s.is_empty()))
-        .and_then(|e| e.get("content").and_then(|c| c.get("action")).and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .is_some_and(|a| a == "block_screenshot");
+    let content = current_privacy_content(&ctx, &room_id).await?;
+    let enabled = content.get("action").and_then(|v| v.as_str()).is_some_and(|a| a == "block_screenshot");
 
     Ok(Json(serde_json::json!({"enabled": enabled})))
 }
@@ -262,25 +311,43 @@ async fn set_anti_screenshot(
 
     let action: &str = if payload.enabled { "block_screenshot" } else { "allow_screenshot" };
 
-    let event_id: String = format!("${}:{}", uuid::Uuid::new_v4(), ctx.server_name);
-    let now_ts: i64 = current_timestamp_millis();
+    // 合并写：保留同一事件上的 `is_private` 等字段，禁止整段覆盖。
+    let mut content = current_privacy_content(&ctx, &room_id).await?;
+    content.insert("action".to_string(), serde_json::Value::String(action.to_string()));
 
-    ctx.room_service
-        .messaging()
-        .create_event(
-            synapse_services::event::CreateEventParams {
-                event_id: event_id.clone(),
-                room_id: room_id.to_string(),
-                user_id: auth_user.user_id.clone(),
-                event_type: "com.hula.privacy".to_string(),
-                content: serde_json::json!({ "action": action }),
-                state_key: Some("".to_string()),
-                origin_server_ts: now_ts,
-                redacts: None,
-            },
-            None,
-        )
-        .await?;
+    write_privacy_content(&ctx, &auth_user, &room_id, serde_json::Value::Object(content)).await?;
 
     Ok(Json(serde_json::json!({"enabled": payload.enabled})))
+}
+
+async fn get_private_room(
+    State(ctx): State<RoomContext>,
+    auth_user: AuthenticatedUser,
+    MatrixPath(room_id): MatrixPath<RoomId>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to get privacy").await?;
+
+    let content = current_privacy_content(&ctx, &room_id).await?;
+    let is_private = content.get("is_private").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    Ok(Json(serde_json::json!({"is_private": is_private})))
+}
+
+async fn set_private_room(
+    State(ctx): State<RoomContext>,
+    auth_user: AuthenticatedUser,
+    MatrixPath(room_id): MatrixPath<RoomId>,
+    MatrixJson(payload): MatrixJson<PrivateRoomPayload>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    // 与 anti_screenshot 同一 state event，写权限校验必须一致。
+    ensure_room_state_write_access(&ctx, &auth_user, &room_id, "com.hula.privacy", Some(""), &serde_json::Value::Null)
+        .await?;
+
+    // 合并写：保留 `action`（防截屏）等既有字段。
+    let mut content = current_privacy_content(&ctx, &room_id).await?;
+    content.insert("is_private".to_string(), serde_json::Value::Bool(payload.is_private));
+
+    write_privacy_content(&ctx, &auth_user, &room_id, serde_json::Value::Object(content)).await?;
+
+    Ok(Json(serde_json::json!({"is_private": payload.is_private})))
 }
