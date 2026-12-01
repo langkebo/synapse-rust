@@ -180,6 +180,31 @@ impl RefreshTokenStoreApi for InMemoryRefreshTokenStore {
         Ok(count)
     }
 
+    async fn revoke_family_tokens(&self, family_id: &str, reason: &str) -> Result<i64, sqlx::Error> {
+        // S4：族内出现过的 token hash = 轮换日志的 old/new 两端。
+        let hashes: std::collections::HashSet<String> = {
+            let rotations = self.rotations.read().await;
+            rotations
+                .get(family_id)
+                .map(|rows| {
+                    rows.iter()
+                        .flat_map(|row| std::iter::once(row.new_token_hash.clone()).chain(row.old_token_hash.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut tokens = self.tokens.write().await;
+        let mut count = 0i64;
+        for token in tokens.values_mut() {
+            if hashes.contains(&token.token_hash) && !token.is_revoked {
+                token.is_revoked = true;
+                token.revoked_reason = Some(reason.to_string());
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     async fn record_usage(&self, _request: &RecordUsageRequest) -> Result<(), sqlx::Error> {
         Ok(())
     }

@@ -4,6 +4,8 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod revoke;
+
 /// The `RefreshToken` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct RefreshToken {
@@ -272,6 +274,8 @@ pub trait RefreshTokenStoreApi: Send + Sync {
     async fn revoke_token_by_id(&self, id: i64, reason: &str) -> Result<(), sqlx::Error>;
     /// See [`revoke_all_user_tokens`].
     async fn revoke_all_user_tokens(&self, user_id: &str, reason: &str) -> Result<i64, sqlx::Error>;
+    /// S4：只吊销某个 token family 的 refresh token 及其换出的 access token。
+    async fn revoke_family_tokens(&self, family_id: &str, reason: &str) -> Result<i64, sqlx::Error>;
     /// See [`record_usage`].
     async fn record_usage(&self, request: &RecordUsageRequest) -> Result<(), sqlx::Error>;
     /// See [`create_family`].
@@ -627,24 +631,6 @@ impl RefreshTokenStorage {
         .await?;
 
         Ok(())
-    }
-
-    /// See [`revoke_all_user_tokens`].
-    pub async fn revoke_all_user_tokens(&self, user_id: &str, reason: &str) -> Result<i64, sqlx::Error> {
-        let result = sqlx::query!(
-            r#"
-            UPDATE refresh_tokens SET
-                is_revoked = TRUE,
-                revoked_reason = $2
-            WHERE user_id = $1 AND is_revoked = FALSE
-            "#,
-            user_id,
-            reason
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(result.rows_affected() as i64)
     }
 
     /// See [`revoke_all_user_tokens_except_device`].
@@ -1160,6 +1146,10 @@ impl RefreshTokenStoreApi for RefreshTokenStorage {
 
     async fn revoke_all_user_tokens(&self, user_id: &str, reason: &str) -> Result<i64, sqlx::Error> {
         self.revoke_all_user_tokens(user_id, reason).await
+    }
+
+    async fn revoke_family_tokens(&self, family_id: &str, reason: &str) -> Result<i64, sqlx::Error> {
+        self.revoke_family_tokens(family_id, reason).await
     }
 
     async fn record_usage(&self, request: &RecordUsageRequest) -> Result<(), sqlx::Error> {

@@ -344,12 +344,9 @@ pub async fn get_device(
     let device = ctx.account_device_list_service.get_device(&auth_user.user_id, device_id.as_str()).await?;
 
     match device {
+        // G3：`GET /devices/{deviceId}` 按规范返回**平铺** DeviceInfo，删除此前
+        // 额外嵌套的 `device` 副本，避免同一字段出现两种形状。
         Some(d) => Ok(Json(json!({
-            "device": {
-                "device_id": d.device_id,
-                "display_name": d.display_name,
-                "last_seen_ts": d.last_seen_ts,
-            },
             "device_id": d.device_id,
             "display_name": d.display_name,
             "last_seen_ts": d.last_seen_ts,

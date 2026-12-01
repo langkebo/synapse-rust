@@ -1,10 +1,52 @@
 use super::error::FriendRoomError;
 use super::models::*;
 use super::read_friend_shard_for_update;
+use super::sharding::{friend_groups_shard, FRIEND_GROUPS_LOCK_TTL_SECS};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
 
 impl FriendRoomService {
+    /// 串行化同一用户的 `m.friends.groups` 读改写（G7）。
+    ///
+    /// 分组是**一整条** `m.friends.groups` state event（`state_key=""`），每次
+    /// 写入都是 get → 改 JSON → send。并发写会各自读到同一份旧快照，后写者
+    /// 覆盖先写者（lost update）。这里先按 `user_id` 加进程内分片互斥，保证同
+    /// 实例严格串行；多实例再叠加与建好友房同 key 的
+    /// `friend_room_lock:{user_id}` 分布式锁。拿不到分布式锁就直接返回
+    /// 409 让客户端重试 —— 不引入固定窗口重试（那是下一个 flake 来源），也
+    /// 不在未串行化的情况下继续写回（会把对方的改动覆盖掉）。
+    ///
+    /// 传 future 而不是闭包，是为了让 future 在调用方作用域构造，从而能直接
+    /// 借用 `&self` 与调用方的局部变量。
+    async fn with_friend_groups_lock<T, Fut>(&self, user_id: &str, fut: Fut) -> Result<T, FriendRoomError>
+    where
+        Fut: std::future::Future<Output = Result<T, FriendRoomError>>,
+    {
+        let _local = friend_groups_shard(user_id).lock().await;
+
+        let lock_key = format!("friend_room_lock:{user_id}");
+        let distributed = match self.cache.try_acquire_lock(&lock_key, FRIEND_GROUPS_LOCK_TTL_SECS).await {
+            Ok(true) => true,
+            // 另一个实例正在写同一用户的同一组 state event：让客户端稍后重试。
+            Ok(false) => {
+                return Err(FriendRoomError::FriendshipConflict("好友分组正在被并发写入，请稍后重试".to_string()));
+            }
+            // Redis 不可用：无法跨实例互斥，进程内分片锁仍保证本实例串行。
+            Err(e) => {
+                tracing::warn!(user_id = %user_id, error = %e,
+                    "好友分组写回：分布式锁不可用，降级为进程内串行化");
+                false
+            }
+        };
+
+        let result = fut.await;
+
+        if distributed {
+            self.cache.release_lock(&lock_key).await;
+        }
+        result
+    }
+
     /// See [`calculate_suggestion_score`].
     pub(crate) fn calculate_suggestion_score(suggestion: &serde_json::Value) -> f64 {
         let mut score = 0.0;
@@ -272,16 +314,19 @@ impl FriendRoomService {
             "created_at": current_timestamp_millis()
         });
 
-        let mut groups =
-            self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
+        self.with_friend_groups_lock(user_id, async {
+            let mut groups =
+                self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-        if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
-            groups_array.push(group.clone());
-        } else {
-            groups = json!({ "groups": [group.clone()] });
-        }
+            if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
+                groups_array.push(group.clone());
+            } else {
+                groups = json!({ "groups": [group.clone()] });
+            }
 
-        self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
+            self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await
+        })
+        .await?;
 
         Ok(group)
     }
@@ -289,21 +334,25 @@ impl FriendRoomService {
     /// 删除好友分组
     pub async fn delete_friend_group(&self, user_id: &str, group_id: &str) -> Result<(), FriendRoomError> {
         let friend_room = self.create_friend_list_room(user_id).await?;
-        let mut groups =
-            self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-        if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
-            let original_len = groups_array.len();
-            groups_array.retain(|g| g.get("id").and_then(|id| id.as_str()) != Some(group_id));
+        self.with_friend_groups_lock(user_id, async {
+            let mut groups =
+                self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-            if groups_array.len() == original_len {
-                return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
+            if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
+                let original_len = groups_array.len();
+                groups_array.retain(|g| g.get("id").and_then(|id| id.as_str()) != Some(group_id));
+
+                if groups_array.len() == original_len {
+                    return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
+                }
+
+                self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
             }
 
-            self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
-        }
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// 重命名好友分组
@@ -314,27 +363,31 @@ impl FriendRoomService {
         new_name: &str,
     ) -> Result<(), FriendRoomError> {
         let friend_room = self.create_friend_list_room(user_id).await?;
-        let mut groups =
-            self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-        if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
-            let mut found = false;
-            for group in groups_array.iter_mut() {
-                if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
-                    group["name"] = json!(new_name);
-                    found = true;
-                    break;
+        self.with_friend_groups_lock(user_id, async {
+            let mut groups =
+                self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
+
+            if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
+                let mut found = false;
+                for group in groups_array.iter_mut() {
+                    if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
+                        group["name"] = json!(new_name);
+                        found = true;
+                        break;
+                    }
                 }
+
+                if !found {
+                    return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
+                }
+
+                self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
             }
 
-            if !found {
-                return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
-            }
-
-            self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
-        }
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// 添加好友到分组
@@ -351,33 +404,36 @@ impl FriendRoomService {
             return Err(FriendRoomError::NotFound(format!("User {friend_id} is not your friend")));
         }
 
-        let mut groups =
-            self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
+        self.with_friend_groups_lock(user_id, async {
+            let mut groups =
+                self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-        if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
-            let mut found = false;
-            for group in groups_array.iter_mut() {
-                if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
-                    if let Some(members) = group.get_mut("members").and_then(|m| m.as_array_mut()) {
-                        if !members.iter().any(|m| m.as_str() == Some(friend_id)) {
-                            members.push(json!(friend_id));
+            if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
+                let mut found = false;
+                for group in groups_array.iter_mut() {
+                    if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
+                        if let Some(members) = group.get_mut("members").and_then(|m| m.as_array_mut()) {
+                            if !members.iter().any(|m| m.as_str() == Some(friend_id)) {
+                                members.push(json!(friend_id));
+                            }
+                        } else {
+                            group["members"] = json!([friend_id]);
                         }
-                    } else {
-                        group["members"] = json!([friend_id]);
+                        found = true;
+                        break;
                     }
-                    found = true;
-                    break;
                 }
+
+                if !found {
+                    return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
+                }
+
+                self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
             }
 
-            if !found {
-                return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
-            }
-
-            self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
-        }
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// 从分组中移除好友
@@ -388,29 +444,33 @@ impl FriendRoomService {
         friend_id: &str,
     ) -> Result<(), FriendRoomError> {
         let friend_room = self.create_friend_list_room(user_id).await?;
-        let mut groups =
-            self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
 
-        if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
-            let mut found = false;
-            for group in groups_array.iter_mut() {
-                if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
-                    if let Some(members) = group.get_mut("members").and_then(|m| m.as_array_mut()) {
-                        members.retain(|m| m.as_str() != Some(friend_id));
+        self.with_friend_groups_lock(user_id, async {
+            let mut groups =
+                self.friend_storage.get_friend_groups(&friend_room).await?.unwrap_or_else(|| json!({ "groups": [] }));
+
+            if let Some(groups_array) = groups.get_mut("groups").and_then(|g| g.as_array_mut()) {
+                let mut found = false;
+                for group in groups_array.iter_mut() {
+                    if group.get("id").and_then(|id| id.as_str()) == Some(group_id) {
+                        if let Some(members) = group.get_mut("members").and_then(|m| m.as_array_mut()) {
+                            members.retain(|m| m.as_str() != Some(friend_id));
+                        }
+                        found = true;
+                        break;
                     }
-                    found = true;
-                    break;
                 }
+
+                if !found {
+                    return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
+                }
+
+                self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
             }
 
-            if !found {
-                return Err(FriendRoomError::NotFound(format!("Group {group_id} not found")));
-            }
-
-            self.send_state_event(&friend_room, user_id, "m.friends.groups", "", groups).await?;
-        }
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// 获取所有好友分组

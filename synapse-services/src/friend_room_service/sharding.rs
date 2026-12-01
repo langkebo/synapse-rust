@@ -22,6 +22,26 @@ pub const ALL_SHARDS: &[&str] = &[
     "W", "X", "Y", "Z", "#",
 ];
 
+/// G7：分组写回串行化的进程内分片数。
+pub(crate) const FRIEND_GROUPS_LOCK_SHARDS: usize = 64;
+/// 分布式锁 TTL（秒），与建好友房复用同一把锁时保持一致。
+pub(crate) const FRIEND_GROUPS_LOCK_TTL_SECS: u64 = 5;
+
+/// 按 `user_id` 取进程内互斥分片。
+///
+/// 分片而非 per-user map：避免锁表随用户数无界增长，代价仅是哈希碰撞时的
+/// 少量伪共享。
+pub(crate) fn friend_groups_shard(user_id: &str) -> &'static tokio::sync::Mutex<()> {
+    use std::hash::{Hash, Hasher};
+
+    static SHARDS: std::sync::OnceLock<Vec<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+    let shards = SHARDS.get_or_init(|| (0..FRIEND_GROUPS_LOCK_SHARDS).map(|_| tokio::sync::Mutex::new(())).collect());
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    user_id.hash(&mut hasher);
+    &shards[(hasher.finish() as usize) % shards.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

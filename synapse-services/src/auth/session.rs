@@ -139,30 +139,45 @@ impl AuthService {
         };
         let t = token_data;
         if t.is_revoked {
-            if let Err(e) =
-                self.refresh_token_storage.revoke_all_user_tokens(&t.user_id, "refresh_token_reuse_detected").await
-            {
+            // S4：refresh token 重放只作废**这一条会话链**（该 device 的 refresh 及其
+            // 换出的 access token），其余设备保持登录。只有拿不到 device_id 的旧式
+            // token 才退回用户级兜底。
+            let device_id = t.device_id.as_deref();
+
+            let revoke_result = match device_id {
+                Some(device_id) => self
+                    .refresh_token_storage
+                    .revoke_device_tokens(&t.user_id, device_id, "refresh_token_reuse_detected")
+                    .await
+                    .map(|_| ()),
+                None => self
+                    .refresh_token_storage
+                    .revoke_all_user_tokens(&t.user_id, "refresh_token_reuse_detected")
+                    .await
+                    .map(|_| ()),
+            };
+            if let Err(e) = revoke_result {
                 ::tracing::warn!(
                     target: "security_audit",
                     event = "refresh_token_reuse_revoke_failed",
                     user_id = t.user_id.as_str(),
                     error = %e,
-                    "Failed to revoke user tokens after reuse detection"
+                    "Failed to revoke tokens after reuse detection"
                 );
             }
 
             // NEW-18：复用检出必须**同时掐断已下发的 access token**。
-            // 只吊销 `refresh_tokens` 表只能断掉"下一次续期"，攻击者/被盗方手里的 access token
-            // 仍能用到自然过期（实测：复用旧 refresh_token 得 401，但同会话刚换到的 access_token
-            // 打 `/account/whoami` 仍 200）。这里照 `logout_all` 的做法（但不删设备、不清设备密钥）
-            // 把 access 侧一并作废：
-            // ① 按 hash 拉黑 —— 校验路径里黑名单检查**早于** token 缓存命中，所以这一条最可靠；
+            // 按 device 过滤，只作废同一会话的 access token：
+            // ① 按 hash 拉黑 —— 校验路径里黑名单检查**早于** token 缓存命中，最可靠；
             // ② 失效 `token:revocation_ok:{hash}` 短 TTL 缓存，否则 30s 内仍会跳过 DB 检查；
-            // ③ 删 `access_tokens` 行 —— 跨实例、缓存全失效后也生效；
-            // ④ 置 `user:logout_all:` 标记作纵深防御（校验侧用 `get_raw_shared` 读，多实例可见）。
+            // ③ 删该设备的 `access_tokens` 行 —— 跨实例、缓存全失效后也生效。
             let revoked_access_tokens = match self.token_storage.get_user_tokens(&t.user_id).await {
                 Ok(tokens) => {
-                    for token in &tokens {
+                    let scoped: Vec<_> = tokens
+                        .iter()
+                        .filter(|token| device_id.is_none() || token.device_id.as_deref() == device_id)
+                        .collect();
+                    for token in &scoped {
                         if let Err(e) = self
                             .token_storage
                             .add_hash_to_blacklist(&token.token_hash, &t.user_id, Some("refresh_token_reuse_detected"))
@@ -178,7 +193,7 @@ impl AuthService {
                             );
                         }
                     }
-                    tokens.len()
+                    scoped.len()
                 }
                 Err(e) => {
                     ::tracing::warn!(
@@ -196,7 +211,11 @@ impl AuthService {
             // 删完行再枚举就只剩空集会漏掉标记（与 `logout_all` 里的同一条顺序约束）。
             self.invalidate_revocation_ok_for_user(&t.user_id).await;
 
-            if let Err(e) = self.token_storage.delete_user_tokens(&t.user_id).await {
+            let delete_result = match device_id {
+                Some(device_id) => self.token_storage.delete_device_tokens(device_id).await,
+                None => self.token_storage.delete_user_tokens(&t.user_id).await,
+            };
+            if let Err(e) = delete_result {
                 ::tracing::warn!(
                     target: "security_audit",
                     event = "refresh_token_reuse_delete_access_tokens_failed",
@@ -206,16 +225,21 @@ impl AuthService {
                 );
             }
 
-            let logout_marker = format!("user:logout_all:{}", t.user_id);
-            let now = Utc::now().timestamp();
-            self.cache.set_raw(&logout_marker, &now.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
+            // 设备级靠黑名单+删行即可生效；`user:logout_all:` 会误踢其它设备，故只在无
+            // device_id 的兜底路径置该标记。
+            if device_id.is_none() {
+                let logout_marker = format!("user:logout_all:{}", t.user_id);
+                let now = Utc::now().timestamp();
+                self.cache.set_raw(&logout_marker, &now.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
+            }
 
             ::tracing::warn!(
                 target: "security_audit",
                 event = "refresh_token_reuse_detected",
                 user_id = t.user_id.as_str(),
+                device_id = device_id.unwrap_or("<none>"),
                 revoked_access_tokens,
-                "Revoked refresh token replayed; revoked all user refresh tokens **and** access tokens"
+                "Revoked refresh token replayed; revoked the affected session's refresh **and** access tokens"
             );
             return Err(ApiError::authentication("Refresh token has been revoked".to_string()));
         }

@@ -130,9 +130,14 @@ pub async fn get_space_users(
     let limit = page_limit(query.limit);
     let cursor = parse_id_cursor(query.from.as_deref());
 
-    let (user_list, next_batch) = ctx.space_service.get_space_user_ids(&resolved_space_id, limit, cursor).await?;
+    let (user_ids, next_batch) = ctx.space_service.get_space_user_ids(&resolved_space_id, limit, cursor).await?;
+    // G12：`total` 必须是整仓真实总数，而不是本页 `len()`；复用 stats 的 COUNT。
+    let (member_count, _) = ctx.space_service.get_space_member_and_child_count(&resolved_space_id).await?;
 
-    Ok(Json(json!({ "users": user_list, "total": user_list.len(), "next_batch": next_batch })))
+    // G12：元素必须是对象（与 `spaces` 列表一致），不能是裸字符串。
+    let users: Vec<Value> = user_ids.iter().map(|user_id| json!({ "user_id": user_id })).collect();
+
+    Ok(Json(json!({ "users": users, "total": member_count, "next_batch": next_batch })))
 }
 
 /// See [`get_space_rooms`].
@@ -147,9 +152,14 @@ pub async fn get_space_rooms(
     let limit = page_limit(query.limit);
     let cursor = parse_id_cursor(query.from.as_deref());
 
-    let (room_list, next_batch) = ctx.space_service.get_space_room_ids(&resolved_space_id, limit, cursor).await?;
+    let (room_ids, next_batch) = ctx.space_service.get_space_room_ids(&resolved_space_id, limit, cursor).await?;
+    // G12：`total` 必须是整仓真实总数，而不是本页 `len()`；复用 stats 的 COUNT。
+    let (_, child_count) = ctx.space_service.get_space_member_and_child_count(&resolved_space_id).await?;
 
-    Ok(Json(json!({ "rooms": room_list, "total": room_list.len(), "next_batch": next_batch })))
+    // G12：元素必须是对象（与 `spaces` 列表一致），不能是裸字符串。
+    let rooms: Vec<Value> = room_ids.iter().map(|room_id| json!({ "room_id": room_id })).collect();
+
+    Ok(Json(json!({ "rooms": rooms, "total": child_count, "next_batch": next_batch })))
 }
 
 /// See [`get_space_stats`].

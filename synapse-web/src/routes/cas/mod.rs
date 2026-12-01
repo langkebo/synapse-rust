@@ -164,11 +164,14 @@ pub fn cas_routes(state: AppState) -> Router<AppState> {
         .route("/_synapse/admin/v1/cas/services/{service_id}", delete(delete_service))
         .route("/_synapse/admin/v1/cas/users/{user_id}/attributes", post(set_user_attribute))
         .route("/_synapse/admin/v1/cas/users/{user_id}/attributes", get(get_user_attributes))
+        // G11：`.route_layer` 后加的外层先生效，因此这里必须把鉴权放在
+        // `cas_config_check_middleware` 之外——否则未认证请求会先撞上配置检查，
+        // 拿到 500 而不是 401。
+        .route_layer(middleware::from_fn_with_state(state.clone(), cas_config_check_middleware))
         .route_layer(axum::middleware::from_fn_with_state(
             <crate::routes::context::AdminContext as axum::extract::FromRef<crate::routes::AppState>>::from_ref(&state),
             crate::middleware::admin_auth_middleware,
-        ))
-        .route_layer(middleware::from_fn_with_state(state.clone(), cas_config_check_middleware));
+        ));
 
     public_routes.merge(standard_admin_routes).with_state(state)
 }

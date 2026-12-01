@@ -152,6 +152,41 @@ async fn reusing_old_refresh_token_revokes_all_tokens() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "检出重放后必须立刻掐断已下发的 access token（NEW-18）：{whoami}");
 }
 
+/// S4：复用检测只作废**该会话链**，同账号的其它设备必须保持登录。
+#[tokio::test]
+async fn reusing_old_refresh_token_keeps_other_devices_signed_in() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let (_access_a, refresh_a, _device_a, _user) = login(&app, "refresh_reuse_scope_user").await;
+
+    // 同一账号再登录一次 ⇒ 第二个 device（不重复注册）。
+    let login_body = json!({
+        "type": "m.login.password",
+        "identifier": { "type": "m.id.user", "user": "refresh_reuse_scope_user" },
+        "password": "Password123!"
+    });
+    let (status, second) = call(&app, post_json("/_matrix/client/v3/login", &login_body)).await;
+    assert_eq!(status, StatusCode::OK, "同账号二次登录必须 200：{second}");
+    let access_b = second["access_token"].as_str().expect("必须返回 access_token").to_string();
+
+    // device A：轮换一次，然后重放旧 refresh_token。
+    let (status, rotated) = call(&app, post_json(REFRESH, &json!({ "refresh_token": refresh_a }))).await;
+    assert_eq!(status, StatusCode::OK, "首次 refresh 必须 200：{rotated}");
+    let new_access_a = rotated["access_token"].as_str().expect("必须返回新 access_token").to_string();
+
+    let (status, reused) = call(&app, post_json(REFRESH, &json!({ "refresh_token": refresh_a }))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "复用旧 refresh_token 必须 401：{reused}");
+
+    // 该会话链（device A）的新 access token 必须失效……
+    let (status, whoami_a) = call(&app, get("/_matrix/client/v3/account/whoami", &new_access_a)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "重放链路的新 access token 必须被掐断：{whoami_a}");
+
+    // ……但 device B 的会话不受影响（S4 之前这里会被误杀）。
+    let (status, whoami_b) = call(&app, get("/_matrix/client/v3/account/whoami", &access_b)).await;
+    assert_eq!(status, StatusCode::OK, "S4：其它设备不应因重放被误杀：{whoami_b}");
+}
+
 /// 缺 `refresh_token` 字段 ⇒ 400（不是 500，也不是 401）。
 #[tokio::test]
 async fn refresh_without_token_is_bad_request() {

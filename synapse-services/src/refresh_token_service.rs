@@ -226,11 +226,11 @@ impl RefreshTokenService {
                     .map_err(|e| ApiError::internal_with_cause("Failed to mark family compromised", e))?;
 
                 self.storage
-                    .revoke_all_user_tokens(&old_token.user_id, "Potential token replay attack")
+                    .revoke_family_tokens(&family_id, "Potential token replay attack")
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to revoke tokens", e))?;
 
-                return Err(ApiError::authentication("Token reuse detected. All tokens revoked."));
+                return Err(ApiError::authentication("Token reuse detected. Session revoked."));
             }
         }
 
@@ -315,11 +315,11 @@ impl RefreshTokenService {
                     .map_err(|e| ApiError::internal_with_cause("Failed to mark family compromised", e))?;
 
                 self.storage
-                    .revoke_all_user_tokens(&old_token.user_id, "Token rotation race condition")
+                    .revoke_family_tokens(&family_id, "Token rotation race condition")
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to revoke tokens", e))?;
 
-                return Err(ApiError::authentication("Token reuse detected. All tokens revoked."));
+                return Err(ApiError::authentication("Token reuse detected. Session revoked."));
             }
         };
 

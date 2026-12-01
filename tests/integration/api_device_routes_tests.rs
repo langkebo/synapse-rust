@@ -154,8 +154,8 @@ async fn test_devices_routes_round_trip_across_versions() {
     let json: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["device_id"], device_id);
     assert_eq!(json["display_name"], "Nested Device Router");
-    assert_eq!(json["device"]["device_id"], device_id);
-    assert_eq!(json["device"]["display_name"], "Nested Device Router");
+    // G3：响应必须平铺，不得再返回一份嵌套的 `device` 副本。
+    assert!(json.get("device").is_none(), "GET /devices/{{deviceId}} 应平铺返回，实际仍有 device 嵌套");
 
     let updates_request = Request::builder()
         .method("POST")
