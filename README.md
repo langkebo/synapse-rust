@@ -253,7 +253,7 @@ client.sendMessage(roomId, {
 
 ```javascript
 // POST /_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}
-// → { "success": true, "will_delete_at": <毫秒时间戳> }
+// → { "success": true, "delete_ts": <毫秒时间戳>, "will_delete_at": <同 delete_ts，兼容旧客户端> }
 ```
 
 服务端在 `burn_after_read_pending` 中为「当前用户 + 该事件」登记一个截止时间。

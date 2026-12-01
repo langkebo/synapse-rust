@@ -98,4 +98,33 @@ impl BurnAfterReadService {
 
         Ok(row.delete_ts)
     }
+
+    /// 读取消息级阅后即焚登记。
+    ///
+    /// 加密消息的 `content` 对服务端不可见，`ttl_ms` 只能来自发送方 `track`
+    /// 时写入的注册表行。回执调度与 `mark_burn_read` 都以这里为准。
+    pub async fn get_burn_event(
+        &self,
+        event_id: &str,
+    ) -> ApiResult<Option<synapse_storage::burn_after_read::BurnEventRegistryRow>> {
+        self.storage
+            .get_burn_event(event_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to read burn event registry", e))
+    }
+
+    /// 明文兜底登记：正文里带 `m.burn_after_read` 的消息没有走过 `track`，
+    /// 由回执路径把正文 TTL 补写进注册表，供后续读者复用同一条消息级 TTL。
+    ///
+    /// 存储层按 `event_id` 幂等：并发补登记时保留首次写入的 TTL。
+    pub async fn register_burn_event(&self, event_id: &str, room_id: &str, sender: &str, ttl_ms: i64) -> ApiResult<()> {
+        validate_burn_after_ms(ttl_ms)?;
+
+        self.storage
+            .register_burn_event(event_id, room_id, sender, ttl_ms)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to register burn event", e))?;
+
+        Ok(())
+    }
 }

@@ -143,7 +143,9 @@ use crate::routes::extractors::{EventId, RoomId};
 ///
 /// 边界（与 `burn_after_read::schedule_burn` 保持一致，避免两套语义）：
 /// - 只在 `m.read` 回执上触发；`m.fully_read` 等标记不算「读到某条具体消息」。
-/// - 房间必须开启了阅后即焚（否则建行毫无意义，还会污染 pending 列表）。
+/// - TTL 以**消息级注册表**为准（加密消息服务端看不到正文，只能信 `track`
+///   登记的 `ttl_ms`）；只有在注册表缺行（未走 `track` 的明文消息）时，才回退
+///   到正文里的 `m.burn_after_read.ttl_ms`，并把该 TTL 补登记进注册表。
 /// - 发送方自己不发：允许的话就能替别人驱动焚毁状态。
 /// - 任何失败都只记日志，**不能**影响回执本身——回执是主流程，
 ///   焚毁登记是附带动作，失败了下一次 sweep/回执还能补。
@@ -159,25 +161,54 @@ async fn maybe_schedule_burn_on_read(
         return;
     }
 
-    let Ok(Some(record)) = ctx.room_service.messaging().get_event_record(event_id).await else {
-        return;
-    };
-    if record.room_id != room_id || record.user_id == user_id {
-        // 跨房间（不该发生）或自己发的消息：都不该由本端触发。
-        return;
-    }
-    if record.content.get("m.burn_after_read").is_none() {
-        return;
-    }
+    let burn_after_ms = match ctx.burn_after_read.get_burn_event(event_id).await {
+        Ok(Some(record)) => {
+            if record.room_id != room_id || record.sender == user_id || record.state == "redacted" {
+                // 跨房间（不该发生）、自己发的消息、或已焚毁：都不该由本端触发。
+                return;
+            }
+            record.ttl_ms
+        }
+        Ok(None) => {
+            // 明文兜底：消息没有注册表行，从正文读取 TTL 并补登记。
+            let Ok(Some(record)) = ctx.room_service.messaging().get_event_record(event_id).await else {
+                return;
+            };
+            if record.room_id != room_id || record.user_id == user_id {
+                return;
+            }
+            let Some(ttl_ms) =
+                record.content.get("m.burn_after_read").and_then(|v| v.get("ttl_ms")).and_then(Value::as_i64)
+            else {
+                return;
+            };
 
-    let Ok(Some(settings)) = ctx.burn_after_read.get_burn_settings(room_id).await else {
-        return;
-    };
-    if !settings.is_enabled {
-        return;
-    }
+            // 未开启阅后即焚的房间不建行，避免污染 pending 列表。
+            let Ok(Some(settings)) = ctx.burn_after_read.get_burn_settings(room_id).await else {
+                return;
+            };
+            if !settings.is_enabled {
+                return;
+            }
 
-    if let Err(e) = ctx.burn_after_read.schedule_burn(user_id, room_id, event_id, settings.burn_after_ms).await {
+            if let Err(e) = ctx.burn_after_read.register_burn_event(event_id, room_id, &record.user_id, ttl_ms).await {
+                ::tracing::warn!(
+                    error = %e,
+                    room_id,
+                    event_id,
+                    "failed to backfill burn registry from plaintext content"
+                );
+                return;
+            }
+            ttl_ms
+        }
+        Err(e) => {
+            ::tracing::warn!(error = %e, room_id, event_id, "failed to read burn registry");
+            return;
+        }
+    };
+
+    if let Err(e) = ctx.burn_after_read.schedule_burn(user_id, room_id, event_id, burn_after_ms).await {
         ::tracing::warn!(
             error = %e,
             room_id,

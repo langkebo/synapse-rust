@@ -316,7 +316,7 @@
 |---|---|---|
 | `PUT` | `/rooms/{room_id}/burn` | 设置房间级 TTL；体可选 `{enabled, burn_after_ms}` → `{enabled, burn_after_ms, scope:"room"}` |
 | `GET` | `/rooms/{room_id}/burn` | 读配置 → `{enabled, burn_after_ms, scope:"room"}`；无记录时返回 `{enabled:false, burn_after_ms:<默认值>, scope:"room"}` |
-| `POST` | `/rooms/{room_id}/burn/{event_id}` | 标记某事件已读（启动倒计时）→ `{success:true, will_delete_at}` |
+| `POST` | `/rooms/{room_id}/burn/{event_id}` | 标记某事件已读（启动倒计时）→ `{success:true, delete_ts, will_delete_at}`（`will_delete_at` 为兼容旧客户端的同值别名） |
 | `DELETE` | `/rooms/{room_id}/burn/{event_id}` | 取消 → `{success:true}` |
 | `GET` | `/rooms/{room_id}/burn/pending` | 待焚毁列表 → `{events:[...]}` |
 | `PUT` | `/user/burn/config` | 用户级默认 TTL（**只有 PUT，无 GET**）；体 `{default_burn_ms}` → 同名字段 |

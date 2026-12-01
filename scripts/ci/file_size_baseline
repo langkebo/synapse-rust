@@ -45,9 +45,9 @@
 1288 synapse-services/src/application_service/scheduler.rs
 1279 synapse-services/src/client_push_service.rs
 1279 synapse-storage/src/space/repository.rs
-1258 synapse-storage/src/refresh_token/mod.rs
 1257 synapse-web/src/middleware/federation_auth.rs
 1249 synapse-storage/src/refresh_token/tests.rs
+1248 synapse-storage/src/refresh_token/mod.rs
 1248 synapse-web/src/routes/federation/keys.rs
 1245 synapse-storage/src/friend_room/db_tests.rs
 1244 synapse-storage/src/worker/db_tests.rs
@@ -163,11 +163,11 @@
 700 synapse-services/src/room/membership/actions.rs
 697 synapse-web/src/routes/admin/room/management.rs
 691 synapse-services/src/sync_service/data_fetch.rs
-690 synapse-services/src/media/mod.rs
 689 synapse-storage/src/openid_token.rs
 688 synapse-storage/src/migration_checks.rs
 675 src/bin/synapse_worker.rs
 674 synapse-web/src/routes/handlers/room/mod.rs
+672 synapse-services/src/media/mod.rs
 652 synapse-services/src/user_service.rs
 645 synapse-storage/src/feature_flags.rs
 643 synapse-web/src/routes/oidc/provider.rs
@@ -191,7 +191,7 @@
 614 synapse-services/src/relations_service.rs
 608 synapse-services/src/push/gateway.rs
 608 synapse-services/src/room/summary/service.rs
-607 synapse-web/src/routes/device.rs
+604 synapse-web/src/routes/device.rs
 603 synapse-services/src/application_service/tests.rs
 603 synapse-services/src/external_service_integration.rs
 603 synapse-storage/src/federation_queue.rs

@@ -371,3 +371,53 @@ async fn burn_mark_rejects_after_a_third_member_joins() {
     assert_eq!(status, StatusCode::FORBIDDEN, "a three-member room must reject marking: {body}");
     assert_eq!(body["error"], json!("burn_after_read_requires_two_members"));
 }
+
+/// 加密消息没有明文 TTL：读者发 `m.read` 回执时，调度必须使用发送方
+/// `track` 登记的消息级 TTL，而不是房间级设置。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn receipt_uses_registry_ttl_for_encrypted_event() {
+    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, requester_token, _requester_id, accepter_token, accepter_id) = burn_private_friends_room(&app).await;
+
+    // 普通消息（服务端看不到焚毁标记），由发送方单独登记 30 秒 TTL。
+    let event_id = burn_send_message(&app, &requester_token, &room_id).await;
+    let (status, body) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
+        &requester_token,
+        Some(json!({ "event_id": event_id, "ttl_ms": 30_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "track must succeed: {body}");
+    assert_eq!(body["tracked"], json!(true));
+
+    // 读者收到消息后发已读回执，服务端据此为该读者调度焚毁。
+    let before = synapse_common::current_timestamp_millis();
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/receipt/m.read/{event_id}"),
+        &accepter_token,
+        None,
+    )
+    .await;
+    let after = synapse_common::current_timestamp_millis();
+    assert_eq!(status, StatusCode::OK, "the reader must be able to send a read receipt");
+
+    let delete_ts: i64 =
+        sqlx::query_scalar("SELECT delete_ts FROM burn_after_read_pending WHERE user_id = $1 AND event_id = $2")
+            .bind(&accepter_id)
+            .bind(&event_id)
+            .fetch_one(&*pool)
+            .await
+            .expect("the read receipt must create a pending burn row");
+
+    assert!(
+        delete_ts >= before + 29_000 && delete_ts <= after + 31_000,
+        "the registry TTL (30s) must drive the deadline: delete_ts={delete_ts}, before={before}, after={after}"
+    );
+}

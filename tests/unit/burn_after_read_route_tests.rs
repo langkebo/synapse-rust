@@ -5,7 +5,7 @@
 //   * Route manifest contents (methods + paths + registered_by tag) under the
 //     single canonical private prefix `/_matrix/vendor/v1` (the
 //     `/_matrix/client/v{1,3}` twins were dead aliases deleted under ISSUE-13).
-//   * Request/response JSON shapes for each of the 7 logical endpoints.
+//   * Request/response JSON shapes for each of the 8 logical endpoints.
 //   * Pure-logic mirrors: default `enabled`/`burn_after_ms` resolution,
 //     `delete_ts = now + burn_after_ms` computation, "burn not enabled"
 //     gating in `mark_burn_read`.
@@ -40,12 +40,12 @@ fn burn_after_read_route_manifest() -> Vec<RouteEntry> {
 // ============================================================================
 
 #[test]
-fn test_route_manifest_contains_all_seven_entries() {
+fn test_route_manifest_contains_all_entries() {
     let manifest = burn_after_read_route_manifest();
     assert_eq!(
         manifest.len(),
-        7,
-        "burn_after_read manifest must declare exactly 7 (method, path) entries (all vendor/v1)"
+        8,
+        "burn_after_read manifest must declare exactly 8 (method, path) entries (all vendor/v1)"
     );
 }
 
@@ -58,6 +58,7 @@ fn test_route_manifest_matches_declared_paths_and_methods() {
         (Method::PUT, "/_matrix/vendor/v1/rooms/{room_id}/burn"),
         (Method::GET, "/_matrix/vendor/v1/rooms/{room_id}/burn"),
         (Method::GET, "/_matrix/vendor/v1/rooms/{room_id}/burn/pending"),
+        (Method::POST, "/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
         (Method::POST, "/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}"),
         (Method::DELETE, "/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}"),
         (Method::PUT, "/_matrix/vendor/v1/user/burn/config"),
@@ -91,14 +92,14 @@ fn test_route_manifest_has_no_duplicate_method_path_pairs() {
 }
 
 #[test]
-fn test_route_manifest_covers_seven_logical_endpoints_under_vendor_prefix() {
+fn test_route_manifest_covers_logical_endpoints_under_vendor_prefix() {
     let manifest = burn_after_read_route_manifest();
-    // All 7 (method, path) entries live under the one canonical private prefix.
+    // All 8 (method, path) entries live under the one canonical private prefix.
     let vendor_entries: Vec<&_> = manifest.iter().filter(|e| e.path.starts_with("/_matrix/vendor/")).collect();
-    assert_eq!(vendor_entries.len(), 7, "expected 7 vendor/v1 (method, path) entries, got {}", vendor_entries.len());
+    assert_eq!(vendor_entries.len(), 8, "expected 8 vendor/v1 (method, path) entries, got {}", vendor_entries.len());
 
     let vendor_paths: std::collections::HashSet<&str> = vendor_entries.iter().map(|e| e.path).collect();
-    assert_eq!(vendor_paths.len(), 5, "expected 5 distinct vendor/v1 paths, got {}", vendor_paths.len());
+    assert_eq!(vendor_paths.len(), 6, "expected 6 distinct vendor/v1 paths, got {}", vendor_paths.len());
 
     // Sanity: the room-scoped burn/{event_id} endpoint exists for both POST and DELETE.
     assert!(manifest.iter().any(|e| e.method == Method::POST && e.path.ends_with("/burn/{event_id}")));

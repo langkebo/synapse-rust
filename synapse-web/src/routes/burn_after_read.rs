@@ -191,20 +191,25 @@ pub async fn mark_burn_read(
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to mark burn-after-read events")
         .await?;
 
-    let settings: Option<synapse_services::burn_after_read_service::BurnSettings> = ctx
-        .burn_after_read
-        .get_burn_settings(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get settings", e))?;
-
-    let (enabled, burn_after_ms) = match settings {
-        Some(s) => (s.is_enabled, s.burn_after_ms),
-        None => return Err(ApiError::bad_request("Burn not enabled for this room".to_string())),
+    // 消息级注册表优先：加密消息的 TTL 只有发送方 `track` 时留下的这一份。
+    // 房间级设置只作兜底（未登记的老消息）。
+    let registry_ttl = match ctx.burn_after_read.get_burn_event(&event_id).await? {
+        Some(record) if record.room_id == room_id.as_ref() && record.state != "redacted" => Some(record.ttl_ms),
+        _ => None,
     };
 
-    if !enabled {
-        return Err(ApiError::bad_request("Burn not enabled for this room".to_string()));
-    }
+    let burn_after_ms = match registry_ttl {
+        Some(ttl_ms) => ttl_ms,
+        None => {
+            let settings: Option<synapse_services::burn_after_read_service::BurnSettings> =
+                ctx.burn_after_read.get_burn_settings(&room_id).await?;
+
+            match settings {
+                Some(s) if s.is_enabled => s.burn_after_ms,
+                _ => return Err(ApiError::bad_request("Burn not enabled for this room".to_string())),
+            }
+        }
+    };
 
     // The event must exist and belong to the room in the path. `get_event`
     // resolves both checks internally (missing or cross-room → 404), so a
@@ -220,12 +225,14 @@ pub async fn mark_burn_read(
     }
 
     // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
-    let will_delete_at =
-        ctx.burn_after_read.schedule_burn(&auth_user.user_id, &room_id, &event_id, burn_after_ms).await?;
+    let delete_ts = ctx.burn_after_read.schedule_burn(&auth_user.user_id, &room_id, &event_id, burn_after_ms).await?;
 
+    // `delete_ts` 是新的权威字段；`will_delete_at` 保留给仍读旧字段的客户端，
+    // 待前端 SDK 迁移完成后再删除。
     Ok(Json(json!({
         "success": true,
-        "will_delete_at": will_delete_at,
+        "delete_ts": delete_ts,
+        "will_delete_at": delete_ts,
     })))
 }
 
