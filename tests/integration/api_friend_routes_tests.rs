@@ -156,6 +156,27 @@ async fn friend_request_with_invalid_user_id_is_rejected() {
     assert!(value["errcode"].as_str().is_some_and(|code| code.starts_with("M_")), "必须带 Matrix errcode：{value}");
 }
 
+/// 契约：`GET /friends` 的未知查询参数一律忽略，不得让整个请求 400。
+///
+/// 前端曾因多带 `userId=`（以及其它缓存穿透参数）收到 400；根因是
+/// `FriendListQueryParams` 上的 `deny_unknown_fields` 与仓内其它 query 提取器的
+/// "忽略未知参数" 惯例相悖。
+#[tokio::test]
+async fn friend_list_ignores_unknown_query_parameters() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let (token, _) = register(&app, "friend_unknown_q").await;
+
+    let (status, value) =
+        call(&app, get("/_matrix/vendor/v1/friends?userId=%40someone%3Alocalhost&foo=bar&limit=10", Some(&token)))
+            .await;
+
+    assert_eq!(status, StatusCode::OK, "未知查询参数必须被忽略而不是 400：{value}");
+    assert_eq!(value["friends"], json!([]), "新账号的好友列表为空：{value}");
+    assert_eq!(value["limit"], 10, "已知参数仍要生效：{value}");
+}
+
 /// 未认证访问 ⇒ 401（不能返回空好友列表假装成功）。
 #[tokio::test]
 async fn friend_endpoints_require_authentication() {

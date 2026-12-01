@@ -39,9 +39,21 @@ impl VoiceService {
         Self { media_service, voice_storage, server_name: server_name.to_string() }
     }
 
+    /// 归一化音频 MIME：截断 `;` 参数、去首尾空格、转小写，并把常见的
+    /// `audio/mp3` 别名映射到规范的 `audio/mpeg`。
+    pub fn normalize_audio_content_type(content_type: &str) -> String {
+        let base = content_type.split(';').next().unwrap_or(content_type).trim().to_ascii_lowercase();
+        if base == "audio/mp3" {
+            "audio/mpeg".to_string()
+        } else {
+            base
+        }
+    }
+
     /// See [`validate_audio_content_type`].
     pub fn validate_audio_content_type(content_type: &str) -> Result<(), ApiError> {
-        if !ALLOWED_AUDIO_TYPES.iter().any(|t| content_type.starts_with(t)) {
+        let normalized = Self::normalize_audio_content_type(content_type);
+        if !ALLOWED_AUDIO_TYPES.contains(&normalized.as_str()) {
             return Err(ApiError::bad_request(format!(
                 "Unsupported audio content type: {}. Allowed: {:?}",
                 content_type, ALLOWED_AUDIO_TYPES
@@ -428,9 +440,23 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_audio_content_type_case_sensitive() {
-        assert!(VoiceService::validate_audio_content_type("AUDIO/OGG").is_err());
-        assert!(VoiceService::validate_audio_content_type("Audio/Ogg").is_err());
+    fn test_validate_audio_content_type_is_case_insensitive_and_accepts_mp3_alias() {
+        // 大小写、`;` 参数、首尾空格都不应导致拒绝（此前会 400）。
+        assert!(VoiceService::validate_audio_content_type("AUDIO/OGG").is_ok());
+        assert!(VoiceService::validate_audio_content_type("Audio/Ogg").is_ok());
+        assert!(VoiceService::validate_audio_content_type("  audio/mpeg  ").is_ok());
+        // `audio/mp3` 是 `audio/mpeg` 的常见别名，前端实际会发它。
+        assert!(VoiceService::validate_audio_content_type("audio/mp3").is_ok());
+        assert!(VoiceService::validate_audio_content_type("audio/mp3; codecs=mp3").is_ok());
+        // 归一化后仍须精确命中白名单，避免 `starts_with` 的过宽匹配。
+        assert!(VoiceService::validate_audio_content_type("text/plain").is_err());
+        assert!(VoiceService::validate_audio_content_type("audio/oggxyz").is_err());
+    }
+
+    #[test]
+    fn test_normalize_audio_content_type() {
+        assert_eq!(VoiceService::normalize_audio_content_type("Audio/MP3"), "audio/mpeg");
+        assert_eq!(VoiceService::normalize_audio_content_type("audio/ogg; codecs=opus"), "audio/ogg");
     }
 
     #[test]

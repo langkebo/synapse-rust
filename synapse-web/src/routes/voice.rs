@@ -212,9 +212,12 @@ async fn upload_voice_message(
     // Bind the validated value instead of `is_none()` followed by `unwrap()`:
     // this crate denies `clippy::unwrap_used`, and shadowing makes the
     // "positive duration" invariant explicit for the use below.
-    let Some(duration_ms) = duration_ms.filter(|duration| *duration > 0) else {
-        return Err(ApiError::bad_request("Duration must be positive".to_string()));
+    let Some(duration_ms) = duration_ms else {
+        return Err(ApiError::bad_request("duration_ms is required".to_string()));
     };
+    if duration_ms <= 0 {
+        return Err(ApiError::bad_request("duration_ms must be a positive integer".to_string()));
+    }
 
     // A11: use the single authoritative upload limit
     // (`config.server.max_upload_size`, bytes) instead of a hardcoded 50 MiB constant.
@@ -225,6 +228,8 @@ async fn upload_voice_message(
 
     let content_type = content_type
         .unwrap_or_else(|| infer::get(&content).map_or_else(|| "audio/ogg".to_string(), |k| k.mime_type().to_string()));
+    // 归一化：接受 `audio/mp3` 别名、大小写与 `;` 参数，落库统一为规范 MIME。
+    let content_type = synapse_services::voice_service::VoiceService::normalize_audio_content_type(&content_type);
 
     // Validate audio content type
     synapse_services::voice_service::VoiceService::validate_audio_content_type(&content_type)?;

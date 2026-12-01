@@ -165,7 +165,8 @@ pub struct UpdateDisplaynameRequest {
 
 /// The `FriendListQueryParams` struct.
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+// 与仓内其它 query 提取器一致：未知查询参数一律忽略（Matrix 惯例）。此前
+// `deny_unknown_fields` 会让前端多带一个参数（如 `userId=`）就整个请求 400。
 pub struct FriendListQueryParams {
     #[serde(default)]
     /// The `limit` field.
@@ -183,7 +184,8 @@ pub struct FriendListQueryParams {
 
 /// The `FriendSearchQuery` struct.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+// 同 `FriendListQueryParams`：查询参数开放，未知参数忽略。客户端多带一个
+// `userId=` 之类的字段不应让整个搜索请求 400。
 pub struct FriendSearchQuery {
     #[serde(default, alias = "query")]
     /// The `q` field.
@@ -264,7 +266,7 @@ fn resolve_friend_list_limit(limit: Option<usize>) -> Result<usize, ApiError> {
 
 /// The `FriendSuggestionsQuery` struct.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+// 同 `FriendListQueryParams`：未知查询参数忽略。
 pub struct FriendSuggestionsQuery {
     /// The `limit` field.
     pub limit: Option<i64>,

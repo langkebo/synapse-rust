@@ -465,9 +465,9 @@
 | 字段 | 必填 | 语义 |
 |---|---|---|
 | `file` | ✅ | 音频字节；缺失 → 400 `File content is required` |
-| `content_type` | ❌ | 缺省时按魔数推断，再退回 `audio/ogg`；非 `audio/*` → 400 |
+| `content_type` | ❌ | 缺省时按魔数推断，再退回 `audio/ogg`；大小写不敏感、自动截掉 `;` 参数，`audio/mp3` 视同 `audio/mpeg`；不在白名单 → 400 |
 | `room_id` | ❌ | 给了就必须是房间成员，否则 403；不给则只记到个人名下 |
-| `duration_ms` | ✅ | 正整数；缺失或 ≤0 → 400 `Duration must be positive` |
+| `duration_ms` | ✅ | 正整数；缺失 → 400 `duration_ms is required`，≤0 → 400 `duration_ms must be a positive integer`（MSC3245 要求时长必填） |
 | `waveform` | ❌ | 逗号分隔的整数序列（如 `0,128,255`），写入 `org.matrix.msc3245.voice.waveform` |
 
 - 音频上限 = `/voice/config` 的 `max_size_bytes`；HTTP 请求体上限比它多 64 KiB

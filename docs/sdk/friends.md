@@ -67,6 +67,9 @@ REST 语义——**不要**直接读写那个房间的状态事件。
 | `sort_by` | `alphabet` | 排序字段 |
 | `offset` | 无 | ⚠️ **已废弃**：`offset > 0` 且没给 `from` → **400 `M_INVALID_PARAM`**（`Legacy offset pagination is no longer supported; use from cursor`） |
 
+未知查询参数一律**忽略**（不会 400）：多带 `userId=` 之类的字段不影响结果。
+只有上面表格里的参数会参与校验与分页。
+
 **响应**：
 
 ```json
@@ -266,6 +269,7 @@ REST 语义——**不要**直接读写那个房间的状态事件。
 
 - `q` 与 `query` 都接受；**空白/缺失** → 400（`Search term cannot be empty`）。
 - `mode=exact` 走精确匹配，否则模糊匹配。
+- 未知查询参数忽略，不会因为多带字段返回 400。
 - 服务端对搜索有独立限流（令牌桶），超限 429。
 
 **响应**：

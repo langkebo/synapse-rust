@@ -152,10 +152,10 @@ GET	/_matrix/media/v3/preview_url	ignore	matrix-cs-ignore	PreviewUrlParams
 GET	/_matrix/media/v3/thumbnail/{server_name}/{media_id}	ignore	matrix-cs-ignore	ThumbnailQuery
 POST	/_matrix/media/v3/upload	ignore	matrix-cs-ignore	UploadQuery
 PUT	/_matrix/media/v3/upload/{server_name}/{media_id}	ignore	matrix-cs-ignore	UploadQuery
-GET	/_matrix/vendor/v1/friends	reject	already-deny	FriendListQueryParams
-GET	/_matrix/vendor/v1/friends/search	reject	already-deny	FriendSearchQuery
-POST	/_matrix/vendor/v1/friends/search	reject	already-deny	FriendSearchQuery
-GET	/_matrix/vendor/v1/friends/suggestions	reject	already-deny	FriendSuggestionsQuery
+GET	/_matrix/vendor/v1/friends	ignore	vendor-open	FriendListQueryParams
+GET	/_matrix/vendor/v1/friends/search	ignore	vendor-open	FriendSearchQuery
+POST	/_matrix/vendor/v1/friends/search	ignore	vendor-open	FriendSearchQuery
+GET	/_matrix/vendor/v1/friends/suggestions	ignore	vendor-open	FriendSuggestionsQuery
 GET	/_matrix/vendor/v1/keys/rotation/check	ignore	compat-alias	KeyRotationCheckParams	code comment: deliberately not deny_unknown_fields
 POST	/_matrix/vendor/v1/keys/rotation/check	ignore	compat-alias	KeyRotationCheckParams	code comment: deliberately not deny_unknown_fields
 GET	/_matrix/vendor/v1/keys/rotation/history/{device_id}	reject	already-deny	RotationHistoryQuery

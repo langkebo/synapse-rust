@@ -239,7 +239,7 @@ async fn cross_signing_verify_user_devices_returns_empty_report_for_no_devices()
     // cross_signing tables.
     let pool = require_test_pool().await;
     let audit = Arc::new(E2eeAuditService::new(pool.clone()));
-    let svc = CrossSigningVerificationService::new(pool.clone(), audit.clone());
+    let svc = CrossSigningVerificationService::new(&pool, audit.clone());
 
     let user_id = unique_user_id("empty");
 
@@ -260,7 +260,7 @@ async fn cross_signing_verify_user_devices_unverified_when_no_cross_signing_key(
     // and an audit "verify_all_devices" event should be logged.
     let pool = require_test_pool().await;
     let audit = Arc::new(E2eeAuditService::new(pool.clone()));
-    let svc = CrossSigningVerificationService::new(pool.clone(), audit.clone());
+    let svc = CrossSigningVerificationService::new(&pool, audit.clone());
 
     let user_id = unique_user_id("nodevices");
     let device_storage = DeviceStorage::new(&pool);
@@ -293,7 +293,7 @@ async fn cross_signing_verify_user_devices_marks_verified_when_signature_present
     // path is exercised end-to-end.
     let pool = require_test_pool().await;
     let audit = Arc::new(E2eeAuditService::new(pool.clone()));
-    let svc = CrossSigningVerificationService::new(pool.clone(), audit.clone());
+    let svc = CrossSigningVerificationService::new(&pool, audit.clone());
 
     let user_id = unique_user_id("withsig");
     let device_id = "SIGNED_DEV";
@@ -345,7 +345,7 @@ async fn cross_signing_verify_user_devices_mixed_verified_and_unverified() {
     // unverified_count=1, all_verified=false.
     let pool = require_test_pool().await;
     let audit = Arc::new(E2eeAuditService::new(pool.clone()));
-    let svc = CrossSigningVerificationService::new(pool.clone(), audit.clone());
+    let svc = CrossSigningVerificationService::new(&pool, audit.clone());
 
     let user_id = unique_user_id("mixed");
     let device_storage = DeviceStorage::new(&pool);
