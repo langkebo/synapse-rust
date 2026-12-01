@@ -105,9 +105,10 @@ impl VoiceService {
 
         let content_uri = media_result["content_uri"].as_str().unwrap_or_default().to_string();
 
-        let media_id = synapse_common::media_locator::MediaLocator::parse(&content_uri)
-            .map(|loc| loc.media_id)
-            .unwrap_or_else(|_| content_uri.trim_start_matches(&format!("mxc://{}/", self.server_name)).to_string());
+        let media_id = synapse_common::media_locator::MediaLocator::parse(&content_uri).map_or_else(
+            |_| content_uri.trim_start_matches(&format!("mxc://{}/", self.server_name)).to_string(),
+            |loc| loc.media_id,
+        );
 
         let size_bytes = params.content.len() as i64;
         let duration_ms = params.duration_ms;

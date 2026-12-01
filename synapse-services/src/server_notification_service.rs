@@ -535,7 +535,7 @@ mod tests {
             _user_id: &str,
             _notification_id: i64,
         ) -> Result<UserNotificationStatus, ApiError> {
-            unimplemented!()
+            Err(ApiError::internal("status tracking not implemented in this mock"))
         }
 
         async fn get_or_create_statuses_batch(
@@ -543,7 +543,7 @@ mod tests {
             _user_id: &str,
             _notification_ids: &[i64],
         ) -> Result<std::collections::HashMap<i64, UserNotificationStatus>, ApiError> {
-            unimplemented!()
+            Err(ApiError::internal("status tracking not implemented in this mock"))
         }
 
         async fn mark_as_read(&self, _user_id: &str, _notification_id: i64) -> Result<bool, ApiError> {

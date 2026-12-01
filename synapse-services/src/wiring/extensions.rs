@@ -176,7 +176,7 @@ impl ExtensionServices {
         #[cfg(feature = "server-notifications")]
         let server_notification_service = Arc::new(crate::server_notification_service::ServerNotificationService::new(
             server_notification_storage.clone(),
-            user_service.clone(),
+            user_service,
             Some(rooms.room_service.clone()),
             infra.config.server.name.clone(),
         ));
