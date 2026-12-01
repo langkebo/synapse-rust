@@ -390,6 +390,7 @@ gha
 ghcr
 ghsa
 gib
+gitee
 github
 gitignore
 gitignored

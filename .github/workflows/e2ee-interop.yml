@@ -38,6 +38,11 @@ env:
   E2EE_INTEROP_LOG: artifacts/e2ee-interop
   MATRIX_HOMESERVER_URL: 'http://localhost:8008'
   SDK_REPOSITORY: langkebo/matrix-js-sdk
+  # fork 的默认分支是 `develop`，与本仓/前端消费的 `release/contract-entrypoint-next`
+  # 是两条线（develop 不含契约迁移与 P-30 修复）。不显式钉 ref 时 `actions/checkout`
+  # 会检出默认分支，于是"SDK ⊆ ledger (strict)"比的是一份错误的 SDK，夜间验证也就
+  # 验不到真正出货的那条线。
+  SDK_REF: release/contract-entrypoint-next
 
 # 顶层默认只读（与仓库 Settings → Actions → Workflow permissions 的 read-only 一致）；
 # 需要写仓库的 job 必须在该 job 上单独提权并注明原因，不要改这里的默认。
@@ -117,6 +122,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.SDK_REPOSITORY }}
+          ref: ${{ env.SDK_REF }}
           path: matrix-js-sdk
 
       # The "SDK ⊆ ledger" direction can only be verified where the SDK exists.

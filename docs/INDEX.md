@@ -75,6 +75,7 @@
 | [`extensions.md`](./sdk/extensions.md) | vendor 扩展端点契约（阅后即焚等） |
 | [`admin.md`](./sdk/admin.md) | 管理端点契约 |
 | [`errors.md`](./sdk/errors.md) | 错误码契约 |
+| [`FRONTEND_INTEGRATION_2026-12-01.md`](./sdk/FRONTEND_INTEGRATION_2026-12-01.md) | 前端对接说明（2026-12-01 六项问题：好友 400 / 语音 MIME / 媒体配额 / 设备信任 / Sliding Sync 探测） |
 
 ---
 
