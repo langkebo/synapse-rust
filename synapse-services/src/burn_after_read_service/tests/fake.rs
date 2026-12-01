@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::Mutex;
+use synapse_storage::BurnRedactionJobRow;
 
 /// Minimal no-op fake so `process_expired_burns` does nothing (no expired
 /// rows), letting us exercise the processor loop's shutdown behavior.
@@ -101,6 +102,65 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     async fn set_user_default(&self, _user_id: &str, _default_burn_ms: i64) -> Result<(), sqlx::Error> {
         Ok(())
     }
+    async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<BurnEventRegistryRow, sqlx::Error> {
+        Ok(BurnEventRegistryRow {
+            event_id: event_id.to_string(),
+            room_id: room_id.to_string(),
+            sender: sender.to_string(),
+            ttl_ms,
+            state: "sent".to_string(),
+            created_at: 0,
+        })
+    }
+    async fn get_burn_event(&self, _event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
+        Ok(None)
+    }
+    async fn set_burn_event_state(&self, _event_id: &str, _state: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn add_burn_media(
+        &self,
+        _event_id: &str,
+        _url: &str,
+        _thumbnail_url: Option<&str>,
+        _uploader: &str,
+    ) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn list_burn_media(&self, _event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+    async fn count_burn_media_refs(&self, _url: &str, _exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        Ok(0)
+    }
+    async fn enqueue_redaction_job(
+        &self,
+        _event_id: &str,
+        _room_id: &str,
+        _sender: &str,
+        _due_ts: i64,
+    ) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn claim_due_redaction_jobs(
+        &self,
+        _now_ms: i64,
+        _limit: i64,
+    ) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+    async fn finish_redaction_job(&self, _id: i64) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn fail_redaction_job(&self, _id: i64, _last_error: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
 }
 
 /// State of the configurable [`FakeBurnStore`]. Fields are `pub(super)` so the
@@ -123,9 +183,13 @@ pub(super) struct FakeBurnStoreState {
     pub(super) set_user_default_calls: Vec<(String, i64)>,
     pub(super) purge_processed_calls: Vec<i64>,
     pub(super) purge_log_calls: Vec<i64>,
+    pub(super) register_burn_event_calls: Vec<(String, String, String, i64)>,
+    pub(super) add_burn_media_calls: Vec<(String, String, Option<String>, String)>,
     // Return values for the purge calls.
     pub(super) purge_processed_result: u64,
     pub(super) purge_log_result: u64,
+    // Redaction jobs seeded by tests and mutated by the redactor loop.
+    pub(super) redaction_jobs: Vec<BurnRedactionJobRow>,
     // Failure injection for the sweep error path.
     pub(super) fail_log_burned: bool,
     pub(super) fail_mark_processed: bool,
@@ -150,8 +214,11 @@ impl Default for FakeBurnStoreState {
             set_user_default_calls: Vec::new(),
             purge_processed_calls: Vec::new(),
             purge_log_calls: Vec::new(),
+            register_burn_event_calls: Vec::new(),
+            add_burn_media_calls: Vec::new(),
             purge_processed_result: 0,
             purge_log_result: 0,
+            redaction_jobs: Vec::new(),
             fail_log_burned: false,
             fail_mark_processed: false,
         }
@@ -362,6 +429,112 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
     }
     async fn set_user_default(&self, user_id: &str, default_burn_ms: i64) -> Result<(), sqlx::Error> {
         self.state.lock().expect("fake mutex poisoned").set_user_default_calls.push((user_id.into(), default_burn_ms));
+        Ok(())
+    }
+    async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<BurnEventRegistryRow, sqlx::Error> {
+        self.state.lock().expect("fake mutex poisoned").register_burn_event_calls.push((
+            event_id.into(),
+            room_id.into(),
+            sender.into(),
+            ttl_ms,
+        ));
+        Ok(BurnEventRegistryRow {
+            event_id: event_id.into(),
+            room_id: room_id.into(),
+            sender: sender.into(),
+            ttl_ms,
+            state: "sent".into(),
+            created_at: 0,
+        })
+    }
+    async fn get_burn_event(&self, _event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
+        Ok(None)
+    }
+    async fn set_burn_event_state(&self, _event_id: &str, _state: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn add_burn_media(
+        &self,
+        event_id: &str,
+        url: &str,
+        thumbnail_url: Option<&str>,
+        uploader: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.state.lock().expect("fake mutex poisoned").add_burn_media_calls.push((
+            event_id.into(),
+            url.into(),
+            thumbnail_url.map(Into::into),
+            uploader.into(),
+        ));
+        Ok(())
+    }
+    async fn list_burn_media(&self, _event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+    async fn count_burn_media_refs(&self, _url: &str, _exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        Ok(0)
+    }
+    async fn enqueue_redaction_job(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        due_ts: i64,
+    ) -> Result<(), sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        if s.redaction_jobs.iter().any(|j| j.event_id == event_id) {
+            return Ok(());
+        }
+        let id = (s.redaction_jobs.len() as i64) + 1;
+        s.redaction_jobs.push(BurnRedactionJobRow {
+            id,
+            event_id: event_id.into(),
+            room_id: room_id.into(),
+            sender: sender.into(),
+            due_ts,
+            retry_count: 0,
+            last_error: None,
+            state: "queued".into(),
+            created_at: 0,
+        });
+        Ok(())
+    }
+    async fn claim_due_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        let mut claimed = Vec::new();
+        for job in s.redaction_jobs.iter_mut() {
+            if claimed.len() as i64 >= limit {
+                break;
+            }
+            if job.state == "queued" && job.due_ts <= now_ms {
+                job.state = "redacting".into();
+                claimed.push(job.clone());
+            }
+        }
+        Ok(claimed)
+    }
+    async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
+        if let Some(job) =
+            self.state.lock().expect("fake mutex poisoned").redaction_jobs.iter_mut().find(|j| j.id == id)
+        {
+            job.state = "done".into();
+        }
+        Ok(())
+    }
+    async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        if let Some(job) =
+            self.state.lock().expect("fake mutex poisoned").redaction_jobs.iter_mut().find(|j| j.id == id)
+        {
+            job.retry_count += 1;
+            job.last_error = Some(last_error.into());
+            job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.into();
+        }
         Ok(())
     }
 }

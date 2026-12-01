@@ -1,0 +1,252 @@
+use super::*;
+use synapse_common::current_timestamp_millis;
+
+/// States a burn event may move through. Anything else is rejected so a typo
+/// cannot silently strand a registry row.
+const BURN_EVENT_STATES: &[&str] = &["sent", "pending", "redacting", "redacted", "media_purged"];
+
+/// Maximum redaction attempts before a job is parked as `failed`.
+const BURN_REDACTION_MAX_RETRY: i32 = 5;
+
+impl BurnAfterReadStorage {
+    /// See [`register_burn_event`].
+    ///
+    /// Idempotent: re-registering an event keeps the first TTL and state.
+    pub async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<BurnEventRegistryRow, sqlx::Error> {
+        let now = current_timestamp_millis();
+
+        sqlx::query!(
+            r"
+            INSERT INTO burn_events (event_id, room_id, sender, ttl_ms, created_at)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (event_id) DO NOTHING
+            ",
+            event_id,
+            room_id,
+            sender,
+            ttl_ms,
+            now,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        let row = sqlx::query_as!(
+            BurnEventRegistryRow,
+            r"
+            SELECT event_id, room_id, sender, ttl_ms, state, created_at
+            FROM burn_events
+            WHERE event_id = $1
+            ",
+            event_id,
+        )
+        .fetch_one(&*self.pool)
+        .await?;
+
+        Ok(row)
+    }
+
+    /// See [`get_burn_event`].
+    pub async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
+        sqlx::query_as!(
+            BurnEventRegistryRow,
+            r"
+            SELECT event_id, room_id, sender, ttl_ms, state, created_at
+            FROM burn_events
+            WHERE event_id = $1
+            ",
+            event_id,
+        )
+        .fetch_optional(&*self.pool)
+        .await
+    }
+
+    /// See [`set_burn_event_state`].
+    pub async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {
+        if !BURN_EVENT_STATES.contains(&state) {
+            return Err(sqlx::Error::Protocol(format!("invalid burn event state: {state}")));
+        }
+
+        sqlx::query!(
+            r"
+            UPDATE burn_events
+            SET state = $1
+            WHERE event_id = $2
+            ",
+            state,
+            event_id,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// See [`add_burn_media`].
+    ///
+    /// Idempotent per `(event_id, media_url)`.
+    pub async fn add_burn_media(
+        &self,
+        event_id: &str,
+        url: &str,
+        thumbnail_url: Option<&str>,
+        uploader: &str,
+    ) -> Result<(), sqlx::Error> {
+        let now = current_timestamp_millis();
+
+        sqlx::query!(
+            r"
+            INSERT INTO burn_event_media (event_id, media_url, thumbnail_url, uploader, created_at)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (event_id, media_url) DO NOTHING
+            ",
+            event_id,
+            url,
+            thumbnail_url,
+            uploader,
+            now,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// See [`list_burn_media`].
+    pub async fn list_burn_media(&self, event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
+        let rows = sqlx::query_as!(
+            BurnMediaRow,
+            r"
+            SELECT event_id, media_url, thumbnail_url, uploader, created_at
+            FROM burn_event_media
+            WHERE event_id = $1
+            ORDER BY created_at ASC, media_url ASC
+            ",
+            event_id,
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
+    /// See [`count_burn_media_refs`].
+    ///
+    /// Counts every other event that still references `url`, so the caller can
+    /// avoid deleting media another message depends on.
+    pub async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        let count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM burn_event_media
+            WHERE media_url = $1 AND event_id <> $2
+            "#,
+            url,
+            exclude_event_id,
+        )
+        .fetch_one(&*self.pool)
+        .await?;
+
+        Ok(count)
+    }
+
+    /// See [`enqueue_redaction_job`].
+    ///
+    /// Idempotent per `event_id`.
+    pub async fn enqueue_redaction_job(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        due_ts: i64,
+    ) -> Result<(), sqlx::Error> {
+        let now = current_timestamp_millis();
+
+        sqlx::query(
+            r"
+            INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, created_at)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (event_id) DO NOTHING
+            ",
+        )
+        .bind(event_id)
+        .bind(room_id)
+        .bind(sender)
+        .bind(due_ts)
+        .bind(now)
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// See [`claim_due_redaction_jobs`].
+    ///
+    /// Single atomic statement so concurrent redactors cannot claim the same
+    /// job twice.
+    pub async fn claim_due_redaction_jobs(
+        &self,
+        now_ms: i64,
+        limit: i64,
+    ) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
+        sqlx::query_as::<_, BurnRedactionJobRow>(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'redacting'
+            WHERE id IN (
+                SELECT id FROM burn_redaction_jobs
+                WHERE state = 'queued' AND due_ts <= $1
+                ORDER BY due_ts ASC, id ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id, event_id, room_id, sender, due_ts, retry_count, last_error, state, created_at
+            ",
+        )
+        .bind(now_ms)
+        .bind(limit)
+        .fetch_all(&*self.pool)
+        .await
+    }
+
+    /// See [`finish_redaction_job`].
+    pub async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'done'
+            WHERE id = $1
+            ",
+        )
+        .bind(id)
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// See [`fail_redaction_job`].
+    pub async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r"
+            UPDATE burn_redaction_jobs
+            SET retry_count = retry_count + 1,
+                last_error = $2,
+                state = CASE WHEN retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END
+            WHERE id = $1
+            ",
+        )
+        .bind(id)
+        .bind(last_error)
+        .bind(BURN_REDACTION_MAX_RETRY)
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+}

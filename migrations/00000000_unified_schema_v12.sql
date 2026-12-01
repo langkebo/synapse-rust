@@ -6120,3 +6120,38 @@ WHERE NOT EXISTS (
 )
 GROUP BY rt.user_id, rt.room_id
 ON CONFLICT (user_id, room_id, data_type) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS burn_events (
+    event_id    TEXT PRIMARY KEY,
+    room_id     TEXT NOT NULL,
+    sender      TEXT NOT NULL,
+    ttl_ms      BIGINT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'sent',
+    created_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_burn_events_state_created
+    ON burn_events (state, created_at);
+
+CREATE TABLE IF NOT EXISTS burn_event_media (
+    event_id      TEXT NOT NULL,
+    media_url     TEXT NOT NULL,
+    thumbnail_url TEXT,
+    uploader      TEXT NOT NULL,
+    created_at    BIGINT NOT NULL,
+    PRIMARY KEY (event_id, media_url)
+);
+CREATE INDEX IF NOT EXISTS idx_burn_media_url ON burn_event_media (media_url);
+
+CREATE TABLE IF NOT EXISTS burn_redaction_jobs (
+    id          BIGSERIAL PRIMARY KEY,
+    event_id    TEXT NOT NULL UNIQUE,
+    room_id     TEXT NOT NULL,
+    sender      TEXT NOT NULL,
+    due_ts      BIGINT NOT NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    last_error  TEXT,
+    state       TEXT NOT NULL DEFAULT 'queued',
+    created_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_burn_redaction_jobs_due
+    ON burn_redaction_jobs (state, due_ts);

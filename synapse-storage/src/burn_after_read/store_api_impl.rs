@@ -102,4 +102,62 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
     async fn set_user_default(&self, user_id: &str, default_burn_ms: i64) -> Result<(), sqlx::Error> {
         self.set_user_default(user_id, default_burn_ms).await
     }
+
+    async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<BurnEventRegistryRow, sqlx::Error> {
+        self.register_burn_event(event_id, room_id, sender, ttl_ms).await
+    }
+
+    async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
+        self.get_burn_event(event_id).await
+    }
+
+    async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {
+        self.set_burn_event_state(event_id, state).await
+    }
+
+    async fn add_burn_media(
+        &self,
+        event_id: &str,
+        url: &str,
+        thumbnail_url: Option<&str>,
+        uploader: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.add_burn_media(event_id, url, thumbnail_url, uploader).await
+    }
+
+    async fn list_burn_media(&self, event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
+        self.list_burn_media(event_id).await
+    }
+
+    async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        self.count_burn_media_refs(url, exclude_event_id).await
+    }
+
+    async fn enqueue_redaction_job(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        due_ts: i64,
+    ) -> Result<(), sqlx::Error> {
+        self.enqueue_redaction_job(event_id, room_id, sender, due_ts).await
+    }
+
+    async fn claim_due_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
+        self.claim_due_redaction_jobs(now_ms, limit).await
+    }
+
+    async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
+        self.finish_redaction_job(id).await
+    }
+
+    async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        self.fail_redaction_job(id, last_error).await
+    }
 }

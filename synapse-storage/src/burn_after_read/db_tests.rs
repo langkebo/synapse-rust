@@ -1,5 +1,6 @@
 mod pending;
 mod purge;
+mod registry;
 mod settings;
 
 use super::*;

@@ -138,5 +138,12 @@ pub(crate) async fn ensure_message_write_access(
         .await?;
     }
 
+    // 阅后即焚准入（B2）：带 `m.burn_after_read` 的消息必须来自 1:1 私密好友
+    // DM。作为写入门禁的最后一步拒掉非合格房间，避免焚毁承诺写进事件图。
+    #[cfg(feature = "burn-after-read")]
+    if content.get("m.burn_after_read").is_some() {
+        ctx.burn_after_read.ensure_burn_eligible(room_id, &auth_user.user_id).await?;
+    }
+
     Ok(())
 }

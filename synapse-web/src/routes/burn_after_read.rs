@@ -28,6 +28,18 @@ pub struct EnableBurnRequest {
     pub burn_after_ms: Option<i64>,
 }
 
+/// Request body for [`track_burn`].
+#[derive(Debug, Deserialize)]
+pub struct TrackBurnRequest {
+    /// 已发送的加密消息事件 ID。
+    pub event_id: String,
+    /// 从登记时刻起的存活时长（毫秒）。
+    pub ttl_ms: i64,
+    /// 消息引用的媒体，服务端无法从密文里解析，只能由客户端上报。
+    #[serde(default)]
+    pub media: Vec<synapse_services::burn_after_read_service::BurnMediaInput>,
+}
+
 /// Request body for [`set_global_burn_config`].
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +59,10 @@ pub fn create_burn_after_read_router(state: AppState) -> Router<AppState> {
         .route(
             "/_matrix/vendor/v1/rooms/{room_id}/burn/pending",
             get(get_pending_burns),
+        )
+        .route(
+            "/_matrix/vendor/v1/rooms/{room_id}/burn/track",
+            post(track_burn),
         )
         .route(
             "/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}",
@@ -203,15 +219,49 @@ pub async fn mark_burn_read(
         return Err(ApiError::forbidden("You cannot mark your own message as read".to_string()));
     }
 
-    let will_delete_at = ctx
-        .burn_after_read
-        .schedule_burn(&auth_user.user_id, &room_id, &event_id, burn_after_ms)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to schedule burn", e))?;
+    // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
+    let will_delete_at =
+        ctx.burn_after_read.schedule_burn(&auth_user.user_id, &room_id, &event_id, burn_after_ms).await?;
 
     Ok(Json(json!({
         "success": true,
         "will_delete_at": will_delete_at,
+    })))
+}
+
+/// Track an E2EE message for burn-after-read
+/// POST /_matrix/vendor/v1/rooms/{room_id}/burn/track
+///
+/// 加密消息服务端看不到正文，客户端发送成功后再登记 `event_id` 与 TTL。
+/// 服务端只校验事件归属（作者即调用者）与房间准入，不解析 `content`。
+pub async fn track_burn(
+    State(ctx): State<RoomContext>,
+    auth_user: AuthenticatedUser,
+    MatrixPath(room_id): MatrixPath<RoomId>,
+    MatrixJson(body): MatrixJson<TrackBurnRequest>,
+) -> Result<Json<Value>, ApiError> {
+    validators::validate_room_id(&room_id)?;
+    let room_exists: bool = ctx
+        .room_service
+        .state()
+        .room_exists(&room_id)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
+
+    if !room_exists {
+        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+    }
+
+    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to track burn-after-read events")
+        .await?;
+
+    // 透传 `ApiError`：TTL 越界是 400，准入失败是 403。
+    ctx.burn_after_read.track_burn(&auth_user.user_id, &room_id, &body.event_id, body.ttl_ms, body.media).await?;
+
+    Ok(Json(json!({
+        "event_id": body.event_id,
+        "ttl_ms": body.ttl_ms,
+        "tracked": true,
     })))
 }
 

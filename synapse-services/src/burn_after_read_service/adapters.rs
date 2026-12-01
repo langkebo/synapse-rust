@@ -1,0 +1,111 @@
+//! Production adapters for the burn-after-read ports.
+//!
+//! The burn service only knows the narrow traits in [`super::ports`]; this
+//! module is the single place that translates `RoomService` /
+//! `FriendRoomService` facts into them. Keeping the translation here means the
+//! admission rule stays a pure function that unit tests can exercise without a
+//! database or a live room.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::Value;
+use synapse_common::{ApiError, ApiResult};
+
+use super::ports::{BurnEligibilitySource, BurnEventReader, BurnRoomFacts};
+#[cfg(feature = "friends")]
+use crate::friend_room_service::models::FriendRoomService;
+use crate::room::RoomService;
+
+/// `com.hula.privacy` 状态事件类型，必须与写侧
+/// `synapse-web/src/routes/room.rs` 使用同一个字符串。
+#[cfg(feature = "friends")]
+const PRIVACY_EVENT_TYPE: &str = "com.hula.privacy";
+
+/// 生产版事件读取端口：用于 `track` 校验事件作者。
+pub struct RoomEventReader {
+    room_service: Arc<RoomService>,
+}
+
+impl RoomEventReader {
+    /// 构造生产适配器。
+    pub fn new(room_service: Arc<RoomService>) -> Self {
+        Self { room_service }
+    }
+}
+
+#[async_trait]
+impl BurnEventReader for RoomEventReader {
+    async fn get_event(&self, room_id: &str, event_id: &str) -> ApiResult<Option<Value>> {
+        // `MessagingService::get_event` 已经校验事件属于该房间，缺失时返回 404。
+        let event = self.room_service.messaging().get_event(room_id, event_id).await?;
+        Ok(Some(event))
+    }
+}
+
+/// 生产版准入事实来源：房间元数据 + 成员 + 隐私状态 + 双向好友 + 加密标记。
+#[cfg(feature = "friends")]
+pub struct RoomEligibilitySource {
+    room_service: Arc<RoomService>,
+    friend_room_service: Arc<FriendRoomService>,
+}
+
+#[cfg(feature = "friends")]
+impl RoomEligibilitySource {
+    /// 构造生产适配器。
+    pub fn new(room_service: Arc<RoomService>, friend_room_service: Arc<FriendRoomService>) -> Self {
+        Self { room_service, friend_room_service }
+    }
+}
+
+#[cfg(feature = "friends")]
+#[async_trait]
+impl BurnEligibilitySource for RoomEligibilitySource {
+    async fn gather(&self, room_id: &str, user_id: &str) -> ApiResult<BurnRoomFacts> {
+        let summary = self
+            .room_service
+            .room_summary_service()
+            .get_summary(room_id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Room not found"))?;
+
+        let members = self.room_service.membership().get_room_members_by_membership(room_id, "join").await?;
+        let joined_member_count = members.len() as i64;
+
+        // 请求者必须自己在房间里，否则「唯一的另一个成员」不成立：
+        // 一个未加入的人不能靠猜 room_id 开启焚毁。
+        let peer = if joined_member_count == 2 && members.iter().any(|m| m.user_id == user_id) {
+            members.iter().find(|m| m.user_id != user_id).map(|m| m.user_id.clone())
+        } else {
+            None
+        };
+
+        let privacy_events =
+            self.room_service.messaging().get_state_events_by_type(room_id, PRIVACY_EVENT_TYPE).await?;
+        let is_private = privacy_events
+            .iter()
+            .find(|event| event.get("state_key").and_then(Value::as_str).unwrap_or_default().is_empty())
+            .and_then(|event| event.get("content"))
+            .and_then(|content| content.get("is_private"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let is_mutual_friend = match peer.as_deref() {
+            Some(peer_id) => self
+                .friend_room_service
+                .is_mutual_friend(user_id, peer_id)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to check mutual friendship", e))?,
+            None => false,
+        };
+
+        Ok(BurnRoomFacts {
+            is_direct: summary.is_direct,
+            joined_member_count,
+            is_private,
+            peer,
+            is_mutual_friend,
+            is_encrypted: summary.is_encrypted,
+        })
+    }
+}

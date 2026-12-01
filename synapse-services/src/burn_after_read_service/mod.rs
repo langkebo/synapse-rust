@@ -11,9 +11,19 @@ use synapse_common::ApiResult;
 use synapse_storage::burn_after_read::BurnAfterReadStoreApi;
 use tokio::sync::RwLock;
 
+mod adapters;
 mod consume;
+mod ports;
 mod settings;
 mod sweep;
+mod track;
+
+// 准入适配器依赖好友关系（`FriendRoomService`），仅 `friends` feature 下编译。
+#[cfg(feature = "friends")]
+pub use adapters::RoomEligibilitySource;
+pub use adapters::RoomEventReader;
+pub use ports::{evaluate_eligibility, BurnRoomFacts, BurnServiceDeps};
+pub use track::BurnMediaInput;
 
 /// Consecutive sweep failures after which a pending burn row is parked as
 /// a dead letter instead of being retried forever.
@@ -140,12 +150,49 @@ struct BurnProcessorState {
 pub struct BurnAfterReadService {
     storage: Arc<dyn BurnAfterReadStoreApi>,
     processor_state: Arc<RwLock<BurnProcessorState>>,
+    /// 1:1 私密好友准入来源（B0-3）。单测用 [`Self::new`] 构造时为 `None`，
+    /// 生产由 [`super::wiring`] 注入，见 [`Self::with_eligibility`]。
+    eligibility: Option<Arc<dyn ports::BurnEligibilitySource>>,
+    /// 事件读取端口（B2 `track`）：校验被登记事件确实存在且作者是调用者。
+    /// 单测构造时为 `None`，生产由装配注入，见 [`Self::with_event_reader`]。
+    event_reader: Option<Arc<dyn ports::BurnEventReader>>,
 }
 
 impl BurnAfterReadService {
     /// See [`new`].
     pub fn new(storage: Arc<dyn BurnAfterReadStoreApi>) -> Self {
-        Self { storage, processor_state: Arc::new(RwLock::new(BurnProcessorState { is_running: false })) }
+        Self {
+            storage,
+            processor_state: Arc::new(RwLock::new(BurnProcessorState { is_running: false })),
+            eligibility: None,
+            event_reader: None,
+        }
+    }
+
+    /// 注入 1:1 私密好友准入端口（生产装配使用）。
+    pub fn with_eligibility(mut self, eligibility: Arc<dyn ports::BurnEligibilitySource>) -> Self {
+        self.eligibility = Some(eligibility);
+        self
+    }
+
+    /// 注入事件读取端口（生产装配使用，`track` 校验事件作者）。
+    pub fn with_event_reader(mut self, event_reader: Arc<dyn ports::BurnEventReader>) -> Self {
+        self.event_reader = Some(event_reader);
+        self
+    }
+
+    /// 校验 `room_id` 满足「1:1 + 私密 + 互为好友 + 已加密」才允许阅后即焚（B0-3）。
+    ///
+    /// 五条判定见 [`evaluate_eligibility`]。未注入端口时（单测）放行并告警，
+    /// 生产装配一定会注入。
+    pub async fn ensure_burn_eligible(&self, room_id: &str, user_id: &str) -> ApiResult<()> {
+        let Some(source) = self.eligibility.as_ref() else {
+            tracing::warn!(room_id, user_id, "阅后即焚准入端口未接线，跳过 1:1 私密好友校验");
+            return Ok(());
+        };
+
+        let facts = source.gather(room_id, user_id).await?;
+        evaluate_eligibility(&facts)
     }
 }
 

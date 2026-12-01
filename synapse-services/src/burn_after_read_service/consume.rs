@@ -57,6 +57,9 @@ impl BurnAfterReadService {
     /// is left untouched: see the struct docs for why the server must not
     /// redact it.
     pub async fn delete_burned_message(&self, user_id: &str, room_id: &str, event_id: &str) -> ApiResult<()> {
+        // B0-3：记录焚毁同样受准入约束，避免绕过 enable 的 403 直接写 pending 行。
+        self.ensure_burn_eligible(room_id, user_id).await?;
+
         let now = current_timestamp_millis();
 
         self.storage
@@ -80,6 +83,10 @@ impl BurnAfterReadService {
         event_id: &str,
         burn_after_ms: i64,
     ) -> ApiResult<i64> {
+        // B2：mark/read 入口同样受 1:1 私密好友准入约束，房间在启用后
+        // 变为不合格（例如第三人加入）时也必须 403。
+        self.ensure_burn_eligible(room_id, user_id).await?;
+
         let now = current_timestamp_millis();
         let delete_at = now + burn_after_ms;
 

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO burn_events (event_id, room_id, sender, ttl_ms, created_at)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (event_id) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4aa7805ca1af6e01b8d772e469c9f08662f5b04066d39583638471ae36e623df"
+}

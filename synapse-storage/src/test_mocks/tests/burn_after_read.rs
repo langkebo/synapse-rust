@@ -19,6 +19,11 @@ pub struct InMemoryBurnAfterReadStore {
     defaults: std::sync::Arc<
         tokio::sync::RwLock<std::collections::HashMap<String, crate::burn_after_read::BurnUserDefaultsRow>>,
     >,
+    registry: std::sync::Arc<
+        tokio::sync::RwLock<std::collections::HashMap<String, crate::burn_after_read::BurnEventRegistryRow>>,
+    >,
+    media: std::sync::Arc<tokio::sync::RwLock<Vec<crate::burn_after_read::BurnMediaRow>>>,
+    jobs: std::sync::Arc<tokio::sync::RwLock<Vec<crate::burn_after_read::BurnRedactionJobRow>>>,
     next_id: std::sync::Arc<std::sync::atomic::AtomicI64>,
 }
 
@@ -315,6 +320,134 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
                     p.last_error = Some(format!("{err} [moved to dead-letter]"));
                 }
             }
+        }
+        Ok(())
+    }
+
+    async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<crate::burn_after_read::BurnEventRegistryRow, sqlx::Error> {
+        let mut registry = self.registry.write().await;
+        if let Some(existing) = registry.get(event_id) {
+            return Ok(existing.clone());
+        }
+        let row = crate::burn_after_read::BurnEventRegistryRow {
+            event_id: event_id.to_string(),
+            room_id: room_id.to_string(),
+            sender: sender.to_string(),
+            ttl_ms,
+            state: "sent".to_string(),
+            created_at: current_timestamp_millis(),
+        };
+        registry.insert(event_id.to_string(), row.clone());
+        Ok(row)
+    }
+
+    async fn get_burn_event(
+        &self,
+        event_id: &str,
+    ) -> Result<Option<crate::burn_after_read::BurnEventRegistryRow>, sqlx::Error> {
+        Ok(self.registry.read().await.get(event_id).cloned())
+    }
+
+    async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {
+        if let Some(row) = self.registry.write().await.get_mut(event_id) {
+            row.state = state.to_string();
+        }
+        Ok(())
+    }
+
+    async fn add_burn_media(
+        &self,
+        event_id: &str,
+        url: &str,
+        thumbnail_url: Option<&str>,
+        uploader: &str,
+    ) -> Result<(), sqlx::Error> {
+        let mut media = self.media.write().await;
+        if media.iter().any(|m| m.event_id == event_id && m.media_url == url) {
+            return Ok(());
+        }
+        media.push(crate::burn_after_read::BurnMediaRow {
+            event_id: event_id.to_string(),
+            media_url: url.to_string(),
+            thumbnail_url: thumbnail_url.map(str::to_string),
+            uploader: uploader.to_string(),
+            created_at: current_timestamp_millis(),
+        });
+        Ok(())
+    }
+
+    async fn list_burn_media(&self, event_id: &str) -> Result<Vec<crate::burn_after_read::BurnMediaRow>, sqlx::Error> {
+        Ok(self.media.read().await.iter().filter(|m| m.event_id == event_id).cloned().collect())
+    }
+
+    async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        Ok(self.media.read().await.iter().filter(|m| m.media_url == url && m.event_id != exclude_event_id).count()
+            as i64)
+    }
+
+    async fn enqueue_redaction_job(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        due_ts: i64,
+    ) -> Result<(), sqlx::Error> {
+        let mut jobs = self.jobs.write().await;
+        if jobs.iter().any(|j| j.event_id == event_id) {
+            return Ok(());
+        }
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        jobs.push(crate::burn_after_read::BurnRedactionJobRow {
+            id,
+            event_id: event_id.to_string(),
+            room_id: room_id.to_string(),
+            sender: sender.to_string(),
+            due_ts,
+            retry_count: 0,
+            last_error: None,
+            state: "queued".to_string(),
+            created_at: current_timestamp_millis(),
+        });
+        Ok(())
+    }
+
+    async fn claim_due_redaction_jobs(
+        &self,
+        now_ms: i64,
+        limit: i64,
+    ) -> Result<Vec<crate::burn_after_read::BurnRedactionJobRow>, sqlx::Error> {
+        let mut jobs = self.jobs.write().await;
+        let mut claimed = Vec::new();
+        for job in jobs.iter_mut() {
+            if claimed.len() as i64 >= limit {
+                break;
+            }
+            if job.state == "queued" && job.due_ts <= now_ms {
+                job.state = "redacting".to_string();
+                claimed.push(job.clone());
+            }
+        }
+        Ok(claimed)
+    }
+
+    async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
+        if let Some(job) = self.jobs.write().await.iter_mut().find(|j| j.id == id) {
+            job.state = "done".to_string();
+        }
+        Ok(())
+    }
+
+    async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        if let Some(job) = self.jobs.write().await.iter_mut().find(|j| j.id == id) {
+            job.retry_count += 1;
+            job.last_error = Some(last_error.to_string());
+            job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.to_string();
         }
         Ok(())
     }

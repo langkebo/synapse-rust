@@ -156,3 +156,218 @@ async fn burn_delete_burned_message_logs_without_redacting_the_event() {
 
     assert_eq!(burn_log_count(&pool, &user_id, &event_id).await, 1, "the burn must be audited");
 }
+
+// ---------------------------------------------------------------------------
+// B2: 四入口（enable / send / track / mark）必须对不满足阅后即焚准入的房间返回 403。
+//
+// 准入的五条件是「1:1 私聊 + 恰好两名 joined 成员 + 私密标记 + 互为好友 + 已加密」。
+// 生产接线只在 `friends` feature 下注入准入端口，故这些用例一并门控在 `friends`。
+// ---------------------------------------------------------------------------
+
+/// 发送任意方法与请求体，返回 `(status, json body)`。
+#[cfg(feature = "friends")]
+async fn burn_call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = Request::builder().method(method).uri(uri).header("Authorization", format!("Bearer {token}"));
+    let request = match body {
+        Some(payload) => {
+            builder.header("Content-Type", "application/json").body(Body::from(payload.to_string())).unwrap()
+        }
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value)
+}
+
+/// 建立一对互为好友的私密加密 DM，并让双方都处于 joined。
+///
+/// 返回 `(room_id, requester_token, requester_id, accepter_token, accepter_id)`。
+#[cfg(feature = "friends")]
+async fn burn_private_friends_room(app: &axum::Router) -> (String, String, String, String, String) {
+    let (requester_token, requester_id) = burn_register_user(app, "burnreq").await;
+    let (accepter_token, accepter_id) = burn_register_user(app, "burnacc").await;
+
+    let (status, _) = burn_call(
+        app,
+        "POST",
+        "/_matrix/vendor/v1/friends/request",
+        &requester_token,
+        Some(json!({ "user_id": accepter_id.clone() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "friend request must succeed");
+
+    let (status, body) = burn_call(
+        app,
+        "POST",
+        &format!("/_matrix/vendor/v1/friends/request/{requester_id}/accept"),
+        &accepter_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "accepting the friend request must succeed");
+    let room_id = body["room_id"].as_str().expect("accept must return room_id").to_string();
+
+    // 私密标记由房主（accepter，创建者）写入，普通成员没有 state 写权限。
+    let (status, _) = burn_call(
+        app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/private"),
+        &accepter_token,
+        Some(json!({ "is_private": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "marking the DM private must succeed");
+
+    // 被邀请方（requester）原本只是 invite，必须 join 后才算第二名成员。
+    let (status, _) =
+        burn_call(app, "POST", &format!("/_matrix/client/v3/rooms/{room_id}/join"), &requester_token, None).await;
+    assert_eq!(status, StatusCode::OK, "the invited friend must be able to join");
+
+    (room_id, requester_token, requester_id, accepter_token, accepter_id)
+}
+
+/// 五条件全部满足时，开启阅后即焚必须成功。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_enable_accepts_private_encrypted_mutual_friend_dm() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, requester_token, _, _, _) = burn_private_friends_room(&app).await;
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &requester_token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "an eligible DM must accept burn enable: {body}");
+    assert_eq!(body["enabled"], json!(true));
+}
+
+/// 普通房间（非 1:1 私聊）不得开启阅后即焚。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_enable_rejects_room_that_is_not_a_direct_chat() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (token, _user_id) = burn_register_user(&app, "burnplain").await;
+    let room_id = burn_create_room(&app, &token, "plain").await;
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "non-DM rooms must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+}
+
+/// 在正文里带 `m.burn_after_read` 发送消息时，不满足准入的房间必须 403。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_send_with_burn_flag_rejects_ineligible_room() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (token, _user_id) = burn_register_user(&app, "burnsendgate").await;
+    let room_id = burn_create_room(&app, &token, "send gate").await;
+    let txn = format!("txn_{}", rand::random::<u32>());
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/client/v3/rooms/{room_id}/send/m.room.message/{txn}"),
+        &token,
+        Some(json!({
+            "msgtype": "m.text",
+            "body": "burn me",
+            "m.burn_after_read": { "ttl_ms": 60_000 }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "burn-tagged send in a non-DM must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+}
+
+/// 在不满足准入的房间登记 E2EE 燃烧事件必须 403。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_track_rejects_ineligible_room() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (token, _user_id) = burn_register_user(&app, "burntrack").await;
+    let room_id = burn_create_room(&app, &token, "track gate").await;
+    let event_id = burn_send_message(&app, &token, &room_id).await;
+
+    let (status, body) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
+        &token,
+        Some(json!({ "event_id": event_id, "ttl_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "track in a non-DM must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+}
+
+/// 房间在开启后加入第三名成员，就不再满足「恰好两名成员」，标记必须 403。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_mark_rejects_after_a_third_member_joins() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, requester_token, _requester_id, accepter_token, _accepter_id) = burn_private_friends_room(&app).await;
+
+    // 开启时三人尚未加入，准入通过。
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &requester_token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "enabling before the third join must succeed: {body}");
+
+    let (third_token, third_id) = burn_register_user(&app, "burnthird").await;
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/invite"),
+        &accepter_token,
+        Some(json!({ "user_id": third_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the owner must be able to invite a third member");
+
+    let (status, _) =
+        burn_call(&app, "POST", &format!("/_matrix/client/v3/rooms/{room_id}/join"), &third_token, None).await;
+    assert_eq!(status, StatusCode::OK, "the third member must be able to join");
+
+    let event_id = burn_send_message(&app, &requester_token, &room_id).await;
+
+    let (status, body) =
+        burn_call(&app, "POST", &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}"), &accepter_token, None)
+            .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a three-member room must reject marking: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_two_members"));
+}

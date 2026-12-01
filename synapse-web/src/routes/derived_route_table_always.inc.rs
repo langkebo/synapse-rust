@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(967);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(968);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -2926,6 +2926,15 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e = RouteEntry::new(
             axum::http::Method::GET,
             "/_matrix/vendor/v1/rooms/{room_id}/burn/pending",
+            "burn_after_read",
+        );
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    #[cfg(feature = "burn-after-read")]
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::POST,
+            "/_matrix/vendor/v1/rooms/{room_id}/burn/track",
             "burn_after_read",
         );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });

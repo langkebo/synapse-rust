@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 mod logging;
 mod pending;
+mod registry;
 mod settings;
 mod store_api_impl;
 
@@ -83,6 +84,63 @@ pub struct BurnUserDefaultsRow {
     pub created_ts: i64,
     /// The `updated_ts` field.
     pub updated_ts: Option<i64>,
+}
+
+/// The `BurnEventRegistryRow` struct.
+#[derive(Debug, Clone, FromRow)]
+pub struct BurnEventRegistryRow {
+    /// The `event_id` field.
+    pub event_id: String,
+    /// The `room_id` field.
+    pub room_id: String,
+    /// The `sender` field.
+    pub sender: String,
+    /// The `ttl_ms` field.
+    pub ttl_ms: i64,
+    /// The `state` field.
+    pub state: String,
+    /// The `created_at` field.
+    pub created_at: i64,
+}
+
+/// The `BurnMediaRow` struct.
+#[derive(Debug, Clone, FromRow)]
+pub struct BurnMediaRow {
+    /// The `event_id` field.
+    pub event_id: String,
+    /// The `media_url` field.
+    pub media_url: String,
+    /// The `thumbnail_url` field.
+    pub thumbnail_url: Option<String>,
+    /// The `uploader` field.
+    pub uploader: String,
+    /// The `created_at` field.
+    pub created_at: i64,
+}
+
+/// A queued redaction job for a burn event. One row per event; the redactor
+/// loop claims due rows and redacts the target event as its original author.
+#[derive(Debug, Clone, FromRow)]
+pub struct BurnRedactionJobRow {
+    /// The `id` field.
+    pub id: i64,
+    /// The `event_id` field.
+    pub event_id: String,
+    /// The `room_id` field.
+    pub room_id: String,
+    /// The `sender` field. Authoritative redaction author, copied from the
+    /// `burn_events` registry so pending rows cannot be trusted.
+    pub sender: String,
+    /// The `due_ts` field. Earliest timestamp at which the job may run.
+    pub due_ts: i64,
+    /// The `retry_count` field.
+    pub retry_count: i32,
+    /// The `last_error` field.
+    pub last_error: Option<String>,
+    /// The `state` field: `queued` / `redacting` / `done` / `failed`.
+    pub state: String,
+    /// The `created_at` field.
+    pub created_at: i64,
 }
 
 /// The `BurnStatsRow` struct.
@@ -178,6 +236,48 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     async fn get_user_default(&self, user_id: &str) -> Result<Option<BurnUserDefaultsRow>, sqlx::Error>;
     /// See [`set_user_default`].
     async fn set_user_default(&self, user_id: &str, default_burn_ms: i64) -> Result<(), sqlx::Error>;
+    /// See [`register_burn_event`].
+    async fn register_burn_event(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        ttl_ms: i64,
+    ) -> Result<BurnEventRegistryRow, sqlx::Error>;
+    /// See [`get_burn_event`].
+    async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error>;
+    /// See [`set_burn_event_state`].
+    async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error>;
+    /// See [`add_burn_media`].
+    async fn add_burn_media(
+        &self,
+        event_id: &str,
+        url: &str,
+        thumbnail_url: Option<&str>,
+        uploader: &str,
+    ) -> Result<(), sqlx::Error>;
+    /// See [`list_burn_media`].
+    async fn list_burn_media(&self, event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error>;
+    /// See [`count_burn_media_refs`].
+    async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error>;
+    /// Enqueue a redaction job for `event_id`. Idempotent: duplicate enqueues
+    /// for the same event are ignored.
+    async fn enqueue_redaction_job(
+        &self,
+        event_id: &str,
+        room_id: &str,
+        sender: &str,
+        due_ts: i64,
+    ) -> Result<(), sqlx::Error>;
+    /// Atomically claim up to `limit` due jobs (`state = 'queued'` and
+    /// `due_ts <= now_ms`), flipping them to `redacting` so a second worker
+    /// never double-redacts.
+    async fn claim_due_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error>;
+    /// Mark a claimed job as successfully finished.
+    async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error>;
+    /// Record a failure: bump `retry_count`, store `last_error`, and requeue
+    /// until the retry budget is exhausted.
+    async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error>;
 }
 
 impl BurnAfterReadStorage {

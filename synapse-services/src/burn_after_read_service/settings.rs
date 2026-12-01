@@ -13,6 +13,12 @@ impl BurnAfterReadService {
     ) -> ApiResult<()> {
         validate_burn_after_ms(burn_after_ms)?;
 
+        // B0-3：只有 1:1 私密好友且已加密的房间才能开启。
+        // 关闭永远放行，否则房间一旦不再满足条件（解除好友/取消私密）就永远关不掉。
+        if enabled {
+            self.ensure_burn_eligible(room_id, user_id).await?;
+        }
+
         self.storage
             .set_settings(user_id, room_id, enabled, burn_after_ms)
             .await

@@ -243,6 +243,33 @@ impl FriendRoomService {
         }))
     }
 
+    /// 判断两名用户是否**互为**好友（B0-2，阅后即焚准入的前置条件）。
+    ///
+    /// 好友关系分散在双方各自的 `m.friends.list` 房间里，单向添加（A 已加 B、
+    /// B 未回加 A）不构成 1:1 私密关系。这里要求双向 `is_friend` 同时成立；
+    /// 任意一侧没有好友列表房间都直接判否，不抛错。
+    pub async fn is_mutual_friend(&self, user_id: &str, peer_user_id: &str) -> Result<bool, FriendRoomError> {
+        if user_id == peer_user_id {
+            return Ok(false);
+        }
+
+        let Some(user_room) =
+            self.friend_storage.get_friend_list_room_id(user_id).await.map_err(FriendRoomError::Database)?
+        else {
+            return Ok(false);
+        };
+        if !self.friend_storage.is_friend(&user_room, peer_user_id).await.map_err(FriendRoomError::Database)? {
+            return Ok(false);
+        }
+
+        let Some(peer_room) =
+            self.friend_storage.get_friend_list_room_id(peer_user_id).await.map_err(FriendRoomError::Database)?
+        else {
+            return Ok(false);
+        };
+        self.friend_storage.is_friend(&peer_room, user_id).await.map_err(FriendRoomError::Database)
+    }
+
     /// See [`ensure_direct_room`].
     pub async fn ensure_direct_room(
         &self,

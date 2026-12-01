@@ -2194,7 +2194,11 @@ BASELINE_DYNAMIC_PRODUCTION=111
 BASELINE_DYNAMIC_TEST_INFRA=854
 BASELINE_STATIC=1360
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1338
+SQLX_CACHE_ENTRIES=1346
+<!-- 2026-12-01: SQLX_CACHE_ENTRIES 1338 → 1346（+8）：S4 新增 2 条
+     （`revoke_family_tokens` 的 `SELECT new_token_hash FROM refresh_token_rotations …` 与
+     `UPDATE access_tokens … WHERE id::text = ANY($1)`）；其余 6 条为 burn_after_read 表既有
+     INSERT/UPDATE/SELECT/COUNT 查询此前未入缓存（重建 prepare 库后补齐），非新增代码。 -->
 <!-- 2026-12-01: SQLX_CACHE_ENTRIES 1337 → 1338（+1）：S1 撤回级联，新增
      `event/redaction.rs` 的 `UPDATE event_relations … WHERE relates_to_event_id = $2`。 -->
 <!-- 2026-11-29: BASELINE_DYNAMIC_PRODUCTION 108 → 111（+2 本批 PERF-11 批量 timeline 的动态列清单
