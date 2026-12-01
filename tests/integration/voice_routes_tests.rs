@@ -708,6 +708,144 @@ async fn test_voice_register_rejects_non_positive_duration() {
     }
 }
 
+/// 发一次 `/voice/register` 请求（JSON body），返回状态码与解析后的响应体。
+async fn register_voice(app: &axum::Router, token: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/vendor/v1/voice/register")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 10240).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// G1：`/voice/register` 必须校验媒体，而不是任意 `media_id` 的写口。
+///
+/// 修复前该端点对媒体零校验，导致三类问题：把**别人上传的** media 注册成自己的
+/// （越权引用）、`size_bytes` 可写负数/超限值、`content_type` 可写入非音频 MIME。
+/// 本用例一次性钉住四类拒绝与一条成功路径：
+/// - `size_bytes <= 0` → 400
+/// - `size_bytes > max_upload_size` → 400
+/// - 非 `audio/*` → 400
+/// - 不存在的 `media_id` → 404
+/// - 他人上传的 `media_id` → 403
+/// - 自己的、真实存在的音频 media → 200
+#[tokio::test]
+async fn test_voice_register_validates_media_ownership_and_size() {
+    let Some(app) = setup_test_app().await else {
+        return;
+    };
+    let owner_token = create_test_user(&app).await;
+    let room_id = create_room(&app, &owner_token).await;
+
+    // 真实 media：上传一次音频，拿到可注册的 mxc URL、media_id 与真实大小。
+    let (upload_status, upload_json) = upload_voice_message(&app, &owner_token, Some(&room_id)).await;
+    assert_eq!(upload_status, StatusCode::OK, "上传音频失败: {upload_json}");
+    let content_uri = upload_json["content_uri"].as_str().expect("content_uri").to_string();
+    let media_id = content_uri.rsplit('/').next().expect("media id in mxc url").to_string();
+    let real_size = upload_json["size"].as_i64().expect("size");
+
+    // 1) size_bytes 非正 → 400（媒体存在也不放行）
+    for size_bytes in [0i64, -1] {
+        let (status, json) = register_voice(
+            &app,
+            &owner_token,
+            json!({
+                "media_id": media_id,
+                "room_id": room_id,
+                "content_type": "audio/mpeg",
+                "duration_ms": 1200,
+                "size_bytes": size_bytes
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "size_bytes={size_bytes} 必须被拒: {json}");
+    }
+
+    // 2) size_bytes 超过上传上限 → 400
+    let (status, json) = register_voice(
+        &app,
+        &owner_token,
+        json!({
+            "media_id": media_id,
+            "room_id": room_id,
+            "content_type": "audio/mpeg",
+            "duration_ms": 1200,
+            "size_bytes": i64::MAX
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "超过 max_upload_size 的 size_bytes 必须被拒: {json}");
+
+    // 3) 非音频 content_type → 400（与 /voice/upload 同一白名单）
+    let (status, json) = register_voice(
+        &app,
+        &owner_token,
+        json!({
+            "media_id": media_id,
+            "room_id": room_id,
+            "content_type": "image/png",
+            "duration_ms": 1200,
+            "size_bytes": real_size
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "非 audio/* 的 content_type 必须被拒: {json}");
+
+    // 4) 不存在的 media_id → 404（不能注册一个下载不到的引用）
+    let (status, json) = register_voice(
+        &app,
+        &owner_token,
+        json!({
+            "media_id": "nonexistent_media_id_000000000000",
+            "room_id": room_id,
+            "content_type": "audio/mpeg",
+            "duration_ms": 1200,
+            "size_bytes": real_size
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "不存在的 media_id 必须 404: {json}");
+
+    // 5) 他人上传的 media → 403（越权引用）
+    let attacker_token = create_test_user(&app).await;
+    let attacker_room_id = create_room(&app, &attacker_token).await;
+    let (status, json) = register_voice(
+        &app,
+        &attacker_token,
+        json!({
+            "media_id": media_id,
+            "room_id": attacker_room_id,
+            "content_type": "audio/mpeg",
+            "duration_ms": 1200,
+            "size_bytes": real_size
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "不得注册他人上传的 media: {json}");
+    assert_eq!(json["errcode"], "M_FORBIDDEN");
+
+    // 6) 自己的、真实存在的音频 media → 200
+    let (status, json) = register_voice(
+        &app,
+        &owner_token,
+        json!({
+            "media_id": media_id,
+            "room_id": room_id,
+            "content_type": "audio/mpeg",
+            "duration_ms": 1200,
+            "size_bytes": real_size
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "合法注册应成功: {json}");
+    assert!(json["content_uri"].as_str().unwrap_or_default().starts_with("mxc://"));
+}
+
 /// 无 `Content-Length`（流式）的超限 body：**仍然被拒**，但当前分类是 400 而非 413。
 ///
 /// 这不是安全缺陷（读取在到达上限时即中止，内存有界），而是一处**状态码分类**问题：

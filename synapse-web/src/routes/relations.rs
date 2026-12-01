@@ -231,7 +231,9 @@ async fn relations_response(
     let relation_query = RelationQuery {
         rel_type,
         event_type,
-        limit: Some(query.limit.unwrap_or(50).min(100) as i32),
+        // S5: `?limit=-1` 之前只 `.min(100)`，负值被原样下推成 `LIMIT -1`，
+        // PostgreSQL 直接报错 → 500。夹到 `[1, 100]`（storage 层同样夹一遍）。
+        limit: Some(query.limit.unwrap_or(50).clamp(1, 100) as i32),
         recurse: query.recurse_flag(),
         from: query.from,
         direction: query.direction.clone(),

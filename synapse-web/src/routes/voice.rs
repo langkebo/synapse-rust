@@ -433,6 +433,31 @@ async fn register_encrypted_voice(
         return Err(ApiError::bad_request("duration_ms must be a positive integer".to_string()));
     }
 
+    // G1：此端点此前对媒体零校验，导致三类问题：
+    // 1) 任意登录用户可以把**别人上传的** media_id 注册成自己的语音（越权引用）；
+    // 2) `size_bytes` 可写负数或超过上传上限，污染统计与配额展示；
+    // 3) `content_type` 原样落库，可写入非音频 MIME。
+    // 下面三项与 `/voice/upload` 使用同一权威判定。
+    if req.size_bytes <= 0 {
+        return Err(ApiError::bad_request("size_bytes must be a positive integer".to_string()));
+    }
+    // `size_bytes` 是 i64，配置项是 u64；用 try_from 而不是裸 cast，避免溢出语义。
+    let max_size = i64::try_from(ctx.config.server.max_upload_size).unwrap_or(i64::MAX);
+    if req.size_bytes > max_size {
+        return Err(ApiError::bad_request(format!("Voice message too large. Max size is {max_size} bytes")));
+    }
+    let content_type = synapse_services::voice_service::VoiceService::normalize_audio_content_type(&req.content_type);
+    synapse_services::voice_service::VoiceService::validate_audio_content_type(&content_type)?;
+
+    // 媒体必须存在，且必须由调用者上传。`media_metadata` 是上传路径写入的权威
+    // 记录（含 `uploader_user_id`），缺失即视为不存在，避免注册一个无法下载的引用。
+    let Some(media) = ctx.admin_media_service.get_media_info(&req.media_id).await? else {
+        return Err(ApiError::not_found("Media not found".to_string()));
+    };
+    if media.uploader_user_id.as_deref() != Some(auth_user.user_id.as_str()) {
+        return Err(ApiError::forbidden("Cannot register a voice message for media uploaded by another user"));
+    }
+
     // Check if this voice was already registered (idempotent)
     // Note: get_voice_message_content returns Result<Value, ApiError> where NotFound
     // means no existing record exists - we handle this via the Ok(existing) pattern
@@ -458,7 +483,7 @@ async fn register_encrypted_voice(
             &auth_user.user_id,
             Some(room_id),
             &req.media_id,
-            &req.content_type,
+            &content_type,
             req.duration_ms,
             req.size_bytes,
         )

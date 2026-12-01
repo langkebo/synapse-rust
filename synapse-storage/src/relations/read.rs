@@ -63,7 +63,10 @@ impl RelationsStorage {
     /// 单层查询（结果集与递归打开时相同：过滤施加在**返回集**上，与上游
     /// Synapse 的实现一致，而非 MSC 正文那句"过滤同时剪枝中间节点"）。
     pub async fn get_relations(&self, params: RelationQueryParams) -> Result<Vec<OrderedEventRelation>, sqlx::Error> {
-        let limit = i64::from(params.limit.unwrap_or(50).min(100));
+        // S5: 下界同样必须夹住——`LIMIT -1` 在 PostgreSQL 里是硬错误
+        // （"LIMIT must not be negative"），只 `.min(100)` 会让 `?limit=-1`
+        // 变成 500。夹到 1 与 web 层的 `clamp(1, 100)` 保持一致。
+        let limit = i64::from(params.limit.unwrap_or(50).clamp(1, 100));
         let backward = params.direction.as_deref() == Some("b");
         // 游标拆成两个**非空**实参：`stream_ordering`/`origin_server_ts` 恒 > 0，
         // 故 0 表示"无游标"；`relation_type` 恒非空串，故空串表示"不过滤"。
@@ -162,7 +165,8 @@ impl RelationsStorage {
         relates_to_event_id: &str,
         limit: Option<i32>,
     ) -> Result<Vec<EventRelation>, sqlx::Error> {
-        let limit = limit.unwrap_or(50).min(100);
+        // S5: 同 `get_relations`，负值必须夹到 1，否则 `LIMIT -1` 让查询报错（500）。
+        let limit = limit.unwrap_or(50).clamp(1, 100);
 
         sqlx::query_as!(
             EventRelation,
@@ -191,7 +195,8 @@ impl RelationsStorage {
         relates_to_event_id: &str,
         limit: Option<i32>,
     ) -> Result<Vec<EventRelation>, sqlx::Error> {
-        let limit = limit.unwrap_or(50).min(100);
+        // S5: 负值必须夹到 1，否则 `LIMIT -1` 让查询报错（500）。
+        let limit = limit.unwrap_or(50).clamp(1, 100);
 
         sqlx::query_as!(
             EventRelation,

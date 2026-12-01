@@ -8,13 +8,13 @@ use synapse_common::current_timestamp_millis;
 /// 2026-09-21：原先用共享 `public` 池。共享池的问题：测试结果取决于环境里 `public` 的
 /// 状态（本地 `public` 落后于迁移 baseline 时会直接 42P01），且并行测试互相影响。
 /// 按铁律 7 消除状态共享：per-test schema 由模板克隆，表一定存在、行数从 0 开始。
-async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<sqlx::PgPool>) {
+pub(super) async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<sqlx::PgPool>) {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated test pool");
     let pool = isolated.pool();
     (isolated, pool)
 }
 
-async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
+pub(super) async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
     let now = current_timestamp_millis();
     sqlx::query(
             r#"INSERT INTO rooms (room_id, creator, join_rules, room_version, is_public, history_visibility, created_ts, last_activity_ts)
@@ -28,7 +28,7 @@ async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
         .expect("failed to create test room");
 }
 
-async fn ensure_test_user(pool: &Pool<Postgres>, user_id: &str) {
+pub(super) async fn ensure_test_user(pool: &Pool<Postgres>, user_id: &str) {
     let now = current_timestamp_millis();
     let username = user_id.strip_prefix('@').and_then(|u| u.split(':').next()).unwrap_or("testuser");
     sqlx::query(
@@ -44,7 +44,7 @@ async fn ensure_test_user(pool: &Pool<Postgres>, user_id: &str) {
     .expect("failed to create test user");
 }
 
-fn test_server_name() -> String {
+pub(super) fn test_server_name() -> String {
     "example.com".to_string()
 }
 

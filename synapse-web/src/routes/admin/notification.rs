@@ -220,7 +220,8 @@ pub async fn list_notifications(
     State(ctx): State<AdminContext>,
     MatrixQuery(query): MatrixQuery<NotificationQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = (query.limit.unwrap_or(50).min(100)) as i64;
+    // S5 同族：只 `.min(100)` 会让 `?limit=-1` 下推成负 LIMIT（PostgreSQL 报错 ⇒ 500）。
+    let limit = query.limit.unwrap_or(50).clamp(1, 100) as i64;
     let cursor = decode_server_notification_cursor(query.from.as_deref());
 
     if query.from.is_some() && cursor.is_none() {
@@ -366,7 +367,8 @@ pub async fn get_server_notices(
     State(ctx): State<AdminContext>,
     MatrixQuery(query): MatrixQuery<ServerNoticesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = query.limit.unwrap_or(10).min(50) as i64;
+    // S5 同族：负值必须夹到 1，否则 `LIMIT -1` 让查询报错（500）。
+    let limit = query.limit.unwrap_or(10).clamp(1, 50) as i64;
     let cursor = decode_notice_cursor(query.from.as_deref());
 
     let (notice_list, total, next_batch) =

@@ -61,7 +61,7 @@ interface MatrixError {
 |--------|------|------------|
 | 400 Bad Request | 请求参数错误 | `M_BAD_JSON`, `M_INVALID_PARAM`, `M_MISSING_PARAM` |
 | 401 Unauthorized | 未认证或认证失败 | `M_MISSING_TOKEN`, `M_UNKNOWN_TOKEN` |
-| 403 Forbidden | 无权限访问 | `M_FORBIDDEN`, `M_USER_DEACTIVATED`, `M_GUEST_ACCESS_FORBIDDEN` |
+| 403 Forbidden | 无权限访问 | `M_FORBIDDEN`, `M_USER_DEACTIVATED`, `M_GUEST_ACCESS_FORBIDDEN`, `M_ADMIN_MFA_REQUIRED` |
 | 404 Not Found | 资源不存在 | `M_NOT_FOUND`, `M_UNKNOWN_DEVICE` |
 | 405 Method Not Allowed | 路径存在但方法不允许 | `M_UNRECOGNIZED` |
 | 409 Conflict | 资源冲突 | `M_ROOM_IN_USE`, `M_THREEPID_IN_USE`, `M_EXCLUSIVE` |
@@ -145,6 +145,10 @@ interface MatrixError {
 | `M_GUEST_ACCESS_FORBIDDEN` | 不允许访客访问 |
 | `M_RESOURCE_LIMIT_EXCEEDED` | 超出服务器资源限制 |
 | `M_CANNOT_LEAVE_SERVER_NOTICE_ROOM` | 不能离开服务器通知房间 |
+| `M_ADMIN_MFA_REQUIRED` | 管理员操作需要二次验证码（请求缺 `x-admin-mfa-code`；本服务自定义码，非 Matrix 规范码） |
+
+> `M_ADMIN_MFA_REQUIRED` 只用于"**未提供**验证码"这一种情况，便于客户端直接弹出
+> 二次验证输入框；验证码**格式错误或不匹配**仍返回 `M_FORBIDDEN`。
 
 ---
 

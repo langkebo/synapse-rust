@@ -26,13 +26,9 @@ pub struct CoreContext {
     pub cache: Arc<CacheManager>,
     /// The `rate_limit_config_manager` field.
     pub rate_limit_config_manager: Option<Arc<RateLimitConfigManager>>,
-    /// B-4: Paths auto-derived from the route ledger that the rate limit
-    /// middleware should skip (sync/sliding-sync endpoints with their own
-    /// per-user+device rate limiting).
+    /// B-4: 路由账本自动推导的限流豁免路径（sync/sliding-sync 有自己的按用户+设备限流）。
     pub rate_limit_exempt_paths: Arc<Vec<&'static str>>,
-    /// W7+: 补上与其它 context（Room/Sync/Media/...）一致的 metrics 句柄，
-    /// 供 `rate_limit_middleware` 发射限流指标。此前 CoreContext 是唯一
-    /// 缺该字段的 context。
+    /// W7+: 与其它 context 一致的 metrics 句柄，供 `rate_limit_middleware` 发射限流指标。
     pub metrics: Arc<synapse_common::metrics::MetricsCollector>,
 }
 
@@ -106,6 +102,9 @@ pub struct RoomContext {
     pub config: Arc<synapse_common::config::Config>,
     /// The `admin_audit_service` field.
     pub admin_audit_service: Option<Arc<synapse_services::admin::AdminAuditService>>,
+    /// 媒体权威元数据（`media_metadata` 的读取侧）。语音注册需要它校验
+    /// 「media 存在且由调用者上传」，与 AdminContext 共用同一个服务实例。
+    pub admin_media_service: Arc<synapse_services::admin_media_service::AdminMediaService>,
     /// The `account_identity_service` field.
     pub account_identity_service: Arc<synapse_services::account_identity_service::AccountIdentityService>,
     /// The `account_device_list_service` field.
@@ -177,6 +176,7 @@ impl FromRef<AppState> for RoomContext {
             e2ee_backup_service: state.services.e2ee.backup_service.clone(),
             config: state.services.core.config.clone(),
             admin_audit_service: state.services.admin.security.admin_audit_service.clone().into(),
+            admin_media_service: state.services.admin.media.admin_media_service.clone(),
             account_identity_service: state.services.account.account_identity_service.clone(),
             account_device_list_service: state.services.account.account_device_list_service.clone(),
             push_notification_service: state.services.admin.modules.push_notification_service.clone(),

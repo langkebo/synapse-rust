@@ -69,7 +69,13 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
                     && (line.contains(r#".get("limit")"#)
                         || line.contains("query.limit")
                         || line.contains("params.limit"));
-                if parses_limit {
+                // 形状 C：不经过 `parse::<..>()`，直接对已反序列化的 `i64` 做边界处理。
+                // 这类行很容易只写 `.min(N)`（S5 里的 `/relations` 就是这样漏掉下界的：
+                // `?limit=-1` 直接被下推成 `LIMIT -1` ⇒ PostgreSQL 报错 ⇒ 500）。
+                // 只要这一行在给查询 `limit` 设上界，就必须用 `.clamp(` 同时设下界。
+                let bounds_limit = (line.contains("query.limit") || line.contains("params.limit"))
+                    && (line.contains(".min(") || line.contains(".clamp("));
+                if parses_limit || bounds_limit {
                     let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
                     hits.push((rel, idx + 1, line.trim().to_string()));
                 }
@@ -122,8 +128,12 @@ fn pagination_limit_is_clamped_on_both_ends() {
 fn guard_actually_sees_known_limit_sites() {
     let hits = limit_parsing_lines();
     let files: Vec<&str> = hits.iter().map(|(f, _, _)| f.as_str()).collect();
-    let expected_any =
-        ["synapse-web/src/routes/handlers/room/members.rs", "synapse-web/src/routes/handlers/room/management/query.rs"];
+    let expected_any = [
+        "synapse-web/src/routes/handlers/room/members.rs",
+        "synapse-web/src/routes/handlers/room/management/query.rs",
+        // 形状 C（不 parse、直接边界处理）的代表：S5 之前这里只有 `.min(100)`。
+        "synapse-web/src/routes/relations.rs",
+    ];
     let seen = expected_any.iter().any(|want| files.contains(want));
     assert!(
         seen,

@@ -228,8 +228,8 @@
 | 测试文件 | **407**（`.rs` **319**；unit **137** / integration **171** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 基线索引定义 | **348** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **984** / **986** / **135** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
-| clippy allow | **172 处 / 122 文件**（扫描 **1009** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
-| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **531** 行 / **204** 文件；全仓 **1628** 行 / **374** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
+| clippy allow | **172 处 / 122 文件**（扫描 **1010** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
+| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **531** 行 / **204** 文件；全仓 **1631** 行 / **375** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
 | `tokio::time::sleep` | **104** 站点（PROD **26** / TEST_INLINE **34** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
 | `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2724**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
 | 依赖分裂 | crate 名 **42** / 多版本 **31** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合（逐组见 `DEPENDENCY_UPGRADE_TRACKER.md`） |
@@ -292,7 +292,7 @@
 > 校验改造删掉了两行 `if let Ok(`（`synapse-federation/src/client.rs` 的
 > `if let Ok(ip) = ip_host.parse::<IpAddr>()` 与 `if let Ok(addrs) = resolved`），
 > 改为显式 `match`/`?` 后不再命中统计模式 —— 是**消灭债务**，不是口径变化。
-> 全仓同步为 1628 行 / 374 文件；正文与 §0.2.3 表已一并改到该值。
+> 全仓同步为 1631 行 / 375 文件；正文与 §0.2.3 表已一并改到该值。
 
 > 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
 > 除「依赖分裂」「`check_*` 门禁脚本数」「`>2000` 行明细」三行外，其余数字都由
@@ -450,7 +450,7 @@
 
 ### CODE-10（P2）生产 531 行 `let _ =` / `unwrap_or_default()`，无收敛策略
 
-- **口径**：生产 **531 行 / 204 文件**；全仓 **1628 行 / 374 文件**（命令与门禁见 §0.4 ——
+- **口径**：生产 **531 行 / 204 文件**；全仓 **1631 行 / 375 文件**（命令与门禁见 §0.4 ——
   `grep -c` 计的是**行**，一行里两处只算一次）。生产口径 = 8 个 crate 根且剔 `tests/`、
   `*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块。
 - **826 → 517 是口径纠正，不是修了 306 行**：原数字把生产文件里的内联测试模块（184 行 / 48 文件，

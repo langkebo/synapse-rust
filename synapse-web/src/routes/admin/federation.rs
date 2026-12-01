@@ -336,7 +336,8 @@ pub async fn list_pending_federation(
     State(ctx): State<AdminContext>,
     MatrixQuery(query): MatrixQuery<ListPendingQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = query.limit.unwrap_or(100).min(500);
+    // 两端都要夹：裸 `.min(500)` 会让 `?limit=-1` 变成 PostgreSQL 的负 LIMIT 报错。
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let cursor = decode_pending_federation_cursor(query.from.as_deref());
     let (list, total, next_batch) = ctx.admin_federation_service.list_pending_federation(limit, cursor).await?;
     let next_batch = next_batch.as_ref().map(encode_pending_federation_cursor);

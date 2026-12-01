@@ -110,7 +110,7 @@ pub(crate) async fn authorize_admin_from_services(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| {
-                ApiError::forbidden(
+                ApiError::admin_mfa_required(
                 "Sensitive admin operation requires MFA code: pass a 6-digit TOTP code in the 'x-admin-mfa-code' header"
                     .to_string(),
             )
@@ -151,7 +151,7 @@ async fn enforce_admin_login_mfa_impl(
     }
 
     let mfa_code = mfa_code.map(str::trim).filter(|value| !value.is_empty()).ok_or_else(|| {
-        ApiError::forbidden(
+        ApiError::admin_mfa_required(
             "Admin login requires MFA code: pass a 6-digit TOTP code in the 'mfa_code' field of the login request body"
                 .to_string(),
         )

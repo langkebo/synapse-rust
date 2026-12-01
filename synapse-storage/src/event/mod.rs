@@ -77,6 +77,11 @@ mod tests;
 #[cfg(test)]
 mod db_tests;
 
+// S1 撤回级联关系失效的 DB 往返测试。单独成文件以避开 db_tests.rs 的
+// 文件尺寸棘轮上限（CQ-04）。
+#[cfg(test)]
+mod redaction_tests;
+
 #[cfg(test)]
 mod search_index_tests;
 

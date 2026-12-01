@@ -49,7 +49,7 @@ pub struct ReactionResponse {
 async fn add_reaction(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath((room_id, _txn_id)): MatrixPath<(String, String)>,
+    MatrixPath((room_id, txn_id)): MatrixPath<(String, String)>,
     MatrixJson(body): MatrixJson<serde_json::Value>,
 ) -> Result<Json<ReactionResponse>, ApiError> {
     // 验证房间存在
@@ -99,7 +99,11 @@ async fn add_reaction(
             sender: auth_user.user_id.clone(),
             key: annotation.clone(),
             origin_server_ts,
-            txn_id: None,
+            // S6: 路径里的 `{txn_id}` 之前被解析后丢弃（`_txn_id`），于是客户端
+            // 断网重试同一请求会真的再写一条 reaction。这里透传 `txn_id`，复用
+            // `/send/{eventType}/{txnId}` 同款的 `room_event_txn_dedup` 持久台账：
+            // 同一 (user, room, txn) 重试返回首次写入的 `event_id`，不再产生重复。
+            txn_id: Some(txn_id),
         })
         .await?;
 

@@ -118,6 +118,12 @@ pub enum MatrixErrorCode {
     /// M_FEDPROXY_CONNECTION_FAILED: The MSC4512 `fed_proxy` request could not
     /// be delivered to the destination server.
     FedProxyConnectionFailed,
+    /// M_ADMIN_MFA_REQUIRED: 管理端点要求 MFA，但请求未携带验证码。
+    ///
+    /// 这是本仓自定义的 errcode（`/_synapse/admin` 不是客户端-服务端规范面），
+    /// 存在的唯一目的是让客户端能把「请补 MFA 验证码」与「权限不足 / 验证码错误」
+    /// 区分开：三者都是 403，只有 `errcode` 能表达可操作的下一步。
+    AdminMfaRequired,
 }
 
 impl MatrixErrorCode {
@@ -170,6 +176,7 @@ impl MatrixErrorCode {
             Self::FedProxyDestinationDenied => "M_FEDPROXY_DESTINATION_DENIED",
             Self::FedProxyPathNotAllowed => "M_FEDPROXY_PATH_NOT_ALLOWED",
             Self::FedProxyConnectionFailed => "M_FEDPROXY_CONNECTION_FAILED",
+            Self::AdminMfaRequired => "M_ADMIN_MFA_REQUIRED",
         }
     }
 
@@ -239,6 +246,8 @@ impl MatrixErrorCode {
             Self::FedProxyDestinationDenied => StatusCode::FORBIDDEN,
             Self::FedProxyPathNotAllowed => StatusCode::FORBIDDEN,
             Self::FedProxyConnectionFailed => StatusCode::BAD_GATEWAY,
+            // 与同义分支保持一致：缺 MFA 仍是「已认证但权限不足」⇒ 403，仅 errcode 不同。
+            Self::AdminMfaRequired => StatusCode::FORBIDDEN,
         }
     }
 
@@ -297,6 +306,7 @@ impl MatrixErrorCode {
             "M_FEDPROXY_DESTINATION_DENIED" => Some(Self::FedProxyDestinationDenied),
             "M_FEDPROXY_PATH_NOT_ALLOWED" => Some(Self::FedProxyPathNotAllowed),
             "M_FEDPROXY_CONNECTION_FAILED" => Some(Self::FedProxyConnectionFailed),
+            "M_ADMIN_MFA_REQUIRED" => Some(Self::AdminMfaRequired),
             _ => None,
         }
     }
@@ -377,6 +387,7 @@ impl<'de> Deserialize<'de> for MatrixErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::{ApiError, ApiErrorKind};
 
     /// H3 (Synapse PR #20181): the stable `M_UNKNOWN_DEVICE` errcode must map to
     /// its canonical string in both directions.
@@ -423,5 +434,21 @@ mod tests {
         assert_eq!(MatrixErrorCode::FedProxyDestinationDenied.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(MatrixErrorCode::FedProxyPathNotAllowed.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(MatrixErrorCode::FedProxyConnectionFailed.http_status(), StatusCode::BAD_GATEWAY);
+    }
+
+    /// S3：管理员缺 MFA 的专用 errcode 必须可往返，且与 `M_FORBIDDEN` 同为 403。
+    ///
+    /// 客户端正是靠 `errcode` 区分「请补 MFA 验证码」与「权限不足 / 验证码错误」——
+    /// 三者 HTTP 状态都是 403，只有它不一样。
+    #[test]
+    fn admin_mfa_required_roundtrips_and_maps_403() {
+        assert_eq!(MatrixErrorCode::AdminMfaRequired.as_str(), "M_ADMIN_MFA_REQUIRED");
+        assert_eq!(MatrixErrorCode::from_str("M_ADMIN_MFA_REQUIRED"), Some(MatrixErrorCode::AdminMfaRequired));
+        assert_eq!(MatrixErrorCode::AdminMfaRequired.http_status(), StatusCode::FORBIDDEN);
+
+        let err = ApiError::admin_mfa_required("mfa required");
+        assert_eq!(err.code, MatrixErrorCode::AdminMfaRequired);
+        assert_eq!(err.kind, ApiErrorKind::Forbidden);
+        assert_eq!(err.kind.default_http_status(), StatusCode::FORBIDDEN);
     }
 }

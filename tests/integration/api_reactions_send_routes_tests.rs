@@ -160,3 +160,42 @@ async fn add_reaction_by_non_member_is_forbidden() {
     assert_eq!(status, StatusCode::FORBIDDEN, "非成员必须 403：{value}");
     assert_eq!(value["errcode"], "M_FORBIDDEN", "errcode：{value}");
 }
+
+fn get(uri: &str, token: &str) -> Request<Body> {
+    bearer(Request::builder().method("GET").uri(uri), Some(token)).body(Body::empty()).unwrap()
+}
+
+/// S6：同一 `{txn_id}` 重试必须幂等——返回**首次**写入的 `event_id`，且只落一条关系。
+///
+/// 之前 handler 把路径里的 `txn_id` 解析后丢弃（`_txn_id`），客户端断网重试就会
+/// 真的再写一条 reaction（聚合计数翻倍）。现在透传给 `send_annotation`，复用
+/// `room_event_txn_dedup` 台账，与 `/send/{eventType}/{txnId}` 语义一致。
+#[tokio::test]
+async fn add_reaction_retry_with_same_txn_is_idempotent() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let token = register(&app, "reaction_idempotent").await;
+    let room_id = create_room(&app, &token).await;
+    let target = send_message(&app, &token, &room_id, "txn-react-target-4").await;
+
+    let uri = format!("/_matrix/client/v3/rooms/{room_id}/send/m.reaction/txn-react-retry");
+    let body = annotation(&target, "👍");
+
+    let (status, first) = call(&app, put_json(&uri, &token, &body)).await;
+    assert_eq!(status, StatusCode::OK, "首次加反应必须 200：{first}");
+    let first_event_id = first["event_id"].as_str().unwrap_or_else(|| panic!("必须返回 event_id：{first}")).to_string();
+
+    let (status, second) = call(&app, put_json(&uri, &token, &body)).await;
+    assert_eq!(status, StatusCode::OK, "同 txn 重试必须 200：{second}");
+    let second_event_id =
+        second["event_id"].as_str().unwrap_or_else(|| panic!("重试也必须返回 event_id：{second}")).to_string();
+    assert_eq!(second_event_id, first_event_id, "同 txn 重试必须返回首次的 event_id（不得新写事件）");
+
+    // 关系读侧只应看到一条，证明重试没有落库第二条。
+    let rel_uri = format!("/_matrix/client/v1/rooms/{room_id}/relations/{target}/m.annotation");
+    let (status, relations) = call(&app, get(&rel_uri, &token)).await;
+    assert_eq!(status, StatusCode::OK, "读 relations 必须 200：{relations}");
+    let chunk = relations["chunk"].as_array().unwrap_or_else(|| panic!("必须有 chunk：{relations}"));
+    assert_eq!(chunk.len(), 1, "同 txn 重试不得产生第二条关系：{relations}");
+}

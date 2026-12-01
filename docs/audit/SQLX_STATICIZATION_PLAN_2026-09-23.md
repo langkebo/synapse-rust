@@ -2194,7 +2194,9 @@ BASELINE_DYNAMIC_PRODUCTION=111
 BASELINE_DYNAMIC_TEST_INFRA=854
 BASELINE_STATIC=1360
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1337
+SQLX_CACHE_ENTRIES=1338
+<!-- 2026-12-01: SQLX_CACHE_ENTRIES 1337 → 1338（+1）：S1 撤回级联，新增
+     `event/redaction.rs` 的 `UPDATE event_relations … WHERE relates_to_event_id = $2`。 -->
 <!-- 2026-11-29: BASELINE_DYNAMIC_PRODUCTION 108 → 111（+2 本批 PERF-11 批量 timeline 的动态列清单
      方法 `get_room_events_latest_batch` / `get_room_events_after_stream_ordering_batch`，
      +1 为 HEAD 既存漂移，实测 HEAD=109）；BASELINE_DYNAMIC_TEST_INFRA 853 → 854（HEAD 既存漂移，

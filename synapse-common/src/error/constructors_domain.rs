@@ -128,6 +128,19 @@ impl ApiError {
         }
     }
 
+    /// Builds a 403 `M_ADMIN_MFA_REQUIRED` error.
+    ///
+    /// 仅用于「请求未携带 MFA 验证码」这一种情况：与 `M_FORBIDDEN` 的权限不足、
+    /// 验证码错误区分开，客户端据此提示用户补输验证码而不是报「无权限」。
+    pub fn admin_mfa_required(message: impl Into<String>) -> Self {
+        Self {
+            kind: ApiErrorKind::Forbidden,
+            code: MatrixErrorCode::AdminMfaRequired,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
     /// Builds a 400 `M_CAPTCHA_NEEDED` error.
     pub fn captcha_needed(message: impl Into<String>) -> Self {
         Self {

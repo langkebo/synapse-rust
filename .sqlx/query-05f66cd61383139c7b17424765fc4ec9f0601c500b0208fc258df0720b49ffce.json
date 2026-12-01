@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE event_relations SET is_redacted = TRUE, content = '{}' WHERE room_id = $1 AND relates_to_event_id = $2 AND is_redacted = FALSE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05f66cd61383139c7b17424765fc4ec9f0601c500b0208fc258df0720b49ffce"
+}

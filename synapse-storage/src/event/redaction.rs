@@ -174,6 +174,24 @@ impl EventStorage {
         // lookup through `events.stream_ordering`.
         sqlx::query!("DELETE FROM room_sticky_events WHERE event_id = $1", event_id).execute(&mut *tx).await?;
 
+        // S1: 撤回**被关联**的事件时，指向它的关系行（reaction / edit / reply /
+        // thread）必须在同一事务里一起失效。`/relations`、`/aggregations` 的读取
+        // 侧按 `is_redacted = FALSE` 过滤，所以只置位这一列就足以让它们不再返回；
+        // `content` 清成 `{}` 与 `redact_relation` 保持一致，避免任何绕过读取侧
+        // 过滤的路径（如归档导出）看到被撤回事件的内容副本。
+        //
+        // 只更新 `relates_to_event_id` 指向本事件的行：`event_id` 指向本事件自身
+        // 的关系行（即「本事件是关系」）由撤回该关系事件的路径调用
+        // `redact_relation` 处理，两者语义不同，不能互相替代。
+        sqlx::query!(
+            "UPDATE event_relations SET is_redacted = TRUE, content = '{}' \
+             WHERE room_id = $1 AND relates_to_event_id = $2 AND is_redacted = FALSE",
+            room_id,
+            event_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+
         tx.commit().await?;
         Ok(())
     }
