@@ -427,6 +427,12 @@ async fn register_encrypted_voice(
         return Err(ApiError::bad_request("media_id is required".to_string()));
     }
 
+    // 与 `/voice/upload` 的校验保持一致：时长必须为正，否则库里会落 0/负数，
+    // 客户端按 `duration` 渲染时会显示成 0:00。
+    if req.duration_ms <= 0 {
+        return Err(ApiError::bad_request("duration_ms must be a positive integer".to_string()));
+    }
+
     // Check if this voice was already registered (idempotent)
     // Note: get_voice_message_content returns Result<Value, ApiError> where NotFound
     // means no existing record exists - we handle this via the Ok(existing) pattern

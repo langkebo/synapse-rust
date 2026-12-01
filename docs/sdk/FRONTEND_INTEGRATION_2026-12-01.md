@@ -209,14 +209,30 @@ async function listFriends(baseUrl: string, token: string, cursor?: string) {
 | `GET /_matrix/media/v1/config` | 上传上限（`m.upload.size`，字节） |
 | `GET /_synapse/admin/v1/media/quota` | 管理员：全站配额（需管理员 token） |
 
-`quota/check` 响应：
+`quota/check` 响应（**已同时合成用户级与服务端级配额**，返回真正会拦住上传的上限）：
 
 ```json
-{ "limit": 1073741824, "used": 73400320, "remaining": 1000341504, "rule": "global" }
+{
+  "limit": 1073741824,
+  "used": 73400320,
+  "remaining": 1000341504,
+  "unlimited": false,
+  "limit_source": "server",
+  "max_file_size": 104857600,
+  "rule": "global",
+  "user":   { "limit": 0, "used": 73400320, "max_file_size": 0 },
+  "server": { "limit": 1073741824, "used": 524288000, "max_file_size": 104857600, "unlimited": false }
+}
 ```
 
-- `limit == 0` 表示**不限额**，此时 `remaining` 为 `null`（不是 `0`）
-- 设置页建议：`limit == 0` 显示「不限」，否则显示 `used / limit` 进度条；`remaining == 0` 时禁用上传并提示
+- **判定"不限额"必须读布尔 `unlimited`，不要再读 `limit <= 0`**。旧写法会把"不限"误判成
+  「配额信息暂不可用」/「已用满」，这正是设置页恒显示「暂不可用」的根因。
+- `unlimited == true` 时 `remaining` 为 `null`（不是 `0`）；客户端应显示「不限」，不要用 `remaining ?? 0`。
+- `limit_source` ∈ `user` / `server` / `none`，说明生效上限来自哪一侧；`none` ⇔ `unlimited`。
+- `max_file_size` 是**单文件**上限（0 表示不限），与存储上限分开。
+- `used` 与 `limit_source` **同维度**：生效上限来自 `server` 时它是全站用量，来自 `user` 时是该用户用量。
+  `user.*` / `server.*` 是两侧原始明细。
+- 设置页建议：`unlimited` 显示「不限」，否则显示 `used / limit` 进度条；`remaining == 0` 时禁用上传并提示。
 
 `quota/stats` 响应：
 
@@ -225,8 +241,13 @@ async function listFriends(baseUrl: string, token: string, cursor?: string) {
   "user_id": "@alice:example.org",
   "storage_bytes": 73400320,
   "media_count": 42,
-  "limit_bytes": 1073741824,
-  "statistics": { }
+  "limit_bytes": 0,
+  "unlimited": false,
+  "limit_source": "server",
+  "effective_limit_bytes": 1073741824,
+  "max_file_size": 104857600,
+  "statistics": { },
+  "server": { "limit": 1073741824, "used": 524288000, "max_file_size": 104857600 }
 }
 ```
 
@@ -235,8 +256,8 @@ const [quota, cfg] = await Promise.all([
   fetch(`${baseUrl}/_matrix/media/v1/quota/check`, { headers: auth }).then(r => r.json()),
   fetch(`${baseUrl}/_matrix/media/v1/config`, { headers: auth }).then(r => r.json()),
 ]);
-const unlimited = quota.limit === 0;
-const text = unlimited ? "不限" : `${quota.used} / ${quota.limit} 字节`;
+// 以显式 unlimited 为准；不要在 limit <= 0 时禁用整个配额卡片
+const text = quota.unlimited ? "不限" : `${quota.used} / ${quota.limit} 字节`;
 const maxUploadSize = cfg["m.upload.size"]; // 与 /voice/config 的 max_size_bytes 同源
 ```
 

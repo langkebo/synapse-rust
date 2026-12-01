@@ -2,6 +2,7 @@
 pub mod chunked_upload;
 
 mod download;
+mod quota_api;
 mod upload_source;
 
 pub use chunked_upload::{ChunkedUploadService, CompleteUploadRequest};
@@ -557,25 +558,6 @@ impl MediaDomainService {
         }
 
         Ok(())
-    }
-
-    /// See [`get_user_quota`].
-    pub async fn get_user_quota(&self, user_id: &str) -> Result<crate::media_quota_service::UserQuotaInfo, ApiError> {
-        self.media_quota_service.get_user_quota(user_id).await
-    }
-
-    /// See [`get_usage_stats`].
-    pub async fn get_usage_stats(&self, user_id: &str) -> Result<Value, ApiError> {
-        self.media_quota_service.get_usage_stats(user_id).await
-    }
-
-    /// See [`get_user_alerts`].
-    pub async fn get_user_alerts(
-        &self,
-        user_id: &str,
-        unread_only: bool,
-    ) -> Result<Vec<synapse_storage::media_quota::MediaQuotaAlert>, ApiError> {
-        self.media_quota_service.get_user_alerts(user_id, unread_only).await
     }
 }
 

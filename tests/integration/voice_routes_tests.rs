@@ -667,6 +667,47 @@ async fn test_voice_upload_body_limit_is_content_type_case_insensitive() {
     );
 }
 
+/// `/voice/register` 的 `duration_ms` 必须 `> 0` —— 与 `/voice/upload` 共用同一套时长约束。
+///
+/// 修复前 register 直接把 `duration_ms` 落库：`0` / 负数都能写进去，前端按 0 渲染成
+/// "0 秒语音"。这条用例把 `0` 和 `-1` 都钉成 400，防止两个入口再次分叉。
+#[tokio::test]
+async fn test_voice_register_rejects_non_positive_duration() {
+    let Some(app) = setup_test_app().await else {
+        return;
+    };
+    let token = create_test_user(&app).await;
+    let room_id = create_room(&app, &token).await;
+
+    for duration_ms in [0i64, -1] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/_matrix/vendor/v1/voice/register")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "media_id": "probe_media_id",
+                    "room_id": room_id,
+                    "content_type": "audio/ogg",
+                    "duration_ms": duration_ms,
+                    "size_bytes": 1024
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 10240).await.unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "duration_ms={duration_ms} 必须被拒（与 /voice/upload 一致），实得 {status}: {value}"
+        );
+    }
+}
+
 /// 无 `Content-Length`（流式）的超限 body：**仍然被拒**，但当前分类是 400 而非 413。
 ///
 /// 这不是安全缺陷（读取在到达上限时即中止，内存有界），而是一处**状态码分类**问题：

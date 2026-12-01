@@ -9,23 +9,41 @@ use super::upload::ensure_local_media_server_name;
 use crate::routes::extractors::{MediaId, ServerName};
 
 /// See [`check_quota`].
+///
+/// 返回的 `limit` / `used` / `remaining` 是**用户配额与服务端全站配额合成后的有效值**
+/// （与上传时 `check_upload_quota` 的判定同源），并额外给出 `unlimited`、
+/// `limit_source`、`max_file_size` 与两侧明细：
+/// - `limit == 0` 且 `unlimited == true` 表示真正不限；此时 `remaining` 为 `null`，
+///   客户端应读 `unlimited`，不要把 0 渲染成"配额不可用"；
+/// - `limit_source` 说明生效的是 `user` / `server` / `none`（都不限）；
+/// - `max_file_size == 0` 表示单文件不限。
 pub(crate) async fn check_quota(
     State(ctx): State<MediaContext>,
     auth_user: AuthenticatedUser,
 ) -> Result<Json<Value>, ApiError> {
-    let quota_info = ctx.media_domain_service.get_user_quota(&auth_user.user_id).await?;
+    let quota = ctx.media_domain_service.get_effective_quota(&auth_user.user_id).await?;
 
-    let limit = quota_info.max_storage_bytes;
-    let used = quota_info.current_storage_bytes;
-    // `limit == 0` means "unlimited" (`repository::check_quota` allows everything),
-    // so report `remaining: null` instead of a misleading `0` that looks like a full quota.
-    let remaining = if limit == 0 { None } else { Some(if used >= limit { 0 } else { limit - used }) };
+    let remaining = if quota.limit == 0 { None } else { Some((quota.limit - quota.used).max(0)) };
 
     Ok(Json(json!({
-        "limit": limit,
-        "used": used,
+        "limit": quota.limit,
+        "used": quota.used,
         "remaining": remaining,
-        "rule": "global"
+        "unlimited": quota.limit == 0,
+        "limit_source": quota.limit_source,
+        "max_file_size": quota.max_file_size,
+        "rule": "global",
+        "user": {
+            "limit": quota.user_limit,
+            "used": quota.user_used,
+            "max_file_size": quota.user_max_file_size
+        },
+        "server": {
+            "limit": quota.server_limit,
+            "used": quota.server_used,
+            "max_file_size": quota.server_max_file_size,
+            "unlimited": quota.server_limit == 0
+        }
     })))
 }
 
@@ -34,15 +52,25 @@ pub(crate) async fn quota_stats(
     State(ctx): State<MediaContext>,
     auth_user: AuthenticatedUser,
 ) -> Result<Json<Value>, ApiError> {
-    let quota_info = ctx.media_domain_service.get_user_quota(&auth_user.user_id).await?;
+    let quota = ctx.media_domain_service.get_effective_quota(&auth_user.user_id).await?;
     let stats = ctx.media_domain_service.get_usage_stats(&auth_user.user_id).await?;
 
     Ok(Json(json!({
         "user_id": auth_user.user_id,
-        "storage_bytes": quota_info.current_storage_bytes,
-        "media_count": quota_info.current_files_count,
-        "limit_bytes": quota_info.max_storage_bytes,
-        "statistics": stats
+        "storage_bytes": quota.user_used,
+        "media_count": quota.user_files_count,
+        // 用户级额度保持原键名；`effective_*` 是实际卡住上传的值（含服务端上限）。
+        "limit_bytes": quota.user_limit,
+        "unlimited": quota.limit == 0,
+        "limit_source": quota.limit_source,
+        "effective_limit_bytes": quota.limit,
+        "max_file_size": quota.max_file_size,
+        "statistics": stats,
+        "server": {
+            "limit": quota.server_limit,
+            "used": quota.server_used,
+            "max_file_size": quota.server_max_file_size
+        }
     })))
 }
 

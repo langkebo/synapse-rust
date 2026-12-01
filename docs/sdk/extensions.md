@@ -501,6 +501,8 @@
 ```
 
 - 响应 `{"content_uri": "mxc://...", "exists": false}`。
+- `duration_ms` 必须 **> 0**（与 `/voice/upload` 同一约束）；`<= 0` → 400
+  `duration_ms must be a positive integer`。
 - **幂等**：同一用户重复登记同一 `media_id` → 200 且 `"exists": true`。
 - 虽然 `room_id` 在类型上是可选的，handler 实际**要求它存在**（缺失 → 400
   `room_id is required`），且调用者必须是房间成员（403）。

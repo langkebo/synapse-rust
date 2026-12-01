@@ -51,8 +51,9 @@ pub struct UpdateExternalServiceBody {
 }
 
 /// The `ListServicesQuery` struct.
+///
+/// 同 `event_report::QueryParams`：未知查询参数忽略，请求体 DTO 仍严格。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ListServicesQuery {
     #[serde(default)]
     /// The `service_type` field.

@@ -17,8 +17,11 @@ use synapse_common::ApiError;
 use synapse_services::event_report_service::{CreateEventReportRequest, EventReport, UpdateEventReportRequest};
 
 /// The `QueryParams` struct.
+///
+/// 查询参数不做 `deny_unknown_fields`：Synapse 管理 API 对未知查询参数宽容，
+/// 多带一个参数不允许把列表请求变成 400（见 `query_unknown_decisions.txt` 的
+/// `upstream-admin-parity`）。请求体 DTO 仍保持严格。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct QueryParams {
     /// The `limit` field.
     pub limit: Option<i64>,

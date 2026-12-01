@@ -5,8 +5,11 @@
 //! `tests/unit/media_quota_shape_only_tests.rs` 只断言自己构造的字面量，改坏
 //! `routes/media/quota.rs` 或 `media_domain_service` 都不会红。本文件打真 router：
 //!
-//! * `GET /_matrix/media/v1/quota/check` —— `{limit, used, remaining, rule}`
-//! * `GET /_matrix/media/v1/quota/stats` —— `{user_id, storage_bytes, media_count, limit_bytes, statistics}`
+//! * `GET /_matrix/media/v1/quota/check` ——
+//!   `{limit, used, remaining, unlimited, limit_source, max_file_size, rule, user{…}, server{…}}`
+//! * `GET /_matrix/media/v1/quota/stats` ——
+//!   `{user_id, storage_bytes, media_count, limit_bytes, unlimited, limit_source,
+//!   effective_limit_bytes, max_file_size, statistics, server{…}}`
 //! * `GET /_matrix/media/v1/quota/alerts` —— `{alerts: [...]}`
 //! * `POST /_matrix/media/v3/delete/{server}/{media_id}` —— 只能删**自己的**媒体
 //!
@@ -92,7 +95,7 @@ async fn used_bytes(app: &axum::Router, token: &str) -> i64 {
 }
 
 /// `check` 的算术必须自洽：`remaining == limit - used`（`used >= limit` 时 `remaining` 是 0）；
-/// `limit == 0`（不限额）时 `remaining` 必须是 `null`。
+/// `limit == 0`（不限额）时 `remaining` 必须是 `null`，且 `unlimited == true`。
 #[tokio::test]
 async fn quota_check_reports_consistent_math() {
     let Some(app) = super::setup_fresh_test_app().await else {
@@ -108,6 +111,30 @@ async fn quota_check_reports_consistent_math() {
 
     assert!(limit >= 0, "limit 不能是负数（0 表示**不限额**，校验处靠 `if max_storage > 0` 才拦）：{check}");
     assert!(used >= 0, "已用字节不能是负数：{check}");
+
+    // 契约核心：`unlimited` 是**显式**布尔，客户端据此判断"不限"，不再靠 `limit <= 0`。
+    let unlimited = check["unlimited"].as_bool().unwrap_or_else(|| panic!("必须带布尔 unlimited：{check}"));
+    assert_eq!(unlimited, limit == 0, "unlimited 必须与 limit == 0 一致：{check}");
+
+    // `limit_source` 说明生效的是哪一侧上限（合成后的有效值来自 user/server/none）。
+    let source = check["limit_source"].as_str().unwrap_or_else(|| panic!("必须带 limit_source：{check}"));
+    assert!(
+        matches!(source, "user" | "server" | "none"),
+        "limit_source 只能是 user/server/none，实际 {source}：{check}"
+    );
+    assert_eq!(source == "none", unlimited, "只有两侧都不限时 limit_source 才是 none：{check}");
+
+    // `max_file_size` 是单文件上限（0 表示不限），与存储上限分开。
+    let max_file_size = check["max_file_size"].as_i64().unwrap_or_else(|| panic!("必须带 max_file_size：{check}"));
+    assert!(max_file_size >= 0, "max_file_size 不能是负数：{check}");
+
+    // 两侧明细必须都在，否则前端无法区分"谁在限制我"。
+    assert!(check["user"]["limit"].is_i64(), "必须带 user.limit 明细：{check}");
+    assert!(check["server"]["limit"].is_i64(), "必须带 server.limit 明细：{check}");
+    assert!(check["server"]["used"].is_i64(), "必须带 server.used 明细：{check}");
+    assert!(check["server"]["max_file_size"].is_i64(), "必须带 server.max_file_size：{check}");
+    assert!(check["server"]["unlimited"].is_boolean(), "必须带 server.unlimited：{check}");
+
     if limit == 0 {
         // `limit == 0` 是"不限额"（上传实际能成功，见主干用例）。此时 remaining 报 `null`
         // 而不是 0，否则客户端会把 0 显示成"空间已满"（审计 NEW-16 裁决）。
@@ -151,15 +178,28 @@ async fn upload_then_delete_keeps_quota_accounting_consistent() {
         "上传 1024 字节后 used 必须至少涨 1024（baseline={baseline}, after={after_upload}）"
     );
 
-    // 两个端点各算一遍，必须相等 —— 否则配额显示与实际占用分叉
+    // 两个端点各算一遍：`stats.storage_bytes` 与 `check.user.used` 同为"用户自身用量"，必须相等。
+    // （`check.used` 是**与生效上限同维度**的值：服务端上限生效时它是全站用量，故不与之直接比较。）
+    let (status, check) = call(&app, get(CHECK, &token)).await;
+    assert_eq!(status, StatusCode::OK, "quota/check 必须 200：{check}");
+    let user_used = check["user"]["used"].as_i64().unwrap_or_else(|| panic!("check 必须带 user.used：{check}"));
+
     let (status, stats) = call(&app, get(STATS, &token)).await;
     assert_eq!(status, StatusCode::OK, "quota/stats 必须 200：{stats}");
     assert_eq!(
         stats["storage_bytes"].as_i64(),
-        Some(after_upload),
-        "stats.storage_bytes 必须与 check.used 相等（两个端点不能各算一套）：{stats}"
+        Some(user_used),
+        "stats.storage_bytes 必须与 check.user.used 相等（用户自身用量不能各算一套）：{stats}"
     );
     assert!(stats["media_count"].as_i64().unwrap_or(0) >= 1, "上传后 media_count 至少是 1：{stats}");
+
+    // stats 也要给出"实际会卡住上传"的合成上限与显式 `unlimited`，不能只报用户级 limit。
+    let effective = stats["effective_limit_bytes"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("stats 必须带 effective_limit_bytes：{stats}"));
+    let stats_unlimited = stats["unlimited"].as_bool().unwrap_or_else(|| panic!("stats 必须带布尔 unlimited：{stats}"));
+    assert_eq!(stats_unlimited, effective == 0, "stats.unlimited 必须与 effective_limit_bytes == 0 一致：{stats}");
+    assert!(stats["server"]["limit"].is_i64(), "stats 必须带 server.limit 明细：{stats}");
 
     // 删除自己的媒体 → used 必须回落
     let delete_uri = format!("/_matrix/media/v3/delete/{server}/{media_id}");

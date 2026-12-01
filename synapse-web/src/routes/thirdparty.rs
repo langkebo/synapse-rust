@@ -9,8 +9,11 @@ use crate::routes::AuthenticatedUser;
 use synapse_common::ApiError;
 
 /// The `ProtocolQuery` struct.
+///
+/// 查询参数不做 `deny_unknown_fields`：Matrix 客户端多带未知参数必须被忽略
+/// （friends 系列 2026-12-01 的 400 就是这么来的，见
+/// `scripts/contract/query_unknown_decisions.txt` 的 `matrix-cs-ignore`）。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProtocolQuery {
     /// The `search` field.
     pub search: Option<String>,
@@ -68,8 +71,9 @@ async fn get_protocol(
 }
 
 /// The `LocationQuery` struct.
+///
+/// 同 [`ProtocolQuery`]：未知查询参数忽略，不返回 400。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LocationQuery {
     /// The `alias` field.
     pub alias: Option<String>,
@@ -112,8 +116,9 @@ async fn get_location_by_alias(
 }
 
 /// The `UserQuery` struct.
+///
+/// 同 [`ProtocolQuery`]：未知查询参数忽略，不返回 400。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UserQuery {
     /// The `userid` field.
     pub userid: Option<String>,

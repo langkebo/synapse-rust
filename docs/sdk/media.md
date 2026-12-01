@@ -245,9 +245,59 @@ async function uploadFile(base: string, token: string, file: File) {
 
 | 方法 | 端点 | 响应 |
 |---|---|---|
-| `GET` | `/_matrix/media/v1/quota/check` | `{"limit": N, "used": M, "remaining": K, "rule": "global"}`；`limit == 0` 表示不限额，此时 `remaining` 为 `null`（不是 0） |
-| `GET` | `/_matrix/media/v1/quota/stats` | `{"user_id", "storage_bytes", "media_count", "limit_bytes", "statistics"}` |
+| `GET` | `/_matrix/media/v1/quota/check` | 见下方 `check` 响应；`unlimited == true` 表示**不限额**，此时 `remaining` 为 `null`（不是 0） |
+| `GET` | `/_matrix/media/v1/quota/stats` | 见下方 `stats` 响应 |
 | `GET` | `/_matrix/media/v1/quota/alerts` | `{"alerts": [{"alert_id","alert_type","threshold_percent","current_usage_bytes","quota_limit_bytes","message"}]}` |
+
+### 判断"是否不限额"必须读 `unlimited`，不要读 `limit <= 0`
+
+历史上 `limit == 0` 表示不限额，但**客户端用 `limit <= 0` 判"不可用"会把不限额显示成"配额信息暂不可用"**。
+现在两个端点都显式返回布尔 `unlimited`，请以它为准；`limit` / `remaining` 只在 `unlimited == false` 时有意义。
+
+`check` 会**同时**合成用户级与服务端级（`server_media_quota`）配额，返回"真正会拦住上传的那个上限"
+（`limit`，以及 `limit_source`）——只读用户配额会漏掉服务端上限，导致"显示不限、上传却被拒"。
+
+```json
+{
+  "limit": 1073741824,
+  "used": 1048576,
+  "remaining": 1072693248,
+  "unlimited": false,
+  "limit_source": "server",
+  "max_file_size": 104857600,
+  "rule": "global",
+  "user":   { "limit": 0, "used": 1048576, "max_file_size": 0 },
+  "server": { "limit": 1073741824, "used": 5242880, "max_file_size": 104857600, "unlimited": false }
+}
+```
+
+- `limit_source` ∈ `user` / `server` / `none`：生效上限来自哪一侧；`none` ⇔ `unlimited == true`。
+- `limit` / `remaining`：`limit == 0`（即 `unlimited`）时 `remaining` 为 `null`，客户端应显示"不限"。
+- `max_file_size`：单文件上限（0 表示不限），与存储上限是两回事。
+- `used`：与 `limit_source` **同一维度**的已用量 —— 生效上限来自服务端时是**全站**用量，
+  来自用户时是该用户的用量。`user.*` / `server.*` 给出两侧原始明细，便于区分"谁在限制我"。
+
+`stats`：
+
+```json
+{
+  "user_id": "@alice:example.org",
+  "storage_bytes": 1048576,
+  "media_count": 3,
+  "limit_bytes": 0,
+  "unlimited": false,
+  "limit_source": "server",
+  "effective_limit_bytes": 1073741824,
+  "max_file_size": 104857600,
+  "statistics": { "...": "..." },
+  "server": { "limit": 1073741824, "used": 5242880, "max_file_size": 104857600 }
+}
+```
+
+- `storage_bytes` 恒等于 `check.user.used`（都是**用户自身**用量）；注意 `check.used` 是
+  **与 `limit_source` 同维度**的值——服务端上限生效时它是全站用量，因此可能与 `storage_bytes` 不相等。
+  `limit_bytes` 是**用户级**上限（0 表示该用户本身不限），`effective_limit_bytes` 才是与
+  `check.limit` 相同的合成后有效上限。
 
 上传被配额拒绝时是 **403 `M_RESOURCE_LIMIT_EXCEEDED`**（不是 413）。
 `413 M_TOO_LARGE` 只表示"单请求体超过 `max_upload_size`"。
