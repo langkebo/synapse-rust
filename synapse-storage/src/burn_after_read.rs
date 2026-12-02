@@ -12,6 +12,12 @@ mod store_api_impl;
 pub(crate) const BURN_SWEEP_BATCH: i64 = 500;
 /// 小时级历史清理的单批删除行数，避免长事务长时间持锁。
 pub(crate) const BURN_PURGE_BATCH: i64 = 5_000;
+/// 重试退避基数：第一次重试延迟 5s。
+pub(crate) const BURN_RETRY_BASE_MS: i64 = 5_000;
+/// 重试退避上限：单次最多延后 10 分钟。
+pub(crate) const BURN_RETRY_MAX_MS: i64 = 600_000;
+/// 指数退避的最大指数：避免 retry_count 过大时 `power` 溢出 bigint。
+pub(crate) const BURN_RETRY_MAX_EXPONENT: i32 = 10;
 /// 全局到期扫描的 advisory lock key。同一时刻只允许一个实例写审计日志与入队，
 /// 多实例重复 tick 时其余实例安全地空转。
 pub(crate) const BURN_SWEEP_ADVISORY_KEY: i64 = 0x4255_524E; // ASCII "BURN"
@@ -237,9 +243,10 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Atomically mark multiple burn records as processed in a single query.
     /// Succeeds if at least one row was updated; fails only on DB errors.
     async fn mark_burn_processed_batch(&self, ids: &[i64]) -> Result<(), sqlx::Error>;
-    /// Increment retry_count and set last_error for a list of burn IDs.
+    /// Increment retry_count、记录 last_error，并按每行 `retry_count` 写入
+    /// 指数退避的 `next_retry_ts`。
     /// Called when redact+create succeed but mark_processed fails (partial failure).
-    async fn increment_retry_count(&self, ids: &[i64], last_error: &str) -> Result<(), sqlx::Error>;
+    async fn increment_retry_count(&self, ids: &[i64], now_ms: i64, last_error: &str) -> Result<(), sqlx::Error>;
     /// Mark a list of burn IDs as dead letters (is_dead_letter = TRUE).
     /// Called when retry_count >= MAX_RETRY.
     async fn mark_dead_letter(&self, ids: &[i64]) -> Result<(), sqlx::Error>;
@@ -352,6 +359,10 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Record a failure: bump `retry_count`, store `last_error`, and requeue
     /// until the retry budget is exhausted.
     async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error>;
+    /// 管理端手动重放（P1-4）：把 `state = 'failed'` 的 job 重置为 `queued`、
+    /// 清零 `retry_count` 并立即到期（`due_ts = now_ms`），返回本次重放条数。
+    /// 已完成/执行中的 job 不受影响。
+    async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error>;
 }
 
 impl BurnAfterReadStorage {

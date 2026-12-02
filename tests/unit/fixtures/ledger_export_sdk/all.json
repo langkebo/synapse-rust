@@ -8,7 +8,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "entry_count": 973,
+  "entry_count": 974,
   "entries": [
     {
       "method": "GET",
@@ -6444,6 +6444,13 @@
       "path_params": [
         "job_name"
       ],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/burn/redaction/replay",
+      "registered_by": "admin::server",
+      "path_params": [],
       "query_params": []
     },
     {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,\n                   retry_count, last_error, is_dead_letter\n            FROM burn_after_read_pending\n            WHERE delete_ts <= $1\n              AND is_processed = FALSE\n              AND is_dead_letter = FALSE\n            ORDER BY delete_ts ASC, id ASC\n            LIMIT $2\n            ",
+  "query": "\n            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,\n                   retry_count, last_error, is_dead_letter\n            FROM burn_after_read_pending\n            WHERE delete_ts <= $1\n              AND is_processed = FALSE\n              AND is_dead_letter = FALSE\n              AND next_retry_ts <= $1\n            ORDER BY delete_ts ASC, id ASC\n            LIMIT $2\n            ",
   "describe": {
     "columns": [
       {
@@ -73,5 +73,5 @@
       false
     ]
   },
-  "hash": "4228e627038416600772ed16384fc4b0a50c00c6e1d01f0abfaa87d2428a5f98"
+  "hash": "ff03454b73c39de19990265365a93fe226e1988549405e7151203498060ba258"
 }

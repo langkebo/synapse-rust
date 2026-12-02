@@ -2246,8 +2246,14 @@ CREATE TABLE IF NOT EXISTS burn_after_read_pending (
     retry_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     is_dead_letter BOOLEAN NOT NULL DEFAULT FALSE,
+    next_retry_ts BIGINT NOT NULL DEFAULT 0,
     UNIQUE(user_id, room_id, event_id)
 );
+
+-- P1-3：finalize 因 DB 抖动失败后，按 retry_count 写入指数退避的下次重试
+-- 时刻；到期扫描按该列过滤，避免每 5s 对同一批行做无效重试。
+ALTER TABLE burn_after_read_pending
+    ADD COLUMN IF NOT EXISTS next_retry_ts BIGINT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS burn_after_read_log (
     id BIGSERIAL PRIMARY KEY,

@@ -10,7 +10,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "total_routes": 973,
+  "total_routes": 974,
   "_meta": {
     "generated_by": "gen_route_table.py",
     "note": "本文件由 CI 自动生成，禁止手改。如需刷新: python3 scripts/api_test/gen_route_table.py"
@@ -7132,6 +7132,14 @@
       "path_params": [
         "job_name"
       ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/burn/redaction/replay",
+      "registered_by": "admin::server",
+      "path_params": [],
       "query_params": [],
       "auth": null
     },

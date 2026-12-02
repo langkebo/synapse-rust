@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(968);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(969);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -4020,6 +4020,10 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             "/_synapse/admin/v1/background_updates/{job_name}/start",
             "background_update",
         );
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/burn/redaction/replay", "admin::server");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

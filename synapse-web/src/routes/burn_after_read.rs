@@ -5,7 +5,7 @@ use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::room_access::ensure_room_member_ctx;
 use crate::routes::MatrixJson;
-use crate::routes::{validators, ApiError, AppState, AuthenticatedUser};
+use crate::routes::{validators, AdminUser, ApiError, AppState, AuthenticatedUser};
 use axum::{
     extract::{Query, State},
     routing::{get, post, put},
@@ -433,6 +433,29 @@ pub async fn get_burn_stats(
 }
 
 use crate::routes::extractors::{EventId, RoomId};
+
+/// 管理端重放请求：`limit` 为本次最多重排的任务数。
+#[derive(Debug, Default, Deserialize)]
+pub struct ReplayFailedRedactionsQuery {
+    /// 本次最多重排的 `failed` 任务数（默认 100，上限 1000）。
+    pub limit: Option<i64>,
+}
+
+/// 管理端手动重放失败的阅后即焚撤回任务（P1-4）。
+///
+/// POST /_synapse/admin/v1/burn/redaction/replay
+///
+/// 只重排 `state = 'failed'` 的任务：它们已经越过自动重试预算，必须由管理员
+/// 确认后才重新执行。返回本次实际重排的条数。
+pub async fn replay_failed_burn_redactions(
+    _admin: AdminUser,
+    State(state): State<AppState>,
+    Query(query): Query<ReplayFailedRedactionsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 1_000);
+    let replayed = state.services.extensions.burn_after_read.replay_failed_redaction_jobs(limit).await?;
+    Ok(Json(json!({ "replayed": replayed })))
+}
 
 // -------------------------------------------------------------------------
 // Tests

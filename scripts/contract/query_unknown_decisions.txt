@@ -186,6 +186,7 @@ GET	/_synapse/admin/v1/audit/events	reject	already-deny	AuditEventQueryParams
 GET	/_synapse/admin/v1/background_updates	reject	already-deny	QueryParams
 GET	/_synapse/admin/v1/background_updates/stats	reject	already-deny	QueryParams
 GET	/_synapse/admin/v1/background_updates/{job_name}/history	reject	already-deny	QueryParams
+POST	/_synapse/admin/v1/burn/redaction/replay	ignore	upstream-admin-parity	ReplayFailedRedactionsQuery
 GET	/_synapse/admin/v1/event_reports	ignore	upstream-admin-parity	QueryParams
 GET	/_synapse/admin/v1/event_reports/reporter/{reporter_user_id}	ignore	upstream-admin-parity	QueryParams
 GET	/_synapse/admin/v1/event_reports/room/{room_id}	ignore	upstream-admin-parity	QueryParams

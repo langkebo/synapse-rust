@@ -128,4 +128,21 @@ impl BurnAfterReadService {
 
         Ok(redacted)
     }
+
+    /// 管理端手动重放（P1-4）：把已越过自动重试预算的 `failed` 撤回任务
+    /// 重新排队，返回本次重放条数。
+    ///
+    /// 不受 rollout 开关拦截：管理员确认后应能先重排，真正执行仍由
+    /// [`process_burn_redactions`] 的开关与 redactor 决定。
+    pub async fn replay_failed_redaction_jobs(&self, limit: i64) -> ApiResult<u64> {
+        let replayed = self
+            .storage
+            .requeue_failed_redaction_jobs(synapse_common::current_timestamp_millis(), limit)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to replay failed redaction jobs: {e}")))?;
+        if replayed > 0 {
+            ::tracing::info!(count = replayed, "管理员重放了失败的阅后即焚撤回任务");
+        }
+        Ok(replayed)
+    }
 }

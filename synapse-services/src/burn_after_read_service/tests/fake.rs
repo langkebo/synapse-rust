@@ -81,7 +81,7 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     async fn mark_burn_processed_batch(&self, _ids: &[i64]) -> Result<(), sqlx::Error> {
         Ok(())
     }
-    async fn increment_retry_count(&self, _ids: &[i64], _err: &str) -> Result<(), sqlx::Error> {
+    async fn increment_retry_count(&self, _ids: &[i64], _now_ms: i64, _err: &str) -> Result<(), sqlx::Error> {
         Ok(())
     }
     async fn mark_dead_letter(&self, _ids: &[i64]) -> Result<(), sqlx::Error> {
@@ -174,6 +174,9 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     }
     async fn fail_redaction_job(&self, _id: i64, _last_error: &str) -> Result<(), sqlx::Error> {
         Ok(())
+    }
+    async fn requeue_failed_redaction_jobs(&self, _now_ms: i64, _limit: i64) -> Result<u64, sqlx::Error> {
+        Ok(0)
     }
 }
 
@@ -399,16 +402,13 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         s.mark_processed_calls.extend(ids.to_vec());
         Ok(())
     }
-    async fn increment_retry_count(&self, ids: &[i64], last_error: &str) -> Result<(), sqlx::Error> {
+    async fn increment_retry_count(&self, ids: &[i64], _now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.increment_retry_count_calls.push((ids.to_vec(), last_error.to_string()));
-        // Also reflect the new state in pending_burns/expired_burns so
-        // subsequent calls see the updated retry_count.
-        for row in s.expired_burns.iter_mut() {
-            if ids.contains(&row.id) {
-                row.retry_count += 1;
-                row.last_error = Some(last_error.to_string());
-            }
+        // 同步更新行状态，让后续调用看到新的 retry_count。
+        for row in s.expired_burns.iter_mut().filter(|row| ids.contains(&row.id)) {
+            row.retry_count += 1;
+            row.last_error = Some(last_error.to_string());
         }
         Ok(())
     }
@@ -585,5 +585,16 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.into();
         }
         Ok(())
+    }
+    async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        let mut replayed = 0u64;
+        for job in s.redaction_jobs.iter_mut().filter(|j| j.state == "failed").take(limit as usize) {
+            job.state = "queued".into();
+            job.retry_count = 0;
+            job.due_ts = now_ms;
+            replayed += 1;
+        }
+        Ok(replayed)
     }
 }

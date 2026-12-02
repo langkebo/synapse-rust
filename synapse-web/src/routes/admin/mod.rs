@@ -113,11 +113,21 @@ pub fn create_admin_module_router(state: AppState) -> Router<crate::routes::AppS
         .merge(create_retention_router())
         .merge(create_policy_router())
         .merge(room::create_room_router(state.clone()))
-        .route("/_synapse/admin/info", axum::routing::get(server::get_admin_info))
-        .route_layer(middleware::from_fn_with_state(
-            <crate::routes::context::AdminContext as axum::extract::FromRef<crate::routes::AppState>>::from_ref(&state),
-            crate::middleware::admin_auth_middleware,
-        ));
+        .route("/_synapse/admin/info", axum::routing::get(server::get_admin_info));
+
+    // P1-4：独立的失败撤回任务重放入口，管理员确认后才重新排队。
+    // 必须在 `route_layer(admin_auth_middleware)` **之前**注册，否则该路由
+    // 不会套上管理员鉴权中间件。
+    #[cfg(feature = "burn-after-read")]
+    let protected = protected.route(
+        "/_synapse/admin/v1/burn/redaction/replay",
+        axum::routing::post(crate::routes::burn_after_read::replay_failed_burn_redactions),
+    );
+
+    let protected = protected.route_layer(middleware::from_fn_with_state(
+        <crate::routes::context::AdminContext as axum::extract::FromRef<crate::routes::AppState>>::from_ref(&state),
+        crate::middleware::admin_auth_middleware,
+    ));
 
     Router::new().merge(protected).merge(create_register_router(state))
 }

@@ -424,7 +424,10 @@ fn the_admin_section_of_the_map_is_exactly_the_writers() {
     // `POST /_synapse/admin/v1/users/{user_id}/devices/{device_id}/verify`，
     // 归属记 `-`（只写 `e2ee_audit_log`，不动 `device_lists_stream`）⇒
     // 总数 +1，但下面 `attributed` 仍是 16、events 12 / device_lists 4 不变。
-    assert_eq!(rows.len(), 157, "the admin write surface changed; re-decide every new row");
+    // 158 而不是 157：2026-12-02（P1-4）新增
+    // `POST /_synapse/admin/v1/burn/redaction/replay`，只改 `burn_redaction_jobs`
+    // 的排队状态，归属记 `-`（非房间事件流）⇒ 总数再 +1，`attributed` 仍为 16。
+    assert_eq!(rows.len(), 158, "the admin write surface changed; re-decide every new row");
     let attributed: Vec<&Row> = rows.iter().filter(|row| row.stream.is_some()).collect();
     assert_eq!(attributed.len(), 16, "admin rows attributed to a stream: {attributed:?}");
     assert_eq!(attributed.iter().filter(|row| row.stream.as_deref() == Some("events")).count(), 12);

@@ -2194,7 +2194,11 @@ BASELINE_DYNAMIC_PRODUCTION=110
 BASELINE_DYNAMIC_TEST_INFRA=858
 BASELINE_STATIC=1396
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1357
+SQLX_CACHE_ENTRIES=1358
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1357 → 1358（净 +1）：P1-3 的指数退避改写
+     `increment_retry_count`（1 条新缓存）、P1-4 新增 `requeue_failed_redaction_jobs`
+     （1 条新缓存），并重生成 `get_expired_burns`（1 条新缓存）；删除 2 条被替换的旧哈希。
+     production / test / static 三项棘轮不变。 -->
 <!-- 2026-12-02: SQLX_CACHE_ENTRIES 1356 → 1357（净 +1）：焚毁管道收敛批移除 4 条旧查询
      （`burn_after_read_pending` 全表读、两条 `burn_after_read_log` 清理、旧的过期
      pending 删除），新增 5 条（批量登记读 `burn_events WHERE event_id = ANY($1)`、

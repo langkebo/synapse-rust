@@ -170,6 +170,7 @@ impl BurnAfterReadStorage {
             WHERE delete_ts <= $1
               AND is_processed = FALSE
               AND is_dead_letter = FALSE
+              AND next_retry_ts <= $1
             ORDER BY delete_ts ASC, id ASC
             LIMIT $2
             ",
@@ -208,11 +209,15 @@ impl BurnAfterReadStorage {
         Ok(())
     }
 
-    /// Increment retry_count by 1 and set last_error for a list of burn IDs.
-    /// Used when the redact+create steps succeed but a subsequent step (mark_processed
-    /// or log_burned) fails: the row is left in unprocessed state for the next sweep
-    /// and we want to count how many times we've already retried it.
-    pub async fn increment_retry_count(&self, ids: &[i64], last_error: &str) -> Result<(), sqlx::Error> {
+    /// Increment retry_count by 1、记录 last_error，并写入指数退避的
+    /// `next_retry_ts`（P1-3）。
+    ///
+    /// Used when the redact+create steps succeed but a subsequent step
+    /// (mark_processed or log_burned) fails: the row is left in unprocessed state
+    /// for the next sweep and we want to count how many times we've already
+    /// retried it. 退避在 SQL 内按每行自己的 `retry_count` 计算，批次内各行的
+    /// 重试次数不同也能各自拿到正确的下次到期时间。
+    pub async fn increment_retry_count(&self, ids: &[i64], now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -220,11 +225,19 @@ impl BurnAfterReadStorage {
             r"
             UPDATE burn_after_read_pending
             SET retry_count = retry_count + 1,
+                next_retry_ts = $3 + LEAST(
+                    ($4 * power(2.0, LEAST(retry_count, $6)))::bigint,
+                    $5
+                ),
                 last_error = $2
             WHERE id = ANY($1) AND is_processed = FALSE
             ",
             ids,
             last_error,
+            now_ms,
+            BURN_RETRY_BASE_MS as f64,
+            BURN_RETRY_MAX_MS,
+            BURN_RETRY_MAX_EXPONENT,
         )
         .execute(&*self.pool)
         .await?;

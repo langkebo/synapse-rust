@@ -69,8 +69,8 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.mark_burn_processed_batch(ids).await
     }
 
-    async fn increment_retry_count(&self, ids: &[i64], last_error: &str) -> Result<(), sqlx::Error> {
-        self.increment_retry_count(ids, last_error).await
+    async fn increment_retry_count(&self, ids: &[i64], now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        self.increment_retry_count(ids, now_ms, last_error).await
     }
 
     async fn mark_dead_letter(&self, ids: &[i64]) -> Result<(), sqlx::Error> {
@@ -185,5 +185,9 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
 
     async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
         self.fail_redaction_job(id, last_error).await
+    }
+
+    async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        self.requeue_failed_redaction_jobs(now_ms, limit).await
     }
 }

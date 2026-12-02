@@ -342,6 +342,35 @@ impl BurnAfterReadStorage {
 
         Ok(())
     }
+
+    /// See [`requeue_failed_redaction_jobs`]。
+    ///
+    /// 只重排 `failed` 的 job：它们已经越过自动重试预算，必须由管理员确认后
+    /// 才重新执行。重置 `retry_count` 让重放后的 job 重新拥有完整的重试次数，
+    /// 并把 `due_ts` 拉到当前时刻，使下一轮 redaction tick 立即认领。
+    pub async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'queued',
+                retry_count = 0,
+                last_error = COALESCE(last_error, '') || ' [manual replay]',
+                due_ts = $1
+            WHERE id IN (
+                SELECT id FROM burn_redaction_jobs
+                WHERE state = 'failed'
+                ORDER BY id ASC
+                LIMIT $2
+            )
+            ",
+            now_ms,
+            limit,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
 }
 
 /// 转义 `LIKE` 模式中的特殊字符，使 `%value%` 严格按字面子串匹配。

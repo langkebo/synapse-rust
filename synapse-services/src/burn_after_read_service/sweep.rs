@@ -107,7 +107,7 @@ impl BurnAfterReadService {
                 );
                 // 瞬时数据库错误不消耗重试预算、也不转 dead-letter（P1-3）：
                 // 只有「作者确实不存在」才走 dead-letter，见上面的解析分支。
-                self.record_sweep_failure(&processed_ids, &dead_letter_ids, &e).await;
+                self.record_sweep_failure(now, &processed_ids, &dead_letter_ids, &e).await;
                 return Ok(expired);
             }
         }
@@ -140,15 +140,24 @@ impl BurnAfterReadService {
         }
     }
 
-    /// 记录一次 finalize 失败：只累加 `retry_count`/`last_error` 供观测，
-    /// **不再**据此把行转 dead-letter（P1-3）。行保持未处理，下个 tick 重试。
-    async fn record_sweep_failure(&self, processed_ids: &[i64], dead_letter_ids: &[i64], error: &sqlx::Error) {
+    /// 记录一次 finalize 失败：累加 `retry_count`/`last_error`，并按
+    /// `retry_count` 写入指数退避的 `next_retry_ts`（P1-3）。
+    ///
+    /// **不再**据此把行转 dead-letter：只有「作者缺失」才走 dead-letter。行保持
+    /// 未处理，但到期扫描会跳过退避窗口内的行，避免每 5s 对同一批行做无效重试。
+    async fn record_sweep_failure(
+        &self,
+        now_ms: i64,
+        processed_ids: &[i64],
+        dead_letter_ids: &[i64],
+        error: &sqlx::Error,
+    ) {
         let mut all_ids = processed_ids.to_vec();
         all_ids.extend_from_slice(dead_letter_ids);
         if all_ids.is_empty() {
             return;
         }
-        if let Err(e) = self.storage.increment_retry_count(&all_ids, &error.to_string()).await {
+        if let Err(e) = self.storage.increment_retry_count(&all_ids, now_ms, &error.to_string()).await {
             ::tracing::error!(
                 error = %e,
                 count = all_ids.len(),

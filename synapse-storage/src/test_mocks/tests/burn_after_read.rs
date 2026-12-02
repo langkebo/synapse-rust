@@ -298,7 +298,7 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         Ok(())
     }
 
-    async fn increment_retry_count(&self, ids: &[i64], last_error: &str) -> Result<(), sqlx::Error> {
+    async fn increment_retry_count(&self, ids: &[i64], _now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
         let id_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let mut pending = self.pending.write().await;
         for p in pending.iter_mut() {
@@ -485,6 +485,24 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.to_string();
         }
         Ok(())
+    }
+
+    async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut jobs = self.jobs.write().await;
+        let mut replayed = 0u64;
+        for job in jobs.iter_mut() {
+            if replayed as i64 >= limit {
+                break;
+            }
+            if job.state == "failed" {
+                job.state = "queued".to_string();
+                job.retry_count = 0;
+                job.last_error = Some("manual replay".to_string());
+                job.due_ts = now_ms;
+                replayed += 1;
+            }
+        }
+        Ok(replayed)
     }
 }
 
