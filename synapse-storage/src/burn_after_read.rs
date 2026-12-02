@@ -8,6 +8,14 @@ mod registry;
 mod settings;
 mod store_api_impl;
 
+/// 单次到期扫描最多处理的行数：积压时按批推进，避免一个 tick 把整张表读进内存。
+pub(crate) const BURN_SWEEP_BATCH: i64 = 500;
+/// 小时级历史清理的单批删除行数，避免长事务长时间持锁。
+pub(crate) const BURN_PURGE_BATCH: i64 = 5_000;
+/// 全局到期扫描的 advisory lock key。同一时刻只允许一个实例写审计日志与入队，
+/// 多实例重复 tick 时其余实例安全地空转。
+pub(crate) const BURN_SWEEP_ADVISORY_KEY: i64 = 0x4255_524E; // ASCII "BURN"
+
 #[cfg(test)]
 mod tests;
 
@@ -266,14 +274,15 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
         processed_ids: &[i64],
         jobs: &[BurnRedactionJobSpec],
         dead_letter_ids: &[i64],
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<bool, sqlx::Error> {
         self.log_burned_event_batch(log_entries).await?;
         for job in jobs {
             self.enqueue_redaction_job(&job.event_id, &job.room_id, &job.sender, job.due_ts).await?;
         }
         self.mark_burn_processed_batch(processed_ids).await?;
         self.mark_dead_letter(dead_letter_ids).await?;
-        Ok(())
+        // 测试替身没有跨实例竞争，始终视为已提交。
+        Ok(true)
     }
     /// See [`get_user_stats`].
     async fn get_user_stats(&self, user_id: &str) -> Result<BurnStatsRow, sqlx::Error>;
@@ -291,6 +300,16 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     ) -> Result<BurnEventRegistryRow, sqlx::Error>;
     /// See [`get_burn_event`].
     async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error>;
+    /// 批量读取焚毁登记行。默认实现逐条回退，Postgres 实现用一次 `= ANY($1)` 覆盖。
+    async fn get_burn_events_batch(&self, event_ids: &[String]) -> Result<Vec<BurnEventRegistryRow>, sqlx::Error> {
+        let mut rows = Vec::with_capacity(event_ids.len());
+        for event_id in event_ids {
+            if let Some(row) = self.get_burn_event(event_id).await? {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
     /// See [`set_burn_event_state`].
     async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error>;
     /// See [`add_burn_media`].

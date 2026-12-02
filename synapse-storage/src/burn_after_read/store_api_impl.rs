@@ -97,7 +97,7 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         processed_ids: &[i64],
         jobs: &[BurnRedactionJobSpec],
         dead_letter_ids: &[i64],
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<bool, sqlx::Error> {
         self.finalize_expired_batch(log_entries, processed_ids, jobs, dead_letter_ids).await
     }
 
@@ -125,6 +125,10 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
 
     async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
         self.get_burn_event(event_id).await
+    }
+
+    async fn get_burn_events_batch(&self, event_ids: &[String]) -> Result<Vec<BurnEventRegistryRow>, sqlx::Error> {
+        self.get_burn_events_batch(event_ids).await
     }
 
     async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {

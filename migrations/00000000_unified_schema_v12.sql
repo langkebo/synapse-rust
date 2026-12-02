@@ -3823,7 +3823,20 @@ CREATE INDEX IF NOT EXISTS idx_media_callbacks_type_enabled ON media_callbacks(c
 
 -- Burn after read
 CREATE INDEX IF NOT EXISTS idx_burn_pending_delete_ts ON burn_after_read_pending(delete_ts) WHERE is_processed = FALSE AND is_dead_letter = FALSE;
+-- P2-7：房间级开关读取按 `room_id ORDER BY updated_ts DESC LIMIT 1`，PK 是
+-- `(user_id, room_id)`，无法服务「只按 room_id」的查询。
+CREATE INDEX IF NOT EXISTS idx_burn_settings_room_updated ON burn_after_read_settings(room_id, updated_ts DESC);
+-- P2-8：历史清理分别删除「已处理」与「dead-letter」两类行，各自的 partial 索引
+-- 让 `WHERE ... delete_ts < $1 ORDER BY delete_ts, id LIMIT` 走索引而不是全表扫描。
+CREATE INDEX IF NOT EXISTS idx_burn_pending_processed_delete
+    ON burn_after_read_pending(delete_ts, id)
+    WHERE is_processed = TRUE AND is_dead_letter = FALSE;
+CREATE INDEX IF NOT EXISTS idx_burn_pending_dead_letter_delete
+    ON burn_after_read_pending(delete_ts, id)
+    WHERE is_dead_letter = TRUE;
 CREATE INDEX IF NOT EXISTS idx_burn_log_user ON burn_after_read_log(user_id);
+-- P2-8：日志保留期清理按 `burned_ts, id` 分批删除。
+CREATE INDEX IF NOT EXISTS idx_burn_log_burned_ts ON burn_after_read_log(burned_ts, id);
 -- `log_burned_event_batch` issues `ON CONFLICT (user_id, event_id) DO NOTHING`
 -- (`synapse-storage/src/burn_after_read.rs`), so the arbiter index is REQUIRED:
 -- without it PostgreSQL rejects the statement with 42P10 ("there is no unique or

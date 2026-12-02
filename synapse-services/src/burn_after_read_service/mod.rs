@@ -33,9 +33,8 @@ pub use pipeline::BurnRedactionPipeline;
 pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;
 
-/// Consecutive sweep failures after which a pending burn row is parked as
-/// a dead letter instead of being retried forever.
-const BURN_MAX_RETRY: i32 = 5;
+/// 历史清理单批删除行数，与存储层 `BURN_PURGE_BATCH` 保持一致。
+const BURN_PURGE_BATCH: u64 = 5_000;
 
 /// Burn delay used when neither the request nor the reader's stored default
 /// specifies one.

@@ -50,10 +50,14 @@ impl BurnAfterReadService {
     ///
     /// 准入判定收敛在服务层：不满足「1:1 私密好友 + 已加密」时按「未启用」返回
     /// `None`，避免 handler 各自调用 `ensure_burn_eligible` 再决定是否掩码。
+    ///
+    /// 只有「无权限」才掩码为 `None`；数据库等内部错误必须原样上抛（P2-12），
+    /// 否则一次 DB 故障会被客户端误读成「该房间未开启焚毁」。
     pub async fn get_effective_burn_settings(&self, room_id: &str, user_id: &str) -> ApiResult<Option<BurnSettings>> {
         match self.ensure_burn_eligible(room_id, user_id).await {
             Ok(()) => self.get_burn_settings(room_id).await,
-            Err(_) => Ok(None),
+            Err(e) if e.is_forbidden() => Ok(None),
+            Err(e) => Err(e),
         }
     }
 

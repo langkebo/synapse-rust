@@ -2194,7 +2194,12 @@ BASELINE_DYNAMIC_PRODUCTION=110
 BASELINE_DYNAMIC_TEST_INFRA=858
 BASELINE_STATIC=1396
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1356
+SQLX_CACHE_ENTRIES=1357
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1356 → 1357（净 +1）：焚毁管道收敛批移除 4 条旧查询
+     （`burn_after_read_pending` 全表读、两条 `burn_after_read_log` 清理、旧的过期
+     pending 删除），新增 5 条（批量登记读 `burn_events WHERE event_id = ANY($1)`、
+     三条带 CTE/`MATERIALIZED` 锁的清理与日志查询、重建的 pending 读）。
+     production / test / static 三项棘轮不变。 -->
 <!-- 2026-12-02: `burn_after_read/registry.rs` 的 4 处认领/完成/重试/入队查询由运行时
      `sqlx::query(` 改为 `query!` / `query_scalar!` 静态宏：production 114 → 110、
      static 1392 → 1396、SQLX_CACHE_ENTRIES 1352 → 1356（4 条新缓存一一对应）。

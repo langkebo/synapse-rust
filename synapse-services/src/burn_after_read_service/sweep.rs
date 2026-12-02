@@ -17,9 +17,6 @@ impl BurnAfterReadService {
             return Ok(Vec::new());
         }
 
-        // Snapshot the retry counters before the rows are re-collected, so the
-        // failure path can decide which rows have exhausted their budget.
-        let retry_snapshot: Vec<(i64, i32)> = expired_rows.iter().map(|r| (r.id, r.retry_count)).collect();
         let expired: Vec<BurnEvent> = expired_rows
             .iter()
             .map(|r| BurnEvent {
@@ -35,14 +32,40 @@ impl BurnAfterReadService {
             .collect();
 
         // Resolve every event's original author *before* touching the queue.
-        // Rows whose author cannot be resolved are no longer silently skipped
-        // after being marked processed (P0-2): they are parked as dead letters
-        // so the loss is observable and can be compensated.
+        // Rows whose author cannot be resolved are not silently skipped after
+        // being marked processed (P0-2): they are parked as dead letters so the
+        // loss is observable and can be compensated.
+        //
+        // 作者解析先做一次批量查询（`= ANY($1)`），只有登记表里缺失的老数据才
+        // 回退逐条读事件，避免积压时每行 2 次串行往返（P1-2）。
+        let event_ids: Vec<String> = expired.iter().map(|r| r.event_id.clone()).collect();
+        let mut registry_senders: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        match self.storage.get_burn_events_batch(&event_ids).await {
+            Ok(rows) => {
+                for row in rows {
+                    registry_senders.insert(row.event_id, row.sender);
+                }
+            }
+            Err(e) => {
+                ::tracing::warn!(
+                    error = %e,
+                    count = event_ids.len(),
+                    "批量读取焚毁登记表失败，回退逐事件解析作者"
+                );
+            }
+        }
+
         let mut processed_ids: Vec<i64> = Vec::with_capacity(expired.len());
         let mut jobs: Vec<BurnRedactionJobSpec> = Vec::with_capacity(expired.len());
         let mut dead_letter_ids: Vec<i64> = Vec::new();
+        // 审计日志只为真正入队的行写；dead-letter 行不是「已焚毁」（P1-6）。
+        let mut log_entries: Vec<(String, String, String, i64)> = Vec::with_capacity(expired.len());
         for row in &expired {
-            match self.resolve_redaction_author(row).await {
+            let sender = match registry_senders.get(&row.event_id) {
+                Some(sender) => Some(sender.clone()),
+                None => self.resolve_author_from_event(row).await,
+            };
+            match sender {
                 Some(sender) => {
                     processed_ids.push(row.id);
                     jobs.push(BurnRedactionJobSpec {
@@ -51,6 +74,7 @@ impl BurnAfterReadService {
                         sender,
                         due_ts: now,
                     });
+                    log_entries.push((row.user_id.clone(), row.room_id.clone(), row.event_id.clone(), now));
                 }
                 None => {
                     ::tracing::warn!(
@@ -63,54 +87,48 @@ impl BurnAfterReadService {
             }
         }
 
-        let log_entries: Vec<(String, String, String, i64)> =
-            expired.iter().map(|r| (r.user_id.clone(), r.room_id.clone(), r.event_id.clone(), now)).collect();
-
         // Finalize the batch as one unit: audit log + redaction-job enqueue +
         // mark processed + dead-letter. The Postgres store commits all four in
         // a single data-modifying CTE statement, so a crash or error cannot
         // leave a row marked processed without its redaction intent (P0-1);
         // test doubles fall back to the same idempotent sequence.
-        if let Err(e) = self.storage.finalize_expired_batch(&log_entries, &processed_ids, &jobs, &dead_letter_ids).await
-        {
-            ::tracing::error!(
-                error = %e,
-                count = expired.len(),
-                "Failed to finalize expired burn batch; rows stay unprocessed and the next sweep retries"
-            );
-            self.record_sweep_failure(&retry_snapshot, &e).await;
-            return Ok(expired);
+        match self.storage.finalize_expired_batch(&log_entries, &processed_ids, &jobs, &dead_letter_ids).await {
+            Ok(true) => {}
+            Ok(false) => {
+                // 另一个实例持有全局 sweep 锁：本轮空转，不计指标也不重试。
+                ::tracing::info!(count = expired.len(), "另一个实例持有焚毁 sweep 锁，本轮跳过");
+                return Ok(Vec::new());
+            }
+            Err(e) => {
+                ::tracing::error!(
+                    error = %e,
+                    count = expired.len(),
+                    "Failed to finalize expired burn batch; rows stay unprocessed and the next sweep retries"
+                );
+                // 瞬时数据库错误不消耗重试预算、也不转 dead-letter（P1-3）：
+                // 只有「作者确实不存在」才走 dead-letter，见上面的解析分支。
+                self.record_sweep_failure(&processed_ids, &dead_letter_ids, &e).await;
+                return Ok(expired);
+            }
         }
 
         if !dead_letter_ids.is_empty() {
             ::tracing::warn!(count = dead_letter_ids.len(), "焚毁行因找不到原作者被转入 dead-letter，需人工补偿");
         }
 
-        // 只统计真正落库成功的条数：失败行会在下一轮重试，避免重复计数。
+        // 只统计真正落库成功的条数：失败/空转不计，避免指标虚高。
         if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
-            metrics.burn.record_sweep_expired(expired.len());
+            metrics.burn.record_sweep_expired(processed_ids.len());
         }
 
         Ok(expired)
     }
 
-    /// Resolve the original author of an expired event.
+    /// 从事件本身兜底解析原作者（老数据没有 `burn_events` 登记行时）。
     ///
-    /// Prefers the `burn_events` registry (written at send/track time). Falls
-    /// back to reading the event itself for legacy rows registered before the
-    /// registry existed. Returns `None` when neither source can produce a
-    /// sender — the caller must park the row instead of guessing, because using
-    /// the reader as the redaction sender would let a reader redact someone
-    /// else's message.
-    async fn resolve_redaction_author(&self, row: &BurnEvent) -> Option<String> {
-        match self.storage.get_burn_event(&row.event_id).await {
-            Ok(Some(registry)) => return Some(registry.sender),
-            Ok(None) => {}
-            Err(e) => {
-                ::tracing::warn!(error = %e, event_id = %row.event_id, "无法读取焚毁登记表，尝试从事件兜底取作者");
-            }
-        }
-
+    /// 返回 `None` 表示既没有登记也没有可用事件：调用方必须把行转入
+    /// dead-letter，而不是猜一个作者（否则读者可撤回他人消息）。
+    async fn resolve_author_from_event(&self, row: &BurnEvent) -> Option<String> {
         let reader = self.event_reader.as_ref()?;
         match reader.get_event(&row.room_id, &row.event_id).await {
             Ok(Some(event)) => event.get("sender").and_then(|v| v.as_str()).map(str::to_owned),
@@ -122,40 +140,20 @@ impl BurnAfterReadService {
         }
     }
 
-    /// Record a failed sweep attempt for `rows`: bump `retry_count` on every
-    /// row and park the ones that reached [`BURN_MAX_RETRY`] as dead letters.
-    ///
-    /// Best-effort by design: if the bookkeeping write itself fails we log it
-    /// and let the next sweep try again, because leaving the rows unprocessed
-    /// is already the safe state (they will simply be retried).
-    async fn record_sweep_failure(&self, rows: &[(i64, i32)], error: &sqlx::Error) {
-        let all_ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
-        let dead_ids: Vec<i64> =
-            rows.iter().filter(|(_, retry_count)| retry_count + 1 >= BURN_MAX_RETRY).map(|(id, _)| *id).collect();
-
+    /// 记录一次 finalize 失败：只累加 `retry_count`/`last_error` 供观测，
+    /// **不再**据此把行转 dead-letter（P1-3）。行保持未处理，下个 tick 重试。
+    async fn record_sweep_failure(&self, processed_ids: &[i64], dead_letter_ids: &[i64], error: &sqlx::Error) {
+        let mut all_ids = processed_ids.to_vec();
+        all_ids.extend_from_slice(dead_letter_ids);
+        if all_ids.is_empty() {
+            return;
+        }
         if let Err(e) = self.storage.increment_retry_count(&all_ids, &error.to_string()).await {
             ::tracing::error!(
                 error = %e,
                 count = all_ids.len(),
                 "Failed to increment burn retry counters; rows stay unprocessed"
             );
-            return;
-        }
-
-        if !dead_ids.is_empty() {
-            if let Err(e) = self.storage.mark_dead_letter(&dead_ids).await {
-                ::tracing::error!(
-                    error = %e,
-                    count = dead_ids.len(),
-                    "Failed to move exhausted burn rows to dead letter; they will be retried next sweep"
-                );
-            } else {
-                ::tracing::warn!(
-                    count = dead_ids.len(),
-                    max_retry = BURN_MAX_RETRY,
-                    "Burn rows exhausted their retry budget and were moved to dead letter"
-                );
-            }
         }
     }
 
@@ -178,16 +176,33 @@ impl BurnAfterReadService {
         let pending_cutoff = now - BURN_PENDING_RETENTION_MS;
         let log_cutoff = now - BURN_LOG_RETENTION_MS;
 
-        let purged_pending = self
-            .storage
-            .purge_processed_burns(pending_cutoff)
-            .await
-            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
-        let purged_log = self
-            .storage
-            .purge_burn_log(log_cutoff)
-            .await
-            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
+        // 存储层按批删除（见 `BURN_PURGE_BATCH`）；这里持续取批直到清零，
+        // 既避免单条大 DELETE 长时间持锁，也保证积压能在一轮内清完。
+        let mut purged_pending = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_processed_burns(pending_cutoff)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
+            purged_pending += batch;
+            if batch < BURN_PURGE_BATCH {
+                break;
+            }
+        }
+
+        let mut purged_log = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_burn_log(log_cutoff)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
+            purged_log += batch;
+            if batch < BURN_PURGE_BATCH {
+                break;
+            }
+        }
 
         Ok((purged_pending, purged_log))
     }
@@ -217,48 +232,74 @@ impl BurnAfterReadService {
                         break;
                     }
                     _ = interval.tick() => {
-                        if let Err(e) = pipeline.sweep_expired().await {
-                            ::tracing::error!(error = %e, "Burn processor error");
-                        }
-                        // 到期 sweep 入队后立刻在同一 tick 执行 redaction，
-                        // 让「到期 → 撤回」延迟不超过一个 5s 周期。
-                        match pipeline.run_jobs().await {
-                            Ok(redacted) if redacted > 0 => {
-                                ::tracing::info!(count = redacted, "Burn redaction pass redacted events");
+                        // 把一轮三阶段包进 catch_unwind：任一阶段 panic 只丢这一轮，
+                        // 外层监督循环继续存活，下个 tick 自动重试（P2-9）。
+                        let pass = std::panic::AssertUnwindSafe(async {
+                            if shutdown.is_cancelled() {
+                                return;
                             }
-                            Ok(_) => {}
-                            Err(e) => {
-                                ::tracing::error!(error = %e, "Burn redaction error");
+                            if let Err(e) = pipeline.sweep_expired().await {
+                                ::tracing::error!(error = %e, "Burn processor error");
                             }
-                        }
-                        // 宽限期已过的撤回事件在这里清理无引用媒体。
-                        match pipeline.purge_media().await {
-                            Ok(purged) if purged > 0 => {
-                                ::tracing::info!(count = purged, "Burn media purge pass processed events");
+                            if shutdown.is_cancelled() {
+                                return;
                             }
-                            Ok(_) => {}
-                            Err(e) => {
-                                ::tracing::error!(error = %e, "Burn media purge error");
+                            // 到期 sweep 入队后立刻在同一 tick 执行 redaction，
+                            // 让「到期 → 撤回」延迟不超过一个 5s 周期。
+                            match pipeline.run_jobs().await {
+                                Ok(redacted) if redacted > 0 => {
+                                    ::tracing::info!(count = redacted, "Burn redaction pass redacted events");
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    ::tracing::error!(error = %e, "Burn redaction error");
+                                }
                             }
+                            if shutdown.is_cancelled() {
+                                return;
+                            }
+                            // 宽限期已过的撤回事件在这里清理无引用媒体。
+                            match pipeline.purge_media().await {
+                                Ok(purged) if purged > 0 => {
+                                    ::tracing::info!(count = purged, "Burn media purge pass processed events");
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    ::tracing::error!(error = %e, "Burn media purge error");
+                                }
+                            }
+                        });
+                        if futures::FutureExt::catch_unwind(pass).await.is_err() {
+                            ::tracing::error!(
+                                "Burn processor pass panicked；已捕获，监督循环将在下个 tick 重试"
+                            );
                         }
                     }
                     _ = purge_interval.tick() => {
-                        match service.purge_history().await {
-                            Ok((purged_pending, purged_log)) if purged_pending > 0 || purged_log > 0 => {
-                                ::tracing::info!(
-                                    purged_pending,
-                                    purged_log,
-                                    "Purged expired burn-after-read history"
-                                );
+                        let pass = std::panic::AssertUnwindSafe(async {
+                            match service.purge_history().await {
+                                Ok((purged_pending, purged_log)) if purged_pending > 0 || purged_log > 0 => {
+                                    ::tracing::info!(
+                                        purged_pending,
+                                        purged_log,
+                                        "Purged expired burn-after-read history"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    ::tracing::error!(error = %e, "Burn history purge error");
+                                }
                             }
-                            Ok(_) => {}
-                            Err(e) => {
-                                ::tracing::error!(error = %e, "Burn history purge error");
-                            }
+                        });
+                        if futures::FutureExt::catch_unwind(pass).await.is_err() {
+                            ::tracing::error!("Burn history purge pass panicked；已捕获，下轮重试");
                         }
                     }
                 }
             }
+            // 正常退出（或 select 分支结束）都复位，允许之后重新启动（P2-9）。
+            service.processor_state.write().await.is_running = false;
+            ::tracing::info!("Burn-after-read processor loop exited; is_running reset");
         });
 
         ::tracing::info!(

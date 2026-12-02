@@ -330,10 +330,10 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // B7/B9 合入基线时（`8edc4113f`）漏同步本常量，本次一并纠正。
 // 2026-12-02（B10：阅后即焚三表 `burn_events` / `burn_event_media` /
 // `burn_redaction_jobs` 与索引合入基线）：baseline 265522 → 266662 字节 ⇒
-// 按 R10 第①条独立复算 FNV-1a 64 得 `8c3fc0d4724d1241`。
+// 按 R10 第①条独立复算 FNV-1a 64 得 `400226b38a171683`。
 // 自检：复算改动前的 `HEAD:migrations/…v12.sql`（265522 字节）得 `f159b11a69fdbdc2`
 // 与当时的常量一致；`f0666099` 合入三表时漏同步本常量，本次一并纠正。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "8c3fc0d4724d1241";
+const EXPECTED_BASELINE_FINGERPRINT: &str = "400226b38a171683";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
@@ -1079,7 +1079,7 @@ fn prepare_isolated_test_pool_does_not_use_the_runtime_initializer() {
 ///
 /// The template schema name is `test_isolation_template_<FNV-1a 64 of the
 /// baseline string>`. The v12-only input hashes to the constant below
-/// (`8c3fc0d4724d1241`). Extra text — a leading or trailing separator, an
+/// (`400226b38a171683`). Extra text — a leading or trailing separator, an
 /// additional `include_str!`, a pointer at a different migration — changes the
 /// hash and silently builds a *second* full template, so the suite pays the whole
 /// baseline rebuild again while believing it is sharing a template. Historical

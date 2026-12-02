@@ -228,13 +228,34 @@ async fn maybe_schedule_burn_on_read(
         }
     };
 
-    if let Err(e) = ctx.burn_after_read.schedule_burn(user_id, room_id, event_id, burn_after_ms).await {
-        ::tracing::warn!(
-            error = %e,
-            room_id,
-            event_id,
-            "read receipt landed but burn scheduling failed; will retry on next receipt/sweep"
-        );
+    // P1-5：调度失败不能只打一行日志——sweep 只处理已存在的 pending 行，
+    // 不会反查「已读未登记」的消息。这里对瞬时 DB 错误做有限次重试，
+    // 覆盖抖动；仍失败则升级为 error，提示需要人工补偿。
+    // 重试之间只让出调度权（不睡固定窗口）：读回执是请求内路径，
+    // 固定 sleep 既拖慢响应又是 flake 源。
+    const BURN_SCHEDULE_MAX_ATTEMPTS: u32 = 3;
+    for attempt in 0..BURN_SCHEDULE_MAX_ATTEMPTS {
+        match ctx.burn_after_read.schedule_burn(user_id, room_id, event_id, burn_after_ms).await {
+            Ok(_) => return,
+            Err(e) if attempt + 1 < BURN_SCHEDULE_MAX_ATTEMPTS => {
+                ::tracing::warn!(
+                    error = %e,
+                    attempt,
+                    room_id,
+                    event_id,
+                    "read receipt landed but burn scheduling failed; retrying"
+                );
+                tokio::task::yield_now().await;
+            }
+            Err(e) => {
+                ::tracing::error!(
+                    error = %e,
+                    room_id,
+                    event_id,
+                    "burn scheduling failed after retries; this message will not count down until another receipt or manual compensation"
+                );
+            }
+        }
     }
 }
 

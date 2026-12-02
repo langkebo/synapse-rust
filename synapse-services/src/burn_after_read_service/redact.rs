@@ -75,12 +75,25 @@ impl BurnAfterReadService {
 
             match redactor.redact_as_author(&job.room_id, &job.event_id, &job.sender).await {
                 Ok(()) => {
+                    // 状态推进失败时**不能**把 job 标完成（P1-4）：`burn_events`
+                    // 仍是 `sent`，媒体宽限期清理就永远不会认领它。这里把 job
+                    // 交回重试队列，由重试预算决定后续是否转 `failed`。
                     if let Err(e) = self.storage.set_burn_event_state(&job.event_id, "redacted").await {
                         ::tracing::error!(
                             error = %e,
                             event_id = %job.event_id,
-                            "Redacted the event but failed to mark the registry state"
+                            job_id = job.id,
+                            "Redacted the event but failed to mark the registry state; job will be retried"
                         );
+                        record_redaction_metric("state_write_failure");
+                        if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
+                            ::tracing::error!(
+                                error = %store_err,
+                                job_id = job.id,
+                                "Failed to record redaction state-write failure"
+                            );
+                        }
+                        continue;
                     }
                     if let Err(e) = self.storage.finish_redaction_job(job.id).await {
                         ::tracing::error!(error = %e, job_id = job.id, "Failed to finish redaction job");

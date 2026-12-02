@@ -66,6 +66,24 @@ impl BurnAfterReadStorage {
         .await
     }
 
+    /// 批量读取焚毁登记行，供到期扫描一次性解析整批作者，避免逐行 N+1。
+    pub async fn get_burn_events_batch(&self, event_ids: &[String]) -> Result<Vec<BurnEventRegistryRow>, sqlx::Error> {
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as!(
+            BurnEventRegistryRow,
+            r"
+            SELECT event_id, room_id, sender, ttl_ms, state, created_at
+            FROM burn_events
+            WHERE event_id = ANY($1)
+            ",
+            event_ids,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
     /// See [`set_burn_event_state`].
     pub async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {
         if !BURN_EVENT_STATES.contains(&state) {

@@ -106,14 +106,28 @@ impl BurnAfterReadStorage {
     }
 
     /// See [`purge_processed_burns`].
+    ///
+    /// 分批删除（每批最多 [`BURN_PURGE_BATCH`] 行），避免小时级清理在积压时
+    /// 对大表做一次全量 DELETE 长时间持锁。调用方循环直到返回 0。
     pub async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         let result = sqlx::query!(
             r"
+            WITH doomed AS (
+                SELECT id FROM burn_after_read_pending
+                WHERE is_dead_letter = FALSE AND is_processed = TRUE AND delete_ts < $1
+                ORDER BY delete_ts ASC, id ASC
+                LIMIT $2
+            ), doomed_dead AS (
+                SELECT id FROM burn_after_read_pending
+                WHERE is_dead_letter = TRUE AND delete_ts < $1
+                ORDER BY delete_ts ASC, id ASC
+                LIMIT $2
+            )
             DELETE FROM burn_after_read_pending
-            WHERE (is_processed = TRUE OR is_dead_letter = TRUE)
-              AND delete_ts < $1
+            WHERE id IN (SELECT id FROM doomed UNION ALL SELECT id FROM doomed_dead)
             ",
             cutoff_ts,
+            BURN_PURGE_BATCH,
         )
         .execute(&*self.pool)
         .await?;
@@ -122,10 +136,24 @@ impl BurnAfterReadStorage {
     }
 
     /// See [`purge_burn_log`].
+    ///
+    /// 同样分批：`burned_ts` 有索引，删除按 `id` 定界以控制单次扫描行数。
     pub async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query!("DELETE FROM burn_after_read_log WHERE burned_ts < $1", cutoff_ts)
-            .execute(&*self.pool)
-            .await?;
+        let result = sqlx::query!(
+            r"
+            DELETE FROM burn_after_read_log
+            WHERE id IN (
+                SELECT id FROM burn_after_read_log
+                WHERE burned_ts < $1
+                ORDER BY burned_ts ASC, id ASC
+                LIMIT $2
+            )
+            ",
+            cutoff_ts,
+            BURN_PURGE_BATCH,
+        )
+        .execute(&*self.pool)
+        .await?;
 
         Ok(result.rows_affected())
     }
@@ -143,8 +171,10 @@ impl BurnAfterReadStorage {
               AND is_processed = FALSE
               AND is_dead_letter = FALSE
             ORDER BY delete_ts ASC, id ASC
+            LIMIT $2
             ",
             now_ms,
+            BURN_SWEEP_BATCH,
         )
         .fetch_all(&*self.pool)
         .await?;
@@ -232,7 +262,7 @@ impl BurnAfterReadStorage {
         processed_ids: &[i64],
         jobs: &[BurnRedactionJobSpec],
         dead_letter_ids: &[i64],
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<bool, sqlx::Error> {
         let log_user_ids: Vec<String> = log_entries.iter().map(|e| e.0.clone()).collect();
         let log_room_ids: Vec<String> = log_entries.iter().map(|e| e.1.clone()).collect();
         let log_event_ids: Vec<String> = log_entries.iter().map(|e| e.2.clone()).collect();
@@ -245,18 +275,23 @@ impl BurnAfterReadStorage {
         let dead_letters: Vec<i64> = dead_letter_ids.to_vec();
         let created_at = current_timestamp_millis();
 
-        // 数据修改型 CTE：最终 `SELECT` 只为让语句可静态校验，结果丢弃。
-        let _done = sqlx::query_scalar!(
+        // 数据修改型 CTE：`lock` 决定本次是否真的写入（多实例去重），
+        // 最终 `SELECT` 回传该布尔值，调用方据此决定是否计入指标。
+        let committed = sqlx::query_scalar!(
             r"
-            WITH logged AS (
+            WITH lock AS MATERIALIZED (
+                SELECT pg_try_advisory_xact_lock($12) AS acquired
+            ), logged AS (
                 INSERT INTO burn_after_read_log (user_id, room_id, event_id, burned_ts)
                 SELECT u, r, e, t
                 FROM UNNEST($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(u, r, e, t)
+                WHERE (SELECT acquired FROM lock)
                 ON CONFLICT (user_id, event_id) DO NOTHING
             ), jobs AS (
                 INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, created_at)
                 SELECT e, r, s, d, $5
                 FROM UNNEST($6::text[], $7::text[], $8::text[], $9::bigint[]) AS x(e, r, s, d)
+                WHERE (SELECT acquired FROM lock)
                 ON CONFLICT (event_id) DO NOTHING
             ), finalized AS (
                 UPDATE burn_after_read_pending p
@@ -267,9 +302,11 @@ impl BurnAfterReadStorage {
                         THEN COALESCE(p.last_error, '') || ' [moved to dead-letter]'
                         ELSE p.last_error
                     END
-                WHERE (p.id = ANY($10) OR p.id = ANY($11)) AND p.is_processed = FALSE
+                WHERE (p.id = ANY($10) OR p.id = ANY($11))
+                  AND p.is_processed = FALSE
+                  AND (SELECT acquired FROM lock)
             )
-            SELECT 1 AS done
+            SELECT COALESCE((SELECT acquired FROM lock), FALSE) AS committed
             ",
             &log_user_ids,
             &log_room_ids,
@@ -282,9 +319,10 @@ impl BurnAfterReadStorage {
             &job_due_ts,
             &processed,
             &dead_letters,
+            BURN_SWEEP_ADVISORY_KEY,
         )
-        .fetch_optional(&*self.pool)
+        .fetch_one(&*self.pool)
         .await?;
-        Ok(())
+        Ok(committed.unwrap_or(false))
     }
 }

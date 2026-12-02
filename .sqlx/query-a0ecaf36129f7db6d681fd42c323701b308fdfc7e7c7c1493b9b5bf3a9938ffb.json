@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH lock AS MATERIALIZED (\n                SELECT pg_try_advisory_xact_lock($12) AS acquired\n            ), logged AS (\n                INSERT INTO burn_after_read_log (user_id, room_id, event_id, burned_ts)\n                SELECT u, r, e, t\n                FROM UNNEST($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(u, r, e, t)\n                WHERE (SELECT acquired FROM lock)\n                ON CONFLICT (user_id, event_id) DO NOTHING\n            ), jobs AS (\n                INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, created_at)\n                SELECT e, r, s, d, $5\n                FROM UNNEST($6::text[], $7::text[], $8::text[], $9::bigint[]) AS x(e, r, s, d)\n                WHERE (SELECT acquired FROM lock)\n                ON CONFLICT (event_id) DO NOTHING\n            ), finalized AS (\n                UPDATE burn_after_read_pending p\n                SET is_processed = (p.id = ANY($10)),\n                    is_dead_letter = (p.id = ANY($11)),\n                    last_error = CASE\n                        WHEN p.id = ANY($11)\n                        THEN COALESCE(p.last_error, '') || ' [moved to dead-letter]'\n                        ELSE p.last_error\n                    END\n                WHERE (p.id = ANY($10) OR p.id = ANY($11))\n                  AND p.is_processed = FALSE\n                  AND (SELECT acquired FROM lock)\n            )\n            SELECT COALESCE((SELECT acquired FROM lock), FALSE) AS committed\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "committed",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a0ecaf36129f7db6d681fd42c323701b308fdfc7e7c7c1493b9b5bf3a9938ffb"
+}

@@ -159,6 +159,7 @@ GET	/_matrix/vendor/v1/friends/suggestions	ignore	vendor-open	FriendSuggestionsQ
 GET	/_matrix/vendor/v1/keys/rotation/check	ignore	compat-alias	KeyRotationCheckParams	code comment: deliberately not deny_unknown_fields
 POST	/_matrix/vendor/v1/keys/rotation/check	ignore	compat-alias	KeyRotationCheckParams	code comment: deliberately not deny_unknown_fields
 GET	/_matrix/vendor/v1/keys/rotation/history/{device_id}	reject	already-deny	RotationHistoryQuery
+GET	/_matrix/vendor/v1/rooms/{room_id}/burn/pending	ignore	vendor-open	PendingBurnsQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/encrypted_events	ignore	vendor-open	EncryptedEventsQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/event_perspective	ignore	vendor-open	EventPerspectiveQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/members/recent	ignore	vendor-open	RoomMembersRecentQuery

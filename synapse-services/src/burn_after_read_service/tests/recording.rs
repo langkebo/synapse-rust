@@ -58,6 +58,16 @@ impl super::ports::BurnEventReader for AllowAllEventReader {
     }
 }
 
+/// 测试用事件读取端口：始终返回「事件不存在」，模拟登记表与事件图都取不到作者。
+struct MissingEventReader;
+
+#[async_trait::async_trait]
+impl super::ports::BurnEventReader for MissingEventReader {
+    async fn get_event(&self, _room_id: &str, _event_id: &str) -> synapse_common::ApiResult<Option<serde_json::Value>> {
+        Ok(None)
+    }
+}
+
 pub(super) fn make_service(
     storage: Arc<dyn synapse_storage::burn_after_read::BurnAfterReadStoreApi>,
 ) -> Arc<super::BurnAfterReadService> {
@@ -65,6 +75,17 @@ pub(super) fn make_service(
         super::BurnAfterReadService::new(storage)
             .with_eligibility(Arc::new(AllowAllEligibility))
             .with_event_reader(Arc::new(AllowAllEventReader)),
+    )
+}
+
+/// 构造一个「作者不可解析」的服务：事件读取端口返回不存在，用于验证 dead-letter 路径。
+pub(super) fn make_service_missing_author(
+    storage: Arc<dyn synapse_storage::burn_after_read::BurnAfterReadStoreApi>,
+) -> Arc<super::BurnAfterReadService> {
+    Arc::new(
+        super::BurnAfterReadService::new(storage)
+            .with_eligibility(Arc::new(AllowAllEligibility))
+            .with_event_reader(Arc::new(MissingEventReader)),
     )
 }
 

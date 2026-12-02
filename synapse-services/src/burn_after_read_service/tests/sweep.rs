@@ -54,10 +54,10 @@ async fn process_expired_burns_mark_failure_increments_retry_count() {
 }
 
 #[tokio::test]
-async fn process_expired_burns_dead_letters_row_after_max_retries() {
-    // Seed one row right at the budget edge and one with room to spare.
-    let store =
-        Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(3, BURN_MAX_RETRY - 1), pending_row(4, 0)]));
+async fn transient_finalize_failure_never_dead_letters_even_at_retry_budget() {
+    // P1-3：finalize 因 DB 抖动失败时，即便 retry_count 早已超过旧预算，
+    // 也只能累加观测计数，不能把行转 dead-letter（否则短暂故障即永久漏删）。
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(3, 100), pending_row(4, 0)]));
     store.state.lock().expect("mutex poisoned").fail_log_burned = true;
     let svc = make_service(store.clone());
 
@@ -65,23 +65,30 @@ async fn process_expired_burns_dead_letters_row_after_max_retries() {
 
     let s = store.state.lock().expect("mutex poisoned");
     assert_eq!(s.increment_retry_count_calls.len(), 1);
-    assert_eq!(s.increment_retry_count_calls[0].0, vec![3, 4], "every row in the batch is counted");
-    assert_eq!(s.mark_dead_letter_calls, vec![vec![3]], "only the exhausted row is parked");
-    let dead: Vec<i64> = s.expired_burns.iter().filter(|r| r.is_dead_letter).map(|r| r.id).collect();
-    assert_eq!(dead, vec![3]);
+    assert_eq!(s.increment_retry_count_calls[0].0, vec![3, 4], "every row in the failed batch is observed");
+    assert!(s.mark_dead_letter_calls.is_empty(), "transient DB errors must not dead-letter rows (P1-3)");
+    assert!(s.expired_burns.iter().all(|r| !r.is_dead_letter));
 }
 
 #[tokio::test]
-async fn dead_lettered_rows_are_skipped_by_later_sweeps() {
-    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(5, BURN_MAX_RETRY - 1)]));
-    store.state.lock().expect("mutex poisoned").fail_log_burned = true;
-    let svc = make_service(store.clone());
+async fn missing_author_is_dead_lettered_and_skipped_by_later_sweeps() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(5, 0)]));
+    // 登记表与事件图都取不到作者 → 只有这种情况才允许转 dead-letter。
+    let svc = make_service_missing_author(store.clone());
 
     svc.process_expired_burns().await.unwrap();
-    // Second sweep sees a dead lettered row: get_expired_burns filters it out.
+
+    {
+        let s = store.state.lock().expect("mutex poisoned");
+        assert_eq!(s.mark_dead_letter_calls, vec![vec![5]], "an unresolvable author parks the row");
+        assert!(s.log_burned_calls.is_empty(), "dead-letter rows must not be logged as burned (P1-6)");
+        assert!(s.mark_processed_calls.is_empty());
+    }
+
+    // get_expired_burns 会过滤 dead-letter 行，下一轮 sweep 不会再碰它。
     let recovered = svc.process_expired_burns().await.unwrap();
     assert!(recovered.is_empty(), "dead-lettered rows must not be retried");
 
     let s = store.state.lock().expect("mutex poisoned");
-    assert_eq!(s.increment_retry_count_calls.len(), 1, "the second sweep must not touch the dead letter");
+    assert_eq!(s.increment_retry_count_calls.len(), 0, "dead-letter is final, not a retry");
 }

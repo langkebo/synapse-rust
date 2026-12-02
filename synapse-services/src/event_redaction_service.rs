@@ -15,6 +15,9 @@ use synapse_storage::event::EventStorage;
 
 use crate::auth::RoomAuth;
 
+/// 单次级联撤回最多处理的相关事件数，防止一次请求无界扩散。
+const CASCADE_REDACT_MAX_TARGETS: usize = 500;
+
 /// Narrow service over `EventStorage`'s redaction surface.
 pub struct EventRedactionService {
     storage: Arc<EventStorage>,
@@ -133,17 +136,35 @@ impl EventRedactionService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to query related events for redaction", e))?;
 
+        // P2-14：一次级联可能牵出任意多的相关事件，既不能逐条 `get_event`
+        // （N+1），也不能无上限地把它们全部读进内存。这里设上限并批量取事件，
+        // 超出部分记告警而不是静默丢弃。
+        let mut targets = related;
+        if targets.len() > CASCADE_REDACT_MAX_TARGETS {
+            ::tracing::warn!(
+                target: "security_audit",
+                event = "cascade_redaction_truncated",
+                room_id = %room_id,
+                event_id = %event_id,
+                total = targets.len(),
+                limit = CASCADE_REDACT_MAX_TARGETS,
+                "Cascade redaction target list truncated; re-run to redact the remainder"
+            );
+            targets.truncate(CASCADE_REDACT_MAX_TARGETS);
+        }
+
+        let events_by_id = self
+            .storage
+            .get_events_map(&targets)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to load related events for redaction", e))?;
+
         let mut redacted = 0u64;
-        for target_id in related {
+        for target_id in targets {
             // The related event's sender decides whether the actor may redact it.
             // Look it up the same way the non-cascade path does; a missing row is
             // fail-closed (skip) rather than an implicit authorization.
-            let Some(target_event) = self
-                .storage
-                .get_event(&target_id)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to load related event for redaction", e))?
-            else {
+            let Some(target_event) = events_by_id.get(&target_id) else {
                 ::tracing::warn!(
                     target: "security_audit",
                     event = "cascade_redaction_target_missing",
