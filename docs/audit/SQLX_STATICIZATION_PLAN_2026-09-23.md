@@ -2191,10 +2191,15 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=111
-BASELINE_DYNAMIC_TEST_INFRA=854
-BASELINE_STATIC=1360
+BASELINE_DYNAMIC_TEST_INFRA=862
+BASELINE_STATIC=1389
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1346
+SQLX_CACHE_ENTRIES=1349
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1346 → 1349（+3），burn 媒体清理批把 4 条字面量 SQL 宏化后
+     由 `sqlx_prepare.sh` 新增缓存条目（其中 1 条与既有查询同形复用）；同时
+     BASELINE_DYNAMIC_TEST_INFRA 854 → 862（burn 夹具的 HEAD 既存漂移，本批未新增
+     测试动态站点），BASELINE_STATIC 1360 → 1389（按实测对齐，含本批 +4 静态化）。
+     详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
 <!-- 2026-12-01: SQLX_CACHE_ENTRIES 1338 → 1346（+8）：S4 新增 2 条
      （`revoke_family_tokens` 的 `SELECT new_token_hash FROM refresh_token_rotations …` 与
      `UPDATE access_tokens … WHERE id::text = ANY($1)`）；其余 6 条为 burn_after_read 表既有

@@ -260,6 +260,13 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     async fn list_burn_media(&self, event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error>;
     /// See [`count_burn_media_refs`].
     async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error>;
+    /// Remove every media reference registered for `event_id`. Called after the
+    /// event's media was cleaned up so other events' reference counts drop.
+    async fn delete_burn_media(&self, event_id: &str) -> Result<(), sqlx::Error>;
+    /// Event ids whose redaction finished at least `grace_ms` ago and whose
+    /// registry state is still `redacted`, oldest first. These are the events
+    /// whose media may now be purged.
+    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error>;
     /// Enqueue a redaction job for `event_id`. Idempotent: duplicate enqueues
     /// for the same event are ignored.
     async fn enqueue_redaction_job(

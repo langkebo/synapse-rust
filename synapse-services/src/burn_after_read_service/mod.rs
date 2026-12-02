@@ -13,6 +13,7 @@ use tokio::sync::RwLock;
 
 mod adapters;
 mod consume;
+mod media;
 mod ports;
 mod redact;
 mod settings;
@@ -22,7 +23,7 @@ mod track;
 // 准入适配器依赖好友关系（`FriendRoomService`），仅 `friends` feature 下编译。
 #[cfg(feature = "friends")]
 pub use adapters::RoomEligibilitySource;
-pub use adapters::{RoomEventReader, RoomRedactor};
+pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
 pub use ports::{evaluate_eligibility, BurnRedactionConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;
 
@@ -162,6 +163,9 @@ pub struct BurnAfterReadService {
     /// 到期 redaction 端口（B3）。单测构造为 `None`，生产装配注入，
     /// 见 [`Self::with_redactor`]。
     redactor: Option<Arc<dyn ports::BurnRedactor>>,
+    /// 媒体清理端口（B4）：redaction 宽限期结束后删除不再被引用的媒体。
+    /// 单测构造为 `None`，生产装配注入，见 [`Self::with_media_deleter`]。
+    media_deleter: Option<Arc<dyn ports::BurnMediaDeleter>>,
     /// redaction 循环运行配置。默认关闭，避免单测与未显式开启的环境改动事件图。
     redaction_config: ports::BurnRedactionConfig,
 }
@@ -175,6 +179,7 @@ impl BurnAfterReadService {
             eligibility: None,
             event_reader: None,
             redactor: None,
+            media_deleter: None,
             redaction_config: ports::BurnRedactionConfig::default(),
         }
     }
@@ -200,6 +205,12 @@ impl BurnAfterReadService {
     /// 注入 redaction 循环配置（生产装配使用，默认关闭）。
     pub fn with_redaction_config(mut self, redaction_config: ports::BurnRedactionConfig) -> Self {
         self.redaction_config = redaction_config;
+        self
+    }
+
+    /// 注入媒体清理端口（生产装配使用）。
+    pub fn with_media_deleter(mut self, media_deleter: Arc<dyn ports::BurnMediaDeleter>) -> Self {
+        self.media_deleter = Some(media_deleter);
         self
     }
 

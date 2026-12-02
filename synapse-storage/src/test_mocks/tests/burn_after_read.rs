@@ -391,6 +391,27 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             as i64)
     }
 
+    async fn delete_burn_media(&self, event_id: &str) -> Result<(), sqlx::Error> {
+        self.media.write().await.retain(|m| m.event_id != event_id);
+        Ok(())
+    }
+
+    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        let jobs = self.jobs.read().await;
+        let registry = self.registry.read().await;
+        let mut due = Vec::new();
+        for job in jobs.iter() {
+            if due.len() as i64 >= limit {
+                break;
+            }
+            let redacted = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
+            if job.state == "done" && redacted && job.created_at + grace_ms <= now_ms {
+                due.push(job.event_id.clone());
+            }
+        }
+        Ok(due)
+    }
+
     async fn enqueue_redaction_job(
         &self,
         event_id: &str,

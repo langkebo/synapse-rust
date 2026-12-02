@@ -14,11 +14,13 @@ use synapse_common::{ApiError, ApiResult};
 
 #[cfg(feature = "friends")]
 use super::ports::{BurnEligibilitySource, BurnRoomFacts};
-use super::ports::{BurnEventReader, BurnRedactor};
+use super::ports::{BurnEventReader, BurnMediaDeleter, BurnRedactor};
 use crate::event::CreateEventParams;
 #[cfg(feature = "friends")]
 use crate::friend_room_service::models::FriendRoomService;
+use crate::media_service::MediaService;
 use crate::room::RoomService;
+use sqlx::PgPool;
 
 /// `com.hula.privacy` 状态事件类型，必须与写侧
 /// `synapse-web/src/routes/room.rs` 使用同一个字符串。
@@ -160,5 +162,77 @@ impl BurnEligibilitySource for RoomEligibilitySource {
             is_mutual_friend,
             is_encrypted: summary.is_encrypted,
         })
+    }
+}
+
+/// 生产版媒体清理端口：校验 MXC 归属后删除本地文件与元数据。
+///
+/// `MediaService` 自身不持有数据库连接池，因此这里额外接收 `PgPool` 读取
+/// `media_metadata.uploader_user_id`，并在文件删除后清理对应元数据行。
+pub struct RoomMediaDeleter {
+    media_service: Arc<MediaService>,
+    pool: Arc<PgPool>,
+}
+
+impl RoomMediaDeleter {
+    /// 构造生产适配器。
+    pub fn new(media_service: Arc<MediaService>, pool: Arc<PgPool>) -> Self {
+        Self { media_service, pool }
+    }
+
+    /// 解析 `mxc://server/media_id`；格式非法或指向远端服务器时返回 `None`。
+    fn parse_local_mxc<'a>(&self, mxc_url: &'a str) -> Option<(&'a str, &'a str)> {
+        let rest = mxc_url.strip_prefix("mxc://")?;
+        let (server, media_id) = rest.split_once('/')?;
+        if server != self.media_service.server_name() || media_id.is_empty() || media_id.contains('/') {
+            return None;
+        }
+        Some((server, media_id))
+    }
+
+    async fn metadata_uploader(&self, media_id: &str) -> ApiResult<Option<String>> {
+        let uploader =
+            sqlx::query_scalar!(r#"SELECT uploader_user_id FROM media_metadata WHERE media_id = $1"#, media_id,)
+                .fetch_optional(&*self.pool)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to load media uploader", e))?;
+
+        Ok(uploader.flatten())
+    }
+}
+
+#[async_trait]
+impl BurnMediaDeleter for RoomMediaDeleter {
+    async fn media_uploader(&self, mxc_url: &str) -> ApiResult<Option<String>> {
+        let Some((_, media_id)) = self.parse_local_mxc(mxc_url) else {
+            return Ok(None);
+        };
+        self.metadata_uploader(media_id).await
+    }
+
+    async fn delete_media_if_unreferenced(&self, mxc_url: &str, uploader: &str) -> ApiResult<bool> {
+        let Some((server, media_id)) = self.parse_local_mxc(mxc_url) else {
+            return Ok(false);
+        };
+
+        // 只允许上传者本人触发的删除，避免把别人的媒体一起带走。
+        match self.metadata_uploader(media_id).await? {
+            Some(owner) if owner == uploader => {}
+            _ => return Ok(false),
+        }
+
+        match self.media_service.delete_media(server, media_id).await {
+            Ok(()) => {}
+            // 文件已不存在（例如上一轮删了一半）视为已删除，继续清理元数据。
+            Err(e) if e.is_not_found() => return Ok(false),
+            Err(e) => return Err(e),
+        }
+
+        sqlx::query!("DELETE FROM media_metadata WHERE media_id = $1", media_id)
+            .execute(&*self.pool)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to delete media metadata", e))?;
+
+        Ok(true)
     }
 }

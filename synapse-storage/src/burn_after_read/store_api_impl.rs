@@ -139,6 +139,14 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.count_burn_media_refs(url, exclude_event_id).await
     }
 
+    async fn delete_burn_media(&self, event_id: &str) -> Result<(), sqlx::Error> {
+        self.delete_burn_media(event_id).await
+    }
+
+    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        self.list_media_purge_due(grace_ms, now_ms, limit).await
+    }
+
     async fn enqueue_redaction_job(
         &self,
         event_id: &str,

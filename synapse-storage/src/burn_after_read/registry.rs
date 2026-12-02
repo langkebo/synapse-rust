@@ -155,6 +155,42 @@ impl BurnAfterReadStorage {
         Ok(count)
     }
 
+    /// See [`delete_burn_media`].
+    pub async fn delete_burn_media(&self, event_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query!("DELETE FROM burn_event_media WHERE event_id = $1", event_id).execute(&*self.pool).await?;
+
+        Ok(())
+    }
+
+    /// See [`list_media_purge_due`].
+    pub async fn list_media_purge_due(
+        &self,
+        grace_ms: i64,
+        now_ms: i64,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        // `burn_redaction_jobs.created_at` 是入队时间，与实际到期时刻只差一个
+        // sweep 周期（≤5s），因此用它作宽限期的起点足够准确。dry-run 的 job
+        // 同样是 done，但登记表不会进入 redacted，天然被排除。
+        sqlx::query_scalar!(
+            r"
+            SELECT j.event_id
+            FROM burn_redaction_jobs j
+            JOIN burn_events e ON e.event_id = j.event_id
+            WHERE j.state = 'done'
+              AND e.state = 'redacted'
+              AND j.created_at + $1 <= $2
+            ORDER BY j.created_at ASC
+            LIMIT $3
+            ",
+            grace_ms,
+            now_ms,
+            limit,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
     /// See [`enqueue_redaction_job`].
     ///
     /// Idempotent per `event_id`.

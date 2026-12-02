@@ -60,13 +60,62 @@ impl BurnAfterReadService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to register burn event", e))?;
         if !existed {
+            self.register_media_for_event(user_id, event_id, media).await?;
+        }
+        Ok(())
+    }
+
+    /// 登记客户端上报的媒体引用。
+    ///
+    /// 只接受本服务器、且 `uploader_user_id` 等于调用者的 `mxc://` 地址：
+    /// 否则客户端可以把别人的媒体挂到自己的焚毁事件上，借焚毁流程删掉它。
+    /// 非法条目跳过并告警，不让一条坏数据拒绝整次登记。
+    async fn register_media_for_event(
+        &self,
+        user_id: &str,
+        event_id: &str,
+        media: Vec<BurnMediaInput>,
+    ) -> ApiResult<()> {
+        let Some(deleter) = self.media_deleter.as_ref() else {
+            // 单测/未接线环境：保持旧行为，仅登记不校验。
+            tracing::warn!(event_id, "媒体清理端口未接线，跳过媒体归属校验");
             for item in media {
                 self.storage
                     .add_burn_media(event_id, &item.url, item.thumbnail_url.as_deref(), user_id)
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to register burn media", e))?;
             }
+            return Ok(());
+        };
+
+        for item in media {
+            if !item.url.starts_with("mxc://") {
+                tracing::warn!(event_id, url = %item.url, "跳过非 mxc:// 的焚毁媒体地址");
+                continue;
+            }
+
+            match deleter.media_uploader(&item.url).await {
+                Ok(Some(uploader)) if uploader == user_id => {}
+                Ok(Some(uploader)) => {
+                    tracing::warn!(event_id, url = %item.url, uploader = %uploader, "跳过非本人上传的焚毁媒体");
+                    continue;
+                }
+                Ok(None) => {
+                    tracing::warn!(event_id, url = %item.url, "跳过无法确认归属的焚毁媒体");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, event_id, url = %item.url, "查询焚毁媒体归属失败，跳过");
+                    continue;
+                }
+            }
+
+            self.storage
+                .add_burn_media(event_id, &item.url, item.thumbnail_url.as_deref(), user_id)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to register burn media", e))?;
         }
+
         Ok(())
     }
 }

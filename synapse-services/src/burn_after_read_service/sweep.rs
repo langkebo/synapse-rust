@@ -241,6 +241,16 @@ impl BurnAfterReadService {
                                 ::tracing::error!(error = %e, "Burn redaction error");
                             }
                         }
+                        // 宽限期已过的撤回事件在这里清理无引用媒体。
+                        match service.purge_burn_media().await {
+                            Ok(purged) if purged > 0 => {
+                                ::tracing::info!(count = purged, "Burn media purge pass processed events");
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                ::tracing::error!(error = %e, "Burn media purge error");
+                            }
+                        }
                     }
                     _ = purge_interval.tick() => {
                         match service.purge_history().await {
@@ -266,6 +276,7 @@ impl BurnAfterReadService {
             purge_interval_secs = BURN_PURGE_INTERVAL_SECS,
             redaction_enabled = self.redaction_config.enabled,
             redaction_dry_run = self.redaction_config.dry_run,
+            media_grace_ms = self.redaction_config.media_grace_ms,
             "Burn-after-read processor started"
         );
         Some(handle)

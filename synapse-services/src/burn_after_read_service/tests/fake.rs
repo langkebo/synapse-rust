@@ -139,6 +139,17 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     async fn count_burn_media_refs(&self, _url: &str, _exclude_event_id: &str) -> Result<i64, sqlx::Error> {
         Ok(0)
     }
+    async fn delete_burn_media(&self, _event_id: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn list_media_purge_due(
+        &self,
+        _grace_ms: i64,
+        _now_ms: i64,
+        _limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        Ok(Vec::new())
+    }
     async fn enqueue_redaction_job(
         &self,
         _event_id: &str,
@@ -479,6 +490,17 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
     }
     async fn count_burn_media_refs(&self, _url: &str, _exclude_event_id: &str) -> Result<i64, sqlx::Error> {
         Ok(0)
+    }
+    async fn delete_burn_media(&self, _event_id: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+    async fn list_media_purge_due(
+        &self,
+        _grace_ms: i64,
+        _now_ms: i64,
+        _limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        Ok(Vec::new())
     }
     async fn enqueue_redaction_job(
         &self,

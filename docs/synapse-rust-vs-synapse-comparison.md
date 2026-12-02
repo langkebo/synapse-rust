@@ -86,7 +86,7 @@
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,344 个 `.rs` / 545,243 行**（`git ls-files '*.rs' \| xargs cat \| wc -l`） |
+| 代码规模 | 未在本轮测量 | **1,355 个 `.rs` / 545,718 行**（`git ls-files '*.rs' \| xargs cat \| wc -l`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -840,7 +840,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 门禁 | 结果 |
 | --- | --- |
-| `check_doc_metrics.py` | OK（测试文件 407 个，其中 `.rs` 319 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等 41 处内联数字） |
+| `check_doc_metrics.py` | OK（测试文件 408 个，其中 `.rs` 320 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等 41 处内联数字） |
 | `doc_credibility_guard_tests` | 20/20 通过（路径存在 / 计数一致 / 过期声明已划线） |
 | `check_doc_spelling.sh` | 0 未知词 |
 | `check_sqlx_dynamic_ratio.sh` | OK（production 108 ≤ 108、test 853 ≤ 853、static 1375 ≥ 1360） |
@@ -849,8 +849,8 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 维度 | 数值 |
 | --- | --- |
-| 测试文件数 | 407 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 319 个） |
-| 测试分层 | 4 层：`tests/unit`(137 文件) + `tests/integration`(171) + `tests/e2e`(3) + `tests/performance`(5) |
+| 测试文件数 | 408 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 320 个） |
+| 测试分层 | 4 层：`tests/unit`(137 文件) + `tests/integration`(172) + `tests/e2e`(3) + `tests/performance`(5) |
 
 > 这两行的数字由 `scripts/ci/check_doc_metrics.py` 校验，改动测试结构时同步更新。
 > 同脚本还锚定了 §3.1 的 `.rs` 总行数与 §10.1 P4-1 的 `config/mod.rs` 行数；

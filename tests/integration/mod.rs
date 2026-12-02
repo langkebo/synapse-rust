@@ -91,6 +91,7 @@ mod api_worker_heartbeat_stats_tests;
 mod api_worker_replication_auth_tests;
 mod api_worker_surface_gate_tests;
 mod api_worker_topology_tests;
+mod burn_media_tests;
 mod cache_tests;
 mod cleanup_tests;
 #[path = "../common/mod.rs"]

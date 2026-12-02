@@ -1,0 +1,106 @@
+//! 焚毁事件的媒体清理。
+//!
+//! Redaction 只移除事件内容，媒体文件仍留在磁盘上。这里在 `media_grace_ms`
+//! 宽限期结束后逐个事件清理：只有当没有任何其它事件仍引用同一 `mxc://` 时
+//! 才真正删除文件，否则只解除当前事件自己的引用登记。
+
+use super::*;
+
+/// 单轮最多处理的事件数，避免一次 tick 长时间占用后台循环。
+const BURN_MEDIA_PURGE_BATCH: i64 = 50;
+
+impl BurnAfterReadService {
+    /// 清理 `event_id` 登记的媒体引用，返回是否真的删除了文件。
+    ///
+    /// 无论文件是否被删除，只要处理过程中没有错误，都会移除本事件的媒体登记
+    /// 并把登记表状态推进到 `media_purged`：其它事件仍引用同一 URL 时，文件
+    /// 保留给它们，但本事件不会再被重复扫描。
+    pub async fn purge_event_media(&self, event_id: &str) -> ApiResult<bool> {
+        let Some(deleter) = self.media_deleter.as_ref() else {
+            ::tracing::warn!(event_id, "媒体清理端口未注入，跳过");
+            return Ok(false);
+        };
+
+        let rows = self
+            .storage
+            .list_burn_media(event_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list burn media", e))?;
+
+        if rows.is_empty() {
+            self.mark_media_purged(event_id).await;
+            return Ok(false);
+        }
+
+        let mut deleted = false;
+        let mut failed = false;
+        for row in &rows {
+            let refs = self
+                .storage
+                .count_burn_media_refs(&row.media_url, event_id)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to count burn media refs", e))?;
+            if refs > 0 {
+                // 其它事件还在引用：文件留给它们，仅解除本事件的登记。
+                continue;
+            }
+
+            match deleter.delete_media_if_unreferenced(&row.media_url, &row.uploader).await {
+                Ok(true) => deleted = true,
+                Ok(false) => {}
+                Err(e) => {
+                    // 保留登记，下一轮重试，避免一次瞬时失败就永久漏删。
+                    failed = true;
+                    ::tracing::warn!(error = %e, event_id, media_url = %row.media_url, "焚毁媒体删除失败，保留登记待下一轮重试");
+                }
+            }
+        }
+
+        if failed {
+            return Ok(deleted);
+        }
+
+        self.storage
+            .delete_burn_media(event_id)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to delete burn media rows", e))?;
+        self.mark_media_purged(event_id).await;
+
+        Ok(deleted)
+    }
+
+    /// 扫描宽限期已过的已撤回事件，逐个清理媒体。返回本轮处理的事件数。
+    pub async fn purge_burn_media(&self) -> ApiResult<u64> {
+        if self.media_deleter.is_none() {
+            return Ok(0);
+        }
+
+        let due = self
+            .storage
+            .list_media_purge_due(
+                self.redaction_config.media_grace_ms,
+                current_timestamp_millis(),
+                BURN_MEDIA_PURGE_BATCH,
+            )
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list media purge due", e))?;
+
+        let mut purged = 0u64;
+        for event_id in due {
+            match self.purge_event_media(&event_id).await {
+                Ok(_) => purged += 1,
+                Err(e) => {
+                    ::tracing::warn!(error = %e, event_id = %event_id, "焚毁媒体清理失败，下一轮重试");
+                }
+            }
+        }
+
+        Ok(purged)
+    }
+
+    async fn mark_media_purged(&self, event_id: &str) {
+        if let Err(e) = self.storage.set_burn_event_state(event_id, "media_purged").await {
+            ::tracing::warn!(error = %e, event_id, "无法把焚毁登记表推进到 media_purged");
+        }
+    }
+}
