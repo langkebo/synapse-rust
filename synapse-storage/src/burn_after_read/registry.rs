@@ -144,6 +144,11 @@ impl BurnAfterReadStorage {
     /// burn event itself is excluded by id because its `events` row may still
     /// hold the pre-redaction content.
     pub async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error> {
+        // 子串匹配用 `LIKE` 而不是 `strpos`：后者无法命中
+        // `idx_events_content_trgm`，会退化为 events 全表扫描（每轮 sweep
+        // 上百次）。`\` / `%` / `_` 必须转义，否则 URL 里的通配符会放宽匹配，
+        // 把「无人引用」误判为「仍被引用」，最终导致媒体漏删。
+        let like_pattern = format!("%{}%", escape_like_pattern(url));
         let count = sqlx::query_scalar!(
             r#"
             SELECT COUNT(*) AS "count!"
@@ -154,11 +159,12 @@ impl BurnAfterReadStorage {
                 UNION ALL
                 SELECT 1 AS hit
                 FROM events
-                WHERE event_id <> $2 AND strpos(content::text, $1) > 0
+                WHERE event_id <> $2 AND content::text LIKE $3
             ) refs
             "#,
             url,
             exclude_event_id,
+            like_pattern,
         )
         .fetch_one(&*self.pool)
         .await?;
@@ -317,4 +323,16 @@ impl BurnAfterReadStorage {
 
         Ok(())
     }
+}
+
+/// 转义 `LIKE` 模式中的特殊字符，使 `%value%` 严格按字面子串匹配。
+fn escape_like_pattern(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
