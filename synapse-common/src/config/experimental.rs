@@ -120,6 +120,30 @@ pub struct ExperimentalConfig {
     ///   `GET /rendezvous` advertises `create_available: false` to anonymous callers.
     #[serde(default)]
     pub msc4388_mode: Msc4388Mode,
+
+    /// 阅后即焚「真删除」（到期以原作者身份 redact）总开关。
+    ///
+    /// `None`（默认）表示关闭：sweep 仍会记录焚毁事件，但不会改动事件图。
+    /// 这是该能力的总回滚开关。
+    ///
+    /// 三个字段都用 `Option` 而不是带 serde 默认值的裸类型：`ExperimentalConfig`
+    /// 有手写的 `Default`，`Option` 让「未配置」在配置默认值与 serde 默认值之间
+    /// 只有一个表示，避免两套默认值不一致。
+    #[serde(default)]
+    pub burn_redaction_enabled: Option<bool>,
+
+    /// 阅后即焚 redaction 观察模式。
+    ///
+    /// `None`（默认）表示 `dry_run = true`：只记录「将要撤回」的事件并把 job
+    /// 标记完成，不修改事件图。显式设为 `false` 才会真正撤回。
+    #[serde(default)]
+    pub burn_redaction_dry_run: Option<bool>,
+
+    /// redaction 完成后、删除媒体文件前的宽限期（毫秒）。
+    ///
+    /// `None`（默认）表示 24 小时，给客户端留出下载窗口。
+    #[serde(default)]
+    pub burn_media_grace_ms: Option<i64>,
 }
 
 /// MSC4388 rendezvous serving policy — see [`ExperimentalConfig::msc4388_mode`].
@@ -149,6 +173,9 @@ impl Default for ExperimentalConfig {
             msc4075_enabled: false,
             msc4512_enabled: false,
             msc4388_mode: Msc4388Mode::Off,
+            burn_redaction_enabled: None,
+            burn_redaction_dry_run: None,
+            burn_media_grace_ms: None,
         }
     }
 }
@@ -230,6 +257,9 @@ mod tests {
             msc4075_enabled: true,
             msc4512_enabled: true,
             msc4388_mode: Msc4388Mode::Open,
+            burn_redaction_enabled: Some(true),
+            burn_redaction_dry_run: Some(false),
+            burn_media_grace_ms: Some(1_000),
         };
         let cloned = cfg.clone();
         assert_eq!(cfg.msc4452_enabled, cloned.msc4452_enabled);

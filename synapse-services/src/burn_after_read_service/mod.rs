@@ -149,8 +149,9 @@ struct BurnProcessorState {
 /// admin user — keeps the room's event graph honest.
 ///
 /// The redaction loop is **off by default** ([`BurnRedactionConfig`]): until
-/// `BURN_REDACTION_ENABLED=true` the sweep only records the burn (pending row +
-/// audit log) and each reader's client performs the local deletion.
+/// `experimental.burn_redaction_enabled = true` the sweep only records the burn
+/// (pending row + audit log) and each reader's client performs the local
+/// deletion.
 pub struct BurnAfterReadService {
     storage: Arc<dyn BurnAfterReadStoreApi>,
     processor_state: Arc<RwLock<BurnProcessorState>>,

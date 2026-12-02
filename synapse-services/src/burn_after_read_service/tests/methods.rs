@@ -240,3 +240,80 @@ async fn resolve_burn_after_ms_falls_back_to_the_constant() {
     let resolved = svc.resolve_burn_after_ms("@alice:ex.com", None).await.unwrap();
     assert_eq!(resolved, DEFAULT_BURN_AFTER_MS);
 }
+
+fn queued_redaction_job(event_id: &str) -> synapse_storage::BurnRedactionJobRow {
+    synapse_storage::BurnRedactionJobRow {
+        id: 1,
+        event_id: event_id.into(),
+        room_id: "!room:ex.com".into(),
+        sender: "@alice:ex.com".into(),
+        due_ts: 0,
+        retry_count: 0,
+        last_error: None,
+        state: "queued".into(),
+        created_at: 0,
+    }
+}
+
+#[tokio::test]
+async fn dry_run_marks_job_done_without_redacting() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
+    let redactor = Arc::new(RecordingRedactor::default());
+    let svc = BurnAfterReadService::new(store.clone())
+        .with_redactor(redactor.clone())
+        .with_redaction_config(BurnRedactionConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000 });
+
+    let redacted = svc.process_burn_redactions().await.unwrap();
+
+    assert!(redacted.is_empty(), "dry-run must report nothing as actually redacted");
+    assert!(redactor.calls.lock().expect("mutex poisoned").is_empty(), "dry-run must not call the redactor");
+    assert_eq!(
+        store.state.lock().expect("mutex poisoned").redaction_jobs[0].state,
+        "done",
+        "dry-run still finishes the job so it is not retried forever"
+    );
+}
+
+#[tokio::test]
+async fn disabled_switch_leaves_queued_jobs_untouched() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
+    let redactor = Arc::new(RecordingRedactor::default());
+    let svc = BurnAfterReadService::new(store.clone())
+        .with_redactor(redactor.clone())
+        .with_redaction_config(BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 0 });
+
+    let redacted = svc.process_burn_redactions().await.unwrap();
+
+    assert!(redacted.is_empty());
+    assert!(redactor.calls.lock().expect("mutex poisoned").is_empty());
+    assert_eq!(
+        store.state.lock().expect("mutex poisoned").redaction_jobs[0].state,
+        "queued",
+        "the rollback switch must not claim or finish jobs"
+    );
+}
+
+#[test]
+fn redaction_config_falls_back_to_defaults() {
+    let experimental = synapse_common::config::ExperimentalConfig::default();
+    let config = BurnRedactionConfig::from_experimental_config(&experimental);
+    assert!(!config.enabled, "redaction is off by default");
+    assert!(config.dry_run, "observation mode is on by default");
+    assert_eq!(config.media_grace_ms, 86_400_000);
+}
+
+#[test]
+fn redaction_config_reads_explicit_values() {
+    let experimental = synapse_common::config::ExperimentalConfig {
+        burn_redaction_enabled: Some(true),
+        burn_redaction_dry_run: Some(false),
+        burn_media_grace_ms: Some(1_000),
+        ..Default::default()
+    };
+    let config = BurnRedactionConfig::from_experimental_config(&experimental);
+    assert!(config.enabled);
+    assert!(!config.dry_run);
+    assert_eq!(config.media_grace_ms, 1_000);
+}

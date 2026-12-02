@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use synapse_common::config::ExperimentalConfig;
 use synapse_common::{ApiError, ApiResult};
 use synapse_storage::burn_after_read::BurnAfterReadStoreApi;
 
@@ -114,30 +115,20 @@ impl Default for BurnRedactionConfig {
 }
 
 impl BurnRedactionConfig {
-    /// Read configuration from the process environment.
+    /// 从 `experimental` 配置段读取灰度参数。
     ///
-    /// * `BURN_REDACTION_ENABLED` (default `false`)
-    /// * `BURN_REDACTION_DRY_RUN` (default `true`)
-    /// * `BURN_MEDIA_GRACE_MS` (default 24h)
-    pub fn from_env() -> Self {
-        fn bool_env(name: &str, default: bool) -> bool {
-            std::env::var(name)
-                .ok()
-                .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
-                    "1" | "true" | "yes" | "on" => Some(true),
-                    "0" | "false" | "no" | "off" => Some(false),
-                    _ => None,
-                })
-                .unwrap_or(default)
-        }
-
-        let media_grace_ms =
-            std::env::var("BURN_MEDIA_GRACE_MS").ok().and_then(|value| value.parse::<i64>().ok()).unwrap_or(86_400_000);
-
+    /// * `experimental.burn_redaction_enabled`（未配置时 `false`）
+    /// * `experimental.burn_redaction_dry_run`（未配置时 `true`）
+    /// * `experimental.burn_media_grace_ms`（未配置时 24 小时）
+    ///
+    /// 三个字段都是 `Option`，`None` 回落到 [`Self::default()`]；这样配置文件与
+    /// 环境变量覆盖（`SYNAPSE__EXPERIMENTAL__BURN_REDACTION_ENABLED` 等）走同一入口。
+    pub fn from_experimental_config(experimental: &ExperimentalConfig) -> Self {
+        let defaults = Self::default();
         Self {
-            enabled: bool_env("BURN_REDACTION_ENABLED", false),
-            dry_run: bool_env("BURN_REDACTION_DRY_RUN", true),
-            media_grace_ms,
+            enabled: experimental.burn_redaction_enabled.unwrap_or(defaults.enabled),
+            dry_run: experimental.burn_redaction_dry_run.unwrap_or(defaults.dry_run),
+            media_grace_ms: experimental.burn_media_grace_ms.unwrap_or(defaults.media_grace_ms),
         }
     }
 }

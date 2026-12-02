@@ -206,11 +206,21 @@ impl ExtensionServices {
             let service = service.with_event_reader(Arc::new(crate::burn_after_read_service::RoomEventReader::new(
                 rooms.room_service.clone(),
             )));
-            // B3：到期以原作者身份 redact。默认关闭（`BURN_REDACTION_ENABLED`），
+            // B3：到期以原作者身份 redact。默认关闭（`experimental.burn_redaction_enabled`），
             // 关闭时 redactor 不会被调用，pending 行仍只做审计 + 标记。
+            // 启动时打印一次生效值，便于灰度与回滚时确认配置已加载。
+            let redaction_config = crate::burn_after_read_service::BurnRedactionConfig::from_experimental_config(
+                &infra.config.experimental,
+            );
+            ::tracing::info!(
+                enabled = redaction_config.enabled,
+                dry_run = redaction_config.dry_run,
+                media_grace_ms = redaction_config.media_grace_ms,
+                "Burn-after-read redaction configured"
+            );
             let service = service
                 .with_redactor(Arc::new(crate::burn_after_read_service::RoomRedactor::new(rooms.room_service.clone())))
-                .with_redaction_config(crate::burn_after_read_service::BurnRedactionConfig::from_env());
+                .with_redaction_config(redaction_config);
             // B4：宽限期结束后清理无引用媒体。`MediaService` 不持池，适配器自带
             // `PgPool` 读取 `media_metadata.uploader_user_id` 校验归属。
             let service = service.with_media_deleter(Arc::new(crate::burn_after_read_service::RoomMediaDeleter::new(

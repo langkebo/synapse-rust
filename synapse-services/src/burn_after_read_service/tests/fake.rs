@@ -561,6 +561,29 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
     }
 }
 
+/// Records `redact_as_author` calls; `fail` injects a redaction error.
+#[derive(Default)]
+pub(super) struct RecordingRedactor {
+    pub(super) calls: Mutex<Vec<(String, String, String)>>,
+    pub(super) fail: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::burn_after_read_service::ports::BurnRedactor for RecordingRedactor {
+    async fn redact_as_author(
+        &self,
+        room_id: &str,
+        event_id: &str,
+        author_user_id: &str,
+    ) -> Result<(), synapse_common::ApiError> {
+        if self.fail {
+            return Err(synapse_common::ApiError::internal("injected redaction failure"));
+        }
+        self.calls.lock().expect("fake mutex poisoned").push((room_id.into(), event_id.into(), author_user_id.into()));
+        Ok(())
+    }
+}
+
 pub(super) fn make_service(storage: Arc<dyn BurnAfterReadStoreApi>) -> Arc<BurnAfterReadService> {
     Arc::new(BurnAfterReadService::new(storage))
 }
