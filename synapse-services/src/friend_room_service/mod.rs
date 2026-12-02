@@ -167,21 +167,35 @@ impl FriendRoomService {
             ..Default::default()
         };
 
-        let response = self.room_service.lifecycle().create_room(user_id, config.into()).await?;
-        let room_id = response
-            .get("room_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ApiError::internal("Failed to get room_id from create_room response"))?
-            .to_string();
+        // 关键区统一收口：create_room / 写 state 任一步失败都会以 `?` 提前返回，
+        // 必须在返回前释放锁，否则锁要等 5s TTL 才过期，期间并发请求只能轮询。
+        let result = async {
+            let response = self.room_service.lifecycle().create_room(user_id, config.into()).await?;
+            let room_id = response
+                .get("room_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ApiError::internal("Failed to get room_id from create_room response"))?
+                .to_string();
 
-        let content = json!({ "friends": [], "version": 1 });
-        self.send_state_event(&room_id, user_id, "m.friends.list", "", content).await?;
+            let content = json!({ "friends": [], "version": 1 });
+            self.send_state_event(&room_id, user_id, "m.friends.list", "", content).await?;
 
-        // Cache the newly created room_id
-        let _ = self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await;
+            // Cache the newly created room_id
+            let _ = self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await;
 
-        // Always release the lock, even on panic (via Drop guard)
+            Ok::<String, FriendRoomError>(room_id)
+        }
+        .await;
+
+        // 无论成功还是失败都释放锁（等价 finally）。
         self.cache.release_lock(&lock_key).await;
+
+        if let Err(e) = &result {
+            tracing::warn!(user_id = %user_id, error = %e,
+                "Friend room creation failed; lock released for retry");
+        }
+
+        let room_id = result?;
 
         tracing::debug!(user_id = %user_id, room_id = %room_id, "Friend room created successfully");
         Ok(room_id)
