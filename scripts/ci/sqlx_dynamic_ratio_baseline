@@ -3861,7 +3861,12 @@ BASELINE_DYNAMIC_TEST_INFRA=858
 #   2 条在 `burn_after_read/registry.rs`，后者被 census 判入 test 区，见上条）。
 # 2026-12-02（后续批次）: 1392 → **1396**（+4），随 `burn_after_read/registry.rs`
 #   4 处动态 SQL 静态化（`query!` / `query_as!`）同步；动态侧 114 → 110 见上条。
-BASELINE_STATIC=1396
+# 2026-12-03（S0 账目校准）: 1396 → **1404**（= 实测 static 总数，取消 8 处静默余量）。
+#   复核发现 `static` 自 2026-12-02 起有 8 点未登记余量（基线 1396 / 实测 1404），
+#   与 §0.1 "各批按实测值收紧、不留余量" 的纪律冲突；本批只对齐数字，不改代码。
+#   产出同批：literal 台账删除 4 行实测为 0 的陈旧行（78 → 64），并新增 D-113（31 处
+#   可机械转换站点的登记）。详见 docs/audit/SQLX_STATICIZATION_PLAN_2026-09-23.md §8.8。
+BASELINE_STATIC=1404
 # 兼容旧接口：总数 = 生产 + 测试基础设施（132 + 767 = 899；本项不入棘轮，仅保持一致）
 # 2026-10-21: 883 → 884，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +1（`get_space_visibility_batch`）同步。
 # 2026-10-21: 884 → 887，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +3（`get_rooms_batch` 与两条

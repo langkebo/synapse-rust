@@ -394,10 +394,6 @@
 #   `BASELINE_DYNAMIC_PRODUCTION` 140 → 141 同向）。为什么要读系统目录：它比对
 #   `pg_tables` / `pg_constraint` / `pg_trigger` 里「本 schema」与「模板 schema」的
 #   名字对称差，两个 schema 名都是运行期参数，宏无法表达。
-synapse-common/src/test_database_guard.rs	1
-synapse-common/src/test_isolation.rs	9
-synapse-common/src/test_schema_orphans.rs	2
-synapse-common/src/test_schema_guard.rs	2
 synapse-e2ee/src/key_rotation/service.rs	1
 synapse-storage/src/admin_media/query.rs	1
 synapse-storage/src/event/pagination.rs	6
@@ -444,3 +440,10 @@ synapse-test-utils/src/lib.rs	18
 #   外层形参（`statement: &'static str`），现归 `param` 类并单独棘轮。
 # 全量明细（含行号）由守卫脚本按需打印：
 #   python3 scripts/ci/sqlx_query_census.py --list-production-dynamic . | grep ':runtime$'
+
+# 2026-12-03（S0 账务批）：删掉 4 行实测为 0 的陈旧行（78 → 64 处 / 23 → 19 文件）：
+#   `synapse-common/src/test_database_guard.rs`(1)、`test_isolation.rs`(9)、
+#   `test_schema_guard.rs`(2)、`test_schema_orphans.rs`(2)。这四个文件的 SQL 现在全部是
+#   `query!` 宏或已归入 census 的 test 分区（实测 literal 命中 0），保留行等于给棘轮留 14 处
+#   静默额度。删行是**收紧**，不是放宽。
+#   ⚠️ 行号级白名单早已废弃；本表仍按「逐文件计数」，但计数必须等于实测（`--list-production-dynamic`）。

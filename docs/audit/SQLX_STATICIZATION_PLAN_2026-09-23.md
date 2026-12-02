@@ -27,7 +27,7 @@
 #### 0.1.1 2026-10-15 复核：口径变更 + 当前实测（**本节数字优先于上面的历史表**）
 
 > ⚠️ **本节已被 2026-12-03 复核取代**：这里的 `96 / 1353 / 17` 是 2026-10-15 的读数，
-> 现测为 `110 / 1403 / 17`，且“机械字面量已归零”的结论不再成立。
+> 现测为 `110 / 1404 / 17`（`.sqlx` 1363），且“机械字面量已归零”的结论不再成立。
 > 当前口径、问题清单与执行方案见 **§8.8**；本节保留作历史对照，不要据此排期。
 
 **口径变更（分区判定）**：`sqlx_query_census.py` 原先只解析"**模块根**声明的  
@@ -243,7 +243,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 ## 7. 仍存在的问题（唯一登记处）
 
-**未关闭项：0 条**（最近一次关闭：**D-111**，2026-09-30，**C83**）；D-01…D-111 已全部关闭或转结构性例外（D-96/D-105 见 §7.3）。只登记**未关闭项**与**结构性例外**；  
+**未关闭项：1 条**（**D-113**，2026-12-03 登记 31 处待转站点；最近一次关闭：**D-111**，2026-09-30，**C83**）；D-01…D-111 已全部关闭或转结构性例外（D-96/D-105 见 §7.3）。只登记**未关闭项**与**结构性例外**；  
 已关闭项的去向见 §0.4 与各自提交信息。
 
 ### 7.1 汇总表
@@ -254,6 +254,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 | ~~既有红②~~（已收口，见 D-89）                | `test_admin_room_lifecycle_management`                                                                                                                                                                                                                                                            | `tests/integration/api_admin_room_lifecycle_tests.rs:98`                     | —      | 根因不是 admin 语义，而是 `fk_event_edges_prev` 的 FK 动作（`SET NULL` on `NOT NULL`）⇒ 迁移改 CASCADE                                                                                                                                                                                     |
 | ~~D-110~~（**已收口，见 C83**，2026-09-30） | **federation 侧的房间目录未读 `filter`**：MSC2197 给 `POST /_matrix/federation/v1/publicRooms` 定义的 `filter.generic_search_term` 在 handler 里被静默忽略（只读 `limit`）；client 侧已在 **C67**/**C68** 接线                                                                                                                  | `synapse-web/src/routes/federation/events.rs`（`post_public_rooms`）           | —      | **裁定 ① 接线**：与 client 侧**共用** `synapse-web/src/routes/public_rooms_filter.rs` 这一份解析器（含形状非法的 400 `M_INVALID_PARAM`），搜索走 `search_public_rooms`、列表/计数走 `get_public_rooms_paginated`/`count_public_rooms`；`tests/integration/api_public_rooms_tests.rs` 补 3 条 federation 路由级用例 |
 | ~~D-111~~（**已收口，见 C83**，2026-09-30） | **`RoomNetwork` 两个字段被读在错的层级**：`include_all_networks` / `third_party_instance_id` 按规范是**请求体顶层**字段（ruma `Request` 上的 `#[serde(flatten)] room_network: RoomNetwork`；C-S `v3` 与 federation `v1` 都如此），而 C68 的解析器读的是 `filter.*` ⇒ 规范形状的 `{"include_all_networks": true}` 反而被**静默忽略**（正是 D-109 声称要消灭的形态） | `synapse-web/src/routes/public_rooms_filter.rs`（`parse_public_rooms_filter`） | —      | 顶层按"不支持"显式拒绝（`include_all_networks=true` / 非 null 的 `third_party_instance_id`），`filter` 内出现同名字段按**形状非法**拒绝；`include_all_networks=false`（顶层）仍接受。C-S 与 federation 各补 2 条用例（顶层 + 错层级）                                                                                        |
+| **D-113** | **31 处可机械转换的生产区字面量站点**（`push/mod.rs` 7、`event/search.rs` 5、`thread/storage.rs` 4、`space/repository.rs` 4、`sliding_sync/repository/room_materialization.rs` 4、`module.rs` 2、`media/quarantine_stream.rs` 2、`sliding_sync/repository/rooms.rs` 1、`admin_media/query.rs` 1、`key_rotation/service.rs` 1）—— 2026-10-20 / 10-21 / 11-21 三批新增时按“本机无 PostgreSQL、`.sqlx` 缺条目”入账；该前提已于 2026-12-03 复核推翻（`synapse_prepare` 221 张基线表，`prepare` 可 describe 新 SQL） | `scripts/ci/sqlx_literal_production_baseline`（逐文件台账）+ 本文件 **§8.8.4**（文件表） | 机械转换需逐处改宏并重刷缓存，尚未排期 | 按 §8.8.4 的 **S1–S3** 三批转换（12+12+7），每批同提交收紧 `BASELINE_DYNAMIC_PRODUCTION` / `BASELINE_STATIC` 与 literal 台账 |
 
 > 已关闭项的去向见 §0.4 与各自提交信息；本节只留**未关闭项**（R13）。
 
@@ -302,7 +303,9 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 ### 7.4 计数与口径
 
-- 合计 **111** 条（D-01…D-111）：**未关闭 0**（最后两条 **D-110**/**D-111** 已于 **2026-09-30 / C83**  
+- 合计 **112** 条（D-01…D-113；**D-112** 是 2026-10-15 的测试区结构性登记，不计入下列分类）：
+  **未关闭 1**（**D-113**，2026-12-03 登记 31 处待转站点，见 §7.1 / §8.8.4）；此前 111 条已全部关闭
+  （最后两条 **D-110**/**D-111** 已于 **2026-09-30 / C83**  
   接线与修正并补测试 —— 它们本来就**不**影响本战役的四道门禁与"机械 literal 归零"这两条结论）、  
   **结构性例外 9**（D-13 / D-14 / D-18–D-22 / D-96 / D-105，有意不修）、**已关闭 100**（含 D-37 收敛、  
   D-57② 收敛、D-62 修法①、D-68 接线落地、D-69/D-70/D-71/D-72/D-74 先修、  
@@ -2200,9 +2203,12 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=110
 BASELINE_DYNAMIC_TEST_INFRA=858
-BASELINE_STATIC=1396
+BASELINE_STATIC=1404
 BASELINE_QUERY_BUILDER=17
 SQLX_CACHE_ENTRIES=1363
+<!-- 2026-12-03（S0 账目校准）: BASELINE_STATIC 1396 → 1404（= 实测 static 总数，取消 8 处
+     静默余量）；同批 literal 台账删除 4 行实测为 0 的陈旧行（78 → 64），并在 §7.1 新增
+     D-113（31 处可机械转换站点）。不改生产代码。 -->
 <!-- 2026-12-03（复核批）: SQLX_CACHE_ENTRIES 1362 → 1363（+1）：在已迁移库
      `synapse_sqlx_prep_v12` 上重跑 `sqlx_prepare.sh` 后按磁盘实数同步（prepare 退出 0，
      无缩容）。本条只做账务对齐，具体查询归因随产生该条目的源码提交补记。 -->
@@ -2814,7 +2820,8 @@ static=1403（其中 static_production=1402）   query_builder=17   ratio=0.4083
 | **S3（7）** | `module.rs`(2)、`media/quarantine_stream.rs`(2)、`sliding_sync/repository/rooms.rs`(1)、`admin_media/query.rs`(1)、`key_rotation/service.rs`(1) | **79** | `NULL::BIGINT` 常量列按 R4① 写 `AS "…: Option<i64>"`；`unnest($1::text[])` 用 owned；`LIMIT $n` 的 `i32` → `i64::from` |
 | **S4（可选，4）** | D-13 四处 | 75 | `Vec<Option<T>>` → `jsonb_to_recordset`；需改 SQL 契约，独立评估 |
 
-每批的 `static` 下限同步上调（`BASELINE_STATIC` 1396 → 1408 → 1420 → 1427 → 1431），
+每批的 `static` 下限同步上调（`BASELINE_STATIC` **1404** → 1416 → 1428 → 1435；S0 已从 1396
+收到实测 1404，取消 8 处静默余量），
 `BASELINE_DYNAMIC_PRODUCTION` 同批下调 —— **两个基线必须与代码同一次提交**，不允许只改基线。
 
 #### 8.8.5 每批的标准动作（可直接照做）
