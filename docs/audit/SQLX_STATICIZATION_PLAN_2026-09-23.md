@@ -1,4 +1,4 @@
-# SQLx 静态化：阶段总结与剩余工作（2026-09-23 启动 · 2026-09-29 D-95/D-99/D-100 修复后）
+# SQLx 静态化：阶段总结与剩余工作（2026-09-23 启动 · 2026-09-29 D-95/D-99/D-100 修复后 · **2026-12-03 复核见 §8.8**）
 
 > **本文档只保留三样东西**：阶段总结（§0）、**仍存在的问题**（§7）、**优化方案**（§8）。  
 > 已关闭缺陷的逐条明细与各批次执行记录（C1–C34 / W1–W5）在冻结快照  
@@ -25,6 +25,10 @@
 | `runtime` 残差 / `query_builder`  | —                | 67 / 12 文件 · **18**（已入计数棘轮） | —                                            |
 
 #### 0.1.1 2026-10-15 复核：口径变更 + 当前实测（**本节数字优先于上面的历史表**）
+
+> ⚠️ **本节已被 2026-12-03 复核取代**：这里的 `96 / 1353 / 17` 是 2026-10-15 的读数，
+> 现测为 `110 / 1403 / 17`，且“机械字面量已归零”的结论不再成立。
+> 当前口径、问题清单与执行方案见 **§8.8**；本节保留作历史对照，不要据此排期。
 
 **口径变更（分区判定）**：`sqlx_query_census.py` 原先只解析"**模块根**声明的  
 `#[cfg(test)] mod x;`"（`foo/mod.rs` + `foo/x.rs`），**漏掉** `foo.rs` + `foo/x.rs`  
@@ -2070,6 +2074,10 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 ### 8.4 收尾条件（何时可称"静态化战役结束"）
 
+> ⚠️ **下面的状态行（`103 = 26 + 57 + 20`）是 2026-09-30 的读数，已过期**：
+> 现测 `110`，其中 31 处是未登记的可机械转换站点，条件①当前**不成立**。
+> 新的判据见 **§8.8.7**，执行批次见 **§8.8.4**。
+
 > **当前状态（2026-09-30 C83 后）**：`dynamic_production` 103 = **26 处 D-14 运行期拼装**（设计  
 > 方案见 §8.6：值插值 3 处已回收、②/③ 的守卫已落地）+ 57 测试基建 + 20 结构性例外；`param` = 0；  
 > §7 **无未关闭项**（**D-110** 已于 **2026-09-30 / C83** 按裁定 ① 接线关闭：federation 侧与 client 侧  
@@ -2194,7 +2202,23 @@ BASELINE_DYNAMIC_PRODUCTION=110
 BASELINE_DYNAMIC_TEST_INFRA=858
 BASELINE_STATIC=1396
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1358
+SQLX_CACHE_ENTRIES=1363
+<!-- 2026-12-03（复核批）: SQLX_CACHE_ENTRIES 1362 → 1363（+1）：在已迁移库
+     `synapse_sqlx_prep_v12` 上重跑 `sqlx_prepare.sh` 后按磁盘实数同步（prepare 退出 0，
+     无缩容）。本条只做账务对齐，具体查询归因随产生该条目的源码提交补记。 -->
+<!-- 2026-12-03: SQLX_CACHE_ENTRIES 1361 → 1362（净 +1）：BE-04 megolm 分享批量化 ——
+     删除逐 session 的 `key_share_exists` 1 条；新增 `key_shares_for_recipient`
+     （`session_id = ANY($3)` 批量查重）与 `record_key_shares`（`INSERT … SELECT FROM
+     UNNEST` 批量记账）2 条；`record_rotation` 复用既有 log / key-share / state 三条
+     字面量，不新增缓存。源码静态查询字面量 1401 → 1403。其余棘轮不变。 -->
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1360 → 1361（+1）：BE-02 房间摘要成员分页新增
+     `get_members_page` 的 `ORDER BY is_hero DESC, user_id LIMIT $2 OFFSET $3` 查询
+     （1 条新缓存）；源码静态查询字面量 1400 → 1401。production / test /
+     static（1396 下限）/ QueryBuilder 三项棘轮不变。 -->
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1358 → 1360（净 +2）：BE-22 分块上传改为「进度从
+     `upload_chunks` 派生」——新增 1 条 `upload_progress` 派生进度 UPDATE、1 条
+     `stored_chunk_size` 查询、1 条 `store_chunk` 读回 SELECT；删除被替换的
+     `increment_upload_progress` 1 条。production / test / static 三项棘轮不变。 -->
 <!-- 2026-12-02: SQLX_CACHE_ENTRIES 1357 → 1358（净 +1）：P1-3 的指数退避改写
      `increment_retry_count`（1 条新缓存）、P1-4 新增 `requeue_failed_redaction_jobs`
      （1 条新缓存），并重生成 `get_expired_burns`（1 条新缓存）；删除 2 条被替换的旧哈希。
@@ -2710,6 +2734,182 @@ SQLX_CACHE_ENTRIES=1358
 > **这道门禁上线 15 分钟内就抓到了第一个真实故障**：本文档的 §8.7 曾被一次"陈旧快照回写"
 > 覆盖回原版（`§0.1.1`/`D-112` 仍在、只有最后写的 §8.7 消失 ⇒ 快照落在两次编辑之间），
 > `check_plan_numbers_fresh.sh` 以"锚点块找不到 ⇒ FAIL"当场判红，而不是让文档继续声称全绿。
+
+---
+
+### 8.8 2026-12-03 复核：口径失真已确认，附可执行收敛方案
+
+> **本节是当前唯一有效的执行依据。** §0.1.1 的 `96` 与 §8.4 的 `103` 都是历史读数，
+> 已被本节实测取代；在它们与本节冲突时，以本节为准。
+> 本节只做度量、判据与排期，**不含生产代码改动**；全部数字由普查脚本现算，不是抄写。
+
+#### 8.8.1 复核方法与实测
+
+```bash
+python3 scripts/ci/sqlx_query_census.py
+python3 scripts/ci/sqlx_query_census.py --list-production-dynamic .
+bash scripts/ci/check_sqlx_dynamic_ratio.sh
+```
+
+实测（2026-12-03，本机，HEAD 之上带并发会话的在飞改动）：
+
+```
+dynamic_production=110   (literal=64, runtime=46)
+dynamic_test=858
+static=1403（其中 static_production=1402）   query_builder=17   ratio=0.4083   total=2371
+```
+
+> **并发写入提醒（2026-12-03 01:43）**：复核期间另一个会话正在同一仓库重跑
+> `sqlx_prepare.sh`（其 `DATABASE_URL` 指向 `synapse_sqlx_prep_v12`），`cargo sqlx prepare`
+> 会**先清空 `.sqlx/` 再逐条重写**，所以那一刻 `ls .sqlx | wc -l` 会短暂从 1362 掉到几百。
+> 这不是缓存损坏：该进程结束后实测 **1363 条**（较复核前 +1）。
+> 因此 `check_plan_numbers_fresh.sh` 会在“锚点块写 1362 / 磁盘 1363”之间报红，
+> 直到重跑 prepare 的人把锚点块同步为 1363 —— 属并发账务，与本节结论无关。
+
+`110` 的逐站点归桶（按 §7.3 的口径，脚本核对过合计）：
+
+| 桶 | 处数 | 位置 | 性质 |
+|---|---|---|---|
+| A 测试基建 | 40 | `synapse-test-utils/src/lib.rs`(36)、`db_isolation.rs`(4) | 动态 schema 名 / `to_regclass` 探针，**非请求路径** |
+| B **机械可转但未转** | **31** | 见 §8.8.4 批次表 | 字面量 SQL + 运行时 API，与已宏化站点同构 |
+| C D-14 运行期拼装 | 23 | `event/state.rs`(9)、`event/basic.rs`(3)、`user/storage.rs`(2)、`state_groups.rs`(2)、`space/repository.rs`(2)、`maintenance.rs`(2)、`event/batch.rs`(2)、`membership/mod.rs`(1) | `format!` 插列清单 / 排序方向 |
+| D 分页 | 10 | `event/pagination.rs`（6 literal + 4 runtime） | 游标子句 + 方向 + **占位符编号**随参数个数变 |
+| E D-13 `Vec<Option<T>>` | 4 | `room_summary/repository/{summaries,state,members}.rs`、`presence/mod.rs:269` | sqlx 无该参数映射 |
+| F 环境依赖 | 2 | `monitoring.rs`(pg_stat_statements)、`migration_checks.rs`(_sqlx_migrations) | 关系在部分环境不存在，宏无法 describe |
+
+#### 8.8.2 已确认的问题（按危害排序）
+
+| 编号 | 问题 | 证据 | 危害 |
+|---|---|---|---|
+| **P0-1** | **文档三处数字互不相同**：§0.1.1 写 96、§8.4 写 103、实测 110 | 本次 census 输出 | 读文档的人会以为已完成 93%，实际可转残量一处未动 |
+| **P0-2** | **闭卷条件①已失效**：§8.4 要求「literal 只剩 5 类结构性例外、共 36 处」，实测 **64**，其中 **31 处不属任何登记例外** | `--list-production-dynamic` 逐行；31 处只被 `sqlx_literal_production_baseline` 吸收，§7.3 无条目 | “机械字面量已归零”是过期结论 |
+| **P0-3** | **棘轮被抬升吸收新增，门禁“绿”是构造出来的** | `87eb1004`(2026-11-29) 把 `BASELINE_DYNAMIC_PRODUCTION` 108→**111**；`cb61ab8b`(2026-12-02) 收到 110。台账自认 `push/mod.rs 7 > 6`「门禁在 main 上就红」 | 绿 ≠ 没回归；收紧机制失效 |
+| **P1-1** | **literal 台账有 14 行陈旧 slack** | 台账逐行求和 **78**，实测 **64**；差额正是 `synapse-common/src/test_*.rs` 四行（9+2+2+1，实测算不到，已归测试区/宏） | “只减不增”变成静默额度 |
+| **P1-2** | **保留动态 SQL 的旧理由已过期**：「本机没有 PostgreSQL / `.sqlx` 没条目」 | 2026-12-03 实测：`synapse_prepare` 221 张基线表；`sqlx_prepare.sh` exit 0 且 `1362 → 1362` **逐字节不变**；独立探针把 `push/mod.rs:532` 的 SQL 改宏后 describe 成功（`rule_id Text` / `priority Int8`，`FOR UPDATE` 正常） | 31 处从“不能”降级为“没做” |
+| **P1-3** | **“运行时查询免刷缓存”已成默认写法** | `room_materialization.rs:21` 注释原文：`Runtime query (not the query_scalar! macro) so this needs no .sqlx offline metadata refresh`；`event/search.rs:179` 同型 | R1 名义存在、实践被绕过 |
+| **P2-1** | **D-14 守卫只覆盖 5 条列清单常量**，31 处的裸列名无编译期或测试期检查 | §8.6 的 D14-2 只对 `ROOM_EVENT_COLS` 等 5 条断言 | 列改名只在运行期 42703 |
+| **P2-2** | **不可静态化的边界没写进收尾条件**，容易被当成“还没做完”而反复排期 | §8.4 只写“机械部分归零”，未列 D-14/分页/环境的硬边界 | 预算与预期失真 |
+
+#### 8.8.3 不可静态化的边界（本节确认，不再讨论“是否要做”）
+
+| 类别 | 处数 | 为什么不能 | 替代保障 |
+|---|---|---|---|
+| D-14 列清单/排序方向 | 23 | 宏的 SQL 实参必须是调用点 `LitStr`；内联 = 把 `ROOM_EVENT_COLS`(17 个消费者) 复制 17 份，违反铁律 2 | 常量↔schema 守卫（D14-2）+ 各方法真 baseline 往返 |
+| 分页 | 10 | `LIMIT ${params.len()+1}` 的**占位符编号**本身随参数个数变，不是固定文本 | 真 baseline 往返（两方向 × 有/无游标） |
+| 环境依赖 | 2 | `pg_stat_statements` 是可选扩展；`_sqlx_migrations` 在 `docker/db_migrate.sh` 管库下不存在 | 运行期 fallback + 注释登记（R7/D-96/D-105） |
+| QueryBuilder | 17 | 可选过滤条件逐条 `push`，组合数 2^N | 独立计数棘轮 `BASELINE_QUERY_BUILDER` |
+| 测试基建 | 40 | 动态 schema 名、`to_regclass` / `to_regnamespace` 存在性探针，必须对**任意**运行期 schema 生效 | 不计入生产请求路径 |
+| **D-13（可改造）** | 4 | `Vec<Option<T>>` 无映射；改 `jsonb_to_recordset` 后可静态化 | 独立设计批次（S4，可选） |
+
+⇒ **现实天花板：`dynamic_production` = 79**（含 40 测试基建）；**生产请求路径 39**；
+若做 S4 的 D-13 改造可到 **75 / 35**。
+
+#### 8.8.4 执行方案（四批，按“文件内聚 + 一次 prepare”分组）
+
+| 批次 | 文件（处数） | 完成后 `dynamic_production` | 转换要点 |
+|---|---|---|---|
+| **S0 账目校准** | 0 行生产代码 | 110（不变） | 见 8.8.5 第 0 步：修三处数字、清 14 行 slack、把 31 处登记为 **D-113** |
+| **S1（12）** | `push/mod.rs`(7)、`event/search.rs`(5) | 98 | push：`FOR UPDATE` 锁定读 + 带 priority 的 UPSERT + `unnest ... WITH ORDINALITY`；search：3 条检索的列集不同，`RoomEvent` 依赖 `#[sqlx(rename)]` ⇒ 用 `query!` + 字段读（`query_as!` 不认 rename） |
+| **S2（12）** | `thread/storage.rs`(4)、`space/repository.rs`(4)、`sliding_sync/repository/room_materialization.rs`(4) | 86 | thread：锚点 ts + ASC/DESC 两条各自字面量；space：`= ANY($1)` 且 `Vec<&str>` → owned（R5）；materialization：membership + 物化 upsert |
+| **S3（7）** | `module.rs`(2)、`media/quarantine_stream.rs`(2)、`sliding_sync/repository/rooms.rs`(1)、`admin_media/query.rs`(1)、`key_rotation/service.rs`(1) | **79** | `NULL::BIGINT` 常量列按 R4① 写 `AS "…: Option<i64>"`；`unnest($1::text[])` 用 owned；`LIMIT $n` 的 `i32` → `i64::from` |
+| **S4（可选，4）** | D-13 四处 | 75 | `Vec<Option<T>>` → `jsonb_to_recordset`；需改 SQL 契约，独立评估 |
+
+每批的 `static` 下限同步上调（`BASELINE_STATIC` 1396 → 1408 → 1420 → 1427 → 1431），
+`BASELINE_DYNAMIC_PRODUCTION` 同批下调 —— **两个基线必须与代码同一次提交**，不允许只改基线。
+
+#### 8.8.5 每批的标准动作（可直接照做）
+
+**第 0 步（仅 S0）：把账对齐**
+
+1. 本节 8.8.1 的 `110 / 64` 写入 §0.1.1 与 §8.4 的“当前状态”行（保留旧值作历史，标注复核日期）。
+2. 重生成 `scripts/ci/sqlx_literal_production_baseline`（用文件头那条 `LC_ALL=C` 命令），
+   删掉实测为 0 的四行 slack；行和应从 **78** 降到 **64**。
+3. 在 §7 新增 **D-113**：31 处可机械转换站点的登记条目（附 §8.8.4 的文件表），
+   使 §8.4 条件①的“或每个残留都有 §7.3 登记”这一分支成立 —— 但**这是暂时状态，不是终点**。
+
+**第 0 步附带：环境自检（一次性，判据必须能复现）**
+
+```bash
+open -a OrbStack                                   # 或等价的 docker 启动方式
+docker ps --filter name=synapse-postgres           # 需 healthy，且 127.0.0.1:5432 已映射
+
+PW="$(bash scripts/lib/db_credentials.sh password)"
+export PATH="/opt/homebrew/opt/postgresql@15/bin:$PATH"   # 脚本护栏 1 需要 psql
+DATABASE_URL="postgresql://synapse:${PW}@localhost:5432/synapse_prepare" \
+  bash scripts/ci/sqlx_prepare.sh
+```
+
+判据（2026-12-03 实测）：目标 schema 的 BASE TABLE ≥ 100 且含 `events`/`rooms`/`users`；
+脚本 exit 0 且条目数**不变**（`1362 → 1362`，逐字节相同）。若库不存在，按
+`scripts/ci/sqlx_prepare.sh` 头部注释用 `createdb` + `init_test_public_schema.sh` 建一个，
+**不要**指向共享的 `synapse_test.public`。
+
+**第 1–4 步（每批每一处）**
+
+```bash
+# 1) 侦察：确认它仍在该文件、且没有零调用者（铁律 1 / R12）
+python3 scripts/ci/sqlx_query_census.py --list-production-dynamic . | grep <file>
+
+# 2) 改宏（query! / query_as! / query_scalar!），SQL 实参必须是调用点字面量
+
+# 3) 在线编译：让 sqlx 直接向库 describe，先暴露类型/可空性错
+SQLX_OFFLINE=false cargo check -p <crate> --all-features
+
+# 4) 落盘缓存（唯一入口；绝不裸跑 cargo sqlx prepare）
+PW="$(bash scripts/lib/db_credentials.sh password)"
+export PATH="/opt/homebrew/opt/postgresql@15/bin:$PATH"
+DATABASE_URL="postgresql://synapse:${PW}@localhost:5432/synapse_prepare" \
+  bash scripts/ci/sqlx_prepare.sh
+```
+
+**第 5–7 步（每批收尾）**
+
+```bash
+# 5) 该模块的真 baseline 往返（lib 车道必须 --all-features，否则 E0282 假红）
+PW="$(bash scripts/lib/db_credentials.sh password)"
+env -u TEST_DB_TEMPLATE_SCHEMA TEST_DATABASE_URL="postgresql://synapse:${PW}@localhost:5432/synapse_test" \
+  cargo nextest run -p <crate> --lib --all-features -E 'test(/<module>/)'
+
+# 6) 收紧基线：BASELINE_DYNAMIC_PRODUCTION −n、BASELINE_STATIC +n、
+#    literal 台账删该文件行（或下调计数）
+
+# 7) 四道门禁 + 文档数字随访
+bash scripts/ci/check_sqlx_dynamic_ratio.sh
+bash scripts/ci/check_sqlx_cache_fresh.sh --compile
+bash scripts/ci/check_plan_numbers_fresh.sh
+```
+
+**第 8 步：提交** —— 只 `git add` 本批文件（源码 + `.sqlx` 增量 + 两个基线 + 本文档），
+显式 pathspec；`prepare` 会重写整个 `.sqlx/`，并发会话的条目可能被你一并带上，提交前 `git status` 核验。
+
+#### 8.8.6 回滚
+
+每批**一个提交**。回滚 = `git revert <sha>` + 重跑 `sqlx_prepare.sh`（条目随源码回退自动收敛，
+基线也随 revert 一起回退）。禁止手工删单条 `.sqlx` 条目：那会让 `--check` 与源码不一致。
+
+#### 8.8.7 完成判据（替换 §8.4 的旧判据）
+
+- [ ] `dynamic_production` = **79**（或做 S4 后 **75**），且 `literal` 只剩 5 类结构性例外；
+- [ ] `sqlx_literal_production_baseline` 逐行等于实测，**无陈旧行**（行和 = 33，不再是 78）；
+- [ ] §7.3 只列结构性例外；**D-113 关闭**（31 处全部为宏）；
+- [ ] 四道棘轮 + `check_plan_numbers_fresh.sh` 绿，且每次收紧都是**代码先降、基线后降**；
+- [ ] `--check` 与 `--compile` 在一个已迁移库上可复现（库的获取方式写进本文档，不依赖“某人的机器”）。
+
+#### 8.8.8 转换期已知坑（都实测过）
+
+1. **`query_as!` 不接受元组类型**：`query_as!( (String, i64), … )` 报 `no rules expected this token`
+   （宏签名是 `$out_struct:path`）⇒ 改结构体，或改 `query!` + 字段读（R6⑤）。
+2. **`query_as!` 不认 `#[sqlx(rename)]` / `#[sqlx(skip)]`**（R6）⇒ `RoomEvent` 这类带 rename 的结构体
+   只能走 `query!` + 字段读，或把别名写成与字段同名。
+3. **`NULL::BIGINT AS x` 在宏里推成 `Option<i64>`**，与结构体字段类型不一致就会编译失败 ⇒ 按 R4①
+   写 `AS "x: Option<i64>"`。
+4. **`unnest($1::text[])` 绑 `Vec<&str>` 不行**，要 owned `Vec<String>`（R5）。
+5. **`LIMIT $n` 的 `i32`**：宏要求 `i64`，用 `i64::from(limit)`。
+6. **lib 测试不带 `--all-features`** ⇒ mock impl 缺失 ⇒ 成片 E0282 假红（本次实测踩到）。
+7. **跑 unit 要 `env -u TEST_DB_TEMPLATE_SCHEMA`**：shell 自带的 `public` 会让测试连错 schema。
+8. **并发会话**：`prepare` 重写整个 `.sqlx/`；对方在飞源码会让工作区编译不过，此时 `--check`
+   必然失败 —— 先确认是不是别人的编辑（看 `git status` 与文件 mtime），不要误判成缓存坏了。
+9. **缓存相关禁令不变**：不跑 `--full`、不裸跑 `cargo sqlx prepare`、不指向共享 `synapse_test.public`。
 
 ---
 
