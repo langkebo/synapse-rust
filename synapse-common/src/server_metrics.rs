@@ -1,5 +1,6 @@
 //! Pre-registered Prometheus counters/gauges/histograms exposed by the server.
 
+use crate::burn_metrics::BurnMetrics;
 use crate::metrics::{Counter, DynamicCounterTemplate, DynamicGaugeTemplate, Gauge, Histogram, MetricsCollector};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -235,6 +236,9 @@ pub struct ServerMetrics {
     /// Total Redis subscriber failures in EventNotifier.
     pub event_notifier_subscriber_failures_total: Counter,
 
+    /// 阅后即焚 redaction 指标（拆到 `burn_metrics` 以免本文件继续增长）。
+    pub burn: BurnMetrics,
+
     // ========================================================================
     // NEW CUSTOM METRICS FOR OBSERVABILITY OPTIMIZATION (2026-09-30)
     // Following Phase 1 of prometheus-custom-metrics.md implementation guide
@@ -403,6 +407,9 @@ impl ServerMetrics {
             // S-6: EventNotifier Redis subscriber failure counter
             event_notifier_subscriber_failures_total: collector
                 .register_counter("event_notifier_subscriber_failures_total".to_string()),
+
+            // B7: 阅后即焚真删除（redaction）结果与扫描量
+            burn: BurnMetrics::register(&collector),
 
             // ========================================================================
             // NEW CUSTOM METRICS REGISTRATION (2026-09-30)
@@ -666,10 +673,6 @@ impl ServerMetrics {
     // Phase 1 implementation from prometheus-custom-metrics.md
     // ========================================================================
 
-    // NOTE: Labelized versions commented out until DynamicHistogramTemplate is fully integrated
-    // Methods like record_message_delivery_labeled, record_room_creation_labeled etc.
-    // should use the DynamicHistogramTemplate once added to MetricsCollector
-
     /// Records message delivery latency (simple version).
     ///
     /// Call site: `MessagingService::send_message` (the single funnel for every
@@ -687,10 +690,6 @@ impl ServerMetrics {
     pub fn set_message_queue_depth(&self, depth: f64) {
         self.message_queue_depth.set(depth);
     }
-
-    // NOTE: Labelized versions commented out until DynamicHistogramTemplate is fully integrated
-    // Methods like record_room_creation_labeled, record_e2ee_handshake_labeled etc.
-    // should use the DynamicHistogramTemplate once added to MetricsCollector
 
     /// Records room creation duration (simple version).
     ///

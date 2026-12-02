@@ -161,6 +161,10 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.claim_due_redaction_jobs(now_ms, limit).await
     }
 
+    async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error> {
+        self.reclaim_stale_redaction_jobs(stale_before_ms).await
+    }
+
     async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
         self.finish_redaction_job(id).await
     }

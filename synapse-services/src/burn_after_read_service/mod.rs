@@ -23,6 +23,9 @@ mod track;
 // 准入适配器依赖好友关系（`FriendRoomService`），仅 `friends` feature 下编译。
 #[cfg(feature = "friends")]
 pub use adapters::RoomEligibilitySource;
+// B3：未启用 `friends` 时用显式拒绝端口，保证缺端口也是 fail-closed。
+#[cfg(not(feature = "friends"))]
+pub use adapters::DenyAllEligibility;
 pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
 pub use ports::{evaluate_eligibility, BurnRedactionConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;

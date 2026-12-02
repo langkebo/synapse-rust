@@ -157,3 +157,43 @@ tests:
       - eval_time: 30m
         alertname: SpikeInAuthFailures
         exp_alerts: []
+
+  # ── 阅后即焚撤回失败：10 分钟内 10 次 failure ⇒ 应响 ────────────────────
+  # expr 是 `increase(...) > 0`，注释里的 `$value | humanize` 会渲染成 10。
+  - interval: 1m
+    input_series:
+      - series: 'burn_redaction_total{result="failure"}'
+        values: '0+1x11'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BurnRedactionFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: privacy
+              service: synapse-rust
+              result: failure
+            exp_annotations:
+              summary: "阅后即焚撤回失败（10 分钟内 10 次）"
+              description: "到期焚毁的 redaction 失败，事件未被真正撤回。job 会按重试预算重试\n（`burn_redaction_jobs.retry_count`），但持续失败等于焚毁承诺失效。\n排查：`SELECT id, event_id, room_id, retry_count, last_error FROM burn_redaction_jobs\nWHERE state <> 'done' ORDER BY id DESC;`，以及日志中的 `Failed to redact burn event`。\n若确认是配置问题（如 redaction 端口未注入），先修配置再手动重放 job，\n不要直接清空 `burn_redaction_jobs`。"
+
+  # 反例：failure 计数恒为 0 ⇒ 不应响
+  - interval: 1m
+    input_series:
+      - series: 'burn_redaction_total{result="failure"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BurnRedactionFailures
+        exp_alerts: []
+
+  # 反例：只有 success、没有 failure ⇒ 不应响（验证 result 标签过滤）
+  - interval: 1m
+    input_series:
+      - series: 'burn_redaction_total{result="success"}'
+        values: '0+1x11'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BurnRedactionFailures
+        exp_alerts: []
+

@@ -166,6 +166,9 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     ) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
         Ok(Vec::new())
     }
+    async fn reclaim_stale_redaction_jobs(&self, _stale_before_ms: i64) -> Result<u64, sqlx::Error> {
+        Ok(0)
+    }
     async fn finish_redaction_job(&self, _id: i64) -> Result<(), sqlx::Error> {
         Ok(())
     }
@@ -536,10 +539,22 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             }
             if job.state == "queued" && job.due_ts <= now_ms {
                 job.state = "redacting".into();
+                job.due_ts = now_ms;
                 claimed.push(job.clone());
             }
         }
         Ok(claimed)
+    }
+    async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        let mut reclaimed = 0u64;
+        for job in s.redaction_jobs.iter_mut() {
+            if job.state == "redacting" && job.due_ts <= stale_before_ms {
+                job.state = "queued".into();
+                reclaimed += 1;
+            }
+        }
+        Ok(reclaimed)
     }
     async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
         if let Some(job) =
@@ -559,35 +574,4 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         }
         Ok(())
     }
-}
-
-/// Records `redact_as_author` calls; `fail` injects a redaction error.
-#[derive(Default)]
-pub(super) struct RecordingRedactor {
-    pub(super) calls: Mutex<Vec<(String, String, String)>>,
-    pub(super) fail: bool,
-}
-
-#[async_trait::async_trait]
-impl crate::burn_after_read_service::ports::BurnRedactor for RecordingRedactor {
-    async fn redact_as_author(
-        &self,
-        room_id: &str,
-        event_id: &str,
-        author_user_id: &str,
-    ) -> Result<(), synapse_common::ApiError> {
-        if self.fail {
-            return Err(synapse_common::ApiError::internal("injected redaction failure"));
-        }
-        self.calls.lock().expect("fake mutex poisoned").push((room_id.into(), event_id.into(), author_user_id.into()));
-        Ok(())
-    }
-}
-
-pub(super) fn make_service(storage: Arc<dyn BurnAfterReadStoreApi>) -> Arc<BurnAfterReadService> {
-    Arc::new(BurnAfterReadService::new(storage))
-}
-
-pub(super) fn assert_bad_request(err: &synapse_common::ApiError) {
-    assert_eq!(err.kind, synapse_common::ApiErrorKind::BadRequest, "expected a 400, got {err:?}");
 }

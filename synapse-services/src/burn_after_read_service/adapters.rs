@@ -12,7 +12,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use synapse_common::{ApiError, ApiResult};
 
-#[cfg(feature = "friends")]
 use super::ports::{BurnEligibilitySource, BurnRoomFacts};
 use super::ports::{BurnEventReader, BurnMediaDeleter, BurnRedactor};
 use crate::event::CreateEventParams;
@@ -21,6 +20,21 @@ use crate::friend_room_service::models::FriendRoomService;
 use crate::media_service::MediaService;
 use crate::room::RoomService;
 use sqlx::PgPool;
+
+/// 未启用 `friends` feature 时的准入端口（B3）。
+///
+/// 准入依赖好友关系，没有好友数据就无法判定「互为好友」。缺端口时必须
+/// **fail-closed**：显式拒绝所有阅后即焚请求，而不是静默放行。
+#[cfg(not(feature = "friends"))]
+pub struct DenyAllEligibility;
+
+#[cfg(not(feature = "friends"))]
+#[async_trait]
+impl BurnEligibilitySource for DenyAllEligibility {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> ApiResult<BurnRoomFacts> {
+        Err(ApiError::forbidden("burn_after_read_requires_friends_feature".to_string()))
+    }
+}
 
 /// `com.hula.privacy` 状态事件类型，必须与写侧
 /// `synapse-web/src/routes/room.rs` 使用同一个字符串。

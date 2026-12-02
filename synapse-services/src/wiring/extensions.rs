@@ -192,16 +192,18 @@ impl ExtensionServices {
             let burn_storage = Arc::new(synapse_storage::burn_after_read::BurnAfterReadStorage::new(&infra.pool));
             let service = BurnAfterReadService::new(burn_storage);
             // B0-3：生产装配必须注入准入来源，否则 `ensure_burn_eligible` 只能放行。
-            // 准入依赖好友关系，因此仅在 `friends` feature 下接线；`burn-after-read`
-            // 单独启用时保持放行（此时也没有好友数据可用于判定）。
+            // 准入依赖好友关系，因此仅在 `friends` feature 下接线；单独启用
+            // `burn-after-read` 时没有好友数据可用于判定，按 B3 注入拒绝端口。
             #[cfg(feature = "friends")]
             let service =
                 service.with_eligibility(Arc::new(crate::burn_after_read_service::RoomEligibilitySource::new(
                     rooms.room_service.clone(),
                     friend_room_service.clone(),
                 )));
+            // B3：未启用 `friends` 时没有好友数据可判定准入，必须 fail-closed，
+            // 显式注入拒绝端口；绝不能让「端口缺失」退化成放行。
             #[cfg(not(feature = "friends"))]
-            tracing::warn!("阅后即焚已启用但未启用 friends feature，跳过 1:1 私密好友准入校验");
+            let service = service.with_eligibility(Arc::new(crate::burn_after_read_service::DenyAllEligibility));
             // B2：`track` 需要读取事件校验作者，装配生产适配器。
             let service = service.with_event_reader(Arc::new(crate::burn_after_read_service::RoomEventReader::new(
                 rooms.room_service.clone(),

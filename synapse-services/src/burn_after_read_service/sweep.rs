@@ -72,6 +72,10 @@ impl BurnAfterReadService {
         // 入队本身按 event_id 幂等，读者与作者两行都到期时不会重复建 job。
         if recorded {
             self.enqueue_redaction_jobs(&expired).await;
+            // 只统计真正落库成功的条数：失败行会在下一轮重试，避免重复计数。
+            if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                metrics.burn.record_sweep_expired(expired.len());
+            }
         }
 
         Ok(expired)
@@ -79,14 +83,16 @@ impl BurnAfterReadService {
 
     /// 把到期事件写入 `burn_redaction_jobs`，作者取自 `burn_events` 登记表。
     ///
+    /// B8：入队**不**受 redaction 开关影响。灰度关闭期间到期的事件同样要登记
+    /// redaction 意图；`process_burn_redactions` 在开关关闭时不会认领，因此 job
+    /// 会安静地排队，等开关打开后补做。若在这里因开关关闭而跳过入队，行已经被
+    /// `mark_burn_processed_batch` 标成 processed，之后就再也不会被扫描到，事件
+    /// 会永久漏删。
+    ///
     /// 登记缺失（旧数据 / 明文兜底登记前就到期）时退回事件读取端口取 `sender`；
     /// 两者都拿不到就跳过并告警，绝不用调用者身份兜底——那会退化成「读者撤回
-    /// 作者的消息」。redaction 总开关关闭时整个函数是空操作。
+    /// 作者的消息」。
     async fn enqueue_redaction_jobs(&self, expired: &[BurnEvent]) {
-        if !self.redaction_config.enabled {
-            return;
-        }
-
         for row in expired {
             let registry_sender = match self.storage.get_burn_event(&row.event_id).await {
                 Ok(Some(registry)) => Some(registry.sender),

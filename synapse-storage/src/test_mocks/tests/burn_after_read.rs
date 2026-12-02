@@ -451,10 +451,24 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             }
             if job.state == "queued" && job.due_ts <= now_ms {
                 job.state = "redacting".to_string();
+                // 认领即刷新 due_ts，崩溃回收据此判断卡在 redacting 的时长。
+                job.due_ts = now_ms;
                 claimed.push(job.clone());
             }
         }
         Ok(claimed)
+    }
+
+    async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error> {
+        let mut jobs = self.jobs.write().await;
+        let mut reclaimed = 0u64;
+        for job in jobs.iter_mut() {
+            if job.state == "redacting" && job.due_ts <= stale_before_ms {
+                job.state = "queued".to_string();
+                reclaimed += 1;
+            }
+        }
+        Ok(reclaimed)
     }
 
     async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {

@@ -2,7 +2,7 @@
 //!
 //! 两段式设计：
 //! 1. [`super::sweep::process_expired_burns`] 只负责审计 + 标记 pending 行已处理，
-//!    并在 redaction 开启时把事件入队到 `burn_redaction_jobs`；
+//!    并把到期事件入队到 `burn_redaction_jobs`（入队不受 redaction 开关影响，见 B8）；
 //! 2. 本模块的 [`process_burn_redactions`] 认领到期 job，以**原作者身份**撤回事件。
 //!
 //! 只有「1:1 私密 + 互为好友 + 已加密」的房间才能开启焚毁，因此这里的 redaction
@@ -12,6 +12,16 @@ use super::*;
 
 /// 单次最多认领的 redaction job 数。一次 sweep 里批量处理，避免长时间占用连接。
 const BURN_REDACTION_BATCH: i64 = 20;
+
+/// `redacting` 状态超过该时长视为 worker 崩溃遗留，回收为 `queued`（B7）。
+const BURN_REDACTING_STALE_MS: i64 = 10 * 60 * 1000;
+
+/// 记录一次 redaction 处理结果；指标未安装（启动早期 / 测试）时静默跳过。
+fn record_redaction_metric(result: &str) {
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.burn.record_redaction(result);
+    }
+}
 
 impl BurnAfterReadService {
     /// 认领并执行到期的 redaction job，返回成功撤回的 `event_id` 列表。
@@ -29,9 +39,16 @@ impl BurnAfterReadService {
             return Ok(Vec::new());
         };
 
+        // B7：先把崩溃遗留的 `redacting` job 放回队列，再做认领；否则它们会
+        // 永远停在进行中，既不会被重试也不会被清理。
+        let now = current_timestamp_millis();
+        if let Err(e) = self.storage.reclaim_stale_redaction_jobs(now - BURN_REDACTING_STALE_MS).await {
+            ::tracing::warn!(error = %e, "回收卡在 redacting 的焚毁 redaction job 失败，下一轮重试");
+        }
+
         let jobs = self
             .storage
-            .claim_due_redaction_jobs(current_timestamp_millis(), BURN_REDACTION_BATCH)
+            .claim_due_redaction_jobs(now, BURN_REDACTION_BATCH)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to claim redaction jobs", e))?;
 
@@ -52,6 +69,7 @@ impl BurnAfterReadService {
                 if let Err(e) = self.storage.finish_redaction_job(job.id).await {
                     ::tracing::error!(error = %e, job_id = job.id, "Failed to finish dry-run redaction job");
                 }
+                record_redaction_metric("dry_run");
                 continue;
             }
 
@@ -73,6 +91,7 @@ impl BurnAfterReadService {
                         sender = %job.sender,
                         "burn-after-read event redacted as its author"
                     );
+                    record_redaction_metric("success");
                     redacted.push(job.event_id);
                 }
                 Err(e) => {
@@ -82,6 +101,7 @@ impl BurnAfterReadService {
                         room_id = %job.room_id,
                         "Failed to redact burn event"
                     );
+                    record_redaction_metric("failure");
                     if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
                         ::tracing::error!(
                             error = %store_err,

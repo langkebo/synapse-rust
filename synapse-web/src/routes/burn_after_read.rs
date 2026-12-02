@@ -145,11 +145,18 @@ pub async fn get_burn_settings(
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to view burn-after-read settings")
         .await?;
 
-    let settings: Option<synapse_services::burn_after_read_service::BurnSettings> = ctx
-        .burn_after_read
-        .get_burn_settings(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get settings", e))?;
+    // B2：准入掩码——不满足「1:1 私密好友 + 已加密」的房间不返回真实开关，
+    // 按「未启用」展示。否则一个曾经启用、后来加入第三人的会话仍会把
+    // `enabled: true` 泄露给不符合准入的成员。
+    let settings: Option<synapse_services::burn_after_read_service::BurnSettings> =
+        match ctx.burn_after_read.ensure_burn_eligible(&room_id, &auth_user.user_id).await {
+            Ok(()) => ctx
+                .burn_after_read
+                .get_burn_settings(&room_id)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to get settings", e))?,
+            Err(_) => None,
+        };
 
     // D17：房间级视图——任何成员看到的是同一份（最新写入的）设置。
     match settings {

@@ -430,6 +430,86 @@ async fn receipt_uses_registry_ttl_for_encrypted_event() {
     );
 }
 
+/// B4：`m.read.private` 回执与 `m.read` 一样代表「读到该消息」，必须触发焚毁计时。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn private_receipt_also_schedules_burn() {
+    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, sender_token, _sender_id, reader_token, reader_id) = burn_private_friends_room(&app).await;
+
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    let (status, body) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
+        &sender_token,
+        Some(json!({ "event_id": event_id, "ttl_ms": 30_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "track must succeed: {body}");
+
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/receipt/m.read.private/{event_id}"),
+        &reader_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "private read receipts must be accepted");
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM burn_after_read_pending WHERE user_id = $1 AND event_id = $2")
+            .bind(&reader_id)
+            .bind(&event_id)
+            .fetch_one(&*pool)
+            .await
+            .expect("counting pending burn rows must succeed");
+    assert_eq!(count, 1, "m.read.private must start the burn countdown");
+}
+
+/// B4：`/read_markers` 上报的 `m.read.private` 也必须触发焚毁计时。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn read_markers_private_marker_schedules_burn() {
+    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, sender_token, _sender_id, reader_token, reader_id) = burn_private_friends_room(&app).await;
+
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    let (status, body) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
+        &sender_token,
+        Some(json!({ "event_id": event_id, "ttl_ms": 30_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "track must succeed: {body}");
+
+    let (status, body) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/read_markers"),
+        &reader_token,
+        Some(json!({ "m.read.private": event_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "read_markers must succeed: {body}");
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM burn_after_read_pending WHERE user_id = $1 AND event_id = $2")
+            .bind(&reader_id)
+            .bind(&event_id)
+            .fetch_one(&*pool)
+            .await
+            .expect("counting pending burn rows must succeed");
+    assert_eq!(count, 1, "m.read.private in /read_markers must start the burn countdown");
+}
+
 /// 生产形态服务：真实 `RoomService` 适配器 + 显式 redaction 配置。
 #[cfg(feature = "friends")]
 fn burn_redacting_service(ctx: &super::TestContext, config: BurnRedactionConfig) -> BurnAfterReadService {
@@ -528,6 +608,15 @@ async fn burn_expired_sweep_redacts_event_as_original_author() {
         .await
         .expect("reading the burn registry must succeed");
     assert_eq!(registry_state.as_deref(), Some("redacted"), "the registry must reflect the physical redaction");
+
+    // plan 要求 job 生命周期是 pending/queued → done：真撤回成功后必须收敛，否则
+    // 下一轮 sweep 会重复认领，指标 `burn_redaction_total{result="success"}` 也会虚高。
+    let job_state: Option<String> = sqlx::query_scalar("SELECT state FROM burn_redaction_jobs WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the redaction job must succeed");
+    assert_eq!(job_state.as_deref(), Some("done"), "the claimed redaction job must be finished, not left queued");
 }
 
 /// `dry_run` 只观察不删：到期事件保持完整，登记表也不得谎报已撤回。
@@ -562,4 +651,131 @@ async fn burn_expired_sweep_dry_run_leaves_event_intact() {
         .await
         .expect("reading the burn registry must succeed");
     assert_ne!(registry_state.as_deref(), Some("redacted"), "dry-run must not mark the registry as redacted");
+}
+
+/// B2：房间开启后再加入第三人，GET 设置必须返回掩码（`enabled:false`），
+/// 不能把「曾经开启」的真实开关泄露给已不满足准入的成员。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_get_settings_masks_after_third_member_joins() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (room_id, requester_token, _requester_id, accepter_token, _accepter_id) = burn_private_friends_room(&app).await;
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &requester_token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "enabling before the third join must succeed: {body}");
+
+    let (third_token, third_id) = burn_register_user(&app, "burnthirdget").await;
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/invite"),
+        &accepter_token,
+        Some(json!({ "user_id": third_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the owner must be able to invite a third member");
+    let (status, _) =
+        burn_call(&app, "POST", &format!("/_matrix/client/v3/rooms/{room_id}/join"), &third_token, None).await;
+    assert_eq!(status, StatusCode::OK, "the third member must be able to join");
+
+    let (status, body) =
+        burn_call(&app, "GET", &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"), &requester_token, None).await;
+    assert_eq!(status, StatusCode::OK, "GET must stay available to clients: {body}");
+    assert_eq!(body["enabled"], json!(false), "an ineligible room must not leak its stored switch state: {body}");
+}
+
+/// B8：灰度关闭期（redaction `enabled=false`）到期的事件也必须入队；
+/// 否则 pending 行被标成 processed 后就永久漏删。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let app = ctx.app.clone();
+    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
+    burn_force_expire(&ctx.pool, &event_id).await;
+
+    let service = burn_redacting_service(
+        &ctx,
+        BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000 },
+    );
+
+    let expired = service.process_expired_burns().await.expect("the sweep must succeed");
+    assert_eq!(expired.len(), 1, "the reader's pending row must expire");
+
+    let job_state: Option<String> = sqlx::query_scalar("SELECT state FROM burn_redaction_jobs WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the redaction job must succeed");
+    assert_eq!(
+        job_state.as_deref(),
+        Some("queued"),
+        "an expired event must be enqueued even while redaction is disabled"
+    );
+
+    let redacted = service.process_burn_redactions().await.expect("the disabled pass must not fail");
+    assert!(redacted.is_empty(), "a disabled redaction pass must not claim any job");
+
+    let (is_redacted, _) = burn_redaction_state(&ctx.pool, &event_id).await;
+    assert!(!is_redacted, "a disabled redaction pass must leave the event intact");
+}
+
+/// B7：worker 崩溃遗留的 `redacting` job 必须被回收并重新执行，不能永远卡住。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn stale_redacting_job_is_reclaimed_and_redacted() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let app = ctx.app.clone();
+    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
+    burn_force_expire(&ctx.pool, &event_id).await;
+
+    // 关闭态 sweep 只负责入队，不执行 redaction。
+    let enqueue_only = burn_redacting_service(
+        &ctx,
+        BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000 },
+    );
+    enqueue_only.process_expired_burns().await.expect("the enqueue sweep must succeed");
+
+    // 模拟一个 worker 认领后崩溃：停在 `redacting`，且认领时间已超过回收阈值。
+    let stale_ts = synapse_common::current_timestamp_millis() - 11 * 60 * 1000;
+    let affected = sqlx::query("UPDATE burn_redaction_jobs SET state = 'redacting', due_ts = $1 WHERE event_id = $2")
+        .bind(stale_ts)
+        .bind(&event_id)
+        .execute(&*ctx.pool)
+        .await
+        .expect("forcing the job into a stale redacting state must succeed")
+        .rows_affected();
+    assert_eq!(affected, 1, "the sweep must have enqueued exactly one job");
+
+    let service =
+        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000 });
+    let redacted = service.process_burn_redactions().await.expect("the redaction pass must succeed");
+    assert_eq!(redacted, vec![event_id.clone()], "a stale redacting job must be reclaimed and redacted");
+
+    let (is_redacted, _) = burn_redaction_state(&ctx.pool, &event_id).await;
+    assert!(is_redacted, "the reclaimed job must be executed");
+
+    let job_state: Option<String> = sqlx::query_scalar("SELECT state FROM burn_redaction_jobs WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the redaction job must succeed");
+    assert_eq!(job_state.as_deref(), Some("done"), "the reclaimed job must converge to done");
 }

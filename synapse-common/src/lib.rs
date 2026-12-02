@@ -27,6 +27,8 @@ extern crate self as synapse_common;
 pub mod argon2_config;
 /// Module `background_job`.
 pub mod background_job;
+/// Module `burn_metrics` — 阅后即焚 redaction 指标。
+pub mod burn_metrics;
 /// Module `canonical_json`.
 pub mod canonical_json;
 /// Module `claims`.

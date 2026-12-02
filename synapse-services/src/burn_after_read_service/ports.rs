@@ -98,7 +98,8 @@ pub trait BurnMediaDeleter: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct BurnRedactionConfig {
     /// Master switch. When `false` the redactor never touches the event graph;
-    /// pending rows are still marked processed.
+    /// expired events are still audited and enqueued as jobs, so enabling the
+    /// switch later never leaves an already-processed event permanently undeleted.
     pub enabled: bool,
     /// Observation mode: log what would be redacted but leave events intact.
     /// Defaults to `true` so enabling the loop is an explicit decision.

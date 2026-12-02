@@ -138,13 +138,24 @@ impl BurnAfterReadStorage {
     /// See [`count_burn_media_refs`].
     ///
     /// Counts every other event that still references `url`, so the caller can
-    /// avoid deleting media another message depends on.
+    /// avoid deleting media another message depends on. Besides the burn
+    /// registry, the event graph is scanned too (B5): a reader may have sent the
+    /// same `mxc://` in a non-burn event, which must keep the file alive. The
+    /// burn event itself is excluded by id because its `events` row may still
+    /// hold the pre-redaction content.
     pub async fn count_burn_media_refs(&self, url: &str, exclude_event_id: &str) -> Result<i64, sqlx::Error> {
         let count = sqlx::query_scalar!(
             r#"
             SELECT COUNT(*) AS "count!"
-            FROM burn_event_media
-            WHERE media_url = $1 AND event_id <> $2
+            FROM (
+                SELECT 1 AS hit
+                FROM burn_event_media
+                WHERE (media_url = $1 OR thumbnail_url = $1) AND event_id <> $2
+                UNION ALL
+                SELECT 1 AS hit
+                FROM events
+                WHERE event_id <> $2 AND strpos(content::text, $1) > 0
+            ) refs
             "#,
             url,
             exclude_event_id,
@@ -233,7 +244,7 @@ impl BurnAfterReadStorage {
         sqlx::query_as::<_, BurnRedactionJobRow>(
             r"
             UPDATE burn_redaction_jobs
-            SET state = 'redacting'
+            SET state = 'redacting', due_ts = $1
             WHERE id IN (
                 SELECT id FROM burn_redaction_jobs
                 WHERE state = 'queued' AND due_ts <= $1
@@ -248,6 +259,27 @@ impl BurnAfterReadStorage {
         .bind(limit)
         .fetch_all(&*self.pool)
         .await
+    }
+
+    /// See [`reclaim_stale_redaction_jobs`].
+    ///
+    /// `claim_due_redaction_jobs` 认领时把 `due_ts` 改写为认领时刻，因此这里用
+    /// `due_ts` 判断「已停留在 `redacting` 多久」。进程在 redaction 中途崩溃时
+    /// 这些 job 会永远卡在 `redacting`，把它们放回队列即可在下一轮重试。
+    pub async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'queued',
+                last_error = COALESCE(last_error, 'reclaimed after stale redacting')
+            WHERE state = 'redacting' AND due_ts <= $1
+            ",
+            stale_before_ms,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
     }
 
     /// See [`finish_redaction_job`].

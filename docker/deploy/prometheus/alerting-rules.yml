@@ -619,3 +619,29 @@ groups:
         annotations:
           summary: "🚨 events 表已远超分区判据（{{ $value | humanize }}）—— vacuum/扫描成本已主导"
           description: "处置同 EventsTablePartitionDue，但优先级升为 P1。在此之前先查 autovacuum 参数与索引膨胀（pg_stat_user_tables 的 dead tuples），别把分区当成唯一的止血手段。"
+
+  # === 阅后即焚真删除（B7）=== 2026-12-02
+  # `burn_redaction_total{result="failure"}` 由 `process_burn_redactions` 在
+  # 「以原作者身份撤回」失败时递增（`burn_after_read_service/redact.rs`）。失败会进入
+  # `fail_redaction_job` 的重试预算，但持续失败意味着到期的私密消息**没有真正删除**，
+  # 属于对用户的隐私承诺违约，必须人工介入。
+  - name: burn-after-read
+    rules:
+      - alert: BurnRedactionFailures
+        expr: |
+          increase(burn_redaction_total{result="failure"}[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          category: privacy
+          service: synapse-rust
+        annotations:
+          summary: "阅后即焚撤回失败（10 分钟内 {{ $value | humanize }} 次）"
+          description: |-
+            到期焚毁的 redaction 失败，事件未被真正撤回。job 会按重试预算重试
+            （`burn_redaction_jobs.retry_count`），但持续失败等于焚毁承诺失效。
+            排查：`SELECT id, event_id, room_id, retry_count, last_error FROM burn_redaction_jobs
+            WHERE state <> 'done' ORDER BY id DESC;`，以及日志中的 `Failed to redact burn event`。
+            若确认是配置问题（如 redaction 端口未注入），先修配置再手动重放 job，
+            不要直接清空 `burn_redaction_jobs`。
+

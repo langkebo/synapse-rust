@@ -280,6 +280,9 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// `due_ts <= now_ms`), flipping them to `redacting` so a second worker
     /// never double-redacts.
     async fn claim_due_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error>;
+    /// Requeue jobs stuck in `redacting` longer than the stale window (B7), so a
+    /// worker crash mid-redaction cannot strand them forever.
+    async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error>;
     /// Mark a claimed job as successfully finished.
     async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error>;
     /// Record a failure: bump `retry_count`, store `last_error`, and requeue

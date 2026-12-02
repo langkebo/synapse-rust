@@ -8,6 +8,7 @@
 use serde::Deserialize;
 use synapse_common::ApiError;
 
+use super::ports::BurnMediaDeleter;
 use super::*;
 
 /// 客户端在 `track` 请求里上报的一条媒体引用。
@@ -89,33 +90,58 @@ impl BurnAfterReadService {
         };
 
         for item in media {
-            if !item.url.starts_with("mxc://") {
-                tracing::warn!(event_id, url = %item.url, "跳过非 mxc:// 的焚毁媒体地址");
+            if !is_media_owned_by(deleter.as_ref(), user_id, event_id, &item.url, "media").await {
                 continue;
             }
 
-            match deleter.media_uploader(&item.url).await {
-                Ok(Some(uploader)) if uploader == user_id => {}
-                Ok(Some(uploader)) => {
-                    tracing::warn!(event_id, url = %item.url, uploader = %uploader, "跳过非本人上传的焚毁媒体");
-                    continue;
+            // B6：缩略图同样是媒体引用，必须做与主媒体相同的归属校验；不合法时
+            // 只丢弃缩略图，不连带拒绝整条主媒体（否则一条坏缩略图会让消息无法登记）。
+            let thumbnail = match item.thumbnail_url.as_deref() {
+                Some(url) if is_media_owned_by(deleter.as_ref(), user_id, event_id, url, "thumbnail").await => {
+                    Some(url.to_owned())
                 }
-                Ok(None) => {
-                    tracing::warn!(event_id, url = %item.url, "跳过无法确认归属的焚毁媒体");
-                    continue;
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, event_id, url = %item.url, "查询焚毁媒体归属失败，跳过");
-                    continue;
-                }
-            }
+                Some(_) => None,
+                None => None,
+            };
 
             self.storage
-                .add_burn_media(event_id, &item.url, item.thumbnail_url.as_deref(), user_id)
+                .add_burn_media(event_id, &item.url, thumbnail.as_deref(), user_id)
                 .await
                 .map_err(|e| ApiError::internal_with_cause("Failed to register burn media", e))?;
         }
 
         Ok(())
+    }
+}
+
+/// 校验 `url` 是本服务器、且上传者就是调用者的 `mxc://` 地址。
+///
+/// 否则客户端可以把别人的媒体挂到自己的焚毁事件上，借焚毁流程删掉它。
+async fn is_media_owned_by(
+    deleter: &dyn BurnMediaDeleter,
+    user_id: &str,
+    event_id: &str,
+    url: &str,
+    kind: &str,
+) -> bool {
+    if !url.starts_with("mxc://") {
+        tracing::warn!(event_id, url = %url, kind, "跳过非 mxc:// 的焚毁媒体地址");
+        return false;
+    }
+
+    match deleter.media_uploader(url).await {
+        Ok(Some(uploader)) if uploader == user_id => true,
+        Ok(Some(uploader)) => {
+            tracing::warn!(event_id, url = %url, kind, uploader = %uploader, "跳过非本人上传的焚毁媒体");
+            false
+        }
+        Ok(None) => {
+            tracing::warn!(event_id, url = %url, kind, "跳过无法确认归属的焚毁媒体");
+            false
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, event_id, url = %url, kind, "查询焚毁媒体归属失败，跳过");
+            false
+        }
     }
 }

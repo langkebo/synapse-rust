@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COUNT(*) AS \"count!\"\n            FROM (\n                SELECT 1 AS hit\n                FROM burn_event_media\n                WHERE (media_url = $1 OR thumbnail_url = $1) AND event_id <> $2\n                UNION ALL\n                SELECT 1 AS hit\n                FROM events\n                WHERE event_id <> $2 AND strpos(content::text, $1) > 0\n            ) refs\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ecfee456785ea0b88e42a187690a5c9becb793bf3cc0c76462e1f028043ef706"
+}

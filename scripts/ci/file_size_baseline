@@ -27,7 +27,7 @@
 1521 synapse-storage/src/federation_blacklist.rs
 1515 synapse-federation/src/client.rs
 1512 synapse-storage/src/test_mocks/event.rs
-1442 synapse-common/src/server_metrics.rs
+1441 synapse-common/src/server_metrics.rs
 1435 synapse-services/src/media_service.rs
 1425 synapse-storage/src/beacon.rs
 1387 synapse-services/src/search_service.rs

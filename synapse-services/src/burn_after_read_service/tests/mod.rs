@@ -9,7 +9,9 @@ mod basic;
 mod eligibility;
 mod fake;
 mod methods;
+mod recording;
 mod retention;
 mod sweep;
 
 use fake::*;
+use recording::*;

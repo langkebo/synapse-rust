@@ -121,3 +121,72 @@ async fn burn_media_purge_refuses_foreign_uploader() {
     assert!(!service.purge_event_media("$burn_media_foreign").await.unwrap(), "上传者不匹配时不得删除文件");
     assert_eq!(media_metadata_rows(&ctx, &mxc_url).await, 1, "别人的媒体元数据必须保留");
 }
+
+/// 创建房间并返回 room_id。
+async fn create_room(app: &axum::Router, token: &str) -> String {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/createRoom")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "media ref", "preset": "private_chat" }).to_string()))
+        .unwrap();
+    let (status, value) = call(app, request).await;
+    assert_eq!(status, StatusCode::OK, "createRoom 必须 200：{value}");
+    value["room_id"].as_str().expect("必须返回 room_id").to_string()
+}
+
+/// 发送一条在 `content.url` 中引用该媒体的房间事件。
+async fn send_message_referencing(app: &axum::Router, token: &str, room_id: &str, mxc_url: &str) {
+    let txn = format!("txn_{}", rand::random::<u32>());
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/send/m.room.message/{txn}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "msgtype": "m.image", "body": "burn.bin", "url": mxc_url }).to_string()))
+        .unwrap();
+    let (status, value) = call(app, request).await;
+    assert_eq!(status, StatusCode::OK, "发送引用媒体的消息必须 200：{value}");
+}
+
+/// B5：房间事件图仍引用同一媒体时，不能只因为焚毁登记清空就删文件。
+#[tokio::test]
+async fn burn_media_purge_keeps_media_referenced_by_room_event() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let (token, user_id) = register(&ctx.app, "burn_media_event_ref").await;
+    let mxc_url = upload_mxc(&ctx.app, &token).await;
+    let room_id = create_room(&ctx.app, &token).await;
+    send_message_referencing(&ctx.app, &token, &room_id, &mxc_url).await;
+
+    let storage = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
+    storage.add_burn_media("$burn_media_event_ref", &mxc_url, None, &user_id).await.unwrap();
+
+    let service = burn_media_service(&ctx);
+    assert!(
+        !service.purge_event_media("$burn_media_event_ref").await.unwrap(),
+        "普通房间事件仍引用该媒体时不得删除文件"
+    );
+    assert_eq!(media_metadata_rows(&ctx, &mxc_url).await, 1, "被其它事件引用的媒体必须保留");
+}
+
+/// B6：缩略图与主媒体一起统计引用并清理，不能永久残留。
+#[tokio::test]
+async fn burn_media_purge_deletes_thumbnail_too() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let (token, user_id) = register(&ctx.app, "burn_media_thumb").await;
+    let main_url = upload_mxc(&ctx.app, &token).await;
+    let thumb_url = upload_mxc(&ctx.app, &token).await;
+
+    let storage = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
+    storage.add_burn_media("$burn_media_thumb", &main_url, Some(&thumb_url), &user_id).await.unwrap();
+
+    let service = burn_media_service(&ctx);
+    assert!(service.purge_event_media("$burn_media_thumb").await.unwrap(), "无人引用时主媒体必须被删除");
+    assert_eq!(media_metadata_rows(&ctx, &main_url).await, 0, "主媒体元数据必须消失");
+    assert_eq!(media_metadata_rows(&ctx, &thumb_url).await, 0, "缩略图元数据也必须消失");
+}

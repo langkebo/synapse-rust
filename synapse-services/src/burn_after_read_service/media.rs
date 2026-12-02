@@ -35,23 +35,33 @@ impl BurnAfterReadService {
         let mut deleted = false;
         let mut failed = false;
         for row in &rows {
-            let refs = self
-                .storage
-                .count_burn_media_refs(&row.media_url, event_id)
-                .await
-                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to count burn media refs", e))?;
-            if refs > 0 {
-                // 其它事件还在引用：文件留给它们，仅解除本事件的登记。
-                continue;
+            // B6：缩略图同样是本事件引用的媒体文件，必须和主媒体一起统计引用
+            // 并清理，否则缩略图会永久残留。去重避免 thumbnail 与主媒体相同。
+            let mut urls = vec![row.media_url.as_str()];
+            if let Some(thumbnail) = row.thumbnail_url.as_deref() {
+                if thumbnail != row.media_url.as_str() {
+                    urls.push(thumbnail);
+                }
             }
 
-            match deleter.delete_media_if_unreferenced(&row.media_url, &row.uploader).await {
-                Ok(true) => deleted = true,
-                Ok(false) => {}
-                Err(e) => {
-                    // 保留登记，下一轮重试，避免一次瞬时失败就永久漏删。
-                    failed = true;
-                    ::tracing::warn!(error = %e, event_id, media_url = %row.media_url, "焚毁媒体删除失败，保留登记待下一轮重试");
+            for url in urls {
+                let refs =
+                    self.storage.count_burn_media_refs(url, event_id).await.map_err(|e| {
+                        synapse_common::ApiError::internal_with_cause("Failed to count burn media refs", e)
+                    })?;
+                if refs > 0 {
+                    // 其它事件还在引用：文件留给它们，仅解除本事件的登记。
+                    continue;
+                }
+
+                match deleter.delete_media_if_unreferenced(url, &row.uploader).await {
+                    Ok(true) => deleted = true,
+                    Ok(false) => {}
+                    Err(e) => {
+                        // 保留登记，下一轮重试，避免一次瞬时失败就永久漏删。
+                        failed = true;
+                        ::tracing::warn!(error = %e, event_id, media_url = %url, "焚毁媒体删除失败，保留登记待下一轮重试");
+                    }
                 }
             }
         }

@@ -2194,7 +2194,10 @@ BASELINE_DYNAMIC_PRODUCTION=111
 BASELINE_DYNAMIC_TEST_INFRA=862
 BASELINE_STATIC=1389
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1349
+SQLX_CACHE_ENTRIES=1350
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1349 → 1350（+1）：B5/B6 媒体引用计数改为
+     同时扫描 `burn_event_media`（主媒体 + 缩略图）与 `events` 事件图，替换 1 条
+     旧查询并新增 2 条缓存条目。 -->
 <!-- 2026-12-02: SQLX_CACHE_ENTRIES 1346 → 1349（+3），burn 媒体清理批把 4 条字面量 SQL 宏化后
      由 `sqlx_prepare.sh` 新增缓存条目（其中 1 条与既有查询同形复用）；同时
      BASELINE_DYNAMIC_TEST_INFRA 854 → 862（burn 夹具的 HEAD 既存漂移，本批未新增

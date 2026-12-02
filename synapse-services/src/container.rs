@@ -662,16 +662,16 @@ impl ServiceContainer {
     // Phase 5: Post-construction side effects
     // -------------------------------------------------------------------------
 
-    /// Starts the burn-after-read processor if this worker instance is
-    /// designated as the global maintenance owner and the feature is enabled.
+    /// 仅在维护属主且拥有 events 写流的实例上启动（B9），且特性开关开启。
     #[cfg(feature = "burn-after-read")]
     async fn start_burn_after_read_processor(container: &Self, config: &Config) {
         let processor_cfg = config.server.enable_burn_after_read_processor;
-        let run_global_maintenance = should_run_global_maintenance(&config.worker);
+        let run_burn_processor = should_run_global_maintenance(&config.worker)
+            && crate::worker::write_streams::owns_events_dispatch(&config.worker);
         let current_worker_type = current_instance_worker_type(&config.worker);
         let maintenance_owner = global_maintenance_owner(&config.worker);
 
-        if run_global_maintenance && wiring::admin::burn_after_read_processor_enabled(processor_cfg) {
+        if run_burn_processor && wiring::admin::burn_after_read_processor_enabled(processor_cfg) {
             container.extensions.burn_after_read.recover_pending_burns().await;
             let _ = container
                 .extensions

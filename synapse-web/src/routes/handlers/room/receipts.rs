@@ -126,6 +126,15 @@ pub(crate) async fn set_read_markers(
         .map_err(|e| ApiError::internal_with_cause("Failed to serialize read markers body", e))?;
     ctx.room_service.messaging().set_read_markers(&room_id, &auth_user.user_id, &body).await?;
 
+    // B4：`/read_markers` 与回执端点是两条独立的阅读路径。客户端常用它一次性
+    // 上报 `m.read` / `m.read.private`，若这里不触发，燃烧计时只能等下一次回执，
+    // 或者永远不开始。两个字段都按「读到该消息」处理。
+    for event_id in
+        [body_read_event_id(&body, "m.read"), body_read_event_id(&body, "m.read.private")].into_iter().flatten()
+    {
+        maybe_schedule_burn_on_read(&ctx, &auth_user.user_id, &room_id, &event_id, "m.read").await;
+    }
+
     Ok(Json(json!({
         "room_id": room_id,
         "updated_ts": current_timestamp_millis()
@@ -133,6 +142,14 @@ pub(crate) async fn set_read_markers(
 }
 
 use crate::routes::extractors::{EventId, RoomId};
+
+/// 从已序列化的读标记请求体里取出某个键的事件 ID。
+///
+/// `set_read_markers` 消费的是 `serde_json::Value`，这里复用同一份数据，
+/// 避免把请求体拆成两个来源（序列化前后不一致）。
+fn body_read_event_id(body: &Value, key: &str) -> Option<String> {
+    body.get(key).and_then(Value::as_str).map(str::to_owned)
+}
 
 /// 读到焚毁消息时由服务端代为登记销毁时间。
 ///
@@ -142,7 +159,8 @@ use crate::routes::extractors::{EventId, RoomId};
 /// 消息于是永不进入倒计时。
 ///
 /// 边界（与 `burn_after_read::schedule_burn` 保持一致，避免两套语义）：
-/// - 只在 `m.read` 回执上触发；`m.fully_read` 等标记不算「读到某条具体消息」。
+/// - 只在 `m.read` / `m.read.private` 回执上触发；`m.fully_read` 等标记不算
+///   「读到某条具体消息」。
 /// - TTL 以**消息级注册表**为准（加密消息服务端看不到正文，只能信 `track`
 ///   登记的 `ttl_ms`）；只有在注册表缺行（未走 `track` 的明文消息）时，才回退
 ///   到正文里的 `m.burn_after_read.ttl_ms`，并把该 TTL 补登记进注册表。
@@ -157,7 +175,9 @@ async fn maybe_schedule_burn_on_read(
     event_id: &str,
     receipt_type: &str,
 ) {
-    if receipt_type != "m.read" {
+    // B4：`m.read.private`（MSC2285）同样是「读到某条具体消息」，只是不对外广播；
+    // 焚毁计时与可见性无关，两种回执都触发。
+    if !matches!(receipt_type, "m.read" | "m.read.private") {
         return;
     }
 
