@@ -182,6 +182,7 @@ cidr
 ciphertext
 circuitbreaker
 cjh
+cjk
 cjs
 clamav
 clapcy
@@ -218,6 +219,7 @@ cpus
 cpython
 cq
 cqrs
+creatable
 createeventparams
 createroom
 credentialauth
