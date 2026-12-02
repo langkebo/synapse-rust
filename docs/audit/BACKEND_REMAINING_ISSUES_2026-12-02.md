@@ -37,7 +37,7 @@
 
 | ID | 位置 | 问题 | 影响 | 建议 |
 |----|------|------|------|------|
-| BE-01 | `synapse-services/src/friend_room_service/mod.rs`（`create_friend_list_room`） | 建房 / 写 `m.friends.list` 失败时锁泄漏；且「房已建、state 未写」形成半截数据 | 锁要等 5s TTL 才过期，期间并发请求只能轮询；半截房间会被后续请求直接返回 | **锁释放已修**（内层 async 块统一收口 + 无条件 `release_lock`，工作区待提交）。剩余：建房 + 写 state 做补偿（失败撤房或重试写 state） |
+| BE-01 | `synapse-services/src/friend_room_service/mod.rs`（`create_friend_list_room`） | 建房 / 写 `m.friends.list` 失败时锁泄漏；且「房已建、state 未写」形成半截数据 | 锁要等 5s TTL 才过期，期间并发请求只能轮询；半截房间会被后续请求直接返回 | **锁释放已修**（提交 `b293cb46`：内层 async 块统一收口 + 无条件 `release_lock`）。剩余：建房 + 写 state 做补偿（失败撤房或重试写 state） |
 | BE-02 | `synapse-storage/src/room_summary/repository/heroes.rs` `get_members` → `synapse-web/src/routes/room_summary.rs` | 成员查询无 `LIMIT`，HTTP 直接返回全量 | 万人房间内存峰值 + 序列化爆炸 | 加 `?limit/?from` 分页并 clamp 上限 |
 | BE-03 | `synapse-services/src/media_service.rs` `find_media_file_name` 及下载路径 | 缓存未命中时 `read_dir` 线性扫整个 media 目录，且不回写缓存 | 文件数增长后每次上传/下载都退化为全目录扫描 | 按 `media_id` 直接映射文件名（或哈希分桶子目录），miss 后回写缓存 |
 | BE-04 | `synapse-e2ee/src/key_rotation/service.rs`（megolm 分享循环） | 每个 session 串行「查重 → 分享 → 记账」3 次 await，无事务 | 长寿命加密房新成员加入被阻塞数秒；中途失败状态不一致 | 批量查已有分享记录 + 循环内批量写 + 事务包裹 |
