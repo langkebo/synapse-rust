@@ -25,10 +25,47 @@ impl crate::burn_after_read_service::ports::BurnRedactor for RecordingRedactor {
     }
 }
 
+/// 测试用准入端口：始终返回「合格」事实。
+///
+/// B11 让 `ensure_burn_eligible` 在端口缺失时 fail-closed，因此凡是要穿过准入
+/// 到达存储层的测试都必须显式注入准入来源（生产装配同款）。拒绝路径由
+/// `eligibility.rs` 的专用 `FixedFacts` 覆盖。
+struct AllowAllEligibility;
+
+#[async_trait::async_trait]
+impl super::ports::BurnEligibilitySource for AllowAllEligibility {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<super::ports::BurnRoomFacts> {
+        Ok(super::ports::BurnRoomFacts {
+            is_direct: true,
+            joined_member_count: 2,
+            is_private: true,
+            peer: Some("@bob:ex.com".into()),
+            is_mutual_friend: true,
+            is_encrypted: true,
+        })
+    }
+}
+
+/// 测试用事件读取端口：为任何事件返回固定作者，模拟生产装配的
+/// `RoomEventReader`。正常路径的 sweep 需要解析最初作者；若不注入，
+/// P0-2 的 fail-closed 规则会把整批行当作「无法解析作者」直接死信。
+struct AllowAllEventReader;
+
+#[async_trait::async_trait]
+impl super::ports::BurnEventReader for AllowAllEventReader {
+    async fn get_event(&self, _room_id: &str, _event_id: &str) -> synapse_common::ApiResult<Option<serde_json::Value>> {
+        Ok(Some(serde_json::json!({ "sender": "@author:ex.com" })))
+    }
+}
+
 pub(super) fn make_service(
     storage: Arc<dyn synapse_storage::burn_after_read::BurnAfterReadStoreApi>,
 ) -> Arc<super::BurnAfterReadService> {
-    Arc::new(super::BurnAfterReadService::new(storage))
+    Arc::new(
+        super::BurnAfterReadService::new(storage)
+            .with_eligibility(Arc::new(AllowAllEligibility))
+            .with_event_reader(Arc::new(AllowAllEventReader)),
+    )
 }
 
 pub(super) fn assert_bad_request(err: &synapse_common::ApiError) {

@@ -795,9 +795,9 @@ impl SpaceStorage {
             return Ok(std::collections::HashSet::new());
         }
 
-        let rows = sqlx::query_as::<_, (String,)>(
+        let visible = sqlx::query_scalar!(
             r#"
-            SELECT c.room_id
+            SELECT c.room_id AS "room_id!"
             FROM unnest($1::text[]) AS c(room_id)
             WHERE
                 EXISTS (
@@ -828,13 +828,13 @@ impl SpaceStorage {
                       )
                 )
             "#,
+            room_ids,
+            user_id
         )
-        .bind(room_ids)
-        .bind(user_id)
         .fetch_all(&*self.pool)
         .await?;
 
-        Ok(rows.into_iter().map(|(room_id,)| room_id).collect())
+        Ok(visible.into_iter().collect())
     }
 
     /// See [`get_space_hierarchy_paginated`].

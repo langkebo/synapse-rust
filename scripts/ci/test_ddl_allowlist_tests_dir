@@ -22,6 +22,10 @@
 
 # ── (a) 机制自身 / 故障注入（25 键；2026-10-30 新增 1 键：account_deactivation_purge_tests::table_body）
 tests/integration/api_federation_transaction_tests.rs::test_presence_edu_updates_are_written_as_a_single_batch
+# 2026-12-02（B10）：两处均为故障注入 —— `ALTER TABLE` 加/删约束让底层查询必然失败，
+# 用来验证上层错误传播；自建 DDL 即被测对象，按本文件口径属 (a) 组。
+tests/integration/api_federation_transaction_tests.rs::broadcast_event_surfaces_membership_lookup_failure
+tests/integration/e2ee_device_keys_storage_tests.rs::query_keys_surfaces_cross_signing_storage_failure
 tests/integration/database_integrity_tests.rs::tests::ensure_public_schema_contract_repairs
 tests/integration/e2ee_device_keys_storage_tests.rs::record_device_list_change_propagates_a_changes_insert_failure
 tests/integration/e2ee_device_keys_storage_tests.rs::record_device_list_change_propagates_a_stream_insert_failure

@@ -404,9 +404,3 @@ impl AdminServices {
         }
     }
 }
-
-/// See [`burn_after_read_processor_enabled`].
-#[cfg(feature = "burn-after-read")]
-pub(crate) fn burn_after_read_processor_enabled(config_enabled: bool) -> bool {
-    config_enabled
-}

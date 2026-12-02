@@ -277,14 +277,23 @@ def collect_test_gated_files(sources: list[Path]) -> set[Path]:
     return gated
 
 
+# crate 根文件：`mod x;` 从**同目录**解析（Rust 参考口径，与 `#[path]` 的基准一致）。
+_CRATE_ROOT_STEMS = ("mod", "lib", "main")
+
+
 def _submodule_candidates(path: Path, name: str) -> tuple[Path, ...]:
-    """`mod name;` 在两种子模块布局下的候选文件（与下面的解析口径一致）。"""
-    return (
-        path.parent / f"{name}.rs",
-        path.parent / name / "mod.rs",
-        path.with_suffix("") / f"{name}.rs",
-        path.with_suffix("") / name / "mod.rs",
-    )
+    """`mod name;` 的候选文件，**按声明方的布局**解析（不可混用两种布局）。
+
+    * crate 根（`mod.rs` / `lib.rs` / `main.rs`）⇒ 子模块在同目录；
+    * 普通文件（`foo.rs`）⇒ 子模块在 `foo/` 目录下（Rust 2018 目录模块）。
+
+    旧实现同时返回两种布局，于是 `burn_after_read/db_tests.rs` 里的
+    `mod pending;` 会误命中同目录兄弟 `burn_after_read/pending.rs`（生产文件），
+    把整份生产代码算进 test 区 ⇒ 生产计数虚低、测试计数虚高。
+    """
+    if path.stem in _CRATE_ROOT_STEMS:
+        return (path.parent / f"{name}.rs", path.parent / name / "mod.rs")
+    return (path.with_suffix("") / f"{name}.rs", path.with_suffix("") / name / "mod.rs")
 
 
 PLAIN_MOD_DECL_RE = re.compile(
@@ -307,14 +316,7 @@ def _collect_gated_from(path: Path, gated: set[Path]) -> None:
     code_lines = strip_code(text)
     code = "\n".join(code_lines)
     for name in TEST_MOD_DECL_RE.findall(code):
-        for candidate in (
-            # 布局 ①：声明方是模块根（`foo/mod.rs`）⇒ 子模块在同目录
-            path.parent / f"{name}.rs",
-            path.parent / name / "mod.rs",
-            # 布局 ②：声明方是普通文件（`foo.rs`）⇒ 子模块在 `foo/` 目录下
-            path.with_suffix("") / f"{name}.rs",
-            path.with_suffix("") / name / "mod.rs",
-        ):
+        for candidate in _submodule_candidates(path, name):
             if candidate.is_file():
                 gated.add(candidate.resolve())
 

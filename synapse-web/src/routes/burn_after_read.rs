@@ -145,18 +145,14 @@ pub async fn get_burn_settings(
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to view burn-after-read settings")
         .await?;
 
-    // B2：准入掩码——不满足「1:1 私密好友 + 已加密」的房间不返回真实开关，
-    // 按「未启用」展示。否则一个曾经启用、后来加入第三人的会话仍会把
-    // `enabled: true` 泄露给不符合准入的成员。
-    let settings: Option<synapse_services::burn_after_read_service::BurnSettings> =
-        match ctx.burn_after_read.ensure_burn_eligible(&room_id, &auth_user.user_id).await {
-            Ok(()) => ctx
-                .burn_after_read
-                .get_burn_settings(&room_id)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to get settings", e))?,
-            Err(_) => None,
-        };
+    // B2：准入掩码在服务层统一完成——不满足「1:1 私密好友 + 已加密」的房间
+    // 返回 `None`，按「未启用」展示。handler 不再自行调用 `ensure_burn_eligible`，
+    // 避免与 enable/track/mark/cancel/pending 的判定出现分叉。
+    let settings: Option<synapse_services::burn_after_read_service::BurnSettings> = ctx
+        .burn_after_read
+        .get_effective_burn_settings(&room_id, &auth_user.user_id)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to get settings", e))?;
 
     // D17：房间级视图——任何成员看到的是同一份（最新写入的）设置。
     match settings {
@@ -306,11 +302,9 @@ pub async fn get_pending_burns(
     )
     .await?;
 
-    let pending: Vec<synapse_services::burn_after_read_service::BurnEvent> = ctx
-        .burn_after_read
-        .get_pending_burns(&auth_user.user_id, &room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get pending", e))?;
+    // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
+    let pending: Vec<synapse_services::burn_after_read_service::BurnEvent> =
+        ctx.burn_after_read.get_pending_burns(&auth_user.user_id, &room_id).await?;
 
     let events: Vec<Value> = pending
         .into_iter()
@@ -354,10 +348,8 @@ pub async fn cancel_burn(
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to cancel burn-after-read events")
         .await?;
 
-    ctx.burn_after_read
-        .cancel_burn(&auth_user.user_id, &room_id, &event_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to cancel burn", e))?;
+    // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
+    ctx.burn_after_read.cancel_burn(&auth_user.user_id, &room_id, &event_id).await?;
 
     Ok(Json(json!({
         "success": true,

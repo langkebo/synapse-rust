@@ -191,7 +191,7 @@ impl ExtensionServices {
         let burn_after_read = {
             let burn_storage = Arc::new(synapse_storage::burn_after_read::BurnAfterReadStorage::new(&infra.pool));
             let service = BurnAfterReadService::new(burn_storage);
-            // B0-3：生产装配必须注入准入来源，否则 `ensure_burn_eligible` 只能放行。
+            // B0-3：生产装配必须注入准入来源；B11 起端口缺失会 fail-closed 拒绝请求。
             // 准入依赖好友关系，因此仅在 `friends` feature 下接线；单独启用
             // `burn-after-read` 时没有好友数据可用于判定，按 B3 注入拒绝端口。
             #[cfg(feature = "friends")]
@@ -210,19 +210,19 @@ impl ExtensionServices {
             )));
             // B3：到期以原作者身份 redact。默认关闭（`experimental.burn_redaction_enabled`），
             // 关闭时 redactor 不会被调用，pending 行仍只做审计 + 标记。
-            // 启动时打印一次生效值，便于灰度与回滚时确认配置已加载。
-            let redaction_config = crate::burn_after_read_service::BurnRedactionConfig::from_experimental_config(
-                &infra.config.experimental,
-            );
+            // 处理器开关（`server.enable_burn_after_read_processor`）与三个 experimental
+            // 灰度参数在这里一次性合并成 BurnRolloutConfig，运行时不再分别读两个配置段。
+            let rollout_config = crate::burn_after_read_service::BurnRolloutConfig::from_config(&infra.config);
             ::tracing::info!(
-                enabled = redaction_config.enabled,
-                dry_run = redaction_config.dry_run,
-                media_grace_ms = redaction_config.media_grace_ms,
-                "Burn-after-read redaction configured"
+                processor_enabled = rollout_config.processor_enabled,
+                enabled = rollout_config.enabled,
+                dry_run = rollout_config.dry_run,
+                media_grace_ms = rollout_config.media_grace_ms,
+                "Burn-after-read rollout configured"
             );
             let service = service
                 .with_redactor(Arc::new(crate::burn_after_read_service::RoomRedactor::new(rooms.room_service.clone())))
-                .with_redaction_config(redaction_config);
+                .with_rollout_config(rollout_config);
             // B4：宽限期结束后清理无引用媒体。`MediaService` 不持池，适配器自带
             // `PgPool` 读取 `media_metadata.uploader_user_id` 校验归属。
             let service = service.with_media_deleter(Arc::new(crate::burn_after_read_service::RoomMediaDeleter::new(

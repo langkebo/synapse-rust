@@ -73,6 +73,7 @@ REST_FEATURES="test-utils,privacy-ext,voice-extended,voip-tracking,beacons,serve
 # 漂移守卫：`tests/unit/coverage_leg_resilience_tests.rs::rest_report_scope_matches_the_workspace`
 # 会拿 `cargo metadata` 的成员列表对账 —— 加了 crate 却忘了这里，报告就会静默少覆盖它。
 REST_REPORT_ARGS=(
+    -p synapse-alert-handler
     -p synapse-cache
     -p synapse-common
     -p synapse-e2ee

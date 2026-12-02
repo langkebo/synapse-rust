@@ -5,7 +5,7 @@
 //! that can see the message. There, expiry triggers a real redaction performed
 //! **as the original author** — never as a system or admin user.
 //!
-//! The redaction loop is off by default (`BurnRedactionConfig::default()`), so
+//! The redaction loop is off by default (`BurnRolloutConfig::default()`), so
 //! the tests below split into two contracts:
 //! * default-off: the sweep only records the burn (pending row + audit log)
 //!   and leaves the shared event intact;
@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::Arc;
 use synapse_services::burn_after_read_service::{
-    BurnAfterReadService, BurnRedactionConfig, RoomEventReader, RoomRedactor,
+    BurnAfterReadService, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts, RoomEventReader, RoomRedactor,
 };
 use synapse_storage::burn_after_read::{BurnAfterReadStorage, BurnAfterReadStoreApi};
 use tower::ServiceExt;
@@ -87,10 +87,31 @@ async fn burn_send_message(app: &axum::Router, token: &str, room_id: &str) -> St
     json["event_id"].as_str().expect("event_id").to_string()
 }
 
+/// 测试用准入端口：始终返回「合格」事实。
+///
+/// B11 之后 `ensure_burn_eligible` 在端口缺失时 fail-closed，因此直接调用
+/// `schedule_burn` / `delete_burned_message` 的用例必须显式注入准入来源。
+/// 准入拒绝路径由本文件后半段的 HTTP 用例（生产装配）覆盖。
+struct AllowAllEligibility;
+
+#[async_trait::async_trait]
+impl BurnEligibilitySource for AllowAllEligibility {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<BurnRoomFacts> {
+        Ok(BurnRoomFacts {
+            is_direct: true,
+            joined_member_count: 2,
+            is_private: true,
+            peer: Some("@peer:example.org".into()),
+            is_mutual_friend: true,
+            is_encrypted: true,
+        })
+    }
+}
+
 /// Build a real `BurnAfterReadService` over the isolated test pool.
 fn burn_service(pool: &Arc<sqlx::PgPool>) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(pool));
-    BurnAfterReadService::new(storage)
+    BurnAfterReadService::new(storage).with_eligibility(Arc::new(AllowAllEligibility))
 }
 
 /// `(is_redacted, redacted_by)` for one event.
@@ -512,13 +533,13 @@ async fn read_markers_private_marker_schedules_burn() {
 
 /// 生产形态服务：真实 `RoomService` 适配器 + 显式 redaction 配置。
 #[cfg(feature = "friends")]
-fn burn_redacting_service(ctx: &super::TestContext, config: BurnRedactionConfig) -> BurnAfterReadService {
+fn burn_redacting_service(ctx: &super::TestContext, config: BurnRolloutConfig) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
     let room_service = ctx.state.services.rooms.room_service.clone();
     BurnAfterReadService::new(storage)
         .with_event_reader(Arc::new(RoomEventReader::new(room_service.clone())))
         .with_redactor(Arc::new(RoomRedactor::new(room_service)))
-        .with_redaction_config(config)
+        .with_rollout_config(config)
 }
 
 /// 发送方登记消息级 TTL，读者发已读回执触发调度，等待到期后 sweep。
@@ -577,8 +598,10 @@ async fn burn_expired_sweep_redacts_event_as_original_author() {
     burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
     burn_force_expire(&ctx.pool, &event_id).await;
 
-    let service =
-        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000 });
+    let service = burn_redacting_service(
+        &ctx,
+        BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+    );
 
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
     assert_eq!(expired.len(), 1, "the reader's pending row must expire");
@@ -632,8 +655,10 @@ async fn burn_expired_sweep_dry_run_leaves_event_intact() {
     burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
     burn_force_expire(&ctx.pool, &event_id).await;
 
-    let service =
-        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000 });
+    let service = burn_redacting_service(
+        &ctx,
+        BurnRolloutConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000, ..Default::default() },
+    );
 
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
     assert_eq!(expired.len(), 1, "the reader's pending row must expire");
@@ -709,7 +734,7 @@ async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
 
     let service = burn_redacting_service(
         &ctx,
-        BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000 },
+        BurnRolloutConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
     );
 
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
@@ -749,7 +774,7 @@ async fn stale_redacting_job_is_reclaimed_and_redacted() {
     // 关闭态 sweep 只负责入队，不执行 redaction。
     let enqueue_only = burn_redacting_service(
         &ctx,
-        BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000 },
+        BurnRolloutConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
     );
     enqueue_only.process_expired_burns().await.expect("the enqueue sweep must succeed");
 
@@ -764,8 +789,10 @@ async fn stale_redacting_job_is_reclaimed_and_redacted() {
         .rows_affected();
     assert_eq!(affected, 1, "the sweep must have enqueued exactly one job");
 
-    let service =
-        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000 });
+    let service = burn_redacting_service(
+        &ctx,
+        BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+    );
     let redacted = service.process_burn_redactions().await.expect("the redaction pass must succeed");
     assert_eq!(redacted, vec![event_id.clone()], "a stale redacting job must be reclaimed and redacted");
 

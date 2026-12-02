@@ -345,6 +345,36 @@ fn sqlx_census_treats_cfg_test_module_files_as_test() {
     );
 }
 
+/// 修复缺陷④：`mod x;` 必须按**声明方的布局**解析，且 crate 根（`lib.rs` /
+/// `main.rs` / `mod.rs`）的子模块在**同目录**。
+///
+/// 旧实现同时尝试两种布局：`burn_after_read/db_tests.rs` 里的 `mod pending;`
+/// 会误命中同目录兄弟 `burn_after_read/pending.rs`（生产文件），把整份生产代码
+/// 算进 test 区 ⇒ 生产计数虚低、测试计数虚高。
+#[test]
+fn sqlx_census_resolves_submodule_by_declaring_layout() {
+    let output = run_census_on_tree(&[
+        ("src/lib.rs", "#[cfg(test)]\nmod lib_tests;\n\nfn production() { let _ = sqlx::query(\"SELECT prod\"); }\n"),
+        ("src/lib_tests.rs", "fn helper() { let _ = sqlx::query(\"SELECT test1\"); }\n"),
+        (
+            "src/burn_after_read.rs",
+            "#[cfg(test)]\nmod db_tests;\n\nfn production2() { let _ = sqlx::query(\"SELECT prod2\"); }\n",
+        ),
+        ("src/burn_after_read/db_tests.rs", "mod pending;\nfn helper2() { let _ = sqlx::query(\"SELECT test2\"); }\n"),
+        ("src/burn_after_read/pending.rs", "fn production3() { let _ = sqlx::query(\"SELECT prod3\"); }\n"),
+    ]);
+    assert_eq!(
+        parse_metric(&output, "dynamic_production="),
+        Some(3),
+        "`lib.rs` 的同目录子模块与 `db_tests.rs` 的同目录兄弟都属生产区\n输出:\n{output}"
+    );
+    assert_eq!(
+        parse_metric(&output, "dynamic_test="),
+        Some(2),
+        "`lib_tests.rs` 与 `db_tests.rs` 应整份归入 test 区\n输出:\n{output}"
+    );
+}
+
 /// 分区后棘轮必须有**独立的生产上限**：把它压到 1 必须失败。
 #[test]
 fn sqlx_ratio_gate_fails_when_production_dynamic_exceeds_baseline() {

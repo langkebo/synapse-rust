@@ -202,6 +202,9 @@ pub(super) struct FakeBurnStoreState {
     // Return values for the purge calls.
     pub(super) purge_processed_result: u64,
     pub(super) purge_log_result: u64,
+    // 焚毁登记的作者表（event_id -> sender）。sweep 需要在入队前解析原作者，
+    // 未登记的行会被判为死信，因此需要这两个用例显式登记作者。
+    pub(super) burn_event_senders: std::collections::HashMap<String, String>,
     // Redaction jobs seeded by tests and mutated by the redactor loop.
     pub(super) redaction_jobs: Vec<BurnRedactionJobRow>,
     // Failure injection for the sweep error path.
@@ -233,6 +236,7 @@ impl Default for FakeBurnStoreState {
             purge_processed_result: 0,
             purge_log_result: 0,
             redaction_jobs: Vec::new(),
+            burn_event_senders: std::collections::HashMap::new(),
             fail_log_burned: false,
             fail_mark_processed: false,
         }
@@ -467,8 +471,16 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             created_at: 0,
         })
     }
-    async fn get_burn_event(&self, _event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
-        Ok(None)
+    async fn get_burn_event(&self, event_id: &str) -> Result<Option<BurnEventRegistryRow>, sqlx::Error> {
+        let s = self.state.lock().expect("fake mutex poisoned");
+        Ok(s.burn_event_senders.get(event_id).map(|sender| BurnEventRegistryRow {
+            event_id: event_id.into(),
+            room_id: String::new(),
+            sender: sender.clone(),
+            ttl_ms: 0,
+            state: "sent".into(),
+            created_at: 0,
+        }))
     }
     async fn set_burn_event_state(&self, _event_id: &str, _state: &str) -> Result<(), sqlx::Error> {
         Ok(())

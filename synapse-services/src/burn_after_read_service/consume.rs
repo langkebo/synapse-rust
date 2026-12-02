@@ -9,6 +9,10 @@ impl BurnAfterReadService {
     /// [`BURN_PENDING_RETENTION_MS`]. Without the latter, a client that was
     /// offline while the sweep ran would never learn that its copy burned.
     pub async fn get_pending_burns(&self, user_id: &str, room_id: &str) -> ApiResult<Vec<BurnEvent>> {
+        // 准入单一真源：pending 入口与 enable/track/mark 走同一个纯函数判定，
+        // 房间在启用后变为不合格（第三人加入 / 解除好友）时同样 403。
+        self.ensure_burn_eligible(room_id, user_id).await?;
+
         let mut rows = self
             .storage
             .get_pending_burns(user_id, room_id)
@@ -43,6 +47,9 @@ impl BurnAfterReadService {
 
     /// See [`cancel_burn`].
     pub async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> ApiResult<()> {
+        // 准入单一真源：取消与登记、标记共用同一判定，不在 handler 层重复。
+        self.ensure_burn_eligible(room_id, user_id).await?;
+
         self.storage
             .cancel_burn(user_id, room_id, event_id)
             .await

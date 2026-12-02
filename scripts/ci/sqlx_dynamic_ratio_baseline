@@ -3486,6 +3486,38 @@ BASELINE_QUERY_BUILDER=17
 #      0 → 15，其余文件一处未变 ⇒ +15 全是分区漂移，不是新增生产站点。
 #   ② 基线修正：用修好的 census 回测 `e1379be27`（钉住 106 的那次）实测**本来就是 105**
 #      —— 2026-10-26 那条「已按实测收紧到零余量（106）」多留了 1 个静默额度。本次收到 105。
+# 2026-12-02: census 模块布局修复（B10 连带）+ 两处静态化。
+#   修复 `_submodule_candidates`：`mod name;` 的候选文件此前**同时**返回
+#   「同目录」与「`<stem>/` 目录」两种布局，于是 `burn_after_read/db_tests.rs`
+#   （`#[cfg(test)] mod db_tests;` 的载体）里的 `mod pending;` 误命中同目录
+#   **生产**文件 `burn_after_read/pending.rs`，把整份生产代码算进 test 区。
+#   现在按 Rust 2018 规则二选一（`mod.rs` ⇒ 同目录；普通 `foo.rs` ⇒ `foo/` 下）。
+#   修复后按实测重设三个数字（不留余量）：
+#     · production 111 → **114**：`burn_after_read/registry.rs` 的 4 处生产动态
+#       SQL（`sqlx::query(` + `.bind`，见该文件 217/244/287/303）迁回生产区；
+#       同批 `space/repository.rs::filter_visible_rooms` 由 `query_as::<_, (String,)>`
+#       改为 `query_scalar!`（-1 生产动态）。
+#     · test 862 → **858**（-4，即上述 `registry.rs` 4 处迁出）。
+#     · static 1389 → **1392**（+3）：`space/repository.rs` +1、`pending.rs` 的
+#       `finalize_expired_batch` 数据修改型 CTE 由运行时 `sqlx::query(` 改为
+#       `query_scalar!` +1，另 +1 为同一 census 修复迁回生产区的既有静态站点。
+#   为什么 `registry.rs` 那 4 处不静态化：它们只是**迁移分区口径**的结果，不是本批
+#   新增；静态化需改写 `burn_media_refs` 的 `UNION ALL` + 动态条件，超出 B10 范围，
+#   另行评估（收紧方向：回落 110）。
+#   `pending.rs` 的 CTE 用 `query_scalar!` 静态化：列清单固定，数组参数经
+#   `$n::text[]` / `$n::bigint[]` 显式转型后宏可校验；最终 `SELECT 1 AS done`
+#   仅为满足宏对结果列的要求，行结果丢弃（数据修改由 CTE 自身完成）。
+#   BASELINE_DYNAMIC 973 → 972（= 114 + 858，兼容旧接口，不入棘轮）。
+#   query_builder 17 未动。
+#
+# 2026-12-02（后续批次）：上述 `registry.rs` 4 处已按"收紧方向"静态化。
+#   ① `enqueue_redaction_job` / `claim_due_redaction_jobs` / `finish_redaction_job` /
+#      `fail_redaction_job` 全部改为 `sqlx::query!` / `query_as!`（SQL 文本固定，
+#      不再运行时拼接），`.sqlx/` 新增 4 条缓存；`registry.rs` 的字面量动态点为 0，
+#      `sqlx_literal_production_baseline` 无需新增条目。
+#   ⇒ production 114 → **110**（-4），static 1392 → **1396**（+4），
+#      dynamic 972 → **968**（= 110 + 858）。
+#
 # 2026-11-29: 108 → **111**（+3 = +2 本批 PERF-11 + 1 HEAD 基线滞后）。
 #   ① +2 `synapse-storage/src/event/pagination.rs` 新增
 #      `get_room_events_latest_batch` / `get_room_events_after_stream_ordering_batch`：
@@ -3499,7 +3531,7 @@ BASELINE_QUERY_BUILDER=17
 #      2026-10-28 之后新增的动态站点未同步到本项，本批按实测一次性对齐。
 #   **收紧方向**：棘轮是上限，不允许留余量；等 `ROOM_EVENT_COLS` 静态化方案
 #   （单条 `query_as!` + 编译期列清单）评估后，这两处应回落到静态分区。
-BASELINE_DYNAMIC_PRODUCTION=111
+BASELINE_DYNAMIC_PRODUCTION=110
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -3723,7 +3755,7 @@ BASELINE_DYNAMIC_PRODUCTION=111
 #   （`burn_after_read/db_tests.rs` 里的 `mod registry;` 让
 #   `_submodule_candidates` 误配到同目录兄弟 `registry.rs`）；修 census 时
 #   这些点会迁回生产区，需同时重测两侧再调数字。
-BASELINE_DYNAMIC_TEST_INFRA=862
+BASELINE_DYNAMIC_TEST_INFRA=858
 # 2026-10-15: 1353 → 1354（+1，方案 B4.3）。新增
 #   `synapse-storage/src/schema_health_check.rs` 的 `check_invalid_indexes()` —— 它让
 #   **半建索引**（`pg_index.indisvalid = false`）可见；此前只查"缺表/缺列/缺索引名"，
@@ -3827,7 +3859,9 @@ BASELINE_DYNAMIC_TEST_INFRA=862
 #   此前已有 25 点未登记余量（改前实测 1385），本批按实测一次性对齐；
 #   另 +4 来自 burn 媒体清理批把 4 条字面量 SQL 宏化（2 条在 `adapters.rs` 生产区，
 #   2 条在 `burn_after_read/registry.rs`，后者被 census 判入 test 区，见上条）。
-BASELINE_STATIC=1389
+# 2026-12-02（后续批次）: 1392 → **1396**（+4），随 `burn_after_read/registry.rs`
+#   4 处动态 SQL 静态化（`query!` / `query_as!`）同步；动态侧 114 → 110 见上条。
+BASELINE_STATIC=1396
 # 兼容旧接口：总数 = 生产 + 测试基础设施（132 + 767 = 899；本项不入棘轮，仅保持一致）
 # 2026-10-21: 883 → 884，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +1（`get_space_visibility_batch`）同步。
 # 2026-10-21: 884 → 887，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +3（`get_rooms_batch` 与两条
@@ -3860,7 +3894,9 @@ BASELINE_STATIC=1389
 # 2026-11-29: 952 → **965**，随上述两条同步（111 + 854 = 965）。本项不入棘轮，
 #   仅保持"总数 = 生产 + 测试"一致。
 # 2026-12-02: 965 → **973**（111 + 862 = 973），随 `BASELINE_DYNAMIC_TEST_INFRA` 同步。
-BASELINE_DYNAMIC=973
+# 2026-12-02（后续批次）: 973 → **968**（110 + 858 = 968），随 `registry.rs` 4 处
+#   生产动态 SQL 静态化同步。本项不入棘轮，仅保持"总数 = 生产 + 测试"一致。
+BASELINE_DYNAMIC=968
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 #

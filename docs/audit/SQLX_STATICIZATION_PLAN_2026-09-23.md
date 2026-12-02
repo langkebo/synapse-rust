@@ -2190,11 +2190,27 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
-BASELINE_DYNAMIC_PRODUCTION=111
-BASELINE_DYNAMIC_TEST_INFRA=862
-BASELINE_STATIC=1389
+BASELINE_DYNAMIC_PRODUCTION=110
+BASELINE_DYNAMIC_TEST_INFRA=858
+BASELINE_STATIC=1396
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1350
+SQLX_CACHE_ENTRIES=1356
+<!-- 2026-12-02: `burn_after_read/registry.rs` 的 4 处认领/完成/重试/入队查询由运行时
+     `sqlx::query(` 改为 `query!` / `query_scalar!` 静态宏：production 114 → 110、
+     static 1392 → 1396、SQLX_CACHE_ENTRIES 1352 → 1356（4 条新缓存一一对应）。
+     详细归因见 `scripts/ci/sqlx_dynamic_ratio_baseline` 同日期段。 -->
+<!-- 2026-12-02: census 模块布局修复后按实测重设（B10 连带）：production 111 → 114
+     （`burn_after_read/registry.rs` 4 处生产动态 SQL 从测试分区迁回，`space/repository.rs`
+     `filter_visible_rooms` 静态化 −1）、test 862 → 858（同上迁出）、static 1389 → 1392
+     （`space/repository.rs` +1、`pending.rs` 的 `finalize_expired_batch` CTE 改
+     `query_scalar!` +1、迁回 +1）。详见 `scripts/ci/sqlx_dynamic_ratio_baseline` 顶部注记。 -->
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1351 → 1352（+1）：`burn_after_read/pending.rs`
+     的 `finalize_expired_batch` 数据修改型 CTE 从运行时 `sqlx::query(` 改为
+     `sqlx::query_scalar!` 静态宏，新增 1 条离线缓存。 -->
+<!-- 2026-12-02: SQLX_CACHE_ENTRIES 1350 → 1351（+1）：B10 把
+     `space/repository.rs::filter_visible_rooms` 的 `query_as::<_, (String,)>`
+     动态字面量改为 `query_scalar!`（生产区 literal 5 → 4，回到棘轮基线），
+     该查询此前不在缓存中，故新增 1 条。 -->
 <!-- 2026-12-02: SQLX_CACHE_ENTRIES 1349 → 1350（+1）：B5/B6 媒体引用计数改为
      同时扫描 `burn_event_media`（主媒体 + 缩略图）与 `events` 事件图，替换 1 条
      旧查询并新增 2 条缓存条目。 -->

@@ -220,18 +220,18 @@ impl BurnAfterReadStorage {
     ) -> Result<(), sqlx::Error> {
         let now = current_timestamp_millis();
 
-        sqlx::query(
+        sqlx::query!(
             r"
             INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, created_at)
             VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (event_id) DO NOTHING
             ",
+            event_id,
+            room_id,
+            sender,
+            due_ts,
+            now,
         )
-        .bind(event_id)
-        .bind(room_id)
-        .bind(sender)
-        .bind(due_ts)
-        .bind(now)
         .execute(&*self.pool)
         .await?;
 
@@ -247,7 +247,8 @@ impl BurnAfterReadStorage {
         now_ms: i64,
         limit: i64,
     ) -> Result<Vec<BurnRedactionJobRow>, sqlx::Error> {
-        sqlx::query_as::<_, BurnRedactionJobRow>(
+        sqlx::query_as!(
+            BurnRedactionJobRow,
             r"
             UPDATE burn_redaction_jobs
             SET state = 'redacting', due_ts = $1
@@ -260,9 +261,9 @@ impl BurnAfterReadStorage {
             )
             RETURNING id, event_id, room_id, sender, due_ts, retry_count, last_error, state, created_at
             ",
+            now_ms,
+            limit,
         )
-        .bind(now_ms)
-        .bind(limit)
         .fetch_all(&*self.pool)
         .await
     }
@@ -290,14 +291,14 @@ impl BurnAfterReadStorage {
 
     /// See [`finish_redaction_job`].
     pub async fn finish_redaction_job(&self, id: i64) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        sqlx::query!(
             r"
             UPDATE burn_redaction_jobs
             SET state = 'done'
             WHERE id = $1
             ",
+            id,
         )
-        .bind(id)
         .execute(&*self.pool)
         .await?;
 
@@ -306,7 +307,7 @@ impl BurnAfterReadStorage {
 
     /// See [`fail_redaction_job`].
     pub async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        sqlx::query!(
             r"
             UPDATE burn_redaction_jobs
             SET retry_count = retry_count + 1,
@@ -314,10 +315,10 @@ impl BurnAfterReadStorage {
                 state = CASE WHEN retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END
             WHERE id = $1
             ",
+            id,
+            last_error,
+            BURN_REDACTION_MAX_RETRY,
         )
-        .bind(id)
-        .bind(last_error)
-        .bind(BURN_REDACTION_MAX_RETRY)
         .execute(&*self.pool)
         .await?;
 

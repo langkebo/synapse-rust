@@ -46,6 +46,17 @@ impl BurnAfterReadService {
         }))
     }
 
+    /// 读取**对调用者可见的**房间开关。
+    ///
+    /// 准入判定收敛在服务层：不满足「1:1 私密好友 + 已加密」时按「未启用」返回
+    /// `None`，避免 handler 各自调用 `ensure_burn_eligible` 再决定是否掩码。
+    pub async fn get_effective_burn_settings(&self, room_id: &str, user_id: &str) -> ApiResult<Option<BurnSettings>> {
+        match self.ensure_burn_eligible(room_id, user_id).await {
+            Ok(()) => self.get_burn_settings(room_id).await,
+            Err(_) => Ok(None),
+        }
+    }
+
     /// See [`set_user_default`].
     pub async fn set_user_default(&self, user_id: &str, default_burn_ms: i64) -> ApiResult<()> {
         validate_burn_after_ms(default_burn_ms)?;

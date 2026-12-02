@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use synapse_common::config::ExperimentalConfig;
+use synapse_common::config::Config;
 use synapse_common::{ApiError, ApiResult};
 use synapse_storage::burn_after_read::BurnAfterReadStoreApi;
 
@@ -94,9 +94,16 @@ pub trait BurnMediaDeleter: Send + Sync {
     async fn delete_media_if_unreferenced(&self, mxc_url: &str, uploader: &str) -> ApiResult<bool>;
 }
 
-/// Runtime configuration for the physical redaction loop.
+/// 阅后即焚的**单一**灰度配置。
+///
+/// 历史上「是否启动后处理器」在 `server.enable_burn_after_read_processor`，
+/// 而「真正撤回 / 观察模式 / 媒体宽限期」在 `experimental.burn_*`，两个配置段
+/// 各自为政，容易配出「处理器启动但永不做任何事」或「开关写了却没人读」的
+/// 组合。这里把两段合并成一个值对象，装配与运行时只认这一份。
 #[derive(Debug, Clone)]
-pub struct BurnRedactionConfig {
+pub struct BurnRolloutConfig {
+    /// 后处理器是否随主进程启动（`server.enable_burn_after_read_processor`）。
+    pub processor_enabled: bool,
     /// Master switch. When `false` the redactor never touches the event graph;
     /// expired events are still audited and enqueued as jobs, so enabling the
     /// switch later never leaves an already-processed event permanently undeleted.
@@ -109,24 +116,31 @@ pub struct BurnRedactionConfig {
     pub media_grace_ms: i64,
 }
 
-impl Default for BurnRedactionConfig {
+impl Default for BurnRolloutConfig {
     fn default() -> Self {
-        Self { enabled: false, dry_run: true, media_grace_ms: 24 * 60 * 60 * 1_000 }
+        // 与 `Config::default()` 对齐：`ServerConfig` 派生 `Default` 时该开关为 `false`
+        // （配置文件加载时由 serde 的 `default_true` 置为 `true`）。其余字段与
+        // `experimental.burn_*` 的默认值一致。
+        Self { processor_enabled: false, enabled: false, dry_run: true, media_grace_ms: 24 * 60 * 60 * 1_000 }
     }
 }
 
-impl BurnRedactionConfig {
-    /// 从 `experimental` 配置段读取灰度参数。
+impl BurnRolloutConfig {
+    /// 从完整配置一次性读取阅后即焚灰度参数。
     ///
+    /// * `server.enable_burn_after_read_processor` → [`Self::processor_enabled`]
     /// * `experimental.burn_redaction_enabled`（未配置时 `false`）
     /// * `experimental.burn_redaction_dry_run`（未配置时 `true`）
     /// * `experimental.burn_media_grace_ms`（未配置时 24 小时）
     ///
-    /// 三个字段都是 `Option`，`None` 回落到 [`Self::default()`]；这样配置文件与
-    /// 环境变量覆盖（`SYNAPSE__EXPERIMENTAL__BURN_REDACTION_ENABLED` 等）走同一入口。
-    pub fn from_experimental_config(experimental: &ExperimentalConfig) -> Self {
+    /// `experimental` 三个字段都是 `Option`，`None` 回落到 [`Self::default()`]；
+    /// 这样配置文件与环境变量覆盖（`SYNAPSE__SERVER__ENABLE_BURN_AFTER_READ_PROCESSOR`、
+    /// `SYNAPSE__EXPERIMENTAL__BURN_REDACTION_ENABLED` 等）走同一入口。
+    pub fn from_config(config: &Config) -> Self {
         let defaults = Self::default();
+        let experimental = &config.experimental;
         Self {
+            processor_enabled: config.server.enable_burn_after_read_processor,
             enabled: experimental.burn_redaction_enabled.unwrap_or(defaults.enabled),
             dry_run: experimental.burn_redaction_dry_run.unwrap_or(defaults.dry_run),
             media_grace_ms: experimental.burn_media_grace_ms.unwrap_or(defaults.media_grace_ms),
@@ -147,8 +161,8 @@ pub struct BurnServiceDeps {
     pub redactor: Arc<dyn BurnRedactor>,
     /// Media cleanup port.
     pub media: Arc<dyn BurnMediaDeleter>,
-    /// Redaction loop configuration.
-    pub config: BurnRedactionConfig,
+    /// 阅后即焚灰度配置（处理器开关 + redaction 开关的单一来源）。
+    pub config: BurnRolloutConfig,
 }
 
 #[cfg(test)]

@@ -88,7 +88,7 @@ impl BurnAfterReadService {
         let due = self
             .storage
             .list_media_purge_due(
-                self.redaction_config.media_grace_ms,
+                self.rollout_config.media_grace_ms,
                 current_timestamp_millis(),
                 BURN_MEDIA_PURGE_BATCH,
             )

@@ -160,6 +160,22 @@ pub struct BurnAfterReadStorage {
     pool: Arc<PgPool>,
 }
 
+/// A redaction job to enqueue while finalizing an expired sweep batch.
+///
+/// Carries everything the queue needs so the storage layer can insert it
+/// without an extra read of the burn-event registry.
+#[derive(Debug, Clone)]
+pub struct BurnRedactionJobSpec {
+    /// Event to redact.
+    pub event_id: String,
+    /// Room the event belongs to.
+    pub room_id: String,
+    /// Original author, used as the sender of the `m.room.redaction`.
+    pub sender: String,
+    /// When the job becomes claimable.
+    pub due_ts: i64,
+}
+
 /// Storage-agnostic API for burn-after-read persistence.
 ///
 /// Implemented by [`BurnAfterReadStorage`] (Postgres) and
@@ -230,6 +246,35 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Batch-insert burned event log entries. Uses ON CONFLICT DO NOTHING so
     /// retries are safe even when some rows were already inserted.
     async fn log_burned_event_batch(&self, entries: &[(String, String, String, i64)]) -> Result<(), sqlx::Error>;
+    /// Atomically finalize one expired sweep batch.
+    ///
+    /// Writes the audit log, enqueues the redaction jobs, marks the resolved
+    /// rows processed, and parks author-less rows as dead letters. Keeping all
+    /// four writes in one unit (a single data-modifying CTE on Postgres) closes
+    /// the window where a row was marked processed but its redaction job never
+    /// reached `burn_redaction_jobs` — which would silently skip the event
+    /// forever.
+    ///
+    /// `log_entries` are `(user_id, room_id, event_id, burned_ts)` tuples.
+    ///
+    /// The default implementation is a best-effort, idempotent sequence for
+    /// test doubles; the Postgres store overrides it with a single atomic
+    /// statement.
+    async fn finalize_expired_batch(
+        &self,
+        log_entries: &[(String, String, String, i64)],
+        processed_ids: &[i64],
+        jobs: &[BurnRedactionJobSpec],
+        dead_letter_ids: &[i64],
+    ) -> Result<(), sqlx::Error> {
+        self.log_burned_event_batch(log_entries).await?;
+        for job in jobs {
+            self.enqueue_redaction_job(&job.event_id, &job.room_id, &job.sender, job.due_ts).await?;
+        }
+        self.mark_burn_processed_batch(processed_ids).await?;
+        self.mark_dead_letter(dead_letter_ids).await?;
+        Ok(())
+    }
     /// See [`get_user_stats`].
     async fn get_user_stats(&self, user_id: &str) -> Result<BurnStatsRow, sqlx::Error>;
     /// See [`get_user_default`].

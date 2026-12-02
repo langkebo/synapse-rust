@@ -157,6 +157,12 @@ async fn process_expired_burns_with_expired_rows_marks_and_logs_each() {
         },
     ]));
     let svc = make_service(store.clone());
+    {
+        // sweep 需在入队前解析原作者；未登记会被判死信而不是标 processed。
+        let mut s = store.state.lock().expect("mutex poisoned");
+        s.burn_event_senders.insert("$event1:ex.com".into(), "@alice:ex.com".into());
+        s.burn_event_senders.insert("$event2:ex.com".into(), "@bob:ex.com".into());
+    }
     let expired = svc.process_expired_burns().await.unwrap();
     assert_eq!(expired.len(), 2);
     assert_eq!(expired[0].event_id, "$event1:ex.com");
@@ -209,6 +215,12 @@ async fn recover_pending_burns_with_expired_processes_them() {
         is_dead_letter: false,
     }]));
     let svc = make_service(store.clone());
+    store
+        .state
+        .lock()
+        .expect("mutex poisoned")
+        .burn_event_senders
+        .insert("$event:ex.com".into(), "@alice:ex.com".into());
     svc.recover_pending_burns().await;
     let s = store.state.lock().expect("mutex poisoned");
     assert!(s.mark_processed_calls.contains(&42), "expired burn must be processed during recovery");
@@ -260,9 +272,9 @@ async fn dry_run_marks_job_done_without_redacting() {
     let store = Arc::new(FakeBurnStore::new());
     store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
     let redactor = Arc::new(RecordingRedactor::default());
-    let svc = BurnAfterReadService::new(store.clone())
-        .with_redactor(redactor.clone())
-        .with_redaction_config(BurnRedactionConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000 });
+    let svc = BurnAfterReadService::new(store.clone()).with_redactor(redactor.clone()).with_rollout_config(
+        BurnRolloutConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000, ..Default::default() },
+    );
 
     let redacted = svc.process_burn_redactions().await.unwrap();
 
@@ -280,9 +292,9 @@ async fn disabled_switch_leaves_queued_jobs_untouched() {
     let store = Arc::new(FakeBurnStore::new());
     store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
     let redactor = Arc::new(RecordingRedactor::default());
-    let svc = BurnAfterReadService::new(store.clone())
-        .with_redactor(redactor.clone())
-        .with_redaction_config(BurnRedactionConfig { enabled: false, dry_run: false, media_grace_ms: 0 });
+    let svc = BurnAfterReadService::new(store.clone()).with_redactor(redactor.clone()).with_rollout_config(
+        BurnRolloutConfig { enabled: false, dry_run: false, media_grace_ms: 0, ..Default::default() },
+    );
 
     let redacted = svc.process_burn_redactions().await.unwrap();
 
@@ -296,24 +308,28 @@ async fn disabled_switch_leaves_queued_jobs_untouched() {
 }
 
 #[test]
-fn redaction_config_falls_back_to_defaults() {
-    let experimental = synapse_common::config::ExperimentalConfig::default();
-    let config = BurnRedactionConfig::from_experimental_config(&experimental);
+fn rollout_config_falls_back_to_defaults() {
+    let config = BurnRolloutConfig::from_config(&synapse_common::config::Config::default());
+    assert!(!config.processor_enabled, "processor follows `Config::default()` (disabled)");
     assert!(!config.enabled, "redaction is off by default");
     assert!(config.dry_run, "observation mode is on by default");
     assert_eq!(config.media_grace_ms, 86_400_000);
 }
 
 #[test]
-fn redaction_config_reads_explicit_values() {
-    let experimental = synapse_common::config::ExperimentalConfig {
+fn rollout_config_reads_explicit_values_from_both_sections() {
+    let mut config = synapse_common::config::Config::default();
+    config.server.enable_burn_after_read_processor = true;
+    config.experimental = synapse_common::config::ExperimentalConfig {
         burn_redaction_enabled: Some(true),
         burn_redaction_dry_run: Some(false),
         burn_media_grace_ms: Some(1_000),
         ..Default::default()
     };
-    let config = BurnRedactionConfig::from_experimental_config(&experimental);
-    assert!(config.enabled);
-    assert!(!config.dry_run);
-    assert_eq!(config.media_grace_ms, 1_000);
+
+    let rollout = BurnRolloutConfig::from_config(&config);
+    assert!(rollout.processor_enabled, "server switch is part of the merged config");
+    assert!(rollout.enabled);
+    assert!(!rollout.dry_run);
+    assert_eq!(rollout.media_grace_ms, 1_000);
 }

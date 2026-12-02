@@ -7,13 +7,15 @@
 
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
+use synapse_common::ApiError;
 use synapse_common::ApiResult;
-use synapse_storage::burn_after_read::BurnAfterReadStoreApi;
+use synapse_storage::burn_after_read::{BurnAfterReadStoreApi, BurnRedactionJobSpec};
 use tokio::sync::RwLock;
 
 mod adapters;
 mod consume;
 mod media;
+mod pipeline;
 mod ports;
 mod redact;
 mod settings;
@@ -27,7 +29,8 @@ pub use adapters::RoomEligibilitySource;
 #[cfg(not(feature = "friends"))]
 pub use adapters::DenyAllEligibility;
 pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
-pub use ports::{evaluate_eligibility, BurnRedactionConfig, BurnRoomFacts, BurnServiceDeps};
+pub use pipeline::BurnRedactionPipeline;
+pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;
 
 /// Consecutive sweep failures after which a pending burn row is parked as
@@ -151,7 +154,7 @@ struct BurnProcessorState {
 /// reader's deadline passes. Redacting as the author — never as a system or
 /// admin user — keeps the room's event graph honest.
 ///
-/// The redaction loop is **off by default** ([`BurnRedactionConfig`]): until
+/// The redaction loop is **off by default** ([`BurnRolloutConfig`]): until
 /// `experimental.burn_redaction_enabled = true` the sweep only records the burn
 /// (pending row + audit log) and each reader's client performs the local
 /// deletion.
@@ -170,8 +173,9 @@ pub struct BurnAfterReadService {
     /// 媒体清理端口（B4）：redaction 宽限期结束后删除不再被引用的媒体。
     /// 单测构造为 `None`，生产装配注入，见 [`Self::with_media_deleter`]。
     media_deleter: Option<Arc<dyn ports::BurnMediaDeleter>>,
-    /// redaction 循环运行配置。默认关闭，避免单测与未显式开启的环境改动事件图。
-    redaction_config: ports::BurnRedactionConfig,
+    /// 阅后即焚灰度配置（处理器开关 + redaction 开关）。默认关闭 redaction，
+    /// 避免单测与未显式开启的环境改动事件图。
+    rollout_config: ports::BurnRolloutConfig,
 }
 
 impl BurnAfterReadService {
@@ -184,7 +188,7 @@ impl BurnAfterReadService {
             event_reader: None,
             redactor: None,
             media_deleter: None,
-            redaction_config: ports::BurnRedactionConfig::default(),
+            rollout_config: ports::BurnRolloutConfig::default(),
         }
     }
 
@@ -206,10 +210,15 @@ impl BurnAfterReadService {
         self
     }
 
-    /// 注入 redaction 循环配置（生产装配使用，默认关闭）。
-    pub fn with_redaction_config(mut self, redaction_config: ports::BurnRedactionConfig) -> Self {
-        self.redaction_config = redaction_config;
+    /// 注入阅后即焚灰度配置（生产装配使用，默认关闭 redaction）。
+    pub fn with_rollout_config(mut self, rollout_config: ports::BurnRolloutConfig) -> Self {
+        self.rollout_config = rollout_config;
         self
+    }
+
+    /// 只读访问灰度配置，供装配层门控后处理器启动。
+    pub fn rollout_config(&self) -> &ports::BurnRolloutConfig {
+        &self.rollout_config
     }
 
     /// 注入媒体清理端口（生产装配使用）。
@@ -220,12 +229,12 @@ impl BurnAfterReadService {
 
     /// 校验 `room_id` 满足「1:1 + 私密 + 互为好友 + 已加密」才允许阅后即焚（B0-3）。
     ///
-    /// 五条判定见 [`evaluate_eligibility`]。未注入端口时（单测）放行并告警，
-    /// 生产装配一定会注入。
+    /// 五条判定见 [`evaluate_eligibility`]。未注入端口属于装配错误，必须
+    /// **fail-closed**（B11）：返回内部错误而不是放行，生产装配一定会注入端口。
     pub async fn ensure_burn_eligible(&self, room_id: &str, user_id: &str) -> ApiResult<()> {
         let Some(source) = self.eligibility.as_ref() else {
-            tracing::warn!(room_id, user_id, "阅后即焚准入端口未接线，跳过 1:1 私密好友校验");
-            return Ok(());
+            tracing::error!(room_id, user_id, "阅后即焚准入端口未接线，拒绝请求（fail-closed）");
+            return Err(ApiError::internal("burn_after_read_eligibility_not_wired"));
         };
 
         let facts = source.gather(room_id, user_id).await?;

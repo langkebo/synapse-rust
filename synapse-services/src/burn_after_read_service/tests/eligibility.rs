@@ -134,6 +134,18 @@ async fn track_rejects_event_owned_by_someone_else() {
 }
 
 #[tokio::test]
+async fn missing_eligibility_port_fails_closed() {
+    // B11：未注入准入端口属于装配错误，必须拒绝而不是放行。
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = Arc::new(BurnAfterReadService::new(store));
+
+    let err = svc.ensure_burn_eligible("@alice:ex.com", "!room:ex.com").await.unwrap_err();
+
+    assert_eq!(err.kind, ApiErrorKind::Internal);
+    assert_eq!(err.message, "burn_after_read_eligibility_not_wired");
+}
+
+#[tokio::test]
 async fn track_registers_event_and_media_for_its_author() {
     let (svc, store) = service_with(eligible_facts(), Some(json!({ "sender": "@alice:ex.com" })));
 

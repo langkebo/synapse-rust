@@ -220,4 +220,71 @@ impl BurnAfterReadStorage {
         .await?;
         Ok(())
     }
+
+    /// See [`BurnAfterReadStoreApi::finalize_expired_batch`].
+    ///
+    /// One data-modifying CTE statement so the audit log, the redaction-job
+    /// enqueue, the `processed` marks and the dead-letter marks commit together
+    /// or not at all.
+    pub async fn finalize_expired_batch(
+        &self,
+        log_entries: &[(String, String, String, i64)],
+        processed_ids: &[i64],
+        jobs: &[BurnRedactionJobSpec],
+        dead_letter_ids: &[i64],
+    ) -> Result<(), sqlx::Error> {
+        let log_user_ids: Vec<String> = log_entries.iter().map(|e| e.0.clone()).collect();
+        let log_room_ids: Vec<String> = log_entries.iter().map(|e| e.1.clone()).collect();
+        let log_event_ids: Vec<String> = log_entries.iter().map(|e| e.2.clone()).collect();
+        let log_burned_ts: Vec<i64> = log_entries.iter().map(|e| e.3).collect();
+        let job_event_ids: Vec<String> = jobs.iter().map(|j| j.event_id.clone()).collect();
+        let job_room_ids: Vec<String> = jobs.iter().map(|j| j.room_id.clone()).collect();
+        let job_senders: Vec<String> = jobs.iter().map(|j| j.sender.clone()).collect();
+        let job_due_ts: Vec<i64> = jobs.iter().map(|j| j.due_ts).collect();
+        let processed: Vec<i64> = processed_ids.to_vec();
+        let dead_letters: Vec<i64> = dead_letter_ids.to_vec();
+        let created_at = current_timestamp_millis();
+
+        // 数据修改型 CTE：最终 `SELECT` 只为让语句可静态校验，结果丢弃。
+        let _done = sqlx::query_scalar!(
+            r"
+            WITH logged AS (
+                INSERT INTO burn_after_read_log (user_id, room_id, event_id, burned_ts)
+                SELECT u, r, e, t
+                FROM UNNEST($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(u, r, e, t)
+                ON CONFLICT (user_id, event_id) DO NOTHING
+            ), jobs AS (
+                INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, created_at)
+                SELECT e, r, s, d, $5
+                FROM UNNEST($6::text[], $7::text[], $8::text[], $9::bigint[]) AS x(e, r, s, d)
+                ON CONFLICT (event_id) DO NOTHING
+            ), finalized AS (
+                UPDATE burn_after_read_pending p
+                SET is_processed = (p.id = ANY($10)),
+                    is_dead_letter = (p.id = ANY($11)),
+                    last_error = CASE
+                        WHEN p.id = ANY($11)
+                        THEN COALESCE(p.last_error, '') || ' [moved to dead-letter]'
+                        ELSE p.last_error
+                    END
+                WHERE (p.id = ANY($10) OR p.id = ANY($11)) AND p.is_processed = FALSE
+            )
+            SELECT 1 AS done
+            ",
+            &log_user_ids,
+            &log_room_ids,
+            &log_event_ids,
+            &log_burned_ts,
+            created_at,
+            &job_event_ids,
+            &job_room_ids,
+            &job_senders,
+            &job_due_ts,
+            &processed,
+            &dead_letters,
+        )
+        .fetch_optional(&*self.pool)
+        .await?;
+        Ok(())
+    }
 }

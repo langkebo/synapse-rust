@@ -665,14 +665,14 @@ impl ServiceContainer {
     /// 仅在维护属主且拥有 events 写流的实例上启动（B9），且特性开关开启。
     #[cfg(feature = "burn-after-read")]
     async fn start_burn_after_read_processor(container: &Self, config: &Config) {
-        let processor_cfg = config.server.enable_burn_after_read_processor;
+        let rollout = container.extensions.burn_after_read.rollout_config(); // 已合并读 server + experimental
         let run_burn_processor = should_run_global_maintenance(&config.worker)
             && crate::worker::write_streams::owns_events_dispatch(&config.worker);
         let current_worker_type = current_instance_worker_type(&config.worker);
         let maintenance_owner = global_maintenance_owner(&config.worker);
 
-        if run_burn_processor && wiring::admin::burn_after_read_processor_enabled(processor_cfg) {
-            container.extensions.burn_after_read.recover_pending_burns().await;
+        if run_burn_processor && rollout.processor_enabled {
+            container.extensions.burn_after_read.clone().recover_pending_burns().await;
             let _ = container
                 .extensions
                 .burn_after_read
@@ -683,7 +683,7 @@ impl ServiceContainer {
             ::tracing::info!(
                 worker_type = current_worker_type.as_str(),
                 maintenance_owner = maintenance_owner.as_str(),
-                processor_enabled = wiring::admin::burn_after_read_processor_enabled(processor_cfg),
+                processor_enabled = rollout.processor_enabled,
                 "Skipping burn-after-read processor startup on this worker instance"
             );
         }

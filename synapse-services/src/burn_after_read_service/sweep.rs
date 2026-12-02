@@ -17,118 +17,107 @@ impl BurnAfterReadService {
             return Ok(Vec::new());
         }
 
-        // Each row belongs to exactly one reader, so the audit/mark step stays
-        // per-reader and idempotent. The actual redaction is *not* done here:
-        // rows are only enqueued into `burn_redaction_jobs` after both writes
-        // above succeed, and `process_burn_redactions` performs it later under
-        // the explicitly-enabled redaction config. Burning is admitted only for
-        // a private, encrypted 1:1 room, so "one reader deletes" cannot reach a
-        // third party.
-        let log_entries: Vec<(String, String, String, i64)> =
-            expired_rows.iter().map(|r| (r.user_id.clone(), r.room_id.clone(), r.event_id.clone(), now)).collect();
-        let ids: Vec<i64> = expired_rows.iter().map(|r| r.id).collect();
-        // Snapshot the retry counters before `expired_rows` is consumed, so the
+        // Snapshot the retry counters before the rows are re-collected, so the
         // failure path can decide which rows have exhausted their budget.
         let retry_snapshot: Vec<(i64, i32)> = expired_rows.iter().map(|r| (r.id, r.retry_count)).collect();
-        let expired = expired_rows
-            .into_iter()
+        let expired: Vec<BurnEvent> = expired_rows
+            .iter()
             .map(|r| BurnEvent {
                 id: r.id,
-                event_id: r.event_id,
-                room_id: r.room_id,
-                user_id: r.user_id,
+                event_id: r.event_id.clone(),
+                room_id: r.room_id.clone(),
+                user_id: r.user_id.clone(),
                 created_ts: r.created_ts,
                 delete_ts: r.delete_ts,
                 is_processed: r.is_processed,
                 is_dead_letter: r.is_dead_letter,
             })
-            .collect::<Vec<_>>();
+            .collect();
 
-        // Log first, mark second: `log_burned_event_batch` is idempotent
-        // (`ON CONFLICT (user_id, event_id) DO NOTHING`), so a failed mark is
-        // retried on the next sweep without duplicating audit rows. The reverse
-        // order would lose the audit entry for good, because the mark already
-        // hides the row from `get_expired_burns`.
-        let mut recorded = false;
-        if let Err(e) = self.storage.log_burned_event_batch(&log_entries).await {
-            ::tracing::error!(
-                error = %e,
-                count = log_entries.len(),
-                "Failed to batch-insert burn log entries; rows stay unprocessed and the next sweep retries"
-            );
-            self.record_sweep_failure(&retry_snapshot, &e).await;
-        } else if let Err(e) = self.storage.mark_burn_processed_batch(&ids).await {
-            ::tracing::error!(
-                error = %e,
-                count = ids.len(),
-                "Failed to mark burns processed in batch; rows will be retried next sweep (audit log is idempotent)"
-            );
-            self.record_sweep_failure(&retry_snapshot, &e).await;
-        } else {
-            recorded = true;
+        // Resolve every event's original author *before* touching the queue.
+        // Rows whose author cannot be resolved are no longer silently skipped
+        // after being marked processed (P0-2): they are parked as dead letters
+        // so the loss is observable and can be compensated.
+        let mut processed_ids: Vec<i64> = Vec::with_capacity(expired.len());
+        let mut jobs: Vec<BurnRedactionJobSpec> = Vec::with_capacity(expired.len());
+        let mut dead_letter_ids: Vec<i64> = Vec::new();
+        for row in &expired {
+            match self.resolve_redaction_author(row).await {
+                Some(sender) => {
+                    processed_ids.push(row.id);
+                    jobs.push(BurnRedactionJobSpec {
+                        event_id: row.event_id.clone(),
+                        room_id: row.room_id.clone(),
+                        sender,
+                        due_ts: now,
+                    });
+                }
+                None => {
+                    ::tracing::warn!(
+                        event_id = %row.event_id,
+                        room_id = %row.room_id,
+                        "找不到原作者，焚毁行转 dead-letter，避免永久漏删"
+                    );
+                    dead_letter_ids.push(row.id);
+                }
+            }
         }
 
-        // 审计 + 标记都成功后才入队，避免 redaction 先于审计落库导致登记丢失。
-        // 入队本身按 event_id 幂等，读者与作者两行都到期时不会重复建 job。
-        if recorded {
-            self.enqueue_redaction_jobs(&expired).await;
-            // 只统计真正落库成功的条数：失败行会在下一轮重试，避免重复计数。
-            if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
-                metrics.burn.record_sweep_expired(expired.len());
-            }
+        let log_entries: Vec<(String, String, String, i64)> =
+            expired.iter().map(|r| (r.user_id.clone(), r.room_id.clone(), r.event_id.clone(), now)).collect();
+
+        // Finalize the batch as one unit: audit log + redaction-job enqueue +
+        // mark processed + dead-letter. The Postgres store commits all four in
+        // a single data-modifying CTE statement, so a crash or error cannot
+        // leave a row marked processed without its redaction intent (P0-1);
+        // test doubles fall back to the same idempotent sequence.
+        if let Err(e) = self.storage.finalize_expired_batch(&log_entries, &processed_ids, &jobs, &dead_letter_ids).await
+        {
+            ::tracing::error!(
+                error = %e,
+                count = expired.len(),
+                "Failed to finalize expired burn batch; rows stay unprocessed and the next sweep retries"
+            );
+            self.record_sweep_failure(&retry_snapshot, &e).await;
+            return Ok(expired);
+        }
+
+        if !dead_letter_ids.is_empty() {
+            ::tracing::warn!(count = dead_letter_ids.len(), "焚毁行因找不到原作者被转入 dead-letter，需人工补偿");
+        }
+
+        // 只统计真正落库成功的条数：失败行会在下一轮重试，避免重复计数。
+        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+            metrics.burn.record_sweep_expired(expired.len());
         }
 
         Ok(expired)
     }
 
-    /// 把到期事件写入 `burn_redaction_jobs`，作者取自 `burn_events` 登记表。
+    /// Resolve the original author of an expired event.
     ///
-    /// B8：入队**不**受 redaction 开关影响。灰度关闭期间到期的事件同样要登记
-    /// redaction 意图；`process_burn_redactions` 在开关关闭时不会认领，因此 job
-    /// 会安静地排队，等开关打开后补做。若在这里因开关关闭而跳过入队，行已经被
-    /// `mark_burn_processed_batch` 标成 processed，之后就再也不会被扫描到，事件
-    /// 会永久漏删。
-    ///
-    /// 登记缺失（旧数据 / 明文兜底登记前就到期）时退回事件读取端口取 `sender`；
-    /// 两者都拿不到就跳过并告警，绝不用调用者身份兜底——那会退化成「读者撤回
-    /// 作者的消息」。
-    async fn enqueue_redaction_jobs(&self, expired: &[BurnEvent]) {
-        for row in expired {
-            let registry_sender = match self.storage.get_burn_event(&row.event_id).await {
-                Ok(Some(registry)) => Some(registry.sender),
-                Ok(None) => None,
-                Err(e) => {
-                    ::tracing::warn!(error = %e, event_id = %row.event_id, "无法读取焚毁登记表，尝试从事件兜底取作者");
-                    None
-                }
-            };
+    /// Prefers the `burn_events` registry (written at send/track time). Falls
+    /// back to reading the event itself for legacy rows registered before the
+    /// registry existed. Returns `None` when neither source can produce a
+    /// sender — the caller must park the row instead of guessing, because using
+    /// the reader as the redaction sender would let a reader redact someone
+    /// else's message.
+    async fn resolve_redaction_author(&self, row: &BurnEvent) -> Option<String> {
+        match self.storage.get_burn_event(&row.event_id).await {
+            Ok(Some(registry)) => return Some(registry.sender),
+            Ok(None) => {}
+            Err(e) => {
+                ::tracing::warn!(error = %e, event_id = %row.event_id, "无法读取焚毁登记表，尝试从事件兜底取作者");
+            }
+        }
 
-            let sender = match registry_sender {
-                Some(sender) => Some(sender),
-                None => match self.event_reader.as_ref() {
-                    Some(reader) => match reader.get_event(&row.room_id, &row.event_id).await {
-                        Ok(Some(event)) => event.get("sender").and_then(|v| v.as_str()).map(str::to_owned),
-                        Ok(None) => None,
-                        Err(e) => {
-                            ::tracing::warn!(error = %e, event_id = %row.event_id, "读取事件失败，无法确定 redaction 作者");
-                            None
-                        }
-                    },
-                    None => None,
-                },
-            };
-
-            let Some(sender) = sender else {
-                ::tracing::warn!(event_id = %row.event_id, room_id = %row.room_id, "跳过 redaction 入队：找不到原作者");
-                continue;
-            };
-
-            if let Err(e) = self
-                .storage
-                .enqueue_redaction_job(&row.event_id, &row.room_id, &sender, current_timestamp_millis())
-                .await
-            {
-                ::tracing::error!(error = %e, event_id = %row.event_id, "Failed to enqueue burn redaction job");
+        let reader = self.event_reader.as_ref()?;
+        match reader.get_event(&row.room_id, &row.event_id).await {
+            Ok(Some(event)) => event.get("sender").and_then(|v| v.as_str()).map(str::to_owned),
+            Ok(None) => None,
+            Err(e) => {
+                ::tracing::warn!(error = %e, event_id = %row.event_id, "读取事件失败，无法确定 redaction 作者");
+                None
             }
         }
     }
@@ -170,21 +159,15 @@ impl BurnAfterReadService {
         }
     }
 
-    /// See [`recover_pending_burns`].
-    pub async fn recover_pending_burns(&self) {
+    /// 启动时补跑一次到期扫描，走与常驻处理器相同的任务管道。
+    pub async fn recover_pending_burns(self: Arc<Self>) {
         ::tracing::info!("Recovering pending burn-after-read events from database");
 
-        match self.process_expired_burns().await {
-            Ok(expired) => {
-                if expired.is_empty() {
-                    ::tracing::info!(expired_count = 0, "No expired burn events to recover");
-                } else {
-                    ::tracing::info!(expired_count = expired.len(), "Recovered expired burn events");
-                }
-            }
-            Err(e) => {
-                ::tracing::error!(error = %e, "Failed to recover expired burn events");
-            }
+        let pipeline = crate::burn_after_read_service::BurnRedactionPipeline::new(self);
+        match pipeline.sweep_expired().await {
+            Ok(0) => ::tracing::info!(expired_count = 0, "No expired burn events to recover"),
+            Ok(expired_count) => ::tracing::info!(expired_count, "Recovered expired burn events"),
+            Err(e) => ::tracing::error!(error = %e, "Failed to recover expired burn events"),
         }
     }
 
@@ -222,6 +205,7 @@ impl BurnAfterReadService {
         drop(state);
 
         let service = self.clone();
+        let pipeline = crate::burn_after_read_service::BurnRedactionPipeline::new(self.clone());
         let handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
             let mut purge_interval = tokio::time::interval(tokio::time::Duration::from_secs(BURN_PURGE_INTERVAL_SECS));
@@ -233,14 +217,14 @@ impl BurnAfterReadService {
                         break;
                     }
                     _ = interval.tick() => {
-                        if let Err(e) = service.process_expired_burns().await {
+                        if let Err(e) = pipeline.sweep_expired().await {
                             ::tracing::error!(error = %e, "Burn processor error");
                         }
                         // 到期 sweep 入队后立刻在同一 tick 执行 redaction，
                         // 让「到期 → 撤回」延迟不超过一个 5s 周期。
-                        match service.process_burn_redactions().await {
-                            Ok(redacted) if !redacted.is_empty() => {
-                                ::tracing::info!(count = redacted.len(), "Burn redaction pass redacted events");
+                        match pipeline.run_jobs().await {
+                            Ok(redacted) if redacted > 0 => {
+                                ::tracing::info!(count = redacted, "Burn redaction pass redacted events");
                             }
                             Ok(_) => {}
                             Err(e) => {
@@ -248,7 +232,7 @@ impl BurnAfterReadService {
                             }
                         }
                         // 宽限期已过的撤回事件在这里清理无引用媒体。
-                        match service.purge_burn_media().await {
+                        match pipeline.purge_media().await {
                             Ok(purged) if purged > 0 => {
                                 ::tracing::info!(count = purged, "Burn media purge pass processed events");
                             }
@@ -280,9 +264,10 @@ impl BurnAfterReadService {
         ::tracing::info!(
             interval_secs = 5,
             purge_interval_secs = BURN_PURGE_INTERVAL_SECS,
-            redaction_enabled = self.redaction_config.enabled,
-            redaction_dry_run = self.redaction_config.dry_run,
-            media_grace_ms = self.redaction_config.media_grace_ms,
+            processor_enabled = self.rollout_config.processor_enabled,
+            redaction_enabled = self.rollout_config.enabled,
+            redaction_dry_run = self.rollout_config.dry_run,
+            media_grace_ms = self.rollout_config.media_grace_ms,
             "Burn-after-read processor started"
         );
         Some(handle)

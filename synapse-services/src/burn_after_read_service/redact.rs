@@ -30,7 +30,7 @@ impl BurnAfterReadService {
     /// * `dry_run` 只看不删：记录将要撤回的事件并把 job 标记完成，但不动事件图。
     /// * 失败走 `fail_redaction_job`，由存储层按重试预算决定是否转 `failed`。
     pub async fn process_burn_redactions(&self) -> ApiResult<Vec<String>> {
-        if !self.redaction_config.enabled {
+        if !self.rollout_config.enabled {
             return Ok(Vec::new());
         }
 
@@ -58,7 +58,7 @@ impl BurnAfterReadService {
 
         let mut redacted = Vec::with_capacity(jobs.len());
         for job in jobs {
-            if self.redaction_config.dry_run {
+            if self.rollout_config.dry_run {
                 // 观察模式：不修改 `burn_events.state`，否则登记表会谎报「已撤回」。
                 ::tracing::info!(
                     event_id = %job.event_id,
