@@ -12,7 +12,10 @@ use async_trait::async_trait;
 use serde_json::Value;
 use synapse_common::{ApiError, ApiResult};
 
-use super::ports::{BurnEligibilitySource, BurnEventReader, BurnRoomFacts};
+#[cfg(feature = "friends")]
+use super::ports::{BurnEligibilitySource, BurnRoomFacts};
+use super::ports::{BurnEventReader, BurnRedactor};
+use crate::event::CreateEventParams;
 #[cfg(feature = "friends")]
 use crate::friend_room_service::models::FriendRoomService;
 use crate::room::RoomService;
@@ -40,6 +43,56 @@ impl BurnEventReader for RoomEventReader {
         // `MessagingService::get_event` 已经校验事件属于该房间，缺失时返回 404。
         let event = self.room_service.messaging().get_event(room_id, event_id).await?;
         Ok(Some(event))
+    }
+}
+
+/// 生产版 redaction 端口：以事件原作者身份写入并广播 `m.room.redaction`。
+pub struct RoomRedactor {
+    room_service: Arc<RoomService>,
+}
+
+impl RoomRedactor {
+    /// 构造生产适配器。
+    pub fn new(room_service: Arc<RoomService>) -> Self {
+        Self { room_service }
+    }
+}
+
+#[async_trait]
+impl BurnRedactor for RoomRedactor {
+    async fn redact_as_author(&self, room_id: &str, event_id: &str, author_user_id: &str) -> ApiResult<()> {
+        let messaging = self.room_service.messaging();
+
+        // 1. 读事件并核对作者：绝不替别人撤回消息。`get_event` 同时保证事件
+        //    确实属于该房间，跨房 event_id 直接 404。
+        let target = messaging.get_event(room_id, event_id).await?;
+        if target.get("sender").and_then(Value::as_str) != Some(author_user_id) {
+            return Err(ApiError::forbidden("burn_redaction_author_mismatch"));
+        }
+        if target.get("redacted_by").and_then(Value::as_str).is_some() {
+            // 已撤回则视为幂等成功，不再写第二个 redaction 事件。
+            return Ok(());
+        }
+
+        // 2. 以作者身份创建 `m.room.redaction`。`create_event` 会做
+        //    `normalize_redaction_placement`（v11+ 写 content，旧版本写顶层）
+        //    并发完成签名与广播。
+        let params = CreateEventParams {
+            event_id: synapse_common::generate_event_id(&messaging.server_name),
+            room_id: room_id.to_string(),
+            user_id: author_user_id.to_string(),
+            event_type: "m.room.redaction".to_string(),
+            content: serde_json::json!({ "redacts": event_id, "reason": "burn_after_read" }),
+            state_key: None,
+            origin_server_ts: synapse_common::current_timestamp_millis(),
+            redacts: Some(event_id.to_string()),
+        };
+        let redaction = messaging.create_event(params, None).await?;
+
+        // 3. 真正把目标事件内容替换为 redacted 版本（create_event 本身只写
+        //    redaction 事件，不修改被撤回事件的 content）。
+        messaging.redact_event_content(event_id, room_id, Some(&redaction.event_id)).await?;
+        Ok(())
     }
 }
 

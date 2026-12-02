@@ -206,6 +206,11 @@ impl ExtensionServices {
             let service = service.with_event_reader(Arc::new(crate::burn_after_read_service::RoomEventReader::new(
                 rooms.room_service.clone(),
             )));
+            // B3：到期以原作者身份 redact。默认关闭（`BURN_REDACTION_ENABLED`），
+            // 关闭时 redactor 不会被调用，pending 行仍只做审计 + 标记。
+            let service = service
+                .with_redactor(Arc::new(crate::burn_after_read_service::RoomRedactor::new(rooms.room_service.clone())))
+                .with_redaction_config(crate::burn_after_read_service::BurnRedactionConfig::from_env());
             Arc::new(service)
         };
 

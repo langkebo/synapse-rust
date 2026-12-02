@@ -14,6 +14,7 @@ use tokio::sync::RwLock;
 mod adapters;
 mod consume;
 mod ports;
+mod redact;
 mod settings;
 mod sweep;
 mod track;
@@ -21,8 +22,8 @@ mod track;
 // 准入适配器依赖好友关系（`FriendRoomService`），仅 `friends` feature 下编译。
 #[cfg(feature = "friends")]
 pub use adapters::RoomEligibilitySource;
-pub use adapters::RoomEventReader;
-pub use ports::{evaluate_eligibility, BurnRoomFacts, BurnServiceDeps};
+pub use adapters::{RoomEventReader, RoomRedactor};
+pub use ports::{evaluate_eligibility, BurnRedactionConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;
 
 /// Consecutive sweep failures after which a pending burn row is parked as
@@ -137,16 +138,18 @@ struct BurnProcessorState {
 /// * The **timers** (`burn_after_read_pending`) stay per reader: each reader's
 ///   copy disappears independently, and only that reader can mark/cancel it.
 ///
-/// This service is a **per-reader time registry**, not a deleter. `burn_after_ms`
-/// is a client-side preference: the server records when a given reader's copy
-/// should disappear, and the reader's own client does the local deletion. The
-/// server never redacts the event, because a room event has exactly one copy
-/// shared by every member — redacting it would delete the message for *all*
-/// members the moment *one* member reads it.
+/// ## Deletion semantics (v2)
 ///
-/// Server-side physical deletion remains the job of the retention service
-/// (`m.room.retention`), which is a room-wide policy and therefore not an
-/// escalation.
+/// The **timers** remain per reader, but for an eligible room (private,
+/// encrypted, exactly two mutual friends) both members are the only parties
+/// that can see the message, so expiry triggers a real redaction: the event is
+/// removed from the shared event graph **as its original author** once a
+/// reader's deadline passes. Redacting as the author — never as a system or
+/// admin user — keeps the room's event graph honest.
+///
+/// The redaction loop is **off by default** ([`BurnRedactionConfig`]): until
+/// `BURN_REDACTION_ENABLED=true` the sweep only records the burn (pending row +
+/// audit log) and each reader's client performs the local deletion.
 pub struct BurnAfterReadService {
     storage: Arc<dyn BurnAfterReadStoreApi>,
     processor_state: Arc<RwLock<BurnProcessorState>>,
@@ -156,6 +159,11 @@ pub struct BurnAfterReadService {
     /// 事件读取端口（B2 `track`）：校验被登记事件确实存在且作者是调用者。
     /// 单测构造时为 `None`，生产由装配注入，见 [`Self::with_event_reader`]。
     event_reader: Option<Arc<dyn ports::BurnEventReader>>,
+    /// 到期 redaction 端口（B3）。单测构造为 `None`，生产装配注入，
+    /// 见 [`Self::with_redactor`]。
+    redactor: Option<Arc<dyn ports::BurnRedactor>>,
+    /// redaction 循环运行配置。默认关闭，避免单测与未显式开启的环境改动事件图。
+    redaction_config: ports::BurnRedactionConfig,
 }
 
 impl BurnAfterReadService {
@@ -166,6 +174,8 @@ impl BurnAfterReadService {
             processor_state: Arc::new(RwLock::new(BurnProcessorState { is_running: false })),
             eligibility: None,
             event_reader: None,
+            redactor: None,
+            redaction_config: ports::BurnRedactionConfig::default(),
         }
     }
 
@@ -178,6 +188,18 @@ impl BurnAfterReadService {
     /// 注入事件读取端口（生产装配使用，`track` 校验事件作者）。
     pub fn with_event_reader(mut self, event_reader: Arc<dyn ports::BurnEventReader>) -> Self {
         self.event_reader = Some(event_reader);
+        self
+    }
+
+    /// 注入到期 redaction 端口（生产装配使用）。
+    pub fn with_redactor(mut self, redactor: Arc<dyn ports::BurnRedactor>) -> Self {
+        self.redactor = Some(redactor);
+        self
+    }
+
+    /// 注入 redaction 循环配置（生产装配使用，默认关闭）。
+    pub fn with_redaction_config(mut self, redaction_config: ports::BurnRedactionConfig) -> Self {
+        self.redaction_config = redaction_config;
         self
     }
 

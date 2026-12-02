@@ -1,11 +1,16 @@
 //! Burn-after-read is a per-reader time registry, not a room-wide deleter.
 //!
-//! A room event has exactly one copy shared by every member, so redacting it
-//! when *one* member's timer expires would delete the message for everyone
-//! (the "one reader deletes for all" escalation). The server therefore only
-//! records the burn (pending row + audit log) and never touches the event;
-//! each reader's client performs the local deletion. Physical deletion stays
-//! with the retention service, which is a room-wide policy.
+//! Burn-after-read is only admitted for private, encrypted 1:1 rooms between
+//! two mutual friends, where the author and the reader are the only parties
+//! that can see the message. There, expiry triggers a real redaction performed
+//! **as the original author** — never as a system or admin user.
+//!
+//! The redaction loop is off by default (`BurnRedactionConfig::default()`), so
+//! the tests below split into two contracts:
+//! * default-off: the sweep only records the burn (pending row + audit log)
+//!   and leaves the shared event intact;
+//! * explicitly enabled: the expired event is redacted with `redacted_by`
+//!   pointing at its author, and `dry_run` leaves it intact.
 //!
 //! These tests run against the real (isolated, migrated) schema and the real
 //! `BurnAfterReadStorage` implementation.
@@ -17,7 +22,9 @@ use axum::{
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::Arc;
-use synapse_services::burn_after_read_service::BurnAfterReadService;
+use synapse_services::burn_after_read_service::{
+    BurnAfterReadService, BurnRedactionConfig, RoomEventReader, RoomRedactor,
+};
 use synapse_storage::burn_after_read::{BurnAfterReadStorage, BurnAfterReadStoreApi};
 use tower::ServiceExt;
 
@@ -106,10 +113,10 @@ async fn burn_log_count(pool: &sqlx::PgPool, user_id: &str, event_id: &str) -> i
         .expect("counting the burn log must succeed")
 }
 
-/// The sweep must mark the row processed and write the audit entry, but leave
-/// the shared room event untouched.
+/// Default-off redaction: the sweep marks the row processed and writes the
+/// audit entry, but leaves the shared room event untouched.
 #[tokio::test]
-async fn burn_expired_sweep_logs_and_marks_without_redacting_the_event() {
+async fn burn_expired_sweep_logs_and_marks_when_redaction_disabled() {
     let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
         return;
     };
@@ -128,15 +135,16 @@ async fn burn_expired_sweep_logs_and_marks_without_redacting_the_event() {
     assert_eq!(expired[0].event_id, event_id);
 
     let (is_redacted, redacted_by) = burn_redaction_state(&pool, &event_id).await;
-    assert!(!is_redacted, "one reader's burn must not redact the event for the whole room");
+    assert!(!is_redacted, "redaction is off by default, so the event must stay intact");
     assert_eq!(redacted_by, None, "nothing may point at a redaction event");
 
     assert_eq!(burn_log_count(&pool, &user_id, &event_id).await, 1, "the burn must be audited");
 }
 
-/// The single-message path has the same contract: audit only, no redaction.
+/// The single-message path only writes the audit row; it never schedules or
+/// performs a redaction.
 #[tokio::test]
-async fn burn_delete_burned_message_logs_without_redacting_the_event() {
+async fn burn_delete_burned_message_audits_without_redacting() {
     let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
         return;
     };
@@ -420,4 +428,138 @@ async fn receipt_uses_registry_ttl_for_encrypted_event() {
         delete_ts >= before + 29_000 && delete_ts <= after + 31_000,
         "the registry TTL (30s) must drive the deadline: delete_ts={delete_ts}, before={before}, after={after}"
     );
+}
+
+/// 生产形态服务：真实 `RoomService` 适配器 + 显式 redaction 配置。
+#[cfg(feature = "friends")]
+fn burn_redacting_service(ctx: &super::TestContext, config: BurnRedactionConfig) -> BurnAfterReadService {
+    let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
+    let room_service = ctx.state.services.rooms.room_service.clone();
+    BurnAfterReadService::new(storage)
+        .with_event_reader(Arc::new(RoomEventReader::new(room_service.clone())))
+        .with_redactor(Arc::new(RoomRedactor::new(room_service)))
+        .with_redaction_config(config)
+}
+
+/// 发送方登记消息级 TTL，读者发已读回执触发调度，等待到期后 sweep。
+#[cfg(feature = "friends")]
+async fn burn_schedule_expired_event(
+    app: &axum::Router,
+    room_id: &str,
+    event_id: &str,
+    sender_token: &str,
+    reader_token: &str,
+) {
+    let (status, body) = burn_call(
+        app,
+        "POST",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn/track"),
+        sender_token,
+        Some(json!({ "event_id": event_id, "ttl_ms": 1_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "track must succeed: {body}");
+
+    let (status, _) = burn_call(
+        app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/receipt/m.read/{event_id}"),
+        reader_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the reader must be able to send a read receipt");
+}
+
+/// 直接把 pending 行的到期时间改到过去：回执处理是同步落库的，无需 sleep 等待。
+#[cfg(feature = "friends")]
+async fn burn_force_expire(pool: &sqlx::PgPool, event_id: &str) {
+    let affected = sqlx::query("UPDATE burn_after_read_pending SET delete_ts = $1 WHERE event_id = $2")
+        .bind(synapse_common::current_timestamp_millis() - 1)
+        .bind(event_id)
+        .execute(pool)
+        .await
+        .expect("forcing the pending row to expire must succeed")
+        .rows_affected();
+    assert_eq!(affected, 1, "the read receipt must have scheduled exactly one pending row");
+}
+
+/// redaction 开启时，到期事件必须以原作者身份真正撤回。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_expired_sweep_redacts_event_as_original_author() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let app = ctx.app.clone();
+    let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
+    burn_force_expire(&ctx.pool, &event_id).await;
+
+    let service =
+        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000 });
+
+    let expired = service.process_expired_burns().await.expect("the sweep must succeed");
+    assert_eq!(expired.len(), 1, "the reader's pending row must expire");
+
+    let redacted = service.process_burn_redactions().await.expect("the redaction pass must succeed");
+    assert_eq!(redacted, vec![event_id.clone()], "the expired event must be redacted exactly once");
+
+    let (is_redacted, redacted_by) = burn_redaction_state(&ctx.pool, &event_id).await;
+    assert!(is_redacted, "an expired burn in an eligible DM must be redacted");
+
+    // `redacted_by` 存的是 redaction 事件的 event_id；该事件的 sender 才是撤回者。
+    let redaction_event_id = redacted_by.expect("a redacted event must reference its redaction event");
+    let redaction_sender: Option<String> = sqlx::query_scalar("SELECT sender FROM events WHERE event_id = $1")
+        .bind(&redaction_event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the redaction event must succeed");
+    assert_eq!(
+        redaction_sender.as_deref(),
+        Some(sender_id.as_str()),
+        "the redaction must be authored by the original sender, never by the reader or a system user"
+    );
+
+    let registry_state: Option<String> = sqlx::query_scalar("SELECT state FROM burn_events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the burn registry must succeed");
+    assert_eq!(registry_state.as_deref(), Some("redacted"), "the registry must reflect the physical redaction");
+}
+
+/// `dry_run` 只观察不删：到期事件保持完整，登记表也不得谎报已撤回。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_expired_sweep_dry_run_leaves_event_intact() {
+    let Some(ctx) = super::TestContext::new().await else {
+        return;
+    };
+    let app = ctx.app.clone();
+    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let event_id = burn_send_message(&app, &sender_token, &room_id).await;
+    burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
+    burn_force_expire(&ctx.pool, &event_id).await;
+
+    let service =
+        burn_redacting_service(&ctx, BurnRedactionConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000 });
+
+    let expired = service.process_expired_burns().await.expect("the sweep must succeed");
+    assert_eq!(expired.len(), 1, "the reader's pending row must expire");
+
+    let redacted = service.process_burn_redactions().await.expect("the dry-run pass must succeed");
+    assert!(redacted.is_empty(), "dry-run must not report any redaction");
+
+    let (is_redacted, redacted_by) = burn_redaction_state(&ctx.pool, &event_id).await;
+    assert!(!is_redacted, "dry-run must leave the event intact");
+    assert_eq!(redacted_by, None, "dry-run must not point at a redaction event");
+
+    let registry_state: Option<String> = sqlx::query_scalar("SELECT state FROM burn_events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_optional(&*ctx.pool)
+        .await
+        .expect("reading the burn registry must succeed");
+    assert_ne!(registry_state.as_deref(), Some("redacted"), "dry-run must not mark the registry as redacted");
 }
