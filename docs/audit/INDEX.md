@@ -1,6 +1,7 @@
 # Synapse-Rust 审计文档索引
 
-> 最后更新: 2026-11-13（文档体系清理：重新标注快照/现行边界，删除 4 份已失效专题报告，
+> 最后更新: 2026-12-02（新增 `BACKEND_REMAINING_ISSUES_2026-12-02.md`；上一次 2026-11-13 文档体系清理：
+> 重新标注快照/现行边界，删除 4 份已失效专题报告，
 > 归档 2026-07 的 issue tracker）
 >
 > **状态口径**：只有 `COMPREHENSIVE_AUDIT_2026-10-22.md`（living audit）、Room v12 计划状态、
@@ -21,6 +22,7 @@
 | **[COMPREHENSIVE_AUDIT_2026-10-22.md](COMPREHENSIVE_AUDIT_2026-10-22.md)** | **未解决问题清单（living audit，逐轮更新；已关闭条目正文在 `archive/` 的 closed-detail）** | 2026-10-24（第七轮） |
 | **[REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md](REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md)** | **剩余问题与优化建议（第八轮复核快照 `96d64c34d`；非最新，最新待跟进见 11-22 报告 §7）**：10 条未解决（P1×4 / P2×3 / P3×3）+ 8 条被证伪的旧结论 + 对照上游 v1.163.0 的三批方案；含"工作区函数型门禁"方法论备注 | 2026-10-29 |
 | **[FULL_REVIEW_OPTIMIZATION_2026-11-22.md](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)** | **全量审查与优化报告（快照 `4f490b03`）**：静态检查 / 安全专项 / 回归证据 / 已修复 5 项 / 待跟进 6 项 | 2026-11-22 |
+| **[BACKEND_REMAINING_ISSUES_2026-12-02.md](BACKEND_REMAINING_ISSUES_2026-12-02.md)** | **后端遗留问题与优化方案（基线 `5dd97a6c`）**：20 条（P1×9 / P2×11）+ 交付前置 3 条 + 排期与验收建议；面向后端开发直接派工 | 2026-12-02 |
 | **[UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)** | 未解决问题总览（2026-10-06 快照；头部已标 `STATUS: HISTORICAL`，仅作沿革保留，现行口径见上方 living audit 与 10-29 清单） | 🗄 历史 |
 | **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-11-13 |
 | **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)** | 全面系统遗留问题排查报告（2026-10-06 基线，`project_rules.md` §16 引用） | 2026-10-06 |
