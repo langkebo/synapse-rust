@@ -13,11 +13,11 @@
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
 - **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**988**
-  · `/_matrix/client` 341 · `/_synapse/admin` 300 · 其他命名空间 346
-- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**783**
-  · `/_matrix/client` 252 · `/_synapse/admin` 233 · 其他命名空间 298
-- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**763**
-  · `/_matrix/client` 234 · `/_synapse/admin` 231 · 其他命名空间 298
+  · `/_matrix/client` 341 · `/_synapse/admin` 301 · 其他命名空间 346
+- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**784**
+  · `/_matrix/client` 252 · `/_synapse/admin` 234 · 其他命名空间 298
+- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**764**
+  · `/_matrix/client` 234 · `/_synapse/admin` 232 · 其他命名空间 298
 - 含路由注册的模块文件：**68**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
 - `derived_routes.rs` 中的 `registered_by` 标签：**77**
 - 非默认 profile 门控的路由（`default` 构建不注册）：**19**（worker **11** · oidc **8**，明细见「运行时 Profile 门控」）

@@ -4442,7 +4442,10 @@
       "path_params": [
         "room_id"
       ],
-      "query_params": []
+      "query_params": [
+        "from",
+        "limit"
+      ]
     },
     {
       "method": "POST",
@@ -6140,7 +6143,9 @@
       "path": "/_synapse/admin/v1/burn/redaction/replay",
       "registered_by": "admin::server",
       "path_params": [],
-      "query_params": []
+      "query_params": [
+        "limit"
+      ]
     },
     {
       "method": "POST",

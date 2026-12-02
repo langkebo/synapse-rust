@@ -1815,6 +1815,9 @@ EXPECTED_ANNOTATIONS = {
     },
     ("GET", "/_matrix/vendor/v1/voice/room/{room_id}"): {"query_params": "from,limit"},
     ("GET", "/_matrix/vendor/v1/voice/user/{user_id}"): {"query_params": "from,limit"},
+    ("GET", "/_matrix/vendor/v1/rooms/{room_id}/burn/pending"): {
+        "query_params": "from,limit"
+    },
     ("GET", "/_synapse/admin/v1/appservices/query/alias"): {"query_params": "alias"},
     ("GET", "/_synapse/admin/v1/appservices/query/user"): {"query_params": "user_id"},
     ("GET", "/_synapse/admin/v1/appservices/{as_id}/events"): {
@@ -1935,6 +1938,7 @@ EXPECTED_ANNOTATIONS = {
     },
     ("POST", "/_synapse/admin/v1/push/cleanup"): {"query_params": "days"},
     ("POST", "/_synapse/admin/v1/push/process"): {"query_params": "batch_size"},
+    ("POST", "/_synapse/admin/v1/burn/redaction/replay"): {"query_params": "limit"},
     ("POST", "/_synapse/room_summary/v1/updates/process"): {"query_params": "limit"},
     (
         "PUT",

@@ -2927,7 +2927,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/vendor/v1/rooms/{room_id}/burn/pending",
             "burn_after_read",
-        );
+        )
+        .with_query_params(&["from", "limit"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     #[cfg(feature = "burn-after-read")]
@@ -4023,7 +4024,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/burn/redaction/replay", "admin::server");
+        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/burn/redaction/replay", "admin::server")
+            .with_query_params(&["limit"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
