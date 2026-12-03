@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                s.space_id,\n                s.is_public AS \"is_public!\",\n                EXISTS (\n                    SELECT 1 FROM space_members sm\n                    WHERE sm.space_id = s.space_id AND sm.user_id = $2 AND sm.membership = 'join'\n                ) AS \"is_member!\"\n            FROM spaces s\n            WHERE s.space_id = ANY($1)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "space_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_public!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "is_member!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "9f9b251d982cb4e36af7f98b8f0bf7d2e65da253678f5f4899d8f5d3f0163e45"
+}

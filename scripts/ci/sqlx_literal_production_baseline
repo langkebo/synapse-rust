@@ -410,7 +410,6 @@ synapse-storage/src/room_summary/repository/state.rs	1
 synapse-storage/src/room_summary/repository/summaries.rs	1
 synapse-storage/src/sliding_sync/repository/room_materialization.rs	4
 synapse-storage/src/sliding_sync/repository/rooms.rs	1
-synapse-storage/src/space/repository.rs	4
 synapse-test-utils/src/db_isolation.rs	3
 synapse-test-utils/src/lib.rs	18
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
@@ -457,3 +456,8 @@ synapse-test-utils/src/lib.rs	18
 # 2026-12-03（S2 thread 批）：删 `synapse-storage/src/thread/storage.rs  4`（生产区归零）：
 #   锚点 ts 查询、回复分页的 DESC/ASC 两分支、`get_thread_summaries` 的 = ANY($2) 批量摘要。
 #   行和 52 → **48**；剩余待转见 D-113。
+
+# 2026-12-03（S2 space 批）：删 `synapse-storage/src/space/repository.rs  4`（字面量归零）。
+#   批量可见性（= ANY($1)）、admin keyset 分页、space 成员/子房间两个 keyset 标量。
+#   注意：该文件仍有 2 处 runtime 形态（动态拼装），不在本台账口径内。
+#   行和 48 → **44**；剩余待转见 D-113。

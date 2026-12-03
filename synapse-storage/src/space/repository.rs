@@ -973,25 +973,25 @@ impl SpaceStorage {
             return Ok(HashMap::new());
         }
 
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        let rows = sqlx::query!(
             r#"
             SELECT
                 s.space_id,
-                s.is_public,
+                s.is_public AS "is_public!",
                 EXISTS (
                     SELECT 1 FROM space_members sm
                     WHERE sm.space_id = s.space_id AND sm.user_id = $2 AND sm.membership = 'join'
-                ) AS is_member
+                ) AS "is_member!"
             FROM spaces s
             WHERE s.space_id = ANY($1)
             "#,
+            space_ids,
+            user_id
         )
-        .bind(space_ids)
-        .bind(user_id)
         .fetch_all(&*self.pool)
         .await?;
 
-        Ok(rows.into_iter().map(|(space_id, is_public, is_member)| (space_id, is_public || is_member)).collect())
+        Ok(rows.into_iter().map(|r| (r.space_id, r.is_public || r.is_member)).collect())
     }
 
     /// See [`get_parent_spaces`].
@@ -1052,12 +1052,13 @@ impl SpaceStorage {
         let cursor_ts = cursor.as_ref().map(|(ts, _)| *ts);
         let cursor_space_id = cursor.as_ref().map(|(_, space_id)| space_id.as_str());
 
-        let mut rows = sqlx::query_as::<_, Space>(
-            r#"SELECT space_id, room_id, name, topic, avatar_url, creator, join_rule, visibility, created_ts, updated_ts, is_public, parent_space_id, room_type FROM spaces WHERE ($1::BIGINT IS NULL OR created_ts < $1 OR (created_ts = $1 AND space_id < $2)) ORDER BY created_ts DESC, space_id DESC LIMIT $3"#,
+        let mut rows = sqlx::query_as!(
+            Space,
+            r#"SELECT space_id, room_id AS "room_id!", name, topic, avatar_url, creator, join_rule AS "join_rule!", visibility, created_ts, updated_ts, is_public AS "is_public!", parent_space_id, room_type FROM spaces WHERE ($1::BIGINT IS NULL OR created_ts < $1 OR (created_ts = $1 AND space_id < $2)) ORDER BY created_ts DESC, space_id DESC LIMIT $3"#,
+            cursor_ts,
+            cursor_space_id,
+            limit + 1
         )
-        .bind(cursor_ts)
-        .bind(cursor_space_id)
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await?;
 
@@ -1091,15 +1092,14 @@ impl SpaceStorage {
         limit: i64,
         after_user_id: Option<&str>,
     ) -> Result<(Vec<String>, Option<String>), sqlx::Error> {
-        let mut rows: Vec<String> = sqlx::query_scalar(
+        let mut rows: Vec<String> = sqlx::query_scalar!(
             r"SELECT user_id FROM space_members WHERE space_id = $1 AND membership = 'join' AND ($2::TEXT IS NULL OR user_id > $2) ORDER BY user_id ASC LIMIT $3",
+            space_id,
+            after_user_id,
+            limit + 1
         )
-        .bind(space_id)
-        .bind(after_user_id)
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await?;
-
         let has_more = rows.len() as i64 > limit;
         if has_more {
             rows.pop();
@@ -1118,12 +1118,12 @@ impl SpaceStorage {
         limit: i64,
         after_room_id: Option<&str>,
     ) -> Result<(Vec<String>, Option<String>), sqlx::Error> {
-        let mut rows: Vec<String> = sqlx::query_scalar(
+        let mut rows: Vec<String> = sqlx::query_scalar!(
             r"SELECT room_id FROM space_children WHERE space_id = $1 AND ($2::TEXT IS NULL OR room_id > $2) ORDER BY room_id ASC LIMIT $3",
+            space_id,
+            after_room_id,
+            limit + 1
         )
-        .bind(space_id)
-        .bind(after_room_id)
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await?;
 
