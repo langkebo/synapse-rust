@@ -406,7 +406,6 @@ synapse-storage/src/presence/mod.rs	1
 # 2026-11-21：`push/mod.rs` 6 → **7**。**既存漂移**，不是本批新增：
 # 在 HEAD `41bc6f6b` 的干净 worktree 上跑本守卫，报的正是
 # "push/mod.rs: 7 处 > 基线 6 处" —— 即门禁在 main 上就红。
-synapse-storage/src/push/mod.rs	7
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
 synapse-storage/src/room_summary/repository/summaries.rs	1
@@ -447,3 +446,8 @@ synapse-test-utils/src/lib.rs	18
 #   `query!` 宏或已归入 census 的 test 分区（实测 literal 命中 0），保留行等于给棘轮留 14 处
 #   静默额度。删行是**收紧**，不是放宽。
 #   ⚠️ 行号级白名单早已废弃；本表仍按「逐文件计数」，但计数必须等于实测（`--list-production-dynamic`）。
+
+# 2026-12-03（S1 push 批）：删 `synapse-storage/src/push/mod.rs  7`（该文件生产区归零）。
+#   `push` 的 7 处全部宏化：`FOR UPDATE` 锁读（`query_scalar!`）、UPSERT / `unnest … WITH ORDINALITY`
+#   renumber / 通知写入（`query!`）、`get_user_push_rules` 与 `get_all_push_rules`（`query_as!`）。
+#   行和 64 → **57**；剩余待转见 D-113。

@@ -91,6 +91,65 @@ async fn test_get_notifications_empty_for_unknown_user() {
     assert!(rows.is_empty(), "unknown user should have no notifications");
 }
 
+/// `get_notifications` 的三个 `= ANY($n)` 过滤（`room_ids` / `event_types` / `senders`）
+/// 在 2026-12-03 的宏化（D-113 / S1）里改成**按位置**传参，而三者都是 `Vec<String>`
+/// ⇒ 绑错顺序照样编译、原有 3 条用例也照样全绿（它们从不设置过滤字段）。
+///
+/// 本条让三个过滤各自只命中**不同**的一行：若 `$5`/`$6` 互换，`event_types` 会拿
+/// `m.room.member` 去比 `sender`、`senders` 会拿 `@alice` 去比 `event_type`，两次
+/// 断言都会立刻失败。事件行用运行时 SQL 造（测试区语句不进 `.sqlx` 缓存，R9）。
+#[tokio::test]
+async fn test_get_notifications_filters_bind_in_position() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = PushStorage::new(Arc::clone(&pool));
+    let user_id = unique_user_id("@test");
+    let now = current_timestamp_millis();
+    cleanup_notifications(&pool, &user_id).await;
+
+    // `events.event_id` 受 `ck_events_event_id_format` 约束：`$` + 43 个合法字符。
+    let ev_a = format!("${}", "a".repeat(43));
+    let ev_b = format!("${}", "b".repeat(43));
+    for (event_id, room_id, sender, event_type, ts) in [
+        (ev_a.as_str(), "!froom1:test.com", "@alice:test.com", "m.room.message", now),
+        (ev_b.as_str(), "!froom2:test.com", "@bob:test.com", "m.room.member", now + 1),
+    ] {
+        seed_room(&pool, room_id, now).await;
+        sqlx::query(
+            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts) \
+             VALUES ($1, $2, $3, $4, '{}'::jsonb, $5)",
+        )
+        .bind(event_id)
+        .bind(room_id)
+        .bind(sender)
+        .bind(event_type)
+        .bind(ts)
+        .execute(&*pool)
+        .await
+        .expect("seed event");
+        insert_notification(&pool, &user_id, event_id, room_id, ts, "message", false, now).await;
+    }
+
+    let by_room =
+        NotificationPageQuery { room_ids: vec!["!froom2:test.com".to_string()], ..NotificationPageQuery::first(10) };
+    let rows = storage.get_notifications(&user_id, &by_room).await.expect("room filter query");
+    assert_eq!(rows.len(), 1, "room_ids filter must match exactly the row in that room");
+    assert_eq!(rows[0].event_id.as_deref(), Some(ev_b.as_str()));
+
+    let by_type =
+        NotificationPageQuery { event_types: vec!["m.room.member".to_string()], ..NotificationPageQuery::first(10) };
+    let rows = storage.get_notifications(&user_id, &by_type).await.expect("type filter query");
+    assert_eq!(rows.len(), 1, "event_types filter must match only the member event");
+    assert_eq!(rows[0].event_id.as_deref(), Some(ev_b.as_str()));
+
+    let by_sender =
+        NotificationPageQuery { senders: vec!["@alice:test.com".to_string()], ..NotificationPageQuery::first(10) };
+    let rows = storage.get_notifications(&user_id, &by_sender).await.expect("sender filter query");
+    assert_eq!(rows.len(), 1, "senders filter must match only alice's event");
+    assert_eq!(rows[0].event_id.as_deref(), Some(ev_a.as_str()));
+
+    cleanup_notifications(&pool, &user_id).await;
+}
+
 /// D-68：`record_notification` 必须真的写进 `notifications`，并可从
 /// `get_notifications` 读回（此前该表在生产路径上**没有任何写入者**，
 /// 三个已注册端点恒为空）。

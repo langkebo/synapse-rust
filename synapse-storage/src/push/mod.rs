@@ -528,22 +528,20 @@ impl PushStorage {
         }
 
         let mut tx = self.pool.begin().await?;
-
-        let existing: Vec<(String, i64)> = sqlx::query_as(
+        // `priority` only orders the read; `ORDER BY` may reference unselected columns.
+        let mut order: Vec<String> = sqlx::query_scalar!(
             r#"
-            SELECT rule_id, priority FROM push_rules
+            SELECT rule_id FROM push_rules
             WHERE user_id = $1 AND scope = $2 AND kind = $3
             ORDER BY priority ASC, rule_id ASC
             FOR UPDATE
             "#,
+            user_id,
+            scope,
+            kind
         )
-        .bind(user_id)
-        .bind(scope)
-        .bind(kind)
         .fetch_all(&mut *tx)
         .await?;
-
-        let mut order: Vec<String> = existing.into_iter().map(|(rule_id, _)| rule_id).collect();
         // Taking the rule out first lets `before`/`after` resolve against the list it
         // will actually be inserted into, and makes "anchor is the rule itself" a
         // not-found instead of a no-op (spec: anchors are *other* rules).
@@ -551,7 +549,6 @@ impl PushStorage {
         if current_index.is_some() {
             order.retain(|id| id != rule_id);
         }
-
         let insert_at = match (before, after) {
             (Some(anchor), None) => order
                 .iter()
@@ -572,7 +569,7 @@ impl PushStorage {
         // Body upsert only: `priority` is assigned by the renumbering statement below,
         // which needs a row to exist for every id in `order`. Keeping `ON CONFLICT`
         // limited to the body preserves the pre-B-34 update semantics.
-        sqlx::query(
+        sqlx::query!(
             r#"
             INSERT INTO push_rules (user_id, scope, kind, rule_id, pattern, conditions, actions,
              is_enabled, is_default, created_ts)
@@ -580,15 +577,15 @@ impl PushStorage {
             ON CONFLICT (user_id, scope, kind, rule_id) DO UPDATE SET
              pattern = $5, conditions = $6, actions = $7
             "#,
+            user_id,
+            scope,
+            kind,
+            rule_id,
+            pattern.as_deref(),
+            conditions.as_ref(),
+            actions,
+            now
         )
-        .bind(user_id)
-        .bind(scope)
-        .bind(kind)
-        .bind(rule_id)
-        .bind(pattern.as_deref())
-        .bind(conditions.as_ref())
-        .bind(actions)
-        .bind(now)
         .execute(&mut *tx)
         .await?;
 
@@ -596,7 +593,7 @@ impl PushStorage {
         // turns the computed order into a `(rule_id, index)` relation and the UPDATE
         // joins it on the unique key. One statement instead of N keeps a group at the
         // per-user cap (10 000) from turning every insert into 10 000 round trips.
-        sqlx::query(
+        sqlx::query!(
             r#"
             UPDATE push_rules AS p
             SET priority = v.idx
@@ -606,11 +603,11 @@ impl PushStorage {
             ) AS v
             WHERE p.user_id = $1 AND p.scope = $2 AND p.kind = $3 AND p.rule_id = v.rule_id
             "#,
+            user_id,
+            scope,
+            kind,
+            order.as_slice()
         )
-        .bind(user_id)
-        .bind(scope)
-        .bind(kind)
-        .bind(&order)
         .execute(&mut *tx)
         .await?;
 
@@ -776,15 +773,17 @@ impl PushStorage {
     /// caller can group in a single pass and preserve the user-defined within-kind
     /// order.
     pub async fn get_all_push_rules(&self, user_id: &str) -> Result<Vec<PushRuleScopedRow>, sqlx::Error> {
-        sqlx::query_as::<_, PushRuleScopedRow>(
+        sqlx::query_as!(
+            PushRuleScopedRow,
             r#"
-            SELECT scope, kind, rule_id, pattern, conditions, actions, is_enabled, is_default, priority
+            SELECT scope, kind, rule_id, pattern, conditions, actions,
+                   is_enabled AS "is_enabled!", is_default AS "is_default!", priority
             FROM push_rules
             WHERE user_id = $1
             ORDER BY scope ASC, kind ASC, priority ASC, rule_id ASC
             "#,
+            user_id
         )
-        .bind(user_id)
         .fetch_all(&*self.pool)
         .await
     }
@@ -811,7 +810,8 @@ impl PushStorage {
             None => (None, None),
         };
 
-        sqlx::query_as::<_, NotificationRow>(
+        sqlx::query_as!(
+            NotificationRow,
             r#"
             SELECT n.id, n.event_id, n.room_id, n.ts, n.notification_type, n.profile_tag, n.is_read
             FROM notifications n
@@ -824,14 +824,14 @@ impl PushStorage {
             ORDER BY n.ts DESC, n.id DESC
             LIMIT $7
             "#,
+            user_id,
+            cursor_ts,
+            cursor_id,
+            query.room_ids.as_slice(),
+            query.event_types.as_slice(),
+            query.senders.as_slice(),
+            query.limit
         )
-        .bind(user_id)
-        .bind(cursor_ts)
-        .bind(cursor_id)
-        .bind(&query.room_ids)
-        .bind(&query.event_types)
-        .bind(&query.senders)
-        .bind(query.limit)
         .fetch_all(&*self.pool)
         .await
     }
@@ -956,7 +956,7 @@ impl PushStorage {
         local_server_name: &str,
         body: &str,
     ) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query(
+        let result = sqlx::query!(
             r#"
             INSERT INTO notifications (user_id, event_id, room_id, ts, notification_type, is_read, created_ts)
             SELECT m.user_id, $2, $1, $6,
@@ -1022,15 +1022,15 @@ impl PushStorage {
                 WHERE COALESCE(is_read, FALSE) = FALSE AND event_id IS NOT NULL
                 DO NOTHING
             "#,
+            room_id,
+            event_id,
+            sender,
+            highlight_user_ids,
+            highlight_room,
+            ts,
+            local_server_name,
+            body
         )
-        .bind(room_id)
-        .bind(event_id)
-        .bind(sender)
-        .bind(highlight_user_ids)
-        .bind(highlight_room)
-        .bind(ts)
-        .bind(local_server_name)
-        .bind(body)
         .execute(&*self.pool)
         .await?;
         Ok(result.rows_affected())
