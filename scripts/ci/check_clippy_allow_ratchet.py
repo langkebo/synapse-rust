@@ -165,7 +165,10 @@ class Site:
 
 
 def _scan_file(path: Path, relpath: str) -> list[Site]:
-    text = path.read_text(encoding="utf-8", errors="replace")
+    return _scan_text(path.read_text(encoding="utf-8", errors="replace"), relpath)
+
+
+def _scan_text(text: str, relpath: str) -> list[Site]:
     lines = text.splitlines()
     sites: list[Site] = []
     for match in ALLOW_OPEN.finditer(text):
@@ -229,6 +232,7 @@ def _scan_file(path: Path, relpath: str) -> list[Site]:
 
 
 def scan() -> tuple[list[Site], int]:
+    """扫描**工作区**里的 clippy allow 站点（`--update` 与门禁自身用）。"""
     sites: list[Site] = []
     files = 0
     for root in ROOTS:
@@ -241,13 +245,37 @@ def scan() -> tuple[list[Site], int]:
             for name in filenames:
                 if not name.endswith(".rs"):
                     continue
+                relpath = Path(dirpath, name).relative_to(ROOT).as_posix()
                 files += 1
-                sites.extend(
-                    _scan_file(
-                        Path(dirpath) / name,
-                        Path(dirpath, name).relative_to(ROOT).as_posix(),
-                    )
-                )
+                sites.extend(_scan_file(Path(dirpath) / name, relpath))
+    return sites, files
+
+
+def _in_scope(relpath: str) -> bool:
+    """`relpath` 是否落在扫描面内（九个生产根之一，且不在 `EXCLUDED` 里）。"""
+    if not relpath.endswith(".rs"):
+        return False
+    if not any(relpath.startswith(root + "/") for root in ROOTS):
+        return False
+    return not any(marker in "/" + relpath for marker in EXCLUDED)
+
+
+def scan_blobs(blobs: dict[str, bytes]) -> tuple[list[Site], int]:
+    """扫描**调用方给定的文件内容**（不读磁盘），口径与 `scan()` 完全一致。
+
+    `check_doc_metrics.py` 要把「站点数 / 含 allow 的文件数 / 扫描文件数」写进
+    文档，这些数字只能依赖**这次提交的内容**。直接调 `scan()` 会读工作区，
+    别人未暂存的重构会让它漂（2026-12-04 实测：一次纯文档提交被另一进程在途的
+    `.rs` 拆分从 169 顶成 167），而同一提交在不同人的工作区里时红时绿。
+    调用方传入 `git cat-file` 读出的**暂存区** blob。
+    """
+    sites: list[Site] = []
+    files = 0
+    for relpath, blob in blobs.items():
+        if not _in_scope(relpath):
+            continue
+        files += 1
+        sites.extend(_scan_text(blob.decode("utf-8", errors="replace"), relpath))
     return sites, files
 
 

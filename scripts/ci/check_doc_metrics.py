@@ -28,6 +28,11 @@ PERF-12 / DOC-07）的核心判据是「同一事实多份表示」：测试文�
 4. 内联锚点所在文件**不存在**（`.trae/` 被 gitignore，CI checkout 里就没有）⇒ 打印
    `SKIP` 而不失败。这与 `docs-quality-gate.yml` 对 `.trae/` 的既定处理一致：宁可
    在 CI 不检查，也不要为了「看起来覆盖了」写一条永远红的或永远绿的守卫。
+5. **快照口径**：内容型度量（行数、逐行扫描）与文档正文**两边都读暂存区**
+   （`index_blobs()`），不读工作区。本脚本在 pre-commit 里跑，而工作区常带
+   **别人尚未暂存的改动** —— 读磁盘会让同一份提交在不同人的工作区里时红时绿
+   （2026-12-04 实测：一次纯文档提交被在途 `.rs` 重构顶红，另有 5 处误报来自
+   他人未暂存的文档改动）。未跟踪的文档（`.trae/` 等）仍回退到工作区。
 
 ── 用法 ────────────────────────────────────────────────────────────────────
     python3 scripts/ci/check_doc_metrics.py            # 检查（默认）
@@ -76,6 +81,83 @@ def git_files(*pathspecs: str) -> list[str]:
         check=True,
     )
     return [line for line in proc.stdout.splitlines() if line.strip()]
+
+
+@functools.lru_cache(maxsize=4)
+def index_blobs(pathspec: str) -> dict[str, bytes]:
+    """按 **暂存区** 取文件内容（一次 `git cat-file --batch`，完全不读磁盘）。
+
+    为什么不是工作区：本脚本在 pre-commit 里跑，而工作区经常带着**别人尚未暂存的
+    改动**。2026-12-04 实测：一次纯文档提交被另一进程在途的 `.rs` 重构顶红
+    （文档写 545,352，工作区实测 545,327，差的 25 行与本次提交无关），而 545,352
+    恰好等于对方**已暂存**的版本。门禁要守的是「文档数字 == 这次提交会包含的版本」，
+    不是「== 此刻磁盘上的任何东西」，否则同一提交在不同人的工作区里时红时绿。
+
+    附带修掉一类崩溃：工作区已删除、尚未暂存的文件仍在 `git ls-files` 里，
+    读磁盘会 `FileNotFoundError`；index 里它已经不在了。
+    """
+    listed = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "-s", "-z", pathspec],
+        capture_output=True,
+        check=True,
+    ).stdout
+    entries: dict[str, str] = {}  # 路径 → 对象 id（冲突时优先 stage 0）
+    for record in listed.split(b"\0"):
+        if not record:
+            continue
+        meta, _, raw_path = record.partition(b"\t")
+        parts = meta.split(b" ")
+        if len(parts) != 3:
+            continue
+        oid, stage = parts[1].decode(), parts[2]
+        path = raw_path.decode("utf-8", errors="surrogateescape")
+        if stage == b"0" or path not in entries:
+            entries[path] = oid
+    if not entries:
+        return {}
+    batch = subprocess.run(
+        ["git", "-C", str(REPO), "cat-file", "--batch"],
+        input=("\n".join(sorted(set(entries.values()))) + "\n").encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    body: dict[str, bytes] = {}
+    pos = 0
+    while pos < len(batch):
+        eol = batch.index(b"\n", pos)
+        header = batch[pos:eol].split(b" ")
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            start = eol + 1
+            body[header[0].decode()] = batch[start : start + size]
+            pos = start + size + 1
+        else:  # `missing` / 非 blob：跳过这一条
+            pos = eol + 1
+    return {path: body[oid] for path, oid in entries.items() if oid in body}
+
+
+def index_lines(rel_path: str) -> int:
+    """单个文件在暂存区的行数（按 `\\n` 计数，等同文档里的 `wc -l`）。"""
+    blob = index_blobs(rel_path).get(rel_path)
+    if blob is None:
+        raise SystemExit(
+            f"FAIL {rel_path}: 暂存区里没有这个文件（度量真源变了，先修本脚本）"
+        )
+    return blob.count(b"\n")
+
+
+def doc_text(rel_path: str) -> str | None:
+    """文档正文：优先取**暂存区**版本（这次提交会写进去的那份），未跟踪时回退工作区。
+
+    与 `index_blobs()` 同一个理由：工作区里可能躺着**别人尚未暂存的文档改动**
+    （2026-12-04 实测：审计文档被另一进程改动后，本门禁把 5 处与本次提交无关的
+    数字报成漂移）。两边都取同一份快照，比较才有意义。
+    """
+    blob = index_blobs(rel_path).get(rel_path)
+    if blob is not None:
+        return blob.decode("utf-8", errors="replace")
+    path = REPO / rel_path
+    return path.read_text(encoding="utf-8") if path.exists() else None
 
 
 def _rs_under(prefix: str) -> int:
@@ -245,11 +327,8 @@ def silent_ignore_counts() -> tuple[int, int, int, int]:
     都算成生产，数字虚高约 300 行（2026-10-28 纠正，见审计 §0.4 的注）。
     """
     prod_lines = prod_files = all_lines = all_files = 0
-    for path in git_files("*.rs"):
-        try:
-            text = (REPO / path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+    for path, blob in index_blobs("*.rs").items():
+        text = blob.decode("utf-8", errors="replace")
         lines = text.splitlines()
         hits = sum(1 for line in lines if SILENT_IGNORE.search(line))
         if not hits:
@@ -276,16 +355,19 @@ def silent_ignore_counts() -> tuple[int, int, int, int]:
 
 @functools.lru_cache(maxsize=1)
 def clippy_scan_totals() -> tuple[int, int, int]:
-    """(全部 allow 站点, 含 allow 的文件, 扫描的文件) —— 直接复用棘轮自己的 `scan()`。
+    """(全部 allow 站点, 含 allow 的文件, 扫描的文件) —— 直接复用棘轮自己的扫描器。
 
-    复用而不是重写扫描器，是为了让「文档里的 159 / 111 / 828」与棘轮输出永远同源。
+    复用而不是重写扫描器，是为了让「文档里的 169 / 121 / 1074」与棘轮输出永远同源。
+    传入**暂存区内容**（`scan_blobs`）：棘轮默认 `scan()` 读工作区，会把别人未暂存
+    的重构与未跟踪的新文件都算进去，而这三个数要写进文档、只应依赖这次提交的内容
+    （见 `index_blobs()`）。
     """
     spec = importlib.util.spec_from_file_location(
         "clippy_allow_ratchet", REPO / CLIPPY_RATCHET
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    sites, scanned = module.scan()
+    sites, scanned = module.scan_blobs(index_blobs("*.rs"))
     return len(sites), len({site.path for site in sites}), scanned
 
 
@@ -293,12 +375,12 @@ def prod_files_over_2000() -> int:
     """生产源码里 >2000 行的文件数（ARCH-05 的不变量：必须是 0）。"""
     return sum(
         1
-        for path in git_files("*.rs")
+        for path, blob in index_blobs("*.rs").items()
         if path.startswith(PRODUCTION_ROOTS)
         and not path.endswith(".inc.rs")
         and not TEST_PATH.search(path)
         and not TEST_INFRA_FILE.search(path)
-        and len((REPO / path).read_text(encoding="utf-8").splitlines()) > 2000
+        and len(blob.decode("utf-8", errors="replace").splitlines()) > 2000
     )
 
 
@@ -332,14 +414,10 @@ METRICS = {
     "TEST_FILES_PERFORMANCE": lambda: _rs_under("tests/performance/"),
     # 代码规模与配置面行数：两者都只增不减地会在文档里腐坏（对比文档曾长期停在旧值）。
     # 与文档里的可复现命令保持一致：按换行符计数，等同 `cat ... | wc -l`。
-    "RS_LINES": lambda: sum(
-        (REPO / p).read_text(encoding="utf-8").count("\n") for p in git_files("*.rs")
-    ),
-    "CONFIG_MOD_LINES": lambda: (
-        (REPO / "synapse-common/src/config/mod.rs")
-        .read_text(encoding="utf-8")
-        .count("\n")
-    ),
+    # 读**暂存区**而非工作区：见 `index_blobs()` 的说明（工作区带着他人在途改动）。
+    "RS_FILES": lambda: len(index_blobs("*.rs")),
+    "RS_LINES": lambda: sum(blob.count(b"\n") for blob in index_blobs("*.rs").values()),
+    "CONFIG_MOD_LINES": lambda: index_lines("synapse-common/src/config/mod.rs"),
     "BASELINE_INDEXES": lambda: len(baseline_index_names()),
     "INDEXES_DOC_ROWS": indexes_doc_rows,
     "CLIPPY_ALLOW_SITES": lambda: clippy_allow_counts()[0],
@@ -434,6 +512,12 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
         "TEST_FILES_PERFORMANCE",
         r"`tests/performance`\((?P<v>\d+)\)",
         "对比文档「测试分层」行：performance",
+    ),
+    (
+        "docs/synapse-rust-vs-synapse-comparison.md",
+        "RS_FILES",
+        r"(?P<v>[\d,]+) 个 `\.rs`",
+        "对比文档「代码规模」行：.rs 文件数",
     ),
     (
         "docs/synapse-rust-vs-synapse-comparison.md",
@@ -675,11 +759,10 @@ def render_block(values: dict[str, int]) -> str:
 def check_blocks(values: dict[str, int], problems: list[str], notes: list[str]) -> int:
     checked = 0
     for rel, managed in BLOCKS.items():
-        path = REPO / rel
-        if not path.exists():
+        text = doc_text(rel)
+        if text is None:
             problems.append(f"{rel}: 块声明在这里，但文件不存在")
             continue
-        text = path.read_text(encoding="utf-8")
         start = text.find(BLOCK_BEGIN)
         end = text.find(BLOCK_END)
         if start < 0 or end < start:
@@ -718,11 +801,10 @@ def check_blocks(values: dict[str, int], problems: list[str], notes: list[str]) 
 def check_inline(values: dict[str, int], problems: list[str], notes: list[str]) -> int:
     checked = 0
     for rel, key, pattern, desc in INLINE_SITES:
-        path = REPO / rel
-        if not path.exists():
+        text = doc_text(rel)
+        if text is None:
             notes.append(f"SKIP {desc}: {rel} 不存在（gitignore 或不在此 checkout 中）")
             continue
-        text = path.read_text(encoding="utf-8")
         m = re.search(pattern, text)
         if m is None:
             problems.append(
@@ -767,7 +849,8 @@ def main() -> int:
             print(f"  - {p}", file=sys.stderr)
         print(
             "\n修法：python3 scripts/ci/check_doc_metrics.py --print 取最新块并粘贴；\n"
-            "      内联数字改成 --print 里的同名键值（不要手算）。",
+            "      内联数字改成 --print 里的同名键值（不要手算）。\n"
+            "      注意：本脚本比较的是**暂存区快照**，改完文档先 git add 再复验。",
             file=sys.stderr,
         )
         return 1
