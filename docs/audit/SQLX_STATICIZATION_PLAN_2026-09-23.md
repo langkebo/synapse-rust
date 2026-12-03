@@ -2809,7 +2809,7 @@ static=1440（其中 static_production=1439）   query_builder=17   ratio=0.3949
 | **S0 账目校准** | 0 行生产代码 | 110（当时） | 1404 / 64 | ✅ **已完成 2026-12-03**：修三处数字、删 4 行 slack、登记 **D-113**、取消 8 处静默余量 |
 | **S1（12）** | `push/mod.rs`(7) ✅、`event/search.rs`(5) ✅ **均已完成 2026-12-03** | **98**（当前 **98**） | 1421 / 52 | push：`FOR UPDATE` 锁定读 + 带 priority 的 UPSERT + `unnest ... WITH ORDINALITY`；search：3 条检索的列集不同，`RoomEvent` 依赖 `#[sqlx(rename)]` ⇒ 用 `query!` + 字段读（`query_as!` 不认 rename） |
 | **S2（12）** | `thread/storage.rs`(4) ✅ **已完成 2026-12-03**、`space/repository.rs`(4) ✅ **已完成 2026-12-03**、`sliding_sync/repository/room_materialization.rs`(4) ✅ **已完成 2026-12-03** | **86** | 1433 / 40 | thread：锚点 ts + ASC/DESC 两条各自字面量；space：`= ANY($1)` 且 `Vec<&str>` → owned（R5）；materialization：membership + 物化 upsert |
-| **S3（7）** | `module.rs`(2)、`media/quarantine_stream.rs`(2)、`sliding_sync/repository/rooms.rs`(1)、`admin_media/query.rs`(1)、`key_rotation/service.rs`(1) ✅ **已完成 2026-12-03** | **79**（当前 **79**） | 1440 / 33 | `NULL::BIGINT` 常量列按 R4① 写 `AS "…: Option<i64>"`；`unnest($1::text[])` 用 owned；`LIMIT $n` 的 `i32` → `i64::from` |
+| **S3（7）** | `module.rs`(2)、`media/quarantine_stream.rs`(2)、`sliding_sync/repository/rooms.rs`(1)、`admin_media/query.rs`(1)、`key_rotation/service.rs`(1) ✅ **已完成 2026-12-03** | **79**（当前 **79**） | 1440 / 33 | `NULL::BIGINT` 常量列按 R4① 写**内层类型** `AS "…: i64"`（⚠️ 2026-12-03 实测：写成 `Option<i64>` 会被宏再包一层变成 `Option<Option<i64>>`，编译报 `Option<i64>: From<Option<Option<i64>>>`）；`unnest($1::text[])` 用 owned；`LIMIT $n` 的 `i32` → `i64::from` |
 | **S4（可选，4）** | D-13 四处 | **75** | 1444 / 29 | `Vec<Option<T>>` → `jsonb_to_recordset`；需改 SQL 契约，独立评估 |
 
 `BASELINE_DYNAMIC_PRODUCTION` **103 → 98 → 86 → 79 →（可选）75**；
