@@ -18,8 +18,8 @@
 
 | 结论 | 条目 |
 |------|------|
-| ✅ 已关闭 | `BE-09`、`BE-01`、`BE-05`、`BE-07`、`BE-02`、`BE-22`、`BE-03`、`BE-04`、`BE-10`、`BE-11`、`BE-12`、`BE-13`、`BE-15`、`BE-16`、`BE-23`、`BE-24`、`BE-25`、`BE-14`、`BE-17`、`BE-18`、`BE-06`、`PRE-1`、`PRE-2`、`PRE-3`、`BE-19` |
-| 🟡 部分修复（残留列入下表） | `BE-08`（机制 + 发布前置已闭环；真实异地落点待部署方填写）、`BE-20`（评估脚本已落地；真实数据采集与三项业务决断待做）、`BE-21`（本地可动项已收口：棘轮 + tracker 落地；31 组分裂全部被上游硬锁） |
+| ✅ 已关闭 | `BE-09`、`BE-01`、`BE-05`、`BE-07`、`BE-02`、`BE-22`、`BE-03`、`BE-04`、`BE-10`、`BE-11`、`BE-12`、`BE-13`、`BE-15`、`BE-16`、`BE-23`、`BE-24`、`BE-25`、`BE-14`、`BE-17`、`BE-18`、`BE-06`、`PRE-1`、`PRE-2`、`PRE-3`、`BE-19`、`BE-08`、`BE-20` |
+| 🟡 部分修复（残留列入下表） | `BE-21`（本地可动项已收口：棘轮 + tracker 落地；31 组分裂全部被上游硬锁） |
 | ❌ 仍存在 | — |
 | ♻️ 回归（2026-12-03 复审） | — |
 | 🆕 本轮新增 | `N1`~`N4`（别名 `BE-26`~`BE-29`，见 §3.1）；`RD-1`~`RD-10`（冗余 / 过度开发）；✅ 全部已关闭（`RD-4`、`RD-6` 复核不成立，其余已修复） |
@@ -29,13 +29,16 @@
 | 正确性 / 可靠性 | — | — | — | — |
 | 接口 / 协议语义 | — | — | — | — |
 | CI / 测试 | — | — | — | — |
-| 运维 / 数据治理 | 1（BE-08，🟡） | — | — | 1 |
+| 运维 / 数据治理 | — | — | — | — |
 | 依赖 | — | 1（BE-21） | — | 1 |
 | 可观测性 | — | — | — | — |
-| **合计** | **1** | **1** | **—** | **2** |
+| **合计** | **—** | **1** | **—** | **1** |
 
-> **P0 = 0**：本轮未发现可直接导致数据丢失或认证绕过且当前可利用的问题。§2 现存 P1 仅 1 项：
-> `BE-08`（已转 🟡：机制与发布前置 2026-12-03 闭环，仅剩真实异地落点由部署方填写）；`BE-06`（协议语义残留）、`BE-04`（性能与数据层）、`BE-23`（空间层级）、`BE-24`（活跃通知分页）、`BE-25`（缩略图失败语义）、`BE-14`（构造路径 `Result` 化）已于 2026-12-03 关闭。
+> **P0 = 0、P1 = 0**：本轮未发现可直接导致数据丢失或认证绕过且当前可利用的问题。唯一残留为 P2：
+> `BE-21`（31 组依赖分裂受上游硬锁，本地棘轮已拦住新增）；`BE-08` 按 R-3 显式例外收口（2026-12-03 决策：
+> 不配置异地副本，每次发布记录写明接受该风险），`BE-20` 按本地实测签认收口（三项决断均不触发，生产复测转为
+> 发布后巡检项）；`BE-06`（协议语义残留）、`BE-04`（性能与数据层）、`BE-23`（空间层级）、`BE-24`（活跃通知分页）、
+> `BE-25`（缩略图失败语义）、`BE-14`（构造路径 `Result` 化）已于 2026-12-03 关闭。
 > 交付前置 `PRE-1`、`PRE-2`、`PRE-3` 已于 2026-12-03 关闭；`N1`~`N4` 为 2026-12-03 复审新增（见 §3.1）。
 > 另有 `RD-1`~`RD-10` 十项冗余/过度开发问题，按独立严重度（高/中/低）列于 §5。
 
@@ -58,7 +61,7 @@
 | BE-05 | `synapse-services/src/module_service.rs`（每事件 checker 执行） | `registry.read()` 锁跨 `checker.check().await` 持有；每事件每 checker 写库 3 次且全部 `let _ =` | ✅ 已关闭：`check_spam` / `check_third_party_rules` / `check_password_auth` 先 `.to_vec()` 克隆 `Arc` 快照并立即释放读锁；9 处审计写库的 `let _ =` 改为 `if let Err(e) { warn!(error = %e, …) }` | 已修复（快照 + 显式错误日志）；三档 clippy 全绿覆盖该文件 |
 | BE-06 | `synapse-storage/src/space/repository.rs`、`synapse-web/src/routes/federation/membership/invite.rs` | 原描述：v12 房 ID 无域，`split(':').next_back()` 拼出畸形 event ID | ✅ 已关闭（2026-12-03）：两处 `contains(':')` 守卫使畸形 event ID 不再成立；残留的 `space_id` 硬编码 `localhost` 已消除 —— `SpaceStorage` 持有注入的 `server_name`（`SpaceStorage::new(&pool, server_name)`），`create_space` 一律生成 `!space_<uuid>:<server_name>`，不再从 `room_id` 推导或回落 `localhost`；装配层用 `infra.config.server.get_server_name()` 注入 | 已修复；新增 DB 用例 `test_create_space_uses_configured_server_name_for_domainless_room_id`（域less `!<43 字符>` 房 ID ⇒ `space_id` 以 `:<configured>` 结尾且非 `:localhost`）；`cargo check --workspace --all-features` 通过，`cargo test -p synapse-storage --lib space::db_tests::test_create_space` 2 条全绿 |
 | BE-07 | `synapse-services/src/room/membership/restricted_join.rs`（由 `service.rs` 迁出） `is_restricted_join_authorized` | state resolution 的 restricted join 在现谓词下欠授权（未读 allow rooms 的 state） | ✅ 已关闭：在「本地 `get_joined_rooms` ∩ `allow`」之上，逐个候选空间校验 ① 本地已复制（`room_storage.get_room`，未复制则 `warn!` 并按 fail-closed 跳过）② 重读 `get_room_member` 确认 `join`；联邦入站加入按设计沿用「由常驻服务器签署」的既有约定（`authorize_inbound_member_transition` 注释），不改动 | 已修复；`cargo test -p synapse-services --lib --features test-utils restricted_join` 7 条全绿（含新增 `restricted_join_with_unreplicated_space_fails_closed`，旧谓词下该用例失败） |
-| BE-08 | 运维 / DR | 备份异地副本落点未定，`BACKUP_OFFSITE_REMOTE` 未配置 | 🟡 部分修复（2026-12-03，机制与流程已闭环）：① `docker/deploy/systemd/synapse-backup.service` 增加 `EnvironmentFile=-/etc/synapse-rust/backup.env`（`-` 前缀：文件缺失不报错，脚本按未配置显式 WARNING）；② 新增 `docker/deploy/systemd/backup.env.example`（`BACKUP_OFFSITE_REMOTE` / `BACKUP_PUSHGATEWAY_URL` 逐项注释 + 安装命令）；③ `docker/deploy/systemd/README.md` 方式 A 安装步骤改为「模板 → `/etc/synapse-rust/backup.env`（0600）」，第 2 条硬要求指向该文件；④ `docs/runbook/DB_RESTORE_DRILL.md` §1 将决策 D2 改为「机制先行，落点由运维填写」、§5.1 同步，并新增 §6 发布前置清单（R-1 备份可读 / R-2 演练 ≤90 天 / R-3 异地状态明确或显式例外 / R-4 迁移审计）。**残留**：真实 rclone / 对象存储落点仍待部署方填写（未填时脚本 WARNING 可证） | 部署方在 `/etc/synapse-rust/backup.env` 填 `BACKUP_OFFSITE_REMOTE`，跑一次 `systemctl start synapse-backup.service` 确认 `rclone` 同步成功；此后发布前置 R-3 常态化满足 |
+| BE-08 | 运维 / DR | 备份异地副本落点未定，`BACKUP_OFFSITE_REMOTE` 未配置 | ✅ 已关闭（2026-12-03，按 R-3 显式例外收口）：机制与流程保持 —— ① `docker/deploy/systemd/synapse-backup.service` 增加 `EnvironmentFile=-/etc/synapse-rust/backup.env`（`-` 前缀：文件缺失不报错，脚本按未配置显式 WARNING）；② 新增 `docker/deploy/systemd/backup.env.example`（`BACKUP_OFFSITE_REMOTE` / `BACKUP_PUSHGATEWAY_URL` 逐项注释 + 安装命令）；③ `docker/deploy/systemd/README.md` 方式 A 安装步骤改为「模板 → `/etc/synapse-rust/backup.env`（0600）」，第 2 条硬要求指向该文件；④ `docs/runbook/DB_RESTORE_DRILL.md` §1 决策 D2 为「机制先行，落点由运维填写」、§5.1 同步，并新增 §6 发布前置清单（R-1 备份可读 / R-2 演练 ≤90 天 / R-3 异地状态明确或显式例外 / R-4 迁移审计）。**决策（用户 2026-12-03）**：不配置 `BACKUP_OFFSITE_REMOTE`，按 R-3 在每次发布记录写明「本次接受无异地副本风险」（模板见 `docs/runbook/DB_RESTORE_DRILL.md` §6）；将来填 `/etc/synapse-rust/backup.env` 即无缝启用异地副本 | 机制已就绪；具备异地存储后填 env 并跑一次 `systemctl start synapse-backup.service` 确认 `rclone` 同步成功即可 |
 | BE-22 | `synapse-services/src/media/chunked_upload.rs`、`synapse-storage/src/media/chunked_upload.rs`、`synapse-web/src/routes/media/upload/chunked.rs` | 🆕 分块编号无范围校验、重传同一块仍累加进度，完成判定只拦「行数 > total」 | ✅ 已关闭：`upload_chunk` 校验 `0 <= chunk_index < total_chunks`，路由层 `i32::try_from` 拒绝静默截断；`store_chunk` 与进度刷新同一 `tx`，进度由 `upload_chunks` 派生（`COUNT(*)` / `SUM(chunk_size)`）⇒ 重传同块不再虚增；完成时要求 `COUNT(*) == total_chunks` 且字节汇总 == 声明 `total_size`；体积上限按「替换同编号旧块」的投影值判定 | 已修复；`cargo test -p synapse-storage --lib media::chunked_upload` 13 条（含新增 `test_store_chunk_retry_does_not_inflate_progress`）、`cargo test -p synapse-services --lib --features test-utils media::` 26 条全绿 |
 
 ## 3. P2 清单（复核后）
@@ -75,7 +78,7 @@
 | BE-17 | `.github/workflows/`、`tests/` | 49 处 `#[ignore]`；storage `db_tests` 仅手动 | ✅ 已关闭（2026-12-03，计数口径修正，非代码缺陷）：实测 `grep -rn '#\[ignore' --include='*.rs' src tests` = **41**（unit 27 / e2e 8 / performance 6 / 其余 0），计入各 crate `src` 共 **45**；`synapse-storage` 的 `db_tests` **没有** `#[ignore]`，随 CI 常规执行，仅独立 `db-tests-manual.yml` 为手动。所有 `#[ignore]` 已由 `tests/unit/e2e_honesty_tests.rs` 守卫强制写明原因与运行方式（裸 `#[ignore]` 会红），手工负载冒烟有独立 `--ignored` 入口 | 原「49 处 + db_tests 仅手动」前提不成立；剩余 ignore 均为设计内（真栈 E2E / 墙钟性能冒烟），无需下沉 |
 | BE-18 | 可观测性 | 路由层几乎无请求级 span | ✅ 已关闭（2026-12-03）：`synapse-web/src` 的 `#[instrument]` 从 0 增至 4 处，覆盖写路径——`handlers/room/events.rs` 的 `send_message`（含编辑：两者同为 `PUT …/send/…`，记 `room_id`/`event_type`/`txn_id`/`user_id`）与 `redact_event`（记 `room_id`/`event_id`/`user_id`）、`e2ee/keys.rs` 的 `upload_keys`（记 `user_id`）、`e2ee/devices.rs` 的 `send_to_device`（记 `event_type`/`txn_id`/`user_id`）；全部 `skip_all` + 显式字段，避免把请求体打进 span。`TraceLayer` 仍提供外层请求 span，本次补的是业务字段 | 已修复；`cargo check -p synapse-web --all-features` 通过，无 warning |
 | BE-19 | 部署 / 迁移 | 迁移 forward-only，无 down / 回滚脚本 | ✅ 已关闭（2026-12-03，按 by-design 收口）：回滚不再依赖不存在的 `.undo.sql` —— 明确“回滚 = 恢复到发布前逻辑备份（RPO ≤ 24h）”，并把恢复演练与破坏性审计做成发布前置：① `docs/runbook/DB_RESTORE_DRILL.md` §6 新增 R-1~R-4 清单（备份可读 / 演练 ≤90 天 / 异地状态明确 / 迁移审计）；② `migrations/README.md`「回滚演练与破坏性变更审计」定义 4 类破坏性语句、`DESTRUCTIVE-REVIEW:` 标记与 4 步流程；③ `scripts/check_migration_consistency.py` 对**增量迁移**新增破坏性语句扫描（命中且无标记即退出 1），并内置 `detector_self_test` 每次运行自证可判红（基线不参与，它是幂等脚本） | 已修复；实测合成 `DROP TABLE` 迁移 → EXIT=1（`unreviewed_destructive_migration` + `missing_primary_undo`），删除后复跑 EXIT=0（`consolidated-baseline-only`） |
-| BE-20 | 性能（需数据） | 中文检索受 `ctype=C` 限制；`events` 未分区、`room_memberships` 无归档 | 🟡 部分修复（2026-12-03，评估方法已落地）：新增只读评估脚本 `scripts/db_capacity_assessment.sql`（7 段：实例 `datcollate/datctype` → 库与 6 张关键表体积 → events 行数与时间跨度 → memberships 构成与 180 天可归档候选 → 与 `search.rs` 同形的 CJK `ILIKE` `EXPLAIN ANALYZE` → 可用检索扩展/events 索引 → events 是否已分区），一条命令产出三个决策所需的全部输入。**建议判据（需业务确认）**：① ctype/检索 —— `datctype='C'` 且第 5 段 actual time 明显偏高或 events > 500 万行 → dump/restore 到 `C.UTF-8` + REINDEX（新部署直接把 compose 默认改 `C.UTF-8`）；② 分区 —— events > 1000 万行或单表 > 100GB → 按 `origin_server_ts` 月分区；③ 归档 —— leave/ban 且 180 天未变 > 100 万行或占 memberships ≥50% → 迁往 archive 表。**残留**：真实数据采集与三项业务决策（当前代码 `docker/deploy/docker-compose.yml:51` 仍是 `--lc-collate=C --lc-ctype=C`，`search.rs` 仍是 `ILIKE '%…%'`，基线仍无 `PARTITION BY`） | 在生产只读副本执行 `psql "$DATABASE_URL" -f scripts/db_capacity_assessment.sql`，把输出贴进发布/容量评审，按上述阈值逐项决断 |
+| BE-20 | 性能（需数据） | 中文检索受 `ctype=C` 限制；`events` 未分区、`room_memberships` 无归档 | ✅ 已关闭（2026-12-03，本地实测签认）：新增只读评估脚本 `scripts/db_capacity_assessment.sql`（7 段：实例 `datcollate/datctype` → 库与 6 张关键表体积 → events 行数与时间跨度 → memberships 构成与 180 天可归档候选 → 与 `search.rs` 同形的 CJK `ILIKE` `EXPLAIN ANALYZE` → 可用检索扩展/events 索引 → events 是否已分区），一条命令产出三个决策所需的全部输入。**判据**：① ctype/检索 —— `datctype='C'` 且第 5 段 actual time 明显偏高或 events > 500 万行 → dump/restore 到 `C.UTF-8` + REINDEX（新部署直接把 compose 默认改 `C.UTF-8`）；② 分区 —— events > 1000 万行或单表 > 100GB → 按 `origin_server_ts` 月分区；③ 归档 —— leave/ban 且 180 天未变 > 100 万行或占 memberships ≥50% → 迁往 archive 表。**本地实测（2026-12-03，非生产）**：PostgreSQL 16.15 / UTF8 / `datcollate=C` / `datctype=C`；库 121 MB，`events` 328 行（总 9.2 MB / 堆 1.6 MB / 索引 7.5 MB，跨度 2026-11-17~12-02），`room_memberships` 27 行（joined 24 / leave 1），180 天可归档候选 **0**；与 `search.rs` 同形的 CJK `ILIKE` 查询 actual time **1.27 ms**；`pg_trgm` 已装且基线已有 `idx_events_content_trgm` / `idx_events_content_gin`；`events` 未分区（`partition_children=0`）。**签认（用户 2026-12-03）**：以本地部署实例实测为准，三项决断均不触发 —— ①328 行且 1.27 ms ⇒ 不变更（`C.UTF-8` 仅新部署可选）；②328 ≪ 1000 万 ⇒ 不分区；③候选 0 ⇒ 不归档。生产只读副本复测列为发布后巡检项（非阻断） | 决策已执行；每季度用同一脚本对生产只读副本复测，越过任一阈值再启动对应变更 |
 | BE-21 | 依赖 | `rand` 三代并存、RustCrypto 新老两代 | 🟡 部分修复（2026-12-03，本地可动项已收口）：实测 `cargo tree -d --workspace --locked` = **42 个 crate 名 / 27 个多版本名 / 31 个分裂组 / 15 个同版本多来源**，与 tracker 2026-11-30 基线完全一致，说明剩余分裂均受上游约束（本地 `[patch]` 可解 0 组）。新增门禁 `scripts/ci/check_duplicate_deps_ratchet.py` + baseline `scripts/ci/duplicate_deps_baseline`（31），接入 `ci.yml` Security Audit job：`current > baseline` 判红（新增分裂，并打印逐组清单）、`current < baseline` 也判红（要求 `--update` 收紧，防止棘轮变松）；解析出 0 组视为解析器失效直接判红。红绿双向验证：baseline 临时改 30 → EXIT=1；`--update` 回 31 → EXIT=0。`DEPENDENCY_UPGRADE_TRACKER.md` 已补 2026-12-03 实测段、棘轮命令与变更记录。**残留**：31 组仍由上游硬锁 —— `rand 0.8`（`sqlx-postgres` / `num-bigint-dig`）、`rand 0.9`（`opentelemetry_sdk` 最新 0.33.1 仍是 `^0.9`）、族 A 13 组（`sqlx 0.8` / `rsa 0.9` / `x509-cert 0.2` 停在旧一代 RustCrypto） | 跟进 `sqlx 0.9`（MSRV 1.94）、`rsa 0.10` 正式版；每季度对账棘轮，收敛后执行 `--update` 收紧基线，不要删除门禁 |
 | BE-23 | `synapse-web/src/routes/space/children_hierarchy.rs`、`synapse-services/src/room/space/children.rs` | 🆕 空间层级接口无结果上限、逐子房间 N+1 查询、错误静默降级 | ✅ 已关闭（2026-12-03）：legacy `/hierarchy` 新增 `limit` 查询参数并 clamp 到 `1..=100`（默认 100），storage `get_space_hierarchy` 用 `get_space_children_paginated` 限制 children、并截断 members；`build_hierarchy_rooms` 改为 `get_spaces_by_rooms_batch` + 新增 `get_joined_member_counts_batch` 两条批量查询，错误 `?` 透传 500，`num_joined_members` 用真实 join 计数 | 已修复；`cargo test -p synapse-storage --lib space` 66 passed、`cargo test -p synapse-web --lib space` 35 passed；`cargo clippy -p synapse-storage -p synapse-services -p synapse-web --all-features --all-targets -- -D warnings` 无告警；`.sqlx` 1362→1363（新增 1 条批量计数查询） |
 | BE-24 | `synapse-web/src/routes/admin/notification.rs`、`synapse-storage/src/server_notification/repository.rs` | 🆕 管理端活跃通知列表无分页 | ✅ 已关闭（2026-12-03）：`GET /notifications/active` 新增 `limit` 查询参数并 clamp 到 `1..=100`（默认 50），下推为 SQL `LIMIT`；`list_active_notifications(limit)` 贯通 route → service → storage/`ServerNotificationStoreApi`，mock 同步按 priority/created_ts 排序后截断；响应保持文档化的裸数组契约（`docs/sdk/admin.md`），未引入游标以免破坏既有 admin 客户端 | 已修复；`cargo test -p synapse-storage --lib --features server-notifications server_notification` 25 passed、`-p synapse-services ... server_notification` 22 passed、`--test unit --features test-utils,server-notifications server_notification_service` 57 passed；clippy 无告警；`.sqlx` 查询集净变化 0（旧全量查询被带 `LIMIT` 的版本替换） |
@@ -162,10 +165,10 @@ python3 scripts/ci/check_sleep_ratchet.py
 python3 scripts/ci/check_clippy_allow_ratchet.py
 
 # 本轮统计口径
-grep -rn "let _ =" --include='*.rs' synapse-* src | grep -v '/tests/' | grep -v 'test_mocks' | wc -l   # 673
+grep -rn "let _ =" --include='*.rs' synapse-* src | grep -v '/tests/' | grep -v 'test_mocks' | wc -l   # 657（粗口径；真实生产口径见 §4：112 / 55）
 grep -rn '#\[ignore' --include='*.rs' src tests | wc -l                                             # 41
-grep -rn '#\[instrument' --include='*.rs' synapse-web/src | wc -l                                   # 0
-grep -rn '#\[allow(dead_code)\]' --include='*.rs' synapse-* src | wc -l                             # 8（生产 3）
+grep -rn '#\[instrument' --include='*.rs' synapse-web/src | wc -l                                   # 4（BE-18 已补）
+grep -rn '#\[allow(dead_code)\]' --include='*.rs' synapse-* src | wc -l                             # 6（生产 3）
 cargo tree -d --workspace
 
 # BE-01 / BE-05 / BE-22 修复的验证
@@ -186,9 +189,11 @@ cargo check --workspace --locked
 python3 scripts/ci/check_unauthorized_errcode.py
 python3 scripts/ci/check_doc_line_refs.py
 python3 scripts/ci/check_doc_links.py
-python3 scripts/ci/check_doc_metrics.py   # 当前 EXIT=1，见 PRE-2
-git status --short | wc -l                # 105，见 PRE-1
+python3 scripts/ci/check_doc_metrics.py   # 当前 EXIT=0（PRE-2 已关闭）
+git status --short | wc -l                # 0（PRE-1 已关闭）
 ```
 
 > 行号基于 `main@1cdbe2f0`；`N1`~`N4` 与 `PRE-1`/`PRE-2` 回归证据基于 `HEAD 08b0e4622` + 105 项未提交改动
 > （2026-12-03 复审），后续改动可能导致漂移；以函数名 / 文件为准。
+> 附录 A 的 5 项统计注释已于交付收尾 `HEAD 4446df36c` 按实测更新（`let _ =` 657 粗口径 / `#[instrument` 4 /
+> `allow(dead_code)` 6（生产 3）/ `check_doc_metrics` EXIT=0 / 工作区 0 改动）。

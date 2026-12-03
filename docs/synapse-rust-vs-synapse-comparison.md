@@ -887,7 +887,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 事项 | 卡点 | 现状 |
 | --- | --- | --- |
-| 备份异地副本（审计 P1-4 的唯一残余） | 需要一个 rclone remote / S3 目标 | 代码侧就绪：填 `BACKUP_OFFSITE_REMOTE` 即同步；未填时脚本显式 WARNING |
+| 备份异地副本（审计 P1-4 的唯一残余） | 需要一个 rclone remote / S3 目标 | 代码侧就绪：填 `BACKUP_OFFSITE_REMOTE` 即同步；未填时脚本显式 WARNING。2026-12-03 决策：按 R-3 显式例外接受（发布记录写明），具备存储后填 env 即启用 |
 | 生产规模性能对照 | 需要同规格机器 + 冻结负载 | 本仓只有单机基准 |
 | MSC4242 重估（P3-3） | 上游是否把 MSC4242 绑到某个房间版本 | 只改口径，不动代码 |
 
