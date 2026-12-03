@@ -139,7 +139,7 @@ impl RoomSummaryStorage {
     pub async fn set_room_type(&self, room_id: &str, room_type: Option<&str>) -> Result<(), sqlx::Error> {
         let now = current_timestamp_millis();
 
-        sqlx::query(
+        sqlx::query!(
             r"
             INSERT INTO room_summaries (room_id, room_type, is_space, updated_ts, created_ts)
             VALUES ($1, $2, COALESCE($2 = 'm.space', FALSE), $3, $3)
@@ -151,10 +151,10 @@ impl RoomSummaryStorage {
                 END,
                 updated_ts = EXCLUDED.updated_ts
             ",
+            room_id,
+            room_type,
+            now
         )
-        .bind(room_id)
-        .bind(room_type)
-        .bind(now)
         .execute(&*self.pool)
         .await?;
 

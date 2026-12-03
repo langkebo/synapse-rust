@@ -403,7 +403,6 @@ synapse-storage/src/presence/mod.rs	1
 # "push/mod.rs: 7 处 > 基线 6 处" —— 即门禁在 main 上就红。
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
-synapse-storage/src/room_summary/repository/summaries.rs	1
 synapse-test-utils/src/db_isolation.rs	3
 synapse-test-utils/src/lib.rs	18
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
@@ -463,3 +462,7 @@ synapse-test-utils/src/lib.rs	18
 # 2026-12-03（S3 批）：删 5 行（7 处）：`module.rs` 2、`media/quarantine_stream.rs` 2、
 #   `sliding_sync/repository/rooms.rs` 1、`admin_media/query.rs` 1、`key_rotation/service.rs` 1。
 #   行和 40 → **33**，D-113 登记的全部可机械转换站点至此清零。
+
+# 2026-12-03：删 `room_summary/repository/summaries.rs  1`（`set_room_type` 宏化）。
+#   该站点原被登记为 D-13「`Vec<Option<T>>` 无映射」，实测是误分类：它不是数组绑定。
+#   行和 33 → **32**；D-13 由 4 处收为 **3 处**（members/state 的并行数组 + presence）。

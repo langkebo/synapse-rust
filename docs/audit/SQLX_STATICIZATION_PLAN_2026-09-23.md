@@ -19,11 +19,11 @@
 
 | 指标                              | 战役起点（2026-09-23） | 现在（2026-12-03 实测）              | 变化                                        |
 | ------------------------------- | ---------------- | ------------------------------ | ----------------------------------------- |
-| `dynamic_production`            | 1532（近似）         | **79**                         | **−94.8%**                                |
-| `static`                        | 61               | **1440**                       | +1379                                     |
-| `dynamic`（总）                    | 2151             | **938**                        | −1213                                     |
+| `dynamic_production`            | 1532（近似）         | **78**                         | **−94.9%**                                |
+| `static`                        | 61               | **1441**                       | +1380                                     |
+| `dynamic`（总）                    | 2151             | **937**                        | −1214                                     |
 | 静态占比                            | 2.76%            | **60.6%**（1440 / 2376）         | +57.8pp                                   |
-| `.sqlx` 离线缓存                    | 60 条             | **1399 条**                     | +1315                                     |
+| `.sqlx` 离线缓存                    | 60 条             | **1400 条**                     | +1315                                     |
 | literal（逐文件棘轮，处 / 文件）           | 876 / 98         | **57 / 18**                    | −819（其中**机械可转 24**，登记 D-113）                |
 | `param` 传参（D-14 新棘轮，处 / 文件）     | —                | **0 / 0**（D-106 清零，棘轮保留）        | 原唯一 1 处已随死模块 `transaction.rs` 删除           |
 | `runtime` 残差 / `query_builder`  | —                | **46 / 11 文件** · **17**（均已入计数棘轮） | —                                         |
@@ -144,7 +144,7 @@
 | B 机械可转 | **24** | `event/search.rs` 5、`thread/storage.rs` 4、`space/repository.rs` 4、`room_materialization.rs` 4、`module.rs` 2、`media/quarantine_stream.rs` 2、`sliding_sync/repository/rooms.rs` 1、`admin_media/query.rs` 1、`key_rotation/service.rs` 1 | 纯 literal，**D-113**；S1–S3 三批收口 |
 | C D-14 结构性 | **23** | `event/state.rs` 9、`event/basic.rs` 3、`event/batch.rs` 2、`state_groups.rs` 2、`space/repository.rs` 2、`user/storage/search.rs` 2、`maintenance.rs` 2、`membership/mod.rs` 1 | 全为 runtime `format!` 拼列清单 / 表名 / 排序方向，动态标识符按 R7 保留 |
 | D 分页 | **10** | `event/pagination.rs`：literal 6 + runtime 4 | 游标方向与列清单运行期拼装；历史遗留，非 D-113 |
-| E D-13 可空行 | **4** | `room_summary/repository.rs`、`room_summary/state.rs`、`room_summary/members.rs` 各 1、`presence/mod.rs` 1 | `Vec<Option<T>>` 解码限制，宏无法表达 |
+| E D-13 可空行 | **3** | `room_summary/repository/state.rs`、`room_summary/repository/members.rs` 各 1、`presence/mod.rs` 1（`summaries.rs` 2026-12-03 判定为误分类并已宏化） | `Vec<Option<T>>` 解码限制，宏无法表达 |
 | F 环境依赖 | **2** | `monitoring.rs` 1（`pg_stat_statements`，D-96）、`migration_checks.rs` 1（`_sqlx_migrations`，D-105） | SQL 只在特定运行环境存在，无法进 `.sqlx` |
 | **合计** | **103** | `57 literal + 46 runtime` | `40+24+23+10+4+2 = 103`；`57 = 24+6+4+2+21`；`46 = 23+4+18+1` |
 
@@ -296,7 +296,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | D-96  | **可选扩展的关系**：SQL 文本是编译期常量，但 `FROM pg_stat_statements` 指向的关系**只在装了该扩展的库里存在** ⇒ 宏在 `cargo sqlx prepare` 阶段无法 describe（实测 `relation "pg_stat_statements" does not exist`），整份离线缓存都建不起来                                  | `synapse-storage/src/monitoring.rs`（`get_performance_metrics` 的慢查询查询）                                                                                                                                                                                                              | 保持动态；若将来把该扩展纳入 baseline（需要 superuser 与 `shared_preload_libraries`）或改成 `to_regclass` 探测 + `query_scalar` 计数，可回收 —— 属独立设计事项           |
 | D-105 | **只在部分环境存在的关系**：`_sqlx_migrations`（sqlx-migrate 管理的库才有；本仓走 `docker/db_migrate.sh`，基线 schema 实测 **0 张**）⇒ 宏在 `cargo sqlx prepare` 阶段无法 describe，整份离线缓存都建不起来（与 D-96 同类，差别是"是否存在"由部署方式决定）                             | `synapse-storage/src/migration_checks.rs`（`check_migration_completeness` 里 `SELECT version FROM _sqlx_migrations ORDER BY version ASC`）                                                                                                                                            | 保持动态；若将来改为 sqlx-migrate 管库，或先 `to_regclass('_sqlx_migrations')` 探测再分支，可回收 —— 独立设计事项                                                 |
-| D-13  | `Vec<Option<T>>` 元素可空数组**无 sqlx 映射**（SQL 文本本身是字面量，因此在 literal 棘轮里看得见，但**不许转**）                                                                                                                                     | `room_summary/repository.rs:332`/`:579`（两个 `add_*_batch`，各 6–7 个并行数组）；`presence/mod.rs:226`（`&[Option<&str>]` 的 `status_msg`）—— 共 **4 处**                                                                                                                                          | 保持动态；回收方向：并行数组 → 单个 `jsonb_to_recordset($n)`（独立改造，不排期）                                                                              |
+| D-13  | `Vec<Option<T>>` 元素可空数组**无 sqlx 映射**（SQL 文本本身是字面量，因此在 literal 棘轮里看得见，但**不许转**）。2026-12-03 复核：原登记的 4 处里 `room_summary/repository/summaries.rs` 的 `set_room_type` **不是**该场景（普通 3 参写入），已宏化 ⇒ 本项实为 **3 处**                                                                                                                                     | `room_summary/repository.rs:332`/`:579`（两个 `add_*_batch`，各 6–7 个并行数组）；`presence/mod.rs:226`（`&[Option<&str>]` 的 `status_msg`）—— 共 **4 处**                                                                                                                                          | 保持动态；回收方向：并行数组 → 单个 `jsonb_to_recordset($n)`（独立改造，不排期）                                                                              |
 | D-14  | 运行期拼装 SQL（`format!` 拼列清单/排序方向）**有意保留**；其守卫覆盖缺口已于 2026-09-26 收紧（见下）。**C64 已把"值插值"子集（3 处）回收**，剩下的全是"插进去的是标识符/有界枚举"（PG 协议层不允许参数化）；**C65/D14-2 已为它们补上守卫**（② 常量↔schema 守卫 `schema_const_guard_tests`，③ 各自真 baseline 往返） | `space/repository.rs`(2)、`user/storage/search.rs`(2)（③ 排序/打分片段）、`event/state.rs`(9)、`event/basic.rs`(3)、`event/batch.rs`(2)、`state_groups.rs`(2)（② 共享列清单常量）、`membership/mod.rs`(1)（③）、`maintenance.rs`(2)（④ 真标识符 `VACUUM`/`REINDEX`）（`format!` 类共 **23** 处，分档、守卫与"不做清单"见 §8.6） | 保持动态（**D14-1/D14-2 已收口**：能回收的值插值已回收，其余保持动态且各有守卫），**不要**为压数字把动态标识符硬编码；**不要**把列清单内联成字面量（= 复制成 14 份，违反铁律 2）；逐文件回收方向见 HISTORY §7.2 D-14 |
 | D-18  | 仅排序用列无对应结构体字段 ⇒ 用子查询包裹                                                                                                                                                                                             | `thread/storage.rs:864`                                                                                                                                                                                                                                                            | 沿用子查询写法                                                                                                                             |
 | D-19  | `query_as!` 不认 `#[sqlx(rename)]` / `#[sqlx(skip)]`                                                                                                                                                                 | `event_report/models.rs:29`、`module.rs:255` 等                                                                                                                                                                                                                                      | SQL 里显式写别名 / 合成 `NULL` 列                                                                                                            |
@@ -2171,11 +2171,11 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
-BASELINE_DYNAMIC_PRODUCTION=79
+BASELINE_DYNAMIC_PRODUCTION=78
 BASELINE_DYNAMIC_TEST_INFRA=859
-BASELINE_STATIC=1440
+BASELINE_STATIC=1441
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1399
+SQLX_CACHE_ENTRIES=1400
 <!-- 2026-12-03（burn 后端补齐）: SQLX_CACHE_ENTRIES 1364 → 1369（净 +5）：B12/B14/B16/B17
      引入 `mark_redaction_job_dry_run`、`requeue_dry_run_redaction_jobs`、
      `purge_burn_events`、`purge_redaction_jobs`、`redaction_job_stats` 五条静态查询，
@@ -2183,6 +2183,9 @@ SQLX_CACHE_ENTRIES=1399
 <!-- 2026-12-03（最终批量）: SQLX_CACHE_ENTRIES 1363 → 1364（净 +1）：BE-24 通知中心
      （后台活跃通知 `limit` 等）与同批后台改动后，按 `scripts/ci/sqlx_prepare.sh` 全量
      重生成的磁盘实数同步（prepare 退出 0）。仅账务对齐，不新增迁移。 -->
+<!-- 2026-12-03（D-13 误分类修正）: production 79 → 78、static 1440 → 1441、
+     SQLX_CACHE_ENTRIES 1399 → 1400。`set_room_type` 不是 `Vec<Option<T>>` 场景，
+     直接宏化；D-13 由 4 处收为 3 处，literal 33 → 32。 -->
 <!-- 2026-12-03（S3 批）: production 86 → 79、static 1433 → 1440、SQLX_CACHE_ENTRIES
      1392 → 1399（+7）。literal 台账再删 5 行 7 处（40 → 33，逐文件等于实测）。
      D-113 的 31 处全部转换完毕，该条关闭。 -->
@@ -2752,10 +2755,10 @@ bash scripts/ci/check_sqlx_dynamic_ratio.sh
 实测（2026-12-03 19:20，本机，**含工作区 S1 push 批 7 处转换、尚未提交**）：
 
 ```
-dynamic_production=79   (literal=33, runtime=46)
+dynamic_production=78   (literal=32, runtime=46)
 dynamic_test=859
-static=1440（其中 static_production=1439）   query_builder=17   ratio=0.3946   total=2377
-.sqlx=1399
+static=1441（其中 static_production=1440）   query_builder=17   ratio=0.3942   total=2377
+.sqlx=1400
 ```
 
 > **工作区真值 vs HEAD**：HEAD 上仍是 `110 / literal 64 / .sqlx 1369`。本节的 `103` 不是
@@ -2810,7 +2813,7 @@ static=1440（其中 static_production=1439）   query_builder=17   ratio=0.3946
 | **S1（12）** | `push/mod.rs`(7) ✅、`event/search.rs`(5) ✅ **均已完成 2026-12-03** | **98**（当前 **98**） | 1421 / 52 | push：`FOR UPDATE` 锁定读 + 带 priority 的 UPSERT + `unnest ... WITH ORDINALITY`；search：3 条检索的列集不同，`RoomEvent` 依赖 `#[sqlx(rename)]` ⇒ 用 `query!` + 字段读（`query_as!` 不认 rename） |
 | **S2（12）** | `thread/storage.rs`(4) ✅ **已完成 2026-12-03**、`space/repository.rs`(4) ✅ **已完成 2026-12-03**、`sliding_sync/repository/room_materialization.rs`(4) ✅ **已完成 2026-12-03** | **86** | 1433 / 40 | thread：锚点 ts + ASC/DESC 两条各自字面量；space：`= ANY($1)` 且 `Vec<&str>` → owned（R5）；materialization：membership + 物化 upsert |
 | **S3（7）** | `module.rs`(2)、`media/quarantine_stream.rs`(2)、`sliding_sync/repository/rooms.rs`(1)、`admin_media/query.rs`(1)、`key_rotation/service.rs`(1) ✅ **已完成 2026-12-03** | **79**（当前 **79**） | 1440 / 33 | `NULL::BIGINT` 常量列按 R4① 写**内层类型** `AS "…: i64"`（⚠️ 2026-12-03 实测：写成 `Option<i64>` 会被宏再包一层变成 `Option<Option<i64>>`，编译报 `Option<i64>: From<Option<Option<i64>>>`）；`unnest($1::text[])` 用 owned；`LIMIT $n` 的 `i32` → `i64::from` |
-| **S4（可选，4）** | D-13 四处 | **75** | 1444 / 29 | `Vec<Option<T>>` → `jsonb_to_recordset`；需改 SQL 契约，独立评估 |
+| **S4（可选，3）** | D-13 剩余三处 | **75** | 1444 / 29 | `Vec<Option<T>>` → `jsonb_to_recordset`；需改 SQL 契约，独立评估 |
 
 `BASELINE_DYNAMIC_PRODUCTION` **103 → 98 → 86 → 79 →（可选）75**；
 `BASELINE_STATIC` **1416 → 1421 → 1433 → 1440 →（可选）1444**；
@@ -2891,8 +2894,8 @@ bash scripts/ci/check_plan_numbers_fresh.sh
 
 #### 8.8.7 完成判据（替换 §8.4 的旧判据）
 
-- [x] `dynamic_production` = **79**（已达；做 S4 后可到 **75**）；剩余每一处都能指向 §7.3 或 §0.1.2 的登记；
-- [x] `sqlx_literal_production_baseline` 逐行等于实测，**无陈旧行**（行和 = **33**，2026-12-03 逐文件核过；做 S4 后 **29**）；
+- [x] `dynamic_production` = **78**（已达；做 S4 后可到 **75**）；剩余每一处都能指向 §7.3 或 §0.1.2 的登记；
+- [x] `sqlx_literal_production_baseline` 逐行等于实测，**无陈旧行**（行和 = **32**，2026-12-03 逐文件核过；做 S4 后 **29**）；
 - [x] §7.3 只列结构性例外；**D-113 已关闭**（31 处全部为宏，2026-12-03）；
 - [ ] 四道棘轮 + `check_plan_numbers_fresh.sh` 绿，且每次收紧都是**代码先降、基线后降**；
 - [ ] `--check` 与 `--compile` 在一个已迁移库上可复现（库的获取方式写进本文档，不依赖“某人的机器”）；
