@@ -21,8 +21,6 @@ pub use synapse_common::server_metrics;
 pub mod config;
 /// The `crypto` module.
 pub mod crypto;
-/// The `error` module.
-pub mod error;
 /// The `federation_test_keys` module.
 #[cfg(any(test, feature = "test-utils"))]
 pub mod federation_test_keys;
@@ -39,5 +37,7 @@ pub mod health;
 // 2026-08-09：`rate_limit` facade 已随死掉的 in-memory RateLimiter 一起删除；
 // 权威限流器在 web/middleware/rate_limit.rs。
 // 2026-10-26：`error` facade 里两个零调用点的转换 helper 已删除（见 error.rs 头注释）。
+// 2026-12-03：`error` facade 整体删除；`common::error` 现由上面的
+//   `pub use synapse_common::*` 直接提供（RD-5）。
 //
 pub use health::CacheHealthCheck;

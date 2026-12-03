@@ -161,6 +161,16 @@ async fn build_join_service(
         .await
         .unwrap();
 
+    assemble_join_service(member_store, event_store, room_store, event_admission_gate).await
+}
+
+/// Assemble a [`MembershipService`] from stores the caller has already seeded.
+async fn assemble_join_service(
+    member_store: InMemoryMemberStore,
+    event_store: Arc<InMemoryEventStore>,
+    room_store: InMemoryRoomStore,
+    event_admission_gate: Arc<dyn crate::module_service::EventAdmissionGate>,
+) -> MembershipService {
     let event_reader: Arc<dyn EventReader> = event_store.clone();
     let event_writer: Arc<dyn EventWriter> = event_store.clone();
     let member_storage: Arc<dyn MemberStoreApi> = Arc::new(member_store);
@@ -226,11 +236,8 @@ async fn build_join_service(
 }
 
 /// Verify restricted-join auth resolution: a room with
-/// `m.room.join_rules: {"join_rule": "restricted"}` requires an
-/// explicit invite — joining without one is rejected (fail-closed).
-/// This is the documented behavior: restricted-join authorization
-/// resolution is not yet wired (actions.rs:80), so restricted rooms
-/// fail closed and return an M_FORBIDDEN error.
+/// `m.room.join_rules: {"join_rule": "restricted"}` and no `allow` space the
+/// user has joined rejects the join (MSC3083 fail-closed) with M_FORBIDDEN.
 #[tokio::test]
 async fn restricted_join_without_invite_fails_closed() {
     // User @bob is NOT seeded as a member (from == None).
@@ -240,7 +247,7 @@ async fn restricted_join_without_invite_fails_closed() {
     assert_eq!(err, ApiError::forbidden("You are not invited to this room"));
 }
 
-/// Verify that an already-invited member can join a restricted room.
+/// Preserve the invariant that an invited user can still join a restricted room.
 /// The Invite arm of `is_legal` always returns Ok (regardless of
 /// join_rule), so an explicit invite bypasses the restricted fail-close.
 #[tokio::test]
@@ -251,6 +258,9 @@ async fn restricted_join_with_invite_succeeds() {
     let result = svc.join_room(ROOM_ID, USER_ID).await;
     assert!(result.is_ok(), "join with invite should succeed under restricted join_rule");
 }
+
+#[path = "actions_restricted_tests.rs"]
+mod restricted;
 
 /// Sanity check: public rooms accept joins without an invite.
 #[tokio::test]

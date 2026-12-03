@@ -294,10 +294,7 @@ pub fn sign_and_hash_event(
 ///
 /// Example: `@user:example.com` → `Some("example.com")`
 pub fn sender_server_name(sender: &str) -> Option<&str> {
-    sender
-        .strip_prefix('@')
-        .and_then(|user| user.rsplit_once(':').map(|(_, server)| server))
-        .filter(|server| !server.is_empty())
+    synapse_common::types::mxid_server_name(sender)
 }
 
 /// Verify a PDU's sender-server signature using a [`FederationClientApi`]

@@ -1023,6 +1023,7 @@
         "space_id"
       ],
       "query_params": [
+        "limit",
         "max_depth"
       ],
       "auth": null
@@ -3326,6 +3327,7 @@
         "space_id"
       ],
       "query_params": [
+        "limit",
         "max_depth"
       ],
       "auth": null
@@ -5727,7 +5729,10 @@
       "path_params": [
         "room_id"
       ],
-      "query_params": [],
+      "query_params": [
+        "from",
+        "limit"
+      ],
       "auth": null
     },
     {
@@ -8080,7 +8085,9 @@
       "path": "/_synapse/admin/v1/notifications/active",
       "registered_by": "admin::notification",
       "path_params": [],
-      "query_params": [],
+      "query_params": [
+        "limit"
+      ],
       "auth": null
     },
     {

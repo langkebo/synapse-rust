@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::routes::extractors::RoomId;
-use crate::routes::response_helpers::{created_json, created_json_from, json_from, json_vec_from, require_found};
+use crate::routes::response_helpers::{created_json, created_json_from, json_from, require_found};
 use crate::routes::AppState;
 use crate::routes::MatrixJson;
 use crate::routes::{ensure_room_member_strict_ctx, AdminUser, AuthenticatedUser};
@@ -20,6 +20,12 @@ use synapse_services::room::summary::{
     CreateRoomSummaryRequest, CreateSummaryMemberRequest, RoomSummaryMember, RoomSummaryResponse, RoomSummaryState,
     RoomSummaryStats, UpdateRoomSummaryRequest, UpdateSummaryMemberRequest,
 };
+
+// BE-02：分页成员查询放在独立子模块，避免本文件（已冻结规模）继续增长。
+#[path = "room_summary_members.rs"]
+mod members;
+
+pub use members::get_members;
 
 /// The `QueryLimit` struct.
 ///
@@ -335,19 +341,6 @@ pub async fn sync_room_summary(
     Ok(Json(summary))
 }
 
-/// See [`get_members`].
-pub async fn get_members(
-    State(ctx): State<RoomContext>,
-    MatrixPath(room_id): MatrixPath<RoomId>,
-    auth_user: AuthenticatedUser,
-) -> Result<impl IntoResponse, ApiError> {
-    ensure_room_summary_read_access(&ctx, &auth_user, &room_id).await?;
-
-    let members: Vec<RoomSummaryMember> = ctx.room_service.room_summary_service().get_members(&room_id).await?;
-
-    Ok(json_vec_from::<_, MemberResponse>(members))
-}
-
 /// See [`add_member`].
 pub async fn add_member(
     State(ctx): State<RoomContext>,
@@ -488,7 +481,7 @@ pub async fn process_updates(
     _admin: AdminUser,
     MatrixQuery(query): MatrixQuery<QueryLimit>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit: i64 = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit: i64 = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let processed_val: usize = ctx.room_service.room_summary_service().process_pending_updates(limit).await?;
     let processed = processed_val as i64;
 

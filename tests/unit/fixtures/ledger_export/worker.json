@@ -929,6 +929,7 @@
         "space_id"
       ],
       "query_params": [
+        "limit",
         "max_depth"
       ]
     },
@@ -2814,6 +2815,7 @@
         "space_id"
       ],
       "query_params": [
+        "limit",
         "max_depth"
       ]
     },
@@ -4982,7 +4984,10 @@
       "path_params": [
         "room_id"
       ],
-      "query_params": []
+      "query_params": [
+        "from",
+        "limit"
+      ]
     },
     {
       "method": "POST",

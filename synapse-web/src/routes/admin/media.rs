@@ -117,7 +117,8 @@ pub async fn get_all_media(
     State(ctx): State<AdminContext>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<MediaPageQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = params.limit.as_deref().and_then(|v| v.parse().ok()).unwrap_or(100_i64).clamp(1, 500);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(params.limit.as_deref().and_then(|v| v.parse().ok()), 100, 500);
     let cursor = decode_media_cursor(params.from.as_deref());
 
     let page = ctx.admin_media_service.get_all_media(limit, cursor).await?;
@@ -207,7 +208,8 @@ pub async fn get_user_media(
     MatrixPath(user_id): MatrixPath<UserId>,
     MatrixQuery(params): MatrixQuery<MediaPageQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = params.limit.as_deref().and_then(|v| v.parse().ok()).unwrap_or(100_i64).clamp(1, 500);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(params.limit.as_deref().and_then(|v| v.parse().ok()), 100, 500);
     let cursor = decode_media_cursor(params.from.as_deref());
 
     let (_canonical_user_id, page) = ctx.admin_media_service.get_user_media(&user_id, limit, cursor).await?;
@@ -238,7 +240,8 @@ pub async fn get_media_quarantine_changes(
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<MediaQuarantineChangesQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let since = params.from.as_deref().and_then(|v| v.parse::<i64>().ok()).unwrap_or(0).max(0);
-    let limit = params.limit.as_deref().and_then(|v| v.parse().ok()).unwrap_or(100_i64).clamp(1, 500);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(params.limit.as_deref().and_then(|v| v.parse().ok()), 100, 500);
 
     let changes = ctx.admin_media_service.get_media_quarantine_changes(&media_id, since, limit).await?;
 
@@ -346,7 +349,8 @@ pub async fn get_room_media(
     MatrixPath(room_id): MatrixPath<RoomId>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<MediaPageQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = params.limit.as_deref().and_then(|v| v.parse().ok()).unwrap_or(100_i64).clamp(1, 500);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(params.limit.as_deref().and_then(|v| v.parse().ok()), 100, 500);
     let cursor = decode_media_cursor(params.from.as_deref());
 
     let page = ctx.admin_media_service.get_room_media(&room_id, limit, cursor).await?;

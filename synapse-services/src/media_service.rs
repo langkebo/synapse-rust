@@ -12,12 +12,19 @@ use std::sync::Arc;
 use synapse_storage::admin_media::AdminMediaStorage;
 use tokio::sync::RwLock;
 
+mod streaming;
 mod upload;
 
-/// Upper bound on [`MediaService::file_name_cache`] entries. Overflow evicts an
-/// arbitrary entry; a subsequent miss simply re-scans the directory, so
-/// eviction never affects correctness—only how often a scan happens.
-const MAX_FILE_NAME_CACHE_ENTRIES: usize = 4096;
+/// 负缓存（见 [`MediaService::negative_cache`]）容量上限。
+///
+/// 溢出时淘汰任意一条：淘汰只让下一次查找多做一次 `stat`，不影响正确性。
+const MAX_NEGATIVE_CACHE_ENTRIES: usize = 4096;
+
+/// 负缓存条目存活时间。
+///
+/// 上传成功后会主动清除对应条目，所以这里的 TTL 只兜底「文件不是经本实例写入」
+/// 的场景（多实例共享媒体目录、运维手工投递），代价是有界的 404 延迟。
+const NEGATIVE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// MEDIA-01 / M-3：缩略图输出单边上限。
 ///
@@ -79,13 +86,12 @@ pub struct MediaService {
     /// Optional metrics sink for the hash-level quarantine hit counter.
     /// `None` in unit tests and any construction path that does not wire it.
     metrics: Option<Arc<MetricsCollector>>,
-    /// Bounded in-process cache mapping `media_id` to its on-disk file name.
+    /// 已确认磁盘上不存在的 `media_id` 及其失效时刻（负缓存）。
     ///
-    /// On-disk names are `{media_id}.{ext}` or `{media_id}_{original}`, so a
-    /// path cannot be derived from `media_id` alone. Without this cache every
-    /// lookup rescans the whole media directory (O(n)); a bounded cache turns
-    /// repeat lookups into O(1), with a miss falling back to a scan.
-    file_name_cache: Arc<RwLock<HashMap<String, String>>>,
+    /// 磁盘文件名就是 `media_id` 本身（见 `store_media_payload`），查找只需一次
+    /// `stat`；负缓存用于压掉重复 404（客户端重试、引用已过期媒体）的系统调用。
+    /// 上传成功后写入路径会主动清除条目，TTL 兜底「文件随后出现」的场景。
+    negative_cache: Arc<RwLock<HashMap<String, std::time::Instant>>>,
 }
 
 impl MediaService {
@@ -156,7 +162,7 @@ impl MediaService {
             admin_media_storage: pool.as_ref().map(AdminMediaStorage::new),
             link_signer: None,
             metrics: None,
-            file_name_cache: Arc::new(RwLock::new(HashMap::new())),
+            negative_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -218,63 +224,61 @@ impl MediaService {
         self.store_media_with_id(user_id, media_id, content, content_type, filename).await
     }
 
-    /// Look up a previously resolved `media_id -> file_name` mapping.
-    async fn cached_file_name(&self, media_id: &str) -> Option<String> {
-        self.file_name_cache.read().await.get(media_id).cloned()
+    /// 记录一次媒体文件查找指标；`metrics` 未装配时为空操作。
+    fn record_lookup_metric(&self, name: &str) {
+        if let Some(metrics) = &self.metrics {
+            metrics.inc_counter(name);
+        }
     }
 
-    /// Record a resolved mapping, evicting an arbitrary entry when the cache is
-    /// at capacity. Eviction is safe: a later miss re-scans the directory.
-    async fn remember_file_name(&self, media_id: &str, file_name: &str) {
-        let mut cache = self.file_name_cache.write().await;
-        if cache.len() >= MAX_FILE_NAME_CACHE_ENTRIES && !cache.contains_key(media_id) {
+    /// 判断 `media_id` 是否命中负缓存；条目过期时顺手删除。
+    async fn negative_cache_hit(&self, media_id: &str) -> bool {
+        let mut cache = self.negative_cache.write().await;
+        match cache.get(media_id) {
+            Some(expires_at) if *expires_at > std::time::Instant::now() => true,
+            Some(_) => {
+                cache.remove(media_id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// 记住一次「文件不存在」的结论，容量满时淘汰任意一条。
+    async fn remember_negative(&self, media_id: &str) {
+        let mut cache = self.negative_cache.write().await;
+        if cache.len() >= MAX_NEGATIVE_CACHE_ENTRIES && !cache.contains_key(media_id) {
             if let Some(evicted) = cache.keys().next().cloned() {
                 cache.remove(&evicted);
             }
         }
-        cache.insert(media_id.to_string(), file_name.to_string());
+        cache.insert(media_id.to_string(), std::time::Instant::now() + NEGATIVE_CACHE_TTL);
     }
 
-    /// Drop a cached mapping (e.g. after the underlying file is deleted).
-    async fn forget_file_name(&self, media_id: &str) {
-        self.file_name_cache.write().await.remove(media_id);
+    /// 清除负缓存条目。落盘成功后必须调用，否则刚写入的文件会被自己的负缓存挡住。
+    async fn forget_negative(&self, media_id: &str) {
+        self.negative_cache.write().await.remove(media_id);
     }
 
+    /// 把 `media_id` 解析为磁盘文件名。
+    ///
+    /// BE-03：磁盘文件名就是 `media_id`（`validate_media_id` 已禁止路径分隔符），
+    /// 所以查找只做一次 `stat`，不再像旧实现那样 `read_dir` 线性扫描整个媒体目录。
     async fn find_media_file_name(&self, media_id: &str) -> ApiResult<Option<String>> {
-        if let Some(file_name) = self.cached_file_name(media_id).await {
-            return Ok(Some(file_name));
+        if self.negative_cache_hit(media_id).await {
+            self.record_lookup_metric("media_file_lookup_negative_cache_hits_total");
+            return Ok(None);
         }
-
-        let media_path = self.media_path.clone();
-        let media_id_owned = media_id.to_string();
-
-        let found = tokio::task::spawn_blocking(move || {
-            if let Ok(entries) = std::fs::read_dir(&media_path) {
-                for entry in entries.flatten() {
-                    if let Some(file_name) = entry.file_name().to_str() {
-                        if media_file_matches_id(file_name, &media_id_owned) {
-                            return Some(file_name.to_string());
-                        }
-                    }
-                }
-            }
-            None
-        })
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Task error", e))?;
-
-        if let Some(file_name) = &found {
-            self.remember_file_name(media_id, file_name).await;
+        self.record_lookup_metric("media_file_lookup_total");
+        // `try_exists` 把「不存在」与「stat 失败」都折叠成 false：两者都按 404 处理，
+        // 不把权限 / IO 错误作为 500 泄漏给客户端。
+        if tokio::fs::try_exists(self.media_path.join(media_id)).await.unwrap_or(false) {
+            self.record_lookup_metric("media_file_lookup_hits_total");
+            return Ok(Some(media_id.to_string()));
         }
-        Ok(found)
-    }
-
-    /// See [`get_media`].
-    pub async fn get_media(&self, _server_name: &str, media_id: &str) -> Option<Vec<u8>> {
-        let file_name = self.find_media_file_name(media_id).await.ok().flatten()?;
-        let path = self.media_path.join(file_name);
-
-        tokio::task::spawn_blocking(move || std::fs::read(path).ok()).await.unwrap_or(None)
+        self.remember_negative(media_id).await;
+        self.record_lookup_metric("media_file_lookup_misses_total");
+        Ok(None)
     }
 
     /// Returns the file system path for a media item **without** reading the
@@ -337,14 +341,18 @@ impl MediaService {
         let original_content = self.download_media(server_name, media_id).await?;
 
         // Review #1: Decode + scale is CPU intensive, move to spawn_blocking.
-        let content_for_thumb = original_content.clone();
         let thumbnail = match tokio::task::spawn_blocking(move || {
-            Self::generate_thumbnail(&content_for_thumb, width, height, thumbnail_method, animated)
+            Self::generate_thumbnail(&original_content, width, height, thumbnail_method, animated)
         })
         .await
         {
             Ok(Ok(t)) => t,
-            _ => return Ok(original_content),
+            // BE-25: 生成失败不再静默回退整份原图；保留原错误语义（400 不支持 / 500 失败）。
+            Ok(Err(e)) => {
+                ::tracing::warn!(media_id = %media_id, width = width, height = height, method = %method, error = %e, "Thumbnail generation failed");
+                return Err(e);
+            }
+            Err(e) => return Err(ApiError::internal_with_cause("Thumbnail generation task panicked", e)),
         };
 
         if let Err(e) = tokio::fs::write(&thumbnail_path, &thumbnail).await {
@@ -831,17 +839,6 @@ impl MediaService {
         }))
     }
 
-    fn get_extension_from_content_type(content_type: &str) -> &str {
-        match content_type {
-            "image/jpeg" => "jpg",
-            "image/png" => "png",
-            "image/gif" => "gif",
-            "application/pdf" => "pdf",
-            "text/plain" => "txt",
-            _ => "bin",
-        }
-    }
-
     /// See [`preview_url`].
     ///
     /// Fetches `url` and returns the OpenGraph fields that can be read without
@@ -942,7 +939,6 @@ impl MediaService {
             }
         }
 
-        self.forget_file_name(media_id).await;
         ::tracing::info!(
             media_id = %media_id,
             file_name = %file_name,
@@ -990,13 +986,6 @@ impl MediaService {
 
         deleted_count += media_deleted;
 
-        // Purge removes files straight off disk, bypassing `delete_media`, so
-        // any cached `media_id -> file_name` mapping may now point at a file
-        // that no longer exists. Drop them all; the next lookup re-scans.
-        if media_deleted > 0 {
-            self.file_name_cache.write().await.clear();
-        }
-
         let thumb_deleted = tokio::task::spawn_blocking(move || {
             let mut count = 0u64;
             if let Ok(entries) = std::fs::read_dir(&thumbnail_path) {
@@ -1037,10 +1026,6 @@ impl MediaService {
         ::tracing::info!(deleted_count, before_ts, "Purged media cache");
         Ok(deleted_count)
     }
-}
-
-fn media_file_matches_id(file_name: &str, media_id: &str) -> bool {
-    file_name.strip_prefix(media_id).is_some_and(|rest| rest.starts_with('.') || rest.starts_with('_'))
 }
 
 /// `TRUE` iff `file_name` is a cached thumbnail of `media_id`.
@@ -1126,21 +1111,6 @@ mod tests {
         assert!(service.task_queue.is_none());
     }
 
-    #[tokio::test]
-    async fn test_get_extension_from_content_type() {
-        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-        let media_path = temp_dir.path().to_str().unwrap();
-        let _service = MediaService::new(media_path, None, "test.server").await;
-
-        assert_eq!(MediaService::get_extension_from_content_type("image/jpeg"), "jpg");
-        assert_eq!(MediaService::get_extension_from_content_type("image/png"), "png");
-        assert_eq!(MediaService::get_extension_from_content_type("image/gif"), "gif");
-        assert_eq!(MediaService::get_extension_from_content_type("application/pdf"), "pdf");
-        assert_eq!(MediaService::get_extension_from_content_type("text/plain"), "txt");
-        assert_eq!(MediaService::get_extension_from_content_type("unknown/type"), "bin");
-        assert_eq!(MediaService::get_extension_from_content_type(""), "bin");
-    }
-
     #[test]
     fn test_thumbnail_method_error_message() {
         let result = ThumbnailMethod::from_str("invalid_method");
@@ -1222,28 +1192,6 @@ mod tests {
 
         let configs = service.get_thumbnail_configurations();
         assert_eq!(configs.len(), 5);
-    }
-
-    #[tokio::test]
-    async fn test_async_content_type_validation() {
-        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-        let media_path = temp_dir.path().to_str().unwrap();
-        let _service = MediaService::new(media_path, None, "test.server").await;
-
-        let test_cases = vec![
-            ("image/jpeg", "jpg"),
-            ("image/png", "png"),
-            ("image/gif", "gif"),
-            ("application/pdf", "pdf"),
-            ("text/plain", "txt"),
-            ("", "bin"),
-            ("unknown/type", "bin"),
-        ];
-
-        for (content_type, expected_ext) in test_cases {
-            let ext = MediaService::get_extension_from_content_type(content_type);
-            assert_eq!(ext, expected_ext, "Failed for content type: {content_type}");
-        }
     }
 
     #[tokio::test]
@@ -1335,45 +1283,46 @@ mod tests {
         assert!(service.preview_url("file:///etc/passwd", None, &blacklist).await.is_err());
     }
 
-    // B14: 首次查找回填进程内缓存；后续查找命中缓存，不再全量扫描目录。
+    // BE-03: 文件名即 media_id，查找只做一次 stat；未命中结论进入负缓存。
     #[tokio::test]
-    async fn find_media_file_name_caches_resolved_name() {
+    async fn find_media_file_name_is_deterministic_and_caches_misses() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let media_path = temp_dir.path().to_str().unwrap();
         let service = MediaService::new(media_path, None, "test.server").await;
 
         let media_id = "m_cachetest";
-        let file_name = format!("{media_id}.bin");
-        std::fs::write(service.media_path.join(&file_name), b"hello").expect("write media file");
+        std::fs::write(service.media_path.join(media_id), b"hello").expect("write media file");
 
         let first = service.find_media_file_name(media_id).await.expect("lookup").expect("should find file");
-        assert_eq!(first, file_name);
-        assert!(service.cached_file_name(media_id).await.is_some(), "resolved mapping must be cached");
+        assert_eq!(first, media_id);
 
-        // 绕过服务直接删除底层文件：第二次查找仍命中缓存（证明未重新扫描目录）。
-        std::fs::remove_file(service.media_path.join(&file_name)).expect("remove media file");
-        let second = service.find_media_file_name(media_id).await.expect("lookup").expect("cached hit");
-        assert_eq!(second, file_name);
+        // 文件消失后第一次查找回 None 并记入负缓存：随后即使文件重新出现，
+        // 在负缓存存活期内仍返回 None（说明没有重新 stat），上传路径会主动清除条目。
+        std::fs::remove_file(service.media_path.join(media_id)).expect("remove media file");
+        assert!(service.find_media_file_name(media_id).await.expect("lookup").is_none());
+        std::fs::write(service.media_path.join(media_id), b"again").expect("rewrite media file");
+        assert!(service.find_media_file_name(media_id).await.expect("lookup").is_none(), "负缓存应挡住重复 stat");
+
+        service.forget_negative(media_id).await;
+        assert!(service.find_media_file_name(media_id).await.expect("lookup").is_some());
     }
 
-    // B14: 删除媒体后必须失效对应缓存，避免返回已不存在的文件名。
+    // BE-03: 删除媒体后，下一次查找必须看不到文件（而不是返回旧映射）。
     #[tokio::test]
-    async fn delete_media_invalidates_file_name_cache() {
+    async fn delete_media_removes_deterministic_file() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let media_path = temp_dir.path().to_str().unwrap();
         let service = MediaService::new(media_path, None, "test.server").await;
 
         let media_id = "m_deletetest";
-        let file_name = format!("{media_id}.bin");
-        std::fs::write(service.media_path.join(&file_name), b"hello").expect("write media file");
+        std::fs::write(service.media_path.join(media_id), b"hello").expect("write media file");
 
         assert!(service.find_media_file_name(media_id).await.expect("lookup").is_some());
-        assert!(service.cached_file_name(media_id).await.is_some());
 
         service.delete_media("test.server", media_id).await.expect("delete media");
 
-        assert!(service.cached_file_name(media_id).await.is_none(), "cache entry must be dropped");
-        assert!(!service.media_path.join(&file_name).exists(), "file must be gone");
+        assert!(!service.media_path.join(media_id).exists(), "file must be gone");
+        assert!(service.find_media_file_name(media_id).await.expect("lookup").is_none());
     }
 
     // 审查 #1：解压炸弹防护——图片单边超过 MAX_IMAGE_DIMENSION 应被拒绝，

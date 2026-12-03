@@ -109,7 +109,7 @@ impl SmsProvider for HttpSmsProvider {
             format!("HTTP {}: {}", status.as_u16(), truncated)
         };
 
-        Err(ApiError::internal(format!("Captcha SMS provider request failed: {detail}")))
+        Err(ApiError::internal_with_cause("Captcha SMS provider request failed", std::io::Error::other(detail)))
     }
 
     fn provider_name(&self) -> &'static str {

@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT rule_id,\n                   pattern,\n                   conditions,\n                   actions,\n                   is_enabled AS \"is_enabled!\",\n                   is_default AS \"is_default!\",\n                   priority\n            FROM push_rules\n            WHERE user_id = $1 AND scope = $2 AND kind = $3\n            ORDER BY priority ASC, rule_id ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rule_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "pattern",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "conditions",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 3,
+        "name": "actions",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 4,
+        "name": "is_enabled!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_default!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "priority",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "207bb323c5eed3de385fbe48a86a73bd9cda3bc965aa45e13b5efea4e6975d10"
+}

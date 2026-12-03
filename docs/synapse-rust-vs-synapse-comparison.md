@@ -37,7 +37,7 @@
 （备份异地副本、生产规模性能对照、MSC4242 重估）。
 本轮新增的一条结论：**冗余的主要形态是"历史遗留的死源码"，不是"重复造功能"** ——
 `synapse-common/src/config/mod.rs` 里 14 段注释块、25 个永不参与编译的配置结构体是最大单笔债务，
-已于 2026-11-21 删除（删除当时 1404 → 494 行，−910；后续 P2-1 等新增校验后当前 527 行）；这类债务只需减法，不需要新写代码（§5.4）。
+已于 2026-11-21 删除（删除当时 1404 → 494 行，−910；后续 P2-1 等新增校验后当前 544 行）；这类债务只需减法，不需要新写代码（§5.4）。
 
 | 维度 | 结论 | 依据 |
 | --- | --- | --- |
@@ -86,7 +86,7 @@
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,358 个 `.rs` / 547,116 行**（`git ls-files '*.rs' \| xargs cat \| wc -l`） |
+| 代码规模 | 未在本轮测量 | **1,401 个 `.rs` / 547,445 行**（`git ls-files '*.rs' \| xargs cat \| wc -l`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -576,7 +576,7 @@ body 用空值，不打开文件。
 **处置（2026-11-21 完成）**：删除上述全部注释块，以及"官方 Synapse 配置模块（未实现）"与
 "配置增强说明（取消注释即可启用）"两段引导注释；保留区间内 3 个活体 `ThirdPartyRules*` 类型
 （`ThirdPartyRulesConfig` / `ThirdPartyRuleConfig` / `ThirdPartyRuleModification`）。
-文件 **1404 → 494 行（−910）**，后续新增校验后当前 **527** 行。
+文件 **1404 → 494 行（−910）**，后续新增校验后当前 **544** 行。
 
 **验证**：`grep -c '^/\*' synapse-common/src/config/mod.rs` = 0；
 `cargo check -p synapse-common --all-features` 通过；
@@ -840,7 +840,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 门禁 | 结果 |
 | --- | --- |
-| `check_doc_metrics.py` | OK（测试文件 408 个，其中 `.rs` 320 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等 41 处内联数字） |
+| `check_doc_metrics.py` | OK（测试文件 407 个，其中 `.rs` 319 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等 41 处内联数字） |
 | `doc_credibility_guard_tests` | 20/20 通过（路径存在 / 计数一致 / 过期声明已划线） |
 | `check_doc_spelling.sh` | 0 未知词 |
 | `check_sqlx_dynamic_ratio.sh` | OK（production 108 ≤ 108、test 853 ≤ 853、static 1375 ≥ 1360） |
@@ -849,8 +849,8 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 维度 | 数值 |
 | --- | --- |
-| 测试文件数 | 408 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 320 个） |
-| 测试分层 | 4 层：`tests/unit`(137 文件) + `tests/integration`(172) + `tests/e2e`(3) + `tests/performance`(5) |
+| 测试文件数 | 407 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 319 个） |
+| 测试分层 | 4 层：`tests/unit`(136 文件) + `tests/integration`(172) + `tests/e2e`(3) + `tests/performance`(5) |
 
 > 这两行的数字由 `scripts/ci/check_doc_metrics.py` 校验，改动测试结构时同步更新。
 > 同脚本还锚定了 §3.1 的 `.rs` 总行数与 §10.1 P4-1 的 `config/mod.rs` 行数；
@@ -874,7 +874,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 | 8 | ✅ **P2-8 MSC4388**（2026-11-21 已完成） | 新版客户端 QR 登录 | 5 条不稳定路由 + 内存 CAS 存储 |
 | 9 | ✅ **P3-1 / P3-2**（2026-11-21 完成） | 性能与语义打磨：`HEAD` 只 stat 不读盘；滑同步新物化房间 `initial: true` | 各 1 处 + 2 个用例 |
 | 10 | ✅ **P3-3 MSC4242 口径降级**（2026-11-21 完成）；✅ **P3-4 / P3-5**（2026-11-22 完成：线程 CPU 指标落地、其余三项按需不做；媒体上传改流式） | P3-3 只改文档；P3-4 / P3-5 见 §4.4 / §5.3 | 文档 + metrics + 上传链路 |
-| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 527）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
+| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 544）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
 | 12 | ✅ **P4-2 CAS 降级**（2026-11-21 已完成，选 ②） | 移出 `all-extensions` + S2 豁免登记；不再"开了也指不到 IdP" | `Cargo.toml` ×2 + 部署清单 |
 | 13 | ✅ **P4-4 生产组合构建档**（2026-11-21 复核完成） | C5 车道 `cargo check --features all-extensions --bins` 已存在 | 0 代码 |
 | 14 | ✅ **P4-3 同步共享读取层**（2026-11-21 完成） | 改动集中、有既有用例兜底 | `sync_helpers` + 两处调用点 + 3 个单测 |

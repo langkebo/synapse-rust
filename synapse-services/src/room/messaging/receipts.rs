@@ -66,7 +66,18 @@ impl MessagingService {
                 "content": receipt_content
             });
 
-            let _ = event_broadcaster.broadcast_edu_to_room(room_id, &receipt_edu, &self.server_name).await;
+            // N4: a federation failure must not fail the local receipt, but it
+            // must be visible — an unreachable peer used to look identical to
+            // "read receipts never propagate".
+            if let Err(e) = event_broadcaster.broadcast_edu_to_room(room_id, &receipt_edu, &self.server_name).await {
+                crate::room::messaging::receipt_metrics::ReceiptMetrics::record_edu_broadcast_failure();
+                tracing::warn!(
+                    error = %e,
+                    room_id = %room_id,
+                    user_id = %user_id,
+                    "failed to broadcast m.receipt EDU over federation; receipt persisted locally"
+                );
+            }
         }
 
         Ok(())
@@ -270,5 +281,59 @@ mod tests {
         svc.send_receipt("!room:ex.com", "@alice:ex.com", "$e1:ex.com", "m.read", &body)
             .await
             .expect("send_receipt with body should succeed");
+    }
+
+    /// N4: a failed receipt-EDU federation fan-out must be counted and logged,
+    /// but must not fail the request — the local read marker is already
+    /// persisted and is what the client's own request depends on.
+    #[tokio::test]
+    async fn receipt_edu_broadcast_failure_is_counted_but_does_not_fail_the_request() {
+        use crate::room::messaging::receipt_metrics::ReceiptMetrics;
+        use synapse_federation::EventBroadcaster;
+
+        let failing_members = Arc::new(InMemoryMemberStore::new());
+        // `get_joined_members` errors, so `broadcast_edu_to_room` returns Err
+        // before any network fan-out.
+        failing_members.fail_joined_members();
+
+        let event_store = Arc::new(InMemoryEventStore::new());
+        let room_summary_service = Arc::new(RoomSummaryService {
+            storage: Arc::new(InMemoryRoomSummaryStore::new()),
+            event_reader: event_store.clone(),
+            member_storage: Some(failing_members.clone()),
+        });
+        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+        let room_store = Arc::new(InMemoryRoomStore::new());
+        let broadcaster =
+            Arc::new(EventBroadcaster::new("test.example.com".to_string()).with_membership_storage(failing_members));
+        let svc = MessagingService::new(MessagingServiceConfig {
+            event_reader: event_store.clone(),
+            event_writer: event_store,
+            room_storage: room_store.clone(),
+            member_storage: Arc::new(InMemoryMemberStore::new()),
+            server_name: "test.example.com".to_string(),
+            beacon_service: None,
+            relations_storage: Arc::new(InMemoryRelationsStore::new()),
+            event_broadcaster: Some(broadcaster),
+            app_service_manager: None,
+            key_rotation_manager: None,
+            room_summary_service,
+            cache,
+            resolution_cache: crate::room::state_record::ResolutionCache::default(),
+            event_admission_gate: Arc::new(crate::test_mocks::FakeEventAdmissionGate::new()),
+        });
+
+        let before = ReceiptMetrics::edu_broadcast_failures();
+        let body = serde_json::json!({});
+        svc.send_receipt("!room:ex.com", "@alice:ex.com", "$e1:ex.com", "m.read", &body)
+            .await
+            .expect("a federation fan-out failure must not fail the local receipt");
+
+        assert!(ReceiptMetrics::edu_broadcast_failures() > before, "the failed receipt EDU broadcast must be counted");
+        assert_eq!(
+            room_store.recorded_read_marker("!room:ex.com", "@alice:ex.com", "m.read").await.as_deref(),
+            Some("$e1:ex.com"),
+            "the local read marker must still be persisted"
+        );
     }
 }

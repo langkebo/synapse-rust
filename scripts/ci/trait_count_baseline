@@ -1,7 +1,28 @@
 # Trait-count ratchet baseline (A5 / B4-1). See scripts/ci/check_trait_ratchet.py.
 # The numbers may only go DOWN. Bump them deliberately and say why.
-TOTAL=77
+TOTAL=81
 STORE_API=33
+#
+# 2026-12-02  TOTAL 77 -> 81 (+4) —— 棘轮回填：`module_service.rs` 的四个 module-API 接缝
+#   发现方式：BE-02 收尾跑门禁时 `check_trait_ratchet.py` 报 TOTAL=81；本次 BE-02 只新增了
+#     分页方法，工作树里没有任何 `pub trait` 增删（`git diff -U0 | grep '^[+-]pub trait'` 为空），
+#     差的 4 个来自基线没跟上 HEAD（`git grep '^pub trait' HEAD` 已为 81）。
+#   来源：`synapse-services/src/module_service.rs`（四个都在 HEAD 已存在，git blame 可回溯到 2026-09）
+#         `pub trait SpamChecker`(:90) / `ThirdPartyRule`(:129) /
+#         `EventAdmissionGate`(:151) / `PasswordAuthProviderTrait`(:312)。
+#   为什么放行（与既有"接缝"判据一致）：
+#     · `SpamChecker` / `ThirdPartyRule`：生产实现各一条（`SimpleSpamChecker` impl :990、
+#       `SimpleThirdPartyRule` impl :1046），由 `ModuleRegistry` 持有并注入；对应 Synapse
+#       module API 的 `spam_checker` / `third_party_rules` 扩展点。
+#     · `EventAdmissionGate`：生产实现 `impl EventAdmissionGate for ModuleService`(:190)，
+#       测试替身 `test_mocks::FakeEventAdmissionGate` 被 relations/sync/room/membership 多组
+#       用例复用（含 denying / rewriting / unregistered_denial 三种变体），用来在不装配全量
+#       ModuleService 的前提下断言准入短路与改写。
+#     · `PasswordAuthProviderTrait`：Synapse `password_auth_provider` 扩展点，由
+#       `ModuleRegistry::register_password_provider`(:346) / `ModuleService::register_password_provider`
+#       (:771) 收集、`check_password_auth`（`module_service/password_auth.rs:11`）消费；本仓无内置
+#       实现是有意的（未配置即不启用，与上游语义一致）。
+#   `*StoreApi` 未增加（33 == 33），存储抽象棘轮没有被放宽。
 #
 # 2026-11-22  TOTAL 76 -> 77 (+1) —— 本地通知管线的 mock 接缝（D16）
 #   来源：`36382000`（`synapse-services/src/notification_pipeline.rs:50`）

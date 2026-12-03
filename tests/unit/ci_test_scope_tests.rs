@@ -1587,15 +1587,18 @@ fn ci_env_seeds_every_required_variable() {
     );
 }
 
-/// 生产代码禁 `unreachable!()`（CODE-01）的门禁，必须同时存在于三处且作用域正确。
+/// 生产代码禁 `unreachable!()`（CODE-01）的门禁：命令只有一个真相源
+/// `scripts/ci/check_clippy.sh`，三条车道（CI / pre-push / preflight）必须都调用它。
 ///
 /// ## 为什么需要这条守卫
 ///
-/// 同一件事有三份副本：CI（`ci.yml`）、本地 `pre-push`、`preflight.sh`。任何一处被删，
-/// 另两处照样绿，而"本地过 = CI 过"的承诺就断了。
+/// 这些命令原先在 ci.yml、pre-push、preflight.sh 三处各抄一份、靠注释"逐字同步"——
+/// 任何一处被删，另两处照样绿，"本地过 = CI 过"的承诺就断了。RD-8 把定义收进脚本后，
+/// 剩下的两个风险都要钉住：① 脚本里的门禁被删或作用域被改宽；② 某条车道悄悄不再
+/// 调用脚本（少一条车道 = 少一道门）。
 ///
-/// 第二条断言更关键：**作用域必须是 `--lib --bins`**。如果哪天有人图省事把这条门禁
-/// 合并进上面那条 clippy 变成 `--all-targets`，测试代码里 5 处正当用法
+/// 第二条断言更关键：**作用域必须是 `--lib --bins`**。如果哪天有人图省事把它并进
+/// `all` 档的 `--all-targets`，测试代码里 5 处正当用法
 /// （`synapse-storage/src/worker/tests.rs` 的 4 处 + `derived_routes.rs` 测试宏 1 处）
 /// 会一起变红，接下来的"修法"必然是往测试文件里堆 `#[expect]` —— 门禁从此变成噪声。
 ///
@@ -1604,35 +1607,39 @@ fn ci_env_seeds_every_required_variable() {
 #[test]
 fn production_code_denies_unreachable_macro() {
     const MARKER: &str = "-D clippy::unreachable";
-    let sites = [".github/workflows/ci.yml", ".githooks/pre-push", "scripts/quality/preflight.sh"];
+    const SCRIPT: &str = "scripts/ci/check_clippy.sh";
 
-    let mut total = 0;
-    for site in sites {
-        let text = fs::read_to_string(repo_root().join(site)).unwrap_or_else(|e| panic!("read {site}: {e}"));
-        // 拼接续行（`\` + 换行），否则跨行的命令会被按行拆开、看不到整条作用域。
-        let joined = text.replace("\\\n", " ");
-        let mut found_here = 0;
-        for chunk in joined.split("cargo clippy").skip(1) {
-            let cmd: String = chunk.chars().take(240).collect();
-            if !cmd.contains(MARKER) {
-                continue;
-            }
-            found_here += 1;
-            assert!(
-                cmd.contains("--lib") && cmd.contains("--bins"),
-                "{site} 的 `{MARKER}` 必须作用在 `--lib --bins` 上（会进产物的代码），\
-                 而不是 `--all-targets`（测试代码里的 `unreachable!()` 是正当写法，\
-                 收进来只会逼人往测试文件堆 `#[expect]`）。实际命令片段：\n{cmd}"
-            );
+    let text = fs::read_to_string(repo_root().join(SCRIPT)).unwrap_or_else(|e| panic!("read {SCRIPT}: {e}"));
+    // 拼接续行（`\` + 换行），否则跨行的命令会被按行拆开、看不到整条作用域。
+    let joined = text.replace("\\\n", " ");
+    let mut found = 0;
+    for chunk in joined.split("cargo clippy").skip(1) {
+        let cmd: String = chunk.chars().take(240).collect();
+        if !cmd.contains(MARKER) {
+            continue;
         }
+        found += 1;
         assert!(
-            found_here >= 1,
-            "{site} 缺少 `cargo clippy … {MARKER}` —— 生产代码的 panic 宏就没有门禁了\
-             （CODE-01：审计里 `unreachable!` 曾在生产路径上，从 5 处降到 0 靠的就是这条）"
+            cmd.contains("--lib") && cmd.contains("--bins"),
+            "{SCRIPT} 的 `{MARKER}` 必须作用在 `--lib --bins` 上（会进产物的代码），\
+             而不是 `--all-targets`（测试代码里的 `unreachable!()` 是正当写法，\
+             收进来只会逼人往测试文件堆 `#[expect]`）。实际命令片段：\n{cmd}"
         );
-        total += found_here;
     }
-    assert!(total >= 3, "三处应各有一条，实际命中 {total} 条");
+    assert_eq!(
+        found, 1,
+        "{SCRIPT} 里必须有且只有一条 `cargo clippy … {MARKER}`（production 档），实际命中 {found} 条\
+         —— 删掉它，生产代码的 panic 宏就全线没有门禁了（CODE-01）"
+    );
+
+    for site in [".github/workflows/ci.yml", ".githooks/pre-push", "scripts/quality/preflight.sh"] {
+        let lane = fs::read_to_string(repo_root().join(site)).unwrap_or_else(|e| panic!("read {site}: {e}"));
+        assert!(
+            lane.contains("check_clippy.sh production"),
+            "{site} 必须调用 `{SCRIPT} production`，否则生产代码的 panic 宏在该车道没有门禁\
+             （CODE-01 / RD-8：门禁存在 ≠ 门禁在跑）"
+        );
+    }
 }
 
 /// 设备删除不许再退回"删了设备、清理失败只 warn"的形态（CODE-03）。

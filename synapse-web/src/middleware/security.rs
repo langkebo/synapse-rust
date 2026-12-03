@@ -109,6 +109,9 @@ pub struct RequestTimeouts {
     /// Budget for a long-polling endpoint (`/sync`, `/events`), before the
     /// `?timeout=` allowance is applied.
     pub long_poll_secs: u64,
+    /// Hard ceiling for a client-requested `?timeout=` on a long-polling
+    /// endpoint. Without it a client could pin a request for hours.
+    pub sync_max_secs: u64,
 }
 
 /// See [`request_timeout_middleware`].
@@ -137,8 +140,8 @@ fn resolve_request_timeout_secs(request: &Request<Body>, timeouts: RequestTimeou
         return timeouts.default_secs;
     }
 
-    let query_timeout_secs =
-        parse_timeout_query_secs(request.uri().query()).map_or(0, |timeout_secs| timeout_secs.saturating_add(15));
+    let query_timeout_secs = parse_timeout_query_secs(request.uri().query())
+        .map_or(0, |timeout_secs| timeout_secs.min(timeouts.sync_max_secs).saturating_add(15));
 
     timeouts.long_poll_secs.max(query_timeout_secs)
 }
@@ -274,6 +277,20 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
+    // N1: `?timeout=` 必须被 `sync_max_secs` 截断，不能无限延长请求预算。
+    #[test]
+    fn n1_resolve_request_timeout_caps_client_timeout() {
+        let timeouts = RequestTimeouts { default_secs: 30, long_poll_secs: 90, sync_max_secs: 120 };
+        let request = Request::builder()
+            .method(axum::http::Method::GET)
+            .uri("/_matrix/client/v3/sync?timeout=86400000")
+            .body(Body::empty())
+            .expect("request should build");
+
+        // 120s cap + 15s slack.
+        assert_eq!(resolve_request_timeout_secs(&request, timeouts), 135);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn test_request_timeout_middleware_allows_sync_long_poll_request() {
         async fn slow_sync_handler() -> StatusCode {
@@ -284,7 +301,7 @@ mod tests {
 
         // Budgets are middleware state now (they used to be process-global env
         // vars, which made this test mutate state every other test shares).
-        let timeouts = RequestTimeouts { default_secs: 30, long_poll_secs: 90 };
+        let timeouts = RequestTimeouts { default_secs: 30, long_poll_secs: 90, sync_max_secs: 120 };
 
         let app = Router::new()
             .route("/_matrix/client/v3/sync", get(slow_sync_handler))
@@ -317,7 +334,7 @@ mod tests {
             StatusCode::OK
         }
 
-        let timeouts = RequestTimeouts { default_secs: 30, long_poll_secs: 90 };
+        let timeouts = RequestTimeouts { default_secs: 30, long_poll_secs: 90, sync_max_secs: 120 };
 
         let app = Router::new()
             .route("/rooms/test/send", get(slow_handler))

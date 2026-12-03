@@ -1,0 +1,11 @@
+# `ApiError::internal(format!(...))` 站点数棘轮（N3，BACKEND_REMAINING_ISSUES_2026-12-02 §3.1）
+#
+# 只许下降。这类写法把底层 sqlx / IO / crypto 错误直接拼进 `message`，而
+# `message` 会被序列化进客户端响应体；同时它丢弃了诊断信息（没有结构化日志、
+# `Error::source()` 为 None）。
+#
+# 2026-12-03 N3：43 处（文档口径）已全部迁移到
+# `ApiError::internal_with_cause(context, err)`（真实错误进 `#[serde(skip)]` 的
+# `cause`，构造时 `tracing::error!` 记录）。迁移后全仓实测 0 处，因此基线设 0，
+# 不保留静默余量。
+COUNT=0

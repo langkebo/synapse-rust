@@ -567,7 +567,7 @@ pub async fn get_pending_events(
     MatrixQuery(query): MatrixQuery<QueryLimit>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_as_id(&as_id)?;
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let after = query.from.as_deref().map(parse_event_cursor).transpose()?;
     let events = ctx.app_service_manager.get_pending_events_after(&as_id, after, limit).await?;
 

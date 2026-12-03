@@ -100,7 +100,7 @@ async fn spool_upload_body(ctx: &MediaContext, body: axum::body::Body) -> Result
     let result = async {
         let mut file = tokio::fs::File::create(&path)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to create upload temp file: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to create upload temp file", e))?;
         let mut stream = body.into_data_stream();
         let mut size = 0usize;
         let mut prefix: Vec<u8> = Vec::new();
@@ -119,9 +119,9 @@ async fn spool_upload_body(ctx: &MediaContext, body: axum::body::Body) -> Result
             }
             file.write_all(&chunk)
                 .await
-                .map_err(|e| ApiError::internal(format!("Failed to write upload temp file: {e}")))?;
+                .map_err(|e| ApiError::internal_with_cause("Failed to write upload temp file", e))?;
         }
-        file.flush().await.map_err(|e| ApiError::internal(format!("Failed to flush upload temp file: {e}")))?;
+        file.flush().await.map_err(|e| ApiError::internal_with_cause("Failed to flush upload temp file", e))?;
         drop(file);
 
         if size == 0 {
@@ -185,7 +185,7 @@ pub(crate) async fn upload_media_common(
     let scan_payload = if ctx.content_scanner.is_enabled() {
         tokio::fs::read(&spooled.path)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to read upload temp file: {e}")))?
+            .map_err(|e| ApiError::internal_with_cause("Failed to read upload temp file", e))?
     } else {
         Vec::new()
     };
@@ -238,7 +238,7 @@ pub(crate) async fn upload_media_with_id_common(
     let scan_payload = if ctx.content_scanner.is_enabled() {
         tokio::fs::read(&spooled.path)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to read upload temp file: {e}")))?
+            .map_err(|e| ApiError::internal_with_cause("Failed to read upload temp file", e))?
     } else {
         Vec::new()
     };

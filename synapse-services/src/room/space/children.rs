@@ -138,8 +138,13 @@ impl SpaceService {
 
     /// See [`get_space_hierarchy`].
     #[instrument(skip(self))]
-    pub async fn get_space_hierarchy(&self, space_id: &str, max_depth: i32) -> Result<SpaceHierarchy, ApiError> {
-        self.space_storage.get_space_hierarchy(space_id, max_depth).await.map_err(|e| {
+    pub async fn get_space_hierarchy(
+        &self,
+        space_id: &str,
+        max_depth: i32,
+        limit: i64,
+    ) -> Result<SpaceHierarchy, ApiError> {
+        self.space_storage.get_space_hierarchy(space_id, max_depth, limit).await.map_err(|e| {
             if matches!(e, sqlx::Error::RowNotFound) {
                 ApiError::not_found("Space not found".to_string())
             } else {
@@ -149,53 +154,72 @@ impl SpaceService {
     }
 
     /// See [`build_hierarchy_rooms`].
+    ///
+    /// Two batch queries cover the whole child list: one for the child space
+    /// rows and one for joined-member counts. Failures are propagated instead
+    /// of silently degrading each child to an `m.room` placeholder.
     pub async fn build_hierarchy_rooms(
         &self,
         children: &[SpaceChild],
-    ) -> Vec<synapse_storage::space::SpaceHierarchyRoom> {
+    ) -> Result<Vec<synapse_storage::space::SpaceHierarchyRoom>, ApiError> {
         use synapse_storage::space::SpaceHierarchyRoom;
 
-        futures::future::join_all(children.iter().map(|child| async move {
-            let (name, topic, avatar_url, join_rule, world_readable, guest_can_join, room_type) =
-                if let Ok(Some(space)) = self.space_storage.get_space_by_room(&child.room_id).await {
-                    let world_readable = space.visibility.as_deref() == Some("public");
-                    let guest_can_join = space.join_rule == "public";
-                    let join_rule = space.join_rule;
-                    (
-                        space.name,
-                        space.topic,
-                        space.avatar_url,
-                        join_rule,
-                        world_readable,
-                        guest_can_join,
-                        Some("m.space".to_string()),
-                    )
-                } else {
-                    (None, None, None, "invite".to_string(), false, false, Some("m.room".to_string()))
-                };
+        let room_ids: Vec<String> = children.iter().map(|child| child.room_id.clone()).collect();
+        let spaces = self
+            .space_storage
+            .get_spaces_by_rooms_batch(&room_ids)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to batch-load space children", e))?;
+        let joined_members = self
+            .space_storage
+            .get_joined_member_counts_batch(&room_ids)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to batch-count joined members", e))?;
 
-            SpaceHierarchyRoom {
-                room_id: child.room_id.clone(),
-                name,
-                topic,
-                avatar_url,
-                join_rule,
-                world_readable,
-                guest_can_join,
-                num_joined_members: 0,
-                room_type,
-                children_state: vec![serde_json::json!({
-                    "type": "m.space.child",
-                    "state_key": &child.room_id,
-                    "content": {
-                        "via": &child.via_servers,
-                        "suggested": child.is_suggested,
-                    },
-                    "sender": &child.sender,
-                })],
-            }
-        }))
-        .await
+        Ok(children
+            .iter()
+            .map(|child| {
+                let num_joined_members = joined_members.get(&child.room_id).copied().unwrap_or(0);
+
+                let (name, topic, avatar_url, join_rule, world_readable, guest_can_join, room_type) =
+                    if let Some(space) = spaces.get(&child.room_id) {
+                        let world_readable = space.visibility.as_deref() == Some("public");
+                        let guest_can_join = space.join_rule == "public";
+                        (
+                            space.name.clone(),
+                            space.topic.clone(),
+                            space.avatar_url.clone(),
+                            space.join_rule.clone(),
+                            world_readable,
+                            guest_can_join,
+                            Some("m.space".to_string()),
+                        )
+                    } else {
+                        (None, None, None, "invite".to_string(), false, false, Some("m.room".to_string()))
+                    };
+
+                SpaceHierarchyRoom {
+                    room_id: child.room_id.clone(),
+                    name,
+                    topic,
+                    avatar_url,
+                    join_rule,
+                    world_readable,
+                    guest_can_join,
+                    num_joined_members,
+                    room_type,
+                    children_state: vec![serde_json::json!({
+                        "type": "m.space.child",
+                        "state_key": &child.room_id,
+                        "content": {
+                            "via": &child.via_servers,
+                            "suggested": child.is_suggested,
+                        },
+                        "sender": &child.sender,
+                    })],
+                }
+            })
+            .collect())
     }
 
     /// Filter space children down to the rooms `user_id` is allowed to see.

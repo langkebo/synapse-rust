@@ -1685,7 +1685,7 @@ EXPECTED_ANNOTATIONS = {
     },
     ("GET", "/_matrix/vendor/v1/spaces/statistics"): {"query_params": "limit"},
     ("GET", "/_matrix/client/v1/spaces/{space_id}/hierarchy"): {
-        "query_params": "max_depth"
+        "query_params": "limit,max_depth"
     },
     ("GET", "/_matrix/client/v1/spaces/{space_id}/hierarchy/v1"): {
         "query_params": "from,limit,max_depth,suggested_only"
@@ -1758,7 +1758,7 @@ EXPECTED_ANNOTATIONS = {
         "query_params": "filter,full_state,since,timeout,timeout_ms"
     },
     ("GET", "/_matrix/client/v3/spaces/{space_id}/hierarchy"): {
-        "query_params": "max_depth"
+        "query_params": "limit,max_depth"
     },
     ("GET", "/_matrix/client/v3/spaces/{space_id}/hierarchy/v1"): {
         "query_params": "from,limit,max_depth,suggested_only"
@@ -1869,6 +1869,7 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/admin/v1/notifications"): {
         "query_params": "audience,from,limit"
     },
+    ("GET", "/_synapse/admin/v1/notifications/active"): {"query_params": "limit"},
     ("GET", "/_synapse/admin/v1/registration_tokens"): {"query_params": "from,limit"},
     ("GET", "/_synapse/admin/v1/rooms/search"): {
         "query_params": "from,is_encrypted,is_public,limit,offset,order_by,search_term"
@@ -2097,6 +2098,10 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/worker/v1/workers/type/{worker_type}"): {"query_ignored": "*"},
     ("GET", "/_matrix/vendor/v1/rooms/{room_id}/summary"): {"query_ignored": "*"},
     ("GET", "/_matrix/client/v1/rooms/{room_id}/summary"): {"query_ignored": "*"},
+    # BE-02：成员列表改为分页读取，limit/from 由 `MembersPageQuery` 解析（未知参数拒绝）。
+    ("GET", "/_matrix/vendor/v1/rooms/{room_id}/summary/members"): {
+        "query_params": "from,limit"
+    },
     ("GET", "/_matrix/vendor/v1/spaces/{space_id}/children"): {"query_ignored": "*"},
     ("POST", "/_matrix/vendor/v1/spaces/{space_id}/children"): {"query_ignored": "*"},
     ("DELETE", "/_matrix/vendor/v1/spaces/{space_id}/children/{room_id}"): {

@@ -734,6 +734,8 @@ pub struct FederationContext {
     pub worker_manager: Arc<synapse_services::worker::WorkerManager>,
     /// The `media_service` field.
     pub media_service: synapse_services::media_service::MediaService,
+    /// BE-16: 联邦媒体下载复用统一的流式接口。
+    pub media_domain_service: Arc<synapse_services::media::MediaDomainService>,
     /// The `account_data_service` field.
     pub account_data_service: Arc<synapse_services::account_data_service::AccountDataService>,
     /// The `federation_signature_cache` field.
@@ -752,8 +754,6 @@ pub struct FederationContext {
     pub cross_signing_service: synapse_e2ee::cross_signing::CrossSigningService,
     /// The `to_device_service` field.
     pub to_device_service: synapse_e2ee::to_device::ToDeviceService,
-    /// The `presence_storage` field.
-    /// The `device_storage` field.
     /// The `federation_inbound_edu_semaphore` field.
     pub federation_inbound_edu_semaphore: Arc<Semaphore>,
     /// The `federation_inbound_edu_origin_semaphores` field.
@@ -764,9 +764,8 @@ pub struct FederationContext {
     pub federation_join_semaphore: Arc<Semaphore>,
     /// The `presence_service` field.
     pub presence_service: Arc<synapse_services::presence_service::PresenceService>,
-    /// The `typing_service` field. Inbound `m.typing` EDUs land here so that
-    /// remote typing state is visible to local clients through the same cache
-    /// the client-facing typing API reads from.
+    /// The `typing_service` field. Inbound `m.typing` EDUs land here so remote
+    /// typing state is visible through the same cache the client-facing API reads.
     pub typing_service: Arc<synapse_services::typing_service::TypingService>,
     #[cfg(feature = "friends")]
     /// The `friend_room_service` field (friends opt-in inbound federation).
@@ -795,6 +794,7 @@ impl FromRef<AppState> for FederationContext {
             admin_audit_service: state.services.admin.security.admin_audit_service.clone().into(),
             worker_manager: state.services.admin.modules.worker_manager.clone(),
             media_service: state.services.core.media_service.clone(),
+            media_domain_service: state.services.extensions.media_domain_service.clone(),
             account_data_service: state.services.core.account_data_service.clone(),
             federation_signature_cache: state.federation_signature_cache.clone(),
             replay_protection_cache: state.replay_protection_cache.clone(),

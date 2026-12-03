@@ -20,6 +20,94 @@ EXTENSION_PREFIX = "00000001_extensions"
 # 都会让扫描面自检报错退出，而不是静默通过。
 CONSOLIDATED_BASELINE_ONLY_MARKER = "consolidated-baseline-only"
 
+# 破坏性变更审计（BE-19）：增量迁移里出现下列语句时，必须在同一文件里写
+# `-- DESTRUCTIVE-REVIEW: <影响面 + 回滚方式>`，否则 CI 判红。唯一基线不参与本检查
+# （它是幂等建库脚本，本身就含 `DROP ... IF EXISTS` 与幂等去重 DELETE）。
+DESTRUCTIVE_REVIEW_MARKER = "DESTRUCTIVE-REVIEW:"
+DESTRUCTIVE_RE = re.compile(
+    r"^\s*(?:DROP\s+(?:TABLE|COLUMN|CONSTRAINT|INDEX|TYPE|SCHEMA)\b"
+    r"|TRUNCATE\b"
+    r"|DELETE\s+FROM\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+ALTER_COLUMN_TYPE_RE = re.compile(
+    r"ALTER\s+COLUMN\s+\S+\s+(?:SET\s+DATA\s+)?TYPE\b",
+    re.IGNORECASE,
+)
+ALTER_TABLE_DROP_RE = re.compile(
+    r"ALTER\s+TABLE\s+\S+\s+DROP\s+(?:COLUMN|CONSTRAINT)\b",
+    re.IGNORECASE,
+)
+
+
+def strip_sql_comments(sql: str) -> str:
+    """Strip `--` line comments so commented-out DDL is not flagged.
+
+    Heuristic: `--` inside a string literal is also stripped. Incremental
+    migrations in this repo do not embed `--` in literals; if that changes,
+    tighten this to a real tokenizer rather than weakening the check.
+    """
+    return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
+
+
+def destructive_findings(sql: str) -> list[str]:
+    body = strip_sql_comments(sql)
+    findings = [match.group(0).strip() for match in DESTRUCTIVE_RE.finditer(body)]
+    for pattern in (ALTER_COLUMN_TYPE_RE, ALTER_TABLE_DROP_RE):
+        findings.extend(match.group(0).strip() for match in pattern.finditer(body))
+    return findings
+
+
+def detector_self_test() -> None:
+    """Prove the detector can go red before trusting a green run.
+
+    Runs on every invocation (microseconds) so the audit gate is never vacuous:
+    if a refactor breaks the regex, CI fails here instead of silently passing.
+    """
+    must_flag = [
+        "DROP TABLE users;",
+        "ALTER TABLE events DROP COLUMN metadata;",
+        "TRUNCATE audit_events;",
+        "DELETE FROM events WHERE room_id = '!r:example.org';",
+        "ALTER TABLE events ALTER COLUMN depth TYPE BIGINT;",
+        "ALTER TABLE events ALTER COLUMN depth SET DATA TYPE BIGINT;",
+    ]
+    must_pass = [
+        "CREATE TABLE demo (id BIGSERIAL PRIMARY KEY);",
+        "CREATE INDEX IF NOT EXISTS idx_demo_id ON demo(id);",
+        "-- DROP TABLE legacy;",
+        "/* DROP TABLE legacy; */",
+    ]
+    for sql in must_flag:
+        if not destructive_findings(sql):
+            raise AssertionError(f"destructive detector missed: {sql!r}")
+    for sql in must_pass:
+        if destructive_findings(sql):
+            raise AssertionError(f"destructive detector false-positive: {sql!r}")
+
+
+def check_destructive_changes(incrementals: list[Path]) -> list[dict[str, str]]:
+    issues: list[dict[str, str]] = []
+    for path in incrementals:
+        text = path.read_text(encoding="utf-8")
+        findings = destructive_findings(text)
+        if findings and DESTRUCTIVE_REVIEW_MARKER not in text:
+            issues.append(
+                {
+                    "type": "unreviewed_destructive_migration",
+                    "file": path.name,
+                    "detail": (
+                        "destructive statements found ("
+                        + "; ".join(findings)
+                        + ") but no `-- DESTRUCTIVE-REVIEW:` marker. Add one "
+                        "describing blast radius, pre-migration backup, and the "
+                        "forward-fix/restore rollback path (see "
+                        "docs/runbook/DB_RESTORE_DRILL.md §6 R-4)."
+                    ),
+                }
+            )
+    return issues
+
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -209,6 +297,7 @@ def check_single_source(
         primary_forward, "migrations"
     )
     issues.extend(surface_issues)
+    issues.extend(check_destructive_changes(incrementals))
 
     # Canonical undo pairing — this is where real, actionable gaps show up.
     for path in incrementals:
@@ -251,6 +340,12 @@ def check_single_source(
 
 
 def main() -> int:
+    try:
+        detector_self_test()
+    except AssertionError as exc:
+        print(f"check_migration_consistency: {exc}", file=sys.stderr)
+        return 1
+
     parser = argparse.ArgumentParser(
         description=(
             "Validate the migrations directory and its deploy integration. "
@@ -306,6 +401,7 @@ def main() -> int:
         primary_forward, "migrations"
     )
     issues.extend(surface_issues)
+    issues.extend(check_destructive_changes(incrementals))
 
     for path in primary_forward:
         mirror = deploy_dir / path.name

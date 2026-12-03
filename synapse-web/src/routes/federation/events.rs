@@ -59,7 +59,7 @@ pub(super) async fn get_missing_events(
         .iter()
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
-    let limit = body.get("limit").and_then(|v| v.as_i64()).unwrap_or(10).clamp(1, 100);
+    let limit = synapse_common::pagination::clamp_page_limit(body.get("limit").and_then(|v| v.as_i64()), 10, 100);
 
     // Walk the event DAG backwards from `latest_events` via `event_edges`
     // until we hit `earliest_events`, collecting the events in between.
@@ -375,7 +375,7 @@ pub(super) async fn post_public_rooms(
     State(ctx): State<FederationContext>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = body.get("limit").and_then(|v| v.as_i64()).unwrap_or(20).clamp(1, 1000);
+    let limit = synapse_common::pagination::clamp_page_limit(body.get("limit").and_then(|v| v.as_i64()), 20, 1000);
     // `since` 与 GET 变体 / 客户端侧共用同一个 keyset 游标（`<created_ts>|<room_id>`）。
     let cursor = decode_public_rooms_cursor(body.get("since").and_then(Value::as_str));
     // D-110（2026-09-30 裁定 ①）：federation 侧按 MSC2197 接线 `filter.generic_search_term`，
@@ -858,7 +858,7 @@ fn topological_sort(pdus: &mut Vec<Value>) {
 
 /// The spec leaves `limit` optional; default to 10 and clamp to `1..=100`.
 fn backfill_limit(limit: Option<i64>) -> i64 {
-    limit.unwrap_or(10).clamp(1, 100)
+    synapse_common::pagination::clamp_page_limit(limit, 10, 100)
 }
 
 #[cfg(test)]

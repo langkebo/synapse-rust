@@ -10,6 +10,7 @@ mod metrics;
 /// The `push_rules` module.
 pub mod push_rules;
 mod response;
+mod sticky_inject;
 #[cfg(test)]
 mod tests;
 mod types;

@@ -284,7 +284,7 @@ fn test_get_thumbnail_success() {
         assert!(result.is_ok(), "Should get thumbnail");
 
         let thumbnail = result.unwrap();
-        // 非回退：生成失败时 get_thumbnail 会原样返回源图，这里必须排除那条路径。
+        // BE-25: 生成失败会返回 4xx/5xx，不再把整份原图当作缩略图返回。
         assert_ne!(thumbnail, content, "Thumbnail must be generated, not the original fallback bytes");
 
         let decoded = image::load_from_memory(&thumbnail).expect("thumbnail should decode as an image");
@@ -308,6 +308,26 @@ fn test_get_thumbnail_not_found() {
 
         let error = result.unwrap_err();
         assert!(error.is_not_found());
+    });
+}
+
+#[test]
+fn test_get_thumbnail_generation_failure_returns_error() {
+    let rt = Runtime::new().unwrap();
+    rt.block_on(async {
+        let (media_service, _temp_dir) = create_test_media_service().await;
+        // 非图片字节：解码必然失败。BE-25 要求透出错误，而不是原样返回源文件。
+        let garbage = b"this is definitely not an image".to_vec();
+        let upload = media_service.upload_media("@alice:example.com", &garbage, "text/plain", None).await.unwrap();
+        let media_id = upload["media_id"].as_str().unwrap();
+
+        let result = media_service.get_thumbnail("example.com", media_id, 100, 100, "scale", false).await;
+
+        assert!(result.is_err(), "thumbnail failure must surface an error, not the original bytes");
+        assert!(
+            !matches!(result.unwrap_err().http_status(), http::StatusCode::INTERNAL_SERVER_ERROR),
+            "unsupported/corrupt input must not be reported as a server fault"
+        );
     });
 }
 

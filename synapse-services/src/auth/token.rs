@@ -293,7 +293,8 @@ impl AuthService {
             .iss(&self.server_name)
             .aud(&self.server_name)
             .appservice_id(appservice_id)
-            .build();
+            .build()
+            .map_err(|e| ApiError::internal_with_cause("Invalid JWT claims", e))?;
 
         let mut header = Header::new(Algorithm::HS256);
         header.typ = Some("JWT".to_string());
@@ -341,7 +342,7 @@ impl AuthService {
         access_token: &str,
     ) -> (String, CreateRefreshTokenRequest) {
         let token = super::auth_generate_token(32);
-        let token_hash = Self::hash_token(&token);
+        let token_hash = synapse_common::crypto::hash_token(&token);
         let expiry_ts = current_timestamp_millis() + (self.refresh_token_expiry * 1000);
 
         let request = CreateRefreshTokenRequest {
@@ -361,19 +362,9 @@ impl AuthService {
         (token, request)
     }
 
-    /// See [`hash_token`].
-    pub(crate) fn hash_token(token: &str) -> String {
-        synapse_common::crypto::hash_token(token)
-    }
-
-    /// See [`hash_token_legacy`].
-    pub(crate) fn hash_token_legacy(token: &str) -> String {
-        synapse_common::crypto::hash_token_legacy(token)
-    }
-
     /// S4：撤销检查缓存键（按 token 哈希，避免在缓存键中暴露原始 token）。
     pub(crate) fn revocation_ok_key(token: &str) -> String {
-        Self::revocation_ok_key_for_hash(&Self::hash_token(token))
+        Self::revocation_ok_key_for_hash(&synapse_common::crypto::hash_token(token))
     }
 
     /// See [`revocation_ok_key_for_hash`].

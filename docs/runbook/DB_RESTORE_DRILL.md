@@ -18,7 +18,7 @@
 | 每日逻辑备份 | 有脚本（`scripts/backup_database.sh`）+ 定时模板（`docker/deploy/systemd/`） | `BACKUP_DIR`（**必须在数据卷之外**） |
 | Redis 备份 | 同上（RDB） | 同上 |
 | **WAL 连续归档（PITR 前提）** | ❌ **已关闭**（2026-10-30 起 `archive_mode=off`，`archive_command`/`archive_timeout` 一并注销） | 无落点：bind mount 已移除，历史目录（59 GB）已删除 |
-| 异地副本 | 脚本支持（`BACKUP_OFFSITE_REMOTE`），**未配置时显式 WARNING** | 待定（决策 D2） |
+| 异地副本 | 脚本支持（`BACKUP_OFFSITE_REMOTE`），**未配置时显式 WARNING**；systemd 经 `EnvironmentFile=-/etc/synapse-rust/backup.env` 注入（模板 `docker/deploy/systemd/backup.env.example`） | **机制已就绪；真实落点待部署方填写**（决策 D2 已定：机制先行，落点由运维在 `/etc/synapse-rust/backup.env` 填） |
 | 备份可读性校验 | ✅ 每次备份自动做（`pg_restore --list` + 体积下限） | — |
 | **备份可恢复性（自动化演练）** | ✅ 每周一 + 手动 + 备份/迁移脚本变更时自动跑 | `.github/workflows/backup-restore-drill.yml` → `scripts/ci/backup_restore_drill.sh` |
 
@@ -152,6 +152,25 @@ EOF
 
 ## 5. 遗留风险（明示）
 
-1. **无异地副本**（B2 未落地前）：主机/磁盘损毁 = 备份与数据同时丢失。`BACKUP_OFFSITE_REMOTE` 一旦配置即刻生效。
+1. **异地副本未配置真实落点**（BE-08 机制已就绪）：主机/磁盘损毁 = 备份与数据同时丢失。配置入口是 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`（模板 `docker/deploy/systemd/backup.env.example`）；填上即生效，未填时脚本显式 WARNING，且 §6 的 R-3 要求发布记录里显式写明例外。
 2. **无备份新鲜度告警**：定时任务失败目前只能靠 `systemctl --failed` 或日志发现（方案 B2.2）。
 3. **无 PITR**（2026-10-30 起归档关闭）：任何事故最多只能回到最近一次逻辑备份，备份点之后的写入不可挽回。
+
+---
+
+## 6. 发布前置清单（Release preconditions）
+
+> 每次生产发布（含热修复）在合并发布分支前，逐条在发布记录里留证据。**缺一条即视为“不可发布”**，
+> 除非发布记录中显式写明例外与接受人。
+
+| # | 前置项 | 证据（可直接粘贴到发布记录） | 不满足时 |
+|---|---|---|---|
+| R-1 | 最近一次备份**可读** | `docker exec -i <pg> pg_restore --list < "$(ls -t "$BACKUP_DIR"/synapse_pg_*.dump \| head -1)"` 退出码 0 | 阻断发布，先修备份 |
+| R-2 | 恢复演练**在有效期内** | §2.3 记录表最近一行距今 ≤ 90 天，一致性列全绿 | 先补演练（§2.1），再发布 |
+| R-3 | 异地副本状态**明确** | `BACKUP_OFFSITE_REMOTE` 已配置且最近一次同步成功；**或**发布记录写明“本次接受无异地副本风险” | 阻断发布（除非显式例外） |
+| R-4 | 迁移策略与破坏性变更**已审** | 本次发布不含 `.undo.sql`；破坏性 DDL 已按 `migrations/README.md`「破坏性变更审计」逐条签字 | 阻断发布 |
+
+> R-1/R-2 的定义源是本文件；R-3 的配置入口是 `/etc/synapse-rust/backup.env`
+> （模板 `docker/deploy/systemd/backup.env.example`）；R-4 的判据见 `migrations/README.md`。
+> 本清单与 `scripts/ci/backup_restore_drill.sh`（自动证明“备份格式/恢复链路可用”）互补：
+> 自动车道证明**链路**，本清单证明**这次发布用的那份备份**。

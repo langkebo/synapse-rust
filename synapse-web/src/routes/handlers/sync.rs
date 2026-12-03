@@ -24,6 +24,27 @@ fn record_rate_limited(metrics: &synapse_common::metrics::MetricsCollector) {
     counter.inc();
 }
 
+/// N1: 客户端请求的 `?timeout=` 超过服务端上限而被截断时计数。
+///
+/// 正常客户端不会触发；持续 > 0 说明有客户端（或压测）试图用超长轮询占住连接。
+const SYNC_TIMEOUT_CLAMPED_COUNTER: &str = "sync_timeout_clamped_total";
+
+fn record_timeout_clamped(metrics: &synapse_common::metrics::MetricsCollector) {
+    let counter = metrics
+        .get_counter(SYNC_TIMEOUT_CLAMPED_COUNTER)
+        .unwrap_or_else(|| metrics.register_counter(SYNC_TIMEOUT_CLAMPED_COUNTER.to_string()));
+    counter.inc();
+}
+
+fn clamp_sync_timeout(requested_ms: u64, max_ms: u64, metrics: &synapse_common::metrics::MetricsCollector) -> u64 {
+    if requested_ms > max_ms {
+        record_timeout_clamped(metrics);
+        max_ms
+    } else {
+        requested_ms
+    }
+}
+
 struct SyncParams {
     ctx: SyncContext,
     user_id: String,
@@ -95,7 +116,12 @@ pub(crate) async fn sync(
     let user_id = auth_user.user_id;
     let device_id = auth_user.device_id;
 
-    let timeout = parse_u64_query_param(query.timeout.as_deref()).unwrap_or(30000);
+    let requested_timeout = parse_u64_query_param(query.timeout.as_deref()).unwrap_or(30000);
+    // N1: never honour an unbounded client `?timeout=` — a client could pin a
+    // request (and its task) for hours. `performance.sync_max_timeout_ms`
+    // defaults to 120_000.
+    let max_timeout = ctx.config.performance.sync_max_timeout_ms;
+    let timeout = clamp_sync_timeout(requested_timeout, max_timeout, &ctx.metrics);
     let is_full_state = parse_bool_query_param(query.full_state.as_deref()).unwrap_or(false);
     let request_id = crate::utils::auth::resolve_request_id(&headers);
     let set_presence = query.set_presence.clone().unwrap_or_else(|| "online".to_string());
@@ -302,6 +328,19 @@ mod tests {
         record_rate_limited(&metrics);
         let counter = metrics.get_counter(SYNC_RATE_LIMITED_COUNTER).expect("rate-limited counter must be registered");
         assert_eq!(counter.get(), 2, "每次 429 拒绝都必须独立计数");
+    }
+
+    // N1: 客户端 `?timeout=` 超过服务端上限时截断并计数。
+    #[test]
+    fn n1_clamp_sync_timeout_caps_and_counts() {
+        let metrics = synapse_common::metrics::MetricsCollector::new();
+
+        assert_eq!(clamp_sync_timeout(30_000, 120_000, &metrics), 30_000);
+        assert_eq!(metrics.get_counter(SYNC_TIMEOUT_CLAMPED_COUNTER).map(|c| c.get()), None, "未超限不应注册计数");
+
+        assert_eq!(clamp_sync_timeout(86_400_000, 120_000, &metrics), 120_000);
+        let counter = metrics.get_counter(SYNC_TIMEOUT_CLAMPED_COUNTER).expect("超限必须计数");
+        assert_eq!(counter.get(), 1);
     }
 
     // ── MSC4222：`use_state_after` opt-in 解析 ─────────────────────────────

@@ -286,43 +286,6 @@ mod db_tests {
         (isolated, pool)
     }
 
-    #[cfg(test)]
-    // Dead-code: kept as reusable test helpers for future voice db_tests rather
-    // than deleted — this module's existing tests build their own records.
-    #[allow(dead_code)]
-    async fn ensure_test_room(pool: &PgPool, room_id: &str) {
-        let now = current_timestamp_millis();
-        sqlx::query(
-            r#"INSERT INTO rooms (room_id, created_ts)
-               VALUES ($1, $2)
-               ON CONFLICT (room_id) DO NOTHING"#,
-        )
-        .bind(room_id)
-        .bind(now)
-        .execute(pool)
-        .await
-        .expect("failed to create test room");
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)] // same rationale as ensure_test_room
-    async fn ensure_test_event(pool: &PgPool, event_id: &str, room_id: &str, sender: &str) {
-        let now = current_timestamp_millis();
-        ensure_test_room(pool, room_id).await;
-        sqlx::query(
-            r#"INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts)
-               VALUES ($1, $2, $3, 'm.room.message', '{}'::jsonb, $4)
-               ON CONFLICT (event_id) DO NOTHING"#,
-        )
-        .bind(event_id)
-        .bind(room_id)
-        .bind(sender)
-        .bind(now)
-        .execute(pool)
-        .await
-        .expect("failed to create test event");
-    }
-
     // ---------------------------------------------------------------------------
     // Tests
     // ---------------------------------------------------------------------------

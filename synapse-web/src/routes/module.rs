@@ -531,7 +531,7 @@ pub async fn get_all_modules(
     _auth_user: AdminUser,
     MatrixQuery(query): MatrixQuery<ListQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
 
     let (modules, next_batch) = ctx.module_service.get_all_modules(limit, query.from).await?;
 
@@ -639,7 +639,7 @@ pub async fn get_spam_check_results_by_sender(
     MatrixPath(sender): MatrixPath<String>,
     MatrixQuery(query): MatrixQuery<ListQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let cursor = parse_ts_id_cursor(query.from.as_deref())?;
 
     let (results, next_batch) = ctx.module_service.get_spam_check_results_by_sender(&sender, limit, cursor).await?;
@@ -674,7 +674,7 @@ pub async fn get_execution_logs(
     MatrixPath(module_name): MatrixPath<String>,
     MatrixQuery(query): MatrixQuery<ListQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let cursor = parse_ts_id_cursor(query.from.as_deref())?;
 
     let (logs, next_batch) = ctx.module_service.get_execution_logs(&module_name, limit, cursor).await?;

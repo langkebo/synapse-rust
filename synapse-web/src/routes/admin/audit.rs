@@ -92,7 +92,7 @@ pub async fn list_audit_events(
     State(ctx): State<AdminContext>,
     MatrixQuery(params): MatrixQuery<AuditEventQueryParams>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = params.limit.unwrap_or(100).clamp(1, 200);
+    let limit = synapse_common::pagination::clamp_page_limit(params.limit, 100, 200);
     // Synapse-compatible fallback: some older callers use `from=0` to mean
     // "start from the first page" rather than providing our tuple cursor.
     let from = match params.from.as_deref() {

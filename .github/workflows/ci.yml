@@ -341,6 +341,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_trait_ratchet.py
 
+      # N3: `ApiError::internal(format!("...{e}"))` interpolates the raw
+      # underlying error into `message`, which is serialised into the client
+      # response body — and drops the diagnostic (no structured log, `source()`
+      # is None). Migration is complete (0 sites); the ratchet may only go down.
+      # Red-proved 2026-12-03: re-adding one `internal(format!` probe → exit 1
+      # (`0 -> 1`); removing it → exit 0.
+      - name: Internal-error detail ratchet (no `internal(format!(...))`)
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_internal_error_detail.py
+
       # CQ-04: `.clippy.toml`'s `too-many-lines-threshold = 600` is consumed only
       # by `clippy::pedantic`, which this workspace never enables — so it enforces
       # nothing. This ratchet makes the 600-line intent real: a grandfathered
@@ -630,8 +640,10 @@ jobs:
         if: matrix.rust-toolchain == 'stable' && matrix.features-args == ''
         run: ./scripts/check_fmt_ratchet.sh
 
+      # 命令定义在 `scripts/ci/check_clippy.sh`（RD-8 单一真相源）：CI / pre-push /
+      # preflight 三条车道共用，不再各自内联一份靠注释同步。
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets --features test-utils ${{ matrix.features-args }} --locked -- -D warnings
+        run: bash scripts/ci/check_clippy.sh all ${{ matrix.features-args }}
 
       # CODE-01 门禁：**生产代码**（lib + bins）里不允许 `unreachable!()`。
       #
@@ -647,7 +659,7 @@ jobs:
       # 唯一被登记的一处：`synapse-common/src/crypto.rs` 的 `hash_token`（fail-closed，
       # 带 `#[expect(clippy::unreachable, reason = …)]`；签名改 `Result` 记在 CODE-01b）。
       - name: Deny `unreachable!` in production code (CODE-01)
-        run: cargo clippy --workspace --lib --bins --all-features --locked -- -D warnings -D clippy::unreachable
+        run: bash scripts/ci/check_clippy.sh production
 
       # S-8: 检测 get_raw() 在生产路径的使用
       # 确保所有跨实例共享的缓存读使用 get_raw_shared().await
@@ -1019,6 +1031,95 @@ jobs:
           name: pr-benchmark-results-${{ github.run_id }}
           path: artifacts/pr_benchmark_results.json
           retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────
+  # PRE-3：PR 也跑一次「release 构建 + 集成冒烟」
+  #
+  # 此前 PR 只跑快档（Test & Lint / feature-matrix / PR Coverage /
+  # PR Benchmark Gate），`Build Check` 与 `Integration Tests` 只在 main push、
+  # 周一定时和手动 dispatch 时执行 —— 出货组合的**发布形态**和 HTTP+DB 集成
+  # 链路要等合并后才知道能不能过，PR 阶段没有任何证据。
+  #
+  # 这里补一条**轻量**车道，不是把慢速车道搬过来：
+  #   * 构建只做一次 shipped 组合（与 `docker/Dockerfile` 的
+  #     `--no-default-features --features all-extensions` 同口径），release profile；
+  #   * 集成测试只跑 4 个核心文件（认证 / 建房授权 / sync / schema 冒烟），
+  #     全量 1424 条仍留在 slow tier。
+  # 若这条车道红了，先看它是否**真的执行过**：`ci-summary` 的哨兵在
+  # 「PR + 非纯文档」时要求它 success/failure（skipped 会被判红）。
+  # ──────────────────────────────────────────────────────────────
+  pr-slow-smoke:
+    name: PR Slow Smoke
+    runs-on: ubuntu-latest
+    needs: [test, changes]
+    # 与 `pr-coverage.if` 逐字一致（pull_request + 非纯文档）。docs-only PR 上
+    # 不跑，哨兵对应地也不要求它 —— 判据在 ci-summary 里，不在注释里。
+    if: github.event_name == 'pull_request' && needs.changes.outputs.non-docs == 'true'
+    timeout-minutes: 60
+
+    services:
+      postgres:
+        image: postgres:16
+        options: >-
+          --shm-size=512m
+        env:
+          POSTGRES_USER: synapse
+          POSTGRES_PASSWORD: synapse
+          POSTGRES_DB: synapse
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Pre-cache swagger-ui zip
+        run: bash scripts/precache-swagger-ui.sh
+
+      # 与 `Build Check` 的 `all-extensions` leg 同口径，只是不再等合并。
+      # 不显式列 `--bin`：`cargo build` 会构建全部 bin，包含 Dockerfile 出货的
+      # `synapse-rust` / `synapse_worker` / `healthcheck`。
+      - name: Release build (shipped combination)
+        run: cargo build --release --no-default-features --features all-extensions --locked
+
+      # 与慢速车道共用同一个种子脚本：public + test_template_ci 两个 schema 都
+      # 来自迁移基线，模板缺失时集成测试会以"表不存在"假红。
+      - name: Set up test database
+        env:
+          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DB_TEMPLATE_SCHEMA: test_template_ci
+        run: bash scripts/ci/prepare_test_db.sh
+
+      # `require_tests_ran.sh` 把"过滤表达式命中 0 个用例"变成退出码：否则
+      # 文件名/模块名写错时 nextest 会以 0 测试通过。
+      - name: Run integration smoke
+        env:
+          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DB_TEMPLATE_SCHEMA: test_template_ci
+          REDIS_URL: redis://localhost:6379
+          RUST_BACKTRACE: 1
+          RUST_LOG: info
+        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --all-features --locked --test-threads 4 -E 'test(api_auth_routes_tests) | test(api_create_room_auth_tests) | test(api_room_sync_tests) | test(db_schema_smoke_tests_migrated)'
 
   # ──────────────────────────────────────────────────────────
   # Slow Tier — runs on merge to main + weekly schedule, and on demand via the
@@ -1435,7 +1536,7 @@ jobs:
         # 故 `.cargo/audit.toml` 里那条 ignore 已删（降级会让 cargo-audit 自己红），
         # 本棘轮作为纵深防御保留。
         #
-        # ⚠️ `!cancelled()`（2026-10-28）：本 job 里 4 条门禁彼此**独立**，但步骤默认
+        # ⚠️ `!cancelled()`（2026-10-28）：本 job 里 5 条门禁彼此**独立**，但步骤默认
         # "前一个失败就 skip"。实测 run 40513351117：`Supply-chain gate` 一红，
         # 后面 `Check rand::rng() ratchet` / `Install cargo-geiger` / `Run cargo-geiger`
         # / `Check outdated dependencies` **全部 skipped** —— 一个门禁失败把另外三个
@@ -1444,6 +1545,15 @@ jobs:
         # 所以这里不需要额外的聚合步骤，只需要"不要在队友倒下时停止工作"。
         if: ${{ !cancelled() }}
         run: bash scripts/ci/check_rand_rng_ratchet.sh
+
+      - name: Check duplicate dependency groups ratchet
+        # BE-21（2026-12-03）：31 组版本分裂全部被上游锁死（`sqlx 0.8` / `rsa 0.9` /
+        # `vodozemac 0.11` / `opentelemetry_sdk`），本地无法用 `[patch]` 消除。
+        # 既然短期消不掉，就用棘轮把它冻结：current > baseline 判红（新增分裂），
+        # current < baseline 也判红（要求收紧 baseline，防止棘轮悄悄变松）。
+        # 统计口径与 `DEPENDENCY_UPGRADE_TRACKER.md` §0 逐字一致（`--workspace` 不可省）。
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_duplicate_deps_ratchet.py
 
       # ── cargo-geiger: unsafe usage scan ──
       # Uses JSON output + baseline ratchet via scripts/ci/run_cargo_geiger.py.
@@ -1940,7 +2050,7 @@ jobs:
     # 维度编译的地方（`--all-features` 覆盖不到"单开的 feature 能不能编过"），
     # 后者产出契约链的 client.yaml / route-table.json。两个都不在表里时，
     # 它们红了也只会显示成一个不属于任何门禁的孤立红点。
-    needs: [changes, repo-sanity, openapi-artifact, feature-matrix, test, integration-test, security-audit, build, coverage, pr-coverage, pr-benchmark-gate]
+    needs: [changes, repo-sanity, openapi-artifact, feature-matrix, test, integration-test, security-audit, build, coverage, pr-coverage, pr-slow-smoke, pr-benchmark-gate]
     steps:
       # 这个 job 的用途不是"再判一次红"（红由各门禁自己报），而是把
       # 「一整个 run 只有一个失败结论」拆成**逐门禁结论表**：谁红了、红在哪个 step、
@@ -2053,6 +2163,7 @@ jobs:
           INTEGRATION_RESULT: ${{ needs.integration-test.result }}
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           PR_COVERAGE_RESULT: ${{ needs.pr-coverage.result }}
+          PR_SLOW_SMOKE_RESULT: ${{ needs.pr-slow-smoke.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           SECURITY_AUDIT_RESULT: ${{ needs.security-audit.result }}
         run: |
@@ -2118,6 +2229,9 @@ jobs:
             # 它同样是"空跑看起来像验证"的高危位 —— 车道的价值全在"真的采到了数据"，
             # 而 skip 在摘要里只是一行灰字。docs-only PR 上它必然 skipped，故不在此要求。
             require_lane "PR Coverage" "$PR_COVERAGE_RESULT"
+            # PRE-3：release 构建 + 集成冒烟。条件与 `pr-slow-smoke.if` 逐字一致。
+            # 它是"合并前唯一的发布形态 + HTTP/DB 集成证据"，被 skip 时不能算绿。
+            require_lane "PR Slow Smoke" "$PR_SLOW_SMOKE_RESULT"
           fi
 
           # Security Audit：判据结构上"看不到"的那条（B1）。

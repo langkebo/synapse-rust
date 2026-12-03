@@ -172,9 +172,13 @@ impl ServerNotificationStoreApi for MockServerNotificationStore {
         Ok(self.notifications.lock().unwrap().get(&notification_id).cloned())
     }
 
-    async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError> {
+    async fn list_active_notifications(&self, limit: i64) -> Result<Vec<ServerNotification>, ApiError> {
         self.fail_check()?;
-        Ok(self.notifications.lock().unwrap().values().filter(|n| n.is_enabled).cloned().collect())
+        let mut active: Vec<ServerNotification> =
+            self.notifications.lock().unwrap().values().filter(|n| n.is_enabled).cloned().collect();
+        active.sort_by(|a, b| b.priority.cmp(&a.priority).then(b.created_ts.cmp(&a.created_ts)));
+        active.truncate(limit.max(0) as usize);
+        Ok(active)
     }
 
     async fn list_all_notifications(
@@ -586,7 +590,7 @@ async fn list_active_notifications_returns_enabled_notifications() {
     let store = MockServerNotificationStore::new();
     store.seed_notification(make_notification(1, "Active"));
     let (svc, _) = build_service_with_store(store);
-    let result = svc.list_active_notifications().await.expect("should succeed");
+    let result = svc.list_active_notifications(100).await.expect("should succeed");
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].title, "Active");
 }
@@ -594,7 +598,7 @@ async fn list_active_notifications_returns_enabled_notifications() {
 #[tokio::test]
 async fn list_active_notifications_returns_empty_when_none_seeded() {
     let svc = build_service();
-    let result = svc.list_active_notifications().await.expect("should succeed");
+    let result = svc.list_active_notifications(100).await.expect("should succeed");
     assert!(result.is_empty());
 }
 
@@ -603,7 +607,7 @@ async fn list_active_notifications_propagates_storage_error() {
     let store = MockServerNotificationStore::new();
     store.set_fail_all(true);
     let (svc, _) = build_service_with_store(store);
-    let err = svc.list_active_notifications().await.expect_err("should error");
+    let err = svc.list_active_notifications(100).await.expect_err("should error");
     assert!(err.is_internal());
 }
 

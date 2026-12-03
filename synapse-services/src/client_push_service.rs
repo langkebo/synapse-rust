@@ -38,13 +38,10 @@ pub struct NotificationsPage {
 
 /// One page of a single room's notification list
 /// (`GET /_matrix/vendor/v1/rooms/{room_id}/notifications`).
-#[derive(Debug, Clone)]
-pub struct RoomNotificationsPage {
-    /// Room-shaped notification objects (legacy response shape of this endpoint).
-    pub notifications: Vec<Value>,
-    /// `next_token` of the response; `None` means this is the last page.
-    pub next_token: Option<String>,
-}
+///
+/// Shape-identical to [`NotificationsPage`] (`notifications` + `next_token`), so
+/// it is an alias rather than a second declaration (RD-3).
+pub type RoomNotificationsPage = NotificationsPage;
 
 /// The `only` filters of `GET /_matrix/client/v3/notifications`.
 ///

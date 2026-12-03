@@ -168,6 +168,8 @@ pub struct HierarchyQuery {
     #[validate(range(min = 1, max = 20))]
     /// The `max_depth` field.
     pub max_depth: Option<i32>,
+    /// Legacy `/hierarchy` limit; handler clamps to `1..=100`.
+    pub limit: Option<i64>,
 }
 
 /// The `StatisticsQuery` struct.
@@ -482,9 +484,9 @@ mod tests {
 
     #[test]
     fn test_hierarchy_query() {
-        let query = HierarchyQuery { max_depth: Some(3) };
+        let query = HierarchyQuery { max_depth: Some(3), limit: Some(50) };
 
-        assert_eq!(query.max_depth, Some(3));
+        assert_eq!((query.max_depth, query.limit), (Some(3), Some(50)));
     }
 
     #[test]

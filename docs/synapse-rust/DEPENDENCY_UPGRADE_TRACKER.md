@@ -1,7 +1,7 @@
 # DEPENDENCY_UPGRADE_TRACKER.md
 
 > 深层重复依赖跟踪表，记录无法通过本地 `[patch]` 解决的 SemVer 不兼容重复依赖。
-> 最后更新: 2026-11-30
+> 最后更新: 2026-12-03
 > 基线: `cargo tree -d --workspace`（在 `cargo update` 后、无本地 `[patch]` 覆盖）
 > 权威口径: 本文件是「SemVer 不兼容深层重复依赖」的**唯一权威来源**；`project_rules.md §17.5` 仅作摘要与指引。
 
@@ -15,6 +15,9 @@ cargo tree -d --workspace
 
 # 查看某个重复 crate 的反向依赖（谁引入了它），--depth 1 只看直接依赖者
 cargo tree -i <crate>@<version> --depth 1 --workspace
+
+# CI 门禁：把「版本分裂组数」冻结成棘轮（只许减少；BE-21）
+python3 scripts/ci/check_duplicate_deps_ratchet.py
 ```
 
 **统计口径（逐字可复现，2026-10-24 定稿）**：
@@ -33,8 +36,12 @@ cargo tree -i <crate>@<version> --depth 1 --workspace
 （`curve25519-dalek`、`ed25519`、`ed25519-dalek`），其余组数与 10-24 清单一致。
 2026-11-30 实测（族 C 治理，`config 0.14 → =0.15.22` 后）：**42 个 crate 名 → 27 个多版本名 → 31 个分裂组 +
 15 个同版本多来源**。净消除 2 组（`hashlink`、`nom`），`ahash 0.8.12` 整包消失。
+2026-12-03 实测（BE-21 复核）：**91 个列 0 行 → 42 个 crate 名 → 27 个多版本名 → 31 个分裂组 +
+15 个同版本多来源**，与 2026-11-30 完全一致；同日新增门禁
+`scripts/ci/check_duplicate_deps_ratchet.py`（baseline `scripts/ci/duplicate_deps_baseline` = 31），
+把该数字冻结为棘轮 —— **只许减少，新增即红**。
 
-**当前基线统计（2026-11-30 族 C 治理后复核）：**
+**当前基线统计（2026-12-03 复核，数字与 2026-11-30 一致）：**
 
 > 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **42** 个 crate 名，其中
 > **27 个真正多版本（31 组）**、**15 个同版本多来源**。
@@ -269,6 +276,8 @@ cargo update --dry-run
 
 # 每月：检查重复依赖变化（权威口径见本文件 §0）
 cargo tree -d --workspace
+# CI 已把组数冻结为棘轮；本地可用同一条命令核对是否与 baseline 一致
+python3 scripts/ci/check_duplicate_deps_ratchet.py
 
 # 每季度：检查过时依赖 / 安全审计
 cargo install cargo-outdated && cargo outdated -R
@@ -288,4 +297,5 @@ cargo audit
 | 2026-10-24（W8 / NEW-03） | **§2 逐族表按 32 组重算，并把「哪 6 组消失了」回答掉**：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组已收敛（本项目直连侧升到新一代），`socket2` / `typenum` 也收敛 ⇒ §1 逐条登记；新增 `deadpool` / `deadpool-runtime` / `num-bigint` 三组归入新的族 D/E（§3.4）。族数 10 → 11、族 A 24 → **16**、`需上游升级` 32 → **31**（`ed25519-dalek 2→3` 是唯一还能本地收窄的链）。§3.1 的 14 行逐组引入者全部按 `cargo tree -i <crate>@<ver> --depth 1 --workspace --locked` 重跑，订正了旧表里「本项目直连旧一代 RustCrypto」的整体判断（`sha2` / `hkdf` / `hmac` 直连侧现在都在**新**一代）。**统计口径**：树形输出的列 0 行按 crate 名连续聚合（`101` 个列 0 行 → `47` 名 → `32` 分裂组 + `15` 同版本多来源），脚本与命令写在 §0。 |
 | 2026-11-30 | **消除 `RUSTSEC-2026-0620`（`curve25519-dalek` AVX-512 后端越界，仅 x86_64 + AVX-512）**：把 5 个 workspace crate 直连的 `ed25519-dalek` 从 `2.0` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版。升级后 `curve25519-dalek` 仅剩 5.1.0、`ed25519-dalek` / `ed25519` 各剩 3.0.0 ⇒ 连带消除 **3 组**版本分裂（族 A 16 → **13**，见 §1）。API 零源码改动（`ed25519-dalek` 2.2 / 3.0 的 `pub fn` 清单 diff 为空）。验证：`cargo check --workspace --all-targets --all-features` 通过；`E2EE_INTEROP=1 cargo nextest run -p synapse-common -p synapse-e2ee -p synapse-federation --all-features` = **1723 passed**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 36 → **33**（同口径，升级前 `HEAD 904d1512` 已漂移到 36 组）。 |
 | 2026-11-30 | **族 B（`rand` 三代）复核：7 组全部上游锁定，本地 0 组可消除**。实测本地 crate 索引：`opentelemetry_sdk` 直到最新 **0.33.1** 的 manifest 仍是 `rand ^0.9`，因此旧版「把直连 `rand` 统一到 0.10」**不能消除 0.9**（直连侧走了，opentelemetry_sdk 仍把它拉回），组数不变，属无收益迁移 ⇒ 撤回该建议。0.8 分支仍卡 `sqlx 0.9`（MSRV 1.94）与 `rsa 0.10`（rc）；0.10 分支由 `vodozemac 0.11` 固定。连带 `rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 均随 0.9 分支一起等 opentelemetry_sdk。§3.2 与 §4「最高杠杆本地动作」已同步改写。 |
+| 2026-12-03 | **BE-21 收口：把「版本分裂组数」冻结成 CI 棘轮，防新增而不是强行迁移**。实测 `cargo tree -d --workspace --locked` = 42 个 crate 名 / 27 个多版本名 / **31 个分裂组** / 15 个同版本多来源，与 2026-11-30 完全一致（剩余 31 组全部被上游硬锁：`sqlx 0.8`、`rsa 0.9`、`vodozemac 0.11`、`opentelemetry_sdk`）。新增 `scripts/ci/check_duplicate_deps_ratchet.py` + baseline `scripts/ci/duplicate_deps_baseline`（31），接入 `ci.yml` 的 Security Audit job：`current > baseline` 判红（新增分裂），`current < baseline` 也判红（要求 `--update` 收紧）。红绿双向验证：baseline 临时改 30 → EXIT=1 并打印逐组清单；`--update` 回 31 → EXIT=0。 |
 | 2026-11-30 | **族 C 治理：`config 0.14 → =0.15.22`，消除 `hashlink`、`nom` 共 2 组分裂，`ahash 0.8.12` 整包退出**。`synapse-common` 直连的 `config` 精确锁到 `=0.15.22`（`0.15.23+` 会把 `yaml-rust2` 升到 0.11 → `hashlink 0.11` → 新增 `hashbrown 0.16`，反而多一组）。`yaml-rust2 0.8.1 → 0.10.4` 使 `hashlink ^0.10` 与 `sqlx-core` 收敛；`config 0.15` 改用 `winnow`，`nom 7.1.3` 退出（树中只剩 `nom 8`）；`ahash` 随 `hashlink 0.8.4` 打开的 `hashbrown 0.14` 默认哈希实现一并消失。`Cargo.lock` **4 个包删除、0 个新增**。验证：`cargo check --workspace --all-targets --all-features` 通过；`synapse-common` **1027** 项测试全绿；`docker/config/homeserver.yaml` 经 `config` 0.14.1 与 0.15.22 解析的 JSON **逐字节一致**；`cargo deny --offline check advisories` = `advisories ok`。版本分裂组数 33 → **31**（族 C 4 → 3、族数 11 → 10）。 |

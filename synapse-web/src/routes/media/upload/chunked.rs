@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Narrow a client-supplied `i64` to the `i32` the service uses.
+///
+/// A bare `as i32` silently wraps: `chunk_index=4294967296` became `0`, which
+/// then overwrote the first chunk instead of being rejected. Both fields are
+/// client-controlled, so an out-of-range value is a 400, not a truncation.
+fn narrow_i32(value: i64, field: &str) -> Result<i32, ApiError> {
+    i32::try_from(value).map_err(|_| ApiError::bad_request(format!("{field} {value} is out of range")))
+}
+
 // ---------------------------------------------------------------------------
 // Chunked upload handlers
 // ---------------------------------------------------------------------------
@@ -48,7 +57,7 @@ pub(crate) async fn chunked_upload_start(
     let filename = body.filename.as_deref();
     let content_type = body.content_type.as_deref();
     let total_size = body.total_size;
-    let total_chunks = body.total_chunks.unwrap_or(1) as i32;
+    let total_chunks = narrow_i32(body.total_chunks.unwrap_or(1), "total_chunks")?;
 
     if total_chunks < 1 {
         return Err(ApiError::bad_request("total_chunks must be at least 1".to_string()));
@@ -92,8 +101,8 @@ pub(crate) async fn chunked_upload_chunk(
 
     let request = synapse_services::media::chunked_upload::ChunkUploadRequest {
         upload_id: Some(query.upload_id),
-        chunk_index: query.chunk_index as i32,
-        total_chunks: query.total_chunks.unwrap_or(1) as i32,
+        chunk_index: narrow_i32(query.chunk_index, "chunk_index")?,
+        total_chunks: narrow_i32(query.total_chunks.unwrap_or(1), "total_chunks")?,
         chunk_data: body.to_vec(),
         filename: query.filename,
         content_type,

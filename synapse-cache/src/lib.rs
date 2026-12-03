@@ -48,6 +48,9 @@ pub mod manager;
 /// Redis-backed cache implementations.
 pub mod remote;
 
+/// 纯缓存写失败的统一承接（fail-open 且可观测）。
+pub(crate) mod best_effort;
+
 pub use circuit_breaker::{CircuitBreaker, CircuitBreakerMetrics, CircuitState};
 pub use error::{CacheConfig, CacheError, DegradationMetrics};
 pub use federation_signature_cache::{

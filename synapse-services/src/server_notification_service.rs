@@ -70,8 +70,8 @@ impl ServerNotificationService {
 
     /// See [`list_active_notifications`].
     #[instrument(skip(self))]
-    pub async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError> {
-        self.storage.list_active_notifications().await
+    pub async fn list_active_notifications(&self, limit: i64) -> Result<Vec<ServerNotification>, ApiError> {
+        self.storage.list_active_notifications(limit).await
     }
 
     /// See [`get_user_notification_setting`].
@@ -479,7 +479,7 @@ mod tests {
             Ok(self.notifications.lock().await.get(&notification_id).cloned())
         }
 
-        async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError> {
+        async fn list_active_notifications(&self, _limit: i64) -> Result<Vec<ServerNotification>, ApiError> {
             Ok(self.notifications.lock().await.values().filter(|n| n.is_enabled).cloned().collect())
         }
 
@@ -781,7 +781,7 @@ mod tests {
             .unwrap();
 
         service.deactivate_notification(n2.id).await.unwrap();
-        let active = service.list_active_notifications().await.unwrap();
+        let active = service.list_active_notifications(100).await.unwrap();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, n1.id);
 

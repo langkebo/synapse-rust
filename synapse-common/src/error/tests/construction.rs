@@ -244,6 +244,32 @@ fn test_api_error_internal_with_context_omits_inner_error() {
     assert!(!err.message.contains("boom"), "底层错误不应进入 message");
 }
 
+/// N3: the whole point of `cause` is that it is `#[serde(skip)]` — the raw
+/// underlying error may be logged and recovered via `Error::source()`, but it
+/// must never appear in the message or in the serialised response body.
+#[test]
+fn internal_with_cause_never_serialises_the_cause() {
+    #[derive(Debug)]
+    struct Boom;
+    impl std::fmt::Display for Boom {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "relation \"room_account_data\" does not exist")
+        }
+    }
+    impl std::error::Error for Boom {}
+
+    let err = ApiError::internal_with_cause("Failed to get room account data", Boom);
+    assert_eq!(err.message, "Internal error: Failed to get room account data");
+    assert!(!err.message.contains("does not exist"), "cause must stay out of message");
+
+    let json = serde_json::to_string(&err).expect("ApiError must serialise");
+    assert!(!json.contains("does not exist"), "cause must never reach the response body; got: {json}");
+    assert!(
+        json.contains("Failed to get room account data"),
+        "the operation context should remain visible for the client; got: {json}"
+    );
+}
+
 #[test]
 fn test_map_database_macro_expands() {
     use std::error::Error as _;

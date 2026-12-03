@@ -3,6 +3,7 @@
 //! 仍是 `service` 的子模块，`use super::*` 语义不变。
 
 use super::*;
+use crate::room::join_rules::extract_allowed_join_rooms;
 
 // ── user_server_name ───────────────────────────────────────────
 

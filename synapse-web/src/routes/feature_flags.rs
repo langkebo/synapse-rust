@@ -125,7 +125,7 @@ pub async fn list_feature_flags(
     let filters = FeatureFlagFilters {
         target_scope: query.target_scope,
         status: query.status,
-        limit: query.limit.unwrap_or(50).clamp(1, 200),
+        limit: synapse_common::pagination::clamp_page_limit(query.limit, 50, 200),
         cursor_updated_ts: cursor.map(|(updated_ts, _)| updated_ts),
         cursor_flag_key: cursor.map(|(_, flag_key)| flag_key.to_string()),
     };
@@ -133,7 +133,7 @@ pub async fn list_feature_flags(
     let next_batch = flags
         .last()
         .map(|flag| encode_feature_flag_cursor(flag.updated_ts, &flag.flag_key))
-        .filter(|_| flags.len() as i64 == query.limit.unwrap_or(50).clamp(1, 200));
+        .filter(|_| flags.len() as i64 == synapse_common::pagination::clamp_page_limit(query.limit, 50, 200));
     Ok(Json(FeatureFlagListResponse { flags, total, next_batch }))
 }
 

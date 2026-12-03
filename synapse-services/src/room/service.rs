@@ -191,12 +191,11 @@ pub struct RoomService {
 }
 
 impl RoomService {
-    /// See [`new`].
-    #[allow(
-        clippy::expect_used,
-        reason = "RoomService wiring contract: event_reader/writer are required and set by the container"
-    )]
-    pub fn new(config: RoomServiceConfig) -> Self {
+    /// See [`new`]. Errors when a required event reader/writer is missing.
+    pub fn new(config: RoomServiceConfig) -> Result<Self, ApiError> {
+        let event_reader = config.event_reader.clone().ok_or_else(|| ApiError::internal("event_reader required"))?;
+        let event_writer = config.event_writer.clone().ok_or_else(|| ApiError::internal("event_writer required"))?;
+
         // Build shared infrastructure FIRST so its handles can be cloned into
         // MembershipService/MessagingService. Values are supplied once here and
         // immutable thereafter.
@@ -214,8 +213,8 @@ impl RoomService {
         let membership_cfg = MembershipServiceConfig {
             member_storage: config.member_storage.clone(),
             room_storage: config.room_storage.clone(),
-            event_reader: config.event_reader.clone().expect("event_reader required"),
-            event_writer: config.event_writer.clone().expect("event_writer required"),
+            event_reader: event_reader.clone(),
+            event_writer: event_writer.clone(),
             user_storage: config.user_storage.clone(),
             room_auth: config.room_auth.clone(),
             server_name: config.server_name.clone(),
@@ -236,8 +235,8 @@ impl RoomService {
         let membership = MembershipService::new(membership_cfg);
 
         let messaging_cfg = MessagingServiceConfig {
-            event_reader: config.event_reader.clone().expect("event_reader required"),
-            event_writer: config.event_writer.clone().expect("event_writer required"),
+            event_reader: event_reader.clone(),
+            event_writer: event_writer.clone(),
             room_storage: config.room_storage.clone(),
             member_storage: config.member_storage.clone(),
             server_name: config.server_name.clone(),
@@ -259,8 +258,8 @@ impl RoomService {
         let state_cfg = RoomStateServiceConfig {
             room_storage: config.room_storage.clone(),
             member_storage: config.member_storage.clone(),
-            event_reader: config.event_reader.clone().expect("event_reader required"),
-            event_writer: config.event_writer.clone().expect("event_writer required"),
+            event_reader: event_reader.clone(),
+            event_writer: event_writer.clone(),
             room_tag_storage: config.room_tag_storage.clone(),
             user_storage: config.user_storage.clone(),
             server_name: config.server_name.clone(),
@@ -270,8 +269,8 @@ impl RoomService {
         let lifecycle_cfg = LifecycleServiceConfig {
             room_storage: config.room_storage.clone(),
             member_storage: config.member_storage.clone(),
-            event_reader: config.event_reader.clone().expect("event_reader required"),
-            event_writer: config.event_writer.clone().expect("event_writer required"),
+            event_reader: event_reader.clone(),
+            event_writer: event_writer.clone(),
             user_storage: config.user_storage.clone(),
             validator: config.validator.clone(),
             server_name: config.server_name.clone(),
@@ -285,7 +284,7 @@ impl RoomService {
         };
         let lifecycle = LifecycleService::new(lifecycle_cfg);
 
-        Self {
+        Ok(Self {
             membership,
             messaging,
             state,
@@ -300,8 +299,8 @@ impl RoomService {
             task_queue: config.task_queue,
             infra,
             sticky_event_storage: config.sticky_event_storage,
-            event_reader: config.event_reader.clone().expect("event_reader required"),
-        }
+            event_reader: event_reader.clone(),
+        })
     }
 
     /// See [`room_summary_service`].
@@ -782,7 +781,7 @@ impl RoomService {
         // Anti-loop: never re-broadcast a change that originated from a federated peer.
         // 入站 EDU 用远端裸 origin 作 `user_id`（无 `:` ⇒ `next_back()` 取整串），本地
         // 用户是 `@u:server`；这是**唯一**的反环判断，删掉后两个服务器会互相转发。
-        let sender_server = user_id.split(':').next_back().unwrap_or(user_id);
+        let sender_server = synapse_common::types::mxid_server_segment(user_id);
         if sender_server != self.server_name {
             tracing::debug!(
                 room_id = %room_id,

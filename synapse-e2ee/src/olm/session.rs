@@ -103,7 +103,7 @@ impl OlmSessionManager {
 
         let mut session = account
             .create_outbound_session(session_config, their_identity_key, their_one_time_key)
-            .map_err(|e| ApiError::internal(format!("Failed to create outbound session: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to create outbound session", e))?;
 
         let session_id = session.session_id();
 
@@ -176,7 +176,7 @@ impl OlmSessionManager {
         let message = entry
             .session
             .encrypt(plaintext.as_bytes())
-            .map_err(|e| ApiError::internal(format!("Failed to encrypt: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to encrypt", e))?;
 
         entry.dirty = true;
 

@@ -354,6 +354,19 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
         Ok(result)
     }
 
+    async fn get_members_page(
+        &self,
+        room_id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<crate::room_summary::RoomSummaryMember>, sqlx::Error> {
+        let members = self.members.read().await;
+        let mut result: Vec<_> =
+            members.iter().filter(|((rid, _), _)| rid == room_id).map(|(_, m)| m.clone()).collect();
+        result.sort_by(|a, b| b.is_hero.cmp(&a.is_hero).then_with(|| a.user_id.cmp(&b.user_id)));
+        Ok(result.into_iter().skip(offset.max(0) as usize).take(limit.max(0) as usize).collect())
+    }
+
     async fn set_state(
         &self,
         room_id: &str,

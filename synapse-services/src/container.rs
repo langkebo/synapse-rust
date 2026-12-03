@@ -522,7 +522,7 @@ impl ServiceContainer {
             // enforcement share one registry.
             admin.modules.module_service.clone(),
             worker_event_sink,
-        );
+        )?;
 
         // SSO — needs pool, config
         let sso = wiring::SsoServices::new(pool, config);

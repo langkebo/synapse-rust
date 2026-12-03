@@ -37,10 +37,6 @@ impl InMemoryAccessTokenStore {
             },
         );
     }
-
-    fn hash_token(token: &str) -> String {
-        synapse_common::crypto::hash_token(token)
-    }
 }
 
 #[async_trait::async_trait]
@@ -74,7 +70,7 @@ impl AccessTokenStoreApi for InMemoryAccessTokenStore {
         expires_at: Option<i64>,
     ) -> Result<AccessToken, sqlx::Error> {
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let token_hash = Self::hash_token(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let access_token = AccessToken {
             id,
             token_hash,
@@ -93,7 +89,7 @@ impl AccessTokenStoreApi for InMemoryAccessTokenStore {
     }
 
     async fn delete_token(&self, token: &str) -> Result<(), sqlx::Error> {
-        let hash = Self::hash_token(token);
+        let hash = synapse_common::crypto::hash_token(token);
         let mut tokens = self.tokens.write().await;
         for t in tokens.values_mut() {
             if t.token_hash == hash {
@@ -144,13 +140,13 @@ impl AccessTokenStoreApi for InMemoryAccessTokenStore {
     }
 
     async fn is_token_revoked(&self, token: &str) -> Result<bool, sqlx::Error> {
-        let hash = Self::hash_token(token);
+        let hash = synapse_common::crypto::hash_token(token);
         let tokens = self.tokens.read().await;
         Ok(tokens.values().any(|t| t.token_hash == hash && t.is_revoked))
     }
 
     async fn add_to_blacklist(&self, token: &str, _user_id: &str, _reason: Option<&str>) -> Result<(), sqlx::Error> {
-        let hash = Self::hash_token(token);
+        let hash = synapse_common::crypto::hash_token(token);
         let mut blacklist = self.blacklist.write().await;
         blacklist.insert(hash);
         Ok(())
@@ -168,7 +164,7 @@ impl AccessTokenStoreApi for InMemoryAccessTokenStore {
     }
 
     async fn is_in_blacklist(&self, token: &str) -> Result<bool, sqlx::Error> {
-        let hash = Self::hash_token(token);
+        let hash = synapse_common::crypto::hash_token(token);
         let blacklist = self.blacklist.read().await;
         Ok(blacklist.contains(&hash))
     }

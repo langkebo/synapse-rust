@@ -131,14 +131,32 @@ impl ChunkedUploadService {
             return Err(ApiError::bad_request(format!("Upload is in {} state", progress.status)));
         }
 
+        // `total_chunks` from the progress row is authoritative: an upload resumed
+        // with an `upload_id` must not be able to widen (or narrow) the range it
+        // declared at `start`. A negative index used to reach `chunk_index` in the
+        // unique key, and an index past the end made an upload "complete" with the
+        // real last chunk missing.
+        if request.chunk_index < 0 || request.chunk_index >= progress.total_chunks {
+            return Err(ApiError::bad_request(format!(
+                "chunk_index {} out of range for an upload of {} chunks",
+                request.chunk_index, progress.total_chunks
+            )));
+        }
+
         let now = current_timestamp_millis();
         let chunk_size = request.chunk_data.len() as i64;
 
         // FUNC-06: the declared total is a hard ceiling, not a hint. A client that
         // streams past it would otherwise hold the excess on disk until completion,
         // so the offending chunk is refused and the session is closed.
+        //
+        // A retry of an already stored `chunk_index` replaces that chunk, so the
+        // projected total subtracts its old size first. Adding blindly rejected a
+        // legitimate re-upload once the upload had reached its declared size.
+        let already_stored = self.storage.stored_chunk_size(&upload_id, request.chunk_index).await?.unwrap_or(0);
         let declared_total = progress.total_size.unwrap_or(self.max_file_size as i64);
-        if progress.uploaded_size + chunk_size > declared_total {
+        let projected_size = progress.uploaded_size - already_stored + chunk_size;
+        if projected_size > declared_total {
             self.storage.delete_upload(&upload_id).await?;
             return Err(ApiError::too_large(format!(
                 "Chunk would exceed declared total size {declared_total} (already uploaded {})",
@@ -146,7 +164,8 @@ impl ChunkedUploadService {
             )));
         }
 
-        self.storage
+        let progress = self
+            .storage
             .store_chunk(StoreUploadChunkRequest {
                 upload_id: upload_id.clone(),
                 chunk_index: request.chunk_index,
@@ -155,9 +174,6 @@ impl ChunkedUploadService {
                 created_ts: now,
             })
             .await?;
-        self.storage.increment_upload_progress(&upload_id, chunk_size, now).await?;
-
-        let progress = self.get_progress(&upload_id).await?;
 
         debug!(
             "Uploaded chunk {} for upload {}, progress: {}/{}",
@@ -220,21 +236,36 @@ impl ChunkedUploadService {
         }
 
         // Ask for one row past the declared count: a fuller result can only come from
-        // rows written out of band, and silently dropping them would reassemble a
-        // truncated file.
+        // rows written out of band. A **short** result is just as broken as a long
+        // one — trusting `status == "complete"` alone used to reassemble a truncated
+        // file when an index was never sent — so the count must match exactly.
         let chunk_rows = self.storage.load_chunk_data(upload_id, i64::from(progress.total_chunks) + 1).await?;
-        if chunk_rows.len() as i64 > i64::from(progress.total_chunks) {
-            return Err(ApiError::internal(format!(
-                "Upload {upload_id} holds {} chunk rows but declared {}",
-                chunk_rows.len(),
-                progress.total_chunks
-            )));
+        if chunk_rows.len() as i64 != i64::from(progress.total_chunks) {
+            return Err(ApiError::internal_with_cause(
+                "Upload chunk count does not match the declared total",
+                std::io::Error::other(format!(
+                    "upload {upload_id} holds {} chunk rows but declared {}",
+                    chunk_rows.len(),
+                    progress.total_chunks
+                )),
+            ));
         }
 
         // PERF-14: decide the size from the chunk lengths, before anything is
         // concatenated. The ceiling used to be checked on the assembled buffer, so
         // an oversized upload was fully materialised before being rejected.
         let total_size = Self::checked_chunk_total(&chunk_rows, self.max_file_size)?;
+
+        // The declared size is part of the upload contract. Without this check a
+        // client could declare one size, send a different amount of data, and the
+        // mismatch would go unnoticed all the way into the media repository.
+        if let Some(declared_total) = progress.total_size {
+            if total_size as i64 != declared_total {
+                return Err(ApiError::bad_request(format!(
+                    "Upload {upload_id} reassembled to {total_size} bytes but declared {declared_total}"
+                )));
+            }
+        }
 
         let mut combined_data = Vec::with_capacity(total_size);
         for chunk_data in chunk_rows {

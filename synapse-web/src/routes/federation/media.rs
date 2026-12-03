@@ -2,8 +2,11 @@ use crate::routes::context::FederationContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{MediaId, ServerName};
-use axum::{extract::State, response::IntoResponse};
+use axum::body::Body;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
 use synapse_common::*;
+use tokio_util::io::ReaderStream;
 
 /// Query parameters accepted by [`media_thumbnail`].
 #[derive(Debug, Default, serde::Deserialize)]
@@ -32,14 +35,14 @@ fn parse_federation_query_i64(raw: Option<&str>, key: &str, default: i64) -> Res
 pub(super) async fn media_download(
     State(ctx): State<FederationContext>,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     validate_federation_media_server_name(&ctx, &server_name)?;
 
-    let content = ctx.media_service.download_media(&server_name, &media_id).await?;
-    let content_type = federation_guess_content_type(&media_id, &content).to_string();
-    let headers = federation_media_response_headers(content_type, content.len());
+    // BE-16: 复用统一的流式接口，文件边读边转发，不再整份读入内存。
+    let payload = ctx.media_domain_service.download_media_stream(&server_name, &media_id, None).await?;
+    let headers = federation_media_response_headers(payload.headers.content_type, payload.headers.content_length);
 
-    Ok((headers, content))
+    Ok((headers, Body::from_stream(ReaderStream::new(payload.file))).into_response())
 }
 
 /// See [`media_thumbnail`].

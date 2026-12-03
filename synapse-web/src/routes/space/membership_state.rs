@@ -13,7 +13,7 @@ pub(super) async fn get_space_members(
     auth_user: OptionalAuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
     with_visible_space(ctx, space_id.to_string(), auth_user, |ctx, space, _auth_user| async move {
-        let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+        let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1000);
         let cursor = query.from.as_deref().and_then(decode_space_member_cursor);
 
         let members: Vec<synapse_services::room::space::SpaceMember> = ctx
@@ -50,7 +50,7 @@ pub(super) async fn get_space_rooms(
     auth_user: OptionalAuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
     with_visible_space(ctx, space_id.to_string(), auth_user, |ctx, space, _auth_user| async move {
-        let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+        let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1000);
         let cursor = query.from.as_deref().and_then(decode_space_child_cursor);
 
         let children: Vec<synapse_services::room::space::SpaceChild> = ctx

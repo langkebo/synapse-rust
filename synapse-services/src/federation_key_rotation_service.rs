@@ -46,7 +46,7 @@ impl FederationKeyRotationService {
         self.manager
             .revoke_key(key_id, reason)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to revoke key: {e}")))
+            .map_err(|e| ApiError::internal_with_boxed_cause("Failed to revoke key", e))
     }
 
     /// See [`set_rotation_enabled`].

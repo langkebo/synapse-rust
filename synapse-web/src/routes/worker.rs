@@ -567,7 +567,7 @@ pub async fn get_statistics(
     _admin_user: AdminUser,
     MatrixQuery(query): MatrixQuery<QueryLimit>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit: i64 = query.limit.unwrap_or(100).clamp(1, 1000);
+    let limit: i64 = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1000);
     let stats = ctx.worker_manager.get_statistics(limit).await?;
 
     Ok(Json(stats))

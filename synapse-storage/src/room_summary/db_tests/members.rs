@@ -444,3 +444,89 @@ async fn test_get_members_empty_room() {
 
     cleanup_summary_data(&pool, &suffix).await;
 }
+
+// ── get_members_page（BE-02）────────────────────────────────────
+
+#[tokio::test]
+async fn test_get_members_page_applies_limit_and_offset() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = make_suffix();
+    let room_id = format!("!rs_gmp_{suffix}:localhost");
+    let u1 = format!("@rs_gmp1_{suffix}:localhost");
+    let u2 = format!("@rs_gmp2_{suffix}:localhost");
+    let u3 = format!("@rs_gmp3_{suffix}:localhost");
+    cleanup_summary_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+    ensure_test_user(&pool, &u1).await;
+    ensure_test_user(&pool, &u2).await;
+    ensure_test_user(&pool, &u3).await;
+
+    let storage = RoomSummaryStorage::new(&pool);
+    storage
+        .create_summary(CreateRoomSummaryRequest {
+            room_id: room_id.clone(),
+            room_type: None,
+            name: None,
+            topic: None,
+            avatar_url: None,
+            canonical_alias: None,
+            join_rule: None,
+            history_visibility: None,
+            guest_access: None,
+            is_direct: None,
+            is_space: None,
+        })
+        .await
+        .unwrap();
+
+    storage
+        .add_members_batch(
+            &room_id,
+            vec![
+                CreateSummaryMemberRequest {
+                    room_id: room_id.clone(),
+                    user_id: u1.clone(),
+                    display_name: None,
+                    avatar_url: None,
+                    membership: "join".to_string(),
+                    is_hero: Some(false),
+                    last_active_ts: None,
+                },
+                CreateSummaryMemberRequest {
+                    room_id: room_id.clone(),
+                    user_id: u2.clone(),
+                    display_name: None,
+                    avatar_url: None,
+                    membership: "join".to_string(),
+                    is_hero: Some(true),
+                    last_active_ts: None,
+                },
+                CreateSummaryMemberRequest {
+                    room_id: room_id.clone(),
+                    user_id: u3.clone(),
+                    display_name: None,
+                    avatar_url: None,
+                    membership: "join".to_string(),
+                    is_hero: Some(false),
+                    last_active_ts: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+    // 排序为 `is_hero DESC, user_id`：u2（hero）→ u1 → u3。
+    // 第一页只取 2 条：修复前该查询无 LIMIT，会返回全部 3 条。
+    let first_page = storage.get_members_page(&room_id, 2, 0).await.unwrap();
+    assert_eq!(first_page.iter().map(|m| m.user_id.as_str()).collect::<Vec<_>>(), vec![u2.as_str(), u1.as_str()]);
+
+    // 偏移 1 后取 2 条：u1 → u3，验证 OFFSET 生效。
+    let second_page = storage.get_members_page(&room_id, 2, 1).await.unwrap();
+    assert_eq!(second_page.iter().map(|m| m.user_id.as_str()).collect::<Vec<_>>(), vec![u1.as_str(), u3.as_str()]);
+
+    // 偏移超过总数返回空，而不是回退成全量。
+    let beyond = storage.get_members_page(&room_id, 2, 100).await.unwrap();
+    assert!(beyond.is_empty());
+
+    cleanup_summary_data(&pool, &suffix).await;
+}

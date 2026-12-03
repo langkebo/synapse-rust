@@ -165,6 +165,7 @@ GET	/_matrix/vendor/v1/rooms/{room_id}/event_perspective	ignore	vendor-open	Even
 GET	/_matrix/vendor/v1/rooms/{room_id}/members/recent	ignore	vendor-open	RoomMembersRecentQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/message_queue	reject	already-deny	MessageQueueQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/notifications	ignore	manual-deserialize	RoomNotificationsQuery	hand-written Deserialize impl; a serde attribute would not apply
+GET	/_matrix/vendor/v1/rooms/{room_id}/summary/members	reject	internal-strict	MembersPageQuery	BE-02 分页参数（limit/from）只有本项目客户端调用，无外部消费方，未知参数按调用方 bug 拒绝
 GET	/_matrix/vendor/v1/rooms/{room_id}/sync	ignore	compat-alias	RoomSyncQueryDto	RoomSyncQueryDto keeps the timeout_ms back-compat alias
 GET	/_matrix/vendor/v1/rooms/{room_id}/threads/search	ignore	vendor-open	SearchQuery
 GET	/_matrix/vendor/v1/rooms/{room_id}/timeline	ignore	vendor-open	RoomTimelineQuery
@@ -205,6 +206,7 @@ GET	/_synapse/admin/v1/modules	reject	already-deny	ListQuery
 GET	/_synapse/admin/v1/modules/logs/{module_name}	reject	already-deny	ListQuery
 GET	/_synapse/admin/v1/modules/spam_check/sender/{sender}	reject	already-deny	ListQuery
 GET	/_synapse/admin/v1/notifications	reject	already-deny	NotificationQuery
+GET	/_synapse/admin/v1/notifications/active	reject	already-deny	ActiveNotificationQuery
 POST	/_synapse/admin/v1/purge_media_cache	ignore	upstream-admin-parity	PurgeMediaCacheQuery
 POST	/_synapse/admin/v1/push/cleanup	reject	already-deny	CleanupQuery
 POST	/_synapse/admin/v1/push/process	reject	already-deny	ProcessQueueQuery

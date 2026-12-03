@@ -35,6 +35,7 @@ pub fn build_router(app_state: AppState, config: &Config) -> Router {
             .server
             .long_poll_request_timeout_secs
             .unwrap_or(synapse_common::config::server::DEFAULT_LONG_POLL_REQUEST_TIMEOUT_SECS),
+        sync_max_secs: config.performance.sync_max_timeout_ms.div_ceil(1000).max(1),
     };
 
     // W-F: make the worker type's declared route prefixes executable.

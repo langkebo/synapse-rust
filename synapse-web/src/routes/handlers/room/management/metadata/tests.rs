@@ -1,4 +1,5 @@
-use super::{parse_bool_query_value, parse_u64_query_value, RoomRetentionPolicyRequest};
+use super::helpers::{parse_bool_query_value, parse_u64_query_value};
+use super::RoomRetentionPolicyRequest;
 
 #[test]
 fn test_room_sync_parse_u64_query_value_accepts_decimal_string() {

@@ -20,6 +20,9 @@ use synapse_services::admin_user_service::{decode_user_cursor, encode_user_curso
 use synapse_services::user_service::User as AdminUserRecord;
 use validator::Validate;
 
+mod helpers;
+use helpers::resolve_user;
+
 /// Request body for [`set_admin`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,10 +173,6 @@ pub struct CreateUpdateUserRequest {
     #[validate(length(min = 8, max = 512))]
     /// The `password` field.
     pub password: Option<String>,
-}
-
-async fn resolve_user(ctx: &AdminContext, identifier: &str) -> Result<AdminUserRecord, ApiError> {
-    ctx.user_service.get_user_or_not_found(identifier).await
 }
 
 // Moved to admin/mod.rs
@@ -550,7 +549,8 @@ pub async fn get_user_rooms_admin(
 ) -> Result<Json<Value>, ApiError> {
     let user = resolve_user(&ctx, &user_id).await?;
 
-    let limit = params.limit.as_deref().and_then(|v| v.parse().ok()).unwrap_or(100).clamp(1, 500);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(params.limit.as_deref().and_then(|v| v.parse().ok()), 100, 500);
     let from = params.from.as_deref();
 
     let room_ids = ctx.admin_user_service.get_user_rooms_paginated(&user.user_id, limit, from).await?;

@@ -112,21 +112,10 @@ impl MediaService {
             UploadPayload::Spooled { path, .. } => Some(SpooledTempFileGuard(Some(path.clone()))),
             UploadPayload::Buffered(_) => None,
         };
-        let extension = Self::get_extension_from_content_type(content_type);
-        let file_name = if let Some(fname) = filename {
-            let safe: String = fname
-                .chars()
-                .filter(|c: &char| !c.is_control() && *c != '\0' && *c != '/' && *c != '\\')
-                .take(200)
-                .collect::<String>();
-            if safe.is_empty() {
-                format!("{media_id}.{extension}")
-            } else {
-                format!("{media_id}_{safe}")
-            }
-        } else {
-            format!("{media_id}.{extension}")
-        };
+        // BE-03：磁盘文件名固定为 `media_id`，下载路径因此可以 O(1) 定位，
+        // 不必再 `read_dir` 反查 `{media_id}.{ext}` / `{media_id}_{original}`。
+        // 原始文件名与 content-type 只保留在元数据表和响应头里。
+        let file_name = media_id.to_string();
         let file_path = self.media_path.join(&file_name);
         let media_path_display = self.media_path.display().to_string();
 
@@ -158,7 +147,7 @@ impl MediaService {
                 tokio::task::spawn_blocking(move || synapse_common::content_hash_file(&path))
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Hash task panicked", e))?
-                    .map_err(|e| ApiError::internal(format!("Failed to hash uploaded content: {e}")))?
+                    .map_err(|e| ApiError::internal_with_cause("Failed to hash uploaded content", e))?
             }
         };
         let hash_quarantined = match &self.admin_media_storage {
@@ -229,6 +218,10 @@ impl MediaService {
         if let Some(guard) = spooled_guard.as_mut() {
             guard.disarm();
         }
+
+        // 上传前的重复检查会把 media_id 记进负缓存；落盘成功必须立即清除，
+        // 否则刚写完的文件会在 TTL 内被自己的负缓存挡住。
+        self.forget_negative(media_id).await;
 
         ::tracing::info!(
             media_id = %media_id,

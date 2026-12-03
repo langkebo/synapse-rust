@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use synapse_common::types::DeviceId;
 use synapse_common::ApiError;
+use tracing::instrument;
 
 use super::backup::*;
 use super::devices::*;
@@ -62,6 +63,9 @@ pub fn create_e2ee_router(state: AppState) -> Router<AppState> {
 }
 
 #[axum::debug_handler]
+/// BE-18：E2EE 写路径的请求级 span（设备 `device_id` 在函数体内才解析出来，
+/// 故只记 `user_id`；设备侧的 `device_id` 由下游 span 补）。
+#[instrument(skip_all, fields(user_id = %auth_user.user_id), level = "debug")]
 async fn upload_keys(
     State(ctx): State<DeviceContext>,
     auth_user: AuthenticatedUser,

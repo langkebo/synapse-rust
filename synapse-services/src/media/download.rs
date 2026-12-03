@@ -39,11 +39,12 @@ impl MediaDomainService {
             if e.kind() == std::io::ErrorKind::NotFound {
                 ApiError::not_found("Media not found".to_string())
             } else {
-                ApiError::internal(format!("Failed to open media file: {e}"))
+                ApiError::internal_with_cause("Failed to open media file", e)
             }
         })?;
 
-        let content_length = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+        let content_length =
+            file.metadata().await.map_err(|e| ApiError::internal_with_cause("Failed to stat media file", e))?.len();
 
         let metadata = self.media_service.get_media_metadata(server_name, media_id).await.unwrap_or(Value::Null);
 
@@ -66,7 +67,9 @@ impl MediaDomainService {
             let mut prefix = vec![0u8; 1024];
             let n = file_for_detection.read(&mut prefix).await.unwrap_or(0);
             prefix.truncate(n);
-            let _ = file_for_detection.seek(SeekFrom::Start(0)).await;
+            if let Err(e) = file_for_detection.seek(SeekFrom::Start(0)).await {
+                tracing::debug!(error = %e, "failed to seek media file after type detection; reopening anyway");
+            }
 
             guess_content_type(stored_filename.as_deref().unwrap_or(media_id), &prefix).to_string()
         };
@@ -81,7 +84,7 @@ impl MediaDomainService {
             if e.kind() == std::io::ErrorKind::NotFound {
                 ApiError::not_found("Media not found".to_string())
             } else {
-                ApiError::internal(format!("Failed to reopen media file for streaming: {e}"))
+                ApiError::internal_with_cause("Failed to reopen media file for streaming", e)
             }
         })?;
 
@@ -115,7 +118,7 @@ impl MediaDomainService {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     ApiError::not_found("Media not found".to_string())
                 } else {
-                    ApiError::internal(format!("Failed to stat media file: {e}"))
+                    ApiError::internal_with_cause("Failed to stat media file", e)
                 }
             })?
             .len() as usize;

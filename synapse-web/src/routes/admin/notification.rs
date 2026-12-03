@@ -221,7 +221,7 @@ pub async fn list_notifications(
     MatrixQuery(query): MatrixQuery<NotificationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     // S5 同族：只 `.min(100)` 会让 `?limit=-1` 下推成负 LIMIT（PostgreSQL 报错 ⇒ 500）。
-    let limit = query.limit.unwrap_or(50).clamp(1, 100) as i64;
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit.map(|v| v as i64), 50, 100);
     let cursor = decode_server_notification_cursor(query.from.as_deref());
 
     if query.from.is_some() && cursor.is_none() {
@@ -326,14 +326,27 @@ pub async fn deactivate_notification(
     Ok(Json(json!({ "is_enabled": false })))
 }
 
+/// Query parameters for [`list_active_notifications`].
+#[cfg(feature = "server-notifications")]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveNotificationQuery {
+    /// The `limit` field.
+    pub limit: Option<usize>,
+}
+
 /// See [`list_active_notifications`].
 #[cfg(feature = "server-notifications")]
 #[axum::debug_handler]
 pub async fn list_active_notifications(
     _admin: AdminUser,
     State(ctx): State<AdminContext>,
+    MatrixQuery(query): MatrixQuery<ActiveNotificationQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let notifications = ctx.server_notification_service.list_active_notifications().await?;
+    // BE-24: 与兄弟列表端点一致的上下限；`?limit=-1` 不能下推成负 LIMIT。
+    // 响应保持文档化的裸数组契约（`docs/sdk/admin.md`），因此不引入游标。
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit.map(|v| v as i64), 50, 100);
+    let notifications = ctx.server_notification_service.list_active_notifications(limit).await?;
 
     Ok(Json(json!(notifications)))
 }
@@ -368,7 +381,7 @@ pub async fn get_server_notices(
     MatrixQuery(query): MatrixQuery<ServerNoticesQuery>,
 ) -> Result<Json<Value>, ApiError> {
     // S5 同族：负值必须夹到 1，否则 `LIMIT -1` 让查询报错（500）。
-    let limit = query.limit.unwrap_or(10).clamp(1, 50) as i64;
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit.map(|v| v as i64), 10, 50);
     let cursor = decode_notice_cursor(query.from.as_deref());
 
     let (notice_list, total, next_batch) =

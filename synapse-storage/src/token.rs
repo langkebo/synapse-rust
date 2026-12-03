@@ -118,7 +118,7 @@ impl AccessTokenStorage {
         expires_at: Option<i64>,
     ) -> Result<AccessToken, sqlx::Error> {
         let now = current_timestamp_millis();
-        let token_hash = Self::hash_token(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let row = sqlx::query_as!(
             AccessToken,
             r#"
@@ -149,7 +149,7 @@ impl AccessTokenStorage {
         expires_at: Option<i64>,
     ) -> Result<AccessToken, sqlx::Error> {
         let now = current_timestamp_millis();
-        let token_hash = Self::hash_token(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let row = sqlx::query_as!(
             AccessToken,
             r#"
@@ -170,22 +170,14 @@ impl AccessTokenStorage {
 
     /// See [`get_token`].
     pub async fn get_token(&self, token: &str) -> Result<Option<AccessToken>, sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
-        // PERF-01: resolve both the current (HMAC) and legacy hashes in a single
-        // round-trip. The UNIQUE constraint on token_hash means at most one row
-        // matches per hash; `ORDER BY (token_hash = $1) DESC` prefers the current
-        // hash over the legacy one when both happened to be stored.
+        let token_hash = synapse_common::crypto::hash_token(token);
         let row = sqlx::query_as!(
             AccessToken,
             r#"
             SELECT id as "id!", token_hash as "token_hash!", user_id as "user_id!", device_id as "device_id?", created_ts as "created_ts!", expires_at as "expires_at?", last_used_ts as "last_used_ts?", user_agent as "user_agent?", ip_address as "ip_address?", is_revoked as "is_revoked!"
-            FROM access_tokens WHERE token_hash IN ($1, $2) AND is_revoked = FALSE
-            ORDER BY (token_hash = $1) DESC
-            LIMIT 1
+            FROM access_tokens WHERE token_hash = $1 AND is_revoked = FALSE
             "#,
-            &token_hash,
-            &legacy_hash
+            &token_hash
         )
         .fetch_optional(&*self.pool)
         .await?;
@@ -234,14 +226,12 @@ impl AccessTokenStorage {
 
     /// See [`delete_token`].
     pub async fn delete_token(&self, token: &str) -> Result<(), sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         sqlx::query!(
             r#"
-            UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash IN ($1, $2) AND is_revoked = FALSE
+            UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash = $1 AND is_revoked = FALSE
             "#,
-            &token_hash,
-            &legacy_hash
+            &token_hash
         )
         .execute(&*self.pool)
         .await?;
@@ -306,17 +296,15 @@ impl AccessTokenStorage {
 
     /// See [`token_exists`].
     pub async fn token_exists(&self, token: &str) -> Result<bool, sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let result = sqlx::query_scalar!(
             r#"
             SELECT 1 AS "exists!"
             FROM access_tokens
-            WHERE token_hash IN ($1, $2) AND is_revoked = FALSE
+            WHERE token_hash = $1 AND is_revoked = FALSE
             LIMIT 1
             "#,
-            &token_hash,
-            &legacy_hash
+            &token_hash
         )
         .fetch_optional(&*self.pool)
         .await?;
@@ -325,17 +313,15 @@ impl AccessTokenStorage {
 
     /// See [`is_token_revoked`].
     pub async fn is_token_revoked(&self, token: &str) -> Result<bool, sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let result = sqlx::query_scalar!(
             r#"
             SELECT 1 AS "exists!"
             FROM access_tokens
-            WHERE token_hash IN ($1, $2) AND is_revoked = TRUE
+            WHERE token_hash = $1 AND is_revoked = TRUE
             LIMIT 1
             "#,
-            &token_hash,
-            &legacy_hash
+            &token_hash
         )
         .fetch_optional(&*self.pool)
         .await?;
@@ -344,10 +330,8 @@ impl AccessTokenStorage {
 
     /// See [`add_to_blacklist`].
     pub async fn add_to_blacklist(&self, token: &str, user_id: &str, reason: Option<&str>) -> Result<(), sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        self.add_hash_to_blacklist(&token_hash, user_id, reason).await?;
-        let legacy_hash = Self::hash_token_legacy(token);
-        self.add_hash_to_blacklist(&legacy_hash, user_id, reason).await
+        let token_hash = synapse_common::crypto::hash_token(token);
+        self.add_hash_to_blacklist(&token_hash, user_id, reason).await
     }
 
     /// See [`add_hash_to_blacklist`].
@@ -374,19 +358,17 @@ impl AccessTokenStorage {
 
     /// See [`is_in_blacklist`].
     pub async fn is_in_blacklist(&self, token: &str) -> Result<bool, sqlx::Error> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
         let now = current_timestamp_millis();
         let result = sqlx::query_scalar!(
             r#"
             SELECT 1 AS "exists!"
             FROM token_blacklist
-            WHERE token_hash IN ($1, $2)
-              AND (expires_at IS NULL OR expires_at = 0 OR expires_at > $3)
+            WHERE token_hash = $1
+              AND (expires_at IS NULL OR expires_at = 0 OR expires_at > $2)
             LIMIT 1
             "#,
             &token_hash,
-            &legacy_hash,
             now
         )
         .fetch_optional(&*self.pool)
@@ -424,14 +406,6 @@ impl AccessTokenStorage {
         .execute(&*self.pool)
         .await?;
         Ok(result.rows_affected())
-    }
-
-    fn hash_token(token: &str) -> String {
-        synapse_common::crypto::hash_token(token)
-    }
-
-    fn hash_token_legacy(token: &str) -> String {
-        synapse_common::crypto::hash_token_legacy(token)
     }
 }
 

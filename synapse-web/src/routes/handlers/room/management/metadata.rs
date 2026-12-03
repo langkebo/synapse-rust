@@ -13,17 +13,8 @@ use synapse_common::ApiError;
 use crate::routes::context::RoomContext;
 use crate::routes::MatrixJson;
 
-/// E10: strip null-valued keys from a response object built from a `Room`
-/// record. `Room` fields such as `name`/`topic`/`avatar_url` are
-/// `Option<String>` and serialize as JSON `null` rather than being absent,
-/// but the client-server API expects them omitted.
-fn remove_null_keys(obj: &mut serde_json::Map<String, Value>, keys: &[&str]) {
-    for key in keys {
-        if obj.get(*key).is_some_and(|v| v.is_null()) {
-            obj.remove(*key);
-        }
-    }
-}
+mod helpers;
+use helpers::{deserialize_optional_bool, deserialize_optional_u64, remove_null_keys};
 
 /// The `RoomSyncQueryDto` struct.
 #[derive(Debug, Deserialize, Default)]
@@ -79,7 +70,11 @@ pub(crate) async fn room_initial_sync(
             .or_else(|| synapse_common::parse_stream_token(value).map(|ts| (ts, None)))
             .or_else(|| value.parse::<i64>().ok().map(|ts| (ts, None)))
     });
-    let limit = params.limit.as_deref().and_then(|value| value.parse::<i64>().ok()).unwrap_or(10).clamp(1, 100);
+    let limit = synapse_common::pagination::clamp_page_limit(
+        params.limit.as_deref().and_then(|value| value.parse::<i64>().ok()),
+        10,
+        100,
+    );
 
     let state_events = ctx
         .room_service
@@ -754,38 +749,6 @@ pub(crate) async fn set_retention_policy(
         // stable shape either way.
         "expire_on_clients": policy.is_expire_on_clients
     })))
-}
-
-// =============================================================================
-// Query parameter deserialization helpers for RoomSyncQueryDto
-// =============================================================================
-
-fn parse_u64_query_value(raw: &str) -> Option<u64> {
-    raw.parse::<u64>().ok()
-}
-
-fn parse_bool_query_value(raw: &str) -> Option<bool> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" => Some(true),
-        "0" | "false" | "no" => Some(false),
-        _ => None,
-    }
-}
-
-fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw = Option::<String>::deserialize(deserializer)?;
-    Ok(raw.as_deref().and_then(parse_u64_query_value))
-}
-
-fn deserialize_optional_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw = Option::<String>::deserialize(deserializer)?;
-    Ok(raw.as_deref().and_then(parse_bool_query_value))
 }
 
 #[cfg(test)]

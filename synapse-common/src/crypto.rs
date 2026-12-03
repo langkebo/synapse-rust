@@ -351,17 +351,9 @@ pub fn hash_token(token: &str) -> String {
     encode_base64(hmac_sha256(server_secret, token))
 }
 
-/// hash token legacy.
-pub fn hash_token_legacy(token: &str) -> String {
-    compute_hash(token)
-}
-
 /// verify token hash.
 pub fn verify_token_hash(token: &str, stored_hash: &str) -> bool {
-    if secure_compare(&hash_token(token), stored_hash) {
-        return true;
-    }
-    secure_compare(&hash_token_legacy(token), stored_hash)
+    secure_compare(&hash_token(token), stored_hash)
 }
 
 #[allow(clippy::expect_used, reason = "HMAC-SHA256 accepts a key of any length; new_from_slice cannot fail")]
@@ -736,38 +728,9 @@ mod tests {
     }
 
     #[test]
-    fn test_hash_token_legacy_deterministic() {
-        let token = "MDAxYWxvY2F0aW9uIGV4YW1wbGUuY29t";
-        let h1 = hash_token_legacy(token);
-        let h2 = hash_token_legacy(token);
-        assert_eq!(h1, h2, "hash_token_legacy must be deterministic");
-    }
-
-    #[test]
-    fn test_hash_token_legacy_different_from_current() {
-        let token = "same_token_for_both";
-        let h_cur = hash_token(token);
-        let h_leg = hash_token_legacy(token);
-        // Legacy and current hash algorithms should produce different outputs
-        assert_ne!(h_cur, h_leg, "legacy and current hashes must differ");
-    }
-
-    #[test]
-    fn test_hash_token_legacy_non_empty() {
-        let result = hash_token_legacy("another_token");
-        assert!(!result.is_empty(), "legacy hash must not be empty");
-    }
-
-    #[test]
     fn test_hash_token_edge_empty_string() {
         let result = hash_token("");
         assert!(!result.is_empty(), "hash of empty string must still produce output");
-    }
-
-    #[test]
-    fn test_hash_token_legacy_edge_empty_string() {
-        let result = hash_token_legacy("");
-        assert!(!result.is_empty(), "legacy hash of empty string must still produce output");
     }
 
     // ── decode_base64_32 ─────────────────────────────────────────────
@@ -938,13 +901,6 @@ mod tests {
         let token = "syt_test_token_abc123";
         let hash = hash_token(token);
         assert!(verify_token_hash(token, &hash));
-    }
-
-    #[test]
-    fn test_verify_token_hash_legacy_fallback() {
-        let token = "syt_test_token_legacy";
-        let legacy_hash = hash_token_legacy(token);
-        assert!(verify_token_hash(token, &legacy_hash));
     }
 
     #[test]

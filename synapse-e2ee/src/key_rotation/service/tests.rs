@@ -101,13 +101,16 @@ fn test_e07_dedup_helper_query() {
     // without the recipient dimension a prior share to user A would
     // suppress the key for user B. This test asserts the SQL contract
     // by static introspection: we look for the exact substrings that
-    // make the check per-recipient.
-    let src = include_str!("../service.rs");
-    let helper_section = src.split("pub async fn key_share_exists").nth(1).expect("key_share_exists should be defined");
-    let body = helper_section.split("}\n    }").next().expect("helper should have a body");
+    // make the check per-recipient (BE-04: it is now one batched query
+    // over all session ids instead of one probe per session).
+    let src = include_str!("storage_batch.rs");
+    let helper_section =
+        src.split("pub async fn key_shares_for_recipient").nth(1).expect("key_shares_for_recipient should be defined");
+    let body = helper_section.split("\n    }\n").next().expect("helper should have a body");
     assert!(body.contains("room_id = $1"));
-    assert!(body.contains("session_id = $2"));
-    assert!(body.contains("recipient_user_id = $3"), "key_share_exists must filter by recipient_user_id (E-07 fix)");
+    assert!(body.contains("recipient_user_id = $2"));
+    assert!(body.contains("session_id = ANY($3)"), "the dedup query must span the whole session batch");
+    assert!(!body.contains("LIMIT 1"), "BE-04: the batch helper must not degenerate into a single-row probe");
 }
 
 #[test]
@@ -122,13 +125,17 @@ fn test_e07_forward_keys_calls_dedup_first() {
         .expect("forward_keys_for_new_member should be defined");
     let body = fn_section.split("\n    }\n").next().expect("body");
 
-    let dedup_pos = body.find("key_share_exists").expect("should call key_share_exists");
+    let dedup_pos = body.find("key_shares_for_recipient").expect("should batch-query existing shares");
     let share_pos = body.find("share_session(").expect("should call share_session");
 
-    assert!(dedup_pos < share_pos, "E-07 invariant: key_share_exists (dedup) must run before share_session");
+    assert!(dedup_pos < share_pos, "E-07 invariant: the dedup query must run before share_session");
 
     let continue_pos = body.find("continue;").expect("dedup branch should skip with continue");
     assert!(continue_pos > dedup_pos && continue_pos < share_pos, "continue should sit between dedup and share");
+
+    assert!(!body.contains("key_share_exists"), "BE-04: no per-session dedup query may remain");
+    let record_pos = body.find("record_key_shares").expect("shares should be recorded in one batch");
+    assert!(record_pos > share_pos, "BE-04: bookkeeping is batched after the share loop");
 }
 
 // -----------------------------------------------------------

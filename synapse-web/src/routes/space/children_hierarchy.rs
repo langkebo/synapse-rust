@@ -65,6 +65,10 @@ pub(super) async fn remove_child(
     .await
 }
 
+/// Upper bound for the legacy `/hierarchy` response. The endpoint has no
+/// pagination token, so both the children and members lists are capped.
+const MAX_HIERARCHY_RESULTS: i64 = 100;
+
 /// See [`get_space_hierarchy`].
 pub(super) async fn get_space_hierarchy(
     State(ctx): State<RoomContext>,
@@ -73,15 +77,16 @@ pub(super) async fn get_space_hierarchy(
     auth_user: OptionalAuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let max_depth = query.max_depth.unwrap_or(1).clamp(1, 10);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, MAX_HIERARCHY_RESULTS, MAX_HIERARCHY_RESULTS);
 
     with_visible_space(ctx, space_id.to_string(), auth_user, |ctx, space, auth_user| async move {
-        let hierarchy = ctx.space_service.get_space_hierarchy(&space.space_id, max_depth).await?;
+        let hierarchy = ctx.space_service.get_space_hierarchy(&space.space_id, max_depth, limit).await?;
 
         // Only echo children the caller may see; otherwise the hierarchy leaks
         // private child room IDs/order to anyone who can see the parent space.
         let children =
             ctx.space_service.filter_visible_children(&hierarchy.children, auth_user.user_id.as_deref()).await?;
-        let rooms = ctx.space_service.build_hierarchy_rooms(&children).await;
+        let rooms = ctx.space_service.build_hierarchy_rooms(&children).await?;
 
         let response = SpaceHierarchyResponse {
             space: SpaceResponse::from(hierarchy.space),

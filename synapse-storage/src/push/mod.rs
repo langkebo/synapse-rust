@@ -734,25 +734,37 @@ impl PushStorage {
     /// ([`Self::upsert_push_rule`]). `rule_id` is the deterministic tiebreaker for
     /// rows that share a `priority` (all pre-B-34 rows default to `0`).
     ///
-    /// Written with the runtime `query_as` form (not `query_as!`) because the read
-    /// now selects `priority`, which the `.sqlx` offline cache does not know about.
+    /// Written with `query_as!`. The two boolean columns are **nullable in the DDL**
+    /// (`BOOLEAN DEFAULT …` without `NOT NULL`), so R4 requires an explicit reason for
+    /// asserting them non-null: every write path supplies a real `bool`
+    /// (`upsert_push_rule` writes the literal `TRUE`; `set_push_rule_enabled` binds a
+    /// `bool`), and the struct field is already `bool` — the runtime form would fail to
+    /// decode a NULL just as loudly, only later. `priority` is `BIGINT NOT NULL`
+    /// (added by the idempotent `ALTER` in the baseline), so it needs no assertion.
     pub async fn get_user_push_rules(
         &self,
         user_id: &str,
         scope: &str,
         kind: &str,
     ) -> Result<Vec<PushRuleRow>, sqlx::Error> {
-        sqlx::query_as::<_, PushRuleRow>(
+        sqlx::query_as!(
+            PushRuleRow,
             r#"
-            SELECT rule_id, pattern, conditions, actions, is_enabled, is_default, priority
+            SELECT rule_id,
+                   pattern,
+                   conditions,
+                   actions,
+                   is_enabled AS "is_enabled!",
+                   is_default AS "is_default!",
+                   priority
             FROM push_rules
             WHERE user_id = $1 AND scope = $2 AND kind = $3
             ORDER BY priority ASC, rule_id ASC
             "#,
+            user_id,
+            scope,
+            kind
         )
-        .bind(user_id)
-        .bind(scope)
-        .bind(kind)
         .fetch_all(&*self.pool)
         .await
     }
@@ -1025,154 +1037,7 @@ impl PushStorage {
     }
 }
 
-#[async_trait]
-impl PushStoreApi for PushStorage {
-    async fn get_pushers(&self, user_id: &str, device_id: Option<&str>) -> Result<Vec<PusherRow>, sqlx::Error> {
-        self.get_pushers(user_id, device_id).await
-    }
-
-    async fn upsert_pusher(
-        &self,
-        user_id: &str,
-        device_id: &str,
-        pushkey: &str,
-        kind: &str,
-        app_id: &str,
-        app_display_name: &str,
-        device_display_name: &str,
-        profile_tag: &Option<String>,
-        lang: &str,
-        data: &Option<Value>,
-        now: i64,
-    ) -> Result<(), sqlx::Error> {
-        self.upsert_pusher(
-            user_id,
-            device_id,
-            pushkey,
-            kind,
-            app_id,
-            app_display_name,
-            device_display_name,
-            profile_tag,
-            lang,
-            data,
-            now,
-        )
-        .await
-    }
-
-    async fn delete_pusher(&self, user_id: &str, device_id: &str, pushkey: &str) -> Result<(), sqlx::Error> {
-        self.delete_pusher(user_id, device_id, pushkey).await
-    }
-
-    async fn delete_all_pushers_for_user(&self, user_id: &str) -> Result<u64, sqlx::Error> {
-        self.delete_all_pushers_for_user(user_id).await
-    }
-
-    async fn upsert_push_rule(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-        pattern: &Option<String>,
-        conditions: &Option<Value>,
-        actions: &Value,
-        before: Option<&str>,
-        after: Option<&str>,
-        now: i64,
-    ) -> Result<(), PushRuleWriteError> {
-        self.upsert_push_rule(user_id, scope, kind, rule_id, pattern, conditions, actions, before, after, now).await
-    }
-
-    async fn delete_push_rule(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-    ) -> Result<u64, sqlx::Error> {
-        self.delete_push_rule(user_id, scope, kind, rule_id).await
-    }
-
-    async fn update_push_rule_actions(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-        actions: &Value,
-    ) -> Result<(), sqlx::Error> {
-        self.update_push_rule_actions(user_id, scope, kind, rule_id, actions).await
-    }
-
-    async fn count_push_rules_excluding(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-    ) -> Result<i64, sqlx::Error> {
-        self.count_push_rules_excluding(user_id, scope, kind, rule_id).await
-    }
-
-    async fn get_push_rule_enabled(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-    ) -> Result<Option<bool>, sqlx::Error> {
-        self.get_push_rule_enabled(user_id, scope, kind, rule_id).await
-    }
-
-    async fn set_push_rule_enabled(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-        rule_id: &str,
-        enabled: bool,
-    ) -> Result<(), sqlx::Error> {
-        self.set_push_rule_enabled(user_id, scope, kind, rule_id, enabled).await
-    }
-
-    async fn get_user_push_rules(
-        &self,
-        user_id: &str,
-        scope: &str,
-        kind: &str,
-    ) -> Result<Vec<PushRuleRow>, sqlx::Error> {
-        self.get_user_push_rules(user_id, scope, kind).await
-    }
-
-    async fn get_all_push_rules(&self, user_id: &str) -> Result<Vec<PushRuleScopedRow>, sqlx::Error> {
-        self.get_all_push_rules(user_id).await
-    }
-
-    async fn get_notifications(
-        &self,
-        user_id: &str,
-        query: &NotificationPageQuery,
-    ) -> Result<Vec<NotificationRow>, sqlx::Error> {
-        self.get_notifications(user_id, query).await
-    }
-
-    async fn record_notification(
-        &self,
-        user_id: &str,
-        event_id: Option<&str>,
-        room_id: Option<&str>,
-        notification_type: &str,
-        ts: i64,
-    ) -> Result<(), sqlx::Error> {
-        self.record_notification(user_id, event_id, room_id, notification_type, ts).await
-    }
-
-    async fn ack_notification(&self, id: i64, user_id: &str, now: i64) -> Result<Option<i64>, sqlx::Error> {
-        self.ack_notification(id, user_id, now).await
-    }
-}
+mod store_api;
 
 #[cfg(test)]
 mod db_tests;

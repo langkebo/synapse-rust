@@ -122,6 +122,7 @@ fn create_room_service(
         invite_policy_gate,
         event_admission_gate: Arc::new(synapse_services::test_mocks::FakeEventAdmissionGate::new()),
     })
+    .expect("RoomService::new")
 }
 
 /// 两条路径共用的**一份真实房间状态**。

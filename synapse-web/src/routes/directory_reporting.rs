@@ -146,6 +146,8 @@ pub(crate) async fn search_user_directory(
 ) -> Result<Json<Value>, ApiError> {
     let search_query = body.search_term.unwrap_or_default();
 
+    // `body.limit` is a `u64`; the shared i64 helper cannot represent its full
+    // range, so keep the local two-sided clamp before narrowing to i64.
     let limit = body.limit.unwrap_or(10).clamp(1, 100) as i64;
 
     let results = ctx.account_identity_service.search_users(&search_query, limit).await?;
@@ -201,6 +203,7 @@ pub(crate) async fn list_user_directory(
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<ListUserDirectoryBody>,
 ) -> Result<Json<Value>, ApiError> {
+    // `body.limit` is a `u64`; kept local for the same reason as `search_user_directory`.
     let limit = body.limit.unwrap_or(50).clamp(1, 200) as i64;
     let cursor = decode_user_cursor(body.since.as_deref());
 
@@ -715,71 +718,8 @@ mod cursor_tests {
     }
 }
 
-/// B-17: `server` handling on `/publicRooms` (both variants share this helper).
 #[cfg(test)]
-mod relay_tests {
-    use super::resolve_remote_directory;
-    use crate::routes::extractors::OptionalAuthenticatedUser;
-    use synapse_common::error::MatrixErrorCode;
-
-    const LOCAL: &str = "example.com";
-
-    fn anonymous() -> OptionalAuthenticatedUser {
-        OptionalAuthenticatedUser {
-            user_id: None,
-            device_id: None,
-            is_admin: false,
-            is_shadow_banned: false,
-            is_guest: false,
-            appservice_id: None,
-            access_token: None,
-        }
-    }
-
-    fn authenticated() -> OptionalAuthenticatedUser {
-        OptionalAuthenticatedUser {
-            user_id: Some("@alice:example.com".to_string()),
-            device_id: Some("DEV".to_string()),
-            is_admin: false,
-            is_shadow_banned: false,
-            is_guest: false,
-            appservice_id: None,
-            access_token: Some("token".to_string()),
-        }
-    }
-
-    #[test]
-    fn absent_server_stays_local() {
-        assert_eq!(resolve_remote_directory(None, &anonymous(), LOCAL).unwrap(), None);
-    }
-
-    #[test]
-    fn own_server_name_stays_local_case_insensitively() {
-        assert_eq!(resolve_remote_directory(Some("EXAMPLE.COM"), &anonymous(), LOCAL).unwrap(), None);
-    }
-
-    #[test]
-    fn structurally_invalid_server_name_is_rejected() {
-        for bad in ["", "evil.example/../admin", "evil\0.example"] {
-            let err = resolve_remote_directory(Some(bad), &authenticated(), LOCAL).unwrap_err();
-            assert_eq!(err.code(), &MatrixErrorCode::InvalidParam, "{bad:?} must be a 400");
-        }
-    }
-
-    #[test]
-    fn anonymous_remote_relay_requires_a_token() {
-        let err = resolve_remote_directory(Some("remote.example"), &anonymous(), LOCAL).unwrap_err();
-        assert_eq!(err.code(), &MatrixErrorCode::MissingToken);
-    }
-
-    #[test]
-    fn authenticated_remote_relay_is_resolved() {
-        assert_eq!(
-            resolve_remote_directory(Some("remote.example"), &authenticated(), LOCAL).unwrap(),
-            Some("remote.example".to_string())
-        );
-    }
-}
+mod relay_tests;
 
 /// Request body for [`query_public_rooms`].
 #[derive(Debug, Default, Deserialize)]
@@ -804,6 +744,7 @@ pub(crate) async fn query_public_rooms(
     MatrixQuery(query): MatrixQuery<PublicRoomsQuery>,
     MatrixJson(body): MatrixJson<PublicRoomsBody>,
 ) -> Result<Json<Value>, ApiError> {
+    // `body.limit` is a `u64`; kept local for the same reason as `search_user_directory`.
     let limit = body.limit.unwrap_or(20).clamp(1, 1000) as i64;
 
     // B-23: the spec puts `server` in the **query string** for both variants

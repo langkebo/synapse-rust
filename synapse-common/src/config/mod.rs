@@ -262,18 +262,35 @@ pub struct Config {
 
 /// `media:` section — the upstream-compatible switchboard for media behaviour.
 ///
-/// Only `url_preview_enabled` is modelled: it is the one upstream media key that
-/// actually changes what this server does (`m.preview_url` capability + the
-/// `/_matrix/media/v3/preview_url` 403 gate). Everything else in upstream's
-/// `media_store:` / `media:` sections is deployment detail (storage providers,
-/// thumbnailing) that has no counterpart here.
-#[derive(Debug, Clone, Default, Deserialize)]
+/// Only the upstream media keys that actually change what this server does are
+/// modelled: `url_preview_enabled` (`m.preview_url` capability + the
+/// `/_matrix/media/v3/preview_url` 403 gate) and `remote_thumbnail_max_bytes`
+/// (the ceiling for thumbnails we proxy from other homeservers). Everything else
+/// in upstream's `media_store:` / `media:` sections is deployment detail
+/// (storage providers, thumbnailing) that has no counterpart here.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 /// Represents MediaConfig.
 pub struct MediaConfig {
     /// Upstream `media.url_preview_enabled`. `None` falls back to the legacy
     /// `experimental.msc4452_enabled` switch (see [`Config::url_preview_enabled`]).
     pub url_preview_enabled: Option<bool>,
+    /// Hard ceiling (bytes) for a thumbnail fetched from a remote homeserver on
+    /// a local client's behalf. Without it a semi-trusted peer could answer a
+    /// thumbnail request with an unbounded body and have us buffer it.
+    pub remote_thumbnail_max_bytes: u64,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self { url_preview_enabled: None, remote_thumbnail_max_bytes: default_remote_thumbnail_max_bytes() }
+    }
+}
+
+/// 10 MiB. Thumbnails are capped by the peer as well, so anything larger than
+/// this is a misconfigured server or an amplification attempt.
+fn default_remote_thumbnail_max_bytes() -> u64 {
+    10 * 1024 * 1024
 }
 
 /// Deserialize an optional duration expressed either as a Synapse duration

@@ -404,7 +404,7 @@ pub async fn list_saml_mappings_admin(
     State(ctx): State<SsoContext>,
     MatrixQuery(query): MatrixQuery<SamlMappingListQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 50, 500);
     let rows = ctx.saml_service.list_user_mappings(limit, query.from.as_deref()).await?;
 
     let next_token = if rows.len() as i64 == limit { rows.last().map(|r| r.name_id.clone()) } else { None };

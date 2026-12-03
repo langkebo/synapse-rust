@@ -142,6 +142,7 @@ fn build_room_service(
         // its zero-cost fast path on every write.
         event_admission_gate: Arc::new(synapse_services::test_mocks::FakeEventAdmissionGate::new()),
     })
+    .expect("RoomService::new")
 }
 
 async fn register_test_appservice(pool: &Arc<sqlx::PgPool>, as_id: &str) -> Arc<ApplicationServiceManager> {

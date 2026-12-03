@@ -79,7 +79,7 @@ impl RoomSummaryService {
 
     /// See [`get_heroes`].
     pub(crate) async fn get_heroes(&self, room_id: &str) -> Result<Vec<RoomSummaryHero>, ApiError> {
-        let members_res = self.storage.get_heroes(room_id, 5).await;
+        let members_res = self.storage.get_heroes(room_id, super::ROOM_SUMMARY_HERO_LIMIT).await;
 
         let members = match members_res {
             Ok(m) => m,
@@ -163,7 +163,7 @@ impl RoomSummaryService {
             return Ok(std::collections::HashMap::new());
         }
 
-        let members_res = self.storage.get_heroes_batch(room_ids, 5).await;
+        let members_res = self.storage.get_heroes_batch(room_ids, super::ROOM_SUMMARY_HERO_LIMIT).await;
 
         let members_map = match members_res {
             Ok(m) => m,

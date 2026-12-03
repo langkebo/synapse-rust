@@ -151,7 +151,7 @@ pub async fn get_rotation_history(
     MatrixPath(device_id): MatrixPath<DeviceId>,
     MatrixQuery(query): MatrixQuery<RotationHistoryQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let cursor = parse_rotation_cursor(query.from.as_deref())?;
     let (history_rows, next_batch) = ctx
         .key_rotation_service

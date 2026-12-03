@@ -52,6 +52,18 @@ pub struct ClaimsBuilder {
     appservice_id: Option<String>,
 }
 
+/// Error returned by [`ClaimsBuilder::build`] when a required claim is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimsBuildError(&'static str);
+
+impl std::fmt::Display for ClaimsBuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for ClaimsBuildError {}
+
 impl ClaimsBuilder {
     /// Constructs a new instance.
     pub fn new() -> Self {
@@ -131,26 +143,25 @@ impl ClaimsBuilder {
         self
     }
 
-    #[allow(
-        clippy::expect_used,
-        reason = "ClaimsBuilder contract: sub and exp are required; build is fail-fast on programmer error"
-    )]
     /// Builds the configured value.
-    pub fn build(self) -> Claims {
+    ///
+    /// Returns an error instead of panicking when `sub` or `exp` is unset.
+    pub fn build(self) -> Result<Claims, ClaimsBuildError> {
         let now = chrono::Utc::now().timestamp();
-        let sub = self.sub.expect("ClaimsBuilder: sub is required");
-        Claims {
+        let sub = self.sub.ok_or(ClaimsBuildError("ClaimsBuilder: sub is required"))?;
+        let exp = self.exp.ok_or(ClaimsBuildError("ClaimsBuilder: exp is required"))?;
+        Ok(Claims {
             sub: sub.clone(),
             user_id: self.user_id.unwrap_or(sub),
             jti: self.jti.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             is_admin: self.is_admin,
-            exp: self.exp.expect("ClaimsBuilder: exp is required"),
+            exp,
             iat: self.iat.unwrap_or(now),
             device_id: self.device_id,
             iss: self.iss,
             aud: self.aud,
             appservice_id: self.appservice_id,
-        }
+        })
     }
 }
 
@@ -166,7 +177,7 @@ mod tests {
 
     #[test]
     fn claims_builder_minimal() {
-        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build().expect("valid claims");
         assert_eq!(claims.sub, "@alice:ex.com");
         assert_eq!(claims.user_id, "@alice:ex.com"); // defaults to sub
         assert!(!claims.is_admin);
@@ -187,7 +198,8 @@ mod tests {
             .device_id(Some("DEVICE1".into()))
             .iss("ex.com")
             .aud("ex.com")
-            .build();
+            .build()
+            .expect("valid claims");
         assert_eq!(claims.sub, "@alice:ex.com");
         assert_eq!(claims.user_id, "@alice:ex.com");
         assert_eq!(claims.jti, "jti-123");
@@ -201,13 +213,13 @@ mod tests {
 
     #[test]
     fn claims_builder_user_id_falls_back_to_sub() {
-        let claims = ClaimsBuilder::new().sub("@bob:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@bob:ex.com").exp(9999999999).build().expect("valid claims");
         assert_eq!(claims.user_id, "@bob:ex.com");
     }
 
     #[test]
     fn claims_builder_jti_auto_generated() {
-        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build().expect("valid claims");
         // jti should be a valid UUID
         assert!(uuid::Uuid::parse_str(&claims.jti).is_ok());
     }
@@ -215,20 +227,26 @@ mod tests {
     #[test]
     fn claims_builder_iat_defaults_to_now() {
         let now = chrono::Utc::now().timestamp();
-        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build().expect("valid claims");
         assert!((claims.iat - now).abs() < 5);
     }
 
     #[test]
     fn claims_builder_is_admin_defaults_false() {
-        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build().expect("valid claims");
         assert!(!claims.is_admin);
     }
 
     #[test]
     fn claims_serialization_roundtrip() {
-        let claims =
-            ClaimsBuilder::new().sub("@alice:ex.com").jti("jti-1").is_admin(false).exp(9999999999).iat(1000000).build();
+        let claims = ClaimsBuilder::new()
+            .sub("@alice:ex.com")
+            .jti("jti-1")
+            .is_admin(false)
+            .exp(9999999999)
+            .iat(1000000)
+            .build()
+            .expect("valid claims");
         let json = serde_json::to_string(&claims).unwrap();
         let deserialized: Claims = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.sub, claims.sub);
@@ -238,11 +256,17 @@ mod tests {
 
     #[test]
     fn claims_serialization_skips_none_optional_fields() {
-        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build();
+        let claims = ClaimsBuilder::new().sub("@alice:ex.com").exp(9999999999).build().expect("valid claims");
         let json = serde_json::to_string(&claims).unwrap();
         // iss and aud have skip_serializing_if, device_id does not
         assert!(!json.contains("\"iss\""));
         assert!(!json.contains("\"aud\""));
+    }
+
+    #[test]
+    fn claims_build_errors_when_required_claims_missing() {
+        assert!(ClaimsBuilder::new().exp(9999999999).build().is_err());
+        assert!(ClaimsBuilder::new().sub("@alice:ex.com").build().is_err());
     }
 
     #[test]

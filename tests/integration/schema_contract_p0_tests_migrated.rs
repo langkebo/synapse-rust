@@ -1140,7 +1140,7 @@ async fn test_schema_contract_room_summary_queue_and_children_query_and_write_re
     assert_eq!(failed_row.get::<Option<String>, _>("error_message").as_deref(), Some("schema-contract failure"));
     assert_eq!(failed_row.get::<i32, _>("retry_count"), 1);
 
-    let space_storage = SpaceStorage::new(&pool);
+    let space_storage = SpaceStorage::new(&pool, "localhost");
     space_storage
         .add_child(AddChildRequest {
             space_id: room_id.clone(),
@@ -1271,7 +1271,7 @@ async fn test_schema_contract_space_summary_tables_shape() {
 async fn test_schema_contract_space_summary_query_and_write_read_closure() {
     let pool = crate::require_test_pool().await;
 
-    let storage = SpaceStorage::new(&pool);
+    let storage = SpaceStorage::new(&pool, "localhost");
     let suffix = uuid::Uuid::new_v4().to_string();
     let (creator, member) = seed_space_users(&pool, &suffix).await;
     let child_room_id = format!("!schema-space-child-{suffix}:localhost");
@@ -1436,7 +1436,7 @@ async fn test_schema_contract_space_children_and_hierarchy_shape() {
 async fn test_schema_contract_space_children_and_hierarchy_query_and_write_read_closure() {
     let pool = crate::require_test_pool().await;
 
-    let storage = SpaceStorage::new(&pool);
+    let storage = SpaceStorage::new(&pool, "localhost");
     let root_suffix = uuid::Uuid::new_v4().to_string();
     let child_suffix = format!("{root_suffix}-nested");
     let (root_creator, root_member) = seed_space_users(&pool, &root_suffix).await;

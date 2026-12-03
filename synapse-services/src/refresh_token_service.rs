@@ -24,16 +24,6 @@ impl RefreshTokenService {
         Self { storage, default_expiry_ms }
     }
 
-    /// See [`hash_token`].
-    pub fn hash_token(token: &str) -> String {
-        synapse_common::crypto::hash_token(token)
-    }
-
-    /// See [`hash_token_legacy`].
-    pub fn hash_token_legacy(token: &str) -> String {
-        synapse_common::crypto::hash_token_legacy(token)
-    }
-
     /// See [`generate_token`].
     pub fn generate_token() -> String {
         synapse_common::crypto::generate_token(32)
@@ -79,8 +69,7 @@ impl RefreshTokenService {
     /// `reject_revoked = false` 只放行"已撤销"这一种情况，其余判据完全一致 ——
     /// 这样两条路径不会各自漂移。
     async fn load_token_inner(&self, token: &str, reject_revoked: bool) -> Result<RefreshToken, ApiError> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         let is_blacklisted = self
             .storage
@@ -88,16 +77,7 @@ impl RefreshTokenService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to check blacklist", e))?;
 
-        let is_legacy_blacklisted = if !is_blacklisted {
-            self.storage
-                .is_blacklisted(&legacy_hash)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to check blacklist", e))?
-        } else {
-            true
-        };
-
-        if is_legacy_blacklisted {
+        if is_blacklisted {
             return Err(ApiError::authentication("Token has been revoked"));
         }
 
@@ -105,17 +85,8 @@ impl RefreshTokenService {
             .storage
             .get_token(&token_hash)
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get token", e))?;
-
-        let token_record = match token_record {
-            Some(r) => r,
-            None => self
-                .storage
-                .get_token(&legacy_hash)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to get token", e))?
-                .ok_or_else(|| ApiError::authentication("Invalid refresh token"))?,
-        };
+            .map_err(|e| ApiError::internal_with_cause("Failed to get token", e))?
+            .ok_or_else(|| ApiError::authentication("Invalid refresh token"))?;
 
         if reject_revoked && token_record.is_revoked {
             return Err(ApiError::authentication("Token has been revoked"));
@@ -150,7 +121,7 @@ impl RefreshTokenService {
         );
 
         let new_refresh_token = Self::generate_token();
-        let new_token_hash = Self::hash_token(&new_refresh_token);
+        let new_token_hash = synapse_common::crypto::hash_token(&new_refresh_token);
         let old_token_hash = old_token.token_hash.clone();
 
         // SECURITY (S-9 遗留修复)：此前这里误把 `user_id` 当 `family_id` 传给 `get_rotations`，
@@ -353,16 +324,10 @@ impl RefreshTokenService {
     /// See [`revoke_token`].
     #[instrument(skip(self))]
     pub async fn revoke_token(&self, token: &str, reason: &str) -> Result<(), ApiError> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         self.storage
             .revoke_token(&token_hash, reason)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to revoke token", e))?;
-
-        self.storage
-            .revoke_token(&legacy_hash, reason)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to revoke token", e))?;
 
@@ -456,16 +421,10 @@ impl RefreshTokenService {
         expires_at: i64,
         reason: Option<&str>,
     ) -> Result<(), ApiError> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         self.storage
             .add_to_blacklist(&token_hash, token_type, user_id, expires_at, reason)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to add to blacklist", e))?;
-
-        self.storage
-            .add_to_blacklist(&legacy_hash, token_type, user_id, expires_at, reason)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to add to blacklist", e))?;
 
@@ -501,16 +460,10 @@ impl RefreshTokenService {
     /// See [`delete_token`].
     #[instrument(skip(self))]
     pub async fn delete_token(&self, token: &str) -> Result<(), ApiError> {
-        let token_hash = Self::hash_token(token);
-        let legacy_hash = Self::hash_token_legacy(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         self.storage
             .delete_token(&token_hash)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete token", e))?;
-
-        self.storage
-            .delete_token(&legacy_hash)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to delete token", e))?;
 
@@ -560,7 +513,7 @@ mod tests {
         let user = "@alice:example.com";
 
         let raw = RefreshTokenService::generate_token();
-        let hash = RefreshTokenService::hash_token(&raw);
+        let hash = synapse_common::crypto::hash_token(&raw);
         service
             .create_token(make_request(&hash, user, current_timestamp_millis() + DEFAULT_EXPIRY_MS))
             .await
@@ -603,7 +556,7 @@ mod tests {
         let user = "@alice:example.com";
 
         let raw = RefreshTokenService::generate_token();
-        let hash = RefreshTokenService::hash_token(&raw);
+        let hash = synapse_common::crypto::hash_token(&raw);
         service
             .create_token(make_request(&hash, user, current_timestamp_millis() + DEFAULT_EXPIRY_MS))
             .await
@@ -621,7 +574,7 @@ mod tests {
         store.age_rotations(&family_id, CONCURRENT_REFRESH_WINDOW_MS + 1_000).await;
 
         let error = service.refresh_access_token(&raw, "AT2", None, None).await.expect_err("重放必须被拒绝");
-        assert_eq!(error.message(), "Token reuse detected. All tokens revoked.", "超出窗口的重放应撤销整族");
+        assert_eq!(error.message(), "Token reuse detected. Session revoked.", "超出窗口的重放应撤销整族");
 
         // 族被撤销 ⇒ 已经发出的新 token 也必须失效。
         assert!(service.validate_token(&first_new).await.is_err(), "族被封禁后，同族的新 token 也必须失效");
@@ -630,8 +583,8 @@ mod tests {
     #[test]
     fn test_hash_token() {
         let token = "test_token_123";
-        let hash1 = RefreshTokenService::hash_token(token);
-        let hash2 = RefreshTokenService::hash_token(token);
+        let hash1 = synapse_common::crypto::hash_token(token);
+        let hash2 = synapse_common::crypto::hash_token(token);
 
         assert_eq!(hash1, hash2);
         assert_eq!(hash1.len(), 43);
@@ -639,8 +592,8 @@ mod tests {
 
     #[test]
     fn test_hash_token_different() {
-        let hash1 = RefreshTokenService::hash_token("token1");
-        let hash2 = RefreshTokenService::hash_token("token2");
+        let hash1 = synapse_common::crypto::hash_token("token1");
+        let hash2 = synapse_common::crypto::hash_token("token2");
 
         assert_ne!(hash1, hash2);
     }
@@ -667,14 +620,14 @@ mod tests {
 
     #[test]
     fn test_hash_token_empty() {
-        let hash = RefreshTokenService::hash_token("");
+        let hash = synapse_common::crypto::hash_token("");
         assert!(!hash.is_empty());
     }
 
     #[test]
     fn test_hash_token_special_chars() {
         let token = "token/with+special=chars";
-        let hash = RefreshTokenService::hash_token(token);
+        let hash = synapse_common::crypto::hash_token(token);
 
         assert!(!hash.contains('/'));
         assert!(!hash.contains('+'));
@@ -690,7 +643,7 @@ mod tests {
     async fn create_token_returns_token_with_correct_fields() {
         let svc = test_service();
         let now = current_timestamp_millis();
-        let token_hash = RefreshTokenService::hash_token("raw-token-1");
+        let token_hash = synapse_common::crypto::hash_token("raw-token-1");
         let request = make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS);
 
         let token = svc.create_token(request).await.unwrap();
@@ -706,7 +659,7 @@ mod tests {
     async fn validate_token_returns_token_record_for_valid_token() {
         let svc = test_service();
         let raw = "valid-raw-token-abc";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
@@ -720,7 +673,7 @@ mod tests {
     async fn validate_token_revoked_returns_unauthorized() {
         let svc = test_service();
         let raw = "to-be-revoked";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
@@ -761,7 +714,7 @@ mod tests {
     async fn validate_token_expired_returns_unauthorized() {
         let svc = test_service();
         let raw = "expired-token";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         // Create a token with an expiry in the past.
         let past = current_timestamp_millis() - 1000;
         svc.create_token(make_request(&token_hash, "@alice:example.com", past)).await.unwrap();
@@ -775,7 +728,7 @@ mod tests {
     async fn revoke_token_marks_token_revoked() {
         let svc = test_service();
         let raw = "revoke-me";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
@@ -790,7 +743,7 @@ mod tests {
     #[tokio::test]
     async fn revoke_token_by_id_marks_token_revoked() {
         let svc = test_service();
-        let token_hash = RefreshTokenService::hash_token("revoke-by-id");
+        let token_hash = synapse_common::crypto::hash_token("revoke-by-id");
         let now = current_timestamp_millis();
         let token =
             svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
@@ -809,11 +762,11 @@ mod tests {
         let user = "@bulk:example.com";
 
         for i in 0..3 {
-            let hash = RefreshTokenService::hash_token(&format!("bulk-{i}"));
+            let hash = synapse_common::crypto::hash_token(&format!("bulk-{i}"));
             svc.create_token(make_request(&hash, user, now + DEFAULT_EXPIRY_MS)).await.unwrap();
         }
         // Create one token for a different user to ensure cross-user isolation.
-        let other_hash = RefreshTokenService::hash_token("other-user-token");
+        let other_hash = synapse_common::crypto::hash_token("other-user-token");
         svc.create_token(make_request(&other_hash, "@other:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
         let count = svc.revoke_all_user_tokens(user, "logout_all").await.unwrap();
@@ -833,7 +786,7 @@ mod tests {
         let user = "@alice:example.com";
 
         for i in 0..3 {
-            let hash = RefreshTokenService::hash_token(&format!("list-{i}"));
+            let hash = synapse_common::crypto::hash_token(&format!("list-{i}"));
             svc.create_token(make_request(&hash, user, now + DEFAULT_EXPIRY_MS)).await.unwrap();
         }
 
@@ -849,16 +802,16 @@ mod tests {
         let user = "@alice:example.com";
 
         // Active token.
-        let active_hash = RefreshTokenService::hash_token("active");
+        let active_hash = synapse_common::crypto::hash_token("active");
         svc.create_token(make_request(&active_hash, user, now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
         // Revoked token.
-        let revoked_hash = RefreshTokenService::hash_token("revoked");
+        let revoked_hash = synapse_common::crypto::hash_token("revoked");
         svc.create_token(make_request(&revoked_hash, user, now + DEFAULT_EXPIRY_MS)).await.unwrap();
         svc.revoke_token("revoked", "test").await.unwrap();
 
         // Expired token.
-        let expired_hash = RefreshTokenService::hash_token("expired");
+        let expired_hash = synapse_common::crypto::hash_token("expired");
         svc.create_token(make_request(&expired_hash, user, now - 1000)).await.unwrap();
 
         let active = svc.get_active_tokens(user).await.unwrap();
@@ -870,7 +823,7 @@ mod tests {
     async fn delete_token_removes_token_completely() {
         let svc = test_service();
         let raw = "delete-me";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
@@ -887,16 +840,16 @@ mod tests {
         let user = "@alice:example.com";
 
         // Expired, non-revoked — should be cleaned up.
-        let expired_hash = RefreshTokenService::hash_token("expired");
+        let expired_hash = synapse_common::crypto::hash_token("expired");
         svc.create_token(make_request(&expired_hash, user, now - 1000)).await.unwrap();
 
         // Expired but revoked — should NOT be cleaned up (only !is_revoked are removed).
-        let expired_revoked_hash = RefreshTokenService::hash_token("expired-revoked");
+        let expired_revoked_hash = synapse_common::crypto::hash_token("expired-revoked");
         svc.create_token(make_request(&expired_revoked_hash, user, now - 1000)).await.unwrap();
         svc.revoke_token("expired-revoked", "test").await.unwrap();
 
         // Active — should remain.
-        let active_hash = RefreshTokenService::hash_token("active");
+        let active_hash = synapse_common::crypto::hash_token("active");
         svc.create_token(make_request(&active_hash, user, now + DEFAULT_EXPIRY_MS)).await.unwrap();
 
         let removed = svc.cleanup_expired_tokens().await.unwrap();
@@ -910,7 +863,7 @@ mod tests {
     async fn refresh_access_token_rotates_token_and_revokes_old() {
         let svc = test_service();
         let raw = "rotate-me";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         let old_token =
             svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
@@ -941,7 +894,7 @@ mod tests {
     async fn refresh_access_token_with_revoked_token_returns_unauthorized() {
         let svc = test_service();
         let raw = "already-revoked";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
         svc.create_token(make_request(&token_hash, "@alice:example.com", now + DEFAULT_EXPIRY_MS)).await.unwrap();
         svc.revoke_token(raw, "prior_logout").await.unwrap();
@@ -969,7 +922,7 @@ mod tests {
     async fn add_to_blacklist_blocks_future_validation() {
         let svc = test_service();
         let raw = "will-be-blacklisted";
-        let token_hash = RefreshTokenService::hash_token(raw);
+        let token_hash = synapse_common::crypto::hash_token(raw);
         let now = current_timestamp_millis();
 
         // Create a valid token first.

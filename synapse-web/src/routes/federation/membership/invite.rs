@@ -482,7 +482,7 @@ pub(crate) async fn exchange_third_party_invite(
     let default_event_id = if room_id.contains(':') {
         // Legacy room IDs (v1-v11) contain a server sigil (`!<room_id>:server`).
         // Extract the server portion for the event ID fallback.
-        format!("${}:{}", uuid::Uuid::new_v4(), room_id.split(':').next_back().unwrap_or("server"))
+        format!("${}:{}", uuid::Uuid::new_v4(), synapse_common::types::mxid_server_segment(&room_id))
     } else {
         // v12+ domainless room IDs have no colon; use a format compatible with
         // the opaque server name that will appear in the room ID itself.

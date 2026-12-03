@@ -121,15 +121,23 @@ impl FriendRoomService {
         };
 
         if !acquired {
-            // Another request is creating this room. Poll at a short interval so we
-            // return as soon as the room appears, instead of always paying a fixed
-            // sleep — room creation is typically far faster than the old 200ms wait.
-            const POLL_INTERVAL_MS: u64 = 20;
+            // Another request is creating this room. Wait with exponential
+            // backoff (20/40/80/160ms, capped by the 500ms budget) so a typical
+            // sub-20ms creation returns immediately, while a slow holder costs
+            // ~4 DB lookups instead of 25 fixed 20ms polls (BE-15).
+            const INITIAL_POLL_MS: u64 = 20;
             const MAX_WAIT_MS: u64 = 500;
             let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(MAX_WAIT_MS);
+            let mut delay_ms = INITIAL_POLL_MS;
 
             loop {
-                tokio::time::sleep(tokio::time::Duration::from_millis(POLL_INTERVAL_MS)).await;
+                let remaining = deadline.checked_duration_since(tokio::time::Instant::now()).unwrap_or_default();
+                if remaining.is_zero() {
+                    tracing::warn!(user_id = %user_id,
+                        "Lock holder timed out, proceeding to create room");
+                    break;
+                }
+                tokio::time::sleep(remaining.min(tokio::time::Duration::from_millis(delay_ms))).await;
 
                 // Re-check cache
                 if let Ok(Some(room_id)) = self.cache.get::<String>(&room_cache_key).await {
@@ -140,11 +148,7 @@ impl FriendRoomService {
                     let _ = self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await;
                     return Ok(room_id);
                 }
-                if tokio::time::Instant::now() >= deadline {
-                    tracing::warn!(user_id = %user_id,
-                        "Lock holder timed out, proceeding to create room");
-                    break;
-                }
+                delay_ms = delay_ms.saturating_mul(2).min(MAX_WAIT_MS);
             }
         }
 
@@ -178,7 +182,27 @@ impl FriendRoomService {
                 .to_string();
 
             let content = json!({ "friends": [], "version": 1 });
-            self.send_state_event(&room_id, user_id, "m.friends.list", "", content).await?;
+            if let Err(e) = self.send_state_event(&room_id, user_id, "m.friends.list", "", content).await {
+                // 补偿：create_room 已提交，但 m.friends.list 未写成 ⇒ 留下「有房无状态」的半截数据。
+                // get_friend_list_room_id 依据 m.room.create 事件判定房间存在，重试会直接命中该空房，
+                // 所以必须撤销刚创建的房间，让下一次请求重新走完整创建流程。
+                if let Err(cleanup_err) = self.room_service.state().delete_room(&room_id, user_id).await {
+                    tracing::error!(
+                        user_id = %user_id,
+                        room_id = %room_id,
+                        error = %cleanup_err,
+                        "好友列表房间状态写入失败后补偿删房也失败，房间可能残留为空状态"
+                    );
+                } else {
+                    tracing::warn!(
+                        user_id = %user_id,
+                        room_id = %room_id,
+                        error = %e,
+                        "好友列表房间状态写入失败，已撤销刚创建的房间"
+                    );
+                }
+                return Err(e);
+            }
 
             // Cache the newly created room_id
             let _ = self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await;

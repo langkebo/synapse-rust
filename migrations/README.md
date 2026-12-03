@@ -1,6 +1,6 @@
 # 数据库迁移说明
 
-> 最后更新: 2026-11-15
+> 最后更新: 2026-12-03
 
 ## `schema_migrations` 的稳态（2 行，by-design）
 
@@ -114,7 +114,7 @@ migrations/
 > 下文凡引用 "v11 第 N 行" 的审计记录均为历史快照。
 
 > 校验脚本位于 **`scripts/`**（本目录下没有）：
-> - `scripts/check_migration_consistency.py` — 检查单一真相源、compose 挂载、undo 配对与命名一致性
+> - `scripts/check_migration_consistency.py` — 检查单一真相源、compose 挂载、undo 配对、命名一致性与**破坏性变更审计**（见「回滚（undo）」）
 > - `scripts/check_baseline_consolidation.py` — 检查 v* baseline 是否吸收所有增量迁移
 
 > 目录下不存在 `archive/` 子目录：v8 及更早基线已随 v11/v12 迭代从仓库移除。
@@ -365,6 +365,34 @@ bash docker/db_migrate.sh migrate
 ```
 
 > ⚠️ 生产环境回滚请走 forward-fix，不要尝试执行不存在的 `.undo.sql`。
+
+### 回滚演练与破坏性变更审计（BE-19，对应发布前置 R-4）
+
+**回滚能力的真实定义**：本目录没有 `.undo.sql`，所以“回滚”= **恢复发布前的逻辑备份**
+（RPO ≤ 24h），不是逐版本反向执行 DDL。演练即
+`docs/runbook/DB_RESTORE_DRILL.md` §2.1：把发布前的那份备份恢复到临时库、逐表比对行数与
+索引数。**禁止在发布事故中首次尝试恢复流程** —— 演练必须发生在发布之前。
+
+**什么算破坏性变更**（增量迁移命中任一类别即需审计）：
+
+| 类别 | 语句 |
+|---|---|
+| 删对象 | `DROP TABLE` / `DROP COLUMN` / `DROP CONSTRAINT` / `DROP INDEX` / `DROP TYPE` / `DROP SCHEMA` |
+| 清数据 | `TRUNCATE` / `DELETE FROM` |
+| 改类型 | `ALTER COLUMN ... TYPE` / `ALTER COLUMN ... SET DATA TYPE` |
+| 重命名 | `ALTER TABLE ... RENAME` |
+
+**审计流程（4 步，缺一不可）**：
+
+1. 在迁移文件头写 `-- DESTRUCTIVE-REVIEW: <影响表与行数量级；发布前备份路径；回滚方式>`；
+2. 发布前完成一次 `docs/runbook/DB_RESTORE_DRILL.md` §2.1 恢复演练（R-2 有效期内）；
+3. 发布记录引用本条（R-4），并写明演练所用备份文件；
+4. 先备份、后执行；执行后跑 `bash docker/db_migrate.sh validate` 复核。
+
+**门禁**：`scripts/check_migration_consistency.py` 剥除 `--` 注释后扫描**增量迁移**
+（唯一基线不参与，因为它本身就是幂等建库脚本），命中破坏性语句却没有
+`DESTRUCTIVE-REVIEW:` 标记即非零退出。脚本每次运行先执行内置自检（合成用例，
+`detector_self_test`），确保检测器本身能判红而不是恒绿。
 
 ## 扩展迁移选择（仅影响编译的 cargo feature）
 

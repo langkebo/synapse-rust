@@ -426,6 +426,8 @@ async fn get_aggregations(
         .transpose()
         .map_err(|_| ApiError::bad_request("Invalid from parameter".to_string()))?
         .unwrap_or(0);
+    // `query.limit` is a `usize` (fed to `Iterator::take`), so the shared i64
+    // helper does not apply; keep the local two-sided clamp.
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
 
     tracing::debug!("Getting aggregations for event {} in room {}", event_id, room_id);

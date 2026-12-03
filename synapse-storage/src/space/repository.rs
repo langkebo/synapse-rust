@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod hierarchy;
+
 fn escape_like_pattern(input: &str) -> String {
     input.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
@@ -13,26 +15,24 @@ fn escape_like_pattern(input: &str) -> String {
 #[derive(Clone)]
 pub struct SpaceStorage {
     pool: Arc<PgPool>,
+    /// The homeserver's own name, used to mint the synthetic `space_id`.
+    ///
+    /// v12+ room IDs are domainless (`!<hash>`), so the server portion can no
+    /// longer be derived from `room_id`; it must come from configuration.
+    server_name: String,
 }
 
 impl SpaceStorage {
     /// See [`new`].
-    pub fn new(pool: &Arc<PgPool>) -> Self {
-        Self { pool: pool.clone() }
+    pub fn new(pool: &Arc<PgPool>, server_name: &str) -> Self {
+        Self { pool: pool.clone(), server_name: server_name.to_string() }
     }
 
     /// See [`create_space`].
     pub async fn create_space(&self, request: CreateSpaceRequest) -> Result<Space, sqlx::Error> {
         let now = current_timestamp_millis();
-        // Generate a synthetic space_id for this space.
-        // For legacy room IDs (`!<id>:server`), extract the server portion.
-        // For v12+ domainless room IDs (`!<id>`), use a synthetic server name.
-        let space_server_part = if request.room_id.contains(':') {
-            request.room_id.split(':').next_back().unwrap_or("localhost")
-        } else {
-            "localhost"
-        };
-        let space_id = format!("!space_{}:{}", uuid::Uuid::new_v4(), space_server_part);
+        // Synthetic space identifier, always scoped to this homeserver.
+        let space_id = format!("!space_{}:{}", uuid::Uuid::new_v4(), self.server_name);
 
         let space = sqlx::query_as!(
             Space,
@@ -357,16 +357,6 @@ impl SpaceStorage {
         )
         .fetch_all(&*self.pool)
         .await
-    }
-
-    /// See [`get_space_hierarchy`].
-    pub async fn get_space_hierarchy(&self, space_id: &str, _max_depth: i32) -> Result<SpaceHierarchy, sqlx::Error> {
-        let space = self.get_space(space_id).await?.ok_or_else(|| sqlx::Error::RowNotFound)?;
-
-        let children = self.get_space_children(space_id).await?;
-        let members = self.get_space_members(space_id).await?;
-
-        Ok(SpaceHierarchy { space, children, members })
     }
 
     /// See [`get_space_summary`].

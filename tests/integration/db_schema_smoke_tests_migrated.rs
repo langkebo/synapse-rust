@@ -194,7 +194,7 @@ async fn test_space_schema_smoke_roundtrip() {
         assert_table_exists(&pool, table_name).await;
     }
 
-    let storage = SpaceStorage::new(&pool);
+    let storage = SpaceStorage::new(&pool, "localhost");
     let suffix = unique_id();
     let (creator, space_id) = seed_space(&pool, suffix).await;
 

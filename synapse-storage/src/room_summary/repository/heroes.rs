@@ -14,6 +14,29 @@ impl RoomSummaryStorage {
         Ok(rows)
     }
 
+    /// 分页读取房间摘要成员（BE-02）。
+    ///
+    /// 与 [`get_members`] 使用同一排序（`is_hero DESC, user_id`），但强制
+    /// `LIMIT/OFFSET`，避免 HTTP 端点把全量成员直接返回给客户端。
+    pub async fn get_members_page(
+        &self,
+        room_id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<RoomSummaryMember>, sqlx::Error> {
+        let rows = sqlx::query_as!(
+            RoomSummaryMember,
+            r"SELECT id, room_id, user_id, display_name, avatar_url, membership, is_hero, last_active_ts, updated_ts, created_ts FROM room_summary_members WHERE room_id = $1 ORDER BY is_hero DESC, user_id LIMIT $2 OFFSET $3",
+            room_id,
+            limit,
+            offset
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
     /// See [`get_heroes`].
     pub async fn get_heroes(&self, room_id: &str, limit: i64) -> Result<Vec<RoomSummaryMember>, sqlx::Error> {
         let rows = sqlx::query_as!(

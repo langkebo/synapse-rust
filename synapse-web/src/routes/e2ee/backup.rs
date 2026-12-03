@@ -191,6 +191,8 @@ pub(crate) async fn get_key_history(
     auth_user: AuthenticatedUser,
     MatrixQuery(params): MatrixQuery<AuditPaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
+    // `AuditPaginationQuery.limit` is a `usize` (compared with `history.len()`),
+    // so the shared i64 helper does not apply; keep the local two-sided clamp.
     let limit = params.limit.unwrap_or(100).clamp(1, 1000);
     let cursor = params.from.as_deref().and_then(decode_key_request_cursor);
 

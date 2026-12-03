@@ -7,7 +7,12 @@
 ```bash
 # 1) 按实际安装路径修正两个文件里的 /opt/synapse-rust
 sudo cp synapse-backup.{service,timer} /etc/systemd/system/
+# 部署方配置（异地副本 BACKUP_OFFSITE_REMOTE、新鲜度上报等）；模板逐项有注释
+sudo install -D -m 0600 backup.env.example /etc/synapse-rust/backup.env
 sudo systemctl daemon-reload
+
+# 1.1) 编辑 /etc/synapse-rust/backup.env：填上 BACKUP_OFFSITE_REMOTE 即启用异地副本
+sudoedit /etc/synapse-rust/backup.env
 
 # 2) 先手动跑一次，确认产物与退出码（不要跳过这步）
 sudo systemctl start synapse-backup.service
@@ -58,7 +63,8 @@ launchctl print gui/$(id -u)/com.synapse-rust.backup | grep -E 'state|next fire'
    cron 只会发邮件。两者都**不足以**替代告警 —— 方案 B2.2 要求接「备份新鲜度」告警
    （备份脚本向 pushgateway 上报成功时间戳，>26h 未上报即告警）。
 2. **产物不能与数据同机同盘**：`BACKUP_DIR` 必须在 `postgres_data` 卷之外；
-   真正的异地副本靠 `BACKUP_OFFSITE_REMOTE`（未配置时脚本会打印 WARNING，**不要忽略它**）。
+   真正的异地副本靠 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`
+   （模板 `backup.env.example`；未配置时脚本会打印 WARNING，**不要忽略它**）。
 3. **每季度演练一次恢复**（见 `docs/runbook/DB_RESTORE_DRILL.md`）：没演练过的备份等于没有备份。
 
 ## 与"部署前备份"的关系

@@ -243,7 +243,7 @@ pub async fn get_all_updates(
     _auth_user: AdminUser,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
 
     let (updates, next_batch) = ctx.background_update_service.get_all_updates(limit, query.from).await?;
 
@@ -355,7 +355,7 @@ pub async fn get_history(
     MatrixPath(job_name): MatrixPath<String>,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
 
     let history = ctx.background_update_service.get_history(&job_name, limit).await?;
 

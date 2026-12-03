@@ -80,8 +80,8 @@ fn test_claims_serialization() {
 #[test]
 fn test_hash_token_consistency() {
     let token = "test_refresh_token_12345";
-    let hash1 = AuthService::hash_token(token);
-    let hash2 = AuthService::hash_token(token);
+    let hash1 = synapse_common::crypto::hash_token(token);
+    let hash2 = synapse_common::crypto::hash_token(token);
     assert_eq!(hash1, hash2, "Same token should produce same hash");
     assert!(!hash1.is_empty(), "Hash should not be empty");
 }
@@ -90,21 +90,21 @@ fn test_hash_token_consistency() {
 fn test_hash_token_different_tokens() {
     let token1 = "token_one";
     let token2 = "token_two";
-    let hash1 = AuthService::hash_token(token1);
-    let hash2 = AuthService::hash_token(token2);
+    let hash1 = synapse_common::crypto::hash_token(token1);
+    let hash2 = synapse_common::crypto::hash_token(token2);
     assert_ne!(hash1, hash2, "Different tokens should produce different hashes");
 }
 
 #[test]
 fn test_hash_token_empty_string() {
-    let hash = AuthService::hash_token("");
+    let hash = synapse_common::crypto::hash_token("");
     assert!(!hash.is_empty(), "Empty token should still produce a hash");
 }
 
 #[test]
 fn test_hash_token_format() {
     let token = "test_token";
-    let hash = AuthService::hash_token(token);
+    let hash = synapse_common::crypto::hash_token(token);
     assert_eq!(hash.len(), 43, "SHA256 base64 encoded hash should be 43 chars");
 }
 

@@ -40,7 +40,7 @@ fn parse_id_cursor(from: Option<&str>) -> Option<&str> {
 
 /// Clamps a caller-supplied page size into the supported range.
 fn page_limit(limit: Option<i64>) -> i64 {
-    limit.unwrap_or(100).clamp(1, 500)
+    synapse_common::pagination::clamp_page_limit(limit, 100, 500)
 }
 
 async fn resolve_space_id(ctx: &AdminContext, identifier: &str) -> Result<String, ApiError> {

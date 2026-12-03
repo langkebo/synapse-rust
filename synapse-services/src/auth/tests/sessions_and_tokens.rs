@@ -183,7 +183,7 @@ async fn test_refresh_token_revoked_detects_reuse_and_revokes_all() {
         h.service.login("@alice:test", password, None, None).await.expect("login should succeed");
 
     // 手动撤销 refresh token（模拟 token 被发现撤销）
-    let token_hash = super::AuthService::hash_token(&refresh_token);
+    let token_hash = synapse_common::crypto::hash_token(&refresh_token);
     h.refresh_store.revoke_token_cas(&token_hash, "compromised").await.expect("revoke should succeed");
 
     // 再次刷新：应检测到撤销，返回 401
@@ -203,7 +203,7 @@ async fn test_refresh_token_expired_returns_unauthorized() {
 
     // 生成过期的 refresh token（expires_at 设为过去）
     let plaintext = "my-expired-refresh-token";
-    let token_hash = super::AuthService::hash_token(plaintext);
+    let token_hash = synapse_common::crypto::hash_token(plaintext);
     let expired_ts = current_timestamp_millis() - 1_000_000; // 1M ms ago
     let _ = h
         .refresh_store

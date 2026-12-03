@@ -83,7 +83,7 @@ impl RoomSyncServices {
         // Worker event bus sink. `Some` only when `worker.enabled` — see
         // `crate::worker::event_sink` for the contract (best effort, idempotent).
         worker_event_sink: Option<Arc<dyn crate::worker::WorkerEventSink>>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let server_name_for_storage = infra.config.server.get_server_name().to_string();
         let room_storage: Arc<dyn synapse_storage::room::RoomStoreApi> = Arc::new(RoomStorage::new(&infra.pool));
         let event_storage_concrete = Arc::new(EventStorage::new(&infra.pool, server_name_for_storage));
@@ -169,42 +169,45 @@ impl RoomSyncServices {
         #[cfg(feature = "beacons")]
         let beacon_service = Arc::new(crate::beacon_service::BeaconService::new(beacon_storage, infra.cache.clone()));
 
-        let room_service = Arc::new(crate::room::service::RoomService::new(crate::room::service::RoomServiceConfig {
-            room_storage: room_storage.clone(),
-            member_storage: member_storage.clone(),
-            event_reader: Some(event_reader.clone()),
-            event_writer: Some(event_writer.clone()),
-            room_tag_storage: room_tag_storage.clone(),
-            user_storage: Arc::new(UserStorage::new(&infra.pool, infra.cache.clone())),
-            room_auth: room_auth.clone(),
-            room_summary_service: room_summary_service.clone(),
-            validator: validator.clone(),
-            server_name: infra.config.server.name.clone(),
-            // Single-writer gate for the MSC4354 catch-up tick: only the `events` write
-            // owner may run it (duplicate runs race on the shared per-destination cursors).
-            worker: infra.config.worker.clone(),
-            task_queue: infra.task_queue.clone(),
-            relations_storage: relations_storage.clone(),
-            event_broadcaster: Some(event_broadcaster),
-            app_service_manager: Some(app_service_manager),
-            key_rotation_manager: Some(key_rotation_manager),
-            federation_client: Some(federation_client),
-            #[cfg(feature = "beacons")]
-            beacon_service: Some(beacon_service.clone()),
-            #[cfg(not(feature = "beacons"))]
-            beacon_service: None,
-            sticky_event_storage: sticky_event_storage.clone(),
-            cache: infra.cache.clone(),
-            key_rotation_storage: Some(
-                Arc::new(synapse_e2ee::key_rotation::KeyRotationStorage::new(infra.pool.clone()))
-                    as Arc<dyn synapse_e2ee::key_rotation::KeyRotationStorageApi>,
-            ),
-            db_pool: Some(infra.pool.as_ref().clone()),
-            device_list_storage: Some(device_storage.clone()),
-            policy_service,
-            invite_policy_gate: invite_policy_gate.clone(),
-            event_admission_gate: event_admission_gate.clone(),
-        }));
+        let room_service = Arc::new(
+            crate::room::service::RoomService::new(crate::room::service::RoomServiceConfig {
+                room_storage: room_storage.clone(),
+                member_storage: member_storage.clone(),
+                event_reader: Some(event_reader.clone()),
+                event_writer: Some(event_writer.clone()),
+                room_tag_storage: room_tag_storage.clone(),
+                user_storage: Arc::new(UserStorage::new(&infra.pool, infra.cache.clone())),
+                room_auth: room_auth.clone(),
+                room_summary_service: room_summary_service.clone(),
+                validator: validator.clone(),
+                server_name: infra.config.server.name.clone(),
+                // Single-writer gate for the MSC4354 catch-up tick: only the `events` write
+                // owner may run it (duplicate runs race on the shared per-destination cursors).
+                worker: infra.config.worker.clone(),
+                task_queue: infra.task_queue.clone(),
+                relations_storage: relations_storage.clone(),
+                event_broadcaster: Some(event_broadcaster),
+                app_service_manager: Some(app_service_manager),
+                key_rotation_manager: Some(key_rotation_manager),
+                federation_client: Some(federation_client),
+                #[cfg(feature = "beacons")]
+                beacon_service: Some(beacon_service.clone()),
+                #[cfg(not(feature = "beacons"))]
+                beacon_service: None,
+                sticky_event_storage: sticky_event_storage.clone(),
+                cache: infra.cache.clone(),
+                key_rotation_storage: Some(Arc::new(synapse_e2ee::key_rotation::KeyRotationStorage::new(
+                    infra.pool.clone(),
+                ))
+                    as Arc<dyn synapse_e2ee::key_rotation::KeyRotationStorageApi>),
+                db_pool: Some(infra.pool.as_ref().clone()),
+                device_list_storage: Some(device_storage.clone()),
+                policy_service,
+                invite_policy_gate: invite_policy_gate.clone(),
+                event_admission_gate: event_admission_gate.clone(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
 
         let sync_room_account_data_storage: Arc<dyn RoomAccountDataStoreApi> =
             Arc::new(RoomAccountDataStorage::new(&infra.pool));
@@ -272,7 +275,8 @@ impl RoomSyncServices {
         .with_event_notifier(event_notifier),
         );
 
-        let space_storage: Arc<synapse_storage::space::SpaceStorage> = Arc::new(SpaceStorage::new(&infra.pool));
+        let space_storage: Arc<synapse_storage::space::SpaceStorage> =
+            Arc::new(SpaceStorage::new(&infra.pool, infra.config.server.get_server_name()));
         let space_service = Arc::new(crate::room::space::SpaceService::new(
             space_storage,
             room_storage.clone(),
@@ -301,7 +305,7 @@ impl RoomSyncServices {
         ));
         let thread_service = Arc::new(crate::thread_service::ThreadService::new(thread_storage.clone(), thread_events));
 
-        Self {
+        Ok(Self {
             room_storage,
             event_writer,
             event_reader,
@@ -317,6 +321,6 @@ impl RoomSyncServices {
             space_service,
             relations_service,
             thread_service,
-        }
+        })
     }
 }

@@ -44,7 +44,6 @@ mod federation_device_list_writer_tests;
 mod federation_shape_only_tests;
 mod federation_state_pdu_tests;
 mod friend_shape_only_tests;
-mod key_backup_shape_only_tests;
 mod key_rotation_route_tests;
 mod key_rotation_service_tests;
 mod ledger_export_tests;

@@ -73,6 +73,13 @@ pub trait RoomSummaryStoreApi: Send + Sync {
     ) -> Result<(), sqlx::Error>;
     /// See [`get_members`].
     async fn get_members(&self, room_id: &str) -> Result<Vec<RoomSummaryMember>, sqlx::Error>;
+    /// See [`get_members_page`].
+    async fn get_members_page(
+        &self,
+        room_id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<RoomSummaryMember>, sqlx::Error>;
     /// See [`set_state`].
     async fn set_state(
         &self,
@@ -212,6 +219,14 @@ impl RoomSummaryStoreApi for RoomSummaryStorage {
     }
     async fn get_members(&self, room_id: &str) -> Result<Vec<RoomSummaryMember>, sqlx::Error> {
         self.get_members(room_id).await
+    }
+    async fn get_members_page(
+        &self,
+        room_id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<RoomSummaryMember>, sqlx::Error> {
+        self.get_members_page(room_id, limit, offset).await
     }
     async fn set_state(
         &self,

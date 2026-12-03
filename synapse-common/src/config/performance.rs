@@ -18,6 +18,12 @@ pub struct PerformanceConfig {
     #[serde(default = "default_sync_ephemeral_limit")]
     /// `sync_ephemeral_limit` field.
     pub sync_ephemeral_limit: u32,
+    /// Hard ceiling (milliseconds) for a client-requested `/sync` long-poll
+    /// `?timeout=`. Without it a client can ask for an arbitrarily long poll and
+    /// pin a connection (and its request task) for hours.
+    #[serde(default = "default_sync_max_timeout_ms")]
+    /// `sync_max_timeout_ms` field.
+    pub sync_max_timeout_ms: u64,
     /// Sliding sync response latency threshold in milliseconds. When a
     /// sliding sync response takes longer than this, a warning is logged
     /// and the request is counted in the slow-request metrics. This acts
@@ -37,6 +43,7 @@ impl Default for PerformanceConfig {
             sync_slow_request_threshold_ms: default_sync_slow_request_threshold_ms(),
             sync_to_device_limit: default_sync_to_device_limit(),
             sync_ephemeral_limit: default_sync_ephemeral_limit(),
+            sync_max_timeout_ms: default_sync_max_timeout_ms(),
             sliding_sync_latency_threshold_ms: default_sliding_sync_latency_threshold_ms(),
         }
     }
@@ -62,6 +69,10 @@ fn default_sync_ephemeral_limit() -> u32 {
     100
 }
 
+fn default_sync_max_timeout_ms() -> u64 {
+    120_000
+}
+
 fn default_sliding_sync_latency_threshold_ms() -> u64 {
     5000
 }
@@ -78,6 +89,7 @@ mod tests {
         assert_eq!(config.sync_slow_request_threshold_ms, 750);
         assert_eq!(config.sync_to_device_limit, 200);
         assert_eq!(config.sync_ephemeral_limit, 100);
+        assert_eq!(config.sync_max_timeout_ms, 120_000);
         assert_eq!(config.sliding_sync_latency_threshold_ms, 5000);
     }
 
@@ -88,6 +100,7 @@ mod tests {
         assert_eq!(default_sync_slow_request_threshold_ms(), 750);
         assert_eq!(default_sync_to_device_limit(), 200);
         assert_eq!(default_sync_ephemeral_limit(), 100);
+        assert_eq!(default_sync_max_timeout_ms(), 120_000);
         assert_eq!(default_sliding_sync_latency_threshold_ms(), 5000);
     }
 }

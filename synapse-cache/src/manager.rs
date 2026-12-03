@@ -1,6 +1,6 @@
 use super::error::{CacheConfig, CacheError};
-use super::local::LocalCache;
-use super::remote::RedisCache;
+use super::{local::LocalCache, remote::RedisCache};
+use crate::best_effort::ignore_write_failure;
 use crate::invalidation::{
     CacheInvalidationConfig, CacheInvalidationManager, CacheInvalidationMessage, InvalidationType,
     CACHE_INVALIDATION_CHANNEL, DEFAULT_LOCAL_CACHE_TTL_SECS, DEFAULT_REDIS_CACHE_TTL_SECS,
@@ -375,8 +375,10 @@ impl CacheManager {
                             self.local.set(token, &claims);
                             return Some(claims);
                         }
-                        // 过期令牌清理：删不掉仅留一条过期记录（下次校验仍会拒绝），无害。
-                        let _ = redis.delete(token).await;
+                        // 过期令牌清理失败需可观测（BE-10）；留一条过期记录本身无害。
+                        if let Err(e) = redis.delete(token).await {
+                            tracing::warn!(target: "cache", error = %e, "L2 expired token cleanup failed");
+                        }
                         return None;
                     }
                 }
@@ -393,9 +395,7 @@ impl CacheManager {
         if self.use_redis {
             if let Some(redis) = &self.redis {
                 if let Ok(val) = serde_json::to_string(claims) {
-                    // 纯缓存写：Redis 写失败仅意味着本次不命中缓存（下次走 DB 校验），
-                    // DB 是令牌权威来源，fail-open 安全。
-                    let _ = redis.set(token, &val, ttl).await;
+                    ignore_write_failure(redis.set(token, &val, ttl).await, "L2 token cache write");
                 }
             }
         }
@@ -1003,7 +1003,7 @@ impl CacheManager {
         // L2: single Redis pipeline round-trip
         if self.use_redis {
             if let Some(redis) = &self.redis {
-                let _ = redis.set_batch(entries).await;
+                ignore_write_failure(redis.set_batch(entries).await, "L2 batch cache write");
             }
         }
         Ok(())
@@ -1085,7 +1085,7 @@ impl CacheManager {
         self.local_write(key, marker, ttl);
         if self.use_redis {
             if let Some(redis) = &self.redis {
-                let _ = redis.set(key, marker, ttl).await;
+                ignore_write_failure(redis.set(key, marker, ttl).await, "L2 negative-cache write");
             }
         }
         Ok(())

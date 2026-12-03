@@ -15,6 +15,8 @@ pub mod federation;
 pub mod friend_dm_sync;
 /// The `moderation` module.
 pub mod moderation;
+/// MSC3083 restricted-join authorization (extracted from `service.rs`).
+pub mod restricted_join;
 /// The `service` module.
 pub mod service;
 pub use error::MembershipError;

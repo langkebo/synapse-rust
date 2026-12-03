@@ -180,7 +180,7 @@ pub(crate) async fn sign_and_broadcast_event(ctx: &BroadcastContext, event: &Roo
     };
 
     sign_and_hash_event(&room_version, &ctx.server_name, &signing_key.key_id, &signing_key.secret_key, &mut pdu)
-        .map_err(|e| ApiError::internal(format!("Failed to sign event: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("Failed to sign event", std::io::Error::other(e)))?;
 
     // 3. Persist the signature/hash pair so a later PDU projection can re-emit
     //    this event byte-identically (`SignatureAction::KeepStored`).

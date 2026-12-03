@@ -1,7 +1,9 @@
 use crate::common::config::Config;
 use crate::common::{start_config_watcher, RateLimitConfigFile, RateLimitConfigManager};
 use crate::tasks::ScheduledTasks;
-use axum::{http::StatusCode, middleware, middleware::Next, response::IntoResponse, routing::get, Extension, Router};
+#[cfg(test)]
+use axum::http::StatusCode;
+use axum::{middleware, routing::get, Extension, Router};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,15 +16,23 @@ use synapse_web::middleware::{
     check_cors_security, log_cors_security_report, set_bind_address, set_config_allowed_origins,
     set_trust_forwarded_headers, validate_bind_address_for_dev_mode,
 };
-use synapse_web::routes::telemetry::{summarize_appservice_scheduler_metrics, AppserviceSchedulerTelemetrySummary};
 use synapse_web::AppState;
 use tokio::signal;
 
 use synapse_storage::*;
 
+#[cfg(test)]
+use prometheus::render_appservice_scheduler_prometheus_metrics;
+use prometheus::{prometheus_auth_middleware, render_prometheus_metrics, PrometheusAuth, PrometheusMetricsState};
+#[cfg(test)]
+use synapse_web::routes::telemetry::{summarize_appservice_scheduler_metrics, AppserviceSchedulerTelemetrySummary};
+use worker_check::worker_replication_secret_check;
+
 mod database;
+mod prometheus;
 mod router;
 mod services;
+mod worker_check;
 
 /// The **production** router assembly: [`synapse_web::routes::create_router`]
 /// wrapped in the six server-level layers (body limit, HTTP RED metrics,
@@ -119,12 +129,6 @@ fn global_maintenance_tasks_enabled() -> bool {
         std::env::var("SYNAPSE_ENABLE_GLOBAL_MAINTENANCE_TASKS").ok().as_deref(),
         Some("0" | "false" | "FALSE" | "False" | "off" | "OFF" | "Off")
     )
-}
-
-#[derive(Clone)]
-struct PrometheusMetricsState {
-    metrics: Arc<crate::common::metrics::MetricsCollector>,
-    app_service_manager: Arc<synapse_services::application_service::ApplicationServiceManager>,
 }
 
 fn dehydrated_device_cleanup_interval(configured_interval_secs: u64) -> Duration {
@@ -1364,187 +1368,6 @@ async fn spawn_shutdown_signal_handler(
     );
     let _ = shutdown_tx_signal.send(());
     shutdown_token.cancel();
-}
-
-/// `/metrics` 抓取端点的访问策略（SEC-04）。
-///
-/// 三态而不是"有 token 就校验、没 token 就放行"：未配置任何凭据时**默认拒绝**，
-/// 匿名可读必须由 `prometheus.public = true` 显式声明。
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PrometheusAuth {
-    /// 必须携带 `Authorization: Bearer <token>`。
-    Token(String),
-    /// 运维显式声明"允许匿名抓取"。
-    Public,
-    /// 无任何凭据 —— 拒绝所有请求（fail-closed）。
-    Disabled,
-}
-
-impl PrometheusAuth {
-    /// 从进程环境与配置解析策略。
-    ///
-    /// 优先级：`PROMETHEUS_AUTH_TOKEN` > `prometheus.public` > 拒绝。
-    fn from_env(public: bool) -> Self {
-        let token = std::env::var("PROMETHEUS_AUTH_TOKEN").ok().filter(|s| !s.is_empty());
-        Self::resolve(token, public)
-    }
-
-    /// 纯函数形式的决策逻辑（便于测试，不读全局状态）。
-    fn resolve(token: Option<String>, public: bool) -> Self {
-        match token {
-            Some(token) => Self::Token(token),
-            None if public => Self::Public,
-            None => Self::Disabled,
-        }
-    }
-
-    /// 给定请求的 `Authorization` 头，判断是否放行。
-    fn allows(&self, authorization: Option<&str>) -> bool {
-        match self {
-            Self::Token(expected) => authorization
-                .and_then(|header| header.strip_prefix("Bearer "))
-                .is_some_and(|presented| presented == expected),
-            Self::Public => true,
-            Self::Disabled => false,
-        }
-    }
-}
-
-/// Prometheus metrics endpoint middleware — requires Bearer token if configured.
-///
-/// When `PROMETHEUS_AUTH_TOKEN` env var is set, all `/metrics` requests must include
-/// `Authorization: Bearer <token>` header. Without any credential configured the
-/// endpoint is fail-closed (401) unless `prometheus.public = true` opts in to
-/// anonymous scraping. This prevents unauthenticated access to internal metrics
-/// (CPU, memory, request counts).
-async fn prometheus_auth_middleware(
-    Extension(prometheus_auth): Extension<PrometheusAuth>,
-    req: axum::http::Request<axum::body::Body>,
-    next: Next,
-) -> Result<impl IntoResponse, StatusCode> {
-    let authorization =
-        req.headers().get(axum::http::header::AUTHORIZATION).and_then(|h| h.to_str().ok()).map(|s| s.to_string());
-
-    if prometheus_auth.allows(authorization.as_deref()) {
-        Ok(next.run(req).await)
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
-    }
-}
-
-async fn render_prometheus_metrics(
-    axum::extract::State(state): axum::extract::State<PrometheusMetricsState>,
-) -> impl IntoResponse {
-    let mut rendered = state.metrics.to_prometheus_format_with_thread_cpu();
-
-    match state.app_service_manager.get_statistics().await {
-        Ok(appservice_statistics) => {
-            let summary = summarize_appservice_scheduler_metrics(&appservice_statistics);
-            rendered.push_str(&render_appservice_scheduler_prometheus_metrics(&summary));
-        }
-        Err(error) => {
-            ::tracing::warn!(error = %error, "Failed to collect appservice scheduler metrics for Prometheus output");
-        }
-    }
-
-    ([(http::header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], rendered)
-}
-
-fn render_appservice_scheduler_prometheus_metrics(summary: &AppserviceSchedulerTelemetrySummary) -> String {
-    let mut output = String::new();
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_total_services",
-        "Number of registered application services included in scheduler telemetry",
-        summary.total_services as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_available_services",
-        "Number of application services with scheduler state available",
-        summary.scheduler_available_services as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_backoff_services",
-        "Number of application services currently observed in retry backoff",
-        summary.services_in_backoff as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_capacity_limited_services",
-        "Number of application services most recently limited by scheduler capacity",
-        summary.services_capacity_limited as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_services_with_pending_transactions",
-        "Number of application services with pending transactions",
-        summary.services_with_pending_transactions as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_pending_events",
-        "Aggregated pending event count across application services",
-        summary.total_pending_events as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_pending_transactions",
-        "Aggregated pending transaction count across application services",
-        summary.total_pending_transactions as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_success_count",
-        "Aggregated scheduler success count across application services",
-        summary.total_success_count as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_failure_count",
-        "Aggregated scheduler failure count across application services",
-        summary.total_failure_count as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_backoff_count",
-        "Aggregated scheduler backoff count across application services",
-        summary.total_backoff_count as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_capacity_limited_count",
-        "Aggregated scheduler capacity-limited count across application services",
-        summary.total_capacity_limited_count as f64,
-    );
-    append_prometheus_gauge(
-        &mut output,
-        "synapse_appservice_scheduler_in_flight_count",
-        "Aggregated scheduler in-flight count across application services",
-        summary.total_in_flight_count as f64,
-    );
-    output
-}
-
-fn append_prometheus_gauge(output: &mut String, name: &str, help: &str, value: f64) {
-    output.push_str(&format!("# HELP {name} {help}\n"));
-    output.push_str(&format!("# TYPE {name} gauge\n"));
-    output.push_str(&format!("{name} {value}\n"));
-}
-
-/// Startup gate for the worker HTTP replication secret.
-///
-/// `validate_replication_http_secret` returns `Ok` unless the surface is mounted
-/// (`worker.enabled && worker.replication.http.enabled`). Published placeholder
-/// values are rejected in **every** build mode (W-1); only the minimum-length
-/// requirement is release-only, because dev/test configs legitimately use short
-/// but unpublished fixtures.
-///
-/// Kept as a named helper rather than inlined in the bootstrap path so the
-/// policy is unit-testable.
-fn worker_replication_secret_check(worker: &synapse_common::config::worker::WorkerConfig) -> Result<(), String> {
-    synapse_common::config::worker::validate_replication_http_secret(worker, !cfg!(debug_assertions))
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod namespaces;
+
 /// The `ApplicationServiceStorage` struct.
 #[derive(Clone)]
 pub struct ApplicationServiceStorage {
@@ -58,7 +60,9 @@ impl ApplicationServiceStorage {
         .fetch_one(&*self.pool)
         .await?;
 
-        self.insert_namespaces(&service).await?;
+        // BE-13: 复用同一事务帮助函数的签名，注册路径取一条池连接写入即可。
+        let mut conn = self.pool.acquire().await?;
+        Self::insert_namespaces(&mut conn, &service).await?;
 
         Ok(service)
     }
@@ -120,93 +124,14 @@ impl ApplicationServiceStorage {
         .fetch_one(&*self.pool)
         .await?;
 
-        self.clear_namespaces(&service.as_id).await?;
-        self.insert_namespaces(&service).await?;
+        // BE-13: 清空旧命名空间与写入新命名空间必须原子，否则中途失败会留下
+        // 「服务在、命名空间缺失/残缺」的中间态。
+        let mut tx = self.pool.begin().await?;
+        Self::clear_namespaces(&mut tx, &service.as_id).await?;
+        Self::insert_namespaces(&mut tx, &service).await?;
+        tx.commit().await?;
 
         Ok(service)
-    }
-
-    async fn insert_namespaces(&self, service: &ApplicationService) -> Result<(), sqlx::Error> {
-        let now = current_timestamp_millis();
-
-        if let Some(users) = service.namespaces.get("users").and_then(|v| v.as_array()) {
-            for rule in users {
-                if let (Some(regex), Some(exclusive)) =
-                    (rule.get("regex").and_then(|r| r.as_str()), rule.get("exclusive").and_then(|e| e.as_bool()))
-                {
-                    sqlx::query!(
-                        r"
-                        INSERT INTO application_service_user_namespaces (as_id, namespace, is_exclusive, created_ts)
-                        VALUES ($1, $2, $3, $4)
-                        ",
-                        &service.as_id,
-                        regex,
-                        exclusive,
-                        now,
-                    )
-                    .execute(&*self.pool)
-                    .await?;
-                }
-            }
-        }
-
-        if let Some(aliases) = service.namespaces.get("aliases").and_then(|v| v.as_array()) {
-            for rule in aliases {
-                if let (Some(regex), Some(exclusive)) =
-                    (rule.get("regex").and_then(|r| r.as_str()), rule.get("exclusive").and_then(|e| e.as_bool()))
-                {
-                    sqlx::query!(
-                        r"
-                        INSERT INTO application_service_room_alias_namespaces (as_id, namespace, is_exclusive, created_ts)
-                        VALUES ($1, $2, $3, $4)
-                        ",
-                        &service.as_id,
-                        regex,
-                        exclusive,
-                        now,
-                    )
-                    .execute(&*self.pool)
-                    .await?;
-                }
-            }
-        }
-
-        if let Some(rooms) = service.namespaces.get("rooms").and_then(|v| v.as_array()) {
-            for rule in rooms {
-                if let (Some(regex), Some(exclusive)) =
-                    (rule.get("regex").and_then(|r| r.as_str()), rule.get("exclusive").and_then(|e| e.as_bool()))
-                {
-                    sqlx::query!(
-                        r"
-                        INSERT INTO application_service_room_namespaces (as_id, namespace, is_exclusive, created_ts)
-                        VALUES ($1, $2, $3, $4)
-                        ",
-                        &service.as_id,
-                        regex,
-                        exclusive,
-                        now,
-                    )
-                    .execute(&*self.pool)
-                    .await?;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn clear_namespaces(&self, as_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!(r"DELETE FROM application_service_user_namespaces WHERE as_id = $1", as_id)
-            .execute(&*self.pool)
-            .await?;
-        sqlx::query!(r"DELETE FROM application_service_room_alias_namespaces WHERE as_id = $1", as_id)
-            .execute(&*self.pool)
-            .await?;
-        sqlx::query!(r"DELETE FROM application_service_room_namespaces WHERE as_id = $1", as_id)
-            .execute(&*self.pool)
-            .await?;
-
-        Ok(())
     }
 
     /// See [`get_by_id`].

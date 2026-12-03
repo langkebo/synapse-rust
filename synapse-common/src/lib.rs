@@ -79,6 +79,8 @@ pub mod media_locator;
 pub mod membership_transition;
 /// Module `metrics`.
 pub mod metrics;
+/// Module `pagination` — the single rule for page `limit` / `from` normalisation.
+pub mod pagination;
 /// Module `password_hash_pool`.
 pub mod password_hash_pool;
 /// Module `pdu`.
@@ -206,7 +208,7 @@ pub use crypto::generate_signing_key;
 pub use crypto::{
     compute_hash, content_hash, decode_base64, decode_base64_32, decode_hex, encode_base64, encode_hex,
     generate_device_id, generate_event_id, generate_room_id, generate_salt, generate_token, hash_password,
-    hash_password_with_config, hash_password_with_params, hash_token, hash_token_legacy, hmac_sha256, is_legacy_hash,
+    hash_password_with_config, hash_password_with_params, hash_token, hmac_sha256, is_legacy_hash,
     migrate_password_hash, migrate_password_hash_with_config, random_string, secure_compare, secure_compare_bytes,
     validate_token_hash_secret, verify_password, verify_password_legacy, verify_token_hash, ServerSigningKey,
 };
@@ -280,7 +282,10 @@ pub use time::{
 /// Re-exported item.
 pub use tracing::{RequestId, RequestIdPropagationLayer};
 /// Re-exported item.
-pub use types::{EventId, Membership, Presence, PresenceState, RoomAlias, RoomVersion, SecretString, UserId};
+pub use types::{
+    mxid_server_name, mxid_server_segment, EventId, Membership, Presence, PresenceState, RoomAlias, RoomVersion,
+    SecretString, UserId,
+};
 /// Re-exported item.
 pub use validation::{ValidationContext, ValidationError, ValidationResult, Validator};
 /// Re-exported item.

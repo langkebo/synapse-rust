@@ -54,7 +54,7 @@ async fn seed_room_with_creator(pool: &sqlx::PgPool, room_id: &str, creator: &st
 /// bypass it here because we only want to exercise the `children.rs`
 /// methods, not the whole `mod.rs` CRUD surface).
 async fn seed_space(pool: &sqlx::PgPool, room_id: &str, creator: &str) -> String {
-    let storage = SpaceStorage::new(&Arc::new(pool.clone()));
+    let storage = SpaceStorage::new(&Arc::new(pool.clone()), "localhost");
     let req = CreateSpaceRequest {
         room_id: room_id.to_string(),
         name: Some(format!("space-{room_id}")),
@@ -71,7 +71,7 @@ async fn seed_space(pool: &sqlx::PgPool, room_id: &str, creator: &str) -> String
 
 fn build_service(pool: &sqlx::PgPool) -> SpaceService {
     let pool_arc = Arc::new(pool.clone());
-    let space_storage = Arc::new(SpaceStorage::new(&pool_arc));
+    let space_storage = Arc::new(SpaceStorage::new(&pool_arc, "localhost"));
     let room_storage: Arc<dyn RoomStoreApi> = Arc::new(RoomStorage::new(&pool_arc));
     SpaceService::new(space_storage, room_storage, "localhost".to_string())
 }

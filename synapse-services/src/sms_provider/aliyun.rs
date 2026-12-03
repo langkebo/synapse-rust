@@ -105,7 +105,7 @@ impl AliyunSmsProvider {
     fn sign(&self, query: &str) -> Result<String, ApiError> {
         let string_to_sign = format!("GET&{}&{}", aliyun_percent_encode("/"), aliyun_percent_encode(query));
         let mut mac = Hmac::<Sha1>::new_from_slice(format!("{}&", self.access_key_secret).as_bytes())
-            .map_err(|e| ApiError::internal(format!("HMAC key initialization failed: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("HMAC key initialization failed", e))?;
         mac.update(string_to_sign.as_bytes());
         let result = mac.finalize();
         Ok(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, result.into_bytes()))
@@ -141,7 +141,12 @@ impl SmsProvider for AliyunSmsProvider {
 
         if !status.is_success() {
             let truncated = if body.len() > 200 { format!("{}...", &body[..200]) } else { body };
-            return Err(ApiError::internal(format!("Aliyun SMS API returned HTTP {}: {}", status.as_u16(), truncated)));
+            ::tracing::warn!(
+                status = status.as_u16(),
+                body = %truncated,
+                "Aliyun SMS API returned a non-success status"
+            );
+            return Err(ApiError::internal("Aliyun SMS API request failed"));
         }
 
         // Parse response — Aliyun returns {"Code":"OK",...} or {"Code":"isv.*",...}
@@ -157,10 +162,16 @@ impl SmsProvider for AliyunSmsProvider {
             }
 
             let message = parsed.get("Message").and_then(|v| v.as_str()).unwrap_or("unknown error");
-            return Err(ApiError::internal(format!("Aliyun SMS API error: Code={}, Message={}", code, message)));
+            return Err(ApiError::internal_with_cause(
+                "Aliyun SMS API error",
+                std::io::Error::other(format!("Code={code}, Message={message}")),
+            ));
         }
 
-        Err(ApiError::internal(format!("Aliyun SMS API unexpected response: {}", body)))
+        Err(ApiError::internal_with_cause(
+            "Aliyun SMS API returned an unexpected response",
+            std::io::Error::other(body),
+        ))
     }
 
     fn provider_name(&self) -> &'static str {

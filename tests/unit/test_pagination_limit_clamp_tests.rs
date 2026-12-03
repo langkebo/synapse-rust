@@ -74,7 +74,7 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
                 // `?limit=-1` 直接被下推成 `LIMIT -1` ⇒ PostgreSQL 报错 ⇒ 500）。
                 // 只要这一行在给查询 `limit` 设上界，就必须用 `.clamp(` 同时设下界。
                 let bounds_limit = (line.contains("query.limit") || line.contains("params.limit"))
-                    && (line.contains(".min(") || line.contains(".clamp("));
+                    && (line.contains(".min(") || line.contains(".clamp(") || line.contains("clamp_page_limit("));
                 if parses_limit || bounds_limit {
                     let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
                     hits.push((rel, idx + 1, line.trim().to_string()));
@@ -103,10 +103,10 @@ fn pagination_limit_is_clamped_on_both_ends() {
         if !seen.insert((file.clone(), *line_no)) {
             continue;
         }
-        // Only an explicit `.clamp(` on the same line counts. (An earlier
-        // version of this comment promised a "documented allowance" path that
-        // was never implemented — don't trust it, the check below is the spec.)
-        let clamped = line.contains(".clamp(");
+        // Either an explicit `.clamp(` or the shared
+        // `synapse_common::pagination::clamp_page_limit(` helper counts: the
+        // helper exists precisely so the two-sided bound lives in one place.
+        let clamped = line.contains(".clamp(") || line.contains("clamp_page_limit(");
         if !clamped {
             offenders.push(format!("{file}:{line_no}: {line}"));
         }

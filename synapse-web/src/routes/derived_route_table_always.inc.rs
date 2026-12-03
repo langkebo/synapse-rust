@@ -616,7 +616,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v1/spaces/{space_id}/hierarchy", "space")
-            .with_query_params(&["max_depth"]);
+            .with_query_params(&["limit", "max_depth"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -1903,7 +1903,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/spaces/{space_id}/hierarchy", "space")
-            .with_query_params(&["max_depth"]);
+            .with_query_params(&["limit", "max_depth"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -3233,7 +3233,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/vendor/v1/rooms/{room_id}/summary/members",
             "room_summary",
-        );
+        )
+        .with_query_params(&["from", "limit"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -4581,7 +4582,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     #[cfg(feature = "server-notifications")]
     {
         let e =
-            RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/notifications/active", "admin::notification");
+            RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/notifications/active", "admin::notification")
+                .with_query_params(&["limit"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     #[cfg(feature = "server-notifications")]

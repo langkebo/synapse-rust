@@ -45,10 +45,7 @@ pub(super) fn validate_federation_origin(
 
 /// See [`sender_server_name`].
 pub(super) fn sender_server_name(sender: &str) -> Option<&str> {
-    sender
-        .strip_prefix('@')
-        .and_then(|user| user.rsplit_once(':').map(|(_, server)| server))
-        .filter(|server| !server.is_empty())
+    synapse_common::types::mxid_server_name(sender)
 }
 
 /// See [`user_matches_origin`].

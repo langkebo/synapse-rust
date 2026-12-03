@@ -167,7 +167,7 @@ impl VoiceService {
         self.voice_storage
             .record_upload(user_id, room_id, media_id, content_type, duration_ms, size_bytes)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to register encrypted voice: {}", e)))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to register encrypted voice", e))?;
         Ok(())
     }
 
@@ -215,7 +215,7 @@ impl VoiceService {
         self.voice_storage
             .delete_by_media_id(media_id)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to delete voice message: {}", e)))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to delete voice message", e))?;
 
         Ok(json!({
             "deleted": true,

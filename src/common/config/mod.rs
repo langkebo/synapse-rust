@@ -26,5 +26,7 @@ pub use synapse_common::config::Config;
 pub use synapse_common::config::MediaConfig;
 pub use synapse_common::config::{ThirdPartyRuleConfig, ThirdPartyRuleModification, ThirdPartyRulesConfig};
 
-#[cfg(test)]
-mod tests;
+// 2026-12-03（RD-5）：此薄壳层原有的 `#[cfg(test)] mod tests;` 已删除。
+// 12 个测试与 synapse-common 的 32 个测试同名重复，其中仅有的 2 个独有场景
+// （`server.map_style_url` 与 worker replication 的 `${VAR}` 插值）已迁入
+// `synapse-common/src/config/tests.rs`。

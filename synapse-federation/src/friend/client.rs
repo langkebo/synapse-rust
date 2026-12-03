@@ -78,7 +78,7 @@ impl FriendFederationClient {
         content: Option<&Value>,
     ) -> Result<String, ApiError> {
         let message = canonical_federation_request_bytes(method, path, &self.server_name, destination, content)
-            .map_err(|e| ApiError::internal(format!("Canonical JSON error: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Canonical JSON error", e))?;
 
         let signature = signing_key.sign(&message);
         let sig_b64 = STANDARD_NO_PAD.encode(signature.to_bytes());

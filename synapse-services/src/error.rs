@@ -216,25 +216,30 @@ impl ServiceError {
 
             // Application Service -> 500/503
             ServiceError::ApplicationServiceListFailed { message } => {
-                ApiError::internal(format!("failed to list active AS: {message}"))
+                ApiError::internal_with_cause("failed to list active appservices", std::io::Error::other(message))
             }
             ServiceError::ApplicationServiceStatsFailed { message } => {
-                ApiError::internal(format!("failed to get appservice stats: {message}"))
+                ApiError::internal_with_cause("failed to get appservice stats", std::io::Error::other(message))
             }
-            ServiceError::ApplicationServiceEventCountFailed { as_id, message } => {
-                ApiError::internal(format!("failed to count pending events for {}: {}", as_id, message))
-            }
-            ServiceError::ApplicationServiceTransactionCountFailed { as_id, message } => {
-                ApiError::internal(format!("failed to count pending transactions for {}: {}", as_id, message))
-            }
+            ServiceError::ApplicationServiceEventCountFailed { as_id, message } => ApiError::internal_with_cause(
+                "failed to count pending events",
+                std::io::Error::other(format!("appservice {as_id}: {message}")),
+            ),
+            ServiceError::ApplicationServiceTransactionCountFailed { as_id, message } => ApiError::internal_with_cause(
+                "failed to count pending transactions",
+                std::io::Error::other(format!("appservice {as_id}: {message}")),
+            ),
 
             // Push -> 500
-            ServiceError::PushProviderError { provider, message } => {
-                ApiError::internal(format!("push provider {} error: {}", provider, message))
-            }
+            ServiceError::PushProviderError { provider, message } => ApiError::internal_with_cause(
+                "push provider error",
+                std::io::Error::other(format!("provider {provider}: {message}")),
+            ),
 
             // SAML -> 500
-            ServiceError::SamlError { message } => ApiError::internal(format!("SAML error: {message}")),
+            ServiceError::SamlError { message } => {
+                ApiError::internal_with_cause("SAML error", std::io::Error::other(message))
+            }
 
             // Membership -> 400/403/404
             ServiceError::EncryptedRoom { room_id: _, reason } => {
@@ -270,11 +275,15 @@ impl ServiceError {
             ServiceError::VerificationFailed { reason } => {
                 ApiError::forbidden(format!("verification failed: {reason}"))
             }
-            ServiceError::BackupFailed { message } => ApiError::internal(format!("backup failed: {message}")),
+            ServiceError::BackupFailed { message } => {
+                ApiError::internal_with_cause("backup failed", std::io::Error::other(message))
+            }
 
             // Media -> 400/500
             ServiceError::MediaError { message } => ApiError::bad_request(message),
-            ServiceError::ContentScan { message } => ApiError::internal(format!("content scanner error: {message}")),
+            ServiceError::ContentScan { message } => {
+                ApiError::internal_with_cause("content scanner error", std::io::Error::other(message))
+            }
 
             // Policy -> 403/503
             ServiceError::PolicyServerUnavailable { reason } => {

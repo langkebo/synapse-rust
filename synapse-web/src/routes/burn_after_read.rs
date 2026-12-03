@@ -330,7 +330,8 @@ pub async fn get_pending_burns(
     let total = pending.len() as i64;
 
     // P2-11：接口不再无限返回房间全部 pending + 保留期内的 processed。
-    let limit = query.limit.unwrap_or(BURN_PENDING_DEFAULT_LIMIT).clamp(1, BURN_PENDING_MAX_LIMIT);
+    let limit =
+        synapse_common::pagination::clamp_page_limit(query.limit, BURN_PENDING_DEFAULT_LIMIT, BURN_PENDING_MAX_LIMIT);
     let cursor = parse_pending_cursor(query.from.as_deref());
     let mut pending: Vec<_> = pending.into_iter().filter(|p| cursor.is_none_or(|c| (p.delete_ts, p.id) > c)).collect();
     let has_more = pending.len() as i64 > limit;
@@ -452,7 +453,7 @@ pub async fn replay_failed_burn_redactions(
     State(state): State<AppState>,
     Query(query): Query<ReplayFailedRedactionsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 1_000);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
     let replayed = state.services.extensions.burn_after_read.replay_failed_redaction_jobs(limit).await?;
     Ok(Json(json!({ "replayed": replayed })))
 }

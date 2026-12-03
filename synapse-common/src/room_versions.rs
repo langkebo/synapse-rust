@@ -129,11 +129,12 @@ pub const SUPPORTED_ROOM_VERSIONS: &[RoomVersionCapability] = &[
     RoomVersionCapability::stable_no_create("9"),
     RoomVersionCapability::stable_no_create("10"),
     // v11+ use the MSC2174/MSC3820 redaction format (content.redacts) and
-    // allow self-redaction by the original author.  Both behaviours are now
-    // implemented in synapse-common::redaction (extract_redacts handles both
-    // top-level and content.redacts) and in auth::power_levels::can_redact_event
-    // (which grants self-redact for room versions >= 11), so v11 can be
-    // advertised as creatable.
+    // allow self-redaction by the original author.  Both behaviours are
+    // implemented (extract_redacts handles both top-level and content.redacts;
+    // auth::power_levels::can_redact_event grants self-redact for room
+    // versions >= 11).  This homeserver only creates v12 rooms, so v11 is
+    // still advertised as `stable_no_create` — clients may join and federate
+    // it, but cannot create it here.
     //
     // v12（MSC4304）= room v11 + MSC4289（创建者特权）+ MSC4291（room ID = create 事件 id）
     // + MSC4297（State Resolution v2.1）+ MSC4307（`auth_events` 同房校验）。

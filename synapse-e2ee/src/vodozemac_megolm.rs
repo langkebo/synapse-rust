@@ -76,7 +76,7 @@ pub fn set_session_max_age_days(days: i64) {
 /// E2EE-09: 序列化失败返回错误而非 panic。
 fn pickle_to_string(pickle: &GroupSessionPickle) -> Result<String, ApiError> {
     let json = serde_json::to_vec(pickle)
-        .map_err(|e| ApiError::internal(format!("GroupSessionPickle serialize failed: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("GroupSessionPickle serialize failed", e))?;
     Ok(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, json))
 }
 
@@ -91,7 +91,7 @@ fn pickle_from_string(s: &str) -> Result<GroupSessionPickle, ApiError> {
 /// E2EE-09: 序列化失败返回错误而非 panic。
 fn inbound_pickle_to_string(pickle: &InboundGroupSessionPickle) -> Result<String, ApiError> {
     let json = serde_json::to_vec(pickle)
-        .map_err(|e| ApiError::internal(format!("InboundGroupSessionPickle serialize failed: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("InboundGroupSessionPickle serialize failed", e))?;
     Ok(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, json))
 }
 
@@ -373,7 +373,7 @@ impl MegolmVodozemacService {
         // E-08 Step 2: Encrypt session key at-rest before storing
         let sealed_key = self.at_rest.seal(session_key_b64.as_bytes()).map_err(|e| {
             ::tracing::error!(session_id = %session_id, error = %e, "Failed to seal session key at-rest");
-            ApiError::internal(format!("Failed to seal session key at-rest: {e}"))
+            ApiError::internal_with_cause("Failed to seal session key at-rest", e)
         })?;
 
         let created_ts = current_timestamp_millis();

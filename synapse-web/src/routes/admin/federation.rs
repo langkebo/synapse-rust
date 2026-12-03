@@ -147,7 +147,7 @@ pub struct DestinationsQuery {
 fn validate_destinations_query(
     query: &DestinationsQuery,
 ) -> Result<(i32, Option<synapse_services::admin::DestinationCursor>), ApiError> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit.map(i64::from), 100, 500) as i32;
     let cursor = decode_destination_cursor(query.from.as_deref());
 
     if query.offset.unwrap_or(0) > 0 {
@@ -337,7 +337,7 @@ pub async fn list_pending_federation(
     MatrixQuery(query): MatrixQuery<ListPendingQuery>,
 ) -> Result<Json<Value>, ApiError> {
     // 两端都要夹：裸 `.min(500)` 会让 `?limit=-1` 变成 PostgreSQL 的负 LIMIT 报错。
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = synapse_common::pagination::clamp_page_limit(query.limit.map(i64::from), 100, 500) as i32;
     let cursor = decode_pending_federation_cursor(query.from.as_deref());
     let (list, total, next_batch) = ctx.admin_federation_service.list_pending_federation(limit, cursor).await?;
     let next_batch = next_batch.as_ref().map(encode_pending_federation_cursor);

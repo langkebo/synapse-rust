@@ -7,6 +7,8 @@ use synapse_common::ApiError;
 
 use super::models::*;
 
+mod active;
+
 /// The `ServerNotificationStorage` struct.
 pub struct ServerNotificationStorage {
     /// The `pool` field.
@@ -72,29 +74,6 @@ impl ServerNotificationStorage {
         .map_err(|e| ApiError::internal_with_cause("Failed to get notification", e))?;
 
         Ok(notification)
-    }
-
-    /// See [`list_active_notifications`].
-    pub async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError> {
-        let now = current_timestamp_millis();
-
-        let notifications = sqlx::query_as!(
-            ServerNotification,
-            r#"
-            SELECT id, title, content, notification_type, priority, target_audience, target_user_ids, starts_at, expires_at, is_enabled, is_dismissable, action_url, action_text, created_by, created_ts, updated_ts
-            FROM server_notifications
-            WHERE is_enabled = TRUE
-            AND (starts_at IS NULL OR starts_at <= $1)
-            AND (expires_at IS NULL OR expires_at > $1)
-            ORDER BY priority DESC, created_ts DESC
-            "#,
-            now,
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to list active notifications", e))?;
-
-        Ok(notifications)
     }
 
     /// See [`list_all_notifications`].

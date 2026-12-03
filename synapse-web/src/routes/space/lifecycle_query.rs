@@ -133,7 +133,7 @@ pub(super) async fn get_public_spaces(
     State(ctx): State<RoomContext>,
     MatrixQuery(query): MatrixQuery<PaginationQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit: i64 = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit: i64 = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let cursor: Option<(i64, &str)> = decode_public_space_cursor(query.from.as_deref());
     if query.from.is_some() && cursor.is_none() {
         return Err(ApiError::bad_request("Invalid from cursor".to_string()));
@@ -164,7 +164,7 @@ pub(super) async fn search_spaces(
     MatrixQuery(query): MatrixQuery<SearchQuery>,
     auth_user: AuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit: i64 = query.limit.unwrap_or(10).clamp(1, 100);
+    let limit: i64 = synapse_common::pagination::clamp_page_limit(query.limit, 10, 100);
 
     let spaces: Vec<synapse_services::room::space::Space> =
         ctx.space_service.search_spaces(&query.query, limit, Some(&auth_user.user_id)).await?;
@@ -178,7 +178,7 @@ pub(super) async fn get_space_statistics(
     MatrixQuery(query): MatrixQuery<StatisticsQuery>,
     auth_user: OptionalAuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit: i64 = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit: i64 = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let stats: Vec<serde_json::Value> = ctx.space_service.get_space_statistics(limit).await?;
 
     // One visibility query for the whole page (public, or joined by the caller)

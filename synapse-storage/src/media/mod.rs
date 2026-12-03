@@ -2,6 +2,8 @@
 pub mod backend;
 /// The `chunked_upload` module.
 pub mod chunked_upload;
+/// The `chunked_upload_types` module.
+pub mod chunked_upload_types;
 /// The `filesystem` module.
 pub mod filesystem;
 /// The `models` module.

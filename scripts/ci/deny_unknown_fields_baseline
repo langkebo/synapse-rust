@@ -2,21 +2,21 @@
 # 生成/收紧：python3 scripts/ci/check_deny_unknown_fields_ratchet.py --update
 # 口径：容器级 `#[serde(… deny_unknown_fields …)]` 属性算 1 个站点；
 #       已剥离注释与字符串；扫描 9 个生产源码根（不含 tests/、benches/）。
-# 实测：183 个站点 / 57 个文件。
+# 实测：177 个站点 / 57 个文件。
 # 格式：<count> <path>
 
-11 synapse-web/src/routes/friend_room.rs
 11 synapse-web/src/routes/module.rs
 9 synapse-web/src/routes/worker.rs
 8 synapse-web/src/routes/admin/federation.rs
 8 synapse-web/src/routes/admin/room/types.rs
+8 synapse-web/src/routes/friend_room.rs
 8 synapse-web/src/routes/space/types.rs
 7 synapse-web/src/routes/admin/room/management.rs
 7 synapse-web/src/routes/admin/user.rs
 7 synapse-web/src/routes/saml.rs
 6 synapse-web/src/routes/admin/notification.rs
-6 synapse-web/src/routes/event_report.rs
 5 synapse-web/src/routes/app_service.rs
+5 synapse-web/src/routes/event_report.rs
 5 synapse-web/src/routes/push_notification.rs
 5 synapse-web/src/routes/room_summary.rs
 4 synapse-common/src/rate_limit_config.rs
@@ -26,9 +26,7 @@
 4 synapse-web/src/routes/key_rotation.rs
 4 synapse-web/src/routes/widget.rs
 3 synapse-web/src/routes/admin/token.rs
-3 synapse-web/src/routes/external_service.rs
 3 synapse-web/src/routes/handlers/thread.rs
-3 synapse-web/src/routes/thirdparty.rs
 2 synapse-common/src/config/mod.rs
 2 synapse-services/src/one_time_invite_service.rs
 2 synapse-web/src/routes/admin/audit.rs
@@ -38,7 +36,9 @@
 2 synapse-web/src/routes/admin/room/mod.rs
 2 synapse-web/src/routes/cas/mod.rs
 2 synapse-web/src/routes/dm.rs
+2 synapse-web/src/routes/external_service.rs
 2 synapse-web/src/routes/key_backup.rs
+2 synapse-web/src/routes/room.rs
 2 synapse-web/src/routes/voice.rs
 1 synapse-common/src/config/rate_limit.rs
 1 synapse-web/src/routes/admin/cleanup.rs
@@ -58,7 +58,7 @@
 1 synapse-web/src/routes/media/upload.rs
 1 synapse-web/src/routes/pinned.rs
 1 synapse-web/src/routes/push.rs
-1 synapse-web/src/routes/room.rs
+1 synapse-web/src/routes/room_summary_members.rs
 1 synapse-web/src/routes/sticky_event.rs
 1 synapse-web/src/routes/telemetry.rs
 1 synapse-web/src/routes/worker/worker_self_announce.rs

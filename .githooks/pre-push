@@ -45,8 +45,9 @@ fi
 echo "✅ 方案文档章节棘轮通过（基线 + 对照 HEAD）"
 
 # ── Stage 1（阻断）：clippy，作用域与 ci.yml 的 blocking 矩阵一致 ──────────────
+# 命令只在 `scripts/ci/check_clippy.sh` 定义（RD-8）：本地与 CI 共用同一份，别再内联。
 # `--workspace` + `--all-targets` 二者缺一都会漏掉 member crate 或测试代码（历史上都漏过）。
-# 只跑 `--all-features` 这一档：feature 只增不减，它是默认档的超集；默认档独有的
+# 这里跑 `--all-features` 档：feature 只增不减，它是默认档的超集；默认档独有的
 # `not(feature = "…")` 分支仍由 CI 每次 push 覆盖。
 if ! command -v cargo >/dev/null 2>&1; then
   echo ""
@@ -55,8 +56,7 @@ if ! command -v cargo >/dev/null 2>&1; then
   echo "$BYPASS_HINT"
   exit 1
 fi
-if ! SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils \
-    --all-features --locked -- -D warnings; then
+if ! bash scripts/ci/check_clippy.sh all --all-features; then
   echo ""
   echo "❌ push 被拦下：clippy / 编译未通过（CI 的 blocking lib 批次会同样失败）。"
   echo "$BYPASS_HINT"
@@ -67,10 +67,9 @@ echo "✅ clippy --workspace --all-targets --all-features 通过"
 # ── Stage 1b（阻断）：生产代码禁 `unreachable!()`（CODE-01） ──────────────────
 # 作用域刻意是 `--lib --bins`（= 会进产物的代码）：测试里用 `unreachable!()` 表达
 # "不可能发生的分支"是正当写法，`--all-targets` 会把它们一并算进来。
-# 与 ci.yml 的同名步骤**逐字相同**；改一处必须改另一处（守卫：
+# 与 ci.yml 的同名步骤共用 `scripts/ci/check_clippy.sh production`（守卫：
 # `tests/unit/ci_test_scope_tests.rs::production_code_denies_unreachable_macro`）。
-if ! SQLX_OFFLINE=true cargo clippy --workspace --lib --bins --all-features --locked \
-    -- -D warnings -D clippy::unreachable; then
+if ! bash scripts/ci/check_clippy.sh production; then
   echo ""
   echo "❌ push 被拦下：生产代码（lib/bins）里出现了 panic 宏（如 unreachable!()）。"
   echo "   改用 Result + ?，或在确属 fail-closed 时加 #[expect(clippy::unreachable, reason = \"…\")]。"

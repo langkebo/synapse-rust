@@ -27,7 +27,6 @@ tests/unit/retention_shape_only_tests.rs|tests/integration/api_room_retention_te
 tests/unit/server_notification_shape_only_tests.rs|tests/integration/api_server_notification_admin_routes_tests.rs
 tests/unit/sliding_sync_shape_only_tests.rs|tests/integration/api_sliding_sync_routes_tests.rs
 tests/unit/admin_shape_only_tests.rs|tests/integration/api_admin_rbac_wire_tests.rs
-tests/unit/key_backup_shape_only_tests.rs|tests/integration/api_key_backup_route_table_tests.rs
 tests/unit/rate_limit_shape_only_tests.rs|tests/integration/api_rate_limit_contract_tests.rs
 tests/integration/coverage_shape_only_tests.rs|NONE
 tests/unit/admin_extra_shape_only_tests.rs|NONE

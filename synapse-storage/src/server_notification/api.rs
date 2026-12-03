@@ -16,7 +16,7 @@ pub trait ServerNotificationStoreApi: Send + Sync {
     async fn get_notification(&self, notification_id: i64) -> Result<Option<ServerNotification>, ApiError>;
 
     /// See [`list_active_notifications`].
-    async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError>;
+    async fn list_active_notifications(&self, limit: i64) -> Result<Vec<ServerNotification>, ApiError>;
 
     /// See [`list_all_notifications`].
     async fn list_all_notifications(
@@ -149,8 +149,8 @@ impl ServerNotificationStoreApi for ServerNotificationStorage {
         self.get_notification(notification_id).await
     }
 
-    async fn list_active_notifications(&self) -> Result<Vec<ServerNotification>, ApiError> {
-        self.list_active_notifications().await
+    async fn list_active_notifications(&self, limit: i64) -> Result<Vec<ServerNotification>, ApiError> {
+        self.list_active_notifications(limit).await
     }
 
     async fn list_all_notifications(

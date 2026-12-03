@@ -13,7 +13,6 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::TryRngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 use synapse_common::{current_timestamp_millis, ApiError, ApiResult};
@@ -68,13 +67,6 @@ impl OneTimeInviteService {
         Self { storage, room_service, server_name: server_name.into() }
     }
 
-    /// Hash a plaintext token for storage. `hex` is not a dependency of this
-    /// crate, so the digest is base64url-encoded instead of hex-encoded; both
-    /// are fixed-length and collision-resistant.
-    fn hash_token(token: &str) -> String {
-        URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
-    }
-
     /// Decode the room config stored at mint time (CODE-04).
     ///
     /// `room_config` is a `jsonb` blob this server wrote earlier, not client input
@@ -122,7 +114,7 @@ impl OneTimeInviteService {
             .try_fill_bytes(&mut token_bytes)
             .map_err(|e| ApiError::internal_with_context("OS entropy source unavailable", &e))?;
         let token = URL_SAFE_NO_PAD.encode(token_bytes);
-        let token_hash = Self::hash_token(&token);
+        let token_hash = synapse_common::crypto::hash_token(&token);
 
         self.storage
             .create(&token_hash, creator, &room_config, expires_at)
@@ -144,7 +136,7 @@ impl OneTimeInviteService {
     /// If room creation fails the claim is released, so a transient failure
     /// does not burn the invite.
     pub async fn claim(&self, claimer: &str, token: &str) -> ApiResult<Value> {
-        let token_hash = Self::hash_token(token);
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         let claimed = match self
             .storage
@@ -202,12 +194,12 @@ mod tests {
 
     #[test]
     fn token_hash_is_stable_and_base64url() {
-        let first = OneTimeInviteService::hash_token("token-value");
-        let second = OneTimeInviteService::hash_token("token-value");
+        let first = synapse_common::crypto::hash_token("token-value");
+        let second = synapse_common::crypto::hash_token("token-value");
         assert_eq!(first, second);
         assert_eq!(first.len(), 43, "32-byte SHA-256 digest encodes to 43 base64url chars");
         assert!(!first.contains(['+', '/', '=']), "hash must be URL-safe without padding");
-        assert_ne!(first, OneTimeInviteService::hash_token("token-valuE"));
+        assert_ne!(first, synapse_common::crypto::hash_token("token-valuE"));
     }
 
     #[test]

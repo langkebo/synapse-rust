@@ -259,7 +259,7 @@ impl FriendRoomService {
         let _friend_room = self.create_friend_list_room(user_id).await?;
 
         // 规范化请求 limit：默认 20（与历史行为一致），上限 100 以防 DoS。
-        let effective_limit = limit.unwrap_or(20).clamp(1, 100);
+        let effective_limit = synapse_common::pagination::clamp_page_limit(limit, 20, 100);
         // Mutual-friend 池预取 `effective_limit`，room-based fallback 用剩余额度补齐。
         let mutual_fetch_limit = effective_limit;
 

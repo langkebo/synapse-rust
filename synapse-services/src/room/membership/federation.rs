@@ -230,7 +230,7 @@ impl MembershipService {
             &signing_key.secret_key,
             &mut event_template,
         )
-        .map_err(|e| ApiError::internal(format!("Failed to sign join event: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("Failed to sign join event", std::io::Error::other(e)))?;
 
         // Derive the event identity **after** signing. For v3+ rooms the ID is
         // the reference hash (which must not include `event_id`, so it is
@@ -239,7 +239,7 @@ impl MembershipService {
         // matching the request path, so it is written back into the event here.
         let event_id = if synapse_common::event_id::uses_reference_hash_event_id(&room_version) {
             synapse_common::event_id::compute_event_id(&room_version, &event_template)
-                .map_err(|e| ApiError::internal(format!("Failed to compute join event id: {e}")))?
+                .map_err(|e| ApiError::internal_with_cause("Failed to compute join event id", e))?
         } else {
             event_template
                 .get("event_id")
@@ -675,7 +675,7 @@ impl MembershipService {
             &signing_key.secret_key,
             &mut event_template,
         )
-        .map_err(|e| ApiError::internal(format!("Failed to sign leave event: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("Failed to sign leave event", std::io::Error::other(e)))?;
 
         let event_id = event_template
             .get("event_id")
@@ -913,7 +913,7 @@ impl MembershipService {
         };
 
         let finalized = synapse_federation::event_finalize::finalize_local_pdu(&invite_parts)
-            .map_err(|e| ApiError::internal(format!("Failed to finalize invite event: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to finalize invite event", e))?;
         let event_id = finalized.event_id.clone();
 
         let mut invite_event = synapse_common::pdu::build_pdu(&invite_parts);
@@ -931,7 +931,7 @@ impl MembershipService {
             &signing_key.secret_key,
             &mut invite_event,
         )
-        .map_err(|e| ApiError::internal(format!("Failed to sign invite event: {e}")))?;
+        .map_err(|e| ApiError::internal_with_cause("Failed to sign invite event", std::io::Error::other(e)))?;
 
         // Third-party event admission (Synapse `check_event_allowed`) for the
         // outbound federated invite. Gated *before* the remote `invite` call so

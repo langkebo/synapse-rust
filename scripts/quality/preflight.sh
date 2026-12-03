@@ -177,6 +177,12 @@ run "check_state_ts_fallback_absent.sh" bash scripts/ci/check_state_ts_fallback_
 step "时序列决胜键棘轮（ORDER BY <x>_ts）"
 run "check_ts_order_tiebreak.py" python3 scripts/ci/check_ts_order_tiebreak.py
 
+# N3：`ApiError::internal(format!("...{e}"))` 把底层错误拼进 `message`，
+# 而 `message` 会进客户端响应体；它还丢掉了诊断（无结构化日志、`source()` 为 None）。
+# 迁移已完成（0 处），只许下降。故障形态与改动集无关，因此每次都跑。
+step "内部错误细节泄漏棘轮（禁止 internal(format!(…))）"
+run "check_internal_error_detail.py" python3 scripts/ci/check_internal_error_detail.py
+
 # 元门禁：每个 `check_*` 脚本都必须真的被某条车道调用，或显式登记为手动入口。
 # 每次都跑（~0.2s，只做 git ls-files + 文本闭包）：上面那一步之所以能被发现"从来没跑"，
 # 靠的就是它。删掉任意一处调用，它立刻把对应脚本报成 DEAD。
@@ -433,12 +439,12 @@ fi
 
 if [ "$clippy" -eq 1 ]; then
     step "clippy（两档，CI 同款）"
-    run "clippy (test-utils)" env SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --locked -- -D warnings
-    run "clippy (all-features)" env SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings
-    # CODE-01：生产代码（lib+bins）禁 `unreachable!()`。作用域刻意不含测试目标 ——
-    # 与 ci.yml / .githooks/pre-push 的同名步骤逐字相同，三处任一漂移都会被
-    # `tests/unit/ci_test_scope_tests.rs::production_code_denies_unreachable_macro` 抓住。
-    run "clippy (无 unreachable!)" env SQLX_OFFLINE=true cargo clippy --workspace --lib --bins --all-features --locked -- -D warnings -D clippy::unreachable
+    # 命令只在 `scripts/ci/check_clippy.sh` 定义（RD-8），与 ci.yml / pre-push 共用。
+    run "clippy (test-utils)" bash scripts/ci/check_clippy.sh all
+    run "clippy (all-features)" bash scripts/ci/check_clippy.sh all --all-features
+    # CODE-01：生产代码（lib+bins）禁 `unreachable!()`。作用域与 ci.yml / pre-push
+    # 的同名步骤共用同一份脚本（守卫：`ci_test_scope_tests::production_code_denies_unreachable_macro`）。
+    run "clippy (无 unreachable!)" bash scripts/ci/check_clippy.sh production
 fi
 
 printf '\n== 结论 ==\n'

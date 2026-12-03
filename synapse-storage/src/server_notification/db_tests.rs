@@ -92,21 +92,33 @@ async fn list_active_notifications_filters_expired() {
         expires_at: Some(synapse_common::current_timestamp_millis() + 3_600_000),
         ..make_request(&format!("active_{suffix}"))
     };
+    let high = CreateNotificationRequest {
+        title: format!("high_{suffix}"),
+        priority: Some(10),
+        expires_at: Some(synapse_common::current_timestamp_millis() + 3_600_000),
+        ..make_request(&format!("high_{suffix}"))
+    };
     let expired = CreateNotificationRequest {
         title: format!("expired_{suffix}"),
         expires_at: Some(1),
         ..make_request(&format!("expired_{suffix}"))
     };
     let a = storage.create_notification(active).await.unwrap();
+    let h = storage.create_notification(high).await.unwrap();
     let e = storage.create_notification(expired).await.unwrap();
 
-    let active_list = storage.list_active_notifications().await.unwrap();
+    let active_list = storage.list_active_notifications(100).await.unwrap();
     let titles: Vec<&str> = active_list.iter().map(|n| n.title.as_str()).collect();
     assert!(titles.contains(&a.title.as_str()));
     assert!(!titles.contains(&e.title.as_str()));
 
+    // BE-24: limit 在 SQL 层生效，且按 priority DESC 取最高优先级的通知。
+    let capped = storage.list_active_notifications(1).await.unwrap();
+    assert_eq!(capped.len(), 1);
+    assert_eq!(capped[0].id, h.id);
+
     let _ = sqlx::query("DELETE FROM server_notifications WHERE id = ANY($1)")
-        .bind(&[a.id, e.id][..])
+        .bind(&[a.id, h.id, e.id][..])
         .execute(pool.as_ref())
         .await;
 }

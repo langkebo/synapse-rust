@@ -18,6 +18,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
+use tracing::instrument;
 
 /// See [`device_list_update`].
 #[axum::debug_handler]
@@ -124,6 +125,13 @@ pub(crate) async fn room_key_distribution(
 }
 
 /// See [`send_to_device`].
+///
+/// BE-18：E2EE 写路径的请求级 span；to-device 的排障入口是「谁在哪个 txn 发了什么类型」。
+#[instrument(
+    skip_all,
+    fields(event_type = %event_type, txn_id = %transaction_id, user_id = %auth_user.user_id),
+    level = "debug"
+)]
 #[axum::debug_handler]
 pub(crate) async fn send_to_device(
     State(ctx): State<DeviceContext>,
@@ -361,6 +369,8 @@ pub(crate) async fn get_room_key_requests(
     auth_user: AuthenticatedUser,
     MatrixQuery(params): MatrixQuery<GetRoomKeyRequestsQuery>,
 ) -> Result<Json<Value>, ApiError> {
+    // `GetRoomKeyRequestsQuery.limit` is a `usize` (compared with
+    // `requests.len()`), so the shared i64 helper does not apply.
     let limit = params.limit.unwrap_or(100).clamp(1, 1000);
     let cursor = params.from.as_deref().and_then(decode_key_request_cursor);
 

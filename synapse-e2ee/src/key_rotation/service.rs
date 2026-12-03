@@ -306,11 +306,12 @@ impl KeyRotationService {
     ) -> Result<MegolmSession, ApiError> {
         let new_session = self.megolm_service.create_session(room_id, user_id).await?;
 
-        self.storage.log_rotation(user_id, device_id, room_id, "megolm").await?;
-
-        self.share_new_key(room_id, &new_session, user_id).await?;
-
-        self.mark_session_as_rotated(room_id, user_id).await?;
+        // BE-04: the three audit writes (rotation log, key-share record, rotation
+        // state) used to be three independent round trips. A failure midway left
+        // the log claiming a rotation that the state table never saw — and the
+        // next sweep would rotate the same session again. They are one fact, so
+        // they are written in one transaction.
+        self.storage.record_rotation(user_id, device_id, room_id, &new_session.session_id).await?;
 
         Ok(new_session)
     }
@@ -393,24 +394,6 @@ impl KeyRotationService {
         Ok(sweep)
     }
 
-    async fn share_new_key(
-        &self,
-        room_id: &str,
-        session: &MegolmSession,
-        recipient_user_id: &str,
-    ) -> Result<(), ApiError> {
-        tracing::info!("Sharing new megolm key for room {}, session {}", room_id, session.session_id);
-        self.storage
-            .record_key_share(room_id, &session.session_id, recipient_user_id, "rotated")
-            .await
-            .map_err(map_database!("Failed to record key share for rotation"))
-    }
-
-    async fn mark_session_as_rotated(&self, room_id: &str, user_id: &str) -> Result<(), ApiError> {
-        tracing::info!("Marking session as rotated for user {} in room {}", user_id, room_id);
-        self.storage.mark_rotated(user_id, room_id).await.map_err(map_database!("Failed to mark session as rotated"))
-    }
-
     async fn should_rotate_for_room(&self, user_id: &str, room_id: &str) -> Result<bool, ApiError> {
         let sessions = self.megolm_service.get_room_sessions(room_id).await?;
         for session in &sessions {
@@ -447,18 +430,31 @@ impl KeyRotationService {
     /// See [`forward_keys_for_new_member`].
     pub async fn forward_keys_for_new_member(&self, room_id: &str, new_user_id: &str) -> Result<(), ApiError> {
         let sessions = self.megolm_service.get_room_sessions(room_id).await?;
+        if sessions.is_empty() {
+            return Ok(());
+        }
+
+        // E-07: dedup at per-recipient granularity. A row exists in
+        // `megolm_key_shares` only if we already shipped that session's key to
+        // `new_user_id`. Repeat forwards (e.g. re-join) are suppressed
+        // per-recipient, while other members remain unaffected.
+        //
+        // BE-04: one set query for the whole room instead of one round trip per
+        // session — a room with N sessions used to cost N sequential `SELECT`s
+        // before the first key was even sent.
+        let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+        let already_shared = self
+            .storage
+            .key_shares_for_recipient(room_id, new_user_id, &session_ids)
+            .await
+            .map_err(map_database!("Failed to check existing key shares"))?;
+
+        let recipients = [new_user_id.to_string()];
+        let mut forwarded: Vec<String> = Vec::new();
+        let mut share_error: Option<ApiError> = None;
 
         for session in &sessions {
-            // E-07: dedup at per-recipient granularity. A row exists in
-            // `megolm_key_shares` only if we already shipped this session's
-            // key to `new_user_id`. Repeat forwards (e.g. re-join) are
-            // suppressed per-recipient, while other members remain unaffected.
-            let already_shared = self
-                .storage
-                .key_share_exists(room_id, &session.session_id, new_user_id)
-                .await
-                .map_err(map_database!("Failed to check existing key shares"))?;
-            if already_shared {
+            if already_shared.contains(&session.session_id) {
                 tracing::debug!(
                     "Skipping duplicate key forward for room {room_id} session {} user {new_user_id}: \
                      already shared (E-07 dedup)",
@@ -467,15 +463,43 @@ impl KeyRotationService {
                 continue;
             }
 
-            self.megolm_service.share_session(&session.session_id, &[new_user_id.to_string()]).await?;
-
-            self.storage
-                .record_key_share(room_id, &session.session_id, new_user_id, "new_member")
-                .await
-                .map_err(map_database!("Failed to record key share for new member"))?;
+            // `share_session` is a per-session interface; only the bookkeeping
+            // around it can be batched.
+            match self.megolm_service.share_session(&session.session_id, &recipients).await {
+                Ok(()) => forwarded.push(session.session_id.clone()),
+                Err(e) => {
+                    share_error = Some(e);
+                    break;
+                }
+            }
         }
 
-        tracing::info!("Forwarded {} session keys to new member {} in room {}", sessions.len(), new_user_id, room_id);
+        // Record whatever actually shipped before surfacing a mid-loop failure:
+        // otherwise a retry would re-send keys we already sent.
+        if let Err(record_err) = self.storage.record_key_shares(room_id, &forwarded, new_user_id, "new_member").await {
+            if share_error.is_some() {
+                tracing::error!(
+                    room_id,
+                    user_id = new_user_id,
+                    error = %record_err,
+                    "Failed to record forwarded key shares after an earlier share failure"
+                );
+            } else {
+                return Err(record_err);
+            }
+        }
+
+        if let Some(e) = share_error {
+            return Err(e);
+        }
+
+        tracing::info!(
+            "Forwarded {} session keys to new member {} in room {} ({} already shared)",
+            forwarded.len(),
+            new_user_id,
+            room_id,
+            sessions.len() - forwarded.len()
+        );
 
         Ok(())
     }
@@ -596,92 +620,6 @@ impl KeyRotationStorage {
         .map_err(map_database!("get_encrypted_rooms"))?;
 
         Ok(rows)
-    }
-
-    /// See [`record_key_share`].
-    pub async fn record_key_share(
-        &self,
-        room_id: &str,
-        session_id: &str,
-        recipient_user_id: &str,
-        share_reason: &str,
-    ) -> Result<(), ApiError> {
-        let now = current_timestamp_millis();
-        sqlx::query!(
-            r"
-            INSERT INTO megolm_key_shares (room_id, session_id, recipient_user_id, share_reason, shared_at)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (room_id, session_id, recipient_user_id)
-            DO UPDATE SET share_reason = $4, shared_at = $5
-            ",
-            room_id,
-            session_id,
-            recipient_user_id,
-            share_reason,
-            now,
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(map_database!("record_key_share"))?;
-
-        Ok(())
-    }
-
-    /// E-07 dedup helper. Returns `true` if a `(room_id, session_id, recipient_user_id)`
-    /// row already exists in `megolm_key_shares`. Used by
-    /// `KeyRotationService::forward_keys_for_new_member` to suppress
-    /// duplicate to-device `m.room_key` messages for the same recipient.
-    pub async fn key_share_exists(
-        &self,
-        room_id: &str,
-        session_id: &str,
-        recipient_user_id: &str,
-    ) -> Result<bool, ApiError> {
-        // `query_scalar!` 只取单列、不需要给列起名，因此 `SELECT 1` 不再触发
-        // "`?column?` is not a valid Rust identifier"（那是 `query!` 的问题）。
-        let row = sqlx::query_scalar!(
-            r"
-            SELECT 1
-            FROM megolm_key_shares
-            WHERE room_id = $1 AND session_id = $2 AND recipient_user_id = $3
-            LIMIT 1
-            ",
-            room_id,
-            session_id,
-            recipient_user_id,
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(map_database!("key_share_exists"))?;
-
-        Ok(row.is_some())
-    }
-
-    /// See [`mark_rotated`].
-    pub async fn mark_rotated(&self, user_id: &str, room_id: &str) -> Result<(), ApiError> {
-        let now = current_timestamp_millis();
-        // D-43: 这里曾写 `rotation_count` / `last_rotation_ts` 两列 —— 它们在
-        // `key_rotation_state`（`PRIMARY KEY (user_id, room_id)`）里**都不存在**（表里是
-        // `is_rotated BOOLEAN` + `rotated_at BIGINT`），所以这条 INSERT 在真 schema 下
-        // 必然 42703；`rotation_count` 全仓也没有任何读取方（写-only 死数据），
-        // 故按既有列重写而不是加列。
-        sqlx::query!(
-            r"
-            INSERT INTO key_rotation_state (user_id, room_id, is_rotated, rotated_at)
-            VALUES ($1, $2, TRUE, $3)
-            ON CONFLICT (user_id, room_id) DO UPDATE SET
-                is_rotated = TRUE,
-                rotated_at = EXCLUDED.rotated_at
-            ",
-            user_id,
-            room_id,
-            now,
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(map_database!("mark_rotated"))?;
-
-        Ok(())
     }
 
     /// See [`check_needs_rotation`].
@@ -1031,6 +969,8 @@ impl KeyRotationStorageApi for KeyRotationStorage {
         Ok(())
     }
 }
+
+mod storage_batch;
 
 #[cfg(test)]
 mod db_tests;

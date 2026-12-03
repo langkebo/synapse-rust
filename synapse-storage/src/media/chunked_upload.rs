@@ -1,121 +1,13 @@
-use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use tracing::{info, warn};
 
-/// The `UploadProgress` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct UploadProgress {
-    /// The `upload_id` field.
-    pub upload_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `filename` field.
-    pub filename: Option<String>,
-    /// The `content_type` field.
-    pub content_type: Option<String>,
-    /// The `total_size` field.
-    pub total_size: Option<i64>,
-    /// The `uploaded_size` field.
-    pub uploaded_size: i64,
-    /// The `total_chunks` field.
-    pub total_chunks: i32,
-    /// The `uploaded_chunks` field.
-    pub uploaded_chunks: i32,
-    /// The `status` field.
-    pub status: String,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-    /// The `updated_ts` field.
-    pub updated_ts: Option<i64>,
-    /// The `expires_at` field.
-    pub expires_at: Option<i64>,
-}
-
-/// The `ChunkUploadRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChunkUploadRequest {
-    /// The `upload_id` field.
-    pub upload_id: Option<String>,
-    /// The `chunk_index` field.
-    pub chunk_index: i32,
-    /// The `total_chunks` field.
-    pub total_chunks: i32,
-    /// The `chunk_data` field.
-    pub chunk_data: Vec<u8>,
-    /// The `filename` field.
-    pub filename: Option<String>,
-    /// The `content_type` field.
-    pub content_type: Option<String>,
-    /// The `total_size` field.
-    pub total_size: Option<i64>,
-}
-
-/// The `ChunkUploadResponse` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChunkUploadResponse {
-    /// The `upload_id` field.
-    pub upload_id: String,
-    /// The `chunk_index` field.
-    pub chunk_index: i32,
-    /// The `uploaded_chunks` field.
-    pub uploaded_chunks: i32,
-    /// The `total_chunks` field.
-    pub total_chunks: i32,
-    /// The `uploaded_size` field.
-    pub uploaded_size: i64,
-    /// The `status` field.
-    pub status: String,
-}
-
-/// The `CompletedUploadData` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompletedUploadData {
-    /// The `filename` field.
-    pub filename: Option<String>,
-    /// The `content_type` field.
-    pub content_type: Option<String>,
-    /// The `data` field.
-    pub data: Vec<u8>,
-}
-
-/// The `CreateChunkedUploadRequest` struct.
-#[derive(Debug, Clone)]
-pub struct CreateChunkedUploadRequest {
-    /// The `upload_id` field.
-    pub upload_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `filename` field.
-    pub filename: Option<String>,
-    /// The `content_type` field.
-    pub content_type: Option<String>,
-    /// The `total_size` field.
-    pub total_size: Option<i64>,
-    /// The `total_chunks` field.
-    pub total_chunks: i32,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-    /// The `expires_at` field.
-    pub expires_at: i64,
-}
-
-/// The `StoreUploadChunkRequest` struct.
-#[derive(Debug, Clone)]
-pub struct StoreUploadChunkRequest {
-    /// The `upload_id` field.
-    pub upload_id: String,
-    /// The `chunk_index` field.
-    pub chunk_index: i32,
-    /// The `chunk_data` field.
-    pub chunk_data: Vec<u8>,
-    /// The `chunk_size` field.
-    pub chunk_size: i64,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-}
+pub use super::chunked_upload_types::{
+    ChunkUploadRequest, ChunkUploadResponse, CompletedUploadData, CreateChunkedUploadRequest, StoreUploadChunkRequest,
+    UploadProgress,
+};
 
 // ── Trait ───────────────────────────────────────────────────────────────
 
@@ -171,8 +63,26 @@ impl ChunkedUploadStorage {
         Ok(())
     }
 
-    /// See [`store_chunk`].
-    pub async fn store_chunk(&self, request: StoreUploadChunkRequest) -> Result<(), ApiError> {
+    /// Persist one chunk and refresh the upload's progress in the same transaction.
+    ///
+    /// `uploaded_chunks` / `uploaded_size` are **derived** from `upload_chunks`
+    /// rather than incremented by one. The previous counter-style update was not
+    /// idempotent: re-sending an already stored `chunk_index` (a retry, which
+    /// `ON CONFLICT … DO UPDATE` explicitly supports) bumped both counters again,
+    /// so a client that retried a chunk could mark an upload complete while chunks
+    /// were still missing. Deriving the totals makes retries and out-of-order
+    /// uploads converge on the real state, and both writes share one transaction
+    /// so a crash between them cannot leave the progress row stale.
+    ///
+    /// Returns the refreshed progress row so the caller does not have to read it
+    /// back.
+    pub async fn store_chunk(&self, request: StoreUploadChunkRequest) -> Result<UploadProgress, ApiError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to start chunk transaction", e))?;
+
         sqlx::query!(
             r#"
             INSERT INTO upload_chunks (upload_id, chunk_index, chunk_data, chunk_size, created_ts)
@@ -187,38 +97,65 @@ impl ChunkedUploadStorage {
             request.chunk_size,
             request.created_ts,
         )
-        .execute(&*self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to store chunk", e))?;
 
-        Ok(())
-    }
-
-    /// See [`increment_upload_progress`].
-    pub async fn increment_upload_progress(
-        &self,
-        upload_id: &str,
-        chunk_size: i64,
-        now_ts: i64,
-    ) -> Result<(), ApiError> {
+        // `COUNT(*)::INT` is safe: `total_chunks` is capped at 10 000 by the service.
         sqlx::query!(
             r#"
             UPDATE upload_progress
-            SET uploaded_chunks = uploaded_chunks + 1,
-                uploaded_size = uploaded_size + $2,
-                updated_ts = $3,
-                status = CASE WHEN uploaded_chunks + 1 >= total_chunks THEN 'complete' ELSE 'pending' END
-            WHERE upload_id = $1
+            SET uploaded_chunks = chunk_stats.chunk_count,
+                uploaded_size = chunk_stats.chunk_bytes,
+                updated_ts = $2,
+                status = CASE WHEN chunk_stats.chunk_count >= upload_progress.total_chunks
+                              THEN 'complete' ELSE 'pending' END
+            FROM (
+                SELECT COUNT(*)::INT AS chunk_count,
+                       COALESCE(SUM(chunk_size), 0)::BIGINT AS chunk_bytes
+                FROM upload_chunks
+                WHERE upload_id = $1
+            ) AS chunk_stats
+            WHERE upload_progress.upload_id = $1
             "#,
-            upload_id,
-            chunk_size,
-            now_ts,
+            &request.upload_id,
+            request.created_ts,
         )
-        .execute(&*self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to update progress", e))?;
+        .map_err(|e| ApiError::internal_with_cause("Failed to refresh upload progress", e))?;
 
-        Ok(())
+        let progress = sqlx::query_as!(
+            UploadProgress,
+            r#"SELECT upload_id, user_id, filename, content_type, total_size, uploaded_size,
+                      total_chunks, uploaded_chunks, status, created_ts, updated_ts, expires_at
+               FROM upload_progress WHERE upload_id = $1"#,
+            &request.upload_id,
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to read refreshed upload progress", e))?;
+
+        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit chunk transaction", e))?;
+
+        Ok(progress)
+    }
+
+    /// Size currently stored for one chunk index, if any.
+    ///
+    /// The size ceiling in `upload_chunk` must compare the *projected* total, so a
+    /// retry of an already stored chunk replaces its old size instead of adding to
+    /// it. Without this lookup a re-upload at the declared limit was mistaken for
+    /// an overflow and the whole session was deleted.
+    pub async fn stored_chunk_size(&self, upload_id: &str, chunk_index: i32) -> Result<Option<i64>, ApiError> {
+        sqlx::query_scalar!(
+            "SELECT chunk_size FROM upload_chunks WHERE upload_id = $1 AND chunk_index = $2",
+            upload_id,
+            chunk_index,
+        )
+        .fetch_optional(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to read stored chunk size", e))
     }
 
     /// See [`get_progress`].
@@ -476,7 +413,7 @@ mod db_tests {
     }
 
     #[tokio::test]
-    async fn test_store_chunk_and_increment_progress() {
+    async fn test_store_chunk_refreshes_progress() {
         let (_isolated, pool) = test_pool().await;
         let storage = ChunkedUploadStorage::new(&pool);
         let suffix = uuid::Uuid::new_v4();
@@ -504,7 +441,7 @@ mod db_tests {
 
         let chunk_data = b"hello world".to_vec();
         let chunk_size = chunk_data.len() as i64;
-        storage
+        let stored = storage
             .store_chunk(StoreUploadChunkRequest {
                 upload_id: upload_id.clone(),
                 chunk_index: 0,
@@ -515,16 +452,65 @@ mod db_tests {
             .await
             .expect("store_chunk should succeed");
 
+        let progress =
+            storage.get_progress(&upload_id).await.expect("get_progress should succeed").expect("upload should exist");
+
+        assert_eq!(stored.uploaded_chunks, 1);
+        assert_eq!(progress.uploaded_chunks, 1);
+        assert_eq!(progress.uploaded_size, chunk_size);
+
+        cleanup_upload(&pool, &upload_id).await;
+    }
+
+    /// BE-22 gate: re-sending an already stored chunk (a retry) must not inflate
+    /// the counters. The old `increment_upload_progress` bumped both on every
+    /// `ON CONFLICT DO UPDATE`, so two retries of chunk 0 of a 2-chunk upload
+    /// reported "complete" while chunk 1 had never been sent.
+    #[tokio::test]
+    async fn test_store_chunk_retry_does_not_inflate_progress() {
+        let (_isolated, pool) = test_pool().await;
+        let storage = ChunkedUploadStorage::new(&pool);
+        let suffix = uuid::Uuid::new_v4();
+        let upload_id = format!("upload-retry-{suffix}");
+        let user_id = format!("@retry-test_{suffix}:example.com");
+
+        ensure_test_user(&pool, &user_id).await;
+        cleanup_upload(&pool, &upload_id).await;
+
+        let now = current_timestamp_millis();
         storage
-            .increment_upload_progress(&upload_id, chunk_size, now)
+            .create_upload(CreateChunkedUploadRequest {
+                upload_id: upload_id.clone(),
+                user_id,
+                filename: None,
+                content_type: None,
+                total_size: Some(2),
+                total_chunks: 2,
+                created_ts: now,
+                expires_at: now + 3600000,
+            })
             .await
-            .expect("increment progress should succeed");
+            .expect("create_upload should succeed");
+
+        for _ in 0..3 {
+            storage
+                .store_chunk(StoreUploadChunkRequest {
+                    upload_id: upload_id.clone(),
+                    chunk_index: 0,
+                    chunk_data: b"a".to_vec(),
+                    chunk_size: 1,
+                    created_ts: now,
+                })
+                .await
+                .expect("retried store_chunk should succeed");
+        }
 
         let progress =
             storage.get_progress(&upload_id).await.expect("get_progress should succeed").expect("upload should exist");
 
-        assert_eq!(progress.uploaded_chunks, 1);
-        assert_eq!(progress.uploaded_size, chunk_size);
+        assert_eq!(progress.uploaded_chunks, 1, "retries must not count as new chunks");
+        assert_eq!(progress.uploaded_size, 1, "retries must not double-count bytes");
+        assert_eq!(progress.status, "pending", "one of two chunks is still missing");
 
         cleanup_upload(&pool, &upload_id).await;
     }
@@ -947,7 +933,7 @@ mod db_tests {
             .await
             .expect("create_upload should succeed");
 
-        // Step 2: Store chunks and increment progress for each
+        // Step 2: Store chunks; each store refreshes progress in the same tx.
         let chunks: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()];
         for (i, chunk) in chunks.iter().enumerate() {
             storage
@@ -960,11 +946,6 @@ mod db_tests {
                 })
                 .await
                 .expect("store_chunk should succeed");
-
-            storage
-                .increment_upload_progress(&upload_id, chunk.len() as i64, now + i as i64)
-                .await
-                .expect("increment_upload_progress should succeed");
         }
 
         // Step 3: Verify progress after all chunks

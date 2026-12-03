@@ -25,7 +25,7 @@ impl AuthService {
         // cache memory and keeps the cache consistent with the DB state.
         self.cache.delete_token(access_token).await;
         // S4: 同步失效撤销检查标记，保证 logout 即时生效（不等 TTL）。
-        self.invalidate_revocation_ok_by_hash(&Self::hash_token(access_token)).await;
+        self.invalidate_revocation_ok_by_hash(&synapse_common::crypto::hash_token(access_token)).await;
 
         // D20：`device_id` 只在用户内唯一，撤销必须带 `user_id`，
         // 否则会连带登出其他账号的同名设备（如 `WEB`）。
@@ -112,31 +112,14 @@ impl AuthService {
 
     /// See [`refresh_token`].
     pub async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String)> {
-        let token_hash = Self::hash_token(refresh_token);
+        let token_hash = synapse_common::crypto::hash_token(refresh_token);
 
         let token_data = self
             .refresh_token_storage
             .get_token(&token_hash)
             .await
-            .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
-
-        let (token_data, token_hash) = match token_data {
-            Some(t) => (t, token_hash),
-            None => {
-                let legacy_hash = Self::hash_token_legacy(refresh_token);
-                let legacy_data = self
-                    .refresh_token_storage
-                    .get_token(&legacy_hash)
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
-                match legacy_data {
-                    Some(t) => (t, legacy_hash),
-                    None => {
-                        return Err(ApiError::authentication("Invalid refresh token".to_string()));
-                    }
-                }
-            }
-        };
+            .map_err(|e| ApiError::internal_with_cause("Database error", e))?
+            .ok_or_else(|| ApiError::authentication("Invalid refresh token".to_string()))?;
         let t = token_data;
         if t.is_revoked {
             // S4：refresh token 重放只作废**这一条会话链**（该 device 的 refresh 及其

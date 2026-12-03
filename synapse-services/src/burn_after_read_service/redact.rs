@@ -139,7 +139,7 @@ impl BurnAfterReadService {
             .storage
             .requeue_failed_redaction_jobs(synapse_common::current_timestamp_millis(), limit)
             .await
-            .map_err(|e| ApiError::internal(format!("Failed to replay failed redaction jobs: {e}")))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to replay failed redaction jobs", e))?;
         if replayed > 0 {
             ::tracing::info!(count = replayed, "管理员重放了失败的阅后即焚撤回任务");
         }

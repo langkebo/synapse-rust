@@ -96,6 +96,7 @@ fn create_room_service(
         // its zero-cost fast path on every write.
         event_admission_gate: Arc::new(synapse_services::test_mocks::FakeEventAdmissionGate::new()),
     })
+    .expect("RoomService::new")
 }
 
 #[tokio::test]
