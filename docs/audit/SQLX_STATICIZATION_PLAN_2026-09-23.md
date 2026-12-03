@@ -21,7 +21,7 @@
 | ------------------------------- | ---------------- | ------------------------------ | ----------------------------------------- |
 | `dynamic_production`            | 1532（近似）         | **79**                         | **−94.8%**                                |
 | `static`                        | 61               | **1440**                       | +1379                                     |
-| `dynamic`（总）                    | 2151             | **937**                        | −1214                                     |
+| `dynamic`（总）                    | 2151             | **938**                        | −1213                                     |
 | 静态占比                            | 2.76%            | **60.6%**（1440 / 2376）         | +57.8pp                                   |
 | `.sqlx` 离线缓存                    | 60 条             | **1399 条**                     | +1315                                     |
 | literal（逐文件棘轮，处 / 文件）           | 876 / 98         | **57 / 18**                    | −819（其中**机械可转 24**，登记 D-113）                |
@@ -268,7 +268,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 
 ## 7. 仍存在的问题（唯一登记处）
 
-**未关闭项：1 条**（**D-114** 索引探针用例在非超级用户角色下必红；**D-113** 已于 2026-12-03 随 S3 收口，31 处全部转换；最近一次关闭：**D-111**，2026-09-30，**C83**）；D-01…D-112 已全部关闭或转结构性例外（D-96/D-105 见 §7.3）。只登记**未关闭项**与**结构性例外**；  
+**未关闭项：0 条**（**D-114** 于 2026-12-03 收口：能力探测 + 响亮跳过；**D-113** 同日随 S3 收口，31 处全部转换；最近一次关闭：**D-114**）；D-01…D-112 已全部关闭或转结构性例外（D-96/D-105 见 §7.3）。只登记**未关闭项**与**结构性例外**；  
 已关闭项的去向见 §0.4 与各自提交信息。
 
 ### 7.1 汇总表
@@ -280,7 +280,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 | ~~D-110~~（**已收口，见 C83**，2026-09-30） | **federation 侧的房间目录未读 `filter`**：MSC2197 给 `POST /_matrix/federation/v1/publicRooms` 定义的 `filter.generic_search_term` 在 handler 里被静默忽略（只读 `limit`）；client 侧已在 **C67**/**C68** 接线                                                                                                                  | `synapse-web/src/routes/federation/events.rs`（`post_public_rooms`）           | —      | **裁定 ① 接线**：与 client 侧**共用** `synapse-web/src/routes/public_rooms_filter.rs` 这一份解析器（含形状非法的 400 `M_INVALID_PARAM`），搜索走 `search_public_rooms`、列表/计数走 `get_public_rooms_paginated`/`count_public_rooms`；`tests/integration/api_public_rooms_tests.rs` 补 3 条 federation 路由级用例 |
 | ~~D-111~~（**已收口，见 C83**，2026-09-30） | **`RoomNetwork` 两个字段被读在错的层级**：`include_all_networks` / `third_party_instance_id` 按规范是**请求体顶层**字段（ruma `Request` 上的 `#[serde(flatten)] room_network: RoomNetwork`；C-S `v3` 与 federation `v1` 都如此），而 C68 的解析器读的是 `filter.*` ⇒ 规范形状的 `{"include_all_networks": true}` 反而被**静默忽略**（正是 D-109 声称要消灭的形态） | `synapse-web/src/routes/public_rooms_filter.rs`（`parse_public_rooms_filter`） | —      | 顶层按"不支持"显式拒绝（`include_all_networks=true` / 非 null 的 `third_party_instance_id`），`filter` 内出现同名字段按**形状非法**拒绝；`include_all_networks=false`（顶层）仍接受。C-S 与 federation 各补 2 条用例（顶层 + 错层级）                                                                                        |
 | ~~D-113~~（**已收口 2026-12-03，S1+S2+S3**） | **31 处可机械转换的生产区字面量站点 —— 已全部转换**（`module.rs` 2、`media/quarantine_stream.rs` 2、`sliding_sync/repository/rooms.rs` 1、`admin_media/query.rs` 1、`key_rotation/service.rs` 1）—— 2026-10-20 / 10-21 / 11-21 三批新增时按“本机无 PostgreSQL、`.sqlx` 缺条目”入账；该前提已于 2026-12-03 复核推翻（`synapse_prepare` 221 张基线表，`prepare` 可 describe 新 SQL）。**进度：`push` 7 + `search` 5 + `thread` 4 + `space` 4 + `module` 2 + `quarantine_stream` 2 + `rooms` 1 + `admin_media` 1 + `key_rotation` 1 = 31 处，0 处剩余** | `scripts/ci/sqlx_literal_production_baseline`（逐文件台账）+ 本文件 **§8.8.4**（文件表） | 机械转换需逐处改宏并重刷缓存，尚未排期 | 按 §8.8.4 的 **S1–S3** 三批转换（12+12+7），每批同提交收紧 `BASELINE_DYNAMIC_PRODUCTION` / `BASELINE_STATIC` 与 literal 台账 |
-| **D-114** | **`test_verify_postgres_search_index_reports_invalid_leftover` 在非超级用户角色下必红**：夹具用 `UPDATE pg_index SET indisvalid = false` 制造 INVALID 索引，而 PG 对该系统目录的写入要求超级用户。本机实测报 `42501 permission denied for table pg_index`（`search_index_tests.rs:47`）；同一 URL 用 psql 手工执行同一条 UPDATE 却成功，差异原因未定位。**已用 HEAD 版本对照：同样失败** ⇒ 既有缺陷，与 SQLx 转换无关 | `synapse-storage/src/event/search_index_tests.rs:36-52` | 夹具对执行角色的权限有隐含假设，未做能力探测 | 夹具先探测 `current_setting('is_superuser')`（或 `has_table_privilege('pg_index','UPDATE')`），不满足则 `#[ignore]` 并说明原因；或改用不需要写系统目录的造数方式 |
+| ~~D-114~~（**已收口 2026-12-03**） | **索引探针用例在非超级用户角色下必红** —— 已加能力探测。**真实根因**：测试连的是**本机 Homebrew PG 15（5432）**，其上 `synapse` 是普通角色（`rolsuper=f`）；而 `docker exec synapse-postgres` 查的是**另一个集群**（容器内 `synapse` 才是 superuser），所以此前“psql 手工能过”是跨集群观察，不是同一条连接。`UPDATE pg_index` 只接受超级用户 ⇒ 42501。修法：用例先 `SELECT has_table_privilege('pg_index','UPDATE')`，不具备则打印 `SKIPPING …` 并返回（与 `test_isolation` 缺 URL 时的跳过约定一致）；提供超级用户角色时照常执行 | `synapse-storage/src/event/search_index_tests.rs`（探测 + 跳过） | 夹具假定超级用户，未做能力探测 | ✅ 已修：探测 + 响亮跳过；`BASELINE_DYNAMIC_TEST_INFRA 858 → 859`（探测语句） |
 
 > 已关闭项的去向见 §0.4 与各自提交信息；本节只留**未关闭项**（R13）。
 
@@ -330,7 +330,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 ### 7.4 计数与口径
 
 - 合计 **113** 条（D-01…D-114；**D-112** 是 2026-10-15 的测试区结构性登记，不计入下列分类）：
-  **未关闭 1**（**D-114** 索引探针夹具的权限假设；见 §7.1）；**D-113 已关闭**（31 处全部转换，2026-12-03）；此前 111 条已全部关闭
+  **未关闭 0**（**D-113 / D-114** 均于 2026-12-03 收口；见 §7.1）；此前 111 条已全部关闭
   （最后两条 **D-110**/**D-111** 已于 **2026-09-30 / C83**  
   接线与修正并补测试 —— 它们本来就**不**影响本战役的四道门禁与"机械 literal 归零"这两条结论）、  
   **结构性例外 9**（D-13 / D-14 / D-18–D-22 / D-96 / D-105，有意不修）、**已关闭 100**（含 D-37 收敛、  
@@ -2172,7 +2172,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=79
-BASELINE_DYNAMIC_TEST_INFRA=858
+BASELINE_DYNAMIC_TEST_INFRA=859
 BASELINE_STATIC=1440
 BASELINE_QUERY_BUILDER=17
 SQLX_CACHE_ENTRIES=1399
@@ -2753,8 +2753,8 @@ bash scripts/ci/check_sqlx_dynamic_ratio.sh
 
 ```
 dynamic_production=79   (literal=33, runtime=46)
-dynamic_test=858
-static=1440（其中 static_production=1439）   query_builder=17   ratio=0.3949   total=2376
+dynamic_test=859
+static=1440（其中 static_production=1439）   query_builder=17   ratio=0.3946   total=2377
 .sqlx=1399
 ```
 

@@ -3570,7 +3570,9 @@ BASELINE_DYNAMIC_PRODUCTION=79
 #   同批为 `get_notifications` 的三个 `= ANY($n)` 过滤补了真往返用例（`push/db_tests/notifications.rs`），
 #   测试区新增 1 处运行时 INSERT 夹具（事件行；测试区语句不进 `.sqlx`，R9）⇒ 按实测对齐。
 # 2026-12-03（S2 materialization 批）: 857 → **858**（+1）。同批为 `get_membership_room_ids`
-BASELINE_DYNAMIC_TEST_INFRA=858
+# 2026-12-03（D-114 收口）: 858 → **859**（+1）。索引探针用例新增一处
+#   `has_table_privilege('pg_index','UPDATE')` 能力探测（测试区语句不进 `.sqlx`，R9）。
+BASELINE_DYNAMIC_TEST_INFRA=859
 # 2026-10-15: 1353 → 1354（+1，方案 B4.3）。新增
 #   `synapse-storage/src/schema_health_check.rs` 的 `check_invalid_indexes()` —— 它让
 #   **半建索引**（`pg_index.indisvalid = false`）可见；此前只查"缺表/缺列/缺索引名"，
@@ -3731,7 +3733,8 @@ BASELINE_STATIC=1440
 # 2026-12-03（S2 space 批）: 951 → **947**，随 production −4 同步。
 # 2026-12-03（S2 materialization 批）: 947 → **944**（production −4、test +1）。
 # 2026-12-03（S3 批）: 944 → **937**，随 production −7 同步。
-BASELINE_DYNAMIC=937
+# 2026-12-03（D-114 收口）: 937 → **938**，随测试区 +1 同步。
+BASELINE_DYNAMIC=938
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 # 来源：B5-2（S-4）为 append-only 的 `quarantined_media_changes` 补保留期清理

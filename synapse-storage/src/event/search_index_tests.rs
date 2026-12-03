@@ -10,6 +10,17 @@ fn server_name() -> String {
     "example.com".to_string()
 }
 
+/// `UPDATE pg_index` 只接受超级用户，而测试集群的角色**不保证**是超级用户
+/// （实测本机 Homebrew PG 15 上的 `synapse` 就是普通角色 ⇒ 42501）。与其让用例
+/// 在半个环境里必红，不如先探测能力，不具备就**响亮跳过**——与 `test_isolation`
+/// 里 `TEST_DATABASE_URL` 缺失时的 SKIPPING 约定一致。
+async fn can_update_pg_index(pool: &sqlx::PgPool) -> bool {
+    sqlx::query_scalar::<_, bool>("SELECT has_table_privilege('pg_index', 'UPDATE')")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(false)
+}
+
 #[tokio::test]
 async fn test_verify_postgres_search_index_passes_on_migrated_schema() {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
@@ -36,6 +47,17 @@ async fn test_verify_postgres_search_index_reports_invalid_leftover() {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
     let pool = isolated.pool();
     let storage = EventStorage::new(&pool, server_name());
+
+    // 制造 INVALID 状态**必须**写 `pg_index`，这要求超级用户（D-114）。CI 若提供
+    // 超级用户角色，本用例照常执行；本机普通角色下跳过并说明怎么补上这个覆盖。
+    if !can_update_pg_index(&pool).await {
+        eprintln!(
+            "SKIPPING test_verify_postgres_search_index_reports_invalid_leftover: the current role \
+             cannot UPDATE pg_index (superuser required). Point TEST_DATABASE_URL at a superuser \
+             role (e.g. the docker synapse-postgres, whose synapse role is superuser) to run it."
+        );
+        return;
+    }
 
     let updated = sqlx::query(
         "UPDATE pg_index SET indisvalid = false \
