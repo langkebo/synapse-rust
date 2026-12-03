@@ -99,8 +99,9 @@ async fn assert_column(
     expected_default_substring: Option<&str>,
     expected_char_max_len: Option<i32>,
 ) {
-    #[allow(clippy::type_complexity)]
-    let row: Option<(String, String, Option<String>, Option<i32>)> = sqlx::query_as(
+    // `information_schema.columns` 的四列投影；具名别名让查询意图比内联元组清楚。
+    type ColumnRow = (String, String, Option<String>, Option<i32>);
+    let row: Option<ColumnRow> = sqlx::query_as(
         r#"
         SELECT data_type, is_nullable, column_default, character_maximum_length
         FROM information_schema.columns
