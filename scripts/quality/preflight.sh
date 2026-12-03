@@ -221,6 +221,12 @@ run "check_changed_line_coverage.py" python3 scripts/ci/check_changed_line_cover
 step "测试：sleep 站点棘轮"
 run "check_sleep_ratchet.py" python3 scripts/ci/check_sleep_ratchet.py
 
+# Rust 重复率棘轮（jscpd）：CI 已接（ci.yml `duplication ratio ratchet`），
+# 但 preflight 一直没接 —— `check_gate_reachability.py` 因此判它"不可达"。
+# 口径同 CI：`git archive HEAD` 快照 + `--format rust`，只降不升。
+step "质量：重复率棘轮"
+run "check_duplication_ratchet.py" python3 scripts/ci/check_duplication_ratchet.py
+
 # 注释掉的源码声明（P4-1 防复发）：`synapse-common/src/config/mod.rs` 曾积累 867 行
 # 注释掉的 `pub struct`，编译不报错、测试也不会红，只有读代码的人会信以为真。
 # 每次都跑（~0.2s，只读 git ls-files 命中的 .rs），与改动集无关。

@@ -15,6 +15,23 @@
 
 use std::time::{Duration, Instant};
 
+/// 基准成员行（避免匿名元组触发 `clippy::type_complexity`）。
+struct BenchMember {
+    user_id: String,
+    display_name: Option<String>,
+    avatar_url: Option<String>,
+    membership: String,
+    is_hero: bool,
+    last_active_ts: Option<i64>,
+}
+
+/// 基准在线状态行。
+struct BenchPresence {
+    user_id: String,
+    presence: String,
+    status_msg: Option<String>,
+}
+
 const ROWS: usize = 2_000;
 const ITERS: usize = 15;
 
@@ -55,13 +72,11 @@ async fn bench_presence_batch_old_vs_new() {
     .await
     .expect("temp table");
 
-    let base: Vec<(String, String, Option<String>)> = (0..ROWS)
-        .map(|i| {
-            (
-                format!("@bench{i}:example.com"),
-                "online".to_string(),
-                if i % 2 == 0 { None } else { Some(format!("m{i}")) },
-            )
+    let base: Vec<BenchPresence> = (0..ROWS)
+        .map(|i| BenchPresence {
+            user_id: format!("@bench{i}:example.com"),
+            presence: "online".to_string(),
+            status_msg: if i % 2 == 0 { None } else { Some(format!("m{i}")) },
         })
         .collect();
 
@@ -87,9 +102,9 @@ async fn bench_presence_batch_old_vs_new() {
     let mut new_times = Vec::new();
     for iter in 0..ITERS + 2 {
         let t = Instant::now();
-        let user_ids: Vec<&str> = base.iter().map(|(u, _, _)| u.as_str()).collect();
-        let presences: Vec<&str> = base.iter().map(|(_, p, _)| p.as_str()).collect();
-        let status_msgs: Vec<Option<&str>> = base.iter().map(|(_, _, s)| s.as_deref()).collect();
+        let user_ids: Vec<&str> = base.iter().map(|r| r.user_id.as_str()).collect();
+        let presences: Vec<&str> = base.iter().map(|r| r.presence.as_str()).collect();
+        let status_msgs: Vec<Option<&str>> = base.iter().map(|r| r.status_msg.as_deref()).collect();
         let nows: Vec<i64> = vec![now; base.len()];
         sqlx::query(old_sql)
             .bind(&user_ids)
@@ -103,7 +118,13 @@ async fn bench_presence_batch_old_vs_new() {
 
         let t = Instant::now();
         let payload = serde_json::Value::Array(
-            base.iter().map(|(u, p, s)| serde_json::json!({ "user_id": u, "presence": p, "status_msg": s })).collect(),
+            base.iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "user_id": r.user_id, "presence": r.presence, "status_msg": r.status_msg
+                    })
+                })
+                .collect(),
         );
         sqlx::query(new_sql).bind(now).bind(payload).execute(&mut *conn).await.expect("new presence batch");
         let new_elapsed = t.elapsed();
@@ -137,16 +158,14 @@ async fn bench_members_batch_old_vs_new() {
     .await
     .expect("temp table");
 
-    let base: Vec<(String, Option<String>, Option<String>, String, bool, Option<i64>)> = (0..ROWS)
-        .map(|i| {
-            (
-                format!("@m{i}:example.com"),
-                Some(format!("Display {i}")),
-                if i % 2 == 0 { None } else { Some(format!("https://a/{i}")) },
-                "join".to_string(),
-                i % 3 == 0,
-                if i % 2 == 0 { None } else { Some(1_700_000_000_000 + i as i64) },
-            )
+    let base: Vec<BenchMember> = (0..ROWS)
+        .map(|i| BenchMember {
+            user_id: format!("@m{i}:example.com"),
+            display_name: Some(format!("Display {i}")),
+            avatar_url: if i % 2 == 0 { None } else { Some(format!("https://a/{i}")) },
+            membership: "join".to_string(),
+            is_hero: i % 3 == 0,
+            last_active_ts: if i % 2 == 0 { None } else { Some(1_700_000_000_000 + i as i64) },
         })
         .collect();
 
@@ -187,12 +206,12 @@ async fn bench_members_batch_old_vs_new() {
     let mut new_times = Vec::new();
     for iter in 0..ITERS + 2 {
         let t = Instant::now();
-        let user_ids: Vec<&str> = base.iter().map(|r| r.0.as_str()).collect();
-        let display_names: Vec<Option<&str>> = base.iter().map(|r| r.1.as_deref()).collect();
-        let avatar_urls: Vec<Option<&str>> = base.iter().map(|r| r.2.as_deref()).collect();
-        let memberships: Vec<&str> = base.iter().map(|r| r.3.as_str()).collect();
-        let is_heroes: Vec<bool> = base.iter().map(|r| r.4).collect();
-        let last_active: Vec<Option<i64>> = base.iter().map(|r| r.5).collect();
+        let user_ids: Vec<&str> = base.iter().map(|r| r.user_id.as_str()).collect();
+        let display_names: Vec<Option<&str>> = base.iter().map(|r| r.display_name.as_deref()).collect();
+        let avatar_urls: Vec<Option<&str>> = base.iter().map(|r| r.avatar_url.as_deref()).collect();
+        let memberships: Vec<&str> = base.iter().map(|r| r.membership.as_str()).collect();
+        let is_heroes: Vec<bool> = base.iter().map(|r| r.is_hero).collect();
+        let last_active: Vec<Option<i64>> = base.iter().map(|r| r.last_active_ts).collect();
         let nows: Vec<i64> = vec![now; base.len()];
         sqlx::query(old_sql)
             .bind(room_id)
@@ -211,10 +230,10 @@ async fn bench_members_batch_old_vs_new() {
         let t = Instant::now();
         let payload = serde_json::Value::Array(
             base.iter()
-                .map(|(u, d, a, m, h, l)| {
+                .map(|r| {
                     serde_json::json!({
-                        "user_id": u, "display_name": d, "avatar_url": a,
-                        "membership": m, "is_hero": h, "last_active_ts": l,
+                        "user_id": r.user_id, "display_name": r.display_name, "avatar_url": r.avatar_url,
+                        "membership": r.membership, "is_hero": r.is_hero, "last_active_ts": r.last_active_ts,
                     })
                 })
                 .collect(),
