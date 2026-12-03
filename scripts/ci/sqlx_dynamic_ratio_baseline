@@ -3581,7 +3581,9 @@ BASELINE_DYNAMIC_PRODUCTION=37
 # 2026-12-03（S2 materialization 批）: 857 → **858**（+1）。同批为 `get_membership_room_ids`
 # 2026-12-03（D-114 收口）: 858 → **859**（+1）。索引探针用例新增一处
 #   `has_table_privilege('pg_index','UPDATE')` 能力探测（测试区语句不进 `.sqlx`，R9）。
-BASELINE_DYNAMIC_TEST_INFRA=859
+# 2026-12-03（E 类试点基准）: 859 → **865**（+6）：新增
+#   `jsonb_batch_bench.rs`（2 变体 × 2 场景 + 2 个临时表 DDL），测试区单独计。
+BASELINE_DYNAMIC_TEST_INFRA=865
 # 2026-10-15: 1353 → 1354（+1，方案 B4.3）。新增
 #   `synapse-storage/src/schema_health_check.rs` 的 `check_invalid_indexes()` —— 它让
 #   **半建索引**（`pg_index.indisvalid = false`）可见；此前只查"缺表/缺列/缺索引名"，

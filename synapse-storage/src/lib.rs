@@ -134,6 +134,8 @@ pub mod state_groups;
 /// The `sticky_event` module.
 pub mod sticky_event;
 
+#[cfg(test)]
+mod jsonb_batch_bench;
 /// 各 stream 的当前位置（指标 `synapse_storage_stream_current_position` 的数据源）。
 pub mod stream_positions;
 /// Sync storage domain group — re-exports sync modules under `sync::`.
