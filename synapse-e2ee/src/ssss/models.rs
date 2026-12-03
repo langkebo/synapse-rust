@@ -4,37 +4,16 @@ use serde::{Deserialize, Serialize};
 /// The `SecretStorageKey` type.
 pub struct SecretStorageKey {
     /// The `key_id` field.
-    /// The `user_id` field.
-    /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub key_id: String,
     /// The `user_id` field.
-    /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub user_id: String,
     /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub algorithm: String,
     /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub encrypted_key: String,
     /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub public_key: Option<String>,
     /// The `signatures` field.
-    /// The `created_ts` field.
     pub signatures: serde_json::Value,
     /// The `created_ts` field.
     pub created_ts: i64,
@@ -57,11 +36,8 @@ pub struct AesHmacSha2EncryptedData {
 /// The `SecretStorageKeyInUpload` type.
 pub struct SecretStorageKeyInUpload {
     /// The `key_id` field.
-    /// The `algorithm` field.
-    /// The `auth_data` field.
     pub key_id: String,
     /// The `algorithm` field.
-    /// The `auth_data` field.
     pub algorithm: String,
     /// The `auth_data` field.
     pub auth_data: SecretStorageKeyAuthData,
@@ -71,16 +47,10 @@ pub struct SecretStorageKeyInUpload {
 /// The `SecretStorageKeyAuthData` type.
 pub struct SecretStorageKeyAuthData {
     /// The `key` field.
-    /// The `iv` field.
-    /// The `mac` field.
-    /// The `signatures` field.
     pub key: String,
     /// The `iv` field.
-    /// The `mac` field.
-    /// The `signatures` field.
     pub iv: String,
     /// The `mac` field.
-    /// The `signatures` field.
     pub mac: String,
     /// The `signatures` field.
     pub signatures: serde_json::Value,
@@ -90,11 +60,8 @@ pub struct SecretStorageKeyAuthData {
 /// The `StoredSecret` type.
 pub struct StoredSecret {
     /// The `secret_name` field.
-    /// The `encrypted_secret` field.
-    /// The `key_id` field.
     pub secret_name: String,
     /// The `encrypted_secret` field.
-    /// The `key_id` field.
     pub encrypted_secret: String,
     /// The `key_id` field.
     pub key_id: String,
@@ -104,7 +71,6 @@ pub struct StoredSecret {
 /// The `SecretStorageGetRequest` type.
 pub struct SecretStorageGetRequest {
     /// The `secrets` field.
-    /// The `keys` field.
     pub secrets: Vec<String>,
     /// The `keys` field.
     pub keys: Option<Vec<String>>,
@@ -131,11 +97,8 @@ pub struct SecretResult {
 /// The `SecretStorageSetRequest` type.
 pub struct SecretStorageSetRequest {
     /// The `secret` field.
-    /// The `encrypted_secret` field.
-    /// The `key` field.
     pub secret: String,
     /// The `encrypted_secret` field.
-    /// The `key` field.
     pub encrypted_secret: String,
     /// The `key` field.
     pub key: String,
@@ -152,16 +115,10 @@ pub struct SecretStorageDeleteRequest {
 /// The `SecretStorageKeyInfo` type.
 pub struct SecretStorageKeyInfo {
     /// The `key_id` field.
-    /// The `algorithm` field.
-    /// The `auth_data` field.
-    /// The `tracks` field.
     pub key_id: String,
     /// The `algorithm` field.
-    /// The `auth_data` field.
-    /// The `tracks` field.
     pub algorithm: String,
     /// The `auth_data` field.
-    /// The `tracks` field.
     pub auth_data: SecretStorageKeyAuthData,
     /// The `tracks` field.
     pub tracks: Option<SecretStorageKeyTracks>,
@@ -182,7 +139,6 @@ pub struct SecretStorageKeyTracks {
 /// The `SecretStorageAlgorithm` type.
 pub struct SecretStorageAlgorithm {
     /// The `algorithm` field.
-    /// The `config` field.
     pub algorithm: String,
     /// The `config` field.
     pub config: serde_json::Value,
@@ -205,11 +161,8 @@ impl Default for SecretStorageAlgorithm {
 /// The `SecretStorageEncryptionInfo` type.
 pub struct SecretStorageEncryptionInfo {
     /// The `algorithm` field.
-    /// The `master_key_id` field.
-    /// The `key_count` field.
     pub algorithm: String,
     /// The `master_key_id` field.
-    /// The `key_count` field.
     pub master_key_id: Option<String>,
     /// The `key_count` field.
     pub key_count: std::collections::HashMap<String, u32>,
@@ -230,11 +183,8 @@ impl Default for SecretStorageEncryptionInfo {
 /// The `SecretStorageSessionKey` type.
 pub struct SecretStorageSessionKey {
     /// The `key` field.
-    /// The `iv` field.
-    /// The `mac` field.
     pub key: String,
     /// The `iv` field.
-    /// The `mac` field.
     pub iv: String,
     /// The `mac` field.
     pub mac: String,

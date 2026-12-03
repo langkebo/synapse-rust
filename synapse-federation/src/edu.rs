@@ -110,11 +110,8 @@ impl std::fmt::Display for EduType {
 /// The `EduProcessResult` type.
 pub struct EduProcessResult {
     /// The `processed` field.
-    /// The `dropped` field.
-    /// The `errored` field.
     pub processed: usize,
     /// The `dropped` field.
-    /// The `errored` field.
     pub dropped: usize,
     /// The `errored` field.
     pub errored: usize,

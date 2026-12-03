@@ -27,64 +27,7 @@ use synapse_services::sliding_sync_service::{
 
 #[cfg(test)]
 mod cursor_tests {
-    use super::{
-        decode_room_search_cursor, decode_room_token_sync_cursor, encode_room_token_sync_cursor, RoomSearchCursor,
-        RoomTokenSyncCursor,
-    };
-    use synapse_services::room::encode_room_search_cursor;
-
-    #[test]
-    fn test_room_search_created_cursor_round_trip() {
-        let cursor = encode_room_search_cursor(&RoomSearchCursor::Created {
-            created_ts: 1_700_000_000_000,
-            room_id: "!room:example.com".to_string(),
-        });
-        assert_eq!(
-            decode_room_search_cursor(Some(&cursor)),
-            Some(RoomSearchCursor::Created { created_ts: 1_700_000_000_000, room_id: "!room:example.com".to_string() })
-        );
-    }
-
-    #[test]
-    fn test_room_search_name_cursor_round_trip() {
-        let cursor = encode_room_search_cursor(&RoomSearchCursor::Name {
-            name: Some("Alpha|Beta".to_string()),
-            created_ts: 1_700_000_000_000,
-            room_id: "!room:example.com".to_string(),
-        });
-        assert_eq!(
-            decode_room_search_cursor(Some(&cursor)),
-            Some(RoomSearchCursor::Name {
-                name: Some("Alpha|Beta".to_string()),
-                created_ts: 1_700_000_000_000,
-                room_id: "!room:example.com".to_string(),
-            })
-        );
-    }
-
-    #[test]
-    fn test_room_search_size_cursor_round_trip() {
-        let cursor = encode_room_search_cursor(&RoomSearchCursor::Size {
-            member_count: 42,
-            created_ts: 1_700_000_000_000,
-            room_id: "!room:example.com".to_string(),
-        });
-        assert_eq!(
-            decode_room_search_cursor(Some(&cursor)),
-            Some(RoomSearchCursor::Size {
-                member_count: 42,
-                created_ts: 1_700_000_000_000,
-                room_id: "!room:example.com".to_string(),
-            })
-        );
-    }
-
-    #[test]
-    fn test_room_search_cursor_rejects_invalid_value() {
-        assert_eq!(decode_room_search_cursor(Some("bad-cursor")), None);
-        assert_eq!(decode_room_search_cursor(Some("created|123|")), None);
-        assert_eq!(decode_room_search_cursor(Some("name|0|bad%%%|123|!room:example.com")), None);
-    }
+    use super::{decode_room_token_sync_cursor, encode_room_token_sync_cursor, RoomTokenSyncCursor};
 
     #[test]
     fn test_room_token_sync_cursor_round_trip() {

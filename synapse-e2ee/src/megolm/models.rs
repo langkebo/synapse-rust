@@ -31,46 +31,18 @@ pub struct MegolmSession {
 /// The `EncryptedEvent` type.
 pub struct EncryptedEvent {
     /// The `room_id` field.
-    /// The `event_id` field.
-    /// The `sender` field.
-    /// The `content` field.
-    /// The `algorithm` field.
-    /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub room_id: String,
     /// The `event_id` field.
-    /// The `sender` field.
-    /// The `content` field.
-    /// The `algorithm` field.
-    /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub event_id: String,
     /// The `sender` field.
-    /// The `content` field.
-    /// The `algorithm` field.
-    /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub sender: String,
     /// The `content` field.
-    /// The `algorithm` field.
-    /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub content: serde_json::Value,
     /// The `algorithm` field.
-    /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub algorithm: String,
     /// The `session_id` field.
-    /// The `ciphertext` field.
-    /// The `device_id` field.
     pub session_id: String,
     /// The `ciphertext` field.
-    /// The `device_id` field.
     pub ciphertext: String,
     /// The `device_id` field.
     pub device_id: String,
@@ -80,16 +52,10 @@ pub struct EncryptedEvent {
 /// The `RoomKeyDistributionData` type.
 pub struct RoomKeyDistributionData {
     /// The `session_id` field.
-    /// The `session_key` field.
-    /// The `algorithm` field.
-    /// The `room_id` field.
     pub session_id: String,
     /// The `session_key` field.
-    /// The `algorithm` field.
-    /// The `room_id` field.
     pub session_key: String,
     /// The `algorithm` field.
-    /// The `room_id` field.
     pub algorithm: String,
     /// The `room_id` field.
     pub room_id: String,

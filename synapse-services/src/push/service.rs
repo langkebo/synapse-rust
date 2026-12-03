@@ -1,8 +1,5 @@
 use super::gateway::PushGateway;
-use super::providers::{
-    send_with_retry, ApnsProvider, FcmProvider, NotificationCounts, NotificationPayload as ProviderPayload, PushResult,
-    WebPushProvider,
-};
+use super::providers::{send_with_retry, ApnsProvider, FcmProvider, NotificationPayload, PushResult, WebPushProvider};
 use futures::stream::{self, StreamExt};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -50,35 +47,6 @@ pub struct PushNotificationService {
 /// value would silently succeed on every send instead of failing closed.
 fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.trim().is_empty())
-}
-
-/// The `NotificationPayload` struct.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct NotificationPayload {
-    /// The `title` field.
-    pub title: String,
-    /// The `body` field.
-    pub body: String,
-    /// The `icon` field.
-    pub icon: Option<String>,
-    /// The `badge` field.
-    pub badge: Option<String>,
-    /// The `sound` field.
-    pub sound: Option<String>,
-    /// The `tag` field.
-    pub tag: Option<String>,
-    /// The `data` field.
-    pub data: serde_json::Value,
-    /// The `event_id` field.
-    pub event_id: Option<String>,
-    /// The `room_id` field.
-    pub room_id: Option<String>,
-    /// The `room_name` field.
-    pub room_name: Option<String>,
-    /// The `sender` field.
-    pub sender: Option<String>,
-    /// The `counts` field.
-    pub counts: Option<NotificationCounts>,
 }
 
 /// The `SendNotificationRequest` struct.
@@ -423,24 +391,6 @@ impl PushNotificationService {
         let content: NotificationPayload = serde_json::from_value(notification.content.clone())
             .map_err(|e| ApiError::bad_request(format!("Invalid notification content: {e}")))?;
 
-        let provider_payload = ProviderPayload {
-            title: content.title.clone(),
-            body: content.body.clone(),
-            icon: content.icon.clone(),
-            badge: content.badge.clone(),
-            sound: content.sound.clone(),
-            tag: content.tag.clone(),
-            data: content.data.clone(),
-            event_id: content.event_id.clone(),
-            room_id: content.room_id.clone(),
-            room_name: content.room_name.clone(),
-            sender: content.sender.clone(),
-            counts: content
-                .counts
-                .as_ref()
-                .map(|c| NotificationCounts { unread: c.unread, missed_calls: c.missed_calls }),
-        };
-
         // Clone the provider handle out of the lock and release it before awaiting:
         // holding a `std` guard across an await would block the admin config endpoint.
         let (fcm, apns, webpush) = {
@@ -450,15 +400,15 @@ impl PushNotificationService {
 
         let result = match push_type {
             "fcm" => match fcm {
-                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &provider_payload).await,
+                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &content).await,
                 None => self.provider_unavailable("fcm").await?,
             },
             "apns" => match apns {
-                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &provider_payload).await,
+                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &content).await,
                 None => self.provider_unavailable("apns").await?,
             },
             "webpush" => match webpush {
-                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &provider_payload).await,
+                Some(provider) => send_with_retry(provider.as_ref(), &push_token, &content).await,
                 None => self.provider_unavailable("webpush").await?,
             },
             "upstream" => self.send_upstream(&push_token, &content).await?,

@@ -51,37 +51,16 @@ impl std::fmt::Debug for dyn ToDeviceStorageApi {
 /// The `ToDeviceMessage` type.
 pub struct ToDeviceMessage<'a> {
     /// The `sender_user_id` field.
-    /// The `sender_device_id` field.
-    /// The `recipient_user_id` field.
-    /// The `recipient_device_id` field.
-    /// The `event_type` field.
-    /// The `message_id` field.
-    /// The `content` field.
     pub sender_user_id: &'a str,
     /// The `sender_device_id` field.
-    /// The `recipient_user_id` field.
-    /// The `recipient_device_id` field.
-    /// The `event_type` field.
-    /// The `message_id` field.
-    /// The `content` field.
     pub sender_device_id: &'a str,
     /// The `recipient_user_id` field.
-    /// The `recipient_device_id` field.
-    /// The `event_type` field.
-    /// The `message_id` field.
-    /// The `content` field.
     pub recipient_user_id: &'a str,
     /// The `recipient_device_id` field.
-    /// The `event_type` field.
-    /// The `message_id` field.
-    /// The `content` field.
     pub recipient_device_id: &'a str,
     /// The `event_type` field.
-    /// The `message_id` field.
-    /// The `content` field.
     pub event_type: &'a str,
     /// The `message_id` field.
-    /// The `content` field.
     pub message_id: Option<&'a str>,
     /// The `content` field.
     pub content: Value,

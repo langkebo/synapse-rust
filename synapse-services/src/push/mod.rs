@@ -8,7 +8,8 @@ pub mod providers;
 pub mod service;
 
 // Push domain group — re-exports push::service notification types under `push::`.
-pub use service::{NotificationPayload, PushNotificationService, SendNotificationRequest};
+pub use providers::NotificationPayload;
+pub use service::{PushNotificationService, SendNotificationRequest};
 
 // P7.4 — additional push-domain service re-export (previously a root module only).
 pub use crate::client_push_service::*;

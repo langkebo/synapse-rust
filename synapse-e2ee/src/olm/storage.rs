@@ -10,67 +10,22 @@ use synapse_common::ApiError;
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OlmSessionRow {
     /// The `session_id` field.
-    /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub session_id: String,
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub device_id: String,
     /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub sender_key: String,
     /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub receiver_key: String,
     /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub serialized_state: String,
     /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub message_index: i32,
     /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub created_ts: i64,
     /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub last_used_ts: i64,
     /// The `expires_at` field.
     pub expires_at: Option<i64>,

@@ -51,37 +51,16 @@ impl EventAuthChain {
 /// The `EventData` type.
 pub struct EventData {
     /// The `event_id` field.
-    /// The `room_id` field.
-    /// The `event_type` field.
-    /// The `auth_events` field.
-    /// The `prev_events` field.
-    /// The `state_key` field.
-    /// The `content` field.
     pub event_id: String,
     /// The `room_id` field.
-    /// The `event_type` field.
-    /// The `auth_events` field.
-    /// The `prev_events` field.
-    /// The `state_key` field.
-    /// The `content` field.
     pub room_id: String,
     /// The `event_type` field.
-    /// The `auth_events` field.
-    /// The `prev_events` field.
-    /// The `state_key` field.
-    /// The `content` field.
     pub event_type: String,
     /// The `auth_events` field.
-    /// The `prev_events` field.
-    /// The `state_key` field.
-    /// The `content` field.
     pub auth_events: Vec<String>,
     /// The `prev_events` field.
-    /// The `state_key` field.
-    /// The `content` field.
     pub prev_events: Vec<String>,
     /// The `state_key` field.
-    /// The `content` field.
     pub state_key: Option<Value>,
     /// The `content` field.
     pub content: Option<Value>,
@@ -120,7 +99,6 @@ impl EventData {
 /// The `EventInfo` type.
 pub struct EventInfo {
     /// The `event_id` field.
-    /// The `prev_events` field.
     pub event_id: String,
     /// The `prev_events` field.
     pub prev_events: Option<Value>,
@@ -130,16 +108,10 @@ pub struct EventInfo {
 /// The `ConflictInfo` type.
 pub struct ConflictInfo {
     /// The `state_key` field.
-    /// The `winning_event` field.
-    /// The `losing_events` field.
-    /// The `resolution_reason` field.
     pub state_key: String,
     /// The `winning_event` field.
-    /// The `losing_events` field.
-    /// The `resolution_reason` field.
     pub winning_event: String,
     /// The `losing_events` field.
-    /// The `resolution_reason` field.
     pub losing_events: Vec<String>,
     /// The `resolution_reason` field.
     pub resolution_reason: String,

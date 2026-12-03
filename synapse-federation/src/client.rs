@@ -171,22 +171,12 @@ const ALLOWED_FEDERATION_PORTS: [u16; 2] = [443, DEFAULT_FEDERATION_PORT];
 /// The `ServerKeys` type.
 pub struct ServerKeys {
     /// The `server_name` field.
-    /// The `verify_keys` field.
-    /// The `old_verify_keys` field.
-    /// The `signatures` field.
-    /// The `valid_until_ts` field.
     pub server_name: String,
     /// The `verify_keys` field.
-    /// The `old_verify_keys` field.
-    /// The `signatures` field.
-    /// The `valid_until_ts` field.
     pub verify_keys: serde_json::Value,
     /// The `old_verify_keys` field.
-    /// The `signatures` field.
-    /// The `valid_until_ts` field.
     pub old_verify_keys: serde_json::Value,
     /// The `signatures` field.
-    /// The `valid_until_ts` field.
     pub signatures: serde_json::Value,
     /// The `valid_until_ts` field.
     pub valid_until_ts: i64,
@@ -196,29 +186,14 @@ pub struct ServerKeys {
 /// The `FederationTransaction` type.
 pub struct FederationTransaction {
     /// The `transaction_id` field.
-    /// The `origin` field.
-    /// The `origin_server_ts` field.
-    /// The `destination` field.
-    /// The `pdus` field.
-    /// The `edus` field.
     pub transaction_id: String,
     /// The `origin` field.
-    /// The `origin_server_ts` field.
-    /// The `destination` field.
-    /// The `pdus` field.
-    /// The `edus` field.
     pub origin: String,
     /// The `origin_server_ts` field.
-    /// The `destination` field.
-    /// The `pdus` field.
-    /// The `edus` field.
     pub origin_server_ts: i64,
     /// The `destination` field.
-    /// The `pdus` field.
-    /// The `edus` field.
     pub destination: String,
     /// The `pdus` field.
-    /// The `edus` field.
     pub pdus: Vec<serde_json::Value>,
     /// The `edus` field.
     pub edus: Vec<serde_json::Value>,
@@ -243,22 +218,12 @@ pub struct MakeJoinResponse {
 /// The `SendJoinResponse` type.
 pub struct SendJoinResponse {
     /// The `room_id` field.
-    /// The `origin` field.
-    /// The `state` field.
-    /// The `auth_chain` field.
-    /// The `event` field.
     pub room_id: String,
     /// The `origin` field.
-    /// The `state` field.
-    /// The `auth_chain` field.
-    /// The `event` field.
     pub origin: String,
     /// The `state` field.
-    /// The `auth_chain` field.
-    /// The `event` field.
     pub state: Vec<serde_json::Value>,
     /// The `auth_chain` field.
-    /// The `event` field.
     pub auth_chain: Vec<serde_json::Value>,
     /// The `event` field.
     pub event: Option<serde_json::Value>,
@@ -268,7 +233,6 @@ pub struct SendJoinResponse {
 /// The `MakeLeaveResponse` type.
 pub struct MakeLeaveResponse {
     /// The `room_id` field.
-    /// The `event` field.
     pub room_id: String,
     /// The `event` field.
     pub event: serde_json::Value,
@@ -297,16 +261,10 @@ pub struct InviteResponse {
 /// The `BackfillResponse` type.
 pub struct BackfillResponse {
     /// The `origin` field.
-    /// The `origin_server_ts` field.
-    /// The `pdus` field.
-    /// The `auth_chain` field.
     pub origin: String,
     /// The `origin_server_ts` field.
-    /// The `pdus` field.
-    /// The `auth_chain` field.
     pub origin_server_ts: i64,
     /// The `pdus` field.
-    /// The `auth_chain` field.
     pub pdus: Vec<serde_json::Value>,
     /// The `auth_chain` field.
     pub auth_chain: Vec<serde_json::Value>,
@@ -316,16 +274,10 @@ pub struct BackfillResponse {
 /// The `StateResponse` type.
 pub struct StateResponse {
     /// The `room_id` field.
-    /// The `origin` field.
-    /// The `pdus` field.
-    /// The `auth_chain` field.
     pub room_id: String,
     /// The `origin` field.
-    /// The `pdus` field.
-    /// The `auth_chain` field.
     pub origin: String,
     /// The `pdus` field.
-    /// The `auth_chain` field.
     pub pdus: Vec<serde_json::Value>,
     /// The `auth_chain` field.
     pub auth_chain: Vec<serde_json::Value>,
@@ -335,16 +287,10 @@ pub struct StateResponse {
 /// The `StateIdsResponse` type.
 pub struct StateIdsResponse {
     /// The `room_id` field.
-    /// The `origin` field.
-    /// The `pdu_ids` field.
-    /// The `auth_chain_ids` field.
     pub room_id: String,
     /// The `origin` field.
-    /// The `pdu_ids` field.
-    /// The `auth_chain_ids` field.
     pub origin: String,
     /// The `pdu_ids` field.
-    /// The `auth_chain_ids` field.
     pub pdu_ids: Vec<String>,
     /// The `auth_chain_ids` field.
     pub auth_chain_ids: Vec<String>,
@@ -354,16 +300,10 @@ pub struct StateIdsResponse {
 /// The `UserDevicesResponse` type.
 pub struct UserDevicesResponse {
     /// The `user_id` field.
-    /// The `devices` field.
-    /// The `master_key` field.
-    /// The `self_signing_key` field.
     pub user_id: String,
     /// The `devices` field.
-    /// The `master_key` field.
-    /// The `self_signing_key` field.
     pub devices: Vec<serde_json::Value>,
     /// The `master_key` field.
-    /// The `self_signing_key` field.
     pub master_key: Option<serde_json::Value>,
     /// The `self_signing_key` field.
     pub self_signing_key: Option<serde_json::Value>,
@@ -373,7 +313,6 @@ pub struct UserDevicesResponse {
 /// The `ProfileResponse` type.
 pub struct ProfileResponse {
     /// The `displayname` field.
-    /// The `avatar_url` field.
     pub displayname: Option<String>,
     /// The `avatar_url` field.
     pub avatar_url: Option<String>,
@@ -383,7 +322,6 @@ pub struct ProfileResponse {
 /// The `DirectoryResponse` type.
 pub struct DirectoryResponse {
     /// The `room_id` field.
-    /// The `servers` field.
     pub room_id: String,
     /// The `servers` field.
     pub servers: Vec<String>,
@@ -400,7 +338,6 @@ pub struct VersionResponse {
 /// The `ServerInfo` type.
 pub struct ServerInfo {
     /// The `name` field.
-    /// The `version` field.
     pub name: String,
     /// The `version` field.
     pub version: String,
@@ -410,11 +347,8 @@ pub struct ServerInfo {
 /// The `ResolvedServer` type.
 pub struct ResolvedServer {
     /// The `server_name` field.
-    /// The `host` field.
-    /// The `port` field.
     pub server_name: String,
     /// The `host` field.
-    /// The `port` field.
     pub host: String,
     /// The `port` field.
     pub port: u16,

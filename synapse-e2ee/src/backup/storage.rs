@@ -8,46 +8,18 @@ use synapse_common::ApiError;
 /// The `BackupKeyInsertParams` type.
 pub struct BackupKeyInsertParams {
     /// The `user_id` field.
-    /// The `backup_id` field.
-    /// The `room_id` field.
-    /// The `session_id` field.
-    /// The `first_message_index` field.
-    /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub user_id: String,
     /// The `backup_id` field.
-    /// The `room_id` field.
-    /// The `session_id` field.
-    /// The `first_message_index` field.
-    /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub backup_id: String,
     /// The `room_id` field.
-    /// The `session_id` field.
-    /// The `first_message_index` field.
-    /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub room_id: String,
     /// The `session_id` field.
-    /// The `first_message_index` field.
-    /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub session_id: String,
     /// The `first_message_index` field.
-    /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub first_message_index: i64,
     /// The `forwarded_count` field.
-    /// The `is_verified` field.
-    /// The `backup_data` field.
     pub forwarded_count: i64,
     /// The `is_verified` field.
-    /// The `backup_data` field.
     pub is_verified: bool,
     /// The `backup_data` field.
     pub backup_data: serde_json::Value,

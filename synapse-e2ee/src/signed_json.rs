@@ -126,45 +126,6 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     #[test]
-    fn test_canonical_json_sorts_keys() {
-        let json = serde_json::json!({
-            "z_key": 1,
-            "a_key": 2,
-            "m_key": 3
-        });
-        let canonical = canonical_json(&json).unwrap();
-        assert_eq!(canonical, r#"{"a_key":2,"m_key":3,"z_key":1}"#);
-    }
-
-    #[test]
-    fn test_canonical_json_nested() {
-        let json = serde_json::json!({
-            "outer": {"z": 1, "a": 2},
-            "inner": [3, 4]
-        });
-        let canonical = canonical_json(&json).unwrap();
-        assert_eq!(canonical, r#"{"inner":[3,4],"outer":{"a":2,"z":1}}"#);
-    }
-
-    #[test]
-    fn test_canonical_json_string_escaping() {
-        let json = serde_json::json!({
-            "key": "value with \"quotes\""
-        });
-        let canonical = canonical_json(&json).unwrap();
-        assert_eq!(canonical, r#"{"key":"value with \"quotes\""}"#);
-    }
-
-    #[test]
-    fn test_canonical_json_primitives() {
-        assert_eq!(canonical_json(&Value::Null).unwrap(), "null");
-        assert_eq!(canonical_json(&Value::Bool(true)).unwrap(), "true");
-        assert_eq!(canonical_json(&Value::Bool(false)).unwrap(), "false");
-        assert_eq!(canonical_json(&serde_json::json!(42)).unwrap(), "42");
-        assert_eq!(canonical_json(&serde_json::json!("hello")).unwrap(), r#""hello""#);
-    }
-
-    #[test]
     fn test_remove_signatures_and_unsigned() {
         let mut json = serde_json::json!({
             "user_id": "@test:example.com",

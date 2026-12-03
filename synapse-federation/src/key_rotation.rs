@@ -52,56 +52,20 @@ fn new_key_id() -> String {
 /// The `SigningKey` type.
 pub struct SigningKey {
     /// The `server_name` field.
-    /// The `key_id` field.
-    /// The `secret_key` field.
-    /// The `public_key` field.
-    /// The `created_ts` field.
-    /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub server_name: String,
     /// The `key_id` field.
-    /// The `secret_key` field.
-    /// The `public_key` field.
-    /// The `created_ts` field.
-    /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub key_id: String,
     /// The `secret_key` field.
-    /// The `public_key` field.
-    /// The `created_ts` field.
-    /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub secret_key: String,
     /// The `public_key` field.
-    /// The `created_ts` field.
-    /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub public_key: String,
     /// The `created_ts` field.
-    /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub created_ts: i64,
     /// The `expires_at` field.
-    /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub expires_at: i64,
     /// The `key_json` field.
-    /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub key_json: serde_json::Value,
     /// The `ts_added_ms` field.
-    /// The `ts_valid_until_ms` field.
     pub ts_added_ms: i64,
     /// The `ts_valid_until_ms` field.
     pub ts_valid_until_ms: i64,
@@ -116,7 +80,6 @@ struct FederationServerName {
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct FederationKeyRecord {
     /// The `public_key` field.
-    /// The `expires_at` field.
     pub public_key: String,
     /// The `expires_at` field.
     pub expires_at: i64,

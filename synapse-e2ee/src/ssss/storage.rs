@@ -15,37 +15,16 @@ use synapse_common::ApiError;
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SecretStorageKeyRow {
     /// The `key_id` field.
-    /// The `user_id` field.
-    /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub key_id: String,
     /// The `user_id` field.
-    /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub user_id: String,
     /// The `algorithm` field.
-    /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub algorithm: String,
     /// The `encrypted_key` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub encrypted_key: String,
     /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
     pub public_key: Option<String>,
     /// The `signatures` field.
-    /// The `created_ts` field.
     pub signatures: Option<serde_json::Value>,
     /// The `created_ts` field.
     pub created_ts: i64,
@@ -70,11 +49,8 @@ impl SecretStorageKeyRow {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct StoredSecretRow {
     /// The `secret_name` field.
-    /// The `encrypted_secret` field.
-    /// The `key_id` field.
     pub secret_name: String,
     /// The `encrypted_secret` field.
-    /// The `key_id` field.
     pub encrypted_secret: Option<String>,
     /// The `key_id` field.
     pub key_id: Option<String>,

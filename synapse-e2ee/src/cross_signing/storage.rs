@@ -11,22 +11,12 @@ use synapse_common::ApiError;
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CrossSigningKeyRow {
     /// The `user_id` field.
-    /// The `key_type` field.
-    /// The `key_data` field.
-    /// The `signatures` field.
-    /// The `added_ts` field.
     pub user_id: String,
     /// The `key_type` field.
-    /// The `key_data` field.
-    /// The `signatures` field.
-    /// The `added_ts` field.
     pub key_type: String,
     /// The `key_data` field.
-    /// The `signatures` field.
-    /// The `added_ts` field.
     pub key_data: String,
     /// The `signatures` field.
-    /// The `added_ts` field.
     pub signatures: Option<serde_json::Value>,
     /// The `added_ts` field.
     pub added_ts: i64,
@@ -81,37 +71,16 @@ impl CrossSigningKeyRow {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DeviceSignatureRow {
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `target_user_id` field.
-    /// The `target_device_id` field.
-    /// The `algorithm` field.
-    /// The `signature` field.
-    /// The `created_ts` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `target_user_id` field.
-    /// The `target_device_id` field.
-    /// The `algorithm` field.
-    /// The `signature` field.
-    /// The `created_ts` field.
     pub device_id: String,
     /// The `target_user_id` field.
-    /// The `target_device_id` field.
-    /// The `algorithm` field.
-    /// The `signature` field.
-    /// The `created_ts` field.
     pub target_user_id: String,
     /// The `target_device_id` field.
-    /// The `algorithm` field.
-    /// The `signature` field.
-    /// The `created_ts` field.
     pub target_device_id: String,
     /// The `algorithm` field.
-    /// The `signature` field.
-    /// The `created_ts` field.
     pub algorithm: String,
     /// The `signature` field.
-    /// The `created_ts` field.
     pub signature: String,
     /// The `created_ts` field.
     pub created_ts: i64,

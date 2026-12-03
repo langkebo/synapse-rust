@@ -15,46 +15,18 @@ pub struct DeviceKey {
     /// The `user_id` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `display_name` field.
-    /// The `algorithm` field.
-    /// The `key_id` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub device_id: String,
     /// The `display_name` field.
-    /// The `algorithm` field.
-    /// The `key_id` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub display_name: Option<String>,
     /// The `algorithm` field.
-    /// The `key_id` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub algorithm: String,
     /// The `key_id` field.
-    /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub key_id: String,
     /// The `public_key` field.
-    /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub public_key: String,
     /// The `signatures` field.
-    /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub signatures: serde_json::Value,
     /// The `created_ts` field.
-    /// The `updated_ts` field.
     pub created_ts: DateTime<Utc>,
     /// The `updated_ts` field.
     pub updated_ts: DateTime<Utc>,
@@ -64,29 +36,14 @@ pub struct DeviceKey {
 /// The `DeviceKeys` type.
 pub struct DeviceKeys {
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `algorithms` field.
-    /// The `keys` field.
-    /// The `signatures` field.
-    /// The `unsigned` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `algorithms` field.
-    /// The `keys` field.
-    /// The `signatures` field.
-    /// The `unsigned` field.
     pub device_id: String,
     /// The `algorithms` field.
-    /// The `keys` field.
-    /// The `signatures` field.
-    /// The `unsigned` field.
     pub algorithms: Vec<String>,
     /// The `keys` field.
-    /// The `signatures` field.
-    /// The `unsigned` field.
     pub keys: serde_json::Value,
     /// The `signatures` field.
-    /// The `unsigned` field.
     pub signatures: serde_json::Value,
     /// The `unsigned` field.
     pub unsigned: Option<serde_json::Value>,
@@ -108,22 +65,12 @@ pub struct KeyQueryRequest {
 /// The `KeyQueryResponse` type.
 pub struct KeyQueryResponse {
     /// The `device_keys` field.
-    /// The `master_keys` field.
-    /// The `self_signing_keys` field.
-    /// The `user_signing_keys` field.
-    /// The `failures` field.
     pub device_keys: serde_json::Value,
     /// The `master_keys` field.
-    /// The `self_signing_keys` field.
-    /// The `user_signing_keys` field.
-    /// The `failures` field.
     pub master_keys: serde_json::Value,
     /// The `self_signing_keys` field.
-    /// The `user_signing_keys` field.
-    /// The `failures` field.
     pub self_signing_keys: serde_json::Value,
     /// The `user_signing_keys` field.
-    /// The `failures` field.
     pub user_signing_keys: serde_json::Value,
     /// The `failures` field.
     pub failures: serde_json::Value,
@@ -133,7 +80,6 @@ pub struct KeyQueryResponse {
 /// The `KeyUploadRequest` type.
 pub struct KeyUploadRequest {
     /// The `device_keys` field.
-    /// The `one_time_keys` field.
     pub device_keys: Option<DeviceKeys>,
     /// The `one_time_keys` field.
     pub one_time_keys: Option<serde_json::Value>,
@@ -163,7 +109,6 @@ pub struct KeyClaimRequest {
 /// The `KeyClaimResponse` type.
 pub struct KeyClaimResponse {
     /// The `one_time_keys` field.
-    /// The `failures` field.
     pub one_time_keys: serde_json::Value,
     /// The `failures` field.
     pub failures: serde_json::Value,

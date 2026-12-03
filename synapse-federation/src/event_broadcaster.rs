@@ -16,35 +16,16 @@ mod direct;
 /// The `FederationEvent` type.
 pub struct FederationEvent {
     /// The `event_id` field.
-    /// The `event_type` field.
-    /// The `content` field.
-    /// The `origin` field.
-    /// The `destination` field.
     pub event_id: String,
     /// The `room_id` field.
-    /// The `sender` field.
-    /// The `event_type` field.
-    /// The `content` field.
-    /// The `origin` field.
-    /// The `destination` field.
     pub room_id: String,
     /// The `sender` field.
-    /// The `event_type` field.
-    /// The `content` field.
-    /// The `origin` field.
-    /// The `destination` field.
     pub sender: String,
     /// The `event_type` field.
-    /// The `content` field.
-    /// The `origin` field.
-    /// The `destination` field.
     pub event_type: String,
     /// The `content` field.
-    /// The `origin` field.
-    /// The `destination` field.
     pub content: serde_json::Value,
     /// The `origin` field.
-    /// The `destination` field.
     pub origin: String,
     /// The `destination` field.
     pub destination: Vec<String>,
@@ -54,22 +35,12 @@ pub struct FederationEvent {
 /// The `PendingTransaction` type.
 pub struct PendingTransaction {
     /// The `destination` field.
-    /// The `transaction` field.
-    /// The `retry_count` field.
-    /// The `next_retry_at` field.
-    /// The `db_id` field.
     pub destination: String,
     /// The `transaction` field.
-    /// The `retry_count` field.
-    /// The `next_retry_at` field.
-    /// The `db_id` field.
     pub transaction: FederationTransaction,
     /// The `retry_count` field.
-    /// The `next_retry_at` field.
-    /// The `db_id` field.
     pub retry_count: u32,
     /// The `next_retry_at` field.
-    /// The `db_id` field.
     pub next_retry_at: i64,
     /// The `db_id` field.
     pub db_id: Option<i64>,

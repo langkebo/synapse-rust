@@ -5,11 +5,8 @@ use synapse_common::current_timestamp_millis;
 /// The `OlmAccountInfo` type.
 pub struct OlmAccountInfo {
     /// The `identity_key` field.
-    /// The `one_time_keys` field.
-    /// The `fallback_key` field.
     pub identity_key: String,
     /// The `one_time_keys` field.
-    /// The `fallback_key` field.
     pub one_time_keys: Vec<String>,
     /// The `fallback_key` field.
     pub fallback_key: Option<String>,
@@ -19,7 +16,6 @@ pub struct OlmAccountInfo {
 /// The `OlmMessageInfo` type.
 pub struct OlmMessageInfo {
     /// The `message_type` field.
-    /// The `ciphertext` field.
     pub message_type: OlmMessageType,
     /// The `ciphertext` field.
     pub ciphertext: String,
@@ -39,29 +35,14 @@ pub enum OlmMessageType {
 /// The `OlmAccountData` type.
 pub struct OlmAccountData {
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `identity_key` field.
-    /// The `serialized_account` field.
-    /// The `has_published_one_time_keys` field.
-    /// The `has_published_fallback_key` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `identity_key` field.
-    /// The `serialized_account` field.
-    /// The `has_published_one_time_keys` field.
-    /// The `has_published_fallback_key` field.
     pub device_id: String,
     /// The `identity_key` field.
-    /// The `serialized_account` field.
-    /// The `has_published_one_time_keys` field.
-    /// The `has_published_fallback_key` field.
     pub identity_key: String,
     /// The `serialized_account` field.
-    /// The `has_published_one_time_keys` field.
-    /// The `has_published_fallback_key` field.
     pub serialized_account: String,
     /// The `has_published_one_time_keys` field.
-    /// The `has_published_fallback_key` field.
     pub has_published_one_time_keys: bool,
     /// The `has_published_fallback_key` field.
     pub has_published_fallback_key: bool,
@@ -71,67 +52,22 @@ pub struct OlmAccountData {
 /// The `OlmSessionData` type.
 pub struct OlmSessionData {
     /// The `session_id` field.
-    /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub session_id: String,
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub device_id: String,
     /// The `sender_key` field.
-    /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub sender_key: String,
     /// The `receiver_key` field.
-    /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub receiver_key: String,
     /// The `serialized_state` field.
-    /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub serialized_state: String,
     /// The `message_index` field.
-    /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub message_index: u32,
     /// The `created_ts` field.
-    /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub created_ts: i64,
     /// The `last_used_ts` field.
-    /// The `expires_at` field.
     pub last_used_ts: i64,
     /// The `expires_at` field.
     pub expires_at: Option<i64>,
@@ -141,11 +77,8 @@ pub struct OlmSessionData {
 /// The `OlmEncryptedMessage` type.
 pub struct OlmEncryptedMessage {
     /// The `session_id` field.
-    /// The `message_type` field.
-    /// The `ciphertext` field.
     pub session_id: String,
     /// The `message_type` field.
-    /// The `ciphertext` field.
     pub message_type: OlmMessageType,
     /// The `ciphertext` field.
     pub ciphertext: String,
@@ -155,7 +88,6 @@ pub struct OlmEncryptedMessage {
 /// The `OlmDecryptedMessage` type.
 pub struct OlmDecryptedMessage {
     /// The `plaintext` field.
-    /// The `session_id` field.
     pub plaintext: String,
     /// The `session_id` field.
     pub session_id: String,
@@ -165,7 +97,6 @@ pub struct OlmDecryptedMessage {
 /// The `OneTimeKey` type.
 pub struct OneTimeKey {
     /// The `key_id` field.
-    /// The `public_key` field.
     pub key_id: String,
     /// The `public_key` field.
     pub public_key: String,
@@ -175,11 +106,8 @@ pub struct OneTimeKey {
 /// The `FallbackKey` type.
 pub struct FallbackKey {
     /// The `key_id` field.
-    /// The `public_key` field.
-    /// The `used` field.
     pub key_id: String,
     /// The `public_key` field.
-    /// The `used` field.
     pub public_key: String,
     /// The `used` field.
     pub used: bool,

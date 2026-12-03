@@ -317,7 +317,6 @@ impl SyncContext {
 /// The `DeviceContext` struct.
 #[derive(Clone)]
 pub struct DeviceContext {
-    /// The `device_storage` field.
     /// The `validator` field.
     pub validator: Arc<synapse_common::validation::Validator>,
     /// The `token_auth` field.
@@ -565,7 +564,6 @@ pub struct AdminContext {
     pub app_service_scheduler: Arc<synapse_services::application_service::ApplicationServiceScheduler>,
     /// The `module_service` field.
     pub module_service: Arc<synapse_services::module_service::ModuleService>,
-    /// The `module_storage` field.
     /// The `account_validity_service` field.
     pub account_validity_service: Arc<synapse_services::module_service::AccountValidityService>,
     /// The `worker_manager` field.
@@ -612,7 +610,6 @@ pub struct AdminContext {
     pub friend_room_service: Arc<synapse_services::friend_room_service::models::FriendRoomService>,
     /// The `ssss_service` field.
     pub ssss_service: synapse_e2ee::ssss::SecretStorageService,
-    /// The `token_storage` field.
     /// The `client_push_service` field.
     pub client_push_service: Arc<synapse_services::client_push_service::ClientPushService>,
     #[cfg(feature = "widgets")]

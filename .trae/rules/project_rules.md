@@ -1,7 +1,7 @@
 # synapse-rust 项目规则
 
-> 版本: v2.5.2
-> 更新日期: 2026-10-28
+> 版本: v2.6.0
+> 更新日期: 2026-12-03
 > 本规则基于项目实际实现，结合 PostgreSQL 最佳实践、数据模型规范和字段标准制定。
 
 ---
@@ -755,7 +755,57 @@ cargo audit
 - `itertools` 分裂仅影响 dev-dependency（`criterion`），不影响生产二进制体积
 - `core-foundation` 分裂仅影响 macOS 平台
 
-## 十八、版本历史
+## 十八、重复代码治理（Duplicate Code）
+
+> 目标：在不改变行为的前提下，降低文本克隆与语义克隆；先度量、再分批、每批可独立回滚。
+> 本节是重复代码排查的**唯一操作口径**，工具版本/阈值变动时同步更新。
+
+### 18.1 工具链与命令
+
+| 层次 | 工具 | 命令/用法 | 适用场景 |
+|------|------|-----------|----------|
+| 编辑器实时 | VSCode **Deslop** 扩展 | 侧栏重复簇列表 + 并排 Diff | 日常发现复制粘贴 |
+| 局部 Lint | Clippy | `SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings -W clippy::nursery` | 关注 `similar_names` / `redundant_clone` / `redundant_field_names` |
+| 全仓文本克隆 | **jscpd** | `jscpd --format rust --min-tokens 50 --min-lines 5 --ignore "**/target/**,**/vendor/**,**/.sqlx/**" --reporters json --output /tmp/jscpd-report <crates> src` | 重构前/季度审计，产出 `jscpd-report.json` |
+| 语义克隆 | similarity-rs（若环境提供） | `similarity-rs . --threshold 0.85 --min-lines 5 [--experimental-types] [--print]` | Type-4 克隆（改名/微调结构） |
+| 宏展开比对 | cargo-expand | `cargo expand -p <crate> <module>` | 宏/泛型掩盖的重复 |
+| 依赖去重 | 既有脚本 | `python3 scripts/ci/check_duplicate_deps_ratchet.py` | `Cargo.toml` 依赖重复棘轮（勿手改 baseline） |
+
+### 18.2 判定阈值
+
+- **jscpd**：`min-tokens=50`、`min-lines=5`；全仓 `percentage` 作为棘轮指标，**只许下降**。
+- **similarity-rs**：`threshold=0.85`；`--experimental-types` 仅用于 `struct`/`enum` 字段级对比。
+- **Clippy**：`clippy::nursery` 先观察，稳定后逐条提升为 `deny`，不一次性全开。
+
+### 18.3 CI 接入
+
+1. **依赖重复**：沿用 `scripts/ci/check_duplicate_deps_ratchet.py`（勿新增同类脚本）。
+2. **文本克隆**：季度任务跑 jscpd，报告归档；若接入 CI，仅对 `percentage` 设下降棘轮，避免噪声阻塞 PR。
+3. **文档注释**：`#![deny(missing_docs)]` 为强制项（`scripts/check_missing_docs_ratchet.sh` 冻结基线）——**不得**为降重复而删除必需的公开项文档。
+
+### 18.4 Rust 特有盲区（必须人工核查）
+
+- **`impl From` / `impl Display`**：批量 `impl From<XxxError>`、`impl Display for Xxx` 常见雷同，需并排 Diff 确认是否只是类型名替换。
+- **宏与泛型**：`sqlx::query!` / `query_as!` / 自定义宏的高频形态应聚类比对；必要时 `cargo expand`。
+- **测试代码**：`tests/**`、`db_tests/`、`#[cfg(test)]` 模块内的夹具与断言样板，优先抽共享 helper，而非逐文件复制。
+- **文档注释累积**：形如每个字段连续堆叠多个 `/// The \`x\` field.` 的"累积式文档"是生成器缺陷，应折叠为**每个字段一行**（仍满足 `missing_docs`）。
+- **错误转换样板**：`ApiError::internal_with_cause("...", e)` 保留了诊断上下文，属**正确重复**，不得简单替换为 `?`（`From<sqlx::Error>` 会丢失消息并改变日志/指标口径）。
+
+### 18.5 workspace 依赖去重
+
+- 版本只在根 `[workspace.dependencies]` 声明一次，成员 `workspace = true` 继承。
+- 多个成员重复声明的 **dev-dependencies**（如 `tempfile`/`serial_test`/`wiremock`/`libc`）应上提到 `[workspace.dependencies]`，成员按需引用。
+- 新增依赖前先 `cargo tree -d --workspace` 检查是否引入新的版本分裂。
+
+### 18.6 已知豁免（不计入重复治理）
+
+| 模式 | 原因 |
+|------|------|
+| 根 `src/e2ee/mod.rs` ↔ `synapse-e2ee/src/lib.rs` 等薄转发层 | workspace 分层架构要求，属有意镜像 |
+| 同一 SQL 形状在 storage 不同域的重复 | 按域拆分存储层的代价，抽象会破坏职责边界 |
+| `ApiError::internal_with_cause` | 保留 cause 链与上下文，优于 `?` 的默认转换 |
+
+## 十九、版本历史
 
 | 版本 | 日期 | 变更说明 |
 |------|------|----------|
@@ -769,3 +819,4 @@ cargo audit
 | 2.5.0 | 2026-10-06 | DOC-01 修复：重写 §1.3 目录结构为真实 workspace crate 布局（8 个成员 crate，`migrations/` 仅 1 个统一基线 SQL），修正 §7.0 `container.rs` 链接为 `synapse-services/src/container.rs` |
 | 2.5.1 | 2026-10-06 | DOC-09 连带修复：§16「遗留问题审计」指向更新为当前权威 `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（原 `LEGACY_ISSUES_REPORT_20261004.md` 已归档至 `docs/archive/audit/`），消除本地守卫 `workspace_rules_reference_paths_exist` 的失效引用 |
 | 2.5.2 | 2026-10-28 | 发布 v6.3.0：§1.1「当前版本」同步为 v6.3.0（唯一版本源仍是 `Cargo.toml` 的 `[workspace.package].version`） |
+| 2.6.0 | 2026-12-03 | 新增第十八节"重复代码治理"：工具链与阈值（Deslop/clippy/jscpd/similarity-rs/cargo-expand）、CI 接入、Rust 特有盲区、workspace 依赖去重、已知豁免；版本历史顺延为第十九节 |
