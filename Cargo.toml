@@ -137,11 +137,7 @@ hex = "0.4.3"
 # (B' — keeps the `unsafe` out of the production build).
 libc = "0.2"
 criterion = { version = "0.5", features = ["async_tokio"] }
-quickcheck = "1.0"
-quickcheck_macros = "1.0"
 tempfile = "3"
-arbitrary = { version = "1.4", features = ["derive"] }
-mockall = "0.13"
 wiremock = "0.6"
 # insta: snapshot testing for locking API output shapes
 # Usage: see `.claude/skills/tdd-rust/SKILL.md` §5

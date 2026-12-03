@@ -86,13 +86,6 @@ impl Argon2Config {
         Self::new_with_output_len(m_cost, t_cost, p_cost, Some(32))
     }
 
-    /// News the owasp.
-    pub fn new_owasp_compliant(m_cost: u32, t_cost: u32, p_cost: u32) -> Result<Self, Argon2ConfigError> {
-        let config = Self::new(m_cost, t_cost, p_cost)?;
-        config.validate_owasp()?;
-        Ok(config)
-    }
-
     /// News the with.
     pub fn new_with_output_len(
         m_cost: u32,
@@ -102,18 +95,6 @@ impl Argon2Config {
     ) -> Result<Self, Argon2ConfigError> {
         let config = Self { m_cost, t_cost, p_cost, output_len };
         config.validate()?;
-        Ok(config)
-    }
-
-    /// News the with.
-    pub fn new_with_output_len_owasp(
-        m_cost: u32,
-        t_cost: u32,
-        p_cost: u32,
-        output_len: Option<usize>,
-    ) -> Result<Self, Argon2ConfigError> {
-        let config = Self::new_with_output_len(m_cost, t_cost, p_cost, output_len)?;
-        config.validate_owasp()?;
         Ok(config)
     }
 
@@ -283,15 +264,6 @@ impl Argon2Config {
     /// Memorys the cost.
     pub fn memory_cost_mb(&self) -> u64 {
         self.memory_cost_bytes() / (1024 * 1024)
-    }
-
-    /// Estimateds the hash.
-    pub fn estimated_hash_time_ms(&self) -> u64 {
-        let base_time_per_iteration_ms = 1;
-        let memory_factor = self.m_cost as f64 / 65536.0;
-        let parallelism_factor = 1.0 / self.p_cost as f64;
-
-        (base_time_per_iteration_ms as f64 * self.t_cost as f64 * memory_factor * parallelism_factor) as u64
     }
 }
 

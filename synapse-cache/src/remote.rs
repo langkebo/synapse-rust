@@ -56,17 +56,6 @@ impl RedisCache {
         }
     }
 
-    /// Wraps an existing connection pool using the timeouts and circuit-breaker from `config`.
-    pub fn from_pool_with_config(pool: Pool, config: &synapse_common::config::RedisConfig) -> Self {
-        Self {
-            pool,
-            connection_timeout: Duration::from_millis(config.connection_timeout_ms),
-            command_timeout: Duration::from_millis(config.command_timeout_ms),
-            circuit_breaker: Arc::new(CircuitBreaker::new(config.circuit_breaker.clone())),
-            degradation_metrics: Arc::new(parking_lot::RwLock::new(DegradationMetrics::new())),
-        }
-    }
-
     /// Returns a reference to the circuit breaker used by this Redis cache.
     pub fn get_circuit_breaker(&self) -> &CircuitBreaker {
         &self.circuit_breaker

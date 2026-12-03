@@ -45,8 +45,7 @@ use synapse_common::config::worker::WorkerConfig;
 use synapse_common::error::ApiError;
 use synapse_common::server_metrics::global_server_metrics;
 use synapse_services::worker::write_streams::{
-    instance_base_url, stream_for_write, write_route, WriteRoute, WriteStream, WRITE_FORWARD_SECRET_HEADER,
-    WRITE_FORWARD_STREAM_HEADER,
+    stream_for_write, write_route, WriteRoute, WriteStream, WRITE_FORWARD_SECRET_HEADER, WRITE_FORWARD_STREAM_HEADER,
 };
 
 /// Upper bound on a forwarded body, derived from `server.max_upload_size`.
@@ -379,19 +378,6 @@ fn strip_forward_headers(headers: &mut HeaderMap) {
 /// client-address header and the writer falls back to this instance's address.
 fn peer_ip(request: &Request<Body>) -> Option<std::net::SocketAddr> {
     request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0)
-}
-
-/// Build the policy used by the middleware from a worker configuration.
-///
-/// Exists so the assembly (`synapse_rust::server::router`) does not have to know the
-/// internals, and so tests can build the same object the server would.
-pub fn policy_for(config: &WorkerConfig, max_upload_size: u64) -> WriteForwarding {
-    WriteForwarding::from_config(config, max_upload_size)
-}
-
-/// Base URL of `instance`, for callers that need to log it (the topology endpoint).
-pub fn base_url_of(config: &WorkerConfig, instance: &str) -> Option<String> {
-    instance_base_url(config, instance)
 }
 
 #[cfg(test)]

@@ -524,45 +524,6 @@ impl RateLimitConfigManager {
     pub async fn set_enabled(&self, enabled: bool) -> Result<(), RateLimitConfigError> {
         self.update(|c| c.enabled = enabled).await
     }
-
-    /// Sets the default rule.
-    pub async fn set_default_rule(&self, rule: RateLimitRule) -> Result<(), RateLimitConfigError> {
-        self.update(|c| c.default = rule).await
-    }
-
-    /// Adds the endpoint.
-    pub async fn add_endpoint_rule(&self, rule: RateLimitEndpointRule) -> Result<(), RateLimitConfigError> {
-        self.update(|c| {
-            c.endpoints.push(rule);
-        })
-        .await
-    }
-
-    /// Removes the endpoint.
-    pub async fn remove_endpoint_rule(&self, path: &str) -> Result<(), RateLimitConfigError> {
-        self.update(|c| {
-            c.endpoints.retain(|r| r.path != path);
-        })
-        .await
-    }
-
-    /// Adds the exempt.
-    pub async fn add_exempt_path(&self, path: String) -> Result<(), RateLimitConfigError> {
-        self.update(|c| {
-            if !c.exempt_paths.contains(&path) {
-                c.exempt_paths.push(path);
-            }
-        })
-        .await
-    }
-
-    /// Removes the exempt.
-    pub async fn remove_exempt_path(&self, path: &str) -> Result<(), RateLimitConfigError> {
-        self.update(|c| {
-            c.exempt_paths.retain(|p| p != path);
-        })
-        .await
-    }
 }
 
 /// Shared longest-prefix rule selection over an endpoint list (B-1: single

@@ -93,11 +93,7 @@ ipnet = "2.12.0"
 # registration lives in test builds only, so the `unsafe` is not part of the
 # production build (see test_schema_guard's module docs).
 libc = "0.2"
-criterion = { version = "0.5", features = ["async_tokio"] }
 quickcheck = "1.0"
 quickcheck_macros = "1.0"
 tempfile = "3"
-arbitrary = { version = "1.4", features = ["derive"] }
-mockall = "0.13"
-wiremock = "0.6"
 futures = { workspace = true }

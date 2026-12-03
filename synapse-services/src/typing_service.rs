@@ -83,23 +83,6 @@ impl TypingService {
         Self { cache }
     }
 
-    /// 获取所有打字状态数量（估算）
-    ///
-    /// 注意：在多 worker 部署时，此方法返回的是近似值，
-    /// 因为 Redis 中没有高效的方式统计所有 typing 键。
-    pub fn get_typing_count(&self) -> usize {
-        // 在多 worker 场景下，无法高效获取全局计数，返回 0 作为占位
-        0
-    }
-
-    /// 清除房间中所有用户的打字状态
-    pub async fn clear_room_typing(&self, room_id: &str) -> usize {
-        let key = room_typing_key(room_id);
-        self.cache.delete(&key).await;
-        // 无法精确知道清除了多少用户，返回 0
-        0
-    }
-
     /// See [`set_typing`].
     pub async fn set_typing(&self, room_id: &str, user_id: &str, timeout_ms: u64) -> ApiResult<()> {
         let key = room_typing_key(room_id);

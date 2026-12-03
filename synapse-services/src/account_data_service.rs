@@ -90,29 +90,6 @@ impl AccountDataService {
         self.account_data_storage.get_account_data_content(user_id, data_type).await
     }
 
-    /// Get the set of user IDs that `user_id` has ignored via the
-    /// `m.ignored_user_list` account_data event.
-    ///
-    /// The Matrix spec format is:
-    /// ```json
-    /// {"ignored_users": {"@bad:server": {}, "@worse:server": {}}}
-    /// ```
-    ///
-    /// Returns an empty set if the user has no `m.ignored_user_list`
-    /// account_data, or if the content is malformed (best-effort).
-    #[instrument(skip(self))]
-    pub async fn get_ignored_users(&self, user_id: &str) -> Result<std::collections::HashSet<String>, ApiError> {
-        let Some(content) = self.get_account_data(user_id, "m.ignored_user_list").await? else {
-            return Ok(std::collections::HashSet::new());
-        };
-
-        let Some(ignored_users) = content.get("ignored_users").and_then(|v| v.as_object()) else {
-            return Ok(std::collections::HashSet::new());
-        };
-
-        Ok(ignored_users.keys().cloned().collect())
-    }
-
     /// See [`delete_account_data`].
     #[instrument(skip(self))]
     pub async fn delete_account_data(&self, user_id: &str, data_type: &str) -> Result<bool, ApiError> {

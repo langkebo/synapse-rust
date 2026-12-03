@@ -171,11 +171,6 @@ impl MediaService {
         self.metrics = Some(metrics);
     }
 
-    /// Set the media link signer for signing download URLs.
-    pub fn set_link_signer(&mut self, signer: Arc<MediaLinkSigner>) {
-        self.link_signer = Some(signer);
-    }
-
     /// Get the local server name that this service is configured for.
     pub fn server_name(&self) -> &str {
         &self.server_name

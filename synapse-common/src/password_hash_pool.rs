@@ -423,12 +423,6 @@ pub async fn hash_password_pooled(password: &str) -> Result<String, PasswordHash
     pool.hash_password(password).await
 }
 
-/// Verifies a password using the global pool.
-pub async fn verify_password_pooled(password: &str, hash: &str) -> Result<bool, PasswordHashError> {
-    let pool = PasswordHashPool::get_or_init_default();
-    pool.verify_password(password, hash).await
-}
-
 /// Returns the global pool metrics if initialized.
 pub fn get_pool_metrics() -> Option<&'static PasswordHashMetrics> {
     PasswordHashPool::get_global().map(|p| p.metrics())

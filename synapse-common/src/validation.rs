@@ -4,7 +4,6 @@ use crate::constants::*;
 use crate::ApiError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Type alias for ValidationResult.
@@ -479,39 +478,9 @@ impl ValidationContext {
         self
     }
 
-    /// Validates the optional.
-    pub fn validate_optional<F>(&mut self, field: Option<&str>, validator: F) -> &mut Self
-    where
-        F: FnOnce(&str) -> ValidationResult,
-    {
-        if let Some(value) = field {
-            if let Err(e) = validator(value) {
-                self.errors.push(e);
-            }
-        }
-        self
-    }
-
     /// Returns true if valid.
     pub fn is_valid(&self) -> bool {
         self.errors.is_empty()
-    }
-
-    /// Intos the result.
-    pub fn into_result(self) -> Result<(), ApiError> {
-        if self.errors.is_empty() {
-            Ok(())
-        } else {
-            Err(ApiError::bad_request(format!(
-                "Validation failed: {}",
-                self.errors.iter().map(|e| format!("{}: {}", e.field, e.message)).collect::<Vec<_>>().join(", ")
-            )))
-        }
-    }
-
-    /// Intos the error.
-    pub fn into_error_map(self) -> HashMap<String, String> {
-        self.errors.into_iter().map(|e| (e.field, e.message)).collect()
     }
 }
 

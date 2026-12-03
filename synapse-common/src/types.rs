@@ -357,16 +357,6 @@ impl SecretString {
         &self.0
     }
 
-    /// Exposes the owned.
-    pub fn expose_owned(self) -> String {
-        self.0
-    }
-
-    /// Constructs from env or.
-    pub fn from_env_or(env_key: &str, default: &str) -> Self {
-        Self(std::env::var(env_key).unwrap_or_else(|_| default.to_string()))
-    }
-
     /// Constructs from env.
     pub fn from_env(env_key: &str) -> Option<Self> {
         std::env::var(env_key).ok().map(Self)

@@ -516,12 +516,6 @@ async fn check_field_naming_issues(pool: &Pool<Postgres>) -> Result<Vec<String>,
     Ok(issues)
 }
 
-/// 快速验证（不自动修复）
-pub async fn quick_validate(pool: &Pool<Postgres>) -> Result<bool, sqlx::Error> {
-    let result = run_schema_health_check(pool, false).await?;
-    Ok(result.passed)
-}
-
 /// 详细验证报告
 pub async fn detailed_report(pool: &Pool<Postgres>) -> Result<String, sqlx::Error> {
     let result = run_schema_health_check(pool, false).await?;

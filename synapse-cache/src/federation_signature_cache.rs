@@ -223,12 +223,6 @@ impl FederationSignatureCache {
         self.invalidated_keys.read().contains(&cache_key)
     }
 
-    /// Removes the invalidated flag for the given origin+key_id.
-    pub fn clear_invalidated_key(&self, origin: &str, key_id: &str) {
-        let cache_key = format!("federation:verify_key:{origin}:{key_id}");
-        self.invalidated_keys.write().remove(&cache_key);
-    }
-
     /// Returns a snapshot of cache statistics.
     pub fn get_stats(&self) -> SignatureCacheStats {
         SignatureCacheStats {

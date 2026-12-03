@@ -149,29 +149,6 @@ impl CacheManager {
         }
     }
 
-    /// Constructs a [`CacheManager`] with a connection pool and pub/sub invalidation.
-    pub fn with_redis_pool_and_invalidation(
-        pool: Pool,
-        cache_config: &CacheConfig,
-        invalidation_config: &CacheInvalidationConfig,
-    ) -> Self {
-        let redis_cache = RedisCache::from_pool(pool.clone());
-        let invalidation_manager = Arc::new(CacheInvalidationManager::new(Some(pool), invalidation_config.clone()));
-
-        Self {
-            local: LocalCache::new(cache_config),
-            redis: Some(Arc::new(redis_cache)),
-            use_redis: true,
-            rate_limit_local: Arc::new(new_rate_limit_local_cache()),
-            invalidation_manager: Some(invalidation_manager),
-            local_cache_ttl: Duration::from_secs(invalidation_config.local_cache_ttl_secs),
-            in_flight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-            rate_limit_metrics: OnceLock::new(),
-            circuit_breaker_metrics_attached: OnceLock::new(),
-            tombstones: Arc::new(parking_lot::RwLock::new(HashSet::new())),
-        }
-    }
-
     /// W7+: 取限流指标句柄，首次调用时向 `collector` 注册 6 个 counter。
     ///
     /// 注册只在进程生命周期内发生一次；之后 `get_or_init` 是一次原子读，
@@ -244,11 +221,6 @@ impl CacheManager {
     /// Retrieves a raw string value from the local (L1) cache.
     pub fn get_local_raw(&self, key: &str) -> Option<String> {
         self.local.get_raw(key)
-    }
-
-    /// Removes a key from the local (L1) cache.
-    pub fn remove_local(&self, key: &str) {
-        self.local.remove(key);
     }
 
     /// Removes all local keys matching a glob `pattern`.

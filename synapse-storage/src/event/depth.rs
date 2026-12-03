@@ -56,29 +56,6 @@ impl EventStorage {
 
         Ok(max_depth + 1)
     }
-
-    /// Batch version: calculate depths for multiple rooms at once.
-    ///
-    /// More efficient than calling [`calculate_event_depth`] repeatedly when
-    /// creating events in multiple rooms in the same transaction.
-    ///
-    /// Returns a map from `room_id` to the calculated depth for that room's
-    /// next event.
-    pub async fn calculate_event_depths_batch(
-        &self,
-        room_ids: &[String],
-        prev_events_map: &std::collections::HashMap<String, Vec<String>>,
-    ) -> Result<std::collections::HashMap<String, i64>, sqlx::Error> {
-        let mut result = std::collections::HashMap::new();
-
-        for room_id in room_ids {
-            let prev_events = prev_events_map.get(room_id).map_or(&[] as &[_], |v| v.as_slice());
-            let depth = self.calculate_event_depth(room_id, prev_events).await?;
-            result.insert(room_id.clone(), depth);
-        }
-
-        Ok(result)
-    }
 }
 
 #[cfg(test)]
