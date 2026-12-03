@@ -131,18 +131,18 @@ impl QuarantinedMediaChangeStorage {
             return Ok(None);
         }
 
-        let stream_ids: Vec<i64> = sqlx::query_scalar(
+        let stream_ids: Vec<i64> = sqlx::query_scalar!(
             r#"
             INSERT INTO quarantined_media_changes (media_id, server_name, change_type, changed_by, created_ts)
             SELECT media_id, $2, $3, $4, $5 FROM unnest($1::text[]) AS media_id
             RETURNING stream_id
             "#,
+            media_ids,
+            server_name,
+            change_type,
+            changed_by,
+            now_ts
         )
-        .bind(media_ids)
-        .bind(server_name)
-        .bind(change_type)
-        .bind(changed_by)
-        .bind(now_ts)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to record media quarantine changes batch", e))?;
@@ -239,16 +239,16 @@ impl QuarantinedMediaChangeStorage {
             return Ok(0);
         }
 
-        let result = sqlx::query(
+        let result = sqlx::query!(
             r#"
             UPDATE media_metadata
             SET quarantine_status = $1
             WHERE server_name = $2 AND media_id = ANY($3)
             "#,
+            quarantine_status,
+            server_name,
+            media_ids
         )
-        .bind(quarantine_status)
-        .bind(server_name)
-        .bind(media_ids)
         .execute(&self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to update media quarantine status batch", e))?;

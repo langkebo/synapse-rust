@@ -1,0 +1,73 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts,\n               NULL::BIGINT AS \"last_accessed_at: i64\",\n               NULL::TEXT AS \"quarantine_status: String\", server_name\n               FROM media_metadata WHERE uploader_user_id = $1\n                 AND (($2::BIGINT IS NULL AND $3::TEXT IS NULL) OR created_ts < $2\n                      OR (created_ts = $2 AND media_id < $3))\n               ORDER BY created_ts DESC, media_id DESC LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "media_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "content_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "file_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "size",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "uploader_user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "last_accessed_at: i64",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "quarantine_status: String",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "server_name",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "87498386f4313c56153ca53f8bbf88e0c3290c72b4c24d5595348cf984fcca3c"
+}

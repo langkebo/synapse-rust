@@ -33,16 +33,10 @@ fn apply_session_max_age(config: &KeyRotationConfig) {
 /// The `KeyRotationConfig` type.
 pub struct KeyRotationConfig {
     /// The `olm_rotation_days` field.
-    /// The `megolm_rotation_messages` field.
-    /// The `max_session_age_days` field.
-    /// The `enable_auto_rotation` field.
     pub olm_rotation_days: i64,
     /// The `megolm_rotation_messages` field.
-    /// The `max_session_age_days` field.
-    /// The `enable_auto_rotation` field.
     pub megolm_rotation_messages: i64,
     /// The `max_session_age_days` field.
-    /// The `enable_auto_rotation` field.
     pub max_session_age_days: i64,
     /// The `enable_auto_rotation` field.
     pub enable_auto_rotation: bool,
@@ -111,56 +105,20 @@ impl KeyRotationConfig {
 /// The `KeyRotationLog` type.
 pub struct KeyRotationLog {
     /// The `id` field.
-    /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `room_id` field.
-    /// The `rotation_type` field.
-    /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub id: i64,
     /// The `user_id` field.
-    /// The `device_id` field.
-    /// The `room_id` field.
-    /// The `rotation_type` field.
-    /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub user_id: String,
     /// The `device_id` field.
-    /// The `room_id` field.
-    /// The `rotation_type` field.
-    /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub device_id: String,
     /// The `room_id` field.
-    /// The `rotation_type` field.
-    /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub room_id: Option<String>,
     /// The `rotation_type` field.
-    /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub rotation_type: String,
     /// The `old_key_id` field.
-    /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub old_key_id: Option<String>,
     /// The `new_key_id` field.
-    /// The `reason` field.
-    /// The `rotated_at` field.
     pub new_key_id: String,
     /// The `reason` field.
-    /// The `rotated_at` field.
     pub reason: Option<String>,
     /// The `rotated_at` field.
     pub rotated_at: DateTime<Utc>,
@@ -170,11 +128,8 @@ pub struct KeyRotationLog {
 /// The `RotationStatus` type.
 pub struct RotationStatus {
     /// The `total_sessions` field.
-    /// The `rotated_sessions` field.
-    /// The `last_rotation` field.
     pub total_sessions: i64,
     /// The `rotated_sessions` field.
-    /// The `last_rotation` field.
     pub rotated_sessions: i64,
     /// The `last_rotation` field.
     pub last_rotation: Option<DateTime<Utc>>,
@@ -808,7 +763,7 @@ impl KeyRotationStorage {
         cursor: Option<(i64, i64)>,
     ) -> Result<(Vec<(Option<String>, Option<i64>)>, Option<String>), ApiError> {
         let limit = limit.clamp(1, 500);
-        let mut rows = sqlx::query_as::<_, (i64, Option<String>, i64)>(
+        let mut rows = sqlx::query!(
             r"
             SELECT id, new_key_id, rotated_at
             FROM key_rotation_log
@@ -818,12 +773,12 @@ impl KeyRotationStorage {
             ORDER BY rotated_at DESC, id DESC
             LIMIT $5
             ",
+            user_id,
+            device_id,
+            cursor.map(|(ts, _)| ts),
+            cursor.map(|(_, id)| id),
+            limit + 1
         )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(cursor.map(|(ts, _)| ts))
-        .bind(cursor.map(|(_, id)| id))
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await
         .map_err(map_database!("Failed to get rotation history"))?;
@@ -832,10 +787,9 @@ impl KeyRotationStorage {
         if has_more {
             rows.pop();
         }
-        let next_batch =
-            if has_more { rows.last().map(|(id, _, rotated_at)| format!("{}|{}", rotated_at, id)) } else { None };
+        let next_batch = if has_more { rows.last().map(|row| format!("{}|{}", row.rotated_at, row.id)) } else { None };
 
-        Ok((rows.into_iter().map(|(_, key_id, rotated_at)| (key_id, Some(rotated_at))).collect(), next_batch))
+        Ok((rows.into_iter().map(|row| (row.new_key_id, Some(row.rotated_at))).collect(), next_batch))
     }
 
     /// Get the last rotation timestamp for a specific key id.

@@ -181,19 +181,22 @@ impl SlidingSyncStorage {
             return Ok(std::collections::HashMap::new());
         }
 
-        let rows = sqlx::query_as::<_, SlidingSyncRoom>(
+        let rows = sqlx::query_as!(
+            SlidingSyncRoom,
             r#"
             SELECT id, user_id, device_id, room_id, conn_id, list_key, bump_stamp,
-                highlight_count, notification_count, is_dm, is_encrypted, is_tombstoned,
-                is_invited, room_type, name, avatar, timestamp, created_ts, updated_ts FROM sliding_sync_rooms
+                highlight_count AS "highlight_count!", notification_count AS "notification_count!",
+                is_dm AS "is_dm!", is_encrypted AS "is_encrypted!", is_tombstoned AS "is_tombstoned!",
+                is_invited AS "is_invited!", room_type, name, avatar, timestamp, created_ts, updated_ts
+            FROM sliding_sync_rooms
             WHERE user_id = $1 AND device_id = $2 AND room_id = ANY($3)
                 AND (conn_id = $4 OR ($4 IS NULL AND conn_id IS NULL))
             "#,
+            user_id,
+            device_id,
+            room_ids,
+            conn_id
         )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(room_ids)
-        .bind(conn_id)
         .fetch_all(&*self.pool)
         .await?;
 

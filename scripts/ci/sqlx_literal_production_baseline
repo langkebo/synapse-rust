@@ -394,12 +394,8 @@
 #   `BASELINE_DYNAMIC_PRODUCTION` 140 → 141 同向）。为什么要读系统目录：它比对
 #   `pg_tables` / `pg_constraint` / `pg_trigger` 里「本 schema」与「模板 schema」的
 #   名字对称差，两个 schema 名都是运行期参数，宏无法表达。
-synapse-e2ee/src/key_rotation/service.rs	1
-synapse-storage/src/admin_media/query.rs	1
 synapse-storage/src/event/pagination.rs	6
-synapse-storage/src/media/quarantine_stream.rs	2
 synapse-storage/src/migration_checks.rs	1
-synapse-storage/src/module.rs	2
 synapse-storage/src/monitoring.rs	1
 synapse-storage/src/presence/mod.rs	1
 # 2026-11-21：`push/mod.rs` 6 → **7**。**既存漂移**，不是本批新增：
@@ -408,7 +404,6 @@ synapse-storage/src/presence/mod.rs	1
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
 synapse-storage/src/room_summary/repository/summaries.rs	1
-synapse-storage/src/sliding_sync/repository/rooms.rs	1
 synapse-test-utils/src/db_isolation.rs	3
 synapse-test-utils/src/lib.rs	18
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
@@ -464,3 +459,7 @@ synapse-test-utils/src/lib.rs	18
 # 2026-12-03（S2 materialization 批）：删该文件 4 处（生产区归零）：
 #   membership 探测、两个 keyset 房间集合、`delete_departed_rooms` 的 DELETE。行和 44 → **40**。
 #   S2 十二处至此全部完成（86 = 原计划值）。
+
+# 2026-12-03（S3 批）：删 5 行（7 处）：`module.rs` 2、`media/quarantine_stream.rs` 2、
+#   `sliding_sync/repository/rooms.rs` 1、`admin_media/query.rs` 1、`key_rotation/service.rs` 1。
+#   行和 40 → **33**，D-113 登记的全部可机械转换站点至此清零。

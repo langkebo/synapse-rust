@@ -3341,7 +3341,8 @@ BASELINE_QUERY_BUILDER=17
 # 2026-12-03（S2 thread 批）: 98 → **94**（−4）。`thread/storage.rs` 的 4 处运行时调用全部宏化。
 # 2026-12-03（S2 space 批）: 94 → **90**（−4）。`space/repository.rs` 的 4 处字面量全部宏化。
 # 2026-12-03（S2 materialization 批）: 90 → **86**（−4），S2 收口。
-BASELINE_DYNAMIC_PRODUCTION=86
+# 2026-12-03（S3 批）: 86 → **79**（−7），S3 收口，D-113 的 31 处全部转换完毕。
+BASELINE_DYNAMIC_PRODUCTION=79
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -3687,7 +3688,8 @@ BASELINE_DYNAMIC_TEST_INFRA=858
 # 2026-12-03（S2 thread 批）: 1421 → **1425**（+4，与上面 4 处一一对应）。
 # 2026-12-03（S2 space 批）: 1425 → **1429**（+4，与上面 4 处一一对应）。
 # 2026-12-03（S2 materialization 批）: 1429 → **1433**（+4，与上面 4 处一一对应）。
-BASELINE_STATIC=1433
+# 2026-12-03（S3 批）: 1433 → **1440**（+7，与上面 7 处一一对应）。
+BASELINE_STATIC=1440
 # 兼容旧接口：总数 = 生产 + 测试基础设施（132 + 767 = 899；本项不入棘轮，仅保持一致）
 # 2026-10-21: 883 → 884，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +1（`get_space_visibility_batch`）同步。
 # 2026-10-21: 884 → 887，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +3（`get_rooms_batch` 与两条
@@ -3728,7 +3730,8 @@ BASELINE_STATIC=1433
 # 2026-12-03（S2 thread 批）: 955 → **951**，随 production −4 同步。
 # 2026-12-03（S2 space 批）: 951 → **947**，随 production −4 同步。
 # 2026-12-03（S2 materialization 批）: 947 → **944**（production −4、test +1）。
-BASELINE_DYNAMIC=944
+# 2026-12-03（S3 批）: 944 → **937**，随 production −7 同步。
+BASELINE_DYNAMIC=937
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 # 来源：B5-2（S-4）为 append-only 的 `quarantined_media_changes` 补保留期清理

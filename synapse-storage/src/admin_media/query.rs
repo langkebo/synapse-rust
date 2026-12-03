@@ -77,18 +77,20 @@ impl AdminMediaStorage {
     ) -> Result<AdminMediaPage, ApiError> {
         // 后两列是 `NULL::BIGINT` / `NULL::TEXT` 常量（R4 ①：无关系来源 ⇒ 可空），
         // 与 `AdminMediaRow` 的 `Option` 字段一致。
-        let mut media: Vec<AdminMediaRow> = sqlx::query_as::<_, AdminMediaRow>(
+        let mut media: Vec<AdminMediaRow> = sqlx::query_as!(
+            AdminMediaRow,
             r#"SELECT media_id, content_type, file_name, size, uploader_user_id, created_ts,
-               NULL::BIGINT AS last_accessed_at, NULL::TEXT AS quarantine_status, server_name
+               NULL::BIGINT AS "last_accessed_at: i64",
+               NULL::TEXT AS "quarantine_status: String", server_name
                FROM media_metadata WHERE uploader_user_id = $1
                  AND (($2::BIGINT IS NULL AND $3::TEXT IS NULL) OR created_ts < $2
                       OR (created_ts = $2 AND media_id < $3))
                ORDER BY created_ts DESC, media_id DESC LIMIT $4"#,
+            user_id,
+            cursor.as_ref().map(|cursor| cursor.created_ts),
+            cursor.as_ref().map(|cursor| cursor.media_id.as_str()),
+            limit + 1
         )
-        .bind(user_id)
-        .bind(cursor.as_ref().map(|cursor| cursor.created_ts))
-        .bind(cursor.as_ref().map(|cursor| cursor.media_id.as_str()))
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Database error", e))?;

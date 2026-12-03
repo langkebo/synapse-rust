@@ -670,9 +670,9 @@ impl ModuleStorage {
         limit: i64,
         cursor: Option<(i64, i64)>,
     ) -> Result<(Vec<SpamCheckResult>, Option<String>), sqlx::Error> {
-        // `limit + 1` probes for a next page so `next_batch` is only set when
-        // there is provably more data (same contract as `/notifications`).
-        let rows = sqlx::query_as::<_, SpamCheckResult>(
+        // `limit + 1` probes for a next page: `next_batch` is set only when provably more data exists.
+        let mut rows = sqlx::query_as!(
+            SpamCheckResult,
             r#"
             SELECT id, event_id, room_id, sender, event_type, content, result, score,
                 reason, checker_module, checked_ts, action_taken
@@ -683,16 +683,15 @@ impl ModuleStorage {
             ORDER BY checked_ts DESC, id DESC
             LIMIT $4
             "#,
+            sender,
+            cursor.map(|c| c.0),
+            cursor.map(|c| c.1),
+            limit + 1
         )
-        .bind(sender)
-        .bind(cursor.map(|c| c.0))
-        .bind(cursor.map(|c| c.1))
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await?;
 
         let has_more = rows.len() as i64 > limit;
-        let mut rows = rows;
         if has_more {
             rows.pop();
         }
@@ -797,7 +796,8 @@ impl ModuleStorage {
         limit: i64,
         cursor: Option<(i64, i64)>,
     ) -> Result<(Vec<ModuleExecutionLog>, Option<String>), sqlx::Error> {
-        let rows = sqlx::query_as::<_, ModuleExecutionLog>(
+        let rows = sqlx::query_as!(
+            ModuleExecutionLog,
             r#"
             SELECT id, module_name, module_type, event_id, room_id, execution_time_ms,
                 is_success, error_message, metadata, executed_ts
@@ -808,11 +808,11 @@ impl ModuleStorage {
             ORDER BY executed_ts DESC, id DESC
             LIMIT $4
             "#,
+            module_name,
+            cursor.map(|c| c.0),
+            cursor.map(|c| c.1),
+            limit + 1
         )
-        .bind(module_name)
-        .bind(cursor.map(|c| c.0))
-        .bind(cursor.map(|c| c.1))
-        .bind(limit + 1)
         .fetch_all(&*self.pool)
         .await?;
 
