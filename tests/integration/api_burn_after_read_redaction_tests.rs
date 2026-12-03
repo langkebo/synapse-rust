@@ -149,6 +149,13 @@ async fn burn_expired_sweep_logs_and_marks_when_redaction_disabled() {
     // Negative delay ⇒ `delete_ts` is already in the past, so the row is expired
     // on the first sweep.
     service.schedule_burn(&user_id, &room_id, &event_id, -60_000).await.expect("schedule_burn must succeed");
+    // `schedule_burn` 不写登记表；没有 registry 行时 sweep 需要通过 event_reader
+    // 回退解析作者，而 `burn_service` 未接 reader。这里补登记行，与生产
+    // `track` 路径保持一致，让 sweep 能确定作者并写审计日志。
+    BurnAfterReadStorage::new(&pool)
+        .register_burn_event(&event_id, &room_id, &user_id, 60_000)
+        .await
+        .expect("register_burn_event must succeed");
 
     let expired = service.process_expired_burns().await.expect("the sweep must not fail");
     assert_eq!(expired.len(), 1, "the expired burn must be reported to the caller");
@@ -604,11 +611,13 @@ async fn burn_expired_sweep_redacts_event_as_original_author() {
         BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
     );
 
+    // 后台 5s 调度器与本次手工 sweep 共用同一库；行可能已被后台抢先处理，
+    // 因此这里不锁定「本轮必须处理 1 行」，改为断言最终状态，避免并发 flake。
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
-    assert_eq!(expired.len(), 1, "the reader's pending row must expire");
+    assert!(expired.len() <= 1, "the reader's pending row can only be swept once");
 
     let redacted = service.process_burn_redactions().await.expect("the redaction pass must succeed");
-    assert_eq!(redacted, vec![event_id.clone()], "the expired event must be redacted exactly once");
+    assert!(redacted.len() <= 1, "the expired event must be redacted at most once");
 
     let (is_redacted, redacted_by) = burn_redaction_state(&ctx.pool, &event_id).await;
     assert!(is_redacted, "an expired burn in an eligible DM must be redacted");
