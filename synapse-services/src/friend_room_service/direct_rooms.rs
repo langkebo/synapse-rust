@@ -270,6 +270,70 @@ impl FriendRoomService {
         self.friend_storage.is_friend(&peer_room, user_id).await.map_err(FriendRoomError::Database)
     }
 
+    /// 以**本人**身份写入一条 `com.hula.friendship` 好友证明（B18）。
+    ///
+    /// - `state_key == sender == user_id`：对端无法代写，单方也无法伪造对方那一条；
+    /// - `content.peer` 必须是房间内的另一名成员（`join` 或 `invite`，接受好友后
+    ///   对端可能仍处于 invite 状态），避免在任意房间伪造好友关系；
+    /// - 幂等：同一 `state_key` 已指向同一 `peer` 时直接返回 `false`。
+    ///
+    /// 返回 `true` 表示本次真的写入了新证明。
+    pub async fn certify_friendship_proof(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        peer_user_id: &str,
+    ) -> Result<bool, FriendRoomError> {
+        if user_id == peer_user_id {
+            return Err(FriendRoomError::InvalidInput("cannot certify friendship with self".to_string()));
+        }
+
+        for uid in [user_id, peer_user_id] {
+            let membership = self.room_service.membership().get_room_membership(room_id, uid).await?;
+            if !matches!(membership.as_deref(), Some("join") | Some("invite")) {
+                return Err(FriendRoomError::NotAuthorized(format!("{uid} is not a member of {room_id}")));
+            }
+        }
+
+        let existing =
+            self.room_service.messaging().get_state_events_by_type(room_id, FRIENDSHIP_PROOF_EVENT_TYPE).await?;
+        let already_certified = existing.iter().any(|event| {
+            event.get("state_key").and_then(Value::as_str) == Some(user_id)
+                && event.get("content").and_then(|content| content.get("peer")).and_then(Value::as_str)
+                    == Some(peer_user_id)
+        });
+        if already_certified {
+            return Ok(false);
+        }
+
+        self.send_state_event(
+            room_id,
+            user_id,
+            FRIENDSHIP_PROOF_EVENT_TYPE,
+            user_id,
+            json!({
+                "peer": peer_user_id,
+                "certified_at": current_timestamp_millis(),
+                "source": "friend_dm",
+            }),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// 好友证明写入的 best-effort 包装：失败只告警，不影响加好友 / 建 DM 主流程。
+    pub(crate) async fn certify_friendship_proof_best_effort(&self, room_id: &str, user_id: &str, peer_user_id: &str) {
+        if let Err(e) = self.certify_friendship_proof(room_id, user_id, peer_user_id).await {
+            tracing::warn!(
+                room_id = %room_id,
+                user_id = %user_id,
+                peer_user_id = %peer_user_id,
+                error = %e,
+                "certify_friendship_proof failed (non-fatal)"
+            );
+        }
+    }
+
     /// See [`ensure_direct_room`].
     pub async fn ensure_direct_room(
         &self,
@@ -317,6 +381,9 @@ impl FriendRoomService {
             )
             .await?;
 
+            // B18：打开既有好友 DM 时补写本人证明（历史好友的迁移路径）。
+            self.certify_friendship_proof_best_effort(&room_id, owner_user_id, friend_user_id).await;
+
             return Ok(EnsureDirectRoomResult { room_id, created: false });
         }
 
@@ -340,6 +407,9 @@ impl FriendRoomService {
             actor_user_id.or(Some(owner_user_id)),
         )
         .await?;
+
+        // B18：新建好友 DM 时由创建者写入本人证明（对端接受/打开时再写自己那条）。
+        self.certify_friendship_proof_best_effort(&room_id, owner_user_id, friend_user_id).await;
 
         Ok(EnsureDirectRoomResult { room_id, created: true })
     }

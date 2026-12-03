@@ -190,4 +190,24 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
     async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
         self.requeue_failed_redaction_jobs(now_ms, limit).await
     }
+
+    async fn mark_redaction_job_dry_run(&self, id: i64) -> Result<(), sqlx::Error> {
+        self.mark_redaction_job_dry_run(id).await
+    }
+
+    async fn requeue_dry_run_redaction_jobs(&self, now_ms: i64) -> Result<u64, sqlx::Error> {
+        self.requeue_dry_run_redaction_jobs(now_ms).await
+    }
+
+    async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        self.purge_burn_events(cutoff_ts, limit).await
+    }
+
+    async fn purge_redaction_jobs(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        self.purge_redaction_jobs(cutoff_ts, limit).await
+    }
+
+    async fn redaction_job_stats(&self) -> Result<BurnRedactionJobStats, sqlx::Error> {
+        self.redaction_job_stats().await
+    }
 }

@@ -17,6 +17,8 @@ use super::ports::{BurnEventReader, BurnMediaDeleter, BurnRedactor};
 use crate::event::CreateEventParams;
 #[cfg(feature = "friends")]
 use crate::friend_room_service::models::FriendRoomService;
+#[cfg(feature = "friends")]
+use crate::friend_room_service::FRIENDSHIP_PROOF_EVENT_TYPE;
 use crate::media_service::MediaService;
 use crate::room::RoomService;
 use sqlx::PgPool;
@@ -127,6 +129,26 @@ impl RoomEligibilitySource {
     }
 }
 
+/// 校验房间状态里是否存在**双向**好友证明（B18）。
+///
+/// 每条证明必须满足 `sender == state_key == 所属用户` 且 `content.peer`
+/// 指向对方；两份互相指向才算通过。缺少 `sender == state_key` 校验时，
+/// 任意成员都能伪造「对方加了我」这一条，因此两个条件缺一不可。
+#[cfg(feature = "friends")]
+pub(crate) fn has_mutual_friendship_proofs(events: &[Value], user_id: &str, peer_user_id: &str) -> bool {
+    if user_id == peer_user_id {
+        return false;
+    }
+    let certified_by = |owner: &str, other: &str| {
+        events.iter().any(|event| {
+            event.get("state_key").and_then(Value::as_str) == Some(owner)
+                && event.get("sender").and_then(Value::as_str) == Some(owner)
+                && event.get("content").and_then(|content| content.get("peer")).and_then(Value::as_str) == Some(other)
+        })
+    };
+    certified_by(user_id, peer_user_id) && certified_by(peer_user_id, user_id)
+}
+
 #[cfg(feature = "friends")]
 #[async_trait]
 impl BurnEligibilitySource for RoomEligibilitySource {
@@ -159,14 +181,29 @@ impl BurnEligibilitySource for RoomEligibilitySource {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let is_mutual_friend = match peer.as_deref() {
-            Some(peer_id) => self
-                .friend_room_service
-                .is_mutual_friend(user_id, peer_id)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to check mutual friendship", e))?,
+        // B18：跨服好友在本服务器上没有对方的本地好友列表行，只有房间状态里
+        // 「双方各自签名」的 `com.hula.friendship` 证明能证明互加关系。
+        let has_mutual_proofs = match peer.as_deref() {
+            Some(peer_id) => {
+                let proof_events = self
+                    .room_service
+                    .messaging()
+                    .get_state_events_by_type(room_id, FRIENDSHIP_PROOF_EVENT_TYPE)
+                    .await?;
+                has_mutual_friendship_proofs(&proof_events, user_id, peer_id)
+            }
             None => false,
         };
+
+        let is_mutual_friend = has_mutual_proofs
+            || match peer.as_deref() {
+                Some(peer_id) => self
+                    .friend_room_service
+                    .is_mutual_friend(user_id, peer_id)
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to check mutual friendship", e))?,
+                None => false,
+            };
 
         Ok(BurnRoomFacts {
             is_direct: summary.is_direct,

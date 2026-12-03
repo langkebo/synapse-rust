@@ -134,4 +134,129 @@ impl BurnAfterReadService {
 
         Ok(())
     }
+
+    /// 回执驱动的焚毁调度：本地 `/receipt`、`/read_markers` 与联邦回执共用。
+    ///
+    /// 边界（与 [`schedule_burn`](Self::schedule_burn) 一致，避免两套语义）：
+    /// - 只在 `m.read` / `m.read.private` 回执上触发；`m.fully_read` 等标记不算
+    ///   「读到某条具体消息」。
+    /// - TTL 以**消息级注册表**为准（加密消息服务端看不到正文，只能信 `track`
+    ///   登记的 `ttl_ms`）；只有注册表缺行（未走 `track` 的明文消息）时才回退
+    ///   到正文 `m.burn_after_read.ttl_ms`，并把该 TTL 补登记进注册表。
+    /// - 发送方自己不发：允许的话就能替别人驱动焚毁状态。
+    /// - 任何失败都只记日志，**不能**影响回执本身。
+    ///
+    /// B13：此前只有本地回执会走到这里，联邦用户的 `m.receipt` EDU 完全不调度
+    /// 焚毁，导致 federated 房间里「对方已读」永远不触发倒计时。把逻辑收敛到
+    /// 服务层后，两条入口共用同一份判定。
+    ///
+    /// 返回值表示是否真的写入了焚毁倒计时（用于联邦回执侧的指标统计）；
+    /// 所有“不归本端触发”的分支都返回 false，且不得产生任何副作用。
+    pub async fn schedule_burn_on_read(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        event_id: &str,
+        receipt_type: &str,
+    ) -> bool {
+        if !matches!(receipt_type, "m.read" | "m.read.private") {
+            return false;
+        }
+
+        let burn_after_ms = match self.get_burn_event(event_id).await {
+            Ok(Some(record)) => {
+                // 跨房间（不该发生）、自己发的消息、已焚毁、或因失格被取消：
+                // 都不该由本端触发；尤其 cancelled 行不能被后续回执复活。
+                if record.room_id != room_id
+                    || record.sender == user_id
+                    || matches!(record.state.as_str(), "redacted" | "cancelled")
+                {
+                    return false;
+                }
+                record.ttl_ms
+            }
+            Ok(None) => {
+                // 明文兜底：消息没有注册表行，从正文读取 TTL 并补登记。
+                let Some(reader) = self.event_reader.as_ref() else {
+                    return false;
+                };
+                let event = match reader.get_event(room_id, event_id).await {
+                    Ok(Some(event)) => event,
+                    Ok(None) => return false,
+                    Err(e) => {
+                        ::tracing::warn!(error = %e, room_id, event_id, "failed to read event for burn backfill");
+                        return false;
+                    }
+                };
+                let Some(sender) = event.get("sender").and_then(|v| v.as_str()) else {
+                    return false;
+                };
+                if sender == user_id {
+                    return false;
+                }
+                let Some(ttl_ms) = event
+                    .get("content")
+                    .and_then(|c| c.get("m.burn_after_read"))
+                    .and_then(|v| v.get("ttl_ms"))
+                    .and_then(serde_json::Value::as_i64)
+                else {
+                    return false;
+                };
+
+                // 未开启阅后即焚的房间不建行，避免污染 pending 列表。
+                match self.get_burn_settings(room_id).await {
+                    Ok(Some(settings)) if settings.is_enabled => {}
+                    Ok(_) => return false,
+                    Err(e) => {
+                        ::tracing::warn!(error = %e, room_id, event_id, "failed to read burn settings");
+                        return false;
+                    }
+                }
+
+                if let Err(e) = self.register_burn_event(event_id, room_id, sender, ttl_ms).await {
+                    ::tracing::warn!(
+                        error = %e,
+                        room_id,
+                        event_id,
+                        "failed to backfill burn registry from plaintext content"
+                    );
+                    return false;
+                }
+                ttl_ms
+            }
+            Err(e) => {
+                ::tracing::warn!(error = %e, room_id, event_id, "failed to read burn registry");
+                return false;
+            }
+        };
+
+        // 调度失败不能只打一行日志——sweep 只处理已存在的 pending 行，
+        // 不会反查「已读未登记」的消息。这里对瞬时 DB 错误做有限次重试，
+        // 覆盖抖动；仍失败则升级为 error，提示需要人工补偿。
+        // 重试之间只让出调度权（不睡固定窗口）：回执是请求内路径。
+        for attempt in 0..BURN_SCHEDULE_MAX_ATTEMPTS {
+            match self.schedule_burn(user_id, room_id, event_id, burn_after_ms).await {
+                Ok(_) => return true,
+                Err(e) if attempt + 1 < BURN_SCHEDULE_MAX_ATTEMPTS => {
+                    ::tracing::warn!(
+                        error = %e,
+                        attempt,
+                        room_id,
+                        event_id,
+                        "read receipt landed but burn scheduling failed; retrying"
+                    );
+                    tokio::task::yield_now().await;
+                }
+                Err(e) => {
+                    ::tracing::error!(
+                        error = %e,
+                        room_id,
+                        event_id,
+                        "burn scheduling failed after retries; this message will not count down until another receipt or manual compensation"
+                    );
+                }
+            }
+        }
+        false
+    }
 }

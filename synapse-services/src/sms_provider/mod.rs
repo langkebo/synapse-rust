@@ -279,6 +279,8 @@ mod tests {
         let err =
             provider.send("+8613800138000", "code 123456").await.expect_err("non-2xx provider response should fail");
         assert!(err.is_internal());
-        assert!(err.to_string().contains("HTTP 502"));
+        // N3: the upstream status lives in `cause`, not in the client message.
+        let cause = std::error::Error::source(&err).map(std::string::ToString::to_string).unwrap_or_default();
+        assert!(cause.contains("HTTP 502"), "cause should contain the upstream status, got: {cause}");
     }
 }

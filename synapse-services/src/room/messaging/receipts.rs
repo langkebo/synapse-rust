@@ -7,6 +7,13 @@ use synapse_storage::Receipt;
 
 use super::service::MessagingService;
 
+/// B13-4 / MSC2285: private read receipts (`m.read.private`) stay on the
+/// user's own homeserver by definition. They must never be fanned out to
+/// remote servers.
+fn should_federate_receipt(receipt_type: &str) -> bool {
+    receipt_type != "m.read.private"
+}
+
 impl MessagingService {
     /// See [`send_receipt`].
     pub async fn send_receipt(
@@ -59,7 +66,10 @@ impl MessagingService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to store ephemeral receipt", e))?;
 
-        if let Some(event_broadcaster) = &self.event_broadcaster {
+        // B13-4 / MSC2285: private read receipts never leave this homeserver.
+        if let Some(event_broadcaster) =
+            self.event_broadcaster.as_ref().filter(|_| should_federate_receipt(receipt_type))
+        {
             let receipt_edu = json!({
                 "edu_type": "m.receipt",
                 "room_id": room_id,
@@ -180,6 +190,14 @@ mod tests {
             event_admission_gate: Arc::new(crate::test_mocks::FakeEventAdmissionGate::new()),
         });
         (svc, room_store)
+    }
+
+    #[test]
+    fn private_read_receipts_are_not_federated() {
+        // B13-4 / MSC2285: only non-private receipts produce a federation EDU.
+        assert!(!super::should_federate_receipt("m.read.private"));
+        assert!(super::should_federate_receipt("m.read"));
+        assert!(super::should_federate_receipt("m.fully_read"));
     }
 
     #[tokio::test]

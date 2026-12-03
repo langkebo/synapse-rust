@@ -61,6 +61,39 @@ impl BurnAfterReadService {
         // 审计日志只为真正入队的行写；dead-letter 行不是「已焚毁」（P1-6）。
         let mut log_entries: Vec<(String, String, String, i64)> = Vec::with_capacity(expired.len());
         for row in &expired {
+            // B15：到期扫描时复核准入。房间已失格（解除好友 / 第三人加入 /
+            // 取消私密 / 关闭加密）就不再执行撤回：登记状态置为 `cancelled`
+            // 并标记 pending 行已处理，避免同一行每轮重复扫描。瞬时错误
+            // （DB 抖动 / 装配缺失）不取消，保留给下一轮重试。
+            match self.burn_room_still_eligible(&row.room_id, &row.user_id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    ::tracing::warn!(
+                        event_id = %row.event_id,
+                        room_id = %row.room_id,
+                        "房间已不满足焚毁准入，取消该条焚毁任务"
+                    );
+                    if let Err(e) = self.storage.set_burn_event_state(&row.event_id, "cancelled").await {
+                        ::tracing::error!(
+                            error = %e,
+                            event_id = %row.event_id,
+                            "Failed to mark cancelled burn event state"
+                        );
+                    }
+                    processed_ids.push(row.id);
+                    continue;
+                }
+                Err(e) => {
+                    ::tracing::warn!(
+                        error = %e,
+                        event_id = %row.event_id,
+                        room_id = %row.room_id,
+                        "焚毁准入复核失败，保留该行下轮重试"
+                    );
+                    continue;
+                }
+            }
+
             let sender = match registry_senders.get(&row.event_id) {
                 Some(sender) => Some(sender.clone()),
                 None => self.resolve_author_from_event(row).await,
@@ -178,12 +211,17 @@ impl BurnAfterReadService {
         }
     }
 
-    /// Delete processed pending rows and burn audit-log rows that have fallen
-    /// out of their retention windows. Returns `(purged_pending, purged_log)`.
-    pub async fn purge_history(&self) -> ApiResult<(u64, u64)> {
+    /// Delete processed pending rows, burn audit-log rows, terminal
+    /// `burn_events` registry rows and finished redaction jobs that have fallen
+    /// out of their retention windows.
+    ///
+    /// Returns `(purged_pending, purged_log, purged_events, purged_jobs)`.
+    pub async fn purge_history(&self) -> ApiResult<(u64, u64, u64, u64)> {
         let now = current_timestamp_millis();
         let pending_cutoff = now - BURN_PENDING_RETENTION_MS;
         let log_cutoff = now - BURN_LOG_RETENTION_MS;
+        let event_cutoff = now - BURN_EVENT_RETENTION_MS;
+        let job_cutoff = now - BURN_REDACTION_JOB_RETENTION_MS;
 
         // 存储层按批删除（见 `BURN_PURGE_BATCH`）；这里持续取批直到清零，
         // 既避免单条大 DELETE 长时间持锁，也保证积压能在一轮内清完。
@@ -213,7 +251,36 @@ impl BurnAfterReadService {
             }
         }
 
-        Ok((purged_pending, purged_log))
+        // B14：先清终态登记行，再清 job。`purge_burn_events` 只删无媒体引用的
+        // 终态行，`purge_redaction_jobs` 保留仍为 `redacted` 的事件对应 job，
+        // 因此顺序不会让媒体清理失去定位依据。
+        let mut purged_events = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_burn_events(event_cutoff, BURN_PURGE_BATCH as i64)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn events", e))?;
+            purged_events += batch;
+            if batch < BURN_PURGE_BATCH {
+                break;
+            }
+        }
+
+        let mut purged_jobs = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_redaction_jobs(job_cutoff, BURN_PURGE_BATCH as i64)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge redaction jobs", e))?;
+            purged_jobs += batch;
+            if batch < BURN_PURGE_BATCH {
+                break;
+            }
+        }
+
+        Ok((purged_pending, purged_log, purged_events, purged_jobs))
     }
 
     /// See [`start_burn_processor`].
@@ -231,7 +298,7 @@ impl BurnAfterReadService {
         let service = self.clone();
         let pipeline = crate::burn_after_read_service::BurnRedactionPipeline::new(self.clone());
         let handle = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(BURN_SWEEP_INTERVAL_SECS));
             let mut purge_interval = tokio::time::interval(tokio::time::Duration::from_secs(BURN_PURGE_INTERVAL_SECS));
 
             loop {
@@ -287,10 +354,17 @@ impl BurnAfterReadService {
                     _ = purge_interval.tick() => {
                         let pass = std::panic::AssertUnwindSafe(async {
                             match service.purge_history().await {
-                                Ok((purged_pending, purged_log)) if purged_pending > 0 || purged_log > 0 => {
+                                Ok((purged_pending, purged_log, purged_events, purged_jobs))
+                                    if purged_pending > 0
+                                        || purged_log > 0
+                                        || purged_events > 0
+                                        || purged_jobs > 0 =>
+                                {
                                     ::tracing::info!(
                                         purged_pending,
                                         purged_log,
+                                        purged_events,
+                                        purged_jobs,
                                         "Purged expired burn-after-read history"
                                     );
                                 }
@@ -312,7 +386,7 @@ impl BurnAfterReadService {
         });
 
         ::tracing::info!(
-            interval_secs = 5,
+            interval_secs = BURN_SWEEP_INTERVAL_SECS,
             purge_interval_secs = BURN_PURGE_INTERVAL_SECS,
             processor_enabled = self.rollout_config.processor_enabled,
             redaction_enabled = self.rollout_config.enabled,

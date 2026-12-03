@@ -1,5 +1,7 @@
 //! Sweep failure path: retry counter and dead-letter parking.
 
+use synapse_common::{ApiError, ApiResult};
+
 use super::*;
 
 fn pending_row(id: i64, retry_count: i32) -> BurnPendingRow {
@@ -91,4 +93,33 @@ async fn missing_author_is_dead_lettered_and_skipped_by_later_sweeps() {
 
     let s = store.state.lock().expect("mutex poisoned");
     assert_eq!(s.increment_retry_count_calls.len(), 0, "dead-letter is final, not a retry");
+}
+
+/// B15：房间失格时 sweep 必须取消任务，而不是继续入队焚毁。
+struct IneligibleRoom;
+
+#[async_trait::async_trait]
+impl BurnEligibilitySource for IneligibleRoom {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> ApiResult<BurnRoomFacts> {
+        Err(ApiError::forbidden("burn_after_read_requires_mutual_friend".to_string()))
+    }
+}
+
+#[tokio::test]
+async fn ineligible_room_cancels_burn_without_enqueueing() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(6, 0)]));
+    let svc = Arc::new(BurnAfterReadService::new(store.clone()).with_eligibility(Arc::new(IneligibleRoom)));
+
+    svc.process_expired_burns().await.unwrap();
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert_eq!(
+        s.burn_event_states,
+        vec![("$event6:ex.com".to_string(), "cancelled".to_string())],
+        "an ineligible room must mark the burn cancelled"
+    );
+    assert!(s.redaction_jobs.is_empty(), "ineligible rooms must not enqueue a redaction job");
+    assert_eq!(s.mark_processed_calls, vec![6], "the cancelled row must not be rescanned forever");
+    assert!(s.log_burned_calls.is_empty(), "a cancelled burn is not a completed burn");
+    assert!(s.mark_dead_letter_calls.iter().all(Vec::is_empty), "cancellation is not a dead letter");
 }

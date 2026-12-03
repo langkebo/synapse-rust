@@ -2205,7 +2205,11 @@ BASELINE_DYNAMIC_PRODUCTION=110
 BASELINE_DYNAMIC_TEST_INFRA=858
 BASELINE_STATIC=1404
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1364
+SQLX_CACHE_ENTRIES=1369
+<!-- 2026-12-03（burn 后端补齐）: SQLX_CACHE_ENTRIES 1364 → 1369（净 +5）：B12/B14/B16/B17
+     引入 `mark_redaction_job_dry_run`、`requeue_dry_run_redaction_jobs`、
+     `purge_burn_events`、`purge_redaction_jobs`、`redaction_job_stats` 五条静态查询，
+     按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步（prepare 退出 0，未缩容）。 -->
 <!-- 2026-12-03（最终批量）: SQLX_CACHE_ENTRIES 1363 → 1364（净 +1）：BE-24 通知中心
      （后台活跃通知 `limit` 等）与同批后台改动后，按 `scripts/ci/sqlx_prepare.sh` 全量
      重生成的磁盘实数同步（prepare 退出 0）。仅账务对齐，不新增迁移。 -->

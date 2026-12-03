@@ -10,10 +10,15 @@ pub use synapse_federation::edu::{
 
 use crate::routes::context::FederationContext;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::str::FromStr;
 use synapse_common::crypto::decode_base64_32;
 use synapse_common::current_timestamp_millis;
 use synapse_e2ee::cross_signing::models::CrossSigningKey;
+
+#[path = "edu_friends.rs"]
+mod friends_edu;
+use friends_edu::{handle_friend_accept_edu, handle_friend_request_edu};
 
 fn increment_counter(ctx: &FederationContext, name: &str) {
     if let Some(counter) = ctx.metrics.get_counter(name) {
@@ -51,6 +56,22 @@ async fn set_presence_backoff(ctx: &FederationContext, origin: &str) {
 // so unit tests exercise the same code that runs at runtime (single source
 // of truth).
 // ---------------------------------------------------------------------------
+
+// --- receipts ---
+
+/// B13-4 / MSC2285: `m.read.private` is local-only by definition. A peer must
+/// never federate it; if one does, drop it so it can neither persist nor drive
+/// the burn-after-read countdown on this server.
+fn is_private_receipt_type(receipt_type: &str) -> bool {
+    receipt_type == "m.read.private"
+}
+
+/// B19: a federated receipt only counts when the sender is still `join`ed to
+/// the room. The origin-domain check alone cannot stop a remote server from
+/// fabricating receipts for never-joined or already-left users.
+fn receipt_user_is_joined(membership: Option<&str>) -> bool {
+    membership == Some("join")
+}
 
 // --- presence ---
 
@@ -517,6 +538,7 @@ async fn handle_receipt_edu(ctx: &FederationContext, origin: &str, edu: &Value, 
 
     let mut result = EduProcessResult::default();
     let messaging = ctx.room_service.messaging();
+    let membership = ctx.room_service.membership();
 
     for (room_id, room_receipts) in content {
         let Some(receipt_map) = room_receipts.as_object() else {
@@ -524,7 +546,19 @@ async fn handle_receipt_edu(ctx: &FederationContext, origin: &str, edu: &Value, 
             continue;
         };
 
+        // B19: cache membership per (room, user) for the lifetime of this room,
+        // so a user with several receipt types / event ids costs one lookup.
+        let mut joined_users: HashMap<&str, bool> = HashMap::new();
+
         for (receipt_type, user_receipts) in receipt_map {
+            // B13-4 / MSC2285: private read receipts are never federated.
+            // Drop any illegally federated one before it can be persisted or
+            // start a burn countdown.
+            if is_private_receipt_type(receipt_type) {
+                result.dropped += user_receipts.as_object().map_or(1, |users| users.len());
+                continue;
+            }
+
             let Some(users) = user_receipts.as_object() else {
                 result.dropped += 1;
                 continue;
@@ -532,6 +566,34 @@ async fn handle_receipt_edu(ctx: &FederationContext, origin: &str, edu: &Value, 
 
             for (user_id, user_receipt) in users {
                 if !user_is_acceptable_from_origin(user_id, origin) {
+                    result.dropped += 1;
+                    continue;
+                }
+
+                // B19: the origin check alone cannot prevent a remote server
+                // from reporting reads for users who never joined or already
+                // left the room. Only joined users may persist receipts or
+                // trigger the burn countdown.
+                let joined = match joined_users.get(user_id.as_str()) {
+                    Some(joined) => *joined,
+                    None => {
+                        let joined = match membership.get_room_membership(room_id, user_id).await {
+                            Ok(state) => receipt_user_is_joined(state.as_deref()),
+                            Err(e) => {
+                                ::tracing::warn!(
+                                    "Failed to resolve membership of {} in {} for federated receipt: {}",
+                                    user_id,
+                                    room_id,
+                                    e
+                                );
+                                false
+                            }
+                        };
+                        joined_users.insert(user_id.as_str(), joined);
+                        joined
+                    }
+                };
+                if !joined {
                     result.dropped += 1;
                     continue;
                 }
@@ -552,7 +614,22 @@ async fn handle_receipt_edu(ctx: &FederationContext, origin: &str, edu: &Value, 
                     };
 
                     match messaging.process_federation_receipt(room_id, user_id, receipt_type, event_id, &body).await {
-                        Ok(()) => result.processed += 1,
+                        Ok(()) => {
+                            result.processed += 1;
+                            // B13：联邦回执与本地 `/receipt` 共享同一份焚毁调度。
+                            // 少了这一步，federated 房间里「对方已读」永远不会
+                            // 启动倒计时，到期消息也就不会被撤回。
+                            #[cfg(feature = "burn-after-read")]
+                            {
+                                let scheduled = ctx
+                                    .burn_after_read
+                                    .schedule_burn_on_read(user_id, room_id, event_id, receipt_type)
+                                    .await;
+                                if scheduled {
+                                    increment_counter(ctx, "federation_receipt_burn_scheduled_total");
+                                }
+                            }
+                        }
                         Err(e) => {
                             ::tracing::warn!(
                                 "Failed to persist federated receipt for {} in {} from {}: {}",
@@ -1008,110 +1085,6 @@ async fn handle_sticky_event_edu(
             EduProcessResult { processed: 0, dropped: 0, errored: 1 }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Friends opt-in EDUs (`m.friend_request` / `m.friend_request.accepted`)
-// ---------------------------------------------------------------------------
-
-/// Handle `m.friend_request` EDU from federation (friends opt-in).
-///
-/// Delegates to `FriendFederation::on_receive_friend_request`, which validates
-/// the origin/requester binding and hands the payload to `FriendRoomService`.
-#[cfg(feature = "friends")]
-async fn handle_friend_request_edu(
-    ctx: &FederationContext,
-    origin: &str,
-    edu: &Value,
-    _remaining: usize,
-) -> EduProcessResult {
-    let content = match edu.get("content") {
-        Some(c) => c.clone(),
-        None => {
-            increment_counter(ctx, "federation_inbound_friend_request_dropped_total");
-            return EduProcessResult { dropped: 1, ..Default::default() };
-        }
-    };
-
-    let provider: std::sync::Arc<dyn synapse_common::traits::FriendRoomProvider> = ctx.friend_room_service.clone();
-    let federation = synapse_federation::friend::FriendFederation::new(provider);
-
-    match federation.on_receive_friend_request(origin, content).await {
-        Ok(()) => {
-            increment_counter(ctx, "federation_inbound_friend_request_processed_total");
-            EduProcessResult { processed: 1, dropped: 0, errored: 0 }
-        }
-        Err(e) => {
-            ::tracing::warn!(error = %e, origin = %origin, "Failed to handle m.friend_request EDU");
-            increment_counter(ctx, "federation_inbound_friend_request_error_total");
-            EduProcessResult { processed: 0, dropped: 0, errored: 1 }
-        }
-    }
-}
-
-/// `friends` feature disabled: drop `m.friend_request` EDUs without processing.
-#[cfg(not(feature = "friends"))]
-#[allow(clippy::unused_async)] // async to match the dispatcher's `.await` call site
-async fn handle_friend_request_edu(
-    ctx: &FederationContext,
-    origin: &str,
-    _edu: &Value,
-    _remaining: usize,
-) -> EduProcessResult {
-    ::tracing::debug!(origin = %origin, "Dropping m.friend_request EDU (friends feature disabled)");
-    increment_counter(ctx, "federation_inbound_friend_request_dropped_total");
-    EduProcessResult { dropped: 1, ..Default::default() }
-}
-
-/// Handle `m.friend_request.accepted` EDU from federation (friends opt-in).
-///
-/// Sent by the accepter's homeserver. Delegates to
-/// `FriendFederation::on_receive_friend_accept`, which validates that the
-/// accepter belongs to `origin` and then joins the shared DM room / records the
-/// friendship locally via `FriendRoomService`.
-#[cfg(feature = "friends")]
-async fn handle_friend_accept_edu(
-    ctx: &FederationContext,
-    origin: &str,
-    edu: &Value,
-    _remaining: usize,
-) -> EduProcessResult {
-    let content = match edu.get("content") {
-        Some(c) => c.clone(),
-        None => {
-            increment_counter(ctx, "federation_inbound_friend_accept_dropped_total");
-            return EduProcessResult { dropped: 1, ..Default::default() };
-        }
-    };
-
-    let provider: std::sync::Arc<dyn synapse_common::traits::FriendRoomProvider> = ctx.friend_room_service.clone();
-    let federation = synapse_federation::friend::FriendFederation::new(provider);
-
-    match federation.on_receive_friend_accept(origin, content).await {
-        Ok(()) => {
-            increment_counter(ctx, "federation_inbound_friend_accept_processed_total");
-            EduProcessResult { processed: 1, dropped: 0, errored: 0 }
-        }
-        Err(e) => {
-            ::tracing::warn!(error = %e, origin = %origin, "Failed to handle m.friend_request.accepted EDU");
-            increment_counter(ctx, "federation_inbound_friend_accept_error_total");
-            EduProcessResult { processed: 0, dropped: 0, errored: 1 }
-        }
-    }
-}
-
-/// `friends` feature disabled: drop `m.friend_request.accepted` EDUs.
-#[cfg(not(feature = "friends"))]
-#[allow(clippy::unused_async)] // async to match the dispatcher's `.await` call site
-async fn handle_friend_accept_edu(
-    ctx: &FederationContext,
-    origin: &str,
-    _edu: &Value,
-    _remaining: usize,
-) -> EduProcessResult {
-    ::tracing::debug!(origin = %origin, "Dropping m.friend_request.accepted EDU (friends feature disabled)");
-    increment_counter(ctx, "federation_inbound_friend_accept_dropped_total");
-    EduProcessResult { dropped: 1, ..Default::default() }
 }
 
 // ---------------------------------------------------------------------------

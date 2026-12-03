@@ -128,20 +128,26 @@ async fn purge_history_uses_the_retention_windows_as_cutoffs() {
         let mut s = store.state.lock().expect("mutex poisoned");
         s.purge_processed_result = 4;
         s.purge_log_result = 9;
+        s.purge_events_result = 2;
+        s.purge_jobs_result = 3;
     }
     let svc = make_service(store.clone());
 
     let before = current_timestamp_millis();
-    let (pending, log) = svc.purge_history().await.unwrap();
+    let (pending, log, events, jobs) = svc.purge_history().await.unwrap();
     let after = current_timestamp_millis();
 
-    assert_eq!((pending, log), (4, 9), "the storage counts must be returned");
+    assert_eq!((pending, log, events, jobs), (4, 9, 2, 3), "the storage counts must be returned");
 
     let s = store.state.lock().expect("mutex poisoned");
     assert_eq!(s.purge_processed_calls.len(), 1);
     assert_eq!(s.purge_log_calls.len(), 1);
+    assert_eq!(s.purge_events_calls.len(), 1, "B14: terminal burn_events rows must be purged");
+    assert_eq!(s.purge_jobs_calls.len(), 1, "B14: finished redaction jobs must be purged");
     let pending_cutoff = s.purge_processed_calls[0];
     let log_cutoff = s.purge_log_calls[0];
+    let event_cutoff = s.purge_events_calls[0];
+    let job_cutoff = s.purge_jobs_calls[0];
     assert!(
         pending_cutoff >= before - BURN_PENDING_RETENTION_MS && pending_cutoff <= after - BURN_PENDING_RETENTION_MS,
         "pending cutoff {pending_cutoff} must be now - {BURN_PENDING_RETENTION_MS}"
@@ -149,6 +155,14 @@ async fn purge_history_uses_the_retention_windows_as_cutoffs() {
     assert!(
         log_cutoff >= before - BURN_LOG_RETENTION_MS && log_cutoff <= after - BURN_LOG_RETENTION_MS,
         "log cutoff {log_cutoff} must be now - {BURN_LOG_RETENTION_MS}"
+    );
+    assert!(
+        event_cutoff >= before - BURN_EVENT_RETENTION_MS && event_cutoff <= after - BURN_EVENT_RETENTION_MS,
+        "event cutoff {event_cutoff} must be now - {BURN_EVENT_RETENTION_MS}"
+    );
+    assert!(
+        job_cutoff >= before - BURN_REDACTION_JOB_RETENTION_MS && job_cutoff <= after - BURN_REDACTION_JOB_RETENTION_MS,
+        "job cutoff {job_cutoff} must be now - {BURN_REDACTION_JOB_RETENTION_MS}"
     );
     assert!(log_cutoff < pending_cutoff, "the audit log must outlive the pending rows it explains");
 }

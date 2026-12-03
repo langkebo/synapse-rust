@@ -33,6 +33,12 @@ use synapse_federation::friend::FriendFederationClient;
 use synapse_federation::KeyRotationManager;
 use synapse_storage::CreateEventParams;
 
+/// 阅后即焚跨服准入（B18）使用的友谊证明 state event 类型。
+///
+/// 证明以**本人**身份写入（`state_key == sender == user_id`），`content.peer`
+/// 指向另一名房间成员；两份互相指向的证明构成「互加好友」的联邦可复制证据。
+pub const FRIENDSHIP_PROOF_EVENT_TYPE: &str = "com.hula.friendship";
+
 const FRIEND_LIST_CACHE_TTL_SECS: u64 = 300;
 const FRIEND_ROOM_ID_CACHE_TTL_SECS: u64 = 3600;
 /// W5 热路径调优：shard 快照缓存 5s，避免 get_friends_page 必读 DB。

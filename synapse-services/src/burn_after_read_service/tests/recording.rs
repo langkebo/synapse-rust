@@ -30,7 +30,7 @@ impl crate::burn_after_read_service::ports::BurnRedactor for RecordingRedactor {
 /// B11 让 `ensure_burn_eligible` 在端口缺失时 fail-closed，因此凡是要穿过准入
 /// 到达存储层的测试都必须显式注入准入来源（生产装配同款）。拒绝路径由
 /// `eligibility.rs` 的专用 `FixedFacts` 覆盖。
-struct AllowAllEligibility;
+pub(super) struct AllowAllEligibility;
 
 #[async_trait::async_trait]
 impl super::ports::BurnEligibilitySource for AllowAllEligibility {

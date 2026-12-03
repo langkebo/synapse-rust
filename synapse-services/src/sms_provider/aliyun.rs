@@ -303,9 +303,12 @@ mod tests {
             .await
             .expect_err("aliyun sms send should fail when API returns non-OK Code");
         assert!(err.is_internal(), "error should be internal, got: {err:?}");
-        let msg = err.to_string();
-        assert!(msg.contains("isv.BUSINESS_LIMIT_CONTROL"), "error should contain Aliyun Code, got: {msg}");
-        assert!(msg.contains("Minutes: Limit Reached"), "error should contain Aliyun Message, got: {msg}");
+        // N3: `ApiError::internal_with_cause` keeps the provider detail in
+        // `cause` (recoverable via `Error::source()`), never in the message,
+        // so the client-facing body cannot leak upstream diagnostics.
+        let cause = std::error::Error::source(&err).map(std::string::ToString::to_string).unwrap_or_default();
+        assert!(cause.contains("isv.BUSINESS_LIMIT_CONTROL"), "cause should contain Aliyun Code, got: {cause}");
+        assert!(cause.contains("Minutes: Limit Reached"), "cause should contain Aliyun Message, got: {cause}");
     }
 
     #[test]

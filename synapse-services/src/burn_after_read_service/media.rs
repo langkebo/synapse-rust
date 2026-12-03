@@ -98,8 +98,16 @@ impl BurnAfterReadService {
         let mut purged = 0u64;
         for event_id in due {
             match self.purge_event_media(&event_id).await {
-                Ok(_) => purged += 1,
+                Ok(_) => {
+                    purged += 1;
+                    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                        metrics.burn.record_media_purge("success");
+                    }
+                }
                 Err(e) => {
+                    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                        metrics.burn.record_media_purge("failure");
+                    }
                     ::tracing::warn!(error = %e, event_id = %event_id, "焚毁媒体清理失败，下一轮重试");
                 }
             }

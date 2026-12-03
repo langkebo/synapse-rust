@@ -1,5 +1,7 @@
 //! Per-method service coverage (settings, pending rows, stats, resolution).
 
+use async_trait::async_trait;
+
 use super::*;
 
 #[tokio::test]
@@ -268,7 +270,7 @@ fn queued_redaction_job(event_id: &str) -> synapse_storage::BurnRedactionJobRow 
 }
 
 #[tokio::test]
-async fn dry_run_marks_job_done_without_redacting() {
+async fn dry_run_defers_job_without_redacting() {
     let store = Arc::new(FakeBurnStore::new());
     store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
     let redactor = Arc::new(RecordingRedactor::default());
@@ -282,9 +284,37 @@ async fn dry_run_marks_job_done_without_redacting() {
     assert!(redactor.calls.lock().expect("mutex poisoned").is_empty(), "dry-run must not call the redactor");
     assert_eq!(
         store.state.lock().expect("mutex poisoned").redaction_jobs[0].state,
-        "done",
-        "dry-run still finishes the job so it is not retried forever"
+        "dry_run",
+        "B12: dry-run must defer the job instead of finishing it, so disabling dry-run can still burn it"
     );
+}
+
+#[tokio::test]
+async fn disabling_dry_run_requeues_and_redacts_deferred_jobs() {
+    let store = Arc::new(FakeBurnStore::new());
+    {
+        let mut s = store.state.lock().expect("mutex poisoned");
+        let mut job = queued_redaction_job("$e1");
+        // 模拟上一轮 dry-run 消费过的 job。
+        job.state = "dry_run".into();
+        s.redaction_jobs.push(job);
+    }
+    let redactor = Arc::new(RecordingRedactor::default());
+    let svc = BurnAfterReadService::new(store.clone())
+        .with_eligibility(Arc::new(AllowAllEligibility))
+        .with_redactor(redactor.clone())
+        .with_rollout_config(BurnRolloutConfig {
+            enabled: true,
+            dry_run: false,
+            media_grace_ms: 0,
+            ..Default::default()
+        });
+
+    let redacted = svc.process_burn_redactions().await.unwrap();
+
+    assert_eq!(redacted, vec!["$e1".to_string()], "B12: deferred dry-run jobs must burn once dry-run is off");
+    assert_eq!(redactor.calls.lock().expect("mutex poisoned").len(), 1);
+    assert_eq!(store.state.lock().expect("mutex poisoned").redaction_jobs[0].state, "done");
 }
 
 #[tokio::test]
@@ -305,6 +335,44 @@ async fn disabled_switch_leaves_queued_jobs_untouched() {
         "queued",
         "the rollback switch must not claim or finish jobs"
     );
+}
+
+/// B15：入队后房间失格时，撤回执行器必须取消任务而不是继续焚毁。
+struct DenyRoomEligibility;
+
+#[async_trait]
+impl BurnEligibilitySource for DenyRoomEligibility {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<BurnRoomFacts> {
+        Err(synapse_common::ApiError::forbidden("burn_after_read_requires_two_members".to_string()))
+    }
+}
+
+#[tokio::test]
+async fn ineligible_room_cancels_redaction_job_without_redacting() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").redaction_jobs.push(queued_redaction_job("$e1"));
+    let redactor = Arc::new(RecordingRedactor::default());
+    let svc = BurnAfterReadService::new(store.clone())
+        .with_eligibility(Arc::new(DenyRoomEligibility))
+        .with_redactor(redactor.clone())
+        .with_rollout_config(BurnRolloutConfig {
+            enabled: true,
+            dry_run: false,
+            media_grace_ms: 0,
+            ..Default::default()
+        });
+
+    let redacted = svc.process_burn_redactions().await.unwrap();
+
+    assert!(redacted.is_empty(), "a cancelled job must report nothing as redacted");
+    assert!(redactor.calls.lock().expect("mutex poisoned").is_empty(), "ineligible rooms must not be redacted");
+    let s = store.state.lock().expect("mutex poisoned");
+    assert_eq!(
+        s.burn_event_states,
+        vec![("$e1".to_string(), "cancelled".to_string())],
+        "the registry state must record the cancellation"
+    );
+    assert_eq!(s.redaction_jobs[0].state, "done", "a cancelled job must be finished, not retried");
 }
 
 #[test]

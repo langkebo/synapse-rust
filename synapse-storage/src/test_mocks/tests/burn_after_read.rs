@@ -464,7 +464,9 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         let mut reclaimed = 0u64;
         for job in jobs.iter_mut() {
             if job.state == "redacting" && job.due_ts <= stale_before_ms {
-                job.state = "queued".to_string();
+                job.retry_count += 1;
+                job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.to_string();
+                job.last_error.get_or_insert_with(|| "reclaimed after stale redacting".to_string());
                 reclaimed += 1;
             }
         }
@@ -504,81 +506,81 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         }
         Ok(replayed)
     }
-}
 
-#[cfg(feature = "burn-after-read")]
-#[tokio::test]
-async fn burn_after_read_settings_round_trip() {
-    let store = InMemoryBurnAfterReadStore::new();
-    let result = store.get_settings("@alice:example.com", "!room:example.com").await.unwrap();
-    assert!(result.is_none());
+    async fn mark_redaction_job_dry_run(&self, id: i64) -> Result<(), sqlx::Error> {
+        if let Some(job) = self.jobs.write().await.iter_mut().find(|j| j.id == id) {
+            job.state = "dry_run".to_string();
+        }
+        Ok(())
+    }
 
-    let row = store.set_settings("@alice:example.com", "!room:example.com", true, 60_000).await.unwrap();
-    assert!(row.is_enabled);
-    assert_eq!(row.burn_after_ms, 60_000);
+    async fn requeue_dry_run_redaction_jobs(&self, now_ms: i64) -> Result<u64, sqlx::Error> {
+        let mut jobs = self.jobs.write().await;
+        let mut requeued = 0u64;
+        for job in jobs.iter_mut() {
+            if job.state == "dry_run" {
+                job.state = "queued".to_string();
+                job.due_ts = now_ms;
+                requeued += 1;
+            }
+        }
+        Ok(requeued)
+    }
 
-    let fetched = store.get_settings("@alice:example.com", "!room:example.com").await.unwrap().unwrap();
-    assert!(fetched.is_enabled);
-}
+    async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let media = self.media.read().await;
+        let mut registry = self.registry.write().await;
+        let victims: Vec<String> = registry
+            .values()
+            .filter(|row| {
+                row.created_at < cutoff_ts
+                    && matches!(row.state.as_str(), "redacted" | "media_purged" | "cancelled")
+                    && !media.iter().any(|m| m.event_id == row.event_id)
+            })
+            .take(limit as usize)
+            .map(|row| row.event_id.clone())
+            .collect();
+        for event_id in &victims {
+            registry.remove(event_id);
+        }
+        Ok(victims.len() as u64)
+    }
 
-#[cfg(feature = "burn-after-read")]
-#[tokio::test]
-async fn burn_after_read_room_settings_are_shared_across_members() {
-    // D17: the switch is room-level. Alice enables it; Bob, who never wrote a
-    // row of his own, must observe the same enabled state.
-    let store = InMemoryBurnAfterReadStore::new();
-    store.set_settings("@alice:example.com", "!room:example.com", true, 30_000).await.unwrap();
+    async fn purge_redaction_jobs(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let registry = self.registry.read().await;
+        let mut jobs = self.jobs.write().await;
+        let before = jobs.len();
+        let mut removed = 0usize;
+        // 保留仍处于 `redacted` 的事件，媒体清理还需要这些 job 定位。
+        jobs.retain(|job| {
+            if removed >= limit as usize {
+                return true;
+            }
+            let terminal = matches!(job.state.as_str(), "done" | "failed");
+            let still_awaiting_media = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
+            if terminal && job.created_at < cutoff_ts && !still_awaiting_media {
+                removed += 1;
+                false
+            } else {
+                true
+            }
+        });
+        Ok((before - jobs.len()) as u64)
+    }
 
-    assert!(store.get_settings("@bob:example.com", "!room:example.com").await.unwrap().is_none());
-
-    let room = store.get_room_settings("!room:example.com").await.unwrap().expect("room settings");
-    assert!(room.is_enabled);
-    assert_eq!(room.burn_after_ms, 30_000);
-    assert_eq!(room.user_id, "@alice:example.com");
-
-    assert!(store.get_room_settings("!other:example.com").await.unwrap().is_none());
-}
-
-#[cfg(feature = "burn-after-read")]
-#[tokio::test]
-async fn burn_after_read_schedule_and_expire() {
-    let store = InMemoryBurnAfterReadStore::new();
-    let now = current_timestamp_millis();
-
-    store.schedule_burn("@alice:example.com", "!room:example.com", "$ev1", now + 60_000).await.unwrap();
-    store.schedule_burn("@alice:example.com", "!room:example.com", "$ev2", now - 60_000).await.unwrap();
-
-    let pending = store.get_pending_burns("@alice:example.com", "!room:example.com").await.unwrap();
-    assert_eq!(pending.len(), 2);
-
-    let expired = store.get_expired_burns(now).await.unwrap();
-    assert_eq!(expired.len(), 1);
-    assert_eq!(expired[0].event_id, "$ev2");
-}
-
-#[cfg(feature = "burn-after-read")]
-#[tokio::test]
-async fn burn_after_read_cancel_removes_from_pending() {
-    let store = InMemoryBurnAfterReadStore::new();
-    let now = current_timestamp_millis();
-
-    store.schedule_burn("@alice:example.com", "!room:example.com", "$ev1", now + 60_000).await.unwrap();
-
-    store.cancel_burn("@alice:example.com", "!room:example.com", "$ev1").await.unwrap();
-
-    let pending = store.get_pending_burns("@alice:example.com", "!room:example.com").await.unwrap();
-    assert!(pending.is_empty());
-}
-
-#[cfg(feature = "burn-after-read")]
-#[tokio::test]
-async fn burn_after_read_user_default() {
-    let store = InMemoryBurnAfterReadStore::new();
-    let result = store.get_user_default("@alice:example.com").await.unwrap();
-    assert!(result.is_none());
-
-    store.set_user_default("@alice:example.com", 30_000).await.unwrap();
-
-    let fetched = store.get_user_default("@alice:example.com").await.unwrap().unwrap();
-    assert_eq!(fetched.default_burn_ms, 30_000);
+    async fn redaction_job_stats(&self) -> Result<crate::burn_after_read::BurnRedactionJobStats, sqlx::Error> {
+        let jobs = self.jobs.read().await;
+        let mut stats = crate::burn_after_read::BurnRedactionJobStats::default();
+        for job in jobs.iter() {
+            match job.state.as_str() {
+                "queued" => stats.queued += 1,
+                "redacting" => stats.redacting += 1,
+                "dry_run" => stats.dry_run += 1,
+                "done" => stats.done += 1,
+                "failed" => stats.failed += 1,
+                _ => {}
+            }
+        }
+        Ok(stats)
+    }
 }

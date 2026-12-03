@@ -60,7 +60,11 @@ async fn setup_federation_txn_test_app(
 ///
 /// Split out of [`setup_federation_txn_test_app`] so the signature-assertion
 /// tests below can drive the same configuration from an [`IsolatedTestPool`].
-async fn build_federation_txn_app(pool: Arc<sqlx::PgPool>, key_id: &str, signing_key_b64: &str) -> axum::Router {
+pub(super) async fn build_federation_txn_app(
+    pool: Arc<sqlx::PgPool>,
+    key_id: &str,
+    signing_key_b64: &str,
+) -> axum::Router {
     let mut container = synapse_services::ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).server.name = "localhost".to_string();
     container.core.server_name = "localhost".to_string();
@@ -90,7 +94,7 @@ async fn build_federation_txn_app(pool: Arc<sqlx::PgPool>, key_id: &str, signing
     synapse_web::create_router(state)
 }
 
-fn signed_federation_request(
+pub(super) fn signed_federation_request(
     method: &str,
     uri: &str,
     origin: &str,

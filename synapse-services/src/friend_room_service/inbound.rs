@@ -237,6 +237,9 @@ impl FriendRoomService {
         let requester_friend_room = self.create_friend_list_room(requester_id).await?;
         self.update_friend_list(requester_id, &requester_friend_room, accepter_id, "add", Some(room_id)).await?;
 
+        // B18：请求发起方（跨服场景下为本服用户）以本人身份写入好友证明。
+        self.certify_friendship_proof_best_effort(room_id, requester_id, accepter_id).await;
+
         self.presence_storage.add_subscription(requester_id, accepter_id).await?;
         self.presence_storage.add_subscription(accepter_id, requester_id).await?;
 

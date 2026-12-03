@@ -29,7 +29,7 @@ use synapse_storage::burn_after_read::{BurnAfterReadStorage, BurnAfterReadStoreA
 use tower::ServiceExt;
 
 /// Register a client user, returning `(access_token, user_id)`.
-async fn burn_register_user(app: &axum::Router, prefix: &str) -> (String, String) {
+pub(super) async fn burn_register_user(app: &axum::Router, prefix: &str) -> (String, String) {
     let username = format!("{prefix}_{}", rand::random::<u32>());
     let request = Request::builder()
         .method("POST")
@@ -71,7 +71,7 @@ async fn burn_create_room(app: &axum::Router, token: &str, name: &str) -> String
 }
 
 /// Send a plain message and return its event id.
-async fn burn_send_message(app: &axum::Router, token: &str, room_id: &str) -> String {
+pub(super) async fn burn_send_message(app: &axum::Router, token: &str, room_id: &str) -> String {
     let txn = format!("txn_{}", rand::random::<u32>());
     let request = Request::builder()
         .method("PUT")
@@ -109,13 +109,13 @@ impl BurnEligibilitySource for AllowAllEligibility {
 }
 
 /// Build a real `BurnAfterReadService` over the isolated test pool.
-fn burn_service(pool: &Arc<sqlx::PgPool>) -> BurnAfterReadService {
+pub(super) fn burn_service(pool: &Arc<sqlx::PgPool>) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(pool));
     BurnAfterReadService::new(storage).with_eligibility(Arc::new(AllowAllEligibility))
 }
 
 /// `(is_redacted, redacted_by)` for one event.
-async fn burn_redaction_state(pool: &sqlx::PgPool, event_id: &str) -> (bool, Option<String>) {
+pub(super) async fn burn_redaction_state(pool: &sqlx::PgPool, event_id: &str) -> (bool, Option<String>) {
     let row = sqlx::query("SELECT is_redacted, redacted_by FROM events WHERE event_id = $1")
         .bind(event_id)
         .fetch_one(pool)
@@ -195,7 +195,7 @@ async fn burn_delete_burned_message_audits_without_redacting() {
 
 /// 发送任意方法与请求体，返回 `(status, json body)`。
 #[cfg(feature = "friends")]
-async fn burn_call(
+pub(super) async fn burn_call(
     app: &axum::Router,
     method: &str,
     uri: &str,
@@ -220,7 +220,7 @@ async fn burn_call(
 ///
 /// 返回 `(room_id, requester_token, requester_id, accepter_token, accepter_id)`。
 #[cfg(feature = "friends")]
-async fn burn_private_friends_room(app: &axum::Router) -> (String, String, String, String, String) {
+pub(super) async fn burn_private_friends_room(app: &axum::Router) -> (String, String, String, String, String) {
     let (requester_token, requester_id) = burn_register_user(app, "burnreq").await;
     let (accepter_token, accepter_id) = burn_register_user(app, "burnacc").await;
 
@@ -533,10 +533,11 @@ async fn read_markers_private_marker_schedules_burn() {
 
 /// 生产形态服务：真实 `RoomService` 适配器 + 显式 redaction 配置。
 #[cfg(feature = "friends")]
-fn burn_redacting_service(ctx: &super::TestContext, config: BurnRolloutConfig) -> BurnAfterReadService {
+pub(super) fn burn_redacting_service(ctx: &super::TestContext, config: BurnRolloutConfig) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
     let room_service = ctx.state.services.rooms.room_service.clone();
     BurnAfterReadService::new(storage)
+        .with_eligibility(Arc::new(AllowAllEligibility))
         .with_event_reader(Arc::new(RoomEventReader::new(room_service.clone())))
         .with_redactor(Arc::new(RoomRedactor::new(room_service)))
         .with_rollout_config(config)
@@ -574,7 +575,7 @@ async fn burn_schedule_expired_event(
 
 /// 直接把 pending 行的到期时间改到过去：回执处理是同步落库的，无需 sleep 等待。
 #[cfg(feature = "friends")]
-async fn burn_force_expire(pool: &sqlx::PgPool, event_id: &str) {
+pub(super) async fn burn_force_expire(pool: &sqlx::PgPool, event_id: &str) {
     let affected = sqlx::query("UPDATE burn_after_read_pending SET delete_ts = $1 WHERE event_id = $2")
         .bind(synapse_common::current_timestamp_millis() - 1)
         .bind(event_id)

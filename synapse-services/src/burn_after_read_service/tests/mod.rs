@@ -6,12 +6,17 @@ use synapse_storage::burn_after_read::{
 };
 
 mod basic;
+mod consume;
 mod eligibility;
 mod fake;
+mod fake_store;
+#[cfg(feature = "friends")]
+mod friendship_proof;
 mod methods;
 mod recording;
 mod retention;
 mod sweep;
 
 use fake::*;
+use fake_store::*;
 use recording::*;

@@ -56,8 +56,24 @@ pub const BURN_PENDING_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 /// How long burn audit-log rows are kept.
 pub const BURN_LOG_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 
+/// How long terminal `burn_events` registry rows are kept after their burn.
+///
+/// B14: `burn_events` / `burn_redaction_jobs` used to grow forever because only
+/// pending rows and the audit log had retention. Terminal rows are now purged
+/// on the same 30-day window as the audit log.
+pub const BURN_EVENT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
+/// How long finished / failed redaction jobs are kept.
+pub const BURN_REDACTION_JOB_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
 /// How often the processor purges expired history (one hour).
 const BURN_PURGE_INTERVAL_SECS: u64 = 3_600;
+
+/// Tick of the expiry/redaction/media pipeline (5 seconds).
+const BURN_SWEEP_INTERVAL_SECS: u64 = 5;
+
+/// 回执触发焚毁调度时的瞬时错误重试次数。
+const BURN_SCHEDULE_MAX_ATTEMPTS: u32 = 3;
 
 /// Whether `burn_after_ms` is within the accepted range.
 fn is_valid_burn_after_ms(ms: i64) -> bool {
@@ -238,6 +254,20 @@ impl BurnAfterReadService {
 
         let facts = source.gather(room_id, user_id).await?;
         evaluate_eligibility(&facts)
+    }
+
+    /// 后台任务复核准入（B15）：房间是否**仍然**满足五条件。
+    ///
+    /// 与 [`Self::ensure_burn_eligible`] 的唯一差别是把「确定失格」折叠成
+    /// `Ok(false)`，让 sweep / redaction 能据此取消任务；装配缺失、数据库
+    /// 故障等瞬时错误仍以 `Err` 上抛，调用方保留下轮重试，避免把临时故障
+    /// 误判为房间失格而永久取消焚毁。
+    pub(crate) async fn burn_room_still_eligible(&self, room_id: &str, user_id: &str) -> ApiResult<bool> {
+        match self.ensure_burn_eligible(room_id, user_id).await {
+            Ok(()) => Ok(true),
+            Err(e) if e.http_status().as_u16() == 403 => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }
 

@@ -27,7 +27,10 @@ impl BurnAfterReadService {
     /// 认领并执行到期的 redaction job，返回成功撤回的 `event_id` 列表。
     ///
     /// * redaction 总开关关闭时直接返回空（生产默认关闭）。
-    /// * `dry_run` 只看不删：记录将要撤回的事件并把 job 标记完成，但不动事件图。
+    /// * `dry_run` 只看不删：记录将要撤回的事件并把 job 落为 `dry_run`，但不动
+    ///   事件图，也**不**把 job 标完成（B12）：否则关闭 dry-run 后到期消息会因
+    ///   「job 已 done、登记表仍 sent」而永远不再被扫描。
+    /// * 关闭 dry-run 后，上一阶段暂缓的 `dry_run` job 会在认领前自动重排。
     /// * 失败走 `fail_redaction_job`，由存储层按重试预算决定是否转 `failed`。
     pub async fn process_burn_redactions(&self) -> ApiResult<Vec<String>> {
         if !self.rollout_config.enabled {
@@ -39,11 +42,38 @@ impl BurnAfterReadService {
             return Ok(Vec::new());
         };
 
+        let now = current_timestamp_millis();
+
+        // B12：dry-run 关闭后，把此前暂缓的 job 补回队列。必须在认领之前执行，
+        // 这样同一轮就能把「曾经 dry-run 过」的到期消息真正焚毁。
+        if !self.rollout_config.dry_run {
+            match self.storage.requeue_dry_run_redaction_jobs(now).await {
+                Ok(count) if count > 0 => {
+                    ::tracing::info!(count, "dry-run 已关闭，重新排队此前暂缓的焚毁任务");
+                    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                        metrics.burn.record_dry_run_deferred(count);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    ::tracing::warn!(error = %e, "重新排队 dry-run 焚毁任务失败，下一轮重试");
+                }
+            }
+        }
+
         // B7：先把崩溃遗留的 `redacting` job 放回队列，再做认领；否则它们会
         // 永远停在进行中，既不会被重试也不会被清理。
-        let now = current_timestamp_millis();
-        if let Err(e) = self.storage.reclaim_stale_redaction_jobs(now - BURN_REDACTING_STALE_MS).await {
-            ::tracing::warn!(error = %e, "回收卡在 redacting 的焚毁 redaction job 失败，下一轮重试");
+        match self.storage.reclaim_stale_redaction_jobs(now - BURN_REDACTING_STALE_MS).await {
+            Ok(count) => {
+                if count > 0 {
+                    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                        metrics.burn.record_stale_reclaimed(count);
+                    }
+                }
+            }
+            Err(e) => {
+                ::tracing::warn!(error = %e, "回收卡在 redacting 的焚毁 redaction job 失败，下一轮重试");
+            }
         }
 
         let jobs = self
@@ -53,6 +83,7 @@ impl BurnAfterReadService {
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to claim redaction jobs", e))?;
 
         if jobs.is_empty() {
+            self.record_redaction_job_gauges().await;
             return Ok(Vec::new());
         }
 
@@ -60,17 +91,61 @@ impl BurnAfterReadService {
         for job in jobs {
             if self.rollout_config.dry_run {
                 // 观察模式：不修改 `burn_events.state`，否则登记表会谎报「已撤回」。
+                // B12：也不把 job 标完成，改为 `dry_run`，关闭 dry-run 后可重排补焚。
                 ::tracing::info!(
                     event_id = %job.event_id,
                     room_id = %job.room_id,
                     sender = %job.sender,
                     "[burn] redaction dry-run: would redact as author"
                 );
-                if let Err(e) = self.storage.finish_redaction_job(job.id).await {
-                    ::tracing::error!(error = %e, job_id = job.id, "Failed to finish dry-run redaction job");
+                if let Err(e) = self.storage.mark_redaction_job_dry_run(job.id).await {
+                    ::tracing::error!(error = %e, job_id = job.id, "Failed to park dry-run redaction job");
                 }
                 record_redaction_metric("dry_run");
                 continue;
+            }
+
+            // B15：入队后房间可能已失格（解除好友 / 第三人加入 / 取消私密 /
+            // 关闭加密）。真正撤回前再复核一次，覆盖「到期入队」与「执行
+            // 撤回」之间的竞态，避免已生效任务继续焚毁。
+            match self.burn_room_still_eligible(&job.room_id, &job.sender).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    ::tracing::warn!(
+                        event_id = %job.event_id,
+                        room_id = %job.room_id,
+                        "房间已不满足焚毁准入，取消待执行的撤回任务"
+                    );
+                    if let Err(e) = self.storage.set_burn_event_state(&job.event_id, "cancelled").await {
+                        ::tracing::error!(
+                            error = %e,
+                            event_id = %job.event_id,
+                            "Failed to mark cancelled burn event state"
+                        );
+                    }
+                    if let Err(e) = self.storage.finish_redaction_job(job.id).await {
+                        ::tracing::error!(error = %e, job_id = job.id, "Failed to finish cancelled redaction job");
+                    }
+                    record_redaction_metric("cancelled");
+                    continue;
+                }
+                Err(e) => {
+                    ::tracing::warn!(
+                        error = %e,
+                        event_id = %job.event_id,
+                        room_id = %job.room_id,
+                        "焚毁准入复核失败，撤回任务转入重试"
+                    );
+                    record_redaction_metric("eligibility_check_failure");
+                    if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
+                        ::tracing::error!(
+                            error = %store_err,
+                            job_id = job.id,
+                            "Failed to record eligibility check failure"
+                        );
+                    }
+                    continue;
+                }
             }
 
             match redactor.redact_as_author(&job.room_id, &job.event_id, &job.sender).await {
@@ -126,7 +201,30 @@ impl BurnAfterReadService {
             }
         }
 
+        self.record_redaction_job_gauges().await;
+
         Ok(redacted)
+    }
+
+    /// 把 redaction job 队列深度写入 gauge（B16）。
+    ///
+    /// 指标未安装或查询失败时静默跳过：观测失败不能影响焚毁主流程。
+    async fn record_redaction_job_gauges(&self) {
+        let Some(metrics) = synapse_common::server_metrics::global_server_metrics() else {
+            return;
+        };
+        match self.storage.redaction_job_stats().await {
+            Ok(stats) => {
+                metrics.burn.set_redaction_jobs("queued", stats.queued);
+                metrics.burn.set_redaction_jobs("redacting", stats.redacting);
+                metrics.burn.set_redaction_jobs("dry_run", stats.dry_run);
+                metrics.burn.set_redaction_jobs("done", stats.done);
+                metrics.burn.set_redaction_jobs("failed", stats.failed);
+            }
+            Err(e) => {
+                ::tracing::warn!(error = %e, "读取焚毁 redaction job 队列深度失败");
+            }
+        }
     }
 
     /// 管理端手动重放（P1-4）：把已越过自动重试预算的 `failed` 撤回任务

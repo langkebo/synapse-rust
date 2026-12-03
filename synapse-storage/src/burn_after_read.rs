@@ -151,10 +151,33 @@ pub struct BurnRedactionJobRow {
     pub retry_count: i32,
     /// The `last_error` field.
     pub last_error: Option<String>,
-    /// The `state` field: `queued` / `redacting` / `done` / `failed`.
+    /// The `state` field: `queued` / `redacting` / `dry_run` / `done` / `failed`.
+    ///
+    /// `dry_run` 表示 job 已被 dry-run 消费但因未实际撤回而保留：rollout 关闭
+    /// dry-run 后由 [`requeue_dry_run_redaction_jobs`] 重新排队，保证到期消息
+    /// 不会因为「曾经 dry-run 过一次」而永久漏焚（B12）。
     pub state: String,
     /// The `created_at` field.
     pub created_at: i64,
+}
+
+/// Current depth of the redaction queue, grouped by job state.
+///
+/// Exposed as a gauge so operators can alert on a growing backlog (`queued`),
+/// stuck workers (`redacting`), dry-run deferral (`dry_run`) and permanently
+/// failed jobs (`failed`).
+#[derive(Debug, Clone, Default, FromRow)]
+pub struct BurnRedactionJobStats {
+    /// Jobs waiting to be claimed.
+    pub queued: i64,
+    /// Jobs currently being redacted (or stranded by a crashed worker).
+    pub redacting: i64,
+    /// Jobs deferred because redaction ran in dry-run mode.
+    pub dry_run: i64,
+    /// Successfully redacted jobs.
+    pub done: i64,
+    /// Jobs that exhausted their retry budget.
+    pub failed: i64,
 }
 
 /// The `BurnStatsRow` struct.
@@ -363,6 +386,25 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// 清零 `retry_count` 并立即到期（`due_ts = now_ms`），返回本次重放条数。
     /// 已完成/执行中的 job 不受影响。
     async fn requeue_failed_redaction_jobs(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error>;
+    /// Park a claimed job as `dry_run` instead of finishing it (B12).
+    ///
+    /// Dry-run must not consume the job: if it did, disabling dry-run later
+    /// would leave the registry in `sent` forever and the message would never
+    /// burn.
+    async fn mark_redaction_job_dry_run(&self, id: i64) -> Result<(), sqlx::Error>;
+    /// Requeue every `dry_run` job so it is redacted for real once dry-run is
+    /// turned off. Returns the number of deferred jobs moved back to `queued`.
+    async fn requeue_dry_run_redaction_jobs(&self, now_ms: i64) -> Result<u64, sqlx::Error>;
+    /// Delete terminal `burn_events` rows older than `cutoff_ts` that no longer
+    /// reference any media (B14). Returns the number of deleted rows.
+    async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error>;
+    /// Delete finished/failed redaction jobs older than `cutoff_ts` (B14).
+    ///
+    /// Jobs whose event is still `redacted` are kept so the media purge pass can
+    /// still find them. Returns the number of deleted rows.
+    async fn purge_redaction_jobs(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error>;
+    /// See [`BurnRedactionJobStats`].
+    async fn redaction_job_stats(&self) -> Result<BurnRedactionJobStats, sqlx::Error>;
 }
 
 impl BurnAfterReadStorage {

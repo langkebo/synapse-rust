@@ -48,6 +48,7 @@ super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	allow
 super_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	allow
 super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	allow
 super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	allow
+super_admin	POST	/_synapse/admin/v1/burn/redaction/replay	allow
 super_admin	POST	/_synapse/admin/v1/captcha/cleanup	allow
 super_admin	GET	/_synapse/admin/v1/cas/services	allow
 super_admin	POST	/_synapse/admin/v1/cas/services	allow
@@ -348,6 +349,7 @@ admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	allow
 admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	allow
 admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	allow
 admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	allow
+admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 admin	POST	/_synapse/admin/v1/captcha/cleanup	allow
 admin	GET	/_synapse/admin/v1/cas/services	allow
 admin	POST	/_synapse/admin/v1/cas/services	deny
@@ -648,6 +650,7 @@ auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 auditor	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+auditor	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 auditor	POST	/_synapse/admin/v1/captcha/cleanup	deny
 auditor	GET	/_synapse/admin/v1/cas/services	deny
 auditor	POST	/_synapse/admin/v1/cas/services	deny
@@ -948,6 +951,7 @@ security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 security_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+security_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 security_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 security_admin	GET	/_synapse/admin/v1/cas/services	deny
 security_admin	POST	/_synapse/admin/v1/cas/services	deny
@@ -1248,6 +1252,7 @@ user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 user_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+user_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 user_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 user_admin	GET	/_synapse/admin/v1/cas/services	deny
 user_admin	POST	/_synapse/admin/v1/cas/services	deny
@@ -1548,6 +1553,7 @@ media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 media_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+media_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 media_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 media_admin	GET	/_synapse/admin/v1/cas/services	deny
 media_admin	POST	/_synapse/admin/v1/cas/services	deny
@@ -1848,6 +1854,7 @@ none	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 none	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 none	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 none	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+none	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 none	POST	/_synapse/admin/v1/captcha/cleanup	deny
 none	GET	/_synapse/admin/v1/cas/services	deny
 none	POST	/_synapse/admin/v1/cas/services	deny

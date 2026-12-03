@@ -30,6 +30,8 @@ mod api_e2ee_advanced_tests;
 mod api_enhanced_features_tests;
 mod api_error_compliance_tests;
 mod api_feature_flags_tests;
+#[cfg(all(feature = "burn-after-read", feature = "friends"))]
+mod api_federation_burn_receipt_tests;
 mod api_federation_join_key_fetch_priority_tests;
 mod api_federation_key_fetch_limits_tests;
 mod api_federation_tests;

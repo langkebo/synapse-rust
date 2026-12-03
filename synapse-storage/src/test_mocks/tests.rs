@@ -11,6 +11,8 @@ use synapse_common::current_timestamp_millis;
 
 mod account_and_room_stores;
 mod burn_after_read;
+#[cfg(feature = "burn-after-read")]
+mod burn_after_read_checks;
 mod event_stores;
 mod summary_and_sliding_sync;
 

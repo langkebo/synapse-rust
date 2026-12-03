@@ -2,8 +2,9 @@ use super::*;
 use synapse_common::current_timestamp_millis;
 
 /// States a burn event may move through. Anything else is rejected so a typo
-/// cannot silently strand a registry row.
-const BURN_EVENT_STATES: &[&str] = &["sent", "pending", "redacting", "redacted", "media_purged"];
+/// cannot silently strand a registry row. `cancelled` is written when the room
+/// stops being eligible before the burn could run (B15).
+const BURN_EVENT_STATES: &[&str] = &["sent", "pending", "redacting", "redacted", "media_purged", "cancelled"];
 
 /// Maximum redaction attempts before a job is parked as `failed`.
 const BURN_REDACTION_MAX_RETRY: i32 = 5;
@@ -291,15 +292,21 @@ impl BurnAfterReadStorage {
     /// `claim_due_redaction_jobs` 认领时把 `due_ts` 改写为认领时刻，因此这里用
     /// `due_ts` 判断「已停留在 `redacting` 多久」。进程在 redaction 中途崩溃时
     /// 这些 job 会永远卡在 `redacting`，把它们放回队列即可在下一轮重试。
+    ///
+    /// B17：回收同样消耗重试预算。此前回收只改状态、不累加 `retry_count`，一个
+    /// 每次都让 worker 崩溃的 job 可以无限循环；现在超过预算即转 `failed`，
+    /// 交给管理员用 [`requeue_failed_redaction_jobs`] 决定是否重放。
     pub async fn reclaim_stale_redaction_jobs(&self, stale_before_ms: i64) -> Result<u64, sqlx::Error> {
         let result = sqlx::query!(
             r"
             UPDATE burn_redaction_jobs
-            SET state = 'queued',
+            SET retry_count = retry_count + 1,
+                state = CASE WHEN retry_count + 1 >= $2 THEN 'failed' ELSE 'queued' END,
                 last_error = COALESCE(last_error, 'reclaimed after stale redacting')
             WHERE state = 'redacting' AND due_ts <= $1
             ",
             stale_before_ms,
+            BURN_REDACTION_MAX_RETRY,
         )
         .execute(&*self.pool)
         .await?;
@@ -370,6 +377,119 @@ impl BurnAfterReadStorage {
         .await?;
 
         Ok(result.rows_affected())
+    }
+
+    /// See [`mark_redaction_job_dry_run`].
+    ///
+    /// 不修改 `due_ts`：job 离开 `queued` 后不会再被 claim，直到 rollout 关闭
+    /// dry-run 时由 [`Self::requeue_dry_run_redaction_jobs`] 重新到期。
+    pub async fn mark_redaction_job_dry_run(&self, id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'dry_run'
+            WHERE id = $1
+            ",
+            id,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// See [`requeue_dry_run_redaction_jobs`].
+    pub async fn requeue_dry_run_redaction_jobs(&self, now_ms: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            UPDATE burn_redaction_jobs
+            SET state = 'queued',
+                due_ts = $1
+            WHERE state = 'dry_run'
+            ",
+            now_ms,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
+    /// See [`purge_burn_events`].
+    ///
+    /// 只删除终态且没有媒体引用的登记行：`redacted` 表示媒体可能仍待清理，
+    /// `dry_run` 状态的 job 也不会让登记表进入终态，因此不会被误删。
+    pub async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            DELETE FROM burn_events
+            WHERE event_id IN (
+                SELECT e.event_id
+                FROM burn_events e
+                WHERE e.created_at < $1
+                  AND e.state IN ('redacted', 'media_purged', 'cancelled')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM burn_event_media m WHERE m.event_id = e.event_id
+                  )
+                ORDER BY e.created_at ASC
+                LIMIT $2
+            )
+            ",
+            cutoff_ts,
+            limit,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
+    /// See [`purge_redaction_jobs`].
+    ///
+    /// `dry_run` 的 job 必须保留（关闭 dry-run 后还要补焚），因此只清理
+    /// `done` / `failed`；仍在 `redacted` 的事件也保留，供媒体清理继续定位。
+    pub async fn purge_redaction_jobs(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            DELETE FROM burn_redaction_jobs
+            WHERE id IN (
+                SELECT j.id
+                FROM burn_redaction_jobs j
+                WHERE j.state IN ('done', 'failed')
+                  AND j.created_at < $1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM burn_events e
+                      WHERE e.event_id = j.event_id AND e.state = 'redacted'
+                  )
+                ORDER BY j.created_at ASC
+                LIMIT $2
+            )
+            ",
+            cutoff_ts,
+            limit,
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
+    /// See [`redaction_job_stats`].
+    pub async fn redaction_job_stats(&self) -> Result<BurnRedactionJobStats, sqlx::Error> {
+        sqlx::query_as!(
+            BurnRedactionJobStats,
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE state = 'queued') AS "queued!",
+                COUNT(*) FILTER (WHERE state = 'redacting') AS "redacting!",
+                COUNT(*) FILTER (WHERE state = 'dry_run') AS "dry_run!",
+                COUNT(*) FILTER (WHERE state = 'done') AS "done!",
+                COUNT(*) FILTER (WHERE state = 'failed') AS "failed!"
+            FROM burn_redaction_jobs
+            "#,
+        )
+        .fetch_one(&*self.pool)
+        .await
     }
 }
 

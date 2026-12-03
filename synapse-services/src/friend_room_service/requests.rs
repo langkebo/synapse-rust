@@ -153,6 +153,8 @@ impl FriendRoomService {
                         );
                     }
                 }
+                // B18：幂等命中已有好友关系时也补写本人证明。
+                self.certify_friendship_proof_best_effort(&dm_room_id, user_id, requester_id).await;
                 return Ok(dm_room_id);
             }
             // 已是好友但找不到 DM 房间（数据不一致），继续执行创建流程
@@ -221,6 +223,9 @@ impl FriendRoomService {
 
         self.friend_storage.update_friend_request_status(requester_id, user_id, "accepted").await?;
 
+        // B18：接受方以本人身份写入好友证明，供跨服焚毁准入读取。
+        self.certify_friendship_proof_best_effort(&dm_room_id, user_id, requester_id).await;
+
         self.presence_storage.add_subscription(user_id, requester_id).await?;
         self.presence_storage.add_subscription(requester_id, user_id).await?;
 
@@ -278,6 +283,9 @@ impl FriendRoomService {
 
         self.update_friend_list(user_id, user_friend_room, requester_id, "add", Some(&dm_room_id)).await?;
         self.update_friend_list(requester_id, &requester_friend_room, user_id, "add", Some(&dm_room_id)).await?;
+
+        // B18：幂等修复路径同样补写接受方的好友证明。
+        self.certify_friendship_proof_best_effort(&dm_room_id, user_id, requester_id).await;
 
         // 确保 presence 订阅
         let _ = self.presence_storage.add_subscription(user_id, requester_id).await;
