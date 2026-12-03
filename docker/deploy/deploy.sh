@@ -1420,17 +1420,19 @@ verify_https_endpoints() {
         *) resolve_opts=(--resolve "${server_name}:${https_port}:${LAN_IP}") ;;
     esac
 
-    curl -kfsS ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/health" >/dev/null ||
+    # 超时是硬性要求：nginx 可能接受 TCP 却不返回响应，没有 --max-time 会让
+    # 整个部署永久挂起（run_step 本身没有超时包装）。
+    curl -kfsS --connect-timeout 3 --max-time 10 ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/health" >/dev/null ||
         {
             log_error "HTTPS 健康检查失败: $base/health"
             return 1
         }
-    curl -kfsS ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/_matrix/client/versions" >/dev/null ||
+    curl -kfsS --connect-timeout 3 --max-time 10 ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/_matrix/client/versions" >/dev/null ||
         {
             log_error "HTTPS API 检查失败: $base/_matrix/client/versions"
             return 1
         }
-    curl -kfsS ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/.well-known/matrix/server" >/dev/null ||
+    curl -kfsS --connect-timeout 3 --max-time 10 ${resolve_opts[@]+"${resolve_opts[@]}"} "$base/.well-known/matrix/server" >/dev/null ||
         { log_warning "HTTPS .well-known/matrix/server 检查失败（不影响核心功能）"; }
 
     log_success "HTTPS 验证通过: $base"
@@ -1617,13 +1619,18 @@ backup_current_state() {
     fi
 
     if [ -n "$rollback_source" ]; then
-        # 清理历史 rollback 标签：每次部署仅保留即将创建的最新一个，避免
-        # rollback-* 镜像无限累积（每个约 200MB）。仅按 tag 名删除，不会误删
-        # 当前 ${current_image} 指向的镜像。
+        # 清理本项目的历史 rollback 标签：每次部署仅保留即将创建的最新一个，
+        # 避免 rollback-* 镜像无限累积（每个约 200MB）。只匹配当前镜像所属仓库
+        # （`${current_image%:*}`），不能全局 grep ':rollback-' —— 那会误删本机
+        # 其他项目/其他 checkout 的回滚镜像。
         local old_rollback
-        for old_rollback in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep ':rollback-' || true); do
-            docker rmi -f "$old_rollback" >/dev/null 2>&1 || true
-        done
+        while IFS= read -r old_rollback; do
+            case "$old_rollback" in
+                "${current_image%:*}:rollback-"*)
+                    docker rmi -f "$old_rollback" >/dev/null 2>&1 || true
+                    ;;
+            esac
+        done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
         ROLLBACK_IMAGE_TAG="${current_image%:*}:rollback-${TIMESTAMP}"
         if docker tag "$rollback_source" "$ROLLBACK_IMAGE_TAG"; then
             log_info "已保存旧镜像标签: $ROLLBACK_IMAGE_TAG"
@@ -2304,7 +2311,7 @@ verify_health_endpoints() {
     log_info "验证健康检查接口..."
 
     local health_body
-    health_body="$(curl -fsS "http://localhost:${SYNAPSE_PORT:-8008}/health")" || {
+    health_body="$(curl -fsS --connect-timeout 3 --max-time 10 "http://localhost:${SYNAPSE_PORT:-8008}/health")" || {
         log_error "无法获取 /health 响应"
         return 1
     }
@@ -2316,8 +2323,8 @@ verify_health_endpoints() {
         0.0.0.0 | "") ;;
         *) http_host="$LAN_IP" ;;
     esac
-    curl -fsS "http://${http_host}:${HTTP_PORT:-80}/health" >/dev/null
-    curl -fsS "http://localhost:${SYNAPSE_PORT:-8008}/_matrix/client/versions" >/dev/null
+    curl -fsS --connect-timeout 3 --max-time 10 "http://${http_host}:${HTTP_PORT:-80}/health" >/dev/null
+    curl -fsS --connect-timeout 3 --max-time 10 "http://localhost:${SYNAPSE_PORT:-8008}/_matrix/client/versions" >/dev/null
 
     # B-7：断言本部署**不持有房间密钥**。
     # 配了 server.megolm_device_id，服务端就能读所有加密房间 —— 那么"私聊是 E2EE"
@@ -2587,6 +2594,8 @@ show_access_info() {
     echo "TURN 服务:      ${TURN_HOST:-127.0.0.1}:${TURN_PORT:-3478} (coturn)"
     echo "部署日志:       ${LOG_FILE}"
     echo "扩展功能:       ${ENABLED_EXTENSIONS}"
+    # 实际运行的镜像标签：与 compose 读取的 ${SYNAPSE_IMAGE} 同源，便于事后核对。
+    echo "镜像:           ${SYNAPSE_IMAGE:-$(local_image_ref)}"
     if [ "$USE_REMOTE_IMAGE" = "true" ]; then
         echo "镜像构建:       使用远程镜像（未在本地构建）"
     elif [ "$SKIP_BUILD" = "true" ]; then
