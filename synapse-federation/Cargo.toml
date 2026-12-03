@@ -57,4 +57,4 @@ tracing = { workspace = true, features = ["attributes"] }
 # synapse-common. A dependency's `cfg(test)` is invisible here, hence the
 # dev-dep feature switch.
 synapse-common = { path = "../synapse-common", features = ["test-utils"] }
-wiremock = "0.6"
+wiremock = { workspace = true }

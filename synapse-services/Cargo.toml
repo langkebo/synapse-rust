@@ -105,11 +105,11 @@ webp-animation = "0.10.0"
 synapse-common = { path = "../synapse-common", features = ["test-utils"] }
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).
-libc = "0.2"
-tempfile = "3"
-wiremock = "0.6"
+libc = { workspace = true }
+tempfile = { workspace = true }
+wiremock = { workspace = true }
 axum = { workspace = true }
-serial_test = "3"
+serial_test = { workspace = true }
 # 仅 `oidc_service` 的单元测试使用；`[dependencies]` 里是 builtin-oidc 才启用的
 # optional 依赖，这里显式引入以免默认 feature 下测试构建缺 crate。
 rsa = { version = "0.9", features = ["pem", "sha2"] }

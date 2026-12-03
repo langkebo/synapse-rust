@@ -135,10 +135,10 @@ hex = "0.4.3"
 
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).
-libc = "0.2"
+libc = { workspace = true }
 criterion = { version = "0.5", features = ["async_tokio"] }
-tempfile = "3"
-wiremock = "0.6"
+tempfile = { workspace = true }
+wiremock = { workspace = true }
 # insta: snapshot testing for locking API output shapes
 # Usage: see `.claude/skills/tdd-rust/SKILL.md` §5
 insta = { version = "1.41", features = ["json", "redactions", "filters"] }
@@ -319,6 +319,14 @@ zeroize = "1"
 # Migration: #[derive(... derivative::Derivative)] #[derivative(Debug)] → #[derive(... educe::Educe)] #[educe(Debug)]
 #           #[derivative(Debug = "ignore")] → #[educe(Debug(ignore))]
 educe = "0.7"
+
+# ── test-only helpers ────────────────────────────────────────────────────────
+# Declared here once so every crate's `[dev-dependencies]` inherits the same
+# version (rule §18.5 依赖去重); members reference them with `workspace = true`.
+libc = "0.2"
+tempfile = "3"
+wiremock = "0.6"
+serial_test = "3"
 
 [[test]]
 name = "integration"

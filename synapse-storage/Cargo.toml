@@ -57,5 +57,5 @@ rand = { workspace = true }
 synapse-common = { path = "../synapse-common", features = ["test-utils"] }
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).
-libc = "0.2"
-serial_test = "3"
+libc = { workspace = true }
+serial_test = { workspace = true }

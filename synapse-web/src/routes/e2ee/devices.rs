@@ -18,7 +18,21 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
+use synapse_services::account_device_list_service::DeviceListEntry;
 use tracing::instrument;
+
+/// Serialise one element of `changed`: the device-list entry shape shared by the
+/// snapshot (`since` absent) and delta (`since` present) branches.
+fn changed_device_entry(device: &DeviceListEntry) -> Value {
+    json!({
+        "user_id": device.user_id,
+        "device_id": device.device_id,
+        "device_data": {
+            "display_name": device.display_name,
+            "last_seen_ts": device.last_seen_ts,
+        }
+    })
+}
 
 /// See [`device_list_update`].
 #[axum::debug_handler]
@@ -44,20 +58,7 @@ pub(crate) async fn device_list_update(
 
     if since.is_none() {
         let snapshot = ctx.account_device_list_service.get_device_list_snapshot(&users).await?;
-        let changed: Vec<Value> = snapshot
-            .changed
-            .into_iter()
-            .map(|device| {
-                json!({
-                    "user_id": device.user_id,
-                    "device_id": device.device_id,
-                    "device_data": {
-                        "display_name": device.display_name,
-                        "last_seen_ts": device.last_seen_ts,
-                    }
-                })
-            })
-            .collect();
+        let changed: Vec<Value> = snapshot.changed.iter().map(changed_device_entry).collect();
 
         return Ok(Json(json!({
             "changed": changed,
@@ -71,20 +72,7 @@ pub(crate) async fn device_list_update(
         .account_device_list_service
         .get_device_list_delta(since, if to > 0 { Some(to) } else { None }, &users)
         .await?;
-    let changed: Vec<Value> = delta
-        .changed
-        .into_iter()
-        .map(|device| {
-            json!({
-                "user_id": device.user_id,
-                "device_id": device.device_id,
-                "device_data": {
-                    "display_name": device.display_name,
-                    "last_seen_ts": device.last_seen_ts,
-                }
-            })
-        })
-        .collect();
+    let changed: Vec<Value> = delta.changed.iter().map(changed_device_entry).collect();
     let deleted: Vec<Value> = delta
         .deleted
         .into_iter()
