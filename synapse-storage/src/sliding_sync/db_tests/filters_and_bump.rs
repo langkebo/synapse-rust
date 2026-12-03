@@ -336,3 +336,38 @@ async fn test_list_room_token_sync_with_cursor_pages_through_both_branches() {
         .await
         .expect("cleanup");
 }
+
+/// `get_membership_room_ids` 此前**没有任何用例**。2026-12-03 的宏化（S2）保留了
+/// `membership IN ('join','invite')`，但把它收窄成只认 `'join'` 后，全部
+/// sliding_sync 用例依然全绿（变异自证见提交信息）。B6 要求**邀请态**房间也必须进入
+/// 待物化集合（否则待处理邀请永远不出现），本用例钉住这条语义。
+#[tokio::test]
+async fn test_get_membership_room_ids_includes_invites() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = SlidingSyncStorage::new(pool.clone());
+    let user_id = unique_id("@user");
+    let joined = unique_id("!joined");
+    let invited = unique_id("!invited");
+    let left = unique_id("!left");
+
+    // 夹具先给三个房间各建一条 `join` 成员行（含 rooms/users 前置行）。
+    for room in [&joined, &invited, &left] {
+        seed_bump_test_room(&pool, room, &user_id).await;
+    }
+    // 再改写其中两个，构造 invite / leave。
+    for (room, membership) in [(&invited, "invite"), (&left, "leave")] {
+        sqlx::query("UPDATE room_memberships SET membership = $1 WHERE room_id = $2 AND user_id = $3")
+            .bind(membership)
+            .bind(room.as_str())
+            .bind(user_id.as_str())
+            .execute(&*pool)
+            .await
+            .expect("flip membership");
+    }
+
+    let mut ids = storage.get_membership_room_ids(&user_id).await.expect("membership room ids");
+    ids.sort();
+    let mut expected = vec![joined.clone(), invited.clone()];
+    expected.sort();
+    assert_eq!(ids, expected, "join + invite 必须入选，leave 必须落选");
+}

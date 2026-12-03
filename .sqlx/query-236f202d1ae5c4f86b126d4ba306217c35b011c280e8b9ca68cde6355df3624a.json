@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT room_id\n            FROM room_memberships\n            WHERE user_id = $1 AND membership IN ('join', 'invite')\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "236f202d1ae5c4f86b126d4ba306217c35b011c280e8b9ca68cde6355df3624a"
+}

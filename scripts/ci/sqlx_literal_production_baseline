@@ -408,7 +408,6 @@ synapse-storage/src/presence/mod.rs	1
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
 synapse-storage/src/room_summary/repository/summaries.rs	1
-synapse-storage/src/sliding_sync/repository/room_materialization.rs	4
 synapse-storage/src/sliding_sync/repository/rooms.rs	1
 synapse-test-utils/src/db_isolation.rs	3
 synapse-test-utils/src/lib.rs	18
@@ -461,3 +460,7 @@ synapse-test-utils/src/lib.rs	18
 #   批量可见性（= ANY($1)）、admin keyset 分页、space 成员/子房间两个 keyset 标量。
 #   注意：该文件仍有 2 处 runtime 形态（动态拼装），不在本台账口径内。
 #   行和 48 → **44**；剩余待转见 D-113。
+
+# 2026-12-03（S2 materialization 批）：删该文件 4 处（生产区归零）：
+#   membership 探测、两个 keyset 房间集合、`delete_departed_rooms` 的 DELETE。行和 44 → **40**。
+#   S2 十二处至此全部完成（86 = 原计划值）。

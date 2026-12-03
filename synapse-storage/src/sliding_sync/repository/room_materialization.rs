@@ -16,17 +16,17 @@ impl SlidingSyncStorage {
         // invite is a room the client has to show, and it never had a row
         // because the old predicate only accepted `join`.
         //
-        // Runtime query (not the `query_scalar!` macro) so this needs no
-        // `.sqlx` offline metadata refresh.
-        let membership: Option<String> = sqlx::query_scalar::<_, String>(
+        // 宏化（2026-12-03，S2）：`sqlx_prepare.sh` 可在真实 PG 上 describe，
+        // 旧「运行时查询以免刷缓存」的理由已失效。
+        let membership: Option<String> = sqlx::query_scalar!(
             r"
             SELECT membership
             FROM room_memberships
             WHERE room_id = $1 AND user_id = $2
             ",
+            room_id,
+            user_id
         )
-        .bind(room_id)
-        .bind(user_id)
         .fetch_optional(&*self.pool)
         .await?;
 
@@ -102,14 +102,14 @@ impl SlidingSyncStorage {
 
     /// See [`get_membership_room_ids`].
     pub async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar::<_, String>(
+        sqlx::query_scalar!(
             r"
             SELECT room_id
             FROM room_memberships
             WHERE user_id = $1 AND membership IN ('join', 'invite')
             ",
+            user_id
         )
-        .bind(user_id)
         .fetch_all(&*self.pool)
         .await
     }
@@ -124,16 +124,16 @@ impl SlidingSyncStorage {
         // Must mirror `push_list_membership_filter`: rows written without a
         // `conn_id` are visible to every connection, so counting them as
         // already materialised avoids inserting a duplicate per connection.
-        sqlx::query_scalar::<_, String>(
+        sqlx::query_scalar!(
             r"
             SELECT room_id
             FROM sliding_sync_rooms
             WHERE user_id = $1 AND device_id = $2 AND (conn_id = $3 OR conn_id IS NULL)
             ",
+            user_id,
+            device_id,
+            conn_id
         )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(conn_id)
         .fetch_all(&*self.pool)
         .await
     }
@@ -150,7 +150,7 @@ impl SlidingSyncStorage {
         device_id: &str,
         conn_id: Option<&str>,
     ) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query(
+        let result = sqlx::query!(
             r"
             DELETE FROM sliding_sync_rooms r
             WHERE r.user_id = $1
@@ -167,10 +167,10 @@ impl SlidingSyncStorage {
                     AND m.membership NOT IN ('join', 'invite')
               )
             ",
+            user_id,
+            device_id,
+            conn_id
         )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(conn_id)
         .execute(&*self.pool)
         .await?;
         Ok(result.rows_affected())
