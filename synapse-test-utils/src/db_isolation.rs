@@ -103,11 +103,13 @@ async fn resolve_template_database(base_url: &str) -> Result<String, String> {
     };
     let maintenance_url = synapse_common::test_database_guard::with_database_name(base_url, "postgres");
     let admin = connect_admin(&maintenance_url).await?;
-    let ready: Option<bool> = sqlx::query_scalar("SELECT NOT datallowconn FROM pg_database WHERE datname = $1")
-        .bind(&wanted)
-        .fetch_optional(&*admin)
-        .await
-        .map_err(|error| format!("could not look up template database {wanted}: {error}"))?;
+    let ready: Option<bool> = sqlx::query_scalar!(
+        r#"SELECT NOT datallowconn AS "not_allow_conn!" FROM pg_database WHERE datname = $1"#,
+        &wanted
+    )
+    .fetch_optional(&*admin)
+    .await
+    .map_err(|error| format!("could not look up template database {wanted}: {error}"))?;
     admin.close().await;
     match ready {
         Some(true) => Ok(wanted),
@@ -129,6 +131,7 @@ async fn create_database_from_template(base_url: &str, template_database: &str, 
     let maintenance_url = synapse_common::test_database_guard::with_database_name(base_url, "postgres");
     let admin = connect_admin(&maintenance_url).await?;
     let mut conn = admin.acquire().await.map_err(|error| format!("clone lock: {error}"))?;
+    // `pg_advisory_lock` 返回 `void`，sqlx 没有 void → Rust 的映射，故保留运行时形态。
     sqlx::query("SELECT pg_advisory_lock(hashtext($1))")
         .bind(template_database)
         .execute(&mut *conn)
@@ -138,7 +141,9 @@ async fn create_database_from_template(base_url: &str, template_database: &str, 
     let quoted_tmpl = template_database.replace('"', "\"\"");
     let sql = format!(r#"CREATE DATABASE "{quoted_db}" TEMPLATE "{quoted_tmpl}""#);
     let result = sqlx::query(&sql).execute(&mut *conn).await;
-    sqlx::query("SELECT pg_advisory_unlock(hashtext($1))").bind(template_database).execute(&mut *conn).await.ok();
+    let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock(hashtext($1))", template_database)
+        .fetch_optional(&mut *conn)
+        .await;
     drop(conn);
     admin.close().await;
     result.map(|_| ()).map_err(|error| format!("could not clone {template_database} into {database}: {error}"))

@@ -394,7 +394,6 @@
 #   `BASELINE_DYNAMIC_PRODUCTION` 140 → 141 同向）。为什么要读系统目录：它比对
 #   `pg_tables` / `pg_constraint` / `pg_trigger` 里「本 schema」与「模板 schema」的
 #   名字对称差，两个 schema 名都是运行期参数，宏无法表达。
-synapse-storage/src/event/pagination.rs	6
 synapse-storage/src/migration_checks.rs	1
 synapse-storage/src/monitoring.rs	1
 synapse-storage/src/presence/mod.rs	1
@@ -403,8 +402,6 @@ synapse-storage/src/presence/mod.rs	1
 # "push/mod.rs: 7 处 > 基线 6 处" —— 即门禁在 main 上就红。
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
-synapse-test-utils/src/db_isolation.rs	3
-synapse-test-utils/src/lib.rs	18
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
 # 合计 **65 处 / 15 文件**（2026-10-20 按实测重算；与 ratio 棘轮的
 # `dynamic_production − literal − param` = 132 − 67 − 0 = 65 一致）：
@@ -466,3 +463,7 @@ synapse-test-utils/src/lib.rs	18
 # 2026-12-03：删 `room_summary/repository/summaries.rs  1`（`set_room_type` 宏化）。
 #   该站点原被登记为 D-13「`Vec<Option<T>>` 无映射」，实测是误分类：它不是数组绑定。
 #   行和 33 → **32**；D-13 由 4 处收为 **3 处**（members/state 的并行数组 + presence）。
+
+# 2026-12-03（分页 + 测试基建批）：三行按实测重写（详见提交信息）。
+synapse-test-utils/src/db_isolation.rs	1
+synapse-test-utils/src/lib.rs	5

@@ -72,17 +72,21 @@ impl EventStorage {
         after: i64,
         limit: i64,
     ) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        let mut events = sqlx::query_as(&format!(
-            "SELECT {ROOM_EVENT_COLS}
+        let mut events = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content,
+                state_key, COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
             FROM events
             WHERE room_id = $1 AND stream_ordering > $2 AND soft_failed = FALSE
             ORDER BY events.stream_ordering DESC
-            LIMIT $3
-            "
-        ))
-        .bind(room_id)
-        .bind(after)
-        .bind(limit)
+            LIMIT $3"#,
+            room_id,
+            after,
+            limit
+        )
         .fetch_all(&*self.pool)
         .await?;
         events.reverse();
@@ -105,20 +109,25 @@ impl EventStorage {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = sqlx::query_as::<_, RoomEvent>(&format!(
-            "SELECT latest.*
+        let rows = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT latest.*
              FROM unnest($1::text[], $2::bigint[]) AS q(room_id, lim)
              CROSS JOIN LATERAL (
-                 SELECT {ROOM_EVENT_COLS}
+                 SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content,
+                state_key, COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
                  FROM events
                  WHERE events.room_id = q.room_id AND events.soft_failed = FALSE
                  ORDER BY events.origin_server_ts DESC, events.stream_ordering DESC
                  LIMIT q.lim
              ) AS latest
-             ORDER BY latest.room_id, latest.origin_server_ts DESC, latest.stream_ordering DESC"
-        ))
-        .bind(&ids)
-        .bind(&limits)
+             ORDER BY latest.room_id, latest."origin_server_ts!" DESC, latest.stream_ordering DESC"#,
+            &ids,
+            &limits
+        )
         .fetch_all(&*self.pool)
         .await?;
         Ok(group_batch_rows(rows))
@@ -136,13 +145,18 @@ impl EventStorage {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = sqlx::query_as::<_, RoomEvent>(&format!(
-            "SELECT latest.*
+        let rows = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT latest.*
              FROM unnest($1::text[], $2::bigint[]) AS q(room_id, lim)
              CROSS JOIN LATERAL (
                  SELECT recent.*
                  FROM (
-                     SELECT {ROOM_EVENT_COLS}
+                     SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content,
+                state_key, COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
                      FROM events
                      WHERE events.room_id = q.room_id
                        AND events.stream_ordering > $3
@@ -151,11 +165,11 @@ impl EventStorage {
                      LIMIT q.lim
                  ) AS recent
              ) AS latest
-             ORDER BY latest.room_id, latest.stream_ordering ASC"
-        ))
-        .bind(&ids)
-        .bind(&limits)
-        .bind(after)
+             ORDER BY latest.room_id, latest.stream_ordering ASC"#,
+            &ids,
+            &limits,
+            after
+        )
         .fetch_all(&*self.pool)
         .await?;
         Ok(group_batch_rows(rows))
@@ -169,9 +183,9 @@ impl EventStorage {
         ts: i64,
     ) -> Result<Option<serde_json::Value>, sqlx::Error> {
         // First try to find an event exactly at or before the timestamp
-        let event = sqlx::query_as::<_, (String, i64)>(
-            r"
-            SELECT event_id, origin_server_ts
+        let event = sqlx::query!(
+            r#"
+            SELECT event_id, origin_server_ts AS "origin_server_ts!"
             FROM events
             WHERE room_id = $1
               AND soft_failed = FALSE
@@ -179,27 +193,28 @@ impl EventStorage {
               AND origin_server_ts <= $2
             ORDER BY events.origin_server_ts DESC
             LIMIT 1
-            ",
+            "#,
+            room_id,
+            ts
         )
-        .bind(room_id)
-        .bind(ts)
         .fetch_optional(&*self.pool)
-        .await?;
+        .await?
+        .map(|row| (row.event_id, row.origin_server_ts));
 
         if let Some((event_id, origin_server_ts)) = event {
             // Get the full event content
-            let full_event = sqlx::query_as::<_, (serde_json::Value,)>(
+            let full_event = sqlx::query_scalar!(
                 r"
                 SELECT content
                 FROM events
                 WHERE event_id = $1
                 ",
+                &event_id
             )
-            .bind(&event_id)
             .fetch_optional(&*self.pool)
             .await?;
 
-            if let Some((content,)) = full_event {
+            if let Some(content) = full_event {
                 let mut result = serde_json::Map::new();
                 result.insert("event_id".to_string(), serde_json::Value::String(event_id));
                 result.insert("origin_server_ts".to_string(), serde_json::Value::Number(origin_server_ts.into()));
@@ -223,10 +238,10 @@ impl EventStorage {
         ts: i64,
         forward: bool,
     ) -> Result<Option<(String, i64)>, sqlx::Error> {
-        if forward {
-            sqlx::query_as::<_, (String, i64)>(
-                r"
-                SELECT event_id, origin_server_ts
+        let row = if forward {
+            sqlx::query!(
+                r#"
+                SELECT event_id, origin_server_ts AS "origin_server_ts!"
                 FROM events
                 WHERE room_id = $1
                   AND soft_failed = FALSE
@@ -234,16 +249,17 @@ impl EventStorage {
                   AND origin_server_ts >= $2
                 ORDER BY events.origin_server_ts ASC
                 LIMIT 1
-                ",
+                "#,
+                room_id,
+                ts
             )
-            .bind(room_id)
-            .bind(ts)
             .fetch_optional(&*self.pool)
-            .await
+            .await?
+            .map(|row| (row.event_id, row.origin_server_ts))
         } else {
-            sqlx::query_as::<_, (String, i64)>(
-                r"
-                SELECT event_id, origin_server_ts
+            sqlx::query!(
+                r#"
+                SELECT event_id, origin_server_ts AS "origin_server_ts!"
                 FROM events
                 WHERE room_id = $1
                   AND soft_failed = FALSE
@@ -251,13 +267,15 @@ impl EventStorage {
                   AND origin_server_ts <= $2
                 ORDER BY events.origin_server_ts DESC
                 LIMIT 1
-                ",
+                "#,
+                room_id,
+                ts
             )
-            .bind(room_id)
-            .bind(ts)
             .fetch_optional(&*self.pool)
-            .await
-        }
+            .await?
+            .map(|row| (row.event_id, row.origin_server_ts))
+        };
+        Ok(row)
     }
 
     /// See [`get_events_before_context`].
@@ -267,31 +285,31 @@ impl EventStorage {
         before_ts: i64,
         limit: i64,
     ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-        let rows = sqlx::query(
-            r"
-            SELECT event_id, event_type AS type, COALESCE(user_id, sender) AS sender, content, origin_server_ts
+        let rows = sqlx::query!(
+            r#"
+            SELECT event_id, event_type AS type, COALESCE(user_id, sender) AS "sender!",
+                   content, origin_server_ts AS "origin_server_ts!"
             FROM events
             WHERE room_id = $1 AND origin_server_ts < $2 AND soft_failed = FALSE
             ORDER BY events.origin_server_ts DESC
             LIMIT $3
-            ",
+            "#,
+            room_id,
+            before_ts,
+            limit
         )
-        .bind(room_id)
-        .bind(before_ts)
-        .bind(limit)
         .fetch_all(&*self.pool)
         .await?;
 
-        use sqlx::Row;
         Ok(rows
-            .iter()
+            .into_iter()
             .map(|r| {
                 serde_json::json!({
-                    "event_id": r.get::<String, _>("event_id"),
-                    "type": r.get::<String, _>("type"),
-                    "sender": r.get::<String, _>("sender"),
-                    "content": r.get::<serde_json::Value, _>("content"),
-                    "origin_server_ts": r.get::<i64, _>("origin_server_ts")
+                    "event_id": r.event_id,
+                    "type": r.r#type,
+                    "sender": r.sender,
+                    "content": r.content,
+                    "origin_server_ts": r.origin_server_ts
                 })
             })
             .collect())
@@ -304,31 +322,31 @@ impl EventStorage {
         after_ts: i64,
         limit: i64,
     ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-        let rows = sqlx::query(
-            r"
-            SELECT event_id, event_type AS type, COALESCE(user_id, sender) AS sender, content, origin_server_ts
+        let rows = sqlx::query!(
+            r#"
+            SELECT event_id, event_type AS type, COALESCE(user_id, sender) AS "sender!",
+                   content, origin_server_ts AS "origin_server_ts!"
             FROM events
             WHERE room_id = $1 AND origin_server_ts > $2 AND soft_failed = FALSE
             ORDER BY events.origin_server_ts ASC
             LIMIT $3
-            ",
+            "#,
+            room_id,
+            after_ts,
+            limit
         )
-        .bind(room_id)
-        .bind(after_ts)
-        .bind(limit)
         .fetch_all(&*self.pool)
         .await?;
 
-        use sqlx::Row;
         Ok(rows
-            .iter()
+            .into_iter()
             .map(|r| {
                 serde_json::json!({
-                    "event_id": r.get::<String, _>("event_id"),
-                    "type": r.get::<String, _>("type"),
-                    "sender": r.get::<String, _>("sender"),
-                    "content": r.get::<serde_json::Value, _>("content"),
-                    "origin_server_ts": r.get::<i64, _>("origin_server_ts")
+                    "event_id": r.event_id,
+                    "type": r.r#type,
+                    "sender": r.sender,
+                    "content": r.content,
+                    "origin_server_ts": r.origin_server_ts
                 })
             })
             .collect())

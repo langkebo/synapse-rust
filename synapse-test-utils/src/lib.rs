@@ -359,8 +359,7 @@ async fn claim_schema_from_db_pool(pool: &PgPool, template_name: &str) -> Result
         let Some(schema_name) = claimed else {
             return Ok(None);
         };
-        let exists: Option<String> = sqlx::query_scalar("SELECT to_regnamespace($1)::text")
-            .bind(&schema_name)
+        let exists: Option<String> = sqlx::query_scalar!("SELECT to_regnamespace($1)::text", &schema_name)
             .fetch_one(pool)
             .await
             .map_err(|error| format!("could not verify claimed schema {schema_name}: {error}"))?;
@@ -940,10 +939,10 @@ async fn get_template_table_names(database_url: &str, template_name: &str) -> Re
             .map_err(|_| "timed out connecting to read template table names".to_string())?
             .map_err(|e| format!("failed to connect for template table names: {e}"))?;
 
-            let names: Vec<String> = sqlx::query_scalar(
+            let names: Vec<String> = sqlx::query_scalar!(
                 "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.relname",
+                template_name
             )
-            .bind(template_name)
             .fetch_all(&admin_pool)
             .await
             .map_err(|e| format!("failed to list template table names: {e}"))?;
@@ -985,8 +984,7 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     let template_lock_key: i64 = 8723419; // fixed key for template init
     let lock_start = std::time::Instant::now();
     loop {
-        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-            .bind(template_lock_key)
+        let locked: bool = sqlx::query_scalar!(r#"SELECT pg_try_advisory_lock($1) AS "locked!""#, template_lock_key)
             .fetch_one(&admin_pool)
             .await
             .map_err(|e| format!("failed to acquire template init advisory lock: {e}"))?;
@@ -1028,7 +1026,7 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     // 这一判据同时解决了 §3.2：旧判据只看 `public.schema_migrations` 是否存在，
     // 导致守卫连自己错误信息里建议的 `synapse_test` 也会拒绝（预迁移后该表存在）。
     let is_throwaway = std::env::var("SYNAPSE_TEST_ALLOW_PUBLIC_SCHEMA_WIPE").is_ok_and(|v| v == "1");
-    let is_test_db = sqlx::query_scalar::<_, String>("SELECT current_database()")
+    let is_test_db = sqlx::query_scalar!(r#"SELECT current_database() AS "db!""#)
         .fetch_one(&admin_pool)
         .await
         .map(|db| db.to_ascii_lowercase().contains("test"))
@@ -1038,8 +1036,8 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
         // migrations but is not explicitly opted in and is not named like a
         // test database. That is exactly the shape of a deployed database, and
         // the shape of the one we destroyed.
-        let applied: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'schema_migrations'",
+        let applied: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'schema_migrations'"#,
         )
         .fetch_one(&admin_pool)
         .await
@@ -1050,8 +1048,8 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
             ));
         }
     }
-    let _ = sqlx::query("DROP SCHEMA IF EXISTS public CASCADE").execute(&admin_pool).await;
-    let _ = sqlx::query("CREATE SCHEMA IF NOT EXISTS public").execute(&admin_pool).await;
+    let _ = sqlx::query!("DROP SCHEMA IF EXISTS public CASCADE").execute(&admin_pool).await;
+    let _ = sqlx::query!("CREATE SCHEMA IF NOT EXISTS public").execute(&admin_pool).await;
 
     // Heal `public` against cross-schema foreign keys left behind by the
     // search_path-shadowing incident (2026-09-12).
@@ -1233,11 +1231,11 @@ pub async fn heal_cross_schema_foreign_keys_in(admin_pool: &PgPool, scan_schema:
     for row in rows {
         // Only tables that still exist inside the scan schema can be re-pointed;
         // the referenced parent must also exist there.
-        let parent_exists: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
-            .bind(format!("{scan_schema}.{}", row.parent_name))
-            .fetch_one(admin_pool)
-            .await
-            .map_err(|e| format!("to_regclass failed: {e}"))?;
+        let parent_exists: Option<String> =
+            sqlx::query_scalar!("SELECT to_regclass($1)::text", format!("{scan_schema}.{}", row.parent_name))
+                .fetch_one(admin_pool)
+                .await
+                .map_err(|e| format!("to_regclass failed: {e}"))?;
         if parent_exists.is_none() {
             tracing::warn!(
                 constraint = %row.conname,
@@ -1313,16 +1311,16 @@ async fn ensure_template_schema_exists(database_url: &str, schema_name: &str) ->
     .map_err(|_| format!("failed to connect admin pool: timed out after {connect_timeout:?}"))?
     .map_err(|error| format!("failed to connect admin pool: {error}"))?;
 
-    let exists = sqlx::query_scalar::<_, bool>(
-        r"
+    let exists = sqlx::query_scalar!(
+        r#"
         SELECT EXISTS (
             SELECT 1
             FROM information_schema.schemata
             WHERE schema_name = $1
-        )
-        ",
+        ) AS "exists!"
+        "#,
+        schema_name
     )
-    .bind(schema_name)
     .fetch_one(&admin_pool)
     .await
     .map_err(|error| format!("failed to verify template schema {schema_name}: {error}"))?;
@@ -1399,23 +1397,23 @@ pub async fn prune_stale_template_schemas(admin_pool: &PgPool, keep: &str) -> Re
 /// transactional, so a test that runs this inside a rolled-back transaction
 /// observes the same drop/preserve decisions without touching the real set.
 pub async fn prune_stale_template_schemas_in(conn: &mut sqlx::PgConnection, keep: &str) -> Result<Vec<String>, String> {
-    let keep_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
-        .bind(keep)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|error| format!("failed to check template {keep}: {error}"))?;
+    let keep_exists: bool =
+        sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1) AS "exists!""#, keep)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|error| format!("failed to check template {keep}: {error}"))?;
     if !keep_exists {
         return Err(format!("refusing to prune templates: replacement template {keep} does not exist"));
     }
 
     // `test_template_v2_<16 hex chars>` — anchored, so no other family matches.
-    let stale: Vec<String> = sqlx::query_scalar(
+    let stale: Vec<String> = sqlx::query_scalar!(
         "SELECT nspname FROM pg_namespace
          WHERE nspname ~ '^test_template_v[0-9]+_[0-9a-f]{16}$'
            AND nspname <> $1
          ORDER BY nspname",
+        keep
     )
-    .bind(keep)
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("failed to list stale templates: {error}"))?;
@@ -1453,16 +1451,16 @@ async fn template_schema_is_ready(database_url: &str, schema_name: &str) -> Resu
     .map_err(|_| format!("failed to connect admin pool: timed out after {connect_timeout:?}"))?
     .map_err(|error| format!("failed to connect admin pool: {error}"))?;
 
-    let exists = sqlx::query_scalar::<_, bool>(
-        r"
+    let exists = sqlx::query_scalar!(
+        r#"
         SELECT EXISTS (
             SELECT 1
             FROM information_schema.schemata
             WHERE schema_name = $1
-        )
-        ",
+        ) AS "exists!"
+        "#,
+        schema_name
     )
-    .bind(schema_name)
     .fetch_one(&admin_pool)
     .await
     .map_err(|error| format!("failed to verify template schema existence for {schema_name}: {error}"))?;
@@ -2172,7 +2170,7 @@ pub(crate) async fn ensure_schema_has_baseline(
     schema_name: &str,
     database_url: &str,
 ) -> Result<(), String> {
-    let probe: Option<String> = sqlx::query_scalar("SELECT to_regclass('users')::text")
+    let probe: Option<String> = sqlx::query_scalar!("SELECT to_regclass('users')::text")
         .fetch_one(pool)
         .await
         .map_err(|error| format!("could not probe schema {schema_name} for the baseline table `users`: {error}"))?;
