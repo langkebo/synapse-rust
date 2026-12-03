@@ -15,11 +15,8 @@ impl EventStorage {
         start_ts: Option<i64>,
         end_ts: Option<i64>,
     ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-        // 运行时 `query_as` 而非 `query!`：2026-10-21 新增 `start_ts` / `end_ts` 可选时间窗
-        // （管理端 `start_date` / `end_date` 此前被 `deny_unknown_fields` 接受却从未生效），
-        // 宏查询需要同步 `.sqlx` 离线缓存（本机 `SQLX_OFFLINE=true`），故改为运行时绑定。
-        // `$4::bigint IS NULL` 让未传时间窗时谓词恒真，保持原有行为不变。
-        let rows = sqlx::query_as::<_, (String, String, String, serde_json::Value, i64)>(
+        // `$4::bigint IS NULL` 让未传时间窗时谓词恒真，行为与宏化前一致。
+        let rows = sqlx::query!(
             r#"
             SELECT event_id, event_type, sender, content, origin_server_ts
             FROM events
@@ -30,24 +27,24 @@ impl EventStorage {
             ORDER BY origin_server_ts DESC
             LIMIT $3
             "#,
+            room_id,
+            search_pattern,
+            limit,
+            start_ts,
+            end_ts
         )
-        .bind(room_id)
-        .bind(search_pattern)
-        .bind(limit)
-        .bind(start_ts)
-        .bind(end_ts)
         .fetch_all(&*self.pool)
         .await?;
 
         Ok(rows
             .into_iter()
-            .map(|(event_id, event_type, sender, content, origin_server_ts)| {
+            .map(|r| {
                 serde_json::json!({
-                    "event_id": event_id,
-                    "type": event_type,
-                    "sender": sender,
-                    "content": content,
-                    "origin_server_ts": origin_server_ts
+                    "event_id": r.event_id,
+                    "type": r.event_type,
+                    "sender": r.sender,
+                    "content": r.content,
+                    "origin_server_ts": r.origin_server_ts
                 })
             })
             .collect())
@@ -176,11 +173,9 @@ impl EventStorage {
         if let (Some(rank), Some(origin_server_ts), Some(event_id)) =
             (rank_cursor, origin_server_ts_cursor, event_id_cursor)
         {
-            // 运行时 `query_as` 而非 `query!`：`event_search` 的 JOIN 是 2026-10-21 才
-            // 引入的，宏查询需要同步 `.sqlx` 离线缓存（本机 `SQLX_OFFLINE=true`），
-            // 而元组行本身就是 `query!` 的变通写法；改用元组 `FromRow` 后直接拿到
-            // `(.., rank: f64)`，不必逐字段断言可空性。
-            let rows = sqlx::query_as::<_, (String, String, String, String, serde_json::Value, i64, f64)>(
+            // 宏化后元组不再是 `FromRow` 的 `(T1..T7)`，改为 `query!` + 字段读，
+            // 再装配回原有元组返回类型（调用方签名不变）。SQL 文本逐字未改。
+            let rows = sqlx::query!(
                 r#"
                 SELECT
                     e.event_id,
@@ -222,19 +217,22 @@ impl EventStorage {
                          e.origin_server_ts DESC, e.event_id DESC
                 LIMIT $6
                 "#,
+                user_id,
+                query,
+                rank,
+                origin_server_ts,
+                event_id,
+                limit
             )
-            .bind(user_id)
-            .bind(query)
-            .bind(rank)
-            .bind(origin_server_ts)
-            .bind(event_id)
-            .bind(limit)
             .fetch_all(&*self.pool)
             .await?;
 
-            Ok(rows)
+            Ok(rows
+                .into_iter()
+                .map(|r| (r.event_id, r.room_id, r.sender, r.event_type, r.content, r.origin_server_ts, r.rank))
+                .collect())
         } else {
-            let rows = sqlx::query_as::<_, (String, String, String, String, serde_json::Value, i64, f64)>(
+            let rows = sqlx::query!(
                 r#"
                 SELECT
                     e.event_id,
@@ -258,14 +256,17 @@ impl EventStorage {
                          e.origin_server_ts DESC, e.event_id DESC
                 LIMIT $3
                 "#,
+                user_id,
+                query,
+                limit
             )
-            .bind(user_id)
-            .bind(query)
-            .bind(limit)
             .fetch_all(&*self.pool)
             .await?;
 
-            Ok(rows)
+            Ok(rows
+                .into_iter()
+                .map(|r| (r.event_id, r.room_id, r.sender, r.event_type, r.content, r.origin_server_ts, r.rank))
+                .collect())
         }
     }
 
@@ -290,19 +291,22 @@ impl EventStorage {
         // schema (measured 2026-10-21: an isolated test schema whose index was
         // dropped still looked healthy because `public` had one). Matching on
         // `pg_class.relname` alone is worse still — `pg_class` is database-wide.
-        let state: Option<(String, bool)> = sqlx::query_as(
+        let state = sqlx::query!(
             "SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid \
              WHERE i.indrelid = to_regclass('event_search') AND c.relname = 'event_search_fts_idx'",
         )
         .fetch_optional(&*self.pool)
         .await?;
         match state {
-            Some((_, true)) => Ok(()),
-            Some((name, false)) => Err(sqlx::Error::Protocol(format!(
-                "index {name} exists but is INVALID: a concurrent build did not finish. \
+            Some(row) if row.indisvalid => Ok(()),
+            Some(row) => {
+                let name = row.relname;
+                Err(sqlx::Error::Protocol(format!(
+                    "index {name} exists but is INVALID: a concurrent build did not finish. \
                  Drop it with `DROP INDEX CONCURRENTLY {name}` and retry — search would \
                  otherwise silently fall back to a sequential scan."
-            ))),
+                )))
+            }
             None => Err(sqlx::Error::Protocol(
                 "index event_search_fts_idx is missing: the schema migration that creates \
                  `event_search` has not been applied to this database."
@@ -320,17 +324,17 @@ impl EventStorage {
         search_term: &str,
         limit: i64,
     ) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        // 运行时 `query_as`：理由同 `search_postgres_messages`（`event_search` 是新的
-        // 物理结构，宏查询需要 `.sqlx` 离线缓存）。别名必须按 `RoomEvent` 的
-        // `#[sqlx(rename)]` 起名（`processed_at`），运行时 `FromRow` 认 rename，
-        // 与 `query_as!` 的行为相反。
-        let events = sqlx::query_as::<_, RoomEvent>(
+        // `query_as!` 不认 `#[sqlx(rename)]`（R6）：`RoomEvent::processed_ts` 在运行时
+        // `FromRow` 下映射自列 `processed_at`，宏则按**字段名**匹配别名 ⇒ 这里把别名
+        // 写成 `processed_ts`，并给 COALESCE 出来的列加 `!` 断言（R4）。
+        let events = sqlx::query_as!(
+            RoomEvent,
             r#"
-            SELECT e.event_id, e.room_id, COALESCE(e.user_id, e.sender) AS user_id, e.event_type, e.content,
-                   e.state_key, COALESCE(e.depth, 0) AS depth,
-                   COALESCE(e.origin_server_ts, 0) AS origin_server_ts,
-                   COALESCE(e.origin_server_ts, 0) AS processed_at,
-                   COALESCE(e.not_before, 0) AS not_before, e.status, COALESCE(e.origin, 'self') AS origin,
+            SELECT e.event_id, e.room_id, COALESCE(e.user_id, e.sender) AS "user_id!", e.event_type, e.content,
+                   e.state_key, COALESCE(e.depth, 0) AS "depth!",
+                   COALESCE(e.origin_server_ts, 0) AS "origin_server_ts!",
+                   COALESCE(e.origin_server_ts, 0) AS "processed_ts!",
+                   COALESCE(e.not_before, 0) AS "not_before!", e.status, COALESCE(e.origin, 'self') AS "origin!",
                    e.stream_ordering, e.redacts, e.unsigned
             FROM events e
             INNER JOIN event_search es ON es.event_id = e.event_id AND es.key = 'content.body'
@@ -341,10 +345,10 @@ impl EventStorage {
             ORDER BY e.origin_server_ts DESC
             LIMIT $3
             "#,
+            room_id,
+            search_term,
+            limit
         )
-        .bind(room_id)
-        .bind(search_term)
-        .bind(limit)
         .fetch_all(&*self.pool)
         .await?;
         Ok(events)

@@ -397,7 +397,6 @@
 synapse-e2ee/src/key_rotation/service.rs	1
 synapse-storage/src/admin_media/query.rs	1
 synapse-storage/src/event/pagination.rs	6
-synapse-storage/src/event/search.rs	5
 synapse-storage/src/media/quarantine_stream.rs	2
 synapse-storage/src/migration_checks.rs	1
 synapse-storage/src/module.rs	2
@@ -451,3 +450,7 @@ synapse-test-utils/src/lib.rs	18
 #   `push` 的 7 处全部宏化：`FOR UPDATE` 锁读（`query_scalar!`）、UPSERT / `unnest … WITH ORDINALITY`
 #   renumber / 通知写入（`query!`）、`get_user_push_rules` 与 `get_all_push_rules`（`query_as!`）。
 #   行和 64 → **57**；剩余待转见 D-113。
+
+# 2026-12-03（S1 search 批）：删 `synapse-storage/src/event/search.rs  5`（生产区归零）：
+#   admin 时间窗检索、FTS 游标/非游标两分支、`pg_index` 索引探针、RoomEvent 检索，全部宏化。
+#   行和 57 → **52**；剩余待转见 D-113。
