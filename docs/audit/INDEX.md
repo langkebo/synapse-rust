@@ -1,8 +1,7 @@
 # Synapse-Rust 审计文档索引
 
-> 最后更新: 2026-12-02（新增 `BACKEND_REMAINING_ISSUES_2026-12-02.md`；上一次 2026-11-13 文档体系清理：
-> 重新标注快照/现行边界，删除 4 份已失效专题报告，
-> 归档 2026-07 的 issue tracker）
+> 最后更新: 2026-12-04（文档体系清理：删除 6 份已完成的一次性审计/交付报告，见
+> `DOCS_CLEANUP_REPORT_2026-12-04.md`；上一次 2026-12-02 新增 `BACKEND_REMAINING_ISSUES_2026-12-02.md`）
 >
 > **状态口径**：只有 `COMPREHENSIVE_AUDIT_2026-10-22.md`（living audit）、Room v12 计划状态、
 > 测试质量/门禁四份、上游对齐与 Worker 拓扑为**现行**；`REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md`
@@ -24,7 +23,7 @@
 | **[FULL_REVIEW_OPTIMIZATION_2026-11-22.md](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)** | **全量审查与优化报告（快照 `4f490b03`）**：静态检查 / 安全专项 / 回归证据 / 已修复 5 项 / 待跟进 6 项 | 2026-11-22 |
 | **[BACKEND_REMAINING_ISSUES_2026-12-02.md](BACKEND_REMAINING_ISSUES_2026-12-02.md)** | **后端遗留问题与优化方案（基线 `5dd97a6c`）**：20 条（P1×9 / P2×11）+ 交付前置 3 条 + 排期与验收建议；面向后端开发直接派工 | 2026-12-02 |
 | **[UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)** | 未解决问题总览（2026-10-06 快照；头部已标 `STATUS: HISTORICAL`，仅作沿革保留，现行口径见上方 living audit 与 10-29 清单） | 🗄 历史 |
-| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-11-13 |
+| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-12-04 |
 | **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)** | 全面系统遗留问题排查报告（2026-10-06 基线，`project_rules.md` §16 引用） | 2026-10-06 |
 | **[FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md)** | 遗留问题审计最终总结（历史快照；明细见全面报告） | 2026-10-06 |
 | **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md](../archive/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)** | 全面系统遗留问题排查报告（上一版，已被取代，已归档） | 2026-10-04 |
@@ -35,18 +34,14 @@
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
-| **[ROOM_V12_UPSTREAM_ALIGNMENT_OPTIMIZATION_2026-09-28.md](ROOM_V12_UPSTREAM_ALIGNMENT_OPTIMIZATION_2026-09-28.md)** | Room v12 上游对齐优化方案 | ✅ Active |
-| **[ROOM_V12_PLAN_STATUS_2026-09-27.md](ROOM_V12_PLAN_STATUS_2026-09-27.md)** | Room v12 实施计划状态 | ✅ Active |
-| **[ROOM_V12_B2A_DELIVERY_2026-09-27.md](ROOM_V12_B2A_DELIVERY_2026-09-27.md)** | B2A 交付验证 | ✅ Active |
-| **[ROOM_V12_COMPLETION_PLAN_2026-09-27.md](ROOM_V12_COMPLETION_PLAN_2026-09-27.md)** | 完成计划 | ✅ Active |
-| **[O1_PHASE1_V12_IMPLEMENTATION_DETAILS.md](O1_PHASE1_V12_IMPLEMENTATION_DETAILS.md)** | v12 实施细节 | ✅ Active |
+| **[ROOM_V12_PLAN_STATUS_2026-09-27.md](ROOM_V12_PLAN_STATUS_2026-09-27.md)** | Room v12 实施计划状态（被源码引用） | ✅ Active |
+| **[ROOM_V12_COMPLETION_PLAN_2026-09-27.md](ROOM_V12_COMPLETION_PLAN_2026-09-27.md)** | 完成计划（被源码引用） | ✅ Active |
 
 ### 联邦与互操作
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
 | **[A5_LIVE_FEDERATION_INTEROP_TESTING.md](A5_LIVE_FEDERATION_INTEROP_TESTING.md)** | A5 联邦互操作测试 | ✅ Verified (2026-09-28) |
-| **[v12-pdu-graph-fields-integration.md](v12-pdu-graph-fields-integration.md)** | PDU 图字段集成 | ✅ Active |
 | **[MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md](../archive/audit/MUTATION_6_FAILURE_ANALYSIS_2026-09-29.md)** | Mutation 测试失败分析 | 📦 已归档 |
 | **[MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md](../archive/audit/MUTATION_6_REDESIGN_SYNTHETIC_2026-09-29.md)** | Mutation 重新设计 | 📦 已归档 |
 
@@ -102,7 +97,7 @@
 
 | 文档 | 描述 | 状态 |
 |------|------|------|
-| **[DOCS_CLEANUP_REPORT_2026-11-13.md](DOCS_CLEANUP_REPORT_2026-11-13.md)** | 2026-11-13 文档体系清理报告（删除 14 / 归档 7 / 更新 20+ / 待确认 9 + 结构优化建议 + 校验结果） | ✅ 现行 |
+| **[DOCS_CLEANUP_REPORT_2026-12-04.md](DOCS_CLEANUP_REPORT_2026-12-04.md)** | 2026-12-04 文档体系清理报告（删除 43 份已完成/过期文档 + 索引同步 + 门禁校验结果） | ✅ 现行 |
 | **[ADMIN_RBAC_SURFACE_2026-10-21.md](ADMIN_RBAC_SURFACE_2026-10-21.md)** | 管理端口 RBAC 提权面审计（基于 299 条 `/_synapse/admin/**` 路由）；结论已进 `admin_rbac_*` 守卫 | ✅ 现行 |
 | **[WORKER_STREAM_WRITE_FORWARDING_DESIGN_2026-10-22.md](WORKER_STREAM_WRITE_FORWARDING_DESIGN_2026-10-22.md)** | Worker 流写入转发设计（W-I 第 0–5 阶段全部落地） | ✅ 现行 |
 | **[WORKER_TOPOLOGY_VERIFICATION_AUDIT_2026-10-16.md](WORKER_TOPOLOGY_VERIFICATION_AUDIT_2026-10-16.md)** | Worker 拓扑验证现状审计（见上方「Worker 与水平扩展」） | ✅ 现行 |

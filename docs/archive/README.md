@@ -1,11 +1,11 @@
 # 历史归档区（docs/archive/）
 
-> 最后更新: 2026-11-13
+> 最后更新: 2026-12-04
 
 ## 声明
 
 本目录是**归档区唯一入口**，存放历史快照，包括：已关闭的一次性审计报告、已完成的修复计划、旧版门禁/部署验证记录，
-以及 `quality/`、`db/`、`api-option/`、`unused-scripts/`、`redundant-summaries/` 等成批归档的专题材料。
+以及 `db/`、`api-option/`、`unused-scripts/` 等成批归档的专题材料。
 
 三个归档区已合并到本目录，子集各有自己的 README：
 
@@ -28,10 +28,8 @@
 |------|------|
 | `GATE_INTEGRITY_FOLLOWUP_2026-09-19_LOG.md` | 门禁完整性跟进的执行日志（体量大，仅作证据链） |
 | `QUICKSTART_synapse-test-monitoring.md` | 早期测试监控快速上手（已被现行运维文档取代） |
-| `quality/` | 代码质量专题的批量归档（格式审计、权限分析、日志增强等） |
 | `db/` | 数据库专题的批量归档 |
 | `api-option/` | API 可选项专题归档 |
-| `redundant-summaries/` | 内容重复的阶段性总结 |
 | `unused-scripts/` | 已停用脚本的说明 |
 | `backend-binary-status.md` | 2026-09-22 的 Histogram 原生 bucket P2 评估（原生 bucket 已实现，评估结论作废） |
 | `issue-analysis/cache-event-rate-fix-plan.md` | 2026-09-18 缓存/事件/限流诊断方案（相关改造已落地，零引用） |

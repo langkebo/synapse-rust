@@ -1,6 +1,7 @@
 # synapse-rust 文档索引
 
-> 最后更新: 2026-11-13（文档体系清理：删除 14 份失效报告、归档 1 组过期 tracker、补齐缺失条目）
+> 最后更新: 2026-12-04（文档体系清理：删除 43 份已完成/过期文档，同步索引与归档导航；见
+> [`audit/DOCS_CLEANUP_REPORT_2026-12-04.md`](./audit/DOCS_CLEANUP_REPORT_2026-12-04.md)）
 > 最后复核: 2026-11-13 · 代码基线: `7d61dbffa`
 > 维护原则: 现行文档集中在 `docs/` 下各子目录；历史/一次性报告统一进入 `docs/archive/` 或
 > `docs/archive/audit/`，仅供溯源，不再作为契约引用。
@@ -119,7 +120,7 @@
 | [`ROOM_V12_COMPLETION_PLAN_2026-09-27.md`](./audit/ROOM_V12_COMPLETION_PLAN_2026-09-27.md) / [`ROOM_V12_PLAN_STATUS_2026-09-27.md`](./audit/ROOM_V12_PLAN_STATUS_2026-09-27.md) | Room v12（MSC4304）实施计划与实时完成度 | 现行 |
 | [`A5_LIVE_FEDERATION_INTEROP_TESTING.md`](./audit/A5_LIVE_FEDERATION_INTEROP_TESTING.md) | 联邦互操作测试指南 | 现行 |
 | [`TEST_QUALITY_FINDINGS_2026-10-28.md`](./audit/TEST_QUALITY_FINDINGS_2026-10-28.md) | 测试质量发现 | 现行 |
-| [`DOCS_CLEANUP_REPORT_2026-11-13.md`](./audit/DOCS_CLEANUP_REPORT_2026-11-13.md) | 文档体系清理报告（删除/更新/归档/待确认清单 + 结构优化建议） | 现行 |
+| [`DOCS_CLEANUP_REPORT_2026-12-04.md`](./audit/DOCS_CLEANUP_REPORT_2026-12-04.md) | 文档体系清理报告（删除清单 / 目录范围 / 剩余统计 / 校验结果） | 现行 |
 | [`archive/audit/`](./archive/audit/) | 已归档的一次性审计报告（含 2026-10-04 综合报告旧版） | 只读历史 |
 
 ---
@@ -128,7 +129,7 @@
 
 | 位置 | 内容 |
 |------|------|
-| [`archive/`](./archive/) | 归档区唯一入口（见 `archive/README.md`）；下辖 `audit/`、`synapse-rust/` 与跨主题批量材料 `api-option/`、`db/`、`quality/`、`redundant-summaries/`、`unused-scripts/`、`issue-analysis/` |
+| [`archive/`](./archive/) | 归档区唯一入口（见 `archive/README.md`）；下辖 `audit/`、`synapse-rust/` 与跨主题批量材料 `api-option/`、`db/`、`unused-scripts/`、`issue-analysis/` |
 | [`archive/audit/`](./archive/audit/) | 已归档的审计 / 部署 / 验证快照（含 2026-10-04 综合报告旧版、2026-09 批次） |
 | [`archive/synapse-rust/`](./archive/synapse-rust/) | 早期优化蓝图、迁移历史、`issues/`（2026-07 的 M3/ROUND2 tracker）、`ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`（v1.156.0 快照） |
 
