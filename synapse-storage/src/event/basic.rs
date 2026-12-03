@@ -95,15 +95,19 @@ impl EventStorage {
 
     /// See [`get_room_events`].
     pub async fn get_room_events(&self, room_id: &str, limit: i64) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        let events = sqlx::query_as(&format!(
-            "SELECT {ROOM_EVENT_COLS}
+        let events = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content, state_key,
+                COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
             FROM events WHERE room_id = $1
             ORDER BY origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC
-            LIMIT $2
-            "
-        ))
-        .bind(room_id)
-        .bind(limit)
+            LIMIT $2"#,
+            room_id,
+            limit
+        )
         .fetch_all(&*self.pool)
         .await?;
         Ok(events)
@@ -124,17 +128,21 @@ impl EventStorage {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        let events = sqlx::query_as(&format!(
-            "SELECT {ROOM_EVENT_COLS}
+        let events = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content, state_key,
+                COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
             FROM events WHERE room_id = $1 AND event_type = $2
             ORDER BY origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC
-            LIMIT $3 OFFSET $4
-            "
-        ))
-        .bind(room_id)
-        .bind(event_type)
-        .bind(limit)
-        .bind(offset)
+            LIMIT $3 OFFSET $4"#,
+            room_id,
+            event_type,
+            limit,
+            offset
+        )
         .fetch_all(&*self.pool)
         .await?;
         Ok(events)
@@ -153,15 +161,19 @@ impl EventStorage {
     /// `sender = $1` predicate is semantically identical while letting the
     /// planner use the `(sender, origin_server_ts DESC)` index directly.
     pub async fn get_sender_events(&self, user_id: &str, limit: i64) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        let events = sqlx::query_as(&format!(
-            "SELECT {ROOM_EVENT_COLS}
+        let events = sqlx::query_as!(
+            RoomEvent,
+            r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content, state_key,
+                COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
+                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
+                stream_ordering, redacts, unsigned
             FROM events WHERE sender = $1
             ORDER BY origin_server_ts DESC
-            LIMIT $2
-            "
-        ))
-        .bind(user_id)
-        .bind(limit)
+            LIMIT $2"#,
+            user_id,
+            limit
+        )
         .fetch_all(&*self.pool)
         .await?;
         Ok(events)

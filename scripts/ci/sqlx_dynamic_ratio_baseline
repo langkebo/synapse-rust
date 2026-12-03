@@ -3346,7 +3346,9 @@ BASELINE_QUERY_BUILDER=17
 #   `Vec<Option<T>>` 场景，实测可直接宏化（普通 3 参写入 + COALESCE 判定）。
 # 2026-12-03（分页 + 测试基建批）: 78 → **54**（−24）：`event/pagination.rs` 9 处、
 #   `synapse-test-utils` 15 处（含 `db_isolation.rs` 2 处）。
-BASELINE_DYNAMIC_PRODUCTION=54
+# 2026-12-03（D-14 假动态批）: 54 → **41**（−13）。`basic.rs` 3、`batch.rs` 2、
+#   `state.rs` 6、`state_groups.rs` 2 —— 全是 `format!` 只拼列常量的假动态。
+BASELINE_DYNAMIC_PRODUCTION=41
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -3697,7 +3699,8 @@ BASELINE_DYNAMIC_TEST_INFRA=859
 # 2026-12-03（S3 批）: 1433 → **1440**（+7，与上面 7 处一一对应）。
 # 2026-12-03（D-13 误分类修正）: 1440 → **1441**（+1）。
 # 2026-12-03（分页 + 测试基建批）: 1441 → **1465**（+24）。
-BASELINE_STATIC=1465
+# 2026-12-03（D-14 假动态批）: 1465 → **1478**（+13）。
+BASELINE_STATIC=1478
 # 兼容旧接口：总数 = 生产 + 测试基础设施（132 + 767 = 899；本项不入棘轮，仅保持一致）
 # 2026-10-21: 883 → 884，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +1（`get_space_visibility_batch`）同步。
 # 2026-10-21: 884 → 887，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +3（`get_rooms_batch` 与两条
@@ -3742,7 +3745,8 @@ BASELINE_STATIC=1465
 # 2026-12-03（D-114 收口）: 937 → **938**，随测试区 +1 同步。
 # 2026-12-03（D-13 误分类修正）: 938 → **937**，随 production −1 同步。
 # 2026-12-03（分页 + 测试基建批）: 937 → **913**，随 production −24 同步。
-BASELINE_DYNAMIC=913
+# 2026-12-03（D-14 假动态批）: 913 → **900**，随 production −13 同步。
+BASELINE_DYNAMIC=900
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 # 来源：B5-2（S-4）为 append-only 的 `quarantined_media_changes` 补保留期清理

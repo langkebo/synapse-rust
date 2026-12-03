@@ -334,12 +334,11 @@ impl StateGroupStorage {
 
     /// See [`get_state_at_group`].
     pub async fn get_state_at_group(&self, state_group_id: i64) -> Result<Vec<StateGroupState>, sqlx::Error> {
-        sqlx::query_as::<_, StateGroupState>(&format!(
-            "SELECT {}
-                 FROM state_group_state WHERE state_group_id = $1",
-            STATE_GROUP_STATE_COLS
-        ))
-        .bind(state_group_id)
+        sqlx::query_as!(
+            StateGroupState,
+            "SELECT state_group_id, event_type, state_key, event_id FROM state_group_state WHERE state_group_id = $1",
+            state_group_id
+        )
         .fetch_all(&self.pool)
         .await
     }
@@ -393,14 +392,15 @@ impl StateGroupStorage {
             }
 
             // Load state entries for this group
-            let state_rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
-                "SELECT {}
-                     FROM state_group_state WHERE state_group_id = $1",
-                STATE_GROUP_STATE_INNER_COLS
-            ))
-            .bind(sg_id)
+            let state_rows: Vec<(String, String, String)> = sqlx::query!(
+                "SELECT event_type, state_key, event_id FROM state_group_state WHERE state_group_id = $1",
+                sg_id
+            )
             .fetch_all(&self.pool)
-            .await?;
+            .await?
+            .into_iter()
+            .map(|row| (row.event_type, row.state_key, row.event_id))
+            .collect();
 
             for (event_type, state_key, event_id) in state_rows {
                 let key = (event_type, state_key);

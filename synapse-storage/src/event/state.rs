@@ -151,19 +151,22 @@ impl EventStorage {
         event_type: &str,
         state_key: &str,
     ) -> Result<Option<StateEvent>, sqlx::Error> {
-        sqlx::query_as::<_, StateEvent>(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM events \
-             WHERE room_id = $1 \
-               AND event_type = $2 \
-               AND state_key = $3 \
-               AND state_key IS NOT NULL \
-             ORDER BY origin_server_ts DESC \
-             LIMIT 1"
-        ))
-        .bind(room_id)
-        .bind(event_type)
-        .bind(state_key)
+        sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM events
+             WHERE room_id = $1
+               AND event_type = $2
+               AND state_key = $3
+               AND state_key IS NOT NULL
+             ORDER BY origin_server_ts DESC
+             LIMIT 1"#,
+            room_id,
+            event_type,
+            state_key
+        )
         .fetch_optional(&*self.pool)
         .await
     }
@@ -204,19 +207,23 @@ impl EventStorage {
     /// Every other caller must go through [`Self::get_state_events`], which
     /// serves the record and fails closed when there is none.
     pub async fn derive_state_from_event_log(&self, room_id: &str) -> Result<Vec<StateEvent>, sqlx::Error> {
-        sqlx::query_as::<_, StateEvent>(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (event_type, state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = $1 \
-                   AND state_key IS NOT NULL \
-                 ORDER BY event_type, state_key, origin_server_ts DESC \
-             ) s \
-             ORDER BY origin_server_ts DESC"
-        ))
-        .bind(room_id)
+        sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM (
+                 SELECT DISTINCT ON (event_type, state_key)
+                        event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, unsigned, is_redacted,
+                  origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+                 FROM events
+                 WHERE room_id = $1
+                   AND state_key IS NOT NULL
+                 ORDER BY event_type, state_key, origin_server_ts DESC
+             ) s
+             ORDER BY origin_server_ts DESC"#,
+            room_id
+        )
         .fetch_all(&*self.pool)
         .await
     }
@@ -227,21 +234,25 @@ impl EventStorage {
         room_id: &str,
         origin_server_ts: i64,
     ) -> Result<Vec<StateEvent>, sqlx::Error> {
-        sqlx::query_as::<_, StateEvent>(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (event_type, state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = $1 \
-                   AND state_key IS NOT NULL \
-                   AND origin_server_ts <= $2 \
-                 ORDER BY event_type, state_key, origin_server_ts DESC, event_id DESC \
-             ) s \
-             ORDER BY origin_server_ts DESC, event_id ASC"
-        ))
-        .bind(room_id)
-        .bind(origin_server_ts)
+        sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM (
+                 SELECT DISTINCT ON (event_type, state_key)
+                        event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, unsigned, is_redacted,
+                  origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+                 FROM events
+                 WHERE room_id = $1
+                   AND state_key IS NOT NULL
+                   AND origin_server_ts <= $2
+                 ORDER BY event_type, state_key, origin_server_ts DESC, event_id DESC
+             ) s
+             ORDER BY origin_server_ts DESC, event_id ASC"#,
+            room_id,
+            origin_server_ts
+        )
         .fetch_all(&*self.pool)
         .await
     }
@@ -265,22 +276,26 @@ impl EventStorage {
             return self.state_events_of_group(state_group_id, Some(event_type), None).await;
         }
 
-        sqlx::query_as::<_, StateEvent>(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = $1 \
-                   AND event_type = $2 \
-                   AND state_key IS NOT NULL \
-                 ORDER BY state_key, origin_server_ts DESC \
-                 LIMIT 5000 \
-             ) s \
-             ORDER BY origin_server_ts DESC"
-        ))
-        .bind(room_id)
-        .bind(event_type)
+        sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM (
+                 SELECT DISTINCT ON (state_key)
+                        event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, unsigned, is_redacted,
+                  origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+                 FROM events
+                 WHERE room_id = $1
+                   AND event_type = $2
+                   AND state_key IS NOT NULL
+                 ORDER BY state_key, origin_server_ts DESC
+                 LIMIT 5000
+             ) s
+             ORDER BY origin_server_ts DESC"#,
+            room_id,
+            event_type
+        )
         .fetch_all(&*self.pool)
         .await
     }
@@ -295,22 +310,26 @@ impl EventStorage {
             return Ok(std::collections::HashMap::new());
         }
 
-        let events: Vec<StateEvent> = sqlx::query_as(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (room_id, state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = ANY($1) \
-                   AND event_type = $2 \
-                   AND state_key IS NOT NULL \
-                 ORDER BY room_id, state_key, origin_server_ts DESC \
-             ) s \
-             ORDER BY room_id, origin_server_ts DESC \
-             LIMIT 50000"
-        ))
-        .bind(room_ids)
-        .bind(event_type)
+        let events: Vec<StateEvent> = sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM (
+                 SELECT DISTINCT ON (room_id, state_key)
+                        event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, unsigned, is_redacted,
+                  origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+                 FROM events
+                 WHERE room_id = ANY($1)
+                   AND event_type = $2
+                   AND state_key IS NOT NULL
+                 ORDER BY room_id, state_key, origin_server_ts DESC
+             ) s
+             ORDER BY room_id, origin_server_ts DESC
+             LIMIT 50000"#,
+            room_ids,
+            event_type
+        )
         .fetch_all(&*self.pool)
         .await?;
 
@@ -386,20 +405,24 @@ impl EventStorage {
             return Ok(std::collections::HashMap::new());
         }
 
-        let events: Vec<StateEvent> = sqlx::query_as(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (room_id, event_type, state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = ANY($1) \
-                   AND state_key IS NOT NULL \
-                 ORDER BY room_id, event_type, state_key, origin_server_ts DESC \
-             ) s \
-             ORDER BY room_id, origin_server_ts DESC \
-             LIMIT {STATE_BATCH_MAX_ROWS}"
-        ))
-        .bind(room_ids)
+        let events: Vec<StateEvent> = sqlx::query_as!(
+            StateEvent,
+            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
+             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
+             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+             FROM (
+                 SELECT DISTINCT ON (room_id, event_type, state_key)
+                        event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, unsigned, is_redacted,
+                  origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
+                 FROM events
+                 WHERE room_id = ANY($1)
+                   AND state_key IS NOT NULL
+                 ORDER BY room_id, event_type, state_key, origin_server_ts DESC
+             ) s
+             ORDER BY room_id, origin_server_ts DESC
+             LIMIT 50000"#,
+            room_ids
+        )
         .fetch_all(&*self.pool)
         .await?;
 
