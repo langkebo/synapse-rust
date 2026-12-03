@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""棘轮：Rust 重复代码占比（jscpd `percentage`）只许下降，不许上升（规则 §18）。
+
+## 为什么需要这道门禁
+
+`docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md` 的重复代码治理把 jscpd 定为**季度手工
+任务**，`percentage` 只写在报告里，没有任何东西会让它变红。季与季之间新增的克隆只能
+靠人记得去比对 —— 而"记得"不是判据。本脚本把它变成棘轮：
+
+    current > baseline → FAIL（有人新增了克隆）
+    current < baseline → FAIL（改善未被锁定；跑 --update 收紧基线）
+    current == baseline → OK
+
+与 `check_duplicate_deps_ratchet.py` 同一个约定：基线只能被一次**显式的** `--update`
+改动，不允许"顺手"变松。依赖图的版本分裂由那个脚本守，本脚本不重复实现它。
+
+## 统计口径（与规则 §18.1 逐字一致）
+
+- **快照**：`git archive HEAD` 解包到临时目录再扫 —— 等价于 CI 的干净 checkout。
+  直接扫工作区会让同一提交在不同人的机器上得到不同数字（工作区里常有别人未提交的
+  在途重构；2026-12-04 的文档度量门禁就是被这件事顶红的）。
+- **参数**：`--format rust --min-tokens 50 --min-lines 5`。
+- **范围**：workspace 的八个成员 crate + 根 `src`（§18.1 的 `<crates> src`）。
+- **指标**：`jscpd-report.json` 的 `statistics.total.percentage`，量化到两位小数。
+  两位小数在 54 万行量级上约 55 行，足够识别一次真实的复制粘贴批。
+
+## 用法
+
+    python3 scripts/ci/check_duplication_ratchet.py            # 校验
+    python3 scripts/ci/check_duplication_ratchet.py --update   # 重算并写入基线
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BASELINE = ROOT / "scripts" / "ci" / "duplication_baseline"
+
+# §18.1 的扫描面：成员 crate + 根 src。
+SCOPES = (
+    "synapse-common",
+    "synapse-cache",
+    "synapse-storage",
+    "synapse-e2ee",
+    "synapse-federation",
+    "synapse-services",
+    "synapse-web",
+    "synapse-test-utils",
+    "src",
+)
+
+# 与规则 §18.2 的判定阈值一致；改这里等于改口径，必须同时改 §18 与基线。
+MIN_TOKENS = "50"
+MIN_LINES = "5"
+
+BASELINE_KEY = "RUST_PERCENTAGE"
+BLAST_RADIUS = Decimal("0.01")
+
+
+def jscpd_cmd() -> list[str]:
+    """本机装了 jscpd 就用它，否则退回 npx（CI 不预装 jscpd）。"""
+    found = shutil.which("jscpd")
+    if found:
+        return [found]
+    if shutil.which("npx"):
+        return ["npx", "--yes", "jscpd@4.3.0"]
+    raise SystemExit("FAIL 找不到 jscpd：请 `npm i -g jscpd@4.3.0` 或提供 npx")
+
+
+def head_snapshot(dest: Path) -> None:
+    """把 HEAD 的受控文件解包到 `dest`（不读工作区，也不受暂存区污染）。"""
+    proc = subprocess.run(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD"],
+        capture_output=True,
+        check=True,
+    )
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+        tar.extractall(dest)
+
+
+def measure() -> tuple[Decimal, int, int]:
+    """返回 (重复占比百分数, 克隆对数, 重复行数)，全部来自 HEAD 快照。"""
+    with tempfile.TemporaryDirectory(prefix="dup-ratchet-") as tmp:
+        snapshot = Path(tmp) / "snap"
+        snapshot.mkdir()
+        head_snapshot(snapshot)
+        report = Path(tmp) / "report"
+        # cwd 指到快照里：jscpd 会从 cwd 自动加载 `.jscpd.json`，不能让它读到仓库根。
+        proc = subprocess.run(
+            [
+                *jscpd_cmd(),
+                "--format",
+                "rust",
+                "--min-tokens",
+                MIN_TOKENS,
+                "--min-lines",
+                MIN_LINES,
+                "--silent",
+                "--reporters",
+                "json",
+                "--output",
+                str(report),
+                *[str(snapshot / scope) for scope in SCOPES if (snapshot / scope).is_dir()],
+            ],
+            cwd=snapshot,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise SystemExit(f"FAIL jscpd 运行失败（exit {proc.returncode}）：{proc.stderr[-800:]}")
+        payload = json.loads((report / "jscpd-report.json").read_text(encoding="utf-8"))
+        total = payload["statistics"]["total"]
+        return (
+            Decimal(str(total["percentage"])).quantize(BLAST_RADIUS),
+            int(total["clones"]),
+            int(total["duplicatedLines"]),
+        )
+
+
+def read_baseline() -> Decimal | None:
+    if not BASELINE.exists():
+        return None
+    for line in BASELINE.read_text(encoding="utf-8").splitlines():
+        m = re.match(rf"{BASELINE_KEY}=(\d+(?:\.\d+)?)$", line.strip())
+        if m:
+            return Decimal(m.group(1)).quantize(BLAST_RADIUS)
+    return None
+
+
+def write_baseline(value: Decimal, clones: int, duplicated_lines: int) -> None:
+    BASELINE.write_text(
+        "# jscpd Rust 克隆占比（规则 §18）。只许下降：\n"
+        "#   python3 scripts/ci/check_duplication_ratchet.py --update\n"
+        "# 口径：git archive HEAD 快照 + --format rust --min-tokens 50 --min-lines 5，\n"
+        "#       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。\n"
+        f"{BASELINE_KEY}={value}\n"
+        f"# 复核上下文（不参与判据）：clones={clones} duplicated_lines={duplicated_lines}\n",
+        encoding="utf-8",
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="jscpd 重复率棘轮（只降不升）")
+    parser.add_argument("--update", action="store_true", help="重算并写入基线")
+    args = parser.parse_args()
+
+    current, clones, duplicated_lines = measure()
+    if args.update:
+        write_baseline(current, clones, duplicated_lines)
+        print(f"OK  基线已写入：{BASELINE_KEY}={current}（clones={clones}，{duplicated_lines} 行）")
+        return 0
+
+    baseline = read_baseline()
+    if baseline is None:
+        print(f"FAIL 缺少基线 {BASELINE.relative_to(ROOT)}：先跑 --update 并随代码一起提交")
+        return 1
+    if current > baseline:
+        print(f"FAIL 重复率上升：{current} > 基线 {baseline}（clones={clones}，{duplicated_lines} 行）")
+        print("     要么消除新增克隆，要么在评审中说明为何必须保留（然后 --update）。")
+        return 1
+    if current < baseline:
+        print(f"FAIL 重复率下降：{current} < 基线 {baseline}（改善须锁定，不许基线悄悄变松）")
+        print("     跑 `python3 scripts/ci/check_duplication_ratchet.py --update` 收紧基线。")
+        return 1
+    print(f"OK  重复率 {current}（基线 {baseline}；clones={clones}，{duplicated_lines} 行）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -277,6 +277,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_sleep_ratchet.py
 
+      # 规则 §18.2/§18.3：jscpd 的 `percentage` 以前只写在季度报告里，季与季之间
+      # 新增的克隆没有任何东西会让它变红。本步把它变成棘轮（只降不升）：
+      #   current > baseline → FAIL（新增克隆）；current < baseline → FAIL（改善须 --update 锁定）。
+      # 口径：`git archive HEAD` 快照（等价干净 checkout，避免工作区在途改动导致漂移）
+      # + `--format rust --min-tokens 50 --min-lines 5`，扫八个成员 crate + 根 src。
+      # 依赖图重复**不在这里**：仍由 check_duplicate_deps_ratchet.py 守，不新增同类工具。
+      - name: Rust duplication ratio ratchet (jscpd)
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_duplication_ratchet.py
+
       # P4-1：`synapse-common/src/config/mod.rs` 曾躺着 867 行注释掉的 `pub struct`
       # （25 个，加一句"取消注释即可启用"）。它们不参与编译、不会让任何测试变红，
       # 读代码的人却会以为配置段已实现。源码已删，本步防它再长回来。
