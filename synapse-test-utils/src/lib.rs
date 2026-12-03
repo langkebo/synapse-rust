@@ -1149,7 +1149,9 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     // Release the cross-process advisory lock. On error paths, the lock is
     // released automatically when admin_pool (max_connections=1) is dropped
     // and its connection is closed.
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)").bind(template_lock_key).execute(&admin_pool).await;
+    // `pg_advisory_unlock` 返回 bool：`query!` 对带返回列的语句产生 Map、没有 `.execute()`，
+    // 所以这里用 `query_scalar!` 丢弃结果（与 `db_isolation.rs` 的同名调用一致）。
+    let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock($1)", template_lock_key).fetch_optional(&admin_pool).await;
 
     Ok(())
 }

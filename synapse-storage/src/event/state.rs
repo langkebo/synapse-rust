@@ -6,6 +6,9 @@ use super::models::*;
 /// `pub(crate)` 只为 D14-2 的守卫（`schema_const_guard_tests`）：它要在这条常量被 `format!`
 /// 拼进 SQL 的**同一个文本**上验证"能被 PG prepare + 输出列名等于消费结构体字段名"。
 /// 常量本身仍是"只有一份"，没有复制（详见 §8.6 与模块文档）。
+/// ⚠️ 2026-12-03（第六批）：生产 SQL 已改成宏内联字面量，本常量只作为
+/// `schema_const_guard_tests` 的**对照基准**保留，因此仅在测试构建中存在。
+#[cfg(test)]
 pub(crate) const STATE_EVENT_OUTER_COLS: &str =
     "event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, \
      COALESCE(unsigned, '{}'::jsonb) as unsigned, \
@@ -18,6 +21,8 @@ pub(crate) const STATE_EVENT_OUTER_COLS: &str =
 /// Raw columns (no COALESCE) — the outer query wraps them.
 ///
 /// `pub(crate)`：同 `STATE_EVENT_OUTER_COLS`，为 D14-2 守卫。
+/// 同 [`STATE_EVENT_OUTER_COLS`]：宏化后仅测试构建使用。
+#[cfg(test)]
 pub(crate) const STATE_EVENT_INNER_COLS: &str =
     "event_id, room_id, COALESCE(sender, user_id) as sender, event_type, content, state_key, \
      unsigned, is_redacted, origin_server_ts, depth, not_before, status, origin, user_id, stream_ordering, \
@@ -31,7 +36,7 @@ pub(crate) const STATE_EVENT_INNER_COLS: &str =
 /// cap here is therefore set far above any realistic room-state volume purely
 /// to bound memory on pathological input; hitting it is logged as a warning so
 /// operators can spot the anomaly.
-const STATE_BATCH_MAX_ROWS: usize = 50_000;
+pub(super) const STATE_BATCH_MAX_ROWS: usize = 50_000;
 
 /// Temporary escape hatch for deployments that still have rooms without a
 /// resolved-state record (A4/A1, 2026-10-30).
@@ -336,66 +341,6 @@ impl EventStorage {
         Ok(Self::group_state_events(room_ids, events))
     }
 
-    /// See [`get_state_events_since_batch`].
-    pub async fn get_state_events_since_batch(
-        &self,
-        room_ids: &[String],
-        since: SinceFilter,
-    ) -> Result<std::collections::HashMap<String, Vec<StateEvent>>, sqlx::Error> {
-        if room_ids.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-
-        let col = since.column();
-        let events: Vec<StateEvent> = sqlx::query_as(&format!(
-            "SELECT {STATE_EVENT_OUTER_COLS} \
-             FROM ( \
-                 SELECT DISTINCT ON (room_id, event_type, state_key) \
-                        {STATE_EVENT_INNER_COLS} \
-                 FROM events \
-                 WHERE room_id = ANY($1) \
-                   AND state_key IS NOT NULL \
-                   AND {col} > $2 \
-                 ORDER BY room_id, event_type, state_key, {col} DESC \
-             ) s \
-             ORDER BY room_id, {col} DESC \
-             LIMIT 50000"
-        ))
-        .bind(room_ids)
-        .bind(since.value())
-        .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(Self::group_state_events(room_ids, events))
-    }
-
-    /// See [`get_state_change_timestamps_batch`].
-    pub async fn get_state_change_timestamps_batch(
-        &self,
-        room_ids: &[String],
-        since: SinceFilter,
-    ) -> Result<std::collections::HashMap<String, i64>, sqlx::Error> {
-        if room_ids.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-
-        let col = since.column();
-        let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
-            "SELECT room_id, MAX({col}) AS latest_ts \
-             FROM events \
-             WHERE room_id = ANY($1) \
-               AND state_key IS NOT NULL \
-               AND {col} > $2 \
-             GROUP BY room_id"
-        ))
-        .bind(room_ids)
-        .bind(since.value())
-        .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(rows.into_iter().collect())
-    }
-
     /// See [`get_state_events_batch`].
     pub async fn get_state_events_batch(
         &self,
@@ -454,60 +399,11 @@ impl EventStorage {
     // Membership state keys
     // -----------------------------------------------------------------------
 
-    /// See [`get_membership_state_keys_since_batch`].
-    pub async fn get_membership_state_keys_since_batch(
-        &self,
-        room_ids: &[String],
-        since: SinceFilter,
-    ) -> Result<std::collections::HashMap<String, std::collections::HashSet<String>>, sqlx::Error> {
-        if room_ids.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-
-        let col = since.column();
-        let rows: Vec<(String, String)> = sqlx::query_as(&format!(
-            "SELECT room_id, state_key \
-             FROM ( \
-                 SELECT DISTINCT ON (room_id, state_key) \
-                        room_id, state_key \
-                 FROM events \
-                 WHERE room_id = ANY($1) \
-                   AND {col} > $2 \
-                   AND event_type = 'm.room.member' \
-                   AND state_key IS NOT NULL \
-                 ORDER BY room_id, state_key, {col} DESC \
-             ) recent_membership \
-             LIMIT {STATE_BATCH_MAX_ROWS}"
-        ))
-        .bind(room_ids)
-        .bind(since.value())
-        .fetch_all(&*self.pool)
-        .await?;
-
-        if rows.len() >= STATE_BATCH_MAX_ROWS {
-            tracing::warn!(
-                room_count = room_ids.len(),
-                returned = rows.len(),
-                cap = STATE_BATCH_MAX_ROWS,
-                "get_membership_state_keys_since_batch hit the defensive row cap; sync membership keys may be truncated"
-            );
-        }
-
-        let mut result: std::collections::HashMap<String, std::collections::HashSet<String>> =
-            room_ids.iter().map(|room_id| (room_id.clone(), std::collections::HashSet::new())).collect();
-
-        for (room_id, state_key) in rows {
-            result.entry(room_id).or_default().insert(state_key);
-        }
-
-        Ok(result)
-    }
-
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
 
-    fn group_state_events(
+    pub(super) fn group_state_events(
         room_ids: &[String],
         events: Vec<StateEvent>,
     ) -> std::collections::HashMap<String, Vec<StateEvent>> {

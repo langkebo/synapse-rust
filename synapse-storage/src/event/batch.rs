@@ -1,5 +1,4 @@
 use super::models::*;
-use super::ROOM_EVENT_COLS;
 use sqlx::{Postgres, QueryBuilder};
 
 impl EventStorage {

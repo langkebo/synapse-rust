@@ -1,5 +1,4 @@
 use super::models::*;
-use super::ROOM_EVENT_COLS;
 use sqlx::{Pool, Postgres};
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;

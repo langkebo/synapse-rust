@@ -7,13 +7,13 @@ use tracing;
 
 /// Columns for `state_group_state`.
 ///
-/// `pub(crate)`：为 D14-2 守卫（见 `schema_const_guard_tests`）—— 该常量由 `format!` 拼进 SQL，
-/// 宏守不到，故在测试期验证它能在当前 schema 上 prepare。
+/// ⚠️ 2026-12-03：生产 SQL 已内联（宏守不到字面量），本常量仅作 `schema_const_guard_tests` 的对照基准。
+#[cfg(test)]
 pub(crate) const STATE_GROUP_STATE_COLS: &str = "state_group_id, event_type, state_key, event_id";
 
-/// Inner columns for `state_group_state` (without state_group_id).
-///
-/// `pub(crate)`：同 `STATE_GROUP_STATE_COLS`，为 D14-2 守卫。
+/// Inner columns for `state_group_state` (without state_group_id)；仅测试构建使用
+/// （同 [`STATE_GROUP_STATE_COLS`]，宏化后生产 SQL 已内联）。
+#[cfg(test)]
 pub(crate) const STATE_GROUP_STATE_INNER_COLS: &str = "event_type, state_key, event_id";
 
 /// The `StateGroup` struct.

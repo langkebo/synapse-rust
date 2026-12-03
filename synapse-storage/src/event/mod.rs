@@ -28,6 +28,7 @@ pub(crate) mod search;
 pub(crate) mod signature;
 /// The `state` module.
 pub mod state;
+mod state_since;
 /// The `txn_dedup` module.
 pub(crate) mod txn_dedup;
 /// The `unread` module.
