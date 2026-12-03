@@ -27,6 +27,13 @@
 # 历史：docs/archive/audit/PROJECT_ACTUAL_ISSUES_2026-09-14.md M-6 已记录这 3 条失效，但当时
 # 建议"3 条全删"，未核对 cargo-audit 侧 —— 实测 paste 在 cargo-audit 侧仍然命中。
 #
+# 2026-12-03 复核删掉 1 条：
+#   RUSTSEC-2026-0459 (libsqlite3-sys) —— **只从本文件删除**，保留在 `.cargo/audit.toml`：
+#     libsqlite3-sys 0.30.1 仅存在于 Cargo.lock（`sqlx-sqlite` 的可选依赖），本仓任何 feature
+#     都不启用 sqlx 的 `sqlite` feature ⇒ 不进构建图 ⇒ cargo-deny 报
+#     `warning[advisory-not-detected]`（advisories v2 下直接判 FAILED）；而 cargo-audit 扫的
+#     是锁文件、仍会命中，故 audit.toml 保留。与 paste 同型：同一个编号两边命中面不同。
+#
 # See: docs/security/ci-security-grading.md
 #      （原建议"引入 cargo-deny / cargo-audit / cargo-mutants 入 CI"已落地，现行口径见该文档）
 
@@ -39,10 +46,6 @@ ignore = [
     # rsa 仅用于签名/生成，无 PKCS#1 v1.5 解密路径。
     # Review-by 2026-12-21.
     "RUSTSEC-2023-0071",
-    # libsqlite3-sys 0.30.1（sqlx-sqlite 的可选依赖）不在任何 feature 的构建图中，
-    # 不被编译、也不打开任何 SQLite 文件；详见 .cargo/audit.toml 的复核证据。
-    # Review-by 2026-12-31.
-    "RUSTSEC-2026-0459",
     # chrono 全版本被标记 unmaintained（RUSTSEC-2026-0543），无安全升级路径；
     # 经由 sqlx / serde 等依赖面广泛使用，暂无可迁移替代。出现替代方案时复审。
     # Review-by 2026-12-31.

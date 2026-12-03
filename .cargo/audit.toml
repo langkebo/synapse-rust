@@ -54,6 +54,8 @@
 # （本地打开攻击者构造的库文件对）在本仓不成立 —— 生产库是 PostgreSQL。
 # 长期方案：等 sqlx 升级到带 sqlx-sqlite 0.39+ 的版本后删除本条；或用
 # `cargo update -p sqlx` 观察是否已可消除。到期重新执行上面三条命令核查。
+# 2026-12-03：`deny.toml` 侧已移除（cargo-deny 只看构建图、报 advisory-not-detected）；
+# 本文件保留，因为 cargo-audit 扫的是 Cargo.lock、仍会命中。
 # Review-by 2026-12-31.
 # RUSTSEC-2026-0543 — chrono 全版本被标记 unmaintained（无安全升级路径）。
 # 复核证据（2026-11-18，`cargo deny check advisories` 报出、`cargo tree -i chrono`
