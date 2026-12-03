@@ -2,6 +2,9 @@
 
 > 起点：2026-10-22 全维度审查（8 维度 + 冗余专项，原 104 条）
 > 本版：**2026-10-24 第七轮**；基线 `01345e38f`
+> 局部更新：**2026-12-03**（阅后即焚专项：`B12`–`B17` 六条逐条读码确认后同日修复并**全部关闭**
+> （生产修复 `d5546ba51`，用例稳定化 `8c674321e`），**不改变 §0 的未完成计数**；
+> 明细见 §0.5，索引见附录 D）
 > 局部更新：**2026-11-29**（① CODE-10 中后果最大的 2 处静默降级与 5 处诊断误导已确认于
 > 2026-10-28 修复（`b72c5887` / `ae8afd6f`），本轮补齐回归测试并同步本节陈述；
 > ② CODE-10 计数复核为 **531/204** —— M-1 的联邦目标校验改造
@@ -299,6 +302,32 @@
 > `scripts/ci/check_doc_metrics.py` 的内联锚点守住 —— 改代码会让数字对不上、改文案会让
 > 锚点失配，两种都会红。这三行需要人工复核（前两个要跑 `cargo tree` / 元门禁，成本高于
 > 其余扫描；明细行只做记录，真正的守卫是「生产 0」这一条）。
+
+---
+
+## 0.5 阅后即焚（burn-after-read）专项复核 —— 6/6 已关闭（2026-12-03）
+
+> 触发：本轮对该模块的逐条读码复核。局部编号 `B12`–`B17` 只在本节与附录 D 使用，
+> 不与 `BE-xx` / 本文件既有序号混排。**6 条均先读码确认存在，同日修复并验证**
+> （生产修复 `d5546ba51`，集成用例稳定化 `8c674321e`），因此**不进 §0 未完成计数**。
+
+| 编号 | 级别 | 读码确认的缺陷 | 修法 | 关闭判据 |
+|---|---|---|---|---|
+| B12 | P1 | `process_burn_redactions` 在 dry-run 下直接 `finish_redaction_job`：job 被标 `done`，而 `burn_events.state` 仍是 `sent` ⇒ 关闭 dry-run 后该事件再也不会被扫描，与 `burn_after_read_service/ports.rs` 第 107–110 行的承诺相反 | dry-run 分支改落 `dry_run` 状态（`mark_redaction_job_dry_run`），不消耗任务；关闭 dry-run 的轮次在认领前 `requeue_dry_run_redaction_jobs(now)` 补排，并计 `burn_dry_run_deferred_total` | `dry_run_defers_job_without_redacting`（job 落 `dry_run`、事件未撤回）＋ `disabling_dry_run_requeues_and_redacts_deferred_jobs`（同一事件随后被撤回） |
+| B13 | P2 | 联邦回执 `handle_receipt_edu` 只落回执、不调度焚毁 ⇒ 仅本地 `/receipt` 与 `/read_markers` 生效，跨服已读不触发 | 成功分支调 `schedule_burn_on_read(user_id, room_id, event_id, receipt_type)`，仅 `m.read` / `m.read.private`；登记行优先取 `ttl_ms`，无行则读事件 settings 校验后补登记 | 与本地回执复用同一调度入口；`--all-features` 下 `synapse-web` 编译与 clippy 零警告；既有回执用例不回归 |
+| B14 | P2 | 只有 `burn_pending` / `burn_log` 有保留清理，`burn_events` / `burn_redaction_jobs` 永久累积 | 新增 `purge_burn_events` / `purge_redaction_jobs`（`BURN_EVENT_RETENTION_MS` / `BURN_REDACTION_JOB_RETENTION_MS` = 30 天，分批），sweep 每 `BURN_SWEEP_INTERVAL_SECS` 轮执行；`purge_history` 改为返回 pending/log/events/jobs 四元组 | `purge_history_uses_the_retention_windows_as_cutoffs`（四类 cutoff 逐项断言）＋ sweep 单测 |
+| B15 | P2 | 房间在「到期入队」与「执行撤回」之间失格（解除好友 / 第三人加入 / 取消私密 / 关闭加密）时，客户端 `get_pending_burns` / `cancel_burn` 已 403，服务端仍照常焚毁 | 执行前 `burn_room_still_eligible` 复核；不满足则 `burn_events.state = cancelled` 并结束 job；`cancelled` 已加入 `BURN_EVENT_STATES` 合法集 | `ineligible_room_cancels_redaction_job_without_redacting`（state `cancelled`、未撤回）＋ `ineligible_room_cancels_burn_without_enqueueing` ＋ `cancelled_registry_row_does_not_resurrect` |
+| B16 | P2 | `burn_metrics.rs` 缺媒体清理结果、job 队列深度/失败、stale 回收、dry-run 暂缓四类指标，排障只能翻日志 | 新增 `burn_media_purge_total{result}`、`burn_redaction_jobs{state}`（queued/redacting/dry_run/done/failed）、`burn_stale_reclaimed_total`、`burn_dry_run_deferred_total`；`record_redaction_job_gauges` 每轮写 | 指标注册与写入路径编译通过；gauge 由 `redaction_job_stats` 驱动 |
+| B17 | P3 | 批量/超时/保留窗口硬编码；`reclaim_stale_redaction_jobs` 只把 `redacting` 放回 `queued`、**不累加** `retry_count` ⇒ worker 崩溃可无限重试 | 提为 `BURN_SWEEP_INTERVAL_SECS` / `BURN_SCHEDULE_MAX_ATTEMPTS` / `BURN_EVENT_RETENTION_MS` / `BURN_REDACTION_JOB_RETENTION_MS`；回收时 `retry_count = retry_count + 1`，达上限转 `failed` | 集成用例「stale `redacting` job 被回收后仍收敛到 `done`」；递增路径见 `synapse-storage/src/burn_after_read/registry.rs` |
+
+**同批交付**：三个超 600 行的既有文件按体积棘轮拆分（`federation/edu.rs` → `edu_friends.rs`、
+`routes/context.rs` → `context_federation.rs`、`edu_tests.rs` → `edu_tests_device_list.rs`），
+语义与模块路径不变。
+
+**验证**：`cargo check -p synapse-storage -p synapse-web --all-targets --all-features` 通过；
+`check_file_size_ratchet.py --staged` 通过；`check_doc_metrics.py` 全绿；`check_clippy.sh all` 退出 0；
+burn 单测 **68 passed**；`api_burn_after_read_redaction` 集成用例 **15 passed**。
+部署 `./deploy.sh --all` 26 步全绿，`synapse-app` healthy，日志无 ERROR / 未知 WARNING。
 
 ---
 
@@ -1160,3 +1189,9 @@ NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 2
 | **CODE-11** | `#[allow(...)]` 存量 **157 处无 `// reason:`（94 文件）**，棘轮当时只防"新增无理由"，存量理由一直是空白 | **已修（W12，2026-10-26）**：棘轮现算 **159 site / 0 处无 `// reason:`（0 文件）**，基线 0/0（关闭前 157 处 / 94 文件）。**落地**：94 个文件插入 **129 条** `// reason:`（其中 28 个属性同时抑制 2–3 个 lint，故 129 个属性位覆盖 157 个 lint 计数），理由按 lint 类给出而不是模板字面量 —— `too_many_arguments` 分三种（依赖注入构造器 / 与 SQL bind 列序一一对应的存储方法 / 测试夹具逐列造行）、`unwrap_used+expect_used+panic` 全部落在 `#[cfg(test)]` 模块或 test-mocks（"夹具/断言失败即应 panic"）、`unused_async` 落在 axum handler（"签名约束，body 无 await 不等于能去 async"）、`type_complexity` 落在 `Arc<RwLock<…>>` 的 fake 状态（复合键 HashMap / Vec 队列）与多字段元组返回、`module_inception` 落在既有 `search/mod.rs` 与 `config/tests.rs` 布局。**顺带修掉棘轮的自相矛盾**：`main()` 原把**空基线**判 `exit 2`，而 0 处无理由正是它的目标态（禁止自己成功），改为只有**基线文件缺失**才 fail-closed，扫描器为空的保护（`files == 0 or not sites`）保留；`doc_credibility_guard_tests::clippy_allow_counts_in_the_audit_match_the_ratchet_baseline` 的 `assert!(files > 0)` 同步换成说明注释（0 文件是合法终态）。**判据（三条实测）**：① `--update` 后门禁输出 `159 site(s) in 828 file(s); 0 unjustified in 0 file(s) (baseline 0 in 0 file(s))` / `OK` / `exit 0`；② **变异 1**：删掉 `synapse-common/src/regex_cache.rs` 的一条 `// reason:` ⇒ `FAIL: 1 file(s) have unjustified clippy allow(s) not in the baseline` / `exit 1`，还原 ⇒ 绿；③ **变异 2**：临时移走 `scripts/ci/clippy_allow_baseline` ⇒ `FAIL: baseline … missing — regenerate with --update (fail-closed)` / `exit 2`，还原 ⇒ 绿。**零编译影响**：改动只有注释行（`git diff --numstat` = 94 files / +129 / −0），不触碰任何 `#[allow]` 的属性内容与代码；**行数棘轮**：其中 18 个文件恰好被这 1–3 行顶过各自 ceiling，已逐条上调到新值（其余 67 条既有超限与 2 个未入册文件一概不动，`grown` 计数保持 67 ⇒ 未把 NEW-20 做大）；**格式化棘轮**：HEAD 上本就是红的 9 处（ARCH-05 外移出的 `config/tests.rs` 与 `client/tests.rs` 首行空行、`test_mocks/event.rs` 的对齐组），本笔一并清到 0 —— `check_fmt_ratchet.sh` 报 `current=0 baseline=0`、`cargo fmt --all -- --check` 0 退出 |
 | MAINT-01 | `synapse-common` 的 4 个测试基建模块（`test_database_guard` / `test_isolation` / `test_schema_guard` / `test_schema_orphans`）无条件编译，随每个生产二进制进入依赖图 | **已修（本提交）**：4 个模块改为 `#[cfg(any(test, feature = "test-utils"))]`。**为什么只能在测试侧打开**：依赖方的 `#[cfg(test)]` 对被依赖 crate 不可见，所以 `synapse-storage` / `synapse-e2ee` / `synapse-federation` / `synapse-services` / `synapse-web` 的**库内测试代码**看不到被关掉的模块 —— 只有把 `synapse-common/test-utils` 写进各自的 `[dev-dependencies]` 才成立；而 dev-dependency 的 feature 不并入非测试构建（resolver v2），生产依赖图因此保持干净。`synapse-test-utils` 是测试基建 crate 本身，走普通 `[dependencies]`。**判据**：`doc_credibility_guard_tests::test_infrastructure_is_feature_gated_and_never_ships_in_production` 四段断言（每个 `pub mod test_*;` 的紧邻上一行必须恰为 gate / 6 份消费者 manifest 的 `[dev-dependencies]` 必须含 `test-utils` 且 `[dependencies]` 必须不含 / `synapse-test-utils` 必须含 / 根 manifest 的 `synapse-test-utils` 必须 `optional` 且 `test-utils` feature 必须 `dep:synapse-test-utils`）；`cargo check --workspace --lib`（生产形态）与 `cargo check --workspace --all-targets --features test-utils`（规范测试形态）均 0 退出。**变异**：删掉 `test_isolation` 前的 gate ⇒ 红；去掉 `synapse-storage` dev 段的 `features = ["test-utils"]` ⇒ 红（两条均实测，还原后全绿） |
 | **NEW-20** | `check_file_size_ratchet.py` **在 HEAD 上就是红的**：67 个已入册文件涨过各自 ceiling，另有 2 个新增 >600 行文件未入册（`media/tests.rs` 646、`url_preview.rs` 607） | **已关闭（W13，2026-10-27）。处理方式由人拍板为「整表 `--update` 一次性批准」**：不逐条回溯、不拆文件，67 条增长与 2 个新增文件**全部入册**，基线 220 → **222** 条。**归因备查**（说明这次批准不是盲批）：以 `6fa889a45`（2026-10-20 上一次全表重设）为钉版，用 `git log 6fa889a45..HEAD --numstat -- <file>` 对 67 条**逐文件**回溯，合计 **+4201 行**，全部落在 **33 个已提交批次**里、**零条无人认领**；贡献最大的六批是 `157a911d0` 池化隔离 +868、`1ced60cd5` RustCrypto 升级 +357、`3cf5c006a` PERF-06/13/14 +346、`5f4a35d5e` 跨进程 schema 复用 +323、`1c8e706a6` B-19~B-21 +316、`575a2d5b8` push rules 排序锚点 +314；同期另有 **19 个文件缩小 261 行**。② **两个新增文件入册，不拆**：`synapse-services/src/url_preview.rs` **607**、`synapse-services/src/media/tests.rs` **646** 各自成为 grandfathered 条目（自此合法，且**只许降**）。③ **重设只改数字**：67 条上调 + 2 条新增、19 条**下调**（−261），不是单向放宽；门禁输出 `825 files scanned, 222 over 600 (baseline 222)` / `OK` / `exit 0`。**判据（两条变异实测，还原后均绿）**：① 给 `synapse-services/src/admin_user_service.rs` 追加 1 行 ⇒ `FAIL: 1 grandfathered file(s) grew past their ceiling: … 965 -> 966`；② 新建 601 行的 `synapse-services/src/tmp_new_offender.rs` ⇒ `FAIL: 1 file(s) exceed 600 lines and are not grandfathered` ⇒ 闸门对"下一条新增长"仍然有效。**代价写在这里**：基线里 67 条新 ceiling 等于"承认这 6 天的增长"，2 个新增文件 607 / 646 自此合法；`--update` 只做这一次，之后仍只许降。此前试过的「归因 + 拆分」版本（`848a736ed`）已按拍板撤回。**未做的事**：ARCH-04（`events` 分区）仍等真实数据量，CODE-10（当时 826 处静默忽略）仍是登记项且不设配额 |
+| B12 | dry-run 直接完成 redaction job，关闭 dry-run 后到期消息永不焚毁 | `d5546ba51`：dry-run 落 `dry_run` 状态、认领前 `requeue_dry_run_redaction_jobs` 补排；用例 `dry_run_defers_job_without_redacting` / `disabling_dry_run_requeues_and_redacts_deferred_jobs`。详见 §0.5 |
+| B13 | 联邦回执不调度焚毁，跨服已读不触发 | `d5546ba51`：`handle_receipt_edu` 成功分支调 `schedule_burn_on_read`，仅 `m.read` / `m.read.private`。详见 §0.5 |
+| B14 | `burn_events` / `burn_redaction_jobs` 无保留清理 | `d5546ba51`：30 天分批 purge（`purge_burn_events` / `purge_redaction_jobs`），sweep 每轮执行；`purge_history_uses_the_retention_windows_as_cutoffs`。详见 §0.5 |
+| B15 | 房间失格后客户端 403，服务端仍焚毁 | `d5546ba51`：执行前 `burn_room_still_eligible` 复核，失格置 `cancelled`；`ineligible_room_cancels_redaction_job_without_redacting`。详见 §0.5 |
+| B16 | burn 指标缺媒体清理 / job 深度 / stale 回收 / dry-run 暂缓 | `d5546ba51`：新增 4 类指标与每轮 `redaction_job_stats` gauge。详见 §0.5 |
+| B17 | 常量硬编码；stale 回收不累加 `retry_count`，崩溃可无限重试 | `d5546ba51`：常量提取到 `burn_after_read_service`；`reclaim_stale_redaction_jobs` 改 `retry_count = retry_count + 1`，达上限转 `failed`。详见 §0.5 |
