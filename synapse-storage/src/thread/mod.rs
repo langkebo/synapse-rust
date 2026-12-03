@@ -10,6 +10,8 @@ mod models;
 mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_summary_tests;
 
 pub use models::*;
 pub use storage::*;

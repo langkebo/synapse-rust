@@ -9,7 +9,7 @@ use super::*;
 /// 2026-09-21：原先用共享 `public` 池。共享池的问题：测试结果取决于环境里 `public` 的
 /// 状态（本地 `public` 落后于迁移 baseline 时会直接 42P01），且并行测试互相影响。
 /// 按铁律 7 消除状态共享：per-test schema 由模板克隆，表一定存在、行数从 0 开始。
-async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<sqlx::PgPool>) {
+pub(super) async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<sqlx::PgPool>) {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated test pool");
     let pool = isolated.pool();
     (isolated, pool)
@@ -29,7 +29,7 @@ async fn ensure_test_user(pool: &Pool<Postgres>, user_id: &str) {
     .expect("failed to create test user");
 }
 
-async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
+pub(super) async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
     sqlx::query(
             r#"INSERT INTO rooms (room_id, room_version, is_public, creator, created_ts) VALUES ($1, '10', false, $2, $3) ON CONFLICT (room_id) DO NOTHING"#,
         )
@@ -41,7 +41,7 @@ async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str) {
         .expect("failed to create test room");
 }
 
-async fn cleanup_thread_data(pool: &Pool<Postgres>, room_id: &str, thread_id: &str) {
+pub(super) async fn cleanup_thread_data(pool: &Pool<Postgres>, room_id: &str, thread_id: &str) {
     sqlx::query("DELETE FROM thread_read_receipts WHERE room_id = $1 AND thread_id = $2")
         .bind(room_id)
         .bind(thread_id)

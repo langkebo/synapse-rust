@@ -322,13 +322,13 @@ impl ThreadStorage {
 
         let anchor_ts = match from {
             Some(event_id) => {
-                let ts = sqlx::query_scalar::<_, i64>(
+                let ts = sqlx::query_scalar!(
                     "SELECT origin_server_ts FROM thread_replies \
                      WHERE room_id = $1 AND thread_id = $2 AND event_id = $3",
+                    room_id,
+                    thread_id,
+                    event_id
                 )
-                .bind(room_id)
-                .bind(thread_id)
-                .bind(event_id)
                 .fetch_optional(&*self.pool)
                 .await?;
 
@@ -341,7 +341,8 @@ impl ThreadStorage {
         };
 
         let replies = if direction == "b" {
-            sqlx::query_as::<_, ThreadReply>(
+            sqlx::query_as!(
+                ThreadReply,
                 r#"
                 SELECT id, room_id, thread_id, event_id, root_event_id, sender,
                        in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,
@@ -352,16 +353,17 @@ impl ThreadStorage {
                 ORDER BY origin_server_ts DESC, event_id DESC
                 LIMIT $5
                 "#,
+                room_id,
+                thread_id,
+                anchor_ts,
+                from,
+                limit
             )
-            .bind(room_id)
-            .bind(thread_id)
-            .bind(anchor_ts)
-            .bind(from)
-            .bind(limit)
             .fetch_all(&*self.pool)
             .await?
         } else {
-            sqlx::query_as::<_, ThreadReply>(
+            sqlx::query_as!(
+                ThreadReply,
                 r#"
                 SELECT id, room_id, thread_id, event_id, root_event_id, sender,
                        in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,
@@ -372,12 +374,12 @@ impl ThreadStorage {
                 ORDER BY origin_server_ts ASC, event_id ASC
                 LIMIT $5
                 "#,
+                room_id,
+                thread_id,
+                anchor_ts,
+                from,
+                limit
             )
-            .bind(room_id)
-            .bind(thread_id)
-            .bind(anchor_ts)
-            .bind(from)
-            .bind(limit)
             .fetch_all(&*self.pool)
             .await?
         };
@@ -940,10 +942,7 @@ impl ThreadStorage {
     ///
     /// `thread_ids` 为空时直接返回空集合：`= ANY('{}')` 虽合法，但省掉一次往返。
     ///
-    /// ⚠️ 本查询**不能**用 `query_as!` 宏：`ANY($2)` 的数组绑定虽然可静态校验，
-    /// 但本仓的 `.sqlx` 缓存由 `scripts/ci/sqlx_prepare.sh` 在真实 PG 上生成，
-    /// 且运行期 PostgreSQL 不在开发者本机 —— 详见
-    /// `scripts/ci/sqlx_dynamic_ratio_baseline` 中本方法的登记条目。
+    /// 宏化（2026-12-03，S2）：`= ANY($2)` 可静态校验；旧「本机无 PG」理由已推翻（`sqlx_prepare.sh` 可 describe）；COALESCE/GREATEST 列按 R4 加 `!`。
     pub async fn get_thread_summaries(
         &self,
         room_id: &str,
@@ -953,28 +952,29 @@ impl ThreadStorage {
             return Ok(Vec::new());
         }
 
-        sqlx::query_as::<_, ThreadSummary>(
+        sqlx::query_as!(
+            ThreadSummary,
             r#"
             SELECT
                 tr.id AS "id",
                 tr.room_id AS "room_id",
-                COALESCE(tr.thread_id, '') AS "thread_id",
+                COALESCE(tr.thread_id, '') AS "thread_id!",
                 tr.root_event_id AS "root_event_id",
                 tr.sender AS "root_sender",
-                COALESCE(e.content, '{}'::jsonb) AS "root_content",
-                COALESCE(e.origin_server_ts, tr.created_ts) AS "root_origin_server_ts",
+                COALESCE(e.content, '{}'::jsonb) AS "root_content!",
+                COALESCE(e.origin_server_ts, tr.created_ts) AS "root_origin_server_ts!",
                 latest_reply.latest_event_id AS "latest_event_id",
                 latest_reply.latest_sender AS "latest_sender",
                 latest_reply.latest_content AS "latest_content",
                 latest_reply.latest_origin_server_ts AS "latest_origin_server_ts",
-                COALESCE(reply_stats.reply_count, 0) AS "reply_count",
-                COALESCE(participants.participants, jsonb_build_array(tr.sender)) AS "participants",
-                tr.is_fetched AS "is_frozen",
+                COALESCE(reply_stats.reply_count, 0) AS "reply_count!",
+                COALESCE(participants.participants, jsonb_build_array(tr.sender)) AS "participants!",
+                tr.is_fetched AS "is_frozen!",
                 tr.created_ts AS "created_ts",
                 GREATEST(
                     COALESCE(tr.updated_ts, tr.created_ts),
                     COALESCE(latest_reply.latest_origin_server_ts, COALESCE(tr.updated_ts, tr.created_ts))
-                ) AS "updated_ts"
+                ) AS "updated_ts!"
             FROM thread_roots tr
             LEFT JOIN events e
                 ON e.event_id = tr.root_event_id
@@ -1011,9 +1011,9 @@ impl ThreadStorage {
             WHERE tr.room_id = $1
               AND tr.thread_id = ANY($2)
             "#,
+            room_id,
+            thread_ids
         )
-        .bind(room_id)
-        .bind(thread_ids)
         .fetch_all(&*self.pool)
         .await
     }

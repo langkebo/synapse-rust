@@ -3338,7 +3338,8 @@ BASELINE_QUERY_BUILDER=17
 # 2026-12-03（S1 search 批）: 103 → **98**（−5）。`synapse-storage/src/event/search.rs` 的 5 处
 #   运行时调用全部宏化：admin 时间窗检索、两条 FTS 分支、`pg_index` 探针、RoomEvent 检索。
 # 2026-12-03（S1 search 批）: 103 → **98**（−5）。`event/search.rs` 的 5 处运行时调用全部宏化。
-BASELINE_DYNAMIC_PRODUCTION=98
+# 2026-12-03（S2 thread 批）: 98 → **94**（−4）。`thread/storage.rs` 的 4 处运行时调用全部宏化。
+BASELINE_DYNAMIC_PRODUCTION=94
 # 2026-10-15: 769 → 768（按实测收紧；棘轮是**上限**，留着 1 个空位等于允许一次静默回归）。
 #   本批（方案 B4.3）只新增了**静态**查询，这一项是复核实测时发现的既有余量。
 # 2026-10-16: 768 → **769**（+1，B1/UG-5 lazy-load 位置列）。
@@ -3680,7 +3681,8 @@ BASELINE_DYNAMIC_TEST_INFRA=857
 #   其中 7 条来自 `push/mod.rs` 的 7 处宏化，其余为此前已入库但未收紧的静态增量（对方批次），
 #   本批按实测一次性对齐，不留静默余量。
 # 2026-12-03（S1 search 批）: 1416 → **1421**（+5，与上面 5 处一一对应）。
-BASELINE_STATIC=1421
+# 2026-12-03（S2 thread 批）: 1421 → **1425**（+4，与上面 4 处一一对应）。
+BASELINE_STATIC=1425
 # 兼容旧接口：总数 = 生产 + 测试基础设施（132 + 767 = 899；本项不入棘轮，仅保持一致）
 # 2026-10-21: 883 → 884，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +1（`get_space_visibility_batch`）同步。
 # 2026-10-21: 884 → 887，随 `BASELINE_DYNAMIC_PRODUCTION` 的 +3（`get_rooms_batch` 与两条
@@ -3718,7 +3720,8 @@ BASELINE_STATIC=1421
 # 2026-12-03（S1 push 批）: 968 → **960**，随 `BASELINE_DYNAMIC_PRODUCTION` −7 与
 #   测试区 −1 同步（本项不进棘轮，仅保持两者口径一致）。
 # 2026-12-03（S1 search 批）: 960 → **955**，随 production −5 同步。
-BASELINE_DYNAMIC=955
+# 2026-12-03（S2 thread 批）: 955 → **951**，随 production −4 同步。
+BASELINE_DYNAMIC=951
 
 # ── 2026-09-15 基线调整（+6，1478 → 1484）────────────────────────────────
 # 来源：B5-2（S-4）为 append-only 的 `quarantined_media_changes` 补保留期清理

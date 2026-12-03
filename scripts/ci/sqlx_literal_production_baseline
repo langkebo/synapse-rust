@@ -411,7 +411,6 @@ synapse-storage/src/room_summary/repository/summaries.rs	1
 synapse-storage/src/sliding_sync/repository/room_materialization.rs	4
 synapse-storage/src/sliding_sync/repository/rooms.rs	1
 synapse-storage/src/space/repository.rs	4
-synapse-storage/src/thread/storage.rs	4
 synapse-test-utils/src/db_isolation.rs	3
 synapse-test-utils/src/lib.rs	18
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
@@ -454,3 +453,7 @@ synapse-test-utils/src/lib.rs	18
 # 2026-12-03（S1 search 批）：删 `synapse-storage/src/event/search.rs  5`（生产区归零）：
 #   admin 时间窗检索、FTS 游标/非游标两分支、`pg_index` 索引探针、RoomEvent 检索，全部宏化。
 #   行和 57 → **52**；剩余待转见 D-113。
+
+# 2026-12-03（S2 thread 批）：删 `synapse-storage/src/thread/storage.rs  4`（生产区归零）：
+#   锚点 ts 查询、回复分页的 DESC/ASC 两分支、`get_thread_summaries` 的 = ANY($2) 批量摘要。
+#   行和 52 → **48**；剩余待转见 D-113。
