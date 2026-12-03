@@ -43,6 +43,47 @@ async fn test_get_user_push_rules_returns_empty_for_no_rules() {
     assert!(rows.is_empty(), "unknown user should have no push rules");
 }
 
+/// `get_user_push_rules` 的宏化（2026-12-03，D-113 / S1）把三列的解码交给编译期：
+/// `is_enabled` / `is_default` 在 DDL 里可空（宏侧 `AS "…!"` 断言），`priority` 是
+/// `BIGINT NOT NULL`。原用例只断言 `!rows.is_empty()`，所以「删掉 `ORDER BY priority`」
+/// 或「把 `is_enabled` 断言写反」都不会红。
+///
+/// 本条钉住三件事：① 三列按结构体字段解码；② `ORDER BY priority ASC, rule_id ASC`
+/// 真的生效 —— **插入顺序故意与 `rule_id` 字典序相反**（zz → aa → mm），所以按
+/// `rule_id` 排序的退化实现会立刻判红；③ 追加写入从 `0` 起连续编号。
+#[tokio::test]
+async fn test_get_user_push_rules_decodes_columns_and_orders_by_priority() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = PushStorage::new(Arc::clone(&pool));
+    let user_id = unique_user_id("@test");
+    let now = current_timestamp_millis();
+    cleanup_push_rules(&pool, &user_id).await;
+
+    // 无 before/after ⇒ 追加到组尾，priority 依次 0/1/2。
+    for rule in ["zz_first", "aa_second", "mm_third"] {
+        storage
+            .upsert_push_rule(&user_id, "global", "override", rule, &None, &None, &json!(["notify"]), None, None, now)
+            .await
+            .expect("append upsert should succeed");
+    }
+
+    let rows =
+        storage.get_user_push_rules(&user_id, "global", "override").await.expect("get_user_push_rules should succeed");
+
+    assert_eq!(
+        rows.iter().map(|r| r.rule_id.as_str()).collect::<Vec<_>>(),
+        ["zz_first", "aa_second", "mm_third"],
+        "rows must come back in priority order, not rule_id order"
+    );
+    assert_eq!(rows.iter().map(|r| r.priority).collect::<Vec<_>>(), [0, 1, 2], "append numbering starts at 0");
+    assert!(rows.iter().all(|r| r.is_enabled), "is_enabled must decode to true");
+    assert!(rows.iter().all(|r| !r.is_default), "is_default must decode to false");
+    let actions_len = rows.first().and_then(|r| r.actions.as_ref()).and_then(|a| a.as_array()).map(|a| a.len());
+    assert_eq!(actions_len, Some(1), "actions JSONB must round-trip as an array of one action");
+
+    cleanup_push_rules(&pool, &user_id).await;
+}
+
 #[tokio::test]
 async fn test_upsert_push_rule_updates_existing() {
     let (_isolated, pool) = test_pool().await;
