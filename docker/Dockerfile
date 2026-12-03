@@ -77,6 +77,9 @@ FROM ${RUST_BUILDER_IMAGE} AS builder
 
 ARG CARGO_FEATURE_ARGS
 ARG CARGO_BUILD_JOBS=2
+# 覆盖 cargo 源（sparse index 地址，不含 sparse+ 前缀）。默认沿用 .cargo/config.toml
+# 里的 rsproxy.cn；该镜像 502/超时时可传 https://index.crates.io/ 等官方/高校镜像。
+ARG CARGO_REGISTRY=
 # jemalloc prof 符号化需要保留符号 + debug 信息。默认保持生产行为（strip），
 # 内存泄漏诊断时通过 --build-arg CARGO_PROFILE_RELEASE_STRIP=none \
 #                      --build-arg CARGO_PROFILE_RELEASE_DEBUG=true 覆盖。
@@ -151,7 +154,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     echo "pub fn stub() {}" > synapse-web/src/lib.rs && \
     echo "pub fn stub() {}" > synapse-test-utils/src/lib.rs && \
     echo "fn main() {}" > synapse-alert-handler/src/main.rs && \
-    cargo fetch --locked && \
+    if [ -n "${CARGO_REGISTRY}" ]; then \
+        if [ "${CARGO_REGISTRY}" = "https://index.crates.io/" ]; then \
+            # 指向官方源时必须删掉 replace-with：否则 rsproxy-sparse 与 crates-io
+            # 会重复定义同一个 registry，cargo 直接报 "defined multiple times"。
+            sed -i '/^\[source\.crates-io\]/,/^$/d; /^\[source\.rsproxy-sparse\]/,/^$/d' .cargo/config.toml; \
+        else \
+            sed -i "s|^registry = .*|registry = \"sparse+${CARGO_REGISTRY}\"|" .cargo/config.toml; \
+        fi; \
+    fi && \
+    (cargo fetch --locked || (sleep 5 && cargo fetch --locked) || (sleep 20 && cargo fetch --locked)) && \
     rm -rf src/ synapse-common/src synapse-cache/src synapse-storage/src synapse-e2ee/src \
            synapse-federation/src synapse-services/src synapse-web/src synapse-test-utils/src \
            synapse-alert-handler/src

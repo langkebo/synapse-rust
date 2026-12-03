@@ -26,6 +26,10 @@
 #   ./deploy.sh --no-monitoring   # 跳过监控栈启动（prometheus/grafana/...）
 #   ./deploy.sh --image REF       # 使用指定的远程镜像（跳过本地构建，自动 pull）
 #   ./deploy.sh --keep-images     # 保留历史项目镜像（默认全量删除旧镜像）
+#   ./deploy.sh --fresh-build     # 强制全量重建镜像（--no-cache，默认行为）
+#   ./deploy.sh --reuse-cache     # 复用 Docker 层缓存（源码未变则跳过重新编译）
+#   ./deploy.sh --mirror-url mirrors.aliyun.com # apt 镜像（默认 deb.debian.org 不可达时）
+#   ./deploy.sh --cargo-registry https://index.crates.io/ # cargo 源（rsproxy.cn 故障时）
 #   ./deploy.sh --no-strict-warnings # 未知 WARNING 不阻断部署（默认阻断）
 #   ./deploy.sh --no-rollback     # 失败时不自动回滚（默认自动回滚）
 #   ./deploy.sh --restore-db-on-rollback # 回滚时**同时**把数据库还原到部署前备份
@@ -95,6 +99,22 @@ CHECK_TURN=true
 CHECK_MONITORING="${CHECK_MONITORING:-true}"
 # 旧项目镜像清理：默认全量删除（保留当前镜像与本次回滚标签）
 KEEP_IMAGES=false
+# 镜像层缓存策略：默认 `--no-cache` 全量重建（历史行为）。
+# `--reuse-cache` 或 `DOCKER_BUILD_NO_CACHE=false` 时复用层缓存：源码/依赖未变时
+# 构建层直接命中，不会重新编译 —— 这是内容寻址的，源码变化必然让对应层失效，
+# 不会拿到陈旧二进制。显式开关是为了避免"为什么部署这么快、是不是没编译"的疑问。
+REUSE_BUILD_CACHE=false
+if [ "${DOCKER_BUILD_NO_CACHE:-true}" != "true" ]; then
+    REUSE_BUILD_CACHE=true
+fi
+# apt 源镜像主机（传给 Dockerfile 的 MIRROR_URL；空则用默认 deb.debian.org）。
+# 本机实测 deb.debian.org 的 IPv4 不可达时，全量重建会卡在 tools 阶段的 apt-get；
+# 用 `--mirror-url mirrors.aliyun.com` 或 `MIRROR_URL=...` 即可绕过。
+BUILD_MIRROR_URL="${MIRROR_URL:-}"
+# cargo 源（sparse index 地址，写入构建用 .cargo/config.toml 的 registry 行）。
+# 默认沿用仓库里的 rsproxy.cn；该镜像 502/超时时传 `--cargo-registry https://index.crates.io/`
+# 或高校镜像（如 https://mirrors.ustc.edu.cn/crates.io-index/）即可继续全量重建。
+BUILD_CARGO_REGISTRY="${CARGO_REGISTRY:-}"
 # 未知 WARNING 是否阻断部署：默认阻断（部署门禁要求"日志无未知告警"）
 STRICT_WARNINGS="${STRICT_WARNINGS:-true}"
 # 容器优雅停止（SIGTERM）等待秒数
@@ -205,6 +225,20 @@ parse_args() {
             --keep-images)
                 KEEP_IMAGES=true
                 ;;
+            --fresh-build)
+                REUSE_BUILD_CACHE=false
+                ;;
+            --reuse-cache)
+                REUSE_BUILD_CACHE=true
+                ;;
+            --mirror-url)
+                shift
+                BUILD_MIRROR_URL="${1:?'--mirror-url 需要参数，如: mirrors.aliyun.com'}"
+                ;;
+            --cargo-registry)
+                shift
+                BUILD_CARGO_REGISTRY="${1:?'--cargo-registry 需要参数，如: https://index.crates.io/'}"
+                ;;
             --no-strict-warnings)
                 STRICT_WARNINGS=false
                 ;;
@@ -256,6 +290,13 @@ show_usage() {
   --no-monitoring   跳过监控栈启动（prometheus/alertmanager/grafana/node-exporter/alert-handler）
   --image REF       使用指定的远程镜像（自动 docker pull，跳过本地构建）
   --keep-images     保留历史项目镜像（默认删除所有旧项目镜像以释放空间）
+  --fresh-build     强制全量重建镜像（--no-cache，默认行为；含 cargo build 在内所有层重跑）
+  --reuse-cache     复用 Docker 层缓存（等价 DOCKER_BUILD_NO_CACHE=false）：源码/依赖
+                    未变时构建层直接命中、不会重新编译，源码变化仍会自动失效
+  --mirror-url HOST apt 源镜像主机（传给 Dockerfile 的 MIRROR_URL，默认 deb.debian.org；
+                    deb.debian.org IPv4 不可达导致全量重建卡 apt 时用 mirrors.aliyun.com）
+  --cargo-registry URL cargo sparse index 地址（默认 rsproxy.cn；该镜像 502/超时时用
+                    https://index.crates.io/ 或高校镜像，如 https://mirrors.ustc.edu.cn/crates.io-index/）
   --no-strict-warnings 未知 WARNING 仅提示、不阻断部署（默认阻断）
   --strict-warnings 未知 WARNING 阻断部署（默认行为）
   --no-rollback     失败时不自动回滚（默认自动回滚）
@@ -1851,14 +1892,15 @@ build_images() {
     image_version="${VERSION:-$(awk -F'"' '/^version = /{print $2; exit}' "$PROJECT_ROOT/Cargo.toml")}"
     image_build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     image_vcs_ref="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    # 层缓存策略：默认仍是 `--no-cache`（保持历史行为，避免陈旧层），
-    # 但允许 `DOCKER_BUILD_NO_CACHE=false` 复用层缓存 —— 同一 commit 重复部署或
-    # 回滚时能从"整层重跑"降到秒级。安全性由内容寻址保证：基础镜像 pin、
-    # Cargo.lock、构建上下文任一变化都会让相关层自动失效。
+    # 层缓存策略：默认 `--no-cache`（历史行为，避免陈旧层）；`--reuse-cache`
+    # （或 DOCKER_BUILD_NO_CACHE=false）时复用层缓存。安全性由内容寻址保证：
+    # 基础镜像 pin、Cargo.lock、构建上下文任一变化都会让相关层自动失效。
     local cache_flag="--no-cache"
-    if [ "${DOCKER_BUILD_NO_CACHE:-true}" != "true" ]; then
+    if [ "$REUSE_BUILD_CACHE" = "true" ]; then
         cache_flag=""
-        log_info "DOCKER_BUILD_NO_CACHE=false：复用 Docker 层缓存"
+        log_info "复用 Docker 层缓存：源码/依赖未变时构建层直接命中（不会重新编译）"
+    else
+        log_info "全量重建镜像（--no-cache）：所有构建层重跑，含容器内 cargo build"
     fi
     # [O1-2] 保留 Dockerfile 顶部的 digest pin，不再用浮动 tag 覆盖。
     # 若网络抖动导致 digest 拉取失败，应改为：
@@ -1873,6 +1915,8 @@ build_images() {
         --build-arg "VERSION=${image_version}" \
         --build-arg "BUILD_DATE=${image_build_date}" \
         --build-arg "VCS_REF=${image_vcs_ref}" \
+        --build-arg "MIRROR_URL=${BUILD_MIRROR_URL}" \
+        --build-arg "CARGO_REGISTRY=${BUILD_CARGO_REGISTRY}" \
         -t "$(local_image_ref)" \
         "$PROJECT_ROOT"
     docker image inspect "$(local_image_ref)" >/dev/null
@@ -2467,6 +2511,12 @@ rollback_deployment() {
         else
             log_error "恢复旧镜像失败: $ROLLBACK_IMAGE_TAG"
         fi
+        # compose 读的是 `${SYNAPSE_IMAGE:-synapse-rust:local}`；若构建在
+        # `export SYNAPSE_IMAGE` 之前失败，该变量尚未设置，只 retag 版本化标签
+        # 不足以让 compose 找到旧镜像（2026-12-03 实测：回滚后 app/nginx 未启动）。
+        # 这里显式导出并补一个默认别名兜底。
+        export SYNAPSE_IMAGE="$ROLLBACK_IMAGE_TAG"
+        docker tag "$ROLLBACK_IMAGE_TAG" synapse-rust:local >/dev/null 2>&1 || true
     else
         log_warning "无可用回滚镜像标签，跳过镜像回滚"
     fi
@@ -2537,6 +2587,21 @@ show_access_info() {
     echo "TURN 服务:      ${TURN_HOST:-127.0.0.1}:${TURN_PORT:-3478} (coturn)"
     echo "部署日志:       ${LOG_FILE}"
     echo "扩展功能:       ${ENABLED_EXTENSIONS}"
+    if [ "$USE_REMOTE_IMAGE" = "true" ]; then
+        echo "镜像构建:       使用远程镜像（未在本地构建）"
+    elif [ "$SKIP_BUILD" = "true" ]; then
+        echo "镜像构建:       复用已有镜像（--skip-build，未构建）"
+    elif [ "$REUSE_BUILD_CACHE" = "true" ]; then
+        echo "镜像构建:       复用层缓存（源码/依赖未变时不会重新编译）"
+    else
+        echo "镜像构建:       全量重建（--no-cache）"
+    fi
+    if [ -n "$BUILD_MIRROR_URL" ]; then
+        echo "apt 镜像:       ${BUILD_MIRROR_URL}"
+    fi
+    if [ -n "$BUILD_CARGO_REGISTRY" ]; then
+        echo "cargo 源:       ${BUILD_CARGO_REGISTRY}"
+    fi
     echo ""
 }
 
