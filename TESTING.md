@@ -13,8 +13,18 @@
 |---|---|---|
 | 一个模块的纯逻辑 | `cargo nextest run -p <crate> --lib` | 秒 |
 | 一条路由 / 一个边界 | `cargo nextest run --test unit -E 'test(名字)'` | 秒 |
-| 要动数据库 | 见下面「DB 测试的三条路」 | 十秒～分钟 |
+| `synapse-storage` 的 `*/db_tests/*` | `cargo nextest run -p synapse-storage --lib --features '<相关 features>' -E 'test(<模块>)'` | 十秒～分钟 |
+| 要动数据库（集成测试） | 见下面「DB 测试的三条路」 | 十秒～分钟 |
 | 提交前 | `./scripts/quality/preflight.sh` | ~5 分钟 |
+
+> **`synapse-storage --lib` 不是"秒"**：`*/db_tests/*` 每条都由 `IsolatedTestPool`
+> 克隆模板 schema（221 张 `CREATE TABLE LIKE`，单条 1.5–2.6s，4 线程抢 DDL 锁时更慢）。
+> `TEST_DB_ISOLATION=database` 只作用于 `synapse-test-utils::prepare_shared_test_pool`
+> （集成测试那条腿），**对这条腿无效**。实测 `--features burn-after-read`：1721 条 lib
+> 用例中 183 条是 DB 用例，26 条 burn DB 用例 4 线程 46s；该 feature 集全量要 20 分钟
+> 以上，all-features 更久。而 `cargo test` 不打印进度、没有单测超时，看起来就是
+> "挂起"。本地一律按模块过滤；要跑全量用 `--profile ci`（60s 慢用例告警、120s 终止）
+> 或 `.github/workflows/db-tests-manual.yml`，不要用裸 `cargo test`。
 
 ### 三个会让测试慢 10 倍或变假绿的口径错误
 

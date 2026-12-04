@@ -1,22 +1,23 @@
 name: Manual DB Integration Tests
 
-# 手动触发：连接真实 PostgreSQL（CI service 容器，跑完整 v11 baseline +
-# extensions 后作为「真实库」），运行 synapse-storage 的 db_tests。
+# 手动触发：连接真实 PostgreSQL（CI service 容器），运行 synapse-storage 的 db_tests。
 # 用途：在 PR 外单独验证 storage/ 迁移与表结构与 db_tests 是否对齐，
 #       尤其排查 db_tests "relation does not exist" 类 schema 缺失问题。
+# 注意：db_tests 走 `IsolatedTestPool`（模板 schema clone），不是直连 public；
+#       public 迁移只是保底，供少数直连 public 的用例使用。
 on:
   workflow_dispatch:
     inputs:
       test_filter:
-        description: "cargo test 名称过滤器（留空跑全部 storage db_tests），如 user / relations / thread"
+        description: "用例名子串（拼进 nextest -E 'test(…)'；留空跑全部 storage db_tests），如 user / relations / thread"
         required: false
         default: ""
         type: string
 
 env:
   CARGO_TERM_COLOR: always
-  # storage 的 db_tests 直连 TEST_DATABASE_URL 的 public schema（不走隔离 schema），
-  # 所以测试前必须先按 v11 baseline + extensions 把 public 迁移到最新。
+  # db_tests 的主体走 `IsolatedTestPool`（模板 schema clone），public 迁移只是兜底：
+  # 少数直连 public 的用例（如 schema_validator）仍需要一份已迁移的 public。
   DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse
   TEST_DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse
 
@@ -63,9 +64,9 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-dbtest-${{ hashFiles('**/Cargo.lock') }}
 
-      # 真实库的 public schema 必须已迁移（255 表），否则 db_tests 报
-      # `relation "<table>" does not exist`。这里按顺序跑 migrations/*.sql，
-      # 跳过 .undo.sql（与 scripts/init_test_public_schema.sh 行为一致）。
+      # 直连 public 的用例需要 public 已迁移，否则报 `relation "<table>" does not
+      # exist`。这里按顺序跑 migrations/*.sql，跳过 .undo.sql
+      # （与 scripts/init_test_public_schema.sh 行为一致）。
       - name: Apply forward-only migrations to public schema
         run: |
           export PGPASSWORD=synapse
@@ -95,10 +96,16 @@ jobs:
              AND to_regclass('public.application_service_users') IS NOT NULL;" \
             | grep -q 't' || { echo "核心表缺失，schema 未就绪"; exit 1; }
 
-      # db_tests 直连共享 public schema，并发跑会互相踩数据 → 单线程。
+      # 用 nextest 而不是 `cargo test`：libtest 既没有单测超时也不打印进度，
+      # 183 条 schema-clone 用例看起来就是"挂起"；nextest 在 `-P ci` 下
+      # 60s 标慢、120s 终止，挂起会以用例名失败而不是无限等待。
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Run storage db_tests
         env:
-          RUST_TEST_THREADS: 1
           # ⚠️ dispatch 输入**必须走 env**，不能内插进脚本源码：
           # `FILTER="${{ … }}"` 里 `$(…)` 仍会展开（双引号挡不住命令替换），
           # 等于把"能 dispatch 的人"升级成"能执行任意 shell 的人"。
@@ -107,7 +114,9 @@ jobs:
         run: |
           FILTER="${TEST_FILTER:-}"
           if [ -n "$FILTER" ]; then
-            cargo test -p synapse-storage --lib --features test-utils -- "$FILTER" --test-threads=1
+            cargo nextest run -p synapse-storage --lib --features test-utils \
+              --locked -P ci -E "test(${FILTER})"
           else
-            cargo test -p synapse-storage --lib --features test-utils -- --test-threads=1
+            cargo nextest run -p synapse-storage --lib --features test-utils \
+              --locked -P ci
           fi
