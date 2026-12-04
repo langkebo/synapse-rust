@@ -29,9 +29,23 @@ impl BurnRedactionPipeline {
         Self { svc }
     }
 
-    /// 阶段一：扫描到期登记，审计 + 标记 + 入队（单事务）。返回本轮到期的条数。
+    /// 阶段一：扫描到期登记，审计 + 标记 + 入队（单事务）。返回本轮处理的条数。
+    ///
+    /// 积压时在同一个 tick 内连续取批（B26）：每批最多 `sweep_batch` 行，
+    /// 直到返回不足一批、达到 `sweep_max_rounds`，或另一个实例持有全局锁
+    /// （返回 0）为止。这样扫描间隔可放大而不会被单批上限拖住追赶速度。
     pub async fn sweep_expired(&self) -> ApiResult<u64> {
-        Ok(self.svc.process_expired_burns().await?.len() as u64)
+        let batch = self.svc.rollout_config().sweep_batch.max(1) as u64;
+        let max_rounds = self.svc.rollout_config().sweep_max_rounds.max(1);
+        let mut total = 0u64;
+        for _ in 0..max_rounds {
+            let processed = self.svc.process_expired_burns().await?.len() as u64;
+            total += processed;
+            if processed < batch {
+                break;
+            }
+        }
+        Ok(total)
     }
 
     /// 阶段二：认领到期 job 并执行 redaction。返回本轮成功撤回的事件数。

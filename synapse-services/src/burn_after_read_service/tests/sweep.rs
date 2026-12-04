@@ -132,3 +132,47 @@ async fn ineligible_room_cancels_burn_without_enqueueing() {
     assert!(s.log_burned_calls.is_empty(), "a cancelled burn is not a completed burn");
     assert!(s.mark_dead_letter_calls.iter().all(Vec::is_empty), "cancellation is not a dead letter");
 }
+
+// ── B26：sweep 在单 tick 内连续取批追赶，并受批数上限约束 ──
+
+fn pipeline_with_config(
+    store: Arc<FakeBurnStore>,
+    sweep_batch: i64,
+    sweep_max_rounds: u32,
+) -> Arc<BurnAfterReadService> {
+    let config = BurnRolloutConfig { sweep_batch, sweep_max_rounds, ..Default::default() };
+    Arc::new(
+        BurnAfterReadService::new(store)
+            .with_eligibility(Arc::new(AllowAllEligibility))
+            .with_event_reader(Arc::new(AllowAllEventReader))
+            .with_rollout_config(config),
+    )
+}
+
+#[tokio::test]
+async fn sweep_stops_after_a_partial_batch() {
+    let store =
+        Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(11, 0), pending_row(12, 0), pending_row(13, 0)]));
+    let svc = pipeline_with_config(store.clone(), 10, 5);
+    let pipeline = BurnRedactionPipeline::new(svc);
+
+    let processed = pipeline.sweep_expired().await.unwrap();
+
+    assert_eq!(processed, 3, "a partial batch must be the last round");
+    assert_eq!(store.state.lock().expect("mutex poisoned").mark_processed_calls.len(), 3);
+}
+
+#[tokio::test]
+async fn sweep_drains_full_batches_until_the_round_cap() {
+    // 存储层每轮都返回满批（fake 不消费行），因此只有批数上限能让循环停下；
+    // 断言 3 轮 × 每轮 2 行，证明「满批 → 继续取批」与上限同时生效。
+    let rows: Vec<BurnPendingRow> = (21..=24).map(|id| pending_row(id, 0)).collect();
+    let store = Arc::new(FakeBurnStore::with_expired_burns(rows));
+    let svc = pipeline_with_config(store.clone(), 2, 3);
+    let pipeline = BurnRedactionPipeline::new(svc);
+
+    let processed = pipeline.sweep_expired().await.unwrap();
+
+    assert_eq!(processed, 6, "three capped rounds of two rows each");
+    assert_eq!(store.state.lock().expect("mutex poisoned").mark_processed_calls.len(), 6);
+}

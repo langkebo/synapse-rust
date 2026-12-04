@@ -64,22 +64,37 @@ pub const BURN_EVENT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BURN_REDACTION_JOB_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 
 /// How often the processor purges expired history (one hour).
-const BURN_PURGE_INTERVAL_SECS: u64 = 3_600;
+///
+/// 默认值；运行时可被 `experimental.burn_purge_interval_secs` 覆盖（B26）。
+pub(crate) const BURN_PURGE_INTERVAL_SECS: u64 = 3_600;
 
 /// Tick of the expiry/redaction/media pipeline (5 seconds).
-const BURN_SWEEP_INTERVAL_SECS: u64 = 5;
+///
+/// 默认值；运行时可被 `experimental.burn_sweep_interval_secs` 覆盖（B26）。
+pub(crate) const BURN_SWEEP_INTERVAL_SECS: u64 = 5;
+
+/// 单次到期扫描最多连续处理的批数（默认）。
+///
+/// 积压时在同一个 tick 内连续取批追赶；上限避免单次扫描长时间占用。
+/// 运行时可被 `experimental.burn_sweep_max_rounds` 覆盖（B26）。
+pub(crate) const BURN_SWEEP_MAX_ROUNDS: u32 = 20;
 
 /// 媒体清理失败后的指数退避基数（毫秒）。
 ///
 /// 与 storage 侧 sweep 行退避口径一致：失败一次后至少等 5s 再重试，避免
 /// 「每 5s tick 撞一次同一个坏文件」把日志和对象存储打满。
-const BURN_MEDIA_RETRY_BASE_MS: i64 = 5_000;
+/// 运行时可被 `experimental.burn_media_retry_base_ms` 覆盖（B26）。
+pub(crate) const BURN_MEDIA_RETRY_BASE_MS: i64 = 5_000;
 
 /// 媒体清理失败后的最大退避间隔（10 分钟）。
-const BURN_MEDIA_RETRY_MAX_MS: i64 = 600_000;
+///
+/// 运行时可被 `experimental.burn_media_retry_max_ms` 覆盖（B26）。
+pub(crate) const BURN_MEDIA_RETRY_MAX_MS: i64 = 600_000;
 
 /// 退避指数上限，避免 `1 << exponent` 溢出。
-const BURN_MEDIA_RETRY_MAX_EXPONENT: u32 = 10;
+///
+/// 运行时可被 `experimental.burn_media_retry_max_exponent` 覆盖（B26）。
+pub(crate) const BURN_MEDIA_RETRY_MAX_EXPONENT: u32 = 10;
 
 /// 单个事件的媒体清理退避状态。
 ///

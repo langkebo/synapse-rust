@@ -181,6 +181,67 @@ pub struct ExperimentalConfig {
     /// `None`（默认）表示 5000。
     #[serde(default)]
     pub burn_purge_batch: Option<i64>,
+
+    /// 已处理 pending 行的保留期（毫秒）。
+    ///
+    /// `None`（默认）表示 7 天。小于 1 分钟的值会被忽略并回落默认。
+    #[serde(default)]
+    pub burn_pending_retention_ms: Option<i64>,
+
+    /// 焚毁审计日志的保留期（毫秒）。
+    ///
+    /// `None`（默认）表示 30 天。
+    #[serde(default)]
+    pub burn_log_retention_ms: Option<i64>,
+
+    /// 终态 `burn_events` 登记行的保留期（毫秒）。
+    ///
+    /// `None`（默认）表示 30 天。
+    #[serde(default)]
+    pub burn_event_retention_ms: Option<i64>,
+
+    /// 终态 redaction job 的保留期（毫秒）。
+    ///
+    /// `None`（默认）表示 30 天。
+    #[serde(default)]
+    pub burn_redaction_job_retention_ms: Option<i64>,
+
+    /// 到期扫描间隔（秒）。
+    ///
+    /// `None`（默认）表示 5 秒。小于 1 的值会被忽略并回落默认。
+    #[serde(default)]
+    pub burn_sweep_interval_secs: Option<u64>,
+
+    /// 历史清理间隔（秒）。
+    ///
+    /// `None`（默认）表示 3600 秒（每小时）。
+    #[serde(default)]
+    pub burn_purge_interval_secs: Option<u64>,
+
+    /// 媒体删除失败退避的基数（毫秒）。
+    ///
+    /// `None`（默认）表示 5000 毫秒；必须不大于 `burn_media_retry_max_ms`。
+    #[serde(default)]
+    pub burn_media_retry_base_ms: Option<i64>,
+
+    /// 媒体删除失败退避的上限（毫秒）。
+    ///
+    /// `None`（默认）表示 600000 毫秒（10 分钟）。
+    #[serde(default)]
+    pub burn_media_retry_max_ms: Option<i64>,
+
+    /// 媒体删除失败退避的指数上限。
+    ///
+    /// `None`（默认）表示 10。超过 20 的值会被忽略（避免移位溢出）。
+    #[serde(default)]
+    pub burn_media_retry_max_exponent: Option<u32>,
+
+    /// 单次到期扫描最多连续处理的批数。
+    ///
+    /// `None`（默认）表示 20。用于在积压时一轮内追赶，同时限制单次扫描的
+    /// 最长占用时间。
+    #[serde(default)]
+    pub burn_sweep_max_rounds: Option<u32>,
 }
 
 /// MSC4388 rendezvous serving policy — see [`ExperimentalConfig::msc4388_mode`].
@@ -219,6 +280,16 @@ impl Default for ExperimentalConfig {
             burn_sweep_batch: None,
             burn_schedule_max_attempts: None,
             burn_purge_batch: None,
+            burn_pending_retention_ms: None,
+            burn_log_retention_ms: None,
+            burn_event_retention_ms: None,
+            burn_redaction_job_retention_ms: None,
+            burn_sweep_interval_secs: None,
+            burn_purge_interval_secs: None,
+            burn_media_retry_base_ms: None,
+            burn_media_retry_max_ms: None,
+            burn_media_retry_max_exponent: None,
+            burn_sweep_max_rounds: None,
         }
     }
 }
@@ -309,6 +380,16 @@ mod tests {
             burn_sweep_batch: Some(500),
             burn_schedule_max_attempts: Some(2),
             burn_purge_batch: Some(100),
+            burn_pending_retention_ms: Some(3_600_000),
+            burn_log_retention_ms: Some(7_200_000),
+            burn_event_retention_ms: Some(7_200_000),
+            burn_redaction_job_retention_ms: Some(7_200_000),
+            burn_sweep_interval_secs: Some(10),
+            burn_purge_interval_secs: Some(1_800),
+            burn_media_retry_base_ms: Some(1_000),
+            burn_media_retry_max_ms: Some(60_000),
+            burn_media_retry_max_exponent: Some(5),
+            burn_sweep_max_rounds: Some(4),
         };
         let cloned = cfg.clone();
         assert_eq!(cfg.msc4452_enabled, cloned.msc4452_enabled);

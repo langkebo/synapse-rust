@@ -226,10 +226,11 @@ impl BurnAfterReadService {
     /// Returns `(purged_pending, purged_log, purged_events, purged_jobs)`.
     pub async fn purge_history(&self) -> ApiResult<(u64, u64, u64, u64)> {
         let now = current_timestamp_millis();
-        let pending_cutoff = now - BURN_PENDING_RETENTION_MS;
-        let log_cutoff = now - BURN_LOG_RETENTION_MS;
-        let event_cutoff = now - BURN_EVENT_RETENTION_MS;
-        let job_cutoff = now - BURN_REDACTION_JOB_RETENTION_MS;
+        // 保留期全部来自 `BurnRolloutConfig`（B26），默认值与旧常量一致。
+        let pending_cutoff = now - self.rollout_config.pending_retention_ms;
+        let log_cutoff = now - self.rollout_config.log_retention_ms;
+        let event_cutoff = now - self.rollout_config.event_retention_ms;
+        let job_cutoff = now - self.rollout_config.redaction_job_retention_ms;
 
         // 四步都是分批 DELETE，避免小时级清理在积压时对大表长时间持锁。
         // 批大小统一由配置 `burn_purge_batch` 传入（B26），存储层不再硬编码；
@@ -312,8 +313,12 @@ impl BurnAfterReadService {
         let service = self.clone();
         let pipeline = crate::burn_after_read_service::BurnRedactionPipeline::new(self.clone());
         let handle = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(BURN_SWEEP_INTERVAL_SECS));
-            let mut purge_interval = tokio::time::interval(tokio::time::Duration::from_secs(BURN_PURGE_INTERVAL_SECS));
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(
+                service.rollout_config.sweep_interval_secs.max(1),
+            ));
+            let mut purge_interval = tokio::time::interval(tokio::time::Duration::from_secs(
+                service.rollout_config.purge_interval_secs.max(1),
+            ));
 
             loop {
                 tokio::select! {
@@ -400,8 +405,9 @@ impl BurnAfterReadService {
         });
 
         ::tracing::info!(
-            interval_secs = BURN_SWEEP_INTERVAL_SECS,
-            purge_interval_secs = BURN_PURGE_INTERVAL_SECS,
+            interval_secs = self.rollout_config.sweep_interval_secs,
+            purge_interval_secs = self.rollout_config.purge_interval_secs,
+            sweep_max_rounds = self.rollout_config.sweep_max_rounds,
             processor_enabled = self.rollout_config.processor_enabled,
             redaction_enabled = self.rollout_config.enabled,
             redaction_dry_run = self.rollout_config.dry_run,

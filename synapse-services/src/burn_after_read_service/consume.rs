@@ -5,9 +5,11 @@ use super::*;
 impl BurnAfterReadService {
     /// See [`get_pending_burns`].
     ///
-    /// Returns unprocessed rows *plus* rows processed within the last
-    /// [`BURN_PENDING_RETENTION_MS`]. Without the latter, a client that was
-    /// offline while the sweep ran would never learn that its copy burned.
+    /// Returns unprocessed rows *plus* rows processed within
+    /// [`BurnRolloutConfig::pending_retention_ms`]. Without the latter, a client
+    /// that was offline while the sweep ran would never learn that its copy
+    /// burned. 保留期默认 7 天，可由 `experimental.burn_pending_retention_ms`
+    /// 覆盖（B26）。
     pub async fn get_pending_burns(&self, user_id: &str, room_id: &str) -> ApiResult<Vec<BurnEvent>> {
         // 准入单一真源：pending 入口与 enable/track/mark 走同一个纯函数判定，
         // 房间在启用后变为不合格（第三人加入 / 解除好友）时同样 403。
@@ -19,7 +21,7 @@ impl BurnAfterReadService {
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to get pending burns", e))?;
 
-        let processed_cutoff = current_timestamp_millis() - BURN_PENDING_RETENTION_MS;
+        let processed_cutoff = current_timestamp_millis() - self.rollout_config.pending_retention_ms;
         let processed = self
             .storage
             .get_processed_burns(user_id, room_id, processed_cutoff)

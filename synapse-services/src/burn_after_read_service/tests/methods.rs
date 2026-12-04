@@ -442,6 +442,17 @@ fn rollout_config_falls_back_to_defaults() {
     assert_eq!(config.sweep_batch, 500);
     assert_eq!(config.schedule_max_attempts, 3);
     assert_eq!(config.purge_batch, 5_000);
+    // B26：保留期、调度间隔与媒体退避默认值同样必须与文档一致。
+    assert_eq!(config.pending_retention_ms, 7 * 24 * 60 * 60 * 1_000);
+    assert_eq!(config.log_retention_ms, 30 * 24 * 60 * 60 * 1_000);
+    assert_eq!(config.event_retention_ms, 30 * 24 * 60 * 60 * 1_000);
+    assert_eq!(config.redaction_job_retention_ms, 30 * 24 * 60 * 60 * 1_000);
+    assert_eq!(config.sweep_interval_secs, 5);
+    assert_eq!(config.purge_interval_secs, 3_600);
+    assert_eq!(config.sweep_max_rounds, 20);
+    assert_eq!(config.media_retry_base_ms, 5_000);
+    assert_eq!(config.media_retry_max_ms, 600_000);
+    assert_eq!(config.media_retry_max_exponent, 10);
 }
 
 #[test]
@@ -458,6 +469,16 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
         burn_sweep_batch: Some(250),
         burn_schedule_max_attempts: Some(2),
         burn_purge_batch: Some(100),
+        burn_pending_retention_ms: Some(86_400_000),
+        burn_log_retention_ms: Some(172_800_000),
+        burn_event_retention_ms: Some(172_800_000),
+        burn_redaction_job_retention_ms: Some(172_800_000),
+        burn_sweep_interval_secs: Some(30),
+        burn_purge_interval_secs: Some(1_800),
+        burn_sweep_max_rounds: Some(5),
+        burn_media_retry_base_ms: Some(1_000),
+        burn_media_retry_max_ms: Some(60_000),
+        burn_media_retry_max_exponent: Some(4),
         ..Default::default()
     };
 
@@ -472,4 +493,40 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
     assert_eq!(rollout.sweep_batch, 250);
     assert_eq!(rollout.schedule_max_attempts, 2);
     assert_eq!(rollout.purge_batch, 100);
+    // B26：运维参数逐字段生效。
+    assert_eq!(rollout.pending_retention_ms, 86_400_000);
+    assert_eq!(rollout.log_retention_ms, 172_800_000);
+    assert_eq!(rollout.event_retention_ms, 172_800_000);
+    assert_eq!(rollout.redaction_job_retention_ms, 172_800_000);
+    assert_eq!(rollout.sweep_interval_secs, 30);
+    assert_eq!(rollout.purge_interval_secs, 1_800);
+    assert_eq!(rollout.sweep_max_rounds, 5);
+    assert_eq!(rollout.media_retry_base_ms, 1_000);
+    assert_eq!(rollout.media_retry_max_ms, 60_000);
+    assert_eq!(rollout.media_retry_max_exponent, 4);
+}
+
+#[test]
+fn rollout_config_sanitises_out_of_range_operational_values() {
+    let mut config = synapse_common::config::Config::default();
+    config.experimental = synapse_common::config::ExperimentalConfig {
+        // 0 间隔会忙循环；1ms 保留期等于不留窗口；退避区间倒置。
+        burn_sweep_interval_secs: Some(0),
+        burn_purge_interval_secs: Some(0),
+        burn_sweep_max_rounds: Some(0),
+        burn_pending_retention_ms: Some(1),
+        burn_media_retry_base_ms: Some(10_000),
+        burn_media_retry_max_ms: Some(1_000),
+        burn_media_retry_max_exponent: Some(99),
+        ..Default::default()
+    };
+
+    let rollout = BurnRolloutConfig::from_config(&config);
+    assert_eq!(rollout.sweep_interval_secs, 5, "zero interval must fall back");
+    assert_eq!(rollout.purge_interval_secs, 3_600);
+    assert_eq!(rollout.sweep_max_rounds, 20);
+    assert_eq!(rollout.pending_retention_ms, 7 * 24 * 60 * 60 * 1_000);
+    assert_eq!(rollout.media_retry_base_ms, 5_000, "inverted bounds must fall back as a pair");
+    assert_eq!(rollout.media_retry_max_ms, 600_000);
+    assert_eq!(rollout.media_retry_max_exponent, 10);
 }

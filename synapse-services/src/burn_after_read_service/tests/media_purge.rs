@@ -103,8 +103,27 @@ async fn expired_backoff_retries_and_success_clears_the_entry() {
 
 #[test]
 fn media_backoff_grows_exponentially_and_is_capped() {
-    assert_eq!(BurnAfterReadService::media_retry_backoff_ms(1), 5_000);
-    assert_eq!(BurnAfterReadService::media_retry_backoff_ms(2), 10_000);
-    assert_eq!(BurnAfterReadService::media_retry_backoff_ms(3), 20_000);
-    assert_eq!(BurnAfterReadService::media_retry_backoff_ms(100), 600_000, "backoff must be capped");
+    let svc = make_service(Arc::new(FakeBurnStore::new()));
+    assert_eq!(svc.media_retry_backoff_ms(1), 5_000);
+    assert_eq!(svc.media_retry_backoff_ms(2), 10_000);
+    assert_eq!(svc.media_retry_backoff_ms(3), 20_000);
+    assert_eq!(svc.media_retry_backoff_ms(100), 600_000, "backoff must be capped");
+}
+
+#[test]
+fn media_backoff_honours_configured_bounds() {
+    // B26：退避基数/上限/指数上限全部来自灰度配置，而不是编译期常量。
+    let config = BurnRolloutConfig {
+        media_retry_base_ms: 1_000,
+        media_retry_max_ms: 8_000,
+        media_retry_max_exponent: 4,
+        ..Default::default()
+    };
+    let svc = Arc::new(BurnAfterReadService::new(Arc::new(FakeBurnStore::new())).with_rollout_config(config));
+
+    assert_eq!(svc.media_retry_backoff_ms(1), 1_000);
+    assert_eq!(svc.media_retry_backoff_ms(2), 2_000);
+    assert_eq!(svc.media_retry_backoff_ms(3), 4_000);
+    assert_eq!(svc.media_retry_backoff_ms(4), 8_000);
+    assert_eq!(svc.media_retry_backoff_ms(5), 8_000, "cap comes from the configured max");
 }

@@ -22,10 +22,14 @@ struct MediaPurgeOutcome {
 impl BurnAfterReadService {
     /// 第 `attempts` 次连续失败后的退避间隔（毫秒）。
     ///
-    /// 5s / 10s / 20s … 指数增长，上限 [`BURN_MEDIA_RETRY_MAX_MS`]。
-    pub(super) fn media_retry_backoff_ms(attempts: u32) -> i64 {
-        let exponent = attempts.saturating_sub(1).min(BURN_MEDIA_RETRY_MAX_EXPONENT);
-        BURN_MEDIA_RETRY_BASE_MS.saturating_mul(1i64 << exponent).min(BURN_MEDIA_RETRY_MAX_MS)
+    /// `base` / `max` / 指数上限来自 [`BurnRolloutConfig`]（B26），默认
+    /// 5s / 600s / 10，即 5s / 10s / 20s … 指数增长并封顶。
+    pub(super) fn media_retry_backoff_ms(&self, attempts: u32) -> i64 {
+        let exponent = attempts.saturating_sub(1).min(self.rollout_config.media_retry_max_exponent);
+        self.rollout_config
+            .media_retry_base_ms
+            .saturating_mul(1i64 << exponent)
+            .min(self.rollout_config.media_retry_max_ms)
     }
 
     /// 仍在退避窗口内的 `event_id`，交给 `list_media_purge_due` 排除。
@@ -38,7 +42,7 @@ impl BurnAfterReadService {
     fn record_media_retry_failure(&self, event_id: &str, now_ms: i64) {
         let mut guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let attempts = guard.get(event_id).map_or(1, |state| state.attempts.saturating_add(1));
-        let backoff_ms = Self::media_retry_backoff_ms(attempts);
+        let backoff_ms = self.media_retry_backoff_ms(attempts);
         guard.insert(
             event_id.to_owned(),
             MediaRetryState { attempts, next_attempt_ts: now_ms.saturating_add(backoff_ms) },

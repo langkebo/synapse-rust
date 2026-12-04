@@ -141,6 +141,26 @@ pub struct BurnRolloutConfig {
     ///
     /// 存储层不再硬编码该批大小；积压时由 5s 周期逐轮推进。
     pub sweep_batch: i64,
+    /// 已处理 pending 行的保留期（B26，默认 7 天）。
+    pub pending_retention_ms: i64,
+    /// 焚毁审计日志的保留期（B26，默认 30 天）。
+    pub log_retention_ms: i64,
+    /// 终态 `burn_events` 登记行的保留期（B26，默认 30 天）。
+    pub event_retention_ms: i64,
+    /// 终态 redaction job 的保留期（B26，默认 30 天）。
+    pub redaction_job_retention_ms: i64,
+    /// 到期扫描间隔（B26，默认 5 秒）。
+    pub sweep_interval_secs: u64,
+    /// 历史清理间隔（B26，默认 3600 秒）。
+    pub purge_interval_secs: u64,
+    /// 单次扫描最多连续处理的批数（B26，默认 20）。
+    pub sweep_max_rounds: u32,
+    /// 媒体删除失败退避的基数（B26，默认 5 秒）。
+    pub media_retry_base_ms: i64,
+    /// 媒体删除失败退避的上限（B26，默认 10 分钟）。
+    pub media_retry_max_ms: i64,
+    /// 媒体删除失败退避的指数上限（B26，默认 10）。
+    pub media_retry_max_exponent: u32,
     /// 回执触发调度失败时的瞬时重试次数（B26，默认 3）。
     pub schedule_max_attempts: u32,
     /// 历史清理每批删除行数（B26，默认 5000）。
@@ -151,7 +171,8 @@ impl Default for BurnRolloutConfig {
     fn default() -> Self {
         // 与 `Config::default()` 对齐：`ServerConfig` 派生 `Default` 时该开关为 `false`
         // （配置文件加载时由 serde 的 `default_true` 置为 `true`）。其余字段与
-        // `experimental.burn_*` 的默认值一致。
+        // `experimental.burn_*` 的默认值一致；保留期/间隔/退避的默认值取自
+        // `super` 模块常量，保持「默认值单一来源」。
         Self {
             processor_enabled: false,
             enabled: false,
@@ -161,6 +182,16 @@ impl Default for BurnRolloutConfig {
             redacting_stale_ms: 10 * 60 * 1_000,
             media_purge_batch: 50,
             sweep_batch: 500,
+            pending_retention_ms: super::BURN_PENDING_RETENTION_MS,
+            log_retention_ms: super::BURN_LOG_RETENTION_MS,
+            event_retention_ms: super::BURN_EVENT_RETENTION_MS,
+            redaction_job_retention_ms: super::BURN_REDACTION_JOB_RETENTION_MS,
+            sweep_interval_secs: super::BURN_SWEEP_INTERVAL_SECS,
+            purge_interval_secs: super::BURN_PURGE_INTERVAL_SECS,
+            sweep_max_rounds: super::BURN_SWEEP_MAX_ROUNDS,
+            media_retry_base_ms: super::BURN_MEDIA_RETRY_BASE_MS,
+            media_retry_max_ms: super::BURN_MEDIA_RETRY_MAX_MS,
+            media_retry_max_exponent: super::BURN_MEDIA_RETRY_MAX_EXPONENT,
             schedule_max_attempts: 3,
             purge_batch: 5_000,
         }
@@ -177,13 +208,23 @@ impl BurnRolloutConfig {
     /// * `experimental.burn_redaction_batch` / `burn_redacting_stale_ms` /
     ///   `burn_media_purge_batch` / `burn_sweep_batch` /
     ///   `burn_schedule_max_attempts` / `burn_purge_batch`（批量与重试阈值，见 B26）
+    /// * `experimental.burn_*_retention_ms` / `burn_sweep_interval_secs` /
+    ///   `burn_purge_interval_secs` / `burn_sweep_max_rounds` /
+    ///   `burn_media_retry_*`（保留期、调度间隔与媒体退避，见 B26）
     ///
     /// `experimental` 字段都是 `Option`，`None` 回落到 [`Self::default()`]；
     /// 这样配置文件与环境变量覆盖（`SYNAPSE__SERVER__ENABLE_BURN_AFTER_READ_PROCESSOR`、
     /// `SYNAPSE__EXPERIMENTAL__BURN_REDACTION_ENABLED` 等）走同一入口。
+    /// 显式但越界的值也回落默认并告警，避免 0 间隔造成忙循环。
     pub fn from_config(config: &Config) -> Self {
         let defaults = Self::default();
         let experimental = &config.experimental;
+        let (media_retry_base_ms, media_retry_max_ms) = retry_bounds(
+            experimental.burn_media_retry_base_ms,
+            experimental.burn_media_retry_max_ms,
+            defaults.media_retry_base_ms,
+            defaults.media_retry_max_ms,
+        );
         Self {
             processor_enabled: config.server.enable_burn_after_read_processor,
             enabled: experimental.burn_redaction_enabled.unwrap_or(defaults.enabled),
@@ -193,9 +234,111 @@ impl BurnRolloutConfig {
             redacting_stale_ms: experimental.burn_redacting_stale_ms.unwrap_or(defaults.redacting_stale_ms),
             media_purge_batch: experimental.burn_media_purge_batch.unwrap_or(defaults.media_purge_batch),
             sweep_batch: experimental.burn_sweep_batch.unwrap_or(defaults.sweep_batch),
+            pending_retention_ms: retention_or_default(
+                experimental.burn_pending_retention_ms,
+                defaults.pending_retention_ms,
+                "experimental.burn_pending_retention_ms",
+            ),
+            log_retention_ms: retention_or_default(
+                experimental.burn_log_retention_ms,
+                defaults.log_retention_ms,
+                "experimental.burn_log_retention_ms",
+            ),
+            event_retention_ms: retention_or_default(
+                experimental.burn_event_retention_ms,
+                defaults.event_retention_ms,
+                "experimental.burn_event_retention_ms",
+            ),
+            redaction_job_retention_ms: retention_or_default(
+                experimental.burn_redaction_job_retention_ms,
+                defaults.redaction_job_retention_ms,
+                "experimental.burn_redaction_job_retention_ms",
+            ),
+            sweep_interval_secs: interval_or_default(
+                experimental.burn_sweep_interval_secs,
+                defaults.sweep_interval_secs,
+                "experimental.burn_sweep_interval_secs",
+            ),
+            purge_interval_secs: interval_or_default(
+                experimental.burn_purge_interval_secs,
+                defaults.purge_interval_secs,
+                "experimental.burn_purge_interval_secs",
+            ),
+            sweep_max_rounds: rounds_or_default(
+                experimental.burn_sweep_max_rounds,
+                defaults.sweep_max_rounds,
+                "experimental.burn_sweep_max_rounds",
+            ),
+            media_retry_base_ms,
+            media_retry_max_ms,
+            media_retry_max_exponent: exponent_or_default(
+                experimental.burn_media_retry_max_exponent,
+                defaults.media_retry_max_exponent,
+                "experimental.burn_media_retry_max_exponent",
+            ),
             schedule_max_attempts: experimental.burn_schedule_max_attempts.unwrap_or(defaults.schedule_max_attempts),
             purge_batch: experimental.burn_purge_batch.unwrap_or(defaults.purge_batch),
         }
+    }
+}
+
+/// 保留期下限：小于 1 分钟视为误配，回落默认并告警。
+fn retention_or_default(value: Option<i64>, default: i64, key: &str) -> i64 {
+    match value {
+        None => default,
+        Some(v) if v >= 60_000 => v,
+        Some(v) => {
+            ::tracing::warn!(key, value = v, default, "焚毁保留期配置过小，回落默认值");
+            default
+        }
+    }
+}
+
+/// 调度间隔下限：0 会导致忙循环，回落默认并告警。
+fn interval_or_default(value: Option<u64>, default: u64, key: &str) -> u64 {
+    match value {
+        None => default,
+        Some(v) if v >= 1 => v,
+        Some(v) => {
+            ::tracing::warn!(key, value = v, default, "焚毁调度间隔不能为 0，回落默认值");
+            default
+        }
+    }
+}
+
+/// 单次扫描批数上下限：避免 0 轮不做事或过大轮次长时间占用。
+fn rounds_or_default(value: Option<u32>, default: u32, key: &str) -> u32 {
+    match value {
+        None => default,
+        Some(v) if (1..=1_000).contains(&v) => v,
+        Some(v) => {
+            ::tracing::warn!(key, value = v, default, "焚毁扫描批数越界，回落默认值");
+            default
+        }
+    }
+}
+
+/// 退避指数上限：`1 << 20` 已接近毫秒级安全范围，超过则回落默认。
+fn exponent_or_default(value: Option<u32>, default: u32, key: &str) -> u32 {
+    match value {
+        None => default,
+        Some(v) if v <= 20 => v,
+        Some(v) => {
+            ::tracing::warn!(key, value = v, default, "媒体退避指数越界，回落默认值");
+            default
+        }
+    }
+}
+
+/// 媒体退避区间：基数与上限需同时合法（`1 <= base <= max`），否则双双回落默认。
+fn retry_bounds(base: Option<i64>, max: Option<i64>, default_base: i64, default_max: i64) -> (i64, i64) {
+    let base = base.unwrap_or(default_base);
+    let max = max.unwrap_or(default_max);
+    if base >= 1 && base <= max {
+        (base, max)
+    } else {
+        ::tracing::warn!(base, max, default_base, default_max, "媒体退避区间非法（需 1 <= base <= max），回落默认值");
+        (default_base, default_max)
     }
 }
 
