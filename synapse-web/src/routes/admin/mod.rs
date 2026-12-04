@@ -121,14 +121,14 @@ pub fn create_admin_module_router(state: AppState) -> Router<crate::routes::AppS
     #[cfg(feature = "burn-after-read")]
     let protected = protected.route(
         "/_synapse/admin/v1/burn/redaction/replay",
-        axum::routing::post(crate::routes::burn_after_read::replay_failed_burn_redactions),
+        axum::routing::post(crate::routes::burn_after_read_admin::replay_failed_burn_redactions),
     );
 
     // B31：死信 pending 行的手动重放入口，复用同一条管理员鉴权链。
     #[cfg(feature = "burn-after-read")]
     let protected = protected.route(
         "/_synapse/admin/v1/burn/pending/replay",
-        axum::routing::post(crate::routes::burn_after_read::replay_dead_letter_burns),
+        axum::routing::post(crate::routes::burn_after_read_admin::replay_dead_letter_burns),
     );
 
     // B36：死信的可观测出口——同时提供 pending 死信列表与媒体清理死信的
@@ -137,15 +137,15 @@ pub fn create_admin_module_router(state: AppState) -> Router<crate::routes::AppS
     let protected = protected
         .route(
             "/_synapse/admin/v1/burn/pending/dead-letters",
-            axum::routing::get(crate::routes::burn_after_read::list_dead_letter_burns),
+            axum::routing::get(crate::routes::burn_after_read_admin::list_dead_letter_burns),
         )
         .route(
             "/_synapse/admin/v1/burn/media/dead-letters",
-            axum::routing::get(crate::routes::burn_after_read::list_dead_letter_media),
+            axum::routing::get(crate::routes::burn_after_read_admin::list_dead_letter_media),
         )
         .route(
             "/_synapse/admin/v1/burn/media/replay",
-            axum::routing::post(crate::routes::burn_after_read::replay_dead_letter_media),
+            axum::routing::post(crate::routes::burn_after_read_admin::replay_dead_letter_media),
         );
 
     let protected = protected.route_layer(middleware::from_fn_with_state(

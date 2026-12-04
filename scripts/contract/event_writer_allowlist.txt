@@ -36,6 +36,9 @@ delete_user_rate_limit	DELETE	/_synapse/admin/v1/users/{user_id}/rate_limit	# �
 login_as_user	POST	/_synapse/admin/v1/users/{user_id}/login	# 经 record_audit_event 写 audit_events；代登录不写房间事件
 management::block_room	POST	/_synapse/admin/v1/rooms/{room_id}/block	# 经 record_audit_event 写 audit_events；封禁房间是管理面标记，不改房间 DAG
 management::unblock_room	POST	/_synapse/admin/v1/rooms/{room_id}/unblock	# 同上（解封）
+crate::routes::burn_after_read_admin::replay_dead_letter_burns	POST	/_synapse/admin/v1/burn/pending/replay	# 经 record_replay_audit 写 audit_events；重排焚毁任务不改房间 DAG
+crate::routes::burn_after_read_admin::replay_dead_letter_media	POST	/_synapse/admin/v1/burn/media/replay	# 同上（媒体死信重排）
+crate::routes::burn_after_read_admin::replay_failed_burn_redactions	POST	/_synapse/admin/v1/burn/redaction/replay	# 同上（失败的 redaction 重排）
 set_admin	PUT	/_synapse/admin/v1/users/{user_id}/admin	# 经 record_audit_event 写 audit_events；改管理员标志不动房间事件
 set_user_override_rate_limit	POST	/_synapse/admin/v1/users/{user_id}/override_ratelimit	# 经 set_user_rate_limit → record_audit_event 写 audit_events
 set_user_rate_limit	PUT	/_synapse/admin/v1/users/{user_id}/rate_limit	# 经 record_audit_event 写 audit_events

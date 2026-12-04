@@ -65,16 +65,24 @@ impl BurnAfterReadService {
             } else {
                 let attempts = guard.get(event_id).map_or(1, |state| state.attempts.saturating_add(1));
                 let backoff_ms = self.media_retry_backoff_ms(attempts);
+                // B42：退避表只存在于进程内存，重启后同一批失败事件会拿到
+                // 相同的 `next_attempt_ts`，下一轮集中撞击媒体存储。按
+                // `event_id` 做确定性抖动（0..=backoff/4）打散重启后的重试，
+                // 又不引入随机源，便于复现。
+                let jitter_ms = media_retry_jitter_ms(event_id, backoff_ms);
                 guard.insert(
                     event_id.to_owned(),
-                    MediaRetryState { attempts, next_attempt_ts: now_ms.saturating_add(backoff_ms) },
+                    MediaRetryState {
+                        attempts,
+                        next_attempt_ts: now_ms.saturating_add(backoff_ms).saturating_add(jitter_ms),
+                    },
                 );
-                backoff = Some((attempts, backoff_ms));
+                backoff = Some((attempts, backoff_ms, jitter_ms));
             }
         }
 
-        if let Some((attempts, backoff_ms)) = backoff {
-            ::tracing::warn!(event_id, attempts, backoff_ms, "焚毁媒体清理失败，进入指数退避");
+        if let Some((attempts, backoff_ms, jitter_ms)) = backoff {
+            ::tracing::warn!(event_id, attempts, backoff_ms, jitter_ms, "焚毁媒体清理失败，进入指数退避");
             return;
         }
 
@@ -222,4 +230,23 @@ impl BurnAfterReadService {
             ::tracing::warn!(error = %e, event_id, "无法把焚毁登记表推进到 media_purged");
         }
     }
+}
+
+/// B42：媒体清理退避的确定性抖动，范围 `0..=backoff_ms / 4`。
+///
+/// 用 FNV-1a 对 `event_id` 取哈希而不是随机数：同一事件在任意实例、任意
+/// 时刻都得到相同抖动，重启后不会同步重试，也便于在测试与排障中复现。
+pub(super) fn media_retry_jitter_ms(event_id: &str, backoff_ms: i64) -> i64 {
+    if backoff_ms <= 1 {
+        return 0;
+    }
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in event_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    let span = (backoff_ms / 4).max(1) as u64;
+    (hash % (span + 1)) as i64
 }

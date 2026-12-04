@@ -360,14 +360,47 @@ async fn list_dead_letter_burns_only_returns_unprocessed_dead_letters() {
 }
 
 #[tokio::test]
-async fn list_dead_letter_media_forwards_the_limit() {
+async fn list_dead_letter_media_includes_room_and_registration_time() {
     let store = Arc::new(FakeBurnStore::new());
-    store.state.lock().expect("mutex poisoned").dead_letter_media = vec!["$m1:ex.com".into(), "$m2:ex.com".into()];
+    {
+        let mut s = store.state.lock().expect("mutex poisoned");
+        s.dead_letter_media = vec!["$m1:ex.com".into(), "$m2:ex.com".into(), "$gone:ex.com".into()];
+        for (event_id, room_id, created_at) in
+            [("$m1:ex.com", "!a:ex.com", 1_700_000_000_000_i64), ("$m2:ex.com", "!b:ex.com", 1_700_000_001_000)]
+        {
+            s.burn_event_records.insert(
+                event_id.into(),
+                BurnEventRegistryRow {
+                    event_id: event_id.into(),
+                    room_id: room_id.into(),
+                    sender: "@u:ex.com".into(),
+                    ttl_ms: 60_000,
+                    state: "media_purge_failed".into(),
+                    created_at,
+                },
+            );
+        }
+    }
     let svc = make_service(store.clone());
 
     let media = svc.list_dead_letter_media(10).await.unwrap();
 
-    assert_eq!(media, vec!["$m1:ex.com".to_string(), "$m2:ex.com".to_string()]);
+    assert_eq!(
+        media,
+        vec![
+            BurnMediaDeadLetter {
+                event_id: "$m1:ex.com".into(),
+                room_id: "!a:ex.com".into(),
+                created_at: 1_700_000_000_000,
+            },
+            BurnMediaDeadLetter {
+                event_id: "$m2:ex.com".into(),
+                room_id: "!b:ex.com".into(),
+                created_at: 1_700_000_001_000,
+            },
+        ],
+        "B40：媒体死信必须带房间与登记时间；登记行已被并发清理的死信应跳过"
+    );
 }
 
 #[tokio::test]

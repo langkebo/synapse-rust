@@ -2,10 +2,10 @@
 // Self-destructing messages with automatic deletion
 
 use crate::routes::context::RoomContext;
-use crate::routes::extractors::MatrixPath;
+use crate::routes::extractors::{EventId, MatrixPath, RoomId};
 use crate::routes::room_access::ensure_room_member_ctx;
 use crate::routes::MatrixJson;
-use crate::routes::{validators, AdminUser, ApiError, AppState, AuthenticatedUser};
+use crate::routes::{validators, ApiError, AppState, AuthenticatedUser};
 use axum::{
     extract::{Query, State},
     routing::{get, post, put},
@@ -384,110 +384,6 @@ pub async fn get_burn_stats(
         "total_pending": stats.total_pending,
         "rooms_with_burn_enabled": stats.rooms_enabled,
     })))
-}
-
-use crate::routes::extractors::{EventId, RoomId};
-
-/// 管理端重放请求：`limit` 为本次最多重排的任务数。
-#[derive(Debug, Default, Deserialize)]
-pub struct ReplayFailedRedactionsQuery {
-    /// 本次最多重排的 `failed` 任务数（默认 100，上限 1000）。
-    pub limit: Option<i64>,
-}
-
-/// 管理端手动重放失败的阅后即焚撤回任务（P1-4）。
-///
-/// POST /_synapse/admin/v1/burn/redaction/replay
-///
-/// 只重排 `state = 'failed'` 的任务：它们已经越过自动重试预算，必须由管理员
-/// 确认后才重新执行。返回本次实际重排的条数。
-pub async fn replay_failed_burn_redactions(
-    _admin: AdminUser,
-    State(state): State<AppState>,
-    Query(query): Query<ReplayFailedRedactionsQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let replayed = state.services.extensions.burn_after_read.replay_failed_redaction_jobs(limit).await?;
-    Ok(Json(json!({ "replayed": replayed })))
-}
-
-/// 管理端死信查询/重放请求：`limit` 为本次最多返回或重放的条数。
-#[derive(Debug, Default, Deserialize)]
-pub struct DeadLetterLimitQuery {
-    /// 本次最多返回或重放的条数（默认 100，上限 1000）。
-    pub limit: Option<i64>,
-}
-
-/// 管理端手动重放阅后即焚死信行（B31）。
-///
-/// POST /_synapse/admin/v1/burn/pending/replay
-///
-/// 只重放未进入终态的死信行：清零重试预算并立即到期，下一轮 sweep 会重新
-/// 解析原作者。返回本次实际重放条数。
-pub async fn replay_dead_letter_burns(
-    _admin: AdminUser,
-    State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let replayed = state.services.extensions.burn_after_read.replay_dead_letter_burns(limit).await?;
-    Ok(Json(json!({ "replayed": replayed })))
-}
-
-/// 管理端查询焚毁死信行（B36）。
-///
-/// GET /_synapse/admin/v1/burn/pending/dead-letters
-///
-/// 只列未进入终态的行：`is_processed = FALSE AND is_dead_letter = TRUE`。
-pub async fn list_dead_letter_burns(
-    _admin: AdminUser,
-    State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let rows = state.services.extensions.burn_after_read.list_dead_letter_burns(limit).await?;
-    let dead_letters: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r.id,
-                "user_id": r.user_id,
-                "room_id": r.room_id,
-                "event_id": r.event_id,
-                "created_ts": r.created_ts,
-                "delete_ts": r.delete_ts,
-                "retry_count": r.retry_count,
-                "last_error": r.last_error,
-            })
-        })
-        .collect();
-    Ok(Json(json!({ "dead_letters": dead_letters })))
-}
-
-/// 管理端查询媒体清理死信（B36）。
-///
-/// GET /_synapse/admin/v1/burn/media/dead-letters
-pub async fn list_dead_letter_media(
-    _admin: AdminUser,
-    State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let event_ids = state.services.extensions.burn_after_read.list_dead_letter_media(limit).await?;
-    Ok(Json(json!({ "event_ids": event_ids })))
-}
-
-/// 管理端手动重放媒体清理死信（B36）。
-///
-/// POST /_synapse/admin/v1/burn/media/replay
-pub async fn replay_dead_letter_media(
-    _admin: AdminUser,
-    State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let replayed = state.services.extensions.burn_after_read.replay_dead_letter_media(limit).await?;
-    Ok(Json(json!({ "replayed": replayed })))
 }
 
 // -------------------------------------------------------------------------

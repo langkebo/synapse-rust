@@ -125,6 +125,20 @@ async fn media_retry_table_cap_turns_new_failures_into_dead_letters() {
     );
 }
 
+#[tokio::test]
+async fn media_retry_backoff_applies_deterministic_jitter() {
+    let svc = make_service(Arc::new(FakeBurnStore::new()));
+    let now_ms = 1_000;
+
+    svc.record_media_retry_failure_with_cap("$jitter:ex.com", now_ms, 10).await;
+
+    let retry = svc.media_retry.lock().expect("mutex poisoned");
+    let next = retry.get("$jitter:ex.com").expect("entry must exist").next_attempt_ts;
+    // B42：首次失败退避 5000ms，抖动范围是 backoff/4 = 1250ms，用于打散
+    // 重启后同一批失败事件的集中重试。
+    assert!((now_ms + 5_000..=now_ms + 5_000 + 1_250).contains(&next), "jitter must stay within backoff/4, got {next}");
+}
+
 #[test]
 fn media_backoff_grows_exponentially_and_is_capped() {
     let svc = make_service(Arc::new(FakeBurnStore::new()));
