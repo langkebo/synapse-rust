@@ -299,9 +299,20 @@ impl Recoverer {
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
-/// Failure count plus the row `updated_ts` observed when a local-only disable
-/// was recorded, used to release the block after an admin update.
-type LocallyDisabledEntry = (u32, Option<i64>);
+/// Failure count plus the wall-clock time a local-only disable was recorded,
+/// used to release the block after an admin update.
+///
+/// The release test is "row `updated_ts` is not older than the failed write"
+/// rather than equality against the pre-write `updated_ts`: with millisecond
+/// granularity an admin update and the failed write can land in the same
+/// millisecond, and equality would then keep suppressing delivery over an
+/// admin enable (B48). A one-sided test can only err towards resuming
+/// delivery, never towards overwriting an admin decision.
+#[derive(Debug, Clone, Copy)]
+struct LocallyDisabledEntry {
+    failures: u32,
+    failed_at_ms: i64,
+}
 
 /// Schedules automatic event delivery for all active application services.
 ///
@@ -331,8 +342,8 @@ pub struct ApplicationServiceScheduler {
 
     /// B44 fallback: AS ids this process has taken out of delivery rotation
     /// because persisting `is_enabled = false` failed. Maps the service id to
-    /// its failure count and the row `updated_ts` observed when the write
-    /// failed, so an admin update can release the local block.
+    /// its failure count and the time the write failed, so an admin update can
+    /// release the local block.
     locally_disabled: Mutex<HashMap<String, LocallyDisabledEntry>>,
 
     /// Per-AS exponential-backoff recoverer.
@@ -499,6 +510,10 @@ impl ApplicationServiceScheduler {
             .get_all_active()
             .await
             .map_err(|e| ServiceError::ApplicationServiceListFailed { message: e.to_string() })?;
+        // B50: drop per-AS bookkeeping for services that are no longer active
+        // (unregistered, or disabled in storage). Otherwise these maps outlive
+        // the rows they describe and grow for the lifetime of the process.
+        self.prune_inactive_service_state(&active_services).await;
         let statistics = self
             .manager
             .get_statistics()
@@ -525,8 +540,8 @@ impl ApplicationServiceScheduler {
             // still returns the service. Keep it out of rotation and retry the
             // write on the recoverer backoff instead of re-delivering on every
             // tick.
-            if let Some((failures, row_updated_ts)) = self.locally_disabled_entry(&service.as_id).await {
-                if service.updated_ts != row_updated_ts {
+            if let Some(entry) = self.locally_disabled_entry(&service.as_id).await {
+                if !Self::local_disable_holds(entry.failed_at_ms, service.updated_ts) {
                     // An admin touched the row after the failed disable (for
                     // example re-enabled or fixed it): drop the local block,
                     // reset the countdown and resume delivery from a clean
@@ -536,7 +551,7 @@ impl ApplicationServiceScheduler {
                     self.reset_consecutive_failures(&service.as_id).await;
                 } else {
                     if self.is_recoverer_ready(&service.as_id).await {
-                        self.disable_service(service, failures).await;
+                        self.disable_service(service, entry.failures).await;
                     }
                     self.record_scheduler_observation(&service.as_id, observed, SchedulerResult::Backoff, None, None)
                         .await;
@@ -792,15 +807,11 @@ impl ApplicationServiceScheduler {
     }
 
     async fn increment_scheduler_counter(&self, as_id: &str, state_key: &str) {
-        let next_value = match self.manager.get_state(as_id, state_key).await {
-            Ok(Some(existing)) => existing.state_value.parse::<i64>().unwrap_or(0).saturating_add(1),
-            Ok(None) => 1,
-            Err(error) => {
-                warn!(%error, as_id, state_key, "Failed to load scheduler counter state");
-                1
-            }
-        };
-        self.set_scheduler_state(as_id, state_key, &next_value.to_string()).await;
+        // B49: the increment happens in SQL. The previous read-then-write
+        // could drop counts from a concurrent tick or a crash in between.
+        if let Err(error) = self.manager.increment_state_counter(as_id, state_key).await {
+            warn!(%error, as_id, state_key, "Failed to increment scheduler counter state");
+        }
     }
 
     fn backlog_state(
@@ -861,14 +872,24 @@ impl ApplicationServiceScheduler {
     /// service and clear the counter between two ticks, so the in-process
     /// mirror must never be used as the base value (B43) — otherwise the first
     /// failure after a re-enable immediately disables the service again. The
-    /// mirror is only a fallback when the state read itself fails.
+    /// increment itself is atomic in storage (B49); the mirror is only updated
+    /// for observability, and is the fallback when the counter write fails.
     async fn record_failure(&self, as_id: &str) -> u32 {
-        let cached = self.consecutive_failures.lock().await.get(as_id).copied().unwrap_or(0);
-        let base = self.load_failure_counter(as_id).await.unwrap_or(cached);
-        let count = base.saturating_add(1);
-        self.consecutive_failures.lock().await.insert(as_id.to_string(), count);
-        self.set_scheduler_state(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES, &count.to_string()).await;
-        count
+        match self.manager.increment_state_counter(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES).await {
+            Ok(count) => {
+                let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
+                self.consecutive_failures.lock().await.insert(as_id.to_string(), count);
+                count
+            }
+            Err(error) => {
+                warn!(%error, as_id, "Failed to increment persisted scheduler failure count");
+                let cached = self.consecutive_failures.lock().await.get(as_id).copied().unwrap_or(0);
+                let count = cached.saturating_add(1);
+                self.consecutive_failures.lock().await.insert(as_id.to_string(), count);
+                self.set_scheduler_state(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES, &count.to_string()).await;
+                count
+            }
+        }
     }
 
     /// Clear the counter in memory and, only when it could be stale, in storage.
@@ -931,7 +952,11 @@ impl ApplicationServiceScheduler {
                 );
             }
             Err(error) => {
-                self.locally_disabled.lock().await.insert(as_id.to_string(), (failures, service.updated_ts));
+                let failed_at_ms = current_timestamp_millis();
+                self.locally_disabled
+                    .lock()
+                    .await
+                    .insert(as_id.to_string(), LocallyDisabledEntry { failures, failed_at_ms });
                 warn!(
                     %error,
                     as_id,
@@ -942,8 +967,37 @@ impl ApplicationServiceScheduler {
         }
     }
 
-    async fn locally_disabled_entry(&self, as_id: &str) -> Option<(u32, Option<i64>)> {
+    async fn locally_disabled_entry(&self, as_id: &str) -> Option<LocallyDisabledEntry> {
         self.locally_disabled.lock().await.get(as_id).copied()
+    }
+
+    /// Whether a failed disable write should keep suppressing delivery.
+    ///
+    /// Holds unless the row was updated at or after the failed write (an admin
+    /// action), or the row has no `updated_ts` to compare against. Millisecond
+    /// granularity makes the equality case ambiguous, so it releases: at worst
+    /// one extra delivery attempt is made, never an admin enable is overwritten
+    /// (B48).
+    fn local_disable_holds(failed_at_ms: i64, row_updated_ts: Option<i64>) -> bool {
+        row_updated_ts.is_some_and(|updated_ts| updated_ts < failed_at_ms)
+    }
+
+    /// Forget per-AS state for services that are no longer in the active set.
+    ///
+    /// A row disappears from `get_all_active` when it is unregistered or when
+    /// `is_enabled` was written to `false`, so this covers both. Persisted
+    /// intent (`is_enabled`, the failure counter) still lives in storage, so
+    /// re-registering or re-enabling only costs one read to rebuild the
+    /// in-process mirrors.
+    async fn prune_inactive_service_state(&self, active_services: &[ApplicationService]) {
+        let active_ids: HashSet<&str> = active_services.iter().map(|service| service.as_id.as_str()).collect();
+        self.locally_disabled.lock().await.retain(|as_id, _| active_ids.contains(as_id.as_str()));
+        self.consecutive_failures.lock().await.retain(|as_id, _| active_ids.contains(as_id.as_str()));
+        self.failure_counters_loaded.lock().await.retain(|as_id| active_ids.contains(as_id.as_str()));
+        self.recoverers.lock().await.retain(|as_id, _| active_ids.contains(as_id.as_str()));
+        // `requests_in_flight` 每次投递只写 true/false、从不删除，注销的服务会
+        // 永久留下一条 `false` 记录；与上面几张表一起按活跃集合收敛。
+        self.requests_in_flight.lock().await.retain(|as_id, _| active_ids.contains(as_id.as_str()));
     }
 
     // ── Recoverer (exponential backoff) ─────────────────────────────────
@@ -1262,6 +1316,20 @@ mod tests {
         let rotated = controller.plan_dispatch_order(&services, &statistics, 1);
         assert_eq!(rotated[0].as_id, "beta");
         assert_eq!(rotated[1].as_id, "alpha");
+    }
+
+    #[test]
+    fn test_local_disable_holds_only_until_row_is_touched() {
+        let failed_at = 1_000_i64;
+        // Row untouched since before the failed write: keep suppressing.
+        assert!(ApplicationServiceScheduler::local_disable_holds(failed_at, Some(failed_at - 1)));
+        // Admin update strictly after the failed write releases the block.
+        assert!(!ApplicationServiceScheduler::local_disable_holds(failed_at, Some(failed_at + 1)));
+        // Same-millisecond update is ambiguous; release rather than risk
+        // suppressing an admin enable (B48).
+        assert!(!ApplicationServiceScheduler::local_disable_holds(failed_at, Some(failed_at)));
+        // No timestamp to compare: release.
+        assert!(!ApplicationServiceScheduler::local_disable_holds(failed_at, None));
     }
 
     #[test]

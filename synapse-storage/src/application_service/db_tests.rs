@@ -554,6 +554,47 @@ async fn test_set_state_overwrites_existing() {
 }
 
 #[tokio::test]
+async fn test_increment_state_counter_is_atomic() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = ApplicationServiceStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let as_id = format!("as_test_{suffix}");
+
+    cleanup_with_suffix(&pool, &suffix).await;
+
+    let req = make_registration(
+        &as_id,
+        "http://localhost:9001",
+        &format!("tok_{suffix}"),
+        &format!("hs_{suffix}"),
+        &format!("@bot_{suffix}:t.example.com"),
+    );
+    storage.register(req).await.expect("register should succeed");
+
+    // Missing row starts at 1.
+    assert_eq!(storage.increment_state_counter(&as_id, "counter").await.unwrap(), 1);
+
+    // Concurrent increments must not lose updates (B49): 8 tasks on top of the
+    // existing 1 leave 9.
+    let shared = std::sync::Arc::new(storage.clone());
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let storage = std::sync::Arc::clone(&shared);
+        let as_id = as_id.clone();
+        handles.push(tokio::spawn(async move { storage.increment_state_counter(&as_id, "counter").await }));
+    }
+    for handle in handles {
+        handle.await.expect("increment task should not panic").expect("increment should succeed");
+    }
+
+    let fetched =
+        storage.get_state(&as_id, "counter").await.expect("get_state should succeed").expect("row should exist");
+    assert_eq!(fetched.state_value, "9");
+
+    cleanup_with_suffix(&pool, &suffix).await;
+}
+
+#[tokio::test]
 async fn test_get_all_states_for_as_id() {
     let (_isolated, pool) = test_pool().await;
     let storage = ApplicationServiceStorage::new(&pool);

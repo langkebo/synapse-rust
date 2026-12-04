@@ -22,11 +22,11 @@
 1521 synapse-storage/src/federation_blacklist.rs
 1512 synapse-storage/src/test_mocks/event.rs
 1449 synapse-federation/src/client.rs
+1447 synapse-services/src/application_service/scheduler.rs
 1441 synapse-common/src/server_metrics.rs
 1425 synapse-storage/src/beacon.rs
 1387 synapse-services/src/search_service.rs
 1380 synapse-federation/src/signing.rs
-1379 synapse-services/src/application_service/scheduler.rs
 1379 synapse-services/src/media_service.rs
 1375 synapse-services/src/sync_service/filter.rs
 1355 synapse-storage/src/matrixrtc.rs
@@ -66,6 +66,7 @@
 1111 synapse-web/src/routes/handlers/thread.rs
 1102 synapse-services/src/server_notification_service.rs
 1099 synapse-common/src/crypto.rs
+1098 synapse-storage/src/application_service/db_tests.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
 1075 synapse-web/src/routes/federation/events.rs
@@ -78,7 +79,6 @@
 1067 synapse-e2ee/src/device_keys/storage.rs
 1066 synapse-services/src/retention_service.rs
 1060 synapse-web/src/routes/account_compat.rs
-1057 synapse-storage/src/application_service/db_tests.rs
 1057 synapse-storage/src/friend_room/repository.rs
 1053 synapse-services/src/database_initializer/mod.rs
 1052 synapse-storage/src/user/db_tests.rs
@@ -92,6 +92,7 @@
 1010 synapse-storage/src/worker/tests.rs
 1003 synapse-services/src/widget_service.rs
 998 synapse-services/src/event_notifier.rs
+979 synapse-storage/src/application_service/repository.rs
 979 synapse-storage/src/cas/db_tests.rs
 967 synapse-services/src/telemetry_service.rs
 967 synapse-storage/src/room/db_tests.rs
@@ -102,7 +103,6 @@
 961 synapse-storage/src/privacy.rs
 957 synapse-services/src/refresh_token_service.rs
 954 synapse-storage/src/state_groups.rs
-953 synapse-storage/src/application_service/repository.rs
 953 synapse-storage/src/saml/db_tests.rs
 941 synapse-storage/src/retention.rs
 932 synapse-e2ee/src/key_rotation/service.rs
@@ -173,10 +173,11 @@
 626 synapse-services/src/admin_federation_service.rs
 625 synapse-storage/src/test_mocks/thread.rs
 624 synapse-storage/src/room/api.rs
+623 synapse-services/src/application_service/mod.rs
 623 synapse-services/src/sync_service/types.rs
+623 synapse-storage/src/test_mocks/tests/burn_after_read.rs
 622 synapse-federation/src/event_auth/chain.rs
 619 synapse-storage/src/device/db_tests.rs
-615 synapse-services/src/application_service/mod.rs
 615 synapse-services/src/presence_service.rs
 614 synapse-services/src/relations_service.rs
 612 synapse-services/src/external_service_integration.rs
@@ -185,6 +186,5 @@
 604 synapse-web/src/routes/device.rs
 603 synapse-services/src/application_service/tests.rs
 603 synapse-storage/src/federation_queue.rs
-601 synapse-storage/src/test_mocks/tests/burn_after_read.rs
 601 synapse-web/src/routes/push.rs
 601 synapse-web/src/routes/widget.rs

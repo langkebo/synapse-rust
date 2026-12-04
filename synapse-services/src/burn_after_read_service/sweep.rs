@@ -310,30 +310,40 @@ impl BurnAfterReadService {
     }
 
     /// 管理端可见的死信列表（B36）。只列未进入终态的行。
+    ///
+    /// B40 过滤：`room_id` / `user_id` 精确匹配，`error_contains` 是
+    /// `last_error` 的字面量子串，`after_id` 是 `id` 升序游标。
     pub async fn list_dead_letter_burns(
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        error_contains: Option<&str>,
+        after_id: Option<i64>,
     ) -> ApiResult<Vec<synapse_storage::burn_after_read::BurnPendingRow>> {
         self.storage
-            .list_dead_letter_burns(limit.max(1), room_id)
+            .list_dead_letter_burns(limit.max(1), room_id, user_id, error_contains, after_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter burns", e))
     }
 
     /// 管理端可见的媒体清理死信（B36 / B40）。
     ///
-    /// 先按登记时间取死信 `event_id`，再批量补 `room_id` / `created_at`：
-    /// 运维需要知道死信属于哪个会话、何时登记，才能判断能否安全重放。
-    /// 批量补详情时若登记行已被并发清理，则跳过该行（不影响其余死信）。
+    /// 先按登记时间取死信 `event_id`，再批量补 `room_id` / `user_id` /
+    /// `created_at`：运维需要知道死信属于哪个会话、哪个发送者、何时登记，才能
+    /// 判断能否安全重放。批量补详情时若登记行已被并发清理，则跳过该行
+    /// （不影响其余死信）。
     pub async fn list_dead_letter_media(
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        after_created_at: Option<i64>,
+        after_event_id: Option<&str>,
     ) -> ApiResult<Vec<BurnMediaDeadLetter>> {
         let event_ids = self
             .storage
-            .list_dead_letter_media_events(limit.max(1), room_id)
+            .list_dead_letter_media_events(limit.max(1), room_id, user_id, after_created_at, after_event_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter media", e))?;
         if event_ids.is_empty() {
@@ -352,6 +362,7 @@ impl BurnAfterReadService {
                 details.get(event_id.as_str()).map(|row| BurnMediaDeadLetter {
                     event_id,
                     room_id: row.room_id.clone(),
+                    user_id: row.sender.clone(),
                     created_at: row.created_at,
                 })
             })

@@ -326,28 +326,50 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        error_contains: Option<&str>,
+        after_id: Option<i64>,
     ) -> Result<Vec<crate::burn_after_read::BurnPendingRow>, sqlx::Error> {
         let pending = self.pending.read().await;
-        Ok(pending
+        let mut rows: Vec<_> = pending
             .iter()
-            .filter(|p| p.is_dead_letter && !p.is_processed && room_id.is_none_or(|room| p.room_id == room))
-            .take(limit.max(0) as usize)
+            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .filter(|p| room_id.is_none_or(|room| p.room_id == room))
+            .filter(|p| user_id.is_none_or(|user| p.user_id == user))
+            .filter(|p| {
+                error_contains.is_none_or(|needle| p.last_error.as_deref().is_some_and(|error| error.contains(needle)))
+            })
+            .filter(|p| after_id.is_none_or(|cursor| p.id > cursor))
             .cloned()
-            .collect())
+            .collect();
+        rows.sort_by_key(|row| row.id);
+        rows.truncate(limit.max(0) as usize);
+        Ok(rows)
     }
 
     async fn list_dead_letter_media_events(
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        after_created_at: Option<i64>,
+        after_event_id: Option<&str>,
     ) -> Result<Vec<String>, sqlx::Error> {
         let registry = self.registry.read().await;
-        Ok(registry
+        let mut rows: Vec<_> = registry
             .values()
-            .filter(|r| r.state == "media_purge_failed" && room_id.is_none_or(|room| r.room_id == room))
-            .map(|r| r.event_id.clone())
-            .take(limit.max(0) as usize)
-            .collect())
+            .filter(|r| r.state == "media_purge_failed")
+            .filter(|r| room_id.is_none_or(|room| r.room_id == room))
+            .filter(|r| user_id.is_none_or(|user| r.sender == user))
+            .filter(|r| {
+                after_created_at
+                    .is_none_or(|cursor| (r.created_at, r.event_id.as_str()) > (cursor, after_event_id.unwrap_or("")))
+            })
+            .collect();
+        rows.sort_by(|left, right| {
+            left.created_at.cmp(&right.created_at).then_with(|| left.event_id.cmp(&right.event_id))
+        });
+        Ok(rows.into_iter().take(limit.max(0) as usize).map(|r| r.event_id.clone()).collect())
     }
 
     async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error> {

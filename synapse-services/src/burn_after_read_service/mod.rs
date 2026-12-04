@@ -176,14 +176,16 @@ pub struct BurnEvent {
 /// 管理端可见的媒体清理死信行（B40）。
 ///
 /// 旧实现只返回 `event_id`，运维无法判断死信属于哪个会话、何时登记，
-/// 重放时只能盲选前 N 条。这里补上 `room_id` 与 `created_at`，保持
-/// 「登记时间升序」的原始顺序，便于按会话定位。
+/// 重放时只能盲选前 N 条。这里补上 `room_id`、`user_id` 与 `created_at`，
+/// 保持「登记时间升序」的原始顺序，便于按会话/发送者定位。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BurnMediaDeadLetter {
     /// 焚毁事件 id。
     pub event_id: String,
     /// 事件所属房间 id。
     pub room_id: String,
+    /// 事件发送者 user_id。
+    pub user_id: String,
     /// 焚毁登记时间（毫秒时间戳）。
     pub created_at: i64,
 }

@@ -96,6 +96,9 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
         &self,
         _limit: i64,
         _room_id: Option<&str>,
+        _user_id: Option<&str>,
+        _error_contains: Option<&str>,
+        _after_id: Option<i64>,
     ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         Ok(Vec::new())
     }
@@ -103,6 +106,9 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
         &self,
         _limit: i64,
         _room_id: Option<&str>,
+        _user_id: Option<&str>,
+        _after_created_at: Option<i64>,
+        _after_event_id: Option<&str>,
     ) -> Result<Vec<String>, sqlx::Error> {
         Ok(Vec::new())
     }

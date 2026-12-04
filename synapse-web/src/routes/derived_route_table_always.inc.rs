@@ -4026,7 +4026,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/burn/media/dead-letters", "admin::server")
-            .with_query_params(&["limit", "room_id"]);
+            .with_query_params(&["after_created_at", "after_event_id", "limit", "room_id", "user_id"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -4037,7 +4037,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     {
         let e =
             RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/burn/pending/dead-letters", "admin::server")
-                .with_query_params(&["limit", "room_id"]);
+                .with_query_params(&["after_id", "error", "limit", "room_id", "user_id"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

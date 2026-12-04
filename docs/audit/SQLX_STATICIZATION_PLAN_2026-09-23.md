@@ -2177,7 +2177,10 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1446
+SQLX_CACHE_ENTRIES=1447
+<!-- 2026-12-04（burn B49）: SQLX_CACHE_ENTRIES 1446 → 1447（净 +1）：AS 连续失败计数
+     改为原子 `INSERT … ON CONFLICT DO UPDATE`（`increment_state_counter`），
+     按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步。 -->
 <!-- 2026-12-04（burn B36）: SQLX_CACHE_ENTRIES 1442 → 1446（净 +4）：死信管理出口新增
      `list_dead_letter_burns`、`requeue_dead_letter_burns`、`list_dead_letter_media_events`、
      `requeue_dead_letter_media_events` 四条静态查询，按 `scripts/ci/sqlx_prepare.sh`

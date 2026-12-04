@@ -1874,6 +1874,134 @@ async fn test_appservice_scheduler_persists_disable_after_consecutive_failures()
     assert_eq!(received.len(), 1, "a restarted scheduler must not deliver to a disabled AS");
 }
 
+/// B45：持久化禁用写失败时必须退回进程内兜底（B44）。用触发器让该服务的
+/// `is_enabled = FALSE` 写入报错，验证三点：
+/// 1) 写失败后服务仍在 `application_services`（持久化禁用没生效）；
+/// 2) 下一轮 tick 不会继续向它投递，也不会立刻重试写；
+/// 3) 管理员重新启用（行被 touch）后本地压制自动解除，计数被重置。
+#[tokio::test]
+async fn test_appservice_scheduler_falls_back_to_in_process_disable_when_persist_fails() {
+    let pool = crate::require_test_pool().await;
+
+    let failing_server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(503)).mount(&failing_server).await;
+
+    let manager = create_test_appservice_manager(&pool);
+    let as_id = format!("scheduler-local-fallback-{}-{}", unique_id(), current_timestamp_millis());
+
+    manager
+        .register(RegisterApplicationServiceRequest {
+            as_id: as_id.clone(),
+            url: Some(failing_server.uri()),
+            as_token: format!("as_token_{as_id}"),
+            hs_token: format!("hs_token_{as_id}"),
+            sender: "@bridge:localhost".to_string(),
+            description: Some("local disable fallback bridge".to_string()),
+            is_rate_limited: Some(false),
+            protocols: None,
+            namespaces: Some(json!({
+                "users": [],
+                "aliases": [],
+                "rooms": [{"exclusive": true, "regex": "^!scheduler-fallback.*:localhost$"}]
+            })),
+            api_key: None,
+            config: None,
+        })
+        .await
+        .expect("appservice registration should succeed");
+
+    // 注入一次「禁用写失败」：只拦截该 as_id 的 is_enabled = FALSE 更新，
+    // 管理员把它改回 TRUE 时不拦，便于验证本地压制能正常解除。
+    let function_name = format!("fn_disable_fail_{}", unique_id());
+    let trigger_name = format!("trg_disable_fail_{}", unique_id());
+    sqlx::query(&format!(
+        r#"
+        CREATE FUNCTION {function_name}() RETURNS trigger AS $$
+        BEGIN
+            IF NEW.as_id = '{as_id}' AND NEW.is_enabled = FALSE THEN
+                RAISE EXCEPTION 'injected disable persistence failure';
+            END IF;
+            RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql
+        "#
+    ))
+    .execute(pool.as_ref())
+    .await
+    .expect("disable-failure function should be created");
+    sqlx::query(&format!(
+        "CREATE TRIGGER {trigger_name} BEFORE UPDATE ON application_services \
+         FOR EACH ROW EXECUTE FUNCTION {function_name}()"
+    ))
+    .execute(pool.as_ref())
+    .await
+    .expect("disable-failure trigger should be created");
+
+    // 上一个进程已连续失败 9 次（阈值 10）。
+    manager
+        .set_state(&as_id, "scheduler_consecutive_failures", "9")
+        .await
+        .expect("seeding the persisted failure count should succeed");
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-fallback-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "push over the threshold"}),
+            None,
+        )
+        .await
+        .expect("event enqueue should succeed");
+
+    let scheduler = ApplicationServiceScheduler::new(manager.clone());
+    scheduler.run_once().await.expect("failing scheduler tick should complete");
+
+    let counter = |manager: &Arc<ApplicationServiceManager>| {
+        let manager = manager.clone();
+        let as_id = as_id.clone();
+        async move {
+            manager
+                .get_state(&as_id, "scheduler_consecutive_failures")
+                .await
+                .expect("failure count lookup should succeed")
+                .expect("failure count should be persisted")
+                .state_value
+        }
+    };
+    assert_eq!(counter(&manager).await, "10", "the threshold must still be counted even when the disable write fails");
+
+    let service =
+        manager.get(&as_id).await.expect("service lookup should succeed").expect("service should still exist");
+    assert!(service.is_enabled, "the injected failure must leave the persisted row enabled");
+
+    // 第二轮 tick：本地兜底必须压住投递，不能因为写失败就继续打后端。
+    scheduler.run_once().await.expect("suppressed scheduler tick should complete");
+    let requests = failing_server.received_requests().await.expect("request log should load");
+    assert_eq!(requests.len(), 1, "the local fallback must suppress delivery while the disable write keeps failing");
+
+    // 解除注入，模拟管理员修复并重新启用（行被 touch）。
+    sqlx::query(&format!("DROP TRIGGER IF EXISTS {trigger_name} ON application_services"))
+        .execute(pool.as_ref())
+        .await
+        .expect("disable-failure trigger should be dropped");
+    sqlx::query(&format!("DROP FUNCTION IF EXISTS {function_name}()"))
+        .execute(pool.as_ref())
+        .await
+        .expect("disable-failure function should be dropped");
+    manager
+        .update(&as_id, UpdateApplicationServiceRequest::new().is_enabled(true))
+        .await
+        .expect("admin re-enable should succeed");
+
+    scheduler.run_once().await.expect("post-reenable scheduler tick should complete");
+    let released = counter(&manager).await;
+    assert!(
+        released == "0" || released == "1",
+        "re-enabling must release the local suppression and reset the countdown, got {released}"
+    );
+}
+
 /// L1：连续失败计数必须续接上一个进程写下的值，而不是从 1 重新开始。
 #[tokio::test]
 async fn test_appservice_scheduler_resumes_persisted_failure_count() {

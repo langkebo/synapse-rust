@@ -1129,7 +1129,7 @@ jobs:
           REDIS_URL: redis://localhost:6379
           RUST_BACKTRACE: 1
           RUST_LOG: info
-        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --all-features --locked --test-threads 4 -E 'test(api_auth_routes_tests) | test(api_create_room_auth_tests) | test(api_room_sync_tests) | test(db_schema_smoke_tests_migrated)'
+        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --all-features --locked --test-threads 4 -E 'test(api_auth_routes_tests) | test(api_create_room_auth_tests) | test(api_room_sync_tests) | test(db_schema_smoke_tests_migrated) | test(api_burn_after_read_redaction_tests) | test(burn_media_tests) | test(test_appservice_scheduler_)'
 
   # ──────────────────────────────────────────────────────────
   # Slow Tier — runs on merge to main + weekly schedule, and on demand via the

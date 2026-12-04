@@ -13,11 +13,17 @@ impl BurnAfterReadStorage {
     /// 管理端可见的媒体清理死信（`media_purge_failed` 登记行）。
     ///
     /// 列表只给 `event_id`：运维不需要媒体 URL 就能定位并重放。
-    /// `room_id` 非空时只列该会话的死信。
+    /// B40：`room_id` / `user_id`（`burn_events.sender`）精确过滤，
+    /// `(after_created_at, after_event_id)` 是 `created_at, event_id` 升序的
+    /// 复合游标（`after_event_id` 缺省为空串，可只按时间翻页）。媒体死信只有
+    /// `media_purge_failed` 一个终态，因此没有失败原因维度的过滤。
     pub async fn list_dead_letter_media_events(
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        after_created_at: Option<i64>,
+        after_event_id: Option<&str>,
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar!(
             r"
@@ -25,11 +31,16 @@ impl BurnAfterReadStorage {
             FROM burn_events
             WHERE state = 'media_purge_failed'
               AND ($2::text IS NULL OR room_id = $2)
-            ORDER BY created_at ASC
+              AND ($3::text IS NULL OR sender = $3)
+              AND ($4::bigint IS NULL OR (created_at, event_id) > ($4, COALESCE($5, '')))
+            ORDER BY created_at ASC, event_id ASC
             LIMIT $1
             ",
             limit,
             room_id,
+            user_id,
+            after_created_at,
+            after_event_id,
         )
         .fetch_all(&*self.pool)
         .await

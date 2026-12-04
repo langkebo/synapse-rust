@@ -353,7 +353,7 @@ async fn list_dead_letter_burns_only_returns_unprocessed_dead_letters() {
     }
     let svc = make_service(store.clone());
 
-    let rows = svc.list_dead_letter_burns(100, None).await.unwrap();
+    let rows = svc.list_dead_letter_burns(100, None, None, None, None).await.unwrap();
 
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     assert_eq!(ids, vec![1], "only unprocessed dead-letter rows are visible to operators");
@@ -383,7 +383,7 @@ async fn list_dead_letter_media_includes_room_and_registration_time() {
     }
     let svc = make_service(store.clone());
 
-    let media = svc.list_dead_letter_media(10, None).await.unwrap();
+    let media = svc.list_dead_letter_media(10, None, None, None, None).await.unwrap();
 
     assert_eq!(
         media,
@@ -391,11 +391,13 @@ async fn list_dead_letter_media_includes_room_and_registration_time() {
             BurnMediaDeadLetter {
                 event_id: "$m1:ex.com".into(),
                 room_id: "!a:ex.com".into(),
+                user_id: "@u:ex.com".into(),
                 created_at: 1_700_000_000_000,
             },
             BurnMediaDeadLetter {
                 event_id: "$m2:ex.com".into(),
                 room_id: "!b:ex.com".into(),
+                user_id: "@u:ex.com".into(),
                 created_at: 1_700_000_001_000,
             },
         ],

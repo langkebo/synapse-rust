@@ -277,6 +277,32 @@ impl ApplicationServiceStorage {
         .await
     }
 
+    /// Atomically increment an integer-valued state entry and return the new value.
+    ///
+    /// Counters used to be read-modify-written (`get_state` then `set_state`),
+    /// which drops increments when two ticks overlap or a restart lands between
+    /// the read and the write. Doing the `+1` inside the upsert keeps the
+    /// persisted value authoritative (B49).
+    pub async fn increment_state_counter(&self, as_id: &str, state_key: &str) -> Result<i64, sqlx::Error> {
+        let now = current_timestamp_millis();
+        sqlx::query_scalar!(
+            r#"
+            INSERT INTO application_service_state (as_id, state_key, value, state_value, updated_ts)
+            VALUES ($1, $2, to_jsonb(1::bigint), '1', $3)
+            ON CONFLICT (as_id, state_key) DO UPDATE SET
+                state_value = (COALESCE(application_service_state.state_value, application_service_state.value #>> '{}')::bigint + 1)::text,
+                value = to_jsonb(COALESCE(application_service_state.state_value, application_service_state.value #>> '{}')::bigint + 1),
+                updated_ts = EXCLUDED.updated_ts
+            RETURNING COALESCE(state_value, value #>> '{}')::bigint AS "count!"
+            "#,
+            as_id,
+            state_key,
+            now,
+        )
+        .fetch_one(&*self.pool)
+        .await
+    }
+
     /// See [`get_state`].
     pub async fn get_state(
         &self,

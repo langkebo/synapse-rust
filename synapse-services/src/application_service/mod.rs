@@ -259,6 +259,14 @@ impl ApplicationServiceManager {
             .map_err(|e| ApiError::internal_with_cause("Failed to set state", e))
     }
 
+    /// Atomically increment an integer-valued scheduler counter (B49).
+    pub async fn increment_state_counter(&self, as_id: &str, state_key: &str) -> Result<i64, ApiError> {
+        self.storage
+            .increment_state_counter(as_id, state_key)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to increment state counter", e))
+    }
+
     /// See [`get_state`].
     #[instrument(skip(self))]
     pub async fn get_state(&self, as_id: &str, state_key: &str) -> Result<Option<ApplicationServiceState>, ApiError> {

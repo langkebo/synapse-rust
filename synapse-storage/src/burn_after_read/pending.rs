@@ -218,11 +218,18 @@ impl BurnAfterReadStorage {
     ///
     /// B36：死信行不再被 sweep 扫到，没有这个列表运维就完全看不见它们。
     /// 只返回尚未进入终态（`is_processed = FALSE`）的行——已处理行即使带死信
-    /// 标记也已经是结束态，重放没有意义。`room_id` 非空时只列该会话的死信。
+    /// 标记也已经是结束态，重放没有意义。
+    ///
+    /// B40：`room_id` / `user_id` 精确过滤，`error_contains` 对 `last_error`
+    /// 做子串匹配（`strpos` 而非 `LIKE`，参数里的 `%`/`_` 不会被当成通配符），
+    /// `after_id` 是 `id` 升序的游标（上一页最后一行的 `id`）。
     pub async fn list_dead_letter_burns(
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        error_contains: Option<&str>,
+        after_id: Option<i64>,
     ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         sqlx::query_as!(
             BurnPendingRow,
@@ -232,11 +239,17 @@ impl BurnAfterReadStorage {
             FROM burn_after_read_pending
             WHERE is_dead_letter = TRUE AND is_processed = FALSE
               AND ($2::text IS NULL OR room_id = $2)
+              AND ($3::text IS NULL OR user_id = $3)
+              AND ($4::text IS NULL OR strpos(COALESCE(last_error, ''), $4) > 0)
+              AND ($5::bigint IS NULL OR id > $5)
             ORDER BY id ASC
             LIMIT $1
             ",
             limit,
             room_id,
+            user_id,
+            error_contains,
+            after_id,
         )
         .fetch_all(&*self.pool)
         .await

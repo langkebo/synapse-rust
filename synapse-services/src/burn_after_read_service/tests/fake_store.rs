@@ -318,21 +318,38 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         &self,
         limit: i64,
         room_id: Option<&str>,
+        user_id: Option<&str>,
+        error_contains: Option<&str>,
+        after_id: Option<i64>,
     ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         let s = self.state.lock().expect("fake mutex poisoned");
-        Ok(s.pending_burns
+        let mut rows: Vec<_> = s
+            .pending_burns
             .iter()
-            .filter(|p| p.is_dead_letter && !p.is_processed && room_id.is_none_or(|room| p.room_id == room))
-            .take(limit.max(0) as usize)
+            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .filter(|p| room_id.is_none_or(|room| p.room_id == room))
+            .filter(|p| user_id.is_none_or(|user| p.user_id == user))
+            .filter(|p| {
+                error_contains.is_none_or(|needle| p.last_error.as_deref().is_some_and(|error| error.contains(needle)))
+            })
+            .filter(|p| after_id.is_none_or(|cursor| p.id > cursor))
             .cloned()
-            .collect())
+            .collect();
+        rows.sort_by_key(|row| row.id);
+        rows.truncate(limit.max(0) as usize);
+        Ok(rows)
     }
     async fn list_dead_letter_media_events(
         &self,
         limit: i64,
-        _room_id: Option<&str>,
+        room_id: Option<&str>,
+        user_id: Option<&str>,
+        after_created_at: Option<i64>,
+        after_event_id: Option<&str>,
     ) -> Result<Vec<String>, sqlx::Error> {
         let s = self.state.lock().expect("fake mutex poisoned");
+        // The fake stores only ids, so it cannot honour these filters (storage DB tests cover them).
+        let _ = (room_id, user_id, after_created_at, after_event_id);
         Ok(s.dead_letter_media.iter().take(limit.max(0) as usize).cloned().collect())
     }
     async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error> {

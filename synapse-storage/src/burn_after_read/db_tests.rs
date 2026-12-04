@@ -1,3 +1,4 @@
+mod dead_letter_filters;
 mod pending;
 mod purge;
 mod registry;

@@ -6387,8 +6387,11 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
+        "after_created_at",
+        "after_event_id",
         "limit",
-        "room_id"
+        "room_id",
+        "user_id"
       ]
     },
     {
@@ -6406,8 +6409,11 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
+        "after_id",
+        "error",
         "limit",
-        "room_id"
+        "room_id",
+        "user_id"
       ]
     },
     {

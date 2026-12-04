@@ -81,13 +81,40 @@ pub struct DeadLetterLimitQuery {
     pub limit: Option<i64>,
 }
 
-/// 管理端死信**列表**请求：`limit` 为本页条数，`room_id` 可选按会话过滤。
+/// 管理端焚毁死信**列表**请求（B40）。
+///
+/// 分页用 `id` 升序 keyset：把上一页最后一行的 `id` 作为 `after_id` 传回即可。
 #[derive(Debug, Default, Deserialize)]
-pub struct DeadLetterListQuery {
+pub struct DeadLetterBurnListQuery {
     /// 本次最多返回的条数（默认 100，上限 1000）。
     pub limit: Option<i64>,
     /// 只返回该会话的死信（可选）。
     pub room_id: Option<String>,
+    /// 只返回该用户的死信（可选）。
+    pub user_id: Option<String>,
+    /// 只返回 `last_error` 包含该子串的死信（可选，按字面量匹配）。
+    pub error: Option<String>,
+    /// 游标：只返回 `id > after_id` 的行（可选）。
+    pub after_id: Option<i64>,
+}
+
+/// 管理端媒体死信**列表**请求（B40）。
+///
+/// 分页用 `(created_at, event_id)` 复合 keyset：把上一页最后一行的这两个字段
+/// 分别作为 `after_created_at` / `after_event_id` 传回即可。
+#[derive(Debug, Default, Deserialize)]
+pub struct DeadLetterMediaListQuery {
+    /// 本次最多返回的条数（默认 100，上限 1000）。
+    pub limit: Option<i64>,
+    /// 只返回该会话的死信（可选）。
+    pub room_id: Option<String>,
+    /// 只返回该用户（发送者）的死信（可选）。
+    pub user_id: Option<String>,
+    /// 游标：只返回 `created_at > after_created_at`（或同 `created_at` 且
+    /// `event_id > after_event_id`）的行（可选）。
+    pub after_created_at: Option<i64>,
+    /// 与 `after_created_at` 搭配的复合游标后半段（可选）。
+    pub after_event_id: Option<String>,
 }
 
 /// 管理端手动重放阅后即焚死信行（B31）。
@@ -117,11 +144,23 @@ pub async fn replay_dead_letter_burns(
 pub async fn list_dead_letter_burns(
     _admin: AdminUser,
     State(state): State<AppState>,
-    Query(query): Query<DeadLetterListQuery>,
+    Query(query): Query<DeadLetterBurnListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let rows =
-        state.services.extensions.burn_after_read.list_dead_letter_burns(limit, query.room_id.as_deref()).await?;
+    // 负数游标没有意义：当作「从头开始」，避免非法输入让 SQL 少返回一页。
+    let after_id = query.after_id.filter(|v| *v >= 0);
+    let rows = state
+        .services
+        .extensions
+        .burn_after_read
+        .list_dead_letter_burns(
+            limit,
+            query.room_id.as_deref(),
+            query.user_id.as_deref(),
+            query.error.as_deref(),
+            after_id,
+        )
+        .await?;
     let dead_letters: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -142,24 +181,37 @@ pub async fn list_dead_letter_burns(
 
 /// 管理端查询媒体清理死信（B36 / B40）。
 ///
-/// 每行带 `room_id` 与 `created_at`，运维可定位死信所属会话与登记时间；
-/// 登记行已被并发清理的死信不再出现在列表中。
+/// 每行带 `room_id`、`user_id` 与 `created_at`，运维可定位死信所属会话、
+/// 发送者与登记时间；登记行已被并发清理的死信不再出现在列表中。
 ///
 /// GET /_synapse/admin/v1/burn/media/dead-letters
 pub async fn list_dead_letter_media(
     _admin: AdminUser,
     State(state): State<AppState>,
-    Query(query): Query<DeadLetterListQuery>,
+    Query(query): Query<DeadLetterMediaListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let rows =
-        state.services.extensions.burn_after_read.list_dead_letter_media(limit, query.room_id.as_deref()).await?;
+    // 负数游标过滤掉，避免非法输入导致分页从负数区间开始。
+    let after_created_at = query.after_created_at.filter(|v| *v >= 0);
+    let rows = state
+        .services
+        .extensions
+        .burn_after_read
+        .list_dead_letter_media(
+            limit,
+            query.room_id.as_deref(),
+            query.user_id.as_deref(),
+            after_created_at,
+            query.after_event_id.as_deref(),
+        )
+        .await?;
     let dead_letters: Vec<Value> = rows
         .iter()
         .map(|r| {
             json!({
                 "event_id": r.event_id,
                 "room_id": r.room_id,
+                "user_id": r.user_id,
                 "created_at": r.created_at,
             })
         })
