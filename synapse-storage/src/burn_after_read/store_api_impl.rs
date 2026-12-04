@@ -32,7 +32,7 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.schedule_burn(user_id, room_id, event_id, delete_ts).await
     }
 
-    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {
+    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<bool, sqlx::Error> {
         self.cancel_burn(user_id, room_id, event_id).await
     }
 

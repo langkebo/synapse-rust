@@ -70,10 +70,16 @@ impl BurnAfterReadService {
         // 准入单一真源：取消与登记、标记共用同一判定，不在 handler 层重复。
         self.ensure_burn_eligible(room_id, user_id).await?;
 
-        self.storage
+        // B35：更新 0 行（消息不存在 / 已取消 / 已处理）不能再返回成功，
+        // 否则客户端会以为取消失效的消息已经作废。
+        let cancelled = self
+            .storage
             .cancel_burn(user_id, room_id, event_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to cancel burn", e))?;
+        if !cancelled {
+            return Err(synapse_common::ApiError::not_found("Burn entry not found or already processed"));
+        }
 
         Ok(())
     }

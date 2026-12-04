@@ -238,8 +238,9 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
         event_id: &str,
         delete_ts: i64,
     ) -> Result<BurnPendingRow, sqlx::Error>;
-    /// See [`cancel_burn`].
-    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error>;
+    /// See [`cancel_burn`]. Returns `true` only when an unprocessed row was
+    /// actually cancelled (B35).
+    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<bool, sqlx::Error>;
     /// See [`get_pending_burns`].
     async fn get_pending_burns(&self, user_id: &str, room_id: &str) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
     /// Rows already processed by the sweep whose `delete_ts` is at or after

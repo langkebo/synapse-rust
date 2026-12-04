@@ -51,8 +51,8 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
             is_dead_letter: false,
         })
     }
-    async fn cancel_burn(&self, _u: &str, _r: &str, _e: &str) -> Result<(), sqlx::Error> {
-        Ok(())
+    async fn cancel_burn(&self, _u: &str, _r: &str, _e: &str) -> Result<bool, sqlx::Error> {
+        Ok(true)
     }
     async fn get_pending_burns(&self, _u: &str, _r: &str) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         Ok(Vec::new())

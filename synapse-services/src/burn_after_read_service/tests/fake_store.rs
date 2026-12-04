@@ -17,6 +17,8 @@ pub(super) struct FakeBurnStoreState {
     pub(super) set_settings_calls: Vec<(String, String, bool, i64)>,
     pub(super) schedule_burn_calls: Vec<(String, String, String, i64)>,
     pub(super) cancel_burn_calls: Vec<(String, String, String)>,
+    /// B35：`cancel_burn` 的返回值（是否真的更新到一行），默认 true。
+    pub(super) cancel_burn_result: bool,
     pub(super) mark_processed_calls: Vec<i64>,
     pub(super) increment_retry_count_calls: Vec<(Vec<i64>, String)>,
     pub(super) mark_dead_letter_calls: Vec<Vec<i64>>,
@@ -71,6 +73,7 @@ impl Default for FakeBurnStoreState {
             set_settings_calls: Vec::new(),
             schedule_burn_calls: Vec::new(),
             cancel_burn_calls: Vec::new(),
+            cancel_burn_result: true,
             mark_processed_calls: Vec::new(),
             increment_retry_count_calls: Vec::new(),
             mark_dead_letter_calls: Vec::new(),
@@ -206,13 +209,10 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             is_dead_letter: false,
         })
     }
-    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {
-        self.state.lock().expect("fake mutex poisoned").cancel_burn_calls.push((
-            user_id.into(),
-            room_id.into(),
-            event_id.into(),
-        ));
-        Ok(())
+    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<bool, sqlx::Error> {
+        let mut state = self.state.lock().expect("fake mutex poisoned");
+        state.cancel_burn_calls.push((user_id.into(), room_id.into(), event_id.into()));
+        Ok(state.cancel_burn_result)
     }
     async fn get_pending_burns(&self, _u: &str, _r: &str) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         Ok(self.state.lock().expect("fake mutex poisoned").pending_burns.clone())

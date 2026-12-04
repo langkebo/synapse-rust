@@ -35,8 +35,11 @@ impl BurnAfterReadStorage {
     }
 
     /// See [`cancel_burn`].
-    pub async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!(
+    ///
+    /// 返回 `true` 表示确实取消了一条未处理行；`false` 表示没有匹配行
+    /// （消息不存在、已取消或已处理），调用方应据此返回 404 而不是假成功（B35）。
+    pub async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query!(
             r"
             UPDATE burn_after_read_pending
             SET is_processed = TRUE
@@ -49,7 +52,7 @@ impl BurnAfterReadStorage {
         .execute(&*self.pool)
         .await?;
 
-        Ok(())
+        Ok(result.rows_affected() > 0)
     }
 
     /// See [`get_pending_burns`].

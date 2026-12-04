@@ -109,6 +109,21 @@ async fn cancel_burn_calls_storage_cancel_burn() {
     assert_eq!(calls[0].2, "$event:ex.com");
 }
 
+/// B35：0 行更新（消息不存在 / 已取消 / 已处理）必须返回 404，而不是假成功。
+#[tokio::test]
+async fn cancel_burn_without_a_matching_row_returns_not_found() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").cancel_burn_result = false;
+    let svc = make_service(store);
+
+    let err = svc
+        .cancel_burn("@alice:ex.com", "!room:ex.com", "$event:ex.com")
+        .await
+        .expect_err("a no-op cancel must not report success");
+
+    assert_eq!(err.kind, synapse_common::ApiErrorKind::NotFound);
+}
+
 #[tokio::test]
 async fn schedule_burn_passes_now_plus_burn_after_as_delete_ts() {
     let store = Arc::new(FakeBurnStore::new());
