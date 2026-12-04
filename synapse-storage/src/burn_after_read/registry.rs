@@ -3,8 +3,11 @@ use synapse_common::current_timestamp_millis;
 
 /// States a burn event may move through. Anything else is rejected so a typo
 /// cannot silently strand a registry row. `cancelled` is written when the room
-/// stops being eligible before the burn could run (B15).
-const BURN_EVENT_STATES: &[&str] = &["sent", "pending", "redacting", "redacted", "media_purged", "cancelled"];
+/// stops being eligible before the burn could run (B15). `media_purge_failed`
+/// is the media-cleanup dead-letter state for entries that could not be retried
+/// because the in-memory retry table hit its cap (B33).
+const BURN_EVENT_STATES: &[&str] =
+    &["sent", "pending", "redacting", "redacted", "media_purged", "media_purge_failed", "cancelled"];
 
 /// Maximum redaction attempts before a job is parked as `failed`.
 const BURN_REDACTION_MAX_RETRY: i32 = 5;
@@ -449,6 +452,8 @@ impl BurnAfterReadStorage {
     ///   发生；事件本身仍在房间里，文件引用由事件图承担。
     /// * `cancelled` 是房间失格后的纯 bookkeeping，撤回已放弃。
     /// * `media_purged` 的媒体行本来就在清理成功后删除，守卫恒为真。
+    /// * `media_purge_failed` 是 B33 的媒体清理死信（退避表容量耗尽），保留到
+    ///   保留期结束供人工补偿，之后与登记行一起清理。
     ///
     /// 这些行过保留期后若不清理，其媒体登记会一直挡住 `NOT EXISTS` 条件，导致
     /// 登记表随历史消息无限增长。仍在倒计时的消息 `created_at` 必然晚于保留期，
@@ -460,7 +465,7 @@ impl BurnAfterReadStorage {
                 SELECT e.event_id
                 FROM burn_events e
                 WHERE e.created_at < $1
-                  AND e.state IN ('sent', 'redacted', 'media_purged', 'cancelled')
+                  AND e.state IN ('sent', 'redacted', 'media_purged', 'media_purge_failed', 'cancelled')
                   AND (
                       e.state <> 'redacted'
                       OR NOT EXISTS (

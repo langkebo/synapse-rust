@@ -6,6 +6,13 @@
 
 use super::*;
 
+/// 媒体退避表（进程内存）的容量上限（B33）。
+///
+/// 退避表只为「下一轮再试」服务，不能随失败事件无限增长。达到上限后，新失败
+/// 的事件直接转 `media_purge_failed` 死信（登记表终态，保留期内可人工补偿），
+/// 而不是继续往内存里塞条目。
+const MEDIA_RETRY_MAX_ENTRIES: usize = 10_000;
+
 /// 单次媒体清理的结果。
 ///
 /// B23：文件是逐个删除的，一次事件里可能「删掉了一部分、另一部分失败」。
@@ -39,15 +46,42 @@ impl BurnAfterReadService {
     }
 
     /// 记录一次媒体清理失败并写入退避窗口。
-    fn record_media_retry_failure(&self, event_id: &str, now_ms: i64) {
-        let mut guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let attempts = guard.get(event_id).map_or(1, |state| state.attempts.saturating_add(1));
-        let backoff_ms = self.media_retry_backoff_ms(attempts);
-        guard.insert(
-            event_id.to_owned(),
-            MediaRetryState { attempts, next_attempt_ts: now_ms.saturating_add(backoff_ms) },
-        );
-        ::tracing::warn!(event_id, attempts, backoff_ms, "焚毁媒体清理失败，进入指数退避");
+    ///
+    /// B33：退避表是进程内存结构，必须有上限；容量耗尽时把新失败事件写成
+    /// `media_purge_failed` 死信，避免无界增长，也让漏删有据可查。
+    async fn record_media_retry_failure(&self, event_id: &str, now_ms: i64) {
+        self.record_media_retry_failure_with_cap(event_id, now_ms, MEDIA_RETRY_MAX_ENTRIES).await;
+    }
+
+    pub(super) async fn record_media_retry_failure_with_cap(&self, event_id: &str, now_ms: i64, cap: usize) {
+        let mut backoff = None;
+        {
+            let mut guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            // 先清掉已过退避窗口的条目：它们下一轮本来就会被重新扫描，
+            // 不应长期占用容量。
+            guard.retain(|_, state| state.next_attempt_ts > now_ms);
+            if !guard.contains_key(event_id) && guard.len() >= cap {
+                // 容量耗尽：不插入，落到下面的死信分支。
+            } else {
+                let attempts = guard.get(event_id).map_or(1, |state| state.attempts.saturating_add(1));
+                let backoff_ms = self.media_retry_backoff_ms(attempts);
+                guard.insert(
+                    event_id.to_owned(),
+                    MediaRetryState { attempts, next_attempt_ts: now_ms.saturating_add(backoff_ms) },
+                );
+                backoff = Some((attempts, backoff_ms));
+            }
+        }
+
+        if let Some((attempts, backoff_ms)) = backoff {
+            ::tracing::warn!(event_id, attempts, backoff_ms, "焚毁媒体清理失败，进入指数退避");
+            return;
+        }
+
+        ::tracing::error!(event_id, cap, "焚毁媒体退避表已达容量上限，转 media_purge_failed 死信");
+        if let Err(e) = self.storage.set_burn_event_state(event_id, "media_purge_failed").await {
+            ::tracing::error!(error = %e, event_id, "无法写入媒体清理死信状态，下一轮仍会重试");
+        }
     }
 
     /// 媒体清理成功（或已无媒体）后清除退避记录。
@@ -158,7 +192,7 @@ impl BurnAfterReadService {
             match self.purge_event_media_outcome(&event_id).await {
                 Ok(outcome) if outcome.failed => {
                     // B23：部分文件删除失败不能记 success；登记已保留，退避后再试。
-                    self.record_media_retry_failure(&event_id, now_ms);
+                    self.record_media_retry_failure(&event_id, now_ms).await;
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
                         metrics.burn.record_media_purge("failure");
                     }
@@ -171,7 +205,7 @@ impl BurnAfterReadService {
                     }
                 }
                 Err(e) => {
-                    self.record_media_retry_failure(&event_id, now_ms);
+                    self.record_media_retry_failure(&event_id, now_ms).await;
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
                         metrics.burn.record_media_purge("failure");
                     }

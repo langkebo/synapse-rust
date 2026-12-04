@@ -101,6 +101,30 @@ async fn expired_backoff_retries_and_success_clears_the_entry() {
     assert!(s.burn_event_states.iter().any(|(id, state)| id == "$e1:ex.com" && state == "media_purged"));
 }
 
+/// B33：内存退避表达到容量上限时，新失败事件必须转成登记表死信，
+/// 既不能无界增长，也不能被下一轮无限重试。
+#[tokio::test]
+async fn media_retry_table_cap_turns_new_failures_into_dead_letters() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+
+    svc.record_media_retry_failure_with_cap("$e1:ex.com", 1_000, 1).await;
+    // $e1 仍在退避窗口内、占满容量；$e2 应转死信而不是入表。
+    svc.record_media_retry_failure_with_cap("$e2:ex.com", 1_000, 1).await;
+
+    let retry = svc.media_retry.lock().expect("mutex poisoned");
+    assert!(retry.contains_key("$e1:ex.com"));
+    assert!(!retry.contains_key("$e2:ex.com"), "over-cap entries must not grow the in-memory table");
+    drop(retry);
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert_eq!(
+        s.burn_event_states,
+        vec![("$e2:ex.com".to_string(), "media_purge_failed".to_string())],
+        "over-cap failures must be parked as a durable dead letter"
+    );
+}
+
 #[test]
 fn media_backoff_grows_exponentially_and_is_capped() {
     let svc = make_service(Arc::new(FakeBurnStore::new()));

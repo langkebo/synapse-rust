@@ -119,12 +119,14 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         Ok(row)
     }
 
-    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {
+    async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<bool, sqlx::Error> {
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut().filter(|p| p.user_id == user_id && p.room_id == room_id && p.event_id == event_id) {
-            p.is_processed = true;
+        let mut cancelled = false;
+        for p in pending.iter_mut().filter(|p| p.event_id == event_id) {
+            cancelled |= !p.is_processed && p.user_id == user_id && p.room_id == room_id;
+            p.is_processed |= p.user_id == user_id && p.room_id == room_id;
         }
-        Ok(())
+        Ok(cancelled)
     }
 
     async fn get_pending_burns(
@@ -541,13 +543,11 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     }
     async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let (media, mut registry) = (self.media.read().await, self.registry.write().await);
+        let keep = |s: &str| matches!(s, "sent" | "redacted" | "media_purged" | "media_purge_failed" | "cancelled");
         let victims: Vec<String> = registry
             .values()
-            .filter(|row| {
-                row.created_at < cutoff_ts
-                    && matches!(row.state.as_str(), "sent" | "redacted" | "media_purged" | "cancelled")
-                    && (row.state != "redacted" || !media.iter().any(|m| m.event_id == row.event_id))
-            })
+            .filter(|row| row.created_at < cutoff_ts && keep(&row.state))
+            .filter(|row| row.state != "redacted" || !media.iter().any(|m| m.event_id == row.event_id))
             .take(limit as usize)
             .map(|row| row.event_id.clone())
             .collect();
