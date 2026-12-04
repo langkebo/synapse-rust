@@ -456,26 +456,30 @@ impl FriendRoomService {
             return Err(FriendRoomError::NotFound(format!("User {friend_id} is not in your friend list")));
         }
 
-        // B20：先枚举两人之间的**全部** DM 房间（删除好友后好友列表里已无该
-        // 条目，且同一对用户可能留下多个直聊房间），删除成功后逐个撤销本人
-        // 的好友证明，避免跨服阅后即焚继续把两人当成好友。
-        let dm_room_ids = self.list_dm_room_ids(user_id, friend_id).await.unwrap_or_else(|e| {
-            tracing::warn!(
-                user_id = %user_id,
-                friend_id = %friend_id,
-                error = %e,
-                "enumerate DM rooms before removing friend failed (non-fatal)"
-            );
-            Vec::new()
-        });
+        // B20/B34：先枚举两人之间的**全部** DM 房间（删除好友后好友列表里已无该
+        // 条目，且同一对用户可能留下多个直聊房间），并先撤销本人写下的好友证明。
+        // 撤销失败时整体失败、好友仍在列表里，客户端可以重试；若先删好友再
+        // best-effort 撤销，失败后重试只会得到 NotFound，证明将永久有效，
+        // 跨服阅后即焚会继续把两人当成好友（隐私泄漏）。
+        let dm_room_ids = self.list_dm_room_ids(user_id, friend_id).await?;
+        for room_id in &dm_room_ids {
+            match self.revoke_friendship_proof(room_id, user_id).await {
+                Ok(()) => {}
+                // 房间已被删除时没有可撤销的证明，不因此阻塞删好友。
+                Err(FriendRoomError::NotFound(_)) => {
+                    tracing::warn!(
+                        room_id = %room_id,
+                        user_id = %user_id,
+                        "DM room missing; skip friendship proof revocation"
+                    );
+                }
+                Err(e) => return Err(e),
+            }
+        }
 
         self.update_friend_list(user_id, &friend_room, friend_id, "remove", None).await?;
         let _ = self.presence_storage.remove_subscription(user_id, friend_id).await;
         let _ = self.presence_storage.remove_subscription(friend_id, user_id).await;
-
-        for room_id in dm_room_ids {
-            self.revoke_friendship_proof_best_effort(&room_id, user_id).await;
-        }
 
         Ok(())
     }

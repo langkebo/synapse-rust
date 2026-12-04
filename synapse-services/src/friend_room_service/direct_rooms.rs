@@ -366,18 +366,6 @@ impl FriendRoomService {
         Ok(())
     }
 
-    /// 好友证明撤销的 best-effort 包装：失败只告警，不影响删除好友主流程。
-    pub(crate) async fn revoke_friendship_proof_best_effort(&self, room_id: &str, user_id: &str) {
-        if let Err(e) = self.revoke_friendship_proof(room_id, user_id).await {
-            tracing::warn!(
-                room_id = %room_id,
-                user_id = %user_id,
-                error = %e,
-                "revoke_friendship_proof failed (non-fatal)"
-            );
-        }
-    }
-
     /// B20：枚举两名用户之间的**全部** DM 房间（去重）。
     pub(crate) async fn list_dm_room_ids(
         &self,
