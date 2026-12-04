@@ -26,6 +26,7 @@
 1425 synapse-storage/src/beacon.rs
 1387 synapse-services/src/search_service.rs
 1380 synapse-federation/src/signing.rs
+1379 synapse-services/src/application_service/scheduler.rs
 1379 synapse-services/src/media_service.rs
 1375 synapse-services/src/sync_service/filter.rs
 1355 synapse-storage/src/matrixrtc.rs
@@ -34,7 +35,6 @@
 1316 synapse-e2ee/src/backup/service.rs
 1312 synapse-e2ee/src/crypto/aes.rs
 1297 synapse-storage/src/threepid.rs
-1288 synapse-services/src/application_service/scheduler.rs
 1276 synapse-services/src/client_push_service.rs
 1274 synapse-cache/src/manager.rs
 1269 synapse-storage/src/space/repository.rs
@@ -176,13 +176,14 @@
 623 synapse-services/src/sync_service/types.rs
 622 synapse-federation/src/event_auth/chain.rs
 619 synapse-storage/src/device/db_tests.rs
+615 synapse-services/src/application_service/mod.rs
 615 synapse-services/src/presence_service.rs
 614 synapse-services/src/relations_service.rs
+612 synapse-services/src/external_service_integration.rs
 608 synapse-services/src/room/summary/service.rs
 604 synapse-e2ee/src/cross_signing/storage.rs
 604 synapse-web/src/routes/device.rs
 603 synapse-services/src/application_service/tests.rs
-603 synapse-services/src/external_service_integration.rs
 603 synapse-storage/src/federation_queue.rs
 601 synapse-web/src/routes/push.rs
 601 synapse-web/src/routes/widget.rs

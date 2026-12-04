@@ -441,11 +441,20 @@ impl ExternalServiceIntegration {
         as_id: &str,
         request: UpdateApplicationServiceRequest,
     ) -> Result<ApplicationService, ApiError> {
-        self.storage
+        let service = self
+            .storage
             .update(as_id, &request)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to update service", e))?
-            .ok_or_else(|| ApiError::not_found("Service not found"))
+            .ok_or_else(|| ApiError::not_found("Service not found"))?;
+
+        // B43: an explicit enable must start the scheduler failure countdown
+        // from zero, otherwise the first failure re-disables the service.
+        if request.is_enabled == Some(true) {
+            crate::application_service::reset_scheduler_failure_counter(&self.storage, as_id).await;
+        }
+
+        Ok(service)
     }
 
     /// See [`list_external_services`].

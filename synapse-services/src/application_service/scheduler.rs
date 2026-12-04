@@ -22,8 +22,10 @@ use tokio::sync::Mutex;
 use tokio::time::MissedTickBehavior;
 use tracing::{debug, info, warn};
 
-use crate::application_service::ApplicationServiceManager;
+use crate::application_service::{ApplicationServiceManager, UpdateApplicationServiceRequest};
 use crate::error::ServiceError;
+
+use super::transaction::APPSERVICE_STATE_DELIVERY_DISABLED_REASON;
 
 /// Maximum events per transaction (Synapse default: 100).
 const MAX_EVENTS_PER_TRANSACTION: usize = 100;
@@ -75,6 +77,9 @@ pub(crate) const SCHEDULER_STATE_TOTAL_BACKOFF_COUNT: &str = "scheduler_total_ba
 pub(crate) const SCHEDULER_STATE_TOTAL_CAPACITY_LIMITED_COUNT: &str = "scheduler_total_capacity_limited_count";
 /// Constant `SCHEDULER_STATE_TOTAL_IN_FLIGHT_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_IN_FLIGHT_COUNT: &str = "scheduler_total_in_flight_count";
+/// Persisted per-AS consecutive failure count, so a restart resumes the
+/// disable-after-N countdown instead of silently zeroing it.
+pub(crate) const SCHEDULER_STATE_CONSECUTIVE_FAILURES: &str = "scheduler_consecutive_failures";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum DispatchPriority {
@@ -98,7 +103,6 @@ enum SchedulerResult {
     Backoff,
     CapacityLimited,
     InFlight,
-    Disabled,
     Failed,
 }
 
@@ -110,7 +114,6 @@ impl SchedulerResult {
             Self::Backoff => "backoff",
             Self::CapacityLimited => "capacity_limited",
             Self::InFlight => "in_flight",
-            Self::Disabled => "disabled",
             Self::Failed => "failed",
         }
     }
@@ -124,7 +127,6 @@ enum TransactionState {
     RetryBackoff,
     InFlight,
     CapacityLimited,
-    Disabled,
 }
 
 impl TransactionState {
@@ -136,7 +138,6 @@ impl TransactionState {
             Self::RetryBackoff => "retry_backoff",
             Self::InFlight => "in_flight",
             Self::CapacityLimited => "capacity_limited",
-            Self::Disabled => "disabled",
         }
     }
 }
@@ -298,6 +299,10 @@ impl Recoverer {
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
+/// Failure count plus the row `updated_ts` observed when a local-only disable
+/// was recorded, used to release the block after an admin update.
+type LocallyDisabledEntry = (u32, Option<i64>);
+
 /// Schedules automatic event delivery for all active application services.
 ///
 /// Call [`ApplicationServiceScheduler::start`] once during server startup.
@@ -307,7 +312,8 @@ impl Recoverer {
 /// Features:
 /// - Per-AS concurrency control (one delivery at a time per service).
 /// - Exponential-backoff recovery on delivery failure.
-/// - Automatic disable after `MAX_CONSECUTIVE_RETRIES` consecutive failures.
+/// - Automatic disable after `MAX_CONSECUTIVE_RETRIES` consecutive failures,
+///   persisted on the application service row so it survives restarts.
 pub struct ApplicationServiceScheduler {
     manager: Arc<ApplicationServiceManager>,
     controller: TransactionController,
@@ -315,14 +321,22 @@ pub struct ApplicationServiceScheduler {
     /// Per-AS concurrency guard: true while a delivery is in flight.
     requests_in_flight: Mutex<HashMap<String, bool>>,
 
-    /// Per-AS consecutive failure counter (for disable-after-N logic).
+    /// Per-AS consecutive failure counter (mirrored to
+    /// [`SCHEDULER_STATE_CONSECUTIVE_FAILURES`] so restarts resume the count).
     consecutive_failures: Mutex<HashMap<String, u32>>,
+
+    /// AS ids whose persisted failure counter has been reconciled by this
+    /// process. Keeps the lazy load to one read per service per process.
+    failure_counters_loaded: Mutex<HashSet<String>>,
+
+    /// B44 fallback: AS ids this process has taken out of delivery rotation
+    /// because persisting `is_enabled = false` failed. Maps the service id to
+    /// its failure count and the row `updated_ts` observed when the write
+    /// failed, so an admin update can release the local block.
+    locally_disabled: Mutex<HashMap<String, LocallyDisabledEntry>>,
 
     /// Per-AS exponential-backoff recoverer.
     recoverers: Mutex<HashMap<String, Recoverer>>,
-
-    /// Per-AS disabled flag (disabled after too many consecutive failures).
-    disabled: Mutex<HashMap<String, bool>>,
 
     /// Per-AS round-robin cursor used when multiple services are ready.
     dispatch_cursor: Mutex<usize>,
@@ -408,8 +422,9 @@ impl ApplicationServiceScheduler {
             controller: TransactionController,
             requests_in_flight: Mutex::new(HashMap::new()),
             consecutive_failures: Mutex::new(HashMap::new()),
+            failure_counters_loaded: Mutex::new(HashSet::new()),
+            locally_disabled: Mutex::new(HashMap::new()),
             recoverers: Mutex::new(HashMap::new()),
-            disabled: Mutex::new(HashMap::new()),
             dispatch_cursor: Mutex::new(0),
             max_events_per_txn: max_events_per_txn.max(1),
             tick_interval_ms: tick_interval_ms.max(1),
@@ -506,11 +521,27 @@ impl ApplicationServiceScheduler {
 
             let observed = self.observe_candidate(candidate).await?;
 
-            // Skip disabled services.
-            if self.is_disabled(&service.as_id).await {
-                self.record_scheduler_observation(&service.as_id, observed, SchedulerResult::Disabled, None, None)
-                    .await;
-                continue;
+            // B44: when the persisted disable write failed, `get_all_active`
+            // still returns the service. Keep it out of rotation and retry the
+            // write on the recoverer backoff instead of re-delivering on every
+            // tick.
+            if let Some((failures, row_updated_ts)) = self.locally_disabled_entry(&service.as_id).await {
+                if service.updated_ts != row_updated_ts {
+                    // An admin touched the row after the failed disable (for
+                    // example re-enabled or fixed it): drop the local block,
+                    // reset the countdown and resume delivery from a clean
+                    // backoff.
+                    self.locally_disabled.lock().await.remove(&service.as_id);
+                    self.recoverer_record_success(&service.as_id).await;
+                    self.reset_consecutive_failures(&service.as_id).await;
+                } else {
+                    if self.is_recoverer_ready(&service.as_id).await {
+                        self.disable_service(service, failures).await;
+                    }
+                    self.record_scheduler_observation(&service.as_id, observed, SchedulerResult::Backoff, None, None)
+                        .await;
+                    continue;
+                }
             }
 
             // Concurrency guard: only one delivery at a time per AS.
@@ -613,12 +644,7 @@ impl ApplicationServiceScheduler {
                     .await;
 
                     if failures >= MAX_CONSECUTIVE_RETRIES {
-                        warn!(
-                            as_id = %service.as_id,
-                            max_retries = MAX_CONSECUTIVE_RETRIES,
-                            "Disabling AS after consecutive failures"
-                        );
-                        self.set_disabled(&service.as_id, true).await;
+                        self.disable_service(service, failures).await;
                     }
                 }
             }
@@ -755,7 +781,7 @@ impl ApplicationServiceScheduler {
             SchedulerResult::InFlight => {
                 self.increment_scheduler_counter(as_id, SCHEDULER_STATE_TOTAL_IN_FLIGHT_COUNT).await;
             }
-            SchedulerResult::Idle | SchedulerResult::Disabled => {}
+            SchedulerResult::Idle => {}
         }
     }
 
@@ -796,7 +822,6 @@ impl ApplicationServiceScheduler {
 
     fn transaction_state(result: SchedulerResult, observed: &DispatchCandidate) -> TransactionState {
         match result {
-            SchedulerResult::Disabled => TransactionState::Disabled,
             SchedulerResult::InFlight => TransactionState::InFlight,
             SchedulerResult::Backoff => TransactionState::RetryBackoff,
             SchedulerResult::CapacityLimited => TransactionState::CapacityLimited,
@@ -828,31 +853,97 @@ impl ApplicationServiceScheduler {
         }
     }
 
-    // ── Disabled tracking ───────────────────────────────────────────────
+    // ── Failure tracking + disabling ────────────────────────────────────
 
-    async fn is_disabled(&self, as_id: &str) -> bool {
-        self.disabled.lock().await.get(as_id).copied().unwrap_or(false)
+    /// Increment and persist the per-AS consecutive failure counter.
+    ///
+    /// The persisted value is the source of truth: an admin can re-enable a
+    /// service and clear the counter between two ticks, so the in-process
+    /// mirror must never be used as the base value (B43) — otherwise the first
+    /// failure after a re-enable immediately disables the service again. The
+    /// mirror is only a fallback when the state read itself fails.
+    async fn record_failure(&self, as_id: &str) -> u32 {
+        let cached = self.consecutive_failures.lock().await.get(as_id).copied().unwrap_or(0);
+        let base = self.load_failure_counter(as_id).await.unwrap_or(cached);
+        let count = base.saturating_add(1);
+        self.consecutive_failures.lock().await.insert(as_id.to_string(), count);
+        self.set_scheduler_state(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES, &count.to_string()).await;
+        count
     }
 
-    async fn set_disabled(&self, as_id: &str, disabled: bool) {
-        if disabled {
-            self.disabled.lock().await.insert(as_id.to_string(), true);
-        } else {
-            self.disabled.lock().await.remove(as_id);
+    /// Clear the counter in memory and, only when it could be stale, in storage.
+    ///
+    /// A service that never failed costs no write per tick; a service that just
+    /// recovered costs exactly one. The first success after a restart also
+    /// clears a counter left behind by the previous process.
+    async fn reset_consecutive_failures(&self, as_id: &str) {
+        let was_failing = self.consecutive_failures.lock().await.remove(as_id).is_some();
+        let first_touch = self.failure_counters_loaded.lock().await.insert(as_id.to_string());
+        if !was_failing && !first_touch {
+            return;
+        }
+
+        let persisted = if was_failing { Some(1) } else { self.load_failure_counter(as_id).await };
+        if persisted.is_some_and(|count| count > 0) {
+            self.set_scheduler_state(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES, "0").await;
         }
     }
 
-    // ── Failure tracking ────────────────────────────────────────────────
-
-    async fn record_failure(&self, as_id: &str) -> u32 {
-        let mut map = self.consecutive_failures.lock().await;
-        let count = map.entry(as_id.to_string()).or_insert(0);
-        *count += 1;
-        *count
+    /// Read the persisted counter, marking the service as reconciled.
+    ///
+    /// Returns `None` when the state read fails, so callers fall back to their
+    /// in-process value instead of silently resetting the countdown.
+    async fn load_failure_counter(&self, as_id: &str) -> Option<u32> {
+        self.failure_counters_loaded.lock().await.insert(as_id.to_string());
+        match self.manager.get_state(as_id, SCHEDULER_STATE_CONSECUTIVE_FAILURES).await {
+            Ok(Some(state)) => Some(state.state_value.trim().parse::<u32>().unwrap_or(0)),
+            Ok(None) => Some(0),
+            Err(error) => {
+                warn!(%error, as_id, "Failed to load persisted scheduler failure count");
+                None
+            }
+        }
     }
 
-    async fn reset_consecutive_failures(&self, as_id: &str) {
-        self.consecutive_failures.lock().await.remove(as_id);
+    /// Persist the disable decision on the application service row.
+    ///
+    /// The scheduler used to keep this in a process-local map, which meant a
+    /// restart silently re-enabled a failing service and admins could never
+    /// see the state. `get_all_active` already filters `is_enabled = TRUE`, so
+    /// writing the shared flag is the whole switch; re-enabling stays on the
+    /// existing admin update endpoint.
+    ///
+    /// B44: if the write fails the service stays active, so it is tracked in
+    /// [`Self::locally_disabled`] and skipped until the write succeeds or an
+    /// admin updates the row.
+    async fn disable_service(&self, service: &ApplicationService, failures: u32) {
+        let as_id = service.as_id.as_str();
+        let reason = format!("disabled by scheduler after {failures} consecutive failures");
+        match self.manager.update(as_id, UpdateApplicationServiceRequest::new().is_enabled(false)).await {
+            Ok(_) => {
+                self.locally_disabled.lock().await.remove(as_id);
+                self.set_scheduler_state(as_id, APPSERVICE_STATE_DELIVERY_DISABLED_REASON, &reason).await;
+                warn!(
+                    as_id,
+                    failures,
+                    max_retries = MAX_CONSECUTIVE_RETRIES,
+                    "Disabled application service after consecutive failures"
+                );
+            }
+            Err(error) => {
+                self.locally_disabled.lock().await.insert(as_id.to_string(), (failures, service.updated_ts));
+                warn!(
+                    %error,
+                    as_id,
+                    failures,
+                    "Failed to persist scheduler disable decision; suppressing delivery in-process until the write succeeds"
+                );
+            }
+        }
+    }
+
+    async fn locally_disabled_entry(&self, as_id: &str) -> Option<(u32, Option<i64>)> {
+        self.locally_disabled.lock().await.get(as_id).copied()
     }
 
     // ── Recoverer (exponential backoff) ─────────────────────────────────

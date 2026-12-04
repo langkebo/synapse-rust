@@ -9,7 +9,9 @@ use synapse_common::pdu::{build_pdu, PduParts};
 use synapse_federation::event_broadcaster::EventBroadcaster;
 use synapse_rust::cache::{CacheConfig, CacheManager};
 use synapse_rust::common::Validator;
-use synapse_services::application_service::{ApplicationServiceManager, ApplicationServiceScheduler};
+use synapse_services::application_service::{
+    ApplicationServiceManager, ApplicationServiceScheduler, UpdateApplicationServiceRequest,
+};
 use synapse_services::room::service::{CreateRoomConfig, RoomService};
 use synapse_services::room::summary::RoomSummaryService;
 use synapse_services::room::UPGRADE_MIGRATED_STATE_TYPES;
@@ -1776,6 +1778,311 @@ async fn test_appservice_scheduler_does_not_block_healthy_service_during_retry_b
         .await
         .expect("healthy pending events should load");
     assert!(remaining_healthy_pending.is_empty(), "healthy AS queue should be drained despite failing peer");
+}
+
+/// L1：连续失败达到阈值后，禁用必须落在 `application_services.is_enabled` 上，
+/// 而不是进程内的 map——这样重启不会把故障服务静默复活，admin 也能看到。
+#[tokio::test]
+async fn test_appservice_scheduler_persists_disable_after_consecutive_failures() {
+    let pool = crate::require_test_pool().await;
+
+    let failing_server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(503)).mount(&failing_server).await;
+
+    let manager = create_test_appservice_manager(&pool);
+    let as_id = format!("scheduler-disable-persist-{}-{}", unique_id(), current_timestamp_millis());
+
+    manager
+        .register(RegisterApplicationServiceRequest {
+            as_id: as_id.clone(),
+            url: Some(failing_server.uri()),
+            as_token: format!("as_token_{as_id}"),
+            hs_token: format!("hs_token_{as_id}"),
+            sender: "@bridge:localhost".to_string(),
+            description: Some("disable persistence bridge".to_string()),
+            is_rate_limited: Some(false),
+            protocols: None,
+            namespaces: Some(json!({
+                "users": [],
+                "aliases": [],
+                "rooms": [{"exclusive": true, "regex": "^!scheduler-disable.*:localhost$"}]
+            })),
+            api_key: None,
+            config: None,
+        })
+        .await
+        .expect("appservice registration should succeed");
+
+    // 模拟「上一个进程已经连续失败 9 次」的持久化现场（阈值是 10）。
+    manager
+        .set_state(&as_id, "scheduler_consecutive_failures", "9")
+        .await
+        .expect("seeding the persisted failure count should succeed");
+
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-disable-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "push over the threshold"}),
+            None,
+        )
+        .await
+        .expect("event enqueue should succeed");
+
+    let scheduler = ApplicationServiceScheduler::new(manager.clone());
+    scheduler.run_once().await.expect("failing scheduler tick should complete");
+
+    let counter = manager
+        .get_state(&as_id, "scheduler_consecutive_failures")
+        .await
+        .expect("failure count lookup should succeed")
+        .expect("failure count should be persisted");
+    assert_eq!(counter.state_value, "10", "the counter must be persisted, not kept in memory only");
+
+    let service =
+        manager.get(&as_id).await.expect("service lookup should succeed").expect("service should still exist");
+    assert!(!service.is_enabled, "hitting the threshold must disable the persisted service row");
+
+    let reason = manager
+        .get_state(&as_id, "delivery_disabled_reason")
+        .await
+        .expect("disabled reason lookup should succeed")
+        .expect("a disable reason should be persisted for admins");
+    assert!(reason.state_value.contains("disabled by scheduler"), "unexpected reason: {}", reason.state_value);
+
+    let active = manager.get_all_active().await.expect("active services lookup should succeed");
+    assert!(!active.iter().any(|service| service.as_id == as_id), "a disabled service must leave the dispatch set");
+
+    // 新进程（新 scheduler 实例，内存状态全空）不得把已禁用的服务重新拉起。
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-disable-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "queued after disable"}),
+            None,
+        )
+        .await
+        .expect("post-disable enqueue should succeed");
+    let restarted = ApplicationServiceScheduler::new(manager.clone());
+    restarted.run_once().await.expect("restarted scheduler tick should complete");
+
+    let received = failing_server.received_requests().await.expect("request log should load");
+    assert_eq!(received.len(), 1, "a restarted scheduler must not deliver to a disabled AS");
+}
+
+/// L1：连续失败计数必须续接上一个进程写下的值，而不是从 1 重新开始。
+#[tokio::test]
+async fn test_appservice_scheduler_resumes_persisted_failure_count() {
+    let pool = crate::require_test_pool().await;
+
+    let failing_server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(503)).mount(&failing_server).await;
+
+    let manager = create_test_appservice_manager(&pool);
+    let as_id = format!("scheduler-resume-count-{}-{}", unique_id(), current_timestamp_millis());
+
+    manager
+        .register(RegisterApplicationServiceRequest {
+            as_id: as_id.clone(),
+            url: Some(failing_server.uri()),
+            as_token: format!("as_token_{as_id}"),
+            hs_token: format!("hs_token_{as_id}"),
+            sender: "@bridge:localhost".to_string(),
+            description: Some("resume failure count bridge".to_string()),
+            is_rate_limited: Some(false),
+            protocols: None,
+            namespaces: Some(json!({
+                "users": [],
+                "aliases": [],
+                "rooms": [{"exclusive": true, "regex": "^!scheduler-resume.*:localhost$"}]
+            })),
+            api_key: None,
+            config: None,
+        })
+        .await
+        .expect("appservice registration should succeed");
+
+    manager
+        .set_state(&as_id, "scheduler_consecutive_failures", "3")
+        .await
+        .expect("seeding the persisted failure count should succeed");
+
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-resume-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "resume the countdown"}),
+            None,
+        )
+        .await
+        .expect("event enqueue should succeed");
+
+    // 全新 scheduler：内存里没有任何该 AS 的失败记录，只能从存储续接。
+    let scheduler = ApplicationServiceScheduler::new(manager.clone());
+    scheduler.run_once().await.expect("failing scheduler tick should complete");
+
+    let counter = manager
+        .get_state(&as_id, "scheduler_consecutive_failures")
+        .await
+        .expect("failure count lookup should succeed")
+        .expect("failure count should be persisted");
+    assert_eq!(counter.state_value, "4", "a restart must resume the persisted count instead of restarting at 1");
+
+    let service =
+        manager.get(&as_id).await.expect("service lookup should succeed").expect("service should still exist");
+    assert!(service.is_enabled, "4 consecutive failures are below the threshold and must not disable");
+}
+
+/// L1：重启后首次成功必须清掉上一进程遗留的失败计数（每个服务只写一次）。
+#[tokio::test]
+async fn test_appservice_scheduler_clears_stale_failure_count_on_success() {
+    let pool = crate::require_test_pool().await;
+
+    let healthy_server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200)).mount(&healthy_server).await;
+
+    let manager = create_test_appservice_manager(&pool);
+    let as_id = format!("scheduler-clear-count-{}-{}", unique_id(), current_timestamp_millis());
+
+    manager
+        .register(RegisterApplicationServiceRequest {
+            as_id: as_id.clone(),
+            url: Some(healthy_server.uri()),
+            as_token: format!("as_token_{as_id}"),
+            hs_token: format!("hs_token_{as_id}"),
+            sender: "@bridge:localhost".to_string(),
+            description: Some("stale counter bridge".to_string()),
+            is_rate_limited: Some(false),
+            protocols: None,
+            namespaces: Some(json!({
+                "users": [],
+                "aliases": [],
+                "rooms": [{"exclusive": true, "regex": "^!scheduler-clear.*:localhost$"}]
+            })),
+            api_key: None,
+            config: None,
+        })
+        .await
+        .expect("appservice registration should succeed");
+
+    // 上一个进程留下了 5 次连续失败，但服务其实已经恢复。
+    manager
+        .set_state(&as_id, "scheduler_consecutive_failures", "5")
+        .await
+        .expect("seeding the persisted failure count should succeed");
+
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-clear-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "recovered"}),
+            None,
+        )
+        .await
+        .expect("event enqueue should succeed");
+
+    let scheduler = ApplicationServiceScheduler::new(manager.clone());
+    scheduler.run_once().await.expect("healthy scheduler tick should complete");
+
+    let counter = manager
+        .get_state(&as_id, "scheduler_consecutive_failures")
+        .await
+        .expect("failure count lookup should succeed")
+        .expect("the counter row should still exist after a reset");
+    assert_eq!(counter.state_value, "0", "a success must clear the stale count left by the previous process");
+}
+
+/// B43：管理员重新启用服务后，旧的连续失败计数必须清零——否则启用后的
+/// 第一次投递失败会立刻撞回旧阈值，又把服务禁用。
+#[tokio::test]
+async fn test_appservice_scheduler_resets_failure_count_on_admin_reenable() {
+    let pool = crate::require_test_pool().await;
+
+    let failing_server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(503)).mount(&failing_server).await;
+
+    let manager = create_test_appservice_manager(&pool);
+    let as_id = format!("scheduler-reenable-{}-{}", unique_id(), current_timestamp_millis());
+
+    manager
+        .register(RegisterApplicationServiceRequest {
+            as_id: as_id.clone(),
+            url: Some(failing_server.uri()),
+            as_token: format!("as_token_{as_id}"),
+            hs_token: format!("hs_token_{as_id}"),
+            sender: "@bridge:localhost".to_string(),
+            description: Some("reenable reset bridge".to_string()),
+            is_rate_limited: Some(false),
+            protocols: None,
+            namespaces: Some(json!({
+                "users": [],
+                "aliases": [],
+                "rooms": [{"exclusive": true, "regex": "^!scheduler-reenable.*:localhost$"}]
+            })),
+            api_key: None,
+            config: None,
+        })
+        .await
+        .expect("appservice registration should succeed");
+
+    // 模拟「服务已因连续失败被禁用、计数停在阈值 10」的现场。这里直接禁用而不
+    // 先制造一次失败，是为了不在待投递队列里留下退避中的事务——否则重启后的
+    // 第一个 tick 只会命中事务级退避，根本不会发起一次真实投递。
+    manager
+        .update(&as_id, UpdateApplicationServiceRequest::new().is_enabled(false))
+        .await
+        .expect("admin disable should succeed");
+    manager
+        .set_state(&as_id, "scheduler_consecutive_failures", "10")
+        .await
+        .expect("seeding the persisted failure count should succeed");
+
+    // 管理员重新启用：计数必须被清零。
+    manager
+        .update(&as_id, UpdateApplicationServiceRequest::new().is_enabled(true))
+        .await
+        .expect("admin re-enable should succeed");
+
+    let counter = manager
+        .get_state(&as_id, "scheduler_consecutive_failures")
+        .await
+        .expect("failure count lookup should succeed")
+        .expect("the counter row should exist");
+    assert_eq!(counter.state_value, "0", "re-enabling must clear the failure count so it does not outlive the disable");
+
+    // 启用后的第一次失败只能把计数推到 1，不能立刻再次禁用。
+    manager
+        .push_event(
+            &as_id,
+            "!scheduler-reenable-room:localhost",
+            "m.room.message",
+            "@bridge:localhost",
+            json!({"msgtype": "m.text", "body": "first failure after reenable"}),
+            None,
+        )
+        .await
+        .expect("post-reenable enqueue should succeed");
+
+    let scheduler = ApplicationServiceScheduler::new(manager.clone());
+    scheduler.run_once().await.expect("post-reenable scheduler tick should complete");
+
+    let counter = manager
+        .get_state(&as_id, "scheduler_consecutive_failures")
+        .await
+        .expect("failure count lookup should succeed")
+        .expect("the counter row should still exist");
+    assert_eq!(counter.state_value, "1", "a single failure after re-enable must not reach the old threshold again");
+
+    let reenabled = manager.get(&as_id).await.expect("service lookup should succeed").expect("service should exist");
+    assert!(reenabled.is_enabled, "the service must stay enabled after a single post-re-enable failure");
 }
 
 #[tokio::test]

@@ -27,6 +27,23 @@ mod transaction;
 pub use models::NamespacesInfo;
 pub use proxy::{AppServiceProxyConfig, AppServiceProxyTarget, ProxyScheme};
 
+/// Clear the scheduler's persisted consecutive-failure counter on an explicit
+/// admin enable (B43).
+///
+/// Without this the counter outlives the disable decision: the first delivery
+/// failure after a re-enable reaches the old threshold again and immediately
+/// disables the service (a restart resumes the stale count too). Both enable
+/// paths — [`ApplicationServiceManager::update`] and the external service
+/// update — write the same shared row, so both must call this.
+pub(crate) async fn reset_scheduler_failure_counter(
+    storage: &synapse_storage::application_service::ApplicationServiceStorage,
+    as_id: &str,
+) {
+    if let Err(error) = storage.set_state(as_id, scheduler::SCHEDULER_STATE_CONSECUTIVE_FAILURES, "0").await {
+        warn!(%error, as_id, "Failed to clear scheduler failure counter on re-enable");
+    }
+}
+
 /// The `ApplicationServiceManager` struct.
 pub struct ApplicationServiceManager {
     storage: Arc<synapse_storage::application_service::ApplicationServiceStorage>,
@@ -199,6 +216,9 @@ impl ApplicationServiceManager {
             .ok_or_else(|| ApiError::not_found("Application service not found"))?;
 
         info!(as_id = %as_id, "Application service updated successfully");
+        if request.is_enabled == Some(true) {
+            reset_scheduler_failure_counter(&self.storage, as_id).await;
+        }
         Ok(service)
     }
 
