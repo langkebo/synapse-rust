@@ -151,6 +151,8 @@ pub mod widget;
 /// The `burn_after_read` module.
 #[cfg(feature = "burn-after-read")]
 pub mod burn_after_read;
+/// The `burn_after_read_admin` module.
+#[cfg(feature = "burn-after-read")]
 pub mod burn_after_read_admin;
 
 /// The `external_service` module.
