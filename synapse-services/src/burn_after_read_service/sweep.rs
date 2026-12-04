@@ -101,6 +101,25 @@ impl BurnAfterReadService {
                     // 既看不到 `cancelled`（读路径靠登记状态区分终态），也不会
                     // 再收到任何行，本地副本只能等 delete_ts。写失败保留该行，
                     // 与准入复核的瞬时错误一样留给下一轮重试。
+                    //
+                    // 老数据（或 mark-read 兜底调度的行）可能没有 `burn_events`
+                    // 登记行：此时 `set_burn_event_state` 的 UPDATE 影响 0 行却
+                    // 返回 Ok，取消终态会静默丢失。先按幂等语义补登记（不覆盖已有
+                    // TTL/state），再写 `cancelled`。
+                    if !registry_senders.contains_key(&row.event_id) {
+                        let ttl_ms =
+                            row.delete_ts.saturating_sub(row.created_ts).clamp(MIN_BURN_AFTER_MS, MAX_BURN_AFTER_MS);
+                        if let Err(e) =
+                            self.storage.register_burn_event(&row.event_id, &row.room_id, &sender, ttl_ms).await
+                        {
+                            ::tracing::error!(
+                                error = %e,
+                                event_id = %row.event_id,
+                                "Failed to backfill burn event registry before cancelling; keeping the row for the next sweep"
+                            );
+                            continue;
+                        }
+                    }
                     if let Err(e) = self.storage.set_burn_event_state(&row.event_id, "cancelled").await {
                         ::tracing::error!(
                             error = %e,

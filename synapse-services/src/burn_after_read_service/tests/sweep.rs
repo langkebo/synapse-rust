@@ -131,6 +131,41 @@ async fn ineligible_room_cancels_burn_without_enqueueing() {
     assert_eq!(s.mark_processed_calls, vec![6], "the cancelled row must not be rescanned forever");
     assert!(s.log_burned_calls.is_empty(), "a cancelled burn is not a completed burn");
     assert!(s.mark_dead_letter_calls.iter().all(Vec::is_empty), "cancellation is not a dead letter");
+    // B30：老数据没有 `burn_events` 登记行时，取消前必须先补登记，
+    // 否则 `set_burn_event_state` 影响 0 行却返回 Ok，终态静默丢失。
+    assert_eq!(
+        s.register_burn_event_calls,
+        vec![("$event6:ex.com".to_string(), "!room:ex.com".to_string(), "@bob:ex.com".to_string(), MIN_BURN_AFTER_MS,)],
+        "a row without a registry entry must be backfilled before cancellation"
+    );
+}
+
+/// B30：登记行已存在时不应重复补登记，但仍要写入 `cancelled` 终态。
+#[tokio::test]
+async fn cancel_does_not_backfill_an_existing_registry_row() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(8, 0)]));
+    store
+        .state
+        .lock()
+        .expect("mutex poisoned")
+        .burn_event_senders
+        .insert("$event8:ex.com".into(), "@bob:ex.com".into());
+    let svc = Arc::new(
+        BurnAfterReadService::new(store.clone())
+            .with_eligibility(Arc::new(IneligibleRoom))
+            .with_event_reader(Arc::new(AllowAllEventReader)),
+    );
+
+    svc.process_expired_burns().await.unwrap();
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(s.register_burn_event_calls.is_empty(), "an already-registered row must not be re-registered");
+    assert_eq!(
+        s.burn_event_states,
+        vec![("$event8:ex.com".to_string(), "cancelled".to_string())],
+        "the existing registry row still gets the cancelled terminal state"
+    );
+    assert_eq!(s.mark_processed_calls, vec![8]);
 }
 
 /// B30：取消状态没落库就不能把行标成 processed，否则客户端既看不到

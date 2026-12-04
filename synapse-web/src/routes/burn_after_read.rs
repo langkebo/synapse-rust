@@ -312,7 +312,9 @@ pub async fn get_pending_burns(
     let pending: Vec<synapse_services::burn_after_read_service::BurnEvent> =
         ctx.burn_after_read.get_pending_burns(&auth_user.user_id, &room_id).await?;
 
-    // P2-11：接口不再无限返回房间全部 pending + 保留期内的 processed。
+    // B29：显式分页（带 `from`/`limit`）的客户端读 `items` + `next_batch`；
+    // 不带任何分页参数的老客户端走兼容路径，`events` 仍一次返回全量 pending
+    // 与保留期内的 processed，避免超出首页的行永远无法被清理。
     let body = pending::build_pending_burns_body(pending, &query)?;
     Ok(Json(body))
 }

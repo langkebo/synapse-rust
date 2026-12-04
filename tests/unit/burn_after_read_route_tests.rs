@@ -229,16 +229,41 @@ fn test_mark_burn_read_rejects_when_disabled() {
 
 #[test]
 fn test_get_pending_burns_response_shape() {
-    // Each pending event is mapped to { event_id, created_at, delete_ts }.
-    let pending = vec![
-        json!({ "event_id": "$ev1:server", "created_at": 1_700_000_000_000_i64, "delete_ts": 1_700_000_060_000_i64 }),
-        json!({ "event_id": "$ev2:server", "created_at": 1_700_000_010_000_i64, "delete_ts": 1_700_000_070_000_i64 }),
+    // B29/B30：每行含 event_id/created_at/delete_ts/is_processed/is_dead_letter/state，
+    // 分页信封含 items/total/limit/next_batch，并保留兼容字段 events。
+    let items = vec![
+        json!({
+            "event_id": "$ev1:server",
+            "created_at": 1_700_000_000_000_i64,
+            "delete_ts": 1_700_000_060_000_i64,
+            "is_processed": false,
+            "is_dead_letter": false,
+            "state": "sent"
+        }),
+        json!({
+            "event_id": "$ev2:server",
+            "created_at": 1_700_000_010_000_i64,
+            "delete_ts": 1_700_000_070_000_i64,
+            "is_processed": true,
+            "is_dead_letter": false,
+            "state": "cancelled"
+        }),
     ];
-    let response = json!({ "events": pending });
-    let events = response["events"].as_array().expect("events must be array");
-    assert_eq!(events.len(), 2);
-    assert_eq!(events[0]["event_id"].as_str(), Some("$ev1:server"));
-    assert_eq!(events[1]["delete_ts"].as_i64(), Some(1_700_000_070_000));
+    let response = json!({
+        "items": items,
+        "total": 2,
+        "limit": 200,
+        "next_batch": null,
+        "events": items.clone(),
+    });
+    let items = response["items"].as_array().expect("items must be array");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["event_id"].as_str(), Some("$ev1:server"));
+    assert_eq!(items[1]["delete_ts"].as_i64(), Some(1_700_000_070_000));
+    assert_eq!(items[1]["state"].as_str(), Some("cancelled"), "B30 state must be part of each row");
+    assert_eq!(response["total"].as_i64(), Some(2));
+    assert_eq!(response["limit"].as_i64(), Some(200));
+    assert_eq!(response["events"], response["items"], "legacy events alias mirrors the paginated items");
 }
 
 #[test]
