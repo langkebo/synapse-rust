@@ -196,7 +196,13 @@ impl SlidingSyncService {
         // 快照之后到达的事件要么被本轮读到（stream_ordering > 上一轮水位线
         // 仍成立），要么留待下一轮 —— 不会漏发。
         let prev_event_stream_pos = resumed_event_stream_pos;
-        let stream_snapshot: i64 = self.event_reader.get_max_stream_ordering().await.unwrap_or(0);
+        // A failed watermark read must not be treated as stream position 0:
+        // that would replay the whole timeline on every subsequent sync.
+        let stream_snapshot: i64 = self
+            .event_reader
+            .get_max_stream_ordering()
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read the stream ordering watermark", e))?;
 
         for (list_key, list_data) in &request.lists {
             let ranges: Vec<(u32, u32)> =

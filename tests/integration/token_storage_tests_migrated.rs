@@ -271,7 +271,7 @@ async fn test_delete_device_tokens() {
     storage.create_token(&token_str_a, &user_id, Some(&device_a), None).await.unwrap();
     storage.create_token(&token_str_b, &user_id, Some(&device_b), None).await.unwrap();
 
-    storage.delete_device_tokens(&device_a).await.unwrap();
+    storage.delete_user_device_tokens(&user_id, &device_a).await.unwrap();
 
     let tokens = storage.get_user_tokens(&user_id).await.unwrap();
     let device_a_tokens: Vec<_> = tokens.iter().filter(|t| t.device_id.as_deref() == Some(device_a.as_str())).collect();
@@ -668,7 +668,7 @@ async fn test_multiple_tokens_same_device() {
         storage.create_token(&token_str, &user_id, Some(&device_id), None).await.unwrap();
     }
 
-    storage.delete_device_tokens(&device_id).await.unwrap();
+    storage.delete_user_device_tokens(&user_id, &device_id).await.unwrap();
 
     let tokens = storage.get_user_tokens(&user_id).await.unwrap();
     assert!(tokens.iter().all(|t| t.is_revoked));

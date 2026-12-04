@@ -223,14 +223,7 @@ impl AccountIdentityService {
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
         uia_service
-            .require_uia(
-                auth,
-                user_id,
-                UiaService::get_deactivate_account_flows(),
-                token_auth,
-                credential_auth,
-                &*self.threepid_storage,
-            )
+            .require_uia(auth, user_id, UiaService::get_deactivate_account_flows(), token_auth, credential_auth)
             .await
     }
 
@@ -243,16 +236,7 @@ impl AccountIdentityService {
         token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service
-            .require_uia(
-                auth,
-                user_id,
-                UiaService::get_login_token_flows(),
-                token_auth,
-                credential_auth,
-                &*self.threepid_storage,
-            )
-            .await
+        uia_service.require_uia(auth, user_id, UiaService::get_login_token_flows(), token_auth, credential_auth).await
     }
 
     /// See [`require_cross_signing_uia`].
@@ -264,16 +248,7 @@ impl AccountIdentityService {
         token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service
-            .require_uia(
-                auth,
-                user_id,
-                UiaService::get_cross_signing_flows(),
-                token_auth,
-                credential_auth,
-                &*self.threepid_storage,
-            )
-            .await
+        uia_service.require_uia(auth, user_id, UiaService::get_cross_signing_flows(), token_auth, credential_auth).await
     }
 
     /// UIA gate for the 3PID mounts (`POST /account/3pid`,
@@ -286,16 +261,7 @@ impl AccountIdentityService {
         token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service
-            .require_uia(
-                auth,
-                user_id,
-                UiaService::get_add_threepid_flows(),
-                token_auth,
-                credential_auth,
-                &*self.threepid_storage,
-            )
-            .await
+        uia_service.require_uia(auth, user_id, UiaService::get_add_threepid_flows(), token_auth, credential_auth).await
     }
 
     /// See [`get_user_threepids`].

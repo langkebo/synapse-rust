@@ -46,42 +46,37 @@ fn create_lazy_auth_service() -> Arc<AuthService> {
 #[test]
 fn test_get_default_flows() {
     let flows = UiaService::get_default_flows();
-    assert_eq!(flows.len(), 3);
+    assert_eq!(flows.len(), 2);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
     assert_eq!(flows[1].stages, vec!["m.login.token"]);
-    assert_eq!(flows[2].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
 fn test_get_password_change_flows() {
     let flows = UiaService::get_password_change_flows();
-    assert_eq!(flows.len(), 2);
+    assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
-    assert_eq!(flows[1].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
 fn test_get_delete_device_flows() {
     let flows = UiaService::get_delete_device_flows();
-    assert_eq!(flows.len(), 2);
+    assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
-    assert_eq!(flows[1].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
 fn test_get_deactivate_account_flows() {
     let flows = UiaService::get_deactivate_account_flows();
-    assert_eq!(flows.len(), 2);
+    assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
-    assert_eq!(flows[1].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
 fn test_get_cross_signing_flows() {
     let flows = UiaService::get_cross_signing_flows();
-    assert_eq!(flows.len(), 2);
+    assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
-    assert_eq!(flows[1].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
@@ -198,8 +193,7 @@ fn test_build_uia_response_structure() {
     assert_eq!(response["errcode"], "M_UIA_REQUIRED");
     assert_eq!(response["error"], "Authentication required");
     assert_eq!(response["session"], "sid-123");
-    assert_eq!(response["params"]["m.login.email.identity"]["threepidCreds"], serde_json::json!([]));
-    assert_eq!(response["params"]["m.login.msisdn"]["threepidCreds"], serde_json::json!([]));
+    assert_eq!(response["params"], serde_json::json!({}));
     assert_eq!(response["completed"], serde_json::json!(["m.login.password"]));
     let flows = response["flows"].as_array().unwrap();
     assert_eq!(flows.len(), 2);

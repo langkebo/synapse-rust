@@ -13,11 +13,8 @@ fn validate_password_change_request(auth_type: &str, has_password: bool, user_ma
                 return Err("User mismatch".to_string());
             }
         }
-        "m.login.email.identity" => {}
         _ => {
-            return Err(format!(
-                "m.login.password or m.login.email.identity authentication required, got: {auth_type}"
-            ));
+            return Err(format!("m.login.password authentication required, got: {auth_type}"));
         }
     }
 
@@ -38,9 +35,9 @@ fn test_password_change_accepts_m_login_password() {
 }
 
 #[test]
-fn test_password_change_accepts_m_login_email_identity() {
+fn test_password_change_rejects_email_identity() {
     let result = validate_password_change_request("m.login.email.identity", false, false);
-    assert!(result.is_ok());
+    assert!(result.is_err());
 }
 
 #[test]

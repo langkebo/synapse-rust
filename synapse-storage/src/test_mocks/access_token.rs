@@ -109,16 +109,6 @@ impl AccessTokenStoreApi for InMemoryAccessTokenStore {
         Ok(())
     }
 
-    async fn delete_device_tokens(&self, device_id: &str) -> Result<(), sqlx::Error> {
-        let mut tokens = self.tokens.write().await;
-        for t in tokens.values_mut() {
-            if t.device_id.as_deref() == Some(device_id) {
-                t.is_revoked = true;
-            }
-        }
-        Ok(())
-    }
-
     async fn delete_user_device_tokens(&self, user_id: &str, device_id: &str) -> Result<(), sqlx::Error> {
         let mut tokens = self.tokens.write().await;
         for t in tokens.values_mut() {

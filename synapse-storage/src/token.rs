@@ -70,8 +70,6 @@ pub trait AccessTokenStoreApi: Send + Sync {
     async fn delete_user_tokens(&self, user_id: &str) -> Result<(), sqlx::Error>;
 
     /// See [`delete_device_tokens`].
-    async fn delete_device_tokens(&self, device_id: &str) -> Result<(), sqlx::Error>;
-
     /// See [`delete_user_device_tokens`].
     async fn delete_user_device_tokens(&self, user_id: &str, device_id: &str) -> Result<(), sqlx::Error>;
 
@@ -252,18 +250,6 @@ impl AccessTokenStorage {
     }
 
     /// See [`delete_device_tokens`].
-    pub async fn delete_device_tokens(&self, device_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!(
-            r#"
-            UPDATE access_tokens SET is_revoked = TRUE WHERE device_id = $1 AND is_revoked = FALSE
-            "#,
-            device_id
-        )
-        .execute(&*self.pool)
-        .await?;
-        Ok(())
-    }
-
     /// See [`delete_user_device_tokens`].
     pub async fn delete_user_device_tokens(&self, user_id: &str, device_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query!(
@@ -439,10 +425,6 @@ impl AccessTokenStoreApi for AccessTokenStorage {
 
     async fn delete_user_tokens(&self, user_id: &str) -> Result<(), sqlx::Error> {
         self.delete_user_tokens(user_id).await
-    }
-
-    async fn delete_device_tokens(&self, device_id: &str) -> Result<(), sqlx::Error> {
-        self.delete_device_tokens(device_id).await
     }
 
     async fn delete_user_device_tokens(&self, user_id: &str, device_id: &str) -> Result<(), sqlx::Error> {

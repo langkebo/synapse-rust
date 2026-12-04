@@ -527,7 +527,7 @@ pub(crate) async fn change_password_uia(
                 Json(ctx.uia_service.build_uia_response(
                     &session,
                     "M_UIA_REQUIRED",
-                    "m.login.password or m.login.email.identity authentication required",
+                    "m.login.password authentication required",
                 )),
             )
                 .into_response())

@@ -223,6 +223,10 @@ impl PushNotificationService {
             return Err(ApiError::bad_request("Invalid push type"));
         }
 
+        // Reject unsafe WebPush endpoints (user-controlled URL) before persisting.
+        if request.push_type == "webpush" {
+            WebPushProvider::validate_subscription_token(&request.push_token)?;
+        }
         self.storage.register_device(request).await
     }
 

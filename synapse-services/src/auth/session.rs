@@ -195,7 +195,7 @@ impl AuthService {
             self.invalidate_revocation_ok_for_user(&t.user_id).await;
 
             let delete_result = match device_id {
-                Some(device_id) => self.token_storage.delete_device_tokens(device_id).await,
+                Some(device_id) => self.token_storage.delete_user_device_tokens(&t.user_id, device_id).await,
                 None => self.token_storage.delete_user_tokens(&t.user_id).await,
             };
             if let Err(e) = delete_result {

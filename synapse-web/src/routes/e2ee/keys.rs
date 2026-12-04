@@ -72,6 +72,15 @@ async fn upload_keys(
     path_device_id: Option<MatrixPath<DeviceId>>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
+    // E2EE-01: the path device must be the device the access token is bound
+    // to. Without this check a token for device A can overwrite device B's
+    // identity keys and intercept to-device room keys.
+    if let Some(MatrixPath(path_id)) = path_device_id.as_ref() {
+        if auth_user.device_id.as_deref() != Some(path_id.as_str()) {
+            return Err(ApiError::forbidden("Device ID in path does not match the access token".to_string()));
+        }
+    }
+
     let device_id: DeviceId = path_device_id
         .map(|MatrixPath(id)| id)
         .or(auth_user.device_id.as_ref().map(DeviceId::new_unchecked))

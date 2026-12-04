@@ -4,7 +4,6 @@ use std::sync::Arc;
 use synapse_cache::CacheManager;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
-use synapse_storage::ThreepidStoreApi;
 
 use crate::error::ServiceError;
 
@@ -55,37 +54,35 @@ impl UiaService {
         Self { cache, session_timeout_secs }
     }
 
-    /// See [`get_default_flows`].
+    /// UIA flows offered when no more specific flow set applies.
+    ///
+    /// `m.login.email.identity` / `m.login.msisdn` are deliberately absent.
+    /// A threepid UIA stage is only safe when the submitted `sid` is proven to
+    /// belong to a validated, unexpired session for this account, and the
+    /// threepid store exposes no such lookup without the email token. Offering
+    /// the stage would therefore let any access token complete UIA without a
+    /// password. Password (and login token where applicable) are the only
+    /// proof-of-possession stages this server can actually verify.
     pub fn get_default_flows() -> Vec<UiaFlow> {
         vec![
             UiaFlow { stages: vec!["m.login.password".to_string()] },
             UiaFlow { stages: vec!["m.login.token".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ]
     }
 
-    /// See [`get_password_change_flows`].
+    /// Password-only flows for password changes.
     pub fn get_password_change_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
-    /// See [`get_delete_device_flows`].
+    /// Password-only flows for device deletion.
     pub fn get_delete_device_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
-    /// See [`get_deactivate_account_flows`].
+    /// Password-only flows for account deactivation.
     pub fn get_deactivate_account_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
     /// UIA flows accepted by `POST /_matrix/client/v1/login/get_token`.
@@ -93,10 +90,7 @@ impl UiaService {
     /// A login token must not be usable to mint another login token, so the
     /// `m.login.token` stage is deliberately excluded here.
     pub fn get_login_token_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
     /// UIA flows accepted by the 3PID endpoints (`POST /account/3pid`,
@@ -105,18 +99,12 @@ impl UiaService {
     /// The `sid` proves control of the address, not of the account: without
     /// UIA a stolen access token alone would be enough to attach a new 3PID.
     pub fn get_add_threepid_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
-    /// See [`get_cross_signing_flows`].
+    /// Password-only flows for cross-signing key replacement.
     pub fn get_cross_signing_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
     /// See [`create_session`].
@@ -177,22 +165,9 @@ impl UiaService {
     pub fn build_uia_response(&self, session: &UiaSession, errcode: &str, error: &str) -> Value {
         let flows: Vec<Value> = session.flows.iter().map(|f| json!({ "stages": f.stages })).collect();
 
-        // Per Matrix spec, `params` provides information required for the client
-        // to complete each auth type. For 3PID-based types, this includes the
-        // identity server information.
-        let mut params = serde_json::Map::new();
-        params.insert(
-            "m.login.email.identity".to_string(),
-            json!({
-                "threepidCreds": [],
-            }),
-        );
-        params.insert(
-            "m.login.msisdn".to_string(),
-            json!({
-                "threepidCreds": [],
-            }),
-        );
+        // No offered stage requires extra params to complete: 3PID stages are
+        // not advertised (see `get_default_flows`).
+        let params = serde_json::Map::new();
 
         json!({
             "errcode": errcode,
@@ -382,128 +357,6 @@ impl UiaService {
         Ok(())
     }
 
-    /// Verify `m.login.email.identity` UIA stage.
-    ///
-    /// Validates that the user has at least one verified email threepid
-    /// associated with their account. Additionally validates the
-    /// `threepidCreds` structure (sid/client_secret) against the HS-managed
-    /// validation session when available.
-    ///
-    /// This aligns with Synapse v1.153 behavior: email-based UIA stages
-    /// require the user to have a verified email threepid.
-    pub async fn verify_email_identity_stage(
-        &self,
-        auth: &Value,
-        user_id: &str,
-        threepid_storage: &dyn ThreepidStoreApi,
-    ) -> Result<(), ApiError> {
-        let threepid_creds = auth.get("threepidCreds").or_else(|| auth.get("threepid_creds"));
-
-        // Validate threepidCreds structure
-        let creds_array = threepid_creds.and_then(|v| v.as_array()).ok_or_else(|| {
-            ApiError::bad_request("threepidCreds array required for m.login.email.identity".to_string())
-        })?;
-
-        // Per Synapse v1.153: validate each credential entry
-        for cred in creds_array {
-            let sid = cred
-                .get("sid")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ApiError::bad_request("sid required in threepidCreds".to_string()))?;
-            let client_secret = cred
-                .get("client_secret")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ApiError::bad_request("client_secret required in threepidCreds".to_string()))?;
-
-            if sid.is_empty() || client_secret.is_empty() {
-                return Err(ApiError::bad_request("sid and client_secret must not be empty".to_string()));
-            }
-        }
-
-        // Verify the user has at least one verified email threepid.
-        // This is the core check: without a verified email, the email-based
-        // UIA stage cannot be completed.
-        let user_threepids = threepid_storage
-            .get_threepids_by_user(user_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get user threepids", e))?;
-
-        let has_verified_email = user_threepids.iter().any(|t| t.medium == "email" && t.is_verified);
-
-        if !has_verified_email {
-            return Err(ApiError::forbidden(
-                "No verified email associated with this account. Add and verify an email first.".to_string(),
-            ));
-        }
-
-        tracing::info!(
-            target: "uia",
-            user_id = user_id,
-            "m.login.email.identity stage accepted"
-        );
-
-        Ok(())
-    }
-
-    /// Verify `m.login.msisdn` UIA stage.
-    ///
-    /// Validates that the user has at least one verified MSISDN (phone) threepid
-    /// associated with their account. Additionally validates the `threepidCreds`
-    /// structure.
-    ///
-    /// This aligns with Synapse v1.153 behavior: MSISDN-based UIA stages
-    /// require the user to have a verified phone threepid.
-    pub async fn verify_msisdn_stage(
-        &self,
-        auth: &Value,
-        user_id: &str,
-        threepid_storage: &dyn ThreepidStoreApi,
-    ) -> Result<(), ApiError> {
-        let threepid_creds = auth.get("threepidCreds").or_else(|| auth.get("threepid_creds"));
-
-        let creds_array = threepid_creds
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| ApiError::bad_request("threepidCreds array required for m.login.msisdn".to_string()))?;
-
-        for cred in creds_array {
-            let sid = cred
-                .get("sid")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ApiError::bad_request("sid required in threepidCreds".to_string()))?;
-            let client_secret = cred
-                .get("client_secret")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ApiError::bad_request("client_secret required in threepidCreds".to_string()))?;
-
-            if sid.is_empty() || client_secret.is_empty() {
-                return Err(ApiError::bad_request("sid and client_secret must not be empty".to_string()));
-            }
-        }
-
-        // Verify the user has at least one verified MSISDN threepid
-        let user_threepids = threepid_storage
-            .get_threepids_by_user(user_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get user threepids", e))?;
-
-        let has_verified_msisdn = user_threepids.iter().any(|t| t.medium == "msisdn" && t.is_verified);
-
-        if !has_verified_msisdn {
-            return Err(ApiError::forbidden(
-                "No verified phone number associated with this account. Add and verify a phone number first."
-                    .to_string(),
-            ));
-        }
-
-        tracing::info!(
-            target: "uia",
-            user_id = user_id,
-            "m.login.msisdn stage accepted"
-        );
-
-        Ok(())
-    }
-
     /// See [`cleanup_expired_sessions`].
     pub fn cleanup_expired_sessions(&self) -> Result<(), ServiceError> {
         Ok(())
@@ -518,10 +371,6 @@ impl UiaService {
     /// 4. Return `Ok(())` if all verification passes
     ///
     /// Returns `Err(Value)` with the JSON body for a 401 response on auth failure.
-    ///
-    /// `threepid_storage` is required for email/msisdn-based UIA stages to
-    /// verify the user has a verified threepid of the appropriate medium.
-    /// This aligns with Synapse v1.153 behavior.
     pub async fn require_uia(
         &self,
         auth: Option<&Value>,
@@ -529,7 +378,6 @@ impl UiaService {
         flows: Vec<UiaFlow>,
         token_auth: &Arc<dyn crate::auth::TokenAuth>,
         credential_auth: &Arc<dyn crate::auth::CredentialAuth>,
-        threepid_storage: &dyn ThreepidStoreApi,
     ) -> Result<(), Value> {
         let auth_val = match auth {
             None => {
@@ -557,18 +405,6 @@ impl UiaService {
             }
             "m.login.token" => {
                 if let Err(e) = self.verify_token_stage(auth_val, user_id, token_auth).await {
-                    let session = self.create_session(user_id, flows).await;
-                    return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));
-                }
-            }
-            "m.login.email.identity" => {
-                if let Err(e) = self.verify_email_identity_stage(auth_val, user_id, threepid_storage).await {
-                    let session = self.create_session(user_id, flows).await;
-                    return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));
-                }
-            }
-            "m.login.msisdn" => {
-                if let Err(e) = self.verify_msisdn_stage(auth_val, user_id, threepid_storage).await {
                     let session = self.create_session(user_id, flows).await;
                     return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));
                 }
@@ -608,7 +444,7 @@ mod tests {
     fn test_get_password_change_flows() {
         let flows = UiaService::get_password_change_flows();
         assert!(flows.iter().any(|f| f.stages.contains(&"m.login.password".to_string())));
-        assert!(flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
+        assert!(!flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
     }
 
     #[test]
@@ -627,7 +463,28 @@ mod tests {
     fn test_get_add_threepid_flows() {
         let flows = UiaService::get_add_threepid_flows();
         assert!(flows.iter().any(|f| f.stages.contains(&"m.login.password".to_string())));
-        assert!(flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
+        assert!(!flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
+    }
+
+    #[test]
+    fn uia_flows_never_offer_unverifiable_threepid_stages() {
+        let all_flows = [
+            UiaService::get_default_flows(),
+            UiaService::get_password_change_flows(),
+            UiaService::get_delete_device_flows(),
+            UiaService::get_deactivate_account_flows(),
+            UiaService::get_login_token_flows(),
+            UiaService::get_add_threepid_flows(),
+            UiaService::get_cross_signing_flows(),
+        ];
+        for flows in all_flows {
+            for stage in flows.iter().flat_map(|flow| flow.stages.iter()) {
+                assert!(
+                    stage == "m.login.password" || stage == "m.login.token",
+                    "unverifiable UIA stage advertised: {stage}"
+                );
+            }
+        }
     }
 
     #[test]

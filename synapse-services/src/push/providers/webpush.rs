@@ -1,11 +1,41 @@
 use super::{NotificationPayload, PushGatewayType, PushProvider, PushResult};
 use crate::error::ServiceError;
+use crate::push::gateway::{validate_push_gateway_url, validate_push_gateway_url_syntax};
 use async_trait::async_trait;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use base64::Engine as _;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use reqwest::Client;
+use ring::aead;
+use ring::agreement;
+use ring::hkdf;
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::time::Duration;
+use synapse_common::ApiError;
 use tracing::{debug, error, info};
+
+/// RFC 8188 record size advertised in the `aes128gcm` header.
+const RECORD_SIZE: u32 = 4096;
+/// AES-128-GCM authentication tag length.
+const TAG_LEN: usize = 16;
+/// Maximum plaintext that fits in a single RFC 8188 record.
+///
+/// WebPush payloads are bounded by the record size; a single record is used
+/// here (payload + padding delimiter + tag must fit into `RECORD_SIZE`).
+const MAX_PLAINTEXT: usize = RECORD_SIZE as usize - TAG_LEN - 1;
+
+/// Adapter allowing HKDF to emit an exact byte length.
+///
+/// `ring` only implements `hkdf::KeyType` for its own algorithm types, which
+/// always yield a full digest; WebPush needs 32, 16 and 12 byte outputs.
+struct OutputLen(usize);
+
+impl hkdf::KeyType for OutputLen {
+    fn len(&self) -> usize {
+        self.0
+    }
+}
 
 /// The `WebPushProviderConfig` struct.
 #[derive(Debug, Clone)]
@@ -55,9 +85,8 @@ pub struct WebPushKeys {
 
 #[derive(Debug, Clone)]
 struct EncryptedPayload {
-    content: Vec<u8>,
-    server_public_key: Vec<u8>,
-    salt: Vec<u8>,
+    /// Complete RFC 8188 `aes128gcm` body: salt || rs || idlen || keyid || ciphertext.
+    body: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,7 +100,6 @@ struct VapidClaims {
 #[derive(Debug)]
 pub struct WebPushProvider {
     config: WebPushProviderConfig,
-    client: Client,
     enabled: bool,
 }
 
@@ -79,14 +107,7 @@ impl WebPushProvider {
     /// See [`new`].
     pub fn new(config: WebPushProviderConfig) -> Self {
         let enabled = !config.vapid_public_key.is_empty() && !config.vapid_private_key.is_empty();
-
-        let client = Client::builder().timeout(Duration::from_secs(config.timeout_secs)).build().unwrap_or_else(|e| {
-            // F-1: builder 失败不再静默退化，记录 warn 并回退共享默认 client
-            tracing::warn!(error = %e, "Failed to build WebPush HTTP client, using shared default");
-            synapse_common::http_client::default_client()
-        });
-
-        Self { config, client, enabled }
+        Self { config, enabled }
     }
 
     /// See [`with_vapid_keys`].
@@ -99,14 +120,118 @@ impl WebPushProvider {
         Self::new(config)
     }
 
-    fn encrypt_payload(&self, payload: &[u8], _subscription: &WebPushSubscription) -> EncryptedPayload {
-        let salt: [u8; 16] = rand::random();
-        let server_public_key = self.config.vapid_public_key.as_bytes().to_vec();
+    /// Validate a stored WebPush subscription token without network I/O.
+    pub fn validate_subscription_token(token: &str) -> Result<(), ApiError> {
+        let subscription: WebPushSubscription = serde_json::from_str(token)
+            .map_err(|_| ApiError::bad_request("Invalid WebPush subscription token".to_string()))?;
+        validate_push_gateway_url_syntax(&subscription.endpoint, &[])
+            .map_err(|e| ApiError::bad_request(format!("Invalid WebPush endpoint: {e}")))
+    }
 
-        let mut content = Vec::new();
-        content.extend_from_slice(payload);
+    fn crypto_error(message: &str) -> ServiceError {
+        ServiceError::PushProviderError { provider: "webpush".into(), message: message.to_string() }
+    }
 
-        EncryptedPayload { content, server_public_key, salt: salt.to_vec() }
+    /// Decode a base64url (with or without padding) subscription key.
+    fn decode_key(value: &str, field: &str) -> Result<Vec<u8>, ServiceError> {
+        let trimmed = value.trim_end_matches('=');
+        URL_SAFE_NO_PAD.decode(trimmed).or_else(|_| STANDARD_NO_PAD.decode(trimmed)).map_err(|e| {
+            ServiceError::PushProviderError {
+                provider: "webpush".into(),
+                message: format!("Invalid subscription {field}: {e}"),
+            }
+        })
+    }
+
+    /// HKDF-SHA256 expand with an explicit salt into `out`.
+    fn hkdf_fill(ikm: &[u8], salt: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<(), ServiceError> {
+        hkdf::Salt::new(hkdf::HKDF_SHA256, salt)
+            .extract(ikm)
+            .expand(info, OutputLen(out.len()))
+            .and_then(|okm| okm.fill(out))
+            .map_err(|_| Self::crypto_error("HKDF expansion failed"))
+    }
+
+    /// Encrypt a payload per RFC 8291 (`aes128gcm` content encoding).
+    ///
+    /// The subscription's `p256dh` and `auth` values are mandatory: without
+    /// them no end-to-end encryption is possible and the payload must never be
+    /// transmitted in the clear.
+    fn encrypt_payload(
+        &self,
+        payload: &[u8],
+        subscription: &WebPushSubscription,
+    ) -> Result<EncryptedPayload, ServiceError> {
+        if payload.len() > MAX_PLAINTEXT {
+            return Err(Self::crypto_error("WebPush payload exceeds the single-record size limit"));
+        }
+
+        let ua_public = Self::decode_key(&subscription.keys.p256dh, "p256dh")?;
+        if ua_public.len() != 65 || ua_public[0] != 0x04 {
+            return Err(Self::crypto_error("p256dh must be an uncompressed P-256 point"));
+        }
+        let auth_secret = Self::decode_key(&subscription.keys.auth, "auth")?;
+        if auth_secret.len() != 16 {
+            return Err(Self::crypto_error("auth must be 16 bytes"));
+        }
+
+        let rng = SystemRandom::new();
+        let as_private = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng)
+            .map_err(|_| Self::crypto_error("failed to generate ephemeral P-256 key"))?;
+        let as_public = as_private
+            .compute_public_key()
+            .map_err(|_| Self::crypto_error("failed to derive ephemeral P-256 public key"))?
+            .as_ref()
+            .to_vec();
+
+        let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &ua_public);
+        let ecdh_secret = agreement::agree_ephemeral(as_private, &peer, |secret| secret.to_vec())
+            .map_err(|_| Self::crypto_error("ECDH key agreement failed"))?;
+
+        // RFC 8291 §3.4: IKM = HKDF(auth_secret, ecdh_secret,
+        // "WebPush: info" || 0x00 || ua_public || as_public).
+        let mut key_info = Vec::with_capacity(14 + ua_public.len() + as_public.len());
+        key_info.extend_from_slice(b"WebPush: info\0");
+        key_info.extend_from_slice(&ua_public);
+        key_info.extend_from_slice(&as_public);
+        let mut ikm = [0u8; 32];
+        hkdf::Salt::new(hkdf::HKDF_SHA256, &auth_secret)
+            .extract(&ecdh_secret)
+            .expand(&[key_info.as_slice()], OutputLen(ikm.len()))
+            .and_then(|okm| okm.fill(&mut ikm))
+            .map_err(|_| Self::crypto_error("WebPush IKM derivation failed"))?;
+
+        let mut salt = [0u8; 16];
+        rng.fill(&mut salt).map_err(|_| Self::crypto_error("failed to generate WebPush salt"))?;
+
+        let mut cek = [0u8; 16];
+        Self::hkdf_fill(&ikm, &salt, &[b"Content-Encoding: aes128gcm\0".as_slice()], &mut cek)?;
+        let mut nonce_bytes = [0u8; 12];
+        Self::hkdf_fill(&ikm, &salt, &[b"Content-Encoding: nonce\0".as_slice()], &mut nonce_bytes)?;
+
+        let unbound = aead::UnboundKey::new(&aead::AES_128_GCM, &cek)
+            .map_err(|_| Self::crypto_error("failed to initialize AES-128-GCM"))?;
+        let key = aead::LessSafeKey::new(unbound);
+
+        let mut ciphertext = Vec::with_capacity(payload.len() + 1 + TAG_LEN);
+        ciphertext.extend_from_slice(payload);
+        // 0x02 marks the last (and only) record per RFC 8188.
+        ciphertext.push(0x02);
+        key.seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key(nonce_bytes),
+            aead::Aad::empty(),
+            &mut ciphertext,
+        )
+        .map_err(|_| Self::crypto_error("AES-128-GCM encryption failed"))?;
+
+        let mut body = Vec::with_capacity(16 + 4 + 1 + as_public.len() + ciphertext.len());
+        body.extend_from_slice(&salt);
+        body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
+        body.push(as_public.len() as u8);
+        body.extend_from_slice(&as_public);
+        body.extend_from_slice(&ciphertext);
+
+        Ok(EncryptedPayload { body })
     }
 
     fn generate_vapid_jwt(&self, endpoint: &str) -> Result<String, ServiceError> {
@@ -148,27 +273,48 @@ impl WebPushProvider {
     async fn send_to_endpoint(
         &self,
         subscription: &WebPushSubscription,
-        encrypted: &EncryptedPayload,
+        encrypted: EncryptedPayload,
     ) -> Result<(), ServiceError> {
+        // PUSH-01: resolve once, reject private/link-local targets and pin the
+        // address on the request so a second DNS answer cannot redirect us to
+        // the internal network (DNS rebinding).
+        let pinned = validate_push_gateway_url(&subscription.endpoint, &[]).await.map_err(|e| {
+            ServiceError::PushProviderError {
+                provider: "webpush".into(),
+                message: format!("Blocked WebPush endpoint: {e}"),
+            }
+        })?;
+
+        let parsed = url::Url::parse(&subscription.endpoint).map_err(|e| ServiceError::PushProviderError {
+            provider: "webpush".into(),
+            message: format!("Invalid endpoint URL: {e}"),
+        })?;
+        let host = parsed.host_str().ok_or_else(|| ServiceError::PushProviderError {
+            provider: "webpush".into(),
+            message: "WebPush endpoint is missing a host".into(),
+        })?;
+        let port = parsed.port_or_known_default().unwrap_or(443);
+
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(self.config.timeout_secs))
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(ip) = pinned.first() {
+            builder = builder.resolve(host, SocketAddr::new(*ip, port));
+        }
+        let client = builder.build().map_err(|e| ServiceError::PushProviderError {
+            provider: "webpush".into(),
+            message: format!("Failed to build WebPush client: {e}"),
+        })?;
+
         let jwt = self.generate_vapid_jwt(&subscription.endpoint)?;
 
-        let content_encoding = "aes128gcm";
-
-        let mut body = Vec::new();
-        body.extend_from_slice(&encrypted.salt);
-        let key_len = encrypted.server_public_key.len() as u8;
-        body.push(key_len);
-        body.extend_from_slice(&encrypted.server_public_key);
-        body.extend_from_slice(&encrypted.content);
-
-        let response = self
-            .client
+        let response = client
             .post(&subscription.endpoint)
             .header("Authorization", format!("vapid t={}, k={}", jwt, self.config.vapid_public_key))
-            .header("Content-Encoding", content_encoding)
+            .header("Content-Encoding", "aes128gcm")
             .header("Content-Type", "application/octet-stream")
             .header("TTL", "86400")
-            .body(body)
+            .body(encrypted.body)
             .send()
             .await
             .map_err(|e| ServiceError::PushProviderError {
@@ -177,16 +323,12 @@ impl WebPushProvider {
             })?;
 
         let status = response.status();
-
         if status.is_success() {
             return Ok(());
         }
 
-        let body = response.text().await.map_err(|e| ServiceError::PushProviderError {
-            provider: "webpush".into(),
-            message: format!("Failed to read response: {e}"),
-        })?;
-
+        let body = response.text().await.unwrap_or_default();
+        let body: String = body.chars().take(512).collect();
         Err(ServiceError::PushProviderError {
             provider: "webpush".into(),
             message: format!("WebPush error: {status} - {body}"),
@@ -194,11 +336,21 @@ impl WebPushProvider {
     }
 
     /// See [`parse_subscription`].
+    ///
+    /// The endpoint is validated with the network-free half of the push
+    /// gateway policy: `http`, IP literals and localhost-style hosts are
+    /// rejected before the subscription is ever persisted or used.
     pub fn parse_subscription(&self, data: &str) -> Result<WebPushSubscription, ServiceError> {
-        serde_json::from_str(data).map_err(|e| ServiceError::PushProviderError {
+        let subscription: WebPushSubscription =
+            serde_json::from_str(data).map_err(|e| ServiceError::PushProviderError {
+                provider: "webpush".into(),
+                message: format!("Invalid subscription: {e}"),
+            })?;
+        validate_push_gateway_url_syntax(&subscription.endpoint, &[]).map_err(|e| ServiceError::PushProviderError {
             provider: "webpush".into(),
-            message: format!("Invalid subscription: {e}"),
-        })
+            message: format!("Invalid WebPush endpoint: {e}"),
+        })?;
+        Ok(subscription)
     }
 }
 
@@ -248,9 +400,22 @@ impl PushProvider for WebPushProvider {
         }))
         .unwrap_or_else(|_| "{}".to_string());
 
-        let encrypted = self.encrypt_payload(payload_json.as_bytes(), &subscription);
+        let encrypted = match self.encrypt_payload(payload_json.as_bytes(), &subscription) {
+            Ok(encrypted) => encrypted,
+            Err(e) => {
+                let msg = e.to_string();
+                error!(
+                    %e,
+                    title_present = !payload.title.is_empty(),
+                    room_id = payload.room_id,
+                    event_id = payload.event_id,
+                    "Failed to encrypt WebPush payload"
+                );
+                return PushResult::failure(&msg);
+            }
+        };
 
-        match self.send_to_endpoint(&subscription, &encrypted).await {
+        match self.send_to_endpoint(&subscription, encrypted).await {
             Ok(_) => {
                 debug!(
                     title_present = !payload.title.is_empty(),
@@ -289,92 +454,4 @@ impl PushProvider for WebPushProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const TEST_EC_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/GwGC9O9l7Sbthjv\n\
-v8PGbBpPXRyuIyQoooKWcdokN62hRANCAASrFgTXKOydK6UzmGQ/iGevi9IZWynS\n\
-+cK8VH35KLhR93tYV48MUdE2UOl6yw7TLogf3lqlu+HohfI+xhYOfC6i\n\
------END PRIVATE KEY-----\n";
-
-    #[test]
-    fn test_webpush_provider_config_default() {
-        let config = WebPushProviderConfig::default();
-        assert!(config.vapid_public_key.is_empty());
-        assert!(config.vapid_private_key.is_empty());
-        assert_eq!(config.subject, "mailto:admin@example.com");
-    }
-
-    #[test]
-    fn test_webpush_provider_creation() {
-        let provider = WebPushProvider::with_vapid_keys("public_key".to_string(), "private_key".to_string());
-        assert!(provider.is_enabled());
-        assert_eq!(provider.name(), "webpush");
-    }
-
-    #[test]
-    fn test_webpush_provider_disabled() {
-        let config = WebPushProviderConfig::default();
-        let provider = WebPushProvider::new(config);
-        assert!(!provider.is_enabled());
-    }
-
-    #[test]
-    fn test_parse_subscription() {
-        let provider = WebPushProvider::with_vapid_keys("public_key".to_string(), "private_key".to_string());
-
-        let subscription_json = r#"{
-            "endpoint": "https://push.example.com/abc123",
-            "keys": {
-                "p256dh": "test_p256dh",
-                "auth": "test_auth"
-            }
-        }"#;
-
-        let subscription = provider.parse_subscription(subscription_json).unwrap();
-        assert_eq!(subscription.endpoint, "https://push.example.com/abc123");
-        assert_eq!(subscription.keys.p256dh, "test_p256dh");
-    }
-
-    #[test]
-    fn test_generate_vapid_jwt_signs_real_token() {
-        let provider = WebPushProvider::new(WebPushProviderConfig {
-            vapid_public_key: "test_public_key".to_string(),
-            vapid_private_key: TEST_EC_PRIVATE_KEY.to_string(),
-            subject: "mailto:test@example.com".to_string(),
-            ..Default::default()
-        });
-
-        let jwt = provider.generate_vapid_jwt("https://push.example.com/abc123").expect("vapid jwt should be signed");
-        let segments: Vec<&str> = jwt.split('.').collect();
-
-        assert_eq!(segments.len(), 3);
-        assert!(segments.iter().all(|segment| !segment.is_empty()));
-        assert!(!jwt.contains("placeholder"));
-    }
-
-    #[tokio::test]
-    async fn test_send_when_disabled() {
-        let config = WebPushProviderConfig::default();
-        let provider = WebPushProvider::new(config);
-
-        let payload = NotificationPayload {
-            title: "Test".to_string(),
-            body: "Body".to_string(),
-            icon: None,
-            badge: None,
-            sound: None,
-            tag: None,
-            data: serde_json::json!({}),
-            event_id: None,
-            room_id: None,
-            room_name: None,
-            sender: None,
-            counts: None,
-        };
-
-        let result = provider.send("token", &payload).await;
-        assert!(result.is_success);
-    }
-}
+mod tests;
