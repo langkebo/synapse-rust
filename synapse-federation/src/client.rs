@@ -4,7 +4,7 @@ use crate::signing::canonical_federation_request_bytes;
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use ed25519_dalek::Signer;
 use ed25519_dalek::SigningKey as DalekSigningKey;
-use reqwest::{Client, StatusCode};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -548,7 +548,6 @@ fn resolve_federation_destination(host: &str, port: u16) -> Result<Vec<IpAddr>, 
 
 /// The `FederationClient` type.
 pub struct FederationClient {
-    http_client: Client,
     server_name: String,
     key_rotation_manager: Arc<KeyRotationManager>,
     key_cache: Arc<RwLock<HashMap<String, CachedKeys>>>,
@@ -568,11 +567,7 @@ impl std::fmt::Debug for FederationClient {
 impl FederationClient {
     /// See [`new`.
     pub fn new(server_name: String, key_rotation_manager: Arc<KeyRotationManager>) -> Self {
-        // F-1/E-1: Use shared HTTP client with connection pool reuse.
-        let http_client = http_client::default_client();
-
         Self {
-            http_client,
             server_name,
             key_rotation_manager,
             key_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -786,6 +781,10 @@ impl FederationClient {
         let resolved = self.resolve_server(destination).await?;
         let url = Self::build_url(&resolved, path);
 
+        // MED-03 / MED-04：出网前 DNS + 黑名单校验，并把验证过的 IP 钉扎进本次
+        // 请求的 client（禁止重定向）。细节见 `pinned_transport`。
+        let http_client = pinned_transport::pinned_client(&resolved.host, resolved.port, &url)?;
+
         let mut last_error = None;
         for attempt in 0..=MAX_RETRIES {
             if attempt > 0 {
@@ -794,12 +793,12 @@ impl FederationClient {
             }
 
             let retry_request = match method {
-                "GET" => self.http_client.get(&url),
-                "PUT" => self.http_client.put(&url),
-                "POST" => self.http_client.post(&url),
+                "GET" => http_client.get(&url),
+                "PUT" => http_client.put(&url),
+                "POST" => http_client.post(&url),
                 // MSC4512: the appservice `fed_proxy` endpoint forwards whatever
                 // method the appservice chose, including DELETE.
-                "DELETE" => self.http_client.delete(&url),
+                "DELETE" => http_client.delete(&url),
                 _ => return Err(FederationClientError::Connection(format!("Unsupported method: {method}"))),
             };
             let retry_request = retry_request.header("Authorization", &auth_header).header("Host", &resolved.host);
@@ -1445,5 +1444,6 @@ pub(crate) fn media_thumbnail_path(
     path
 }
 
+mod pinned_transport;
 #[cfg(test)]
 mod tests;

@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 pub use synapse_storage::media::{ChunkUploadRequest, ChunkUploadResponse, CompletedUploadData, UploadProgress};
 
+pub(crate) mod scan;
+
 /// The `CompleteUploadRequest` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompleteUploadRequest {

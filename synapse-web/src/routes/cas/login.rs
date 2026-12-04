@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::routes::extractors::MatrixQuery;
-use axum::http::header;
+use crate::utils::ip::{effective_client_ip, PeerAddr};
+use crate::utils::password_login::{authenticate_local_password, PasswordLoginContext, PasswordLoginRequest};
+use axum::http::{header, HeaderMap};
 use axum::Form;
+use synapse_common::MatrixErrorCode;
 
 /// SEC-09: `redirect_after` must be a **same-origin path**.
 ///
@@ -151,6 +154,8 @@ pub(super) struct CasLoginForm {
     service: String,
     username: String,
     password: String,
+    /// 管理员 MFA 验证码。非管理员留空即可。
+    mfa_code: Option<String>,
 }
 
 fn html_response(status: StatusCode, body: String) -> Response {
@@ -186,6 +191,8 @@ button{{width:100%;margin-top:20px;padding:11px;border:0;border-radius:8px;backg
 <input id="username" name="username" autocomplete="username" required>
 <label for="password">密码</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
+<label for="mfa_code">管理员 MFA 验证码（如已启用）</label>
+<input id="mfa_code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
 <button type="submit">登录</button>
 </form>
 </main></body></html>"#
@@ -204,6 +211,8 @@ pub(super) async fn cas_login_page(
 
 pub(super) async fn cas_login_submit(
     State(ctx): State<SsoContext>,
+    peer: PeerAddr,
+    headers: HeaderMap,
     Form(form): Form<CasLoginForm>,
 ) -> Result<Response, ApiError> {
     if !is_matrix_cas_service(&form.service) {
@@ -216,28 +225,56 @@ pub(super) async fn cas_login_submit(
         ));
     }
 
-    let user = match ctx.account_identity_service.get_user_by_identifier(form.username.trim()).await? {
-        Some(user) => user,
-        None => {
-            return Ok(html_response(
-                StatusCode::UNAUTHORIZED,
-                render_login_page(&form.service, Some("用户名或密码错误")),
-            ))
-        }
+    // 与 `/_matrix/client/v3/login` 共用同一条锁定 + 密码 + 管理员 MFA 链
+    // （审计 WEB-02：CAS 表单此前完全绕过锁定与管理员 MFA）。
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    let login_ctx = PasswordLoginContext {
+        cache: ctx.cache.as_ref(),
+        config: ctx.config.as_ref(),
+        credential_auth: ctx.credential_auth.as_ref(),
+        user_service: ctx.user_service.as_ref(),
+        account_identity_service: ctx.account_identity_service.as_ref(),
+        client_ip: &client_ip,
     };
-    let user_id = user.user_id();
+    let login_req = PasswordLoginRequest {
+        username: form.username.trim(),
+        password: &form.password,
+        device_id: None,
+        initial_display_name: None,
+        mfa_code: form.mfa_code.as_deref(),
+    };
 
-    if let Err(err) = ctx.credential_auth.verify_user_credentials(&user_id, &form.password).await {
-        if err.is_forbidden() || err.is_unauthorized() || err.is_bad_request() {
+    let user = match authenticate_local_password(&login_ctx, &login_req).await {
+        Ok((user, _, _, _)) => user,
+        Err(err) if err.code_is(MatrixErrorCode::AdminMfaRequired) => {
             return Ok(html_response(
                 StatusCode::UNAUTHORIZED,
-                render_login_page(&form.service, Some("用户名或密码错误")),
+                render_login_page(&form.service, Some("请输入管理员 MFA 验证码")),
             ));
         }
-        return Err(err);
-    }
+        Err(err) if err.is_rate_limited() => {
+            return Ok(html_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                render_login_page(&form.service, Some("尝试次数过多，请稍后再试")),
+            ));
+        }
+        Err(err) if err.is_forbidden() || err.is_unauthorized() || err.is_bad_request() => {
+            return Ok(html_response(
+                StatusCode::UNAUTHORIZED,
+                render_login_page(&form.service, Some("用户名、密码或 MFA 验证码错误")),
+            ));
+        }
+        Err(err) => return Err(err),
+    };
 
-    let ticket = ctx.cas_service.create_service_ticket(&user_id, &form.service).await?;
+    let ticket = ctx.cas_service.create_service_ticket(&user.user_id(), &form.service).await?;
     let location = append_ticket(&form.service, &ticket.ticket_id);
     Ok((StatusCode::FOUND, [(header::LOCATION, location)]).into_response())
 }

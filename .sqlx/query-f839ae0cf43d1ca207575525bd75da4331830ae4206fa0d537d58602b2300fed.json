@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT subscriber_id FROM presence_subscriptions\n            WHERE target_id = $1\n            ",
+  "query": "SELECT subscriber_id FROM presence_subscriptions\n               WHERE target_id = $1 ORDER BY subscriber_id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -11,12 +11,13 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "dae1ee8cc108f34002fb1b1f9bc54598dc05d199d5a8696ee35ddfb3d48da3f3"
+  "hash": "f839ae0cf43d1ca207575525bd75da4331830ae4206fa0d537d58602b2300fed"
 }

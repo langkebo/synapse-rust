@@ -48,7 +48,11 @@ pub async fn set_typing(
 
     ensure_typing_room_access(&ctx, &auth_user, &room_id).await?;
 
-    let timeout = body.timeout.unwrap_or(30000) as u64;
+    // BUS-19: 规范只要求 timeout 是毫秒整数，但无界值会被直接当作
+    // `set_typing`/`expire_ts` 的 TTL 使用——负值经 `as u64` 会变成天文数字，
+    // 超大值同样让状态长期不过期。这里收敛到 [1s, 60s]：小于 1s 客户端看不到，
+    // 大于 60s 无意义（客户端会周期性重发）。
+    let timeout = body.timeout.unwrap_or(30_000).clamp(1_000, 60_000) as u64;
 
     let is_typing = body.typing.unwrap_or(true);
 

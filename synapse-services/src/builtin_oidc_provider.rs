@@ -314,6 +314,8 @@ pub struct AuthorizeRequest {
     pub password: String,
 }
 
+mod redirect;
+use redirect::is_same_origin_redirect;
 const OIDC_TOKEN_EXPIRY_SECS: i64 = 3600;
 const AUTH_CODE_EXPIRY_SECS: i64 = 600;
 
@@ -540,15 +542,13 @@ impl BuiltinOidcProvider {
         // 验证用户
         let user = self.verify_user(&request.username, &request.password)?;
 
-        // 验证 client_id
         if !self.config.allow_client_ids.is_empty() && !self.config.allow_client_ids.contains(&request.client_id) {
             return Err(ApiError::unauthorized("Invalid client_id".to_string()));
         }
 
-        // 验证 redirect_uri
-        if !self.config.allow_redirect_uris.is_empty()
-            && !self.config.allow_redirect_uris.contains(&request.redirect_uri)
-        {
+        // WEB-13: 原实现空名单时跳过校验（= 任意回调，授权码可外投）。
+        let listed = self.config.allow_redirect_uris.iter().any(|a| a == &request.redirect_uri);
+        if !listed && !is_same_origin_redirect(&request.redirect_uri, &self.config.issuer) {
             return Err(ApiError::unauthorized("Invalid redirect_uri".to_string()));
         }
 

@@ -66,19 +66,32 @@ pub(crate) fn is_safe_redirect_url(url: &str, allowlist: &[String]) -> bool {
                 // No allowlist configured — only same-origin paths permitted
                 return false;
             }
-            // S9: Use structured host comparison instead of starts_with(…)
-            // to prevent bypass like https://app.example.com.evil.com matching
-            // allowlist entry https://app.example.com.
-            let parsed_host = parsed.host_str().unwrap_or("");
+            // S9 + WEB-12: 比较**整个 origin**（scheme + host + port），而不是只比 host。
+            // 只比 host 时，`http://app.example.com`（降级协议）、`:8443`（换端口）都能
+            // 通过——OIDC 的 redirect_uri 是携带 `code` 的地址，放行异协议/异端口等同于
+            // 允许把授权码投递到白名单之外的服务。path 仍按前缀放行（白名单条目可带路径）。
             return allowlist.iter().any(|allowed| {
                 if let Ok(allowed_url) = url::Url::parse(allowed) {
-                    if let Some(allowed_host) = allowed_url.host_str() {
-                        return parsed_host == allowed_host;
+                    // 端口：显式端口优先，否则用 scheme 默认端口，等价于 URL 语义上的 origin。
+                    let same_scheme = parsed.scheme() == allowed_url.scheme();
+                    let same_host = parsed.host_str() == allowed_url.host_str();
+                    let same_port = parsed.port_or_known_default() == allowed_url.port_or_known_default();
+                    if !(same_scheme && same_host && same_port) {
+                        return false;
                     }
+                    // 白名单条目带路径时，要求目标路径以它为前缀（按段边界）。
+                    let allowed_path = allowed_url.path();
+                    if allowed_path.is_empty() || allowed_path == "/" {
+                        return true;
+                    }
+                    let path = parsed.path();
+                    path == allowed_path
+                        || (path.starts_with(allowed_path) && path[allowed_path.len()..].starts_with('/'))
+                } else {
+                    // Fallback: 条目不是合法 URL 时按字面 host 比较（如 "app.example.com"），
+                    // 这种情况无法表达 scheme/port，只能退回 host 相等。
+                    parsed.host_str() == Some(allowed.as_str())
                 }
-                // Fallback: if allowed entry is not a valid URL, treat as literal
-                // hostname (e.g. "app.example.com" without scheme)
-                parsed_host == allowed.as_str()
             });
         }
     }

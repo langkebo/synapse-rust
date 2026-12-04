@@ -94,6 +94,10 @@ impl EventStorage {
 
     /// See [`get_room_events`].
     pub async fn get_room_events(&self, room_id: &str, limit: i64) -> Result<Vec<RoomEvent>, sqlx::Error> {
+        // STO-29: 上限在存储层兜底，避免调用方传入无界 limit 把整房事件读进内存。
+        // 与 `relations/read.rs` 的 `.clamp(1, N)` 约定一致；<=0 归一为 1，负值不会变成
+        // `LIMIT -1`（PG 会报错）。
+        let limit = limit.clamp(1, 1000);
         let events = sqlx::query_as!(
             RoomEvent,
             r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content, state_key,

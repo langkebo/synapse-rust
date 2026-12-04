@@ -104,6 +104,8 @@ pub(crate) async fn authorize_admin_from_services(
     }
 
     if should_require_admin_mfa(security, method, path) {
+        // WEB-16: 先确认密钥可用，否则整段校验会被跳过。
+        require_configured_admin_mfa_secret(security)?;
         let mfa_code = headers
             .get("x-admin-mfa-code")
             .and_then(|value| value.to_str().ok())
@@ -150,6 +152,8 @@ async fn enforce_admin_login_mfa_impl(
         return Ok(());
     }
 
+    require_configured_admin_mfa_secret(security)?;
+
     let mfa_code = mfa_code.map(str::trim).filter(|value| !value.is_empty()).ok_or_else(|| {
         ApiError::admin_mfa_required(
             "Admin login requires MFA code: pass a 6-digit TOTP code in the 'mfa_code' field of the login request body"
@@ -186,11 +190,26 @@ pub(crate) fn normalize_admin_role(user_type: Option<&str>) -> String {
     }
 }
 
-/// See [`should_require_admin_mfa`].
+/// WEB-16: 不再因 `admin_mfa_shared_secret` 为空而返回 `false`——那会让「要求 MFA
+/// 但未配密钥」的敏感操作整段跳过校验（fail-open）。空密钥改由
+/// [`require_configured_admin_mfa_secret`] 在放行前转成配置错误。
 pub(crate) fn should_require_admin_mfa(security: &SecurityConfig, method: &Method, path: &str) -> bool {
-    security.admin_mfa_required
-        && !security.admin_mfa_shared_secret.trim().is_empty()
-        && is_sensitive_admin_request(method, path)
+    security.admin_mfa_required && is_sensitive_admin_request(method, path)
+}
+
+/// WEB-16: `admin_mfa_required` 时必须有可解码的 TOTP 密钥；否则 500（配置错误，
+/// 不是"你的码错了"）。
+pub(crate) fn require_configured_admin_mfa_secret(security: &SecurityConfig) -> Result<(), ApiError> {
+    if !security.admin_mfa_required {
+        return Ok(());
+    }
+    if decode_secret(&security.admin_mfa_shared_secret).is_none() {
+        ::tracing::error!("admin_mfa_required = true but admin_mfa_shared_secret is missing/invalid base32");
+        return Err(ApiError::internal(
+            "Admin MFA is enabled but admin_mfa_shared_secret is not configured".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// RBAC 开启时的角色判定（golden 决策矩阵以此为准）。

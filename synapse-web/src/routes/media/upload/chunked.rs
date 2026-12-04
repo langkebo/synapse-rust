@@ -135,6 +135,16 @@ pub(crate) async fn chunked_upload_complete(
 ) -> Result<Json<Value>, ApiError> {
     let upload_id = body.upload_id.as_str();
 
+    // MED-07: 完成即落盘，扫描必须发生在落盘之前（与普通上传同一条 fail-closed 路径）。
+    ctx.media_domain_service
+        .scan_completed_chunked_upload(
+            upload_id,
+            &auth_user.user_id,
+            ctx.content_scanner.as_ref(),
+            ctx.metrics.as_ref(),
+        )
+        .await?;
+
     let response = ctx.media_domain_service.complete_chunked_upload(upload_id, &auth_user.user_id).await?;
 
     Ok(Json(json!({

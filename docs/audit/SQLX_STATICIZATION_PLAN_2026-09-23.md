@@ -132,7 +132,7 @@
 | `static` | **1485** | `static_production 1484 + static_test 1` |
 | `query_builder` | **17** | 计数棘轮；不在 `54` 内 |
 | `ratio` | **0.3758** | `896 / 2384`（动态 / 动态+静态） |
-| `.sqlx` 离线缓存 | **1444 条** | `ls .sqlx \| wc -l` |
+| `.sqlx` 离线缓存 | **1446 条** | `ls .sqlx \| wc -l` |
 | literal 台账 | **11 处 / 7 文件** | `scripts/ci/sqlx_literal_production_baseline` 行和，逐文件等于实测 |
 | `param` 传参 | **0 / 0** | D-106 清零，棘轮保留 |
 
@@ -2177,7 +2177,7 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1447
+SQLX_CACHE_ENTRIES=1446
 <!-- 2026-12-04（burn B49）: SQLX_CACHE_ENTRIES 1446 → 1447（净 +1）：AS 连续失败计数
      改为原子 `INSERT … ON CONFLICT DO UPDATE`（`increment_state_counter`），
      按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步。 -->
@@ -2722,7 +2722,7 @@ SQLX_CACHE_ENTRIES=1447
 >   所以这条夹具**必须**绕开类型化 API；而 `#[cfg(test)]` 里的 `query!` 不进
 >   `cargo sqlx prepare`（`--all-targets` 会 E0432），无法改成静态。该行一次性插入并断言
 >   "读回来是 `NULL`"；**收紧方向**：若将来生产 API 增加"显式写入未记录位置"的合法入口，
->   这一项应回落 768。`BASELINE_STATIC=1361` 与 `SQLX_CACHE_ENTRIES=1329` **不变**
+>   这一项应回落 768。`BASELINE_STATIC=1361` 与 `SQLX_CACHE_ENTRIES=1446` **不变**
 >   （两条查询是**改写**而非新增，缓存条目同样一进一出）。
 >
 > **2026-10-15 更新（方案 B4.3：让半建索引可见）**，三项数字按实测同步：

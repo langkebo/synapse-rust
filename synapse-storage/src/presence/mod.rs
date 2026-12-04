@@ -1,5 +1,6 @@
 /// The `api` module.
 pub(crate) mod api;
+mod subscriptions;
 pub use api::PresenceStoreApi;
 
 use serde::{Deserialize, Serialize};
@@ -515,37 +516,6 @@ impl PresenceStorage {
         self.cache.delete(&CacheKeyBuilder::user_presence(user_id)).await;
 
         Ok(result.rows_affected())
-    }
-
-    /// See [`get_subscriptions`].
-    pub async fn get_subscriptions(&self, subscriber_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        let rows = sqlx::query_scalar!(
-            r"
-            SELECT target_id FROM presence_subscriptions
-            WHERE subscriber_id = $1
-            LIMIT 5000
-            ",
-            subscriber_id
-        )
-        .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(rows)
-    }
-
-    /// See [`get_subscribers`].
-    pub async fn get_subscribers(&self, target_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        let rows = sqlx::query_scalar!(
-            r"
-            SELECT subscriber_id FROM presence_subscriptions
-            WHERE target_id = $1
-            ",
-            target_id
-        )
-        .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(rows)
     }
 
     /// See [`get_presence_batch`].

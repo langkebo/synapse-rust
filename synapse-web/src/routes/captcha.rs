@@ -2,7 +2,7 @@ use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::MatrixJson;
 use crate::routes::{AdminUser, AppState};
-use axum::{extract::State, response::IntoResponse, Json};
+use axum::{extract::State, http::HeaderMap, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 use synapse_common::error::ApiError;
 use synapse_services::captcha_service::{SendCaptchaRequest, VerifyCaptchaRequest};
@@ -63,12 +63,28 @@ pub struct VerifyResponse {
 /// See [`send_captcha`].
 pub async fn send_captcha(
     State(ctx): State<AdminContext>,
+    peer: crate::utils::ip::PeerAddr,
+    headers: HeaderMap,
     MatrixJson(body): MatrixJson<SendCaptchaBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let request =
         SendCaptchaRequest { captcha_type: body.captcha_type, target: body.target, template_name: body.template_name };
 
-    let response = ctx.captcha_service.send_captcha(request, None, None).await?;
+    // WEB-14: 之前这里传 `None, None`，captcha 服务因此拿不到请求 IP / UA，
+    // IP 级限流整段失效——可以对任意邮箱/手机号群发。取 IP 的口径与登录锁定、
+    // 限流器完全一致（`effective_client_ip`：按 `trust_forwarded` 与可信代理决定
+    // 是否采信 `X-Forwarded-For`），否则两者会对同一个客户端得出不同 IP。
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = crate::utils::ip::effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    let user_agent = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok());
+
+    let response = ctx.captcha_service.send_captcha(request, Some(&client_ip), user_agent).await?;
 
     Ok(Json(CaptchaResponse {
         captcha_id: response.captcha_id,

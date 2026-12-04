@@ -206,7 +206,9 @@ pub async fn get_reports_by_room(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100);
+    // BUS-21: 管理端列表的 limit 由客户端给，之前无上限——传 limit=100000
+    // 会让一次请求把整表举报读进内存。与 `relations/read.rs` 的 clamp 约定一致。
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
 
     let reports = ctx.event_report_service.get_reports_by_room(&room_id, limit, query.since_ts, query.since_id).await?;
 
@@ -222,7 +224,9 @@ pub async fn get_reports_by_reporter(
     MatrixPath(reporter_user_id): MatrixPath<UserId>,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100);
+    // BUS-21: 管理端列表的 limit 由客户端给，之前无上限——传 limit=100000
+    // 会让一次请求把整表举报读进内存。与 `relations/read.rs` 的 clamp 约定一致。
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
 
     let reports = ctx
         .event_report_service
@@ -241,7 +245,9 @@ pub async fn get_reports_by_status(
     MatrixPath(status): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100);
+    // BUS-21: 管理端列表的 limit 由客户端给，之前无上限——传 limit=100000
+    // 会让一次请求把整表举报读进内存。与 `relations/read.rs` 的 clamp 约定一致。
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
 
     let reports = ctx
         .event_report_service
@@ -259,7 +265,9 @@ pub async fn get_all_reports(
     _auth_user: AdminUser,
     MatrixQuery(query): MatrixQuery<QueryParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let limit = query.limit.unwrap_or(100);
+    // BUS-21: 管理端列表的 limit 由客户端给，之前无上限——传 limit=100000
+    // 会让一次请求把整表举报读进内存。与 `relations/read.rs` 的 clamp 约定一致。
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
 
     let reports =
         ctx.event_report_service.get_all_reports(limit, query.since_score, query.since_ts, query.since_id).await?;

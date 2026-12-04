@@ -525,7 +525,7 @@ impl RoomStorage {
     pub async fn get_user_rooms(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
         let rows: Vec<String> = sqlx::query_scalar!(
             r"
-            SELECT room_id FROM room_memberships WHERE user_id = $1 AND membership = 'join'
+            SELECT room_id FROM room_memberships WHERE user_id = $1 AND membership = 'join' ORDER BY room_id
             LIMIT 1000
             ",
             user_id

@@ -86,41 +86,42 @@ mod email_token_body_tests {
     }
 }
 
-/// UIA stage allow-list for `POST /register`.
+/// UIA stage list for `POST /register`（WEB-05）。
 #[cfg(test)]
 mod registration_uia_tests {
-    use super::{check_registration_auth, registration_uia_flows};
-    use serde_json::json;
+    use super::registration_uia_flows;
+    use synapse_common::config::Config;
 
-    fn advertised_stages() -> Vec<String> {
-        registration_uia_flows().into_iter().flat_map(|flow| flow.stages).collect()
+    fn advertised_stages(config: &Config) -> Vec<String> {
+        registration_uia_flows(config).into_iter().flat_map(|flow| flow.stages).collect()
     }
 
     #[test]
-    fn advertised_flows_match_the_challenge_body() {
-        assert_eq!(advertised_stages(), vec!["m.login.dummy".to_string(), "m.login.password".to_string()]);
+    fn open_registration_advertises_dummy_and_token() {
+        let config = Config::default();
+        assert!(!config.server.enable_registration_captcha, "默认不启用 captcha");
+        assert_eq!(advertised_stages(&config), vec!["m.login.dummy", "m.login.registration_token"]);
     }
 
     #[test]
-    fn advertised_stage_is_accepted() {
-        assert!(check_registration_auth(&json!({ "type": "m.login.dummy" })).is_ok());
-        assert!(check_registration_auth(&json!({ "type": "m.login.password" })).is_ok());
+    fn captcha_replaces_dummy_when_enabled() {
+        let mut config = Config::default();
+        config.server.enable_registration_captcha = true;
+        assert_eq!(advertised_stages(&config), vec!["m.login.registration_captcha", "m.login.registration_token"]);
+        assert!(
+            !advertised_stages(&config).iter().any(|stage| stage == "m.login.dummy"),
+            "captcha 开启后 dummy 不得再作为开放注册入口"
+        );
     }
 
+    /// WEB-05：注册没有可校验的账号密码，不得再广播一个「看起来需要密码」的阶段。
     #[test]
-    fn forged_stage_is_rejected() {
-        // A stage we never advertised must not satisfy UIA, otherwise a bogus
-        // registration token would be enough to create accounts.
-        assert!(check_registration_auth(&json!({ "type": "m.login.registration_token", "token": "x" })).is_err());
-        assert!(check_registration_auth(&json!({ "type": "m.login.terms", "terms": {} })).is_err());
-        assert!(check_registration_auth(&json!({ "type": "m.login.recaptcha" })).is_err());
-    }
-
-    #[test]
-    fn missing_type_is_rejected() {
-        assert!(check_registration_auth(&json!({})).is_err());
-        assert!(check_registration_auth(&json!({ "session": "abc" })).is_err());
-        assert!(check_registration_auth(&json!("m.login.dummy")).is_err());
+    fn password_stage_is_never_advertised() {
+        for captcha in [false, true] {
+            let mut config = Config::default();
+            config.server.enable_registration_captcha = captcha;
+            assert!(!advertised_stages(&config).iter().any(|stage| stage == "m.login.password"));
+        }
     }
 }
 

@@ -9,6 +9,7 @@
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixJson;
 use crate::routes::extractors::MatrixQuery;
+use crate::utils::ip::{effective_client_ip, PeerAddr};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -18,10 +19,14 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
+use synapse_services::captcha_service::VerifyCaptchaRequest;
 
 mod fallback_pages;
 mod login;
+mod register_context;
 mod tokens;
+
+use register_context::RegisterContext;
 
 pub(crate) use fallback_pages::*;
 pub(crate) use login::*;
@@ -34,7 +39,8 @@ pub(crate) struct RegisterQuery {
 
 /// See [`register`].
 pub(crate) async fn register(
-    State(ctx): State<AuthContext>,
+    State(ctx): State<RegisterContext>,
+    peer: PeerAddr,
     headers: HeaderMap,
     MatrixQuery(query): MatrixQuery<RegisterQuery>,
     MatrixJson(body): MatrixJson<Value>,
@@ -86,15 +92,20 @@ pub(crate) async fn register(
     // Returning 200 makes Element interpret the body as a successful
     // registration and crash reading a missing user_id.
     let Some(auth) = body.get("auth") else {
-        return Ok(registration_uia_challenge("M_UIA_REQUIRED", "User-Interactive Authentication required"));
+        return Ok(registration_uia_challenge(
+            &ctx.config,
+            "M_UIA_REQUIRED",
+            "User-Interactive Authentication required",
+        ));
     };
 
-    // The `auth` object must name a stage that we actually advertised. Merely
-    // checking that `auth` exists let forged stages (`m.login.registration_token`
-    // with an arbitrary token, `m.login.terms`, …) skip UIA entirely.
-    if let Err(challenge) = check_registration_auth(auth) {
-        return Ok(*challenge);
-    }
+    // WEB-05：门禁在此真正生效 —— `m.login.registration_token` 会校验并消费
+    // 注册 token，`enable_registration_captcha` 开启时强制 `captcha_id` + `code`。
+    // 不校验任何凭证的 `m.login.password` 阶段已从广播的 flow 中移除。
+    let proof = match verify_registration_auth(&ctx, auth).await {
+        Ok(proof) => proof,
+        Err(challenge) => return Ok(*challenge),
+    };
 
     // Auth field is present. Password is always required for non-guest
     // registration. A missing password at this point is a client error.
@@ -124,26 +135,62 @@ pub(crate) async fn register(
         );
     }
 
-    Ok(Json(
-        ctx.registration_service.register_user(&username, password, displayname, initial_device_display_name).await?,
-    )
-    .into_response())
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    let user_agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok());
+
+    let response =
+        ctx.registration_service.register_user(&username, password, displayname, initial_device_display_name).await?;
+    let user_id = response.get("user_id").and_then(Value::as_str).unwrap_or_default().to_string();
+
+    // 先建号再消费凭证：token / captcha 的校验已在建号前完成，这里失败只影响
+    // 用量统计，不应把已成功的注册回滚成错误响应。
+    if let Some(token) = proof.token {
+        if let Err(err) = ctx
+            .registration_token_service
+            .use_token(&token, &user_id, Some(&username), None, Some(&client_ip), user_agent)
+            .await
+        {
+            tracing::error!(user_id = %user_id, "注册成功但消费注册 token 失败: {err}");
+        }
+    }
+    if let Some(captcha_id) = proof.captcha_id {
+        if let Err(err) = ctx.captcha_service.invalidate_captcha(&captcha_id).await {
+            tracing::error!(captcha_id = %captcha_id, "注册成功但作废 captcha 失败: {err}");
+        }
+    }
+
+    Ok(Json(response).into_response())
 }
 
 /// UIA flows advertised by `POST /register`.
 ///
 /// Single source of truth for both the 401 challenge body and the stage
 /// allow-list, so the two can never drift apart.
-fn registration_uia_flows() -> Vec<synapse_services::uia_service::UiaFlow> {
-    vec![
-        synapse_services::uia_service::UiaFlow { stages: vec!["m.login.dummy".to_string()] },
-        synapse_services::uia_service::UiaFlow { stages: vec!["m.login.password".to_string()] },
-    ]
+///
+/// WEB-05：`m.login.password` 已移除 —— 注册没有可校验的账号密码，广播一个
+/// 「密码阶段」只会让客户端以为需要密码，而服务端实际什么都不校验。
+/// `enable_registration_captcha` 开启时，开放注册的唯一入口是 captcha 阶段；
+/// 注册 token 始终可用（邀请制部署可据此控制谁能注册）。
+fn registration_uia_flows(config: &synapse_common::config::Config) -> Vec<synapse_services::uia_service::UiaFlow> {
+    let stage = |name: &str| synapse_services::uia_service::UiaFlow { stages: vec![name.to_string()] };
+    if config.server.enable_registration_captcha {
+        vec![stage("m.login.registration_captcha"), stage("m.login.registration_token")]
+    } else {
+        vec![stage("m.login.dummy"), stage("m.login.registration_token")]
+    }
 }
 
 /// 401 UIA challenge for `POST /register`.
-fn registration_uia_challenge(errcode: &str, error: &str) -> Response {
-    let flows: Vec<Value> = registration_uia_flows().iter().map(|flow| json!({ "stages": flow.stages })).collect();
+fn registration_uia_challenge(config: &synapse_common::config::Config, errcode: &str, error: &str) -> Response {
+    let flows: Vec<Value> =
+        registration_uia_flows(config).iter().map(|flow| json!({ "stages": flow.stages })).collect();
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({
@@ -157,30 +204,85 @@ fn registration_uia_challenge(errcode: &str, error: &str) -> Response {
         .into_response()
 }
 
-/// Verify that `auth` names a stage we advertise for registration.
+/// 通过注册门禁后需要兑现的凭证。
+#[derive(Debug, Default)]
+struct RegistrationProof {
+    /// `m.login.registration_token` 阶段携带的注册 token（成功建号后消费）。
+    token: Option<String>,
+    /// `captcha` 阶段通过的 captcha id（成功建号后作废，防止复用）。
+    captcha_id: Option<String>,
+}
+
+/// 校验 `auth` 指向的阶段，并按阶段校验/记录凭证。
 ///
-/// Registration has no account to authenticate against, so the only thing to
-/// enforce is that the client did not invent a stage: anything outside the
-/// advertised flows gets a fresh 401 challenge instead of a registered user.
-///
-/// The challenge is boxed: `Response` is large enough to trip
-/// `clippy::result_large_err`, and this helper's only caller immediately
-/// unwraps the box to return it.
-fn check_registration_auth(auth: &Value) -> Result<(), Box<Response>> {
+/// 错误统一包装成 [`Response`]（challenge 或 JSON 错误），并由调用方直接返回；
+/// `Box` 是为了不触发 `clippy::result_large_err`。
+async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result<RegistrationProof, Box<Response>> {
+    let error_response = |err: ApiError| Box::new(err.into_response());
+    let challenge = |message: &str| Box::new(registration_uia_challenge(&ctx.config, "M_UIA_REQUIRED", message));
+
     let Some(auth_type) = auth.get("type").and_then(Value::as_str) else {
-        return Err(Box::new(registration_uia_challenge("M_UIA_REQUIRED", "User-Interactive Authentication required")));
+        return Err(challenge("User-Interactive Authentication required"));
     };
 
-    let flows = registration_uia_flows();
-    let advertised: Vec<&str> = flows.iter().flat_map(|flow| flow.stages.iter().map(String::as_str)).collect();
-    if !advertised.contains(&auth_type) {
-        return Err(Box::new(registration_uia_challenge(
-            "M_UIA_REQUIRED",
-            &format!("Unrecognised auth type: {auth_type}"),
-        )));
-    }
+    let captcha_required = ctx.config.server.enable_registration_captcha;
+    match auth_type {
+        // 开放注册：没有 captcha 门禁时才允许 dummy。
+        "m.login.dummy" if !captcha_required => Ok(RegistrationProof::default()),
+        "m.login.registration_captcha" if captcha_required => {
+            let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
+            let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
+            verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
+            Ok(RegistrationProof { token: None, captcha_id: Some(captcha_id) })
+        }
+        "m.login.registration_token" => {
+            let token = require_auth_str(auth, "token")
+                .ok_or_else(|| error_response(ApiError::bad_request("Registration token required".to_string())))?;
+            validate_registration_token(ctx, &token).await.map_err(error_response)?;
 
-    Ok(())
+            // 同时开启 captcha 时，token 不能替代人机校验。
+            let captcha_id = if captcha_required {
+                let captcha_id =
+                    require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
+                let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
+                verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
+                Some(captcha_id)
+            } else {
+                None
+            };
+            Ok(RegistrationProof { token: Some(token), captcha_id })
+        }
+        other => Err(challenge(&format!("Unrecognised auth type: {other}"))),
+    }
+}
+
+fn require_auth_str(auth: &Value, field: &str) -> Option<String> {
+    auth.get(field).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(ToString::to_string)
+}
+
+fn missing_captcha() -> ApiError {
+    ApiError::bad_request("captcha_id and code are required when registration captcha is enabled".to_string())
+}
+
+async fn verify_captcha(ctx: &RegisterContext, captcha_id: &str, code: &str) -> Result<(), ApiError> {
+    let verified = ctx
+        .captcha_service
+        .verify_captcha(VerifyCaptchaRequest { captcha_id: captcha_id.to_string(), code: code.to_string() })
+        .await?;
+    if verified {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request("Invalid or expired captcha".to_string()))
+    }
+}
+
+async fn validate_registration_token(ctx: &RegisterContext, token: &str) -> Result<(), ApiError> {
+    let result = ctx.registration_token_service.validate_token(token).await?;
+    if result.is_valid {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(result.error_message.unwrap_or_else(|| "Invalid registration token".to_string())))
+    }
 }
 
 /// 若请求携带的 token 属于某个应用服务，返回该服务（MSC4190 的注册身份判据）。
@@ -188,7 +290,7 @@ fn check_registration_auth(auth: &Value) -> Result<(), Box<Response>> {
 /// 只在**确实带了 `Authorization`** 时才尝试解析：普通客户端不带 token、或带的是用户
 /// token 时一律按普通注册处理（`validate_token` 不认用户 token ⇒ 落到 `None`）。
 async fn appservice_for_register(
-    ctx: &AuthContext,
+    ctx: &RegisterContext,
     headers: &HeaderMap,
 ) -> Result<Option<synapse_services::application_service::ApplicationService>, ApiError> {
     if !headers.contains_key(axum::http::header::AUTHORIZATION) {
@@ -214,7 +316,7 @@ async fn appservice_for_register(
 ///    与上游 `is_interested_in_user` 同口径；`exclusive` 只在 `/login` 冒充时要求）。
 /// 3. 响应只有 `user_id`（+ `well_known`），**没有** `access_token` / `device_id`。
 async fn register_appservice_user(
-    ctx: &AuthContext,
+    ctx: &RegisterContext,
     service: &synapse_services::application_service::ApplicationService,
     body: &Value,
 ) -> Result<Response, ApiError> {

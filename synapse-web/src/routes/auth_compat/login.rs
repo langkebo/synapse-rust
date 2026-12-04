@@ -3,8 +3,7 @@
 use super::*;
 use crate::routes::extractors::AuthenticatedUser;
 use crate::routes::formatting::format_token_response;
-use crate::utils::admin_auth::enforce_admin_login_mfa_svc;
-use crate::utils::login_lockout::{check_login_lockout, clear_login_failures, record_login_failure};
+use crate::utils::password_login::{authenticate_local_password, PasswordLoginContext, PasswordLoginRequest};
 
 /// See [`get_login_flows`].
 pub(crate) async fn get_login_flows(State(ctx): State<AuthContext>) -> Json<Value> {
@@ -48,14 +47,13 @@ pub(crate) async fn get_login_flows(State(ctx): State<AuthContext>) -> Json<Valu
 }
 
 /// See [`get_register_flows`].
-pub(crate) async fn get_register_flows() -> Json<Value> {
-    Json(json!({
-        "flows": [
-            {"type": "m.login.dummy"},
-            {"type": "m.login.password"}
-        ],
-        "params": {}
-    }))
+///
+/// WEB-05：这里与 `POST /register` 的 401 challenge 共用
+/// [`super::registration_uia_flows`]，避免「GET 广播 password、POST 又不认」的漂移。
+pub(crate) async fn get_register_flows(State(ctx): State<AuthContext>) -> Json<Value> {
+    let flows: Vec<Value> =
+        super::registration_uia_flows(&ctx.config).iter().map(|flow| json!({ "stages": flow.stages })).collect();
+    Json(json!({ "flows": flows, "params": {} }))
 }
 
 /// Login `type`s `POST /login` can authenticate. Anything else is a client
@@ -265,28 +263,28 @@ pub(crate) async fn login(
         &rate_limit.ip_header_priority,
         &rate_limit.trusted_proxies,
     );
-    check_login_lockout(&ctx.cache, &ctx.config, &client_ip, username).await?;
+    // 锁定 → 密码 → 管理员 MFA → 会话，顺序与 CAS 表单共用同一实现
+    // （审计 WEB-02 / WEB-03：MFA 曾排在密码之前，失败也不计数）。
+    let login_ctx = PasswordLoginContext {
+        cache: ctx.cache.as_ref(),
+        config: ctx.config.as_ref(),
+        credential_auth: ctx.credential_auth.as_ref(),
+        user_service: ctx.user_service.as_ref(),
+        account_identity_service: ctx.account_identity_service.as_ref(),
+        client_ip: &client_ip,
+    };
+    let login_req = PasswordLoginRequest { username, password, device_id, initial_display_name, mfa_code };
 
-    enforce_admin_login_mfa_svc(&ctx.config.security, ctx.user_service.as_ref(), username, mfa_code).await?;
+    let (user, access_token, refresh_token, device_id) = authenticate_local_password(&login_ctx, &login_req).await?;
 
-    // D8: Record failures and clear on success.
-    match ctx.credential_auth.login(username, password, device_id, initial_display_name).await {
-        Ok((user, access_token, refresh_token, device_id)) => {
-            clear_login_failures(&ctx.cache, &client_ip, username).await;
-            Ok(Json(format_token_response(
-                &access_token,
-                &refresh_token,
-                ctx.token_auth.token_expiry(),
-                &device_id,
-                &user.user_id(),
-                &ctx.config.server.get_public_baseurl(),
-            )))
-        }
-        Err(e) => {
-            record_login_failure(&ctx.cache, &ctx.config, &client_ip, username).await;
-            Err(e)
-        }
-    }
+    Ok(Json(format_token_response(
+        &access_token,
+        &refresh_token,
+        ctx.token_auth.token_expiry(),
+        &device_id,
+        &user.user_id(),
+        &ctx.config.server.get_public_baseurl(),
+    )))
 }
 
 /// Generate a short-lived login token for QR sign-in.

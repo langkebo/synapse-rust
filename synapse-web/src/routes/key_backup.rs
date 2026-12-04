@@ -126,16 +126,16 @@ async fn create_backup_version(
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<axum::response::Response, ApiError> {
-    let algorithm = body.get("algorithm").and_then(|v| v.as_str()).unwrap_or("m.megolm_backup.v1.curve25519-aes-sha2");
-    let auth_data = body.get("auth_data").cloned();
-
-    if let Some(ref data) = auth_data {
-        if data.get("public_key").is_none() {
-            return Err(ApiError::bad_request("auth_data must contain public_key".to_string()));
-        }
+    // MED-18: 算法白名单 + auth_data 必含 public_key（否则创建出永远解不开的版本）。
+    const ALGO: &str = "m.megolm_backup.v1.curve25519-aes-sha2";
+    if body.get("algorithm").and_then(|v| v.as_str()).unwrap_or(ALGO) != ALGO {
+        return Err(ApiError::bad_request("unsupported backup algorithm".to_string()));
     }
-
-    let version = ctx.e2ee_backup_service.create_backup(&auth_user.user_id, algorithm, auth_data).await?;
+    let auth_data = body.get("auth_data").cloned().ok_or_else(|| ApiError::bad_request("auth_data required"))?;
+    if auth_data.get("public_key").and_then(|v| v.as_str()).is_none_or(str::is_empty) {
+        return Err(ApiError::bad_request("auth_data needs public_key".to_string()));
+    }
+    let version = ctx.e2ee_backup_service.create_backup(&auth_user.user_id, ALGO, Some(auth_data)).await?;
 
     Ok(Json(json!({
         "version": version
