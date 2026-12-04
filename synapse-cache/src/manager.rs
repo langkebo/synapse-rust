@@ -100,19 +100,11 @@ impl CacheManager {
                 })
             }
             Err(e) => {
-                tracing::warn!("Failed to connect to Redis: {}, using local cache only", e);
-                Ok(Self {
-                    local: LocalCache::new(cache_config),
-                    redis: None,
-                    use_redis: false,
-                    rate_limit_local: Arc::new(new_rate_limit_local_cache()),
-                    invalidation_manager: None,
-                    local_cache_ttl: Duration::from_secs(DEFAULT_LOCAL_CACHE_TTL_SECS),
-                    in_flight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-                    rate_limit_metrics: OnceLock::new(),
-                    circuit_breaker_metrics_attached: OnceLock::new(),
-                    tombstones: Arc::new(parking_lot::RwLock::new(HashSet::new())),
-                })
+                // INF-01: 这里返回 `Ok(local-only)` 会让「显式启用 Redis 但初始化
+                // 失败」的部署静默退化（缓存不共享、限流按实例计数）。调用方只能
+                // 在 `enabled=false` 时选择本地模式；启用后失败必须显式上抛。
+                tracing::error!("Failed to initialise Redis cache: {e}");
+                Err(e)
             }
         }
     }

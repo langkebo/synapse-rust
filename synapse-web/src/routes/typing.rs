@@ -59,16 +59,26 @@ pub async fn set_typing(
     if is_typing {
         ctx.typing_service.set_typing(&room_id, &user_id, timeout).await?;
 
+        // BUS-08: `m.typing` 的 content 必须是「当前全部正在输入的用户集合」，
+        // 客户端按整份替换。旧实现每个用户各写一行、content 只含自己，/sync 下发
+        // 多条单元素事件后客户端只剩最后一个 PUT 者，输入提示实质失效。
+        // 这里读回合并后的集合、只保留一行完整内容，并清掉其它用户遗留的单元素行。
+        let mut typing_user_ids: Vec<String> =
+            ctx.typing_service.get_typing_users(&room_id).await?.into_keys().collect();
+        typing_user_ids.sort();
+        for other in typing_user_ids.iter().filter(|other| other.as_str() != user_id) {
+            ctx.room_service.messaging().clear_typing_ephemeral_event(&room_id, other).await?;
+        }
         ctx.room_service
             .messaging()
-            .set_typing_ephemeral_event(&room_id, &user_id, std::slice::from_ref(&user_id), timeout as i64)
+            .set_typing_ephemeral_event(&room_id, &user_id, &typing_user_ids, timeout as i64)
             .await?;
 
         let edu = serde_json::json!({
             "edu_type": "m.typing",
             "room_id": room_id,
             "content": {
-                "user_ids": [user_id]
+                "user_ids": typing_user_ids
             }
         });
         if let Err(e) = ctx.event_broadcaster.broadcast_edu_to_room(&room_id, &edu, ctx.server_name.as_str()).await {
@@ -84,13 +94,25 @@ pub async fn set_typing(
     } else {
         ctx.typing_service.clear_typing(&room_id, &user_id).await?;
 
+        // BUS-08: 自己停止输入时不能简单下发空集合 —— 房间里可能还有别人在输入。
+        // 以「剩余集合」重写唯一一行；只有确实没人输入时才彻底删除。
+        let mut remaining: Vec<String> = ctx.typing_service.get_typing_users(&room_id).await?.into_keys().collect();
+        remaining.sort();
+
         ctx.room_service.messaging().clear_typing_ephemeral_event(&room_id, &user_id).await?;
+        if let Some(writer) = remaining.first().cloned() {
+            for other in remaining.iter().filter(|other| **other != writer) {
+                ctx.room_service.messaging().clear_typing_ephemeral_event(&room_id, other).await?;
+            }
+            // 剩余用户仍在输入，刷新其 TTL；默认 30s，客户端会周期性重发。
+            ctx.room_service.messaging().set_typing_ephemeral_event(&room_id, &writer, &remaining, 30_000).await?;
+        }
 
         let edu = serde_json::json!({
             "edu_type": "m.typing",
             "room_id": room_id,
             "content": {
-                "user_ids": []
+                "user_ids": remaining
             }
         });
         if let Err(e) = ctx.event_broadcaster.broadcast_edu_to_room(&room_id, &edu, ctx.server_name.as_str()).await {

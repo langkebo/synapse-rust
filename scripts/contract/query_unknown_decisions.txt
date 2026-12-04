@@ -101,6 +101,8 @@ DELETE	/_matrix/client/v3/room_keys/keys/{room_id}/{session_id}	ignore	matrix-cs
 GET	/_matrix/client/v3/room_keys/keys/{room_id}/{session_id}	ignore	matrix-cs-ignore	VersionQuery
 PUT	/_matrix/client/v3/room_keys/keys/{room_id}/{session_id}	ignore	matrix-cs-ignore	VersionQuery
 GET	/_matrix/client/v3/room_keys/request	ignore	matrix-cs-ignore	GetRoomKeyRequestsQuery
+GET	/_matrix/client/v3/room_keys/export	ignore	matrix-cs-ignore	UiaQuery
+GET	/_matrix/client/v3/room_keys/export/{version}	ignore	matrix-cs-ignore	UiaQuery
 GET	/_matrix/client/v3/rooms/{room_id}/aggregations/{event_id}/{rel_type}	ignore	matrix-cs-ignore	AggregationsQuery
 GET	/_matrix/client/v3/rooms/{room_id}/context/{event_id}	ignore	matrix-cs-ignore	EventContextQuery
 GET	/_matrix/client/v3/rooms/{room_id}/ephemeral	reject	already-deny	EphemeralParams

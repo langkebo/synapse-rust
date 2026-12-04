@@ -254,7 +254,13 @@ impl ExtensionServices {
             );
         }
 
-        let uia_service = Arc::new(crate::uia_service::UiaService::new(infra.cache.clone(), ui_auth_session_timeout));
+        // WEB-06: UIA 的密码阶段必须与 /login 共用同一套失败锁定口径，
+        // 否则被窃取的只读 token 就能当作用户名、无限次在线猜账号密码。
+        let uia_service = Arc::new(
+            crate::uia_service::UiaService::new(infra.cache.clone(), ui_auth_session_timeout).with_password_lockout(
+                crate::uia_service::PasswordLockoutPolicy::from_security(&infra.config.security),
+            ),
+        );
 
         // B-9: one-time invites are always available — the table is part of the
         // unified baseline, so there is no feature gate to honour here.

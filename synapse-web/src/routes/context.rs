@@ -228,6 +228,8 @@ pub struct E2eeRoomContext {
     pub admin_audit_service: Option<Arc<synapse_services::admin::AdminAuditService>>,
     /// The `e2ee_audit_service` field.
     pub e2ee_audit_service: Arc<synapse_services::e2ee_audit::E2eeAuditService>,
+    /// The `uia_service` field — key backup export/import/delete are UIA-gated.
+    pub uia_service: Arc<synapse_services::uia_service::UiaService>,
 }
 
 impl FromRef<AppState> for E2eeRoomContext {
@@ -242,6 +244,7 @@ impl FromRef<AppState> for E2eeRoomContext {
             credential_auth: state.services.core.credential_auth.clone(),
             room_auth: state.services.core.room_auth.clone(),
             admin_audit_service: state.services.admin.security.admin_audit_service.clone().into(),
+            uia_service: state.services.extensions.uia_service.clone(),
         }
     }
 }

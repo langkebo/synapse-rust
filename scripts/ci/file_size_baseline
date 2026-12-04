@@ -7,7 +7,7 @@
 3915 synapse-storage/src/event/db_tests.rs
 3375 synapse-common/src/test_isolation.rs
 2727 synapse-test-utils/src/lib.rs
-2510 synapse-services/src/sync_service/tests.rs
+2528 synapse-services/src/sync_service/tests.rs
 1747 synapse-storage/src/module.rs
 1735 synapse-storage/src/background_update.rs
 1731 src/server/mod.rs
@@ -96,7 +96,7 @@
 979 synapse-storage/src/cas/db_tests.rs
 967 synapse-services/src/telemetry_service.rs
 967 synapse-storage/src/room/db_tests.rs
-966 synapse-web/src/routes/key_backup.rs
+1022 synapse-web/src/routes/key_backup.rs
 965 synapse-services/src/admin_user_service.rs
 964 synapse-storage/src/server_notification/repository.rs
 961 synapse-common/src/config/tests.rs
@@ -106,13 +106,13 @@
 953 synapse-storage/src/saml/db_tests.rs
 941 synapse-storage/src/retention.rs
 932 synapse-e2ee/src/key_rotation/service.rs
-931 synapse-web/src/routes/context.rs
+934 synapse-web/src/routes/context.rs
 929 synapse-web/src/routes/app_service.rs
 926 synapse-common/src/security.rs
 925 synapse-common/src/password_hash_pool.rs
 925 synapse-storage/src/pruning.rs
 922 synapse-web/src/routes/room_summary.rs
-899 synapse-web/src/routes/directory_reporting.rs
+922 synapse-web/src/routes/directory_reporting.rs
 889 synapse-services/src/room/membership/service.rs
 886 synapse-web/src/routes/module.rs
 865 synapse-storage/src/worker/repository.rs
@@ -152,7 +152,7 @@
 699 synapse-storage/src/test_mocks/member.rs
 697 synapse-web/src/routes/admin/room/management.rs
 693 synapse-services/src/account_data_service.rs
-691 synapse-services/src/sync_service/data_fetch.rs
+708 synapse-services/src/sync_service/data_fetch.rs
 689 synapse-e2ee/src/olm/storage.rs
 689 synapse-storage/src/openid_token.rs
 688 synapse-storage/src/migration_checks.rs
@@ -166,7 +166,7 @@
 635 synapse-services/src/media/tests.rs
 635 synapse-storage/src/schema_validator.rs
 634 synapse-common/src/xml_parser.rs
-633 synapse-services/src/uia_service.rs
+749 synapse-services/src/uia_service.rs
 630 synapse-storage/src/monitoring.rs
 629 synapse-web/src/routes/handlers/search/search.rs
 627 synapse-federation/src/event_auth/state_map_auth.rs

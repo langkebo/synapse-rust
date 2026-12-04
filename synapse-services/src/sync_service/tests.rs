@@ -1240,6 +1240,24 @@ fn test_aggregate_ephemeral_events_typing_only() {
 }
 
 #[test]
+fn test_aggregate_ephemeral_events_merges_typing_into_single_set() {
+    // BUS-08: 多行 m.typing（历史数据或旧写入路径）必须合并为一份集合，
+    // 而不是像以前那样原样下发多条单元素事件（客户端只有最后一条生效）。
+    let first = json!({
+        "type": "m.typing",
+        "content": { "user_ids": ["@alice:example.com"] }
+    });
+    let second = json!({
+        "type": "m.typing",
+        "content": { "user_ids": ["@alice:example.com", "@bob:example.com"] }
+    });
+    let result = SyncService::aggregate_ephemeral_events(vec![first, second]);
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0]["type"], "m.typing");
+    assert_eq!(result[0]["content"]["user_ids"], json!(["@alice:example.com", "@bob:example.com"]));
+}
+
+#[test]
 fn test_aggregate_ephemeral_events_receipt_only() {
     let receipt = json!({
         "type": "m.receipt",

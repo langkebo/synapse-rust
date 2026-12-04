@@ -17,6 +17,38 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use validator::Validate;
 
+/// MED-05: `auth` query parameter carrying the UIA dict on GET endpoints.
+#[derive(Debug, Default, Deserialize)]
+struct UiaQuery {
+    #[serde(default)]
+    auth: Option<String>,
+}
+
+/// Parse the UIA `auth` dict supplied as a JSON query parameter (GET) or body
+/// field (POST).
+fn parse_uia_auth(raw: Option<&str>) -> Result<Option<Value>, ApiError> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => serde_json::from_str::<Value>(text)
+            .map(Some)
+            .map_err(|_| ApiError::bad_request("auth must be a JSON object".to_string())),
+    }
+}
+
+/// MED-05: key backup export/import are UIA-gated. A stolen access token
+/// otherwise downloads every Megolm room key in one shot.
+async fn require_key_backup_uia(ctx: &E2eeRoomContext, auth: Option<&Value>, user_id: &str) -> Result<(), Value> {
+    ctx.uia_service
+        .require_uia(
+            auth,
+            user_id,
+            synapse_services::uia_service::UiaService::get_default_flows(),
+            &ctx.token_auth,
+            &ctx.credential_auth,
+        )
+        .await
+}
+
 /// See [`create_key_backup_router`].
 pub fn create_key_backup_router(state: AppState) -> Router<AppState> {
     let router = Router::new()
@@ -735,7 +767,13 @@ async fn recover_session_key(
 async fn export_keys(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+    MatrixQuery(query): MatrixQuery<UiaQuery>,
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    let auth = parse_uia_auth(query.auth.as_deref())?;
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let backup_keys = ctx.e2ee_backup_service.get_all_backup_keys(&auth_user.user_id).await?;
 
     let mut room_keys = Vec::new();
@@ -755,7 +793,7 @@ async fn export_keys(
         "version": "1"
     });
 
-    Ok(Json(export_data))
+    Ok(Json(export_data).into_response())
 }
 
 /// Export keys by version
@@ -765,7 +803,13 @@ async fn export_keys_by_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
     MatrixPath(version): MatrixPath<BackupId>,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+    MatrixQuery(query): MatrixQuery<UiaQuery>,
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    let auth = parse_uia_auth(query.auth.as_deref())?;
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let backup_keys = ctx.e2ee_backup_service.get_keys_for_version(&auth_user.user_id, &version).await?;
 
     let mut room_keys = Vec::new();
@@ -785,7 +829,7 @@ async fn export_keys_by_version(
         "version": version
     });
 
-    Ok(Json(export_data))
+    Ok(Json(export_data).into_response())
 }
 
 /// Resolve the `version` field for `import_keys`.
@@ -807,7 +851,12 @@ async fn import_keys(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<Value>,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    let auth = body.get("auth").cloned();
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let room_keys = body
         .get("room_keys")
         .and_then(|v| v.as_array())
@@ -849,7 +898,8 @@ async fn import_keys(
         "count": imported_count,
         "failed": failed_count,
         "total": room_keys.len()
-    })))
+    }))
+    .into_response())
 }
 
 /// Import keys by version
@@ -860,7 +910,12 @@ async fn import_keys_by_version(
     auth_user: AuthenticatedUser,
     MatrixPath(version): MatrixPath<BackupId>,
     MatrixJson(body): MatrixJson<Value>,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    let auth = body.get("auth").cloned();
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let room_keys = body
         .get("room_keys")
         .and_then(|v| v.as_array())
@@ -900,7 +955,8 @@ async fn import_keys_by_version(
         "count": imported_count,
         "failed": failed_count,
         "total": room_keys.len()
-    })))
+    }))
+    .into_response())
 }
 
 #[cfg(test)]

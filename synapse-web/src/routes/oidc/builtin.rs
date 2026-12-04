@@ -3,7 +3,11 @@
 use crate::routes::context::SsoContext;
 #[cfg(feature = "builtin-oidc")]
 use crate::routes::MatrixJson;
-use axum::{extract::State, Json};
+use crate::utils::ip::{effective_client_ip, PeerAddr};
+use crate::utils::login_lockout::{check_login_lockout, clear_login_failures, record_login_failure};
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::Json;
 use serde::Serialize;
 use synapse_common::error::ApiError;
 
@@ -52,6 +56,8 @@ pub(crate) struct OpenIdDiscovery {
 #[cfg(feature = "builtin-oidc")]
 pub(crate) async fn builtin_oidc_login(
     State(ctx): State<SsoContext>,
+    peer: PeerAddr,
+    headers: HeaderMap,
     MatrixJson(body): MatrixJson<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     use synapse_services::builtin_oidc_provider::AuthorizeRequest;
@@ -76,7 +82,21 @@ pub(crate) async fn builtin_oidc_login(
     let username = body.get("username").and_then(|v| v.as_str()).unwrap_or_default();
     let password = body.get("password").and_then(|v| v.as_str()).unwrap_or_default();
 
-    let code = provider
+    // WEB-06: 内置 OIDC 登录是第二个「校验本地口令」的公开入口，此前完全没有
+    // 登录锁定 —— 只要知道用户名就能无限次在线猜密码。这里复用 /login 的同一套
+    // 计数口径（按可信代理解析出的客户端 IP + 用户名）。内置 provider 的用户来自
+    // 独立配置、不是 Matrix 账号，因此没有管理员 MFA 一说。
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    check_login_lockout(ctx.cache.as_ref(), ctx.config.as_ref(), &client_ip, username).await?;
+
+    let code = match provider
         .authorize(AuthorizeRequest {
             client_id: client_id.to_string(),
             redirect_uri: redirect_uri.to_string(),
@@ -88,7 +108,16 @@ pub(crate) async fn builtin_oidc_login(
             password: password.to_string(),
         })
         .await
-        .map_err(|e| ApiError::unauthorized(format!("Authorization failed: {}", e)))?;
+    {
+        Ok(code) => {
+            clear_login_failures(ctx.cache.as_ref(), &client_ip, username).await;
+            code
+        }
+        Err(e) => {
+            record_login_failure(ctx.cache.as_ref(), ctx.config.as_ref(), &client_ip, username).await;
+            return Err(ApiError::unauthorized(format!("Authorization failed: {}", e)));
+        }
+    };
 
     Ok(Json(serde_json::json!({ "code": code })))
 }

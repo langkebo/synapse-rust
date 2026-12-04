@@ -20,6 +20,12 @@ use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 
+/// BUS-09: 事件举报的固定服务端风险分。
+///
+/// 与旧实现的默认值保持一致（`-100`），但不再接受客户端覆盖 —— 分值必须由
+/// 服务端处置规则决定，否则举报人可任意调低/调高绕过或构陷。
+const SERVER_EVENT_REPORT_SCORE: i32 = -100;
+
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct PublicRoomsQuery {
     pub(crate) limit: Option<String>,
@@ -251,7 +257,8 @@ pub struct ReportEventBody {
     /// Free-form reason supplied by the reporter.
     #[serde(default)]
     pub reason: Option<String>,
-    /// Optional report score; defaults to `-100`.
+    /// Client-supplied score. Kept only for backwards compatibility: it is
+    /// logged for audit and **never** trusted (see `report_event`).
     #[serde(default)]
     pub score: Option<i64>,
 }
@@ -267,6 +274,9 @@ pub(crate) async fn report_event(
     let request_id = resolve_request_id(&headers);
     validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
+    // BUS-09: 与 report_room / report_user 对齐，事件举报也要纳入 per-user 限流，
+    // 否则脚本可无限刷举报表与通知。
+    take_rc_reports_token(&ctx.cache, &auth_user.user_id, &ctx.config.rate_limit.rc_reports).await?;
     ensure_room_member_admin(&ctx, &auth_user, &room_id, "You must be a room member to report events in this room")
         .await?;
 
@@ -276,7 +286,20 @@ pub(crate) async fn report_event(
     };
 
     let reason = body.reason.as_deref();
-    let score = body.score.unwrap_or(-100) as i32;
+    // BUS-09: 风险分只能由服务端规则决定。此前直接采信客户端 `score`，恶意客户端
+    // 可把高危内容报成低分绕过自动处置，或反向刷高分陷害他人；`i64 as i32` 还会
+    // 静默截断。现在固定服务端分值，仅把客户端原值记入审计日志。
+    if let Some(requested_score) = body.score {
+        ::tracing::warn!(
+            request_id = %request_id,
+            room_id = %room_id,
+            event_id = %event.event_id,
+            reporter_user_id = %auth_user.user_id,
+            requested_score,
+            "Ignoring client-supplied event report score"
+        );
+    }
+    let score = SERVER_EVENT_REPORT_SCORE;
 
     let report_id = ctx
         .room_service

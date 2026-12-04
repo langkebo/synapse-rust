@@ -42,16 +42,51 @@ pub struct UiaAuthResult {
     pub params: Value,
 }
 
+/// 密码阶段失败锁定的策略（WEB-06）。
+///
+/// UIA 的 `m.login.password` 阶段是「用 access token 换账号口令」的在线验证
+/// 入口：持有一个只读令牌的攻击者可以借此无限次猜密码。路由层已有
+/// `login_lockout`，但 UIA 在服务层执行、拿不到客户端 IP，因此这里用
+/// **按账号** 的固定窗口计数器兜底 —— 无论攻击者换多少个出口，单个账号的
+/// 在线尝试次数都被 `threshold` 限死。
+#[derive(Debug, Clone, Copy)]
+pub struct PasswordLockoutPolicy {
+    /// 总开关（对应 `security.login_lockout_enabled`）。
+    pub enabled: bool,
+    /// 窗口内允许的失败次数（对应 `security.login_failure_lockout_threshold`）。
+    pub threshold: u32,
+    /// 计数窗口 = 锁定时长（对应 `security.login_lockout_duration_seconds`）。
+    pub window_secs: u64,
+}
+
+impl PasswordLockoutPolicy {
+    /// 从 `security` 配置派生，口径与路由层登录锁定保持一致。
+    pub fn from_security(security: &synapse_common::config::SecurityConfig) -> Self {
+        Self {
+            enabled: security.login_lockout_enabled,
+            threshold: security.login_failure_lockout_threshold.max(1),
+            window_secs: security.login_lockout_duration_seconds.max(1),
+        }
+    }
+}
+
 /// The `UiaService` struct.
 pub struct UiaService {
     cache: Arc<CacheManager>,
     session_timeout_secs: i64,
+    password_lockout: Option<PasswordLockoutPolicy>,
 }
 
 impl UiaService {
     /// See [`new`].
     pub fn new(cache: Arc<CacheManager>, session_timeout_secs: i64) -> Self {
-        Self { cache, session_timeout_secs }
+        Self { cache, session_timeout_secs, password_lockout: None }
+    }
+
+    /// 启用密码阶段的失败锁定（生产装配必须调用；测试可保持关闭）。
+    pub fn with_password_lockout(mut self, policy: PasswordLockoutPolicy) -> Self {
+        self.password_lockout = Some(policy);
+        self
     }
 
     /// UIA flows offered when no more specific flow set applies.
@@ -303,13 +338,47 @@ impl UiaService {
             return Err(ApiError::forbidden("User mismatch".to_string()));
         }
 
-        // Only verify password hash without creating a new session/device
-        credential_auth
-            .verify_user_credentials(user_id, password)
-            .await
-            .map_err(|_| ApiError::forbidden("Invalid password".to_string()))?;
+        // WEB-06: UIA 密码阶段同样是「在线猜密码」入口，必须先查锁定再验哈希。
+        // 键只按账号聚合：服务层没有客户端 IP，但单账号的尝试次数因此有上限，
+        // 换多少出口都无法放大。
+        let lockout_key = format!("uia_pw_fail:{user_id}");
+        if let Some(policy) = self.password_lockout {
+            if policy.enabled {
+                if let Ok(Some(count)) = self.cache.get::<u32>(&lockout_key).await {
+                    if count >= policy.threshold {
+                        return Err(ApiError::rate_limited_with_retry(policy.window_secs * 1000));
+                    }
+                }
+            }
+        }
 
-        Ok(())
+        // Only verify password hash without creating a new session/device
+        match credential_auth.verify_user_credentials(user_id, password).await {
+            Ok(()) => {
+                if let Some(policy) = self.password_lockout {
+                    if policy.enabled {
+                        self.cache.delete(&lockout_key).await;
+                    }
+                }
+                Ok(())
+            }
+            Err(_) => {
+                if let Some(policy) = self.password_lockout {
+                    if policy.enabled {
+                        let count = self.cache.increment_counter(&lockout_key, policy.window_secs).await;
+                        if count == u64::from(policy.threshold) {
+                            tracing::warn!(
+                                target: "uia",
+                                user_id = user_id,
+                                count,
+                                "UIA password failure threshold reached; further attempts are rate limited"
+                            );
+                        }
+                    }
+                }
+                Err(ApiError::forbidden("Invalid password".to_string()))
+            }
+        }
     }
 
     /// Verify `m.login.token` UIA stage.
@@ -629,5 +698,52 @@ mod tests {
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains("session"));
         assert!(json.contains("completed"));
+    }
+
+    #[test]
+    fn password_lockout_policy_mirrors_security_config() {
+        let mut security = synapse_common::config::Config::default().security;
+        security.login_lockout_enabled = true;
+        security.login_failure_lockout_threshold = 7;
+        security.login_lockout_duration_seconds = 120;
+
+        let policy = PasswordLockoutPolicy::from_security(&security);
+        assert!(policy.enabled);
+        assert_eq!(policy.threshold, 7);
+        assert_eq!(policy.window_secs, 120);
+    }
+
+    #[tokio::test]
+    async fn uia_password_stage_is_locked_out_after_threshold() {
+        use crate::auth::CredentialAuth;
+
+        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+        let service = UiaService::new(cache, 3600).with_password_lockout(PasswordLockoutPolicy {
+            enabled: true,
+            threshold: 2,
+            window_secs: 60,
+        });
+        let credential_auth: Arc<dyn CredentialAuth> = Arc::new(crate::test_mocks::FakeCredentialAuth::new());
+        let auth = json!({
+            "type": "m.login.password",
+            "password": "wrong-password",
+            "user_id": "@alice:example.org",
+        });
+
+        // 前两次失败：正常的 403，并计数。
+        for _ in 0..2 {
+            let err = service
+                .verify_password_stage(&auth, "@alice:example.org", &credential_auth)
+                .await
+                .expect_err("wrong password must fail");
+            assert_ne!(err.kind, synapse_common::error::ApiErrorKind::RateLimited);
+        }
+
+        // 达到阈值后不得再触碰哈希校验，直接 429。
+        let err = service
+            .verify_password_stage(&auth, "@alice:example.org", &credential_auth)
+            .await
+            .expect_err("locked out account must be rejected");
+        assert_eq!(err.kind, synapse_common::error::ApiErrorKind::RateLimited);
     }
 }

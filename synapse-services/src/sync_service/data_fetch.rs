@@ -26,6 +26,11 @@ impl SyncService {
         let events_len = events.len();
         let mut receipt_content = serde_json::Map::new();
         let mut typing_events: Vec<serde_json::Value> = Vec::with_capacity(8);
+        // BUS-08: `m.typing` 的语义是「当前完整集合」，客户端按整份替换处理。
+        // 旧实现按行下发多条单元素事件，客户端最终只剩最后一条。这里把同一房间
+        // 的多行合并成一份并集，保证即使库里残留多行也只会下发一个完整集合。
+        let mut typing_user_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut has_typing = false;
 
         for event in events {
             let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -47,7 +52,12 @@ impl SyncService {
                     }
                 }
                 "m.typing" => {
-                    typing_events.push(event);
+                    has_typing = true;
+                    if let Some(ids) = event.pointer("/content/user_ids").and_then(|v| v.as_array()) {
+                        for id in ids.iter().filter_map(|v| v.as_str()) {
+                            typing_user_ids.insert(id.to_string());
+                        }
+                    }
                 }
                 _ => {
                     typing_events.push(event);
@@ -61,6 +71,13 @@ impl SyncService {
             result.push(json!({
                 "type": "m.receipt",
                 "content": serde_json::Value::Object(receipt_content)
+            }));
+        }
+
+        if has_typing {
+            result.push(json!({
+                "type": "m.typing",
+                "content": { "user_ids": typing_user_ids.into_iter().collect::<Vec<String>>() }
             }));
         }
 
