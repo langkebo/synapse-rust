@@ -170,6 +170,11 @@ api_test/response_schemas.json
 *.orig
 *.rej
 
+# `vendor/pastey` 是 `[patch.crates-io]` 的 fork，被根 Cargo.toml 的 `exclude` 排除在
+# workspace 之外（锁文件由根 `Cargo.lock` 统一管理）。在该目录里直接跑 cargo 会生成
+# 一个只锁 `paste` 自身的 Cargo.lock —— 构建不用它，入库只会制造噪声。
+/vendor/pastey/Cargo.lock
+
 # nginx Basic Auth 密码库：本地用 docker/deploy/nginx/generate_htpasswd.sh 生成，
 # 绝不入库（2026-09-30 曾误入库一条 bcrypt 哈希，见 docs/audit/DOCKER_REVIEW_2026-09-19.md P0-4）。
 docker/deploy/nginx/auth/.htpasswd

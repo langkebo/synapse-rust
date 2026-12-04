@@ -26,7 +26,8 @@ use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{AuthenticatedUser, RoomId};
 use crate::routes::handlers::room::{
     ensure_message_write_access, ensure_room_state_write_access, msc4354_sticky_duration, normalize_room_event_type,
-    schedule_delayed_event_core, RoomWriteQuery, MSC4140_MAX_DELAY_MS, MSC4140_SCHEDULE_TXN_NAMESPACE,
+    schedule_delayed_event_core, DelayedEventTarget, RoomWriteQuery, MSC4140_MAX_DELAY_MS,
+    MSC4140_SCHEDULE_TXN_NAMESPACE,
 };
 use crate::routes::validate_room_id;
 use crate::routes::AppState;
@@ -97,15 +98,17 @@ pub(crate) async fn schedule_delayed_event(
 
         return schedule_delayed_event_core(
             &ctx,
-            &auth_user.user_id,
-            auth_user.device_id.as_deref().unwrap_or(""),
-            &room_id,
-            &event_type,
-            parsed.state_key,
+            DelayedEventTarget {
+                user_id: &auth_user.user_id,
+                device_id: auth_user.device_id.as_deref().unwrap_or(""),
+                room_id: &room_id,
+                event_type: &event_type,
+                state_key: parsed.state_key,
+                txn_id: Some(txn_id.as_str()),
+            },
             parsed.content,
             parsed.delay_ms,
             parsed.sticky_duration_ms,
-            Some(txn_id.as_str()),
             MSC4140_SCHEDULE_TXN_NAMESPACE,
         )
         .await;
@@ -118,15 +121,17 @@ pub(crate) async fn schedule_delayed_event(
 
     schedule_delayed_event_core(
         &ctx,
-        &auth_user.user_id,
-        auth_user.device_id.as_deref().unwrap_or(""),
-        &room_id,
-        &event_type,
-        None,
+        DelayedEventTarget {
+            user_id: &auth_user.user_id,
+            device_id: auth_user.device_id.as_deref().unwrap_or(""),
+            room_id: &room_id,
+            event_type: &event_type,
+            state_key: None,
+            txn_id: Some(txn_id.as_str()),
+        },
         content,
         parsed.delay_ms,
         parsed.sticky_duration_ms,
-        Some(txn_id.as_str()),
         MSC4140_SCHEDULE_TXN_NAMESPACE,
     )
     .await

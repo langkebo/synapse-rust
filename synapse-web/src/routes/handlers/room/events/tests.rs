@@ -1,6 +1,11 @@
 //! Room-event handler tests (extracted from `events.rs` for the file-size ratchet).
 
+use super::redaction::{edit_parent_event_id, redaction_exceeds_allowed_period};
 use super::*;
+use serde_json::json;
+use synapse_common::current_timestamp_millis;
+use synapse_common::ApiError;
+use synapse_services::event::CreateEventParams;
 
 #[test]
 fn test_event_id_validation_starts_with_dollar() {
