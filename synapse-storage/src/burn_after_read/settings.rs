@@ -84,12 +84,15 @@ impl BurnAfterReadStorage {
         // 最新一行（任意成员写的）。若这里按 caller 自己的行计数，同一房间内多位成员
         // 各写一行就会把 `rooms_enabled` 放大。这里先按房间归约到最新一行再计数，
         // 与房间级视图保持同一口径。
+        //
+        // B32：`total_pending` 只统计仍可推进的行。dead-letter 行是等待人工补偿的
+        // 终态，计入「待焚毁」会让用户看到一个永远不会减少的数字。
         let row = sqlx::query_as!(
             BurnStatsRow,
             r#"
             SELECT
                 COALESCE((SELECT COUNT(*) FROM burn_after_read_log WHERE user_id = $1), 0) AS "total_burned!",
-                COALESCE((SELECT COUNT(*) FROM burn_after_read_pending WHERE user_id = $1 AND is_processed = FALSE), 0) AS "total_pending!",
+                COALESCE((SELECT COUNT(*) FROM burn_after_read_pending WHERE user_id = $1 AND is_processed = FALSE AND is_dead_letter = FALSE), 0) AS "total_pending!",
                 COALESCE((
                     SELECT COUNT(*)
                     FROM (
