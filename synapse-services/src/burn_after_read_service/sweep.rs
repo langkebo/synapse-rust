@@ -332,7 +332,8 @@ impl BurnAfterReadService {
     /// 先按登记时间取死信 `event_id`，再批量补 `room_id` / `user_id` /
     /// `created_at`：运维需要知道死信属于哪个会话、哪个发送者、何时登记，才能
     /// 判断能否安全重放。批量补详情时若登记行已被并发清理，则跳过该行
-    /// （不影响其余死信）。
+    /// （不影响其余死信）；返回被跳过的条数，调用方据此区分「真的没有更多」
+    /// 与「这一页被并发清理打薄」。
     pub async fn list_dead_letter_media(
         &self,
         limit: i64,
@@ -340,15 +341,16 @@ impl BurnAfterReadService {
         user_id: Option<&str>,
         after_created_at: Option<i64>,
         after_event_id: Option<&str>,
-    ) -> ApiResult<Vec<BurnMediaDeadLetter>> {
+    ) -> ApiResult<(Vec<BurnMediaDeadLetter>, usize)> {
         let event_ids = self
             .storage
             .list_dead_letter_media_events(limit.max(1), room_id, user_id, after_created_at, after_event_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter media", e))?;
         if event_ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
+        let listed = event_ids.len();
 
         let rows = self.storage.get_burn_events_batch(&event_ids).await.map_err(|e| {
             synapse_common::ApiError::internal_with_cause("Failed to load dead-letter media details", e)
@@ -356,7 +358,7 @@ impl BurnAfterReadService {
         let details: std::collections::HashMap<&str, &synapse_storage::burn_after_read::BurnEventRegistryRow> =
             rows.iter().map(|row| (row.event_id.as_str(), row)).collect();
 
-        Ok(event_ids
+        let dead_letters: Vec<BurnMediaDeadLetter> = event_ids
             .into_iter()
             .filter_map(|event_id| {
                 details.get(event_id.as_str()).map(|row| BurnMediaDeadLetter {
@@ -366,7 +368,9 @@ impl BurnAfterReadService {
                     created_at: row.created_at,
                 })
             })
-            .collect())
+            .collect();
+        let skipped = listed.saturating_sub(dead_letters.len());
+        Ok((dead_letters, skipped))
     }
 
     /// 管理端手动重放媒体清理死信（B36）：把它们从 `media_purge_failed` 改回

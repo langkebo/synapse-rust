@@ -383,7 +383,8 @@ async fn list_dead_letter_media_includes_room_and_registration_time() {
     }
     let svc = make_service(store.clone());
 
-    let media = svc.list_dead_letter_media(10, None, None, None, None).await.unwrap();
+    let (media, skipped) = svc.list_dead_letter_media(10, None, None, None, None).await.unwrap();
+    assert_eq!(skipped, 1, "R4：登记行已被并发清理的死信必须计入 skipped");
 
     assert_eq!(
         media,

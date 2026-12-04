@@ -3840,6 +3840,12 @@ CREATE INDEX IF NOT EXISTS idx_burn_pending_processed_delete
 CREATE INDEX IF NOT EXISTS idx_burn_pending_dead_letter_delete
     ON burn_after_read_pending(delete_ts, id)
     WHERE is_dead_letter = TRUE;
+-- R2：管理端死信分页是 `WHERE is_processed = FALSE AND is_dead_letter = TRUE
+-- ORDER BY id ASC LIMIT`；没有该 partial 索引时会退化为全表扫描 + 排序，
+-- 死信量一大会把管理接口拖慢。
+CREATE INDEX IF NOT EXISTS idx_burn_pending_dead_letter_id
+    ON burn_after_read_pending(id)
+    WHERE is_processed = FALSE AND is_dead_letter = TRUE;
 CREATE INDEX IF NOT EXISTS idx_burn_log_user ON burn_after_read_log(user_id);
 -- P2-8：日志保留期清理按 `burned_ts, id` 分批删除。
 CREATE INDEX IF NOT EXISTS idx_burn_log_burned_ts ON burn_after_read_log(burned_ts, id);

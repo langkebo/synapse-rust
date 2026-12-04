@@ -28,8 +28,8 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=355
-INDEXES_DOC_ROWS=135
+BASELINE_INDEXES=356
+INDEXES_DOC_ROWS=136
 
 <!-- doc-metrics:end -->
 
@@ -128,6 +128,7 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | background_updates | idx_background_updates_pending | status, job_type, created_ts | status IN ('pending', 'scheduled') | 查找待处理的后台更新 |
 | workers | idx_workers_heartbeat | last_heartbeat_ts | last_heartbeat_ts IS NOT NULL | 查找有心跳的 Worker |
 | burn_after_read_pending | idx_burn_pending_delete_ts | delete_ts | is_processed = FALSE | 查找未处理的阅后即焚删除任务 |
+| burn_after_read_pending | idx_burn_pending_dead_letter_id | id | is_processed = FALSE AND is_dead_letter = TRUE | 死信分页按 id 升序翻页（R2 审计新增） |
 | megolm_session_keys | idx_megolm_session_keys_expiry | expires_at | expires_at IS NOT NULL | 查找有过期时间的 Megolm 会话密钥 |
 | feature_flags | idx_feature_flags_expires_at | expires_at | expires_at IS NOT NULL | 查找有过期时间的特性标志 |
 | refresh_token_families | idx_refresh_token_families_device | device_id | device_id IS NOT NULL | 按设备查找 token 族 |

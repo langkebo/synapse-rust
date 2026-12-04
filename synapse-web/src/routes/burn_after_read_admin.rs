@@ -193,7 +193,15 @@ pub async fn list_dead_letter_media(
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
     // 负数游标过滤掉，避免非法输入导致分页从负数区间开始。
     let after_created_at = query.after_created_at.filter(|v| *v >= 0);
-    let rows = state
+    // R3：复合游标必须成对出现。只给 `after_event_id` 时 SQL 里的
+    // `after_created_at IS NULL` 会把整个游标条件短路，静默回到第一页，
+    // 客户端会在同一页上无限循环。
+    if after_created_at.is_none() && query.after_event_id.is_some() {
+        return Err(ApiError::invalid_param(
+            "after_event_id requires after_created_at; pass both cursor fields or neither",
+        ));
+    }
+    let (rows, skipped) = state
         .services
         .extensions
         .burn_after_read
@@ -220,7 +228,9 @@ pub async fn list_dead_letter_media(
     // reads `event_ids` keeps working; the richer `dead_letters` rows are
     // additive.
     let event_ids: Vec<&str> = rows.iter().map(|row| row.event_id.as_str()).collect();
-    Ok(Json(json!({ "dead_letters": dead_letters, "event_ids": event_ids })))
+    // R4：登记行被并发清理时会跳过，响应条数可能少于 limit；`skipped` 让运维
+    // 知道这一页不完整，而不是误判已到末页。
+    Ok(Json(json!({ "dead_letters": dead_letters, "event_ids": event_ids, "skipped": skipped })))
 }
 
 /// 管理端手动重放媒体清理死信（B36）。
