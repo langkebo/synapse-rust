@@ -68,13 +68,13 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     async fn list_burn_readers(&self, _event_id: &str) -> Result<Vec<String>, sqlx::Error> {
         Ok(Vec::new())
     }
-    async fn purge_processed_burns(&self, _cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_processed_burns(&self, _cutoff_ts: i64, _limit: i64) -> Result<u64, sqlx::Error> {
         Ok(0)
     }
-    async fn purge_burn_log(&self, _cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_burn_log(&self, _cutoff_ts: i64, _limit: i64) -> Result<u64, sqlx::Error> {
         Ok(0)
     }
-    async fn get_expired_burns(&self, _now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+    async fn get_expired_burns(&self, _now_ms: i64, _limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         Ok(Vec::new())
     }
     async fn mark_burn_processed(&self, _id: i64) -> Result<(), sqlx::Error> {
@@ -149,6 +149,7 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
         _grace_ms: i64,
         _now_ms: i64,
         _limit: i64,
+        _exclude_event_ids: &[String],
     ) -> Result<Vec<String>, sqlx::Error> {
         Ok(Vec::new())
     }

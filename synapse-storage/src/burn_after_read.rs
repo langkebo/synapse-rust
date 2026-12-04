@@ -8,10 +8,9 @@ mod registry;
 mod settings;
 mod store_api_impl;
 
-/// 单次到期扫描最多处理的行数：积压时按批推进，避免一个 tick 把整张表读进内存。
-pub(crate) const BURN_SWEEP_BATCH: i64 = 500;
-/// 小时级历史清理的单批删除行数，避免长事务长时间持锁。
-pub(crate) const BURN_PURGE_BATCH: i64 = 5_000;
+// B26：单次到期扫描 / 历史清理的批大小不再由存储层硬编码，而是由
+// `BurnRolloutConfig::{sweep_batch, purge_batch}`（对应
+// `experimental.burn_sweep_batch` / `burn_purge_batch`）经参数传入。
 /// 重试退避基数：第一次重试延迟 5s。
 pub(crate) const BURN_RETRY_BASE_MS: i64 = 5_000;
 /// 重试退避上限：单次最多延后 10 分钟。
@@ -258,16 +257,16 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// 永久取消。只有能拿到「谁读过这条消息」才能做这项判断。
     async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error>;
     /// Delete processed/dead-letter rows whose `delete_ts` is before
-    /// `cutoff_ts`. Deletes at most one internal batch per call (B27); the
+    /// `cutoff_ts`. Deletes at most `limit` rows per call (B26/B27); the
     /// caller must keep calling until it returns 0.
-    async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error>;
-    /// Delete burn log entries older than `cutoff_ts`. Deletes at most one
-    /// internal batch per call (B27); the caller must keep calling until it
-    /// returns 0.
-    async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error>;
+    async fn purge_processed_burns(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error>;
+    /// Delete burn log entries older than `cutoff_ts`. Deletes at most `limit`
+    /// rows per call (B26/B27); the caller must keep calling until it returns 0.
+    async fn purge_burn_log(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error>;
     /// See [`get_expired_burns`].
-    /// Excludes dead-letter rows (`is_dead_letter = TRUE`).
-    async fn get_expired_burns(&self, now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
+    /// Excludes dead-letter rows (`is_dead_letter = TRUE`); reads at most
+    /// `limit` rows (B26).
+    async fn get_expired_burns(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
     /// See [`mark_burn_processed`].
     async fn mark_burn_processed(&self, id: i64) -> Result<(), sqlx::Error>;
     /// Atomically mark multiple burn records as processed in a single query.
@@ -367,7 +366,19 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Event ids whose redaction finished at least `grace_ms` ago and whose
     /// registry state is still `redacted`, oldest first. These are the events
     /// whose media may now be purged.
-    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error>;
+    ///
+    /// `failed` 终态 job 同样算「撤回已完成」：redaction 已生效，job 只是审计
+    /// 日志写入失败，不应把该事件的媒体永久钉死。
+    ///
+    /// `exclude_event_ids` 由服务层传入当前处于重试退避窗口内的事件：查询直接
+    /// 跳过它们，避免失败事件霸占 `limit` 头部、让后续可清理的事件永远排不到。
+    async fn list_media_purge_due(
+        &self,
+        grace_ms: i64,
+        now_ms: i64,
+        limit: i64,
+        exclude_event_ids: &[String],
+    ) -> Result<Vec<String>, sqlx::Error>;
     /// Enqueue a redaction job for `event_id`. Idempotent: duplicate enqueues
     /// for the same event are ignored.
     async fn enqueue_redaction_job(

@@ -24,6 +24,9 @@ pub(super) struct FakeBurnStoreState {
     pub(super) set_user_default_calls: Vec<(String, i64)>,
     pub(super) purge_processed_calls: Vec<i64>,
     pub(super) purge_log_calls: Vec<i64>,
+    // B26：记录调用方传入的批大小，断言存储层不再使用硬编码常量。
+    pub(super) purge_processed_limits: Vec<i64>,
+    pub(super) purge_log_limits: Vec<i64>,
     pub(super) register_burn_event_calls: Vec<(String, String, String, i64)>,
     pub(super) add_burn_media_calls: Vec<(String, String, Option<String>, String)>,
     // 登记状态写入记录（B15 断言 cancelled 用）。
@@ -47,6 +50,11 @@ pub(super) struct FakeBurnStoreState {
     // Failure injection for the sweep error path.
     pub(super) fail_log_burned: bool,
     pub(super) fail_mark_processed: bool,
+    // 媒体清理（B23 / 退避）用：待清理事件、媒体登记行、LIMIT 排除参数与调用记录。
+    pub(super) due_media_events: Vec<String>,
+    pub(super) burn_media_rows: Vec<BurnMediaRow>,
+    pub(super) media_purge_due_excludes: Vec<Vec<String>>,
+    pub(super) purged_media_events: Vec<String>,
 }
 
 impl Default for FakeBurnStoreState {
@@ -68,6 +76,8 @@ impl Default for FakeBurnStoreState {
             set_user_default_calls: Vec::new(),
             purge_processed_calls: Vec::new(),
             purge_log_calls: Vec::new(),
+            purge_processed_limits: Vec::new(),
+            purge_log_limits: Vec::new(),
             register_burn_event_calls: Vec::new(),
             add_burn_media_calls: Vec::new(),
             burn_event_states: Vec::new(),
@@ -82,6 +92,10 @@ impl Default for FakeBurnStoreState {
             burn_event_records: std::collections::HashMap::new(),
             fail_log_burned: false,
             fail_mark_processed: false,
+            due_media_events: Vec::new(),
+            burn_media_rows: Vec::new(),
+            media_purge_due_excludes: Vec::new(),
+            purged_media_events: Vec::new(),
         }
     }
 }
@@ -227,24 +241,26 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         readers.dedup();
         Ok(readers)
     }
-    async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_processed_burns(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.purge_processed_calls.push(cutoff_ts);
+        s.purge_processed_limits.push(limit);
         // 服务层以「返回 0」为终止条件循环取批（B27）；假实现只在首次调用
         // 返回配置值，之后视为已清空，避免测试陷入死循环。
         Ok(std::mem::take(&mut s.purge_processed_result))
     }
-    async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_burn_log(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.purge_log_calls.push(cutoff_ts);
+        s.purge_log_limits.push(limit);
         Ok(std::mem::take(&mut s.purge_log_result))
     }
-    async fn get_expired_burns(&self, _now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+    async fn get_expired_burns(&self, _now_ms: i64, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         // B-07: emulate the storage layer's dead-letter filter. The
         // service-side state may contain dead-letter rows for unit tests
         // that want to verify they are NOT picked up by the scanner.
         let s = self.state.lock().expect("fake mutex poisoned");
-        Ok(s.expired_burns.iter().filter(|r| !r.is_dead_letter).cloned().collect())
+        Ok(s.expired_burns.iter().filter(|r| !r.is_dead_letter).take(limit as usize).cloned().collect())
     }
     async fn mark_burn_processed(&self, id: i64) -> Result<(), sqlx::Error> {
         self.state.lock().expect("fake mutex poisoned").mark_processed_calls.push(id);
@@ -360,22 +376,32 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         ));
         Ok(())
     }
-    async fn list_burn_media(&self, _event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
-        Ok(Vec::new())
+    async fn list_burn_media(&self, event_id: &str) -> Result<Vec<BurnMediaRow>, sqlx::Error> {
+        let s = self.state.lock().expect("fake mutex poisoned");
+        Ok(s.burn_media_rows.iter().filter(|row| row.event_id == event_id).cloned().collect())
     }
     async fn count_burn_media_refs(&self, _url: &str, _exclude_event_id: &str) -> Result<i64, sqlx::Error> {
         Ok(0)
     }
-    async fn delete_burn_media(&self, _event_id: &str) -> Result<(), sqlx::Error> {
+    async fn delete_burn_media(&self, event_id: &str) -> Result<(), sqlx::Error> {
+        self.state.lock().expect("fake mutex poisoned").purged_media_events.push(event_id.into());
         Ok(())
     }
     async fn list_media_purge_due(
         &self,
         _grace_ms: i64,
         _now_ms: i64,
-        _limit: i64,
+        limit: i64,
+        exclude_event_ids: &[String],
     ) -> Result<Vec<String>, sqlx::Error> {
-        Ok(Vec::new())
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        s.media_purge_due_excludes.push(exclude_event_ids.to_vec());
+        Ok(s.due_media_events
+            .iter()
+            .filter(|id| !exclude_event_ids.contains(id))
+            .take(limit.max(0) as usize)
+            .cloned()
+            .collect())
     }
     async fn enqueue_redaction_job(
         &self,

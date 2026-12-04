@@ -204,24 +204,35 @@ impl BurnAfterReadStorage {
         grace_ms: i64,
         now_ms: i64,
         limit: i64,
+        exclude_event_ids: &[String],
     ) -> Result<Vec<String>, sqlx::Error> {
         // `burn_redaction_jobs.created_at` 是入队时间，与实际到期时刻只差一个
         // sweep 周期（≤5s），因此用它作宽限期的起点足够准确。dry-run 的 job
         // 同样是 done，但登记表不会进入 redacted，天然被排除。
+        //
+        // `failed` 也纳入：redaction 已成功但审计日志连续写失败会把 job 标成
+        // failed，此时媒体已经可以被安全清理；只看 `done` 会让这些事件的媒体
+        // 永久残留并把登记行挡在保留期清理之外（与 B24 同类）。
+        //
+        // `exclude_event_ids`：服务层对删除失败的媒体做指数退避，退避窗口内
+        // 的事件直接从结果里排除，避免它们按 `created_at` 堵在 `LIMIT` 头部
+        // 造成饥饿。
         sqlx::query_scalar!(
             r"
             SELECT j.event_id
             FROM burn_redaction_jobs j
             JOIN burn_events e ON e.event_id = j.event_id
-            WHERE j.state = 'done'
+            WHERE j.state IN ('done', 'failed')
               AND e.state = 'redacted'
               AND j.created_at + $1 <= $2
+              AND NOT (j.event_id = ANY($4::text[]))
             ORDER BY j.created_at ASC
             LIMIT $3
             ",
             grace_ms,
             now_ms,
             limit,
+            exclude_event_ids,
         )
         .fetch_all(&*self.pool)
         .await

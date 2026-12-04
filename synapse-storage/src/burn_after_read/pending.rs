@@ -117,9 +117,10 @@ impl BurnAfterReadStorage {
 
     /// See [`purge_processed_burns`].
     ///
-    /// 分批删除（每批最多 [`BURN_PURGE_BATCH`] 行），避免小时级清理在积压时
-    /// 对大表做一次全量 DELETE 长时间持锁。调用方循环直到返回 0。
-    pub async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    /// 分批删除（每批最多 `limit` 行），避免小时级清理在积压时对大表做一次
+    /// 全量 DELETE 长时间持锁。批大小由调用方（配置 `burn_purge_batch`）传入
+    /// （B26），服务层循环直到返回 0（B27）。
+    pub async fn purge_processed_burns(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let result = sqlx::query!(
             r"
             WITH doomed AS (
@@ -137,7 +138,7 @@ impl BurnAfterReadStorage {
             WHERE id IN (SELECT id FROM doomed UNION ALL SELECT id FROM doomed_dead)
             ",
             cutoff_ts,
-            BURN_PURGE_BATCH,
+            limit,
         )
         .execute(&*self.pool)
         .await?;
@@ -147,8 +148,9 @@ impl BurnAfterReadStorage {
 
     /// See [`purge_burn_log`].
     ///
-    /// 同样分批：`burned_ts` 有索引，删除按 `id` 定界以控制单次扫描行数。
-    pub async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    /// 同样分批：`burned_ts` 有索引，删除按 `id` 定界以控制单次扫描行数，
+    /// 批大小由配置 `burn_purge_batch` 传入（B26）。
+    pub async fn purge_burn_log(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let result = sqlx::query!(
             r"
             DELETE FROM burn_after_read_log
@@ -160,7 +162,7 @@ impl BurnAfterReadStorage {
             )
             ",
             cutoff_ts,
-            BURN_PURGE_BATCH,
+            limit,
         )
         .execute(&*self.pool)
         .await?;
@@ -170,7 +172,9 @@ impl BurnAfterReadStorage {
 
     /// See [`get_expired_burns`].
     /// Excludes dead-letter rows to bound retry storms on persistently-failing rows.
-    pub async fn get_expired_burns(&self, now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+    /// `limit` 由配置 `burn_sweep_batch` 传入（B26），避免积压时单个 tick
+    /// 把整张表读进内存。
+    pub async fn get_expired_burns(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         let rows = sqlx::query_as!(
             BurnPendingRow,
             r"
@@ -185,7 +189,7 @@ impl BurnAfterReadStorage {
             LIMIT $2
             ",
             now_ms,
-            BURN_SWEEP_BATCH,
+            limit,
         )
         .fetch_all(&*self.pool)
         .await?;

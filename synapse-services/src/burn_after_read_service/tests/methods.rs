@@ -439,6 +439,7 @@ fn rollout_config_falls_back_to_defaults() {
     assert_eq!(config.redaction_batch, 20);
     assert_eq!(config.redacting_stale_ms, 600_000);
     assert_eq!(config.media_purge_batch, 50);
+    assert_eq!(config.sweep_batch, 500);
     assert_eq!(config.schedule_max_attempts, 3);
     assert_eq!(config.purge_batch, 5_000);
 }
@@ -454,6 +455,7 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
         burn_redaction_batch: Some(5),
         burn_redacting_stale_ms: Some(60_000),
         burn_media_purge_batch: Some(10),
+        burn_sweep_batch: Some(250),
         burn_schedule_max_attempts: Some(2),
         burn_purge_batch: Some(100),
         ..Default::default()
@@ -467,6 +469,7 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
     assert_eq!(rollout.redaction_batch, 5);
     assert_eq!(rollout.redacting_stale_ms, 60_000);
     assert_eq!(rollout.media_purge_batch, 10);
+    assert_eq!(rollout.sweep_batch, 250);
     assert_eq!(rollout.schedule_max_attempts, 2);
     assert_eq!(rollout.purge_batch, 100);
 }

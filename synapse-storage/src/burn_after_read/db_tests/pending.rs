@@ -86,7 +86,7 @@ async fn test_get_expired_burns() {
         .await
         .expect("schedule future burn should succeed");
 
-    let expired = storage.get_expired_burns(now).await.expect("get_expired_burns should succeed");
+    let expired = storage.get_expired_burns(now, 10).await.expect("get_expired_burns should succeed");
 
     // Should only contain the past event (the future one may appear too
     // if other tests leave data, but at minimum the past one must be present)
@@ -269,7 +269,7 @@ async fn test_batch_cleanup_expired() {
         storage.schedule_burn(&user_id, &room_id, &event_id, delete_ts).await.expect("schedule_burn should succeed");
     }
 
-    let expired = storage.get_expired_burns(now).await.expect("get_expired_burns should succeed");
+    let expired = storage.get_expired_burns(now, 10).await.expect("get_expired_burns should succeed");
 
     // At least the 2 past-delete_ts burns should show up
     let past_count = expired.iter().filter(|r| r.user_id == user_id && r.room_id == room_id).count();

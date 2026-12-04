@@ -9,7 +9,7 @@ impl BurnAfterReadService {
 
         let expired_rows = self
             .storage
-            .get_expired_burns(now)
+            .get_expired_burns(now, self.rollout_config.sweep_batch.max(1))
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to get expired burns", e))?;
 
@@ -232,17 +232,18 @@ impl BurnAfterReadService {
         let job_cutoff = now - BURN_REDACTION_JOB_RETENTION_MS;
 
         // 四步都是分批 DELETE，避免小时级清理在积压时对大表长时间持锁。
-        // pending/log 的批大小固定在存储层的 `BURN_PURGE_BATCH`（5000），
-        // 登记行与 job 用配置的 `purge_batch`（B26）。每一步都必须循环取批，
-        // 否则一轮只能清一批、吞吐被钉死在批大小上（B27）。
+        // 批大小统一由配置 `burn_purge_batch` 传入（B26），存储层不再硬编码；
+        // 每一步都必须循环取批，否则一轮只能清一批、吞吐被钉死在批大小上
+        // （B27）。批大小只约束单条 DELETE 的持锁行数，不约束每小时吞吐：
+        // 积压时一轮内会连续取批直到清空。
         let purge_batch = self.rollout_config.purge_batch.max(1);
 
-        // pending/log 的接口不暴露批大小，只能以「返回 0」为终止条件。
+        // pending/log 的契约为「循环调用直到返回 0」。
         let mut purged_pending = 0u64;
         loop {
             let batch = self
                 .storage
-                .purge_processed_burns(pending_cutoff)
+                .purge_processed_burns(pending_cutoff, purge_batch)
                 .await
                 .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
             purged_pending += batch;
@@ -255,7 +256,7 @@ impl BurnAfterReadService {
         loop {
             let batch = self
                 .storage
-                .purge_burn_log(log_cutoff)
+                .purge_burn_log(log_cutoff, purge_batch)
                 .await
                 .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
             purged_log += batch;

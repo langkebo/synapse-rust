@@ -43,13 +43,17 @@ async fn burn_after_read_schedule_and_expire() {
 
     store.schedule_burn("@alice:example.com", "!room:example.com", "$ev1", now + 60_000).await.unwrap();
     store.schedule_burn("@alice:example.com", "!room:example.com", "$ev2", now - 60_000).await.unwrap();
+    store.schedule_burn("@alice:example.com", "!room:example.com", "$ev3", now - 30_000).await.unwrap();
 
     let pending = store.get_pending_burns("@alice:example.com", "!room:example.com").await.unwrap();
-    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.len(), 3);
 
-    let expired = store.get_expired_burns(now).await.unwrap();
-    assert_eq!(expired.len(), 1);
-    assert_eq!(expired[0].event_id, "$ev2");
+    let expired = store.get_expired_burns(now, 10).await.unwrap();
+    assert_eq!(expired.len(), 2);
+
+    // B26: the batch size comes from the caller, not a hardcoded constant.
+    let limited = store.get_expired_burns(now, 1).await.unwrap();
+    assert_eq!(limited.len(), 1, "get_expired_burns must honour the caller-supplied limit");
 }
 
 #[cfg(feature = "burn-after-read")]

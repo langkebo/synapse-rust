@@ -53,16 +53,16 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.list_burn_readers(event_id).await
     }
 
-    async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
-        self.purge_processed_burns(cutoff_ts).await
+    async fn purge_processed_burns(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        self.purge_processed_burns(cutoff_ts, limit).await
     }
 
-    async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
-        self.purge_burn_log(cutoff_ts).await
+    async fn purge_burn_log(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        self.purge_burn_log(cutoff_ts, limit).await
     }
 
-    async fn get_expired_burns(&self, now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
-        self.get_expired_burns(now_ms).await
+    async fn get_expired_burns(&self, now_ms: i64, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+        self.get_expired_burns(now_ms, limit).await
     }
 
     async fn mark_burn_processed(&self, id: i64) -> Result<(), sqlx::Error> {
@@ -161,8 +161,14 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.delete_burn_media(event_id).await
     }
 
-    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error> {
-        self.list_media_purge_due(grace_ms, now_ms, limit).await
+    async fn list_media_purge_due(
+        &self,
+        grace_ms: i64,
+        now_ms: i64,
+        limit: i64,
+        exclude_event_ids: &[String],
+    ) -> Result<Vec<String>, sqlx::Error> {
+        self.list_media_purge_due(grace_ms, now_ms, limit, exclude_event_ids).await
     }
 
     async fn enqueue_redaction_job(

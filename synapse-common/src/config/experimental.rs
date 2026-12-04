@@ -164,6 +164,12 @@ pub struct ExperimentalConfig {
     #[serde(default)]
     pub burn_media_purge_batch: Option<i64>,
 
+    /// 每轮到到期扫描最多认领的 pending 行数。
+    ///
+    /// `None`（默认）表示 500。存储层不再硬编码该批大小（B26）。
+    #[serde(default)]
+    pub burn_sweep_batch: Option<i64>,
+
     /// 回执触发焚毁调度时的瞬时错误重试次数。
     ///
     /// `None`（默认）表示 3。
@@ -210,6 +216,7 @@ impl Default for ExperimentalConfig {
             burn_redaction_batch: None,
             burn_redacting_stale_ms: None,
             burn_media_purge_batch: None,
+            burn_sweep_batch: None,
             burn_schedule_max_attempts: None,
             burn_purge_batch: None,
         }
@@ -299,6 +306,7 @@ mod tests {
             burn_redaction_batch: Some(5),
             burn_redacting_stale_ms: Some(60_000),
             burn_media_purge_batch: Some(10),
+            burn_sweep_batch: Some(500),
             burn_schedule_max_attempts: Some(2),
             burn_purge_batch: Some(100),
         };

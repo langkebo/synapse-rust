@@ -12,6 +12,7 @@ mod fake;
 mod fake_store;
 #[cfg(feature = "friends")]
 mod friendship_proof;
+mod media_purge;
 mod methods;
 mod recording;
 mod retention;

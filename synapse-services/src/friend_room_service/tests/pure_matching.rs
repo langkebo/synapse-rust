@@ -285,3 +285,44 @@ fn build_direct_room_snapshot_room_not_in_map() {
     assert!(!snapshot.is_direct);
     assert!(snapshot.users.is_empty());
 }
+
+// ── collect_dm_room_ids（B20） ────────────────────────────────────
+
+fn link(other: &str, room: &str) -> synapse_storage::friend_room::DirectRoomFallbackLink {
+    synapse_storage::friend_room::DirectRoomFallbackLink { other_user_id: other.into(), room_id: room.into() }
+}
+
+#[test]
+fn collect_dm_room_ids_merges_persisted_and_all_fallback_rooms() {
+    // 持久化视图只记一个房间；回退查询还能发现同一 peer 的其它 DM 房间（B20）。
+    let ids = crate::friend_room_service::direct_rooms::collect_dm_room_ids(
+        Some("!persisted:ex.com".into()),
+        vec![
+            link("@peer:ex.com", "!dm2:ex.com"),
+            link("@other:ex.com", "!unrelated:ex.com"),
+            link("@peer:ex.com", "!dm3:ex.com"),
+        ],
+        "@peer:ex.com",
+    );
+    assert_eq!(ids, vec!["!dm2:ex.com", "!dm3:ex.com", "!persisted:ex.com"]);
+}
+
+#[test]
+fn collect_dm_room_ids_dedups_room_present_in_both_sources() {
+    let ids = crate::friend_room_service::direct_rooms::collect_dm_room_ids(
+        Some("!dm1:ex.com".into()),
+        vec![link("@peer:ex.com", "!dm1:ex.com")],
+        "@peer:ex.com",
+    );
+    assert_eq!(ids, vec!["!dm1:ex.com"]);
+}
+
+#[test]
+fn collect_dm_room_ids_empty_when_no_room_matches() {
+    let ids = crate::friend_room_service::direct_rooms::collect_dm_room_ids(
+        None,
+        vec![link("@other:ex.com", "!x:ex.com")],
+        "@peer:ex.com",
+    );
+    assert!(ids.is_empty());
+}

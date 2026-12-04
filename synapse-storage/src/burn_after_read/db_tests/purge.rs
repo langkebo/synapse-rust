@@ -81,7 +81,7 @@ async fn test_purge_processed_burns_respects_cutoff_and_state() {
     storage.mark_burn_processed(expired_processed.id).await.expect("mark should succeed");
     storage.mark_burn_processed(fresh_processed.id).await.expect("mark should succeed");
 
-    let purged = storage.purge_processed_burns(cutoff).await.expect("purge_processed_burns should succeed");
+    let purged = storage.purge_processed_burns(cutoff, 100).await.expect("purge_processed_burns should succeed");
     assert_eq!(purged, 1, "only the processed row older than the cutoff is purged");
 
     let remaining: Vec<i64> =
@@ -120,7 +120,7 @@ async fn test_purge_burn_log_respects_cutoff() {
         .await
         .expect("log new event should succeed");
 
-    let purged = storage.purge_burn_log(now - 60_000).await.expect("purge_burn_log should succeed");
+    let purged = storage.purge_burn_log(now - 60_000, 100).await.expect("purge_burn_log should succeed");
     assert_eq!(purged, 1, "only the log row older than the cutoff is purged");
 
     let remaining: Vec<String> = sqlx::query_scalar("SELECT event_id FROM burn_after_read_log WHERE user_id = $1")
@@ -207,4 +207,81 @@ async fn test_purge_burn_events_clears_terminal_rows_and_media_bookkeeping() {
     storage.delete_burn_media(&format!("$purge_redacted_media_{suffix}")).await.expect("delete media should succeed");
     let purged = storage.purge_burn_events(old + 1, 100).await.expect("second purge should succeed");
     assert_eq!(purged, 1, "redacted row is purged after its media bookkeeping is gone");
+}
+
+// 16. 隐藏关联问题：`failed` 终态 job 代表撤回已生效（只是审计日志写失败），
+// 不能永久阻塞媒体清理；`queued`/`redacting` 仍必须等待，且被排除列表挡住的
+// 事件不能霸占 LIMIT 头部。
+#[tokio::test]
+async fn test_list_media_purge_due_includes_failed_jobs_and_honours_excludes() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let now = current_timestamp_millis();
+    let old = now - 60_000;
+    let room_id = format!("!mediadue_{suffix}:test.com");
+
+    // (label, job_state, registry_state, created_at)
+    let cases = [
+        ("done", "done", "redacted", old),
+        ("failed", "failed", "redacted", old + 1),
+        ("queued", "queued", "redacted", old),
+        ("redacting", "redacting", "redacted", old),
+        ("done_not_redacted", "done", "media_purged", old),
+    ];
+    for (label, job_state, registry_state, created_at) in cases {
+        let event_id = format!("$mediadue_{label}_{suffix}");
+        sqlx::query(
+            "INSERT INTO burn_events (event_id, room_id, sender, ttl_ms, state, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(&event_id)
+        .bind(&room_id)
+        .bind("@mediadue:test.com")
+        .bind(30_000_i64)
+        .bind(registry_state)
+        .bind(old)
+        .execute(&*pool)
+        .await
+        .expect("insert burn event");
+        sqlx::query(
+            "INSERT INTO burn_redaction_jobs (event_id, room_id, sender, due_ts, state, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(&event_id)
+        .bind(&room_id)
+        .bind("@mediadue:test.com")
+        .bind(old)
+        .bind(job_state)
+        .bind(created_at)
+        .execute(&*pool)
+        .await
+        .expect("insert redaction job");
+    }
+
+    let due = storage.list_media_purge_due(0, now, 10, &[]).await.expect("list_media_purge_due should succeed");
+    assert_eq!(
+        due,
+        vec![format!("$mediadue_done_{suffix}"), format!("$mediadue_failed_{suffix}")],
+        "done and failed jobs are due; queued/redacting and non-redacted events are not"
+    );
+
+    // 被退避排除的 done 事件不再占 LIMIT 头部，failed 事件仍能被取到。
+    let excluded = vec![format!("$mediadue_done_{suffix}")];
+    let due = storage
+        .list_media_purge_due(0, now, 10, &excluded)
+        .await
+        .expect("list_media_purge_due with excludes should succeed");
+    assert_eq!(due, vec![format!("$mediadue_failed_{suffix}")]);
+
+    sqlx::query("DELETE FROM burn_redaction_jobs WHERE room_id = $1")
+        .bind(&room_id)
+        .execute(&*pool)
+        .await
+        .expect("cleanup jobs");
+    sqlx::query("DELETE FROM burn_events WHERE room_id = $1")
+        .bind(&room_id)
+        .execute(&*pool)
+        .await
+        .expect("cleanup events");
 }

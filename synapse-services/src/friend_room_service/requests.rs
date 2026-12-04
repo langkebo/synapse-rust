@@ -456,15 +456,24 @@ impl FriendRoomService {
             return Err(FriendRoomError::NotFound(format!("User {friend_id} is not in your friend list")));
         }
 
-        // B20：先取出 DM 房间（删除好友后好友列表里已无该条目），删除成功后
-        // 在该房间里撤销本人的好友证明，避免跨服阅后即焚继续把两人当成好友。
-        let dm_room_id = self.get_existing_dm_room_id(user_id, friend_id).await.ok().flatten();
+        // B20：先枚举两人之间的**全部** DM 房间（删除好友后好友列表里已无该
+        // 条目，且同一对用户可能留下多个直聊房间），删除成功后逐个撤销本人
+        // 的好友证明，避免跨服阅后即焚继续把两人当成好友。
+        let dm_room_ids = self.list_dm_room_ids(user_id, friend_id).await.unwrap_or_else(|e| {
+            tracing::warn!(
+                user_id = %user_id,
+                friend_id = %friend_id,
+                error = %e,
+                "enumerate DM rooms before removing friend failed (non-fatal)"
+            );
+            Vec::new()
+        });
 
         self.update_friend_list(user_id, &friend_room, friend_id, "remove", None).await?;
         let _ = self.presence_storage.remove_subscription(user_id, friend_id).await;
         let _ = self.presence_storage.remove_subscription(friend_id, user_id).await;
 
-        if let Some(room_id) = dm_room_id {
+        for room_id in dm_room_ids {
             self.revoke_friendship_proof_best_effort(&room_id, user_id).await;
         }
 

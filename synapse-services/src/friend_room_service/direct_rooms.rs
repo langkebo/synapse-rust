@@ -1,6 +1,25 @@
 //! Direct-message map plumbing and DM-room provisioning/reuse.
 
 use super::*;
+use synapse_storage::friend_room::DirectRoomFallbackLink;
+
+/// B20 纯函数：合并「持久化的单一 DM 房间」与「回退查询到的全部直聊」。
+///
+/// 好友列表里的 `dm_room_id` 只能记录一个房间，而同一对用户可能因重建 DM /
+/// 多端流程留下多个直聊房间。删除好友时必须在**每一个**房间里撤销证明，
+/// 否则未撤销的房间仍会被跨服阅后即焚判为「互为好友」。这里按 peer 过滤、
+/// 排序去重，抽成纯函数以便不连数据库覆盖多房间 / 空集场景。
+pub(crate) fn collect_dm_room_ids(
+    persisted: Option<String>,
+    links: Vec<DirectRoomFallbackLink>,
+    friend_id: &str,
+) -> Vec<String> {
+    let mut room_ids: Vec<String> = persisted.into_iter().collect();
+    room_ids.extend(links.into_iter().filter(|link| link.other_user_id == friend_id).map(|link| link.room_id));
+    room_ids.sort();
+    room_ids.dedup();
+    room_ids
+}
 
 impl FriendRoomService {
     /// 读取用户好友列表里已持久化的 DM 关系。
@@ -357,6 +376,17 @@ impl FriendRoomService {
                 "revoke_friendship_proof failed (non-fatal)"
             );
         }
+    }
+
+    /// B20：枚举两名用户之间的**全部** DM 房间（去重）。
+    pub(crate) async fn list_dm_room_ids(
+        &self,
+        user_id: &str,
+        friend_id: &str,
+    ) -> Result<Vec<String>, FriendRoomError> {
+        let persisted = self.get_existing_dm_room_id(user_id, friend_id).await?;
+        let links = self.friend_storage.get_effective_direct_links_fallback(user_id).await?;
+        Ok(collect_dm_room_ids(persisted, links, friend_id))
     }
 
     /// 好友证明写入的 best-effort 包装：失败只告警，不影响加好友 / 建 DM 主流程。

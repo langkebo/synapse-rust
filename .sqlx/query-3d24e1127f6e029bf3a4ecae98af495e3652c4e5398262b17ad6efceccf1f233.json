@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT j.event_id\n            FROM burn_redaction_jobs j\n            JOIN burn_events e ON e.event_id = j.event_id\n            WHERE j.state IN ('done', 'failed')\n              AND e.state = 'redacted'\n              AND j.created_at + $1 <= $2\n              AND NOT (j.event_id = ANY($4::text[]))\n            ORDER BY j.created_at ASC\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3d24e1127f6e029bf3a4ecae98af495e3652c4e5398262b17ad6efceccf1f233"
+}

@@ -69,6 +69,31 @@ const BURN_PURGE_INTERVAL_SECS: u64 = 3_600;
 /// Tick of the expiry/redaction/media pipeline (5 seconds).
 const BURN_SWEEP_INTERVAL_SECS: u64 = 5;
 
+/// 媒体清理失败后的指数退避基数（毫秒）。
+///
+/// 与 storage 侧 sweep 行退避口径一致：失败一次后至少等 5s 再重试，避免
+/// 「每 5s tick 撞一次同一个坏文件」把日志和对象存储打满。
+const BURN_MEDIA_RETRY_BASE_MS: i64 = 5_000;
+
+/// 媒体清理失败后的最大退避间隔（10 分钟）。
+const BURN_MEDIA_RETRY_MAX_MS: i64 = 600_000;
+
+/// 退避指数上限，避免 `1 << exponent` 溢出。
+const BURN_MEDIA_RETRY_MAX_EXPONENT: u32 = 10;
+
+/// 单个事件的媒体清理退避状态。
+///
+/// 只保存在进程内存里：媒体清理失败不影响登记行的正确性，重启后从
+/// `burn_redaction_jobs` 的 `done`/`failed` 行重新扫描即可，因此不需要
+/// （也按约束不允许）新增数据库列。
+#[derive(Debug, Clone, Copy)]
+struct MediaRetryState {
+    /// 连续失败次数（成功后清零）。
+    attempts: u32,
+    /// 最早允许再次尝试的时间戳（毫秒）。
+    next_attempt_ts: i64,
+}
+
 /// Whether `burn_after_ms` is within the accepted range.
 fn is_valid_burn_after_ms(ms: i64) -> bool {
     (MIN_BURN_AFTER_MS..=MAX_BURN_AFTER_MS).contains(&ms)
@@ -185,6 +210,12 @@ pub struct BurnAfterReadService {
     /// 阅后即焚灰度配置（处理器开关 + redaction 开关）。默认关闭 redaction，
     /// 避免单测与未显式开启的环境改动事件图。
     rollout_config: ports::BurnRolloutConfig,
+    /// 媒体清理失败的进程内退避表（event_id → 退避状态）。
+    ///
+    /// 没有它时失败事件每个 5s tick 都被重新取到：既打满失败日志，也会
+    /// 因为 `list_media_purge_due` 按 `created_at` 排序而长期霸占 `LIMIT`
+    /// 头部，饿死后面本来能清成功的事件。
+    media_retry: std::sync::Mutex<std::collections::HashMap<String, MediaRetryState>>,
 }
 
 impl BurnAfterReadService {
@@ -198,6 +229,7 @@ impl BurnAfterReadService {
             redactor: None,
             media_deleter: None,
             rollout_config: ports::BurnRolloutConfig::default(),
+            media_retry: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 

@@ -121,10 +121,8 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
 
     async fn cancel_burn(&self, user_id: &str, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut() {
-            if p.user_id == user_id && p.room_id == room_id && p.event_id == event_id && !p.is_processed {
-                p.is_processed = true;
-            }
+        for p in pending.iter_mut().filter(|p| p.user_id == user_id && p.room_id == room_id && p.event_id == event_id) {
+            p.is_processed = true;
         }
         Ok(())
     }
@@ -175,37 +173,40 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         Ok(readers)
     }
 
-    async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_processed_burns(&self, cutoff_ts: i64, _limit: i64) -> Result<u64, sqlx::Error> {
         let mut pending = self.pending.write().await;
         let before = pending.len();
         pending.retain(|p| !((p.is_processed || p.is_dead_letter) && p.delete_ts < cutoff_ts));
         Ok((before - pending.len()) as u64)
     }
 
-    async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
+    async fn purge_burn_log(&self, cutoff_ts: i64, _limit: i64) -> Result<u64, sqlx::Error> {
         let mut logs = self.logs.write().await;
         let before = logs.len();
         logs.retain(|l| l.burned_ts >= cutoff_ts);
         Ok((before - logs.len()) as u64)
     }
 
-    async fn get_expired_burns(&self, now_ms: i64) -> Result<Vec<crate::burn_after_read::BurnPendingRow>, sqlx::Error> {
+    async fn get_expired_burns(
+        &self,
+        now_ms: i64,
+        limit: i64,
+    ) -> Result<Vec<crate::burn_after_read::BurnPendingRow>, sqlx::Error> {
         Ok(self
             .pending
             .read()
             .await
             .iter()
             .filter(|p| p.delete_ts <= now_ms && !p.is_processed && !p.is_dead_letter)
+            .take(limit.max(0) as usize)
             .cloned()
             .collect())
     }
 
     async fn mark_burn_processed(&self, id: i64) -> Result<(), sqlx::Error> {
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut() {
-            if p.id == id {
-                p.is_processed = true;
-            }
+        for p in pending.iter_mut().filter(|p| p.id == id) {
+            p.is_processed = true;
         }
         Ok(())
     }
@@ -213,10 +214,8 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     async fn mark_burn_processed_batch(&self, ids: &[i64]) -> Result<(), sqlx::Error> {
         let id_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut() {
-            if id_set.contains(&p.id) {
-                p.is_processed = true;
-            }
+        for p in pending.iter_mut().filter(|p| id_set.contains(&p.id)) {
+            p.is_processed = true;
         }
         Ok(())
     }
@@ -269,15 +268,9 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         };
         let mut latest_by_room: std::collections::HashMap<&str, &crate::burn_after_read::BurnSettingsRow> =
             std::collections::HashMap::new();
-        for ((uid, room_id), row) in settings.iter() {
-            if uid != user_id {
-                continue;
-            }
-            match latest_by_room.get(room_id.as_str()) {
-                Some(current) if rank(current) >= rank(row) => {}
-                _ => {
-                    latest_by_room.insert(room_id.as_str(), row);
-                }
+        for ((_, room_id), row) in settings.iter().filter(|((uid, _), _)| *uid == user_id) {
+            if latest_by_room.get(room_id.as_str()).is_none_or(|current| rank(current) < rank(row)) {
+                latest_by_room.insert(room_id.as_str(), row);
             }
         }
         Ok(crate::burn_after_read::BurnStatsRow {
@@ -311,11 +304,9 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     async fn increment_retry_count(&self, ids: &[i64], _now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
         let id_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut() {
-            if id_set.contains(&p.id) && !p.is_processed {
-                p.retry_count += 1;
-                p.last_error = Some(last_error.to_string());
-            }
+        for p in pending.iter_mut().filter(|p| id_set.contains(&p.id) && !p.is_processed) {
+            p.retry_count += 1;
+            p.last_error = Some(last_error.to_string());
         }
         Ok(())
     }
@@ -323,12 +314,10 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     async fn mark_dead_letter(&self, ids: &[i64]) -> Result<(), sqlx::Error> {
         let id_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let mut pending = self.pending.write().await;
-        for p in pending.iter_mut() {
-            if id_set.contains(&p.id) && !p.is_processed {
-                p.is_dead_letter = true;
-                if let Some(err) = &p.last_error {
-                    p.last_error = Some(format!("{err} [moved to dead-letter]"));
-                }
+        for p in pending.iter_mut().filter(|p| id_set.contains(&p.id) && !p.is_processed) {
+            p.is_dead_letter = true;
+            if let Some(err) = &p.last_error {
+                p.last_error = Some(format!("{err} [moved to dead-letter]"));
             }
         }
         Ok(())
@@ -406,19 +395,27 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         Ok(())
     }
 
-    async fn list_media_purge_due(&self, grace_ms: i64, now_ms: i64, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    async fn list_media_purge_due(
+        &self,
+        grace_ms: i64,
+        now_ms: i64,
+        limit: i64,
+        exclude: &[String],
+    ) -> Result<Vec<String>, sqlx::Error> {
         let jobs = self.jobs.read().await;
         let registry = self.registry.read().await;
-        let mut due = Vec::new();
-        for job in jobs.iter() {
-            if due.len() as i64 >= limit {
-                break;
-            }
-            let redacted = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
-            if job.state == "done" && redacted && job.created_at + grace_ms <= now_ms {
-                due.push(job.event_id.clone());
-            }
-        }
+        let due = jobs
+            .iter()
+            .filter(|job| {
+                let redacted = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
+                matches!(job.state.as_str(), "done" | "failed")
+                    && redacted
+                    && job.created_at + grace_ms <= now_ms
+                    && !exclude.contains(&job.event_id)
+            })
+            .take(limit as usize)
+            .map(|job| job.event_id.clone())
+            .collect();
         Ok(due)
     }
 

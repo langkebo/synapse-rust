@@ -137,6 +137,10 @@ pub struct BurnRolloutConfig {
     pub redacting_stale_ms: i64,
     /// 每轮媒体清理最多处理的登记行数（B26，默认 50）。
     pub media_purge_batch: i64,
+    /// 每轮到期扫描最多读取的 pending 行数（B26，默认 500）。
+    ///
+    /// 存储层不再硬编码该批大小；积压时由 5s 周期逐轮推进。
+    pub sweep_batch: i64,
     /// 回执触发调度失败时的瞬时重试次数（B26，默认 3）。
     pub schedule_max_attempts: u32,
     /// 历史清理每批删除行数（B26，默认 5000）。
@@ -156,6 +160,7 @@ impl Default for BurnRolloutConfig {
             redaction_batch: 20,
             redacting_stale_ms: 10 * 60 * 1_000,
             media_purge_batch: 50,
+            sweep_batch: 500,
             schedule_max_attempts: 3,
             purge_batch: 5_000,
         }
@@ -170,8 +175,8 @@ impl BurnRolloutConfig {
     /// * `experimental.burn_redaction_dry_run`（未配置时 `true`）
     /// * `experimental.burn_media_grace_ms`（未配置时 24 小时）
     /// * `experimental.burn_redaction_batch` / `burn_redacting_stale_ms` /
-    ///   `burn_media_purge_batch` / `burn_schedule_max_attempts` /
-    ///   `burn_purge_batch`（批量与重试阈值，见 B26）
+    ///   `burn_media_purge_batch` / `burn_sweep_batch` /
+    ///   `burn_schedule_max_attempts` / `burn_purge_batch`（批量与重试阈值，见 B26）
     ///
     /// `experimental` 字段都是 `Option`，`None` 回落到 [`Self::default()`]；
     /// 这样配置文件与环境变量覆盖（`SYNAPSE__SERVER__ENABLE_BURN_AFTER_READ_PROCESSOR`、
@@ -187,6 +192,7 @@ impl BurnRolloutConfig {
             redaction_batch: experimental.burn_redaction_batch.unwrap_or(defaults.redaction_batch),
             redacting_stale_ms: experimental.burn_redacting_stale_ms.unwrap_or(defaults.redacting_stale_ms),
             media_purge_batch: experimental.burn_media_purge_batch.unwrap_or(defaults.media_purge_batch),
+            sweep_batch: experimental.burn_sweep_batch.unwrap_or(defaults.sweep_batch),
             schedule_max_attempts: experimental.burn_schedule_max_attempts.unwrap_or(defaults.schedule_max_attempts),
             purge_batch: experimental.burn_purge_batch.unwrap_or(defaults.purge_batch),
         }

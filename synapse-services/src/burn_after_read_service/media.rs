@@ -20,6 +20,38 @@ struct MediaPurgeOutcome {
 }
 
 impl BurnAfterReadService {
+    /// 第 `attempts` 次连续失败后的退避间隔（毫秒）。
+    ///
+    /// 5s / 10s / 20s … 指数增长，上限 [`BURN_MEDIA_RETRY_MAX_MS`]。
+    pub(super) fn media_retry_backoff_ms(attempts: u32) -> i64 {
+        let exponent = attempts.saturating_sub(1).min(BURN_MEDIA_RETRY_MAX_EXPONENT);
+        BURN_MEDIA_RETRY_BASE_MS.saturating_mul(1i64 << exponent).min(BURN_MEDIA_RETRY_MAX_MS)
+    }
+
+    /// 仍在退避窗口内的 `event_id`，交给 `list_media_purge_due` 排除。
+    fn media_retry_excluded(&self, now_ms: i64) -> Vec<String> {
+        let guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.iter().filter(|(_, state)| state.next_attempt_ts > now_ms).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// 记录一次媒体清理失败并写入退避窗口。
+    fn record_media_retry_failure(&self, event_id: &str, now_ms: i64) {
+        let mut guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let attempts = guard.get(event_id).map_or(1, |state| state.attempts.saturating_add(1));
+        let backoff_ms = Self::media_retry_backoff_ms(attempts);
+        guard.insert(
+            event_id.to_owned(),
+            MediaRetryState { attempts, next_attempt_ts: now_ms.saturating_add(backoff_ms) },
+        );
+        ::tracing::warn!(event_id, attempts, backoff_ms, "焚毁媒体清理失败，进入指数退避");
+    }
+
+    /// 媒体清理成功（或已无媒体）后清除退避记录。
+    fn clear_media_retry(&self, event_id: &str) {
+        let mut guard = self.media_retry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(event_id);
+    }
+
     /// 清理 `event_id` 登记的媒体引用，返回是否真的删除了文件。
     ///
     /// 无论文件是否被删除，只要处理过程中没有错误，都会移除本事件的媒体登记
@@ -102,12 +134,17 @@ impl BurnAfterReadService {
             return Ok(0);
         }
 
+        let now_ms = current_timestamp_millis();
+        // 把仍在退避窗口内的事件从查询里排除：避免它们按 `created_at` 排序
+        // 长期占据 LIMIT 头部，让后面本来能清成功的事件拿不到执行机会。
+        let excluded = self.media_retry_excluded(now_ms);
         let due = self
             .storage
             .list_media_purge_due(
                 self.rollout_config.media_grace_ms,
-                current_timestamp_millis(),
+                now_ms,
                 self.rollout_config.media_purge_batch.max(1),
+                &excluded,
             )
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list media purge due", e))?;
@@ -116,23 +153,25 @@ impl BurnAfterReadService {
         for event_id in due {
             match self.purge_event_media_outcome(&event_id).await {
                 Ok(outcome) if outcome.failed => {
-                    // B23：部分文件删除失败不能记 success；登记已保留，下一轮重试。
+                    // B23：部分文件删除失败不能记 success；登记已保留，退避后再试。
+                    self.record_media_retry_failure(&event_id, now_ms);
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
                         metrics.burn.record_media_purge("failure");
                     }
-                    ::tracing::warn!(event_id = %event_id, "焚毁媒体部分删除失败，保留登记待下一轮重试");
                 }
                 Ok(_) => {
+                    self.clear_media_retry(&event_id);
                     purged += 1;
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
                         metrics.burn.record_media_purge("success");
                     }
                 }
                 Err(e) => {
+                    self.record_media_retry_failure(&event_id, now_ms);
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
                         metrics.burn.record_media_purge("failure");
                     }
-                    ::tracing::warn!(error = %e, event_id = %event_id, "焚毁媒体清理失败，下一轮重试");
+                    ::tracing::warn!(error = %e, event_id = %event_id, "焚毁媒体清理失败，退避后重试");
                 }
             }
         }

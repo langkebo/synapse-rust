@@ -145,6 +145,9 @@ async fn purge_history_uses_the_retention_windows_as_cutoffs() {
     assert_eq!(s.purge_log_calls.len(), 2, "drain the audit log in batches until it returns 0");
     assert_eq!(s.purge_events_calls.len(), 1, "B14: terminal burn_events rows must be purged");
     assert_eq!(s.purge_jobs_calls.len(), 1, "B14: finished redaction jobs must be purged");
+    // B26：批大小来自配置 `purge_batch`（默认 5000），存储层不再硬编码。
+    assert_eq!(s.purge_processed_limits, vec![5_000, 5_000]);
+    assert_eq!(s.purge_log_limits, vec![5_000, 5_000]);
     let pending_cutoff = s.purge_processed_calls[0];
     let log_cutoff = s.purge_log_calls[0];
     let event_cutoff = s.purge_events_calls[0];
