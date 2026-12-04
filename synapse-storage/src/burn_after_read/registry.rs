@@ -350,16 +350,29 @@ impl BurnAfterReadStorage {
     /// 下一轮 tick 会立刻再次认领——「重试」退化为同一时刻的忙等热循环。
     /// 退避沿用 pending 行同一套常量：`base * 2^retry_count`，上限
     /// `BURN_RETRY_MAX_MS`，指数截断在 `BURN_RETRY_MAX_EXPONENT`。
+    ///
+    /// 同 pending 行与 B42 的媒体清理：在指数退避上叠加**确定性**抖动
+    /// （按 `id` 取模，范围 `0..=backoff/4`），避免同一批同时失败的 job 在
+    /// 退避到期时又被同一轮 tick 一起认领；用 `id` 而非随机数，保证同一行
+    /// 在任意实例、任意时刻都得到相同偏移，便于复现与排障。
     pub async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
         let now = current_timestamp_millis();
         sqlx::query!(
             r"
-            UPDATE burn_redaction_jobs
-            SET retry_count = retry_count + 1,
+            WITH target AS (
+                SELECT id,
+                       LEAST(($5 * power(2.0, LEAST(retry_count, $6)))::bigint, $7) AS backoff_ms
+                FROM burn_redaction_jobs
+                WHERE id = $1
+            )
+            UPDATE burn_redaction_jobs j
+            SET retry_count = j.retry_count + 1,
                 last_error = $2,
-                state = CASE WHEN retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END,
-                due_ts = $4 + LEAST(($5 * power(2.0, LEAST(retry_count, $6)))::bigint, $7)
-            WHERE id = $1
+                state = CASE WHEN j.retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END,
+                due_ts = $4 + t.backoff_ms
+                    + (j.id % (GREATEST(t.backoff_ms / 4, 1) + 1))
+            FROM target t
+            WHERE j.id = t.id
             ",
             id,
             last_error,

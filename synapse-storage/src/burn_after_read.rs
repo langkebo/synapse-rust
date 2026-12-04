@@ -294,9 +294,20 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// List burn rows parked as dead letters (B36 admin visibility).
     ///
     /// Only unprocessed rows are returned; finalized rows cannot be replayed.
-    async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
+    /// `room_id`, when given, restricts the list to that room.
+    async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
     /// List events parked in the media-cleanup dead-letter state (B36).
-    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error>;
+    ///
+    /// `room_id`, when given, restricts the list to that room.
+    async fn list_dead_letter_media_events(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error>;
     /// Requeue media-cleanup dead letters by moving them back to `redacted`
     /// (B36). Returns the number of rows requeued.
     async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error>;

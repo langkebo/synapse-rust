@@ -453,11 +453,19 @@ async fn list_dead_letter_burns_exposes_only_unprocessed_dead_letters() {
     storage.mark_dead_letter(&[dead.id, finalized.id]).await.expect("mark_dead_letter should succeed");
     storage.mark_burn_processed(finalized.id).await.expect("mark_burn_processed should succeed");
 
-    let listed = storage.list_dead_letter_burns(100).await.expect("list_dead_letter_burns should succeed");
+    let listed = storage.list_dead_letter_burns(100, None).await.expect("list_dead_letter_burns should succeed");
     let ids: Vec<i64> = listed.iter().map(|r| r.id).collect();
     assert!(ids.contains(&dead.id), "the open dead-letter row must be visible to operators");
     assert!(!ids.contains(&finalized.id), "a finalized row is terminal and not a replay candidate");
     assert!(!ids.contains(&live.id), "a healthy pending row is not a dead letter");
+
+    let scoped = storage.list_dead_letter_burns(100, Some(&room_id)).await.expect("room-scoped list should succeed");
+    assert!(scoped.iter().any(|r| r.id == dead.id), "the room filter must still surface dead letters from that room");
+    let other_room = storage
+        .list_dead_letter_burns(100, Some("!some_other_room:test.com"))
+        .await
+        .expect("room-scoped list should succeed");
+    assert!(!other_room.iter().any(|r| r.id == dead.id), "the room filter must exclude dead letters from other rooms");
 
     cleanup_burn_pending(&pool, &user_id, &room_id).await;
 }
@@ -478,9 +486,18 @@ async fn media_dead_letters_can_be_listed_and_replayed() {
     storage.set_burn_event_state(&stuck, "media_purge_failed").await.expect("state should be accepted");
     storage.set_burn_event_state(&healthy, "redacted").await.expect("state should be accepted");
 
-    let listed = storage.list_dead_letter_media_events(100).await.expect("list should succeed");
+    let listed = storage.list_dead_letter_media_events(100, None).await.expect("list should succeed");
     assert!(listed.contains(&stuck), "the stuck media event must be visible to operators");
     assert!(!listed.contains(&healthy), "a healthy event is not a media dead letter");
+
+    let scoped =
+        storage.list_dead_letter_media_events(100, Some(&room_id)).await.expect("room-scoped list should succeed");
+    assert!(scoped.contains(&stuck), "the room filter must surface dead letters from that room");
+    let other_room = storage
+        .list_dead_letter_media_events(100, Some("!some_other_room:test.com"))
+        .await
+        .expect("room-scoped list should succeed");
+    assert!(!other_room.contains(&stuck), "the room filter must exclude other rooms");
 
     let replayed = storage.requeue_dead_letter_media_events(100).await.expect("requeue should succeed");
     assert_eq!(replayed, 1, "exactly one media dead letter is replayed");
@@ -491,7 +508,7 @@ async fn media_dead_letters_can_be_listed_and_replayed() {
         "redacted",
         "replay must return the event to the media-scan state"
     );
-    let remaining = storage.list_dead_letter_media_events(100).await.expect("list should succeed");
+    let remaining = storage.list_dead_letter_media_events(100, None).await.expect("list should succeed");
     assert!(!remaining.contains(&stuck), "a replayed event must leave the dead-letter list");
 
     sqlx::query("DELETE FROM burn_events WHERE event_id = ANY($1)")

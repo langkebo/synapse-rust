@@ -7149,7 +7149,8 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
-        "limit"
+        "limit",
+        "room_id"
       ],
       "auth": null
     },
@@ -7169,7 +7170,8 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
-        "limit"
+        "limit",
+        "room_id"
       ],
       "auth": null
     },

@@ -325,21 +325,26 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     async fn list_dead_letter_burns(
         &self,
         limit: i64,
+        room_id: Option<&str>,
     ) -> Result<Vec<crate::burn_after_read::BurnPendingRow>, sqlx::Error> {
         let pending = self.pending.read().await;
         Ok(pending
             .iter()
-            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .filter(|p| p.is_dead_letter && !p.is_processed && room_id.is_none_or(|room| p.room_id == room))
             .take(limit.max(0) as usize)
             .cloned()
             .collect())
     }
 
-    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    async fn list_dead_letter_media_events(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
         let registry = self.registry.read().await;
         Ok(registry
             .values()
-            .filter(|r| r.state == "media_purge_failed")
+            .filter(|r| r.state == "media_purge_failed" && room_id.is_none_or(|room| r.room_id == room))
             .map(|r| r.event_id.clone())
             .take(limit.max(0) as usize)
             .collect())

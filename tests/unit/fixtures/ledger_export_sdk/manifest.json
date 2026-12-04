@@ -5,15 +5,15 @@
   "profiles": {
     "all": {
       "entry_count": 978,
-      "route_surface_sha256": "3aafb5e8aee2d8a6e3a13573e0edd08831d0744ce8259ed46d0f847389a7d6cf"
+      "route_surface_sha256": "d47d02ca190fd11d3a5f054c6226e992defefc0314b9d1ec3fa13d60795fee4c"
     },
     "default": {
       "entry_count": 959,
-      "route_surface_sha256": "f78d645454dd4b27889c24d4b78d8b33f1479049137cb257fde1f611a825acec"
+      "route_surface_sha256": "b9a28ccdb552dbe617f0d256f492ac2ee81aababacfa6051cd33b35a581cdd48"
     },
     "worker": {
       "entry_count": 970,
-      "route_surface_sha256": "40bcf83f7380d14a2c25e42e392c1650fe1133e08c3de628017c3fbb31ae982a"
+      "route_surface_sha256": "8d6e91c12d3663164bb6c9b3cf5c13d9a31b3c9da594dd7a80edf17795848948"
     }
   }
 }

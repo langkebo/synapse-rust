@@ -85,12 +85,20 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.requeue_dead_letter_burns(now_ms, limit).await
     }
 
-    async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
-        self.list_dead_letter_burns(limit).await
+    async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+        self.list_dead_letter_burns(limit, room_id).await
     }
 
-    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error> {
-        self.list_dead_letter_media_events(limit).await
+    async fn list_dead_letter_media_events(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        self.list_dead_letter_media_events(limit, room_id).await
     }
 
     async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error> {

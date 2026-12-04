@@ -185,5 +185,6 @@
 604 synapse-web/src/routes/device.rs
 603 synapse-services/src/application_service/tests.rs
 603 synapse-storage/src/federation_queue.rs
+601 synapse-storage/src/test_mocks/tests/burn_after_read.rs
 601 synapse-web/src/routes/push.rs
 601 synapse-web/src/routes/widget.rs

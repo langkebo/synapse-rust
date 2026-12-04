@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,\n                   retry_count, last_error, is_dead_letter\n            FROM burn_after_read_pending\n            WHERE is_dead_letter = TRUE AND is_processed = FALSE\n            ORDER BY id ASC\n            LIMIT $1\n            ",
+  "query": "\n            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,\n                   retry_count, last_error, is_dead_letter\n            FROM burn_after_read_pending\n            WHERE is_dead_letter = TRUE AND is_processed = FALSE\n              AND ($2::text IS NULL OR room_id = $2)\n            ORDER BY id ASC\n            LIMIT $1\n            ",
   "describe": {
     "columns": [
       {
@@ -56,7 +56,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -72,5 +73,5 @@
       false
     ]
   },
-  "hash": "2d592e00e809ad419d99731945644140ee3906ef0ff1a6b5028b601b13e69d1a"
+  "hash": "79a571f862b1b40920bb3a277ffa0968d4334e7bf6da077eac1dfb17d43f992c"
 }

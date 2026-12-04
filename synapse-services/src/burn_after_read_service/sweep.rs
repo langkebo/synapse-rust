@@ -313,9 +313,10 @@ impl BurnAfterReadService {
     pub async fn list_dead_letter_burns(
         &self,
         limit: i64,
+        room_id: Option<&str>,
     ) -> ApiResult<Vec<synapse_storage::burn_after_read::BurnPendingRow>> {
         self.storage
-            .list_dead_letter_burns(limit.max(1))
+            .list_dead_letter_burns(limit.max(1), room_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter burns", e))
     }
@@ -325,10 +326,14 @@ impl BurnAfterReadService {
     /// 先按登记时间取死信 `event_id`，再批量补 `room_id` / `created_at`：
     /// 运维需要知道死信属于哪个会话、何时登记，才能判断能否安全重放。
     /// 批量补详情时若登记行已被并发清理，则跳过该行（不影响其余死信）。
-    pub async fn list_dead_letter_media(&self, limit: i64) -> ApiResult<Vec<BurnMediaDeadLetter>> {
+    pub async fn list_dead_letter_media(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> ApiResult<Vec<BurnMediaDeadLetter>> {
         let event_ids = self
             .storage
-            .list_dead_letter_media_events(limit.max(1))
+            .list_dead_letter_media_events(limit.max(1), room_id)
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter media", e))?;
         if event_ids.is_empty() {

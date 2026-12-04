@@ -6215,7 +6215,8 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
-        "limit"
+        "limit",
+        "room_id"
       ]
     },
     {
@@ -6233,7 +6234,8 @@
       "registered_by": "admin::server",
       "path_params": [],
       "query_params": [
-        "limit"
+        "limit",
+        "room_id"
       ]
     },
     {

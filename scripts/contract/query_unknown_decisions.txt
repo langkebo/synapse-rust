@@ -187,8 +187,8 @@ GET	/_synapse/admin/v1/audit/events	reject	already-deny	AuditEventQueryParams
 GET	/_synapse/admin/v1/background_updates	reject	already-deny	QueryParams
 GET	/_synapse/admin/v1/background_updates/stats	reject	already-deny	QueryParams
 GET	/_synapse/admin/v1/background_updates/{job_name}/history	reject	already-deny	QueryParams
-GET	/_synapse/admin/v1/burn/media/dead-letters	ignore	upstream-admin-parity	DeadLetterLimitQuery
-GET	/_synapse/admin/v1/burn/pending/dead-letters	ignore	upstream-admin-parity	DeadLetterLimitQuery
+GET	/_synapse/admin/v1/burn/media/dead-letters	ignore	upstream-admin-parity	DeadLetterListQuery
+GET	/_synapse/admin/v1/burn/pending/dead-letters	ignore	upstream-admin-parity	DeadLetterListQuery
 POST	/_synapse/admin/v1/burn/media/replay	ignore	upstream-admin-parity	DeadLetterLimitQuery
 POST	/_synapse/admin/v1/burn/pending/replay	ignore	upstream-admin-parity	DeadLetterLimitQuery
 POST	/_synapse/admin/v1/burn/redaction/replay	ignore	upstream-admin-parity	ReplayFailedRedactionsQuery

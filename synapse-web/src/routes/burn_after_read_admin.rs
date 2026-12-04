@@ -81,6 +81,15 @@ pub struct DeadLetterLimitQuery {
     pub limit: Option<i64>,
 }
 
+/// 管理端死信**列表**请求：`limit` 为本页条数，`room_id` 可选按会话过滤。
+#[derive(Debug, Default, Deserialize)]
+pub struct DeadLetterListQuery {
+    /// 本次最多返回的条数（默认 100，上限 1000）。
+    pub limit: Option<i64>,
+    /// 只返回该会话的死信（可选）。
+    pub room_id: Option<String>,
+}
+
 /// 管理端手动重放阅后即焚死信行（B31）。
 ///
 /// POST /_synapse/admin/v1/burn/pending/replay
@@ -108,10 +117,11 @@ pub async fn replay_dead_letter_burns(
 pub async fn list_dead_letter_burns(
     _admin: AdminUser,
     State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
+    Query(query): Query<DeadLetterListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let rows = state.services.extensions.burn_after_read.list_dead_letter_burns(limit).await?;
+    let rows =
+        state.services.extensions.burn_after_read.list_dead_letter_burns(limit, query.room_id.as_deref()).await?;
     let dead_letters: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -139,10 +149,11 @@ pub async fn list_dead_letter_burns(
 pub async fn list_dead_letter_media(
     _admin: AdminUser,
     State(state): State<AppState>,
-    Query(query): Query<DeadLetterLimitQuery>,
+    Query(query): Query<DeadLetterListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 1_000);
-    let rows = state.services.extensions.burn_after_read.list_dead_letter_media(limit).await?;
+    let rows =
+        state.services.extensions.burn_after_read.list_dead_letter_media(limit, query.room_id.as_deref()).await?;
     let dead_letters: Vec<Value> = rows
         .iter()
         .map(|r| {

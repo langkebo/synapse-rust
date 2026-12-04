@@ -218,8 +218,12 @@ impl BurnAfterReadStorage {
     ///
     /// B36：死信行不再被 sweep 扫到，没有这个列表运维就完全看不见它们。
     /// 只返回尚未进入终态（`is_processed = FALSE`）的行——已处理行即使带死信
-    /// 标记也已经是结束态，重放没有意义。
-    pub async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+    /// 标记也已经是结束态，重放没有意义。`room_id` 非空时只列该会话的死信。
+    pub async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         sqlx::query_as!(
             BurnPendingRow,
             r"
@@ -227,10 +231,12 @@ impl BurnAfterReadStorage {
                    retry_count, last_error, is_dead_letter
             FROM burn_after_read_pending
             WHERE is_dead_letter = TRUE AND is_processed = FALSE
+              AND ($2::text IS NULL OR room_id = $2)
             ORDER BY id ASC
             LIMIT $1
             ",
             limit,
+            room_id,
         )
         .fetch_all(&*self.pool)
         .await
@@ -270,20 +276,30 @@ impl BurnAfterReadStorage {
     /// for the next sweep and we want to count how many times we've already
     /// retried it. 退避在 SQL 内按每行自己的 `retry_count` 计算，批次内各行的
     /// 重试次数不同也能各自拿到正确的下次到期时间。
+    ///
+    /// 同 B42 的媒体清理：在指数退避上叠加**确定性**抖动（按行 `id` 取模，
+    /// 范围 `0..=backoff/4`），避免同一批同时失败的行在退避到期时又被同一轮
+    /// sweep 一起扫到，形成新的重试尖峰。用 `id` 而非随机数，保证同一行在任意
+    /// 实例、任意时刻都得到相同偏移，便于复现与排障。
     pub async fn increment_retry_count(&self, ids: &[i64], now_ms: i64, last_error: &str) -> Result<(), sqlx::Error> {
         if ids.is_empty() {
             return Ok(());
         }
         sqlx::query!(
             r"
-            UPDATE burn_after_read_pending
-            SET retry_count = retry_count + 1,
-                next_retry_ts = $3 + LEAST(
-                    ($4 * power(2.0, LEAST(retry_count, $6)))::bigint,
-                    $5
-                ),
+            WITH targets AS (
+                SELECT id,
+                       LEAST(($4 * power(2.0, LEAST(retry_count, $6)))::bigint, $5) AS backoff_ms
+                FROM burn_after_read_pending
+                WHERE id = ANY($1) AND is_processed = FALSE
+            )
+            UPDATE burn_after_read_pending p
+            SET retry_count = p.retry_count + 1,
+                next_retry_ts = $3 + t.backoff_ms
+                    + (p.id % (GREATEST(t.backoff_ms / 4, 1) + 1)),
                 last_error = $2
-            WHERE id = ANY($1) AND is_processed = FALSE
+            FROM targets t
+            WHERE p.id = t.id
             ",
             ids,
             last_error,

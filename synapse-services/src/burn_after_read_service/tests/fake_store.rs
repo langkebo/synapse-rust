@@ -314,16 +314,24 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         s.requeue_dead_letter_calls.push((now_ms, limit));
         Ok(s.requeue_dead_letter_result)
     }
-    async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+    async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+        room_id: Option<&str>,
+    ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         let s = self.state.lock().expect("fake mutex poisoned");
         Ok(s.pending_burns
             .iter()
-            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .filter(|p| p.is_dead_letter && !p.is_processed && room_id.is_none_or(|room| p.room_id == room))
             .take(limit.max(0) as usize)
             .cloned()
             .collect())
     }
-    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    async fn list_dead_letter_media_events(
+        &self,
+        limit: i64,
+        _room_id: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
         let s = self.state.lock().expect("fake mutex poisoned");
         Ok(s.dead_letter_media.iter().take(limit.max(0) as usize).cloned().collect())
     }
