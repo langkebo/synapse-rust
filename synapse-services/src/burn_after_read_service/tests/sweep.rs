@@ -95,6 +95,27 @@ async fn missing_author_is_dead_lettered_and_skipped_by_later_sweeps() {
     assert_eq!(s.increment_retry_count_calls.len(), 0, "dead-letter is final, not a retry");
 }
 
+/// B31：读事件是瞬时故障，不能当成「作者缺失」转 dead-letter——
+/// 行必须保持未处理并记录退避，下一轮还能再扫到。
+#[tokio::test]
+async fn transient_event_read_failure_keeps_the_row_for_retry() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(9, 0)]));
+    let svc = make_service_failing_reader(store.clone());
+
+    svc.process_expired_burns().await.unwrap();
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(
+        s.mark_dead_letter_calls.iter().all(Vec::is_empty),
+        "a transient read failure must not dead-letter the row"
+    );
+    assert!(s.mark_processed_calls.is_empty(), "the row must stay unprocessed so a later sweep retries it");
+    assert_eq!(s.increment_retry_count_calls.len(), 1, "the transient failure is recorded with backoff");
+    assert_eq!(s.increment_retry_count_calls[0].0, vec![9]);
+    assert!(s.increment_retry_count_calls[0].1.contains("injected event read failure"));
+    assert!(s.expired_burns.iter().all(|r| !r.is_dead_letter));
+}
+
 /// B15：房间失格时 sweep 必须取消任务，而不是继续入队焚毁。
 struct IneligibleRoom;
 

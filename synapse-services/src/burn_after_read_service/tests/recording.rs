@@ -80,6 +80,16 @@ impl super::ports::BurnEventReader for MissingEventReader {
     }
 }
 
+/// 测试用事件读取端口：始终返回「读取失败」，模拟瞬时 DB 故障。
+pub(super) struct FailingEventReader;
+
+#[async_trait::async_trait]
+impl super::ports::BurnEventReader for FailingEventReader {
+    async fn get_event(&self, _room_id: &str, _event_id: &str) -> synapse_common::ApiResult<Option<serde_json::Value>> {
+        Err(synapse_common::ApiError::internal("injected event read failure"))
+    }
+}
+
 pub(super) fn make_service(
     storage: Arc<dyn synapse_storage::burn_after_read::BurnAfterReadStoreApi>,
 ) -> Arc<super::BurnAfterReadService> {
@@ -98,6 +108,16 @@ pub(super) fn make_service_missing_author(
         super::BurnAfterReadService::new(storage)
             .with_eligibility(Arc::new(AllowAllEligibility))
             .with_event_reader(Arc::new(MissingEventReader)),
+    )
+}
+
+pub(super) fn make_service_failing_reader(
+    storage: Arc<dyn synapse_storage::burn_after_read::BurnAfterReadStoreApi>,
+) -> Arc<super::BurnAfterReadService> {
+    Arc::new(
+        super::BurnAfterReadService::new(storage)
+            .with_eligibility(Arc::new(AllowAllEligibility))
+            .with_event_reader(Arc::new(FailingEventReader)),
     )
 }
 

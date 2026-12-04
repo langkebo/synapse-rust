@@ -69,7 +69,30 @@ impl BurnAfterReadService {
             // 解析不出作者的行不是「已焚毁」，转 dead-letter 而不是静默跳过（P0-2）。
             let sender = match registry_senders.get(&row.event_id) {
                 Some(sender) => Some(sender.clone()),
-                None => self.resolve_author_from_event(row).await,
+                None => match self.resolve_author_from_event(row).await {
+                    Ok(sender) => sender,
+                    Err(e) => {
+                        // B31：读事件失败是瞬时错误（DB 抖动 / 装配缺失），不能当成
+                        // 「作者缺失」转 dead-letter——那会让该行永久不再扫描、也
+                        // 没有重放入口。保留未处理状态并累加重试退避，下一轮再试。
+                        ::tracing::warn!(
+                            error = %e,
+                            event_id = %row.event_id,
+                            room_id = %row.room_id,
+                            "读取事件失败（瞬时），保留该行下轮重试，不转 dead-letter"
+                        );
+                        if let Err(increment_err) =
+                            self.storage.increment_retry_count(&[row.id], now, &e.to_string()).await
+                        {
+                            ::tracing::error!(
+                                error = %increment_err,
+                                event_id = %row.event_id,
+                                "Failed to record transient burn read failure; row stays unprocessed"
+                            );
+                        }
+                        continue;
+                    }
+                },
             };
             let Some(sender) = sender else {
                 ::tracing::warn!(
@@ -193,17 +216,18 @@ impl BurnAfterReadService {
 
     /// 从事件本身兜底解析原作者（老数据没有 `burn_events` 登记行时）。
     ///
-    /// 返回 `None` 表示既没有登记也没有可用事件：调用方必须把行转入
-    /// dead-letter，而不是猜一个作者（否则读者可撤回他人消息）。
-    async fn resolve_author_from_event(&self, row: &BurnEvent) -> Option<String> {
-        let reader = self.event_reader.as_ref()?;
+    /// - `Ok(Some(sender))`：解析成功；
+    /// - `Ok(None)`：事件已不存在，或事件存在但没有 `sender`，即「作者确实缺失」，
+    ///   调用方必须把行转入 dead-letter，而不是猜一个作者（否则读者可撤回他人消息）；
+    /// - `Err`：读取本身失败（瞬时），调用方应保留该行重试，**不得**转 dead-letter。
+    async fn resolve_author_from_event(&self, row: &BurnEvent) -> ApiResult<Option<String>> {
+        let Some(reader) = self.event_reader.as_ref() else {
+            return Err(synapse_common::ApiError::internal("burn event reader is not wired"));
+        };
         match reader.get_event(&row.room_id, &row.event_id).await {
-            Ok(Some(event)) => event.get("sender").and_then(|v| v.as_str()).map(str::to_owned),
-            Ok(None) => None,
-            Err(e) => {
-                ::tracing::warn!(error = %e, event_id = %row.event_id, "读取事件失败，无法确定 redaction 作者");
-                None
-            }
+            Ok(Some(event)) => Ok(event.get("sender").and_then(|v| v.as_str()).map(str::to_owned)),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
