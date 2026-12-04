@@ -20,6 +20,7 @@ fn test_burn_event_struct() {
         delete_ts: 1234567950,
         is_processed: false,
         is_dead_letter: false,
+        state: None,
     };
     assert_eq!(event.id, 1);
     assert_eq!(event.event_id, "$event1");

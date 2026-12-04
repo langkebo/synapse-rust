@@ -50,6 +50,8 @@ pub(super) struct FakeBurnStoreState {
     // Failure injection for the sweep error path.
     pub(super) fail_log_burned: bool,
     pub(super) fail_mark_processed: bool,
+    // B30：取消状态写入失败注入。
+    pub(super) fail_set_burn_event_state: bool,
     // 媒体清理（B23 / 退避）用：待清理事件、媒体登记行、LIMIT 排除参数与调用记录。
     pub(super) due_media_events: Vec<String>,
     pub(super) burn_media_rows: Vec<BurnMediaRow>,
@@ -92,6 +94,7 @@ impl Default for FakeBurnStoreState {
             burn_event_records: std::collections::HashMap::new(),
             fail_log_burned: false,
             fail_mark_processed: false,
+            fail_set_burn_event_state: false,
             due_media_events: Vec::new(),
             burn_media_rows: Vec::new(),
             media_purge_due_excludes: Vec::new(),
@@ -358,7 +361,11 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
         }))
     }
     async fn set_burn_event_state(&self, event_id: &str, state: &str) -> Result<(), sqlx::Error> {
-        self.state.lock().expect("fake mutex poisoned").burn_event_states.push((event_id.into(), state.into()));
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        if s.fail_set_burn_event_state {
+            return Err(sqlx::Error::Protocol("injected set_burn_event_state failure".into()));
+        }
+        s.burn_event_states.push((event_id.into(), state.into()));
         Ok(())
     }
     async fn add_burn_media(

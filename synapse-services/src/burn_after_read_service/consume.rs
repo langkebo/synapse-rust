@@ -10,11 +10,16 @@ impl BurnAfterReadService {
     /// that was offline while the sweep ran would never learn that its copy
     /// burned. 保留期默认 7 天，可由 `experimental.burn_pending_retention_ms`
     /// 覆盖（B26）。
+    ///
+    /// B29：读路径**不做**焚毁准入。房间失格后 sweep 会把任务置 `cancelled` 并把
+    /// pending 行标成 processed；如果这里继续 403，客户端就再也看不到这些行，
+    /// 本地副本会一直留到 delete_ts 之后（服务端已取消、不会再删）。准入仍由
+    /// 写路径（enable/track/mark/cancel）与路由层的房间成员校验保证。
+    ///
+    /// B30：每条行附带登记表终态。`state = "cancelled"` 告诉客户端这条消息不会
+    /// 再被撤回，应立即清理本地副本；否则客户端只能从 `is_processed` 推断「已焚
+    /// 毁」，与「已取消」不可区分，最终按 `delete_ts` 到期删除，两端终态分叉。
     pub async fn get_pending_burns(&self, user_id: &str, room_id: &str) -> ApiResult<Vec<BurnEvent>> {
-        // 准入单一真源：pending 入口与 enable/track/mark 走同一个纯函数判定，
-        // 房间在启用后变为不合格（第三人加入 / 解除好友）时同样 403。
-        self.ensure_burn_eligible(room_id, user_id).await?;
-
         let mut rows = self
             .storage
             .get_pending_burns(user_id, room_id)
@@ -32,9 +37,22 @@ impl BurnAfterReadService {
         rows.sort_by_key(|r| (r.delete_ts, r.id));
         rows.dedup_by_key(|r| r.id);
 
+        // 批量取登记状态（`= ANY($1)`，避免逐行 N+1）；缺失登记行的老明文数据
+        // 保持 `None`，客户端按「非 cancelled」处理。
+        let event_ids: Vec<String> = rows.iter().map(|r| r.event_id.clone()).collect();
+        let states: std::collections::HashMap<String, String> = self
+            .storage
+            .get_burn_events_batch(&event_ids)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to read burn event states", e))?
+            .into_iter()
+            .map(|r| (r.event_id, r.state))
+            .collect();
+
         Ok(rows
             .into_iter()
             .map(|r| BurnEvent {
+                state: states.get(&r.event_id).cloned(),
                 id: r.id,
                 event_id: r.event_id,
                 room_id: r.room_id,

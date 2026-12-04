@@ -60,6 +60,69 @@ async fn test_cancel_burn_removes_from_pending() {
     cleanup_burn_pending(&pool, &user_id, &room_id).await;
 }
 
+// B30：sweep 因失格取消的任务没有焚毁日志，但必须出现在 processed 列表里，
+// 客户端才能拿到 `cancelled` 终态并立即清理本地副本；用户主动取消的行
+// （登记状态仍是 `sent`）不能混进来冒充「已焚毁」。
+#[tokio::test]
+async fn get_processed_burns_includes_sweep_cancelled_rows_but_not_user_cancelled() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@proc_cancelled_{suffix}:test.com");
+    let room_id = format!("!proc_cancelled_{suffix}:test.com");
+    let cancelled_event = format!("$event_proc_cancelled_{suffix}");
+    let user_cancelled_event = format!("$event_user_cancelled_{suffix}");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let delete_ts = now + 60_000;
+
+    // sweep 失格取消：登记行置 cancelled、pending 标 processed、不写日志。
+    storage
+        .register_burn_event(&cancelled_event, &room_id, "@sender:test.com", 60_000)
+        .await
+        .expect("register_burn_event should succeed");
+    let row = storage
+        .schedule_burn(&user_id, &room_id, &cancelled_event, delete_ts)
+        .await
+        .expect("schedule_burn should succeed");
+    storage.mark_burn_processed(row.id).await.expect("mark_burn_processed should succeed");
+    storage.set_burn_event_state(&cancelled_event, "cancelled").await.expect("set_burn_event_state should succeed");
+
+    // 用户主动取消：pending 标 processed，登记状态仍是 sent。
+    storage
+        .register_burn_event(&user_cancelled_event, &room_id, "@sender:test.com", 60_000)
+        .await
+        .expect("register_burn_event should succeed");
+    storage
+        .schedule_burn(&user_id, &room_id, &user_cancelled_event, delete_ts)
+        .await
+        .expect("schedule_burn should succeed");
+    storage.cancel_burn(&user_id, &room_id, &user_cancelled_event).await.expect("cancel_burn should succeed");
+
+    let processed = storage
+        .get_processed_burns(&user_id, &room_id, now - 3_600_000)
+        .await
+        .expect("get_processed_burns should succeed");
+
+    assert!(
+        processed.iter().any(|r| r.event_id == cancelled_event),
+        "a sweep-cancelled row must stay visible so the client learns its terminal state"
+    );
+    assert!(
+        !processed.iter().any(|r| r.event_id == user_cancelled_event),
+        "a user-cancelled row must not be reported as burned"
+    );
+
+    sqlx::query("DELETE FROM burn_events WHERE event_id = ANY($1)")
+        .bind(vec![cancelled_event, user_cancelled_event])
+        .execute(pool.as_ref())
+        .await
+        .expect("test fixture: delete must succeed");
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}
+
 // 6. get_expired_burns returns only burns whose delete_ts has passed.
 #[tokio::test]
 async fn test_get_expired_burns() {

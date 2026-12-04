@@ -167,6 +167,10 @@ pub struct BurnEvent {
     pub is_processed: bool,
     /// Whether repeated sweep failures parked this row as a dead letter.
     pub is_dead_letter: bool,
+    /// 焚毁登记表终态；读 pending 时由登记表批量填充，登记行缺失时为 `None`。
+    /// `cancelled` 表示 sweep 因房间失格放弃了撤回（B30）：客户端必须立即清理
+    /// 本地副本，而不是等 `delete_ts`——服务端不会再删除这条消息。
+    pub state: Option<String>,
 }
 
 /// The `BurnStats` struct.

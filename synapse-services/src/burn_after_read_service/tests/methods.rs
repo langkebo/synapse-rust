@@ -72,6 +72,33 @@ async fn get_pending_burns_maps_rows_to_burn_events() {
     assert_eq!(result[0].delete_ts, 200);
 }
 
+/// B29：房间失格后 sweep 会把任务置 cancelled 并把行标成 processed。读路径若
+/// 继续 403，客户端就永远看不到这些行，本地副本会留到 delete_ts 之后。
+#[tokio::test]
+async fn ineligible_room_can_still_read_pending_burns() {
+    let store = Arc::new(FakeBurnStore::with_pending_burns(vec![BurnPendingRow {
+        id: 8,
+        user_id: "@alice:ex.com".into(),
+        room_id: "!room:ex.com".into(),
+        event_id: "$event8:ex.com".into(),
+        created_ts: 100,
+        delete_ts: 200,
+        is_processed: true,
+        retry_count: 0,
+        last_error: None,
+        is_dead_letter: false,
+    }]));
+    let svc = BurnAfterReadService::new(store).with_eligibility(Arc::new(DenyRoomEligibility));
+
+    let rows = svc
+        .get_pending_burns("@alice:ex.com", "!room:ex.com")
+        .await
+        .expect("the read path must stay available after eligibility loss");
+
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].is_processed, "a cancelled burn is observable as processed so the client can purge it");
+}
+
 #[tokio::test]
 async fn cancel_burn_calls_storage_cancel_burn() {
     let store = Arc::new(FakeBurnStore::new());

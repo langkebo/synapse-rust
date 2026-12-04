@@ -121,6 +121,31 @@ async fn get_pending_burns_merges_processed_rows_and_sorts_by_delete_ts() {
     assert!(!events[2].is_processed);
 }
 
+/// B30：读路径必须把登记表终态带给客户端。`cancelled` 让客户端知道服务端已放弃
+/// 撤回，应立即清理本地副本，而不是按 `delete_ts` 到期删除。
+#[tokio::test]
+async fn pending_burns_expose_cancelled_registry_state() {
+    let now = current_timestamp_millis();
+    let store = Arc::new(FakeBurnStore::with_processed_burns(vec![processed_row(9, now + 60_000)]));
+    store.state.lock().expect("mutex poisoned").burn_event_records.insert(
+        "$event9:ex.com".into(),
+        BurnEventRegistryRow {
+            event_id: "$event9:ex.com".into(),
+            room_id: "!room:ex.com".into(),
+            sender: "@bob:ex.com".into(),
+            ttl_ms: 60_000,
+            state: "cancelled".into(),
+            created_at: 0,
+        },
+    );
+
+    let events = make_service(store).get_pending_burns("@alice:ex.com", "!room:ex.com").await.unwrap();
+
+    assert_eq!(events.len(), 1);
+    assert!(events[0].is_processed);
+    assert_eq!(events[0].state.as_deref(), Some("cancelled"));
+}
+
 #[tokio::test]
 async fn purge_history_uses_the_retention_windows_as_cutoffs() {
     let store = Arc::new(FakeBurnStore::new());

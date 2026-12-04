@@ -243,8 +243,11 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// See [`get_pending_burns`].
     async fn get_pending_burns(&self, user_id: &str, room_id: &str) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
     /// Rows already processed by the sweep whose `delete_ts` is at or after
-    /// `min_delete_ts`. Joined against the burn log so that rows cancelled via
-    /// `cancel_burn` (also `is_processed = TRUE`) are *not* reported as burned.
+    /// `min_delete_ts`. Includes rows with a burn-log entry plus rows whose
+    /// registry state is `cancelled` (B30: the sweep abandoned the burn because
+    /// the room lost eligibility, so there is no log row); rows cancelled via
+    /// `cancel_burn` (also `is_processed = TRUE`, registry state still `sent`)
+    /// are *not* reported as burned.
     async fn get_processed_burns(
         &self,
         user_id: &str,

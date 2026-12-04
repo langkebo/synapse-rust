@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT p.id, p.user_id, p.room_id, p.event_id, p.created_ts, p.delete_ts,\n                   p.is_processed, p.retry_count, p.last_error, p.is_dead_letter\n            FROM burn_after_read_pending p\n            INNER JOIN burn_after_read_log l\n                ON l.user_id = p.user_id AND l.event_id = p.event_id\n            WHERE p.user_id = $1\n              AND p.room_id = $2\n              AND p.is_processed = TRUE\n              AND p.delete_ts >= $3\n            ORDER BY p.delete_ts ASC, p.id ASC\n            ",
+  "query": "\n            SELECT p.id, p.user_id, p.room_id, p.event_id, p.created_ts, p.delete_ts,\n                   p.is_processed, p.retry_count, p.last_error, p.is_dead_letter\n            FROM burn_after_read_pending p\n            WHERE p.user_id = $1\n              AND p.room_id = $2\n              AND p.is_processed = TRUE\n              AND p.delete_ts >= $3\n              AND (\n                  EXISTS (\n                      SELECT 1 FROM burn_after_read_log l\n                      WHERE l.user_id = p.user_id AND l.event_id = p.event_id\n                  )\n                  OR EXISTS (\n                      SELECT 1 FROM burn_events e\n                      WHERE e.event_id = p.event_id AND e.state = 'cancelled'\n                  )\n              )\n            ORDER BY p.delete_ts ASC, p.id ASC\n            ",
   "describe": {
     "columns": [
       {
@@ -74,5 +74,5 @@
       false
     ]
   },
-  "hash": "f46e591db18d156a6b9be4ad8939d2f2471a49690cb3885b7a584336d3b1312e"
+  "hash": "568da489423cab55af72470e0eaa0f489ac0c3bfb4814874a5cd7c9d08c04a0c"
 }

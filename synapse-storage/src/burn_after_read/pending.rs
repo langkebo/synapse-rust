@@ -77,6 +77,12 @@ impl BurnAfterReadStorage {
     /// 用 `query_as!` 静态校验：SQL 文本是固定的，走编译期描述才能在列/类型漂移时
     /// 直接编译失败。早前为"免去 `.sqlx` 重生成"而写成运行期 `query_as`，代价是这条
     /// 查询脱离校验面（且生产动态 SQL 棘轮把字面量实参记为债务）。
+    ///
+    /// B30：除了有审计日志的「真焚毁」行，还要返回登记表 `state = 'cancelled'`
+    /// 的行。这类行由 sweep 在房间失格时产生，**不写** `burn_after_read_log`；
+    /// 若继续只按日志内连接过滤，它们对客户端就彻底不可见，本地副本会一直留到
+    /// `delete_ts`（服务端已放弃撤回，永远不会删）。用户主动 `cancel_burn` 的行
+    /// 登记状态仍是 `sent`，不会进入结果，避免被误报成焚毁。
     pub async fn get_processed_burns(
         &self,
         user_id: &str,
@@ -89,12 +95,20 @@ impl BurnAfterReadStorage {
             SELECT p.id, p.user_id, p.room_id, p.event_id, p.created_ts, p.delete_ts,
                    p.is_processed, p.retry_count, p.last_error, p.is_dead_letter
             FROM burn_after_read_pending p
-            INNER JOIN burn_after_read_log l
-                ON l.user_id = p.user_id AND l.event_id = p.event_id
             WHERE p.user_id = $1
               AND p.room_id = $2
               AND p.is_processed = TRUE
               AND p.delete_ts >= $3
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM burn_after_read_log l
+                      WHERE l.user_id = p.user_id AND l.event_id = p.event_id
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM burn_events e
+                      WHERE e.event_id = p.event_id AND e.state = 'cancelled'
+                  )
+              )
             ORDER BY p.delete_ts ASC, p.id ASC
             ",
             user_id,

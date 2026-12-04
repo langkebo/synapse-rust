@@ -133,6 +133,29 @@ async fn ineligible_room_cancels_burn_without_enqueueing() {
     assert!(s.mark_dead_letter_calls.iter().all(Vec::is_empty), "cancellation is not a dead letter");
 }
 
+/// B30：取消状态没落库就不能把行标成 processed，否则客户端既看不到
+/// `cancelled`，也不会再收到这条行，本地副本只能等 `delete_ts`。
+#[tokio::test]
+async fn cancellation_state_failure_keeps_the_row_for_retry() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(7, 0)]));
+    store.state.lock().expect("mutex poisoned").fail_set_burn_event_state = true;
+    let svc = Arc::new(
+        BurnAfterReadService::new(store.clone())
+            .with_eligibility(Arc::new(IneligibleRoom))
+            .with_event_reader(Arc::new(AllowAllEventReader)),
+    );
+
+    svc.process_expired_burns().await.unwrap();
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(s.burn_event_states.is_empty(), "the state write was injected to fail");
+    assert!(
+        s.mark_processed_calls.is_empty(),
+        "the row must stay unprocessed so the next sweep can persist the cancellation"
+    );
+    assert!(s.redaction_jobs.is_empty(), "an ineligible room must not enqueue a redaction job");
+}
+
 // ── B26：sweep 在单 tick 内连续取批追赶，并受批数上限约束 ──
 
 fn pipeline_with_config(

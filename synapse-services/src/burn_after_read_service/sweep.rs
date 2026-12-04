@@ -17,6 +17,7 @@ impl BurnAfterReadService {
             return Ok(Vec::new());
         }
 
+        // 这里的行还没进入终态，`state` 只有读 pending 列表时才需要填充。
         let expired: Vec<BurnEvent> = expired_rows
             .iter()
             .map(|r| BurnEvent {
@@ -28,6 +29,7 @@ impl BurnAfterReadService {
                 delete_ts: r.delete_ts,
                 is_processed: r.is_processed,
                 is_dead_letter: r.is_dead_letter,
+                state: None,
             })
             .collect();
 
@@ -95,12 +97,17 @@ impl BurnAfterReadService {
                         room_id = %row.room_id,
                         "房间已不满足焚毁准入，取消该条焚毁任务"
                     );
+                    // B30：取消状态必须落库后行才能标记 processed，否则客户端
+                    // 既看不到 `cancelled`（读路径靠登记状态区分终态），也不会
+                    // 再收到任何行，本地副本只能等 delete_ts。写失败保留该行，
+                    // 与准入复核的瞬时错误一样留给下一轮重试。
                     if let Err(e) = self.storage.set_burn_event_state(&row.event_id, "cancelled").await {
                         ::tracing::error!(
                             error = %e,
                             event_id = %row.event_id,
-                            "Failed to mark cancelled burn event state"
+                            "Failed to mark cancelled burn event state; keeping the row for the next sweep"
                         );
+                        continue;
                     }
                     processed_ids.push(row.id);
                     continue;

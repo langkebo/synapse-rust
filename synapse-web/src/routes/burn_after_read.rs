@@ -275,26 +275,9 @@ pub async fn track_burn(
     })))
 }
 
-/// 分页参数：`limit` 单页条数，`from` 为上一页返回的 `next_batch` 游标。
-///
-/// 游标格式 `{delete_ts}:{id}`，与列表排序键 `(delete_ts, id)` 一致；相比
-/// offset 分页，持续焚毁导致的列表收缩不会让翻页重复或漏项。
-#[derive(Debug, Deserialize)]
-pub struct PendingBurnsQuery {
-    /// 单页条数，默认 200，上限 1000。
-    pub limit: Option<i64>,
-    /// 上一页响应里的 `next_batch`。
-    pub from: Option<String>,
-}
+mod pending;
 
-const BURN_PENDING_DEFAULT_LIMIT: i64 = 200;
-const BURN_PENDING_MAX_LIMIT: i64 = 1_000;
-
-/// 解析 `{delete_ts}:{id}` 游标；缺省或格式错误都按「从头开始」处理。
-fn parse_pending_cursor(from: Option<&str>) -> Option<(i64, i64)> {
-    let (ts, id) = from?.split_once(':')?;
-    Some((ts.parse().ok()?, id.parse().ok()?))
-}
+pub use pending::PendingBurnsQuery;
 
 /// Get pending burn events
 /// GET /_matrix/vendor/v1/rooms/{room_id}/burn/pending
@@ -324,45 +307,13 @@ pub async fn get_pending_burns(
     )
     .await?;
 
-    // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
+    // 透传 `ApiError`：服务层读路径不再做焚毁准入（B29），失格房间也会返回
+    // 200 + 保留期内的行，客户端因此能看到 `is_processed` 并清理本地副本。
     let pending: Vec<synapse_services::burn_after_read_service::BurnEvent> =
         ctx.burn_after_read.get_pending_burns(&auth_user.user_id, &room_id).await?;
-    let total = pending.len() as i64;
 
     // P2-11：接口不再无限返回房间全部 pending + 保留期内的 processed。
-    let limit =
-        synapse_common::pagination::clamp_page_limit(query.limit, BURN_PENDING_DEFAULT_LIMIT, BURN_PENDING_MAX_LIMIT);
-    let cursor = parse_pending_cursor(query.from.as_deref());
-    let mut pending: Vec<_> = pending.into_iter().filter(|p| cursor.is_none_or(|c| (p.delete_ts, p.id) > c)).collect();
-    let has_more = pending.len() as i64 > limit;
-    pending.truncate(limit as usize);
-    let next_batch = has_more.then(|| pending.last().map(|p| format!("{}:{}", p.delete_ts, p.id))).flatten();
-
-    let events: Vec<Value> = pending
-        .into_iter()
-        .map(|p| {
-            json!({
-                "event_id": p.event_id,
-                "created_at": p.created_ts,
-                "delete_ts": p.delete_ts,
-                // Processed rows stay listed for a retention window so an
-                // offline client can still learn that the message burned.
-                "is_processed": p.is_processed,
-                "is_dead_letter": p.is_dead_letter,
-            })
-        })
-        .collect();
-
-    // 复用 `PaginatedResponse` 作为分页信封；同时保留既有 `events` 字段，
-    // 避免已有客户端因键名从 `events` 变成 `items` 而失效。
-    let page = crate::routes::PaginatedResponse::<Value> { items: events, total: Some(total), limit, next_batch };
-    let mut body = serde_json::to_value(page)
-        .map_err(|e| ApiError::internal_with_cause("Failed to serialize pending burns", e))?;
-    if let Some(obj) = body.as_object_mut() {
-        if let Some(items) = obj.get("items").cloned() {
-            obj.insert("events".to_string(), items);
-        }
-    }
+    let body = pending::build_pending_burns_body(pending, &query)?;
     Ok(Json(body))
 }
 
