@@ -254,7 +254,7 @@ fn test_get_pending_burns_response_shape() {
         "total": 2,
         "limit": 200,
         "next_batch": null,
-        "events": items.clone(),
+        "events": items,
     });
     let items = response["items"].as_array().expect("items must be array");
     assert_eq!(items.len(), 2);
