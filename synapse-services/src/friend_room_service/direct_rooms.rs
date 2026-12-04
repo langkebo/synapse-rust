@@ -295,12 +295,19 @@ impl FriendRoomService {
             }
         }
 
+        let now = current_timestamp_millis();
         let existing =
             self.room_service.messaging().get_state_events_by_type(room_id, FRIENDSHIP_PROOF_EVENT_TYPE).await?;
+        // B20：只有「指向对方且仍在有效期内」的证明才算已认证。过期证明要在
+        // 重新打开 DM 时刷新，否则读取侧会因 `certified_at` 过期而拒绝准入。
         let already_certified = existing.iter().any(|event| {
             event.get("state_key").and_then(Value::as_str) == Some(user_id)
                 && event.get("content").and_then(|content| content.get("peer")).and_then(Value::as_str)
                     == Some(peer_user_id)
+                && is_fresh_friendship_proof(
+                    event.get("content").and_then(|content| content.get("certified_at")).and_then(Value::as_i64),
+                    now,
+                )
         });
         if already_certified {
             return Ok(false);
@@ -313,12 +320,43 @@ impl FriendRoomService {
             user_id,
             json!({
                 "peer": peer_user_id,
-                "certified_at": current_timestamp_millis(),
+                "certified_at": now,
                 "source": "friend_dm",
             }),
         )
         .await?;
         Ok(true)
+    }
+
+    /// 撤销本人在 `room_id` 里的好友证明（B20）。
+    ///
+    /// 写一条同类型 / 同 `state_key` 的新状态事件，`content` 不再包含 `peer`，
+    /// 读取侧因此判定「已撤销」。`state_key` 与 `sender` 仍为本人才有权限。
+    pub(crate) async fn revoke_friendship_proof(&self, room_id: &str, user_id: &str) -> Result<(), FriendRoomError> {
+        self.send_state_event(
+            room_id,
+            user_id,
+            FRIENDSHIP_PROOF_EVENT_TYPE,
+            user_id,
+            json!({
+                "revoked_at": current_timestamp_millis(),
+                "source": "friend_dm",
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// 好友证明撤销的 best-effort 包装：失败只告警，不影响删除好友主流程。
+    pub(crate) async fn revoke_friendship_proof_best_effort(&self, room_id: &str, user_id: &str) {
+        if let Err(e) = self.revoke_friendship_proof(room_id, user_id).await {
+            tracing::warn!(
+                room_id = %room_id,
+                user_id = %user_id,
+                error = %e,
+                "revoke_friendship_proof failed (non-fatal)"
+            );
+        }
     }
 
     /// 好友证明写入的 best-effort 包装：失败只告警，不影响加好友 / 建 DM 主流程。

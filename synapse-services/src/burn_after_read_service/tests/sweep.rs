@@ -103,12 +103,21 @@ impl BurnEligibilitySource for IneligibleRoom {
     async fn gather(&self, _room_id: &str, _user_id: &str) -> ApiResult<BurnRoomFacts> {
         Err(ApiError::forbidden("burn_after_read_requires_mutual_friend".to_string()))
     }
+
+    // 读者仍在房间，失格原因是 gather 返回的 403（例如好友关系失效）。
+    async fn is_joined(&self, _room_id: &str, _user_id: &str) -> ApiResult<bool> {
+        Ok(true)
+    }
 }
 
 #[tokio::test]
 async fn ineligible_room_cancels_burn_without_enqueueing() {
     let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(6, 0)]));
-    let svc = Arc::new(BurnAfterReadService::new(store.clone()).with_eligibility(Arc::new(IneligibleRoom)));
+    let svc = Arc::new(
+        BurnAfterReadService::new(store.clone())
+            .with_eligibility(Arc::new(IneligibleRoom))
+            .with_event_reader(Arc::new(AllowAllEventReader)),
+    );
 
     svc.process_expired_burns().await.unwrap();
 

@@ -20,6 +20,11 @@ pub struct BurnMetrics {
     pub stale_reclaimed_total: Counter,
     /// 因 dry-run 暂缓、尚未真正撤回的 job 累计数（B16）。
     pub dry_run_deferred_total: Counter,
+    /// 「回执已到但焚毁调度重试耗尽」的累计数（B28）。
+    ///
+    /// 这类消息不会有 pending 行，sweep 不会自动补齐，只能靠告警后人工补偿，
+    /// 因此必须可观测，不能只留一行 error 日志。
+    pub schedule_failure_total: Counter,
 }
 
 impl BurnMetrics {
@@ -34,6 +39,7 @@ impl BurnMetrics {
             redaction_jobs: collector.create_dynamic_gauge_template("burn_redaction_jobs".to_string(), vec!["state"]),
             stale_reclaimed_total: collector.register_counter("burn_stale_reclaimed_total".to_string()),
             dry_run_deferred_total: collector.register_counter("burn_dry_run_deferred_total".to_string()),
+            schedule_failure_total: collector.register_counter("burn_schedule_failure_total".to_string()),
         }
     }
 
@@ -79,5 +85,12 @@ impl BurnMetrics {
         if count > 0 {
             self.dry_run_deferred_total.inc_by(count);
         }
+    }
+
+    /// 记录一次回执触发的焚毁调度重试耗尽（B28）。
+    ///
+    /// 调用点：`burn_after_read_service::consume::schedule_burn_on_read`。
+    pub fn record_schedule_failure(&self) {
+        self.schedule_failure_total.inc();
     }
 }

@@ -331,18 +331,29 @@ impl BurnAfterReadStorage {
     }
 
     /// See [`fail_redaction_job`].
+    ///
+    /// B22：失败必须推进 `due_ts`，否则 job 仍是 `queued` 且 `due_ts <= now`，
+    /// 下一轮 tick 会立刻再次认领——「重试」退化为同一时刻的忙等热循环。
+    /// 退避沿用 pending 行同一套常量：`base * 2^retry_count`，上限
+    /// `BURN_RETRY_MAX_MS`，指数截断在 `BURN_RETRY_MAX_EXPONENT`。
     pub async fn fail_redaction_job(&self, id: i64, last_error: &str) -> Result<(), sqlx::Error> {
+        let now = current_timestamp_millis();
         sqlx::query!(
             r"
             UPDATE burn_redaction_jobs
             SET retry_count = retry_count + 1,
                 last_error = $2,
-                state = CASE WHEN retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END
+                state = CASE WHEN retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END,
+                due_ts = $4 + LEAST(($5 * power(2.0, LEAST(retry_count, $6)))::bigint, $7)
             WHERE id = $1
             ",
             id,
             last_error,
             BURN_REDACTION_MAX_RETRY,
+            now,
+            BURN_RETRY_BASE_MS as f64,
+            BURN_RETRY_MAX_EXPONENT,
+            BURN_RETRY_MAX_MS,
         )
         .execute(&*self.pool)
         .await?;
@@ -419,6 +430,12 @@ impl BurnAfterReadStorage {
     ///
     /// 只删除终态且没有媒体引用的登记行：`redacted` 表示媒体可能仍待清理，
     /// `dry_run` 状态的 job 也不会让登记表进入终态，因此不会被误删。
+    ///
+    /// B24：`sent` 也必须纳入。消息登记后从未被读过（或读者的 pending 行被
+    /// 取消）时，登记表会长期停在 `sent`，但这并不代表还有未完成的动作——
+    /// 没有 job 认领它就永远不会再被推进。只要过了保留期且没有媒体引用，
+    /// 同样应清理，否则表会随历史消息无限增长。仍在倒计时的消息其
+    /// `created_at` 必然晚于保留期，不受影响。
     pub async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let result = sqlx::query!(
             r"
@@ -427,7 +444,7 @@ impl BurnAfterReadStorage {
                 SELECT e.event_id
                 FROM burn_events e
                 WHERE e.created_at < $1
-                  AND e.state IN ('redacted', 'media_purged', 'cancelled')
+                  AND e.state IN ('sent', 'redacted', 'media_purged', 'cancelled')
                   AND NOT EXISTS (
                       SELECT 1 FROM burn_event_media m WHERE m.event_id = e.event_id
                   )

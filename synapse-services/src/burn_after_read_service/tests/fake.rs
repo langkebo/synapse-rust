@@ -65,6 +65,9 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     ) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         Ok(Vec::new())
     }
+    async fn list_burn_readers(&self, _event_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        Ok(Vec::new())
+    }
     async fn purge_processed_burns(&self, _cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         Ok(0)
     }

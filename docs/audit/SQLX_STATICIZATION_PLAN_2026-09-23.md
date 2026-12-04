@@ -2177,7 +2177,10 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1444
+SQLX_CACHE_ENTRIES=1442
+<!-- 2026-12-04（burn B20–B28）: SQLX_CACHE_ENTRIES 1444 → 1442（净 −2）：`fail_redaction_job`
+     与 `purge_burn_events` 改写为静态宏（旧缓存项作废），新增 `list_burn_readers`，
+     按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步（prepare 退出 0，缩容已核实）。 -->
 <!-- 2026-12-03（burn 后端补齐）: SQLX_CACHE_ENTRIES 1364 → 1369（净 +5）：B12/B14/B16/B17
      引入 `mark_redaction_job_dry_run`、`requeue_dry_run_redaction_jobs`、
      `purge_burn_events`、`purge_redaction_jobs`、`redaction_job_stats` 五条静态查询，

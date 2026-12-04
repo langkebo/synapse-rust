@@ -105,6 +105,16 @@ impl BurnAfterReadStorage {
         .await
     }
 
+    /// See [`list_burn_readers`].
+    ///
+    /// 只返回去重后的 `user_id`：调用方只关心「还有谁在等这条消息焚毁」，
+    /// 不关心其行状态或重试次数。
+    pub async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar!("SELECT DISTINCT user_id FROM burn_after_read_pending WHERE event_id = $1", event_id,)
+            .fetch_all(&*self.pool)
+            .await
+    }
+
     /// See [`purge_processed_burns`].
     ///
     /// 分批删除（每批最多 [`BURN_PURGE_BATCH`] 行），避免小时级清理在积压时

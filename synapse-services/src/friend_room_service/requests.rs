@@ -456,9 +456,17 @@ impl FriendRoomService {
             return Err(FriendRoomError::NotFound(format!("User {friend_id} is not in your friend list")));
         }
 
+        // B20：先取出 DM 房间（删除好友后好友列表里已无该条目），删除成功后
+        // 在该房间里撤销本人的好友证明，避免跨服阅后即焚继续把两人当成好友。
+        let dm_room_id = self.get_existing_dm_room_id(user_id, friend_id).await.ok().flatten();
+
         self.update_friend_list(user_id, &friend_room, friend_id, "remove", None).await?;
         let _ = self.presence_storage.remove_subscription(user_id, friend_id).await;
         let _ = self.presence_storage.remove_subscription(friend_id, user_id).await;
+
+        if let Some(room_id) = dm_room_id {
+            self.revoke_friendship_proof_best_effort(&room_id, user_id).await;
+        }
 
         Ok(())
     }

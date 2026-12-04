@@ -10,12 +10,6 @@
 
 use super::*;
 
-/// 单次最多认领的 redaction job 数。一次 sweep 里批量处理，避免长时间占用连接。
-const BURN_REDACTION_BATCH: i64 = 20;
-
-/// `redacting` 状态超过该时长视为 worker 崩溃遗留，回收为 `queued`（B7）。
-const BURN_REDACTING_STALE_MS: i64 = 10 * 60 * 1000;
-
 /// 记录一次 redaction 处理结果；指标未安装（启动早期 / 测试）时静默跳过。
 fn record_redaction_metric(result: &str) {
     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
@@ -63,7 +57,7 @@ impl BurnAfterReadService {
 
         // B7：先把崩溃遗留的 `redacting` job 放回队列，再做认领；否则它们会
         // 永远停在进行中，既不会被重试也不会被清理。
-        match self.storage.reclaim_stale_redaction_jobs(now - BURN_REDACTING_STALE_MS).await {
+        match self.storage.reclaim_stale_redaction_jobs(now - self.rollout_config.redacting_stale_ms).await {
             Ok(count) => {
                 if count > 0 {
                     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
@@ -78,7 +72,7 @@ impl BurnAfterReadService {
 
         let jobs = self
             .storage
-            .claim_due_redaction_jobs(now, BURN_REDACTION_BATCH)
+            .claim_due_redaction_jobs(now, self.rollout_config.redaction_batch.max(1))
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to claim redaction jobs", e))?;
 
@@ -105,10 +99,11 @@ impl BurnAfterReadService {
                 continue;
             }
 
-            // B15：入队后房间可能已失格（解除好友 / 第三人加入 / 取消私密 /
+            // B15/B25：入队后房间可能已失格（解除好友 / 第三人加入 / 取消私密 /
             // 关闭加密）。真正撤回前再复核一次，覆盖「到期入队」与「执行
-            // 撤回」之间的竞态，避免已生效任务继续焚毁。
-            match self.burn_room_still_eligible(&job.room_id, &job.sender).await {
+            // 撤回」之间的竞态，避免已生效任务继续焚毁。复核以**读者**而非
+            // 作者为主体：作者退房不应让任务永久取消，见 B25。
+            match self.redaction_still_allowed(&job).await {
                 Ok(true) => {}
                 Ok(false) => {
                     ::tracing::warn!(
@@ -170,6 +165,27 @@ impl BurnAfterReadService {
                         }
                         continue;
                     }
+                    // B21：审计日志与「真实撤回」同源。撤回成功且登记状态推进后
+                    // 才按该事件的读者写日志（幂等），避免出现「日志已记、消息
+                    // 未删」。写日志失败则把 job 交回重试——撤回本身是幂等的，
+                    // 重跑不会再改事件图，但能补上日志。
+                    if let Err(e) = self.log_redaction_completed(&job).await {
+                        ::tracing::error!(
+                            error = %e,
+                            event_id = %job.event_id,
+                            job_id = job.id,
+                            "Redacted the event but failed to write the burn audit log; job will be retried"
+                        );
+                        record_redaction_metric("log_write_failure");
+                        if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
+                            ::tracing::error!(
+                                error = %store_err,
+                                job_id = job.id,
+                                "Failed to record audit-log write failure"
+                            );
+                        }
+                        continue;
+                    }
                     if let Err(e) = self.storage.finish_redaction_job(job.id).await {
                         ::tracing::error!(error = %e, job_id = job.id, "Failed to finish redaction job");
                     }
@@ -204,6 +220,61 @@ impl BurnAfterReadService {
         self.record_redaction_job_gauges().await;
 
         Ok(redacted)
+    }
+
+    /// B25：以**该事件的读者**为主体复核撤回是否仍允许执行。
+    ///
+    /// 旧实现用 `job.sender`（作者）当主体：作者一退房，房间只剩 1 个 joined
+    /// 成员，复核必然失格并把任务永久取消，收件人那边消息就永远删不掉。
+    /// 只要还有任意一个读者仍满足准入就继续撤回（焚毁是全局删除，不能因为
+    /// 某个读者已取消/退房而留下消息）。
+    ///
+    /// 读者行已被保留期清理（极端积压的历史 job）时回退用作者复核，避免这些
+    /// job 因缺少读者信息被无限搁置；正常情况下 pending 行与 job 同事务写入，
+    /// 读者一定存在。
+    async fn redaction_still_allowed(&self, job: &BurnRedactionJobRow) -> ApiResult<bool> {
+        let readers = self
+            .storage
+            .list_burn_readers(&job.event_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to list burn readers", e))?;
+
+        if readers.is_empty() {
+            // 没有任何按读者的 pending 行（历史事件 / 行已被保留期清理）时，
+            // 退回旧的「以作者为主体」复核，保持 B15 的取消语义不变。
+            return self.burn_room_still_eligible(&job.room_id, &job.sender).await;
+        }
+
+        for reader in readers {
+            if self.burn_redaction_still_allowed(&job.room_id, &reader, &job.sender).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// B21：redaction 成功后，按事件的所有读者写审计日志（幂等）。
+    ///
+    /// 日志的 `user_id` 是**读者**，与 `/burn/pending` 的合并口径一致；
+    /// 同一条事件多次触发时由 `(user_id, event_id)` 唯一约束去重。
+    async fn log_redaction_completed(&self, job: &BurnRedactionJobRow) -> ApiResult<()> {
+        let readers = self
+            .storage
+            .list_burn_readers(&job.event_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to list burn readers", e))?;
+        if readers.is_empty() {
+            return Ok(());
+        }
+
+        let burned_ts = current_timestamp_millis();
+        let entries: Vec<(String, String, String, i64)> =
+            readers.into_iter().map(|reader| (reader, job.room_id.clone(), job.event_id.clone(), burned_ts)).collect();
+
+        self.storage
+            .log_burned_event_batch(&entries)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to write burn audit log", e))
     }
 
     /// 把 redaction job 队列深度写入 gauge（B16）。

@@ -60,9 +60,9 @@ impl BurnAfterReadService {
 
     /// See [`delete_burned_message`].
     ///
-    /// Records that `user_id`'s copy of `event_id` has burned. The event itself
-    /// is left untouched: see the struct docs for why the server must not
-    /// redact it.
+    /// Records that `user_id`'s copy of `event_id` has burned. 服务端是否撤回
+    /// 事件由到期 sweep 决定（v2：以作者身份 redaction），本方法只落审计日志，
+    /// 不直接触碰事件图。
     pub async fn delete_burned_message(&self, user_id: &str, room_id: &str, event_id: &str) -> ApiResult<()> {
         // B0-3：记录焚毁同样受准入约束，避免绕过 enable 的 403 直接写 pending 行。
         self.ensure_burn_eligible(room_id, user_id).await?;
@@ -232,12 +232,13 @@ impl BurnAfterReadService {
 
         // 调度失败不能只打一行日志——sweep 只处理已存在的 pending 行，
         // 不会反查「已读未登记」的消息。这里对瞬时 DB 错误做有限次重试，
-        // 覆盖抖动；仍失败则升级为 error，提示需要人工补偿。
+        // 覆盖抖动；仍失败则升级为 error + 指标，提示需要人工补偿。
         // 重试之间只让出调度权（不睡固定窗口）：回执是请求内路径。
-        for attempt in 0..BURN_SCHEDULE_MAX_ATTEMPTS {
+        let max_attempts = self.rollout_config.schedule_max_attempts.max(1);
+        for attempt in 0..max_attempts {
             match self.schedule_burn(user_id, room_id, event_id, burn_after_ms).await {
                 Ok(_) => return true,
-                Err(e) if attempt + 1 < BURN_SCHEDULE_MAX_ATTEMPTS => {
+                Err(e) if attempt + 1 < max_attempts => {
                     ::tracing::warn!(
                         error = %e,
                         attempt,
@@ -248,6 +249,10 @@ impl BurnAfterReadService {
                     tokio::task::yield_now().await;
                 }
                 Err(e) => {
+                    // B28：重试耗尽必须落指标，仅靠日志无法告警量化。
+                    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+                        metrics.burn.record_schedule_failure();
+                    }
                     ::tracing::error!(
                         error = %e,
                         room_id,

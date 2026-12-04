@@ -131,11 +131,13 @@ impl RoomEligibilitySource {
 
 /// 校验房间状态里是否存在**双向**好友证明（B18）。
 ///
-/// 每条证明必须满足 `sender == state_key == 所属用户` 且 `content.peer`
-/// 指向对方；两份互相指向才算通过。缺少 `sender == state_key` 校验时，
-/// 任意成员都能伪造「对方加了我」这一条，因此两个条件缺一不可。
+/// 每条证明必须满足 `sender == state_key == 所属用户`、`content.peer`
+/// 指向对方，且 `certified_at` 仍在 [`FRIENDSHIP_PROOF_MAX_AGE_MS`] 之内
+/// （B20）。两份互相指向的**新鲜**证明才算通过。缺少 `sender == state_key`
+/// 校验时，任意成员都能伪造「对方加了我」这一条；缺少有效期校验时，解除
+/// 好友后残留的旧证明会永久放行。
 #[cfg(feature = "friends")]
-pub(crate) fn has_mutual_friendship_proofs(events: &[Value], user_id: &str, peer_user_id: &str) -> bool {
+pub(crate) fn has_mutual_friendship_proofs(events: &[Value], user_id: &str, peer_user_id: &str, now_ms: i64) -> bool {
     if user_id == peer_user_id {
         return false;
     }
@@ -144,6 +146,10 @@ pub(crate) fn has_mutual_friendship_proofs(events: &[Value], user_id: &str, peer
             event.get("state_key").and_then(Value::as_str) == Some(owner)
                 && event.get("sender").and_then(Value::as_str) == Some(owner)
                 && event.get("content").and_then(|content| content.get("peer")).and_then(Value::as_str) == Some(other)
+                && crate::friend_room_service::is_fresh_friendship_proof(
+                    event.get("content").and_then(|content| content.get("certified_at")).and_then(Value::as_i64),
+                    now_ms,
+                )
         })
     };
     certified_by(user_id, peer_user_id) && certified_by(peer_user_id, user_id)
@@ -181,8 +187,8 @@ impl BurnEligibilitySource for RoomEligibilitySource {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        // B18：跨服好友在本服务器上没有对方的本地好友列表行，只有房间状态里
-        // 「双方各自签名」的 `com.hula.friendship` 证明能证明互加关系。
+        // B20：证明必须仍在有效期内；解除好友时写侧的撤销事件也会让
+        // `peer` 不再匹配，从而让这里的双向证明判定失败。
         let has_mutual_proofs = match peer.as_deref() {
             Some(peer_id) => {
                 let proof_events = self
@@ -190,7 +196,12 @@ impl BurnEligibilitySource for RoomEligibilitySource {
                     .messaging()
                     .get_state_events_by_type(room_id, FRIENDSHIP_PROOF_EVENT_TYPE)
                     .await?;
-                has_mutual_friendship_proofs(&proof_events, user_id, peer_id)
+                has_mutual_friendship_proofs(
+                    &proof_events,
+                    user_id,
+                    peer_id,
+                    synapse_common::current_timestamp_millis(),
+                )
             }
             None => false,
         };
@@ -213,6 +224,23 @@ impl BurnEligibilitySource for RoomEligibilitySource {
             is_mutual_friend,
             is_encrypted: summary.is_encrypted,
         })
+    }
+
+    async fn is_joined(&self, room_id: &str, user_id: &str) -> ApiResult<bool> {
+        let membership = self
+            .room_service
+            .membership()
+            .get_room_membership(room_id, user_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read room membership", e))?;
+        Ok(matches!(membership.as_deref(), Some("join")))
+    }
+
+    async fn is_mutual_friend(&self, a: &str, b: &str) -> ApiResult<bool> {
+        self.friend_room_service
+            .is_mutual_friend(a, b)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to check mutual friendship", e))
     }
 }
 

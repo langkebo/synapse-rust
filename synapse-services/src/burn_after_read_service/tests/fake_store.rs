@@ -213,6 +213,20 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             .cloned()
             .collect())
     }
+    async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        let s = self.state.lock().expect("fake mutex poisoned");
+        let mut readers: Vec<String> = s
+            .expired_burns
+            .iter()
+            .chain(s.pending_burns.iter())
+            .chain(s.processed_burns.iter())
+            .filter(|row| row.event_id == event_id)
+            .map(|row| row.user_id.clone())
+            .collect();
+        readers.sort();
+        readers.dedup();
+        Ok(readers)
+    }
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.purge_processed_calls.push(cutoff_ts);

@@ -144,6 +144,37 @@ pub struct ExperimentalConfig {
     /// `None`（默认）表示 24 小时，给客户端留出下载窗口。
     #[serde(default)]
     pub burn_media_grace_ms: Option<i64>,
+
+    /// 每轮 redaction 最多认领的 job 数。
+    ///
+    /// `None`（默认）表示 20。灰度期可调低以降低单轮数据库压力。
+    #[serde(default)]
+    pub burn_redaction_batch: Option<i64>,
+
+    /// `redacting` 状态的回收阈值（毫秒）。
+    ///
+    /// `None`（默认）表示 10 分钟：认领后超过该时长仍未完成的 job 视为 worker
+    /// 崩溃，回到 `queued` 重跑。
+    #[serde(default)]
+    pub burn_redacting_stale_ms: Option<i64>,
+
+    /// 每轮媒体清理最多处理的登记行数。
+    ///
+    /// `None`（默认）表示 50。
+    #[serde(default)]
+    pub burn_media_purge_batch: Option<i64>,
+
+    /// 回执触发焚毁调度时的瞬时错误重试次数。
+    ///
+    /// `None`（默认）表示 3。
+    #[serde(default)]
+    pub burn_schedule_max_attempts: Option<u32>,
+
+    /// 历史清理（pending / 日志 / 终态登记 / job）每批删除行数。
+    ///
+    /// `None`（默认）表示 5000。
+    #[serde(default)]
+    pub burn_purge_batch: Option<i64>,
 }
 
 /// MSC4388 rendezvous serving policy — see [`ExperimentalConfig::msc4388_mode`].
@@ -176,6 +207,11 @@ impl Default for ExperimentalConfig {
             burn_redaction_enabled: None,
             burn_redaction_dry_run: None,
             burn_media_grace_ms: None,
+            burn_redaction_batch: None,
+            burn_redacting_stale_ms: None,
+            burn_media_purge_batch: None,
+            burn_schedule_max_attempts: None,
+            burn_purge_batch: None,
         }
     }
 }
@@ -260,6 +296,11 @@ mod tests {
             burn_redaction_enabled: Some(true),
             burn_redaction_dry_run: Some(false),
             burn_media_grace_ms: Some(1_000),
+            burn_redaction_batch: Some(5),
+            burn_redacting_stale_ms: Some(60_000),
+            burn_media_purge_batch: Some(10),
+            burn_schedule_max_attempts: Some(2),
+            burn_purge_batch: Some(100),
         };
         let cloned = cfg.clone();
         assert_eq!(cfg.msc4452_enabled, cloned.msc4452_enabled);

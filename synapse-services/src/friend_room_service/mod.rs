@@ -39,6 +39,19 @@ use synapse_storage::CreateEventParams;
 /// 指向另一名房间成员；两份互相指向的证明构成「互加好友」的联邦可复制证据。
 pub const FRIENDSHIP_PROOF_EVENT_TYPE: &str = "com.hula.friendship";
 
+/// 好友证明的最长有效期（30 天）。
+///
+/// B20：证明此前是永久有效的——解除好友后旧状态事件仍在，跨服准入会继续
+/// 认这两个人为好友。现在读写两侧都以本常量判定新鲜度：读取侧拒绝过期
+/// 证明，写入侧在重新打开 DM 时刷新过期证明。
+pub const FRIENDSHIP_PROOF_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
+/// 判定证明是否仍在有效期内；时钟偏差向后放宽 5 分钟。
+pub(crate) fn is_fresh_friendship_proof(certified_at: Option<i64>, now_ms: i64) -> bool {
+    const CLOCK_SKEW_MS: i64 = 5 * 60 * 1_000;
+    certified_at.is_some_and(|ts| ts >= now_ms - FRIENDSHIP_PROOF_MAX_AGE_MS && ts <= now_ms + CLOCK_SKEW_MS)
+}
+
 const FRIEND_LIST_CACHE_TTL_SECS: u64 = 300;
 const FRIEND_ROOM_ID_CACHE_TTL_SECS: u64 = 3600;
 /// W5 热路径调优：shard 快照缓存 5s，避免 get_friends_page 必读 DB。

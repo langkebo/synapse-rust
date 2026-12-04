@@ -65,6 +65,23 @@ pub fn evaluate_eligibility(facts: &BurnRoomFacts) -> ApiResult<()> {
 pub trait BurnEligibilitySource: Send + Sync {
     /// Collect room facts. Implementations must not mutate room state.
     async fn gather(&self, room_id: &str, user_id: &str) -> ApiResult<BurnRoomFacts>;
+
+    /// Whether `user_id` is currently joined to `room_id`.
+    ///
+    /// B25：到期撤回前以收件人为主体复核准入时，需要区分「房间里只剩收件人
+    /// （作者已退房）」与「收件人自己也已退房」。默认返回 `false`，让未实现
+    /// 该能力的端口保持 fail-closed。
+    async fn is_joined(&self, _room_id: &str, _user_id: &str) -> ApiResult<bool> {
+        Ok(false)
+    }
+
+    /// Whether `a` and `b` are mutual friends, independently of room membership.
+    ///
+    /// B25：作者退房后房间里只剩收件人，`peer` 无法再推出作者；此时用好友
+    /// 关系本身判断「是否仍然互为好友」。默认 `false`（fail-closed）。
+    async fn is_mutual_friend(&self, _a: &str, _b: &str) -> ApiResult<bool> {
+        Ok(false)
+    }
 }
 
 /// Reads a single event so the service can confirm its author and media URLs.
@@ -114,6 +131,16 @@ pub struct BurnRolloutConfig {
     /// Extra grace period before media files are deleted, to let clients finish
     /// downloading an image around the redaction moment.
     pub media_grace_ms: i64,
+    /// 每轮 redaction 最多认领的 job 数（B26，默认 20）。
+    pub redaction_batch: i64,
+    /// 认领后超过该时长仍未完成的 job 视为 worker 崩溃并回收（B26，默认 10 分钟）。
+    pub redacting_stale_ms: i64,
+    /// 每轮媒体清理最多处理的登记行数（B26，默认 50）。
+    pub media_purge_batch: i64,
+    /// 回执触发调度失败时的瞬时重试次数（B26，默认 3）。
+    pub schedule_max_attempts: u32,
+    /// 历史清理每批删除行数（B26，默认 5000）。
+    pub purge_batch: i64,
 }
 
 impl Default for BurnRolloutConfig {
@@ -121,7 +148,17 @@ impl Default for BurnRolloutConfig {
         // 与 `Config::default()` 对齐：`ServerConfig` 派生 `Default` 时该开关为 `false`
         // （配置文件加载时由 serde 的 `default_true` 置为 `true`）。其余字段与
         // `experimental.burn_*` 的默认值一致。
-        Self { processor_enabled: false, enabled: false, dry_run: true, media_grace_ms: 24 * 60 * 60 * 1_000 }
+        Self {
+            processor_enabled: false,
+            enabled: false,
+            dry_run: true,
+            media_grace_ms: 24 * 60 * 60 * 1_000,
+            redaction_batch: 20,
+            redacting_stale_ms: 10 * 60 * 1_000,
+            media_purge_batch: 50,
+            schedule_max_attempts: 3,
+            purge_batch: 5_000,
+        }
     }
 }
 
@@ -132,8 +169,11 @@ impl BurnRolloutConfig {
     /// * `experimental.burn_redaction_enabled`（未配置时 `false`）
     /// * `experimental.burn_redaction_dry_run`（未配置时 `true`）
     /// * `experimental.burn_media_grace_ms`（未配置时 24 小时）
+    /// * `experimental.burn_redaction_batch` / `burn_redacting_stale_ms` /
+    ///   `burn_media_purge_batch` / `burn_schedule_max_attempts` /
+    ///   `burn_purge_batch`（批量与重试阈值，见 B26）
     ///
-    /// `experimental` 三个字段都是 `Option`，`None` 回落到 [`Self::default()`]；
+    /// `experimental` 字段都是 `Option`，`None` 回落到 [`Self::default()`]；
     /// 这样配置文件与环境变量覆盖（`SYNAPSE__SERVER__ENABLE_BURN_AFTER_READ_PROCESSOR`、
     /// `SYNAPSE__EXPERIMENTAL__BURN_REDACTION_ENABLED` 等）走同一入口。
     pub fn from_config(config: &Config) -> Self {
@@ -144,6 +184,11 @@ impl BurnRolloutConfig {
             enabled: experimental.burn_redaction_enabled.unwrap_or(defaults.enabled),
             dry_run: experimental.burn_redaction_dry_run.unwrap_or(defaults.dry_run),
             media_grace_ms: experimental.burn_media_grace_ms.unwrap_or(defaults.media_grace_ms),
+            redaction_batch: experimental.burn_redaction_batch.unwrap_or(defaults.redaction_batch),
+            redacting_stale_ms: experimental.burn_redacting_stale_ms.unwrap_or(defaults.redacting_stale_ms),
+            media_purge_batch: experimental.burn_media_purge_batch.unwrap_or(defaults.media_purge_batch),
+            schedule_max_attempts: experimental.burn_schedule_max_attempts.unwrap_or(defaults.schedule_max_attempts),
+            purge_batch: experimental.burn_purge_batch.unwrap_or(defaults.purge_batch),
         }
     }
 }

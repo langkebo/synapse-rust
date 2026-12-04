@@ -58,14 +58,36 @@ impl BurnAfterReadService {
         let mut processed_ids: Vec<i64> = Vec::with_capacity(expired.len());
         let mut jobs: Vec<BurnRedactionJobSpec> = Vec::with_capacity(expired.len());
         let mut dead_letter_ids: Vec<i64> = Vec::new();
-        // 审计日志只为真正入队的行写；dead-letter 行不是「已焚毁」（P1-6）。
+        // B21：审计日志必须与「真实撤回」同源。redaction 开启时日志改在撤回成功后
+        // 由 `redact` 按事件读者补写，这里不再提前落库；只有 redaction 关闭
+        // （客户端本地删除）时，sweep 本身才是终态，才在这里写日志。
         let mut log_entries: Vec<(String, String, String, i64)> = Vec::with_capacity(expired.len());
         for row in &expired {
-            // B15：到期扫描时复核准入。房间已失格（解除好友 / 第三人加入 /
-            // 取消私密 / 关闭加密）就不再执行撤回：登记状态置为 `cancelled`
-            // 并标记 pending 行已处理，避免同一行每轮重复扫描。瞬时错误
-            // （DB 抖动 / 装配缺失）不取消，保留给下一轮重试。
-            match self.burn_room_still_eligible(&row.room_id, &row.user_id).await {
+            // 先解析原作者：它既是撤回身份，也是 B25 准入复核的判断依据。
+            // 解析不出作者的行不是「已焚毁」，转 dead-letter 而不是静默跳过（P0-2）。
+            let sender = match registry_senders.get(&row.event_id) {
+                Some(sender) => Some(sender.clone()),
+                None => self.resolve_author_from_event(row).await,
+            };
+            let Some(sender) = sender else {
+                ::tracing::warn!(
+                    event_id = %row.event_id,
+                    room_id = %row.room_id,
+                    "找不到原作者，焚毁行转 dead-letter，避免永久漏删"
+                );
+                dead_letter_ids.push(row.id);
+                continue;
+            };
+
+            // B25：以**收件人**（`row.user_id`）为主体复核准入，而不是作者。
+            // 旧实现拿作者当主体：作者一退房，房间只剩 1 个 joined 成员，
+            // 复核必然失格并把任务永久 `cancelled`。现在允许作者退房，只要求
+            // 收件人仍在房内且房间仍是「1:1 私密 + 互为好友 + 加密」。
+            // 房间已失格（解除好友 / 第三人加入 / 取消私密 / 关闭加密）就不再
+            // 执行撤回：登记状态置为 `cancelled` 并标记 pending 行已处理，避免
+            // 同一行每轮重复扫描。瞬时错误（DB 抖动 / 装配缺失）不取消，保留给
+            // 下一轮重试。
+            match self.burn_redaction_still_allowed(&row.room_id, &row.user_id, &sender).await {
                 Ok(true) => {}
                 Ok(false) => {
                     ::tracing::warn!(
@@ -94,30 +116,16 @@ impl BurnAfterReadService {
                 }
             }
 
-            let sender = match registry_senders.get(&row.event_id) {
-                Some(sender) => Some(sender.clone()),
-                None => self.resolve_author_from_event(row).await,
-            };
-            match sender {
-                Some(sender) => {
-                    processed_ids.push(row.id);
-                    jobs.push(BurnRedactionJobSpec {
-                        event_id: row.event_id.clone(),
-                        room_id: row.room_id.clone(),
-                        sender,
-                        due_ts: now,
-                    });
-                    log_entries.push((row.user_id.clone(), row.room_id.clone(), row.event_id.clone(), now));
-                }
-                None => {
-                    ::tracing::warn!(
-                        event_id = %row.event_id,
-                        room_id = %row.room_id,
-                        "找不到原作者，焚毁行转 dead-letter，避免永久漏删"
-                    );
-                    dead_letter_ids.push(row.id);
-                }
+            processed_ids.push(row.id);
+            if !self.rollout_config.enabled {
+                log_entries.push((row.user_id.clone(), row.room_id.clone(), row.event_id.clone(), now));
             }
+            jobs.push(BurnRedactionJobSpec {
+                event_id: row.event_id.clone(),
+                room_id: row.room_id.clone(),
+                sender,
+                due_ts: now,
+            });
         }
 
         // Finalize the batch as one unit: audit log + redaction-job enqueue +
@@ -223,33 +231,24 @@ impl BurnAfterReadService {
         let event_cutoff = now - BURN_EVENT_RETENTION_MS;
         let job_cutoff = now - BURN_REDACTION_JOB_RETENTION_MS;
 
-        // 存储层按批删除（见 `BURN_PURGE_BATCH`）；这里持续取批直到清零，
-        // 既避免单条大 DELETE 长时间持锁，也保证积压能在一轮内清完。
-        let mut purged_pending = 0u64;
-        loop {
-            let batch = self
-                .storage
-                .purge_processed_burns(pending_cutoff)
-                .await
-                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
-            purged_pending += batch;
-            if batch < BURN_PURGE_BATCH {
-                break;
-            }
-        }
+        // 存储层按批删除；终态登记行与 job 这两步带 `LIMIT`，循环取批直到
+        // 取不满一批，既避免单条大 DELETE 长时间持锁，也保证积压能在一轮内
+        // 清完。批大小来自配置（B26），避免与服务层常量漂移。
+        //
+        // pending 行与审计日志的清理是单条 DELETE、没有 `LIMIT` 参数，
+        // 一次调用就会删干净，不能再包一层「直到清零」的循环。
+        let purge_batch = self.rollout_config.purge_batch.max(1);
+        let purged_pending = self
+            .storage
+            .purge_processed_burns(pending_cutoff)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
 
-        let mut purged_log = 0u64;
-        loop {
-            let batch = self
-                .storage
-                .purge_burn_log(log_cutoff)
-                .await
-                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
-            purged_log += batch;
-            if batch < BURN_PURGE_BATCH {
-                break;
-            }
-        }
+        let purged_log = self
+            .storage
+            .purge_burn_log(log_cutoff)
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
 
         // B14：先清终态登记行，再清 job。`purge_burn_events` 只删无媒体引用的
         // 终态行，`purge_redaction_jobs` 保留仍为 `redacted` 的事件对应 job，
@@ -258,11 +257,11 @@ impl BurnAfterReadService {
         loop {
             let batch = self
                 .storage
-                .purge_burn_events(event_cutoff, BURN_PURGE_BATCH as i64)
+                .purge_burn_events(event_cutoff, purge_batch)
                 .await
                 .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn events", e))?;
             purged_events += batch;
-            if batch < BURN_PURGE_BATCH {
+            if batch < purge_batch as u64 {
                 break;
             }
         }
@@ -271,11 +270,11 @@ impl BurnAfterReadService {
         loop {
             let batch = self
                 .storage
-                .purge_redaction_jobs(job_cutoff, BURN_PURGE_BATCH as i64)
+                .purge_redaction_jobs(job_cutoff, purge_batch)
                 .await
                 .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge redaction jobs", e))?;
             purged_jobs += batch;
-            if batch < BURN_PURGE_BATCH {
+            if batch < purge_batch as u64 {
                 break;
             }
         }

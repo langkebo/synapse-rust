@@ -252,6 +252,11 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
         room_id: &str,
         min_delete_ts: i64,
     ) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
+    /// Distinct readers (`user_id`) that scheduled a burn for `event_id`.
+    ///
+    /// B25：redaction 复核以**读者**而不是作者为主体——作者退房不应让任务
+    /// 永久取消。只有能拿到「谁读过这条消息」才能做这项判断。
+    async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error>;
     /// Delete processed/dead-letter rows whose `delete_ts` is before
     /// `cutoff_ts`. Returns the number of deleted rows.
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error>;

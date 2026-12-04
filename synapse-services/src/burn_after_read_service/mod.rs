@@ -9,7 +9,7 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use synapse_common::ApiResult;
-use synapse_storage::burn_after_read::{BurnAfterReadStoreApi, BurnRedactionJobSpec};
+use synapse_storage::burn_after_read::{BurnAfterReadStoreApi, BurnRedactionJobRow, BurnRedactionJobSpec};
 use tokio::sync::RwLock;
 
 mod adapters;
@@ -32,9 +32,6 @@ pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
 pub use pipeline::BurnRedactionPipeline;
 pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts, BurnServiceDeps};
 pub use track::BurnMediaInput;
-
-/// 历史清理单批删除行数，与存储层 `BURN_PURGE_BATCH` 保持一致。
-const BURN_PURGE_BATCH: u64 = 5_000;
 
 /// Burn delay used when neither the request nor the reader's stored default
 /// specifies one.
@@ -71,9 +68,6 @@ const BURN_PURGE_INTERVAL_SECS: u64 = 3_600;
 
 /// Tick of the expiry/redaction/media pipeline (5 seconds).
 const BURN_SWEEP_INTERVAL_SECS: u64 = 5;
-
-/// 回执触发焚毁调度时的瞬时错误重试次数。
-const BURN_SCHEDULE_MAX_ATTEMPTS: u32 = 3;
 
 /// Whether `burn_after_ms` is within the accepted range.
 fn is_valid_burn_after_ms(ms: i64) -> bool {
@@ -267,6 +261,48 @@ impl BurnAfterReadService {
             Ok(()) => Ok(true),
             Err(e) if e.http_status().as_u16() == 403 => Ok(false),
             Err(e) => Err(e),
+        }
+    }
+
+    /// 到期撤回前的准入复核（B25）：以**收件人**为主体，并允许原作者已退房。
+    ///
+    /// 旧的复核用 `job.sender`（作者）当主体：作者一退房，房间只剩一个
+    /// joined 成员，`evaluate_eligibility` 必然判定失格并永久取消任务，收件人
+    /// 的副本因此永不清理。这里改为：
+    /// * 收件人必须仍在房间且房间仍为私密、加密、1:1；
+    /// * 作者仍在房间时，照旧要求双向好友；
+    /// * 作者已退房（`peer == None` 且只剩收件人）时，用好友关系本身判断，
+    ///   不再要求作者仍在房间；
+    /// * 有第三人加入（`peer` 存在但不是作者）时取消，避免误删他人可见消息。
+    pub(crate) async fn burn_redaction_still_allowed(
+        &self,
+        room_id: &str,
+        reader: &str,
+        author: &str,
+    ) -> ApiResult<bool> {
+        let Some(source) = self.eligibility.as_ref() else {
+            tracing::error!(room_id, reader, "阅后即焚准入端口未接线，撤回前复核失败（fail-closed）");
+            return Err(ApiError::internal("burn_after_read_eligibility_not_wired"));
+        };
+
+        if !source.is_joined(room_id, reader).await? {
+            return Ok(false);
+        }
+
+        let facts = match source.gather(room_id, reader).await {
+            Ok(facts) => facts,
+            // `gather` 用 403 表达「确定失格」；只有瞬时错误才需要上抛重试。
+            Err(e) if e.http_status().as_u16() == 403 => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if !facts.is_direct || !facts.is_private || !facts.is_encrypted {
+            return Ok(false);
+        }
+
+        match facts.peer.as_deref() {
+            Some(peer) if peer == author => Ok(facts.joined_member_count == 2 && facts.is_mutual_friend),
+            Some(_) => Ok(false),
+            None => Ok(facts.joined_member_count == 1 && source.is_mutual_friend(reader, author).await?),
         }
     }
 }

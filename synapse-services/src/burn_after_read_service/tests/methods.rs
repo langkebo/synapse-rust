@@ -162,7 +162,7 @@ async fn process_expired_burns_with_expired_rows_marks_and_logs_each() {
     {
         // sweep 需在入队前解析原作者；未登记会被判死信而不是标 processed。
         let mut s = store.state.lock().expect("mutex poisoned");
-        s.burn_event_senders.insert("$event1:ex.com".into(), "@alice:ex.com".into());
+        s.burn_event_senders.insert("$event1:ex.com".into(), "@bob:ex.com".into());
         s.burn_event_senders.insert("$event2:ex.com".into(), "@bob:ex.com".into());
     }
     let expired = svc.process_expired_burns().await.unwrap();
@@ -382,6 +382,12 @@ fn rollout_config_falls_back_to_defaults() {
     assert!(!config.enabled, "redaction is off by default");
     assert!(config.dry_run, "observation mode is on by default");
     assert_eq!(config.media_grace_ms, 86_400_000);
+    // B26：批量与重试参数默认值必须与 `experimental.burn_*` 的文档一致。
+    assert_eq!(config.redaction_batch, 20);
+    assert_eq!(config.redacting_stale_ms, 600_000);
+    assert_eq!(config.media_purge_batch, 50);
+    assert_eq!(config.schedule_max_attempts, 3);
+    assert_eq!(config.purge_batch, 5_000);
 }
 
 #[test]
@@ -392,6 +398,11 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
         burn_redaction_enabled: Some(true),
         burn_redaction_dry_run: Some(false),
         burn_media_grace_ms: Some(1_000),
+        burn_redaction_batch: Some(5),
+        burn_redacting_stale_ms: Some(60_000),
+        burn_media_purge_batch: Some(10),
+        burn_schedule_max_attempts: Some(2),
+        burn_purge_batch: Some(100),
         ..Default::default()
     };
 
@@ -400,4 +411,9 @@ fn rollout_config_reads_explicit_values_from_both_sections() {
     assert!(rollout.enabled);
     assert!(!rollout.dry_run);
     assert_eq!(rollout.media_grace_ms, 1_000);
+    assert_eq!(rollout.redaction_batch, 5);
+    assert_eq!(rollout.redacting_stale_ms, 60_000);
+    assert_eq!(rollout.media_purge_batch, 10);
+    assert_eq!(rollout.schedule_max_attempts, 2);
+    assert_eq!(rollout.purge_batch, 100);
 }

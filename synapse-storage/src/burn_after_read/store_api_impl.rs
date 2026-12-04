@@ -49,6 +49,10 @@ impl BurnAfterReadStoreApi for BurnAfterReadStorage {
         self.get_processed_burns(user_id, room_id, min_delete_ts).await
     }
 
+    async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        self.list_burn_readers(event_id).await
+    }
+
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         self.purge_processed_burns(cutoff_ts).await
     }

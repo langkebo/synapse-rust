@@ -165,6 +165,16 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             .collect())
     }
 
+    async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        // Mirror `SELECT DISTINCT user_id ... WHERE event_id = $1`.
+        let pending = self.pending.read().await;
+        let mut readers: Vec<String> =
+            pending.iter().filter(|p| p.event_id == event_id).map(|p| p.user_id.clone()).collect();
+        readers.sort();
+        readers.dedup();
+        Ok(readers)
+    }
+
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         let mut pending = self.pending.write().await;
         let before = pending.len();
@@ -485,6 +495,12 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             job.retry_count += 1;
             job.last_error = Some(last_error.to_string());
             job.state = if job.retry_count >= 5 { "failed" } else { "queued" }.to_string();
+            // B22：与 Postgres 同口径推进 `due_ts`，避免失败任务被下一轮立刻重选。
+            let exponent = job.retry_count.min(crate::burn_after_read::BURN_RETRY_MAX_EXPONENT) as u32;
+            let backoff = crate::burn_after_read::BURN_RETRY_BASE_MS
+                .saturating_mul(1i64 << exponent)
+                .min(crate::burn_after_read::BURN_RETRY_MAX_MS);
+            job.due_ts = current_timestamp_millis() + backoff;
         }
         Ok(())
     }
@@ -534,15 +550,13 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             .values()
             .filter(|row| {
                 row.created_at < cutoff_ts
-                    && matches!(row.state.as_str(), "redacted" | "media_purged" | "cancelled")
+                    && matches!(row.state.as_str(), "sent" | "redacted" | "media_purged" | "cancelled")
                     && !media.iter().any(|m| m.event_id == row.event_id)
             })
             .take(limit as usize)
             .map(|row| row.event_id.clone())
             .collect();
-        for event_id in &victims {
-            registry.remove(event_id);
-        }
+        registry.retain(|event_id, _| !victims.contains(event_id));
         Ok(victims.len() as u64)
     }
 

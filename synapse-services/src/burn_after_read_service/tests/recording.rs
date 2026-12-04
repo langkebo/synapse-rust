@@ -44,17 +44,29 @@ impl super::ports::BurnEligibilitySource for AllowAllEligibility {
             is_encrypted: true,
         })
     }
+
+    // B25：以读者为主体复核时，默认实现是 fail-closed（`false`），会让所有
+    // 正向 redaction 用例被判失格。测试端口显式返回「仍在房间、仍是好友」。
+    async fn is_joined(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<bool> {
+        Ok(true)
+    }
+
+    async fn is_mutual_friend(&self, _a: &str, _b: &str) -> synapse_common::ApiResult<bool> {
+        Ok(true)
+    }
 }
 
 /// 测试用事件读取端口：为任何事件返回固定作者，模拟生产装配的
 /// `RoomEventReader`。正常路径的 sweep 需要解析最初作者；若不注入，
 /// P0-2 的 fail-closed 规则会把整批行当作「无法解析作者」直接死信。
-struct AllowAllEventReader;
+/// 作者必须与 [`AllowAllEligibility`] 的 `peer` 一致：B25 的撤回前复核要求
+/// 「收件人视角的 peer」就是原作者，否则会被判为「有第三人加入」而取消。
+pub(super) struct AllowAllEventReader;
 
 #[async_trait::async_trait]
 impl super::ports::BurnEventReader for AllowAllEventReader {
     async fn get_event(&self, _room_id: &str, _event_id: &str) -> synapse_common::ApiResult<Option<serde_json::Value>> {
-        Ok(Some(serde_json::json!({ "sender": "@author:ex.com" })))
+        Ok(Some(serde_json::json!({ "sender": "@bob:ex.com" })))
     }
 }
 
