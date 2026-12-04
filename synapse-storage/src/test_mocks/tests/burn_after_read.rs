@@ -262,24 +262,7 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         let pending = self.pending.read().await;
         let logs = self.logs.read().await;
         let settings = self.settings.read().await;
-        // B8: 与 PG 实现同口径——先按 room_id 归约到「最新一行」再计数
-        // （`ORDER BY updated_ts DESC NULLS LAST, created_ts DESC`），
-        // 否则同一房间里每个成员各有一行时会把 `rooms_enabled` 放大。
-        let rank = |row: &crate::burn_after_read::BurnSettingsRow| {
-            (row.updated_ts.is_some(), row.updated_ts.unwrap_or(i64::MIN), row.created_ts)
-        };
-        let mut latest_by_room: std::collections::HashMap<&str, &crate::burn_after_read::BurnSettingsRow> =
-            std::collections::HashMap::new();
-        for ((_, room_id), row) in settings.iter().filter(|((uid, _), _)| *uid == user_id) {
-            if latest_by_room.get(room_id.as_str()).is_none_or(|current| rank(current) < rank(row)) {
-                latest_by_room.insert(room_id.as_str(), row);
-            }
-        }
-        Ok(crate::burn_after_read::BurnStatsRow {
-            total_burned: logs.iter().filter(|l| l.user_id == user_id).count() as i64,
-            total_pending: pending.iter().filter(|p| p.user_id == user_id && !p.is_processed).count() as i64,
-            rooms_enabled: latest_by_room.values().filter(|row| row.is_enabled).count() as i64,
-        })
+        Ok(super::burn_after_read_helpers::user_stats(user_id, &pending, &logs, &settings))
     }
 
     async fn get_user_default(
@@ -323,6 +306,53 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
             }
         }
         Ok(())
+    }
+
+    async fn requeue_dead_letter_burns(&self, _now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut pending = self.pending.write().await;
+        let mut replayed = 0u64;
+        for p in pending.iter_mut().filter(|p| p.is_dead_letter && !p.is_processed).take(limit.max(0) as usize) {
+            p.is_dead_letter = false;
+            p.retry_count = 0;
+            if let Some(err) = &p.last_error {
+                p.last_error = Some(format!("{err} [manual replay]"));
+            }
+            replayed += 1;
+        }
+        Ok(replayed)
+    }
+
+    async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<crate::burn_after_read::BurnPendingRow>, sqlx::Error> {
+        let pending = self.pending.read().await;
+        Ok(pending
+            .iter()
+            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .take(limit.max(0) as usize)
+            .cloned()
+            .collect())
+    }
+
+    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        let registry = self.registry.read().await;
+        Ok(registry
+            .values()
+            .filter(|r| r.state == "media_purge_failed")
+            .map(|r| r.event_id.clone())
+            .take(limit.max(0) as usize)
+            .collect())
+    }
+
+    async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut registry = self.registry.write().await;
+        let mut replayed = 0u64;
+        for row in registry.values_mut().filter(|r| r.state == "media_purge_failed").take(limit.max(0) as usize) {
+            row.state = "redacted".to_string();
+            replayed += 1;
+        }
+        Ok(replayed)
     }
 
     async fn register_burn_event(
@@ -406,19 +436,7 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     ) -> Result<Vec<String>, sqlx::Error> {
         let jobs = self.jobs.read().await;
         let registry = self.registry.read().await;
-        let due = jobs
-            .iter()
-            .filter(|job| {
-                let redacted = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
-                matches!(job.state.as_str(), "done" | "failed")
-                    && redacted
-                    && job.created_at + grace_ms <= now_ms
-                    && !exclude.contains(&job.event_id)
-            })
-            .take(limit as usize)
-            .map(|job| job.event_id.clone())
-            .collect();
-        Ok(due)
+        Ok(super::burn_after_read_helpers::media_purge_due(&jobs, &registry, grace_ms, now_ms, limit, exclude))
     }
 
     async fn enqueue_redaction_job(
@@ -543,14 +561,7 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
     }
     async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
         let (media, mut registry) = (self.media.read().await, self.registry.write().await);
-        let keep = |s: &str| matches!(s, "sent" | "redacted" | "media_purged" | "media_purge_failed" | "cancelled");
-        let victims: Vec<String> = registry
-            .values()
-            .filter(|row| row.created_at < cutoff_ts && keep(&row.state))
-            .filter(|row| row.state != "redacted" || !media.iter().any(|m| m.event_id == row.event_id))
-            .take(limit as usize)
-            .map(|row| row.event_id.clone())
-            .collect();
+        let victims = super::burn_after_read_helpers::purge_event_victims(&registry, &media, cutoff_ts, limit);
         registry.retain(|event_id, _| !victims.contains(event_id));
         drop((registry, media));
         self.media.write().await.retain(|m| !victims.contains(&m.event_id));
@@ -561,21 +572,9 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         let registry = self.registry.read().await;
         let mut jobs = self.jobs.write().await;
         let before = jobs.len();
-        let mut removed = 0usize;
         // 保留仍处于 `redacted` 的事件，媒体清理还需要这些 job 定位。
-        jobs.retain(|job| {
-            if removed >= limit as usize {
-                return true;
-            }
-            let terminal = matches!(job.state.as_str(), "done" | "failed");
-            let still_awaiting_media = registry.get(&job.event_id).is_some_and(|row| row.state == "redacted");
-            if terminal && job.created_at < cutoff_ts && !still_awaiting_media {
-                removed += 1;
-                false
-            } else {
-                true
-            }
-        });
+        let victims = super::burn_after_read_helpers::purge_job_ids_to_remove(&registry, &jobs, cutoff_ts, limit);
+        jobs.retain(|job| !victims.contains(&job.id));
         Ok((before - jobs.len()) as u64)
     }
 

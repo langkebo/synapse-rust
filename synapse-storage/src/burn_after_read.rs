@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use sqlx::{FromRow, PgPool};
 use std::sync::Arc;
 
+mod dead_letter;
 mod logging;
 mod pending;
 mod registry;
@@ -283,6 +284,22 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Mark a list of burn IDs as dead letters (is_dead_letter = TRUE).
     /// Called when retry_count >= MAX_RETRY.
     async fn mark_dead_letter(&self, ids: &[i64]) -> Result<(), sqlx::Error>;
+    /// Replay dead-letter rows (B31 manual recovery).
+    ///
+    /// Clears `is_dead_letter`, resets the retry budget and makes the rows due
+    /// immediately (`next_retry_ts = now_ms`) so the next sweep re-resolves the
+    /// author. Only unprocessed rows are eligible. Returns the number of rows
+    /// requeued.
+    async fn requeue_dead_letter_burns(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error>;
+    /// List burn rows parked as dead letters (B36 admin visibility).
+    ///
+    /// Only unprocessed rows are returned; finalized rows cannot be replayed.
+    async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error>;
+    /// List events parked in the media-cleanup dead-letter state (B36).
+    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error>;
+    /// Requeue media-cleanup dead letters by moving them back to `redacted`
+    /// (B36). Returns the number of rows requeued.
+    async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error>;
     /// See [`log_burned_event`].
     async fn log_burned_event(
         &self,

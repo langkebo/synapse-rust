@@ -140,6 +140,13 @@ impl BurnAfterReadService {
                                 event_id = %row.event_id,
                                 "Failed to backfill burn event registry before cancelling; keeping the row for the next sweep"
                             );
+                            self.backoff_failed_row(
+                                row.id,
+                                &row.event_id,
+                                now,
+                                "register_burn_event failed before cancel",
+                            )
+                            .await;
                             continue;
                         }
                     }
@@ -149,6 +156,8 @@ impl BurnAfterReadService {
                             event_id = %row.event_id,
                             "Failed to mark cancelled burn event state; keeping the row for the next sweep"
                         );
+                        self.backoff_failed_row(row.id, &row.event_id, now, "set_burn_event_state(cancelled) failed")
+                            .await;
                         continue;
                     }
                     processed_ids.push(row.id);
@@ -161,6 +170,9 @@ impl BurnAfterReadService {
                         room_id = %row.room_id,
                         "焚毁准入复核失败，保留该行下轮重试"
                     );
+                    // B37：瞬时失败同样要退避，否则状态库持续异常时这一行每轮
+                    // 都被重新扫到并刷日志。
+                    self.backoff_failed_row(row.id, &row.event_id, now, "eligibility re-check failed").await;
                     continue;
                 }
             }
@@ -257,6 +269,20 @@ impl BurnAfterReadService {
         }
     }
 
+    /// B37：瞬时失败的行也必须计入重试退避。`increment_retry_count` 只推后
+    /// `next_retry_ts`（指数退避，有上限），不会转 dead-letter——只有作者确实
+    /// 缺失才死信。否则状态库持续异常时，同一批行每轮 sweep 都会被重新扫到。
+    async fn backoff_failed_row(&self, burn_id: i64, event_id: &str, now_ms: i64, error: &str) {
+        if let Err(e) = self.storage.increment_retry_count(&[burn_id], now_ms, error).await {
+            ::tracing::error!(
+                error = %e,
+                burn_id,
+                event_id = %event_id,
+                "记录焚毁重试退避失败，该行会在下一轮被重新扫描"
+            );
+        }
+    }
+
     /// 启动时补跑一次到期扫描，走与常驻处理器相同的任务管道。
     pub async fn recover_pending_burns(self: Arc<Self>) {
         ::tracing::info!("Recovering pending burn-after-read events from database");
@@ -267,6 +293,53 @@ impl BurnAfterReadService {
             Ok(expired_count) => ::tracing::info!(expired_count, "Recovered expired burn events"),
             Err(e) => ::tracing::error!(error = %e, "Failed to recover expired burn events"),
         }
+    }
+
+    /// 管理端手动重放死信行（B31）：清零重试预算并立即到期，让下一轮 sweep
+    /// 重新解析原作者。只处理未进入终态的死信行，返回本次重放条数。
+    pub async fn replay_dead_letter_burns(&self, limit: i64) -> ApiResult<u64> {
+        let replayed = self
+            .storage
+            .requeue_dead_letter_burns(current_timestamp_millis(), limit.max(1))
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to replay dead-letter burns", e))?;
+        if replayed > 0 {
+            ::tracing::info!(count = replayed, "管理员重放了阅后即焚死信任务");
+        }
+        Ok(replayed)
+    }
+
+    /// 管理端可见的死信列表（B36）。只列未进入终态的行。
+    pub async fn list_dead_letter_burns(
+        &self,
+        limit: i64,
+    ) -> ApiResult<Vec<synapse_storage::burn_after_read::BurnPendingRow>> {
+        self.storage
+            .list_dead_letter_burns(limit.max(1))
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter burns", e))
+    }
+
+    /// 管理端可见的媒体清理死信（B36）。
+    pub async fn list_dead_letter_media(&self, limit: i64) -> ApiResult<Vec<String>> {
+        self.storage
+            .list_dead_letter_media_events(limit.max(1))
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to list dead-letter media", e))
+    }
+
+    /// 管理端手动重放媒体清理死信（B36）：把它们从 `media_purge_failed` 改回
+    /// `redacted`，下一轮媒体清理会重新扫到。
+    pub async fn replay_dead_letter_media(&self, limit: i64) -> ApiResult<u64> {
+        let replayed = self
+            .storage
+            .requeue_dead_letter_media_events(limit.max(1))
+            .await
+            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to replay dead-letter media", e))?;
+        if replayed > 0 {
+            ::tracing::info!(count = replayed, "管理员重放了阅后即焚媒体清理死信任务");
+        }
+        Ok(replayed)
     }
 
     /// Delete processed pending rows, burn audit-log rows, terminal

@@ -243,3 +243,61 @@ async fn friend_request_idempotency_key_deduplicates() {
     assert_eq!(second["request_id"], json!(first_id), "同 key 必须返回同一个 request_id：{second}");
     assert_eq!(second["idempotent_replay"], true, "重放必须标记 idempotent_replay：{second}");
 }
+
+/// B34 回归：撤销好友证明失败时，删好友必须**整体失败且保留好友关系**。
+///
+/// 修复前撤销只是 best-effort：先删好友再告警，失败后客户端重试只会得到
+/// NotFound，好友证明永久有效 —— 跨服阅后即焚会继续把两人当好友（隐私泄漏）。
+/// 这里用一条排他约束让 `com.hula.friendship` 证明的写入必然失败（模拟 DB
+/// 写失败），断言删除返回 5xx 且好友仍在列表里（可以重试）。
+#[tokio::test]
+async fn remove_friend_keeps_friendship_when_proof_revocation_fails() {
+    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let (alice_token, alice_id) = register(&app, "friend_revoke_alice").await;
+    let (bob_token, bob_id) = register(&app, "friend_revoke_bob").await;
+
+    // ① 建立好友关系（会创建 DM 房间并写入好友证明）。
+    let (status, sent) =
+        call(&app, post_json("/_matrix/vendor/v1/friends/request", Some(&alice_token), &json!({ "user_id": bob_id })))
+            .await;
+    assert_eq!(status, StatusCode::OK, "发好友请求必须 200：{sent}");
+    let accept_uri = format!("/_matrix/vendor/v1/friends/request/{alice_id}/accept");
+    let (status, accepted) = call(&app, post_json(&accept_uri, Some(&bob_token), &json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "接受好友请求必须 200：{accepted}");
+
+    // ② 让后续任何 `com.hula.friendship` 写入都失败（表级约束，与业务无关）。
+    //    用 `NOT VALID` 只校验新写入，不回头校验建立好友时已写入的证明。
+    sqlx::query(
+        "ALTER TABLE events ADD CONSTRAINT friend_revoke_proof_fails \
+         CHECK (event_type <> 'com.hula.friendship') NOT VALID",
+    )
+    .execute(pool.as_ref())
+    .await
+    .expect("test fixture: the failure-injection constraint must be installed");
+
+    // ③ 删除好友：撤销证明失败 ⇒ 5xx。
+    let request = bearer(
+        Request::builder().method("DELETE").uri(format!("/_matrix/vendor/v1/friends/{bob_id}")),
+        Some(&alice_token),
+    )
+    .body(Body::empty())
+    .unwrap();
+    let (status, value) = call(&app, request).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "撤销好友证明失败必须整体失败：{value}");
+
+    // ④ 好友关系必须原样保留，客户端可以重试删除。
+    let check_uri = format!("/_matrix/vendor/v1/friends/check/{bob_id}");
+    let (status, check) = call(&app, get(&check_uri, Some(&alice_token))).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(check["is_friend"], true, "删除失败后好友关系必须保留（否则重试只会 NotFound）：{check}");
+
+    let (status, list) = call(&app, get("/_matrix/vendor/v1/friends", Some(&alice_token))).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let friends = list["friends"].as_array().unwrap_or_else(|| panic!("必须是 {{friends: [...]}}：{list}"));
+    assert!(
+        friends.iter().any(|friend| friend["user_id"] == json!(bob_id)),
+        "删除失败后好友列表必须仍然包含 Bob：{list}"
+    );
+}

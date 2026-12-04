@@ -353,3 +353,208 @@ async fn test_batch_cleanup_expired() {
 
     cleanup_burn_pending(&pool, &user_id, &room_id).await;
 }
+
+// B31：管理端手动重放死信行——清 dead-letter、清零重试预算、立即到期，
+// 让下一轮 sweep 能重新解析原作者；同时只处理未进入终态的行。
+#[tokio::test]
+async fn requeue_dead_letter_burns_restores_rows_to_the_sweep() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@requeue_{suffix}:test.com");
+    let room_id = format!("!requeue_{suffix}:test.com");
+    let event_id = format!("$event_requeue_{suffix}");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let row =
+        storage.schedule_burn(&user_id, &room_id, &event_id, now - 60_000).await.expect("schedule_burn should succeed");
+    // 先制造非零重试计数与 dead-letter 状态。
+    storage
+        .increment_retry_count(&[row.id], now, "injected failure")
+        .await
+        .expect("increment_retry_count should succeed");
+    storage.mark_dead_letter(&[row.id]).await.expect("mark_dead_letter should succeed");
+
+    let before = storage.get_expired_burns(now, 100).await.expect("get_expired_burns should succeed");
+    assert!(!before.iter().any(|r| r.id == row.id), "dead-letter rows must be invisible to the sweep");
+
+    let replayed = storage.requeue_dead_letter_burns(now, 10).await.expect("requeue_dead_letter_burns should succeed");
+    assert_eq!(replayed, 1, "the dead-letter row is requeued exactly once");
+
+    let after = storage.get_expired_burns(now, 100).await.expect("get_expired_burns should succeed");
+    let restored = after.iter().find(|r| r.id == row.id).expect("the requeued row must be visible to the sweep again");
+    assert!(!restored.is_dead_letter, "replay must clear the dead-letter mark");
+    assert_eq!(restored.retry_count, 0, "replay must reset the retry budget");
+    assert!(
+        restored.last_error.as_deref().unwrap_or_default().contains("[manual replay]"),
+        "the replay must be recorded in last_error, got {:?}",
+        restored.last_error
+    );
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}
+
+// B32：`total_pending` 只统计仍可推进的行——被诊断为死信后必须从「待焚毁」
+// 数字里消失，否则用户会看到一个永不减少的计数。
+#[tokio::test]
+async fn dead_letter_rows_are_excluded_from_total_pending() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@stats_dead_{suffix}:test.com");
+    let room_id = format!("!stats_dead_{suffix}:test.com");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let row = storage
+        .schedule_burn(&user_id, &room_id, &format!("$event_stats_dead_{suffix}"), now - 60_000)
+        .await
+        .expect("schedule_burn should succeed");
+
+    let before = storage.get_user_stats(&user_id).await.expect("get_user_stats should succeed");
+    assert_eq!(before.total_pending, 1, "a live pending row counts as pending");
+
+    storage.mark_dead_letter(&[row.id]).await.expect("mark_dead_letter should succeed");
+
+    let after = storage.get_user_stats(&user_id).await.expect("get_user_stats should succeed");
+    assert_eq!(after.total_pending, 0, "a dead-letter row must not keep inflating `total_pending`");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}
+
+// B36：死信行不能被 sweep 看到，但必须能被运维列出（否则永不 redact 且不可见）。
+#[tokio::test]
+async fn list_dead_letter_burns_exposes_only_unprocessed_dead_letters() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@list_dead_{suffix}:test.com");
+    let room_id = format!("!list_dead_{suffix}:test.com");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let dead = storage
+        .schedule_burn(&user_id, &room_id, &format!("$event_list_dead_a_{suffix}"), now - 60_000)
+        .await
+        .expect("schedule_burn should succeed");
+    let finalized = storage
+        .schedule_burn(&user_id, &room_id, &format!("$event_list_dead_b_{suffix}"), now - 60_000)
+        .await
+        .expect("schedule_burn should succeed");
+    let live = storage
+        .schedule_burn(&user_id, &room_id, &format!("$event_list_dead_c_{suffix}"), now - 60_000)
+        .await
+        .expect("schedule_burn should succeed");
+
+    storage.mark_dead_letter(&[dead.id, finalized.id]).await.expect("mark_dead_letter should succeed");
+    storage.mark_burn_processed(finalized.id).await.expect("mark_burn_processed should succeed");
+
+    let listed = storage.list_dead_letter_burns(100).await.expect("list_dead_letter_burns should succeed");
+    let ids: Vec<i64> = listed.iter().map(|r| r.id).collect();
+    assert!(ids.contains(&dead.id), "the open dead-letter row must be visible to operators");
+    assert!(!ids.contains(&finalized.id), "a finalized row is terminal and not a replay candidate");
+    assert!(!ids.contains(&live.id), "a healthy pending row is not a dead letter");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}
+
+// B36：媒体清理死信（`burn_events.state = 'media_purge_failed'`）同样需要
+// 列表 + 重放出口；重放把它改回 `redacted`，交给下一轮媒体扫描重试。
+#[tokio::test]
+async fn media_dead_letters_can_be_listed_and_replayed() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let room_id = format!("!media_dead_{suffix}:test.com");
+    let stuck = format!("$event_media_dead_a_{suffix}");
+    let healthy = format!("$event_media_dead_b_{suffix}");
+
+    storage.register_burn_event(&stuck, &room_id, "@alice:test.com", 60_000).await.expect("register should succeed");
+    storage.register_burn_event(&healthy, &room_id, "@alice:test.com", 60_000).await.expect("register should succeed");
+    storage.set_burn_event_state(&stuck, "media_purge_failed").await.expect("state should be accepted");
+    storage.set_burn_event_state(&healthy, "redacted").await.expect("state should be accepted");
+
+    let listed = storage.list_dead_letter_media_events(100).await.expect("list should succeed");
+    assert!(listed.contains(&stuck), "the stuck media event must be visible to operators");
+    assert!(!listed.contains(&healthy), "a healthy event is not a media dead letter");
+
+    let replayed = storage.requeue_dead_letter_media_events(100).await.expect("requeue should succeed");
+    assert_eq!(replayed, 1, "exactly one media dead letter is replayed");
+
+    let after = storage.get_burn_event(&stuck).await.expect("get_burn_event should succeed");
+    assert_eq!(
+        after.expect("the row still exists").state,
+        "redacted",
+        "replay must return the event to the media-scan state"
+    );
+    let remaining = storage.list_dead_letter_media_events(100).await.expect("list should succeed");
+    assert!(!remaining.contains(&stuck), "a replayed event must leave the dead-letter list");
+
+    sqlx::query("DELETE FROM burn_events WHERE event_id = ANY($1)")
+        .bind(vec![stuck, healthy])
+        .execute(pool.as_ref())
+        .await
+        .expect("test fixture: delete must succeed");
+}
+#[tokio::test]
+async fn requeue_dead_letter_skips_finalized_rows() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@requeue_done_{suffix}:test.com");
+    let room_id = format!("!requeue_done_{suffix}:test.com");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let row = storage
+        .schedule_burn(&user_id, &room_id, &format!("$event_requeue_done_{suffix}"), now - 60_000)
+        .await
+        .expect("schedule_burn should succeed");
+    storage.mark_dead_letter(&[row.id]).await.expect("mark_dead_letter should succeed");
+    storage.mark_burn_processed(row.id).await.expect("mark_burn_processed should succeed");
+
+    let replayed = storage.requeue_dead_letter_burns(now, 10).await.expect("requeue_dead_letter_burns should succeed");
+    assert_eq!(replayed, 0, "a finalized row must not be replayed");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}
+
+// B31：重放同样受 `limit` 约束，避免一次把整张死信表刷回扫描面。
+#[tokio::test]
+async fn requeue_dead_letter_respects_the_limit() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let user_id = format!("@requeue_limit_{suffix}:test.com");
+    let room_id = format!("!requeue_limit_{suffix}:test.com");
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+
+    let now = current_timestamp_millis();
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let row = storage
+            .schedule_burn(&user_id, &room_id, &format!("$event_requeue_limit_{suffix}_{i}"), now - 60_000)
+            .await
+            .expect("schedule_burn should succeed");
+        ids.push(row.id);
+    }
+    storage.mark_dead_letter(&ids).await.expect("mark_dead_letter should succeed");
+
+    let replayed = storage.requeue_dead_letter_burns(now, 1).await.expect("requeue_dead_letter_burns should succeed");
+    assert_eq!(replayed, 1, "only the requested number of dead-letter rows is requeued");
+
+    let expired = storage.get_expired_burns(now, 100).await.expect("get_expired_burns should succeed");
+    assert_eq!(
+        expired.iter().filter(|r| ids.contains(&r.id)).count(),
+        1,
+        "exactly one row returns to the sweep surface"
+    );
+
+    cleanup_burn_pending(&pool, &user_id, &room_id).await;
+}

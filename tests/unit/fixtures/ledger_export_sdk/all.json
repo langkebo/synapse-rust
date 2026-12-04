@@ -8,7 +8,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "entry_count": 974,
+  "entry_count": 978,
   "entries": [
     {
       "method": "GET",
@@ -6453,6 +6453,42 @@
         "job_name"
       ],
       "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/burn/media/dead-letters",
+      "registered_by": "admin::server",
+      "path_params": [],
+      "query_params": [
+        "limit"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/burn/media/replay",
+      "registered_by": "admin::server",
+      "path_params": [],
+      "query_params": [
+        "limit"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/burn/pending/dead-letters",
+      "registered_by": "admin::server",
+      "path_params": [],
+      "query_params": [
+        "limit"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/burn/pending/replay",
+      "registered_by": "admin::server",
+      "path_params": [],
+      "query_params": [
+        "limit"
+      ]
     },
     {
       "method": "POST",

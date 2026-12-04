@@ -137,6 +137,7 @@ async fn federated_receipt_edu_starts_burn_and_redacts_on_expiry() {
     let service = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
     assert_eq!(expired.len(), 1, "the federated pending row must expire");

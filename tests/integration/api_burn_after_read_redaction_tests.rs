@@ -92,26 +92,45 @@ pub(super) async fn burn_send_message(app: &axum::Router, token: &str, room_id: 
 /// B11 之后 `ensure_burn_eligible` 在端口缺失时 fail-closed，因此直接调用
 /// `schedule_burn` / `delete_burned_message` 的用例必须显式注入准入来源。
 /// 准入拒绝路径由本文件后半段的 HTTP 用例（生产装配）覆盖。
-struct AllowAllEligibility;
+struct AllowAllEligibility {
+    /// 房间里的「另一方」。`None` 表示 sweep 的读者就是作者，此时让 `peer`
+    /// 跟随调用者；读者与作者不同时（读回执路径），必须显式给出作者，
+    /// 否则 `burn_redaction_still_allowed` 无法把 `peer` 与作者对上。
+    peer: Option<String>,
+}
+
+impl AllowAllEligibility {
+    fn caller_is_peer() -> Self {
+        Self { peer: None }
+    }
+
+    fn peer_is(peer: &str) -> Self {
+        Self { peer: Some(peer.to_string()) }
+    }
+}
 
 #[async_trait::async_trait]
 impl BurnEligibilitySource for AllowAllEligibility {
-    async fn gather(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<BurnRoomFacts> {
+    async fn gather(&self, _room_id: &str, user_id: &str) -> synapse_common::ApiResult<BurnRoomFacts> {
         Ok(BurnRoomFacts {
             is_direct: true,
             joined_member_count: 2,
             is_private: true,
-            peer: Some("@peer:example.org".into()),
+            peer: Some(self.peer.clone().unwrap_or_else(|| user_id.to_string())),
             is_mutual_friend: true,
             is_encrypted: true,
         })
+    }
+
+    async fn is_joined(&self, _room_id: &str, _user_id: &str) -> synapse_common::ApiResult<bool> {
+        Ok(true)
     }
 }
 
 /// Build a real `BurnAfterReadService` over the isolated test pool.
 pub(super) fn burn_service(pool: &Arc<sqlx::PgPool>) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(pool));
-    BurnAfterReadService::new(storage).with_eligibility(Arc::new(AllowAllEligibility))
+    BurnAfterReadService::new(storage).with_eligibility(Arc::new(AllowAllEligibility::caller_is_peer()))
 }
 
 /// `(is_redacted, redacted_by)` for one event.
@@ -539,12 +558,19 @@ async fn read_markers_private_marker_schedules_burn() {
 }
 
 /// 生产形态服务：真实 `RoomService` 适配器 + 显式 redaction 配置。
+///
+/// `author` 是房间里的另一方（消息原作者）：sweep 以读者为主体回收准入时，
+/// 替身需要用它与 `peer` 对齐。
 #[cfg(feature = "friends")]
-pub(super) fn burn_redacting_service(ctx: &super::TestContext, config: BurnRolloutConfig) -> BurnAfterReadService {
+pub(super) fn burn_redacting_service(
+    ctx: &super::TestContext,
+    config: BurnRolloutConfig,
+    author: &str,
+) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
     let room_service = ctx.state.services.rooms.room_service.clone();
     BurnAfterReadService::new(storage)
-        .with_eligibility(Arc::new(AllowAllEligibility))
+        .with_eligibility(Arc::new(AllowAllEligibility::peer_is(author)))
         .with_event_reader(Arc::new(RoomEventReader::new(room_service.clone())))
         .with_redactor(Arc::new(RoomRedactor::new(room_service)))
         .with_rollout_config(config)
@@ -609,6 +635,7 @@ async fn burn_expired_sweep_redacts_event_as_original_author() {
     let service = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
 
     // 后台 5s 调度器与本次手工 sweep 共用同一库；行可能已被后台抢先处理，
@@ -660,7 +687,7 @@ async fn burn_expired_sweep_dry_run_leaves_event_intact() {
         return;
     };
     let app = ctx.app.clone();
-    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
     burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
     burn_force_expire(&ctx.pool, &event_id).await;
@@ -668,6 +695,7 @@ async fn burn_expired_sweep_dry_run_leaves_event_intact() {
     let service = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: true, dry_run: true, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
 
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
@@ -737,7 +765,7 @@ async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
         return;
     };
     let app = ctx.app.clone();
-    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
     burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
     burn_force_expire(&ctx.pool, &event_id).await;
@@ -745,6 +773,7 @@ async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
     let service = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
 
     let expired = service.process_expired_burns().await.expect("the sweep must succeed");
@@ -776,7 +805,7 @@ async fn stale_redacting_job_is_reclaimed_and_redacted() {
         return;
     };
     let app = ctx.app.clone();
-    let (room_id, sender_token, _sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
+    let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
     burn_schedule_expired_event(&app, &room_id, &event_id, &sender_token, &reader_token).await;
     burn_force_expire(&ctx.pool, &event_id).await;
@@ -785,6 +814,7 @@ async fn stale_redacting_job_is_reclaimed_and_redacted() {
     let enqueue_only = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: false, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
     enqueue_only.process_expired_burns().await.expect("the enqueue sweep must succeed");
 
@@ -802,6 +832,7 @@ async fn stale_redacting_job_is_reclaimed_and_redacted() {
     let service = burn_redacting_service(
         &ctx,
         BurnRolloutConfig { enabled: true, dry_run: false, media_grace_ms: 86_400_000, ..Default::default() },
+        &sender_id,
     );
     let redacted = service.process_burn_redactions().await.expect("the redaction pass must succeed");
     assert_eq!(redacted, vec![event_id.clone()], "a stale redacting job must be reclaimed and redacted");

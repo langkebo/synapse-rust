@@ -22,6 +22,13 @@ pub(super) struct FakeBurnStoreState {
     pub(super) mark_processed_calls: Vec<i64>,
     pub(super) increment_retry_count_calls: Vec<(Vec<i64>, String)>,
     pub(super) mark_dead_letter_calls: Vec<Vec<i64>>,
+    // B31 管理端重放：记录 (now_ms, limit) 与配置的返回条数。
+    pub(super) requeue_dead_letter_calls: Vec<(i64, i64)>,
+    pub(super) requeue_dead_letter_result: u64,
+    // B36 媒体死信：配置的列表内容、重放调用记录与返回条数。
+    pub(super) dead_letter_media: Vec<String>,
+    pub(super) requeue_dead_letter_media_calls: Vec<i64>,
+    pub(super) requeue_dead_letter_media_result: u64,
     pub(super) log_burned_calls: Vec<(String, String, String, i64)>,
     pub(super) set_user_default_calls: Vec<(String, i64)>,
     pub(super) purge_processed_calls: Vec<i64>,
@@ -77,6 +84,11 @@ impl Default for FakeBurnStoreState {
             mark_processed_calls: Vec::new(),
             increment_retry_count_calls: Vec::new(),
             mark_dead_letter_calls: Vec::new(),
+            requeue_dead_letter_calls: Vec::new(),
+            requeue_dead_letter_result: 0,
+            dead_letter_media: Vec::new(),
+            requeue_dead_letter_media_calls: Vec::new(),
+            requeue_dead_letter_media_result: 0,
             log_burned_calls: Vec::new(),
             set_user_default_calls: Vec::new(),
             purge_processed_calls: Vec::new(),
@@ -296,6 +308,29 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
             }
         }
         Ok(())
+    }
+    async fn requeue_dead_letter_burns(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        s.requeue_dead_letter_calls.push((now_ms, limit));
+        Ok(s.requeue_dead_letter_result)
+    }
+    async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+        let s = self.state.lock().expect("fake mutex poisoned");
+        Ok(s.pending_burns
+            .iter()
+            .filter(|p| p.is_dead_letter && !p.is_processed)
+            .take(limit.max(0) as usize)
+            .cloned()
+            .collect())
+    }
+    async fn list_dead_letter_media_events(&self, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        let s = self.state.lock().expect("fake mutex poisoned");
+        Ok(s.dead_letter_media.iter().take(limit.max(0) as usize).cloned().collect())
+    }
+    async fn requeue_dead_letter_media_events(&self, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut s = self.state.lock().expect("fake mutex poisoned");
+        s.requeue_dead_letter_media_calls.push(limit);
+        Ok(s.requeue_dead_letter_media_result)
     }
     async fn log_burned_event(&self, user_id: &str, room_id: &str, event_id: &str, ts: i64) -> Result<(), sqlx::Error> {
         self.state.lock().expect("fake mutex poisoned").log_burned_calls.push((

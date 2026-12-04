@@ -48,6 +48,10 @@ super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	allow
 super_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	allow
 super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	allow
 super_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	allow
+super_admin	GET	/_synapse/admin/v1/burn/media/dead-letters	allow
+super_admin	POST	/_synapse/admin/v1/burn/media/replay	allow
+super_admin	GET	/_synapse/admin/v1/burn/pending/dead-letters	allow
+super_admin	POST	/_synapse/admin/v1/burn/pending/replay	allow
 super_admin	POST	/_synapse/admin/v1/burn/redaction/replay	allow
 super_admin	POST	/_synapse/admin/v1/captcha/cleanup	allow
 super_admin	GET	/_synapse/admin/v1/cas/services	allow
@@ -349,6 +353,10 @@ admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	allow
 admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	allow
 admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	allow
 admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	allow
+admin	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+admin	POST	/_synapse/admin/v1/burn/media/replay	deny
+admin	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+admin	POST	/_synapse/admin/v1/burn/pending/replay	deny
 admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 admin	POST	/_synapse/admin/v1/captcha/cleanup	allow
 admin	GET	/_synapse/admin/v1/cas/services	allow
@@ -650,6 +658,10 @@ auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 auditor	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 auditor	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+auditor	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+auditor	POST	/_synapse/admin/v1/burn/media/replay	deny
+auditor	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+auditor	POST	/_synapse/admin/v1/burn/pending/replay	deny
 auditor	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 auditor	POST	/_synapse/admin/v1/captcha/cleanup	deny
 auditor	GET	/_synapse/admin/v1/cas/services	deny
@@ -951,6 +963,10 @@ security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 security_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 security_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+security_admin	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+security_admin	POST	/_synapse/admin/v1/burn/media/replay	deny
+security_admin	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+security_admin	POST	/_synapse/admin/v1/burn/pending/replay	deny
 security_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 security_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 security_admin	GET	/_synapse/admin/v1/cas/services	deny
@@ -1252,6 +1268,10 @@ user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 user_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 user_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+user_admin	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+user_admin	POST	/_synapse/admin/v1/burn/media/replay	deny
+user_admin	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+user_admin	POST	/_synapse/admin/v1/burn/pending/replay	deny
 user_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 user_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 user_admin	GET	/_synapse/admin/v1/cas/services	deny
@@ -1553,6 +1573,10 @@ media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 media_admin	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 media_admin	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+media_admin	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+media_admin	POST	/_synapse/admin/v1/burn/media/replay	deny
+media_admin	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+media_admin	POST	/_synapse/admin/v1/burn/pending/replay	deny
 media_admin	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 media_admin	POST	/_synapse/admin/v1/captcha/cleanup	deny
 media_admin	GET	/_synapse/admin/v1/cas/services	deny
@@ -1854,6 +1878,10 @@ none	POST	/_synapse/admin/v1/background_updates/{job_name}/fail	deny
 none	GET	/_synapse/admin/v1/background_updates/{job_name}/history	deny
 none	POST	/_synapse/admin/v1/background_updates/{job_name}/progress	deny
 none	POST	/_synapse/admin/v1/background_updates/{job_name}/start	deny
+none	GET	/_synapse/admin/v1/burn/media/dead-letters	deny
+none	POST	/_synapse/admin/v1/burn/media/replay	deny
+none	GET	/_synapse/admin/v1/burn/pending/dead-letters	deny
+none	POST	/_synapse/admin/v1/burn/pending/replay	deny
 none	POST	/_synapse/admin/v1/burn/redaction/replay	deny
 none	POST	/_synapse/admin/v1/captcha/cleanup	deny
 none	GET	/_synapse/admin/v1/cas/services	deny

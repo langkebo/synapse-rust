@@ -1939,6 +1939,10 @@ EXPECTED_ANNOTATIONS = {
     },
     ("POST", "/_synapse/admin/v1/push/cleanup"): {"query_params": "days"},
     ("POST", "/_synapse/admin/v1/push/process"): {"query_params": "batch_size"},
+    ("GET", "/_synapse/admin/v1/burn/media/dead-letters"): {"query_params": "limit"},
+    ("GET", "/_synapse/admin/v1/burn/pending/dead-letters"): {"query_params": "limit"},
+    ("POST", "/_synapse/admin/v1/burn/media/replay"): {"query_params": "limit"},
+    ("POST", "/_synapse/admin/v1/burn/pending/replay"): {"query_params": "limit"},
     ("POST", "/_synapse/admin/v1/burn/redaction/replay"): {"query_params": "limit"},
     ("POST", "/_synapse/room_summary/v1/updates/process"): {"query_params": "limit"},
     (

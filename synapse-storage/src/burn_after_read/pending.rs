@@ -214,6 +214,28 @@ impl BurnAfterReadStorage {
         Ok(rows)
     }
 
+    /// See [`list_dead_letter_burns`].
+    ///
+    /// B36：死信行不再被 sweep 扫到，没有这个列表运维就完全看不见它们。
+    /// 只返回尚未进入终态（`is_processed = FALSE`）的行——已处理行即使带死信
+    /// 标记也已经是结束态，重放没有意义。
+    pub async fn list_dead_letter_burns(&self, limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+        sqlx::query_as!(
+            BurnPendingRow,
+            r"
+            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,
+                   retry_count, last_error, is_dead_letter
+            FROM burn_after_read_pending
+            WHERE is_dead_letter = TRUE AND is_processed = FALSE
+            ORDER BY id ASC
+            LIMIT $1
+            ",
+            limit,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
     /// See [`mark_burn_processed`].
     pub async fn mark_burn_processed(&self, id: i64) -> Result<(), sqlx::Error> {
         sqlx::query!(
@@ -275,8 +297,12 @@ impl BurnAfterReadStorage {
         Ok(())
     }
 
-    /// Mark a list of burn IDs as dead letters. The scanner will exclude these rows.
-    /// Called when retry_count has reached the maximum allowed threshold.
+    /// Mark a list of burn IDs as dead letters. The scanner excludes these rows
+    /// until an operator replays them via [`Self::requeue_dead_letter_burns`].
+    ///
+    /// Used when the original sender is confirmed missing (`Ok(None)`), i.e. the
+    /// row can never be redacted by the sweep. Transient failures are *not*
+    /// dead-lettered: they back off through [`Self::increment_retry_count`].
     pub async fn mark_dead_letter(&self, ids: &[i64]) -> Result<(), sqlx::Error> {
         if ids.is_empty() {
             return Ok(());
@@ -293,6 +319,30 @@ impl BurnAfterReadStorage {
         .execute(&*self.pool)
         .await?;
         Ok(())
+    }
+
+    /// See [`BurnAfterReadStoreApi::requeue_dead_letter_burns`].
+    pub async fn requeue_dead_letter_burns(&self, now_ms: i64, limit: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            UPDATE burn_after_read_pending
+            SET is_dead_letter = FALSE,
+                retry_count = 0,
+                next_retry_ts = $1,
+                last_error = COALESCE(last_error, '') || ' [manual replay]'
+            WHERE id IN (
+                SELECT id FROM burn_after_read_pending
+                WHERE is_dead_letter = TRUE AND is_processed = FALSE
+                ORDER BY id ASC
+                LIMIT $2
+            )
+            ",
+            now_ms,
+            limit,
+        )
+        .execute(&*self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// See [`BurnAfterReadStoreApi::finalize_expired_batch`].

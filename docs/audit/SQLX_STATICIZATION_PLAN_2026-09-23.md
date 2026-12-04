@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1442
+SQLX_CACHE_ENTRIES=1446
+<!-- 2026-12-04（burn B36）: SQLX_CACHE_ENTRIES 1442 → 1446（净 +4）：死信管理出口新增
+     `list_dead_letter_burns`、`requeue_dead_letter_burns`、`list_dead_letter_media_events`、
+     `requeue_dead_letter_media_events` 四条静态查询，按 `scripts/ci/sqlx_prepare.sh`
+     全量重生成的磁盘实数同步（prepare 退出 0，未缩容）。 -->
 <!-- 2026-12-04（burn B20–B28）: SQLX_CACHE_ENTRIES 1444 → 1442（净 −2）：`fail_redaction_job`
      与 `purge_burn_events` 改写为静态宏（旧缓存项作废），新增 `list_burn_readers`，
      按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步（prepare 退出 0，缩容已核实）。 -->

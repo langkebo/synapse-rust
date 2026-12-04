@@ -210,6 +210,56 @@ async fn cancellation_state_failure_keeps_the_row_for_retry() {
         "the row must stay unprocessed so the next sweep can persist the cancellation"
     );
     assert!(s.redaction_jobs.is_empty(), "an ineligible room must not enqueue a redaction job");
+    // B37：写 `cancelled` 失败是瞬时错误，必须计入重试退避，否则每轮都重扫这一行。
+    assert_eq!(s.increment_retry_count_calls.len(), 1, "the failed state write must bump the retry counter");
+    assert_eq!(s.increment_retry_count_calls[0].0, vec![7]);
+    assert!(
+        s.increment_retry_count_calls[0].1.contains("set_burn_event_state(cancelled)"),
+        "last_error must name the failed state write, got {:?}",
+        s.increment_retry_count_calls[0].1
+    );
+}
+
+/// B37：准入复核返回瞬时错误（非 403）时必须保留该行并退避——状态库持续
+/// 异常时，不能每轮都重扫同一行、刷满日志。
+struct TransientEligibility;
+
+#[async_trait::async_trait]
+impl BurnEligibilitySource for TransientEligibility {
+    async fn gather(&self, _room_id: &str, _user_id: &str) -> ApiResult<BurnRoomFacts> {
+        Err(ApiError::internal("injected eligibility outage"))
+    }
+
+    async fn is_joined(&self, _room_id: &str, _user_id: &str) -> ApiResult<bool> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn transient_eligibility_failure_backs_off_instead_of_rescanning() {
+    let store = Arc::new(FakeBurnStore::with_expired_burns(vec![pending_row(10, 0)]));
+    let svc = Arc::new(
+        BurnAfterReadService::new(store.clone())
+            .with_eligibility(Arc::new(TransientEligibility))
+            .with_event_reader(Arc::new(AllowAllEventReader)),
+    );
+
+    svc.process_expired_burns().await.unwrap();
+
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(s.mark_processed_calls.is_empty(), "a transient eligibility error must not finalize the row");
+    assert!(s.redaction_jobs.is_empty(), "no redaction job may be enqueued while eligibility is unknown");
+    assert!(
+        s.burn_event_states.is_empty(),
+        "a transient failure must not be mistaken for `cancelled` (only 403 cancels)"
+    );
+    assert_eq!(s.increment_retry_count_calls.len(), 1, "the transient failure is recorded with backoff");
+    assert_eq!(s.increment_retry_count_calls[0].0, vec![10]);
+    assert!(
+        s.increment_retry_count_calls[0].1.contains("eligibility re-check failed"),
+        "last_error must name the eligibility re-check, got {:?}",
+        s.increment_retry_count_calls[0].1
+    );
 }
 
 // ── B26：sweep 在单 tick 内连续取批追赶，并受批数上限约束 ──
@@ -254,4 +304,82 @@ async fn sweep_drains_full_batches_until_the_round_cap() {
 
     assert_eq!(processed, 6, "three capped rounds of two rows each");
     assert_eq!(store.state.lock().expect("mutex poisoned").mark_processed_calls.len(), 6);
+}
+
+// ── B31：管理端手动重放死信行 ──
+
+#[tokio::test]
+async fn replay_dead_letter_burns_forwards_the_limit_and_returns_the_count() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").requeue_dead_letter_result = 7;
+    let svc = make_service(store.clone());
+
+    let before = synapse_common::current_timestamp_millis();
+    let replayed = svc.replay_dead_letter_burns(50).await.unwrap();
+    let after = synapse_common::current_timestamp_millis();
+
+    assert_eq!(replayed, 7, "the service returns the storage count verbatim");
+    let calls = store.state.lock().expect("mutex poisoned").requeue_dead_letter_calls.clone();
+    assert_eq!(calls.len(), 1, "one admin call maps to exactly one storage requeue");
+    let (now_ms, limit) = calls[0];
+    assert_eq!(limit, 50, "the caller's limit is forwarded unchanged");
+    assert!((before..=after).contains(&now_ms), "the requeue timestamp is taken at call time, got {now_ms}");
+}
+
+#[tokio::test]
+async fn replay_dead_letter_burns_clamps_a_non_positive_limit_to_one() {
+    let store = Arc::new(FakeBurnStore::new());
+    let svc = make_service(store.clone());
+
+    let _ = svc.replay_dead_letter_burns(0).await.unwrap();
+    let _ = svc.replay_dead_letter_burns(-5).await.unwrap();
+
+    let limits: Vec<i64> =
+        store.state.lock().expect("mutex poisoned").requeue_dead_letter_calls.iter().map(|(_, l)| *l).collect();
+    assert_eq!(limits, vec![1, 1], "a non-positive limit must not turn into an unbounded UPDATE");
+}
+
+// ── B36：管理端可见的死信列表与媒体死信重放 ──
+
+#[tokio::test]
+async fn list_dead_letter_burns_only_returns_unprocessed_dead_letters() {
+    let store =
+        Arc::new(FakeBurnStore::with_pending_burns(vec![pending_row(1, 3), pending_row(2, 0), pending_row(3, 5)]));
+    {
+        let mut s = store.state.lock().expect("mutex poisoned");
+        s.pending_burns[0].is_dead_letter = true;
+        s.pending_burns[2].is_dead_letter = true;
+        s.pending_burns[2].is_processed = true;
+    }
+    let svc = make_service(store.clone());
+
+    let rows = svc.list_dead_letter_burns(100).await.unwrap();
+
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    assert_eq!(ids, vec![1], "only unprocessed dead-letter rows are visible to operators");
+}
+
+#[tokio::test]
+async fn list_dead_letter_media_forwards_the_limit() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").dead_letter_media = vec!["$m1:ex.com".into(), "$m2:ex.com".into()];
+    let svc = make_service(store.clone());
+
+    let media = svc.list_dead_letter_media(10).await.unwrap();
+
+    assert_eq!(media, vec!["$m1:ex.com".to_string(), "$m2:ex.com".to_string()]);
+}
+
+#[tokio::test]
+async fn replay_dead_letter_media_returns_the_storage_count_and_clamps_the_limit() {
+    let store = Arc::new(FakeBurnStore::new());
+    store.state.lock().expect("mutex poisoned").requeue_dead_letter_media_result = 4;
+    let svc = make_service(store.clone());
+
+    let replayed = svc.replay_dead_letter_media(25).await.unwrap();
+    assert_eq!(replayed, 4, "the service returns the storage count verbatim");
+
+    let _ = svc.replay_dead_letter_media(0).await.unwrap();
+    let limits = store.state.lock().expect("mutex poisoned").requeue_dead_letter_media_calls.clone();
+    assert_eq!(limits, vec![25, 1], "a non-positive limit must not turn into an unbounded UPDATE");
 }

@@ -386,6 +386,8 @@ POST	/_synapse/admin/v1/background_updates/{job_name}/complete	-
 POST	/_synapse/admin/v1/background_updates/{job_name}/fail	-
 POST	/_synapse/admin/v1/background_updates/{job_name}/progress	-
 POST	/_synapse/admin/v1/background_updates/{job_name}/start	-
+POST	/_synapse/admin/v1/burn/media/replay	-
+POST	/_synapse/admin/v1/burn/pending/replay	-
 POST	/_synapse/admin/v1/burn/redaction/replay	-
 POST	/_synapse/admin/v1/captcha/cleanup	-
 POST	/_synapse/admin/v1/cas/services	-

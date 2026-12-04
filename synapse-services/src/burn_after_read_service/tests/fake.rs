@@ -89,6 +89,18 @@ impl BurnAfterReadStoreApi for NoopBurnStore {
     async fn mark_dead_letter(&self, _ids: &[i64]) -> Result<(), sqlx::Error> {
         Ok(())
     }
+    async fn requeue_dead_letter_burns(&self, _now_ms: i64, _limit: i64) -> Result<u64, sqlx::Error> {
+        Ok(0)
+    }
+    async fn list_dead_letter_burns(&self, _limit: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+    async fn list_dead_letter_media_events(&self, _limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+    async fn requeue_dead_letter_media_events(&self, _limit: i64) -> Result<u64, sqlx::Error> {
+        Ok(0)
+    }
     async fn log_burned_event(&self, _u: &str, _r: &str, _e: &str, _ts: i64) -> Result<(), sqlx::Error> {
         Ok(())
     }
