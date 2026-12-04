@@ -428,37 +428,53 @@ impl BurnAfterReadStorage {
 
     /// See [`purge_burn_events`].
     ///
-    /// 只删除终态且没有媒体引用的登记行：`redacted` 表示媒体可能仍待清理，
-    /// `dry_run` 状态的 job 也不会让登记表进入终态，因此不会被误删。
+    /// 只有 `redacted` 需要保留媒体引用守卫：媒体清理（`list_media_purge_due`）
+    /// 依赖 `burn_events.state = 'redacted'` 定位待清理的媒体，提前删行会让
+    /// 文件永久残留。`dry_run` 的 job 不会让登记表进入终态，天然被排除。
     ///
-    /// B24：`sent` 也必须纳入。消息登记后从未被读过（或读者的 pending 行被
-    /// 取消）时，登记表会长期停在 `sent`，但这并不代表还有未完成的动作——
-    /// 没有 job 认领它就永远不会再被推进。只要过了保留期且没有媒体引用，
-    /// 同样应清理，否则表会随历史消息无限增长。仍在倒计时的消息其
-    /// `created_at` 必然晚于保留期，不受影响。
+    /// B24：`sent` / `cancelled` / `media_purged` 不设媒体守卫，并一并删除它们的
+    /// `burn_event_media` 登记。这不会误删文件：
+    /// * `sent` 表示消息登记后从未被读过（读者 pending 行被取消），焚毁永远不会
+    ///   发生；事件本身仍在房间里，文件引用由事件图承担。
+    /// * `cancelled` 是房间失格后的纯 bookkeeping，撤回已放弃。
+    /// * `media_purged` 的媒体行本来就在清理成功后删除，守卫恒为真。
+    ///
+    /// 这些行过保留期后若不清理，其媒体登记会一直挡住 `NOT EXISTS` 条件，导致
+    /// 登记表随历史消息无限增长。仍在倒计时的消息 `created_at` 必然晚于保留期，
+    /// 不受影响。媒体行与登记行在同一语句内删除，崩溃不会留下孤儿登记。
     pub async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query!(
-            r"
-            DELETE FROM burn_events
-            WHERE event_id IN (
+        let purged = sqlx::query_scalar!(
+            r#"
+            WITH doomed AS MATERIALIZED (
                 SELECT e.event_id
                 FROM burn_events e
                 WHERE e.created_at < $1
                   AND e.state IN ('sent', 'redacted', 'media_purged', 'cancelled')
-                  AND NOT EXISTS (
-                      SELECT 1 FROM burn_event_media m WHERE m.event_id = e.event_id
+                  AND (
+                      e.state <> 'redacted'
+                      OR NOT EXISTS (
+                          SELECT 1 FROM burn_event_media m WHERE m.event_id = e.event_id
+                      )
                   )
                 ORDER BY e.created_at ASC
                 LIMIT $2
+            ), purged_media AS (
+                DELETE FROM burn_event_media
+                WHERE event_id IN (SELECT event_id FROM doomed)
+            ), purged_events AS (
+                DELETE FROM burn_events
+                WHERE event_id IN (SELECT event_id FROM doomed)
+                RETURNING 1
             )
-            ",
+            SELECT COUNT(*) AS "purged!" FROM doomed
+            "#,
             cutoff_ts,
             limit,
         )
-        .execute(&*self.pool)
+        .fetch_one(&*self.pool)
         .await?;
 
-        Ok(result.rows_affected())
+        Ok(purged as u64)
     }
 
     /// See [`purge_redaction_jobs`].

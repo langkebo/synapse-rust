@@ -132,3 +132,79 @@ async fn test_purge_burn_log_respects_cutoff() {
 
     cleanup_burn_log(&pool, &user_id).await;
 }
+
+// 15. B24: terminal registry rows are purged regardless of media bookkeeping;
+// only `redacted` waits until its media rows are gone.
+#[tokio::test]
+async fn test_purge_burn_events_clears_terminal_rows_and_media_bookkeeping() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = BurnAfterReadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let now = current_timestamp_millis();
+    let old = now - 60_000;
+    let room_id = format!("!purgeev_{suffix}:test.com");
+
+    let cases = [
+        ("sent", "sent", true),
+        ("cancelled", "cancelled", true),
+        ("media_purged", "media_purged", true),
+        ("redacted_media", "redacted", true),
+        ("redacted_plain", "redacted", false),
+    ];
+    for (label, state, with_media) in cases {
+        let event_id = format!("$purge_{label}_{suffix}");
+        sqlx::query(
+            "INSERT INTO burn_events (event_id, room_id, sender, ttl_ms, state, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(&event_id)
+        .bind(&room_id)
+        .bind("@purge:test.com")
+        .bind(30_000_i64)
+        .bind(state)
+        .bind(old)
+        .execute(&*pool)
+        .await
+        .expect("insert burn event");
+        if with_media {
+            sqlx::query(
+                "INSERT INTO burn_event_media (event_id, media_url, uploader, created_at)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(&event_id)
+            .bind(format!("mxc://test/{label}_{suffix}"))
+            .bind("@purge:test.com")
+            .bind(old)
+            .execute(&*pool)
+            .await
+            .expect("insert burn media");
+        }
+    }
+
+    let purged = storage.purge_burn_events(old + 1, 100).await.expect("purge_burn_events should succeed");
+    assert_eq!(purged, 4, "sent/cancelled/media_purged/redacted-without-media are purged");
+
+    let remaining_events: Vec<String> = sqlx::query_scalar("SELECT event_id FROM burn_events WHERE room_id = $1")
+        .bind(&room_id)
+        .fetch_all(&*pool)
+        .await
+        .expect("select remaining burn events");
+    assert_eq!(remaining_events, vec![format!("$purge_redacted_media_{suffix}")]);
+
+    let remaining_media: Vec<String> =
+        sqlx::query_scalar("SELECT event_id FROM burn_event_media WHERE media_url LIKE $1")
+            .bind(format!("%{suffix}"))
+            .fetch_all(&*pool)
+            .await
+            .expect("select remaining burn media");
+    assert_eq!(
+        remaining_media,
+        vec![format!("$purge_redacted_media_{suffix}")],
+        "media bookkeeping of purged rows is removed; the redacted row keeps its own"
+    );
+
+    // Once the media purge pass has deleted the rows, the registry row is released too.
+    storage.delete_burn_media(&format!("$purge_redacted_media_{suffix}")).await.expect("delete media should succeed");
+    let purged = storage.purge_burn_events(old + 1, 100).await.expect("second purge should succeed");
+    assert_eq!(purged, 1, "redacted row is purged after its media bookkeeping is gone");
+}

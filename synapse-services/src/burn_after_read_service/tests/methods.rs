@@ -375,6 +375,59 @@ async fn ineligible_room_cancels_redaction_job_without_redacting() {
     assert_eq!(s.redaction_jobs[0].state, "done", "a cancelled job must be finished, not retried");
 }
 
+/// B21 残余：撤回成功后重排的 job（日志/状态写失败）若在下一轮遇到房间失格，
+/// 登记状态必须保持 `redacted`。否则媒体清理（要求 `state='redacted'`）永远
+/// 命中不到它，媒体文件与登记行会永久残留。
+#[tokio::test]
+async fn ineligible_retry_must_not_downgrade_an_already_redacted_event() {
+    let store = Arc::new(FakeBurnStore::new());
+    {
+        let mut s = store.state.lock().expect("mutex poisoned");
+        s.redaction_jobs.push(queued_redaction_job("$e1"));
+        s.burn_event_records.insert(
+            "$e1".into(),
+            BurnEventRegistryRow {
+                event_id: "$e1".into(),
+                room_id: "!room:ex.com".into(),
+                sender: "@alice:ex.com".into(),
+                ttl_ms: 30_000,
+                state: "redacted".into(),
+                created_at: 0,
+            },
+        );
+        // 读者行仍在保留期内：已撤回事件的审计日志可以补写。
+        s.pending_burns.push(BurnPendingRow {
+            id: 1,
+            user_id: "@bob:ex.com".into(),
+            room_id: "!room:ex.com".into(),
+            event_id: "$e1".into(),
+            created_ts: 0,
+            delete_ts: 0,
+            is_processed: true,
+            retry_count: 0,
+            last_error: None,
+            is_dead_letter: false,
+        });
+    }
+    let svc = BurnAfterReadService::new(store.clone())
+        .with_eligibility(Arc::new(DenyRoomEligibility))
+        .with_redactor(Arc::new(RecordingRedactor::default()))
+        .with_rollout_config(BurnRolloutConfig {
+            enabled: true,
+            dry_run: false,
+            media_grace_ms: 0,
+            ..Default::default()
+        });
+
+    let redacted = svc.process_burn_redactions().await.unwrap();
+
+    assert!(redacted.is_empty(), "a job cancelled after its event was redacted reports nothing");
+    let s = store.state.lock().expect("mutex poisoned");
+    assert!(s.burn_event_states.is_empty(), "an already-redacted event must never be downgraded to cancelled");
+    assert_eq!(s.log_burned_calls.len(), 1, "the missing audit log must be backfilled");
+    assert_eq!(s.redaction_jobs[0].state, "done", "the job must be finished so media purge can run");
+}
+
 #[test]
 fn rollout_config_falls_back_to_defaults() {
     let config = BurnRolloutConfig::from_config(&synapse_common::config::Config::default());

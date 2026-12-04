@@ -258,10 +258,12 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// 永久取消。只有能拿到「谁读过这条消息」才能做这项判断。
     async fn list_burn_readers(&self, event_id: &str) -> Result<Vec<String>, sqlx::Error>;
     /// Delete processed/dead-letter rows whose `delete_ts` is before
-    /// `cutoff_ts`. Returns the number of deleted rows.
+    /// `cutoff_ts`. Deletes at most one internal batch per call (B27); the
+    /// caller must keep calling until it returns 0.
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error>;
-    /// Delete burn log entries older than `cutoff_ts`. Returns the number of
-    /// deleted rows.
+    /// Delete burn log entries older than `cutoff_ts`. Deletes at most one
+    /// internal batch per call (B27); the caller must keep calling until it
+    /// returns 0.
     async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error>;
     /// See [`get_expired_burns`].
     /// Excludes dead-letter rows (`is_dead_letter = TRUE`).
@@ -400,8 +402,13 @@ pub trait BurnAfterReadStoreApi: Send + Sync {
     /// Requeue every `dry_run` job so it is redacted for real once dry-run is
     /// turned off. Returns the number of deferred jobs moved back to `queued`.
     async fn requeue_dry_run_redaction_jobs(&self, now_ms: i64) -> Result<u64, sqlx::Error>;
-    /// Delete terminal `burn_events` rows older than `cutoff_ts` that no longer
-    /// reference any media (B14). Returns the number of deleted rows.
+    /// Delete terminal `burn_events` rows older than `cutoff_ts`.
+    ///
+    /// `redacted` rows stay while any `burn_event_media` row remains — the media
+    /// purge pass needs them to locate the files. `sent` / `cancelled` /
+    /// `media_purged` rows are deleted together with their media bookkeeping
+    /// (B24); the files themselves stay referenced by the event graph. At most
+    /// `limit` rows per call.
     async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error>;
     /// Delete finished/failed redaction jobs older than `cutoff_ts` (B14).
     ///

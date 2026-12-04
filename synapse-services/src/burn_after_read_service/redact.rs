@@ -111,6 +111,55 @@ impl BurnAfterReadService {
                         room_id = %job.room_id,
                         "房间已不满足焚毁准入，取消待执行的撤回任务"
                     );
+                    // 撤回成功但日志/状态写失败时 job 会重排，下一轮可能已失格。
+                    // 此时事件**已经撤回**，绝不能把登记状态从 `redacted` 降级为
+                    // `cancelled`：媒体清理只认 `state='redacted'`，降级后媒体文件
+                    // 与其登记行会永久残留，并挡住 `burn_events` 的保留期清理。
+                    let registry_state = match self.storage.get_burn_event(&job.event_id).await {
+                        Ok(row) => row.map(|r| r.state),
+                        Err(e) => {
+                            // 读不到状态就不猜，转入重试，避免误降级。
+                            ::tracing::warn!(
+                                error = %e,
+                                event_id = %job.event_id,
+                                "读取焚毁登记状态失败，撤回任务转入重试"
+                            );
+                            record_redaction_metric("state_read_failure");
+                            if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
+                                ::tracing::error!(
+                                    error = %store_err,
+                                    job_id = job.id,
+                                    "Failed to record registry state read failure"
+                                );
+                            }
+                            continue;
+                        }
+                    };
+                    if matches!(registry_state.as_deref(), Some("redacted" | "media_purged")) {
+                        // 已撤回：只补写审计日志（撤回本身幂等），然后收尾。
+                        if let Err(e) = self.log_redaction_completed(&job).await {
+                            ::tracing::error!(
+                                error = %e,
+                                event_id = %job.event_id,
+                                job_id = job.id,
+                                "Event already redacted but the audit log is still missing; job will be retried"
+                            );
+                            record_redaction_metric("log_write_failure");
+                            if let Err(store_err) = self.storage.fail_redaction_job(job.id, &e.to_string()).await {
+                                ::tracing::error!(
+                                    error = %store_err,
+                                    job_id = job.id,
+                                    "Failed to record audit-log write failure"
+                                );
+                            }
+                            continue;
+                        }
+                        if let Err(e) = self.storage.finish_redaction_job(job.id).await {
+                            ::tracing::error!(error = %e, job_id = job.id, "Failed to finish redacted job");
+                        }
+                        record_redaction_metric("cancelled_after_redaction");
+                        continue;
+                    }
                     if let Err(e) = self.storage.set_burn_event_state(&job.event_id, "cancelled").await {
                         ::tracing::error!(
                             error = %e,

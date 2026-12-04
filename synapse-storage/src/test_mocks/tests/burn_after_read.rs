@@ -542,21 +542,21 @@ impl crate::burn_after_read::BurnAfterReadStoreApi for InMemoryBurnAfterReadStor
         }
         Ok(requeued)
     }
-
     async fn purge_burn_events(&self, cutoff_ts: i64, limit: i64) -> Result<u64, sqlx::Error> {
-        let media = self.media.read().await;
-        let mut registry = self.registry.write().await;
+        let (media, mut registry) = (self.media.read().await, self.registry.write().await);
         let victims: Vec<String> = registry
             .values()
             .filter(|row| {
                 row.created_at < cutoff_ts
                     && matches!(row.state.as_str(), "sent" | "redacted" | "media_purged" | "cancelled")
-                    && !media.iter().any(|m| m.event_id == row.event_id)
+                    && (row.state != "redacted" || !media.iter().any(|m| m.event_id == row.event_id))
             })
             .take(limit as usize)
             .map(|row| row.event_id.clone())
             .collect();
         registry.retain(|event_id, _| !victims.contains(event_id));
+        drop((registry, media));
+        self.media.write().await.retain(|m| !victims.contains(&m.event_id));
         Ok(victims.len() as u64)
     }
 

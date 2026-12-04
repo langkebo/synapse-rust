@@ -231,28 +231,42 @@ impl BurnAfterReadService {
         let event_cutoff = now - BURN_EVENT_RETENTION_MS;
         let job_cutoff = now - BURN_REDACTION_JOB_RETENTION_MS;
 
-        // 存储层按批删除；终态登记行与 job 这两步带 `LIMIT`，循环取批直到
-        // 取不满一批，既避免单条大 DELETE 长时间持锁，也保证积压能在一轮内
-        // 清完。批大小来自配置（B26），避免与服务层常量漂移。
-        //
-        // pending 行与审计日志的清理是单条 DELETE、没有 `LIMIT` 参数，
-        // 一次调用就会删干净，不能再包一层「直到清零」的循环。
+        // 四步都是分批 DELETE，避免小时级清理在积压时对大表长时间持锁。
+        // pending/log 的批大小固定在存储层的 `BURN_PURGE_BATCH`（5000），
+        // 登记行与 job 用配置的 `purge_batch`（B26）。每一步都必须循环取批，
+        // 否则一轮只能清一批、吞吐被钉死在批大小上（B27）。
         let purge_batch = self.rollout_config.purge_batch.max(1);
-        let purged_pending = self
-            .storage
-            .purge_processed_burns(pending_cutoff)
-            .await
-            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
 
-        let purged_log = self
-            .storage
-            .purge_burn_log(log_cutoff)
-            .await
-            .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
+        // pending/log 的接口不暴露批大小，只能以「返回 0」为终止条件。
+        let mut purged_pending = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_processed_burns(pending_cutoff)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge processed burns", e))?;
+            purged_pending += batch;
+            if batch == 0 {
+                break;
+            }
+        }
 
-        // B14：先清终态登记行，再清 job。`purge_burn_events` 只删无媒体引用的
-        // 终态行，`purge_redaction_jobs` 保留仍为 `redacted` 的事件对应 job，
-        // 因此顺序不会让媒体清理失去定位依据。
+        let mut purged_log = 0u64;
+        loop {
+            let batch = self
+                .storage
+                .purge_burn_log(log_cutoff)
+                .await
+                .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to purge burn log", e))?;
+            purged_log += batch;
+            if batch == 0 {
+                break;
+            }
+        }
+
+        // B14：先清终态登记行，再清 job。`purge_burn_events` 对 `redacted` 保留
+        // 媒体引用守卫（其余终态直接清行+媒体登记，B24），`purge_redaction_jobs`
+        // 保留仍为 `redacted` 的事件对应 job，因此顺序不会让媒体清理失去定位依据。
         let mut purged_events = 0u64;
         loop {
             let batch = self

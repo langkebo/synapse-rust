@@ -230,12 +230,14 @@ impl BurnAfterReadStoreApi for FakeBurnStore {
     async fn purge_processed_burns(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.purge_processed_calls.push(cutoff_ts);
-        Ok(s.purge_processed_result)
+        // 服务层以「返回 0」为终止条件循环取批（B27）；假实现只在首次调用
+        // 返回配置值，之后视为已清空，避免测试陷入死循环。
+        Ok(std::mem::take(&mut s.purge_processed_result))
     }
     async fn purge_burn_log(&self, cutoff_ts: i64) -> Result<u64, sqlx::Error> {
         let mut s = self.state.lock().expect("fake mutex poisoned");
         s.purge_log_calls.push(cutoff_ts);
-        Ok(s.purge_log_result)
+        Ok(std::mem::take(&mut s.purge_log_result))
     }
     async fn get_expired_burns(&self, _now_ms: i64) -> Result<Vec<BurnPendingRow>, sqlx::Error> {
         // B-07: emulate the storage layer's dead-letter filter. The

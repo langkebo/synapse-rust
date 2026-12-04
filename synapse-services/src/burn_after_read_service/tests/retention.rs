@@ -140,8 +140,9 @@ async fn purge_history_uses_the_retention_windows_as_cutoffs() {
     assert_eq!((pending, log, events, jobs), (4, 9, 2, 3), "the storage counts must be returned");
 
     let s = store.state.lock().expect("mutex poisoned");
-    assert_eq!(s.purge_processed_calls.len(), 1);
-    assert_eq!(s.purge_log_calls.len(), 1);
+    // B27：pending/log 必须循环到存储层返回 0，一轮内清完积压。
+    assert_eq!(s.purge_processed_calls.len(), 2, "drain pending in batches until it returns 0");
+    assert_eq!(s.purge_log_calls.len(), 2, "drain the audit log in batches until it returns 0");
     assert_eq!(s.purge_events_calls.len(), 1, "B14: terminal burn_events rows must be purged");
     assert_eq!(s.purge_jobs_calls.len(), 1, "B14: finished redaction jobs must be purged");
     let pending_cutoff = s.purge_processed_calls[0];
