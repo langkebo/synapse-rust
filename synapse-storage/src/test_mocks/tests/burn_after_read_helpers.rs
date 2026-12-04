@@ -3,8 +3,6 @@
 //! 行为与原先内联在 trait 实现里的代码完全一致；抽出来只为把
 //! `burn_after_read.rs` 控制在 file-size 棘轮（≤600 行）以内。
 
-#![cfg(feature = "burn-after-read")]
-
 use crate::burn_after_read::{
     BurnEventRegistryRow, BurnLogRow, BurnMediaRow, BurnPendingRow, BurnRedactionJobRow, BurnSettingsRow, BurnStatsRow,
 };
@@ -21,7 +19,7 @@ pub(super) fn user_stats(
 ) -> BurnStatsRow {
     let rank = |row: &BurnSettingsRow| (row.updated_ts.is_some(), row.updated_ts.unwrap_or(i64::MIN), row.created_ts);
     let mut latest_by_room: HashMap<&str, &BurnSettingsRow> = HashMap::new();
-    for ((uid, room_id), row) in settings.iter().filter(|((uid, _), _)| uid == user_id) {
+    for ((_, room_id), row) in settings.iter().filter(|((uid, _), _)| uid == user_id) {
         if latest_by_room.get(room_id.as_str()).is_none_or(|current| rank(current) < rank(row)) {
             latest_by_room.insert(room_id.as_str(), row);
         }
