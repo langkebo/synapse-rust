@@ -223,9 +223,9 @@ impl SyncService {
         let rooms_started = Instant::now();
         let include_leave = room_filter.and_then(|filter| filter.include_leave).unwrap_or(false);
         let room_memberships = self.member_storage.get_sync_rooms(user_id, include_leave).await?;
-        let room_sections =
-            Self::room_sections_from_memberships(&Self::filter_sync_rooms(room_memberships, room_filter));
-        let room_ids: Vec<String> = room_sections.keys().cloned().collect();
+        let filtered_memberships = Self::filter_sync_rooms(room_memberships, room_filter);
+        let room_sections = Self::room_sections_from_memberships(&filtered_memberships);
+        let room_ids = Self::ordered_room_ids(&filtered_memberships);
         let rooms_lookup_ms = rooms_started.elapsed().as_secs_f64() * 1000.0;
         self.observe_histogram("sync_rooms_lookup_duration_ms", rooms_lookup_ms);
 
@@ -514,6 +514,13 @@ impl SyncService {
                 true
             })
             .collect()
+    }
+
+    /// BUS-01：房间列表顺序必须来自存储层（`get_sync_rooms` 的
+    /// `ORDER BY updated_ts DESC NULLS LAST, room_id ASC`），不能从 `HashMap`
+    /// 的键迭代顺序重建——后者会打乱初始同步截断时的取舍。
+    pub(crate) fn ordered_room_ids(memberships: &[UserRoomMembership]) -> Vec<String> {
+        memberships.iter().map(|membership| membership.room_id.clone()).collect()
     }
 
     /// See [`room_sections_from_memberships`].

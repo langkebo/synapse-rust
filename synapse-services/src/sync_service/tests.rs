@@ -869,6 +869,22 @@ fn test_rooms_to_include_caps_initial_sync_only() {
     assert!(incremental.is_empty(), "the ceiling never applies to incremental syncs");
 }
 
+/// BUS-01：`get_sync_rooms` 已按 `updated_ts DESC, room_id ASC` 排好序；
+/// 构造 `room_ids` 时必须保留该顺序，否则初始同步截断的是随机子集。
+#[test]
+fn test_ordered_room_ids_preserves_membership_order() {
+    let memberships = vec![
+        UserRoomMembership { room_id: "!newest:localhost".to_string(), membership: "join".to_string() },
+        UserRoomMembership { room_id: "!middle:localhost".to_string(), membership: "join".to_string() },
+        UserRoomMembership { room_id: "!oldest:localhost".to_string(), membership: "join".to_string() },
+    ];
+
+    assert_eq!(
+        SyncService::ordered_room_ids(&memberships),
+        vec!["!newest:localhost", "!middle:localhost", "!oldest:localhost"]
+    );
+}
+
 #[test]
 fn test_filter_sync_rooms_respects_room_lists() {
     let memberships = vec![
