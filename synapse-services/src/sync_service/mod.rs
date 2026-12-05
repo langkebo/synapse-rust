@@ -443,7 +443,11 @@ impl SyncService {
     /// BUS-01：初始同步被房间上限截断时，返回未下发的房间数。
     /// 增量同步按“有变化才出现”过滤，上限不生效，因此恒为 0。
     pub(crate) fn initial_rooms_omitted(requested: usize, included: usize, is_incremental: bool) -> usize {
-        if is_incremental { 0 } else { requested.saturating_sub(included) }
+        if is_incremental {
+            0
+        } else {
+            requested.saturating_sub(included)
+        }
     }
 
     /// See [`rooms_to_include`].

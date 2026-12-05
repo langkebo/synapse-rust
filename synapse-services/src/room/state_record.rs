@@ -198,9 +198,10 @@ impl StateRecord<'_> {
     /// 让同一房间的状态记录维护在多个 Pod 之间也串行。事务不承载读写，只用于持锁，
     /// drop/rollback 时自动释放。
     async fn room_lock(&self, room_id: &str) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
-        self.state_groups.lock_room_maintenance(room_id).await.map_err(|error| {
-            ApiError::internal_with_cause("Failed to serialise room state-record maintenance", error)
-        })
+        self.state_groups
+            .lock_room_maintenance(room_id)
+            .await
+            .map_err(|error| ApiError::internal_with_cause("Failed to serialise room state-record maintenance", error))
     }
 
     /// Maintain the room's resolved-state record after `event_id` (a state event
