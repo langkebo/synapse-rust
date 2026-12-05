@@ -1,35 +1,7 @@
 use super::*;
 use synapse_storage::saml::SamlStorage;
 
-/// Signature stub for tests that exercise post-signature field validation.
-/// Production always uses the real `xml-sec` verifier.
-struct AcceptingSignatureVerifier;
-
-impl SamlSignatureVerifier for AcceptingSignatureVerifier {
-    fn verify(&self, _xml: &str, _idp_certificate: &[u8], _policy: SamlSignaturePolicy) -> Result<(), ServiceError> {
-        Ok(())
-    }
-
-    fn verify_element(
-        &self,
-        _xml: &str,
-        _element_id: &str,
-        _level: &str,
-        _idp_certificate: &[u8],
-    ) -> Result<(), ServiceError> {
-        Ok(())
-    }
-
-    fn verify_redirect(
-        &self,
-        _signed_query: &str,
-        _sig_alg: &str,
-        _signature: &[u8],
-        _idp_certificate: &[u8],
-    ) -> Result<(), ServiceError> {
-        Ok(())
-    }
-}
+use super::test_support::AcceptingSignatureVerifier;
 
 fn create_test_config() -> SamlConfig {
     SamlConfig {
@@ -81,6 +53,40 @@ fn create_test_service() -> SamlService {
     let storage = Arc::new(SamlStorage::new(&pool));
     SamlService::new(Arc::new(create_test_config()), storage, "localhost".to_string())
         .with_signature_verifier(Arc::new(AcceptingSignatureVerifier))
+}
+
+/// Builds a minimal SAML response for the post-signature validation tests.
+///
+/// Each test deviates from the valid baseline in exactly one field
+/// (`in_response_to` / `status` / `audience` / `recipient`), so keeping one
+/// builder means the XML shape is defined once instead of re-copied per case.
+fn response_xml(in_response_to: &str, status: &str, audience: &str, recipient: Option<&str>) -> String {
+    let subject = recipient.map_or_else(String::new, |recipient| {
+        format!(
+            r#"<saml:Subject>
+                        <saml:SubjectConfirmation>
+                            <saml:SubjectConfirmationData Recipient="{recipient}"/>
+                        </saml:SubjectConfirmation>
+                    </saml:Subject>"#
+        )
+    });
+    format!(
+        r#"<samlp:Response InResponseTo="{in_response_to}">
+                <samlp:Status>
+                    <samlp:StatusCode Value="{status}"/>
+                </samlp:Status>
+                <saml:Issuer>https://idp.example.com</saml:Issuer>
+                <saml:Assertion>
+                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
+                        <saml:AudienceRestriction>
+                            <saml:Audience>{audience}</saml:Audience>
+                        </saml:AudienceRestriction>
+                    </saml:Conditions>{subject}
+                </saml:Assertion>
+            </samlp:Response>"#,
+        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
+        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339()
+    )
 }
 
 #[test]
@@ -177,29 +183,7 @@ async fn test_validate_response_rejects_when_signature_unverifiable() {
     let service = SamlService::new(Arc::new(config), storage, "localhost".to_string());
 
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
-    );
+    let xml = response_xml("id_123", SAML_SUCCESS_STATUS, "https://matrix.example.com", Some(&acs_url));
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), &[]).unwrap_err();
     // All constraint checks (time window/audience/status/destination/recipient/issuer)
@@ -215,29 +199,7 @@ async fn test_validate_response_rejects_when_signature_unverifiable() {
 async fn test_validate_response_rejects_wrong_audience() {
     let service = create_test_service();
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://another.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
-    );
+    let xml = response_xml("id_123", SAML_SUCCESS_STATUS, "https://another.example.com", Some(&acs_url));
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("audience"));
@@ -247,29 +209,7 @@ async fn test_validate_response_rejects_wrong_audience() {
 async fn test_validate_response_rejects_mismatched_in_response_to() {
     let service = create_test_service();
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_actual">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
-    );
+    let xml = response_xml("id_actual", SAML_SUCCESS_STATUS, "https://matrix.example.com", Some(&acs_url));
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_expected"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("InResponseTo"));
@@ -281,29 +221,7 @@ async fn test_validate_response_rejects_missing_pending_request() {
     // the response must be rejected (replay / unsolicited response protection).
     let service = create_test_service();
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
-    );
+    let xml = response_xml("id_123", SAML_SUCCESS_STATUS, "https://matrix.example.com", Some(&acs_url));
 
     let error = service.validate_response("https://idp.example.com", &xml, None, b"dummy").unwrap_err();
     assert!(
@@ -317,28 +235,11 @@ async fn test_validate_response_rejects_missing_pending_request() {
 async fn test_validate_response_rejects_non_success_status() {
     let service = create_test_service();
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Responder"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
+    let xml = response_xml(
+        "id_123",
+        "urn:oasis:names:tc:SAML:2.0:status:Responder",
+        "https://matrix.example.com",
+        Some(&acs_url),
     );
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
@@ -373,27 +274,11 @@ async fn test_validate_response_rejects_mismatched_destination() {
 #[tokio::test]
 async fn test_validate_response_rejects_mismatched_recipient() {
     let service = create_test_service();
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="https://matrix.example.com/invalid"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339()
+    let xml = response_xml(
+        "id_123",
+        SAML_SUCCESS_STATUS,
+        "https://matrix.example.com",
+        Some("https://matrix.example.com/invalid"),
     );
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
@@ -418,29 +303,7 @@ async fn saml_requires_at_least_one_signature() {
 
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
     // XML response without any <Signature> or <ds:Signature> elements
-    let xml = format!(
-        r#"<samlp:Response InResponseTo="id_123">
-                <samlp:Status>
-                    <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-                </samlp:Status>
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Assertion>
-                    <saml:Conditions NotBefore="{}" NotOnOrAfter="{}">
-                        <saml:AudienceRestriction>
-                            <saml:Audience>https://matrix.example.com</saml:Audience>
-                        </saml:AudienceRestriction>
-                    </saml:Conditions>
-                    <saml:Subject>
-                        <saml:SubjectConfirmation>
-                            <saml:SubjectConfirmationData Recipient="{}"/>
-                        </saml:SubjectConfirmation>
-                    </saml:Subject>
-                </saml:Assertion>
-            </samlp:Response>"#,
-        (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-        acs_url
-    );
+    let xml = response_xml("id_123", SAML_SUCCESS_STATUS, "https://matrix.example.com", Some(&acs_url));
 
     let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), &[]).unwrap_err();
     assert!(error.to_string().contains("signature"), "Should reject unsigned SAML response; got: {}", error);

@@ -1029,6 +1029,10 @@ mod logout;
 // 再往里加测试就会让 `check_file_size_ratchet.py` 判红。`#[path]` 让测试留在同一模块树里
 // （`use super::*` 仍能访问私有项），但按**另一个文件**计行数。
 #[cfg(test)]
+#[path = "saml_service/test_support.rs"]
+mod test_support;
+
+#[cfg(test)]
 #[path = "saml_service/tests.rs"]
 mod tests;
 

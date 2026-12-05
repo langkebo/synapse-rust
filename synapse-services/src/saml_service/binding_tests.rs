@@ -15,8 +15,8 @@ use synapse_common::config::{SamlAttributeMapping, SamlConfig};
 use synapse_common::error::ApiError;
 use synapse_storage::saml::{CreateSamlUserMappingRequest, SamlStorage};
 
+use super::test_support::AcceptingSignatureVerifier;
 use super::*;
-use crate::error::ServiceError;
 
 const SERVER: &str = "matrix.example.com";
 const ISSUER: &str = "https://idp.example.com";
@@ -34,35 +34,6 @@ const METADATA_XML: &str = r#"<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2
     </KeyDescriptor>
   </IDPSSODescriptor>
 </EntityDescriptor>"#;
-
-/// Verifier stub: these tests are about identity resolution, not XML-DSig.
-struct AcceptingVerifier;
-
-impl SamlSignatureVerifier for AcceptingVerifier {
-    fn verify(&self, _xml: &str, _idp_certificate: &[u8], _policy: SamlSignaturePolicy) -> Result<(), ServiceError> {
-        Ok(())
-    }
-
-    fn verify_element(
-        &self,
-        _xml: &str,
-        _element_id: &str,
-        _level: &str,
-        _idp_certificate: &[u8],
-    ) -> Result<(), ServiceError> {
-        Ok(())
-    }
-
-    fn verify_redirect(
-        &self,
-        _signed_query: &str,
-        _sig_alg: &str,
-        _signature: &[u8],
-        _idp_certificate: &[u8],
-    ) -> Result<(), ServiceError> {
-        Ok(())
-    }
-}
 
 struct StubProvisioner {
     existing: Vec<String>,
@@ -150,7 +121,7 @@ async fn setup(
     let storage = Arc::new(SamlStorage::new(&pool));
     let provisioner = Arc::new(StubProvisioner { existing, created: Mutex::new(Vec::new()) });
     let service = SamlService::new(Arc::new(config), storage.clone(), SERVER.to_string())
-        .with_signature_verifier(Arc::new(AcceptingVerifier))
+        .with_signature_verifier(Arc::new(AcceptingSignatureVerifier))
         .with_user_provisioner(provisioner.clone());
     Some((service, storage, provisioner))
 }
