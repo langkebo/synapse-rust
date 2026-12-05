@@ -332,34 +332,31 @@ impl RoomStorage {
     }
 
     /// See [`get_room_stats_overview`].
+    ///
+    /// STO-13: 原先 6 条独立 `COUNT` —— 3 条是全表扫描（`events` ×2、
+    /// `room_memberships` ×1），单次管理端请求要串行往返 6 次。合并为**一条 SQL**
+    /// （标量子查询在同一快照下求值，PG 可自行并行/复用扫描）。语义与原先一致：
+    /// 每个计数都针对整库，`average_messages_per_room` 仍是整数除法。
     pub async fn get_room_stats_overview(&self) -> Result<serde_json::Value, sqlx::Error> {
-        let total_rooms: i64 =
-            sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM rooms"#).fetch_one(&*self.pool).await?;
-
-        let encrypted_rooms: i64 = sqlx::query_scalar!(
-            r#"SELECT COUNT(DISTINCT room_id) AS "count!" FROM events WHERE event_type = 'm.room.encryption' AND state_key IS NOT NULL AND room_id IN (SELECT room_id FROM rooms)"#
+        let active_since = current_timestamp_millis() - 7 * 24 * 60 * 60 * 1000;
+        let row = sqlx::query!(
+            r#"
+            SELECT
+                (SELECT COUNT(*) FROM rooms) AS "total_rooms!",
+                (SELECT COUNT(DISTINCT room_id) FROM events
+                  WHERE event_type = 'm.room.encryption' AND state_key IS NOT NULL
+                    AND room_id IN (SELECT room_id FROM rooms)) AS "encrypted_rooms!",
+                (SELECT COUNT(*) FROM rooms WHERE is_public = true) AS "public_rooms!",
+                (SELECT COUNT(*) FROM events WHERE event_type = 'm.room.message') AS "total_messages!",
+                (SELECT COUNT(*) FROM room_memberships) AS "total_members!",
+                (SELECT COUNT(DISTINCT room_id) FROM events WHERE origin_server_ts > $1) AS "active_rooms!"
+            "#,
+            active_since,
         )
         .fetch_one(&*self.pool)
         .await?;
-
-        let public_rooms: i64 = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM rooms WHERE is_public = true"#)
-            .fetch_one(&*self.pool)
-            .await?;
-
-        let total_messages: i64 =
-            sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM events WHERE event_type = 'm.room.message'"#)
-                .fetch_one(&*self.pool)
-                .await?;
-
-        let total_members: i64 =
-            sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM room_memberships"#).fetch_one(&*self.pool).await?;
-
-        let active_rooms: i64 = sqlx::query_scalar!(
-            r#"SELECT COUNT(DISTINCT room_id) AS "count!" FROM events WHERE origin_server_ts > $1"#,
-            current_timestamp_millis() - 7 * 24 * 60 * 60 * 1000
-        )
-        .fetch_one(&*self.pool)
-        .await?;
+        let (total_rooms, encrypted_rooms, public_rooms) = (row.total_rooms, row.encrypted_rooms, row.public_rooms);
+        let (total_messages, total_members, active_rooms) = (row.total_messages, row.total_members, row.active_rooms);
 
         Ok(json!({
             "total_rooms": total_rooms,
