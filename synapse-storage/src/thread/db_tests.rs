@@ -1608,10 +1608,9 @@ async fn test_get_thread_replies_cursor_follows_timestamp_not_event_id() {
     let ts = current_timestamp_millis();
     let earlier_but_lexicographically_larger = format!("zzz_reply_{suffix}");
     let later_but_lexicographically_smaller = format!("aaa_reply_{suffix}");
-    for (eid, reply_ts) in [
-        (earlier_but_lexicographically_larger.clone(), ts),
-        (later_but_lexicographically_smaller.clone(), ts + 1_000),
-    ] {
+    for (eid, reply_ts) in
+        [(earlier_but_lexicographically_larger.clone(), ts), (later_but_lexicographically_smaller.clone(), ts + 1_000)]
+    {
         storage
             .create_thread_reply(CreateThreadReplyParams {
                 room_id: room_id.clone(),

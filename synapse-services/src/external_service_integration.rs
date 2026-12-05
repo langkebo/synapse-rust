@@ -115,7 +115,7 @@ async fn ssrf_pinned_client(url: &str, timeout: Duration) -> Result<Client, ApiE
         resolved.map_err(|e| ApiError::bad_request(format!("Refusing unsafe external service URL: {e}")))?;
 
     synapse_common::http_client::pinned_client_for_url(url, &ips, timeout, true)
-        .map_err(|e| ApiError::internal_with_cause("Failed to build pinned HTTP client", e))
+        .map_err(|e| ApiError::internal_with_cause("Failed to build pinned HTTP client", std::io::Error::other(e)))
 }
 
 /// The `ExternalServiceIntegration` struct.
