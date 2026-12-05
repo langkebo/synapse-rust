@@ -148,6 +148,14 @@ pub struct ServerConfig {
     /// 是否允许用户注册
     pub enable_registration: bool,
 
+    /// 是否允许**访客注册**（`POST /_matrix/client/v3/register/guest`）。
+    ///
+    /// WEB-20：此前访客注册只受 [`Self::enable_registration`] 控制，只要开放普通注册
+    /// 就同时开放了访客注册，且访客令牌可用于写操作。访客注册默认**关闭**（`false`），
+    /// 需要时显式开启；开启后访客仍受写操作限制。
+    #[serde(default)]
+    pub allow_guest_registration: bool,
+
     /// 抑制"该用户名已被占用"这一类错误，用于切断账号枚举。
     ///
     /// 上游 Synapse 同名配置（`registration.inhibit_user_in_use_error`，**默认
@@ -163,7 +171,9 @@ pub struct ServerConfig {
     ///
     /// - `GET /register/available`（`auth_compat::check_username_availability`）：
     ///   开启后**不再查库**，直接回 `available: true` —— 该端点因此不再是成员
-    ///   存在性探针。
+    ///   存在性探针。WEB-28：即使本开关为 `false`，**匿名**调用也不再返回精确结果
+    ///   （同样回 `available: true`），只有已认证调用方才拿到真实可用性，避免未登录
+    ///   调用方枚举账号。
     /// - `POST /register`：本仓**没有**"开始注册"时的预检，`M_USER_IN_USE` 本来
     ///   就只来自完成时的 `INSERT`（`synapse-services/src/auth/register.rs`），
     ///   正是上游明确**不抑制**的那一种 ⇒ **无需改动**，两条默认值下行为一致。

@@ -366,6 +366,30 @@ pub trait EventReader: Send + Sync {
         user_id: &str,
         include_invites: bool,
     ) -> Result<Option<crate::event::MembershipBoundary>, sqlx::Error>;
+
+    /// BUS-17: batched [`Self::get_membership_boundary`] over many rooms that
+    /// share the same `include_invites` policy.
+    ///
+    /// The default implementation preserves per-room semantics for in-memory /
+    /// mock readers; the Postgres implementation overrides it with a single
+    /// query.
+    async fn get_membership_boundaries_batch(
+        &self,
+        room_ids: &[String],
+        user_id: &str,
+        include_invites: bool,
+    ) -> Result<HashMap<String, crate::event::MembershipBoundary>, sqlx::Error> {
+        let mut boundaries = HashMap::with_capacity(room_ids.len());
+        for room_id in room_ids {
+            if boundaries.contains_key(room_id) {
+                continue;
+            }
+            if let Some(boundary) = self.get_membership_boundary(room_id, user_id, include_invites).await? {
+                boundaries.insert(room_id.clone(), boundary);
+            }
+        }
+        Ok(boundaries)
+    }
 }
 
 // ── EventReader delegation impl for Postgres EventStorage ───────────────
@@ -707,5 +731,14 @@ impl crate::event::reader::EventReader for super::EventStorage {
         include_invites: bool,
     ) -> Result<Option<crate::event::MembershipBoundary>, sqlx::Error> {
         self.get_membership_boundary(room_id, user_id, include_invites).await
+    }
+
+    async fn get_membership_boundaries_batch(
+        &self,
+        room_ids: &[String],
+        user_id: &str,
+        include_invites: bool,
+    ) -> Result<HashMap<String, crate::event::MembershipBoundary>, sqlx::Error> {
+        self.get_membership_boundaries_batch(room_ids, user_id, include_invites).await
     }
 }

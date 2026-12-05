@@ -69,7 +69,7 @@ impl RelationsStoreApi for InMemoryRelationsStore {
         params: CreateRelationParams,
         _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<EventRelation, sqlx::Error> {
-        // In-memory mock: no-op transaction, just delegate to create_relation.
+        // mock-ignores-param: in-memory mock has no transaction; delegate to create_relation.
         // Real implementation uses the transaction for atomicity.
         self.create_relation(params).await
     }
@@ -268,6 +268,24 @@ impl RelationsStoreApi for InMemoryRelationsStore {
                 && r.relation_type == relation_type
                 && r.sender == sender
                 && !r.is_redacted
+        }))
+    }
+
+    async fn annotation_exists(
+        &self,
+        room_id: &str,
+        relates_to_event_id: &str,
+        sender: &str,
+        key: &str,
+    ) -> Result<bool, sqlx::Error> {
+        Ok(self.relations.read().await.iter().any(|r| {
+            r.room_id == room_id
+                && r.relates_to_event_id == relates_to_event_id
+                && r.relation_type == "m.annotation"
+                && r.sender == sender
+                && !r.is_redacted
+                && r.content.get("m.relates_to").and_then(|v| v.get("key")).and_then(serde_json::Value::as_str)
+                    == Some(key)
         }))
     }
 }

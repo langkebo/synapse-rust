@@ -5,9 +5,114 @@
 
 use config::Config as ConfigBuilder;
 use regex::Regex;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::Config;
+
+/// Top-level `Config` sections a legacy environment alias may target (INF-10).
+///
+/// Kept as an explicit allow-list instead of "whatever follows the prefix": the
+/// process also reads many `SYNAPSE_<SWITCH>` variables at runtime
+/// (`SYNAPSE_CONFIG_PATH`, `SYNAPSE_WORKER_ID`, `SYNAPSE_SKIP_DB_INIT`,
+/// `SYNAPSE_TEST_ALLOW_PUBLIC_SCHEMA_WIPE`, …). Those are **not** configuration
+/// and must never be reinterpreted as keys — `Config` denies unknown fields, so a
+/// mis-mapped switch would abort startup instead of being ignored.
+const ENV_ALIAS_SECTIONS: &[&str] = &[
+    "server",
+    "database",
+    "redis",
+    "logging",
+    "federation",
+    "security",
+    "search",
+    "rate_limit",
+    "admin_registration",
+    "worker",
+    "cors",
+    "smtp",
+    "sms",
+    "voip",
+    "push",
+    "url_preview",
+    "media",
+    "oidc",
+    "builtin_oidc",
+    "saml",
+    "retention",
+    "policy_server",
+    "mas",
+    "telemetry",
+    "prometheus",
+    "performance",
+    "task_scheduler",
+    "experimental",
+    "identity",
+    "translate",
+    "content_scanner",
+    "third_party_rules",
+];
+
+/// Map the legacy `SYNAPSE_<SECTION>__<KEY>` spelling (single underscore after the
+/// prefix) onto the canonical `SYNAPSE__<SECTION>__<KEY>` one (INF-10).
+///
+/// README and older deployment notes used `SYNAPSE_REDIS__HOST`, which the
+/// `config` crate silently ignored. Rather than accepting every `SYNAPSE_*`
+/// variable as a nested key (which would turn runtime switches into unknown
+/// config fields), only names that (a) carry a `__` nesting separator and
+/// (b) start with a known [`ENV_ALIAS_SECTIONS`] name are aliased. Returned keys
+/// have the `SYNAPSE` prefix stripped, ready for
+/// `config::Environment::separator("__")`. Empty values are skipped so an
+/// exported-but-blank variable does not override the file.
+fn single_underscore_env_aliases<I>(vars: I) -> HashMap<String, String>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let mut aliases = HashMap::new();
+    for (name, value) in vars {
+        // The canonical form is `SYNAPSE__…`; its remainder starts with `_`, so it
+        // never matches an allow-listed section and stays with the real source.
+        let Some(rest) = name.strip_prefix("SYNAPSE_") else { continue };
+        let Some((section, _)) = rest.split_once("__") else { continue };
+        if !ENV_ALIAS_SECTIONS.contains(&section.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        // Reject malformed nestings (`REDIS___HOST`, trailing `__`): they would
+        // produce a key with an empty `_`-prefixed segment, which `Config`'s
+        // `deny_unknown_fields` turns into a startup failure instead of an ignore.
+        if rest.split("__").any(|segment| segment.is_empty() || segment.starts_with('_')) {
+            continue;
+        }
+        if value.is_empty() {
+            continue;
+        }
+        aliases.insert(rest.to_string(), value);
+    }
+    aliases
+}
+
+/// Assemble the file + environment sources shared by [`Config::load`] and its tests.
+///
+/// The legacy alias source is added **before** the canonical one so
+/// `SYNAPSE__REDIS__HOST` always wins over `SYNAPSE_REDIS__HOST` when both are set.
+fn builder_with_env_sources(
+    file_source: impl config::Source + Send + Sync + 'static,
+) -> config::builder::ConfigBuilder<config::builder::DefaultState> {
+    let mut builder = ConfigBuilder::builder().add_source(file_source);
+
+    let aliases: HashMap<String, String> = single_underscore_env_aliases(
+        std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))),
+    );
+    if !aliases.is_empty() {
+        tracing::debug!(
+            count = aliases.len(),
+            "applying legacy single-underscore environment overrides (SYNAPSE_<SECTION>__<KEY>)"
+        );
+        builder = builder.add_source(config::Environment::default().separator("__").source(Some(aliases)));
+    }
+
+    builder.add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
+}
 
 impl Config {
     /// Load configuration from file (`SYNAPSE_CONFIG_PATH`) and environment overrides.
@@ -16,10 +121,7 @@ impl Config {
 
         tracing::info!("Loading configuration from: {}", config_path);
 
-        let config = ConfigBuilder::builder()
-            .add_source(config::File::with_name(&config_path))
-            .add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
-            .build()?;
+        let config = builder_with_env_sources(config::File::with_name(&config_path)).build()?;
 
         let mut config_values: Self = match config.clone().try_deserialize() {
             Ok(values) => values,
@@ -37,6 +139,10 @@ impl Config {
         );
 
         config_values.resolve_env_variables().map_err(|e| format!("Failed to resolve environment variables: {e}"))?;
+
+        // INF-03: development builds may auto-generate an ephemeral CSRF secret
+        // (with a WARN); production builds leave it unset so `validate` fails startup.
+        config_values.security.finalize_csrf_secret();
 
         config_values.validate().map_err(|e| format!("Configuration validation failed: {e}"))?;
 
@@ -334,7 +440,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_env_in_string_with;
+    use super::{builder_with_env_sources, resolve_env_in_string_with, single_underscore_env_aliases};
     use std::collections::HashMap;
     use std::env::VarError;
 
@@ -342,29 +448,25 @@ mod tests {
         |var: &str| map.get(var).map(|v| v.to_string()).ok_or(VarError::NotPresent)
     }
 
-    // ── 环境变量**覆盖**的拼写（README 曾写错）──────────────────────
+    // ── 环境变量**覆盖**的拼写（INF-10）────────────────────────────
 
-    /// §8.7 待核实项：README「环境变量（覆盖配置）」一节写的是
-    /// `SYNAPSE_REDIS__HOST` / `SYNAPSE_DATABASE__HOST`（`SYNAPSE` 后**单**下划线），
-    /// 而 `Config::load()` 用的是
-    /// `config::Environment::with_prefix("SYNAPSE").separator("__")`，
-    /// 代码注释里也一致写作 `SYNAPSE__REDIS__HOST`（**双**下划线）。
+    /// README 曾写 `SYNAPSE_REDIS__HOST`（`SYNAPSE` 后**单**下划线），而
+    /// `config::Environment` 只认 `SYNAPSE__REDIS__HOST`（**双**下划线）。
     ///
-    /// 两种拼写只能有一个生效；按 README 配而实际不生效 = 运维静默地被骗。
-    /// 本用例把事实钉死（只断言 config 层的键映射，不反序列化整份 `Config`，
-    /// 避免被无关字段的必填性干扰）。
+    /// INF-10 的处理：保留双下划线为规范写法，同时把单下划线形式当作别名
+    /// （见 [`single_underscore_env_aliases`]），两者都生效；同时设置时规范写法优先。
+    /// 本用例断言真实装配路径（[`builder_with_env_sources`]），不反序列化整份
+    /// `Config`，避免被无关字段的必填性干扰。
     #[test]
-    fn env_override_needs_a_double_underscore_after_the_prefix() {
+    fn env_override_accepts_both_separators_after_the_prefix() {
         let yaml = "redis:\n  host: from-file\n  port: 6379\n";
         let build = || {
-            config::Config::builder()
-                .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
-                .add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
+            builder_with_env_sources(config::File::from_str(yaml, config::FileFormat::Yaml))
                 .build()
                 .expect("config build")
         };
 
-        // 场景 A：双下划线（与 loader.rs 一致）—— 必须生效。
+        // 场景 A：双下划线（规范写法）—— 必须生效。
         crate::config::test_env::set("SYNAPSE__REDIS__HOST", "double-underscore");
         assert_eq!(
             build().get_string("redis.host").expect("redis.host"),
@@ -373,14 +475,57 @@ mod tests {
         );
         crate::config::test_env::remove("SYNAPSE__REDIS__HOST");
 
-        // 场景 B：单下划线（README 的写法）—— 不生效，值仍是配置文件里的。
+        // 场景 B：单下划线（README 的旧写法）—— 作为别名生效。
         crate::config::test_env::set("SYNAPSE_REDIS__HOST", "single-underscore");
         assert_eq!(
             build().get_string("redis.host").expect("redis.host"),
-            "from-file",
-            "`SYNAPSE_REDIS__HOST`（单下划线）**不生效** —— README 必须改成双下划线拼写"
+            "single-underscore",
+            "`SYNAPSE_REDIS__HOST`（前缀后单下划线）必须作为别名生效"
         );
         crate::config::test_env::remove("SYNAPSE_REDIS__HOST");
+
+        // 场景 C：两者同时设置 —— 规范写法优先。
+        crate::config::test_env::set("SYNAPSE_REDIS__HOST", "single-underscore");
+        crate::config::test_env::set("SYNAPSE__REDIS__HOST", "double-underscore");
+        assert_eq!(
+            build().get_string("redis.host").expect("redis.host"),
+            "double-underscore",
+            "同时设置时 `SYNAPSE__REDIS__HOST` 必须覆盖别名"
+        );
+        crate::config::test_env::remove("SYNAPSE__REDIS__HOST");
+        crate::config::test_env::remove("SYNAPSE_REDIS__HOST");
+    }
+
+    /// 运行时开关（`SYNAPSE_` 后单下划线、**没有** `__` 分隔层级）不能被当成
+    /// 配置别名 —— 否则 `Config` 的 `deny_unknown_fields` 会让启动失败。
+    #[test]
+    fn single_underscore_aliases_ignore_runtime_switches() {
+        let vars = vec![
+            ("SYNAPSE_CONFIG_PATH".to_string(), "./homeserver.yaml".to_string()),
+            ("SYNAPSE_WORKER_ID".to_string(), "worker-1".to_string()),
+            ("SYNAPSE_SKIP_DB_INIT".to_string(), "1".to_string()),
+        ];
+        assert!(single_underscore_env_aliases(vars).is_empty());
+    }
+
+    /// 只有 `__` 嵌套 + 已知顶层 section 才被别名化；未知 section 与非 Unicode
+    /// 之外的杂项一律忽略，避免把拼错的名字变成启动期错误。
+    #[test]
+    fn single_underscore_aliases_only_map_known_sections() {
+        let vars = vec![
+            ("SYNAPSE_REDIS__HOST".to_string(), "legacy".to_string()),
+            ("SYNAPSE_ADMIN_REGISTRATION__SHARED_SECRET".to_string(), "s3cret".to_string()),
+            ("SYNAPSE_FOO__BAR".to_string(), "ignored".to_string()),
+            ("SYNAPSE_REDIS___HOST".to_string(), "malformed".to_string()),
+            ("SYNAPSE_REDIS__PASSWORD".to_string(), String::new()),
+        ];
+        let aliases = single_underscore_env_aliases(vars);
+
+        assert_eq!(aliases.get("REDIS__HOST").map(String::as_str), Some("legacy"));
+        assert_eq!(aliases.get("ADMIN_REGISTRATION__SHARED_SECRET").map(String::as_str), Some("s3cret"));
+        assert!(!aliases.contains_key("FOO__BAR"), "未知顶层 section 不能被别名化");
+        assert!(!aliases.contains_key("REDIS___HOST"), "畸形分隔符（三下划线）必须忽略");
+        assert!(!aliases.contains_key("REDIS__PASSWORD"), "空值不能覆盖配置文件");
     }
 
     // ── C9: 部署侧用 env 覆盖 bool（管理员 MFA）──────────────────────

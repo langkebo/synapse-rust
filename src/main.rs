@@ -25,7 +25,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Unknown panic".to_string()
         };
         eprintln!("PANIC at {location}: {message}");
-        eprintln!("Backtrace: {:?}", std::backtrace::Backtrace::capture());
+        // INF-11：backtrace 只在运维显式打开 `RUST_BACKTRACE`（非空且非 "0"）时打印。
+        // 默认只保留位置与消息，避免把内部路径/调用栈无条件刷进生产日志。
+        let backtrace_enabled = std::env::var("RUST_BACKTRACE").is_ok_and(|value| !value.is_empty() && value != "0");
+        if backtrace_enabled {
+            eprintln!("Backtrace: {:?}", std::backtrace::Backtrace::capture());
+        }
     }));
 
     // 0. Offline checks that must not depend on a running server. `--validate-topology`

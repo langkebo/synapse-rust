@@ -286,7 +286,7 @@ impl AuditEventStoreApi for AuditEventStorage {
     }
 }
 
-async fn insert_audit_event<'e, E>(
+pub(crate) async fn insert_audit_event<'e, E>(
     executor: E,
     event_id: &str,
     created_ts: i64,

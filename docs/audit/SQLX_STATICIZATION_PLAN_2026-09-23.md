@@ -2177,7 +2177,10 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1449
+SQLX_CACHE_ENTRIES=1446
+<!-- 2026-12-05（整改复核）: SQLX_CACHE_ENTRIES 1449 → 1446：STO-09 的 schema 健康检查
+     `check_missing_constraints` / `check_nullable_core_columns` 实为运行时 `sqlx::query`
+     （非 `query!` 宏），不产生 `.sqlx` 缓存条目；此前按 +2 计数有误，现按磁盘实测对齐。 -->
 <!-- 2026-12-05（审计整改 STO-09）: SQLX_CACHE_ENTRIES 1447 → 1449（净 +2）：
      schema 健康检查新增 `check_missing_constraints`（`pg_constraint` 差集）与
      `check_nullable_core_columns`（`information_schema` LEFT JOIN）两条静态查询；

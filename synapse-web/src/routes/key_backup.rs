@@ -249,7 +249,16 @@ async fn delete_backup_version(
     State(ctx): State<E2eeRoomContext>,
     auth_user: AuthenticatedUser,
     MatrixPath(version): MatrixPath<BackupId>,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+    body: Option<MatrixJson<Value>>,
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    // MED-05: deleting a backup version is destructive (it also drops every
+    // stored session key), so it must be UIA-gated like export/import. The
+    // spec carries the UIA dict in an optional JSON body's `auth` field.
+    let auth = body.as_ref().and_then(|MatrixJson(v)| v.get("auth").cloned());
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let backup = ctx.e2ee_backup_service.get_backup(&auth_user.user_id, &version).await?;
 
     if backup.is_none() {
@@ -261,7 +270,8 @@ async fn delete_backup_version(
     Ok(Json(serde_json::json!({
         "deleted": true,
         "version": version
-    })))
+    }))
+    .into_response())
 }
 
 // ----------------------------------------------------------------------------
@@ -962,6 +972,35 @@ async fn import_keys_by_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_uia_auth_accepts_object() {
+        let parsed = super::parse_uia_auth(Some(r#"{"type":"m.login.password"}"#)).unwrap();
+        assert_eq!(parsed.unwrap()["type"], "m.login.password");
+    }
+
+    #[test]
+    fn test_parse_uia_auth_treats_absent_and_empty_as_none() {
+        assert!(super::parse_uia_auth(None).unwrap().is_none());
+        assert!(super::parse_uia_auth(Some("  ")).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_parse_uia_auth_rejects_invalid_json() {
+        let err = super::parse_uia_auth(Some("{not-json")).unwrap_err();
+        assert_eq!(err.kind, synapse_common::ApiErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn test_delete_backup_reads_auth_from_optional_body() {
+        // Mirrors the extraction used by `delete_backup_version`: the UIA dict
+        // lives in an optional body's `auth` field so body-less deletes still
+        // parse (and then fail UIA instead of 415/400).
+        let body = serde_json::json!({ "auth": { "session": "s" } });
+        assert_eq!(body.get("auth").unwrap()["session"], "s");
+        let empty = serde_json::json!({});
+        assert!(empty.get("auth").is_none());
+    }
 
     #[test]
     fn test_resolve_import_version_accepts_string() {

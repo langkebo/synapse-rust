@@ -207,11 +207,37 @@ pub trait MemberStoreApi: Send + Sync {
     /// See [`ban_member`].
     async fn ban_member(&self, room_id: &str, user_id: &str, banned_by: &str) -> Result<(), sqlx::Error>;
 
+    /// See [`ban_member_in_tx`].
+    async fn ban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        banned_by: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error>;
+
     /// See [`unban_member`].
     async fn unban_member(&self, room_id: &str, user_id: &str) -> Result<(), sqlx::Error>;
 
+    /// See [`unban_member_in_tx`].
+    async fn unban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error>;
+
     /// See [`set_ban_reason`].
     async fn set_ban_reason(&self, room_id: &str, user_id: &str, reason: Option<&str>) -> Result<(), sqlx::Error>;
+
+    /// See [`set_ban_reason_in_tx`].
+    async fn set_ban_reason_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        reason: Option<&str>,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error>;
 
     /// See [`force_leave_membership`].
     async fn force_leave_membership(&self, room_id: &str, user_id: &str, now: i64) -> Result<(), sqlx::Error>;
@@ -434,12 +460,41 @@ impl MemberStoreApi for super::RoomMemberStorage {
         self.ban_member(room_id, user_id, banned_by).await
     }
 
+    async fn ban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        banned_by: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        self.ban_member_in_tx(room_id, user_id, banned_by, tx).await
+    }
+
     async fn unban_member(&self, room_id: &str, user_id: &str) -> Result<(), sqlx::Error> {
         self.unban_member(room_id, user_id).await
     }
 
+    async fn unban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        self.unban_member_in_tx(room_id, user_id, tx).await
+    }
+
     async fn set_ban_reason(&self, room_id: &str, user_id: &str, reason: Option<&str>) -> Result<(), sqlx::Error> {
         self.set_ban_reason(room_id, user_id, reason).await
+    }
+
+    async fn set_ban_reason_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        reason: Option<&str>,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        self.set_ban_reason_in_tx(room_id, user_id, reason, tx).await
     }
 
     async fn force_leave_membership(&self, room_id: &str, user_id: &str, now: i64) -> Result<(), sqlx::Error> {

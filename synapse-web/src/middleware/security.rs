@@ -12,21 +12,27 @@ use tracing::Instrument;
 pub async fn security_headers_middleware(request: Request<Body>, next: axum::middleware::Next) -> Response {
     let mut response = next.run(request).await;
 
-    response.headers_mut().insert(
-        "Content-Security-Policy",
-        HeaderValue::from_static(
-            "default-src 'none'; \
-             script-src 'self' 'wasm-unsafe-eval'; \
-             style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data: blob: mxc: https:; \
-             media-src 'self' mxc: https:; \
-             connect-src 'self' https: wss: ws:; \
-             frame-src https:; \
-             object-src 'none'; \
-             base-uri 'self'; \
-             form-action 'self'",
-        ),
-    );
+    // Keep a handler-provided (and typically stricter) policy intact instead of
+    // overwriting it — media download handlers set `default-src 'none'`, which
+    // this middleware must not loosen.
+    response.headers_mut().entry("Content-Security-Policy").or_insert(HeaderValue::from_static(
+        "default-src 'none'; \
+         script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob: mxc: https:; \
+         media-src 'self' mxc: https:; \
+         connect-src 'self' https: wss: ws:; \
+         frame-src https:; \
+         frame-ancestors 'none'; \
+         object-src 'none'; \
+         base-uri 'self'; \
+         form-action 'self'",
+    ));
+
+    // WEB-11: anti-framing. `frame-ancestors 'none'` above stops modern browsers
+    // from embedding responses in a frame; `X-Frame-Options: DENY` covers older
+    // ones that predate CSP level 2.
+    response.headers_mut().insert("X-Frame-Options", HeaderValue::from_static("DENY"));
 
     response.headers_mut().insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
 
@@ -233,6 +239,30 @@ mod tests {
         assert_eq!(parse_timeout_query_secs(Some("timeout=30001")), Some(31));
         assert_eq!(parse_timeout_query_secs(Some("timeout=abc")), None);
         assert_eq!(parse_timeout_query_secs(None), None);
+    }
+
+    // WEB-11: every response must be un-framable. `frame-ancestors 'none'` for
+    // CSP-aware browsers, `X-Frame-Options: DENY` for legacy ones.
+    #[tokio::test]
+    async fn test_security_headers_include_anti_framing() {
+        async fn ok_handler() -> StatusCode {
+            StatusCode::OK
+        }
+
+        let app = Router::new().route("/any", get(ok_handler)).layer(middleware::from_fn(security_headers_middleware));
+
+        let request = Request::builder()
+            .method(axum::http::Method::GET)
+            .uri("/any")
+            .body(Body::empty())
+            .expect("request should build");
+
+        let response = app.oneshot(request).await.expect("request should succeed");
+        let headers = response.headers();
+
+        assert_eq!(headers.get("X-Frame-Options").and_then(|v| v.to_str().ok()), Some("DENY"));
+        let csp = headers.get("Content-Security-Policy").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        assert!(csp.contains("frame-ancestors 'none'"), "CSP missing frame-ancestors: {csp}");
     }
 
     // ISSUE-07: body limit 层产生的裸 413（text/plain）必须被改写为

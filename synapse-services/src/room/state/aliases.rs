@@ -97,12 +97,11 @@ impl RoomStateService {
     }
 
     /// See [`get_public_rooms`].
+    ///
+    /// BUS-25: 统一委托给 [`Self::get_public_rooms_paginated`]（同一存储查询），
+    /// 不再保留一套并行的「无分页」实现，避免两套逻辑各自演化。
     pub async fn get_public_rooms(&self, limit: i64) -> ApiResult<serde_json::Value> {
-        let rooms = self
-            .room_storage
-            .get_public_rooms(limit)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get public rooms", e))?;
+        let rooms = self.get_public_rooms_paginated(limit, None, None, None, false).await?;
 
         let room_list: Vec<serde_json::Value> = rooms
             .iter()

@@ -39,20 +39,26 @@ const FINAL_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Collect the worker's current load metrics from sources that actually exist.
 ///
-/// `queue_length` is the Redis task queue's pending-work count — a real source
-/// visible to the worker process. Every other field is `None` on purpose:
+/// `queue_length` is the Redis task queue's pending-work count and
+/// `active_connections` is the number of consumers currently connected to the
+/// worker group — both are real sources visible to the worker process (INF-09).
+/// The remaining fields are `None` on purpose because they have no cheap in-process
+/// source today:
 ///
-/// * `cpu_usage` / `memory_usage` need a real system collector (separate step);
-///   this change must not add `sysinfo`/`procfs`, so nothing is invented.
-/// * `active_connections` / `requests_per_second` / `average_latency_ms` are not
-///   tracked anywhere in the worker process today.
+/// * `cpu_usage` / `memory_usage` need a real system collector (e.g.
+///   `sysinfo`/`procfs`/`getrusage`); this change must not add a new dependency, so
+///   nothing is invented. They are left `null` rather than faked as `0`.
+/// * `requests_per_second` / `average_latency_ms` are not tracked anywhere in the
+///   worker process today.
 ///
-/// The input is a parameter (not a global) so the mapping is trivially testable.
-pub fn collect_load_stats(queue_length: Option<u64>) -> WorkerLoadStatsUpdate {
+/// The inputs are parameters (not globals) so the mapping is trivially testable.
+pub fn collect_load_stats(queue_length: Option<u64>, active_connections: Option<u64>) -> WorkerLoadStatsUpdate {
     WorkerLoadStatsUpdate {
         cpu_usage: None,
         memory_usage: None,
-        active_connections: None,
+        // A value that does not fit `INTEGER` is reported as "unknown" rather than
+        // truncated — `worker_statistics.active_connections` is an i32.
+        active_connections: active_connections.and_then(|n| i32::try_from(n).ok()),
         requests_per_second: None,
         average_latency_ms: None,
         // A queue depth that does not fit `INTEGER` is reported as "unknown"
@@ -350,23 +356,31 @@ mod tests {
 
     #[test]
     fn collect_load_stats_maps_queue_length_to_queue_depth() {
-        let stats = collect_load_stats(Some(42));
+        let stats = collect_load_stats(Some(42), None);
 
         assert_eq!(stats.queue_depth, Some(42));
     }
 
     #[test]
+    fn collect_load_stats_maps_active_connections() {
+        let stats = collect_load_stats(Some(1), Some(3));
+
+        assert_eq!(stats.active_connections, Some(3));
+    }
+
+    #[test]
     fn collect_load_stats_without_a_source_reports_no_queue_depth() {
-        let stats = collect_load_stats(None);
+        let stats = collect_load_stats(None, None);
 
         assert_eq!(stats.queue_depth, None, "a missing queue source must not be faked as 0");
+        assert_eq!(stats.active_connections, None);
     }
 
     #[test]
     fn collect_load_stats_leaves_cpu_and_memory_unset() {
-        // S4 deliberately has no system collector; CPU/memory must stay NULL
-        // until a real collector (separate step) supplies them.
-        let stats = collect_load_stats(Some(7));
+        // No system collector exists in-process; CPU/memory must stay NULL until a
+        // real collector supplies them — they must never be faked as 0.
+        let stats = collect_load_stats(Some(7), Some(2));
 
         assert_eq!(stats.cpu_usage, None);
         assert_eq!(stats.memory_usage, None);
@@ -374,25 +388,32 @@ mod tests {
 
     #[test]
     fn collect_load_stats_leaves_untracked_metrics_unset() {
-        let stats = collect_load_stats(Some(7));
+        let stats = collect_load_stats(Some(7), Some(2));
 
-        assert_eq!(stats.active_connections, None);
         assert_eq!(stats.requests_per_second, None);
         assert_eq!(stats.average_latency_ms, None);
     }
 
     #[test]
     fn collect_load_stats_reports_unknown_when_queue_length_overflows_i32() {
-        let stats = collect_load_stats(Some(i32::MAX as u64 + 1));
+        let stats = collect_load_stats(Some(i32::MAX as u64 + 1), None);
 
         assert_eq!(stats.queue_depth, None);
     }
 
     #[test]
+    fn collect_load_stats_reports_unknown_when_active_connections_overflows_i32() {
+        let stats = collect_load_stats(None, Some(i32::MAX as u64 + 1));
+
+        assert_eq!(stats.active_connections, None);
+    }
+
+    #[test]
     fn collect_load_stats_accepts_i32_max() {
-        let stats = collect_load_stats(Some(i32::MAX as u64));
+        let stats = collect_load_stats(Some(i32::MAX as u64), Some(i32::MAX as u64));
 
         assert_eq!(stats.queue_depth, Some(i32::MAX));
+        assert_eq!(stats.active_connections, Some(i32::MAX));
     }
 
     #[test]

@@ -117,12 +117,14 @@ pub fn create_user_router() -> Router<crate::routes::AppState> {
 
 #[axum::debug_handler]
 async fn evict_user(
-    _admin: AdminUser,
+    admin: AdminUser,
     State(ctx): State<AdminContext>,
     MatrixPath(user_id): MatrixPath<UserId>,
 ) -> Result<Json<Value>, ApiError> {
     let user_id = user_id.as_str();
     let user = resolve_user(&ctx, user_id).await?;
+    // WEB-15: evicting a super-admin from all rooms is a disruptive privilege action.
+    ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
     let eviction = ctx.admin_user_service.evict_user_from_joined_rooms(&user.user_id).await?;
     let failures: Vec<Value> = eviction
         .failures
@@ -601,6 +603,9 @@ pub async fn delete_user_device_admin(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let user = resolve_user(&ctx, &user_id).await?;
+    // WEB-15: revoking a super-admin's device (e.g. logging them out / dropping
+    // their E2EE identity) must be restricted to a super-admin.
+    ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
     let rows = ctx.token_auth.revoke_device(&user.user_id, device_id.as_str()).await?;
 
     if rows == 0 {

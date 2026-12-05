@@ -66,4 +66,14 @@ impl RelationsStoreApi for RelationsStorage {
     ) -> Result<bool, sqlx::Error> {
         self.relation_exists(room_id, relates_to_event_id, relation_type, sender).await
     }
+
+    async fn annotation_exists(
+        &self,
+        room_id: &str,
+        relates_to_event_id: &str,
+        sender: &str,
+        key: &str,
+    ) -> Result<bool, sqlx::Error> {
+        self.annotation_exists(room_id, relates_to_event_id, sender, key).await
+    }
 }

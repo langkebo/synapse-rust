@@ -2,10 +2,10 @@ use super::RoomSummaryService;
 use crate::auth::RoomAuth;
 use crate::common::error::{ApiError, ApiResult};
 use crate::policy_service::PolicyService;
-use futures::StreamExt;
 use futures::stream;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
@@ -23,10 +23,10 @@ use super::messaging::service::{MessagingService, MessagingServiceConfig};
 use super::state::service::{RoomStateService, RoomStateServiceConfig};
 use super::state_record::ResolutionCache;
 pub use synapse_storage::room::{
-    RoomSearchCursor, RoomSearchOrder, decode_room_search_cursor, encode_room_search_cursor,
+    decode_room_search_cursor, encode_room_search_cursor, RoomSearchCursor, RoomSearchOrder,
 };
 pub use synapse_storage::room_tag::RoomTag;
-pub use synapse_storage::sticky_event::{MAX_STICKY_DURATION_MS, STICKY_TTL_UNSIGNED_FIELD, StickyEvent};
+pub use synapse_storage::sticky_event::{StickyEvent, MAX_STICKY_DURATION_MS, STICKY_TTL_UNSIGNED_FIELD};
 
 /// The `CreateRoomConfig` struct.
 ///

@@ -14,6 +14,7 @@ use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::SessionId;
 use crate::routes::AppState;
+use crate::utils::ip::{effective_client_ip, PeerAddr};
 use axum::{
     body::Body,
     extract::State,
@@ -53,6 +54,7 @@ fn build_rendezvous_url(ctx: &AuthContext, session_id: &str) -> String {
 /// Response: `{"url": "..."}` + **ETag/Expires/Last-Modified/Cache-Control/Pragma** headers
 async fn create_session(
     State(ctx): State<AuthContext>,
+    peer: PeerAddr,
     headers: HeaderMap,
     body: String,
 ) -> Result<Response, ApiError> {
@@ -70,7 +72,20 @@ async fn create_session(
         return Err(ApiError::too_large("Payload exceeds maximum size of 4KB".to_string()));
     }
 
-    let (session_id, etag, created_ts, expires_at) = ctx.rendezvous_service.create_msc4108(&body).await?;
+    // The endpoint is unauthenticated, so bucket the create by client IP. The
+    // attribution follows the same rules as the rate limiter and login lockout
+    // (`effective_client_ip`), which makes a spoofed `X-Forwarded-For` useless
+    // unless the deployment opted into trusting it.
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+
+    let (session_id, etag, created_ts, expires_at) = ctx.rendezvous_service.create_msc4108(&body, &client_ip).await?;
 
     let url = build_rendezvous_url(&ctx, &session_id);
     let expires_http_date = http_date_from_millis(expires_at);

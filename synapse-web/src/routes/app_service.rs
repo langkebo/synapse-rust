@@ -2,19 +2,19 @@ use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use axum::{
-    Json, Router,
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{any, delete, get, post, put},
+    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::routes::MatrixJson;
 use crate::routes::extractors::UserId;
 use crate::routes::response_helpers::{created_json_from, empty_json, json_from, json_vec_from, require_found};
 use crate::routes::validators::validate_as_id;
+use crate::routes::MatrixJson;
 use crate::routes::{AdminUser, AppState, AuthenticatedUser};
 use synapse_common::ApiError;
 use synapse_services::application_service::{ApplicationService, UpdateApplicationServiceRequest};
@@ -406,6 +406,38 @@ pub(crate) fn is_hop_by_hop_header(name: &str) -> bool {
     )
 }
 
+/// MED-09: rebuild a wildcard path into a safe relative URL path.
+///
+/// The inbound wildcard is attacker-controlled. Rejecting `.`/`..` segments
+/// stops `reqwest`'s URL normalisation from climbing out of the registered AS
+/// base URL; dropping empty segments removes `//`; and percent-encoding each
+/// segment (after axum already decoded it) prevents CRLF/`?`/`#`/absolute-URL
+/// injection from changing the authority or query.
+fn sanitize_proxy_path(path: &str) -> Result<String, ApiError> {
+    let mut segments = Vec::new();
+    for segment in path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return Err(ApiError::invalid_param("Proxy path must not contain '.' or '..' segments"));
+        }
+        if segment.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(ApiError::invalid_param("Proxy path contains invalid characters"));
+        }
+        segments.push(urlencoding::encode(segment).into_owned());
+    }
+    Ok(segments.join("/"))
+}
+
+/// MED-09: request headers worth forwarding to an application service.
+///
+/// Everything else (including the hop-by-hop set and `Host`) is dropped: the
+/// target host is the registered AS URL, not the homeserver the caller reached.
+fn is_forwardable_request_header(name: &str) -> bool {
+    matches!(name, "authorization" | "content-type" | "accept" | "content-encoding" | "user-agent")
+}
+
 /// MSC4512: Proxy a request to the Application Service.
 ///
 /// Validates the AS registration, authenticates with the AS `hs_token` (supplied
@@ -457,18 +489,19 @@ pub async fn proxy_to_as(
             "Application service is registered with `url: null` and has no endpoint to proxy to",
         ));
     };
-    let target_url = format!("{}/_matrix/app/v1/{}", base_url.trim_end_matches('/'), path);
+    let safe_path = sanitize_proxy_path(&path)?;
+    let target_url = format!("{}/_matrix/app/v1/{}", base_url.trim_end_matches('/'), safe_path);
 
     // Forward the request through the process-wide pooled client (audit F-1):
     // a fresh `reqwest::Client` per request would drop connection reuse and the
     // configured connect/total timeouts.
     let mut req_builder = synapse_common::http_client::default_client().request(method, &target_url);
 
-    // Relay the caller's headers, minus the hop-by-hop set. `Content-Type` is
+    // Only relay an allow-list of end-to-end headers. `Content-Type` is
     // forwarded verbatim rather than forced to JSON: the AS API namespace also
     // carries non-JSON bodies, and forcing it duplicated the header.
     for (key, value) in headers.iter() {
-        if !is_hop_by_hop_header(key.as_str()) {
+        if is_forwardable_request_header(key.as_str()) {
             req_builder = req_builder.header(key, value);
         }
     }

@@ -37,6 +37,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use futures::StreamExt;
 use serde_json::{json, Map, Value};
 use synapse_common::ApiError;
 use synapse_services::application_service::proxy::{
@@ -59,6 +60,11 @@ const USER_IDENTIFIER_HEADER: &str = "x-matrix-user-identifier";
 /// Header carrying the verified server-server origin to the application
 /// service (MSC4512).
 const ORIGIN_HEADER: &str = "x-matrix-origin";
+
+/// MED-10: upper bound on how much of an upstream response is buffered before
+/// it is relayed. An application service is a potentially untrusted peer, so a
+/// malicious or buggy one must not be able to exhaust homeserver memory.
+const MAX_PROXY_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 
 /// The `M_UNRECOGNIZED` 404 used for every path that is not a live proxied
 /// request — including a disabled proxy feature, an unclaimed prefix, and a
@@ -175,17 +181,31 @@ async fn forward_proxied_request(
         }
     };
 
+    // MED-10: reject early when the upstream declares an oversized body.
+    if response.content_length().is_some_and(|length| length > MAX_PROXY_RESPONSE_BYTES as u64) {
+        return proxy_response_too_large();
+    }
+
     let status = response.status();
     let response_headers = response.headers().clone();
-    // `bytes()` rather than `text()`: the proxied surface is generic and may
-    // carry non-UTF-8 payloads.
-    let response_body = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return ApiError::internal_with_cause("Failed to read application service response body", error)
-                .into_response();
+    // Stream rather than `bytes()`: the proxied surface is generic and may carry
+    // non-UTF-8 payloads, and chunked responses must be capped while reading.
+    let mut body_stream = response.bytes_stream();
+    let mut response_body = Vec::new();
+    while let Some(chunk) = body_stream.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                return ApiError::internal_with_cause("Failed to read application service response body", error)
+                    .into_response();
+            }
+        };
+        if response_body.len().saturating_add(chunk.len()) > MAX_PROXY_RESPONSE_BYTES {
+            return proxy_response_too_large();
         }
-    };
+        response_body.extend_from_slice(&chunk);
+    }
+    let response_body = Bytes::from(response_body);
 
     let mut response_builder = Response::builder().status(status);
     for (name, value) in response_headers.iter() {
@@ -198,6 +218,14 @@ async fn forward_proxied_request(
         Ok(response) => response,
         Err(error) => ApiError::internal_with_cause("Failed to build proxy response", error).into_response(),
     }
+}
+
+/// MED-10: the upstream response exceeded [`MAX_PROXY_RESPONSE_BYTES`]. Reported
+/// as `502 Bad Gateway` (the failure is upstream) with the standard error body.
+fn proxy_response_too_large() -> Response {
+    let mut response = ApiError::internal("Application service response exceeds size limit").into_response();
+    *response.status_mut() = StatusCode::BAD_GATEWAY;
+    response
 }
 
 /// Drop `access_token` from a `path?query` string, leaving everything else

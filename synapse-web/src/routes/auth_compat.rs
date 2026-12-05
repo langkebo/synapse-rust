@@ -8,7 +8,7 @@
 
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixJson;
-use crate::routes::extractors::MatrixQuery;
+use crate::routes::extractors::{MatrixQuery, OptionalAuthenticatedUser};
 use crate::utils::ip::{effective_client_ip, PeerAddr};
 use axum::{
     extract::State,
@@ -361,9 +361,21 @@ pub(crate) struct RegisterAvailableParams {
     username: Option<String>,
 }
 
+/// WEB-28: decide whether `GET /register/available` may reveal the exact
+/// availability of a localpart.
+///
+/// Anonymous callers always get `available: true` for any well-formed localpart,
+/// so the endpoint is not an account-membership oracle. An authenticated caller
+/// (who already has an account) gets the precise answer, unless the deployment
+/// opted into `inhibit_user_in_use_error`, which suppresses it for everyone.
+fn should_reveal_username_availability(is_authenticated: bool, inhibit_user_in_use_error: bool) -> bool {
+    is_authenticated && !inhibit_user_in_use_error
+}
+
 /// See [`check_username_availability`].
 pub(crate) async fn check_username_availability(
     State(ctx): State<AuthContext>,
+    auth: OptionalAuthenticatedUser,
     MatrixQuery(params): MatrixQuery<RegisterAvailableParams>,
 ) -> Result<Json<Value>, ApiError> {
     let username = params.username.as_deref().ok_or_else(|| ApiError::bad_request("Username required".to_string()))?;
@@ -379,9 +391,14 @@ pub(crate) async fn check_username_availability(
     // `synapse-services/src/auth/register.rs`), which upstream keeps even with the
     // flag on.
     //
+    // WEB-28: the same oracle exists for *anonymous* callers even when the flag is
+    // off. Without a token, report `available: true` unconditionally; only an
+    // authenticated caller gets the exact answer (see
+    // `should_reveal_username_availability`).
+    //
     // The syntax check above stays unconditional on purpose: an invalid localpart
     // is rejected regardless of which accounts exist, so a 400 here leaks nothing.
-    if ctx.config.server.inhibit_user_in_use_error {
+    if !should_reveal_username_availability(auth.user_id.is_some(), ctx.config.server.inhibit_user_in_use_error) {
         return Ok(Json(json!({
             "available": true,
             "username": username

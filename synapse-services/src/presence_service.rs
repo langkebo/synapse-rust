@@ -135,8 +135,16 @@ impl PresenceService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to set presence", e))?;
 
-        // T04: Broadcast presence update to remote servers via federation
-        self.broadcast_presence_to_subscribers(user_id).await;
+        // T04/BUS-14: federation fan-out is best-effort and must not sit on the
+        // caller's request path. Hand it to a background task; the write above
+        // has already succeeded, so the response no longer waits on remote peers.
+        if let Some((broadcaster, server_name)) = self.federation_target() {
+            let storage = self.storage.clone();
+            let user_id = user_id.to_string();
+            tokio::spawn(async move {
+                broadcast_presence_to_subscribers(storage, broadcaster, server_name, user_id).await;
+            });
+        }
 
         Ok(())
     }
@@ -158,107 +166,42 @@ impl PresenceService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to batch set presence", e))?;
 
-        // T04: Broadcast presence updates to remote servers via federation
-        for (user_id, _, _) in entries {
-            self.broadcast_presence_to_subscribers(user_id).await;
+        // T04/BUS-14: broadcast in the background, with bounded concurrency over
+        // both users and destination servers.
+        if let Some((broadcaster, server_name)) = self.federation_target() {
+            let storage = self.storage.clone();
+            let user_ids: Vec<String> = entries.iter().map(|(user_id, _, _)| user_id.clone()).collect();
+            tokio::spawn(async move {
+                let semaphore = Arc::new(tokio::sync::Semaphore::new(PRESENCE_FEDERATION_CONCURRENCY));
+                let mut tasks = tokio::task::JoinSet::new();
+                for user_id in user_ids {
+                    let permit = match semaphore.clone().acquire_owned().await {
+                        Ok(permit) => permit,
+                        Err(_) => break,
+                    };
+                    let storage = storage.clone();
+                    let broadcaster = broadcaster.clone();
+                    let server_name = server_name.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        broadcast_presence_to_subscribers(storage, broadcaster, server_name, user_id).await;
+                    });
+                }
+                while tasks.join_next().await.is_some() {}
+            });
         }
 
         Ok(())
     }
 
-    /// Broadcast presence update for a user to all remote servers that have
-    /// subscribers on this server tracking that user.
-    /// T04: Uses `broadcast_edu` to send `m.presence` EDU to each remote server.
-    #[tracing::instrument(skip(self, user_id))]
-    async fn broadcast_presence_to_subscribers(&self, user_id: &str) {
-        // Gather federation config under lock
-        let (broadcaster, server_name) = {
-            let federation = match self.federation.read() {
-                Ok(f) => f,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            match federation.event_broadcaster.as_ref() {
-                Some(b) => (b.clone(), federation.server_name.clone()),
-                None => return, // Federation not configured
-            }
+    /// Snapshot the federation outbound config, or `None` when federation has
+    /// not been wired up yet.
+    fn federation_target(&self) -> Option<(Arc<EventBroadcaster>, String)> {
+        let federation = match self.federation.read() {
+            Ok(f) => f,
+            Err(poisoned) => poisoned.into_inner(),
         };
-
-        // Get all subscribers for this user from the storage layer
-        let subscribers = match self.storage.get_subscribers(user_id).await {
-            Ok(subs) => subs,
-            Err(e) => {
-                tracing::warn!(user_id = %user_id, error = %e, "Failed to get presence subscribers for federation broadcast");
-                return;
-            }
-        };
-
-        if subscribers.is_empty() {
-            return;
-        }
-
-        // Extract unique remote server names from subscriber IDs
-        let remote_servers = extract_remote_servers(&subscribers, &server_name);
-
-        if remote_servers.is_empty() {
-            return;
-        }
-
-        // Get current presence for the user
-        let current_presence = self.storage.get_presence_with_meta(user_id).await.ok().flatten();
-
-        let (presence_state, status_msg, last_active_ts) =
-            current_presence.unwrap_or_else(|| ("offline".to_string(), None, None));
-
-        // Build presence EDU following Matrix spec:
-        // { "type": "m.presence", "content": { "push": [ ... ] } }
-        let push_entry = json!({
-            "user_id": user_id,
-            "presence": presence_state,
-            "status_msg": status_msg,
-            "last_active_ts": last_active_ts,
-        });
-
-        let presence_edu = json!({
-            "type": "m.presence",
-            "content": {
-                "push": [push_entry]
-            }
-        });
-
-        // BUS-14: 原先这里是 `for destination in remote_servers { ...await }` ——
-        // N 个远端服务器**串行**发，每个都可能慢；配合下面 `set_presence_batch` 对
-        // 每个用户再串行调用一次，整体是 O(users × servers) 的串行网络往返，全部压在
-        // 调用者的请求路径上。改为**有上限的并发**（`PRESENCE_FEDERATION_CONCURRENCY`），
-        // 既把墙钟时间从「求和」压到「约等于最慢的几个」，也避免一次性打爆出站连接。
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(PRESENCE_FEDERATION_CONCURRENCY));
-        let mut tasks = tokio::task::JoinSet::new();
-        for destination in remote_servers {
-            let permit = match semaphore.clone().acquire_owned().await {
-                Ok(permit) => permit,
-                Err(_) => break,
-            };
-            let broadcaster = broadcaster.clone();
-            let presence_edu = presence_edu.clone();
-            let server_name = server_name.clone();
-            let user_id_owned = user_id.to_string();
-            tasks.spawn(async move {
-                let _permit = permit;
-                if let Err(e) = broadcaster.broadcast_edu(&destination, &presence_edu, &server_name).await {
-                    tracing::warn!(
-                        destination = %destination,
-                        user_id = %user_id_owned,
-                        error = %e,
-                        "Failed to broadcast presence EDU to federation peer"
-                    );
-                }
-            });
-        }
-        while let Some(joined) = tasks.join_next().await {
-            // panic 已被 JoinSet 捕获成 `Err`：单点任务崩掉不应影响其余广播。
-            if joined.is_err() {
-                tracing::warn!(user_id = %user_id, "presence federation broadcast task failed");
-            }
-        }
+        federation.event_broadcaster.as_ref().map(|broadcaster| (broadcaster.clone(), federation.server_name.clone()))
     }
 
     /// See [`add_subscription`].
@@ -295,6 +238,110 @@ impl PresenceService {
             .get_presence_batch_with_meta(user_ids)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get presence batch", e))
+    }
+}
+
+/// Broadcast presence update for a user to all remote servers that have
+/// subscribers on this server tracking that user.
+/// T04: Uses `broadcast_edu` to send `m.presence` EDU to each remote server.
+///
+/// BUS-14: this runs on a detached background task, so it takes owned values
+/// instead of borrowing [`PresenceService`].
+async fn broadcast_presence_to_subscribers(
+    storage: Arc<dyn PresenceStoreApi>,
+    broadcaster: Arc<EventBroadcaster>,
+    server_name: String,
+    user_id: String,
+) {
+    // Get all subscribers for this user from the storage layer
+    let subscribers = match storage.get_subscribers(&user_id).await {
+        Ok(subs) => subs,
+        Err(e) => {
+            tracing::warn!(user_id = %user_id, error = %e, "Failed to get presence subscribers for federation broadcast");
+            return;
+        }
+    };
+
+    if subscribers.is_empty() {
+        return;
+    }
+
+    // Extract unique remote server names from subscriber IDs
+    let remote_servers = extract_remote_servers(&subscribers, &server_name);
+
+    if remote_servers.is_empty() {
+        return;
+    }
+
+    // BUS-14: a failed read must NOT be turned into an "offline" EDU. Log the DB
+    // error and skip this round; the next presence update will retry.
+    let current_presence = match storage.get_presence_with_meta(&user_id).await {
+        Ok(presence) => presence,
+        Err(e) => {
+            tracing::error!(
+                user_id = %user_id,
+                error = %e,
+                "Skipping presence federation broadcast: failed to read current presence"
+            );
+            return;
+        }
+    };
+    let Some((presence_state, status_msg, last_active_ts)) = current_presence else {
+        // A successful write normally leaves a row behind; "no row" means there is
+        // genuinely nothing to advertise, so skip rather than fabricate "offline".
+        tracing::warn!(user_id = %user_id, "Skipping presence federation broadcast: no stored presence");
+        return;
+    };
+
+    // Build presence EDU following Matrix spec:
+    // { "type": "m.presence", "content": { "push": [ ... ] } }
+    let push_entry = json!({
+        "user_id": user_id,
+        "presence": presence_state,
+        "status_msg": status_msg,
+        "last_active_ts": last_active_ts,
+    });
+
+    let presence_edu = json!({
+        "type": "m.presence",
+        "content": {
+            "push": [push_entry]
+        }
+    });
+
+    // BUS-14: 原先这里是 `for destination in remote_servers { ...await }` ——
+    // N 个远端服务器**串行**发，每个都可能慢；配合下面 `set_presence_batch` 对
+    // 每个用户再串行调用一次，整体是 O(users × servers) 的串行网络往返，全部压在
+    // 调用者的请求路径上。改为**有上限的并发**（`PRESENCE_FEDERATION_CONCURRENCY`），
+    // 既把墙钟时间从「求和」压到「约等于最慢的几个」，也避免一次性打爆出站连接。
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(PRESENCE_FEDERATION_CONCURRENCY));
+    let mut tasks = tokio::task::JoinSet::new();
+    for destination in remote_servers {
+        let permit = match semaphore.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(_) => break,
+        };
+        let broadcaster = broadcaster.clone();
+        let presence_edu = presence_edu.clone();
+        let server_name = server_name.clone();
+        let user_id_owned = user_id.clone();
+        tasks.spawn(async move {
+            let _permit = permit;
+            if let Err(e) = broadcaster.broadcast_edu(&destination, &presence_edu, &server_name).await {
+                tracing::warn!(
+                    destination = %destination,
+                    user_id = %user_id_owned,
+                    error = %e,
+                    "Failed to broadcast presence EDU to federation peer"
+                );
+            }
+        });
+    }
+    while let Some(joined) = tasks.join_next().await {
+        // panic 已被 JoinSet 捕获成 `Err`：单点任务崩掉不应影响其余广播。
+        if joined.is_err() {
+            tracing::warn!(user_id = %user_id, "presence federation broadcast task failed");
+        }
     }
 }
 

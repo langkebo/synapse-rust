@@ -24,6 +24,37 @@ fn test_manager() -> ApplicationServiceManager {
 }
 
 #[test]
+fn test_select_service_by_token_uses_constant_time_match() {
+    // MED-29: token lookup must not rely on a plaintext `==`; the helper scans
+    // every service and compares in constant time.
+    fn service(as_id: &str, token: &str) -> synapse_storage::application_service::ApplicationService {
+        synapse_storage::application_service::ApplicationService {
+            id: 1,
+            as_id: as_id.to_string(),
+            url: None,
+            as_token: token.to_string(),
+            hs_token: "hs".to_string(),
+            sender_localpart: format!("@bot:{as_id}"),
+            is_enabled: true,
+            is_rate_limited: false,
+            protocols: vec![],
+            namespaces: serde_json::json!({}),
+            created_ts: 0,
+            updated_ts: None,
+            description: None,
+            api_key: None,
+            config: serde_json::json!({}),
+        }
+    }
+
+    let services = vec![service("first", "token-a"), service("second", "token-b")];
+    let picked = select_service_by_token(services.clone(), "token-b").expect("token-b should match");
+    assert_eq!(picked.as_id, "second");
+    assert!(select_service_by_token(services, "token-c").is_none());
+    assert!(select_service_by_token(vec![], "token-a").is_none());
+}
+
+#[test]
 fn test_namespaces_info_serialization() {
     let info = NamespacesInfo { users: vec![], aliases: vec![], rooms: vec![] };
     let json = serde_json::to_string(&info).unwrap();

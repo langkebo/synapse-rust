@@ -472,11 +472,6 @@ impl RelationsService {
 
         let rel_type_for_count = params.relation_type.clone();
         let event_type_for_count = params.event_type.clone();
-        let relations = self
-            .storage
-            .get_relations(params)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get relations", e))?;
 
         // `m.room.history_visibility`: a relation is an event in this room like any
         // other, so one created before the caller was involved must not be served.
@@ -484,8 +479,61 @@ impl RelationsService {
         // / `prev_batch` describe the visible slice — paginating past a hidden
         // relation must not skip a visible one.
         let cut = self.messaging.history_cut(room_id, user_id).await?;
-        let relations: Vec<_> =
-            relations.into_iter().filter(|relation| cut.allows(Some(relation.stream_ordering))).collect();
+
+        // BUS-20: a page can be entirely hidden by history-visibility rules
+        // (e.g. relations older than the caller's join). Previously we filtered
+        // once and, because the raw page was already "full", returned an empty
+        // chunk with no `next_batch` — silently truncating pagination.
+        // Keep walking until we have `limit` visible relations or the store is
+        // exhausted. A scan cap bounds worst-case work; if hit, `next_batch`
+        // points after the last scanned row so the client can continue.
+        const MAX_SCAN_PAGES: usize = 20;
+        let limit_val = limit.unwrap_or(50).clamp(1, 100);
+        let mut params = params;
+        let mut relations: Vec<_> = Vec::with_capacity(limit_val as usize);
+        let mut scanned_cursor: Option<String> = None;
+        let mut reached_limit = false;
+        let mut exhausted = false;
+
+        for _ in 0..MAX_SCAN_PAGES {
+            let page = self
+                .storage
+                .get_relations(params.clone())
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to get relations", e))?;
+
+            if page.is_empty() {
+                exhausted = true;
+                break;
+            }
+
+            let page_len = page.len();
+            if let Some(last) = page.last() {
+                scanned_cursor =
+                    Some(synapse_storage::relations::encode_keyset_cursor(last.stream_ordering, &last.event_id));
+            }
+
+            relations.extend(page.into_iter().filter(|relation| cut.allows(Some(relation.stream_ordering))));
+
+            if relations.len() >= limit_val as usize {
+                relations.truncate(limit_val as usize);
+                reached_limit = true;
+                break;
+            }
+
+            if page_len < limit_val as usize {
+                exhausted = true;
+                break;
+            }
+
+            match scanned_cursor.clone() {
+                Some(cursor) => params.from = Some(cursor),
+                None => {
+                    exhausted = true;
+                    break;
+                }
+            }
+        }
 
         // 递归路径不统计 `total`：`count_relations` 只数**直接**关系，而递归返回集
         // 是它的超集，报这个偏小的数字比不报更糟。
@@ -510,11 +558,15 @@ impl RelationsService {
         // `origin_server_ts`。
         // - next_batch：当返回满 limit 时（可能还有更多）返回末条游标。
         // - prev_batch：当 from 已指定（非首页）且有数据时返回首条游标。
-        let limit_val = limit.unwrap_or(50).min(100);
-        let next_batch = relations
-            .last()
-            .filter(|_| relations.len() as i32 >= limit_val)
-            .map(|r| synapse_storage::relations::encode_keyset_cursor(r.stream_ordering, &r.event_id));
+        let next_batch = if reached_limit {
+            relations.last().map(|r| synapse_storage::relations::encode_keyset_cursor(r.stream_ordering, &r.event_id))
+        } else if exhausted {
+            None
+        } else {
+            // Hit the scan cap without filling the page; resume after the last
+            // row we inspected (progress is guaranteed because the cursor moves).
+            scanned_cursor
+        };
         let prev_batch = relations
             .first()
             .filter(|_| has_from)
@@ -612,15 +664,19 @@ impl RelationsService {
     }
 
     /// See [`annotation_exists`].
+    ///
+    /// BUS-24: the key is part of the identity of an annotation (the same sender
+    /// may react with both `👍` and `👎`), so it is passed through instead of
+    /// being ignored.
     pub async fn annotation_exists(
         &self,
         room_id: &str,
         relates_to_event_id: &str,
         sender: &str,
-        _key: &str,
+        key: &str,
     ) -> Result<bool, ApiError> {
         self.storage
-            .relation_exists(room_id, relates_to_event_id, "m.annotation", sender)
+            .annotation_exists(room_id, relates_to_event_id, sender, key)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to check annotation", e))
     }

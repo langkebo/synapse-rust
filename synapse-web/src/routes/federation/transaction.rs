@@ -74,7 +74,45 @@ pub(super) async fn send_transaction(
     let inbound_presence_updates_max_per_txn = ctx.config.federation.inbound_presence_updates_max_per_txn;
 
     let edus_array_ref = if process_inbound_edus { edus } else { None };
-    if let Some(edus) = edus_array_ref {
+    let edus_total = edus_array_ref.map_or(0, Vec::len);
+
+    // Validate BOTH count caps before any side effect runs. EDU dispatch persists
+    // and forwards state, so an unbounded EDU list must not be processed ahead of
+    // the PDU check (the previous order did exactly that). Exceeding either cap
+    // truncates rather than rejects, which keeps the transaction idempotent: the
+    // extras are simply not processed.
+    //
+    // F-02: PDU count cap is a config-driven value (default 50, Matrix spec
+    // §4.1). Hard-coded 100 was generous but could be exploited for CPU
+    // exhaustion on large txns — now bounded by configuration.
+    let max_pdus = ctx.config.federation.inbound_max_pdus_per_txn.max(1);
+    if pdus.len() > max_pdus {
+        ::tracing::warn!(
+            target: "security_audit",
+            event = "federation_pdu_count_exceeded",
+            origin = origin,
+            pdu_count = pdus.len(),
+            max = max_pdus,
+            "Transaction contains too many PDUs - truncating"
+        );
+    }
+    let pdus_to_process = &pdus[..capped_len(pdus.len(), max_pdus)];
+
+    let edus_to_process = edus_array_ref.map(|edus| {
+        if edus.len() > inbound_edus_max_per_txn {
+            ::tracing::warn!(
+                target: "security_audit",
+                event = "federation_edu_count_exceeded",
+                origin = origin,
+                edu_count = edus.len(),
+                max = inbound_edus_max_per_txn,
+                "Transaction contains too many EDUs - truncating"
+            );
+        }
+        &edus[..capped_len(edus.len(), inbound_edus_max_per_txn)]
+    });
+
+    if let Some(edus) = edus_to_process {
         let stats = process_edus(
             &ctx,
             origin,
@@ -87,25 +125,9 @@ pub(super) async fn send_transaction(
         )
         .await
         .unwrap_or_default();
-        log_edu_summary(&request_id, &txn_id, origin, pdus.len(), edus.len(), &stats);
+        log_edu_summary(&request_id, &txn_id, origin, pdus.len(), edus_total, &stats);
     }
     let mut results = Vec::new();
-
-    // F-02: PDU count cap is now a config-driven value (default 50, Matrix
-    // spec §4.1). Hard-coded 100 was generous but could be exploited for
-    // CPU exhaustion on large txns — now bounded by configuration.
-    let max_pdus = ctx.config.federation.inbound_max_pdus_per_txn.max(1);
-    if pdus.len() > max_pdus {
-        ::tracing::warn!(
-            target: "security_audit",
-            event = "federation_pdu_count_exceeded",
-            origin = origin,
-            pdu_count = pdus.len(),
-            max = max_pdus,
-            "Transaction contains too many PDUs - truncating"
-        );
-    }
-    let pdus_to_process = &pdus[..pdus.len().min(max_pdus)];
 
     for pdu in pdus_to_process {
         // Identity and signature material both depend on the room version: a
@@ -1017,6 +1039,33 @@ async fn get_presence_backoff_remaining_ms(ctx: &FederationContext, origin: &str
 /// masking the real failure.
 fn gap_fill_already_persisted<T>(lookup: Result<Option<T>, ApiError>) -> Result<bool, ApiError> {
     lookup.map(|existing| existing.is_some())
+}
+
+/// Number of leading items to process for a configured cap.
+///
+/// Truncation (rather than rejection) matches the pre-existing PDU behaviour and
+/// keeps the transaction idempotent — the surplus items are simply not
+/// processed. A cap of `0` yields an empty slice.
+fn capped_len(len: usize, cap: usize) -> usize {
+    len.min(cap)
+}
+
+#[cfg(test)]
+mod count_cap_tests {
+    use super::capped_len;
+
+    #[test]
+    fn capped_len_never_exceeds_the_cap() {
+        assert_eq!(capped_len(5, 10), 5);
+        assert_eq!(capped_len(10, 5), 5);
+        assert_eq!(capped_len(5, 5), 5);
+    }
+
+    #[test]
+    fn capped_len_handles_empty_input_and_zero_cap() {
+        assert_eq!(capped_len(0, 10), 0);
+        assert_eq!(capped_len(3, 0), 0);
+    }
 }
 
 #[cfg(test)]

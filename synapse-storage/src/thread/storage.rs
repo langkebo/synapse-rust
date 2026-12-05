@@ -1323,7 +1323,7 @@ pub trait ThreadStoreApi: Send + Sync {
     async fn mark_reply_edited(&self, room_id: &str, event_id: &str) -> Result<(), sqlx::Error>;
     /// See [`mark_reply_redacted`].
     async fn mark_reply_redacted(&self, room_id: &str, event_id: &str, reason: Option<&str>)
-    -> Result<(), sqlx::Error>;
+        -> Result<(), sqlx::Error>;
     /// See [`delete_thread`].
     async fn delete_thread(&self, room_id: &str, thread_id: &str) -> Result<(), sqlx::Error>;
     /// See [`get_threads_with_unread`].

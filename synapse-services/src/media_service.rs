@@ -33,6 +33,18 @@ const NEGATIVE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3
 /// `?width=1999999999` 这类请求会为每个不同数字生成一份独立的磁盘文件。
 const MAX_THUMB_OUTPUT_DIMENSION: u32 = 2048;
 
+/// MED-14：源图单边上限（解码前校验）。
+const MAX_IMAGE_DIMENSION: u32 = 8192;
+
+/// MED-14：源图总像素上限（对齐 Synapse `max_image_pixels` 的 32M 默认值）。
+///
+/// 仅限制单边无法防住 8192×8192 这类「两边都合法但总面积巨大」的图：RGBA 解码
+/// 需要约 268 MiB 内存。总像素上限把最坏情况压到 32M px ≈ 128 MiB RGBA。
+const MAX_IMAGE_PIXELS: u64 = 32_000_000;
+
+/// MED-14：单次图片解码的内存分配上限（image crate `Limits::max_alloc`）。
+const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
+
 /// The `ThumbnailMethod` enum.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ThumbnailMethod {
@@ -454,6 +466,26 @@ impl MediaService {
         })
     }
 
+    /// MED-14：校验源图总像素，避免「单边合法但总面积巨大」的解压炸弹。
+    fn check_total_pixels(width: u32, height: u32) -> Result<(), ApiError> {
+        let pixels = u64::from(width).saturating_mul(u64::from(height));
+        if pixels > MAX_IMAGE_PIXELS {
+            return Err(ApiError::bad_request(format!(
+                "Image dimensions {width}x{height} ({pixels} pixels) exceed the {MAX_IMAGE_PIXELS}-pixel limit"
+            )));
+        }
+        Ok(())
+    }
+
+    /// MED-14：统一的解码上限（单边 + 内存分配）。
+    fn image_decode_limits(max_dimension: u32) -> image::Limits {
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(max_dimension);
+        limits.max_image_height = Some(max_dimension);
+        limits.max_alloc = Some(MAX_DECODE_ALLOC);
+        limits
+    }
+
     fn generate_thumbnail(
         image_data: &[u8],
         target_width: u32,
@@ -462,14 +494,11 @@ impl MediaService {
         animated: bool,
     ) -> Result<Vec<u8>, ApiError> {
         use image::imageops::FilterType;
-        use image::{ImageFormat, ImageReader, Limits};
+        use image::{ImageFormat, ImageReader};
 
-        // Review #1: Decompression bomb protection. Use ImageReader + Limits to limit
-        // max pixels per dimension before decoding, preventing memory exhaustion from
-        // highly compressed images (e.g., ultra-wide PNG). Threshold aligned with
-        // Synapse's conservative max_image_pixels upper bound.
-        const MAX_IMAGE_DIMENSION: u32 = 8192;
-
+        // Review #1 / MED-14: Decompression bomb protection. Validate the declared
+        // dimensions (total pixels) before decoding and cap the decoder's internal
+        // allocation, not just each side.
         // MEDIA-01: 输出尺寸收敛到 MAX_THUMB_OUTPUT_DIMENSION（2048² ≈ 4.2MP，
         // JPEG < 2MB）。缓存键在 `get_thumbnail` 已用同一常量收敛，两处必须一致。
         let target_width = target_width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
@@ -484,13 +513,19 @@ impl MediaService {
             return Self::generate_animated_thumbnail(image_data, target_width, target_height, method);
         }
 
+        // Read the header only to enforce the total-pixel budget before allocating
+        // the decoded buffer. Re-create the reader afterwards for the actual decode.
+        let probe = ImageReader::new(std::io::Cursor::new(image_data))
+            .with_guessed_format()
+            .map_err(|e| ApiError::bad_request(format!("Unsupported image format: {e}")))?;
+        let (probe_width, probe_height) =
+            probe.into_dimensions().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
+        Self::check_total_pixels(probe_width, probe_height)?;
+
         let mut reader = ImageReader::new(std::io::Cursor::new(image_data))
             .with_guessed_format()
             .map_err(|e| ApiError::bad_request(format!("Unsupported image format: {e}")))?;
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
-        limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
-        reader.limits(limits);
+        reader.limits(Self::image_decode_limits(MAX_IMAGE_DIMENSION));
 
         let mut img = reader.decode().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
 
@@ -633,11 +668,16 @@ impl MediaService {
 
     /// Helper function to decode all frames from animated image (GIF or WebP)
     fn decode_all_frames(image_data: &[u8], max_dimension: u32) -> Result<Vec<image::Frame>, ApiError> {
-        use image::{AnimationDecoder, ImageReader, Limits};
+        use image::{AnimationDecoder, ImageDecoder, ImageReader};
         use std::io::Cursor;
 
+        let limits = Self::image_decode_limits(max_dimension);
+
         // Try GIF first
-        if let Ok(gif_decoder) = image::codecs::gif::GifDecoder::new(Cursor::new(image_data)) {
+        if let Ok(mut gif_decoder) = image::codecs::gif::GifDecoder::new(Cursor::new(image_data)) {
+            gif_decoder
+                .set_limits(limits)
+                .map_err(|e| ApiError::bad_request(format!("Invalid animated image data: {e}")))?;
             let frames: Vec<image::Frame> = gif_decoder
                 .into_frames()
                 .collect::<Result<Vec<_>, _>>()
@@ -646,7 +686,10 @@ impl MediaService {
         }
 
         // Try WebP
-        if let Ok(webp_decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(image_data)) {
+        if let Ok(mut webp_decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(image_data)) {
+            webp_decoder
+                .set_limits(limits)
+                .map_err(|e| ApiError::bad_request(format!("Invalid animated image data: {e}")))?;
             let frames: Vec<image::Frame> = webp_decoder
                 .into_frames()
                 .collect::<Result<Vec<_>, _>>()
@@ -658,11 +701,7 @@ impl MediaService {
         let mut reader = ImageReader::new(Cursor::new(image_data))
             .with_guessed_format()
             .map_err(|e| ApiError::bad_request(format!("Unsupported image format: {e}")))?;
-
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(max_dimension);
-        limits.max_image_height = Some(max_dimension);
-        reader.limits(limits);
+        reader.limits(Self::image_decode_limits(max_dimension));
 
         let img = reader.decode().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
 
@@ -1056,6 +1095,15 @@ mod tests {
         assert_eq!(ThumbnailMethod::from_str("scale").unwrap(), ThumbnailMethod::Scale);
         assert_eq!(ThumbnailMethod::from_str("SCALE").unwrap(), ThumbnailMethod::Scale);
         assert!(ThumbnailMethod::from_str("invalid").is_err());
+    }
+
+    #[test]
+    fn test_check_total_pixels_rejects_decompression_bombs() {
+        // MED-14: each side <= 8192 is not enough; total pixels must be bounded.
+        assert!(MediaService::check_total_pixels(1, 1).is_ok());
+        assert!(MediaService::check_total_pixels(4096, 4096).is_ok());
+        assert!(MediaService::check_total_pixels(8192, 8192).is_err());
+        assert!(MediaService::check_total_pixels(u32::MAX, u32::MAX).is_err());
     }
 
     #[test]

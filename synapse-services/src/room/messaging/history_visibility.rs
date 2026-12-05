@@ -181,7 +181,8 @@ pub(crate) async fn history_cut_with(
 ///
 /// 一次 `/sync` / 一页 `/search` 会覆盖多个房间，逐房间照搬单房间规则要 **2N** 次查询；
 /// 这里改成 ① 一次 `get_state_events_by_type_batch` 取全部房间的可见性值，
-/// ② 只对 `invited`/`joined` 的房间再做边界查询。`shared` 是房间版本默认值，
+/// ② 只对 `invited`/`joined` 的房间再做边界查询（BUS-17：按 `include_invites`
+/// 分两组，每组一次批量查询）。`shared` 是房间版本默认值，
 /// 故绝大多数调用的第二步**执行 0 次**。
 pub(crate) async fn history_cuts_for_rooms(
     reader: &dyn synapse_storage::event::EventReader,
@@ -214,12 +215,41 @@ pub(crate) async fn history_cuts_for_rooms(
         }
     }
 
+    // BUS-17: 受限房间的边界查询也批量做。原先这里对每个 `invited`/`joined`
+    // 房间各发一条 SQL（一次 `/sync` 可能几十个房间），串行叠加在请求路径上。
+    // 现在按 `include_invites` 分成两组，每组一次批量查询。
+    let mut invited_rooms: Vec<String> = Vec::new();
+    let mut joined_rooms: Vec<String> = Vec::new();
     for (room_id, include_invites) in restrictive {
-        let boundary = reader
-            .get_membership_boundary(&room_id, user_id, include_invites)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to resolve history visibility boundary", e))?;
-        cuts.insert(room_id, cut_from_boundary(boundary));
+        if include_invites {
+            invited_rooms.push(room_id);
+        } else {
+            joined_rooms.push(room_id);
+        }
+    }
+
+    let mut boundaries = HashMap::new();
+    if !joined_rooms.is_empty() {
+        boundaries.extend(
+            reader
+                .get_membership_boundaries_batch(&joined_rooms, user_id, false)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to resolve history visibility boundary", e))?,
+        );
+    }
+    if !invited_rooms.is_empty() {
+        boundaries.extend(
+            reader
+                .get_membership_boundaries_batch(&invited_rooms, user_id, true)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to resolve history visibility boundary", e))?,
+        );
+    }
+
+    // Use `get` (not `remove`): a caller may pass the same room twice, and a
+    // second `remove` would see `None` and overwrite the real cut with NOTHING.
+    for room_id in joined_rooms.into_iter().chain(invited_rooms) {
+        cuts.insert(room_id.clone(), cut_from_boundary(boundaries.get(&room_id).cloned()));
     }
 
     Ok(cuts)
@@ -262,6 +292,14 @@ impl MessagingService {
     /// What `user_id` may see of `room_id`'s history. See [`history_cut_with`].
     pub(crate) async fn history_cut(&self, room_id: &str, user_id: &str) -> Result<HistoryCut, ApiError> {
         history_cut_with(&*self.event_reader, room_id, user_id).await
+    }
+
+    /// The room's **current** `m.room.history_visibility` (BUS-23).
+    ///
+    /// 非成员读公开房间时用它判断是否放行，而不是读 `rooms.is_public` 投影 —— 后者只在
+    /// 建房 / summary 更新时写入，客户端事后改可见性会留下过期值。
+    pub(crate) async fn current_history_visibility(&self, room_id: &str) -> Result<HistoryVisibility, ApiError> {
+        room_history_visibility(&*self.event_reader, room_id).await
     }
 }
 
@@ -342,6 +380,135 @@ mod tests {
             HistoryCut::NOTHING.unread_floor_ts(),
             i64::MAX,
             "`never entitled` must floor out every real event, so the count is zero"
+        );
+    }
+
+    /// BUS-17: batching the membership-boundary lookup (split by
+    /// `include_invites`) must produce exactly the per-room cut semantics.
+    #[tokio::test]
+    async fn batch_boundaries_preserve_per_room_cuts() {
+        use synapse_storage::event::RoomEvent;
+        use synapse_storage::test_mocks::InMemoryEventStore;
+
+        fn state_event(
+            event_id: &str,
+            room_id: &str,
+            event_type: &str,
+            state_key: Option<&str>,
+            content: serde_json::Value,
+            stream_ordering: i64,
+        ) -> RoomEvent {
+            RoomEvent {
+                event_id: event_id.to_string(),
+                room_id: room_id.to_string(),
+                user_id: "@alice:example.com".to_string(),
+                event_type: event_type.to_string(),
+                content,
+                state_key: state_key.map(str::to_string),
+                depth: 0,
+                origin_server_ts: stream_ordering,
+                processed_ts: stream_ordering,
+                not_before: 0,
+                status: None,
+                origin: "self".to_string(),
+                stream_ordering: Some(stream_ordering),
+                redacts: None,
+                unsigned: None,
+            }
+        }
+
+        let store = InMemoryEventStore::new();
+        store
+            .seed_events(vec![
+                state_event(
+                    "$hv_joined",
+                    "!joined:example.com",
+                    HISTORY_VISIBILITY_EVENT_TYPE,
+                    Some(""),
+                    serde_json::json!({"history_visibility": "joined"}),
+                    1,
+                ),
+                state_event(
+                    "$join",
+                    "!joined:example.com",
+                    "m.room.member",
+                    Some("@alice:example.com"),
+                    serde_json::json!({"membership": "join"}),
+                    100,
+                ),
+                state_event(
+                    "$hv_invited",
+                    "!invited:example.com",
+                    HISTORY_VISIBILITY_EVENT_TYPE,
+                    Some(""),
+                    serde_json::json!({"history_visibility": "invited"}),
+                    1,
+                ),
+                state_event(
+                    "$invite",
+                    "!invited:example.com",
+                    "m.room.member",
+                    Some("@alice:example.com"),
+                    serde_json::json!({"membership": "invite"}),
+                    50,
+                ),
+                state_event(
+                    "$hv_shared",
+                    "!shared:example.com",
+                    HISTORY_VISIBILITY_EVENT_TYPE,
+                    Some(""),
+                    serde_json::json!({"history_visibility": "shared"}),
+                    1,
+                ),
+                state_event(
+                    "$hv_orphan",
+                    "!orphan:example.com",
+                    HISTORY_VISIBILITY_EVENT_TYPE,
+                    Some(""),
+                    serde_json::json!({"history_visibility": "joined"}),
+                    1,
+                ),
+            ])
+            .await;
+
+        // Includes a duplicate on purpose: the caller may pass a room twice.
+        let rooms: Vec<String> = [
+            "!joined:example.com",
+            "!invited:example.com",
+            "!shared:example.com",
+            "!orphan:example.com",
+            "!joined:example.com",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+        use synapse_storage::event::EventReader as _;
+        let direct = store.get_membership_boundary("!joined:example.com", "@alice:example.com", false).await.unwrap();
+        assert_eq!(
+            direct.map(|b| (b.stream_ordering, b.origin_server_ts)),
+            Some((100, 100)),
+            "mock boundary lookup must see the seeded join event"
+        );
+
+        let cuts = history_cuts_for_rooms(&store, &rooms, "@alice:example.com").await.unwrap();
+
+        assert_eq!(cuts.len(), 4, "duplicate rooms must collapse to one cut");
+        assert_eq!(
+            cuts.get("!joined:example.com"),
+            Some(&HistoryCut::From { stream_ordering: 100, origin_server_ts: 100 }),
+            "joined rooms use the join boundary (include_invites=false)"
+        );
+        assert_eq!(
+            cuts.get("!invited:example.com"),
+            Some(&HistoryCut::From { stream_ordering: 50, origin_server_ts: 50 }),
+            "invited rooms count invites towards the boundary (include_invites=true)"
+        );
+        assert_eq!(cuts.get("!shared:example.com"), Some(&HistoryCut::Unrestricted));
+        assert_eq!(
+            cuts.get("!orphan:example.com"),
+            Some(&HistoryCut::NOTHING),
+            "restrictive room with no matching membership yields no visible history"
         );
     }
 }

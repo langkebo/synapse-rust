@@ -61,7 +61,9 @@
 # 复核证据（2026-11-18，`cargo deny check advisories` 报出、`cargo tree -i chrono`
 # 显示经 sqlx / serde 等依赖面广泛使用）：advisory 是"停止维护"而非已知漏洞，
 # 仓内无可迁移替代；出现替代方案时复审。与 `deny.toml` 的同一编号保持同步
-# （`tests/unit/ci_test_scope_tests.rs` 要求 deny 的 ignore 是这里清单的子集）。 Review-by 2026-12-31.
+# （`tests/unit/ci_test_scope_tests.rs` 要求 deny 的 ignore 是这里清单的子集）。
+# 2026-12-05 复审：继续例外（理由：生态使用面极广、属"停止维护"而非已知漏洞、
+# 替换成本高且无成熟平替）。 Review-by 2027-06-30.
 ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",

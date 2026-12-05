@@ -3,12 +3,19 @@ use synapse_common::current_timestamp_millis;
 
 impl RoomSummaryStorage {
     /// See [`create_summary`].
+    ///
+    /// BUS-18: implemented as a single `INSERT ... ON CONFLICT (room_id) DO
+    /// UPDATE` so concurrent create/ensure calls cannot lose each other's writes.
+    /// On conflict the same `COALESCE(request, existing)` merge that
+    /// [`Self::update_summary`] uses is applied, so a racing "create" behaves
+    /// like an update instead of erroring or clobbering omitted fields.
     pub async fn create_summary(&self, request: CreateRoomSummaryRequest) -> Result<RoomSummary, sqlx::Error> {
         tracing::info!(room_id = %request.room_id, "Creating room summary");
         let now = current_timestamp_millis();
 
-        let row = sqlx::query_as!(
-            RoomSummary,
+        // Runtime (non-macro) query: runtime SQL keeps working with the offline
+        // sqlx cache while the statement is being changed.
+        let row = sqlx::query_as::<_, RoomSummary>(
             r"
             INSERT INTO room_summaries (
                 room_id, room_type, name, topic, avatar_url, canonical_alias,
@@ -16,22 +23,39 @@ impl RoomSummaryStorage {
                 is_encrypted, member_count, joined_member_count, invited_member_count, hero_users,
                 unread_notifications, unread_highlight, updated_ts, created_ts
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE, 0, 0, 0, '[]'::jsonb, 0, 0, $12, $12)
+            VALUES (
+                $1, $2, $3, $4, $5, $6,
+                COALESCE($7, 'invite'), COALESCE($8, 'shared'), COALESCE($9, 'forbidden'),
+                COALESCE($10, FALSE), COALESCE($11, FALSE),
+                FALSE, 0, 0, 0, '[]'::jsonb, 0, 0, $12, $12
+            )
+            ON CONFLICT (room_id) DO UPDATE SET
+                room_type = COALESCE($2, room_summaries.room_type),
+                name = COALESCE($3, room_summaries.name),
+                topic = COALESCE($4, room_summaries.topic),
+                avatar_url = COALESCE($5, room_summaries.avatar_url),
+                canonical_alias = COALESCE($6, room_summaries.canonical_alias),
+                join_rules = COALESCE($7, room_summaries.join_rules),
+                history_visibility = COALESCE($8, room_summaries.history_visibility),
+                guest_access = COALESCE($9, room_summaries.guest_access),
+                is_direct = COALESCE($10, room_summaries.is_direct),
+                is_space = COALESCE($11, room_summaries.is_space),
+                updated_ts = $12
             RETURNING id, room_id, room_type, name, topic, avatar_url, canonical_alias, join_rules AS join_rule, history_visibility, guest_access, is_direct, is_space, is_encrypted, member_count, joined_member_count, invited_member_count, hero_users, last_event_id, last_event_ts, last_message_ts, unread_notifications, unread_highlight, updated_ts, created_ts
             ",
-            &request.room_id,
-            request.room_type.as_deref(),
-            request.name.as_deref(),
-            request.topic.as_deref(),
-            request.avatar_url.as_deref(),
-            request.canonical_alias.as_deref(),
-            request.join_rule.unwrap_or_else(|| "invite".to_string()),
-            request.history_visibility.unwrap_or_else(|| "shared".to_string()),
-            request.guest_access.unwrap_or_else(|| "forbidden".to_string()),
-            request.is_direct.unwrap_or(false),
-            request.is_space.unwrap_or(false),
-            now
         )
+        .bind(&request.room_id)
+        .bind(request.room_type.as_deref())
+        .bind(request.name.as_deref())
+        .bind(request.topic.as_deref())
+        .bind(request.avatar_url.as_deref())
+        .bind(request.canonical_alias.as_deref())
+        .bind(request.join_rule.as_deref())
+        .bind(request.history_visibility.as_deref())
+        .bind(request.guest_access.as_deref())
+        .bind(request.is_direct)
+        .bind(request.is_space)
+        .bind(now)
         .fetch_one(&*self.pool)
         .await?;
 

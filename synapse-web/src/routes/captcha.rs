@@ -1,8 +1,8 @@
-use crate::routes::MatrixJson;
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixQuery;
+use crate::routes::MatrixJson;
 use crate::routes::{AdminUser, AppState};
-use axum::{Json, extract::State, http::HeaderMap, response::IntoResponse};
+use axum::{extract::State, http::HeaderMap, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 use synapse_common::error::ApiError;
 use synapse_services::captcha_service::{SendCaptchaRequest, VerifyCaptchaRequest};

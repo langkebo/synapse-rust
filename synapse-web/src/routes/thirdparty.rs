@@ -38,9 +38,27 @@ pub fn create_thirdparty_router(state: AppState) -> Router<AppState> {
         .with_state(state)
 }
 
+/// MED-28: strip anything beyond the client-facing protocol skeleton.
+///
+/// Today `aggregate_protocols` only emits `instances`/`user_fields`/
+/// `location_fields`, but a future bridge could add registration data. Only
+/// administrators may see the full object; everyone else gets the spec-shaped
+/// skeleton with `instances` forced empty so no per-instance configuration (for
+/// example `as_token`/`hs_token`/`url`) can leak.
+fn sanitize_protocol_detail(detail: &serde_json::Value) -> serde_json::Value {
+    let mut sanitized = serde_json::Map::new();
+    for key in ["user_fields", "location_fields", "icon"] {
+        if let Some(value) = detail.get(key) {
+            sanitized.insert(key.to_string(), value.clone());
+        }
+    }
+    sanitized.insert("instances".to_string(), serde_json::Value::Array(Vec::new()));
+    serde_json::Value::Object(sanitized)
+}
+
 async fn get_protocols(
     State(ctx): State<RoomContext>,
-    _auth_user: AuthenticatedUser,
+    auth_user: AuthenticatedUser,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let services = ctx
         .app_service_manager
@@ -48,12 +66,22 @@ async fn get_protocols(
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to query application service protocols", e))?;
 
-    Ok(Json(synapse_services::application_service::ApplicationServiceManager::aggregate_protocols(&services)))
+    let mut protocols =
+        synapse_services::application_service::ApplicationServiceManager::aggregate_protocols(&services);
+    if !auth_user.is_admin {
+        if let Some(map) = protocols.as_object_mut() {
+            for detail in map.values_mut() {
+                *detail = sanitize_protocol_detail(detail);
+            }
+        }
+    }
+
+    Ok(Json(protocols))
 }
 
 async fn get_protocol(
     State(ctx): State<RoomContext>,
-    _auth_user: AuthenticatedUser,
+    auth_user: AuthenticatedUser,
     MatrixPath(protocol): MatrixPath<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let services = ctx
@@ -65,7 +93,8 @@ async fn get_protocol(
     let protocols = synapse_services::application_service::ApplicationServiceManager::aggregate_protocols(&services);
 
     match protocols.get(&protocol) {
-        Some(detail) => Ok(Json(detail.clone())),
+        Some(detail) if auth_user.is_admin => Ok(Json(detail.clone())),
+        Some(detail) => Ok(Json(sanitize_protocol_detail(detail))),
         None => Err(ApiError::not_found(format!("Protocol '{protocol}' is not registered"))),
     }
 }

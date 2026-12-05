@@ -356,16 +356,14 @@ impl SyncService {
 
         result.insert(
             "next_batch".to_string(),
-            json!(
-                SyncToken {
-                    stream_id,
-                    room_id: None,
-                    event_type: None,
-                    to_device_stream_id: None,
-                    device_list_stream_id: None,
-                }
-                .encode()
-            ),
+            json!(SyncToken {
+                stream_id,
+                room_id: None,
+                event_type: None,
+                to_device_stream_id: None,
+                device_list_stream_id: None,
+            }
+            .encode()),
         );
 
         let total_ms = total_started.elapsed().as_secs_f64() * 1000.0;

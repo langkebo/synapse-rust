@@ -179,7 +179,7 @@ async fn worker_heartbeat_from_collector_persists_only_queue_depth() {
     // Exactly what the worker binary sends: `collect_load_stats` fills
     // queue_depth from the task queue and leaves CPU/memory NULL (a real system
     // collector is a separate step, not faked here).
-    let stats = collect_load_stats(Some(23));
+    let stats = collect_load_stats(Some(23), None);
     let response = send_heartbeat(&app, &worker_id, serde_json::to_value(&stats).unwrap()).await;
     assert_eq!(response.status(), StatusCode::OK, "heartbeat route must accept the collector payload");
 

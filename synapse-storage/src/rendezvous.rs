@@ -244,6 +244,22 @@ pub struct RendezvousStorage {
     pub pool: Arc<Pool<Postgres>>,
 }
 
+/// Upper bound on a client-requested rendezvous session lifetime (5 minutes).
+///
+/// The legacy `POST /rendezvous` surface takes `expires_in_ms` from the request
+/// body. Without a ceiling a caller could pin a row for years by sending a huge
+/// value, so every caller is clamped here — not just the HTTP layer.
+pub const RENDEZVOUS_MAX_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// Clamp a client-requested lifetime to [`RENDEZVOUS_MAX_TTL_MS`].
+///
+/// A missing value means "the default", which is also the maximum. Negative
+/// values are left untouched (they simply produce an already-expired row); only
+/// the upper bound is enforced.
+pub fn clamp_expires_in_ms(requested: Option<i64>) -> i64 {
+    requested.unwrap_or(RENDEZVOUS_MAX_TTL_MS).min(RENDEZVOUS_MAX_TTL_MS)
+}
+
 impl RendezvousStorage {
     /// See [`new`].
     pub fn new(pool: Arc<Pool<Postgres>>) -> Self {
@@ -258,7 +274,7 @@ impl RendezvousStorage {
         let now = current_timestamp_millis();
         let session_id = uuid::Uuid::new_v4().simple().to_string();
         let key = Self::generate_key();
-        let expires_at = now + params.expires_in_ms.unwrap_or(5 * 60 * 1000);
+        let expires_at = now.saturating_add(clamp_expires_in_ms(params.expires_in_ms));
 
         sqlx::query_as!(
             RendezvousSession,
@@ -749,6 +765,19 @@ mod tests {
 
         assert_eq!(params.intent.as_str(), "login.reciprocate");
         assert!(params.transport_data.is_some());
+    }
+
+    #[test]
+    fn clamp_expires_in_ms_caps_only_the_upper_bound() {
+        // A missing value defaults to the maximum.
+        assert_eq!(clamp_expires_in_ms(None), RENDEZVOUS_MAX_TTL_MS);
+        // Requests below the maximum are honoured verbatim.
+        assert_eq!(clamp_expires_in_ms(Some(1000)), 1000);
+        // Anything above the maximum is clamped down.
+        assert_eq!(clamp_expires_in_ms(Some(RENDEZVOUS_MAX_TTL_MS + 1)), RENDEZVOUS_MAX_TTL_MS);
+        assert_eq!(clamp_expires_in_ms(Some(i64::MAX)), RENDEZVOUS_MAX_TTL_MS);
+        // Negative request lifetimes still describe an already-expired row.
+        assert_eq!(clamp_expires_in_ms(Some(-1)), -1);
     }
 
     #[test]

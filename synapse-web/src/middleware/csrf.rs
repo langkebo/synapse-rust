@@ -97,25 +97,37 @@ fn extract_cookie_session_id_for_csrf(headers: &HeaderMap) -> Option<String> {
 
 /// See [`csrf_middleware`].
 pub async fn csrf_middleware(State(ctx): State<CoreContext>, request: Request<Body>, next: Next) -> Response {
-    let csrf_manager = CsrfTokenManager::new(ctx.config.security.csrf_secret.clone());
+    let csrf_manager = CsrfTokenManager::new(ctx.config.security.csrf_secret.clone().unwrap_or_default());
     let method = request.method().clone();
     let headers = request.headers().clone();
     let session_id = extract_cookie_session_id_for_csrf(&headers);
     let request_origin = extract_origin_candidate(&headers);
-    let browser_authenticated_request = session_id.is_some() && request_origin.is_some();
 
-    if !is_safe_http_method(&method) && browser_authenticated_request {
-        let origin = request_origin.unwrap_or_default();
-        if !same_origin(&origin, &headers) && !is_origin_allowed(&origin) {
-            tracing::warn!("CSRF origin rejected: {}", origin);
-            return ApiError::forbidden("Cross-site requests are not allowed").into_response();
-        }
+    // WEB-11: previously this only ran when a session cookie *and* an Origin/Referer
+    // header were both present (`browser_authenticated_request`). A cookie-bearing
+    // state-changing request with the Origin header stripped therefore skipped CSRF
+    // validation entirely (fail-open) — exactly the cross-site request the check
+    // exists to stop. Bind the check to the cookie alone and require an origin.
+    if !is_safe_http_method(&method) {
+        if let Some(session) = session_id.as_deref() {
+            let origin = match request_origin.as_deref() {
+                Some(origin) => origin,
+                None => {
+                    tracing::warn!("CSRF rejected: state-changing cookie request without Origin/Referer");
+                    return ApiError::forbidden("Missing Origin or Referer for state-changing request").into_response();
+                }
+            };
 
-        let csrf_token = headers.get("x-csrf-token").and_then(|value| value.to_str().ok());
+            if !same_origin(origin, &headers) && !is_origin_allowed(origin) {
+                tracing::warn!("CSRF origin rejected: {}", origin);
+                return ApiError::forbidden("Cross-site requests are not allowed").into_response();
+            }
 
-        match (session_id.as_deref(), csrf_token) {
-            (Some(session), Some(token)) if csrf_manager.validate_token(token, session) => {}
-            _ => return ApiError::forbidden("Missing or invalid CSRF token").into_response(),
+            let csrf_token = headers.get("x-csrf-token").and_then(|value| value.to_str().ok());
+            match csrf_token {
+                Some(token) if csrf_manager.validate_token(token, session) => {}
+                _ => return ApiError::forbidden("Missing or invalid CSRF token").into_response(),
+            }
         }
     }
 
@@ -304,7 +316,7 @@ mod tests {
         let mut services = ServiceContainer::new_test().await;
         services.core.server_name = "matrix.example.com".to_string();
 
-        let csrf_manager = CsrfTokenManager::new(services.core.config.security.csrf_secret.clone());
+        let csrf_manager = CsrfTokenManager::new(services.core.config.security.csrf_secret.clone().unwrap_or_default());
         let session_id = "sid=session-cookie";
         let csrf_token = csrf_manager
             .generate_token(session_id)
@@ -330,6 +342,72 @@ mod tests {
 
         let response = app.oneshot(request).await.expect("request should succeed");
 
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn test_csrf_middleware_rejects_cookie_post_without_origin() {
+        async fn ok_handler() -> StatusCode {
+            StatusCode::OK
+        }
+
+        let mut services = ServiceContainer::new_test().await;
+        services.core.server_name = "matrix.example.com".to_string();
+
+        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+        let state = AppState::new(services, cache);
+
+        let app = Router::new()
+            .route("/submit", post(ok_handler))
+            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
+            .with_state(state);
+
+        // WEB-11: no Origin/Referer at all — previously fail-open.
+        let request = Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/submit")
+            .header("cookie", "sid=session-cookie")
+            .header("host", "matrix.example.com")
+            .body(Body::empty())
+            .expect("request should build");
+
+        let response = app.oneshot(request).await.expect("request should succeed");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1024).await.expect("body should be readable");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("response should be json");
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(json["error"], "Missing Origin or Referer for state-changing request");
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn test_csrf_middleware_allows_cookie_get_without_origin() {
+        async fn ok_handler() -> StatusCode {
+            StatusCode::OK
+        }
+
+        let mut services = ServiceContainer::new_test().await;
+        services.core.server_name = "matrix.example.com".to_string();
+
+        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+        let state = AppState::new(services, cache);
+
+        let app = Router::new()
+            .route("/submit", axum::routing::get(ok_handler))
+            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
+            .with_state(state);
+
+        let request = Request::builder()
+            .method(axum::http::Method::GET)
+            .uri("/submit")
+            .header("cookie", "sid=session-cookie")
+            .header("host", "matrix.example.com")
+            .body(Body::empty())
+            .expect("request should build");
+
+        let response = app.oneshot(request).await.expect("request should succeed");
         assert_eq!(response.status(), StatusCode::OK);
     }
 

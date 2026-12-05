@@ -141,6 +141,9 @@ pub async fn set_user_rate_limit(
 ) -> Result<Json<Value>, ApiError> {
     ensure_user_exists(&ctx, &user_id).await?;
 
+    // WEB-15: a normal admin must not be able to throttle a super-admin target.
+    super::ensure_super_admin_when_target_user_is_admin(&ctx, user_id.as_str(), &admin).await?;
+
     let messages_per_second = body.messages_per_second.unwrap_or(5.0);
     let burst_count = body.burst_count.unwrap_or(10);
 
@@ -175,6 +178,9 @@ pub async fn delete_user_rate_limit(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     ensure_user_exists(&ctx, &user_id).await?;
+
+    // WEB-15: symmetric with set_user_rate_limit.
+    super::ensure_super_admin_when_target_user_is_admin(&ctx, user_id.as_str(), &admin).await?;
 
     ctx.admin_security_service.delete_user_rate_limit(&user_id).await?;
 

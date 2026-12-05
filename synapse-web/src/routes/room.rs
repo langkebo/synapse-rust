@@ -259,7 +259,10 @@ async fn write_privacy_content(
     room_id: &RoomId,
     content: serde_json::Value,
 ) -> Result<(), ApiError> {
-    let event_id: String = format!("${}:{}", uuid::Uuid::new_v4(), ctx.server_name);
+    // BUS-28: use the shared event-id generator instead of a hand-rolled
+    // `$<uuid>:<server>` (which is not a valid Matrix event id and could collide
+    // with or be confused for a federation-computed id).
+    let event_id: String = synapse_common::crypto::generate_event_id(&ctx.server_name);
     let now_ts: i64 = current_timestamp_millis();
 
     ctx.room_service

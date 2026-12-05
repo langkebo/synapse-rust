@@ -175,7 +175,11 @@ impl RoomMemberStorage {
             joined_ts,
         );
 
-        if let Some(tx) = tx { query.fetch_one(&mut **tx).await } else { query.fetch_one(&*self.pool).await }
+        if let Some(tx) = tx {
+            query.fetch_one(&mut **tx).await
+        } else {
+            query.fetch_one(&*self.pool).await
+        }
     }
 
     /// See [`get_member`].
@@ -423,6 +427,38 @@ impl RoomMemberStorage {
         Ok(())
     }
 
+    /// Transactional variant of [`ban_member`](Self::ban_member).
+    ///
+    /// BUS-03: callers that also write the authoritative `m.room.member` event
+    /// must run both writes in one transaction, otherwise a failed event write
+    /// leaves a banned membership with no state event.
+    pub async fn ban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        banned_by: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        let now = current_timestamp_millis();
+        sqlx::query!(
+            r"
+            INSERT INTO room_memberships (room_id, user_id, membership, banned_by, updated_ts)
+            VALUES ($1, $2, 'ban', $3, $4)
+            ON CONFLICT (room_id, user_id) DO UPDATE SET
+                membership = 'ban',
+                banned_by = EXCLUDED.banned_by,
+                updated_ts = EXCLUDED.updated_ts
+            ",
+            room_id,
+            user_id,
+            banned_by,
+            now,
+        )
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
     /// See [`unban_member`].
     pub async fn unban_member(&self, room_id: &str, user_id: &str) -> Result<(), sqlx::Error> {
         let result = sqlx::query!(
@@ -441,6 +477,30 @@ impl RoomMemberStorage {
         // clear when the UPDATE actually lifted a ban.
         if result.rows_affected() > 0 {
             self.set_ban_reason(room_id, user_id, None).await?;
+        }
+        Ok(())
+    }
+
+    /// Transactional variant of [`unban_member`](Self::unban_member) (BUS-03).
+    pub async fn unban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        let result = sqlx::query!(
+            r"
+            UPDATE room_memberships SET membership = 'leave', banned_by = NULL
+            WHERE room_id = $1 AND user_id = $2 AND membership = 'ban'
+            ",
+            room_id,
+            user_id,
+        )
+        .execute(&mut **tx)
+        .await?;
+
+        if result.rows_affected() > 0 {
+            self.set_ban_reason_in_tx(room_id, user_id, None, tx).await?;
         }
         Ok(())
     }
@@ -1058,6 +1118,29 @@ impl RoomMemberStorage {
             reason,
         )
         .execute(&*self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Transactional variant of [`set_ban_reason`](Self::set_ban_reason) (BUS-03).
+    pub async fn set_ban_reason_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        reason: Option<&str>,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r"
+            UPDATE room_memberships
+            SET ban_reason = $3
+            WHERE room_id = $1 AND user_id = $2
+            ",
+            room_id,
+            user_id,
+            reason,
+        )
+        .execute(&mut **tx)
         .await?;
         Ok(())
     }

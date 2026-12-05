@@ -152,11 +152,13 @@ cargo run --release
 配置读取逻辑：优先读配置文件（`SYNAPSE_CONFIG_PATH` 指定），并支持 `SYNAPSE_` 前缀的环境变量覆盖（使用 `__` 表示层级）。
 
 - `SYNAPSE_CONFIG_PATH`：配置文件路径（默认 `homeserver.yaml`）
-- 覆盖键的拼写是 **`SYNAPSE` + 分隔符 `__` + 配置路径**（前缀后也是**双**下划线），例如
-  `SYNAPSE__DATABASE__HOST`、`SYNAPSE__REDIS__HOST`、`SYNAPSE__SEARCH__ENABLED`；
-  ⚠️ 写成 `SYNAPSE_REDIS__HOST`（前缀后单下划线）**不会生效**，也不会报错 ——
-  由 `synapse-common/src/config/loader.rs` 的
-  `env_override_needs_a_double_underscore_after_the_prefix` 用例钉死
+- 覆盖键的规范拼写是 **`SYNAPSE` + 分隔符 `__` + 配置路径**（前缀后也是**双**下划线），例如
+  `SYNAPSE__DATABASE__HOST`、`SYNAPSE__REDIS__HOST`、`SYNAPSE__SEARCH__ENABLED`
+- 为兼容旧文档，前缀后**单**下划线的写法（如 `SYNAPSE_REDIS__HOST`）也作为别名生效，
+  但两者同时设置时规范写法（双下划线）优先；`SYNAPSE_CONFIG_PATH`、`SYNAPSE_WORKER_ID`
+  这类运行时开关（不含 `__`）不受影响。实现见
+  `synapse-common/src/config/loader.rs` 的 `single_underscore_env_aliases` 与
+  `env_override_accepts_both_separators_after_the_prefix` 用例
 - 常用覆盖项：`SYNAPSE__DATABASE__{HOST,PORT,USERNAME,PASSWORD,NAME}`、
   `SYNAPSE__REDIS__{HOST,PORT,USERNAME,PASSWORD,ENABLED}`、`SYNAPSE__SEARCH__{ELASTICSEARCH_URL,ENABLED}`
 - `RUST_LOG`：日志过滤（例：`info,synapse_rust=debug`）

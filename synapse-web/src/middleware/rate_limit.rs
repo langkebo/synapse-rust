@@ -95,6 +95,27 @@ pub async fn rate_limit_middleware(State(ctx): State<CoreContext>, request: Requ
     let backend = file_config.as_ref().map_or(RateLimitBackend::Auto, |c| c.backend);
     let redis_available = ctx.cache.is_redis_enabled();
 
+    // WEB-17: with `Auto` and no Redis, the limiter silently degrades to a
+    // per-process in-memory token bucket. In a multi-instance deployment each
+    // instance then counts only its own traffic, so the effective rate limit is
+    // N× the configured value and a client can bypass it by spreading requests
+    // across instances. This cannot be enforced here without Redis, but it must
+    // not be silent — warn exactly once so operators see it in logs.
+    if matches!(backend, RateLimitBackend::Auto) && !redis_available {
+        static WARNED_LOCAL_BUCKET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED_LOCAL_BUCKET.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(
+                target: "rate_limit",
+                backend = "auto",
+                redis_available = false,
+                "Rate limiting is using a per-process in-memory token bucket because Redis is not \
+                 available. Limits are NOT shared across instances: with N replicas the effective \
+                 limit is N× the configured value, and clients can evade it by hitting different \
+                 instances. Configure Redis (backend = redis) for a correct multi-instance limit."
+            );
+        }
+    }
+
     // When backend is explicitly "redis" but Redis is not available, reject
     // the request rather than silently falling back to an inconsistent
     // in-memory bucket (which would defeat the purpose of the "redis" setting).

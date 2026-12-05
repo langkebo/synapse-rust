@@ -18,13 +18,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
-use synapse_storage::MemberStoreApi;
-use synapse_storage::RoomStoreApi;
-use synapse_storage::UserStore;
 use synapse_storage::event::{EventReader, EventWriter};
 use synapse_storage::test_mocks::{
     InMemoryEventStore, InMemoryMemberStore, InMemoryRoomStore, InMemoryRoomSummaryStore,
 };
+use synapse_storage::MemberStoreApi;
+use synapse_storage::RoomStoreApi;
+use synapse_storage::UserStore;
 
 use crate::room::membership::service::{MembershipService, MembershipServiceConfig};
 use crate::room::summary::RoomSummaryService;
@@ -506,7 +506,11 @@ impl crate::room::membership::friend_dm_sync::FriendDmMembershipSync for Recordi
             changed_by: changed_by.map(str::to_string),
             reason: reason.map(str::to_string),
         });
-        if self.fail { Err("hook failure".to_string()) } else { Ok(1) }
+        if self.fail {
+            Err("hook failure".to_string())
+        } else {
+            Ok(1)
+        }
     }
 }
 

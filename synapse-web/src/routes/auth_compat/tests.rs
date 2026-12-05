@@ -161,3 +161,22 @@ mod login_type_tests {
         assert_eq!(err.code, MatrixErrorCode::Unknown);
     }
 }
+
+#[cfg(test)]
+mod register_available_enumeration_tests {
+    use super::should_reveal_username_availability;
+
+    // WEB-28: `/register/available` must not be a membership oracle for anonymous
+    // callers; authenticated callers keep the precise answer unless inhibited.
+    #[test]
+    fn anonymous_never_reveals_precise_availability() {
+        assert!(!should_reveal_username_availability(false, false));
+        assert!(!should_reveal_username_availability(false, true));
+    }
+
+    #[test]
+    fn authenticated_reveals_unless_inhibited() {
+        assert!(should_reveal_username_availability(true, false));
+        assert!(!should_reveal_username_availability(true, true));
+    }
+}

@@ -147,7 +147,7 @@ fn test_config_database_url() {
             admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
             admin_rbac_enabled: default_admin_rbac_enabled(),
             ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: String::new(),
+            csrf_secret: None,
             ..Default::default()
         },
         search: SearchConfig {
@@ -298,7 +298,7 @@ fn test_config_redis_url() {
             admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
             admin_rbac_enabled: default_admin_rbac_enabled(),
             ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: String::new(),
+            csrf_secret: None,
             ..Default::default()
         },
         search: SearchConfig {
@@ -558,7 +558,7 @@ fn test_resolve_env_variables_resolves_redis_password() -> Result<(), String> {
             admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
             admin_rbac_enabled: default_admin_rbac_enabled(),
             ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: String::new(),
+            csrf_secret: None,
             ..Default::default()
         },
         search: SearchConfig {
@@ -761,7 +761,7 @@ fn test_security_config_defaults() {
         admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
         admin_rbac_enabled: default_admin_rbac_enabled(),
         ui_auth_session_timeout: default_ui_auth_session_timeout(),
-        csrf_secret: String::new(),
+        csrf_secret: None,
         ..Default::default()
     };
 

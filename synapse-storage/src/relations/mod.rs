@@ -207,6 +207,22 @@ pub trait RelationsStoreApi: Send + Sync {
         relation_type: &str,
         sender: &str,
     ) -> Result<bool, sqlx::Error>;
+    /// See [`annotation_exists`].
+    ///
+    /// BUS-24: annotations are keyed by the emoji in `m.relates_to.key`, so an
+    /// existence probe that ignores the key reports `👍` as present when only
+    /// `👎` exists. The default (used by lightweight mocks) falls back to the
+    /// key-less probe; [`RelationsStorage`] overrides it with a key-aware query.
+    async fn annotation_exists(
+        &self,
+        room_id: &str,
+        relates_to_event_id: &str,
+        sender: &str,
+        key: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let _ = key;
+        self.relation_exists(room_id, relates_to_event_id, "m.annotation", sender).await
+    }
 }
 
 /// The `RelationsStorage` struct.

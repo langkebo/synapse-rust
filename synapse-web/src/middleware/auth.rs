@@ -198,35 +198,16 @@ pub async fn shadow_ban_middleware(
                 return Json(json!({})).into_response();
             }
 
-            if is_guest {
-                let guest_blocked_paths = [
-                    "/createRoom",
-                    "/invite",
-                    "/kick",
-                    "/ban",
-                    "/unban",
-                    "/redact",
-                    "/devices",
-                    "/account/3pid",
-                    "/account/password",
-                    "/account/deactivate",
-                    "/keys/claim",
-                    "/keys/upload",
-                    "/admin/",
-                    "/register",
-                ];
-                let is_blocked = guest_blocked_paths.iter().any(|p| path.contains(p));
-                if is_blocked {
-                    ::tracing::warn!(
-                        target: "security_audit",
-                        event = "guest_access_blocked",
-                        path = path,
-                        method = method.to_string(),
-                        "Guest user attempted restricted write operation"
-                    );
-                    return ApiError::forbidden("Guest access is not allowed for this endpoint".to_string())
-                        .into_response();
-                }
+            if is_guest && guest_path_is_blocked(&path) {
+                ::tracing::warn!(
+                    target: "security_audit",
+                    event = "guest_access_blocked",
+                    path = path,
+                    method = method.to_string(),
+                    "Guest user attempted restricted write operation"
+                );
+                return ApiError::forbidden("Guest access is not allowed for this endpoint".to_string())
+                    .into_response();
             }
 
             next.run(request).await
@@ -237,6 +218,43 @@ pub async fn shadow_ban_middleware(
 
 fn is_shadow_ban_exempt_path(path: &str) -> bool {
     path.starts_with("/_synapse/admin/")
+}
+
+/// WEB-20: guest write blocklist, matched by **path segments** rather than substring.
+///
+/// The previous implementation used `path.contains(pattern)` with a trailing-slash
+/// convention (`"/devices"`, `"/admin/"`), which has two failure modes:
+///   * false positives — `/foo/createRoomX` "contains" `/createRoom`;
+///   * false negatives / fragility — `/devices/{id}` matched only because the literal
+///     `/devices` happened to be a prefix of a longer segment.
+///
+/// A blocked route matches when its segments appear contiguously in the request path,
+/// so `/_matrix/client/v3/devices/DEVICE` matches `/devices` while `/foo/createRoomX`
+/// does not.
+fn guest_path_is_blocked(path: &str) -> bool {
+    const GUEST_BLOCKED_ROUTES: &[&str] = &[
+        "/createRoom",
+        "/invite",
+        "/kick",
+        "/ban",
+        "/unban",
+        "/redact",
+        "/devices",
+        "/account/3pid",
+        "/account/password",
+        "/account/deactivate",
+        "/keys/claim",
+        "/keys/upload",
+        "/admin",
+        "/register",
+    ];
+
+    let path_segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    GUEST_BLOCKED_ROUTES.iter().any(|route| {
+        let route_segments: Vec<&str> = route.split('/').filter(|s| !s.is_empty()).collect();
+        !route_segments.is_empty()
+            && path_segments.windows(route_segments.len()).any(|w| w == route_segments.as_slice())
+    })
 }
 
 /// See [`admin_auth_middleware`].
@@ -349,5 +367,39 @@ mod tests {
     fn test_shadow_ban_does_not_exempt_client_routes() {
         assert!(!is_shadow_ban_exempt_path("/_matrix/client/v3/createRoom"));
         assert!(!is_shadow_ban_exempt_path("/_matrix/client/v1/rendezvous"));
+    }
+
+    // WEB-20: segment-based guest blocklist.
+    #[test]
+    fn test_guest_blocked_matches_real_routes() {
+        for path in [
+            "/_matrix/client/v3/createRoom",
+            "/_matrix/client/v3/rooms/!r:example.com/invite",
+            "/_matrix/client/v3/rooms/!r:example.com/kick",
+            "/_matrix/client/v3/rooms/!r:example.com/ban",
+            "/_matrix/client/v3/devices",
+            "/_matrix/client/v3/devices/DEVICE",
+            "/_matrix/client/v3/account/password",
+            "/_matrix/client/v3/account/3pid/add",
+            "/_matrix/client/v3/keys/claim",
+            "/_matrix/client/v3/keys/upload",
+            "/_synapse/admin/v1/users",
+            "/_matrix/client/v3/register",
+        ] {
+            assert!(guest_path_is_blocked(path), "{path} should be blocked for guests");
+        }
+    }
+
+    #[test]
+    fn test_guest_blocked_does_not_match_lookalikes() {
+        for path in [
+            "/_matrix/client/v3/foo/createRoomX",
+            "/_matrix/client/v3/account/passwordless",
+            "/_matrix/client/v3/keys/upload_extra",
+            "/_matrix/client/v3/rooms/!r:example.com/send/m.room.message",
+            "/_matrix/client/v3/profile/displayname",
+        ] {
+            assert!(!guest_path_is_blocked(path), "{path} should NOT be blocked for guests");
+        }
     }
 }

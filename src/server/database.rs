@@ -64,7 +64,7 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
     let pool_options = PgPoolOptions::new()
         .max_connections(db_cfg.max_size)
         .min_connections(min_idle)
-        .acquire_timeout(Duration::from_secs(db_cfg.connection_timeout))
+        .acquire_timeout(Duration::from_secs(db_cfg.connection_timeout.clamp(1, 10)))
         .max_lifetime(max_lifetime)
         .idle_timeout(idle_timeout)
         .after_connect(move |conn, _meta| {
@@ -75,17 +75,17 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
                 apply_session_timeouts(conn, &statement_timeout, &lock_timeout, &idle_in_tx_timeout).await
             })
         })
-        // STO-27: 保持 `false` 是**有意**的，与上游 Synapse 的 `pool_recycle` 同构——
-        // 连接的有效性由 `max_lifetime`（默认 30 min，短于常见中间层的 idle kill）
-        // 保证，而不是每次 acquire 都多一次往返探测。池耗尽时的等待上限由
-        // `connection_timeout`（对齐上游 60 s）决定；若需要更快失败，调小该配置项。
-        .test_before_acquire(false);
+        // STO-27: 开启 acquire 前探测，避免把已被中间层/网络静默切断的失效连接交给
+        // 业务查询（否则错误会以 connection reset 之类出现在请求路径上）。探测的额外
+        // 往返成本通过把获取超时收敛到 10s 以内来兜底：池耗尽或连接失效能尽快失败并
+        // 重试，而不是沿用默认 60s 的长等待（`max_lifetime` 仍负责常规连接回收）。
+        .test_before_acquire(true);
 
     ::tracing::info!(
         "[启动阶段 1/4] 连接数据库 (pool: max={}, min_idle={}, timeout={}s, max_lifetime={}s, idle_timeout={}s)",
         db_cfg.max_size,
         min_idle,
-        db_cfg.connection_timeout,
+        db_cfg.connection_timeout.clamp(1, 10),
         db_cfg.max_lifetime_secs,
         db_cfg.idle_timeout_secs
     );
@@ -133,7 +133,9 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
     if !runtime_db_init_enabled || skip_db_init {
         ::tracing::info!(
             "[启动阶段 1/4] 运行时数据库初始化已禁用 (SYNAPSE_ENABLE_RUNTIME_DB_INIT={}, SYNAPSE_SKIP_DB_INIT={}); 迁移主链: docker/db_migrate.sh + db-migration-gate.yml, 迁移目录: {}",
-            runtime_db_init_enabled, skip_db_init, migrations_dir
+            runtime_db_init_enabled,
+            skip_db_init,
+            migrations_dir
         );
     } else {
         ::tracing::info!("[启动阶段 1/4] 开始运行时数据库初始化 (迁移目录: {})", migrations_dir);

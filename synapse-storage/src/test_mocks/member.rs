@@ -300,6 +300,7 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         user_id: &str,
         _tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
     ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: the in-memory mock has no transaction; apply in place.
         let mut members = self.members.write().await;
         if let Some(member) = members.get_mut(&(room_id.to_string(), user_id.to_string())) {
             member.membership = "leave".to_string();
@@ -580,6 +581,17 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         Ok(())
     }
 
+    async fn ban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        banned_by: &str,
+        _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: no real transaction in the in-memory mock; mirror the auto-commit path.
+        self.ban_member(room_id, user_id, banned_by).await.map_err(sqlx::Error::Protocol)
+    }
+
     async fn unban_member(&self, room_id: &str, user_id: &str) -> Result<(), sqlx::Error> {
         let mut members = self.members.write().await;
         if let Some(member) = members.get_mut(&(room_id.to_string(), user_id.to_string())) {
@@ -595,12 +607,33 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         Ok(())
     }
 
+    async fn unban_member_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: the in-memory mock has no transaction.
+        self.unban_member(room_id, user_id).await
+    }
+
     async fn set_ban_reason(&self, room_id: &str, user_id: &str, reason: Option<&str>) -> Result<(), sqlx::Error> {
         let mut members = self.members.write().await;
         if let Some(member) = members.get_mut(&(room_id.to_string(), user_id.to_string())) {
             member.ban_reason = reason.map(str::to_string);
         }
         Ok(())
+    }
+
+    async fn set_ban_reason_in_tx(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        reason: Option<&str>,
+        _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: the in-memory mock has no transaction.
+        self.set_ban_reason(room_id, user_id, reason).await
     }
 
     async fn force_leave_membership(&self, room_id: &str, user_id: &str, now: i64) -> Result<(), sqlx::Error> {
@@ -618,6 +651,7 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         user_id: &str,
         _tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
     ) -> Result<(), sqlx::Error> {
+        // mock-ignores-param: the in-memory mock has no transaction; apply in place.
         let mut members = self.members.write().await;
         if let Some(member) = members.get_mut(&(room_id.to_string(), user_id.to_string())) {
             member.membership = "forget".to_string();

@@ -36,6 +36,12 @@ pub async fn register_guest(
         return Err(ApiError::forbidden("Registration is disabled".to_string()));
     }
 
+    // WEB-20: guest registration is a separate opt-in. Previously enabling ordinary
+    // registration silently also enabled guest accounts, whose tokens can still write.
+    if !ctx.config.server.allow_guest_registration {
+        return Err(ApiError::forbidden("Guest registration is disabled".to_string()));
+    }
+
     let body = body.map(|MatrixJson(body)| body).unwrap_or_default();
     let (user, device_id, access_token) = ctx
         .credential_auth

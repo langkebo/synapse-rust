@@ -24,6 +24,22 @@ fn validate_federation_media_server_name(ctx: &FederationContext, server_name: &
     Ok(())
 }
 
+/// MED-08: federation media reads must honour quarantine just like client reads.
+///
+/// Federation callers are never administrators, so quarantined media is treated
+/// as absent: the `403` the shared helper returns is remapped to the same `404`
+/// used for unknown media, so the response does not reveal that the media exists.
+async fn ensure_federation_media_not_quarantined(
+    ctx: &FederationContext,
+    server_name: &str,
+    media_id: &str,
+) -> Result<(), ApiError> {
+    if ctx.media_domain_service.ensure_media_not_quarantined(false, server_name, media_id).await.is_err() {
+        return Err(ApiError::not_found("Media not found".to_string()));
+    }
+    Ok(())
+}
+
 fn parse_federation_query_i64(raw: Option<&str>, key: &str, default: i64) -> Result<i64, ApiError> {
     match raw {
         Some(value) => value.parse::<i64>().map_err(|_| ApiError::bad_request(format!("Invalid '{key}' parameter"))),
@@ -37,6 +53,7 @@ pub(super) async fn media_download(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
     validate_federation_media_server_name(&ctx, &server_name)?;
+    ensure_federation_media_not_quarantined(&ctx, &server_name, &media_id).await?;
 
     // BE-16: 复用统一的流式接口，文件边读边转发，不再整份读入内存。
     let payload = ctx.media_domain_service.download_media_stream(&server_name, &media_id, None).await?;
@@ -52,6 +69,7 @@ pub(super) async fn media_thumbnail(
     MatrixQuery(query): MatrixQuery<FederationThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_federation_media_server_name(&ctx, &server_name)?;
+    ensure_federation_media_not_quarantined(&ctx, &server_name, &media_id).await?;
 
     let width = parse_federation_query_i64(query.width.as_deref(), "width", 100)?;
     let height = parse_federation_query_i64(query.height.as_deref(), "height", 100)?;
@@ -76,8 +94,18 @@ pub(super) async fn media_thumbnail(
     Ok((headers, content))
 }
 
-fn federation_media_response_headers(content_type: String, content_length: usize) -> [(String, String); 2] {
-    [("Content-Type".to_string(), content_type), ("Content-Length".to_string(), content_length.to_string())]
+/// MED-27: federation media responses carry the same defensive headers as local
+/// media downloads so a browser that follows a federation URL cannot be tricked
+/// into rendering attacker-controlled content.
+fn federation_media_response_headers(content_type: String, content_length: usize) -> [(String, String); 6] {
+    [
+        ("Content-Type".to_string(), content_type),
+        ("Content-Length".to_string(), content_length.to_string()),
+        ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+        ("Content-Security-Policy".to_string(), "default-src 'none'".to_string()),
+        ("Content-Disposition".to_string(), "attachment".to_string()),
+        ("Cross-Origin-Resource-Policy".to_string(), "cross-origin".to_string()),
+    ]
 }
 
 fn federation_guess_content_type(filename: &str, data: &[u8]) -> &'static str {
@@ -182,11 +210,20 @@ mod tests {
     #[test]
     fn test_federation_media_response_headers_structure() {
         let headers = federation_media_response_headers("image/png".to_string(), 1024);
-        assert_eq!(headers.len(), 2);
         assert_eq!(headers[0].0, "Content-Type");
         assert_eq!(headers[0].1, "image/png");
         assert_eq!(headers[1].0, "Content-Length");
         assert_eq!(headers[1].1, "1024");
+    }
+
+    #[test]
+    fn test_federation_media_response_headers_are_hardened() {
+        let headers = federation_media_response_headers("text/html".to_string(), 10);
+        let value = |name: &str| headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        assert_eq!(value("X-Content-Type-Options"), Some("nosniff"));
+        assert_eq!(value("Content-Security-Policy"), Some("default-src 'none'"));
+        assert_eq!(value("Content-Disposition"), Some("attachment"));
+        assert_eq!(value("Cross-Origin-Resource-Policy"), Some("cross-origin"));
     }
 
     #[test]

@@ -44,6 +44,9 @@ pub struct Config {
     pub forward_url: Option<String>,
     pub forward_timeout: Duration,
     pub forward_format: Format,
+    /// MED-21: 可选的入站共享密钥。配置后，POST 告警端点要求
+    /// `X-Alert-Webhook-Secret` 或 `Authorization: Bearer <secret>`。
+    pub webhook_secret: Option<String>,
 }
 
 impl Config {
@@ -55,6 +58,17 @@ impl Config {
 
         let forward_format = Self::format_from_env();
         let forward_timeout = Self::timeout_from_env();
+        let webhook_secret = std::env::var("ALERT_WEBHOOK_SECRET")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
+        if webhook_secret.is_none() {
+            tracing::warn!(
+                "alert-forward: ALERT_WEBHOOK_SECRET 未配置 —— /api/v1/alerts* 与 /webhook \
+                 接受任何来源的未认证 POST。公网可达部署请配置共享密钥。"
+            );
+        }
 
         match forward_url.as_deref() {
             Some(url) => tracing::info!(url, format = forward_format.as_str(), "alert-forward: enabled"),
@@ -65,7 +79,7 @@ impl Config {
             ),
         }
 
-        Self { forward_url, forward_timeout, forward_format }
+        Self { forward_url, forward_timeout, forward_format, webhook_secret }
     }
 
     fn format_from_env() -> Format {

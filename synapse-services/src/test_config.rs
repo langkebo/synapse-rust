@@ -190,7 +190,7 @@ pub fn build_test_config() -> Config {
             admin_mfa_allowed_drift_steps: 1,
             admin_rbac_enabled: true,
             ui_auth_session_timeout: 900,
-            csrf_secret: String::new(),
+            csrf_secret: None,
             audit_async_enabled: false,
             audit_batch_size: 100,
             audit_channel_capacity: 1024,

@@ -131,8 +131,12 @@ impl KeyAtRest {
         Ok(key)
     }
 
-    /// Generate a fresh 32-byte key, encrypt it, and persist it to the file at
-    /// `path`.
+    /// Generate a fresh 32-byte key and persist it to the file at `path` as
+    /// plaintext base64 (readable by [`Self::load_plaintext`]).
+    ///
+    /// The file content is the standard padded base64 encoding of the key, so
+    /// [`Self::load_plaintext`] — the loader used for
+    /// `server.megolm_encryption_key_path` — round-trips it exactly.
     ///
     /// On Unix, the file is created with permissions `0600`; on other platforms
     /// file permissions are best-effort.
@@ -157,10 +161,8 @@ impl KeyAtRest {
         let mut key_bytes = [0u8; 32];
         rand::rng().fill_bytes(&mut key_bytes);
 
-        let at_rest = Self::new(key_bytes);
-        let sealed =
-            at_rest.seal(&key_bytes).map_err(|e| ApiError::internal_with_cause("Failed to seal generated key", e))?;
-        std::fs::write(&path_buf, sealed.as_bytes()).map_err(|e| {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+        std::fs::write(&path_buf, encoded.as_bytes()).map_err(|e| {
             ApiError::internal_with_cause(
                 "Failed to persist key file",
                 std::io::Error::new(e.kind(), format!("{}: {e}", path_buf.display())),
@@ -290,19 +292,32 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("test.key");
 
-        // Generate a fresh key and persist it as encrypted (v1: prefix format)
+        // Generate a fresh key and persist it.
         let key = KeyAtRest::generate_and_persist(&path.to_string_lossy()).unwrap();
         assert_eq!(key.len(), 32);
 
-        // Load back using the encrypted loader with the same encryption key
-        let at_rest = KeyAtRest::new(key);
+        // The file must be plaintext base64 so the production loader can read it.
         let content = std::fs::read_to_string(&path).unwrap();
-        let opened = at_rest.open(&content).unwrap();
-
-        // The decrypted content should be the original key bytes
-        assert_eq!(opened.as_slice(), &key[..]);
+        assert!(!content.starts_with(AT_REST_VERSION_PREFIX), "generated key file must not use the v1: at-rest prefix");
+        let loaded = KeyAtRest::load_plaintext(&path.to_string_lossy()).unwrap();
+        assert_eq!(loaded, key, "generate_and_persist -> load_plaintext must round-trip");
 
         // Cleanup
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_load_plaintext_rejects_wrong_length_file() {
+        let dir = std::env::temp_dir().join("synapse_e2ee_wrong_length_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("test.key");
+
+        let encoded = base64::engine::general_purpose::STANDARD.encode([0u8; 16]);
+        std::fs::write(&path, encoded.as_bytes()).unwrap();
+
+        assert!(KeyAtRest::load_plaintext(&path.to_string_lossy()).is_err());
+
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

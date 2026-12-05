@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -45,6 +45,8 @@ const LISTEN_PORT: u16 = 8080;
 #[derive(Clone)]
 struct AppState {
     forwarder: Arc<Forwarder>,
+    /// MED-21: 可选的入站共享密钥（来自 `ALERT_WEBHOOK_SECRET`）。
+    webhook_secret: Option<Arc<str>>,
 }
 
 fn router(state: AppState) -> Router {
@@ -57,34 +59,73 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn alerts_default(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(&state, "default", &body)
+async fn alerts_default(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    handle(&state, "default", &headers, &body)
 }
 
-async fn alerts_critical(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(&state, "critical", &body)
+async fn alerts_critical(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    handle(&state, "critical", &headers, &body)
 }
 
-async fn alerts_warning(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(&state, "warning", &body)
+async fn alerts_warning(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    handle(&state, "warning", &headers, &body)
 }
 
-async fn alerts_legacy(State(state): State<AppState>, body: Bytes) -> impl IntoResponse {
-    handle(&state, "legacy", &body)
+async fn alerts_legacy(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    handle(&state, "legacy", &headers, &body)
 }
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "healthy" })))
 }
 
-fn handle(state: &AppState, severity: &'static str, body: &[u8]) -> (StatusCode, Json<Value>) {
+/// MED-21: 常量时间比较，避免共享密钥被逐字节时序侧信道猜出。
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+/// 从 `X-Alert-Webhook-Secret` 或 `Authorization: Bearer` 中取出共享密钥。
+fn provided_secret(headers: &HeaderMap) -> Option<&str> {
+    if let Some(value) = headers.get("x-alert-webhook-secret").and_then(|value| value.to_str().ok()) {
+        return Some(value.trim());
+    }
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
+        .map(str::trim)
+}
+
+fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+    let Some(expected) = state.webhook_secret.as_deref() else {
+        return Ok(());
+    };
+    match provided_secret(headers) {
+        Some(provided) if constant_time_eq(provided.as_bytes(), expected.as_bytes()) => Ok(()),
+        _ => Err((StatusCode::UNAUTHORIZED, Json(json!({ "status": "error", "error": "unauthorized" })))),
+    }
+}
+
+fn handle(state: &AppState, severity: &'static str, headers: &HeaderMap, body: &[u8]) -> (StatusCode, Json<Value>) {
+    if let Err(response) = authorize(state, headers) {
+        return response;
+    }
     let payload = format::parse_payload(body);
     let count = payload.get("alerts").and_then(Value::as_array).map_or(0, Vec::len);
+    // MED-21: 不记录完整 payload（可能含敏感 annotation/label 与凭据），只留可
+    // 用于关联的元数据 + 原始字节数。
     tracing::info!(
         severity,
         status = %status_text(payload.get("status")),
         count,
-        payload = %payload,
+        payload_bytes = body.len(),
         "alert received"
     );
     // 转发在后台跑：下游慢或挂掉不能拖住对 Alertmanager 的响应（那是重试风暴的起点）。
@@ -129,7 +170,7 @@ async fn main() -> ExitCode {
     };
     tracing::info!(port = LISTEN_PORT, "alert-handler listening");
 
-    let app = router(AppState { forwarder });
+    let app = router(AppState { forwarder, webhook_secret: config.webhook_secret.as_deref().map(Arc::from) });
     match axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -196,9 +237,18 @@ mod tests {
     use tower::ServiceExt;
 
     fn app() -> Router {
-        let config = Config { forward_url: None, forward_timeout: Duration::from_secs(5), forward_format: Format::Raw };
+        app_with_secret(None)
+    }
+
+    fn app_with_secret(secret: Option<&str>) -> Router {
+        let config = Config {
+            forward_url: None,
+            forward_timeout: Duration::from_secs(5),
+            forward_format: Format::Raw,
+            webhook_secret: secret.map(str::to_string),
+        };
         let forwarder = Arc::new(Forwarder::new(&config).unwrap());
-        router(AppState { forwarder })
+        router(AppState { forwarder, webhook_secret: config.webhook_secret.as_deref().map(Arc::from) })
     }
 
     fn post(path: &str, body: &str) -> Request<Body> {
@@ -251,5 +301,52 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = body_json(response).await;
         assert_eq!(body["received"], json!(0));
+    }
+
+    #[test]
+    fn constant_time_eq_matches_only_identical_values() {
+        assert!(constant_time_eq(b"shared-secret", b"shared-secret"));
+        assert!(!constant_time_eq(b"shared-secret", b"shared-secreT"));
+        assert!(!constant_time_eq(b"short", b"longer-value"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[tokio::test]
+    async fn secret_configured_rejects_unauthenticated_requests() {
+        // MED-21: 配置共享密钥后，缺少/错误的密钥都必须 401。
+        let router = app_with_secret(Some("s3cr3t"));
+        let response = router.clone().oneshot(post("/api/v1/alerts", r#"{"alerts":[]}"#)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let wrong = Request::builder()
+            .method("POST")
+            .uri("/api/v1/alerts")
+            .header("content-type", "application/json")
+            .header("x-alert-webhook-secret", "wrong")
+            .body(Body::from(r#"{"alerts":[]}"#))
+            .unwrap();
+        assert_eq!(router.clone().oneshot(wrong).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn secret_configured_accepts_header_or_bearer() {
+        let router = app_with_secret(Some("s3cr3t"));
+        let with_header = Request::builder()
+            .method("POST")
+            .uri("/api/v1/alerts/critical")
+            .header("content-type", "application/json")
+            .header("x-alert-webhook-secret", "s3cr3t")
+            .body(Body::from(r#"{"alerts":[{}]}"#))
+            .unwrap();
+        assert_eq!(router.clone().oneshot(with_header).await.unwrap().status(), StatusCode::OK);
+
+        let with_bearer = Request::builder()
+            .method("POST")
+            .uri("/webhook")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer s3cr3t")
+            .body(Body::from(r#"{"alerts":[{}]}"#))
+            .unwrap();
+        assert_eq!(router.oneshot(with_bearer).await.unwrap().status(), StatusCode::OK);
     }
 }

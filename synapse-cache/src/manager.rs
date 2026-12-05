@@ -10,7 +10,7 @@ use deadpool_redis::Pool;
 use moka::ops::compute::Op;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use synapse_common::claims::Claims;
@@ -18,6 +18,51 @@ use synapse_common::ApiError;
 
 /// Per-key single-flight guard type used by `get_or_fetch`.
 pub(crate) type SingleFlightMap = Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// 删除墓碑集合的最大容量（INF-04）。
+///
+/// Redis 长期不可用时 [`CacheManager::record_delete_outcome`] 会为每个删除失败的 key
+/// 打墓碑，而墓碑只在「该键的 L2 旧值被成功覆盖/删除」后摘除。若 Redis 持续故障，
+/// 集合会无界增长导致内存泄漏（OOM）。这里设硬上限，超限时按插入顺序（FIFO）淘汰
+/// 最早的墓碑——极端长期故障下最多牺牲最旧 tombstone 的精确性，换取内存有界。
+const MAX_TOMBSTONES: usize = 10_000;
+
+/// 有界墓碑集合：`HashSet` 负责 O(1) 判存在，`VecDeque` 记录插入顺序用于 FIFO 淘汰。
+///
+/// `remove` 惰性删除（仅从 `set` 移除，不重建 `order`）；`insert` 在 `order` 超限时
+/// 从队首淘汰并同步从 `set` 移除，因此 `order.len()` 恒 ≤ [`MAX_TOMBSTONES`]，`set`
+/// 也相应有界。
+#[derive(Debug, Default)]
+struct Tombstones {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl Tombstones {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn insert(&mut self, key: String) {
+        if !self.set.insert(key.clone()) {
+            return;
+        }
+        self.order.push_back(key);
+        while self.order.len() > MAX_TOMBSTONES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.set.remove(&oldest);
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.set.remove(key);
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        self.set.contains(key)
+    }
+}
 
 /// Central cache coordinator combining a local in-process cache (L1) with optional Redis (L2).
 ///
@@ -47,7 +92,9 @@ pub struct CacheManager {
     /// 无 TTL 是刻意的：墓碑唯一的摘除条件是「该键的 L2 旧值确实被覆盖或删除」，
     /// 也就是下一次成功的 `set`/`delete`。若用固定 TTL，过期后残留的 L2 旧值会
     /// 被再次读回——那只是把问题推迟了 TTL 那么久。
-    tombstones: Arc<parking_lot::RwLock<HashSet<String>>>,
+    ///
+    /// 集合本身有容量上限（[`MAX_TOMBSTONES`]），避免 Redis 长期故障时无界增长。
+    tombstones: Arc<parking_lot::RwLock<Tombstones>>,
 }
 
 impl CacheManager {
@@ -63,7 +110,7 @@ impl CacheManager {
             in_flight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             rate_limit_metrics: OnceLock::new(),
             circuit_breaker_metrics_attached: OnceLock::new(),
-            tombstones: Arc::new(parking_lot::RwLock::new(HashSet::new())),
+            tombstones: Arc::new(parking_lot::RwLock::new(Tombstones::new())),
         }
     }
 
@@ -96,7 +143,7 @@ impl CacheManager {
                     in_flight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                     rate_limit_metrics: OnceLock::new(),
                     circuit_breaker_metrics_attached: OnceLock::new(),
-                    tombstones: Arc::new(parking_lot::RwLock::new(HashSet::new())),
+                    tombstones: Arc::new(parking_lot::RwLock::new(Tombstones::new())),
                 })
             }
             Err(e) => {
@@ -137,7 +184,7 @@ impl CacheManager {
             in_flight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             rate_limit_metrics: OnceLock::new(),
             circuit_breaker_metrics_attached: OnceLock::new(),
-            tombstones: Arc::new(parking_lot::RwLock::new(HashSet::new())),
+            tombstones: Arc::new(parking_lot::RwLock::new(Tombstones::new())),
         }
     }
 
@@ -1263,4 +1310,33 @@ fn new_rate_limit_local_cache() -> moka::sync::Cache<String, LocalRateLimitState
         .max_capacity(RATE_LIMIT_LOCAL_MAX_ENTRIES)
         .time_to_live(std::time::Duration::from_secs(RATE_LIMIT_LOCAL_TTL_SECS))
         .build()
+}
+
+#[cfg(test)]
+mod tombstone_capacity_tests {
+    use super::{Tombstones, MAX_TOMBSTONES};
+
+    /// INF-04：墓碑集合必须有上限，且超限时淘汰最旧（FIFO）项，避免 Redis 长期
+    /// 故障时无界增长导致 OOM。
+    #[test]
+    fn tombstones_are_capped_and_evict_oldest_first() {
+        let mut tombstones = Tombstones::new();
+        for i in 0..(MAX_TOMBSTONES + 250) {
+            tombstones.insert(format!("key-{i}"));
+        }
+        assert_eq!(tombstones.order.len(), MAX_TOMBSTONES, "插入顺序队列不得超过上限");
+        assert!(!tombstones.contains("key-0"), "最早的墓碑应被淘汰");
+        assert!(tombstones.contains(&format!("key-{}", MAX_TOMBSTONES + 249)), "最新的墓碑必须保留");
+    }
+
+    #[test]
+    fn removing_a_tombstone_frees_it_for_reinsertion() {
+        let mut tombstones = Tombstones::new();
+        tombstones.insert("k".to_string());
+        assert!(tombstones.contains("k"));
+        tombstones.remove("k");
+        assert!(!tombstones.contains("k"));
+        tombstones.insert("k".to_string());
+        assert!(tombstones.contains("k"));
+    }
 }

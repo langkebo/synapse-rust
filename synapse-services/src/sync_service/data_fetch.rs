@@ -1,8 +1,8 @@
-use super::SyncService;
 use super::types::*;
+use super::SyncService;
 use crate::map_internal;
 use crate::room::messaging::history_visibility::HistoryCut;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
@@ -148,7 +148,11 @@ impl SyncService {
                         && matches!(e.content.get("membership").and_then(|v| v.as_str()), Some("join") | Some("invite"))
                         && e.stream_ordering.is_some()
                 });
-                if user_just_joined { Some(room_id.clone()) } else { None }
+                if user_just_joined {
+                    Some(room_id.clone())
+                } else {
+                    None
+                }
             })
             .collect();
 

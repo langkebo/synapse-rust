@@ -26,28 +26,4 @@ impl LifecycleService {
 
         Ok(None)
     }
-
-    /// See [`is_room_upgrade_allowed`].
-    pub async fn is_room_upgrade_allowed(&self, room_id: &str, user_id: &str) -> ApiResult<bool> {
-        let room = self
-            .room_storage
-            .get_room(room_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get room", e))?
-            .ok_or_else(|| ApiError::not_found("Room not found".to_string()))?;
-
-        let members = self
-            .member_storage
-            .get_room_members(room_id, "join")
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get members", e))?;
-
-        let is_member = members.iter().any(|m| m.user_id == user_id && m.membership == "join");
-
-        if !is_member {
-            return Ok(false);
-        }
-
-        Ok(room.creator_user_id.as_deref() == Some(user_id))
-    }
 }

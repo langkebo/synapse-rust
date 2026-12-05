@@ -169,6 +169,19 @@ pub async fn authenticate_federation_request(
         return Err(ApiError::unauthorized("Invalid federation origin".to_string()).into_response());
     }
 
+    // WEB-22: reject a malformed key id before it is interpolated into the key-fetch
+    // URL and the cache/backoff keys (see `validate_federation_key_id`).
+    if let Err(reason) = validate_federation_key_id(&params.key) {
+        ::tracing::warn!(
+            target: "security_audit",
+            event = "federation_invalid_key_id",
+            origin = %params.origin,
+            reason = %reason,
+            "Federation request rejected: invalid key id"
+        );
+        return Err(ApiError::unauthorized("Invalid federation key id".to_string()).into_response());
+    }
+
     if let Some(ref dest) = params.destination {
         if !is_local_federation_destination(ctx, dest) {
             ::tracing::warn!(
@@ -601,12 +614,52 @@ async fn verify_federation_signature(
     }
 }
 
+/// WEB-22: validate the attacker-controlled `key_id` from the `X-Matrix` `key=`
+/// parameter before it is interpolated into a key-fetch URL and cache/backoff keys.
+///
+/// Unvalidated, the key id reached:
+///   * `/_matrix/key/v2/query/{origin}/{key_id}` — path traversal (`../`) and query
+///     injection (`?`) into the key-server request;
+///   * `federation:verify_key:{origin}:{key_id}` and
+///     `federation:key_fetch_backoff:{origin}:{key_id}` — cache-key aliasing.
+///
+/// A Matrix key id is `<algorithm>:<version>`; this server only understands
+/// `ed25519`. Require that shape, cap the length, and restrict the version to a
+/// conservative character set (no `/ ? # % :` or whitespace).
+fn validate_federation_key_id(key_id: &str) -> Result<(), &'static str> {
+    if key_id.is_empty() {
+        return Err("empty key id");
+    }
+    if key_id.len() > 128 {
+        return Err("key id too long");
+    }
+    let (algorithm, version) = key_id.split_once(':').ok_or("key id missing ':' separator")?;
+    if algorithm != "ed25519" {
+        return Err("unsupported key algorithm");
+    }
+    if version.is_empty() {
+        return Err("empty key version");
+    }
+    if version.len() > 120 {
+        return Err("key version too long");
+    }
+    if !version.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'+' | b'=')) {
+        return Err("invalid character in key version");
+    }
+    Ok(())
+}
+
 async fn get_federation_verify_key(
     ctx: &FederationContext,
     origin: &str,
     key_id: &str,
     key_fetch_priority: bool,
 ) -> Result<[u8; 32], ApiError> {
+    // WEB-22 defensive check: never build a URL/cache key from an invalid key id,
+    // even if a caller bypassed `authenticate_federation_request`.
+    if validate_federation_key_id(key_id).is_err() {
+        return Err(ApiError::unauthorized("Invalid federation key id".to_string()));
+    }
     let cache_key = format!("federation:verify_key:{origin}:{key_id}");
     if let Ok(Some(cached)) = ctx.cache.get::<String>(&cache_key).await {
         if let Ok(key) = decode_ed25519_public_key(&cached) {
@@ -1253,5 +1306,36 @@ mod tests {
         // re-fetches immediately rather than serving a stale key.
         let ttl = compute_key_cache_ttl_secs(Some(current_timestamp_millis() - 60_000));
         assert_eq!(ttl, 0, "expired valid_until_ts must yield TTL=0");
+    }
+
+    // ------------------------------------------------------------------
+    // WEB-22: federation key_id must be validated before URL/cache use
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn web22_accepts_well_formed_key_ids() {
+        for good in ["ed25519:abc123", "ed25519:1", "ed25519:a_b-c.d+e="] {
+            assert!(validate_federation_key_id(good).is_ok(), "{good:?} must be accepted");
+        }
+    }
+
+    #[test]
+    fn web22_rejects_malformed_key_ids() {
+        for bad in [
+            "",
+            "ed25519",
+            "ed25519:",
+            "rsa:abc",
+            "ed25519:../../x",
+            "ed25519:abc?x=1",
+            "ed25519:abc#frag",
+            "ed25519:abc/def",
+            "ed25519:abc def",
+            "ed25519:abc%2e%2e",
+        ] {
+            assert!(validate_federation_key_id(bad).is_err(), "{bad:?} must be rejected");
+        }
+        let too_long = format!("ed25519:{}", "a".repeat(200));
+        assert!(validate_federation_key_id(&too_long).is_err(), "over-long key id must be rejected");
     }
 }

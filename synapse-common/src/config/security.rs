@@ -124,14 +124,22 @@ pub struct SecurityConfig {
     #[serde(default = "default_ui_auth_session_timeout")]
     /// `ui_auth_session_timeout` field.
     pub ui_auth_session_timeout: i64,
-    /// HMAC secret for CSRF token signing. If not explicitly configured,
-    /// a cryptographically random 32-byte secret is generated at startup.
-    /// This secret is ephemeral (not persisted), so CSRF tokens from
-    /// previous server runs will be invalid after restart.
-    #[serde(default = "default_csrf_secret")]
+    /// HMAC secret for CSRF token signing.
+    ///
+    /// `None` means "not configured". In **debug (development) builds** a
+    /// cryptographically random 32-byte secret is generated at startup and a
+    /// `WARN` is logged; the secret is ephemeral (not persisted), so CSRF tokens
+    /// from previous runs/other instances will be invalid. In **release
+    /// (production) builds** an unconfigured secret is a hard startup error — an
+    /// ephemeral per-process secret would silently invalidate every token on
+    /// restart and across replicas (INF-03).
+    ///
+    /// A distinct `Some("")` (explicitly configured empty) is always rejected by
+    /// validation, regardless of build profile.
+    #[serde(default)]
     #[educe(Debug(ignore))]
     /// `csrf_secret` field.
-    pub csrf_secret: String,
+    pub csrf_secret: Option<String>,
     /// 是否启用审计事件的异步写入（B-5）。
     ///
     /// 客户端 API 的写请求（POST/PUT/DELETE，含最高频的 `PUT /send/{txnId}`）
@@ -245,11 +253,39 @@ fn default_allow_legacy_hashes() -> bool {
 }
 
 /// Generate a cryptographically random 32-byte secret for CSRF token signing.
-/// This is used as a fallback when no explicit csrf_secret is configured.
+///
+/// Used only as the development-build fallback when no explicit `csrf_secret`
+/// is configured (see [`SecurityConfig::finalize_csrf_secret`]). Production
+/// builds refuse to start without an explicit secret instead.
 fn default_csrf_secret() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+impl SecurityConfig {
+    /// Resolve the CSRF signing secret when it was not explicitly configured.
+    ///
+    /// - Debug (development) build: generate an ephemeral per-process secret and
+    ///   log a `WARN`. CSRF tokens will not survive a restart or be shared across
+    ///   instances.
+    /// - Release (production) build: leave it as `None` so [`Config::validate`]
+    ///   rejects startup instead of silently using an ephemeral secret.
+    ///
+    /// Explicit configuration (`Some(_)`, including the empty string) is left
+    /// untouched; empty strings are rejected by validation.
+    ///
+    /// [`Config::validate`]: crate::config::Config::validate
+    pub(crate) fn finalize_csrf_secret(&mut self) {
+        if self.csrf_secret.is_none() && cfg!(debug_assertions) {
+            tracing::warn!(
+                "security.csrf_secret is not configured; generating an ephemeral per-process secret. \
+                 CSRF tokens will be invalidated on restart and will not be shared across instances. \
+                 Set security.csrf_secret explicitly for production."
+            );
+            self.csrf_secret = Some(default_csrf_secret());
+        }
+    }
 }
 
 impl Default for SecurityConfig {
@@ -274,7 +310,7 @@ impl Default for SecurityConfig {
             admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
             admin_rbac_enabled: default_admin_rbac_enabled(),
             ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: default_csrf_secret(),
+            csrf_secret: None,
             audit_async_enabled: default_audit_async_enabled(),
             audit_channel_capacity: default_audit_channel_capacity(),
             audit_batch_size: default_audit_batch_size(),

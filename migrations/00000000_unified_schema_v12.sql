@@ -5729,6 +5729,18 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_push_queue_retry
     ON push_notification_queue(next_attempt_at)
     WHERE is_processed = FALSE AND status = 'retry';
 
+-- STO-11: 推送 worker 的实际热查询（`get_pending_notifications`）是
+--   WHERE status = 'pending' AND next_attempt_at <= $1
+--   ORDER BY priority DESC, created_ts ASC LIMIT $2 FOR UPDATE SKIP LOCKED
+-- 它不按 user_id 过滤，因此上面的 idx_push_queue_user_pending 用不上；而
+-- idx_push_queue_retry 的谓词 status = 'retry' 与代码实际写入的状态字面量
+-- （仅 'pending' / 'sent' / 'failed'，失败重排仍回到 'pending' 并推迟
+-- next_attempt_at）不一致，故从未命中。这里按真实过滤/排序建一条部分索引，
+-- 并带出 next_attempt_at 以便仅索引扫描时直接过滤到期时间。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_push_queue_pending_claim
+    ON push_notification_queue(priority DESC, created_ts ASC, next_attempt_at)
+    WHERE status = 'pending';
+
 -- ============================================================
 -- P3-2: federation_queue 索引
 -- ============================================================

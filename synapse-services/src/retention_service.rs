@@ -7,10 +7,28 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::metrics::{Counter, Gauge, Histogram, MetricsCollector};
 use synapse_common::ApiError;
 
+use futures::StreamExt;
 use synapse_storage::retention::*;
 pub use synapse_storage::retention::{CreateRoomRetentionPolicyRequest, UpdateServerRetentionPolicyRequest};
 use tokio::sync::RwLock;
 use tracing::{error, info, instrument, warn};
+
+/// Aggregate outcome of one [`RetentionService::run_scheduled_cleanups`] pass
+/// (BUS-22): success/failure counts are reported per room instead of only
+/// logging failures.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScheduledCleanupOutcome {
+    /// Rooms whose cleanup completed (including rooms with nothing to delete).
+    pub rooms_succeeded: usize,
+    /// Rooms whose cleanup returned an error.
+    pub rooms_failed: usize,
+    /// Total events deleted across all successful rooms.
+    pub events_deleted: usize,
+}
+
+/// Upper bound on concurrently running per-room delete transactions for a
+/// scheduled cleanup pass.
+const SCHEDULED_CLEANUP_CONCURRENCY: usize = 4;
 
 /// The `DataLifecycleCleanupSummary` struct.
 #[derive(Debug, Clone, Default)]
@@ -395,6 +413,17 @@ impl RetentionService {
 
     /// See [`run_scheduled_cleanups`].
     pub async fn run_scheduled_cleanups(&self) -> Result<usize, ApiError> {
+        Ok(self.run_scheduled_cleanups_detailed().await?.events_deleted)
+    }
+
+    /// Runs the scheduled per-room retention cleanups with bounded concurrency
+    /// and returns per-room success/failure counts (BUS-22).
+    ///
+    /// Rooms are processed with at most [`SCHEDULED_CLEANUP_CONCURRENCY`] delete
+    /// transactions in flight, instead of strictly serialising every room; a
+    /// failing room no longer disappears into a `warn!` only — it is counted in
+    /// [`ScheduledCleanupOutcome::rooms_failed`].
+    pub async fn run_scheduled_cleanups_detailed(&self) -> Result<ScheduledCleanupOutcome, ApiError> {
         info!(cleanup_scope = %"scheduled", "Running scheduled retention cleanups");
 
         let policies = self
@@ -405,22 +434,40 @@ impl RetentionService {
 
         info!(policy_count = policies.len(), "Loaded retention policies for scheduled cleanups");
 
-        let mut total_cleaned = 0;
+        let targets: Vec<String> =
+            policies.into_iter().filter(|policy| policy.max_lifetime.is_some()).map(|policy| policy.room_id).collect();
 
-        for policy in policies {
-            if policy.max_lifetime.is_some() {
-                match self.run_cleanup(&policy.room_id).await {
-                    Ok(log) => {
-                        total_cleaned += log.events_deleted as usize;
-                    }
-                    Err(e) => {
-                        warn!(error = %e, room_id = %policy.room_id, "Failed to run cleanup for room");
-                    }
+        let results: Vec<(String, Result<RetentionCleanupLog, ApiError>)> = futures::stream::iter(targets)
+            .map(|room_id| async move {
+                let result = self.run_cleanup(&room_id).await;
+                (room_id, result)
+            })
+            .buffer_unordered(SCHEDULED_CLEANUP_CONCURRENCY)
+            .collect()
+            .await;
+
+        let mut outcome = ScheduledCleanupOutcome::default();
+        for (room_id, result) in results {
+            match result {
+                Ok(log) => {
+                    outcome.rooms_succeeded += 1;
+                    outcome.events_deleted += log.events_deleted as usize;
+                }
+                Err(e) => {
+                    outcome.rooms_failed += 1;
+                    warn!(error = %e, room_id = %room_id, "Failed to run cleanup for room");
                 }
             }
         }
 
-        Ok(total_cleaned)
+        info!(
+            rooms_succeeded = outcome.rooms_succeeded,
+            rooms_failed = outcome.rooms_failed,
+            events_deleted = outcome.events_deleted,
+            "Scheduled retention cleanups finished"
+        );
+
+        Ok(outcome)
     }
 
     /// See [`get_last_lifecycle_summary`].
@@ -458,9 +505,10 @@ impl RetentionService {
         let started = Instant::now();
         let mut summary = DataLifecycleCleanupSummary { started_ts, ..Default::default() };
 
-        match self.run_scheduled_cleanups().await {
-            Ok(count) => {
-                summary.expired_events_deleted = count as u64;
+        match self.run_scheduled_cleanups_detailed().await {
+            Ok(outcome) => {
+                summary.expired_events_deleted = outcome.events_deleted as u64;
+                summary.failed_tasks += outcome.rooms_failed as u64;
             }
             Err(error) => {
                 summary.failed_tasks += 1;
@@ -489,9 +537,10 @@ impl RetentionService {
         let started = Instant::now();
         let mut summary = DataLifecycleCleanupSummary { started_ts, ..Default::default() };
 
-        match self.run_scheduled_cleanups().await {
-            Ok(count) => {
-                summary.expired_events_deleted = count as u64;
+        match self.run_scheduled_cleanups_detailed().await {
+            Ok(outcome) => {
+                summary.expired_events_deleted = outcome.events_deleted as u64;
+                summary.failed_tasks += outcome.rooms_failed as u64;
             }
             Err(error) => {
                 summary.failed_tasks += 1;

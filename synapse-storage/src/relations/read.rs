@@ -310,4 +310,38 @@ impl RelationsStorage {
 
         Ok(result.is_some())
     }
+
+    /// See [`annotation_exists`].
+    ///
+    /// BUS-24: key-aware existence probe. Uses a runtime query (not the `sqlx`
+    /// macro) so the offline `.sqlx` cache needs no refresh; `content @> {...}`
+    /// is the containment shape the existing jsonb GIN index can serve.
+    pub async fn annotation_exists(
+        &self,
+        room_id: &str,
+        relates_to_event_id: &str,
+        sender: &str,
+        key: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM event_relations
+                WHERE room_id = $1 AND relates_to_event_id = $2
+                  AND relation_type = 'm.annotation' AND sender = $3
+                  AND is_redacted = FALSE
+                  AND content @> jsonb_build_object(
+                        'm.relates_to', jsonb_build_object('key', $4::text))
+            )
+            "#,
+        )
+        .bind(room_id)
+        .bind(relates_to_event_id)
+        .bind(sender)
+        .bind(key)
+        .fetch_one(&*self.pool)
+        .await?;
+
+        Ok(result)
+    }
 }

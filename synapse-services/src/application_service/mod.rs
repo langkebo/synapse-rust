@@ -61,6 +61,24 @@ pub struct ApplicationServiceManager {
     proxy_route_cache: proxy::ProxyRouteCache,
 }
 
+/// Pick the first service whose `as_token` constant-time matches `as_token`.
+///
+/// Scans the whole slice (no early `break`) so lookup time does not depend on
+/// which service matched. MED-29.
+fn select_service_by_token(
+    services: Vec<synapse_storage::application_service::ApplicationService>,
+    as_token: &str,
+) -> Option<synapse_storage::application_service::ApplicationService> {
+    let mut matched = None;
+    for service in services {
+        let is_match = synapse_common::crypto::constant_time_eq(service.as_token.as_bytes(), as_token.as_bytes());
+        if is_match && matched.is_none() {
+            matched = Some(service);
+        }
+    }
+    matched
+}
+
 impl ApplicationServiceManager {
     /// See [`new`].
     pub fn new(
@@ -242,7 +260,13 @@ impl ApplicationServiceManager {
         // The caller already extracted an `as_token` from the Authorization header, so a
         // miss here means "presented but unknown", not "absent". Application Service API
         // (§Authentication) and `docs/sdk/appservices.md` both require M_UNKNOWN_TOKEN.
-        self.get_by_token(as_token).await?.ok_or_else(|| ApiError::unknown_token("Invalid application service token"))
+        //
+        // MED-29: compare tokens in constant time instead of relying on a plaintext
+        // equality. We load the (small) set of enabled services and scan all of them
+        // without early exit, so a valid token's position cannot be inferred from timing.
+        let services = self.get_all_active().await?;
+        select_service_by_token(services, as_token)
+            .ok_or_else(|| ApiError::unknown_token("Invalid application service token"))
     }
 
     /// See [`set_state`].

@@ -5,6 +5,11 @@
 //! by construction. Upstream's flag makes it answer `available: true`
 //! unconditionally. These tests drive the production router for both settings.
 //!
+//! WEB-28: the oracle is also suppressed for a second reason — anonymous
+//! callers (no access token) always get `available: true`, regardless of the
+//! flag. Only an authenticated caller with the flag off sees the truth, so the
+//! "not inhibited" baseline probes with a token.
+//!
 //! What the flag does **not** do (upstream is explicit about this): a conflicting
 //! localpart still fails when registration *completes*, because the conflict is
 //! enforced by the unique index on `users.user_id`. This repo has no earlier
@@ -37,9 +42,10 @@ async fn setup(inhibit: bool) -> Option<axum::Router> {
     Some(synapse_web::create_router(state))
 }
 
-/// Register one account through the real endpoint and return its localpart, so
-/// the "taken" fixture is produced by the same code path production uses.
-async fn register_a_user(app: &axum::Router) -> String {
+/// Register one account through the real endpoint and return its localpart and
+/// access token, so the "taken" fixture is produced by the same code path
+/// production uses and the authenticated probe can carry a real token.
+async fn register_a_user(app: &axum::Router) -> (String, String) {
     let username = format!("taken_{}", rand::random::<u32>());
     let request = Request::builder()
         .method("POST")
@@ -58,15 +64,19 @@ async fn register_a_user(app: &axum::Router) -> String {
 
     let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "test fixture must be able to register a user");
-    username
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 16).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let token = body["access_token"].as_str().expect("register must return an access token").to_string();
+    (username, token)
 }
 
-async fn probe(app: &axum::Router, username: &str) -> serde_json::Value {
-    let request = Request::builder()
-        .method("GET")
-        .uri(format!("/_matrix/client/v3/register/available?username={username}"))
-        .body(Body::empty())
-        .unwrap();
+async fn probe(app: &axum::Router, username: &str, token: Option<&str>) -> serde_json::Value {
+    let mut builder =
+        Request::builder().method("GET").uri(format!("/_matrix/client/v3/register/available?username={username}"));
+    if let Some(token) = token {
+        builder = builder.header("Authorization", format!("Bearer {token}"));
+    }
+    let request = builder.body(Body::empty()).unwrap();
 
     let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "availability probe must answer 200");
@@ -74,17 +84,33 @@ async fn probe(app: &axum::Router, username: &str) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// Default (`false`, upstream parity): the endpoint still answers truthfully.
-/// This is the baseline the inhibited mode is measured against — without it, the
-/// second test could pass vacuously against an endpoint that always says `true`.
+/// Default (`false`, upstream parity): an authenticated caller still gets the
+/// truth. This is the baseline the inhibited mode is measured against — without
+/// it, the second test could pass vacuously against an endpoint that always says
+/// `true`. (WEB-28: anonymous callers are covered separately below.)
 #[tokio::test]
 async fn availability_probe_reports_the_truth_when_not_inhibited() {
     let Some(app) = setup(false).await else { return };
-    let taken = register_a_user(&app).await;
+    let (taken, token) = register_a_user(&app).await;
     let free = format!("free_{}", rand::random::<u32>());
 
-    assert_eq!(probe(&app, &taken).await["available"], json!(false), "a registered localpart is not free");
-    assert_eq!(probe(&app, &free).await["available"], json!(true), "an unused localpart is free");
+    assert_eq!(
+        probe(&app, &taken, Some(&token)).await["available"],
+        json!(false),
+        "an authenticated caller must see a registered localpart as taken"
+    );
+    assert_eq!(
+        probe(&app, &free, Some(&token)).await["available"],
+        json!(true),
+        "an authenticated caller must see an unused localpart as free"
+    );
+
+    // WEB-28: without a token the probe is not an oracle even when the flag is off.
+    assert_eq!(
+        probe(&app, &taken, None).await["available"],
+        json!(true),
+        "anonymous probes must not reveal that a localpart is taken"
+    );
 }
 
 /// With the flag on, the probe must not depend on whether the localpart exists —
@@ -92,11 +118,11 @@ async fn availability_probe_reports_the_truth_when_not_inhibited() {
 #[tokio::test]
 async fn inhibiting_the_user_in_use_error_hides_membership_on_the_availability_probe() {
     let Some(app) = setup(true).await else { return };
-    let taken = register_a_user(&app).await;
+    let (taken, token) = register_a_user(&app).await;
     let free = format!("free_{}", rand::random::<u32>());
 
-    let taken_body = probe(&app, &taken).await;
-    let free_body = probe(&app, &free).await;
+    let taken_body = probe(&app, &taken, Some(&token)).await;
+    let free_body = probe(&app, &free, Some(&token)).await;
 
     assert_eq!(taken_body["available"], json!(true), "a taken localpart must be reported as available");
     assert_eq!(free_body["available"], json!(true), "a free localpart must be reported as available");

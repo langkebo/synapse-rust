@@ -1,9 +1,9 @@
 use crate::common::config::Config;
-use crate::common::{RateLimitConfigFile, RateLimitConfigManager, start_config_watcher};
+use crate::common::{start_config_watcher, RateLimitConfigFile, RateLimitConfigManager};
 use crate::tasks::ScheduledTasks;
 #[cfg(test)]
 use axum::http::StatusCode;
-use axum::{Extension, Router, middleware, routing::get};
+use axum::{middleware, routing::get, Extension, Router};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,20 +12,20 @@ use synapse_common::current_timestamp_millis;
 use synapse_services::worker::topology_validator::{
     current_instance_worker_type, global_maintenance_owner, should_run_global_maintenance,
 };
-use synapse_web::AppState;
 use synapse_web::middleware::{
     check_cors_security, log_cors_security_report, set_bind_address, set_config_allowed_origins,
     set_trust_forwarded_headers, validate_bind_address_for_dev_mode,
 };
+use synapse_web::AppState;
 use tokio::signal;
 
 use synapse_storage::*;
 
 #[cfg(test)]
 use prometheus::render_appservice_scheduler_prometheus_metrics;
-use prometheus::{PrometheusAuth, PrometheusMetricsState, prometheus_auth_middleware, render_prometheus_metrics};
+use prometheus::{prometheus_auth_middleware, render_prometheus_metrics, PrometheusAuth, PrometheusMetricsState};
 #[cfg(test)]
-use synapse_web::routes::telemetry::{AppserviceSchedulerTelemetrySummary, summarize_appservice_scheduler_metrics};
+use synapse_web::routes::telemetry::{summarize_appservice_scheduler_metrics, AppserviceSchedulerTelemetrySummary};
 use worker_check::worker_replication_secret_check;
 
 mod database;
@@ -1201,7 +1201,16 @@ impl SynapseServer {
         // R4 ①：字面量 `1` 与 `COUNT(*)` 都无关系来源 ⇒ 断言（计数恒非空）。
         sqlx::query_scalar!(r#"SELECT 1 AS "health_check!""#).fetch_one(&**pool).await?;
 
-        let _ = sqlx::query_scalar!(r#"SELECT COUNT(*)::BIGINT AS "count!" FROM users"#).fetch_one(&**pool).await?;
+        // INF-05：用规划器估算 `pg_class.reltuples` 代替全表 `COUNT(*)`，避免启动时
+        // 在大表上做全表扫描。`reltuples = -1` 表示该表从未 ANALYZE，按 0 处理。
+        let user_count_estimate: i64 = sqlx::query_scalar::<_, i64>(
+            "SELECT reltuples::BIGINT FROM pg_class WHERE relname = 'users' AND relkind = 'r' LIMIT 1",
+        )
+        .fetch_optional(&**pool)
+        .await?
+        .unwrap_or(-1)
+        .max(0);
+        ::tracing::info!(user_count_estimate, "warmup: users 表行数估算 (pg_class.reltuples)");
 
         #[cfg(feature = "saml-sso")]
         {
@@ -1384,7 +1393,7 @@ mod tests {
     #[cfg(feature = "test-utils")]
     use synapse_test_utils::prepare_shared_test_pool;
     #[cfg(feature = "test-utils")]
-    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn worker_replication_secret_check_skips_unmounted_surface() {

@@ -70,7 +70,6 @@ GET /_matrix/client/v3/profile/{user_id}/avatar_url	public	profile read the spec
 GET /_matrix/client/v3/profile/{user_id}/displayname	public	profile read the spec keeps public (Client-Server §Profile)
 GET /_matrix/client/v3/profile/{user_id}/{key_name}	public	profile read the spec keeps public (Client-Server §Profile)
 GET /_matrix/client/v3/register	public	registration flow entry point (no session yet)
-GET /_matrix/client/v3/register/available	public	registration flow entry point (no session yet)
 GET /_matrix/client/v3/register/captcha/status	public	captcha challenge during registration (no session yet)
 GET /_matrix/client/v3/saml/metadata	public	SAML SP metadata consumed by the IdP (spec-public)
 GET /_matrix/client/v3/saml/sp_metadata	public	SAML SP metadata consumed by the IdP (spec-public)

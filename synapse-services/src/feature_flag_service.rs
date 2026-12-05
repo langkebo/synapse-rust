@@ -10,7 +10,9 @@ use synapse_storage::{FeatureFlag, FeatureFlagTargetInput};
 /// The `FeatureFlagService` struct.
 pub struct FeatureFlagService {
     storage: Arc<synapse_storage::feature_flags::FeatureFlagStorage>,
-    audit_service: Arc<AdminAuditService>,
+    // BUS-16: audit writes now happen inside `FeatureFlagStorage`'s transaction,
+    // so this is kept only for constructor/API compatibility.
+    _audit_service: Arc<AdminAuditService>,
 }
 
 impl FeatureFlagService {
@@ -19,7 +21,7 @@ impl FeatureFlagService {
         storage: Arc<synapse_storage::feature_flags::FeatureFlagStorage>,
         audit_service: Arc<AdminAuditService>,
     ) -> Self {
-        Self { storage, audit_service }
+        Self { storage, _audit_service: audit_service }
     }
 
     /// See [`create_flag`].
@@ -31,24 +33,50 @@ impl FeatureFlagService {
     ) -> Result<FeatureFlag, ApiError> {
         validate_create_request(&request)?;
         let created_ts = current_timestamp_millis();
-        let flag = self.storage.create_flag(&request, actor_id, created_ts).await.map_err(map_storage_error)?;
+        let audit_event_id = uuid::Uuid::new_v4().to_string();
+        let audit_created_ts = current_timestamp_millis();
+        let actor_id = actor_id.to_string();
+        let request_id = request_id.to_string();
+        let audit_actor_id = actor_id.clone();
+        let audit_request_id = request_id.clone();
+        let audit_flag_key = request.flag_key.clone();
+        let audit_target_scope = request.target_scope.clone();
+        let fallback_rollout = request.rollout_percent;
+        let fallback_status = request.status.clone().unwrap_or_else(|| "draft".to_string());
+        let fallback_target_count = request.targets.len();
 
-        self.audit_service
-            .create_event(synapse_storage::CreateAuditEventRequest {
-                actor_id: actor_id.to_string(),
-                action: "admin.feature_flag.create".to_string(),
-                resource_type: "feature_flag".to_string(),
-                resource_id: flag.flag_key.clone(),
-                result: "success".to_string(),
-                request_id: request_id.to_string(),
-                details: Some(json!({
-                    "target_scope": flag.target_scope,
-                    "rollout_percent": flag.rollout_percent,
-                    "status": flag.status,
-                    "target_count": flag.targets.len()
-                })),
-            })
-            .await?;
+        // BUS-16: flag row, targets and audit event commit/rollback together.
+        let flag = self
+            .storage
+            .create_flag_with_audit(
+                &request,
+                &actor_id,
+                created_ts,
+                &audit_event_id,
+                audit_created_ts,
+                move |snapshot| {
+                    let (rollout_percent, status, target_count) = snapshot
+                        .map_or((fallback_rollout, fallback_status, fallback_target_count), |snapshot| {
+                            (snapshot.rollout_percent, snapshot.status.clone(), snapshot.target_count)
+                        });
+                    synapse_storage::CreateAuditEventRequest {
+                        actor_id: audit_actor_id,
+                        action: "admin.feature_flag.create".to_string(),
+                        resource_type: "feature_flag".to_string(),
+                        resource_id: audit_flag_key,
+                        result: "success".to_string(),
+                        request_id: audit_request_id,
+                        details: Some(json!({
+                            "target_scope": audit_target_scope,
+                            "rollout_percent": rollout_percent,
+                            "status": status,
+                            "target_count": target_count
+                        })),
+                    }
+                },
+            )
+            .await
+            .map_err(map_storage_error)?;
 
         Ok(flag)
     }
@@ -63,29 +91,47 @@ impl FeatureFlagService {
     ) -> Result<FeatureFlag, ApiError> {
         validate_update_request(flag_key, &request)?;
         let updated_ts = current_timestamp_millis();
+        let audit_event_id = uuid::Uuid::new_v4().to_string();
+        let audit_created_ts = current_timestamp_millis();
+        let audit_actor_id = actor_id.to_string();
+        let audit_request_id = request_id.to_string();
+        let audit_flag_key = flag_key.to_string();
+
+        // BUS-16: update + audit commit atomically.
         let flag = self
             .storage
-            .update_flag(flag_key, &request, updated_ts)
+            .update_flag_with_audit(
+                flag_key,
+                &request,
+                updated_ts,
+                &audit_event_id,
+                audit_created_ts,
+                move |snapshot| {
+                    let details = snapshot.map_or_else(
+                        || json!({}),
+                        |snapshot| {
+                            json!({
+                                "rollout_percent": snapshot.rollout_percent,
+                                "status": snapshot.status,
+                                "expires_at": snapshot.expires_at,
+                                "target_count": snapshot.target_count
+                            })
+                        },
+                    );
+                    synapse_storage::CreateAuditEventRequest {
+                        actor_id: audit_actor_id,
+                        action: "admin.feature_flag.update".to_string(),
+                        resource_type: "feature_flag".to_string(),
+                        resource_id: audit_flag_key,
+                        result: "success".to_string(),
+                        request_id: audit_request_id,
+                        details: Some(details),
+                    }
+                },
+            )
             .await
             .map_err(map_storage_error)?
             .ok_or_else(|| ApiError::not_found(format!("feature flag not found: {flag_key}")))?;
-
-        self.audit_service
-            .create_event(synapse_storage::CreateAuditEventRequest {
-                actor_id: actor_id.to_string(),
-                action: "admin.feature_flag.update".to_string(),
-                resource_type: "feature_flag".to_string(),
-                resource_id: flag.flag_key.clone(),
-                result: "success".to_string(),
-                request_id: request_id.to_string(),
-                details: Some(json!({
-                    "rollout_percent": flag.rollout_percent,
-                    "status": flag.status,
-                    "expires_at": flag.expires_at,
-                    "target_count": flag.targets.len()
-                })),
-            })
-            .await?;
 
         Ok(flag)
     }
@@ -93,23 +139,32 @@ impl FeatureFlagService {
     /// See [`delete_flag`].
     pub async fn delete_flag(&self, actor_id: &str, request_id: &str, flag_key: &str) -> Result<(), ApiError> {
         validate_flag_key(flag_key)?;
-        let deleted = self.storage.delete_flag(flag_key).await.map_err(map_storage_error)?;
+        let audit_event_id = uuid::Uuid::new_v4().to_string();
+        let audit_created_ts = current_timestamp_millis();
+        let audit_actor_id = actor_id.to_string();
+        let audit_request_id = request_id.to_string();
+        let audit_flag_key = flag_key.to_string();
+
+        // BUS-16: delete + audit commit atomically; a failed audit keeps the flag.
+        let deleted = self
+            .storage
+            .delete_flag_with_audit(flag_key, &audit_event_id, audit_created_ts, move |_| {
+                synapse_storage::CreateAuditEventRequest {
+                    actor_id: audit_actor_id,
+                    action: "admin.feature_flag.delete".to_string(),
+                    resource_type: "feature_flag".to_string(),
+                    resource_id: audit_flag_key,
+                    result: "success".to_string(),
+                    request_id: audit_request_id,
+                    details: Some(json!({})),
+                }
+            })
+            .await
+            .map_err(map_storage_error)?;
 
         if !deleted {
             return Err(ApiError::not_found(format!("feature flag not found: {flag_key}")));
         }
-
-        self.audit_service
-            .create_event(synapse_storage::CreateAuditEventRequest {
-                actor_id: actor_id.to_string(),
-                action: "admin.feature_flag.delete".to_string(),
-                resource_type: "feature_flag".to_string(),
-                resource_id: flag_key.to_string(),
-                result: "success".to_string(),
-                request_id: request_id.to_string(),
-                details: Some(json!({})),
-            })
-            .await?;
 
         Ok(())
     }

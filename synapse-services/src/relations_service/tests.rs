@@ -44,7 +44,14 @@ fn annotation_params(room_id: &str, event_id: &str, sender: &str, key: &str) -> 
         relation_type: "m.annotation".to_string(),
         sender: sender.to_string(),
         origin_server_ts: 1_700_000_000_000,
-        content: serde_json::json!({"body": key}),
+        content: serde_json::json!({
+            "body": key,
+            "m.relates_to": {
+                "rel_type": "m.annotation",
+                "event_id": "$original:example.com",
+                "key": key
+            }
+        }),
     }
 }
 
@@ -304,6 +311,148 @@ async fn annotation_exists_returns_false_when_not_present() {
     let exists =
         svc.annotation_exists("!r:example.com", "$original:example.com", "@alice:example.com", "👍").await.unwrap();
     assert!(!exists);
+}
+
+/// BUS-24: the key is part of an annotation's identity — a `👎` must not make a
+/// `👍` probe report "present".
+#[tokio::test]
+async fn annotation_exists_is_key_aware() {
+    let svc = test_service();
+    svc.storage
+        .create_relation(annotation_params("!r:example.com", "$ev:example.com", "@alice:example.com", "👎"))
+        .await
+        .unwrap();
+
+    let thumbs_up =
+        svc.annotation_exists("!r:example.com", "$original:example.com", "@alice:example.com", "👍").await.unwrap();
+    let thumbs_down =
+        svc.annotation_exists("!r:example.com", "$original:example.com", "@alice:example.com", "👎").await.unwrap();
+
+    assert!(!thumbs_up, "a different reaction key must not satisfy the probe");
+    assert!(thumbs_down);
+}
+
+// ── get_relations pagination over hidden history (BUS-20) ───────
+
+/// Same wiring as [`test_service`] but exposes the shared event store so a test
+/// can seed the `m.room.history_visibility` / `m.room.member` events that drive
+/// the history cut used by `get_relations`.
+fn service_with_shared_event_store() -> (RelationsService, Arc<InMemoryEventStore>) {
+    let event_store = Arc::new(InMemoryEventStore::new());
+    let room_summary_service = Arc::new(RoomSummaryService {
+        storage: Arc::new(InMemoryRoomSummaryStore::new()),
+        event_reader: event_store.clone(),
+        member_storage: Some(Arc::new(InMemoryMemberStore::new())),
+    });
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let messaging = Arc::new(MessagingService::new(MessagingServiceConfig {
+        event_reader: event_store.clone(),
+        event_writer: event_store.clone(),
+        room_storage: Arc::new(InMemoryRoomStore::new()),
+        member_storage: Arc::new(InMemoryMemberStore::new()),
+        server_name: "example.com".to_string(),
+        beacon_service: None,
+        relations_storage: Arc::new(InMemoryRelationsStore::new()),
+        event_broadcaster: None,
+        app_service_manager: None,
+        key_rotation_manager: None,
+        room_summary_service,
+        cache,
+        resolution_cache: crate::room::state_record::ResolutionCache::default(),
+        event_admission_gate: Arc::new(crate::test_mocks::FakeEventAdmissionGate::new()),
+    }));
+    (RelationsService::new(Arc::new(InMemoryRelationsStore::new()), "example.com".to_string(), messaging), event_store)
+}
+
+fn make_event(
+    event_id: &str,
+    room_id: &str,
+    event_type: &str,
+    state_key: Option<&str>,
+    content: serde_json::Value,
+    stream_ordering: i64,
+) -> synapse_storage::event::RoomEvent {
+    synapse_storage::event::RoomEvent {
+        event_id: event_id.to_string(),
+        room_id: room_id.to_string(),
+        user_id: "@alice:example.com".to_string(),
+        event_type: event_type.to_string(),
+        content,
+        state_key: state_key.map(str::to_string),
+        depth: 0,
+        origin_server_ts: stream_ordering,
+        processed_ts: stream_ordering,
+        not_before: 0,
+        status: None,
+        origin: "self".to_string(),
+        stream_ordering: Some(stream_ordering),
+        redacts: None,
+        unsigned: None,
+    }
+}
+
+fn relation_at(room_id: &str, event_id: &str, ts: i64) -> CreateRelationParams {
+    CreateRelationParams {
+        room_id: room_id.to_string(),
+        event_id: event_id.to_string(),
+        relates_to_event_id: "$original:example.com".to_string(),
+        relation_type: "m.reference".to_string(),
+        sender: "@u:example.com".to_string(),
+        origin_server_ts: ts,
+        content: serde_json::json!({}),
+    }
+}
+
+/// BUS-20: when the first raw page is entirely hidden by
+/// `m.room.history_visibility`, the service must keep walking until it fills the
+/// page instead of returning an empty `chunk` with no `next_batch`.
+#[tokio::test]
+async fn bus20_hidden_prefix_does_not_truncate_pagination() {
+    let (svc, event_store) = service_with_shared_event_store();
+    let room = "!r:example.com";
+    event_store
+        .seed_events(vec![
+            make_event(
+                "$vis",
+                room,
+                "m.room.history_visibility",
+                Some(""),
+                serde_json::json!({"history_visibility": "joined"}),
+                1,
+            ),
+            make_event(
+                "$join",
+                room,
+                "m.room.member",
+                Some("@alice:example.com"),
+                serde_json::json!({"membership": "join"}),
+                1000,
+            ),
+        ])
+        .await;
+
+    // Two relations before the join boundary (hidden) followed by three after it
+    // (visible). The mock paginates by `origin_server_ts` in ascending order.
+    for (id, ts) in [("$h1", 100i64), ("$h2", 200), ("$h3", 300), ("$v1", 1000), ("$v2", 1100), ("$v3", 1200)] {
+        svc.storage.create_relation(relation_at(room, id, ts)).await.unwrap();
+    }
+
+    let resp = svc
+        .get_relations(
+            room,
+            "@alice:example.com",
+            "$original:example.com",
+            RelationQuery { limit: Some(2), ..Default::default() },
+        )
+        .await
+        .unwrap();
+
+    // First raw page ([h1, h2]) is fully hidden; the fix must skip it and return
+    // the first visible relations rather than an empty chunk.
+    let timestamps: Vec<i64> = resp.chunk.iter().map(|v| v["origin_server_ts"].as_i64().unwrap()).collect();
+    assert_eq!(timestamps, vec![1000, 1100], "hidden prefix must be skipped, not surfaced");
+    assert_eq!(resp.chunk.len(), 2, "the page must be filled with visible relations");
+    assert!(resp.next_batch.is_some(), "more visible relations remain, so pagination must continue");
 }
 
 // ── get_aggregations ────────────────────────────────────────────

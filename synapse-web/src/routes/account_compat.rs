@@ -1,5 +1,5 @@
 use super::auth_compat::{
-    RequestEmailTokenBody, RequestTokenPurpose, request_email_verification_with_submit_path, session_client_secret,
+    request_email_verification_with_submit_path, session_client_secret, RequestEmailTokenBody, RequestTokenPurpose,
 };
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixPath;
@@ -14,9 +14,9 @@ use axum::{
     response::IntoResponse,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
-use synapse_common::ApiError;
+use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
+use synapse_common::ApiError;
 use synapse_services::uia_service::UiaService;
 
 /// See [`whoami`].
@@ -426,7 +426,11 @@ pub(crate) async fn change_password_uia(
             // foreign token could keep a session alive.
             let logout_devices = body.logout_devices.unwrap_or(true);
             let device_for = |target: &str| -> Option<&str> {
-                if auth_user.user_id.as_deref() == Some(target) { auth_user.device_id.as_deref() } else { None }
+                if auth_user.user_id.as_deref() == Some(target) {
+                    auth_user.device_id.as_deref()
+                } else {
+                    None
+                }
             };
 
             // Pre-flight: `claim_used_token` below physically deletes the
@@ -1001,7 +1005,7 @@ mod rc_profile_limit_tests {
 // ============================================================================
 #[cfg(test)]
 mod spec_body_field_tests {
-    use super::{ChangePasswordBody, DeactivateAccountBody, reject_unsupported_account_erasure};
+    use super::{reject_unsupported_account_erasure, ChangePasswordBody, DeactivateAccountBody};
 
     /// `logout_devices` is a top-level body field, defaulting to true.
     #[test]

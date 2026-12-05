@@ -1,6 +1,6 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::time::Duration;
 use synapse_common::error::ApiError;
 use tracing::{debug, error, info};
@@ -66,8 +66,9 @@ pub async fn validate_push_gateway_url(url: &str, allowlist: &[String]) -> Resul
     if allowlisted {
         return Ok(resolved);
     }
+    let blacklist = synapse_common::security::ssrf_blacklist();
     for ip in &resolved {
-        if is_blocked_ip(ip) {
+        if is_blocked_ip(ip, &blacklist) {
             return Err(ApiError::forbidden(format!("push gateway host resolves to blocked address: {ip}")));
         }
     }
@@ -162,34 +163,15 @@ fn gateway_allowlisted(allowlist: &[String], host: &str, port: Option<u16>) -> b
     })
 }
 
-/// PUSH-01: Check whether an IP address belongs to a blocked range
-/// (loopback, link-local, private, unspecified, multicast).
-fn is_blocked_ip(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_blocked_ipv4(v4),
-        IpAddr::V6(v6) => is_blocked_ipv6(v6),
-    }
-}
-
-fn is_blocked_ipv4(ip: &Ipv4Addr) -> bool {
-    ip.is_loopback()           // 127.0.0.0/8
-        || ip.is_unspecified() // 0.0.0.0
-        || ip.is_link_local()  // 169.254.0.0/16 — cloud metadata!
-        || ip.is_private()     // 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-        || ip.is_multicast()   // 224.0.0.0/4
-        || ip.is_broadcast() // 255.255.255.255
-}
-
-fn is_blocked_ipv6(ip: &Ipv6Addr) -> bool {
-    ip.is_loopback()           // ::1
-        || ip.is_unspecified() // ::
-        // is_loopback() / is_unspecified() on Ipv6Addr already cover
-        // IPv4-mapped forms (::ffff:127.0.0.1 / ::ffff:0.0.0.0) per stdlib.
-        || ip.is_multicast()   // ff00::/8
-        // Unique local addresses (fc00::/7) — private IPv6
-        || (ip.segments()[0] & 0xfe00) == 0xfc00
-        // Link-local fe80::/10
-        || (ip.segments()[0] & 0xffc0) == 0xfe80
+/// PUSH-01: Check whether an IP address belongs to a blocked range.
+///
+/// Delegates to the shared [`synapse_common::security::ssrf_blacklist`] so the
+/// push path cannot drift from the federation/media SSRF policy. That matcher
+/// also unmaps IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`), which
+/// `Ipv6Addr::is_loopback()`/`is_unspecified()` do **not** cover — the previous
+/// local implementation let `::ffff:127.0.0.1` through.
+fn is_blocked_ip(ip: &IpAddr, blacklist: &[String]) -> bool {
+    synapse_common::security::is_ip_in_blacklist(ip, blacklist)
 }
 
 /// The `PushNotification` struct.

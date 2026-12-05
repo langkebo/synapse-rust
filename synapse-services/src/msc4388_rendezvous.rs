@@ -27,6 +27,14 @@ pub const MSC4388_SESSION_TTL_MS: i64 = 2 * 60 * 1000;
 /// anonymous client could pin unbounded memory (each session ≤4 KiB).
 const MAX_UNAUTHENTICATED_SESSIONS: usize = 1000;
 
+/// Hard cap on **all** concurrent sessions per process, authenticated included.
+///
+/// The per-authentication cap above only bounds anonymous traffic. An
+/// authenticated caller used to be exempt from every limit, so a single token
+/// could still pin the whole process's memory. This global ceiling applies to
+/// both kinds; the anonymous sub-cap stays stricter.
+const MAX_TOTAL_SESSIONS: usize = 2000;
+
 /// Per-session transaction-id memory. Repeating an older transaction id then
 /// means "apply again" rather than "replay", which the MSC permits (the
 /// guarantee is only that a *seen* id is not re-evaluated).
@@ -122,11 +130,16 @@ impl Msc4388RendezvousStore {
 
     /// Create a session holding `data`.
     ///
-    /// `authenticated` only affects accounting: unauthenticated creates are
-    /// capped at [`MAX_UNAUTHENTICATED_SESSIONS`].
+    /// Every create is bounded by [`MAX_TOTAL_SESSIONS`]; unauthenticated creates
+    /// are additionally bounded by [`MAX_UNAUTHENTICATED_SESSIONS`]. Authentication
+    /// never lifts the global ceiling.
     pub fn create(&mut self, data: String, authenticated: bool, now_ms: i64) -> Result<Msc4388Created, ApiError> {
         ensure_payload_fits(&data)?;
         self.purge_expired(now_ms);
+
+        if self.sessions.len() >= MAX_TOTAL_SESSIONS {
+            return Err(ApiError::rate_limited("Too many rendezvous sessions"));
+        }
 
         if !authenticated
             && self.sessions.values().filter(|session| !session.authenticated).count() >= MAX_UNAUTHENTICATED_SESSIONS
@@ -312,7 +325,24 @@ mod tests {
 
         let err = store.create("x".to_string(), false, T0).expect_err("cap must reject");
         assert_eq!(err.kind, ApiErrorKind::RateLimited);
-        // A login still gets through — the cap protects memory, not the user.
-        store.create("x".to_string(), true, T0).expect("authenticated create bypasses the cap");
+        // A login still gets through while the *global* ceiling has room — the
+        // anonymous cap only bounds anonymous traffic, not the user.
+        store.create("x".to_string(), true, T0).expect("authenticated create allowed below the global cap");
+    }
+
+    #[test]
+    fn authenticated_sessions_are_capped_by_the_global_limit() {
+        let mut store = Msc4388RendezvousStore::new();
+        for _ in 0..MAX_TOTAL_SESSIONS {
+            store.create("x".to_string(), true, T0).expect("create within the global cap");
+        }
+
+        // Authentication must not lift the global ceiling.
+        let err = store.create("x".to_string(), true, T0).expect_err("global cap must reject authenticated creates");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
+
+        // The ceiling is shared, so anonymous creates are rejected too.
+        let err = store.create("x".to_string(), false, T0).expect_err("global cap must reject anonymous creates");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
     }
 }

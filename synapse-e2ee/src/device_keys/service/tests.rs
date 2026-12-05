@@ -26,6 +26,7 @@ fn invalid_user_id_is_not_local() {
 use super::{DeviceKeyService, KeyQueryRequest};
 use crate::device_keys::models::DeviceKey;
 use crate::device_keys::storage::DeviceKeyStoreApi;
+use crate::signed_json::{canonical_json_bytes, remove_signatures_and_unsigned};
 use crate::test_mocks::InMemoryDeviceKeyStore;
 use chrono::Utc;
 use std::sync::Arc;
@@ -263,10 +264,26 @@ async fn upload_signatures_accepts_own_signatures() {
     let storage: Arc<dyn super::DeviceKeyStoreApi> = Arc::new(store.clone());
     let service = DeviceKeyService::new(storage, make_test_cache());
 
+    // MED-20: 裸映射形态没有可验签对象，但必须校验 well-known 结构与 key_id 归属，
+    // 因此先为 @alice 的设备种子一个 ed25519 公钥。
+    store
+        .seed_key(DeviceKey {
+            user_id: "@alice:example.com".to_string(),
+            device_id: "ALICE_KEY".to_string(),
+            display_name: None,
+            algorithm: "ed25519".to_string(),
+            key_id: "ed25519:ALICE_KEY".to_string(),
+            public_key: test_ed25519_public_key(),
+            signatures: serde_json::json!({}),
+            created_ts: Utc::now(),
+            updated_ts: Utc::now(),
+        })
+        .await;
+
     let body = serde_json::json!({
         "@bob:example.com": {
             "ed25519:BOB_DEVICE": {
-                "@alice:example.com": { "ed25519:ALICE_KEY": "alice_signature" }
+                "@alice:example.com": { "ed25519:ALICE_KEY": test_ed25519_signature() }
             }
         }
     });
@@ -275,6 +292,123 @@ async fn upload_signatures_accepts_own_signatures() {
     let failures = response.get("failures").and_then(|f| f.as_object()).expect("failures object");
     assert!(failures.is_empty(), "own signature must not fail, got: {failures:?}");
     assert_eq!(store.signature_count().await, 1, "own signature must be stored");
+}
+
+#[tokio::test]
+async fn upload_signatures_rejects_malformed_signature_without_storing() {
+    let store = InMemoryDeviceKeyStore::new();
+    let storage: Arc<dyn super::DeviceKeyStoreApi> = Arc::new(store.clone());
+    let service = DeviceKeyService::new(storage, make_test_cache());
+
+    store
+        .seed_key(DeviceKey {
+            user_id: "@alice:example.com".to_string(),
+            device_id: "ALICE_KEY".to_string(),
+            display_name: None,
+            algorithm: "ed25519".to_string(),
+            key_id: "ed25519:ALICE_KEY".to_string(),
+            public_key: test_ed25519_public_key(),
+            signatures: serde_json::json!({}),
+            created_ts: Utc::now(),
+            updated_ts: Utc::now(),
+        })
+        .await;
+
+    // "not-a-signature" 既不是合法 base64，也不是 64 字节的 ed25519 签名。
+    let body = serde_json::json!({
+        "@bob:example.com": {
+            "ed25519:BOB_DEVICE": {
+                "@alice:example.com": { "ed25519:ALICE_KEY": "not-a-signature" }
+            }
+        }
+    });
+
+    let response = service.upload_signatures("@alice:example.com", body).await.expect("upload_signatures");
+    let failures = response.get("failures").and_then(|f| f.as_object()).expect("failures object");
+    assert!(!failures.is_empty(), "malformed signature must appear in failures");
+    assert_eq!(store.signature_count().await, 0, "malformed signature must NOT be stored");
+}
+
+#[tokio::test]
+async fn upload_signatures_verifies_spec_shaped_signature() {
+    let store = InMemoryDeviceKeyStore::new();
+    let storage: Arc<dyn super::DeviceKeyStoreApi> = Arc::new(store.clone());
+    let service = DeviceKeyService::new(storage, make_test_cache());
+
+    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+    let public_key = base64::engine::general_purpose::STANDARD_NO_PAD.encode(signing_key.verifying_key().as_bytes());
+    let key_id = "ed25519:ALICE_DEVICE".to_string();
+
+    let mut signed_object = serde_json::json!({
+        "user_id": "@alice:example.com",
+        "device_id": "ALICE_DEVICE",
+        "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+        "keys": { (key_id.clone()): public_key },
+    });
+
+    let mut to_sign = signed_object.clone();
+    remove_signatures_and_unsigned(&mut to_sign);
+    let message = canonical_json_bytes(&to_sign).expect("canonical json");
+    let signature = signing_key.sign(&message);
+    let signature_b64 = base64::engine::general_purpose::STANDARD_NO_PAD.encode(signature.to_bytes());
+    signed_object["signatures"] = serde_json::json!({
+        "@alice:example.com": { (key_id.clone()): signature_b64 }
+    });
+
+    let body = serde_json::json!({
+        "@alice:example.com": { (key_id.clone()): signed_object }
+    });
+
+    let response = service.upload_signatures("@alice:example.com", body).await.expect("upload_signatures");
+    let failures = response.get("failures").and_then(|f| f.as_object()).expect("failures object");
+    assert!(failures.is_empty(), "valid spec-shaped signature must pass, got: {failures:?}");
+    assert_eq!(store.signature_count().await, 1, "valid signature must be stored");
+}
+
+#[tokio::test]
+async fn upload_signatures_rejects_invalid_spec_shaped_signature() {
+    let store = InMemoryDeviceKeyStore::new();
+    let storage: Arc<dyn super::DeviceKeyStoreApi> = Arc::new(store.clone());
+    let service = DeviceKeyService::new(storage, make_test_cache());
+
+    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+    let attacker_key = SigningKey::from_bytes(&[7u8; 32]);
+    let public_key = base64::engine::general_purpose::STANDARD_NO_PAD.encode(signing_key.verifying_key().as_bytes());
+    let key_id = "ed25519:ALICE_DEVICE".to_string();
+
+    let mut signed_object = serde_json::json!({
+        "user_id": "@alice:example.com",
+        "device_id": "ALICE_DEVICE",
+        "algorithms": ["m.olm.v1.curve25519-aes-sha2"],
+        "keys": { (key_id.clone()): public_key },
+    });
+
+    // Sign with the wrong key: structurally valid base64 / 64 bytes, but invalid signature.
+    let mut to_sign = signed_object.clone();
+    remove_signatures_and_unsigned(&mut to_sign);
+    let message = canonical_json_bytes(&to_sign).expect("canonical json");
+    let forged = attacker_key.sign(&message);
+    let forged_b64 = base64::engine::general_purpose::STANDARD_NO_PAD.encode(forged.to_bytes());
+    signed_object["signatures"] = serde_json::json!({
+        "@alice:example.com": { (key_id.clone()): forged_b64 }
+    });
+
+    let body = serde_json::json!({
+        "@alice:example.com": { (key_id.clone()): signed_object }
+    });
+
+    let response = service.upload_signatures("@alice:example.com", body).await.expect("upload_signatures");
+    let failures = response.get("failures").and_then(|f| f.as_object()).expect("failures object");
+    assert!(!failures.is_empty(), "invalid signature must appear in failures");
+    assert_eq!(store.signature_count().await, 0, "invalid signature must NOT be stored");
+}
+
+fn test_ed25519_public_key() -> String {
+    base64::engine::general_purpose::STANDARD_NO_PAD.encode([7u8; 32])
+}
+
+fn test_ed25519_signature() -> String {
+    base64::engine::general_purpose::STANDARD_NO_PAD.encode([9u8; 64])
 }
 
 #[tokio::test]

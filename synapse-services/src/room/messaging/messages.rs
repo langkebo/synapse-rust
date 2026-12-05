@@ -6,6 +6,7 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::generate_pagination_token;
 use synapse_storage::CreateEventParams;
 
+use super::history_visibility::HistoryVisibility;
 use super::service::MessagingService;
 
 impl MessagingService {
@@ -633,13 +634,12 @@ impl MessagingService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to check membership", e))?;
         if !is_member {
-            let room = self
-                .room_storage
-                .get_room(room_id)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to get room", e))?;
-            let is_public = room.as_ref().is_some_and(|r| r.is_public);
-            if !is_public {
+            // BUS-23：非成员能否读房间消息，取决于房间**当前**的
+            // `m.room.history_visibility`，而不是 `rooms.is_public` 投影 —— 后者只在
+            // 建房 / summary 更新时写入，客户端事后改可见性会留下过期值。公开的
+            // join rule 本身并不授予历史读取权，只有 `world_readable` 才允许非成员读取。
+            let visibility = self.current_history_visibility(room_id).await?;
+            if visibility != HistoryVisibility::WorldReadable {
                 return Err(ApiError::forbidden("You are not a member of this room".to_string()));
             }
         }
@@ -799,10 +799,12 @@ impl MessagingService {
 
 /// Computes the next `origin_server_ts` for a locally created event.
 ///
-/// A database failure must fail the send instead of silently degrading to a
-/// timestamp of `0` (CLAUDE.md §踩过的坑: never `unwrap_or_default()` on DB
-/// queries).  The timestamp is kept strictly greater than the room's current
-/// maximum so ordering survives clock skew.
+/// `now` is the current wall-clock time; it is used as-is (BUS-29). The only
+/// deviation is a monotonic floor: the result is kept strictly greater than the
+/// room's current maximum so ordering survives clock skew or a clock that jumps
+/// backwards. A database failure must fail the send instead of silently
+/// degrading to a timestamp of `0` (CLAUDE.md §踩过的坑: never
+/// `unwrap_or_default()` on DB queries).
 fn next_event_ts(now: i64, max_ts: Result<i64, sqlx::Error>) -> ApiResult<i64> {
     let max_ts = max_ts.map_err(|e| ApiError::internal_with_cause("Failed to read room max origin_server_ts", e))?;
     Ok(now.max(max_ts + 1))

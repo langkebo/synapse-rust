@@ -33,7 +33,10 @@ services:
         # "不设变量"与"设空串"产生两种不同语义，是同一类漂移的温床）。
         # 门禁：`scripts/ci/check_feature_arg_consistency.py` 断言本文件不覆盖该 arg。
         CARGO_BUILD_JOBS: ${DOCKER_CARGO_BUILD_JOBS:-2}
-    image: ${SYNAPSE_IMAGE:-synapse-rust}:${SYNAPSE_IMAGE_TAG:-latest}
+    # INF-06：镜像 tag 必填，避免 `:latest` 带来的不可复现构建。
+    # 显式设置 SYNAPSE_IMAGE_TAG（如 CI 脚本/`docker/.env` 里导出的版本号或 git
+    # 短哈希），未设置时 compose 直接报错，而不是静默回退到 `latest`。
+    image: ${SYNAPSE_IMAGE:-synapse-rust}:${SYNAPSE_IMAGE_TAG:?set SYNAPSE_IMAGE_TAG}
     container_name: ${COMPOSE_PROJECT_NAME:-synapse}-rust
     restart: unless-stopped
     cpus: ${SYNAPSE_CPU_LIMIT:-2.0}

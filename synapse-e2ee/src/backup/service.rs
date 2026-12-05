@@ -6,6 +6,15 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 
+/// Maximum byte length accepted for a single `session_data` value.
+pub(crate) const MAX_BACKUP_SESSION_DATA_BYTES: usize = 64 * 1024;
+/// Maximum serialized byte size accepted for one uploaded `KeyBackupData` object.
+pub(crate) const MAX_BACKUP_KEY_DATA_BYTES: usize = 128 * 1024;
+/// Maximum number of session keys stored under one backup version.
+pub(crate) const MAX_BACKUP_KEYS_PER_VERSION: i64 = 100_000;
+/// Maximum byte length accepted for a `room_id` or `session_id`.
+pub(crate) const MAX_BACKUP_ID_BYTES: usize = 255;
+
 #[derive(Debug, Clone)]
 /// The `BackupKeyUploadParams` type.
 pub struct BackupKeyUploadParams {
@@ -249,6 +258,16 @@ impl KeyBackupService {
             .await?
             .ok_or_else(|| ApiError::not_found("Backup not found".to_string()))?;
 
+        Self::validate_key_backup_data(room_id, session_id, &key_backup_data)?;
+
+        let current_count = self.get_backup_key_count_for_version(user_id, version).await?;
+        if current_count >= MAX_BACKUP_KEYS_PER_VERSION {
+            let existing =
+                self.key_storage.get_room_backup_keys_by_backup_id(user_id, &backup.backup_id, room_id).await?;
+            let key_already_exists = existing.iter().any(|key| key.session_id == session_id);
+            Self::ensure_backup_key_capacity(current_count, key_already_exists)?;
+        }
+
         let first_message_index = key_backup_data.get("first_message_index").and_then(|v| v.as_i64()).unwrap_or(0);
         let forwarded_count = key_backup_data.get("forwarded_count").and_then(|v| v.as_i64()).unwrap_or(0);
         let is_verified = key_backup_data.get("is_verified").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -267,6 +286,78 @@ impl KeyBackupService {
             .await?;
 
         Ok(())
+    }
+
+    /// Validate the shape and size of an uploaded `KeyBackupData` object.
+    ///
+    /// Required fields follow the Matrix spec (`first_message_index`,
+    /// `forwarded_count`, `is_verified`, `session_data`). `session_data` is
+    /// accepted as either a non-empty string (legacy) or a non-empty object
+    /// (spec `CiphertextInfo`). Oversized inputs raise `M_TOO_LARGE`, malformed
+    /// inputs raise `M_BAD_JSON`.
+    fn validate_key_backup_data(
+        room_id: &str,
+        session_id: &str,
+        key_backup_data: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        if room_id.is_empty() || room_id.len() > MAX_BACKUP_ID_BYTES {
+            return Err(ApiError::bad_request(format!("room_id must be between 1 and {MAX_BACKUP_ID_BYTES} bytes")));
+        }
+        if session_id.is_empty() || session_id.len() > MAX_BACKUP_ID_BYTES {
+            return Err(ApiError::bad_request(format!("session_id must be between 1 and {MAX_BACKUP_ID_BYTES} bytes")));
+        }
+
+        let object = key_backup_data
+            .as_object()
+            .ok_or_else(|| ApiError::bad_request("KeyBackupData must be a JSON object".to_string()))?;
+
+        let session_data =
+            object.get("session_data").ok_or_else(|| ApiError::bad_request("session_data is required".to_string()))?;
+        let session_data_ok = match session_data {
+            serde_json::Value::String(value) => !value.is_empty(),
+            serde_json::Value::Object(map) => !map.is_empty(),
+            _ => false,
+        };
+        if !session_data_ok {
+            return Err(ApiError::bad_request("session_data must be a non-empty string or object".to_string()));
+        }
+        let session_data_len = serde_json::to_vec(session_data)
+            .map_err(|e| ApiError::bad_request(format!("Invalid session_data: {e}")))?
+            .len();
+        if session_data_len > MAX_BACKUP_SESSION_DATA_BYTES {
+            return Err(ApiError::too_large(format!("session_data exceeds {MAX_BACKUP_SESSION_DATA_BYTES} bytes")));
+        }
+
+        for field in ["first_message_index", "forwarded_count"] {
+            let value = object.get(field).ok_or_else(|| ApiError::bad_request(format!("{field} is required")))?;
+            if value.as_i64().is_none_or(|n| n < 0) {
+                return Err(ApiError::bad_request(format!("{field} must be a non-negative integer")));
+            }
+        }
+
+        let is_verified =
+            object.get("is_verified").ok_or_else(|| ApiError::bad_request("is_verified is required".to_string()))?;
+        if !is_verified.is_boolean() {
+            return Err(ApiError::bad_request("is_verified must be a boolean".to_string()));
+        }
+
+        let total_len = serde_json::to_vec(key_backup_data)
+            .map_err(|e| ApiError::bad_request(format!("Invalid KeyBackupData: {e}")))?
+            .len();
+        if total_len > MAX_BACKUP_KEY_DATA_BYTES {
+            return Err(ApiError::too_large(format!("KeyBackupData exceeds {MAX_BACKUP_KEY_DATA_BYTES} bytes")));
+        }
+
+        Ok(())
+    }
+
+    /// Enforce the per-version session key cap while still allowing updates of
+    /// an existing key once the cap has been reached.
+    fn ensure_backup_key_capacity(current_count: i64, key_already_exists: bool) -> Result<(), ApiError> {
+        if current_count < MAX_BACKUP_KEYS_PER_VERSION || key_already_exists {
+            return Ok(());
+        }
+        Err(ApiError::too_large(format!("backup version key limit exceeded (max {MAX_BACKUP_KEYS_PER_VERSION})")))
     }
 
     /// See [`delete_backup_key`].
@@ -1312,5 +1403,113 @@ mod db_tests {
         assert_eq!(v11.len(), 1);
         assert_eq!(v11[0].backup_id, "11");
         assert!(service.get_keys_for_version(user, "does-not-exist").await.unwrap().is_empty());
+    }
+
+    // -------------------------------------------------------------------------
+    // MED-19 tests — KeyBackupData shape / size validation
+    // -------------------------------------------------------------------------
+
+    use synapse_common::MatrixErrorCode;
+
+    fn valid_key_backup_data() -> serde_json::Value {
+        serde_json::json!({
+            "first_message_index": 0,
+            "forwarded_count": 1,
+            "is_verified": true,
+            "session_data": {"ephemeral": "e", "ciphertext": "c", "mac": "m"}
+        })
+    }
+
+    #[test]
+    fn test_med19_accepts_spec_key_backup_data() {
+        let result =
+            KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &valid_key_backup_data());
+        assert!(result.is_ok(), "spec-shaped KeyBackupData must be accepted");
+    }
+
+    #[test]
+    fn test_med19_accepts_string_session_data() {
+        let data = serde_json::json!({
+            "first_message_index": 0,
+            "forwarded_count": 0,
+            "is_verified": false,
+            "session_data": "ciphertext-blob"
+        });
+        assert!(KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &data).is_ok());
+    }
+
+    #[test]
+    fn test_med19_rejects_missing_or_empty_session_data() {
+        let mut missing = valid_key_backup_data();
+        missing.as_object_mut().unwrap().remove("session_data");
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &missing).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let mut empty = valid_key_backup_data();
+        empty["session_data"] = serde_json::json!({});
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &empty).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+    }
+
+    #[test]
+    fn test_med19_rejects_wrong_field_types() {
+        let mut bad_index = valid_key_backup_data();
+        bad_index["first_message_index"] = serde_json::json!("0");
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &bad_index).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let mut negative = valid_key_backup_data();
+        negative["forwarded_count"] = serde_json::json!(-1);
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &negative).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let mut bad_verified = valid_key_backup_data();
+        bad_verified["is_verified"] = serde_json::json!("true");
+        let err =
+            KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &bad_verified).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let mut bad_session = valid_key_backup_data();
+        bad_session["session_data"] = serde_json::json!(42);
+        let err =
+            KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &bad_session).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let err =
+            KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &serde_json::json!("str"))
+                .unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+    }
+
+    #[test]
+    fn test_med19_rejects_oversized_session_data() {
+        let mut data = valid_key_backup_data();
+        data["session_data"] = serde_json::json!({"ciphertext": "x".repeat(MAX_BACKUP_SESSION_DATA_BYTES)});
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", "session-1", &data).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::TooLarge));
+    }
+
+    #[test]
+    fn test_med19_rejects_overlong_ids() {
+        let long_id = "x".repeat(MAX_BACKUP_ID_BYTES + 1);
+        let err =
+            KeyBackupService::validate_key_backup_data(&long_id, "session-1", &valid_key_backup_data()).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let err = KeyBackupService::validate_key_backup_data("!room:example.com", &long_id, &valid_key_backup_data())
+            .unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+
+        let err = KeyBackupService::validate_key_backup_data("", "session-1", &valid_key_backup_data()).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::BadJson));
+    }
+
+    #[test]
+    fn test_med19_enforces_version_key_capacity() {
+        assert!(KeyBackupService::ensure_backup_key_capacity(MAX_BACKUP_KEYS_PER_VERSION - 1, false).is_ok());
+        assert!(KeyBackupService::ensure_backup_key_capacity(MAX_BACKUP_KEYS_PER_VERSION, true).is_ok());
+
+        let err = KeyBackupService::ensure_backup_key_capacity(MAX_BACKUP_KEYS_PER_VERSION, false).unwrap_err();
+        assert!(err.code_is(MatrixErrorCode::TooLarge));
     }
 }

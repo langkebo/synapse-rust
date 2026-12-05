@@ -11,7 +11,6 @@ use synapse_storage::event::{EventReader, EventWriter};
 use synapse_storage::test_mocks::room_summary::InMemoryRoomSummaryStore;
 use synapse_storage::{MemberStoreApi, RoomStoreApi, UserStore};
 
-use crate::room::state_record::ResolutionCache;
 use crate::room::summary::RoomSummaryService;
 use crate::test_mocks::FakeRoomAuth;
 
@@ -25,7 +24,7 @@ const USER_ID: &str = "@bob:localhost";
 /// backed by a real, isolated Postgres schema, so transaction semantics (and
 /// rollbacks) are observable. Callers skip themselves when no test database is
 /// available, mirroring the federation join tests.
-async fn build_pg_service(pool: &Arc<sqlx::PgPool>, server_name: &str) -> MembershipService {
+fn build_pg_service(pool: &Arc<sqlx::PgPool>, server_name: &str) -> MembershipService {
     use synapse_storage::event::EventStorage;
     use synapse_storage::membership::RoomMemberStorage;
     use synapse_storage::room::RoomStorage;
@@ -144,7 +143,7 @@ async fn join_rolls_back_membership_when_state_event_write_fails() {
         .await
         .expect("seed join rules");
 
-    let svc = build_pg_service(&pool, SERVER).await;
+    let svc = build_pg_service(&pool, SERVER);
     fail_future_event_writes(&pool).await;
 
     let result = svc.join_room(room_id, user_id).await;
@@ -199,7 +198,7 @@ async fn leave_rolls_back_membership_when_state_event_write_fails() {
     .await
     .expect("seed joined membership");
 
-    let svc = build_pg_service(&pool, SERVER).await;
+    let svc = build_pg_service(&pool, SERVER);
     fail_future_event_writes(&pool).await;
 
     let result = svc.leave_room(room_id, user_id).await;

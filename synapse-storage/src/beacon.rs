@@ -292,6 +292,9 @@ impl BeaconStorage {
         &self,
         params: CreateBeaconLocationParams,
     ) -> Result<BeaconLocation, sqlx::Error> {
+        // STO-20: 定位写入与过期时间推进必须原子提交 —— 两条语句放进同一事务，
+        // 避免定位已落库但过期时间更新失败，留下「有新定位却未续期」的中间态。
+        let mut tx = self.pool.begin().await?;
         let row = sqlx::query_as!(
             BeaconLocation,
             r#"
@@ -313,13 +316,14 @@ impl BeaconStorage {
             params.accuracy,
             params.created_ts,
         )
-        .fetch_one(&*self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
         if params.timestamp > 0 {
-            self.update_beacon_expiry(&params.beacon_info_id, params.timestamp).await?;
+            self.update_beacon_expiry(&mut tx, &params.beacon_info_id, params.timestamp).await?;
         }
 
+        tx.commit().await?;
         Ok(row)
     }
 
@@ -328,7 +332,12 @@ impl BeaconStorage {
     /// （可能把 `expires_at` 往回退）。改为**单条 UPDATE**，`expires_at` 在 SQL 内用
     /// `GREATEST` 取「当前值」与「本次应得值」的较大者，只前进不后退；`timeout = 0`
     /// （无超时的常驻 beacon）保持不更新。
-    async fn update_beacon_expiry(&self, beacon_info_id: &str, location_ts: i64) -> Result<(), sqlx::Error> {
+    async fn update_beacon_expiry(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        beacon_info_id: &str,
+        location_ts: i64,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
             UPDATE beacon_info
@@ -340,7 +349,7 @@ impl BeaconStorage {
             location_ts,
             current_timestamp_millis(),
         )
-        .execute(&*self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }

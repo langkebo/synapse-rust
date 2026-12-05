@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
+/// Describe a failed upstream FCM call without echoing its response body.
+///
+/// The body may contain the API key, a push token, or attacker-controlled text,
+/// so it is deliberately never interpolated into an error message. Only the
+/// byte length is retained so an operator can correlate the error with the
+/// (also body-less) log line.
+fn fcm_failure_message(reason: &str, body: &str) -> String {
+    format!("{reason} (upstream_body_len={})", body.len())
+}
+
 /// The `FcmProviderConfig` struct.
 #[derive(Debug, Clone)]
 pub struct FcmProviderConfig {
@@ -151,13 +161,13 @@ impl FcmProvider {
             );
             return Err(ServiceError::PushProviderError {
                 provider: "fcm".into(),
-                message: format!("FCM returned status {status}: {body}"),
+                message: fcm_failure_message(&format!("FCM returned status {status}"), &body),
             });
         }
 
         serde_json::from_str(&body).map_err(|e| ServiceError::PushProviderError {
             provider: "fcm".into(),
-            message: format!("Failed to parse FCM response: {e} - Body: {body}"),
+            message: fcm_failure_message(&format!("Failed to parse FCM response: {e}"), &body),
         })
     }
 }
@@ -232,6 +242,16 @@ impl PushProvider for FcmProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fcm_failure_message_does_not_echo_body() {
+        // MED-24: an upstream error body must never be copied into the error
+        // message (it can carry the API key / push token / hostile markup).
+        let secret = "AIzaSy-super-secret-token";
+        let message = fcm_failure_message("FCM returned status 500 Internal Server Error", secret);
+        assert!(!message.contains(secret), "body leaked into error: {message}");
+        assert!(message.contains(&format!("upstream_body_len={}", secret.len())));
+    }
 
     #[test]
     fn test_fcm_provider_config_default() {

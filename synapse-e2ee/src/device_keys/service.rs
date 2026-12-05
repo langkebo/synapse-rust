@@ -2,8 +2,10 @@ use super::models::*;
 use super::storage::DeviceKeyStoreApi;
 use crate::cross_signing::storage::CrossSigningStorage;
 use crate::crypto::CryptoError;
+use crate::signed_json::validate_ed25519_signature;
 use crate::signed_json::verify_device_keys_signature;
 use crate::signed_json::verify_one_time_key_signature;
+use crate::signed_json::verify_signed_json;
 use chrono::Utc;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -711,53 +713,99 @@ impl DeviceKeyService {
             .ok_or_else(|| ApiError::bad_request("Request body must be a JSON object of signatures"))?;
 
         for (target_user_id, user_sigs) in sig_map {
-            if let Some(user_sig_map) = user_sigs.as_object() {
-                for (target_key_id, sig_data) in user_sig_map {
-                    if let Some(sig_obj) = sig_data.as_object() {
-                        for (signing_user_id, signing_key_sigs) in sig_obj {
-                            // E2EE-06: 只允许已认证用户上传以自己名义的签名，
-                            // 防止攻击者伪造他人的交叉签名关系
-                            if signing_user_id != user_id {
-                                tracing::warn!(
-                                    target: "e2ee",
-                                    auth_user = %user_id,
-                                    signing_user = %signing_user_id,
-                                    target_user = %target_user_id,
-                                    target_key = %target_key_id,
-                                    "Rejecting signature uploaded on behalf of another user"
-                                );
-                                failures
-                                    .entry(target_user_id.clone())
-                                    .or_insert_with(|| serde_json::json!({}))
-                                    .as_object_mut()
-                                    .map(|m| {
-                                        m.insert(
-                                            target_key_id.clone(),
-                                            serde_json::json!({
-                                                "errcode": "M_FORBIDDEN",
-                                                "error": "Cannot upload signatures on behalf of other users"
-                                            }),
-                                        )
-                                    });
-                                continue;
-                            }
-                            if let Some(key_sigs) = signing_key_sigs.as_object() {
-                                for (signing_key_id, signature) in key_sigs {
-                                    if let Err(e) = self
-                                        .storage
-                                        .store_signature(
-                                            target_user_id,
-                                            target_key_id,
-                                            signing_user_id,
-                                            signing_key_id,
-                                            signature.as_str().unwrap_or(""),
-                                        )
-                                        .await
-                                    {
-                                        tracing::error!("Failed to store signature for {target_key_id} (signed by {signing_key_id}): {e}");
-                                    }
-                                }
-                            }
+            let Some(user_sig_map) = user_sigs.as_object() else {
+                continue;
+            };
+            for (target_key_id, sig_data) in user_sig_map {
+                let Some(sig_obj) = sig_data.as_object() else {
+                    continue;
+                };
+
+                // Matrix 规范形态：`sig_data` 是被签名的密钥对象（device key / cross-signing
+                // key），签名位于其 `signatures` 字段。历史裸映射形态（`sig_data` 本身即
+                // `{signingUser: {keyId: sig}}`）继续兼容，但缺少可验签对象时只能做结构校验。
+                let signed_object = sig_obj.get("signatures").filter(|value| value.is_object()).map(|_| sig_data);
+                let signing_map = signed_object
+                    .and_then(|object| object.get("signatures"))
+                    .and_then(Value::as_object)
+                    .unwrap_or(sig_obj);
+
+                for (signing_user_id, signing_key_sigs) in signing_map {
+                    // E2EE-06: 只允许已认证用户上传以自己名义的签名，
+                    // 防止攻击者伪造他人的交叉签名关系
+                    if signing_user_id != user_id {
+                        tracing::warn!(
+                            target: "e2ee",
+                            auth_user = %user_id,
+                            signing_user = %signing_user_id,
+                            target_user = %target_user_id,
+                            target_key = %target_key_id,
+                            "Rejecting signature uploaded on behalf of another user"
+                        );
+                        Self::record_signature_failure(
+                            &mut failures,
+                            target_user_id,
+                            target_key_id,
+                            "M_FORBIDDEN",
+                            "Cannot upload signatures on behalf of other users",
+                        );
+                        continue;
+                    }
+
+                    let Some(key_sigs) = signing_key_sigs.as_object() else {
+                        continue;
+                    };
+                    for (signing_key_id, signature_value) in key_sigs {
+                        let Some(signature) = signature_value.as_str() else {
+                            Self::record_signature_failure(
+                                &mut failures,
+                                target_user_id,
+                                target_key_id,
+                                "M_BAD_JSON",
+                                "Signature must be a string",
+                            );
+                            continue;
+                        };
+
+                        // MED-20: 签名必须可验证（规范形态）或至少符合 well-known 结构且
+                        // key_id 归属于签名用户（裸映射形态）。非法签名直接拒绝，不落库。
+                        if let Err(reason) = self
+                            .verify_uploaded_signature(signed_object, signing_user_id, signing_key_id, signature)
+                            .await
+                        {
+                            tracing::warn!(
+                                target: "e2ee",
+                                signing_user = %signing_user_id,
+                                signing_key = %signing_key_id,
+                                target_key = %target_key_id,
+                                reason = %reason,
+                                "Rejecting invalid signature"
+                            );
+                            Self::record_signature_failure(
+                                &mut failures,
+                                target_user_id,
+                                target_key_id,
+                                "M_FORBIDDEN",
+                                &reason,
+                            );
+                            continue;
+                        }
+
+                        if let Err(e) = self
+                            .storage
+                            .store_signature(target_user_id, target_key_id, signing_user_id, signing_key_id, signature)
+                            .await
+                        {
+                            tracing::error!(
+                                "Failed to store signature for {target_key_id} (signed by {signing_key_id}): {e}"
+                            );
+                            Self::record_signature_failure(
+                                &mut failures,
+                                target_user_id,
+                                target_key_id,
+                                "M_UNKNOWN",
+                                "Failed to store signature",
+                            );
                         }
                     }
                 }
@@ -767,6 +815,116 @@ impl DeviceKeyService {
         Ok(serde_json::json!({
             "failures": failures
         }))
+    }
+
+    /// Record a per-target failure entry in the `/keys/signatures/upload` response.
+    fn record_signature_failure(
+        failures: &mut serde_json::Map<String, Value>,
+        target_user_id: &str,
+        target_key_id: &str,
+        errcode: &str,
+        error: &str,
+    ) {
+        let entry = failures.entry(target_user_id.to_string()).or_insert_with(|| serde_json::json!({}));
+        if let Some(map) = entry.as_object_mut() {
+            map.insert(target_key_id.to_string(), serde_json::json!({ "errcode": errcode, "error": error }));
+        }
+    }
+
+    /// Verify one uploaded signature.
+    ///
+    /// When the request carries the signed key object (spec shape), the signature
+    /// is cryptographically verified with the resolved Ed25519 public key. For the
+    /// legacy signature-only shape no signed object exists, so this falls back to
+    /// well-known structure checks plus `key_id` ownership (the key must belong to
+    /// the signing user in the device-key or cross-signing stores).
+    async fn verify_uploaded_signature(
+        &self,
+        signed_object: Option<&Value>,
+        signing_user_id: &str,
+        signing_key_id: &str,
+        signature: &str,
+    ) -> Result<(), String> {
+        let (algorithm, key_suffix) = signing_key_id
+            .split_once(':')
+            .ok_or_else(|| "signing key id must be of the form <algorithm>:<key>".to_string())?;
+        if algorithm != "ed25519" {
+            return Err(format!("unsupported signing algorithm '{algorithm}'"));
+        }
+        if key_suffix.is_empty() {
+            return Err("signing key id is empty".to_string());
+        }
+        validate_ed25519_signature(signature).map_err(|_| "signature is not a valid ed25519 signature".to_string())?;
+
+        let public_key = self.resolve_signing_public_key(signed_object, signing_user_id, signing_key_id).await;
+
+        match signed_object {
+            Some(object) => {
+                let public_key = public_key.ok_or_else(|| "signing key is unknown".to_string())?;
+                let verified = verify_signed_json(signing_user_id, signing_key_id, &public_key, signature, object)
+                    .map_err(|e| format!("signature verification failed: {e}"))?;
+                if !verified {
+                    return Err("signature verification failed".to_string());
+                }
+            }
+            None => {
+                // 无可验签对象时至少要求 key_id 归属于签名用户。
+                if public_key.is_none() {
+                    return Err("signing key is unknown".to_string());
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Resolve the Ed25519 public key for `signing_key_id` from, in order: the
+    /// signed object's own `keys` map, the device-key store, and the stored
+    /// cross-signing keys.
+    async fn resolve_signing_public_key(
+        &self,
+        signed_object: Option<&Value>,
+        signing_user_id: &str,
+        signing_key_id: &str,
+    ) -> Option<String> {
+        if let Some(embedded) = signed_object
+            .and_then(|object| object.get("keys"))
+            .and_then(|keys| keys.get(signing_key_id))
+            .and_then(Value::as_str)
+        {
+            if !embedded.is_empty() {
+                return Some(embedded.to_string());
+            }
+        }
+
+        let (_, key_suffix) = signing_key_id.split_once(':')?;
+
+        if let Ok(Some(key)) = self.storage.get_device_key(signing_user_id, key_suffix, "ed25519").await {
+            if !key.public_key.is_empty() {
+                return Some(key.public_key);
+            }
+        }
+
+        if let Some(cross_signing_storage) = &self.cross_signing_storage {
+            if let Ok(keys) = cross_signing_storage.get_cross_signing_keys(signing_user_id).await {
+                for key in keys {
+                    let embedded = key
+                        .key_json
+                        .as_ref()
+                        .and_then(|json| json.get("keys"))
+                        .and_then(|keys| keys.get(signing_key_id))
+                        .and_then(Value::as_str);
+                    if let Some(public_key) = embedded {
+                        return Some(public_key.to_string());
+                    }
+                    if key.public_key == key_suffix {
+                        return Some(key.public_key);
+                    }
+                }
+            }
+        }
+
+        None
     }
 
     fn populate_user_keys(target: &mut serde_json::Map<String, Value>, keys: Vec<DeviceKey>) {

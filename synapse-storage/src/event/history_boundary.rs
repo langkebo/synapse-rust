@@ -7,6 +7,8 @@
 //! 500-line ceiling enforced by `scripts/ci/check_file_size_ratchet.py`, and adding
 //! a query there pushed it over.
 
+use std::collections::HashMap;
+
 use super::models::EventStorage;
 
 /// The member event that defines a caller's history boundary, in **both**
@@ -76,4 +78,64 @@ impl EventStorage {
         .fetch_optional(&*self.pool)
         .await
     }
+
+    /// BUS-17: batch form of [`Self::get_membership_boundary`] for a single
+    /// visibility policy. One round-trip resolves the boundary of every room in
+    /// `room_ids` instead of one query per room.
+    ///
+    /// `DISTINCT ON (room_id)` with `ORDER BY room_id, stream_ordering` keeps the
+    /// same "first qualifying membership, both coordinates from one row" contract
+    /// as the single-room query.
+    pub async fn get_membership_boundaries_batch(
+        &self,
+        room_ids: &[String],
+        user_id: &str,
+        include_invites: bool,
+    ) -> Result<HashMap<String, MembershipBoundary>, sqlx::Error> {
+        if room_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let allowed: Vec<String> =
+            if include_invites { vec!["invite".to_string(), "join".to_string()] } else { vec!["join".to_string()] };
+
+        let rows = sqlx::query_as::<_, RoomMembershipBoundaryRow>(
+            r#"
+            SELECT DISTINCT ON (room_id)
+                room_id,
+                stream_ordering,
+                origin_server_ts
+            FROM events
+            WHERE room_id = ANY($1)
+              AND event_type = 'm.room.member'
+              AND state_key = $2
+              AND content->>'membership' = ANY($3)
+            ORDER BY room_id, stream_ordering
+            "#,
+        )
+        .bind(room_ids)
+        .bind(user_id)
+        .bind(&allowed)
+        .fetch_all(&*self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.room_id,
+                    MembershipBoundary { stream_ordering: row.stream_ordering, origin_server_ts: row.origin_server_ts },
+                )
+            })
+            .collect())
+    }
+}
+
+/// Row shape for [`EventStorage::get_membership_boundaries_batch`]; only used to
+/// carry `room_id` alongside the two boundary coordinates.
+#[derive(sqlx::FromRow)]
+struct RoomMembershipBoundaryRow {
+    room_id: String,
+    stream_ordering: i64,
+    origin_server_ts: i64,
 }

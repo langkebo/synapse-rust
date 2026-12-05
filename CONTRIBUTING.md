@@ -138,5 +138,7 @@ python3 scripts/ci/check_root_canonical_ledger.py
 
 - Config file: `homeserver.yaml` (path via `SYNAPSE_CONFIG_PATH`)
 - Env overrides: `SYNAPSE` prefix **plus** the `__` separator (so the prefix is followed by a double
-  underscore too), e.g. `SYNAPSE__DATABASE__HOST`. `SYNAPSE_DATABASE__HOST` is silently ignored.
+  underscore too), e.g. `SYNAPSE__DATABASE__HOST`. The legacy single-underscore spelling
+  (`SYNAPSE_DATABASE__HOST`) is still accepted as an alias, but the canonical double-underscore form
+  wins when both are set; runtime switches such as `SYNAPSE_CONFIG_PATH` are unaffected.
 - Placeholder syntax: `${VAR}`, `${VAR:-default}`, `${VAR:?error}`

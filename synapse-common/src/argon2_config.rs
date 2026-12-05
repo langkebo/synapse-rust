@@ -448,7 +448,7 @@ mod tests {
             admin_mfa_allowed_drift_steps: 1,
             admin_rbac_enabled: true,
             ui_auth_session_timeout: 900,
-            csrf_secret: String::new(),
+            csrf_secret: None,
             ..Default::default()
         };
 
@@ -521,7 +521,7 @@ mod tests {
             admin_mfa_allowed_drift_steps: 1,
             admin_rbac_enabled: true,
             ui_auth_session_timeout: 900,
-            csrf_secret: String::new(),
+            csrf_secret: None,
             ..Default::default()
         };
 

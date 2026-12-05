@@ -6,8 +6,8 @@ use crate::current_timestamp_millis;
 // （password-hash 0.6 改用"自动生成盐 / 原始字节盐"）。
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use base64::{
-    Engine as _,
     engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
+    Engine as _,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;

@@ -13,7 +13,9 @@
 //! layer keeps request parsing and response/header rendering (Content-Type
 //! checks, `Expires` / `Last-Modified` / `ETag` formatting, 202/304/412).
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use synapse_common::crypto::constant_time_eq;
 use synapse_common::ApiError;
 use synapse_storage::rendezvous::{RendezvousStoreApi, StoredRendezvousMessage};
 use tokio::sync::Mutex;
@@ -21,8 +23,8 @@ use tokio::sync::Mutex;
 use crate::msc4388_rendezvous::{Msc4388Created, Msc4388RendezvousStore, Msc4388SendOutcome, Msc4388Snapshot};
 
 pub use synapse_storage::rendezvous::{
-    CreateRendezvousSessionParams, Msc4108UpdateOutcome, RendezvousIntent, RendezvousMessage, RendezvousSession,
-    RendezvousTransport,
+    clamp_expires_in_ms, CreateRendezvousSessionParams, Msc4108UpdateOutcome, RendezvousIntent, RendezvousMessage,
+    RendezvousSession, RendezvousTransport, RENDEZVOUS_MAX_TTL_MS,
 };
 
 /// Header carrying the shared secret that authorises access to a session that
@@ -32,17 +34,79 @@ pub const RENDEZVOUS_KEY_HEADER: &str = "x-matrix-rendezvous-key";
 /// MSC4108 rendezvous sessions live for 5 minutes.
 const MSC4108_TTL_MS: i64 = 5 * 60 * 1000;
 
+/// Maximum MSC4108 sessions created per process within one TTL window.
+///
+/// `POST /rendezvous` is unauthenticated, so without a bound a single client
+/// could keep the `rendezvous_session` table growing. The storage rows expire
+/// after one TTL, so accounting over the same window bounds live creates.
+const MSC4108_MAX_CREATES_PER_WINDOW: usize = 1000;
+
+/// Maximum MSC4108 sessions created from one client IP within one TTL window.
+const MSC4108_MAX_CREATES_PER_IP_PER_WINDOW: usize = 20;
+
+/// Rolling-window accounting for MSC4108 session creation.
+///
+/// Counts are process-local (like [`crate::msc4388_rendezvous`]); a worker
+/// deployment therefore applies the cap per worker. Memory is bounded by
+/// [`MSC4108_MAX_CREATES_PER_WINDOW`]: an entry is only recorded when the global
+/// window has room, and every entry ages out after one TTL.
+#[derive(Default)]
+struct Msc4108CreateLimiter {
+    global: VecDeque<i64>,
+    per_ip: HashMap<String, VecDeque<i64>>,
+}
+
+impl Msc4108CreateLimiter {
+    /// Record a create at `now_ms`, or reject when either window cap is reached.
+    fn try_acquire(&mut self, client_ip: &str, now_ms: i64) -> Result<(), ApiError> {
+        let cutoff = now_ms.saturating_sub(MSC4108_TTL_MS);
+        self.purge(cutoff);
+
+        if self.global.len() >= MSC4108_MAX_CREATES_PER_WINDOW {
+            return Err(ApiError::rate_limited("Too many active MSC4108 rendezvous sessions"));
+        }
+        if self.per_ip.get(client_ip).is_some_and(|queue| queue.len() >= MSC4108_MAX_CREATES_PER_IP_PER_WINDOW) {
+            return Err(ApiError::rate_limited("Too many active MSC4108 rendezvous sessions for this client"));
+        }
+
+        self.global.push_back(now_ms);
+        self.per_ip.entry(client_ip.to_string()).or_default().push_back(now_ms);
+        Ok(())
+    }
+
+    /// Drop timestamps that fell out of the accounting window; they can never
+    /// correspond to a live session again, so retaining them would only waste
+    /// memory.
+    fn purge(&mut self, cutoff: i64) {
+        while self.global.front().is_some_and(|ts| *ts <= cutoff) {
+            self.global.pop_front();
+        }
+        self.per_ip.retain(|_, queue| {
+            while queue.front().is_some_and(|ts| *ts <= cutoff) {
+                queue.pop_front();
+            }
+            !queue.is_empty()
+        });
+    }
+}
+
 /// Session lifecycle, authorisation and message relay for rendezvous.
 pub struct RendezvousService {
     storage: Arc<dyn RendezvousStoreApi>,
     /// MSC4388 sessions are process-local by design (see the module docs).
     msc4388: Mutex<Msc4388RendezvousStore>,
+    /// Bounds unauthenticated MSC4108 creation before it reaches the database.
+    msc4108_limiter: Mutex<Msc4108CreateLimiter>,
 }
 
 impl RendezvousService {
     /// See [`new`].
     pub fn new(storage: Arc<dyn RendezvousStoreApi>) -> Self {
-        Self { storage, msc4388: Mutex::new(Msc4388RendezvousStore::new()) }
+        Self {
+            storage,
+            msc4388: Mutex::new(Msc4388RendezvousStore::new()),
+            msc4108_limiter: Mutex::new(Msc4108CreateLimiter::default()),
+        }
     }
 
     // ── MSC4388 sequence-token surface ───────────────────────────────────
@@ -113,7 +177,12 @@ impl RendezvousService {
         let session = self.load_session(session_id).await?;
 
         if let Some(session_key) = presented_key {
-            if session.key.as_deref() == Some(session_key) {
+            // Constant-time comparison: a plain `==` short-circuits at the first
+            // differing byte and leaks the matching-prefix length. `None` (no key
+            // on the session) never matches.
+            let matches =
+                session.key.as_deref().is_some_and(|key| constant_time_eq(key.as_bytes(), session_key.as_bytes()));
+            if matches {
                 return Ok(session);
             }
 
@@ -194,7 +263,29 @@ impl RendezvousService {
     ///
     /// Returns `(session_id, etag, created_ts, expires_at)`; the timestamps feed
     /// the `Last-Modified` / `Expires` response headers.
-    pub async fn create_msc4108(&self, initial_data: &str) -> Result<(String, String, i64, i64), ApiError> {
+    ///
+    /// Creation is rate-limited per client IP and globally (see
+    /// [`Msc4108CreateLimiter`]); an over-limit caller gets `429 M_LIMIT_EXCEEDED`
+    /// before any database work. Expired rows are reaped lazily on each create so
+    /// the table cannot accumulate dead sessions.
+    pub async fn create_msc4108(
+        &self,
+        initial_data: &str,
+        client_ip: &str,
+    ) -> Result<(String, String, i64, i64), ApiError> {
+        let now_ms = synapse_common::current_timestamp_millis();
+        self.msc4108_limiter.lock().await.try_acquire(client_ip, now_ms)?;
+
+        // Best-effort reaping: a cleanup failure must not block a legitimate
+        // create, but expired rows must not survive indefinitely either.
+        if let Err(error) = self.storage.cleanup_expired_sessions().await {
+            tracing::warn!(
+                client_ip = %client_ip,
+                error = %error,
+                "Failed to clean up expired rendezvous sessions"
+            );
+        }
+
         self.storage
             .create_msc4108_session(initial_data, MSC4108_TTL_MS)
             .await
@@ -321,7 +412,8 @@ mod tests {
     #[tokio::test]
     async fn msc4108_lifecycle_is_not_found_after_delete() {
         let service = service();
-        let (session_id, etag, _created, _expires) = service.create_msc4108("payload").await.expect("create");
+        let (session_id, etag, _created, _expires) =
+            service.create_msc4108("payload", "127.0.0.1").await.expect("create");
         assert_eq!(service.msc4108_data(&session_id).await.unwrap().map(|(d, ..)| d).as_deref(), Some("payload"));
 
         // A stale If-Match is a precondition failure, not a 404.
@@ -335,5 +427,58 @@ mod tests {
         assert!(service.delete_msc4108(&session_id).await.unwrap());
         assert!(!service.delete_msc4108(&session_id).await.unwrap(), "second delete reports no row");
         assert!(service.msc4108_data(&session_id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_key_differing_only_in_the_last_byte_is_rejected() {
+        let service = service();
+        let session = service.create_session(params()).await.expect("create");
+        let key = session.key.clone().expect("session carries a key");
+
+        let mut tampered = key.clone().into_bytes();
+        let last = tampered.len() - 1;
+        tampered[last] = if tampered[last] == b'a' { b'b' } else { b'a' };
+        let tampered = String::from_utf8(tampered).expect("key is ASCII");
+
+        let err = service
+            .authorize(&session.session_id, Some(&tampered), None, "req-ct", "read")
+            .await
+            .expect_err("a near-miss key must be rejected");
+        assert_eq!(err.code, MatrixErrorCode::UnknownToken);
+    }
+
+    #[test]
+    fn msc4108_limiter_caps_per_ip_and_globally() {
+        let mut limiter = Msc4108CreateLimiter::default();
+        for _ in 0..MSC4108_MAX_CREATES_PER_IP_PER_WINDOW {
+            limiter.try_acquire("1.2.3.4", 0).expect("below the per-IP cap");
+        }
+        let err = limiter.try_acquire("1.2.3.4", 0).expect_err("per-IP cap must reject");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
+
+        // Fill the global window using distinct IPs so no per-IP cap is hit.
+        let mut created = MSC4108_MAX_CREATES_PER_IP_PER_WINDOW;
+        let mut i = 0usize;
+        while created < MSC4108_MAX_CREATES_PER_WINDOW {
+            let addr = format!("10.{}.{}.1", (i / 256) % 256, i % 256);
+            limiter.try_acquire(&addr, 0).expect("below the global cap");
+            created += 1;
+            i += 1;
+        }
+
+        let err = limiter.try_acquire("203.0.113.1", 0).expect_err("global cap must reject");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
+    }
+
+    #[test]
+    fn msc4108_limiter_forgets_creates_after_the_window() {
+        let mut limiter = Msc4108CreateLimiter::default();
+        for _ in 0..MSC4108_MAX_CREATES_PER_IP_PER_WINDOW {
+            limiter.try_acquire("1.2.3.4", 0).expect("below the per-IP cap");
+        }
+        assert!(limiter.try_acquire("1.2.3.4", 0).is_err(), "same window still capped");
+
+        // One millisecond past the TTL, the old timestamps are outside the window.
+        limiter.try_acquire("1.2.3.4", MSC4108_TTL_MS + 1).expect("expired window frees capacity");
     }
 }

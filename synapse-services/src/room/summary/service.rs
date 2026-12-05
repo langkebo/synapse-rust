@@ -65,12 +65,16 @@ impl RoomSummaryService {
 
         let room_ids: Vec<String> = summaries.iter().map(|s| s.room_id.clone()).collect();
         let heroes_map = self.get_heroes_batch(&room_ids).await?;
+        // BUS-18: list responses must expose `allowed_room_ids` just like the
+        // single-room path; resolve them in one batch state query.
+        let allowed_room_ids_map = self.resolve_allowed_room_ids_batch(&room_ids).await?;
 
         let responses = summaries
             .into_iter()
             .map(|summary| {
                 let heroes = heroes_map.get(&summary.room_id).cloned().unwrap_or_default();
-                summary.to_response(heroes)
+                let allowed_room_ids = allowed_room_ids_map.get(&summary.room_id).cloned();
+                summary.to_response_with_allowed_room_ids(heroes, allowed_room_ids)
             })
             .collect();
 
@@ -376,12 +380,15 @@ impl RoomSummaryService {
 
         let fetched_room_ids: Vec<String> = summaries.iter().map(|s| s.room_id.clone()).collect();
         let heroes_map = self.get_heroes_batch(&fetched_room_ids).await?;
+        // BUS-18: batch list path keeps `allowed_room_ids` parity with `get_summary`.
+        let allowed_room_ids_map = self.resolve_allowed_room_ids_batch(&fetched_room_ids).await?;
 
         let responses = summaries
             .into_iter()
             .map(|summary| {
                 let heroes = heroes_map.get(&summary.room_id).cloned().unwrap_or_default();
-                summary.to_response(heroes)
+                let allowed_room_ids = allowed_room_ids_map.get(&summary.room_id).cloned();
+                summary.to_response_with_allowed_room_ids(heroes, allowed_room_ids)
             })
             .collect();
 

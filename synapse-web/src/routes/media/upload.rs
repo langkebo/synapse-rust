@@ -143,8 +143,31 @@ async fn discard_spooled(path: &std::path::Path) {
 }
 
 /// MSC3806 content type used for the pre-store scan, from sniffed-or-declared MIME.
+///
+/// MED-12: the client-declared type is advisory only. The server sniffed type is
+/// authoritative; when sniffing fails, or when the declaration disagrees with
+/// the sniffed type, fall back to the neutral `application/octet-stream` instead
+/// of trusting the caller.
 fn scan_content_type(prefix: &[u8], declared: &str) -> (String, ContentType) {
-    let ct = infer::get(prefix).map_or(declared, |m| m.mime_type());
+    let Some(kind) = infer::get(prefix) else {
+        tracing::warn!(
+            declared_content_type = %declared,
+            "media upload MIME sniffing failed; storing as application/octet-stream"
+        );
+        return ("application/octet-stream".to_string(), ContentType::MediaFile);
+    };
+    let sniffed = kind.mime_type();
+    let declared = declared.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ct = if declared.is_empty() || declared == "application/octet-stream" || declared == sniffed {
+        sniffed
+    } else {
+        tracing::warn!(
+            declared_content_type = %declared,
+            sniffed_content_type = %sniffed,
+            "media upload declared content type disagrees with sniffed type; storing as application/octet-stream"
+        );
+        "application/octet-stream"
+    };
     let kind = match ct {
         "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/svg+xml" => ContentType::MediaImage,
         "video/mp4" | "video/webm" => ContentType::MediaVideo,

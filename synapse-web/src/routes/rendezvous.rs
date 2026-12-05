@@ -15,9 +15,12 @@ use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use synapse_services::rendezvous_service::{
-    CreateRendezvousSessionParams, RendezvousIntent, RendezvousMessage, RendezvousSession, RendezvousTransport,
-    RENDEZVOUS_KEY_HEADER,
+    clamp_expires_in_ms, CreateRendezvousSessionParams, RendezvousIntent, RendezvousMessage, RendezvousSession,
+    RendezvousTransport, RENDEZVOUS_KEY_HEADER,
 };
+
+/// Maximum size of the serialized `transport_data` blob (64 KiB).
+const RENDEZVOUS_MAX_TRANSPORT_DATA_BYTES: usize = 64 * 1024;
 
 /// See [`create_rendezvous_router`].
 pub fn create_rendezvous_router(state: AppState) -> Router<AppState> {
@@ -57,7 +60,16 @@ async fn create_session(
     let transport = body.transport.as_str();
 
     let transport_data = body.transport_data;
-    let expires_in_ms = body.expires_in_ms;
+    if let Some(value) = &transport_data {
+        if transport_data_too_large(value) {
+            return Err(ApiError::bad_request(format!(
+                "transport_data exceeds the {RENDEZVOUS_MAX_TRANSPORT_DATA_BYTES}-byte limit"
+            )));
+        }
+    }
+    // Never hand the storage an unbounded lifetime: clamp the client value to
+    // the server maximum (the storage re-clamps as defence in depth).
+    let expires_in_ms = Some(clamp_expires_in_ms(body.expires_in_ms));
 
     let intent_enum = match intent {
         "login.reciprocate" => RendezvousIntent::LoginReciprocate,
@@ -85,6 +97,11 @@ async fn create_session(
         "session_id": session.session_id,
         "key": session.key
     })))
+}
+
+/// True when the serialized `transport_data` exceeds the server limit.
+fn transport_data_too_large(value: &Value) -> bool {
+    serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() > RENDEZVOUS_MAX_TRANSPORT_DATA_BYTES)
 }
 
 fn extract_rendezvous_key(headers: &HeaderMap) -> Option<&str> {
@@ -264,4 +281,26 @@ async fn get_messages(
     Ok(Json(json!({
         "messages": messages_json
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use synapse_services::rendezvous_service::RENDEZVOUS_MAX_TTL_MS;
+
+    #[test]
+    fn transport_data_size_is_bounded() {
+        let small = json!({"url": "https://example.com/rendezvous"});
+        assert!(!transport_data_too_large(&small));
+
+        let large = json!({"blob": "x".repeat(RENDEZVOUS_MAX_TRANSPORT_DATA_BYTES)});
+        assert!(transport_data_too_large(&large));
+    }
+
+    #[test]
+    fn requested_lifetime_is_clamped_to_the_server_maximum() {
+        assert_eq!(clamp_expires_in_ms(Some(RENDEZVOUS_MAX_TTL_MS * 10)), RENDEZVOUS_MAX_TTL_MS);
+        assert_eq!(clamp_expires_in_ms(Some(1000)), 1000);
+        assert_eq!(clamp_expires_in_ms(None), RENDEZVOUS_MAX_TTL_MS);
+    }
 }

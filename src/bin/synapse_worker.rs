@@ -377,10 +377,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Build the heartbeat `load_stats` payload from the worker's own task queue.
 ///
-/// `queue_depth` is the queue's pending-work count — the one load metric with a
-/// real source in this process. On a metrics error the heartbeat still goes out
-/// (liveness/status matter) with no queue depth; [`collect_load_stats`] leaves
-/// CPU/memory and the untracked metrics as `None`.
+/// `queue_depth` is the queue's pending-work count and `active_connections` is the
+/// number of consumers currently connected to the worker group — the load metrics
+/// with a real, cheap source in this process. On a metrics error the heartbeat still
+/// goes out (liveness/status matter) with no queue depth or connection count;
+/// [`collect_load_stats`] leaves CPU/memory and the untracked metrics as `None`.
 ///
 /// The same reading feeds the `message_queue_depth` gauge, so the
 /// `message_queue_depth > 100` alert is driven by the queue that actually backs
@@ -392,11 +393,12 @@ async fn heartbeat_load_stats(queue: &RedisTaskQueue) -> Option<WorkerLoadStatsU
             if let Some(server_metrics) = synapse_common::server_metrics::global_server_metrics() {
                 server_metrics.set_message_queue_depth(metrics.queue_length as f64);
             }
-            Some(collect_load_stats(Some(metrics.queue_length)))
+            let active_consumers = metrics.consumers.len() as u64;
+            Some(collect_load_stats(Some(metrics.queue_length), Some(active_consumers)))
         }
         Err(error) => {
             tracing::debug!(%error, "heartbeat: queue metrics unavailable; reporting no queue depth");
-            Some(collect_load_stats(None))
+            Some(collect_load_stats(None, None))
         }
     }
 }

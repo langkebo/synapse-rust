@@ -178,12 +178,35 @@ impl ServiceContainer {
     // Phase 1: Infrastructure
     // -------------------------------------------------------------------------
 
+    /// Surface security-relevant configuration footguns in the boot logs.
+    ///
+    /// - MED-13: the content scanner is disabled by default, which means uploads
+    ///   are a pass-through with no AV scanning and no quarantine fallback.
+    /// - MED-30: `federation.skip_ssrf_check` disables the SSRF IP blacklist for
+    ///   federation fetches; it exists only as an operator escape hatch.
+    fn warn_on_unsafe_defaults(config: &Config) {
+        if !config.content_scanner.enabled {
+            ::tracing::warn!(
+                "Content scanning (content_scanner.enabled) is disabled: uploads are NOT scanned for malware \
+                 and there is no AV fallback. Enable ClamAV/webhook scanning for untrusted media deployments."
+            );
+        }
+        if config.federation.skip_ssrf_check {
+            ::tracing::warn!(
+                "federation.skip_ssrf_check=true: the SSRF IP blacklist is DISABLED for federation. \
+                 This allows federation requests to loopback/link-local/private addresses and is unsafe \
+                 for internet-exposed deployments; keep it false unless you fully control all peers."
+            );
+        }
+    }
+
     fn build_infrastructure(
         pool: &Arc<sqlx::PgPool>,
         cache: Arc<CacheManager>,
         config: Config,
         task_queue: Option<Arc<RedisTaskQueue>>,
     ) -> InfraPhase {
+        Self::warn_on_unsafe_defaults(&config);
         let ui_auth_session_timeout = config.security.ui_auth_session_timeout;
 
         let metrics = Arc::new(MetricsCollector::new());

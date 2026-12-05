@@ -7,7 +7,7 @@ use std::time::Duration;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use synapse_storage::application_service::*;
-use tracing::{debug, info, instrument, warn};
+use tracing::{debug, info, instrument};
 
 /// The `ExternalServiceConfig` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,10 +97,30 @@ pub struct ServiceHealthStatus {
     pub consecutive_failures: i32,
 }
 
+/// Validate `url` against the shared SSRF blacklist and return an HTTP client
+/// **pinned** to the verified addresses.
+///
+/// Redirects are disabled: a 3xx target is a new, unvalidated host and would
+/// otherwise let an attacker bounce the request into the internal network after
+/// the initial check passed (the same reasoning as the push gateway path).
+async fn ssrf_pinned_client(url: &str, timeout: Duration) -> Result<Client, ApiError> {
+    let url_owned = url.to_string();
+    let resolved = tokio::task::spawn_blocking(move || {
+        synapse_common::security::check_url_and_resolve(&url_owned, &synapse_common::security::ssrf_blacklist())
+    })
+    .await
+    .map_err(|e| ApiError::internal_with_cause("SSRF validation task failed", e))?;
+
+    let (_host, ips) =
+        resolved.map_err(|e| ApiError::bad_request(format!("Refusing unsafe external service URL: {e}")))?;
+
+    synapse_common::http_client::pinned_client_for_url(url, &ips, timeout, true)
+        .map_err(|e| ApiError::internal_with_cause("Failed to build pinned HTTP client", e))
+}
+
 /// The `ExternalServiceIntegration` struct.
 pub struct ExternalServiceIntegration {
     storage: Arc<synapse_storage::application_service::ApplicationServiceStorage>,
-    http_client: Client,
     server_name: String,
     health_status: Arc<tokio::sync::RwLock<HashMap<String, ServiceHealthStatus>>>,
 }
@@ -111,24 +131,7 @@ impl ExternalServiceIntegration {
         storage: Arc<synapse_storage::application_service::ApplicationServiceStorage>,
         server_name: String,
     ) -> Self {
-        let http_client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build()
-            .unwrap_or_else(|_| {
-                warn!(
-                    server_name = %server_name,
-                    timeout_secs = 30_u64,
-                    connect_timeout_secs = 10_u64,
-                    pool_idle_timeout_secs = 60_u64,
-                    "Failed to build HTTP client with custom config, using default"
-                );
-                // F-1: 回退共享默认 client（带超时），不再退化为无超时 Client::new()
-                synapse_common::http_client::default_client()
-            });
-
-        Self { storage, http_client, server_name, health_status: Arc::new(tokio::sync::RwLock::new(HashMap::new())) }
+        Self { storage, server_name, health_status: Arc::new(tokio::sync::RwLock::new(HashMap::new())) }
     }
 
     fn webhook_secrets<'a>(&self, service: &'a ApplicationService) -> Vec<&'a str> {
@@ -400,7 +403,16 @@ impl ExternalServiceIntegration {
 
         let health_url = format!("{}/health", base_url);
 
-        match self.http_client.get(&health_url).timeout(Duration::from_secs(10)).send().await {
+        let client = match ssrf_pinned_client(&health_url, Duration::from_secs(10)).await {
+            Ok(client) => client,
+            Err(e) => {
+                let error = format!("Health check refused: {e}");
+                self.update_health_status(as_id, false, Some(error)).await;
+                return Ok(false);
+            }
+        };
+
+        match client.get(&health_url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 self.update_health_status(as_id, true, None).await;
                 Ok(true)
@@ -492,8 +504,9 @@ impl ExternalServiceIntegration {
             return Ok(());
         };
 
-        let response = self
-            .http_client
+        let client = ssrf_pinned_client(base_url, Duration::from_secs(30)).await?;
+
+        let response = client
             .post(base_url)
             .header("Authorization", format!("Bearer {}", service.hs_token))
             .json(&event)
@@ -608,5 +621,14 @@ mod tests {
 
         assert!(status.is_healthy);
         assert_eq!(status.consecutive_failures, 0);
+    }
+
+    #[tokio::test]
+    async fn test_ssrf_pinned_client_rejects_loopback_and_metadata() {
+        // MED-11: health checks / event delivery must not reach internal ranges.
+        for url in ["http://127.0.0.1:9000/hook", "http://169.254.169.254/latest/meta-data", "http://[::1]:9000/hook"] {
+            let result = ssrf_pinned_client(url, Duration::from_secs(1)).await;
+            assert!(result.is_err(), "{url} should have been rejected");
+        }
     }
 }

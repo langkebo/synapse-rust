@@ -134,6 +134,32 @@ pub struct FeatureFlagFilters {
 
 // ── Postgres implementation ─────────────────────────────────────────────
 
+/// Final flag values an audit event describes, computed inside the same
+/// transaction as the mutation (BUS-16).
+#[derive(Debug, Clone)]
+pub struct FeatureFlagAuditSnapshot {
+    /// The final `rollout_percent`.
+    pub rollout_percent: i32,
+    /// The final `status`.
+    pub status: String,
+    /// The final `expires_at`.
+    pub expires_at: Option<i64>,
+    /// Number of targets after the mutation.
+    pub target_count: usize,
+}
+
+/// Audit event to persist inside the same transaction as the flag mutation
+/// (BUS-16).
+/// Builds the audit event for a flag mutation from the post-write snapshot.
+type FeatureFlagAuditBuilder<'a> =
+    Box<dyn FnOnce(Option<&FeatureFlagAuditSnapshot>) -> crate::audit::CreateAuditEventRequest + Send + 'a>;
+
+struct FeatureFlagAuditInsert<'a> {
+    event_id: &'a str,
+    created_ts: i64,
+    build_request: FeatureFlagAuditBuilder<'a>,
+}
+
 /// The `FeatureFlagStorage` struct.
 #[derive(Clone)]
 pub struct FeatureFlagStorage {
@@ -153,6 +179,46 @@ impl FeatureFlagStorage {
         request: &CreateFeatureFlagRequest,
         created_by: &str,
         created_ts: i64,
+    ) -> Result<FeatureFlag, sqlx::Error> {
+        self.create_flag_impl(request, created_by, created_ts, None).await
+    }
+
+    /// BUS-16: create the flag and its audit event in the **same** transaction.
+    /// If the audit insert fails, the flag write is rolled back.
+    ///
+    /// `build_request` receives the final flag values so the audit payload stays
+    /// identical to the previous post-write implementation.
+    pub async fn create_flag_with_audit<F>(
+        &self,
+        request: &CreateFeatureFlagRequest,
+        created_by: &str,
+        created_ts: i64,
+        audit_event_id: &str,
+        audit_created_ts: i64,
+        build_request: F,
+    ) -> Result<FeatureFlag, sqlx::Error>
+    where
+        F: FnOnce(Option<&FeatureFlagAuditSnapshot>) -> crate::audit::CreateAuditEventRequest + Send,
+    {
+        self.create_flag_impl(
+            request,
+            created_by,
+            created_ts,
+            Some(FeatureFlagAuditInsert {
+                event_id: audit_event_id,
+                created_ts: audit_created_ts,
+                build_request: Box::new(build_request),
+            }),
+        )
+        .await
+    }
+
+    async fn create_flag_impl(
+        &self,
+        request: &CreateFeatureFlagRequest,
+        created_by: &str,
+        created_ts: i64,
+        audit: Option<FeatureFlagAuditInsert<'_>>,
     ) -> Result<FeatureFlag, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
 
@@ -187,6 +253,18 @@ impl FeatureFlagStorage {
 
         let targets = self.replace_targets(&mut transaction, &request.flag_key, created_ts, &request.targets).await?;
 
+        if let Some(audit) = audit {
+            let snapshot = FeatureFlagAuditSnapshot {
+                rollout_percent: record.rollout_percent,
+                status: record.status.clone(),
+                expires_at: record.expires_at,
+                target_count: targets.len(),
+            };
+            let audit_request = (audit.build_request)(Some(&snapshot));
+            crate::audit::insert_audit_event(&mut *transaction, audit.event_id, audit.created_ts, &audit_request)
+                .await?;
+        }
+
         transaction.commit().await?;
 
         let flag = to_feature_flag(record, targets);
@@ -205,6 +283,42 @@ impl FeatureFlagStorage {
         flag_key: &str,
         request: &UpdateFeatureFlagRequest,
         updated_ts: i64,
+    ) -> Result<Option<FeatureFlag>, sqlx::Error> {
+        self.update_flag_impl(flag_key, request, updated_ts, None).await
+    }
+
+    /// BUS-16: update the flag and write its audit event atomically.
+    pub async fn update_flag_with_audit<F>(
+        &self,
+        flag_key: &str,
+        request: &UpdateFeatureFlagRequest,
+        updated_ts: i64,
+        audit_event_id: &str,
+        audit_created_ts: i64,
+        build_request: F,
+    ) -> Result<Option<FeatureFlag>, sqlx::Error>
+    where
+        F: FnOnce(Option<&FeatureFlagAuditSnapshot>) -> crate::audit::CreateAuditEventRequest + Send,
+    {
+        self.update_flag_impl(
+            flag_key,
+            request,
+            updated_ts,
+            Some(FeatureFlagAuditInsert {
+                event_id: audit_event_id,
+                created_ts: audit_created_ts,
+                build_request: Box::new(build_request),
+            }),
+        )
+        .await
+    }
+
+    async fn update_flag_impl(
+        &self,
+        flag_key: &str,
+        request: &UpdateFeatureFlagRequest,
+        updated_ts: i64,
+        audit: Option<FeatureFlagAuditInsert<'_>>,
     ) -> Result<Option<FeatureFlag>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
 
@@ -240,6 +354,28 @@ impl FeatureFlagStorage {
             None => Vec::new(),
         };
 
+        if let Some(audit) = audit {
+            let target_count = if request.targets.is_some() {
+                targets.len()
+            } else {
+                // Targets unchanged: count them inside the same transaction so the
+                // audit snapshot matches the pre-update state.
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM feature_flag_targets WHERE flag_key = $1")
+                    .bind(flag_key)
+                    .fetch_one(&mut *transaction)
+                    .await? as usize
+            };
+            let snapshot = FeatureFlagAuditSnapshot {
+                rollout_percent: record.rollout_percent,
+                status: record.status.clone(),
+                expires_at: record.expires_at,
+                target_count,
+            };
+            let audit_request = (audit.build_request)(Some(&snapshot));
+            crate::audit::insert_audit_event(&mut *transaction, audit.event_id, audit.created_ts, &audit_request)
+                .await?;
+        }
+
         transaction.commit().await?;
 
         let targets = if request.targets.is_some() {
@@ -261,19 +397,62 @@ impl FeatureFlagStorage {
 
     /// See [`delete_flag`].
     pub async fn delete_flag(&self, flag_key: &str) -> Result<bool, sqlx::Error> {
+        self.delete_flag_impl(flag_key, None).await
+    }
+
+    /// BUS-16: delete the flag and write its audit event atomically.
+    pub async fn delete_flag_with_audit<F>(
+        &self,
+        flag_key: &str,
+        audit_event_id: &str,
+        audit_created_ts: i64,
+        build_request: F,
+    ) -> Result<bool, sqlx::Error>
+    where
+        F: FnOnce(Option<&FeatureFlagAuditSnapshot>) -> crate::audit::CreateAuditEventRequest + Send,
+    {
+        self.delete_flag_impl(
+            flag_key,
+            Some(FeatureFlagAuditInsert {
+                event_id: audit_event_id,
+                created_ts: audit_created_ts,
+                build_request: Box::new(build_request),
+            }),
+        )
+        .await
+    }
+
+    async fn delete_flag_impl(
+        &self,
+        flag_key: &str,
+        audit: Option<FeatureFlagAuditInsert<'_>>,
+    ) -> Result<bool, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+
         // Targets are removed by the `ON DELETE CASCADE` foreign key.
         let deleted = sqlx::query!("DELETE FROM feature_flags WHERE flag_key = $1", flag_key)
-            .execute(&*self.pool)
+            .execute(&mut *transaction)
             .await?
             .rows_affected()
             > 0;
 
-        if deleted {
-            self.cache.delete(&Self::flag_cache_key(flag_key)).await;
-            self.cache.delete_with_invalidation(FEATURE_FLAG_LIST_CACHE_PREFIX, InvalidationType::Prefix).await;
+        if !deleted {
+            transaction.rollback().await?;
+            return Ok(false);
         }
 
-        Ok(deleted)
+        if let Some(audit) = audit {
+            let audit_request = (audit.build_request)(None);
+            crate::audit::insert_audit_event(&mut *transaction, audit.event_id, audit.created_ts, &audit_request)
+                .await?;
+        }
+
+        transaction.commit().await?;
+
+        self.cache.delete(&Self::flag_cache_key(flag_key)).await;
+        self.cache.delete_with_invalidation(FEATURE_FLAG_LIST_CACHE_PREFIX, InvalidationType::Prefix).await;
+
+        Ok(true)
     }
 
     /// See [`get_flag`].

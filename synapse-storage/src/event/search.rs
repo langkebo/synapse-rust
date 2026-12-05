@@ -16,6 +16,9 @@ impl EventStorage {
         end_ts: Option<i64>,
     ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
         // `$4::bigint IS NULL` 让未传时间窗时谓词恒真，行为与宏化前一致。
+        // STO-31: 该 `content::text ILIKE` 子串匹配由迁移中的
+        // `idx_events_content_trgm`（GIN `gin_trgm_ops` on `content::text`）支撑；
+        // 若改写成其他表达式（如 `content->>'body'`）会使该索引失效，需同步新增索引。
         let rows = sqlx::query!(
             r#"
             SELECT event_id, event_type, sender, content, origin_server_ts

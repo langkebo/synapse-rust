@@ -168,6 +168,43 @@ async fn test_validate_push_gateway_url_allowlist_is_explicit_escape_hatch() {
 }
 
 #[test]
+fn test_is_blocked_ip_covers_ipv4_mapped_ipv6() {
+    // MED-15: `::ffff:a.b.c.d` is IPv4 in disguise. stdlib `Ipv6Addr::is_loopback`
+    // / `is_unspecified` only match `::1` / `::`, so these must be unmapped and
+    // checked against the IPv4 ranges.
+    let blacklist = synapse_common::security::ssrf_blacklist();
+    for blocked in [
+        "::ffff:127.0.0.1",
+        "::ffff:0.0.0.0",
+        "::ffff:10.1.2.3",
+        "::ffff:169.254.169.254",
+        "::ffff:192.168.1.1",
+        "::ffff:172.16.0.1",
+    ] {
+        let ip: IpAddr = blocked.parse().expect("valid ip");
+        assert!(is_blocked_ip(&ip, &blacklist), "{blocked} must be blocked");
+    }
+    // Public IPv4-mapped and public native IPv6 stay allowed.
+    for allowed in ["::ffff:93.184.216.34", "2001:4860:4860::8888"] {
+        let ip: IpAddr = allowed.parse().expect("valid ip");
+        assert!(!is_blocked_ip(&ip, &blacklist), "{allowed} must be allowed");
+    }
+}
+
+#[test]
+fn test_is_blocked_ip_reuses_shared_ssrf_ranges() {
+    // MED-15: the local helper used to miss ranges the shared blacklist covers
+    // (CGNAT, benchmark nets, TEST-NET, ...). Keep them in sync by construction.
+    let blacklist = synapse_common::security::ssrf_blacklist();
+    for blocked in ["127.0.0.1", "0.0.0.0", "100.64.0.1", "198.18.0.1", "203.0.113.9", "169.254.169.254"] {
+        let ip: IpAddr = blocked.parse().expect("valid ip");
+        assert!(is_blocked_ip(&ip, &blacklist), "{blocked} must be blocked");
+    }
+    let ip: IpAddr = "8.8.8.8".parse().expect("valid ip");
+    assert!(!is_blocked_ip(&ip, &blacklist));
+}
+
+#[test]
 fn test_validate_push_gateway_url_syntax_needs_no_dns() {
     // Registration only persists the URL, so the syntax variant must pass
     // without resolving — including hosts that can never resolve.

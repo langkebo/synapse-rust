@@ -49,6 +49,19 @@ pub fn verify_signed_json(
     Ok(public_key.verify(&message, &ed25519_sig).is_ok())
 }
 
+/// Validate that `signature_base64` decodes to a 64-byte Ed25519 signature.
+///
+/// Used by upload paths that receive signatures without the original signed
+/// object: the cryptographic check is impossible there, but the well-known
+/// encoding/length can still be enforced.
+pub fn validate_ed25519_signature(signature_base64: &str) -> Result<(), CryptoError> {
+    let bytes = base64::Engine::decode(&MATRIX_BASE64, signature_base64).map_err(|_| CryptoError::InvalidBase64)?;
+    if bytes.len() != 64 {
+        return Err(CryptoError::InvalidKeyLength);
+    }
+    Ok(())
+}
+
 /// See [`verify_device_keys_signature`].
 pub fn verify_device_keys_signature(device_keys: &Value) -> Result<bool, CryptoError> {
     let user_id =

@@ -3,7 +3,7 @@
 use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
-use synapse_common::{JoinRule, Membership, TransitionCtx, generate_event_id, is_legal};
+use synapse_common::{generate_event_id, is_legal, JoinRule, Membership, TransitionCtx};
 use synapse_storage::CreateEventParams;
 
 #[cfg(feature = "friends")]
@@ -440,29 +440,63 @@ impl MembershipService {
         let ModerationAction { target, actor, transition, reason, content, event_id } = action;
         let was_joined = self.get_room_membership(room_id, target).await?.as_deref() == Some("join");
 
+        // BUS-03: the membership projection, the summary refresh and the
+        // authoritative `m.room.member` event must land in one transaction.
+        // Writing the projection first left a banned/kicked member with no
+        // state event if the event write failed. Without a DB pool (test_mocks)
+        // we fall back to auto-commit for every write.
+        let mut tx = match self.db_pool.as_ref() {
+            Some(pool) => Some(
+                pool.begin()
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to begin moderation transaction", e))?,
+            ),
+            None => None,
+        };
+
         match transition {
             ModerationTransition::Ban => {
-                self.member_storage
-                    .ban_member(room_id, target, actor)
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Failed to ban user", e))?;
-                // `/rooms/{id}/members` reports the reason from this column.
-                if let Some(reason) = reason {
+                if let Some(tx) = tx.as_mut() {
                     self.member_storage
-                        .set_ban_reason(room_id, target, Some(reason))
+                        .ban_member_in_tx(room_id, target, actor, tx)
                         .await
-                        .map_err(|e| ApiError::internal_with_cause("Failed to record ban reason", e))?;
+                        .map_err(|e| ApiError::internal_with_cause("Failed to ban user", e))?;
+                    // `/rooms/{id}/members` reports the reason from this column.
+                    if let Some(reason) = reason {
+                        self.member_storage
+                            .set_ban_reason_in_tx(room_id, target, Some(reason), tx)
+                            .await
+                            .map_err(|e| ApiError::internal_with_cause("Failed to record ban reason", e))?;
+                    }
+                } else {
+                    self.member_storage
+                        .ban_member(room_id, target, actor)
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to ban user", e))?;
+                    if let Some(reason) = reason {
+                        self.member_storage
+                            .set_ban_reason(room_id, target, Some(reason))
+                            .await
+                            .map_err(|e| ApiError::internal_with_cause("Failed to record ban reason", e))?;
+                    }
                 }
             }
             ModerationTransition::Unban => {
-                self.member_storage
-                    .unban_member(room_id, target)
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Failed to unban user", e))?;
+                if let Some(tx) = tx.as_mut() {
+                    self.member_storage
+                        .unban_member_in_tx(room_id, target, tx)
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to unban user", e))?;
+                } else {
+                    self.member_storage
+                        .unban_member(room_id, target)
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to unban user", e))?;
+                }
             }
             ModerationTransition::Kick => {
                 self.member_storage
-                    .remove_member(room_id, target, None)
+                    .remove_member(room_id, target, tx.as_mut())
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Failed to kick user", e))?;
             }
@@ -470,10 +504,13 @@ impl MembershipService {
 
         // Only a transition out of `join` moves the counter (unban cannot).
         if was_joined && matches!(transition, ModerationTransition::Ban | ModerationTransition::Kick) {
-            self.decrement_member_count(room_id).await?;
+            self.room_storage
+                .decrement_member_count(room_id, tx.as_mut())
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to update member count", e))?;
         }
         // I-01: a banned/kicked user must leave the room summary projection.
-        self.remove_summary_member_projection(room_id, target, None).await?;
+        self.remove_summary_member_projection(room_id, target, tx.as_mut()).await?;
 
         let event = self
             .event_writer
@@ -488,10 +525,16 @@ impl MembershipService {
                     origin_server_ts: current_timestamp_millis(),
                     redacts: None,
                 },
-                None,
+                tx.as_mut(),
             )
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member moderation event", e))?;
+
+        if let Some(tx) = tx {
+            tx.commit()
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to commit moderation transaction", e))?;
+        }
 
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;

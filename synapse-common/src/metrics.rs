@@ -463,9 +463,10 @@ impl MetricsCollector {
 
     /// Registers a new labeled counter.
     pub fn register_counter_with_labels(&self, name: String, labels: HashMap<String, String>) -> Counter {
-        let counter = Counter::with_labels(name.clone(), labels);
+        let key = metric_key(&name, &labels);
+        let counter = Counter::with_labels(name, labels);
         let mut counters = self.counters.lock();
-        counters.insert(name, counter.clone());
+        counters.insert(key, counter.clone());
         counter
     }
 
@@ -596,6 +597,17 @@ fn label_signature(labels: &HashMap<String, String>) -> String {
     pairs.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",")
 }
 
+/// 注册表 key：无标签时就是指标名（与 `register_xxx(name)` 保持一致），
+/// 有标签时是 `name{排序后的标签}`。标签参与 key 后，同名而标签组合不同的
+/// 序列各存一条、互不覆盖（INF-02）。
+fn metric_key(name: &str, labels: &HashMap<String, String>) -> String {
+    if labels.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}{{{}}}", label_signature(labels))
+    }
+}
+
 /// 动态 Gauge 模板：支持运行时传入标签值。
 ///
 /// 与 [`DynamicCounterTemplate`] 同构，存在的理由也一样：`MetricsCollector::gauges`
@@ -706,9 +718,10 @@ impl MetricsCollector {
 
     /// Registers a new labeled gauge.
     pub fn register_gauge_with_labels(&self, name: String, labels: HashMap<String, String>) -> Gauge {
-        let gauge = Gauge::with_labels(name.clone(), labels);
+        let key = metric_key(&name, &labels);
+        let gauge = Gauge::with_labels(name, labels);
         let mut gauges = self.gauges.lock();
-        gauges.insert(name, gauge.clone());
+        gauges.insert(key, gauge.clone());
         gauge
     }
 
@@ -722,9 +735,10 @@ impl MetricsCollector {
 
     /// Registers a new labeled histogram.
     pub fn register_histogram_with_labels(&self, name: String, labels: HashMap<String, String>) -> Histogram {
-        let histogram = Histogram::with_labels(name.clone(), labels);
+        let key = metric_key(&name, &labels);
+        let histogram = Histogram::with_labels(name, labels);
         let mut histograms = self.histograms.lock();
-        histograms.insert(name, histogram.clone());
+        histograms.insert(key, histogram.clone());
         histogram
     }
 
@@ -742,21 +756,29 @@ impl MetricsCollector {
     }
 
     /// Returns the counter with the given name.
+    ///
+    /// 精确命中无标签注册（key == name）时直接返回；否则回退到"指标名相同"的
+    /// 第一条（含标签注册的序列）。多个同标签组合并存时请用模板的
+    /// `get_counter` 按标签取，避免歧义（INF-02）。
     pub fn get_counter(&self, name: &str) -> Option<Counter> {
         let counters = self.counters.lock();
-        counters.get(name).cloned()
+        counters.get(name).cloned().or_else(|| counters.values().find(|c| c.name == name).cloned())
     }
 
     /// Returns the gauge with the given name.
+    ///
+    /// 同 [`Self::get_counter`]：精确 key 未命中时回退到按指标名匹配（INF-02）。
     pub fn get_gauge(&self, name: &str) -> Option<Gauge> {
         let gauges = self.gauges.lock();
-        gauges.get(name).cloned()
+        gauges.get(name).cloned().or_else(|| gauges.values().find(|g| g.name == name).cloned())
     }
 
     /// Returns the histogram with the given name.
+    ///
+    /// 同 [`Self::get_counter`]：精确 key 未命中时回退到按指标名匹配（INF-02）。
     pub fn get_histogram(&self, name: &str) -> Option<Histogram> {
         let histograms = self.histograms.lock();
-        histograms.get(name).cloned()
+        histograms.get(name).cloned().or_else(|| histograms.values().find(|h| h.name == name).cloned())
     }
 
     /// Returns a snapshot of all registered metrics.
@@ -1135,6 +1157,33 @@ mod tests {
         let histogram = collector.register_histogram_with_labels("labeled_histogram".to_string(), labels);
         histogram.observe(42.0);
         assert_eq!(collector.get_histogram("labeled_histogram").unwrap().get_count(), 1);
+    }
+
+    /// INF-02：`register_*_with_labels` 的注册表 key 必须包含标签集合，
+    /// 否则同名不同标签的多个实例会互相覆盖，渲染里只剩最后一个。
+    #[test]
+    fn same_name_different_labels_registrations_must_not_overwrite() {
+        let collector = MetricsCollector::new();
+
+        let mut get_labels = HashMap::new();
+        get_labels.insert("method".to_string(), "GET".to_string());
+        let mut post_labels = HashMap::new();
+        post_labels.insert("method".to_string(), "POST".to_string());
+
+        collector.register_counter_with_labels("requests".to_string(), get_labels.clone()).inc_by(3);
+        collector.register_counter_with_labels("requests".to_string(), post_labels.clone()).inc_by(5);
+        collector.register_gauge_with_labels("inflight".to_string(), get_labels.clone()).set(1.0);
+        collector.register_gauge_with_labels("inflight".to_string(), post_labels.clone()).set(2.0);
+        collector.register_histogram_with_labels("latency".to_string(), get_labels).observe(1.0);
+        collector.register_histogram_with_labels("latency".to_string(), post_labels).observe(2.0);
+
+        let rendered = collector.to_prometheus_format();
+        assert!(rendered.contains(r#"requests{method="GET"} 3"#), "{rendered}");
+        assert!(rendered.contains(r#"requests{method="POST"} 5"#), "{rendered}");
+        assert!(rendered.contains(r#"inflight{method="GET"} 1"#), "{rendered}");
+        assert!(rendered.contains(r#"inflight{method="POST"} 2"#), "{rendered}");
+        assert!(rendered.contains(r#"latency_count{method="GET"} 1"#), "{rendered}");
+        assert!(rendered.contains(r#"latency_count{method="POST"} 1"#), "{rendered}");
     }
 
     #[test]

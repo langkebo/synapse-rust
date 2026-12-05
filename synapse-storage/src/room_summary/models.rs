@@ -129,10 +129,11 @@ pub struct RoomSummaryStats {
     pub total_media: i64,
     /// The `storage_size` field.
     ///
-    /// Placeholder: no producer computes this yet — `recalculate_stats` preserves
-    /// the existing value rather than overwriting it with `0`. The column has a
-    /// real storage writer and reader; it is simply not fed from room content
-    /// today, so do not rely on the number.
+    /// Placeholder: no producer computes this yet. `recalculate_stats` writes the
+    /// sentinel `-1` (see `STORAGE_SIZE_UNMEASURED` in
+    /// `synapse-services::room::summary::stats`) to mark the value as *not
+    /// measured*, rather than re-publishing a stale number. Do not rely on the
+    /// value being non-negative; treat `< 0` as "unknown".
     pub storage_size: i64,
     /// The `last_updated_ts` field.
     pub last_updated_ts: i64,

@@ -8,6 +8,12 @@ use tracing::{instrument, warn};
 
 use super::service::RoomSummaryService;
 
+/// Sentinel written to `room_summary_stats.storage_size` when no real measurement
+/// exists. `-1` can never be a genuine size, so readers can tell "not measured"
+/// apart from a stale-but-plausible number (`0` is also a real empty-room size,
+/// so it is not a usable sentinel).
+pub(crate) const STORAGE_SIZE_UNMEASURED: i64 = -1;
+
 impl RoomSummaryService {
     /// See [`get_stats`].
     #[instrument(skip(self))]
@@ -29,13 +35,10 @@ impl RoomSummaryService {
             Err(e) => return Err(ApiError::internal_with_cause("Failed to get room stats", e)),
         };
 
-        // A.7：`storage_size` 尚未实现，保留既有值（而非每次重算都写入误导性的 0）。
-        let storage_size = match self.storage.get_stats(room_id).await {
-            Ok(Some(existing)) => existing.storage_size,
-            Ok(None) => 0,
-            Err(e) => return Err(ApiError::internal_with_cause("Failed to get stats", e)),
-        };
-
+        // BUS-26：`storage_size` 至今没有生产者，此前"保留既有值"会把第一次写下的
+        // 陈旧数字永久留在行里，读端无法区分"真实测量"与"很久以前的值"。这里改为写入
+        // 显式的"未测量"哨兵（[-1]），而不是继续复制旧值，也不编造一个 `0`。
+        // 见 [`RoomSummaryStats::storage_size`](synapse_storage::room_summary::RoomSummaryStats) 的文档。
         let stats_res = self
             .storage
             .update_stats(
@@ -44,7 +47,7 @@ impl RoomSummaryService {
                 stats.total_state_events,
                 stats.total_messages,
                 stats.total_media,
-                storage_size,
+                STORAGE_SIZE_UNMEASURED,
             )
             .await;
 

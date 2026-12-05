@@ -87,6 +87,17 @@ impl std::str::FromStr for ContentType {
 ///
 /// NB: `block_on_scan_failure` used to live here but was a **write-only** knob —
 /// the scan path is unconditionally fail-closed — so it was removed.
+///
+/// # MED-13: scanning is disabled by default
+///
+/// `enabled` defaults to `false`, so a stock deployment performs **no AV scanning
+/// at all** and accepts any uploaded bytes. There is no silent fallback scanner:
+/// when `enabled` is false the upload path is a pass-through. Operators who rely
+/// on malware scanning must set `content_scanner.enabled: true` and configure a
+/// reachable ClamAV socket / webhook, otherwise uploads of unscannable or
+/// malicious types are neither rejected nor quarantined. The service layer emits
+/// a startup `WARN` when this setting is disabled (see
+/// `synapse_services::container`), so the risk is visible in the boot logs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ContentScannerConfig {
@@ -105,6 +116,9 @@ pub struct ContentScannerConfig {
 }
 
 impl Default for ContentScannerConfig {
+    /// MED-13: intentionally `enabled: false`. See the struct-level docs: a
+    /// disabled scanner is a pass-through, not a safe default for untrusted
+    /// media. Startup logging warns explicitly when this default is in effect.
     fn default() -> Self {
         Self {
             enabled: false,

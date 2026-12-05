@@ -1,8 +1,8 @@
 use super::*;
 use crate::sync_service::types::SyncServiceDeps;
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use synapse_storage::account_data::AccountDataStoreApi;
 use synapse_storage::device::{Device, DeviceListStoreApi};
 use synapse_storage::presence::PresenceStoreApi;

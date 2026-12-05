@@ -36,8 +36,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use url::Url;
 
+/// WEB-10: compile the operator-supplied `CORS_ORIGIN_PATTERN` as a full-string
+/// match.
+///
+/// A raw `Regex::new(pattern)` is only ever asked `is_match(origin)`, which is a
+/// *substring* search: `https://example\.com` would happily match
+/// `https://evil.com/https://example.com` and `https://example.com.evil.com`,
+/// turning an allow-list into an allow-anything. Anchoring the whole pattern
+/// (`^(?:…)$`) keeps the operator's syntax unchanged while making the result
+/// behave like an equals check against the pattern semantics.
+pub(crate) fn compile_origin_pattern(pattern: &str) -> Result<Regex, regex::Error> {
+    Regex::new(&format!("^(?:{pattern})$"))
+}
+
 static CORS_ORIGINS_REGEX: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    std::env::var("CORS_ORIGIN_PATTERN").ok().and_then(|pattern| match Regex::new(&pattern) {
+    std::env::var("CORS_ORIGIN_PATTERN").ok().and_then(|pattern| match compile_origin_pattern(&pattern) {
         Ok(regex) => Some(regex),
         Err(e) => {
             tracing::error!("Invalid CORS_ORIGIN_PATTERN regex '{}': {}", pattern, e);
@@ -204,5 +217,24 @@ mod tests {
         for addr in ["0.0.0.0", "::", "[::]", "192.168.1.1", "10.0.0.1", "example.com", "172.16.0.1"] {
             assert!(!is_local_bind_address(addr), "{addr} must NOT be recognized as local");
         }
+    }
+
+    // WEB-10: CORS_ORIGIN_PATTERN is matched against the whole origin, not a substring.
+    #[test]
+    fn web10_origin_pattern_is_anchored() {
+        let re = compile_origin_pattern(r"https://example\.com").unwrap();
+        assert!(re.is_match("https://example.com"));
+        // Substring-matching bugs the raw regex would have allowed:
+        assert!(!re.is_match("https://evil.com/https://example.com"));
+        assert!(!re.is_match("https://example.com.evil.com"));
+        assert!(!re.is_match("prefix-https://example.com"));
+    }
+
+    #[test]
+    fn web10_origin_pattern_supports_subdomains_explicitly() {
+        let re = compile_origin_pattern(r"https://([a-z0-9-]+\.)?example\.com").unwrap();
+        assert!(re.is_match("https://example.com"));
+        assert!(re.is_match("https://app.example.com"));
+        assert!(!re.is_match("https://app.example.com.evil.com"));
     }
 }

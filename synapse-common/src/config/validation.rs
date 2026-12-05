@@ -50,11 +50,24 @@ impl Config {
 
         // 审查 Ticket #16：csrf_secret 显式配置为空字符串时会绕过 default_fn，
         // 导致 CSRF token 签名密钥为空，使 CSRF 保护完全失效。强制要求非空。
-        if self.security.csrf_secret.is_empty() {
-            return Err("security.csrf_secret is empty. CSRF protection requires a non-empty secret. \
-                 Either remove the csrf_secret field to auto-generate one, \
-                 or set it to a random string of at least 32 characters."
-                .to_string());
+        //
+        // INF-03：生产（release）构建下**未配置** csrf_secret 必须启动失败，
+        // 而不是静默生成一个按进程随机的临时密钥（会让所有 token 在重启/多实例间失效）。
+        // 开发（debug）构建允许缺省，由 `SecurityConfig::finalize_csrf_secret` 生成随机值并告警。
+        match &self.security.csrf_secret {
+            Some(secret) if secret.is_empty() => {
+                return Err("security.csrf_secret is empty. CSRF protection requires a non-empty secret. \
+                     Either remove the csrf_secret field to auto-generate one (development only), \
+                     or set it to a random string of at least 32 characters."
+                    .to_string());
+            }
+            None if !cfg!(debug_assertions) => {
+                return Err("security.csrf_secret is not configured. In production (release builds) \
+                     it must be set explicitly to a random string of at least 32 characters. \
+                     Refusing to start with an auto-generated ephemeral CSRF secret."
+                    .to_string());
+            }
+            _ => {}
         }
 
         // 审查 #15：security.secret 是 HS256/JWT 签名密钥，除长度外还必须校验
@@ -485,7 +498,7 @@ mod tests {
     #[test]
     fn validate_rejects_empty_csrf_secret() {
         let mut config = valid_config();
-        config.security.csrf_secret = String::new();
+        config.security.csrf_secret = Some(String::new());
         let err = config.validate().unwrap_err();
         assert!(err.contains("csrf_secret is empty"), "empty csrf_secret must be rejected: {err}");
     }
@@ -493,7 +506,37 @@ mod tests {
     #[test]
     fn validate_accepts_non_empty_csrf_secret() {
         let mut config = valid_config();
-        config.security.csrf_secret = "a-32-byte-random-string-cere-1234".to_string();
+        config.security.csrf_secret = Some("a-32-byte-random-string-cere-1234".to_string());
         assert!(config.validate().is_ok());
+    }
+
+    // INF-03：debug 构建允许缺省（由 finalize_csrf_secret 生成随机值并告警）；
+    // release 构建缺省必须启动失败。两种构建共用同一 validate 逻辑，这里用显式
+    // None 断言 debug 下通过，并单独测试 finalize 的生成行为。
+    #[test]
+    fn validate_allows_unset_csrf_secret_in_debug_build() {
+        let mut config = valid_config();
+        config.security.csrf_secret = None;
+        // debug（测试）构建下缺省允许，不阻塞启动。
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn finalize_csrf_secret_generates_when_unset_in_debug_build() {
+        let mut config = valid_config();
+        config.security.csrf_secret = None;
+        config.security.finalize_csrf_secret();
+        assert!(
+            config.security.csrf_secret.as_deref().is_some_and(|s| !s.is_empty()),
+            "debug 构建应生成非空的临时 csrf_secret"
+        );
+    }
+
+    #[test]
+    fn finalize_csrf_secret_preserves_explicit_value() {
+        let mut config = valid_config();
+        config.security.csrf_secret = Some("explicit-secret".to_string());
+        config.security.finalize_csrf_secret();
+        assert_eq!(config.security.csrf_secret.as_deref(), Some("explicit-secret"));
     }
 }

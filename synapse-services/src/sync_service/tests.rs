@@ -1,8 +1,8 @@
-use super::SyncService;
 use super::lazy_load::LazyLoadedMemberState;
 use super::types::*;
+use super::SyncService;
 use crate::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use synapse_storage::UserRoomMembership;

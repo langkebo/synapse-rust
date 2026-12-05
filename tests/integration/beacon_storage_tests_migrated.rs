@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use sqlx::{Pool, Postgres};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use synapse_storage::beacon::{BeaconStorage, CreateBeaconInfoParams, CreateBeaconLocationParams};
 
