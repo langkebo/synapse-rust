@@ -14,12 +14,13 @@
 3. [一键部署](#一键部署)
 4. [目录结构](#目录结构)
 5. [配置说明](#配置说明)
-6. [SSL/TLS 证书](#ssltls-证书)
-7. [VoIP / TURN 集成](#voip--turn-集成)
-8. [服务管理](#服务管理)
-9. [数据库迁移（基线重放）语义](#数据库迁移基线重放语义)
-10. [备份与恢复](#备份与恢复)
-11. [故障排查](#故障排查)
+6. [邮箱验证（SMTP）](#邮箱验证smtp)
+7. [SSL/TLS 证书](#ssltls-证书)
+8. [VoIP / TURN 集成](#voip--turn-集成)
+9. [服务管理](#服务管理)
+10. [数据库迁移（基线重放）语义](#数据库迁移基线重放语义)
+11. [备份与恢复](#备份与恢复)
+12. [故障排查](#故障排查)
 
 ---
 
@@ -30,6 +31,7 @@
 | 服务 | 镜像 | 说明 |
 |------|------|------|
 | synapse | synapse-rust:local | Matrix 主服务器（本地构建） |
+| synapse_worker | synapse-rust:local | 后台任务消费者（邮箱验证码等）。**启用邮箱验证时必需**，见 [邮箱验证](#邮箱验证smtp-) |
 | postgres | postgres:16-alpine | PostgreSQL 数据库 |
 | redis | redis:7-alpine | Redis 缓存 |
 | nginx | nginx:1.27-alpine | 反向代理 + HTTPS (443/8448) |
@@ -226,6 +228,163 @@ bash scripts/lib/db_credentials.sh url synapse         # 完整 URL
 eval "$(bash scripts/lib/db_credentials.sh exports)"   # 导出 DB_USER/DB_PASSWORD/... 
 bash scripts/lib/db_credentials.sh source              # 打印口令来自哪个文件（排障用，不泄露口令）
 ```
+
+---
+
+## 邮箱验证（SMTP）
+
+注册 / 绑定邮箱时的 6 位验证码，由 homeserver **自己发信**，不经过 identity server
+（上游 Synapse 自 1.66 起也移除了 `account_threepid_delegates.email`，同样要求自建 SMTP）。
+identity server 只负责「用邮箱反查 Matrix ID」这类通讯录能力，与邮箱验证是两条独立链路。
+
+### 链路：三段缺一不可
+
+```
+客户端请求验证码
+   ↓
+synapse 主进程   CaptchaService::send_email → queue.submit(BackgroundJob::SendEmail)
+   ↓
+Redis 队列       （主进程只入队，不消费）
+   ↓
+synapse_worker   唯一消费者，src/bin/synapse_worker.rs → lettre 真正发出 SMTP
+```
+
+**只配 SMTP 不发信，只起 worker 也没东西可发。** 最容易踩的坑是只做前两段：
+接口返回 200、队列在涨，但日志里一个错误都没有，邮件永远收不到。
+
+### 1. 填写 SMTP 凭据（`.env`）
+
+```bash
+# docker/deploy/.env
+SMTP_ENABLED=true
+SMTP_HOST=smtp.qq.com
+SMTP_PORT=587
+SMTP_USERNAME=you@qq.com
+SMTP_PASSWORD=<邮箱授权码，不是登录密码>
+SMTP_FROM=you@qq.com
+SMTP_TLS=true
+SMTP_FORCE_TLS=false
+```
+
+`SMTP_FROM` 多数服务商要求与 `SMTP_USERNAME` 一致（QQ/163 尤其严格），
+不一致会被判为伪造发件人而**拒信**（错误码 501/550，在 worker 日志里可见）。
+
+### 2. 打开 `smtp.enabled`
+
+`docker/config/homeserver.yaml` 的 `smtp.enabled` **默认是 `false`**，必须显式打开：
+
+```yaml
+smtp:
+  enabled: true        # ← 改这里
+  host: "${SMTP_HOST:-}"
+  ...
+```
+
+> ⚠️ **`enabled` / `port` / `tls` / `force_tls` 必须是字面量，不能写 `${VAR}`。**
+> `Config::load()` 是「先反序列化、后插值」：`"${SMTP_ENABLED:-false}"` 在反序列化
+> 阶段还是**字符串**，赋给 `bool` 字段直接类型错误、**启动失败**。只有
+> `host`/`username`/`password`/`from` 这四个 String 字段会被插值
+> （`synapse-common/src/config/loader.rs:240`，且仅在 `enabled == true` 时）。
+>
+> 想不改文件、纯用环境变量启用，走 `SYNAPSE__` 前缀（env 源会做转型）：
+>
+> ```bash
+> SYNAPSE__SMTP__ENABLED=true
+> SYNAPSE__SMTP__FORCE_TLS=false
+> ```
+>
+> 注意 `.env` 里的 `SMTP_ENABLED` 只是**给 compose 传参用的普通变量**，它不会
+> 自动写进 `smtp.enabled` —— 这两件事别混。
+
+### 3. 确认 worker 在跑
+
+```bash
+docker ps --filter name=synapse-worker          # 应为 Up
+docker compose logs -f synapse-worker | grep -i smtp
+```
+
+启动成功会打印一行：
+
+```
+SMTP enabled: smtp.qq.com:587 (from=you@qq.com, tls=true, force_tls=false)
+```
+
+若看到 `SMTP not configured; email sending disabled`（**启动时**）或
+`[EMAIL] SMTP not configured, cannot send email`（**收到作业时**），
+说明 `smtp.enabled` 没打开或 `host` 为空。
+
+### TLS 三档（对齐上游 `enable_tls` / `force_tls`）
+
+| `tls` | `force_tls` | 行为 | 端口惯例 |
+|:--|:--|:--|:--|
+| `false` | 忽略 | 完全不加密 | 25（仅内网中继） |
+| `true` | `false` | **STARTTLS**：先明文连接再升级 | 587 |
+| `true` | `true` | **隐式 TLS**：建连即握手，无明文阶段 | 465 |
+
+QQ / 163 / Gmail / SendGrid 用 587 + STARTTLS 即可（默认组合）。
+只有服务商**只开 465**（部分企业邮箱）时才需要 `SMTP_PORT=465` + `SMTP_FORCE_TLS=true`。
+
+> 与上游的一处**有意差异**：上游让 `smtp_port` 默认值随 `force_tls` 变化（465/25），
+> 本仓 `port` 是字面量（默认 587）不跟随 —— 避免「改了个开关，端口悄悄变了」。
+
+### 前置条件：注册得是开的
+
+若 `server.enable_registration: false`（生产默认），验证码发出去也没地方用。
+要开放自助注册需显式覆盖（bool 字段只能走 env）：
+
+```bash
+SYNAPSE__SERVER__ENABLE_REGISTRATION=true
+```
+
+或维持邀请制，用管理端 `admin_registration` 开号（`ADMIN_SECRET` 已配）。
+
+### 端到端验证
+
+```bash
+# 1. 触发一次验证码（换成你的 SERVER_NAME）
+curl -s -X POST "http://127.0.0.1:8008/_matrix/client/v3/account/3pid/email/requestToken" \
+  -H 'Content-Type: application/json' \
+  -d '{"client_secret":"a1b2c3d4e5f6g7h8i9j0k1l2","email":"you@example.com","send_attempt":1}'
+
+# 2. 看 worker 有没有真的发
+docker compose logs --tail=50 synapse-worker | grep -i -E 'EMAIL|smtp'
+
+# 3. 队列是否在堆积（应回落到 0）
+#    注意：队列是 Redis **Stream**（XADD），键名硬编码 `mq:tasks:default`，
+#    **不**带 REDIS_KEY_PREFIX —— 用 XLEN 而不是 LLEN。
+docker compose exec redis redis-cli --no-auth-warning -a "$REDIS_PASSWORD" XLEN mq:tasks:default
+docker compose exec redis redis-cli --no-auth-warning -a "$REDIS_PASSWORD" XLEN mq:tasks:dead_letter
+```
+
+`mq:tasks:dead_letter` 非空说明有作业被投进死信（消费失败），需看 worker 日志里的处理错误。
+
+### 常见故障
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 接口 200，收不到信，日志全静默 | 没有 `synapse_worker` 在消费 | `docker ps` 确认；`docker compose up -d synapse_worker` |
+| 日志 `SMTP not configured` | `smtp.enabled` 仍为 `false`，或 `host` 空 | 改 homeserver.yaml 或用 `SYNAPSE__SMTP__ENABLED=true` |
+| 启动时报配置类型错误 | 把 `${VAR}` 写进了 bool 字段 | 见上面「必须是字面量」 |
+| 发信报 501/550 或 `Sender address rejected` | `SMTP_FROM` 与 `SMTP_USERNAME` 的域不一致 | 两者改成同一地址 |
+| 发信报认证失败 | 用了登录密码而非**授权码** | QQ/163 需在网页端开启 SMTP 并生成授权码 |
+| 连接超时 / `connection refused` | 端口与 TLS 档位不匹配（465 却用 STARTTLS） | 465 必须配 `SMTP_FORCE_TLS=true` |
+| 云主机上连不上 25 端口 | 多数云厂商封禁出站 25 | 改用 587 或 465 |
+
+### 关闭
+
+不需要邮箱验证时：把 `smtp.enabled` 改回 `false`，并可将 `synapse_worker` 服务整体注释掉
+（它只消费队列，不影响其他功能）。若你用的是多进程拓扑
+`docker/docker-compose.workers.yml`，那边的 `event_persister` 跑同一个二进制 —— **不要两边同时起**。
+
+### 关于短信验证（当前未启用）
+
+`sms:` 段在 `homeserver.yaml` 里只有注释模板，默认关闭。启用前需知：
+
+- `provider` 仅支持 `aliyun` 与 `http`；填其他值会**静默回退**到 `NoopSmsProvider`
+  （只在启动日志留一条 `warn`，服务照常起来，但一条短信也发不出）。
+- `provider: aliyun` 要求 `api_key` / `api_secret` / `sender_id`（签名）/
+  `template_code`（模板号）四项齐全，缺任一项同样静默回退。
+- 国内短信需企业实名 + 签名与模板报备通过，且**按条计费**（非免费）。
 
 ---
 

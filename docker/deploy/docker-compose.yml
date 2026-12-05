@@ -364,6 +364,91 @@ services:
     networks:
       - synapse-network
 
+  # ── 后台任务消费者（Redis 队列）───────────────────────────────────────────
+  # `synapse` 主进程只把作业**入队**，不消费。全仓唯一消费 `BackgroundJob`
+  # （邮箱验证码、推送外发等）的是 `synapse_worker` 二进制
+  # （`src/bin/synapse_worker.rs`）。缺这个服务时队列只涨不落、**没有错误日志**，
+  # 而接口仍返回成功 —— 表现为「验证码接口 200，邮件永远收不到」。
+  #
+  # 需要它的场景：启用 `smtp.enabled` 做邮箱验证（见 README「邮箱验证」一节）。
+  # 不启用邮箱时可整个服务注释掉，不影响其他功能。
+  #
+  # ⚠️ 与 `docker/docker-compose.workers.yml`（多进程拓扑）不要同时用：
+  #    那边的 `event_persister` 跑的是同一个二进制。两个消费者争抢同一队列不会
+  #    重复发送（Redis 队列按 job 取走），但没必要，且排障时看不出谁发的信。
+  synapse_worker:
+    image: ${SYNAPSE_IMAGE:-synapse-rust:local}
+    pull_policy: ${SYNAPSE_PULL_POLICY:-never}
+    container_name: synapse-worker
+    restart: unless-stopped
+    command: [ "/app/synapse_worker" ]
+    # 与主进程一致的最小权限面。该二进制**不监听任何端口**（只跑消费者），
+    # 因此没有 ports / healthcheck —— 存活判据看 `docker ps` 的 Up 状态与日志。
+    read_only: true
+    tmpfs:
+      - /tmp
+    cpus: ${SYNAPSE_WORKER_CPU_LIMIT:-1.0}
+    mem_limit: ${SYNAPSE_WORKER_MEMORY_LIMIT:-512m}
+    memswap_limit: ${SYNAPSE_WORKER_MEMORY_LIMIT:-512m}
+    pids_limit: 128
+    env_file:
+      - ./.env
+    # 等 migrator 跑完：worker 启动即连库读任务队列状态，表不存在会直接退出。
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SYNAPSE_CONFIG_PATH: /app/config/homeserver.yaml
+      # 队列与库的连接参数必须与主进程一致，否则 worker 连到别处、队列永远空转。
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-synapse}?sslmode=disable
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      DB_NAME: ${POSTGRES_DB:-synapse}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-synapse:}
+      SERVER_NAME: ${SERVER_NAME:?SERVER_NAME must be set}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
+      # worker 启动即 `ensure_token_hash_secret_or_exit`（缺失直接退出）；
+      # 且必须与主进程同值，否则两边产出的 token 哈希互不认。
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRET must be set (>=32 bytes)}
+      # 迁移只由 migrator 做；worker 绝不参与（避免并发争 advisory lock）。
+      RUN_MIGRATIONS: "false"
+      VERIFY_SCHEMA: "false"
+      # 邮箱凭据随主进程走 env（`.env` 里的 SMTP_*）。注意 `SYNAPSE__SMTP__ENABLED`
+      # 这类覆盖对 worker 同样有效 —— 两边读同一份 homeserver.yaml。
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      RUST_LOG: ${RUST_LOG:-info}
+      TZ: ${TZ:-UTC}
+    volumes:
+      # 与主进程同源：配置唯一真相源是 `docker/config/`，且只读。
+      - ../config:/app/config:ro
+      - ./synapse-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      - synapse-network
+
   nginx:
     # [O2-7] digest pin
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
