@@ -295,15 +295,13 @@ impl MembershipService {
         }
 
         // 5. Persist the returned state events and auth chain.
-        //    We use create_event_with_graph so that event_edges is populated.
+        //    We use create_event_with_graph so that prev_events/auth_events are persisted.
         //    P1b: Wrap all state-event persistence in a single transaction
         //    to avoid N+1 round-trips and ensure atomicity.
         //
-        //    Persist in topological order (parents before children): each
-        //    event's `prev_events` must already exist in `events` for the
-        //    `event_edges.prev_event_id` FK, and `depth` is strictly greater
-        //    than every parent's, so an ascending `depth` sort is a valid
-        //    topological order.
+        //    Persist in topological order (parents before children): `depth` is
+        //    strictly greater than every parent's, so an ascending `depth` sort
+        //    is a valid topological order for later graph reads.
         send_join_response.state.sort_by_key(|event| event.get("depth").and_then(Value::as_i64).unwrap_or(0));
 
         let mut persisted_event_ids: std::collections::HashSet<String> = std::collections::HashSet::new();

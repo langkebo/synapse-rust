@@ -447,10 +447,9 @@ async fn invite_v2_observability_applies_only_to_hosted_rooms() {
 }
 
 /// A federated invite is how the invitee's server first learns the room exists,
-/// so the invite's `prev_events` name events it has never seen. Persisting the
-/// PDU through the normal graph path would try to write `event_edges` rows
-/// pointing at those foreign parents and fail the foreign key onto `events`;
-/// the invite must be stored as an outlier (graph columns kept, no edges) and
+/// so the invite's `prev_events` name events it has never seen. The invite is
+/// stored as an outlier: the origin's graph columns (`depth` / `prev_events` /
+/// `auth_events`) are kept verbatim even though we hold none of the parents, and
 /// the invitee's membership must be recorded — otherwise `/sync` and
 /// `/rooms/{roomId}/state` never show the invite.
 #[tokio::test]
@@ -542,13 +541,18 @@ async fn invite_v2_persists_unknown_room_invite_as_outlier_and_records_membershi
         .expect("the invite PDU must be persisted");
     assert_eq!(stored_event_id, event_id);
 
-    // 7. Outlier shape: no `event_edges` rows may point at the foreign parents.
-    let edge_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_edges WHERE event_id = $1")
+    // 7. Outlier shape: the origin's graph columns are kept verbatim, so the
+    //    foreign parents stay in `prev_events` even though we hold no such rows.
+    let prev_events: Value = sqlx::query_scalar("SELECT prev_events FROM events WHERE event_id = $1")
         .bind(event_id)
         .fetch_one(pool.as_ref())
         .await
-        .unwrap();
-    assert_eq!(edge_count, 0, "an outlier must not write event_edges rows: the parents are not events we hold");
+        .expect("the outlier's prev_events must be readable");
+    assert_eq!(
+        prev_events,
+        json!(["$parent_we_never_saw:remote.example"]),
+        "an outlier must keep the origin's prev_events verbatim (STO-34a)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1173,20 +1177,19 @@ async fn send_join_v2_in_v12_room_persists_graph_metadata_and_signs_the_member_e
 }
 
 // ---------------------------------------------------------------------------
-// Tests: the graph-aware write path must persist `event_edges`, not only the
-// graph columns
+// Tests: the graph-aware write path must persist `events.prev_events`
 // ---------------------------------------------------------------------------
 
-/// `event_edges` rows written for `event_id`, i.e. the parents it points at.
+/// `prev_events` entries written for `event_id`, i.e. the parents it points at.
 ///
 /// Dynamic SQL on purpose: macros inside `tests/` are not part of the `.sqlx`
 /// offline cache (rule R9 / D-13).
 async fn persisted_prev_event_ids(pool: &sqlx::PgPool, event_id: &str) -> Vec<String> {
-    sqlx::query_scalar("SELECT prev_event_id FROM event_edges WHERE event_id = $1")
+    sqlx::query_scalar("SELECT p FROM events c, jsonb_array_elements_text(c.prev_events) AS p WHERE c.event_id = $1")
         .bind(event_id)
         .fetch_all(pool)
         .await
-        .expect("the event's DAG edges must be readable")
+        .expect("the event's prev_events must be readable")
 }
 
 /// `PUT /rooms/{room}/state/{type}` — the client state route writes through
@@ -1228,24 +1231,19 @@ async fn send_client_message(app: &axum::Router, token: &str, room_id: &str) -> 
         .to_string()
 }
 
-/// U-13-R9 follow-up: writing the graph **columns** is not enough — the write
-/// path must also persist `event_edges`.
+/// U-13-R9 follow-up: the write path must persist `events.prev_events`.
 ///
-/// `create_event_with_pdu` inserts `depth` / `prev_events` / `auth_events` but
-/// never inserted into `event_edges`. After `11bf5455d` every known room version
-/// routes through that method, so **every** locally-created event had no edge.
-/// `get_forward_extremities_in_room` derives the room's tips solely from
-/// `event_edges` (`NOT EXISTS (SELECT 1 FROM event_edges g WHERE g.prev_event_id
-/// = e.event_id)`), so each local event stayed a forward extremity for ever:
-/// `prev_events` grew without bound and `/get_missing_events` could not walk
-/// back through the DAG.
+/// STO-34a 之后 `prev_events` JSONB 是 DAG 的唯一来源；`get_forward_extremities_in_room`
+/// 直接从它推导尖端（`prev_events @> jsonb_build_array(e.event_id)`），
+/// `/get_missing_events` 也从它回溯。若某个写形状漏掉 `prev_events`，每个本地事件
+/// 都会一直被视为 forward extremity。
 ///
 /// Both locally-producing call shapes are driven end to end:
 ///   * client state events (`MessagingService::create_event(.., None)`) — the
 ///     auto-commit path;
 ///   * `/send` (`MessagingService::send_message`) — the caller-transaction path.
 #[tokio::test]
-async fn local_events_persist_event_edges_on_both_write_shapes() {
+async fn local_events_persist_prev_events_on_both_write_shapes() {
     let Some((app, pool, _key_id, _key_b64, _signing_key, _cache)) = setup_federation_app().await else {
         return;
     };
@@ -1261,7 +1259,7 @@ async fn local_events_persist_event_edges_on_both_write_shapes() {
     let edges = persisted_prev_event_ids(&pool, &second).await;
     assert!(
         edges.contains(&first),
-        "the auto-commit local write must record the DAG edge {second} -> {first}, got {edges:?}"
+        "the auto-commit local write must record {first} in {second}'s prev_events, got {edges:?}"
     );
 
     let extremities =
@@ -1277,7 +1275,7 @@ async fn local_events_persist_event_edges_on_both_write_shapes() {
     let edges = persisted_prev_event_ids(&pool, &third).await;
     assert!(
         edges.contains(&second),
-        "the caller-transaction local write must record the DAG edge {third} -> {second}, got {edges:?}"
+        "the caller-transaction local write must record {second} in {third}'s prev_events, got {edges:?}"
     );
 
     let extremities =

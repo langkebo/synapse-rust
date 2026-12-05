@@ -550,7 +550,7 @@ pub(super) async fn send_transaction(
                                 for missing_pdu in events {
                                     // Best-effort persist: extract fields and
                                     // store via create_event_with_graph so the
-                                    // fetched events also populate event_edges.
+                                    // fetched events also persist their prev_events.
                                     //
                                     // U-13: gap-fill PDUs have the same identity
                                     // rule as transaction PDUs.  Previously this

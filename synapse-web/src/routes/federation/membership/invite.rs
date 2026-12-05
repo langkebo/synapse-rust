@@ -193,11 +193,11 @@ pub(crate) async fn invite_v2(
         .ensure_room_record_for_remote_invite(&room_id, &room_version, sender, &invite_join_rule)
         .await?;
 
-    // Whether we already hold this room's `m.room.create`. If we do, the invite's
-    // `prev_events` name parents we hold and the graph path applies; if we do
-    // not, this request is how we first learn the room exists, so every
-    // `prev_events` entry is a parent we have never seen and writing
-    // `event_edges` for it would fail the foreign key onto `events`.
+    // Whether we already hold this room's `m.room.create`. If we do, the invite
+    // belongs to a room we host; if we do not, this request is how we first
+    // learn the room exists, so every `prev_events` entry is a parent we have
+    // never seen and the event is stored as an outlier (graph columns kept
+    // verbatim, no parent rows required).
     let room_is_hosted = ctx.room_service.messaging().get_room_create_event_id(&room_id).await?.is_some();
 
     let params = synapse_services::event::CreateEventParams {
@@ -214,10 +214,9 @@ pub(crate) async fn invite_v2(
         redacts: None,
     };
 
-    // Both paths keep the sender's ID and DAG fields byte-faithful; they differ
-    // only in whether the `event_edges` rows are written, i.e. whether the
-    // parents named above are this server's own DAG or foreign events it can only
-    // record as an outlier (see `create_outlier_event`).
+    // Both paths keep the sender's ID and DAG fields byte-faithful; the outlier
+    // path only expresses intent for parents we do not hold (see
+    // `create_outlier_event`).
     let stored = if room_is_hosted {
         ctx.room_service.messaging().create_event_with_graph(params, &prev_events, &auth_events, depth, None).await
     } else {

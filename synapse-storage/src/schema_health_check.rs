@@ -176,7 +176,6 @@ const CORE_CONSTRAINTS: &[(&str, &str, char)] = &[
     ("rooms", "pk_rooms", 'p'),
     ("events", "pk_events", 'p'),
     ("room_memberships", "pk_room_memberships", 'p'),
-    ("event_edges", "pk_event_edges", 'p'),
     ("access_tokens", "pk_access_tokens", 'p'),
     ("refresh_tokens", "pk_refresh_tokens", 'p'),
     // 唯一：账号名、token 摘要、房间成员二元组、3PID 归属
@@ -193,8 +192,6 @@ const CORE_CONSTRAINTS: &[(&str, &str, char)] = &[
     ("access_tokens", "fk_access_tokens_user", 'f'),
     ("refresh_tokens", "fk_refresh_tokens_user", 'f'),
     ("user_threepids", "fk_user_threepids_user", 'f'),
-    ("event_edges", "fk_event_edges_event", 'f'),
-    ("event_edges", "fk_event_edges_prev", 'f'),
     // CHECK：枚举/格式/非负约束
     ("events", "ck_events_event_id_format", 'c'),
     ("events", "ck_events_depth_nonneg", 'c'),
@@ -239,9 +236,6 @@ const CORE_NOT_NULL_COLUMNS: &[(&str, &str)] = &[
     ("user_threepids", "medium"),
     ("user_threepids", "address"),
     ("user_threepids", "added_ts"),
-    ("event_edges", "event_id"),
-    ("event_edges", "prev_event_id"),
-    ("event_edges", "is_state"),
 ];
 
 struct RequiredIndex {

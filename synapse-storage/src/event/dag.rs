@@ -33,14 +33,14 @@ impl EventStorage {
         Ok(missing)
     }
 
-    /// Walk `event_edges` to find events that sit between `earliest_events`
-    /// and `latest_events` in the DAG — i.e. events that the requester is
-    /// missing.  Returns at most `limit` events as JSON values suitable for
-    /// the `/get_missing_events` federation response.
+    /// Walk `events.prev_events` to find events that sit between
+    /// `earliest_events` and `latest_events` in the DAG — i.e. events that the
+    /// requester is missing.  Returns at most `limit` events as JSON values
+    /// suitable for the `/get_missing_events` federation response.
     ///
-    /// The traversal walks **backwards** from `latest_events` following
-    /// `prev_event_id` edges until it hits any of `earliest_events` or
-    /// exhausts the reachable sub-graph, collecting events that are not in
+    /// The traversal walks **backwards** from `latest_events` following the
+    /// `prev_events` arrays until it hits any of `earliest_events` or exhausts
+    /// the reachable sub-graph, collecting events that are not in
     /// `earliest_events` and not in `latest_events`.
     pub async fn get_missing_events_between(
         &self,
@@ -63,8 +63,8 @@ impl EventStorage {
         // ALL) deduplicates for defensive cycle prevention — Matrix DAGs are
         // acyclic, but malformed data or bugs could create cycles.
         // `dag_walk.event_id` 由 `UNION` 的输出列构成：PG 的 Describe **不给集合运算的输出列
-        // 透传 NOT NULL**（R4 ②），而两个分支都取自 `event_edges.prev_event_id`（NOT NULL）
-        // ⇒ 按 R4 断言非空。
+        // 透传 NOT NULL**（R4 ②），而两个分支都取自 `jsonb_array_elements_text(prev_events)` 的
+        // 元素 ⇒ 按 R4 断言非空。
         let collected: Vec<String> = sqlx::query_scalar!(
             r#"
             -- STO-32: 递归项加**深度上限**与**行数上限**。之前只有在最外层
@@ -73,17 +73,23 @@ impl EventStorage {
             -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，
             -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。
             WITH RECURSIVE dag_walk AS (
-                SELECT ee.prev_event_id AS event_id, 0 AS depth
-                FROM event_edges ee
-                WHERE ee.event_id = ANY($1)
-                  AND ee.prev_event_id <> ALL($2)
+                SELECT p.prev_id AS event_id, 0 AS depth
+                FROM events e
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END
+                ) AS p(prev_id)
+                WHERE e.event_id = ANY($1)
+                  AND p.prev_id <> ALL($2)
 
                 UNION
 
-                SELECT ee.prev_event_id, dw.depth + 1
-                FROM event_edges ee
-                INNER JOIN dag_walk dw ON ee.event_id = dw.event_id
-                WHERE ee.prev_event_id <> ALL($2)
+                SELECT p.prev_id, dw.depth + 1
+                FROM dag_walk dw
+                INNER JOIN events e ON e.event_id = dw.event_id
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END
+                ) AS p(prev_id)
+                WHERE p.prev_id <> ALL($2)
                   AND dw.depth < $4
             )
             SELECT DISTINCT event_id AS "event_id!" FROM dag_walk
@@ -145,22 +151,27 @@ impl EventStorage {
     /// See [`get_forward_extremities_count`].
     ///
     /// D-92（先修）：原实现读的是 `content->>'prev_event_id'`，那是**旧的 JSONB 内容约定** ——
-    /// 现代写入路径（`create_event_with_graph` / `create_event_with_pdu`）只写
-    /// `event_edges`，没有任何生产代码再往 `content` 里塞 `prev_event_id`，于是那个子查询恒为空集、
-    /// `NOT IN (空)` 恒真，再加上额外的 `state_key IS NOT NULL` 过滤，它实际返回的是
+    /// 现代写入路径（`create_event_with_graph` / `create_event_with_pdu`）把父事件写进
+    /// `events.prev_events`，没有任何生产代码再往 `content` 里塞 `prev_event_id`，于是那个子查询
+    /// 恒为空集、`NOT IN (空)` 恒真，再加上额外的 `state_key IS NOT NULL` 过滤，它实际返回的是
     /// **"房间里的状态事件数"**，与 [`Self::get_forward_extremities_in_room`] 的"DAG 叶节点"不是
     /// 同一个概念（同一职责的第二份实现，铁律 2；管理员端点的 `forward_extremities` 字段因此长期
-    /// 报错数）。改为与 `_in_room` 同一定义（`event_edges` 上的 `NOT EXISTS`），两者永远一致。
+    /// 报错数）。改为与 `_in_room` 同一定义（`prev_events` 上的 `NOT EXISTS`），两者永远一致。
     pub async fn get_forward_extremities_count(&self, room_id: &str) -> Result<i64, sqlx::Error> {
         // `COUNT(*)` 无关系来源 ⇒ Describe 不透传 NOT NULL（R4 ①）⇒ 断言（计数恒不为 NULL）。
         let count: i64 = sqlx::query_scalar!(
             r#"
+            WITH referenced AS MATERIALIZED (
+                SELECT DISTINCT p.prev_id AS event_id
+                FROM events c
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(c.prev_events) = 'array' THEN c.prev_events ELSE '[]'::jsonb END
+                ) AS p(prev_id)
+                WHERE c.room_id = $1
+            )
             SELECT COUNT(*) AS "count!" FROM events e
             WHERE e.room_id = $1
-              AND NOT EXISTS (
-                  SELECT 1 FROM event_edges g
-                  WHERE g.prev_event_id = e.event_id
-              )
+              AND NOT EXISTS (SELECT 1 FROM referenced r WHERE r.event_id = e.event_id)
             "#,
             room_id
         )
@@ -173,15 +184,15 @@ impl EventStorage {
     /// room references as a parent.
     ///
     /// This is the set a newly-created event must list in `prev_events` to
-    /// extend every branch of the room DAG. It is derived from `event_edges`,
-    /// which the graph write paths populate (`create_event_with_graph` /
-    /// `create_event_with_pdu`), so it is a real DAG query — unlike
-    /// [`Self::get_latest_event_ids_in_room`], which merely returns the newest
-    /// events by `origin_server_ts` for backfill seeding and would report an
-    /// ancestor as a tip.
+    /// extend every branch of the room DAG. It is derived from
+    /// `events.prev_events`, which the graph write paths populate
+    /// (`create_event_with_graph` / `create_event_with_pdu`), so it is a real
+    /// DAG query — unlike [`Self::get_latest_event_ids_in_room`], which merely
+    /// returns the newest events by `origin_server_ts` for backfill seeding and
+    /// would report an ancestor as a tip.
     ///
     /// ⚠️ Rows written without graph metadata (the plain `create_event` path)
-    /// have no `event_edges` at all and therefore look like extremities. Rooms
+    /// have `prev_events = NULL` and therefore look like extremities. Rooms
     /// created before graph metadata was persisted can over-report; rooms
     /// created after (every local write now goes through a graph path) do not.
     ///
@@ -190,12 +201,17 @@ impl EventStorage {
     pub async fn get_forward_extremities_in_room(&self, room_id: &str, limit: i64) -> Result<Vec<String>, sqlx::Error> {
         let rows = sqlx::query_scalar!(
             r"
+            WITH referenced AS MATERIALIZED (
+                SELECT DISTINCT p.prev_id AS event_id
+                FROM events c
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(c.prev_events) = 'array' THEN c.prev_events ELSE '[]'::jsonb END
+                ) AS p(prev_id)
+                WHERE c.room_id = $1
+            )
             SELECT e.event_id FROM events e
             WHERE e.room_id = $1
-              AND NOT EXISTS (
-                  SELECT 1 FROM event_edges g
-                  WHERE g.prev_event_id = e.event_id
-              )
+              AND NOT EXISTS (SELECT 1 FROM referenced r WHERE r.event_id = e.event_id)
             ORDER BY e.origin_server_ts DESC NULLS LAST, e.stream_ordering DESC NULLS LAST, e.event_id DESC
             LIMIT $2
             ",

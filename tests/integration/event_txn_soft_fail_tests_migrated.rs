@@ -4,8 +4,8 @@
 //! `mark_event_soft_failed` (an `UPDATE ... SET soft_failed = TRUE`). This
 //! change addresses three concerns:
 //!
-//!   1. FK violations — `events` has FKs to `event_json`, `event_edges`,
-//!      `state_events`, `room_memberships` etc. Hard `DELETE FROM events`
+//!   1. FK violations — `events` has FKs to `event_json`, `state_events`,
+//!      `room_memberships` etc. Hard `DELETE FROM events`
 //!      fails with FK constraint errors when those children exist.
 //!   2. Broken event DAG — hard-delete breaks `prev_events` references that
 //!      point at now-missing IDs, causing `missing predecessors` errors

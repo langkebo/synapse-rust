@@ -137,7 +137,7 @@ pub trait GraphMetadataSource: Send + Sync {
 /// [`GraphMetadataSource`] over Postgres `EventStorage` and the room store.
 ///
 /// Holds the concrete storage type rather than `Arc<dyn EventReader>`: the
-/// extremity read is a DAG query (`event_edges`), not one of the reader trait's
+/// extremity read is a DAG query (`events.prev_events`), not one of the reader trait's
 /// "latest events" reads, and the two must not be confused — the trait's
 /// timestamp-ordered read would report an *ancestor* as a tip and put it in
 /// `prev_events`.

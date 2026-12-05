@@ -818,11 +818,11 @@ async fn inbound_pdu_signature_material_round_trips() {
 }
 
 /// D-92：`get_forward_extremities_count` 必须与 `get_forward_extremities_in_room` **同一定义**
-/// （`event_edges` 上的 DAG 叶节点），而不是"状态事件数"。
+/// （`events.prev_events` 上的 DAG 叶节点），而不是"状态事件数"。
 ///
 /// 旧实现读 `content->>'prev_event_id'` —— 那是旧 JSONB 内容约定，现代写入路径
-/// （`create_event_with_graph` / `create_event_with_pdu`）只写 `event_edges`，于是该子查询
-/// 恒为空集、`NOT IN (空)` 恒真，再加上额外的 `state_key IS NOT NULL`，它实际数的是**状态事件**。
+/// （`create_event_with_graph` / `create_event_with_pdu`）把父事件写进 `events.prev_events`，
+/// 于是该子查询恒为空集、`NOT IN (空)` 恒真，再加上额外的 `state_key IS NOT NULL`，它实际数的是**状态事件**。
 /// 旧用例只断言 `count >= 0`（恒真，永远不会红）。这里用**消息**事件（`state_key` 为 NULL）
 /// 构造线性 DAG 与分叉，让"叶节点计数"与"状态事件计数"给出不同答案。
 #[tokio::test]
@@ -838,41 +838,32 @@ async fn test_get_forward_extremities_count_counts_dag_tips() {
     // e1 ← e2 ← e3（边方向：event_id 依赖 prev_event_id）⇒ 唯一叶节点 e3。
     for (i, opaque) in ["$extremity_1", "$extremity_2", "$extremity_3"].iter().enumerate() {
         let event_id = format!("{opaque}:example.com");
+        let prev_events = if i > 0 { Some(serde_json::json!([format!("$extremity_{i}:example.com")])) } else { None };
         sqlx::query(
-            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts) \
-             VALUES ($1, $2, '@test:example.com', 'm.room.message', '{}'::jsonb, $3)",
+            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, prev_events) \
+             VALUES ($1, $2, '@test:example.com', 'm.room.message', '{}'::jsonb, $3, $4)",
         )
         .bind(&event_id)
         .bind(&room_id)
         .bind(1000 + i as i64)
+        .bind(&prev_events)
         .execute(&*pool)
         .await
         .expect("insert event");
-        if i > 0 {
-            sqlx::query("INSERT INTO event_edges (event_id, prev_event_id) VALUES ($1, $2)")
-                .bind(&event_id)
-                .bind(format!("$extremity_{i}:example.com"))
-                .execute(&*pool)
-                .await
-                .expect("insert edge");
-        }
     }
     assert_eq!(storage.get_forward_extremities_count(&room_id).await.unwrap(), 1);
     assert_eq!(storage.get_forward_extremities_in_room(&room_id, 10).await.unwrap().len() as i64, 1);
 
     // 从 e2 再分叉一条 e4 ⇒ 两个叶节点；count 必须与列表长度一致。
     sqlx::query(
-        "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts) \
-         VALUES ('$extremity_4:example.com', $1, '@test:example.com', 'm.room.message', '{}'::jsonb, 2000)",
+        "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, prev_events) \
+         VALUES ('$extremity_4:example.com', $1, '@test:example.com', 'm.room.message', '{}'::jsonb, 2000, $2)",
     )
     .bind(&room_id)
+    .bind(serde_json::json!(["$extremity_2:example.com"]))
     .execute(&*pool)
     .await
     .expect("insert forked event");
-    sqlx::query("INSERT INTO event_edges (event_id, prev_event_id) VALUES ('$extremity_4:example.com', '$extremity_2:example.com')")
-        .execute(&*pool)
-        .await
-        .expect("insert fork edge");
     assert_eq!(storage.get_forward_extremities_count(&room_id).await.unwrap(), 2);
     assert_eq!(storage.get_forward_extremities_in_room(&room_id, 10).await.unwrap().len() as i64, 2);
 }
@@ -977,6 +968,21 @@ async fn test_create_event_with_graph_with_prev_events() {
     };
     storage.create_event(parent_params, None).await.unwrap();
 
+    // 第二个父事件：`prev_events` 是 JSONB 数组，必须保真保留 origin 给出的顺序
+    //（联邦事件 ID 复算依赖该顺序）。
+    let second_parent_id = format!("$parent2_{}:example.com", uuid::Uuid::new_v4());
+    let second_parent_params = CreateEventParams {
+        event_id: second_parent_id.clone(),
+        room_id: room_id.clone(),
+        user_id: user_id.to_string(),
+        event_type: "m.room.message".to_string(),
+        content: serde_json::json!({"body": "parent2"}),
+        state_key: None,
+        origin_server_ts: current_timestamp_millis(),
+        redacts: None,
+    };
+    storage.create_event(second_parent_params, None).await.unwrap();
+
     let child_id = format!("$child_{}:example.com", uuid::Uuid::new_v4());
     let child_params = CreateEventParams {
         event_id: child_id.clone(),
@@ -989,19 +995,29 @@ async fn test_create_event_with_graph_with_prev_events() {
         redacts: None,
     };
     storage
-        .create_event_with_graph(child_params, std::slice::from_ref(&parent_id), &[], 2, None)
+        .create_event_with_graph(child_params, &[parent_id.clone(), second_parent_id.clone()], &[], 2, None)
         .await
         .expect("create_event_with_graph with prev should succeed");
 
-    // event_edges should have a row linking child -> parent.
-    let edge_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM event_edges WHERE event_id = $1 AND prev_event_id = $2")
-            .bind(&child_id)
-            .bind(&parent_id)
-            .fetch_one(&*pool)
-            .await
-            .expect("edge count query should succeed");
-    assert!(edge_count >= 1);
+    // STO-34a：父事件必须落在 `events.prev_events` 里（DAG 的唯一保真源），
+    // 且数组顺序与写入顺序逐项一致。
+    let prev_events: serde_json::Value = sqlx::query_scalar("SELECT prev_events FROM events WHERE event_id = $1")
+        .bind(&child_id)
+        .fetch_one(&*pool)
+        .await
+        .expect("prev_events query should succeed");
+    assert_eq!(prev_events, serde_json::json!([parent_id, second_parent_id]));
+
+    // 反向查询（生产代码判尖端/回溯时使用的表达式）：每个父事件都必须能找回该子事件。
+    for parent in [&parent_id, &second_parent_id] {
+        let children: Vec<String> =
+            sqlx::query_scalar("SELECT event_id FROM events WHERE prev_events @> jsonb_build_array($1)")
+                .bind(parent)
+                .fetch_all(&*pool)
+                .await
+                .expect("reverse prev_events lookup should succeed");
+        assert_eq!(children, vec![child_id.clone()], "reverse lookup for {parent}");
+    }
 
     let _ = storage.delete_room_events(&room_id).await;
 }
@@ -1040,14 +1056,12 @@ async fn test_create_event_with_graph_in_transaction() {
     let _ = storage.delete_room_events(&room_id).await;
 }
 
-/// U-13-R9 后续回归：`create_event_with_pdu` 除了写 `depth` / `prev_events` /
-/// `auth_events`，还必须写 `event_edges`。
+/// U-13-R9 后续回归：`create_event_with_pdu` 必须写 `depth` / `prev_events` /
+/// `auth_events`，且这些列就是 `get_forward_extremities_in_room` 判定尖端的依据。
 ///
-/// `get_forward_extremities_in_room` **只**依据 `event_edges` 判定尖端
-/// （`dag.rs` 的 `NOT EXISTS (… g.prev_event_id = e.event_id)`），所以缺边等于把
-/// 每个本地事件永久当成 forward extremity：`prev_events` 无限膨胀，
-/// `/get_missing_events` 也无从回溯。回归后（`11bf5455d`）服务层对**所有**已知
-/// 房间版本都改走 `create_event_with_pdu`，于是每个本地事件都落进这个洞。
+/// STO-34a 之后 `event_edges` 已删除，`dag.rs` 用 `events.prev_events @> …` 判尖端。
+/// 若图写入漏掉 `prev_events`，每个本地事件都会永久被当成 forward extremity：
+/// `prev_events` 无限膨胀，`/get_missing_events` 也无从回溯。
 ///
 /// 两条入口都覆盖：`tx = None`（自动提交；客户端 state 事件走这条）与
 /// `tx = Some(..)`（`MessagingService::send_message` 走这条）。
@@ -1055,7 +1069,7 @@ async fn test_create_event_with_graph_in_transaction() {
 /// 断言只走生产侧静态查询（`get_forward_extremities_in_room`），不新增
 /// `#[cfg(test)]` 动态 SQL —— 测试动态棘轮不得上抬。
 #[tokio::test]
-async fn create_event_with_pdu_persists_event_edges_on_both_paths() {
+async fn create_event_with_pdu_persists_prev_events_on_both_paths() {
     let (_isolated, pool) = test_pool().await;
     let storage = EventStorage::new(&pool, test_server_name());
     let room_id = format!("!pduedges_{}:example.com", uuid::Uuid::new_v4());
@@ -1096,7 +1110,7 @@ async fn create_event_with_pdu_persists_event_edges_on_both_paths() {
     let extremities = storage.get_forward_extremities_in_room(&room_id, 10).await.expect("extremities readable");
     assert!(
         !extremities.contains(&parent_id),
-        "tx=None 的 create_event_with_pdu 必须写 event_edges，否则父事件永远是尖端，got {extremities:?}"
+        "tx=None 的 create_event_with_pdu 必须写 prev_events，否则父事件永远是尖端，got {extremities:?}"
     );
     assert!(extremities.contains(&auto_id), "最新事件应当是尖端，got {extremities:?}");
 
@@ -1116,7 +1130,7 @@ async fn create_event_with_pdu_persists_event_edges_on_both_paths() {
     let extremities = storage.get_forward_extremities_in_room(&room_id, 10).await.expect("extremities readable");
     assert!(
         !extremities.contains(&auto_id),
-        "tx=Some 的 create_event_with_pdu 必须写 event_edges，否则父事件永远是尖端，got {extremities:?}"
+        "tx=Some 的 create_event_with_pdu 必须写 prev_events，否则父事件永远是尖端，got {extremities:?}"
     );
     assert!(extremities.contains(&tx_id), "最新事件应当是唯一尖端，got {extremities:?}");
 
@@ -2373,111 +2387,6 @@ async fn test_p1_7_unread_count_not_bloated_after_purge_history() {
     // Cleanup
     let _ = sqlx::query("DELETE FROM read_markers WHERE room_id = $1").bind(&room_id).execute(&*pool).await;
     let _ = storage.delete_room_events(&room_id).await;
-}
-
-/// B8：`create_event_with_graph` 的 `tx=None` 分支必须原子。
-///
-/// 注入手段：`fk_event_edges_prev` 外键拒绝不存在的 `prev_event_id`
-/// （migrations/00000000_unified_schema_v12.sql:5161-5168）。修复前 events 行先以
-/// autocommit 落库、随后 edges 插入失败 ⇒ 留下孤立事件行；修复后整笔回滚。
-#[tokio::test]
-async fn create_event_with_graph_rolls_back_event_when_edges_insert_fails() {
-    let (_guard, pool) = test_pool().await;
-    let room_id = "!dag_rollback:example.com";
-    ensure_test_room(&pool, room_id).await;
-    let storage = EventStorage::new(&pool, test_server_name());
-
-    // 对照组：无 prev_events 时该路径必须成功。否则"失败后没有残留"可能只是第一个
-    // INSERT 就失败了，测试会假绿。
-    let control = CreateEventParams {
-        event_id: "$dag_control:example.com".to_string(),
-        room_id: room_id.to_string(),
-        user_id: "@test:example.com".to_string(),
-        event_type: "m.room.message".to_string(),
-        content: serde_json::json!({ "body": "control" }),
-        state_key: None,
-        origin_server_ts: current_timestamp_millis(),
-        redacts: None,
-    };
-    storage.create_event_with_graph(control, &[], &[], 0, None).await.expect("control insert must succeed");
-
-    let params = CreateEventParams {
-        event_id: "$dag_rollback:example.com".to_string(),
-        room_id: room_id.to_string(),
-        user_id: "@test:example.com".to_string(),
-        event_type: "m.room.message".to_string(),
-        content: serde_json::json!({ "body": "hello" }),
-        state_key: None,
-        origin_server_ts: current_timestamp_millis(),
-        redacts: None,
-    };
-    let result =
-        storage.create_event_with_graph(params, &["$missing_prev:example.com".to_string()], &[], 1, None).await;
-    assert!(result.is_err(), "event_edges 外键失败必须让整笔写入失败");
-
-    // 用既有 reader 断言行不存在：不新增动态 SQL 调用点（SQLx 棘轮会把
-    // `#[cfg(test)]` 内联模块里的 `sqlx::query_scalar` 计入 dynamic）。
-    let persisted = storage.get_event("$dag_rollback:example.com").await.expect("get_event");
-    assert!(persisted.is_none(), "events 行不得在 event_edges 失败后残留（半写窗口）");
-}
-
-/// B8 的第三条同型路径：`create_event_with_pdu` 修好"写边"之后，`tx=None` 分支
-/// 同样必须把 `events` 行与 `event_edges` 放进**同一个**本地事务。
-/// 注入手段与断言与上面两条用例完全对齐：不存在的 `prev_event_id` 触发
-/// `fk_event_edges_prev`，修复后整笔回滚（否则又是一次"事件行落了、边没落"）。
-#[tokio::test]
-async fn create_event_with_pdu_rolls_back_event_when_edges_insert_fails() {
-    let (_guard, pool) = test_pool().await;
-    let room_id = "!pdu_rollback:example.com";
-    ensure_test_room(&pool, room_id).await;
-    let storage = EventStorage::new(&pool, test_server_name());
-
-    // 对照组：无 prev_events 时该路径必须成功；否则"失败后无残留"可能只是第一个
-    // INSERT 就失败了，测试会假绿。
-    let control = CreateEventParams {
-        event_id: "$pdu_control:example.com".to_string(),
-        room_id: room_id.to_string(),
-        user_id: "@test:example.com".to_string(),
-        event_type: "m.room.message".to_string(),
-        content: serde_json::json!({ "body": "control" }),
-        state_key: None,
-        origin_server_ts: current_timestamp_millis(),
-        redacts: None,
-    };
-    storage
-        .create_event_with_pdu(
-            control,
-            PduGraphFields { depth: Some(1), prev_events: Some(vec![]), auth_events: Some(vec![]) },
-            None,
-        )
-        .await
-        .expect("control insert must succeed");
-
-    let params = CreateEventParams {
-        event_id: "$pdu_rollback:example.com".to_string(),
-        room_id: room_id.to_string(),
-        user_id: "@test:example.com".to_string(),
-        event_type: "m.room.message".to_string(),
-        content: serde_json::json!({ "body": "hello" }),
-        state_key: None,
-        origin_server_ts: current_timestamp_millis(),
-        redacts: None,
-    };
-    let result = storage
-        .create_event_with_pdu(
-            params,
-            PduGraphFields {
-                depth: Some(2),
-                prev_events: Some(vec!["$missing_prev:example.com".to_string()]),
-                auth_events: Some(vec![]),
-            },
-            None,
-        )
-        .await;
-    assert!(result.is_err(), "event_edges 外键失败必须让整笔写入失败");
-
-    let persisted = storage.get_event("$pdu_rollback:example.com").await.expect("get_event");
-    assert!(persisted.is_none(), "events 行不得在 event_edges 失败后残留（半写窗口）");
 }
 
 /// B11：`/search` 在客户端未显式传 `filter.types` 时，默认必须覆盖房间名与主题，

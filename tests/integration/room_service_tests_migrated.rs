@@ -1051,9 +1051,10 @@ async fn test_upgrade_transfers_every_listed_state_type() {
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     // Production wires the event writer through `GraphMetadataWriter`, which is
-    // what persists `event_edges`. The raw `EventStorage` writer does not, so
-    // every event would look like a DAG tip and `upgrade_room`'s join would
-    // appear to fork the creation chain — an artifact of the test harness.
+    // what persists `prev_events` (the DAG source of truth since STO-34a). The
+    // raw `EventStorage` writer does not, so every event would look like a DAG
+    // tip and `upgrade_room`'s join would appear to fork the creation chain —
+    // an artifact of the test harness.
     let room_service = create_room_service_with_finalizing_writer(&pool, cache.clone());
 
     // 每种类型都带同一个探针字段，用来证明复制的是「原房间那一条」而不是默认值。

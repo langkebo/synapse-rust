@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH referenced AS MATERIALIZED (\n                SELECT DISTINCT p.prev_id AS event_id\n                FROM events c\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(c.prev_events) = 'array' THEN c.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE c.room_id = $1\n            )\n            SELECT COUNT(*) AS \"count!\" FROM events e\n            WHERE e.room_id = $1\n              AND NOT EXISTS (SELECT 1 FROM referenced r WHERE r.event_id = e.event_id)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3981a76d05a6441a0b8d63cc57024c834e5c7520f8e64c8c2dacf1446a7660c3"
+}

@@ -31,7 +31,7 @@ FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
   AND c.relkind = 'r'
-  AND c.relname IN ('events', 'room_memberships', 'rooms', 'users', 'event_edges', 'audit_events')
+  AND c.relname IN ('events', 'room_memberships', 'rooms', 'users', 'audit_events')
 ORDER BY pg_total_relation_size(c.oid) DESC;
 
 \echo '== 3. events 行数与时间跨度（分区判据）=='

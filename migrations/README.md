@@ -269,12 +269,12 @@ v11 baseline 曾包含 `openclaw_connections` / `ai_conversations` / `ai_connect
 **危害不只是行数**：重复副本全是 `IF NOT EXISTS`，在"首次生效者决定 schema"的语义下
 整体空转，于是"文件写了多少"与"库里实际有什么"脱钩。去重时按"这段看着像复制体"
 直接删就会出事 —— 尾部那 3 份副本里**藏了主体没有的 10 个索引**
-（`idx_device_signatures_user_device`、`idx_event_edges_prev_room`、
+（`idx_device_signatures_user_device`、
 `idx_e2ee_audit_log_device`、`idx_push_queue_user_pending`、
 `idx_federation_queue_pending`、`idx_rooms_federated` 等）与 9 个约束 DO 块。
 
 **去重后的结构**：1 个 header + 主体（含 14 张扩展表）+ 尾部唯一一份"完整性约束与性能索引
-折入块"。**当前实测**：218 张表 / 342 个索引，表名、索引名**均无重复**（口径与
+折入块"。**当前实测**：224 张表 / 360 个索引，表名、索引名**均无重复**（口径与
 `tests/unit/migration_consistency_tests.rs::baseline_declares_each_object_exactly_once`
 的解析器一致：剥除 `--` 注释行后匹配 `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS`
 与 `CREATE TABLE [IF NOT EXISTS]`）。
@@ -285,7 +285,7 @@ v11 baseline 曾包含 `openclaw_connections` / `ai_conversations` / `ai_connect
 
 > 守卫：`tests/unit/migration_consistency_tests.rs::baseline_declares_each_object_exactly_once`
 > 逐行解析 `CREATE TABLE` / `CREATE [UNIQUE] INDEX` 名，断言无重复，并逐个断言
-> 10 个折入索引与 8 个折入约束仍存在（防止"下次去重把唯一定义一起删掉"）。
+> 10 个折入索引与 7 个折入约束仍存在（防止"下次去重把唯一定义一起删掉"）。
 
 ## v11 变更摘要 (2026-09-04) — 历史，v11 文件已从磁盘移除
 
@@ -312,7 +312,7 @@ v11 基线相对 v8/v10 的主要变更：
     （硬编码 1..11 白名单会拒绝 v12/v13 联邦加入）、`trg_prevent_audit_delete`
     （`audit_events` 的 DB 级 append-only 强制）。
   - **第二批（2026-09-16）**：剩余 20 项已由 baseline 尾部的"完整性约束与性能索引
-    折入块"提供 —— `fk_event_edges_prev`、`fk_events_redacted_by`、`fk_backup_keys_room`、
+    折入块"提供 —— `fk_events_redacted_by`、`fk_backup_keys_room`、
     `uq_backup_keys_room_session`、`ck_events_depth_nonneg`、`ck_events_not_before_nonneg`、
     `ck_room_memberships_valid`、`uq_device_keys_user_device_algorithm_keyid`，
     以及 10 个 P1/P2/P3 性能索引（清单见 `INDEXES.md`）。

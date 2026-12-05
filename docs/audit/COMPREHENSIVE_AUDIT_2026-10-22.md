@@ -229,7 +229,7 @@
 | 度量 | 真值 | 命令 / 来源 |
 |---|---|---|
 | 测试文件 | **408**（`.rs` **320**；unit **136** / integration **173** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
-| 基线索引定义 | **361** | 同上 |
+| 基线索引定义 | **360** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **993** / **995** / **136** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
 | clippy allow | **170 处 / 121 文件**（扫描 **1118** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
 | `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **538** 行 / **217** 文件；全仓 **1651** 行 / **393** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |

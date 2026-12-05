@@ -3975,3 +3975,20 @@ BASELINE_DYNAMIC=896
 #   ⚠️ 这 5 处都是 `sqlx::query_scalar::<_, T>(r"...")` 的**字面量** SQL（census 记作
 #   `literal`），并非真正动态拼接 ⇒ **收紧方向**：在 `sqlx_prepare.sh` 里补 `.sqlx`
 #   缓存后改回 `query_scalar!`，届时基线可回落到 103。
+
+# ── 2026-12-05 STO-34a（删除 `event_edges`，DAG 改读 `events.prev_events`）────────
+# 本批自身对生产动态 SQL **净 0**：仅把 `dag.rs` 的三条静态宏改成等价的静态宏；
+# 删除 `create.rs` 中写 `event_edges` 的 1 条静态宏 ⇒ static −1；
+# 删除两条依赖 `fk_event_edges_prev` 的回滚用例 ⇒ dynamic_test −2；
+# 新增 `db_tests::test_create_event_with_graph_with_prev_events` 的反向查询断言
+# （`prev_events @> jsonb_build_array($1)`，验证 GIN 读路径与旧表逐条一致）⇒ +1。
+#
+# 同时发现基线文件在基线提交 `9cf30f50d` 上已经漂移（在干净 worktree 实测）：
+#   production=52（登记 37）、test=897（登记 865）、static=1489（登记 1485）。
+# 该漂移不是本批引入的；本批按实测重新锚定（production 与基线一致，test 为
+# 897−2+1=896，static 为 1489−1=1488），并保留上面的历史记录。
+# 收紧方向不变：生产动态 SQL 仍应逐步静态化，不得借本次锚定增加新动态站点。
+BASELINE_DYNAMIC_PRODUCTION=52
+BASELINE_DYNAMIC_TEST_INFRA=896
+BASELINE_STATIC=1488
+BASELINE_DYNAMIC=948

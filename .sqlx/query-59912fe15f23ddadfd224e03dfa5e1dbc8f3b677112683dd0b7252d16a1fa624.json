@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            -- STO-32: 递归项加**深度上限**与**行数上限**。之前只有在最外层\n            -- `LIMIT $3`——递归 CTE 会先把可达子图整个算完再截断，深 DAG（或\n            -- 恶意构造的长链）会把整个闭包物化进内存。现在递归到\n            -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，\n            -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。\n            WITH RECURSIVE dag_walk AS (\n                SELECT p.prev_id AS event_id, 0 AS depth\n                FROM events e\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE e.event_id = ANY($1)\n                  AND p.prev_id <> ALL($2)\n\n                UNION\n\n                SELECT p.prev_id, dw.depth + 1\n                FROM dag_walk dw\n                INNER JOIN events e ON e.event_id = dw.event_id\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE p.prev_id <> ALL($2)\n                  AND dw.depth < $4\n            )\n            SELECT DISTINCT event_id AS \"event_id!\" FROM dag_walk\n            WHERE event_id <> ALL($1)\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "59912fe15f23ddadfd224e03dfa5e1dbc8f3b677112683dd0b7252d16a1fa624"
+}

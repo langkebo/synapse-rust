@@ -46,16 +46,11 @@ impl EventStorage {
         .await
     }
 
-    /// Single write path for the **13-column graph INSERT** shared by
-    /// [`Self::create_event_with_pdu`] and [`Self::create_outlier_event`].
+    /// Single write path for the **13-column graph INSERT**.
     ///
-    /// The two callers differ only in what happens *after* the row lands:
-    /// `create_event_with_pdu` appends the `event_edges` rows, while
-    /// `create_outlier_event` must not (its parents are FK-unresolvable).  The
-    /// INSERT text itself used to be duplicated verbatim in both bodies — the
-    /// outlier copy even carried a "keep this byte-identical so the `.sqlx`
-    /// cache entry is reused" comment.  That is a drift trap: edit one and not
-    /// the other and the two paths silently diverge.  One literal, one owner.
+    /// STO-34a 之后 `prev_events` / `auth_events` JSONB 是 DAG 的唯一保真源
+    /// （`event_edges` 已删除），因此本 INSERT 就是图写入的全部：事件行落库即
+    /// 完成，不再有"事件行 + 边"的半写窗口，也不需要外层事务。
     ///
     /// ⚠️ The SQL literal stays **inside** the `sqlx::query_as!` call below —
     /// never hoisted into a `let sql = r"…"` variable (§7 D-59 / R1): the macro
@@ -96,16 +91,12 @@ impl EventStorage {
     }
 
     /// Create an event with complete PDU graph fields: `depth` / `prev_events` /
-    /// `auth_events` in `events` **and** one `event_edges` row per parent.
+    /// `auth_events` in `events`.
     ///
-    /// This is the single graph write path — [`Self::create_event_with_graph`]
-    /// is the concrete-slice adapter that delegates here, so the two cannot
-    /// drift.  Writing the graph columns without the edges (this method's
-    /// former behaviour) left `event_edges` empty for every locally-created
-    /// event, and `get_forward_extremities_in_room` derives the room's tips
-    /// **solely** from that table: each local event then looked like a forward
-    /// extremity forever, corrupting `prev_events` growth and
-    /// `/get_missing_events`.
+    /// STO-34a 删除了 `event_edges`：`events.prev_events`（JSONB）是 DAG 邻接
+    /// 关系的唯一保真源，`get_forward_extremities_in_room` 与
+    /// `/get_missing_events` 直接读它。因此本方法只需一条 INSERT；事件行与图
+    /// 字段天然原子，不再需要"事件行 + 边"的本地事务外壳。
     ///
     /// Unlike [`create_event`] which writes SQL `NULL` for graph columns, this
     /// method persists whatever the caller supplied.  Callers must ensure the
@@ -115,15 +106,6 @@ impl EventStorage {
     /// ⚠️ 本方法**不**计算 `depth`/`prev_events`/`auth_events` — it is the
     /// caller's responsibility to populate `PduGraphFields` before calling.
     ///
-    /// P2-1 Optimization (2026-09-23):
-    /// - Combined two-step insert in single transaction (event row + edges)
-    /// - Uses unnest() to batch edge inserts in one round-trip
-    ///
-    /// ⚠️ 守卫必须写 `cardinality($2) > 0`，**不能**写 `$2 != '[]'`：`$2` 已被
-    /// `unnest($2::text[])` 定为 `text[]`，PG 会把 `'[]'` 当**数组字面量**解析并在
-    /// **prepare 阶段**就报 `22P02 malformed array literal: "[]"` —— 语句永远执行不了
-    /// （`8489b4079` 引入，2026-09-25 由 `test_create_event_with_graph_with_prev_events`
-    /// 抓出；`cardinality` 对 NULL 同样返回 NULL ⇒ 语义与原意一致）。
     pub async fn create_event_with_pdu(
         &self,
         params: CreateEventParams,
@@ -135,47 +117,17 @@ impl EventStorage {
 
         // 连接来源收敛成一个：宏的绑定实参属于调用点，SQL 必须写在调用处
         // （此前把静态 SQL 藏进 `let … = r"…"` 变量 —— §7 D-59 / R1）。
-        let mut owned_tx: Option<sqlx::Transaction<'_, sqlx::Postgres>> = None;
+        let mut owned;
         let conn: &mut sqlx::PgConnection = match tx {
             Some(tx) => &mut *tx,
             None => {
-                // 无调用方事务：事件行与其 DAG 边必须在**同一本地事务**里落库，
-                // 否则 `event_edges` 插入失败会留下孤立 `events` 行（B8）。这条
-                // 不变式与 `create_event_with_graph` 关掉的是同一个半写窗口。
-                let begun = self.pool.begin().await?;
-                &mut *owned_tx.insert(begun)
+                owned = self.pool.acquire().await?;
+                &mut owned
             }
         };
 
-        // P2-1: Insert event row first, then batch edge inserts in same txn
-        let event =
-            Self::insert_event_row_with_graph(conn, &params, pdu_graph.depth, &prev_events_json, &auth_events_json)
-                .await?;
-
-        // P2-1: Batch insert all prev_edges in a single round-trip using unnest().
-        // `None` is the "no graph metadata" shape (`create_event` territory):
-        // there is no parent list to record, so no edges are written for it.
-        let prev_events: &[String] = pdu_graph.prev_events.as_deref().unwrap_or(&[]);
-        if !prev_events.is_empty() {
-            sqlx::query!(
-                r#"
-                INSERT INTO event_edges (event_id, prev_event_id, is_state)
-                SELECT $1, unnest($2::text[]), false
-                WHERE cardinality($2) > 0
-                ON CONFLICT DO NOTHING
-                "#,
-                &params.event_id,
-                prev_events,
-            )
-            .execute(&mut *conn)
-            .await?;
-        }
-
-        if let Some(tx) = owned_tx {
-            tx.commit().await?;
-        }
-
-        Ok(event)
+        // STO-34a：图字段随事件行一次写入，单条 INSERT 自带原子性。
+        Self::insert_event_row_with_graph(conn, &params, pdu_graph.depth, &prev_events_json, &auth_events_json).await
     }
 
     /// Concrete-slice adapter over [`Self::create_event_with_pdu`].
@@ -184,7 +136,7 @@ impl EventStorage {
     /// transaction handler, backfill, room creation) hand over plain slices;
     /// this wraps them losslessly (`Some(..)`, never `None`, so the persisted
     /// `[]` / `0` shape is unchanged) and delegates, keeping one implementation
-    /// of "event row + `event_edges` in one local transaction".
+    /// of the graph write.
     ///
     /// ⚠️ 本方法**不**是 `create_event` 的后端：`create_event` 有自己的 INSERT
     /// （见文件顶部），两者对图列的处理**不同** —— `create_event` 写 SQL `NULL`，
@@ -217,23 +169,13 @@ impl EventStorage {
     ///
     /// The `events` row keeps the origin's graph columns verbatim
     /// (`depth` / `prev_events` / `auth_events`) so the PDU still projects as
-    /// [`PduCompleteness::Complete`] and can be signed, but **no `event_edges`
-    /// rows are written**: `event_edges.prev_event_id` has an FK to
-    /// `events(event_id)` (`fk_event_edges_prev`), which a parent we never
-    /// received cannot satisfy.
-    ///
-    /// ⚠️ 这**不是**对 [`Self::create_event_with_pdu`] 的放松：三条存储不变式
-    /// （`…_rolls_back_event_when_edges_insert_fails`）断言"父事件缺失 ⇒ 写入失败并
-    /// 回滚"，那条路径必须保持原样。outlier 是**另一种写入形状**，只由明确知道自己
-    /// 拿不到父事件的调用方选择（联邦入站邀请，且本机不托管该房间）。
+    /// [`PduCompleteness::Complete`] and can be signed. STO-34a 之后图字段随事件行
+    /// 一次写入，不再有"父事件外键"这道门槛；本方法保留为**语义**入口，供明确知道
+    /// 父事件不在本机（联邦入站邀请、本机不托管该房间）的调用方表达意图，实现与
+    /// [`Self::create_event_with_graph`] 完全相同。
     ///
     /// ⚠️ outlier 会被 [`Self::get_forward_extremities_in_room`] 当成 forward
-    /// extremity —— 该函数**只**从 `event_edges` 推导叶节点（取舍已在其文档注释中记录）。
-    ///
-    /// ⚠️ 本方法与 [`Self::create_event_with_pdu`] 共用**同一份** INSERT 字面量
-    /// （见 [`Self::insert_event_row_with_graph`]）；差异只在于本方法**不执行**后续的
-    /// `event_edges` 插入。共享一份字面量后，不再有"两处必须逐字节一致"的漂移风险，
-    /// 二者也自然复用同一个 `.sqlx` 离线条目（缓存以 `sha256(SQL)` 为键）。
+    /// extremity —— 该函数从 `events.prev_events` 推导叶节点（取舍已在其文档注释中记录）。
     pub async fn create_outlier_event(
         &self,
         params: CreateEventParams,
@@ -242,20 +184,7 @@ impl EventStorage {
         depth: i64,
         tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
     ) -> Result<RoomEvent, sqlx::Error> {
-        let prev_events_json = serde_json::to_value(prev_events).unwrap_or(serde_json::Value::Null);
-        let auth_events_json = serde_json::to_value(auth_events).unwrap_or(serde_json::Value::Null);
-
-        // 单条 INSERT 自带原子性，不需要 `create_event_with_pdu` 那层自有事务。
-        let mut owned;
-        let conn: &mut sqlx::PgConnection = match tx {
-            Some(tx) => &mut *tx,
-            None => {
-                owned = self.pool.acquire().await?;
-                &mut owned
-            }
-        };
-
-        Self::insert_event_row_with_graph(conn, &params, Some(depth), &prev_events_json, &auth_events_json).await
+        self.create_event_with_graph(params, prev_events, auth_events, depth, tx).await
     }
 
     /// See [`upsert_power_levels_event`].

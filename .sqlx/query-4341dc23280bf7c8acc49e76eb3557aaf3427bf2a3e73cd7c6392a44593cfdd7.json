@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH referenced AS MATERIALIZED (\n                SELECT DISTINCT p.prev_id AS event_id\n                FROM events c\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(c.prev_events) = 'array' THEN c.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE c.room_id = $1\n            )\n            SELECT e.event_id FROM events e\n            WHERE e.room_id = $1\n              AND NOT EXISTS (SELECT 1 FROM referenced r WHERE r.event_id = e.event_id)\n            ORDER BY e.origin_server_ts DESC NULLS LAST, e.stream_ordering DESC NULLS LAST, e.event_id DESC\n            LIMIT $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4341dc23280bf7c8acc49e76eb3557aaf3427bf2a3e73cd7c6392a44593cfdd7"
+}

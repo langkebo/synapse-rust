@@ -113,14 +113,12 @@ const REQUIRED_CONSTRAINTS: &[(&str, &str, ConstraintKind)] = &[
     ("rooms", "pk_rooms", ConstraintKind::PrimaryKey),
     ("events", "pk_events", ConstraintKind::PrimaryKey),
     ("room_memberships", "pk_room_memberships", ConstraintKind::PrimaryKey),
-    ("event_edges", "pk_event_edges", ConstraintKind::PrimaryKey),
     ("access_tokens", "pk_access_tokens", ConstraintKind::PrimaryKey),
     ("refresh_tokens", "pk_refresh_tokens", ConstraintKind::PrimaryKey),
     ("state_groups", "pk_state_groups", ConstraintKind::PrimaryKey),
     ("events", "fk_events_room", ConstraintKind::ForeignKey),
     ("room_memberships", "fk_room_memberships_user", ConstraintKind::ForeignKey),
     ("devices", "fk_devices_user", ConstraintKind::ForeignKey),
-    ("event_edges", "fk_event_edges_prev", ConstraintKind::ForeignKey),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -561,12 +559,12 @@ mod integrity_violation_tests {
         assert!(monitor.verify_data_integrity().await.unwrap().findings.is_empty());
 
         // ① 主键缺失 ⇒ 该表可能出现重复行。
-        // 用 `event_edges`：它的主键没有入向外键（实测 inbound FK = 0）⇒ 能直接 DROP；
+        // 用 `room_memberships`：它的主键没有入向外键（实测 inbound FK = 0）⇒ 能直接 DROP；
         // `rooms`/`users` 的主键被二十多个外键依赖（2BP01），不适合做"删了就构造出违规"的探针。
-        sqlx::query("ALTER TABLE event_edges DROP CONSTRAINT pk_event_edges")
+        sqlx::query("ALTER TABLE room_memberships DROP CONSTRAINT pk_room_memberships")
             .execute(&pool)
             .await
-            .expect("drop pk_event_edges");
+            .expect("drop pk_room_memberships");
         // ② 外键缺失 ⇒ 可能出现孤儿行（旧实现扫的正是这条关系）
         sqlx::query("ALTER TABLE events DROP CONSTRAINT fk_events_room").execute(&pool).await.expect("drop fk");
         // ③ NOT VALID 的 CHECK ⇒ PG 对既有行不校验
@@ -594,7 +592,7 @@ mod integrity_violation_tests {
             report.findings
         );
         assert!(
-            report.findings.iter().any(|f| f.subject == "event_edges.pk_event_edges"),
+            report.findings.iter().any(|f| f.subject == "room_memberships.pk_room_memberships"),
             "subject 必须指向被删的约束: {:?}",
             report.findings
         );
@@ -615,7 +613,7 @@ mod integrity_violation_tests {
             .execute(&pool)
             .await
             .expect("drop check");
-        sqlx::query("ALTER TABLE event_edges ADD CONSTRAINT pk_event_edges PRIMARY KEY (event_id, prev_event_id)")
+        sqlx::query("ALTER TABLE room_memberships ADD CONSTRAINT pk_room_memberships PRIMARY KEY (id)")
             .execute(&pool)
             .await
             .expect("restore pk");

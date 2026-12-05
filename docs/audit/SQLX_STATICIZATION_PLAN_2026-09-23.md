@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1454
+SQLX_CACHE_ENTRIES=1453
+<!-- 2026-12-06（STO-34a 删除 event_edges）: SQLX_CACHE_ENTRIES 1454 → 1453（净 −1）：
+     `create_event_with_pdu` 不再写 `event_edges`（删 1 条 INSERT 宏），`dag.rs` 三条
+     `event_edges` 查询改写为 `events.prev_events`（旧 3 条删除、新 3 条新增，命名不同）。
+     按 `scripts/ci/sqlx_prepare.sh` 的磁盘实测同步。 -->
 <!-- 2026-12-05（生产区静态化 9ddd1eee3）: SQLX_CACHE_ENTRIES 1448 → 1454（净 +6）：
      `src/server` 的 `reltuples` 估算、`feature_flags` 计数、`push_notification` 两条
      更新、`relations/read` 的 `exists` 共 5 条字面量动态查询改用宏，新增 5 条缓存；

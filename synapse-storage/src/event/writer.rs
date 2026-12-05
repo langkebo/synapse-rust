@@ -30,8 +30,8 @@ pub trait EventWriter: Send + Sync {
     ) -> Result<RoomEvent, sqlx::Error>;
 
     /// Graph-aware event creation with complete PDU graph fields — persists
-    /// `depth` / `prev_events` / `auth_events` **and** the matching
-    /// `event_edges` rows.
+    /// `depth` / `prev_events` / `auth_events` (the JSONB columns are the DAG's
+    /// single source of truth since STO-34a).
     ///
     /// See [`create_event_with_pdu`].
     async fn create_event_with_pdu(
@@ -83,8 +83,9 @@ pub trait EventWriter: Send + Sync {
     ) -> Result<RoomEvent, sqlx::Error>;
 
     /// See [`create_outlier_event`]: keeps the origin's graph columns verbatim
-    /// but writes **no** `event_edges` rows, for events whose parents this
-    /// server does not hold (inbound federation invite to an unhosted room).
+    /// for events whose parents this server does not hold (inbound federation
+    /// invite to an unhosted room). Since STO-34a it shares the same write path
+    /// as [`Self::create_event_with_pdu`]; the method name still expresses intent.
     // reason: `create_outlier_event` 是协议/存储字段的直传签名：参数逐个来自调用点，打包成结构体只会把同一份字段列表抄两遍
     #[allow(clippy::too_many_arguments)]
     async fn create_outlier_event(

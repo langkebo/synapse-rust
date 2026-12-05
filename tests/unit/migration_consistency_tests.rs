@@ -168,7 +168,7 @@ fn baseline_declares_each_object_exactly_once() {
     for index in [
         "idx_device_signatures_user_device",
         "idx_device_signatures_target",
-        "idx_event_edges_prev_room",
+        "idx_events_prev_events_gin",
         "idx_e2ee_audit_log_device",
         "idx_e2ee_audit_log_room_event",
         "idx_push_queue_user_pending",
@@ -184,7 +184,6 @@ fn baseline_declares_each_object_exactly_once() {
 
     for constraint in [
         "ck_room_memberships_valid",
-        "fk_event_edges_prev",
         "fk_events_redacted_by",
         "uq_device_keys_user_device_algorithm_keyid",
         "ck_events_depth_nonneg",

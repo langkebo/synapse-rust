@@ -1847,13 +1847,9 @@ CREATE TABLE IF NOT EXISTS federation_cache (
     created_ts BIGINT NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS event_edges (
-    event_id TEXT NOT NULL,
-    prev_event_id TEXT NOT NULL,
-    is_state BOOLEAN NOT NULL DEFAULT FALSE,
-    CONSTRAINT pk_event_edges PRIMARY KEY (event_id, prev_event_id),
-    CONSTRAINT fk_event_edges_event FOREIGN KEY (event_id) REFERENCES events(event_id) ON DELETE CASCADE
-);
+-- STO-34a：`event_edges` 已删除。DAG 邻接关系以 `events.prev_events`（JSONB，
+-- 保真源，保留原始数组顺序）为唯一来源，反向查询由 `idx_events_prev_events_gin` 服务。
+-- 旧库残留的表由文件尾部「废弃表清理」段的 `DROP TABLE IF EXISTS event_edges` 收敛。
 
 
 -- ============================================================================
@@ -3833,8 +3829,6 @@ CREATE INDEX IF NOT EXISTS idx_federation_queue_dest_status ON federation_queue(
 CREATE INDEX IF NOT EXISTS idx_federation_signing_keys_server_created ON federation_signing_keys(server_name, created_ts DESC);
 CREATE INDEX IF NOT EXISTS idx_federation_signing_keys_key_id ON federation_signing_keys(key_id);
 CREATE INDEX IF NOT EXISTS idx_federation_cache_expiry ON federation_cache(expiry_ts);
-CREATE INDEX IF NOT EXISTS idx_event_edges_prev ON event_edges(prev_event_id);
-
 -- Filters
 CREATE INDEX IF NOT EXISTS idx_filters_user ON filters(user_id);
 CREATE INDEX IF NOT EXISTS idx_filters_filter_id ON filters(filter_id);
@@ -5477,10 +5471,6 @@ CREATE INDEX IF NOT EXISTS idx_device_lists_stream_user
 --   /keys/query 热点查询 WHERE user_id = ? AND device_id = ?
 --   当前全表扫，在大型 homeserver 上可累积数十万行
 --
--- P1-3: event_edges prev_event_id FK
---   不引用 events(event_id)，无法保证 DAG 完整性
---   孤儿 prev_event_id 可破坏事件图遍历
---
 
 -- ============================================================
 -- P1-1: device_signatures 索引（联邦热点）
@@ -5561,79 +5551,12 @@ ALTER TABLE events VALIDATE CONSTRAINT ck_events_event_id_format;
 ALTER TABLE room_memberships VALIDATE CONSTRAINT ck_room_memberships_valid;
 
 -- ============================================================
--- P1-3: event_edges prev_event_id FK
+-- STO-34a: event_edges 已删除
 -- ============================================================
--- ⚠️ 动作必须是 CASCADE，**不能**是 SET NULL：`event_edges.prev_event_id` 是
--- `NOT NULL`（见本文件 `CREATE TABLE event_edges`），而 `ON DELETE SET NULL` 在删除被引用的
--- 父事件时会把该列置 NULL ⇒ 立刻 23502，于是任何"删事件 / 删房间"的路径都会失败。
--- 实测（2026-09-28，D-89）：
---   `DELETE /_synapse/admin/v1/rooms/{room_id}`（管理员删房间）**恒 500**，服务端日志：
---   `null value in column "prev_event_id" of relation "event_edges" violates not-null constraint`
---   —— `RoomStorage::delete_room` 批量删 events 的第一步就撞上这条 FK。
--- 语义上 CASCADE 也是对的：`event_edges` 是**派生**的 DAG 边，节点不存在时边没有意义；
--- 与同表 `fk_event_edges_event`（`event_id` 侧）的 CASCADE 语义一致。
--- （P1 审计当初选 SET NULL 是想"宽容已存在的孤儿 prev_event_id"，但 FK 校验照样会拒绝孤儿；
--- 要宽容孤儿应当用 `NOT VALID`，而不是把 NOT NULL 列置空。）
+-- DAG 邻接关系以 `events.prev_events`（JSONB，保真源）为唯一来源；反向查询由
+-- `idx_events_prev_events_gin`（GIN）服务。旧库中的 `event_edges` 由文件尾部
+-- 「废弃表清理」段的 `DROP TABLE IF EXISTS event_edges` 收敛。
 --
--- 重放语义：本文件会被 `scripts/init_test_public_schema.sh` 逐个**重放**（不经过 sqlx 的
--- applied-migrations 表），所以必须能把旧定义换成新定义，而不是只写 `IF NOT EXISTS … ADD`
--- （那样已有库会永远留着旧动作）。但**无条件** DROP+ADD 的代价是：每次重放都对
--- `event_edges`（最大的表之一）做一次全表扫描，并在 DROP 与 ADD 之间留下无约束窗口
--- （STO-10）。现在的做法是：先读已有定义的删除动作与目标表，只有"确实需要换定义"时才
--- 重建；重建也拆成 `ADD … NOT VALID`（瞬时、不扫表）+ 单独 `VALIDATE`（`ShareUpdateExclusiveLock`，
--- 不挡读写）。已经正确的库重放时这两步都不会执行。
---
--- 表名一律用 current_schema() 显式限定，绝不依赖 search_path —— public 中若
--- 残留同名表，未限定的 REFERENCES 会静默绑定到 public 副本。
--- 事故背景见 20260831070000_room_summary_members_fk_not_deferred.sql 头部。
-DO $$
-DECLARE
-    edges_tbl         text := format('%I.%I', current_schema(), 'event_edges');
-    events_tbl        text := format('%I.%I', current_schema(), 'events');
-    edges_reg         regclass := to_regclass(edges_tbl);
-    events_reg        regclass := to_regclass(events_tbl);
-    existing_deltype  "char";
-    existing_refid    oid;
-    existing_valid    boolean;
-BEGIN
-    IF edges_reg IS NULL OR events_reg IS NULL THEN
-        RAISE NOTICE 'event_edges/events not present in schema %, skipping P1-3', current_schema();
-        RETURN;
-    END IF;
-
-    SELECT c.confdeltype, c.confrelid, c.convalidated
-      INTO existing_deltype, existing_refid, existing_valid
-      FROM pg_constraint c
-     WHERE c.conname = 'fk_event_edges_prev'
-       AND c.conrelid = edges_reg;
-
-    -- 定义已经正确（删除动作 = CASCADE，且指向本 schema 的 events）：只补验证状态，
-    -- 不再 DROP/ADD。`confdeltype = 'c'` 即 ON DELETE CASCADE。
-    IF existing_deltype = 'c' AND existing_refid = events_reg THEN
-        IF existing_valid IS NOT TRUE THEN
-            EXECUTE format('ALTER TABLE %s VALIDATE CONSTRAINT fk_event_edges_prev', edges_tbl);
-        END IF;
-        RETURN;
-    END IF;
-
-    -- 旧定义（SET NULL / NO ACTION 等）或缺失：换定义。先 DROP，再以 NOT VALID 添加
-    -- —— `ADD CONSTRAINT` 持 AccessExclusiveLock 但**不扫表**，锁窗口≈0；既有的违规行由
-    -- 紧随其后的 VALIDATE 在 ShareUpdateExclusiveLock 下校验（不挡读写）。
-    -- VALIDATE 失败说明库里确有孤儿 prev_event_id：那是真实数据缺陷，应让迁移如实失败。
-    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS fk_event_edges_prev', edges_tbl);
-    EXECUTE format(
-        'ALTER TABLE %s ADD CONSTRAINT fk_event_edges_prev '
-        'FOREIGN KEY (prev_event_id) REFERENCES %I.events(event_id) ON DELETE CASCADE NOT VALID',
-        edges_tbl,
-        current_schema()
-    );
-    EXECUTE format('ALTER TABLE %s VALIDATE CONSTRAINT fk_event_edges_prev', edges_tbl);
-END $$;
-
--- 补充索引（向后遍历事件图：给定 prev_event_id 找所有后续 event）
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_event_edges_prev_room
-    ON event_edges(prev_event_id, event_id);
-
 -- ============================================================
 -- P1-4: events.redacted_by FK（bonus：同一表的 self-referential FK）
 -- ============================================================
@@ -5889,6 +5812,11 @@ CREATE INDEX IF NOT EXISTS idx_widgets_user_id ON widgets(user_id);
 -- 故用部分索引（与既有 idx_events_redacts 同构），避免在 21 个索引之上再加一棵全量 btree。
 CREATE INDEX IF NOT EXISTS idx_events_redacted_by ON events(redacted_by) WHERE redacted_by IS NOT NULL;
 
+-- STO-34a：`events.prev_events` 是 DAG 的保真源（含原始数组顺序）。反向查询
+-- （`prev_events @> jsonb_build_array($1)`）由这条 GIN 索引服务；它取代了被删除的
+-- `event_edges` 关系表与 `idx_event_edges_prev*`。
+CREATE INDEX IF NOT EXISTS idx_events_prev_events_gin ON events USING GIN (prev_events jsonb_path_ops);
+
 -- 2026-10-14: MSC/上游 20273 —— appservice 的 `url` 允许为 NULL（"无推送端点"）。
 --
 -- 上面的 `CREATE TABLE IF NOT EXISTS application_services` 只对**新库**生效；
@@ -5990,6 +5918,7 @@ CREATE INDEX IF NOT EXISTS idx_room_sticky_events_room_revision
 --   | `room_state_events`           | 0 | 7 | 2 | D-100（该表没有读者，`copy_room_state` 是唯一写入者） |
 --   | `leak_alerts`                 | 0 | 10 | 4 | 零引用 |
 --   | `push_devices`                | 0 | 14 | 3 | 零引用（代码实际使用单数表 `push_device`） |
+--   | `event_edges`                 | - | 3 | 2 | STO-34a（与 `events.prev_events` 重复；DAG 改以 JSONB 为唯一来源） |
 --
 -- 删除前取证（唯一恢复路径，落在**仓库之外**）：
 --   `…/hu_ts/backups/pre-drop-evidence-2026-10-15/<表名>.dump`（`pg_dump -Fc`，逐表）
@@ -6003,6 +5932,9 @@ DROP TABLE IF EXISTS device_lists_outbound_pokes;
 DROP TABLE IF EXISTS room_state_events;
 DROP TABLE IF EXISTS leak_alerts;
 DROP TABLE IF EXISTS push_devices;
+-- STO-34a：`event_edges` 只覆盖 prev、无 auth 边，且无 ordinal ⇒ 无法保真重建
+-- `events.prev_events` 的顺序。删除关系表，DAG 以 JSONB 为唯一来源。
+DROP TABLE IF EXISTS event_edges;
 
 -- ------------------------------------------------------------
 -- 账本表（schema_migrations）的口径收敛（2026-10-15，方案 B5.4）

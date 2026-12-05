@@ -293,7 +293,8 @@ impl MessagingService {
     }
 
     /// Like `create_event` but also persists the PDU's DAG metadata
-    /// (`prev_events`, `auth_events`, `depth`) and populates `event_edges`.
+    /// (`prev_events`, `auth_events`, `depth`) — the JSONB columns are the DAG's
+    /// single source of truth.
     /// Used by the inbound federation transaction handler so that
     /// `/get_missing_events` can walk the DAG and outbound backfill has the
     /// graph data it needs.
@@ -399,9 +400,9 @@ impl MessagingService {
         Ok(event)
     }
 
-    /// Like [`Self::create_event_with_graph`] but writes **no** `event_edges`
-    /// rows — for a PDU whose `prev_events` point at parents this server does not
-    /// hold (see [`synapse_storage::EventStorage::create_outlier_event`]).
+    /// Like [`Self::create_event_with_graph`] but expresses the outlier case —
+    /// a PDU whose `prev_events` point at parents this server does not hold
+    /// (see [`synapse_storage::EventStorage::create_outlier_event`]).
     ///
     /// Same post-write bookkeeping: the cache invalidation and resolved-state
     /// record maintenance run for the same reason they do on the graph path, and

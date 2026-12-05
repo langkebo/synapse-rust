@@ -28,7 +28,7 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=361
+BASELINE_INDEXES=360
 INDEXES_DOC_ROWS=136
 
 <!-- doc-metrics:end -->
@@ -173,8 +173,7 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | events | idx_events_room_stream_ordering_not_redacted | room_id, stream_ordering DESC | 否 | 未删除事件流序号查询（Partial） |
 | events | idx_events_friend_room | sender, room_id, origin_server_ts DESC | 否 | 好友房间事件查询（Partial） |
 | events | idx_events_friend_list | room_id, state_key, origin_server_ts DESC | 否 | 好友列表事件查询（Partial，W5 分片） |
-| ~~events~~ | ~~idx_events_prev_event_id~~ | — | — | **不存在**：`events` 无 `prev_event_id` 列（只有 `prev_events` / `prev_state_events`）；`20260904010000` 实际建的是下一行的 `event_edges.idx_event_edges_prev_room` |
-| event_edges | idx_event_edges_prev_room | prev_event_id, event_id | 否 | 按前驱事件+事件查找房间路径（P1 审计新增，`20260904010000`） |
+| events | idx_events_prev_events_gin | prev_events（GIN `jsonb_path_ops`） | 否 | 反向 DAG 查询：`prev_events @> jsonb_build_array(event_id)`（STO-34a，取代 `event_edges`） |
 | event_relations | idx_event_relations_unique | event_id, relation_type, sender | UNIQUE | 事件关系唯一约束 |
 | event_relations | idx_event_relations_room_event | room_id, relates_to_event_id, relation_type | 否 | 按房间和关联事件查询关系 |
 | event_relations | idx_event_relations_sender | sender, relation_type | 否 | 按发送者和关系类型查询 |
