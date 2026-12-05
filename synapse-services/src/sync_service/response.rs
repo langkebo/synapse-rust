@@ -81,6 +81,8 @@ impl SyncService {
             is_incremental,
             self.performance.sync_max_initial_rooms,
         );
+        let initial_rooms_omitted =
+            SyncService::initial_rooms_omitted(room_ids.len(), rooms_to_include.len(), is_incremental);
         let changed_members_by_room = if is_incremental && lazy_load_members {
             changed_members_by_room
                 .into_iter()
@@ -297,7 +299,7 @@ impl SyncService {
 
         let device_list_changes = self.build_device_list_changes(user_id, &device_lists).await?;
 
-        Ok(json!({
+        let body = json!({
             "next_batch": SyncToken {
                 stream_id,
                 room_id: None,
@@ -319,7 +321,17 @@ impl SyncService {
             "device_unused_fallback_key_types": device_unused_fallback_key_types,
             "key_rotation_needed": key_rotation_needed,
             "device_list_changes": device_list_changes
-        }))
+        });
+        Ok(SyncService::with_initial_rooms_omitted(body, initial_rooms_omitted))
+    }
+
+    /// BUS-01：把初始同步的省略计数写进 namespaced 扩展字段。
+    /// 计数为 0 时不写，保持标准响应最小化。
+    pub(crate) fn with_initial_rooms_omitted(mut body: serde_json::Value, omitted: usize) -> serde_json::Value {
+        if omitted > 0 {
+            body["org.synapse_rust.sync.initial_rooms_omitted"] = serde_json::json!(omitted);
+        }
+        body
     }
 
     async fn build_device_one_time_keys_count(&self, user_id: &str, device_id: Option<&str>) -> ApiResult<Value> {
@@ -846,6 +858,17 @@ mod tests {
             redacts: None,
             unsigned: None,
         }
+    }
+
+    #[test]
+    fn initial_rooms_omitted_is_surfaced_only_when_nonzero() {
+        let body = json!({ "rooms": { "join": {} } });
+
+        let with_omitted = SyncService::with_initial_rooms_omitted(body.clone(), 7);
+        assert_eq!(with_omitted["org.synapse_rust.sync.initial_rooms_omitted"], 7);
+
+        let without = SyncService::with_initial_rooms_omitted(body, 0);
+        assert!(without.get("org.synapse_rust.sync.initial_rooms_omitted").is_none());
     }
 
     // ── event_to_json ────────────────────────────────────────────────

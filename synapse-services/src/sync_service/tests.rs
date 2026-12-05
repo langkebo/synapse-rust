@@ -886,6 +886,13 @@ fn test_ordered_room_ids_preserves_membership_order() {
 }
 
 #[test]
+fn test_initial_rooms_omitted_counts_only_initial_truncation() {
+    assert_eq!(SyncService::initial_rooms_omitted(10, 3, false), 7);
+    assert_eq!(SyncService::initial_rooms_omitted(3, 3, false), 0);
+    assert_eq!(SyncService::initial_rooms_omitted(10, 3, true), 0, "增量同步不受上限影响");
+}
+
+#[test]
 fn test_filter_sync_rooms_respects_room_lists() {
     let memberships = vec![
         UserRoomMembership { room_id: "!keep:localhost".to_string(), membership: "join".to_string() },
