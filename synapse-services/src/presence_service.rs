@@ -69,6 +69,11 @@ struct FederationOutbound {
     server_name: String,
 }
 
+/// BUS-14: presence 联邦广播的并发上限。presence 是低价值高频率信号，
+/// 并发过高会把出站连接抢走（登录/消息同步更需要）；8 足以让常见规模的
+/// 订阅者集合在一个 RTT 量级内发完。
+const PRESENCE_FEDERATION_CONCURRENCY: usize = 8;
+
 impl PresenceService {
     /// See [`new`].
     pub fn new(storage: Arc<dyn PresenceStoreApi>) -> Self {
@@ -220,15 +225,38 @@ impl PresenceService {
             }
         });
 
-        // Broadcast EDU to each remote server via federation
+        // BUS-14: 原先这里是 `for destination in remote_servers { ...await }` ——
+        // N 个远端服务器**串行**发，每个都可能慢；配合下面 `set_presence_batch` 对
+        // 每个用户再串行调用一次，整体是 O(users × servers) 的串行网络往返，全部压在
+        // 调用者的请求路径上。改为**有上限的并发**（`PRESENCE_FEDERATION_CONCURRENCY`），
+        // 既把墙钟时间从「求和」压到「约等于最慢的几个」，也避免一次性打爆出站连接。
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(PRESENCE_FEDERATION_CONCURRENCY));
+        let mut tasks = tokio::task::JoinSet::new();
         for destination in remote_servers {
-            if let Err(e) = broadcaster.broadcast_edu(&destination, &presence_edu, &server_name).await {
-                tracing::warn!(
-                    destination = %destination,
-                    user_id = %user_id,
-                    error = %e,
-                    "Failed to broadcast presence EDU to federation peer"
-                );
+            let permit = match semaphore.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => break,
+            };
+            let broadcaster = broadcaster.clone();
+            let presence_edu = presence_edu.clone();
+            let server_name = server_name.clone();
+            let user_id_owned = user_id.to_string();
+            tasks.spawn(async move {
+                let _permit = permit;
+                if let Err(e) = broadcaster.broadcast_edu(&destination, &presence_edu, &server_name).await {
+                    tracing::warn!(
+                        destination = %destination,
+                        user_id = %user_id_owned,
+                        error = %e,
+                        "Failed to broadcast presence EDU to federation peer"
+                    );
+                }
+            });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            // panic 已被 JoinSet 捕获成 `Err`：单点任务崩掉不应影响其余广播。
+            if joined.is_err() {
+                tracing::warn!(user_id = %user_id, "presence federation broadcast task failed");
             }
         }
     }
