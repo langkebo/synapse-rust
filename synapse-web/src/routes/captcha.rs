@@ -1,8 +1,8 @@
+use crate::routes::MatrixJson;
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixQuery;
-use crate::routes::MatrixJson;
 use crate::routes::{AdminUser, AppState};
-use axum::{extract::State, http::HeaderMap, response::IntoResponse, Json};
+use axum::{Json, extract::State, http::HeaderMap, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use synapse_common::error::ApiError;
 use synapse_services::captcha_service::{SendCaptchaRequest, VerifyCaptchaRequest};
@@ -121,7 +121,9 @@ pub async fn get_captcha_status(
     Ok(Json(serde_json::json!({
         "captcha_id": captcha.captcha_id,
         "captcha_type": captcha.captcha_type,
-        "target": captcha.target,
+        // WEB-27: this route is public; only a masked hint of where the code
+        // went is returned, never the full email address / phone number.
+        "target": mask_captcha_target(&captcha.target),
         "status": captcha.status,
         "attempt_count": captcha.attempt_count,
         "max_attempts": captcha.max_attempts,
@@ -136,6 +138,24 @@ pub async fn get_captcha_status(
 pub struct CaptchaIdQuery {
     /// The `captcha_id` field.
     pub captcha_id: String,
+}
+
+/// WEB-27: mask an email/phone target for the public status endpoint.
+///
+/// Email keeps the first two localpart characters and the domain
+/// (`al***@example.com`); a phone number keeps its last four digits
+/// (`***1234`); anything too short collapses to `***`.
+fn mask_captcha_target(target: &str) -> String {
+    if let Some((local, domain)) = target.split_once('@') {
+        let visible: String = local.chars().take(2).collect();
+        return format!("{visible}***@{domain}");
+    }
+    let chars: Vec<char> = target.chars().collect();
+    if chars.len() <= 4 {
+        return "***".to_string();
+    }
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("***{tail}")
 }
 
 /// See [`cleanup_expired`].
@@ -169,4 +189,16 @@ pub fn create_captcha_router(state: &AppState) -> axum::Router<AppState> {
         ));
 
     public_routes.merge(admin_routes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_captcha_target;
+
+    #[test]
+    fn masks_email_and_phone_targets() {
+        assert_eq!(mask_captcha_target("alice@example.com"), "al***@example.com");
+        assert_eq!(mask_captcha_target("+8613812345678"), "***5678");
+        assert_eq!(mask_captcha_target("123"), "***");
+    }
 }

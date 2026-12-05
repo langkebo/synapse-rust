@@ -178,8 +178,8 @@ pub(crate) struct StateRecord<'a> {
 /// Locks are shared process-wide (both write seams go through this helper) and
 /// stored weakly, so the map does not retain a lock per room forever.
 fn room_maintenance_lock(room_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: LazyLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
+    type RoomLocks = Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>;
+    static LOCKS: LazyLock<RoomLocks> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
     let mut locks = LOCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(existing) = locks.get(room_id).and_then(Weak::upgrade) {

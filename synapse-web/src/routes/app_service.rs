@@ -2,19 +2,19 @@ use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use axum::{
+    Json, Router,
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{any, delete, get, post, put},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::routes::MatrixJson;
 use crate::routes::extractors::UserId;
 use crate::routes::response_helpers::{created_json_from, empty_json, json_from, json_vec_from, require_found};
 use crate::routes::validators::validate_as_id;
-use crate::routes::MatrixJson;
 use crate::routes::{AdminUser, AppState, AuthenticatedUser};
 use synapse_common::ApiError;
 use synapse_services::application_service::{ApplicationService, UpdateApplicationServiceRequest};
@@ -443,7 +443,9 @@ pub async fn proxy_to_as(
     let bearer_token =
         auth_header.strip_prefix("Bearer ").ok_or_else(|| ApiError::missing_token("Invalid authorization format"))?;
 
-    if bearer_token != service.hs_token {
+    // WEB-25: `hs_token` is a shared secret; compare without early exit so the
+    // matching-prefix length is not observable through response timing.
+    if !synapse_common::crypto::constant_time_eq(bearer_token.as_bytes(), service.hs_token.as_bytes()) {
         return Err(ApiError::unknown_token("Invalid HS token"));
     }
 

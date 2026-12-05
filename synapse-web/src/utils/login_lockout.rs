@@ -150,6 +150,17 @@ fn lockout_exempt(config: &synapse_common::config::Config, ip: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// WEB-18: canonicalise the per-username bucket key.
+///
+/// The bucket used the raw identifier, so `Alice`, `ALICE` and ` alice ` were
+/// three independent budgets and an attacker could pick a variant per attempt.
+/// Registration restricts localparts to `^[a-z0-9._=\-]{1,255}$`, and MXID /
+/// email identifiers are case-insensitive in practice, so ASCII lowercasing
+/// (plus trimming) is safe and closes the variant bypass.
+fn lockout_username(username: &str) -> String {
+    username.trim().to_ascii_lowercase()
+}
+
 /// Check if the user is locked out due to too many failed login attempts.
 ///
 /// Failure behavior when Redis is unavailable depends on
@@ -199,7 +210,7 @@ pub(crate) async fn check_login_lockout(
         ));
     }
     let per_pair_threshold = config.security.login_failure_lockout_threshold;
-    let key = format!("login_fail:{ip}:{username}");
+    let key = format!("login_fail:{ip}:{}", lockout_username(username));
     // 计数器窗口 = 配置的锁定时长，且**只在该键创建时安装**（见
     // `CacheManager::increment_counter`）：窗口不随重试顺延，否则攻击者只要在
     // 到期前再试一次就能把受害者的账号永久锁死。
@@ -289,7 +300,7 @@ pub(crate) async fn record_login_failure(
     // 的缺陷（builder 默认 2 小时），实际效果是「失败一次就锁 2 小时且可被无限续期」。
     let ttl = config.security.login_lockout_duration_seconds;
 
-    let key = format!("login_fail:{ip}:{username}");
+    let key = format!("login_fail:{ip}:{}", lockout_username(username));
     let count = cache.increment_counter(&key, ttl).await;
     if count == u64::from(config.security.login_failure_lockout_threshold) {
         tracing::warn!(
@@ -318,7 +329,7 @@ pub(crate) async fn clear_login_failures(cache: &synapse_cache::CacheManager, ip
     if !cache.is_redis_enabled() {
         return;
     }
-    let key = format!("login_fail:{ip}:{username}");
+    let key = format!("login_fail:{ip}:{}", lockout_username(username));
     cache.delete(&key).await;
 }
 
@@ -582,6 +593,28 @@ mod lockout_degradation_tests {
         assert!(
             check_login_lockout(&cache, &config, ip, username).await.is_ok(),
             "窗口从首次失败起算，持续重试不得把它无限顺延"
+        );
+    }
+
+    /// WEB-18: identifier variants must share one bucket, otherwise an attacker
+    /// gets a fresh budget per spelling (`Alice` / `ALICE` / ` alice `).
+    #[tokio::test]
+    async fn lockout_bucket_ignores_username_case_and_whitespace_variants() {
+        let cache = cache_with_unreachable_redis();
+        let mut config = fail_closed_config();
+        config.security.login_failure_lockout_threshold = 2;
+        let ip = "203.0.113.40";
+
+        record_login_failure(&cache, &config, ip, "Alice").await;
+        record_login_failure(&cache, &config, ip, " ALICE ").await;
+
+        assert!(
+            check_login_lockout(&cache, &config, ip, " alice ").await.is_err(),
+            "case/whitespace variants of the same identifier must share the lockout budget"
+        );
+        assert!(
+            check_login_lockout(&cache, &config, ip, "alice").await.is_err(),
+            "the canonical spelling must be locked as well"
         );
     }
 }

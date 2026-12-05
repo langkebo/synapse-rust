@@ -6,8 +6,8 @@ use crate::current_timestamp_millis;
 // （password-hash 0.6 改用"自动生成盐 / 原始字节盐"）。
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use base64::{
-    engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
     Engine as _,
+    engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
 };
 use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;
@@ -18,6 +18,23 @@ use sha2::{Digest, Sha256};
 use crate::argon2_config::Argon2Config;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// WEB-25: constant-time equality for shared secrets.
+///
+/// A plain `==` on strings short-circuits at the first differing byte, which
+/// leaks the matching-prefix length through timing. This compares every byte of
+/// equal-length inputs; unequal lengths return `false` immediately (length is
+/// not the secret).
+pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
 
 /// Hashes a password asynchronously.
 pub fn hash_password(password: &str) -> Result<String, String> {
@@ -461,6 +478,14 @@ pub fn generate_signing_key() -> (String, String) {
 mod tests {
     use super::*;
     use crate::argon2_config::Argon2Config;
+
+    #[test]
+    fn constant_time_eq_matches_and_rejects() {
+        assert!(constant_time_eq(b"correct-horse", b"correct-horse"));
+        assert!(!constant_time_eq(b"correct-horse", b"correct-horsf"));
+        assert!(!constant_time_eq(b"short", b"longer-secret"));
+        assert!(constant_time_eq(b"", b""));
+    }
 
     #[test]
     fn test_hash_password_and_verify() {

@@ -1,5 +1,5 @@
 use super::auth_compat::{
-    request_email_verification_with_submit_path, session_client_secret, RequestEmailTokenBody, RequestTokenPurpose,
+    RequestEmailTokenBody, RequestTokenPurpose, request_email_verification_with_submit_path, session_client_secret,
 };
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixPath;
@@ -14,9 +14,9 @@ use axum::{
     response::IntoResponse,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
-use synapse_common::current_timestamp_millis;
+use serde_json::{Value, json};
 use synapse_common::ApiError;
+use synapse_common::current_timestamp_millis;
 use synapse_services::uia_service::UiaService;
 
 /// See [`whoami`].
@@ -426,11 +426,7 @@ pub(crate) async fn change_password_uia(
             // foreign token could keep a session alive.
             let logout_devices = body.logout_devices.unwrap_or(true);
             let device_for = |target: &str| -> Option<&str> {
-                if auth_user.user_id.as_deref() == Some(target) {
-                    auth_user.device_id.as_deref()
-                } else {
-                    None
-                }
+                if auth_user.user_id.as_deref() == Some(target) { auth_user.device_id.as_deref() } else { None }
             };
 
             // Pre-flight: `claim_used_token` below physically deletes the
@@ -480,7 +476,9 @@ pub(crate) async fn change_password_uia(
                         error = %e,
                         "Failed to claim verification token"
                     );
-                    ApiError::database("Database error: Failed to claim verification token".to_string())
+                    // WEB-24: the internal step name stays in the server log; the
+                    // client only sees the generic database error.
+                    ApiError::database("Database error".to_string())
                 })?
                 .ok_or_else(|| {
                     ApiError::bad_request(
@@ -734,7 +732,8 @@ pub(crate) async fn add_threepid(
                 error = %e,
                 "Failed to claim verification token"
             );
-            ApiError::database("Database error: Failed to claim verification token".to_string())
+            // WEB-24: internal step name only in the log, not in the response.
+            ApiError::database("Database error".to_string())
         })?
         .ok_or_else(|| {
             ApiError::bad_request("Verification session is invalid, expired, or has not been submitted".to_string())
@@ -794,7 +793,8 @@ pub(crate) async fn add_threepid(
                 error = %e,
                 "Failed to add threepid"
             );
-            ApiError::database("Database error: Failed to add threepid".to_string())
+            // WEB-24: internal step name only in the log, not in the response.
+            ApiError::database("Database error".to_string())
         })?;
 
     if rows_affected == 0 {
@@ -1001,7 +1001,7 @@ mod rc_profile_limit_tests {
 // ============================================================================
 #[cfg(test)]
 mod spec_body_field_tests {
-    use super::{reject_unsupported_account_erasure, ChangePasswordBody, DeactivateAccountBody};
+    use super::{ChangePasswordBody, DeactivateAccountBody, reject_unsupported_account_erasure};
 
     /// `logout_devices` is a top-level body field, defaulting to true.
     #[test]
