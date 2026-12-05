@@ -167,74 +167,86 @@ impl MembershipService {
         let join_content =
             self.admit_membership_event(room_id, &event_id, user_id, user_id, join_content, true).await?;
 
-        // A.2: bind the membership write and the summary refresh in one
-        // transaction so a partial failure cannot leave a member row without
-        // its summary refresh (or vice versa). Without a DB pool (test_mocks)
-        // we fall back to the previous auto-commit behaviour.
-        let mut tx = match self.db_pool.as_ref() {
-            Some(pool) => Some(
-                pool.begin().await.map_err(|e| ApiError::internal_with_cause("Failed to begin join transaction", e))?,
-            ),
-            None => None,
-        };
+        // A.2 / BUS-03: the membership projection, the summary refresh **and**
+        // the authoritative `m.room.member` state event must land in one
+        // transaction. Committing the projection first and writing the event
+        // afterwards left a "ghost member" if the event write failed: the user
+        // was in `room_memberships` but no state event justified it. Without a
+        // DB pool (test_mocks) we fall back to auto-commit for every write.
+        let join_event = {
+            let mut tx = match self.db_pool.as_ref() {
+                Some(pool) => Some(
+                    pool.begin()
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to begin join transaction", e))?,
+                ),
+                None => None,
+            };
 
-        self.member_storage
-            .add_member(room_id, user_id, "join", None, None, None, tx.as_mut())
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to join room", e))?;
-
-        self.room_storage
-            .increment_member_count(room_id, tx.as_mut())
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to update member count", e))?;
-
-        // I-01: keep the `room_summary_members` projection in sync with the
-        // authoritative `room_memberships` row. Inside the same transaction
-        // when a pool is available; best-effort for pool-less test setups.
-        let summary_request = synapse_storage::room_summary::CreateSummaryMemberRequest {
-            room_id: room_id.to_string(),
-            user_id: user_id.to_string(),
-            display_name: None,
-            avatar_url: None,
-            membership: "join".to_string(),
-            is_hero: None,
-            last_active_ts: None,
-        };
-        if let Some(tx) = tx.as_mut() {
-            self.room_summary_service
-                .add_member_in_tx(summary_request, tx)
+            self.member_storage
+                .add_member(room_id, user_id, "join", None, None, None, tx.as_mut())
                 .await
-                .map_err(|e| ApiError::internal_with_context("Failed to update room summary on join", &e))?;
-        } else if let Err(e) = self.room_summary_service.add_member(summary_request).await {
-            ::tracing::warn!(
-                room_id = %room_id,
-                user_id = %user_id,
-                error = %e,
-                "Failed to update room summary member on join (no shared tx — best effort)"
-            );
-        }
+                .map_err(|e| ApiError::internal_with_cause("Failed to join room", e))?;
 
-        if let Some(tx) = tx {
-            tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit join transaction", e))?;
-        }
+            self.room_storage
+                .increment_member_count(room_id, tx.as_mut())
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to update member count", e))?;
 
-        let join_event = self
-            .event_writer
-            .create_event(
-                CreateEventParams {
-                    event_id,
-                    room_id: room_id.to_string(),
-                    user_id: user_id.to_string(),
-                    event_type: "m.room.member".to_string(),
-                    content: join_content,
-                    state_key: Some(user_id.to_string()),
-                    origin_server_ts: current_timestamp_millis(),
-                    redacts: None,
-                },
-                None,
-            )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member join event", e))?;
+            // I-01: keep the `room_summary_members` projection in sync with the
+            // authoritative `room_memberships` row. Inside the same transaction
+            // when a pool is available; best-effort for pool-less test setups.
+            let summary_request = synapse_storage::room_summary::CreateSummaryMemberRequest {
+                room_id: room_id.to_string(),
+                user_id: user_id.to_string(),
+                display_name: None,
+                avatar_url: None,
+                membership: "join".to_string(),
+                is_hero: None,
+                last_active_ts: None,
+            };
+            if let Some(tx) = tx.as_mut() {
+                self.room_summary_service
+                    .add_member_in_tx(summary_request, tx)
+                    .await
+                    .map_err(|e| ApiError::internal_with_context("Failed to update room summary on join", &e))?;
+            } else if let Err(e) = self.room_summary_service.add_member(summary_request).await {
+                ::tracing::warn!(
+                    room_id = %room_id,
+                    user_id = %user_id,
+                    error = %e,
+                    "Failed to update room summary member on join (no shared tx — best effort)"
+                );
+            }
+
+            let join_event = self
+                .event_writer
+                .create_event(
+                    CreateEventParams {
+                        event_id,
+                        room_id: room_id.to_string(),
+                        user_id: user_id.to_string(),
+                        event_type: "m.room.member".to_string(),
+                        content: join_content,
+                        state_key: Some(user_id.to_string()),
+                        origin_server_ts: current_timestamp_millis(),
+                        redacts: None,
+                    },
+                    tx.as_mut(),
+                )
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member join event", e))?;
+
+            if let Some(tx) = tx {
+                tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit join transaction", e))?;
+            }
+
+            join_event
+        };
+
+        // The row is only visible after the commit above, so post-commit
+        // decorators run here — the same contract `MessagesService` follows.
+        self.event_writer.on_event_committed(&join_event).await;
 
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
@@ -307,56 +319,64 @@ impl MembershipService {
             .admit_membership_event(room_id, &event_id, user_id, user_id, json!({ "membership": "leave" }), true)
             .await?;
 
-        // A.2: bind the membership write and the summary refresh in one
-        // transaction so a partial failure cannot leave a stale membership row
-        // with an unrefreshed summary (or vice versa). Without a DB pool
-        // (test_mocks) we fall back to the previous auto-commit behaviour.
-        let mut tx = match self.db_pool.as_ref() {
-            Some(pool) => Some(
-                pool.begin()
+        // A.2 / BUS-03: the membership write, the summary refresh and the
+        // `m.room.member` state event share one transaction so a partial
+        // failure cannot leave a stale membership row (or a member without a
+        // state event). Without a DB pool (test_mocks) every write auto-commits.
+        let leave_event = {
+            let mut tx = match self.db_pool.as_ref() {
+                Some(pool) => Some(
+                    pool.begin()
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to begin leave transaction", e))?,
+                ),
+                None => None,
+            };
+
+            self.member_storage
+                .remove_member(room_id, user_id, tx.as_mut())
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to leave room", e))?;
+
+            if existing_member.as_ref().is_some_and(|member| member.membership == "join") {
+                self.room_storage
+                    .decrement_member_count(room_id, tx.as_mut())
                     .await
-                    .map_err(|e| ApiError::internal_with_cause("Failed to begin leave transaction", e))?,
-            ),
-            None => None,
+                    .map_err(|e| ApiError::internal_with_cause("Failed to update member count", e))?;
+            }
+
+            // I-01: drop the summary projection row in the same transaction so a
+            // departed member cannot keep the room visible in `/summaries`.
+            self.remove_summary_member_projection(room_id, user_id, tx.as_mut()).await?;
+
+            let leave_event = self
+                .event_writer
+                .create_event(
+                    CreateEventParams {
+                        event_id,
+                        room_id: room_id.to_string(),
+                        user_id: user_id.to_string(),
+                        event_type: "m.room.member".to_string(),
+                        content: leave_content,
+                        state_key: Some(user_id.to_string()),
+                        origin_server_ts: current_timestamp_millis(),
+                        redacts: None,
+                    },
+                    tx.as_mut(),
+                )
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member leave event", e))?;
+
+            if let Some(tx) = tx {
+                tx.commit()
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to commit leave transaction", e))?;
+            }
+
+            leave_event
         };
 
-        self.member_storage
-            .remove_member(room_id, user_id, tx.as_mut())
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to leave room", e))?;
-
-        if existing_member.as_ref().is_some_and(|member| member.membership == "join") {
-            self.room_storage
-                .decrement_member_count(room_id, tx.as_mut())
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to update member count", e))?;
-        }
-
-        // I-01: drop the summary projection row in the same transaction so a
-        // departed member cannot keep the room visible in `/summaries`.
-        self.remove_summary_member_projection(room_id, user_id, tx.as_mut()).await?;
-
-        if let Some(tx) = tx {
-            tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit leave transaction", e))?;
-        }
-
-        let leave_event = self
-            .event_writer
-            .create_event(
-                CreateEventParams {
-                    event_id,
-                    room_id: room_id.to_string(),
-                    user_id: user_id.to_string(),
-                    event_type: "m.room.member".to_string(),
-                    content: leave_content,
-                    state_key: Some(user_id.to_string()),
-                    origin_server_ts: current_timestamp_millis(),
-                    redacts: None,
-                },
-                None,
-            )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member leave event", e))?;
+        self.event_writer.on_event_committed(&leave_event).await;
 
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
@@ -613,11 +633,9 @@ impl MembershipService {
         // I-01: remove the summary projection inside the same transaction.
         self.remove_summary_member_projection(room_id, user_id, Some(&mut tx)).await?;
 
-        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit leave+forget transaction", e))?;
-
-        // Best-effort post-commit work — same as leave_room. Failures
-        // here are logged but not surfaced to the client; the
-        // authoritative state is in the DB.
+        // BUS-03: the authoritative leave event joins the same transaction, so
+        // a failure to persist it rolls the membership change back instead of
+        // leaving a forgotten member with no `m.room.member` event.
         let leave_event = self
             .event_writer
             .create_event(
@@ -631,10 +649,17 @@ impl MembershipService {
                     origin_server_ts: current_timestamp_millis(),
                     redacts: None,
                 },
-                None,
+                Some(&mut tx),
             )
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member leave event", e))?;
+
+        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit leave+forget transaction", e))?;
+
+        // Best-effort post-commit work — same as leave_room. Failures
+        // here are logged but not surfaced to the client; the
+        // authoritative state is in the DB.
+        self.event_writer.on_event_committed(&leave_event).await;
 
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
@@ -698,3 +723,7 @@ impl MembershipService {
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "actions_db_tests.rs"]
+mod db_tests;

@@ -67,6 +67,19 @@ pub trait PresenceStoreApi: Send + Sync {
         &self,
         user_ids: &[String],
     ) -> Result<HashMap<String, super::PresenceSnapshot>, sqlx::Error>;
+
+    /// See [`get_presence_snapshots_for_room_members`].
+    ///
+    /// BUS-12: bounded member→presence view for sliding sync. Stores that do
+    /// not track room memberships (in-memory test doubles) fall back to an
+    /// empty set; the caller always re-adds its own snapshot.
+    async fn get_presence_snapshots_for_room_members(
+        &self,
+        _room_ids: &[String],
+        _limit: i64,
+    ) -> Result<Vec<super::PresenceSnapshot>, sqlx::Error> {
+        Ok(Vec::new())
+    }
 }
 
 // ── Delegation impl for Postgres PresenceStorage ─────────────────────
@@ -135,5 +148,13 @@ impl PresenceStoreApi for super::PresenceStorage {
         user_ids: &[String],
     ) -> Result<HashMap<String, super::PresenceSnapshot>, sqlx::Error> {
         self.get_presence_snapshots(user_ids).await
+    }
+
+    async fn get_presence_snapshots_for_room_members(
+        &self,
+        room_ids: &[String],
+        limit: i64,
+    ) -> Result<Vec<super::PresenceSnapshot>, sqlx::Error> {
+        self.get_presence_snapshots_for_room_members(room_ids, limit).await
     }
 }

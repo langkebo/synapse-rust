@@ -252,7 +252,7 @@ async fn test_aggregate_annotations_groups_by_body() {
     }
 
     let agg = storage
-        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to)
+        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to, 0, 1000)
         .await
         .expect("aggregate_annotations should succeed");
 
@@ -306,7 +306,7 @@ async fn test_aggregate_annotations_excludes_non_annotations() {
     storage.create_relation(ref_params).await.unwrap();
 
     let agg = storage
-        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to)
+        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to, 0, 1000)
         .await
         .expect("aggregate_annotations should succeed");
 
@@ -314,6 +314,78 @@ async fn test_aggregate_annotations_excludes_non_annotations() {
     assert_eq!(agg.len(), 1);
     assert_eq!(agg[0].count, 1);
     assert_eq!(agg[0].relation_type, "m.annotation");
+
+    cleanup_relations(&pool, &suffix).await;
+    ensure_test_room(&pool, &format!("!room_{suffix}:example.com")).await;
+}
+
+/// BUS-07：聚合是计数面，必须套用与未读数一致的 history-visibility 下界，
+/// 否则调用方看不到的历史上的表情仍会被统计进结果。
+#[tokio::test]
+async fn test_aggregate_annotations_respects_visibility_floor() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    cleanup_relations(&pool, &suffix).await;
+    ensure_test_room(&pool, &format!("!room_{suffix}:example.com")).await;
+
+    let storage = RelationsStorage::new(&pool);
+    let relates_to = format!("$related_{suffix}:localhost");
+
+    for (i, (body, ts)) in [("old", 100_i64), ("new", 200_i64)].into_iter().enumerate() {
+        let params = CreateRelationParams {
+            room_id: format!("!room_{suffix}:example.com"),
+            event_id: format!("$annot_ts_{suffix}_{i}:localhost"),
+            relates_to_event_id: relates_to.clone(),
+            relation_type: "m.annotation".to_string(),
+            sender: format!("@user_ts_{i}_{suffix}:example.com"),
+            origin_server_ts: ts,
+            content: json!({"body": body}),
+        };
+        storage.create_relation(params).await.unwrap();
+    }
+
+    let agg = storage
+        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to, 150, 1000)
+        .await
+        .expect("aggregate_annotations should succeed");
+
+    assert_eq!(agg.len(), 1, "annotations below the visibility floor must be dropped");
+    assert_eq!(agg[0].key.as_deref(), Some("new"));
+
+    cleanup_relations(&pool, &suffix).await;
+    ensure_test_room(&pool, &format!("!room_{suffix}:example.com")).await;
+}
+
+/// BUS-07：不同 key 的数量必须有上限，避免大量不同表情把单次请求放大成无界结果。
+#[tokio::test]
+async fn test_aggregate_annotations_respects_key_limit() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    cleanup_relations(&pool, &suffix).await;
+    ensure_test_room(&pool, &format!("!room_{suffix}:example.com")).await;
+
+    let storage = RelationsStorage::new(&pool);
+    let relates_to = format!("$related_{suffix}:localhost");
+
+    for i in 0..3 {
+        let params = CreateRelationParams {
+            room_id: format!("!room_{suffix}:example.com"),
+            event_id: format!("$annot_limit_{suffix}_{i}:localhost"),
+            relates_to_event_id: relates_to.clone(),
+            relation_type: "m.annotation".to_string(),
+            sender: format!("@user_limit_{i}_{suffix}:example.com"),
+            origin_server_ts: current_timestamp_millis(),
+            content: json!({"body": format!("key-{i}")}),
+        };
+        storage.create_relation(params).await.unwrap();
+    }
+
+    let agg = storage
+        .aggregate_annotations(&format!("!room_{suffix}:example.com"), &relates_to, 0, 2)
+        .await
+        .expect("aggregate_annotations should succeed");
+
+    assert_eq!(agg.len(), 2, "distinct annotation keys must be capped by the limit");
 
     cleanup_relations(&pool, &suffix).await;
     ensure_test_room(&pool, &format!("!room_{suffix}:example.com")).await;

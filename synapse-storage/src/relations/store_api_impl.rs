@@ -47,8 +47,10 @@ impl RelationsStoreApi for RelationsStorage {
         &self,
         room_id: &str,
         relates_to_event_id: &str,
+        visible_from_ts: i64,
+        limit: i64,
     ) -> Result<Vec<AggregationResult>, sqlx::Error> {
-        self.aggregate_annotations(room_id, relates_to_event_id).await
+        self.aggregate_annotations(room_id, relates_to_event_id, visible_from_ts, limit).await
     }
 
     async fn redact_relation(&self, room_id: &str, event_id: &str) -> Result<(), sqlx::Error> {

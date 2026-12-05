@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            UPDATE modules SET is_enabled = $2\n            WHERE module_name = $1\n            RETURNING id, module_name, module_type, version, description,\n                is_enabled AS \"is_enabled!\", priority AS \"priority!\", config,\n                created_ts, updated_ts, last_executed_ts, execution_count, error_count, last_error\n            ",
+  "query": "\n            UPDATE modules SET is_enabled = $2, updated_ts = $3 -- STO-35\n            WHERE module_name = $1\n            RETURNING id, module_name, module_type, version, description,\n                is_enabled AS \"is_enabled!\", priority AS \"priority!\", config,\n                created_ts, updated_ts, last_executed_ts, execution_count, error_count, last_error\n            ",
   "describe": {
     "columns": [
       {
@@ -77,7 +77,8 @@
     "parameters": {
       "Left": [
         "Text",
-        "Bool"
+        "Bool",
+        "Int8"
       ]
     },
     "nullable": [
@@ -97,5 +98,5 @@
       true
     ]
   },
-  "hash": "c14b9aaa5ca89ad37cde24271a97decf327e59a57de87759dffd75791a72a748"
+  "hash": "a57d4d8953df9592b39e654a3c3564c16776c73d2919e911300318329581fc6f"
 }

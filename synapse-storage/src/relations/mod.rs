@@ -194,6 +194,8 @@ pub trait RelationsStoreApi: Send + Sync {
         &self,
         room_id: &str,
         relates_to_event_id: &str,
+        visible_from_ts: i64,
+        limit: i64,
     ) -> Result<Vec<AggregationResult>, sqlx::Error>;
     /// See [`redact_relation`].
     async fn redact_relation(&self, room_id: &str, event_id: &str) -> Result<(), sqlx::Error>;

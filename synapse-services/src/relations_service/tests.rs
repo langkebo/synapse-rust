@@ -311,7 +311,7 @@ async fn annotation_exists_returns_false_when_not_present() {
 #[tokio::test]
 async fn get_aggregations_returns_empty_for_no_annotations() {
     let svc = test_service();
-    let agg = svc.get_aggregations("!r:example.com", "$event:example.com").await.unwrap();
+    let agg = svc.get_aggregations("!r:example.com", "@alice:example.com", "$event:example.com").await.unwrap();
     assert!(agg.chunk.is_empty());
 }
 
@@ -331,7 +331,7 @@ async fn get_aggregations_groups_annotations() {
         .await
         .unwrap();
 
-    let agg = svc.get_aggregations("!r:example.com", "$original:example.com").await.unwrap();
+    let agg = svc.get_aggregations("!r:example.com", "@alice:example.com", "$original:example.com").await.unwrap();
     assert_eq!(agg.chunk.len(), 2); // 👍 and 👎
     assert!(agg.chunk.iter().any(|a| a.key.as_deref() == Some("👍") && a.count == 2));
     assert!(agg.chunk.iter().any(|a| a.key.as_deref() == Some("👎") && a.count == 1));

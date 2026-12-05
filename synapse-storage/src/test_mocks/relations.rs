@@ -212,6 +212,8 @@ impl RelationsStoreApi for InMemoryRelationsStore {
         &self,
         room_id: &str,
         relates_to_event_id: &str,
+        visible_from_ts: i64,
+        limit: i64,
     ) -> Result<Vec<AggregationResult>, sqlx::Error> {
         use std::collections::HashMap;
         let rels = self.relations.read().await;
@@ -221,6 +223,7 @@ impl RelationsStoreApi for InMemoryRelationsStore {
                 && r.relates_to_event_id == relates_to_event_id
                 && r.relation_type == "m.annotation"
                 && !r.is_redacted
+                && (visible_from_ts == 0 || r.origin_server_ts >= visible_from_ts)
             {
                 let key = r.content.get("body").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let entry = map.entry(key.clone().unwrap_or_default()).or_insert((0, None));
@@ -238,6 +241,7 @@ impl RelationsStoreApi for InMemoryRelationsStore {
             })
             .collect();
         results.sort_by(|a, b| b.count.cmp(&a.count));
+        results.truncate(usize::try_from(limit.max(0)).unwrap_or(usize::MAX));
         Ok(results)
     }
 

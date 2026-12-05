@@ -707,6 +707,46 @@ impl PresenceStorage {
 
         Ok(map)
     }
+
+    /// Presence snapshots for the **joined** members of `room_ids`, bounded by
+    /// `limit` distinct users.
+    ///
+    /// BUS-12: the sliding-sync presence extension used to first materialise
+    /// every `room_memberships` row for every room in the response and only
+    /// then look presence up. A large account could therefore pull the whole
+    /// member table into memory on each sync. The join, the de-duplication and
+    /// the cap all happen in SQL here, so one request loads at most `limit`
+    /// presence rows and never a single membership row.
+    pub async fn get_presence_snapshots_for_room_members(
+        &self,
+        room_ids: &[String],
+        limit: i64,
+    ) -> Result<Vec<PresenceSnapshot>, sqlx::Error> {
+        if room_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        sqlx::query_as!(
+            PresenceSnapshot,
+            r#"
+            SELECT DISTINCT ON (m.user_id)
+                   m.user_id,
+                   p.presence as "presence!",
+                   p.status_msg,
+                   p.last_active_ts
+            FROM room_memberships m
+            JOIN presence p ON p.user_id = m.user_id
+            WHERE m.room_id = ANY($1)
+              AND m.membership = 'join'
+            ORDER BY m.user_id
+            LIMIT $2
+            "#,
+            room_ids,
+            limit,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -1522,6 +1562,71 @@ mod db_tests {
         assert_eq!(snapshots2.get(&user_a).unwrap().status_msg.as_deref(), Some("A"));
         assert_eq!(snapshots2.get(&user_b).unwrap().presence, "away");
 
+        cleanup_presence_data(&pool, &suffix).await;
+    }
+
+    // ================================================================
+    // get_presence_snapshots_for_room_members (BUS-12)
+    // ================================================================
+
+    #[tokio::test]
+    async fn test_get_presence_snapshots_for_room_members_is_bounded() {
+        let (_isolated, pool) = test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let user_a = format!("@pres_room_a_{suffix}:localhost");
+        let user_b = format!("@pres_room_b_{suffix}:localhost");
+        let room_id = format!("!pres_room_{suffix}:localhost");
+        cleanup_presence_data(&pool, &suffix).await;
+        ensure_test_user(&pool, &user_a).await;
+        ensure_test_user(&pool, &user_b).await;
+
+        sqlx::query(
+            "INSERT INTO rooms (room_id, room_version, is_public, creator, created_ts) \
+             VALUES ($1, '10', false, $2, 1) ON CONFLICT DO NOTHING",
+        )
+        .bind(&room_id)
+        .bind(&user_a)
+        .execute(pool.as_ref())
+        .await
+        .expect("create test room");
+        for user in [&user_a, &user_b] {
+            sqlx::query(
+                "INSERT INTO room_memberships (room_id, user_id, membership, joined_ts, updated_ts) \
+                 VALUES ($1, $2, 'join', 1, 1) ON CONFLICT DO NOTHING",
+            )
+            .bind(&room_id)
+            .bind(user)
+            .execute(pool.as_ref())
+            .await
+            .expect("seed membership");
+        }
+
+        let storage = PresenceStorage::new(pool.clone(), test_cache());
+        storage.set_presence(&user_a, "online", Some("Hi")).await.expect("set_presence a");
+        storage.set_presence(&user_b, "unavailable", None).await.expect("set_presence b");
+
+        // Both joined members come back through the single SQL join.
+        let snapshots = storage
+            .get_presence_snapshots_for_room_members(std::slice::from_ref(&room_id), 10)
+            .await
+            .expect("bounded member snapshots");
+        assert_eq!(snapshots.len(), 2);
+        let a = snapshots.iter().find(|s| s.user_id == user_a).expect("user_a snapshot");
+        assert_eq!(a.presence, "online");
+        assert_eq!(a.status_msg.as_deref(), Some("Hi"));
+        let b = snapshots.iter().find(|s| s.user_id == user_b).expect("user_b snapshot");
+        assert_eq!(b.presence, "unavailable");
+
+        // `limit` bounds the number of distinct users pushed into one response.
+        let capped = storage
+            .get_presence_snapshots_for_room_members(std::slice::from_ref(&room_id), 1)
+            .await
+            .expect("bounded member snapshots");
+        assert_eq!(capped.len(), 1, "the member-presence join must honour the limit");
+
+        let _ =
+            sqlx::query("DELETE FROM room_memberships WHERE room_id = $1").bind(&room_id).execute(pool.as_ref()).await;
+        let _ = sqlx::query("DELETE FROM rooms WHERE room_id = $1").bind(&room_id).execute(pool.as_ref()).await;
         cleanup_presence_data(&pool, &suffix).await;
     }
 }

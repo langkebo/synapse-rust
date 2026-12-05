@@ -16,7 +16,7 @@
 1588 synapse-storage/src/thread/storage.rs
 1583 synapse-storage/src/room/mod.rs
 1573 synapse-services/src/builtin_oidc_provider.rs
-1557 synapse-storage/src/presence/mod.rs
+1632 synapse-storage/src/presence/mod.rs
 1538 synapse-storage/src/captcha.rs
 1521 synapse-storage/src/federation_blacklist.rs
 1512 synapse-storage/src/test_mocks/event.rs
@@ -130,7 +130,7 @@
 812 synapse-services/src/room/messaging/messages.rs
 809 synapse-e2ee/src/device_keys/service.rs
 808 synapse-services/src/invite_blocklist_service.rs
-801 synapse-services/src/sliding_sync_service/extensions.rs
+822 synapse-services/src/sliding_sync_service/extensions.rs
 800 synapse-services/src/room/lifecycle/create.rs
 794 synapse-common/src/validation.rs
 772 synapse-common/src/redaction.rs
@@ -148,7 +148,7 @@
 711 synapse-storage/src/event/reader.rs
 710 synapse-services/src/room/state_record.rs
 703 synapse-storage/src/saml/repository.rs
-700 synapse-services/src/room/membership/actions.rs
+729 synapse-services/src/room/membership/actions.rs
 699 synapse-storage/src/test_mocks/member.rs
 697 synapse-web/src/routes/admin/room/management.rs
 693 synapse-services/src/account_data_service.rs
@@ -179,7 +179,7 @@
 622 synapse-federation/src/event_auth/chain.rs
 619 synapse-storage/src/device/db_tests.rs
 615 synapse-services/src/presence_service.rs
-614 synapse-services/src/relations_service.rs
+630 synapse-services/src/relations_service.rs
 612 synapse-services/src/external_service_integration.rs
 608 synapse-services/src/room/summary/service.rs
 604 synapse-e2ee/src/cross_signing/storage.rs

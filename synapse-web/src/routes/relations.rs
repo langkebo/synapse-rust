@@ -432,7 +432,7 @@ async fn get_aggregations(
 
     tracing::debug!("Getting aggregations for event {} in room {}", event_id, room_id);
 
-    let response = ctx.relations_service.get_aggregations(&room_id, &event_id).await?;
+    let response = ctx.relations_service.get_aggregations(&room_id, &auth_user.user_id, &event_id).await?;
     let total = response.chunk.len();
     let chunk: Vec<AggregationItem> = response.chunk.into_iter().skip(offset).take(limit).collect();
     let next_batch = (offset + chunk.len() < total).then(|| (offset + chunk.len()).to_string());

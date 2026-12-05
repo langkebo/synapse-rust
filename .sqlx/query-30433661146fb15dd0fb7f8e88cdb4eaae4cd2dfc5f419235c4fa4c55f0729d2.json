@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT job_name AS \"job_name!\", job_type AS \"job_type!\", description, table_name, column_name,\n                   status AS \"status!\", progress AS \"progress!\", total_items AS \"total_items!\",\n                   processed_items AS \"processed_items!\", created_ts, started_ts, completed_ts, updated_ts,\n                   error_message, retry_count AS \"retry_count!\", max_retries AS \"max_retries!\",\n                   batch_size AS \"batch_size!\", sleep_ms AS \"sleep_ms!\", depends_on, metadata\n            FROM background_updates\n            WHERE ($2::BIGINT IS NULL AND $3::TEXT IS NULL)\n               OR created_ts < $2\n               OR (created_ts = $2 AND job_name < $3)\n            ORDER BY created_ts DESC, job_name DESC\n            LIMIT $1\n            ",
+  "query": "\n            SELECT job_name AS \"job_name!\", job_type AS \"job_type!\", description, table_name, column_name,\n                   status AS \"status!\", progress AS \"progress!\", total_items AS \"total_items!\",\n                   processed_items AS \"processed_items!\", created_ts, started_ts, completed_ts, updated_ts,\n                   error_message, retry_count AS \"retry_count!\", max_retries AS \"max_retries!\",\n                   batch_size AS \"batch_size!\", sleep_ms AS \"sleep_ms!\", depends_on, metadata\n            FROM background_updates\n            -- STO-18: created_ts 可空，`< $2` 对 NULL 求值为 NULL ⇒ 翻页整批跳过。\n            WHERE ($2::BIGINT IS NULL AND $3::TEXT IS NULL)\n               OR COALESCE(created_ts, 0) < $2\n               OR (COALESCE(created_ts, 0) = $2 AND job_name < $3)\n            ORDER BY COALESCE(created_ts, 0) DESC, job_name DESC\n            LIMIT $1\n            ",
   "describe": {
     "columns": [
       {
@@ -134,5 +134,5 @@
       true
     ]
   },
-  "hash": "699173129bdde5dca97e90d3302b6614388afecf25ca7c0a5fab844e55a1e68e"
+  "hash": "30433661146fb15dd0fb7f8e88cdb4eaae4cd2dfc5f419235c4fa4c55f0729d2"
 }

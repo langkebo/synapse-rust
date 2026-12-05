@@ -48,6 +48,13 @@ const EXTENSION_DEDUP_CACHE_TTL_SECS: u64 = 30 * 60;
 /// 会话 + 一次跨实例路由故障恢复窗口。
 const E2EE_STATE_CACHE_TTL_SECS: u64 = 60 * 60;
 
+/// BUS-12: 单个 Sliding Sync 响应最多为 presence 扩展加载的不同用户数。
+///
+/// 上限在 SQL 侧生效（`get_presence_snapshots_for_room_members` 的 `LIMIT`），
+/// 因此大账号同步时不会再整表加载成员关系。presence 是尽力而为的扩展：
+/// 超限用户不下发比拖垮请求更可接受。
+const MAX_PRESENCE_TARGETS: i64 = 500;
+
 /// MSC3575 account_data 扩展载荷格式：事件数组 `[{type, content}]`。
 ///
 /// storage 层（`get_global_account_data` / `get_room_account_data`）返回的是
@@ -202,21 +209,35 @@ impl SlidingSyncService {
             let room_ids: Vec<String> =
                 rooms_response.as_object().map(|obj| obj.keys().cloned().collect()).unwrap_or_default();
 
-            let mut all_members = std::collections::HashSet::new();
-            all_members.insert(user_id.to_string());
-
-            if let Ok(batch) = self.member_storage.get_members_batch(&room_ids, "join").await {
-                for members in batch.values() {
-                    for member in members {
-                        all_members.insert(member.user_id.clone());
-                    }
+            // BUS-12: resolve the member→presence join **in SQL** and cap it.
+            // The previous version materialised every joined member row of every
+            // room in the response before asking for presence, so one sync from a
+            // large account could pull the whole membership set into memory. The
+            // cap is applied to distinct users; presence is best-effort, so a
+            // truncated set is an acceptable trade-off (the caller's own snapshot
+            // is always included below).
+            let mut snapshots: std::collections::HashMap<String, _> = match self
+                .presence_storage
+                .get_presence_snapshots_for_room_members(&room_ids, MAX_PRESENCE_TARGETS)
+                .await
+            {
+                Ok(rows) => rows.into_iter().map(|snapshot| (snapshot.user_id.clone(), snapshot)).collect(),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        room_count = room_ids.len(),
+                        "Failed to load room-member presence snapshots"
+                    );
+                    std::collections::HashMap::new()
                 }
-            }
-
-            let member_list: Vec<String> = all_members.into_iter().collect();
+            };
             // SS-07: 需要 last_active_ts 计算真实的 last_active_ago，
             // 因此走 get_presence_snapshots 而非丢弃时间戳的 get_presences。
-            let snapshots = self.presence_storage.get_presence_snapshots(&member_list).await?;
+            if !snapshots.contains_key(user_id) {
+                if let Ok(own) = self.presence_storage.get_presence_snapshots(&[user_id.to_string()]).await {
+                    snapshots.extend(own);
+                }
+            }
             let now_ts = synapse_common::current_timestamp_millis();
             let (presence_events, canonical_events) = Self::build_presence_events(&snapshots, now_ts);
 

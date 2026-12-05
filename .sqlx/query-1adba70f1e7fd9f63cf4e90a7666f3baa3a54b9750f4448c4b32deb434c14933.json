@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO thread_replies (\n                room_id, thread_id, event_id, root_event_id, sender,\n                in_reply_to_event_id, content, origin_server_ts, created_ts\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n            RETURNING id, room_id, thread_id, event_id, root_event_id, sender,\n                      in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,\n                      redaction_reason, created_ts\n            ",
+  "query": "\n            INSERT INTO thread_replies (room_id, thread_id, event_id, root_event_id, sender, in_reply_to_event_id, content, origin_server_ts, created_ts)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n            RETURNING id, room_id, thread_id, event_id, root_event_id, sender, in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted, redaction_reason, created_ts\n            ",
   "describe": {
     "columns": [
       {
@@ -98,5 +98,5 @@
       false
     ]
   },
-  "hash": "98e873e5dd02d23a40ee375f80c6d41b59a6805524318b466b927f4dc199cc96"
+  "hash": "1adba70f1e7fd9f63cf4e90a7666f3baa3a54b9750f4448c4b32deb434c14933"
 }

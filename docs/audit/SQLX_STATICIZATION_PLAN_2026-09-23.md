@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1446
+SQLX_CACHE_ENTRIES=1447
+<!-- 2026-12-05（审计整改 J-06）: SQLX_CACHE_ENTRIES 1446 → 1447（净 +1）：BUS-12 新增
+     `get_presence_snapshots_for_room_members` 静态查询；BUS-07 的 `aggregate_annotations`
+     改写为带可见性下界与 LIMIT（同一条，不新增条目）。按 `scripts/ci/sqlx_prepare.sh`
+     全量重生成的磁盘实数同步。 -->
 <!-- 2026-12-04（burn B49）: SQLX_CACHE_ENTRIES 1446 → 1447（净 +1）：AS 连续失败计数
      改为原子 `INSERT … ON CONFLICT DO UPDATE`（`increment_state_counter`），
      按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步。 -->

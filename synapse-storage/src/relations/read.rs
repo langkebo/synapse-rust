@@ -247,10 +247,17 @@ impl RelationsStorage {
     }
 
     /// See [`aggregate_annotations`].
+    ///
+    /// `visible_from_ts` drops annotations older than the caller's history cut
+    /// (`0` = unrestricted); `limit` bounds the number of distinct annotation
+    /// keys returned. Both are pushed into SQL so a room with a pathological
+    /// number of reactions cannot make the server materialise the whole set.
     pub async fn aggregate_annotations(
         &self,
         room_id: &str,
         relates_to_event_id: &str,
+        visible_from_ts: i64,
+        limit: i64,
     ) -> Result<Vec<AggregationResult>, sqlx::Error> {
         sqlx::query_as!(
             AggregationResult,
@@ -264,11 +271,15 @@ impl RelationsStorage {
             WHERE room_id = $1 AND relates_to_event_id = $2
               AND relation_type = 'm.annotation'
               AND is_redacted = FALSE
+              AND ($3::BIGINT = 0 OR origin_server_ts >= $3::BIGINT)
             GROUP BY relation_type, content->>'body'
             ORDER BY COUNT(*) DESC
+            LIMIT $4
             "#,
             room_id,
             relates_to_event_id,
+            visible_from_ts,
+            limit,
         )
         .fetch_all(&*self.pool)
         .await

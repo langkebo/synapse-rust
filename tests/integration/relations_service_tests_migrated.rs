@@ -512,7 +512,7 @@ async fn test_get_aggregations_empty() {
     crate::ensure_test_room_with_state(&pool, &room_id, TEST_CALLER).await;
     let relates_to = format!("$orig_{suffix}:localhost");
 
-    let response = service.get_aggregations(&room_id, &relates_to).await.unwrap();
+    let response = service.get_aggregations(&room_id, TEST_CALLER, &relates_to).await.unwrap();
 
     assert!(response.chunk.is_empty());
 }
@@ -550,7 +550,7 @@ async fn test_get_aggregations_with_annotations() {
     };
     service.send_annotation(extra_req).await.unwrap();
 
-    let response = service.get_aggregations(&room_id, &relates_to).await.unwrap();
+    let response = service.get_aggregations(&room_id, TEST_CALLER, &relates_to).await.unwrap();
 
     assert_eq!(response.chunk.len(), 2);
     let thumbs_up = response.chunk.iter().find(|item| item.key.as_deref() == Some("👍")).unwrap();
@@ -779,7 +779,7 @@ async fn test_get_aggregations_excludes_redacted() {
 
     service.redact_relation(&room_id, &annotation.event_id, &sender).await.unwrap();
 
-    let response = service.get_aggregations(&room_id, &relates_to).await.unwrap();
+    let response = service.get_aggregations(&room_id, TEST_CALLER, &relates_to).await.unwrap();
 
     assert!(response.chunk.is_empty());
 }
@@ -806,7 +806,7 @@ async fn test_multiple_annotations_same_key_aggregated() {
         service.send_annotation(request).await.unwrap();
     }
 
-    let response = service.get_aggregations(&room_id, &relates_to).await.unwrap();
+    let response = service.get_aggregations(&room_id, TEST_CALLER, &relates_to).await.unwrap();
 
     assert_eq!(response.chunk.len(), 1);
     assert_eq!(response.chunk[0].count, 5);

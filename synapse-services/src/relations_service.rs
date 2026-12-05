@@ -151,6 +151,12 @@ pub struct RelationTarget {
     pub rel_type: String,
 }
 
+/// Upper bound on the number of distinct annotation keys one aggregation
+/// response materialises. Matches the route's own maximum page size, so a
+/// paginated client can still reach every key the server will ever serve while
+/// the query itself stays bounded.
+const AGGREGATION_KEY_LIMIT: i64 = 1000;
+
 /// The `RelationsService` struct.
 #[derive(Clone)]
 pub struct RelationsService {
@@ -542,9 +548,17 @@ impl RelationsService {
     }
 
     /// See [`get_aggregations`].
+    ///
+    /// `user_id` is required, like [`Self::get_relations`]: an aggregation is a
+    /// **count** surface, so it must apply the same `m.room.history_visibility`
+    /// floor the unread counts use — otherwise reactions on history the caller
+    /// cannot see would still be tallied. The distinct-key set is also capped
+    /// (`AGGREGATION_KEY_LIMIT`) so a room with a pathological number of
+    /// reactions cannot make one request materialise an unbounded result.
     pub async fn get_aggregations(
         &self,
         room_id: &str,
+        user_id: &str,
         relates_to_event_id: &str,
     ) -> Result<AggregationResponse, ApiError> {
         debug!(
@@ -553,9 +567,11 @@ impl RelationsService {
             "Getting aggregations"
         );
 
+        let visible_from_ts = self.messaging.history_cut(room_id, user_id).await?.unread_floor_ts();
+
         let aggregations = self
             .storage
-            .aggregate_annotations(room_id, relates_to_event_id)
+            .aggregate_annotations(room_id, relates_to_event_id, visible_from_ts, AGGREGATION_KEY_LIMIT)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get aggregations", e))?;
 

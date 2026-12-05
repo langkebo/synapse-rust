@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT ON (m.user_id)\n                   m.user_id,\n                   p.presence as \"presence!\",\n                   p.status_msg,\n                   p.last_active_ts\n            FROM room_memberships m\n            JOIN presence p ON p.user_id = m.user_id\n            WHERE m.room_id = ANY($1)\n              AND m.membership = 'join'\n            ORDER BY m.user_id\n            LIMIT $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "presence!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status_msg",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "last_active_ts",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "b95b2aa7f02f1e787f6f967413ada1ee1b0c91ac1c21adf5b290d85a7ccb95bb"
+}
