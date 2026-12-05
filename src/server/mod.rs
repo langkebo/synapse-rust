@@ -1203,8 +1203,8 @@ impl SynapseServer {
 
         // INF-05：用规划器估算 `pg_class.reltuples` 代替全表 `COUNT(*)`，避免启动时
         // 在大表上做全表扫描。`reltuples = -1` 表示该表从未 ANALYZE，按 0 处理。
-        let user_count_estimate: i64 = sqlx::query_scalar::<_, i64>(
-            "SELECT reltuples::BIGINT FROM pg_class WHERE relname = 'users' AND relkind = 'r' LIMIT 1",
+        let user_count_estimate: i64 = sqlx::query_scalar!(
+            r#"SELECT reltuples::BIGINT AS "reltuples!" FROM pg_class WHERE relname = 'users' AND relkind = 'r' LIMIT 1"#,
         )
         .fetch_optional(&**pool)
         .await?

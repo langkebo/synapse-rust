@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reltuples::BIGINT AS \"reltuples!\" FROM pg_class WHERE relname = 'users' AND relkind = 'r' LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reltuples!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fff9f06f7c4590006b2b3fcd4296ddbe3d35406e31252f22d068d3c021fa72ce"
+}

@@ -323,7 +323,7 @@ impl RelationsStorage {
         sender: &str,
         key: &str,
     ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query_scalar::<_, bool>(
+        let result = sqlx::query_scalar!(
             r#"
             SELECT EXISTS (
                 SELECT 1 FROM event_relations
@@ -332,13 +332,13 @@ impl RelationsStorage {
                   AND is_redacted = FALSE
                   AND content @> jsonb_build_object(
                         'm.relates_to', jsonb_build_object('key', $4::text))
-            )
+            ) AS "exists!"
             "#,
+            room_id,
+            relates_to_event_id,
+            sender,
+            key,
         )
-        .bind(room_id)
-        .bind(relates_to_event_id)
-        .bind(sender)
-        .bind(key)
         .fetch_one(&*self.pool)
         .await?;
 

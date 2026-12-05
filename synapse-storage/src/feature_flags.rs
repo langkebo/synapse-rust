@@ -360,10 +360,12 @@ impl FeatureFlagStorage {
             } else {
                 // Targets unchanged: count them inside the same transaction so the
                 // audit snapshot matches the pre-update state.
-                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM feature_flag_targets WHERE flag_key = $1")
-                    .bind(flag_key)
-                    .fetch_one(&mut *transaction)
-                    .await? as usize
+                sqlx::query_scalar!(
+                    r#"SELECT COUNT(*) AS "count!" FROM feature_flag_targets WHERE flag_key = $1"#,
+                    flag_key
+                )
+                .fetch_one(&mut *transaction)
+                .await? as usize
             };
             let snapshot = FeatureFlagAuditSnapshot {
                 rollout_percent: record.rollout_percent,

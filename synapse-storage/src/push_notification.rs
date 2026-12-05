@@ -566,12 +566,14 @@ impl PushNotificationStorage {
         if !rows.is_empty() {
             let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
             let lease_until = now_ms.saturating_add(CLAIM_LEASE_MS);
-            sqlx::query("UPDATE push_notification_queue SET next_attempt_at = $1 WHERE id = ANY($2)")
-                .bind(lease_until)
-                .bind(&ids)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to claim pending notifications", e))?;
+            sqlx::query!(
+                "UPDATE push_notification_queue SET next_attempt_at = $1 WHERE id = ANY($2)",
+                lease_until,
+                &ids,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to claim pending notifications", e))?;
         }
 
         tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit push claim transaction", e))?;
@@ -615,12 +617,12 @@ impl PushNotificationStorage {
             // `max_attempts`. Without this branch the row would stay `pending`
             // forever and be re-delivered on every poll.
             if result.rows_affected() == 0 {
-                sqlx::query(
+                sqlx::query!(
                     "UPDATE push_notification_queue SET status = 'failed', error_message = $1 \
                      WHERE id = $2 AND status = 'pending'",
+                    error,
+                    id,
                 )
-                .bind(error)
-                .bind(id)
                 .execute(&*self.pool)
                 .await
                 .map_err(|e| ApiError::internal_with_cause("Failed to mark exhausted notification failed", e))?;
