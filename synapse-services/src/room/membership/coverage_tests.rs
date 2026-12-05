@@ -551,5 +551,30 @@ async fn get_room_membership_returns_none_for_unknown_user() {
     assert_eq!(state, None);
 }
 
+/// STO-06: the storage-layer over-cap signal must surface as a 4xx with a
+/// pagination hint, not as the generic 500 the storage-to-ApiError conversion
+/// would otherwise produce.
+#[test]
+fn unpaginated_cap_maps_to_client_error() {
+    let err = sqlx::Error::Protocol(format!(
+        "{}: room has more than 10000 members; use the paginated members endpoint",
+        synapse_storage::membership::UNPAGINATED_MEMBERS_CAP_MARKER
+    ));
+
+    let api_error = member_read_api_error("Failed to get joined members", err);
+
+    assert_eq!(api_error.http_status().as_u16(), 400, "over-cap reads must be a client error");
+    assert!(api_error.message().contains("paginated members endpoint"));
+}
+
+/// STO-06: unrelated storage failures must keep their 500 classification — the
+/// mapping only special-cases the explicit cap marker.
+#[test]
+fn unrelated_storage_errors_stay_internal() {
+    let api_error = member_read_api_error("Failed to get joined members", sqlx::Error::RowNotFound);
+
+    assert_eq!(api_error.http_status().as_u16(), 500);
+}
+
 #[path = "coverage_tests_more.rs"]
 mod more;

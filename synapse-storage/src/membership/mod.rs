@@ -18,14 +18,27 @@ use synapse_common::current_timestamp_millis;
 /// full set. A 10k-row ceiling keeps a single request bounded while staying far
 /// above any realistic "small room" that uses the unpaginated shape; beyond it
 /// the caller gets an explicit error instead of a silent partial list.
-pub(crate) const MAX_UNPAGINATED_MEMBERS: i64 = 10_000;
+pub const MAX_UNPAGINATED_MEMBERS: i64 = 10_000;
+
+/// STO-06: marker embedded in the over-cap error message.
+///
+/// The service layer uses this to recognise the condition without depending on
+/// the surrounding wording, and answers 4xx with a "use the paginated
+/// endpoint" hint instead of letting it fall through as a 500.
+pub const UNPAGINATED_MEMBERS_CAP_MARKER: &str = "synapse:unpaginated-members-cap";
+
+/// STO-06: true when `err` is the over-cap signal produced by
+/// [`ensure_within_unpaginated_cap`].
+pub fn is_unpaginated_members_cap_error(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Protocol(message) if message.starts_with(UNPAGINATED_MEMBERS_CAP_MARKER))
+}
 
 /// STO-06: turn "we fetched `MAX_UNPAGINATED_MEMBERS + 1` rows" into the
 /// explicit error both unpaginated readers return.
 fn ensure_within_unpaginated_cap(fetched: usize) -> Result<(), sqlx::Error> {
     if fetched > MAX_UNPAGINATED_MEMBERS as usize {
         return Err(sqlx::Error::Protocol(format!(
-            "room has more than {MAX_UNPAGINATED_MEMBERS} members; use the paginated members endpoint"
+            "{UNPAGINATED_MEMBERS_CAP_MARKER}: room has more than {MAX_UNPAGINATED_MEMBERS} members; use the paginated members endpoint"
         )));
     }
     Ok(())

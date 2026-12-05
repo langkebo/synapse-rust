@@ -29,6 +29,22 @@ use moderation::{ModerationAction, ModerationTransition};
 use service::MembershipService;
 use synapse_common::generate_event_id;
 
+/// STO-06: translate the storage-layer "too many members" signal into an
+/// explicit client error (400 + pagination hint) instead of a masked 500.
+///
+/// The cap is a property of the request shape, not a database failure: the
+/// unpaginated readers are bounded so a single response cannot materialise an
+/// arbitrarily large room, and callers must switch to the paginated endpoint.
+fn member_read_api_error(context: &str, err: sqlx::Error) -> ApiError {
+    if synapse_storage::membership::is_unpaginated_members_cap_error(&err) {
+        return ApiError::validation(format!(
+            "This room has more than {} members; use the paginated members endpoint",
+            synapse_storage::membership::MAX_UNPAGINATED_MEMBERS
+        ));
+    }
+    ApiError::internal_with_cause(context, err)
+}
+
 impl MembershipService {
     /// See [`get_room_members`].
     pub async fn get_room_members(&self, room_id: &str, user_id: &str) -> ApiResult<serde_json::Value> {
@@ -54,7 +70,7 @@ impl MembershipService {
             .member_storage
             .get_room_members_with_profiles(room_id, "join")
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get members", e))?;
+            .map_err(|e| member_read_api_error("Failed to get members", e))?;
 
         let chunk: Vec<serde_json::Value> = members_with_profiles
             .iter()
@@ -140,7 +156,7 @@ impl MembershipService {
         self.member_storage
             .get_joined_members(room_id)
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get joined members", e))
+            .map_err(|e| member_read_api_error("Failed to get joined members", e))
     }
 
     /// See [`get_membership_history`].
