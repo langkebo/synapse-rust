@@ -18,13 +18,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
+use synapse_storage::MemberStoreApi;
+use synapse_storage::RoomStoreApi;
+use synapse_storage::UserStore;
 use synapse_storage::event::{EventReader, EventWriter};
 use synapse_storage::test_mocks::{
     InMemoryEventStore, InMemoryMemberStore, InMemoryRoomStore, InMemoryRoomSummaryStore,
 };
-use synapse_storage::MemberStoreApi;
-use synapse_storage::RoomStoreApi;
-use synapse_storage::UserStore;
 
 use crate::room::membership::service::{MembershipService, MembershipServiceConfig};
 use crate::room::summary::RoomSummaryService;
@@ -166,6 +166,39 @@ async fn ban_user_happy_path_updates_membership() {
         Some("repeated spam"),
         "ban reason should be recorded on the membership row"
     );
+}
+
+/// BUS-15: deactivated accounts can still be joined members, so moderation must
+/// not reject them with "User not found" (active-only existence predicate).
+#[tokio::test]
+async fn deactivated_member_can_be_banned_and_kicked() {
+    let (svc, user_store) = build_membership_service();
+
+    let room_id = "!deact:test.localhost";
+    let moderator = "@mod:test.localhost";
+    let banned_target = "@deact_ban:test.localhost";
+    let kicked_target = "@deact_kick:test.localhost";
+    let room_store = svc.room_storage.clone();
+    let mem_store = svc.member_storage.clone();
+
+    room_store.create_room(room_id, moderator, "invite", "1", false).await.expect("create_room");
+    mem_store.add_member(room_id, moderator, "join", None, None, None, None).await.expect("mod join");
+    for target in [banned_target, kicked_target] {
+        mem_store.add_member(room_id, target, "join", None, None, None, None).await.expect("target join");
+        let username = target.trim_start_matches('@').split(':').next().unwrap_or(target).to_string();
+        user_store.create_user(target, &username, None, false).await.expect("create_user");
+        user_store.set_deactivation_status(target, true).await.expect("deactivate target");
+    }
+
+    svc.ban_user(room_id, banned_target, moderator, Some("deactivated spammer"))
+        .await
+        .expect("deactivated member must still be bannable");
+    let member = mem_store.get_room_member(room_id, banned_target).await.expect("get member");
+    assert!(member.as_ref().is_some_and(|m| m.membership == "ban"), "target should be banned");
+
+    svc.kick_user(room_id, kicked_target, moderator, None).await.expect("deactivated member must still be kickable");
+    let member = mem_store.get_room_member(room_id, kicked_target).await.expect("get member");
+    assert!(member.as_ref().is_none_or(|m| m.membership != "join"), "target should no longer be joined");
 }
 
 #[tokio::test]
@@ -473,11 +506,7 @@ impl crate::room::membership::friend_dm_sync::FriendDmMembershipSync for Recordi
             changed_by: changed_by.map(str::to_string),
             reason: reason.map(str::to_string),
         });
-        if self.fail {
-            Err("hook failure".to_string())
-        } else {
-            Ok(1)
-        }
+        if self.fail { Err("hook failure".to_string()) } else { Ok(1) }
     }
 }
 

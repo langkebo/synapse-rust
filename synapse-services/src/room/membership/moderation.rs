@@ -3,7 +3,7 @@
 use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
-use synapse_common::{generate_event_id, is_legal, JoinRule, Membership, TransitionCtx};
+use synapse_common::{JoinRule, Membership, TransitionCtx, generate_event_id, is_legal};
 use synapse_storage::CreateEventParams;
 
 #[cfg(feature = "friends")]
@@ -284,10 +284,11 @@ impl MembershipService {
             return Err(ApiError::not_found("Room not found".to_string()));
         }
 
-        // U-2: moderation ⇒ active predicate (ban).
+        // BUS-15: a deactivated account may still be a joined member and must be
+        // bannable/kickable; the "active" predicate only gates *new* activity.
         if !self
             .user_storage
-            .active_user_exists(user_id)
+            .user_exists(user_id)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to check user existence", e))?
         {
@@ -383,10 +384,11 @@ impl MembershipService {
             return Err(ApiError::not_found("Room not found".to_string()));
         }
 
-        // U-2: moderation ⇒ active predicate (kick).
+        // BUS-15: same as ban — deactivated accounts still need to be kicked out
+        // of rooms a moderator controls.
         if !self
             .user_storage
-            .active_user_exists(target_user_id)
+            .user_exists(target_user_id)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to check user existence", e))?
         {
