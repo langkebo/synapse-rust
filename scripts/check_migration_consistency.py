@@ -22,8 +22,19 @@ CONSOLIDATED_BASELINE_ONLY_MARKER = "consolidated-baseline-only"
 
 # 破坏性变更审计（BE-19）：增量迁移里出现下列语句时，必须在同一文件里写
 # `-- DESTRUCTIVE-REVIEW: <影响面 + 回滚方式>`，否则 CI 判红。唯一基线不参与本检查
-# （它是幂等建库脚本，本身就含 `DROP ... IF EXISTS` 与幂等去重 DELETE）。
+# （它是幂等建库脚本，本身就含 `DROP ... IF EXISTS`）。
 DESTRUCTIVE_REVIEW_MARKER = "DESTRUCTIVE-REVIEW:"
+
+# STO-33：基线只做 DDL 与幂等 seed，不做数据修复。自连接去重
+# （`DELETE FROM x a USING x b WHERE a.id > b.id ...`）属于一次性历史数据清理，
+# 必须移入 `scripts/migration/` 按需手动执行；若确因「建唯一索引前必须先清重复」
+# 这类升级顺序约束无法后置，须在同一文件写
+# `-- DATA-REPAIR-REVIEW: <为什么必须在基线内 + 可重复执行的理由>`。
+DATA_REPAIR_REVIEW_MARKER = "DATA-REPAIR-REVIEW:"
+SELF_JOIN_DEDUPE_RE = re.compile(
+    r"^\s*DELETE\s+FROM\s+(\w+)\s+\w+\s+USING\s+\1\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 DESTRUCTIVE_RE = re.compile(
     r"^\s*(?:DROP\s+(?:TABLE|COLUMN|CONSTRAINT|INDEX|TYPE|SCHEMA)\b"
     r"|TRUNCATE\b"
@@ -58,6 +69,11 @@ def destructive_findings(sql: str) -> list[str]:
     return findings
 
 
+def data_repair_findings(sql: str) -> list[str]:
+    body = strip_sql_comments(sql)
+    return [match.group(0).strip() for match in SELF_JOIN_DEDUPE_RE.finditer(body)]
+
+
 def detector_self_test() -> None:
     """Prove the detector can go red before trusting a green run.
 
@@ -85,6 +101,21 @@ def detector_self_test() -> None:
         if destructive_findings(sql):
             raise AssertionError(f"destructive detector false-positive: {sql!r}")
 
+    must_flag_repair = [
+        "DELETE FROM notifications a USING notifications b WHERE a.id > b.id;",
+    ]
+    must_pass_repair = [
+        "DELETE FROM notifications WHERE id = 1;",
+        "DELETE FROM notifications n USING ranked r WHERE n.id = r.id;",
+        "-- DELETE FROM notifications a USING notifications b WHERE a.id > b.id;",
+    ]
+    for sql in must_flag_repair:
+        if not data_repair_findings(sql):
+            raise AssertionError(f"data-repair detector missed: {sql!r}")
+    for sql in must_pass_repair:
+        if data_repair_findings(sql):
+            raise AssertionError(f"data-repair detector false-positive: {sql!r}")
+
 
 def check_destructive_changes(incrementals: list[Path]) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
@@ -103,6 +134,33 @@ def check_destructive_changes(incrementals: list[Path]) -> list[dict[str, str]]:
                         "describing blast radius, pre-migration backup, and the "
                         "forward-fix/restore rollback path (see "
                         "docs/runbook/DB_RESTORE_DRILL.md §6 R-4)."
+                    ),
+                }
+            )
+    return issues
+
+
+def check_baseline_data_repair(baselines: list[Path]) -> list[dict[str, str]]:
+    """Baseline is DDL-only apart from idempotent seeds (STO-33).
+
+    Data repair belongs in `scripts/migration/` so it can be run deliberately
+    against an existing database instead of being replayed on every boot.
+    """
+    issues: list[dict[str, str]] = []
+    for path in baselines:
+        text = path.read_text(encoding="utf-8")
+        findings = data_repair_findings(text)
+        if findings and DATA_REPAIR_REVIEW_MARKER not in text:
+            issues.append(
+                {
+                    "type": "baseline_data_repair",
+                    "file": path.name,
+                    "detail": (
+                        "self-join dedupe DML found in the consolidated baseline ("
+                        + "; ".join(findings)
+                        + "). Move one-off data repair to `scripts/migration/`, or "
+                        f"add `-- {DATA_REPAIR_REVIEW_MARKER} <reason>` explaining why "
+                        "it must run inline (e.g. a unique index is created below)."
                     ),
                 }
             )
@@ -298,6 +356,7 @@ def check_single_source(
     )
     issues.extend(surface_issues)
     issues.extend(check_destructive_changes(incrementals))
+    issues.extend(check_baseline_data_repair(baseline_files))
 
     # Canonical undo pairing — this is where real, actionable gaps show up.
     for path in incrementals:
@@ -402,6 +461,7 @@ def main() -> int:
     )
     issues.extend(surface_issues)
     issues.extend(check_destructive_changes(incrementals))
+    issues.extend(check_baseline_data_repair(baseline_files))
 
     for path in primary_forward:
         mirror = deploy_dir / path.name

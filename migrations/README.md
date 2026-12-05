@@ -188,7 +188,8 @@ saml_pending_requests、room_event_txn_dedup 等，commit 2d453089/bf85f23f 已�
 - `file_content_checksum()` 对文件**内容**取 md5（`md5sum` / BSD `md5` / `cksum` 兜底）；
 - `init_database()` 比对 `schema_migrations` 记录值与当前内容哈希：不相同即打印
   `基线内容已变化，重放基线以应用变更`，并**以容错模式重放**基线（基线幂等：
-  只有 `IF NOT EXISTS` / `DROP IF EXISTS` 与一次幂等的去重 `DELETE`）；
+  只有 `IF NOT EXISTS` / `DROP IF EXISTS`、幂等 seed，以及建唯一索引前的必要去重；
+  其余数据修复见 §数据回填脚本）；
 - 记录值缺失（列或行为空）同样走重放路径，不会静默放过。
 
 判据：`grep -n 'file_content_checksum\|基线内容已变化，重放' docker/db_migrate.sh`。
@@ -428,6 +429,13 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 | 脚本 | 作用 | 用法 |
 |------|------|------|
 | `scripts/migration/backfill_friend_list_shards.py` | 把 v4 legacy `m.friends.list`（全部写在 `state_key=''`）按首字母搬到 W5 分片，并把 `''` 清空 | `--dry-run` 预览 / 无参执行 / `--verify` 校验不变量 |
+| `scripts/migration/cleanup_thread_orphans.sql` | 清理 `thread_subscriptions` 中房间/用户已删除的孤儿行，并 VALIDATE 外键（STO-16） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_thread_orphans.sql` |
+| `scripts/migration/cleanup_beacon_orphans.sql` | 清理 `beacon_locations` 中 `beacon_info` 已不存在的孤儿行，并 VALIDATE 外键（STO-21） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_beacon_orphans.sql` |
+| `scripts/migration/dedupe_notifications.sql` | 清理 `notifications` 历史重复未读行（STO-33，基线已不再内联该 DML） | `psql "$DATABASE_URL" -f scripts/migration/dedupe_notifications.sql` |
+
+> `scripts/check_migration_consistency.py` 会拒绝基线中的自连接去重 DML；
+> 确需内联（例如建唯一索引前必须先清重复）时，须在同一文件写
+> `-- DATA-REPAIR-REVIEW: <理由>`。
 
 ```bash
 export DATABASE_URL=postgresql://user:pass@host:port/db

@@ -34,6 +34,9 @@
 --                         (user_id, device_id, COALESCE(conn_id,'')) 改为 token（每轮插新行）。
 --                         两处都是"改既有表形态"，已部署库靠 ADD COLUMN IF NOT EXISTS
 --                         与 DROP INDEX IF EXISTS 自愈（基线重放是 add-only）
+--   v12.0.5 (2026-12-05): WEB-07 新增 saml_pending_bindings（一次性账号绑定令牌）；
+--                         saml_user_mapping 增加 bound_via / bound_ts 与 user_id 索引。
+--                         既有表靠 ADD COLUMN IF NOT EXISTS 自愈。
 --
 -- 不变式（tests/unit/migration_consistency_tests.rs 守着前两条）:
 --   - migrations/ 下只允许存在一个 `00000000_unified_schema_v*.sql` 基线
@@ -1316,9 +1319,38 @@ CREATE TABLE IF NOT EXISTS saml_user_mapping (
     last_authenticated_ts BIGINT NOT NULL,
     authentication_count INTEGER DEFAULT 1,
     attributes JSONB DEFAULT '{}',
+    bound_via TEXT,
+    bound_ts BIGINT,
     CONSTRAINT pk_saml_user_mapping PRIMARY KEY (id),
     CONSTRAINT uq_saml_user_mapping_name_issuer UNIQUE (name_id, issuer)
 );
+
+-- 已部署库自愈：CREATE TABLE IF NOT EXISTS 对既有表整体空转，新增列靠 ALTER 补上
+ALTER TABLE saml_user_mapping ADD COLUMN IF NOT EXISTS bound_via TEXT;
+ALTER TABLE saml_user_mapping ADD COLUMN IF NOT EXISTS bound_ts BIGINT;
+
+CREATE INDEX IF NOT EXISTS idx_saml_user_mapping_user ON saml_user_mapping(user_id);
+
+-- WEB-07：SAML 账号绑定挑战（一次性令牌）。令牌仅存哈希，绑定成功后原子消费。
+CREATE TABLE IF NOT EXISTS saml_pending_bindings (
+    id BIGSERIAL,
+    token_hash TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    name_id TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    device_id TEXT,
+    created_ts BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    consumed_at BIGINT,
+    CONSTRAINT pk_saml_pending_bindings PRIMARY KEY (id),
+    CONSTRAINT uq_saml_pending_bindings_token UNIQUE (token_hash),
+    CONSTRAINT fk_saml_pending_bindings_user
+        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_saml_pending_bindings_active
+    ON saml_pending_bindings(user_id, issuer)
+    WHERE consumed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS saml_identity_providers (
     id BIGSERIAL,
@@ -1362,13 +1394,19 @@ CREATE TABLE IF NOT EXISTS saml_logout_requests (
     user_id TEXT,
     name_id TEXT,
     issuer TEXT,
+    idp_entity_id TEXT,
     reason TEXT,
     status TEXT DEFAULT 'pending',
     created_ts BIGINT NOT NULL,
+    expires_at BIGINT,
     processed_at BIGINT,
     CONSTRAINT pk_saml_logout_requests PRIMARY KEY (id),
     CONSTRAINT uq_saml_logout_requests_request UNIQUE (request_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_saml_logout_requests_pending
+    ON saml_logout_requests(status, created_ts)
+    WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS saml_config_overrides (
     config_key TEXT NOT NULL,
@@ -2830,8 +2868,29 @@ CREATE TABLE IF NOT EXISTS thread_subscriptions (
     is_pinned BOOLEAN DEFAULT FALSE,
     subscribed_ts BIGINT NOT NULL,
     updated_ts BIGINT NOT NULL,
-    CONSTRAINT uq_thread_subscriptions UNIQUE (room_id, thread_id, user_id)
+    CONSTRAINT uq_thread_subscriptions UNIQUE (room_id, thread_id, user_id),
+    CONSTRAINT fk_thread_subscriptions_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
+    CONSTRAINT fk_thread_subscriptions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
+
+-- STO-16：存量库补外键。`thread_read_receipts` 早已有 CASCADE 外键，而
+-- `thread_subscriptions` 没有，房间/用户删除后留下孤儿订阅行。新库由上面的
+-- CREATE TABLE 直接带上约束；存量库在这里以 NOT VALID 追加，避免长表全量校验
+-- 阻塞启动，随后由 `scripts/migration/cleanup_thread_orphans.sql` 清理孤儿并
+-- VALIDATE。
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_thread_subscriptions_room') THEN
+        ALTER TABLE thread_subscriptions
+            ADD CONSTRAINT fk_thread_subscriptions_room
+            FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_thread_subscriptions_user') THEN
+        ALTER TABLE thread_subscriptions
+            ADD CONSTRAINT fk_thread_subscriptions_user
+            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS thread_read_receipts (
     id BIGSERIAL PRIMARY KEY,
@@ -3298,8 +3357,22 @@ CREATE TABLE IF NOT EXISTS beacon_locations (
     description TEXT,
     timestamp BIGINT NOT NULL,
     accuracy BIGINT,
-    created_ts BIGINT NOT NULL
+    created_ts BIGINT NOT NULL,
+    CONSTRAINT fk_beacon_locations_info FOREIGN KEY (beacon_info_id) REFERENCES beacon_info(event_id) ON DELETE CASCADE
 );
+
+-- STO-21：存量库补外键（同 STO-16 的 NOT VALID 策略），并为按 beacon 查询/级联
+-- 删除补索引。孤儿行由 `scripts/migration/cleanup_beacon_orphans.sql` 清理后 VALIDATE。
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_beacon_locations_info') THEN
+        ALTER TABLE beacon_locations
+            ADD CONSTRAINT fk_beacon_locations_info
+            FOREIGN KEY (beacon_info_id) REFERENCES beacon_info(event_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_beacon_locations_info ON beacon_locations(beacon_info_id);
 
 CREATE TABLE IF NOT EXISTS call_sessions (
     id BIGSERIAL PRIMARY KEY,
@@ -3723,19 +3796,9 @@ CREATE INDEX IF NOT EXISTS idx_notifications_ts ON notifications(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_room ON notifications(room_id);
 
 -- D16/P2：未读通知按 (user_id, event_id) 幂等。
--- 写入端已经用 NOT EXISTS 去重，但并发/重试仍可能穿透（两个事务都通过检查
--- 再同时插入）。这里先清掉历史上可能已经产生的重复未读行（同一
--- user_id + event_id 只保留 id 最小的一条），再用部分唯一索引兜底；
--- record_room_event_notifications 同时带 ON CONFLICT DO NOTHING。
-DELETE FROM notifications a
-USING notifications b
-WHERE a.id > b.id
-  AND a.user_id = b.user_id
-  AND a.event_id = b.event_id
-  AND a.event_id IS NOT NULL
-  AND COALESCE(a.is_read, FALSE) = FALSE
-  AND COALESCE(b.is_read, FALSE) = FALSE;
-
+-- 写入端用 ON CONFLICT DO NOTHING 兜底，部分唯一索引负责并发/重试下的最终一致。
+-- STO-33：基线只做 DDL，历史去重 DML 已移到
+-- `scripts/migration/dedupe_notifications.sql` 按需手动执行。
 CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_user_event_unread
     ON notifications(user_id, event_id)
     WHERE COALESCE(is_read, FALSE) = FALSE AND event_id IS NOT NULL;
@@ -4871,6 +4934,9 @@ ON login_tokens(expires_at);
 
 -- Guard: collapse any pre-existing duplicate (sender, device, message_id) rows,
 -- keeping the lowest id, so the unique index can be created.
+-- DATA-REPAIR-REVIEW: 必须内联——紧随其后的 uq_to_device_txn_msgid 是本次基线
+-- 新增的唯一索引，存量库若已有重复行，索引创建会失败；清理无法后置到手动脚本，
+-- 且本语句按 a.id > b.id 只保留最小 id，可随基线重放重复执行。
 DELETE FROM to_device_transactions a
 USING to_device_transactions b
 WHERE a.message_id IS NOT NULL
@@ -5238,7 +5304,11 @@ BEGIN
           AND c.relname NOT IN (
               'uq_to_device_txn_msgid',
               'uq_thumbnails_variant',
-              'uq_notifications_user_event_unread'
+              'uq_notifications_user_event_unread',
+              -- WEB-07：SAML 绑定令牌的「每个用户每个 IdP 仅一个未消费绑定」仲裁索引。
+              -- 同为**部分**唯一索引（WHERE consumed_at IS NULL），写不成 UNIQUE 约束；
+              -- 若被本块删除，upsert_pending_binding 的 ON CONFLICT 会报 42P10。
+              'uq_saml_pending_bindings_active'
           )
           -- 排除 CONSTRAINT 创建的索引（它们通常叫 <table>_<col>_key）
           AND NOT EXISTS (
@@ -5407,13 +5477,10 @@ CREATE INDEX IF NOT EXISTS idx_device_lists_stream_user
 --   /keys/query 热点查询 WHERE user_id = ? AND device_id = ?
 --   当前全表扫，在大型 homeserver 上可累积数十万行
 --
--- P1-2: room_memberships membership CHECK constraint
---   Matrix Spec §7.2 要求值 in ('invite','join','knock','leave','ban')
---   当前无 CHECK，可写入脏数据
---
 -- P1-3: event_edges prev_event_id FK
 --   不引用 events(event_id)，无法保证 DAG 完整性
 --   孤儿 prev_event_id 可破坏事件图遍历
+--
 
 -- ============================================================
 -- P1-1: device_signatures 索引（联邦热点）
