@@ -54,9 +54,13 @@ impl PrometheusAuth {
     /// 给定请求的 `Authorization` 头，判断是否放行。
     pub(crate) fn allows(&self, authorization: Option<&str>) -> bool {
         match self {
-            Self::Token(expected) => authorization
-                .and_then(|header| header.strip_prefix("Bearer "))
-                .is_some_and(|presented| presented == expected),
+            // SEC-04 / 5-R1: compare in constant time so response latency does
+            // not leak how many leading bytes of the token matched.
+            Self::Token(expected) => {
+                authorization.and_then(|header| header.strip_prefix("Bearer ")).is_some_and(|presented| {
+                    synapse_common::crypto::constant_time_eq(presented.as_bytes(), expected.as_bytes())
+                })
+            }
             Self::Public => true,
             Self::Disabled => false,
         }

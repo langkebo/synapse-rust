@@ -1467,6 +1467,9 @@ mod tests {
         assert!(!auth.allows(Some("s3cret")));
         assert!(!auth.allows(Some("Bearer s3cret ")));
         assert!(!auth.allows(Some("Bearer wrong")));
+        // Same length as the expected token: the constant-time comparison must
+        // still reject it (regression for the非恒定时间 `==`).
+        assert!(!auth.allows(Some("Bearer S3CRET")));
     }
 
     /// SEC-04 门禁：未配置凭据时 `GET /metrics` 必须 401（而不是 200 明文指标）。
