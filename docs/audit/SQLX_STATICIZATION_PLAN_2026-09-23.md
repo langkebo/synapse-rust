@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1448
+SQLX_CACHE_ENTRIES=1454
+<!-- 2026-12-05（生产区静态化 9ddd1eee3）: SQLX_CACHE_ENTRIES 1448 → 1454（净 +6）：
+     `src/server` 的 `reltuples` 估算、`feature_flags` 计数、`push_notification` 两条
+     更新、`relations/read` 的 `exists` 共 5 条字面量动态查询改用宏，新增 5 条缓存；
+     另按磁盘实测补正此前基线少计的 1 条。 -->
 <!-- 2026-12-05（整改 批次2 WEB-07/WEB-08）: SQLX_CACHE_ENTRIES 1446 → 1448（净 +2）：
      SAML 显式账号绑定新增 `saml_pending_bindings` 的 upsert / 取用 / 消费三条查询中的两条静态宏，
      以及 SLO 回包一次性消费 `consume_logout_request` 改写；按 `scripts/ci/sqlx_prepare.sh`
