@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT space_id, room_id AS \"room_id!\", name, topic, avatar_url, creator, join_rule AS \"join_rule!\", visibility, created_ts, updated_ts, is_public AS \"is_public!\", parent_space_id, room_type FROM spaces WHERE ($1::BIGINT IS NULL OR created_ts < $1 OR (created_ts = $1 AND space_id < $2)) ORDER BY created_ts DESC, space_id DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "space_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "room_id!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "topic",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "avatar_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "creator",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "join_rule!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "visibility",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 10,
+        "name": "is_public!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "parent_space_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "room_type",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "173f626390ea15fefbd71b1531f0b6106f9add16ad350b6779735f75c9b44964"
+}

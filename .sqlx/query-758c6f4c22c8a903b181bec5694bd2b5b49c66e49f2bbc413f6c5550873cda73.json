@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT p.user_id, p.pushkey, p.kind, p.app_id, p.app_display_name,\n                   p.device_display_name, p.profile_tag, p.lang AS \"lang!\", p.data, p.device_id\n            FROM pushers p\n            JOIN room_memberships m ON m.user_id = p.user_id\n            WHERE m.room_id = $1\n              AND m.membership = 'join'\n              AND p.is_enabled = TRUE\n              AND p.kind = 'http'\n              AND p.user_id <> $2\n              AND p.data->>'url' IS NOT NULL\n            ORDER BY p.user_id, p.device_id, p.pushkey\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "pushkey",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "app_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "app_display_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "device_display_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "profile_tag",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "lang!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "data",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 9,
+        "name": "device_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "758c6f4c22c8a903b181bec5694bd2b5b49c66e49f2bbc413f6c5550873cda73"
+}

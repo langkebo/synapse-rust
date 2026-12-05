@@ -1,8 +1,8 @@
 use super::*;
 use crate::sync_service::types::SyncServiceDeps;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use synapse_storage::account_data::AccountDataStoreApi;
 use synapse_storage::device::{Device, DeviceListStoreApi};
 use synapse_storage::presence::PresenceStoreApi;
@@ -515,4 +515,29 @@ async fn sync_update_presence_creates_row_when_absent() {
         .expect("touch must create the presence row");
     assert_eq!(presence_state, "online");
     assert!(status_msg.is_none(), "a fresh row has no status message");
+}
+
+/// BUS-02: presence fan-out must be bounded, and explicit subscriptions must be
+/// selected before shared-room users so a mega-room cannot evict them.
+#[tokio::test]
+async fn presence_fanout_is_bounded_and_subscriptions_win_the_budget() {
+    let presence = Arc::new(synapse_storage::test_mocks::InMemoryPresenceStore::new());
+    presence.add_subscription("@alice:localhost", "@subscribed:localhost").await.unwrap();
+
+    let member = Arc::new(synapse_storage::test_mocks::InMemoryMemberStore::new());
+    let mut members = vec![joined_member("!big:localhost", "@alice:localhost")];
+    for i in 0..(PRESENCE_FANOUT_LIMIT + 50) {
+        members.push(joined_member("!big:localhost", &format!("@u{i}:localhost")));
+    }
+    member.seed_members(members).await;
+
+    let sync = sync_service_with_presence_and_members(presence, member);
+    let targets = sync.presence_fanout_targets("@alice:localhost").await.expect("fan-out targets");
+
+    assert!(targets.len() <= PRESENCE_FANOUT_LIMIT, "fan-out must not exceed the ceiling, got {}", targets.len());
+    assert!(targets.iter().any(|u| u == "@alice:localhost"), "the caller is always included");
+    assert!(
+        targets.iter().any(|u| u == "@subscribed:localhost"),
+        "explicit subscriptions must be kept before shared-room users"
+    );
 }

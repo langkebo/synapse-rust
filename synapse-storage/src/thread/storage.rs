@@ -252,6 +252,11 @@ impl ThreadStorage {
     }
 
     /// See [`get_thread_replies`].
+    ///
+    /// STO-07: 游标与排序键必须一致。旧实现用 `event_id > $cursor` 过滤、却按
+    /// `origin_server_ts ASC` 排序 —— 两者没有单调关系，翻页会漏掉/重复回复。
+    /// 现在直接复用 [`Self::get_thread_replies_page`] 的 `(origin_server_ts, event_id)`
+    /// 复合键集，游标锚点缺失时返回空页（不再返回字典序靠后的无关回复）。
     pub async fn get_thread_replies(
         &self,
         room_id: &str,
@@ -259,46 +264,7 @@ impl ThreadStorage {
         limit: Option<i32>,
         from: Option<String>,
     ) -> Result<Vec<ThreadReply>, sqlx::Error> {
-        let limit = i64::from(limit.unwrap_or(50));
-
-        if let Some(from) = from {
-            sqlx::query_as!(
-                ThreadReply,
-                r#"
-                SELECT id, room_id, thread_id, event_id, root_event_id, sender,
-                       in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,
-                       redaction_reason, created_ts
-                FROM thread_replies
-                WHERE room_id = $1 AND thread_id = $2 AND event_id > $3
-                ORDER BY origin_server_ts ASC
-                LIMIT $4
-                "#,
-                room_id,
-                thread_id,
-                from,
-                limit
-            )
-            .fetch_all(&*self.pool)
-            .await
-        } else {
-            sqlx::query_as!(
-                ThreadReply,
-                r#"
-                SELECT id, room_id, thread_id, event_id, root_event_id, sender,
-                       in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,
-                       redaction_reason, created_ts
-                FROM thread_replies
-                WHERE room_id = $1 AND thread_id = $2
-                ORDER BY origin_server_ts ASC
-                LIMIT $3
-                "#,
-                room_id,
-                thread_id,
-                limit
-            )
-            .fetch_all(&*self.pool)
-            .await
-        }
+        Ok(self.get_thread_replies_page(room_id, thread_id, "f", limit, from.as_deref()).await?.unwrap_or_default())
     }
 
     /// 线程内回复的分页查询：排序方向与游标都下推到 SQL。
@@ -1357,7 +1323,7 @@ pub trait ThreadStoreApi: Send + Sync {
     async fn mark_reply_edited(&self, room_id: &str, event_id: &str) -> Result<(), sqlx::Error>;
     /// See [`mark_reply_redacted`].
     async fn mark_reply_redacted(&self, room_id: &str, event_id: &str, reason: Option<&str>)
-        -> Result<(), sqlx::Error>;
+    -> Result<(), sqlx::Error>;
     /// See [`delete_thread`].
     async fn delete_thread(&self, room_id: &str, thread_id: &str) -> Result<(), sqlx::Error>;
     /// See [`get_threads_with_unread`].

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE upload_progress\n            SET uploaded_chunks = chunk_stats.chunk_count,\n                uploaded_size = chunk_stats.chunk_bytes,\n                updated_ts = $2,\n                status = CASE WHEN chunk_stats.chunk_count >= upload_progress.total_chunks\n                              THEN 'complete' ELSE 'pending' END\n            FROM (\n                SELECT COUNT(*)::INT AS chunk_count,\n                       COALESCE(SUM(chunk_size), 0)::BIGINT AS chunk_bytes\n                FROM upload_chunks\n                WHERE upload_id = $1\n            ) AS chunk_stats\n            WHERE upload_progress.upload_id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3910598069f8669fa1eb592047a98cabdaebacd3dcd1fc79119884cdd25ca12c"
+}

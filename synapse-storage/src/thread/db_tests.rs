@@ -1579,6 +1579,71 @@ async fn test_get_thread_replies_with_from_cursor() {
     cleanup_thread_data(&pool, &room_id, &thread_id).await;
 }
 
+// 38b. STO-07: `from` 游标必须与 `origin_server_ts` 排序键一致。
+//
+// 旧实现用 `event_id > $cursor` 过滤、却按时间排序：下面这条用例里，
+// 时间更早的回复 event_id 字典序更大（zzz > aaa），旧实现翻到第二页会
+// 返回空集、把时间更晚的那条永久漏掉；复合键集必须返回它。
+#[tokio::test]
+async fn test_get_thread_replies_cursor_follows_timestamp_not_event_id() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = ThreadStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4();
+    let room_id = format!("!room_gtrf2_{suffix}:localhost");
+    let thread_id = format!("thread-gtrf2-{suffix}");
+
+    ensure_test_room(&pool, &room_id).await;
+    cleanup_thread_data(&pool, &room_id, &thread_id).await;
+
+    storage
+        .create_thread_root(CreateThreadRootParams {
+            room_id: room_id.clone(),
+            root_event_id: format!("$root2_{suffix}:localhost"),
+            sender: "@sender:localhost".to_string(),
+            thread_id: Some(thread_id.clone()),
+        })
+        .await
+        .expect("should create root");
+
+    let ts = current_timestamp_millis();
+    let earlier_but_lexicographically_larger = format!("zzz_reply_{suffix}");
+    let later_but_lexicographically_smaller = format!("aaa_reply_{suffix}");
+    for (eid, reply_ts) in
+        [(earlier_but_lexicographically_larger.clone(), ts), (later_but_lexicographically_smaller.clone(), ts + 1_000)]
+    {
+        storage
+            .create_thread_reply(CreateThreadReplyParams {
+                room_id: room_id.clone(),
+                thread_id: thread_id.clone(),
+                event_id: eid,
+                root_event_id: format!("$root2_{suffix}:localhost"),
+                sender: "@replier:localhost".to_string(),
+                in_reply_to_event_id: None,
+                content: serde_json::json!({"body": "reply"}),
+                origin_server_ts: reply_ts,
+            })
+            .await
+            .expect("should create reply");
+    }
+
+    let first_page =
+        storage.get_thread_replies(&room_id, &thread_id, Some(1), None).await.expect("first page should succeed");
+    assert_eq!(first_page.len(), 1, "first page should have 1 reply");
+    assert_eq!(
+        first_page[0].event_id, earlier_but_lexicographically_larger,
+        "first page must be the earliest reply by timestamp"
+    );
+
+    let second_page = storage
+        .get_thread_replies(&room_id, &thread_id, Some(10), Some(earlier_but_lexicographically_larger.clone()))
+        .await
+        .expect("second page should succeed");
+    assert_eq!(second_page.len(), 1, "the later reply must not be skipped by the cursor");
+    assert_eq!(second_page[0].event_id, later_but_lexicographically_smaller);
+
+    cleanup_thread_data(&pool, &room_id, &thread_id).await;
+}
+
 // 39. test_get_thread_replies_page_direction_and_anchor
 //
 // `get_thread_replies_page` 把排序方向与 `(origin_server_ts, event_id)` 复合游标下推到

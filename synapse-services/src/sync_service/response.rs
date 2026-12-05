@@ -1,9 +1,9 @@
-use super::types::*;
 use super::SyncService;
+use super::types::*;
 use crate::map_internal;
 use crate::room::messaging::history_visibility::HistoryCut;
 use crate::*;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
@@ -41,13 +41,9 @@ impl SyncService {
         let since_ts = Self::event_since_ts(since_token);
         // S6: always use StreamOrdering. Timestamp-based tokens are converted
         // to 0 for a full resync, eliminating the OriginServerTs path.
-        let since_stream_ordering = since_token.as_ref().map(|t| {
-            if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN {
-                t.stream_id
-            } else {
-                0
-            }
-        });
+        let since_stream_ordering = since_token
+            .as_ref()
+            .map(|t| if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN { t.stream_id } else { 0 });
         let (changed_members_by_room, state_change_ts_by_room) = if is_incremental {
             let state_ts_result = self
                 .event_reader
@@ -79,6 +75,7 @@ impl SyncService {
             &changed_members_by_room,
             &state_change_ts_by_room,
             is_incremental,
+            self.performance.sync_max_initial_rooms,
         );
         let changed_members_by_room = if is_incremental && lazy_load_members {
             changed_members_by_room
@@ -439,13 +436,9 @@ impl SyncService {
         } = request;
         let since_ts = Self::event_since_ts(&since_token.cloned());
         // S6: always use StreamOrdering for membership state key queries.
-        let since_stream_ord = since_token.as_ref().map_or(0, |t| {
-            if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN {
-                t.stream_id
-            } else {
-                0
-            }
-        });
+        let since_stream_ord = since_token
+            .as_ref()
+            .map_or(0, |t| if t.stream_id > 0 && t.stream_id < Self::TIMESTAMP_TOKEN_MIN { t.stream_id } else { 0 });
 
         // `m.room.history_visibility`: applied here, at the one place a per-room
         // timeline is assembled, and **before** the timeline limit below — so
@@ -593,11 +586,7 @@ impl SyncService {
         // carry: the local state batch is `stream_ordering > since` with no upper
         // bound, so it already spans the whole timeline — do not compute it twice.
         let state_key = if use_state_after {
-            if state_after_is_unstable {
-                "org.matrix.msc4222.state_after"
-            } else {
-                "state_after"
-            }
+            if state_after_is_unstable { "org.matrix.msc4222.state_after" } else { "state_after" }
         } else {
             "state"
         };

@@ -3,6 +3,8 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 
 use super::filters::InitialRoomFlags;
+use std::collections::HashSet;
+
 use super::*;
 
 impl SlidingSyncService {
@@ -159,8 +161,15 @@ impl SlidingSyncService {
 
         let conn_id = request.conn_id.as_deref();
 
-        // Lazy GC: clean up expired connections for this user/device before proceeding.
-        self.gc_expired_connections(user_id, device_id).await;
+        // Lazy GC: clean up expired connections for this user/device.
+        //
+        // BUS-05: this used to run on *every* request (including the 250 ms
+        // empty long-poll), listing all of the device's connections each time.
+        // It is bookkeeping, not request data, so a 30 s marker bounds it to at
+        // most two runs per minute per device.
+        if self.maintenance_due(format!("sliding_sync:gc:{user_id}:{device_id}"), 30).await {
+            self.gc_expired_connections(user_id, device_id).await;
+        }
 
         // Touch the connection in the LRU tracker (records last access time).
         let now = current_timestamp_millis();
@@ -234,7 +243,17 @@ impl SlidingSyncService {
         //
         // The returned set is the rooms this connection sees for the first
         // time; `build_rooms_response` turns it into `initial: true` (P3-2).
-        let newly_materialized = self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+        //
+        // BUS-05: the reconcile itself (membership room ids + materialised ids +
+        // O(N) diff + delete_departed_rooms) is throttled to once per 5 s per
+        // connection. An empty long-poll every 250 ms no longer re-reads the
+        // whole room set; newly joined rooms still appear within the window
+        // (well under the long-poll timeout the client already tolerates).
+        let mut newly_materialized = HashSet::new();
+        let reconcile_marker = format!("sliding_sync:reconcile:{user_id}:{device_id}:{}", conn_id.unwrap_or("-"));
+        if self.maintenance_due(reconcile_marker, 5).await {
+            newly_materialized = self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+        }
 
         if let Some(unsubs) = &request.unsubscribe_rooms {
             // B-1.5: Previously each room in `unsubscribe_rooms` triggered an
@@ -513,5 +532,21 @@ impl SlidingSyncService {
             },
             idle_wait_ms,
         ))
+    }
+
+    /// BUS-05: rate-limit a per-request maintenance step.
+    ///
+    /// Returns `true` (and records the marker) when no marker exists for `key`;
+    /// `false` when the step already ran within `ttl_secs`. A cache failure does
+    /// not suppress maintenance — the step then simply runs again, which is the
+    /// pre-existing behaviour.
+    async fn maintenance_due(&self, key: String, ttl_secs: u64) -> bool {
+        if matches!(self.cache.get::<u8>(&key).await, Ok(Some(_))) {
+            return false;
+        }
+        if let Err(e) = self.cache.set(&key, &1u8, ttl_secs).await {
+            tracing::debug!("Failed to record sliding sync maintenance marker: {e}");
+        }
+        true
     }
 }

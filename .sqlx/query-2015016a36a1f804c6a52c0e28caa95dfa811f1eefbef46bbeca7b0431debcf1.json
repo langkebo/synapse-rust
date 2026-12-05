@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH targets AS (\n                SELECT id,\n                       LEAST(($4 * power(2.0, LEAST(retry_count, $6)))::bigint, $5) AS backoff_ms\n                FROM burn_after_read_pending\n                WHERE id = ANY($1) AND is_processed = FALSE\n            )\n            UPDATE burn_after_read_pending p\n            SET retry_count = p.retry_count + 1,\n                next_retry_ts = $3 + t.backoff_ms\n                    + (p.id % (GREATEST(t.backoff_ms / 4, 1) + 1)),\n                last_error = $2\n            FROM targets t\n            WHERE p.id = t.id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Text",
+        "Int8",
+        "Numeric",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2015016a36a1f804c6a52c0e28caa95dfa811f1eefbef46bbeca7b0431debcf1"
+}

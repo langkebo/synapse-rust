@@ -9,6 +9,28 @@ use sqlx::{Pool, Postgres};
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+/// STO-06: hard cap for the unpaginated member listings.
+///
+/// `get_joined_members` / `get_room_members_with_profiles` are the two read
+/// paths that materialise a whole room's membership into memory. They have
+/// paginated counterparts (`get_room_members_paginated[_with_profiles]`), but
+/// some routes (spec-mandated `GET /rooms/{id}/joined_members`) must return the
+/// full set. A 10k-row ceiling keeps a single request bounded while staying far
+/// above any realistic "small room" that uses the unpaginated shape; beyond it
+/// the caller gets an explicit error instead of a silent partial list.
+pub(crate) const MAX_UNPAGINATED_MEMBERS: i64 = 10_000;
+
+/// STO-06: turn "we fetched `MAX_UNPAGINATED_MEMBERS + 1` rows" into the
+/// explicit error both unpaginated readers return.
+fn ensure_within_unpaginated_cap(fetched: usize) -> Result<(), sqlx::Error> {
+    if fetched > MAX_UNPAGINATED_MEMBERS as usize {
+        return Err(sqlx::Error::Protocol(format!(
+            "room has more than {MAX_UNPAGINATED_MEMBERS} members; use the paginated members endpoint"
+        )));
+    }
+    Ok(())
+}
+
 /// Count the joined members of a room.
 ///
 /// Shared cross-layer helper: `room_memberships` is owned by this module, but the
@@ -153,11 +175,7 @@ impl RoomMemberStorage {
             joined_ts,
         );
 
-        if let Some(tx) = tx {
-            query.fetch_one(&mut **tx).await
-        } else {
-            query.fetch_one(&*self.pool).await
-        }
+        if let Some(tx) = tx { query.fetch_one(&mut **tx).await } else { query.fetch_one(&*self.pool).await }
     }
 
     /// See [`get_member`].
@@ -603,17 +621,23 @@ impl RoomMemberStorage {
     }
 
     /// See [`get_joined_members`].
+    ///
+    /// STO-06: bounded by [`MAX_UNPAGINATED_MEMBERS`]; over the cap this returns
+    /// `sqlx::Error::Protocol` instead of loading an unbounded row set.
     pub async fn get_joined_members(&self, room_id: &str) -> Result<Vec<RoomMember>, sqlx::Error> {
         let members = sqlx::query_as!(
             RoomMember,
             r"
             SELECT room_id, user_id, sender, membership, event_id, event_type, display_name, avatar_url, is_banned, invite_token, updated_ts, joined_ts, left_ts, reason, banned_by, ban_reason, banned_ts, join_reason
             FROM room_memberships WHERE room_id = $1 AND membership = 'join'
+            LIMIT $2
             ",
             room_id,
+            MAX_UNPAGINATED_MEMBERS + 1,
         )
         .fetch_all(&*self.pool)
         .await?;
+        ensure_within_unpaginated_cap(members.len())?;
         Ok(members)
     }
 
@@ -717,6 +741,10 @@ impl RoomMemberStorage {
     }
 
     /// See [`get_room_members_with_profiles`].
+    ///
+    /// STO-06: bounded by [`MAX_UNPAGINATED_MEMBERS`]; callers that need every
+    /// member of a large room must use
+    /// [`Self::get_room_members_paginated_with_profiles`].
     pub async fn get_room_members_with_profiles(
         &self,
         room_id: &str,
@@ -731,12 +759,15 @@ impl RoomMemberStorage {
             FROM room_memberships rm
             LEFT JOIN users u ON rm.user_id = u.user_id
             WHERE rm.room_id = $1 AND rm.membership = $2
+            LIMIT $3
             ",
             room_id,
             membership_type,
+            MAX_UNPAGINATED_MEMBERS + 1,
         )
         .fetch_all(&*self.pool)
         .await?;
+        ensure_within_unpaginated_cap(rows.len())?;
 
         Ok(rows
             .into_iter()

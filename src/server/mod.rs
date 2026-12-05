@@ -1,9 +1,9 @@
 use crate::common::config::Config;
-use crate::common::{start_config_watcher, RateLimitConfigFile, RateLimitConfigManager};
+use crate::common::{RateLimitConfigFile, RateLimitConfigManager, start_config_watcher};
 use crate::tasks::ScheduledTasks;
 #[cfg(test)]
 use axum::http::StatusCode;
-use axum::{middleware, routing::get, Extension, Router};
+use axum::{Extension, Router, middleware, routing::get};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,20 +12,20 @@ use synapse_common::current_timestamp_millis;
 use synapse_services::worker::topology_validator::{
     current_instance_worker_type, global_maintenance_owner, should_run_global_maintenance,
 };
+use synapse_web::AppState;
 use synapse_web::middleware::{
     check_cors_security, log_cors_security_report, set_bind_address, set_config_allowed_origins,
     set_trust_forwarded_headers, validate_bind_address_for_dev_mode,
 };
-use synapse_web::AppState;
 use tokio::signal;
 
 use synapse_storage::*;
 
 #[cfg(test)]
 use prometheus::render_appservice_scheduler_prometheus_metrics;
-use prometheus::{prometheus_auth_middleware, render_prometheus_metrics, PrometheusAuth, PrometheusMetricsState};
+use prometheus::{PrometheusAuth, PrometheusMetricsState, prometheus_auth_middleware, render_prometheus_metrics};
 #[cfg(test)]
-use synapse_web::routes::telemetry::{summarize_appservice_scheduler_metrics, AppserviceSchedulerTelemetrySummary};
+use synapse_web::routes::telemetry::{AppserviceSchedulerTelemetrySummary, summarize_appservice_scheduler_metrics};
 use worker_check::worker_replication_secret_check;
 
 mod database;
@@ -977,6 +977,11 @@ impl SynapseServer {
 
                             prune_step!("quarantined media changes", synapse_storage::pruning::prune_old_quarantined_media_changes(&pruning_pool));
                             prune_step!("notifications", synapse_storage::pruning::prune_old_notifications(&pruning_pool));
+
+                            // STO-08: append-only tables with no prior delete path.
+                            prune_step!("event receipts stream", synapse_storage::pruning::prune_old_event_receipts_stream(&pruning_pool));
+                            prune_step!("module execution logs", synapse_storage::pruning::prune_old_module_execution_logs(&pruning_pool));
+                            prune_step!("spam check results", synapse_storage::pruning::prune_old_spam_check_results(&pruning_pool));
                         }
                         _ = shutdown_rx7.recv() => {
                             ::tracing::info!("Database pruning task shutting down");
@@ -1379,7 +1384,7 @@ mod tests {
     #[cfg(feature = "test-utils")]
     use synapse_test_utils::prepare_shared_test_pool;
     #[cfg(feature = "test-utils")]
-    use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
     #[test]
     fn worker_replication_secret_check_skips_unmounted_surface() {

@@ -33,6 +33,17 @@ pub struct PerformanceConfig {
     #[serde(default = "default_sliding_sync_latency_threshold_ms")]
     /// `sliding_sync_latency_threshold_ms` field.
     pub sliding_sync_latency_threshold_ms: u64,
+    /// BUS-01: ceiling on the number of rooms a non-incremental (`initial`)
+    /// `/sync` builds state + timeline for. `0` disables the ceiling.
+    ///
+    /// Sliding sync is the primary room-list path for this deployment; legacy
+    /// `/sync` is the fallback, and a bot account in thousands of rooms used to
+    /// make one initial request materialise every room's full state. Rooms
+    /// beyond the ceiling are omitted from this response and appear on a later
+    /// incremental sync once they see activity.
+    #[serde(default = "default_sync_max_initial_rooms")]
+    /// `sync_max_initial_rooms` field.
+    pub sync_max_initial_rooms: u32,
 }
 
 impl Default for PerformanceConfig {
@@ -45,6 +56,7 @@ impl Default for PerformanceConfig {
             sync_ephemeral_limit: default_sync_ephemeral_limit(),
             sync_max_timeout_ms: default_sync_max_timeout_ms(),
             sliding_sync_latency_threshold_ms: default_sliding_sync_latency_threshold_ms(),
+            sync_max_initial_rooms: default_sync_max_initial_rooms(),
         }
     }
 }
@@ -77,6 +89,10 @@ fn default_sliding_sync_latency_threshold_ms() -> u64 {
     5000
 }
 
+fn default_sync_max_initial_rooms() -> u32 {
+    1000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +107,7 @@ mod tests {
         assert_eq!(config.sync_ephemeral_limit, 100);
         assert_eq!(config.sync_max_timeout_ms, 120_000);
         assert_eq!(config.sliding_sync_latency_threshold_ms, 5000);
+        assert_eq!(config.sync_max_initial_rooms, 1000);
     }
 
     #[test]
@@ -102,5 +119,6 @@ mod tests {
         assert_eq!(default_sync_ephemeral_limit(), 100);
         assert_eq!(default_sync_max_timeout_ms(), 120_000);
         assert_eq!(default_sliding_sync_latency_threshold_ms(), 5000);
+        assert_eq!(default_sync_max_initial_rooms(), 1000);
     }
 }

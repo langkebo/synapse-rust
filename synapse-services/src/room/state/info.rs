@@ -76,6 +76,39 @@ impl RoomStateService {
             return Err(ApiError::forbidden("Only the room creator or a server admin can delete a room".to_string()));
         }
 
+        // BUS-11: a server-admin delete used to be a silent physical delete: the
+        // room vanished from sync with no tombstone, so remote servers and
+        // clients kept it in their room lists as a dead, unjoinable room. Write
+        // the spec's "room deleted" tombstone first (best-effort: the room is
+        // being erased, so a failure here must not block the delete).
+        let tombstone_event_id = synapse_common::generate_event_id(&self.server_name);
+        match self
+            .event_writer
+            .create_event(
+                synapse_storage::CreateEventParams {
+                    event_id: tombstone_event_id.clone(),
+                    room_id: room_id.to_string(),
+                    user_id: requester_id.to_string(),
+                    event_type: "m.room.tombstone".to_string(),
+                    content: json!({
+                        "body": "This room has been deleted by a server administrator.",
+                    }),
+                    state_key: Some(String::new()),
+                    origin_server_ts: current_timestamp_millis(),
+                    redacts: None,
+                },
+                None,
+            )
+            .await
+        {
+            Ok(_) => {
+                tracing::info!(room_id = %room_id, tombstone_event_id = %tombstone_event_id, "Admin room delete: tombstone written");
+            }
+            Err(error) => {
+                tracing::warn!(room_id = %room_id, %error, "Admin room delete: failed to write tombstone, proceeding with delete");
+            }
+        }
+
         self.room_storage
             .delete_room(room_id)
             .await
@@ -83,6 +116,9 @@ impl RoomStateService {
 
         tracing::info!(
             room_id = %room_id,
+            requester_id = %requester_id,
+            is_admin,
+            is_creator,
             "Room deleted via info service (batched event cleanup)"
         );
 

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT c.room_id AS \"room_id!\"\n            FROM unnest($1::text[]) AS c(room_id)\n            WHERE\n                EXISTS (\n                    SELECT 1 FROM spaces s\n                    WHERE (s.space_id = c.room_id OR s.room_id = c.room_id)\n                      AND (\n                          COALESCE(s.is_public, FALSE)\n                          OR EXISTS (\n                              SELECT 1 FROM space_members sm\n                              WHERE sm.space_id = s.space_id\n                                AND sm.user_id = $2\n                                AND sm.membership = 'join'\n                          )\n                      )\n                )\n                OR EXISTS (\n                    SELECT 1 FROM rooms r\n                    WHERE r.room_id = c.room_id\n                      AND (\n                          COALESCE(r.is_public, FALSE)\n                          OR r.history_visibility = 'world_readable'\n                          OR EXISTS (\n                              SELECT 1 FROM room_memberships rm\n                              WHERE rm.room_id = r.room_id\n                                AND rm.user_id = $2\n                                AND rm.membership IN ('join', 'invite')\n                          )\n                      )\n                )\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "38b980dcfc3e85a1b1bdd0e0c8cd4bd9fcc03ad9deab98d20d40f3cc996c9873"
+}

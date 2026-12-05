@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE burn_redaction_jobs\n            SET state = 'queued',\n                due_ts = $1\n            WHERE state = 'dry_run'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "688231af8d978eac51b43f974cc504ecf8ecd4bd43c1eca55f7f8f6f1fdd6c19"
+}

@@ -57,7 +57,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use synapse_common::current_timestamp_millis;
 use synapse_federation::event_auth::{EventAuthChain, EventData};
 use synapse_storage::event::{EventReader, RoomEvent};
@@ -164,6 +164,35 @@ pub(crate) struct StateRecord<'a> {
     pub(crate) resolution_cache: &'a ResolutionCache,
 }
 
+/// BUS-06: per-room serialisation of record maintenance.
+///
+/// The acknowledged race is two concurrent "first state write" seeds: both miss
+/// the record, both derive from the event log, and `create_state_group` keeps the
+/// group with the largest id — so the later seed wins and may not contain the
+/// other concurrent event. Serialising seeding (and copy-forward, which has the
+/// same read-then-write shape) per room removes the interleaving inside one
+/// process. Cross-process serialisation would need a Postgres advisory lock held
+/// across the derivation; that is a storage-signature change, tracked as residual
+/// risk on BUS-06.
+///
+/// Locks are shared process-wide (both write seams go through this helper) and
+/// stored weakly, so the map does not retain a lock per room forever.
+fn room_maintenance_lock(room_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    let mut locks = LOCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(existing) = locks.get(room_id).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if locks.len() > 4096 {
+        locks.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(room_id.to_string(), Arc::downgrade(&lock));
+    lock
+}
+
 impl StateRecord<'_> {
     /// Maintain the room's resolved-state record after `event_id` (a state event
     /// with `(event_type, state_key)`) has been committed.
@@ -178,6 +207,10 @@ impl StateRecord<'_> {
         event_type: &str,
         state_key: &str,
     ) -> ApiResult<()> {
+        // BUS-06: serialise record maintenance per room (see `room_maintenance_lock`).
+        let lock = room_maintenance_lock(room_id);
+        let _guard = lock.lock().await;
+
         let extremities =
             self.event_reader.get_forward_extremities_in_room(room_id, EXTREMITY_LIMIT).await.map_err(|error| {
                 ApiError::internal_with_cause("Failed to read the room's forward extremities", error)
@@ -313,6 +346,11 @@ impl StateRecord<'_> {
     /// Idempotent: a room that already has a record (a retried creation, or the
     /// room whose first state write won the race) is left alone.
     pub(crate) async fn seed_new_room(&self, room_id: &str) -> ApiResult<()> {
+        // BUS-06: the "already seeded?" check and the seed must be atomic with
+        // respect to another seed/copy-forward for the same room.
+        let lock = room_maintenance_lock(room_id);
+        let _guard = lock.lock().await;
+
         let already_seeded = !self
             .state_groups
             .get_room_state_groups(room_id, 1)

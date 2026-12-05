@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, user_id, room_id, event_id, created_ts, delete_ts, is_processed,\n                   retry_count, last_error, is_dead_letter\n            FROM burn_after_read_pending\n            WHERE is_dead_letter = TRUE AND is_processed = FALSE\n              AND ($2::text IS NULL OR room_id = $2)\n              AND ($3::text IS NULL OR user_id = $3)\n              AND ($4::text IS NULL OR strpos(COALESCE(last_error, ''), $4) > 0)\n              AND ($5::bigint IS NULL OR id > $5)\n            ORDER BY id ASC\n            LIMIT $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "room_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "event_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "delete_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "is_processed",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "retry_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 8,
+        "name": "last_error",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "is_dead_letter",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "5d51a8c493589fe0b08adb48685ff86bec81d1a437089c870354fff833e30d44"
+}

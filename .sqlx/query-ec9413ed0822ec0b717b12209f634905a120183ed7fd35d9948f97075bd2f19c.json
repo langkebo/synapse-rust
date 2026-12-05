@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH target AS (\n                SELECT id,\n                       LEAST(($5 * power(2.0, LEAST(retry_count, $6)))::bigint, $7) AS backoff_ms\n                FROM burn_redaction_jobs\n                WHERE id = $1\n            )\n            UPDATE burn_redaction_jobs j\n            SET retry_count = j.retry_count + 1,\n                last_error = $2,\n                state = CASE WHEN j.retry_count + 1 >= $3 THEN 'failed' ELSE 'queued' END,\n                due_ts = $4 + t.backoff_ms\n                    + (j.id % (GREATEST(t.backoff_ms / 4, 1) + 1))\n            FROM target t\n            WHERE j.id = t.id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int4",
+        "Int8",
+        "Numeric",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ec9413ed0822ec0b717b12209f634905a120183ed7fd35d9948f97075bd2f19c"
+}

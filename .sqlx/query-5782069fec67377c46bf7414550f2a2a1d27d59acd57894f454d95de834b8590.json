@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            -- STO-32: 递归项加**深度上限**与**行数上限**。之前只有在最外层\n            -- `LIMIT $3`——递归 CTE 会先把可达子图整个算完再截断，深 DAG（或\n            -- 恶意构造的长链）会把整个闭包物化进内存。现在递归到\n            -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，\n            -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。\n            WITH RECURSIVE dag_walk AS (\n                SELECT ee.prev_event_id AS event_id, 0 AS depth\n                FROM event_edges ee\n                WHERE ee.event_id = ANY($1)\n                  AND ee.prev_event_id <> ALL($2)\n\n                UNION\n\n                SELECT ee.prev_event_id, dw.depth + 1\n                FROM event_edges ee\n                INNER JOIN dag_walk dw ON ee.event_id = dw.event_id\n                WHERE ee.prev_event_id <> ALL($2)\n                  AND dw.depth < $4\n            )\n            SELECT DISTINCT event_id AS \"event_id!\" FROM dag_walk\n            WHERE event_id <> ALL($1)\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5782069fec67377c46bf7414550f2a2a1d27d59acd57894f454d95de834b8590"
+}

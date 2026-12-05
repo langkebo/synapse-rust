@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT ON (event_type)\n                   room_id, user_id, event_id, event_type, is_sticky,\n                   sticky_duration_ms, expires_at, created_ts, updated_ts\n            FROM room_sticky_events\n            WHERE room_id = $1 AND is_sticky = true\n              AND (expires_at IS NULL OR expires_at > $3)\n              AND (user_id = $2 OR user_id NOT LIKE '@%')\n            ORDER BY event_type, (user_id = $2) DESC, updated_ts DESC, id DESC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "event_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "event_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "is_sticky",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "sticky_duration_ms",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_ts",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "a244b1edf58b70fecc75e4140bac0df1688754d92a8e7a223f6a64e686c998ce"
+}

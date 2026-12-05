@@ -2,10 +2,10 @@ use super::RoomSummaryService;
 use crate::auth::RoomAuth;
 use crate::common::error::{ApiError, ApiResult};
 use crate::policy_service::PolicyService;
-use futures::stream;
 use futures::StreamExt;
+use futures::stream;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
@@ -23,10 +23,10 @@ use super::messaging::service::{MessagingService, MessagingServiceConfig};
 use super::state::service::{RoomStateService, RoomStateServiceConfig};
 use super::state_record::ResolutionCache;
 pub use synapse_storage::room::{
-    decode_room_search_cursor, encode_room_search_cursor, RoomSearchCursor, RoomSearchOrder,
+    RoomSearchCursor, RoomSearchOrder, decode_room_search_cursor, encode_room_search_cursor,
 };
 pub use synapse_storage::room_tag::RoomTag;
-pub use synapse_storage::sticky_event::{StickyEvent, MAX_STICKY_DURATION_MS, STICKY_TTL_UNSIGNED_FIELD};
+pub use synapse_storage::sticky_event::{MAX_STICKY_DURATION_MS, STICKY_TTL_UNSIGNED_FIELD, StickyEvent};
 
 /// The `CreateRoomConfig` struct.
 ///
@@ -518,7 +518,11 @@ impl RoomService {
             name: Some(old_room.name.clone().unwrap_or_else(|| "Upgraded Room".to_string())),
             topic: old_room.topic.clone(),
             invite_list: Some(vec![user_id.to_string()]),
-            preset: Some("private_chat".to_string()),
+            // BUS-10: the preset used to be hardcoded to `private_chat`, so a
+            // public room's replacement was created with invite-only defaults
+            // (create.rs derives `rooms.is_public` / guest access from it) even
+            // though the copied `m.room.join_rules` later corrected join_rule.
+            preset: Some(if old_room.is_public { "public_chat" } else { "private_chat" }.to_string()),
             encryption: old_room.encryption.clone(),
             history_visibility: Some(old_room.history_visibility.clone()),
             is_direct: None,
@@ -550,6 +554,21 @@ impl RoomService {
             .ok_or_else(|| ApiError::internal("Room upgrade did not return replacement room"))?
             .to_string();
 
+        // BUS-10: auto-join the upgrading user *before* tombstoning the old room.
+        // The old code logged the failure and still tombstoned, leaving the
+        // upgrade half-done (old room closed, creator not in the replacement).
+        // Failing here leaves the old room usable and the request retryable.
+        self.membership.join_room(&new_room_id, user_id).await.map_err(|e| {
+            ApiError::internal_with_cause("Failed to auto-join the upgrading user to the replacement room", e)
+        })?;
+
+        // BUS-10: move the old room's local aliases onto the replacement. The
+        // copied `m.room.canonical_alias` state alone left the alias table
+        // pointing at the tombstoned room, so `#room:server` resolved to a dead
+        // room. Best-effort per alias with rollback, so one clash does not abort
+        // the whole upgrade.
+        self.migrate_room_aliases(old_room_id, &new_room_id, user_id).await;
+
         let tombstone = self
             .messaging
             .create_event(
@@ -575,19 +594,6 @@ impl RoomService {
             tombstone_event_id = %tombstone_event_id,
             "Room upgraded: tombstone event created and broadcast"
         );
-
-        // Auto-join the upgrading user to the new room.  `create_room` only
-        // invites the creator; we need them to be a joined member so they can
-        // immediately use the replacement room (matches Synapse behavior).
-        if let Err(e) = self.membership.join_room(&new_room_id, user_id).await {
-            ::tracing::warn!(
-                old_room_id = %old_room_id,
-                new_room_id = %new_room_id,
-                user_id = %user_id,
-                error = %e,
-                "Failed to auto-join upgrading user to replacement room"
-            );
-        }
 
         // Phase 1: Partition members into local vs remote.
         // `is_remote_user` is a cheap synchronous check (string parsing).
@@ -674,6 +680,37 @@ impl RoomService {
         // 新房间的状态由升级流程自己创建的 create/power_levels/tombstone 等状态事件承载。
 
         Ok(new_room_id)
+    }
+
+    /// BUS-10: move the old room's local aliases onto the replacement room.
+    ///
+    /// `create_room` copies `m.room.canonical_alias` as *state*, but the
+    /// `room_aliases` resolution table is keyed by alias, so without this the old
+    /// alias kept resolving to the tombstoned room. Per-alias best-effort with
+    /// rollback: a clash with an unrelated room must not abort the upgrade.
+    async fn migrate_room_aliases(&self, old_room_id: &str, new_room_id: &str, user_id: &str) {
+        let aliases = match self.room_storage.get_room_aliases(old_room_id).await {
+            Ok(aliases) => aliases,
+            Err(error) => {
+                ::tracing::warn!(old_room_id = %old_room_id, %error, "Failed to list the old room's aliases");
+                return;
+            }
+        };
+
+        for alias in aliases {
+            if let Err(error) = self.room_storage.remove_room_alias_by_name(&alias).await {
+                ::tracing::warn!(%alias, %error, "Failed to release the old room's alias");
+                continue;
+            }
+            if let Err(error) = self.room_storage.set_room_alias(new_room_id, &alias, user_id).await {
+                ::tracing::warn!(%alias, %error, new_room_id = %new_room_id, "Failed to bind the alias to the replacement room");
+                if let Err(restore_error) = self.room_storage.set_room_alias(old_room_id, &alias, user_id).await {
+                    ::tracing::warn!(%alias, %restore_error, "Failed to restore the alias to the old room");
+                }
+            } else {
+                ::tracing::info!(%alias, old_room_id = %old_room_id, new_room_id = %new_room_id, "Moved room alias to replacement room");
+            }
+        }
     }
 
     /// See [`set_is_sticky_event`].

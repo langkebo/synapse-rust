@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM module_execution_logs WHERE ctid IN (SELECT ctid FROM module_execution_logs WHERE created_ts < $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f6529b4c77ddb2b63876b04d901224f41ee5089860448effccf52045bcda457"
+}

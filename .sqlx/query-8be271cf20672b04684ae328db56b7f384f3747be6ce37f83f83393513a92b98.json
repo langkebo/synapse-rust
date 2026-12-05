@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE burn_redaction_jobs\n            SET state = 'queued',\n                retry_count = 0,\n                last_error = COALESCE(last_error, '') || ' [manual replay]',\n                due_ts = $1\n            WHERE id IN (\n                SELECT id FROM burn_redaction_jobs\n                WHERE state = 'failed'\n                ORDER BY id ASC\n                LIMIT $2\n            )\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8be271cf20672b04684ae328db56b7f384f3747be6ce37f83f83393513a92b98"
+}

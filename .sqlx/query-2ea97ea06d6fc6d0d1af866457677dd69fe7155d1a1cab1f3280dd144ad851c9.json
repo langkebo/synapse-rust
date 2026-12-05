@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE beacon_info\n            SET expires_at = GREATEST(COALESCE(expires_at, 0), $2 + timeout),\n                updated_ts = $3\n            WHERE event_id = $1 AND timeout > 0\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ea97ea06d6fc6d0d1af866457677dd69fe7155d1a1cab1f3280dd144ad851c9"
+}

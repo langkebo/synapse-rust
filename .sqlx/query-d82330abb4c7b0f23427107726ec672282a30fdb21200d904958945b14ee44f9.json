@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT event_id\n            FROM burn_events\n            WHERE state = 'media_purge_failed'\n              AND ($2::text IS NULL OR room_id = $2)\n              AND ($3::text IS NULL OR sender = $3)\n              AND ($4::bigint IS NULL OR (created_at, event_id) > ($4, COALESCE($5, '')))\n            ORDER BY created_at ASC, event_id ASC\n            LIMIT $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d82330abb4c7b0f23427107726ec672282a30fdb21200d904958945b14ee44f9"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM event_receipts_stream WHERE ctid IN (SELECT ctid FROM event_receipts_stream WHERE created_ts < $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d82dbf941a3be2a4d8cbcf510789292a8e29052ea744b95a42bae40fc7402f3f"
+}

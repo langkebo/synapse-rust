@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chunk_data FROM upload_chunks WHERE upload_id = $1 ORDER BY chunk_index LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chunk_data",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ca5d6f7e4018e8d5a9e1d5407d9a318aba9915776f003ab60152ae230d76e31"
+}

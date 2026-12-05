@@ -435,6 +435,88 @@ pub async fn prune_old_quarantined_media_changes(pool: &PgPool) -> Result<u64, s
     .await
 }
 
+/// Retention period for the receipt stream (`event_receipts_stream`, 30 days).
+///
+/// STO-08: every read receipt writes one row and the only delete path was
+/// "remove one user's rows in one room", so the table grew without bound. The
+/// stream is read by incremental `/sync` from a position; a client that has been
+/// away longer than this window loses receipt deltas and re-reads current state
+/// instead — the same accepted bargain as [`DEVICE_LIST_STREAM_RETENTION_DAYS`].
+pub const EVENT_RECEIPTS_STREAM_RETENTION_DAYS: i64 = 30;
+
+/// Retention period for module execution logs (`module_execution_logs`, 30 days).
+///
+/// STO-08: one row per module invocation and no delete path at all. 30 days is
+/// long enough for incident follow-up while keeping the table bounded.
+pub const MODULE_EXECUTION_LOGS_RETENTION_DAYS: i64 = 30;
+
+/// Retention period for spam-check results (`spam_check_results`, 30 days).
+///
+/// STO-08: one row per checked event and no delete path at all. 30 days matches
+/// [`MODULE_EXECUTION_LOGS_RETENTION_DAYS`]; results older than this have no
+/// operational use.
+pub const SPAM_CHECK_RESULTS_RETENTION_DAYS: i64 = 30;
+
+/// Prune old rows from the receipt stream (STO-08).
+///
+/// Returns the number of rows deleted.
+pub async fn prune_old_event_receipts_stream(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let cutoff = current_timestamp_millis() - (EVENT_RECEIPTS_STREAM_RETENTION_DAYS * 86400 * 1000);
+
+    prune_in_batches(PRUNE_BATCH_SIZE, |batch| async move {
+        let result = sqlx::query!(
+            "DELETE FROM event_receipts_stream WHERE ctid IN (SELECT ctid FROM event_receipts_stream WHERE created_ts < $1 LIMIT $2)",
+            cutoff,
+            batch as i64
+        )
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    })
+    .await
+}
+
+/// Prune old rows from `module_execution_logs` (STO-08).
+///
+/// Returns the number of rows deleted.
+pub async fn prune_old_module_execution_logs(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let cutoff = current_timestamp_millis() - (MODULE_EXECUTION_LOGS_RETENTION_DAYS * 86400 * 1000);
+
+    prune_in_batches(PRUNE_BATCH_SIZE, |batch| async move {
+        let result = sqlx::query!(
+            "DELETE FROM module_execution_logs WHERE ctid IN (SELECT ctid FROM module_execution_logs WHERE created_ts < $1 LIMIT $2)",
+            cutoff,
+            batch as i64
+        )
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    })
+    .await
+}
+
+/// Prune old rows from `spam_check_results` (STO-08).
+///
+/// Returns the number of rows deleted.
+pub async fn prune_old_spam_check_results(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let cutoff = current_timestamp_millis() - (SPAM_CHECK_RESULTS_RETENTION_DAYS * 86400 * 1000);
+
+    prune_in_batches(PRUNE_BATCH_SIZE, |batch| async move {
+        let result = sqlx::query!(
+            "DELETE FROM spam_check_results WHERE ctid IN (SELECT ctid FROM spam_check_results WHERE created_ts < $1 LIMIT $2)",
+            cutoff,
+            batch as i64
+        )
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -921,5 +1003,68 @@ mod db_tests {
             2,
             "in-window rows survive pruning and stay readable through the production reader"
         );
+    }
+
+    /// STO-08: the three append-only tables that previously had no delete path
+    /// must drop only their out-of-window rows.
+    #[tokio::test]
+    async fn test_prune_sto08_append_only_tables() {
+        let Some((_guard, pool)) = baseline_pool().await else {
+            return;
+        };
+        let now = current_timestamp_millis();
+        let expired = now - (EVENT_RECEIPTS_STREAM_RETENTION_DAYS + 1) * 86400 * 1000;
+        let recent = now - 1_000;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+
+        // event_receipts_stream
+        for (event_id, ts) in [("$sto08_old:localhost", expired), ("$sto08_new:localhost", recent)] {
+            sqlx::query(
+                "INSERT INTO event_receipts_stream \
+                 (room_id, event_id, user_id, receipt_type, ts, data, created_ts) \
+                 VALUES ($1, $2, '@sto08:localhost', 'm.read', $3, '{}'::jsonb, $3)",
+            )
+            .bind(format!("!sto08_{suffix}:localhost"))
+            .bind(event_id)
+            .bind(ts)
+            .execute(&*pool)
+            .await
+            .expect("seed receipt stream");
+        }
+        assert_eq!(prune_old_event_receipts_stream(&pool).await.expect("prune receipts"), 1);
+        assert_eq!(count(&pool, "event_receipts_stream").await, 1, "fresh receipt must survive");
+
+        // module_execution_logs
+        for (event_id, ts) in [("$sto08_mod_old:localhost", expired), ("$sto08_mod_new:localhost", recent)] {
+            sqlx::query(
+                "INSERT INTO module_execution_logs (event_id, room_id, execution_time_ms, executed_ts, created_ts) \
+                 VALUES ($1, $2, 1, $3, $3)",
+            )
+            .bind(event_id)
+            .bind(format!("!sto08_mod_{suffix}:localhost"))
+            .bind(ts)
+            .execute(&*pool)
+            .await
+            .expect("seed module log");
+        }
+        assert_eq!(prune_old_module_execution_logs(&pool).await.expect("prune module logs"), 1);
+        assert_eq!(count(&pool, "module_execution_logs").await, 1, "fresh module log must survive");
+
+        // spam_check_results
+        for (event_id, ts) in [("$sto08_spam_old:localhost", expired), ("$sto08_spam_new:localhost", recent)] {
+            sqlx::query(
+                "INSERT INTO spam_check_results \
+                 (event_id, room_id, sender, event_type, result, checker_module, checked_ts, created_ts) \
+                 VALUES ($1, $2, '@sto08:localhost', 'm.room.message', 'clean', 'test', $3, $3)",
+            )
+            .bind(event_id)
+            .bind(format!("!sto08_spam_{suffix}:localhost"))
+            .bind(ts)
+            .execute(&*pool)
+            .await
+            .expect("seed spam result");
+        }
+        assert_eq!(prune_old_spam_check_results(&pool).await.expect("prune spam results"), 1);
+        assert_eq!(count(&pool, "spam_check_results").await, 1, "fresh spam result must survive");
     }
 }

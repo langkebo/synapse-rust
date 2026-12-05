@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE media_metadata\n            SET quarantine_status = $1\n            WHERE server_name = $2 AND media_id = ANY($3)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3afb2210b59ef7bb5acc12315effde515819447c656c84025b2ce69505bd68f5"
+}

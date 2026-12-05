@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM spam_check_results WHERE ctid IN (SELECT ctid FROM spam_check_results WHERE created_ts < $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7272e0537ce9be1d5480864105388369ba9fdfcdcbcfdd0be94c27857e6d8202"
+}

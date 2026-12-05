@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    id,\n                    server_name,\n                    block_type,\n                    reason,\n                    COALESCE(added_by, 'system') AS \"blocked_by!\",\n                    COALESCE(created_ts, added_ts) AS created_ts,\n                    COALESCE(updated_ts, added_ts) AS updated_ts,\n                    expires_at,\n                    is_enabled,\n                    metadata\n                FROM federation_blacklist\n                -- STO-25: 游标值与排序键必须是同一个表达式。原先按 `added_ts` 排序、\n                -- 却把 `created_ts`（可空，NULL 时被 `unwrap_or(0)` 变成 0）当游标值，\n                -- `(added_ts,..) < (0,..)` 恒假 ⇒ 第二页直接为空。统一用\n                -- `COALESCE(created_ts, added_ts)`，与 SELECT 里的别名一致。\n                WHERE (COALESCE(created_ts, added_ts), server_name) < ($1, $2) AND is_enabled = true\n                ORDER BY COALESCE(created_ts, added_ts) DESC, server_name DESC\n                LIMIT $3\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "server_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "block_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "blocked_by!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 8,
+        "name": "is_enabled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "metadata",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d8373b082ecb2a3394cce4e48b1b908f6c2a5a5b2f4c38732b5820567c77d3a0"
+}

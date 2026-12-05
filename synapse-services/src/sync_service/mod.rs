@@ -356,14 +356,16 @@ impl SyncService {
 
         result.insert(
             "next_batch".to_string(),
-            json!(SyncToken {
-                stream_id,
-                room_id: None,
-                event_type: None,
-                to_device_stream_id: None,
-                device_list_stream_id: None,
-            }
-            .encode()),
+            json!(
+                SyncToken {
+                    stream_id,
+                    room_id: None,
+                    event_type: None,
+                    to_device_stream_id: None,
+                    device_list_stream_id: None,
+                }
+                .encode()
+            ),
         );
 
         let total_ms = total_started.elapsed().as_secs_f64() * 1000.0;
@@ -441,15 +443,32 @@ impl SyncService {
     }
 
     /// See [`rooms_to_include`].
+    ///
+    /// BUS-01: an initial sync (no `since`) includes every room. `max_rooms`
+    /// caps how many rooms get state + timeline materialised in one response
+    /// (`0` = unlimited); truncated rooms are logged and surface on a later
+    /// incremental sync once they see activity. Incremental syncs are already
+    /// bounded by "only changed rooms", so the cap does not apply to them.
     pub(crate) fn rooms_to_include(
         room_ids: &[String],
         room_events: &HashMap<String, Vec<RoomEvent>>,
         changed_members_by_room: &HashMap<String, HashSet<String>>,
         state_change_ts_by_room: &HashMap<String, i64>,
         is_incremental: bool,
+        max_rooms: u32,
     ) -> Vec<String> {
         if !is_incremental {
-            return room_ids.to_vec();
+            let limit = max_rooms as usize;
+            if limit == 0 || room_ids.len() <= limit {
+                return room_ids.to_vec();
+            }
+            ::tracing::warn!(
+                total_rooms = room_ids.len(),
+                limit,
+                "Initial /sync truncated to the configured room ceiling; \
+                 omitted rooms surface on a later incremental sync"
+            );
+            return room_ids[..limit].to_vec();
         }
 
         room_ids

@@ -1217,3 +1217,52 @@ async fn test_get_membership_history() {
 
     cleanup_membership_data(&pool, &suffix).await;
 }
+
+// ── 22. STO-06: unpaginated readers fail closed over the cap ────
+
+/// `get_joined_members` / `get_room_members_with_profiles` must not materialise
+/// an unbounded row set: one row past [`MAX_UNPAGINATED_MEMBERS`] is an explicit
+/// error, so a huge public room cannot turn a single request into an OOM.
+#[tokio::test]
+async fn test_unpaginated_member_readers_fail_closed_over_cap() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = RoomMemberStorage::new(&pool, "localhost");
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let room_id = format!("!room_cap_{suffix}:localhost");
+    let now = current_timestamp_millis();
+
+    cleanup_membership_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+
+    let over_cap = (MAX_UNPAGINATED_MEMBERS + 1) as i32;
+    sqlx::query(
+        "INSERT INTO users (user_id, username, created_ts) \
+         SELECT format('@bulk_%s_%s:localhost', g, $1::text), format('bulk_%s_%s', g, $1::text), $2 \
+         FROM generate_series(1, $3::int) AS g",
+    )
+    .bind(&suffix)
+    .bind(now)
+    .bind(over_cap)
+    .execute(pool.as_ref())
+    .await
+    .expect("bulk insert users");
+    sqlx::query(
+        "INSERT INTO room_memberships (room_id, user_id, membership, joined_ts) \
+         SELECT $1, format('@bulk_%s_%s:localhost', g, $2::text), 'join', $3 \
+         FROM generate_series(1, $4::int) AS g",
+    )
+    .bind(&room_id)
+    .bind(&suffix)
+    .bind(now)
+    .bind(over_cap)
+    .execute(pool.as_ref())
+    .await
+    .expect("bulk insert memberships");
+
+    let err = storage.get_joined_members(&room_id).await.expect_err("over-cap room must error");
+    assert!(matches!(err, sqlx::Error::Protocol(_)), "unexpected error: {err:?}");
+    let err = storage.get_room_members_with_profiles(&room_id, "join").await.expect_err("over-cap room must error");
+    assert!(matches!(err, sqlx::Error::Protocol(_)), "unexpected error: {err:?}");
+
+    cleanup_membership_data(&pool, &suffix).await;
+}

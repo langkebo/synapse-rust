@@ -1,8 +1,8 @@
+use super::SyncService;
 use super::lazy_load::LazyLoadedMemberState;
 use super::types::*;
-use super::SyncService;
 use crate::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use synapse_storage::UserRoomMembership;
@@ -844,9 +844,29 @@ fn test_rooms_to_include_keeps_rooms_with_state_delta_membership() {
         &changed_members_by_room,
         &non_member_state_change_ts_by_room,
         true,
+        0,
     );
 
     assert_eq!(rooms, vec!["!timeline:localhost".to_string(), "!state:localhost".to_string()]);
+}
+
+/// BUS-01: initial sync must stop at the configured room ceiling, while an
+/// incremental sync is unaffected.
+#[test]
+fn test_rooms_to_include_caps_initial_sync_only() {
+    let room_ids = (0..10).map(|i| format!("!r{i}:localhost")).collect::<Vec<_>>();
+    let empty_events = HashMap::new();
+    let empty_members: HashMap<String, HashSet<String>> = HashMap::new();
+    let empty_state_ts: HashMap<String, i64> = HashMap::new();
+
+    let capped = SyncService::rooms_to_include(&room_ids, &empty_events, &empty_members, &empty_state_ts, false, 3);
+    assert_eq!(capped, room_ids[..3].to_vec(), "initial sync must be capped in list order");
+
+    let unlimited = SyncService::rooms_to_include(&room_ids, &empty_events, &empty_members, &empty_state_ts, false, 0);
+    assert_eq!(unlimited.len(), room_ids.len(), "0 disables the ceiling");
+
+    let incremental = SyncService::rooms_to_include(&room_ids, &empty_events, &empty_members, &empty_state_ts, true, 3);
+    assert!(incremental.is_empty(), "the ceiling never applies to incremental syncs");
 }
 
 #[test]

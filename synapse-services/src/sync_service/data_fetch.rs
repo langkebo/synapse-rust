@@ -1,8 +1,8 @@
-use super::types::*;
 use super::SyncService;
+use super::types::*;
 use crate::map_internal;
 use crate::room::messaging::history_visibility::HistoryCut;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
@@ -10,6 +10,12 @@ use synapse_storage::event::SinceFilter;
 
 /// Canonical presence state used for incremental dedup comparison.
 type PresenceCanonical = HashMap<String, (String, Option<String>, Option<i64>)>;
+
+/// BUS-02: ceiling for presence events fanned out by one `/sync` response.
+///
+/// Matches the sliding-sync presence ceiling (`MAX_PRESENCE_TARGETS`) so the two
+/// sync implementations bound the same best-effort extension the same way.
+pub(crate) const PRESENCE_FANOUT_LIMIT: usize = 500;
 
 impl SyncService {
     /// See [`update_presence`].
@@ -142,11 +148,7 @@ impl SyncService {
                         && matches!(e.content.get("membership").and_then(|v| v.as_str()), Some("join") | Some("invite"))
                         && e.stream_ordering.is_some()
                 });
-                if user_just_joined {
-                    Some(room_id.clone())
-                } else {
-                    None
-                }
+                if user_just_joined { Some(room_id.clone()) } else { None }
             })
             .collect();
 
@@ -210,12 +212,17 @@ impl SyncService {
         Ok(result)
     }
 
-    /// ISSUE-01: presence 扇出目标列表 —— 用户自己 + 共享房间（join）用户 +
+    /// ISSUE-01 / BUS-02: presence 扇出目标列表 —— 用户自己 + 共享房间（join）用户 +
     /// 显式订阅（presence_subscriptions）目标。
     ///
     /// 目标列表走 60s 缓存：`get_shared_room_users` 是 room_memberships
     /// 自 join，在长轮询热路径上每次执行太贵；成员关系变化最坏 60s 后
     /// 反映到 presence 扇出，可接受。
+    ///
+    /// BUS-02：目标数按 [`PRESENCE_FANOUT_LIMIT`] 硬截断。一个加入 5000 人公开房的
+    /// 账号原本会让初始 `/sync` 附带约 5000 条 `m.presence`，多个大房间叠加可到
+    /// 数十万条。存在显式订阅时**订阅关系优先**（联系人列表依赖它），共享房间用户
+    /// 用剩余预算填充；超限被丢弃的数量打 warn（presence 是 best-effort 扩展）。
     async fn presence_fanout_targets(&self, user_id: &str) -> ApiResult<Vec<String>> {
         let cache_key = format!("sync_v2:presence_targets:{user_id}");
         if let Ok(Some(cached)) = self.cache.get::<Vec<String>>(&cache_key).await {
@@ -224,35 +231,72 @@ impl SyncService {
 
         // presence 是 best-effort：成员关系查询失败不应让整个 /sync 500，
         // 降级为只扇出用户自己（修复前的旧行为），并记 warn 日志。
-        let mut set: HashSet<String> = match self.member_storage.get_shared_room_users(user_id).await {
-            Ok(users) => users.into_iter().collect(),
+        let shared_users: Vec<String> = match self.member_storage.get_shared_room_users(user_id).await {
+            Ok(users) => users,
             Err(e) => {
                 ::tracing::warn!("Failed to get shared room users for presence, falling back to self only: {e}");
-                HashSet::new()
+                Vec::new()
             }
         };
 
         // 显式订阅关系（订阅失败不阻断共享房间扇出）
-        match self.presence_storage.get_subscriptions(user_id).await {
-            Ok(subs) => set.extend(subs),
-            Err(e) => ::tracing::warn!("Failed to get presence subscriptions for {user_id}: {e}"),
+        let subscriptions: Vec<String> = match self.presence_storage.get_subscriptions(user_id).await {
+            Ok(subs) => subs,
+            Err(e) => {
+                ::tracing::warn!("Failed to get presence subscriptions for {user_id}: {e}");
+                Vec::new()
+            }
+        };
+
+        let (targets, dropped) = Self::bound_presence_targets(user_id, subscriptions, shared_users);
+        if dropped > 0 {
+            ::tracing::warn!(
+                user_id,
+                dropped,
+                limit = PRESENCE_FANOUT_LIMIT,
+                "presence fan-out truncated to the configured per-sync ceiling"
+            );
         }
-
-        set.insert(user_id.to_string());
-
-        // P2-4: newly joined members reach this fan-out list through
-        // `get_shared_room_users`; non-compliant ("historical") user ids must not
-        // appear outside events, so they are dropped here — the same predicate
-        // the inbound EDU parsers apply.
-        let mut targets: Vec<String> =
-            set.into_iter().filter(|uid| synapse_common::validation::is_compliant_user_id(uid)).collect();
-        targets.sort();
 
         if let Err(e) = self.cache.set(&cache_key, &targets, 60).await {
             ::tracing::warn!("Failed to cache presence fanout targets: {e}");
         }
 
         Ok(targets)
+    }
+
+    /// BUS-02: deterministic, bounded selection of presence fan-out targets.
+    ///
+    /// Priority: the user themself, then explicit subscriptions, then users
+    /// sharing a room. Returns the selected targets and how many candidates were
+    /// dropped by the ceiling. Non-compliant historical user ids are removed at
+    /// the end (the same predicate the inbound EDU parsers apply).
+    pub(crate) fn bound_presence_targets(
+        user_id: &str,
+        subscriptions: Vec<String>,
+        shared_room_users: Vec<String>,
+    ) -> (Vec<String>, usize) {
+        let mut subscriptions = subscriptions;
+        let mut shared_room_users = shared_room_users;
+        subscriptions.sort();
+        shared_room_users.sort();
+
+        let mut targets: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        targets.insert(user_id.to_string());
+        let mut dropped = 0usize;
+        for uid in subscriptions.into_iter().chain(shared_room_users) {
+            if targets.contains(&uid) {
+                continue;
+            }
+            if targets.len() >= PRESENCE_FANOUT_LIMIT {
+                dropped += 1;
+                continue;
+            }
+            targets.insert(uid);
+        }
+
+        let bounded = targets.into_iter().filter(|uid| synapse_common::validation::is_compliant_user_id(uid)).collect();
+        (bounded, dropped)
     }
 
     /// ISSUE-01: v2 sync presence 扇出 —— 除用户自己外，下发共享房间与显式
