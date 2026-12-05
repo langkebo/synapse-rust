@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use sqlx::{Pool, Postgres};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use synapse_common::current_timestamp_millis;
 use synapse_storage::beacon::{BeaconStorage, CreateBeaconInfoParams, CreateBeaconLocationParams};
 
@@ -449,7 +449,9 @@ async fn test_get_beacon_locations() {
         storage.create_beacon_location(loc_params).await.unwrap();
     }
 
-    let locations = storage.get_beacon_locations(&beacon_info.event_id, None).await.unwrap();
+    // STO-21 rework removed `get_beacon_locations`; the current API takes the
+    // beacon info id + optional room filter + limit.
+    let locations = storage.get_beacon_locations_in_room(&beacon_info.event_id, None, None).await.unwrap();
     assert_eq!(locations.len(), 3);
     assert!(locations[0].timestamp >= locations[1].timestamp);
 }
@@ -480,7 +482,7 @@ async fn test_get_beacon_locations_with_limit() {
         storage.create_beacon_location(loc_params).await.unwrap();
     }
 
-    let locations = storage.get_beacon_locations(&beacon_info.event_id, Some(2)).await.unwrap();
+    let locations = storage.get_beacon_locations_in_room(&beacon_info.event_id, None, Some(2)).await.unwrap();
     assert_eq!(locations.len(), 2);
 }
 
@@ -490,7 +492,7 @@ async fn test_get_beacon_locations_empty() {
 
     let storage = create_storage(&pool);
 
-    let locations = storage.get_beacon_locations("$nonexistent", None).await.unwrap();
+    let locations = storage.get_beacon_locations_in_room("$nonexistent", None, None).await.unwrap();
     assert!(locations.is_empty());
 }
 
