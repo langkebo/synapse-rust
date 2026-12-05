@@ -84,6 +84,25 @@ impl StateGroupStorage {
         Self { pool: pool.as_ref().clone() }
     }
 
+    /// BUS-06：按房间获取**跨进程**维护锁，持有到返回的事务结束。
+    ///
+    /// 锁键带 `room_state_record:` 前缀，避免与其他 advisory-lock 使用方发生
+    /// 语义碰撞；`hashtext` 冲突只会导致额外串行化，不会影响正确性。
+    /// 调用方应把返回的事务一直持有到状态记录维护完成（drop/rollback 即释放）。
+    pub async fn lock_room_maintenance(
+        &self,
+        room_id: &str,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query_scalar!(
+            "SELECT pg_advisory_xact_lock(hashtext('room_state_record:' || $1)::bigint) IS NULL",
+            room_id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(tx)
+    }
+
     // ---- state_groups ---- //
 
     /// 创建一个 state_group 并返回其 ID 和状态哈希
@@ -950,5 +969,47 @@ mod db_tests {
         storage.set_state_entries(sg_id, &[]).await.expect("empty batch should succeed");
 
         cleanup_test_data(&pool, &room_id).await;
+    }
+
+    async fn lock_session(isolated: &crate::test_isolation::IsolatedTestPool) -> sqlx::PgConnection {
+        use sqlx::Connection as _;
+
+        let mut conn = sqlx::PgConnection::connect(&synapse_common::test_isolation::test_database_url())
+            .await
+            .expect("lock session must connect");
+        sqlx::query(&format!(r#"SET search_path TO "{}", public"#, isolated.schema_name()))
+            .execute(&mut conn)
+            .await
+            .expect("lock session must use the test schema");
+        conn
+    }
+
+    /// BUS-06：状态记录维护的串行化必须跨连接生效，而不只是同进程 Mutex。
+    #[tokio::test]
+    async fn room_maintenance_lock_serialises_across_connections() {
+        let (isolated, pool) = test_pool().await;
+        let room_id = "!maintenance_lock:localhost";
+
+        let mut blocker = lock_session(&isolated).await;
+        sqlx::query("BEGIN").execute(&mut blocker).await.expect("begin blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('room_state_record:' || $1)::bigint)")
+            .bind(room_id)
+            .execute(&mut blocker)
+            .await
+            .expect("the blocker must hold the room maintenance lock");
+
+        let waiter = {
+            let storage = StateGroupStorage::new(&pool);
+            let room_id = room_id.to_string();
+            tokio::spawn(async move { storage.lock_room_maintenance(&room_id).await })
+        };
+
+        // sleep-reason: 等待 waiter 进入阻塞状态；若锁未生效，它会在一个调度周期内完成。
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!waiter.is_finished(), "the second acquisition must block while another connection holds the lock");
+
+        sqlx::query("ROLLBACK").execute(&mut blocker).await.expect("release the blocker");
+        let tx = waiter.await.expect("waiter must not panic").expect("lock must be acquired after release");
+        tx.rollback().await.expect("release the acquired lock");
     }
 }
