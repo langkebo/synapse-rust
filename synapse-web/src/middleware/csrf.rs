@@ -234,32 +234,45 @@ mod tests {
         assert_eq!(extract_cookie_session_id_for_csrf(&auth_only_headers), None);
     }
 
+    /// 中间件测试的公共装配：每个用例只声明方法，避免把同一段
+    /// `ServiceContainer → AppState → Router` 样板复制五遍（规则 §18.4）。
     #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn test_csrf_middleware_rejects_cross_site_cookie_post_without_token() {
+    async fn csrf_test_router(method: axum::http::Method) -> (Router, CsrfTokenManager) {
         async fn ok_handler() -> StatusCode {
             StatusCode::OK
         }
 
         let mut services = ServiceContainer::new_test().await;
         services.core.server_name = "matrix.example.com".to_string();
+        let csrf_manager = CsrfTokenManager::new(services.core.config.security.csrf_secret.clone().unwrap_or_default());
 
         let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
         let state = AppState::new(services, cache);
-
-        let app = Router::new()
-            .route("/submit", post(ok_handler))
+        let route = if method == axum::http::Method::GET { axum::routing::get(ok_handler) } else { post(ok_handler) };
+        let router = Router::new()
+            .route("/submit", route)
             .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
             .with_state(state);
+        (router, csrf_manager)
+    }
 
-        let request = Request::builder()
-            .method(axum::http::Method::POST)
-            .uri("/submit")
-            .header("cookie", "sid=session-cookie")
-            .header("origin", "https://evil.example.com")
-            .header("host", "matrix.example.com")
-            .body(Body::empty())
-            .expect("request should build");
+    #[cfg(feature = "test-utils")]
+    fn csrf_request(method: axum::http::Method, headers: &[(&str, &str)]) -> Request<Body> {
+        let mut builder = Request::builder().method(method).uri("/submit");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        builder.body(Body::empty()).expect("request should build")
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn test_csrf_middleware_rejects_cross_site_cookie_post_without_token() {
+        let (app, _) = csrf_test_router(axum::http::Method::POST).await;
+        let request = csrf_request(
+            axum::http::Method::POST,
+            &[("cookie", "sid=session-cookie"), ("origin", "https://evil.example.com"), ("host", "matrix.example.com")],
+        );
 
         let response = app.oneshot(request).await.expect("request should succeed");
         let status = response.status();
@@ -273,29 +286,15 @@ mod tests {
     #[cfg(feature = "test-utils")]
     #[tokio::test]
     async fn test_csrf_middleware_rejects_same_origin_cookie_post_without_token() {
-        async fn ok_handler() -> StatusCode {
-            StatusCode::OK
-        }
-
-        let mut services = ServiceContainer::new_test().await;
-        services.core.server_name = "matrix.example.com".to_string();
-
-        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
-        let state = AppState::new(services, cache);
-
-        let app = Router::new()
-            .route("/submit", post(ok_handler))
-            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
-            .with_state(state);
-
-        let request = Request::builder()
-            .method(axum::http::Method::POST)
-            .uri("/submit")
-            .header("cookie", "sid=session-cookie")
-            .header("origin", "https://matrix.example.com")
-            .header("host", "matrix.example.com")
-            .body(Body::empty())
-            .expect("request should build");
+        let (app, _) = csrf_test_router(axum::http::Method::POST).await;
+        let request = csrf_request(
+            axum::http::Method::POST,
+            &[
+                ("cookie", "sid=session-cookie"),
+                ("origin", "https://matrix.example.com"),
+                ("host", "matrix.example.com"),
+            ],
+        );
 
         let response = app.oneshot(request).await.expect("request should succeed");
         let status = response.status();
@@ -309,68 +308,32 @@ mod tests {
     #[cfg(feature = "test-utils")]
     #[tokio::test]
     async fn test_csrf_middleware_allows_same_origin_cookie_post_with_valid_token() {
-        async fn ok_handler() -> StatusCode {
-            StatusCode::OK
-        }
-
-        let mut services = ServiceContainer::new_test().await;
-        services.core.server_name = "matrix.example.com".to_string();
-
-        let csrf_manager = CsrfTokenManager::new(services.core.config.security.csrf_secret.clone().unwrap_or_default());
+        let (app, csrf_manager) = csrf_test_router(axum::http::Method::POST).await;
         let session_id = "sid=session-cookie";
         let csrf_token = csrf_manager
             .generate_token(session_id)
             .expect("system clock should be after unix epoch in test environment");
-
-        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
-        let state = AppState::new(services, cache);
-
-        let app = Router::new()
-            .route("/submit", post(ok_handler))
-            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
-            .with_state(state);
-
-        let request = Request::builder()
-            .method(axum::http::Method::POST)
-            .uri("/submit")
-            .header("cookie", session_id)
-            .header("origin", "https://matrix.example.com")
-            .header("host", "matrix.example.com")
-            .header("x-csrf-token", csrf_token)
-            .body(Body::empty())
-            .expect("request should build");
+        let request = csrf_request(
+            axum::http::Method::POST,
+            &[
+                ("cookie", session_id),
+                ("origin", "https://matrix.example.com"),
+                ("host", "matrix.example.com"),
+                ("x-csrf-token", csrf_token.as_str()),
+            ],
+        );
 
         let response = app.oneshot(request).await.expect("request should succeed");
-
         assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[cfg(feature = "test-utils")]
     #[tokio::test]
     async fn test_csrf_middleware_rejects_cookie_post_without_origin() {
-        async fn ok_handler() -> StatusCode {
-            StatusCode::OK
-        }
-
-        let mut services = ServiceContainer::new_test().await;
-        services.core.server_name = "matrix.example.com".to_string();
-
-        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
-        let state = AppState::new(services, cache);
-
-        let app = Router::new()
-            .route("/submit", post(ok_handler))
-            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
-            .with_state(state);
-
         // WEB-11: no Origin/Referer at all — previously fail-open.
-        let request = Request::builder()
-            .method(axum::http::Method::POST)
-            .uri("/submit")
-            .header("cookie", "sid=session-cookie")
-            .header("host", "matrix.example.com")
-            .body(Body::empty())
-            .expect("request should build");
+        let (app, _) = csrf_test_router(axum::http::Method::POST).await;
+        let request =
+            csrf_request(axum::http::Method::POST, &[("cookie", "sid=session-cookie"), ("host", "matrix.example.com")]);
 
         let response = app.oneshot(request).await.expect("request should succeed");
         let status = response.status();
@@ -384,28 +347,9 @@ mod tests {
     #[cfg(feature = "test-utils")]
     #[tokio::test]
     async fn test_csrf_middleware_allows_cookie_get_without_origin() {
-        async fn ok_handler() -> StatusCode {
-            StatusCode::OK
-        }
-
-        let mut services = ServiceContainer::new_test().await;
-        services.core.server_name = "matrix.example.com".to_string();
-
-        let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
-        let state = AppState::new(services, cache);
-
-        let app = Router::new()
-            .route("/submit", axum::routing::get(ok_handler))
-            .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
-            .with_state(state);
-
-        let request = Request::builder()
-            .method(axum::http::Method::GET)
-            .uri("/submit")
-            .header("cookie", "sid=session-cookie")
-            .header("host", "matrix.example.com")
-            .body(Body::empty())
-            .expect("request should build");
+        let (app, _) = csrf_test_router(axum::http::Method::GET).await;
+        let request =
+            csrf_request(axum::http::Method::GET, &[("cookie", "sid=session-cookie"), ("host", "matrix.example.com")]);
 
         let response = app.oneshot(request).await.expect("request should succeed");
         assert_eq!(response.status(), StatusCode::OK);
