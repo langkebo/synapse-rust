@@ -314,6 +314,12 @@ tracing-subscriber = { version = "0.3" }
 moka = { version = "0.12" }
 parking_lot = "0.12"
 zeroize = "1"
+# XML-DSig 验签（SAML）：纯 Rust 实现，不依赖 libxmlsec1 系统库。
+# 只启用验签路径（`rustcrypto` 提供 CryptoProvider，`c14n` 做规范化），
+# 不启用 XMLEnc / 签名生成。
+xml-sec = { version = "0.7", default-features = false, features = ["std", "xmldsig", "rustcrypto", "c14n", "xml-backend-roxmltree"] }
+# SAML HTTP-Redirect 绑定的 DEFLATE 解压（SAMLRequest/SAMLResponse 传输编码）。
+flate2 = "1"
 # Educe 0.7 replaces derivative 2.2: identical Debug derive API, removes RUSTSEC-2024-0401.
 # Minimum Rust 1.89, project MSRV 1.93 ✓
 # Migration: #[derive(... derivative::Derivative)] #[derivative(Debug)] → #[derive(... educe::Educe)] #[educe(Debug)]

@@ -1,9 +1,16 @@
 //! SAML XML metadata/response parser (security-wire format).
 
 use quick_xml::events::Event;
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use quick_xml::Reader;
 use std::collections::HashMap;
 use thiserror::Error;
+
+/// SAML 2.0 protocol namespace (`samlp`).
+pub const SAML_PROTOCOL_NAMESPACE: &[u8] = b"urn:oasis:names:tc:SAML:2.0:protocol";
+/// SAML 2.0 assertion namespace (`saml`).
+pub const SAML_ASSERTION_NAMESPACE: &[u8] = b"urn:oasis:names:tc:SAML:2.0:assertion";
 
 #[derive(Debug, Error)]
 /// Represents XmlParseError; see per-variant docs.
@@ -19,16 +26,63 @@ pub enum XmlParseError {
     InvalidStructure(String),
 }
 
-/// Parses saml response.
+/// IDs of the two nodes a SAML `<Response>` can sign.
+///
+/// Required by the XML-DSig layer to pin verification to a specific element
+/// (response-level signature) and to the assertion subtree that carries the
+/// business attributes. Both are read with a namespace-aware parser, so a
+/// foreign-namespace `<Assertion>`/`<Response>` is never selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SamlResponseIds {
+    /// `ID` attribute of the top-level `<Response>`.
+    pub response_id: Option<String>,
+    /// `ID` attribute of the single `<Assertion>` child.
+    pub assertion_id: Option<String>,
+}
+
+/// Parses the assertion carried by a SAML `<Response>`.
+///
+/// The parser is namespace-aware and only descends into the single direct
+/// `<Assertion>` child of the protocol `<Response>` root. Elements outside that
+/// subtree (including a forged `<Assertion>` in a foreign namespace) are
+/// ignored, which removes the structural part of XML Signature Wrapping.
 pub fn parse_saml_response(xml: &str) -> Result<SamlAssertionData, XmlParseError> {
-    let mut reader = Reader::from_str(xml);
+    Ok(scan_saml_response(xml)?.assertion)
+}
+
+/// Returns the `ID`s used to anchor XML-DSig verification of a SAML response.
+pub fn parse_saml_response_ids(xml: &str) -> Result<SamlResponseIds, XmlParseError> {
+    let scanned = scan_saml_response(xml)?;
+    Ok(SamlResponseIds { response_id: scanned.response_id, assertion_id: scanned.assertion_id })
+}
+
+struct ScannedSamlResponse {
+    response_id: Option<String>,
+    assertion_id: Option<String>,
+    assertion: SamlAssertionData,
+}
+
+fn resolved_namespace<'ns>(resolved: &ResolveResult<'ns>) -> Option<&'ns [u8]> {
+    match resolved {
+        ResolveResult::Bound(Namespace(ns)) => Some(ns),
+        _ => None,
+    }
+}
+
+fn scan_saml_response(xml: &str) -> Result<ScannedSamlResponse, XmlParseError> {
+    let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(true);
+
+    let mut response_id: Option<String> = None;
+    let mut assertion_id: Option<String> = None;
+    let mut assertion_count = 0usize;
+    let mut depth: usize = 0;
+    let mut assertion_depth: Option<usize> = None;
 
     let mut name_id = String::new();
     let mut issuer = String::new();
     let mut attributes: HashMap<String, Vec<String>> = HashMap::new();
     let mut session_index = None;
-
     let mut current_attr_name = String::new();
     let mut in_name_id = false;
     let mut in_issuer = false;
@@ -36,81 +90,229 @@ pub fn parse_saml_response(xml: &str) -> Result<SamlAssertionData, XmlParseError
     let mut buf = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                let name = e.name();
-                let local_name = name.local_name();
-                let name_str = String::from_utf8_lossy(local_name.as_ref());
+        let (resolved, event) = reader
+            .read_resolved_event_into(&mut buf)
+            .map_err(|e| XmlParseError::Parse(format!("Error parsing XML: {e:?}")))?;
+        let namespace = resolved_namespace(&resolved);
 
-                match name_str.as_ref() {
-                    "NameID" => {
-                        in_name_id = true;
+        match event {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let is_start = matches!(&event, Event::Start(_));
+                let local = e.local_name();
+                let local = local.as_ref();
+                let in_assertion = assertion_depth.is_some();
+
+                if depth == 0 {
+                    if local != b"Response" || namespace != Some(SAML_PROTOCOL_NAMESPACE) {
+                        return Err(XmlParseError::InvalidStructure(
+                            "root element must be a SAML protocol Response".to_string(),
+                        ));
                     }
-                    "Issuer" => {
-                        in_issuer = true;
+                    response_id = attribute_value(e, b"ID");
+                } else if depth == 1 && local == b"Assertion" && namespace == Some(SAML_ASSERTION_NAMESPACE) {
+                    assertion_count += 1;
+                    if assertion_count > 1 {
+                        return Err(XmlParseError::InvalidStructure("expected exactly one SAML Assertion".to_string()));
                     }
-                    "Attribute" => {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.local_name().as_ref() == b"Name" {
-                                current_attr_name = String::from_utf8_lossy(&attr.value).to_string();
+                    assertion_id = attribute_value(e, b"ID");
+                    if is_start {
+                        assertion_depth = Some(depth);
+                    }
+                } else if in_assertion {
+                    if local == b"Assertion" {
+                        return Err(XmlParseError::InvalidStructure(
+                            "nested SAML Assertion is not allowed".to_string(),
+                        ));
+                    }
+                    if namespace == Some(SAML_ASSERTION_NAMESPACE) {
+                        match local {
+                            b"NameID" => in_name_id = true,
+                            b"Issuer" => in_issuer = true,
+                            b"Attribute" => {
+                                if let Some(name) = attribute_value(e, b"Name") {
+                                    current_attr_name = name;
+                                }
                             }
+                            b"AttributeValue" => in_attr_value = true,
+                            b"AuthnStatement" => {
+                                session_index = attribute_value(e, b"SessionIndex");
+                            }
+                            _ => {}
                         }
                     }
-                    "AttributeValue" => {
-                        in_attr_value = true;
-                    }
-                    "AuthnStatement" => {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.local_name().as_ref() == b"SessionIndex" {
-                                session_index = Some(String::from_utf8_lossy(&attr.value).to_string());
-                            }
+                }
+
+                if is_start {
+                    depth += 1;
+                }
+            }
+            Event::Text(ref e) => {
+                if assertion_depth.is_some() {
+                    let text = e.xml10_content().unwrap_or_default().to_string();
+                    if in_name_id {
+                        name_id = text;
+                        in_name_id = false;
+                    } else if in_issuer {
+                        if issuer.is_empty() {
+                            issuer = text;
                         }
+                        in_issuer = false;
+                    } else if in_attr_value && !current_attr_name.is_empty() {
+                        attributes.entry(current_attr_name.clone()).or_default().push(text);
                     }
-                    _ => {}
                 }
             }
-            Ok(Event::Text(ref e)) => {
-                let text = e.xml10_content().unwrap_or_default().to_string();
-
-                if in_name_id {
-                    name_id = text;
-                    in_name_id = false;
-                } else if in_issuer {
-                    issuer = text;
-                    in_issuer = false;
-                } else if in_attr_value && !current_attr_name.is_empty() {
-                    attributes.entry(current_attr_name.clone()).or_default().push(text);
+            Event::End(ref e) => {
+                depth = depth.saturating_sub(1);
+                if assertion_depth == Some(depth) {
+                    assertion_depth = None;
                 }
-            }
-            Ok(Event::End(ref e)) => {
-                let name = e.name();
-                let local_name = name.local_name();
-                let name_str = String::from_utf8_lossy(local_name.as_ref());
-
-                match name_str.as_ref() {
-                    "NameID" => in_name_id = false,
-                    "Issuer" => in_issuer = false,
-                    "AttributeValue" => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    b"NameID" => in_name_id = false,
+                    b"Issuer" => in_issuer = false,
+                    b"AttributeValue" => {
                         in_attr_value = false;
                         current_attr_name.clear();
                     }
                     _ => {}
                 }
             }
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                return Err(XmlParseError::Parse(format!("Error parsing XML: {e:?}")));
-            }
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
+    if depth == 0 && response_id.is_none() && assertion_count == 0 {
+        return Err(XmlParseError::MissingElement("Response".to_string()));
+    }
+    if assertion_count == 0 {
+        return Err(XmlParseError::MissingElement("Assertion".to_string()));
+    }
     if name_id.is_empty() {
         return Err(XmlParseError::MissingElement("NameID".to_string()));
     }
 
-    Ok(SamlAssertionData { name_id, issuer, attributes, session_index })
+    Ok(ScannedSamlResponse {
+        response_id,
+        assertion_id,
+        assertion: SamlAssertionData { name_id, issuer, attributes, session_index },
+    })
+}
+
+/// Non-signature fields of a SAML `<LogoutResponse>`.
+///
+/// Parsed with a namespace-aware reader: the root must be a protocol
+/// `LogoutResponse`, while `Issuer`/`NameID` are only accepted from the
+/// assertion namespace and `Status`/`StatusCode` from the protocol namespace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SamlLogoutResponseData {
+    /// `ID` attribute of the root element.
+    pub id: Option<String>,
+    /// Assertion-namespace `Issuer` text.
+    pub issuer: Option<String>,
+    /// `Value` of the protocol `StatusCode`.
+    pub status_code: Option<String>,
+    /// `InResponseTo` attribute of the root element.
+    pub in_response_to: Option<String>,
+    /// `Destination` attribute of the root element.
+    pub destination: Option<String>,
+    /// Assertion-namespace `NameID` (IdP-initiated logout).
+    pub name_id: Option<String>,
+}
+
+/// Parses a SAML `<LogoutResponse>` using namespace-aware element matching.
+pub fn parse_saml_logout_response(xml: &str) -> Result<SamlLogoutResponseData, XmlParseError> {
+    let mut reader = NsReader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut out = SamlLogoutResponseData::default();
+    let mut depth: usize = 0;
+    let mut status_depth: Option<usize> = None;
+    let mut in_issuer = false;
+    let mut in_name_id = false;
+    let mut seen_root = false;
+    let mut buf = Vec::new();
+
+    loop {
+        let (resolved, event) = reader
+            .read_resolved_event_into(&mut buf)
+            .map_err(|e| XmlParseError::Parse(format!("Error parsing XML: {e:?}")))?;
+        let namespace = resolved_namespace(&resolved);
+
+        match event {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let is_start = matches!(&event, Event::Start(_));
+                let local = e.local_name();
+
+                if depth == 0 {
+                    if local.as_ref() != b"LogoutResponse" || namespace != Some(SAML_PROTOCOL_NAMESPACE) {
+                        return Err(XmlParseError::InvalidStructure(
+                            "root element must be a SAML protocol LogoutResponse".to_string(),
+                        ));
+                    }
+                    seen_root = true;
+                    out.id = attribute_value(e, b"ID");
+                    out.in_response_to = attribute_value(e, b"InResponseTo");
+                    out.destination = attribute_value(e, b"Destination");
+                } else if depth == 1 {
+                    if namespace == Some(SAML_ASSERTION_NAMESPACE) {
+                        match local.as_ref() {
+                            b"Issuer" => in_issuer = true,
+                            b"NameID" => in_name_id = true,
+                            _ => {}
+                        }
+                    } else if namespace == Some(SAML_PROTOCOL_NAMESPACE) && local.as_ref() == b"Status" && is_start {
+                        status_depth = Some(depth);
+                    }
+                } else if status_depth.is_some()
+                    && namespace == Some(SAML_PROTOCOL_NAMESPACE)
+                    && local.as_ref() == b"StatusCode"
+                    && out.status_code.is_none()
+                {
+                    out.status_code = attribute_value(e, b"Value");
+                }
+
+                if is_start {
+                    depth += 1;
+                }
+            }
+            Event::Text(ref e) => {
+                let text = e.xml10_content().unwrap_or_default().to_string();
+                if in_issuer {
+                    if out.issuer.is_none() {
+                        out.issuer = Some(text);
+                    }
+                    in_issuer = false;
+                } else if in_name_id {
+                    if out.name_id.is_none() {
+                        out.name_id = Some(text);
+                    }
+                    in_name_id = false;
+                }
+            }
+            Event::End(ref e) => {
+                depth = depth.saturating_sub(1);
+                if status_depth == Some(depth) {
+                    status_depth = None;
+                }
+                match e.local_name().as_ref() {
+                    b"Issuer" => in_issuer = false,
+                    b"NameID" => in_name_id = false,
+                    _ => {}
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !seen_root {
+        return Err(XmlParseError::MissingElement("LogoutResponse".to_string()));
+    }
+    Ok(out)
 }
 
 /// Parses saml metadata.
@@ -360,275 +562,4 @@ pub struct SamlResponseEnvelope {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_saml_response() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Subject>
-                    <saml:NameID>user@example.com</saml:NameID>
-                </saml:Subject>
-                <saml:AttributeStatement>
-                    <saml:Attribute Name="email">
-                        <saml:AttributeValue>user@example.com</saml:AttributeValue>
-                    </saml:Attribute>
-                </saml:AttributeStatement>
-                <saml:AuthnStatement SessionIndex="session123"/>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let result = parse_saml_response(xml).unwrap();
-        assert_eq!(result.name_id, "user@example.com");
-        assert_eq!(result.issuer, "https://idp.example.com");
-        assert_eq!(result.session_index, Some("session123".to_string()));
-    }
-
-    #[test]
-    fn test_parse_saml_metadata() {
-        let xml = r#"
-        <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com">
-            <md:IDPSSODescriptor>
-                <md:SingleSignOnService Location="https://idp.example.com/sso"/>
-                <md:SingleLogoutService Location="https://idp.example.com/slo"/>
-                <md:KeyDescriptor>
-                    <ds:X509Certificate>MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA</ds:X509Certificate>
-                </md:KeyDescriptor>
-            </md:IDPSSODescriptor>
-        </md:EntityDescriptor>
-        "#;
-
-        let result = parse_saml_metadata(xml).unwrap();
-        assert_eq!(result.entity_id, "https://idp.example.com");
-        assert_eq!(result.sso_url, "https://idp.example.com/sso");
-        assert_eq!(result.slo_url, Some("https://idp.example.com/slo".to_string()));
-    }
-
-    #[test]
-    fn test_parse_saml_response_missing_name_id() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let result = parse_saml_response(xml);
-        assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), XmlParseError::MissingElement(_)));
-    }
-
-    #[test]
-    fn test_parse_saml_response_multiple_attributes() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Subject>
-                    <saml:NameID>user@example.com</saml:NameID>
-                </saml:Subject>
-                <saml:AttributeStatement>
-                    <saml:Attribute Name="email">
-                        <saml:AttributeValue>user@example.com</saml:AttributeValue>
-                    </saml:Attribute>
-                    <saml:Attribute Name="groups">
-                        <saml:AttributeValue>admin</saml:AttributeValue>
-                    </saml:Attribute>
-                </saml:AttributeStatement>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let result = parse_saml_response(xml).unwrap();
-        assert_eq!(result.name_id, "user@example.com");
-        assert_eq!(result.issuer, "https://idp.example.com");
-        assert_eq!(result.attributes.get("email").unwrap(), &vec!["user@example.com".to_string()]);
-        assert_eq!(result.attributes.get("groups").unwrap(), &vec!["admin".to_string()]);
-    }
-
-    #[test]
-    fn test_parse_saml_response_no_session_index() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Subject>
-                    <saml:NameID>user@example.com</saml:NameID>
-                </saml:Subject>
-                <saml:AuthnStatement/>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let result = parse_saml_response(xml).unwrap();
-        assert_eq!(result.name_id, "user@example.com");
-        assert_eq!(result.session_index, None);
-    }
-
-    #[test]
-    fn test_parse_saml_response_no_issuer() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Subject>
-                    <saml:NameID>user@example.com</saml:NameID>
-                </saml:Subject>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let result = parse_saml_response(xml).unwrap();
-        assert_eq!(result.name_id, "user@example.com");
-        assert_eq!(result.issuer, "");
-    }
-
-    #[test]
-    fn test_parse_saml_metadata_missing_entity_id() {
-        let xml = r#"
-        <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata">
-            <md:IDPSSODescriptor>
-                <md:SingleSignOnService Location="https://idp.example.com/sso"/>
-            </md:IDPSSODescriptor>
-        </md:EntityDescriptor>
-        "#;
-
-        let result = parse_saml_metadata(xml);
-        assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), XmlParseError::MissingElement(_)));
-    }
-
-    #[test]
-    fn test_parse_saml_metadata_missing_sso_url() {
-        let xml = r#"
-        <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com">
-            <md:IDPSSODescriptor>
-            </md:IDPSSODescriptor>
-        </md:EntityDescriptor>
-        "#;
-
-        let result = parse_saml_metadata(xml);
-        assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), XmlParseError::MissingElement(_)));
-    }
-
-    #[test]
-    fn test_parse_saml_metadata_no_slo_url() {
-        let xml = r#"
-        <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com">
-            <md:IDPSSODescriptor>
-                <md:SingleSignOnService Location="https://idp.example.com/sso"/>
-            </md:IDPSSODescriptor>
-        </md:EntityDescriptor>
-        "#;
-
-        let result = parse_saml_metadata(xml).unwrap();
-        assert_eq!(result.entity_id, "https://idp.example.com");
-        assert_eq!(result.sso_url, "https://idp.example.com/sso");
-        assert_eq!(result.slo_url, None);
-    }
-
-    #[test]
-    fn test_parse_saml_metadata_no_certificate() {
-        let xml = r#"
-        <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com">
-            <md:IDPSSODescriptor>
-                <md:SingleSignOnService Location="https://idp.example.com/sso"/>
-            </md:IDPSSODescriptor>
-        </md:EntityDescriptor>
-        "#;
-
-        let result = parse_saml_metadata(xml).unwrap();
-        assert_eq!(result.certificate, "");
-    }
-
-    #[test]
-    fn test_parse_saml_response_empty_input() {
-        let result = parse_saml_response("");
-        assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), XmlParseError::MissingElement(_)));
-    }
-
-    #[test]
-    fn test_parse_saml_metadata_empty_input() {
-        let result = parse_saml_metadata("");
-        assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), XmlParseError::MissingElement(_)));
-    }
-
-    #[test]
-    fn test_parse_saml_response_envelope_full() {
-        let xml = r#"
-        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
-                        InResponseTo="id_123" Destination="https://sp.example.com/acs">
-            <saml:Issuer xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">https://idp.example.com</saml:Issuer>
-            <samlp:Status>
-                <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-            </samlp:Status>
-            <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-                <saml:Issuer>https://idp.example.com</saml:Issuer>
-                <saml:Conditions NotBefore="2026-01-01T00:00:00Z" NotOnOrAfter="2026-01-01T00:05:00Z">
-                    <saml:AudienceRestriction>
-                        <saml:Audience>https://sp.example.com</saml:Audience>
-                    </saml:AudienceRestriction>
-                </saml:Conditions>
-                <saml:Subject>
-                    <saml:SubjectConfirmation>
-                        <saml:SubjectConfirmationData Recipient="https://sp.example.com/acs"
-                                                      NotOnOrAfter="2026-01-01T00:05:00Z"/>
-                    </saml:SubjectConfirmation>
-                </saml:Subject>
-            </saml:Assertion>
-        </samlp:Response>
-        "#;
-
-        let env = parse_saml_response_envelope(xml).unwrap();
-        assert_eq!(env.in_response_to, Some("id_123".to_string()));
-        assert_eq!(env.destination, Some("https://sp.example.com/acs".to_string()));
-        assert_eq!(env.status_codes, vec!["urn:oasis:names:tc:SAML:2.0:status:Success".to_string()]);
-        assert_eq!(env.audiences, vec!["https://sp.example.com".to_string()]);
-        assert_eq!(env.subject_confirmation_recipients, vec!["https://sp.example.com/acs".to_string()]);
-        // First issuer after <Response> is the response issuer, not the assertion issuer.
-        assert_eq!(env.response_issuer, Some("https://idp.example.com".to_string()));
-        assert!(env.not_before.contains(&"2026-01-01T00:00:00Z".to_string()));
-        assert!(env.not_on_or_after.contains(&"2026-01-01T00:05:00Z".to_string()));
-    }
-
-    #[test]
-    fn test_parse_saml_response_envelope_logout_response() {
-        let xml = r#"
-        <samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" InResponseTo="id_logout">
-            <samlp:Status>
-                <samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
-            </samlp:Status>
-        </samlp:LogoutResponse>
-        "#;
-
-        let env = parse_saml_response_envelope(xml).unwrap();
-        assert_eq!(env.in_response_to, Some("id_logout".to_string()));
-        assert_eq!(env.destination, None);
-        assert_eq!(env.status_codes, vec!["urn:oasis:names:tc:SAML:2.0:status:Success".to_string()]);
-    }
-
-    #[test]
-    fn test_parse_saml_response_envelope_attribute_order_independent() {
-        // Attributes in a different order / with different whitespace must parse identically.
-        let xml = r#"<samlp:Response
-             Destination="https://sp.example.com/acs"
-             InResponseTo="id_456"></samlp:Response>"#;
-
-        let env = parse_saml_response_envelope(xml).unwrap();
-        assert_eq!(env.in_response_to, Some("id_456".to_string()));
-        assert_eq!(env.destination, Some("https://sp.example.com/acs".to_string()));
-    }
-
-    #[test]
-    fn test_parse_saml_response_envelope_empty_input() {
-        let env = parse_saml_response_envelope("").unwrap();
-        assert_eq!(env, SamlResponseEnvelope::default());
-    }
-}
+mod tests;

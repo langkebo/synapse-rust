@@ -16,7 +16,7 @@ test-utils = ["synapse-common/test-utils", "synapse-storage/test-utils", "synaps
 core-private-chat = ["friends", "burn-after-read"]
 friends = ["synapse-common/friends", "synapse-storage/friends", "synapse-federation/friends"]
 voice-extended = ["synapse-common/voice-extended", "synapse-storage/voice-extended"]
-saml-sso = ["synapse-common/saml-sso", "synapse-storage/saml-sso"]
+saml-sso = ["synapse-common/saml-sso", "synapse-storage/saml-sso", "dep:xml-sec", "dep:flate2"]
 cas-sso = ["synapse-common/cas-sso", "synapse-storage/cas-sso"]
 beacons = ["synapse-common/beacons", "synapse-storage/beacons"]
 voip-tracking = ["synapse-common/voip-tracking", "synapse-storage/voip-tracking"]
@@ -76,6 +76,8 @@ image = "0.25"
 infer = "0.19.0"
 x509-cert = "0.2"
 ring = "0.17"
+xml-sec = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 
 
 tracing = { workspace = true, features = ["attributes"] }
