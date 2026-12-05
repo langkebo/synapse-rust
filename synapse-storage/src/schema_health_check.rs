@@ -161,6 +161,89 @@ const CORE_COLUMNS: &[(&str, &str)] = &[
     ("room_retention_policies", "is_server_default"),
 ];
 
+/// 核心完整性约束 (表名, 约束名, `pg_constraint.contype`)。
+///
+/// 与 [`REQUIRED_INDEXES`] 的分工：索引检查回答"查询快不快"，这里回答
+/// "数据能不能被写坏"。缺主键 ⇒ 可插入重复行；缺唯一约束 ⇒ 并发注册可撞出同名账号；
+/// 缺外键 ⇒ 可留下孤儿行；缺 CHECK ⇒ 可写入越界的 membership/room_version。
+///
+/// 只收录 **baseline 一定会建出来** 的具名约束（新库与重放到存量库的路径都覆盖），
+/// `core_constraints_are_created_by_baseline` 用例会把这条承诺钉死。
+const CORE_CONSTRAINTS: &[(&str, &str, char)] = &[
+    // 主键：缺失即可能出现完全重复的行
+    ("users", "pk_users", 'p'),
+    ("devices", "pk_devices", 'p'),
+    ("rooms", "pk_rooms", 'p'),
+    ("events", "pk_events", 'p'),
+    ("room_memberships", "pk_room_memberships", 'p'),
+    ("event_edges", "pk_event_edges", 'p'),
+    ("access_tokens", "pk_access_tokens", 'p'),
+    ("refresh_tokens", "pk_refresh_tokens", 'p'),
+    // 唯一：账号名、token 摘要、房间成员二元组、3PID 归属
+    ("users", "uq_users_username", 'u'),
+    ("access_tokens", "uq_access_tokens_token_hash", 'u'),
+    ("refresh_tokens", "uq_refresh_tokens_token_hash", 'u'),
+    ("room_memberships", "uq_room_memberships_room_user", 'u'),
+    ("user_threepids", "uq_user_threepids_medium_address", 'u'),
+    // 外键：房间/用户/事件之间的引用完整性
+    ("events", "fk_events_room", 'f'),
+    ("room_memberships", "fk_room_memberships_room", 'f'),
+    ("room_memberships", "fk_room_memberships_user", 'f'),
+    ("devices", "fk_devices_user", 'f'),
+    ("access_tokens", "fk_access_tokens_user", 'f'),
+    ("refresh_tokens", "fk_refresh_tokens_user", 'f'),
+    ("user_threepids", "fk_user_threepids_user", 'f'),
+    ("event_edges", "fk_event_edges_event", 'f'),
+    ("event_edges", "fk_event_edges_prev", 'f'),
+    // CHECK：枚举/格式/非负约束
+    ("events", "ck_events_event_id_format", 'c'),
+    ("events", "ck_events_depth_nonneg", 'c'),
+    ("events", "ck_events_not_before_nonneg", 'c'),
+    ("rooms", "ck_rooms_room_id_format", 'c'),
+    ("rooms", "ck_rooms_join_rules_valid", 'c'),
+    ("room_memberships", "ck_room_memberships_valid", 'c'),
+];
+
+/// 核心表上必须具备 `NOT NULL` 的列 (表名, 列名)。
+///
+/// 与 [`CORE_COLUMNS`] 的区别：那里只校验"列是否存在"，这里校验"列是否允许 NULL"。
+/// 二者都不覆盖时，半迁移库（列在但约束被放宽）会被判 PASSED。
+///
+/// 刻意不收录业务上可空的列（`events.state_key`、`room_memberships.left_ts`、
+/// `user_threepids.validated_at`、`users.password_hash` 等），否则会把合法 schema 判红。
+const CORE_NOT_NULL_COLUMNS: &[(&str, &str)] = &[
+    ("users", "user_id"),
+    ("users", "username"),
+    ("users", "created_ts"),
+    ("devices", "user_id"),
+    ("devices", "device_id"),
+    ("devices", "created_ts"),
+    ("rooms", "room_id"),
+    ("rooms", "created_ts"),
+    ("room_memberships", "room_id"),
+    ("room_memberships", "user_id"),
+    ("room_memberships", "membership"),
+    ("events", "event_id"),
+    ("events", "room_id"),
+    ("events", "sender"),
+    ("events", "event_type"),
+    ("events", "content"),
+    ("events", "origin_server_ts"),
+    ("access_tokens", "token_hash"),
+    ("access_tokens", "user_id"),
+    ("access_tokens", "created_ts"),
+    ("refresh_tokens", "token_hash"),
+    ("refresh_tokens", "user_id"),
+    ("refresh_tokens", "created_ts"),
+    ("user_threepids", "user_id"),
+    ("user_threepids", "medium"),
+    ("user_threepids", "address"),
+    ("user_threepids", "added_ts"),
+    ("event_edges", "event_id"),
+    ("event_edges", "prev_event_id"),
+    ("event_edges", "is_state"),
+];
+
 struct RequiredIndex {
     display_name: &'static str,
     acceptable_names: &'static [&'static str],
@@ -226,6 +309,10 @@ pub struct HealthCheckResult {
     pub missing_columns: Vec<String>,
     /// The `missing_indexes` field.
     pub missing_indexes: Vec<String>,
+    /// 缺失（或类型不符）的核心完整性约束，形如 `<table>.<constraint> (expected type 'p')`。
+    pub missing_constraints: Vec<String>,
+    /// 核心表中被放宽为可空的列，形如 `<table>.<column>`；列缺失也会列在这里。
+    pub nullable_core_columns: Vec<String>,
     /// B4.3（2026-10-15）：**半建/失效**的索引（`pg_index.indisvalid = false`）。
     ///
     /// 为什么单列一项：`CREATE INDEX CONCURRENTLY` 失败（被取消、撞唯一约束、连接断）
@@ -252,6 +339,8 @@ impl Default for HealthCheckResult {
             missing_tables: Vec::new(),
             missing_columns: Vec::new(),
             missing_indexes: Vec::new(),
+            missing_constraints: Vec::new(),
+            nullable_core_columns: Vec::new(),
             invalid_indexes: Vec::new(),
             repaired_indexes: Vec::new(),
             warnings: Vec::new(),
@@ -297,6 +386,28 @@ pub async fn run_schema_health_check(
     if !result.missing_columns.is_empty() {
         result.passed = false;
         error!("Missing columns: {:?}", result.missing_columns);
+    }
+
+    // 2b. 检查核心完整性约束（STO-09，fail-closed）
+    //
+    // 此前的检查只回答"表和列在不在"，半迁移库（列在、FK/UNIQUE/CHECK 被删）会被判
+    // PASSED。完整性约束缺失的后果不是"慢"，而是"能写脏"（重复账号、孤儿成员、非法
+    // membership），所以与缺表/缺列同级：`passed = false`，启动路径 fail closed。
+    result.missing_constraints = check_missing_constraints(pool, CORE_CONSTRAINTS).await?;
+    if !result.missing_constraints.is_empty() {
+        result.passed = false;
+        error!("Missing constraints: {:?}", result.missing_constraints);
+    }
+
+    // 2c. 检查核心列的可空性（STO-09）
+    //
+    // `information_schema.columns.is_nullable = 'YES'` 既覆盖"被 ALTER 放宽为可空"，
+    // 也覆盖"列整个缺失"（LEFT JOIN 后 `is_nullable` 为 NULL）——后者与 2 的缺列检查
+    // 重叠是刻意的：只跑其中一条都不足以及时发现半迁移。
+    result.nullable_core_columns = check_nullable_core_columns(pool, CORE_NOT_NULL_COLUMNS).await?;
+    if !result.nullable_core_columns.is_empty() {
+        result.passed = false;
+        error!("Nullable/missing core columns: {:?}", result.nullable_core_columns);
     }
 
     // 3. 检查必需索引
@@ -435,6 +546,84 @@ async fn check_missing_columns(
     Ok(missing)
 }
 
+/// 检查缺失（或类型不符）的核心完整性约束。
+///
+/// 一次查询取回目标表上的具名约束，再与清单逐条核对：约束存在但 `contype` 不符
+/// （例如主键位置被一个外键占了）与"完全不存在"同型 —— 清单要的是这条约束的语义。
+async fn check_missing_constraints(
+    pool: &Pool<Postgres>,
+    expected: &[(&str, &str, char)],
+) -> Result<Vec<String>, sqlx::Error> {
+    let tables: Vec<String> = expected.iter().map(|(t, _, _)| (*t).to_string()).collect();
+    let names: Vec<String> = expected.iter().map(|(_, c, _)| (*c).to_string()).collect();
+
+    // 三列均取自 `pg_class` / `pg_constraint`（catalog 名，永不为 NULL），但 Describe
+    // 不透传 NOT NULL ⇒ 按 R4 断言。
+    let rows = sqlx::query!(
+        r#"
+        SELECT t.relname AS "table_name!", c.conname AS "constraint_name!", c.contype::text AS "contype!"
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = current_schema()
+          AND t.relname = ANY($1::text[])
+          AND c.conname = ANY($2::text[])
+        "#,
+        &tables,
+        &names
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let existing: std::collections::HashSet<(String, String, String)> =
+        rows.into_iter().map(|r| (r.table_name, r.constraint_name, r.contype)).collect();
+
+    Ok(expected
+        .iter()
+        .filter(|(table, constraint, kind)| {
+            !existing.contains(&((*table).to_string(), (*constraint).to_string(), (*kind).to_string()))
+        })
+        .map(|(table, constraint, kind)| format!("{table}.{constraint} (expected type '{kind}')"))
+        .collect())
+}
+
+/// 检查核心列的可空性：列缺失或被放宽为可空都算问题。
+///
+/// `LEFT JOIN` 是刻意的：只做 `JOIN` 的话，"列整个缺失"在这里静默通过，而
+/// [`check_missing_columns`] 只覆盖 [`CORE_COLUMNS`]（不是本清单的超集）。
+async fn check_nullable_core_columns(
+    pool: &Pool<Postgres>,
+    expected: &[(&str, &str)],
+) -> Result<Vec<String>, sqlx::Error> {
+    let tables: Vec<String> = expected.iter().map(|(t, _)| (*t).to_string()).collect();
+    let columns: Vec<String> = expected.iter().map(|(_, c)| (*c).to_string()).collect();
+
+    // `is_nullable` 来自信息模式视图且经 LEFT JOIN，可能为 NULL ⇒ 不加 `!`。
+    let rows = sqlx::query!(
+        r#"
+        SELECT t.tbl AS "tbl!", t.col AS "col!", c.is_nullable AS "is_nullable"
+        FROM unnest($1::text[], $2::text[]) AS t(tbl, col)
+        LEFT JOIN information_schema.columns c
+          ON c.table_schema = current_schema()
+         AND c.table_name = t.tbl
+         AND c.column_name = t.col
+        WHERE c.column_name IS NULL OR c.is_nullable = 'YES'
+        "#,
+        &tables,
+        &columns
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| match r.is_nullable.as_deref() {
+            Some("YES") => format!("{}.{} (nullable)", r.tbl, r.col),
+            _ => format!("{}.{} (missing)", r.tbl, r.col),
+        })
+        .collect())
+}
+
 /// 检查缺失的索引
 /// C-4: 批量查询——此前每组索引一条 SELECT。现在收集所有可接受名称
 /// 一次性查询，在 Rust 侧判断每组是否有至少一个匹配。
@@ -535,13 +724,15 @@ fn format_detailed_report(result: &HealthCheckResult) -> String {
 
     report.push_str("## Metrics (DB-02)\n\n");
     report.push_str(&format!(
-        "| Metric | Value |\n|--------|-------|\n| Baseline table count | {} |\n| Actual table count | {} |\n| Baseline drift | {} |\n| Missing tables | {} |\n| Missing columns | {} |\n| Missing indexes | {} |\n| Applied migrations | {} |\n| Missing migrations | {} |\n\n",
+        "| Metric | Value |\n|--------|-------|\n| Baseline table count | {} |\n| Actual table count | {} |\n| Baseline drift | {} |\n| Missing tables | {} |\n| Missing columns | {} |\n| Missing indexes | {} |\n| Missing constraints | {} |\n| Nullable core columns | {} |\n| Applied migrations | {} |\n| Missing migrations | {} |\n\n",
         crate::baseline_tables::baseline_table_count(),
         crate::baseline_tables::baseline_table_count() as i64 + result.baseline_drift,
         result.baseline_drift,
         result.missing_tables.len(),
         result.missing_columns.len(),
         result.missing_indexes.len(),
+        result.missing_constraints.len(),
+        result.nullable_core_columns.len(),
         result.applied_migration_count,
         result.missing_migrations.len()
     ));
@@ -566,6 +757,22 @@ fn format_detailed_report(result: &HealthCheckResult) -> String {
         report.push_str("## Missing Indexes\n");
         for idx in &result.missing_indexes {
             report.push_str(&format!("- {idx}\n"));
+        }
+        report.push('\n');
+    }
+
+    if !result.missing_constraints.is_empty() {
+        report.push_str("## Missing Constraints\n");
+        for constraint in &result.missing_constraints {
+            report.push_str(&format!("- {constraint}\n"));
+        }
+        report.push('\n');
+    }
+
+    if !result.nullable_core_columns.is_empty() {
+        report.push_str("## Nullable Core Columns\n");
+        for column in &result.nullable_core_columns {
+            report.push_str(&format!("- {column}\n"));
         }
         report.push('\n');
     }
@@ -607,6 +814,8 @@ mod tests {
             missing_tables: vec!["users".to_string()],
             missing_columns: vec!["events.room_id".to_string()],
             missing_indexes: vec!["idx_events_room".to_string()],
+            missing_constraints: vec!["users.pk_users (expected type 'p')".to_string()],
+            nullable_core_columns: vec!["events.content (nullable)".to_string()],
             invalid_indexes: vec!["idx_events_room_invalid (valid=false, ready=false)".to_string()],
             repaired_indexes: vec![],
             warnings: vec!["test warning".to_string()],
@@ -632,6 +841,8 @@ mod tests {
             missing_tables: vec!["users".to_string()],
             missing_columns: vec!["events.room_id".to_string()],
             missing_indexes: vec!["idx_events_room".to_string()],
+            missing_constraints: vec!["users.pk_users (expected type 'p')".to_string()],
+            nullable_core_columns: vec!["events.content (nullable)".to_string()],
             invalid_indexes: vec![],
             repaired_indexes: vec![],
             warnings: vec!["test warning".to_string()],
@@ -651,12 +862,16 @@ mod tests {
         assert!(report.contains("| Missing tables | 1 |"), "{report}");
         assert!(report.contains("| Missing columns | 1 |"), "{report}");
         assert!(report.contains("| Missing indexes | 1 |"), "{report}");
+        assert!(report.contains("| Missing constraints | 1 |"), "{report}");
+        assert!(report.contains("| Nullable core columns | 1 |"), "{report}");
         assert!(report.contains("| Applied migrations | 5 |"), "{report}");
         assert!(report.contains("| Missing migrations | 1 |"), "{report}");
         // 各节内容（列表项）
         assert!(report.contains("## Missing Tables\n- users\n"), "{report}");
         assert!(report.contains("## Missing Columns\n- events.room_id\n"), "{report}");
         assert!(report.contains("## Missing Indexes\n- idx_events_room\n"), "{report}");
+        assert!(report.contains("## Missing Constraints\n- users.pk_users (expected type 'p')\n"), "{report}");
+        assert!(report.contains("## Nullable Core Columns\n- events.content (nullable)\n"), "{report}");
         assert!(report.contains("## Missing Migrations\n- 20240101000001\n"), "{report}");
         assert!(report.contains("## Warnings\n- test warning\n"), "{report}");
     }
@@ -668,9 +883,15 @@ mod tests {
         assert!(report.contains("## Status: PASSED"), "{report}");
         assert!(report.contains("| Missing tables | 0 |"), "{report}");
         // 空集合不得留下空节 —— 否则报告会被一堆无内容的标题撑长。
-        for heading in
-            ["## Missing Tables", "## Missing Columns", "## Missing Indexes", "## Missing Migrations", "## Warnings"]
-        {
+        for heading in [
+            "## Missing Tables",
+            "## Missing Columns",
+            "## Missing Indexes",
+            "## Missing Constraints",
+            "## Nullable Core Columns",
+            "## Missing Migrations",
+            "## Warnings",
+        ] {
             assert!(!report.contains(heading), "{heading} 不该出现在空报告里：{report}");
         }
     }
@@ -723,6 +944,46 @@ mod tests {
         );
     }
 
+    /// 防复发守卫：`CORE_CONSTRAINTS` / `CORE_NOT_NULL_COLUMNS` 里的每个名字都必须
+    /// 真的由 baseline 声明出来。
+    ///
+    /// 与 `required_indexes_are_created_and_kept_by_baseline` 同型：一个拼错的名字会让
+    /// 每个部署启动时永久报"缺约束/列可空"，把真正的漂移淹没。文本检查只能拦拼写，
+    /// "确实建出来"由 `db_tests` 的真 baseline 往返断言。
+    #[test]
+    fn core_constraints_are_created_by_baseline() {
+        let missing: Vec<&str> = CORE_CONSTRAINTS
+            .iter()
+            .filter(|(_, name, _)| !crate::baseline_tables::baseline_sql_contains(name))
+            .map(|(_, name, _)| *name)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "CORE_CONSTRAINTS lists names the baseline never declares (spurious startup failures): {missing:?}"
+        );
+
+        let missing_columns: Vec<String> = CORE_NOT_NULL_COLUMNS
+            .iter()
+            .filter(|(_, column)| !crate::baseline_tables::baseline_sql_contains(column))
+            .map(|(table, column)| format!("{table}.{column}"))
+            .collect();
+        assert!(
+            missing_columns.is_empty(),
+            "CORE_NOT_NULL_COLUMNS lists columns the baseline never declares: {missing_columns:?}"
+        );
+    }
+
+    #[test]
+    fn test_core_constraints_structure() {
+        assert!(!CORE_CONSTRAINTS.is_empty());
+        for (table, name, kind) in CORE_CONSTRAINTS {
+            assert!(!table.is_empty(), "CORE_CONSTRAINTS has an empty table name");
+            assert!(!name.is_empty(), "CORE_CONSTRAINTS has an empty constraint name for {table}");
+            assert!(matches!(*kind, 'p' | 'u' | 'f' | 'c'), "unexpected contype {kind} for {table}.{name}");
+        }
+        assert!(!CORE_NOT_NULL_COLUMNS.is_empty());
+    }
+
     #[test]
     fn test_health_check_result_all_issues() {
         let result = HealthCheckResult {
@@ -730,6 +991,8 @@ mod tests {
             missing_tables: vec!["users".to_string(), "rooms".to_string()],
             missing_columns: vec!["events.room_id".to_string(), "users.user_id".to_string()],
             missing_indexes: vec!["idx_events_room".to_string(), "uq_users_username".to_string()],
+            missing_constraints: vec!["users.pk_users (expected type 'p')".to_string()],
+            nullable_core_columns: vec!["events.content (nullable)".to_string()],
             invalid_indexes: vec![
                 "idx_a_invalid (valid=false, ready=false)".to_string(),
                 "idx_b_invalid (valid=false, ready=true)".to_string(),
@@ -816,16 +1079,17 @@ mod tests {
 
 /// 真 baseline 上的健康检查往返（C44-0 补覆盖）。
 ///
-/// 此前这 4 条检查 SQL（`check_missing_tables` / `check_missing_columns` /
+/// 此前这些检查 SQL（`check_missing_tables` / `check_missing_columns` /
 /// `check_missing_indexes` / `check_field_naming_issues`）**只有** CI 的
 /// `schema_health_check` 二进制在跑，`cargo nextest` 侧一条都没有：模块里 12 条用例
 /// 全是纯函数（结构、计数、索引清单去重），SQL 一次也不执行。R8 要的"该模块的真
 /// baseline 往返"因此缺失，C44 的转换也就没有运行期证据。
 ///
-/// 这里断言的是**三条 missing_\* 集合为空**（= 4 条 SQL 的真实行为）。刻意**不**断言
-/// `passed`：隔离 schema 是把 v12 基线直接 apply 出来的裸 schema，没有 `_sqlx_migrations`
-/// 记账，`check_migration_completeness` 会如实报告"缺迁移"并把 `passed` 置 false ——
-/// 那与本次要覆盖的表/列/索引检查是两件事。
+/// STO-09 追加了 `check_missing_constraints` / `check_nullable_core_columns` 两条，
+/// 这里断言的是**所有 missing/可空集合为空**（= 全部检查 SQL 的真实行为）。刻意**不**
+/// 断言 `passed`：隔离 schema 是把 v12 基线直接 apply 出来的裸 schema，没有
+/// `_sqlx_migrations` 记账，`check_migration_completeness` 会如实报告"缺迁移"并把
+/// `passed` 置 false —— 那与本次要覆盖的表/列/索引/约束检查是两件事。
 #[cfg(test)]
 mod db_tests {
     use super::*;
@@ -843,6 +1107,17 @@ mod db_tests {
         // `validate_clone` 也改为比索引名字集合），隔离 clone 与模板/`public` 同形，
         // 因此这里可以断言真正的不变量 —— 修复前这条断言必红（实测 5 组约束索引被改名）。
         assert!(result.missing_indexes.is_empty(), "baseline is missing indexes: {:?}", result.missing_indexes);
+        // STO-09：完整性约束与 NOT NULL 也必须由真 baseline 全部满足，否则新检查只是空转。
+        assert!(
+            result.missing_constraints.is_empty(),
+            "baseline is missing core constraints: {:?}",
+            result.missing_constraints
+        );
+        assert!(
+            result.nullable_core_columns.is_empty(),
+            "baseline has nullable core columns: {:?}",
+            result.nullable_core_columns
+        );
         assert!(
             result.baseline_drift.abs() <= 10,
             "baseline drift too large: {} (baseline {} vs actual {})",
@@ -860,5 +1135,46 @@ mod db_tests {
 
         let missing = check_missing_tables(&pool, &["definitely_not_a_table_xyz"]).await.expect("query must run");
         assert_eq!(missing, vec!["definitely_not_a_table_xyz".to_string()]);
+    }
+
+    /// STO-09 反向自证：不存在 / 类型不符的约束都必须被报出来，否则
+    /// `missing_constraints` 恒为空。合成一条用例，避免新增重复的测试骨架。
+    #[tokio::test]
+    async fn constraint_checks_report_missing_and_wrong_type() {
+        let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
+        let pool = isolated.pool();
+
+        let missing = check_missing_constraints(
+            &pool,
+            &[("users", "definitely_not_a_constraint_xyz", 'p'), ("users", "pk_users", 'f')],
+        )
+        .await
+        .expect("query must run");
+        assert_eq!(
+            missing,
+            vec![
+                "users.definitely_not_a_constraint_xyz (expected type 'p')".to_string(),
+                "users.pk_users (expected type 'f')".to_string(),
+            ]
+        );
+    }
+
+    /// STO-09 反向自证：可空列与被整列删掉都必须被识别（`LEFT JOIN` 分支不能静默通过）。
+    #[tokio::test]
+    async fn nullable_core_columns_report_nullable_and_missing() {
+        let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
+        let pool = isolated.pool();
+
+        let issues =
+            check_nullable_core_columns(&pool, &[("users", "password_hash"), ("users", "definitely_not_a_column_xyz")])
+                .await
+                .expect("query must run");
+        assert_eq!(
+            issues,
+            vec![
+                "users.password_hash (nullable)".to_string(),
+                "users.definitely_not_a_column_xyz (missing)".to_string()
+            ]
+        );
     }
 }

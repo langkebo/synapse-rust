@@ -118,6 +118,21 @@ pub fn baseline_table_count() -> usize {
     baseline_tables().len()
 }
 
+/// Whether the embedded baseline SQL mentions `needle` anywhere (comments included).
+///
+/// Used by `schema_health_check`'s guard tests to prove that every constraint and
+/// NOT NULL column it requires is actually produced by the baseline. This is a
+/// cheap textual check, deliberately not a SQL parser: its only job is to catch a
+/// typo'd name that would otherwise make every startup report a phantom missing
+/// object. The authoritative proof is the real-baseline round trip in
+/// `schema_health_check::db_tests`.
+/// `schema_health_check` 的守卫用例专用（因此只在测试构建里存在，避免生产构建的
+/// `dead_code` 告警）。
+#[cfg(test)]
+pub(crate) fn baseline_sql_contains(needle: &str) -> bool {
+    BASELINE_SQL.contains(needle)
+}
+
 /// How a baseline line declares an index.
 ///
 /// The distinction is load-bearing, not cosmetic: the baseline's own v11-10

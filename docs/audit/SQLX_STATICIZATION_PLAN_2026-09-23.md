@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1447
+SQLX_CACHE_ENTRIES=1449
+<!-- 2026-12-05（审计整改 STO-09）: SQLX_CACHE_ENTRIES 1447 → 1449（净 +2）：
+     schema 健康检查新增 `check_missing_constraints`（`pg_constraint` 差集）与
+     `check_nullable_core_columns`（`information_schema` LEFT JOIN）两条静态查询；
+     按 `scripts/ci/sqlx_prepare.sh` 全量重生成的磁盘实数同步。 -->
 <!-- 2026-12-05（审计整改 J-06）: SQLX_CACHE_ENTRIES 1446 → 1447（净 +1）：BUS-12 新增
      `get_presence_snapshots_for_room_members` 静态查询；BUS-07 的 `aggregate_annotations`
      改写为带可见性下界与 LIMIT（同一条，不新增条目）。按 `scripts/ci/sqlx_prepare.sh`

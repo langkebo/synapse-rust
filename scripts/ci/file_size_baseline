@@ -116,7 +116,7 @@
 889 synapse-services/src/room/membership/service.rs
 886 synapse-web/src/routes/module.rs
 865 synapse-storage/src/worker/repository.rs
-864 synapse-storage/src/schema_health_check.rs
+1180 synapse-storage/src/schema_health_check.rs
 861 synapse-services/src/room/service.rs
 858 synapse-common/src/config/server.rs
 857 synapse-services/src/identity/service.rs

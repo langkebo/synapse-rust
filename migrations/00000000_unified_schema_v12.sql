@@ -5508,30 +5508,59 @@ ALTER TABLE room_memberships VALIDATE CONSTRAINT ck_room_memberships_valid;
 -- （P1 审计当初选 SET NULL 是想"宽容已存在的孤儿 prev_event_id"，但 FK 校验照样会拒绝孤儿；
 -- 要宽容孤儿应当用 `NOT VALID`，而不是把 NOT NULL 列置空。）
 --
--- 先 DROP 再 ADD 是刻意的：本文件会被 `scripts/init_test_public_schema.sh` 逐个**重放**
--- （不经过 sqlx 的 applied-migrations 表），所以重放必须能把旧定义换成新定义，
--- 只写 `IF NOT EXISTS … ADD` 会让已有库永远留着旧动作。
+-- 重放语义：本文件会被 `scripts/init_test_public_schema.sh` 逐个**重放**（不经过 sqlx 的
+-- applied-migrations 表），所以必须能把旧定义换成新定义，而不是只写 `IF NOT EXISTS … ADD`
+-- （那样已有库会永远留着旧动作）。但**无条件** DROP+ADD 的代价是：每次重放都对
+-- `event_edges`（最大的表之一）做一次全表扫描，并在 DROP 与 ADD 之间留下无约束窗口
+-- （STO-10）。现在的做法是：先读已有定义的删除动作与目标表，只有"确实需要换定义"时才
+-- 重建；重建也拆成 `ADD … NOT VALID`（瞬时、不扫表）+ 单独 `VALIDATE`（`ShareUpdateExclusiveLock`，
+-- 不挡读写）。已经正确的库重放时这两步都不会执行。
 --
 -- 表名一律用 current_schema() 显式限定，绝不依赖 search_path —— public 中若
 -- 残留同名表，未限定的 REFERENCES 会静默绑定到 public 副本。
 -- 事故背景见 20260831070000_room_summary_members_fk_not_deferred.sql 头部。
 DO $$
 DECLARE
-    edges_tbl  text := format('%I.%I', current_schema(), 'event_edges');
-    events_tbl text := format('%I.%I', current_schema(), 'events');
+    edges_tbl         text := format('%I.%I', current_schema(), 'event_edges');
+    events_tbl        text := format('%I.%I', current_schema(), 'events');
+    edges_reg         regclass := to_regclass(edges_tbl);
+    events_reg        regclass := to_regclass(events_tbl);
+    existing_deltype  "char";
+    existing_refid    oid;
+    existing_valid    boolean;
 BEGIN
-    IF to_regclass(edges_tbl) IS NULL OR to_regclass(events_tbl) IS NULL THEN
+    IF edges_reg IS NULL OR events_reg IS NULL THEN
         RAISE NOTICE 'event_edges/events not present in schema %, skipping P1-3', current_schema();
         RETURN;
     END IF;
 
+    SELECT c.confdeltype, c.confrelid, c.convalidated
+      INTO existing_deltype, existing_refid, existing_valid
+      FROM pg_constraint c
+     WHERE c.conname = 'fk_event_edges_prev'
+       AND c.conrelid = edges_reg;
+
+    -- 定义已经正确（删除动作 = CASCADE，且指向本 schema 的 events）：只补验证状态，
+    -- 不再 DROP/ADD。`confdeltype = 'c'` 即 ON DELETE CASCADE。
+    IF existing_deltype = 'c' AND existing_refid = events_reg THEN
+        IF existing_valid IS NOT TRUE THEN
+            EXECUTE format('ALTER TABLE %s VALIDATE CONSTRAINT fk_event_edges_prev', edges_tbl);
+        END IF;
+        RETURN;
+    END IF;
+
+    -- 旧定义（SET NULL / NO ACTION 等）或缺失：换定义。先 DROP，再以 NOT VALID 添加
+    -- —— `ADD CONSTRAINT` 持 AccessExclusiveLock 但**不扫表**，锁窗口≈0；既有的违规行由
+    -- 紧随其后的 VALIDATE 在 ShareUpdateExclusiveLock 下校验（不挡读写）。
+    -- VALIDATE 失败说明库里确有孤儿 prev_event_id：那是真实数据缺陷，应让迁移如实失败。
     EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS fk_event_edges_prev', edges_tbl);
     EXECUTE format(
         'ALTER TABLE %s ADD CONSTRAINT fk_event_edges_prev '
-        'FOREIGN KEY (prev_event_id) REFERENCES %I.events(event_id) ON DELETE CASCADE',
+        'FOREIGN KEY (prev_event_id) REFERENCES %I.events(event_id) ON DELETE CASCADE NOT VALID',
         edges_tbl,
         current_schema()
     );
+    EXECUTE format('ALTER TABLE %s VALIDATE CONSTRAINT fk_event_edges_prev', edges_tbl);
 END $$;
 
 -- 补充索引（向后遍历事件图：给定 prev_event_id 找所有后续 event）
