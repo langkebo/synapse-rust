@@ -26,6 +26,20 @@ pub struct SmtpConfig {
     /// 是否使用TLS
     #[serde(default = "default_true")]
     pub tls: bool,
+    /// 隐式 TLS（Implicit TLS / SMTPS），对齐上游 Synapse 的 `email.force_tls`。
+    ///
+    /// 两种 TLS 的区别：
+    /// - `tls: true, force_tls: false`（默认）—— **STARTTLS**：先明文连接，再用
+    ///   `STARTTLS` 升级（587 端口的常见形态）。
+    /// - `tls: true, force_tls: true` —— **隐式 TLS**：TCP 建连后立刻握手，没有明文
+    ///   阶段（465 端口）。部分服务商只开 465，或在内网要求不许出现任何明文往返。
+    /// - `tls: false` —— 完全不加密。此时 `force_tls` 被忽略（与上游语义一致：
+    ///   上游 `enable_tls: false` 也让 `force_tls` 失去意义）。
+    ///
+    /// 上游把 `smtp_port` 的默认值做成随 `force_tls` 变化（465 / 25）；本仓 `port`
+    /// 已是必填字面量（默认 587），不再跟随，避免"改了开关但端口悄悄变了"。
+    #[serde(default)]
+    pub force_tls: bool,
 }
 
 fn default_smtp_enabled() -> bool {
@@ -57,6 +71,35 @@ mod tests {
         assert!(config.from.is_empty());
         // Default derive gives bool default of false, not true
         assert!(!config.tls);
+        // 隐式 TLS 默认关闭 ⇒ 默认行为仍是 STARTTLS，与引入该字段前一致。
+        assert!(!config.force_tls);
+    }
+
+    /// `force_tls` 与 `tls` 的组合语义（对齐上游 `enable_tls` / `force_tls`）。
+    ///
+    /// 注意 `SmtpConfig::default()` 走 `derive(Default)`，`tls` 为 `false`；
+    /// serde 的 `default_true` 只在**反序列化时**（yaml 缺该键）生效。两者刻意
+    /// 不一致是既有设计（见上面 `test_smtp_config_default` 的注释）。
+    #[test]
+    fn test_force_tls_semantics() {
+        // 反序列化路径的默认值：tls=true, force_tls=false ⇒ STARTTLS
+        let from_yaml: SmtpConfig = serde_json::from_value(serde_json::json!({})).expect("空对象应可反序列化");
+        assert!(from_yaml.tls, "yaml 未写 tls 时应按 default_true 为 true");
+        assert!(!from_yaml.force_tls, "force_tls 默认关闭 ⇒ 默认仍是 STARTTLS");
+
+        // 隐式 TLS：两者都 true
+        let implicit: SmtpConfig = serde_json::from_value(serde_json::json!({
+            "enabled": true, "host": "smtp.example.com", "port": 465, "force_tls": true
+        }))
+        .expect("force_tls 应可反序列化");
+        assert!(implicit.tls && implicit.force_tls);
+
+        // 显式 tls=false 时 force_tls 应被发送层忽略（不加密优先）
+        let plain: SmtpConfig = serde_json::from_value(serde_json::json!({
+            "tls": false, "force_tls": true
+        }))
+        .expect("应可反序列化");
+        assert!(!plain.tls, "tls=false 优先，发送层不应因此启用 TLS");
     }
 
     #[test]

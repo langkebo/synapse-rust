@@ -107,6 +107,79 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+
+  # ── 后台任务消费者（Redis 队列）──────────────────────────────────────────
+  # `synapse-rust` 主进程只把工作**入队**，不消费。全仓唯一消费
+  # `BackgroundJob`（邮箱验证码、推送外发等）的是 `synapse_worker` 二进制
+  # （`src/bin/synapse_worker.rs`）。没有这个服务时队列只涨不落，且**没有错误日志**
+  # —— 表现为「接口返回成功但邮件永远收不到」。
+  #
+  # 与 `docker-compose.workers.yml` 的区别：那份是多进程拓扑（四路 HTTP 角色 +
+  # `event_persister` 跑 `synapse_worker`）。这里给**单进程主栈**补一个最小消费者，
+  # 让「只起 docker-compose.yml」也能正常发信。两者同时启用时会有两个消费者争抢
+  # 同一队列 —— Redis 队列按 job 取走，重复消费不会发生，但没必要；多进程栈部署时
+  # 用 `--profile` 或不启本服务即可。
+  #
+  # ⚠️ 刻意**不**继承 `RUN_MIGRATIONS` / `VERIFY_SCHEMA`：迁移只由主进程执行，
+  #    worker 同时跑迁移会与主进程争锁。这里显式关掉。
+  synapse_worker:
+    image: ${SYNAPSE_IMAGE:-synapse-rust}:${SYNAPSE_IMAGE_TAG:?set SYNAPSE_IMAGE_TAG}
+    container_name: ${COMPOSE_PROJECT_NAME:-synapse}-worker
+    restart: unless-stopped
+    command: [ "/app/synapse_worker" ]
+    # 没有 HTTP 端口可暴露；只跑队列消费者。
+    # 注意：worker 的 /metrics 若需要抓取，得由它自己监听（当前实现只起消费者，
+    # 不提供 metrics 端点），因此这里不映射端口。
+    env_file:
+      - ./.env
+    networks:
+      - synapse_network
+    environment:
+      SYNAPSE_CONFIG_PATH: /app/config/homeserver.yaml
+      DB_USER: ${DB_USER:-synapse}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_HOST: ${DB_HOST:-db}
+      DB_NAME: ${DB_NAME:-synapse}
+      DATABASE_URL: postgres://${DB_USER:-synapse}:${DB_PASSWORD:?DB_PASSWORD must be set}@db:5432/${DB_NAME:-synapse}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
+      # 迁移由主进程负责，worker 不参与（否则并发争抢 advisory lock）。
+      RUN_MIGRATIONS: "false"
+      VERIFY_SCHEMA: "false"
+      # CODE-01b：worker 启动即校验 token 哈希密钥（缺失会直接退出），
+      # 必须与主进程用同一个值，否则两边产出的 token 哈希互不认。
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRET must be set (>=32 bytes)}
+      # 与主进程一致：SMTP 凭据通过 env 传入（`SYNAPSE__SMTP__*` 优先级高于
+      # homeserver.yaml，且 env 源会做 bool/u16 转型）。
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      RUST_LOG: ${RUST_LOG:-info}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      # 等主进程把迁移跑完再起：worker 启动时会读表（任务队列状态），
+      # 表不存在会直接失败退出。用 `service_started` 而非 `healthy`，
+      # 因为主进程 healthy 需要 60s+，而迁移已在 start_period 内完成。
+      synapse-rust:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
   db:
     # [O2-7] digest pin（与 deploy 栈保持一致）
     image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab

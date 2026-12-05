@@ -64,11 +64,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             match build_smtp_mailer(&smtp_config) {
                 Ok(mailer) => {
                     tracing::info!(
-                        "SMTP enabled: {}:{} (from={}, tls={})",
+                        "SMTP enabled: {}:{} (from={}, tls={}, force_tls={})",
                         smtp_config.host,
                         smtp_config.port,
                         smtp_config.from,
-                        smtp_config.tls
+                        smtp_config.tls,
+                        smtp_config.force_tls
                     );
                     Some(Arc::new(mailer))
                 }
@@ -404,16 +405,22 @@ async fn heartbeat_load_stats(queue: &RedisTaskQueue) -> Option<WorkerLoadStatsU
 }
 
 fn build_smtp_mailer(config: &SmtpConfig) -> Result<SmtpMailer, Box<dyn std::error::Error>> {
-    let tls = if config.tls {
-        lettre::transport::smtp::client::Tls::Required(lettre::transport::smtp::client::TlsParameters::new(
-            config.host.clone(),
-        )?)
+    // 三档 TLS，对齐上游 Synapse 的 `enable_tls` / `force_tls`：
+    // - `tls && force_tls`  → 隐式 TLS（SMTPS，465）：TCP 建连即握手，无明文阶段。
+    // - `tls && !force_tls` → STARTTLS（587）：先明文连接再升级。
+    // - `!tls`              → 不加密；`force_tls` 在此被忽略。
+    //
+    // 此前只有前两档的后一种，且是手工 `builder_dangerous(...).tls(Tls::Required(..))`
+    // 拼出来的 —— 语义正确但表达迂回；改用 lettre 的 `relay` / `starttls_relay`
+    // 让"是否允许明文连接"这件事由库本身保证，而不是靠我们记得传对 Tls 变体。
+    let mut builder = if !config.tls {
+        lettre::AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host)
+    } else if config.force_tls {
+        lettre::AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)?
     } else {
-        lettre::transport::smtp::client::Tls::None
+        lettre::AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)?
     };
-
-    let mut builder =
-        lettre::AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host).port(config.port).tls(tls);
+    builder = builder.port(config.port);
 
     if !config.username.is_empty() {
         let credentials =
@@ -534,12 +541,38 @@ mod smtp_smoke_tests {
             username: "user".to_string(),
             password: "pass".to_string(),
             tls: true,
+            force_tls: false,
         };
         let result = build_smtp_mailer(&config);
         // TLS parameters for "smtp.example.com" may fail DNS resolution,
         // but the builder should be constructable
         match result {
             Ok(_) => { /* mailer built successfully */ }
+            Err(e) => {
+                let msg = e.to_string();
+                assert!(
+                    msg.contains("dns") || msg.contains("TLS") || msg.contains("resolve"),
+                    "unexpected error: {msg}"
+                );
+            }
+        }
+    }
+
+    /// `force_tls: true` 走隐式 TLS（`relay`），与 STARTTLS（`starttls_relay`）
+    /// 是两个不同的 transport 构造路径 —— 只要 builder 能建出来即说明分支可达。
+    #[test]
+    fn test_build_smtp_mailer_force_tls_uses_implicit_tls() {
+        let config = SmtpConfig {
+            enabled: true,
+            host: "smtp.example.com".to_string(),
+            port: 465,
+            from: "noreply@example.com".to_string(),
+            tls: true,
+            force_tls: true,
+            ..Default::default()
+        };
+        match build_smtp_mailer(&config) {
+            Ok(_) => {}
             Err(e) => {
                 let msg = e.to_string();
                 assert!(

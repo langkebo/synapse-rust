@@ -122,6 +122,79 @@ database:
   lock_timeout_secs: 10
   idle_in_transaction_timeout_secs: 60
 
+# ── 邮箱验证码（captcha_service 的 email 通道）──────────────────────────────
+# 作用：注册 / 绑定邮箱时发送 6 位验证码。走 `synapse_services::captcha_service`，
+# **不经过 identity server**（identity server 只负责「用邮箱反查 Matrix ID」）。
+#
+# ⚠️ 仅配置本段**不足以**让邮件发出去，完整链路是三段：
+#   1. 本段 `smtp.enabled: true` + 凭据 —— 决定 `CaptchaService::send_email` 是否
+#      继续往下走（`captcha_service.rs`：`smtp_enabled == false` 直接返回
+#      `M_NOT_IMPLEMENTED`）；
+#   2. `redis.enabled: true`（本文件已满足）—— 邮件不是同步发送，而是
+#      `queue.submit(BackgroundJob::SendEmail { .. })` 投进 `RedisTaskQueue`；
+#   3. **`synapse_worker` 进程必须在跑** —— 全仓唯一消费 `SendEmail` 的地方是
+#      `src/bin/synapse_worker.rs:118`。主二进制**不**消费队列，所以只起
+#      `docker-compose.yml`（只有 synapse-rust / db / redis）时队列只涨不落，
+#      且没有错误日志 —— 表现为「接口返回成功，但永远收不到邮件」。
+#      需要在 `docker-compose.workers.yml` 起 `event_persister` 服务
+#      （`command: ["/app/synapse_worker"]`），或单独起一个 `synapse_worker` 容器。
+#      判据：`docker compose logs <worker> | grep -i 'SendEmail\|smtp'`。
+#
+# 变量全部走 `.env`，不在 YAML 里写明文口令。`from` 多数服务商要求与 `username`
+# 一致（QQ/163 邮箱尤其严格），不一致会被判为伪造发件人而拒信。
+#
+# ⚠️ **`enabled` / `port` / `tls` 必须是字面量，不能写 `${VAR}`**：
+# `Config::load()` 是「先 `try_deserialize()` 反序列化、后 `resolve_env_variables()`
+# 插值」。`${SMTP_ENABLED:-false}` 反序列化时还是一个**字符串**，赋给 bool 字段直接
+# 报类型错误（同 `homeserver.yaml` 顶部对 `enable_registration` 的说明）。
+# 只有 `host`/`username`/`password`/`from` 四个 **String** 字段在
+# `enabled == true` 时会被插值（`config/loader.rs:240`）。
+# 所以启用方式有两种：
+#   A. 直接把 `enabled` 改成字面量 `true`，下面四个字段填 `${VAR:-}`，值放 `.env`；
+#   B. `enabled` 保持 `false`，用环境变量覆盖（无需改文件）：
+#        SYNAPSE__SMTP__ENABLED=true
+#        SYNAPSE__SMTP__HOST=smtp.qq.com
+#        SYNAPSE__SMTP__PORT=587
+#        SYNAPSE__SMTP__USERNAME=you@qq.com
+#        SYNAPSE__SMTP__PASSWORD=<授权码>
+#        SYNAPSE__SMTP__FROM=you@qq.com
+#        SYNAPSE__SMTP__TLS=true
+#      （env 源优先级高于文件，且 `Environment::with_prefix("SYNAPSE").separator("__")`
+#       会把字符串按 bool/u16 正确转型，不存在上面的反序列化问题。）
+smtp:
+  enabled: false
+  host: "${SMTP_HOST:-}"
+  port: 587
+  username: "${SMTP_USERNAME:-}"
+  password: "${SMTP_PASSWORD:-}"
+  from: "${SMTP_FROM:-}"
+  # true = STARTTLS（587 端口常见）；内网纯明文中继才设 false ——
+  # 那意味着验证码在链路上明文可见。
+  tls: true
+  # 隐式 TLS（SMTPS，通常 465）：TCP 建连后立刻握手，没有明文阶段。
+  # 仅在 `tls: true` 时有意义；`tls: false` 时本项被忽略（对齐上游语义）。
+  # 典型用法：服务商只开 465（部分企业邮箱）→ port: 465 + force_tls: true。
+  # 同样是**字面量**（bool 不参与 env 插值，写 `${...}` 会反序列化失败）；
+  # 用环境变量启用请走 `SYNAPSE__SMTP__FORCE_TLS=true`。
+  force_tls: false
+
+# ── 手机验证码（captcha_service 的 sms 通道）─────────────────────────────────
+# 目前**未启用**（默认 `enabled: false`）。启用前需知：
+# - `provider` 仅支持 `aliyun` 与 `http`（`sms_provider/mod.rs`）；填其他值会
+#   **静默回退**到 `NoopSmsProvider`，只在启动日志里留一条 warn，不会起不来。
+# - `provider: aliyun` 要求 `api_key` / `api_secret` / `sender_id`（签名）/
+#   `template_code`（模板号）四项齐全，缺任一项同样静默回退 noop。
+# - 国内短信需企业实名 + 签名与模板报备通过后才能发送，且**按条计费**（非免费）。
+# 启用时把下面各项填上并置 `enabled: true`：
+# sms:
+#   enabled: true
+#   provider: "aliyun"
+#   api_key: "${SMS_ACCESS_KEY_ID:?required}"
+#   api_secret: "${SMS_ACCESS_KEY_SECRET:?required}"
+#   sender_id: "${SMS_SIGN_NAME:?required}"
+#   template_code: "${SMS_TEMPLATE_CODE:?required}"
+#   endpoint: ""
+
 redis:
   host: "redis"
   port: 6379
