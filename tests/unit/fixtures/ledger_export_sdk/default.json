@@ -8,7 +8,7 @@
     "worker_enabled": false,
     "saml_enabled": false
   },
-  "entry_count": 959,
+  "entry_count": 960,
   "entries": [
     {
       "method": "GET",
@@ -1424,6 +1424,13 @@
       "method": "POST",
       "path": "/_matrix/client/v3/login",
       "registered_by": "assembly::auth_compat",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/client/v3/login/saml/bind",
+      "registered_by": "saml",
       "path_params": [],
       "query_params": []
     },

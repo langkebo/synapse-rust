@@ -80,7 +80,6 @@ GET	/_matrix/client/v3/login/sso/redirect	ignore	matrix-cs-ignore	SsoRedirectQue
 GET	/_matrix/client/v3/login/sso/redirect/cas	ignore	matrix-cs-ignore	SsoRedirectQuery
 GET	/_matrix/client/v3/login/sso/redirect/cas/callback	ignore	matrix-cs-ignore	SsoCallbackQuery
 GET	/_matrix/client/v3/login/sso/redirect/saml	reject	already-deny	SamlLoginQuery
-GET	/_matrix/client/v3/logout/saml/callback	reject	already-deny	SamlCallbackQuery
 GET	/_matrix/client/v3/notifications	ignore	matrix-cs-ignore	NotificationsQuery
 GET	/_matrix/client/v3/oidc/authorize	ignore	matrix-cs-ignore	OidcAuthorizeRequest
 GET	/_matrix/client/v3/oidc/callback	ignore	matrix-cs-ignore	OidcCallbackRequest

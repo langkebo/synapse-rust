@@ -142,6 +142,7 @@ POST /_matrix/client/v3/account/3pid/email/submitToken	public	email validation t
 POST /_matrix/client/v3/account/password/email/requestToken	public	email validation request issued before a session exists
 POST /_matrix/client/v3/account/password/email/submitToken	public	email validation token in the body is the credential
 POST /_matrix/client/v3/login	public	login flow entry point (no session yet)
+POST /_matrix/client/v3/login/saml/bind	public	SAML account-binding challenge: the one-time binding token is the credential (no session yet)
 POST /_matrix/client/v3/login/saml/callback	public	SAML ACS callback posted by the IdP (the assertion is the credential)
 POST /_matrix/client/v3/login/sso/redirect/saml	public	SSO redirect entry point hit by the browser before a session exists
 POST /_matrix/client/v3/oidc/login	public	builtin OIDC login form POST: username/password are the credential (no session)

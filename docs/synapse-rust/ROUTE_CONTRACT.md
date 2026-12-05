@@ -12,10 +12,10 @@
 > 数据源为本目录的 `ROUTE_HANDLERS.json`；`route_metrics.py --check` 会拿本节三个数字与 sidecar 对账，
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
-- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**992**
-  · `/_matrix/client` 341 · `/_synapse/admin` 305 · 其他命名空间 346
-- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**788**
-  · `/_matrix/client` 252 · `/_synapse/admin` 238 · 其他命名空间 298
+- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**993**
+  · `/_matrix/client` 342 · `/_synapse/admin` 305 · 其他命名空间 346
+- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**789**
+  · `/_matrix/client` 253 · `/_synapse/admin` 238 · 其他命名空间 298
 - **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**768**
   · `/_matrix/client` 234 · `/_synapse/admin` 236 · 其他命名空间 298
 - 含路由注册的模块文件：**68**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
@@ -78,7 +78,7 @@
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 994 行去重为 992 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 994 行去重为 993 条的来源。
 
 当前共 **2** 条双档注册：
 
@@ -191,9 +191,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
 - `PUT` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}`
 
-### SAML （16 条）
+### SAML （17 条）
 
-#### `saml.rs` — 16 条 ✅派生表
+#### `saml.rs` — 17 条 ✅派生表
 
 - `DELETE` `/_synapse/admin/v1/saml/mapping/{name_id}`
 - `GET` `/_matrix/client/v3/login/saml/callback`
@@ -205,6 +205,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_synapse/admin/v1/saml/config`
 - `GET` `/_synapse/admin/v1/saml/mapping/{name_id}`
 - `GET` `/_synapse/admin/v1/saml/mappings`
+- `POST` `/_matrix/client/v3/login/saml/bind`
 - `POST` `/_matrix/client/v3/login/saml/callback`
 - `POST` `/_matrix/client/v3/login/sso/redirect/saml`
 - `POST` `/_synapse/admin/v1/saml/logout`
@@ -1888,8 +1889,8 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 > 本附录为人工维护，基于 **SDK Manager 源码 + 后端 handler 源码双侧实读**，逐条核对「已封装后端功能」的完整性；重新生成脚本不覆盖本段。
 > **审计对象**：`@langkebo/matrix-js-sdk@40.2.0-langkebo.5`（`/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）。
-> **后端事实源**：本文件路由面（**992** 条注册条目；另两个口径 781 / 761 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
-> 　· 计数口径（2026-12-04 复核）：**992** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
+> **后端事实源**：本文件路由面（**993** 条注册条目；另两个口径 781 / 761 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
+> 　· 计数口径（2026-12-05 复核）：**993** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
 > 　　以及 `derived_route_table_*.inc.rs` 的 994 行去重结果（973 `always` + 11 `worker` + 10 `oidc`）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
@@ -2363,7 +2364,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 | 产物 | 坐标 | 条数 | 用途 |
 |---|---|---|---|
 | `docs/openapi/route-table.json` | golden × default | **910** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
-| `docs/openapi/route-table-sdk.json` | sdk × all | **978** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 992 见 §1） |
+| `docs/openapi/route-table-sdk.json` | sdk × all | **979** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 993 见 §1） |
 | `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（2026-12-01 实测 904/915/922、953/964/972）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
 
 > **这三行不再手抄数字的理由**：2026-10-24 复核发现它们全是旧读数（`968 / 975` 与
@@ -2390,7 +2391,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 ### E.13 本轮计数变化
 
 > ⚠️ **历史增量表（2026-09 那一轮，当时值）**：下面的 `1048 / 968 / 1339` 是**那次改动的前后差**，
-> 不是当前值。当前值：sdk × all **978**、golden × default **910**（见 E.12）。
+> 不是当前值。当前值：sdk × all **979**、golden × default **910**（见 E.12）。
 > 保留它是因为它记录了"为什么多了这两条路由"，删掉会丢失动机；但**不要拿它当读数**。
 
 | 指标 | 修复前 | 修复后 | 差值来源 |

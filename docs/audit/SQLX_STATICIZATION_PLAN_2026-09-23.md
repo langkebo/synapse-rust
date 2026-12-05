@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1446
+SQLX_CACHE_ENTRIES=1448
+<!-- 2026-12-05（整改 批次2 WEB-07/WEB-08）: SQLX_CACHE_ENTRIES 1446 → 1448（净 +2）：
+     SAML 显式账号绑定新增 `saml_pending_bindings` 的 upsert / 取用 / 消费三条查询中的两条静态宏，
+     以及 SLO 回包一次性消费 `consume_logout_request` 改写；按 `scripts/ci/sqlx_prepare.sh`
+     全量重生成的磁盘实数同步。 -->
 <!-- 2026-12-05（整改复核）: SQLX_CACHE_ENTRIES 1449 → 1446：STO-09 的 schema 健康检查
      `check_missing_constraints` / `check_nullable_core_columns` 实为运行时 `sqlx::query`
      （非 `query!` 宏），不产生 `.sqlx` 缓存条目；此前按 +2 计数有误，现按磁盘实测对齐。 -->

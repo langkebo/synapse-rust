@@ -300,6 +300,7 @@ doctest
 dod
 domainless
 dos
+dsig
 dsl
 dsn
 dtls
