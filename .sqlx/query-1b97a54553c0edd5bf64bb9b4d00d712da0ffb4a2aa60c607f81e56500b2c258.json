@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            UPDATE modules SET is_enabled = $2, updated_ts = $3 -- STO-35\n            WHERE module_name = $1\n            RETURNING id, module_name, module_type, version, description,\n                is_enabled AS \"is_enabled!\", priority AS \"priority!\", config,\n                created_ts, updated_ts, last_executed_ts, execution_count, error_count, last_error\n            ",
+  "query": "\n            UPDATE modules SET is_enabled = $2, updated_ts = EXTRACT(EPOCH FROM NOW()) * 1000\n            WHERE module_name = $1\n            RETURNING id, module_name, module_type, version, description,\n                is_enabled AS \"is_enabled!\", priority AS \"priority!\", config,\n                created_ts, updated_ts, last_executed_ts, execution_count, error_count, last_error\n            ",
   "describe": {
     "columns": [
       {
@@ -77,8 +77,7 @@
     "parameters": {
       "Left": [
         "Text",
-        "Bool",
-        "Int8"
+        "Bool"
       ]
     },
     "nullable": [
@@ -98,5 +97,5 @@
       true
     ]
   },
-  "hash": "a57d4d8953df9592b39e654a3c3564c16776c73d2919e911300318329581fc6f"
+  "hash": "1b97a54553c0edd5bf64bb9b4d00d712da0ffb4a2aa60c607f81e56500b2c258"
 }

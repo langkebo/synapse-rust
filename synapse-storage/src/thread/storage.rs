@@ -194,14 +194,9 @@ impl ThreadStorage {
         let reply = sqlx::query_as!(
             ThreadReply,
             r#"
-            INSERT INTO thread_replies (
-                room_id, thread_id, event_id, root_event_id, sender,
-                in_reply_to_event_id, content, origin_server_ts, created_ts
-            )
+            INSERT INTO thread_replies (room_id, thread_id, event_id, root_event_id, sender, in_reply_to_event_id, content, origin_server_ts, created_ts)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            RETURNING id, room_id, thread_id, event_id, root_event_id, sender,
-                      in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted,
-                      redaction_reason, created_ts
+            RETURNING id, room_id, thread_id, event_id, root_event_id, sender, in_reply_to_event_id, content, origin_server_ts, is_edited, is_redacted, redaction_reason, created_ts
             "#,
             &params.room_id,
             &params.thread_id,
@@ -216,7 +211,7 @@ impl ThreadStorage {
         .fetch_one(&mut *tx)
         .await?;
 
-        sqlx::query!(
+        let root_updated = sqlx::query!(
             r#"
             UPDATE thread_roots
             SET reply_count = reply_count + 1,
@@ -246,6 +241,11 @@ impl ThreadStorage {
         )
         .execute(&mut *tx)
         .await?;
+
+        // STO-15: 根不存在时 UPDATE 是 no-op ⇒ 悬空线程；返回错误，`Transaction` drop 时自动回滚。
+        if root_updated.rows_affected() == 0 {
+            return Err(sqlx::Error::RowNotFound);
+        }
 
         tx.commit().await?;
         Ok(reply)

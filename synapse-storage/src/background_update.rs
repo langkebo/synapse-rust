@@ -256,8 +256,10 @@ pub trait BackgroundUpdateStoreApi: Send + Sync {
 /// The `BackgroundUpdateStorage` struct.
 #[derive(Clone)]
 pub struct BackgroundUpdateStorage {
-    pool: Arc<PgPool>,
+    pub(crate) pool: Arc<PgPool>,
 }
+
+mod locks;
 
 impl BackgroundUpdateStorage {
     /// See [`new`].
@@ -369,10 +371,11 @@ impl BackgroundUpdateStorage {
                    error_message, retry_count AS "retry_count!", max_retries AS "max_retries!",
                    batch_size AS "batch_size!", sleep_ms AS "sleep_ms!", depends_on, metadata
             FROM background_updates
+            -- STO-18: created_ts 可空，`< $2` 对 NULL 求值为 NULL ⇒ 翻页整批跳过。
             WHERE ($2::BIGINT IS NULL AND $3::TEXT IS NULL)
-               OR created_ts < $2
-               OR (created_ts = $2 AND job_name < $3)
-            ORDER BY created_ts DESC, job_name DESC
+               OR COALESCE(created_ts, 0) < $2
+               OR (COALESCE(created_ts, 0) = $2 AND job_name < $3)
+            ORDER BY COALESCE(created_ts, 0) DESC, job_name DESC
             LIMIT $1
             "#,
             limit,
@@ -667,13 +670,6 @@ impl BackgroundUpdateStorage {
         }
 
         Ok(false)
-    }
-
-    /// See [`release_lock`].
-    pub async fn release_lock(&self, job_name: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!("DELETE FROM background_update_locks WHERE lock_name = $1", job_name).execute(&*self.pool).await?;
-
-        Ok(())
     }
 
     /// See [`is_locked`].

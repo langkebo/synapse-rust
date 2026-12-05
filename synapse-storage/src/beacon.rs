@@ -357,29 +357,21 @@ impl BeaconStorage {
         Ok(())
     }
 
-    /// See [`get_beacon_locations`].
-    pub async fn get_beacon_locations(
+    /// STO-22: 带房间约束（原先 `room_id` 从未参与查询）。
+    pub async fn get_beacon_locations_in_room(
         &self,
         beacon_info_id: &str,
+        room_id: Option<&str>,
         limit: Option<i64>,
     ) -> Result<Vec<BeaconLocation>, sqlx::Error> {
-        let limit = limit.unwrap_or(100);
-
-        let rows = sqlx::query_as!(
+        sqlx::query_as!(
             BeaconLocation,
-            r#"
-            SELECT id, room_id, event_id, beacon_info_id, sender, uri, description, timestamp, accuracy, created_ts FROM beacon_locations
-            WHERE beacon_info_id = $1
-            ORDER BY timestamp DESC
-            LIMIT $2
-            "#,
-            beacon_info_id,
-            limit,
+            r#"SELECT id, room_id, event_id, beacon_info_id, sender, uri, description, timestamp, accuracy, created_ts FROM beacon_locations
+               WHERE beacon_info_id = $1 AND ($2::TEXT IS NULL OR room_id = $2) ORDER BY timestamp DESC LIMIT $3"#,
+            beacon_info_id, room_id, limit.unwrap_or(100).clamp(1, 1000)
         )
         .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(rows)
+        .await
     }
 
     /// Batch variant of [`get_beacon_locations`] that fetches locations for
@@ -494,7 +486,7 @@ impl BeaconStorage {
         let beacon_info = self.get_beacon_info(room_id, event_id).await?;
 
         if let Some(info) = beacon_info {
-            let locations = self.get_beacon_locations(&info.event_id, None).await?;
+            let locations = self.get_beacon_locations_in_room(&info.event_id, None, None).await?;
             Ok(Some(BeaconInfoWithLocations { beacon_info: info, locations }))
         } else {
             Ok(None)
@@ -995,13 +987,15 @@ mod db_tests {
         assert_eq!(loc2.uri, "geo:48.8566,2.3522;u=50");
 
         // get_beacon_locations — ORDER BY timestamp DESC
-        let locations = storage.get_beacon_locations(&beacon_event_id, Some(10)).await.expect("query should succeed");
+        let locations =
+            storage.get_beacon_locations_in_room(&beacon_event_id, None, Some(10)).await.expect("query should succeed");
         assert_eq!(locations.len(), 2);
         assert_eq!(locations[0].timestamp, 3000, "newest first");
         assert_eq!(locations[1].timestamp, 2000);
 
         // Limit
-        let limited = storage.get_beacon_locations(&beacon_event_id, Some(1)).await.expect("query should succeed");
+        let limited =
+            storage.get_beacon_locations_in_room(&beacon_event_id, None, Some(1)).await.expect("query should succeed");
         assert_eq!(limited.len(), 1);
         assert_eq!(limited[0].timestamp, 3000);
     }

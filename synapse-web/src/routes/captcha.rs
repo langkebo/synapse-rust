@@ -61,7 +61,9 @@ pub struct VerifyResponse {
 }
 
 /// See [`send_captcha`].
-pub async fn send_captcha(
+///
+/// `pub(crate)`：签名里出现 `PeerAddr`（`pub(crate)`），不能对外暴露。
+pub(crate) async fn send_captcha(
     State(ctx): State<AdminContext>,
     peer: crate::utils::ip::PeerAddr,
     headers: HeaderMap,

@@ -162,13 +162,25 @@ impl BeaconService {
         beacon_info_id: &str,
         limit: Option<i64>,
     ) -> Result<Vec<BeaconLocation>, Box<dyn std::error::Error + Send + Sync>> {
-        let cache_key = format!("beacon:locations:{}:{}", beacon_info_id, limit.unwrap_or(100));
+        self.get_beacon_locations_in_room(beacon_info_id, None, limit).await
+    }
+
+    /// STO-22: 带房间约束的读取。`room_id` 参与 SQL 与缓存键，确保不会跨房间命中。
+    pub async fn get_beacon_locations_in_room(
+        &self,
+        beacon_info_id: &str,
+        room_id: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Vec<BeaconLocation>, Box<dyn std::error::Error + Send + Sync>> {
+        // 缓存键带上 room_id：否则同一 beacon 在不同房间语境下会互相串数据。
+        let cache_key =
+            format!("beacon:locations:{}:{}:{}", beacon_info_id, room_id.unwrap_or("-"), limit.unwrap_or(100));
 
         if let Some(cached) = self.cache.get::<Vec<BeaconLocation>>(&cache_key).await? {
             return Ok(cached);
         }
 
-        let locations = self.storage.get_beacon_locations(beacon_info_id, limit).await?;
+        let locations = self.storage.get_beacon_locations_in_room(beacon_info_id, room_id, limit).await?;
 
         if let Err(e) = self.cache.set(&cache_key, &locations, 30).await {
             ::tracing::warn!(cache_key = %cache_key, beacon_info_id = %beacon_info_id, error = %e, "Failed to cache beacon locations");

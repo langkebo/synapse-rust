@@ -1,5 +1,6 @@
 /// The `api` module.
 pub(crate) mod api;
+mod mutations;
 
 pub use api::MemberStoreApi;
 
@@ -263,67 +264,6 @@ impl RoomMemberStorage {
             .fetch_all(&*self.pool)
             .await
         }
-    }
-
-    /// Remove (leave) a member. When `tx` is provided the UPDATE runs in the
-    /// caller's transaction (used by MSC4267 leave+forget to bundle the
-    /// leave+forget mutations atomically). When `tx` is `None` the existing
-    /// pool-backed path is used.
-    pub async fn remove_member(
-        &self,
-        room_id: &str,
-        user_id: &str,
-        tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
-    ) -> Result<(), sqlx::Error> {
-        let now = current_timestamp_millis();
-        let query = sqlx::query!(
-            r"
-            UPDATE room_memberships
-            SET membership = 'leave',
-                left_ts = $3,
-                updated_ts = $3,
-                is_banned = false
-            WHERE room_id = $1 AND user_id = $2 AND membership IN ('join', 'ban', 'invite')
-            ",
-            room_id,
-            user_id,
-            now,
-        );
-        if let Some(tx) = tx {
-            query.execute(&mut **tx).await?;
-        } else {
-            query.execute(&*self.pool).await?;
-        }
-        Ok(())
-    }
-
-    /// Mark a membership as 'forget'. When `tx` is provided the UPDATE runs
-    /// in the caller's transaction (used by MSC4267 leave+forget).
-    pub async fn forget_member(
-        &self,
-        room_id: &str,
-        user_id: &str,
-        tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
-    ) -> Result<(), sqlx::Error> {
-        let now = current_timestamp_millis();
-        let query = sqlx::query!(
-            r"
-            UPDATE room_memberships
-            SET membership = 'forget',
-                left_ts = $3,
-                updated_ts = $3
-            WHERE room_id = $1 AND user_id = $2 AND membership IN ('leave', 'invite')
-            ",
-            room_id,
-            user_id,
-            now,
-        );
-        if let Some(tx) = tx {
-            query.execute(&mut **tx).await?;
-        } else {
-            query.execute(&*self.pool).await?;
-        }
-        Ok(())
     }
 
     /// See [`is_forgotten`].

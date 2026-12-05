@@ -5,6 +5,8 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 use tracing::info;
 
+mod config;
+
 /// The `FederationBlacklistCursor` struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FederationBlacklistCursor {
@@ -491,7 +493,7 @@ impl FederationBlacklistStorage {
                     WHEN $7 IS NOT NULL THEN (federation_access_stats.average_response_time_ms + $7) / 2
                     ELSE federation_access_stats.average_response_time_ms
                 END,
-                error_rate = CAST(federation_access_stats.failed_requests AS FLOAT) / NULLIF(federation_access_stats.total_requests, 0),
+                error_rate = CAST(federation_access_stats.failed_requests + $3 AS FLOAT) / NULLIF(federation_access_stats.total_requests + 1, 0),
                 updated_ts = $4
             RETURNING id, server_name, total_requests, successful_requests, failed_requests, last_request_ts, last_success_ts, last_failure_ts, average_response_time_ms, error_rate, created_ts, updated_ts
             "#,
@@ -586,21 +588,6 @@ impl FederationBlacklistStorage {
 
         info!("Cleaned up {} expired blacklist entries", result.rows_affected());
         Ok(result.rows_affected())
-    }
-
-    /// See [`get_config`].
-    pub fn get_config(&self, _config_key: &str) -> Result<Option<String>, ApiError> {
-        Ok(None)
-    }
-
-    /// See [`get_config_as_bool`].
-    pub fn get_config_as_bool(&self, _config_key: &str, default: bool) -> Result<bool, ApiError> {
-        Ok(default)
-    }
-
-    /// See [`get_config_as_int`].
-    pub fn get_config_as_int(&self, _config_key: &str, default: i32) -> Result<i32, ApiError> {
-        Ok(default)
     }
 }
 

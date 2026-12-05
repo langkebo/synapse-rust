@@ -530,7 +530,7 @@ impl ModuleStorage {
         let row = sqlx::query_as!(
             Module,
             r#"
-            UPDATE modules SET config = $2
+            UPDATE modules SET config = $2, updated_ts = EXTRACT(EPOCH FROM NOW()) * 1000
             WHERE module_name = $1
             RETURNING id, module_name, module_type, version, description,
                 is_enabled AS "is_enabled!", priority AS "priority!", config,
@@ -551,7 +551,7 @@ impl ModuleStorage {
         let row = sqlx::query_as!(
             Module,
             r#"
-            UPDATE modules SET is_enabled = $2
+            UPDATE modules SET is_enabled = $2, updated_ts = EXTRACT(EPOCH FROM NOW()) * 1000
             WHERE module_name = $1
             RETURNING id, module_name, module_type, version, description,
                 is_enabled AS "is_enabled!", priority AS "priority!", config,
