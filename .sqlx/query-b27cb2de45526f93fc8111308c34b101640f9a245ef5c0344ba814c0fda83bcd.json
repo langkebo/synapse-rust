@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE saml_pending_bindings\n            SET consumed_at = $2\n            WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2\n            RETURNING id, token_hash, user_id, name_id, issuer, device_id,\n                      created_ts, expires_at, consumed_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "token_hash",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "name_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "issuer",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "device_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "expires_at",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 8,
+        "name": "consumed_at",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b27cb2de45526f93fc8111308c34b101640f9a245ef5c0344ba814c0fda83bcd"
+}

@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO saml_user_mapping (\n                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,\n                authentication_count, attributes, bound_via, bound_ts\n            )\n            VALUES ($1, $2, $3, $4, $4, 1, $5, 'user_confirm', $4)\n            ON CONFLICT (name_id, issuer) DO UPDATE SET\n                last_authenticated_ts = EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,\n                authentication_count = saml_user_mapping.authentication_count + 1,\n                attributes = EXCLUDED.attributes,\n                bound_via = 'user_confirm',\n                bound_ts = EXCLUDED.bound_ts\n            RETURNING id, name_id, user_id, issuer, first_seen_ts,\n                      last_authenticated_ts, authentication_count AS \"authentication_count!\",\n                      attributes AS \"attributes!\", bound_via, bound_ts\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "name_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "issuer",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "first_seen_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "last_authenticated_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "authentication_count!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "attributes!",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 8,
+        "name": "bound_via",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "bound_ts",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "233a8d281dd798dbda9d8ad3aa5b074c0e456ecd9d6e93b13e91b9c59d90bdbb"
+}

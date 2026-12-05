@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, request_id, session_id, user_id, name_id, issuer, reason, status AS \"status!\", created_ts, processed_at AS processed_ts FROM saml_logout_requests WHERE request_id = $1",
+  "query": "SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS \"authentication_count!\", attributes AS \"attributes!\", bound_via, bound_ts FROM saml_user_mapping WHERE user_id = $1",
   "describe": {
     "columns": [
       {
@@ -10,47 +10,47 @@
       },
       {
         "ordinal": 1,
-        "name": "request_id",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 2,
-        "name": "session_id",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 3,
-        "name": "user_id",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 4,
         "name": "name_id",
         "type_info": "Text"
       },
       {
-        "ordinal": 5,
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
         "name": "issuer",
         "type_info": "Text"
       },
       {
-        "ordinal": 6,
-        "name": "reason",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 7,
-        "name": "status!",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 8,
-        "name": "created_ts",
+        "ordinal": 4,
+        "name": "first_seen_ts",
         "type_info": "Int8"
       },
       {
+        "ordinal": 5,
+        "name": "last_authenticated_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "authentication_count!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "attributes!",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 8,
+        "name": "bound_via",
+        "type_info": "Text"
+      },
+      {
         "ordinal": 9,
-        "name": "processed_ts",
+        "name": "bound_ts",
         "type_info": "Int8"
       }
     ],
@@ -62,15 +62,15 @@
     "nullable": [
       false,
       false,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
       false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "1fa38d07da28a58eeb4acd14224cf9527352cf0774f345c33dad5370f8dc18bd"
+  "hash": "0a2e1ebdc71fef4cd16d7988ac1e5ba87b580e6c2e5cab57e473acbb24fc7303"
 }

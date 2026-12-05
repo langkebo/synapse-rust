@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO saml_user_mapping (\n                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,\n                authentication_count, attributes, bound_via, bound_ts\n            )\n            VALUES ($1, $2, $3, $4, $4, 1, '{}'::jsonb, 'user_confirm', $4)\n            ON CONFLICT (name_id, issuer) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5b446d12c441c279e64af08e24809edfb41a609517ae8e6a7641f569bb73d04"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS \"authentication_count!\", attributes AS \"attributes!\" FROM saml_user_mapping WHERE name_id = $1 AND issuer = $2",
+  "query": "\n                SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS \"authentication_count!\", attributes AS \"attributes!\", bound_via, bound_ts FROM saml_user_mapping\n                ORDER BY name_id ASC, issuer ASC\n                LIMIT $1\n                ",
   "describe": {
     "columns": [
       {
@@ -42,12 +42,21 @@
         "ordinal": 7,
         "name": "attributes!",
         "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 8,
+        "name": "bound_via",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "bound_ts",
+        "type_info": "Int8"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -58,8 +67,10 @@
       false,
       false,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "dff74bbf73d7eb23e4757ab50c871f814446dd200dcdeaebb7c2a3eba423f399"
+  "hash": "d8202712587a2c0cf6b35d76074c3069bd00173b391f267681fdb7d03b28ec17"
 }

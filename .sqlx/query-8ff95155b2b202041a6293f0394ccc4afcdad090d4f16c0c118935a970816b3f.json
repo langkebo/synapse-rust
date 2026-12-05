@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO saml_user_mapping (\n                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,\n                authentication_count, attributes\n            )\n            VALUES ($1, $2, $3, $4, $4, 1, $5)\n            ON CONFLICT (name_id, issuer) DO UPDATE SET\n                last_authenticated_ts = EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,\n                authentication_count = saml_user_mapping.authentication_count + 1,\n                attributes = EXCLUDED.attributes\n            RETURNING id, name_id, user_id, issuer, first_seen_ts,\n                      last_authenticated_ts, authentication_count AS \"authentication_count!\",\n                      attributes AS \"attributes!\"\n            ",
+  "query": "\n            INSERT INTO saml_user_mapping (\n                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,\n                authentication_count, attributes\n            )\n            VALUES ($1, $2, $3, $4, $4, 1, $5)\n            ON CONFLICT (name_id, issuer) DO UPDATE SET\n                last_authenticated_ts = EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,\n                authentication_count = saml_user_mapping.authentication_count + 1,\n                attributes = EXCLUDED.attributes\n            RETURNING id, name_id, user_id, issuer, first_seen_ts,\n                      last_authenticated_ts, authentication_count AS \"authentication_count!\",\n                      attributes AS \"attributes!\", bound_via, bound_ts\n            ",
   "describe": {
     "columns": [
       {
@@ -42,6 +42,16 @@
         "ordinal": 7,
         "name": "attributes!",
         "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 8,
+        "name": "bound_via",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "bound_ts",
+        "type_info": "Int8"
       }
     ],
     "parameters": {
@@ -61,8 +71,10 @@
       false,
       false,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "519fe2be40c6d22748e4ccf95f5bee90ddf16cf69a91858248b2f27444cecaf8"
+  "hash": "8ff95155b2b202041a6293f0394ccc4afcdad090d4f16c0c118935a970816b3f"
 }

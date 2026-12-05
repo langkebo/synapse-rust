@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE saml_logout_requests\n            SET status = 'processed', processed_at = $2\n            WHERE request_id = $1 AND status = 'pending'\n              AND (expires_at IS NULL OR expires_at > $3)\n              AND (idp_entity_id IS NULL OR idp_entity_id = $4)\n            RETURNING id, request_id, session_id, user_id, name_id, issuer, idp_entity_id,\n                      reason, status AS \"status!\", created_ts, expires_at,\n                      processed_at AS processed_ts\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "request_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "session_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "name_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "issuer",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "idp_entity_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "created_ts",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 10,
+        "name": "expires_at",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
+        "name": "processed_ts",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "a782cb006ec9441fa41107ad9380e399c88b14170a83e4b2dfde64464c325ab4"
+}

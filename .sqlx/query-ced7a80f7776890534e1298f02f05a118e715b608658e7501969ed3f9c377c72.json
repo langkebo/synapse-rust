@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO saml_logout_requests (\n                request_id, session_id, user_id, name_id, issuer, reason, status, created_ts\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)\n            RETURNING id, request_id, session_id, user_id, name_id, issuer, reason,\n                      status AS \"status!\", created_ts, processed_at AS processed_ts\n            ",
+  "query": "\n            INSERT INTO saml_logout_requests (\n                request_id, session_id, user_id, name_id, issuer, idp_entity_id,\n                reason, status, created_ts, expires_at\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)\n            RETURNING id, request_id, session_id, user_id, name_id, issuer, idp_entity_id,\n                      reason, status AS \"status!\", created_ts, expires_at,\n                      processed_at AS processed_ts\n            ",
   "describe": {
     "columns": [
       {
@@ -35,21 +35,31 @@
       },
       {
         "ordinal": 6,
-        "name": "reason",
+        "name": "idp_entity_id",
         "type_info": "Text"
       },
       {
         "ordinal": 7,
-        "name": "status!",
+        "name": "reason",
         "type_info": "Text"
       },
       {
         "ordinal": 8,
+        "name": "status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
         "name": "created_ts",
         "type_info": "Int8"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
+        "name": "expires_at",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
         "name": "processed_ts",
         "type_info": "Int8"
       }
@@ -62,6 +72,8 @@
         "Text",
         "Text",
         "Text",
+        "Text",
+        "Int8",
         "Int8"
       ]
     },
@@ -74,9 +86,11 @@
       true,
       true,
       true,
+      true,
       false,
+      true,
       true
     ]
   },
-  "hash": "357d2d6fbc4f66a72e03234f0690d7f5370a5bb71020f3a8fe6b330a8c56b3ed"
+  "hash": "ced7a80f7776890534e1298f02f05a118e715b608658e7501969ed3f9c377c72"
 }
