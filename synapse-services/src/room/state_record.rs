@@ -171,9 +171,9 @@ pub(crate) struct StateRecord<'a> {
 /// group with the largest id — so the later seed wins and may not contain the
 /// other concurrent event. Serialising seeding (and copy-forward, which has the
 /// same read-then-write shape) per room removes the interleaving inside one
-/// process. Cross-process serialisation would need a Postgres advisory lock held
-/// across the derivation; that is a storage-signature change, tracked as residual
-/// risk on BUS-06.
+/// process. Cross-process serialisation is provided separately by
+/// [`StateGroupStorage::lock_room_maintenance`] (BUS-06), acquired by both write
+/// seams after this in-process mutex.
 ///
 /// Locks are shared process-wide (both write seams go through this helper) and
 /// stored weakly, so the map does not retain a lock per room forever.
@@ -194,6 +194,15 @@ fn room_maintenance_lock(room_id: &str) -> Arc<tokio::sync::Mutex<()>> {
 }
 
 impl StateRecord<'_> {
+    /// BUS-06：进程内 Mutex 只串行化本 Pod；这里再取 Postgres 事务级 advisory lock，
+    /// 让同一房间的状态记录维护在多个 Pod 之间也串行。事务不承载读写，只用于持锁，
+    /// drop/rollback 时自动释放。
+    async fn room_lock(&self, room_id: &str) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
+        self.state_groups.lock_room_maintenance(room_id).await.map_err(|error| {
+            ApiError::internal_with_cause("Failed to serialise room state-record maintenance", error)
+        })
+    }
+
     /// Maintain the room's resolved-state record after `event_id` (a state event
     /// with `(event_type, state_key)`) has been committed.
     ///
@@ -210,6 +219,7 @@ impl StateRecord<'_> {
         // BUS-06: serialise record maintenance per room (see `room_maintenance_lock`).
         let lock = room_maintenance_lock(room_id);
         let _guard = lock.lock().await;
+        let _db_lock = self.room_lock(room_id).await?;
 
         let extremities =
             self.event_reader.get_forward_extremities_in_room(room_id, EXTREMITY_LIMIT).await.map_err(|error| {
@@ -350,6 +360,7 @@ impl StateRecord<'_> {
         // respect to another seed/copy-forward for the same room.
         let lock = room_maintenance_lock(room_id);
         let _guard = lock.lock().await;
+        let _db_lock = self.room_lock(room_id).await?;
 
         let already_seeded = !self
             .state_groups
@@ -397,8 +408,10 @@ impl StateRecord<'_> {
     ///
     /// **已知竞态（与 copy-forward 同类，不新增类别）**：两个并发的首个状态写都看不到记录
     /// 时，会各自播种一份；`create_state_group` 按 `state_hash` upsert、读路径取 `id` 最大的
-    /// 组，因此后者胜出，先播种的那一份可能少一个并发事件。要彻底消除需要按房间串行化
-    /// 状态写（上游也是这么做的），属独立改动。
+    /// 组，因此后者胜出，先播种的那一份可能少一个并发事件。进程内 Mutex 与
+    /// [`StateGroupStorage::lock_room_maintenance`] 的 advisory lock 已在
+    /// [`Self::after_state_event`] / [`Self::seed_new_room`] 中覆盖同 Pod 与跨 Pod 的
+    /// 并发，剩余成本只是维护期间多占用一个数据库连接。
     async fn seed_from_current_state(&self, room_id: &str, event_id: &str) -> ApiResult<()> {
         let derived = self
             .event_reader
