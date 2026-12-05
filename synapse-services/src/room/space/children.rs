@@ -152,7 +152,7 @@ impl SpaceService {
             // new room's own server rather than reusing the old `via` list
             // (which may only name servers that can reach the tombstoned room).
             let new_server =
-                new_room_id.rsplit_once(':').map(|(_, server)| server).unwrap_or(self.server_name.as_str()).to_string();
+                new_room_id.rsplit_once(':').map_or(self.server_name.as_str(), |(_, server)| server).to_string();
 
             let request = AddChildRequest {
                 space_id: parent.space_id.clone(),
