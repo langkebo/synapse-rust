@@ -400,13 +400,16 @@ impl RoomStorage {
         from: Option<RoomSearchCursor>,
         order_by: RoomSearchOrder,
     ) -> Result<(Vec<(Room, i64)>, Option<String>), sqlx::Error> {
+        // STO-05: read the maintainable counter on `room_summaries` instead of
+        // joining `room_memberships` and aggregating. The old shape forced
+        // `GROUP BY` over every room x every joined member before `LIMIT`
+        // could apply, so each page re-scanned the whole membership table.
         let mut query_builder: sqlx::QueryBuilder<Postgres> = sqlx::QueryBuilder::new(
             r"
             SELECT r.room_id, r.name, r.topic, r.avatar_url, r.canonical_alias, r.join_rules, r.creator,
                 r.room_version, r.is_public, rs.member_count as member_count, rs.is_encrypted as is_encrypted, r.history_visibility,
-                r.created_ts, COUNT(rm.user_id) as joined_members
+                r.created_ts, COALESCE(rs.joined_member_count, 0) as joined_members
             FROM rooms r
-            LEFT JOIN room_memberships rm ON r.room_id = rm.room_id AND rm.membership = 'join'
             LEFT JOIN room_summaries rs ON rs.room_id = r.room_id
             ",
         );
@@ -442,8 +445,6 @@ impl RoomStorage {
             (_, None) => { /* No cursor */ }
             _ => { /* Mismatched cursor and order_by, treat as no cursor */ }
         };
-
-        query_builder.push(" GROUP BY r.room_id, rs.member_count, rs.is_encrypted ");
 
         match order_by {
             RoomSearchOrder::Created => {
@@ -907,43 +908,24 @@ impl RoomStorage {
 
     /// Delete a room and all its events.
     ///
-    /// DB-04-b: replaces the old `DELETE FROM rooms WHERE room_id = $1` which
-    /// relied on the `events.room_id ON DELETE CASCADE` FK to cascade-delete
-    /// events. CASCADE would acquire an AccessExclusiveLock on the entire
-    /// `events` table for the duration of the delete, blocking all concurrent
-    /// reads and writes to events while a large room was being deleted.
-    ///
-    /// The replacement strategy:
-    ///
-    /// 1. Open a single transaction.
-    /// 2. In batches of 1000 events, `DELETE FROM events WHERE room_id = $1 LIMIT 1000`
-    ///    until 0 rows are affected. Each batch holds only row-level locks,
-    ///    not the table-wide AccessExclusiveLock.
-    /// 3. The CASCADE FKs on the 32 other tables (room_memberships,
-    ///    room_aliases, room_summaries, etc.) remain and clean up small
-    ///    auxiliary tables in the same transaction — their row counts are
-    ///    small enough that this is not a hot spot.
-    /// 4. `DELETE FROM rooms WHERE room_id = $1` — this is now the last
-    ///    operation; the FK constraint (now `ON DELETE NO ACTION`) will
-    ///    pass because all events for this room are already gone.
-    ///
-    /// Why 1000? Empirically chosen: small enough that each batch's locks
-    /// are held for <100ms even on warm cache, large enough that the
-    /// loop completes in O(N/1000) round trips where N is the room's
-    /// event count. For a 1M-event room this is ~1000 round trips,
-    /// well under any connection timeout.
+    /// STO-03: events are deleted in batches of 1000, each batch in its own
+    /// short transaction. A large room therefore never holds a single long
+    /// transaction (WAL growth, replication lag, blocked autovacuum), and the
+    /// operation is resumable: the `rooms` row is removed last, so an
+    /// interrupted attempt can simply be retried. The cascade FKs on the small
+    /// auxiliary tables (memberships, aliases, summaries, ...) still run when
+    /// the room row is deleted at the end.
     ///
     /// Returns the total number of events deleted (for logging / metrics).
     pub async fn delete_room(&self, room_id: &str) -> Result<u64, sqlx::Error> {
         tracing::info!(room_id = %room_id, "Deleting room with batched event cleanup");
 
-        let mut tx = self.pool.begin().await?;
-
-        // Step 1: Batch-delete events for this room in chunks of 1000.
-        let mut total_events_deleted: u64 = 0;
         let batch_size: i64 = 1000;
+        let mut total_events_deleted: u64 = 0;
 
+        // Step 1: batch-delete events, committing after each batch.
         loop {
+            let mut tx = self.pool.begin().await?;
             let result = sqlx::query!(
                 r"
                 DELETE FROM events
@@ -958,8 +940,9 @@ impl RoomStorage {
             )
             .execute(&mut *tx)
             .await?;
-
             let rows = result.rows_affected();
+            tx.commit().await?;
+
             if rows == 0 {
                 break;
             }
@@ -980,25 +963,18 @@ impl RoomStorage {
                     total_deleted = total_events_deleted,
                     "Safety valve: aborting after 100M events deleted"
                 );
-                tx.rollback().await?;
                 return Err(sqlx::Error::Protocol(format!(
                     "delete_room aborted after 100M events deleted (room_id={room_id})"
                 )));
             }
         }
 
-        // Step 2: CASCADE-cleanup of small auxiliary tables (memberships,
-        // aliases, summaries, etc.) happens automatically because their
-        // ON DELETE CASCADE FKs are still in place.
-
-        // Step 3: Now delete the room itself. This will succeed because
-        // all events for this room have been removed (the FK is NO ACTION,
-        // which is satisfied since no child rows exist).
+        // Step 2: delete the room row. Its CASCADE FKs clean up the small
+        // auxiliary tables; `events` is already empty for this room.
+        let mut tx = self.pool.begin().await?;
         let room_result = sqlx::query!(r"DELETE FROM rooms WHERE room_id = $1", room_id).execute(&mut *tx).await?;
 
         if room_result.rows_affected() == 0 {
-            // Room did not exist. Roll back to avoid leaving the transaction
-            // half-open in case downstream callers rely on existence.
             tx.rollback().await?;
             tracing::warn!(
                 room_id = %room_id,
@@ -1555,6 +1531,9 @@ impl RoomStorage {
 
 #[cfg(test)]
 mod db_tests;
+
+#[cfg(test)]
+mod remediation_db_tests;
 
 #[cfg(test)]
 mod api_dyn_tests;

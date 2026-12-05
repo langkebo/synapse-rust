@@ -67,6 +67,7 @@
 1102 synapse-services/src/server_notification_service.rs
 1099 synapse-common/src/crypto.rs
 1098 synapse-storage/src/application_service/db_tests.rs
+1098 synapse-storage/src/room/admin.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
 1075 synapse-web/src/routes/federation/events.rs
@@ -75,7 +76,6 @@
 1070 synapse-services/src/thread_service.rs
 1070 synapse-storage/src/admin_federation.rs
 1069 synapse-services/src/account_deactivation_service.rs
-1068 synapse-storage/src/room/admin.rs
 1067 synapse-e2ee/src/device_keys/storage.rs
 1066 synapse-services/src/retention_service.rs
 1060 synapse-web/src/routes/account_compat.rs

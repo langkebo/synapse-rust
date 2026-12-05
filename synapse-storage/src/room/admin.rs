@@ -33,18 +33,25 @@ impl RoomStorage {
     /// # Arguments
     ///
     /// * `min_age_ms` - Minimum room lifetime (milliseconds); empty rooms younger than this will not be cleaned up. Default 24h.
+    ///
+    /// STO-04: the empty-room set is capped per run, and both the event and
+    /// room deletes run in one transaction so a partial failure cannot leave a
+    /// room whose events were already destroyed. Events are still deleted in
+    /// batches to keep each statement bounded.
     pub async fn cleanup_abnormal_data(&self, min_age_ms: Option<i64>) -> Result<serde_json::Value, sqlx::Error> {
         tracing::info!(min_age_ms = min_age_ms, "Starting abnormal data cleanup");
+        const MAX_EMPTY_ROOMS_PER_RUN: i64 = 100;
+        const EVENT_BATCH_SIZE: i64 = 1000;
+
         let min_age = min_age_ms.unwrap_or(24 * 60 * 60 * 1000);
         let now = current_timestamp_millis();
         let cutoff = now - min_age;
 
         let mut results = serde_json::Map::new();
 
-        // 1. Find empty rooms (no members, older than min_age)
-        //    We must NOT delete rooms directly here — doing so before deleting their events
-        //    triggers "violates foreign key constraint fk_events_room_no_action".
-        //    Instead, collect their IDs, delete events first, then delete rooms.
+        // 1. Find empty rooms (no joined members, older than min_age), bounded.
+        //    Rooms must not be deleted before their events: the events FK is
+        //    NO ACTION and would reject the delete.
         let empty_room_ids: Vec<String> = sqlx::query_scalar!(
             r"
             SELECT r.room_id FROM rooms r
@@ -53,32 +60,54 @@ impl RoomStorage {
                 SELECT 1 FROM room_memberships rm
                 WHERE rm.room_id = r.room_id AND rm.membership = 'join'
             )
+            ORDER BY r.created_ts, r.room_id
+            LIMIT $2
             ",
-            cutoff
+            cutoff,
+            MAX_EMPTY_ROOMS_PER_RUN
         )
         .fetch_all(&*self.pool)
         .await?;
 
-        // 1a. Delete events belonging to those rooms (children must be removed before parent)
-        let deleted_events_in_empty_rooms = if !empty_room_ids.is_empty() {
-            sqlx::query!(r"DELETE FROM events WHERE room_id = ANY($1)", &empty_room_ids[..])
-                .execute(&*self.pool)
-                .await?
-                .rows_affected()
-        } else {
-            0
-        };
-        results.insert("deleted_events_in_empty_rooms".to_string(), json!(deleted_events_in_empty_rooms));
+        let mut deleted_events_in_empty_rooms: u64 = 0;
+        let mut deleted_empty_rooms: u64 = 0;
 
-        // 1b. Now safe to delete the empty rooms
-        let deleted_empty_rooms = if !empty_room_ids.is_empty() {
-            sqlx::query!(r"DELETE FROM rooms WHERE room_id = ANY($1)", &empty_room_ids[..])
-                .execute(&*self.pool)
+        if !empty_room_ids.is_empty() {
+            // 1a/1b: events then rooms, inside one transaction.
+            let mut tx = self.pool.begin().await?;
+
+            loop {
+                let deleted = sqlx::query!(
+                    r"
+                    DELETE FROM events
+                    WHERE event_id IN (
+                        SELECT event_id FROM events
+                        WHERE room_id = ANY($1)
+                        LIMIT $2
+                    )
+                    ",
+                    &empty_room_ids[..],
+                    EVENT_BATCH_SIZE
+                )
+                .execute(&mut *tx)
                 .await?
-                .rows_affected()
-        } else {
-            0
-        };
+                .rows_affected();
+
+                deleted_events_in_empty_rooms += deleted;
+                if deleted == 0 {
+                    break;
+                }
+            }
+
+            deleted_empty_rooms = sqlx::query!(r"DELETE FROM rooms WHERE room_id = ANY($1)", &empty_room_ids[..])
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+
+            tx.commit().await?;
+        }
+
+        results.insert("deleted_events_in_empty_rooms".to_string(), json!(deleted_events_in_empty_rooms));
         results.insert("deleted_empty_rooms".to_string(), json!(deleted_empty_rooms));
 
         // D-103 / D-100：这里原有三步"孤儿清理"（events.room_id、room_memberships.room_id、
