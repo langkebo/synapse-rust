@@ -75,6 +75,10 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
                 apply_session_timeouts(conn, &statement_timeout, &lock_timeout, &idle_in_tx_timeout).await
             })
         })
+        // STO-27: 保持 `false` 是**有意**的，与上游 Synapse 的 `pool_recycle` 同构——
+        // 连接的有效性由 `max_lifetime`（默认 30 min，短于常见中间层的 idle kill）
+        // 保证，而不是每次 acquire 都多一次往返探测。池耗尽时的等待上限由
+        // `connection_timeout`（对齐上游 60 s）决定；若需要更快失败，调小该配置项。
         .test_before_acquire(false);
 
     ::tracing::info!(

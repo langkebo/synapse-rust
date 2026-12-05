@@ -323,37 +323,25 @@ impl BeaconStorage {
         Ok(row)
     }
 
+    /// STO-20: 原先「先 SELECT 出 `timeout`，再按 `location_ts + timeout` UPDATE」
+    /// 是 check-then-update —— 两个并发定位上报会各自算出过期时间，后写的覆盖先写的
+    /// （可能把 `expires_at` 往回退）。改为**单条 UPDATE**，`expires_at` 在 SQL 内用
+    /// `GREATEST` 取「当前值」与「本次应得值」的较大者，只前进不后退；`timeout = 0`
+    /// （无超时的常驻 beacon）保持不更新。
     async fn update_beacon_expiry(&self, beacon_info_id: &str, location_ts: i64) -> Result<(), sqlx::Error> {
-        let beacon_info = sqlx::query_as!(
-            BeaconInfo,
+        sqlx::query!(
             r#"
-            SELECT id, room_id, event_id, state_key, sender, description, timeout, is_live, asset_type, created_ts, updated_ts, expires_at
-            FROM beacon_info
-            WHERE event_id = $1
+            UPDATE beacon_info
+            SET expires_at = GREATEST(COALESCE(expires_at, 0), $2 + timeout),
+                updated_ts = $3
+            WHERE event_id = $1 AND timeout > 0
             "#,
             beacon_info_id,
+            location_ts,
+            current_timestamp_millis(),
         )
-        .fetch_optional(&*self.pool)
+        .execute(&*self.pool)
         .await?;
-
-        if let Some(info) = beacon_info {
-            if info.timeout > 0 {
-                let new_expiry = location_ts + info.timeout;
-                sqlx::query!(
-                    r#"
-                    UPDATE beacon_info
-                    SET expires_at = $2, updated_ts = $3
-                    WHERE event_id = $1
-                    "#,
-                    beacon_info_id,
-                    new_expiry,
-                    current_timestamp_millis(),
-                )
-                .execute(&*self.pool)
-                .await?;
-            }
-        }
-
         Ok(())
     }
 
