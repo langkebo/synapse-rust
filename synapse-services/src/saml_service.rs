@@ -1,38 +1,55 @@
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Utc};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::io::Read;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use synapse_common::config::SamlConfig;
 use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 use synapse_common::xml_parser::{
-    parse_saml_metadata, parse_saml_response, parse_saml_response_envelope, SamlResponseEnvelope,
+    parse_saml_logout_response, parse_saml_metadata, parse_saml_response, parse_saml_response_envelope,
+    SamlResponseEnvelope,
 };
 use synapse_storage::saml::*;
 use tracing::info;
 
 use crate::error::ServiceError;
+use crate::saml_signature::{SamlSignaturePolicy, SamlSignatureVerifier, XmlSecSamlSignatureVerifier};
 pub use synapse_storage::saml::SamlUserMapping;
 
-macro_rules! cached_regex {
-    ($name:ident, $pattern:expr) => {
-        fn $name() -> &'static Regex {
-            static CELL: OnceLock<Regex> = OnceLock::new();
-            CELL.get_or_init(|| Regex::new($pattern).expect("static SAML regex must compile"))
-        }
-    };
+const SAML_REQUEST_TTL_SECONDS: u64 = 600;
+/// Upper bound for any decoded inbound SAML protocol message.
+///
+/// Applied **after** signature verification and enforced while inflating the
+/// Redirect binding, so a compression bomb cannot allocate unbounded memory.
+const SAML_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+const SAML_SUCCESS_STATUS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
+
+/// HTTP binding that carried an inbound SAML protocol message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SamlBinding {
+    /// `HTTP-POST`: the XML signature is enveloped inside the message.
+    Post,
+    /// `HTTP-Redirect`: a detached signature covers the raw query octets.
+    Redirect,
 }
 
-cached_regex!(signature_value_re, r#"<(?:\w+:)?SignatureValue>\s*([^<]+?)\s*</(?:\w+:)?SignatureValue>"#);
-cached_regex!(signed_info_re, r#"<(?:\w+:)?SignedInfo>([\s\S]*?)</(?:\w+:)?SignedInfo>"#);
-cached_regex!(digest_value_re, r#"<(?:\w+:)?DigestValue>\s*([^<]+?)\s*</(?:\w+:)?DigestValue>"#);
-cached_regex!(reference_uri_re, r#"<(?:\w+:)?Reference\s+[^>]*?URI="([^"]*)""#);
-
-const SAML_REQUEST_TTL_SECONDS: u64 = 600;
-const SAML_CLOCK_SKEW_SECONDS: i64 = 300;
+/// One inbound SAML logout response plus the transport evidence needed to verify it.
+#[derive(Debug, Clone, Copy)]
+pub struct SamlLogoutResponseMessage<'a> {
+    /// `SAMLResponse` parameter: base64 (POST) or DEFLATE+base64 (Redirect) encoded.
+    pub saml_response: &'a str,
+    /// Binding that delivered the message.
+    pub binding: SamlBinding,
+    /// Redirect binding `SigAlg` parameter.
+    pub sig_alg: Option<&'a str>,
+    /// Redirect binding `Signature` parameter (base64).
+    pub signature: Option<&'a str>,
+    /// Raw, still percent-encoded query string including `Signature`.
+    pub raw_query: Option<&'a str>,
+}
 
 /// The `SamlAuthRequest` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +94,34 @@ pub struct SamlUser {
     pub issuer: String,
 }
 
+/// Outcome of a SAML authentication callback.
+#[derive(Debug, Clone)]
+pub enum SamlAuthOutcome {
+    /// The identity resolved to an established mapping (or a freshly
+    /// created SSO account); the caller may issue Matrix login tokens.
+    Authenticated(SamlAuthResponse),
+    /// The asserted identity collides with an existing local account and
+    /// explicit binding is required. The caller must redirect the browser
+    /// to `binding_url` with `#token=<token>`; no Matrix token is issued.
+    BindingRequired {
+        /// Frontend route that collects the local password challenge.
+        binding_url: String,
+        /// One-time binding token (sent in the URL fragment, never logged).
+        token: String,
+    },
+}
+
+/// Local account operations the SAML service needs for provisioning and
+/// collision detection, injected to keep the service free of storage-layer
+/// user concerns.
+#[async_trait::async_trait]
+pub trait SamlUserProvisioner: Send + Sync {
+    /// Returns `true` when a local account with `user_id` already exists.
+    async fn user_exists(&self, user_id: &str) -> Result<bool, ApiError>;
+    /// Creates a local SSO account for `localpart` and returns its full
+    /// `@localpart:server` user id.
+    async fn create_sso_user(&self, localpart: &str, displayname: Option<&str>) -> Result<String, ApiError>;
+}
 /// The `SamlMetadata` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamlMetadata {
@@ -98,9 +143,10 @@ pub struct SamlService {
     storage: Arc<synapse_storage::saml::SamlStorage>,
     http_client: reqwest::Client,
     server_name: String,
-    cached_metadata: Option<SamlMetadata>,
-    metadata_last_refresh: Option<DateTime<Utc>>,
+    metadata_cache: RwLock<Option<(SamlMetadata, DateTime<Utc>)>>,
     runtime_overrides: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
+    signature_verifier: Arc<dyn SamlSignatureVerifier>,
+    user_provisioner: Option<Arc<dyn SamlUserProvisioner>>,
 }
 
 impl SamlService {
@@ -118,10 +164,28 @@ impl SamlService {
             storage,
             http_client,
             server_name,
-            cached_metadata: None,
-            metadata_last_refresh: None,
+            metadata_cache: RwLock::new(None),
             runtime_overrides: Arc::new(Mutex::new(serde_json::Map::new())),
+            signature_verifier: Arc::new(XmlSecSamlSignatureVerifier),
+            user_provisioner: None,
         }
+    }
+
+    /// Replaces the XML-DSig verifier used for inbound SAML protocol messages.
+    ///
+    /// Production always uses [`XmlSecSamlSignatureVerifier`]. The seam exists so
+    /// that tests can exercise the post-signature field validation without
+    /// synthesizing a CA-signed IdP certificate.
+    pub fn with_signature_verifier(mut self, verifier: Arc<dyn SamlSignatureVerifier>) -> Self {
+        self.signature_verifier = verifier;
+        self
+    }
+
+    /// Injects the local-account provisioner used by the login path to detect
+    /// collisions and create SSO accounts. Without it, SAML login fails closed.
+    pub fn with_user_provisioner(mut self, provisioner: Arc<dyn SamlUserProvisioner>) -> Self {
+        self.user_provisioner = Some(provisioner);
+        self
     }
 
     /// See [`is_enabled`].
@@ -139,6 +203,10 @@ impl SamlService {
         "attribute_mapping",
         "nameid_format",
         "allow_existing_users",
+        "auto_create_users",
+        "require_explicit_binding",
+        "binding_token_ttl_secs",
+        "binding_url",
         "block_unknown_users",
         "user_id_template",
         "use_name_id_for_user_id",
@@ -146,6 +214,10 @@ impl SamlService {
         "want_response_signed",
         "want_assertions_signed",
         "want_assertions_encrypted",
+        "want_logout_response_signed",
+        "allow_idp_initiated_logout",
+        "logout_request_ttl_secs",
+        "clock_skew_secs",
         "authn_context_class_ref",
         "session_lifetime",
         "metadata_refresh_interval",
@@ -178,6 +250,10 @@ impl SamlService {
             },
             "nameid_format": self.config.nameid_format,
             "allow_existing_users": self.config.allow_existing_users,
+            "auto_create_users": self.config.auto_create_users,
+            "require_explicit_binding": self.config.require_explicit_binding,
+            "binding_token_ttl_secs": self.config.binding_token_ttl_secs,
+            "binding_url": self.config.binding_url,
             "block_unknown_users": self.config.block_unknown_users,
             "user_id_template": self.config.user_id_template,
             "use_name_id_for_user_id": self.config.use_name_id_for_user_id,
@@ -185,6 +261,10 @@ impl SamlService {
             "want_response_signed": self.config.want_response_signed,
             "want_assertions_signed": self.config.want_assertions_signed,
             "want_assertions_encrypted": self.config.want_assertions_encrypted,
+            "want_logout_response_signed": self.config.want_logout_response_signed,
+            "allow_idp_initiated_logout": self.config.allow_idp_initiated_logout,
+            "logout_request_ttl_secs": self.config.logout_request_ttl_secs,
+            "clock_skew_secs": self.config.clock_skew_secs,
             "authn_context_class_ref": self.config.authn_context_class_ref,
             "session_lifetime": self.config.session_lifetime,
             "metadata_refresh_interval": self.config.metadata_refresh_interval,
@@ -302,159 +382,6 @@ impl SamlService {
         Ok(SamlAuthRequest { request_id, redirect_url, relay_state: Some(relay_state) })
     }
 
-    /// See [`process_auth_response`].
-    pub async fn process_auth_response(
-        &self,
-        saml_response: &str,
-        relay_state: Option<&str>,
-        ip_address: Option<&str>,
-        user_agent: Option<&str>,
-    ) -> Result<SamlAuthResponse, ApiError> {
-        let decoded = Self::decode_saml_response(saml_response)?;
-
-        // XSW (XML Signature Wrapping) protection: verify the SAML signature BEFORE
-        // parsing assertion data. Previously, parse_saml_assertion was called before
-        // validate_response, allowing an attacker to extract data from an unsigned
-        // assertion while the signature on a different (wrapped) element validates.
-        let issuer = Self::parse_response_envelope(&decoded)?
-            .response_issuer
-            .ok_or_else(|| ApiError::bad_request("No issuer in SAML response"))?;
-
-        let expected_in_response_to = self.consume_pending_request(relay_state).await?;
-
-        // Validate (including signature verification) before trusting any assertion data.
-        self.validate_response(&issuer, &decoded, expected_in_response_to.as_deref())?;
-
-        // Only parse the assertion after signature verification has passed.
-        let (name_id, parsed_issuer, attributes, session_index) = Self::parse_saml_assertion(&decoded)?;
-
-        // Defense in depth: verify the assertion issuer matches the response issuer.
-        // In an XSW attack, the wrapped (unsigned) assertion may have a different issuer.
-        if parsed_issuer != issuer {
-            return Err(ApiError::unauthorized(
-                "SAML assertion issuer does not match response issuer (possible XSW attack)",
-            ));
-        }
-
-        let user = self.map_user(&name_id, &issuer, &attributes)?;
-
-        let existing_mapping = self.storage.get_user_mapping_by_name_id(&name_id, &issuer).await?;
-
-        let user_id = if let Some(mapping) = existing_mapping {
-            if !self.config.allow_existing_users {
-                return Err(ApiError::unauthorized("Existing users not allowed"));
-            }
-            mapping.user_id
-        } else {
-            if self.config.block_unknown_users {
-                return Err(ApiError::unauthorized("Unknown user blocked"));
-            }
-            format!("@{}:{}", user.localpart, self.server_name)
-        };
-
-        let session_id = Self::generate_session_id();
-
-        let session = self
-            .storage
-            .create_session(CreateSamlSessionRequest {
-                session_id: session_id.clone(),
-                user_id: user_id.clone(),
-                name_id: Some(name_id.clone()),
-                issuer: Some(issuer.clone()),
-                session_index,
-                attributes: attributes.clone(),
-                expires_in_seconds: self.config.session_lifetime as i64,
-            })
-            .await?;
-
-        self.storage
-            .create_user_mapping(CreateSamlUserMappingRequest {
-                name_id: name_id.clone(),
-                user_id: user_id.clone(),
-                issuer: issuer.clone(),
-                attributes: attributes.clone(),
-            })
-            .await?;
-
-        self.storage
-            .create_auth_event(CreateSamlAuthEventRequest {
-                session_id: Some(session_id.clone()),
-                user_id: Some(user_id.clone()),
-                name_id: Some(name_id.clone()),
-                issuer: Some(issuer.clone()),
-                event_type: "login".to_string(),
-                status: "success".to_string(),
-                error_message: None,
-                ip_address: ip_address.map(|s| s.to_string()),
-                user_agent: user_agent.map(|s| s.to_string()),
-                request_id: relay_state.map(|s| s.to_string()),
-                attributes: attributes.clone(),
-            })
-            .await?;
-
-        info!(user_id = %user_id, session_id = %session_id, issuer = %issuer, "SAML authentication successful");
-
-        Ok(SamlAuthResponse { session_id, user_id, name_id, issuer, attributes, expires_at: session.expires_at })
-    }
-
-    /// See [`initiate_logout`].
-    pub async fn initiate_logout(&self, session_id: &str, reason: Option<&str>) -> Result<String, ApiError> {
-        let session =
-            self.storage.get_session(session_id).await?.ok_or_else(|| ApiError::not_found("Session not found"))?;
-
-        let metadata = self.get_idp_metadata().await?;
-
-        let slo_url = metadata.slo_url.ok_or_else(|| ApiError::bad_request("IdP does not support Single Logout"))?;
-
-        let request_id = Self::generate_request_id();
-
-        self.storage
-            .create_logout_request(CreateSamlLogoutRequestRequest {
-                request_id: request_id.clone(),
-                session_id: Some(session_id.to_string()),
-                user_id: Some(session.user_id.clone()),
-                name_id: session.name_id.clone(),
-                issuer: session.issuer.clone(),
-                reason: reason.map(|s| s.to_string()),
-            })
-            .await?;
-
-        let logout_request = self.build_logout_request(&request_id, &session);
-
-        let redirect_url = self.build_redirect_url(&slo_url, &logout_request, None)?;
-
-        self.storage.invalidate_session(session_id).await?;
-
-        info!(session_id = %session_id, request_id = %request_id, has_reason = reason.is_some(), "Initiated SAML logout");
-
-        Ok(redirect_url)
-    }
-
-    /// See [`process_logout_response`].
-    pub async fn process_logout_response(&self, saml_response: &str) -> Result<(), ApiError> {
-        let decoded = Self::decode_saml_response(saml_response)?;
-
-        let request_id = Self::extract_in_response_to(&decoded)?;
-
-        let logout_request = self
-            .storage
-            .get_logout_request(&request_id)
-            .await?
-            .ok_or_else(|| ApiError::not_found("Logout request not found"))?;
-
-        self.storage.process_logout_request(&request_id).await?;
-
-        if let Some(session_id) = logout_request.session_id {
-            if let Err(e) = self.storage.invalidate_session(&session_id).await {
-                tracing::warn!(session_id = %session_id, error = %e, "Failed to invalidate SAML session during logout");
-            }
-        }
-
-        info!(request_id = %request_id, "Processed SAML logout response");
-
-        Ok(())
-    }
-
     /// See [`get_session`].
     pub async fn get_session(&self, session_id: &str) -> Result<Option<SamlSession>, ApiError> {
         let session = self.storage.get_session(session_id).await?;
@@ -506,17 +433,24 @@ impl SamlService {
     }
 
     /// See [`get_idp_metadata`].
+    ///
+    /// Cached for `metadata_refresh_interval` seconds. The cache matters for
+    /// signature verification: the IdP certificate and `entity_id` must be
+    /// available on every inbound login/logout response without a metadata
+    /// round-trip, and both callers now pass the resolved certificate down.
     pub async fn get_idp_metadata(&self) -> Result<SamlMetadata, ApiError> {
-        if let Some(ref metadata) = self.cached_metadata {
-            if let Some(last_refresh) = self.metadata_last_refresh {
-                let refresh_interval = chrono::Duration::seconds(self.config.metadata_refresh_interval as i64);
-                if Utc::now() - last_refresh < refresh_interval {
-                    return Ok(metadata.clone());
-                }
+        let cached = self.metadata_cache.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some((metadata, refreshed_at)) = cached {
+            let refresh_interval = chrono::Duration::seconds(self.config.metadata_refresh_interval as i64);
+            if Utc::now() - refreshed_at < refresh_interval {
+                return Ok(metadata);
             }
         }
 
-        self.fetch_idp_metadata().await
+        let metadata = self.fetch_idp_metadata().await?;
+        *self.metadata_cache.write().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((metadata.clone(), Utc::now()));
+        Ok(metadata)
     }
 
     async fn fetch_idp_metadata(&self) -> Result<SamlMetadata, ApiError> {
@@ -605,14 +539,29 @@ impl SamlService {
         issuer: &str,
         response: &str,
         expected_in_response_to: Option<&str>,
+        idp_certificate: &[u8],
     ) -> Result<(), ApiError> {
+        // Signature verification comes first: no field of an unsigned (or
+        // incorrectly signed) message is trusted, not even the Issuer used for
+        // the IdP allow-list check below.
+        if let Err(e) = self.verify_saml_signature(response, idp_certificate) {
+            tracing::warn!(
+                error = %e,
+                issuer = %issuer,
+                want_response_signed = self.config.want_response_signed,
+                want_assertions_signed = self.config.want_assertions_signed,
+                "SAML signature verification failed — rejecting login (fail-closed)"
+            );
+            return Err(ApiError::unauthorized(format!("SAML signature verification failed: {}", e)));
+        }
+
         if !self.config.allowed_idp_entity_ids.is_empty()
             && !self.config.allowed_idp_entity_ids.iter().any(|id| id == issuer)
         {
             return Err(ApiError::unauthorized("IdP not allowed"));
         }
 
-        Self::validate_response_time_window(response)?;
+        self.validate_response_time_window(response)?;
         Self::validate_response_audience(response, &self.config.sp_entity_id)?;
         Self::validate_response_status(response)?;
         Self::validate_response_destination(response, &self.config.get_sp_acs_url(&self.server_name))?;
@@ -632,211 +581,18 @@ impl SamlService {
             return Err(ApiError::unauthorized("Unexpected InResponseTo"));
         }
 
-        // OPT-022 / C7: Always require a verifiable signature (response or assertion).
-        // Fail-closed: when the IdP metadata/certificate is unavailable the signature
-        // cannot be verified, so the login must be rejected instead of silently allowed.
-        if let Err(e) = self.verify_saml_signature(response) {
-            tracing::warn!(
-                error = %e,
-                issuer = %issuer,
-                want_response_signed = self.config.want_response_signed,
-                want_assertions_signed = self.config.want_assertions_signed,
-                in_response_to = %expected_in_response_to,
-                "SAML signature verification failed — rejecting login (fail-closed)"
-            );
-            return Err(ApiError::unauthorized(format!("SAML signature verification failed: {}", e)));
-        }
-
         Ok(())
     }
 
-    fn verify_saml_signature(&self, xml: &str) -> Result<(), ServiceError> {
-        let metadata = match self.cached_metadata.clone() {
-            Some(m) => m,
-            None => {
-                return Err(ServiceError::SamlError {
-                    message: "No IdP metadata available for signature verification".into(),
-                })
-            }
-        };
-
-        if metadata.certificate.is_empty() {
-            return Err(ServiceError::SamlError {
-                message: "No IdP certificate available for signature verification".into(),
-            });
-        }
-
-        let cert_der = match general_purpose::STANDARD.decode(&metadata.certificate) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                return Err(ServiceError::SamlError { message: format!("Invalid IdP certificate encoding: {}", e) });
-            }
-        };
-
-        let has_response_sig = xml.contains("<ds:Signature") || xml.contains("<Signature");
-        let has_assertion_sig = xml.contains("<ds:Signature") && xml.contains("<saml:Assertion");
-
-        // OPT-022: At least one of response or assertion must be signed, regardless of
-        // want_response_signed / want_assertions_signed flags.
-        if !has_response_sig && !has_assertion_sig {
-            return Err(ServiceError::SamlError {
-                message: "Neither SAML response nor assertion is signed — at least one signature level is required"
-                    .into(),
-            });
-        }
-
-        let signature_value = Self::extract_signature_value(xml);
-        let signed_info = Self::extract_signed_info(xml);
-        let digest_value = Self::extract_digest_value(xml);
-
-        let (Some(sig_value), Some(signed_info_xml), Some(digest)) = (signature_value, signed_info, digest_value)
-        else {
-            return Err(ServiceError::SamlError {
-                message: "Could not extract signature components from SAML response".into(),
-            });
-        };
-
-        let sig_bytes = match general_purpose::STANDARD.decode(&sig_value) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                return Err(ServiceError::SamlError { message: format!("Invalid signature base64: {}", e) });
-            }
-        };
-
-        let digest_bytes = match general_purpose::STANDARD.decode(&digest) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                return Err(ServiceError::SamlError { message: format!("Invalid digest base64: {}", e) });
-            }
-        };
-
-        // P0-01: XSW 防护 — 提取 Reference URI 并验证它指向的元素.
-        // DigestValue 是被引用元素 (如 Assertion) 的摘要, 而非 SignedInfo 自身的摘要.
-        // 旧实现错误地摘要 SignedInfo, 导致攻击者可包装签名断言并注入恶意断言.
-        let reference_uri = Self::extract_reference_uri(&signed_info_xml).ok_or_else(|| ServiceError::SamlError {
-            message: "SAML signature missing Reference URI — cannot verify signed element".into(),
-        })?;
-
-        // 获取被引用的元素 (URI 格式为 "#<ID>", 去掉 # 前缀获取元素 ID).
-        let referenced_id = reference_uri.strip_prefix('#').unwrap_or(&reference_uri);
-        let referenced_element = Self::extract_element_by_id(xml, referenced_id)
-            .ok_or_else(|| ServiceError::SamlError {
-                message: format!(
-                    "SAML XSW protection: Reference URI '{}' does not point to any element in the response — possible signature wrapping attack",
-                    reference_uri
-                ),
-            })?;
-
-        // 验证被引用元素的摘要匹配 DigestValue.
-        let canonicalized_referenced = Self::canonicalize_xml(&referenced_element);
-        let computed_element_digest = {
-            use sha2::{Digest, Sha256};
-            let mut hasher = Sha256::new();
-            hasher.update(canonicalized_referenced.as_bytes());
-            hasher.finalize().to_vec()
-        };
-
-        if !synapse_common::crypto::secure_compare_bytes(&digest_bytes, &computed_element_digest) {
-            return Err(ServiceError::SamlError { message: "SAML XSW protection: digest of referenced element does not match DigestValue — response may be tampered with".into() });
-        }
-
-        // 验证 RSA 签名覆盖 SignedInfo (包含 DigestValue, 防止篡改).
-        let canonicalized_info = Self::canonicalize_xml(&signed_info_xml);
-        Self::verify_rsa_signature(&cert_der, &sig_bytes, canonicalized_info.as_bytes())?;
-
-        tracing::info!(
-            signature_algorithm = %"RSA-SHA256",
-            digest_algorithm = %"SHA-256",
-            reference_uri = %reference_uri,
-            "SAML signature verified with XSW protection (Reference URI validated)"
-        );
-        Ok(())
-    }
-
-    fn extract_signature_value(xml: &str) -> Option<String> {
-        signature_value_re().captures(xml).and_then(|captures| captures.get(1).map(|m| m.as_str().to_string()))
-    }
-
-    fn extract_signed_info(xml: &str) -> Option<String> {
-        signed_info_re().captures(xml).and_then(|captures| captures.get(1).map(|m| m.as_str().to_string()))
-    }
-
-    fn extract_digest_value(xml: &str) -> Option<String> {
-        digest_value_re().captures(xml).and_then(|captures| captures.get(1).map(|m| m.as_str().to_string()))
-    }
-
-    /// P0-01: 从 SignedInfo 中提取 Reference 元素的 URI 属性.
-    /// URI 格式通常为 "#<ID>", 指向被签名的元素 (如 Assertion).
-    fn extract_reference_uri(signed_info_xml: &str) -> Option<String> {
-        reference_uri_re()
-            .captures(signed_info_xml)
-            .and_then(|captures| captures.get(1).map(|m| m.as_str().to_string()))
-    }
-
-    /// P0-01: 根据 ID 属性提取 XML 中对应的元素 (含开闭标签).
-    /// 用于验证 Reference URI 指向的元素确实存在, 防止 XSW 攻击.
-    fn extract_element_by_id(xml: &str, element_id: &str) -> Option<String> {
-        // 查找带有 ID="element_id" 属性的元素开始标签.
-        // 注意：pattern 依赖 runtime `element_id`，每次调用都不同，无法缓存；
-        // 这是合理的 — 该函数只在验证 Reference 时调用一次（低频）。
-        let id_pattern = format!(r#"<(?:\w+:)?(\w+)\s+[^>]*?ID="{}"[^>]*>"#, regex::escape(element_id));
-        let open_regex = Regex::new(&id_pattern).ok()?;
-        let open_match = open_regex.find(xml)?;
-        let tag_name = open_regex.captures(xml)?.get(1).map(|m| m.as_str().to_string())?;
-
-        let start = open_match.start();
-        let local_name = tag_name.as_str();
-
-        // 查找匹配的闭合标签 (支持命名空间前缀).
-        let close_pattern = format!(r#"</(?:\w+:)?{}>"#, regex::escape(local_name));
-        let close_regex = Regex::new(&close_pattern).ok()?;
-        let close_match = close_regex.find_at(xml, start)?;
-
-        Some(xml[start..close_match.end()].to_string())
-    }
-
-    fn canonicalize_xml(xml: &str) -> String {
-        xml.replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .lines()
-            .map(|line| line.trim())
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn verify_rsa_signature(cert_der: &[u8], signature: &[u8], signed_data: &[u8]) -> Result<(), ServiceError> {
-        use x509_cert::der::{Decode, Encode};
-
-        let cert_der_bytes = if cert_der.starts_with(b"-----BEGIN") {
-            let pem_str = std::str::from_utf8(cert_der)
-                .map_err(|e| ServiceError::SamlError { message: format!("Invalid UTF-8: {}", e) })?;
-            let b64_content = pem_str.lines().filter(|line| !line.starts_with("-----")).collect::<Vec<_>>().join("");
-            base64::engine::general_purpose::STANDARD
-                .decode(&b64_content)
-                .map_err(|e| ServiceError::SamlError { message: format!("Failed to decode PEM base64: {}", e) })?
-        } else {
-            cert_der.to_vec()
-        };
-
-        let cert = match x509_cert::Certificate::from_der(&cert_der_bytes) {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(ServiceError::SamlError { message: format!("Failed to parse X.509 certificate: {}", e) })
-            }
-        };
-
-        let spki_der = match cert.tbs_certificate.subject_public_key_info.to_der() {
-            Ok(der) => der,
-            Err(e) => return Err(ServiceError::SamlError { message: format!("Failed to encode SPKI: {}", e) }),
-        };
-
-        let public_key =
-            ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, &spki_der);
-
-        public_key.verify(signed_data, signature).map_err(|e| ServiceError::SamlError {
-            message: format!("RSA-SHA256 signature verification failed: {:?}", e),
-        })
+    fn verify_saml_signature(&self, xml: &str, idp_certificate: &[u8]) -> Result<(), ServiceError> {
+        self.signature_verifier.verify(
+            xml,
+            idp_certificate,
+            SamlSignaturePolicy {
+                want_response_signed: self.config.want_response_signed,
+                want_assertions_signed: self.config.want_assertions_signed,
+            },
+        )
     }
 
     fn build_authn_request(&self, request_id: &str, sp_entity_id: &str, acs_url: &str) -> String {
@@ -967,6 +723,75 @@ impl SamlService {
             .map_err(|e| ApiError::bad_request(format!("Invalid SAML response encoding: {}", e)))
     }
 
+    /// Decodes the IdP signing certificate advertised in metadata (base64 DER).
+    ///
+    /// An empty certificate yields an empty buffer; the verifier then fails
+    /// closed instead of silently trusting the message.
+    fn decode_idp_certificate(value: &str) -> Result<Vec<u8>, ApiError> {
+        if value.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        general_purpose::STANDARD
+            .decode(value.trim())
+            .map_err(|e| ApiError::internal_with_cause("Invalid IdP certificate encoding", e))
+    }
+
+    /// Decodes standard or URL-safe base64, tolerating missing padding and the
+    /// `+` → space corruption seen when an IdP forgets to percent-encode it.
+    fn decode_base64(encoded: &str) -> Result<Vec<u8>, base64::DecodeError> {
+        let compact: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let normalized = compact.replace(' ', "+");
+        let trimmed = normalized.trim_end_matches('=');
+        general_purpose::STANDARD_NO_PAD.decode(trimmed).or_else(|_| general_purpose::URL_SAFE_NO_PAD.decode(trimmed))
+    }
+
+    /// Decodes an HTTP-POST binding `SAMLResponse` (standard base64 XML).
+    fn decode_post_payload(encoded: &str) -> Result<String, ApiError> {
+        let bytes = Self::decode_base64(encoded)
+            .map_err(|e| ApiError::saml_logout_invalid(format!("Invalid SAML logout response encoding: {e}")))?;
+        if bytes.len() > SAML_MAX_MESSAGE_BYTES {
+            return Err(ApiError::saml_logout_invalid("SAML logout response exceeds the maximum message size"));
+        }
+        String::from_utf8(bytes)
+            .map_err(|e| ApiError::saml_logout_invalid(format!("SAML logout response is not valid UTF-8: {e}")))
+    }
+
+    /// Decodes an HTTP-Redirect binding `SAMLResponse` (base64 + DEFLATE).
+    ///
+    /// Inflation is bounded to [`SAML_MAX_MESSAGE_BYTES`] so a compression bomb
+    /// cannot exhaust memory; callers verify the raw-query signature first.
+    fn decode_redirect_payload(encoded: &str) -> Result<String, ApiError> {
+        let compressed = Self::decode_base64(encoded)
+            .map_err(|e| ApiError::saml_logout_invalid(format!("Invalid SAML logout response encoding: {e}")))?;
+        let decoder = flate2::read::DeflateDecoder::new(compressed.as_slice());
+        let mut xml = Vec::new();
+        decoder
+            .take((SAML_MAX_MESSAGE_BYTES + 1) as u64)
+            .read_to_end(&mut xml)
+            .map_err(|e| ApiError::saml_logout_invalid(format!("Invalid SAML logout response compression: {e}")))?;
+        if xml.len() > SAML_MAX_MESSAGE_BYTES {
+            return Err(ApiError::saml_logout_invalid("SAML logout response exceeds the maximum message size"));
+        }
+        String::from_utf8(xml)
+            .map_err(|e| ApiError::saml_logout_invalid(format!("SAML logout response is not valid UTF-8: {e}")))
+    }
+
+    /// Returns the raw query octets minus the `Signature` parameter, or `None`
+    /// when no `Signature` parameter is present.
+    fn strip_signature_parameter(raw_query: &str) -> Option<String> {
+        let mut kept = Vec::new();
+        let mut removed = false;
+        for pair in raw_query.split('&') {
+            let name = pair.split('=').next().unwrap_or_default();
+            if name.eq_ignore_ascii_case("Signature") {
+                removed = true;
+                continue;
+            }
+            kept.push(pair);
+        }
+        removed.then(|| kept.join("&"))
+    }
+
     // reason: SAML 断言解析出 4 个字段，调用点一次性解构；命名结构体没有第二个使用者
     #[allow(clippy::type_complexity)]
     fn parse_saml_assertion(
@@ -1014,10 +839,10 @@ impl SamlService {
             .map_err(|_| ApiError::unauthorized(format!("Invalid SAML timestamp: {}", value)))
     }
 
-    fn validate_response_time_window(response: &str) -> Result<(), ApiError> {
+    fn validate_response_time_window(&self, response: &str) -> Result<(), ApiError> {
         let envelope = Self::parse_response_envelope(response)?;
         let now = Utc::now();
-        let skew = chrono::Duration::seconds(SAML_CLOCK_SKEW_SECONDS);
+        let skew = chrono::Duration::seconds(self.config.clock_skew_secs as i64);
 
         for not_before in &envelope.not_before {
             let not_before = Self::parse_saml_timestamp(not_before)?;
@@ -1189,9 +1014,28 @@ fn pem_to_rsa_private_key(pem: &str) -> Result<Vec<u8>, ServiceError> {
         .map_err(|e| ServiceError::SamlError { message: format!("Failed to decode PEM base64: {}", e) })
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut acc, byte| {
+        let _ = write!(acc, "{byte:02x}");
+        acc
+    })
+}
+
+mod login;
+mod logout;
+
 // 内联测试外移：`saml_service.rs` 已贴住行数棘轮的历史上限（基线 1605），
 // 再往里加测试就会让 `check_file_size_ratchet.py` 判红。`#[path]` 让测试留在同一模块树里
 // （`use super::*` 仍能访问私有项），但按**另一个文件**计行数。
 #[cfg(test)]
 #[path = "saml_service/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "saml_service/logout_tests.rs"]
+mod logout_tests;
+
+#[cfg(test)]
+#[path = "saml_service/binding_tests.rs"]
+mod binding_tests;

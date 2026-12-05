@@ -1,18 +1,20 @@
 use crate::routes::context::SsoContext;
-use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
+use crate::routes::saml_admin;
 use crate::routes::AppState;
 use crate::routes::MatrixJson;
+use crate::utils::ip::{effective_client_ip, PeerAddr};
+use crate::utils::login_lockout::{check_login_lockout, clear_login_failures, record_login_failure};
 use crate::AuthenticatedUser;
 use axum::{
-    extract::State,
-    http::header,
-    middleware,
+    extract::{RawQuery, State},
+    http::{header, HeaderMap},
     response::{IntoResponse, Redirect},
     Json,
 };
 use serde::{Deserialize, Serialize};
 use synapse_common::error::ApiError;
+use synapse_services::saml_service::{SamlAuthOutcome, SamlAuthResponse, SamlBinding, SamlLogoutResponseMessage};
 
 /// The `SamlLoginQuery` struct.
 ///
@@ -59,6 +61,12 @@ pub struct SamlCallbackQuery {
     /// The `RelayState` field.
     #[serde(rename = "RelayState", alias = "relay_state")]
     pub relay_state: Option<String>,
+    /// The `SigAlg` field (HTTP-Redirect binding signature algorithm).
+    #[serde(rename = "SigAlg", alias = "sig_alg")]
+    pub sig_alg: Option<String>,
+    /// The `Signature` field (HTTP-Redirect binding detached signature).
+    #[serde(rename = "Signature", alias = "signature")]
+    pub signature: Option<String>,
 }
 
 /// The `SamlCallbackBody` struct.
@@ -151,19 +159,130 @@ pub async fn saml_callback_get(
     handle_saml_callback(&ctx, query.saml_response.as_deref(), query.relay_state.as_deref()).await
 }
 
+/// The `SamlBindBody` struct.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamlBindBody {
+    /// The one-time binding token delivered in the URL fragment by the ACS redirect.
+    pub token: String,
+    /// The local credential challenge proving ownership of the target account.
+    pub auth: SamlBindAuth,
+}
+
+/// The `SamlBindAuth` struct.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamlBindAuth {
+    /// The authentication type; only `m.login.password` is accepted.
+    #[serde(rename = "type")]
+    pub auth_type: String,
+    /// The Matrix user identifier of the account being bound.
+    pub identifier: SamlBindIdentifier,
+    /// The account password.
+    pub password: String,
+}
+
+/// The `SamlBindIdentifier` struct.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamlBindIdentifier {
+    /// The identifier type; only `m.id.user` is accepted.
+    #[serde(rename = "type")]
+    pub identifier_type: String,
+    /// The Matrix user id or localpart.
+    pub user: String,
+}
+
 async fn handle_saml_callback(
     ctx: &SsoContext,
     saml_response: Option<&str>,
     relay_state: Option<&str>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     if !ctx.saml_service.is_enabled() {
         return Err(ApiError::forbidden("SAML authentication is not enabled"));
     }
 
     let saml_response = saml_response.ok_or_else(|| ApiError::bad_request("Missing SAML response"))?;
 
-    let auth_result = ctx.saml_service.process_auth_response(saml_response, relay_state, None, None).await?;
+    match ctx.saml_service.process_auth_response(saml_response, relay_state, None, None).await? {
+        SamlAuthOutcome::Authenticated(auth_result) => {
+            Ok(issue_saml_login_tokens(ctx, auth_result).await?.into_response())
+        }
+        SamlAuthOutcome::BindingRequired { binding_url, token } => {
+            // The token travels in the URL fragment: fragments are never sent to the
+            // server, so the token stays out of access logs and `Referer` headers.
+            let location = format!("{binding_url}#token={token}");
+            Ok(Redirect::temporary(&location).into_response())
+        }
+    }
+}
 
+/// Confirms a pending SAML account binding with the local account password.
+///
+/// The one-time token comes from the `#token=` fragment that the ACS redirect put
+/// on `binding_url`. Failures are indistinguishable (`M_FORBIDDEN`) whether the
+/// token is unknown, expired, already consumed, bound to another user, or the
+/// password is wrong — and a failed attempt does **not** consume the token, so the
+/// user may retry within its TTL. Password failures are counted by
+/// `user_id + client IP` through the shared login lockout.
+pub(crate) async fn saml_bind(
+    State(ctx): State<SsoContext>,
+    peer: PeerAddr,
+    headers: HeaderMap,
+    MatrixJson(body): MatrixJson<SamlBindBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !ctx.saml_service.is_enabled() {
+        return Err(ApiError::forbidden("SAML authentication is not enabled"));
+    }
+
+    let binding_error = || ApiError::forbidden("Invalid or expired binding token");
+
+    if body.auth.auth_type != "m.login.password" || body.auth.identifier.identifier_type != "m.id.user" {
+        return Err(binding_error());
+    }
+
+    let bound_user_id = ctx.saml_service.peek_binding(&body.token).await?.ok_or_else(binding_error)?;
+
+    let user = ctx
+        .account_identity_service
+        .get_user_by_identifier(&body.auth.identifier.user)
+        .await?
+        .ok_or_else(binding_error)?;
+
+    if user.user_id != bound_user_id {
+        return Err(binding_error());
+    }
+
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = effective_client_ip(
+        &headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+
+    check_login_lockout(ctx.cache.as_ref(), ctx.config.as_ref(), &client_ip, &bound_user_id).await?;
+
+    if ctx.credential_auth.verify_user_credentials(&bound_user_id, &body.auth.password).await.is_err() {
+        record_login_failure(ctx.cache.as_ref(), ctx.config.as_ref(), &client_ip, &bound_user_id).await;
+        return Err(binding_error());
+    }
+
+    clear_login_failures(ctx.cache.as_ref(), &client_ip, &bound_user_id).await;
+
+    let user_agent = headers.get(header::USER_AGENT).and_then(|value| value.to_str().ok());
+
+    let auth_result =
+        ctx.saml_service.complete_account_binding(&body.token, &bound_user_id, Some(&client_ip), user_agent).await?;
+
+    issue_saml_login_tokens(&ctx, auth_result).await
+}
+
+async fn issue_saml_login_tokens(
+    ctx: &SsoContext,
+    auth_result: SamlAuthResponse,
+) -> Result<Json<SamlAuthResult>, ApiError> {
     let user = ctx
         .account_identity_service
         .get_user_by_id(&auth_result.user_id)
@@ -229,6 +348,7 @@ pub async fn saml_logout(
 pub async fn saml_logout_callback(
     State(ctx): State<SsoContext>,
     MatrixQuery(query): MatrixQuery<SamlCallbackQuery>,
+    RawQuery(raw_query): RawQuery,
 ) -> Result<impl IntoResponse, ApiError> {
     if !ctx.saml_service.is_enabled() {
         return Err(ApiError::forbidden("SAML authentication is not enabled"));
@@ -236,7 +356,15 @@ pub async fn saml_logout_callback(
 
     let saml_response = query.saml_response.ok_or_else(|| ApiError::bad_request("Missing SAML response"))?;
 
-    ctx.saml_service.process_logout_response(&saml_response).await?;
+    ctx.saml_service
+        .process_logout_response(SamlLogoutResponseMessage {
+            saml_response: &saml_response,
+            binding: SamlBinding::Redirect,
+            sig_alg: query.sig_alg.as_deref(),
+            signature: query.signature.as_deref(),
+            raw_query: raw_query.as_deref(),
+        })
+        .await?;
 
     Ok(Json(serde_json::json!({
         "message": "Logout successful"
@@ -296,205 +424,6 @@ pub async fn get_sp_metadata(State(ctx): State<SsoContext>) -> Result<impl IntoR
     Ok(([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], metadata))
 }
 
-/// See [`refresh_idp_metadata`].
-pub async fn refresh_idp_metadata(State(ctx): State<SsoContext>) -> Result<impl IntoResponse, ApiError> {
-    if !ctx.saml_service.is_enabled() {
-        return Err(ApiError::forbidden("SAML authentication is not enabled"));
-    }
-
-    let metadata = ctx.saml_service.get_idp_metadata().await?;
-
-    Ok(Json(SamlMetadataResponse {
-        entity_id: metadata.entity_id,
-        sso_url: metadata.sso_url,
-        slo_url: metadata.slo_url,
-        certificate: Some(metadata.certificate),
-    }))
-}
-
-// ============================================================================
-// Admin endpoints: SAML user-mapping CRUD + admin-initiated logout + runtime
-// config (closes audit R2-SAML-01). All mounted under `/_synapse/admin/v1`
-// and guarded by `admin_auth_middleware`.
-// ============================================================================
-
-/// The `SamlMappingListQuery` struct.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SamlMappingListQuery {
-    /// The `limit` field.
-    pub limit: Option<i64>,
-    /// The `from` field.
-    pub from: Option<String>,
-}
-
-/// The `SamlMappingView` struct.
-#[derive(Debug, Serialize)]
-pub struct SamlMappingView {
-    /// The `name_id` field.
-    pub name_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `issuer` field.
-    pub issuer: String,
-    /// The `first_seen_ts` field.
-    pub first_seen_ts: i64,
-    /// The `last_authenticated_ts` field.
-    pub last_authenticated_ts: i64,
-    /// The `authentication_count` field.
-    pub authentication_count: i32,
-    /// The `attributes` field.
-    pub attributes: serde_json::Value,
-}
-
-impl From<synapse_services::saml_service::SamlUserMapping> for SamlMappingView {
-    fn from(m: synapse_services::saml_service::SamlUserMapping) -> Self {
-        Self {
-            name_id: m.name_id,
-            user_id: m.user_id,
-            issuer: m.issuer,
-            first_seen_ts: m.first_seen_ts,
-            last_authenticated_ts: m.last_authenticated_ts,
-            authentication_count: m.authentication_count,
-            attributes: m.attributes,
-        }
-    }
-}
-
-/// The `SamlMappingPage` struct.
-#[derive(Debug, Serialize)]
-pub struct SamlMappingPage {
-    /// The `mappings` field.
-    pub mappings: Vec<SamlMappingView>,
-    /// The `next_token` field.
-    pub next_token: Option<String>,
-}
-
-/// The `UpdateSamlMappingBody` struct.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateSamlMappingBody {
-    /// The `user_id` field.
-    pub user_id: Option<String>,
-    /// The `attributes` field.
-    pub attributes: Option<serde_json::Value>,
-}
-
-/// The `SamlLogoutAdminBody` struct.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SamlLogoutAdminBody {
-    /// The `user_id` field.
-    pub user_id: String,
-}
-
-/// The `SamlLogoutAdminResponse` struct.
-#[derive(Debug, Serialize)]
-pub struct SamlLogoutAdminResponse {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `redirect_url` field.
-    pub redirect_url: Option<String>,
-    /// The `sessions_invalidated` field.
-    pub sessions_invalidated: u32,
-}
-
-/// See [`list_saml_mappings_admin`].
-pub async fn list_saml_mappings_admin(
-    State(ctx): State<SsoContext>,
-    MatrixQuery(query): MatrixQuery<SamlMappingListQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let limit = synapse_common::pagination::clamp_page_limit(query.limit, 50, 500);
-    let rows = ctx.saml_service.list_user_mappings(limit, query.from.as_deref()).await?;
-
-    let next_token = if rows.len() as i64 == limit { rows.last().map(|r| r.name_id.clone()) } else { None };
-
-    Ok(Json(SamlMappingPage { mappings: rows.into_iter().map(SamlMappingView::from).collect(), next_token }))
-}
-
-/// See [`get_saml_mapping_admin`].
-pub async fn get_saml_mapping_admin(
-    State(ctx): State<SsoContext>,
-    MatrixPath(name_id): MatrixPath<String>,
-) -> Result<impl IntoResponse, ApiError> {
-    let row = ctx
-        .saml_service
-        .get_user_mapping_any_issuer(&name_id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("SAML user mapping not found"))?;
-    Ok(Json(SamlMappingView::from(row)))
-}
-
-/// See [`update_saml_mapping_admin`].
-pub async fn update_saml_mapping_admin(
-    State(ctx): State<SsoContext>,
-    MatrixPath(name_id): MatrixPath<String>,
-    MatrixJson(body): MatrixJson<UpdateSamlMappingBody>,
-) -> Result<impl IntoResponse, ApiError> {
-    if body.user_id.is_none() && body.attributes.is_none() {
-        return Err(ApiError::bad_request("At least one of user_id / attributes must be provided"));
-    }
-    let row = ctx
-        .saml_service
-        .update_user_mapping_by_name_id(&name_id, body.user_id.as_deref(), body.attributes.as_ref())
-        .await?
-        .ok_or_else(|| ApiError::not_found("SAML user mapping not found"))?;
-    Ok(Json(SamlMappingView::from(row)))
-}
-
-/// See [`delete_saml_mapping_admin`].
-pub async fn delete_saml_mapping_admin(
-    State(ctx): State<SsoContext>,
-    MatrixPath(name_id): MatrixPath<String>,
-) -> Result<impl IntoResponse, ApiError> {
-    let removed = ctx.saml_service.delete_user_mapping_by_name_id(&name_id).await?;
-    if removed == 0 {
-        return Err(ApiError::not_found("SAML user mapping not found"));
-    }
-    Ok(Json(serde_json::json!({ "removed": removed })))
-}
-
-/// See [`saml_logout_admin`].
-pub async fn saml_logout_admin(
-    State(ctx): State<SsoContext>,
-    MatrixJson(body): MatrixJson<SamlLogoutAdminBody>,
-) -> Result<impl IntoResponse, ApiError> {
-    if body.user_id.is_empty() {
-        return Err(ApiError::bad_request("user_id is required"));
-    }
-    if !ctx.saml_service.is_enabled() {
-        return Err(ApiError::forbidden("SAML authentication is not enabled"));
-    }
-
-    let session = ctx.saml_service.get_session_by_user(&body.user_id).await?;
-
-    let Some(session) = session else {
-        return Ok(Json(SamlLogoutAdminResponse {
-            user_id: body.user_id,
-            redirect_url: None,
-            sessions_invalidated: 0,
-        }));
-    };
-
-    let redirect_url = ctx.saml_service.initiate_logout(&session.session_id, Some("Admin initiated logout")).await.ok();
-
-    Ok(Json(SamlLogoutAdminResponse { user_id: body.user_id, redirect_url, sessions_invalidated: 1 }))
-}
-
-/// See [`get_saml_admin_config`].
-pub async fn get_saml_admin_config(State(ctx): State<SsoContext>) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(ctx.saml_service.effective_config()))
-}
-
-/// See [`update_saml_admin_config`].
-pub async fn update_saml_admin_config(
-    State(ctx): State<SsoContext>,
-    MatrixJson(body): MatrixJson<serde_json::Value>,
-) -> Result<impl IntoResponse, ApiError> {
-    let merged = ctx.saml_service.apply_runtime_overrides(body).await?;
-    Ok(Json(merged))
-}
-
 /// See [`create_saml_router`].
 pub fn create_saml_router(state: AppState) -> axum::Router<AppState> {
     use axum::routing::*;
@@ -506,19 +435,25 @@ pub fn create_saml_router(state: AppState) -> axum::Router<AppState> {
         .route("/_matrix/client/v3/login/sso/redirect/saml", post(saml_login))
         .route("/_matrix/client/v3/login/saml/callback", get(saml_callback_get))
         .route("/_matrix/client/v3/login/saml/callback", post(saml_callback_post))
+        .route("/_matrix/client/v3/login/saml/bind", post(saml_bind))
         .route("/_matrix/client/v3/saml/metadata", get(get_saml_metadata))
         .route("/_matrix/client/v3/saml/sp_metadata", get(get_sp_metadata));
 
     let admin_routes = axum::Router::new()
-        .route("/_synapse/admin/v1/saml/metadata/refresh", post(refresh_idp_metadata))
-        .route("/_synapse/admin/v1/saml/config", get(get_saml_admin_config).put(update_saml_admin_config))
-        .route("/_synapse/admin/v1/saml/mappings", get(list_saml_mappings_admin))
+        .route("/_synapse/admin/v1/saml/metadata/refresh", post(saml_admin::refresh_idp_metadata))
+        .route(
+            "/_synapse/admin/v1/saml/config",
+            get(saml_admin::get_saml_admin_config).put(saml_admin::update_saml_admin_config),
+        )
+        .route("/_synapse/admin/v1/saml/mappings", get(saml_admin::list_saml_mappings_admin))
         .route(
             "/_synapse/admin/v1/saml/mapping/{name_id}",
-            get(get_saml_mapping_admin).put(update_saml_mapping_admin).delete(delete_saml_mapping_admin),
+            get(saml_admin::get_saml_mapping_admin)
+                .put(saml_admin::update_saml_mapping_admin)
+                .delete(saml_admin::delete_saml_mapping_admin),
         )
-        .route("/_synapse/admin/v1/saml/logout", post(saml_logout_admin))
-        .route_layer(middleware::from_fn_with_state(
+        .route("/_synapse/admin/v1/saml/logout", post(saml_admin::saml_logout_admin))
+        .route_layer(axum::middleware::from_fn_with_state(
             <crate::routes::context::AdminContext as axum::extract::FromRef<crate::routes::AppState>>::from_ref(&state),
             crate::middleware::admin_auth_middleware,
         ));

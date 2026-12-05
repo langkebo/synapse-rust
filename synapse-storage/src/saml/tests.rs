@@ -37,6 +37,8 @@ fn test_saml_user_mapping_creation() {
         last_authenticated_ts: 1234567890000,
         authentication_count: 1,
         attributes: serde_json::json!(attributes),
+        bound_via: Some("user_confirm".to_string()),
+        bound_ts: Some(1234567890000),
     };
     assert_eq!(mapping.user_id, "@alice:example.com");
 }

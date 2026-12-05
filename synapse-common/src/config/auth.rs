@@ -153,6 +153,25 @@ pub struct SamlConfig {
     /// `allow_existing_users` field.
     pub allow_existing_users: bool,
 
+    /// Whether to provision a local account when the IdP asserts an unknown NameID
+    #[serde(default = "default_saml_auto_create_users")]
+    /// `auto_create_users` field.
+    pub auto_create_users: bool,
+
+    /// Whether an existing local account must be explicitly bound by its owner
+    /// before SAML authentication can use it
+    #[serde(default = "default_saml_require_explicit_binding")]
+    /// `require_explicit_binding` field.
+    pub require_explicit_binding: bool,
+
+    /// Lifetime of an account-binding token (seconds)
+    #[serde(default = "default_saml_binding_token_ttl_secs")]
+    /// `binding_token_ttl_secs` field.
+    pub binding_token_ttl_secs: u64,
+
+    /// Front-end URL that completes an account-binding challenge
+    pub binding_url: Option<String>,
+
     /// Whether to block unknown users
     #[serde(default)]
     /// `block_unknown_users` field.
@@ -177,6 +196,26 @@ pub struct SamlConfig {
     #[serde(default = "default_saml_want_response_signed")]
     /// `want_response_signed` field.
     pub want_response_signed: bool,
+
+    /// Whether the IdP must sign SLO `LogoutResponse` messages (fail-closed)
+    #[serde(default = "default_saml_want_logout_response_signed")]
+    /// `want_logout_response_signed` field.
+    pub want_logout_response_signed: bool,
+
+    /// Whether unsolicited (IdP-initiated) logout responses are accepted
+    #[serde(default)]
+    /// `allow_idp_initiated_logout` field.
+    pub allow_idp_initiated_logout: bool,
+
+    /// Lifetime of a pending `LogoutRequest` (seconds)
+    #[serde(default = "default_saml_logout_request_ttl_secs")]
+    /// `logout_request_ttl_secs` field.
+    pub logout_request_ttl_secs: u64,
+
+    /// Tolerated clock skew for SAML time windows (seconds)
+    #[serde(default = "default_saml_clock_skew_secs")]
+    /// `clock_skew_secs` field.
+    pub clock_skew_secs: u64,
 
     /// SAML assertion signature verification
     #[serde(default = "default_saml_want_assertions_signed")]
@@ -234,7 +273,19 @@ fn default_saml_nameid_format() -> String {
 }
 
 fn default_saml_allow_existing_users() -> bool {
+    false
+}
+
+fn default_saml_auto_create_users() -> bool {
     true
+}
+
+fn default_saml_require_explicit_binding() -> bool {
+    true
+}
+
+fn default_saml_binding_token_ttl_secs() -> u64 {
+    300
 }
 
 fn default_saml_user_id_template() -> String {
@@ -251,6 +302,18 @@ fn default_saml_want_response_signed() -> bool {
 
 fn default_saml_want_assertions_signed() -> bool {
     true
+}
+
+fn default_saml_want_logout_response_signed() -> bool {
+    true
+}
+
+fn default_saml_logout_request_ttl_secs() -> u64 {
+    600
+}
+
+fn default_saml_clock_skew_secs() -> u64 {
+    300
 }
 
 fn default_saml_session_lifetime() -> u64 {
@@ -281,11 +344,19 @@ impl Default for SamlConfig {
             attribute_mapping: SamlAttributeMapping::default(),
             nameid_format: default_saml_nameid_format(),
             allow_existing_users: default_saml_allow_existing_users(),
+            auto_create_users: default_saml_auto_create_users(),
+            require_explicit_binding: default_saml_require_explicit_binding(),
+            binding_token_ttl_secs: default_saml_binding_token_ttl_secs(),
+            binding_url: None,
             block_unknown_users: false,
             user_id_template: default_saml_user_id_template(),
             use_name_id_for_user_id: false,
             sign_requests: default_saml_sign_requests(),
             want_response_signed: default_saml_want_response_signed(),
+            want_logout_response_signed: default_saml_want_logout_response_signed(),
+            allow_idp_initiated_logout: false,
+            logout_request_ttl_secs: default_saml_logout_request_ttl_secs(),
+            clock_skew_secs: default_saml_clock_skew_secs(),
             want_assertions_signed: default_saml_want_assertions_signed(),
             want_assertions_encrypted: false,
             authn_context_class_ref: None,

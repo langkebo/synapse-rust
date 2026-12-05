@@ -1,6 +1,36 @@
 use super::*;
 use synapse_storage::saml::SamlStorage;
 
+/// Signature stub for tests that exercise post-signature field validation.
+/// Production always uses the real `xml-sec` verifier.
+struct AcceptingSignatureVerifier;
+
+impl SamlSignatureVerifier for AcceptingSignatureVerifier {
+    fn verify(&self, _xml: &str, _idp_certificate: &[u8], _policy: SamlSignaturePolicy) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    fn verify_element(
+        &self,
+        _xml: &str,
+        _element_id: &str,
+        _level: &str,
+        _idp_certificate: &[u8],
+    ) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    fn verify_redirect(
+        &self,
+        _signed_query: &str,
+        _sig_alg: &str,
+        _signature: &[u8],
+        _idp_certificate: &[u8],
+    ) -> Result<(), ServiceError> {
+        Ok(())
+    }
+}
+
 fn create_test_config() -> SamlConfig {
     SamlConfig {
         enabled: true,
@@ -20,6 +50,10 @@ fn create_test_config() -> SamlConfig {
         },
         nameid_format: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent".to_string(),
         allow_existing_users: true,
+        auto_create_users: true,
+        require_explicit_binding: true,
+        binding_token_ttl_secs: 300,
+        binding_url: None,
         block_unknown_users: false,
         user_id_template: "{uid}".to_string(),
         use_name_id_for_user_id: false,
@@ -27,6 +61,10 @@ fn create_test_config() -> SamlConfig {
         want_response_signed: true,
         want_assertions_signed: true,
         want_assertions_encrypted: false,
+        want_logout_response_signed: true,
+        allow_idp_initiated_logout: false,
+        logout_request_ttl_secs: 600,
+        clock_skew_secs: 300,
         authn_context_class_ref: None,
         session_lifetime: 28800,
         metadata_refresh_interval: 3600,
@@ -42,6 +80,7 @@ fn create_test_service() -> SamlService {
     );
     let storage = Arc::new(SamlStorage::new(&pool));
     SamlService::new(Arc::new(create_test_config()), storage, "localhost".to_string())
+        .with_signature_verifier(Arc::new(AcceptingSignatureVerifier))
 }
 
 #[test]
@@ -94,21 +133,25 @@ fn test_parse_metadata_xml() {
 #[test]
 fn test_parse_saml_assertion() {
     let xml = r#"
-        <saml:Assertion>
-            <saml:Issuer>https://idp.example.com</saml:Issuer>
-            <saml:Subject>
-                <saml:NameID>user123</saml:NameID>
-            </saml:Subject>
-            <saml:AttributeStatement>
-                <saml:Attribute Name="uid">
-                    <saml:AttributeValue>testuser</saml:AttributeValue>
-                </saml:Attribute>
-                <saml:Attribute Name="mail">
-                    <saml:AttributeValue>test@example.com</saml:AttributeValue>
-                </saml:Attribute>
-            </saml:AttributeStatement>
-            <saml:AuthnStatement SessionIndex="session123"/>
-        </saml:Assertion>
+        <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+                        xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+                        ID="id_response">
+            <saml:Assertion ID="id_assertion">
+                <saml:Issuer>https://idp.example.com</saml:Issuer>
+                <saml:Subject>
+                    <saml:NameID>user123</saml:NameID>
+                </saml:Subject>
+                <saml:AttributeStatement>
+                    <saml:Attribute Name="uid">
+                        <saml:AttributeValue>testuser</saml:AttributeValue>
+                    </saml:Attribute>
+                    <saml:Attribute Name="mail">
+                        <saml:AttributeValue>test@example.com</saml:AttributeValue>
+                    </saml:Attribute>
+                </saml:AttributeStatement>
+                <saml:AuthnStatement SessionIndex="session123"/>
+            </saml:Assertion>
+        </samlp:Response>
         "#;
 
     let (name_id, issuer, attributes, session_index) = SamlService::parse_saml_assertion(xml).unwrap();
@@ -158,7 +201,7 @@ async fn test_validate_response_rejects_when_signature_unverifiable() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), &[]).unwrap_err();
     // All constraint checks (time window/audience/status/destination/recipient/issuer)
     // passed; the rejection is solely due to the unverifiable signature (fail-closed).
     assert!(
@@ -196,7 +239,7 @@ async fn test_validate_response_rejects_wrong_audience() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("audience"));
 }
 
@@ -228,7 +271,7 @@ async fn test_validate_response_rejects_mismatched_in_response_to() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_expected")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_expected"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("InResponseTo"));
 }
 
@@ -262,7 +305,7 @@ async fn test_validate_response_rejects_missing_pending_request() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, None).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, None, b"dummy").unwrap_err();
     assert!(
         error.to_string().contains("pending request"),
         "C8: missing pending request must be rejected; got: {}",
@@ -298,7 +341,7 @@ async fn test_validate_response_rejects_non_success_status() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("status is not success"));
 }
 
@@ -323,7 +366,7 @@ async fn test_validate_response_rejects_mismatched_destination() {
         (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339()
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("destination mismatch"));
 }
 
@@ -353,7 +396,7 @@ async fn test_validate_response_rejects_mismatched_recipient() {
         (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339()
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), b"dummy").unwrap_err();
     assert!(error.to_string().contains("recipient mismatch"));
 }
 
@@ -368,17 +411,10 @@ async fn saml_requires_at_least_one_signature() {
             .expect("valid lazy postgres url"),
     );
     let storage = Arc::new(SamlStorage::new(&pool));
-    let mut service = SamlService::new(Arc::new(config), storage, "localhost".to_string());
+    let service = SamlService::new(Arc::new(config), storage, "localhost".to_string());
 
-    // Seed cached metadata with a dummy certificate so that verify_saml_signature
-    // proceeds past the metadata/certificate checks and reaches the no-signature check.
-    service.cached_metadata = Some(SamlMetadata {
-        entity_id: "https://idp.example.com".to_string(),
-        sso_url: "https://idp.example.com/sso".to_string(),
-        slo_url: None,
-        certificate: "ZHVtbXktY2VydGlmaWNhdGUtYmFzZTY0".to_string(), // "dummy-certificate-base64"
-        valid_until: None,
-    });
+    // Both policy flags are off, yet an unsigned response must still be rejected:
+    // the verifier requires at least one verifiable signature level (fail-closed).
 
     let acs_url = service.config.get_sp_acs_url(&service.server_name);
     // XML response without any <Signature> or <ds:Signature> elements
@@ -406,7 +442,7 @@ async fn saml_requires_at_least_one_signature() {
         acs_url
     );
 
-    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123")).unwrap_err();
+    let error = service.validate_response("https://idp.example.com", &xml, Some("id_123"), &[]).unwrap_err();
     assert!(error.to_string().contains("signature"), "Should reject unsigned SAML response; got: {}", error);
 }
 
@@ -508,4 +544,26 @@ async fn sanitized_base_config_counts_path_only_secrets_as_present() {
 async fn effective_config_without_overrides_equals_the_sanitized_base() {
     let service = service_with(create_test_config());
     assert_eq!(service.effective_config(), service.sanitized_base_config());
+}
+
+/// WEB-07/WEB-08 新增的账号绑定与 SLO 配置必须同时出现在热更新白名单和
+/// 管理端脱敏视图中：漏在白名单会让运维无法调整，漏在视图里会让管理端静默少显示。
+#[tokio::test]
+async fn binding_and_logout_config_knobs_are_hot_reloadable_and_visible() {
+    let service = service_with(create_test_config());
+    let sanitized = service.sanitized_base_config();
+
+    for key in [
+        "auto_create_users",
+        "require_explicit_binding",
+        "binding_token_ttl_secs",
+        "binding_url",
+        "want_logout_response_signed",
+        "allow_idp_initiated_logout",
+        "logout_request_ttl_secs",
+        "clock_skew_secs",
+    ] {
+        assert!(SamlService::MUTABLE_CONFIG_FIELDS.contains(&key), "`{key}` 必须可热更新");
+        assert!(sanitized.get(key).is_some(), "`{key}` 必须出现在管理端脱敏视图");
+    }
 }

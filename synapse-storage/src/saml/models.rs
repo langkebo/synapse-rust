@@ -49,6 +49,11 @@ pub struct SamlUserMapping {
     pub authentication_count: i32,
     /// The `attributes` field.
     pub attributes: serde_json::Value,
+    /// How the mapping was established (`admin` or `user_confirm`); `NULL` for
+    /// mappings created by the SSO auto-provisioning path.
+    pub bound_via: Option<String>,
+    /// When the mapping was explicitly bound, in milliseconds.
+    pub bound_ts: Option<i64>,
 }
 
 /// The `SamlIdentityProvider` struct.
@@ -130,12 +135,16 @@ pub struct SamlLogoutRequest {
     pub name_id: Option<String>,
     /// The `issuer` field.
     pub issuer: Option<String>,
+    /// Entity ID of the IdP that issued this logout request.
+    pub idp_entity_id: Option<String>,
     /// The `reason` field.
     pub reason: Option<String>,
     /// The `status` field.
     pub status: String,
     /// The `created_ts` field.
     pub created_ts: i64,
+    /// When this logout request stops being consumable, in milliseconds.
+    pub expires_at: Option<i64>,
     #[sqlx(rename = "processed_at")]
     /// The `processed_ts` field.
     pub processed_ts: Option<i64>,
@@ -155,6 +164,30 @@ pub struct SamlPendingRequest {
     pub created_ts: i64,
     /// The `expires_at` field.
     pub expires_at: i64,
+}
+
+/// SAML 账号绑定挑战：把 IdP 的 `(name_id, issuer)` 绑定到本地账号前，
+/// 暂存一次性令牌（仅存 SHA-256 哈希）等待账号所有者用本地密码确认。
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct SamlPendingBinding {
+    /// The `id` field.
+    pub id: i64,
+    /// SHA-256 hex hash of the one-time binding token.
+    pub token_hash: String,
+    /// Local Matrix user that must confirm the binding.
+    pub user_id: String,
+    /// Identity provider `NameID`.
+    pub name_id: String,
+    /// Identity provider entity ID.
+    pub issuer: String,
+    /// Device that initiated the binding challenge, if any.
+    pub device_id: Option<String>,
+    /// The `created_ts` field.
+    pub created_ts: i64,
+    /// The `expires_at` field.
+    pub expires_at: i64,
+    /// When the token was consumed; `NULL` while the challenge is active.
+    pub consumed_at: Option<i64>,
 }
 
 /// The `CreateSamlSessionRequest` struct.
@@ -250,6 +283,10 @@ pub struct CreateSamlLogoutRequestRequest {
     pub name_id: Option<String>,
     /// The `issuer` field.
     pub issuer: Option<String>,
+    /// Entity ID of the IdP that will answer this logout request.
+    pub idp_entity_id: Option<String>,
     /// The `reason` field.
     pub reason: Option<String>,
+    /// Absolute expiry (milliseconds since epoch) for consuming the response.
+    pub expires_at: Option<i64>,
 }

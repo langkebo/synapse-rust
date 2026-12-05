@@ -25,4 +25,6 @@ pub use e2ee::E2eeServices;
 pub use extensions::{ExtensionServices, ExtensionServicesDeps};
 pub use federation::FederationServices;
 pub use rooms::RoomSyncServices;
+#[cfg(feature = "saml-sso")]
+pub use sso::SamlCredentialProvisioner;
 pub use sso::SsoServices;

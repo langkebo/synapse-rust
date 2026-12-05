@@ -140,6 +140,10 @@ pub mod voice;
 #[cfg(feature = "saml-sso")]
 pub mod saml;
 
+/// The `saml_admin` module.
+#[cfg(feature = "saml-sso")]
+pub mod saml_admin;
+
 /// The `cas` module.
 #[cfg(feature = "cas-sso")]
 pub mod cas;

@@ -42,17 +42,50 @@ pub struct SsoServices {
 }
 
 impl SsoServices {
+    /// Build SSO from the container's Phase 2 output.
+    ///
+    /// The SAML account-provisioning adapter reuses the local account seams
+    /// (`UserService` + `CredentialAuth`) that Phase 2 already built, so the
+    /// container hands the phase over instead of re-deriving them here.
+    pub(crate) fn for_storage_phase(
+        pool: &Arc<sqlx::PgPool>,
+        config: &Config,
+        storage: &crate::container::StoragePhase,
+    ) -> Self {
+        #[cfg(feature = "saml-sso")]
+        {
+            let provisioner =
+                Arc::new(SamlCredentialProvisioner::new(storage.user_service.clone(), storage.credential_auth.clone()));
+            Self::new(pool, config, Some(provisioner))
+        }
+        #[cfg(not(feature = "saml-sso"))]
+        {
+            let _ = storage;
+            Self::new(pool, config)
+        }
+    }
+
     /// See [`new`].
-    pub fn new(pool: &Arc<sqlx::PgPool>, config: &Config) -> Self {
+    pub fn new(
+        pool: &Arc<sqlx::PgPool>,
+        config: &Config,
+        #[cfg(feature = "saml-sso")] saml_user_provisioner: Option<Arc<dyn crate::saml_service::SamlUserProvisioner>>,
+    ) -> Self {
         #[cfg(feature = "saml-sso")]
         let saml_storage: Arc<synapse_storage::saml::SamlStorage> =
             Arc::new(synapse_storage::saml::SamlStorage::new(pool));
         #[cfg(feature = "saml-sso")]
-        let saml_service = Arc::new(crate::saml_service::SamlService::new(
+        let mut saml_service = crate::saml_service::SamlService::new(
             Arc::new(config.saml.clone()),
             saml_storage.clone(),
             config.server.name.clone(),
-        ));
+        );
+        #[cfg(feature = "saml-sso")]
+        if let Some(provisioner) = saml_user_provisioner {
+            saml_service = saml_service.with_user_provisioner(provisioner);
+        }
+        #[cfg(feature = "saml-sso")]
+        let saml_service = Arc::new(saml_service);
 
         #[cfg(feature = "cas-sso")]
         let cas_storage: Arc<dyn synapse_storage::cas::CasStoreApi> =
@@ -134,5 +167,43 @@ impl SsoServices {
             oidc_session_service,
             oauth_client_storage,
         }
+    }
+}
+
+/// Adapter connecting SAML's account-provisioning seam to the local account
+/// lifecycle. SAML users are created **without** a local password: they always
+/// authenticate through the IdP, and account binding challenges verify an
+/// existing local password through `CredentialAuth`.
+#[cfg(feature = "saml-sso")]
+pub struct SamlCredentialProvisioner {
+    user_service: Arc<crate::user_service::UserService>,
+    credential_auth: Arc<dyn crate::auth::CredentialAuth>,
+}
+
+#[cfg(feature = "saml-sso")]
+impl SamlCredentialProvisioner {
+    /// See [`new`].
+    pub fn new(
+        user_service: Arc<crate::user_service::UserService>,
+        credential_auth: Arc<dyn crate::auth::CredentialAuth>,
+    ) -> Self {
+        Self { user_service, credential_auth }
+    }
+}
+
+#[cfg(feature = "saml-sso")]
+#[async_trait::async_trait]
+impl crate::saml_service::SamlUserProvisioner for SamlCredentialProvisioner {
+    async fn user_exists(&self, user_id: &str) -> Result<bool, synapse_common::error::ApiError> {
+        self.user_service.user_exists(user_id).await
+    }
+
+    async fn create_sso_user(
+        &self,
+        localpart: &str,
+        displayname: Option<&str>,
+    ) -> Result<String, synapse_common::error::ApiError> {
+        let user = self.credential_auth.register_without_login(localpart, displayname).await?;
+        Ok(user.user_id)
     }
 }

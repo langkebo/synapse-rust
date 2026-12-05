@@ -213,6 +213,13 @@ pub mod voice_service;
 #[cfg(feature = "saml-sso")]
 pub mod saml_service;
 
+/// XML-DSig verification for SAML protocol messages.
+#[cfg(feature = "saml-sso")]
+pub mod saml_signature;
+
+#[cfg(all(test, feature = "saml-sso"))]
+mod saml_signature_tests;
+
 /// The `cas_service` module.
 #[cfg(feature = "cas-sso")]
 pub mod cas_service;

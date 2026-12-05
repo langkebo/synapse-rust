@@ -124,6 +124,18 @@ pub enum MatrixErrorCode {
     /// 存在的唯一目的是让客户端能把「请补 MFA 验证码」与「权限不足 / 验证码错误」
     /// 区分开：三者都是 403，只有 `errcode` 能表达可操作的下一步。
     AdminMfaRequired,
+    /// M_SAML_SIGNATURE_INVALID: 入站 SAML 协议消息的 XML-DSig 签名无效。
+    ///
+    /// 与 `M_FORBIDDEN`（403）区分开：IdP 回包的签名无法验证时，客户端应联系管理员
+    /// 检查 IdP 证书 / 消息来源，而不是「重新登录」。
+    SamlSignatureInvalid,
+    /// M_SAML_LOGOUT_INVALID: SLO 回包语义不合法（Issuer 不匹配、StatusCode 非 Success、
+    /// InResponseTo 未知或已过期、一次性消费失败）。
+    SamlLogoutInvalid,
+    /// M_SAML_ACCOUNT_CONFLICT: SAML 登录要绑定/关联的本地账号与既有绑定冲突。
+    SamlAccountConflict,
+    /// M_SAML_USER_NOT_FOUND: SAML 断言对应的本地账号不存在，且未开启自动建号。
+    SamlUserNotFound,
 }
 
 impl MatrixErrorCode {
@@ -177,6 +189,10 @@ impl MatrixErrorCode {
             Self::FedProxyPathNotAllowed => "M_FEDPROXY_PATH_NOT_ALLOWED",
             Self::FedProxyConnectionFailed => "M_FEDPROXY_CONNECTION_FAILED",
             Self::AdminMfaRequired => "M_ADMIN_MFA_REQUIRED",
+            Self::SamlSignatureInvalid => "M_SAML_SIGNATURE_INVALID",
+            Self::SamlLogoutInvalid => "M_SAML_LOGOUT_INVALID",
+            Self::SamlAccountConflict => "M_SAML_ACCOUNT_CONFLICT",
+            Self::SamlUserNotFound => "M_SAML_USER_NOT_FOUND",
         }
     }
 
@@ -248,6 +264,10 @@ impl MatrixErrorCode {
             Self::FedProxyConnectionFailed => StatusCode::BAD_GATEWAY,
             // 与同义分支保持一致：缺 MFA 仍是「已认证但权限不足」⇒ 403，仅 errcode 不同。
             Self::AdminMfaRequired => StatusCode::FORBIDDEN,
+            Self::SamlSignatureInvalid => StatusCode::FORBIDDEN,
+            Self::SamlLogoutInvalid => StatusCode::BAD_REQUEST,
+            Self::SamlAccountConflict => StatusCode::CONFLICT,
+            Self::SamlUserNotFound => StatusCode::NOT_FOUND,
         }
     }
 
@@ -307,6 +327,10 @@ impl MatrixErrorCode {
             "M_FEDPROXY_PATH_NOT_ALLOWED" => Some(Self::FedProxyPathNotAllowed),
             "M_FEDPROXY_CONNECTION_FAILED" => Some(Self::FedProxyConnectionFailed),
             "M_ADMIN_MFA_REQUIRED" => Some(Self::AdminMfaRequired),
+            "M_SAML_SIGNATURE_INVALID" => Some(Self::SamlSignatureInvalid),
+            "M_SAML_LOGOUT_INVALID" => Some(Self::SamlLogoutInvalid),
+            "M_SAML_ACCOUNT_CONFLICT" => Some(Self::SamlAccountConflict),
+            "M_SAML_USER_NOT_FOUND" => Some(Self::SamlUserNotFound),
             _ => None,
         }
     }
@@ -376,6 +400,10 @@ impl<'de> Deserialize<'de> for MatrixErrorCode {
                     "M_CONTENT_SCAN_FAILED",
                     "M_CONTENT_SCAN_DISABLED",
                     "M_UNKNOWN_DEVICE",
+                    "M_SAML_SIGNATURE_INVALID",
+                    "M_SAML_LOGOUT_INVALID",
+                    "M_SAML_ACCOUNT_CONFLICT",
+                    "M_SAML_USER_NOT_FOUND",
                 ],
             )
         })
@@ -434,6 +462,22 @@ mod tests {
         assert_eq!(MatrixErrorCode::FedProxyDestinationDenied.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(MatrixErrorCode::FedProxyPathNotAllowed.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(MatrixErrorCode::FedProxyConnectionFailed.http_status(), StatusCode::BAD_GATEWAY);
+    }
+
+    /// WEB-07/08：SAML 四个专用 errcode 必须可往返，并各带其 HTTP 状态。
+    #[test]
+    fn saml_codes_roundtrip_and_map_status() {
+        for (code, expected, status) in [
+            (MatrixErrorCode::SamlSignatureInvalid, "M_SAML_SIGNATURE_INVALID", StatusCode::FORBIDDEN),
+            (MatrixErrorCode::SamlLogoutInvalid, "M_SAML_LOGOUT_INVALID", StatusCode::BAD_REQUEST),
+            (MatrixErrorCode::SamlAccountConflict, "M_SAML_ACCOUNT_CONFLICT", StatusCode::CONFLICT),
+            (MatrixErrorCode::SamlUserNotFound, "M_SAML_USER_NOT_FOUND", StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(code.as_str(), expected);
+            assert_eq!(MatrixErrorCode::from_str(expected), Some(code));
+            assert_eq!(code.http_status(), status);
+            assert_eq!(serde_json::from_str::<MatrixErrorCode>(&format!("\"{expected}\"")).unwrap(), code);
+        }
     }
 
     /// S3：管理员缺 MFA 的专用 errcode 必须可往返，且与 `M_FORBIDDEN` 同为 403。

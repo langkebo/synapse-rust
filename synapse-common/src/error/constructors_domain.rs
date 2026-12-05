@@ -141,6 +141,46 @@ impl ApiError {
         }
     }
 
+    /// Builds a 403 `M_SAML_SIGNATURE_INVALID` error.
+    pub fn saml_signature_invalid(message: impl Into<String>) -> Self {
+        Self {
+            kind: ApiErrorKind::Forbidden,
+            code: MatrixErrorCode::SamlSignatureInvalid,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
+    /// Builds a 400 `M_SAML_LOGOUT_INVALID` error.
+    pub fn saml_logout_invalid(message: impl Into<String>) -> Self {
+        Self {
+            kind: ApiErrorKind::BadRequest,
+            code: MatrixErrorCode::SamlLogoutInvalid,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
+    /// Builds a 409 `M_SAML_ACCOUNT_CONFLICT` error.
+    pub fn saml_account_conflict(message: impl Into<String>) -> Self {
+        Self {
+            kind: ApiErrorKind::Conflict,
+            code: MatrixErrorCode::SamlAccountConflict,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
+    /// Builds a 404 `M_SAML_USER_NOT_FOUND` error.
+    pub fn saml_user_not_found(message: impl Into<String>) -> Self {
+        Self {
+            kind: ApiErrorKind::NotFound,
+            code: MatrixErrorCode::SamlUserNotFound,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
     /// Builds a 400 `M_CAPTCHA_NEEDED` error.
     pub fn captcha_needed(message: impl Into<String>) -> Self {
         Self {

@@ -75,13 +75,13 @@ struct InfraPhase {
 }
 
 /// Phase 2 output: auth service + core storages needed by domain assemblies.
-struct StoragePhase {
+pub(crate) struct StoragePhase {
     validator: Arc<synapse_common::validation::Validator>,
     token_auth: Arc<dyn TokenAuth>,
-    credential_auth: Arc<dyn CredentialAuth>,
+    pub(crate) credential_auth: Arc<dyn CredentialAuth>,
     room_auth: Arc<dyn RoomAuth>,
     user_storage: Arc<dyn UserStore>,
-    user_service: Arc<UserService>,
+    pub(crate) user_service: Arc<UserService>,
     /// MSC4204: Member storage for profile update notification.
     member_storage: Arc<dyn synapse_storage::membership::MemberStoreApi>,
     device_storage: Arc<dyn synapse_storage::device::DeviceListStoreApi>,
@@ -547,8 +547,8 @@ impl ServiceContainer {
             worker_event_sink,
         )?;
 
-        // SSO — needs pool, config
-        let sso = wiring::SsoServices::new(pool, config);
+        // SSO — needs pool, config (+ the local account seam under `saml-sso`)
+        let sso = wiring::SsoServices::for_storage_phase(pool, config, storage);
 
         // Core — needs infra, auth, server_metrics + the pre-built broadcaster
         let core = wiring::CoreServices::new(

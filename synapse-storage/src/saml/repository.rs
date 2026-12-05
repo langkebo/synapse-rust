@@ -7,6 +7,9 @@ use tracing::{debug, info};
 
 use super::models::*;
 
+mod auth_events;
+mod idp;
+
 /// The `SamlStorage` struct.
 pub struct SamlStorage {
     pool: Arc<sqlx::PgPool>,
@@ -149,7 +152,7 @@ impl SamlStorage {
                 attributes = EXCLUDED.attributes
             RETURNING id, name_id, user_id, issuer, first_seen_ts,
                       last_authenticated_ts, authentication_count AS "authentication_count!",
-                      attributes AS "attributes!"
+                      attributes AS "attributes!", bound_via, bound_ts
             "#,
             &request.name_id,
             &request.user_id,
@@ -165,6 +168,47 @@ impl SamlStorage {
         Ok(row)
     }
 
+    /// Creates or refreshes a mapping that the local user explicitly confirmed
+    /// through the account-binding challenge (`bound_via = 'user_confirm'`).
+    pub async fn confirm_user_mapping(
+        &self,
+        request: CreateSamlUserMappingRequest,
+    ) -> Result<SamlUserMapping, ApiError> {
+        let now = current_timestamp_millis();
+        let attributes_json = serde_json::to_value(&request.attributes).unwrap_or(serde_json::json!({}));
+
+        let row = sqlx::query_as!(
+            SamlUserMapping,
+            r#"
+            INSERT INTO saml_user_mapping (
+                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,
+                authentication_count, attributes, bound_via, bound_ts
+            )
+            VALUES ($1, $2, $3, $4, $4, 1, $5, 'user_confirm', $4)
+            ON CONFLICT (name_id, issuer) DO UPDATE SET
+                last_authenticated_ts = EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,
+                authentication_count = saml_user_mapping.authentication_count + 1,
+                attributes = EXCLUDED.attributes,
+                bound_via = 'user_confirm',
+                bound_ts = EXCLUDED.bound_ts
+            RETURNING id, name_id, user_id, issuer, first_seen_ts,
+                      last_authenticated_ts, authentication_count AS "authentication_count!",
+                      attributes AS "attributes!", bound_via, bound_ts
+            "#,
+            &request.name_id,
+            &request.user_id,
+            &request.issuer,
+            now,
+            &attributes_json
+        )
+        .fetch_one(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to confirm SAML user mapping", e))?;
+
+        info!("Confirmed SAML user binding: {} -> {}", request.name_id, request.user_id);
+        Ok(row)
+    }
+
     /// See [`get_user_mapping_by_name_id`].
     pub async fn get_user_mapping_by_name_id(
         &self,
@@ -173,7 +217,7 @@ impl SamlStorage {
     ) -> Result<Option<SamlUserMapping>, ApiError> {
         let row = sqlx::query_as!(
             SamlUserMapping,
-            r#"SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!" FROM saml_user_mapping WHERE name_id = $1 AND issuer = $2"#,
+            r#"SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!", bound_via, bound_ts FROM saml_user_mapping WHERE name_id = $1 AND issuer = $2"#,
             name_id,
             issuer
         )
@@ -188,7 +232,7 @@ impl SamlStorage {
     pub async fn get_user_mapping_by_user_id(&self, user_id: &str) -> Result<Option<SamlUserMapping>, ApiError> {
         let row = sqlx::query_as!(
             SamlUserMapping,
-            r#"SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!" FROM saml_user_mapping WHERE user_id = $1"#,
+            r#"SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!", bound_via, bound_ts FROM saml_user_mapping WHERE user_id = $1"#,
             user_id
         )
         .fetch_optional(&*self.pool)
@@ -220,7 +264,7 @@ impl SamlStorage {
             sqlx::query_as!(
                 SamlUserMapping,
                 r#"
-                SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!" FROM saml_user_mapping
+                SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!", bound_via, bound_ts FROM saml_user_mapping
                 WHERE name_id > $1
                 ORDER BY name_id ASC, issuer ASC
                 LIMIT $2
@@ -234,7 +278,7 @@ impl SamlStorage {
             sqlx::query_as!(
                 SamlUserMapping,
                 r#"
-                SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!" FROM saml_user_mapping
+                SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!", bound_via, bound_ts FROM saml_user_mapping
                 ORDER BY name_id ASC, issuer ASC
                 LIMIT $1
                 "#,
@@ -259,7 +303,7 @@ impl SamlStorage {
         let row = sqlx::query_as!(
             SamlUserMapping,
             r#"
-            SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!" FROM saml_user_mapping
+            SELECT id, name_id, user_id, issuer, first_seen_ts, last_authenticated_ts, authentication_count AS "authentication_count!", attributes AS "attributes!", bound_via, bound_ts FROM saml_user_mapping
             WHERE name_id = $1
             ORDER BY first_seen_ts ASC, issuer ASC
             LIMIT 1
@@ -296,11 +340,13 @@ impl SamlStorage {
             SamlUserMapping,
             r#"
             UPDATE saml_user_mapping
-            SET user_id = $1, attributes = $2
+            SET user_id = $1, attributes = $2,
+                bound_via = 'admin',
+                bound_ts = EXTRACT(EPOCH FROM NOW())::BIGINT * 1000
             WHERE name_id = $3 AND issuer = $4
             RETURNING id, name_id, user_id, issuer, first_seen_ts,
                       last_authenticated_ts, authentication_count AS "authentication_count!",
-                      attributes AS "attributes!"
+                      attributes AS "attributes!", bound_via, bound_ts
             "#,
             target_user_id,
             &target_attributes,
@@ -317,6 +363,138 @@ impl SamlStorage {
         Ok(row)
     }
 
+    /// Create or replace the active account-binding challenge for
+    /// `(user_id, issuer)`, storing only the token hash.
+    pub async fn upsert_pending_binding(
+        &self,
+        token_hash: &str,
+        user_id: &str,
+        name_id: &str,
+        issuer: &str,
+        device_id: Option<&str>,
+        expires_at: i64,
+    ) -> Result<SamlPendingBinding, ApiError> {
+        let now = current_timestamp_millis();
+        let row = sqlx::query_as!(
+            SamlPendingBinding,
+            r#"
+            INSERT INTO saml_pending_bindings (
+                token_hash, user_id, name_id, issuer, device_id, created_ts, expires_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (user_id, issuer) WHERE consumed_at IS NULL DO UPDATE SET
+                token_hash = EXCLUDED.token_hash,
+                created_ts = EXCLUDED.created_ts,
+                expires_at = EXCLUDED.expires_at
+            RETURNING id, token_hash, user_id, name_id, issuer, device_id,
+                      created_ts, expires_at, consumed_at
+            "#,
+            token_hash,
+            user_id,
+            name_id,
+            issuer,
+            device_id,
+            now,
+            expires_at
+        )
+        .fetch_one(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to upsert SAML pending binding", e))?;
+
+        Ok(row)
+    }
+
+    /// Look up an unconsumed, unexpired binding challenge by token hash.
+    pub async fn get_active_pending_binding(&self, token_hash: &str) -> Result<Option<SamlPendingBinding>, ApiError> {
+        let now = current_timestamp_millis();
+        let row = sqlx::query_as!(
+            SamlPendingBinding,
+            r#"
+            SELECT id, token_hash, user_id, name_id, issuer, device_id,
+                   created_ts, expires_at, consumed_at
+            FROM saml_pending_bindings
+            WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
+            "#,
+            token_hash,
+            now
+        )
+        .fetch_optional(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to get SAML pending binding", e))?;
+
+        Ok(row)
+    }
+
+    /// Atomically consume a binding challenge and establish the mapping.
+    ///
+    /// Returns `Ok(None)` when the token is unknown, already consumed, or
+    /// expired. Returns [`ApiError::saml_account_conflict`] — after rolling the
+    /// transaction back, so the token stays unused — when `(name_id, issuer)`
+    /// is already mapped to a different local account.
+    pub async fn consume_pending_binding(&self, token_hash: &str) -> Result<Option<SamlPendingBinding>, ApiError> {
+        let now = current_timestamp_millis();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to begin binding transaction", e))?;
+
+        let Some(binding) = sqlx::query_as!(
+            SamlPendingBinding,
+            r#"
+            UPDATE saml_pending_bindings
+            SET consumed_at = $2
+            WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
+            RETURNING id, token_hash, user_id, name_id, issuer, device_id,
+                      created_ts, expires_at, consumed_at
+            "#,
+            token_hash,
+            now
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to consume SAML pending binding", e))?
+        else {
+            return Ok(None);
+        };
+
+        sqlx::query!(
+            r#"
+            INSERT INTO saml_user_mapping (
+                name_id, user_id, issuer, first_seen_ts, last_authenticated_ts,
+                authentication_count, attributes, bound_via, bound_ts
+            )
+            VALUES ($1, $2, $3, $4, $4, 1, '{}'::jsonb, 'user_confirm', $4)
+            ON CONFLICT (name_id, issuer) DO NOTHING
+            "#,
+            &binding.name_id,
+            &binding.user_id,
+            &binding.issuer,
+            now
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to create SAML user mapping", e))?;
+
+        let mapped_user_id = sqlx::query_scalar!(
+            r#"SELECT user_id FROM saml_user_mapping WHERE name_id = $1 AND issuer = $2 FOR UPDATE"#,
+            &binding.name_id,
+            &binding.issuer
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to lock SAML user mapping", e))?;
+
+        if mapped_user_id != binding.user_id {
+            tx.rollback().await.ok();
+            return Err(ApiError::saml_account_conflict("This identity is already bound to a different local account"));
+        }
+
+        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit binding transaction", e))?;
+
+        Ok(Some(binding))
+    }
+
     /// Delete every mapping row matching `name_id` (across any issuer).
     ///
     /// Returns the number of rows removed.
@@ -329,273 +507,6 @@ impl SamlStorage {
         let count = result.rows_affected();
         if count > 0 {
             info!("Deleted {} SAML user mapping rows for name_id {}", count, name_id);
-        }
-        Ok(count)
-    }
-
-    /// See [`create_identity_provider`].
-    pub async fn create_identity_provider(
-        &self,
-        request: CreateSamlIdentityProviderRequest,
-    ) -> Result<SamlIdentityProvider, ApiError> {
-        let now = current_timestamp_millis();
-        let attribute_mapping = request.attribute_mapping.unwrap_or(serde_json::json!({}));
-
-        let row = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"
-            INSERT INTO saml_identity_providers (
-                entity_id, display_name, description, metadata_url, metadata_xml,
-                is_enabled, priority, attribute_mapping, created_ts, updated_ts
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-            ON CONFLICT (entity_id) DO UPDATE SET
-                display_name = EXCLUDED.display_name,
-                description = EXCLUDED.description,
-                metadata_url = EXCLUDED.metadata_url,
-                metadata_xml = EXCLUDED.metadata_xml,
-                is_enabled = EXCLUDED.is_enabled,
-                priority = EXCLUDED.priority,
-                attribute_mapping = EXCLUDED.attribute_mapping,
-                updated_ts = (EXTRACT(EPOCH FROM NOW())::BIGINT * 1000)
-            RETURNING id, entity_id, display_name, description, metadata_url, metadata_xml,
-                      is_enabled AS "is_enabled!", priority AS "priority!",
-                      attribute_mapping AS "attribute_mapping!", created_ts, updated_ts,
-                      last_metadata_refresh_at AS last_metadata_refresh_ts,
-                      metadata_valid_until_at AS metadata_valid_until
-            "#,
-            &request.entity_id,
-            request.display_name.as_deref(),
-            request.description.as_deref(),
-            request.metadata_url.as_deref(),
-            request.metadata_xml.as_deref(),
-            request.enabled.unwrap_or(true),
-            request.priority.unwrap_or(100),
-            &attribute_mapping,
-            now
-        )
-        .fetch_one(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to create SAML IdP", e))?;
-
-        info!("Created/updated SAML identity provider: {}", request.entity_id);
-        Ok(row)
-    }
-
-    /// See [`get_identity_provider`].
-    pub async fn get_identity_provider(&self, entity_id: &str) -> Result<Option<SamlIdentityProvider>, ApiError> {
-        let row = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers WHERE entity_id = $1"#,
-            entity_id
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get SAML IdP", e))?;
-
-        Ok(row)
-    }
-
-    /// See [`get_all_identity_providers`].
-    pub async fn get_all_identity_providers(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers ORDER BY priority ASC"#
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get SAML IdPs", e))?;
-
-        Ok(rows)
-    }
-
-    /// See [`get_enabled_identity_providers`].
-    pub async fn get_enabled_identity_providers(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers WHERE is_enabled = true ORDER BY priority ASC"#
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get enabled SAML IdPs", e))?;
-
-        Ok(rows)
-    }
-
-    /// See [`update_idp_metadata`].
-    pub async fn update_idp_metadata(
-        &self,
-        entity_id: &str,
-        metadata_xml: &str,
-        valid_until: Option<i64>,
-    ) -> Result<(), ApiError> {
-        let now = current_timestamp_millis();
-        sqlx::query!(
-            r#"
-            UPDATE saml_identity_providers
-            SET metadata_xml = $1,
-                last_metadata_refresh_at = $4,
-                metadata_valid_until_at = $2,
-                updated_ts = $4
-            WHERE entity_id = $3
-            "#,
-            metadata_xml,
-            valid_until,
-            entity_id,
-            now
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to update IdP metadata", e))?;
-
-        debug!("Updated SAML IdP metadata: {}", entity_id);
-        Ok(())
-    }
-
-    /// See [`delete_identity_provider`].
-    pub async fn delete_identity_provider(&self, entity_id: &str) -> Result<(), ApiError> {
-        sqlx::query!("DELETE FROM saml_identity_providers WHERE entity_id = $1", entity_id)
-            .execute(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete SAML IdP", e))?;
-
-        info!("Deleted SAML identity provider: {}", entity_id);
-        Ok(())
-    }
-
-    /// See [`create_auth_event`].
-    pub async fn create_auth_event(&self, request: CreateSamlAuthEventRequest) -> Result<SamlAuthEvent, ApiError> {
-        let now = current_timestamp_millis();
-        let attributes_json = serde_json::to_value(&request.attributes).unwrap_or(serde_json::json!({}));
-
-        let row = sqlx::query_as!(
-            SamlAuthEvent,
-            r#"
-            INSERT INTO saml_auth_events (
-                session_id, user_id, name_id, issuer, event_type, status,
-                error_message, ip_address, user_agent, request_id, attributes, created_ts
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-            RETURNING id, session_id, user_id, name_id, issuer, event_type, status,
-                      error_message, ip_address, user_agent, request_id,
-                      attributes AS "attributes!", created_ts
-            "#,
-            request.session_id.as_deref(),
-            request.user_id.as_deref(),
-            request.name_id.as_deref(),
-            request.issuer.as_deref(),
-            &request.event_type,
-            &request.status,
-            request.error_message.as_deref(),
-            request.ip_address.as_deref(),
-            request.user_agent.as_deref(),
-            request.request_id.as_deref(),
-            &attributes_json,
-            now
-        )
-        .fetch_one(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to create SAML auth event", e))?;
-
-        debug!("Created SAML auth event: {} - {}", request.event_type, request.status);
-        Ok(row)
-    }
-
-    /// See [`get_auth_events_by_user`].
-    pub async fn get_auth_events_by_user(&self, user_id: &str, limit: i64) -> Result<Vec<SamlAuthEvent>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlAuthEvent,
-            r#"
-            SELECT id, session_id, user_id, name_id, issuer, event_type, status, error_message, ip_address, user_agent, request_id, attributes AS "attributes!", created_ts FROM saml_auth_events
-            WHERE user_id = $1
-            ORDER BY created_ts DESC, id DESC
-            LIMIT $2
-            "#,
-            user_id,
-            limit
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get auth events", e))?;
-
-        Ok(rows)
-    }
-
-    /// See [`create_logout_request`].
-    pub async fn create_logout_request(
-        &self,
-        request: CreateSamlLogoutRequestRequest,
-    ) -> Result<SamlLogoutRequest, ApiError> {
-        let now = current_timestamp_millis();
-        let row = sqlx::query_as!(
-            SamlLogoutRequest,
-            r#"
-            INSERT INTO saml_logout_requests (
-                request_id, session_id, user_id, name_id, issuer, reason, status, created_ts
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
-            RETURNING id, request_id, session_id, user_id, name_id, issuer, reason,
-                      status AS "status!", created_ts, processed_at AS processed_ts
-            "#,
-            &request.request_id,
-            request.session_id.as_deref(),
-            request.user_id.as_deref(),
-            request.name_id.as_deref(),
-            request.issuer.as_deref(),
-            request.reason.as_deref(),
-            now
-        )
-        .fetch_one(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to create logout request", e))?;
-
-        info!("Created SAML logout request: {}", request.request_id);
-        Ok(row)
-    }
-
-    /// See [`get_logout_request`].
-    pub async fn get_logout_request(&self, request_id: &str) -> Result<Option<SamlLogoutRequest>, ApiError> {
-        let row = sqlx::query_as!(
-            SamlLogoutRequest,
-            r#"SELECT id, request_id, session_id, user_id, name_id, issuer, reason, status AS "status!", created_ts, processed_at AS processed_ts FROM saml_logout_requests WHERE request_id = $1"#,
-            request_id
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get logout request", e))?;
-
-        Ok(row)
-    }
-
-    /// See [`process_logout_request`].
-    pub async fn process_logout_request(&self, request_id: &str) -> Result<(), ApiError> {
-        let now_ts = current_timestamp_millis();
-        sqlx::query!(
-            "UPDATE saml_logout_requests SET status = 'processed', processed_at = $2 WHERE request_id = $1",
-            request_id,
-            now_ts
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to process logout request", e))?;
-
-        info!("Processed SAML logout request: {}", request_id);
-        Ok(())
-    }
-
-    /// See [`cleanup_old_auth_events`].
-    pub async fn cleanup_old_auth_events(&self, days: i64) -> Result<u64, ApiError> {
-        let result = sqlx::query!(
-            "DELETE FROM saml_auth_events WHERE created_ts < (EXTRACT(EPOCH FROM NOW())::BIGINT * 1000) - $1::BIGINT * 86400000",
-            days
-        )
-            .execute(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to cleanup auth events", e))?;
-
-        let count = result.rows_affected();
-        if count > 0 {
-            info!("Cleaned up {} old SAML auth events", count);
         }
         Ok(count)
     }
