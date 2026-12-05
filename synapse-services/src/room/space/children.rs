@@ -119,6 +119,115 @@ impl SpaceService {
             .map_err(|e| ApiError::internal_with_cause("Failed to get space children", e))
     }
 
+    /// BUS-10: after a room upgrade, re-point every parent space's
+    /// `m.space.child` entry from the tombstoned room to its replacement.
+    ///
+    /// Parent spaces are discovered through their child rows, so a space that
+    /// listed the old room gets the new room in the same slot. Best-effort per
+    /// parent: the upgrade has already succeeded, so a parent the caller cannot
+    /// write to (or a storage failure) is logged and skipped rather than
+    /// failing the request. Returns the number of parents re-pointed.
+    pub async fn repoint_child_references(&self, old_room_id: &str, new_room_id: &str, user_id: &str) -> usize {
+        let parents = match self.space_storage.get_child_spaces(old_room_id).await {
+            Ok(parents) => parents,
+            Err(error) => {
+                warn!(%old_room_id, %error, "Failed to list spaces containing the upgraded room");
+                return 0;
+            }
+        };
+
+        let mut repointed = 0;
+        for parent in parents {
+            if let Err(error) = self.ensure_space_creator_access(&parent.space_id, user_id).await {
+                warn!(
+                    space_id = %parent.space_id,
+                    %old_room_id,
+                    %error,
+                    "Skipping space child re-point: no write access to the parent space"
+                );
+                continue;
+            }
+
+            // The replacement room lives on this server, so route through the
+            // new room's own server rather than reusing the old `via` list
+            // (which may only name servers that can reach the tombstoned room).
+            let new_server =
+                new_room_id.rsplit_once(':').map(|(_, server)| server).unwrap_or(self.server_name.as_str()).to_string();
+
+            let request = AddChildRequest {
+                space_id: parent.space_id.clone(),
+                room_id: new_room_id.to_string(),
+                sender: user_id.to_string(),
+                is_suggested: parent.is_suggested,
+                via_servers: vec![new_server.clone()],
+            };
+            if let Err(error) = self.space_storage.add_child(request).await {
+                warn!(
+                    space_id = %parent.space_id,
+                    %old_room_id,
+                    %new_room_id,
+                    %error,
+                    "Failed to bind the replacement room as a space child"
+                );
+                continue;
+            }
+            if let Err(error) = self.space_storage.remove_child(&parent.space_id, old_room_id).await {
+                warn!(
+                    space_id = %parent.space_id,
+                    %old_room_id,
+                    %error,
+                    "Failed to drop the stale space child row for the tombstoned room"
+                );
+            }
+            if let Err(error) = self.space_storage.update_space_summary(&parent.space_id).await {
+                warn!(space_id = %parent.space_id, %error, "Failed to update space summary after re-point");
+            }
+
+            let add_event_id = format!("${}:{}", uuid::Uuid::new_v4(), self.server_name);
+            let add_content = json!({
+                "room_id": new_room_id,
+                "via": [new_server],
+                "suggested": parent.is_suggested,
+            });
+            if let Err(error) = self
+                .space_storage
+                .add_space_event(
+                    &add_event_id,
+                    &parent.space_id,
+                    "m.space.child",
+                    user_id,
+                    add_content,
+                    Some(new_room_id),
+                )
+                .await
+            {
+                warn!(space_id = %parent.space_id, %new_room_id, %error, "Failed to add replacement space child event");
+            }
+
+            // Per the spec a child is removed by sending empty content under the
+            // old room's state key.
+            let remove_event_id = format!("${}:{}", uuid::Uuid::new_v4(), self.server_name);
+            if let Err(error) = self
+                .space_storage
+                .add_space_event(
+                    &remove_event_id,
+                    &parent.space_id,
+                    "m.space.child",
+                    user_id,
+                    json!({}),
+                    Some(old_room_id),
+                )
+                .await
+            {
+                warn!(space_id = %parent.space_id, %old_room_id, %error, "Failed to remove old space child event");
+            }
+
+            repointed += 1;
+        }
+
+        repointed
+    }
+
     /// See [`get_space_children_paginated`].
     #[instrument(skip(self))]
     pub async fn get_space_children_paginated(

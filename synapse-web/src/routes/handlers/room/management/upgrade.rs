@@ -32,6 +32,12 @@ pub(crate) async fn upgrade_room(
     let new_room_id =
         ctx.room_service.upgrade_room(&room_id, &body.new_version, &auth_user.user_id, additional_creators).await?;
 
+    // BUS-10: parent spaces that listed the old room keep pointing at the
+    // tombstone unless their `m.space.child` is re-pointed to the replacement.
+    // Best-effort: a space the caller cannot write to must not fail an upgrade
+    // that already committed.
+    ctx.space_service.repoint_child_references(&room_id, &new_room_id, &auth_user.user_id).await;
+
     Ok(Json(UpgradeRoomResponse { replacement_room: new_room_id }))
 }
 

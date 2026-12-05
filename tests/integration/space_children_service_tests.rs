@@ -283,3 +283,77 @@ async fn get_space_children_paginated_walks_pages_without_overlap() {
         svc.get_space_children_paginated(&space_id, 2, Some(last2.added_ts), Some(last2.id)).await.expect("page3");
     assert_eq!(page3.len(), 1, "page 3 should have the last remaining child");
 }
+
+/// BUS-10: an upgrade must not leave a parent space pointing at the tombstoned
+/// room. Re-pointing replaces the child row and preserves its `suggested` flag.
+#[tokio::test]
+async fn repoint_child_references_moves_link_to_replacement_room() {
+    let pool = require_test_pool().await;
+    let svc = build_service(&pool);
+
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let space_room = format!("!space_{suffix}:localhost");
+    let old_room = format!("!old_{suffix}:localhost");
+    let new_room = format!("!new_{suffix}:localhost");
+    let creator = format!("@creator_{suffix}:localhost");
+
+    seed_room_with_creator(&pool, &space_room, &creator).await;
+    seed_room_with_creator(&pool, &old_room, &creator).await;
+    seed_room_with_creator(&pool, &new_room, &creator).await;
+    let space_id = seed_space(&pool, &space_room, &creator).await;
+
+    svc.add_child(AddChildRequest {
+        space_id: space_id.clone(),
+        room_id: old_room.clone(),
+        sender: creator.clone(),
+        is_suggested: true,
+        via_servers: vec!["localhost".to_string()],
+    })
+    .await
+    .expect("add_child");
+
+    let repointed = svc.repoint_child_references(&old_room, &new_room, &creator).await;
+    assert_eq!(repointed, 1, "the single parent space must be re-pointed");
+
+    let listed = svc.get_space_children(&space_id).await.expect("get_space_children");
+    assert_eq!(listed.len(), 1, "the tombstoned child must be replaced, not duplicated");
+    assert_eq!(listed[0].room_id, new_room);
+    assert!(listed[0].is_suggested, "suggested flag must survive the re-point");
+}
+
+/// BUS-10: re-pointing is best-effort — a caller without write access to the
+/// parent space must leave the existing child untouched.
+#[tokio::test]
+async fn repoint_child_references_skips_spaces_without_write_access() {
+    let pool = require_test_pool().await;
+    let svc = build_service(&pool);
+
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let space_room = format!("!space_{suffix}:localhost");
+    let old_room = format!("!old_{suffix}:localhost");
+    let new_room = format!("!new_{suffix}:localhost");
+    let creator = format!("@creator_{suffix}:localhost");
+    let attacker = format!("@attacker_{suffix}:localhost");
+
+    seed_room_with_creator(&pool, &space_room, &creator).await;
+    seed_room_with_creator(&pool, &old_room, &creator).await;
+    seed_room_with_creator(&pool, &new_room, &creator).await;
+    let space_id = seed_space(&pool, &space_room, &creator).await;
+
+    svc.add_child(AddChildRequest {
+        space_id: space_id.clone(),
+        room_id: old_room.clone(),
+        sender: creator.clone(),
+        is_suggested: false,
+        via_servers: vec!["localhost".to_string()],
+    })
+    .await
+    .expect("add_child");
+
+    let repointed = svc.repoint_child_references(&old_room, &new_room, &attacker).await;
+    assert_eq!(repointed, 0, "a non-creator must not be able to re-point the space");
+
+    let listed = svc.get_space_children(&space_id).await.expect("get_space_children");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].room_id, old_room, "rejected re-point must not mutate the space");
+}
