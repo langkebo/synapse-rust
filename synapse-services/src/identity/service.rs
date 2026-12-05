@@ -15,6 +15,25 @@ pub struct IdentityService {
     test_base_url: Option<String>,
 }
 
+/// 取出 `id_server` 的主机部分（去掉 `:port`），**去掉** IPv6 的方括号。
+///
+/// `[::1]:8443` 里的冒号在方括号内，不能按第一个 `:` 切；剥括号后剩下的
+/// `::1` 必须原样交给 `IpAddr::parse`（带括号会解析失败并被当成域名去查 DNS）。
+fn host_of(id_server: &str) -> &str {
+    if let Some(rest) = id_server.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((host, _)) => host,
+            None => rest,
+        };
+    }
+    // 裸 IPv6 文本（无方括号，如 `::1`、`::ffff:127.0.0.1`）本身含冒号，
+    // 按 `:` 切会得到空串并把地址漏掉 —— 先整体试一次 IP 解析。
+    if id_server.parse::<std::net::IpAddr>().is_ok() {
+        return id_server;
+    }
+    id_server.split(':').next().unwrap_or("")
+}
+
 impl IdentityService {
     /// See [`new`].
     pub fn new(storage: IdentityStorage, trusted_servers: Vec<String>) -> Self {
@@ -52,11 +71,25 @@ impl IdentityService {
     /// W5 test-utils 接缝：SSRF 校验门。
     /// 注入 test_base_url 时跳过（mock server 是 127.0.0.1:port，本来就会被拒）；
     /// 生产路径必须走完整校验。
+    ///
+    /// 校验分两层，与 [`resolve_host_checked`] 的分工一致：
+    /// - [`Self::validate_id_server`] 做**同步、离线**的格式 / IP 字面量 / 白名单检查
+    ///   （测试可直接调它，不需要网络）；
+    /// - 这里是**发出请求前**的最后一道：对域名做 DNS 解析并逐个比对黑名单。
+    ///   域名可以指向内网（`id.attacker.org` → `10.0.0.1`），纯字符串检查看不出来，
+    ///   必须在真正连接之前解析一次。
+    ///
+    /// [`resolve_host_checked`]: synapse_common::security::resolve_host_checked
     fn validate_id_server_for_request(&self, id_server: &str) -> ApiResult<()> {
         if self.test_base_url.is_some() {
             return Ok(());
         }
-        self.validate_id_server(id_server)
+        self.validate_id_server(id_server)?;
+
+        let blacklist = synapse_common::security::ssrf_blacklist();
+        synapse_common::security::resolve_host_checked(host_of(id_server), &blacklist)
+            .map_err(|reason| ApiError::bad_request(format!("id_server '{id_server}' rejected: {reason}")))?;
+        Ok(())
     }
 
     /// See [`get_user_three_pids`].
@@ -323,6 +356,16 @@ impl IdentityService {
     }
 
     /// See [`validate_id_server`].
+    ///
+    /// 只做**同步、离线**的检查：格式、IP 字面量是否落在 SSRF 黑名单、白名单成员资格。
+    /// 域名的 DNS 解析（可能是内网地址）放在 [`Self::validate_id_server_for_request`]，
+    /// 因为那一步必须联网、且只在真正发请求前才需要。
+    ///
+    /// 私网判定**复用** [`synapse_common::security::is_ip_in_blacklist`]：原先这里是一串
+    /// `host.starts_with("10.")` / `"192.168."` 前缀匹配，漏了 `172.16.0.0/12`、CGNAT
+    /// (`100.64/10`)、以及 IPv6 与 IPv4-mapped (`::ffff:127.0.0.1`) 形式 —— 与 MED-15
+    /// 修掉的推送网关缺陷是同一种写法。共享实现同时覆盖上述全部网段，并且已对
+    /// `::ffff:` 做解映射。
     pub fn validate_id_server(&self, id_server: &str) -> ApiResult<()> {
         if id_server.is_empty() {
             return Err(ApiError::bad_request("id_server cannot be empty".to_string()));
@@ -336,22 +379,21 @@ impl IdentityService {
             return Err(ApiError::bad_request("id_server has invalid format".to_string()));
         }
 
-        let host = id_server.split(':').next().unwrap_or("");
+        let host = host_of(id_server);
         if host.is_empty() {
             return Err(ApiError::bad_request("id_server has empty hostname".to_string()));
         }
 
-        if host == "localhost"
-            || host.starts_with("127.")
-            || host.starts_with("10.")
-            || host.starts_with("192.168.")
-            || host.starts_with("169.254.")
-        {
+        if host.eq_ignore_ascii_case("localhost") {
             return Err(ApiError::bad_request("id_server must not be a private/local address".to_string()));
         }
 
-        if host.starts_with("0.") || host == "0.0.0.0" {
-            return Err(ApiError::bad_request("id_server must not be a broadcast address".to_string()));
+        // IP 字面量（含 IPv6 与 `::ffff:` 形式）走共享黑名单。`host_of` 已剥掉
+        // `[::1]` 的方括号，这里拿到的就是可直接解析的地址文本。
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            if synapse_common::security::is_ip_in_blacklist(&ip, &synapse_common::security::ssrf_blacklist()) {
+                return Err(ApiError::bad_request("id_server must not be a private/local address".to_string()));
+            }
         }
 
         if !self.trusted_servers.is_empty() && !self.trusted_servers.iter().any(|s| s == id_server) {
@@ -482,6 +524,45 @@ mod tests {
     async fn validate_id_server_rejects_private_192_168() {
         let svc = make_service(vec![]);
         assert!(svc.validate_id_server("192.168.1.1").is_err());
+    }
+
+    /// 回归：原先的私网判定是一串 `host.starts_with("10.")` 前缀匹配，**漏掉了
+    /// `172.16.0.0/12`**（与 MED-15 推送网关同一写法）。改用共享
+    /// `is_ip_in_blacklist` 后必须覆盖到。
+    #[tokio::test]
+    async fn validate_id_server_rejects_private_172_16_over_12() {
+        let svc = make_service(vec![]);
+        assert!(svc.validate_id_server("172.16.0.1").is_err(), "172.16.0.1 在 172.16/12 内");
+        assert!(svc.validate_id_server("172.31.255.254").is_err(), "172.31.255.254 是 /12 上界");
+        // `172.32.0.1` 在 /12 之外，属公网地址，不应被私网规则拒绝。
+        // （白名单为空 ⇒ 不做成员检查，因此这里是 Ok。）
+        assert!(svc.validate_id_server("172.32.0.1").is_ok());
+    }
+
+    /// 回归：CGNAT (`100.64.0.0/10`) 同样不在原先的前缀列表里，但共享黑名单包含它。
+    #[tokio::test]
+    async fn validate_id_server_rejects_cgnat() {
+        let svc = make_service(vec![]);
+        assert!(svc.validate_id_server("100.64.0.1").is_err());
+    }
+
+    /// 回归：IPv4-mapped IPv6（`::ffff:127.0.0.1`）在旧实现里既不是 `127.` 前缀
+    /// 也不是任何已知形式，会被当成普通域名放过。共享黑名单做了 unmap。
+    #[tokio::test]
+    async fn validate_id_server_rejects_ipv4_mapped_ipv6() {
+        let svc = make_service(vec![]);
+        assert!(svc.validate_id_server("::ffff:127.0.0.1").is_err(), "mapped loopback 必须拒绝");
+        assert!(svc.validate_id_server("::ffff:10.0.0.1").is_err(), "mapped private 必须拒绝");
+    }
+
+    /// 回归：IPv6 字面量带方括号 + 端口时，`host_of` 必须正确剥出地址本体，
+    /// 否则 `[::1]:8443` 会被当成域名去解析（旧实现按第一个 `:` 切，得到 "["）。
+    #[tokio::test]
+    async fn validate_id_server_rejects_bracketed_ipv6_loopback() {
+        let svc = make_service(vec![]);
+        assert!(svc.validate_id_server("[::1]").is_err());
+        assert!(svc.validate_id_server("[::1]:8443").is_err());
+        assert!(svc.validate_id_server("::1").is_err());
     }
 
     #[tokio::test]
