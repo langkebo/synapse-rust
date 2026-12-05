@@ -490,23 +490,6 @@ impl BeaconStorage {
         }
     }
 
-    /// See [`cleanup_expired_beacons`].
-    pub async fn cleanup_expired_beacons(&self) -> Result<u64, sqlx::Error> {
-        let now = current_timestamp_millis();
-
-        let result = sqlx::query!(
-            r#"
-            DELETE FROM beacon_info
-            WHERE expires_at IS NOT NULL AND expires_at < $1
-            "#,
-            now,
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(result.rows_affected())
-    }
-
     /// See [`get_room_beacons`].
     pub async fn get_room_beacons(
         &self,
@@ -557,6 +540,11 @@ impl BeaconStorage {
         Ok(result)
     }
 }
+
+mod cleanup;
+
+#[cfg(test)]
+mod fk_tests;
 
 #[cfg(test)]
 mod tests {

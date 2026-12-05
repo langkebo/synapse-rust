@@ -6,6 +6,8 @@
 
 #[cfg(test)]
 mod db_tests;
+#[cfg(test)]
+mod fk_tests;
 mod models;
 mod storage;
 #[cfg(test)]
