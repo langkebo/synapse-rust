@@ -3,6 +3,10 @@ use sqlx::{Pool, Postgres};
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+/// STO-30: 房间事件分批删除的单批行数。取值权衡：太小导致轮次过多（每批一次往返），
+/// 太大则单事务持锁时间与 WAL 峰值回升。1 万行在千兆级行宽下约数 MB WAL。
+const DELETE_ROOM_EVENTS_BATCH: i64 = 10_000;
+
 impl EventStorage {
     /// See [`new`].
     pub fn new(pool: &Arc<Pool<Postgres>>, server_name: String) -> Self {
@@ -19,7 +23,10 @@ impl EventStorage {
             r#"
             SELECT event_id, room_id, sender as user_id, event_type, content, state_key,
                    COALESCE(depth, 0) AS "depth!", origin_server_ts,
-                   origin_server_ts AS "processed_ts",
+                   -- STO-28: `processed_ts` 原先被固定映射为 `origin_server_ts`，`processed_at`
+                   -- 这列从来没被读过——所有读侧看到的"处理时间"其实等于发送时间。
+                   -- 改读真实列，未写入时（NULL）仍兜底为 `origin_server_ts`。
+                   COALESCE(processed_at, origin_server_ts) AS "processed_ts!",
                    COALESCE(not_before, 0) AS "not_before!", status,
                    COALESCE(origin, 'self') AS "origin!", stream_ordering, redacts, unsigned
             FROM events WHERE event_id = $1
@@ -236,16 +243,31 @@ impl EventStorage {
     }
 
     /// See [`delete_room_events`].
+    ///
+    /// STO-30: 原先是一条 `DELETE ... WHERE room_id = $1`——单个大房间会把整表该房的
+    /// 行一次性锁住，事务持续到删完，WAL 峰值与锁等待都无上限。改为**分批删除**
+    /// （每批 `DELETE_ROOM_EVENTS_BATCH` 行，走 ctid 子查询避免全表扫描排序），
+    /// 循环到该房间没有剩余行为止。语义不变（仍是"删完这个房间的事件"）。
     pub async fn delete_room_events(&self, room_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!(
-            r"
-            DELETE FROM events WHERE room_id = $1
-            ",
-            room_id,
-        )
-        .execute(&*self.pool)
-        .await?;
-        Ok(())
+        loop {
+            let deleted = sqlx::query!(
+                r"
+                DELETE FROM events
+                WHERE ctid = ANY(ARRAY(
+                    SELECT ctid FROM events WHERE room_id = $1 LIMIT $2
+                ))
+                ",
+                room_id,
+                DELETE_ROOM_EVENTS_BATCH,
+            )
+            .execute(&*self.pool)
+            .await?
+            .rows_affected();
+
+            if deleted == 0 {
+                return Ok(());
+            }
+        }
     }
 
     // -----------------------------------------------------------------------

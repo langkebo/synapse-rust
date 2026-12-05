@@ -68,7 +68,7 @@ pub use writer::EventWriter;
 pub const ROOM_EVENT_COLS: &str = "\
     event_id, room_id, COALESCE(user_id, sender) as user_id, event_type, content, state_key, \
     COALESCE(depth, 0) as depth, COALESCE(origin_server_ts, 0) as origin_server_ts, \
-    COALESCE(origin_server_ts, 0) as processed_at, COALESCE(not_before, 0) as not_before, \
+    COALESCE(processed_at, origin_server_ts, 0) as processed_at, COALESCE(not_before, 0) as not_before, \
     status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') as origin, \
     stream_ordering, redacts, unsigned";
 

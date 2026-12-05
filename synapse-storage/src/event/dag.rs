@@ -5,6 +5,10 @@ use std::collections::HashSet;
 use super::models::PersistedGraphFields;
 use super::EventStorage;
 
+/// STO-32: `/get_missing_events` 递归回溯的最大深度。Matrix DAG 深度与房间历史
+/// 长度同阶，正常同步的缺口远小于此值；超限即停止回溯（宁可少返回，也不物化整个闭包）。
+const MISSING_EVENTS_MAX_DEPTH: i32 = 1_000;
+
 impl EventStorage {
     /// Batch-check which event IDs exist locally.  Returns the subset of
     /// `event_ids` that are **missing** from the `events` table.  Used by
@@ -63,18 +67,24 @@ impl EventStorage {
         // ⇒ 按 R4 断言非空。
         let collected: Vec<String> = sqlx::query_scalar!(
             r#"
+            -- STO-32: 递归项加**深度上限**与**行数上限**。之前只有在最外层
+            -- `LIMIT $3`——递归 CTE 会先把可达子图整个算完再截断，深 DAG（或
+            -- 恶意构造的长链）会把整个闭包物化进内存。现在递归到
+            -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，
+            -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。
             WITH RECURSIVE dag_walk AS (
-                SELECT ee.prev_event_id AS event_id
+                SELECT ee.prev_event_id AS event_id, 0 AS depth
                 FROM event_edges ee
                 WHERE ee.event_id = ANY($1)
                   AND ee.prev_event_id <> ALL($2)
 
                 UNION
 
-                SELECT ee.prev_event_id
+                SELECT ee.prev_event_id, dw.depth + 1
                 FROM event_edges ee
                 INNER JOIN dag_walk dw ON ee.event_id = dw.event_id
                 WHERE ee.prev_event_id <> ALL($2)
+                  AND dw.depth < $4
             )
             SELECT DISTINCT event_id AS "event_id!" FROM dag_walk
             WHERE event_id <> ALL($1)
@@ -82,7 +92,8 @@ impl EventStorage {
             "#,
             latest_events,
             earliest_events,
-            limit
+            limit,
+            MISSING_EVENTS_MAX_DEPTH
         )
         .fetch_all(&*self.pool)
         .await?;

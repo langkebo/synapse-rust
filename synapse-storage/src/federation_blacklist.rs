@@ -6,6 +6,7 @@ use synapse_common::error::ApiError;
 use tracing::info;
 
 mod config;
+mod entries;
 
 /// The `FederationBlacklistCursor` struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,229 +224,21 @@ impl FederationBlacklistStorage {
         Self { pool: pool.clone() }
     }
 
-    /// See [`add_to_blacklist`].
-    pub async fn add_to_blacklist(&self, request: AddBlacklistRequest) -> Result<FederationBlacklist, ApiError> {
-        let now = current_timestamp_millis();
-        let metadata = request.metadata.unwrap_or(serde_json::json!({}));
-
-        let row = sqlx::query_as!(
-            FederationBlacklist,
-            r#"
-            INSERT INTO federation_blacklist (
-                server_name, block_type, reason, blocked_by, added_by, added_ts, created_ts, updated_ts, expires_at, is_enabled, metadata
-            )
-            VALUES ($1, $2, $3, $4, $4, $5, $5, $5, $6, true, $7)
-            ON CONFLICT (server_name) DO UPDATE SET
-                block_type = $2,
-                reason = $3,
-                blocked_by = $4,
-                updated_ts = $5,
-                expires_at = $6,
-                is_enabled = true,
-                metadata = $7
-            RETURNING id, server_name, block_type,
-                      reason, COALESCE(blocked_by, 'system') AS "blocked_by!",
-                      COALESCE(created_ts, added_ts) AS created_ts,
-                      COALESCE(updated_ts, added_ts) AS updated_ts,
-                      expires_at, is_enabled, metadata
-            "#,
-            &request.server_name,
-            &request.block_type,
-            request.reason.as_deref(),
-            &request.blocked_by,
-            now,
-            request.expires_at,
-            &metadata
-        )
-        .fetch_one(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to add to blacklist", e))?;
-
-        info!("Added server {} to blacklist", request.server_name);
-        Ok(row)
-    }
-
-    /// See [`remove_from_blacklist`].
-    pub async fn remove_from_blacklist(&self, server_name: &str, performed_by: &str) -> Result<(), ApiError> {
-        let now = current_timestamp_millis();
-
-        sqlx::query!(
-            r#"
-            UPDATE federation_blacklist
-            SET is_enabled = false, updated_ts = $1
-            WHERE server_name = $2 AND is_enabled = true
-            "#,
-            now,
-            server_name
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to remove from blacklist", e))?;
-
-        self.create_log(CreateLogRequest {
-            server_name: server_name.to_string(),
-            action: "remove".to_string(),
-            old_status: Some("active".to_string()),
-            new_status: Some("inactive".to_string()),
-            reason: None,
-            performed_by: performed_by.to_string(),
-            ip_address: None,
-            user_agent: None,
-            metadata: None,
-        })
-        .await?;
-
-        info!("Removed server {} from blacklist", server_name);
-        Ok(())
-    }
-
-    /// See [`get_blacklist_entry`].
-    pub async fn get_blacklist_entry(&self, server_name: &str) -> Result<Option<FederationBlacklist>, ApiError> {
-        let row = sqlx::query_as!(
-            FederationBlacklist,
-            r#"
-            SELECT
-                id,
-                server_name,
-                block_type,
-                reason,
-                COALESCE(added_by, 'system') AS "blocked_by!",
-                COALESCE(created_ts, added_ts) AS created_ts,
-                COALESCE(updated_ts, added_ts) AS updated_ts,
-                expires_at,
-                is_enabled,
-                metadata
-            FROM federation_blacklist
-            WHERE server_name = $1
-            "#,
-            server_name
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get blacklist entry", e))?;
-
-        Ok(row)
-    }
-
-    /// See [`is_server_blocked`].
-    pub async fn is_server_blocked(&self, server_name: &str) -> Result<bool, ApiError> {
-        let entry = self.get_blacklist_entry(server_name).await?;
-
-        if let Some(entry) = entry {
-            if let Some(expires_at) = entry.expires_at {
-                let now = current_timestamp_millis();
-                if expires_at < now {
-                    return Ok(false);
-                }
-            }
-            return Ok(entry.block_type == "blacklist");
-        }
-
-        Ok(false)
-    }
-
-    /// See [`is_server_whitelisted`].
-    pub async fn is_server_whitelisted(&self, server_name: &str) -> Result<bool, ApiError> {
-        let row = sqlx::query_as!(
-            FederationBlacklist,
-            r#"
-            SELECT id, server_name, block_type,
-                   reason, COALESCE(blocked_by, 'system') AS "blocked_by!",
-                   COALESCE(created_ts, added_ts) AS created_ts,
-                   COALESCE(updated_ts, added_ts) AS updated_ts,
-                   expires_at, is_enabled, metadata
-            FROM federation_blacklist
-            WHERE server_name = $1 AND block_type = 'whitelist' AND is_enabled = true
-            "#,
-            server_name
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check whitelist", e))?;
-
-        Ok(row.is_some())
-    }
-
-    /// See [`get_all_blacklist`].
-    pub async fn get_all_blacklist(
-        &self,
-        limit: i32,
-        from: Option<FederationBlacklistCursor>,
-    ) -> Result<(Vec<FederationBlacklist>, Option<String>), ApiError> {
-        let rows = if let Some(cursor) = from {
-            sqlx::query_as!(
-                FederationBlacklist,
-                r#"
-                SELECT
-                    id,
-                    server_name,
-                    block_type,
-                    reason,
-                    COALESCE(added_by, 'system') AS "blocked_by!",
-                    COALESCE(created_ts, added_ts) AS created_ts,
-                    COALESCE(updated_ts, added_ts) AS updated_ts,
-                    expires_at,
-                    is_enabled,
-                    metadata
-                FROM federation_blacklist
-                WHERE (added_ts, server_name) < ($1, $2) AND is_enabled = true
-                ORDER BY added_ts DESC, server_name DESC
-                LIMIT $3
-                "#,
-                cursor.created_ts,
-                &cursor.server_name,
-                limit as i64 + 1
-            )
-            .fetch_all(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get blacklist", e))?
-        } else {
-            sqlx::query_as!(
-                FederationBlacklist,
-                r#"
-                SELECT
-                    id,
-                    server_name,
-                    block_type,
-                    reason,
-                    COALESCE(added_by, 'system') AS "blocked_by!",
-                    COALESCE(created_ts, added_ts) AS created_ts,
-                    COALESCE(updated_ts, added_ts) AS updated_ts,
-                    expires_at,
-                    is_enabled,
-                    metadata
-                FROM federation_blacklist
-                WHERE is_enabled = true
-                ORDER BY added_ts DESC, server_name DESC
-                LIMIT $1
-                "#,
-                limit as i64 + 1
-            )
-            .fetch_all(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get blacklist", e))?
-        };
-
-        let next_batch = if rows.len() > limit as usize {
-            rows.get(limit as usize - 1).map(|last| {
-                encode_federation_blacklist_cursor(&FederationBlacklistCursor {
-                    created_ts: last.created_ts.unwrap_or(0),
-                    server_name: last.server_name.clone(),
-                })
-            })
-        } else {
-            None
-        };
-
-        Ok((rows.into_iter().take(limit as usize).collect(), next_batch))
-    }
-
     /// See [`create_log`].
     pub async fn create_log(&self, request: CreateLogRequest) -> Result<FederationBlacklistLog, ApiError> {
+        self.create_log_in_tx(request, None).await
+    }
+
+    /// STO-24: 把审计日志写进调用方事务，使「状态变更 + 审计」原子提交。
+    pub async fn create_log_in_tx(
+        &self,
+        request: CreateLogRequest,
+        tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
+    ) -> Result<FederationBlacklistLog, ApiError> {
         let metadata = request.metadata.unwrap_or(serde_json::json!({}));
         let now = current_timestamp_millis();
 
-        let row = sqlx::query_as!(
+        let query = sqlx::query_as!(
             FederationBlacklistLog,
             r#"
             INSERT INTO federation_blacklist_log (
@@ -464,9 +257,11 @@ impl FederationBlacklistStorage {
             request.ip_address.as_deref(),
             request.user_agent.as_deref(),
             &metadata
-        )
-        .fetch_one(&*self.pool)
-        .await
+        );
+        let row = match tx {
+            Some(tx) => query.fetch_one(&mut **tx).await,
+            None => query.fetch_one(&*self.pool).await,
+        }
         .map_err(|e| ApiError::internal_with_cause("Failed to create log", e))?;
 
         Ok(row)

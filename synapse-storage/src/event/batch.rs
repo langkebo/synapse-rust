@@ -138,7 +138,7 @@ impl EventStorage {
                     state_key,
                     COALESCE(depth, 0) as depth,
                     COALESCE(origin_server_ts, 0) as origin_server_ts,
-                    COALESCE(origin_server_ts, 0) as processed_at,
+                    COALESCE(processed_at, origin_server_ts, 0) as processed_at,
                     COALESCE(not_before, 0) as not_before,
                     status,
                     COALESCE(origin, 'self') as origin,

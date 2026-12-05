@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT event_id, room_id, sender as user_id, event_type, content, state_key,\n                   COALESCE(depth, 0) AS \"depth!\", origin_server_ts,\n                   origin_server_ts AS \"processed_ts\",\n                   COALESCE(not_before, 0) AS \"not_before!\", status,\n                   COALESCE(origin, 'self') AS \"origin!\", stream_ordering, redacts, unsigned\n            FROM events WHERE event_id = $1\n            ",
+  "query": "\n            SELECT event_id, room_id, sender as user_id, event_type, content, state_key,\n                   COALESCE(depth, 0) AS \"depth!\", origin_server_ts,\n                   -- STO-28: `processed_ts` 原先被固定映射为 `origin_server_ts`，`processed_at`\n                   -- 这列从来没被读过——所有读侧看到的\"处理时间\"其实等于发送时间。\n                   -- 改读真实列，未写入时（NULL）仍兜底为 `origin_server_ts`。\n                   COALESCE(processed_at, origin_server_ts) AS \"processed_ts!\",\n                   COALESCE(not_before, 0) AS \"not_before!\", status,\n                   COALESCE(origin, 'self') AS \"origin!\", stream_ordering, redacts, unsigned\n            FROM events WHERE event_id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -45,7 +45,7 @@
       },
       {
         "ordinal": 8,
-        "name": "processed_ts",
+        "name": "processed_ts!",
         "type_info": "Int8"
       },
       {
@@ -93,7 +93,7 @@
       true,
       null,
       false,
-      false,
+      null,
       null,
       true,
       null,
@@ -102,5 +102,5 @@
       true
     ]
   },
-  "hash": "b96b9988378ad6fa6cff529f1064cae3976aa2d96651f242f8c1516391f2adb9"
+  "hash": "d3e966ea405dc1c972f53a931df2c3e5faa920b7a908f5dc80fb79d1522677bb"
 }
