@@ -78,7 +78,7 @@
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 994 行去重为 993 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 995 行去重为 993 条的来源。
 
 当前共 **2** 条双档注册：
 
@@ -1892,7 +1892,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 > **后端事实源**：本文件路由面（**993** 条注册条目；另两个口径 781 / 761 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
 > 　· 计数口径（2026-12-05 复核）：**993** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
-> 　　以及 `derived_route_table_*.inc.rs` 的 994 行去重结果（973 `always` + 11 `worker` + 10 `oidc`）。
+> 　　以及 `derived_route_table_*.inc.rs` 的 995 行去重结果（974 `always` + 11 `worker` + 10 `oidc`）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
 > 　　① **生成器口径**（本文件「总览」那两行用的就是它）：`artifacts/registered_routes.json["modules"]` 中**有路由的模块** = **67**；
 > 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **76** 个标签；
