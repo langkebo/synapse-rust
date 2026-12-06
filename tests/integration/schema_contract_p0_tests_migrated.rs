@@ -386,20 +386,52 @@ async fn test_schema_contract_room_memberships_shape() {
     }
 
     // STO-34b 阶段 1：`room_memberships` 必须是 HASH(room_id) 分区表，且 16 个分区齐全。
-    // 这是唯一能在 schema 层面证明"分区真的生效"的契约（否则 `IF NOT EXISTS` 会
-    // 让基线里的 `PARTITION BY` 在存量普通表上静默空转）。
-    let relkind: String =
+    //
+    // 本套件的池来自 `CREATE TABLE ... (LIKE ... INCLUDING ALL)` 的模板克隆，而 LIKE
+    // **不复制分区关系**——克隆里的父表是普通表（relkind='r'），所以"分区是否真的生效"
+    // 只能在真正回放过基线的 schema 上断言：
+    //   * 隔离/库级隔离模式：池 schema 本身就是迁移结果，直接查；
+    //   * 共享模板克隆：改查同一库里的模板 schema（模板 prune 保证只会命中当前基线）。
+    // 存量库（普通表待转换）的验收由 `scripts/migration/verify_room_memberships_partitioning.sql`
+    // 负责（§8.9 七项）；这里守的是"基线/模板一定是分区表"。
+    let pool_relkind: String =
         sqlx::query_scalar("SELECT relkind::text FROM pg_class WHERE oid = 'room_memberships'::regclass")
             .fetch_one(pool.as_ref())
             .await
             .expect("Failed to read room_memberships relkind");
-    assert_eq!(relkind, "p", "STO-34b: room_memberships must be a partitioned table");
 
-    let partition_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM pg_inherits WHERE inhparent = 'room_memberships'::regclass")
-            .fetch_one(pool.as_ref())
-            .await
-            .expect("Failed to count room_memberships partitions");
+    let (relkind, partition_count): (String, i64) = if pool_relkind == "p" {
+        sqlx::query_as(
+            r#"
+            SELECT c.relkind::text,
+                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
+            FROM pg_class c
+            WHERE c.oid = 'room_memberships'::regclass
+            "#,
+        )
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("Failed to read room_memberships shape from the pool schema")
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT c.relkind::text,
+                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relname = 'room_memberships'
+              AND c.relkind = 'p'
+              AND (n.nspname LIKE 'test_template_v%' OR n.nspname LIKE 'test_isolation_template_%')
+            ORDER BY n.nspname
+            LIMIT 1
+            "#,
+        )
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("STO-34b: no partitioned room_memberships template found (LIKE clones lose partitioning)")
+    };
+
+    assert_eq!(relkind, "p", "STO-34b: room_memberships must be a partitioned table");
     assert_eq!(partition_count, 16, "STO-34b: room_memberships must have 16 hash partitions");
 }
 
