@@ -460,11 +460,25 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。完整可复跑步骤
   （副本校验、锁等待采样、验收、幂等重放、回滚 RTO、记录回填清单）见
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)。
-- **本地演练记录（2026-12-06，非 staging）**：在旧基线（提交 `d55050ad2`，`room_memberships`
-  仍是普通表）上灌入 100 万行（5 万房间 × 20 成员）后执行转换：DDL 19.5 s（`\timing`），
-  并发读者事务（`BEGIN; SELECT count(*); pg_sleep(8)`）造成的最大锁等待 6.8 s（转换期轮询
-  `pg_locks` 中 `granted=false` 的 `waitstart`）；转换后 100 万行全部落入分区、`FROM ONLY`=0，
-  验收脚本退出码 0；二次执行转换与重放当前基线均幂等（退出码 0，仍为 16 分区）。
+- **本地演练记录（2026-12-06，非 staging）**：按
+  [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)
+  §1–§8 在本地 Docker PostgreSQL 16.15 上全流程复跑（**非 staging、非生产副本**）。
+  源库由旧基线（提交 `d55050ad2`）建立并灌入 100 万行（5 万房间 × 20 成员、1 万用户），
+  转换前快照：`relkind='r'`、100 万行、表+索引 392 MB（堆 89 MB / 索引 303 MB）、
+  7 约束 / 10 索引 / 1 触发器、序列 `last_value=1000000`。全量副本用容器内 `pg_dump -Fc`
+  （9.3 MB）导出、`pg_restore` 恢复到副本库（约 15 s），行数与 `sum(id)`/`min`/`max`/
+  `hashtext` 聚合、结构计数、序列值逐项一致。
+  - **DDL 耗时**：21.86 s（`time -p psql -f scripts/migration/partition_room_memberships.sql`）。
+  - **锁等待**：转换期间 0.2 s 轮询 `pg_locks`（`granted=false`），最大等待 **7.06 s**、
+    最大排队 1（并发 8 s 长读事务 `BEGIN; SELECT count(*); pg_sleep(8); COMMIT` 持有
+    `ACCESS SHARE`，转换的 `ACCESS EXCLUSIVE` 等待其结束）。
+  - **验收**：`verify_room_memberships_partitioning.sql` 退出码 0；`relkind='p'`、16 分区、
+    行数 100 万守恒、`SELECT count(*) FROM ONLY room_memberships`=0、等值查询命中单分区；
+    转换后 16 分区合计 373 MB（堆 89 MB / 索引 283 MB）。
+  - **幂等与重放**：二次执行转换只打印 `nothing to do`（退出码 0）；重放 HEAD 基线
+    （含分区 DDL）0 个 `ERROR`，仍为 16 分区、行数不变（耗时约 42 s）。
+  - **回滚**：将同一 dump 恢复到 `sto34b_drill_rollback`，`relkind='r'`、行数守恒，
+    **RPO=0**（同备份），恢复 **RTO=25.27 s**。
   **该记录不能替代 §8.8 要求的 staging 全量副本演练**：真实数据分布、索引膨胀、复制槽与
   生产锁竞争仍需在 staging 复测并回填。
 - **回滚（§8.8）**：本仓库没有 `.undo.sql`，回滚口径是「**恢复发布前逻辑备份 + forward-fix**」
