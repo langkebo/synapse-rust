@@ -133,6 +133,18 @@ jobs:
           echo "Applying unified schema baseline: $schema_file"
           psql -h localhost -U synapse -d synapse -v ON_ERROR_STOP=1 -f "$schema_file"
 
+      # STO-34b §8.9：分区结构只能由「真回放过基线」的库证明。测试夹具用
+      # `CREATE TABLE ... (LIKE ... INCLUDING ALL)` 克隆模板，PostgreSQL 不复制
+      # 分区关系，克隆里的 room_memberships 恒为普通表，因此集成测试只能查模板
+      # schema，无法证明新库路径。这里在刚应用完基线的库上直接执行只读验收脚本：
+      # 任一判据不满足即 RAISE EXCEPTION（配合 ON_ERROR_STOP 得到非 0 退出码）。
+      - name: Verify room_memberships partitioning (STO-34b)
+        env:
+          PGPASSWORD: synapse
+        run: |
+          psql -h localhost -U synapse -d synapse -v ON_ERROR_STOP=1 \
+            -f scripts/migration/verify_room_memberships_partitioning.sql
+
       - name: Run pg_amcheck
         env:
           DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse

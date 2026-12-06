@@ -454,7 +454,8 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   全部通过时退出码为 0；任一不满足（仍是普通表、`FROM ONLY` 不为 0、等值查询未命中单分区等）
   都会 `RAISE EXCEPTION` 并以非 0 退出。核心判据：`SELECT count(*) FROM ONLY room_memberships`
   必须为 0（数据全部落在 `room_memberships_p0..p15`），且 `WHERE room_id = <常量>` 的 `EXPLAIN`
-  只出现 1 个分区（Partition Pruning 生效）。
+  只出现 1 个分区（Partition Pruning 生效）。CI 的 `db-migration-gate.yml` 在
+  `unified-schema-apply` 中对该 job 刚应用基线的库执行同一脚本（新库路径的真回放验收）。
 - **staging 演练（§8.8）**：分区变更必须在**全量数据副本**上先演练、记录 DDL 耗时与锁等待，
   再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。可复跑步骤：
   1. `psql "$DATABASE_URL" -c '\timing on' -f scripts/migration/partition_room_memberships.sql`
