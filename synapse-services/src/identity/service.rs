@@ -34,6 +34,21 @@ fn host_of(id_server: &str) -> &str {
     id_server.split(':').next().unwrap_or("")
 }
 
+/// SSRF 拒绝的统一出口：解析细节（含内网 IP / DNS 结果）只写服务端日志，
+/// 对外返回通用错误，避免把内网探测结果回显给请求方。
+fn id_server_rejected(id_server: &str, reason: &str) -> ApiError {
+    tracing::warn!(id_server = %id_server, reason = %reason, "identity id_server rejected by SSRF guard");
+    ApiError::bad_request("id_server is not allowed".to_string())
+}
+
+/// 构造将 `id_server` 钉扎到已验证 IP 的 HTTP client，并禁止重定向。
+///
+/// `ips` 必须来自 [`synapse_common::security::resolve_host_checked`] 的返回值；
+/// 空集合直接拒绝，避免退化成"校验了但连接时重新解析"。
+fn pinned_identity_client(base_url: &str, ips: &[std::net::IpAddr]) -> Result<Client, String> {
+    synapse_common::http_client::pinned_client_for_url(base_url, ips, std::time::Duration::from_secs(30), true)
+}
+
 impl IdentityService {
     /// See [`new`].
     pub fn new(storage: IdentityStorage, trusted_servers: Vec<String>) -> Self {
@@ -68,28 +83,26 @@ impl IdentityService {
         }
     }
 
-    /// W5 test-utils 接缝：SSRF 校验门。
-    /// 注入 test_base_url 时跳过（mock server 是 127.0.0.1:port，本来就会被拒）；
-    /// 生产路径必须走完整校验。
+    /// 校验 `id_server` 并返回钉扎到已验证 IP 的 client。
     ///
-    /// 校验分两层，与 [`resolve_host_checked`] 的分工一致：
-    /// - [`Self::validate_id_server`] 做**同步、离线**的格式 / IP 字面量 / 白名单检查
-    ///   （测试可直接调它，不需要网络）；
-    /// - 这里是**发出请求前**的最后一道：对域名做 DNS 解析并逐个比对黑名单。
-    ///   域名可以指向内网（`id.attacker.org` → `10.0.0.1`），纯字符串检查看不出来，
-    ///   必须在真正连接之前解析一次。
-    ///
-    /// [`resolve_host_checked`]: synapse_common::security::resolve_host_checked
-    fn validate_id_server_for_request(&self, id_server: &str) -> ApiResult<()> {
+    /// 注入 test_base_url 时跳过（mock server 是 127.0.0.1:port，会被拒）；
+    /// 生产路径：格式 / IP 字面量 / 白名单检查 → DNS 只解析一次并全量比对
+    /// 黑名单 → 用该解析结果钉扎 client（防 DNS rebinding / TOCTOU），并禁止
+    /// 重定向（防 302 跳到内网或云元数据地址）。
+    fn validated_client(&self, id_server: &str) -> ApiResult<Client> {
         if self.test_base_url.is_some() {
-            return Ok(());
+            return Ok(self.http_client.clone());
         }
         self.validate_id_server(id_server)?;
 
         let blacklist = synapse_common::security::ssrf_blacklist();
-        synapse_common::security::resolve_host_checked(host_of(id_server), &blacklist)
-            .map_err(|reason| ApiError::bad_request(format!("id_server '{id_server}' rejected: {reason}")))?;
-        Ok(())
+        let ips = synapse_common::security::resolve_host_checked(host_of(id_server), &blacklist)
+            .map_err(|reason| id_server_rejected(id_server, &reason))?;
+
+        pinned_identity_client(&format!("https://{id_server}"), &ips).map_err(|e| {
+            tracing::error!(error = %e, "failed to build pinned identity client");
+            ApiError::internal("Failed to build identity client".to_string())
+        })
     }
 
     /// See [`get_user_three_pids`].
@@ -117,7 +130,7 @@ impl IdentityService {
         client_secret: &str,
         user_id: &str,
     ) -> ApiResult<()> {
-        self.validate_id_server_for_request(id_server)?;
+        let client = self.validated_client(id_server)?;
         let url = self.id_server_url(id_server, "/_matrix/identity/v3/3pid/bind");
 
         let body = serde_json::json!({
@@ -127,8 +140,7 @@ impl IdentityService {
             "token": id_access_token
         });
 
-        let response = self
-            .http_client
+        let response = client
             .post(&url)
             .json(&body)
             .send()
@@ -168,7 +180,7 @@ impl IdentityService {
         address: &str,
         medium: &str,
     ) -> ApiResult<()> {
-        self.validate_id_server_for_request(id_server)?;
+        let client = self.validated_client(id_server)?;
         let url = self.id_server_url(id_server, "/_matrix/identity/v3/3pid/unbind");
 
         let body = serde_json::json!({
@@ -178,8 +190,7 @@ impl IdentityService {
             "id_access_token": id_access_token
         });
 
-        let response = self
-            .http_client
+        let response = client
             .post(&url)
             .json(&body)
             .send()
@@ -202,7 +213,7 @@ impl IdentityService {
         address: &str,
         user_id: &str,
     ) -> ApiResult<String> {
-        self.validate_id_server_for_request(id_server)?;
+        let client = self.validated_client(id_server)?;
         let url = self.id_server_url(id_server, "/_matrix/identity/v3/3pid/requestAuth");
 
         let body = serde_json::json!({
@@ -214,8 +225,7 @@ impl IdentityService {
             "token": id_access_token
         });
 
-        let response = self
-            .http_client
+        let response = client
             .post(&url)
             .json(&body)
             .send()
@@ -240,7 +250,7 @@ impl IdentityService {
 
     /// See [`check_3pid_validity`].
     pub async fn check_3pid_validity(&self, id_server: &str, sid: &str, client_secret: &str) -> ApiResult<bool> {
-        self.validate_id_server_for_request(id_server)?;
+        let client = self.validated_client(id_server)?;
         let url = self.id_server_url(id_server, "/_matrix/identity/v3/3pid/getValidationStatus");
 
         let body = serde_json::json!({
@@ -248,8 +258,7 @@ impl IdentityService {
             "client_secret": client_secret
         });
 
-        let response = self
-            .http_client
+        let response = client
             .post(&url)
             .json(&body)
             .send()
@@ -314,7 +323,7 @@ impl IdentityService {
         id_server: &str,
         id_access_token: &str,
     ) -> ApiResult<InvitationResponse> {
-        self.validate_id_server_for_request(id_server)?;
+        let client = self.validated_client(id_server)?;
         let url = self.id_server_url(id_server, "/_matrix/identity/v1/invite");
 
         let body = serde_json::json!({
@@ -325,8 +334,7 @@ impl IdentityService {
             "id_access_token": id_access_token
         });
 
-        let response = self
-            .http_client
+        let response = client
             .post(&url)
             .json(&body)
             .send()
@@ -358,7 +366,7 @@ impl IdentityService {
     /// See [`validate_id_server`].
     ///
     /// 只做**同步、离线**的检查：格式、IP 字面量是否落在 SSRF 黑名单、白名单成员资格。
-    /// 域名的 DNS 解析（可能是内网地址）放在 [`Self::validate_id_server_for_request`]，
+    /// 域名的 DNS 解析（可能是内网地址）放在 [`Self::validated_client`]，
     /// 因为那一步必须联网、且只在真正发请求前才需要。
     ///
     /// 私网判定**复用** [`synapse_common::security::is_ip_in_blacklist`]：原先这里是一串
@@ -369,6 +377,18 @@ impl IdentityService {
     pub fn validate_id_server(&self, id_server: &str) -> ApiResult<()> {
         if id_server.is_empty() {
             return Err(ApiError::bad_request("id_server cannot be empty".to_string()));
+        }
+
+        // SSRF：请求 URL 由 `https://{id_server}{path}` 字符串拼接，userinfo /
+        // query / fragment 分隔符会让 `host_of` 校验的 host 与实际连接目标不一致
+        // （如 `evil.com:8448@127.0.0.1` 校验 evil.com、实际连 127.0.0.1）。
+        // 空白与控制字符会被 URL 解析器剥离，同样可绕过 host 比对，一并拒绝。
+        if id_server.contains('@')
+            || id_server.contains('?')
+            || id_server.contains('#')
+            || id_server.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(ApiError::bad_request("id_server must be a hostname only".to_string()));
         }
 
         if id_server.contains('/') || id_server.contains('\\') {
@@ -405,534 +425,5 @@ impl IdentityService {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Unit tests for [`IdentityService`] — focus on the pure validation
-    //! path (`validate_id_server`) and the trusted-server accessors that
-    //! have no HTTP/DB dependency.
-    //!
-    //! `validate_id_server` is security-critical (SSRF prevention + allow-list
-    //! enforcement) and has many branches. Coverage is prioritized here.
-    //!
-    //! HTTP-backed methods (`bind_three_pid`, `unbind_three_pid`,
-    //! `request_3pid_verification`, `check_3pid_validity`, `invite_3pid`)
-    //! are exercised via `wiremock` + the `test-utils` base-URL seam
-    //! (see `make_service_with_mock`) — the SSRF guard would otherwise
-    //! reject the mock server's 127.0.0.1 loopback address.
-    //!
-    //! `bind_three_pid`'s success path writes through to storage, so only its
-    //! pre-DB error branches are covered here; the full round-trip stays in
-    //! the integration tests under `tests/integration/`.
-
-    use super::*;
-    // IdentityService fields are pub(crate), so tests in the same module can
-    // access them directly. We bypass `new()` to avoid `default_client()` which
-    // requires a Tokio runtime. The pool is `connect_lazy` so no real connection
-    // is opened; storage is never queried by these pure-function tests.
-    fn make_service(trusted: Vec<String>) -> IdentityService {
-        let pool = std::sync::Arc::new(
-            sqlx::postgres::PgPoolOptions::new()
-                .max_connections(1)
-                .connect_lazy("postgresql://x:x@127.0.0.1:1/__test__")
-                .expect("connect_lazy should not fail at construction"),
-        );
-        IdentityService {
-            storage: IdentityStorage::new(&pool),
-            // Client::new() is fine here — we never send HTTP requests in these tests.
-            http_client: reqwest::Client::new(),
-            trusted_servers: trusted,
-            test_base_url: None,
-        }
-    }
-
-    #[cfg(feature = "test-utils")]
-    /// Build service with test_base_url 接缝，用于 wiremock mock identity server。
-    fn make_service_with_mock(base_url: String) -> IdentityService {
-        let pool = std::sync::Arc::new(
-            sqlx::postgres::PgPoolOptions::new()
-                .max_connections(1)
-                .connect_lazy("postgresql://x:x@127.0.0.1:1/__test__")
-                .expect("connect_lazy should not fail at construction"),
-        );
-        IdentityService::with_test_base_url(IdentityStorage::new(&pool), vec![], base_url)
-    }
-
-    // --- validate_id_server 测试（已存在） ---
-    // 这些验证的是纯函数，覆盖 SSRF 防护的分支。
-
-    // --- validate_id_server: basic format checks ---
-
-    #[tokio::test]
-    async fn validate_id_server_accepts_valid_hostname() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("identity.example.com").is_ok());
-        assert!(svc.validate_id_server("id.matrix.org").is_ok());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_accepts_hostname_with_port() {
-        let svc = make_service(vec![]);
-        // SSRF rule: host (before ':') must be a public hostname; port is fine.
-        assert!(svc.validate_id_server("identity.example.com:8443").is_ok());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_empty() {
-        let svc = make_service(vec![]);
-        let err = svc.validate_id_server("").unwrap_err();
-        assert!(err.message.contains("cannot be empty"), "msg: {}", err.message);
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_path_traversal() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("example.com/foo").is_err());
-        assert!(svc.validate_id_server("example.com\\bar").is_err());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_leading_or_trailing_dot() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server(".example.com").is_err());
-        assert!(svc.validate_id_server("example.com.").is_err());
-    }
-
-    // --- SSRF / private address rejection ---
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_localhost() {
-        let svc = make_service(vec![]);
-        let err = svc.validate_id_server("localhost").unwrap_err();
-        assert!(err.message.contains("private/local"), "msg: {}", err.message);
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_loopback() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("127.0.0.1").is_err());
-        assert!(svc.validate_id_server("127.0.0.1:8443").is_err());
-        assert!(svc.validate_id_server("127.255.255.254").is_err());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_private_10_dot() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("10.0.0.1").is_err());
-        assert!(svc.validate_id_server("10.255.255.255").is_err());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_private_192_168() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("192.168.1.1").is_err());
-    }
-
-    /// 回归：原先的私网判定是一串 `host.starts_with("10.")` 前缀匹配，**漏掉了
-    /// `172.16.0.0/12`**（与 MED-15 推送网关同一写法）。改用共享
-    /// `is_ip_in_blacklist` 后必须覆盖到。
-    #[tokio::test]
-    async fn validate_id_server_rejects_private_172_16_over_12() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("172.16.0.1").is_err(), "172.16.0.1 在 172.16/12 内");
-        assert!(svc.validate_id_server("172.31.255.254").is_err(), "172.31.255.254 是 /12 上界");
-        // `172.32.0.1` 在 /12 之外，属公网地址，不应被私网规则拒绝。
-        // （白名单为空 ⇒ 不做成员检查，因此这里是 Ok。）
-        assert!(svc.validate_id_server("172.32.0.1").is_ok());
-    }
-
-    /// 回归：CGNAT (`100.64.0.0/10`) 同样不在原先的前缀列表里，但共享黑名单包含它。
-    #[tokio::test]
-    async fn validate_id_server_rejects_cgnat() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("100.64.0.1").is_err());
-    }
-
-    /// 回归：IPv4-mapped IPv6（`::ffff:127.0.0.1`）在旧实现里既不是 `127.` 前缀
-    /// 也不是任何已知形式，会被当成普通域名放过。共享黑名单做了 unmap。
-    #[tokio::test]
-    async fn validate_id_server_rejects_ipv4_mapped_ipv6() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("::ffff:127.0.0.1").is_err(), "mapped loopback 必须拒绝");
-        assert!(svc.validate_id_server("::ffff:10.0.0.1").is_err(), "mapped private 必须拒绝");
-    }
-
-    /// 回归：IPv6 字面量带方括号 + 端口时，`host_of` 必须正确剥出地址本体，
-    /// 否则 `[::1]:8443` 会被当成域名去解析（旧实现按第一个 `:` 切，得到 "["）。
-    #[tokio::test]
-    async fn validate_id_server_rejects_bracketed_ipv6_loopback() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("[::1]").is_err());
-        assert!(svc.validate_id_server("[::1]:8443").is_err());
-        assert!(svc.validate_id_server("::1").is_err());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_link_local_169_254() {
-        let svc = make_service(vec![]);
-        // AWS / cloud link-local — must not be reachable as an identity server.
-        assert!(svc.validate_id_server("169.254.169.254").is_err());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_rejects_broadcast() {
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("0.0.0.0").is_err());
-        assert!(svc.validate_id_server("0.1.2.3").is_err());
-    }
-
-    // --- trusted-server allow-list ---
-
-    #[tokio::test]
-    async fn validate_id_server_trusted_empty_list_allows_any_public() {
-        // Empty trusted_servers → no allow-list enforcement (back-compat).
-        let svc = make_service(vec![]);
-        assert!(svc.validate_id_server("any-id-server.example.org").is_ok());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_trusted_list_accepts_member() {
-        let svc = make_service(vec!["id.example.com".to_string(), "id.matrix.org".to_string()]);
-        assert!(svc.validate_id_server("id.example.com").is_ok());
-        assert!(svc.validate_id_server("id.matrix.org").is_ok());
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_trusted_list_rejects_non_member() {
-        let svc = make_service(vec!["id.example.com".to_string()]);
-        let err = svc.validate_id_server("id.attacker.org").unwrap_err();
-        assert!(err.message.contains("not in the trusted servers list"), "msg: {}", err.message);
-    }
-
-    #[tokio::test]
-    async fn validate_id_server_trusted_list_ignores_private_even_if_listed() {
-        // Private/local rejection fires before trusted-list check, so listing
-        // "localhost" as trusted does not bypass SSRF protection.
-        let svc = make_service(vec!["localhost".to_string()]);
-        assert!(svc.validate_id_server("localhost").is_err());
-    }
-
-    // --- trusted_servers accessor ---
-
-    #[tokio::test]
-    async fn get_trusted_servers_returns_configured_list() {
-        let svc = make_service(vec!["a.example.com".to_string(), "b.example.com".to_string()]);
-        assert_eq!(svc.get_trusted_servers(), &["a.example.com", "b.example.com"]);
-    }
-
-    #[tokio::test]
-    async fn get_trusted_servers_returns_empty_when_unset() {
-        let svc = make_service(vec![]);
-        assert!(svc.get_trusted_servers().is_empty());
-    }
-
-    // --- wiremock-backed HTTP method tests (test-utils only) ---
-    // 这些测试用 make_service_with_mock 注入 wiremock mock server 的 base_url，
-    // 绕过 SSRF 校验（mock server 是 127.0.0.1:port，本来就会被 validate_id_server 拒绝），
-    // 从而对 5 个 HTTP 方法做真实请求-响应路径的单元测试。
-    //
-    // 边界说明：
-    // - request_3pid_verification / check_3pid_validity / unbind_three_pid / invite_3pid
-    //   不写入 DB，可完整覆盖成功与失败分支。
-    // - bind_three_pid 成功路径会调用 storage.add_three_pid（真实 DB），
-    //   make_service_with_mock 用 connect_lazy 的惰性 pool 兜底，此处只测
-    //   不落库的失败分支（响应缺 address / 非 2xx）。
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn request_3pid_verification_success_returns_sid() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/requestAuth"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "sid": "sid_abc123" })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        // 控制台信息：即使 id_server 是 "127.0.0.1" 也会被接缝跳过 SSRF，
-        // 实际用的是 with_test_base_url 注入的 base_url。
-        let sid = svc
-            .request_3pid_verification("127.0.0.1", "token", "email", "user@example.com", "@user:example.com")
-            .await
-            .unwrap();
-        assert_eq!(sid, "sid_abc123");
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn request_3pid_verification_missing_sid_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/requestAuth"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "medium": "email" })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let err = svc
-            .request_3pid_verification("127.0.0.1", "token", "email", "user@example.com", "@user:example.com")
-            .await
-            .unwrap_err();
-        assert!(err.message.contains("Missing sid"), "msg: {}", err.message);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn request_3pid_verification_non_2xx_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/requestAuth"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let err = svc
-            .request_3pid_verification("127.0.0.1", "token", "email", "user@example.com", "@user:example.com")
-            .await
-            .unwrap_err();
-        assert!(err.message.contains("Identity server returned error"), "msg: {}", err.message);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn check_3pid_validity_valid_true() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/getValidationStatus"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "valid": true })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let valid = svc.check_3pid_validity("127.0.0.1", "sid_abc", "secret").await.unwrap();
-        assert!(valid);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn check_3pid_validity_valid_false() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/getValidationStatus"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "valid": false })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let valid = svc.check_3pid_validity("127.0.0.1", "sid_abc", "secret").await.unwrap();
-        assert!(!valid);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn check_3pid_validity_non_2xx_returns_false() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/getValidationStatus"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        // 非 2xx（如 404）→ Ok(false)，不报错。
-        let valid = svc.check_3pid_validity("127.0.0.1", "sid_abc", "secret").await.unwrap();
-        assert!(!valid);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn unbind_three_pid_success() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/unbind"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        svc.unbind_three_pid("127.0.0.1", "token", "user@example.com", "email").await.unwrap();
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn unbind_three_pid_not_found_is_ok() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/unbind"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        // 404 → 容错（idempotent unbind），不报错。
-        svc.unbind_three_pid("127.0.0.1", "token", "user@example.com", "email").await.unwrap();
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn unbind_three_pid_5xx_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/unbind"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let err = svc.unbind_three_pid("127.0.0.1", "token", "user@example.com", "email").await.unwrap_err();
-        assert!(err.message.contains("Identity server returned error"), "msg: {}", err.message);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn invite_3pid_success_returns_user_id() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v1/invite"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "user_id": "@invitee:example.com",
-                "signed": { "signatures": {} }
-            })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let resp = svc
-            .invite_3pid(
-                "!room:example.com",
-                "@inviter:example.com",
-                "email",
-                "invitee@example.com",
-                "127.0.0.1",
-                "token",
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.user_id.as_deref(), Some("@invitee:example.com"));
-        assert!(resp.signed.is_some());
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn invite_3pid_not_found_returns_empty() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v1/invite"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        // 404 → 返回空 InvitationResponse（address 无对应用户的场景）。
-        let resp = svc
-            .invite_3pid(
-                "!room:example.com",
-                "@inviter:example.com",
-                "email",
-                "invitee@example.com",
-                "127.0.0.1",
-                "token",
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.user_id, None);
-        assert_eq!(resp.signed, None);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn invite_3pid_5xx_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v1/invite"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let err = svc
-            .invite_3pid(
-                "!room:example.com",
-                "@inviter:example.com",
-                "email",
-                "invitee@example.com",
-                "127.0.0.1",
-                "token",
-            )
-            .await
-            .unwrap_err();
-        assert!(err.message.contains("Identity server returned error"), "msg: {}", err.message);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn bind_three_pid_missing_address_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/bind"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "medium": "email" })))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        // 响应缺 address → 在写库前返回错误（不触发 DB 写入）。
-        let err = svc.bind_three_pid("127.0.0.1", "token", "sid", "secret", "@user:example.com").await.unwrap_err();
-        assert!(err.message.contains("did not contain a valid address"), "msg: {}", err.message);
-    }
-
-    #[cfg(feature = "test-utils")]
-    #[tokio::test]
-    async fn bind_three_pid_non_2xx_errors() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/_matrix/identity/v3/3pid/bind"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock_server)
-            .await;
-
-        let svc = make_service_with_mock(mock_server.uri());
-        let err = svc.bind_three_pid("127.0.0.1", "token", "sid", "secret", "@user:example.com").await.unwrap_err();
-        assert!(err.message.contains("Identity server returned error"), "msg: {}", err.message);
-    }
-}
+#[path = "service_tests.rs"]
+mod tests;

@@ -282,7 +282,8 @@ impl RedisTaskQueue {
             .await
             .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to XADD job: {e}")))?;
 
-        tracing::info!("Submitted background job to Redis Stream: {} -> {}", id, payload);
+        // 只记作业类型与 stream id：payload 含收件人/验证码等敏感字段。
+        tracing::info!(job_id = %id, job = %job, "Submitted background job to Redis Stream");
         Ok(id)
     }
 
@@ -356,7 +357,9 @@ impl RedisTaskQueue {
                                 if let Ok(payload_str) = redis::from_redis_value::<String>(payload_val) {
                                     if let Ok(job) = serde_json::from_str::<BackgroundJob>(&payload_str) {
                                         let stream_id_val = stream_id.id;
-                                        tracing::info!("Processing job {}: {:?}", stream_id_val, job);
+                                        // `%job` 只输出类型名；禁止 `{:?}`，否则会把
+                                        // SendEmail 的收件人与验证码整段写进日志。
+                                        tracing::info!(job_id = %stream_id_val, job = %job, "Processing background job");
                                         // W-01: handler runs to completion even if
                                         // shutdown fires mid-handler. Cancellation
                                         // only stops accepting NEW jobs.

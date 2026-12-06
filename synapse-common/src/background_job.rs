@@ -60,6 +60,18 @@ pub enum WorkerSupport {
 }
 
 impl BackgroundJob {
+    /// 稳定的作业类型名，供日志与指标使用；**不含**收件人、正文、验证码等
+    /// payload 字段。
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::SendEmail { .. } => "send_email",
+            Self::ProcessMedia { .. } => "process_media",
+            Self::FederationTransaction { .. } => "federation_transaction",
+            Self::RedactEvent { .. } => "redact_event",
+            Self::DelayedEventProcessing { .. } => "delayed_event_processing",
+        }
+    }
+
     /// 该 job 在 `synapse_worker` 里被处理到什么程度。
     pub fn worker_support(&self) -> WorkerSupport {
         match self {
@@ -81,6 +93,14 @@ impl BackgroundJob {
             Self::DelayedEventProcessing { .. } => "由 room/scheduled_dispatch 的调度器处理，worker 这一支是冗余的",
             Self::FederationTransaction { .. } => "仓内无生产者（federation 由主服务同步发送），worker 无实现",
         }
+    }
+}
+
+/// 仅输出稳定的作业类型名。worker 日志必须用 `%job`（Display）而不是
+/// `{:?}`，否则 `SendEmail` 的收件人与正文（含验证码）会整段写进日志。
+impl std::fmt::Display for BackgroundJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.kind())
     }
 }
 
@@ -153,6 +173,20 @@ mod tests {
             }
             _ => panic!("Expected SendEmail variant"),
         }
+    }
+
+    /// 日志只能拿到类型名：Display 不得包含收件人、正文/验证码等 payload 字段。
+    #[test]
+    fn display_redacts_sensitive_payload() {
+        let job = BackgroundJob::SendEmail {
+            to: "victim@example.com".to_string(),
+            subject: "Your code".to_string(),
+            body: "123456".to_string(),
+        };
+        let rendered = job.to_string();
+        assert_eq!(rendered, "send_email");
+        assert!(!rendered.contains("victim"), "leaked recipient: {rendered}");
+        assert!(!rendered.contains("123456"), "leaked code: {rendered}");
     }
 
     /// 分类必须覆盖每个变体，且**不许**把没实现的标成 `Handled`。
