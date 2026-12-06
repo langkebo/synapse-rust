@@ -142,7 +142,6 @@ impl CoreServices {
             infra.metrics.clone(),
             &infra.config.server.name,
             infra.config.server.enable_registration,
-            infra.task_queue.clone(),
         ));
 
         let room_account_data_storage = Arc::new(RoomAccountDataStorage::new(&infra.pool));

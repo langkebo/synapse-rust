@@ -1,6 +1,4 @@
-use synapse_common::background_job::BackgroundJob;
 use synapse_common::metrics::MetricsCollector;
-use synapse_common::task_queue::RedisTaskQueue;
 use synapse_common::*;
 
 use std::sync::Arc;
@@ -16,7 +14,6 @@ pub struct RegistrationService {
     // HP-2 FIX: Make base URL configurable instead of hardcoded
     base_url: String,
     enable_registration: bool,
-    task_queue: Option<Arc<RedisTaskQueue>>,
 }
 
 impl RegistrationService {
@@ -30,13 +27,12 @@ impl RegistrationService {
         metrics: Arc<MetricsCollector>,
         server_name: &str,
         enable_registration: bool,
-        task_queue: Option<Arc<RedisTaskQueue>>,
     ) -> Self {
         // HP-2 FIX: Construct base URL from server_name, but make it configurable
         // Default to HTTPS for production, can be overridden via environment variable
         let base_url = std::env::var("HOMESERVER_BASE_URL").unwrap_or_else(|_| format!("https://{server_name}"));
 
-        Self { user_service, token_auth, credential_auth, metrics, base_url, enable_registration, task_queue }
+        Self { user_service, token_auth, credential_auth, metrics, base_url, enable_registration }
     }
 
     #[::tracing::instrument(
@@ -82,32 +78,8 @@ impl RegistrationService {
             counter.inc();
         }
 
-        // Async Task: Send Welcome Email
-        if let Some(queue) = &self.task_queue {
-            let email_job = BackgroundJob::SendEmail {
-                to: user.user_id.clone(), // Assuming user_id can be an email or we look it up
-                subject: "Welcome to Synapse!".to_string(),
-                body: format!("Hello {}, welcome to our Matrix server!", displayname.unwrap_or(username)),
-            };
-
-            if let Err(e) = queue.submit(email_job).await {
-                ::tracing::warn!(
-                    error = %e,
-                    user_id = %user.user_id,
-                    username_present = !username.is_empty(),
-                    has_displayname = displayname.is_some(),
-                    "Failed to submit welcome email task"
-                );
-                // Non-blocking error, continue
-            } else {
-                ::tracing::info!(
-                    user_id = %user.user_id,
-                    username_present = !username.is_empty(),
-                    has_displayname = displayname.is_some(),
-                    "Submitted welcome email task"
-                );
-            }
-        }
+        // 注册阶段没有邮箱（参数只有 username），user_id 是 `@user:server`
+        // 形式的 MXID，作为收件人必然投递失败并进入死信；因此不再入队欢迎信。
 
         Ok(serde_json::json!({
             "access_token": access_token,
@@ -255,7 +227,6 @@ mod tests {
             services.core.metrics.clone(),
             &services.core.server_name,
             services.core.config.server.enable_registration,
-            None,
         );
     }
 
@@ -290,7 +261,6 @@ mod tests {
             services.core.metrics.clone(),
             &services.core.server_name,
             false,
-            None,
         );
 
         let result = registration_service.register_user("test", "pass", None, None).await;

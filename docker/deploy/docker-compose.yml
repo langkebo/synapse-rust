@@ -426,6 +426,12 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # `.env` 的 SMTP_PORT / SMTP_TLS / SMTP_FORCE_TLS 经 `SYNAPSE__` 覆盖生效
+      # （env 源按 u16/bool 转型）。默认值与 homeserver.yaml 字面量一致，
+      # 未在 `.env` 设置时行为不变。
+      SYNAPSE__SMTP__PORT: ${SMTP_PORT:-587}
+      SYNAPSE__SMTP__TLS: ${SMTP_TLS:-true}
+      SYNAPSE__SMTP__FORCE_TLS: ${SMTP_FORCE_TLS:-false}
       RUST_LOG: ${RUST_LOG:-info}
       TZ: ${TZ:-UTC}
     volumes:

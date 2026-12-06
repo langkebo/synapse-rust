@@ -310,7 +310,7 @@ impl CaptchaStorage {
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to increment attempt count", e))?;
 
-        if captcha.code == code {
+        if synapse_common::crypto::secure_compare(&captcha.code, code) {
             sqlx::query!(
                 r"
                 UPDATE registration_captcha

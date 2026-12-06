@@ -149,7 +149,8 @@ impl EmailVerificationStorage {
         };
 
         // First, before any state check — see the ordering note above.
-        if verification_token.token != submitted_token {
+        // 恒定时间比较，避免按字节提前返回泄露 token 前缀。
+        if !synapse_common::crypto::secure_compare(&verification_token.token, submitted_token) {
             return Err(ApiError::bad_request(INVALID_TOKEN_MESSAGE.to_string()));
         }
 
