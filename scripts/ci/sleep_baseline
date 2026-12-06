@@ -3,7 +3,7 @@
 # 逐桶：PROD=生产代码 / TEST_INLINE=生产文件里的 #[cfg(test)] / TEST_FILE=tests/**。
 
 PROD=26
-TEST_INLINE=34
+TEST_INLINE=32
 TEST_FILE=44
 TEST_FILE_SRC_UNANNOTATED=0
 
@@ -18,7 +18,7 @@ PROD_FILE synapse-services/src/database_initializer/mod.rs 1
 PROD_FILE synapse-services/src/event_notifier.rs 1
 PROD_FILE synapse-services/src/friend_room_service/mod.rs 1
 PROD_FILE synapse-services/src/push/providers/mod.rs 1
-PROD_FILE synapse-services/src/sliding_sync_service/mod.rs 2
+PROD_FILE synapse-services/src/sliding_sync_service/sync.rs 2
 PROD_FILE synapse-services/src/sync_service/event_fetch.rs 2
 PROD_FILE synapse-services/src/worker/health.rs 1
 PROD_FILE synapse-storage/src/background_update.rs 1

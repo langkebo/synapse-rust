@@ -231,9 +231,9 @@
 | 测试文件 | **408**（`.rs` **320**；unit **136** / integration **173** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 基线索引定义 | **364** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **993** / **995** / **136** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
-| clippy allow | **170 处 / 121 文件**（扫描 **1124** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
-| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **538** 行 / **217** 文件；全仓 **1651** 行 / **393** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
-| `tokio::time::sleep` | **104** 站点（PROD **26** / TEST_INLINE **34** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
+| clippy allow | **170 处 / 121 文件**（扫描 **1137** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
+| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **538** 行 / **218** 文件；全仓 **1651** 行 / **394** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
+| `tokio::time::sleep` | **102** 站点（PROD **26** / TEST_INLINE **32** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
 | `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2724**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
 | 依赖分裂 | crate 名 **42** / 多版本 **31** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合（逐组见 `DEPENDENCY_UPGRADE_TRACKER.md`） |
 | `check_*` 门禁脚本 | **70 个，全部可达或已登记（豁免 0）** | `python3 scripts/ci/check_gate_reachability.py` |
@@ -973,6 +973,15 @@ TEST_INLINE 34 / TEST_FILE 47 = 107**；测试域合计 81。此后 NEW-10 把 4
 `break` 条件包住的轮询。真正可省的只有 4 个轮询循环的间隔（折叠成
 `tests/common/wait_until(deadline)` 可少 4 个站点、并统一超时失败信息），已登记为
 `NEW-10`（独立一笔，改一个跑一个真库）。
+
+**2026-12-06 再收紧（真实消除 2 处，非桶迁移）**：文件拆分后补一次复查，把两处固定窗口
+`sleep` 改成"等真实条件"，`sleep_baseline` 由 `26/34/44=104` 收紧到 **`26/32/44=102`**：
+- `synapse-storage/src/state_groups/db_tests.rs` 的跨连接锁串行化：`sleep(200ms)+is_finished`
+  改成 `tokio::time::timeout(1s, &mut waiter)`，锁未生效会**立即**失败而不是慢机器假绿；
+- `src/server/tests.rs` 的调度器恢复窗口：不再真实睡 4.2s，改为调用
+  `ApplicationServiceScheduler::reset_recovery_state()`（`#[cfg(any(test, feature = "test-utils"))]`
+  测试钩子，清空内存退避状态 = 退避窗口已过），用例从 7.9s 降到同样覆盖"失败→跳过→恢复重投"。
+两处都在**原文件内**消除，未新增/迁移任何计数，故无桶变化。
 
 ### TEST-06（P2）5 个整文件以 feature 门控 —— ✅ 已关闭（W8，见附录 D）
 

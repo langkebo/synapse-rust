@@ -51,31 +51,18 @@ const HIGH_PENDING_EVENT_THRESHOLD: i64 = 50;
 /// Pending transaction count that marks a service as backlog-heavy.
 const HIGH_PENDING_TRANSACTION_THRESHOLD: i64 = 2;
 
-/// Constant `SCHEDULER_STATE_LAST_TICK_TS`.
 pub(crate) const SCHEDULER_STATE_LAST_TICK_TS: &str = "scheduler_last_tick_ts";
-/// Constant `SCHEDULER_STATE_LAST_RESULT`.
 pub(crate) const SCHEDULER_STATE_LAST_RESULT: &str = "scheduler_last_result";
-/// Constant `SCHEDULER_STATE_PENDING_EVENT_COUNT`.
 pub(crate) const SCHEDULER_STATE_PENDING_EVENT_COUNT: &str = "scheduler_pending_event_count";
-/// Constant `SCHEDULER_STATE_PENDING_TRANSACTION_COUNT`.
 pub(crate) const SCHEDULER_STATE_PENDING_TRANSACTION_COUNT: &str = "scheduler_pending_transaction_count";
-/// Constant `SCHEDULER_STATE_BACKLOG_STATE`.
 pub(crate) const SCHEDULER_STATE_BACKLOG_STATE: &str = "scheduler_backlog_state";
-/// Constant `SCHEDULER_STATE_TRANSACTION_STATE`.
 pub(crate) const SCHEDULER_STATE_TRANSACTION_STATE: &str = "scheduler_transaction_state";
-/// Constant `SCHEDULER_STATE_LAST_DISPATCHED_EVENTS`.
 pub(crate) const SCHEDULER_STATE_LAST_DISPATCHED_EVENTS: &str = "scheduler_last_dispatched_events";
-/// Constant `SCHEDULER_STATE_LAST_ELAPSED_MS`.
 pub(crate) const SCHEDULER_STATE_LAST_ELAPSED_MS: &str = "scheduler_last_elapsed_ms";
-/// Constant `SCHEDULER_STATE_TOTAL_SUCCESS_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_SUCCESS_COUNT: &str = "scheduler_total_success_count";
-/// Constant `SCHEDULER_STATE_TOTAL_FAILURE_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_FAILURE_COUNT: &str = "scheduler_total_failure_count";
-/// Constant `SCHEDULER_STATE_TOTAL_BACKOFF_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_BACKOFF_COUNT: &str = "scheduler_total_backoff_count";
-/// Constant `SCHEDULER_STATE_TOTAL_CAPACITY_LIMITED_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_CAPACITY_LIMITED_COUNT: &str = "scheduler_total_capacity_limited_count";
-/// Constant `SCHEDULER_STATE_TOTAL_IN_FLIGHT_COUNT`.
 pub(crate) const SCHEDULER_STATE_TOTAL_IN_FLIGHT_COUNT: &str = "scheduler_total_in_flight_count";
 /// Persisted per-AS consecutive failure count, so a restart resumes the
 /// disable-after-N countdown instead of silently zeroing it.
@@ -1014,6 +1001,12 @@ impl ApplicationServiceScheduler {
 
     async fn is_recoverer_ready(&self, as_id: &str) -> bool {
         self.recoverers.lock().await.get(as_id).is_none_or(|r| r.is_ready())
+    }
+
+    /// 测试钩子：清空退避状态 = 退避窗口已过，避免端到端测试真实等待指数退避（生产不调用）。
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn reset_recovery_state(&self) {
+        self.recoverers.lock().await.clear();
     }
 }
 

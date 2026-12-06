@@ -272,7 +272,10 @@ impl SamlService {
 
     /// Persists the session/mapping/audit trio for an established identity and
     /// returns the login response the caller can exchange for Matrix tokens.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "session/mapping/audit 三组字段逐个来自调用方，打包成结构体只是把同一份字段列表抄两遍"
+    )]
     async fn finish_login(
         &self,
         user_id: String,
@@ -334,7 +337,10 @@ impl SamlService {
 
     /// Issues (or rotates) the one-time binding challenge for `user_id` and
     /// returns the plaintext token. Only its SHA-256 digest is persisted.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "binding token 签发需身份三元组 + 请求上下文，逐参传入，避免为单次调用定义只读结构体"
+    )]
     async fn issue_binding_token(
         &self,
         user_id: &str,
@@ -371,7 +377,7 @@ impl SamlService {
 
     /// Records a SAML auth audit event. Audit failures never change the
     /// authentication decision, so they are logged and swallowed.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "审计事件字段与审计表列一一对应，直传可避免调用点逐字段拆包")]
     async fn record_auth_event(
         &self,
         session_id: Option<&str>,

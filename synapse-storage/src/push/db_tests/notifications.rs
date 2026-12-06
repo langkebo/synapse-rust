@@ -14,6 +14,10 @@ async fn insert_notification(
     is_read: bool,
     created_ts: i64,
 ) -> i64 {
+    // 2-R1：`notifications` 现在有指向 `users` / `rooms` 的外键，先补父行，
+    // 否则裸插会以 23503 失败。两个 seed 都是 ON CONFLICT DO NOTHING，可重复调用。
+    seed_user(pool, user_id, created_ts).await;
+    seed_room(pool, room_id, created_ts).await;
     sqlx::query_scalar(
         "INSERT INTO notifications (user_id, event_id, room_id, ts, notification_type, is_read, created_ts) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
@@ -160,6 +164,11 @@ async fn test_record_notification_inserts_a_readable_row() {
     let user_id = unique_user_id("@test");
     let now = current_timestamp_millis();
 
+    // 2-R1：`record_notification` 直接落 `notifications`，走不到 `insert_notification`
+    // 里的 seed；先补 users / rooms 父行，否则触发 23503。
+    seed_user(&pool, &user_id, now).await;
+    seed_room(&pool, "!room1:test.com", now).await;
+
     storage
         .record_notification(&user_id, Some("$ev_record"), Some("!room1:test.com"), "message", now)
         .await
@@ -184,6 +193,10 @@ async fn test_record_notification_is_idempotent_until_acked() {
     let storage = PushStorage::new(Arc::clone(&pool));
     let user_id = unique_user_id("@test");
     let now = current_timestamp_millis();
+
+    // 2-R1：同上，`record_notification` 前需补父行。
+    seed_user(&pool, &user_id, now).await;
+    seed_room(&pool, "!room1:test.com", now).await;
 
     for attempt in 0..3 {
         storage
@@ -213,6 +226,9 @@ async fn test_record_notification_without_event_id_never_dedups() {
     let storage = PushStorage::new(Arc::clone(&pool));
     let user_id = unique_user_id("@test");
     let now = current_timestamp_millis();
+
+    // 2-R1：本用例 room_id 为 None，只需 users 父行。
+    seed_user(&pool, &user_id, now).await;
 
     storage.record_notification(&user_id, None, None, "message", now).await.expect("record_notification must succeed");
     storage

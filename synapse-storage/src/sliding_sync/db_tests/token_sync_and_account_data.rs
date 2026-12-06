@@ -248,6 +248,23 @@ async fn test_get_receipts_for_rooms_with_rows() {
     let event_id = unique_id("$event");
     let now = current_timestamp_millis();
 
+    // 2-R1：`event_receipts` 有指向 rooms/users 的外键，先补父行再裸插。
+    sqlx::query(
+        "INSERT INTO users (user_id, username, created_ts) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(&user_id)
+    .bind(user_id.trim_start_matches('@').split(':').next().unwrap_or("sync_user"))
+    .bind(now)
+    .execute(&*pool)
+    .await
+    .expect("should insert user");
+    sqlx::query("INSERT INTO rooms (room_id, created_ts) VALUES ($1, $2) ON CONFLICT (room_id) DO NOTHING")
+        .bind(&room_id)
+        .bind(now)
+        .execute(&*pool)
+        .await
+        .expect("should insert room");
+
     sqlx::query(
         r#"
         INSERT INTO event_receipts (event_id, room_id, user_id, receipt_type, ts, data, created_ts, updated_ts)
