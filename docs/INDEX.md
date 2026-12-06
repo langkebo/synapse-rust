@@ -101,6 +101,7 @@
 | [`后端冗余清除与功能完善优化方案-2026-10-08.md`](audit/后端冗余清除与功能完善优化方案-2026-10-08.md) | 2026-10-08 方案（基线 `2a411440b`）：冗余清除与功能完善批次、判据、验收；Batch 0–3 已执行、Batch 4–6 未执行 |
 | [`runbook/DB_ORPHAN_OBJECT_AUDIT.md`](./runbook/DB_ORPHAN_OBJECT_AUDIT.md) | 数据库孤儿对象审计 runbook（只读脚本 `scripts/report_orphan_db_objects.py`） |
 | [`runbook/DB_RESTORE_DRILL.md`](./runbook/DB_RESTORE_DRILL.md) | 备份可恢复性判据与恢复演练记录（"备份是否可信"的唯一判据来源） |
+| [`runbook/STO34B_PARTITION_STAGING_DRILL.md`](./runbook/STO34B_PARTITION_STAGING_DRILL.md) | STO-34b `room_memberships` 分区转换的 staging 全量副本演练步骤与记录模板（§8.8/§8.9） |
 | [`runbook/DEPLOYMENT_REPORT_2026-10-31.md`](./runbook/DEPLOYMENT_REPORT_2026-10-31.md) | 一次性部署记录（基线 `46222ba1b`，镜像 6.3.0） |
 | [`runbook/DEPLOYMENT_REPORT_2026-11-05.md`](./runbook/DEPLOYMENT_REPORT_2026-11-05.md) | 一次性部署记录（零缓存重建 + 全功能验证） |
 

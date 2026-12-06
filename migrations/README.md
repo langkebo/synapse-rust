@@ -457,12 +457,9 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   只出现 1 个分区（Partition Pruning 生效）。CI 的 `db-migration-gate.yml` 在
   `unified-schema-apply` 中对该 job 刚应用基线的库执行同一脚本（新库路径的真回放验收）。
 - **staging 演练（§8.8）**：分区变更必须在**全量数据副本**上先演练、记录 DDL 耗时与锁等待，
-  再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。可复跑步骤：
-  1. `psql "$DATABASE_URL" -c '\timing on' -f scripts/migration/partition_room_memberships.sql`
-     记录总耗时（`\timing` 会在每个语句后打印 `Time: …`）。
-  2. 转换执行期间另开会话轮询阻塞：
-     `SELECT pid, mode, granted, waitstart FROM pg_locks WHERE relation = 'room_memberships'::regclass ORDER BY granted, pid;`
-  3. 转换完成后跑上面的验收脚本，退出码为 0 才算通过。
+  再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。完整可复跑步骤
+  （副本校验、锁等待采样、验收、幂等重放、回滚 RTO、记录回填清单）见
+  [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)。
 - **本地演练记录（2026-12-06，非 staging）**：在旧基线（提交 `d55050ad2`，`room_memberships`
   仍是普通表）上灌入 100 万行（5 万房间 × 20 成员）后执行转换：DDL 19.5 s（`\timing`），
   并发读者事务（`BEGIN; SELECT count(*); pg_sleep(8)`）造成的最大锁等待 6.8 s（转换期轮询
