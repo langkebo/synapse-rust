@@ -354,7 +354,12 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // 补加块与两个 user_id 索引）：baseline 272376 → 275332 字节 ⇒ 按 R10 第①条
 // 独立复算 FNV-1a 64 得 `ee69de61a3023fb5`。自检：复算改动前的
 // `HEAD:migrations/…v12.sql`（272376 字节）得 `7f8e702933faf620`，与当时的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "ee69de61a3023fb5";
+// 2026-12-06（STO-34b 阶段 1：`room_memberships` 改为 HASH(room_id) 分区表，
+// 主键改 `(room_id, id)`，新增 `room_memberships_id_seq` 序列与 16 个分区守卫块）：
+// baseline 275332 → 276742 字节 ⇒ 按 R10 第①条独立复算 FNV-1a 64 得
+// `68be423e3b80f41d`。自检：复算改动前的 `HEAD:migrations/…v12.sql`
+// （275332 字节）得 `ee69de61a3023fb5`，与当时的常量一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "68be423e3b80f41d";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))

@@ -384,6 +384,23 @@ async fn test_schema_contract_room_memberships_shape() {
             "Expected room_memberships PK(room_id,user_id) when id column is absent, got PK={pk_cols:?}"
         );
     }
+
+    // STO-34b 阶段 1：`room_memberships` 必须是 HASH(room_id) 分区表，且 16 个分区齐全。
+    // 这是唯一能在 schema 层面证明"分区真的生效"的契约（否则 `IF NOT EXISTS` 会
+    // 让基线里的 `PARTITION BY` 在存量普通表上静默空转）。
+    let relkind: String =
+        sqlx::query_scalar("SELECT relkind::text FROM pg_class WHERE oid = 'room_memberships'::regclass")
+            .fetch_one(pool.as_ref())
+            .await
+            .expect("Failed to read room_memberships relkind");
+    assert_eq!(relkind, "p", "STO-34b: room_memberships must be a partitioned table");
+
+    let partition_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pg_inherits WHERE inhparent = 'room_memberships'::regclass")
+            .fetch_one(pool.as_ref())
+            .await
+            .expect("Failed to count room_memberships partitions");
+    assert_eq!(partition_count, 16, "STO-34b: room_memberships must have 16 hash partitions");
 }
 
 #[tokio::test]

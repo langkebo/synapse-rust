@@ -433,10 +433,24 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 | `scripts/migration/cleanup_beacon_orphans.sql` | 清理 `beacon_locations` 中 `beacon_info` 已不存在的孤儿行，并 VALIDATE 外键（STO-21） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_beacon_orphans.sql` |
 | `scripts/migration/cleanup_receipt_notifications_orphans.sql` | 清理 `event_receipts` / `event_receipts_stream` / `notifications` 中房间/用户已删除的孤儿行，并 VALIDATE 外键（2-R1） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_receipt_notifications_orphans.sql` |
 | `scripts/migration/dedupe_notifications.sql` | 清理 `notifications` 历史重复未读行（STO-33，基线已不再内联该 DML） | `psql "$DATABASE_URL" -f scripts/migration/dedupe_notifications.sql` |
+| `scripts/migration/partition_room_memberships.sql` | 把存量库的普通表 `room_memberships` 一次性重建为 HASH(room_id) 16 分区表（STO-34b 阶段 1；新库由基线直接建分区表，无需执行） | `psql "$DATABASE_URL" -f scripts/migration/partition_room_memberships.sql` |
 
 > `scripts/check_migration_consistency.py` 会拒绝基线中的自连接去重 DML；
 > 确需内联（例如建唯一索引前必须先清重复）时，须在同一文件写
 > `-- DATA-REPAIR-REVIEW: <理由>`。
+
+### STO-34b：`room_memberships` 分区策略
+
+- **新库**：`00000000_unified_schema_v12.sql` 直接把 `room_memberships` 建成
+  `PARTITION BY HASH (room_id)`，并创建 16 个 `room_memberships_p0..p15` 分区；
+  主键为 `(room_id, id)`（分区表主键必须包含分区键），`UNIQUE(room_id, user_id)` 保留。
+- **存量库**：PostgreSQL 不支持 `ALTER TABLE … PARTITION BY`，需执行
+  `scripts/migration/partition_room_memberships.sql` 一次性“建新表 → 迁数据 → 换名”。
+  脚本幂等：仅当 `room_memberships` 仍是普通表（`relkind='r'`）时执行，已经是分区表
+  则只打印 NOTICE。转换后重放基线不会报错（`IF NOT EXISTS` + `relkind='p'` 守卫）。
+- **`events` 分区（阶段 2）本轮不做**：由容量门禁（`synapse_db_table_capacity`
+  指标 / 维护任务 warn）在总字节数达到 50 GiB 时触发评审，设计见
+  `synapse-storage/src/maintenance.rs` 的 `CAPACITY_WATCH_TABLES` 与阈值常量。
 
 ```bash
 export DATABASE_URL=postgresql://user:pass@host:port/db

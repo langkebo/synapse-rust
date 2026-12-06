@@ -3,6 +3,12 @@ use sqlx::{Pool, Postgres};
 use std::time::Instant;
 use tracing::{debug, error, info, warn};
 
+mod capacity;
+pub use capacity::{
+    capacity_threshold_exceeded, TableCapacity, CAPACITY_WATCH_TABLES, EVENTS_SIZE_REVIEW_THRESHOLD_BYTES,
+    ROOM_MEMBERSHIPS_ROWS_REVIEW_THRESHOLD,
+};
+
 /// S20: Check if a sqlx::Error is a PostgreSQL "active SQL transaction" error
 /// (SQLSTATE 25P11) — used to detect VACUUM-in-transaction-block without
 /// fragile error string matching.
@@ -355,8 +361,26 @@ mod db_tests {
         assert!(report.table_stats.len() <= 20, "analyze_table_stats LIMIT 20 should cap results");
     }
 
-    // --- perform_maintenance integration ---
+    #[tokio::test]
+    async fn test_capacity_watchlist_aggregates_partitioned_table_sizes() {
+        let (_isolated, pool) = test_pool().await;
+        let maintenance = DatabaseMaintenance::new((*pool).clone());
 
+        let capacities = maintenance.capacity_watchlist().await.expect("capacity_watchlist should return Ok");
+        let names: Vec<&str> = capacities.iter().map(|capacity| capacity.table_name.as_str()).collect();
+        assert!(names.contains(&"events"), "watchlist must include events, got {names:?}");
+        assert!(names.contains(&"room_memberships"), "watchlist must include room_memberships, got {names:?}");
+
+        let events = capacities.iter().find(|capacity| capacity.table_name == "events").expect("events row");
+        assert!(events.total_bytes > 0, "events should occupy storage");
+
+        let memberships =
+            capacities.iter().find(|capacity| capacity.table_name == "room_memberships").expect("room_memberships row");
+        // STO-34b 阶段 1：分区父表自身没有物理存储，聚合值 > 0 证明 16 个子分区被计入。
+        assert!(memberships.total_bytes > 0, "partitioned room_memberships must report aggregated partition size");
+    }
+
+    // --- perform_maintenance integration ---
     #[tokio::test]
     async fn test_perform_maintenance_returns_valid_report() {
         let (_isolated, pool) = test_pool().await;

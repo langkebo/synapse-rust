@@ -5,7 +5,7 @@ use tokio::time;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
-use synapse_storage::maintenance::{DatabaseMaintenance, MaintenanceReport};
+use synapse_storage::maintenance::{capacity_threshold_exceeded, DatabaseMaintenance, MaintenanceReport};
 use synapse_storage::monitoring::{DataIntegrityReport, DatabaseHealthStatus, PerformanceMetrics};
 use synapse_storage::Database;
 
@@ -339,6 +339,7 @@ impl ScheduledTasks {
         let interval = self.maintenance_interval;
         let pool = self.database.pool().clone();
         let last_report = self.last_maintenance_report.clone();
+        let server_metrics = self.server_metrics.clone();
 
         tokio::spawn(async move {
             // VACUUM ANALYZE on cold tables can stall for tens of seconds.
@@ -382,6 +383,45 @@ impl ScheduledTasks {
                                         report.vacuum_results.tables_processed.len(),
                                         report.reindexed_tables.len()
                                     );
+                                }
+
+                                // STO-34b 容量门禁：把 events / room_memberships 的
+                                // 大小与行数写入 `synapse_db_table_capacity`，
+                                // 越过阈值时显式告警，提示安排阶段 2（events 分区）评审。
+                                match maintenance.capacity_watchlist().await {
+                                    Ok(capacities) => {
+                                        for capacity in &capacities {
+                                            if let Some(ref metrics) = server_metrics {
+                                                metrics.db_table_capacity.set(
+                                                    &[&capacity.table_name, "total_bytes"],
+                                                    capacity.total_bytes as f64,
+                                                );
+                                                metrics.db_table_capacity.set(
+                                                    &[&capacity.table_name, "live_tuples"],
+                                                    capacity.live_tuples as f64,
+                                                );
+                                                metrics.db_table_capacity.set(
+                                                    &[&capacity.table_name, "dead_tuples"],
+                                                    capacity.dead_tuples as f64,
+                                                );
+                                                metrics.db_table_capacity.set(
+                                                    &[&capacity.table_name, "autovacuum_count"],
+                                                    capacity.autovacuum_count as f64,
+                                                );
+                                            }
+                                            if capacity_threshold_exceeded(capacity) {
+                                                warn!(
+                                                    table = %capacity.table_name,
+                                                    total_bytes = capacity.total_bytes,
+                                                    live_tuples = capacity.live_tuples,
+                                                    "STO-34b capacity threshold exceeded; schedule partition review"
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        warn!("Failed to collect DB table capacity metrics: {}", e);
+                                    }
                                 }
                             }
                             Err(e) => {

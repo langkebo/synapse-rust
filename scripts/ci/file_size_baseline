@@ -22,7 +22,7 @@
 1512 synapse-storage/src/test_mocks/event.rs
 1449 synapse-federation/src/client.rs
 1447 synapse-services/src/application_service/scheduler.rs
-1441 synapse-common/src/server_metrics.rs
+1475 synapse-common/src/server_metrics.rs
 1427 synapse-services/src/media_service.rs
 1416 synapse-storage/src/beacon.rs
 1387 synapse-services/src/search_service.rs

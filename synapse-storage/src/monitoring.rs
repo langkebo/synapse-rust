@@ -613,7 +613,9 @@ mod integrity_violation_tests {
             .execute(&pool)
             .await
             .expect("drop check");
-        sqlx::query("ALTER TABLE room_memberships ADD CONSTRAINT pk_room_memberships PRIMARY KEY (id)")
+        // STO-34b 阶段 1：`room_memberships` 已改为 HASH(room_id) 分区表，
+        // 分区表的主键必须包含分区键，因此恢复为 `(room_id, id)` 而非旧的 `(id)`。
+        sqlx::query("ALTER TABLE room_memberships ADD CONSTRAINT pk_room_memberships PRIMARY KEY (room_id, id)")
             .execute(&pool)
             .await
             .expect("restore pk");

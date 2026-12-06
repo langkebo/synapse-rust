@@ -105,6 +105,10 @@ $$ LANGUAGE plpgsql;
 CREATE SEQUENCE IF NOT EXISTS sliding_sync_pos_seq;
 CREATE SEQUENCE IF NOT EXISTS to_device_stream_id_seq;
 CREATE SEQUENCE IF NOT EXISTS events_stream_ordering_seq;
+-- STO-34b 阶段 1：`room_memberships` 改为 HASH(room_id) 分区表后，`BIGSERIAL` 在分区
+-- 父表上的行为依赖 PG 版本，因此显式建序列 + 列默认值（保持历史序列名不变，
+-- 存量库重放基线时 `IF NOT EXISTS` 直接复用原 BIGSERIAL 创建的 `room_memberships_id_seq`）。
+CREATE SEQUENCE IF NOT EXISTS room_memberships_id_seq;
 -- 2026-10-29（UG-7 catch-up）：`room_sticky_events.revision` 的单调序列。
 -- 用它而不是挂钟 `updated_ts` 作联邦补发位点：同一毫秒内的两次置顶、以及回拨的时钟
 -- 都会让 `updated_ts` 并列或倒退，位点因此会漏发（详见 `StickyEventStorage` 的注释）。
@@ -316,7 +320,7 @@ CREATE TABLE IF NOT EXISTS account_validity (
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS room_memberships (
-    id BIGSERIAL,
+    id BIGINT NOT NULL DEFAULT nextval('room_memberships_id_seq'::regclass),
     room_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     membership TEXT NOT NULL,
@@ -336,11 +340,37 @@ CREATE TABLE IF NOT EXISTS room_memberships (
     join_reason TEXT,
     banned_by TEXT,
     ban_reason TEXT,
-    CONSTRAINT pk_room_memberships PRIMARY KEY (id),
+    CONSTRAINT pk_room_memberships PRIMARY KEY (room_id, id),
     CONSTRAINT uq_room_memberships_room_user UNIQUE (room_id, user_id),
     CONSTRAINT fk_room_memberships_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
     CONSTRAINT fk_room_memberships_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
+) PARTITION BY HASH (room_id);
+
+-- STO-34b 阶段 1：`room_memberships` 的 16 个 HASH 分区。
+-- 只在父表确实是分区表（relkind='p'）时才建分区：存量库里的 `room_memberships`
+-- 仍是普通表（relkind='r'），此时跳过而不是报错；存量库改分区走
+-- `scripts/migration/partition_room_memberships.sql`（重建表后重放基线即可）。
+DO $$
+DECLARE
+    part_no INT;
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relname = 'room_memberships'
+          AND c.relkind = 'p'
+          AND n.nspname = current_schema()
+    ) THEN
+        FOR part_no IN 0..15 LOOP
+            EXECUTE format(
+                'CREATE TABLE IF NOT EXISTS room_memberships_p%s PARTITION OF room_memberships '
+                'FOR VALUES WITH (MODULUS 16, REMAINDER %s)',
+                part_no, part_no
+            );
+        END LOOP;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS events (
     event_id TEXT NOT NULL,

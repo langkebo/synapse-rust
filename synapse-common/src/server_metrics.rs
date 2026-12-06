@@ -178,6 +178,14 @@ pub struct ServerMetrics {
     /// admin `/statistics` 被访问时才更新。
     pub storage_stream_current_position: DynamicGaugeTemplate,
 
+    /// 容量门禁：重点表的大小 / 行数 / 死元组 / autovacuum 次数。
+    ///
+    /// 指标名 `synapse_db_table_capacity`，标签 `table`（表名）与 `metric`
+    /// （`total_bytes` / `live_tuples` / `dead_tuples` / `autovacuum_count`）。
+    /// 数据源是 `DatabaseMaintenance::capacity_watchlist()`，由维护任务周期刷新；
+    /// 越过 STO-34b 阈值时维护任务同时打 warn 日志。
+    pub db_table_capacity: DynamicGaugeTemplate,
+
     // Dehydrated Device Cleanup Metrics
     /// Dehydrated-device cleanup runs started.
     pub dehydrated_device_cleanup_total: Counter,
@@ -358,6 +366,8 @@ impl ServerMetrics {
             total_rooms: collector.register_gauge("synapse_total_rooms".to_string()),
             storage_stream_current_position: collector
                 .create_dynamic_gauge_template("synapse_storage_stream_current_position".to_string(), vec!["stream"]),
+            db_table_capacity: collector
+                .create_dynamic_gauge_template("synapse_db_table_capacity".to_string(), vec!["table", "metric"]),
 
             dehydrated_device_cleanup_total: collector.register_counter("dehydrated_device_cleanup_total".to_string()),
             dehydrated_device_cleaned_total: collector.register_counter("dehydrated_device_cleaned_total".to_string()),
@@ -1421,6 +1431,30 @@ mod tests {
         // 未登记的标签不得被当成合法 stream。
         assert!(StreamPosition::from_label("presence").is_none());
         assert_eq!(StreamPosition::from_label("events"), Some(StreamPosition::Events));
+    }
+
+    #[test]
+    fn test_db_table_capacity_renders_per_table_and_metric() {
+        let collector = Arc::new(MetricsCollector::new());
+        let metrics = ServerMetrics::new(collector.clone());
+
+        metrics.db_table_capacity.set(&["events", "total_bytes"], 1024.0);
+        metrics.db_table_capacity.set(&["events", "live_tuples"], 10.0);
+        metrics.db_table_capacity.set(&["room_memberships", "total_bytes"], 2048.0);
+
+        assert_eq!(metrics.db_table_capacity.get(&["events", "total_bytes"]).unwrap().get(), 1024.0);
+        assert_eq!(metrics.db_table_capacity.get(&["room_memberships", "total_bytes"]).unwrap().get(), 2048.0);
+
+        // `render_labels` 按标签名字母序输出（`metric` 先于 `table`），断言必须用同一顺序。
+        let rendered = collector.to_prometheus_format();
+        assert!(
+            rendered.contains("synapse_db_table_capacity{metric=\"total_bytes\",table=\"events\"}"),
+            "渲染里缺少 events/total_bytes 序列：\n{rendered}"
+        );
+        assert!(
+            rendered.contains("synapse_db_table_capacity{metric=\"total_bytes\",table=\"room_memberships\"}"),
+            "渲染里缺少 room_memberships/total_bytes 序列：\n{rendered}"
+        );
     }
 
     #[test]
