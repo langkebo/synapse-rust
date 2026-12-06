@@ -431,6 +431,7 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 | `scripts/migration/backfill_friend_list_shards.py` | 把 v4 legacy `m.friends.list`（全部写在 `state_key=''`）按首字母搬到 W5 分片，并把 `''` 清空 | `--dry-run` 预览 / 无参执行 / `--verify` 校验不变量 |
 | `scripts/migration/cleanup_thread_orphans.sql` | 清理 `thread_subscriptions` 中房间/用户已删除的孤儿行，并 VALIDATE 外键（STO-16） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_thread_orphans.sql` |
 | `scripts/migration/cleanup_beacon_orphans.sql` | 清理 `beacon_locations` 中 `beacon_info` 已不存在的孤儿行，并 VALIDATE 外键（STO-21） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_beacon_orphans.sql` |
+| `scripts/migration/cleanup_receipt_notifications_orphans.sql` | 清理 `event_receipts` / `event_receipts_stream` / `notifications` 中房间/用户已删除的孤儿行，并 VALIDATE 外键（2-R1） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_receipt_notifications_orphans.sql` |
 | `scripts/migration/dedupe_notifications.sql` | 清理 `notifications` 历史重复未读行（STO-33，基线已不再内联该 DML） | `psql "$DATABASE_URL" -f scripts/migration/dedupe_notifications.sql` |
 
 > `scripts/check_migration_consistency.py` 会拒绝基线中的自连接去重 DML；

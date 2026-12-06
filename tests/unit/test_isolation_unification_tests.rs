@@ -343,7 +343,18 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // 按 R10 第①条独立复算 FNV-1a 64 得 `9d2d1b2815e79925`。自检：复算改动前的
 // `HEAD:migrations/…v12.sql`（274732 字节）得 `4e8a07bba1b900d4`，与上一提交
 // （修正 2026-12-02 起六次漏同步）的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "792db1630e6032e1";
+// 2026-12-06（批次 2 遗留：STO-26 给 `federation_access_stats` 补
+// `total_response_time_ms` / `timed_requests` 两列，STO-23 新增
+// `federation_blacklist_config` 键值表，使 `get_config*` 成为真实持久化配置）：
+// baseline 271380 → 272376 字节 ⇒ 按 R10 第①条独立复算 FNV-1a 64 得
+// `7f8e702933faf620`。自检：复算改动前的 `HEAD:migrations/…v12.sql`
+// （271380 字节）得 `792db1630e6032e1`，与当时的常量一致。
+// 2026-12-06（2-R1：为 `event_receipts` / `event_receipts_stream` /
+// `notifications` 补 room/user 外键（ON DELETE CASCADE），新增存量库 NOT VALID
+// 补加块与两个 user_id 索引）：baseline 272376 → 275332 字节 ⇒ 按 R10 第①条
+// 独立复算 FNV-1a 64 得 `ee69de61a3023fb5`。自检：复算改动前的
+// `HEAD:migrations/…v12.sql`（272376 字节）得 `7f8e702933faf620`，与当时的常量一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "ee69de61a3023fb5";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
