@@ -3,9 +3,12 @@
 use crate::routes::context::SsoContext;
 #[cfg(feature = "builtin-oidc")]
 use crate::routes::MatrixJson;
+#[cfg(feature = "builtin-oidc")]
 use crate::utils::ip::{effective_client_ip, PeerAddr};
+#[cfg(feature = "builtin-oidc")]
 use crate::utils::login_lockout::{check_login_lockout, clear_login_failures, record_login_failure};
 use axum::extract::State;
+#[cfg(feature = "builtin-oidc")]
 use axum::http::HeaderMap;
 use axum::Json;
 use serde::Serialize;
