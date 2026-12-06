@@ -343,17 +343,13 @@ fn scan_migration_files_in(migrations_dir: &Path) -> Result<Vec<ScannedMigration
 /// Count all base tables in the current schema (single COUNT(*) query).
 ///
 /// `table_type = 'BASE TABLE'` is load-bearing: `information_schema.tables`
-/// also lists views, and the baseline declares two of them
-/// (`active_workers`, `worker_type_statistics`). Without the filter this
-/// counted 232 against the baseline's 230, so every healthy deployment
-/// reported `Baseline drift: 2` — a permanent false positive that trains
-/// people to ignore the one signal meant to catch a half-applied baseline.
-/// (Materialized views — `rooms_summaries_mv`, `public_room_directory` — are
-/// not exposed by `information_schema` at all and were never counted.)
+/// also lists views (`active_workers`, `worker_type_statistics`), which used
+/// to produce a permanent `Baseline drift: 2`.
 ///
-/// Still includes sqlx-internal base tables like `_sqlx_migrations` if they
-/// live in the current schema. The caller uses the count purely to compute a
-/// drift signal with a ±10 tolerance — it is not a hard correctness check.
+/// This is a **physical** count: it includes partition children. Callers that
+/// compare it with the baseline must add [`BASELINE_PARTITION_CHILD_TABLES`]
+/// (STO-34b's 16 `room_memberships_p*` children are created dynamically by the
+/// baseline; `LIKE`-cloned test schemas keep them as plain tables).
 pub async fn count_public_tables(pool: &Pool<Postgres>) -> Result<usize, sqlx::Error> {
     // R4 ①：`COUNT(*)` 无关系来源 ⇒ 断言（聚合计数恒非空）。
     let count: i64 = sqlx::query_scalar!(
@@ -364,6 +360,9 @@ pub async fn count_public_tables(pool: &Pool<Postgres>) -> Result<usize, sqlx::E
     .await?;
     Ok(count as usize)
 }
+
+/// Physical partition children created by the baseline's STO-34b `DO` block.
+pub const BASELINE_PARTITION_CHILD_TABLES: usize = 16;
 
 #[cfg(test)]
 mod tests {

@@ -505,12 +505,26 @@ mod tests {
         );
 
         // drift 是 schema_health_check 的核心信号，健康 schema 上必须是 0。
-        let expected = synapse_storage::baseline_tables::baseline_table_count() as i64;
+        // 期望值是物理表数：逻辑表 + STO-34b 的 16 个分区子表（LIKE 克隆同样保留它们）。
+        let expected = synapse_storage::baseline_tables::baseline_table_count() as i64
+            + synapse_storage::migration_checks::BASELINE_PARTITION_CHILD_TABLES as i64;
         assert_eq!(
             counted as i64,
             expected,
             "健康 schema 的 baseline drift 必须为 0：baseline 期望 {expected} 张表，实际数出 {counted}（drift = {}）",
             counted as i64 - expected
+        );
+    }
+
+    #[test]
+    fn partition_child_constant_matches_baseline() {
+        let sql = include_str!("../../migrations/00000000_unified_schema_v12.sql");
+        assert!(sql.contains("FOR part_no IN 0..15 LOOP"), "baseline partition loop changed");
+        assert!(sql.contains("MODULUS 16"), "baseline partition modulus changed");
+        assert_eq!(
+            synapse_storage::migration_checks::BASELINE_PARTITION_CHILD_TABLES,
+            16,
+            "update BASELINE_PARTITION_CHILD_TABLES when the baseline partition count changes"
         );
     }
 }

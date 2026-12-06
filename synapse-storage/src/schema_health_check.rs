@@ -448,16 +448,15 @@ pub async fn run_schema_health_check(
         error!(missing_count = missing.len(), "Missing sqlx migrations: {:?}", &missing[..preview_count]);
     }
 
-    // 6. DB-02 新增：Drift 警告
+    // 6. DB-02 新增：Drift 警告（`count_public_tables` 是物理计数，期望值要加分区子表）
     let actual_table_count = count_public_tables(pool).await?;
-    let drift = actual_table_count as i64 - expected_tables.len() as i64;
+    let expected_physical_count = expected_tables.len() + crate::migration_checks::BASELINE_PARTITION_CHILD_TABLES;
+    let drift = actual_table_count as i64 - expected_physical_count as i64;
     result.baseline_drift = drift;
     if drift.abs() > 10 {
         let msg = format!(
             "Baseline drift detected: baseline expects {} tables, database has {} (drift = {}). Investigate before trusting this report.",
-            expected_tables.len(),
-            actual_table_count,
-            drift
+            expected_physical_count, actual_table_count, drift
         );
         warn!("{}", msg);
         result.warnings.push(msg);
@@ -717,10 +716,12 @@ fn format_detailed_report(result: &HealthCheckResult) -> String {
     report.push_str(&format!("## Status: {}\n\n", if result.passed { "PASSED" } else { "FAILED" }));
 
     report.push_str("## Metrics (DB-02)\n\n");
+    let expected_physical =
+        crate::baseline_tables::baseline_table_count() + crate::migration_checks::BASELINE_PARTITION_CHILD_TABLES;
     report.push_str(&format!(
         "| Metric | Value |\n|--------|-------|\n| Baseline table count | {} |\n| Actual table count | {} |\n| Baseline drift | {} |\n| Missing tables | {} |\n| Missing columns | {} |\n| Missing indexes | {} |\n| Missing constraints | {} |\n| Nullable core columns | {} |\n| Applied migrations | {} |\n| Missing migrations | {} |\n\n",
-        crate::baseline_tables::baseline_table_count(),
-        crate::baseline_tables::baseline_table_count() as i64 + result.baseline_drift,
+        expected_physical,
+        expected_physical as i64 + result.baseline_drift,
         result.baseline_drift,
         result.missing_tables.len(),
         result.missing_columns.len(),
@@ -850,7 +851,9 @@ mod tests {
         assert!(report.starts_with("# Database Schema Health Report\n\n"), "{report}");
         assert!(report.contains("## Status: FAILED"), "{report}");
         // metrics 表的「实际表数」= baseline + drift，两列都要写进同一行。
-        let expected_actual = crate::baseline_tables::baseline_table_count() as i64 + 3;
+        let expected_actual = crate::baseline_tables::baseline_table_count() as i64
+            + crate::migration_checks::BASELINE_PARTITION_CHILD_TABLES as i64
+            + 3;
         assert!(report.contains(&format!("| Actual table count | {expected_actual} |")), "{report}");
         assert!(report.contains("| Baseline drift | 3 |"), "{report}");
         assert!(report.contains("| Missing tables | 1 |"), "{report}");
@@ -1112,12 +1115,14 @@ mod db_tests {
             "baseline has nullable core columns: {:?}",
             result.nullable_core_columns
         );
+        let expected_physical =
+            baseline_tables().len() as i64 + crate::migration_checks::BASELINE_PARTITION_CHILD_TABLES as i64;
         assert!(
             result.baseline_drift.abs() <= 10,
             "baseline drift too large: {} (baseline {} vs actual {})",
             result.baseline_drift,
-            baseline_tables().len(),
-            result.baseline_drift + baseline_tables().len() as i64
+            expected_physical,
+            result.baseline_drift + expected_physical
         );
     }
 
