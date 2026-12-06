@@ -21,8 +21,9 @@
 //! **本轮已补齐完整状态机**（原 §0.1 记的"唯一遗留"）：`captcha_full_state_machine` 与
 //! `captcha_exhausts_after_max_attempts` 先往 `captcha_template` 种一条 **`image` 类型的默认模板**
 //! —— `image` 的投递实现是 `Ok(())`（`captcha_service::send_captcha_via_provider`），
-//! 因此不需要 SMTP / SMS 就能走完整条链路；验证码本身不回给客户端（只落
-//! `registration_captcha.code`），测试直接从库里读，顺带证明码**没有**泄漏进任何响应体。
+//! 因此不需要 SMTP / SMS 就能走完整条链路；验证码本身不回给客户端，且只以 keyed hash
+//! 落 `registration_captcha.code`。哈希不可还原，所以需要「正确码」路径的用例直接种一条
+//! 已知码的记录；同时断言库里不是明文，响应里也没有泄漏。
 //!
 //! 其余用例覆盖的是路由接通、`send` 的前置条件与错误文案、非法类型 400、未知 id 404、清理端点的 RBAC。
 
@@ -183,13 +184,38 @@ async fn seed_image_template(pool: &sqlx::PgPool, template_name: &str) {
     .expect("种 captcha 模板失败");
 }
 
-/// 从库里读某条 captcha 的验证码 —— 服务端**故意**不把它放进任何响应体。
-async fn captcha_code(pool: &sqlx::PgPool, captcha_id: &str) -> String {
+/// 从库里读某条 captcha 的 code 列 —— 断言它是 hash 而不是明文。
+async fn stored_code(pool: &sqlx::PgPool, captcha_id: &str) -> String {
     sqlx::query_scalar::<_, String>("SELECT code FROM registration_captcha WHERE captcha_id = $1")
         .bind(captcha_id)
         .fetch_one(pool)
         .await
         .expect("读 captcha code 失败")
+}
+
+/// 种一条**已知码**的 pending captcha：哈希口径必须与存储层一致。
+///
+/// `send` 生成的码在落库前就被哈希，客户端/测试都无法还原，因此「对码」路径只能
+/// 用一条测试自己掌握明文的记录来覆盖。
+async fn seed_captcha_with_known_code(pool: &sqlx::PgPool, code: &str, max_attempts: i32) -> String {
+    let captcha_id = uuid::Uuid::new_v4().to_string();
+    let now = synapse_common::current_timestamp_millis();
+    sqlx::query(
+        r#"
+        INSERT INTO registration_captcha
+            (captcha_id, captcha_type, target, code, created_ts, expires_at, max_attempts)
+        VALUES ($1, 'image', 'seeded@example.com', $2, $3, $4, $5)
+        "#,
+    )
+    .bind(&captcha_id)
+    .bind(synapse_common::crypto::hash_token(code))
+    .bind(now)
+    .bind(now + 300_000)
+    .bind(max_attempts)
+    .execute(pool)
+    .await
+    .expect("种 captcha 失败");
+    captcha_id
 }
 
 async fn captcha_status(app: &axum::Router, captcha_id: &str) -> Value {
@@ -214,22 +240,23 @@ async fn captcha_full_state_machine() {
     assert_eq!(sent["captcha_type"], "image", "{sent}");
     assert_eq!(sent["expires_in"], json!(300), "image 类默认 5 分钟有效：{sent}");
 
-    // ② 码绝不能出现在响应里（否则"验证"就是自欺）
-    let code = captcha_code(&pool, &captcha_id).await;
-    assert_eq!(code.len(), 4, "image 类默认 4 位码：{code}");
-    assert!(!sent.to_string().contains(&code), "发码响应不得包含验证码本身：{sent}");
+    // ② 码只以 keyed hash 落库，且绝不能出现在响应里（否则"验证"就是自欺）
+    let stored = stored_code(&pool, &captcha_id).await;
+    assert_eq!(stored.len(), 43, "code 必须是 32 字节 HMAC 的 base64url（不可还原）：{stored}");
+    assert!(!sent.to_string().contains(&stored), "发码响应不得包含库内 code：{sent}");
 
     // ③ 查状态：待验证、0 次尝试、上限 3
     let pending = captcha_status(&app, &captcha_id).await;
     assert_eq!(pending["status"], "pending", "{pending}");
-    assert_eq!(pending["target"], target, "{pending}");
+    assert_eq!(pending["target"], "st***@example.com", "公开状态端点只返回掩码目标：{pending}");
     assert_eq!(pending["attempt_count"], json!(0), "{pending}");
     assert_eq!(pending["max_attempts"], json!(3), "image 类默认 3 次尝试：{pending}");
-    assert!(!pending.to_string().contains(&code), "状态响应不得包含验证码：{pending}");
+    assert!(!pending.to_string().contains(&stored), "状态响应不得包含库内 code：{pending}");
 
-    // ④ 错码：verified=false，且**消耗一次尝试**（不能静默不计数）
-    let wrong = if code == "0000" { "1111" } else { "0000" };
-    let (status, bad) = call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": wrong }))).await;
+    // ④-⑥ 已知码记录：错码计次 → 对码通过 → 单次有效。
+    // `send` 生成的码在落库前已哈希、客户端与测试都无法还原，故这里种一条已知码记录。
+    let captcha_id = seed_captcha_with_known_code(&pool, "1234", 3).await;
+    let (status, bad) = call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": "0000" }))).await;
     assert_eq!(status, StatusCode::OK, "验码接口对错码也回 200 + verified=false：{bad}");
     assert_eq!(bad["verified"], false, "错码必须 verified=false：{bad}");
     let after_wrong = captcha_status(&app, &captcha_id).await;
@@ -237,7 +264,7 @@ async fn captcha_full_state_machine() {
     assert_eq!(after_wrong["status"], "pending", "还没到上限，状态仍是 pending：{after_wrong}");
 
     // ⑤ 对码：verified=true，状态转 verified
-    let (status, ok) = call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": code }))).await;
+    let (status, ok) = call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": "1234" }))).await;
     assert_eq!(status, StatusCode::OK, "{ok}");
     assert_eq!(ok["verified"], true, "对码必须 verified=true：{ok}");
     let verified = captcha_status(&app, &captcha_id).await;
@@ -245,7 +272,7 @@ async fn captcha_full_state_machine() {
 
     // ⑥ 复用同一个码：**单次有效**，不能再通过
     let (status, reused) =
-        call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": code }))).await;
+        call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": "1234" }))).await;
     assert_eq!(status, StatusCode::OK, "{reused}");
     assert_eq!(reused["verified"], false, "已验证的 captcha 不能复用：{reused}");
 }
@@ -257,14 +284,8 @@ async fn captcha_exhausts_after_max_attempts() {
     let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
         return;
     };
-    seed_image_template(&pool, "image-default-exhaustion").await;
-
-    let (status, sent) =
-        call(&app, post_json(SEND, None, &json!({ "captcha_type": "image", "target": "exhaust@example.com" }))).await;
-    assert_eq!(status, StatusCode::OK, "发码必须 200：{sent}");
-    let captcha_id = sent["captcha_id"].as_str().expect("captcha_id").to_string();
-    let code = captcha_code(&pool, &captcha_id).await;
-    let wrong = if code == "0000" { "1111" } else { "0000" };
+    let captcha_id = seed_captcha_with_known_code(&pool, "1234", 3).await;
+    let wrong = "0000";
 
     // 前 3 次错码：都回 false，状态仍 pending（attempt_count 依次 1/2/3）
     for expected_attempts in 1..=3 {
@@ -285,7 +306,8 @@ async fn captcha_exhausts_after_max_attempts() {
     assert_eq!(exhausted["status"], "exhausted", "超限后状态必须打 exhausted：{exhausted}");
 
     // 即使此时给出**正确**的码，也不能通过（状态已不是 pending）
-    let (status, late) = call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": code }))).await;
+    let (status, late) =
+        call(&app, post_json(VERIFY, None, &json!({ "captcha_id": captcha_id, "code": "1234" }))).await;
     assert_eq!(status, StatusCode::OK, "{late}");
     assert_eq!(late["verified"], false, "已 exhausted 的 captcha 即使码对也不能通过：{late}");
 }

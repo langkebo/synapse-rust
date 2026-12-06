@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE registration_captcha SET status = $1 WHERE captcha_id = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8aa1d3bfdf8aba389fd7aee79fe6dbfa17c7d9ccb7acbdb4d111d7b7f039cc30"
+}

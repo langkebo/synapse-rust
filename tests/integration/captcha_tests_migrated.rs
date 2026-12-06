@@ -94,7 +94,8 @@ async fn test_captcha_storage_create() {
     let captcha = captcha.unwrap();
     assert_eq!(captcha.captcha_type, "email");
     assert_eq!(captcha.target, "test@example.com");
-    assert_eq!(captcha.code, "123456");
+    assert_ne!(captcha.code, "123456", "code must not be stored in plaintext");
+    assert!(synapse_common::crypto::verify_token_hash("123456", &captcha.code));
     assert_eq!(captcha.status, "pending");
 }
 
@@ -124,7 +125,8 @@ async fn test_captcha_storage_get() {
     assert!(fetched.is_some());
     let fetched = fetched.unwrap();
     assert_eq!(fetched.captcha_id, created.captcha_id);
-    assert_eq!(fetched.code, "654321");
+    assert_ne!(fetched.code, "654321", "code must not be stored in plaintext");
+    assert!(synapse_common::crypto::verify_token_hash("654321", &fetched.code));
 }
 
 #[tokio::test]
@@ -322,17 +324,22 @@ async fn test_captcha_service_verify() {
     let storage = Arc::new(CaptchaStorage::new(&pool));
     let service = CaptchaService::new(storage.clone());
 
-    let send_request = SendCaptchaRequest {
-        captcha_type: "image".to_string(),
-        target: "verify_test@example.com".to_string(),
-        template_name: None,
-    };
+    // `send` 生成的码落库前已哈希、无法还原，故用已知码记录覆盖 service 的校验路径。
+    let created = storage
+        .create_captcha(CreateCaptchaRequest {
+            captcha_type: "image".to_string(),
+            target: "verify_test@example.com".to_string(),
+            code: "111111".to_string(),
+            expires_in_seconds: 300,
+            ip_address: None,
+            user_agent: None,
+            max_attempts: 3,
+            metadata: None,
+        })
+        .await
+        .unwrap();
 
-    let sent = service.send_captcha(send_request, None, None).await.unwrap();
-
-    let captcha = storage.get_captcha(&sent.captcha_id).await.unwrap().unwrap();
-
-    let verify_request = VerifyCaptchaRequest { captcha_id: sent.captcha_id.clone(), code: captcha.code };
+    let verify_request = VerifyCaptchaRequest { captcha_id: created.captcha_id, code: "111111".to_string() };
 
     let result = service.verify_captcha(verify_request).await;
     assert!(result.is_ok());
@@ -441,7 +448,12 @@ async fn test_captcha_service_sms_provider_successfully_delivers_and_logs_provid
     let deliveries = provider.deliveries.lock().await;
     assert_eq!(deliveries.len(), 1, "sms provider should be invoked exactly once");
     assert_eq!(deliveries[0].0, "+8613800138000");
-    assert!(deliveries[0].1.contains(&captcha.code), "rendered sms body should include the generated captcha code");
+    let body = &deliveries[0].1;
+    assert!(!body.contains(&captcha.code), "库内 hash 不能出现在短信正文：{body}");
+    assert!(
+        body.as_bytes().windows(6).any(|w| w.iter().all(u8::is_ascii_digit)),
+        "短信正文必须包含 6 位验证码：{body}"
+    );
 
     let send_log = sqlx::query(
         r"

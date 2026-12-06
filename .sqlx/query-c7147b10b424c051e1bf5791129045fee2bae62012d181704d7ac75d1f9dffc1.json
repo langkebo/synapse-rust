@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE registration_captcha\n            SET attempt_count = COALESCE(attempt_count, 0) + 1\n            WHERE captcha_id = $1 AND status = 'pending' AND expires_at >= $2\n              AND COALESCE(attempt_count, 0) < COALESCE(max_attempts, 3)\n            RETURNING code, attempt_count AS \"attempt_count!\", COALESCE(max_attempts, 3) AS \"max_attempts!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt_count!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "max_attempts!",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "c7147b10b424c051e1bf5791129045fee2bae62012d181704d7ac75d1f9dffc1"
+}

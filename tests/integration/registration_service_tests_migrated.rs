@@ -47,7 +47,7 @@ async fn test_register_user_success() {
     let token_auth: Arc<dyn TokenAuth> = auth_arc.clone();
     let credential_auth: Arc<dyn CredentialAuth> = auth_arc;
     let registration_service =
-        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true, None);
+        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true);
 
     let id = unique_id();
     let username = format!("alice_{}", id);
@@ -89,7 +89,7 @@ async fn test_login_success() {
     let token_auth: Arc<dyn TokenAuth> = auth_arc.clone();
     let credential_auth: Arc<dyn CredentialAuth> = auth_arc;
     let registration_service =
-        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true, None);
+        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true);
 
     let id = unique_id();
     let username = format!("alice_{}", id);
@@ -139,7 +139,7 @@ async fn test_get_profile_success() {
     let token_auth: Arc<dyn TokenAuth> = auth_arc.clone();
     let credential_auth: Arc<dyn CredentialAuth> = auth_arc;
     let registration_service =
-        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true, None);
+        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true);
 
     let result = registration_service.get_profile(&user_id).await;
     assert!(result.is_ok());
@@ -184,7 +184,7 @@ async fn register_is_atomic() {
     let token_auth: Arc<dyn TokenAuth> = auth_arc.clone();
     let credential_auth: Arc<dyn CredentialAuth> = auth_arc;
     let registration_service =
-        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true, None);
+        RegistrationService::new(user_service, token_auth, credential_auth, metrics, "localhost", true);
 
     sqlx::query("ALTER TABLE refresh_tokens ADD CONSTRAINT register_is_atomic_no_insert CHECK (false)")
         .execute(&*pool)
@@ -258,7 +258,7 @@ fn build_service(pool: &Arc<sqlx::PgPool>) -> (RegistrationService, Arc<MetricsC
     let token_auth: Arc<dyn TokenAuth> = auth_arc.clone();
     let credential_auth: Arc<dyn CredentialAuth> = auth_arc;
     let service =
-        RegistrationService::new(user_service, token_auth, credential_auth, metrics.clone(), "localhost", true, None);
+        RegistrationService::new(user_service, token_auth, credential_auth, metrics.clone(), "localhost", true);
     (service, metrics)
 }
 

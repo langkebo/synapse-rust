@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE email_verification_tokens SET is_used = TRUE\n            WHERE id = $1 AND is_used = FALSE AND expires_at > $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4e4fbd4c72803248697cab0f71bf24adf6ad32018602330167eb5c45d8f51428"
+}

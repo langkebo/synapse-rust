@@ -62,6 +62,8 @@ impl EmailVerificationStorage {
     ) -> Result<i64, sqlx::Error> {
         let now = current_timestamp_millis();
         let expires_at = now + expires_in_seconds * 1000;
+        // 只落库 keyed hash：明文 token 一旦随备份/日志外泄即可直接用于验证。
+        let token_hash = synapse_common::crypto::hash_token(token);
 
         // 单列 `RETURNING id` ⇒ `query_scalar!` + `fetch_one`（原元组包装结构体 `TokenIdRow`
         // 只服务这一处，随之删除）。`user_id` / `session_data` 是 `Option`，按值直传即可。
@@ -72,7 +74,7 @@ impl EmailVerificationStorage {
             RETURNING id
             "#,
             email,
-            token,
+            &token_hash,
             expires_at,
             now,
             user_id,
@@ -82,19 +84,6 @@ impl EmailVerificationStorage {
         .await?;
 
         Ok(id)
-    }
-
-    /// See [`mark_token_used`].
-    pub async fn mark_token_used(&self, token_id: i64) -> Result<(), sqlx::Error> {
-        sqlx::query!(
-            r#"
-            UPDATE email_verification_tokens SET is_used = TRUE WHERE id = $1
-            "#,
-            token_id
-        )
-        .execute(&*self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Shared validation for submitToken: checks existence, token match, usage,
@@ -149,8 +138,8 @@ impl EmailVerificationStorage {
         };
 
         // First, before any state check — see the ordering note above.
-        // 恒定时间比较，避免按字节提前返回泄露 token 前缀。
-        if !synapse_common::crypto::secure_compare(&verification_token.token, submitted_token) {
+        // 库内是 keyed hash；比较仍在恒定时间内完成，避免按字节提前返回。
+        if !synapse_common::crypto::verify_token_hash(submitted_token, &verification_token.token) {
             return Err(ApiError::bad_request(INVALID_TOKEN_MESSAGE.to_string()));
         }
 
@@ -173,9 +162,22 @@ impl EmailVerificationStorage {
             return Err(ApiError::bad_request("Client secret mismatch".to_string()));
         }
 
-        self.mark_token_used(token_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to mark token as used", e))?;
+        // 原子消费：条件与写入在同一条 UPDATE 中求值，两个并发请求只有一个能
+        // 把 is_used 从 FALSE 改成 TRUE，另一个 rows_affected=0 必须失败。
+        let consumed = sqlx::query!(
+            r#"
+            UPDATE email_verification_tokens SET is_used = TRUE
+            WHERE id = $1 AND is_used = FALSE AND expires_at > $2
+            "#,
+            token_id,
+            now
+        )
+        .execute(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Failed to mark token as used", e))?;
+        if consumed.rows_affected() != 1 {
+            return Err(ApiError::bad_request("Verification token has already been used".to_string()));
+        }
         Ok(verification_token)
     }
 
@@ -343,7 +345,8 @@ mod tests {
 
         let row = storage.get_verification_token_by_id(with_session).await.unwrap().expect("row");
         assert_eq!(row.email, "with-session@example.com");
-        assert_eq!(row.token, "tok-session");
+        assert_ne!(row.token, "tok-session", "token must not be stored in plaintext");
+        assert!(synapse_common::crypto::verify_token_hash("tok-session", &row.token));
         assert_eq!(row.user_id.as_deref(), Some("@alice:test"));
         assert!(!row.is_used);
         assert!(row.session_data.is_some());
@@ -379,7 +382,8 @@ mod tests {
         // claim_used_token：未使用过 ⇒ None；校验（=is_used）之后 ⇒ Some 且行被**物理删除**（不可重放）。
         assert!(storage.claim_used_token(bare).await.unwrap().is_none());
         let claimed = storage.claim_used_token(with_session).await.unwrap().expect("used token is claimable");
-        assert_eq!(claimed.token, "tok-session");
+        assert_ne!(claimed.token, "tok-session", "token must not be stored in plaintext");
+        assert!(synapse_common::crypto::verify_token_hash("tok-session", &claimed.token));
         assert!(storage.get_verification_token_by_id(with_session).await.unwrap().is_none());
         assert!(storage.claim_used_token(with_session).await.unwrap().is_none());
 
@@ -388,6 +392,31 @@ mod tests {
         assert!(removed >= 1, "at least the expired row must be removed");
         assert!(storage.get_verification_token_by_id(expired).await.unwrap().is_none());
         assert!(storage.get_verification_token_by_id(bare).await.unwrap().is_some());
+    }
+
+    /// 并发提交同一 token：消费必须原子，只有一个请求能拿到行，另一个必须失败。
+    #[tokio::test]
+    async fn concurrent_validation_consumes_the_token_exactly_once() {
+        let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
+        let pool = isolated.pool();
+        let storage = EmailVerificationStorage::new(&pool);
+
+        let id = storage
+            .create_verification_token(
+                "race@example.com",
+                "tok-race",
+                3600,
+                None,
+                Some(serde_json::json!({"client_secret": "s3cret", "purpose": "register"})),
+            )
+            .await
+            .expect("create");
+
+        let (first, second) = tokio::join!(
+            storage.validate_and_consume_token(id, "tok-race", "s3cret", true),
+            storage.validate_and_consume_token(id, "tok-race", "s3cret", true),
+        );
+        assert!(first.is_ok() ^ second.is_ok(), "exactly one concurrent consume may succeed: {first:?} / {second:?}");
     }
 
     /// 存储层半边：`request_token_inhibit_3pid_errors` 打开时，**未知会话 ID**

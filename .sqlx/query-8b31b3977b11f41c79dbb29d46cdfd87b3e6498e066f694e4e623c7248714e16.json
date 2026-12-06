@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE registration_captcha SET status = 'exhausted' WHERE captcha_id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8b31b3977b11f41c79dbb29d46cdfd87b3e6498e066f694e4e623c7248714e16"
+}

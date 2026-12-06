@@ -200,6 +200,8 @@ impl CaptchaStorage {
         let now = current_timestamp_millis();
         let expires_at = now + (request.expires_in_seconds * 1000);
         let metadata = request.metadata.unwrap_or(serde_json::json!({}));
+        // 只落库 keyed hash：6 位数字验证码用裸 SHA-256 可被穷举，明文更是直接泄露。
+        let code_hash = synapse_common::crypto::hash_token(&request.code);
 
         let row = sqlx::query_as!(
             RegistrationCaptcha,
@@ -218,7 +220,7 @@ impl CaptchaStorage {
             &captcha_id,
             &request.captcha_type,
             &request.target,
-            &request.code,
+            &code_hash,
             now,
             expires_at,
             request.ip_address.as_deref(),
@@ -277,58 +279,68 @@ impl CaptchaStorage {
     /// See [`verify_captcha`].
     pub async fn verify_captcha(&self, captcha_id: &str, code: &str) -> Result<bool, ApiError> {
         let now = current_timestamp_millis();
-
-        let captcha = self.get_captcha(captcha_id).await?.ok_or_else(|| ApiError::bad_request("Captcha not found"))?;
-
-        if captcha.status != "pending" {
-            return Ok(false);
-        }
-
-        if captcha.expires_at < now {
-            sqlx::query!("UPDATE registration_captcha SET status = 'expired' WHERE captcha_id = $1", captcha_id)
-                .execute(&*self.pool)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to update captcha", e))?;
-
-            return Ok(false);
-        }
-
-        if captcha.attempt_count >= captcha.max_attempts {
-            sqlx::query!("UPDATE registration_captcha SET status = 'exhausted' WHERE captcha_id = $1", captcha_id)
-                .execute(&*self.pool)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to update captcha", e))?;
-
-            return Ok(false);
-        }
-
-        sqlx::query!(
-            "UPDATE registration_captcha SET attempt_count = attempt_count + 1 WHERE captcha_id = $1",
-            captcha_id
+        // 原子占用一次尝试：状态/过期/次数条件与自增在同一条 UPDATE 中求值，
+        // 并发请求不会各自读到旧 attempt_count 再一起 +1 而突破 max_attempts。
+        let attempt = sqlx::query!(
+            r#"
+            UPDATE registration_captcha
+            SET attempt_count = COALESCE(attempt_count, 0) + 1
+            WHERE captcha_id = $1 AND status = 'pending' AND expires_at >= $2
+              AND COALESCE(attempt_count, 0) < COALESCE(max_attempts, 3)
+            RETURNING code, attempt_count AS "attempt_count!", COALESCE(max_attempts, 3) AS "max_attempts!"
+            "#,
+            captcha_id,
+            now,
         )
-        .execute(&*self.pool)
+        .fetch_optional(&*self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to increment attempt count", e))?;
 
-        if synapse_common::crypto::secure_compare(&captcha.code, code) {
-            sqlx::query!(
-                r"
-                UPDATE registration_captcha
-                SET status = 'verified', verified_at = $1, used_at = $1
-                WHERE captcha_id = $2
-                ",
+        let Some(attempt) = attempt else {
+            // 未占到位：不存在、已结束、已过期或次数耗尽。终态更新带 status='pending'
+            // 守卫，避免覆盖并发请求刚刚写入的 'verified'。
+            let captcha =
+                self.get_captcha(captcha_id).await?.ok_or_else(|| ApiError::bad_request("Captcha not found"))?;
+            if captcha.status == "pending" {
+                let status = if captcha.expires_at < now { "expired" } else { "exhausted" };
+                sqlx::query!(
+                    "UPDATE registration_captcha SET status = $1 WHERE captcha_id = $2 AND status = 'pending'",
+                    status,
+                    captcha_id
+                )
+                .execute(&*self.pool)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to update captcha", e))?;
+            }
+            return Ok(false);
+        };
+
+        if synapse_common::crypto::verify_token_hash(code, &attempt.code) {
+            let updated = sqlx::query!(
+                "UPDATE registration_captcha SET status = 'verified', verified_at = $1, used_at = $1 WHERE captcha_id = $2 AND status = 'pending'",
                 now,
                 captcha_id,
             )
             .execute(&*self.pool)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to verify captcha", e))?;
-
-            info!("Captcha verified: {}", captcha_id);
-            Ok(true)
-        } else {
-            Ok(false)
+            if updated.rows_affected() == 1 {
+                info!("Captcha verified: {}", captcha_id);
+                return Ok(true);
+            }
+            return Ok(false);
         }
+
+        if attempt.attempt_count >= attempt.max_attempts {
+            sqlx::query!(
+                "UPDATE registration_captcha SET status = 'exhausted' WHERE captcha_id = $1 AND status = 'pending'",
+                captcha_id
+            )
+            .execute(&*self.pool)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to update captcha", e))?;
+        }
+        Ok(false)
     }
 
     /// See [`invalidate_captcha`].
@@ -556,6 +568,13 @@ mod db_tests {
         Uuid::new_v4().to_string()
     }
 
+    /// 删除本测试写入的 captcha 行；夹具失败必须让用例失败，而不是以无关错误冒出来。
+    async fn cleanup(pool: &PgPool, target: &str) {
+        sqlx::query("DELETE FROM registration_captcha WHERE target = $1").bind(target).execute(pool).await.expect(
+            "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
+        );
+    }
+
     fn make_request(target: &str, code: &str) -> CreateCaptchaRequest {
         CreateCaptchaRequest {
             captcha_type: "sms".to_string(),
@@ -586,7 +605,8 @@ mod db_tests {
         assert!(!captcha.captcha_id.is_empty());
         assert_eq!(captcha.captcha_type, "sms");
         assert_eq!(captcha.target, target);
-        assert_eq!(captcha.code, "123456");
+        assert_ne!(captcha.code, "123456", "code must not be stored in plaintext");
+        assert!(synapse_common::crypto::verify_token_hash("123456", &captcha.code));
         assert_eq!(captcha.status, "pending");
         assert!(captcha.created_ts > 0);
         assert!(captcha.expires_at > captcha.created_ts);
@@ -596,13 +616,7 @@ mod db_tests {
         assert_eq!(captcha.user_agent.as_deref(), Some("test-agent/1.0"));
 
         // Cleanup
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -631,13 +645,7 @@ mod db_tests {
         assert_eq!(captcha.max_attempts, 5);
         assert_eq!(captcha.metadata, serde_json::json!({}));
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     // ---------------------------------------------------------------------------
@@ -657,15 +665,10 @@ mod db_tests {
         assert!(found.is_some());
         let found = found.unwrap();
         assert_eq!(found.captcha_id, created.captcha_id);
-        assert_eq!(found.code, "abcd");
+        assert_ne!(found.code, "abcd", "code must not be stored in plaintext");
+        assert!(synapse_common::crypto::verify_token_hash("abcd", &found.code));
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -696,16 +699,10 @@ mod db_tests {
         assert!(latest.is_some());
         let latest = latest.unwrap();
         assert_eq!(latest.captcha_id, b.captcha_id);
-        assert_eq!(latest.code, "bbbbb");
+        assert!(synapse_common::crypto::verify_token_hash("bbbbb", &latest.code));
         assert_eq!(latest.status, "pending");
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -726,15 +723,9 @@ mod db_tests {
         let latest = latest.unwrap();
         // Should return the second (still pending), not the first (used)
         assert_eq!(latest.captcha_id, second.captcha_id);
-        assert_eq!(latest.code, "second");
+        assert!(synapse_common::crypto::verify_token_hash("second", &latest.code));
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -772,13 +763,7 @@ mod db_tests {
         assert!(updated.verified_ts.is_some());
         assert!(updated.used_ts.is_some());
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -800,13 +785,7 @@ mod db_tests {
         assert_eq!(updated.status, "pending");
         assert_eq!(updated.attempt_count, 1);
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -859,13 +838,7 @@ mod db_tests {
         assert!(updated.is_some());
         assert_eq!(updated.unwrap().status, "expired");
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -901,13 +874,45 @@ mod db_tests {
         assert!(updated.is_some());
         assert_eq!(updated.unwrap().status, "exhausted");
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
+    }
+
+    /// 并发错误尝试不得突破 `max_attempts`：占用次数的自增必须与状态/过期/次数
+    /// 条件在同一条 UPDATE 里求值，否则每个请求都读到旧计数后再各自 +1。
+    #[tokio::test]
+    async fn test_verify_captcha_concurrent_attempts_stop_at_max_attempts() {
+        let (_iso, pool) = test_pool().await;
+        let storage = CaptchaStorage::new(&pool);
+        let target = format!("test_verify_race_{}@example.com", unique_suffix());
+        let sql_target = target.clone();
+
+        let req = CreateCaptchaRequest {
+            captcha_type: "sms".to_string(),
+            target: target.clone(),
+            code: "realcode".to_string(),
+            expires_in_seconds: 3600,
+            ip_address: None,
+            user_agent: None,
+            max_attempts: 3,
+            metadata: None,
+        };
+        let captcha = storage.create_captcha(req).await.expect("create");
+
+        let mut tasks = Vec::new();
+        for _ in 0..5 {
+            let storage = storage.clone();
+            let captcha_id = captcha.captcha_id.clone();
+            tasks.push(tokio::spawn(async move { storage.verify_captcha(&captcha_id, "wrong").await }));
+        }
+        for task in tasks {
+            assert!(!task.await.expect("task must not panic").expect("verify should succeed"));
+        }
+
+        let updated = storage.get_captcha(&captcha.captcha_id).await.expect("get after race").unwrap();
+        assert_eq!(updated.attempt_count, 3, "attempt_count must stop at max_attempts");
+        assert_eq!(updated.status, "exhausted");
+
+        cleanup(&pool, &sql_target).await;
     }
 
     // ---------------------------------------------------------------------------
@@ -931,13 +936,7 @@ mod db_tests {
         assert_eq!(updated.status, "used");
         assert!(updated.used_ts.is_some());
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     // ---------------------------------------------------------------------------
@@ -1459,13 +1458,7 @@ mod db_tests {
         assert!(after.is_none());
 
         // Cleanup any leftovers
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
@@ -1517,13 +1510,7 @@ mod db_tests {
         assert!(after.is_some());
         assert_eq!(after.unwrap().status, "expired");
 
-        sqlx::query("DELETE FROM registration_captcha WHERE target = $1")
-            .bind(&sql_target)
-            .execute(&*pool)
-            .await
-            .expect(
-                "test fixture: delete must succeed — a swallowed error here surfaces later as an unrelated failure",
-            );
+        cleanup(&pool, &sql_target).await;
     }
 
     #[tokio::test]
