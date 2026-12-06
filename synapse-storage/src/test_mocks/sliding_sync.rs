@@ -35,6 +35,9 @@ pub struct InMemorySlidingSyncStore {
     /// S12: when true, `materialize_room_from_activity` returns a simulated
     /// sqlx::Error so tests can verify error-handling paths.
     fail_materialize: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// 3-R3: when true, `get_membership_room_ids` fails so tests can verify
+    /// the reconcile failure path is observable and preserves materialised rows.
+    fail_membership_room_ids: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl InMemorySlidingSyncStore {
@@ -46,6 +49,11 @@ impl InMemorySlidingSyncStore {
     /// S12: Set whether `materialize_room_from_activity` should return an error.
     pub fn set_fail_materialize(&self, fail: bool) {
         self.fail_materialize.store(fail, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// 3-R3: Set whether `get_membership_room_ids` should return an error.
+    pub fn set_fail_membership_room_ids(&self, fail: bool) {
+        self.fail_membership_room_ids.store(fail, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn key(user_id: &str, device_id: &str, conn_id: Option<&str>) -> (String, String, Option<String>) {
@@ -340,6 +348,9 @@ impl crate::sliding_sync::SlidingSyncStoreApi for InMemorySlidingSyncStore {
     }
 
     async fn get_membership_room_ids(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        if self.fail_membership_room_ids.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(sqlx::Error::Configuration("3-R3 test: simulated membership failure".into()));
+        }
         // 内存 fake 没有 `room_memberships`：把「该用户已物化的房间」当作成员
         // 关系全集。这样 B6 的 reconcile 对 fake 退化成幂等 no-op，不会删掉测试
         // 直接 `upsert_room` 预置的房间。

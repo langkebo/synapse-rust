@@ -1,5 +1,6 @@
 use super::*;
 use crate::presence::PresenceStoreApi;
+use std::sync::atomic::{AtomicBool, Ordering};
 use synapse_common::current_timestamp_millis;
 
 /// In-memory presence snapshot: `(presence, status_msg, last_active_ts)`.
@@ -16,12 +17,24 @@ type PresenceSnapshot = (String, Option<String>, Option<i64>);
 pub struct InMemoryPresenceStore {
     presences: Arc<tokio::sync::RwLock<HashMap<String, PresenceSnapshot>>>,
     subscriptions: Arc<tokio::sync::RwLock<Vec<(String, String)>>>,
+    fail_snapshots: Arc<AtomicBool>,
+    fail_subscriptions: Arc<AtomicBool>,
 }
 
 impl InMemoryPresenceStore {
     /// See [`new`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 3-R1 failure injection: make `get_presence_snapshots` return an error.
+    pub fn fail_snapshots(&self) {
+        self.fail_snapshots.store(true, Ordering::Relaxed);
+    }
+
+    /// 3-R2 failure injection: make `get_subscriptions` return an error.
+    pub fn fail_subscriptions(&self) {
+        self.fail_subscriptions.store(true, Ordering::Relaxed);
     }
 }
 
@@ -87,6 +100,9 @@ impl PresenceStoreApi for InMemoryPresenceStore {
     }
 
     async fn get_subscriptions(&self, subscriber_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        if self.fail_subscriptions.load(Ordering::Relaxed) {
+            return Err(sqlx::Error::Protocol("injected subscription failure".to_string()));
+        }
         Ok(self.subscriptions.read().await.iter().filter(|(s, _)| s == subscriber_id).map(|(_, t)| t.clone()).collect())
     }
 
@@ -112,6 +128,9 @@ impl PresenceStoreApi for InMemoryPresenceStore {
         &self,
         user_ids: &[String],
     ) -> Result<HashMap<String, crate::presence::PresenceSnapshot>, sqlx::Error> {
+        if self.fail_snapshots.load(Ordering::Relaxed) {
+            return Err(sqlx::Error::Protocol("injected snapshot failure".to_string()));
+        }
         let map = self.presences.read().await;
         let mut result = HashMap::new();
         for user_id in user_ids {

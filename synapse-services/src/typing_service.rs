@@ -68,6 +68,23 @@ fn room_typing_key(room_id: &str) -> String {
 /// 默认打字状态 TTL（秒）：最大超时 + 缓冲
 const DEFAULT_TYPING_TTL: u64 = 120;
 
+/// 3-R4: 房间级读改写串行化的进程内分片数（与好友分组同一模式）。
+const TYPING_ROOM_LOCK_SHARDS: usize = 64;
+/// 3-R4: 分布式锁 TTL（秒）；临界区只含内存/DB 读写，正常远小于该值。
+const TYPING_ROOM_LOCK_TTL_SECS: u64 = 5;
+
+/// 3-R4: 按 `room_id` 取进程内互斥分片。
+fn typing_room_shard(room_id: &str) -> &'static tokio::sync::Mutex<()> {
+    use std::hash::{Hash, Hasher};
+
+    static SHARDS: std::sync::OnceLock<Vec<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+    let shards = SHARDS.get_or_init(|| (0..TYPING_ROOM_LOCK_SHARDS).map(|_| tokio::sync::Mutex::new(())).collect());
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    room_id.hash(&mut hasher);
+    &shards[(hasher.finish() as usize) % shards.len()]
+}
+
 /// The `TypingService` struct.
 pub struct TypingService {
     cache: Arc<CacheManager>,
@@ -81,6 +98,38 @@ impl TypingService {
     /// * `cache` - 缓存管理器，支持 L1 本地 + L2 Redis 双层缓存
     pub fn new(cache: Arc<CacheManager>) -> Self {
         Self { cache }
+    }
+
+    /// 3-R4: 串行化同一房间的 typing 集合「读 → 改 → 写回」。
+    ///
+    /// typing 状态是整份集合覆盖写，并发 PUT 会各自读到旧快照、后写者覆盖先写者。
+    /// 进程内用分片互斥保证本实例串行；多实例再叠加 Redis 分布式锁。锁不可用或
+    /// 被其它实例占用则降级继续（typing 是 best-effort，客户端会周期性重发），
+    /// 但至少保住本实例内不会丢用户；不引入固定窗口重试，避免新的 flake 来源。
+    ///
+    /// 传 future 而不是闭包，使 future 在调用方作用域构造，可直接借用调用方局部变量。
+    pub async fn with_room_lock<T, Fut>(&self, room_id: &str, fut: Fut) -> ApiResult<T>
+    where
+        Fut: std::future::Future<Output = ApiResult<T>>,
+    {
+        let _local = typing_room_shard(room_id).lock().await;
+
+        let lock_key = format!("typing:room_lock:{room_id}");
+        let distributed = match self.cache.try_acquire_lock(&lock_key, TYPING_ROOM_LOCK_TTL_SECS).await {
+            Ok(acquired) => acquired,
+            Err(e) => {
+                ::tracing::warn!(room_id = %room_id, error = %e,
+                    "typing room lock unavailable (Redis down); relying on in-process shard lock");
+                false
+            }
+        };
+
+        let result = fut.await;
+
+        if distributed {
+            self.cache.release_lock(&lock_key).await;
+        }
+        result
     }
 
     /// See [`set_typing`].
@@ -336,6 +385,31 @@ mod tests {
 
         let timeout = service.get_user_typing("!room:example.com", "@user:example.com").await.unwrap();
         assert_eq!(timeout, Some(5000));
+    }
+
+    /// 3-R4: 并发用户在同一房间调用 `set_typing` 时，房间锁必须让每次读改写
+    /// 串行执行，最终集合包含全部用户（无锁时后写者会覆盖先写者）。
+    #[tokio::test]
+    async fn concurrent_set_typing_under_room_lock_keeps_all_users() {
+        let service = Arc::new(create_test_service());
+        let room = "!concurrent:example.com";
+        let mut tasks = Vec::new();
+        for i in 0..32 {
+            let service = service.clone();
+            tasks.push(tokio::spawn(async move {
+                let user_id = format!("@u{i}:example.com");
+                service
+                    .with_room_lock(room, async { service.set_typing(room, &user_id, 30_000).await })
+                    .await
+                    .expect("set typing under room lock");
+            }));
+        }
+        for task in tasks {
+            task.await.expect("task must not panic");
+        }
+
+        let users = service.get_typing_users(room).await.expect("typing users");
+        assert_eq!(users.len(), 32, "all concurrent typers must survive the read-modify-write: {users:?}");
     }
 
     #[tokio::test]

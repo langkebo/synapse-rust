@@ -337,6 +337,24 @@ async fn s12_initial_sync_resilient_to_materialize_errors() {
     assert!(result.is_ok(), "initial sync must be resilient to materialize errors: {:?}", result.err());
 }
 
+/// 3-R3: reconcile 读取成员关系失败必须计数，且不得把失败当成「新物化房间」。
+#[tokio::test]
+async fn reconcile_membership_failure_is_counted() {
+    let sync_store = Arc::new(InMemorySlidingSyncStore::new());
+    sync_store.set_fail_membership_room_ids(true);
+    let member_store = Arc::new(synapse_storage::test_mocks::InMemoryMemberStore::new());
+    let service = create_mocked_test_service(sync_store, member_store);
+
+    let materialized = service.reconcile_materialized_rooms("@alice:example.com", "DEV1", None).await;
+    assert!(materialized.is_empty(), "failure must not report rooms as newly materialised");
+
+    let counter = service
+        .metrics
+        .get_counter(crate::sliding_sync_service::SLIDING_SYNC_RECONCILE_FAILURES_COUNTER)
+        .expect("reconcile failure counter must be registered");
+    assert_eq!(counter.get(), 1);
+}
+
 // ── S11: slow-request metrics must exclude idle_wait_ms ────────────
 
 /// S11: A request whose non-idle processing time is below the latency

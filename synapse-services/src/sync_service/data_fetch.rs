@@ -216,28 +216,23 @@ impl SyncService {
         Ok(result)
     }
 
-    /// ISSUE-01 / BUS-02: presence 扇出目标列表 —— 用户自己 + 共享房间（join）用户 +
-    /// 显式订阅（presence_subscriptions）目标。
-    ///
-    /// 目标列表走 60s 缓存：`get_shared_room_users` 是 room_memberships
-    /// 自 join，在长轮询热路径上每次执行太贵；成员关系变化最坏 60s 后
-    /// 反映到 presence 扇出，可接受。
-    ///
-    /// BUS-02：目标数按 [`PRESENCE_FANOUT_LIMIT`] 硬截断。一个加入 5000 人公开房的
-    /// 账号原本会让初始 `/sync` 附带约 5000 条 `m.presence`，多个大房间叠加可到
-    /// 数十万条。存在显式订阅时**订阅关系优先**（联系人列表依赖它），共享房间用户
-    /// 用剩余预算填充；超限被丢弃的数量打 warn（presence 是 best-effort 扩展）。
+    /// ISSUE-01 / BUS-02: presence 扇出目标 —— 用户自己 + 共享房间（join）用户 +
+    /// 显式订阅目标。60s 缓存；目标数按 [`PRESENCE_FANOUT_LIMIT`] 硬截断，订阅
+    /// 优先、共享房间填充剩余预算，超限打 warn（presence 是 best-effort）。
     async fn presence_fanout_targets(&self, user_id: &str) -> ApiResult<Vec<String>> {
         let cache_key = format!("sync_v2:presence_targets:{user_id}");
         if let Ok(Some(cached)) = self.cache.get::<Vec<String>>(&cache_key).await {
             return Ok(cached);
         }
 
-        // presence 是 best-effort：成员关系查询失败不应让整个 /sync 500，
-        // 降级为只扇出用户自己（修复前的旧行为），并记 warn 日志。
+        // 3-R2: presence 是 best-effort，查询失败降级为「仅自己」；但降级结果
+        // 不能缓存，否则一次瞬时故障会把该用户 60s 内的扇出目标永久截断。
+        let mut degraded = false;
         let shared_users: Vec<String> = match self.member_storage.get_shared_room_users(user_id).await {
             Ok(users) => users,
             Err(e) => {
+                degraded = true;
+                self.increment_counter(crate::sync_service::metrics::SYNC_PRESENCE_TARGETS_FAILURES);
                 ::tracing::warn!("Failed to get shared room users for presence, falling back to self only: {e}");
                 Vec::new()
             }
@@ -247,6 +242,8 @@ impl SyncService {
         let subscriptions: Vec<String> = match self.presence_storage.get_subscriptions(user_id).await {
             Ok(subs) => subs,
             Err(e) => {
+                degraded = true;
+                self.increment_counter(crate::sync_service::metrics::SYNC_PRESENCE_TARGETS_FAILURES);
                 ::tracing::warn!("Failed to get presence subscriptions for {user_id}: {e}");
                 Vec::new()
             }
@@ -262,8 +259,11 @@ impl SyncService {
             );
         }
 
-        if let Err(e) = self.cache.set(&cache_key, &targets, 60).await {
-            ::tracing::warn!("Failed to cache presence fanout targets: {e}");
+        // 3-R2: 降级结果不写缓存，下一轮 sync 会重试查询。
+        if !degraded {
+            if let Err(e) = self.cache.set(&cache_key, &targets, 60).await {
+                ::tracing::warn!("Failed to cache presence fanout targets: {e}");
+            }
         }
 
         Ok(targets)
@@ -317,11 +317,11 @@ impl SyncService {
     ) -> ApiResult<Vec<serde_json::Value>> {
         let targets = self.presence_fanout_targets(user_id).await?;
 
-        // best-effort：快照查询失败本轮不下发 presence（下一轮 sync 再试），
-        // 不让整个 /sync 失败。
+        // 3-R1: best-effort —— 快照失败本轮不下发 presence，但不让 /sync 失败；须可观测。
         let snapshots = match self.presence_storage.get_presence_snapshots(&targets).await {
             Ok(snapshots) => snapshots,
             Err(e) => {
+                self.increment_counter(crate::sync_service::metrics::SYNC_PRESENCE_SNAPSHOT_FAILURES);
                 ::tracing::warn!("Failed to get presence snapshots for sync: {e}");
                 return Ok(Vec::new());
             }

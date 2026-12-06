@@ -1635,7 +1635,9 @@ CREATE TABLE IF NOT EXISTS notifications (
     is_read BOOLEAN DEFAULT FALSE,
     created_ts BIGINT NOT NULL,
     updated_ts BIGINT,
-    CONSTRAINT pk_notifications PRIMARY KEY (id)
+    CONSTRAINT pk_notifications PRIMARY KEY (id),
+    CONSTRAINT fk_notifications_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
+    CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
 -- ============================================================================
@@ -1835,6 +1837,22 @@ CREATE TABLE IF NOT EXISTS federation_access_stats (
     last_failure_ts BIGINT,
     average_response_time_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
     error_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
+    created_ts BIGINT NOT NULL,
+    updated_ts BIGINT NOT NULL
+);
+
+-- STO-26：`average_response_time_ms` 原先按 `(旧均值 + 新值) / 2` 递推，是指数移动
+-- 平均而不是均值。补两列累计耗时与计时样本数，才能算真正的加权均值。升级前的历史
+-- 样本不回填（迁移仅 DDL），新列的统计从部署后开始累积。
+ALTER TABLE federation_access_stats ADD COLUMN IF NOT EXISTS total_response_time_ms DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE federation_access_stats ADD COLUMN IF NOT EXISTS timed_requests BIGINT NOT NULL DEFAULT 0;
+
+-- STO-23：`enable_auto_blacklist` / `auto_blacklist_threshold` /
+-- `auto_blacklist_window_minutes` 原先没有持久化后端，`get_config*` 恒返回调用方
+-- 默认值（自动拉黑无法关闭）。与 `captcha_config` 同构的键值表，运维可直接调参。
+CREATE TABLE IF NOT EXISTS federation_blacklist_config (
+    config_key TEXT PRIMARY KEY,
+    config_value TEXT NOT NULL,
     created_ts BIGINT NOT NULL,
     updated_ts BIGINT NOT NULL
 );
@@ -3020,7 +3038,9 @@ CREATE TABLE IF NOT EXISTS event_receipts (
     created_ts BIGINT NOT NULL,
     updated_ts BIGINT NOT NULL,
     CONSTRAINT pk_event_receipts PRIMARY KEY (id),
-    CONSTRAINT uq_event_receipts_event_room_user_type UNIQUE (event_id, room_id, user_id, receipt_type)
+    CONSTRAINT uq_event_receipts_event_room_user_type UNIQUE (event_id, room_id, user_id, receipt_type),
+    CONSTRAINT fk_event_receipts_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
+    CONSTRAINT fk_event_receipts_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
 -- 回执的**流日志**（对应上游 Synapse 的 `receipts_linearized`）。
@@ -3037,8 +3057,47 @@ CREATE TABLE IF NOT EXISTS event_receipts_stream (
     ts BIGINT NOT NULL,
     data JSONB NOT NULL DEFAULT '{}',
     created_ts BIGINT NOT NULL,
-    CONSTRAINT pk_event_receipts_stream PRIMARY KEY (stream_id)
+    CONSTRAINT pk_event_receipts_stream PRIMARY KEY (stream_id),
+    CONSTRAINT fk_event_receipts_stream_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
+    CONSTRAINT fk_event_receipts_stream_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
+
+-- 2-R1：存量库补 room/user 外键。`CREATE TABLE IF NOT EXISTS` 对已存在的表不会追加
+-- 约束，因此这里以 NOT VALID 幂等补加，避免长表全量校验阻塞启动；历史孤儿由
+-- `scripts/migration/cleanup_receipt_notifications_orphans.sql` 清理后再 VALIDATE。
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_event_receipts_room') THEN
+        ALTER TABLE event_receipts
+            ADD CONSTRAINT fk_event_receipts_room
+            FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_event_receipts_user') THEN
+        ALTER TABLE event_receipts
+            ADD CONSTRAINT fk_event_receipts_user
+            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_event_receipts_stream_room') THEN
+        ALTER TABLE event_receipts_stream
+            ADD CONSTRAINT fk_event_receipts_stream_room
+            FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_event_receipts_stream_user') THEN
+        ALTER TABLE event_receipts_stream
+            ADD CONSTRAINT fk_event_receipts_stream_user
+            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_notifications_room') THEN
+        ALTER TABLE notifications
+            ADD CONSTRAINT fk_notifications_room
+            FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_notifications_user') THEN
+        ALTER TABLE notifications
+            ADD CONSTRAINT fk_notifications_user
+            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS read_markers (
     id BIGSERIAL,
@@ -3793,6 +3852,9 @@ CREATE INDEX IF NOT EXISTS idx_notifications_room ON notifications(room_id);
 -- 2-R1: room-scoped cleanup on hard delete must not full-scan the receipt tables.
 CREATE INDEX IF NOT EXISTS idx_event_receipts_room_id ON event_receipts(room_id);
 CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_room_id ON event_receipts_stream(room_id);
+-- 2-R1: FK 父行（users）删除需要按 user_id 定位子行，否则退化为全表扫描。
+CREATE INDEX IF NOT EXISTS idx_event_receipts_user_id ON event_receipts(user_id);
+CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_user_id ON event_receipts_stream(user_id);
 
 -- D16/P2：未读通知按 (user_id, event_id) 幂等。
 -- 写入端用 ON CONFLICT DO NOTHING 兜底，部分唯一索引负责并发/重试下的最终一致。

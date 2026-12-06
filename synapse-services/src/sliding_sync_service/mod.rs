@@ -48,6 +48,12 @@ const SLIDING_SYNC_LATENCY_HISTOGRAM: &str = "sliding_sync_request_duration_ms";
 /// the configured latency threshold).
 const SLIDING_SYNC_SLOW_REQUESTS_COUNTER: &str = "sliding_sync_slow_requests_total";
 
+/// 3-R3: reconcile 失败计数（成员/物化房间读取、清理、单房间物化）。
+const SLIDING_SYNC_RECONCILE_FAILURES_COUNTER: &str = "sliding_sync_reconcile_failures_total";
+
+/// 3-R3: 过期连接 GC 失败计数。
+const SLIDING_SYNC_GC_FAILURES_COUNTER: &str = "sliding_sync_gc_failures_total";
+
 /// Maximum time an idle incremental sliding sync is held open before returning
 /// an (empty) response. Caps worst-case latency and prevents a client from
 /// forcing the server to wait indefinitely via a huge `timeout`.
@@ -177,6 +183,15 @@ impl SlidingSyncService {
     pub fn with_event_notifier(mut self, event_notifier: crate::event_notifier::EventNotifier) -> Self {
         self.event_notifier = Some(event_notifier);
         self
+    }
+
+    /// 3-R3: 失败计数。reconcile/GC 是 best-effort 路径，失败不能只留在日志里。
+    pub(super) fn increment_counter(&self, name: &str) {
+        if let Some(counter) = self.metrics.get_counter(name) {
+            counter.inc();
+        } else {
+            self.metrics.register_counter(name.to_string()).inc();
+        }
     }
 
     /// Returns the configured sliding sync latency threshold in milliseconds.

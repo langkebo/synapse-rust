@@ -229,7 +229,7 @@
 | 度量 | 真值 | 命令 / 来源 |
 |---|---|---|
 | 测试文件 | **408**（`.rs` **320**；unit **136** / integration **173** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
-| 基线索引定义 | **362** | 同上 |
+| 基线索引定义 | **364** | 同上 |
 | 活路由 / 派生表行 / `INDEXES.md` 人工表 | **993** / **995** / **136** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
 | clippy allow | **170 处 / 121 文件**（扫描 **1121** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
 | `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **538** 行 / **217** 文件；全仓 **1651** 行 / **393** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
@@ -237,7 +237,7 @@
 | `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2724**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
 | 依赖分裂 | crate 名 **42** / 多版本 **31** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合（逐组见 `DEPENDENCY_UPGRADE_TRACKER.md`） |
 | `check_*` 门禁脚本 | **70 个，全部可达或已登记（豁免 0）** | `python3 scripts/ci/check_gate_reachability.py` |
-| 基线 SQL `updated_ts` 列 | **86 列**：`NOT NULL` **44** / 可空 **42** | `python3 scripts/ci/check_schema_timestamp_convention.py --print` |
+| 基线 SQL `updated_ts` 列 | **87 列**：`NOT NULL` **45** / 可空 **42** | `python3 scripts/ci/check_schema_timestamp_convention.py --print` |
 > **生产静默忽略先从 831 降到 826、再由 826 降到 517（2026-10-28），两次都是口径纠正，不是修代码。**
 >
 > **第一次（831 → 826）**：那 5 行 `let _ = drop_schema(...)` 本来就在

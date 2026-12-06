@@ -24,8 +24,10 @@ impl SlidingSyncService {
     /// * rooms the user has left (or been kicked/banned from) are deleted, so
     ///   a stale row does not keep appearing in the list.
     ///
-    /// Best-effort: a storage failure is logged and the sync continues with
-    /// whatever is already materialised instead of failing the whole request.
+    /// Best-effort: a storage failure is logged and counted, and the sync
+    /// continues with whatever is already materialised instead of failing the
+    /// whole request. 3-R3: on failure we return an empty set but never delete
+    /// rows, so the previous round's materialised rooms are preserved.
     ///
     /// Returns the room ids materialised by **this** call — rooms the
     /// connection had never seen before. `build_rooms_response` uses that set
@@ -40,6 +42,7 @@ impl SlidingSyncService {
         let current = match self.storage.get_membership_room_ids(user_id).await {
             Ok(ids) => ids,
             Err(error) => {
+                self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
                 tracing::warn!(
                     user_id = %user_id,
                     device_id = %device_id,
@@ -52,6 +55,7 @@ impl SlidingSyncService {
         let materialized = match self.storage.get_materialized_room_ids(user_id, device_id, conn_id).await {
             Ok(ids) => ids,
             Err(error) => {
+                self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
                 tracing::warn!(
                     user_id = %user_id,
                     device_id = %device_id,
@@ -68,6 +72,7 @@ impl SlidingSyncService {
         // Rooms the user has left. Only explicit non-member membership rows
         // trigger removal — see `delete_departed_rooms`.
         if let Err(error) = self.storage.delete_departed_rooms(user_id, device_id, conn_id).await {
+            self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
             tracing::warn!(
                 user_id = %user_id,
                 device_id = %device_id,
@@ -99,6 +104,7 @@ impl SlidingSyncService {
                     newly_materialized.insert(room_id);
                 }
                 Err(error) => {
+                    self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
                     tracing::warn!(
                         user_id = %user_id,
                         device_id = %device_id,
@@ -266,7 +272,8 @@ impl SlidingSyncService {
         let lists = match self.storage.get_lists(user_id, device_id, None).await {
             Ok(lists) => lists,
             Err(e) => {
-                tracing::debug!("gc_expired_connections: failed to list connections: {e}");
+                self.increment_counter(SLIDING_SYNC_GC_FAILURES_COUNTER);
+                tracing::warn!("gc_expired_connections: failed to list connections: {e}");
                 return;
             }
         };

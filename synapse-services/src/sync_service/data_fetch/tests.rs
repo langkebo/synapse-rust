@@ -541,3 +541,46 @@ async fn presence_fanout_is_bounded_and_subscriptions_win_the_budget() {
         "explicit subscriptions must be kept before shared-room users"
     );
 }
+
+/// 3-R1: presence 快照查询失败必须计数，本轮降级为空且不让 /sync 失败。
+#[tokio::test]
+async fn presence_snapshot_failure_is_counted_and_degrades_to_empty() {
+    let presence = Arc::new(synapse_storage::test_mocks::InMemoryPresenceStore::new());
+    presence.set_presence("@alice:localhost", "online", None).await.unwrap();
+    presence.fail_snapshots();
+
+    let member = Arc::new(synapse_storage::test_mocks::InMemoryMemberStore::new());
+    member.seed_members(vec![joined_member("!r1:localhost", "@alice:localhost")]).await;
+
+    let sync = sync_service_with_presence_and_members(presence, member);
+    let events = sync.get_presence_events("@alice:localhost", &None).await.expect("best-effort");
+    assert!(events.is_empty(), "snapshot failure must degrade to no presence, got {events:?}");
+
+    let counter = sync
+        .metrics
+        .get_counter(crate::sync_service::metrics::SYNC_PRESENCE_SNAPSHOT_FAILURES)
+        .expect("snapshot failure counter must be registered");
+    assert!(counter.get() >= 1);
+}
+
+/// 3-R2: 目标查询失败时降级结果不得写入 60s 缓存，且每次失败都要计数。
+#[tokio::test]
+async fn presence_target_failure_is_not_cached_and_is_counted_each_time() {
+    let presence = Arc::new(synapse_storage::test_mocks::InMemoryPresenceStore::new());
+    presence.fail_subscriptions();
+
+    let member = Arc::new(synapse_storage::test_mocks::InMemoryMemberStore::new());
+    member.seed_members(vec![joined_member("!r1:localhost", "@alice:localhost")]).await;
+
+    let sync = sync_service_with_presence_and_members(presence, member);
+    let first = sync.presence_fanout_targets("@alice:localhost").await.expect("first targets");
+    let second = sync.presence_fanout_targets("@alice:localhost").await.expect("second targets");
+    assert_eq!(first, vec!["@alice:localhost".to_string()]);
+    assert_eq!(second, vec!["@alice:localhost".to_string()]);
+
+    let counter = sync
+        .metrics
+        .get_counter(crate::sync_service::metrics::SYNC_PRESENCE_TARGETS_FAILURES)
+        .expect("target failure counter must be registered");
+    assert_eq!(counter.get(), 2, "degraded targets must not be cached across calls");
+}

@@ -3,6 +3,12 @@ use super::SyncService;
 use crate::*;
 use std::collections::HashMap;
 
+/// 3-R2: presence 扇出目标查询失败次数（降级为「仅自己」）。
+pub(crate) const SYNC_PRESENCE_TARGETS_FAILURES: &str = "sync_presence_targets_failures_total";
+
+/// 3-R1: presence 快照查询失败次数（本轮不下发 presence）。
+pub(crate) const SYNC_PRESENCE_SNAPSHOT_FAILURES: &str = "sync_presence_snapshot_failures_total";
+
 impl SyncService {
     /// See [`count_events_by_room`].
     pub(crate) fn count_events_by_room(room_events: &HashMap<String, Vec<RoomEvent>>) -> usize {
