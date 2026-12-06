@@ -3992,3 +3992,31 @@ BASELINE_DYNAMIC_PRODUCTION=52
 BASELINE_DYNAMIC_TEST_INFRA=896
 BASELINE_STATIC=1488
 BASELINE_DYNAMIC=948
+#
+# ── 2026-12-06：SAML / 外键回归批（WEB-07/08/09、STO-16/21/34a）带来的 test 区漂移 ──
+# dynamic_test 896 -> **915**（+19，脚本实测口径）。逐处来源（按 HEAD 与基线提交
+# `9cf30f50d` 的快照 diff 定位，以下为**净增**站点）：
+#   · `synapse-storage/src/beacon/fk_tests.rs`（+8）：STO-21 的外键/孤儿清理回归。
+#     含 `DELETE FROM beacon_info WHERE event_id = $1`、触发 `sto21_delete_batches`
+#     记录表的批量删除验证（`:146`）、以及 `convalidated` 探测（`:197`）；
+#   · `synapse-storage/src/thread/fk_tests.rs`（+7）：STO-16 的 thread 外键回归。
+#     含建用户/建房夹具、`DELETE FROM rooms` 级联验证、索引存在性检查；
+#   · `synapse-storage/src/state_groups.rs`（+4）：STO-34a 删除 `event_edges` 后，
+#     测试清理夹具改为按 `state_group_edges` / `event_to_state_groups` 逐表删；
+#   · `synapse-services/src/saml_service/binding_tests.rs`（+1）、
+#     `saml_service/logout_tests.rs`（+1）：WEB-07/08 的绑定与 SLO 回归夹具。
+#   负向（静态化收益，已计入 static 上升）：
+#     `synapse-storage/src/push_notification.rs`（-2）、`event/db_tests.rs`（-1）。
+#
+#   为什么不能静态化：这批全部是 **`#[cfg(test)]` 内的测试夹具**，且多数是
+#   **DDL / 触发器 / 约束验证**（`DELETE ... ` 触发记录表、`convalidated` 探测、
+#   跨表级联清理）。`query!` 家族在 `#[cfg(test)]` 内会进 `cargo sqlx prepare
+#   --all-targets` 的编译单元，而 prepare 以 `SQLX_OFFLINE` 跑，必然 E0432（本文件
+#   上面 2026-10-20 那段已记录同一约束）。标识符/表名也无法参数化。
+#   收紧方向：与上面一致的「把无条件编译的测试基础设施单列分区」属 census 口径变更，
+#   需独立批次；在那之前按实测值入账，不留静默余量。
+#   注：生产区本次 **未增加**（49 <= 52），故 BASELINE_DYNAMIC_PRODUCTION 维持 52。
+BASELINE_DYNAMIC_PRODUCTION=52
+BASELINE_DYNAMIC_TEST_INFRA=915
+BASELINE_STATIC=1500
+BASELINE_DYNAMIC=964
