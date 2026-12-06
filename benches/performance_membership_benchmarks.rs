@@ -1,4 +1,5 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
 use synapse_common::membership_transition::{is_legal, JoinRule, TransitionCtx};
 use synapse_common::Membership;
 

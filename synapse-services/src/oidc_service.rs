@@ -1039,19 +1039,19 @@ mod tests {
         use jsonwebtoken::{encode, EncodingKey, Header};
         use rsa::pkcs8::EncodePrivateKey;
         use rsa::traits::PublicKeyParts;
-        use rsa::RsaPrivateKey;
+        use rsa::PrivateKey;
 
         let service = create_test_service();
 
-        let mut rng = rsa::rand_core::OsRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("failed to generate RSA key");
+        let mut rng = rand010::rng();
+        let private_key = PrivateKey::new(&mut rng, 2048).expect("failed to generate RSA key");
         let public_key = private_key.to_public_key();
         let pem = private_key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF).expect("pkcs8 pem encode");
         let encoding_key = EncodingKey::from_rsa_pem(pem.as_bytes()).expect("create encoding key");
 
         let kid = "test-aud-key";
-        let n = URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be());
-        let e = URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be());
+        let n = URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime());
+        let e = URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime());
         *service.jwks.write().await = Some(OidcJwks {
             keys: vec![OidcJwk {
                 kty: "RSA".to_string(),
@@ -1113,13 +1113,13 @@ mod tests {
         use jsonwebtoken::{encode, EncodingKey, Header};
         use rsa::pkcs8::EncodePrivateKey;
         use rsa::traits::PublicKeyParts;
-        use rsa::RsaPrivateKey;
+        use rsa::PrivateKey;
 
         let service = create_test_service();
 
-        // Generate a test RSA key pair using rsa's rand_core (v0.6) for compatibility
-        let mut rng = rsa::rand_core::OsRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("failed to generate RSA key");
+        // Generate a test RSA key pair using rand 0.10 (rsa 0.10 要求 rand_core 0.10).
+        let mut rng = rand010::rng();
+        let private_key = PrivateKey::new(&mut rng, 2048).expect("failed to generate RSA key");
         let public_key = private_key.to_public_key();
 
         // Create EncodingKey from PEM
@@ -1128,8 +1128,8 @@ mod tests {
 
         // Build JWKS with the public key's n and e components
         let kid = "test-nonce-key";
-        let n = URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be());
-        let e = URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be());
+        let n = URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime());
+        let e = URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime());
 
         *service.jwks.write().await = Some(OidcJwks {
             keys: vec![OidcJwk {

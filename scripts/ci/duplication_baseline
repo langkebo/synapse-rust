@@ -2,5 +2,5 @@
 #   python3 scripts/ci/check_duplication_ratchet.py --update
 # 口径：git archive HEAD 快照 + --format rust --min-tokens 50 --min-lines 5，
 #       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。
-RUST_PERCENTAGE=4.71
-# 复核上下文（不参与判据）：clones=1345 duplicated_lines=14083
+RUST_PERCENTAGE=4.70
+# 复核上下文（不参与判据）：clones=1370 duplicated_lines=14304

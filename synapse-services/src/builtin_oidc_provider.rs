@@ -28,10 +28,9 @@ use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use p256::{PublicKey as P256PublicKey, SecretKey};
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
-use rsa::pkcs8::DecodePrivateKey as RsaDecodePrivateKey;
 use rsa::pkcs8::EncodePublicKey;
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -257,7 +256,7 @@ pub struct AuthSession {
 /// The `BuiltinOidcProvider` struct.
 pub struct BuiltinOidcProvider {
     config: Arc<BuiltinOidcConfig>,
-    signing_key: RsaPrivateKey,
+    signing_key: PrivateKey,
     encoding_key: EncodingKey,
     decoding_key: DecodingKey,
     key_id: String,
@@ -385,12 +384,12 @@ impl BuiltinOidcProvider {
 
     /// 从指定路径加载 RSA 私钥, 不存在则生成并持久化.
     /// path 为 None 时仅在内存中生成 (重启后所有 token 失效, 仅适合开发).
-    fn load_or_generate_key(path: Option<&Path>) -> Result<RsaPrivateKey, ApiError> {
+    fn load_or_generate_key(path: Option<&Path>) -> Result<PrivateKey, ApiError> {
         if let Some(p) = path {
             if p.exists() {
                 let pem = std::fs::read_to_string(p)
                     .map_err(|e| ApiError::internal_with_cause("OIDC signing key read", e))?;
-                return RsaPrivateKey::from_pkcs8_pem(&pem)
+                return PrivateKey::from_pkcs8_pem(&pem)
                     .map_err(|e| ApiError::internal_with_cause("OIDC signing key parse", e));
             }
         }
@@ -400,12 +399,10 @@ impl BuiltinOidcProvider {
             has_signing_key_path = path.is_some(),
             "Generating new signing key for builtin OIDC provider"
         );
-        // `aes_gcm::aead::OsRng` 在 aead 0.6 已移除。这里必须用 **rsa 自带的那份**
-        // `rand_core 0.6`（`rsa::rand_core`）：`RsaPrivateKey::new` 要求它的
-        // `CryptoRngCore`，而本仓 `rand 0.9` 对应 rand_core 0.9，两者不是同一 trait。
-        let mut rng = rsa::rand_core::OsRng;
-        let key =
-            RsaPrivateKey::new(&mut rng, 2048).map_err(|e| ApiError::internal_with_cause("OIDC RSA generate", e))?;
+        // `rsa 0.10` 的密钥生成要求 `rand_core 0.10` 的 `CryptoRngCore`；本仓 `rand 0.9`
+        // 对应 rand_core 0.9，不是同一 trait ⇒ 用并行引入的 `rand010`（`rand 0.10`）。
+        let mut rng = rand010::rng();
+        let key = PrivateKey::new(&mut rng, 2048).map_err(|e| ApiError::internal_with_cause("OIDC RSA generate", e))?;
 
         if let Some(p) = path {
             use rsa::pkcs8::EncodePrivateKey;
@@ -425,12 +422,8 @@ impl BuiltinOidcProvider {
             );
         }
 
-        // 这里必须用 **rsa 自带的** `sha2::Sha256`（`rsa::sha2`），不能用本仓
-        // `sha2::Sha256`：`rsa 0.9` 绑定 digest 0.10，而本仓已升到 digest 0.11，
-        // 两个 `Sha256` 是**不同的类型**（同名不同版）。用 `rsa::sha2::Sha256`
-        // 让这层耦合在代码里显式可见 —— 等 `rsa 0.10` 正式发版、也切到 digest 0.11
-        // 之后，这一处才能改回 `Sha256`。
-        let _ = SigningKey::<rsa::sha2::Sha256>::new(key.clone()); // 探测 SHA256 sign 可用
+        // `rsa 0.10` 与本仓同属 digest 0.11 世代，`Sha256` 是同一类型 ⇒ 直接用本仓的。
+        let _ = SigningKey::<Sha256>::new(key.clone()); // 探测 SHA256 sign 可用
         Ok(key)
     }
 
@@ -497,9 +490,9 @@ impl BuiltinOidcProvider {
     /// 客户端按 `alg` 协商选择验签密钥；RSA kid 保持兼容现有部署，EC kid 独立命名空间。
     pub fn get_jwks(&self) -> Result<Jwks, ApiError> {
         // RSA RS256 entry
-        let rsa_pub: RsaPublicKey = self.signing_key.to_public_key();
-        let n = URL_SAFE_NO_PAD.encode(rsa_pub.n().to_bytes_be());
-        let e = URL_SAFE_NO_PAD.encode(rsa_pub.e().to_bytes_be());
+        let rsa_pub: PublicKey = self.signing_key.to_public_key();
+        let n = URL_SAFE_NO_PAD.encode(rsa_pub.n().to_be_bytes_trimmed_vartime());
+        let e = URL_SAFE_NO_PAD.encode(rsa_pub.e().to_be_bytes_trimmed_vartime());
 
         // EC P-256 ES256 entry
         let ec_pub: P256PublicKey = self.ec_signing_key.public_key();

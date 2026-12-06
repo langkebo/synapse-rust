@@ -206,7 +206,7 @@ fn certificate_rsa_public_key_der(certificate: &[u8]) -> Result<Vec<u8>, Service
     let certificate = x509_cert::Certificate::from_der(&certificate_der)
         .map_err(|e| ServiceError::SamlError { message: format!("Failed to parse IdP X.509 certificate: {e}") })?;
     let key_bits =
-        certificate.tbs_certificate.subject_public_key_info.subject_public_key.as_bytes().ok_or_else(|| {
+        certificate.tbs_certificate().subject_public_key_info().subject_public_key.as_bytes().ok_or_else(|| {
             ServiceError::SamlError { message: "IdP certificate public key is not a byte-aligned BIT STRING".into() }
         })?;
     Ok(key_bits.to_vec())
@@ -262,8 +262,8 @@ fn split_certificate(certificate_der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Servi
     let certificate = x509_cert::Certificate::from_der(certificate_der)
         .map_err(|e| ServiceError::SamlError { message: format!("Failed to parse IdP X.509 certificate: {e}") })?;
     let spki_der = certificate
-        .tbs_certificate
-        .subject_public_key_info
+        .tbs_certificate()
+        .subject_public_key_info()
         .to_der()
         .map_err(|e| ServiceError::SamlError { message: format!("Failed to encode IdP certificate SPKI: {e}") })?;
     Ok((spki_der, certificate_der.to_vec()))

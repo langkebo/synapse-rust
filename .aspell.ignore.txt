@@ -516,6 +516,7 @@ jsdoc
 json
 jsonb
 junit
+jwk
 jwks
 jwt
 kahn
@@ -525,6 +526,7 @@ kdf
 kegsay
 keyatrest
 keychain
+keygen
 keyrotationconfig
 keyrotationmanager
 keyrotationstorage

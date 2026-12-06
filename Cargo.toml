@@ -136,7 +136,7 @@ hex = "0.4.3"
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).
 libc = { workspace = true }
-criterion = { version = "0.5", features = ["async_tokio"] }
+criterion = { version = "0.8", features = ["async_tokio"] }
 tempfile = { workspace = true }
 wiremock = { workspace = true }
 # insta: snapshot testing for locking API output shapes
@@ -290,6 +290,10 @@ serde_json = "1.0"
 # `Value`/`Error`），底层换成维护中的 `unsafe-libyaml-norway` ⇒ 无需 waiver 即消除该条。
 serde_norway = "0.9"
 rand = "0.9"
+# `rsa 0.10` 的密钥生成要求 `rand_core 0.10` 的 `CryptoRngCore`，与上面的 `rand 0.9`
+# 不是同一 trait。用 package 重命名并行引入 0.10（`vodozemac 0.11` 已带 rand 0.10，
+# 不会新增版本分裂），仅供 builtin-oidc 的 RSA keygen 使用。
+rand010 = { package = "rand", version = "0.10" }
 # ── RustCrypto：2026-10-22 已升到 digest 0.11 世代（P-A 批）───────────────────
 # `sha1 0.10→0.11` / `sha2 0.10→0.11` / `hmac 0.12→0.13`，`hkdf 0.12→0.13` 在
 # `synapse-common` 与 `synapse-e2ee` 就地声明（它俩绑 digest 0.11 的 `Sha256`）。
