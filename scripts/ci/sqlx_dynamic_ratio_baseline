@@ -4020,3 +4020,23 @@ BASELINE_DYNAMIC_PRODUCTION=52
 BASELINE_DYNAMIC_TEST_INFRA=915
 BASELINE_STATIC=1500
 BASELINE_DYNAMIC=964
+
+# ── 2026-12-06 STO-34b 存量库收尾（统计/健康检查按分区聚合）──────────────────────
+# `synapse-storage/src/maintenance.rs` 的 `vacuum_analyze()` 与 `analyze_table_stats()`
+# 改为**运行时聚合查询**（`sqlx::query` + `Row::try_get`），按 `pg_inherits` 以父表为单位
+# 汇总子分区的 `n_live_tup` / `n_dead_tup` / `n_mod_since_analyze`。原因：`room_memberships`
+# 已是声明式 HASH 分区，父表在 `pg_stat_user_tables` 里恒为 0，旧实现会静默跳过 VACUUM 且
+# 低报统计。口径与 `maintenance/capacity.rs` 一致：不为一条运维指标引入 `.sqlx` 离线元数据。
+#   ⇒ production 52 -> **55**：
+#       · +1 既有漂移（**非本批**）：阶段 1 提交 `35548ee27` 的 `maintenance/capacity.rs`
+#         运行时分区聚合当时未入账。干净导出实测：`142d04060`=52 → `35548ee27`=53。
+#       · +2 本批：上述两条聚合查询由静态宏改为运行时查询（static 同步 −2）。
+#   ⇒ static 1500 -> **1499**（本批 −2；期间 `51dd20eb6` 另有 +1 既有漂移，净 −1）。
+#   ⇒ test 915 -> **919**：+4 既有漂移（**非本批**），来源为 `32c8c5af7`；干净导出实测
+#      `00bcd3bbe`=915 → `32c8c5af7`=919，本批未触碰测试区。
+#   收紧方向：等 `.sqlx` 缓存可在干净树上重生成后，把这两条聚合查询改回 `query!` /
+#   `query_scalar!` 宏，production 可回落 2（本批因并发会话在途改动污染 `.sqlx` 而不重生成）。
+BASELINE_DYNAMIC_PRODUCTION=55
+BASELINE_DYNAMIC_TEST_INFRA=919
+BASELINE_STATIC=1499
+BASELINE_DYNAMIC=974

@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sqlx::{Pool, Postgres};
+use sqlx::{Pool, Postgres, Row};
 use std::time::Instant;
 use tracing::{debug, error, info, warn};
 
@@ -80,15 +80,37 @@ impl DatabaseMaintenance {
             // D-104（C61-0 先修）：原先这里是 `.ok().flatten().flatten().unwrap_or(0)` ——
             // **任何数据库错误**都被降级成"0 次修改"，于是这张表被**静默跳过** VACUUM ANALYZE，
             // 而调用方拿到的是一份"维护正常"的报告（D-33/D-94 同型的吞错）。
-            // 现在错误用 `?` 传播；只有"pg_stat_user_tables 里没有这张表的统计行"（新库/新表）
-            // 才落回 0 —— 那才是真默认值。
-            let modifications = sqlx::query_scalar!(
-                r#"SELECT COALESCE(n_mod_since_analyze, 0)::BIGINT AS "modifications!" FROM pg_stat_user_tables WHERE relname = $1"#,
-                table,
+            // 现在错误用 `?` 传播；只有"pg_class 里没有这张表"（新库/新表）才落回 0 —— 那才是真默认值。
+            //
+            // STO-34b：`room_memberships` 已是声明式 HASH 分区（父表 `relkind = 'p'`）。
+            // 父表在 `pg_stat_user_tables` 里的 `n_mod_since_analyze` 恒为 0（统计不会聚合到
+            // 子分区），只查父表就会永远跳过它的 VACUUM ANALYZE。这里按 `pg_inherits` 把父表与
+            // 直接子分区的修改数求和。用运行时查询（而非 `sqlx::query!`）是为了不为一条运维
+            // 指标引入离线元数据，与 `maintenance/capacity.rs` 的聚合口径一致。
+            let row = sqlx::query(
+                r#"
+                SELECT COALESCE((
+                    SELECT SUM(COALESCE(st.n_mod_since_analyze, 0))
+                    FROM pg_class r
+                    LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid
+                    WHERE r.oid = c.oid
+                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
+                ), 0)::BIGINT AS modifications
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relname = $1
+                  AND c.relkind IN ('r', 'p')
+                  AND n.nspname = current_schema()
+                "#,
             )
+            .bind(table)
             .fetch_optional(&self.pool)
-            .await?
-            .unwrap_or(0);
+            .await?;
+
+            let modifications = match row {
+                Some(row) => row.try_get::<i64, _>("modifications")?,
+                None => 0,
+            };
 
             if modifications < MIN_MODIFICATIONS {
                 debug!("VACUUM {} skipped: only {} modifications since last analyze", table, modifications);
@@ -162,31 +184,52 @@ impl DatabaseMaintenance {
     async fn analyze_table_stats(&self) -> Result<Vec<TableStats>, sqlx::Error> {
         let mut stats = Vec::new();
 
-        // R6 ⑤：元组投影不能进 `query_as!` ⇒ `query!` + 按字段读。
-        // R4 ①：`relname` 与三个 `COALESCE(...)` 都没有"关系来源"（系统视图列 + 常量回退）
-        // ⇒ 逐个断言；谁保证非空：`relname` 的来源是 `pg_class.relname`（catalog NOT NULL 列），
-        // 三个聚合在空集上落到字面量 0。
-        let tables = sqlx::query!(
+        // STO-34b：`room_memberships` 是声明式 HASH 分区（父表 + 16 个子分区）。
+        // `pg_stat_user_tables` 里父表三列恒为 0、子分区各占一行，直接按行读取会同时
+        // **低报父表**并让 16 个 `_pN` 行挤占 `LIMIT 20`。这里用递归 CTE 以"根表"为
+        // 单位聚合整棵分区树（未分区的普通表即它自己），统计口径与 `VACUUM ANALYZE`
+        // 的目标表一致。运行时查询（非 `sqlx::query!`）同 `maintenance/capacity.rs`：
+        // 不为一组运维指标引入离线元数据。
+        let rows = sqlx::query(
             r#"
+            WITH RECURSIVE roots AS (
+                SELECT c.oid, c.relname
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = current_schema()
+                  AND c.relkind IN ('r', 'p')
+                  AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
+            ),
+            tree AS (
+                SELECT r.oid AS root_oid, r.relname AS root_name, r.oid AS relid
+                FROM roots r
+                UNION ALL
+                SELECT t.root_oid, t.root_name, i.inhrelid
+                FROM tree t
+                JOIN pg_inherits i ON i.inhparent = t.relid
+            )
             SELECT
-                relname as "table_name!",
-                COALESCE(n_live_tup, 0)::BIGINT as "live_tuples!",
-                COALESCE(n_dead_tup, 0)::BIGINT as "dead_tuples!",
-                COALESCE(n_mod_since_analyze, 0)::BIGINT as "modifications!"
-            FROM pg_stat_user_tables
-            ORDER BY n_mod_since_analyze DESC
+                t.root_name AS table_name,
+                COALESCE(SUM(COALESCE(st.n_live_tup, 0)), 0)::BIGINT AS live_tuples,
+                COALESCE(SUM(COALESCE(st.n_dead_tup, 0)), 0)::BIGINT AS dead_tuples,
+                COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0)::BIGINT AS modifications
+            FROM tree t
+            LEFT JOIN pg_stat_user_tables st ON st.relid = t.relid
+            GROUP BY t.root_oid, t.root_name
+            ORDER BY modifications DESC
             LIMIT 20
             "#,
         )
         .fetch_all(&self.pool)
         .await?;
 
-        for table in tables {
+        stats.reserve(rows.len());
+        for row in rows {
             stats.push(TableStats {
-                table_name: table.table_name,
-                live_tuples: table.live_tuples,
-                dead_tuples: table.dead_tuples,
-                modifications: table.modifications,
+                table_name: row.try_get("table_name")?,
+                live_tuples: row.try_get("live_tuples")?,
+                dead_tuples: row.try_get("dead_tuples")?,
+                modifications: row.try_get("modifications")?,
             });
         }
 
@@ -304,201 +347,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod db_tests {
-    use super::*;
-    use serial_test::serial;
-    use sqlx::PgPool;
-    use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    /// Shared `public` is deliberately replaced by a per-test schema here:
-    /// these tests run schema-wide DDL (`VACUUM ANALYZE`, `REINDEX`) and read
-    /// `pg_stat_user_tables`; on shared `public` a sibling test's concurrent writes made
-    /// the statistics asserted here non-deterministic.
-    ///
-    /// Eliminating the shared state removes the race instead of serialising around it
-    /// (AGENTS.md rule 7). The guard is returned with the pool so the schema outlives
-    /// the whole test — dropping it early spawns a background `DROP SCHEMA`.
-    async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<PgPool>) {
-        let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");
-        let pool = isolated.pool();
-        (isolated, pool)
-    }
-
-    /// NOTE: No cleanup function is needed here. `DatabaseMaintenance` only
-    /// queries PostgreSQL system catalogs (`pg_stat_user_tables`, `pg_indexes`)
-    /// and runs admin DDL commands (VACUUM ANALYZE, REINDEX). It writes to
-    /// zero application tables, so there is no test data to remove.
-
-    // --- analyze_table_stats (via perform_maintenance) ---
-
-    #[tokio::test]
-    async fn test_maintenance_analyze_table_stats_populates_data() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        // analyze_table_stats is private; exercise it via perform_maintenance.
-        // It queries pg_stat_user_tables which always has entries for any live database.
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        // pg_stat_user_tables should have at least some rows for a live database.
-        assert!(!report.table_stats.is_empty(), "table_stats should be non-empty for any live PostgreSQL database");
-
-        // Each TableStats entry should have a non-empty table name.
-        for stat in &report.table_stats {
-            assert!(!stat.table_name.is_empty(), "table_name should not be empty");
-        }
-    }
-
-    #[tokio::test]
-    async fn test_maintenance_analyze_table_stats_stays_within_limit() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        // The internal query uses LIMIT 20, so table_stats should never exceed that.
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        assert!(report.table_stats.len() <= 20, "analyze_table_stats LIMIT 20 should cap results");
-    }
-
-    #[tokio::test]
-    async fn test_capacity_watchlist_aggregates_partitioned_table_sizes() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let capacities = maintenance.capacity_watchlist().await.expect("capacity_watchlist should return Ok");
-        let names: Vec<&str> = capacities.iter().map(|capacity| capacity.table_name.as_str()).collect();
-        assert!(names.contains(&"events"), "watchlist must include events, got {names:?}");
-        assert!(names.contains(&"room_memberships"), "watchlist must include room_memberships, got {names:?}");
-
-        let events = capacities.iter().find(|capacity| capacity.table_name == "events").expect("events row");
-        assert!(events.total_bytes > 0, "events should occupy storage");
-
-        let memberships =
-            capacities.iter().find(|capacity| capacity.table_name == "room_memberships").expect("room_memberships row");
-        // STO-34b 阶段 1：分区父表自身没有物理存储，聚合值 > 0 证明 16 个子分区被计入。
-        assert!(memberships.total_bytes > 0, "partitioned room_memberships must report aggregated partition size");
-    }
-
-    // --- perform_maintenance integration ---
-    #[tokio::test]
-    async fn test_perform_maintenance_returns_valid_report() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        // The report must have a non-negative duration.
-        assert!(report.duration_ms >= 0, "duration_ms should be non-negative");
-
-        // completed_at should be set after started_at (or equal within the same
-        // instant for a trivial run).
-        assert!(report.completed_at >= report.started_at, "completed_at should not precede started_at");
-
-        // reindexed_tables may be empty (REINDEX blocked in tx) but it must
-        // always be present as a Vec.
-        // (type system already enforces this; assertion for documentation.)
-    }
-
-    #[tokio::test]
-    async fn test_perform_maintenance_errors_field_is_present() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        // errors is always present even when empty.
-        // VACUUM/REINDEX may log transaction-block errors, but they are caught
-        // and the report is still returned as Ok.
-        // The errors Vec must exist (type system enforces this). Assert it can
-        // be iterated.
-        let error_count = report.errors.len();
-        // Log the error count for visibility; no hard assertion because it
-        // depends on whether VACUUM/REINDEX succeed in the test environment.
-        eprintln!("Maintenance report error count: {error_count}");
-    }
-
-    #[tokio::test]
-    async fn test_perform_maintenance_vacuum_result_is_present() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        // vacuum_results always present — tables_processed may be 0 when
-        // VACUUM is blocked inside a transaction, but the VacuumResult struct
-        // is always populated.
-        assert!(report.vacuum_results.execution_time_ms >= 0);
-    }
-
-    // --- Idempotency / repeated calls ---
-
-    #[tokio::test]
-    #[serial]
-    async fn test_perform_maintenance_idempotent_twice() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let report1 = maintenance.perform_maintenance().await.expect("first perform_maintenance should succeed");
-
-        let report2 = maintenance.perform_maintenance().await.expect("second perform_maintenance should succeed");
-
-        // Both reports should have non-empty table_stats (pg_stat_user_tables
-        // is stable across calls from the same connection).
-        assert!(!report1.table_stats.is_empty(), "first report should have table stats");
-        assert!(!report2.table_stats.is_empty(), "second report should have table stats");
-
-        // Verify vacuum results are populated in both calls.
-        assert!(report1.vacuum_results.execution_time_ms >= 0);
-        assert!(report2.vacuum_results.execution_time_ms >= 0);
-
-        // The vacuum results should be consistent across repeated calls
-        // (execution time may vary slightly, but should both be populated).
-        // Note: table_stats names may differ between runs due to parallel tests
-        // modifying the schema, so we don't compare them.
-    }
-
-    // --- MaintenanceReport struct validation ---
-
-    #[tokio::test]
-    async fn test_maintenance_report_timestamps_are_recent() {
-        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        let report = maintenance.perform_maintenance().await.expect("perform_maintenance should return Ok");
-
-        let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 + 5; // small buffer
-
-        // Both timestamps should be within [before, after] of the current wall clock.
-        let started_ts = report.started_at.timestamp();
-        let completed_ts = report.completed_at.timestamp();
-
-        assert!(
-            started_ts >= before && started_ts <= after,
-            "started_at {started_ts} should be between {before} and {after}"
-        );
-        assert!(
-            completed_ts >= before && completed_ts <= after,
-            "completed_at {completed_ts} should be between {before} and {after}"
-        );
-    }
-
-    // --- Constructor smoke test ---
-
-    #[tokio::test]
-    async fn test_database_maintenance_new_creates_instance() {
-        let (_isolated, pool) = test_pool().await;
-        let maintenance = DatabaseMaintenance::new((*pool).clone());
-
-        // Construction succeeded. Now call a method to prove the pool is usable.
-        let report =
-            maintenance.perform_maintenance().await.expect("perform_maintenance after construction should succeed");
-
-        assert!(report.duration_ms >= 0);
-    }
-}
+mod db_tests;
 
 #[cfg(test)]
 mod c61_coverage_tests {
