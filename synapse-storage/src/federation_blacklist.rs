@@ -8,6 +8,8 @@ use tracing::info;
 mod config;
 mod entries;
 
+pub use entries::FederationAccessStats;
+
 /// The `FederationBlacklistCursor` struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FederationBlacklistCursor {
@@ -83,35 +85,6 @@ pub struct FederationBlacklistLog {
     pub user_agent: Option<String>,
     /// The `metadata` field.
     pub metadata: serde_json::Value,
-}
-
-/// The `FederationAccessStats` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct FederationAccessStats {
-    /// The `id` field.
-    pub id: i64,
-    /// The `server_name` field.
-    pub server_name: String,
-    /// The `total_requests` field.
-    pub total_requests: i64,
-    /// The `successful_requests` field.
-    pub successful_requests: i64,
-    /// The `failed_requests` field.
-    pub failed_requests: i64,
-    /// The `last_request_ts` field.
-    pub last_request_ts: Option<i64>,
-    /// The `last_success_ts` field.
-    pub last_success_ts: Option<i64>,
-    /// The `last_failure_ts` field.
-    pub last_failure_ts: Option<i64>,
-    /// The `average_response_time_ms` field.
-    pub average_response_time_ms: f64,
-    /// The `error_rate` field.
-    pub error_rate: f64,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-    /// The `updated_ts` field.
-    pub updated_ts: i64,
 }
 
 /// The `FederationBlacklistRule` struct.
@@ -267,65 +240,6 @@ impl FederationBlacklistStorage {
         Ok(row)
     }
 
-    /// See [`update_access_stats`].
-    pub async fn update_access_stats(&self, request: UpdateStatsRequest) -> Result<FederationAccessStats, ApiError> {
-        let now = current_timestamp_millis();
-
-        let row = sqlx::query_as!(
-            FederationAccessStats,
-            r#"
-            INSERT INTO federation_access_stats (server_name, total_requests, successful_requests, failed_requests,
-                last_request_ts, last_success_ts, last_failure_ts, average_response_time_ms, error_rate, created_ts, updated_ts)
-            VALUES ($1, 1, $2, $3, $4, $5, $6, COALESCE($7, 0::float8), $8, $4, $4)
-            ON CONFLICT (server_name) DO UPDATE SET
-                total_requests = federation_access_stats.total_requests + 1,
-                successful_requests = federation_access_stats.successful_requests + $2,
-                failed_requests = federation_access_stats.failed_requests + $3,
-                last_request_ts = $4,
-                last_success_ts = COALESCE($5, federation_access_stats.last_success_ts),
-                last_failure_ts = COALESCE($6, federation_access_stats.last_failure_ts),
-                average_response_time_ms = CASE
-                    WHEN $7 IS NOT NULL THEN (federation_access_stats.average_response_time_ms + $7) / 2
-                    ELSE federation_access_stats.average_response_time_ms
-                END,
-                error_rate = CAST(federation_access_stats.failed_requests + $3 AS FLOAT) / NULLIF(federation_access_stats.total_requests + 1, 0),
-                updated_ts = $4
-            RETURNING id, server_name, total_requests, successful_requests, failed_requests, last_request_ts, last_success_ts, last_failure_ts, average_response_time_ms, error_rate, created_ts, updated_ts
-            "#,
-            &request.server_name,
-            if request.is_success { 1_i64 } else { 0_i64 },
-            if request.is_success { 0_i64 } else { 1_i64 },
-            now,
-            if request.is_success { Some(now) } else { None::<i64> },
-            if request.is_success { None::<i64> } else { Some(now) },
-            request.response_time_ms,
-            if request.is_success { 0.0_f64 } else { 1.0_f64 }
-        )
-        .fetch_one(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to update access stats", e))?;
-
-        Ok(row)
-    }
-
-    /// See [`get_access_stats`].
-    pub async fn get_access_stats(&self, server_name: &str) -> Result<Option<FederationAccessStats>, ApiError> {
-        let row = sqlx::query_as!(
-            FederationAccessStats,
-            r#"
-            SELECT id, server_name, total_requests, successful_requests, failed_requests,
-                last_request_ts, last_success_ts, last_failure_ts, average_response_time_ms, error_rate, created_ts, updated_ts
-            FROM federation_access_stats WHERE server_name = $1
-            "#,
-            server_name
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get access stats", e))?;
-
-        Ok(row)
-    }
-
     /// See [`create_rule`].
     pub async fn create_rule(&self, request: CreateRuleRequest) -> Result<FederationBlacklistRule, ApiError> {
         let now = current_timestamp_millis();
@@ -477,6 +391,8 @@ mod tests {
             last_failure_ts: None,
             average_response_time_ms: 50.0,
             error_rate: 0.05,
+            total_response_time_ms: 50000.0,
+            timed_requests: 1000,
             created_ts: 1234567800,
             updated_ts: 1234567890,
         };
@@ -1099,6 +1015,39 @@ mod db_tests {
             .await
             .expect("second update should succeed");
         assert_eq!(second.average_response_time_ms, 150.5, "average must stay float8: (100.5 + 200.5) / 2");
+
+        cleanup_by_server(&pool, &server_name).await;
+    }
+
+    // 15b. STO-26: the average is a true weighted mean over timed samples, not the
+    // `(old + new) / 2` recurrence (which gives 225 here). An untimed sample only
+    // bumps the counters and must not dilute the average.
+    #[tokio::test]
+    async fn test_update_access_stats_uses_true_weighted_mean() {
+        let (_isolated, pool) = test_pool().await;
+        let storage = FederationBlacklistStorage::new(&pool);
+        let server_name = format!("test-stats-mean-{}.com", Uuid::new_v4());
+
+        cleanup_by_server(&pool, &server_name).await;
+
+        for response_time_ms in [Some(100.0), Some(200.0), None, Some(300.0)] {
+            storage
+                .update_access_stats(UpdateStatsRequest {
+                    server_name: server_name.clone(),
+                    is_success: true,
+                    response_time_ms,
+                })
+                .await
+                .expect("update should succeed");
+        }
+
+        let stats = storage.get_access_stats(&server_name).await.expect("get should succeed").expect("row exists");
+
+        // (100 + 200 + 300) / 3 = 200; the EMA recurrence would yield 225.
+        assert_eq!(stats.average_response_time_ms, 200.0, "average must be the true mean of timed samples");
+        assert_eq!(stats.total_response_time_ms, 600.0);
+        assert_eq!(stats.timed_requests, 3, "the untimed sample must not count as timed");
+        assert_eq!(stats.total_requests, 4);
 
         cleanup_by_server(&pool, &server_name).await;
     }

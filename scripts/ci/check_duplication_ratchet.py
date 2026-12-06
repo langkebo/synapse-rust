@@ -69,13 +69,20 @@ BLAST_RADIUS = Decimal("0.01")
 
 
 def jscpd_cmd() -> list[str]:
-    """本机装了 jscpd 就用它，否则退回 npx（CI 不预装 jscpd）。"""
-    found = shutil.which("jscpd")
-    if found:
-        return [found]
+    """始终用与 CI 相同的版本（npx 固定 4.3.0）。
+
+    不同 jscpd 版本对 `lines` 的统计口径不同（实测 4.0.8 把每个文件少算 1 行，
+    4.3.0 反而多算），同一个 HEAD 会算出 4.73 / 4.71 两个值，棘轮失去可比性。
+    因此优先 npx 固定版本；只有本机完全没有 npx 时才退回已安装的 jscpd，
+    并在 stderr 提示版本可能不一致。
+    """
     if shutil.which("npx"):
         return ["npx", "--yes", "jscpd@4.3.0"]
-    raise SystemExit("FAIL 找不到 jscpd：请 `npm i -g jscpd@4.3.0` 或提供 npx")
+    found = shutil.which("jscpd")
+    if found:
+        print("NOTE 未找到 npx，退回本机 jscpd；版本不同可能导致百分比偏移", file=sys.stderr)
+        return [found]
+    raise SystemExit("FAIL 找不到 jscpd：请安装 Node/npx（推荐）或 `npm i -g jscpd@4.3.0`")
 
 
 def head_snapshot(dest: Path) -> None:

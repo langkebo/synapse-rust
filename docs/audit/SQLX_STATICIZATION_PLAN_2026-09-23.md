@@ -2177,7 +2177,11 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1453
+SQLX_CACHE_ENTRIES=1454
+<!-- 2026-12-06（批次 2 遗留 STO-23/STO-26）: SQLX_CACHE_ENTRIES 1453 → 1454（净 +1）：
+     `federation_blacklist_config` 新增读配置查询（`get_config`），`update_access_stats`
+     与 `get_access_stats` 改写为带累计耗时列的 SQL（旧 2 条删除、新 2 条新增），
+     按 `scripts/ci/sqlx_prepare.sh` 的磁盘实测同步。 -->
 <!-- 2026-12-06（STO-34a 删除 event_edges）: SQLX_CACHE_ENTRIES 1454 → 1453（净 −1）：
      `create_event_with_pdu` 不再写 `event_edges`（删 1 条 INSERT 宏），`dag.rs` 三条
      `event_edges` 查询改写为 `events.prev_events`（旧 3 条删除、新 3 条新增，命名不同）。

@@ -168,7 +168,7 @@ impl FederationBlacklistService {
             }
         }
 
-        let default_action = self.storage.get_config("default_action")?.unwrap_or_else(|| "allow".to_string());
+        let default_action = self.storage.get_config("default_action").await?.unwrap_or_else(|| "allow".to_string());
 
         Ok(CheckResult {
             is_blocked: default_action == "block",
@@ -220,14 +220,14 @@ impl FederationBlacklistService {
     }
 
     async fn check_auto_blacklist(&self, server_name: &str) -> Result<(), ApiError> {
-        let auto_blacklist_enabled = self.storage.get_config_as_bool("enable_auto_blacklist", true)?;
+        let auto_blacklist_enabled = self.storage.get_config_as_bool("enable_auto_blacklist", true).await?;
 
         if !auto_blacklist_enabled {
             return Ok(());
         }
 
-        let threshold = self.storage.get_config_as_int("auto_blacklist_threshold", 10)?;
-        let window_minutes = self.storage.get_config_as_int("auto_blacklist_window_minutes", 60)?;
+        let threshold = self.storage.get_config_as_int("auto_blacklist_threshold", 10).await?;
+        let window_minutes = self.storage.get_config_as_int("auto_blacklist_window_minutes", 60).await?;
 
         let stats = self.storage.get_access_stats(server_name).await?;
 

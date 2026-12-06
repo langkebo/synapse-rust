@@ -747,7 +747,7 @@ async fn test_get_config_returns_none() {
     let pool = crate::require_test_pool().await;
     let storage = create_storage(&pool);
 
-    let result = storage.get_config("any_key").unwrap();
+    let result = storage.get_config("any_key").await.unwrap();
     assert_eq!(result, None);
 }
 
@@ -756,7 +756,7 @@ async fn test_get_config_as_bool_default_true() {
     let pool = crate::require_test_pool().await;
     let storage = create_storage(&pool);
 
-    let result = storage.get_config_as_bool("any_key", true).unwrap();
+    let result = storage.get_config_as_bool("any_key", true).await.unwrap();
     assert!(result);
 }
 
@@ -765,7 +765,7 @@ async fn test_get_config_as_bool_default_false() {
     let pool = crate::require_test_pool().await;
     let storage = create_storage(&pool);
 
-    let result = storage.get_config_as_bool("any_key", false).unwrap();
+    let result = storage.get_config_as_bool("any_key", false).await.unwrap();
     assert!(!result);
 }
 
@@ -774,7 +774,7 @@ async fn test_get_config_as_int_default() {
     let pool = crate::require_test_pool().await;
     let storage = create_storage(&pool);
 
-    let result = storage.get_config_as_int("any_key", 42).unwrap();
+    let result = storage.get_config_as_int("any_key", 42).await.unwrap();
     assert_eq!(result, 42);
 }
 
@@ -783,6 +783,42 @@ async fn test_get_config_as_int_default_zero() {
     let pool = crate::require_test_pool().await;
     let storage = create_storage(&pool);
 
-    let result = storage.get_config_as_int("any_key", 0).unwrap();
+    let result = storage.get_config_as_int("any_key", 0).await.unwrap();
     assert_eq!(result, 0);
+}
+
+/// STO-23：配置持久化后 `get_config*` 必须读到库里的值，未配置/不可解析才回落默认值。
+#[tokio::test]
+async fn test_get_config_reads_persisted_values() {
+    let pool = crate::require_test_pool().await;
+    let storage = create_storage(&pool);
+    let suffix = unique_id();
+    let now = current_timestamp_millis();
+
+    for (key, value) in [
+        (format!("enable_auto_blacklist_{suffix}"), "false"),
+        (format!("auto_blacklist_threshold_{suffix}"), "25"),
+        (format!("auto_blacklist_window_minutes_{suffix}"), "not-a-number"),
+    ] {
+        sqlx::query(
+            r#"
+            INSERT INTO federation_blacklist_config (config_key, config_value, created_ts, updated_ts)
+            VALUES ($1, $2, $3, $3)
+            ON CONFLICT (config_key) DO UPDATE SET config_value = EXCLUDED.config_value
+            "#,
+        )
+        .bind(&key)
+        .bind(value)
+        .bind(now)
+        .execute(&*pool)
+        .await
+        .expect("seed federation_blacklist_config");
+    }
+
+    assert!(!storage.get_config_as_bool(&format!("enable_auto_blacklist_{suffix}"), true).await.unwrap());
+    assert_eq!(storage.get_config_as_int(&format!("auto_blacklist_threshold_{suffix}"), 10).await.unwrap(), 25);
+    // 不可解析的整数配置回落默认值，而不是报错
+    assert_eq!(storage.get_config_as_int(&format!("auto_blacklist_window_minutes_{suffix}"), 60).await.unwrap(), 60);
+    // 未配置的键仍回落默认值
+    assert!(storage.get_config_as_bool(&format!("absent_{suffix}"), true).await.unwrap());
 }
