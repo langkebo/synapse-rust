@@ -463,6 +463,13 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   2. 转换执行期间另开会话轮询阻塞：
      `SELECT pid, mode, granted, waitstart FROM pg_locks WHERE relation = 'room_memberships'::regclass ORDER BY granted, pid;`
   3. 转换完成后跑上面的验收脚本，退出码为 0 才算通过。
+- **本地演练记录（2026-12-06，非 staging）**：在旧基线（提交 `d55050ad2`，`room_memberships`
+  仍是普通表）上灌入 100 万行（5 万房间 × 20 成员）后执行转换：DDL 19.5 s（`\timing`），
+  并发读者事务（`BEGIN; SELECT count(*); pg_sleep(8)`）造成的最大锁等待 6.8 s（转换期轮询
+  `pg_locks` 中 `granted=false` 的 `waitstart`）；转换后 100 万行全部落入分区、`FROM ONLY`=0，
+  验收脚本退出码 0；二次执行转换与重放当前基线均幂等（退出码 0，仍为 16 分区）。
+  **该记录不能替代 §8.8 要求的 staging 全量副本演练**：真实数据分布、索引膨胀、复制槽与
+  生产锁竞争仍需在 staging 复测并回填。
 - **回滚（§8.8）**：本仓库没有 `.undo.sql`，回滚口径是「**恢复发布前逻辑备份 + forward-fix**」
   （见上文「回滚（undo）」节）。分区表对读写语义透明、转换不丢失行；若必须在已切换的库上
   在线反向，按「建普通表 → `INSERT … SELECT` → 换名切换」对称执行，同样先在 staging 演练并
