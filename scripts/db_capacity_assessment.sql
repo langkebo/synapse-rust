@@ -21,18 +21,37 @@ FROM pg_database
 WHERE datname = current_database();
 
 \echo '== 2. 库与关键表体积（heap / indexes / total）=='
+-- STO-34b 后 `room_memberships` 是分区表（relkind='p'），父表自身不存数据：
+-- `pg_total_relation_size(parent)` / `reltuples` 恒为 0 / -1，直接按 'r' 过滤会让它
+-- 从报表里"消失"。因此同时接受 'p'，并对父表汇总各分区子表的体积与行估计。
 SELECT pg_size_pretty(pg_database_size(current_database())) AS db_size;
 SELECT c.relname,
-       pg_size_pretty(pg_total_relation_size(c.oid)) AS total,
-       pg_size_pretty(pg_relation_size(c.oid))       AS heap,
-       pg_size_pretty(pg_indexes_size(c.oid))        AS indexes,
-       c.reltuples::bigint                            AS estimated_rows
+       pg_size_pretty(sz.total)          AS total,
+       pg_size_pretty(sz.heap)           AS heap,
+       pg_size_pretty(sz.indexes)        AS indexes,
+       sz.estimated_rows
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN c.relkind = 'p'
+                THEN (SELECT COALESCE(sum(pg_total_relation_size(i.inhrelid)), 0) FROM pg_inherits i WHERE i.inhparent = c.oid)
+                ELSE pg_total_relation_size(c.oid) END AS total,
+           CASE WHEN c.relkind = 'p'
+                THEN (SELECT COALESCE(sum(pg_relation_size(i.inhrelid)), 0) FROM pg_inherits i WHERE i.inhparent = c.oid)
+                ELSE pg_relation_size(c.oid) END AS heap,
+           CASE WHEN c.relkind = 'p'
+                THEN (SELECT COALESCE(sum(pg_indexes_size(i.inhrelid)), 0) FROM pg_inherits i WHERE i.inhparent = c.oid)
+                ELSE pg_indexes_size(c.oid) END AS indexes,
+           CASE WHEN c.relkind = 'p'
+                THEN (SELECT COALESCE(sum(GREATEST(pc.reltuples, 0)), 0)::bigint
+                      FROM pg_inherits i JOIN pg_class pc ON pc.oid = i.inhrelid
+                      WHERE i.inhparent = c.oid)
+                ELSE c.reltuples::bigint END AS estimated_rows
+) sz
 WHERE n.nspname = 'public'
-  AND c.relkind = 'r'
+  AND c.relkind IN ('r', 'p')
   AND c.relname IN ('events', 'room_memberships', 'rooms', 'users', 'audit_events')
-ORDER BY pg_total_relation_size(c.oid) DESC;
+ORDER BY sz.total DESC;
 
 \echo '== 3. events 行数与时间跨度（分区判据）=='
 SELECT count(*)                                                         AS events_rows,

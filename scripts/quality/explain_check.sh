@@ -146,9 +146,13 @@ assert_plan "PERF-04 events(content::text) trgm" \
 
 # PERF-05：成员所在服务器。`user_id LIKE '%:%'` 是前导通配，行集本来就被
 # (room_id, membership) 收窄 ⇒ 断言的是「不再有 LIKE 谓词」而不是「走索引」。
+# STO-34b 后 `room_memberships` 是 HASH(room_id) 分区表：等值 room_id 会剪枝到单个
+# 分区，计划里出现的是 PostgreSQL 为子分区自动命名的索引
+# `room_memberships_p<N>_<列名>_idx`，父表索引名 `idx_*` 不会出现在计划中。
+# 因此断言同时接受父表索引名与子分区索引名。
 assert_plan "PERF-05 room_memberships 无前导通配 LIKE" \
     "SELECT DISTINCT SUBSTRING(user_id FROM POSITION(':' IN user_id) + 1) FROM room_memberships WHERE room_id = 'x' AND membership = 'join' AND POSITION(':' IN user_id) > 0" \
-    "idx_room_memberships" \
+    "(Index (Only )?Scan using|Bitmap Index Scan on) (idx_room_memberships|idx_memberships_|room_memberships_p[0-9]+_)" \
     "%:%'::text\\)"
 
 if [ "${FAILED}" -ne 0 ]; then
