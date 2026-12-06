@@ -35,8 +35,7 @@ fn parse_uia_auth(raw: Option<&str>) -> Result<Option<Value>, ApiError> {
     }
 }
 
-/// MED-05: key backup export/import are UIA-gated. A stolen access token
-/// otherwise downloads every Megolm room key in one shot.
+/// MED-05: key backup export/import are UIA-gated; a stolen token must not dump every room key.
 async fn require_key_backup_uia(ctx: &E2eeRoomContext, auth: Option<&Value>, user_id: &str) -> Result<(), Value> {
     ctx.uia_service
         .require_uia(
@@ -127,8 +126,7 @@ pub fn create_key_backup_router(state: AppState) -> Router<AppState> {
 
 /// The `VersionQuery` struct.
 ///
-/// Not `deny_unknown_fields`: unrecognised query parameters are ignored, as the
-/// spec requires.
+/// Not `deny_unknown_fields`: unrecognised query parameters are ignored, as the spec requires.
 #[derive(Debug, Deserialize)]
 pub struct VersionQuery {
     /// The `version` field.
@@ -137,17 +135,16 @@ pub struct VersionQuery {
 
 /// The `UpdateBackupVersionBody` struct.
 ///
-/// The spec's body carries `algorithm` **and** `auth_data`; declaring only
-/// `auth_data` (with `deny_unknown_fields`) turned every compliant request into
-/// a 400. Unknown keys are ignored, as the spec requires.
+/// Body carries `algorithm` and `auth_data`; unknown keys are ignored per spec.
 #[derive(Debug, Deserialize, Validate)]
 pub struct UpdateBackupVersionBody {
-    /// The `algorithm` field — accepted and validated, but the algorithm of an
-    /// existing version is immutable.
+    /// The `algorithm` field — validated, but an existing version's algorithm is immutable.
     #[validate(length(max = 255, message = "Algorithm name too long"))]
     pub algorithm: Option<String>,
     /// The `auth_data` field.
     pub auth_data: Option<Value>,
+    /// UIA `auth` dict (same shape as `DELETE /room_keys/version`).
+    pub auth: Option<Value>,
     /// The `version` field — optional echo of the version in the path.
     pub version: Option<String>,
 }
@@ -230,9 +227,14 @@ async fn update_backup_version(
     auth_user: AuthenticatedUser,
     MatrixPath(version): MatrixPath<BackupId>,
     MatrixJson(body): MatrixJson<UpdateBackupVersionBody>,
-) -> Result<Json<Value>, synapse_common::error::ApiError> {
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
     if let Err(e) = body.validate() {
         return Err(synapse_common::error::ApiError::bad_request(e.to_string()));
+    }
+
+    // 4-R1: rotating auth_data can redirect future key uploads, so gate it with UIA.
+    if let Err(uia) = require_key_backup_uia(&ctx, body.auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia)).into_response());
     }
 
     let auth_data = body.auth_data;
@@ -241,7 +243,8 @@ async fn update_backup_version(
 
     Ok(Json(serde_json::json!({
         "version": version
-    })))
+    }))
+    .into_response())
 }
 
 #[axum::debug_handler]
@@ -251,9 +254,8 @@ async fn delete_backup_version(
     MatrixPath(version): MatrixPath<BackupId>,
     body: Option<MatrixJson<Value>>,
 ) -> Result<axum::response::Response, synapse_common::error::ApiError> {
-    // MED-05: deleting a backup version is destructive (it also drops every
-    // stored session key), so it must be UIA-gated like export/import. The
-    // spec carries the UIA dict in an optional JSON body's `auth` field.
+    // MED-05: deleting a version drops every stored session key, so it is UIA-gated;
+    // the dict travels in the optional body's `auth` field.
     let auth = body.as_ref().and_then(|MatrixJson(v)| v.get("auth").cloned());
     if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
         return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
@@ -274,9 +276,7 @@ async fn delete_backup_version(
     .into_response())
 }
 
-// ----------------------------------------------------------------------------
 // Spec body shapes for /room_keys/keys[*] (Matrix C-S §11.13)
-// ----------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct RoomSessionsBody {

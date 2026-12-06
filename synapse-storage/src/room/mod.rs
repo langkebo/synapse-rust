@@ -18,10 +18,8 @@ pub use crate::thread::{
     ThreadRoot, ThreadStatistics, ThreadStorage, ThreadStoreApi, ThreadSubscription, ThreadSummary, ThreadWithReplies,
 };
 
-// P7.3: relations, retention, room_summary, room_tag, beacon, widget,
-// burn_after_read, and friend_room are room-related storage modules — group
-// them under `room::` so they are flat-re-exported via `pub use room::*;`
-// rather than via explicit flat re-exports in lib.rs.
+// P7.3: relations/retention/room_summary/room_tag/beacon/widget/burn_after_read/friend_room
+// are room-related storage modules, grouped under `room::` and re-exported via `pub use room::*;`.
 #[cfg(feature = "beacons")]
 pub use crate::beacon::{
     BeaconInfo, BeaconInfoWithLocations, BeaconLocation, BeaconStorage, CreateBeaconInfoParams,
@@ -40,6 +38,10 @@ pub use crate::room_summary::*;
 pub use crate::room_tag::*;
 #[cfg(feature = "widgets")]
 pub use crate::widget::{CreateWidgetParams, Widget, WidgetPermission, WidgetSession, WidgetStorage, WidgetStoreApi};
+
+mod cleanup;
+#[cfg(test)]
+mod cleanup_tests;
 
 use serde_json::json;
 use sqlx::{Pool, Postgres};
@@ -908,13 +910,11 @@ impl RoomStorage {
 
     /// Delete a room and all its events.
     ///
-    /// STO-03: events are deleted in batches of 1000, each batch in its own
-    /// short transaction. A large room therefore never holds a single long
-    /// transaction (WAL growth, replication lag, blocked autovacuum), and the
-    /// operation is resumable: the `rooms` row is removed last, so an
-    /// interrupted attempt can simply be retried. The cascade FKs on the small
-    /// auxiliary tables (memberships, aliases, summaries, ...) still run when
-    /// the room row is deleted at the end.
+    /// STO-03: events are deleted in batches of 1000, each batch in its own short
+    /// transaction, so a large room never holds one long transaction and the
+    /// operation is resumable (the `rooms` row is removed last). 2-R1: receipts
+    /// and notifications are batch-deleted first because they have no room FK;
+    /// the remaining small auxiliary tables cascade from the final `rooms` delete.
     ///
     /// Returns the total number of events deleted (for logging / metrics).
     pub async fn delete_room(&self, room_id: &str) -> Result<u64, sqlx::Error> {
@@ -969,8 +969,8 @@ impl RoomStorage {
             }
         }
 
-        // Step 2: delete the room row. Its CASCADE FKs clean up the small
-        // auxiliary tables; `events` is already empty for this room.
+        self.delete_room_auxiliary_rows(room_id).await?;
+        // Step 2: delete the room row; CASCADE FKs clean up the remaining small auxiliary tables.
         let mut tx = self.pool.begin().await?;
         let room_result = sqlx::query!(r"DELETE FROM rooms WHERE room_id = $1", room_id).execute(&mut *tx).await?;
 

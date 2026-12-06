@@ -15,6 +15,9 @@ pub(crate) const MAX_BACKUP_KEYS_PER_VERSION: i64 = 100_000;
 /// Maximum byte length accepted for a `room_id` or `session_id`.
 pub(crate) const MAX_BACKUP_ID_BYTES: usize = 255;
 
+#[cfg(test)]
+mod update_validation_tests;
+
 #[derive(Debug, Clone)]
 /// The `BackupKeyUploadParams` type.
 pub struct BackupKeyUploadParams {
@@ -117,20 +120,13 @@ impl KeyBackupService {
 
         let mut updated_backup = backup;
         if let Some(data) = auth_data {
-            // E-02: Re-validate the new auth_data before persisting. Without this
-            // check, an attacker (or buggy client) could:
-            //   * Strip the public_key field, making the backup undecryptable
-            //   * Swap in a public_key for which they hold the private half
-            //   * Replace the management key, which is supposed to be stable
-            //   * Submit a forged `signatures` block that points at attacker keys
+            // E-02: re-validate before persisting: stripped public_key, swapped
+            // attacker key, rotated mgmt_key, or forged signatures are all rejected.
             // Perform the synchronous structural checks first.
             Self::validate_auth_data_update(&updated_backup, &data)?;
 
-            // E-02: If the new auth_data carries a non-empty `signatures` block,
-            // run cryptographic verification. We refuse to persist a backup
-            // that claims to be signed by a key we cannot confirm on the
-            // device list. When `device_key_storage` is not wired up we fall
-            // back to a conservative reject (matches the fix for E-03).
+            // E-02: verify any non-empty `signatures` block against the device list;
+            // without device_key_storage, reject conservatively (matches E-03).
             if let Some(sig_map) = data.get("signatures").and_then(|v| v.as_object()) {
                 if !sig_map.is_empty() {
                     if let Some(device_key_storage) = &self.device_key_storage {
@@ -165,9 +161,7 @@ impl KeyBackupService {
                             return Err(ApiError::invalid_param("Backup auth_data signatures failed verification"));
                         }
                     } else {
-                        // No device_key_storage — refuse to accept the update
-                        // rather than persisting a backup with signatures we
-                        // cannot cryptographically validate.
+                        // No device_key_storage: reject rather than persist unverifiable signatures.
                         return Err(ApiError::invalid_param(
                             "Cannot validate backup auth_data signatures without device key storage",
                         ));
@@ -186,14 +180,19 @@ impl KeyBackupService {
         Ok(())
     }
 
-    /// Synchronous structural validation for the body of
-    /// `update_backup_auth_data`. Pulled out as a pure function so the E-02
-    /// invariant can be unit-tested without spinning up a Postgres pool.
+    /// Pure structural validation for `update_backup_auth_data`, unit-testable without Postgres.
     pub fn validate_auth_data_update(current: &KeyBackup, new_auth_data: &serde_json::Value) -> Result<(), ApiError> {
         // The new auth_data must contain a non-empty public_key.
         let new_public_key = new_auth_data.get("public_key").and_then(|v| v.as_str());
         if new_public_key.is_none_or(str::is_empty) {
             return Err(ApiError::invalid_param("Backup auth_data must contain a non-empty public_key"));
+        }
+
+        // 4-R1: the public key is fixed at creation. Replacing it via PUT would
+        // redirect future uploads to an attacker-controlled key.
+        let current_public_key = current.backup_data.get("public_key").and_then(|v| v.as_str()).unwrap_or("");
+        if !current_public_key.is_empty() && new_public_key != Some(current_public_key) {
+            return Err(ApiError::invalid_param("Backup public_key cannot be changed via update"));
         }
 
         // The management key is meant to be stable for a given version —

@@ -3790,6 +3790,9 @@ CREATE INDEX IF NOT EXISTS idx_push_log_status ON push_notification_log(status);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_ts ON notifications(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_room ON notifications(room_id);
+-- 2-R1: room-scoped cleanup on hard delete must not full-scan the receipt tables.
+CREATE INDEX IF NOT EXISTS idx_event_receipts_room_id ON event_receipts(room_id);
+CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_room_id ON event_receipts_stream(room_id);
 
 -- D16/P2：未读通知按 (user_id, event_id) 幂等。
 -- 写入端用 ON CONFLICT DO NOTHING 兜底，部分唯一索引负责并发/重试下的最终一致。

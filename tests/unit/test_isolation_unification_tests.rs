@@ -343,7 +343,7 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // 按 R10 第①条独立复算 FNV-1a 64 得 `9d2d1b2815e79925`。自检：复算改动前的
 // `HEAD:migrations/…v12.sql`（274732 字节）得 `4e8a07bba1b900d4`，与上一提交
 // （修正 2026-12-02 起六次漏同步）的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "9d2d1b2815e79925";
+const EXPECTED_BASELINE_FINGERPRINT: &str = "792db1630e6032e1";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
