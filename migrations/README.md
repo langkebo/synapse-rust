@@ -434,6 +434,7 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 | `scripts/migration/cleanup_receipt_notifications_orphans.sql` | 清理 `event_receipts` / `event_receipts_stream` / `notifications` 中房间/用户已删除的孤儿行，并 VALIDATE 外键（2-R1） | `psql "$DATABASE_URL" -f scripts/migration/cleanup_receipt_notifications_orphans.sql` |
 | `scripts/migration/dedupe_notifications.sql` | 清理 `notifications` 历史重复未读行（STO-33，基线已不再内联该 DML） | `psql "$DATABASE_URL" -f scripts/migration/dedupe_notifications.sql` |
 | `scripts/migration/partition_room_memberships.sql` | 把存量库的普通表 `room_memberships` 一次性重建为 HASH(room_id) 16 分区表（STO-34b 阶段 1；新库由基线直接建分区表，无需执行） | `psql "$DATABASE_URL" -f scripts/migration/partition_room_memberships.sql` |
+| `scripts/migration/verify_room_memberships_partitioning.sql` | 分区结构只读验收（STO-34b 阶段 1）：校验 `relkind='p'`、16 分区、`FROM ONLY` 行数为 0、约束/索引/触发器、`id` 序列默认值、Partition Pruning | `psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/verify_room_memberships_partitioning.sql` |
 
 > `scripts/check_migration_consistency.py` 会拒绝基线中的自连接去重 DML；
 > 确需内联（例如建唯一索引前必须先清重复）时，须在同一文件写
@@ -448,6 +449,23 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   `scripts/migration/partition_room_memberships.sql` 一次性“建新表 → 迁数据 → 换名”。
   脚本幂等：仅当 `room_memberships` 仍是普通表（`relkind='r'`）时执行，已经是分区表
   则只打印 NOTICE。转换后重放基线不会报错（`IF NOT EXISTS` + `relkind='p'` 守卫）。
+- **转换后验收（§8.9）**：执行
+  `psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/verify_room_memberships_partitioning.sql`，
+  全部通过时退出码为 0；任一不满足（仍是普通表、`FROM ONLY` 不为 0、等值查询未命中单分区等）
+  都会 `RAISE EXCEPTION` 并以非 0 退出。核心判据：`SELECT count(*) FROM ONLY room_memberships`
+  必须为 0（数据全部落在 `room_memberships_p0..p15`），且 `WHERE room_id = <常量>` 的 `EXPLAIN`
+  只出现 1 个分区（Partition Pruning 生效）。
+- **staging 演练（§8.8）**：分区变更必须在**全量数据副本**上先演练、记录 DDL 耗时与锁等待，
+  再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。可复跑步骤：
+  1. `psql "$DATABASE_URL" -c '\timing on' -f scripts/migration/partition_room_memberships.sql`
+     记录总耗时（`\timing` 会在每个语句后打印 `Time: …`）。
+  2. 转换执行期间另开会话轮询阻塞：
+     `SELECT pid, mode, granted, waitstart FROM pg_locks WHERE relation = 'room_memberships'::regclass ORDER BY granted, pid;`
+  3. 转换完成后跑上面的验收脚本，退出码为 0 才算通过。
+- **回滚（§8.8）**：本仓库没有 `.undo.sql`，回滚口径是「**恢复发布前逻辑备份 + forward-fix**」
+  （见上文「回滚（undo）」节）。分区表对读写语义透明、转换不丢失行；若必须在已切换的库上
+  在线反向，按「建普通表 → `INSERT … SELECT` → 换名切换」对称执行，同样先在 staging 演练并
+  单独评审（不提供常驻反向脚本，避免第二条破坏性路径）。
 - **`events` 分区（阶段 2）本轮不做**：由容量门禁（`synapse_db_table_capacity`
   指标 / 维护任务 warn）在总字节数达到 50 GiB 时触发评审，设计见
   `synapse-storage/src/maintenance.rs` 的 `CAPACITY_WATCH_TABLES` 与阈值常量。
