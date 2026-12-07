@@ -43,9 +43,6 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-    # rsa 仅用于签名/生成，无 PKCS#1 v1.5 解密路径。
-    # Review-by 2026-12-21.
-    "RUSTSEC-2023-0071",
     # chrono 全版本被标记 unmaintained（RUSTSEC-2026-0543），无安全升级路径；
     # 经由 sqlx / serde 等依赖面广泛使用，暂无可迁移替代。出现替代方案时复审。
     # 2026-12-05 复审：继续例外。理由：生态使用面极广（sqlx / serde / 多个直连 crate），
