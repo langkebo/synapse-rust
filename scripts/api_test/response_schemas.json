@@ -1223,7 +1223,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 5331,
+      "body_size": 5332,
       "schema": {
         "type": "object",
         "properties": {
@@ -1288,6 +1288,42 @@
       },
       "sample_value": {
         "chunk": [
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "Summary Membership 1796558520270",
+            "num_joined_members": 1,
+            "room_id": "!ED3poMa71dsPIGiG760c2eft5m3s_3WcaVHTUXhDNtI",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "Summary Membership 1796472209491",
+            "num_joined_members": 1,
+            "room_id": "!714L90vZqmU3t9wBK6f4TjDesbB8G-8kxL5kiBWXYEc",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "Summary Membership 1796358192062",
+            "num_joined_members": 1,
+            "room_id": "!_hjkH39mrLvjMwibeQliB1G3dIjiEZd0MdCJsDIApyo",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
           {
             "avatar_url": null,
             "canonical_alias": null,
@@ -1491,46 +1527,10 @@
             "room_type": null,
             "topic": null,
             "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-decline-1796308846058",
-            "num_joined_members": 0,
-            "room_id": "!SqXsQ4D8WoOpBlOj1xZZRQTFPwK-rLwwSfnSgKKrnBw",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-accept-1796308844136",
-            "num_joined_members": 0,
-            "room_id": "!BJwUWYfWbbog6XvA99VWqA9dtwM2TsJL4yDdaW90u_Q",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-eph-typing-1796308780263",
-            "num_joined_members": 0,
-            "room_id": "!QWaifITAQqX59YzrveyV-eWlNz4fOEMEdPgfu0RPdH4",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
           }
         ],
-        "next_batch": "1796308780264|!QWaifITAQqX59YzrveyV-eWlNz4fOEMEdPgfu0RPdH4",
-        "total_room_count_estimate": 20
+        "next_batch": "1796308946899|!Zjal9CpmnPU6_kS6k9hsfveklIQgwdDQs6AjVOrPgFI",
+        "total_room_count_estimate": 23
       },
       "content_type": "application/json"
     },
@@ -1671,7 +1671,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 76,
+      "body_size": 94,
       "schema": {
         "type": "object",
         "properties": {
@@ -1680,12 +1680,15 @@
             "items": {
               "type": "object",
               "properties": {
-                "type": {
-                  "type": "string"
+                "stages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
-                "type"
+                "stages"
               ]
             }
           },
@@ -1702,10 +1705,14 @@
       "sample_value": {
         "flows": [
           {
-            "type": "m.login.dummy"
+            "stages": [
+              "m.login.dummy"
+            ]
           },
           {
-            "type": "m.login.password"
+            "stages": [
+              "m.login.registration_token"
+            ]
           }
         ],
         "params": {}
