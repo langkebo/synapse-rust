@@ -1599,9 +1599,13 @@
         "RelayState",
         "SAMLRequest",
         "SAMLResponse",
+        "SigAlg",
+        "Signature",
         "relay_state",
         "saml_request",
-        "saml_response"
+        "saml_response",
+        "sig_alg",
+        "signature"
       ],
       "auth": null
     },
@@ -1680,14 +1684,7 @@
       "path": "/_matrix/client/v3/logout/saml/callback",
       "registered_by": "saml",
       "path_params": [],
-      "query_params": [
-        "RelayState",
-        "SAMLRequest",
-        "SAMLResponse",
-        "relay_state",
-        "saml_request",
-        "saml_response"
-      ],
+      "query_params": [],
       "auth": null
     },
     {
@@ -2227,7 +2224,9 @@
       "path": "/_matrix/client/v3/room_keys/export",
       "registered_by": "key_backup",
       "path_params": [],
-      "query_params": [],
+      "query_params": [
+        "auth"
+      ],
       "auth": null
     },
     {
@@ -2237,7 +2236,9 @@
       "path_params": [
         "version"
       ],
-      "query_params": [],
+      "query_params": [
+        "auth"
+      ],
       "auth": null
     },
     {

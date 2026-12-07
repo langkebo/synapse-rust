@@ -1463,6 +1463,7 @@ EXPECTED_ANNOTATIONS = {
         "body_opaque": True
     },
     ("POST", "/_matrix/client/v3/room_keys/version"): {"body_opaque": True},
+    ("DELETE", "/_matrix/client/v3/room_keys/version/{version}"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/rooms/{room_id}/redact/{event_id}/{txn_id}"): {
         "body_opaque": True
     },
@@ -1706,7 +1707,7 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/client/v3/appservice/user"): {"query_params": "user_id"},
     ("GET", "/_matrix/client/v3/keys/history"): {"query_params": "from,limit"},
     ("GET", "/_matrix/client/v3/login/saml/callback"): {
-        "query_params": "RelayState,SAMLRequest,SAMLResponse,relay_state,saml_request,saml_response"
+        "query_params": "RelayState,SAMLRequest,SAMLResponse,SigAlg,Signature,relay_state,saml_request,saml_response,sig_alg,signature"
     },
     ("GET", "/_matrix/client/v3/login/sso/redirect"): {
         "query_params": "redirectUrl,redirect_url"
@@ -1720,9 +1721,6 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/client/v3/login/sso/redirect/saml"): {
         "query_params": "redirectUrl,redirect_url"
     },
-    ("GET", "/_matrix/client/v3/logout/saml/callback"): {
-        "query_params": "RelayState,SAMLRequest,SAMLResponse,relay_state,saml_request,saml_response"
-    },
     ("GET", "/_matrix/client/v3/oidc/authorize"): {
         "query_params": "client_id,code_challenge,code_challenge_method,nonce,redirect_uri,response_type,scope,state"
     },
@@ -1732,6 +1730,8 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/client/v3/register/captcha/status"): {
         "query_params": "captcha_id"
     },
+    ("GET", "/_matrix/client/v3/room_keys/export"): {"query_params": "auth"},
+    ("GET", "/_matrix/client/v3/room_keys/export/{version}"): {"query_params": "auth"},
     ("GET", "/_matrix/client/v3/room_keys/keys"): {"query_params": "version"},
     ("GET", "/_matrix/client/v3/room_keys/keys/{room_id}"): {"query_params": "version"},
     ("GET", "/_matrix/client/v3/room_keys/keys/{room_id}/{session_id}"): {

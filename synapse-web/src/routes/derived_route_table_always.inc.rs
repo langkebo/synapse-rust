@@ -970,9 +970,13 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
                 "RelayState",
                 "SAMLRequest",
                 "SAMLResponse",
+                "SigAlg",
+                "Signature",
                 "relay_state",
                 "saml_request",
                 "saml_response",
+                "sig_alg",
+                "signature",
             ]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
@@ -1019,15 +1023,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     #[cfg(feature = "saml-sso")]
     {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/logout/saml/callback", "saml")
-            .with_query_params(&[
-                "RelayState",
-                "SAMLRequest",
-                "SAMLResponse",
-                "relay_state",
-                "saml_request",
-                "saml_response",
-            ]);
+        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/logout/saml/callback", "saml");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -1295,11 +1291,13 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/room_keys/export", "key_backup");
+        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/room_keys/export", "key_backup")
+            .with_query_params(&["auth"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/room_keys/export/{version}", "key_backup");
+        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/room_keys/export/{version}", "key_backup")
+            .with_query_params(&["auth"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

@@ -1868,7 +1868,9 @@
       "path": "/_matrix/client/v3/room_keys/export",
       "registered_by": "key_backup",
       "path_params": [],
-      "query_params": []
+      "query_params": [
+        "auth"
+      ]
     },
     {
       "method": "GET",
@@ -1877,7 +1879,9 @@
       "path_params": [
         "version"
       ],
-      "query_params": []
+      "query_params": [
+        "auth"
+      ]
     },
     {
       "method": "POST",
