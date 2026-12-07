@@ -1,23 +1,26 @@
-//! STO-34b 容量门禁：重点表的容量快照与评审阈值。
+//! STO-34b 容量观测：重点表的容量快照与阈值告警。
 //!
-//! 阶段 1（`room_memberships` 改为 HASH(room_id) 分区）已落地；阶段 2
-//! （`events` 分区）只在容量指标越线后才进入评审，因此这里只负责采集与判定，
-//! 不做任何 DDL。
+//! 阶段 1（`room_memberships` 改为 HASH(room_id) 分区）与阶段 2（`events`
+//! 改为 HASH(event_id) 分区，`4f720316f`）均已落地；本模块只负责采集容量
+//! 指标、在越过阈值时上报告警，供运维评估归档或进一步分区，不做任何 DDL。
 
 use sqlx::Row;
 
 use super::DatabaseMaintenance;
 
-/// STO-34b 容量门禁关注的两张表：`events` 与 `room_memberships`。
+/// STO-34b 容量观测关注的两张表：`events` 与 `room_memberships`，二者均已是分区表。
 ///
-/// 设计依据见审计设计文档 §8.7：阶段 1（`room_memberships` 分区）已落地，
-/// 阶段 2（`events` 分区）只有在容量指标越线后才进入评审。
+/// 设计依据见审计设计文档 §8.6-8.7（实施修订）：阶段 1/2 分区均已落地，
+/// 这里保留指标采集与阈值告警，用于容量趋势观测。
 pub const CAPACITY_WATCH_TABLES: [&str; 2] = ["events", "room_memberships"];
 
-/// `events` 总字节数达到该值（50 GiB）即触发阶段 2（`events` 分区）评审。
+/// `events` 总字节数达到该值（50 GiB）时上报告警，供运维评估归档或进一步分区。
+///
+/// 阶段 2（`events` 分区）已于 `4f720316f` 落地，该阈值不再触发分区实现评审，
+/// 仅作为容量观测的告警线保留。
 pub const EVENTS_SIZE_REVIEW_THRESHOLD_BYTES: i64 = 50 * 1024 * 1024 * 1024;
 
-/// `room_memberships` 活跃行数达到该值（500 万）即触发阶段 1 收益复核。
+/// `room_memberships` 活跃行数达到该值（500 万）时上报告警，用于复核分区收益与归档策略。
 pub const ROOM_MEMBERSHIPS_ROWS_REVIEW_THRESHOLD: i64 = 5_000_000;
 
 /// 单张重点表的容量快照（分区表按子分区聚合）。
@@ -35,9 +38,10 @@ pub struct TableCapacity {
     pub autovacuum_count: i64,
 }
 
-/// 判断容量快照是否越过 STO-34b 的评审阈值。
+/// 判断容量快照是否越过 STO-34b 的容量告警阈值。
 ///
 /// 阈值只针对 [`CAPACITY_WATCH_TABLES`] 中的表；其他表永远返回 `false`。
+/// 越过阈值只触发告警（见维护任务），不会自动执行任何 DDL。
 pub fn capacity_threshold_exceeded(capacity: &TableCapacity) -> bool {
     match capacity.table_name.as_str() {
         "events" => capacity.total_bytes >= EVENTS_SIZE_REVIEW_THRESHOLD_BYTES,
@@ -47,7 +51,7 @@ pub fn capacity_threshold_exceeded(capacity: &TableCapacity) -> bool {
 }
 
 impl DatabaseMaintenance {
-    /// 采集 STO-34b 容量门禁指标（[`CAPACITY_WATCH_TABLES`]）。
+    /// 采集 STO-34b 容量观测指标（[`CAPACITY_WATCH_TABLES`]）。
     ///
     /// 分区父表本身没有物理存储，因此大小/行数/死元组/autovacuum 次数都按
     /// `pg_inherits` 把子分区聚合进来；非分区表则只统计自身。使用运行时查询

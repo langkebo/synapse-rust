@@ -59,6 +59,12 @@ Sliding Sync（MSC3575 / MSC4186）单独一节。
 
 初始同步（`since` 缺失）：
 
+> **首屏截断语义**：初始同步最多为 `performance.sync_max_initial_rooms`（默认 1000，`0` 表示不限）
+> 个房间构建 state + timeline，超出部分**静默截断**（服务端记 warn 日志）。截断发生时，响应顶层
+> 追加 namespaced 字段 `org.synapse_rust.sync.initial_rooms_omitted`（仅 `> 0` 时出现）；
+> 被省略的房间会在其产生新活动后通过后续增量同步自然出现。服务端不提供初始同步分页游标，
+> 客户端不要假设初始响应一定包含全部已加入房间。
+
 ```json
 {
   "next_batch": "s1234_5_7",

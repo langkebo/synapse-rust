@@ -385,9 +385,10 @@ impl ScheduledTasks {
                                     );
                                 }
 
-                                // STO-34b 容量门禁：把 events / room_memberships 的
+                                // STO-34b 容量观测：把 events / room_memberships 的
                                 // 大小与行数写入 `synapse_db_table_capacity`，
-                                // 越过阈值时显式告警，提示安排阶段 2（events 分区）评审。
+                                // 越过阈值时显式告警，提示评估归档或进一步分区
+                                // （阶段 2 `events` 分区已落地，告警不再触发分区实现评审）。
                                 match maintenance.capacity_watchlist().await {
                                     Ok(capacities) => {
                                         for capacity in &capacities {
@@ -414,7 +415,7 @@ impl ScheduledTasks {
                                                     table = %capacity.table_name,
                                                     total_bytes = capacity.total_bytes,
                                                     live_tuples = capacity.live_tuples,
-                                                    "STO-34b capacity threshold exceeded; schedule partition review"
+                                                    "STO-34b capacity threshold exceeded; review archival or further partitioning"
                                                 );
                                             }
                                         }
