@@ -73,8 +73,7 @@ python3 scripts/check_file_coverage.py \
   --global-floor 40 --new-file-floor 50 \
   --core-files scripts/ci/core_file_coverage_prefixes.txt \
   --core-threshold 70 \
-  --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt \
-  --raise-queue scripts/ci/coverage_raise_queue.json
+  --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt
 ```
 
 ---

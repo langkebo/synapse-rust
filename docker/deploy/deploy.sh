@@ -2221,7 +2221,7 @@ state_group_gap_count() {
 # 存量房间 state group 回填（问题清单 2026-10-31 §2.1 / §3.5）
 #
 # 为什么必须是部署步骤：v12+ 房间的 current state 只能从 `state_groups` 读，
-# 而代码侧已禁止回退到时间戳推导（scripts/ci/check_state_ts_fallback_absent.sh）。
+# 而代码侧没有回退到时间戳推导的开关（`SYNAPSE_ALLOW_STATE_TS_FALLBACK` 已于 2026-12 删除）。
 # 早于 state group 写入路径上线的历史房间没有记录 ⇒ `GET /rooms/{id}/state`
 # 恒 500（2026-10-31 实测，好友分组接口连带 500）。数据缺口不补，代码再正确
 # 也只能返回 500，而部署门禁此前完全看不见这一点。

@@ -38,32 +38,19 @@ pub(crate) const STATE_EVENT_INNER_COLS: &str =
 /// operators can spot the anomaly.
 pub(super) const STATE_BATCH_MAX_ROWS: usize = 50_000;
 
-/// Temporary escape hatch for deployments that still have rooms without a
-/// resolved-state record (A4/A1, 2026-10-30).
+/// The fail-closed error for a current-state read of a room with no record
+/// (A4/A1).
 ///
-/// Current-state reads are **fail-closed** by default: a room with no
-/// `state_groups` row yields an error instead of silently deriving a state whose
-/// order is the sender's clock (`origin_server_ts`), which federated events can
-/// contradict. Two supported ways to make a room readable — the write path seeds
-/// a record on the room's first state event, and
-/// `scripts/migration/backfill_state_groups.py` does it in bulk for pre-existing
-/// rooms. This variable is the third: set it (any value) to keep the old
-/// timestamp derivation while the backfill runs.
-/// `pub(crate)` 只为 `event::db_tests` 的 A1 用例引用同一个字面量（避免名字漂移）。
-pub(crate) const STATE_TS_FALLBACK_ENV: &str = "SYNAPSE_ALLOW_STATE_TS_FALLBACK";
-
-/// Whether the timestamp derivation is allowed for a room without a record.
-fn state_ts_fallback_allowed() -> bool {
-    std::env::var_os(STATE_TS_FALLBACK_ENV).is_some()
-}
-
-/// The fail-closed error for a current-state read of a room with no record.
+/// A room with no `state_groups` row has no DAG-ordered current state; deriving
+/// one from `origin_server_ts` (the sender's clock) can name the losing branch.
+/// The only ways to make such a room readable are the write path, which seeds a
+/// record on the room's first state event, and
+/// `scripts/migration/backfill_state_groups.py` for pre-existing rooms.
 fn missing_state_group(room_id: &str, method: &str) -> sqlx::Error {
     sqlx::Error::Protocol(format!(
         "Room {room_id} has no state group record, so its current state has no DAG-ordered source \
-         ({method}); the write path seeds one on the room's first state event, pre-existing rooms \
-         need `scripts/migration/backfill_state_groups.py`, and {STATE_TS_FALLBACK_ENV}=1 restores \
-         the origin_server_ts derivation (A4/A1)"
+         ({method}); the write path seeds one on the room's first state event, and pre-existing \
+         rooms need `scripts/migration/backfill_state_groups.py` (A4/A1)"
     ))
 }
 
@@ -74,8 +61,7 @@ impl EventStorage {
     /// `synapse_services::room::state_resolution`: the newest group for a room is
     /// its current state once a conflict has been resolved (MSC4297 v2.1).
     /// `None` means the room has no resolved record yet — current-state reads are
-    /// then fail-closed (see [`missing_state_group`]) unless
-    /// [`STATE_TS_FALLBACK_ENV`] is set.
+    /// then fail-closed (see [`missing_state_group`]).
     async fn current_state_group_id(&self, room_id: &str) -> Result<Option<i64>, sqlx::Error> {
         sqlx::query_scalar!(r#"SELECT id FROM state_groups WHERE room_id = $1 ORDER BY id DESC LIMIT 1"#, room_id,)
             .fetch_optional(&*self.pool)
@@ -135,45 +121,8 @@ impl EventStorage {
         // A4/A1: fail closed. A room without a record has no DAG-ordered current
         // state; deriving one from `origin_server_ts` (the sender's clock) can
         // name the losing branch. The seeding write path and the backfill script
-        // are the fixes; the env var is the temporary escape hatch.
-        if !state_ts_fallback_allowed() {
-            return Err(missing_state_group(room_id, "get_state_event"));
-        }
-        tracing::warn!(
-            room_id,
-            method = "get_state_event",
-            env = STATE_TS_FALLBACK_ENV,
-            "room has no resolved-state record; deriving current state from origin_server_ts"
-        );
-        self.derive_state_event(room_id, event_type, state_key).await
-    }
-
-    /// The `origin_server_ts` derivation for **one** key — the pre-A4 current-state
-    /// source. Only reachable through the [`STATE_TS_FALLBACK_ENV`] escape hatch.
-    async fn derive_state_event(
-        &self,
-        room_id: &str,
-        event_type: &str,
-        state_key: &str,
-    ) -> Result<Option<StateEvent>, sqlx::Error> {
-        sqlx::query_as!(
-            StateEvent,
-            r#"SELECT event_id, room_id, COALESCE(sender, user_id) AS "sender!", event_type, content, state_key, COALESCE(unsigned, '{}'::jsonb) AS unsigned,
-             COALESCE(is_redacted, false) AS is_redacted, COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
-             depth, NULL::BIGINT AS "processed_ts: i64", not_before, status, origin, user_id, stream_ordering, prev_events, auth_events, signatures, hashes
-             FROM events
-             WHERE room_id = $1
-               AND event_type = $2
-               AND state_key = $3
-               AND state_key IS NOT NULL
-             ORDER BY origin_server_ts DESC
-             LIMIT 1"#,
-            room_id,
-            event_type,
-            state_key
-        )
-        .fetch_optional(&*self.pool)
-        .await
+        // are the only ways to make the room readable.
+        Err(missing_state_group(room_id, "get_state_event"))
     }
 
     /// See [`get_state_events`].
@@ -183,16 +132,7 @@ impl EventStorage {
         }
 
         // A4/A1: fail closed, same as [`Self::get_state_event`].
-        if !state_ts_fallback_allowed() {
-            return Err(missing_state_group(room_id, "get_state_events"));
-        }
-        tracing::warn!(
-            room_id,
-            method = "get_state_events",
-            env = STATE_TS_FALLBACK_ENV,
-            "room has no resolved-state record; deriving current state from origin_server_ts"
-        );
-        self.derive_state_from_event_log(room_id).await
+        Err(missing_state_group(room_id, "get_state_events"))
     }
 
     /// The room's current state **derived from the event log alone**
@@ -200,14 +140,10 @@ impl EventStorage {
     ///
     /// This is *not* the room's current state whenever a resolved-state record
     /// exists — `origin_server_ts` is the sender's clock, and a federated state
-    /// event may arrive late with an older stamp and still win the DAG. Two
-    /// callers may use it:
-    ///
-    /// * the write path's one-time seeding (`seed_from_current_state`), whose
-    ///   whole purpose is to freeze this derivation into a record before the read
-    ///   path is switched over to it;
-    /// * the [`STATE_TS_FALLBACK_ENV`] escape hatch, while a deployment backfills
-    ///   its pre-existing rooms.
+    /// event may arrive late with an older stamp and still win the DAG. One
+    /// caller may use it: the write path's one-time seeding
+    /// (`seed_from_current_state`), whose whole purpose is to freeze this
+    /// derivation into a record before the read path is switched over to it.
     ///
     /// Every other caller must go through [`Self::get_state_events`], which
     /// serves the record and fails closed when there is none.

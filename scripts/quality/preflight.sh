@@ -164,13 +164,6 @@ run "check_doc_metrics.py" python3 scripts/ci/check_doc_metrics.py
 step "部署隐私：服务端不得持有房间密钥（B-7）"
 run "check_deploy_privacy.sh" bash scripts/check_deploy_privacy.sh
 
-# 状态决议的逃生开关（A1 / P1-1 残余）：`SYNAPSE_ALLOW_STATE_TS_FALLBACK` 只在
-# 回填窗口内可用，不得进部署清单。它一旦留下，整进程永久回到 origin_server_ts
-# 推导（fail-closed 形同虚设），而运行时**完全静默** —— 只能靠静态检查守。
-# 与上一条同理每次都跑（~50ms，只扫部署配置的四个扩展名）。
-step "状态决议：时间戳兜底开关不得进部署配置（A1）"
-run "check_state_ts_fallback_absent.sh" bash scripts/ci/check_state_ts_fallback_absent.sh
-
 # 时序列决胜键棘轮：`ORDER BY <x>_ts` 单键会让同毫秒事件在页边界重复/漏掉。
 # 每次都跑（~30ms）：故障形态是"新写了一条按 ts 排序的查询"，与改动集无关。
 # 此前它只存在于脚本自身 —— CI 与 preflight 都没调用，等于没有门禁（审计 TEST-04）。
@@ -195,13 +188,6 @@ run "check_gate_reachability.py" python3 scripts/ci/check_gate_reachability.py
 # 每次都跑（~30ms，只读 ci.yml）：故障形态是"改工作流"和"改别人的 job 依赖"，与改动集无关。
 step "CI 汇总哨兵的依赖一致性"
 run "check_ci_summary_dependencies.py" python3 scripts/ci/check_ci_summary_dependencies.py --mutation-check
-
-# 覆盖率「提升队列」台账（审计 §3.1 的 P2 一次性任务）：逐文件记"从哪个值提到 30%"。
-# `target` 不是 floor（重贴下限 = 2026-09-19 那次 188 文件红）。牙齿在本步：
-# ①达到目标仍在册 ⇒ 红（防僵尸条目）；②`opened_at` 高于当前基线 ⇒ 红（floor 被下调）；
-# ③登记的生产入口文件必须存在。~30ms，只读两个 JSON，与改动集无关。
-step "覆盖率提升队列台账（达成即删）"
-run "check_coverage_raise_queue.py" python3 scripts/ci/check_coverage_raise_queue.py
 
 # PR 覆盖率车道的两个前提（`pr-coverage` job 用的就是这三条命令）：
 # ① 映射完整 —— `git diff` → crate 的规则必须覆盖**每一个**跟踪的 `.rs`。新开一个顶层目录

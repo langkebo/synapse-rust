@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Run worker binary: `cargo run --bin synapse_worker`
 - Format check: `cargo fmt --all -- --check`
 - Clippy (CI runs both matrix entries): `SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils [--all-features] --locked -- -D warnings`
-- Doc tests: `cargo test --doc --locked`
+- Doc tests: `cargo test --doc --locked --workspace`（不带 `--workspace` 时在根 crate 运行 0 个测试，永远 PASS）
 
 - Enable local git hooks: `git config core.hooksPath .githooks` — **未启用时 `.githooks/` 里的 hook 不会执行**（默认活动目录是 `.git/hooks`，只有 `*.sample`）。pre-commit 现在**阻断** `./scripts/check_fmt_ratchet.sh` 失败（即 CI 同一门禁，整树检查），clippy 阶段需 `SYNAPSE_PRECOMMIT_CLIPPY=1` 才启用，cargo-audit 仍为 advisory；pre-push **阻断** CI 同款 clippy（`--workspace --all-targets --features test-utils --all-features`，因而能捕获"测试代码没在 `--all-features` 下编译过"这类缺陷）并保留原有的 cargo deny advisories 阻断
 
@@ -64,64 +64,9 @@ an alias for `cargo nextest run --profile test --features test-utils`.
 
 ## High-level architecture
 
-### Runtime shape
-- `src/main.rs` bootstraps config, telemetry/logging, builds `SynapseServer`, and runs the main homeserver process.
-- `src/server/mod.rs` is the main composition root. It creates the Postgres pool, runs schema health checks, wires Redis/in-memory cache, builds `ServiceContainer`, configures rate-limit state, and assembles the Axum router.
-- The server exposes both client and federation listeners from the same application state.
-
-### Core layering
-The root crate's `src/` is reduced to bootstrap + composition (`main.rs`, `server/`, `bin/`, `tasks/`, plus the `common`/`e2ee`/`cache`/`storage` facades); the HTTP surface and business logic live in workspace crates:
-
-- `synapse-web/` (workspace crate): HTTP boundary. Axum routes, extractors, middleware, validators, and Matrix-compatible endpoint assembly, plus the federation glue that depends on the HTTP context (`synapse-web/src/federation/edu.rs`).
-- `synapse-services/`: business logic layer (workspace crate). Feature behavior lives here; composition root is `synapse-services/src/container.rs`.
-- `synapse-storage/`: persistence layer over PostgreSQL (sqlx), plus schema/health/performance helpers (workspace crate).
-- `synapse-e2ee/`, `synapse-federation/`: E2EE crypto and federation transport/auth logic (workspace crates).
-- `synapse-cache/`, `synapse-common/`: Redis-backed cache (in-memory fallback) and shared config/logging/security/rate-limit/task-queue utilities (workspace crates).
-
-The root crate's `src/storage/` is a thin shell (`mod.rs` re-exports only) — new logic belongs in the corresponding workspace crate.
-
-The codebase generally follows `route (synapse-web/src/) -> service (synapse-services/) -> storage (synapse-storage/)`, with `AppState`/`ServiceContainer` carrying shared dependencies.
-
-### Router organization
-- `synapse-web/src/routes/assembly.rs` is the top-level router assembly point.
-- It merges many feature routers under Matrix-compatible prefixes such as `/_matrix/client/*`, `/_matrix/federation/*`, and admin/auxiliary endpoints.
-- Middleware layering is centralized here: CORS, security headers, compression, CSRF, and rate limiting.
-- Route implementation is split by domain under `synapse-web/src/routes/` and `synapse-web/src/routes/handlers/`.
-- Every route must be declared in `synapse-web/src/routes/route_ledger.rs` and its module's `*_route_manifest()`; the ledger guards against silent `Router::merge` path collisions and is exported via `ledger_export.rs` as the SDK contract source.
-- Non-standard/private endpoints must use the `/_matrix/vendor/v1` prefix (ISSUE-13 migration), namespaced apart from Matrix stable and MSC identifiers.
-
-### Dependency wiring
-- `synapse-services/src/container.rs` is the main dependency graph for application features.
-- It constructs storages and services for auth, rooms, sync, sliding sync, E2EE, federation helpers, media, push, retention, feature flags, worker integration, and more.
-  (The client "report" routes in `synapse-web/src/routes/moderation.rs` and member
-  management in `synapse-services/src/room/membership/moderation.rs` are unrelated to
-  the removed moderation rule-engine domain, which had its own storage/service here.)
-- If you need to understand how a feature is actually enabled end-to-end, start at `ServiceContainer::new(...)`, then trace the relevant router and storage.
-
-### Storage and schema model
-- Postgres is the primary source of truth.
-- `synapse-storage/src/lib.rs` re-exports domain-specific storages; most features have a corresponding storage module.
-- `synapse-storage/src/schema_health_check.rs` is part of startup validation. Missing critical tables/columns fail startup.
-- Runtime DB initialization is intentionally not the default path. The expected migration flow is externalized through `docker/db_migrate.sh`; server startup only performs schema health checks unless `SYNAPSE_ENABLE_RUNTIME_DB_INIT` is explicitly enabled and `SYNAPSE_SKIP_DB_INIT` is not set.
-
-### Configuration model
-- Config types live in `synapse-common/src/config/` (the root crate's `src/common/config/` is a thin re-export).
-- Main config is file-based (`SYNAPSE_CONFIG_PATH`, default `homeserver.yaml`) with `SYNAPSE_` environment variable overrides using `__` for nesting.
-- Docker uses `docker/config/homeserver.yaml` and mounts `docker/config/rate_limit.yaml` — `docker/config/` is the single config source for both compose stacks and for the image; there is no second copy under `docker/deploy/`.
-- Search must exist structurally in config; when Elasticsearch is not used it should still be explicitly disabled.
-
-### Caching and async/background work
-- Redis is optional but first-class. When enabled, the server uses Redis-backed cache and task queue infrastructure; otherwise cache falls back to local memory.
-- `ScheduledTasks` and task metrics are initialized in `src/server/mod.rs`.
-- Worker-related code lives under `src/worker/`, with an additional binary in `src/bin/synapse_worker.rs` for queue/replication/metrics processing.
-- The worker subsystem includes Redis bus support, replication protocol, health checking, and load balancing abstractions.
-
-### Major feature domains
-- `synapse-e2ee/` (+ the root crate's `src/e2ee/` facade): device keys, cross-signing, megolm/olm, verification, secure backup, to-device flows.
-- `synapse-federation/` (+ `synapse-web/src/federation/` glue, which depends on the HTTP context): federation transport/auth logic.
-- `synapse-services/src/search_service.rs`: supports optional Elasticsearch as well as Postgres-backed search/FTS paths.
-- `synapse-services/src/room/`, `src/sync/`, `src/sync_service/`, `src/sliding_sync_service/`: core Matrix room and sync flows.
-- The repo also contains non-standard/private-chat extensions described in `README.md`: trusted private chat (`preset=trusted_private_chat`), anti-screenshot signaling (`com.hula.privacy`), and burn-after-read (feature `core-private-chat = friends + burn-after-read`).
+架构说明的**单一来源**是 `AGENTS.md` §"High-level architecture"（runtime shape、core layering、
+router organization、dependency wiring、storage/schema、config、background work、feature domains）。
+改动 route / service / storage 任一层之前先读该节；**不要在这里复制一份**，两份副本已经漂移过一次。
 
 ## 项目状态与反冗余铁律（未发布项目，先读这一节）
 
@@ -147,7 +92,8 @@ The codebase generally follows `route (synapse-web/src/) -> service (synapse-ser
    消除共享"（如 per-test schema 隔离），而不是加锁/串行化/重试绕过。
 8. **门禁必须自证能变红。** 任何"检查类"门禁在新增或修改后，必须用故意制造的
    违规证明它真的会失败。看到"长期 0 违规 / 长期全绿"的门禁，优先怀疑它
-   没在工作，而不是相信代码很干净。
+   没在工作，而不是相信代码很干净。新增门禁必须同时写明**退役条件**和**合并对象**；
+   条件达成时本体、基线、挂载点、元测试一并删除。
 
 **推论（结合 ledger 契约链教训）**：
 - 后端 `SCHEMA_VERSION` 一旦变更，必须同步 SDK 侧 `LEDGER_SCHEMA_VERSION` pin
@@ -252,7 +198,7 @@ cargo nextest run -p <crate> <test_name> -P tdd  # or: cargo test -p <crate> <te
 ### 1. 测试门禁陷阱
 
 **❌ 假绿/假失败陷阱**
-- `cargo test --doc --locked` 在根 crate 运行 0 个测试 → 永远 PASS
+- `cargo test --doc --locked`（不带 `--workspace`）在根 crate 运行 0 个测试 → 永远 PASS
 - 集成测试 feature 集不匹配：`/login` 快照测试、路由 ledger 快照受 `cas-sso`/`saml-sso`/`builtin-oidc` 等 feature 影响
 - **解法**：永远用 `--all-features` 或匹配 CI 口径的 feature 列表
 

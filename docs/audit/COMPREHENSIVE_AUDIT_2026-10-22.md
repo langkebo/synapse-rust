@@ -259,7 +259,7 @@
 > 全仓 1614 行 / 357 文件（文件数 +1：2026-10-28 把两条 prune 回归测试从
 > `test_isolation.rs` 拆到 `synapse-common/src/test_isolation/tests/prune_tests.rs`，
 > 同时让该文件回落到行数棘轮上限之内）。**任何「测试写在生产文件里」的仓库
-> 都会把测试代码记成生产债务**，所以 `check_doc_metrics.py` 现在按花括号配对屏蔽
+> 都会把测试代码记成生产债务**，所以当时的统计按花括号配对屏蔽
 > `#[cfg(test)]` / `#[cfg(all(test, …))]` 整块，而 `#[cfg(any(test, feature = "test-utils"))]`
 > 仍算生产 —— 带该 feature 构建时它确实进产物。
 >
@@ -298,10 +298,10 @@
 > 全仓同步为 1631 行 / 375 文件；正文与 §0.2.3 表已一并改到该值。
 
 > 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
-> 除「依赖分裂」「`check_*` 门禁脚本数」「`>2000` 行明细」三行外，其余数字都由
-> `scripts/ci/check_doc_metrics.py` 的内联锚点守住 —— 改代码会让数字对不上、改文案会让
-> 锚点失配，两种都会红。这三行需要人工复核（前两个要跑 `cargo tree` / 元门禁，成本高于
-> 其余扫描；明细行只做记录，真正的守卫是「生产 0」这一条）。
+> **2026-12-07 起本表是当日快照，不再由门禁守护**：`scripts/ci/check_doc_metrics.py`
+> 的内联锚点已收缩到现行文档（`TESTING.md`、`migrations/INDEXES.md`、对比文档、
+> `ROUTE_CONTRACT.md`）。历史报告里的数字只反映写下的那一刻，改代码不会再让它变红；
+> 引用本表任何数字之前，先跑上表「复现命令」列里的命令现算。
 
 ---
 
@@ -697,8 +697,8 @@ burn 单测 **68 passed**；`api_burn_after_read_redaction` 集成用例 **15 pa
 - **语义必须保持（否则是换实现，不是优化）**：
   - 当前状态 = `state_groups` 里该房 `MAX(id)` 对应的 `state_group_state → events`
     （`state_events_of_group`），**不是**按 `origin_server_ts DESC` 从事件日志推导；
-  - 无 state group 时 fail-closed（`missing_state_group`）；只有设置
-    `STATE_TS_FALLBACK_ENV` 才退回 `derive_state_from_event_log` 并 warn；
+  - 无 state group 时 fail-closed（`missing_state_group`），没有任何开关能退回
+    `derive_state_from_event_log`（回填窗口用的临时开关已于 2026-12-07 删除）；
   - 组内顺序 `origin_server_ts DESC, event_id ASC`，`required_state_matches` 在取数之后过滤；
   - 缓存键 / TTL（300 s）/ 失效契约不变，唯一登记处仍是 `crate::room_state_cache`。
 - **已知坑**：`EventStorage::get_state_events_batch` 已存在但**不能直接用** —— 它走

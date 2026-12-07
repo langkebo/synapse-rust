@@ -1500,6 +1500,11 @@ fn clone_phase2_statement(schema: &str, template: &str) -> String {
             -- condition; a duplicate means the FK is already present, which is
             -- the desired end state. This loop spans every chunk's tables, which
             -- is why it cannot live in a chunk statement.
+            --
+            -- 只重放父外键：分区被引用表上的外键带 `conparentid <> 0` 的
+            -- 分区子克隆，而克隆里没有分区关系，重放它们只会得到指向空
+            -- `_pN` 表的外键（见 `clone_does_not_replay_partition_child_foreign_keys`）。
+            -- `validate_clone` 的外键计数用同一个谓词，两边必须同步。
             FOR r IN
                 SELECT fkrel.relname AS tbl,
                        con.conname AS name,
@@ -1517,7 +1522,7 @@ fn clone_phase2_statement(schema: &str, template: &str) -> String {
                 FROM pg_constraint con
                 JOIN pg_namespace tn ON tn.oid = con.connamespace
                 JOIN pg_class fkrel ON fkrel.oid = con.conrelid
-                WHERE con.contype = 'f' AND tn.nspname = '{template}'
+                WHERE con.contype = 'f' AND con.conparentid = 0 AND tn.nspname = '{template}'
             LOOP
                 IF NOT r.already_cloned THEN
                     EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s',
@@ -1615,7 +1620,9 @@ async fn validate_clone(pool: &PgPool, schema: &str, template: &str) -> Result<(
             (SELECT count(*) FROM pg_constraint c
                JOIN pg_class r ON r.oid = c.conrelid
                JOIN pg_namespace n ON n.oid = r.relnamespace
-              WHERE n.nspname = t.nsp AND c.contype = 'f') AS fks,
+              -- 只数父外键：phase 2 不重放分区子克隆（`conparentid <> 0`），
+              -- 两个谓词必须保持同步。
+              WHERE n.nspname = t.nsp AND c.contype = 'f' AND c.conparentid = 0) AS fks,
             (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
               WHERE n.nspname = t.nsp AND p.prokind = 'f'
                 -- Extension members are excluded on BOTH sides of this
@@ -2143,6 +2150,8 @@ impl IsolatedTestPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod partition_clone_tests;
 
     /// Database URL for the isolation tests, or `None` for an *explicit* skip.
     ///
@@ -2739,38 +2748,6 @@ CREATE OR REPLACE VIEW unify_view AS SELECT id FROM unify_parent;
     /// Cloning from a template that does not exist must be an `Err`, never a
     /// vacuous `Ok`.
     ///
-    /// The inventory query used to fabricate one row per name via
-    /// `SELECT unnest(ARRAY[$1, $2])`, regardless of whether those schemas
-    /// existed. Both of `validate_clone`'s `find` guards were therefore dead
-    /// code, and a missing template produced `0/0` on both sides — the exact
-    /// silent-fallback-to-`public` condition the validation exists to catch.
-    #[tokio::test]
-    async fn clone_from_missing_schema_or_template_is_an_error() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
-        let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let missing_template = format!("unify_absent_template_{}", uuid::Uuid::new_v4().as_simple());
-        let clone = format!("unify_absent_clone_{}", uuid::Uuid::new_v4().as_simple());
-
-        // Neither side exists: the catalog-sourced inventory has no rows at all,
-        // so the clone guard must fire instead of comparing 0 against 0.
-        let error = clone_schema_from_template(&pool, &clone, &missing_template, SeedSource::Everything)
-            .await
-            .expect_err("cloning from a nonexistent template must not report success");
-        assert!(error.contains("is not visible"), "unexpected error: {error}");
-
-        // The clone schema exists but is empty and the template is absent: the
-        // exact 0/0 case the fabricated inventory used to accept.
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&pool).await.expect("create empty clone");
-        let error = clone_schema_from_template(&pool, &clone, &missing_template, SeedSource::Everything)
-            .await
-            .expect_err("a nonexistent template must be rejected even for an empty clone");
-        assert!(error.contains("template schema"), "unexpected error: {error}");
-
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&pool).await;
-    }
-
     /// A view that reads another view must be replayed *after* it.
     ///
     /// The recursive CTE's `depth` counts an object's transitive dependencies

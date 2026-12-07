@@ -13,7 +13,7 @@
 1731 synapse-storage/src/background_update.rs
 1648 synapse-common/src/metrics.rs
 1632 synapse-storage/src/presence/mod.rs
-1573 synapse-services/src/builtin_oidc_provider.rs
+1566 synapse-services/src/builtin_oidc_provider.rs
 1562 synapse-storage/src/room/mod.rs
 1554 synapse-storage/src/thread/storage.rs
 1525 synapse-storage/src/captcha.rs

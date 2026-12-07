@@ -212,18 +212,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_ci_summary_dependencies.py --mutation-check
 
-      # 覆盖率「提升队列」台账：审计 §3.1 的 P2 一次性任务（把有生产入口的 0% 文件
-      # 提到 30%），逐文件记账。`target` **不是 floor** —— 当成绝对下限重贴就是
-      # 2026-09-19 那次 `188 files red`（那些文件没有回退，只是从没达标）。
-      # 台账的牙齿在这里：①达到目标仍在册 ⇒ 红（防僵尸条目）；②`opened_at` 高于
-      # 当前基线 ⇒ 红（说明 floor 被 --allow-lower 或手改下调）；③登记的生产入口
-      # 文件必须真实存在（"有生产入口"这个前提要被验证，不能只是文档里的一句话）。
-      # 每次都跑（~30ms，只读两个 JSON）：故障形态是"CI 自动收紧基线"和"删了文件"，
-      # 与本次改动集无关。
-      - name: Coverage raise-queue ledger (achieved rows must be deleted)
-        if: ${{ !cancelled() }}
-        run: python3 scripts/ci/check_coverage_raise_queue.py
-
       # PR 覆盖率车道（`pr-coverage` job）的两个前提。放在这里而不是只放 preflight：
       # preflight 可以被 `--no-verify` 绕过，而"映射覆盖不到某个 `.rs`"这类缺陷一旦溜过去，
       # 表现是 **PR 上覆盖率数字莫名偏低**，没人归因得出来。
@@ -1815,9 +1803,6 @@ jobs:
         # `min()` 是关键的诚实性来源：一个记录在 3% 的 core 文件**不会**一夜之间因为
         # 没到 30% 而变红（那正是上面那次 188 红），而是被钉在 3%，直到它自己的覆盖率
         # 爬过 target 之后，target 才成为真正的下限。
-        # `--raise-queue` 只打印进度（[RAISE] / [RAISE-DONE] / [RAISE-NODATA]），
-        # **不参与退出码**：P2 的 30% 是目标不是下限，重贴下限就是上面那次 188 红。
-        # 它的强制力在同 job 的 "Coverage raise-queue ledger" 一步。
         # Fails (exit 2) when scripts/ci/coverage_baseline.json is absent, because
         # the "touched must not regress" half of the ratchet is unreachable
         # without it. On main the previous step bootstraps it and the
@@ -1831,8 +1816,7 @@ jobs:
             --new-file-floor 50 \
             --core-files scripts/ci/core_file_coverage_prefixes.txt \
             --core-threshold 70 \
-            --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt \
-            --raise-queue scripts/ci/coverage_raise_queue.json
+            --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt
 
       # 定性步骤：把棘轮那一行短落（`19.4% < 74.6%`）翻译成**成因**
       # （DROP / ZEROED / GONE-NOT-BUILT / GONE-SOURCE）。

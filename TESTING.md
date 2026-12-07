@@ -124,7 +124,7 @@ Summary [ 417.432s] 1641 tests run: 1635 passed, 6 failed, 0 skipped
 
 #### 当前规模（脚本生成，勿手改）
 
-数字由 `scripts/ci/check_doc_metrics.py` 从真源（`git ls-files` / 基线 SQL / 棘轮基线）现算，
+数字由 `scripts/ci/check_doc_metrics.py` 从真源（`git ls-files` / 基线 SQL / 路由清单）现算，
 本块手改必红。新增测试文件后不要改数字，跑 `python3 scripts/ci/check_doc_metrics.py --print`
 把新块整段粘回来，再跑一次不带参数的版本复验。
 
@@ -132,19 +132,20 @@ Summary [ 417.432s] 1641 tests run: 1635 passed, 6 failed, 0 skipped
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
 BASELINE_INDEXES=364
-CLIPPY_ALLOW_FILES=0
-CLIPPY_ALLOW_SITES=0
+CONFIG_MOD_LINES=544
 DERIVED_TABLE_ROWS=995
 INDEXES_DOC_ROWS=136
 LIVE_ROUTES=993
 ROUTE_TABLE_GOLDEN=910
 ROUTE_TABLE_SDK=979
+RS_FILES=1473
+RS_LINES=562200
 TEST_FILES_E2E=3
 TEST_FILES_INTEGRATION=173
 TEST_FILES_PERFORMANCE=5
-TEST_FILES_TESTS_DIR=408
-TEST_FILES_TESTS_DIR_RS=320
-TEST_FILES_UNIT=136
+TEST_FILES_TESTS_DIR=407
+TEST_FILES_TESTS_DIR_RS=319
+TEST_FILES_UNIT=135
 
 <!-- doc-metrics:end -->
 
@@ -443,8 +444,7 @@ python3 scripts/check_file_coverage.py \
   --global-floor 40 --new-file-floor 50 \
   --core-files scripts/ci/core_file_coverage_prefixes.txt \
   --core-threshold 70 \
-  --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt \
-  --raise-queue scripts/ci/coverage_raise_queue.json
+  --non-unit-coverable scripts/ci/non_unit_coverable_prefixes.txt
 ```
 
 **覆盖率口径**：
@@ -477,9 +477,6 @@ python3 scripts/check_file_coverage.py \
   ```
 - `--global-floor 40` 只用于 ramp-up 提示，**不**重放给已登记文件（重放会让首批基线里
   188 个未回退的文件集体变红，实测 2026-09-19）。
-- P2 的 30% 是 `--raise-queue` 的**目标**不是下限：只打印 `[RAISE]` / `[RAISE-DONE]` /
-  `[RAISE-NODATA]`，**不参与退出码**；它的强制力在同 job 的
-  "Coverage raise-queue ledger" 一步。
 
 - 两类**结构性**豁免，都必须打印出来（`[EXEMPT]` / `[DECL-ONLY]`），不是静默跳过：
   - `--non-unit-coverable`（`src/bin/`、`src/main.rs`）：`cargo llvm-cov --lib` 永远不执行

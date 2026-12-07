@@ -16,7 +16,7 @@ synapse-storage/src/event/dag.rs 1
 synapse-storage/src/event/pagination.rs 9
 synapse-storage/src/event/redaction.rs 5
 synapse-storage/src/event/search.rs 2
-synapse-storage/src/event/state.rs 3
+synapse-storage/src/event/state.rs 2
 synapse-storage/src/federation_blacklist.rs 1
 synapse-storage/src/friend_room/repository.rs 5
 synapse-storage/src/media_quota/repository.rs 2

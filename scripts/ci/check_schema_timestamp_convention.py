@@ -20,7 +20,7 @@
 * `STRICT`（NOT NULL）计数**减少** ⇒ 有人把已有列放宽了 ⇒ exit 1；
 * 两个方向的"改善"（LOOSE 减少 / STRICT 增加）也必须跑 `--update` 收紧基线 ——
   单向棘轮，基线只能朝"更严格"走，防止它腐烂成"已知债务清单"。**未收紧会直接 exit 1**，
-  否则文档侧 `check_doc_metrics.py` 会继续按旧基线报数，出现「门禁全绿但数字失真」。
+  否则基线会停在旧值，与真实约束形态失配。
 
 用法
 ----
@@ -166,7 +166,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     # 改善（NOT NULL 变多 / 可空变少）不会破约束，但基线若不同步收紧，
-    # `check_doc_metrics.py` 会继续按旧基线报数 —— 门禁全绿而文档数字失真。
+    # 就停在旧值，与真实约束形态失配。
     improved: list[str] = []
     if len(strict) > baseline["STRICT"]:
         improved.append(f"NOT NULL {baseline['STRICT']}→{len(strict)}")

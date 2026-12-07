@@ -190,8 +190,8 @@ pub(super) async fn topic_id(storage: &EventStorage, room_id: &str) -> Option<St
 }
 
 /// The topic according to the raw event-log derivation — what the read path
-/// answered before the record existed (and what `SYNAPSE_ALLOW_STATE_TS_FALLBACK`
-/// restores). Used to show *why* the DAG order and the sender clock disagree.
+/// answered before the record existed. Used to show *why* the DAG order and the
+/// sender clock disagree.
 pub(super) async fn derived_topic_id(storage: &EventStorage, room_id: &str) -> Option<String> {
     storage
         .derive_state_from_event_log(room_id)
@@ -277,11 +277,9 @@ pub(super) async fn resolution_cache_is_shared_across_walks() {
 /// A fork is resolved with v2.1: the **authorised** branch wins even though the
 /// rejected one is newer, and the read path then serves the record.
 ///
-/// `serial(state_ts_fallback)`：本用例断言"无记录 ⇒ 当前状态读必须失败"，
-/// 而 `txn_dedup_compensation_tests` 会临时设置 `SYNAPSE_ALLOW_STATE_TS_FALLBACK`
-/// （进程级环境变量）。两条用例必须互斥，否则开关期间本断言会被"推导回退"答出来。
+/// Without a record the current-state read must fail (A1); this test asserts
+/// that first, so it must never be relaxed to a derivation.
 #[tokio::test]
-#[serial_test::serial(state_ts_fallback)]
 pub(super) async fn forked_state_is_resolved_and_served() {
     let Some(pool) = test_pool().await else {
         return;

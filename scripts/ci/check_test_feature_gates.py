@@ -66,10 +66,16 @@ def git(args: list[str]) -> str:
 
 
 def scan_gated_files() -> dict[str, str]:
-    """`{path: gate_feature}`，只含**整文件**门控的测试文件。"""
+    """`{path: gate_feature}`，只含**整文件**门控的测试文件。
+
+    `git ls-files` 读的是索引：文件在工作区被删除、还没 `git rm` 时仍在索引里，
+    直接读会抛 FileNotFoundError，所以只扫磁盘上还在的文件。
+    """
     tracked = [p for p in git(["ls-files", "tests"]).splitlines() if p.endswith(".rs")]
     gated: dict[str, str] = {}
     for rel in tracked:
+        if not (ROOT / rel).exists():
+            continue
         for line in (
             (ROOT / rel).read_text(encoding="utf-8", errors="replace").splitlines()
         ):

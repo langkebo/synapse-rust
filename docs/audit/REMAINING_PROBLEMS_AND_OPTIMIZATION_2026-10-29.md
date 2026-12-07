@@ -69,7 +69,8 @@
 - **R-8 P1-1 状态决议去掉 `origin_server_ts` 兜底（fail-closed）→ `f3a91641a`。**
   ① 读路径：`get_state_event` / `get_state_events` 无 `state_groups` 记录即 `Err`（`state.rs::missing_state_group`，
   `sqlx::Error::Protocol`），两条 `ORDER BY origin_server_ts DESC` 分支合并为「有记录读记录 / 无记录报错」；
-  唯一逃生开关是 `SYNAPSE_ALLOW_STATE_TS_FALLBACK`（任意值即开，等价于旧的推导路径）。
+  唯一逃生开关是 `SYNAPSE_ALLOW_STATE_TS_FALLBACK`（任意值即开，等价于旧的推导路径；
+  该开关已于 2026-12-07 删除，见 §3 P1-1「残余」）。
   ② 推导入口改名为 `EventReader::derive_state_from_event_log`（真实实现 + 内存 mock 各一份），
   只允许两个调用方：写路径的一次性播种 `seed_from_current_state` 与逃生开关本身 ——
   播种若改回走 `get_state_events`，新房间的第一个状态写会撞 fail-closed 变成死锁式回归。
@@ -126,13 +127,14 @@
 各有一个 `STATE_GROUP_REQUIRED` 环境变量分支，未设置时执行上述查询（该文件内命中 4 处）。
 **原影响**：`origin_server_ts` 是发送方时钟，联邦事件可能带着偏旧时间戳后到 ⇒ 推导结果可能与 DAG 顺序相反。
 **落地**：`STATE_GROUP_REQUIRED` 常量已删除（`grep -c` 应为 0），默认行为就是 fail-closed；
-推导被降级为独立入口 `derive_state_from_event_log`，只给播种与 `SYNAPSE_ALLOW_STATE_TS_FALLBACK` 用。
+推导被降级为独立入口 `derive_state_from_event_log`，只给播种用（曾同时供 `SYNAPSE_ALLOW_STATE_TS_FALLBACK` 使用，
+该开关见下方「残余」）。
 判据与 4 条变异见 §2 R-8。
-**残余（本笔已收口）**：`SYNAPSE_ALLOW_STATE_TS_FALLBACK` 仍在（回填窗口用），语义是"整进程回到旧推导"；
-它不该长期留在生产配置里 —— 回填完成后应从部署清单消失。这一条原先没有机器门禁（只靠发布说明），
-现由 `scripts/ci/check_state_ts_fallback_absent.sh` 守住仓库内的部署配置（见 §2 R-8 ⑦）。
-**仍在门禁之外**：运维在 shell / systemd / K8s Secret 里临时 export 这个变量，仓库看不到；
-那一段只能靠发布说明与回填后复核。
+**残余（2026-12-07 关账）**：`SYNAPSE_ALLOW_STATE_TS_FALLBACK` 曾作为回填窗口的临时开关保留
+（语义是"整进程回到旧推导"，由 `scripts/ci/check_state_ts_fallback_absent.sh` 守住仓库内的部署配置，
+见 §2 R-8 ⑦）。开关连同回退路径、专用测试与该门禁已一并删除：没有 `state_groups` 记录的房间现在
+**无条件** fail-closed，唯一的修复途径是写路径播种与 `scripts/migration/backfill_state_groups.py`。
+存量房间尚未回填的部署，升级前必须先跑回填脚本，否则这些房间读状态会报错。
 
 ### P1-2 无 Redis 时只告警，不阻断启动 —— **已关闭（`a68a93a08`，§2 R-9）**
 
@@ -357,19 +359,15 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 # 状态决议兜底是否还在（A1 之后应为 0 —— 常量已删，默认 fail-closed）
 grep -c STATE_GROUP_REQUIRED synapse-storage/src/event/state.rs
 
-# 逃生开关只剩一个，推导入口只该给"播种 + 逃生开关"用（逐个看调用链，别只看命中数）
-grep -rn "STATE_TS_FALLBACK_ENV\|derive_state_from_event_log" --include=*.rs synapse-storage synapse-services synapse-common
+# 逃生开关应已绝迹（应 0 命中），推导入口只该给"播种"用（逐个看调用链，别只看命中数）
+grep -rn "STATE_TS_FALLBACK\|derive_state_from_event_log" --include=*.rs synapse-storage synapse-services synapse-common
 
 # A1 存储层 2 条 + 服务层 1 条（fail-closed / 记录优先于推导 / 记录与推导分歧时只能读记录）
-cargo test -p synapse-storage --lib -- state_ts_fallback
 cargo test -p synapse-storage --lib -- test_current_state_prefers_the_resolved_state_record
 cargo test -p synapse-services --lib --features test-utils -- forked_state_is_resolved_and_served
 
 # A1 端到端：建房播种 + 本地状态写维护记录（M3/M4 变异都在这 9 条上体现）
 cargo test --test integration --features "test-utils privacy-ext voice-extended voip-tracking beacons server-notifications" -- api_history_visibility
-
-# 逃生开关不得进部署配置（应 0；写进任一 .env/.yml 再跑应变 1）
-bash scripts/ci/check_state_ts_fallback_absent.sh
 
 # 无 Redis 是否仍只告警（A2 之后：hard 一类不受 strict 影响，应为 fatal）
 grep -n "let fatal = if !hard.is_empty()" -A 6 synapse-services/src/worker/topology_gate.rs

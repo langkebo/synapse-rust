@@ -152,11 +152,17 @@ def closure() -> tuple[set[str], dict[str, str]]:
 
 
 def subjects() -> list[str]:
-    """受本条门禁约束的脚本：`check_*` 名字就是"这是一道门"的声明。"""
+    """受本条门禁约束的脚本：`check_*` 名字就是"这是一道门"的声明。
+
+    磁盘上已不存在的受控文件不算：`git ls-files` 读的是索引，脚本在工作区被删除、
+    还没 `git rm` 的那一刻仍在索引里。把它算成"未接线"会把退役门禁的必经中间态误报成红。
+    """
     out = [
         path
         for path in tracked_or_new(["scripts/**"])
-        if Path(path).name.startswith("check_") and Path(path).suffix in {".py", ".sh"}
+        if Path(path).name.startswith("check_")
+        and Path(path).suffix in {".py", ".sh"}
+        and (REPO / path).exists()
     ]
     return sorted(out)
 
