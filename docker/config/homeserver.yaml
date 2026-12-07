@@ -252,6 +252,9 @@ federation:
 
 security:
   secret: "${SECRET_KEY:?SECRET_KEY is required}"
+  # INF-03：release 构建下未配置会在启动时直接失败（CSRF 中间件用它给 token 签名）。
+  # 每次重启随机生成会让所有已发 token 失效，多实例部署也无法互通，故必须显式配置。
+  csrf_secret: "${CSRF_SECRET:?CSRF_SECRET is required}"
   expiry_time: 86400
   refresh_token_expiry: 604800
   # P1-02: lowered from m=65536/t=3 to m=32768/t=2 to cut per-login Argon2 cost.

@@ -87,6 +87,8 @@ generate_missing_or_all() {
     maybe_set_secret "ADMIN_SHARED_SECRET" "$(generate_hex_key 64)" "$force_generate"
     maybe_set_secret "REGISTRATION_SHARED_SECRET" "$(generate_hex_key 64)" "$force_generate"
     maybe_set_secret "SECRET_KEY" "$(generate_hex_key 64)" "$force_generate"
+    # CSRF token 签名密钥：release 构建下未配置直接拒绝启动（INF-03）。
+    maybe_set_secret "CSRF_SECRET" "$(generate_hex_key 64)" "$force_generate"
     maybe_set_secret "MACAROON_SECRET" "$(generate_hex_key 64)" "$force_generate"
     maybe_set_secret "FORM_SECRET" "$(generate_hex_key 64)" "$force_generate"
     # 64 十六进制字符 = 32 字节，满足 signing_key_master_key 的长度下限。
