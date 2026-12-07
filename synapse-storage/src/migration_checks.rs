@@ -348,8 +348,8 @@ fn scan_migration_files_in(migrations_dir: &Path) -> Result<Vec<ScannedMigration
 ///
 /// This is a **physical** count: it includes partition children. Callers that
 /// compare it with the baseline must add [`BASELINE_PARTITION_CHILD_TABLES`]
-/// (STO-34b's 16 `room_memberships_p*` children are created dynamically by the
-/// baseline; `LIKE`-cloned test schemas keep them as plain tables).
+/// (STO-34b creates 16 `room_memberships_p*` + 16 `events_p*`; `LIKE`-cloned
+/// test schemas keep them as plain tables).
 pub async fn count_public_tables(pool: &Pool<Postgres>) -> Result<usize, sqlx::Error> {
     // R4 ①：`COUNT(*)` 无关系来源 ⇒ 断言（聚合计数恒非空）。
     let count: i64 = sqlx::query_scalar!(
@@ -361,8 +361,8 @@ pub async fn count_public_tables(pool: &Pool<Postgres>) -> Result<usize, sqlx::E
     Ok(count as usize)
 }
 
-/// Physical partition children created by the baseline's STO-34b `DO` block.
-pub const BASELINE_PARTITION_CHILD_TABLES: usize = 16;
+/// Physical partition children created by the baseline's STO-34b `DO` blocks (16 + 16).
+pub const BASELINE_PARTITION_CHILD_TABLES: usize = 32;
 
 #[cfg(test)]
 mod tests {

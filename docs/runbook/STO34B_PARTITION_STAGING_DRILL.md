@@ -1,8 +1,14 @@
-# STO-34b：`room_memberships` 分区转换 · staging 全量副本演练
+# STO-34b：分区转换 · staging 全量副本演练
 
 > 依据：`2026-12-05-synapse-rust-design-needed-items.md` §8.8（staging 演练）、§8.9（验收）。
+> 阶段 1（`room_memberships`，HASH(room_id)）：
 > 转换脚本：`scripts/migration/partition_room_memberships.sql`；
 > 验收脚本：`scripts/migration/verify_room_memberships_partitioning.sql`。
+> 阶段 2（`events`，HASH(event_id)）：
+> 转换脚本：`scripts/migration/partition_events.sql`；
+> 验收脚本：`scripts/migration/verify_events_partitioning.sql`。
+> §1–§10 的流程与判据以阶段 1 为范例；阶段 2 的**差异点**见 §11（脚本会自动处理
+> `events` 周边对象，不需要照抄 §1–§10 里的手工步骤，但演练口径完全相同）。
 > **本文件是「staging 演练是否真的做过」的唯一判据来源** —— 只有记录回填后，
 > `migrations/README.md` 的 staging 演练项才算完成；空库或合成数据上的演练不能替代。
 
@@ -215,3 +221,34 @@ time pg_restore --no-owner -d "$PGURL_ROLLBACK" /tmp/sto34b_staging.dump
 - 证明：staging 数据量下的 DDL 耗时、锁等待窗口、数据与结构守恒、回滚可用性。
 - 不证明：生产峰值并发下的阻塞时长（staging 流量通常更低）、主从复制延迟、多节点发布
   时序；这些仍需在发布窗口按 `migrations/README.md` 的「回滚（undo）」节执行并观察。
+
+---
+
+## 11. 阶段 2：`events`（HASH(event_id)）差异点
+
+演练口径与 §1–§10 相同（同一份生产全量副本、同版本 PG、同样量 DDL 耗时与锁等待、
+同样做幂等重放与回滚 RTO），仅对象与周边依赖不同：
+
+| 项 | 阶段 1 `room_memberships` | 阶段 2 `events` |
+|---|---|---|
+| 分区键 | `HASH (room_id)`，16 分区 | `HASH (event_id)`，16 分区 |
+| 磁盘余量 | `≥ 2 ×` 表+索引 | 同口径；`events` 通常是最大表，额外预留**两个依赖物化视图**的重建空间 |
+| 转换前快照 | §2 的 SQL 把表名换成 `public.events` | 额外记录：依赖 `events` 的物化视图（`relkind='m'`）数量与定义、**外部入向外键数（应为 4）**、`event_search` 的两个触发器 |
+| 锁观测 | `relation = 'public.room_memberships'::regclass` | 换成 `'public.events'::regclass`；`INSERT … ON CONFLICT` 的写入方会一起排队 |
+| 转换 | `partition_room_memberships.sql` | `partition_events.sql`（内部负责：删/重建物化视图、收集并重建全部非约束索引、重建自引用与 4 个外部入向外键、重建 `event_search` 触发器、迁移序列归属） |
+| 验收 | `verify_room_memberships_partitioning.sql` | `verify_events_partitioning.sql`（额外校验 `pg_get_partkeydef='HASH (event_id)'`、入向外键数=4、父索引在 16 个子分区都挂好） |
+| 冒烟 | 成员读写 7 个动作 | 发消息、时间线回读、`/sync` 增量、事件搜索、`state_groups` 关联查询、联邦事件拉取 |
+| 幂等 | 二次执行打印 `nothing to do` | 二次执行打印 `events is not a plain table; nothing to do` |
+
+**为什么 `events` 的转换必须先删自引用外键**：`fk_events_redacted_by` 从 `events(event_id)`
+指向自身，会被 PG 克隆到 16 个子分区，且依赖主键索引；先删 `fk_events_redacted_by`、
+再删 `fk_events_room`、最后删 `pk_events` 才能避免 `cannot drop constraint … because
+other objects depend on it`。脚本已内置该顺序，演练时无需手工干预，但若失败回滚证据里出现
+这条错误，说明脚本顺序被改动。
+
+**本地非 staging 验证（2026-12-07，不能替代 staging）**：在旧基线建的普通 `events` 表上
+灌入 40 条事件与 `state_groups` / `event_to_state_groups` / `state_group_state` /
+`event_search` 依赖行后执行转换：验收退出码 0，`events=40`、`sum(stream_ordering)=860`、
+`event_search=40`、两个物化视图以 `relkind='m'` 重建、索引 23 个、入向外键 4 个；
+插入新事件触发 `event_search` 同步，`INSERT … ON CONFLICT (event_id) DO UPDATE` 在分区表
+上成功；二次执行幂等；转换后重放基线、以及存量未转换库直接重放基线均不破坏数据。

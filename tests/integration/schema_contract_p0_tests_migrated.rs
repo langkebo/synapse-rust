@@ -214,6 +214,60 @@ async fn has_index_named(pool: &sqlx::PgPool, index_name: &str) -> bool {
     .expect("Failed to query pg_indexes")
 }
 
+/// STO-34b：断言 `table` 是 HASH 分区表且分区数正确。
+///
+/// 本套件的池来自 `CREATE TABLE ... (LIKE ... INCLUDING ALL)` 的模板克隆，而 LIKE
+/// **不复制分区关系**——克隆里的父表是普通表（relkind='r'），所以"分区是否真的生效"
+/// 只能在真正回放过基线的 schema 上断言：
+///   * 隔离/库级隔离模式：池 schema 本身就是迁移结果，直接查；
+///   * 共享模板克隆：改查同一库里的模板 schema（模板 prune 保证只会命中当前基线）。
+///
+/// 存量库（普通表待转换）的验收由 `scripts/migration/verify_*_partitioning.sql`
+/// 负责；这里守的是"基线/模板一定是分区表"。
+async fn assert_hash_partitioned(pool: &sqlx::PgPool, table: &str, expected_parts: i64) {
+    let pool_relkind: String = sqlx::query_scalar("SELECT relkind::text FROM pg_class WHERE oid = $1::regclass")
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|error| panic!("Failed to read {table} relkind: {error}"));
+
+    let (relkind, partition_count): (String, i64) = if pool_relkind == "p" {
+        sqlx::query_as(
+            r#"
+            SELECT c.relkind::text,
+                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
+            FROM pg_class c
+            WHERE c.oid = $1::regclass
+            "#,
+        )
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|error| panic!("Failed to read {table} shape from the pool schema: {error}"))
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT c.relkind::text,
+                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relname = $1
+              AND c.relkind = 'p'
+              AND (n.nspname LIKE 'test_template_v%' OR n.nspname LIKE 'test_isolation_template_%')
+            ORDER BY n.nspname
+            LIMIT 1
+            "#,
+        )
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|_| panic!("STO-34b: no partitioned {table} template found (LIKE clones lose partitioning)"))
+    };
+
+    assert_eq!(relkind, "p", "STO-34b: {table} must be a partitioned table");
+    assert_eq!(partition_count, expected_parts, "STO-34b: {table} must have {expected_parts} hash partitions");
+}
+
 async fn seed_users_and_room(pool: &sqlx::PgPool, suffix: &str) -> (String, String, String) {
     let creator = format!("@schema-summary-creator-{suffix}:localhost");
     let hero = format!("@schema-summary-hero-{suffix}:localhost");
@@ -386,53 +440,7 @@ async fn test_schema_contract_room_memberships_shape() {
     }
 
     // STO-34b 阶段 1：`room_memberships` 必须是 HASH(room_id) 分区表，且 16 个分区齐全。
-    //
-    // 本套件的池来自 `CREATE TABLE ... (LIKE ... INCLUDING ALL)` 的模板克隆，而 LIKE
-    // **不复制分区关系**——克隆里的父表是普通表（relkind='r'），所以"分区是否真的生效"
-    // 只能在真正回放过基线的 schema 上断言：
-    //   * 隔离/库级隔离模式：池 schema 本身就是迁移结果，直接查；
-    //   * 共享模板克隆：改查同一库里的模板 schema（模板 prune 保证只会命中当前基线）。
-    // 存量库（普通表待转换）的验收由 `scripts/migration/verify_room_memberships_partitioning.sql`
-    // 负责（§8.9 七项）；这里守的是"基线/模板一定是分区表"。
-    let pool_relkind: String =
-        sqlx::query_scalar("SELECT relkind::text FROM pg_class WHERE oid = 'room_memberships'::regclass")
-            .fetch_one(pool.as_ref())
-            .await
-            .expect("Failed to read room_memberships relkind");
-
-    let (relkind, partition_count): (String, i64) = if pool_relkind == "p" {
-        sqlx::query_as(
-            r#"
-            SELECT c.relkind::text,
-                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
-            FROM pg_class c
-            WHERE c.oid = 'room_memberships'::regclass
-            "#,
-        )
-        .fetch_one(pool.as_ref())
-        .await
-        .expect("Failed to read room_memberships shape from the pool schema")
-    } else {
-        sqlx::query_as(
-            r#"
-            SELECT c.relkind::text,
-                   (SELECT count(*) FROM pg_inherits i WHERE i.inhparent = c.oid)
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.relname = 'room_memberships'
-              AND c.relkind = 'p'
-              AND (n.nspname LIKE 'test_template_v%' OR n.nspname LIKE 'test_isolation_template_%')
-            ORDER BY n.nspname
-            LIMIT 1
-            "#,
-        )
-        .fetch_one(pool.as_ref())
-        .await
-        .expect("STO-34b: no partitioned room_memberships template found (LIKE clones lose partitioning)")
-    };
-
-    assert_eq!(relkind, "p", "STO-34b: room_memberships must be a partitioned table");
-    assert_eq!(partition_count, 16, "STO-34b: room_memberships must have 16 hash partitions");
+    assert_hash_partitioned(&pool, "room_memberships", 16).await;
 }
 
 #[tokio::test]
@@ -453,6 +461,9 @@ async fn test_schema_contract_events_shape() {
     if has_column(&pool, "events", "unsigned").await {
         assert_column(&pool, "events", "unsigned", &["jsonb"], true, None, None).await;
     }
+
+    // STO-34b 阶段 2：`events` 必须是 HASH(event_id) 分区表，且 16 个分区齐全。
+    assert_hash_partitioned(&pool, "events", 16).await;
 }
 
 #[tokio::test]

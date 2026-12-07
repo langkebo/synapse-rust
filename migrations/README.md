@@ -435,12 +435,16 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 | `scripts/migration/dedupe_notifications.sql` | 清理 `notifications` 历史重复未读行（STO-33，基线已不再内联该 DML） | `psql "$DATABASE_URL" -f scripts/migration/dedupe_notifications.sql` |
 | `scripts/migration/partition_room_memberships.sql` | 把存量库的普通表 `room_memberships` 一次性重建为 HASH(room_id) 16 分区表（STO-34b 阶段 1；新库由基线直接建分区表，无需执行） | `psql "$DATABASE_URL" -f scripts/migration/partition_room_memberships.sql` |
 | `scripts/migration/verify_room_memberships_partitioning.sql` | 分区结构只读验收（STO-34b 阶段 1）：校验 `relkind='p'`、16 分区、`FROM ONLY` 行数为 0、约束/索引/触发器、`id` 序列默认值、Partition Pruning | `psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/verify_room_memberships_partitioning.sql` |
+| `scripts/migration/partition_events.sql` | 把存量库的普通表 `events` 一次性重建为 HASH(event_id) 16 分区表（STO-34b 阶段 2；新库由基线直接建分区表，无需执行） | `psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/partition_events.sql` |
+| `scripts/migration/verify_events_partitioning.sql` | 分区结构只读验收（STO-34b 阶段 2）：校验 `relkind='p'`、`pg_get_partkeydef='HASH (event_id)'`、16 分区、`FROM ONLY` 行数为 0、主键/两个外键/入向外键数=4、索引与触发器、序列默认值、Partition Pruning | `psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/verify_events_partitioning.sql` |
 
 > `scripts/check_migration_consistency.py` 会拒绝基线中的自连接去重 DML；
 > 确需内联（例如建唯一索引前必须先清重复）时，须在同一文件写
 > `-- DATA-REPAIR-REVIEW: <理由>`。
 
-### STO-34b：`room_memberships` 分区策略
+### STO-34b：分区策略
+
+#### 阶段 1：`room_memberships`（HASH(room_id)）
 
 - **新库**：`00000000_unified_schema_v12.sql` 直接把 `room_memberships` 建成
   `PARTITION BY HASH (room_id)`，并创建 16 个 `room_memberships_p0..p15` 分区；
@@ -485,9 +489,48 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   （见上文「回滚（undo）」节）。分区表对读写语义透明、转换不丢失行；若必须在已切换的库上
   在线反向，按「建普通表 → `INSERT … SELECT` → 换名切换」对称执行，同样先在 staging 演练并
   单独评审（不提供常驻反向脚本，避免第二条破坏性路径）。
-- **`events` 分区（阶段 2）本轮不做**：由容量门禁（`synapse_db_table_capacity`
-  指标 / 维护任务 warn）在总字节数达到 50 GiB 时触发评审，设计见
-  `synapse-storage/src/maintenance.rs` 的 `CAPACITY_WATCH_TABLES` 与阈值常量。
+#### 阶段 2：`events`（HASH(event_id)）
+
+- **分区键选择**：`PARTITION BY HASH (event_id)`、16 个 `events_p0..p15`。选 `event_id`
+  而不是 `room_id`/`origin_server_ts`，是为了保住 `event_id` 的**全局唯一**：
+  `pk_events (event_id)` 合法、4 个入向外键（`event_search` / `event_to_state_groups` /
+  `state_group_state` / `state_groups`，均 `ON DELETE CASCADE`）与生产侧
+  `INSERT … ON CONFLICT (event_id)` 都不需要改语义。代价是房间时间线查询
+  （`WHERE room_id = $1 ORDER BY origin_server_ts DESC`）会跨 16 个分区做
+  `MergeAppend`；该路径依赖 `idx_events_room_ts` 在每个分区的局部有序合并。
+- **新库**：基线 `CREATE TABLE events (…) PARTITION BY HASH (event_id)` + 16 分区守卫块
+  （`relkind='p'` 守卫，已是分区表则不重复建）。⚠️ 分区表不支持
+  `CREATE INDEX CONCURRENTLY`，基线里的 `idx_events_sync_covering` /
+  `idx_events_friend_list` 因此写成普通 `CREATE INDEX IF NOT EXISTS`（新库空表，
+  无需并发建）。
+- **存量库**：PostgreSQL 不支持 `ALTER TABLE … PARTITION BY`，执行
+  `scripts/migration/partition_events.sql` 一次性转换。脚本处理的事件周边对象：
+  ① 依赖 `events` 的两个物化视图（先收集定义、删除、转换后按依赖顺序重建）；
+  ② 所有非约束索引（`pg_get_indexdef` 收集后在新表上原样重建）；
+  ③ 自引用外键 `fk_events_redacted_by`（clone 到每个子分区，转换期间需先删再建）；
+  ④ 4 个外部入向外键；⑤ `event_search` 的两个触发器；⑥ 序列
+  `events_stream_ordering_seq` 的 `OWNED BY` 归属（必须先 `OWNED BY NONE` 再 DROP 旧表，
+  否则序列被级联删除）。脚本幂等：仅当 `events` 是普通表（`relkind='r'`）时执行。
+- **转换后验收**：`psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f scripts/migration/verify_events_partitioning.sql`。
+  判据包括 `pg_get_partkeydef='HASH (event_id)'`、16 个叶子分区、
+  `SELECT count(*) FROM ONLY events = 0`、主键与两个外键、**入向外键数 = 4**
+  （统计时排除克隆到子分区的自引用约束）、父表索引 `indisvalid` 且每个都挂在 16 个子分区上、
+  两个 `sync_event_search` 触发器、`stream_ordering` 默认值绑定 `events_stream_ordering_seq`、
+  等值查 `event_id` 只命中 1 个分区。CI 的 `db-migration-gate.yml` 在刚应用基线的库上
+  执行同一脚本（新库路径真回放验收）。
+- **转换锁与窗口**：与阶段 1 一样需要 `ACCESS EXCLUSIVE` 锁；`events` 通常是最大的表，
+  应在低峰/维护窗口执行，并先按
+  [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)
+  在 staging 全量副本上演练、记录 DDL 耗时与锁等待。回滚口径同为「恢复发布前逻辑备份 +
+  forward-fix」，不提供常驻反向脚本。
+- **本地验证记录（2026-12-07，非 staging）**：本地 Docker PostgreSQL 16 上跑通：
+  ① 新库回放改后基线 → 16 分区 + 验收通过；② 旧基线建普通 `events` 灌入 40 条事件及
+  `state_groups` / `event_to_state_groups` / `state_group_state` / `event_search` 依赖行后转换
+  → 验收通过，数据与序列守恒（`events=40`、`sum(stream_ordering)=860`、`event_search=40`、
+  两个物化视图以 `relkind='m'` 重建、索引 23 个、入向外键 4 个）；③ 触发器与
+  `ON CONFLICT (event_id)` 在分区表上工作正常；④ 转换脚本二次执行只打印
+  `events is not a plain table; nothing to do`；⑤ 转换后重放基线、以及存量**未转换**库
+  直接重放基线均 exit=0 且不破坏数据（分区守卫生效）。
 
 ```bash
 export DATABASE_URL=postgresql://user:pass@host:port/db

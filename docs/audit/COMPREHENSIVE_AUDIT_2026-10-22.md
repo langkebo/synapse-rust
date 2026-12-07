@@ -104,8 +104,8 @@
 ⚠️ 第八轮曾把一条误报成 P1（NEW-06「设备吊销通知静默丢失」），**已撤回**：真实广播路径在
 `routes/device.rs::broadcast_device_list_update`（签名事务），死的是 `device_sync` 里那条
 零调用者的重复实现，已删除；更正过程记在[附录 D](#附录-d已关闭条目索引)。
-剩下的 4 条里，**没有一条会造成数据丢失或越权**；2 条 P2 分别是 `events` 未分区（ARCH-04）、
-531 行静默忽略（CODE-10）
+剩下的 4 条里，**没有一条会造成数据丢失或越权**；2 条 P2 分别是 ARCH-04（分区已完成，
+只剩 `room_memberships` 归档）、531 行静默忽略（CODE-10）
 —— 全是**长期结构债**：
 不修也不会立刻出错，但每加一个功能都在加利息。2 条 P3 **全部是 §0.2.3 的登记项**
 （N+1 的 timeline 腿已按 seed 实测批量消除、剩 `required_state` 逐房 / 索引清单人工不可反推），没有待裁决项。
@@ -113,7 +113,7 @@
 **下一批该做什么**：**没有"我们知道怎么改但还没动手"的条目了**（§0.2.1 的 7 族已于
 2026-11-25 复核确认补齐）。剩下的 4 条分两类 ——
 ① 3 条**登记项**（§0.2.3，共 4 个 ID —— `PERF-12` / `MAINT-07` 同属一行；明确不做或只等外部条件）；
-② ARCH-04（真实数据量）**卡在外部条件上**，不是排期问题。
+② ARCH-04 只剩 `room_memberships` 归档（真实数据保留需求）**卡在外部条件上**，不是排期问题。
 
 ## 0.1 第七轮新发现（2026-10-24，只列仍开着的）
 
@@ -192,7 +192,7 @@
 
 | 编号 | 级别 | 一句话 | 卡在哪 |
 |---|---|---|---|
-| **ARCH-04** | P2 | `events` 未分区、`room_memberships` 无归档 | 需要真实数据量判断分区收益；本机无生产级数据，属**等外部条件** |
+| **ARCH-04** | P2 | 分区**已完成**（`room_memberships` HASH(room_id)、`events` HASH(event_id)，各 16 分区）；仅剩 `room_memberships` 无独立归档 | 归档保留策略取决于真实数据需求；本机无生产级数据，属**等外部条件** |
 
 ### 0.2.3 登记项（已知、明确不做或只等时机）
 
@@ -385,23 +385,28 @@ burn 单测 **68 passed**；`api_burn_after_read_redaction` 集成用例 **15 pa
 - **修法**：定稿一份"未实现语义表"（哪个用 404、哪个用 501），写进 `ROUTE_CONTRACT.md`，
   然后全仓对齐 12 个调用点。
 
-### ARCH-04（P2）`events` 未分区、`room_memberships` 无归档
+### ARCH-04（P2）`events` 未分区、`room_memberships` 无归档 —— 🟡 部分完成（分区已落地，归档未做）
 
 - **位置**：
-  - `migrations/00000000_unified_schema_v12.sql`：`events` 是**普通表**（L325
-    `CREATE TABLE IF NOT EXISTS events (`，无 `PARTITION BY`）；v11 增量段 L4679 只留了一行待办注释
-    「events 分区（需要独立处理：先 ADD PARTITION CONSTRAINT 后分批迁移）」—— 分区**从未落地**。
+  - `migrations/00000000_unified_schema_v12.sql`（分区已落地）。
   - `synapse-services/src/retention_service.rs`（`run_cleanup` → `storage.delete_local_messages_before`）
     与 `synapse-storage/src/retention.rs`（实际删除语句）。
 - **影响**：消息表随运行时间线性膨胀，索引与 autovacuum 成本持续上升；`room_memberships` 只按
   `ON DELETE CASCADE` 跟随房间删除，没有独立归档，历史房间的成员轨迹不可追溯。
-- **现状**：`PERF-06` 已关闭，删除**已分批**（`synapse-storage/src/retention.rs` 走
-  `crate::pruning::prune_in_batches(PRUNE_BATCH_SIZE, …)`，按 `ctid IN (SELECT … LIMIT …)` 循环），
-  所以原记录里的「单条 `DELETE` 长事务 / 大房间拖垮 WAL」**已不成立**；剩下的只是
-  **表规模线性增长 + 无归档**。分区/归档未动。
-- **修法**：按 `origin_server_ts` 声明式分区（或至少按月归档表）。
-- **为什么还开着**：分区收益取决于真实数据量与写入分布，本机无生产级数据；做它等于重写统一基线
-  SQL（`EXPECTED_BASELINE_FINGERPRINT` 是契约），属**等外部条件**（§0.2.2）。
+- **现状**：删除**已分批**（`crate::pruning::prune_in_batches(PRUNE_BATCH_SIZE, …)`，按
+  `ctid IN (SELECT … LIMIT …)` 循环），原「单条 `DELETE` 长事务 / 大房间拖垮 WAL」**已不成立**。
+- **分区（2026-12-06/07 已落地）**：
+  - `room_memberships` → `PARTITION BY HASH (room_id)` 16 分区（主键改 `(room_id, id)`），
+    基线直建 + `scripts/migration/partition_room_memberships.sql` 存量转换 +
+    `verify_room_memberships_partitioning.sql` 验收。
+  - `events` → `PARTITION BY HASH (event_id)` 16 分区（保住 `event_id` 全局唯一、4 个入向外键与
+    `ON CONFLICT (event_id)`），基线直建 + `scripts/migration/partition_events.sql` 存量转换 +
+    `verify_events_partitioning.sql` 验收；验收脚本在 `db-migration-gate.yml` 对新库真回放。
+  - 说明：最终分区键取 `HASH(event_id)` 而非本条原建议的 `origin_server_ts` —— 按时间分区会
+    牺牲 `event_id` 全局唯一/外键/`ON CONFLICT` 语义，代价高于收益（时间线查询改为跨 16 分区
+    `MergeAppend`，由每分区局部有序的 `idx_events_room_ts` 合并）。
+- **为什么还开着**：只剩「`room_memberships` 无独立归档」这一半。归档策略取决于真实数据保留
+  需求，本机无生产级数据，仍属**等外部条件**（§0.2.2）。
 - **更正**：本节原写位置 `synapse-services/src/admin/retention.rs` —— **该路径不存在**（2026-10-28 更正）。
 
 ### ARCH-05（P2）7 个生产文件 >2000 行 —— ✅ 已关闭（本笔）
@@ -1048,7 +1053,7 @@ W8 计划的三项（`TEST-05` → `NEW-05` → `FUNC-05`）已全部收口，�
 
 | 待办 | 前提 |
 |---|---|
-| ARCH-04（`events` 分区） | 需要真实数据量证明收益；本机无生产级数据 |
+| ARCH-04（`room_memberships` 归档；分区已于 2026-12-06/07 完成） | 归档保留策略需要真实数据需求；本机无生产级数据 |
 | CODE-10（531 行静默忽略） | 只按"错误被吞有无用户可见后果"分类处理，且**不设配额** |
 
 其余（`PERF-11/12`、`MAINT-07`）都是随触达顺手做或等外部条件的登记项
@@ -1058,7 +1063,7 @@ ARCH-05 已于 W11 收口（生产段全部 ≤1557 行，行数棘轮 7 条逐�
 CODE-11 已于 W12 收口（`#[allow]` 无理由存量 157 → 0，基线 0/0，变异自证见附录 D）；
 NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 220 → 222 条，闸门转绿，见附录 D）。
 第八轮 P1-1 / P1-2 已于 W18 收口（状态决议默认 fail-closed + 建房播种/本地写维护记录；缺 Redis 的转发拓扑改为无条件 fatal）。
-**仍未动的只有"等外部条件"的两条**（ARCH-04 要真实数据量、CODE-10 只按后果分类且不设配额），
+**仍未动的只有"等外部条件"的两条**（ARCH-04 只剩归档、CODE-10 只按后果分类且不设配额），
 其余（`PERF-11/12`、`MAINT-07`）仍是登记项（`PERF-11` 已按实测消除 timeline 腿，剩 `required_state` 逐房）。
 
 ### 10.3 明确不做（防止过度开发）
@@ -1101,7 +1106,7 @@ NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 2
    `EXPLAIN` 断言覆盖的三条索引查询）。
 2. **端到端 E2EE 互操作**：`E2EE_INTEROP=1` 未在本轮跑。
 3. **`cargo tree -d` 的"处置进度"**：本版只重算了组数（32），未逐族复核 tracker 的处置建议。
-4. **真实数据量下的分区收益**（ARCH-04）：需要生产量级数据，本机没有。
+4. **真实数据量下的分区收益**（ARCH-04）：分区实现已落地（HASH 16 分区），但收益基准与归档策略仍需生产量级数据。
 
 ## 附录 C：与历史清单的关系
 

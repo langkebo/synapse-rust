@@ -359,7 +359,12 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // baseline 275332 → 276742 字节 ⇒ 按 R10 第①条独立复算 FNV-1a 64 得
 // `68be423e3b80f41d`。自检：复算改动前的 `HEAD:migrations/…v12.sql`
 // （275332 字节）得 `ee69de61a3023fb5`，与当时的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "68be423e3b80f41d";
+// 2026-12-07（STO-34b 阶段 2：`events` 改为 HASH(event_id) 16 分区表；两条
+// `CREATE INDEX CONCURRENTLY` 改普通索引 —— 分区表不支持 CONCURRENTLY；新增
+// 16 分区守卫块与存量库转换/验收脚本说明）：baseline 276742 → 278575 字节 ⇒
+// 按 R10 第①条独立复算 FNV-1a 64 得 `a026e174461bef45`。自检：复算改动前的
+// `HEAD:migrations/…v12.sql`（276742 字节）得 `68be423e3b80f41d`，与当时的常量一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "a026e174461bef45";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))

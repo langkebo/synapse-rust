@@ -410,8 +410,40 @@ CREATE TABLE IF NOT EXISTS events (
     -- database guarantees the same consistency; delete_room no longer needs the
     -- batch loop. See docs/audit/DB_REVIEW_2026-09-17.md §5.
     CONSTRAINT fk_events_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
-);
+) PARTITION BY HASH (event_id);
 ALTER SEQUENCE events_stream_ordering_seq OWNED BY events.stream_ordering;
+
+-- STO-34b 阶段 2：`events` 按 HASH(event_id) 16 分区。
+--   * `PK(event_id)` 天然包含分区键，HASH 分区下合法；
+--   * 4 个入向外键（state_groups / event_to_state_groups / state_group_state /
+--     event_search）与自引用 `fk_events_redacted_by` 均不受影响；
+--   * 生产侧 `ON CONFLICT (event_id)` 的冲突目标含分区键，仍可用；
+--   * 代价：房间时间线按 `room_id` 查询会跨 16 分区走 MergeAppend。
+-- 新库在此直接建成分区表；存量普通表由
+-- `scripts/migration/partition_events.sql` 一次性转换（PostgreSQL 不支持
+-- `ALTER TABLE ... PARTITION BY`）。
+--
+-- 守卫与 room_memberships 一致：只有父表已是分区表（relkind='p'）时才创建子分区，
+-- 这样在尚未转换的存量库上重放基线不会报错。
+DO $$
+DECLARE part_no INT;
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relname = 'events'
+          AND c.relkind = 'p'
+          AND n.nspname = current_schema()
+    ) THEN
+        FOR part_no IN 0..15 LOOP
+            EXECUTE format(
+                'CREATE TABLE IF NOT EXISTS events_p%s PARTITION OF events '
+                'FOR VALUES WITH (MODULUS 16, REMAINDER %s)',
+                part_no, part_no
+            );
+        END LOOP;
+    END IF;
+END $$;
 
 -- B-8: soft-fail flag for duplicate events (folded from
 -- `20260906010000_add_events_soft_failed.sql`).
@@ -3658,8 +3690,12 @@ BEGIN
         EXECUTE format('DROP INDEX %I.%I', current_schema(), 'idx_events_sync_covering');
     END IF;
 END $$;
--- CONCURRENTLY：非并发重建会在 events 上持 SHARE 锁直到建完，期间全部事件写入阻塞。
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_events_sync_covering ON events(room_id, stream_ordering DESC) INCLUDE (event_id, sender, event_type, origin_server_ts);
+-- STO-34b 阶段 2：events 已是分区表，而 PostgreSQL 不支持在分区表上
+-- `CREATE INDEX CONCURRENTLY`（ERROR: cannot create index on partitioned table
+-- concurrently）。因此改为普通 `CREATE INDEX`：新库是空表，代价可忽略；
+-- 存量库必须先跑 `scripts/migration/partition_events.sql`（脚本内部在新表上
+-- 同步建好全部索引），之后重放基线走 `IF NOT EXISTS` 空转，不会持 SHARE 锁。
+CREATE INDEX IF NOT EXISTS idx_events_sync_covering ON events(room_id, stream_ordering DESC) INCLUDE (event_id, sender, event_type, origin_server_ts);
 CREATE INDEX IF NOT EXISTS idx_events_friend_room ON events(sender, room_id, origin_server_ts DESC) WHERE event_type = 'm.room.create' AND content->>'type' = 'm.friends';
 -- 好友列表改成按 shard 维度索引（W5 分片写路径修复后，好友不再只落 legacy `""`）：
 -- 旧定义只覆盖 `state_key=''` 且缺 state_key 维度，28 个 shard 的等值查询无索引可用。
@@ -3701,7 +3737,8 @@ BEGIN
         EXECUTE format('DROP INDEX %I.%I', current_schema(), 'idx_events_friend_list');
     END IF;
 END $$;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_events_friend_list ON events(room_id, state_key, origin_server_ts DESC) WHERE event_type = 'm.friends.list';
+-- 同 idx_events_sync_covering：分区表不支持 CONCURRENTLY，新库为空表，直接用普通建索引。
+CREATE INDEX IF NOT EXISTS idx_events_friend_list ON events(room_id, state_key, origin_server_ts DESC) WHERE event_type = 'm.friends.list';
 CREATE INDEX IF NOT EXISTS idx_events_redacts ON events(redacts) WHERE redacts IS NOT NULL;
 
 -- Event relations

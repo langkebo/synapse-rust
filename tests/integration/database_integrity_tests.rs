@@ -505,7 +505,8 @@ mod tests {
         );
 
         // drift 是 schema_health_check 的核心信号，健康 schema 上必须是 0。
-        // 期望值是物理表数：逻辑表 + STO-34b 的 16 个分区子表（LIKE 克隆同样保留它们）。
+        // 期望值是物理表数：逻辑表 + STO-34b 的 32 个分区子表
+        // （room_memberships 16 + events 16；LIKE 克隆同样保留它们）。
         let expected = synapse_storage::baseline_tables::baseline_table_count() as i64
             + synapse_storage::migration_checks::BASELINE_PARTITION_CHILD_TABLES as i64;
         assert_eq!(
@@ -523,7 +524,7 @@ mod tests {
         assert!(sql.contains("MODULUS 16"), "baseline partition modulus changed");
         assert_eq!(
             synapse_storage::migration_checks::BASELINE_PARTITION_CHILD_TABLES,
-            16,
+            32,
             "update BASELINE_PARTITION_CHILD_TABLES when the baseline partition count changes"
         );
     }

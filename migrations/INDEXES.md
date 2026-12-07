@@ -6,6 +6,13 @@
 > 判据与证据见 `docs/audit/DB_REVIEW_2026-09-17.md` §1；防复发守卫见
 > `scripts/check_baseline_consolidation.py` 的 `duplicate_indexes()`。
 
+> **2026-12-07（STO-34b 阶段 2）**：`events` 是 `PARTITION BY HASH (event_id)` 的 16 分区表。
+> 下表中所有 `events` 索引都是**父表索引**，PG 会自动在每个子分区上建同名索引
+> （`events_p0_<idx>` … `events_p15_<idx>`），维护时不要只改父表而漏掉子分区。
+> ⚠️ 分区表不支持 `CREATE INDEX CONCURRENTLY`，因此 `idx_events_sync_covering` /
+> `idx_events_friend_list` 在基线里是普通 `CREATE INDEX`（新库空表，无需并发建）；
+> 存量库由 `scripts/migration/partition_events.sql` 转换，转换期间持有 `ACCESS EXCLUSIVE` 锁。
+
 > 版本: v1.4.0
 > 更新日期: 2026-10-06
 > 数据源: `migrations/00000000_unified_schema_v12.sql`（唯一真相源；
