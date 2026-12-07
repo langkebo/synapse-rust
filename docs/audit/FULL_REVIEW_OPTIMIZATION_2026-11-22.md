@@ -273,11 +273,11 @@ CAS `redirect` / `redirect/callback` 由 `400` 变 `404`，两个 `/versions` �
 |--------|------|------|
 | P2 | 6 个成员 crate 的 lint 继承 | 见 §5；需先处理测试模块里的 `unwrap/expect` 口径 |
 | P2 | `sqlx` sqlite feature 链路 | 若上游发布 `sqlx-sqlite` 使用 `libsqlite3-sys ≥ 0.39` 的版本，可彻底消除 RUSTSEC-2026-0459 的登记（当前 Review-by 2026-12-31） |
-| P2 | `cargo audit` 默认库目录损坏 | 本机 `~/.cargo/advisory-db` 为非 git 目录；建议本地删除后由 `cargo audit` 重新初始化，避免后续同学误以为 audit 不可用 |
-| P3 | `E2EE_INTEROP` 的本地体验 | `CI=true` 环境下未设 `E2EE_INTEROP=1` 会让 3 条 interop 用例失败（设计如此，防静默跳过）；建议在 `TESTING.md` 的本地命令示例里显式带上该变量 |
+| P2 | `cargo audit` 默认库目录损坏 | ✅ 2026-12-07 已本地重建：`~/.cargo/advisory-db` 恢复为 git 工作树，加载 1617 条 advisory，`cargo audit` exit 0 |
+| P3 | `E2EE_INTEROP` 的本地体验 | ✅ 2026-12-07 核对：`TESTING.md` 本地命令示例已显式带 `E2EE_INTEROP=1`，并说明 `CI=true` 下未设会导致 3 条 interop 用例失败 |
 | P3 | 全量测试耗时 | 全量约 9 小时（`TESTING.md`），本地只跑 lib + unit + integration 关键路径；e2e / performance 建议留在 CI |
-| P3 | `deny.toml` 的 Windows 重复版本提示 | `windows-sys` / `windows-targets` 多版本，仅影响 Windows 目标，非本仓库发布面 |
-| P3 | 快照门禁的采集口径 | `probe_responses.py` 能登录时会带 token 重采（38 条鉴权端点由 `401` 变 `200`），与当前的匿名存档不一致；建议增加显式 `--anonymous` 开关固定口径（见 §6.5） |
+| P3 | `deny.toml` 的 Windows 重复版本提示 | ✅ 2026-12-07 已在 `[bans]` 补注释：多版本仅出现在 Windows 目标，`multiple-versions = "warn"` 只告警不阻断，不新增 skip |
+| P3 | 快照门禁的采集口径 | ✅ 2026-12-07 已实现：`probe_responses.py --anonymous` 对 `--record` 与 `--check` 均生效，重采失败提示也改为带 `--anonymous`（见 §6.5） |
 
 ## 8. 后续质量提升建议
 

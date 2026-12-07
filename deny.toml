@@ -55,6 +55,9 @@ ignore = [
 ]
 
 [bans]
+# windows-sys / windows-targets 的多版本并存（0.48 / 0.60 / 0.61 等）只在 Windows
+# 目标图里出现，本仓发布面（Linux/macOS）不会拉入；`multiple-versions = "warn"`
+# 只告警不阻断，故不为其新增 skip（Windows 构建仍会看到告警，属预期，非死配置）。
 multiple-versions = "warn"
 wildcards = "warn"
 highlight = "all"

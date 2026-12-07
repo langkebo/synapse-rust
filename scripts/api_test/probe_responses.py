@@ -14,11 +14,12 @@ Week 2 Task 5 — Probe 活服务器 → 补 response schema 进 OpenAPI
   * `--check`（新鲜度门禁，P4-5）: 不写任何文件；重采**存档里已有**的那批路由并比对
     `status` + 归一化的响应结构（忽略 `required` 这类随样本浮动的字段）。路由响应改了
     而没重采 ⇒ 退出码 1。没有活服务器 / 缺 curl 或 PyYAML ⇒ 打印 `SKIP` 并退出 0
-    （显式跳过，不允许静默通过）。
+    （显式跳过，不允许静默通过）。可与 `--anonymous` 组合，使复检与匿名存档同口径。
   * `--record-only`: 只刷新 `response_schemas.json`，不改写 OpenAPI spec（用于更新
     `--check` 的参照基线）。
-  * `--anonymous`: 不获取用户 token（按匿名请求探测）。适合只验证公开端点，
-    或不想因为探测而在服务器上创建/登录测试用户。
+  * `--anonymous`: 不获取用户 token（按匿名请求探测），采集与 `--check` 均适用。
+    适合只验证公开端点、不想因为探测而在服务器上创建/登录测试用户，或需要与
+    匿名存档保持同一采集口径（带 token 会把鉴权端点从 `401` 变 `200`）。
 
 输出:
   - scripts/api_test/probe_responses.py (主脚本)
@@ -320,11 +321,15 @@ def check_mode() -> int:
         return 0
 
     spec = yaml.safe_load(SPEC_PATH.read_text()) or {}
-    token = (
-        get_user_token(base_url, verify_tls)
-        if base_url == "http://localhost:8008"
-        else None
-    )
+    if "--anonymous" in sys.argv[1:]:
+        print("[probe] --anonymous: 不获取 token，按匿名口径复检")
+        token = None
+    else:
+        token = (
+            get_user_token(base_url, verify_tls)
+            if base_url == "http://localhost:8008"
+            else None
+        )
 
     drift: list[str] = []
     wildcard: list[str] = []
@@ -366,7 +371,9 @@ def check_mode() -> int:
             print(f"  - {line}")
         if len(drift) > 40:
             print(f"  ... 另 {len(drift) - 40} 条")
-        print("[probe] 重采: python3 scripts/api_test/probe_responses.py（需活服务器）")
+        print(
+            "[probe] 重采: python3 scripts/api_test/probe_responses.py --anonymous（需活服务器）"
+        )
         return 1
 
     print(f"[probe] OK: {len(results)} 条路由与 response_schemas.json 一致")
