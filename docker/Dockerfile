@@ -14,7 +14,13 @@ ARG RUST_BUILDER_IMAGE=rust:1.93.0-slim-bookworm@sha256:776861219cd851131c1cec3b
 # 的同一个 ARG；workflow 侧一律通过 `scripts/ci/read_base_image_pins.sh` 读，不得再抄 digest。
 # 2026-10-27 一并升到当前 index（旧 pin 里 libssl3 仍在 3.0.20；`tools` 阶段在构建期
 # `apt-get install libssl3`，实测装到 3.0.22-1~deb12u2，故出货镜像无该 CVE）。
-ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
+# 2026-12-08 升 index（2026-10-20 21:32Z → 2026-11-23 00:00Z，实测为向前升级）：
+# Base Image Scan 报出 4 个可修复 HIGH（apt/libapt-pkg6.0 CVE-2026-109518、
+# libpam* CVE-2025-6020、libzstd1 CVE-2026-124851、zlib1g CVE-2026-85091）。
+# 其中 apt 2.6.1→2.6.2 已随新 index 一并带来；libpam/libzstd1/zlib1g 的修复版
+# （+deb12u3 / +deb12u1 / +deb12u1）尚未进官方镜像，故 `tools` 阶段显式安装这三个
+# 包族（apt-get install 会从 bookworm-security 升级已装包，见下面 RUN 的注释）。
+ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG MIRROR_URL=
 # ============================================================================
 # 出货镜像的 feature 集 —— **单一真相源**
@@ -255,6 +261,21 @@ RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     `# 显式安装以拉取 bookworm-security 的修复版 10.42-1+deb12u2（apt-get install 会升级已装包）.` \
     `# 不用 apt-get upgrade: 会触发 hadolint DL3005.` \
     libpcre2-8-0 \
+    `# 2026-12-08 同法处置 Base Image Scan 的 3 个可修复 HIGH（digest 已升到最新 index，` \
+    `# 但上游镜像仍未重建，这些包在 base 里还是旧版）：` \
+    `#   CVE-2025-6020  libpam*        1.5.2-6+deb12u2 -> +deb12u3` \
+    `#   CVE-2026-124851 libzstd1      1.5.4+dfsg2-5    -> +deb12u1` \
+    `#   CVE-2026-85091 zlib1g         1:1.2.13.dfsg-1  -> +deb12u1` \
+    `# apt/libapt-pkg6.0 的 CVE-2026-109518 已随新 index（2.6.2）修掉，无需显式装。` \
+    `# 全部显式列出而非依赖传递升级，理由同 libpcre2-8-0。` \
+    apt \
+    libapt-pkg6.0 \
+    libpam0g \
+    libpam-modules \
+    libpam-modules-bin \
+    libpam-runtime \
+    libzstd1 \
+    zlib1g \
     && cp -a "/usr/lib/postgresql/${PG_MAJOR}/bin/." /usr/local/bin/ \
     && apt-get purge -y postgresql-client-${PG_MAJOR} postgresql-client-common \
        $(dpkg-query -W -f='${Package}\n' perl 'libperl*' 'perl-modules*' 2>/dev/null || true)

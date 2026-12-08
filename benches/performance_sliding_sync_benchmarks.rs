@@ -767,6 +767,19 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         // Confirm the seed resolved to real rooms before measuring.
         maybe_probe(&rt, &pool, &service, &user_id, &device_id, P95_ROOM_COUNT);
 
+        // 冷启动预热：连接池、查询计划与页缓存的首轮访问比稳态贵数倍（CI 实测
+        // 首轮 p95 17.3ms vs 稳态 ~3ms）。门禁逐条 `[perf]` 样本判、阈值仅 15ms，
+        // 不预热就会把冷启动当成性能回归。预热轮次不计入采样。
+        rt.block_on(async {
+            for _ in 0..10 {
+                if seed_enabled() {
+                    clear_sync_token(&rt, &pool, &user_id, &device_id);
+                }
+                let request = build_initial_sync_request(P95_ROOM_COUNT);
+                let _ = service.sync(&user_id, &device_id, request).await;
+            }
+        });
+
         let mut samples: Vec<f64> = Vec::with_capacity(LATENCY_SAMPLE_SIZE);
 
         b.iter(|| {

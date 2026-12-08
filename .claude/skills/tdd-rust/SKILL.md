@@ -71,7 +71,7 @@ cargo test --features test-utils --test unit -- --test-threads=4
 
 ## 4. Mock 适配器使用规则
 
-预置 Mock 适配器位于各 crate 的 `test_mocks` 模块（见 [执行清单](../../../.trae/documents/TDD落地执行清单.md)）：
+预置 Mock 适配器位于各 crate 的 `test_mocks` 模块（执行清单见本地文档 `.trae/documents/TDD落地执行清单.md`，不入库）：
 
 | Crate | Mock 入口 | 适用场景 |
 |-------|----------|----------|
@@ -204,7 +204,7 @@ insta::with_settings!({
 
 ## 8. 与既有覆盖率目标的衔接
 
-参考 [测试覆盖率提升至 80% 优化方案 v2](../../../.trae/documents/测试覆盖率提升至80%优化方案-v2.md)。本 SKILL 不重复覆盖率统计方法，仅约束新增代码必须 TDD，以保证覆盖率不再回退。新增代码的覆盖率门禁为 **≥80%**（按文件计）。
+参考本地文档 `.trae/documents/测试覆盖率提升至80%优化方案-v2.md`（不入库）。本 SKILL 不重复覆盖率统计方法，仅约束新增代码必须 TDD，以保证覆盖率不再回退。新增代码的覆盖率门禁为 **≥80%**（按文件计）。
 
 ## 9. 参考文档
 
@@ -212,4 +212,4 @@ insta::with_settings!({
 - Mocking 指南：[.claude/skills/tdd/mocking.md](../tdd/mocking.md)
 - 重构模式：[.claude/skills/tdd/refactoring.md](../tdd/refactoring.md)
 - 项目规则：[.trae/rules/project_rules.md](../../../.trae/rules/project_rules.md) 第九节测试规范
-- 执行清单：[.trae/documents/TDD落地执行清单.md](../../../.trae/documents/TDD落地执行清单.md)
+- 执行清单：`.trae/documents/TDD落地执行清单.md`（本地文档，不入库）

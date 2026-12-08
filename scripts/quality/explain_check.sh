@@ -136,13 +136,16 @@ assert_plan "PERF-03 rooms(canonical_alias) trgm" \
 # PERF-04：消息搜索。`jsonb_path_ops` 只服务 `@>`，子串匹配必须走 trgm 表达式索引。
 # 空表下 events 的其它索引（普通 Index Scan）比 trgm 的 Bitmap Heap Scan 便宜，
 # 规划器会先选它们——那是代价差异、不是索引不可用。故这里额外关掉普通/仅索引扫描，
-# 把候选收窄到「顺序扫描 vs 位图索引扫描」，才能证明 `idx_events_content_trgm` 真的可用。
+# 把候选收窄到「顺序扫描 vs 位图索引扫描」，才能证明 trgm 索引真的可用。
 # （BE-12 后 `idx_events_sync_covering` 不再 INCLUDE `content`，本查询也不可能对它
 # 做 Index Only Scan；关掉的开关只是让规划器候选收敛。）
+# STO-34b 后 `events` 是 HASH(room_id) 分区表：父表索引 `idx_events_content_trgm`
+# 会由 PostgreSQL 自动传播为子分区索引 `events_p<N>_content_idx1`，计划里出现的是
+# 后者而非父表名。因此断言同时接受父表索引名与子分区索引名。
 PLAN_EXTRA_SETTINGS=("enable_indexscan = off" "enable_indexonlyscan = off")
 assert_plan "PERF-04 events(content::text) trgm" \
     "SELECT event_id FROM events WHERE content::text ILIKE '%test%'" \
-    "idx_events_content_trgm"
+    "(idx_events_content_trgm|events_p[0-9]+_content_idx1?)"
 
 # PERF-05：成员所在服务器。`user_id LIKE '%:%'` 是前导通配，行集本来就被
 # (room_id, membership) 收窄 ⇒ 断言的是「不再有 LIKE 谓词」而不是「走索引」。

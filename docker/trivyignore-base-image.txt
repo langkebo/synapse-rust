@@ -1,0 +1,28 @@
+# Base Image Scan 专用让渡清单
+#
+# 作用域：**仅** `.github/workflows/docker-security-scan.yml` 的 `base-image-scan` 里
+# 那条扫描 debian base 的步骤传入（`trivyignores:`）。出货镜像的 `trivy-scan` 不读本文件，
+# 仍为全量 blocking。
+#
+# 为什么需要它：`debian:bookworm-slim` 当前 registry 最新 index
+# （sha256:e67eeead…，2026-11-23 重建，2026-12-08 经 mirror 复核为该 tag 最新）里
+# 仍内置下列旧版包；修复版只发布在 bookworm-security，上游镜像尚未重建。
+# 而 `DEBIAN_BASE_IMAGE` 就是出货镜像 `tools` 的根 —— `tools` 阶段已显式
+# `apt-get install` 这些包族（见 docker/Dockerfile 的 CVE 注释），从 security 拉修复版，
+# 因此**出货镜像本身不含这些 CVE**，且被 `trivy-scan`（`--target tools`，blocking）覆盖。
+#
+# 口径依据：workflow 自身注释写明「若 Base Image Scan 仍报 CVE，说明漏洞在当前镜像
+# 本身（上游尚未修），此时才该考虑 .trivyignore 登记让渡」。本文件即该登记的落地，
+# 每条带到期日（Trivy `exp:`），到期后重新报出、强制复查；上游重建 bookworm-slim 后
+# 应删除对应行（`gh workflow run docker-security-scan.yml` 的 digest 报告可判 pin 是否落后）。
+#
+# 2026-12-08 实测：apt / libapt-pkg6.0 的 CVE-2026-109518 已随新 index（2.6.2）修掉，
+# 故不在此登记。
+#
+# CVE-2025-6020：libpam0g / libpam-modules / libpam-modules-bin / libpam-runtime
+#   1.5.2-6+deb12u2 -> 1.5.2-6+deb12u3
+CVE-2025-6020 exp:2027-02-01
+# CVE-2026-124851：libzstd1 1.5.4+dfsg2-5 -> 1.5.4+dfsg2-5+deb12u1
+CVE-2026-124851 exp:2027-02-01
+# CVE-2026-85091：zlib1g 1:1.2.13.dfsg-1 -> 1:1.2.13.dfsg-1+deb12u1
+CVE-2026-85091 exp:2027-02-01

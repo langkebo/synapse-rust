@@ -80,9 +80,14 @@ def jscpd_cmd() -> list[str]:
         return ["npx", "--yes", "jscpd@4.3.0"]
     found = shutil.which("jscpd")
     if found:
-        print("NOTE 未找到 npx，退回本机 jscpd；版本不同可能导致百分比偏移", file=sys.stderr)
+        print(
+            "NOTE 未找到 npx，退回本机 jscpd；版本不同可能导致百分比偏移",
+            file=sys.stderr,
+        )
         return [found]
-    raise SystemExit("FAIL 找不到 jscpd：请安装 Node/npx（推荐）或 `npm i -g jscpd@4.3.0`")
+    raise SystemExit(
+        "FAIL 找不到 jscpd：请安装 Node/npx（推荐）或 `npm i -g jscpd@4.3.0`"
+    )
 
 
 def head_snapshot(dest: Path) -> None:
@@ -118,14 +123,20 @@ def measure() -> tuple[Decimal, int, int]:
                 "json",
                 "--output",
                 str(report),
-                *[str(snapshot / scope) for scope in SCOPES if (snapshot / scope).is_dir()],
+                *[
+                    str(snapshot / scope)
+                    for scope in SCOPES
+                    if (snapshot / scope).is_dir()
+                ],
             ],
             cwd=snapshot,
             capture_output=True,
             text=True,
         )
         if proc.returncode != 0:
-            raise SystemExit(f"FAIL jscpd 运行失败（exit {proc.returncode}）：{proc.stderr[-800:]}")
+            raise SystemExit(
+                f"FAIL jscpd 运行失败（exit {proc.returncode}）：{proc.stderr[-800:]}"
+            )
         payload = json.loads((report / "jscpd-report.json").read_text(encoding="utf-8"))
         total = payload["statistics"]["total"]
         return (
@@ -165,22 +176,34 @@ def main() -> int:
     current, clones, duplicated_lines = measure()
     if args.update:
         write_baseline(current, clones, duplicated_lines)
-        print(f"OK  基线已写入：{BASELINE_KEY}={current}（clones={clones}，{duplicated_lines} 行）")
+        print(
+            f"OK  基线已写入：{BASELINE_KEY}={current}（clones={clones}，{duplicated_lines} 行）"
+        )
         return 0
 
     baseline = read_baseline()
     if baseline is None:
-        print(f"FAIL 缺少基线 {BASELINE.relative_to(ROOT)}：先跑 --update 并随代码一起提交")
+        print(
+            f"FAIL 缺少基线 {BASELINE.relative_to(ROOT)}：先跑 --update 并随代码一起提交"
+        )
         return 1
     if current > baseline:
-        print(f"FAIL 重复率上升：{current} > 基线 {baseline}（clones={clones}，{duplicated_lines} 行）")
+        print(
+            f"FAIL 重复率上升：{current} > 基线 {baseline}（clones={clones}，{duplicated_lines} 行）"
+        )
         print("     要么消除新增克隆，要么在评审中说明为何必须保留（然后 --update）。")
         return 1
     if current < baseline:
-        print(f"FAIL 重复率下降：{current} < 基线 {baseline}（改善须锁定，不许基线悄悄变松）")
-        print("     跑 `python3 scripts/ci/check_duplication_ratchet.py --update` 收紧基线。")
+        print(
+            f"FAIL 重复率下降：{current} < 基线 {baseline}（改善须锁定，不许基线悄悄变松）"
+        )
+        print(
+            "     跑 `python3 scripts/ci/check_duplication_ratchet.py --update` 收紧基线。"
+        )
         return 1
-    print(f"OK  重复率 {current}（基线 {baseline}；clones={clones}，{duplicated_lines} 行）")
+    print(
+        f"OK  重复率 {current}（基线 {baseline}；clones={clones}，{duplicated_lines} 行）"
+    )
     return 0
 
 

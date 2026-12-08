@@ -258,7 +258,9 @@ def main() -> int:
     rc = 0
     for doc, baseline_path in targets:
         if len(targets) > 1:
-            print(f"==> {doc.relative_to(ROOT).as_posix() if doc.is_relative_to(ROOT) else doc}")
+            print(
+                f"==> {doc.relative_to(ROOT).as_posix() if doc.is_relative_to(ROOT) else doc}"
+            )
         rc |= check_one(
             doc.resolve(),
             baseline_path.resolve(),

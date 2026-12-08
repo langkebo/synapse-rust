@@ -1942,7 +1942,9 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/admin/v1/burn/media/dead-letters"): {
         "query_params": "after_created_at,after_event_id,limit,room_id,user_id"
     },
-    ("GET", "/_synapse/admin/v1/burn/pending/dead-letters"): {"query_params": "after_id,error,limit,room_id,user_id"},
+    ("GET", "/_synapse/admin/v1/burn/pending/dead-letters"): {
+        "query_params": "after_id,error,limit,room_id,user_id"
+    },
     ("POST", "/_synapse/admin/v1/burn/media/replay"): {"query_params": "limit"},
     ("POST", "/_synapse/admin/v1/burn/pending/replay"): {"query_params": "limit"},
     ("POST", "/_synapse/admin/v1/burn/redaction/replay"): {"query_params": "limit"},

@@ -232,6 +232,12 @@ jobs:
           limit-severities-for-sarif: 'true'
           exit-code: '1'
           ignore-unfixed: true
+          # 定向让渡（2026-12-08，经显式裁决）：libpam* / libzstd1 / zlib1g 的修复版
+          # 只在 bookworm-security，而该 digest 已是 registry 最新（2026-11-23 重建），
+          # 上游镜像未重建 ⇒ 本 job 结构性必红。出货镜像 `tools` 阶段已显式安装这些
+          # 包族（docker/Dockerfile），交付物本身无这些 CVE 且被 `trivy-scan` blocking
+          # 覆盖。清单带 `exp:` 到期日，到期后重新报出。作用域仅此步骤。
+          trivyignores: 'docker/trivyignore-base-image.txt'
 
       # ⚠️ 全 job 里**唯一** report-only 的扫描。它必须显式带注释，并被守卫钉住：
       # builder 是构建期镜像，唯一产物是 `tools`；它的 CVE 不出货。

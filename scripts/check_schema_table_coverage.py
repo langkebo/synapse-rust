@@ -66,8 +66,13 @@ SQL_TRIGGER_PATTERN = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORE
 # crates immediately reported `dag_walk` (a real recursive CTE in
 # synapse-storage/src/event/dag.rs) as an undefined table. The optional
 # `(col, ...)` group covers `WITH x(a, b) AS (`.
+# `AS MATERIALIZED (` / `AS NOT MATERIALIZED (` (data-modifying CTEs in
+# burn_after_read and the DAG walk) must also be recognised: without the
+# optional `MATERIALIZED` the CTE name leaked through and was reported as an
+# undefined table (`doomed`, `lock`, `referenced`).
 CTE_PATTERN = re.compile(
-    r"(?:WITH(?:\s+RECURSIVE)?|,)\s*([a-z_][a-z0-9_]*)\s*(?:\([^()]*\))?\s*AS\s*\(",
+    r"(?:WITH(?:\s+RECURSIVE)?|,)\s*([a-z_][a-z0-9_]*)\s*(?:\([^()]*\))?\s*AS\s+"
+    r"(?:(?:NOT\s+)?MATERIALIZED\s+)?\(",
     re.IGNORECASE,
 )
 SQL_LINE_COMMENT_PATTERN = re.compile(r"--.*?(?=\n|$)")

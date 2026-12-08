@@ -129,9 +129,7 @@ def main() -> int:
     baseline = read_baseline()
 
     if current > baseline:
-        sys.stderr.write(
-            f"::error::依赖版本分裂组增加了: {current} > {baseline}\n"
-        )
+        sys.stderr.write(f"::error::依赖版本分裂组增加了: {current} > {baseline}\n")
         sys.stderr.write(describe(multi) + "\n\n")
         sys.stderr.write(
             "  政策（BE-21 / DEPENDENCY_UPGRADE_TRACKER.md）：不允许新增版本分裂。\n"

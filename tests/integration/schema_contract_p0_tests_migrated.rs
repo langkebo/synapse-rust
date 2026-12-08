@@ -222,6 +222,10 @@ async fn has_index_named(pool: &sqlx::PgPool, index_name: &str) -> bool {
 ///   * 隔离/库级隔离模式：池 schema 本身就是迁移结果，直接查；
 ///   * 共享模板克隆：改查同一库里的模板 schema（模板 prune 保证只会命中当前基线）。
 ///
+/// 模板 schema 名由 `TEST_DB_TEMPLATE_SCHEMA` 钉住（CI 为 `test_template_ci`，文档
+/// 见 `scripts/ci/prepare_test_db.sh`）：它同样是**用真迁移铸造**的，分区结构完整；
+/// 只认默认族 `test_template_v<rev>_<hex>` 会让 CI 里恒查不到模板。
+///
 /// 存量库（普通表待转换）的验收由 `scripts/migration/verify_*_partitioning.sql`
 /// 负责；这里守的是"基线/模板一定是分区表"。
 async fn assert_hash_partitioned(pool: &sqlx::PgPool, table: &str, expected_parts: i64) {
@@ -245,6 +249,7 @@ async fn assert_hash_partitioned(pool: &sqlx::PgPool, table: &str, expected_part
         .await
         .unwrap_or_else(|error| panic!("Failed to read {table} shape from the pool schema: {error}"))
     } else {
+        let configured_template = synapse_test_utils::configured_test_db_template_schema();
         sqlx::query_as(
             r#"
             SELECT c.relkind::text,
@@ -253,12 +258,17 @@ async fn assert_hash_partitioned(pool: &sqlx::PgPool, table: &str, expected_part
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relname = $1
               AND c.relkind = 'p'
-              AND (n.nspname LIKE 'test_template_v%' OR n.nspname LIKE 'test_isolation_template_%')
-            ORDER BY n.nspname
+              AND (
+                    n.nspname LIKE 'test_template_v%'
+                 OR n.nspname LIKE 'test_isolation_template_%'
+                 OR n.nspname = $2
+              )
+            ORDER BY (n.nspname = $2) DESC, n.nspname
             LIMIT 1
             "#,
         )
         .bind(table)
+        .bind(configured_template)
         .fetch_one(pool)
         .await
         .unwrap_or_else(|_| panic!("STO-34b: no partitioned {table} template found (LIKE clones lose partitioning)"))

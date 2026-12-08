@@ -1,12 +1,14 @@
 # 后端遗留问题与优化方案（2026-12-02 复核版）
 
 > 复核基线：`main@1cdbe2f0`（2026-12-02 契约补登后；上一版基线为 `main@5dd97a6c`）
-> 2026-12-03 复审增量：HEAD `08b0e4622`（工作区 105 项未提交改动）；`PRE-1`/`PRE-2` 出现回归（当日均已关闭）、`PRE-3` 关闭，新增 `N1`~`N4`。完整证据见
-> [`artifacts/backend-review-2026-12-03.md`](../../artifacts/backend-review-2026-12-03.md)。
+> 2026-12-03 复审增量：HEAD `08b0e4622`（工作区 105 项未提交改动）；`PRE-1`/`PRE-2` 出现回归（当日均已关闭）、`PRE-3` 关闭，新增 `N1`~`N4`。完整证据见本地文件 `artifacts/backend-review-2026-12-03.md`（`artifacts/` 不入库）。
 > 2026-12-08 复核增量：`events` / `room_memberships` 已分区（`4f720316f`），`BE-20` 的
 > 「`events` 未分区（`partition_children=0`）」为历史实测；依赖分裂实测收紧至 **25 组**
-> （`duplicate_deps_baseline` = 25）。**CI 仍不可用**（仓库 runner 数 = 0，job 0 步骤即失败），
-> 文中「P0 = 0、P1 = 0」属本地门禁结论，不能等同远端通过。
+> （`duplicate_deps_baseline` = 25）。**CI 可用**：全部 workflow 均为 `runs-on: ubuntu-latest`
+> （GitHub 托管 runner），此前的「仓库 runner 数 = 0」只反映 self-hosted 池为空，与远端执行无关；
+> 2026-12-08 的失败是 7 个具体门禁问题（format / 文档断链 / schema 表覆盖 / EXPLAIN 期望 /
+> schema 契约模板 / perf 判据 / Trivy 基础镜像 CVE），已逐项修复。文中「P0 = 0、P1 = 0」
+> 仍是本地门禁结论，不能等同远端通过。
 > 范围：synapse-rust 全部生产 crate（`synapse-web` / `synapse-services` / `synapse-storage` /
 > `synapse-common` / `synapse-e2ee` / `synapse-federation` / `synapse-cache`）
 > 方法：living audit 对账 + 生产代码扫描 + 门禁实跑 + 关键项逐条读码复核
@@ -90,7 +92,7 @@
 
 ### 3.1 2026-12-03 复审新增（N1~N4）
 
-> 编号沿用复审报告 [`backend-review-2026-12-03.md`](../../artifacts/backend-review-2026-12-03.md) 的 `N1`~`N4`，别名 `BE-26`~`BE-29`；完整现象、影响与验收见该报告 §2。
+> 编号沿用本地复审报告 `artifacts/backend-review-2026-12-03.md` 的 `N1`~`N4`，别名 `BE-26`~`BE-29`；完整现象、影响与验收见该报告 §2。
 
 | ID | 别名 | 级别 | 位置 | 问题 | 建议 / 验收 |
 |----|------|------|------|------|-------------|

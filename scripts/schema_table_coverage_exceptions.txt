@@ -7,3 +7,9 @@
 # background updates
 
 # 已迁移到 V260330_001__MIG-XXX__add_missing_schema_tables.sql
+
+# test-only tables：在测试体内 CREATE TABLE 的临时夹具表，不属于生产基线，永久豁免
+# （partition_clone_tests.rs 用它们验证「克隆分区表」；fk_tests.rs 用它记录批量删除结果）
+unify_part_parent
+unify_part_child
+sto21_delete_batches

@@ -445,7 +445,16 @@ async fn keyset_plan_uses_index(pool: &Arc<sqlx::PgPool>) -> Result<bool, sqlx::
     let plan: Vec<String> = sqlx::query_scalar(&sql).fetch_all(&**pool).await?;
     // Match the index by name so a forward or backward ordered scan both
     // count; `Bitmap Index Scan on ...` intentionally does not match.
-    let ordered_index_scan = plan.iter().any(|line| line.contains("using idx_events_room_ts_stream"));
+    //
+    // STO-34b 之后 `events` 是 HASH 分区表：父索引 `idx_events_room_ts_stream`
+    // 由 PostgreSQL 自动传播为每个子分区的
+    // `events_p<N>_room_id_origin_server_ts_stream_ordering_idx`，计划里出现的是
+    // 后者（与 `scripts/quality/explain_check.sh` 的 PERF-04 同一形态），只认父
+    // 索引名会让门禁在本已走有序索引的计划上恒判红。
+    let ordered_index_scan = plan.iter().any(|line| {
+        line.contains("using idx_events_room_ts_stream")
+            || line.contains("room_id_origin_server_ts_stream_ordering_idx")
+    });
     let needs_sort = plan.iter().any(|line| line.contains("Sort"));
     Ok(ordered_index_scan && !needs_sort)
 }
