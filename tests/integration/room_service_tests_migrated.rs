@@ -48,7 +48,7 @@ async fn create_test_user(pool: &sqlx::PgPool, user_id: &str, username: &str) {
 }
 
 fn create_room_service(pool: &Arc<sqlx::PgPool>, cache: Arc<CacheManager>) -> RoomService {
-    build_room_service(pool, cache, None, false)
+    build_room_service(pool, cache, None, false, None)
 }
 
 fn create_room_service_with_appservice(
@@ -56,7 +56,7 @@ fn create_room_service_with_appservice(
     cache: Arc<CacheManager>,
     app_service_manager: Arc<ApplicationServiceManager>,
 ) -> RoomService {
-    build_room_service(pool, cache, Some(app_service_manager), false)
+    build_room_service(pool, cache, Some(app_service_manager), false, None)
 }
 
 /// The production composition root decorates the event writer with
@@ -66,7 +66,21 @@ fn create_room_service_with_appservice(
 /// `EventStorage`, so a test that must observe the *finalized* ID has to opt in
 /// here — otherwise it silently exercises a write path production never uses.
 fn create_room_service_with_finalizing_writer(pool: &Arc<sqlx::PgPool>, cache: Arc<CacheManager>) -> RoomService {
-    build_room_service(pool, cache, None, true)
+    build_room_service(pool, cache, None, true, None)
+}
+
+/// The production composition root **and** a write pool.
+///
+/// `db_pool: None` forces membership writes down the auto-commit path, which
+/// the graph decorator can resolve itself — and therefore hides the fact that
+/// production (`db_pool: Some`) takes the caller-transaction path, where the
+/// decorator refuses a v3+ write it cannot derive an id for. A test that must
+/// observe the real membership write path has to opt in here.
+fn create_room_service_with_production_membership_writes(
+    pool: &Arc<sqlx::PgPool>,
+    cache: Arc<CacheManager>,
+) -> RoomService {
+    build_room_service(pool, cache, None, true, Some(pool.as_ref().clone()))
 }
 
 fn build_room_service(
@@ -74,6 +88,7 @@ fn build_room_service(
     cache: Arc<CacheManager>,
     app_service_manager: Option<Arc<ApplicationServiceManager>>,
     finalize_event_ids: bool,
+    db_pool: Option<sqlx::PgPool>,
 ) -> RoomService {
     let member_storage = Arc::new(RoomMemberStorage::new(pool, "localhost"));
     let event_storage: Arc<synapse_storage::event::EventStorage> =
@@ -134,7 +149,7 @@ fn build_room_service(
         sticky_event_storage: Arc::new(StickyEventStorage::new(pool.clone())),
         cache,
         key_rotation_storage: None,
-        db_pool: None,
+        db_pool,
         // P2-3: real storage, so the join path's device-list bump is exercised
         // rather than silently skipped by a `None` seam.
         device_list_storage: Some(Arc::new(synapse_storage::device::DeviceStorage::new(pool))),
@@ -335,6 +350,82 @@ async fn test_join_room_success() {
     let members = room_service.membership.get_room_members(room_id, &alice_id).await.unwrap();
     let chunk = members["chunk"].as_array().unwrap();
     assert!(chunk.iter().any(|m| m["state_key"] == bob_id || m["user_id"] == bob_id));
+}
+
+/// Read back the authoritative `m.room.member` row for `user_id` and assert the
+/// DAG graph columns production requires are present.
+async fn assert_member_event_has_graph_metadata(pool: &sqlx::PgPool, room_id: &str, user_id: &str, membership: &str) {
+    let row: (Option<i64>, Option<serde_json::Value>, Option<serde_json::Value>) = sqlx::query_as(
+        r#"
+        SELECT depth, prev_events, auth_events
+        FROM events
+        WHERE room_id = $1
+          AND event_type = 'm.room.member'
+          AND state_key = $2
+          AND content->>'membership' = $3
+        ORDER BY origin_server_ts DESC, stream_ordering DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .bind(membership)
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|e| panic!("no {membership} m.room.member row for {user_id}: {e}"));
+
+    assert!(row.0.unwrap_or(0) > 0, "{membership} event persisted without depth");
+    assert!(
+        row.1.as_ref().and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()),
+        "{membership} event persisted without prev_events"
+    );
+    assert!(
+        row.2.as_ref().and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()),
+        "{membership} event persisted without auth_events"
+    );
+}
+
+/// Regression guard for the production 500: with the real composition
+/// (`db_pool: Some` + `GraphMetadataWriter`) membership writes run inside a
+/// BUS-03 transaction, where the graph decorator refuses a v3+ write it cannot
+/// derive an id for. `db_pool: None` fixtures hid this; this case exercises the
+/// join, leave and moderation paths end-to-end and checks the persisted graph
+/// columns.
+#[tokio::test]
+async fn test_membership_writes_finalize_graph_metadata_on_the_production_transaction_path() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let alice_name = format!("alice_{id}");
+    let bob_id = format!("@bob_{id}:localhost");
+    let bob_name = format!("bob_{id}");
+    let carol_id = format!("@carol_{id}:localhost");
+    let carol_name = format!("carol_{id}");
+    create_test_user(&pool, &alice_id, &alice_name).await;
+    create_test_user(&pool, &bob_id, &bob_name).await;
+    create_test_user(&pool, &carol_id, &carol_name).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service_with_production_membership_writes(&pool, cache);
+
+    let config = CreateRoomConfig { visibility: Some("public".to_string()), ..Default::default() };
+    let room_val = room_service.lifecycle.create_room(&alice_id, config).await.unwrap();
+    let room_id = room_val["room_id"].as_str().unwrap().to_string();
+
+    let join = room_service.membership.join_room(&room_id, &bob_id).await;
+    assert!(join.is_ok(), "production-path join failed: {:?}", join.err());
+    assert_member_event_has_graph_metadata(&pool, &room_id, &bob_id, "join").await;
+
+    let leave = room_service.membership.leave_room(&room_id, &bob_id).await;
+    assert!(leave.is_ok(), "production-path leave failed: {:?}", leave.err());
+    assert_member_event_has_graph_metadata(&pool, &room_id, &bob_id, "leave").await;
+
+    let join_carol = room_service.membership.join_room(&room_id, &carol_id).await;
+    assert!(join_carol.is_ok(), "production-path join for ban target failed: {:?}", join_carol.err());
+    let ban = room_service.membership.ban_user(&room_id, &carol_id, &alice_id, Some("test")).await;
+    assert!(ban.is_ok(), "production-path ban failed: {:?}", ban.err());
+    assert_member_event_has_graph_metadata(&pool, &room_id, &carol_id, "ban").await;
 }
 
 #[tokio::test]

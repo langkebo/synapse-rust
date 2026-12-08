@@ -513,8 +513,7 @@ impl MembershipService {
         self.remove_summary_member_projection(room_id, target, tx.as_mut()).await?;
 
         let event = self
-            .event_writer
-            .create_event(
+            .create_membership_event(
                 CreateEventParams {
                     event_id,
                     room_id: room_id.to_string(),
@@ -527,8 +526,7 @@ impl MembershipService {
                 },
                 tx.as_mut(),
             )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member moderation event", e))?;
+            .await?;
 
         if let Some(tx) = tx {
             tx.commit()

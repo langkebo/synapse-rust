@@ -22,6 +22,7 @@ pub mod service;
 pub use error::MembershipError;
 
 use crate::common::error::{ApiError, ApiResult};
+use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
 use crate::*;
 use serde_json::json;
 
@@ -491,6 +492,87 @@ impl MembershipService {
         }
 
         Ok(member)
+    }
+
+    /// Persist the authoritative `m.room.member` event for a membership
+    /// transition, supplying the DAG graph fields when the caller owns the write
+    /// transaction.
+    ///
+    /// Membership writes are BUS-03 transactions: the member projection, the
+    /// summary row and this event commit together. The `GraphMetadataWriter`
+    /// refuses a v3+ write inside a caller transaction because it cannot derive
+    /// the reference-hash id without the graph fields, so the caller must supply
+    /// them through `EventWriter::create_event_with_pdu`. They are resolved from
+    /// committed room state: the `EventReader` reads the pool, not the caller's
+    /// transaction, so the graph position reflects exactly the state that
+    /// authorises the new event. With no transaction (pool-less test setups) the
+    /// pre-existing auto-commit path is kept, where the decorator resolves the
+    /// fields itself.
+    pub(crate) async fn create_membership_event(
+        &self,
+        params: synapse_storage::CreateEventParams,
+        tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
+    ) -> ApiResult<synapse_storage::RoomEvent> {
+        let Some(tx) = tx else {
+            return self
+                .event_writer
+                .create_event(params, None)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to record membership event", e));
+        };
+
+        let graph = self.resolve_membership_graph_fields(&params).await?;
+        self.event_writer
+            .create_event_with_pdu(params, graph, Some(tx))
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to record membership event with graph metadata", e))
+    }
+
+    /// Resolve `depth` / `prev_events` / `auth_events` for a membership event
+    /// from committed room state.
+    async fn resolve_membership_graph_fields(
+        &self,
+        params: &synapse_storage::CreateEventParams,
+    ) -> ApiResult<synapse_storage::event::PduGraphFields> {
+        let room_version = self
+            .room_storage
+            .get_room_version_only(&params.room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read room version", e))?
+            .ok_or_else(|| ApiError::not_found("Room not found".to_string()))?;
+
+        let prev_events = self
+            .event_reader
+            .get_forward_extremities_in_room(&params.room_id, crate::graph_metadata::FORWARD_EXTREMITY_LIMIT)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get forward extremities", e))?;
+
+        let depth = self
+            .event_reader
+            .calculate_event_depth(&params.room_id, &prev_events)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to calculate event depth", e))?;
+
+        let state_events = self
+            .event_reader
+            .get_state_events(&params.room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get room state", e))?;
+        let auth_state = AuthStateSnapshot::from_state_events(&state_events);
+        let auth_events = select_auth_events(
+            &room_version,
+            &auth_state,
+            &params.event_type,
+            params.state_key.as_deref(),
+            &params.user_id,
+            &params.content,
+        );
+
+        Ok(synapse_storage::event::PduGraphFields {
+            depth: Some(depth),
+            prev_events: Some(prev_events),
+            auth_events: Some(auth_events),
+        })
     }
 }
 

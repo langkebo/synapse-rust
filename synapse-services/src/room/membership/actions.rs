@@ -220,8 +220,7 @@ impl MembershipService {
             }
 
             let join_event = self
-                .event_writer
-                .create_event(
+                .create_membership_event(
                     CreateEventParams {
                         event_id,
                         room_id: room_id.to_string(),
@@ -234,8 +233,7 @@ impl MembershipService {
                     },
                     tx.as_mut(),
                 )
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member join event", e))?;
+                .await?;
 
             if let Some(tx) = tx {
                 tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit join transaction", e))?;
@@ -350,8 +348,7 @@ impl MembershipService {
             self.remove_summary_member_projection(room_id, user_id, tx.as_mut()).await?;
 
             let leave_event = self
-                .event_writer
-                .create_event(
+                .create_membership_event(
                     CreateEventParams {
                         event_id,
                         room_id: room_id.to_string(),
@@ -364,8 +361,7 @@ impl MembershipService {
                     },
                     tx.as_mut(),
                 )
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member leave event", e))?;
+                .await?;
 
             if let Some(tx) = tx {
                 tx.commit()
@@ -637,8 +633,7 @@ impl MembershipService {
         // a failure to persist it rolls the membership change back instead of
         // leaving a forgotten member with no `m.room.member` event.
         let leave_event = self
-            .event_writer
-            .create_event(
+            .create_membership_event(
                 CreateEventParams {
                     event_id,
                     room_id: room_id.to_string(),
@@ -651,8 +646,7 @@ impl MembershipService {
                 },
                 Some(&mut tx),
             )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member leave event", e))?;
+            .await?;
 
         tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit leave+forget transaction", e))?;
 
