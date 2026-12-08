@@ -1,5 +1,5 @@
-/// The `management` module.
 use crate::routes::extractors::MatrixPath;
+/// The `management` module.
 pub mod management;
 use crate::routes::MatrixJson;
 /// The `spaces` module.
