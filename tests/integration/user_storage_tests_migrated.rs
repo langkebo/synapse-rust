@@ -365,13 +365,13 @@ async fn test_delete_user() {
 async fn test_search_users_by_username() {
     let pool = crate::require_test_pool().await;
     if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute(pool.as_ref()).await.is_err() {
-        eprintln!("Skipping test_search_users_by_username: pg_trgm not available");
-        return;
+        super::fail_closed("test_search_users_by_username: pg_trgm extension unavailable; run the schema migrations");
     }
     let has_trgm = sqlx::query("SELECT similarity('test', 'test')").execute(pool.as_ref()).await.is_ok();
     if !has_trgm {
-        eprintln!("Skipping test_search_users_by_username: similarity() not available in search_path");
-        return;
+        super::fail_closed(
+            "test_search_users_by_username: similarity() unavailable in search_path; pg_trgm must be installed",
+        );
     }
     let storage = create_user_storage(&pool);
     let id = unique_id();
@@ -401,13 +401,15 @@ async fn test_search_users_empty_query() {
 async fn test_search_users_excludes_deactivated() {
     let pool = crate::require_test_pool().await;
     if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute(pool.as_ref()).await.is_err() {
-        eprintln!("Skipping test_search_users_excludes_deactivated: pg_trgm not available");
-        return;
+        super::fail_closed(
+            "test_search_users_excludes_deactivated: pg_trgm extension unavailable; run the schema migrations",
+        );
     }
     let has_trgm = sqlx::query("SELECT similarity('test', 'test')").execute(pool.as_ref()).await.is_ok();
     if !has_trgm {
-        eprintln!("Skipping test_search_users_excludes_deactivated: similarity() not available in search_path");
-        return;
+        super::fail_closed(
+            "test_search_users_excludes_deactivated: similarity() unavailable in search_path; pg_trgm must be installed",
+        );
     }
     let storage = create_user_storage(&pool);
     let id = unique_id();

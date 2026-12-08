@@ -69,7 +69,7 @@ async fn setup_fresh_test_app_with_admin() -> Option<(axum::Router, String)> {
 #[tokio::test]
 async fn test_cleanup_api() {
     let Some((app, admin_token)) = setup_fresh_test_app_with_admin().await else {
-        eprintln!("Skipping test because test database is unavailable");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -110,7 +110,7 @@ async fn test_cleanup_api() {
 #[tokio::test]
 async fn test_cleanup_api_unauthorized() {
     let Some(app) = setup_fresh_test_app().await else {
-        eprintln!("Skipping test because test database is unavailable");
+        super::skip_or_fail_without_db();
         return;
     };
 

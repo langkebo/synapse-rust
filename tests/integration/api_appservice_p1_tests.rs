@@ -801,8 +801,10 @@ async fn test_appservice_login_impersonates_exclusive_namespace_user() {
         .unwrap();
     let register_user_response = app.clone().oneshot(register_user).await.unwrap();
     if register_user_response.status() != StatusCode::OK {
-        eprintln!("Skipping AS login test: user registration disabled in this config");
-        return;
+        super::fail_closed(&format!(
+            "AS login test: user registration disabled in this config (register status {})",
+            register_user_response.status()
+        ));
     }
 
     // 3. AS 登录其命名空间内的用户 → 200 + 令牌
@@ -941,8 +943,10 @@ async fn test_appservice_device_management_skips_uia_msc4190() {
         .unwrap();
     let register_user_response = app.clone().oneshot(register_user).await.unwrap();
     if register_user_response.status() != StatusCode::OK {
-        eprintln!("Skipping MSC4190 device management test: user registration disabled in this config");
-        return;
+        super::fail_closed(&format!(
+            "MSC4190 device management test: user registration disabled in this config (register status {})",
+            register_user_response.status()
+        ));
     }
 
     // 3. AS 登录命名空间内的用户，拿到带 appservice_id 的访问令牌
@@ -1138,8 +1142,10 @@ async fn test_appservice_pusher_management_via_login() {
         .unwrap();
     let register_user_response = app.clone().oneshot(register_user).await.unwrap();
     if register_user_response.status() != StatusCode::OK {
-        eprintln!("Skipping AS pusher test: user registration disabled in this config");
-        return;
+        super::fail_closed(&format!(
+            "AS pusher test: user registration disabled in this config (register status {})",
+            register_user_response.status()
+        ));
     }
 
     // 3. AS 登录命名空间内的用户，拿到带 appservice_id 的访问令牌

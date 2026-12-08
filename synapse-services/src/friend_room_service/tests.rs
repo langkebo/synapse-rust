@@ -45,7 +45,7 @@ pub(super) async fn setup_test_pool() -> Option<Arc<sqlx::PgPool>> {
             match crate::test_utils::prepare_shared_test_pool().await {
                 Ok(pool) => Some(pool),
                 Err(error) => {
-                    eprintln!("Skipping friend room service tests because test database is unavailable: {error}");
+                    crate::test_utils::skip_or_fail_without_db("friend room service tests", &error);
                     None
                 }
             }

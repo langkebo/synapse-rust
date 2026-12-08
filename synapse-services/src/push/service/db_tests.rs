@@ -32,6 +32,23 @@ async fn ensure_user(pool: &sqlx::PgPool, user_id: &str) {
     .expect("seeding the users row must succeed");
 }
 
+/// Inserts a minimal `rooms` row. `notifications.room_id` carries
+/// `fk_notifications_room → rooms(room_id)`, so a fixture that records a
+/// room-scoped notification must seed the parent room first or the insert fails
+/// with 23503 (`Key (room_id)=(!…:test) is not present in table "rooms"`).
+/// Mirrors `synapse-storage`'s `db_tests::seed_room`.
+async fn ensure_room(pool: &sqlx::PgPool, room_id: &str) {
+    sqlx::query(
+        "INSERT INTO rooms (room_id, room_version, is_public, creator, created_ts) \
+         VALUES ($1, '12', false, '@push_creator:test.com', $2) ON CONFLICT (room_id) DO NOTHING",
+    )
+    .bind(room_id)
+    .bind(synapse_common::current_timestamp_millis())
+    .execute(pool)
+    .await
+    .expect("seeding the rooms row must succeed");
+}
+
 /// Seeds one global `push_config` row through the storage API — the same path the
 /// admin config endpoint uses, so the fixtures cannot drift from the real schema.
 async fn set_push_config(
@@ -128,6 +145,7 @@ async fn send_notification_records_a_notification_row() {
 
     let user_id = format!("@push_{}:test.com", uuid::Uuid::new_v4());
     ensure_user(&pool, &user_id).await;
+    ensure_room(&pool, "!notif_room:test").await;
     let device_id = "NOTIFDEVICE";
     storage
         .register_device(RegisterDeviceRequest {

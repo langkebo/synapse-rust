@@ -7,6 +7,10 @@
 > **本文件不是最新清单**：最新一轮见 [`FULL_REVIEW_OPTIMIZATION_2026-11-22.md`](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)
 > §7「待跟进事项」；未解决问题总账（living audit）见
 > [`COMPREHENSIVE_AUDIT_2026-10-22.md`](COMPREHENSIVE_AUDIT_2026-10-22.md)。
+>
+> **2026-12-08 复核**：`P2-3` 的两表分区已落地（`4f720316f`，`events` 与
+> `room_memberships` 各 16 个 HASH 分区），归档仍等量级；`P3-2` 引用的
+> `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，当前无门禁、无权威计数。
 
 ## 0. 取证口径
 
@@ -27,9 +31,9 @@
 | **P1-4** | P1 | sticky catch-up 的**服务层零测试** | **已关闭（`67ffd19bc` + 本轮）**：`StickyCatchUpIo` 接缝 + 11 条用例（含跨 destination 轮转公平性） |
 | **P2-1** | P2 | 写转发链路没有两进程 e2e | **断言已加**（脚本 + compose 开关 + `stream_writers` 声明），静态校验通过；**端到端未跑通**（镜像迁移入口，与环境有关） |
 | **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **bench 已就位**：分档 [10,100,1000] + 6 项 `required_state`；基线数字需种子库（见 §4-C1） |
-| **P2-3** | P2 | `events` 未分区、`room_memberships` 无归档（等量级） | **判据已落地**：`events-partition-trigger` 两条告警 + 两个面板（见 §4-C2）；分区本身仍等量级 |
+| **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **分区已关闭（`4f720316f`）**：两表均 `HASH` 16 分区（`partition_children=16`）；**归档仍等量级**（见 §4-C2） |
 | **P3-1** | P3 | 行数棘轮只报不压：`--update` 会把**新文件**直接纳入基线 | **已关闭（`92504e69f`）**：缩小即自动下压、条目消失自动删；`--update` 默认拒绝从未登记的新文件（`--allow-new` 为显式例外） |
-| **P3-2** | P3 | 生产 517 行 `let _ =` / `unwrap_or_default()`（193 文件） | 未解决（登记项） |
+| **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | 未解决（登记项）；原 `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，**当前无门禁、无权威计数** |
 | **P3-3** | P3 | 覆盖率基线存在**两代数字**（608 已过时 / 683 现行） | **已关闭**：`docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` 的 608 已就地标注为"bootstrap 时代、现行 683" |
 
 ## 2. 本轮（同日）已关闭
@@ -223,20 +227,18 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 （CI 的 `benchmark.yml` 才 provision），而 bench 本身不造房间数据 ⇒ 空库跑出来的数字没有意义。
 取数方式：在 CI job 里带 artifact，或本地建迁移后的 `synapse_bench` 并灌 N 房 fixture。
 
-### P2-3 `events` 未分区、`room_memberships` 无归档
+### P2-3 `events` / `room_memberships` 分区与归档
 
-**证据**：`migrations/00000000_unified_schema_v12.sql` 里 `events` 是普通 `CREATE TABLE`；
-全文 `PARTITION` 仅 1 处（注释/待办）；`room_memberships` 为普通表，无归档表或分区。
-**定性**：**等外部条件**（需要真实数据量判断收益）。上游对应做法本轮**未取证**，不写入方案依据。
-**判据已落地（2026-10-30）**：`docker/deploy/prometheus/alerting-rules.yml` 新增
-`events-partition-trigger` 组，两条告警 —— `EventsTablePartitionDue`（warning：`events` 行数 > 1e7
-或体积 > 20 GiB）与 `EventsTablePartitionOverdue`（critical：> 5e7 行或 > 100 GiB），均 `for: 1h`；
-数据源是 postgres_exporter 默认的 `pg_stat_user_tables`（Prometheus 的 `postgres` job 已在抓）。
-面板加在 `docker/deploy/grafana/dashboards/postgresql.json`（行数 / 体积各一个），
-指标名登记进 `scripts/ci/dashboard_metrics_allowlist`。
-**阈值是 provisional**：依据是"单表还进得了 page cache、autovacuum 能在维护窗口内跑完"的量级上限，
-按真实负载校准；**分区本身仍不排期**。
-实测（2026-10-30，dev 库）：`events` = **1,356 行 / 89 MiB**，距 warn 线还有约 4 个数量级。
+**现状（2026-12-08 复核）**：两表**均已分区** —— `4f720316f` 将 `events` 改为
+`HASH(event_id)` 16 分区；`room_memberships` 为 `HASH(room_id)` 16 分区
+（`migrations/00000000_unified_schema_v12.sql` 第 347 / 413 行；新库直接建成分区表，
+存量库分别走 `scripts/migration/partition_{events,room_memberships}.sql`）。
+**仍等量级**：归档/降冷方案未落地，分区只解决单表膨胀与清理粒度。
+**判据（2026-10-30 落地，现仅作保留观察）**：`docker/deploy/prometheus/alerting-rules.yml`
+的 `events-partition-trigger` 组（`EventsTablePartitionDue` / `EventsTablePartitionOverdue`）
+与 `docker/deploy/grafana/dashboards/postgresql.json` 两个面板；分区完成后这两条告警
+不再有"触发分区"的作用，是否保留待评估（未删除，避免与运维面板失联）。
+**历史实测（2026-10-30，dev 库）**：`events` = **1,356 行 / 89 MiB**。
 
 ### P3-1 行数棘轮只报不压
 
@@ -251,11 +253,16 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 判据：抽出 `plan_tightening` / `new_offenders_of` 两个纯函数做 6 条离线断言；真实树上首次运行即自动下压 2 条
 （`container.rs` 769→767、`presence/mod.rs` 1450→1448）；造 601 行临时文件后 `--update` 退出 2 并列出该文件。
 
-### P3-2 生产 517 行静默吞错
+### P3-2 生产路径静默吞错
 
-**证据**：`scripts/ci/check_doc_metrics.py --print` 实测 `SILENT_IGNORES_PROD_LINES=517` / `PROD_FILES=193`。
+**证据（已失效）**：原文引用的 `scripts/ci/check_doc_metrics.py --print` 指标
+`SILENT_IGNORES_PROD_LINES=517` / `PROD_FILES=193` 已在 `1c0f703f5`
+（"移除 state_ts fallback 逃生口并收敛门禁与文档度量"）中删除，脚本内
+`grep SILENT` 零命中 —— 当前**没有**任何门禁或权威计数。
 **定性**：登记项。其中已分档的 DB 吞错应逐个改成 `?` + 上下文；**不设总数配额**
 （设配额会诱导写 `unwrap()` 来"减少计数"）。
+**待办**：若要重新纳入门禁，需先重建度量口径（当前按 `let _ =` / `unwrap_or_default()`
+粗测仍为数百行量级，但口径与旧指标不同，不能直接对比）。
 
 ### P3-3 覆盖率基线两代数字并存
 

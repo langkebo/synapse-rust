@@ -145,15 +145,10 @@ pub async fn get_test_pool_async() -> Result<Arc<Pool<Postgres>>, String> {
 /// Semantics: the first of `INTEGRATION_TESTS_REQUIRED` / `DB_TESTS_REQUIRED`
 /// that is set decides the answer (`1`/`true`/`yes`/`required` ⇒ required;
 /// anything else ⇒ explicitly not required, even under `CI`). When neither is
-/// set, a present `CI` means required.
+/// set, a present `CI` means required. Single implementation lives in
+/// `synapse_common::test_isolation::tests_required`.
 pub(crate) fn integration_tests_required() -> bool {
-    for key in ["INTEGRATION_TESTS_REQUIRED", "DB_TESTS_REQUIRED"] {
-        if let Ok(value) = std::env::var(key) {
-            let value = value.trim().to_ascii_lowercase();
-            return value == "1" || value == "true" || value == "yes" || value == "required";
-        }
-    }
-    std::env::var("CI").is_ok()
+    synapse_common::test_isolation::tests_required()
 }
 
 async fn ensure_test_schema(pool: &PgPool) -> Result<(), String> {

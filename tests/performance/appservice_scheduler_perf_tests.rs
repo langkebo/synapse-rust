@@ -259,8 +259,7 @@ mod tests {
         let pool: Arc<PgPool> = match synapse_test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
             Err(error) => {
-                eprintln!("Skipping appservice statistics load smoke: {}", error);
-                return;
+                crate::fail_closed(&format!("appservice statistics load smoke: isolated schema setup failed: {error}"))
             }
         };
 
@@ -322,10 +321,9 @@ mod tests {
     async fn appservice_scheduler_mixed_backlog_load_smoke() {
         let pool: Arc<PgPool> = match synapse_test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
-            Err(error) => {
-                eprintln!("Skipping appservice scheduler mixed backlog smoke: {}", error);
-                return;
-            }
+            Err(error) => crate::fail_closed(&format!(
+                "appservice scheduler mixed backlog smoke: isolated schema setup failed: {error}"
+            )),
         };
 
         setup_appservice_perf_tables(pool.as_ref()).await;
@@ -588,8 +586,7 @@ mod tests {
         let pool: Arc<PgPool> = match synapse_test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
             // fail-closed：与 `docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` §2 同口径。
-            // 本文件另两条 smoke 仍是 `eprintln!("Skipping …") + return`（它们 `#[ignore]`、手工跑，
-            // 影响面小），本条要进 CI，就必须缺库即 panic。
+            // 本文件其余 smoke 与 `manual_smoke_tests.rs` 的夹具同样缺库即 panic，不再软跳过。
             Err(error) => panic!(
                 "appservice statistics linearity gate: test database unavailable ({error}) — \
                  refusing to skip-as-pass: the gate would look green without measuring anything"

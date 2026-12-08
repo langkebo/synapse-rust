@@ -1035,7 +1035,7 @@ mod join_persistence_failure_tests {
         let pool = match crate::test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
             Err(error) => {
-                eprintln!("Skipping federation join persistence test, test database unavailable: {error}");
+                crate::test_utils::skip_or_fail_without_db("federation join persistence test", &error);
                 return;
             }
         };
@@ -1156,7 +1156,7 @@ mod join_persistence_failure_tests {
         let pool = match crate::test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
             Err(error) => {
-                eprintln!("Skipping make_join validation test, test database unavailable: {error}");
+                crate::test_utils::skip_or_fail_without_db("make_join validation test", &error);
                 return;
             }
         };

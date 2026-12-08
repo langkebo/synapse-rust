@@ -30,7 +30,7 @@ async fn setup_test_app_with_voip() -> Option<(axum::Router, Arc<sqlx::PgPool>)>
 #[tokio::test]
 async fn test_get_rtc_transports_authenticated() {
     let Some((app, _pool)) = setup_test_app_with_voip().await else {
-        eprintln!("Skipping test because test database is unavailable");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -104,7 +104,7 @@ async fn test_get_rtc_transports_authenticated() {
 #[tokio::test]
 async fn test_get_rtc_transports_unauthenticated() {
     let Some((app, _pool)) = setup_test_app_with_voip().await else {
-        eprintln!("Skipping test because test database is unavailable");
+        super::skip_or_fail_without_db();
         return;
     };
 

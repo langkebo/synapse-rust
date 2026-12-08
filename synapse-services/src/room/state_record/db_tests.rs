@@ -11,7 +11,7 @@ pub(super) async fn test_pool() -> Option<Arc<sqlx::PgPool>> {
     match crate::test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => Some(pool),
         Err(error) => {
-            eprintln!("Skipping state-record test, test database unavailable: {error}");
+            crate::test_utils::skip_or_fail_without_db("state-record test", &error);
             None
         }
     }

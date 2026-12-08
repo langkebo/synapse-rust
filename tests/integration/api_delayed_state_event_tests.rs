@@ -108,7 +108,7 @@ async fn persisted_delay_ms(pool: &sqlx::PgPool, delay_id: i64) -> i64 {
 #[tokio::test]
 async fn test_delayed_state_event_empty_key_round_trips() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -147,7 +147,7 @@ async fn test_delayed_state_event_empty_key_round_trips() {
 #[tokio::test]
 async fn test_delayed_state_event_explicit_state_key_round_trips() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -178,7 +178,7 @@ async fn test_delayed_state_event_explicit_state_key_round_trips() {
 #[tokio::test]
 async fn test_delayed_state_event_send_route_computes_empty_state_key() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -210,7 +210,7 @@ async fn test_delayed_state_event_send_route_computes_empty_state_key() {
 #[tokio::test]
 async fn test_delayed_state_event_rejects_invalid_delay() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -236,7 +236,7 @@ async fn test_delayed_state_event_rejects_invalid_delay() {
 #[tokio::test]
 async fn test_query_delay_schedules_a_state_event() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -270,7 +270,7 @@ async fn test_query_delay_schedules_a_state_event() {
 #[tokio::test]
 async fn test_query_delay_schedules_a_message_event() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -303,7 +303,7 @@ async fn test_query_delay_schedules_a_message_event() {
 #[tokio::test]
 async fn test_query_delay_wins_over_the_legacy_body_field() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -333,7 +333,7 @@ async fn test_query_delay_wins_over_the_legacy_body_field() {
 #[tokio::test]
 async fn test_query_delay_is_validated() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -371,7 +371,7 @@ async fn test_query_delay_is_validated() {
 #[tokio::test]
 async fn test_absent_delay_hint_still_sends_immediately() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -405,7 +405,7 @@ async fn test_absent_delay_hint_still_sends_immediately() {
 #[tokio::test]
 async fn test_delayed_membership_write_is_authorized_before_scheduling() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 

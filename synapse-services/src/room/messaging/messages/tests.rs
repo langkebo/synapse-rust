@@ -142,7 +142,7 @@ mod txn_dedup_compensation_tests {
         let pool = match crate::test_utils::prepare_isolated_test_pool().await {
             Ok(pool) => pool,
             Err(error) => {
-                eprintln!("Skipping txn dedup compensation test, test database unavailable: {error}");
+                crate::test_utils::skip_or_fail_without_db("txn dedup compensation test", &error);
                 return;
             }
         };

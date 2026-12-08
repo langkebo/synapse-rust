@@ -37,10 +37,7 @@ fn with_local_connect_info(mut request: hyper::Request<axum::body::Body>) -> hyp
 async fn setup_test_app() -> Option<axum::Router> {
     let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
-        Err(error) => {
-            eprintln!("Skipping performance manual tests: isolated schema setup failed: {}", error);
-            return None;
-        }
+        Err(error) => crate::fail_closed(&format!("isolated schema setup failed: {error}")),
     };
 
     let container = ServiceContainer::new_test_with_pool(pool).await;
@@ -435,10 +432,7 @@ impl synapse_services::module_service::ThirdPartyRule for PermissivePerfRule {
 async fn setup_test_app_with_gate() -> Option<(axum::Router, Arc<synapse_services::module_service::ModuleService>)> {
     let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
-        Err(error) => {
-            eprintln!("Skipping performance manual tests: isolated schema setup failed: {}", error);
-            return None;
-        }
+        Err(error) => crate::fail_closed(&format!("isolated schema setup failed: {error}")),
     };
 
     let container = ServiceContainer::new_test_with_pool(pool).await;

@@ -292,7 +292,7 @@ async fn send_beacon_with_ts_from_ip(
 #[tokio::test]
 async fn test_beacon_info_and_beacon_events_are_indexed() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -329,7 +329,7 @@ async fn test_beacon_info_and_beacon_events_are_indexed() {
 #[tokio::test]
 async fn test_beacon_location_is_rate_limited_to_1hz_per_beacon() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -353,7 +353,7 @@ async fn test_beacon_location_is_rate_limited_to_1hz_per_beacon() {
 #[tokio::test]
 async fn test_beacon_location_applies_sender_room_quota() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -378,7 +378,7 @@ async fn test_beacon_location_applies_sender_room_quota() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_beacon_location_applies_room_backpressure_token_bucket() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -529,7 +529,7 @@ async fn test_beacon_location_applies_room_backpressure_token_bucket() {
 #[tokio::test]
 async fn test_beacon_info_state_key_must_match_sender() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -584,7 +584,7 @@ async fn test_beacon_info_state_key_must_match_sender() {
 #[tokio::test]
 async fn test_beacon_location_rejected_when_beacon_is_not_live() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -605,7 +605,7 @@ async fn test_beacon_location_rejected_when_beacon_is_not_live() {
 #[tokio::test]
 async fn test_beacon_location_rejected_when_beacon_has_expired() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -626,7 +626,7 @@ async fn test_beacon_location_rejected_when_beacon_has_expired() {
 #[tokio::test]
 async fn test_beacon_lifecycle_stop_and_restart_rotates_active_beacon() {
     let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
@@ -654,7 +654,7 @@ async fn test_beacon_lifecycle_stop_and_restart_rotates_active_beacon() {
 #[tokio::test]
 async fn test_location_behavior_in_e2ee_room_uses_metadata_only() {
     let Some((app, pool)) = setup_test_app_with_pool().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 

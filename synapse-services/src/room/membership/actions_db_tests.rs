@@ -84,7 +84,7 @@ async fn join_rolls_back_membership_when_state_event_write_fails() {
     let pool = match crate::test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
         Err(error) => {
-            eprintln!("Skipping join atomicity test, test database unavailable: {error}");
+            crate::test_utils::skip_or_fail_without_db("join atomicity test", &error);
             return;
         }
     };
@@ -166,7 +166,7 @@ async fn leave_rolls_back_membership_when_state_event_write_fails() {
     let pool = match crate::test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
         Err(error) => {
-            eprintln!("Skipping leave atomicity test, test database unavailable: {error}");
+            crate::test_utils::skip_or_fail_without_db("leave atomicity test", &error);
             return;
         }
     };

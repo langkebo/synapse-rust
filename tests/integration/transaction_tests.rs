@@ -214,13 +214,12 @@ async fn register_user(app: &axum::Router, username: &str) -> Option<String> {
 #[tokio::test]
 async fn test_trusted_private_chat_transaction() {
     let Some(app) = setup_test_app().await else {
-        eprintln!("Skipping test: database not available");
+        super::skip_or_fail_without_db();
         return;
     };
 
     let Some(alice_token) = register_user(&app, &format!("alice_tx_{}", rand::random::<u32>())).await else {
-        eprintln!("Skipping test: failed to register alice");
-        return;
+        super::fail_closed("failed to register alice: register_user returned non-OK and no access_token");
     };
 
     let request = Request::builder()

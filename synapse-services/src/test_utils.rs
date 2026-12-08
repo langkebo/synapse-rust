@@ -10,33 +10,19 @@ use tokio::sync::{Mutex as TokioMutex, Semaphore};
 
 /// Process-wide cache of the resolved test database URL.
 ///
-/// Mirrors `synapse_storage::test_utils::RESOLVED_TEST_DB_URL`. Each isolated
-/// test pool previously re-probed every candidate URL (building and dropping a
-/// probe `PgPool` each time); under `--workspace --lib --test-threads=N` with
-/// thousands of DB-backed tests this connection churn collides with the
-/// server's connection limit and surfaces as spurious `PoolTimedOut`
-/// ("Operation timed out", P0-1 gate drift,
-/// docs/audit/AUDIT_SUMMARY_2026-09-12.md). Resolving once per process and
-/// reusing the URL cuts that churn to a single probe.
+/// Mirrors `synapse_storage::test_utils::RESOLVED_TEST_DB_URL`; resolving once per
+/// process instead of per pool avoids `PoolTimedOut` under mass DB tests
+/// (P0-1 gate drift, docs/audit/AUDIT_SUMMARY_2026-09-12.md).
 static RESOLVED_TEST_DB_URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
 // ============================================================================
 // Schema lifecycle
 // ============================================================================
 //
-// This module used to keep its own `PENDING_SCHEMA_DROPS` registry plus a
-// sweep invoked on each pool acquisition — a fork of the root crate's design
-// that, like every other copy, could never guarantee reclamation under
-// nextest's one-process-per-test model (the sweep only ran on the *next*
-// acquisition, which never happens in the process that created the schema).
-// That is how the local test database reached 23,662 leftover schemas
-// (docs/audit/P5_test_schema_accumulation_2026-09-12.md).
-//
-// Cleanup is now delegated to the shared engine in
-// `synapse_common::test_schema_guard`: the janitor watches each pool's weak
-// reference and drops the schema as soon as the last `Arc<PgPool>` is
-// released, with a process-exit join as the deterministic backstop. The
-// local `Weak`/registry/sweep machinery is gone.
+// Cleanup is delegated to `synapse_common::test_schema_guard` (janitor on the
+// pool's weak ref + process-exit join); the former local registry/sweep could
+// never reclaim under nextest's one-process-per-test model and accumulated
+// 23,662 schemas (docs/audit/P5_test_schema_accumulation_2026-09-12.md).
 
 /// Register an arbitrary test schema for drop-on-release.
 ///
@@ -223,6 +209,19 @@ pub fn configured_test_db_template_schema() -> Option<String> {
 /// already defines, so it was deleted as a no-op.
 fn isolated_baseline_sql() -> &'static str {
     include_str!("../../migrations/00000000_unified_schema_v12.sql")
+}
+
+/// 数据库不可用时的统一处置：要求跑库测试的环境下 fail-closed，否则显式跳过。
+///
+/// 判据走 [`synapse_common::test_isolation::tests_required`]；`eprintln!`+`return`
+/// 会让缺库的 CI 跑成假绿，故仅在本地非强制时跳过。`tests_required()` 为真且数据库
+/// 不可用时会 panic（仅 `cfg(test)` / `test-utils` 下编译）。
+#[allow(clippy::panic)]
+pub fn skip_or_fail_without_db(context: &str, error: &str) {
+    if synapse_common::test_isolation::tests_required() {
+        panic!("{context}: test database is unavailable but DB tests are required: {error}");
+    }
+    eprintln!("Skipping {context}, test database unavailable: {error}");
 }
 
 /// See [`prepare_isolated_test_pool`].

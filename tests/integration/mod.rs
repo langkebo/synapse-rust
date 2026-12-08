@@ -250,6 +250,15 @@ pub(crate) fn skip_or_fail_without_db() {
     );
 }
 
+/// Fail closed when a fixture precondition (schema extension, registration, …)
+/// is unavailable for a reason other than "no database at all".
+///
+/// Same contract as [`skip_or_fail_without_db`]: a test that cannot run must
+/// fail, not print `Skipping …` and return `ok`.
+pub(crate) fn fail_closed(reason: &str) -> ! {
+    panic!("refusing to skip-as-pass: {reason}");
+}
+
 fn integration_test_setup_timeout() -> Duration {
     let default_secs = if integration_tests_required() { 600 } else { 120 };
     let minimum_secs = synapse_test_utils::configured_test_db_init_timeout().as_secs().saturating_add(60);

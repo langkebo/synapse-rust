@@ -486,10 +486,7 @@ async fn signed_pdu_fixture(
     let isolated = match IsolatedTestPool::new(BASELINE_SQL).await {
         Ok(isolated) => isolated,
         Err(error) => {
-            eprintln!(
-                "Skipping federation signature round-trip test because the test database is unavailable: {error}"
-            );
-            return None;
+            super::fail_closed(&format!("federation signature round-trip fixture: test database unavailable: {error}"))
         }
     };
     let pool = isolated.pool();

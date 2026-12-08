@@ -1984,6 +1984,24 @@ pub fn test_db_fallback_allowed() -> bool {
     std::env::var_os("CI").is_none()
 }
 
+/// True when a missing test database must fail the test instead of skipping it.
+///
+/// A CI job that skips every DB-backed test still reports success with zero
+/// coverage, so "skip on no database" is only acceptable on a developer machine.
+/// Semantics: the first of `INTEGRATION_TESTS_REQUIRED` / `DB_TESTS_REQUIRED`
+/// that is set decides (`1`/`true`/`yes`/`required` ⇒ required; anything else ⇒
+/// explicitly not required, even under `CI`). When neither is set, a present
+/// `CI` means required.
+pub fn tests_required() -> bool {
+    for key in ["INTEGRATION_TESTS_REQUIRED", "DB_TESTS_REQUIRED"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim().to_ascii_lowercase();
+            return value == "1" || value == "true" || value == "yes" || value == "required";
+        }
+    }
+    std::env::var("CI").is_ok()
+}
+
 /// Cheap synchronous reachability probe for a Postgres URL's host:port.
 fn tcp_reachable(url: &str) -> bool {
     let Some(authority) = url.split("://").nth(1).and_then(|rest| rest.split('/').next()) else {
