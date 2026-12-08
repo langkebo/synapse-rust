@@ -1,5 +1,8 @@
 # CI 口径的 profile。⚠️ `ci.yml` 自己**不用**它：每个 nextest 步骤都在默认
 # profile 上用命令行旗标表达同一批设置（`--test-threads 4`、`--no-fail-fast`）。
+# 唯一例外是 `Run library unit tests (--workspace --lib)`：它在 DB 用例上要克隆
+# `TEST_DB_TEMPLATE_SCHEMA`，4 路并发会把 PG 共享锁表打满（`out of shared memory`），
+# 因此 CI 里该步骤用 `--test-threads 2`（理由见 ci.yml 该步骤注释）。
 # 本 profile 服务的是本地 `--profile ci`（AGENTS.md / TESTING.md 推荐的集成测试
 # 命令），所以这里的值必须等于 `ci.yml` 的值，否则本地复刻与 CI 结论不同 ——
 # 曾经写 `test-threads = 12` / `retries = 2`，正是两处漂移（sweep A13）：

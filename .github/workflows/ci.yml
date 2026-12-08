@@ -799,8 +799,16 @@ jobs:
         # 必须独占机器；它们由下方 "Run latency benchmarks serially" 车道
         # 以 `--test-threads 1` 真跑（`#[serial]` 在 nextest 下**不生效**：
         # serial_test 未开 file_locks，每个测试一个进程 ⇒ 进程内互斥形同虚设）。
+        #
+        # `--test-threads 2`（而非其它步骤的 4）是数据库容量约束，不是提速旋钮：
+        # 每个 DB 用例都会克隆 `TEST_DB_TEMPLATE_SCHEMA` 建独立 schema，4 路并发
+        # 同时克隆会打爆 PG 的锁表，报 `out of shared memory /
+        # max_locks_per_transaction`。实测 run 48013065821：33 次该错误，且两个
+        # toolchain 各自失败的用例不同（`admin_federation::db_tests::…` 与
+        # `account_data::db_tests::…`）—— 随机而非确定性，正是锁表被打满的特征。
+        # 本步骤不设 `NEXTEST_RETRIES`（见上），所以这里只能降并发，不能靠重跑掩盖。
         run: >-
-          cargo nextest run --workspace --lib --all-features --locked --test-threads 4
+          cargo nextest run --workspace --lib --all-features --locked --test-threads 2
           -E 'not test(/friend_room_service::tests::bench_friend_list_/)'
 
       # 绝对延迟断言车道：`--test-threads 1` 是本仓库唯一能真正串行 nextest
