@@ -455,7 +455,18 @@ async fn keyset_plan_uses_index(pool: &Arc<sqlx::PgPool>) -> Result<bool, sqlx::
         line.contains("using idx_events_room_ts_stream")
             || line.contains("room_id_origin_server_ts_stream_ordering_idx")
     });
-    let needs_sort = plan.iter().any(|line| line.contains("Sort"));
+    // 只认真正的 `Sort` / `Incremental Sort` **节点**（`->  Sort  (cost=…)`）。
+    // 不能再用 `line.contains("Sort")`：HASH 分区化后父表的计划是
+    // `Merge Append` + 一行属性 `Sort Key: events.origin_server_ts DESC, …`，
+    // 这一行不含 `Sort` 节点（排序由各子分区索引扫描 + merge 提供），
+    // 子串匹配会把健康计划误判成"需要额外排序"。
+    let needs_sort = plan.iter().any(|line| {
+        if !line.contains("(cost=") {
+            return false;
+        }
+        let node = line.trim_start().strip_prefix("->").unwrap_or(line.trim_start()).trim_start();
+        node.starts_with("Sort") || node.starts_with("Incremental Sort")
+    });
     Ok(ordered_index_scan && !needs_sort)
 }
 

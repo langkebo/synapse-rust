@@ -1595,7 +1595,10 @@ jobs:
           # `set -o pipefail` keeps the reported status the command's own.
           set -o pipefail
           mkdir -p artifacts
-          cargo install cargo-outdated --locked
+          # 钉住 0.19：cargo-outdated 0.20.0 的 rust-version 是 1.98，而本仓工具链
+          # 固定 1.93.0 ⇒ 装不上、报告永远为空（2026-12-08 run 47969923918 实测
+          # `cannot install package cargo-outdated 0.20.0, it requires rustc 1.98.0`）。
+          cargo install cargo-outdated --version '^0.19' --locked
           echo "=== Outdated dependencies (focus: crypto) ==="
           cargo outdated --root-deps-only 2>&1 | tee artifacts/outdated-deps.txt
           echo ""

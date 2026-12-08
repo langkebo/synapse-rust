@@ -216,7 +216,7 @@ fn isolated_baseline_sql() -> &'static str {
 /// 判据走 [`synapse_common::test_isolation::tests_required`]；`eprintln!`+`return`
 /// 会让缺库的 CI 跑成假绿，故仅在本地非强制时跳过。`tests_required()` 为真且数据库
 /// 不可用时会 panic（仅 `cfg(test)` / `test-utils` 下编译）。
-#[allow(clippy::panic)]
+#[allow(clippy::panic, reason = "fail-closed 契约：DB 测试被要求时缺库必须立即终止，返回/打印会让 CI 假绿")]
 pub fn skip_or_fail_without_db(context: &str, error: &str) {
     if synapse_common::test_isolation::tests_required() {
         panic!("{context}: test database is unavailable but DB tests are required: {error}");

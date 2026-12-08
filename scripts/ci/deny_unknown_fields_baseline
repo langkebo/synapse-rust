@@ -2,19 +2,22 @@
 # 生成/收紧：python3 scripts/ci/check_deny_unknown_fields_ratchet.py --update
 # 口径：容器级 `#[serde(… deny_unknown_fields …)]` 属性算 1 个站点；
 #       已剥离注释与字符串；扫描 9 个生产源码根（不含 tests/、benches/）。
-# 实测：177 个站点 / 57 个文件。
+# 实测：180 个站点 / 59 个文件。
 # 格式：<count> <path>
+# 2026-12-08 复核 `admin/room/types.rs` 8 -> 7：不是守卫被丢，而是整个请求体被删 ——
+#   `59ab71eea`（清理零引用 pub API）移除零引用 `CascadeRedactRequest`（原 MSC3912 预留），
+#   连带其 `#[serde(deny_unknown_fields)]`。全仓站点 177 -> 180 仍为净增，门禁目标不变。
 
 11 synapse-web/src/routes/module.rs
 9 synapse-web/src/routes/worker.rs
 8 synapse-web/src/routes/admin/federation.rs
-8 synapse-web/src/routes/admin/room/types.rs
 8 synapse-web/src/routes/friend_room.rs
 8 synapse-web/src/routes/space/types.rs
+7 synapse-web/src/routes/admin/notification.rs
 7 synapse-web/src/routes/admin/room/management.rs
+7 synapse-web/src/routes/admin/room/types.rs
 7 synapse-web/src/routes/admin/user.rs
 7 synapse-web/src/routes/saml.rs
-6 synapse-web/src/routes/admin/notification.rs
 5 synapse-web/src/routes/app_service.rs
 5 synapse-web/src/routes/event_report.rs
 5 synapse-web/src/routes/push_notification.rs
@@ -27,6 +30,7 @@
 3 synapse-web/src/routes/admin/token.rs
 3 synapse-web/src/routes/handlers/room/events/translate.rs
 3 synapse-web/src/routes/handlers/thread.rs
+3 synapse-web/src/routes/saml_admin.rs
 2 synapse-common/src/config/mod.rs
 2 synapse-services/src/one_time_invite_service.rs
 2 synapse-web/src/routes/admin/audit.rs

@@ -151,6 +151,12 @@ SLIDING_SYNC_REQUIRE="p95_p99" \
 # Extract lines like:
 #   [perf] sliding_sync rooms=100 manual_p95_ms=12.34 manual_p99_ms=15.67 service_p95_ms=12.50 threshold_ms=5000
 #   `rooms=` 是分档键 —— 缺了它就只能回退到 threshold_ms（5000ms），等于没有分档。
+#
+# 每条行都是**装满 50 个样本的窗口**的 p95（bench 只在
+# `samples.len() == LATENCY_SAMPLE_SIZE` 时上报）。原因：criterion 会把 bench
+# 闭包按样本重复调用（预热阶段 iters=1,2,4,8,… 翻倍），一步窗口的"p95"就是
+# 那唯一一次调用的耗时 —— 一次抖动直接变成 p95。2026-12-08 run 47969923754
+# 的 31.16ms / 232.03ms 两条 BREACH 就是这类一步窗口，不是回归。
 PERF_LINES=$(grep -E '^\[perf\] sliding_sync' "$BENCH_LOG" || true)
 
 if [ -z "$PERF_LINES" ]; then

@@ -309,6 +309,44 @@ def _plain_mod_decls(path: Path) -> list[str]:
     return PLAIN_MOD_DECL_RE.findall("\n".join(strip_code(text)))
 
 
+# 单行 `mod x;`（可带 `pub` / `pub(crate)`）；内联 `mod x {` 不匹配（无 `;`）。
+_PLAIN_MOD_LINE_RE = re.compile(
+    r"(?:^|\s)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+)
+
+
+def _module_base_dir(path: Path) -> Path:
+    """`mod x;` 的基准目录：crate 根取同目录，普通文件取同名目录（Rust 2018）。"""
+    if path.stem in _CRATE_ROOT_STEMS:
+        return path.parent
+    return path.with_suffix("")
+
+
+def _collect_inline_block_mods(
+    path: Path, code_lines: list[str], gated: set[Path]
+) -> None:
+    """把**内联 `#[cfg(test)]` 块**里的普通 `mod x;` 递归归入 test 区。
+
+    `#[cfg(test)] mod tests { mod partition_clone_tests; }`：属性修饰的是整块，
+    块内 `mod x;` 不会命中 `TEST_MOD_DECL_RE`（属性与它隔了 `mod tests {`）。
+    基准目录与内联模块链按 Rust 参考拼出：`foo.rs` → `foo/tests/x.rs`，
+    `mod.rs`/`lib.rs`/`main.rs` → `tests/x.rs`。
+    """
+    chain = enclosing_inline_modules(code_lines)
+    base = _module_base_dir(path)
+    for idx, (line, in_test) in enumerate(iter_region_lines(code_lines)):
+        if not in_test:
+            continue
+        for name in _PLAIN_MOD_LINE_RE.findall(line):
+            names = chain[idx] if idx < len(chain) else ()
+            for candidate in (
+                base.joinpath(*names, f"{name}.rs"),
+                base.joinpath(*names, name, "mod.rs"),
+            ):
+                if candidate.is_file():
+                    gated.add(candidate.resolve())
+
+
 def _collect_gated_from(path: Path, gated: set[Path]) -> None:
     text = path.read_text(encoding="utf-8", errors="ignore")
     if "cfg(" not in text or "mod " not in text:
@@ -319,6 +357,14 @@ def _collect_gated_from(path: Path, gated: set[Path]) -> None:
         for candidate in _submodule_candidates(path, name):
             if candidate.is_file():
                 gated.add(candidate.resolve())
+
+    # 布局 ⑤：`#[cfg(test)]` 修饰的是**内联模块块**，普通 `mod x;` 在块内。
+    # `#[cfg(test)] mod tests { mod partition_clone_tests; }` 这种形态里，属性与
+    # `mod x;` 之间隔了 `mod tests {`，`TEST_MOD_DECL_RE` 匹配不到；但整块都在
+    # test 区（`iter_region_lines` 按花括号判定），块内的文件模块必须递归归入，
+    # 否则 `synapse-common/src/test_isolation/tests/partition_clone_tests.rs`
+    # 的 10 处测试 SQL 被算进生产区（2026-12-08 修复：生产 65 → 55）。
+    _collect_inline_block_mods(path, code_lines, gated)
 
     # 布局 ③：`#[path = "…"] mod x;` —— 文件名由属性显式给出，推不出来。
     # 2026-10-28 补：拆文件时（`test_isolation.rs` 的 prune 回归挪到

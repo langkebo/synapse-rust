@@ -4040,3 +4040,32 @@ BASELINE_DYNAMIC_PRODUCTION=55
 BASELINE_DYNAMIC_TEST_INFRA=919
 BASELINE_STATIC=1499
 BASELINE_DYNAMIC=974
+
+# ── 2026-12-08 普查口径修复（内联 `#[cfg(test)]` 块内的 `mod x;`）────────────────
+# `scripts/ci/sqlx_query_census.py` 的 `collect_test_gated_files` 此前只解析
+# 「`#[cfg(test)]` 紧邻 `mod x;`」的文件模块声明，漏掉**属性修饰内联块**的形态：
+#   #[cfg(test)]
+#   mod tests { mod partition_clone_tests; }
+# 于是 `synapse-common/src/test_isolation/tests/partition_clone_tests.rs` 整份被算进
+# 生产区 ⇒ 生产虚高 10、测试虚低 10。本次给 census 补上该形态（按 Rust 参考拼
+# 基准目录 + 内联模块链：`foo.rs` → `foo/tests/x.rs`，crate 根 → `tests/x.rs`）。
+#   ⇒ production 65 -> **55**（回落到基线；这 10 处不是新增债务，是分区错位）。
+#   ⇒ test 919 -> **924**：其中 +1 是**既有漂移**（干净 worktree 实测 `0da3ebe0a`
+#     已是 920，登记值少 1），净 +4 为本轮新增测试夹具：
+#       · `test_isolation/tests/partition_clone_tests.rs` +10 / `test_isolation.rs` −2
+#         （`1c0f703f5`：隔离用例外置并新增分区克隆回归）；
+#       · `synapse-storage/src/pruning/db_tests.rs` +3 净增（`5a94993d4` 越界文件拆分）；
+#       · `room/db_tests/receipt_tests.rs` +1 净增（同批拆分）；
+#       · `sliding_sync/db_tests/token_sync_and_account_data.rs` +2；
+#       · `synapse-services/src/push/service/db_tests.rs` +1（`cba09a245` 补 rooms 父行）；
+#       · `synapse-storage/src/captcha.rs` −11（`ab0a88981` 验证码用例改为原子消费/哈希断言）。
+#     全部是 `#[cfg(test)]` 夹具（`query!` 家族在测试区会进 `cargo sqlx prepare
+#     --all-targets` 的编译单元，SQLX_OFFLINE 下必然 E0432），按实测入账。
+#   ⇒ static 1499 -> **1498**（−1）：`1c0f703f5` 删除 `state_ts` fallback 逃生口，
+#     连带删除 `derive_state_event` 里的 `query_as!`。属**代码删除**，不是静态化回退；
+#     static 是「不得减少」的下限，故按实测收紧。
+#   收紧方向不变：生产动态 SQL 仍应逐步静态化；测试区新增夹具须在本文件登记来源。
+BASELINE_DYNAMIC_PRODUCTION=55
+BASELINE_DYNAMIC_TEST_INFRA=924
+BASELINE_STATIC=1498
+BASELINE_DYNAMIC=979

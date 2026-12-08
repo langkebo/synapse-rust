@@ -67,6 +67,10 @@ const SYNC_ROOM_COUNTS: [usize; 3] = [10, 100, 1000];
 const P95_ROOM_COUNT: usize = 100;
 
 /// Number of iterations used by the manual p95/p99 latency collector.
+///
+/// 一个窗口必须收满这么多样本才上报（见 `benchmark_sync_p95_p99_latency`）：
+/// criterion 会把 bench 闭包按样本重复调用，预热阶段 iters 从 1 开始翻倍，
+/// 未收满的窗口只有个位数样本，其 p95 没有统计意义。
 const LATENCY_SAMPLE_SIZE: usize = 50;
 
 // ---------------------------------------------------------------------------
@@ -796,15 +800,24 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
             black_box(elapsed_ms);
         });
 
-        samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let p95 = percentile(&samples, 95.0);
-        let p99 = percentile(&samples, 99.0);
-        let threshold = service.latency_threshold_ms();
-        let service_p95 = service.sync_latency_p95_ms().unwrap_or(0.0);
-        eprintln!(
-            "[perf] sliding_sync rooms={P95_ROOM_COUNT} manual_p95_ms={p95:.2} manual_p99_ms={p99:.2} \
-             service_p95_ms={service_p95:.2} threshold_ms={threshold}"
-        );
+        // criterion 会把这个闭包**按样本各调用一次**（预热阶段 iters 从 1 开始
+        // 逐轮翻倍，测量阶段再调 20 次），所以每次调用都是一个独立采样窗口。
+        // 窗口未满时算 p95 没有统计意义：iters=1 的预热调用只有 1 个样本，
+        // 一次 232ms 的抖动就直接成了"p95"——CI run 47969923754 的两条 BREACH
+        // （31.16ms / 232.03ms）正是这种一步窗口，不是真实回归。
+        // 因此只上报装满 LATENCY_SAMPLE_SIZE 个样本的窗口；此时 p95 取排序后第
+        // 47/50 个值，单个（甚至两个）抖动样本都进不了 p95。
+        if samples.len() == LATENCY_SAMPLE_SIZE {
+            samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let p95 = percentile(&samples, 95.0);
+            let p99 = percentile(&samples, 99.0);
+            let threshold = service.latency_threshold_ms();
+            let service_p95 = service.sync_latency_p95_ms().unwrap_or(0.0);
+            eprintln!(
+                "[perf] sliding_sync rooms={P95_ROOM_COUNT} manual_p95_ms={p95:.2} manual_p99_ms={p99:.2} \
+                 service_p95_ms={service_p95:.2} threshold_ms={threshold}"
+            );
+        }
     });
 }
 

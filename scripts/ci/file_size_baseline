@@ -143,8 +143,8 @@
 737 synapse-services/src/friend_room_service/models.rs
 735 synapse-e2ee/src/vodozemac_interop_tests.rs
 733 synapse-storage/src/test_mocks/member.rs
-729 synapse-services/src/room/membership/actions.rs
 728 synapse-federation/src/client/tests.rs
+723 synapse-services/src/room/membership/actions.rs
 721 synapse-storage/src/room_account_data.rs
 713 synapse-services/src/test_mocks.rs
 703 synapse-common/src/config/loader.rs
@@ -156,7 +156,6 @@
 687 synapse-storage/src/migration_checks.rs
 686 synapse-services/src/relations_service.rs
 679 synapse-services/src/room/state_record.rs
-675 synapse-e2ee/src/vodozemac_megolm.rs
 672 synapse-services/src/media/mod.rs
 656 synapse-storage/src/feature_flags.rs
 652 synapse-services/src/user_service.rs

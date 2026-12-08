@@ -1,7 +1,25 @@
 # Trait-count ratchet baseline (A5 / B4-1). See scripts/ci/check_trait_ratchet.py.
 # The numbers may only go DOWN. Bump them deliberately and say why.
-TOTAL=81
+TOTAL=83
 STORE_API=33
+#
+# 2026-12-08  TOTAL 81 -> 83 (+2) —— 棘轮回填：SAML 的两个 DI 接缝（WEB-07/08/09）
+#   发现方式：CI `Repo Sanity` 报 TOTAL=83（基线 81）；本次工作树没有 `pub trait` 增删。
+#   来源（均在 HEAD 已存在，`git log -S` 可回溯到 `2e2436175` / `df29a0136`）：
+#     · `synapse-services/src/saml_signature.rs:37`
+#       `pub trait SamlSignatureVerifier: Send + Sync`（XML-DSig 抽象）
+#     · `synapse-services/src/saml_service.rs:118`
+#       `pub trait SamlUserProvisioner: Send + Sync`（SAML 服务所需的本地上账号操作）
+#   为什么放行（与既有"为可测性而存在的接缝"判据一致，两类各有生产实现 + 测试替身）：
+#     · `SamlSignatureVerifier`：生产实现 `XmlSecSamlSignatureVerifier`
+#       （`saml_signature.rs:70`）；测试替身 `AcceptingSignatureVerifier` / `StubVerifier`
+#       （`saml_service/test_support.rs:14`、`:71`）。没有它，断言签名的用例必须构造真实
+#       XML-DSig 签名材料，无法分别覆盖"策略要求 Response/Assertion 签名"的分支。
+#     · `SamlUserProvisioner`：生产实现由 `saml_service` 组装处注入；测试替身
+#       `StubProvisioner`（`saml_service/binding_tests.rs:44`），用于断言账号碰撞/自动开户路径。
+#   性质：这是 `bf90f430f` 之后同类"新增接缝漏同步基线"的延续（`2e2436175` 加 trait 时未同步
+#   本文件），按 R11 独立提交收紧，不留红。
+#   `*StoreApi` 未增加（33 == 33），存储抽象棘轮没有被放宽。
 #
 # 2026-12-02  TOTAL 77 -> 81 (+4) —— 棘轮回填：`module_service.rs` 的四个 module-API 接缝
 #   发现方式：BE-02 收尾跑门禁时 `check_trait_ratchet.py` 报 TOTAL=81；本次 BE-02 只新增了

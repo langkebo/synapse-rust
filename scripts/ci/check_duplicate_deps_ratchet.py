@@ -12,11 +12,16 @@
 
 ## 统计口径（与 tracker §0 逐字一致）
 
-1. `cargo tree -d --workspace --locked` 输出里，**列 0 的行**（形如 `name vX.Y.Z`）是每个重复根；
+1. `cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu` 输出里，
+   **列 0 的行**（形如 `name vX.Y.Z`）是每个重复根；
 2. 相邻的列 0 行按 crate 名聚合：同一名字的连续若干行算**一个** crate 名；
 3. 该名字下**不同版本数 ≥ 2** ⇒ 一个「版本分裂组」，贡献 `版本数 - 1`；
 4. `--workspace` 不可省：不加时实测是 80 个 crate 名 / 31 组 —— 另一个口径，
    与本基线不可比（2026-10-24 第一遍就是漏了该 flag，得出了错误结论）。
+5. `--target` 不可省（2026-12-08 补）：不指定时 `cargo tree` 按**宿主**解析平台依赖，
+   同一份 `Cargo.lock` 在 macOS 上是 25 组、在 Linux 上是 24 组（多出的一条是
+   `core-foundation` 之类仅 macOS 生效的分裂）⇒ 棘轮随开发机漂移，CI（ubuntu）与
+   本地结论互相打架。发布物是 Linux 二进制，因此固定按部署目标统计。
 
 ## 用法
 
@@ -42,7 +47,16 @@ BASELINE_FILE = Path(__file__).resolve().parent / "duplicate_deps_baseline"
 def collect_groups() -> tuple[dict[str, set[str]], int]:
     """返回 (crate 名 → 版本集合, 列 0 根行数)。"""
     proc = subprocess.run(
-        ["cargo", "tree", "-d", "--workspace", "--locked"],
+        [
+            "cargo",
+            "tree",
+            "-d",
+            "--workspace",
+            "--locked",
+            # 固定为部署目标，避免宿主平台（macOS 多一条 core-foundation）改变口径。
+            "--target",
+            "x86_64-unknown-linux-gnu",
+        ],
         capture_output=True,
         text=True,
         check=False,
