@@ -2,11 +2,13 @@
 # 使用 .sqlx/ 离线缓存验证 SQL，避免 rust-analyzer 和 CI 环境连接数据库
 SQLX_OFFLINE = "true"
 
-[source.crates-io]
-replace-with = "rsproxy-sparse"
-
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
+# 2026-12-08: 移除仓库级 crates-io 源替换（原 [source.crates-io]
+# replace-with = "rsproxy-sparse"）。GitHub Actions runner 拉取 rsproxy.cn 的
+# sparse index 会超时（实测 30s 后 exit 101），让 OpenAPI Artifact 等所有需要
+# `cargo fetch` 的 job 假红。镜像属于个人/环境偏好，不该写进仓库契约：
+#   - 需要加速的本地开发者在 ~/.cargo/config.toml 自行声明 [source] 替换；
+#     （仓库级配置优先级更高，只有把它从这里移除，个人配置才会生效）
+#   - Docker 构建用 docker/deploy/deploy.sh --cargo-registry <sparse index 地址>。
 
 [net]
 git-fetch-with-cli = true

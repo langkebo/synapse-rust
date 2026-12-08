@@ -29,7 +29,7 @@
 #   ./deploy.sh --fresh-build     # 强制全量重建镜像（--no-cache，默认行为）
 #   ./deploy.sh --reuse-cache     # 复用 Docker 层缓存（源码未变则跳过重新编译）
 #   ./deploy.sh --mirror-url mirrors.aliyun.com # apt 镜像（默认 deb.debian.org 不可达时）
-#   ./deploy.sh --cargo-registry https://index.crates.io/ # cargo 源（rsproxy.cn 故障时）
+#   ./deploy.sh --cargo-registry https://rsproxy.cn/ # cargo 源（默认 crates.io 官方；国内加速用）
 #   ./deploy.sh --no-strict-warnings # 未知 WARNING 不阻断部署（默认阻断）
 #   ./deploy.sh --no-rollback     # 失败时不自动回滚（默认自动回滚）
 #   ./deploy.sh --restore-db-on-rollback # 回滚时**同时**把数据库还原到部署前备份
@@ -111,9 +111,9 @@ fi
 # 本机实测 deb.debian.org 的 IPv4 不可达时，全量重建会卡在 tools 阶段的 apt-get；
 # 用 `--mirror-url mirrors.aliyun.com` 或 `MIRROR_URL=...` 即可绕过。
 BUILD_MIRROR_URL="${MIRROR_URL:-}"
-# cargo 源（sparse index 地址，写入构建用 .cargo/config.toml 的 registry 行）。
-# 默认沿用仓库里的 rsproxy.cn；该镜像 502/超时时传 `--cargo-registry https://index.crates.io/`
-# 或高校镜像（如 https://mirrors.ustc.edu.cn/crates.io-index/）即可继续全量重建。
+# cargo 源（sparse index 地址，不含 sparse+ 前缀）。默认 crates.io 官方源：仓库级
+# .cargo/config.toml 自 2026-12-08 起不再重定向镜像（GitHub runner 拉取 rsproxy.cn 超时）。
+# 中国大陆构建可传 `--cargo-registry https://rsproxy.cn/` 等镜像加速。
 BUILD_CARGO_REGISTRY="${CARGO_REGISTRY:-}"
 # 未知 WARNING 是否阻断部署：默认阻断（部署门禁要求"日志无未知告警"）
 STRICT_WARNINGS="${STRICT_WARNINGS:-true}"
@@ -295,8 +295,8 @@ show_usage() {
                     未变时构建层直接命中、不会重新编译，源码变化仍会自动失效
   --mirror-url HOST apt 源镜像主机（传给 Dockerfile 的 MIRROR_URL，默认 deb.debian.org；
                     deb.debian.org IPv4 不可达导致全量重建卡 apt 时用 mirrors.aliyun.com）
-  --cargo-registry URL cargo sparse index 地址（默认 rsproxy.cn；该镜像 502/超时时用
-                    https://index.crates.io/ 或高校镜像，如 https://mirrors.ustc.edu.cn/crates.io-index/）
+  --cargo-registry URL cargo sparse index 地址（默认 crates.io 官方；国内加速传
+                    https://rsproxy.cn/ 等镜像）
   --no-strict-warnings 未知 WARNING 仅提示、不阻断部署（默认阻断）
   --strict-warnings 未知 WARNING 阻断部署（默认行为）
   --no-rollback     失败时不自动回滚（默认自动回滚）

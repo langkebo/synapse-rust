@@ -150,12 +150,11 @@ unknown-git = "deny"
 # 来源策略分两层:
 #   1) 逻辑源 (lockfile 记录): `source = "registry+https://github.com/rust-lang/crates.io-index"`
 #      表示 crate 来自 crates.io 官方索引（与镜像无关，checksum 强制校验）
-#   2) 物理下载: `.cargo/config.toml` 将 crates-io 重定向到 `rsproxy-sparse`
-#      (sparse+https://rsproxy.cn/index/) 以加速中国大陆下载。
-#      rsproxy 仅是下载代理，不参与 lockfile 记录，绕过 rsproxy 不会改变依赖图。
-# 此处 rsproxy URL 列入白名单是为了与下载配置一致；如对镜像信任有顾虑，
-# 可移除 .cargo/config.toml 的 `[source.crates-io] replace-with` 段直连 crates.io，
-# 锁文件内容保持不变。
+#   2) 物理下载: 仓库级 `.cargo/config.toml` **不再**重定向到镜像
+#      （2026-12-08 移除：GitHub runner 拉取 rsproxy.cn 超时）；开发者个人配置或
+#      Docker 构建（--cargo-registry）仍可能走 rsproxy，它只是下载代理、不参与
+#      lockfile 记录，绕过镜像不会改变依赖图。
+# 此处 rsproxy URL 保留在白名单是为了兼容上述个人/镜像下载路径。
 allow-registry = [
     "https://github.com/rust-lang/crates.io-index",
     "https://rsproxy.cn/index/",
