@@ -21,13 +21,9 @@
 //!    绝不填 0、也不猜。
 //! 3. **归因不改退出码**：这是诊断工具，判红仍由 `check_file_coverage.py` 负责。
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 struct Outcome {
     code: i32,

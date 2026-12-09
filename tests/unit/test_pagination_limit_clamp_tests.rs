@@ -24,11 +24,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common::repo_root;
 use std::path::PathBuf;
-
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Collect `(file, line_number, statement)` for every statement that parses a
 /// query `limit` into an integer.
@@ -37,7 +34,7 @@ fn project_root() -> PathBuf {
 /// `query.limit…parse::<i64>()` 常常分占两行，逐行判断会把已经钳制的调用
 /// 误报成违规（2026-12-09：5 个 handler 因此全红，而它们本身是对的）。
 fn limit_parsing_lines() -> Vec<(String, usize, String)> {
-    let root = project_root();
+    let root = repo_root();
     let handler_roots = [root.join("synapse-web/src/routes/handlers"), root.join("synapse-web/src/routes")];
 
     let mut hits = Vec::new();

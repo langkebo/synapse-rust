@@ -32,12 +32,9 @@
 //! (an `Option` extraction, a best-effort cache write, awaiting a shutdown
 //! signal). Flagging those would make this guard noisy and get it disabled.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// True when the path names a test-support file rather than production code.
 fn is_test_support(path: &Path) -> bool {

@@ -25,14 +25,9 @@
 //! compare their literal text against the single Rust definition. No database and
 //! no shell execution is involved.
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 use synapse_common::test_isolation::{template_marker_dir, template_ready_marker_path, TEMPLATE_READY_MARKER_PREFIX};
-
-/// Repository root (`CARGO_MANIFEST_DIR` is the root crate directory).
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Read a repository file by path relative to the crate root, naming it in the
 /// panic so a moved/renamed script is impossible to confuse with a bad assertion.

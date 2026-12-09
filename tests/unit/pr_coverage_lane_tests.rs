@@ -18,14 +18,11 @@
 //! 3. **缺文件必须红**：被测 crate 没编译好 / 映射漏了一个 crate 时，不能让本步报绿；
 //! 4. **PR 车道不许读合并基线**：下界与合并基线不可比，混用就是给每个 PR 造红。
 
+use crate::common::repo_root;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn script(name: &str) -> PathBuf {
     repo_root().join("scripts/ci").join(name)

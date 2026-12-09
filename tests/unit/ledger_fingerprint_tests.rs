@@ -24,6 +24,7 @@
 //! 3. [`sidecar_carries_no_volatile_fields`] — commit/timestamp must stay out,
 //!    otherwise the sidecar reintroduces the position-bound coupling it replaced.
 
+use crate::common::repo_root;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -33,7 +34,7 @@ use synapse_web::routes::ledger_export::{route_surface_sha256, LedgerArtifact, L
 const PROFILES: [&str; 3] = ["default", "worker", "all"];
 
 fn fixtures_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/unit/fixtures/ledger_export_sdk")
+    repo_root().join("tests/unit/fixtures/ledger_export_sdk")
 }
 
 fn read_artifact(profile: &str) -> LedgerArtifact {

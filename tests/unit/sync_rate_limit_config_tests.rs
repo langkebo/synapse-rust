@@ -35,12 +35,8 @@
 //! image. There is no longer a second copy to drift against (the dev/prod
 //! divergence that caused the 2026-09-11 outage came from exactly such a copy).
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Reads a config file relative to the repo root.
 fn read(rel: &str) -> String {

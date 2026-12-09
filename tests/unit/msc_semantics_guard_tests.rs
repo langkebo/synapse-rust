@@ -13,18 +13,14 @@
 //! "未登记编号""空登记表""小写提及"三种输入喂给谓词，必须都判为不合规 ——
 //! 否则 [`report_msc_numbers_are_all_registered`] 可能"因为谓词什么都不返回"而假通过。
 
+use crate::common::repo_root;
 use regex::Regex;
 use std::fs;
-use std::path::PathBuf;
 
 /// 被守卫的报告（D3 的"文档中出现的 MSC 编号"即指本文档）。
 const REPORT: &str = "docs/synapse-rust/API_COVERAGE_REPORT.md";
 /// 语义/登记权威（报告 §2 声明其为本仓 MSC 编号的语义权威）。
 const SEMANTICS: &str = "docs/synapse-rust/MSC_SEMANTICS.md";
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(relative: &str) -> String {
     let path = repo_root().join(relative);

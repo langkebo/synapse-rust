@@ -24,12 +24,9 @@
 //! This is a *disclosure* gate, not a correctness gate: it cannot tell whether a
 //! declared deviation is acceptable. It stops deviations from being **silent**.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn mocks_dir() -> PathBuf {
     repo_root().join("synapse-storage/src/test_mocks")

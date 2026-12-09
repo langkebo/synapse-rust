@@ -16,13 +16,9 @@
 //! **红证明**：往任意被扫描的 `.rs` 里插一行 `-- ORDER BY foo_ts DESC`（单键）→
 //! 本测试 FAILED；把基线里某文件计数减 1 → 也 FAILED（基线过期）；恢复 → PASS。
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn run_checker(args: &[&str]) -> (i32, String) {
     let out = Command::new("python3")

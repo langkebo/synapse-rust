@@ -34,12 +34,8 @@
 //!   2. no function may be named `test_*` there, which would re-introduce the
 //!      implication of verification.
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(rel: &str) -> String {
     let p = repo_root().join(rel);
@@ -169,7 +165,7 @@ fn ignored_tests_must_carry_a_reason() {
         }
     }
 
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = crate::common::repo_root();
     let mut files = Vec::new();
     for rel in [
         "src",
@@ -245,7 +241,7 @@ fn tests_must_not_skip_their_own_assertions() {
         }
     }
 
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = crate::common::repo_root();
     let mut files = Vec::new();
     walk(&root.join("tests"), &mut files);
     assert!(!files.is_empty(), "scanner found no test .rs files");

@@ -28,14 +28,11 @@
 //!    throwaway schema, never the shared `public`, because nextest runs test
 //!    processes in parallel against one database.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use sqlx::PgPool;
-
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// The consolidated baseline: it creates its tables inline, so it is exempt
 /// from the incremental-migration scan.
@@ -163,7 +160,7 @@ fn unqualified_baseline_refs(sql: &str, baseline_tables: &[String]) -> Vec<(usiz
 
 #[test]
 fn migration_foreign_keys_must_not_rely_on_search_path() {
-    let root = project_root();
+    let root = repo_root();
     let migrations_dir = root.join("migrations");
     let baseline = read(&migrations_dir.join(BASELINE));
     let baseline_tables = baseline_table_names(&baseline);

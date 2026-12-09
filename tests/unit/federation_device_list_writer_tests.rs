@@ -17,12 +17,8 @@
 //! 2. 全仓不存在 `insert_device_list_change`（"我来给 stream_id" 的那条老路）；
 //! 3. 两个 handler 的函数体里不出现 `current_timestamp_millis()`（墙上时钟当序号）。
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(rel: &str) -> String {
     fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))

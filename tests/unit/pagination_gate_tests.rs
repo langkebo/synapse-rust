@@ -31,6 +31,7 @@
 //!   * bench harness 契约 → 源码级断言（快、无副作用）
 //!   * bench harness 端到端 → `#[ignore]`，按需显式运行（命令见各测试文档）
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -41,10 +42,6 @@ const REQUIRED_BENCHMARKS: [&str; 2] = ["pagination_offset_deep_page", "paginati
 /// `BENCH_REQUIRE` 可点名的所有组（来自 benchmark 源码中的注册调用）。
 const REQUIRABLE_GROUPS: [&str; 7] =
     ["versions", "user_directory", "rooms", "sync", "auth", "concurrent_throughput", "pagination"];
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn gate_script() -> PathBuf {
     repo_root().join("scripts/check_pagination_benchmark.py")

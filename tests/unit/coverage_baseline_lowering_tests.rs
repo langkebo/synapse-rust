@@ -25,13 +25,9 @@
 //!
 //! 全部走真实脚本 + 合成 lcov / baseline，不依赖 cargo 构建。
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 struct Outcome {
     code: i32,

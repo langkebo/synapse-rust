@@ -23,14 +23,10 @@
 //!    floors; a baseline-known file is still checked for regression. That half is
 //!    proven end-to-end here, not asserted from the source text.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// Repository root (`CARGO_MANIFEST_DIR` is the root crate directory).
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn script_path() -> PathBuf {
     repo_root().join("scripts/check_file_coverage.py")

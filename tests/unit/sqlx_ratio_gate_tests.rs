@@ -17,14 +17,10 @@
 //! `benchmark.yml` 里实际调用的 `scripts/ci/sliding_sync_perf_gate.sh`，
 //! Rust 侧副本属重复实现，见 `docs/archive/audit/GATE_INTEGRITY_SWEEP_2026-09-19.md` §3 B5）。
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-/// 仓库根目录（`CARGO_MANIFEST_DIR` 即根 crate 目录）。
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn gate_script_path() -> PathBuf {
     repo_root().join("scripts/ci/check_sqlx_dynamic_ratio.sh")

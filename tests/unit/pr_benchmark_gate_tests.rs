@@ -31,13 +31,10 @@
 //! These tests pin the corrected behaviour: real regression detection on a
 //! parseable baseline, a loud failure on an unusable one, and no `local` misuse.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn script() -> PathBuf {
     repo_root().join("scripts/ci/benchmark_pr_gate.sh")

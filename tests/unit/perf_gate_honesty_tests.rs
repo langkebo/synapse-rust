@@ -20,13 +20,10 @@
 //! ceilings. These tests keep it wired and keep the fake assertions from
 //! creeping back.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(rel: &str) -> String {
     let p = repo_root().join(rel);

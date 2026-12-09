@@ -39,15 +39,12 @@
 //! so it runs in the fast gate rather than only when someone happens to replay a
 //! fresh chain.
 
+use crate::common::repo_root;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const BASELINE: &str = "00000000_unified_schema_v12.sql";
-
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
@@ -182,7 +179,7 @@ fn add_column_sites(sql: &str) -> Vec<(usize, String, bool)> {
 
 #[test]
 fn incremental_add_column_must_be_idempotent_when_baseline_has_the_column() {
-    let root = project_root();
+    let root = repo_root();
     let migrations = root.join("migrations");
     let baseline = read(&migrations.join(BASELINE));
     let existing = baseline_columns(&baseline);

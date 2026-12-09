@@ -37,12 +37,9 @@
 //! still carry `set -o pipefail` so the reported status is the command's, not
 //! `tee`'s.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// True when the (comment-stripped) line contains a shell pipeline into `tee`,
 /// i.e. a single `|` (not `||`, not `|&`) followed by the `tee` command word.

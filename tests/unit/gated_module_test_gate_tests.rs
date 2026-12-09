@@ -21,14 +21,10 @@
 //!    等于不存在）。此外用一次**故意的 0 命中**调用证明"0 个用例 → 失败"这条路径
 //!    真的会变红（铁律 8）。
 
+use crate::common::repo_root;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(relative: &str) -> String {
     let path = repo_root().join(relative);

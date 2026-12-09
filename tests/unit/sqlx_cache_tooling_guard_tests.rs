@@ -30,14 +30,11 @@
 //! paid for source-text-only gate tests (`sliding_sync_perf_gate_tests.rs`, deleted
 //! 2026-09-19) that stayed green while the script was broken.
 
+use crate::common::repo_root;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// 沙箱要软链进去的工具（**不含 `psql`**：它必须保持不可见）。
 ///

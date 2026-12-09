@@ -18,8 +18,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 
 /// Every URL a local fallback chain is allowed to contain, in order.
 ///
@@ -85,7 +85,7 @@ const SCRIPT_PORT_DEFAULTS: [(&str, &str); 8] = [
 const DELEGATING_RESOLVERS: [&str; 1] = ["synapse-services/src/test_config.rs"];
 
 fn read(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let path = repo_root().join(relative);
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 

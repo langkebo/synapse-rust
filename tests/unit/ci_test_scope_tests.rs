@@ -45,12 +45,9 @@
 //! binaries (`tests/unit`, `tests/integration`, `tests/e2e`) by construction, and
 //! naming them is already an explicit scope.
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn workflows_dir() -> PathBuf {
     repo_root().join(".github/workflows")
@@ -207,7 +204,7 @@ fn media_exemption_is_fully_removed_from_ci() {
 /// job's `if:` and this test fails.
 #[test]
 fn push_only_ci_jobs_keep_their_deliberate_trigger_scope() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = crate::common::repo_root();
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
     let mut checked = 0;
     for job in ["integration-test", "build", "coverage"] {

@@ -24,13 +24,9 @@
 //! **红证明**：把 `_POSIX_WORD_START` 改回 `\b`（或在 POSIX 分支里写 `\s`）→ ① FAILED；
 //! 把基线删一行（未接通集合 ≠ 基线）→ ② FAILED。
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// 去掉注释行后的步骤正文。
 ///

@@ -25,15 +25,12 @@
 //! 这里用一个**假 cargo**：只按"是否带 `--list`"给出预设输出，并把收到的 argv
 //! 落到文件里 —— 于是"注入了什么参数"和"有没有真跑测试"都能被直接断言。
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const WRAPPER: &str = "scripts/ci/require_tests_ran.sh";
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// 造一个假 `cargo`，返回它所在目录（要放进 `PATH` 最前面）。
 ///

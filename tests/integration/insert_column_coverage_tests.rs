@@ -43,6 +43,7 @@
 //! `synapse-storage/src/background_update.rs::background_updates update_name` —— 即
 //! §8.2 W1 的验收样本。
 
+use crate::common::repo_root;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,10 +69,6 @@ struct InsertSite {
     table: String,
     columns: Vec<String>,
     dynamic: bool,
-}
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn scan_root() -> PathBuf {

@@ -22,12 +22,8 @@
 //! `ORDER BY` in `synapse-storage/src/event/pagination.rs`, or drop the
 //! shallow/deep ratio check — each makes this test fail.
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(rel: &str) -> String {
     let path = repo_root().join(rel);

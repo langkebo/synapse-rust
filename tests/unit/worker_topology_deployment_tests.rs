@@ -21,19 +21,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common::repo_root;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
 
 use synapse_storage::worker::WorkerType;
 
 const COMPOSE: &str = "docker/docker-compose.workers.yml";
 const HOMESERVER: &str = "docker/config/homeserver.yaml";
 const SMOKE: &str = "scripts/test/worker_topology_smoke.sh";
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(rel: &str) -> String {
     let path = repo_root().join(rel);

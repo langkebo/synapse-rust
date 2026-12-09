@@ -18,6 +18,7 @@
 //! [`declared_ledger_for`]: synapse_web::routes::declared_ledger_for
 //! [`Router`]: axum::Router
 
+use crate::common::repo_root;
 use axum::http::Method;
 use axum::{body::Body, http::Request};
 use futures::stream::{self, StreamExt};
@@ -130,7 +131,7 @@ fn render_ledger_snapshot(snapshot_name: &str, ledger: &synapse_web::routes::rou
 }
 
 fn route_ledger_snapshot_path(snapshot_file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("integration").join("snapshots").join(snapshot_file)
+    repo_root().join("tests").join("integration").join("snapshots").join(snapshot_file)
 }
 
 fn assert_route_ledger_snapshot(snapshot_file: &str, actual: &str) {
@@ -852,7 +853,7 @@ fn route_source_scanner_is_well_formed() {
 /// 都必须能在 ledger 镜像里找到对应条目。
 #[test]
 fn source_route_sites_are_declared_in_ledger_mirror() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let re = RouteScanRegexes::new();
 
     let mirror = ledger_mirror_tuples(&root.join(LEDGER_MIRROR_FIXTURE));
@@ -910,7 +911,7 @@ fn source_route_sites_are_declared_in_ledger_mirror() {
 /// 豁免就会掩盖真实的"新增路由未进 fixture"问题 —— 该测试随之变红。
 #[test]
 fn lane_excluded_route_dirs_are_still_gated_outside_all_extensions() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let routes_mod = fs::read_to_string(root.join("synapse-web/src/routes/mod.rs")).expect("routes/mod.rs 应可读");
     let gated = Regex::new(
         r#"(?m)^\s*#\[cfg\(feature\s*=\s*"([^"]+)"\)\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*;"#,

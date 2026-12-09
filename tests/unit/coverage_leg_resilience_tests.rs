@@ -31,16 +31,13 @@
 //! 收到 `llvm-cov report` 时写一份最小 lcov。于是"注入了什么参数、顺序如何、
 //! 报告有没有写出来、退出码是多少"四件事都能直接断言。
 
+use crate::common::repo_root;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SCRIPT: &str = "scripts/ci/run_coverage.sh";
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// 一次探针的产物目录。`case` 必须每个用例互不相同：nextest 默认并行，
 /// 共用一个目录会让并发用例的 argv.log / lcov 相互污染。

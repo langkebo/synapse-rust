@@ -28,6 +28,7 @@
 //! [`the_count_checker_rejects_a_stale_claim`] 与 [`the_stale_claim_checker_rejects_an_unretracted_claim`]
 //! 分别把历史错误原文喂给谓词，必须判为不合规 —— 否则上面几条断言都可能"因为谓词什么都不返回"而通过。
 
+use crate::common::repo_root;
 use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,10 +99,6 @@ const HISTORICAL_NEGATIVE_MENTIONS: [&str; 9] = [
     // 收敛到 `synapse-common/tests-support/exit_hook_impl.rs`，故此处只保留**已删除**路径。
     "src/test_exit_hook.rs",
 ];
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(relative: &str) -> String {
     let path = repo_root().join(relative);

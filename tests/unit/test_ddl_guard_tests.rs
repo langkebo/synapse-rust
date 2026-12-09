@@ -40,16 +40,12 @@
 //! 此外 D-47 落地时还做过一次**真树**红证明（临时在 `tests/` 内加一处自建 DDL ⇒
 //! `no_unallowlisted_self_built_schema_in_tests_dir` 报出该键；移除后转绿）。
 
+use crate::common::repo_root;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-/// 仓库根目录（`CARGO_MANIFEST_DIR` 即根 crate 目录）。
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn allowlist_path() -> PathBuf {
     repo_root().join("scripts/ci/test_ddl_allowlist")

@@ -19,18 +19,18 @@
 //! These are all properties of the script text, so they are guarded statically —
 //! no database required.
 
+use crate::common::repo_root;
 use regex::Regex;
 use std::fs;
-use std::path::PathBuf;
 
 fn script() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/cleanup_test_schemas.sh");
+    let path = repo_root().join("scripts/cleanup_test_schemas.sh");
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 
 /// Read any repository file by path relative to the crate root.
 fn repo_file(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let path = repo_root().join(relative);
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 

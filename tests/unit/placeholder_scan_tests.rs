@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,7 +62,7 @@ fn load_allowlist_entries(file: &Path) -> Vec<String> {
 
 #[test]
 fn test_no_placeholder_auth_user_ignores_in_handlers() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let handlers_dir = root.join("synapse-web").join("src").join("routes").join("handlers");
     let mut files = Vec::new();
     collect_rs_files(&handlers_dir, &mut files);
@@ -85,7 +86,7 @@ fn test_no_placeholder_auth_user_ignores_in_handlers() {
 
 #[test]
 fn test_empty_json_successes_are_allowlisted() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let routes_dir = root.join("synapse-web").join("src").join("routes");
     let allowlist_file = root.join("scripts").join("shell_routes_allowlist.txt");
     let allowlist = load_allowlist_entries(&allowlist_file);
@@ -206,7 +207,7 @@ fn run_python(script: &Path, args: &[&str]) {
 /// 也不是 `ledger.json` 的 Docker 特性集）。
 #[test]
 fn test_route_table_generator_is_deterministic_and_shape_pinned() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let script = root.join("scripts").join("api_test").join("gen_route_table.py");
     let tmp = std::env::temp_dir().join(format!("synapse-route-table-shape-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
@@ -315,7 +316,7 @@ fn test_route_table_generator_is_deterministic_and_shape_pinned() {
 /// red path is exercised without touching the committed file.
 #[test]
 fn test_extract_unresolved_allowlist_stale_entry_is_red() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
     let script = root.join("scripts").join("contract").join("extract_registered.py");
     let real_allow = root.join("scripts").join("contract").join("extract_unresolved_allowlist.txt");
     let tmp = std::env::temp_dir().join(format!("synapse-unresolved-allow-{}", std::process::id()));
@@ -375,7 +376,7 @@ fn test_extract_unresolved_allowlist_stale_entry_is_red() {
 /// 重生产物，改产物的人也不会把常量落单。
 #[test]
 fn committed_route_table_carries_the_ci_fixed_timestamp() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = repo_root();
 
     let raw = fs::read_to_string(root.join("docs/openapi/route-table.json")).expect("read committed route-table.json");
     let artifact: serde_json::Value =

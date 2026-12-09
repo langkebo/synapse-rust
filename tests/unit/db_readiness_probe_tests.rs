@@ -32,11 +32,11 @@
 //! target user/database can be **reached over TCP and queried**. An empty
 //! healthcheck, a `-h`-less one, or one without the query must fail these guards.
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
 
 fn repo_file(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let path = repo_root().join(relative);
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 
@@ -146,7 +146,7 @@ fn migrator_retries_transient_failures() {
 /// just the deletion.
 #[test]
 fn no_second_migration_entry_point_exists() {
-    let dead = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docker/deploy/scripts/migrate.sh");
+    let dead = repo_root().join("docker/deploy/scripts/migrate.sh");
     assert!(
         !dead.exists(),
         "{} must not exist: `README.md` states the only migration entry point is \

@@ -29,16 +29,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+use crate::common::repo_root;
 
 /// Read the pool ceiling from the source of truth.
 fn default_test_db_max_connections() -> u32 {
     let source = "synapse-test-utils/src/lib.rs";
-    let src = std::fs::read_to_string(project_root().join(source)).expect("read test-utils source");
+    let src = std::fs::read_to_string(repo_root().join(source)).expect("read test-utils source");
     let marker = "const DEFAULT_TEST_DB_MAX_CONNECTIONS: u32 =";
     let line = src
         .lines()
@@ -52,7 +48,7 @@ fn default_test_db_max_connections() -> u32 {
 
 /// Read `test-threads` for the `ci` profile from the committed nextest config.
 fn ci_profile_test_threads() -> u32 {
-    let cfg = std::fs::read_to_string(project_root().join(".config/nextest.toml")).expect("read .config/nextest.toml");
+    let cfg = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect("read .config/nextest.toml");
     let mut in_ci = false;
     for line in cfg.lines() {
         let trimmed = line.trim();

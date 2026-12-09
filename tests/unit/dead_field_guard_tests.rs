@@ -15,6 +15,7 @@
 //! `// Reserved; constructor parity`，`dead_field_markers_absent_from_production_sources`
 //! 必须失败并列出该 `path:line`；删掉探针后转绿。
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,11 +28,6 @@ const MARKER_PATTERN: &str = r"(?i)\b(Reserved;|Reserved for future use|Reserved
 
 /// 需要扫描的生产源码根目录（相对仓库根）。
 const SCAN_ROOTS: [&str; 3] = ["synapse-services/src", "synapse-web/src", "synapse-storage/src"];
-
-/// 仓库根：由 `CARGO_MANIFEST_DIR` 推导，因此与运行时 CWD 无关。
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn marker_regex() -> Regex {
     Regex::new(MARKER_PATTERN).expect("MARKER_PATTERN 必须能编译")

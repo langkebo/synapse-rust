@@ -50,12 +50,8 @@
 //! with no rate limiting at all. Same failure mode as the migrations duplicate
 //! directory (`2b16dc3c`), same fix: one source, mounted by path.
 
+use crate::common::repo_root;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// The compose files that define runtime mounts, with the app-config mount line
 /// each one must use to reach the single canonical `docker/config/` tree

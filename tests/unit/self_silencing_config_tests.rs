@@ -18,6 +18,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,10 +43,6 @@ const SCAN_ROOTS: [&str; 8] = [
 // 保留一条空名单 + 断言会制造恒绿门禁（铁律 8），故常量与它的用例一并删除。
 // 若将来再引入 legacy 别名，应重新引入「别名即必须有告示」的判据，
 // 而不是复活这张只针对注释文本的名单。
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(relative: &str) -> String {
     let path = repo_root().join(relative);
