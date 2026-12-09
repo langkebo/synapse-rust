@@ -208,7 +208,7 @@ impl Argon2Config {
     pub fn initialize_global(config: Self) -> Result<(), Argon2ConfigError> {
         config.validate()?;
 
-        let _ = GLOBAL_ARGON2_CONFIG.set(config);
+        let _unused = GLOBAL_ARGON2_CONFIG.set(config);
         Ok(())
     }
 
@@ -242,7 +242,7 @@ impl Argon2Config {
             );
         }
 
-        let _ = GLOBAL_ARGON2_CONFIG.set(config);
+        let _unused = GLOBAL_ARGON2_CONFIG.set(config);
         Ok(())
     }
 

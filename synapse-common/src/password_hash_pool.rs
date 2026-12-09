@@ -157,7 +157,7 @@ impl PasswordHashPool {
     /// Initializes the global singleton instance.
     pub fn initialize_global(config: PasswordHashPoolConfig, argon2_config: Argon2Config) {
         let pool = Self::new(config, argon2_config);
-        let _ = PASSWORD_HASH_POOL.set(pool);
+        drop(PASSWORD_HASH_POOL.set(pool));
     }
 
     /// Initializes the global singleton instance, publishing its metrics on the
@@ -168,7 +168,7 @@ impl PasswordHashPool {
         metrics: &MetricsCollector,
     ) {
         let pool = Self::with_metrics(config, argon2_config, metrics);
-        let _ = PASSWORD_HASH_POOL.set(pool);
+        drop(PASSWORD_HASH_POOL.set(pool));
     }
 
     /// Returns a reference to the global instance if initialized.

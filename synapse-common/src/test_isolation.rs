@@ -80,7 +80,7 @@ pub fn template_marker_dir() -> std::path::PathBuf {
             std::path::PathBuf::from,
         )
         .join("synapse_test_templates");
-    let _ = std::fs::create_dir_all(&dir);
+    drop(std::fs::create_dir_all(&dir));
     dir
 }
 

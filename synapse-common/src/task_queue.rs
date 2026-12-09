@@ -234,7 +234,7 @@ impl RedisTaskQueue {
             .await
             .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to get Redis connection: {e}")))?;
 
-        let _: Result<(), _> = conn.xgroup_create_mkstream("mq:tasks:default", group_name, "$").await;
+        let _created: Result<(), _> = conn.xgroup_create_mkstream("mq:tasks:default", group_name, "$").await;
 
         loop {
             // W-01: race the XREADGROUP against the shutdown signal. The
@@ -278,7 +278,7 @@ impl RedisTaskQueue {
                                         match handler(job).await {
                                             Ok(_) => {
                                                 // XACK
-                                                let _: Result<(), _> =
+                                                let _acked: Result<(), _> =
                                                     conn.xack("mq:tasks:default", group_name, &[&stream_id_val]).await;
                                             }
                                             Err(e) => {
@@ -295,11 +295,11 @@ impl RedisTaskQueue {
                                                     ("error", e.to_string()),
                                                     ("failed_at", current_timestamp_millis().to_string()),
                                                 ];
-                                                let _: Result<(), _> =
+                                                let _dead_letter: Result<(), _> =
                                                     conn.xadd("mq:tasks:dead_letter", "*", &dead_letter_payload).await;
                                                 // XACK the original message so it won't be
                                                 // re-delivered to another consumer.
-                                                let _: Result<(), _> =
+                                                let _acked: Result<(), _> =
                                                     conn.xack("mq:tasks:default", group_name, &[&stream_id_val]).await;
                                                 tracing::warn!("Job {} moved to dead letter queue", stream_id_val);
                                             }
@@ -307,7 +307,7 @@ impl RedisTaskQueue {
                                     } else {
                                         tracing::error!("Failed to deserialize job payload: {}", payload_str);
                                         // ACK malformed messages to avoid blocking the queue.
-                                        let _: Result<(), _> =
+                                        let _acked: Result<(), _> =
                                             conn.xack("mq:tasks:default", group_name, &[&stream_id.id]).await;
                                     }
                                 }

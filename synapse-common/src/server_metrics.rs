@@ -17,7 +17,7 @@ static GLOBAL_SERVER_METRICS: OnceLock<Arc<ServerMetrics>> = OnceLock::new();
 /// Installs the process-wide [`ServerMetrics`] handle. Idempotent: the first
 /// installation wins, later ones are ignored (matching `init_error_metrics`).
 pub fn install_global_server_metrics(metrics: Arc<ServerMetrics>) {
-    let _ = GLOBAL_SERVER_METRICS.set(metrics);
+    drop(GLOBAL_SERVER_METRICS.set(metrics));
 }
 
 /// Returns the process-wide [`ServerMetrics`] handle, if installed yet.

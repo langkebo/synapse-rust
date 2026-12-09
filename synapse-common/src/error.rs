@@ -16,7 +16,7 @@ static ERROR_METRICS: OnceLock<Arc<MetricsCollector>> = OnceLock::new();
 
 /// Initialise the global error-metrics collector used by `ApiError::into_response`.
 pub fn init_error_metrics(collector: Arc<MetricsCollector>) {
-    let _ = ERROR_METRICS.set(collector);
+    drop(ERROR_METRICS.set(collector));
 }
 
 mod code;

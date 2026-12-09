@@ -573,7 +573,7 @@ pub extern "C" fn drain_schemas_at_exit() {
             }
             std::thread::sleep(JANITOR_POLL_INTERVAL);
         }
-        let _ = handle.join();
+        drop(handle.join());
     }
 }
 
@@ -590,7 +590,7 @@ fn janitor_loop() {
             run_exit_drain(ready);
             let callbacks: Vec<CleanupFn> = lock_mutex(&EXIT_CALLBACKS).drain(..).collect();
             for callback in callbacks {
-                let _ = catch_unwind(AssertUnwindSafe(callback));
+                drop(catch_unwind(AssertUnwindSafe(callback)));
             }
             return;
         }
@@ -717,7 +717,7 @@ fn run_exit_drain(entries: Vec<PendingCleanup>) {
             let Some(mut entry) = entry else { return };
             if let Some(cleanup) = entry.cleanup.take() {
                 let on_exit = cleanup.on_exit;
-                let _ = catch_unwind(AssertUnwindSafe(on_exit));
+                drop(catch_unwind(AssertUnwindSafe(on_exit)));
             }
         });
         match spawned {
@@ -729,14 +729,14 @@ fn run_exit_drain(entries: Vec<PendingCleanup>) {
         }
     }
     for handle in handles {
-        let _ = handle.join();
+        drop(handle.join());
     }
     // Any entries left behind by a spawn failure are finished inline.
     let mut queue = lock_mutex(&queue);
     for entry in queue.drain(..) {
         if let Some(cleanup) = entry.cleanup {
             let on_exit = cleanup.on_exit;
-            let _ = catch_unwind(AssertUnwindSafe(on_exit));
+            drop(catch_unwind(AssertUnwindSafe(on_exit)));
         }
     }
 }

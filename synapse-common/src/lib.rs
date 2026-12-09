@@ -15,6 +15,8 @@
 // fail CI immediately. The ratchet (scripts/check_missing_docs_ratchet.sh)
 // enforces the same constraint across the whole workspace for non-cleared crates.
 #![deny(missing_docs)]
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 
 // Lets `tests-support/exit_hook_impl.rs` name the drain it registers through the
 // same absolute path (`synapse_common::test_schema_guard::drain_schemas_at_exit`)
