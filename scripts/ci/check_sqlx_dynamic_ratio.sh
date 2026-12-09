@@ -64,6 +64,19 @@ if [[ ! -f "${CENSUS}" ]]; then
     exit 1
 fi
 
+# fail-closed：基线文件是追加式历史块的旧形态曾导致「后赋值覆盖前赋值」，
+# 让棘轮静默失效（文档/工具读到旧值仍显绿）。现在要求每个受管键**只赋值一次**：
+# 增删值必须改那一行，不能再靠追加新块覆盖。
+for key in BASELINE_DYNAMIC_PRODUCTION BASELINE_DYNAMIC_TEST_INFRA \
+    BASELINE_STATIC BASELINE_DYNAMIC BASELINE_QUERY_BUILDER; do
+    count="$(grep -cE "^[[:space:]]*${key}=" "${BASELINE_FILE}" || true)"
+    if [[ "${count}" -ne 1 ]]; then
+        echo "ERROR: 基线文件必须且只能定义一次 ${key}（实际 ${count} 次）。" >&2
+        echo "       多层赋值会让棘轮静默失效；请把历史块折叠成唯一赋值块。" >&2
+        exit 1
+    fi
+done
+
 # shellcheck disable=SC1090
 . "${BASELINE_FILE}"
 

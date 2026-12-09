@@ -2306,12 +2306,12 @@ SQLX_CACHE_ENTRIES=1446
 <!-- 2026-12-02: `burn_after_read/registry.rs` 的 4 处认领/完成/重试/入队查询由运行时
      `sqlx::query(` 改为 `query!` / `query_scalar!` 静态宏：production 114 → 110、
      static 1392 → 1396、SQLX_CACHE_ENTRIES 1352 → 1356（4 条新缓存一一对应）。
-     详细归因见 `scripts/ci/sqlx_dynamic_ratio_baseline` 同日期段。 -->
+     详细归因见 `git log -p -- scripts/ci/sqlx_dynamic_ratio_baseline` 同日期提交。 -->
 <!-- 2026-12-02: census 模块布局修复后按实测重设（B10 连带）：production 111 → 114
      （`burn_after_read/registry.rs` 4 处生产动态 SQL 从测试分区迁回，`space/repository.rs`
      `filter_visible_rooms` 静态化 −1）、test 862 → 858（同上迁出）、static 1389 → 1392
      （`space/repository.rs` +1、`pending.rs` 的 `finalize_expired_batch` CTE 改
-     `query_scalar!` +1、迁回 +1）。详见 `scripts/ci/sqlx_dynamic_ratio_baseline` 顶部注记。 -->
+     `query_scalar!` +1、迁回 +1）。详见 `git log -p -- scripts/ci/sqlx_dynamic_ratio_baseline` 同日期提交。 -->
 <!-- 2026-12-02: SQLX_CACHE_ENTRIES 1351 → 1352（+1）：`burn_after_read/pending.rs`
      的 `finalize_expired_batch` 数据修改型 CTE 从运行时 `sqlx::query(` 改为
      `sqlx::query_scalar!` 静态宏，新增 1 条离线缓存。 -->
@@ -2326,7 +2326,7 @@ SQLX_CACHE_ENTRIES=1446
      由 `sqlx_prepare.sh` 新增缓存条目（其中 1 条与既有查询同形复用）；同时
      BASELINE_DYNAMIC_TEST_INFRA 854 → 862（burn 夹具的 HEAD 既存漂移，本批未新增
      测试动态站点），BASELINE_STATIC 1360 → 1389（按实测对齐，含本批 +4 静态化）。
-     详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
+     详细归因见 `git log -p -- scripts/ci/sqlx_dynamic_ratio_baseline` 同日期提交。 -->
 <!-- 2026-12-01: SQLX_CACHE_ENTRIES 1338 → 1346（+8）：S4 新增 2 条
      （`revoke_family_tokens` 的 `SELECT new_token_hash FROM refresh_token_rotations …` 与
      `UPDATE access_tokens … WHERE id::text = ANY($1)`）；其余 6 条为 burn_after_read 表既有
@@ -2336,9 +2336,9 @@ SQLX_CACHE_ENTRIES=1446
 <!-- 2026-11-29: BASELINE_DYNAMIC_PRODUCTION 108 → 111（+2 本批 PERF-11 批量 timeline 的动态列清单
      方法 `get_room_events_latest_batch` / `get_room_events_after_stream_ordering_batch`，
      +1 为 HEAD 既存漂移，实测 HEAD=109）；BASELINE_DYNAMIC_TEST_INFRA 853 → 854（HEAD 既存漂移，
-     本批未新增测试动态站点）；详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
+     本批未新增测试动态站点）；详细归因见 `git log -p -- scripts/ci/sqlx_dynamic_ratio_baseline` 同日期提交。 -->
 <!-- 2026-11-21: BASELINE_DYNAMIC_PRODUCTION 105 → 108，登记 HEAD 既存漂移（拆分前实测即 108，拆分净增 0）；
-     详细归因见 scripts/ci/sqlx_dynamic_ratio_baseline 同日期段。 -->
+     详细归因见 `git log -p -- scripts/ci/sqlx_dynamic_ratio_baseline` 同日期提交。 -->
 <!-- sqlx-plan-numbers:end -->
 
 > **2026-11-14 更新（B10 + 缓存孤儿条目清理）**，数字块一项：

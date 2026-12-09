@@ -85,6 +85,7 @@
 | 文档 | 用途 |
 |------|------|
 | [`quality/FORMAT_DRIFT_TRACKING.md`](./quality/FORMAT_DRIFT_TRACKING.md) | 格式漂移追踪（工作流式维护） |
+| [`quality/BASELINE_INVENTORY.md`](./quality/BASELINE_INVENTORY.md) | 基线文件清单：消费者、方向、三份 SQLx 基线不合并的理由 |
 | [`security/ci-security-grading.md`](./security/ci-security-grading.md) | CI 安全评级 |
 | [`coverage_policy.md`](./coverage_policy.md) | 覆盖率口径与门禁策略 |
 | [`PERFORMANCE_BASELINE.md`](./PERFORMANCE_BASELINE.md) | 性能基线 |
