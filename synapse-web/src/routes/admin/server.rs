@@ -138,7 +138,7 @@ pub async fn restart_server(
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         }
         ::tracing::info!("Admin triggered server restart via POST /_synapse/admin/v1/restart");
-        let _ = shutdown_tx.send(());
+        let _unused = shutdown_tx.send(());
     });
 
     Ok(Json(json!({

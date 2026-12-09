@@ -65,7 +65,7 @@ static TRUST_FORWARDED_HEADERS: AtomicBool = AtomicBool::new(false);
 
 /// See [`set_bind_address`].
 pub fn set_bind_address(addr: String) {
-    let _ = BIND_ADDRESS.set(addr);
+    drop(BIND_ADDRESS.set(addr));
 }
 
 /// See [`set_trust_forwarded_headers`].
@@ -197,7 +197,7 @@ pub(crate) fn cors_origins_regex() -> Option<&'static Regex> {
 
 /// See [`set_config_allowed_origins_once`].
 pub(crate) fn set_config_allowed_origins_once(origins: Vec<String>) {
-    let _ = CONFIG_ALLOWED_ORIGINS.set(origins);
+    drop(CONFIG_ALLOWED_ORIGINS.set(origins));
 }
 
 #[cfg(test)]

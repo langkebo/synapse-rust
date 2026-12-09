@@ -257,7 +257,7 @@ pub(crate) async fn get_effective_room_join_rule(ctx: &FederationContext, room_i
 /// signed PDU itself (to put it in a federation *response*, e.g. the invite
 /// endpoints) use [`project_and_sign_pdu_locally`].
 pub(crate) async fn re_sign_pdu_locally(ctx: &FederationContext, event_id: &str) {
-    let _ = project_and_sign_pdu_locally(ctx, event_id).await;
+    drop(project_and_sign_pdu_locally(ctx, event_id).await);
 }
 
 /// [`re_sign_pdu_locally`], but handing back the projected and locally-signed

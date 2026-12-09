@@ -132,14 +132,14 @@ async fn spool_upload_body(ctx: &MediaContext, body: axum::body::Body) -> Result
     .await;
 
     if result.is_err() {
-        let _ = tokio::fs::remove_file(&path).await;
+        drop(tokio::fs::remove_file(&path).await);
     }
     result
 }
 
 /// Delete a spooled temp file after the store call failed (best effort).
 async fn discard_spooled(path: &std::path::Path) {
-    let _ = tokio::fs::remove_file(path).await;
+    drop(tokio::fs::remove_file(path).await);
 }
 
 /// MSC3806 content type used for the pre-store scan, from sniffed-or-declared MIME.

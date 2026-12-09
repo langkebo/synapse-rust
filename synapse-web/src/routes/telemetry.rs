@@ -305,7 +305,7 @@ pub async fn list_alerts(
     _admin_user: AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
     if query.refresh.unwrap_or(true) {
-        let _ = ctx.telemetry_alert_service.sync_with_health().await?;
+        ctx.telemetry_alert_service.sync_with_health().await?;
     }
 
     let alerts = ctx

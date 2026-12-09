@@ -107,7 +107,7 @@ static PROCESS_SECRET: std::sync::OnceLock<Option<String>> = std::sync::OnceLock
 
 /// Record the secret this process uses for forwarded writes. Later calls are ignored.
 pub fn install_process_secret(secret: Option<String>) {
-    let _ = PROCESS_SECRET.set(secret);
+    drop(PROCESS_SECRET.set(secret));
 }
 
 /// The secret recorded by [`install_process_secret`], if any.

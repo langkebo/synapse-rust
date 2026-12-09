@@ -57,7 +57,7 @@ pub async fn pin_event(
     // doesn't exist, and 404 ("Event not found in this room") when it exists
     // but belongs to a different room — exactly the semantics we need here.
     // We discard the returned payload; the call is purely for validation.
-    let _ = ctx.room_service.messaging().get_event(room_id_str, &body.event_id).await?;
+    ctx.room_service.messaging().get_event(room_id_str, &body.event_id).await?;
 
     ensure_room_member_ctx(&ctx, &auth_user, room_id_str, "You must be a member of this room to modify pinned events")
         .await?;
