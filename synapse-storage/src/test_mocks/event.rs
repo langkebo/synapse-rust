@@ -21,25 +21,24 @@ impl Default for InMemoryEventStore {
 impl InMemoryEventStore {
     /// See [`new`].
     pub fn new() -> Self {
-        // Lazily-built pool pointed at a non-routable address. Never used —
-        // only constructed so service code that calls event_writer.pool() can
-        // get a valid handle for `begin()`-style transactions (which our
-        // mocked writers bypass internally).
+        // Lazily-built pool pointed at a refused address, built only so that
+        // `event_writer.pool()` hands callers a handle they can `begin()` on.
+        // The acquire timeout is load-bearing: sqlx retries a refused connect
+        // until `acquire_timeout`, whose 30s default made in-memory moderation
+        // tests take 30–90s each. Pinned by `placeholder_pool_tests`.
         //
         // min_connections(0) prevents `connect_lazy` from spawning maintenance
-        // tasks (heartbeat/idle-timeout) that require a Tokio runtime.  This
-        // lets these mocks be used from both `#[test]` and `#[tokio::test]`
-        // without panicking.
-        // connect_lazy only errors on URL parse failure; the literal above is
-        // guaranteed-valid, so unwrap is safe here. Allow both expect and
-        // unwrap_used because the rest of the file also uses `unreachable!`
-        // for similarly-contrived unreachable branches.
+        // tasks (heartbeat/idle-timeout) that need a Tokio runtime, so the mock
+        // works from both `#[test]` and `#[tokio::test]`.
+        // connect_lazy only errors on URL parse failure and the literal is
+        // valid; the expect/unwrap allowance matches the rest of this file.
         #[allow(clippy::expect_used, clippy::unwrap_used)]
         let pool = sqlx::postgres::PgPoolOptions::new()
             .min_connections(0)
             .max_connections(1)
             .max_lifetime(None)
             .idle_timeout(None)
+            .acquire_timeout(std::time::Duration::from_millis(100))
             .connect_lazy("postgresql://x:x@127.0.0.1:1/__inmem__")
             .expect("connect_lazy should not fail at construction");
         Self {

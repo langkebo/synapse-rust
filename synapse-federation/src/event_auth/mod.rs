@@ -116,24 +116,6 @@ impl EventAuthChain {
 
         depth
     }
-
-    /// See [`calculate_event_depth_with_cache`.
-    pub fn calculate_event_depth_with_cache(&self, events: &[EventInfo], event_id: &str) -> Option<i64> {
-        let cache_key = format!("depth:{event_id}");
-
-        if let Some(cached) = self.get_cached_depth(&cache_key) {
-            return Some(cached);
-        }
-
-        let depth_map = self.calculate_event_depth(events);
-
-        if let Some(&depth) = depth_map.get(event_id) {
-            self.cache_depth(&cache_key, depth);
-            Some(depth)
-        } else {
-            None
-        }
-    }
 }
 
 #[cfg(test)]

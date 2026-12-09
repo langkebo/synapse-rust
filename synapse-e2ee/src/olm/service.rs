@@ -1,6 +1,4 @@
-use super::models::{
-    OlmAccountData, OlmAccountInfo, OlmDecryptedMessage, OlmEncryptedMessage, OlmMessageType, OneTimeKey,
-};
+use super::models::{OlmAccountData, OlmDecryptedMessage, OlmEncryptedMessage, OlmMessageType};
 use super::session::OlmSessionManager;
 use super::storage::OlmStorage;
 use std::sync::Arc;
@@ -9,7 +7,6 @@ use synapse_common::map_database;
 use synapse_common::ApiError;
 use tokio::sync::RwLock;
 use vodozemac::olm::Account;
-use vodozemac::KeyId;
 
 use std::env;
 use std::sync::OnceLock;
@@ -168,64 +165,6 @@ impl OlmService {
         }
     }
 
-    /// See [`get_account_info`].
-    pub async fn get_account_info(&self) -> OlmAccountInfo {
-        let account = self.account.read().await;
-
-        if let Some(ref account) = *account {
-            let identity_keys = account.identity_keys();
-
-            let one_time_keys: Vec<String> = account
-                .one_time_keys()
-                .iter()
-                .map(|(id, k): (&KeyId, &vodozemac::Curve25519PublicKey)| {
-                    format!("{}:{}", id.to_base64(), k.to_base64())
-                })
-                .collect();
-
-            let fallback_key =
-                account.fallback_key().iter().next().map(|(id, k): (&KeyId, &vodozemac::Curve25519PublicKey)| {
-                    format!("{}:{}", id.to_base64(), k.to_base64())
-                });
-
-            OlmAccountInfo { identity_key: identity_keys.curve25519.to_base64(), one_time_keys, fallback_key }
-        } else {
-            OlmAccountInfo { identity_key: String::new(), one_time_keys: Vec::new(), fallback_key: None }
-        }
-    }
-
-    /// See [`get_one_time_keys`].
-    pub async fn get_one_time_keys(&self) -> Vec<OneTimeKey> {
-        let account = self.account.read().await;
-
-        if let Some(ref account) = *account {
-            account
-                .one_time_keys()
-                .iter()
-                .map(|(id, k): (&KeyId, &vodozemac::Curve25519PublicKey)| OneTimeKey {
-                    key_id: id.to_base64(),
-                    public_key: k.to_base64(),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// See [`get_fallback_key`].
-    pub async fn get_fallback_key(&self) -> Option<OneTimeKey> {
-        let account = self.account.read().await;
-
-        if let Some(ref account) = *account {
-            account.fallback_key().iter().next().map(|(id, k): (&KeyId, &vodozemac::Curve25519PublicKey)| OneTimeKey {
-                key_id: id.to_base64(),
-                public_key: k.to_base64(),
-            })
-        } else {
-            None
-        }
-    }
-
     /// See [`sign`].
     pub async fn sign(&self, message: &[u8]) -> Result<String, ApiError> {
         let account = self.account.read().await;
@@ -372,23 +311,12 @@ impl OlmService {
 
         session_manager.clear_expired_sessions().await
     }
-
-    /// See [`get_identity_key`].
-    pub async fn get_identity_key(&self) -> String {
-        let account = self.account.read().await;
-
-        if let Some(ref account) = *account {
-            let identity_keys = account.identity_keys();
-            identity_keys.curve25519.to_base64()
-        } else {
-            String::new()
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::OneTimeKey;
     use synapse_cache::CacheConfig;
 
     fn create_test_cache() -> Arc<CacheManager> {

@@ -984,6 +984,14 @@ fn exit_hook_has_a_single_implementation() {
 ///
 /// **红证明**：删掉任一 crate 的 `libc` dev-dependency → FAILED；删掉任一 crate 的注册
 /// （模块/调用）→ FAILED；往 `synapse-common/src` 的生产代码插一个 `unsafe {}` → FAILED。
+/// `Cargo.toml` 的 `[dev-dependencies]` 段原文。
+fn dev_dependencies_section(manifest: &str) -> Option<&str> {
+    let header = "\n[dev-dependencies]";
+    let rest = &manifest[manifest.find(header)? + header.len()..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
 #[test]
 fn every_db_test_binary_registers_the_exit_drain() {
     let root = repo_root();
@@ -1011,8 +1019,11 @@ fn every_db_test_binary_registers_the_exit_drain() {
         let manifest =
             if krate == "synapse-rust" { root.join("Cargo.toml") } else { root.join(krate).join("Cargo.toml") };
         let toml = fs::read_to_string(&manifest).unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()));
+        // workspace 统一钉版本后写法是 `libc = { workspace = true }`，按 key 判定。
+        let has_libc_dev_dependency = dev_dependencies_section(&toml)
+            .is_some_and(|section| section.lines().any(|line| line.trim_start().starts_with("libc = ")));
         assert!(
-            toml.contains("libc = \"0.2\""),
+            has_libc_dev_dependency,
             "{krate} 在测试期注册 schema 清理，因此它的 [dev-dependencies] 必须有 libc（atexit 钩子是 unsafe）"
         );
         // ② 该 crate 源码里必须能**到达**注册点：要么自己写着 `drain_schemas_at_exit`，
@@ -1055,22 +1066,24 @@ fn every_db_test_binary_registers_the_exit_drain() {
         common.contains("pub fn ensure_schema_exit_hook()"),
         "tests/common/mod.rs 必须定义 ensure_schema_exit_hook（被 tests/unit 与 tests/integration 两个测试二进制共用）"
     );
-    let common_calls = common.matches("ensure_schema_exit_hook();").count();
     let integration = fs::read_to_string(root.join("tests/integration/mod.rs")).expect("read tests/integration/mod.rs");
     let integration_calls = integration.matches("ensure_schema_exit_hook();").count();
     // Three entry points in the integration binary, and the count is a ratchet:
-    // `require_test_pool`, `TestContext::build` and
-    // `setup_fresh_test_app_with_config` each build a per-test schema, and the
-    // last one bypasses the first two — dropping its call leaked one schema per
-    // test for a whole suite (measured 2026-10-20: 13 tests -> 13 residual,
-    // 0 after the fix). A new pooling entry point must add its own call.
+    // `require_test_pool`, `TestContext::new` and `setup_fresh_test_app_with_config`
+    // each build a per-test schema, and the last one bypasses the first two —
+    // dropping its call leaked one schema per test for a whole suite (measured
+    // 2026-10-20: 13 tests -> 13 residual, 0 after the fix). A new pooling entry
+    // point must add its own call.
+    //
+    // `tests/common/mod.rs` has no schema-creating entry point any more (its only
+    // one, `get_test_pool_async`, was unreferenced and removed), so there is no
+    // call to require from it.
     assert!(
-        common_calls >= 1 && integration_calls >= 3,
-        "注册必须被真正调用：tests/common/mod.rs 的 `get_test_pool_async` 至少一次；\
-         tests/integration/mod.rs 的 `require_test_pool`、`TestContext::build`、\
+        integration_calls >= 3,
+        "注册必须被真正调用：tests/integration/mod.rs 的 `require_test_pool`、`TestContext::new`、\
          `setup_fresh_test_app_with_config` **各**一次（三个入口都会建 per-test schema，\
          最后一个绕开前两个 —— 少一处就每条测试漏一个 schema）\
-         （common_calls={common_calls}, integration_calls={integration_calls}）"
+         （integration_calls={integration_calls}）"
     );
 
     // ④ B' 的两条硬不变量：`synapse-common/src` 不得再引用 `libc`（依赖已移到 dev），
@@ -1544,18 +1557,22 @@ fn ci_env_seeds_every_required_variable() {
     let mut required: Vec<(String, String)> = Vec::new();
     for rel in ["docker/docker-compose.yml", "docker/config/homeserver.yaml"] {
         let text = fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
-        let mut rest = text.as_str();
-        while let Some(open) = rest.find("${") {
-            let after = &rest[open + 2..];
-            let Some(close) = after.find('}') else { break };
-            let inner = &after[..close];
-            rest = &after[close..];
-            // 只要 `${VAR:?msg}` 这一种形态；`${VAR:-default}` 不是必填。
-            let Some((name, _)) = inner.split_once(":?") else { continue };
-            let is_identifier =
-                !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_uppercase() || c.is_ascii_digit());
-            if is_identifier {
-                required.push((name.to_string(), rel.to_string()));
+        // 注释掉的行（例如停用的 `sms:` 配置段）不参与 compose 插值，其中的
+        // `${VAR:?…}` 不是必填；不跳过它们会逼着脚本给未启用的功能伪造密钥。
+        for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
+            let mut rest = line;
+            while let Some(open) = rest.find("${") {
+                let after = &rest[open + 2..];
+                let Some(close) = after.find('}') else { break };
+                let inner = &after[..close];
+                rest = &after[close..];
+                // 只要 `${VAR:?msg}` 这一种形态；`${VAR:-default}` 不是必填。
+                let Some((name, _)) = inner.split_once(":?") else { continue };
+                let is_identifier =
+                    !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_uppercase() || c.is_ascii_digit());
+                if is_identifier {
+                    required.push((name.to_string(), rel.to_string()));
+                }
             }
         }
     }

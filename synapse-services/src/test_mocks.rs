@@ -52,12 +52,6 @@ impl FakeTokenAuth {
         *self.validate_token_response.write().unwrap() = Some(Ok(result));
         self
     }
-
-    /// See [`with_token_expiry`].
-    pub fn with_token_expiry(self, expiry: i64) -> Self {
-        *self.token_expiry_value.write().unwrap() = expiry;
-        self
-    }
 }
 
 impl Default for FakeTokenAuth {

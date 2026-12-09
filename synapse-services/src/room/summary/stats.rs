@@ -142,17 +142,6 @@ impl RoomSummaryService {
         Ok(())
     }
 
-    /// See [`increment_unread`].
-    #[instrument(skip(self))]
-    pub async fn increment_unread(&self, room_id: &str, highlight: bool) -> Result<(), ApiError> {
-        let result = self.storage.increment_unread_notifications(room_id, highlight).await;
-
-        match result {
-            Ok(_) => Ok(()),
-            Err(e) => Err(ApiError::internal_with_cause("Failed to increment unread", e)),
-        }
-    }
-
     /// See [`clear_unread`].
     #[instrument(skip(self))]
     pub async fn clear_unread(&self, room_id: &str) -> Result<(), ApiError> {

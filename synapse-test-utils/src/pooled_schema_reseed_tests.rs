@@ -82,3 +82,37 @@ async fn pooled_schema_can_insert_into_a_reseeded_table() {
 
     admin.close().await;
 }
+
+/// The structure comparison keeps catching real drift.
+///
+/// The inventory deliberately expects fewer constraints than the template has
+/// (a referenced partition's child foreign keys are never replayed into a
+/// clone), so this pins the other direction: a constraint a test leaves behind
+/// still makes the reset refuse the schema.
+#[tokio::test]
+async fn a_constraint_left_behind_by_a_test_is_reported_as_drift() {
+    if std::env::var("TEST_DATABASE_URL").is_err() || db_isolation::enabled() {
+        eprintln!("SKIPPING: needs a pooled schema (TEST_DATABASE_URL set, TEST_DB_ISOLATION != database)");
+        return;
+    }
+    let leased = crate::acquire_pooled_schema().await.expect("pooled schema");
+    let schema_name: String =
+        sqlx::query_scalar("SELECT current_schema()").fetch_one(&*leased.pool).await.expect("current_schema");
+    sqlx::query("ALTER TABLE server_media_quota ADD CONSTRAINT zz_drift_probe UNIQUE (updated_ts)")
+        .execute(&*leased.pool)
+        .await
+        .expect("inject a constraint the template does not have");
+
+    let database_url = crate::resolve_test_database_url().await.expect("database url");
+    let template_name = crate::get_template_schema_name(&database_url).await.expect("template");
+    let admin = sqlx::PgPool::connect(&database_url).await.expect("admin pool");
+    let error = crate::truncate_and_reseed_schema(admin.clone(), &database_url, &schema_name, &template_name)
+        .await
+        .expect_err("a schema with an extra constraint must not be reset");
+
+    assert!(
+        error.contains("structure drift") && error.contains("constraint:zz_drift_probe"),
+        "the drift report must name the leftover constraint, got: {error}"
+    );
+    admin.close().await;
+}

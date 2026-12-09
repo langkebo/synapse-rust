@@ -61,7 +61,13 @@ tests/unit/test_schema_housekeeping_tests.rs::prune_drops_superseded_templates_a
 # ── (b) 自建简化 schema 的 `*_migrated.rs`（**已清空**，见 §8.18）────────────
 
 # ── (c) 性能夹具（1 键）────────────────────────────────────────────────────
+# 2026-12-09：故障注入 —— `ALTER TABLE events ADD CONSTRAINT … CHECK (event_type <>
+# 'com.hula.friendship') NOT VALID` 让后续好友关系写入必然失败，用来验证撤销证明失败时
+# 友谊仍被保留。只加约束、不删约束，且跑在迁移模板的隔离 schema 上。HEAD `e5cc34ef1` 的
+# 干净 worktree 上本守卫同样报这一处（既存漏登记）。
+tests/integration/api_friend_routes_tests.rs::remove_friend_keeps_friendship_when_proof_revocation_fails
 tests/performance/appservice_scheduler_perf_tests.rs::tests::setup_appservice_perf_tables
+
 # 2026-11-21：B5 的索引语义断言。用例**不建 schema**，而是从
 # `migrations/00000000_unified_schema_v12.sql` 里按 `CREATE INDEX` 字样取文本做语义断言。
 # 既存漏登记：HEAD `41bc6f6b` 的干净 worktree 上同一条守卫也报这一处。

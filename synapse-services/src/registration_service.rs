@@ -175,22 +175,10 @@ impl RegistrationService {
         self.user_service.get_profile(user_id).await
     }
 
-    /// See [`get_profiles`].
-    #[::tracing::instrument(skip_all, fields(batch_size = user_ids.len()))]
-    pub async fn get_profiles(&self, user_ids: &[String]) -> ApiResult<Vec<serde_json::Value>> {
-        self.user_service.get_profiles_batch(user_ids).await
-    }
-
     /// See [`set_displayname`].
     #[::tracing::instrument(skip_all, fields(user_id = %user_id, displayname_len = displayname.len()))]
     pub async fn set_displayname(&self, user_id: &str, displayname: &str) -> ApiResult<()> {
         self.user_service.update_displayname(user_id, Some(displayname)).await
-    }
-
-    /// See [`set_avatar_url`].
-    #[::tracing::instrument(skip_all, fields(user_id = %user_id, avatar_url_len = avatar_url.len()))]
-    pub async fn set_avatar_url(&self, user_id: &str, avatar_url: &str) -> ApiResult<()> {
-        self.user_service.update_avatar_url(user_id, Some(avatar_url)).await
     }
 
     #[::tracing::instrument(

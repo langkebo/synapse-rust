@@ -81,6 +81,9 @@ WORKER_REPLICATION_SECRET=ci-worker-replication-secret
 # TOKEN_HASH_SECRET is missing a value`，一行容器都起不来。本行此前缺失，只在
 # **本机已有 `docker/.env`** 时被那个文件掩盖（它被 gitignore、每人一份），
 # 全新 checkout（= 所有 CI runner）必然踩到。
+# 必填：`docker/config/homeserver.yaml` 里是 `${CSRF_SECRET:?…}`（CSRF 中间件用它给
+# token 签名），缺它的后果同 TURN_SHARED_SECRET。
+CSRF_SECRET=ci-csrf-secret-ci-csrf-secret-ci-csrf-secret-01
 # 守卫：`tests/unit/ci_test_scope_tests.rs::ci_env_seeds_every_required_variable`。
 TOKEN_HASH_SECRET=ci-token-hash-secret-ci-token-hash-secret-01
 ADMIN_SECRET=ci-admin-secret
@@ -235,7 +238,7 @@ run_rust_checks() {
         log "cargo-nextest is required (CI runs these batches with nextest): cargo install cargo-nextest --locked"
         exit 1
     fi
-    cargo nextest run --workspace --lib --all-features --locked --test-threads 4 \
+    cargo nextest run --workspace --lib --all-features --locked --test-threads 2 \
         -E 'not test(/friend_room_service::tests::bench_friend_list_/)'
     # `--features test-utils,burn-after-read,server-notifications`：后两个 feature 是
     # W8/TEST-06 加进来的 —— 它们是**整文件门控**的测试文件

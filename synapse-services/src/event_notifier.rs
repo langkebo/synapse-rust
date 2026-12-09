@@ -120,13 +120,6 @@ impl EventNotifier {
         self
     }
 
-    /// Override the reconnect backoff (milliseconds) applied after a Redis
-    /// subscription error. Default: 1000 ms.
-    pub fn with_reconnect_backoff_ms(mut self, backoff_ms: u64) -> Self {
-        self.reconnect_backoff_ms = backoff_ms;
-        self
-    }
-
     /// Override the recommended idle-wait duration (seconds) for sync
     /// long-poll callers. Default: 5 s.
     pub fn with_idle_timeout_secs(mut self, secs: u64) -> Self {

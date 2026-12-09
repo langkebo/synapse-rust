@@ -730,26 +730,6 @@ impl ThreadService {
         Ok(ThreadListResponse { threads: summaries, next_batch, total })
     }
 
-    /// See [`list_all_threads`].
-    pub async fn list_all_threads(
-        &self,
-        limit: Option<i32>,
-        from: Option<String>,
-    ) -> Result<ThreadListResponse, ApiError> {
-        let roots = self
-            .storage
-            .list_all_thread_roots(limit, from)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to list global threads", e))?;
-
-        let summaries = self.hydrate_summaries(&roots).await?;
-
-        let next_batch = roots.last().and_then(|r| r.thread_id.clone());
-        let total = summaries.len() as i32;
-
-        Ok(ThreadListResponse { threads: summaries, next_batch, total })
-    }
-
     /// 把一页 [`ThreadRoot`] 补全为 [`ThreadSummary`]：**按房间分组做批量摘要查询**
     /// （每页每个房间一条 SQL），再按 `roots` 的原顺序回填。
     ///

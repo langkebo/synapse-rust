@@ -43,28 +43,6 @@ pub struct CrossSigningKeys {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SignatureUploadRequest` type.
-pub struct SignatureUploadRequest {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `device_id` field.
-    pub device_id: Option<String>,
-    /// The `key_type` field.
-    pub key_type: String,
-    /// The `key_id` field.
-    pub key_id: String,
-    /// The `signatures` field.
-    pub signatures: serde_json::Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SignatureUploadResponse` type.
-pub struct SignatureUploadResponse {
-    /// The `fail` field.
-    pub fail: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// The `DeviceSignature` type.
 pub struct DeviceSignature {
     /// The `user_id` field.
@@ -107,13 +85,6 @@ pub struct SignatureVerificationResponse {
     pub valid: bool,
     /// The `verified_at` field.
     pub verified_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `BulkSignatureUpload` type.
-pub struct BulkSignatureUpload {
-    /// The `signatures` field.
-    pub signatures: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

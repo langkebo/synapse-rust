@@ -28,7 +28,9 @@ use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock, Semaphore};
 
 mod memory_guard;
 use memory_guard::is_low_memory_environment;
+use redact_db_url::redact_db_url;
 mod db_isolation;
+mod redact_db_url;
 
 /// Process-wide cache of the resolved test database URL.
 ///
@@ -681,74 +683,6 @@ pub fn configured_test_db_template_schema() -> Option<String> {
     env_string("TEST_DB_TEMPLATE_SCHEMA")
 }
 
-/// Extensions that must be installed in `public`, never in a template schema.
-///
-/// PostgreSQL extensions are **database-scoped**, not schema-scoped: a database
-/// holds at most one `pgcrypto`, living in exactly one schema. A clone schema
-/// therefore *cannot* own its own copy — `CREATE EXTENSION` inside a clone is a
-/// no-op once the extension exists anywhere, and `ALTER EXTENSION ... SET SCHEMA`
-/// would move the single instance *out of* the template, breaking it for every
-/// other clone.
-///
-/// Clones must instead resolve extension functions through `search_path`, which
-/// is `<clone>, public` for every pooled and isolated schema. So any extension
-/// the baseline creates has to be pinned to `public`.
-///
-/// Leaving one in the template schema breaks things two ways:
-///   * `clone_statement` used to replay it as ordinary functions, emitting
-///     `CREATE ... LANGUAGE c` for its C functions. A non-superuser role is
-///     refused with `permission denied for language c`, so every
-///     pooled-schema test silently skipped instead of running;
-///   * the functions would be unreachable from the clone's `search_path`.
-///
-/// `pgcrypto` is the one that regressed (its C functions ended up in the
-/// template); `pg_trgm` had an explicit pin already. Keep both here so the
-/// invariant has a single definition.
-const PUBLIC_EXTENSIONS: &[&str] = &["pgcrypto", "pg_trgm"];
-
-/// Pin [`PUBLIC_EXTENSIONS`] into `public`. Idempotent.
-///
-/// Failure is reported rather than swallowed: `ALTER EXTENSION ... SET SCHEMA`
-/// requires ownership of the extension's **member objects**, not just the
-/// extension. A database whose extensions were originally installed by a
-/// different (typically superuser) role therefore cannot be repaired by the
-/// unprivileged test role — measured here: `must be owner of function digest`
-/// while the extension itself is owned by the test role. Historically this
-/// failure was hidden by a bare `let _ =`, which is how pgcrypto ended up
-/// pinned inside a template schema without anyone noticing.
-///
-/// Nothing in the baseline or in Rust calls a pgcrypto function by name
-/// (`gen_random_uuid()` is a `pg_catalog` built-in since PG13; the only
-/// `digest` in the tree is `sha2::Sha256::digest`), and the clone's inventory
-/// check ignores extension members, so an unrelocatable extension is currently
-/// harmless. The durable fix is for the baseline to say
-/// `CREATE EXTENSION ... SCHEMA public` so a fresh template is correct by
-/// construction; until then this warning is the visible signal.
-async fn pin_public_extensions(pool: &PgPool) {
-    static WARNED: std::sync::Once = std::sync::Once::new();
-    for extension in PUBLIC_EXTENSIONS {
-        // `IF NOT EXISTS` is a no-op when the extension already exists in ANY
-        // schema, so the `ALTER` is what actually relocates it.
-        let created =
-            sqlx::query(&format!("CREATE EXTENSION IF NOT EXISTS {extension} SCHEMA public")).execute(pool).await;
-        let moved = sqlx::query(&format!("ALTER EXTENSION {extension} SET SCHEMA public")).execute(pool).await;
-        if let Err(error) = created {
-            tracing::debug!("CREATE EXTENSION {extension} skipped: {error}");
-        }
-        if let Err(error) = moved {
-            WARNED.call_once(|| {
-                tracing::warn!(
-                    extension,
-                    error = %error,
-                    "cannot relocate extension into `public` (needs member ownership); clones will \
-                     not see its functions by name. Fix the baseline to create it with \
-                     `SCHEMA public` and rebuild the template."
-                );
-            });
-        }
-    }
-}
-
 /// Take the schema's **connection lease** on `conn`.
 ///
 /// The lock is session-scoped and **shared**, so PostgreSQL releases it when the
@@ -796,8 +730,8 @@ pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
 
-    // Baseline extensions must live in `public` (see `PUBLIC_EXTENSIONS`).
-    pin_public_extensions(&admin_pool).await;
+    // Baseline extensions must live in `public` (see `synapse_common::test_extensions::PUBLIC_EXTENSIONS`).
+    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
 
     let search_path_sql = format!("SET search_path TO {schema_name}, public");
     let lease_schema = schema_name.clone();
@@ -1081,9 +1015,9 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     // Baseline extensions must live in `public` (NOT template_name) so their
     // functions (similarity(), %, digest(), crypt(), ...) are resolvable from
     // any clone via the standard search_path `test_XXX, public`; template_name
-    // is NOT on a clone's search_path. See `PUBLIC_EXTENSIONS` for why the
+    // is NOT on a clone's search_path. See `synapse_common::test_extensions::PUBLIC_EXTENSIONS` for why the
     // extension cannot simply be cloned along with the template.
-    pin_public_extensions(&admin_pool).await;
+    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
 
     let search_path_sql = format!("SET search_path TO {template_name}, public");
     let pool = tokio::time::timeout(
@@ -1670,7 +1604,7 @@ async fn clone_schema_from_template(database_url: &str, template_name: &str) -> 
     // clone's `search_path`, so the extension's functions would be unreachable
     // from the clone. Relocating here is idempotent and self-heals any template
     // in that state without needing a rebuild.
-    pin_public_extensions(&admin_pool).await;
+    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
 
     // `Only(SEED_REFERENCE_TABLES)` is this fixture's historical behaviour
     // written down: phase 1b copies the baseline's seeded reference rows and
@@ -2194,25 +2128,6 @@ pub(crate) async fn ensure_schema_has_baseline(
     ))
 }
 
-/// `postgresql://user:password@host/db` → `postgresql://user:***@host/db`。
-///
-/// 错误信息会进 CI 日志，口令不能跟着进去。
-fn redact_db_url(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let Some((credentials, tail)) = rest.rsplit_once('@') else {
-        return url.to_string();
-    };
-    // 必须是**第一个**冒号：`user:pa:ss` 用 rsplit 会算出 `user:pa:***`，把口令前半段留在
-    // 日志里。用户名里不允许冒号（RFC 3986 userinfo），所以第一次切分就是对的边界。
-    let masked = match credentials.split_once(':') {
-        Some((user, _password)) => format!("{user}:***"),
-        None => credentials.to_string(),
-    };
-    format!("{scheme}://{masked}@{tail}")
-}
-
 /// TRUNCATE all tables in the schema and re-seed reference/config tables from
 /// the template. This is the fast cleanup path (~1-2s) that makes schemas
 /// reusable across tests without re-cloning.
@@ -2294,14 +2209,20 @@ async fn truncate_and_reseed_schema(
 /// any difference, so [`cleanup_schema`] DROPps it instead of parking it.
 ///
 /// The inventory is the **name** set of tables, constraints and non-internal
-/// triggers. Definitions are deliberately not compared: the clone re-points every
-/// foreign key at its own schema, so `pg_get_constraintdef` differs legitimately
-/// between template and clone. Names still catch every shape a test leaves
-/// behind — `ADD/DROP CONSTRAINT`, an extra `CREATE TABLE`, a dropped trigger —
-/// and phase 1d/1e of the clone restore the template's index/constraint names,
-/// so a pristine clone compares equal (verified against a parked schema: 0 drift).
-///
-/// A failed comparison also fails closed (schema dropped), never open.
+/// triggers; definitions are skipped because the clone re-points every foreign
+/// key at its own schema. Names still catch `ADD/DROP CONSTRAINT`, an extra
+/// `CREATE TABLE` or a dropped trigger; phase 1d/1e restore the template's
+/// index/constraint names, so a pristine clone compares equal. Foreign keys onto
+/// a partitioned table carry a child clone per partition (`conparentid <> 0`);
+/// the clone's partitions are plain tables and phase 2 replays parents only, so
+/// those children are not expected. The child clones are excluded on **both**
+/// sides: the template legitimately has them, and a schema built through a
+/// migration replay (which keeps `events` partitioned) has them too, so
+/// comparing them only ever produced spurious drift. Every non-child
+/// table/constraint/trigger is still compared, so a test that leaves an extra
+/// object behind is still reported (guarded by
+/// `a_constraint_left_behind_by_a_test_is_reported_as_drift`). A failed
+/// comparison fails closed (schema dropped), never open.
 async fn ensure_schema_structure_matches_template(
     pool: &PgPool,
     schema_name: &str,
@@ -2316,7 +2237,7 @@ async fn ensure_schema_structure_matches_template(
             SELECT 'constraint:' || c.conname AS entry
               FROM pg_constraint c
               JOIN pg_namespace n ON n.oid = c.connamespace
-             WHERE n.nspname = $1
+             WHERE n.nspname = $1 AND NOT (c.contype = 'f' AND c.conparentid <> 0)
             UNION ALL
             SELECT 'trigger:' || t.tgname AS entry
               FROM pg_trigger t
@@ -2331,7 +2252,7 @@ async fn ensure_schema_structure_matches_template(
             SELECT 'constraint:' || c.conname AS entry
               FROM pg_constraint c
               JOIN pg_namespace n ON n.oid = c.connamespace
-             WHERE n.nspname = $2
+             WHERE n.nspname = $2 AND NOT (c.contype = 'f' AND c.conparentid <> 0)
             UNION ALL
             SELECT 'trigger:' || t.tgname AS entry
               FROM pg_trigger t
@@ -2393,8 +2314,8 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<Arc<PgPool>, String> {
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
 
-    // Baseline extensions must live in `public` (see `PUBLIC_EXTENSIONS`).
-    pin_public_extensions(&admin_pool).await;
+    // Baseline extensions must live in `public` (see `synapse_common::test_extensions::PUBLIC_EXTENSIONS`).
+    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
 
     let search_path_sql = format!("SET search_path TO {schema_name}, public");
     let lease_schema = schema_name.clone();
@@ -2560,35 +2481,6 @@ fn ensure_test_schema_contract_sql() -> &'static str {
     // Shared with `scripts/test_db_template.sh`, which applies the same file when
     // building the database template: one text, two consumers, no drift.
     include_str!("../../test-support/test_schema_contract.sql")
-}
-
-#[cfg(test)]
-mod redact_db_url_tests {
-    use super::redact_db_url;
-
-    #[test]
-    fn password_is_masked_but_the_rest_survives() {
-        assert_eq!(
-            redact_db_url("postgresql://synapse:s3cr3t@localhost:5432/synapse_test"),
-            "postgresql://synapse:***@localhost:5432/synapse_test"
-        );
-    }
-
-    #[test]
-    fn urls_without_credentials_or_scheme_pass_through() {
-        // 没有 `@`：整串原样返回（不能把库名当口令吞掉）。
-        assert_eq!(redact_db_url("postgresql://localhost/synapse_test"), "postgresql://localhost/synapse_test");
-        assert_eq!(redact_db_url("not-a-url"), "not-a-url");
-    }
-
-    #[test]
-    fn a_password_containing_colons_is_still_masked() {
-        // `rsplit_once(':')`：口令里带 `:` 也只把最后一段替换掉，用户名保留。
-        assert_eq!(
-            redact_db_url("postgres://user:pa:ss@db.example.com:5432/x"),
-            "postgres://user:***@db.example.com:5432/x"
-        );
-    }
 }
 
 /// Regression for the pooled-schema reset: a recycled schema must survive a

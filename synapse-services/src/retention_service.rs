@@ -394,23 +394,6 @@ impl RetentionService {
         Ok(policies)
     }
 
-    /// See [`is_event_expired`].
-    #[instrument(skip(self))]
-    pub async fn is_event_expired(&self, room_id: &str, origin_server_ts: i64) -> Result<bool, ApiError> {
-        let policy = self
-            .storage
-            .get_effective_policy(room_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get policy", e))?;
-
-        if let Some(max_lifetime) = policy.max_lifetime {
-            let cutoff_ts = current_timestamp_millis() - max_lifetime;
-            Ok(origin_server_ts < cutoff_ts)
-        } else {
-            Ok(false)
-        }
-    }
-
     /// See [`run_scheduled_cleanups`].
     pub async fn run_scheduled_cleanups(&self) -> Result<usize, ApiError> {
         Ok(self.run_scheduled_cleanups_detailed().await?.events_deleted)

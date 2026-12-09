@@ -103,18 +103,6 @@ impl OAuthClientStorage {
         .await
     }
 
-    /// See [`validate_client`].
-    pub async fn validate_client(&self, client_id: &str, redirect_uri: &str) -> Result<bool, sqlx::Error> {
-        let client = self.get_client(client_id).await?;
-        match client {
-            Some(c) => {
-                let uris = c.redirect_uris_vec();
-                Ok(uris.contains(&redirect_uri.to_string()))
-            }
-            None => Ok(false),
-        }
-    }
-
     /// Generate a new client_id and client_secret, persist the client, and return it.
     pub async fn create_dynamic_client(
         &self,

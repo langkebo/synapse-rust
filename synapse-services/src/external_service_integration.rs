@@ -7,7 +7,7 @@ use std::time::Duration;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use synapse_storage::application_service::*;
-use tracing::{debug, info, instrument};
+use tracing::{info, instrument};
 
 /// The `ExternalServiceConfig` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -486,48 +486,6 @@ impl ExternalServiceIntegration {
             Ok(services.into_iter().filter(|s| s.as_id.starts_with(&prefix)).collect())
         } else {
             Ok(services)
-        }
-    }
-
-    /// See [`send_to_external_service`].
-    #[instrument(skip(self))]
-    pub async fn send_to_external_service(&self, as_id: &str, event: serde_json::Value) -> Result<(), ApiError> {
-        let service = self
-            .storage
-            .get_by_id(as_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to get service", e))?
-            .ok_or_else(|| ApiError::not_found("Service not found"))?;
-
-        let Some(base_url) = service.url.as_deref() else {
-            debug!(service_id = %as_id, url_configured = false, "Service has no URL configured, skipping send");
-            return Ok(());
-        };
-
-        let client = ssrf_pinned_client(base_url, Duration::from_secs(30)).await?;
-
-        let response = client
-            .post(base_url)
-            .header("Authorization", format!("Bearer {}", service.hs_token))
-            .json(&event)
-            .send()
-            .await;
-
-        match response {
-            Ok(resp) if resp.status().is_success() => {
-                self.update_health_status(as_id, true, None).await;
-                Ok(())
-            }
-            Ok(resp) => {
-                let error = format!("External service returned HTTP {}", resp.status());
-                self.update_health_status(as_id, false, Some(error.clone())).await;
-                Err(ApiError::internal(error))
-            }
-            Err(e) => {
-                let error = format!("Failed to send to external service: {}", e);
-                self.update_health_status(as_id, false, Some(error.clone())).await;
-                Err(ApiError::internal(error))
-            }
         }
     }
 }

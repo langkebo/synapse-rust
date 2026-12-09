@@ -387,36 +387,6 @@ impl KeyBackupService {
         self.key_storage.delete_all_for_version(user_id, version).await
     }
 
-    /// See [`upload_room_key`].
-    pub async fn upload_room_key(
-        &self,
-        user_id: &str,
-        room_id: &str,
-        session_id: &str,
-        session_data: &serde_json::Value,
-    ) -> Result<(), ApiError> {
-        let backup = self
-            .storage
-            .get_backup(user_id)
-            .await?
-            .ok_or_else(|| ApiError::not_found(format!("No backup found for user '{user_id}'")))?;
-
-        self.key_storage
-            .upload_backup_key(BackupKeyInsertParams {
-                user_id: user_id.to_string(),
-                backup_id: backup.backup_id.clone(),
-                room_id: room_id.to_string(),
-                session_id: session_id.to_string(),
-                first_message_index: 0,
-                forwarded_count: 0,
-                is_verified: false,
-                backup_data: session_data.clone(),
-            })
-            .await?;
-
-        Ok(())
-    }
-
     /// See [`upload_room_keys_for_room`].
     pub async fn upload_room_keys_for_room(
         &self,
@@ -451,37 +421,6 @@ impl KeyBackupService {
                 })
                 .await?;
         }
-
-        Ok(())
-    }
-
-    /// See [`store_backup_key`].
-    pub async fn store_backup_key(
-        &self,
-        user_id: &str,
-        version: &str,
-        room_id: &str,
-        session_id: &str,
-        key_data: &serde_json::Value,
-    ) -> Result<(), ApiError> {
-        let backup = self
-            .storage
-            .get_backup_version(user_id, version)
-            .await?
-            .ok_or_else(|| ApiError::not_found("Backup not found".to_string()))?;
-
-        self.key_storage
-            .upload_backup_key(BackupKeyInsertParams {
-                user_id: user_id.to_string(),
-                backup_id: backup.backup_id.clone(),
-                room_id: room_id.to_string(),
-                session_id: session_id.to_string(),
-                first_message_index: 0,
-                forwarded_count: 0,
-                is_verified: false,
-                backup_data: key_data.clone(),
-            })
-            .await?;
 
         Ok(())
     }

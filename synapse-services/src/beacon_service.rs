@@ -91,29 +91,6 @@ impl BeaconService {
         Ok(beacons)
     }
 
-    /// See [`update_beacon_liveness`].
-    pub async fn update_beacon_liveness(
-        &self,
-        room_id: &str,
-        event_id: &str,
-        is_live: bool,
-        timeout: Option<i64>,
-    ) -> Result<Option<BeaconInfo>, Box<dyn std::error::Error + Send + Sync>> {
-        let beacon = self.storage.update_beacon_info(room_id, event_id, is_live, timeout).await?;
-
-        if let Some(ref b) = beacon {
-            let cache_key = format!("beacon:info:{}", event_id);
-            if let Err(e) = self.cache.set(&cache_key, b, 60).await {
-                ::tracing::warn!(cache_key = %cache_key, room_id = %room_id, event_id = %event_id, error = %e, "Failed to cache updated beacon info");
-            }
-
-            let room_cache_key = format!("beacon:room:active:{}", room_id);
-            self.cache.delete(&room_cache_key).await;
-        }
-
-        Ok(beacon)
-    }
-
     /// See [`delete_beacon`].
     pub async fn delete_beacon(
         &self,
@@ -154,15 +131,6 @@ impl BeaconService {
         self.cache.delete(&locations_cache_key).await;
 
         Ok(location)
-    }
-
-    /// See [`get_beacon_locations`].
-    pub async fn get_beacon_locations(
-        &self,
-        beacon_info_id: &str,
-        limit: Option<i64>,
-    ) -> Result<Vec<BeaconLocation>, Box<dyn std::error::Error + Send + Sync>> {
-        self.get_beacon_locations_in_room(beacon_info_id, None, limit).await
     }
 
     /// STO-22: 带房间约束的读取。`room_id` 参与 SQL 与缓存键，确保不会跨房间命中。

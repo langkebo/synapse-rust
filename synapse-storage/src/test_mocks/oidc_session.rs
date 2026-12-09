@@ -25,11 +25,6 @@ impl InMemoryOidcSessionStore {
     pub fn new() -> Self {
         Self { sessions: Arc::new(RwLock::new(HashMap::new())) }
     }
-
-    /// Number of pending (not yet consumed) auth sessions.
-    pub async fn pending_sessions(&self) -> usize {
-        self.sessions.read().await.len()
-    }
 }
 
 #[async_trait::async_trait]

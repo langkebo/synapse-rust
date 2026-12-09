@@ -41,9 +41,12 @@
 # 2026-10-24：`e2ee/devices.rs` 386 → 394（+8）。`1093f265f`（CODE-08）给
 # `room_key_distribution` 补了 8 行文档注释（by-design 恒 403 的理由），同样在
 # 清单未跟改时由 `placeholder_scan_tests` 抓到。
-app_service.rs:682
-app_service.rs:701
-app_service.rs:720
+# 2026-12-09：四处行号按实际位置同步（源文件未改动，是此前提交后清单未跟改）。
+# 三处 `app_service.rs` 站点与 `e2ee/devices.rs` 的 `DELETE /room_keys/request/{requestId}`
+# ACK 语义均未变。
+app_service.rs:717
+app_service.rs:736
+app_service.rs:755
 
 # Sticky event routes (storage mutation ACK)
 sticky_event.rs:191
@@ -71,7 +74,7 @@ voip.rs:312
 # `verify_secure_backup_passphrase` 补了两行注释、删掉一行 `#[axum::debug_handler]`
 # （该属性宏会吞掉 `#[allow(clippy::unused_async)]`），净增 1 行。
 e2ee/backup.rs:177
-e2ee/devices.rs:430
+e2ee/devices.rs:418
 # 2026-12-03：`DELETE /room_keys/request/{requestId}` 的 ACK 站点 420 → 430（+10）。
 # 该站点上方为 D5 的 `forward_room_key_request` 调用与注释，净增 10 行；语义未变
 # （仍是 DELETE 的空体 ACK），仅按实际行号同步。

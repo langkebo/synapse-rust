@@ -4,8 +4,6 @@ use serde_json::json;
 use synapse_common::current_timestamp_millis;
 use tracing;
 
-use synapse_common::room_versions::DEFAULT_ROOM_VERSION;
-
 impl RoomStorage {
     /// See [`check_rooms_exist_batch`].
     pub async fn check_rooms_exist_batch(
@@ -120,80 +118,6 @@ impl RoomStorage {
         Ok(serde_json::Value::Object(results))
     }
 
-    /// See [`get_public_rooms_with_aliases`].
-    pub async fn get_public_rooms_with_aliases(
-        &self,
-        limit: i64,
-        since_ts: Option<i64>,
-        since_room_id: Option<&str>,
-    ) -> Result<Vec<(Room, Vec<String>)>, sqlx::Error> {
-        let rows: Vec<RoomRecord> = if let (Some(ts), Some(room_id)) = (since_ts, since_room_id) {
-            sqlx::query_as!(
-                RoomRecord,
-                r#"
-                SELECT r.room_id, r.name, r.topic, r.avatar_url, r.canonical_alias, r.join_rules AS join_rule, r.creator AS creator_user_id, r.room_version,
-                      r.is_public, rs.member_count as member_count, rs.is_encrypted AS "is_encrypted?", r.history_visibility, r.created_ts
-                FROM rooms r
-                LEFT JOIN room_summaries rs ON rs.room_id = r.room_id
-                WHERE r.is_public = TRUE
-                  AND (r.created_ts < $2 OR (r.created_ts = $2 AND r.room_id < $3))
-                ORDER BY r.created_ts DESC, r.room_id DESC
-                LIMIT $1
-                "#,
-                limit,
-                ts,
-                room_id
-            )
-            .fetch_all(&*self.pool)
-            .await?
-        } else {
-            sqlx::query_as!(
-                RoomRecord,
-                r#"
-                SELECT r.room_id, r.name, r.topic, r.avatar_url, r.canonical_alias, r.join_rules AS join_rule, r.creator AS creator_user_id, r.room_version,
-                      r.is_public, rs.member_count as member_count, rs.is_encrypted AS "is_encrypted?", r.history_visibility, r.created_ts
-                FROM rooms r
-                LEFT JOIN room_summaries rs ON rs.room_id = r.room_id
-                WHERE r.is_public = TRUE
-                ORDER BY r.created_ts DESC, r.room_id DESC
-                LIMIT $1
-                "#,
-                limit
-            )
-            .fetch_all(&*self.pool)
-            .await?
-        };
-
-        let room_ids: Vec<String> = rows.iter().map(|r| r.room_id.clone()).collect();
-        let aliases = self.get_room_aliases_batch(&room_ids).await?;
-
-        Ok(rows
-            .iter()
-            .map(|row| {
-                let room = Room {
-                    room_id: row.room_id.clone(),
-                    name: row.name.clone(),
-                    topic: row.topic.clone(),
-                    avatar_url: row.avatar_url.clone(),
-                    canonical_alias: row.canonical_alias.clone(),
-                    join_rule: row.join_rule.clone().unwrap_or_else(|| DEFAULT_JOIN_RULE.to_string()),
-                    creator_user_id: row.creator_user_id.clone(),
-                    room_version: row.room_version.clone().unwrap_or_else(|| DEFAULT_ROOM_VERSION.to_string()),
-                    encryption: Self::encryption_from_is_encrypted(row.is_encrypted),
-                    is_public: row.is_public.unwrap_or(false),
-                    member_count: row.member_count.unwrap_or(0),
-                    history_visibility: row
-                        .history_visibility
-                        .clone()
-                        .unwrap_or_else(|| DEFAULT_HISTORY_VISIBILITY.to_string()),
-                    created_ts: row.created_ts,
-                };
-                let room_aliases = aliases.get(&row.room_id).cloned().unwrap_or_default();
-                (room, room_aliases)
-            })
-            .collect())
-    }
-
     /// See [`get_room_aliases_batch`].
     pub async fn get_room_aliases_batch(
         &self,
@@ -225,50 +149,6 @@ impl RoomStorage {
         }
 
         Ok(result)
-    }
-
-    /// See [`get_rooms_by_aliases_batch`].
-    pub async fn get_rooms_by_aliases_batch(
-        &self,
-        aliases: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
-        if aliases.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-
-        let rows = sqlx::query!(
-            r"
-            SELECT room_alias, room_id FROM room_aliases WHERE room_alias = ANY($1)
-            ",
-            aliases
-        )
-        .fetch_all(&*self.pool)
-        .await?;
-
-        Ok(rows.into_iter().map(|r| (r.room_alias, r.room_id)).collect())
-    }
-
-    /// See [`increment_member_counts_batch`].
-    pub async fn increment_member_counts_batch(&self, room_ids: &[String]) -> Result<u64, sqlx::Error> {
-        if room_ids.is_empty() {
-            return Ok(0);
-        }
-
-        // v11: see `RoomStorage::increment_member_count` for the trigger-based design.
-        // The DB trigger on `room_memberships` now maintains joined/invited/member counts.
-        let result = sqlx::query!(
-            r"
-            UPDATE room_summaries
-            SET updated_ts = $2
-            WHERE room_id = ANY($1)
-            ",
-            room_ids,
-            current_timestamp_millis()
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(result.rows_affected())
     }
 
     /// See [`decrement_member_counts_batch`].
@@ -709,6 +589,7 @@ impl RoomStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use synapse_common::room_versions::DEFAULT_ROOM_VERSION;
 
     #[test]
     fn test_room_struct() {

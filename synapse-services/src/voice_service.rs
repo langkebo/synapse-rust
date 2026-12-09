@@ -171,11 +171,6 @@ impl VoiceService {
         Ok(())
     }
 
-    /// See [`get_voice_media`].
-    pub async fn get_voice_media(&self, media_id: &str) -> ApiResult<Option<Vec<u8>>> {
-        Ok(self.media_service.get_media(&self.server_name, media_id).await)
-    }
-
     /// See [`delete_voice_media`].
     pub async fn delete_voice_media(&self, media_id: &str) -> ApiResult<()> {
         self.media_service.delete_media(&self.server_name, media_id).await

@@ -488,24 +488,6 @@ impl MetricsCollector {
         DynamicCounterTemplate::new(name, label_names, self.counters.clone())
     }
 
-    /// Creates a dynamic histogram template for runtime label binding.
-    ///
-    /// # Example
-    /// ```rust
-    /// # use synapse_common::metrics::MetricsCollector;
-    /// let collector = MetricsCollector::new();
-    /// let template = collector.create_dynamic_histogram_template(
-    ///     "message_delivery_latency_seconds".to_string(),
-    ///     vec!["stage", "room_type", "message_type", "encryption"]
-    /// );
-    ///
-    /// // Later, observe with specific label values:
-    /// template.observe(1.5, &["delivered", "private", "m.room.message", "true"]);
-    /// ```
-    pub fn create_dynamic_histogram_template(&self, name: String, label_names: Vec<&str>) -> DynamicHistogramTemplate {
-        DynamicHistogramTemplate::new(name, label_names, self.histograms.clone())
-    }
-
     /// Creates a dynamic gauge template for runtime label binding.
     ///
     /// # Example
@@ -658,52 +640,6 @@ impl DynamicGaugeTemplate {
         let labels = labels_from(&self.label_names, label_values)?;
         let signature = label_signature(&labels);
         self.gauges.lock().get(&signature).cloned()
-    }
-}
-
-/// 动态 Histogram 模板：支持运行时传入标签值。
-pub struct DynamicHistogramTemplate {
-    name: String,
-    label_names: Vec<String>,
-    histograms: Arc<parking_lot::Mutex<HashMap<String, Histogram>>>,
-}
-
-impl DynamicHistogramTemplate {
-    /// Creates a new dynamic histogram template.
-    fn new(
-        name: String,
-        label_names: Vec<&str>,
-        histograms: Arc<parking_lot::Mutex<HashMap<String, Histogram>>>,
-    ) -> Self {
-        Self { name, label_names: label_names.into_iter().map(str::to_string).collect(), histograms }
-    }
-
-    /// Observes a value with the given label values.
-    ///
-    /// If the number of label values doesn't match the number of label names
-    /// (a programming error), a warning is logged and the observation is dropped
-    /// instead of panicking, consistent with the counter template.
-    pub fn observe(&self, value: f64, label_values: &[&str]) {
-        let Some(labels) = labels_from(&self.label_names, label_values) else {
-            tracing::warn!(
-                histogram = %self.name,
-                expected = self.label_names.len(),
-                got = label_values.len(),
-                "Dropping histogram observation: label value count doesn't match label name count"
-            );
-            return;
-        };
-
-        let label_signature = label_signature(&labels);
-        let mut histograms = self.histograms.lock();
-
-        if let Some(histogram) = histograms.get(&label_signature).cloned() {
-            histogram.observe(value);
-        } else {
-            let histogram = Histogram::with_labels(self.name.clone(), labels);
-            histograms.insert(label_signature, histogram.clone());
-            histogram.observe(value);
-        }
     }
 }
 

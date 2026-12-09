@@ -52,26 +52,6 @@ pub struct ThumbnailMetadata {
     pub created_at: DateTime<Utc>,
 }
 
-/// The `MediaUploadRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaUploadRequest {
-    /// The `content_type` field.
-    pub content_type: String,
-    /// The `file_name` field.
-    pub file_name: Option<String>,
-    /// The `uploader_user_id` field.
-    pub uploader_user_id: Option<String>,
-}
-
-/// The `MediaUploadResponse` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaUploadResponse {
-    /// The `content_uri` field.
-    pub content_uri: String,
-    /// The `media_id` field.
-    pub media_id: String,
-}
-
 /// The `StorageBackendType` enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum StorageBackendType {
@@ -188,31 +168,6 @@ pub struct MediaStorageStats {
     pub oldest_file: Option<DateTime<Utc>>,
     /// The `newest_file` field.
     pub newest_file: Option<DateTime<Utc>>,
-}
-
-/// The `MediaQuarantineRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaQuarantineRequest {
-    /// The `media_id` field.
-    pub media_id: String,
-    /// The `reason` field.
-    pub reason: String,
-    /// The `quarantined_by` field.
-    pub quarantined_by: String,
-}
-
-/// The `MediaQuarantineResponse` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaQuarantineResponse {
-    /// The `media_id` field.
-    pub media_id: String,
-    #[serde(rename = "quarantined")]
-    /// The `is_quarantined` field.
-    pub is_quarantined: bool,
-    /// The `reason` field.
-    pub reason: String,
-    /// The `quarantined_at` field.
-    pub quarantined_at: DateTime<Utc>,
 }
 
 /// 媒体隔离变更记录 — 直接映射 quarantined_media_changes 表。

@@ -129,13 +129,6 @@ impl PasswordPolicy {
         let max_age_ms = (self.max_age_days as i64) * 24 * 60 * 60 * 1000;
         now + max_age_ms
     }
-
-    /// See [`calculate_lockout_until`].
-    pub fn calculate_lockout_until(&self) -> i64 {
-        let now = current_timestamp_millis();
-        let lockout_ms = (self.lockout_duration_minutes as i64) * 60 * 1000;
-        now + lockout_ms
-    }
 }
 
 /// The `PasswordPolicyService` struct.
@@ -147,11 +140,6 @@ impl PasswordPolicyService {
     /// See [`new`].
     pub fn new(_pool: sqlx::PgPool) -> Self {
         Self { policy: PasswordPolicy::default() }
-    }
-
-    /// See [`from_policy`].
-    pub fn from_policy(policy: PasswordPolicy) -> Self {
-        Self { policy }
     }
 
     /// See [`policy`].

@@ -90,15 +90,6 @@ impl KeyRotationConfig {
 
         Ok(Self { olm_rotation_days, megolm_rotation_messages, max_session_age_days, enable_auto_rotation })
     }
-
-    /// See [`persist_to_storage`].
-    pub async fn persist_to_storage(&self, storage: &KeyRotationStorage) -> Result<(), ApiError> {
-        storage.set_rotation_config("olm_rotation_days", &self.olm_rotation_days.to_string()).await?;
-        storage.set_rotation_config("megolm_rotation_messages", &self.megolm_rotation_messages.to_string()).await?;
-        storage.set_rotation_config("max_session_age_days", &self.max_session_age_days.to_string()).await?;
-        storage.set_rotation_config("enable_auto_rotation", &self.enable_auto_rotation.to_string()).await?;
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,14 +198,6 @@ impl KeyRotationService {
         Ok(())
     }
 
-    /// See [`update_config`].
-    pub async fn update_config(&self, new_config: KeyRotationConfig) -> Result<(), ApiError> {
-        new_config.persist_to_storage(&self.storage).await?;
-        apply_session_max_age(&new_config);
-        *self.config.write().await = new_config;
-        Ok(())
-    }
-
     /// See [`get_config`].
     pub async fn get_config(&self) -> KeyRotationConfig {
         self.config.read().await.clone()
@@ -269,22 +252,6 @@ impl KeyRotationService {
         self.storage.record_rotation(user_id, device_id, room_id, &new_session.session_id).await?;
 
         Ok(new_session)
-    }
-
-    /// See [`rotate_all_user_sessions`].
-    pub async fn rotate_all_user_sessions(&self, user_id: &str, device_id: &str) -> Result<Vec<String>, ApiError> {
-        let mut rotated_rooms = Vec::new();
-
-        let rooms = self.storage.get_encrypted_rooms(user_id).await?;
-
-        for room_id in rooms {
-            if self.should_rotate_for_room(user_id, &room_id).await? {
-                self.rotate_megolm_session(&room_id, user_id, device_id).await?;
-                rotated_rooms.push(room_id);
-            }
-        }
-
-        Ok(rotated_rooms)
     }
 
     /// See [`cleanup_expired_sessions`].
@@ -347,39 +314,6 @@ impl KeyRotationService {
         }
 
         Ok(sweep)
-    }
-
-    async fn should_rotate_for_room(&self, user_id: &str, room_id: &str) -> Result<bool, ApiError> {
-        let sessions = self.megolm_service.get_room_sessions(room_id).await?;
-        for session in &sessions {
-            if self.should_rotate(session).await? {
-                return Ok(true);
-            }
-        }
-        let needs_rotation = self.storage.check_needs_rotation(user_id, room_id).await?;
-        Ok(needs_rotation)
-    }
-
-    /// See [`notify_member_left_encrypted_room`].
-    pub async fn notify_member_left_encrypted_room(
-        &self,
-        room_id: &str,
-        leaving_user_id: &str,
-    ) -> Result<Vec<String>, ApiError> {
-        let remaining_members = self.storage.get_encrypted_room_members(room_id).await?;
-
-        let remaining: Vec<String> = remaining_members.into_iter().filter(|uid| uid != leaving_user_id).collect();
-
-        self.storage.mark_key_rotation_needed(room_id, leaving_user_id).await?;
-
-        tracing::info!(
-            "Marked key rotation needed for room {} after user {} left ({} remaining members)",
-            room_id,
-            leaving_user_id,
-            remaining.len()
-        );
-
-        Ok(remaining)
     }
 
     /// See [`forward_keys_for_new_member`].
@@ -555,28 +489,6 @@ impl KeyRotationStorage {
         Ok(())
     }
 
-    /// See [`get_encrypted_rooms`].
-    pub async fn get_encrypted_rooms(&self, user_id: &str) -> Result<Vec<String>, ApiError> {
-        let rows = sqlx::query_scalar!(
-            r"
-            SELECT DISTINCT r.room_id
-            FROM rooms r
-            INNER JOIN room_memberships rm ON r.room_id = rm.room_id
-            INNER JOIN events e ON r.room_id = e.room_id
-            WHERE rm.user_id = $1
-              AND rm.membership = 'join'
-              AND e.event_type = 'm.room.encryption'
-              AND e.state_key IS NOT NULL
-            ",
-            user_id
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(map_database!("get_encrypted_rooms"))?;
-
-        Ok(rows)
-    }
-
     /// See [`check_needs_rotation`].
     pub async fn check_needs_rotation(&self, user_id: &str, room_id: &str) -> Result<bool, ApiError> {
         // D-43（同族第二处）：这里同样引用了不存在的 `rotation_count`，真列是
@@ -681,27 +593,6 @@ impl KeyRotationStorage {
             rotated_sessions: row.rotated_sessions,
             last_rotation: row.last_rotation,
         })
-    }
-
-    /// See [`get_encrypted_room_members`].
-    pub async fn get_encrypted_room_members(&self, room_id: &str) -> Result<Vec<String>, ApiError> {
-        let rows = sqlx::query_scalar!(
-            r"
-            SELECT rm.user_id
-            FROM room_memberships rm
-            INNER JOIN events e ON rm.room_id = e.room_id
-            WHERE rm.room_id = $1
-              AND rm.membership = 'join'
-              AND e.event_type = 'm.room.encryption'
-              AND e.state_key IS NOT NULL
-            ",
-            room_id
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(map_database!("get_encrypted_room_members"))?;
-
-        Ok(rows)
     }
 
     /// See [`get_rooms_needing_key_rotation`].

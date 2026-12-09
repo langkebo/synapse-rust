@@ -364,7 +364,7 @@ async fn test_delete_user() {
 #[tokio::test]
 async fn test_search_users_by_username() {
     let pool = crate::require_test_pool().await;
-    if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute(pool.as_ref()).await.is_err() {
+    if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public").execute(pool.as_ref()).await.is_err() {
         super::fail_closed("test_search_users_by_username: pg_trgm extension unavailable; run the schema migrations");
     }
     let has_trgm = sqlx::query("SELECT similarity('test', 'test')").execute(pool.as_ref()).await.is_ok();
@@ -400,7 +400,7 @@ async fn test_search_users_empty_query() {
 #[tokio::test]
 async fn test_search_users_excludes_deactivated() {
     let pool = crate::require_test_pool().await;
-    if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute(pool.as_ref()).await.is_err() {
+    if sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public").execute(pool.as_ref()).await.is_err() {
         super::fail_closed(
             "test_search_users_excludes_deactivated: pg_trgm extension unavailable; run the schema migrations",
         );

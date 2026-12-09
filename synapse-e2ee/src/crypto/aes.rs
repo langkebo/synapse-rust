@@ -637,11 +637,6 @@ impl E2eeCryptoProvider {
     pub fn is_nonce_used(&self, nonce: &[u8]) -> bool {
         self.nonce_tracker.is_nonce_used(nonce)
     }
-
-    /// See [`clear_nonce_history`].
-    pub fn clear_nonce_history(&self) {
-        self.nonce_tracker.clear();
-    }
 }
 
 #[cfg(test)]

@@ -101,18 +101,6 @@ impl PushNotificationService {
         self
     }
 
-    /// See [`with_apns_provider`].
-    pub fn with_apns_provider(self, provider: Arc<ApnsProvider>) -> Self {
-        self.write_providers().apns = Some(provider);
-        self
-    }
-
-    /// See [`with_webpush_provider`].
-    pub fn with_webpush_provider(self, provider: Arc<WebPushProvider>) -> Self {
-        self.write_providers().webpush = Some(provider);
-        self
-    }
-
     /// See [`with_push_gateway`].
     pub fn with_push_gateway(mut self, gateway: Arc<PushGateway>) -> Self {
         self.push_gateway = Some(gateway);

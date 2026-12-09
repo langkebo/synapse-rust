@@ -157,32 +157,6 @@ impl FriendRoomService {
         Ok(Self::build_direct_room_snapshot(direct_map, room_id))
     }
 
-    /// See [`replace_direct_room_targets`].
-    pub async fn replace_direct_room_targets(
-        &self,
-        user_id: &str,
-        room_id: &str,
-        target_user_ids: &[String],
-    ) -> Result<Map<String, Value>, FriendRoomError> {
-        self.apply_direct_map_update(
-            user_id,
-            DirectMapUpdateAction::ReplaceRoomTargets {
-                room_id: room_id.to_string(),
-                target_user_ids: target_user_ids.to_vec(),
-            },
-        )
-        .await
-    }
-
-    /// See [`overwrite_direct_map`].
-    pub async fn overwrite_direct_map(
-        &self,
-        user_id: &str,
-        direct_map: Map<String, Value>,
-    ) -> Result<Map<String, Value>, FriendRoomError> {
-        self.apply_direct_map_update(user_id, DirectMapUpdateAction::OverwriteMap(direct_map)).await
-    }
-
     /// 当双方已存在好友关系时，将新创建的 DM 房间写回好友列表。
     ///
     /// 这是一个渐进式收敛入口:

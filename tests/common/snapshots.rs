@@ -126,45 +126,6 @@ pub fn assert_json_snapshot(name: &str, value: &serde_json::Value) {
     });
 }
 
-/// Assert a JSON snapshot using custom redaction rules for a specific test.
-///
-/// Use this when you need additional redactions beyond the defaults in
-/// [`assert_json_snapshot`]. The `extra_redact` closure is applied after
-/// the standard redactions.
-///
-/// # Example
-///
-/// ```no_run
-/// use crate::common::snapshots;
-///
-/// let response = serde_json::json!({"custom_id": "abc-123"});
-/// snapshots::assert_json_snapshot_with("custom_response", &response, |v| {
-///     if let Some(obj) = v.as_object_mut() {
-///         obj.insert("custom_id".into(), serde_json::Value::String("[CUSTOM_ID]".into()));
-///     }
-/// });
-/// ```
-#[track_caller]
-pub fn assert_json_snapshot_with(
-    name: &str,
-    value: &serde_json::Value,
-    extra_redact: impl FnOnce(&mut serde_json::Value),
-) {
-    let mut cleaned = value.clone();
-    redact_matrix_json(&mut cleaned);
-    redact_uuids(&mut cleaned);
-    extra_redact(&mut cleaned);
-
-    let formatted = serde_json::to_string_pretty(&cleaned).expect("failed to serialize snapshot value");
-
-    insta::with_settings!({
-        snapshot_path => "../snapshots",
-        prepend_module_to_snapshot => false,
-    }, {
-        insta::assert_snapshot!(name, formatted);
-    });
-}
-
 // ── Tests ────────────────────────────────────────────────────────────
 
 #[cfg(test)]

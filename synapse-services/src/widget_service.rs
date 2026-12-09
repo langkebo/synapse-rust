@@ -67,13 +67,6 @@ pub struct WidgetListResponse {
     pub total: usize,
 }
 
-/// The `PermissionResponse` struct.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PermissionResponse {
-    /// The `permission` field.
-    pub permission: WidgetPermission,
-}
-
 /// The `SessionResponse` struct.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionResponse {

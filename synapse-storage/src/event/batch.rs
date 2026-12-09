@@ -2,32 +2,6 @@ use super::models::*;
 use sqlx::{Postgres, QueryBuilder};
 
 impl EventStorage {
-    /// See [`get_room_events_since`].
-    pub async fn get_room_events_since(
-        &self,
-        room_id: &str,
-        since: i64,
-        limit: i64,
-    ) -> Result<Vec<RoomEvent>, sqlx::Error> {
-        let events = sqlx::query_as!(
-            RoomEvent,
-            r#"SELECT event_id, room_id, COALESCE(user_id, sender) AS "user_id!", event_type, content, state_key,
-                COALESCE(depth, 0) AS "depth!", COALESCE(origin_server_ts, 0) AS "origin_server_ts!",
-                COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
-                status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
-                stream_ordering, redacts, unsigned
-            FROM events WHERE room_id = $1 AND origin_server_ts > $2
-            ORDER BY origin_server_ts ASC
-            LIMIT $3"#,
-            room_id,
-            since,
-            limit
-        )
-        .fetch_all(&*self.pool)
-        .await?;
-        Ok(events)
-    }
-
     /// See [`get_events_since`].
     pub async fn get_events_since(&self, since: i64, limit: i64) -> Result<Vec<RoomEvent>, sqlx::Error> {
         let events = sqlx::query_as!(

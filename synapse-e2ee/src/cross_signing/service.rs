@@ -370,50 +370,6 @@ impl CrossSigningService {
         Ok(())
     }
 
-    /// See [`sign_device`].
-    pub async fn sign_device(
-        &self,
-        user_id: &str,
-        device_id: &str,
-        signing_key_id: &str,
-        signature: &str,
-    ) -> Result<(), ApiError> {
-        let device_sig = DeviceSignature {
-            user_id: user_id.to_string(),
-            device_id: device_id.to_string(),
-            signing_key_id: signing_key_id.to_string(),
-            target_user_id: user_id.to_string(),
-            target_device_id: device_id.to_string(),
-            target_key_id: device_id.to_string(),
-            signature: signature.to_string(),
-            created_ts: current_timestamp_utc(),
-        };
-
-        self.storage.save_device_signature(&device_sig).await
-    }
-
-    /// See [`sign_user`].
-    pub async fn sign_user(
-        &self,
-        user_id: &str,
-        target_user_id: &str,
-        signing_key_id: &str,
-        signature: &str,
-    ) -> Result<(), ApiError> {
-        let device_sig = DeviceSignature {
-            user_id: user_id.to_string(),
-            device_id: "".to_string(),
-            signing_key_id: signing_key_id.to_string(),
-            target_user_id: target_user_id.to_string(),
-            target_device_id: "".to_string(),
-            target_key_id: "".to_string(),
-            signature: signature.to_string(),
-            created_ts: current_timestamp_utc(),
-        };
-
-        self.storage.save_device_signature(&device_sig).await
-    }
-
     /// See [`verify_device_signature`].
     pub async fn verify_device_signature(
         &self,
@@ -580,138 +536,6 @@ impl CrossSigningService {
         false
     }
 
-    /// See [`verify_device_key`].
-    pub async fn verify_device_key(
-        &self,
-        user_id: &str,
-        device_id: &str,
-    ) -> Result<DeviceKeyVerificationResult, ApiError> {
-        let master_key = self.storage.get_cross_signing_key(user_id, "master").await?;
-        let self_signing_key = self.storage.get_cross_signing_key(user_id, "self_signing").await?;
-
-        let verified_by_master = if let Some(ref mk) = master_key {
-            let signatures = self.storage.get_device_signatures(user_id, device_id).await?;
-
-            signatures.iter().any(|sig| {
-                if sig.signing_key_id.starts_with("ed25519:") {
-                    let signing_key_id =
-                        Self::extract_ed25519_key(mk.key_json.as_ref().unwrap_or(&serde_json::json!({})), "master_key")
-                            .map_or_else(|_| format!("ed25519:{}", mk.public_key), |(kid, _)| kid);
-
-                    sig.signing_key_id == signing_key_id || sig.signing_key_id == format!("ed25519:{}", mk.public_key)
-                } else {
-                    false
-                }
-            })
-        } else {
-            false
-        };
-
-        let verified_by_self_signing = if let Some(ref ssk) = self_signing_key {
-            let signatures = self.storage.get_device_signatures(user_id, device_id).await?;
-
-            let ssk_key_id =
-                Self::extract_ed25519_key(ssk.key_json.as_ref().unwrap_or(&serde_json::json!({})), "self_signing_key")
-                    .map_or_else(|_| format!("ed25519:{}", ssk.public_key), |(kid, _)| kid);
-
-            let ssk_sig =
-                signatures.iter().find(|s| s.signing_key_id == ssk_key_id || s.signing_key_id.starts_with("ed25519:"));
-
-            if let Some(sig) = ssk_sig {
-                // Only a genuinely absent device key falls back to the minimal
-                // JSON; a storage error must surface instead of masquerading as
-                // "signature invalid" (CODE-10).
-                let device_key_json = if let Some(dk_storage) = &self.device_keys_storage {
-                    match dk_storage.get_device_key(user_id, device_id, "signed_curve25519").await? {
-                        Some(device_key) => {
-                            let mut json = serde_json::json!({
-                                "user_id": user_id,
-                                "device_id": device_id,
-                                "algorithms": device_key.algorithm,
-                                "keys": {
-                                    format!("{}:{}", device_key.algorithm, device_key.key_id): device_key.public_key
-                                },
-                            });
-                            if let Some(obj) = json.as_object_mut() {
-                                obj.remove("signatures");
-                                obj.remove("unsigned");
-                            }
-                            json
-                        }
-                        None => serde_json::json!({
-                            "user_id": user_id,
-                            "device_id": device_id,
-                        }),
-                    }
-                } else {
-                    serde_json::json!({
-                        "user_id": user_id,
-                        "device_id": device_id,
-                    })
-                };
-
-                let signing_key_id = if sig.signing_key_id.starts_with("ed25519:") {
-                    sig.signing_key_id.clone()
-                } else {
-                    format!("ed25519:{}", ssk.key_type)
-                };
-
-                verify_signed_json(user_id, &signing_key_id, &ssk.public_key, &sig.signature, &device_key_json)
-                    .unwrap_or(false)
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        // Enforce the strict cross-signing trust chain:
-        //   master_key -> self_signing_key -> device_key
-        // A device is verified only if the self_signing key signed it AND
-        // the master key signed the self_signing key. Direct master_key ->
-        // device signatures are not part of the standard cross-signing flow
-        // and would bypass the chain of trust.
-        let chain_intact = if let (Some(ref mk), Some(ref ssk)) = (&master_key, &self_signing_key) {
-            Self::verify_cross_signing_signature(&mk.public_key, &mk.signatures, ssk.key_json.as_ref(), "self_signing")
-        } else {
-            false
-        };
-
-        let is_verified = chain_intact && verified_by_self_signing;
-        let verification_method = if is_verified { Some("self_signing_key".to_string()) } else { None };
-
-        Ok(DeviceKeyVerificationResult {
-            user_id: user_id.to_string(),
-            device_id: device_id.to_string(),
-            is_verified,
-            verified_by_master,
-            verified_by_self_signing,
-            verification_method,
-            verified_at: if is_verified { Some(current_timestamp_utc()) } else { None },
-        })
-    }
-
-    /// See [`get_verified_devices`].
-    pub async fn get_verified_devices(&self, user_id: &str) -> Result<VerifiedDevicesMap, ApiError> {
-        let mut verified_devices = Vec::new();
-
-        if let Some(dk_storage) = &self.device_keys_storage {
-            let all_keys = dk_storage.get_all_device_keys(user_id).await.unwrap_or_default();
-
-            let mut seen_device_ids = std::collections::HashSet::new();
-            for key in &all_keys {
-                seen_device_ids.insert(key.device_id.clone());
-            }
-
-            for device_id in &seen_device_ids {
-                let result = self.verify_device_key(user_id, device_id).await?;
-                verified_devices.push(result);
-            }
-        }
-
-        Ok(VerifiedDevicesMap { user_id: user_id.to_string(), verified_devices })
-    }
-
     /// Batch version of `get_verified_devices` that avoids N+1 queries.
     /// Fetches cross-signing keys, device signatures, and device keys for all
     /// users in a fixed number of SQL queries, then performs verification
@@ -780,8 +604,8 @@ impl CrossSigningService {
         Ok(result)
     }
 
-    /// Same logic as `verify_device_key` but uses pre-fetched data instead of
-    /// issuing individual SQL queries.
+    /// Verifies a device key using pre-fetched master/self-signing keys and
+    /// signatures instead of issuing individual SQL queries.
     async fn verify_device_key_with_prefetched(
         &self,
         user_id: &str,

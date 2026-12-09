@@ -122,6 +122,11 @@ pub mod telemetry_config;
 /// are not unified into a normal (non-test) build, so production stays clean.
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_database_guard;
+/// Module `test_extensions`. Installs the baseline PostgreSQL extensions in
+/// `public`, the only schema every test schema can resolve them from. Gated
+/// behind `test-utils` together with the rest of the test infrastructure.
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_extensions;
 /// Module `test_isolation` (schema-per-test). Gated behind `test-utils` for the
 /// same reason as `test_database_guard`; see that module's note.
 #[cfg(any(test, feature = "test-utils"))]

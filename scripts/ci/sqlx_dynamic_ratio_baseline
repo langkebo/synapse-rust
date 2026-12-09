@@ -4069,3 +4069,24 @@ BASELINE_DYNAMIC_PRODUCTION=55
 BASELINE_DYNAMIC_TEST_INFRA=924
 BASELINE_STATIC=1498
 BASELINE_DYNAMIC=979
+
+# ── 2026-12-09 零引用删除 + 测试隔离夹具（在途）──────────────────────────────────
+# 以只读 worktree（HEAD `e5cc34ef1`）跑同一份 census 逐文件对比得出：
+#   ⇒ production 55 -> **53**（−2）：`synapse-test-utils/src/lib.rs` 22 -> 20，
+#     随零引用删除带走的死代码，不是静态化回退；下限照实测收紧。
+#   ⇒ test 924 -> **926**（净 +2），全部来自在途的测试隔离改动：
+#       · `synapse-common/src/test_extensions.rs` +2（新文件）、
+#         `test_isolation/tests/orphan_sweep_tests.rs` +4（新文件）、
+#         `synapse-test-utils/src/pooled_schema_reseed_tests.rs` +2；
+#       · 同时 `synapse-services/src/test_utils.rs` 19 -> 15、
+#         `synapse-storage/src/test_utils.rs` 5 -> 3（重复夹具去重）。
+#     收紧方向：隔离夹具稳定后，把 `test_extensions.rs` / `orphan_sweep_tests.rs`
+#     里可预编译的语句改为 `query!`，把这 6 处压回去。
+#   ⇒ static 1498 -> **1487**（−11）：全部落在删除零引用函数的文件里
+#     （`key_rotation/service.rs` 16 -> 14、`device/delete.rs` 15 -> 13、
+#     `device/queries.rs` 9 -> 7、`event/batch.rs` 9 -> 8、`room/admin.rs` 26 -> 22），
+#     属**代码删除**；static 是「不得减少」的下限，故按实测收紧。
+BASELINE_DYNAMIC_PRODUCTION=53
+BASELINE_DYNAMIC_TEST_INFRA=926
+BASELINE_STATIC=1487
+BASELINE_DYNAMIC=979

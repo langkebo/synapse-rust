@@ -417,18 +417,6 @@ impl ApplicationServiceManager {
         }
     }
 
-    /// See [`process_pending_queues`].
-    pub async fn process_pending_queues(&self, batch_limit: i64) -> Result<usize, ApiError> {
-        let services = self.get_all_active().await?;
-        let mut dispatched = 0_usize;
-
-        for service in services {
-            dispatched += self.process_pending_for_service(&service.as_id, batch_limit).await?;
-        }
-
-        Ok(dispatched)
-    }
-
     async fn deliver_transaction(
         &self,
         service: &ApplicationService,

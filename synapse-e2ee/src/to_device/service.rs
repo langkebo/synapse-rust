@@ -1,4 +1,4 @@
-use super::storage::{ToDeviceMessage, ToDeviceStorage, ToDeviceStorageApi};
+use super::storage::{ToDeviceMessage, ToDeviceStorageApi};
 use serde_json::Value;
 use std::sync::Arc;
 use synapse_common::map_database;
@@ -19,11 +19,6 @@ impl ToDeviceService {
     /// See [`new`].
     pub fn new(storage: Arc<dyn ToDeviceStorageApi>) -> Self {
         Self { storage, user_storage: None }
-    }
-
-    /// See [`new_from_pool`].
-    pub fn new_from_pool(pool: &Arc<sqlx::PgPool>) -> Self {
-        Self::new(Arc::new(ToDeviceStorage::new(pool)))
     }
 
     /// See [`with_user_storage`].
@@ -113,11 +108,6 @@ impl ToDeviceService {
             );
         }
         Ok(())
-    }
-
-    /// See [`get_messages_for_sync`].
-    pub async fn get_messages_for_sync(&self, user_id: &str, device_id: &str) -> Result<Vec<Value>, ApiError> {
-        self.storage.get_and_delete_messages(user_id, device_id).await
     }
 }
 

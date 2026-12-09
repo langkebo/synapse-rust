@@ -519,11 +519,6 @@ impl RateLimitConfigManager {
         tracing::info!("Rate limit configuration updated and saved to {:?}", self.config_path);
         Ok(())
     }
-
-    /// Sets the enabled.
-    pub async fn set_enabled(&self, enabled: bool) -> Result<(), RateLimitConfigError> {
-        self.update(|c| c.enabled = enabled).await
-    }
 }
 
 /// Shared longest-prefix rule selection over an endpoint list (B-1: single

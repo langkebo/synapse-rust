@@ -237,12 +237,6 @@ impl HealthChecker {
         status.get(worker_id).cloned()
     }
 
-    /// See [`get_all_health`].
-    pub async fn get_all_health(&self) -> HashMap<String, HealthCheckResult> {
-        let status = self.health_status.read().await;
-        status.clone()
-    }
-
     /// See [`get_healthy_workers`].
     pub async fn get_healthy_workers(&self) -> Vec<String> {
         let status = self.health_status.read().await;

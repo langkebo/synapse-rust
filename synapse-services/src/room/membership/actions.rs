@@ -9,21 +9,6 @@ use synapse_storage::CreateEventParams;
 use super::service::{MembershipService, RoomLocality};
 
 impl MembershipService {
-    /// Join a room, automatically detecting whether the room is local or
-    /// remote.  For remote rooms, delegates to the federation make_join /
-    /// send_join flow.  `via_servers` is used to select the destination
-    /// homeserver for federation joins; if empty, the server name embedded
-    /// in the room ID is used.
-    #[::tracing::instrument(skip(self, via_servers))]
-    pub async fn join_room_with_via_servers(
-        &self,
-        room_id: &str,
-        user_id: &str,
-        via_servers: &[String],
-    ) -> ApiResult<()> {
-        self.join_room_with_via_servers_and_reason(room_id, user_id, via_servers, None, None).await
-    }
-
     /// [`join_room_with_via_servers`](Self::join_room_with_via_servers) plus the
     /// optional client-supplied `reason` and `third_party_signed` object, both
     /// of which the spec places in the join event's `content`.

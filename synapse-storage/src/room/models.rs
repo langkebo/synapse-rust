@@ -256,16 +256,6 @@ pub struct RoomEncryptionStatus {
 }
 
 impl RoomEncryptionStatus {
-    /// See [`from_room`].
-    pub fn from_room(room: &Room) -> Self {
-        Self {
-            is_encrypted: room.encryption.is_some(),
-            algorithm: room.encryption.clone(),
-            rotation_period_ms: None,
-            rotation_period_msgs: None,
-        }
-    }
-
     /// See [`from_encryption_event`].
     pub fn from_encryption_event(
         is_encrypted: bool,

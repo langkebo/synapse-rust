@@ -33,17 +33,6 @@ pub struct AesHmacSha2EncryptedData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SecretStorageKeyInUpload` type.
-pub struct SecretStorageKeyInUpload {
-    /// The `key_id` field.
-    pub key_id: String,
-    /// The `algorithm` field.
-    pub algorithm: String,
-    /// The `auth_data` field.
-    pub auth_data: SecretStorageKeyAuthData,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// The `SecretStorageKeyAuthData` type.
 pub struct SecretStorageKeyAuthData {
     /// The `key` field.
@@ -91,24 +80,6 @@ pub struct SecretResult {
     pub encrypted: String,
     /// The `key` field.
     pub key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SecretStorageSetRequest` type.
-pub struct SecretStorageSetRequest {
-    /// The `secret` field.
-    pub secret: String,
-    /// The `encrypted_secret` field.
-    pub encrypted_secret: String,
-    /// The `key` field.
-    pub key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SecretStorageDeleteRequest` type.
-pub struct SecretStorageDeleteRequest {
-    /// The `secrets` field.
-    pub secrets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

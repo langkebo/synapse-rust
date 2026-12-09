@@ -1,4 +1,4 @@
-use crate::worker::health::{HealthCheckConfig, HealthChecker};
+use crate::worker::health::HealthChecker;
 use crate::worker::load_balancer::{LoadBalanceStrategy, WorkerLoadBalancer};
 use crate::worker::protocol::ReplicationCommand;
 use crate::worker::storage::WorkerStoreApi;
@@ -135,11 +135,6 @@ impl WorkerManager {
     /// See [`enable_load_balancer`].
     pub fn enable_load_balancer(&mut self, strategy: LoadBalanceStrategy) {
         self.load_balancer = Some(Arc::new(WorkerLoadBalancer::new(strategy)));
-    }
-
-    /// See [`enable_health_checker`].
-    pub fn enable_health_checker(&mut self, config: HealthCheckConfig) {
-        self.health_checker = Some(Arc::new(HealthChecker::new(config)));
     }
 
     /// See [`load_balancer`].
@@ -745,16 +740,6 @@ impl WorkerManager {
         let selected = Self::select_fallback_candidate(&candidates, healthy_worker_ids.as_ref());
 
         Ok(selected.map(|w| w.worker_id.clone()))
-    }
-
-    /// See [`set_local_worker_id`].
-    pub fn set_local_worker_id(&mut self, worker_id: String) {
-        self.local_worker_id = Some(worker_id);
-    }
-
-    /// See [`get_local_worker_id`].
-    pub fn get_local_worker_id(&self) -> Option<&str> {
-        self.local_worker_id.as_deref()
     }
 }
 

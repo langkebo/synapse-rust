@@ -92,19 +92,6 @@ pub struct OidcUserInfo {
     pub locale: Option<String>,
 }
 
-/// The `OidcAuthRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OidcAuthRequest {
-    /// The `url` field.
-    pub url: String,
-    /// The `state` field.
-    pub state: String,
-    /// The `nonce` field.
-    pub nonce: String,
-    /// The `code_verifier` field.
-    pub code_verifier: String,
-}
-
 /// The `OidcUser` struct.
 #[derive(Debug, Clone)]
 pub struct OidcUser {

@@ -736,57 +736,6 @@ impl MediaService {
         }
     }
 
-    /// See [`generate_all_thumbnails`].
-    pub async fn generate_all_thumbnails(&self, media_id: &str) -> Result<Vec<String>, ApiError> {
-        Self::validate_media_id(media_id)?;
-        let original_content = self.download_media("", media_id).await?;
-        let mut generated = Vec::new();
-
-        for config in &self.default_thumbnail_configs {
-            // Review #1: Heavy CPU decode/scale moves to spawn_blocking to avoid blocking tokio worker.
-            // Copy out the fields first to avoid capturing &self in the closure causing 'static constraint failure.
-            let (cfg_width, cfg_height, cfg_method) = (config.width, config.height, config.method);
-            let content_for_thumb = original_content.clone();
-            let thumbnail = tokio::task::spawn_blocking(move || {
-                Self::generate_thumbnail(&content_for_thumb, cfg_width, cfg_height, cfg_method, false)
-            })
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Thumbnail generation task panicked", e))??;
-
-            let method_str = match config.method {
-                ThumbnailMethod::Crop => "crop",
-                ThumbnailMethod::Scale => "scale",
-            };
-            let thumbnail_filename = format!("{}_{}x{}_{}.jpg", media_id, config.width, config.height, method_str);
-            let thumbnail_path = self.thumbnail_path.join(&thumbnail_filename);
-
-            if let Err(e) = tokio::fs::write(&thumbnail_path, &thumbnail).await {
-                ::tracing::warn!(
-                    media_id = %media_id,
-                    width = config.width,
-                    height = config.height,
-                    method = %method_str,
-                    thumbnail_filename = %thumbnail_filename,
-                    error = %e,
-                    "Failed to write thumbnail"
-                );
-            } else {
-                self.register_thumbnail(
-                    media_id,
-                    config.width,
-                    config.height,
-                    method_str,
-                    false,
-                    thumbnail.len() as i64,
-                )
-                .await;
-                generated.push(thumbnail_filename);
-            }
-        }
-
-        Ok(generated)
-    }
-
     /// See [`get_thumbnail_configurations`].
     pub fn get_thumbnail_configurations(&self) -> Vec<ThumbnailSettings> {
         self.default_thumbnail_configs.clone()

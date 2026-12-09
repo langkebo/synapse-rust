@@ -120,21 +120,6 @@ impl EventBroadcaster {
         self
     }
 
-    /// See [`set_client`.
-    pub fn set_client(&mut self, client: Arc<dyn FederationClientApi>) {
-        self.federation_client = Some(client);
-    }
-
-    /// See [`set_membership_storage`.
-    pub fn set_membership_storage(&mut self, storage: Arc<dyn MemberStoreApi>) {
-        self.membership_storage = Some(storage);
-    }
-
-    /// See [`set_pool`.
-    pub fn set_pool(&mut self, pool: sqlx::PgPool) {
-        self.pool = Some(pool);
-    }
-
     /// See [`start_batch_sender`.
     pub async fn start_batch_sender(&self, origin: String, batch_max_size: usize, flush_interval_ms: u64) {
         let (tx, mut rx) = mpsc::channel::<(String, OutgoingItem)>(10000);

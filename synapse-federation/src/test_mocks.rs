@@ -95,11 +95,6 @@ impl MockFederationClient {
         self.send_join_responses.write().await.insert(room_id.into(), response);
     }
 
-    /// See [`seed_make_leave`].
-    pub async fn seed_make_leave(&self, room_id: impl Into<String>, response: MakeLeaveResponse) {
-        self.make_leave_responses.write().await.insert(room_id.into(), response);
-    }
-
     /// MSC3720: seed the account-status response for `destination`.
     ///
     /// A destination without a seeded response fails the lookup, which is how
@@ -111,21 +106,6 @@ impl MockFederationClient {
     /// MSC3720: recorded `(destination, user_ids)` lookups, in call order.
     pub async fn account_status_calls(&self) -> Vec<(String, Vec<String>)> {
         self.account_status_calls.read().await.clone()
-    }
-
-    /// See [`seed_send_leave`.
-    pub async fn seed_send_leave(&self, room_id: impl Into<String>, response: SendLeaveResponse) {
-        self.send_leave_responses.write().await.insert(room_id.into(), response);
-    }
-
-    /// See [`seed_invite`.
-    pub async fn seed_invite(&self, room_id: impl Into<String>, response: InviteResponse) {
-        self.invite_responses.write().await.insert(room_id.into(), response);
-    }
-
-    /// See [`seed_backfill`.
-    pub async fn seed_backfill(&self, room_id: impl Into<String>, response: BackfillResponse) {
-        self.backfill_responses.write().await.insert(room_id.into(), response);
     }
 
     /// Record an outbound PDU/EDU transaction (call from production code path
@@ -153,11 +133,6 @@ impl MockFederationClient {
     /// **before** anything is signed or submitted.
     pub fn send_join_call_count(&self) -> usize {
         self.send_join_calls.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// How many times `send_leave` has been called.
-    pub fn send_leave_call_count(&self) -> usize {
-        self.send_leave_calls.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -499,16 +474,6 @@ impl InMemoryKeyRotationManager {
                 "grace_period_minutes": 5
             }))),
         }
-    }
-
-    /// See [`seed_current_key`.
-    pub async fn seed_current_key(&self, key: SigningKey) {
-        *self.current_key.write().await = Some(key);
-    }
-
-    /// See [`set_rotation_enabled_state`.
-    pub async fn set_rotation_enabled_state(&self, enabled: bool) {
-        *self.rotation_enabled.write().await = enabled;
     }
 }
 

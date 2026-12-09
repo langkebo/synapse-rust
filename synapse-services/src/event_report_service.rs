@@ -317,17 +317,6 @@ impl EventReportService {
         Ok(stats)
     }
 
-    /// See [`get_open_reports`].
-    #[instrument(skip(self))]
-    pub async fn get_open_reports(
-        &self,
-        limit: i64,
-        since_ts: Option<i64>,
-        since_id: Option<i64>,
-    ) -> Result<Vec<EventReport>, ApiError> {
-        self.get_reports_by_status("open", limit, None, since_ts, since_id).await
-    }
-
     /// See [`escalate_report`].
     ///
     /// `reason`, when supplied, is recorded in `resolution_reason` — the only

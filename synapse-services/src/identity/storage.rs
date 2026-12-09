@@ -55,30 +55,6 @@ impl IdentityStorage {
         Ok(self.threepid_storage.get_threepid_by_address(medium, address).await?.map(|threepid| threepid.user_id))
     }
 
-    /// See [`validate_three_pid`].
-    pub async fn validate_three_pid(&self, address: &str, medium: &str, user_id: &str) -> Result<(), ApiError> {
-        let _ = self.threepid_storage.verify_threepid(user_id, medium, address).await?;
-        Ok(())
-    }
-
-    /// See [`get_pending_three_pid_validations`].
-    pub async fn get_pending_three_pid_validations(&self) -> Result<Vec<serde_json::Value>, ApiError> {
-        let rows = self.threepid_storage.get_pending_threepids(100).await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|threepid| {
-                serde_json::json!({
-                    "address": threepid.address,
-                    "medium": threepid.medium,
-                    "user_id": threepid.user_id,
-                    "validated_ts": threepid.validated_at,
-                    "added_ts": threepid.added_ts
-                })
-            })
-            .collect())
-    }
-
     fn map_threepid(threepid: synapse_storage::UserThreepid) -> ThirdPartyId {
         ThirdPartyId {
             address: threepid.address,

@@ -1,26 +1,6 @@
 use serde::{Deserialize, Serialize};
 use synapse_common::current_timestamp_millis;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `OlmAccountInfo` type.
-pub struct OlmAccountInfo {
-    /// The `identity_key` field.
-    pub identity_key: String,
-    /// The `one_time_keys` field.
-    pub one_time_keys: Vec<String>,
-    /// The `fallback_key` field.
-    pub fallback_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `OlmMessageInfo` type.
-pub struct OlmMessageInfo {
-    /// The `message_type` field.
-    pub message_type: OlmMessageType,
-    /// The `ciphertext` field.
-    pub ciphertext: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 /// The `OlmMessageType` enum.
 pub enum OlmMessageType {
@@ -100,17 +80,6 @@ pub struct OneTimeKey {
     pub key_id: String,
     /// The `public_key` field.
     pub public_key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `FallbackKey` type.
-pub struct FallbackKey {
-    /// The `key_id` field.
-    pub key_id: String,
-    /// The `public_key` field.
-    pub public_key: String,
-    /// The `used` field.
-    pub used: bool,
 }
 
 /// Implementation of [`OlmSessionData`] methods.

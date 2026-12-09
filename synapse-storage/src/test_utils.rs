@@ -137,13 +137,7 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<TestSchemaGuard, Strin
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
 
-    if sqlx::query(&format!("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA {schema_name}"))
-        .execute(&admin_pool)
-        .await
-        .is_err()
-    {
-        let _ = sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_trgm").execute(&admin_pool).await;
-    }
+    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
 
     let search_path_sql = format!("SET search_path TO {schema_name}, public");
     let lease_schema = schema_name.clone();

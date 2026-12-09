@@ -1,26 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `KeyRequest` type.
-pub struct KeyRequest {
-    /// The `request_id` field.
-    pub request_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `device_id` field.
-    pub device_id: String,
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `session_id` field.
-    pub session_id: String,
-    /// The `algorithm` field.
-    pub algorithm: String,
-    /// The `action` field.
-    pub action: KeyRequestAction,
-    /// The `requesting_device_id` field.
-    pub requesting_device_id: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 /// The `KeyRequestAction` enum.
@@ -67,40 +46,6 @@ impl std::str::FromStr for KeyRequestAction {
             _ => Err(format!("Unknown action: {s}")),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `KeyRequestBody` type.
-pub struct KeyRequestBody {
-    /// The `action` field.
-    pub action: String,
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `sender_key` field.
-    pub sender_key: String,
-    /// The `session_id` field.
-    pub session_id: String,
-    /// The `algorithm` field.
-    pub algorithm: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `KeyShareRequest` type.
-pub struct KeyShareRequest {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `device_id` field.
-    pub device_id: String,
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `session_id` field.
-    pub session_id: String,
-    /// The `sender_key` field.
-    pub sender_key: String,
-    /// The `algorithm` field.
-    pub algorithm: String,
-    /// The `requesting_device_id` field.
-    pub requesting_device_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

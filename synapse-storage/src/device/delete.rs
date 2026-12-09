@@ -235,39 +235,6 @@ impl DeviceStorage {
         Ok(result)
     }
 
-    /// See [`get_device_keys_for_users`].
-    pub async fn get_device_keys_for_users(
-        &self,
-        user_ids: &[String],
-    ) -> Result<std::collections::HashMap<String, std::collections::HashMap<String, Device>>, sqlx::Error> {
-        if user_ids.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-
-        let devices: Vec<Device> = sqlx::query_as!(
-            Device,
-            r"
-            SELECT device_id, user_id, display_name, device_key, last_seen_ts, last_seen_ip, created_ts, first_seen_ts, user_agent, appservice_id, ignored_user_list
-            FROM devices
-            WHERE user_id = ANY($1) AND device_key IS NOT NULL
-            ",
-            user_ids
-        )
-        .fetch_all(&*self.pool)
-        .await?;
-
-        let mut result: std::collections::HashMap<String, std::collections::HashMap<String, Device>> =
-            user_ids.iter().map(|id| (id.clone(), std::collections::HashMap::new())).collect();
-
-        for device in devices {
-            if let Some(user_devices) = result.get_mut(&device.user_id) {
-                user_devices.insert(device.device_id.clone(), device);
-            }
-        }
-
-        Ok(result)
-    }
-
     /// See [`get_device_count`].
     pub async fn get_device_count(&self, user_id: &str) -> Result<i64, sqlx::Error> {
         let count = sqlx::query_scalar!(
@@ -310,25 +277,5 @@ impl DeviceStorage {
         )
         .fetch_all(&*self.pool)
         .await
-    }
-
-    /// See [`update_devices_last_seen_batch`].
-    pub async fn update_devices_last_seen_batch(&self, device_ids: &[String]) -> Result<u64, sqlx::Error> {
-        if device_ids.is_empty() {
-            return Ok(0);
-        }
-
-        let now = current_timestamp_millis();
-        let result = sqlx::query!(
-            r#"
-            UPDATE devices SET last_seen_ts = $1 WHERE device_id = ANY($2)
-            "#,
-            now,
-            device_ids
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(result.rows_affected())
     }
 }

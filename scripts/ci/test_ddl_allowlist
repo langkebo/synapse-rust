@@ -17,14 +17,14 @@
 #    且两条用例都跑在 `test_isolation::isolated_test_pool()` 的 per-test schema 上，
 #    不碰共享 schema、也不改迁移 baseline。除此之外它们仍走真模板，
 #    因此 D-31 型"写入端漏列"仍然会被真 catalog 证伪。
-synapse-federation/src/key_rotation.rs::db_tests::load_or_create_key_recreates_a_dropped_signing_keys_table
-synapse-federation/src/key_rotation.rs::db_tests::load_rotation_config_recreates_a_dropped_config_table
+synapse-federation/src/key_rotation/db_tests.rs::load_or_create_key_recreates_a_dropped_signing_keys_table
+synapse-federation/src/key_rotation/db_tests.rs::load_rotation_config_recreates_a_dropped_config_table
 
 # —— 隔离机制自身的测试：这些用例测的就是"建 schema / 克隆 schema / 删 schema"，
 #    自建 DDL 是它们的被测对象，不是绕过迁移 schema 的夹具。同一理由覆盖隔离机制
 #    的实现函数（模板构建 / 克隆语句 / 清理），它们本身就是 DDL 的生产者。
 synapse-common/src/test_isolation.rs::build_template
-synapse-common/src/test_isolation.rs::clone_phase2_statement
+synapse-common/src/test_isolation/clone_phase2.rs::clone_phase2_statement
 synapse-common/src/test_isolation.rs::clone_table_chunk_statement
 synapse-common/src/test_isolation.rs::new
 synapse-common/src/test_isolation.rs::prune_isolation_templates
@@ -33,7 +33,16 @@ synapse-common/src/test_isolation.rs::tests::allowlist_clone_can_insert_into_a_t
 synapse-common/src/test_isolation.rs::tests::allowlist_clone_copies_only_the_allowlisted_rows
 synapse-common/src/test_isolation.rs::tests::clone_copies_seeded_rows
 synapse-common/src/test_isolation.rs::tests::clone_creates_dependent_views_in_dependency_order
-synapse-common/src/test_isolation.rs::tests::clone_from_missing_schema_or_template_is_an_error
+# 2026-12-09：以下 5 条是既存站点的键同步 / 补登（HEAD `e5cc34ef1` 的干净 worktree 上
+#    本守卫同样报这些站点）。前两条随 `1c0f703f5` 的分区克隆回归落到 `partition_clone_tests.rs`
+#    （`clone_from_missing_schema_or_template_is_an_error` 是改键，另一条当时漏登记）；
+#    `orphan_sweep_tests.rs` 测的是孤儿 schema 的清扫预算（`DROP SCHEMA` 即被测对象）。
+synapse-common/src/test_isolation/tests/partition_clone_tests.rs::clone_from_missing_schema_or_template_is_an_error
+synapse-common/src/test_isolation/tests/partition_clone_tests.rs::clone_does_not_replay_partition_child_foreign_keys
+synapse-common/src/test_isolation/tests/orphan_sweep_tests.rs::isolated_pool_sweeps_orphans_left_by_dead_processes
+# `pooled_schema_reseed_tests.rs::a_constraint_left_behind_by_a_test_is_reported_as_drift`：
+# 故障注入 —— 故意留下一个约束，验证租约复用时的漂移检测会报警。
+synapse-test-utils/src/pooled_schema_reseed_tests.rs::a_constraint_left_behind_by_a_test_is_reported_as_drift
 synapse-common/src/test_isolation.rs::tests::clone_matches_template_inventory
 synapse-common/src/test_isolation.rs::tests::clone_owns_its_sequences_and_can_insert_without_id
 synapse-common/src/test_isolation.rs::tests::clone_preserves_index_and_unique_constraint_names
@@ -107,18 +116,30 @@ synapse-services/src/test_utils.rs::ensure_test_schema_contract
 synapse-services/src/room/membership/federation.rs::join_persistence_failure_tests::join_fails_closed_without_claiming_membership_when_event_persistence_fails
 synapse-services/src/room/messaging/messages/tests.rs::txn_dedup_compensation_tests::dedup_marker_failure_soft_fails_the_created_event
 synapse-storage/src/device/tests.rs::test_lazy_loaded_members_are_cleaned_up_with_device_lifecycle
-synapse-storage/src/feature_flags.rs::tests::ensure_feature_flag_tables
+synapse-storage/src/feature_flags/tests.rs::ensure_feature_flag_tables
 synapse-storage/src/oauth_client_storage.rs::tests::setup_oauth_client_db
 synapse-storage/src/oidc_session_storage.rs::tests::setup_oidc_session_db
-synapse-storage/src/pruning.rs::db_tests::prune_device_lists_stream_deletes_only_old
-synapse-storage/src/pruning.rs::db_tests::prune_federation_queue_terminal_only
-synapse-storage/src/pruning.rs::db_tests::prune_one_time_keys_used_or_old
-synapse-storage/src/pruning.rs::db_tests::prune_presence_removes_stale
-synapse-storage/src/pruning.rs::db_tests::prune_quarantined_media_changes_respects_retention_window
-synapse-storage/src/pruning.rs::db_tests::prune_to_device_transactions_old_only
-synapse-storage/src/pruning.rs::db_tests::prune_token_blacklist_keeps_permanent
-synapse-storage/src/pruning.rs::db_tests::seed_changes
+synapse-storage/src/pruning/db_tests.rs::prune_device_lists_stream_deletes_only_old
+synapse-storage/src/pruning/db_tests.rs::prune_federation_queue_terminal_only
+synapse-storage/src/pruning/db_tests.rs::prune_one_time_keys_used_or_old
+synapse-storage/src/pruning/db_tests.rs::prune_presence_removes_stale
+synapse-storage/src/pruning/db_tests.rs::prune_quarantined_media_changes_respects_retention_window
+synapse-storage/src/pruning/db_tests.rs::prune_to_device_transactions_old_only
+synapse-storage/src/pruning/db_tests.rs::prune_token_blacklist_keeps_permanent
+synapse-storage/src/pruning/db_tests.rs::seed_changes
 synapse-storage/src/refresh_token/tests.rs::setup_refresh_token_db
+
+# —— 隔离池上的观测探针 / 故障注入（不替代被测 schema，只造观测手段）。
+#    2026-12-09 补登：三条均为 HEAD `e5cc34ef1` 上的既存漏登记（干净 worktree 上守卫同样报出）。
+#    · `cleanup_deletes_in_bounded_batches`：建一张日志表 + 触发器，记录每批 DELETE 的行数，
+#      用来断言清理是分批的（被测表 `beacon_info` / `beacon_locations` 仍来自迁移模板）。
+#    · `orphan_cleanup_script_validates_fk_after_repair`：先删外键复现"历史库"形态再以
+#      `NOT VALID` 补回，被测对象就是修复脚本本身。
+#    · `test_maintenance_analyze_table_stats_aggregates_partitions_by_parent`：模板克隆不保留
+#      分区关系，只能自建一棵 HASH 分区探针表来验证统计按父表聚合。
+synapse-storage/src/beacon/fk_tests.rs::cleanup_deletes_in_bounded_batches
+synapse-storage/src/beacon/fk_tests.rs::orphan_cleanup_script_validates_fk_after_repair
+synapse-storage/src/maintenance/db_tests.rs::test_maintenance_analyze_table_stats_aggregates_partitions_by_parent
 
 # —— D-95 的"构造违规"用例：`ALTER TABLE … DROP CONSTRAINT` / `ADD CONSTRAINT … NOT VALID`
 #    就是**被测对象**（完整性巡检必须能对"约束被删掉/未验证"报警，否则又回到"恒 0 违规"的

@@ -7,18 +7,6 @@ use serde::{Deserialize, Serialize};
 use synapse_common::error::ApiError;
 use synapse_services::captcha_service::{SendCaptchaRequest, VerifyCaptchaRequest};
 
-/// The `SendCaptchaQuery` struct.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SendCaptchaQuery {
-    /// The `captcha_type` field.
-    pub captcha_type: String,
-    /// The `target` field.
-    pub target: String,
-    /// The `template_name` field.
-    pub template_name: Option<String>,
-}
-
 /// The `SendCaptchaBody` struct.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -405,8 +405,6 @@ pub async fn require_test_pool() -> Arc<sqlx::PgPool> {
     }
 }
 
-pub fn clear_test_cache() {}
-
 /// Mutable access to the container config for test wiring.
 ///
 /// `ServiceContainer` stores its config as an `Arc<Config>` (shared,
@@ -426,13 +424,6 @@ static FEDERATION_APP: tokio::sync::OnceCell<Option<(axum::Router, synapse_web::
 pub async fn setup_test_app() -> Option<axum::Router> {
     let cached = DEFAULT_APP.get_or_init(|| async { build_test_app(|_| {}).await }).await;
     cached.as_ref().map(|(app, _)| app.clone())
-}
-
-pub async fn setup_test_app_with_config<F>(configure: F) -> Option<(axum::Router, synapse_web::routes::state::AppState)>
-where
-    F: FnOnce(&mut synapse_services::ServiceContainer),
-{
-    build_test_app(configure).await
 }
 
 pub async fn setup_test_app_with_state() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
@@ -481,8 +472,6 @@ pub async fn setup_test_app_with_pool(
 //
 // Project memory mandates:
 // - "Integration tests must use TestContext for isolated database environments"
-// - "Test database connections must use acquire_with_retry with exponential backoff"
-// - "Destructive tests (e.g., DROP TABLE) must use SerialGuard for mutual exclusion"
 // - "Test setup must use setup_fresh_test_app() instead of setup_test_app()"
 //
 // These utilities provide per-test isolated schema pools (via
@@ -494,9 +483,9 @@ pub async fn setup_test_app_with_pool(
 /// schema to the pool (TRUNCATEd) for reuse by subsequent tests — this is the
 /// P0 optimization that makes integration tests 15-20x faster.
 ///
-/// For tests that modify schema structure (DROP TABLE, ALTER, etc.), use
-/// `TestContext::new_isolated()` instead, which runs full migrations and does
-/// NOT return the schema to the pool.
+/// Tests that modify schema structure (DROP TABLE, ALTER, etc.) must not use
+/// this context: build their own pool with
+/// `synapse_test_utils::prepare_isolated_test_pool()` instead.
 ///
 /// Usage:
 /// ```ignore
@@ -551,17 +540,6 @@ impl TestContext {
     /// Create a new isolated context using the schema pool (fast — reuses
     /// TRUNCATEd schemas from previous tests, ~15-20x faster than cloning).
     pub async fn new() -> Option<Self> {
-        Self::build(false).await
-    }
-
-    /// Create a new isolated context using the isolated migration path (slow,
-    /// runs all migrations from scratch). Use for tests that modify schema.
-    /// The schema is NOT returned to the pool.
-    pub async fn new_isolated() -> Option<Self> {
-        Self::build(true).await
-    }
-
-    async fn build(isolated: bool) -> Option<Self> {
         init_tracing();
         // The atexit drain is what actually drops this test's schema: the
         // release path is lease-guarded and reports `Retry` while the pool is
@@ -577,30 +555,16 @@ impl TestContext {
         // ~50 个 `let Some(..) else { return; }` 调用点，实际恒为 `Some`。
         require_test_database().await;
 
-        let (pool, lease) = if isolated {
-            // Isolated path: run full migrations, no pooling
-            let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
-                Ok(pool) => pool,
-                Err(error) => panic!(
-                    "integration setup failed (isolated migration path): {error}\n\
-                     This is an infrastructure failure, not a missing database — the test would \
-                     otherwise pass vacuously."
-                ),
-            };
-            (pool, None)
-        } else {
-            // Pooled path: acquire from schema pool (fast) or clone (first N tests)
-            let lease = match synapse_test_utils::acquire_pooled_schema().await {
-                Ok(lease) => lease,
-                Err(error) => panic!(
-                    "integration setup failed (pooled schema acquisition): {error}\n\
-                     This is an infrastructure failure, not a missing database — the test would \
-                     otherwise pass vacuously."
-                ),
-            };
-            let pool = lease.pool.clone();
-            (pool, Some(lease))
+        // Acquire from schema pool (fast) or clone (first N tests)
+        let lease = match synapse_test_utils::acquire_pooled_schema().await {
+            Ok(lease) => lease,
+            Err(error) => panic!(
+                "integration setup failed (pooled schema acquisition): {error}\n\
+                 This is an infrastructure failure, not a missing database — the test would \
+                 otherwise pass vacuously."
+            ),
         };
+        let pool = lease.pool.clone();
 
         let cache = Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
         let container =
@@ -610,7 +574,7 @@ impl TestContext {
         // 把 schema 租约绑定到 AppState（随 Router 生命周期），而非 TestContext。
         // 否则 `setup_fresh_test_app*` 系列（TestContext::new().map(|ctx| ctx.app)）
         // 会立即 drop 租约 → 后台 TRUNCATE 清空 schema → 并发下被复用 → 数据竞态。
-        state.test_schema_lease = lease.map(Arc::new);
+        state.test_schema_lease = Some(Arc::new(lease));
         let app = production_app(state.clone());
         Some(Self { app, state, pool })
     }
@@ -644,12 +608,6 @@ pub fn production_app(state: synapse_web::routes::state::AppState) -> axum::Rout
 /// Build a fresh test app with state, bypassing the OnceCell cache.
 pub async fn setup_fresh_test_app_with_state() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
     TestContext::new().await.map(|ctx| (ctx.app, ctx.state))
-}
-
-/// Build a fresh test app with an isolated schema (runs migrations from scratch).
-/// Use for destructive tests that modify schema (DROP TABLE, ALTER, etc.).
-pub async fn setup_fresh_isolated_test_app() -> Option<axum::Router> {
-    TestContext::new_isolated().await.map(|ctx| ctx.app)
 }
 
 /// Build a fresh test app with pool + cache, bypassing the OnceCell cache.
@@ -701,69 +659,6 @@ where
     let state = AppState::new(container, cache);
     let app = production_app(state.clone());
     Some((app, state))
-}
-
-/// Retry a pool-acquiring operation with exponential backoff. Handles
-/// PoolTimedOut and PoolClosed errors by retrying up to 5 times.
-///
-/// Project memory: "Test database connections must use acquire_with_retry
-/// with exponential backoff to handle connection pool contention".
-///
-/// Usage:
-/// ```ignore
-/// let pool = ctx.pool.clone();
-/// let result: sqlx::Result<i64> = acquire_with_retry(|| async move {
-///     sqlx::query_scalar("SELECT 1").fetch_one(&*pool).await
-/// }).await;
-/// ```
-pub async fn acquire_with_retry<F, Fut, T>(op: F) -> Result<T, sqlx::Error>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = Result<T, sqlx::Error>>,
-{
-    let mut delay = std::time::Duration::from_millis(100);
-    let max_attempts = 5;
-    for attempt in 0..max_attempts {
-        match op().await {
-            Ok(result) => return Ok(result),
-            Err(ref e) if attempt < max_attempts - 1 && is_retryable_pool_error(e) => {
-                eprintln!("acquire_with_retry: attempt {} failed with {}, retrying after {:?}", attempt + 1, e, delay);
-                // sleep-reason: 连接池获取的指数退避（生产同款策略，不是测试等待）
-                tokio::time::sleep(delay).await;
-                delay = delay.saturating_mul(2);
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    unreachable!()
-}
-
-fn is_retryable_pool_error(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed) || error.to_string().contains("connection")
-}
-
-/// Mutual exclusion guard for destructive tests (DROP TABLE, TRUNCATE, etc.)
-/// that cannot run in parallel with other tests.
-///
-/// Project memory: "Destructive tests (e.g., DROP TABLE) must use SerialGuard
-/// for mutual exclusion".
-///
-/// Usage:
-/// ```ignore
-/// #[tokio::test]
-/// async fn destructive_test() {
-///     let _guard = serial_guard().await;
-///     // ... destructive operations ...
-/// }
-/// ```
-static SERIAL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-pub struct SerialGuard {
-    _guard: tokio::sync::MutexGuard<'static, ()>,
-}
-
-pub async fn serial_guard() -> SerialGuard {
-    SerialGuard { _guard: SERIAL_TEST_LOCK.lock().await }
 }
 
 pub async fn get_admin_token(app: &axum::Router) -> (String, String) {

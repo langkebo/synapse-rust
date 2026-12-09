@@ -159,17 +159,6 @@ impl SchemaCleanup {
         }
     }
 
-    /// `on_release` is caller-provided (e.g. TRUNCATE + return to reuse
-    /// pool); the exit path always DROPs the schema.
-    ///
-    /// The caller's `on_release` is responsible for honouring the connection
-    /// lease itself — [`drop_schema_if_unleased_blocking`] is the shared
-    /// implementation — because the action is arbitrary and must run on the
-    /// same session that took the lease.
-    pub fn release_or_exit_drop(database_url: &str, schema_name: &str, on_release: CleanupFn) -> Self {
-        Self { on_release, on_exit: drop_schema_cleanup(database_url, schema_name) }
-    }
-
     /// Both paths caller-provided.
     ///
     /// Needed when the exit path must do something other than an unconditional

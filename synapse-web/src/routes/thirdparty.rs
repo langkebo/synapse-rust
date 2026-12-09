@@ -8,17 +8,6 @@ use crate::routes::AppState;
 use crate::routes::AuthenticatedUser;
 use synapse_common::ApiError;
 
-/// The `ProtocolQuery` struct.
-///
-/// 查询参数不做 `deny_unknown_fields`：Matrix 客户端多带未知参数必须被忽略
-/// （friends 系列 2026-12-01 的 400 就是这么来的，见
-/// `scripts/contract/query_unknown_decisions.txt` 的 `matrix-cs-ignore`）。
-#[derive(Debug, Deserialize)]
-pub struct ProtocolQuery {
-    /// The `search` field.
-    pub search: Option<String>,
-}
-
 fn create_thirdparty_compat_router() -> Router<AppState> {
     Router::new()
         .route("/thirdparty/protocols", get(get_protocols))

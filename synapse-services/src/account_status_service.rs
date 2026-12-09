@@ -29,13 +29,6 @@ use synapse_common::validation::is_well_formed_user_id;
 use synapse_federation::client_api::FederationClientApi;
 use synapse_storage::user::UserStore;
 
-/// The MSC3720 path for the client-server endpoint (unstable: the MSC has not
-/// been stabilised, matching upstream Synapse).
-pub const MSC3720_CLIENT_PATH: &str = "/_matrix/client/unstable/org.matrix.msc3720/account_status";
-
-/// The MSC3720 path for the server-server endpoint (unstable).
-pub const MSC3720_FEDERATION_PATH: &str = "/_matrix/federation/unstable/org.matrix.msc3720/account_status";
-
 /// One account's status on the wire.
 ///
 /// `deactivated` is omitted when `exists` is `false`, per the MSC.

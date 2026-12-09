@@ -31,24 +31,6 @@ pub struct StateGroup {
     pub created_ts: i64,
 }
 
-/// The `StateGroupEdge` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct StateGroupEdge {
-    /// The `state_group_id` field.
-    pub state_group_id: i64,
-    /// The `prev_state_group_id` field.
-    pub prev_state_group_id: i64,
-}
-
-/// The `EventToStateGroup` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct EventToStateGroup {
-    /// The `event_id` field.
-    pub event_id: String,
-    /// The `state_group_id` field.
-    pub state_group_id: i64,
-}
-
 /// The `StateGroupState` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct StateGroupState {

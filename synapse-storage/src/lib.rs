@@ -13,7 +13,6 @@
 use deadpool_redis::Pool as RedisPool;
 use sqlx::{Pool, Postgres};
 use std::sync::Arc;
-use synapse_common::server_metrics::ServerMetrics;
 use tokio::sync::RwLock;
 
 // =============================================================================
@@ -299,22 +298,6 @@ impl Database {
     /// 从现有连接池创建数据库实例。
     pub fn from_pool(pool: Pool<Postgres>, redis_pool: Option<RedisPool>) -> Self {
         let monitor = Arc::new(RwLock::new(DatabaseMonitor::new(pool.clone(), redis_pool, 10000)));
-        Self { pool, monitor }
-    }
-
-    /// 创建带有 ServerMetrics 的数据库实例（用于生产环境）。
-    pub fn from_pool_with_metrics(
-        pool: Pool<Postgres>,
-        redis_pool: Option<RedisPool>,
-        max_connections: u32,
-        server_metrics: Arc<ServerMetrics>,
-    ) -> Self {
-        let monitor = Arc::new(RwLock::new(DatabaseMonitor::with_server_metrics(
-            pool.clone(),
-            redis_pool,
-            max_connections,
-            server_metrics,
-        )));
         Self { pool, monitor }
     }
 

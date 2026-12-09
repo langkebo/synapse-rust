@@ -1,8 +1,14 @@
+//! Shared test support compiled into both the `unit` and `integration` targets.
+//!
+//! Each target uses a different subset of this file, so rustc's per-target
+//! `dead_code` analysis cannot see the whole picture: blanket `allow(dead_code)`
+//! is required here. Unused public helpers are caught by
+//! `tests/unit/unreferenced_item_guard_tests.rs` instead.
 #![allow(dead_code)]
 pub mod http_mock;
 pub mod snapshots;
-use sqlx::{PgPool, Pool, Postgres};
-use std::sync::{Arc, OnceLock};
+use sqlx::PgPool;
+use std::sync::OnceLock;
 use std::time::Duration;
 use synapse_services::database_initializer::initialize_database;
 use synapse_test_utils::{env_lock_async, EnvGuard};
@@ -73,6 +79,13 @@ pub fn ensure_schema_exit_hook() {
     exit_hook::ensure()
 }
 
+/// 仓库根（`CARGO_MANIFEST_DIR`），与运行时 CWD 无关。
+///
+/// `unit` 与 `integration` 两个 target 的源码扫描类守卫共用这一份；不再各自复制。
+pub fn repo_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
 /// 有界条件轮询：条件成立即返回，超时返回带「等什么 / 等多久」的错误。
 ///
 /// 为什么要有它（NEW-10）：此前 4 处需要"等后台任务跑完"的地方各写一遍
@@ -100,37 +113,6 @@ where
         // sleep-reason: 条件轮询的间隔（上方已有 deadline 与条件判断）
         tokio::time::sleep(POLL).await;
     }
-}
-
-pub async fn get_test_pool_async() -> Result<Arc<Pool<Postgres>>, String> {
-    ensure_schema_exit_hook();
-    let mut errors = Vec::new();
-    let connect_timeout = synapse_test_utils::configured_test_pool_connect_timeout();
-
-    for database_url in candidate_database_urls() {
-        let connect_future = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(synapse_test_utils::configured_test_pool_max_connections())
-            .min_connections(synapse_test_utils::configured_test_pool_min_connections())
-            .acquire_timeout(synapse_test_utils::configured_test_pool_acquire_timeout())
-            .idle_timeout(synapse_test_utils::configured_test_pool_idle_timeout())
-            .max_lifetime(Some(synapse_test_utils::configured_test_pool_max_lifetime()))
-            .connect(&database_url);
-
-        match tokio::time::timeout(connect_timeout, connect_future).await {
-            Err(_) => errors.push(format!("{database_url} -> connect timed out after {connect_timeout:?}")),
-            Ok(Ok(pool)) => match ensure_test_schema(&pool).await {
-                Ok(()) => return Ok(Arc::new(pool)),
-                Err(error) => errors.push(format!("{database_url} -> schema init failed: {error}")),
-            },
-            Ok(Err(e)) => errors.push(format!("{database_url} -> {e}")),
-        }
-    }
-
-    let message = format!("Failed to connect to any configured test database: {}", errors.join(" | "));
-    if integration_tests_required() {
-        panic!("{message}");
-    }
-    Err(message)
 }
 
 /// Single source of truth for "this run must not silently skip DB tests".

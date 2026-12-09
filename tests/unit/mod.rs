@@ -84,6 +84,7 @@ mod telemetry_shape_only_tests;
 mod test_db_url_convention_tests;
 mod thread_shape_only_tests;
 mod ts_order_tiebreak_tests;
+mod unreferenced_item_guard_tests;
 
 mod worker_shape_only_tests;
 // L-3: explicit MSC4140 delayed-events path set pinned to the real route ledger.
@@ -126,6 +127,7 @@ mod sqlx_dynamic_literal_guard_tests;
 mod sqlx_ratio_gate_tests;
 // D-75/D-76/D-77: the唯一 `.sqlx` 写入入口 + 那两个把 `synapse_test.public` 清空的
 // DB 脚本（竞态栏杆与破坏性默认都有自证）。
+mod placeholder_pool_tests;
 mod sqlx_cache_tooling_guard_tests;
 mod storage_admin_domain_refactor_tests;
 mod storage_remaining_domains_refactor_tests;

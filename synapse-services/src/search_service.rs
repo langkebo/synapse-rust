@@ -404,72 +404,6 @@ impl SearchService {
         self.provider == "postgres" && self.postgres_pool.is_some()
     }
 
-    /// See [`init_indices`].
-    pub async fn init_indices(&self) -> ApiResult<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-
-        let mapping = json!({
-            "mappings": {
-                "properties": {
-                    "event_id": { "type": "keyword" },
-                    "room_id": { "type": "keyword" },
-                    "sender": { "type": "keyword" },
-                    "content": { "type": "text", "analyzer": "standard" },
-                    "event_type": { "type": "keyword" },
-                    "message_type": { "type": "keyword" },
-                    "origin_server_ts": { "type": "date", "format": "epoch_millis" },
-                    "index_ts": { "type": "date", "format": "epoch_millis" },
-                    "keys": { "type": "text", "analyzer": "standard" }
-                }
-            },
-            "settings": {
-                "number_of_shards": 1,
-                "number_of_replicas": 0
-            }
-        });
-
-        let url = format!("{}/{}", self.base_url, self.index_name);
-        let response = self.client.put(&url).json(&mapping).send().await;
-
-        match response {
-            Ok(resp) => {
-                let status = resp.status();
-                if status.is_success() {
-                    ::tracing::info!(
-                        index_name = %self.index_name,
-                        base_url = %self.base_url,
-                        "Created Elasticsearch index"
-                    );
-                } else if status.as_u16() == 400 {
-                    ::tracing::info!(
-                        index_name = %self.index_name,
-                        base_url = %self.base_url,
-                        "Elasticsearch index already exists"
-                    );
-                } else {
-                    ::tracing::warn!(
-                        status = %status,
-                        index_name = %self.index_name,
-                        base_url = %self.base_url,
-                        "Index creation returned status"
-                    );
-                }
-            }
-            Err(e) => {
-                ::tracing::warn!(
-                    error = %e,
-                    index_name = %self.index_name,
-                    base_url = %self.base_url,
-                    "Index creation request failed"
-                );
-            }
-        }
-
-        Ok(())
-    }
-
     /// See [`index_event`].
     pub async fn index_event(&self, event: &IndexedEvent) -> ApiResult<()> {
         if !self.enabled {
@@ -499,78 +433,6 @@ impl SearchService {
 
         if !response.status().is_success() {
             return Err(ApiError::internal("Failed to index event".to_string()));
-        }
-
-        Ok(())
-    }
-
-    /// See [`bulk_index`].
-    pub async fn bulk_index(&self, events: &[IndexedEvent]) -> ApiResult<()> {
-        if !self.enabled || events.is_empty() {
-            return Ok(());
-        }
-
-        let mut body = String::with_capacity(events.len() * 512);
-        for event in events {
-            let action = json!({ "index": { "_index": self.index_name, "_id": event.event_id } });
-            let doc = json!({
-                "event_id": event.event_id,
-                "room_id": event.room_id,
-                "sender": event.sender,
-                "content": event.content,
-                "event_type": event.event_type,
-                "message_type": event.message_type,
-                "origin_server_ts": event.origin_server_ts,
-                "index_ts": event.index_ts,
-                "keys": event.keys
-            });
-            body.push_str(&serde_json::to_string(&action).unwrap_or_default());
-            body.push('\n');
-            body.push_str(&serde_json::to_string(&doc).unwrap_or_default());
-            body.push('\n');
-        }
-
-        let url = format!("{}/_bulk", self.base_url);
-        let response = self
-            .client
-            .post(&url)
-            .header("Content-Type", "application/x-ndjson")
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to bulk index", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            ::tracing::warn!(
-                status = %status,
-                index_name = %self.index_name,
-                base_url = %self.base_url,
-                batch_size = events.len(),
-                "Bulk index returned non-success status"
-            );
-        }
-
-        Ok(())
-    }
-
-    /// See [`delete_event`].
-    pub async fn delete_event(&self, event_id: &str) -> ApiResult<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-
-        let url = format!("{}/{}/_doc/{}", self.base_url, self.index_name, event_id);
-        let response = self
-            .client
-            .delete(&url)
-            .send()
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete event", e))?;
-
-        let status = response.status();
-        if !status.is_success() && status.as_u16() != 404 {
-            return Err(ApiError::internal("Failed to delete event".to_string()));
         }
 
         Ok(())
@@ -772,39 +634,6 @@ impl SearchService {
         };
 
         Ok(SearchResult { results, total_count, next_batch })
-    }
-
-    /// See [`delete_room_index`].
-    pub async fn delete_room_index(&self, room_id: &str) -> ApiResult<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-
-        let delete_by_query = json!({
-            "query": { "term": { "room_id": room_id } }
-        });
-
-        let url = format!("{}/{}/_delete_by_query", self.base_url, self.index_name);
-        let response = self
-            .client
-            .post(&url)
-            .json(&delete_by_query)
-            .send()
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete room index", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            ::tracing::warn!(
-                status = %status,
-                index_name = %self.index_name,
-                base_url = %self.base_url,
-                room_id = %room_id,
-                "Delete room index returned non-success status"
-            );
-        }
-
-        Ok(())
     }
 
     /// Whether **any** room this user is in carries a restrictive

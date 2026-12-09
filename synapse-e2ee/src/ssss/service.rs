@@ -259,11 +259,6 @@ impl SecretStorageService {
     pub async fn has_secrets(&self, user_id: &str) -> Result<bool, ApiError> {
         self.storage.has_secrets(user_id).await
     }
-
-    /// See [`get_encryption_info`].
-    pub fn get_encryption_info(&self, _user_id: &str) -> Result<SecretStorageEncryptionInfo, ApiError> {
-        Ok(SecretStorageEncryptionInfo::default())
-    }
 }
 
 /// Decode the raw 32-byte SSSS key from `encrypted_key`.

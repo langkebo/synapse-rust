@@ -884,6 +884,62 @@ fn the_shared_module_exists_is_exported_and_keeps_its_mechanisms() {
     );
 }
 
+/// Guard 2b: the clone reads sequence metadata from `pg_sequence`, never from
+/// the `pg_sequences` view.
+///
+/// `pg_sequences` is a view over `pg_sequence JOIN pg_class`; a filter on its
+/// `schemaname` column cannot be pushed below that join, so the planner runs one
+/// `Seq Scan on pg_class (relkind = 'S')` **per sequence-defaulted column of the
+/// chunk**. The cost therefore scales with (every sequence in the database) x
+/// (922 defaulted columns in the v12 template), not with the chunk: measured
+/// 2026-12-08 on a database holding 116 leaked schemas (9,812 sequences), one
+/// phase-1c query took 1,835 ms and read 868,740 buffers, and a storage CRUD
+/// test spent 120-196 s in its clone. Reading `pg_sequence` by `seqrelid` is
+/// the same answer (verified equal for all 9,812) in 0.6 ms.
+#[test]
+fn the_clone_never_reads_the_pg_sequences_view() {
+    // Comment-stripped: the call site's own explanation names the view.
+    let src = strip_rust_comments(&read(COMMON));
+    assert!(
+        !src.contains("pg_sequences"),
+        "{COMMON} must read sequence metadata from `pg_sequence` by `seqrelid`; the `pg_sequences` view \
+         seq-scans pg_class once per defaulted column"
+    );
+}
+
+/// Guard 2c: phase 1d probes `pg_constraint` by `conrelid`, never by
+/// `conindid` alone.
+///
+/// `pg_constraint` has no index on `conindid`, so an anti-join keyed on it
+/// alone can only be a `Seq Scan on pg_constraint` **per outer row**. The
+/// planner picks exactly that for a clone: the schema was created moments ago
+/// and has no statistics, so the outer side is estimated at 1 row while a
+/// chunk really has a few hundred indexes. Measured 2026-12-08 on a database
+/// whose catalog had grown with months of test churn (`pg_constraint` 281 MB):
+/// 11 phase-1d queries took 44.7 s of a 47.7 s clone, the slowest 16.1 s. On a
+/// fresh database the same plan is cheap, which is why a fresh CI never sees
+/// it. Adding `conrelid` (indexed by `pg_constraint_conrelid_index`) keeps the
+/// answer identical for table constraints and gives the planner an index scan.
+#[test]
+fn phase_1d_never_probes_pg_constraint_by_conindid_alone() {
+    let src = strip_rust_comments(&read(COMMON));
+    let mut probes = 0;
+    let mut rest = src.as_str();
+    while let Some(at) = rest.find("conindid =") {
+        probes += 1;
+        let window = &rest[at.saturating_sub(120).min(rest.len())..at + "conindid =".len() + 40];
+        assert!(
+            window.contains("conrelid"),
+            "{COMMON} probes `pg_constraint` by `conindid` without `conrelid`: that column is \
+             unindexed, so the anti-join seq-scans pg_constraint once per row"
+        );
+        rest = &rest[at + "conindid =".len()..];
+    }
+    // The guard must not pass by finding nothing: phase 1d has exactly two
+    // such probes, one per side of the index pairing.
+    assert_eq!(probes, 2, "phase 1d is expected to pair indexes with two `conindid` probes");
+}
+
 /// Guard 3: the per-test hot path is one clone, not a statement-by-statement
 /// baseline replay.
 ///
@@ -1465,5 +1521,90 @@ fn every_test_name_the_design_document_pins_exists() {
          reader greps for it, finds nothing, and cannot tell whether the contract was dropped. Name \
          the test that actually exists, or record in the document why the responsibility was folded \
          into another test."
+    );
+}
+
+/// Guard 9: no Rust source creates a PostgreSQL extension anywhere but `public`.
+///
+/// An extension is database-scoped: a database holds one `pg_trgm`, in exactly
+/// one schema. Creating it inside a per-test schema therefore ties its lifecycle
+/// to a disposable object. When that schema is dropped, the extension's operator
+/// classes go with it, and so does every trigram index that depends on them —
+/// in every other schema. Measured 2026-12-08 on the local test database: three
+/// schemas could not be dropped at all because 13 of their indexes still
+/// referenced operator class `692370832`, an earlier incarnation of `pg_trgm`
+/// that no longer existed (`could not find tuple for opclass`), and they had to
+/// be removed by editing the system catalogs.
+///
+/// The three fixtures that carried the defect tried `SCHEMA <their own schema>`
+/// first and only fell back to the default schema when that failed, which is
+/// the wrong way round: the fallback runs exactly when the extension is absent,
+/// i.e. when the first statement has just installed it in the wrong place.
+#[test]
+fn extensions_are_only_ever_created_in_public() {
+    let (sources, visited) = pinned_test_sources();
+    assert!(
+        visited > 100,
+        "the source scan only visited {visited} .rs files under tests/ and synapse-*/src/; the walk \
+         is broken, so this guard would pass vacuously"
+    );
+    let sources = strip_rust_comments(&sources);
+
+    let mut statements = 0;
+    let mut offenders = Vec::new();
+    // The needle is assembled at run time: spelled as one literal it would be
+    // found in this file's own assertion messages and counted as statements.
+    let needle = ["CREATE ", "EXTENSION"].concat();
+    let mut rest = sources.as_str();
+    while let Some(at) = rest.find(&needle) {
+        let line_end = rest[at..].find('\n').map_or(rest.len(), |offset| at + offset);
+        let statement = &rest[at..line_end];
+        statements += 1;
+        if !statement.contains("SCHEMA public") {
+            offenders.push(statement.trim().to_string());
+        }
+        rest = &rest[line_end..];
+    }
+
+    assert!(
+        statements >= 2,
+        "found {statements} extension-creation statements in Rust sources; the fixture pin \
+         is missing, so this guard would pass vacuously"
+    );
+    assert!(
+        offenders.is_empty(),
+        "an extension-creation statement without `SCHEMA public` installs the extension into whatever schema \
+         comes first on the session's search_path — for a test fixture, a schema that is about to \
+         be dropped. Offenders: {offenders:#?}"
+    );
+}
+
+/// Guard 9b: the extension pin has exactly one definition, in `synapse-common`.
+///
+/// `pin_public_extensions` used to live in `synapse-test-utils`, which depends on
+/// `synapse-services`. The two crates that needed it most (`synapse-storage` and
+/// `synapse-services`) cannot depend on that crate without a cycle, so they each
+/// carried a private — and defective — copy instead. The definition belongs one
+/// layer down, where every fixture can reach it.
+#[test]
+fn extension_pinning_has_one_definition_in_the_common_crate() {
+    const MODULE: &str = "synapse-common/src/test_extensions.rs";
+
+    let (sources, visited) = pinned_test_sources();
+    assert!(
+        visited > 100,
+        "the source scan only visited {visited} .rs files under tests/ and synapse-*/src/; the walk \
+         is broken, so this guard would pass vacuously"
+    );
+
+    // The needle is assembled at run time: spelled as one literal it would be
+    // found in this file too, and the guard would count itself.
+    let needle = ["fn ", "pin_public_extensions"].concat();
+    let definitions = strip_rust_comments(&sources).matches(&needle).count();
+    assert_eq!(definitions, 1, "expected exactly one definition of `pin_public_extensions`, found {definitions}");
+    assert!(
+        declares_fn(&read(MODULE), "pin_public_extensions"),
+        "`pin_public_extensions` must be defined in {MODULE}, where every fixture can reach it \
+         without a dependency cycle"
     );
 }

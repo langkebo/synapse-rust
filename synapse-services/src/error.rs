@@ -387,9 +387,6 @@ impl From<ServiceError> for synapse_common::ApiError {
     }
 }
 
-/// Type alias for results returning `ServiceError`.
-pub type ServiceResult<T> = Result<T, ServiceError>;
-
 #[cfg(test)]
 mod tests {
     use super::*;

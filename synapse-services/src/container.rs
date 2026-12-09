@@ -728,12 +728,6 @@ impl ServiceContainer {
         &self.extensions.rtc_domain_service.infra
     }
 
-    /// See [`call_service`].
-    #[cfg(feature = "voip-tracking")]
-    pub fn call_service(&self) -> &Arc<crate::rtc::CallOrchestrationService> {
-        &self.extensions.rtc_domain_service.call
-    }
-
     // -------------------------------------------------------------------------
     // Test constructors
     // -------------------------------------------------------------------------

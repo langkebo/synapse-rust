@@ -154,21 +154,6 @@ impl ConstraintKind {
     }
 }
 
-/// The `VacuumStats` struct.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct VacuumStats {
-    /// The `table_name` field.
-    pub table_name: String,
-    /// The `last_vacuum` field.
-    pub last_vacuum: Option<chrono::NaiveDateTime>,
-    /// The `last_analyze` field.
-    pub last_analyze: Option<chrono::NaiveDateTime>,
-    /// The `dead_tuple_count` field.
-    pub dead_tuple_count: i64,
-    /// The `dead_tuple_ratio` field.
-    pub dead_tuple_ratio: f64,
-}
-
 /// The `DatabaseMonitor` struct.
 pub struct DatabaseMonitor {
     pool: Pool<Postgres>,
