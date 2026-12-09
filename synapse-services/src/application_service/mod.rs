@@ -200,7 +200,7 @@ impl ApplicationServiceManager {
             .map_err(|e| ApiError::internal_with_cause("Failed to get application service by token", e))?;
 
         if let Some(ref svc) = service {
-            let _ = self.storage.update_last_seen(&svc.as_id).await.map_err(|e| {
+            let _unused = self.storage.update_last_seen(&svc.as_id).await.map_err(|e| {
                 warn!(%e, as_id = svc.as_id, "Failed to update last seen");
             });
         }
@@ -602,7 +602,7 @@ impl ApplicationServiceManager {
 
         match response {
             Ok(resp) if resp.status().is_success() => {
-                let _ = self
+                let _unused = self
                     .storage
                     .update_last_seen(as_id)
                     .await

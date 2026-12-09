@@ -355,7 +355,7 @@ impl DatabaseInitService {
     async fn release_migration_lock(&self, conn: &mut sqlx::PgConnection, lock_key: i64) {
         // ⚠️ 单列语句的 `query!` 生成 `Map`（**没有** `.execute()`），必须走 `query_scalar!`
         // + `fetch_one`；`.execute()` 只在"无结果列"的语句（INSERT/UPDATE/DELETE/DDL）上存在。
-        let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock($1)", lock_key).fetch_one(conn).await;
+        drop(sqlx::query_scalar!("SELECT pg_advisory_unlock($1)", lock_key).fetch_one(conn).await);
     }
 
     async fn ensure_schema_migrations_table(&self) -> Result<(), sqlx::Error> {
@@ -549,7 +549,7 @@ impl DatabaseInitService {
                             // "there is no transaction in progress" NOTICE，被 sqlx 记为
                             // WARN 并污染部署日志与告警门禁。
                             if err_str.contains("current transaction is aborted") {
-                                let _ = sqlx::query!("ROLLBACK").execute(&mut *conn).await;
+                                drop(sqlx::query!("ROLLBACK").execute(&mut *conn).await);
                             }
                             break;
                         } else {
@@ -567,7 +567,7 @@ impl DatabaseInitService {
                             // "there is no transaction in progress" NOTICE，被 sqlx 记为
                             // WARN 并污染部署日志与告警门禁。
                             if err_str.contains("current transaction is aborted") {
-                                let _ = sqlx::query!("ROLLBACK").execute(&mut *conn).await;
+                                drop(sqlx::query!("ROLLBACK").execute(&mut *conn).await);
                             }
                             break;
                         }

@@ -696,12 +696,8 @@ impl ServiceContainer {
 
         if run_burn_processor && rollout.processor_enabled {
             container.extensions.burn_after_read.clone().recover_pending_burns().await;
-            let _ = container
-                .extensions
-                .burn_after_read
-                .clone()
-                .start_burn_processor(container.shutdown_token.clone())
-                .await;
+            let burn_processor = container.extensions.burn_after_read.clone();
+            drop(burn_processor.start_burn_processor(container.shutdown_token.clone()).await);
         } else {
             ::tracing::info!(
                 worker_type = current_worker_type.as_str(),
@@ -735,9 +731,9 @@ impl ServiceContainer {
     /// See [`new_test`].
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn new_test() -> Self {
-        let _ = synapse_common::argon2_config::Argon2Config::initialize_global_owasp(
+        drop(synapse_common::argon2_config::Argon2Config::initialize_global_owasp(
             synapse_common::argon2_config::Argon2Config::default(),
-        );
+        ));
         // 这里曾有一个"预制备池队列"（`take_prepared_test_pool().unwrap_or_else(…)`），
         // 但那个队列**从来没有被填过**：`enqueue_prepared_test_pool` 在全仓没有调用者，
         // 因此它恒返回 `None`、只是把创建逻辑包了一层（2026-09-21 审计确认后删除，

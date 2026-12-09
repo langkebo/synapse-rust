@@ -640,7 +640,7 @@ impl RoomService {
         // (logged inside the closure) and do not fail the upgrade — matches
         // Synapse behavior where a single invitee failure does not abort the
         // whole room upgrade.
-        let _: Vec<()> = futures::future::join_all(local_futures).await;
+        drop(futures::future::join_all(local_futures).await);
 
         // Phase 3: Invite remote users via federation concurrently, with bounded
         // concurrency.  Remote servers may be slow or unreachable; we limit
@@ -673,7 +673,7 @@ impl RoomService {
         // Federation invites: always collect all results so a slow remote server
         // cannot block other invites.  Individual failures are warn-only (logged
         // inside the closure above).
-        let _: Vec<()> = stream::iter(remote_futures).buffer_unordered(FEDERATION_INVITE_CONCURRENCY).collect().await;
+        drop(stream::iter(remote_futures).buffer_unordered(FEDERATION_INVITE_CONCURRENCY).collect::<Vec<()>>().await);
 
         // D-100：这里原先顺手把旧房间的状态事件搬到新房间（copy_room_state → room_state_events），
         // 但该表全仓没有任何读者 ⇒ 搬迁没有任何可观察效果，已连同表一起删除。
@@ -854,7 +854,7 @@ impl RoomService {
             "Broadcasting MSC4354 sticky event EDU to federation"
         );
 
-        let _ = broadcaster.broadcast_edu_to_room(room_id, &sticky_edu, &self.server_name).await.map_err(|e| {
+        drop(broadcaster.broadcast_edu_to_room(room_id, &sticky_edu, &self.server_name).await.map_err(|e| {
             tracing::warn!(
                 room_id = %room_id,
                 event_type = %event_type,
@@ -862,7 +862,7 @@ impl RoomService {
                 e
             );
             e
-        });
+        }));
 
         Ok(())
     }

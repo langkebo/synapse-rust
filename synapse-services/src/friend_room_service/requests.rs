@@ -288,8 +288,8 @@ impl FriendRoomService {
         self.certify_friendship_proof_best_effort(&dm_room_id, user_id, requester_id).await;
 
         // 确保 presence 订阅
-        let _ = self.presence_storage.add_subscription(user_id, requester_id).await;
-        let _ = self.presence_storage.add_subscription(requester_id, user_id).await;
+        drop(self.presence_storage.add_subscription(user_id, requester_id).await);
+        drop(self.presence_storage.add_subscription(requester_id, user_id).await);
 
         tracing::info!(
             %request_id,
@@ -478,8 +478,8 @@ impl FriendRoomService {
         }
 
         self.update_friend_list(user_id, &friend_room, friend_id, "remove", None).await?;
-        let _ = self.presence_storage.remove_subscription(user_id, friend_id).await;
-        let _ = self.presence_storage.remove_subscription(friend_id, user_id).await;
+        drop(self.presence_storage.remove_subscription(user_id, friend_id).await);
+        drop(self.presence_storage.remove_subscription(friend_id, user_id).await);
 
         Ok(())
     }

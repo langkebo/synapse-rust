@@ -369,7 +369,7 @@ async fn init_template_schema(database_url: &str) -> Result<String, String> {
     let admin_pool = connect_admin_pool(database_url, connect_timeout).await?;
 
     // Drop if leftover from a previous crash
-    let _ = sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await;
+    drop(sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await);
 
     sqlx::query(safe(format!("CREATE SCHEMA {template_name}")))
         .execute(&admin_pool)

@@ -92,7 +92,7 @@ pub(super) fn hex_lower(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
+        let _unused = write!(out, "{byte:02x}");
     }
     out
 }

@@ -36,7 +36,7 @@ impl SyncService {
                 _ => {
                     let fetched = self.filter_storage.get_filter(user_id, filter_id).await?;
                     if let Some(ref filter) = fetched {
-                        let _ = self.cache.set(&cache_key, filter, 86_400).await;
+                        drop(self.cache.set(&cache_key, filter, 86_400).await);
                     }
                     fetched
                 }

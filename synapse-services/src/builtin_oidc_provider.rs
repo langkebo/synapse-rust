@@ -407,7 +407,7 @@ impl BuiltinOidcProvider {
         if let Some(p) = path {
             use rsa::pkcs8::EncodePrivateKey;
             if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                drop(std::fs::create_dir_all(parent));
             }
             let pem = key
                 .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
@@ -423,7 +423,7 @@ impl BuiltinOidcProvider {
         }
 
         // `rsa 0.10` 与本仓同属 digest 0.11 世代，`Sha256` 是同一类型 ⇒ 直接用本仓的。
-        let _ = SigningKey::<Sha256>::new(key.clone()); // 探测 SHA256 sign 可用
+        drop(SigningKey::<Sha256>::new(key.clone())); // 探测 SHA256 sign 可用
         Ok(key)
     }
 

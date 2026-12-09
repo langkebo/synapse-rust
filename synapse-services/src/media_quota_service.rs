@@ -68,17 +68,18 @@ impl MediaQuotaService {
         let result = self.storage.check_quota(user_id, file_size + reserved_bytes).await?;
 
         if result.usage_percent >= 80.0 && result.usage_percent < 100.0 {
-            let _ = self
-                .storage
-                .create_alert(
-                    user_id,
-                    "warning",
-                    80,
-                    result.current_usage,
-                    result.quota_limit,
-                    Some("You are approaching your storage quota limit"),
-                )
-                .await;
+            drop(
+                self.storage
+                    .create_alert(
+                        user_id,
+                        "warning",
+                        80,
+                        result.current_usage,
+                        result.quota_limit,
+                        Some("You are approaching your storage quota limit"),
+                    )
+                    .await,
+            );
         }
 
         Ok(result)

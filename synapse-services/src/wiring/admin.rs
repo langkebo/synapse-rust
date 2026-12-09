@@ -278,7 +278,7 @@ impl AdminServices {
         let should_start_app_service_scheduler =
             should_run_global_maintenance(&config.worker) && !config.server.app_service_config_files.is_empty();
         if should_start_app_service_scheduler {
-            let _ = app_service_scheduler.clone().start(shutdown_token.clone());
+            drop(app_service_scheduler.clone().start(shutdown_token.clone()));
         } else {
             ::tracing::info!(
                 worker_type = current_instance_worker_type(&config.worker).as_str(),
@@ -323,7 +323,7 @@ impl AdminServices {
         let shutdown_signal = shutdown_token.clone();
         tokio::spawn(async move {
             shutdown_signal.cancelled().await;
-            let _ = health_shutdown_tx.send(()).await;
+            let _unused = health_shutdown_tx.send(()).await;
         });
 
         let admin_media_storage = Arc::new(AdminMediaStorage::new(pool));

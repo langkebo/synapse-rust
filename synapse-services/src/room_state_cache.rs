@@ -74,6 +74,6 @@ pub async fn cached_room_state(
     }
 
     let fetched = reader.get_state_events(room_id).await?;
-    let _ = cache.set(&key, &fetched, ROOM_STATE_CACHE_TTL_SECS).await;
+    drop(cache.set(&key, &fetched, ROOM_STATE_CACHE_TTL_SECS).await);
     Ok(fetched)
 }

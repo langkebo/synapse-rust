@@ -1017,7 +1017,7 @@ fn pem_to_rsa_private_key(pem: &str) -> Result<Vec<u8>, ServiceError> {
 fn hex_encode(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut acc, byte| {
-        let _ = write!(acc, "{byte:02x}");
+        let _unused = write!(acc, "{byte:02x}");
         acc
     })
 }

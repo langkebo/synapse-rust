@@ -262,7 +262,7 @@ impl WorkerManager {
         }
 
         if let Some(stats) = load_stats {
-            let _ = self
+            let _unused = self
                 .storage
                 .record_load_stats(worker_id, &stats)
                 .map_err(|e| warn!(error = %e, worker_id = %worker_id, "Failed to record load stats"));
@@ -625,7 +625,7 @@ impl WorkerManager {
         let conn = ReplicationConnection::new(worker_id.to_string());
         conn.connect(addr).await.map_err(|e| ApiError::internal_with_cause("Failed to connect to worker", e))?;
 
-        let _ = self
+        let _unused = self
             .storage
             .record_connection(&self.local_worker_id.clone().unwrap_or_default(), worker_id, "replication")
             .map_err(|e| {

@@ -498,7 +498,7 @@ impl SyncService {
             }));
         }
 
-        let _ = self.cache.set(&cache_key, &events, ACCOUNT_DATA_CACHE_TTL_SECS).await;
+        drop(self.cache.set(&cache_key, &events, ACCOUNT_DATA_CACHE_TTL_SECS).await);
 
         Ok(events)
     }
@@ -554,7 +554,7 @@ impl SyncService {
                     .get_max_device_list_stream_id()
                     .await
                     .map_err(map_internal!("Failed to get device list stream position"))?;
-                let _ = self.cache.set(DEVICE_LIST_MAX_STREAM_CACHE_KEY, v, DEVICE_LIST_MAX_STREAM_TTL_SECS).await;
+                drop(self.cache.set(DEVICE_LIST_MAX_STREAM_CACHE_KEY, v, DEVICE_LIST_MAX_STREAM_TTL_SECS).await);
                 v
             }
         };

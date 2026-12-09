@@ -212,7 +212,7 @@ impl SyncService {
 
         if let (Some(device_id), Some(token)) = (device_id, &since_token) {
             if let Some(to_device_since) = token.to_device_stream_id {
-                let _ = self.to_device_storage.delete_messages_up_to(user_id, device_id, to_device_since).await;
+                drop(self.to_device_storage.delete_messages_up_to(user_id, device_id, to_device_since).await);
             }
         }
 

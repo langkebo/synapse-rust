@@ -220,7 +220,7 @@ impl SyncService {
                     last_sent_position: Some(position),
                 })
                 .collect();
-            let _ = self.device_storage.upsert_lazy_loaded_members(user_id, device_id, room_id, &rows).await;
+            drop(self.device_storage.upsert_lazy_loaded_members(user_id, device_id, room_id, &rows).await);
         }
     }
 

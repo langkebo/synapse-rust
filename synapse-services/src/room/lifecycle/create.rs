@@ -175,7 +175,7 @@ impl LifecycleService {
                 error = %e,
                 "create_room_in_db failed"
             );
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(ApiError::internal_with_context("Failed to create room", e));
         }
 
@@ -209,7 +209,7 @@ impl LifecycleService {
                 error = %e,
                 "m.room.create event failed"
             );
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e.clone());
         }
         // The create event's persisted identity must be the one the room id was
@@ -225,7 +225,7 @@ impl LifecycleService {
                     create_event_id = %create_event_id,
                     "the v12 room id does not derive from the persisted create event"
                 );
-                let _ = tx.rollback().await;
+                drop(tx.rollback().await);
                 return Err(ApiError::internal_with_cause(
                     "The create event id does not derive the room id",
                     std::io::Error::other(format!("create event id {create_event_id}, room id {room_id}")),
@@ -241,7 +241,7 @@ impl LifecycleService {
                 error = %e,
                 "add_creator_to_room failed"
             );
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e.clone());
         }
 
@@ -263,7 +263,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -340,7 +340,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -359,7 +359,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -385,7 +385,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -405,7 +405,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -421,7 +421,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -437,7 +437,7 @@ impl LifecycleService {
             )
             .await;
         if let Err(e) = result {
-            let _ = tx.rollback().await;
+            drop(tx.rollback().await);
             return Err(e);
         }
 
@@ -450,7 +450,7 @@ impl LifecycleService {
                     continue;
                 };
                 if matches!(event_type, "m.room.create" | "m.room.member" | "m.room.tombstone") {
-                    let _ = tx.rollback().await;
+                    drop(tx.rollback().await);
                     return Err(ApiError::invalid_param(format!("{event_type} cannot be supplied in initial_state")));
                 }
                 let state_key = obj.get("state_key").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -498,7 +498,7 @@ impl LifecycleService {
                         error = %e,
                         "Failed to apply initial_state event"
                     );
-                    let _ = tx.rollback().await;
+                    drop(tx.rollback().await);
                     return Err(e);
                 }
 
@@ -541,7 +541,7 @@ impl LifecycleService {
                     )
                     .await;
                 if let Err(e) = result {
-                    let _ = tx.rollback().await;
+                    drop(tx.rollback().await);
                     return Err(e);
                 }
             }
@@ -571,7 +571,7 @@ impl LifecycleService {
                 )
                 .await;
             if let Err(e) = result {
-                let _ = tx.rollback().await;
+                drop(tx.rollback().await);
                 return Err(e);
             }
         }

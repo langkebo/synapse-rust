@@ -123,7 +123,7 @@ impl TcpReplicationClient {
     /// See [`disconnect`].
     pub async fn disconnect(&mut self) {
         if let Some(mut stream) = self.stream.take() {
-            let _ = stream.shutdown().await;
+            drop(stream.shutdown().await);
             info!(worker_name = %self.worker_name, "Disconnected from replication server");
         }
     }
