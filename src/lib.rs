@@ -10,6 +10,9 @@
 // ratchet baseline tracked in scripts/check_missing_docs_ratchet.sh;
 // this crate is now at zero missing-doc warnings under `cargo doc`.
 #![deny(missing_docs)]
+// ⑧ `let _ =` 治理：逐 crate 开启。`let_underscore_drop` 为 rustc lint，不能带 clippy:: 前缀。
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 
 /// The `cache` module.
 pub use synapse_cache as cache;

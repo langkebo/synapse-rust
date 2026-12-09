@@ -935,14 +935,13 @@ impl SynapseServer {
         }
 
         tokio::spawn(async move {
-            let _ = shutdown_tx;
             axum::serve(client_listener, router.into_make_service_with_connect_info::<SocketAddr>())
                 .with_graceful_shutdown(async move {
                     shutdown_rx1.recv().await.ok();
                 })
                 .await
                 .ok();
-            let _ = client_tx.send(());
+            let _unused = client_tx.send(());
         });
 
         // T03 MSC4140: Delayed event dispatcher — polls scheduled events and injects them
@@ -1048,7 +1047,7 @@ impl SynapseServer {
                             }
 
                             // Release lock (TTL handles it, but explicit release is cleaner)
-                            let _ = cache.release_lock(&lock_key).await;
+                            cache.release_lock(&lock_key).await;
                         }
 
                         ::tracing::info!(
@@ -1074,7 +1073,7 @@ impl SynapseServer {
                 })
                 .await
                 .ok();
-            let _ = fed_tx.send(());
+            let _unused = fed_tx.send(());
         });
 
         if let Some(prometheus_listener) = prometheus_listener {
@@ -1113,10 +1112,10 @@ impl SynapseServer {
                     })
                     .await
                     .ok();
-                let _ = prom_tx.send(());
+                let _unused = prom_tx.send(());
             });
         } else {
-            let _ = prom_tx.send(());
+            let _unused = prom_tx.send(());
         }
 
         ::tracing::info!("[启动完成] ✅ Synapse Rust Matrix Server 已启动并准备接受请求 (4/4 阶段全部完成)");
@@ -1322,7 +1321,7 @@ async fn spawn_shutdown_signal_handler(
         uptime_secs = %uptime_secs,
         "Shutdown signal received — draining listeners"
     );
-    let _ = shutdown_tx_signal.send(());
+    let _unused = shutdown_tx_signal.send(());
     shutdown_token.cancel();
 }
 
