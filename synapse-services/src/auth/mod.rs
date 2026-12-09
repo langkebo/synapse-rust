@@ -2,8 +2,6 @@ mod account;
 /// The `credential_auth` module.
 pub mod credential_auth;
 mod login;
-/// The `mas_rest_client` module.
-pub mod mas_rest_client;
 /// The `mas_validator` module.
 pub mod mas_validator;
 /// The `password_policy` module.

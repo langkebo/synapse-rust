@@ -98,7 +98,8 @@ pub fn build_mas_validator(
         enabled: true,
         issuer: mas.issuer_url.clone(),
         client_id: mas.client_id.clone(),
-        client_secret: (!mas.client_secret.trim().is_empty()).then(|| mas.client_secret.clone()),
+        // 不传 `client_secret`：本校验器只走本地 JWKS 校验（`verify_access_token`），
+        // 不会调用需要 client 凭据的 token 端点（`exchange_code` / `refresh`）。
         ..Default::default()
     });
 
@@ -243,13 +244,7 @@ mod tests {
     // ── H-1：配置 → 接线（行为断言，不是 grep）──────────────────────────────
 
     fn test_mas(issuer: &str, client_id: &str) -> MasConfig {
-        MasConfig {
-            enabled: true,
-            issuer_url: issuer.to_string(),
-            client_id: client_id.to_string(),
-            client_secret: "secret".to_string(),
-            admin_token: None,
-        }
+        MasConfig { enabled: true, issuer_url: issuer.to_string(), client_id: client_id.to_string() }
     }
 
     /// 只有"enabled + issuer_url + client_id"齐备才接线；任何一半都不接。

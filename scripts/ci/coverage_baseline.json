@@ -900,12 +900,6 @@
       "target": 90.0
     },
     {
-      "path": "synapse-services/auth/mas_rest_client.rs",
-      "line_pct": 97.26,
-      "lines_found": 219,
-      "target": 95.0
-    },
-    {
       "path": "synapse-services/auth/mas_validator.rs",
       "line_pct": 87.77,
       "lines_found": 139,
