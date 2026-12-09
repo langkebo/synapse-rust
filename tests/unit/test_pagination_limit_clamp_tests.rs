@@ -30,8 +30,12 @@ fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Collect `(file, line_number, line)` for every line that parses a query
-/// `limit` into an integer.
+/// Collect `(file, line_number, statement)` for every statement that parses a
+/// query `limit` into an integer.
+///
+/// 以**语句**而不是行为单位：`clamp_page_limit(` 与它的实参
+/// `query.limit…parse::<i64>()` 常常分占两行，逐行判断会把已经钳制的调用
+/// 误报成违规（2026-12-09：5 个 handler 因此全红，而它们本身是对的）。
 fn limit_parsing_lines() -> Vec<(String, usize, String)> {
     let root = project_root();
     let handler_roots = [root.join("synapse-web/src/routes/handlers"), root.join("synapse-web/src/routes")];
@@ -51,7 +55,8 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            for (idx, line) in text.lines().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
                 // Only inspect code, not comments.
                 let code = line.trim_start();
                 if code.starts_with("//") {
@@ -77,7 +82,7 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
                     && (line.contains(".min(") || line.contains(".clamp(") || line.contains("clamp_page_limit("));
                 if parses_limit || bounds_limit {
                     let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-                    hits.push((rel, idx + 1, line.trim().to_string()));
+                    hits.push((rel, idx + 1, statement_starting_at(&lines, idx)));
                 }
             }
         }
@@ -120,6 +125,40 @@ fn pagination_limit_is_clamped_on_both_ends() {
          Offending lines:\n  {}",
         offenders.join("\n  ")
     );
+}
+
+/// The statement containing `lines[hit]`.
+///
+/// 向前退到语句起点（上一行代码以 `;` / `{` / `}` 结尾处），向后拼到第一个
+/// 以 `;` 结尾的行为止：`clamp_page_limit(` 可能写在实参行的前一行，也可能在
+/// 同一行。两个方向都有上限，畸形文件不会让扫描读到文件末尾。
+fn statement_starting_at(lines: &[&str], hit: usize) -> String {
+    const MAX_STATEMENT_LINES: usize = 12;
+    let code = |idx: usize| lines[idx].trim();
+    let mut start = hit;
+    while start > 0 && hit - start < MAX_STATEMENT_LINES {
+        let previous = code(start - 1);
+        // 注释行不属于任何语句：它上面的说明文字里常写着 "`.clamp(1, 100)`" 之类
+        // 的示例，拼进来会让真正的违规被当成已钳制。
+        let is_comment = previous.starts_with("//");
+        if is_comment || previous.is_empty() || previous.ends_with([';', '{', '}']) {
+            break;
+        }
+        start -= 1;
+    }
+    let mut statement = String::new();
+    for line in lines.iter().skip(start).take(MAX_STATEMENT_LINES) {
+        let code = line.trim();
+        if code.starts_with("//") {
+            continue;
+        }
+        statement.push_str(code);
+        statement.push(' ');
+        if code.ends_with(';') {
+            break;
+        }
+    }
+    statement.trim().to_string()
 }
 
 /// Sanity: the scan really does see the sites that were fixed, so a future
