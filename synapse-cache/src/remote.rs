@@ -304,22 +304,20 @@ impl RedisCache {
     }
 
     /// Atomically increments a counter, installing `ttl` only when the key is
-    /// created, and returns `(count, remaining_ttl_ms)`.
+    /// created, and returns the new count.
     ///
     /// `INCR` + conditional `EXPIRE` must be atomic, otherwise a crash between
-    /// the two leaves a counter that never expires — i.e. a permanent lock. The
-    /// `PTTL` is returned in the same script so the caller can mirror the
-    /// shared count into L1 with the *same* expiry instead of a fresh one.
-    pub async fn increment_with_ttl(&self, key: &str, ttl_secs: u64) -> Result<(u64, u64), CacheError> {
+    /// the two leaves a counter that never expires — i.e. a permanent lock.
+    pub async fn increment_with_ttl(&self, key: &str, ttl_secs: u64) -> Result<u64, CacheError> {
         const SCRIPT: &str = r#"
 local count = redis.call("INCR", KEYS[1])
 if count == 1 then
   redis.call("EXPIRE", KEYS[1], ARGV[1])
 end
-return {count, redis.call("PTTL", KEYS[1])}
+return count
 "#;
         self.with_circuit_breaker("INCR", |mut conn| async move {
-            let (count, pttl): (i64, i64) = redis::cmd("EVAL")
+            let count: i64 = redis::cmd("EVAL")
                 .arg(SCRIPT)
                 .arg(1)
                 .arg(key)
@@ -327,7 +325,7 @@ return {count, redis.call("PTTL", KEYS[1])}
                 .query_async(&mut conn)
                 .await
                 .map_err(|e| CacheError::OperationFailed(e.to_string()))?;
-            Ok((count.max(0) as u64, pttl.max(1) as u64))
+            Ok(count.max(0) as u64)
         })
         .await
     }

@@ -834,37 +834,6 @@ fn test_attach_circuit_breaker_metrics_without_redis_is_noop() {
 // P1: L1 must never outlive the TTL the caller asked for.
 // ---------------------------------------------------------------------------
 
-/// `increment_counter` opens the window on the first increment and never
-/// extends it.
-///
-/// Before this, `record_login_failure` did `get` → `set(ttl)` on every attempt,
-/// so the window restarted each time and an attacker could hold a victim's
-/// account (or an egress IP) locked for as long as it kept re-attempting.
-#[tokio::test]
-#[allow(missing_docs)]
-async fn increment_counter_is_a_fixed_window() {
-    use std::time::Duration;
-
-    let manager = CacheManager::new(&CacheConfig::default());
-    let ttl = 1;
-
-    assert_eq!(manager.increment_counter("login_fail:test:fixed-window", ttl).await, 1);
-    assert_eq!(manager.increment_counter("login_fail:test:fixed-window", ttl).await, 2);
-    assert_eq!(manager.increment_counter("login_fail:test:fixed-window", ttl).await, 3);
-
-    // A read-back through the normal path sees the same count.
-    assert_eq!(manager.get::<u32>("login_fail:test:fixed-window").await.unwrap(), Some(3));
-
-    // sleep-reason: 等 TTL 过期（1s 窗口）
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-
-    assert_eq!(
-        manager.increment_counter("login_fail:test:fixed-window", ttl).await,
-        1,
-        "the window must restart from 1 once the fixed window has elapsed"
-    );
-}
-
 /// `set_not_found` used to write L1 through `set_raw`, i.e. the 2 h builder TTL,
 /// so a "not found" marker could outlive the requested TTL by 40×.
 #[tokio::test]

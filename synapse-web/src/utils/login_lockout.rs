@@ -85,7 +85,7 @@ pub(crate) fn ip_in_allowlist(ip: IpAddr, allowlist: &[String]) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// D8: Login failure lockout (Redis-backed, fail-open)
+// D8: Login failure lockout (Redis-backed, fail-closed on backend errors)
 // ---------------------------------------------------------------------------
 //
 // ⚠️ 所有阈值与时长都来自 `config.security.*`，**不得**再引入本地常量。
@@ -131,11 +131,9 @@ fn backoff_retry_after_ms(config: &synapse_common::config::Config, level: u32) -
 /// 由「连续失败次数」推出退避档位：**达到阈值仍是第 1 档**（base），
 /// 此后每在锁定状态下多试一次升一档。
 ///
-/// 计数器是 `u64`（Redis `INCR`），阈值是配置里的 `u32`；档位本身不需要超过
-/// `u32`（`backoff_retry_after_ms` 另外做了 16 档封顶），故在此饱和收敛。
-fn backoff_level(failures: u64, threshold: u32) -> u32 {
-    let failures = u32::try_from(failures).unwrap_or(u32::MAX);
-    failures.saturating_sub(threshold).max(1)
+/// 档位本身不需要超过 `u32`（`backoff_retry_after_ms` 另外做了 16 档封顶），故在此饱和收敛。
+fn backoff_level(failures: u64, threshold: u64) -> u32 {
+    u32::try_from(failures.saturating_sub(threshold).max(1)).unwrap_or(u32::MAX)
 }
 
 /// 受信出口豁免：命中则**既不拒绝也不计数**。
@@ -161,15 +159,40 @@ fn lockout_username(username: &str) -> String {
     username.trim().to_ascii_lowercase()
 }
 
-/// Check if the user is locked out due to too many failed login attempts.
+/// 登录锁定后端（Redis）不可用时，按
+/// `config.security.login_lockout_fail_open_on_redis_error` 裁决：
+/// - `false`（默认）：返回 503，Redis 不可用期间拒绝所有登录，关闭暴力破解窗口；
+/// - `true`：跳过锁定检查，登录照常进行（仅当 Redis 与 synapse 同进程内嵌、没有外部
+///   依赖时才可接受）。
 ///
-/// Failure behavior when Redis is unavailable depends on
-/// `config.security.login_lockout_fail_open_on_redis_error`:
-/// - `false` (default): return 503 Service Unavailable to block all login
-///   attempts while Redis is down. This closes the brute-force window that
-///   would otherwise be open during a Redis outage.
-/// - `true`: skip the lockout check, login proceeds (only acceptable when
-///   Redis is embedded in-process with no external dependency).
+/// 两种「不可用」走同一裁决：Redis 根本没配置，以及 Redis 已配置但运行中出错
+/// （连不上、超时、熔断器打开）。后者原先被 `CacheManager::get` 压成 `Ok(None)`，
+/// 被当成「没有失败记录」放行 —— 503 只在没配置 Redis 时才兑现。
+fn lockout_backend_unavailable(
+    config: &synapse_common::config::Config,
+    ip: &str,
+    username: &str,
+    cause: &synapse_common::ApiError,
+) -> Result<(), ApiError> {
+    if config.security.login_lockout_fail_open_on_redis_error {
+        tracing::warn!(
+            ip = %ip,
+            username = %username,
+            error = %cause,
+            "Login lockout check skipped: lockout backend unavailable (fail_open_on_redis_error=true)"
+        );
+        return Ok(());
+    }
+    tracing::error!(
+        ip = %ip,
+        username = %username,
+        error = %cause,
+        "Login refused: lockout backend unavailable and fail_open_on_redis_error=false"
+    );
+    Err(ApiError::service_unavailable("Login temporarily unavailable: account lockout backend offline".to_string()))
+}
+
+/// Check if the user is locked out due to too many failed login attempts.
 pub(crate) async fn check_login_lockout(
     cache: &synapse_cache::CacheManager,
     config: &synapse_common::config::Config,
@@ -192,55 +215,51 @@ pub(crate) async fn check_login_lockout(
     }
 
     if !cache.is_redis_enabled() {
-        if config.security.login_lockout_fail_open_on_redis_error {
-            tracing::warn!(
-                ip = %ip,
-                username = %username,
-                "Login lockout check skipped: Redis unavailable (fail_open_on_redis_error=true)"
-            );
-            return Ok(());
-        }
-        tracing::error!(
-            ip = %ip,
-            username = %username,
-            "Login refused: Redis unavailable and fail_open_on_redis_error=false"
+        return lockout_backend_unavailable(
+            config,
+            ip,
+            username,
+            &ApiError::service_unavailable("Login lockout backend is not configured".to_string()),
         );
-        return Err(ApiError::service_unavailable(
-            "Login temporarily unavailable: account lockout backend offline".to_string(),
-        ));
     }
-    let per_pair_threshold = config.security.login_failure_lockout_threshold;
+    let per_pair_threshold = u64::from(config.security.login_failure_lockout_threshold);
     let key = format!("login_fail:{ip}:{}", lockout_username(username));
     // 计数器窗口 = 配置的锁定时长，且**只在该键创建时安装**（见
     // `CacheManager::increment_counter`）：窗口不随重试顺延，否则攻击者只要在
     // 到期前再试一次就能把受害者的账号永久锁死。
     let window_secs = config.security.login_lockout_duration_seconds;
-    match cache.get::<u32>(&key).await {
-        Ok(Some(count)) if count >= per_pair_threshold => {
-            // 已锁定状态下的每一次重试都推高档位：持续爆破的 retry_after 指数增长
-            // （封顶 `login_lockout_max_duration_seconds`），而窗口本身不延长。
-            let failures = cache.increment_counter(&key, window_secs).await.max(u64::from(count));
-            let retry_after_ms = backoff_retry_after_ms(config, backoff_level(failures, per_pair_threshold));
-            tracing::warn!(
-                ip = %ip,
-                username = %username,
-                count = failures,
-                threshold = per_pair_threshold,
-                retry_after_ms,
-                "Login locked out due to too many failures"
-            );
-            return Err(ApiError::rate_limited_with_retry(retry_after_ms));
-        }
-        _ => {}
+    // 读的是共享计数器：Redis 出错时交裁决，不得当成「没有失败记录」。
+    let locked_at = match cache.get_counter(&key).await {
+        Ok(count) => count.filter(|count| *count >= per_pair_threshold),
+        Err(e) => return lockout_backend_unavailable(config, ip, username, &e),
+    };
+    if let Some(count) = locked_at {
+        // 已锁定状态下的每一次重试都推高档位：持续爆破的 retry_after 指数增长
+        // （封顶 `login_lockout_max_duration_seconds`），而窗口本身不延长。
+        let failures = escalate_locked_counter(cache, &key, window_secs, count).await;
+        let retry_after_ms = backoff_retry_after_ms(config, backoff_level(failures, per_pair_threshold));
+        tracing::warn!(
+            ip = %ip,
+            username = %username,
+            count = failures,
+            threshold = per_pair_threshold,
+            retry_after_ms,
+            "Login locked out due to too many failures"
+        );
+        return Err(ApiError::rate_limited_with_retry(retry_after_ms));
     }
 
     // SEC-05: per-IP aggregate cap, independent of the username so a single
     // address cannot rotate names to dodge the per-pair bucket.
-    let ip_threshold = config.security.login_lockout_max_ip_attempts;
+    let ip_threshold = u64::from(config.security.login_lockout_max_ip_attempts);
     let ip_key = format!("login_ip_fail:{ip}");
-    match cache.get::<u32>(&ip_key).await {
-        Ok(Some(count)) if count >= ip_threshold => {
-            let failures = cache.increment_counter(&ip_key, window_secs).await.max(u64::from(count));
+    let locked_at = match cache.get_counter(&ip_key).await {
+        Ok(count) => count.filter(|count| *count >= ip_threshold),
+        Err(e) => return lockout_backend_unavailable(config, ip, username, &e),
+    };
+    match locked_at {
+        Some(count) => {
+            let failures = escalate_locked_counter(cache, &ip_key, window_secs, count).await;
             let retry_after_ms = backoff_retry_after_ms(config, backoff_level(failures, ip_threshold));
             tracing::warn!(
                 ip = %ip,
@@ -251,13 +270,32 @@ pub(crate) async fn check_login_lockout(
             );
             Err(ApiError::rate_limited_with_retry(retry_after_ms))
         }
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
-/// Record a failed login attempt. When
-/// `config.security.login_lockout_fail_open_on_redis_error` is false (default),
-/// log an error; otherwise silently drop (counter is gone anyway since Redis is down).
+/// 已锁定状态下的重试把计数器再加一，用来推高退避档位。
+///
+/// 这次递增失败时退回已知的计数：锁定本身不解除（调用方照样返回 429），
+/// 只是这一次不升档。这里是「保持拒绝」方向上的降级，不是放行。
+async fn escalate_locked_counter(cache: &synapse_cache::CacheManager, key: &str, window_secs: u64, known: u64) -> u64 {
+    match cache.increment_counter(key, window_secs).await {
+        Ok(failures) => failures.max(known),
+        Err(e) => {
+            tracing::warn!(
+                cache_key = %key,
+                error = %e,
+                "Lockout escalation not recorded; the lock stays in force at its current level"
+            );
+            known
+        }
+    }
+}
+
+/// Record a failed login attempt.
+///
+/// 计数器写不进 Redis 时记一条 error：这次失败没有被共享计数器记下。
+/// 调用方不必改变响应 —— 口令已经校验失败，请求本来就会被拒。
 pub(crate) async fn record_login_failure(
     cache: &synapse_cache::CacheManager,
     config: &synapse_common::config::Config,
@@ -281,12 +319,14 @@ pub(crate) async fn record_login_failure(
         return;
     }
 
+    // 没配 Redis 就没有共享计数器；是否拒绝登录由 `check_login_lockout` 决定，
+    // 这里只需在 fail-closed 配置下留下「失败未被计数」的痕迹。
     if !cache.is_redis_enabled() {
         if !config.security.login_lockout_fail_open_on_redis_error {
             tracing::error!(
                 ip = %ip,
                 username = %username,
-                "Cannot record login failure: Redis unavailable and fail_open_on_redis_error=false"
+                "Login failure not counted: lockout backend is not configured and fail_open_on_redis_error=false"
             );
         }
         return;
@@ -301,8 +341,8 @@ pub(crate) async fn record_login_failure(
     let ttl = config.security.login_lockout_duration_seconds;
 
     let key = format!("login_fail:{ip}:{}", lockout_username(username));
-    let count = cache.increment_counter(&key, ttl).await;
-    if count == u64::from(config.security.login_failure_lockout_threshold) {
+    let pair_threshold = config.security.login_failure_lockout_threshold;
+    if let Some(count) = bump_failure_counter(cache, &key, ttl, pair_threshold).await {
         tracing::warn!(
             ip = %ip,
             username = %username,
@@ -314,9 +354,23 @@ pub(crate) async fn record_login_failure(
     // SEC-05: bump the per-IP aggregate bucket on every failure (any username),
     // so rotating names still accumulates against the address.
     let ip_key = format!("login_ip_fail:{ip}");
-    let ip_count = cache.increment_counter(&ip_key, ttl).await;
-    if ip_count == u64::from(config.security.login_lockout_max_ip_attempts) {
-        tracing::warn!(ip = %ip, count = ip_count, "Per-IP login failure threshold reached");
+    let ip_threshold = config.security.login_lockout_max_ip_attempts;
+    if let Some(count) = bump_failure_counter(cache, &ip_key, ttl, ip_threshold).await {
+        tracing::warn!(ip = %ip, count, "Per-IP login failure threshold reached");
+    }
+}
+
+/// 把某个锁定桶加一；恰好达到阈值时返回新计数，供调用方打「开始锁定」的日志。
+///
+/// Redis 出错时返回 `None` 并记 error —— 这次失败没有进入共享计数器。
+async fn bump_failure_counter(cache: &synapse_cache::CacheManager, key: &str, ttl: u64, threshold: u32) -> Option<u64> {
+    match cache.increment_counter(key, ttl).await {
+        Ok(count) if count == u64::from(threshold) => Some(count),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::error!(cache_key = %key, error = %e, "Login failure NOT counted: lockout backend error");
+            None
+        }
     }
 }
 
@@ -333,288 +387,6 @@ pub(crate) async fn clear_login_failures(cache: &synapse_cache::CacheManager, ip
     cache.delete(&key).await;
 }
 
-// ---------------------------------------------------------------------------
-// P1 login-lockout hardening — tests
-// ---------------------------------------------------------------------------
-//
-// Background: `docs/archive/audit/P1_security_2026-09-10.md`.
-//
-// The audit initially suspected that `check_login_lockout`'s `_ => Ok(())` arm
-// let a Redis outage disable the brute-force lock. Direct measurement showed
-// otherwise: `CacheManager::get()` **never** surfaces backend failures (it logs
-// an L1 miss and returns `Ok(None)`), so that arm is unreachable and the local
-// (L1) tier is what keeps the lock alive. These tests pin that real behaviour —
-// and the `CacheManager::set` TTL defect it exposed, which is guarded separately
-// in `synapse-cache`.
 #[cfg(test)]
-mod lockout_degradation_tests {
-    use super::*;
-    use deadpool_redis::{Config as RedisPoolConfig, Runtime as RedisRuntime};
-
-    /// Build a `CacheManager` whose Redis backend is unreachable.
-    ///
-    /// Port 1 is reserved (tcpmux) and never listening, so connect attempts fail
-    /// immediately instead of hanging.
-    fn cache_with_unreachable_redis() -> synapse_cache::CacheManager {
-        const BROKEN_URL: &str = "redis://127.0.0.1:1";
-        let pool = RedisPoolConfig::from_url(BROKEN_URL)
-            .create_pool(Some(RedisRuntime::Tokio1))
-            .expect("failed to build Redis pool for degraded-lockout test");
-        synapse_cache::CacheManager::with_redis_pool_and_url(pool, &synapse_cache::CacheConfig::default(), BROKEN_URL)
-    }
-
-    /// Build a `Config` whose lockout policy is fail-closed.
-    fn fail_closed_config() -> synapse_common::config::Config {
-        let mut config = synapse_common::config::Config::default();
-        config.security.login_lockout_fail_open_on_redis_error = false;
-        config
-    }
-
-    /// Regression guard（2026-10-10）：锁定时长必须**取自配置**，而不是本地常量。
-    ///
-    /// 修复前 `auth_compat.rs` 硬编码 `LOGIN_LOCKOUT_TTL_SECS = 900`，
-    /// 与 `homeserver.yaml` 的 `login_lockout_duration_seconds`（dev 栈为 300）
-    /// 并存 —— 改配置完全不影响行为。实测 `POST /login` 返回
-    /// `retry_after_ms: 900000`，而运行配置写的是 300。
-    /// 若有人再把时长写死回常量，本用例会红。
-    #[test]
-    fn lockout_retry_after_follows_config_not_hardcoded_constant() {
-        let mut config = synapse_common::config::Config::default();
-
-        config.security.login_lockout_duration_seconds = 300;
-        assert_eq!(
-            lockout_retry_after_ms(&config),
-            300_000,
-            "配置写 300 秒时 retry_after 必须是 300000ms（曾错误地恒为 900000）"
-        );
-
-        config.security.login_lockout_duration_seconds = 45;
-        assert_eq!(lockout_retry_after_ms(&config), 45_000, "配置变更必须立刻反映到 retry_after");
-
-        // 饱和运算：极大配置值不得 panic 或回绕成小数字。
-        config.security.login_lockout_duration_seconds = u64::MAX;
-        assert_eq!(lockout_retry_after_ms(&config), u64::MAX, "饱和而非回绕");
-    }
-
-    /// Regression guard（2026-10-10）：受信出口 IP 必须免于登录锁定。
-    ///
-    /// 动机：按 IP 聚合的锁定（默认 30 次 / 900 秒）会把同一出口的**所有**用户名
-    /// 一起拒掉。实测 CI 出口被锁后，`scripts/api_test/run_api_tests.py` 拿不到
-    /// user/admin token，静默降级为匿名探测却仍报「100/100 优秀」。
-    /// 豁免只作用于锁定：这里断言「失败多次也不锁」且「计数器不增长」。
-    #[tokio::test]
-    async fn allowlisted_ip_is_exempt_from_login_lockout() {
-        let cache = cache_with_unreachable_redis();
-        let mut config = fail_closed_config();
-        let excused = "203.0.113.77";
-        config.security.login_lockout_ip_allowlist = vec![excused.to_string()];
-
-        // 远超两个阈值（per-pair 5 / per-IP 30）的失败次数
-        let threshold = config.security.login_lockout_max_ip_attempts;
-        for _ in 0..(threshold * 2) {
-            record_login_failure(&cache, &config, excused, "ci-runner").await;
-        }
-
-        assert!(
-            check_login_lockout(&cache, &config, excused, "ci-runner").await.is_ok(),
-            "已在 allowlist 上的出口 IP 不得被锁定"
-        );
-        assert!(
-            check_login_lockout(&cache, &config, excused, "another-user-same-ip").await.is_ok(),
-            "豁免按 IP 生效，同出口换用户名同样不得被锁定"
-        );
-
-        // 反向对照：同配置下未列入名单的 IP 仍必须被锁 —— 证明豁免不是全局关闸。
-        let unlisted = "198.51.100.77";
-        for _ in 0..config.security.login_failure_lockout_threshold {
-            record_login_failure(&cache, &config, unlisted, "unlisted").await;
-        }
-        assert!(
-            check_login_lockout(&cache, &config, unlisted, "unlisted").await.is_err(),
-            "未列入 allowlist 的 IP 必须照常被锁定"
-        );
-    }
-
-    /// CIDR 形式的豁免项（例如 `10.0.0.0/8`）必须生效，而不是只支持裸 IP。
-    #[tokio::test]
-    async fn allowlist_accepts_cidr_blocks() {
-        let cache = cache_with_unreachable_redis();
-        let mut config = fail_closed_config();
-        config.security.login_lockout_ip_allowlist = vec!["10.0.0.0/8".to_string(), "::1".to_string()];
-
-        let threshold = config.security.login_lockout_max_ip_attempts;
-        for _ in 0..(threshold * 2) {
-            record_login_failure(&cache, &config, "10.42.7.9", "cidr-victim").await;
-        }
-        assert!(
-            check_login_lockout(&cache, &config, "10.42.7.9", "cidr-victim").await.is_ok(),
-            "落在 10.0.0.0/8 内的地址必须被豁免"
-        );
-        assert!(
-            check_login_lockout(&cache, &config, "192.0.2.1", "outside-cidr").await.is_ok(),
-            "CIDR 外的地址未被计数，本就不该被锁（对照组）"
-        );
-    }
-
-    /// Regression guard: the lockout must keep working while Redis is down.
-    ///
-    /// It survives on the L1 tier rather than through the `_ => Ok(())` arm that
-    /// the audit originally flagged. If a refactor ever routes the counter away
-    /// from L1 without adding an equivalent fallback, this fails.
-    #[tokio::test]
-    async fn lockout_engages_while_redis_is_down() {
-        let cache = cache_with_unreachable_redis();
-        let config = fail_closed_config();
-        let (ip, username) = ("203.0.113.20", "local-tier-victim");
-
-        assert!(
-            check_login_lockout(&cache, &config, ip, username).await.is_ok(),
-            "a fresh identifier must not be locked out"
-        );
-
-        for _ in 0..config.security.login_failure_lockout_threshold {
-            record_login_failure(&cache, &config, ip, username).await;
-        }
-
-        let _err = check_login_lockout(&cache, &config, ip, username)
-            .await
-            .expect_err("threshold reached ⇒ lock must engage even without Redis");
-    }
-
-    /// The counter is scoped per `(ip, username)`: one victim's failures must not
-    /// lock out unrelated identifiers.
-    #[tokio::test]
-    async fn lockout_counter_is_scoped_per_ip_and_username() {
-        let cache = cache_with_unreachable_redis();
-        let config = fail_closed_config();
-
-        for _ in 0..config.security.login_failure_lockout_threshold {
-            record_login_failure(&cache, &config, "203.0.113.8", "scoped-victim").await;
-        }
-
-        assert!(
-            check_login_lockout(&cache, &config, "203.0.113.8", "scoped-victim").await.is_err(),
-            "the targeted identifier must be locked"
-        );
-        assert!(
-            check_login_lockout(&cache, &config, "203.0.113.8", "other-user").await.is_ok(),
-            "a different username from the same IP must not inherit the lock"
-        );
-        assert!(
-            check_login_lockout(&cache, &config, "198.51.100.9", "scoped-victim").await.is_ok(),
-            "the same username from a different IP must not inherit the lock"
-        );
-    }
-
-    /// When Redis is simply not configured at all, the pre-existing
-    /// `login_lockout_fail_open_on_redis_error` semantics stay in force — this is
-    /// the one path that flag actually governs.
-    #[tokio::test]
-    async fn lockout_is_skipped_when_redis_is_unconfigured() {
-        let cache = synapse_cache::CacheManager::new(&synapse_cache::CacheConfig::default());
-        assert!(!cache.is_redis_enabled(), "in-memory cache must report Redis as disabled");
-
-        let mut lenient = synapse_common::config::Config::default();
-        lenient.security.login_lockout_fail_open_on_redis_error = true;
-
-        for _ in 0..(lenient.security.login_failure_lockout_threshold * 3) {
-            record_login_failure(&cache, &lenient, "203.0.113.10", "no-redis").await;
-        }
-        assert!(
-            check_login_lockout(&cache, &lenient, "203.0.113.10", "no-redis").await.is_ok(),
-            "fail_open_on_redis_error=true keeps the documented allow-through behaviour"
-        );
-
-        let mut strict = synapse_common::config::Config::default();
-        strict.security.login_lockout_fail_open_on_redis_error = false;
-        assert!(
-            check_login_lockout(&cache, &strict, "203.0.113.11", "no-redis-strict").await.is_err(),
-            "fail_open_on_redis_error=false must refuse login while the backend is unavailable"
-        );
-    }
-
-    /// P2: 连续失败越多退避越长，且必然封顶在 `login_lockout_max_duration_seconds`。
-    ///
-    /// 需求来自联调报告的 I-03：固定 300 秒的等长锁定既拦不住持续爆破（每 5 分钟
-    /// 送 5 次免费尝试），又会对误操作的用户造成同等伤害。指数退避让持续爆破的
-    /// 代价快速上升，封顶则避免退避本身变成拒绝服务。
-    #[tokio::test]
-    async fn lockout_backoff_escalates_then_caps() {
-        let cache = cache_with_unreachable_redis();
-        let mut config = fail_closed_config();
-        config.security.login_failure_lockout_threshold = 2;
-        config.security.login_lockout_duration_seconds = 1;
-        config.security.login_lockout_max_duration_seconds = 4;
-
-        let (ip, username) = ("203.0.113.30", "escalate-victim");
-        for _ in 0..config.security.login_failure_lockout_threshold {
-            record_login_failure(&cache, &config, ip, username).await;
-        }
-
-        let mut observed = Vec::new();
-        for _ in 0..5 {
-            let err = check_login_lockout(&cache, &config, ip, username)
-                .await
-                .expect_err("threshold reached ⇒ still locked while the window is open");
-            observed.push(err.retry_after_ms().expect("429 must carry retry_after_ms"));
-        }
-
-        assert_eq!(observed[0], 1_000, "第 1 档必须等于配置的锁定窗口（1s）：{observed:?}");
-        assert!(observed[1] > observed[0], "已锁定状态下的重试必须升档：{observed:?}");
-        assert_eq!(*observed.last().unwrap(), 4_000, "必须封顶在 max_duration=4s：{observed:?}");
-        assert!(observed.windows(2).all(|window| window[1] >= window[0]), "退避必须单调不减：{observed:?}");
-    }
-
-    /// P2：窗口起点固定在**首次失败**，已锁定状态下的重试只升档、不顺延窗口。
-    ///
-    /// 这是「永久锁」的真正成因：计数器 TTL 每次失败都顺延（滑窗），攻击者只要在
-    /// 到期前再试一次，受害者就永远出不来；叠加 L1 忽略 per-write TTL 的老缺陷
-    /// （builder 默认 2 小时）就更明显。固定窗口保证锁定一定自然到期。
-    #[tokio::test]
-    async fn lockout_window_expires_even_under_continued_attempts() {
-        let cache = cache_with_unreachable_redis();
-        let mut config = fail_closed_config();
-        config.security.login_failure_lockout_threshold = 1;
-        config.security.login_lockout_duration_seconds = 1;
-        config.security.login_lockout_max_duration_seconds = 4;
-
-        let (ip, username) = ("203.0.113.31", "window-victim");
-        record_login_failure(&cache, &config, ip, username).await;
-        assert!(check_login_lockout(&cache, &config, ip, username).await.is_err(), "首次失败即达阈值，必须锁定");
-
-        // 攻击者在窗口内持续重试——每次都会升档，但都不得顺延窗口。
-        for _ in 0..4 {
-            let _ = check_login_lockout(&cache, &config, ip, username).await;
-        }
-
-        // sleep-reason: 等锁定期窗口（1s 冷却）
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-
-        assert!(
-            check_login_lockout(&cache, &config, ip, username).await.is_ok(),
-            "窗口从首次失败起算，持续重试不得把它无限顺延"
-        );
-    }
-
-    /// WEB-18: identifier variants must share one bucket, otherwise an attacker
-    /// gets a fresh budget per spelling (`Alice` / `ALICE` / ` alice `).
-    #[tokio::test]
-    async fn lockout_bucket_ignores_username_case_and_whitespace_variants() {
-        let cache = cache_with_unreachable_redis();
-        let mut config = fail_closed_config();
-        config.security.login_failure_lockout_threshold = 2;
-        let ip = "203.0.113.40";
-
-        record_login_failure(&cache, &config, ip, "Alice").await;
-        record_login_failure(&cache, &config, ip, " ALICE ").await;
-
-        assert!(
-            check_login_lockout(&cache, &config, ip, " alice ").await.is_err(),
-            "case/whitespace variants of the same identifier must share the lockout budget"
-        );
-        assert!(
-            check_login_lockout(&cache, &config, ip, "alice").await.is_err(),
-            "the canonical spelling must be locked as well"
-        );
-    }
-}
+#[path = "login_lockout_tests.rs"]
+mod lockout_degradation_tests;

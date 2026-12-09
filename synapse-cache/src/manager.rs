@@ -16,6 +16,8 @@ use std::time::Duration;
 use synapse_common::claims::Claims;
 use synapse_common::ApiError;
 
+mod counters;
+
 /// Per-key single-flight guard type used by `get_or_fetch`.
 pub(crate) type SingleFlightMap = Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
 
@@ -919,46 +921,6 @@ impl CacheManager {
             Some(ms) => self.local.set_raw_with_ttl(key, value, Duration::from_millis(ms.max(1))),
             None => self.local.set_raw(key, value),
         }
-    }
-
-    /// Atomically increments a counter whose TTL is installed **only when the
-    /// key is created**, returning the new value.
-    ///
-    /// `record_login_failure` used to do `get` → `set(ttl)` on every attempt,
-    /// which restarts the window each time. Read together with the L1
-    /// builder-TTL bug in [`set`](Self::set) that produced the observed
-    /// "permanent lock": the advertised 300 s window could last 2 h in L1, and
-    /// a steady attacker could hold it open indefinitely on both tiers.
-    ///
-    /// With a fixed window the counter always decays: the window opens on the
-    /// first failure and is never extended, so the lock lifts on its own even
-    /// under sustained attack. Redis is authoritative when configured (it must
-    /// be, for cross-instance consistency); the shared count is mirrored into
-    /// L1 with the *same* remaining TTL so a following `get` cannot outlive it.
-    pub async fn increment_counter(&self, key: &str, ttl: u64) -> u64 {
-        if self.use_redis {
-            if let Some(redis) = &self.redis {
-                match redis.increment_with_ttl(key, ttl).await {
-                    Ok((count, remaining_ms)) => {
-                        self.local.set_raw_with_ttl(
-                            key,
-                            &count.to_string(),
-                            Duration::from_millis(remaining_ms.max(1)),
-                        );
-                        return count;
-                    }
-                    Err(e) => {
-                        ::tracing::warn!(
-                            target: "cache",
-                            cache_key = %key,
-                            error = %e,
-                            "Redis INCR failed; this failure was counted locally only"
-                        );
-                    }
-                }
-            }
-        }
-        self.local.increment_counter(key, Duration::from_secs(ttl))
     }
 
     /// Try to acquire a distributed lock (Redis SET NX EX).
