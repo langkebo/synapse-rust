@@ -12,6 +12,8 @@ use std::time::Instant;
 use synapse_cache::{FederationSignatureCache, KeyRotationEvent};
 use synapse_common::current_timestamp_millis;
 use synapse_common::key_encryption::{decrypt_key, encrypt_key, is_encrypted};
+
+mod grace;
 use synapse_common::ApiError;
 use tokio::sync::RwLock;
 use tokio::time::{interval, Duration as TokioDuration};
@@ -693,10 +695,8 @@ impl KeyRotationManager {
     }
 
     async fn is_within_grace_period(&self, key: &SigningKey) -> bool {
-        let now = current_timestamp_millis();
         let grace_minutes = self.rotation_config.read().await.grace_period_minutes;
-        let grace_end = key.expires_at + Duration::minutes(grace_minutes).num_milliseconds();
-        now <= grace_end
+        grace::is_within_grace_window(current_timestamp_millis(), key.expires_at, grace_minutes)
     }
 
     fn verify_signature(&self, public_key: &str, signature: &str, content: &[u8]) -> Result<(), ApiError> {
@@ -747,12 +747,9 @@ impl KeyRotationManager {
             Some(record) => {
                 let expires_at = record.expires_at;
                 let now = current_timestamp_millis();
-
-                if expires_at > 0 {
-                    let grace_minutes = self.rotation_config.read().await.grace_period_minutes;
-                    if now > expires_at + Duration::minutes(grace_minutes).num_milliseconds() {
-                        return Ok(false);
-                    }
+                let grace_minutes = self.rotation_config.read().await.grace_period_minutes;
+                if !grace::is_within_grace_window(now, expires_at, grace_minutes) {
+                    return Ok(false);
                 }
 
                 let public_key = record.public_key;
