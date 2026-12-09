@@ -5,6 +5,10 @@
 // ratchet baseline tracked in scripts/check_missing_docs_ratchet.sh;
 // this crate is now at zero missing-doc warnings under `cargo doc`.
 #![deny(missing_docs)]
+// ⑧ `let _ =` 治理：先在本 crate 开启，逐步推广。`let_underscore_drop` 现为 rustc lint，
+// 不再带 clippy:: 前缀（旧写法会报 renamed）。测试代码豁免，见下方 cfg_attr(test)。
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 //! Matrix federation (server-to-server) protocol implementation.
 //!
 //! Implements the Matrix spec's S2S federation protocol over the synapse-rust
