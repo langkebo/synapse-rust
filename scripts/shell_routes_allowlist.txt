@@ -3,88 +3,57 @@
 # Entries may be either:
 # - tracked placeholder debt that still needs cleanup
 # - spec-allowed / real ACK endpoints that intentionally return an empty success body
-# Format: filename:line_number  (relative to synapse-web/src/routes/)
+#
+# Format: <path relative to synapse-web/src/routes/>::<enclosing fn name>
+#   e.g. app_service.rs::app_service_transactions
+#   e2ee/devices.rs::delete_room_key_request
+#
+# The key is the **enclosing function**, not a line number: `cargo fmt` and any
+# insert/delete above a site used to shift `file:line` entries and turn every
+# format-only commit red. A function rename or move still changes the key —
+# that is the intended signal (same rule as the DDL allowlist in
+# `scripts/ci/test_ddl_allowlist` and AGENTS.md iron law 8).
+#
+# If one function ever grows a second `Ok(empty_json())` site, the second (and
+# later) occurrence is keyed with a 1-based ordinal suffix: `file.rs::fn#2`,
+# `file.rs::fn#3`. The scanner emits them in source order.
 #
 # BOTH directions are enforced by tests/unit/placeholder_scan_tests.rs:
 # - a new `Ok(empty_json())` site not listed here fails CI;
 # - an entry here that matches no site fails CI too. This file must describe
-#   reality, not accumulate exemptions — on 2026-09-19 it held 37 entries of
-#   which 26 matched nothing (the routes had moved crates and been reflowed),
-#   which nothing detected because the scanner was itself pointed at the old
-#   `src/web/routes` path.
+#   reality, not accumulate exemptions.
 #
-# Consequence: any `cargo fmt` or edit that shifts one of these lines makes the
-# test fail with both the new unlisted hit and the now-stale entry. Update the
-# number in the same commit — that is the intended signal, not noise.
+# 2026-12-09: migrated from `file:line` to `file::fn` keys (the line-based
+# entries had drifted four times; see git history of this file). Function names
+# at migration time:
+#   app_service.rs  3 sites -> app_service_transactions / app_service_user_query
+#                              / app_service_room_alias_query
+#   sticky_event.rs 2 sites -> set_sticky_events / clear_sticky_event
+#   tags.rs         2 sites -> put_tag / delete_tag
+#   voip.rs         2 sites -> call_candidates / call_hangup
+#   e2ee/backup.rs  1 site  -> delete_secure_backup
+#   e2ee/devices.rs 1 site  -> delete_room_key_request
 
 # AppService routes (spec-allowed / real ACK after successful namespace or
 # transaction handling)
-#
-# 2026-10-17：三处整体 +3 —— `a3664aca7` 在 `app_service.rs` 上方插入了代码，
-# 站点从 646/665/684 漂到 649/668/687（本文件头部已写明：行号漂移要在同一提交里跟改，
-# 这是设计好的信号，不是噪声）。
-#
-# 2026-10-18：I-02 把裸 `Json<T>` 换成 `MatrixJson<T>`（app_service/sticky_event/
-# tags/voip 各多一行 `use`），九处站点整体 +1：649/668/687 → 650/669/688，
-# 191/209 → 192/210，105/119 → 106/120，246/307 → 247/308。
-#
-# 2026-10-20：B-28 给 `GET /appservices/{as_id}/events` 加分页（`from` 游标 +
-# `{events,next_token}` 响应）在 `app_service.rs` 上方净增 30 行 ⇒ 三处
-# 650/669/688 → 680/699/718。同时跟上两处历史漂移（本批未改这两个文件，
-# 是此前提交插入代码后漏跟改）：`voip.rs` 247/308 → 248/309（+1），
-# `e2ee/devices.rs` 372 → 378（+6）。
-#
-# 2026-10-22：`e2ee/devices.rs` 378 → 386（+8）。`721e71e1f` 在该文件的
-# `cancel_request` 段上方插入了 8 行（契约 sidecar 治理），未同步本清单；
-# 这条在我做 RustCrypto 升级跑 `--test unit` 时才暴露 —— 与本轮依赖升级无关。
-#
-# 2026-10-24：`e2ee/devices.rs` 386 → 394（+8）。`1093f265f`（CODE-08）给
-# `room_key_distribution` 补了 8 行文档注释（by-design 恒 403 的理由），同样在
-# 清单未跟改时由 `placeholder_scan_tests` 抓到。
-# 2026-12-09：四处行号按实际位置同步（源文件未改动，是此前提交后清单未跟改）。
-# 三处 `app_service.rs` 站点与 `e2ee/devices.rs` 的 `DELETE /room_keys/request/{requestId}`
-# ACK 语义均未变。
-app_service.rs:717
-app_service.rs:736
-app_service.rs:755
+app_service.rs::app_service_transactions
+app_service.rs::app_service_user_query
+app_service.rs::app_service_room_alias_query
 
 # Sticky event routes (storage mutation ACK)
-sticky_event.rs:191
-sticky_event.rs:209
+sticky_event.rs::set_sticky_events
+sticky_event.rs::clear_sticky_event
 
-# Room tag routes (state mutation ACK)
-#
-# 2026-10-27：P2 tags 收口重写了 `tags.rs`（`get_global_tags` 改为以 `m.tag` 账户数据
-# 为准 + 历史数据回填），两处站点整体漂移：`set_tag` 106 → 183（+77）、`delete_tag`
-# 120 → 201（+81）。两条都是规范 ACK —— `PUT`/`DELETE /user/{userId}/rooms/{roomId}/
-# tags/{tag}` 的响应体按 spec 就是 `{}`，属 spec-allowed 而非占位债务。
-tags.rs:184
-tags.rs:202
+# Room tag routes (state mutation ACK): PUT/DELETE
+# /user/{userId}/rooms/{roomId}/tags/{tag} return `{}` per spec.
+tags.rs::put_tag
+tags.rs::delete_tag
 
 # VoIP routes (signalling ACK)
-#
-# 2026-10-27：两处站点整体 +3（248 → 251、309 → 312），此前提交插入代码后未跟改。
-voip.rs:251
-voip.rs:312
+voip.rs::call_candidates
+voip.rs::call_hangup
 
 # E2EE routes (real ACK after persisted send-to-device, cross-signing, or
 # key-request cancellation)
-#
-# 2026-10-24：177 → 178（+1）。`4149f1f28` 在 `delete_secure_backup` 上方为
-# `verify_secure_backup_passphrase` 补了两行注释、删掉一行 `#[axum::debug_handler]`
-# （该属性宏会吞掉 `#[allow(clippy::unused_async)]`），净增 1 行。
-e2ee/backup.rs:177
-e2ee/devices.rs:418
-# 2026-12-03：`DELETE /room_keys/request/{requestId}` 的 ACK 站点 420 → 430（+10）。
-# 该站点上方为 D5 的 `forward_room_key_request` 调用与注释，净增 10 行；语义未变
-# （仍是 DELETE 的空体 ACK），仅按实际行号同步。
-# 2026-11-21：以下 8 处均为既存漏登记（HEAD `41bc6f6b` 的干净 worktree 上
-# 本用例同样报这些行）。它们都是 Matrix 规范定义的空体 ACK / 空对象响应：
-#   app_service.rs:*      PUT /transactions/{txnId}、DELETE /transactions/{txnId}、
-#                         PUT /rooms/{roomId}/transactions/{txnId} 的 ACK 体
-#   e2ee/backup.rs:177    PUT /room_keys/version 前的能力探测（空对象）
-#   e2ee/devices.rs:420   PUT /sendToDevice/{eventType}/{txnId} 的 ACK 体
-#                         2026-12-02：`1536b448` 在该站点上方补了 3 行（sender_key），
-#                         417 → 420，行号按实际位置同步。
-#   sticky_event.rs:*     PUT/DELETE sticky event 的 ACK 体
-#   tags.rs:184           DELETE /rooms/{roomId}/tags/{tag} 的 ACK 体
+e2ee/backup.rs::delete_secure_backup
+e2ee/devices.rs::delete_room_key_request

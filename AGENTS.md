@@ -489,7 +489,7 @@ The codebase generally follows `route (synapse-web/src/) -> service (synapse-ser
 - Keep route declarations in sync with `synapse-web/src/routes/route_ledger.rs` and the route manifests. New routes should have manifest entries and duplicate-route coverage.
 - If a test requires Postgres setup and hangs in local integration setup, first run the same target with `--no-run` to distinguish compile failures from environment blockers.
 - **Format debt is at zero and the CI ratchet is strict (`baseline=0`, both increase AND decrease fail).** Run `cargo fmt --all` before every commit rather than avoiding it — with debt at 0 there is no drift to "hide", and a stale format will fail CI. After large multi-file changes, always verify with `./scripts/check_fmt_ratchet.sh`.
-- When a route/format refactor changes line numbers, update `scripts/shell_routes_allowlist.txt` (it is line-number based and drifts with `cargo fmt`) — otherwise placeholder_scan tests fail.
+- `scripts/shell_routes_allowlist.txt` keys are `file::fn` (stable under `cargo fmt`). When a handler is renamed or moved, update the key — a line-only change must NOT require touching this file. If a function grows a second `Ok(empty_json())` site, use the `file::fn#2` ordinal form.
 - Snapshot tests (`api_route_ledger` / `api_route_snapshots` / `login_flows_v3`): NEVER run `cargo insta accept` after seeing failures under a narrow feature set — re-run with `--all-features` first; the failures may be feature-set artifacts, and accepting them would bake a false baseline.
 
 ## Known pitfalls (cross-referenced from CLAUDE.md §踩过的坑经验总结)

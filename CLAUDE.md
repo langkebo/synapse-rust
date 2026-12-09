@@ -231,10 +231,9 @@ refresh_token.is_active().await.map_err(|_| ServiceError::DatabaseError)?
 - `synapse-storage::test_mocks` 被 `#[cfg(any(test, feature="test-utils"))]` 门控
 - 跨 crate 测试用到 mock 必须 `--features test-utils`，否则 E0432/E0433
 
-**❌ 行号型 allowlist 与 cargo fmt 冲突**
-- `scripts/shell_routes_allowlist.txt` 用「文件路径 + 行号」做静态扫描豁免，任何 `cargo fmt` 都会让行号漂移导致豁免失效
-- 新代码路径产生 `Ok(empty_json())` 时记得补录 allowlist（历史上 MSC4204/4267 改动漏录 3 行直接红 CI）
-- 理想方案：改用 `git grep` 标记或函数级 match 模式（待办）
+**⚠️ `Ok(empty_json())` 豁免清单（已改函数级键）**
+- `scripts/shell_routes_allowlist.txt` 的键是 `file::fn`（所在函数名），`cargo fmt` 不再使其漂移；函数重命名/移动才是需要跟改的信号
+- 新代码路径产生 `Ok(empty_json())` 时记得补录（历史上 MSC4204/4267 漏录直接红 CI）；同一函数第二个站点用 `file::fn#2`
 
 ### 3. Federation EDU 语义漂移
 

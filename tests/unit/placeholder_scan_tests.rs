@@ -97,13 +97,15 @@ fn test_empty_json_successes_are_allowlisted() {
 
     let mut violations = Vec::new();
     let mut hits: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_per_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for file in files {
         let content = match fs::read_to_string(&file) {
             Ok(c) => c,
             Err(_) => continue,
         };
+        let lines: Vec<&str> = content.lines().collect();
 
-        for (index, line) in content.lines().enumerate() {
+        for (index, line) in lines.iter().enumerate() {
             if !line.contains("Ok(empty_json())") {
                 continue;
             }
@@ -113,17 +115,26 @@ fn test_empty_json_successes_are_allowlisted() {
                 .expect("file should live under routes_dir")
                 .to_string_lossy()
                 .replace('\\', "/");
-            let entry = format!("{}:{}", relative, index + 1);
+            // 键是「文件::所在函数」而不是「文件:行号」：后者会被 `cargo fmt`
+            // 和任何上方插入/删除改动弄漂移，历史上已因此连续红过多次。
+            let function = enclosing_fn_name(&lines, index).unwrap_or_else(|| "<toplevel>".to_string());
+            let base = format!("{relative}::{function}");
+            // 同一函数出现第二个站点时用 `#2`、`#3` 依次消歧（见 allowlist 头部）。
+            let occurrence = seen_per_key.entry(base.clone()).or_insert(0);
+            *occurrence += 1;
+            let entry = if *occurrence == 1 { base } else { format!("{base}#{occurrence}") };
+
             hits.insert(entry.clone());
             if !allowlist.iter().any(|item| item == &entry) {
-                violations.push(entry);
+                violations.push(format!("{entry} (at {relative}:{})", index + 1));
             }
         }
     }
 
     assert!(
         violations.is_empty(),
-        "Found Ok(empty_json()) matches missing from shell route allowlist:\n{}",
+        "Found Ok(empty_json()) matches missing from shell route allowlist (listed here are the \
+         stable `file::fn` keys; add them to scripts/shell_routes_allowlist.txt):\n{}",
         violations.join("\n")
     );
 
@@ -138,9 +149,57 @@ fn test_empty_json_successes_are_allowlisted() {
     assert!(
         stale.is_empty(),
         "shell_routes_allowlist.txt lists entries that match no `Ok(empty_json())` site. Delete \
-         them (or fix the line number if the site moved):\n{}",
+         them (or fix the `file::fn` key if the function was renamed):\n{}",
         stale.iter().map(|entry| entry.as_str()).collect::<Vec<_>>().join("\n")
     );
+}
+
+/// 命中行的**所在函数名**，用于生成稳定的 allowlist 键。
+///
+/// 向上找最近一处函数声明，支持 `fn` / `async fn` / `pub fn` / `pub(crate) fn`
+/// 等常见前缀。注释行跳过：文档里常写着 `fn foo` 之类的示例。找不到时返回
+/// `None`（调用方记作 `<toplevel>`），这样异常布局会显式出现在键里而不是静默
+/// 归到上一个函数。
+fn enclosing_fn_name(lines: &[&str], hit_index: usize) -> Option<String> {
+    for line in lines[..=hit_index].iter().rev() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let mut rest = trimmed;
+        for prefix in ["pub(crate) ", "pub(super) ", "pub ", "async ", "unsafe ", "const ", "extern \"C\" "] {
+            rest = rest.strip_prefix(prefix).unwrap_or(rest);
+        }
+        if let Some(after_fn) = rest.strip_prefix("fn ") {
+            let name: String = after_fn.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// 元测试：allowlist 键只依赖「文件 + 所在函数」，不依赖行号或行内偏移。
+///
+/// 这是 2026-12-09 从 `file:line` 迁移到 `file::fn` 的核心断言——同样的函数，
+/// 前面多几行注释/语句（等价于 `cargo fmt` 或一次上方插入）必须给出同一个键。
+#[test]
+fn allowlist_key_is_line_independent() {
+    let short = ["pub async fn foo(", "    ...", "    Ok(empty_json())"];
+    let shifted =
+        ["// header", "", "pub(crate) async fn foo(", "    let x = 1;", "    let y = 2;", "    Ok(empty_json())"];
+    assert_eq!(enclosing_fn_name(&short, 2).as_deref(), Some("foo"));
+    assert_eq!(enclosing_fn_name(&shifted, 5).as_deref(), Some("foo"));
+
+    // 注释里的 `fn` 不能被当成所在函数（文档示例很常见）。
+    let comment_trap = ["// wraps fn helper()", "pub fn real_handler(", "    Ok(empty_json())"];
+    assert_eq!(enclosing_fn_name(&comment_trap, 2).as_deref(), Some("real_handler"));
+
+    // 顶层站点没有函数名：返回 None，调用方显式记作 `<toplevel>`，
+    // 避免把站点静默归到上一个函数而让键与真实位置不符。
+    let toplevel = ["static X: usize = 1;", "// Ok(empty_json())"];
+    assert_eq!(enclosing_fn_name(&toplevel, 1), None);
 }
 
 fn python_status(script: &Path, args: &[&str]) -> std::process::ExitStatus {
