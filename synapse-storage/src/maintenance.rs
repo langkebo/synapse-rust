@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sqlx::{Pool, Postgres, Row};
+use sqlx::{Pool, Postgres};
 use std::time::Instant;
 use tracing::{debug, error, info, warn};
 
@@ -85,9 +85,8 @@ impl DatabaseMaintenance {
             // STO-34b：`room_memberships` 已是声明式 HASH 分区（父表 `relkind = 'p'`）。
             // 父表在 `pg_stat_user_tables` 里的 `n_mod_since_analyze` 恒为 0（统计不会聚合到
             // 子分区），只查父表就会永远跳过它的 VACUUM ANALYZE。这里按 `pg_inherits` 把父表与
-            // 直接子分区的修改数求和。用运行时查询（而非 `sqlx::query!`）是为了不为一条运维
-            // 指标引入离线元数据，与 `maintenance/capacity.rs` 的聚合口径一致。
-            let row = sqlx::query(
+            // 直接子分区的修改数求和。
+            let row = sqlx::query!(
                 r#"
                 SELECT COALESCE((
                     SELECT SUM(COALESCE(st.n_mod_since_analyze, 0))
@@ -95,20 +94,20 @@ impl DatabaseMaintenance {
                     LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid
                     WHERE r.oid = c.oid
                        OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
-                ), 0)::BIGINT AS modifications
+                ), 0)::BIGINT AS "modifications!"
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE c.relname = $1
                   AND c.relkind IN ('r', 'p')
                   AND n.nspname = current_schema()
                 "#,
+                table,
             )
-            .bind(table)
             .fetch_optional(&self.pool)
             .await?;
 
             let modifications = match row {
-                Some(row) => row.try_get::<i64, _>("modifications")?,
+                Some(row) => row.modifications,
                 None => 0,
             };
 
@@ -188,9 +187,8 @@ impl DatabaseMaintenance {
         // `pg_stat_user_tables` 里父表三列恒为 0、子分区各占一行，直接按行读取会同时
         // **低报父表**并让 16 个 `_pN` 行挤占 `LIMIT 20`。这里用递归 CTE 以"根表"为
         // 单位聚合整棵分区树（未分区的普通表即它自己），统计口径与 `VACUUM ANALYZE`
-        // 的目标表一致。运行时查询（非 `sqlx::query!`）同 `maintenance/capacity.rs`：
-        // 不为一组运维指标引入离线元数据。
-        let rows = sqlx::query(
+        // 的目标表一致。
+        let rows = sqlx::query!(
             r#"
             WITH RECURSIVE roots AS (
                 SELECT c.oid, c.relname
@@ -209,14 +207,14 @@ impl DatabaseMaintenance {
                 JOIN pg_inherits i ON i.inhparent = t.relid
             )
             SELECT
-                t.root_name AS table_name,
-                COALESCE(SUM(COALESCE(st.n_live_tup, 0)), 0)::BIGINT AS live_tuples,
-                COALESCE(SUM(COALESCE(st.n_dead_tup, 0)), 0)::BIGINT AS dead_tuples,
-                COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0)::BIGINT AS modifications
+                t.root_name AS "table_name!",
+                COALESCE(SUM(COALESCE(st.n_live_tup, 0)), 0)::BIGINT AS "live_tuples!",
+                COALESCE(SUM(COALESCE(st.n_dead_tup, 0)), 0)::BIGINT AS "dead_tuples!",
+                COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0)::BIGINT AS "modifications!"
             FROM tree t
             LEFT JOIN pg_stat_user_tables st ON st.relid = t.relid
             GROUP BY t.root_oid, t.root_name
-            ORDER BY modifications DESC
+            ORDER BY COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0) DESC
             LIMIT 20
             "#,
         )
@@ -226,10 +224,10 @@ impl DatabaseMaintenance {
         stats.reserve(rows.len());
         for row in rows {
             stats.push(TableStats {
-                table_name: row.try_get("table_name")?,
-                live_tuples: row.try_get("live_tuples")?,
-                dead_tuples: row.try_get("dead_tuples")?,
-                modifications: row.try_get("modifications")?,
+                table_name: row.table_name,
+                live_tuples: row.live_tuples,
+                dead_tuples: row.dead_tuples,
+                modifications: row.modifications,
             });
         }
 

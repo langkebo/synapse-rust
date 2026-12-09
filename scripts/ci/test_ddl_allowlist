@@ -140,6 +140,12 @@ synapse-storage/src/refresh_token/tests.rs::setup_refresh_token_db
 synapse-storage/src/beacon/fk_tests.rs::cleanup_deletes_in_bounded_batches
 synapse-storage/src/beacon/fk_tests.rs::orphan_cleanup_script_validates_fk_after_repair
 synapse-storage/src/maintenance/db_tests.rs::test_maintenance_analyze_table_stats_aggregates_partitions_by_parent
+#    · `fail_future_event_writes`（`actions_db_tests.rs`，2026-12-09 补登）：在隔离模板上
+#      `ADD CONSTRAINT … CHECK (false) NOT VALID` 注入"事件写入必失败"，验证 BUS-03 的
+#      事务回滚。`NOT VALID` 不校验既有行、不碰共享 schema，被测表仍来自迁移模板。
+#      此前该文件被 census 的顶层 `#[cfg(test)] #[path]` 分区缺陷算进生产区，守卫 A 看不见；
+#      修好分区后必须显式收录，不得让它裸奔。
+synapse-services/src/room/membership/actions_db_tests.rs::fail_future_event_writes
 
 # —— D-95 的"构造违规"用例：`ALTER TABLE … DROP CONSTRAINT` / `ADD CONSTRAINT … NOT VALID`
 #    就是**被测对象**（完整性巡检必须能对"约束被删掉/未验证"报警，否则又回到"恒 0 违规"的

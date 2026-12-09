@@ -697,13 +697,24 @@ fn friend_domain_indexes_keep_their_intended_shape() {
         "idx_events_friend_list 必须有 indisvalid=FALSE 残骸清理分支"
     );
 
-    // 两个残骸清理块的存在前提是「并发建索引」：非并发建索引不会留下 indisvalid=FALSE 残骸。
-    for ddl in [sync_ddl, friend_ddl] {
+    // STO-34b 阶段 2 起 `events` 是 HASH 分区表，PostgreSQL 不支持在分区表上
+    // `CREATE INDEX CONCURRENTLY`（ERROR: cannot create index on partitioned table
+    // concurrently）。因此两条索引的定义必须是**非并发**的 `CREATE INDEX IF NOT EXISTS`，
+    // 且基线必须记下这一原因——否则将来有人"顺手加回 CONCURRENTLY"会让迁移直接报错。
+    for (name, ddl) in [("idx_events_sync_covering", sync_ddl), ("idx_events_friend_list", friend_ddl)] {
         assert!(
-            ddl.contains("CREATE INDEX CONCURRENTLY IF NOT EXISTS"),
-            "自愈块按 CONCURRENTLY 会留残骸来设计，定义必须是并发建索引: {ddl}"
+            ddl.contains("CREATE INDEX IF NOT EXISTS"),
+            "{name} 定义必须是 `CREATE INDEX IF NOT EXISTS`（events 分区表不能用 CONCURRENTLY）: {ddl}"
+        );
+        assert!(
+            !ddl.contains("CONCURRENTLY"),
+            "{name} 不得对分区表 events 使用 CONCURRENTLY（PG 会报 cannot create index on partitioned table concurrently）: {ddl}"
         );
     }
+    assert!(
+        sql.contains("PostgreSQL 不支持在分区表上") && sql.contains("cannot create index on partitioned table"),
+        "基线必须保留「分区表不支持 CONCURRENTLY」的原因说明，避免后人误加回并发建索引"
+    );
 
     // 可追溯性：基线没有新增版本行，改动必须记在文件头的版本历史里。
     assert!(sql.contains("v12.0.3 (2026-11-12)"), "基线版本历史必须记录 W5 分片索引改动（B5 可追溯性）");

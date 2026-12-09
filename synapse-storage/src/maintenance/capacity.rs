@@ -4,8 +4,6 @@
 //! 改为 HASH(event_id) 分区，`4f720316f`）均已落地；本模块只负责采集容量
 //! 指标、在越过阈值时上报告警，供运维评估归档或进一步分区，不做任何 DDL。
 
-use sqlx::Row;
-
 use super::DatabaseMaintenance;
 
 /// STO-34b 容量观测关注的两张表：`events` 与 `room_memberships`，二者均已是分区表。
@@ -54,62 +52,60 @@ impl DatabaseMaintenance {
     /// 采集 STO-34b 容量观测指标（[`CAPACITY_WATCH_TABLES`]）。
     ///
     /// 分区父表本身没有物理存储，因此大小/行数/死元组/autovacuum 次数都按
-    /// `pg_inherits` 把子分区聚合进来；非分区表则只统计自身。使用运行时查询
-    /// （而非 `sqlx::query!`）以免为一条运维指标引入 SQL 离线元数据。
+    /// `pg_inherits` 把子分区聚合进来；非分区表则只统计自身。
     pub async fn capacity_watchlist(&self) -> Result<Vec<TableCapacity>, sqlx::Error> {
         let watch_tables: Vec<String> = CAPACITY_WATCH_TABLES.iter().map(|table| (*table).to_string()).collect();
-        let rows = sqlx::query(
+        let rows = sqlx::query!(
             r#"
             SELECT
-                c.relname AS table_name,
+                c.relname AS "table_name!",
                 COALESCE((
                     SELECT SUM(pg_total_relation_size(r.oid))
                     FROM pg_class r
                     WHERE r.oid = c.oid
                        OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
-                ), 0)::BIGINT AS total_bytes,
+                ), 0)::BIGINT AS "total_bytes!",
                 COALESCE((
                     SELECT SUM(COALESCE(st.n_live_tup, 0))
                     FROM pg_class r
                     LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid
                     WHERE r.oid = c.oid
                        OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
-                ), 0)::BIGINT AS live_tuples,
+                ), 0)::BIGINT AS "live_tuples!",
                 COALESCE((
                     SELECT SUM(COALESCE(st.n_dead_tup, 0))
                     FROM pg_class r
                     LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid
                     WHERE r.oid = c.oid
                        OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
-                ), 0)::BIGINT AS dead_tuples,
+                ), 0)::BIGINT AS "dead_tuples!",
                 COALESCE((
                     SELECT SUM(COALESCE(st.autovacuum_count, 0))
                     FROM pg_class r
                     LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid
                     WHERE r.oid = c.oid
                        OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)
-                ), 0)::BIGINT AS autovacuum_count
+                ), 0)::BIGINT AS "autovacuum_count!"
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relname = ANY($1) AND n.nspname = current_schema()
             ORDER BY c.relname
             "#,
+            &watch_tables,
         )
-        .bind(watch_tables)
         .fetch_all(&self.pool)
         .await?;
 
-        rows.into_iter()
-            .map(|row| {
-                Ok(TableCapacity {
-                    table_name: row.try_get("table_name")?,
-                    total_bytes: row.try_get("total_bytes")?,
-                    live_tuples: row.try_get("live_tuples")?,
-                    dead_tuples: row.try_get("dead_tuples")?,
-                    autovacuum_count: row.try_get("autovacuum_count")?,
-                })
+        Ok(rows
+            .into_iter()
+            .map(|row| TableCapacity {
+                table_name: row.table_name,
+                total_bytes: row.total_bytes,
+                live_tuples: row.live_tuples,
+                dead_tuples: row.dead_tuples,
+                autovacuum_count: row.autovacuum_count,
             })
-            .collect()
+            .collect())
     }
 }
 

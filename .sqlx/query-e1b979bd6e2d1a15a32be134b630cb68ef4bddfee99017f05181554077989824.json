@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH RECURSIVE roots AS (\n                SELECT c.oid, c.relname\n                FROM pg_class c\n                JOIN pg_namespace n ON n.oid = c.relnamespace\n                WHERE n.nspname = current_schema()\n                  AND c.relkind IN ('r', 'p')\n                  AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)\n            ),\n            tree AS (\n                SELECT r.oid AS root_oid, r.relname AS root_name, r.oid AS relid\n                FROM roots r\n                UNION ALL\n                SELECT t.root_oid, t.root_name, i.inhrelid\n                FROM tree t\n                JOIN pg_inherits i ON i.inhparent = t.relid\n            )\n            SELECT\n                t.root_name AS \"table_name!\",\n                COALESCE(SUM(COALESCE(st.n_live_tup, 0)), 0)::BIGINT AS \"live_tuples!\",\n                COALESCE(SUM(COALESCE(st.n_dead_tup, 0)), 0)::BIGINT AS \"dead_tuples!\",\n                COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0)::BIGINT AS \"modifications!\"\n            FROM tree t\n            LEFT JOIN pg_stat_user_tables st ON st.relid = t.relid\n            GROUP BY t.root_oid, t.root_name\n            ORDER BY COALESCE(SUM(COALESCE(st.n_mod_since_analyze, 0)), 0) DESC\n            LIMIT 20\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "table_name!",
+        "type_info": "Name"
+      },
+      {
+        "ordinal": 1,
+        "name": "live_tuples!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "dead_tuples!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "modifications!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e1b979bd6e2d1a15a32be134b630cb68ef4bddfee99017f05181554077989824"
+}

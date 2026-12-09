@@ -4090,3 +4090,31 @@ BASELINE_DYNAMIC_PRODUCTION=53
 BASELINE_DYNAMIC_TEST_INFRA=926
 BASELINE_STATIC=1487
 BASELINE_DYNAMIC=979
+
+# ── 2026-12-09 修 d4b6130ca 起就存在的 4 条 unit 失败（字面量动态 SQL 棘轮）────────
+# 失败根因同一个：`tests/unit/sqlx_dynamic_literal_guard_tests.rs` 的
+# `no_new_production_literal_dynamic_sql` 在 d4b6130ca 上已列出 8 处生产区字面量动态 SQL。
+# 逐处处置（**只收紧、不放宽**：production 全部下降，static 全部上升）：
+#   · `room/cleanup.rs`：3 段完全相同的字面量 DELETE 合并为 `AUXILIARY_TABLES` + 运行期
+#     拼装（`format!`，Phase B2 允许的 runtime 形态）⇒ production −2（3 → 1 runtime）。
+#   · `event/history_boundary.rs`：批量 boundary 查询改 `query_as!`（+1 static）。
+#   · `room_summary/repository/summaries.rs`：`create_summary` 改 `query_as!`
+#     （RETURNING 的 `join_rules AS join_rule` 对齐结构体字段，+1 static）。
+#   · `maintenance.rs`：`vacuum_analyze` / `analyze_table_stats` 两条聚合查询改 `query!`
+#     （聚合列按 R4 加 `AS "col!"`，+2 static）。
+#   · `maintenance/capacity.rs`：`capacity_watchlist` 改 `query!`（+1 static）。
+#   这一并落实了 2026-12-06 段「等 .sqlx 可在干净树重生成后改回宏」的收紧方向。
+#   ⇒ production 53 -> **36**（−17）：−5 宏化、−2 cleanup 去重、−10 census 分区修正（见下）。
+#   ⇒ test 926 -> **936**（+10）：**不是新增测试 SQL**，是分区错位修正。
+#     census 此前漏判顶层串联属性 `#[cfg(test)] #[path = "…"] mod x;`
+#     （`synapse-services/src/room/membership/actions_db_tests.rs` 8 处、
+#     `saml_service/binding_tests.rs:112`、`saml_service/logout_tests.rs:88`），
+#     把这 10 处**只在该属性下编译**的测试 SQL 算进了生产区；补上识别后生产虚高 10、
+#     测试虚低 10 被纠正 —— 与 2026-12-08 段「分区错位」同一性质。
+#   ⇒ static 1487 -> **1492**（+5，全部来自上述 5 条宏化）。
+#   收紧方向：`cleanup.rs` 剩余 1 处 runtime 因表名无法参数化（固定三表列表）而保留；
+#   生产区动态 SQL 继续按批次静态化，每次同步下调 production、上调 static。
+BASELINE_DYNAMIC_PRODUCTION=36
+BASELINE_DYNAMIC_TEST_INFRA=936
+BASELINE_STATIC=1492
+BASELINE_DYNAMIC=972

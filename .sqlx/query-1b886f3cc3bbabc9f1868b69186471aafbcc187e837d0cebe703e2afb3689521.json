@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                c.relname AS \"table_name!\",\n                COALESCE((\n                    SELECT SUM(pg_total_relation_size(r.oid))\n                    FROM pg_class r\n                    WHERE r.oid = c.oid\n                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)\n                ), 0)::BIGINT AS \"total_bytes!\",\n                COALESCE((\n                    SELECT SUM(COALESCE(st.n_live_tup, 0))\n                    FROM pg_class r\n                    LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid\n                    WHERE r.oid = c.oid\n                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)\n                ), 0)::BIGINT AS \"live_tuples!\",\n                COALESCE((\n                    SELECT SUM(COALESCE(st.n_dead_tup, 0))\n                    FROM pg_class r\n                    LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid\n                    WHERE r.oid = c.oid\n                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)\n                ), 0)::BIGINT AS \"dead_tuples!\",\n                COALESCE((\n                    SELECT SUM(COALESCE(st.autovacuum_count, 0))\n                    FROM pg_class r\n                    LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid\n                    WHERE r.oid = c.oid\n                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)\n                ), 0)::BIGINT AS \"autovacuum_count!\"\n            FROM pg_class c\n            JOIN pg_namespace n ON n.oid = c.relnamespace\n            WHERE c.relname = ANY($1) AND n.nspname = current_schema()\n            ORDER BY c.relname\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "table_name!",
+        "type_info": "Name"
+      },
+      {
+        "ordinal": 1,
+        "name": "total_bytes!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "live_tuples!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "dead_tuples!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "autovacuum_count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "NameArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "1b886f3cc3bbabc9f1868b69186471aafbcc187e837d0cebe703e2afb3689521"
+}

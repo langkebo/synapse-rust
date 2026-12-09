@@ -87,6 +87,16 @@ PATH_MOD_DECL_RE = re.compile(
     r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*'
     r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
 )
+# `#[cfg(test)] #[path = "…"] mod x;` —— 两个属性**串联在顶层**的形态。
+# `TEST_MOD_DECL_RE` 要求 cfg 属性后紧跟 `mod`（被 `#[path]` 隔开就匹配不到）；
+# `PATH_MOD_DECL_RE` 的 test-region 分支又要求属性位于内联模块块内。两者之间
+# 正好留下缺口，导致"仅 cfg(test) 下编译"的测试文件被算进生产区。
+CFG_TEST_PATH_MOD_DECL_RE = re.compile(
+    r"#\s*\[\s*cfg\([^\]]*\btest\b[^\]]*\)\s*\]\s*"
+    r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*'
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;",
+    re.DOTALL,
+)
 
 
 def strip_code(text: str, pad_comments: bool = False) -> list[str]:
@@ -382,6 +392,23 @@ def _collect_gated_from(path: Path, gated: set[Path]) -> None:
     bases = [path.parent]
     if path.stem not in ("mod", "lib", "main"):
         bases.insert(0, path.with_suffix(""))
+
+    # 布局 ⑥：`#[cfg(test)] #[path = "…"] mod x;` —— 两个属性串联在**顶层**。
+    # 2026-12-09：`actions_db_tests.rs`（8 处）、`saml_service/binding_tests.rs` 与
+    # `logout_tests.rs`（各 1 处）共 10 处**仅测试编译**的 SQL 被算进生产字面量，
+    # 使 `no_new_production_literal_dynamic_sql` 在 d4b6130ca 起持续误报。
+    # 匹配走原文（`strip_code` 会把属性里的字符串路径抹成空格），但要求起始行在
+    # 去注释后的代码里仍含 `cfg`，以免把注释中的示例当成声明。
+    for match in CFG_TEST_PATH_MOD_DECL_RE.finditer(text):
+        lineno = text.count("\n", 0, match.start())
+        if lineno >= len(code_lines) or "cfg" not in code_lines[lineno]:
+            continue
+        rel = match.group(1)
+        for base in bases:
+            candidate = base / rel
+            if candidate.is_file():
+                gated.add(candidate.resolve())
+
     # 属性与 `mod x;` 常分两行，必须按全文匹配后换算行号（逐行扫会漏）。
     for match in PATH_MOD_DECL_RE.finditer(text):
         lineno = text.count("\n", 0, match.start())

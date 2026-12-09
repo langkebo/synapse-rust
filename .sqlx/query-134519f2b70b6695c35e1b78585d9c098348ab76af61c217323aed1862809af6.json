@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT COALESCE((\n                    SELECT SUM(COALESCE(st.n_mod_since_analyze, 0))\n                    FROM pg_class r\n                    LEFT JOIN pg_stat_user_tables st ON st.relid = r.oid\n                    WHERE r.oid = c.oid\n                       OR r.oid IN (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid)\n                ), 0)::BIGINT AS \"modifications!\"\n                FROM pg_class c\n                JOIN pg_namespace n ON n.oid = c.relnamespace\n                WHERE c.relname = $1\n                  AND c.relkind IN ('r', 'p')\n                  AND n.nspname = current_schema()\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "modifications!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Name"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "134519f2b70b6695c35e1b78585d9c098348ab76af61c217323aed1862809af6"
+}

@@ -2177,7 +2177,12 @@ BASELINE_DYNAMIC_PRODUCTION=37
 BASELINE_DYNAMIC_TEST_INFRA=865
 BASELINE_STATIC=1485
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1454
+SQLX_CACHE_ENTRIES=1446
+<!-- 2026-12-09（unit 棘轮修复）: SQLX_CACHE_ENTRIES 1454 → 1446（净 −8）：
+     本轮宏化 5 处（`history_boundary` 批量查询、`room_summary/summaries`、`maintenance`
+     2 处、`maintenance/capacity`）新增 5 条缓存；同时 13 条已无源码引用的陈旧缓存
+     被 `scripts/ci/sqlx_prepare.sh` 全量重生成清出（均为弃用/改写后的旧查询，逐条
+     核对无引用）。按磁盘实测同步。 -->
 <!-- 2026-12-06（批次 2 遗留 STO-23/STO-26）: SQLX_CACHE_ENTRIES 1453 → 1454（净 +1）：
      `federation_blacklist_config` 新增读配置查询（`get_config`），`update_access_stats`
      与 `get_access_stats` 改写为带累计耗时列的 SQL（旧 2 条删除、新 2 条新增），

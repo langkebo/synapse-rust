@@ -311,8 +311,10 @@ fn scan_mode_reports_a_non_empty_production_surface() {
     // 把测试基建整体挪到 `test-utils` 特性之后，它已**正确地**退出生产扫描面（DDL 守卫
     // 仍把该文件当 test 区看）。换用 `event/basic.rs`：普通生产文件里的 3 处运行期拼装
     // （动态列/排序方向），子树被整体排除时同样会消失。
+    // 2026-12-09：`event/basic.rs` 已完全静态化（0 处动态站点），不再适合当哨兵 —— 换用
+    // `space/repository.rs`：其动态排序/分页 SQL 需运行期拼装列名，属结构性例外，不会降到 0。
     for sentinel in [
-        "synapse-storage/src/event/basic.rs",
+        "synapse-storage/src/space/repository.rs",
         "synapse-test-utils/src/lib.rs",
         "synapse-storage/src/event/pagination.rs",
     ] {
@@ -637,6 +639,45 @@ mod tests {
     assert!(
         sites.iter().all(|s| s.path != "src/foo/tests/prune_tests.rs"),
         "`#[path]` + `#[cfg(test)]` 引入的整份文件必须排除：{sites:?}"
+    );
+    assert_eq!(sites.len(), 1, "全树只有 1 处生产动态 SQL：{sites:?}");
+}
+
+/// 顶层串联属性 `#[cfg(test)] #[path = "…"] mod x;` 引入的整份文件必须排除。
+///
+/// 这是 2026-12-09 实测踩到的失效形态：`actions.rs` 用
+/// `#[cfg(test)] #[path = "actions_db_tests.rs"] mod db_tests;` 声明测试模块。
+/// `TEST_MOD_DECL_RE` 要求 cfg 属性后紧跟 `mod`（被 `#[path]` 隔开就匹配不到），
+/// 旧的内联块分支又要求属性位于 `mod tests { … }` 块内 ⇒ 该文件 8 处测试 SQL
+/// 被算进生产区，`no_new_production_literal_dynamic_sql` 从 d4b6130ca 起误报。
+///
+/// 夹具按 Rust 参考：属性在**顶层**、文件是非 mod-rs ⇒ 基准是文件所在目录，
+/// `#[path]` 里的相对路径直接相对该目录。
+#[test]
+fn cfg_test_top_level_path_submodule_is_excluded_from_production() {
+    let sites = scan_temp_tree(&[
+        (
+            "src/foo.rs",
+            r#"
+fn production() {
+    let _ = sqlx::query("SELECT prod");
+}
+
+#[cfg(test)]
+#[path = "foo_tests.rs"]
+mod tests;
+"#,
+        ),
+        ("src/foo_tests.rs", "fn helper() { let _ = sqlx::query(\"SELECT test file\"); }\n"),
+    ]);
+    assert_eq!(
+        kinds_for(&sites, "src/foo.rs"),
+        vec![SiteKind::Literal],
+        "生产区应只计 1 处（`src/foo.rs` 自己那条）：{sites:?}"
+    );
+    assert!(
+        sites.iter().all(|s| s.path != "src/foo_tests.rs"),
+        "顶层 `#[cfg(test)] #[path] mod x;` 引入的整份文件必须排除：{sites:?}"
     );
     assert_eq!(sites.len(), 1, "全树只有 1 处生产动态 SQL：{sites:?}");
 }

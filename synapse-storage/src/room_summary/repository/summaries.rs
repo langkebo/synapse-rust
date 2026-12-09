@@ -13,9 +13,9 @@ impl RoomSummaryStorage {
         tracing::info!(room_id = %request.room_id, "Creating room summary");
         let now = current_timestamp_millis();
 
-        // Runtime (non-macro) query: runtime SQL keeps working with the offline
-        // sqlx cache while the statement is being changed.
-        let row = sqlx::query_as::<_, RoomSummary>(
+        // Macro query: the statement shape is stable, so it is compile-checked.
+        let row = sqlx::query_as!(
+            RoomSummary,
             r"
             INSERT INTO room_summaries (
                 room_id, room_type, name, topic, avatar_url, canonical_alias,
@@ -41,21 +41,21 @@ impl RoomSummaryStorage {
                 is_direct = COALESCE($10, room_summaries.is_direct),
                 is_space = COALESCE($11, room_summaries.is_space),
                 updated_ts = $12
-            RETURNING id, room_id, room_type, name, topic, avatar_url, canonical_alias, join_rules, history_visibility, guest_access, is_direct, is_space, is_encrypted, member_count, joined_member_count, invited_member_count, hero_users, last_event_id, last_event_ts, last_message_ts, unread_notifications, unread_highlight, updated_ts, created_ts
+            RETURNING id, room_id, room_type, name, topic, avatar_url, canonical_alias, join_rules AS join_rule, history_visibility, guest_access, is_direct, is_space, is_encrypted, member_count, joined_member_count, invited_member_count, hero_users, last_event_id, last_event_ts, last_message_ts, unread_notifications, unread_highlight, updated_ts, created_ts
             ",
+            &request.room_id,
+            request.room_type.as_deref(),
+            request.name.as_deref(),
+            request.topic.as_deref(),
+            request.avatar_url.as_deref(),
+            request.canonical_alias.as_deref(),
+            request.join_rule.as_deref(),
+            request.history_visibility.as_deref(),
+            request.guest_access.as_deref(),
+            request.is_direct,
+            request.is_space,
+            now,
         )
-        .bind(&request.room_id)
-        .bind(request.room_type.as_deref())
-        .bind(request.name.as_deref())
-        .bind(request.topic.as_deref())
-        .bind(request.avatar_url.as_deref())
-        .bind(request.canonical_alias.as_deref())
-        .bind(request.join_rule.as_deref())
-        .bind(request.history_visibility.as_deref())
-        .bind(request.guest_access.as_deref())
-        .bind(request.is_direct)
-        .bind(request.is_space)
-        .bind(now)
         .fetch_one(&*self.pool)
         .await?;
 

@@ -99,12 +99,13 @@ impl EventStorage {
         let allowed: Vec<String> =
             if include_invites { vec!["invite".to_string(), "join".to_string()] } else { vec!["join".to_string()] };
 
-        let rows = sqlx::query_as::<_, RoomMembershipBoundaryRow>(
+        let rows = sqlx::query_as!(
+            RoomMembershipBoundaryRow,
             r#"
             SELECT DISTINCT ON (room_id)
-                room_id,
-                stream_ordering,
-                origin_server_ts
+                room_id AS "room_id!",
+                stream_ordering AS "stream_ordering!",
+                origin_server_ts AS "origin_server_ts!"
             FROM events
             WHERE room_id = ANY($1)
               AND event_type = 'm.room.member'
@@ -112,10 +113,10 @@ impl EventStorage {
               AND content->>'membership' = ANY($3)
             ORDER BY room_id, stream_ordering
             "#,
+            room_ids,
+            user_id,
+            &allowed,
         )
-        .bind(room_ids)
-        .bind(user_id)
-        .bind(&allowed)
         .fetch_all(&*self.pool)
         .await?;
 

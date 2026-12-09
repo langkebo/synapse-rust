@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT ON (room_id)\n                room_id AS \"room_id!\",\n                stream_ordering AS \"stream_ordering!\",\n                origin_server_ts AS \"origin_server_ts!\"\n            FROM events\n            WHERE room_id = ANY($1)\n              AND event_type = 'm.room.member'\n              AND state_key = $2\n              AND content->>'membership' = ANY($3)\n            ORDER BY room_id, stream_ordering\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "stream_ordering!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "origin_server_ts!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "926aa7ff016efd09fe18d62ac561ca874add14e471c1fd60bca77a5264c3fed6"
+}
