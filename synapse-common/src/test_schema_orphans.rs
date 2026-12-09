@@ -180,10 +180,11 @@ async fn parked_schema_names(pool: &PgPool) -> Result<HashSet<String>, String> {
     if table.is_none() {
         return Ok(HashSet::new());
     }
-    let names: Vec<String> = sqlx::query_scalar(&format!("SELECT schema_name FROM {PARKED_SCHEMA_TABLE}"))
-        .fetch_all(pool)
-        .await
-        .map_err(|error| format!("could not list parked test schemas: {error}"))?;
+    let names: Vec<String> =
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT schema_name FROM {PARKED_SCHEMA_TABLE}")))
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("could not list parked test schemas: {error}"))?;
     Ok(names.into_iter().collect())
 }
 
@@ -253,7 +254,7 @@ pub async fn reclaim_orphan_test_schemas(
         }
         let quoted = name.replace('"', "\"\"");
         let drop_sql = format!(r#"DROP SCHEMA IF EXISTS "{quoted}" CASCADE"#);
-        match sqlx::query(&drop_sql).execute(&mut *conn).await {
+        match sqlx::query(sqlx::AssertSqlSafe(drop_sql)).execute(&mut *conn).await {
             Ok(_) => report.dropped.push(name.clone()),
             Err(error) => eprintln!("test schema guard: failed to drop orphan {name}: {error}"),
         }

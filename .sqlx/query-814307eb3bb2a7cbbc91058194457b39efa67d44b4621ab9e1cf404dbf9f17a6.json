@@ -6,42 +6,90 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "max_storage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "max_storage_bytes"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "max_file_size_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "max_file_size_bytes"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "max_files_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "max_files_count"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "current_storage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "current_storage_bytes"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "current_files_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "current_files_count"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "alert_threshold_percent",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "alert_threshold_percent"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "server_media_quota",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

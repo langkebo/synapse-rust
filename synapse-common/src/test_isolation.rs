@@ -26,6 +26,11 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// sqlx 0.9 要求动态 SQL 显式声明为可信；本模块里的 SQL 全由本地标识符拼装。
+fn safe(sql: impl Into<String>) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(sql.into())
+}
+
 /// Advisory-lock key guarding shared template creation.
 const TEMPLATE_ADVISORY_LOCK_KEY: i64 = 0x5359_4E41_5053_5445;
 
@@ -716,14 +721,16 @@ async fn prune_isolation_templates(conn: &mut sqlx::PgConnection, keep: &str) ->
             // Query the marker's row count and age. A legacy template (created
             // before this code) has an empty marker table; treat it as "used"
             // until it gets backfilled by the next build (which does DELETE+INSERT).
-            let row_count: i64 =
-                match sqlx::query_scalar(&format!("SELECT count(*) FROM {full_table}")).fetch_one(&mut *conn).await {
-                    Ok(count) => count,
-                    // The candidate was dropped between `to_regclass` and here: it is
-                    // already gone, so there is nothing left to prune.
-                    Err(error) if is_vanished_candidate(&error) => continue,
-                    Err(error) => return Err(format!("failed to count marker rows for {schema}: {error}")),
-                };
+            let row_count: i64 = match sqlx::query_scalar(safe(format!("SELECT count(*) FROM {full_table}")))
+                .fetch_one(&mut *conn)
+                .await
+            {
+                Ok(count) => count,
+                // The candidate was dropped between `to_regclass` and here: it is
+                // already gone, so there is nothing left to prune.
+                Err(error) if is_vanished_candidate(&error) => continue,
+                Err(error) => return Err(format!("failed to count marker rows for {schema}: {error}")),
+            };
 
             if row_count == 0 {
                 // Legacy template: marker table exists but has no rows, so its
@@ -733,16 +740,16 @@ async fn prune_isolation_templates(conn: &mut sqlx::PgConnection, keep: &str) ->
                 // after the grace window, and if it is in use it keeps getting
                 // refreshed by its own ensure calls.
                 if let Err(error) =
-                    sqlx::query(&format!("INSERT INTO {full_table} DEFAULT VALUES")).execute(&mut *conn).await
+                    sqlx::query(safe(format!("INSERT INTO {full_table} DEFAULT VALUES"))).execute(&mut *conn).await
                 {
                     tracing::warn!(schema = %schema, %error, "failed to backfill a legacy template readiness marker");
                 }
                 false
             } else {
                 // Fresh marker with at least one row — check age
-                let stale_secs: Option<i64> = match sqlx::query_scalar(&format!(
+                let stale_secs: Option<i64> = match sqlx::query_scalar(safe(format!(
                     "SELECT EXTRACT(EPOCH FROM age(now(), max(built_at)))::BIGINT FROM {full_table}"
-                ))
+                )))
                 .fetch_one(&mut *conn)
                 .await
                 {
@@ -761,7 +768,7 @@ async fn prune_isolation_templates(conn: &mut sqlx::PgConnection, keep: &str) ->
             continue;
         }
 
-        match sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&mut *conn).await {
+        match sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&mut *conn).await {
             Ok(_) => {
                 // Drop the file marker too: a marker for a schema that no longer
                 // exists would keep `cleanup_test_schemas.sh` from ever reporting
@@ -809,8 +816,8 @@ fn is_vanished_candidate(error: &sqlx::Error) -> bool {
 /// 而零行在 prune 语义里等于"遗留模板"。
 async fn refresh_template_marker_row(conn: &mut sqlx::PgConnection, marker: &str) -> Result<(), sqlx::Error> {
     let mut tx = sqlx::Connection::begin(conn).await?;
-    sqlx::query(&format!("DELETE FROM {marker}")).execute(&mut *tx).await?;
-    sqlx::query(&format!("INSERT INTO {marker} DEFAULT VALUES")).execute(&mut *tx).await?;
+    sqlx::query(safe(format!("DELETE FROM {marker}"))).execute(&mut *tx).await?;
+    sqlx::query(safe(format!("INSERT INTO {marker} DEFAULT VALUES"))).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -853,15 +860,15 @@ async fn build_template(conn: &mut sqlx::PgConnection, template: &str, baseline_
     // Either absent, or a previous build was interrupted (timeout / SIGKILL /
     // panic) and left a table-less schema. Cloning from an incomplete template
     // would silently fall back to `public` via search_path, so rebuild.
-    sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, template))
+    sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, template)))
         .execute(&mut *conn)
         .await
         .map_err(|e| format!("failed to drop the incomplete template schema {template}: {e}"))?;
-    sqlx::query(&format!(r#"CREATE SCHEMA "{}""#, template))
+    sqlx::query(safe(format!(r#"CREATE SCHEMA "{}""#, template)))
         .execute(&mut *conn)
         .await
         .map_err(|e| format!("failed to create the template schema {template}: {e}"))?;
-    sqlx::query(&format!(r#"SET search_path TO "{}", public"#, template))
+    sqlx::query(safe(format!(r#"SET search_path TO "{}", public"#, template)))
         .execute(&mut *conn)
         .await
         .map_err(|e| format!("failed to set search_path to the template schema {template}: {e}"))?;
@@ -874,17 +881,17 @@ async fn build_template(conn: &mut sqlx::PgConnection, template: &str, baseline_
         if trimmed.is_empty() {
             continue;
         }
-        sqlx::query(trimmed).execute(&mut *conn).await.map_err(|error| {
+        sqlx::query(safe(trimmed)).execute(&mut *conn).await.map_err(|error| {
             format!("template baseline statement failed: {error} | stmt head: {}", first_line(trimmed))
         })?;
     }
 
     // Readiness marker: written only after every statement succeeded, so its
     // presence is a truthful statement about completeness.
-    sqlx::query(&format!(
+    sqlx::query(safe(format!(
         r#"CREATE TABLE "{}"."{TEMPLATE_READY_TABLE}" (built_at timestamptz NOT NULL DEFAULT now())"#,
         template
-    ))
+    )))
     .execute(&mut *conn)
     .await
     .map_err(|e| format!("failed to write the readiness marker of template {template}: {e}"))?;
@@ -892,7 +899,7 @@ async fn build_template(conn: &mut sqlx::PgConnection, template: &str, baseline_
     // Seed the marker with a row so `max(built_at)` is non-NULL.  Without this
     // row the readiness table is empty, `max` is NULL, and the age-based
     // prune would treat the fresh template as stale and immediately drop it.
-    sqlx::query(&format!(r#"INSERT INTO "{}"."{TEMPLATE_READY_TABLE}" DEFAULT VALUES"#, template))
+    sqlx::query(safe(format!(r#"INSERT INTO "{}"."{TEMPLATE_READY_TABLE}" DEFAULT VALUES"#, template)))
         .execute(&mut *conn)
         .await
         .map_err(|e| format!("failed to seed the readiness marker of template {template}: {e}"))?;
@@ -1623,7 +1630,7 @@ pub async fn clone_schema_from_template(
         .map_err(|e| format!("failed to acquire a connection to clone {schema} from {template}: {e}"))?;
     let tables = baseline_tables(&mut conn, template).await?;
     for statement in clone_statements(schema, template, seeds, &tables)? {
-        sqlx::raw_sql(&statement)
+        sqlx::raw_sql(safe(statement))
             .execute(&mut *conn)
             .await
             .map_err(|e| format!("clone of {schema} from {template} failed: {e}"))?;
@@ -1652,7 +1659,7 @@ async fn baseline_tables(conn: &mut sqlx::PgConnection, template: &str) -> Resul
         escape_sql_literal(template),
         escape_sql_literal(TEMPLATE_READY_TABLE)
     );
-    let rows = sqlx::raw_sql(&sql)
+    let rows = sqlx::raw_sql(safe(sql))
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("failed to list the baseline tables of template {template}: {e}"))?;
@@ -1692,7 +1699,7 @@ pub async fn advance_schema_sequences(pool: &sqlx::PgPool, schema: &str) -> Resu
     if schema.is_empty() || !schema.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
         return Err(format!("refusing to advance sequences for the non-identifier schema name {schema:?}"));
     }
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(safe(format!(
         r#"
         DO $do$
         DECLARE
@@ -1725,7 +1732,7 @@ pub async fn advance_schema_sequences(pool: &sqlx::PgPool, schema: &str) -> Resu
         END
         $do$;
         "#
-    ))
+    )))
     .execute(pool)
     .await
     .map_err(|e| format!("failed to advance the sequences of {schema}: {e}"))?;
@@ -1877,8 +1884,8 @@ impl IsolatedTestPool {
         let clone_pool = connect_pool_with_handshake_retry(&db_url, 1, Duration::from_secs(60))
             .await
             .map_err(sqlx::Error::Protocol)?;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&clone_pool).await?;
-        sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&clone_pool).await?;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&clone_pool).await?;
+        sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#))).execute(&clone_pool).await?;
         clone_schema_from_template(&clone_pool, &schema, &template, SeedSource::Everything)
             .await
             .map_err(sqlx::Error::Protocol)?;
@@ -1905,7 +1912,9 @@ impl IsolatedTestPool {
             .after_connect(move |conn, _| {
                 let schema = pool_schema.clone();
                 Box::pin(async move {
-                    sqlx::query(&format!(r#"SET search_path TO "{}", public"#, schema)).execute(&mut *conn).await?;
+                    sqlx::query(safe(format!(r#"SET search_path TO "{}", public"#, schema)))
+                        .execute(&mut *conn)
+                        .await?;
                     // Connection-derived lease: the janitor will not DROP this
                     // schema while any connection of this pool is open, so a
                     // service that keeps only an inner `PgPool` clone
@@ -1937,7 +1946,7 @@ impl IsolatedTestPool {
         // running) can silently default to the `public` schema and leak data
         // across parallel tests.
         let mut conn = acquire_connection_with_handshake_retry(&pool).await?;
-        sqlx::query(&set_path_for_pool).execute(&mut *conn).await?;
+        sqlx::query(safe(set_path_for_pool)).execute(&mut *conn).await?;
         drop(conn);
 
         let pool = Arc::new(pool);
@@ -1987,6 +1996,14 @@ impl IsolatedTestPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    macro_rules! require_db {
+        ($url:ident) => {
+            let Some($url) = test_database_url() else {
+                return;
+            };
+        };
+    }
 
     mod orphan_sweep_tests;
     mod partition_clone_tests;
@@ -2116,9 +2133,7 @@ INSERT INTO t VALUES ('it''s;here');
     /// rather than dropped and rebuilt.
     #[tokio::test]
     async fn template_is_built_complete_and_reused() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = "CREATE TABLE IF NOT EXISTS unify_probe (id bigint PRIMARY KEY);";
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
         let t1 = ensure_template_schema(&url, baseline).await.expect("first build");
@@ -2162,7 +2177,7 @@ INSERT INTO t VALUES ('it''s;here');
         assert!(has_table, "template must contain the baseline table");
 
         // Cleanup so repeated runs stay deterministic.
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, t1)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, t1))).execute(&admin).await;
     }
 
     /// A schema that exists but has no readiness marker must be rebuilt, not
@@ -2170,14 +2185,12 @@ INSERT INTO t VALUES ('it''s;here');
     /// `public` through search_path.
     #[tokio::test]
     async fn incomplete_template_is_rebuilt() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = "CREATE TABLE IF NOT EXISTS unify_probe2 (id bigint PRIMARY KEY);";
         let template = template_schema_name(baseline);
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{template}""#)).execute(&admin).await.expect("create bare schema");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{template}""#))).execute(&admin).await.expect("create bare schema");
 
         let got = ensure_template_schema(&url, baseline).await.expect("rebuild");
         assert_eq!(got, template);
@@ -2190,7 +2203,7 @@ INSERT INTO t VALUES ('it''s;here');
         .expect("table query");
         assert!(has_table, "bare schema must have been rebuilt with the baseline");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// `LIKE ... INCLUDING ALL` copies indexes but RENAMES them
@@ -2202,9 +2215,7 @@ INSERT INTO t VALUES ('it''s;here');
     /// Phase 1d must restore the template's names exactly.
     #[tokio::test]
     async fn clone_preserves_index_and_unique_constraint_names() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         // D-80: the named-constraint shape is the one the real baseline uses
         // (`CONSTRAINT pk_x PRIMARY KEY`, `CONSTRAINT uq_x UNIQUE`), and it is the
         // one `LIKE ... INCLUDING ALL` renames. The earlier probe only used an
@@ -2221,9 +2232,9 @@ CREATE UNIQUE INDEX uq_unify_named_vw ON unify_named (v, w);
         let template = ensure_template_schema(&url, baseline).await.expect("template");
         let schema = format!("unify_names_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &schema, &template, SeedSource::Everything).await.expect("clone");
 
@@ -2277,7 +2288,7 @@ CREATE UNIQUE INDEX uq_unify_named_vw ON unify_named (v, w);
             );
         }
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
     }
 
     /// The clone must reproduce the template's inventory exactly. A shortfall
@@ -2313,9 +2324,7 @@ CREATE UNIQUE INDEX uq_unify_named_vw ON unify_named (v, w);
     /// parameter is ignored and phase 1b copies everything regardless.
     #[tokio::test]
     async fn allowlist_clone_copies_only_the_allowlisted_rows() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_seed_in_allowlist (id bigint PRIMARY KEY, label text NOT NULL);
 INSERT INTO unify_seed_in_allowlist (id, label) VALUES (1, 'seeded');
@@ -2330,9 +2339,15 @@ CREATE TABLE IF NOT EXISTS unify_seed_empty (id bigint PRIMARY KEY, label text N
         let mut schemas = Vec::new();
         for (suffix, seeds) in [("all", SeedSource::Everything), ("only", SeedSource::Only(ALLOWLIST))] {
             let schema = format!("unify_seed_{suffix}_{}", uuid::Uuid::new_v4().as_simple());
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-            sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-            sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+            sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#)))
+                .execute(&pool)
+                .await
+                .expect("create clone schema");
+            sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#)))
+                .execute(&pool)
+                .await
+                .expect("set path");
             clone_schema_from_template(&pool, &schema, &template, seeds).await.expect("clone");
             schemas.push(schema);
         }
@@ -2342,7 +2357,7 @@ CREATE TABLE IF NOT EXISTS unify_seed_empty (id bigint PRIMARY KEY, label text N
         for schema in &schemas {
             let mut per_table = Vec::new();
             for table in ["unify_seed_in_allowlist", "unify_seed_outside_allowlist", "unify_seed_empty"] {
-                let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM \"{schema}\".\"{table}\""))
+                let n: i64 = sqlx::query_scalar(safe(format!("SELECT count(*) FROM \"{schema}\".\"{table}\"")))
                     .fetch_one(&pool)
                     .await
                     .unwrap_or_else(|e| panic!("count {schema}.{table}: {e}"));
@@ -2383,7 +2398,7 @@ CREATE TABLE IF NOT EXISTS unify_seed_empty (id bigint PRIMARY KEY, label text N
         assert!(exists, "the allowlist must restrict ROWS, not the table inventory");
 
         for schema in schemas {
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
         }
     }
 
@@ -2394,9 +2409,7 @@ CREATE TABLE IF NOT EXISTS unify_seed_empty (id bigint PRIMARY KEY, label text N
     /// false`, and the first default-id insert returns 1.
     #[tokio::test]
     async fn allowlist_clone_can_insert_into_a_table_it_emptied() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         // `bigserial`, not `GENERATED BY DEFAULT AS IDENTITY`: the production
         // baseline binds serial columns to sequences, and it is that
         // `nextval('<template>.<seq>')` default which phase 1c has to rebind.
@@ -2407,9 +2420,9 @@ INSERT INTO unify_seed_refill (id, label) VALUES (1, 'seeded');
         let template = ensure_template_schema(&url, baseline).await.expect("template");
         let schema = format!("unify_refill_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &schema, &template, SeedSource::Only(&[]))
             .await
@@ -2417,7 +2430,7 @@ INSERT INTO unify_seed_refill (id, label) VALUES (1, 'seeded');
 
         // Prove the allowlist actually emptied the table, so the insert below is
         // testing the emptied case and not a clone that quietly kept the row.
-        let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM \"{schema}\".unify_seed_refill"))
+        let rows: i64 = sqlx::query_scalar(safe(format!("SELECT count(*) FROM \"{schema}\".unify_seed_refill")))
             .fetch_one(&pool)
             .await
             .expect("count");
@@ -2429,15 +2442,15 @@ INSERT INTO unify_seed_refill (id, label) VALUES (1, 'seeded');
         // one — a clone sequence that had *not* been advanced would be at the
         // template's position and this insert would collide with nothing but
         // would return 2 if the template's sequence leaked in.
-        let id: i64 = sqlx::query_scalar(&format!(
+        let id: i64 = sqlx::query_scalar(safe(format!(
             "INSERT INTO \"{schema}\".unify_seed_refill (label) VALUES ('fresh') RETURNING id"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .expect("a default-id insert into an emptied table must not collide");
         assert_eq!(id, 1, "the emptied table's sequence must start at 1, not inherit the template's position");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
     }
 
     /// The pooled-schema path's failure mode, reproduced and then closed.
@@ -2449,9 +2462,7 @@ INSERT INTO unify_seed_refill (id, label) VALUES (1, 'seeded');
     /// fresh clone.
     #[tokio::test]
     async fn reusing_a_schema_reseeds_its_sequences() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_reseed (id bigserial PRIMARY KEY, label text NOT NULL);
 INSERT INTO unify_reseed (id, label) VALUES (1, 'seeded'), (2, 'seeded');
@@ -2459,16 +2470,17 @@ INSERT INTO unify_reseed (id, label) VALUES (1, 'seeded'), (2, 'seeded');
         let template = ensure_template_schema(&url, baseline).await.expect("template");
         let schema = format!("unify_reseed_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#))).execute(&pool).await.expect("set path");
         clone_schema_from_template(&pool, &schema, &template, SeedSource::Everything).await.expect("clone");
         // A fresh clone already works, so the failure below is specific to reuse.
-        let cloned_id: i64 =
-            sqlx::query_scalar(&format!("INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('x') RETURNING id"))
-                .fetch_one(&pool)
-                .await
-                .expect("a fresh clone must serve a default-id insert");
+        let cloned_id: i64 = sqlx::query_scalar(safe(format!(
+            "INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('x') RETURNING id"
+        )))
+        .fetch_one(&pool)
+        .await
+        .expect("a fresh clone must serve a default-id insert");
         assert_eq!(cloned_id, 3, "phase 1c advances the fresh clone past the 2 copied rows");
 
         // The clone's sequence must be the column's serial sequence. Without
@@ -2491,18 +2503,18 @@ INSERT INTO unify_reseed (id, label) VALUES (1, 'seeded'), (2, 'seeded');
 
         // Now replay the reuse path: truncate with identity restart, then copy
         // the template's rows back (explicit ids 1 and 2).
-        sqlx::query(&format!(r#"TRUNCATE TABLE "{schema}".unify_reseed RESTART IDENTITY CASCADE"#))
+        sqlx::query(safe(format!(r#"TRUNCATE TABLE "{schema}".unify_reseed RESTART IDENTITY CASCADE"#)))
             .execute(&pool)
             .await
             .expect("truncate");
         let after_truncate: (i64, bool) =
-            sqlx::query_as(&format!("SELECT last_value, is_called FROM \"{schema}\".unify_reseed_id_seq"))
+            sqlx::query_as(safe(format!("SELECT last_value, is_called FROM \"{schema}\".unify_reseed_id_seq")))
                 .fetch_one(&pool)
                 .await
                 .expect("read sequence after truncate");
         assert_eq!(after_truncate, (1, false), "OWNED BY must make RESTART IDENTITY actually reset the sequence");
 
-        sqlx::query(&format!(r#"INSERT INTO "{schema}".unify_reseed SELECT * FROM "{template}".unify_reseed"#))
+        sqlx::query(safe(format!(r#"INSERT INTO "{schema}".unify_reseed SELECT * FROM "{template}".unify_reseed"#)))
             .execute(&pool)
             .await
             .expect("re-seed");
@@ -2510,40 +2522,41 @@ INSERT INTO unify_reseed (id, label) VALUES (1, 'seeded'), (2, 'seeded');
         // Precondition AND evidence in one statement: with the sequence back at 1
         // while the re-seeded rows carry ids 1 and 2, a default-id insert must
         // collide. If it ever succeeds, the repair below may be unnecessary.
-        let naive: Result<i64, sqlx::Error> =
-            sqlx::query_scalar(&format!("INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('y') RETURNING id"))
-                .fetch_one(&pool)
-                .await;
+        let naive: Result<i64, sqlx::Error> = sqlx::query_scalar(safe(format!(
+            "INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('y') RETURNING id"
+        )))
+        .fetch_one(&pool)
+        .await;
         assert!(naive.is_err(), "the re-seeded rows must collide with a sequence that is back at 1");
 
         advance_schema_sequences(&pool, &schema).await.expect("advance sequences");
-        let repaired: i64 =
-            sqlx::query_scalar(&format!("INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('z') RETURNING id"))
-                .fetch_one(&pool)
-                .await
-                .expect("after advancing, the default-id insert must succeed");
+        let repaired: i64 = sqlx::query_scalar(safe(format!(
+            "INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('z') RETURNING id"
+        )))
+        .fetch_one(&pool)
+        .await
+        .expect("after advancing, the default-id insert must succeed");
         assert_eq!(repaired, 3, "the sequence must resume after the highest copied id");
 
         // Idempotent: running it again must not rewind or skip.
         advance_schema_sequences(&pool, &schema).await.expect("advance sequences twice");
-        let again: i64 =
-            sqlx::query_scalar(&format!("INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('w') RETURNING id"))
-                .fetch_one(&pool)
-                .await
-                .expect("advancing twice must stay safe");
+        let again: i64 = sqlx::query_scalar(safe(format!(
+            "INSERT INTO \"{schema}\".unify_reseed (label) VALUES ('w') RETURNING id"
+        )))
+        .fetch_one(&pool)
+        .await
+        .expect("advancing twice must stay safe");
         assert_eq!(again, 4, "a second advance must not rewind the sequence");
 
         let rejected = advance_schema_sequences(&pool, "no; DROP SCHEMA public CASCADE").await;
         assert!(rejected.is_err(), "a non-identifier schema name must be refused, got {rejected:?}");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
     }
 
     #[tokio::test]
     async fn clone_matches_template_inventory() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_parent (id bigint PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS unify_child (
@@ -2555,9 +2568,9 @@ CREATE OR REPLACE VIEW unify_view AS SELECT id FROM unify_parent;
         let template = ensure_template_schema(&url, baseline).await.expect("template");
         let schema = format!("unify_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{schema}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &schema, &template, SeedSource::Everything).await.expect("clone");
 
@@ -2580,7 +2593,7 @@ CREATE OR REPLACE VIEW unify_view AS SELECT id FROM unify_parent;
         assert_eq!(counts.1, 1, "the FK must be replayed (LIKE does not copy FKs)");
         assert_eq!(counts.2, 1, "the view must be replayed");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
     }
 
     /// Cloning from a template that does not exist must be an `Err`, never a
@@ -2595,9 +2608,7 @@ CREATE OR REPLACE VIEW unify_view AS SELECT id FROM unify_parent;
     /// hold — or failed outright when `public` lacked it.
     #[tokio::test]
     async fn clone_creates_dependent_views_in_dependency_order() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_leaf_tbl (id bigint PRIMARY KEY, n int);
 CREATE MATERIALIZED VIEW unify_inner_mv AS SELECT id FROM unify_leaf_tbl;
@@ -2607,9 +2618,9 @@ CREATE MATERIALIZED VIEW unify_outer_mv AS SELECT id FROM unify_inner_mv;
         let clone = format!("unify_order_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&admin).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{clone}""#))).execute(&admin).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &clone, &template, SeedSource::Everything).await.expect("clone");
 
@@ -2653,8 +2664,8 @@ CREATE MATERIALIZED VIEW unify_outer_mv AS SELECT id FROM unify_inner_mv;
         .expect("cross-schema dependency count");
         assert_eq!(cross_schema, 0, "the clone's matview must not depend on objects outside the clone");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// A replayed trigger must reference the clone's function, not the
@@ -2668,9 +2679,7 @@ CREATE MATERIALIZED VIEW unify_outer_mv AS SELECT id FROM unify_inner_mv;
     /// names via the session `search_path` — the dependency was real regardless.
     #[tokio::test]
     async fn clone_retargets_trigger_functions_to_the_clone() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_trg_tbl (id bigint PRIMARY KEY, n int);
 CREATE FUNCTION unify_trg_fn() RETURNS trigger AS $$
@@ -2685,9 +2694,9 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
         let clone = format!("unify_trg_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&admin).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{clone}""#))).execute(&admin).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &clone, &template, SeedSource::Everything).await.expect("clone");
 
@@ -2730,8 +2739,8 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
         .expect("trigger dependency count");
         assert_eq!(foreign_deps, 0, "clone triggers must not depend on another schema's functions");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// The clone must not clobber the caller's remaining `search_path`
@@ -2742,9 +2751,7 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
     /// e.g. an `extensions` entry for the rest of the session.
     #[tokio::test]
     async fn clone_preserves_the_caller_search_path_tail() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = "CREATE TABLE IF NOT EXISTS unify_path_tbl (id bigint PRIMARY KEY);";
         let template = ensure_template_schema(&url, baseline).await.expect("template");
         let clone = format!("unify_path_clone_{}", uuid::Uuid::new_v4().as_simple());
@@ -2752,10 +2759,10 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
         for schema in [&clone, &extra] {
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&admin).await;
-            sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&admin).await.expect("create schema");
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&admin).await;
+            sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema}""#))).execute(&admin).await.expect("create schema");
         }
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", "{extra}", public"#))
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", "{extra}", public"#)))
             .execute(&pool)
             .await
             .expect("set path");
@@ -2769,9 +2776,9 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
         assert!(clone_pos < extra_pos, "the clone must remain first on the path: {effective}");
 
         for schema in [&clone, &extra] {
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&admin).await;
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&admin).await;
         }
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// The clone must carry the template's **rows**, not only its structure.
@@ -2785,9 +2792,7 @@ CREATE TRIGGER unify_trg AFTER INSERT ON unify_trg_tbl FOR EACH ROW EXECUTE FUNC
     /// afterwards would leave it permanently stale at 0 rows.
     #[tokio::test]
     async fn clone_copies_seeded_rows() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_seeded (id bigint PRIMARY KEY, note text NOT NULL);
 INSERT INTO unify_seeded (id, note) VALUES (1, 'seeded'), (2, 'also-seeded') ON CONFLICT DO NOTHING;
@@ -2798,7 +2803,7 @@ CREATE MATERIALIZED VIEW unify_seeded_mv AS SELECT id FROM unify_seeded;
         // The template itself must carry the seed rows; otherwise the clone
         // assertion below would be comparing against a bad fixture.
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
-        let template_rows: i64 = sqlx::query_scalar(&format!(r#"SELECT count(*) FROM "{template}".unify_seeded"#))
+        let template_rows: i64 = sqlx::query_scalar(safe(format!(r#"SELECT count(*) FROM "{template}".unify_seeded"#)))
             .fetch_one(&admin)
             .await
             .expect("template row count");
@@ -2806,16 +2811,16 @@ CREATE MATERIALIZED VIEW unify_seeded_mv AS SELECT id FROM unify_seeded;
 
         let clone = format!("unify_seed_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{clone}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &clone, &template, SeedSource::Everything).await.expect("clone");
 
         // Content, not just cardinality: an off-by-one positional copy could
         // still produce two rows with the wrong values.
         let rows: Vec<(i64, String)> =
-            sqlx::query_as(&format!(r#"SELECT id, note FROM "{clone}".unify_seeded ORDER BY id"#))
+            sqlx::query_as(safe(format!(r#"SELECT id, note FROM "{clone}".unify_seeded ORDER BY id"#)))
                 .fetch_all(&pool)
                 .await
                 .expect("clone rows");
@@ -2825,14 +2830,14 @@ CREATE MATERIALIZED VIEW unify_seeded_mv AS SELECT id FROM unify_seeded;
             "the clone must carry the template's seeded row data, not just its structure"
         );
 
-        let matview_rows: i64 = sqlx::query_scalar(&format!(r#"SELECT count(*) FROM "{clone}".unify_seeded_mv"#))
+        let matview_rows: i64 = sqlx::query_scalar(safe(format!(r#"SELECT count(*) FROM "{clone}".unify_seeded_mv"#)))
             .fetch_one(&pool)
             .await
             .expect("matview row count");
         assert_eq!(matview_rows, 2, "a matview populated at clone time must see the copied rows");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// A clone must own its own sequences instead of drawing ids from the
@@ -2851,9 +2856,7 @@ CREATE MATERIALIZED VIEW unify_seeded_mv AS SELECT id FROM unify_seeded;
     /// sequences, so this was an isolation regression.
     #[tokio::test]
     async fn clone_owns_its_sequences_and_can_insert_without_id() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         // The explicit-id seed is load-bearing: it leaves the template's
         // sequence uncalled at its start value, which is exactly what makes a
         // template-backed clone collide.
@@ -2865,9 +2868,9 @@ INSERT INTO unify_seq_tbl (id, note) VALUES (1, 'seed') ON CONFLICT DO NOTHING;
         let clone = format!("unify_seq_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{clone}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", public"#))).execute(&pool).await.expect("set path");
 
         clone_schema_from_template(&pool, &clone, &template, SeedSource::Everything).await.expect("clone");
 
@@ -2909,9 +2912,9 @@ INSERT INTO unify_seq_tbl (id, note) VALUES (1, 'seed') ON CONFLICT DO NOTHING;
         //    it: an insert that omits `id` succeeds with the next id. This is the
         //    exact statement that failed with a duplicate-key error before the
         //    fix.
-        let (id, note): (i64, String) = sqlx::query_as(&format!(
+        let (id, note): (i64, String) = sqlx::query_as(safe(format!(
             r#"INSERT INTO "{clone}".unify_seq_tbl (note) VALUES ('after') RETURNING id, note"#
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .expect("a default-id insert must not collide with the copied row");
@@ -2928,23 +2931,24 @@ INSERT INTO unify_seq_tbl (id, note) VALUES (1, 'seed') ON CONFLICT DO NOTHING;
         .await
         .expect("template sequence count");
         assert_eq!(template_seqs, 1, "the template must keep exactly its own sequence");
-        let template_rows: i64 = sqlx::query_scalar(&format!(r#"SELECT count(*) FROM "{template}".unify_seq_tbl"#))
-            .fetch_one(&admin)
-            .await
-            .expect("template row count");
+        let template_rows: i64 =
+            sqlx::query_scalar(safe(format!(r#"SELECT count(*) FROM "{template}".unify_seq_tbl"#)))
+                .fetch_one(&admin)
+                .await
+                .expect("template row count");
         assert_eq!(template_rows, 1, "the clone's insert must not have landed in the template");
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&admin).await;
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// Create a clone of `template` and assert the shared validator accepts it.
     async fn make_validated_clone(url: &str, admin: &PgPool, template: &str) -> (PgPool, String) {
         let clone = format!("unify_val_clone_{}", uuid::Uuid::new_v4().as_simple());
         let pool = PgPoolOptions::new().max_connections(1).connect(url).await.expect("pool");
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(admin).await;
-        sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&pool).await.expect("create clone schema");
-        sqlx::query(&format!(r#"SET search_path TO "{clone}", public"#)).execute(&pool).await.expect("set path");
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(admin).await;
+        sqlx::query(safe(format!(r#"CREATE SCHEMA "{clone}""#))).execute(&pool).await.expect("create clone schema");
+        sqlx::query(safe(format!(r#"SET search_path TO "{clone}", public"#))).execute(&pool).await.expect("set path");
         clone_schema_from_template(&pool, &clone, template, SeedSource::Everything)
             .await
             .expect("a complete clone must validate");
@@ -2961,9 +2965,7 @@ INSERT INTO unify_seq_tbl (id, note) VALUES (1, 'seed') ON CONFLICT DO NOTHING;
     /// comparison unconditional again turns this test red.
     #[tokio::test]
     async fn validate_clone_rejects_an_incomplete_clone() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = r#"
 CREATE TABLE IF NOT EXISTS unify_short_a (id BIGSERIAL PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
@@ -2973,7 +2975,10 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
 
         // Missing table: the tables count must mismatch.
         let (pool_a, clone_a) = make_validated_clone(&url, &admin, &template).await;
-        sqlx::query(&format!(r#"DROP TABLE "{clone_a}".unify_short_b"#)).execute(&pool_a).await.expect("drop table");
+        sqlx::query(safe(format!(r#"DROP TABLE "{clone_a}".unify_short_b"#)))
+            .execute(&pool_a)
+            .await
+            .expect("drop table");
         let error = validate_clone(&pool_a, &clone_a, &template)
             .await
             .expect_err("validate_clone must reject a clone missing a baseline table");
@@ -2984,7 +2989,7 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
         // required precisely because the clone's own default now depends on its
         // own sequence (phase 1c); it drops the default, not the column.
         let (pool_b, clone_b) = make_validated_clone(&url, &admin, &template).await;
-        sqlx::query(&format!(r#"DROP SEQUENCE "{clone_b}".unify_short_a_id_seq CASCADE"#))
+        sqlx::query(safe(format!(r#"DROP SEQUENCE "{clone_b}".unify_short_a_id_seq CASCADE"#)))
             .execute(&pool_b)
             .await
             .expect("drop sequence");
@@ -2994,9 +2999,9 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
         assert!(error.contains("sequences 0/1"), "the error must report both sequence counts, got: {error}");
 
         for (pool, clone) in [(&pool_a, &clone_a), (&pool_b, &clone_b)] {
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(pool).await;
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(pool).await;
         }
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// A hung advisory-lock holder must not stall every later test process.
@@ -3009,9 +3014,7 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
     /// acquisition did not build the template.
     #[tokio::test]
     async fn template_lock_wait_is_bounded_and_reports_the_key() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let holder = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("holder pool");
         // Other DB tests in the same process build their templates under the
         // same session-scoped lock, so a single try can lose the race. Retry
@@ -3088,9 +3091,7 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
     /// 事务化之后行数必须不变（删除被回滚）；退回两条独立语句则行数变 0，此断言红。
     #[tokio::test]
     async fn a_failing_marker_refresh_never_leaves_the_template_with_zero_marker_rows() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let baseline = "CREATE TABLE IF NOT EXISTS marker_refresh_probe (id bigint PRIMARY KEY);";
         let template = template_schema_name(baseline);
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("admin pool");
@@ -3098,28 +3099,29 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
         // 先清场：上一次运行若在 assert 处 panic，会留下一个**带 boom 触发器且零行**的模板，
         // 而 ready 路径会复用它 —— 那样 `rows_before > 0` 的前提就不成立了。
         // （首次实现没这步，恢复修复版后复跑直接红在这里。）
-        sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))
+        sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)))
             .execute(&admin)
             .await
             .expect("cleanup previous run");
 
         let _ = ensure_template_schema(&url, baseline).await.expect("build template");
         let count_sql = format!("SELECT count(*) FROM \"{template}\".\"{TEMPLATE_READY_TABLE}\"");
-        let rows_before: i64 = sqlx::query_scalar(&count_sql).fetch_one(&admin).await.expect("count before");
+        let rows_before: i64 =
+            sqlx::query_scalar(safe(count_sql.clone())).fetch_one(&admin).await.expect("count before");
         assert!(rows_before > 0, "前提：模板建好后必须至少有一行标记，实得 {rows_before}");
 
         // 让标记表的 INSERT 必然失败（trigger 在 BEFORE INSERT 上抛异常）。
-        sqlx::query(&format!(
+        sqlx::query(safe(format!(
             r#"CREATE OR REPLACE FUNCTION "{template}"._marker_boom() RETURNS trigger
                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'probe: marker insert must fail'; END $$"#
-        ))
+        )))
         .execute(&admin)
         .await
         .expect("create trigger function");
-        sqlx::query(&format!(
+        sqlx::query(safe(format!(
             r#"CREATE TRIGGER _marker_boom BEFORE INSERT ON "{template}"."{TEMPLATE_READY_TABLE}"
                FOR EACH ROW EXECUTE FUNCTION "{template}"._marker_boom()"#
-        ))
+        )))
         .execute(&admin)
         .await
         .expect("create trigger");
@@ -3127,14 +3129,14 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
         // ready 路径会尝试刷新标记行 —— 它**必须**仍然返回 Ok（best-effort，不能因此判模板损坏）。
         ensure_template_schema(&url, baseline).await.expect("a failed refresh must not fail the whole call");
 
-        let rows_after: i64 = sqlx::query_scalar(&count_sql).fetch_one(&admin).await.expect("count after");
+        let rows_after: i64 = sqlx::query_scalar(safe(count_sql)).fetch_one(&admin).await.expect("count after");
         assert_eq!(
             rows_after, rows_before,
             "刷新失败必须整体回滚：行数应保持 {rows_before}，实得 {rows_after}（0 表示 DELETE 已提交、\
              模板退化成了 pruner 眼中的'遗留物'）"
         );
 
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
     }
 
     /// A concurrent prune must never drop a template that is **mid-build**.
@@ -3150,9 +3152,7 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
     /// turns this test red.
     #[tokio::test]
     async fn concurrent_pruning_does_not_drop_a_mid_build_template() {
-        let Some(url) = test_database_url() else {
-            return;
-        };
+        require_db!(url);
         let admin = PgPoolOptions::new().max_connections(2).connect(&url).await.expect("admin pool");
         let keep_sql = "CREATE TABLE IF NOT EXISTS unify_race_keep (id bigint PRIMARY KEY);";
         let keep = ensure_template_schema(&url, keep_sql).await.expect("keep template");
@@ -3177,7 +3177,7 @@ CREATE TABLE IF NOT EXISTS unify_short_b (id bigint PRIMARY KEY);
         }
 
         for template in &built_templates {
-            let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+            let _ = sqlx::query(safe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#))).execute(&admin).await;
         }
 
         assert!(

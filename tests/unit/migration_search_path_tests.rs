@@ -232,32 +232,38 @@ async fn heal_repoints_cross_schema_foreign_key_at_same_named_parent() {
     let child = format!("a4f2_child_{}", std::process::id());
 
     for schema in [&stale, &child] {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE")).execute(&pool).await.unwrap();
-        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS {schema} CASCADE")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
     }
 
     // `stale` plays the role of the transient test schema the FK was wrongly
     // bound to. `child` plays the role of the corrupted `public` schema and owns
     // a same-named parent table.
     for schema in [&stale, &child] {
-        sqlx::query(&format!("CREATE TABLE {schema}.rooms (room_id text PRIMARY KEY)")).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {schema}.rooms (room_id text PRIMARY KEY)")))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TABLE {child}.room_summary_members (
              id bigserial PRIMARY KEY,
              room_id text NOT NULL,
              CONSTRAINT fk_room_summary_members_room
                  FOREIGN KEY (room_id) REFERENCES {stale}.rooms(room_id) ON DELETE CASCADE
          )"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
 
-    let before: Vec<String> = sqlx::query_scalar(&format!(
+    let before: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT confrelid::regclass::text FROM pg_constraint
          WHERE conrelid = '{child}.room_summary_members'::regclass AND contype = 'f'"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -265,10 +271,10 @@ async fn heal_repoints_cross_schema_foreign_key_at_same_named_parent() {
 
     synapse_test_utils::heal_cross_schema_foreign_keys_in(&pool, &child).await.expect("heal must succeed");
 
-    let after: Vec<String> = sqlx::query_scalar(&format!(
+    let after: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT confrelid::regclass::text FROM pg_constraint
          WHERE conrelid = '{child}.room_summary_members'::regclass AND contype = 'f'"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -276,16 +282,16 @@ async fn heal_repoints_cross_schema_foreign_key_at_same_named_parent() {
 
     // Idempotent: a second pass finds nothing to repair.
     synapse_test_utils::heal_cross_schema_foreign_keys_in(&pool, &child).await.expect("second heal must succeed");
-    let still: Vec<String> = sqlx::query_scalar(&format!(
+    let still: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT confrelid::regclass::text FROM pg_constraint
          WHERE conrelid = '{child}.room_summary_members'::regclass AND contype = 'f'"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(still, vec![format!("{child}.rooms")], "heal must be idempotent");
 
     // The stale schema is now unreferenced and can be dropped.
-    sqlx::query(&format!("DROP SCHEMA {stale} CASCADE")).execute(&pool).await.unwrap();
-    sqlx::query(&format!("DROP SCHEMA {child} CASCADE")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {stale} CASCADE"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {child} CASCADE"))).execute(&pool).await.unwrap();
 }

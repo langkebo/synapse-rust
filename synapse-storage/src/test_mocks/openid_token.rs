@@ -80,7 +80,7 @@ impl OpenIdTokenStoreApi for InMemoryOpenIdTokenStore {
 
     async fn get_tokens_by_user(&self, user_id: &str) -> Result<Vec<OpenIdToken>, ApiError> {
         let mut tokens: Vec<_> = self.tokens.read().await.values().filter(|t| t.user_id == user_id).cloned().collect();
-        tokens.sort_by(|a, b| b.created_ts.cmp(&a.created_ts));
+        tokens.sort_by_key(|b| std::cmp::Reverse(b.created_ts));
         Ok(tokens)
     }
 }

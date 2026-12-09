@@ -13,6 +13,27 @@ fn setup_test_database(_pool: &Arc<sqlx::PgPool>) {
     // Tables are created by the shared test pool (crate::require_test_pool).
 }
 
+/// `event_receipts` / `event_receipts_stream` 对 `rooms` 与 `users` 都有外键，用例必须先落这两行，
+/// 否则写入直接撞 `fk_event_receipts_room` / `fk_event_receipts_user`。
+async fn ensure_room_and_user(pool: &Arc<sqlx::PgPool>, room_id: &str, user_id: &str) {
+    let now = chrono::Utc::now().timestamp_millis();
+    sqlx::query("INSERT INTO rooms (room_id, created_ts) VALUES ($1, $2) ON CONFLICT (room_id) DO NOTHING")
+        .bind(room_id)
+        .bind(now)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO users (user_id, username, created_ts) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(now)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn test_add_receipt_preserves_receipt_data_payload() {
     let pool = crate::require_test_pool().await;
@@ -27,6 +48,7 @@ async fn test_add_receipt_preserves_receipt_data_payload() {
         "thread_id": "main"
     });
 
+    ensure_room_and_user(&pool, &room_id, &user_id).await;
     room_storage.add_receipt(&user_id, &user_id, &room_id, &event_id, "m.read", &data).await.unwrap();
 
     let receipts = room_storage.get_receipts(&room_id, "m.read", &event_id).await.unwrap();
@@ -47,6 +69,7 @@ async fn test_add_receipt_replaces_previous_event_for_same_user_and_type() {
     let first_event_id = format!("$receipt_first_{suffix}:localhost");
     let second_event_id = format!("$receipt_second_{suffix}:localhost");
 
+    ensure_room_and_user(&pool, &room_id, &user_id).await;
     room_storage
         .add_receipt(&user_id, &user_id, &room_id, &first_event_id, "m.read", &json!({"thread_id": "main"}))
         .await
@@ -81,6 +104,7 @@ async fn test_receipt_stream_position_advances_and_pages_in_order() {
 
     let before = room_storage.get_latest_receipt_position().await.unwrap();
 
+    ensure_room_and_user(&pool, &room_id, &user_id).await;
     room_storage.add_receipt(&user_id, &user_id, &room_id, &first_event_id, "m.read", &json!({})).await.unwrap();
     room_storage.add_receipt(&user_id, &user_id, &room_id, &second_event_id, "m.read", &json!({})).await.unwrap();
 
@@ -117,6 +141,7 @@ async fn test_receipt_stream_advances_on_same_key_update() {
     let user_id = format!("@receipt_update_user_{suffix}:localhost");
     let event_id = format!("$receipt_update_event_{suffix}:localhost");
 
+    ensure_room_and_user(&pool, &room_id, &user_id).await;
     room_storage
         .add_receipt(&user_id, &user_id, &room_id, &event_id, "m.read", &json!({"thread_id": "main"}))
         .await

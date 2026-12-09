@@ -14,12 +14,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use synapse_common::types::DeviceId;
+use synapse_services::uia_service::UiaSession;
 
-async fn require_password_uia(
-    ctx: &DeviceContext,
-    auth_user: &AuthenticatedUser,
-    body: &Value,
-) -> Result<(), Response> {
+/// 统一的 UIA 挑战响应（9 处调用只差 errcode 与提示文案）。
+fn uia_challenge(ctx: &DeviceContext, session: &UiaSession, errcode: &str, error: &str) -> Response {
+    (StatusCode::UNAUTHORIZED, Json(ctx.uia_service.build_uia_response(session, errcode, error))).into_response()
+}
+
+async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser, body: &Value) -> Option<Response> {
     // MSC4190: an appservice may manage devices on behalf of the virtual user
     // it impersonates without user-interactive auth. The upstream servlets
     // short-circuit UIA when `requester.app_service_id` is set
@@ -30,7 +32,7 @@ async fn require_password_uia(
             user_id = %auth_user.user_id,
             "MSC4190: skipping user-interactive auth for appservice device management"
         );
-        return Ok(());
+        return None;
     }
 
     let auth = body.get("auth");
@@ -46,15 +48,7 @@ async fn require_password_uia(
                     synapse_services::uia_service::UiaService::get_delete_device_flows(),
                 )
                 .await;
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(ctx.uia_service.build_uia_response(
-                    &session,
-                    "M_UIA_REQUIRED",
-                    "User-Interactive Authentication required",
-                )),
-            )
-                .into_response());
+            return Some(uia_challenge(ctx, &session, "M_UIA_REQUIRED", "User-Interactive Authentication required"));
         }
         Some(auth_val) => {
             // P-054: Do not delegate to `validate_auth` here. That helper marks
@@ -72,40 +66,26 @@ async fn require_password_uia(
                     Some(s) if s.user_id == auth_user.user_id => s,
                     Some(_) => {
                         let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                        return Err((
-                            StatusCode::UNAUTHORIZED,
-                            Json(ctx.uia_service.build_uia_response(
-                                &new_session,
-                                "M_FORBIDDEN",
-                                "Session belongs to a different user",
-                            )),
-                        )
-                            .into_response());
+                        return Some(uia_challenge(
+                            ctx,
+                            &new_session,
+                            "M_FORBIDDEN",
+                            "Session belongs to a different user",
+                        ));
                     }
                     None => {
                         let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                        return Err((
-                            StatusCode::UNAUTHORIZED,
-                            Json(ctx.uia_service.build_uia_response(
-                                &new_session,
-                                "M_UNKNOWN",
-                                "Unknown or expired session",
-                            )),
-                        )
-                            .into_response());
+                        return Some(uia_challenge(ctx, &new_session, "M_UNKNOWN", "Unknown or expired session"));
                     }
                 },
                 None => {
                     let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                    return Err((
-                        StatusCode::UNAUTHORIZED,
-                        Json(ctx.uia_service.build_uia_response(
-                            &new_session,
-                            "M_UIA_REQUIRED",
-                            "User-Interactive Authentication required",
-                        )),
-                    )
-                        .into_response());
+                    return Some(uia_challenge(
+                        ctx,
+                        &new_session,
+                        "M_UIA_REQUIRED",
+                        "User-Interactive Authentication required",
+                    ));
                 }
             };
 
@@ -114,15 +94,12 @@ async fn require_password_uia(
             // Reject auth types that are not part of any configured flow.
             let valid_stages: Vec<String> = session.flows.iter().flat_map(|f| f.stages.iter().cloned()).collect();
             if !valid_stages.contains(&auth_type.to_string()) {
-                return Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(ctx.uia_service.build_uia_response(
-                        &session,
-                        "M_INVALID_PARAM",
-                        &format!("Unsupported auth type: {auth_type}"),
-                    )),
-                )
-                    .into_response());
+                return Some(uia_challenge(
+                    ctx,
+                    &session,
+                    "M_INVALID_PARAM",
+                    &format!("Unsupported auth type: {auth_type}"),
+                ));
             }
 
             // Verify credentials. On failure, return the SAME session so the
@@ -132,34 +109,23 @@ async fn require_password_uia(
                     if let Err(e) =
                         ctx.uia_service.verify_password_stage(auth_val, &auth_user.user_id, &ctx.credential_auth).await
                     {
-                        return Err((
-                            StatusCode::UNAUTHORIZED,
-                            Json(ctx.uia_service.build_uia_response(&session, "M_FORBIDDEN", &e.to_string())),
-                        )
-                            .into_response());
+                        return Some(uia_challenge(ctx, &session, "M_FORBIDDEN", &e.to_string()));
                     }
                 }
                 "m.login.token" => {
                     if let Err(e) =
                         ctx.uia_service.verify_token_stage(auth_val, &auth_user.user_id, &ctx.token_auth).await
                     {
-                        return Err((
-                            StatusCode::UNAUTHORIZED,
-                            Json(ctx.uia_service.build_uia_response(&session, "M_FORBIDDEN", &e.to_string())),
-                        )
-                            .into_response());
+                        return Some(uia_challenge(ctx, &session, "M_FORBIDDEN", &e.to_string()));
                     }
                 }
                 _ => {
-                    return Err((
-                        StatusCode::UNAUTHORIZED,
-                        Json(ctx.uia_service.build_uia_response(
-                            &session,
-                            "M_INVALID_PARAM",
-                            &format!("Unsupported auth type: {auth_type}"),
-                        )),
-                    )
-                        .into_response());
+                    return Some(uia_challenge(
+                        ctx,
+                        &session,
+                        "M_INVALID_PARAM",
+                        &format!("Unsupported auth type: {auth_type}"),
+                    ));
                 }
             }
 
@@ -167,15 +133,12 @@ async fn require_password_uia(
             let session = ctx.uia_service.complete_stage(&session.session_id, auth_type).await.unwrap_or(session);
 
             if !ctx.uia_service.is_session_complete(&session) {
-                return Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(ctx.uia_service.build_uia_response(
-                        &session,
-                        "M_UIA_REQUIRED",
-                        "Additional authentication stages required",
-                    )),
-                )
-                    .into_response());
+                return Some(uia_challenge(
+                    ctx,
+                    &session,
+                    "M_UIA_REQUIRED",
+                    "Additional authentication stages required",
+                ));
             }
 
             // Flow complete — remove the session and fall through to Ok(()).
@@ -183,7 +146,7 @@ async fn require_password_uia(
         }
     }
 
-    Ok(())
+    None
 }
 
 fn parse_device_ids(body: &Value) -> Result<Vec<String>, ApiError> {
@@ -437,7 +400,7 @@ pub async fn delete_device(
     MatrixPath(device_id): MatrixPath<DeviceId>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Response, ApiError> {
-    if let Err(challenge) = require_password_uia(&ctx, &auth_user, &body).await {
+    if let Some(challenge) = require_password_uia(&ctx, &auth_user, &body).await {
         return Ok(challenge);
     }
 
@@ -472,7 +435,7 @@ pub async fn delete_devices(
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Response, ApiError> {
-    if let Err(challenge) = require_password_uia(&ctx, &auth_user, &body).await {
+    if let Some(challenge) = require_password_uia(&ctx, &auth_user, &body).await {
         return Ok(challenge);
     }
 

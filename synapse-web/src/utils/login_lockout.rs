@@ -143,9 +143,7 @@ fn lockout_exempt(config: &synapse_common::config::Config, ip: &str) -> bool {
     if config.security.login_lockout_ip_allowlist.is_empty() {
         return false;
     }
-    ip.parse::<std::net::IpAddr>()
-        .map(|addr| ip_in_allowlist(addr, &config.security.login_lockout_ip_allowlist))
-        .unwrap_or(false)
+    ip.parse::<std::net::IpAddr>().is_ok_and(|addr| ip_in_allowlist(addr, &config.security.login_lockout_ip_allowlist))
 }
 
 /// WEB-18: canonicalise the per-username bucket key.

@@ -6,37 +6,79 @@
       {
         "ordinal": 0,
         "name": "space_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "space_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "membership",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "membership"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "joined_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "joined_ts"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "updated_ts"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "left_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "left_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "inviter",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_members",
+            "name": "inviter"
+          }
+        }
       }
     ],
     "parameters": {

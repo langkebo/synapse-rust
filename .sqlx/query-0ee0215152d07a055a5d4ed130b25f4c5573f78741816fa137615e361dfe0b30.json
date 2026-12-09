@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "is_success",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schema_migrations",
+            "name": "is_success"
+          }
+        }
       }
     ],
     "parameters": {

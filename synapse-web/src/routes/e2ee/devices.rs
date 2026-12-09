@@ -152,7 +152,7 @@ pub(crate) async fn send_to_device(
                 for (_device_id, device_msg) in devices {
                     // Reject individual messages larger than the configured limit
                     // to protect downstream storage and federation queues.
-                    if serde_json::to_string(device_msg).map(|s| s.len()).unwrap_or(0) > max_payload_bytes {
+                    if serde_json::to_string(device_msg).map_or(0, |s| s.len()) > max_payload_bytes {
                         return Err(ApiError::bad_request(format!(
                             "Individual to-device message exceeds {max_payload_bytes} byte limit"
                         )));

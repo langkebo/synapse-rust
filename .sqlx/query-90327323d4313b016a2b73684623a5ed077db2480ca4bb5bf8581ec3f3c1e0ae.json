@@ -6,77 +6,167 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "as_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "as_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "url",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "url"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "as_token",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "as_token"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "hs_token",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "hs_token"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "sender_localpart",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "sender_localpart"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "is_enabled!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "is_enabled"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "is_rate_limited!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "is_rate_limited"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "protocols!",
-        "type_info": "TextArray"
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "protocols"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "namespaces!",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "namespaces"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "updated_ts"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "description",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "description"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "api_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "api_key"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "config",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "application_services",
+            "name": "config"
+          }
+        }
       }
     ],
     "parameters": {

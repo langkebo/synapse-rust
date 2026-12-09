@@ -329,7 +329,7 @@ async fn read_all_rooms(
     for k in keys {
         let entry = rooms.entry(k.room_id.clone()).or_insert_with(|| serde_json::json!({"sessions": {}}));
         if let Some(sessions) = entry.get_mut("sessions").and_then(|v| v.as_object_mut()) {
-            sessions.insert(k.session_id.clone(), k.session_data.clone());
+            sessions.insert(k.session_id.clone(), k.session_data);
         }
     }
 
@@ -369,7 +369,7 @@ async fn read_room(
 
     let mut sessions = serde_json::Map::<String, Value>::new();
     for k in keys {
-        sessions.insert(k.session_id.clone(), k.session_data.clone());
+        sessions.insert(k.session_id.clone(), k.session_data);
     }
 
     Ok(Json(serde_json::json!({ "sessions": sessions })))

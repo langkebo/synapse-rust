@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "indexname!",
-        "type_info": "Name"
+        "type_info": "Name",
+        "origin": {
+          "Table": {
+            "table": "pg_indexes",
+            "name": "indexname"
+          }
+        }
       }
     ],
     "parameters": {

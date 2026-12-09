@@ -56,7 +56,7 @@ impl UserStorage {
             displayname_rank.column_match_subquery("user_id", Some("COALESCE(is_deactivated, FALSE) = FALSE"), true),
         );
 
-        sqlx::query_as::<_, UserSearchResult>(&sql)
+        sqlx::query_as::<_, UserSearchResult>(sqlx::AssertSqlSafe(sql))
             .bind(&exact_pattern)
             .bind(&prefix_pattern)
             .bind(&contains_pattern)
@@ -124,7 +124,7 @@ impl UserStorage {
             displayname_rank.column_match_subquery("user_id", Some("COALESCE(is_deactivated, FALSE) = FALSE"), true),
         );
 
-        sqlx::query_as::<_, UserSearchResultWithPresence>(&sql)
+        sqlx::query_as::<_, UserSearchResultWithPresence>(sqlx::AssertSqlSafe(sql))
             .bind(&exact_pattern)
             .bind(&prefix_pattern)
             .bind(&contains_pattern)

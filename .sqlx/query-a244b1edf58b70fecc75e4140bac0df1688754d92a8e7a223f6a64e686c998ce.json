@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "event_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "is_sticky",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "is_sticky"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "sticky_duration_ms",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "sticky_duration_ms"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "expires_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "expires_at"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

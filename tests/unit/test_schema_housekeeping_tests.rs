@@ -43,7 +43,7 @@ fn schema_name(tag: &str) -> String {
 }
 
 async fn drop_schema_quietly(pool: &PgPool, name: &str) {
-    let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE")).execute(pool).await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE"))).execute(pool).await;
 }
 
 #[tokio::test]
@@ -70,8 +70,11 @@ async fn prune_drops_superseded_templates_and_keeps_the_current_one() {
     let mut tx = pool.begin().await.expect("begin the throwaway-template transaction");
 
     for name in [&keep, &stale_a, &stale_b, &configured] {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE")).execute(&mut *tx).await.unwrap();
-        sqlx::query(&format!("CREATE SCHEMA \"{name}\"")).execute(&mut *tx).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE")))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA \"{name}\""))).execute(&mut *tx).await.unwrap();
     }
 
     let dropped =

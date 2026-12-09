@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "blocked_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "blocked_rooms",
+            "name": "blocked_at"
+          }
+        }
       }
     ],
     "parameters": {

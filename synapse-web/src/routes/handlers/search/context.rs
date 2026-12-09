@@ -52,10 +52,7 @@ impl RoomEventFilter {
                 return false;
             }
         }
-        if self.contains_url == Some(true) && !has_url(content) {
-            return false;
-        }
-        true
+        !(self.contains_url == Some(true) && !has_url(content))
     }
 
     /// `types` / `not_types` matching, with the glob syntax the spec mandates.

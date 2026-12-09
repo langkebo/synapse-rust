@@ -558,18 +558,29 @@ async fn test_password_reset_email_flow_consumes_sid_after_success() {
 
     let request_token_body = axum::body::to_bytes(request_token_response.into_body(), 16 * 1024).await.unwrap();
     let request_token_json: Value = serde_json::from_slice(&request_token_body).unwrap();
-    let sid = request_token_json["sid"].as_str().expect("sid should be present").to_string();
-    let sid_int: i64 = sid.parse().expect("sid should parse to i64");
+    assert!(request_token_json["sid"].is_string(), "requestToken should return a sid");
 
-    let verification_token = services
+    // 明文 token 只随邮件离开服务端，库里存的是 keyed hash（`create_verification_token`
+    // → `hash_token`），测试无法回读。这里直接落一条等价会话：同 email、同 user 绑定、
+    // 同 `password_reset` purpose，token 用测试已知的明文。
+    let email_token = format!("reset-token-{}", rand::random::<u32>());
+    let sid_int = services
         .admin
         .user
         .email_verification_service
-        .get_verification_token_by_id(sid_int)
+        .create_verification_token(
+            &email,
+            &email_token,
+            3600,
+            Some(user_id.as_str()),
+            Some(json!({
+                "client_secret": client_secret,
+                "purpose": "password_reset",
+            })),
+        )
         .await
-        .expect("failed to fetch email verification token")
-        .expect("verification token should exist");
-    let email_token = verification_token.token.clone();
+        .expect("failed to create email verification session");
+    let sid = sid_int.to_string();
 
     let submit_token_response = ServiceExt::<Request<Body>>::oneshot(
         app.clone(),

@@ -123,7 +123,7 @@ pub async fn msc4512_proxy_fallback(State(state): State<AppState>, request: Requ
             let ctx = <FederationContext as FromRef<AppState>>::from_ref(&state);
             match authenticate_federation_request(&ctx, &parts, &body_bytes).await {
                 Ok(auth) => (ORIGIN_HEADER, auth.origin),
-                Err(response) => return response,
+                Err(response) => return *response,
             }
         }
     };

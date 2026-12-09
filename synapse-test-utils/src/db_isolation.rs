@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 /// True when the operator asked for database-level isolation.
 pub fn enabled() -> bool {
-    std::env::var("TEST_DB_ISOLATION").map(|value| value.trim().eq_ignore_ascii_case("database")).unwrap_or(false)
+    std::env::var("TEST_DB_ISOLATION").is_ok_and(|value| value.trim().eq_ignore_ascii_case("database"))
 }
 
 /// Acquire a pool whose database is a fresh clone of the template.
@@ -140,7 +140,7 @@ async fn create_database_from_template(base_url: &str, template_database: &str, 
     let quoted_db = database.replace('"', "\"\"");
     let quoted_tmpl = template_database.replace('"', "\"\"");
     let sql = format!(r#"CREATE DATABASE "{quoted_db}" TEMPLATE "{quoted_tmpl}""#);
-    let result = sqlx::query(&sql).execute(&mut *conn).await;
+    let result = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *conn).await;
     let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock(hashtext($1))", template_database)
         .fetch_optional(&mut *conn)
         .await;

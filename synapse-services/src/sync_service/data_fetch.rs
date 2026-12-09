@@ -632,7 +632,7 @@ impl SyncService {
             }
         }
 
-        for (_room_id, events) in result.iter_mut() {
+        for events in result.values_mut() {
             *events = Self::aggregate_ephemeral_events(std::mem::take(events));
         }
 

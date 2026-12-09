@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use base64::{engine::general_purpose, Engine as _};
+use base64::engine::general_purpose;
 use chrono::{Duration, Utc};
 use synapse_common::config::{SamlAttributeMapping, SamlConfig};
 use synapse_common::error::ApiError;

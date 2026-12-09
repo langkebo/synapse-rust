@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "rendezvous_session",
+            "name": "updated_ts"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "expires_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "rendezvous_session",
+            "name": "expires_at"
+          }
+        }
       }
     ],
     "parameters": {

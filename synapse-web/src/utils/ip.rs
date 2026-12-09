@@ -163,7 +163,7 @@ fn rightmost_untrusted_hop(xff: &str, trusted_proxies: &[String]) -> Option<Stri
         return None;
     }
     for hop in hops.iter().rev() {
-        let trusted = hop.parse::<IpAddr>().map(|ip| is_trusted_peer(&ip, trusted_proxies)).unwrap_or(false);
+        let trusted = hop.parse::<IpAddr>().is_ok_and(|ip| is_trusted_peer(&ip, trusted_proxies));
         if !trusted {
             return Some((*hop).to_string());
         }

@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "worker_type!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "worker_type"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "total_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "total_count"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "running_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "running_count"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "starting_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "starting_count"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "stopping_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "stopping_count"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "stopped_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "stopped_count"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "avg_cpu_usage",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "avg_cpu_usage"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "avg_memory_usage",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "avg_memory_usage"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "total_connections",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_type_statistics",
+            "name": "total_connections"
+          }
+        }
       }
     ],
     "parameters": {

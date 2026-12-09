@@ -193,7 +193,7 @@ fn exceeds_to_device_recipient_limit(count: usize) -> bool {
 /// Pure message-size check: returns `true` when the serialized JSON length of
 /// `content` exceeds `MAX_FEDERATION_TO_DEVICE_MSG_BYTES`.
 fn exceeds_to_device_msg_size(content: &Value) -> bool {
-    serde_json::to_string(content).map(|s| s.len()).unwrap_or(0) > MAX_FEDERATION_TO_DEVICE_MSG_BYTES
+    serde_json::to_string(content).map_or(0, |s| s.len()) > MAX_FEDERATION_TO_DEVICE_MSG_BYTES
 }
 
 /// Flatten the `messages` map (user → device → content) into an ordered list

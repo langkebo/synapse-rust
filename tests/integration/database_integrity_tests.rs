@@ -16,7 +16,7 @@ impl DatabaseIntegrityChecker {
     }
 
     async fn fetch_orphan_samples(&self, sample_query: &str) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-        let rows = sqlx::query(sample_query).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sample_query)).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(|row| row.get::<serde_json::Value, _>("sample")).collect())
     }
 
@@ -332,7 +332,7 @@ mod tests {
             .await?;
 
             if !exists {
-                sqlx::query(alter_sql).execute(pool).await?;
+                sqlx::query(sqlx::AssertSqlSafe(alter_sql)).execute(pool).await?;
             }
 
             Ok(())

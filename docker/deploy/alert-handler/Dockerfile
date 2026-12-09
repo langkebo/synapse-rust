@@ -8,7 +8,7 @@
 # 为什么不用 alpine/musl：workspace 没有 musl target 配置，另起一套会引入第二条
 # 工具链与第二份依赖树；运行镜像与主镜像同为 debian-bookworm-slim，apt/CVE 的
 # 处置路径只有一条。
-ARG RUST_BUILDER_IMAGE=rust:1.93.0-slim-bookworm@sha256:776861219cd851131c1cec3bbd7cbeb16b99a794048097eb69ad9682a8ed0d57
+ARG RUST_BUILDER_IMAGE=rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc
 # 必须与 `docker/Dockerfile` 的同名 ARG 保持一致（升 digest 清 CVE 的理由见那里）
 ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 

@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "alert_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "alert_type"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "threshold_percent",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "threshold_percent"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "current_usage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "current_usage_bytes"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "quota_limit_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "quota_limit_bytes"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "message",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "message"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "is_read",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "is_read"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_alerts",
+            "name": "created_ts"
+          }
+        }
       }
     ],
     "parameters": {

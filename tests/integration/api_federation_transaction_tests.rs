@@ -765,10 +765,12 @@ async fn test_presence_edu_updates_are_written_as_a_single_batch() {
     // Failure injection: reject exactly one of the two rows, so the batch write fails.
     // A CHECK constraint (rather than dropping the table) is required because the clone's
     // `search_path` falls back to `public` for unqualified names.
-    sqlx::query(&format!("ALTER TABLE presence ADD CONSTRAINT probe_reject_presence_b CHECK (user_id <> '{user_b}')"))
-        .execute(&*pool)
-        .await
-        .expect("failure injection: the probe constraint must be added to the per-test table");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE presence ADD CONSTRAINT probe_reject_presence_b CHECK (user_id <> '{user_b}')"
+    )))
+    .execute(&*pool)
+    .await
+    .expect("failure injection: the probe constraint must be added to the per-test table");
 
     let body = json!({
         "origin": "localhost",

@@ -6,52 +6,107 @@
       {
         "ordinal": 0,
         "name": "id!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "refresh_token_id!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "refresh_token_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "user_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "old_access_token_id?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "old_access_token_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "new_access_token_id?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "new_access_token_id"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "used_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "used_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "ip_address?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "ip_address"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "user_agent?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "user_agent"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_success!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": "Expression"
       },
       {
         "ordinal": 9,
         "name": "error_message?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_usage",
+            "name": "error_message"
+          }
+        }
       }
     ],
     "parameters": {

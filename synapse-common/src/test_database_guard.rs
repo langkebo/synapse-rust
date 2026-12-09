@@ -82,7 +82,9 @@ pub fn drop_database_blocking(database_url: &str, database: &str) {
             }
         };
         if let Err(error) =
-            sqlx::query(&format!(r#"DROP DATABASE IF EXISTS "{database}" WITH (FORCE)"#)).execute(&pool).await
+            sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP DATABASE IF EXISTS "{database}" WITH (FORCE)"#)))
+                .execute(&pool)
+                .await
         {
             eprintln!("test database cleanup: failed to drop {database}: {error}");
         }
@@ -140,7 +142,9 @@ pub fn drop_database_if_unused_blocking(database_url: &str, database: &str) -> C
                 .await;
         let outcome = match in_use {
             Ok(0) => {
-                match sqlx::query(&format!(r#"DROP DATABASE IF EXISTS "{database}" WITH (FORCE)"#)).execute(&pool).await
+                match sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP DATABASE IF EXISTS "{database}" WITH (FORCE)"#)))
+                    .execute(&pool)
+                    .await
                 {
                     Ok(_) => CleanupOutcome::Done,
                     Err(error) => {

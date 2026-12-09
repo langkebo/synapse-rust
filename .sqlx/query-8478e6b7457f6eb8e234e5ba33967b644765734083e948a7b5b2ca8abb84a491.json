@@ -6,17 +6,35 @@
       {
         "ordinal": 0,
         "name": "event_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "state_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "state_key"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "event_id"
+          }
+        }
       }
     ],
     "parameters": {

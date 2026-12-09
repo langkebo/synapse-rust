@@ -6,62 +6,134 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "service_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "service_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "name"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "description",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "description"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "service_url_pattern",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "service_url_pattern"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "allowed_attributes!",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "allowed_attributes"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "allowed_proxy_callbacks!",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "allowed_proxy_callbacks"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "is_enabled!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "is_enabled"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_require_secure!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "is_require_secure"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "is_single_logout!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "is_single_logout"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "cas_services",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

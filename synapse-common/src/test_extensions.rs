@@ -55,8 +55,12 @@ pub async fn pin_public_extensions(pool: &PgPool) {
         // `IF NOT EXISTS` is a no-op when the extension already exists in ANY
         // schema, so the `ALTER` is what actually relocates it.
         let created =
-            sqlx::query(&format!("CREATE EXTENSION IF NOT EXISTS {extension} SCHEMA public")).execute(pool).await;
-        let moved = sqlx::query(&format!("ALTER EXTENSION {extension} SET SCHEMA public")).execute(pool).await;
+            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE EXTENSION IF NOT EXISTS {extension} SCHEMA public")))
+                .execute(pool)
+                .await;
+        let moved = sqlx::query(sqlx::AssertSqlSafe(format!("ALTER EXTENSION {extension} SET SCHEMA public")))
+            .execute(pool)
+            .await;
         if let Err(error) = created {
             tracing::debug!("extension {extension} not pinned: {error}");
         }

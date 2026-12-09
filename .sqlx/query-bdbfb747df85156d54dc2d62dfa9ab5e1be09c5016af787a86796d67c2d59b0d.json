@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "state_group_id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_to_state_groups",
+            "name": "state_group_id"
+          }
+        }
       }
     ],
     "parameters": {

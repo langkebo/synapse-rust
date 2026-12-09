@@ -1,5 +1,5 @@
 ARG RUST_VERSION=1.93.0  # [DEPRECATED] 已移除实际使用，保留仅用于文档引用。当前版本由 RUST_BUILDER_IMAGE pin 管理。
-ARG RUST_BUILDER_IMAGE=rust:1.93.0-slim-bookworm@sha256:776861219cd851131c1cec3bbd7cbeb16b99a794048097eb69ad9682a8ed0d57
+ARG RUST_BUILDER_IMAGE=rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc
 # 2026-10-27：`RUNTIME_BASE_IMAGE`（`gcr.io/distroless/cc-debian12`）及其两个下游 stage
 # （`runtime-libs` / `runtime-distroless`）**已删除**。理由：全仓没有任何构建/部署入口会生成
 # `--target runtime-distroless`（`docker/docker-compose.yml` 与 `docker/deploy/deploy.sh` 都是

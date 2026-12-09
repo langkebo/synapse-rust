@@ -6,57 +6,98 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "space_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "space_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "sender",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "is_suggested!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "is_suggested"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "via_servers!: Vec<String>",
-        "type_info": "TextArray"
+        "type_info": "TextArray",
+        "origin": "Expression"
       },
       {
         "ordinal": 6,
         "name": "added_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "space_children",
+            "name": "added_ts"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "order",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
         "name": "suggested",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": "Expression"
       },
       {
         "ordinal": 9,
         "name": "added_by",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 10,
         "name": "removed_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {

@@ -5,10 +5,14 @@ expression: body
 {
   "flows": [
     {
-      "type": "m.login.dummy"
+      "stages": [
+        "m.login.dummy"
+      ]
     },
     {
-      "type": "m.login.password"
+      "stages": [
+        "m.login.registration_token"
+      ]
     }
   ],
   "params": {}

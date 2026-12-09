@@ -6,17 +6,35 @@
       {
         "ordinal": 0,
         "name": "key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_cache",
+            "name": "key"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "value",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_cache",
+            "name": "value"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "expiry_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_cache",
+            "name": "expiry_ts"
+          }
+        }
       }
     ],
     "parameters": {

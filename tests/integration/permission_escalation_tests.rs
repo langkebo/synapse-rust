@@ -41,10 +41,8 @@ fn simulate_room_access_check(
                 return Err(format!("Insufficient power level for modify_power_levels: {} < {}", user_power, required));
             }
         }
-        "write" => {
-            if user_power < 0 {
-                return Err("Must be a room member to write".to_string());
-            }
+        "write" if user_power < 0 => {
+            return Err("Must be a room member to write".to_string());
         }
         _ => {}
     }

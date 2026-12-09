@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "public_key!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_signing_keys",
+            "name": "public_key"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "expires_at!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_signing_keys",
+            "name": "expires_at"
+          }
+        }
       }
     ],
     "parameters": {

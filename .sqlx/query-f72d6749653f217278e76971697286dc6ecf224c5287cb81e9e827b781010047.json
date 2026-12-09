@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "megolm_sessions",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "sender_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "megolm_sessions",
+            "name": "sender_key"
+          }
+        }
       }
     ],
     "parameters": {

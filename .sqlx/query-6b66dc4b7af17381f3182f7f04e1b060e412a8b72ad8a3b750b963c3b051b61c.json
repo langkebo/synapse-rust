@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "room_id"
+          }
+        }
       }
     ],
     "parameters": {

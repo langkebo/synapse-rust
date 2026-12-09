@@ -210,7 +210,7 @@ fn test_sliding_sync_room_struct() {
 fn build_filtered_sql(filters: Option<&SlidingSyncFilters>) -> String {
     let mut query = QueryBuilder::<Postgres>::new("SELECT * FROM t WHERE 1=1");
     SlidingSyncStorage::push_room_filters(&mut query, filters);
-    query.sql().to_string()
+    query.sql().as_str().to_string()
 }
 
 #[test]

@@ -395,10 +395,10 @@ async fn sample_keyset_pair(
 /// identical rows in the same order and neither is accidentally penalised by
 /// the alias-shadowing plan.
 async fn fetch_offset_page(pool: &Arc<sqlx::PgPool>) -> Result<Vec<RoomEvent>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ROOM_EVENT_COLS} FROM events WHERE room_id = $1 \
          ORDER BY events.origin_server_ts DESC, events.stream_ordering DESC LIMIT $2 OFFSET $3"
-    ))
+    )))
     .bind(TARGET_ROOM)
     .bind(PAGE_LIMIT)
     .bind(deep_offset())
@@ -442,7 +442,7 @@ async fn keyset_plan_uses_index(pool: &Arc<sqlx::PgPool>) -> Result<bool, sqlx::
         cursor_ts(),
         cursor_stream()
     );
-    let plan: Vec<String> = sqlx::query_scalar(&sql).fetch_all(&**pool).await?;
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_all(&**pool).await?;
     // Match the index by name so a forward or backward ordered scan both
     // count; `Bitmap Index Scan on ...` intentionally does not match.
     //

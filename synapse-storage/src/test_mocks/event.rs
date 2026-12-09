@@ -368,7 +368,7 @@ impl crate::event::reader::EventReader for InMemoryEventStore {
         let events = self.events.read().await;
         let mut result: HashMap<String, Vec<crate::event::RoomEvent>> =
             room_ids.iter().map(|id| (id.clone(), Vec::new())).collect();
-        for (_eid, event) in events.iter() {
+        for event in events.values() {
             if let Some(bucket) = result.get_mut(&event.room_id) {
                 if bucket.len() < limit_per_room as usize {
                     bucket.push(event.clone());
@@ -390,7 +390,7 @@ impl crate::event::reader::EventReader for InMemoryEventStore {
         let events = self.events.read().await;
         let mut result: HashMap<String, Vec<crate::event::RoomEvent>> =
             room_ids.iter().map(|id| (id.clone(), Vec::new())).collect();
-        for (_eid, event) in events.iter() {
+        for event in events.values() {
             match since {
                 crate::event::SinceFilter::OriginServerTs(ts) => {
                     if event.origin_server_ts <= ts {

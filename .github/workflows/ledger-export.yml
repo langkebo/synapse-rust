@@ -33,7 +33,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Build ledger exporter
         run: cargo build --locked --features all-extensions --bin synapse_ledger_export

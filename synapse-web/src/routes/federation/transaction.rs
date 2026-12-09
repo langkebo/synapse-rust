@@ -984,7 +984,7 @@ pub(crate) async fn verify_pdu_sender_signature(
         .await
         {
             Ok(()) => return Ok(()),
-            Err(e) => last_error = Some(e.message().to_string()),
+            Err(e) => last_error = Some(e.message()),
         }
     }
 

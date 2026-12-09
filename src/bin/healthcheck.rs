@@ -11,7 +11,7 @@ use tokio::net::TcpStream;
 const HEALTH_PATHS: [&str; 1] = ["/health"];
 
 fn env_flag(name: &str) -> bool {
-    std::env::var(name).map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES")).unwrap_or(false)
+    std::env::var(name).is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
 #[tokio::main]

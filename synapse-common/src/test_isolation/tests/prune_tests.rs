@@ -34,20 +34,28 @@ async fn prune_backfills_legacy_zero_row_marker_and_spares_it() {
 
     // A complete template, which prune is told to keep.
     let _ = ensure_template_schema(&url, baseline).await.expect("build template");
-    let has_rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM \"{template}\".\"{TEMPLATE_READY_TABLE}\""))
-        .fetch_one(&admin)
-        .await
-        .expect("count marker rows after build");
+    let has_rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM \"{template}\".\"{TEMPLATE_READY_TABLE}\""
+    )))
+    .fetch_one(&admin)
+    .await
+    .expect("count marker rows after build");
     assert!(has_rows > 0, "a freshly built template must have at least one marker row, got {has_rows}");
 
     // A legacy candidate: the schema naming pattern prune looks for, with an
     // existing but empty marker table (`built_at` is the only column).
     let legacy = format!("test_isolation_template_{:016x}", 0xfeed_face_dead_beefu64);
-    sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{legacy}" CASCADE"#)).execute(&admin).await.expect("cleanup");
-    sqlx::query(&format!(r#"CREATE SCHEMA "{legacy}""#)).execute(&admin).await.expect("create legacy schema");
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{legacy}" CASCADE"#)))
+        .execute(&admin)
+        .await
+        .expect("cleanup");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE SCHEMA "{legacy}""#)))
+        .execute(&admin)
+        .await
+        .expect("create legacy schema");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"CREATE TABLE "{legacy}"."{TEMPLATE_READY_TABLE}" (built_at timestamptz NOT NULL DEFAULT now())"#
-    ))
+    )))
     .execute(&admin)
     .await
     .expect("create legacy marker table");
@@ -57,15 +65,20 @@ async fn prune_backfills_legacy_zero_row_marker_and_spares_it() {
     assert!(!dropped.iter().any(|s| s == &template), "the protected template must never be dropped");
 
     // The legacy candidate must have been backfilled (starting its age clock).
-    let backfilled: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM \"{legacy}\".\"{TEMPLATE_READY_TABLE}\""))
-        .fetch_one(&admin)
-        .await
-        .expect("count marker rows after prune");
+    let backfilled: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM \"{legacy}\".\"{TEMPLATE_READY_TABLE}\""
+    )))
+    .fetch_one(&admin)
+    .await
+    .expect("count marker rows after prune");
     assert!(backfilled > 0, "prune must have backfilled a marker row, got {backfilled}");
 
     // Cleanup
-    let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{legacy}" CASCADE"#)).execute(&admin).await;
-    let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)).execute(&admin).await;
+    let _ =
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{legacy}" CASCADE"#))).execute(&admin).await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{template}" CASCADE"#)))
+        .execute(&admin)
+        .await;
 }
 
 /// 候选在探测中途消失（42P01）时，prune 必须把它当成"已经没了"跳过，不得返回 Err。
@@ -98,13 +111,19 @@ async fn vanished_candidate_is_skipped_not_a_prune_failure() {
     // 并发 prune 要么看不到候选、要么看到 marker 表（零行 ⇒ 回填并豁免），窗口消失。
     let schema = format!("test_isolation_template_{:016x}", 0x0bad_c0de_0bad_c0deu64);
     let marker = format!("{schema}.{TEMPLATE_READY_TABLE}");
-    sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&admin).await.expect("cleanup");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)))
+        .execute(&admin)
+        .await
+        .expect("cleanup");
     {
         let mut tx = admin.begin().await.expect("begin create transaction");
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&mut *tx).await.expect("create schema");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE SCHEMA "{schema}""#)))
+            .execute(&mut *tx)
+            .await
+            .expect("create schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"CREATE TABLE "{schema}"."{TEMPLATE_READY_TABLE}" (built_at timestamptz NOT NULL DEFAULT now())"#
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .expect("create marker table");
@@ -118,18 +137,21 @@ async fn vanished_candidate_is_skipped_not_a_prune_failure() {
         .expect("probe 1");
     assert!(table_exists, "the first probe must still see the freshly created marker table");
 
-    sqlx::query(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).execute(&admin).await.expect("drop candidate");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA "{schema}" CASCADE"#)))
+        .execute(&admin)
+        .await
+        .expect("drop candidate");
 
     // 与 prune 的第二、第三条探测逐字相同的语句。
-    let count_error = sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {marker}"))
+    let count_error = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {marker}")))
         .fetch_one(&admin)
         .await
         .expect_err("probing a vanished candidate must fail at the SQL level");
     assert!(is_vanished_candidate(&count_error), "expected SQLSTATE 42P01, got: {count_error}");
 
-    let age_error = sqlx::query_scalar::<_, Option<i64>>(&format!(
+    let age_error = sqlx::query_scalar::<_, Option<i64>>(sqlx::AssertSqlSafe(format!(
         "SELECT EXTRACT(EPOCH FROM age(now(), max(built_at)))::BIGINT FROM {marker}"
-    ))
+    )))
     .fetch_one(&admin)
     .await
     .expect_err("the CI failure came from exactly this statement");

@@ -2006,7 +2006,7 @@ async fn test_appservice_scheduler_falls_back_to_in_process_disable_when_persist
     // 管理员把它改回 TRUE 时不拦，便于验证本地压制能正常解除。
     let function_name = format!("fn_disable_fail_{}", unique_id());
     let trigger_name = format!("trg_disable_fail_{}", unique_id());
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"
         CREATE FUNCTION {function_name}() RETURNS trigger AS $$
         BEGIN
@@ -2017,14 +2017,14 @@ async fn test_appservice_scheduler_falls_back_to_in_process_disable_when_persist
         END
         $$ LANGUAGE plpgsql
         "#
-    ))
+    )))
     .execute(pool.as_ref())
     .await
     .expect("disable-failure function should be created");
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER {trigger_name} BEFORE UPDATE ON application_services \
          FOR EACH ROW EXECUTE FUNCTION {function_name}()"
-    ))
+    )))
     .execute(pool.as_ref())
     .await
     .expect("disable-failure trigger should be created");
@@ -2073,11 +2073,11 @@ async fn test_appservice_scheduler_falls_back_to_in_process_disable_when_persist
     assert_eq!(requests.len(), 1, "the local fallback must suppress delivery while the disable write keeps failing");
 
     // 解除注入，模拟管理员修复并重新启用（行被 touch）。
-    sqlx::query(&format!("DROP TRIGGER IF EXISTS {trigger_name} ON application_services"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER IF EXISTS {trigger_name} ON application_services")))
         .execute(pool.as_ref())
         .await
         .expect("disable-failure trigger should be dropped");
-    sqlx::query(&format!("DROP FUNCTION IF EXISTS {function_name}()"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP FUNCTION IF EXISTS {function_name}()")))
         .execute(pool.as_ref())
         .await
         .expect("disable-failure function should be dropped");

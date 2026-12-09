@@ -6,57 +6,123 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "server_name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "server_name"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "action",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "action"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "old_status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "old_status"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "new_status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "new_status"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "reason",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "reason"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "performed_by",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "performed_by"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "performed_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "performed_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "ip_address",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "ip_address"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "user_agent",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "user_agent"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "metadata",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "federation_blacklist_log",
+            "name": "metadata"
+          }
+        }
       }
     ],
     "parameters": {

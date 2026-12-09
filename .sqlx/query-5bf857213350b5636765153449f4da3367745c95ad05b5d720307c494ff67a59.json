@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "sender",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "due_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "due_ts"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "retry_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "retry_count"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "last_error",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "last_error"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "state",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "state"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "created_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "burn_redaction_jobs",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {

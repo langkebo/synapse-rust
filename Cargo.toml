@@ -5,7 +5,7 @@ name = "synapse-rust"
 # 停留在 0.1.0 导致 `env!("CARGO_PKG_VERSION")` 上报的版本串不一致。
 version.workspace = true
 edition = "2021"
-rust-version = "1.93.0"
+rust-version = "1.94.0"
 authors = ["Synapse Rust Team"]
 description = "Matrix Homeserver implemented in Rust"
 license = "AGPL-3.0-only"
@@ -280,7 +280,7 @@ tower = "0.5"
 tower-http = { version = "0.6" }
 hyper = "1"
 http = "1"
-sqlx = { version = "0.8" }
+sqlx = { version = "0.9" }
 redis = { version = "1.7" }
 deadpool-redis = "0.23"
 serde = { version = "1.0" }

@@ -8,6 +8,11 @@ use synapse_common::test_schema_guard::{register_schema_cleanup, schema_lease_ke
 use tokio::sync::OnceCell;
 use tokio::sync::{Mutex as TokioMutex, Semaphore};
 
+/// sqlx 0.9 要求动态 SQL 显式声明为可信；本模块里的 SQL 全由本地标识符拼装。
+fn safe(sql: impl Into<String>) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(sql.into())
+}
+
 /// Process-wide cache of the resolved test database URL.
 ///
 /// Mirrors `synapse_storage::test_utils::RESOLVED_TEST_DB_URL`; resolving once per
@@ -241,20 +246,14 @@ pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
         synapse_common::test_isolation::ensure_template_schema(&database_url, isolated_baseline_sql()).await?;
 
     let connect_timeout = configured_test_pool_connect_timeout();
-    let admin_pool = tokio::time::timeout(
-        connect_timeout,
-        synapse_common::test_isolation::connect_pool_with_handshake_retry(&database_url, 1, Duration::from_secs(5)),
-    )
-    .await
-    .map_err(|_| "failed to connect admin pool: timed out".to_string())?
-    .map_err(|error| format!("failed to connect admin pool: {error}"))?;
+    let admin_pool = connect_admin_pool(&database_url, connect_timeout).await?;
 
-    sqlx::query(&format!(r#"CREATE SCHEMA "{schema_name}""#))
+    sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema_name}""#)))
         .execute(&admin_pool)
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
 
-    sqlx::query(&format!(r#"SET search_path TO "{schema_name}", public"#))
+    sqlx::query(safe(format!(r#"SET search_path TO "{schema_name}", public"#)))
         .execute(&admin_pool)
         .await
         .map_err(|error| format!("failed to set search_path for {schema_name}: {error}"))?;
@@ -281,7 +280,7 @@ pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
                 let search_path_sql = search_path_sql.clone();
                 let lease_schema = lease_schema.clone();
                 Box::pin(async move {
-                    sqlx::query(&search_path_sql).execute(&mut *connection).await?;
+                    sqlx::query(safe(search_path_sql)).execute(&mut *connection).await?;
                     attach_schema_lease(connection, &lease_schema).await?;
                     Ok(())
                 })
@@ -352,22 +351,27 @@ pub async fn connect_shared_test_pool() -> Result<Arc<PgPool>, String> {
     Ok(Arc::new(pool))
 }
 
-async fn init_template_schema(database_url: &str) -> Result<String, String> {
-    let template_name = format!("test_template_{}", std::process::id());
-    let connect_timeout = configured_test_pool_connect_timeout();
-
-    let admin_pool = tokio::time::timeout(
+/// 建立单连接的管理池：带握手重试、统一超时与错误文案。
+async fn connect_admin_pool(database_url: &str, connect_timeout: Duration) -> Result<PgPool, String> {
+    tokio::time::timeout(
         connect_timeout,
         synapse_common::test_isolation::connect_pool_with_handshake_retry(database_url, 1, Duration::from_secs(5)),
     )
     .await
     .map_err(|_| format!("failed to connect admin pool: timed out after {connect_timeout:?}"))?
-    .map_err(|error| format!("failed to connect admin pool: {error}"))?;
+    .map_err(|error| format!("failed to connect admin pool: {error}"))
+}
+
+async fn init_template_schema(database_url: &str) -> Result<String, String> {
+    let template_name = format!("test_template_{}", std::process::id());
+    let connect_timeout = configured_test_pool_connect_timeout();
+
+    let admin_pool = connect_admin_pool(database_url, connect_timeout).await?;
 
     // Drop if leftover from a previous crash
-    let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {template_name} CASCADE")).execute(&admin_pool).await;
+    let _ = sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await;
 
-    sqlx::query(&format!("CREATE SCHEMA {template_name}"))
+    sqlx::query(safe(format!("CREATE SCHEMA {template_name}")))
         .execute(&admin_pool)
         .await
         .map_err(|error| format!("failed to create template schema {template_name}: {error}"))?;
@@ -386,7 +390,7 @@ async fn init_template_schema(database_url: &str) -> Result<String, String> {
             .after_connect(move |connection, _meta| {
                 let search_path_sql = search_path_sql.clone();
                 Box::pin(async move {
-                    sqlx::query(&search_path_sql).execute(connection).await?;
+                    sqlx::query(safe(search_path_sql)).execute(connection).await?;
                     Ok(())
                 })
             })
@@ -448,7 +452,7 @@ async fn drop_stale_sibling_templates(admin_pool: &PgPool, keep: &str) {
     };
     for schema in stale {
         // Best-effort housekeeping: never fail template init over it.
-        match sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE")).execute(admin_pool).await {
+        match sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))).execute(admin_pool).await {
             Ok(_) => eprintln!("test schema pool: dropped stale sibling template {schema}"),
             Err(error) => eprintln!("test schema pool: failed to drop stale template {schema}: {error}"),
         }
@@ -456,14 +460,7 @@ async fn drop_stale_sibling_templates(admin_pool: &PgPool, keep: &str) {
 }
 
 async fn ensure_template_schema_exists(database_url: &str, schema_name: &str) -> Result<(), String> {
-    let connect_timeout = configured_test_pool_connect_timeout();
-    let admin_pool = tokio::time::timeout(
-        connect_timeout,
-        synapse_common::test_isolation::connect_pool_with_handshake_retry(database_url, 1, Duration::from_secs(5)),
-    )
-    .await
-    .map_err(|_| format!("failed to connect admin pool: timed out after {connect_timeout:?}"))?
-    .map_err(|error| format!("failed to connect admin pool: {error}"))?;
+    let admin_pool = connect_admin_pool(database_url, configured_test_pool_connect_timeout()).await?;
 
     let exists = sqlx::query_scalar::<_, bool>(
         r"
@@ -518,7 +515,7 @@ async fn clone_schema_from_template(database_url: &str, template_name: &str) -> 
             .after_connect(move |connection, _meta| {
                 let lease_schema = lease_schema.clone();
                 Box::pin(async move {
-                    sqlx::query(&format!(r#"SET search_path TO "{lease_schema}", public"#))
+                    sqlx::query(safe(format!(r#"SET search_path TO "{lease_schema}", public"#)))
                         .execute(&mut *connection)
                         .await?;
                     attach_schema_lease(connection, &lease_schema).await?;
@@ -534,11 +531,11 @@ async fn clone_schema_from_template(database_url: &str, template_name: &str) -> 
     // The shared clone requires the schema to exist and the working
     // connection's `search_path` to begin with it: its phase 2 replays
     // unqualified references against the caller's path.
-    sqlx::query(&format!(r#"CREATE SCHEMA "{schema_name}""#))
+    sqlx::query(safe(format!(r#"CREATE SCHEMA "{schema_name}""#)))
         .execute(&pool)
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
-    sqlx::query(&format!(r#"SET search_path TO "{schema_name}", public"#))
+    sqlx::query(safe(format!(r#"SET search_path TO "{schema_name}", public"#)))
         .execute(&pool)
         .await
         .map_err(|error| format!("failed to set search_path for {schema_name}: {error}"))?;
@@ -572,7 +569,7 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<Arc<PgPool>, String> {
     .map_err(|_| format!("failed to connect admin pool: timed out after {connect_timeout:?}"))?
     .map_err(|error| format!("failed to connect admin pool: {error}"))?;
 
-    sqlx::query(&format!("CREATE SCHEMA {schema_name}"))
+    sqlx::query(safe(format!("CREATE SCHEMA {schema_name}")))
         .execute(&admin_pool)
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
@@ -593,7 +590,7 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<Arc<PgPool>, String> {
                 let search_path_sql = search_path_sql.clone();
                 let lease_schema = lease_schema.clone();
                 Box::pin(async move {
-                    sqlx::query(&search_path_sql).execute(&mut *connection).await?;
+                    sqlx::query(safe(search_path_sql)).execute(&mut *connection).await?;
                     attach_schema_lease(connection, &lease_schema).await?;
                     Ok(())
                 })

@@ -6,42 +6,90 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "max_lifetime",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "max_lifetime"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "min_lifetime",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "min_lifetime"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "is_expire_on_clients",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "is_expire_on_clients"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "is_server_default",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "is_server_default"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_retention_policies",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

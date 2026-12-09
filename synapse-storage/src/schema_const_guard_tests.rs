@@ -156,7 +156,7 @@ async fn shared_column_constants_match_the_current_schema() {
         // R9：测试区探针一律动态 SQL（宏的条目不会被 `cargo sqlx prepare` 收集，
         // 离线 `--all-targets` 会 E0282）。`WHERE FALSE` 让 describe 不返回任何行。
         let sql = format!("SELECT {} FROM {} WHERE FALSE", case.columns, case.table);
-        match (&mut *conn).describe(sql.as_str()).await {
+        match (&mut *conn).describe(sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(sql))).await {
             Ok(described) => {
                 let actual: Vec<&str> = described.columns().iter().map(|column| column.name()).collect();
                 if actual != case.expected_columns {

@@ -278,7 +278,7 @@ mod db_tests {
             .after_connect(move |connection, _meta| {
                 let search_path_sql = search_path_sql.clone();
                 Box::pin(async move {
-                    sqlx::query(&search_path_sql).execute(&mut *connection).await?;
+                    sqlx::query(sqlx::AssertSqlSafe(search_path_sql)).execute(&mut *connection).await?;
                     Ok(())
                 })
             })

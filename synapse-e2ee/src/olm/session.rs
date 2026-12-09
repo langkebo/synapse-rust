@@ -46,7 +46,7 @@ impl OlmSessionManager {
                     let session = Session::from_pickle(pickle);
                     let session_id = session.session_id();
                     sessions.insert(
-                        session_id.clone(),
+                        session_id,
                         OlmSessionEntry {
                             session,
                             _session_id: data.session_id,
@@ -286,7 +286,7 @@ impl OlmSessionManager {
         let expired_session_ids: Vec<String> = {
             let sessions = self.sessions.read().await;
             let mut expired = Vec::new();
-            for (id, _entry) in sessions.iter() {
+            for id in sessions.keys() {
                 if let Ok(Some(session_data)) = self.storage.load_session(id).await {
                     if session_data.is_expired() {
                         expired.push(id.clone());

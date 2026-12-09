@@ -20,7 +20,7 @@ impl EventAuthChain {
             }
 
             let key = format!("{event_type}:{state_key}");
-            state_by_key.entry(key.clone()).or_default().push((origin_server_ts, event_id.to_string()));
+            state_by_key.entry(key).or_default().push((origin_server_ts, event_id.to_string()));
         }
 
         for (key, events) in &state_by_key {
@@ -73,7 +73,7 @@ impl EventAuthChain {
 
             let sender_power = power_levels.get(sender).copied().unwrap_or(0);
             let key = format!("{event_type}:{state_key}");
-            state_by_key.entry(key.clone()).or_default().push((origin_server_ts, event_id.to_string(), sender_power));
+            state_by_key.entry(key).or_default().push((origin_server_ts, event_id.to_string(), sender_power));
         }
 
         for (key, events) in &state_by_key {
@@ -210,7 +210,7 @@ impl EventAuthChain {
             let content_json = serde_json::to_string(&event).ok();
 
             let key = format!("{event_type}:{state_key}");
-            state_by_key.entry(key.clone()).or_default().push((
+            state_by_key.entry(key).or_default().push((
                 origin_server_ts,
                 event_id.to_string(),
                 sender_power,

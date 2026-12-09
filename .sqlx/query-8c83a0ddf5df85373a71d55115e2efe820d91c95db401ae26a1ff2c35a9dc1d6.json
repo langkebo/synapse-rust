@@ -6,32 +6,68 @@
       {
         "ordinal": 0,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "device_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "identity_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "identity_key"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "serialized_account",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "serialized_account"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "is_one_time_keys_published",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "is_one_time_keys_published"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "is_fallback_key_published",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "olm_accounts",
+            "name": "is_fallback_key_published"
+          }
+        }
       }
     ],
     "parameters": {

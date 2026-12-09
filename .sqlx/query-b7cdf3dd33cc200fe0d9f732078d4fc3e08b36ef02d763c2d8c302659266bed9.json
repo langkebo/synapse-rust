@@ -6,62 +6,134 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "session_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "session_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "medium",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "medium"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "address",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "address"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "client_secret",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "client_secret"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "token",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "token"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "send_attempt",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "send_attempt"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "next_link",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "next_link"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_validated",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "is_validated"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "validated_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "validated_at"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "expires_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "threepid_validation_session",
+            "name": "expires_at"
+          }
+        }
       }
     ],
     "parameters": {

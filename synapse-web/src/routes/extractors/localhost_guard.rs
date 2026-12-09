@@ -153,7 +153,7 @@ fn is_local_client_ip(ip: &str) -> bool {
     if ip.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    ip.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    ip.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_local_registration_origin(value: &str) -> bool {
@@ -170,7 +170,7 @@ fn is_local_registration_origin(value: &str) -> bool {
         return true;
     }
     let normalized_host = synapse_common::security::strip_ipv6_brackets(host);
-    normalized_host.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    normalized_host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_local_registration_host(value: &str) -> bool {
@@ -194,7 +194,7 @@ fn is_local_registration_host(value: &str) -> bool {
     }
 
     let normalized_host = synapse_common::security::strip_ipv6_brackets(host);
-    normalized_host.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    normalized_host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_local_proxy_ip(ip: IpAddr) -> bool {

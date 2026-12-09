@@ -283,11 +283,12 @@ async fn delete_room_cascade_reports_success_only_when_rows_are_gone() {
 
     // If the cascade claims success, the room AND its children must be gone.
     for (table, col) in [("rooms", "room_id"), ("room_memberships", "room_id")] {
-        let remaining: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE {col} = $1"))
-            .bind(&room_id)
-            .fetch_one(&*pool)
-            .await
-            .expect("count query");
+        let remaining: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table} WHERE {col} = $1")))
+                .bind(&room_id)
+                .fetch_one(&*pool)
+                .await
+                .expect("count query");
         assert_eq!(remaining, 0, "{table} 仍残留 {remaining} 行 —— cascade 声称成功却没有删干净");
     }
 

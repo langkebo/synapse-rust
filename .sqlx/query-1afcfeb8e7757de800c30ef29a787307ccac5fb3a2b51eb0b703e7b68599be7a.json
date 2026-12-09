@@ -6,37 +6,79 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "sender_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "sender_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "receiver_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "receiver_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "message",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "message"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "status"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "friend_requests",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

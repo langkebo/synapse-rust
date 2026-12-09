@@ -394,7 +394,7 @@ impl crate::membership::api::MemberStoreApi for InMemoryMemberStore {
         let members = self.members.read().await;
         let mut history: Vec<crate::membership::RoomMember> =
             members.values().filter(|m| m.room_id == room_id).cloned().collect();
-        history.sort_by(|a, b| b.updated_ts.cmp(&a.updated_ts));
+        history.sort_by_key(|b| std::cmp::Reverse(b.updated_ts));
         history.truncate(limit as usize);
         Ok(history)
     }

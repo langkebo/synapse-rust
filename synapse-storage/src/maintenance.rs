@@ -118,7 +118,7 @@ impl DatabaseMaintenance {
 
             let start = Instant::now();
 
-            match sqlx::query(&format!("VACUUM ANALYZE {table}")).execute(&self.pool).await {
+            match sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM ANALYZE {table}"))).execute(&self.pool).await {
                 Ok(_) => {
                     result.tables_processed.push(table.to_string());
                     result.execution_time_ms += start.elapsed().as_millis() as i64;
@@ -162,7 +162,7 @@ impl DatabaseMaintenance {
             .fetch_optional(&self.pool)
             .await
             {
-                Ok(Some(_)) => match sqlx::query(&format!("REINDEX INDEX {index}")).execute(&self.pool).await {
+                Ok(Some(_)) => match sqlx::query(sqlx::AssertSqlSafe(format!("REINDEX INDEX {index}"))).execute(&self.pool).await {
                     Ok(_) => reindexed.push(index.to_string()),
                     Err(e) => {
                         warn!("索引 {} 重建失败: {}", index, e);

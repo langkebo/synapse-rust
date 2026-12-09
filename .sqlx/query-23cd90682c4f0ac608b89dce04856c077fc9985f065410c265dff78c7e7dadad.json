@@ -6,22 +6,46 @@
       {
         "ordinal": 0,
         "name": "state_group_id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "state_group_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "state_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "state_key"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "state_group_state",
+            "name": "event_id"
+          }
+        }
       }
     ],
     "parameters": {

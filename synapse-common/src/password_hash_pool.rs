@@ -96,7 +96,7 @@ fn runtime_pool_config() -> PasswordHashPoolConfig {
 pub fn production_pool_config() -> PasswordHashPoolConfig {
     let mut config = runtime_pool_config();
     if env::var("SYNAPSE_PASSWORD_HASH_POOL_MAX_CONCURRENT").is_err() {
-        config.max_concurrent = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(config.max_concurrent);
+        config.max_concurrent = std::thread::available_parallelism().map_or(config.max_concurrent, |n| n.get());
     }
     config
 }

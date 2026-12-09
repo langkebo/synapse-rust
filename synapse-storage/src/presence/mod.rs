@@ -390,7 +390,7 @@ impl PresenceStorage {
             Ok(s) => s,
             Err(_) => vec![None; keys.len()],
         };
-        for (uid, snapshot) in user_ids.iter().zip(snapshots.into_iter()) {
+        for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
                 map.insert(uid.clone(), (snapshot.presence, snapshot.status_msg));
             } else {
@@ -537,7 +537,7 @@ impl PresenceStorage {
             Ok(s) => s,
             Err(_) => vec![None; keys.len()],
         };
-        for (uid, snapshot) in user_ids.iter().zip(snapshots.into_iter()) {
+        for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
                 results.push((snapshot.user_id, snapshot.presence, snapshot.status_msg));
             } else {
@@ -598,7 +598,7 @@ impl PresenceStorage {
             Ok(s) => s,
             Err(_) => vec![None; keys.len()],
         };
-        for (uid, snapshot) in user_ids.iter().zip(snapshots.into_iter()) {
+        for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
                 results.push((snapshot.user_id, snapshot.presence, snapshot.status_msg, snapshot.last_active_ts));
             } else {
@@ -662,7 +662,7 @@ impl PresenceStorage {
             Ok(s) => s,
             Err(_) => vec![None; keys.len()],
         };
-        for (uid, snapshot) in user_ids.iter().zip(snapshots.into_iter()) {
+        for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
                 map.insert(snapshot.user_id.clone(), snapshot);
             } else {

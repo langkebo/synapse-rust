@@ -101,11 +101,7 @@ fn is_ip_literal(server_name: &str) -> bool {
 
     // Check for IPv4 address (4 dot-separated octets)
     let parts: Vec<&str> = server_name.split('.').collect();
-    if parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok()) {
-        return true;
-    }
-
-    false
+    parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok())
 }
 
 /// Simple glob matching supporting `*` as a wildcard for any sequence of

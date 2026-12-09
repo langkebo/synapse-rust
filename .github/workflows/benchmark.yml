@@ -54,7 +54,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -218,7 +218,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -316,7 +316,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -483,7 +483,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Run manual performance suite
         # 这个 job 是那 4 条 `#[ignore = "手工负载冒烟…"]` 的**唯一入口**，命令本身踩过两个坑

@@ -364,7 +364,7 @@ impl AdminUserService {
             while let Some((room_id, result)) = stream.next().await {
                 match result {
                     Ok(()) => removed.push(room_id),
-                    Err(e) => failures.push(AdminEvictionFailure { room_id: room_id.clone(), error: e.to_string() }),
+                    Err(e) => failures.push(AdminEvictionFailure { room_id, error: e.to_string() }),
                 }
             }
 

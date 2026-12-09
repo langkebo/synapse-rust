@@ -6,47 +6,96 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "report_count!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "report_count"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "last_report_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "last_report_at"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "blocked_until_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "blocked_until_at"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "is_blocked!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "is_blocked"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "block_reason",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "block_reason"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "report_rate_limits",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "updated_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {

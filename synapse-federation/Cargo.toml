@@ -2,7 +2,7 @@
 name = "synapse-federation"
 version.workspace = true
 edition = "2021"
-rust-version = "1.93.0"
+rust-version = "1.94.0"
 authors = ["Synapse Rust Team"]
 description = "Federation protocol implementation for Synapse Rust"
 license = "AGPL-3.0-only"

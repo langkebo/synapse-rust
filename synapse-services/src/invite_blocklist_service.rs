@@ -218,16 +218,12 @@ impl InviteBlocklistService {
         }
 
         let inviter_server = inviter_id.rsplit_once(':').map(|(_, server)| server);
-        if inviter_server.is_some_and(|server| {
+        Ok(!inviter_server.is_some_and(|server| {
             content
                 .get("server_exceptions")
                 .and_then(|v| v.as_array())
                 .is_some_and(|exceptions| exceptions.iter().any(|v| v.as_str() == Some(server)))
-        }) {
-            return Ok(false);
-        }
-
-        Ok(true)
+        }))
     }
 
     /// `true` when the invitee has ignored the inviter (MSC3873).

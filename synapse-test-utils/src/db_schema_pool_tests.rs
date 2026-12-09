@@ -37,7 +37,7 @@ async fn admin_pool() -> Option<PgPool> {
 }
 
 async fn create_scratch_schema(pool: &PgPool, schema_name: &str) {
-    sqlx::query(&format!("CREATE SCHEMA {schema_name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema_name}")))
         .execute(pool)
         .await
         .unwrap_or_else(|error| panic!("could not create scratch schema {schema_name}: {error}"));
@@ -50,10 +50,10 @@ async fn create_scratch_schema(pool: &PgPool, schema_name: &str) {
 /// `scripts/ci/check_sqlx_dynamic_ratio.sh` 的 **dynamic_test** 棘轮
 /// （`dynamic_test 不得增加`）—— 而"多一条只差一个谓词的查询"纯粹是重复。
 async fn pool_rows(pool: &PgPool, schema_name: &str, min_parked_ts: Option<i64>) -> i64 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM {DB_SCHEMA_POOL_TABLE} \
          WHERE schema_name = $1 AND ($2::bigint IS NULL OR parked_ts >= $2)"
-    ))
+    )))
     .bind(schema_name)
     .bind(min_parked_ts)
     .fetch_one(pool)

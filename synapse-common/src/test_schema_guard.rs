@@ -65,8 +65,7 @@
 //! handle (pool + schema name). Dropping the guard early is safe: the
 //! janitor tracks the pool, not the guard.
 
-use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::{postgres::PgPoolOptions, AssertSqlSafe, PgPool};
 use std::ops::Deref;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -270,9 +269,8 @@ fn nextest_marker_present(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// Synchronously connect and `DROP SCHEMA IF EXISTS "{schema_name}" CASCADE`.
 ///
-/// Safe to call from any thread; builds its own current-thread runtime.
-/// Never panics: failures are reported on stderr, leaving at most one
-/// orphaned schema behind for `scripts/cleanup_test_schemas.sh`.
+/// Safe to call from any thread; builds its own current-thread runtime. Never panics: failures are
+/// reported on stderr, leaving at most one orphaned schema behind for `scripts/cleanup_test_schemas.sh`.
 pub fn drop_schema_blocking(database_url: &str, schema_name: &str) {
     let database_url = database_url.to_string();
     let schema_name = schema_name.to_string();
@@ -290,7 +288,7 @@ pub fn drop_schema_blocking(database_url: &str, schema_name: &str) {
             }
         };
         let drop_sql = format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#);
-        if let Err(error) = sqlx::query(&drop_sql).execute(&pool).await {
+        if let Err(error) = sqlx::query(AssertSqlSafe(drop_sql)).execute(&pool).await {
             eprintln!("test schema cleanup: failed to drop {schema_name}: {error}");
         }
         pool.close().await;
@@ -307,10 +305,9 @@ pub fn drop_schema_blocking(database_url: &str, schema_name: &str) {
 /// connection opening later blocks in its `after_connect` until the drop (and
 /// the unlock) have finished.
 ///
-/// Connection and DDL failures report on stderr and return
-/// [`CleanupOutcome::Done`] — exactly like [`drop_schema_blocking`], leaving at
-/// most one orphan to `scripts/cleanup_test_schemas.sh` — so a database outage
-/// cannot turn the janitor into a hot retry loop.
+/// Connection and DDL failures report on stderr and return [`CleanupOutcome::Done`] — exactly like
+/// [`drop_schema_blocking`], leaving at most one orphan to `scripts/cleanup_test_schemas.sh` — so a
+/// database outage cannot turn the janitor into a hot retry loop.
 pub fn drop_schema_if_unleased_blocking(database_url: &str, schema_name: &str) -> CleanupOutcome {
     let database_url = database_url.to_string();
     let schema_name = schema_name.to_string();
@@ -347,7 +344,7 @@ pub fn drop_schema_if_unleased_blocking(database_url: &str, schema_name: &str) -
             }
         }
         let drop_sql = format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#);
-        if let Err(error) = sqlx::query(&drop_sql).execute(&mut *conn).await {
+        if let Err(error) = sqlx::query(AssertSqlSafe(drop_sql)).execute(&mut *conn).await {
             eprintln!("test schema cleanup: failed to drop {schema_name}: {error}");
         }
         if let Err(error) = release_schema_lease(&mut conn, &schema_name).await {
@@ -982,7 +979,10 @@ mod tests {
             .connect(&url)
             .await
             .expect("admin pool");
-        sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&admin).await.expect("create schema");
+        sqlx::query(AssertSqlSafe(format!(r#"CREATE SCHEMA "{schema}""#)))
+            .execute(&admin)
+            .await
+            .expect("create schema");
 
         let hook_schema = schema.clone();
         let pool = PgPoolOptions::new()

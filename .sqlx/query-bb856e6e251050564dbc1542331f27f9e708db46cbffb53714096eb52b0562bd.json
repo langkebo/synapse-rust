@@ -6,27 +6,57 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "is_sticky",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "is_sticky"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "revision",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_sticky_events",
+            "name": "revision"
+          }
+        }
       }
     ],
     "parameters": {

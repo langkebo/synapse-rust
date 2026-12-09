@@ -117,7 +117,7 @@ async fn statistics_for(app: &axum::Router, admin_token: &str, worker_id: &str) 
 
 async fn load_stats_row(pool: &sqlx::PgPool, worker_id: &str) -> sqlx::postgres::PgRow {
     let sql = format!("SELECT {LOAD_STATS_COLUMNS} FROM worker_statistics WHERE worker_id = $1");
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(worker_id)
         .fetch_one(pool)
         .await

@@ -644,7 +644,7 @@ impl AuthService {
             synapse_common::room_versions::DEFAULT_ROOM_VERSION.to_string()
         });
 
-        let supports_self_redact = room_version.parse::<u32>().map(|v| v >= 11).unwrap_or(false);
+        let supports_self_redact = room_version.parse::<u32>().is_ok_and(|v| v >= 11);
 
         if supports_self_redact && actor_user_id == event_sender_id {
             return Ok(());

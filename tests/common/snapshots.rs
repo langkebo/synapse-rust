@@ -55,10 +55,8 @@ pub fn redact_matrix_json(value: &mut serde_json::Value) {
                             *v = serde_json::Value::String("[EVENT_ID]".into());
                         }
                     }
-                    "room_id" => {
-                        if v.as_str().is_some_and(|s| s.starts_with('!')) {
-                            *v = serde_json::Value::String("[ROOM_ID]".into());
-                        }
+                    "room_id" if v.as_str().is_some_and(|s| s.starts_with('!')) => {
+                        *v = serde_json::Value::String("[ROOM_ID]".into());
                     }
                     _ => {}
                 }

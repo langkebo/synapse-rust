@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "flag_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "flag_key"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "target_scope",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "target_scope"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "rollout_percent",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "rollout_percent"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "expires_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "expires_at"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "reason",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "reason"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "status"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "created_by",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "created_by"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "feature_flags",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

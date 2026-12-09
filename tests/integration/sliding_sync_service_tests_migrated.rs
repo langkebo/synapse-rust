@@ -1681,7 +1681,8 @@ fn make_list_request(pos: Option<String>) -> SlidingSyncRequest {
 #[tokio::test]
 async fn test_b6_incremental_sync_materialises_newly_joined_room() {
     let pool = crate::require_test_pool().await;
-    let service = create_service(&pool);
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let service = create_service_with_cache(&pool, cache.clone());
     let suffix = unique_id();
     let user_id = format!("@b6_incr_{suffix}:localhost");
     let room_a = format!("!b6_incr_a_{suffix}:localhost");
@@ -1690,6 +1691,10 @@ async fn test_b6_incremental_sync_materialises_newly_joined_room() {
     seed_membership(&pool, &user_id, &room_a, "join").await;
     let resp1 = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
     assert!(joined_rooms(&resp1).contains_key(&room_a), "初始同步应包含已加入房间 A");
+
+    // BUS-05 把 reconcile 节流为 5s/连接；清掉标记等价于窗口过期，避免用真实
+    // sleep 等固定窗口（TEST-05：不新增时序等待）。
+    cache.delete(&format!("sliding_sync:reconcile:{user_id}:DEV1:-")).await;
 
     // 客户端两次同步之间加入新房间 B（并落一条消息，确保响应不是空闲分支）
     seed_membership(&pool, &user_id, &room_b, "join").await;
@@ -1746,7 +1751,8 @@ async fn test_b6_initial_sync_materialises_invited_room() {
 #[tokio::test]
 async fn test_b6_incremental_sync_removes_left_room() {
     let pool = crate::require_test_pool().await;
-    let service = create_service(&pool);
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let service = create_service_with_cache(&pool, cache.clone());
     let suffix = unique_id();
     let user_id = format!("@b6_leave_{suffix}:localhost");
     let room_id = format!("!b6_leave_{suffix}:localhost");
@@ -1754,6 +1760,10 @@ async fn test_b6_incremental_sync_removes_left_room() {
     seed_membership(&pool, &user_id, &room_id, "join").await;
     let resp1 = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
     assert!(joined_rooms(&resp1).contains_key(&room_id), "初始同步应包含已加入房间");
+
+    // BUS-05 把 reconcile 节流为 5s/连接；清掉标记等价于窗口过期，避免用真实
+    // sleep 等固定窗口（TEST-05：不新增时序等待）。
+    cache.delete(&format!("sliding_sync:reconcile:{user_id}:DEV1:-")).await;
 
     // 离开房间后，增量同步必须把物化行清掉，否则列表会永久残留已退出的会话
     seed_membership(&pool, &user_id, &room_id, "leave").await;

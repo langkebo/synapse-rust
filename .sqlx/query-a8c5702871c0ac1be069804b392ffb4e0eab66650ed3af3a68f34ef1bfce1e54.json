@@ -6,27 +6,57 @@
       {
         "ordinal": 0,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_event_media",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "media_url",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_event_media",
+            "name": "media_url"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "thumbnail_url",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_event_media",
+            "name": "thumbnail_url"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "uploader",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "burn_event_media",
+            "name": "uploader"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "created_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "burn_event_media",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {

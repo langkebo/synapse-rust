@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "profile_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "profile_visibility"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "avatar_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "avatar_visibility"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "displayname_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "displayname_visibility"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "presence_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "presence_visibility"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "room_membership_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "room_membership_visibility"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_privacy_settings",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

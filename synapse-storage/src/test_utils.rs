@@ -132,7 +132,7 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<TestSchemaGuard, Strin
             .await
             .map_err(|error| format!("failed to connect admin pool: {error}"))?;
 
-    sqlx::query(&format!("CREATE SCHEMA {schema_name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema_name}")))
         .execute(&admin_pool)
         .await
         .map_err(|error| format!("failed to create schema {schema_name}: {error}"))?;
@@ -149,7 +149,7 @@ pub async fn prepare_empty_isolated_test_pool() -> Result<TestSchemaGuard, Strin
             let search_path_sql = search_path_sql.clone();
             let lease_schema = lease_schema.clone();
             Box::pin(async move {
-                sqlx::query(&search_path_sql).execute(&mut *connection).await?;
+                sqlx::query(sqlx::AssertSqlSafe(search_path_sql)).execute(&mut *connection).await?;
                 // Connection-derived lease: the janitor's drop waits for every
                 // connection of this pool to close, so an inner `PgPool` clone
                 // (`(**pool).clone()`) held by a service keeps the schema alive

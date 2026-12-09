@@ -6,42 +6,85 @@
       {
         "ordinal": 0,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "backup_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 2,
         "name": "version",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "version"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "algorithm",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "algorithm"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "auth_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "auth_key"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "mgmt_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "mgmt_key"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "backup_data",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "auth_data"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "etag",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "etag"
+          }
+        }
       }
     ],
     "parameters": {

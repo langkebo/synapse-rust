@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "content",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "account_data",
+            "name": "content"
+          }
+        }
       }
     ],
     "parameters": {

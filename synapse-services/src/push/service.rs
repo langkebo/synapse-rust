@@ -330,7 +330,7 @@ impl PushNotificationService {
         // different user/device pairs.
         const MAX_CONCURRENT_SENDS: usize = 8;
 
-        let results: Vec<(PushNotificationQueue, Result<(), ApiError>)> = stream::iter(notifications.into_iter())
+        let results: Vec<(PushNotificationQueue, Result<(), ApiError>)> = stream::iter(notifications)
             .map(|notification| async {
                 let result = self.send_to_provider(&notification).await;
                 (notification, result)

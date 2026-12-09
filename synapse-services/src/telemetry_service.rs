@@ -506,7 +506,7 @@ impl TelemetryAlertService {
             .filter(|a| filters.severity.as_deref().is_none_or(|s| Self::matches_severity(a, s)))
             .cloned()
             .collect();
-        entries.sort_by(|l, r| r.last_seen_ts.cmp(&l.last_seen_ts));
+        entries.sort_by_key(|l| std::cmp::Reverse(l.last_seen_ts));
         Ok(entries)
     }
 

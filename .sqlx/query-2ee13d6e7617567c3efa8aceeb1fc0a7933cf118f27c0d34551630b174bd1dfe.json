@@ -6,92 +6,200 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "device_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "push_token",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "push_token"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "push_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "push_type"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "app_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "app_id"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "platform",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "platform"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "platform_version",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "platform_version"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "app_version",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "app_version"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "locale",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "locale"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "timezone",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "timezone"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "is_enabled",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "is_enabled"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "updated_ts"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "last_used_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "last_used_at"
+          }
+        }
       },
       {
         "ordinal": 15,
         "name": "last_error",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "last_error"
+          }
+        }
       },
       {
         "ordinal": 16,
         "name": "error_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "error_count"
+          }
+        }
       },
       {
         "ordinal": 17,
         "name": "metadata",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "push_device",
+            "name": "metadata"
+          }
+        }
       }
     ],
     "parameters": {

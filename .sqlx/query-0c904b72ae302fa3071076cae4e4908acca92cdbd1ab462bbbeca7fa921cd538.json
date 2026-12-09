@@ -6,112 +6,244 @@
       {
         "ordinal": 0,
         "name": "id!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "worker_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "worker_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "worker_name!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "worker_name"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "worker_type!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "worker_type"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "status!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "status"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "host!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "host"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "port!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "port"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "last_heartbeat_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "last_heartbeat_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "started_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "started_ts"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "total_messages_sent?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "total_messages_sent"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "total_messages_received?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "total_messages_received"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "total_errors?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "total_errors"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "last_message_ts?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "last_message_ts"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "last_error_ts?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "last_error_ts"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "avg_processing_time_ms?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "avg_processing_time_ms"
+          }
+        }
       },
       {
         "ordinal": 15,
         "name": "uptime_seconds?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "uptime_seconds"
+          }
+        }
       },
       {
         "ordinal": 16,
         "name": "cpu_usage?",
-        "type_info": "Float4"
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "cpu_usage"
+          }
+        }
       },
       {
         "ordinal": 17,
         "name": "memory_usage?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "memory_usage"
+          }
+        }
       },
       {
         "ordinal": 18,
         "name": "active_connections?",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "active_connections"
+          }
+        }
       },
       {
         "ordinal": 19,
         "name": "requests_per_second?",
-        "type_info": "Float4"
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "requests_per_second"
+          }
+        }
       },
       {
         "ordinal": 20,
         "name": "average_latency_ms?",
-        "type_info": "Float4"
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "average_latency_ms"
+          }
+        }
       },
       {
         "ordinal": 21,
         "name": "queue_depth?",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "worker_statistics",
+            "name": "queue_depth"
+          }
+        }
       }
     ],
     "parameters": {

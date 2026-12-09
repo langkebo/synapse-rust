@@ -26,10 +26,12 @@ static LAST_MONOTONIC_MS: AtomicI64 = AtomicI64::new(0);
 pub fn current_timestamp_millis_monotonic() -> i64 {
     let now = current_timestamp_millis();
     // `fetch_update` 的闭包恒返回 `Some(..)` ⇒ 返回 Ok(旧值)；新值 = max(now, 旧值 + 1)。
-    LAST_MONOTONIC_MS
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(if now > last { now } else { last + 1 }))
-        .map(|previous| if now > previous { now } else { previous + 1 })
-        .unwrap_or(now)
+    // 1.100 起 `fetch_update` 被弃用，替代品 `try_update` 自 1.95 才稳定，而本仓 MSRV
+    // 是 1.94（sqlx 0.9 的下限）——故此处显式豁免弃用告警，待 MSRV 抬到 1.95 再切换。
+    #[allow(deprecated)]
+    let previous = LAST_MONOTONIC_MS
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(if now > last { now } else { last + 1 }));
+    previous.map_or(now, |previous| if now > previous { now } else { previous + 1 })
 }
 
 /// Currents the timestamp.

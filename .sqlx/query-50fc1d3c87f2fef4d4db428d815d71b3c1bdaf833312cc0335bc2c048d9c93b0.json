@@ -6,27 +6,57 @@
       {
         "ordinal": 0,
         "name": "sender_user_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "to_device_messages",
+            "name": "sender_user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_type",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "to_device_messages",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "content",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "to_device_messages",
+            "name": "content"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "message_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "to_device_messages",
+            "name": "message_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "stream_id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "to_device_messages",
+            "name": "stream_id"
+          }
+        }
       }
     ],
     "parameters": {

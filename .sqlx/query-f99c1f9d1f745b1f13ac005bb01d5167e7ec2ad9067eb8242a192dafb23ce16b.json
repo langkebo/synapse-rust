@@ -6,97 +6,211 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "device_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "conn_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "conn_id"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "list_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "list_key"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "bump_stamp",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "bump_stamp"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "highlight_count!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "highlight_count"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "notification_count!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "notification_count"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "is_dm!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "is_dm"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "is_encrypted!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "is_encrypted"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "is_tombstoned!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "is_tombstoned"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "is_invited!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "is_invited"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "room_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "room_type"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "name"
+          }
+        }
       },
       {
         "ordinal": 15,
         "name": "avatar",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "avatar"
+          }
+        }
       },
       {
         "ordinal": 16,
         "name": "timestamp",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "timestamp"
+          }
+        }
       },
       {
         "ordinal": 17,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 18,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sliding_sync_rooms",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

@@ -18,11 +18,10 @@ async fn test_pool() -> Option<Arc<PgPool>> {
 }
 
 async fn count(pool: &Arc<PgPool>, table: &str) -> i64 {
-    sqlx::query(&format!("SELECT COUNT(*) AS c FROM {table}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) AS c FROM {table}")))
         .fetch_one(&**pool)
         .await
-        .map(|r| r.get::<i64, _>("c"))
-        .unwrap_or(-1)
+        .map_or(-1, |r| r.get::<i64, _>("c"))
 }
 
 /// D-68 的新覆盖锚定**真 baseline schema**（R9）：`notifications` 是真表，

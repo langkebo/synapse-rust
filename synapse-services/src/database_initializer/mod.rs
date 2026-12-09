@@ -179,8 +179,7 @@ impl DatabaseInitService {
 
     fn runtime_db_init_enabled() -> bool {
         std::env::var(RUNTIME_DB_INIT_ENV)
-            .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-            .unwrap_or(false)
+            .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
     }
 
     fn resolved_mode(&self) -> Option<DatabaseInitMode> {
@@ -525,7 +524,7 @@ impl DatabaseInitService {
                     debug!("无法设置 statement_timeout: {}", e);
                 }
 
-                match sqlx::raw_sql(trimmed).execute(&mut *conn).await {
+                match sqlx::raw_sql(sqlx::AssertSqlSafe(trimmed)).execute(&mut *conn).await {
                     Ok(_) => {}
                     Err(e) => {
                         let err_str = e.to_string();

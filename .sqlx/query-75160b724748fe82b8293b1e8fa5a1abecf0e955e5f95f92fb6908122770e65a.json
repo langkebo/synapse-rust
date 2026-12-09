@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "is_public!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "is_public"
+          }
+        }
       }
     ],
     "parameters": {

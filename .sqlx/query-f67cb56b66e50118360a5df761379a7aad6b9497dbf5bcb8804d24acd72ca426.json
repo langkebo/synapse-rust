@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "other_user_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "room_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "room_id"
+          }
+        }
       }
     ],
     "parameters": {

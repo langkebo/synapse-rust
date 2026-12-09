@@ -6,82 +6,148 @@
       {
         "ordinal": 0,
         "name": "id!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "room_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "thread_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 3,
         "name": "root_event_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "root_event_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "root_sender!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "root_content!",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": "Expression"
       },
       {
         "ordinal": 6,
         "name": "root_origin_server_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
         "name": "latest_event_id?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_replies",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "latest_sender?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_replies",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "latest_content?",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "thread_replies",
+            "name": "content"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "latest_origin_server_ts?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_replies",
+            "name": "origin_server_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "reply_count!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": "Expression"
       },
       {
         "ordinal": 12,
         "name": "participants!",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": "Expression"
       },
       {
         "ordinal": 13,
         "name": "is_frozen!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "is_fetched"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "created_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 15,
         "name": "updated_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {

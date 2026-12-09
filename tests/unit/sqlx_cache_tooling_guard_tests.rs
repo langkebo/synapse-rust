@@ -124,11 +124,9 @@ impl Sandbox {
     }
 
     fn cache_entries(&self) -> usize {
-        fs::read_dir(self.root.join(".sqlx"))
-            .map(|entries| {
-                entries.filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("query-")).count()
-            })
-            .unwrap_or(0)
+        fs::read_dir(self.root.join(".sqlx")).map_or(0, |entries| {
+            entries.filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("query-")).count()
+        })
     }
 
     fn log_text(&self) -> String {

@@ -6,67 +6,145 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "root_event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "root_event_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "sender",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "thread_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "thread_id"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "reply_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "reply_count"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "last_reply_event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "last_reply_event_id"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "last_reply_sender",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "last_reply_sender"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "last_reply_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "last_reply_ts"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "participants",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "participants"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "is_fetched!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "is_fetched"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thread_roots",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

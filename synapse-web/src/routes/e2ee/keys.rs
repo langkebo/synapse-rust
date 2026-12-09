@@ -266,7 +266,6 @@ async fn query_keys(
             let query = serde_json::json!({ "device_keys": device_keys_query });
             let server_owned = server.to_string();
             tasks.push(tokio::spawn({
-                let server_owned = server_owned.clone();
                 let fc = federation_client.clone();
                 async move {
                     let result = fc.query_keys(&server_owned, &query).await;

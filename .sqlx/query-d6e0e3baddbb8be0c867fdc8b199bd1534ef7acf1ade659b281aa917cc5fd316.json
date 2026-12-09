@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "message_index",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "megolm_sessions",
+            "name": "message_index"
+          }
+        }
       }
     ],
     "parameters": {

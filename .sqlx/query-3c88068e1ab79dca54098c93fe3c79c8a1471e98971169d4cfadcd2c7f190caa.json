@@ -6,17 +6,35 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secure_backup_session_keys",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "session_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secure_backup_session_keys",
+            "name": "session_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "encrypted_key",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secure_backup_session_keys",
+            "name": "encrypted_key"
+          }
+        }
       }
     ],
     "parameters": {

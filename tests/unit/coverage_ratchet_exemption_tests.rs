@@ -426,8 +426,9 @@ fn core_known_target_ratchets_up_to_the_five_percent_grid() {
 fn non_core_baseline_known_files_keep_the_touched_tag() {
     let dir = tempfile::tempdir().expect("a temp dir must be creatable");
     let probe = "synapse-services/src/not_core/probe_plain.rs";
-    let baseline =
-        vec![format!("{{\"path\":\"synapse-services/not_core/probe_plain.rs\",\"line_pct\":3.0,\"lines_found\":100}}")];
+    let baseline = vec![
+        "{\"path\":\"synapse-services/not_core/probe_plain.rs\",\"line_pct\":3.0,\"lines_found\":100}".to_string()
+    ];
 
     let (code, output, _saved) =
         run_ratchet_in(dir.path(), &list_path(), Some(&core_list_path()), &[(probe, 100, 0)], &baseline);

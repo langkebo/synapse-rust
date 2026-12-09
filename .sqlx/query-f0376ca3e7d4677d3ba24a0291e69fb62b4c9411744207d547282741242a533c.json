@@ -6,72 +6,156 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "server_name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "server_name"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "total_requests",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "total_requests"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "successful_requests",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "successful_requests"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "failed_requests",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "failed_requests"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "last_request_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "last_request_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "last_success_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "last_success_ts"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "last_failure_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "last_failure_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "average_response_time_ms",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "average_response_time_ms"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "error_rate",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "error_rate"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "total_response_time_ms",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "total_response_time_ms"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "timed_requests",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "timed_requests"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_access_stats",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

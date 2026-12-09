@@ -519,7 +519,7 @@ async fn lock_session(isolated: &crate::test_isolation::IsolatedTestPool) -> sql
     let mut conn = sqlx::PgConnection::connect(&synapse_common::test_isolation::test_database_url())
         .await
         .expect("lock session must connect");
-    sqlx::query(&format!(r#"SET search_path TO "{}", public"#, isolated.schema_name()))
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"SET search_path TO "{}", public"#, isolated.schema_name())))
         .execute(&mut conn)
         .await
         .expect("lock session must use the test schema");

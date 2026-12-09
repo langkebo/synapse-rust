@@ -26,8 +26,7 @@ static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 pub(super) fn unique_suffix() -> u64 {
     let counter = TEST_COUNTER.fetch_add(1, AtomicOrdering::SeqCst);
     let pid = std::process::id() as u64;
-    let nanos =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     // Mix all three components to ensure uniqueness across runs
     nanos.wrapping_mul(31).wrapping_add(pid << 16).wrapping_add(counter)
 }

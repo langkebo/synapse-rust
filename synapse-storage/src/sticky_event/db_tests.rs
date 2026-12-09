@@ -429,7 +429,7 @@ async fn test_expired_pin_is_not_reported_on_any_read_path() {
     );
     assert_eq!(
         storage
-            .get_rooms_with_is_sticky_events(&[room_id.to_string()], user_id)
+            .get_rooms_with_is_sticky_events(std::slice::from_ref(room_id), user_id)
             .await
             .expect("rooms read should succeed"),
         vec![room_id.to_string()],
@@ -449,7 +449,7 @@ async fn test_expired_pin_is_not_reported_on_any_read_path() {
     );
     assert!(
         storage
-            .get_rooms_with_is_sticky_events(&[room_id.to_string()], user_id)
+            .get_rooms_with_is_sticky_events(std::slice::from_ref(room_id), user_id)
             .await
             .expect("rooms read should succeed")
             .is_empty(),

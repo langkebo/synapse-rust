@@ -6,122 +6,266 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "room_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "room_type"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "name"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "topic",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "topic"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "avatar_url",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "avatar_url"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "canonical_alias",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "canonical_alias"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "join_rule",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "join_rules"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "history_visibility",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "history_visibility"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "guest_access",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "guest_access"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "is_direct",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "is_direct"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "is_space",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "is_space"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "is_encrypted",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "is_encrypted"
+          }
+        }
       },
       {
         "ordinal": 13,
         "name": "member_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "member_count"
+          }
+        }
       },
       {
         "ordinal": 14,
         "name": "joined_member_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "joined_member_count"
+          }
+        }
       },
       {
         "ordinal": 15,
         "name": "invited_member_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "invited_member_count"
+          }
+        }
       },
       {
         "ordinal": 16,
         "name": "hero_users",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "hero_users"
+          }
+        }
       },
       {
         "ordinal": 17,
         "name": "last_event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "last_event_id"
+          }
+        }
       },
       {
         "ordinal": 18,
         "name": "last_event_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "last_event_ts"
+          }
+        }
       },
       {
         "ordinal": 19,
         "name": "last_message_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "last_message_ts"
+          }
+        }
       },
       {
         "ordinal": 20,
         "name": "unread_notifications",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "unread_notifications"
+          }
+        }
       },
       {
         "ordinal": 21,
         "name": "unread_highlight",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "unread_highlight"
+          }
+        }
       },
       {
         "ordinal": 22,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "updated_ts"
+          }
+        }
       },
       {
         "ordinal": 23,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "created_ts"
+          }
+        }
       }
     ],
     "parameters": {

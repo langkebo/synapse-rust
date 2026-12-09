@@ -2,7 +2,7 @@
 name = "synapse-web"
 version.workspace = true
 edition = "2021"
-rust-version = "1.93.0"
+rust-version = "1.94.0"
 authors = ["Synapse Rust Team"]
 description = "HTTP boundary for Synapse Rust: Axum routes, extractors, middleware and the federation glue they need"
 license = "AGPL-3.0-only"
@@ -56,7 +56,7 @@ reqwest = { workspace = true, features = ["stream"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = ["compression-gzip"] }
 http = { workspace = true }
-ipnetwork = "0.20"
+ipnetwork = "0.21"
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

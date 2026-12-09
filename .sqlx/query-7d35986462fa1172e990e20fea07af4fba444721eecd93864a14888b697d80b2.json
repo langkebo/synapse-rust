@@ -6,32 +6,68 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "as_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "as_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "namespace_pattern",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "namespace"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "is_exclusive!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "is_exclusive"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "regex",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "namespace"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "application_service_user_namespaces",
+            "name": "created_ts"
+          }
+        }
       }
     ],
     "parameters": {

@@ -13,7 +13,7 @@ expression: body
     },
     {
       "stages": [
-        "m.login.password"
+        "m.login.registration_token"
       ]
     }
   ],

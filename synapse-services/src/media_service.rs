@@ -882,8 +882,7 @@ impl MediaService {
         };
         let created_at = metadata
             .created()
-            .map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0))
-            .unwrap_or(0);
+            .map_or(0, |t| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
 
         Ok(serde_json::json!({
             "media_id": media_id,

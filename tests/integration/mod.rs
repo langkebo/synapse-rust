@@ -289,8 +289,7 @@ fn describe_integration_test_setup(mode: &str, elapsed: Duration) -> String {
 }
 
 async fn prepare_test_pool_with_fallback() -> Result<Arc<sqlx::PgPool>, String> {
-    let use_isolated =
-        std::env::var("TEST_ISOLATED_SCHEMAS").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    let use_isolated = std::env::var("TEST_ISOLATED_SCHEMAS").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
     if use_isolated {
         return synapse_test_utils::prepare_isolated_test_pool().await;
@@ -316,8 +315,7 @@ pub async fn get_test_pool() -> Option<Arc<sqlx::PgPool>> {
     // （复现于 api_rate_limit_contract_tests 等）。因此每次调用返回隔离 schema
     // 的独立 pool，与 require_test_pool() 语义一致。
     // 与 get_test_pool() 同一段 env-var 解析：宽行宽时 fmt 会拆，这里保持单行。
-    let use_isolated =
-        std::env::var("TEST_ISOLATED_SCHEMAS").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    let use_isolated = std::env::var("TEST_ISOLATED_SCHEMAS").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let mode = if use_isolated { "isolated-schema" } else { "shared-template-schema" };
     let setup_timeout = integration_test_setup_timeout();
     let started = Instant::now();

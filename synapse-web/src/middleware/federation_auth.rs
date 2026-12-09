@@ -12,6 +12,11 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use tokio::sync::Semaphore;
 
+/// 把 `ApiError` 转成 boxed 响应（验签函数里十余处 `return Err(...)` 共用）。
+fn boxed(error: ApiError) -> Box<Response> {
+    Box::new(error.into_response())
+}
+
 /// F-01: Mirror the 7-day server-key validity cap from Matrix SS API spec §1.2.
 /// We use this when deciding the cache TTL for keys fetched from peers.
 /// "Servers MUST publish a `valid_until_ts` no more than 7 days in the future."
@@ -111,7 +116,7 @@ pub async fn federation_auth_middleware(
 
     let auth = match authenticate_federation_request(&ctx, &parts, &body_bytes).await {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
 
     parts.extensions.insert(auth);
@@ -142,18 +147,18 @@ pub async fn authenticate_federation_request(
     ctx: &FederationContext,
     parts: &axum::http::request::Parts,
     body_bytes: &[u8],
-) -> Result<FederationRequestAuth, Response> {
+) -> Result<FederationRequestAuth, Box<Response>> {
     let auth_header =
         parts.headers.get("authorization").or(parts.headers.get("Authorization")).and_then(|h| h.to_str().ok());
 
     let auth_header = match auth_header {
         Some(v) => v,
-        None => return Err(ApiError::unauthorized("Missing federation signature".to_string()).into_response()),
+        None => return Err(boxed(ApiError::unauthorized("Missing federation signature"))),
     };
 
     let params = match parse_x_matrix_authorization(auth_header) {
         Some(p) => p,
-        None => return Err(ApiError::unauthorized("Missing federation signature".to_string()).into_response()),
+        None => return Err(boxed(ApiError::unauthorized("Missing federation signature"))),
     };
 
     // S6: Validate origin format before any further processing.
@@ -166,7 +171,7 @@ pub async fn authenticate_federation_request(
             reason = %reason,
             "Federation request rejected: invalid origin format"
         );
-        return Err(ApiError::unauthorized("Invalid federation origin".to_string()).into_response());
+        return Err(boxed(ApiError::unauthorized("Invalid federation origin")));
     }
 
     // WEB-22: reject a malformed key id before it is interpolated into the key-fetch
@@ -179,7 +184,7 @@ pub async fn authenticate_federation_request(
             reason = %reason,
             "Federation request rejected: invalid key id"
         );
-        return Err(ApiError::unauthorized("Invalid federation key id".to_string()).into_response());
+        return Err(boxed(ApiError::unauthorized("Invalid federation key id")));
     }
 
     if let Some(ref dest) = params.destination {
@@ -192,10 +197,7 @@ pub async fn authenticate_federation_request(
                 origin = params.origin,
                 "Federation request destination does not match local server - possible replay attack"
             );
-            return Err(ApiError::unauthorized(
-                "Federation request destination does not match this server".to_string(),
-            )
-            .into_response());
+            return Err(boxed(ApiError::unauthorized("Federation request destination does not match this server")));
         }
     }
 
@@ -206,7 +208,7 @@ pub async fn authenticate_federation_request(
     } else {
         match serde_json::from_slice::<Value>(body_bytes) {
             Ok(v) => Some(v),
-            Err(_) => return Err(ApiError::unauthorized("Invalid JSON body".to_string()).into_response()),
+            Err(_) => return Err(boxed(ApiError::unauthorized("Invalid JSON body"))),
         }
     };
 
@@ -228,7 +230,7 @@ pub async fn authenticate_federation_request(
         content.as_ref(),
     ) {
         Ok(bytes) => bytes,
-        Err(error) => return Err(error.into_response()),
+        Err(error) => return Err(boxed(error)),
     };
 
     let signature_valid = verify_federation_signature_with_cache(
@@ -248,7 +250,7 @@ pub async fn authenticate_federation_request(
             ctx.server_name,
             e
         );
-        return Err(ApiError::unauthorized("Invalid federation signature".to_string()).into_response());
+        return Err(boxed(ApiError::unauthorized("Invalid federation signature")));
     }
 
     // S1：带 `ts` 就校验容差窗口（防合法签名被无限重放）；缺失一律放行 ——
@@ -265,9 +267,7 @@ pub async fn authenticate_federation_request(
                 reason = %reason,
                 "Federation request rejected: signature timestamp out of tolerance"
             );
-            return Err(
-                ApiError::unauthorized("Federation signature timestamp out of tolerance".to_string()).into_response()
-            );
+            return Err(boxed(ApiError::unauthorized("Federation signature timestamp out of tolerance")));
         }
         TimestampCheck::Absent if ctx.config.federation.replay_protection_enabled => {
             tracing::warn!(
@@ -294,7 +294,7 @@ pub async fn authenticate_federation_request(
                 origin = %params.origin,
                 "Federation request rejected: signature replay detected within protection window"
             );
-            return Err(ApiError::unauthorized("Federation request replay detected".to_string()).into_response());
+            return Err(boxed(ApiError::unauthorized("Federation request replay detected")));
         }
 
         // SEC-07：上面的缓存是单实例内存态，多实例部署时同一重放会被每个实例各放行
@@ -312,7 +312,7 @@ pub async fn authenticate_federation_request(
                     origin = %params.origin,
                     "Federation request rejected: signature already used on another instance"
                 );
-                return Err(ApiError::unauthorized("Federation request replay detected".to_string()).into_response());
+                return Err(boxed(ApiError::unauthorized("Federation request replay detected")));
             }
             Err(error) => {
                 tracing::warn!(
@@ -332,21 +332,17 @@ pub async fn authenticate_federation_request(
         match ctx.admin_federation_service.check_admission(origin_server).await {
             Ok(Some(status)) if status != "active" => {
                 tracing::warn!("Federation request rejected from server '{}' with status '{}'", origin_server, status);
-                return Err(ApiError::forbidden(format!(
-                    "Server '{origin_server}' is not authorized for federation (status: {status})"
-                ))
-                .into_response());
+                let message = format!("Server '{origin_server}' is not authorized for federation (status: {status})");
+                return Err(boxed(ApiError::forbidden(message)));
             }
             Ok(None) => {
-                return Err(ApiError::forbidden(format!(
-                    "Server '{origin_server}' is pending federation admission approval"
-                ))
-                .into_response());
+                let message = format!("Server '{origin_server}' is pending federation admission approval");
+                return Err(boxed(ApiError::forbidden(message)));
             }
             Ok(_) => {}
             Err(e) => {
                 tracing::warn!("Federation admission check failed for server '{}': {}", origin_server, e);
-                return Err(ApiError::internal("Federation admission check failed".to_string()).into_response());
+                return Err(boxed(ApiError::internal("Federation admission check failed")));
             }
         }
     }

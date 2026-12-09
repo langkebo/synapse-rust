@@ -51,7 +51,7 @@ async fn insert_notification(pool: &Pool<Postgres>, room_id: &str, user_id: &str
 
 async fn count_for_room(pool: &Pool<Postgres>, table: &str, room_id: &str) -> i64 {
     let sql = format!("SELECT COUNT(*) FROM {table} WHERE room_id = $1");
-    sqlx::query_scalar(&sql).bind(room_id).fetch_one(pool).await.expect("count rows")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(room_id).fetch_one(pool).await.expect("count rows")
 }
 
 #[tokio::test]

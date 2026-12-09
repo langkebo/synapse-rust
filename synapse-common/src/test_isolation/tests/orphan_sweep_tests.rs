@@ -27,11 +27,14 @@ async fn isolated_pool_sweeps_orphans_left_by_dead_processes() {
         .as_nanos()
         .saturating_sub(Duration::from_secs(3600).as_nanos());
     let orphan = format!("test_0_0_{an_hour_ago_nanos}");
-    sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{orphan}" CASCADE"#))
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{orphan}" CASCADE"#)))
         .execute(&admin)
         .await
         .expect("clear the decoy");
-    sqlx::query(&format!(r#"CREATE SCHEMA "{orphan}""#)).execute(&admin).await.expect("plant the decoy orphan");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE SCHEMA "{orphan}""#)))
+        .execute(&admin)
+        .await
+        .expect("plant the decoy orphan");
 
     // A panic in the pool-under-test must not leak the decoy into the very
     // backlog this test is about.
@@ -53,7 +56,9 @@ async fn isolated_pool_sweeps_orphans_left_by_dead_processes() {
         .await
         .expect("count the decoy");
     if remaining > 0 {
-        let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{orphan}" CASCADE"#)).execute(&admin).await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{orphan}" CASCADE"#)))
+            .execute(&admin)
+            .await;
     }
     outcome.expect("isolated pool construction failed");
 

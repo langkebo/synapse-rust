@@ -110,7 +110,7 @@ async fn count_rows(pool: &sqlx::PgPool, table: &str, user_id: &str) -> i64 {
     // `table` comes from ACCOUNT_DEACTIVATION_PURGED_TABLES (a compile-time
     // constant), never from input; identifiers cannot be bound as `$1` anyway.
     let sql = format!("SELECT COUNT(*) FROM {table} WHERE user_id = $1");
-    sqlx::query_scalar::<_, i64>(&sql).bind(user_id).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(user_id).fetch_one(pool).await.unwrap()
 }
 
 async fn create_user(pool: &sqlx::PgPool, user_id: &str, suffix: u64) {
@@ -191,7 +191,10 @@ async fn seed_all_purged_tables(pool: &sqlx::PgPool, user_id: &str, room_id: &st
     );
 
     for (table, sql) in ACCOUNT_DEACTIVATION_PURGED_TABLES.iter().zip(statements) {
-        sqlx::query(&sql).execute(pool).await.unwrap_or_else(|e| panic!("failed to seed `{table}`: {e}"));
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(pool)
+            .await
+            .unwrap_or_else(|e| panic!("failed to seed `{table}`: {e}"));
     }
 }
 

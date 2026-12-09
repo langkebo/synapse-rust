@@ -563,7 +563,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rust-toolchain: [stable, 1.93.0]
+        rust-toolchain: [stable, 1.100.1]
         features-args: ["", "--all-features"]
         include:
           - features-args: ""
@@ -967,7 +967,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -1087,7 +1087,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -1198,7 +1198,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -1510,7 +1510,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Install cargo-deny
         # 钉住版本：deny.toml 的 schema（version = 2）与 supply_chain_gate.sh 的
@@ -1603,9 +1603,11 @@ jobs:
           # `set -o pipefail` keeps the reported status the command's own.
           set -o pipefail
           mkdir -p artifacts
-          # 钉住 0.19：cargo-outdated 0.20.0 的 rust-version 是 1.98，而本仓工具链
-          # 固定 1.93.0 ⇒ 装不上、报告永远为空（2026-12-08 run 47969923918 实测
-          # `cannot install package cargo-outdated 0.20.0, it requires rustc 1.98.0`）。
+          # 钉住 0.19：保持报告输出口径稳定。历史上 cargo-outdated 0.20.0 的
+          # rust-version 是 1.98，而本仓工具链曾固定 1.93.0 ⇒ 装不上、报告永远为空
+          # （2026-12-08 run 47969923918 实测 `cannot install package cargo-outdated
+          # 0.20.0, it requires rustc 1.98.0`）。工具链现已升到 1.100.1（满足 1.98），
+          # 此 pin 保留仅为避免输出随上游版本漂移。
           cargo install cargo-outdated --version '^0.19' --locked
           echo "=== Outdated dependencies (focus: crypto) ==="
           cargo outdated --root-deps-only 2>&1 | tee artifacts/outdated-deps.txt
@@ -1649,7 +1651,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -1726,7 +1728,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
 
       - name: Cache Rust artifacts
@@ -1957,7 +1959,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
 
       - name: Cache Rust artifacts

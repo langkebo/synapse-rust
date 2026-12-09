@@ -6,22 +6,46 @@
       {
         "ordinal": 0,
         "name": "user_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "device_lists_changes",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "device_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "device_lists_changes",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "change_type",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "device_lists_changes",
+            "name": "change_type"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "stream_id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "device_lists_changes",
+            "name": "stream_id"
+          }
+        }
       }
     ],
     "parameters": {

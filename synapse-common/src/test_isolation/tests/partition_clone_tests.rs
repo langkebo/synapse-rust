@@ -32,9 +32,16 @@ CREATE TABLE IF NOT EXISTS unify_part_child (id text PRIMARY KEY, pid text,
     let template = ensure_template_schema(&url, baseline).await.expect("template");
     let schema = format!("unify_part_{}", uuid::Uuid::new_v4().as_simple());
     let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.expect("pool");
-    let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
-    sqlx::query(&format!(r#"CREATE SCHEMA "{schema}""#)).execute(&pool).await.expect("create clone schema");
-    sqlx::query(&format!(r#"SET search_path TO "{schema}", public"#)).execute(&pool).await.expect("set path");
+    let _ =
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE SCHEMA "{schema}""#)))
+        .execute(&pool)
+        .await
+        .expect("create clone schema");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"SET search_path TO "{schema}", public"#)))
+        .execute(&pool)
+        .await
+        .expect("set path");
 
     // 前置：模板里确实存在分区子克隆，否则本测试测不到任何东西。
     let template_child_clones: i64 = sqlx::query_scalar(
@@ -65,7 +72,8 @@ CREATE TABLE IF NOT EXISTS unify_part_child (id text PRIMARY KEY, pid text,
         .expect("child row referencing the parent must be accepted");
     assert_eq!(inserted.rows_affected(), 1);
 
-    let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#)).execute(&pool).await;
+    let _ =
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))).execute(&pool).await;
 }
 
 /// The inventory query used to fabricate one row per name via
@@ -91,11 +99,15 @@ async fn clone_from_missing_schema_or_template_is_an_error() {
 
     // The clone schema exists but is empty and the template is absent: the
     // exact 0/0 case the fabricated inventory used to accept.
-    sqlx::query(&format!(r#"CREATE SCHEMA "{clone}""#)).execute(&pool).await.expect("create empty clone");
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"CREATE SCHEMA "{clone}""#)))
+        .execute(&pool)
+        .await
+        .expect("create empty clone");
     let error = clone_schema_from_template(&pool, &clone, &missing_template, SeedSource::Everything)
         .await
         .expect_err("a nonexistent template must be rejected even for an empty clone");
     assert!(error.contains("template schema"), "unexpected error: {error}");
 
-    let _ = sqlx::query(&format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#)).execute(&pool).await;
+    let _ =
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"DROP SCHEMA IF EXISTS "{clone}" CASCADE"#))).execute(&pool).await;
 }

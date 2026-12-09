@@ -32,7 +32,7 @@ impl EventStorage {
         let sql =
             format!("SELECT {ROOM_EVENT_COLS}\nFROM events\nWHERE {filter}\n{order_by}\nLIMIT ${}", params.len() + 1);
 
-        let mut query = sqlx::query_as::<_, RoomEvent>(&sql).bind(room_id);
+        let mut query = sqlx::query_as::<_, RoomEvent>(sqlx::AssertSqlSafe(sql)).bind(room_id);
         for param in params {
             query = query.bind(*param);
         }

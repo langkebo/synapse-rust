@@ -6,32 +6,68 @@
       {
         "ordinal": 0,
         "name": "room_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_type",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "user_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "content",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "content"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "stream_id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "stream_id"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_ephemeral",
+            "name": "created_ts"
+          }
+        }
       }
     ],
     "parameters": {

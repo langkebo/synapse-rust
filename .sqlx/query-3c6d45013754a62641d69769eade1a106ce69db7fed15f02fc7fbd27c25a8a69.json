@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "messages_per_second",
-        "type_info": "Float8"
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "rate_limits",
+            "name": "messages_per_second"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "burst_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "rate_limits",
+            "name": "burst_count"
+          }
+        }
       }
     ],
     "parameters": {

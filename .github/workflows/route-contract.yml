@@ -67,7 +67,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.100.1
           # `gen_derived_routes.py` normalises the emitted tables through rustfmt
           # and fails loudly when rustfmt is unavailable, because a silent
           # fallback would emit unformatted source that the fmt ratchet then

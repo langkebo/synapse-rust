@@ -222,7 +222,7 @@ pub(crate) async fn presence_list(
 
         presences.push(json!({
             "user_id": target_id,
-            "presence": presence_state.to_string(),
+            "presence": presence_state,
             "status_msg": status_msg,
             "last_active_ago": last_active_ago,
             "currently_active": currently_active,
@@ -269,7 +269,7 @@ pub(crate) async fn get_presence_list_no_path(
         let (last_active_ago, currently_active) = derive_activity(&presence_enum, last_active_ts);
         presences.push(json!({
             "user_id": target_id,
-            "presence": presence_state.to_string(),
+            "presence": presence_state,
             "status_msg": status_msg,
             "last_active_ago": last_active_ago,
             "currently_active": currently_active,
@@ -319,7 +319,7 @@ pub(crate) async fn get_presence_list(
 
         presences.push(json!({
             "user_id": target_id,
-            "presence": presence_state.to_string(),
+            "presence": presence_state,
             "status_msg": status_msg,
             "last_active_ago": last_active_ago,
             "currently_active": currently_active,

@@ -431,7 +431,7 @@ async fn redis_backed_manager(tag: &str) -> Option<(CacheManager, deadpool_redis
     let probe = tokio::time::timeout(std::time::Duration::from_millis(800), pool.get()).await.ok()?.ok()?;
     drop(probe);
     let manager = CacheManager::with_redis_pool(pool.clone(), &CacheConfig::default());
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let key = format!("s7_get_raw_shared:{tag}:{}:{nanos}", std::process::id());
     Some((manager, pool, key))
 }

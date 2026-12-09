@@ -839,7 +839,7 @@ impl synapse_common::traits::EventBroadcaster for EventBroadcaster {
     fn broadcast_subscriber_count(&self) -> usize {
         // Federation broadcaster doesn't track subscribers in the traditional sense;
         // return the pending queue length as a proxy for active work.
-        self.pending_queue.try_read().map(|q| q.len()).unwrap_or(0)
+        self.pending_queue.try_read().map_or(0, |q| q.len())
     }
 }
 

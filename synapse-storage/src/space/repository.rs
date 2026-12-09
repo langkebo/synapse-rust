@@ -563,7 +563,7 @@ impl SpaceStorage {
                     topic_rank.where_clause(),
                 );
 
-                sqlx::query_as::<_, Space>(&sql)
+                sqlx::query_as::<_, Space>(sqlx::AssertSqlSafe(sql))
                     .bind(&exact_pattern)
                     .bind(&prefix_pattern)
                     .bind(&contains_pattern)
@@ -617,7 +617,7 @@ impl SpaceStorage {
                     topic_rank.column_match_subquery("space_id", Some("is_public = TRUE"), true),
                 );
 
-                sqlx::query_as::<_, Space>(&sql)
+                sqlx::query_as::<_, Space>(sqlx::AssertSqlSafe(sql))
                     .bind(&exact_pattern)
                     .bind(&prefix_pattern)
                     .bind(&contains_pattern)

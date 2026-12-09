@@ -198,7 +198,7 @@ pub fn can_federate_room_version(version: &str) -> bool {
 ///
 /// This is the single comparison helper: do not re-derive it at call sites.
 pub fn room_version_at_least(version: &str, minimum: u32) -> bool {
-    version.parse::<u32>().map(|parsed| parsed >= minimum).unwrap_or(false)
+    version.parse::<u32>().is_ok_and(|parsed| parsed >= minimum)
 }
 
 /// Resolves the room.

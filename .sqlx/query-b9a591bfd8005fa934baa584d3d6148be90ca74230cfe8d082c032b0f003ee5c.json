@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "as_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "application_service_room_namespaces",
+            "name": "as_id"
+          }
+        }
       }
     ],
     "parameters": {

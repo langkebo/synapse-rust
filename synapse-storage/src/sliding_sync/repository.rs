@@ -52,7 +52,7 @@ impl SlidingSyncStorage {
     /// `get_rooms_for_list` and `count_rooms_for_list` must use this helper
     /// so their result sets stay aligned — see P0-2.
     fn push_list_membership_filter<'a>(
-        query: &mut QueryBuilder<'a, Postgres>,
+        query: &mut QueryBuilder<Postgres>,
         conn_id: Option<&'a str>,
         list_key: &'a str,
     ) {

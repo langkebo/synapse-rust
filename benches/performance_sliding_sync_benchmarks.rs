@@ -332,8 +332,7 @@ async fn seed_bench_rooms(pool: &sqlx::PgPool, user_id: &str, room_ids: &[String
         return Ok(SeedStats { rooms: 0, events: 0, state_groups: 0, state_rows: 0 });
     }
 
-    let now =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
 
     let mut tx = pool.begin().await?;
 

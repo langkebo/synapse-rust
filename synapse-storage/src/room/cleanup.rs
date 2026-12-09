@@ -39,7 +39,12 @@ async fn delete_in_batches(pool: &Pool<Postgres>, table: &str, room_id: &str) ->
     );
     let mut deleted = 0;
     loop {
-        let rows = sqlx::query(&sql).bind(room_id).bind(BATCH_SIZE).execute(pool).await?.rows_affected() as i64;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(room_id)
+            .bind(BATCH_SIZE)
+            .execute(pool)
+            .await?
+            .rows_affected() as i64;
         deleted += rows;
         if rows < BATCH_SIZE {
             break;

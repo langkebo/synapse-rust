@@ -405,7 +405,7 @@ async fn bench_friend_list_cursor_pagination_1000() {
             );
         }
         eprintln!("[W6 bench] page {page_num}: 50 items, latency: {elapsed:?}");
-        prev_next = page.next_batch.clone().unwrap_or_else(|| panic!("page {page_num} should have next_batch"));
+        prev_next = page.next_batch.unwrap_or_else(|| panic!("page {page_num} should have next_batch"));
     }
 
     eprintln!(

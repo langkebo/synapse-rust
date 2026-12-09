@@ -6,32 +6,68 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "widget_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "widget_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "permissions",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "permissions"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "widget_permissions",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

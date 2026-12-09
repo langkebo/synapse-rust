@@ -6,62 +6,134 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "name",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "name"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "description",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "description"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "max_storage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "max_storage_bytes"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "max_file_size_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "max_file_size_bytes"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "max_files_count",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "max_files_count"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "allowed_mime_types",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "allowed_mime_types"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "blocked_mime_types",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "blocked_mime_types"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_default",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "is_default"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "is_enabled!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "is_enabled"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "updated_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_quota_config",
+            "name": "updated_ts"
+          }
+        }
       }
     ],
     "parameters": {

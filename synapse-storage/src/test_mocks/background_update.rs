@@ -215,7 +215,7 @@ impl BackgroundUpdateStoreApi for InMemoryBackgroundUpdateStore {
     async fn get_history(&self, job_name: &str, limit: i64) -> Result<Vec<BackgroundUpdateHistory>, sqlx::Error> {
         let mut entries: Vec<BackgroundUpdateHistory> =
             self.history.read().await.iter().filter(|h| h.job_name == job_name).cloned().collect();
-        entries.sort_by(|a, b| b.execution_start_ts.cmp(&a.execution_start_ts));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.execution_start_ts));
         entries.truncate(limit as usize);
         Ok(entries)
     }

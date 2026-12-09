@@ -201,7 +201,7 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
             .map(|((rid, _), _)| rid.clone())
             .collect();
         let mut result: Vec<_> = room_ids.iter().filter_map(|rid| summaries.get(rid).cloned()).collect();
-        result.sort_by(|a, b| b.last_event_ts.cmp(&a.last_event_ts));
+        result.sort_by_key(|b| std::cmp::Reverse(b.last_event_ts));
         Ok(result)
     }
 
@@ -548,7 +548,7 @@ impl crate::room_summary::RoomSummaryStoreApi for InMemoryRoomSummaryStore {
             .filter(|((rid, _), m)| rid == room_id && m.membership == "join")
             .map(|(_, m)| m.clone())
             .collect();
-        result.sort_by(|a, b| b.last_active_ts.cmp(&a.last_active_ts));
+        result.sort_by_key(|b| std::cmp::Reverse(b.last_active_ts));
         result.truncate(limit as usize);
         Ok(result)
     }

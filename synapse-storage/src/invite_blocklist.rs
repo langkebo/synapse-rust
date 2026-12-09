@@ -1005,7 +1005,7 @@ mod db_tests {
             .expect("lock session must connect");
         // Unqualified SQL in this session must resolve to the test schema, not
         // to `public` — otherwise the fixture locks the wrong `rooms` row.
-        sqlx::query(&format!(r#"SET search_path TO "{}", public"#, isolated.schema_name()))
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"SET search_path TO "{}", public"#, isolated.schema_name())))
             .execute(&mut conn)
             .await
             .expect("lock session must join the isolated schema");

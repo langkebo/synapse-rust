@@ -118,11 +118,9 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
 
     // 先执行运行时数据库初始化，确保所有表存在
     let runtime_db_init_enabled = std::env::var("SYNAPSE_ENABLE_RUNTIME_DB_INIT")
-        .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-        .unwrap_or(false);
+        .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"));
     let skip_db_init = std::env::var("SYNAPSE_SKIP_DB_INIT")
-        .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-        .unwrap_or(false);
+        .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"));
     let migrations_dir = if std::path::Path::new("/app/migrations").exists() {
         "/app/migrations"
     } else if std::path::Path::new("./migrations").exists() {

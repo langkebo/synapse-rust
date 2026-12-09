@@ -6,62 +6,134 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "sender",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "sender"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "event_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "event_type"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "content",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "content"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "result",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "result"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "score",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "score"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "reason",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "reason"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "checker_module",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "checker_module"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "checked_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "checked_ts"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "action_taken",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "spam_check_results",
+            "name": "action_taken"
+          }
+        }
       }
     ],
     "parameters": {

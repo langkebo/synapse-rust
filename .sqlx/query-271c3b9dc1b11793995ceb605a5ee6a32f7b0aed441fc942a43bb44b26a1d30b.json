@@ -6,47 +6,91 @@
       {
         "ordinal": 0,
         "name": "id!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "family_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "family_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "user_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "device_id?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "created_ts!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "last_refresh_ts?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "last_refresh_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "refresh_count!",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
         "name": "is_compromised!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
         "name": "compromised_ts?",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refresh_token_families",
+            "name": "compromised_at"
+          }
+        }
       }
     ],
     "parameters": {

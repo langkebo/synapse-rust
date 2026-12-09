@@ -6,22 +6,41 @@
       {
         "ordinal": 0,
         "name": "user_id!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "shared_rooms_count!",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": "Expression"
       },
       {
         "ordinal": 2,
         "name": "displayname?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "displayname"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "avatar_url?",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "avatar_url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -31,8 +50,8 @@
       ]
     },
     "nullable": [
-      false,
-      null,
+      true,
+      true,
       true,
       true
     ]

@@ -1547,7 +1547,7 @@ async fn test_paginated_cursor_same_millisecond_no_loss_no_dup() {
         };
         let event = storage.create_event(params, None).await.unwrap();
         assert!(event.stream_ordering.is_some(), "stream_ordering must be assigned by the DB");
-        inserted_ids.push(event.event_id.clone());
+        inserted_ids.push(event.event_id);
     }
 
     // 第一页：取最新 2 条

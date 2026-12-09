@@ -1,7 +1,7 @@
 # DEPENDENCY_UPGRADE_TRACKER.md
 
 > 深层重复依赖跟踪表，记录无法通过本地 `[patch]` 解决的 SemVer 不兼容重复依赖。
-> 最后更新: 2026-12-06
+> 最后更新: 2026-12-09
 > 基线: `cargo tree -d --workspace`（在 `cargo update` 后、无本地 `[patch]` 覆盖）
 > 权威口径: 本文件是「SemVer 不兼容深层重复依赖」的**唯一权威来源**；`project_rules.md §17.5` 仅作摘要与指引。
 
@@ -45,26 +45,34 @@ python3 scripts/ci/check_duplicate_deps_ratchet.py
 RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pkcs8 0.10` / `signature 2` /
 `spki 0.7`）整批退出，净消除 7 组（族 A 13 → 7）；`typenum` 因 `crypto-bigint 0.7`（`rsa 0.10`）重新以
 同版本多来源出现（15 → 16）；baseline 已收紧为 **25**。
+2026-12-09 实测（**BE-21 落地**：Rust 工具链 `1.93.0 → 1.100.1`、`sqlx 0.8.6 → 0.9.1`、`ipnetwork 0.20 → 0.21`）：
+**40 个列 0 行 → 13 个多版本名 → 16 个分裂组**（= Σ(versions−1)）。`sqlx 0.9` 已切到新一代 RustCrypto
+（`sha2 0.11` / `rsa 0.10` / `rand 0.10`），旧一代 `digest 0.10` / `sha2 0.10` / `hmac 0.12` / `hkdf 0.12` 整批退出，
+**族 A（RustCrypto 新老两代）已整族消除**；`rand 0.8`（唯一来源为旧 `sqlx-postgres`）随之消失。
+棘轮 baseline 由 **24 → 16**（`--update` 收紧）。
 
-**当前基线统计（2026-12-06 复核）：**
+**当前基线统计（2026-12-09 复核，BE-21 落地后）：**
 
-> 复核方式：`cargo tree -d --workspace --locked` 按 crate 名聚合。产出 **37 个 crate 名**，其中
-> **21 个真正多版本（25 组）**、**16 个同版本多来源**。
-> ⚠️ **`--workspace` 不可省**：不加时实测是 80 个 crate 名 / 31 组 —— 那是另一个口径（少了成员 crate 的
-> dev 依赖），与本节数字不可比。2026-10-24 第一遍就是不加该 flag，得出了"38 → 31"的错误结论。
-> ⚠️ 也不要用 `Cargo.lock` 直接数「同名包的 major.minor 不同」来复算本表：该口径会把「同版本多来源」
-> 和 tree 的目标差异化结果混进来（实测会得到 51，是错的）。
+> 复核方式：`cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu` 按 crate 名聚合。
+> 产出 **40 个列 0 行 → 13 个多版本名 → 16 个分裂组**。CI 门禁 `check_duplicate_deps_ratchet.py`
+> 与本节同口径；2026-12-09 起 baseline 文件值 = **16**。
+> ⚠️ **`--workspace` 与 `--target x86_64-unknown-linux-gnu` 不可省**（CI 以 Linux 为准；宿主 macOS 可能多出
+> 平台专属组）。也不要用 `Cargo.lock` 直接数「同名包 major.minor 不同」来复算 —— 那是错误口径。
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组（同名 ≥2 个不同版本） | **25 组**（2026-12-06 `rsa`/`x509-cert`/`criterion` 升级后实测；升级前为 31 组） |
-| 同版本多来源出现（非 SemVer 分裂） | 16 个 crate（见 §5；`typenum` 因 `crypto-bigint 0.7` 回归） |
+| 版本分裂组（同名 ≥2 个不同版本） | **16 组**（2026-12-09 `sqlx 0.8 → 0.9` + 工具链 1.100.1 后实测；上一版 25 组） |
+| 同版本多来源出现（非 SemVer 分裂） | 见 §5（本次复核后另列） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本，`[patch]` 只能锁定同主版本） |
-| 最大根因 | `vodozemac 0.11`（新一代码）与 `sqlx 0.8`（旧一代码）并存；`rsa` / `x509-cert` 已于 2026-12-06 升到新一代 |
+| 最大根因 | `vodozemac 0.11` / `opentelemetry_sdk`（`rand 0.9`）/ `dashmap 6`（`hashbrown`）/ `lettre`+`vodozemac`（`base64`）/ `wiremock`（`deadpool`）/ `redis` 1.x（`num-bigint 0.5`）/ `syn` 2/3 生态 |
 
-> **§2 的逐族拆分已按 25 组重算（2026-12-06）**：族 A 7 / 族 B 7 / 族 C 3 / 族 D 2 /
-> 族 E、G、H、I、J、K 各 1，合计 25 组、**10 族**（族 F `nom` 已整族消除）。相比 2026-11-30 的 31 组，
-> 净消除 7 组全部来自族 A（`rsa 0.9 → 0.10` + `x509-cert 0.2 → 0.3`）。
+**剩余 13 个多版本名（16 组）**：`base64`(0.22/0.23)、`deadpool`(0.12/0.13)、`deadpool-runtime`(0.1/0.3)、
+`foldhash`(0.1/0.2)、`getrandom`(0.2/0.3/0.4)、`hashbrown`(0.14/0.15/0.16/0.17)、`hashlink`(0.10/0.11)、
+`itertools`(0.13/0.14，dev-only)、`libwebp-sys2`(0.1/0.2)、`num-bigint`(0.4/0.5)、`rand`(0.9/0.10)、
+`rand_core`(0.9/0.10)、`syn`(2/3)。这 16 组均受上游锁定，本地无可再收窄项（BE-21 范围已全部落地）。
+
+> 下文 §2/§3 的逐族表仍是 **2026-12-06（25 组）** 快照，其中涉及“族 A / `sqlx 0.8` / `rand 0.8`”的描述已被
+> 本块 2026-12-09 实测取代，以本块为准；其余族（B/C/D/…）的根因与处置方向不变。
 
 ---
 

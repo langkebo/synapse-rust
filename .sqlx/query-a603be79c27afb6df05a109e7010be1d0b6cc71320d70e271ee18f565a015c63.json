@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "medium",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "medium"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "address",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "address"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "validated_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "validated_at"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "added_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "added_ts"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "is_verified!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "is_verified"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "verification_token",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "verification_token"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "verification_expires_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "user_threepids",
+            "name": "verification_expires_at"
+          }
+        }
       }
     ],
     "parameters": {

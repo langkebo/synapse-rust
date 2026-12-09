@@ -228,7 +228,7 @@ impl RelationsStoreApi for InMemoryRelationsStore {
                 let key = r.content.get("body").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let entry = map.entry(key.clone().unwrap_or_default()).or_insert((0, None));
                 entry.0 += 1;
-                entry.1 = key.clone();
+                entry.1 = key;
             }
         }
         let mut results: Vec<AggregationResult> = map
@@ -240,7 +240,7 @@ impl RelationsStoreApi for InMemoryRelationsStore {
                 sender: None,
             })
             .collect();
-        results.sort_by(|a, b| b.count.cmp(&a.count));
+        results.sort_by_key(|b| std::cmp::Reverse(b.count));
         results.truncate(usize::try_from(limit.max(0)).unwrap_or(usize::MAX));
         Ok(results)
     }

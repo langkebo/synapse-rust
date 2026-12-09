@@ -154,7 +154,7 @@ impl DeadLetterQueueApi for InMemoryDeadLetterQueue {
         let entries = self.entries.read().await;
         let mut unresolved: Vec<DlqEntry> = entries.iter().filter(|e| !e.is_resolved).cloned().collect();
         // newest first, mirroring the SQL ORDER BY created_ts DESC
-        unresolved.sort_by(|a, b| b.created_ts.cmp(&a.created_ts));
+        unresolved.sort_by_key(|b| std::cmp::Reverse(b.created_ts));
         // cap at 100 like the SQL LIMIT
         unresolved.truncate(100);
         Ok(unresolved)

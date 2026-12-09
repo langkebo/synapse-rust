@@ -944,7 +944,7 @@ impl RoomMemberStorage {
         }
         sql.push_str(&format!(" ORDER BY rm.user_id {order} LIMIT ${next_param}"));
 
-        let mut query = sqlx::query(&sql).bind(room_id);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(room_id);
         if let Some(membership) = membership_type {
             query = query.bind(membership);
         }

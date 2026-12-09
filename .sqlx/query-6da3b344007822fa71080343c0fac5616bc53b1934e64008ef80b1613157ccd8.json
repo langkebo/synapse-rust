@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "user_id",
-        "type_info": "Varchar"
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "device_lists_stream",
+            "name": "user_id"
+          }
+        }
       }
     ],
     "parameters": {

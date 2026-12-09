@@ -28,6 +28,24 @@ use synapse_services::admin_registration_service::AdminRegisterRequest;
 use synapse_services::captcha_service::VerifyCaptchaRequest;
 use validator::Validate;
 
+/// 已构造好的错误响应，装箱以缩小 `Result` 的 Err 变体。
+///
+/// `axum::response::Response` 直接作 `Err` 会触发 `clippy::result_large_err`；
+/// 参照 `ensure_admin_registration_*` 的做法装箱，无需 `#[allow]`。
+struct BoxedResponse(Box<Response<Body>>);
+
+impl From<Response<Body>> for BoxedResponse {
+    fn from(response: Response<Body>) -> Self {
+        Self(Box::new(response))
+    }
+}
+
+impl axum::response::IntoResponse for BoxedResponse {
+    fn into_response(self) -> Response<Body> {
+        *self.0
+    }
+}
+
 /// See [`create_register_router`].
 pub fn create_register_router(state: AppState) -> Router<crate::routes::AppState> {
     Router::new()
@@ -170,7 +188,7 @@ fn approval_token_matches(configured: &[String], provided: &str) -> bool {
 async fn verify_additional_registration_controls(
     ctx: &AdminContext,
     payload: &RegisterRequest,
-) -> Result<(), Response<Body>> {
+) -> Result<(), BoxedResponse> {
     if ctx.config.admin_registration.require_captcha {
         let captcha_id = payload
             .captcha_id
@@ -188,7 +206,7 @@ async fn verify_additional_registration_controls(
             .map_err(|e| register_error_response(400, "M_FORBIDDEN", &e.to_string()))?;
 
         if !verified {
-            return Err(register_error_response(400, "M_FORBIDDEN", "Captcha verification failed"));
+            return Err(register_error_response(400, "M_FORBIDDEN", "Captcha verification failed").into());
         }
     }
 
@@ -199,7 +217,7 @@ async fn verify_additional_registration_controls(
             .ok_or_else(|| register_error_response(400, "M_INVALID_PARAM", "approval_token is required"))?;
 
         if !approval_token_matches(&ctx.config.admin_registration.approval_tokens, approval_token) {
-            return Err(register_error_response(403, "M_FORBIDDEN", "Manual approval token is invalid"));
+            return Err(register_error_response(403, "M_FORBIDDEN", "Manual approval token is invalid").into());
         }
     }
 
@@ -212,17 +230,17 @@ async fn get_nonce(
     _guard: LocalhostGuard,
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
-) -> Result<Json<NonceResponse>, Response<Body>> {
+) -> Result<Json<NonceResponse>, BoxedResponse> {
     let config = &ctx.config;
 
     // 检查是否启用
     if !config.admin_registration.enabled {
-        return Err(register_error_response(400, "M_UNKNOWN", "Admin registration is not enabled"));
+        return Err(register_error_response(400, "M_UNKNOWN", "Admin registration is not enabled").into());
     }
 
     // 检查 shared_secret
     if config.admin_registration.shared_secret.is_empty() {
-        return Err(register_error_response(400, "M_UNKNOWN", "Shared secret is not configured"));
+        return Err(register_error_response(400, "M_UNKNOWN", "Shared secret is not configured").into());
     }
 
     ensure_admin_registration_environment(config.admin_registration.production_only).map_err(|response| *response)?;
@@ -242,17 +260,17 @@ async fn register(
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
     MatrixJson(payload): MatrixJson<RegisterRequest>,
-) -> Result<Json<RegisterResponse>, Response<Body>> {
+) -> Result<Json<RegisterResponse>, BoxedResponse> {
     // Validate input
     if let Err(e) = payload.validate() {
-        return Err(register_error_response(400, "M_INVALID_PARAM", &format!("Validation error: {e}")));
+        return Err(register_error_response(400, "M_INVALID_PARAM", &format!("Validation error: {e}")).into());
     }
 
     let config = &ctx.config;
 
     // 检查是否启用
     if !config.admin_registration.enabled {
-        return Err(register_error_response(400, "M_UNKNOWN", "Admin registration is not enabled"));
+        return Err(register_error_response(400, "M_UNKNOWN", "Admin registration is not enabled").into());
     }
 
     ensure_admin_registration_environment(config.admin_registration.production_only).map_err(|response| *response)?;

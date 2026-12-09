@@ -463,7 +463,7 @@ impl PushNotificationStorage {
 
         let now_ms = current_timestamp_millis();
 
-        let mut query_builder: sqlx::QueryBuilder<'_, sqlx::Postgres> = sqlx::QueryBuilder::new(
+        let mut query_builder: sqlx::QueryBuilder<sqlx::Postgres> = sqlx::QueryBuilder::new(
             r#"
             INSERT INTO push_notification_queue (
                 user_id, device_id, event_id, room_id, notification_type, content, priority, status, next_attempt_at, created_ts

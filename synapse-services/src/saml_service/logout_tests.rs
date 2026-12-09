@@ -8,7 +8,6 @@ use std::io::Write as _;
 use std::sync::Arc;
 
 use base64::engine::general_purpose;
-use base64::Engine as _;
 use flate2::write::DeflateEncoder;
 
 use synapse_storage::saml::{CreateSamlLogoutRequestRequest, CreateSamlSessionRequest, SamlStorage};

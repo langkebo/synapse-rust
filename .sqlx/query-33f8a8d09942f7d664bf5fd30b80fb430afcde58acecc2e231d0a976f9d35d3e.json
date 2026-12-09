@@ -6,47 +6,101 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "callback_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "callback_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "media_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "media_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "status"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "result",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "result"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "created_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "created_ts"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "completed_ts",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "completed_ts"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_enabled!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_callbacks",
+            "name": "is_enabled"
+          }
+        }
       }
     ],
     "parameters": {

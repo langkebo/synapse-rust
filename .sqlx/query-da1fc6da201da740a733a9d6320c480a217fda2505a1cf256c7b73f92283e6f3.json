@@ -6,67 +6,145 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "user_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "user_id"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "device_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "device_id"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "event_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "event_id"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "room_id",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "room_id"
+          }
+        }
       },
       {
         "ordinal": 5,
         "name": "notification_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "notification_type"
+          }
+        }
       },
       {
         "ordinal": 6,
         "name": "push_type!",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "push_type"
+          }
+        }
       },
       {
         "ordinal": 7,
         "name": "sent_at",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "sent_at"
+          }
+        }
       },
       {
         "ordinal": 8,
         "name": "is_success!",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "is_success"
+          }
+        }
       },
       {
         "ordinal": 9,
         "name": "error_message",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "error_message"
+          }
+        }
       },
       {
         "ordinal": 10,
         "name": "provider_response",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "provider_response"
+          }
+        }
       },
       {
         "ordinal": 11,
         "name": "response_time_ms",
-        "type_info": "Int4"
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "response_time_ms"
+          }
+        }
       },
       {
         "ordinal": 12,
         "name": "metadata",
-        "type_info": "Jsonb"
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "push_notification_log",
+            "name": "metadata"
+          }
+        }
       }
     ],
     "parameters": {

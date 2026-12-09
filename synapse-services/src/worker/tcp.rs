@@ -94,7 +94,7 @@ impl TcpReplicationClient {
         self.send_command(&ReplicationProtocol::create_ping()).await?;
 
         match timeout(Duration::from_secs(5), self.receive_command()).await {
-            Ok(Ok(ReplicationCommand::Pong { timestamp: _, .. })) => {
+            Ok(Ok(ReplicationCommand::Pong { .. })) => {
                 let latency = current_timestamp_millis() - start;
                 debug!("Ping latency: {}ms", latency);
                 Ok(latency)

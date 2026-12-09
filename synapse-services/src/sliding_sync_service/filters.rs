@@ -221,7 +221,7 @@ impl SlidingSyncService {
 
                         let initial = request.pos.is_none() || initial_flags.newly_materialized.contains(&room_id);
                         planned.insert(room_id.clone());
-                        pending.push((room_id.clone(), room, config, initial));
+                        pending.push((room_id, room, config, initial));
                     }
                 }
             }

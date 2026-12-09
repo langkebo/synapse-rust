@@ -38,8 +38,7 @@ async fn redis_backed_cache() -> Option<synapse_cache::CacheManager> {
 /// 以便 CIDR 豁免用例直接使用。
 fn unique_ip() -> String {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let nanos =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     let mixed = (nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9))
         .wrapping_add(SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x2545_F491_4F6C_DD1D));
     format!("10.{}.{}.{}", (mixed >> 8) % 256, (mixed >> 16) % 256, (mixed >> 24) % 256)
