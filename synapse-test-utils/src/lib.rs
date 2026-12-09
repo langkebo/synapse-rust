@@ -7,7 +7,9 @@
 
 // Test code may use unwrap/expect/panic per Rust testing idiom; production lib
 // code is held to the strict clippy config in [lints].
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -415,7 +417,7 @@ async fn reap_expired_db_pool_entries(pool: &PgPool, now_ts: i64, ttl: Duration)
         eprintln!("schema pool: dropping {} schema(s) parked for at least {ttl:?}", expired.len());
     }
     for schema_name in &expired {
-        let _ = drop_schema(pool, schema_name).await;
+        drop(drop_schema(pool, schema_name).await);
     }
     Ok(expired.len())
 }
@@ -484,7 +486,7 @@ async fn take_reusable_schema_name(database_url: &str, template_name: &str) -> O
                 // Handing out a schema no lease protects would let the orphan
                 // guard drop it under the test's feet; a fresh clone is safe.
                 eprintln!("schema pool: {error}; cloning a fresh schema instead");
-                let _ = drop_schema(&admin_pool, &name).await;
+                drop(drop_schema(&admin_pool, &name).await);
                 admin_pool.close().await;
                 return None;
             }
@@ -934,7 +936,7 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     }
 
     // Drop if leftover from a previous crash
-    let _ = sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await;
+    drop(sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await);
 
     // Clean up leftover tables in `public` schema from historical test runs.
     // If public.{table} exists, migration's `CREATE TABLE IF NOT EXISTS {table}`
@@ -983,8 +985,8 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
             ));
         }
     }
-    let _ = sqlx::query!("DROP SCHEMA IF EXISTS public CASCADE").execute(&admin_pool).await;
-    let _ = sqlx::query!("CREATE SCHEMA IF NOT EXISTS public").execute(&admin_pool).await;
+    drop(sqlx::query!("DROP SCHEMA IF EXISTS public CASCADE").execute(&admin_pool).await);
+    drop(sqlx::query!("CREATE SCHEMA IF NOT EXISTS public").execute(&admin_pool).await);
 
     // Heal `public` against cross-schema foreign keys left behind by the
     // search_path-shadowing incident (2026-09-12).
@@ -1086,7 +1088,7 @@ async fn init_template_schema(database_url: &str, template_name: &str) -> Result
     // and its connection is closed.
     // `pg_advisory_unlock` 返回 bool：`query!` 对带返回列的语句产生 Map、没有 `.execute()`，
     // 所以这里用 `query_scalar!` 丢弃结果（与 `db_isolation.rs` 的同名调用一致）。
-    let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock($1)", template_lock_key).fetch_optional(&admin_pool).await;
+    drop(sqlx::query_scalar!("SELECT pg_advisory_unlock($1)", template_lock_key).fetch_optional(&admin_pool).await);
 
     Ok(())
 }
@@ -1308,7 +1310,7 @@ pub async fn prune_stale_template_schemas(admin_pool: &PgPool, keep: &str) -> Re
     // [`prune_stale_template_schemas_in`] directly, or a surviving template would
     // lose its run-speed marker.
     for schema in &dropped {
-        let _ = std::fs::remove_file(template_ready_marker_path(schema));
+        drop(std::fs::remove_file(template_ready_marker_path(schema)));
     }
 
     Ok(dropped)
@@ -1392,7 +1394,7 @@ async fn template_schema_is_ready(database_url: &str, schema_name: &str) -> Resu
 
     if !exists {
         // Schema disappeared, remove stale marker
-        let _ = std::fs::remove_file(marker_path);
+        drop(std::fs::remove_file(marker_path));
         return Ok(false);
     }
 
@@ -1748,7 +1750,7 @@ async fn cleanup_schema(
     // session still held the exclusive lease would stall that process.
     let mut park_for_cross_process_reuse = false;
     let outcome = if poisoned {
-        let _ = drop_schema(&admin_pool, &schema_name).await;
+        drop(drop_schema(&admin_pool, &schema_name).await);
         CleanupOutcome::Done
     } else {
         match truncate_and_reseed_schema(admin_pool.clone(), &database_url, &schema_name, &template_name).await {
@@ -1766,7 +1768,7 @@ async fn cleanup_schema(
             }
             Err(error) => {
                 eprintln!("schema pool: cleanup failed for {schema_name} ({error}); dropping schema");
-                let _ = drop_schema(&admin_pool, &schema_name).await;
+                drop(drop_schema(&admin_pool, &schema_name).await);
                 CleanupOutcome::Done
             }
         }
@@ -1782,7 +1784,7 @@ async fn cleanup_schema(
             park_schema_in_db_pool(&admin_pool, &schema_name, &template_name, current_timestamp_millis()).await;
         if let Err(error) = parked {
             eprintln!("schema pool: {error}; dropping schema instead of parking it");
-            let _ = drop_schema(&admin_pool, &schema_name).await;
+            drop(drop_schema(&admin_pool, &schema_name).await);
         }
     }
 

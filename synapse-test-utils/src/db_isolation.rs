@@ -141,9 +141,11 @@ async fn create_database_from_template(base_url: &str, template_database: &str, 
     let quoted_tmpl = template_database.replace('"', "\"\"");
     let sql = format!(r#"CREATE DATABASE "{quoted_db}" TEMPLATE "{quoted_tmpl}""#);
     let result = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *conn).await;
-    let _ = sqlx::query_scalar!("SELECT pg_advisory_unlock(hashtext($1))", template_database)
-        .fetch_optional(&mut *conn)
-        .await;
+    drop(
+        sqlx::query_scalar!("SELECT pg_advisory_unlock(hashtext($1))", template_database)
+            .fetch_optional(&mut *conn)
+            .await,
+    );
     drop(conn);
     admin.close().await;
     result.map(|_| ()).map_err(|error| format!("could not clone {template_database} into {database}: {error}"))
