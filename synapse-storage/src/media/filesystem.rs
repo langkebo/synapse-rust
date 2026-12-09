@@ -118,7 +118,7 @@ impl MediaStorageBackend for FilesystemBackend {
         if let Err(e) = file.write_all(data).await {
             // Clean up the partially written file to prevent corrupted media
             // from being served on subsequent retrievals.
-            let _ = fs::remove_file(&path).await;
+            drop(fs::remove_file(&path).await);
             return Err(ApiError::internal_with_cause("Failed to write file", e));
         }
 
@@ -193,7 +193,7 @@ impl MediaStorageBackend for FilesystemBackend {
             .map_err(|e| ApiError::internal_with_cause("Failed to create thumbnail file", e))?;
 
         if let Err(e) = file.write_all(data).await {
-            let _ = fs::remove_file(&path).await;
+            drop(fs::remove_file(&path).await);
             return Err(ApiError::internal_with_cause("Failed to write thumbnail", e));
         }
 

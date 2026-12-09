@@ -248,8 +248,8 @@ impl AuditEventStorage {
         let mut tx = self.pool.begin().await?;
         // 单列 SELECT 的 `query!` 只生成 `Map`、没有 `.execute()`（R6 ①）⇒ 用
         // `query_scalar!` + `fetch_one`。`set_config(...)` 是无关系来源的函数调用，
-        // 宏按可空推断（R6 ③），而返回值本就要丢弃 ⇒ `let _ =` 明确忽略。
-        let _ = sqlx::query_scalar!("SELECT set_config('synapse.allow_audit_delete', 'true', true)")
+        // 宏按可空推断（R6 ③），而返回值本就要丢弃 ⇒ 直接作为语句丢弃。
+        sqlx::query_scalar!("SELECT set_config('synapse.allow_audit_delete', 'true', true)")
             .fetch_one(&mut *tx)
             .await?;
         let result =

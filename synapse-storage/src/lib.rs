@@ -9,6 +9,9 @@
 // ratchet baseline tracked in scripts/check_missing_docs_ratchet.sh;
 // this crate is now at zero missing-doc warnings under `cargo doc`.
 #![deny(missing_docs)]
+// ⑧: surface silently-discarded results in production code; tests opt out below.
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 
 use deadpool_redis::Pool as RedisPool;
 use sqlx::{Pool, Postgres};
