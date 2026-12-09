@@ -1712,3 +1712,40 @@ fn device_deletion_never_reintroduces_partial_state_warns() {
         );
     }
 }
+
+/// E2E / 浏览器 / 真后端脚本的 JWT secret 必须满足 `validate_jwt_secret` 的下限。
+///
+/// 背景：homeserver 加载配置时 `synapse_common::security::validate_jwt_secret`
+/// 要求密钥至少 32 字符。脚本里的 `SECRET_KEY` 一旦短于该值，homeserver 会在启动
+/// 阶段直接退出（`Configuration validation failed: JWT secret must be at least 32
+/// characters`），整条 E2E 车道 7 个用例全部 skipped，看起来像"功能没实现"。
+/// 2026-12-09 三处都还是 14 字符的 `ci-secret-key`，故补这条静态守卫。
+///
+/// **红证明**：把任一脚本的 `SECRET_KEY=` 改回短值 → FAILED。
+#[test]
+fn e2e_scripts_use_a_jwt_secret_of_at_least_32_chars() {
+    const MIN_LEN: usize = 32;
+    let root = repo_root();
+    for rel in [
+        "scripts/ci_backend_validation.sh",
+        "scripts/test/run_element_web_browser_harness.sh",
+        "scripts/test/run_sdk_verification_real_backend.sh",
+    ] {
+        let text = fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel} 读取失败: {e}"));
+        let mut seen = 0;
+        for line in text.lines() {
+            for token in line.split_whitespace() {
+                let Some(raw) = token.strip_prefix("SECRET_KEY=") else { continue };
+                let value = raw.trim_matches(|c| c == '"' || c == '\'');
+                assert!(
+                    value.chars().count() >= MIN_LEN,
+                    "{rel}: SECRET_KEY 只有 {n} 个字符，< {MIN_LEN}（validate_jwt_secret 下限）；\
+                     homeserver 会在启动阶段退出，E2E 车道整批 skipped",
+                    n = value.chars().count()
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "{rel}: 未找到 `SECRET_KEY=` 赋值，守卫前提失效");
+    }
+}

@@ -1,11 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use crate::common::repo_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
@@ -49,7 +46,7 @@ fn temp_scene(name: &str) -> PathBuf {
 /// `bddd6109` 的"从 git tracking 移除但磁盘保留"正是这样落地的 v11。
 #[test]
 fn migrations_directory_has_exactly_one_baseline() {
-    let root = project_root();
+    let root = repo_root();
     let migrations = root.join("migrations");
 
     let mut baselines: Vec<String> = fs::read_dir(&migrations)
@@ -78,7 +75,7 @@ fn migrations_directory_has_exactly_one_baseline() {
 /// 守卫。
 #[test]
 fn migration_runners_skip_every_historical_baseline() {
-    let root = project_root();
+    let root = repo_root();
     let script = read(&root.join("docker/db_migrate.sh"));
     assert!(
         script.contains("00000000_unified_schema_v*.sql) return 0"),
@@ -111,7 +108,7 @@ fn migration_runners_skip_every_historical_baseline() {
 /// push_notification_queue / federation_queue / rooms）外加 9 个约束 DO 块。
 #[test]
 fn baseline_declares_each_object_exactly_once() {
-    let baseline = read(&project_root().join("migrations/00000000_unified_schema_v12.sql"));
+    let baseline = read(&repo_root().join("migrations/00000000_unified_schema_v12.sql"));
 
     let mut tables: Vec<String> = Vec::new();
     let mut indexes: Vec<String> = Vec::new();
@@ -205,7 +202,7 @@ fn baseline_declares_each_object_exactly_once() {
 /// files, missing 13 recent migrations). See `migrations/README.md`.
 #[test]
 fn deploy_mounts_canonical_migrations_and_has_no_copy() {
-    let root = project_root();
+    let root = repo_root();
     let canonical = root.join("migrations");
     let deploy_migrations = root.join("docker/deploy/migrations");
 
@@ -246,7 +243,7 @@ fn deploy_mounts_canonical_migrations_and_has_no_copy() {
 /// `cleanup_schema_script_tests::deploy_migrator_delegates_to_the_single_implementation`.
 #[test]
 fn schema_migrations_executed_at_is_bigint_in_every_writer() {
-    let root = project_root();
+    let root = repo_root();
     let writers = [
         "migrations/00000000_unified_schema_v12.sql",
         "docker/db_migrate.sh",
@@ -275,7 +272,7 @@ fn schema_migrations_executed_at_is_bigint_in_every_writer() {
 /// `column "success" does not exist` — one error per run, hiding the other.
 #[test]
 fn makefile_migration_queries_match_the_schema_migrations_schema() {
-    let makefile = read(&project_root().join("Makefile"));
+    let makefile = read(&repo_root().join("Makefile"));
     let mut checked = 0usize;
 
     for line in makefile.lines().filter(|line| line.contains("schema_migrations")) {
@@ -307,7 +304,7 @@ fn makefile_migration_queries_match_the_schema_migrations_schema() {
 /// `schema_migrations`，不构成第二条执行路径。
 #[test]
 fn makefile_exposes_a_single_migration_execution_path() {
-    let makefile = read(&project_root().join("Makefile"));
+    let makefile = read(&repo_root().join("Makefile"));
 
     assert!(
         !makefile.to_lowercase().contains("flyway"),
@@ -339,7 +336,7 @@ fn makefile_exposes_a_single_migration_execution_path() {
 /// 只认 `DATABASE_URL` 会把这两条 CI 直接判死。
 #[test]
 fn every_ci_db_migrate_call_supplies_an_explicit_target() {
-    let root = project_root();
+    let root = repo_root();
     let guard = read(&root.join("docker/db_migrate.sh"));
     assert!(
         guard.contains("CALLER_SUPPLIED_DB_HOST"),
@@ -393,7 +390,7 @@ fn every_ci_db_migrate_call_supplies_an_explicit_target() {
 /// `-h` 与 `-U`。注释行不计。
 #[test]
 fn every_ci_psql_call_supplies_an_explicit_connection() {
-    let root = project_root();
+    let root = repo_root();
     let workflows = root.join(".github/workflows");
     let mut entries: Vec<_> = fs::read_dir(&workflows)
         .expect(".github/workflows must exist")
@@ -444,7 +441,7 @@ fn every_ci_psql_call_supplies_an_explicit_connection() {
 /// this test lie — it just has to be a *deliberate* new state.
 #[test]
 fn migration_gates_are_explicit_about_the_consolidated_baseline_only_case() {
-    let root = project_root();
+    let root = repo_root();
 
     let consolidation = run_gate_script(&root, "scripts/check_baseline_consolidation.py");
     let consolidation_out = String::from_utf8_lossy(&consolidation.stdout);
@@ -484,7 +481,7 @@ fn migration_gates_are_explicit_about_the_consolidated_baseline_only_case() {
 /// the temp copy and the gate must refuse to pass vacuously.
 #[test]
 fn baseline_consolidation_gate_fails_closed_on_an_emptied_scan_surface() {
-    let root = project_root();
+    let root = repo_root();
     let scene = temp_scene("baseline-consolidation-emptied-scan");
     let baseline = "00000000_unified_schema_v12.sql";
 
@@ -528,7 +525,7 @@ fn baseline_consolidation_gate_fails_closed_on_an_emptied_scan_surface() {
 /// silently empty the scan.
 #[test]
 fn migration_consistency_gate_pairs_undo_files_and_fails_on_an_emptied_scan_surface() {
-    let root = project_root();
+    let root = repo_root();
     let scene = temp_scene("migration-consistency-emptied-scan");
     let baseline = "00000000_unified_schema_v12.sql";
 
@@ -587,7 +584,7 @@ fn migration_consistency_gate_pairs_undo_files_and_fails_on_an_emptied_scan_surf
 
 /// 定位唯一的统一基线文件并读出内容。
 fn unified_baseline_sql() -> String {
-    let migrations = project_root().join("migrations");
+    let migrations = repo_root().join("migrations");
     let mut baselines: Vec<PathBuf> = fs::read_dir(&migrations)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", migrations.display()))
         .filter_map(|entry| entry.ok())

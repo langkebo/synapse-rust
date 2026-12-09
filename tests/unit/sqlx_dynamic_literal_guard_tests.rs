@@ -42,6 +42,7 @@
 //! **所有**源文件都含该子串 ⇒ 扫描面被清空 ⇒ 守卫以"0 站点"假通过。本文件
 //! 用 [`scan_mode_reports_a_non_empty_production_surface`] 钉住这一点。
 
+use crate::common::repo_root;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,11 +80,6 @@ struct Site {
     path: String,
     line: usize,
     kind: SiteKind,
-}
-
-/// `CARGO_MANIFEST_DIR` 即根 crate 目录，也就是仓库根。
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn census_script() -> PathBuf {

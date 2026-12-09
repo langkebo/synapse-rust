@@ -59,25 +59,7 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
                 if code.starts_with("//") {
                     continue;
                 }
-                // The pattern we care about: reading the "limit" query param and
-                // parsing it to an integer type. Two shapes exist:
-                // * raw query maps — `.get("limit")` (pre-2026-10-20 handlers);
-                // * typed `Query<Struct>` wrappers (`e287b8592` moved almost every
-                //   handler to this) — `query.limit` / `params.limit` followed by
-                //   `.parse::<..>()`. Only matching the first shape made this guard
-                //   vacuous: it found zero sites and failed its own non-vacuity
-                //   assertion on HEAD (2026-10-20).
-                let parses_limit = line.contains("parse::<")
-                    && (line.contains(r#".get("limit")"#)
-                        || line.contains("query.limit")
-                        || line.contains("params.limit"));
-                // 形状 C：不经过 `parse::<..>()`，直接对已反序列化的 `i64` 做边界处理。
-                // 这类行很容易只写 `.min(N)`（S5 里的 `/relations` 就是这样漏掉下界的：
-                // `?limit=-1` 直接被下推成 `LIMIT -1` ⇒ PostgreSQL 报错 ⇒ 500）。
-                // 只要这一行在给查询 `limit` 设上界，就必须用 `.clamp(` 同时设下界。
-                let bounds_limit = (line.contains("query.limit") || line.contains("params.limit"))
-                    && (line.contains(".min(") || line.contains(".clamp(") || line.contains("clamp_page_limit("));
-                if parses_limit || bounds_limit {
+                if is_limit_site(line) {
                     let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
                     hits.push((rel, idx + 1, statement_starting_at(&lines, idx)));
                 }
@@ -86,6 +68,27 @@ fn limit_parsing_lines() -> Vec<(String, usize, String)> {
     }
 
     hits
+}
+
+/// 一行是否属于「读取 / 限制查询 `limit`」的待检点。
+///
+/// 两种形状：
+/// * 读取 `limit` 并 `parse::<..>()` —— 原始 query map 的 `.get("limit")`，
+///   或 `Query<Struct>` 的 `query.limit` / `params.limit`。只匹配第一种会让守卫
+///   变成空转（2026-10-20 曾因此零命中）。
+/// * 形状 C：不 `parse`，直接对已反序列化的 `i64` 做边界处理。只写 `.min(N)`
+///   会漏掉下界（`?limit=-1` → `LIMIT -1` → PostgreSQL 报错 → 500）。
+fn is_limit_site(line: &str) -> bool {
+    let parses_limit = line.contains("parse::<")
+        && (line.contains(r#".get("limit")"#) || line.contains("query.limit") || line.contains("params.limit"));
+    let bounds_limit = (line.contains("query.limit") || line.contains("params.limit"))
+        && (line.contains(".min(") || line.contains(".clamp(") || line.contains("clamp_page_limit("));
+    parses_limit || bounds_limit
+}
+
+/// 语句是否已两端钳制（`.clamp(` 或共享 `clamp_page_limit(` helper）。
+fn is_clamped(statement: &str) -> bool {
+    statement.contains(".clamp(") || statement.contains("clamp_page_limit(")
 }
 
 #[test]
@@ -108,8 +111,7 @@ fn pagination_limit_is_clamped_on_both_ends() {
         // Either an explicit `.clamp(` or the shared
         // `synapse_common::pagination::clamp_page_limit(` helper counts: the
         // helper exists precisely so the two-sided bound lives in one place.
-        let clamped = line.contains(".clamp(") || line.contains("clamp_page_limit(");
-        if !clamped {
+        if !is_clamped(line) {
             offenders.push(format!("{file}:{line_no}: {line}"));
         }
     }
@@ -176,4 +178,21 @@ fn guard_actually_sees_known_limit_sites() {
         "guard did not see any of the known limit-parsing handlers {expected_any:?}; \
          scanned files were: {files:?}"
     );
+}
+
+/// 负向元测试：守卫必须真的判出「只写 `.min(N)`」，且不能误报无关 `.min(`。
+///
+/// 此前只有正向非空性断言；把检测逻辑改坏（例如删掉 `.min(` 分支）仍会全绿。
+#[test]
+fn guard_flags_bare_min_and_ignores_unrelated_min() {
+    let bad = "let limit = query.limit.unwrap_or(50).min(1000);";
+    assert!(is_limit_site(bad), "`.min(` 必须被识别为 limit 待检点");
+    assert!(!is_clamped(bad), "只写 `.min(` 必须被判为未钳制");
+
+    let good = "let limit = query.limit.unwrap_or(50).clamp(1, 1000);";
+    assert!(is_limit_site(good));
+    assert!(is_clamped(good));
+
+    let unrelated = "let timeout = config.timeout.min(30);";
+    assert!(!is_limit_site(unrelated), "与 limit 无关的 `.min(` 不得误报");
 }
