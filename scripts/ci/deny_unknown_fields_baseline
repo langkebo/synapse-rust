@@ -2,11 +2,14 @@
 # 生成/收紧：python3 scripts/ci/check_deny_unknown_fields_ratchet.py --update
 # 口径：容器级 `#[serde(… deny_unknown_fields …)]` 属性算 1 个站点；
 #       已剥离注释与字符串；扫描 9 个生产源码根（不含 tests/、benches/）。
-# 实测：180 个站点 / 59 个文件。
+# 实测：179 个站点 / 59 个文件。
 # 格式：<count> <path>
 # 2026-12-08 复核 `admin/room/types.rs` 8 -> 7：不是守卫被丢，而是整个请求体被删 ——
 #   `59ab71eea`（清理零引用 pub API）移除零引用 `CascadeRedactRequest`（原 MSC3912 预留），
 #   连带其 `#[serde(deny_unknown_fields)]`。全仓站点 177 -> 180 仍为净增，门禁目标不变。
+# 2026-12-09 复核 `captcha.rs` 4 -> 3：同属零引用清理 —— `d4b6130ca` 删除零引用
+#   `SendCaptchaQuery`（send 端点改用 body `SendCaptchaBody`，query 版无任何引用），
+#   连带其 `#[serde(deny_unknown_fields)]`。全仓 180 -> 179，仍无新增回退。
 
 11 synapse-web/src/routes/module.rs
 9 synapse-web/src/routes/worker.rs
@@ -24,10 +27,10 @@
 5 synapse-web/src/routes/room_summary.rs
 4 synapse-common/src/rate_limit_config.rs
 4 synapse-web/src/routes/background_update.rs
-4 synapse-web/src/routes/captcha.rs
 4 synapse-web/src/routes/key_rotation.rs
 4 synapse-web/src/routes/widget.rs
 3 synapse-web/src/routes/admin/token.rs
+3 synapse-web/src/routes/captcha.rs
 3 synapse-web/src/routes/handlers/room/events/translate.rs
 3 synapse-web/src/routes/handlers/thread.rs
 3 synapse-web/src/routes/saml_admin.rs
