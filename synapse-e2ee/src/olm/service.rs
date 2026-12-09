@@ -56,7 +56,8 @@ pub fn get_pickle_key_strict() -> Result<&'static [u8; 32], ApiError> {
     match decode_pickle_key_from_env(value.as_deref()) {
         Ok(key) => Ok(PICKLE_KEY.get_or_init(|| key)),
         Err(msg) => {
-            let _ = PICKLE_KEY_ERROR.set(msg.clone());
+            // 并发初始化时另一线程可能已写入错误信息：`set` 失败无需处理，仍返回本次错误。
+            drop(PICKLE_KEY_ERROR.set(msg.clone()));
             Err(ApiError::internal(msg))
         }
     }

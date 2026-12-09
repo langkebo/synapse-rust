@@ -5,6 +5,12 @@
 // ratchet baseline is tracked in scripts/check_missing_docs_ratchet.sh;
 // this crate is now at zero missing-doc warnings under `cargo doc`.
 #![deny(missing_docs)]
+// ⑧ `let _ =` 治理：本 crate 开启双 lint。`let_underscore_drop` 现为 rustc lint，
+// 不带 clippy:: 前缀（旧写法会报 renamed）。
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
+// 测试代码里的「刻意丢弃」（临时文件清理、一次性 one-time key 生成等）属正常测试
+// 写法，仅在非 test 的生产代码面强制；置于 warn 之后以覆盖它。
+#![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 //! End-to-end encryption for the synapse-rust Matrix homeserver.
 //!
 //! Implements Matrix E2EE: Olm (double ratchet) account/session management,

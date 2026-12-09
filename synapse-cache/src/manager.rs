@@ -1200,7 +1200,7 @@ impl CacheManager {
         // 把决策带回来（闭包同步执行于调用线程，`RateLimitDecision` 是 `Copy`）。
         let decision = Cell::new(RateLimitDecision { allowed: false, retry_after_seconds: 0, remaining: 0 });
 
-        let _ = self.rate_limit_local.entry_by_ref(key).and_compute_with(|existing| {
+        drop(self.rate_limit_local.entry_by_ref(key).and_compute_with(|existing| {
             let prev = existing
                 .map_or(LocalRateLimitState { tokens: burst_size as f64, last_ms: now_ms }, |entry| entry.into_value());
 
@@ -1220,7 +1220,7 @@ impl CacheManager {
             decision.set(RateLimitDecision { allowed, retry_after_seconds, remaining: tokens.floor().max(0.0) as u32 });
 
             Op::Put(LocalRateLimitState { tokens, last_ms: now_ms })
-        });
+        }));
 
         Ok(decision.get())
     }

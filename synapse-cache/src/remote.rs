@@ -450,12 +450,13 @@ return count
     /// Errors are swallowed — lock release is best-effort. The TTL ensures
     /// the lock auto-expires if the holder crashes.
     pub async fn delete_lock(&self, key: &str) {
-        let _: Result<(), CacheErrorWrapper> = self
-            .with_circuit_breaker("DEL (lock)", |mut conn| async move {
+        drop(
+            self.with_circuit_breaker("DEL (lock)", |mut conn| async move {
                 use redis::AsyncCommands;
-                conn.del(key).await.map_err(|_| CacheErrorWrapper::OperationFailed)
+                conn.del::<_, ()>(key).await.map_err(|_| CacheErrorWrapper::OperationFailed)
             })
-            .await;
+            .await,
+        );
     }
 
     /// Increments a Redis hash field by `delta` (HINCRBY). Used for rate-limit token-bucket.
@@ -473,11 +474,12 @@ return count
     /// Extends the TTL of an existing Redis key (EXPIRE). Best-effort — errors are silently swallowed.
     pub async fn expire(&self, key: &str, ttl: u64) {
         use redis::AsyncCommands;
-        let _: Result<(), CacheErrorWrapper> = self
-            .with_circuit_breaker("EXPIRE", |mut conn| async move {
-                conn.expire(key, ttl as i64).await.map_err(|_| CacheErrorWrapper::OperationFailed)
+        drop(
+            self.with_circuit_breaker("EXPIRE", |mut conn| async move {
+                conn.expire::<_, ()>(key, ttl as i64).await.map_err(|_| CacheErrorWrapper::OperationFailed)
             })
-            .await;
+            .await,
+        );
     }
 
     /// Atomic Redis-backed token-bucket rate limiter (Lua script).

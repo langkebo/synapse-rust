@@ -328,7 +328,7 @@ impl CircuitBreaker {
     fn release_half_open_probe(&self) {
         // 1.100 起 `fetch_update` 弃用，替代品 `try_update` 要 1.95 才稳定而本仓 MSRV 是 1.94（sqlx 0.9 下限），故显式豁免告警，待 1.95 再切换。
         #[allow(deprecated)]
-        let _ = self.half_open_in_flight.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+        let _unused = self.half_open_in_flight.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
     }
 
     /// Records a successful downstream call. Moves the breaker toward `Closed` if it is `HalfOpen`.

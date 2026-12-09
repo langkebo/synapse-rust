@@ -207,7 +207,7 @@ async fn test_cache_manager_set_and_get() {
     let manager = CacheManager::new(&config);
 
     let test_value = "test_value".to_string();
-    let _ = manager.set("test_key", &test_value, 60).await;
+    manager.set("test_key", &test_value, 60).await.expect("cache set 应成功");
 
     let result: Option<String> = manager.get::<String>("test_key").await.unwrap();
     assert_eq!(result, Some(test_value));
@@ -220,10 +220,10 @@ async fn test_cache_manager_delete() {
     let manager = CacheManager::new(&config);
 
     let test_value = "test_value".to_string();
-    let _ = manager.set("test_key", &test_value, 60).await;
+    manager.set("test_key", &test_value, 60).await.expect("cache set 应成功");
     assert!(manager.get::<String>("test_key").await.unwrap().is_some());
 
-    let _ = manager.delete("test_key").await;
+    manager.delete("test_key").await;
     assert!(manager.get::<String>("test_key").await.unwrap().is_none());
 }
 

@@ -25,6 +25,9 @@
 // introduces a new undocumented public item anywhere in the workspace, so
 // neighbouring crates will hit the ratchet before they could regress this one.
 #![deny(missing_docs)]
+// ⑧ `let _ =` 治理：先在本 crate 开启，逐步推广。`let_underscore_drop` 现为 rustc lint，
+// 不再带 clippy:: 前缀（旧写法会报 renamed）。
+#![warn(clippy::let_underscore_must_use, let_underscore_drop)]
 
 /// Circuit-breaker-protected Redis cache and in-process fallback.
 pub mod circuit_breaker;

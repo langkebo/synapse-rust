@@ -183,13 +183,17 @@ impl FederationSignatureCache {
     /// Invalidates every cached signature whose key starts with the given origin.
     pub fn invalidate_signatures_for_origin(&self, origin: &str) {
         let prefix = format!("federation:signature_cache:{origin}:");
-        let _ = self.signature_cache.invalidate_entries_if(move |k: &String, _| k.starts_with(&prefix));
+        if let Err(err) = self.signature_cache.invalidate_entries_if(move |k: &String, _| k.starts_with(&prefix)) {
+            tracing::warn!(%err, "federation signature cache origin 失效谓词执行失败");
+        }
     }
 
     /// Invalidates every cached signature for the given origin+key_id pair.
     pub fn invalidate_signatures_for_key(&self, origin: &str, key_id: &str) {
         let prefix = format!("federation:signature_cache:{origin}:{key_id}:");
-        let _ = self.signature_cache.invalidate_entries_if(move |k: &String, _| k.starts_with(&prefix));
+        if let Err(err) = self.signature_cache.invalidate_entries_if(move |k: &String, _| k.starts_with(&prefix)) {
+            tracing::warn!(%err, "federation signature cache origin+key 失效谓词执行失败");
+        }
     }
 
     /// Clears every entry from the cache and forgets all key-invalidation tracking state.
