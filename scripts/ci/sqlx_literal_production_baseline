@@ -403,27 +403,17 @@ synapse-storage/src/presence/mod.rs	1
 synapse-storage/src/room_summary/repository/members.rs	1
 synapse-storage/src/room_summary/repository/state.rs	1
 # ── 当前「运行期拼装」残差清单（**允许**，不入棘轮；仅作可读性摘要）────────────
-# 合计 **65 处 / 15 文件**（2026-10-20 按实测重算；与 ratio 棘轮的
-# `dynamic_production − literal − param` = 132 − 67 − 0 = 65 一致）：
-#    16  synapse-common/src/test_isolation.rs
-#    15  synapse-test-utils/src/lib.rs
-#     9  synapse-storage/src/event/state.rs
-#     4  synapse-storage/src/membership/mod.rs
-#     3  synapse-storage/src/event/basic.rs
-#     2  synapse-common/src/test_database_guard.rs
-#     2  synapse-common/src/test_schema_guard.rs
-#     2  synapse-storage/src/event/batch.rs
-#     2  synapse-storage/src/event/pagination.rs
+# 合计 **26 处 / 8 文件**（2026-12-09 按实测重算；与 ratio 棘轮的
+# `dynamic_production − literal − param` = 36 − 10 − 0 = 26 一致）：
+#    16  synapse-test-utils/src/lib.rs
 #     2  synapse-storage/src/maintenance.rs
 #     2  synapse-storage/src/space/repository.rs
-#     2  synapse-storage/src/state_groups.rs
-#     2  synapse-storage/src/user/storage.rs
-#     1  synapse-common/src/test_schema_orphans.rs
+#     2  synapse-storage/src/user/storage/search.rs
+#     1  synapse-storage/src/event/pagination.rs
+#     1  synapse-storage/src/membership/mod.rs
+#     1  synapse-storage/src/room/cleanup.rs
 #     1  synapse-test-utils/src/db_isolation.rs
-# ⚠️ `src/server/database.rs  3` 已随 C63-0（D-107 吞错修复）改宏而退出本清单，
-#    旧摘要未同步；本轮按实测一并更正（不含任何本批新增的 runtime 站点）。
-# ⚠️ `synapse-common/src/transaction.rs  1` 已于 D-14 收紧时移出本清单：它的实参是
-#   外层形参（`statement: &'static str`），现归 `param` 类并单独棘轮。
+# ⚠️ 本清单与 census 实测不一致时**以 census 为准**；改了计数就要同批更新这里（R13）。
 # 全量明细（含行号）由守卫脚本按需打印：
 #   python3 scripts/ci/sqlx_query_census.py --list-production-dynamic . | grep ':runtime$'
 
@@ -465,5 +455,8 @@ synapse-storage/src/room_summary/repository/state.rs	1
 #   行和 33 → **32**；D-13 由 4 处收为 **3 处**（members/state 的并行数组 + presence）。
 
 # 2026-12-03（分页 + 测试基建批）：三行按实测重写（详见提交信息）。
+# 2026-12-09：`synapse-test-utils/src/lib.rs` 5 → **4**（census 实测 4；
+#   原值多 1 处陈旧 slack。行和 11 → **10**、文件数 7，与
+#   `sqlx_query_census.py --list-production-dynamic` 的 literal 区逐行相等）。
 synapse-test-utils/src/db_isolation.rs	1
-synapse-test-utils/src/lib.rs	5
+synapse-test-utils/src/lib.rs	4

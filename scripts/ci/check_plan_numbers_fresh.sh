@@ -89,7 +89,10 @@ truth_value() {
             find "$ROOT/.sqlx" -maxdepth 1 -name 'query-*.json' 2>/dev/null | wc -l | tr -d '[:space:]'
             ;;
         *)
-            grep -E "^${1}=" "$BASELINE" | head -1 | cut -d= -f2- | tr -d '[:space:]'
+            # ⚠️ 必须取**末处**赋值：基线文件是追加式历史块，`check_sqlx_dynamic_ratio.sh`
+            # 用 `source` 读取，生效值 = 最后一条赋值。这里若用 `head -1`，文档块会对着
+            # 早已失效的首值保持"绿"（2026-12-09 实测漂移：首 37/865/1485 vs 生效 36/936/1492）。
+            grep -E "^${1}=" "$BASELINE" | tail -1 | cut -d= -f2- | tr -d '[:space:]'
             ;;
     esac
 }
