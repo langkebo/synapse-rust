@@ -474,11 +474,6 @@ impl ReplicationProtocol {
         ReplicationCommand::Position { stream_name: stream_name.to_string(), position }
     }
 
-    /// See [`create_error`].
-    pub fn create_error(message: &str) -> ReplicationCommand {
-        ReplicationCommand::Error { message: message.to_string() }
-    }
-
     /// See [`create_sync`].
     pub fn create_sync(stream_name: &str, position: i64) -> ReplicationCommand {
         ReplicationCommand::Sync { stream_name: stream_name.to_string(), position }

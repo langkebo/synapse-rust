@@ -119,16 +119,6 @@ impl PasswordPolicy {
             None => true,
         }
     }
-
-    /// See [`calculate_password_expires_at`].
-    pub fn calculate_password_expires_at(&self) -> i64 {
-        if self.max_age_days == 0 {
-            return 0;
-        }
-        let now = current_timestamp_millis();
-        let max_age_ms = (self.max_age_days as i64) * 24 * 60 * 60 * 1000;
-        now + max_age_ms
-    }
 }
 
 /// The `PasswordPolicyService` struct.

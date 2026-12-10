@@ -461,15 +461,6 @@ impl ApplicationServiceManager {
             .map_err(|e| ApiError::internal_with_cause("Failed to query room alias namespace", e))
     }
 
-    /// See [`query_room_id`].
-    #[instrument(skip(self))]
-    pub async fn query_room_id(&self, room_id: &str) -> Result<Option<String>, ApiError> {
-        self.storage
-            .is_room_id_in_namespace(room_id)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to query room namespace", e))
-    }
-
     /// See [`register_virtual_user`].
     #[instrument(skip(self))]
     pub async fn register_virtual_user(

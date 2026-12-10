@@ -12,9 +12,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Prometheus-style metric name.
-pub const RECEIPT_EDU_BROADCAST_FAILURES_TOTAL: &str = "receipt_edu_broadcast_failures_total";
-
 static RECEIPT_EDU_BROADCAST_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 /// Receipt EDU broadcast counters.

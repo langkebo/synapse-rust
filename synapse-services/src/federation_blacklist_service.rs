@@ -300,11 +300,6 @@ impl FederationBlacklistService {
 
         self.storage.create_rule(request).await
     }
-
-    /// See [`get_rules`].
-    pub async fn get_rules(&self) -> Result<Vec<FederationBlacklistRule>, ApiError> {
-        self.storage.get_all_rules().await
-    }
 }
 
 #[cfg(test)]

@@ -29,15 +29,6 @@ static RESOLVED_TEST_DB_URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| 
 // never reclaim under nextest's one-process-per-test model and accumulated
 // 23,662 schemas (docs/audit/P5_test_schema_accumulation_2026-09-12.md).
 
-/// Register an arbitrary test schema for drop-on-release.
-///
-/// Exposed for test modules that build their own schema outside this module
-/// (e.g. `media::prepare_media_test_pool`). Keeps the lifetime rule in one
-/// place instead of letting each module re-invent it.
-pub fn register_pending_schema_drop_for_media(pool: &Arc<PgPool>, schema_name: &str, database_url: &str) {
-    register_schema_cleanup(pool, schema_name, SchemaCleanup::drop_only(database_url, schema_name));
-}
-
 /// Take the schema's **connection lease** on `conn`.
 ///
 /// The lock is session-scoped and **shared**, so PostgreSQL releases it when the
