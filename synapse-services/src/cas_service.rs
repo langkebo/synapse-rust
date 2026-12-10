@@ -279,14 +279,6 @@ impl CasService {
         self.storage.get_user_attributes(user_id).await
     }
 
-    /// See [`initiate_single_logout`].
-    #[instrument(skip(self))]
-    pub async fn initiate_single_logout(&self, user_id: &str) -> Result<Vec<CasSloSession>, ApiError> {
-        info!(user_id = %user_id, "Initiating CAS single logout");
-        let sessions = self.storage.get_active_slo_sessions(user_id).await?;
-        Ok(sessions)
-    }
-
     /// See [`cleanup_expired_tickets`].
     #[instrument(skip(self))]
     pub async fn cleanup_expired_tickets(&self) -> Result<u64, ApiError> {

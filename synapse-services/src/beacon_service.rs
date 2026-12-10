@@ -91,25 +91,6 @@ impl BeaconService {
         Ok(beacons)
     }
 
-    /// See [`delete_beacon`].
-    pub async fn delete_beacon(
-        &self,
-        room_id: &str,
-        event_id: &str,
-    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-        let deleted = self.storage.delete_beacon_info(room_id, event_id).await?;
-
-        if deleted {
-            let cache_key = format!("beacon:info:{}", event_id);
-            self.cache.delete(&cache_key).await;
-
-            let room_cache_key = format!("beacon:room:active:{}", room_id);
-            self.cache.delete(&room_cache_key).await;
-        }
-
-        Ok(deleted)
-    }
-
     /// See [`report_location`].
     pub async fn report_location(
         &self,

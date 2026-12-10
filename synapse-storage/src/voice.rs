@@ -149,13 +149,6 @@ impl VoiceStorage {
         Ok(result.rows_affected())
     }
 
-    /// See [`delete_room_stats`].
-    pub async fn delete_room_stats(&self, room_id: &str) -> Result<u64, sqlx::Error> {
-        let result =
-            sqlx::query!("DELETE FROM voice_usage_stats WHERE room_id = $1", room_id).execute(&*self.pool).await?;
-        Ok(result.rows_affected())
-    }
-
     /// See [`delete_by_media_id`].
     ///
     /// B-31: backs `DELETE /_matrix/vendor/v1/voice/{media_id}`. Returns the

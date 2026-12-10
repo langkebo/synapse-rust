@@ -1036,14 +1036,6 @@ impl ThreadService {
             ApiError::internal_with_cause("Failed to redact reply", e)
         })
     }
-
-    /// See [`edit_reply`].
-    pub async fn edit_reply(&self, room_id: &str, event_id: &str) -> Result<(), ApiError> {
-        self.storage.mark_reply_edited(room_id, event_id).await.map_err(|e| {
-            warn!(error = %e, "Failed to edit reply");
-            ApiError::internal_with_cause("Failed to edit reply", e)
-        })
-    }
 }
 
 #[cfg(test)]

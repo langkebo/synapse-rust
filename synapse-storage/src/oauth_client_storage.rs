@@ -1,6 +1,8 @@
+#[cfg(test)]
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+#[cfg(test)]
 use synapse_common::current_timestamp_millis;
 
 /// The `OAuthClient` struct.
@@ -103,44 +105,10 @@ impl OAuthClientStorage {
         .await
     }
 
-    /// Generate a new client_id and client_secret, persist the client, and return it.
-    pub async fn create_dynamic_client(
-        &self,
-        client_name: Option<&str>,
-        redirect_uris: Vec<String>,
-        grant_types: Vec<String>,
-        response_types: Vec<String>,
-        scope: &str,
-        is_confidential: bool,
-    ) -> Result<OAuthClient, sqlx::Error> {
-        let client_id = uuid::Uuid::new_v4().simple().to_string();
-        let client_secret = Self::generate_client_secret();
-        let now_ts = current_timestamp_millis();
-
-        let redirect_uris_json =
-            serde_json::Value::Array(redirect_uris.into_iter().map(serde_json::Value::String).collect());
-        let grant_types_json =
-            serde_json::Value::Array(grant_types.into_iter().map(serde_json::Value::String).collect());
-        let response_types_json =
-            serde_json::Value::Array(response_types.into_iter().map(serde_json::Value::String).collect());
-
-        let client = OAuthClient {
-            client_id: client_id.clone(),
-            client_secret: client_secret.clone(),
-            client_name: client_name.map(String::from),
-            redirect_uris: redirect_uris_json,
-            grant_types: grant_types_json,
-            response_types: response_types_json,
-            scope: scope.to_string(),
-            created_ts: now_ts,
-            is_confidential,
-        };
-
-        self.register_client(&client).await?;
-        Ok(client)
-    }
-
+    /// 仅供单元测试：验证客户端 secret 的随机性与格式（生产路径已随动态注册删除）。
+    #[cfg(test)]
     fn generate_client_secret() -> String {
+        use base64::Engine as _;
         use rand::RngCore;
         let mut bytes = [0u8; 32];
         rand::rng().fill_bytes(&mut bytes);

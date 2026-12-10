@@ -105,16 +105,6 @@ impl TcpReplicationClient {
         }
     }
 
-    /// See [`sync_stream`].
-    pub async fn sync_stream(&mut self, stream_name: &str, position: i64) -> Result<(), ReplicationError> {
-        self.send_command(&ReplicationProtocol::create_sync(stream_name, position)).await
-    }
-
-    /// See [`send_position`].
-    pub async fn send_position(&mut self, stream_name: &str, position: i64) -> Result<(), ReplicationError> {
-        self.send_command(&ReplicationProtocol::create_position(stream_name, position)).await
-    }
-
     /// See [`is_connected`].
     pub fn is_connected(&self) -> bool {
         self.stream.is_some()
