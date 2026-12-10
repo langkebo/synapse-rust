@@ -39,6 +39,9 @@ impl AuthService {
         } else {
             self.increment_counter("auth_login_failure_total");
         }
+        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+            metrics.record_auth_attempt(result.is_ok());
+        }
         result
     }
 

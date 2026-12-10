@@ -96,6 +96,20 @@ fn extract_cookie_session_id_for_csrf(headers: &HeaderMap) -> Option<String> {
 }
 
 /// See [`csrf_middleware`].
+/// CSRF 校验结果计入指标（P2-5）：此前 `record_csrf_validation` 零调用，拦截事件完全静默。
+fn record_csrf(success: bool) {
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_csrf_validation(success);
+    }
+}
+
+/// 来源校验失败计入安全校验指标（`SecurityValidationType::Origin`）。
+fn record_origin_reject() {
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_security_validation(synapse_common::server_metrics::SecurityValidationType::Origin, false);
+    }
+}
+
 pub async fn csrf_middleware(State(ctx): State<CoreContext>, request: Request<Body>, next: Next) -> Response {
     let csrf_manager = CsrfTokenManager::new(ctx.config.security.csrf_secret.clone().unwrap_or_default());
     let method = request.method().clone();
@@ -114,19 +128,26 @@ pub async fn csrf_middleware(State(ctx): State<CoreContext>, request: Request<Bo
                 Some(origin) => origin,
                 None => {
                     tracing::warn!("CSRF rejected: state-changing cookie request without Origin/Referer");
+                    record_csrf(false);
+                    record_origin_reject();
                     return ApiError::forbidden("Missing Origin or Referer for state-changing request").into_response();
                 }
             };
 
             if !same_origin(origin, &headers) && !is_origin_allowed(origin) {
                 tracing::warn!("CSRF origin rejected: {}", origin);
+                record_csrf(false);
+                record_origin_reject();
                 return ApiError::forbidden("Cross-site requests are not allowed").into_response();
             }
 
             let csrf_token = headers.get("x-csrf-token").and_then(|value| value.to_str().ok());
             match csrf_token {
-                Some(token) if csrf_manager.validate_token(token, session) => {}
-                _ => return ApiError::forbidden("Missing or invalid CSRF token").into_response(),
+                Some(token) if csrf_manager.validate_token(token, session) => record_csrf(true),
+                _ => {
+                    record_csrf(false);
+                    return ApiError::forbidden("Missing or invalid CSRF token").into_response();
+                }
             }
         }
     }

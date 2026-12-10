@@ -15,6 +15,18 @@ impl AuthService {
         &self,
         token: &str,
     ) -> ApiResult<(String, Option<String>, bool, bool, bool, Option<String>)> {
+        let result = self.validate_token_inner(token).await;
+        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+            metrics.record_token_validation(result.is_ok());
+        }
+        result
+    }
+
+    /// See [`validate_token`].
+    async fn validate_token_inner(
+        &self,
+        token: &str,
+    ) -> ApiResult<(String, Option<String>, bool, bool, bool, Option<String>)> {
         ::tracing::debug!(target: "token_validation", "Validating token");
 
         // MSC3861: When a MAS token validator is configured, first try the

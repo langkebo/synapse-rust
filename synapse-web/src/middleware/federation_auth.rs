@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use synapse_common::check_url_and_resolve;
 use synapse_common::current_timestamp_millis;
+use synapse_common::server_metrics::global_server_metrics;
 use synapse_common::ApiError;
 use tokio::sync::Semaphore;
 
@@ -281,9 +282,7 @@ pub async fn authenticate_federation_request(
         TimestampCheck::Absent | TimestampCheck::Disabled | TimestampCheck::Fresh => {}
     }
 
-    // S1 修复：重放保护。验签通过后，将签名哈希记入 ReplayProtectionCache，
-    // 窗口内重复提交同一签名即被拒绝。使用 security::compute_signature_hash
-    // 计算（含 origin + key_id + signature + signed_bytes 四元组）。
+    // S1 修复：重放保护 —— 验签通过后把签名哈希记入 ReplayProtectionCache（含 origin/key_id/signature/signed_bytes）。
     if ctx.config.federation.replay_protection_enabled {
         let sig_hash =
             synapse_common::security::compute_signature_hash(&params.origin, &params.key, &params.sig, &signed_bytes);
@@ -294,12 +293,12 @@ pub async fn authenticate_federation_request(
                 origin = %params.origin,
                 "Federation request rejected: signature replay detected within protection window"
             );
+            global_server_metrics().inspect(|metrics| metrics.record_replay_attack_blocked());
             return Err(boxed(ApiError::unauthorized("Federation request replay detected")));
         }
 
-        // SEC-07：上面的缓存是单实例内存态，多实例部署时同一重放会被每个实例各放行
-        // 一次。这里叠加一层 Redis SET NX，窗口与签名容差对齐。Redis 不可用时
-        // fail-open（本地层已记录），只告警不拦截，避免缓存故障放大成联邦中断。
+        // SEC-07：上面的缓存是单实例内存态，多实例部署时同一重放会被每个实例各放行一次。这里叠加
+        // 一层 Redis SET NX（窗口与签名容差对齐）；Redis 不可用时 fail-open（本地层已记录），只告警不拦截。
         let replay_window_secs = synapse_common::security::ReplayProtectionConfig::federation_window_secs(
             ctx.config.federation.signing_ts_tolerance_ms,
         );
@@ -312,6 +311,7 @@ pub async fn authenticate_federation_request(
                     origin = %params.origin,
                     "Federation request rejected: signature already used on another instance"
                 );
+                global_server_metrics().inspect(|metrics| metrics.record_replay_attack_blocked());
                 return Err(boxed(ApiError::unauthorized("Federation request replay detected")));
             }
             Err(error) => {
