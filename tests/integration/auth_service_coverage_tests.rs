@@ -392,6 +392,58 @@ async fn test_login_clears_logout_marker_on_success() {
 }
 
 // ============================================================================
+// P3-1: 账户有效期门禁（`AccountValidityService::is_account_valid` 的登录接线）
+// ============================================================================
+
+/// 绑定一个真实的 `AccountValidityService`，并把 `user_id` 写成给定有效期记录。
+async fn bind_validity(auth: &AuthService, pool: &Arc<sqlx::PgPool>, user_id: &str, expiration_at: i64) {
+    let module_storage = Arc::new(synapse_storage::module::ModuleStorage::new(pool));
+    module_storage
+        .create_account_validity(synapse_storage::module::CreateAccountValidityRequest {
+            user_id: user_id.to_string(),
+            expiration_at,
+            is_valid: Some(true),
+        })
+        .await
+        .unwrap();
+    auth.set_account_validity_service(Arc::new(synapse_services::module_service::AccountValidityService::new(
+        module_storage,
+    )));
+}
+
+#[tokio::test]
+async fn test_login_rejects_expired_account_when_validity_record_exists() {
+    let pool = crate::require_test_pool().await;
+    let security = test_security();
+    let auth = build_auth(&pool, &security);
+
+    let username = unique_username();
+    let (user, _access, _refresh, _device) = auth.register(&username, "StrongP@ss1!", false, None).await.unwrap();
+    bind_validity(&auth, &pool, &user.user_id, synapse_rust::common::current_timestamp_millis() - 60_000).await;
+
+    let err = auth
+        .login(&username, "StrongP@ss1!", None, None)
+        .await
+        .expect_err("expired account must not be able to log in");
+    assert_eq!(err.kind, ApiErrorKind::Forbidden, "expired account must be 403");
+    assert!(err.code_is(MatrixErrorCode::Forbidden), "expired account should yield M_FORBIDDEN");
+}
+
+#[tokio::test]
+async fn test_login_allows_active_account_when_validity_record_exists() {
+    let pool = crate::require_test_pool().await;
+    let security = test_security();
+    let auth = build_auth(&pool, &security);
+
+    let username = unique_username();
+    let (user, _access, _refresh, _device) = auth.register(&username, "StrongP@ss1!", false, None).await.unwrap();
+    bind_validity(&auth, &pool, &user.user_id, synapse_rust::common::current_timestamp_millis() + 3_600_000).await;
+
+    let result = auth.login(&username, "StrongP@ss1!", None, None).await;
+    assert!(result.is_ok(), "unexpired account must be able to log in: {:?}", result.err());
+}
+
+// ============================================================================
 // P2-12: Refresh Token access_token cache invalidation
 // ============================================================================
 //

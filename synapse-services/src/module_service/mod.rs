@@ -14,7 +14,6 @@ use tracing::{error, info, instrument, warn};
 
 mod admission;
 mod builtin;
-mod password_auth;
 mod types;
 
 pub use admission::{consult_event_admission, consult_event_admission_with_state, EventAdmissionGate};
@@ -25,13 +24,12 @@ pub use types::*;
 pub struct ModuleRegistry {
     spam_checkers: Vec<Arc<dyn SpamChecker>>,
     third_party_rules: Vec<Arc<dyn ThirdPartyRule>>,
-    password_providers: Vec<Arc<dyn PasswordAuthProviderTrait>>,
 }
 
 impl ModuleRegistry {
     /// See [`new`].
     pub fn new() -> Self {
-        Self { spam_checkers: Vec::new(), third_party_rules: Vec::new(), password_providers: Vec::new() }
+        Self { spam_checkers: Vec::new(), third_party_rules: Vec::new() }
     }
 
     /// See [`register_spam_checker`].
@@ -46,12 +44,6 @@ impl ModuleRegistry {
         self.third_party_rules.push(rule);
     }
 
-    /// See [`register_password_provider`].
-    pub fn register_password_provider(&mut self, provider: Arc<dyn PasswordAuthProviderTrait>) {
-        info!(module_name = %provider.name(), module_type = %"password_provider", "Registering password provider");
-        self.password_providers.push(provider);
-    }
-
     /// See [`spam_checkers`].
     pub fn spam_checkers(&self) -> &[Arc<dyn SpamChecker>] {
         &self.spam_checkers
@@ -60,11 +52,6 @@ impl ModuleRegistry {
     /// See [`third_party_rules`].
     pub fn third_party_rules(&self) -> &[Arc<dyn ThirdPartyRule>] {
         &self.third_party_rules
-    }
-
-    /// See [`password_providers`].
-    pub fn password_providers(&self) -> &[Arc<dyn PasswordAuthProviderTrait>] {
-        &self.password_providers
     }
 }
 
@@ -469,12 +456,6 @@ impl ModuleService {
             ))
             .await;
         }
-    }
-
-    /// See [`register_password_provider`].
-    pub async fn register_password_provider(&self, provider: Arc<dyn PasswordAuthProviderTrait>) {
-        let mut registry = self.registry.write().await;
-        registry.register_password_provider(provider);
     }
 
     /// See [`get_spam_check_result`].

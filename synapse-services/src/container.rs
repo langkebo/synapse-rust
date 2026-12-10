@@ -399,10 +399,7 @@ impl ServiceContainer {
             config.server.macaroon_secret_key.as_deref(),
         )?;
 
-        // B-4: device-key purging is a late-bound dependency. Auth is assembled
-        // in the storage phase (before E2EE exists), so the purger is bound here
-        // onto the same `AuthService` the route layer holds — every device
-        // deletion path then drops the matching `device_keys` rows.
+        // B-4: 设备密钥清理器是晚绑定依赖（auth 先于 E2EE 装配），绑到路由层持有的同一实例。
         storage.auth_concrete.set_device_key_purger(Arc::new(e2ee.device_keys_service.clone()));
 
         // Admin — builds app_service_manager; no rooms/federation/core dependency
@@ -581,6 +578,9 @@ impl ServiceContainer {
             let cache_invalidation = cache.invalidation_manager().cloned();
             svc.with_quarantine_stream(quarantine_storage, cache_invalidation)
         });
+
+        // 账户有效期：`AccountValidityService` 在 admin 阶段装配，同样晚于 auth。
+        storage.auth_concrete.set_account_validity_service(admin.modules.account_validity_service.clone());
 
         Ok(DomainPhase { e2ee, rooms, admin, federation, sso, core, media_domain_service, event_broadcaster })
     }

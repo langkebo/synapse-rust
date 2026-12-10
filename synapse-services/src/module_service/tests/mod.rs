@@ -93,36 +93,6 @@ fn test_third_party_rule_output_blocked() {
     assert!(!output.is_allowed);
 }
 
-// ========== PasswordAuthContext tests ==========
-
-#[test]
-fn test_password_auth_context() {
-    let ctx = PasswordAuthContext {
-        user_id: "@alice:example.com".to_string(),
-        password: "secret".to_string(),
-        device_id: Some("DEV123".to_string()),
-        initial_device_display_name: Some("My Device".to_string()),
-    };
-    assert_eq!(ctx.user_id, "@alice:example.com");
-    assert_eq!(ctx.device_id, Some("DEV123".to_string()));
-}
-
-// ========== PasswordAuthOutput tests ==========
-
-#[test]
-fn test_password_auth_output_valid() {
-    let output = PasswordAuthOutput { valid: true, user_id: Some("@alice:example.com".to_string()) };
-    assert!(output.valid);
-    assert_eq!(output.user_id, Some("@alice:example.com".to_string()));
-}
-
-#[test]
-fn test_password_auth_output_invalid() {
-    let output = PasswordAuthOutput { valid: false, user_id: None };
-    assert!(!output.valid);
-    assert!(output.user_id.is_none());
-}
-
 // ========== ModuleRegistry tests ==========
 
 #[test]
@@ -130,7 +100,6 @@ fn test_module_registry_new() {
     let registry = ModuleRegistry::new();
     assert!(registry.spam_checkers().is_empty());
     assert!(registry.third_party_rules().is_empty());
-    assert!(registry.password_providers().is_empty());
 }
 
 #[test]

@@ -80,6 +80,20 @@ impl AuthService {
             }
         };
 
+        // 账户有效期（admin `create_validity` 写入的记录在这里生效）：
+        // `is_account_valid` 在**没有记录**时返回 true，因此普通账号不受影响；
+        // 记录存在且已过期/被置为无效时拒绝登录（403，与上游 account_validity
+        // 模块一致）。未回填校验器（测试 / 预装配构建）时跳过。
+        //
+        // 已知边界：`m.login.token` 与 `m.login.application_service` 在路由层
+        // 直接签发令牌，不经过本方法，因此这两条路径不做有效期校验。
+        if let Some(validity) = self.account_validity_service.get() {
+            if !validity.is_account_valid(&user.user_id).await? {
+                self.do_log_login_failure(username, "account_expired").await;
+                return Err(ApiError::forbidden("Account has expired".to_string()));
+            }
+        }
+
         if is_legacy_hash(&password_hash_owned) {
             if let Err(e) = self.migrate_password(&user.user_id, password).await {
                 ::tracing::warn!(

@@ -105,6 +105,11 @@ pub struct AuthService {
     /// services are assembled in the phase after auth; left unset in tests and
     /// pre-wiring builds, where deletion keeps its legacy behaviour.
     pub device_key_purger: Arc<std::sync::OnceLock<Arc<dyn synapse_e2ee::device_keys::DeviceKeyPurger>>>,
+    /// 账户有效期校验器。与 [`Self::device_key_purger`] 同一套晚绑定模式：
+    /// `AccountValidityService` 在 admin 阶段装配（晚于 auth），装配完成后由组合根
+    /// 回填到路由层持有的同一个 `AuthService` 上。未回填时（测试 / 预装配构建）
+    /// 不做有效期校验 —— 与"没有 `account_validity` 记录即视为有效"的语义一致。
+    pub account_validity_service: Arc<std::sync::OnceLock<Arc<crate::module_service::AccountValidityService>>>,
 }
 
 impl AuthService {
@@ -182,6 +187,7 @@ impl AuthService {
             mas_validator: None,
             audit_storage: None,
             device_key_purger: Arc::new(std::sync::OnceLock::new()),
+            account_validity_service: Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -210,6 +216,20 @@ impl AuthService {
                 target: "security_audit",
                 event = "device_key_purger_already_set",
                 "Device-key purger was already bound; keeping the existing one"
+            );
+        }
+    }
+
+    /// 回填账户有效期校验器（admin 阶段装配后由组合根调用）。
+    ///
+    /// 幂等：与 [`Self::set_device_key_purger`] 一致，第二次调用保留首个值并记 warn。
+    /// 未回填时登录路径跳过有效期校验（测试 / 预装配构建）。
+    pub fn set_account_validity_service(&self, service: Arc<crate::module_service::AccountValidityService>) {
+        if self.account_validity_service.set(service).is_err() {
+            ::tracing::warn!(
+                target: "security_audit",
+                event = "account_validity_service_already_set",
+                "Account validity service was already bound; keeping the existing one"
             );
         }
     }

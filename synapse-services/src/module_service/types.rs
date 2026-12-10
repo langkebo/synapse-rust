@@ -121,35 +121,3 @@ pub trait ThirdPartyRule: Send + Sync {
     /// See [`check`].
     async fn check(&self, context: &ThirdPartyRuleContext) -> Result<ThirdPartyRuleOutput, ApiError>;
 }
-
-/// The `PasswordAuthContext` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PasswordAuthContext {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `password` field.
-    pub password: String,
-    /// The `device_id` field.
-    pub device_id: Option<String>,
-    /// The `initial_device_display_name` field.
-    pub initial_device_display_name: Option<String>,
-}
-
-/// The `PasswordAuthOutput` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PasswordAuthOutput {
-    /// The `valid` field.
-    pub valid: bool,
-    /// The `user_id` field.
-    pub user_id: Option<String>,
-}
-
-/// The `PasswordAuthProviderTrait` trait.
-#[async_trait]
-pub trait PasswordAuthProviderTrait: Send + Sync {
-    /// See [`name`].
-    fn name(&self) -> &str;
-
-    /// See [`check`].
-    async fn check(&self, context: &PasswordAuthContext) -> Result<PasswordAuthOutput, ApiError>;
-}
