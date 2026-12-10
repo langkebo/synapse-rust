@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT krp.room_id\n            FROM key_rotation_pending krp\n            INNER JOIN room_memberships rm ON krp.room_id = rm.room_id\n            WHERE rm.user_id = $1\n              AND rm.membership = 'join'\n              AND krp.created_ts >= $2\n              AND NOT EXISTS (\n                  SELECT 1 FROM key_rotation_state krs\n                  WHERE krs.room_id = krp.room_id\n                    AND krs.user_id = $1\n                    AND krs.is_rotated = TRUE\n              )\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_rotation_pending",
+            "name": "room_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d239032b154339e5aa1cbced81db20729f69dec220da082d843dde0402807f9a"
+}

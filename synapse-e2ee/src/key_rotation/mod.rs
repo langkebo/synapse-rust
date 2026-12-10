@@ -32,6 +32,10 @@
 //! `service::tests::key_rotation_log_stays_user_device_scoped_not_server_scoped`
 //! (a text-level assertion on the baseline DDL — no database, no dynamic SQL).
 
+#[cfg(test)]
+mod db_tests;
+/// The `prune` module — `key_rotation_pending` 的定期回收（P2-2）。
+pub mod prune;
 /// The `service` module.
 pub mod service;
 

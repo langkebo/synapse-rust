@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM key_rotation_pending WHERE created_ts < $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1751d13fcf7b3370c0805ab45dbb95169c51e631cc0b20ea3b337e97a1033ff8"
+}

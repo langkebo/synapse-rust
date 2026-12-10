@@ -885,6 +885,7 @@ impl SynapseServer {
             let pruning_interval_secs =
                 if configured_pruning_secs > 0 { configured_pruning_secs } else { PRUNING_INTERVAL_SECS };
             let key_request_service = self.app_state.services.e2ee.key_request_service.clone();
+            let key_rotation_storage = self.app_state.services.core.key_rotation_storage.clone();
             tokio::spawn(async move {
                 let mut interval_timer = tokio::time::interval(Duration::from_secs(pruning_interval_secs));
                 interval_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -904,12 +905,10 @@ impl SynapseServer {
                             // Extended pruning for append-only tables.
                             prune_step!("to-device transactions", synapse_storage::pruning::prune_old_to_device_transactions(&pruning_pool));
 
-                            // PERF-01: the queue of a device that never came back
-                            // must not grow forever. `0` disables it.
+                            // PERF-01: `0` disables it.
                             prune_step!("to-device messages", synapse_storage::pruning::prune_old_to_device_messages(&pruning_pool, to_device_retention_days));
 
-                            // The worker bus is one row per room event in worker
-                            // deployments; prune it so it stays bounded.
+                            // The worker bus is one row per room event in worker deployments.
                             prune_step!("worker events", synapse_storage::pruning::prune_old_worker_events(&pruning_pool));
 
                             prune_step!("token blacklist", synapse_storage::pruning::prune_expired_token_blacklist(&pruning_pool));
@@ -924,6 +923,7 @@ impl SynapseServer {
                             prune_step!("module execution logs", synapse_storage::pruning::prune_old_module_execution_logs(&pruning_pool));
                             prune_step!("spam check results", synapse_storage::pruning::prune_old_spam_check_results(&pruning_pool));
                             prune_step!("e2ee key requests (7d)", key_request_service.cleanup_old_requests(7 * 24)); // P2-3：此前无任何清理路径
+                            prune_step!("key rotation pending", key_rotation_storage.prune_expired_pending()); // P2-2：只置位从不清除
                         }
                         _ = shutdown_rx7.recv() => {
                             ::tracing::info!("Database pruning task shutting down");

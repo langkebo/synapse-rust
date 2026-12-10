@@ -431,7 +431,7 @@ pub trait KeyRotationStorageApi: Send + Sync {
 #[derive(Clone)]
 /// The `KeyRotationStorage` type.
 pub struct KeyRotationStorage {
-    pool: Arc<sqlx::PgPool>,
+    pub(crate) pool: Arc<sqlx::PgPool>,
 }
 
 /// Implementation of [`KeyRotationStorage`] methods.
@@ -593,40 +593,6 @@ impl KeyRotationStorage {
             rotated_sessions: row.rotated_sessions,
             last_rotation: row.last_rotation,
         })
-    }
-
-    /// See [`get_rooms_needing_key_rotation`].
-    pub async fn get_rooms_needing_key_rotation(&self, user_id: &str) -> Result<Vec<String>, ApiError> {
-        let rows = sqlx::query_scalar!(
-            r"
-            SELECT DISTINCT krp.room_id
-            FROM key_rotation_pending krp
-            INNER JOIN room_memberships rm ON krp.room_id = rm.room_id
-            WHERE rm.user_id = $1
-              AND rm.membership = 'join'
-            ",
-            user_id
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(map_database!("get_rooms_needing_key_rotation"))?;
-
-        Ok(rows)
-    }
-
-    /// See [`clear_key_rotation_needed`].
-    pub async fn clear_key_rotation_needed(&self, room_id: &str) -> Result<(), ApiError> {
-        sqlx::query!(
-            r"
-            DELETE FROM key_rotation_pending WHERE room_id = $1
-            ",
-            room_id,
-        )
-        .execute(&*self.pool)
-        .await
-        .map_err(map_database!("clear_key_rotation_needed"))?;
-
-        Ok(())
     }
 
     /// Get the timestamp of the most recent rotation for a user.
