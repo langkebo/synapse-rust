@@ -114,6 +114,7 @@ pub(crate) async fn register(
     // P-037: Matrix spec allows servers to auto-generate a localpart when the
     // `username` field is omitted. Generate a random hex localpart that
     // satisfies the username validation regex (`^[a-z0-9._=\-]{1,255}$`).
+    let username_provided = username.is_some();
     let username = match username {
         Some(u) => u.to_string(),
         None => format!("auto{}", &uuid::Uuid::new_v4().as_simple().to_string()[..12]),
@@ -121,6 +122,16 @@ pub(crate) async fn register(
 
     ctx.validator.validate_username(&username)?;
     ctx.validator.validate_password(password)?;
+
+    // P1-1：令牌上的注册范围限制（`allowed_user_ids` / `allowed_email_domains`）此前
+    // 只在管理端存取与回显，注册流程从不校验 —— 配了等于没配。这里在建号前落实：
+    // 不命中直接拒绝，且 token 不会被消费（建号失败可重试）。
+    let registration_email = body.get("email").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    if let Some(token) = proof.token.as_deref() {
+        ctx.registration_token_service
+            .check_registration_allowed(token, &username, username_provided, registration_email)
+            .await?;
+    }
 
     let displayname = body.get("displayname").and_then(|v| v.as_str());
     let initial_device_display_name = body.get("initial_device_display_name").and_then(|v| v.as_str());
@@ -154,7 +165,7 @@ pub(crate) async fn register(
     if let Some(token) = proof.token {
         if let Err(err) = ctx
             .registration_token_service
-            .use_token(&token, &user_id, Some(&username), None, Some(&client_ip), user_agent)
+            .use_token(&token, &user_id, Some(&username), registration_email, Some(&client_ip), user_agent)
             .await
         {
             tracing::error!(user_id = %user_id, "注册成功但消费注册 token 失败: {err}");
