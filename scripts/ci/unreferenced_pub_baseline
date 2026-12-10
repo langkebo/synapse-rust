@@ -5,7 +5,6 @@
 # 退役条件与合并对象见守卫文件的模块文档。
 synapse-cache/src/invalidation.rs	stop
 synapse-cache/src/manager.rs	set_checked
-synapse-e2ee/src/key_rotation/service.rs	forward_keys_for_new_member
 synapse-e2ee/src/vodozemac_megolm.rs	get_session_key_for_user
 synapse-federation/src/key_rotation.rs	verify_with_key_rotation
 synapse-services/src/application_service/mod.rs	query_room_id

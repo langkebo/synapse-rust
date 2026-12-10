@@ -34,6 +34,8 @@
 
 #[cfg(test)]
 mod db_tests;
+/// The `forward` module — 新成员入房后转发历史 megolm 会话（P2-1）。
+pub mod forward;
 /// The `prune` module — `key_rotation_pending` 的定期回收（P2-2）。
 pub mod prune;
 /// The `service` module.

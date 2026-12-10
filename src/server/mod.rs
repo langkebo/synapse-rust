@@ -804,9 +804,8 @@ impl SynapseServer {
             // 这正是 fail-closed：不猜、不落合成设备号（§11.15.3）。
             //
             // 未配置时**不再单独打日志**：启动时的 security_audit 行
-            // （`server_holds_no_room_keys`, INFO，见本节上方的隐私事实上报）已经说明了
-            // 同一件事。原先这里额外打一条 WARN，把"默认配置的预期状态"写成了告警，
-            // 结果每次部署都印一遍（2026-10-31 问题清单 §1.3 的告警疲劳）。
+            // （`server_holds_no_room_keys`, INFO，见本节上方的隐私事实上报）已说明同一件事。
+            // 原先这里额外打一条 WARN，把"默认配置的预期状态"写成了告警，每次部署都印一遍。
             //
             // 只由维护节点跑（`run_global_maintenance`）⇒ 多进程部署下只有一个写入者，
             // 不会两个进程对同一房间重复轮换。
@@ -820,6 +819,7 @@ impl SynapseServer {
                     )
                     .await,
                 );
+                synapse_e2ee::key_rotation::forward::install(rotation_service.clone());
                 let shutdown = self.app_state.services.shutdown_token.clone();
                 tokio::spawn(async move {
                     let mut interval_timer = tokio::time::interval(Duration::from_secs(MEGOLM_ROTATION_INTERVAL_SECS));

@@ -260,6 +260,9 @@ impl MembershipService {
         // Enqueue the join event for matching application services.
         self.dispatch_appservice_event(&join_event).await;
 
+        // P2-1: 转发本房间历史 megolm 会话密钥（未配置服务端 megolm 时是空操作）。
+        synapse_e2ee::key_rotation::forward::forward_keys_for_new_member(room_id, user_id).await;
+
         // Best-effort: sign and broadcast the join event to federation peers.
         if let Err(e) = self.sign_and_broadcast_event(&join_event).await {
             ::tracing::warn!(
@@ -445,39 +448,18 @@ impl MembershipService {
     /// not silently skip the security-critical rotation path — we attempt
     /// key rotation regardless and log the warning.
     pub async fn trigger_key_rotation_on_leave(&self, room_id: &str, user_id: &str) {
-        if let Some(key_rotation_storage) = &self.key_rotation_storage {
-            // SECURITY: On error, still attempt key rotation (might be encrypted).
-            // A failed check should not skip key rotation for encrypted rooms.
-            let encryption_state = match self.get_state_events_by_type(room_id, "m.room.encryption").await {
-                Ok(events) => events,
-                Err(e) => {
-                    ::tracing::warn!(
-                        room_id = %room_id,
-                        user_id = %user_id,
-                        error = %e,
-                        "Failed to fetch encryption state for key rotation on leave"
-                    );
-                    // Proceed with key rotation attempt anyway (conservative)
-                    if let Err(e) = key_rotation_storage.mark_key_rotation_needed(room_id, user_id).await {
-                        ::tracing::warn!(
-                            room_id = %room_id,
-                            user_id = %user_id,
-                            error = %e,
-                            "Failed to mark key rotation needed after leave of encrypted room"
-                        );
-                    }
-                    return;
-                }
-            };
-            if !encryption_state.is_empty() {
-                if let Err(e) = key_rotation_storage.mark_key_rotation_needed(room_id, user_id).await {
-                    ::tracing::warn!(
-                        room_id = %room_id,
-                        user_id = %user_id,
-                        error = %e,
-                        "Failed to mark key rotation needed after leave of encrypted room"
-                    );
-                }
+        let Some(storage) = &self.key_rotation_storage else { return };
+        // SECURITY: 取不到 encryption state 时仍按「可能加密」处理 —— 检查失败不该跳过轮换。
+        let encrypted = match self.get_state_events_by_type(room_id, "m.room.encryption").await {
+            Ok(events) => !events.is_empty(),
+            Err(e) => {
+                ::tracing::warn!(room_id = %room_id, user_id = %user_id, error = %e, "Failed to fetch encryption state for key rotation on leave");
+                true
+            }
+        };
+        if encrypted {
+            if let Err(e) = storage.mark_key_rotation_needed(room_id, user_id).await {
+                ::tracing::warn!(room_id = %room_id, user_id = %user_id, error = %e, "Failed to mark key rotation needed after leave of encrypted room");
             }
         }
     }
