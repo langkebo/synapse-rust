@@ -740,12 +740,13 @@ impl FederationClient {
         }
     }
 
-    /// Signed federation request + metrics.
+    /// Signed federation request + metrics + access stats.
     ///
     /// This is the single choke point for outbound signed federation traffic
     /// (every `make_join` / `send_join` / `send_transaction` / `get_state` … call
-    /// funnels through it), so it is where `federation_requests_total` and
-    /// `federation_request_duration_ms` are observed.
+    /// funnels through it), so it is where the Prometheus federation counters are
+    /// observed and where the per-destination access statistics (auto-blacklist
+    /// input) are reported via [`synapse_common::federation_access`].
     ///
     /// `success` means "the remote answered with a 2xx". A remote 4xx/5xx and a
     /// transport failure both count as a failed exchange and land on
@@ -762,10 +763,9 @@ impl FederationClient {
         let started = std::time::Instant::now();
         let result = self.send_signed_request_inner(method, path, destination, body).await;
 
-        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
-            let ok = result.as_ref().is_ok_and(|response| response.status().is_success());
-            metrics.record_federation_request(started.elapsed().as_secs_f64() * 1000.0, ok);
-        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let ok = result.as_ref().is_ok_and(|response| response.status().is_success());
+        synapse_common::federation_access::observe_outbound_request(destination, elapsed_ms, ok);
 
         result
     }

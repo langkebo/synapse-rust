@@ -54,6 +54,8 @@ pub mod event_models;
 pub mod event_utils;
 /// Module `feature_flags`.
 pub mod feature_flags;
+/// Module `federation_access` —— 出站联邦请求的统一观测入口与业务层钩子。
+pub mod federation_access;
 /// Module `federation_test_keys`.
 ///
 /// 测试替身，不得进入默认构建产物（RD-08）：与 [`test_mocks`] 同一道门禁。

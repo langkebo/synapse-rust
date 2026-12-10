@@ -164,6 +164,30 @@ impl AdminServices {
             federation_blacklist_service.clone(),
         ));
 
+        // P3-1: 出站联邦请求统计接线。`FederationClient::send_signed_request` 是唯一
+        // 出站签名请求咽喉点，但它在 synapse-federation 里，不能反向依赖本 crate，
+        // 因此通过 synapse-common 的进程级钩子把每次结果送回这里，驱动
+        // `federation_access_stats` 与基于连续失败阈值的自动拉黑 —— STO-23 建了表、
+        // 建了 `enable_auto_blacklist` / `auto_blacklist_threshold` /
+        // `auto_blacklist_window_minutes` 三个配置键，但此前没有任何写入方。
+        //
+        // 钩子内 `spawn` 到当前 runtime：统计写库绝不能同步阻塞联邦请求路径。
+        {
+            let access_recorder = federation_blacklist_service.clone();
+            let handle = tokio::runtime::Handle::current();
+            synapse_common::federation_access::install_federation_access_hook(Arc::new(
+                move |server_name: &str, success: bool, response_time_ms: Option<f64>| {
+                    let service = access_recorder.clone();
+                    let server_name = server_name.to_string();
+                    handle.spawn(async move {
+                        if let Err(error) = service.record_access(&server_name, success, response_time_ms).await {
+                            ::tracing::debug!(server = %server_name, %error, "记录联邦访问统计失败");
+                        }
+                    });
+                },
+            ));
+        }
+
         let push_notification_storage: Arc<synapse_storage::push_notification::PushNotificationStorage> =
             Arc::new(synapse_storage::push_notification::PushNotificationStorage::new(pool));
         let account_data_storage_for_push = Arc::new(synapse_storage::account_data::AccountDataStorage::new(pool));
