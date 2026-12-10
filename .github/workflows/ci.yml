@@ -756,61 +756,6 @@ jobs:
         if: matrix.features-args == '--all-features'
         run: cargo test --doc --locked --workspace
 
-      # ── 测试作用域：必须 --workspace ──────────────────────────────────────
-      # 此前这里是裸 `--lib`，**没有 --workspace**，因此只测根包（687 个），
-      # synapse-common / synapse-storage / synapse-services / synapse-e2ee 等
-      # crate 的 lib 测试（合计 6118+ 个）在 CI 中从未编译、从未运行 ——
-      # 而这几个 crate 正是业务逻辑与持久化所在层。守卫
-      # `tests/unit/ci_test_scope_tests.rs` 锁住这一点。
-      #
-      # 2026-09-14：移除了 `-E 'not test(/^media::tests::/)'` 排除。
-      # media::tests 的 3 个确定性失败已随 §4 修复（改用共享隔离池
-      # `prepare_isolated_test_pool`，从 v11 baseline 克隆完整 schema，
-      # 不再自建部分 schema + 回退 public）。此前连跑 4 次出现
-      # 0 / 1 / 3 / 3 个失败且失败集漂移，现本地实测 13/13 全绿、
-      # 并发 --test-threads 4 连跑 3 次稳定。豁免守卫
-      # `scripts/ci/check_media_exemption_still_needed.sh` 已随之删除。
-      - name: Run library unit tests (--workspace --lib)
-        if: matrix.features-args == '--all-features'
-        env:
-          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
-          TEST_DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
-          TEST_DB_TEMPLATE_SCHEMA: test_template_ci
-          REDIS_URL: redis://localhost:6379
-          RUST_BACKTRACE: 1
-          RUST_LOG: info
-          # `synapse-e2ee::vodozemac_interop_tests` 里的 `skip_message()` 在 `CI` 下
-          # **故意 fail-closed**：缺少 `E2EE_INTEROP=1` 时 panic，而不是静默跳过
-          # （sweep A1 残留；否则 lib 门禁会以"零断言"报绿）。这个模块属于
-          # `synapse-e2ee` 的 lib test，所以 `--all-features` 的 lib 步骤必然会执行它；
-          # 不给这个变量时 main 上实测 2 例失败（run 35494141979：
-          # `ed25519_sign_verify` / `megolm_ciphertext_wire_roundtrip`）。
-          # `e2ee-interop.yml` 的 vodozemac job 早就这么设；两处跑同一批本地向量
-          # （毫秒级），但只有这里能覆盖"lib 门禁里的静默跳过"。
-          E2EE_INTEROP: '1'
-        # ⚠️ 本步骤（以及其它 nextest 步骤）**不设 `NEXTEST_RETRIES`**。
-        # 它曾在 6 个步骤里设为 2，把偶发失败重跑成"绿"：main 上那 11 个
-        # `out of shared memory` 克隆失败就是这样被掩盖了两轮（§14.13），
-        # 而 flake 本身从未被修。收回重试后，flaky 会立刻显形 —— 这是有意的，
-        # 处理方式是**修根因或给它专用车道**，不是把重试加回来。
-        #
-        # `-E 'not test(/friend_room_service::tests::bench_friend_list_/)'`：
-        # 这三个用例用**绝对毫秒阈值**（P99 < 100ms / 端到端 < 20ms）断言共享库上的延迟，
-        # 必须独占机器；它们由下方 "Run latency benchmarks serially" 车道
-        # 以 `--test-threads 1` 真跑（`#[serial]` 在 nextest 下**不生效**：
-        # serial_test 未开 file_locks，每个测试一个进程 ⇒ 进程内互斥形同虚设）。
-        #
-        # `--test-threads 2`（而非其它步骤的 4）是数据库容量约束，不是提速旋钮：
-        # 每个 DB 用例都会克隆 `TEST_DB_TEMPLATE_SCHEMA` 建独立 schema，4 路并发
-        # 同时克隆会打爆 PG 的锁表，报 `out of shared memory /
-        # max_locks_per_transaction`。实测 run 48013065821：33 次该错误，且两个
-        # toolchain 各自失败的用例不同（`admin_federation::db_tests::…` 与
-        # `account_data::db_tests::…`）—— 随机而非确定性，正是锁表被打满的特征。
-        # 本步骤不设 `NEXTEST_RETRIES`（见上），所以这里只能降并发，不能靠重跑掩盖。
-        run: >-
-          cargo nextest run --workspace --lib --all-features --locked --test-threads 2
-          -E 'not test(/friend_room_service::tests::bench_friend_list_/)'
-
       # 绝对延迟断言车道：`--test-threads 1` 是本仓库唯一能真正串行 nextest
       # 测试的方式（每个测试一个进程）。用 `require_tests_ran.sh` 包一层，
       # 保证"过滤器不再匹配任何用例"时这步会失败，而不是空转报绿。
@@ -944,6 +889,141 @@ jobs:
       # condition ensures cleanup runs even if prior steps fail.
       - name: Cleanup accumulated test schemas (§9)
         if: always() && matrix.features-args == '--all-features'
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DB_TEMPLATE_SCHEMA: test_template_ci
+        run: bash scripts/cleanup_test_schemas.sh --apply
+
+  # ──────────────────────────────────────────────────────────────
+  # Lib 测试分片（P5：原 `Test & Lint` 的 --workspace --lib 单步骤约 48 min）
+  #
+  # 那个步骤在带缓存的 runner 上仍要约 48 分钟（6118+ 个 lib 用例；
+  # `--test-threads 2` 是 PG 锁表容量上限，不是可调旋钮），是整条流水线的
+  # 墙钟瓶颈。这里把它从 `Test & Lint` 摘出来，按 nextest 分区并行：
+  # `--partition count:<shard>/4` 按用例数均分，1..4 恰好覆盖全集且互不重叠
+  # （顺序是 index/total：`count:2/3` 是"3 片里的第 2 片"，见
+  # `cargo nextest run --help`）。两个 toolchain 原本各自完整跑一遍，这里都分片。
+  #
+  # 作用域/稳定性约束原样保留（都是踩过坑的结论）：
+  #   * 必须 `--workspace`：裸 `--lib` 只测根包（687 个），synapse-common /
+  #     synapse-storage / synapse-services / synapse-e2ee 的 6118+ 个 lib 用例
+  #     会整批漏跑（守卫 `tests/unit/ci_test_scope_tests.rs`）。
+  #   * 不设 `NEXTEST_RETRIES`：曾在 6 个步骤里设为 2，把 main 上 11 个
+  #     `out of shared memory` 克隆失败重跑成"绿"（§14.13），flake 本身从未修。
+  #   * 排除绝对延迟断言用例：`friend_room_service::tests::bench_friend_list_`
+  #     用 P99 < 100ms 之类的绝对阈值，必须独占机器，由 `Test & Lint` 里的
+  #     "Run latency benchmarks serially" 车道以 `--test-threads 1` 真跑。
+  #   * `--test-threads 2`：每个 DB 用例都克隆 template schema，4 路并发会打爆
+  #     PG 锁表（run 48013065821：33 次 out of shared memory，两 toolchain 的
+  #     失败用例还不同 ⇒ 随机而非确定性）。
+  #   * `E2EE_INTEROP=1`：`synapse-e2ee::vodozemac_interop_tests::skip_message()`
+  #     在 `CI` 下 fail-closed，缺它会 panic（run 35494141979 的 2 例失败）。
+  #
+  # 每片都由 `require_tests_ran.sh` 包裹（注入 `--no-tests=fail`）：某片因过滤器/
+  # 分区漂移拿到 0 个用例时必须判红，而不是空转报绿。分片数 / 作业名 / partition
+  # 总数三者的一致性由 `tests/unit/ci_test_scope_tests.rs::lib_shards_cover_the_suite_exactly_once`
+  # 锁住（`--partition` 只保证 1..total 覆盖全集；矩阵少跑一片仍然全绿）。
+  # ──────────────────────────────────────────────────────────────
+  test-lib:
+    name: Lib Tests (${{ matrix.rust-toolchain }}, shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        rust-toolchain: [stable, 1.100.1]
+        shard: [1, 2, 3, 4]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: synapse
+          POSTGRES_PASSWORD: synapse
+          POSTGRES_DB: synapse
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=512m
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain (${{ matrix.rust-toolchain }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ matrix.rust-toolchain }}
+
+      # 与 `Test & Lint` 的 --all-features 腿共用同一个缓存 key：那个作业仍要为
+      # 延迟车道编译 --all-features 的 lib 测试二进制，分片作业从这里拿到几乎
+      # 完整的 target/，避免 8 个作业各冷编译一遍。
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.rust-toolchain }}-all-features
+
+      # 与 `Test & Lint` 同因：synapse-web 的 build script 会下载 swagger-ui zip，
+      # 无预缓存时可能被 GitHub 403 限流。
+      - name: Pre-cache swagger-ui zip
+        run: bash scripts/precache-swagger-ui.sh
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Seed test schemas (public + template)
+        env:
+          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+        run: bash scripts/ci/prepare_test_db.sh
+
+      - name: Run library unit tests (--workspace --lib, shard ${{ matrix.shard }}/4)
+        env:
+          DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
+          TEST_DB_TEMPLATE_SCHEMA: test_template_ci
+          REDIS_URL: redis://localhost:6379
+          RUST_BACKTRACE: 1
+          RUST_LOG: info
+          E2EE_INTEROP: '1'
+          NEXTEST_PARTITION: ${{ matrix.shard }}/4
+        run: >-
+          bash scripts/ci/require_tests_ran.sh cargo nextest run --workspace --lib --all-features --locked --test-threads 2
+          -E 'not test(/friend_room_service::tests::bench_friend_list_/)'
+          --partition "count:${NEXTEST_PARTITION:?NEXTEST_PARTITION must be set to <index>/<total>}"
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lib-test-logs-${{ matrix.rust-toolchain }}-shard-${{ matrix.shard }}-${{ github.run_id }}
+          path: |
+            target/nextest/default-*/
+            target/test-results.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Cleanup accumulated test schemas (§9)
+        if: always()
         continue-on-error: true
         env:
           DATABASE_URL: postgresql://synapse:synapse@localhost:5432/synapse_test
@@ -2057,7 +2137,7 @@ jobs:
     # 维度编译的地方（`--all-features` 覆盖不到"单开的 feature 能不能编过"），
     # 后者产出契约链的 client.yaml / route-table.json。两个都不在表里时，
     # 它们红了也只会显示成一个不属于任何门禁的孤立红点。
-    needs: [changes, repo-sanity, openapi-artifact, feature-matrix, test, integration-test, security-audit, build, coverage, pr-coverage, pr-slow-smoke, pr-benchmark-gate]
+    needs: [changes, repo-sanity, openapi-artifact, feature-matrix, test, test-lib, integration-test, security-audit, build, coverage, pr-coverage, pr-slow-smoke, pr-benchmark-gate]
     steps:
       # 这个 job 的用途不是"再判一次红"（红由各门禁自己报），而是把
       # 「一整个 run 只有一个失败结论」拆成**逐门禁结论表**：谁红了、红在哪个 step、
@@ -2167,6 +2247,7 @@ jobs:
           NON_DOCS: ${{ needs.changes.outputs.non-docs }}
           FORCED_SLOW_TIER: ${{ github.event.inputs.run_slow_tier }}
           TEST_RESULT: ${{ needs.test.result }}
+          LIB_TEST_RESULT: ${{ needs.test-lib.result }}
           INTEGRATION_RESULT: ${{ needs.integration-test.result }}
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           PR_COVERAGE_RESULT: ${{ needs.pr-coverage.result }}
@@ -2194,6 +2275,13 @@ jobs:
 
           if [ "$TEST_RESULT" != "success" ] && [ "$TEST_RESULT" != "failure" ]; then
             echo "::error::fast tier did not execute (Test & Lint result='$TEST_RESULT') — an empty run must not look like a verification"
+            exit 1
+          fi
+
+          # lib 分片（P5）已从 `Test & Lint` 拆成独立矩阵作业，结论不再体现在
+          # `TEST_RESULT` 里。同样按"必须真的执行"判：8 个分片全部跑过才算验证。
+          if [ "$LIB_TEST_RESULT" != "success" ] && [ "$LIB_TEST_RESULT" != "failure" ]; then
+            echo "::error::lib test shards did not execute (Lib Tests result='$LIB_TEST_RESULT') — an empty run must not look like a verification"
             exit 1
           fi
 

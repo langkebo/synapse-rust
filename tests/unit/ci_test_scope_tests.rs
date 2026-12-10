@@ -1749,3 +1749,157 @@ fn e2e_scripts_use_a_jwt_secret_of_at_least_32_chars() {
         assert!(seen > 0, "{rel}: 未找到 `SECRET_KEY=` 赋值，守卫前提失效");
     }
 }
+
+// ── P5：lib 全量车道必须分片，且分片必须覆盖全集 ─────────────────────────────
+//
+// `--workspace --lib` 单步骤在带缓存的 runner 上仍要约 48 分钟（6118+ 个 lib
+// 用例；`--test-threads 2` 是 PG 锁表容量上限，不是可调旋钮），是整条流水线的
+// 墙钟瓶颈。P5 把它从 `Test & Lint` 摘成 `test-lib` 矩阵作业，用 nextest 分区并行。
+//
+// nextest 分区自身**只保证** `count:1/N .. count:N/N` 合起来覆盖全集，它不保证
+// 矩阵真的把 1..N 每一片都跑了一遍：矩阵写成 `shard: [1, 2, 3]` 而命令仍写
+// `count:<shard>/4` 时，第 4 片的用例**没有人执行**，8 个作业却全绿。这条守卫把
+// "分片矩阵 / 作业名 / `NEXTEST_PARTITION` 总数 / `ci-summary` 的结论读取" 四者
+// 锁在一起，并禁止把未分片的 `--workspace --lib` 全量车道加回来。
+//
+// **红证明**：把 `shard: [1, 2, 3, 4]` 改成 3 项 → FAILED；删掉命令里的
+// `--partition "count:..."` → FAILED。
+#[test]
+fn lib_shards_cover_the_suite_exactly_once() {
+    let ci = fs::read_to_string(repo_root().join(".github/workflows/ci.yml")).expect("read ci.yml");
+    let block = job_block(&ci, "test-lib");
+
+    // ① 分片矩阵必须恰为 1..=N：缺一片 ⇒ 那片用例无人执行，其余作业全绿。
+    let shard_line = block
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("shard: ["))
+        .unwrap_or_else(|| panic!("`test-lib` 必须有内联 `shard: [..]` 矩阵；实际块：\n{block}"));
+    let shards = parse_yaml_int_list(shard_line);
+    let total = shards.len();
+    let expected: Vec<i64> = (1..=total as i64).collect();
+    assert_eq!(
+        shards, expected,
+        "`test-lib` 的 shard 矩阵必须恰为 1..={total}（实际 {shards:?}）：\
+         `--partition` 只保证 1..total 覆盖全集，矩阵少一片就等于那片用例从不执行，\
+         而其余作业仍然全绿。"
+    );
+    assert!(total >= 2, "lib 分片的意义是并行；只有 {total} 片时请退回单步骤，而不是保留一个 1/1 的矩阵");
+
+    // ② 作业名与 partition 总数必须与矩阵长度一致（否则日志会把"第 4 片"标成 3/4）。
+    let total_suffix = format!("/{total}");
+    let job_name = block
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("name: Lib Tests"))
+        .unwrap_or_else(|| panic!("`test-lib` 的作业名应为 `name: Lib Tests (...)`；实际块：\n{block}"));
+    assert!(
+        job_name.contains(&format!("shard ${{{{ matrix.shard }}}}{total_suffix}")),
+        "`test-lib` 的作业名必须含 `shard ${{{{ matrix.shard }}}}{total_suffix}`，实际：{job_name}"
+    );
+    assert!(
+        block.contains(&format!("NEXTEST_PARTITION: ${{{{ matrix.shard }}}}{total_suffix}")),
+        "`test-lib` 必须把 `NEXTEST_PARTITION: ${{{{ matrix.shard }}}}{total_suffix}` 传进测试步骤"
+    );
+
+    // ③ 命令必须真的消费该变量，且被 `require_tests_ran.sh` 包裹（空分片判红）。
+    assert!(
+        block.contains("--partition \"count:${NEXTEST_PARTITION:"),
+        "`test-lib` 的 nextest 命令必须带 `--partition \"count:${{NEXTEST_PARTITION:?...}}\"`；\
+         没有它，8 个作业各自跑一遍全集 —— 慢 4 倍且不是分片"
+    );
+    assert!(
+        block.contains("require_tests_ran.sh cargo nextest run"),
+        "`test-lib` 必须用 `require_tests_ran.sh` 包裹（注入 `--no-tests=fail`）：\
+         某片因过滤/分区漂移拿到 0 个用例时必须判红"
+    );
+    assert!(
+        block.contains("--workspace") && block.contains("--lib"),
+        "`test-lib` 命令必须同时带 `--workspace --lib`（裸 `--lib` 只测根包）"
+    );
+
+    // ④ `ci-summary` 必须把分片作业的结论当成"必须真的跑过"的门禁。
+    let summary = job_block(&ci, "ci-summary");
+    let needs = summary
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("needs: ["))
+        .unwrap_or_else(|| panic!("`ci-summary` 必须有内联 `needs: [..]`"));
+    assert!(
+        needs.contains("test-lib"),
+        "`ci-summary.needs` 必须包含 `test-lib`，否则 8 个分片作业红了/被 skip 也不会出现在结论表里：{needs}"
+    );
+    assert!(
+        summary.contains("LIB_TEST_RESULT: ${{ needs.test-lib.result }}"),
+        "`ci-summary` 的哨兵必须读取 `needs.test-lib.result`"
+    );
+    assert!(
+        summary.contains("if [ \"$LIB_TEST_RESULT\" != \"success\" ] && [ \"$LIB_TEST_RESULT\" != \"failure\" ]; then"),
+        "`ci-summary` 哨兵必须按\"success/failure 之外一律判红\"检查 `LIB_TEST_RESULT`\
+         （skipped/cancelled/空都不算验证）"
+    );
+
+    // ⑤ 旧的未分片全量 lib 车道必须已从 `Test & Lint` 移除：该 job 里唯一允许的
+    //    workspace 级 `--lib` 调用是串行延迟车道（`--test-threads 1`，独占机器跑
+    //    绝对延迟断言，本身就不该分片）。重加一条全量车道 = 慢 4 倍。
+    //    单 crate 的 `-p <crate> --lib` 步骤（如 synapse-web）不是全量车道，不受此限。
+    let test_job = job_block(&ci, "test");
+    let stray: Vec<&str> = test_job
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| line.contains("cargo nextest run") && line.contains("--workspace") && line.contains("--lib"))
+        .filter(|line| !line.contains("--test-threads 1"))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "`Test & Lint` 里仍有未分片的 lib 全量车道：\n{}\n\
+         全量 lib 车道必须只存在于 `test-lib`（`--partition`，P5）。",
+        stray.join("\n")
+    );
+}
+
+/// 取 ci.yml 中某个 job 的原文块（从 `  <job>:` 到下一个 job 头之前）。
+///
+/// 不用 `rest[1..].find("\n  [a-z]")` 那种写法 —— 那是 `&str` 字面量匹配，
+/// 永远不会命中（本文件里既有守卫正好踩过这个坑）。
+fn job_block<'a>(ci: &'a str, job: &str) -> &'a str {
+    let header = format!("\n  {job}:\n");
+    let start = ci.find(&header).unwrap_or_else(|| panic!("ci.yml 中找不到 job `{job}`")) + 1;
+    let rest = &ci[start..];
+    let mut end = rest.len();
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        if offset > 0 && is_job_header_line(line) {
+            end = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    &rest[..end]
+}
+
+/// YAML 顶层 job 头：两空格缩进 + 小写字母开头的标识符 + 冒号结尾。
+fn is_job_header_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("  ") else { return false };
+    if rest.starts_with(' ') || rest.starts_with('#') || rest.starts_with('\n') {
+        return false;
+    }
+    let Some(name) = rest.trim_end().strip_suffix(':') else { return false };
+    !name.is_empty()
+        && name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// 解析 `key: [1, 2, 3]` 形态的内联整数列表。
+fn parse_yaml_int_list(line: &str) -> Vec<i64> {
+    let inner = line
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(items, _)| items)
+        .unwrap_or_else(|| panic!("不是 YAML 内联列表：{line}"));
+    inner
+        .split(',')
+        .map(|item| item.trim().parse::<i64>().unwrap_or_else(|_| panic!("列表元素不是整数：{item:?}（{line}）")))
+        .collect()
+}

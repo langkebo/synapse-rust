@@ -238,8 +238,14 @@ run_rust_checks() {
         log "cargo-nextest is required (CI runs these batches with nextest): cargo install cargo-nextest --locked"
         exit 1
     fi
+    # P5：`ci.yml` 已把这条批次拆成 `test-lib` 矩阵作业，用 nextest 的
+    # `--partition count:<shard>/4` 分片（1..4 覆盖全集）。本地入口不分片
+    # （1/1 = 全集），但**命令文本与 ci.yml 逐字一致**，由
+    # `tests/unit/ci_test_scope_tests.rs::ci_backend_validation_runs_the_ci_batches_verbatim` 校验。
+    export NEXTEST_PARTITION=1/1
     cargo nextest run --workspace --lib --all-features --locked --test-threads 2 \
-        -E 'not test(/friend_room_service::tests::bench_friend_list_/)'
+        -E 'not test(/friend_room_service::tests::bench_friend_list_/)' \
+        --partition "count:${NEXTEST_PARTITION:?NEXTEST_PARTITION must be set to <index>/<total>}"
     # `--features test-utils,burn-after-read,server-notifications`：后两个 feature 是
     # W8/TEST-06 加进来的 —— 它们是**整文件门控**的测试文件
     # （`tests/unit/burn_after_read_route_tests.rs` / `tests/unit/server_notification_service_tests.rs`）

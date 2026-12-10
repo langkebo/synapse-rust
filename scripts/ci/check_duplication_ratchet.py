@@ -19,7 +19,12 @@
 - **快照**：`git archive HEAD` 解包到临时目录再扫 —— 等价于 CI 的干净 checkout。
   直接扫工作区会让同一提交在不同人的机器上得到不同数字（工作区里常有别人未提交的
   在途重构；2026-12-04 的文档度量门禁就是被这件事顶红的）。
-- **参数**：`--format rust --min-tokens 50 --min-lines 5`。
+- **参数**：`--format rust --min-tokens 50 --min-lines 5`，外加显式
+  `--max-lines 100000 --max-size 10mb`。后两个不是"放松"：jscpd 的默认值
+  （`--max-lines 1000 --max-size 100kb`）会**静默跳过**超限文件，导致口径不完整。
+  2026-12 拆分 8 个超大文件时，这些文件从"被跳过"变为"被统计"，`percentage`
+  从 4.66 跳到 4.98 —— 但用全量口径复测，拆分前 5.50%、拆分后 5.49%，**重复
+  根本没变**。显式抬高上限让扫描覆盖 100% 的源码，口径才与文件切分无关、可比较。
 - **范围**：workspace 的八个成员 crate + 根 `src`（§18.1 的 `<crates> src`）。
 - **指标**：`jscpd-report.json` 的 `statistics.total.percentage`，量化到两位小数。
   两位小数在 54 万行量级上约 55 行，足够识别一次真实的复制粘贴批。
@@ -63,6 +68,10 @@ SCOPES = (
 # 与规则 §18.2 的判定阈值一致；改这里等于改口径，必须同时改 §18 与基线。
 MIN_TOKENS = "50"
 MIN_LINES = "5"
+# 显式抬高文件大小上限，避免 jscpd 默认（1000 行 / 100kb）静默跳过超限文件，
+# 使口径覆盖 100% 源码、不随文件切分而变动（见上方"统计口径"注释）。
+MAX_LINES = "100000"
+MAX_SIZE = "10mb"
 
 BASELINE_KEY = "RUST_PERCENTAGE"
 BLAST_RADIUS = Decimal("0.01")
@@ -118,6 +127,10 @@ def measure() -> tuple[Decimal, int, int]:
                 MIN_TOKENS,
                 "--min-lines",
                 MIN_LINES,
+                "--max-lines",
+                MAX_LINES,
+                "--max-size",
+                MAX_SIZE,
                 "--silent",
                 "--reporters",
                 "json",
@@ -161,6 +174,7 @@ def write_baseline(value: Decimal, clones: int, duplicated_lines: int) -> None:
         "# jscpd Rust 克隆占比（规则 §18）。只许下降：\n"
         "#   python3 scripts/ci/check_duplication_ratchet.py --update\n"
         "# 口径：git archive HEAD 快照 + --format rust --min-tokens 50 --min-lines 5，\n"
+        "#       显式 --max-lines 100000 --max-size 10mb（扫描 100% 源码，不跳过大文件），\n"
         "#       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。\n"
         f"{BASELINE_KEY}={value}\n"
         f"# 复核上下文（不参与判据）：clones={clones} duplicated_lines={duplicated_lines}\n",

@@ -1,7 +1,7 @@
 # synapse-rust 项目规则
 
-> 版本: v2.6.0
-> 更新日期: 2026-12-03
+> 版本: v2.7.0
+> 更新日期: 2026-12-10
 > 本规则基于项目实际实现，结合 PostgreSQL 最佳实践、数据模型规范和字段标准制定。
 
 ---
@@ -766,14 +766,16 @@ cargo audit
 |------|------|-----------|----------|
 | 编辑器实时 | VSCode **Deslop** 扩展 | 侧栏重复簇列表 + 并排 Diff | 日常发现复制粘贴 |
 | 局部 Lint | Clippy | `SQLX_OFFLINE=true cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings -W clippy::nursery` | 关注 `similar_names` / `redundant_clone` / `redundant_field_names` |
-| 全仓文本克隆 | **jscpd** | `jscpd --format rust --min-tokens 50 --min-lines 5 --ignore "**/target/**,**/vendor/**,**/.sqlx/**" --reporters json --output /tmp/jscpd-report <crates> src` | 重构前/季度审计，产出 `jscpd-report.json` |
+| 全仓文本克隆 | **jscpd** | `jscpd --format rust --min-tokens 50 --min-lines 5 --max-lines 100000 --max-size 10mb --ignore "**/target/**,**/vendor/**,**/.sqlx/**" --reporters json --output /tmp/jscpd-report <crates> src` | 重构前/季度审计，产出 `jscpd-report.json` |
 | 语义克隆 | similarity-rs（若环境提供） | `similarity-rs . --threshold 0.85 --min-lines 5 [--experimental-types] [--print]` | Type-4 克隆（改名/微调结构） |
 | 宏展开比对 | cargo-expand | `cargo expand -p <crate> <module>` | 宏/泛型掩盖的重复 |
 | 依赖去重 | 既有脚本 | `python3 scripts/ci/check_duplicate_deps_ratchet.py` | `Cargo.toml` 依赖重复棘轮（勿手改 baseline） |
 
 ### 18.2 判定阈值
 
-- **jscpd**：`min-tokens=50`、`min-lines=5`；全仓 `percentage` 作为棘轮指标，**只许下降**。
+- **jscpd**：`min-tokens=50`、`min-lines=5`，外加显式 `--max-lines 100000 --max-size 10mb`；全仓 `percentage` 作为棘轮指标，**只许下降**。
+  - 抬高 `max-lines`/`max-size` 不是放松：jscpd 默认（`1000` 行 / `100kb`）会**静默跳过**超限文件，口径只覆盖部分源码。2026-12 拆分 8 个超大文件后，这些文件从"被跳过"变为"被统计"，`percentage` 从 4.66 跳到 4.98 —— 但全量口径复测拆分前 5.50%、拆分后 5.49%，**重复并未增加**。显式抬高上限使口径覆盖 100% 源码、不随文件切分漂移。
+  - 棘轮实现见 `scripts/ci/check_duplication_ratchet.py`（`git archive HEAD` 快照 + 上述参数，基线 `scripts/ci/duplication_baseline`）。
 - **similarity-rs**：`threshold=0.85`；`--experimental-types` 仅用于 `struct`/`enum` 字段级对比。
 - **Clippy**：`clippy::nursery` 先观察，稳定后逐条提升为 `deny`，不一次性全开。
 
@@ -820,3 +822,4 @@ cargo audit
 | 2.5.1 | 2026-10-06 | DOC-09 连带修复：§16「遗留问题审计」指向更新为当前权威 `docs/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md`（原 `LEGACY_ISSUES_REPORT_20261004.md` 已归档至 `docs/archive/audit/`），消除本地守卫 `workspace_rules_reference_paths_exist` 的失效引用 |
 | 2.5.2 | 2026-10-28 | 发布 v6.3.0：§1.1「当前版本」同步为 v6.3.0（唯一版本源仍是 `Cargo.toml` 的 `[workspace.package].version`） |
 | 2.6.0 | 2026-12-03 | 新增第十八节"重复代码治理"：工具链与阈值（Deslop/clippy/jscpd/similarity-rs/cargo-expand）、CI 接入、Rust 特有盲区、workspace 依赖去重、已知豁免；版本历史顺延为第十九节 |
+| 2.7.0 | 2026-12-10 | §18 修复 jscpd 口径：显式 `--max-lines 100000 --max-size 10mb`，避免默认值静默跳过超限文件导致口径不完整（拆分大文件后重复率 4.66→4.98 的假象根因）；同步 `check_duplication_ratchet.py` 与基线 |
