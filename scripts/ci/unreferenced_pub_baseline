@@ -3,8 +3,6 @@
 # 这里列出的都是「实现存在、全仓没有任何调用方」的缺口（GAP），等逐项取舍：
 # 补上调用方，或连实现一起删除——两种做法都要删掉对应行（基线里的过期行同样让门禁失败）。
 # 退役条件与合并对象见守卫文件的模块文档。
-synapse-cache/src/invalidation.rs	stop
-synapse-cache/src/manager.rs	set_checked
 synapse-e2ee/src/vodozemac_megolm.rs	get_session_key_for_user
 synapse-federation/src/key_rotation.rs	verify_with_key_rotation
 synapse-services/src/beacon_service.rs	delete_beacon

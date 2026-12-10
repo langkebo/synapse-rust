@@ -803,9 +803,8 @@ impl SynapseServer {
             // `server.megolm_device_id` 未配置即视为"本部署不持有服务端 megolm 会话"。
             // 这正是 fail-closed：不猜、不落合成设备号（§11.15.3）。
             //
-            // 未配置时**不再单独打日志**：启动时的 security_audit 行
-            // （`server_holds_no_room_keys`, INFO，见本节上方的隐私事实上报）已说明同一件事。
-            // 原先这里额外打一条 WARN，把"默认配置的预期状态"写成了告警，每次部署都印一遍。
+            // 未配置时**不再单独打日志**：启动时的 security_audit 行（`server_holds_no_room_keys`，INFO）
+            // 已说明同一件事。原先这里额外打一条 WARN，把"默认配置的预期状态"写成告警，每次部署都印一遍。
             //
             // 只由维护节点跑（`run_global_maintenance`）⇒ 多进程部署下只有一个写入者，
             // 不会两个进程对同一房间重复轮换。
@@ -1128,6 +1127,11 @@ impl SynapseServer {
         // rolling updates indefinitely.
         let configured_drain_secs = self.app_state.services.core.config.server.drain_timeout_secs;
         Self::await_listeners_drained(client_rx, fed_rx, prom_rx, configured_drain_secs).await;
+        if let Some(subscriber) =
+            self.app_state.services.core.cache.invalidation_manager().and_then(|manager| manager.subscriber())
+        {
+            subscriber.stop(); // P3-1: 停掉缓存失效订阅器（`stop()` 此前零调用，退出阶段仍在重连）
+        }
         ::tracing::info!("Servers shutdown complete");
 
         self.log_worker_exit_summary();
@@ -1186,13 +1190,9 @@ impl SynapseServer {
         ::tracing::info!("[启动阶段 4/4] Media storage: {}", self.media_path.display());
     }
 
-    /// Wait for the client, federation, and prometheus listeners to report
-    /// graceful drain completion, with a hard timeout cap. Extracted from
-    /// `run()` so the drain logic is independently testable and reviewable.
-    ///
+    /// Wait for the client, federation, and prometheus listeners to report graceful drain
+    /// completion, with a hard timeout cap (long-polling `/sync` must not block rolling updates).
     /// `configured_drain_secs == 0` falls back to the default `DRAIN_TIMEOUT_SECS`.
-    /// Long-polling endpoints (e.g. /sync with 90s+ timeout) must not be allowed
-    /// to block rolling updates indefinitely; the cap is the safety net.
     async fn await_listeners_drained(
         client_rx: tokio::sync::oneshot::Receiver<()>,
         fed_rx: tokio::sync::oneshot::Receiver<()>,

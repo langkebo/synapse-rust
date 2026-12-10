@@ -876,27 +876,6 @@ impl CacheManager {
         Ok(())
     }
 
-    /// Like [`set`](Self::set) but propagates Redis errors instead of silently
-    /// swallowing them. Security-critical callers (e.g. account lockout) must
-    /// fail closed on Redis outage rather than leaving the lock unset.
-    pub async fn set_checked(&self, key: &str, value: &str, ttl: u64) -> Result<(), ApiError> {
-        // P1: same per-write TTL guarantee as `set`.
-        self.local_write(key, value, ttl);
-        if self.use_redis {
-            if let Some(redis) = &self.redis {
-                if let Err(e) = redis.set(key, value, ttl).await {
-                    self.note_cache_operation(key, "set", "error");
-                    return Err(ApiError::internal_with_cause("Redis SET failed", e));
-                }
-            }
-        }
-        // L2 now holds the fresh value (or is not in use), so any tombstone
-        // recorded by a failed delete has served its purpose.
-        self.tombstones.write().remove(key);
-        self.note_cache_operation(key, "set", "success");
-        Ok(())
-    }
-
     /// Writes `value` into L1 with the caller's TTL, mirroring L2 semantics.
     ///
     /// `ttl == 0` means "no expiry" on the Redis side (`SET` without `EX`), so
