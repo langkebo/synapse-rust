@@ -59,46 +59,6 @@ impl SamlStorage {
         Ok(row)
     }
 
-    /// See [`get_identity_provider`].
-    pub async fn get_identity_provider(&self, entity_id: &str) -> Result<Option<SamlIdentityProvider>, ApiError> {
-        let row = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers WHERE entity_id = $1"#,
-            entity_id
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get SAML IdP", e))?;
-
-        Ok(row)
-    }
-
-    /// See [`get_all_identity_providers`].
-    pub async fn get_all_identity_providers(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers ORDER BY priority ASC"#
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get SAML IdPs", e))?;
-
-        Ok(rows)
-    }
-
-    /// See [`get_enabled_identity_providers`].
-    pub async fn get_enabled_identity_providers(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlIdentityProvider,
-            r#"SELECT id, entity_id, display_name, description, metadata_url, metadata_xml, is_enabled AS "is_enabled!", priority AS "priority!", attribute_mapping AS "attribute_mapping!", created_ts, updated_ts, last_metadata_refresh_at AS last_metadata_refresh_ts, metadata_valid_until_at AS metadata_valid_until FROM saml_identity_providers WHERE is_enabled = true ORDER BY priority ASC"#
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get enabled SAML IdPs", e))?;
-
-        Ok(rows)
-    }
-
     /// See [`update_idp_metadata`].
     pub async fn update_idp_metadata(
         &self,
@@ -126,17 +86,6 @@ impl SamlStorage {
         .map_err(|e| ApiError::internal_with_cause("Failed to update IdP metadata", e))?;
 
         debug!("Updated SAML IdP metadata: {}", entity_id);
-        Ok(())
-    }
-
-    /// See [`delete_identity_provider`].
-    pub async fn delete_identity_provider(&self, entity_id: &str) -> Result<(), ApiError> {
-        sqlx::query!("DELETE FROM saml_identity_providers WHERE entity_id = $1", entity_id)
-            .execute(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete SAML IdP", e))?;
-
-        info!("Deleted SAML identity provider: {}", entity_id);
         Ok(())
     }
 }

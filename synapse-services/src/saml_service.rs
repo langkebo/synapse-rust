@@ -974,34 +974,6 @@ impl SamlIdpManager {
     pub fn new(storage: Arc<synapse_storage::saml::SamlStorage>) -> Self {
         Self { storage }
     }
-
-    /// See [`register_idp`].
-    pub async fn register_idp(
-        &self,
-        request: CreateSamlIdentityProviderRequest,
-    ) -> Result<SamlIdentityProvider, ApiError> {
-        self.storage.create_identity_provider(request).await
-    }
-
-    /// See [`get_idp`].
-    pub async fn get_idp(&self, entity_id: &str) -> Result<Option<SamlIdentityProvider>, ApiError> {
-        self.storage.get_identity_provider(entity_id).await
-    }
-
-    /// See [`list_idps`].
-    pub async fn list_idps(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        self.storage.get_all_identity_providers().await
-    }
-
-    /// See [`list_enabled_idps`].
-    pub async fn list_enabled_idps(&self) -> Result<Vec<SamlIdentityProvider>, ApiError> {
-        self.storage.get_enabled_identity_providers().await
-    }
-
-    /// See [`delete_idp`].
-    pub async fn delete_idp(&self, entity_id: &str) -> Result<(), ApiError> {
-        self.storage.delete_identity_provider(entity_id).await
-    }
 }
 
 fn pem_to_rsa_private_key(pem: &str) -> Result<Vec<u8>, ServiceError> {

@@ -48,26 +48,6 @@ impl SamlStorage {
         Ok(row)
     }
 
-    /// See [`get_auth_events_by_user`].
-    pub async fn get_auth_events_by_user(&self, user_id: &str, limit: i64) -> Result<Vec<SamlAuthEvent>, ApiError> {
-        let rows = sqlx::query_as!(
-            SamlAuthEvent,
-            r#"
-            SELECT id, session_id, user_id, name_id, issuer, event_type, status, error_message, ip_address, user_agent, request_id, attributes AS "attributes!", created_ts FROM saml_auth_events
-            WHERE user_id = $1
-            ORDER BY created_ts DESC, id DESC
-            LIMIT $2
-            "#,
-            user_id,
-            limit
-        )
-        .fetch_all(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get auth events", e))?;
-
-        Ok(rows)
-    }
-
     /// See [`create_logout_request`].
     pub async fn create_logout_request(
         &self,
@@ -101,20 +81,6 @@ impl SamlStorage {
         .map_err(|e| ApiError::internal_with_cause("Failed to create logout request", e))?;
 
         info!("Created SAML logout request: {}", request.request_id);
-        Ok(row)
-    }
-
-    /// See [`get_logout_request`].
-    pub async fn get_logout_request(&self, request_id: &str) -> Result<Option<SamlLogoutRequest>, ApiError> {
-        let row = sqlx::query_as!(
-            SamlLogoutRequest,
-            r#"SELECT id, request_id, session_id, user_id, name_id, issuer, idp_entity_id, reason, status AS "status!", created_ts, expires_at, processed_at AS processed_ts FROM saml_logout_requests WHERE request_id = $1"#,
-            request_id
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get logout request", e))?;
-
         Ok(row)
     }
 

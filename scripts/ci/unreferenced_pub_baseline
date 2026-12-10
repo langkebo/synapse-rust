@@ -7,12 +7,4 @@ synapse-federation/src/key_rotation.rs	verify_with_key_rotation
 synapse-services/src/federation_blacklist_service.rs	record_access
 synapse-services/src/module_service/builtin.rs	is_account_valid
 synapse-services/src/module_service/password_auth.rs	check_password_auth
-synapse-services/src/saml_service.rs	delete_idp
-synapse-services/src/saml_service.rs	get_idp
-synapse-services/src/saml_service.rs	list_enabled_idps
-synapse-services/src/saml_service.rs	list_idps
-synapse-services/src/saml_service.rs	register_idp
-synapse-storage/src/saml/repository.rs	delete_config_override
-synapse-storage/src/saml/repository/auth_events.rs	get_auth_events_by_user
-synapse-storage/src/saml/repository/auth_events.rs	get_logout_request
 synapse-test-utils/src/lease_cleanup.rs	poison

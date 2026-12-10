@@ -550,18 +550,6 @@ impl SamlStorage {
         Ok(())
     }
 
-    /// Remove a single SAML runtime config override.
-    ///
-    /// Used to reset a field back to the static `SamlConfig` value.
-    pub async fn delete_config_override(&self, key: &str) -> Result<(), ApiError> {
-        sqlx::query!("DELETE FROM saml_config_overrides WHERE config_key = $1", key)
-            .execute(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete SAML config override", e))?;
-
-        Ok(())
-    }
-
     /// 保存 SAML AuthnRequest 待处理记录（以 relay_state 为 key）。
     pub async fn save_pending_request(
         &self,
