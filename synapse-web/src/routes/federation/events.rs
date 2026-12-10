@@ -648,17 +648,15 @@ pub(super) async fn backfill(
     // it and never includes it. An unknown cursor is a client error — silently
     // falling back to the newest events (the pre-D-9 behaviour) fabricated a
     // pagination window the caller never asked for.
-    let from_ts = get_room_event_in_room(&ctx, &room_id, &query.from)
-        .await
-        .map_err(|_| {
-            ApiError::not_found(format!("Backfill cursor event {} not found in room {}", query.from, room_id))
-        })?
-        .origin_server_ts;
+    let cursor = get_room_event_in_room(&ctx, &room_id, &query.from).await.map_err(|_| {
+        ApiError::not_found(format!("Backfill cursor event {} not found in room {}", query.from, room_id))
+    })?;
+    let (from_ts, from_stream) = (cursor.origin_server_ts, cursor.stream_ordering);
 
     let mut events = ctx
         .room_service
         .messaging()
-        .get_room_events_paginated_admin(&room_id, Some(from_ts), limit, "b")
+        .get_room_events_paginated_admin(&room_id, Some((from_ts, from_stream)), limit, "b")
         .await
         .map_err(ApiError::from)?;
     sort_room_events_stably(&mut events);

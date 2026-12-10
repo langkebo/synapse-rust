@@ -284,7 +284,7 @@ pub use telemetry_config::{OpenTelemetryConfig, PrometheusConfig};
 /// Re-exported item.
 pub use time::{
     calculate_age, calculate_ttl, current_timestamp_millis, current_timestamp_millis_monotonic, current_timestamp_utc,
-    generate_pagination_token, is_expired, parse_pagination_token, parse_stream_token,
+    generate_pagination_token, is_expired, parse_pagination_cursor, parse_pagination_token, parse_stream_token,
 };
 /// Re-exported item.
 pub use tracing::{RequestId, RequestIdPropagationLayer};

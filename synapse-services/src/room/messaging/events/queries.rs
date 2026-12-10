@@ -184,16 +184,18 @@ impl MessagingService {
             .map_err(|e| ApiError::internal_with_cause("Failed to get room events by type", e))
     }
 
-    /// See [`get_room_events_paginated_admin`].
+    /// Admin / federation pagination with a composite `(ts, stream_ordering)`
+    /// cursor, so events sharing one millisecond are neither skipped nor
+    /// repeated across page boundaries (ISSUE-06 / P2-4).
     pub async fn get_room_events_paginated_admin(
         &self,
         room_id: &str,
-        from: Option<i64>,
+        from: Option<(i64, Option<i64>)>,
         limit: i64,
         direction: &str,
     ) -> Result<Vec<synapse_storage::RoomEvent>, RoomMessagingError> {
         self.event_reader
-            .get_room_events_paginated(room_id, from, limit, direction)
+            .get_room_events_paginated_cursor(room_id, from, limit, direction)
             .await
             .map_err(RoomMessagingError::Database)
     }

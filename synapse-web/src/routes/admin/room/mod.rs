@@ -479,7 +479,7 @@ pub async fn get_room_messages_admin(
         .and_then(|v| v.parse().ok())
         .unwrap_or(100)
         .clamp(MIN_PAGINATION_LIMIT, MAX_PAGINATION_LIMIT);
-    let from = params.from.as_deref().and_then(|v| v.parse::<i64>().ok());
+    let from = params.from.as_deref().and_then(synapse_common::parse_pagination_cursor);
     let dir = params.dir.as_deref().unwrap_or("b");
 
     let events = ctx
@@ -502,12 +502,12 @@ pub async fn get_room_messages_admin(
         })
         .collect();
 
-    let next_batch =
-        if events.len() as i64 == limit { events.last().map(|e| e.origin_server_ts.to_string()) } else { None };
+    let last = events.last().filter(|_| events.len() as i64 == limit);
+    let next_batch = last.map(|e| synapse_common::generate_pagination_token(e.origin_server_ts, e.stream_ordering));
 
     Ok(Json(json!({
         "chunk": messages,
-        "start": from.map_or_else(|| "0".to_string(), |ts| ts.to_string()),
+        "start": from.map_or_else(|| "0".to_string(), |(ts, _)| ts.to_string()),
         "end": next_batch.clone().unwrap_or_default(),
         "next_batch": next_batch
     })))

@@ -78,6 +78,17 @@ pub fn parse_pagination_token(token: &str) -> Option<(i64, Option<i64>)> {
     }
 }
 
+/// Parse a pagination cursor that is either a composite `t{ts}_{stream}` token,
+/// a legacy `t{ts}` token, or a bare millisecond timestamp.
+///
+/// Bare timestamps are accepted because the admin room-messages endpoint used
+/// to expose plain `origin_server_ts` values as its cursor; they map to a
+/// cursor without `stream_ordering` and therefore keep the legacy
+/// strict-timestamp semantics.
+pub fn parse_pagination_cursor(value: &str) -> Option<(i64, Option<i64>)> {
+    parse_pagination_token(value).or_else(|| value.parse().ok().map(|ts| (ts, None)))
+}
+
 /// Returns true if expired.
 pub fn is_expired(expires_at: Option<i64>) -> bool {
     expires_at.is_some_and(|exp| exp < current_timestamp_millis())
@@ -216,6 +227,14 @@ mod tests {
         // (it would still catch a broken sign or unit conversion) while staying
         // off the scheduler's critical path.
         assert!(age <= 50, "age for now should be near zero, got {age}");
+    }
+
+    #[test]
+    fn test_parse_pagination_cursor_accepts_tokens_and_bare_ts() {
+        assert_eq!(parse_pagination_cursor("t12345_678"), Some((12345, Some(678))));
+        assert_eq!(parse_pagination_cursor("t12345"), Some((12345, None)));
+        assert_eq!(parse_pagination_cursor("12345"), Some((12345, None)));
+        assert_eq!(parse_pagination_cursor("nope"), None);
     }
 
     #[test]
