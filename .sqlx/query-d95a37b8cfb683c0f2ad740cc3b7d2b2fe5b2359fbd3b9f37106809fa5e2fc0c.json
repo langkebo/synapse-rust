@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM e2ee_key_requests\n            WHERE (is_fulfilled = TRUE AND fulfilled_ts < $1)\n               OR (is_fulfilled = FALSE AND created_ts < $1)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d95a37b8cfb683c0f2ad740cc3b7d2b2fe5b2359fbd3b9f37106809fa5e2fc0c"
+}

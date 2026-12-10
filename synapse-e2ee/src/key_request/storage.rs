@@ -207,11 +207,15 @@ impl KeyRequestStorage {
     }
 
     /// See [`delete_old_requests`].
+    ///
+    /// 两类行都删：已完成的按 `fulfilled_ts` 判龄，未完成的按 `created_ts` 判龄。
+    /// 只按 `fulfilled_ts` 删的话，**永远没人认领的请求会永久累积**（P2-3）。
     pub async fn delete_old_requests(&self, older_than_ts: i64) -> Result<u64, ApiError> {
         let result = sqlx::query!(
             r"
             DELETE FROM e2ee_key_requests
-            WHERE is_fulfilled = TRUE AND fulfilled_ts < $1
+            WHERE (is_fulfilled = TRUE AND fulfilled_ts < $1)
+               OR (is_fulfilled = FALSE AND created_ts < $1)
             ",
             older_than_ts,
         )
@@ -433,7 +437,7 @@ mod db_tests {
         assert_eq!(updated.action, "rejected");
     }
 
-    /// `delete_request` 按 id 删；`delete_old_requests` 只删**已完成且 fulfilled_ts 早于阈值**的行。
+    /// `delete_request` 按 id 删；`delete_old_requests` 删**已完成的旧行**与**未完成的陈旧行**。
     #[tokio::test]
     async fn test_delete_request_and_delete_old_requests() {
         let (_isolated, pool) = test_pool().await;
@@ -443,14 +447,21 @@ mod db_tests {
         storage.delete_request("req-del").await.expect("delete_request");
         assert!(storage.get_request("req-del").await.unwrap().is_none(), "delete_request 必须真的删掉");
 
-        // 已完成（fulfilled_ts = now）与未完成各一条；阈值取一个远未来 ⇒ 只有已完成那条会被删。
+        // 已完成一条、未完成且陈旧一条；阈值取远未来 ⇒ 两条都该被删。
         storage.create_request(&make_request("@alice:example.com", "req-old", 1000, "request")).await.unwrap();
         storage.fulfill_request("req-old", "ANSWER_DEV").await.expect("fulfill");
-        storage.create_request(&make_request("@alice:example.com", "req-pending", 1000, "request")).await.unwrap();
+        storage.create_request(&make_request("@alice:example.com", "req-stale", 1000, "request")).await.unwrap();
 
         let deleted = storage.delete_old_requests(i64::MAX).await.expect("delete_old_requests");
-        assert_eq!(deleted, 1, "只应删掉已完成的那条");
+        assert_eq!(deleted, 2, "已完成的旧行 + 陈旧的未完成行都该删");
         assert!(storage.get_request("req-old").await.unwrap().is_none());
-        assert!(storage.get_request("req-pending").await.unwrap().is_some(), "未完成的行必须保留");
+        assert!(storage.get_request("req-stale").await.unwrap().is_none(), "没人认领的陈旧行不得永久累积");
+
+        // 新鲜行（created_ts 不早于阈值）必须保留。
+        let fresh = current_timestamp_millis();
+        storage.create_request(&make_request("@alice:example.com", "req-fresh", fresh, "request")).await.unwrap();
+        let kept = storage.delete_old_requests(fresh).await.expect("delete_old_requests");
+        assert_eq!(kept, 0, "新鲜行必须保留");
+        assert!(storage.get_request("req-fresh").await.unwrap().is_some());
     }
 }

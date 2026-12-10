@@ -123,6 +123,9 @@ impl KeyRequestService {
     }
 
     /// See [`cleanup_old_requests`].
+    ///
+    /// 由 `src/server/mod.rs` 的周期性 pruning 任务调用（保留期 7 天）。`e2ee_key_requests`
+    /// 此前没有任何清理路径，长期部署只增不减（P2-3）。
     pub async fn cleanup_old_requests(&self, max_age_hours: i64) -> Result<u64, ApiError> {
         let cutoff_ts = current_timestamp_millis() - (max_age_hours * 3600 * 1000);
         self.storage.delete_old_requests(cutoff_ts).await
