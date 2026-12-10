@@ -1653,7 +1653,9 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/vendor/v1/rooms/{room_id}/threads/search"): {
         # Q5（2026-10-15）给该 handler 加了 `from` 游标：handler 解析
         # ['from','limit','q']，本表与 ledger_annotations.txt 必须同步（2026-10-16 补齐）。
-        "query_params": "from,limit,q"
+        # M-05（2026-12-10）：`q` 增加 `#[serde(alias = "term")]` —— SDK 的
+        # `searchRoomThreads` 发的是 `term`，此前提取失败直接 400。
+        "query_params": "from,limit,q,term"
     },
     ("GET", "/_matrix/client/v1/rooms/{room_id}/threads/{thread_id}"): {
         "query_params": "include_replies,reply_limit"

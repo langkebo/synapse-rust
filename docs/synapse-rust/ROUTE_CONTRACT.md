@@ -1939,14 +1939,14 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 | 类别 | P1 | P2 | 合计 | 判定 |
 |---|---:|---:|---:|---|
 | 功能遗漏（GAP） | 0 | 3 | 3 | 后端已注册、SDK 无消费者 |
-| 接口不匹配（路径/契约） | 2 | 2 | 4 | 路径或响应包裹结构不一致 |
+| 接口不匹配（路径/契约） | 1 | 2 | 3 | 路径或响应包裹结构不一致 |
 | 参数传递错误（body/query） | 10 | 2 | 12 | 键名/必填缺失，多为 400 |
 | 响应解析异常（形状/格式） | 4 | 1 | 5 | 裸数组/包裹/序列化格式不符 |
-| **合计** | **17** | **8** | **25** | 全部含双侧 `file:line` 证据 |
+| **合计** | **16** | **8** | **24** | 全部含双侧 `file:line` 证据 |
 
 > 另有「已核实无问题」4 项（见 B.6）与「扫描器盲区/假阳性」说明（见 B.7）。
 >
-> **2026-12-10 口径变更**：M-02（cas 服务列表裸数组）、R-01（thread 回复列表裸数组）已由后端改为包裹结构并从 B.3 / B.5 删除（`P1` 合计 19→17、总合计 27→25）；M-06（e2ee 密钥请求字段名）经复核为**过期条目**（SDK 早已按后端 `status: pending/cancelled/fulfilled` 实现），同样删除。上表为删行后的当前值。
+> **2026-12-10 口径变更**：M-02（cas 服务列表裸数组）、R-01（thread 回复列表裸数组）已由后端改为包裹结构并从 B.3 / B.5 删除（`P1` 合计 19→17、总合计 27→25）；M-06（e2ee 密钥请求字段名）经复核为**过期条目**（SDK 早已按后端 `status: pending/cancelled/fulfilled` 实现），同样删除。**M-05（thread 搜索 `q` vs SDK `term`）同日修复**：`SearchQuery.q` 增加 `#[serde(alias = "term")]`，`term` 不再 400，条目一并从 B.3 删除（`P1` 合计 17→16、总合计 25→24）。上表为删行后的当前值。
 
 ### B.2 功能遗漏（后端已实现、SDK 未封装）
 
@@ -1961,7 +1961,6 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 | # | 功能模块 | SDK 位置 | 后端位置 | 影响与证据 | 等级 |
 |---|---|---|---|---|---|
 | M-01 | media 签名下载 | `src/media/index.ts:439-470`（`getDownloadUrl`，客户端把 `signature`/`ts` 挂到 `:464-467`） | 真实签名端点 `synapse-web/src/routes/media/mod.rs:113-117` → handler `download.rs`（`download_media_signed` 读 `signature` + `expires`）；普通 `download_media` 也走同一套可选签名校验 | ~~SDK 把签名附加到普通 `download`，后端忽略 → 签名不生效；且 SDK 传 `ts`、后端读 `expires`~~ → **2026-12-10 已修复**：普通 `download`/`download_v1` 现在校验 `signature`（无效 → 403，残缺签名 URL → 403），`SignedMediaQuery` 同时接受 `expires` 与 `ts`；两侧时间戳统一按秒，13 位毫秒值在服务端换算回秒（`expiry_secs()`），SDK 侧 `getDownloadUrl` 也把毫秒入参换算成秒 | ~~P1~~ ✅ |
-| M-05 | thread 搜索 | `src/thread/index.ts:180-198`（`searchThreads` 发 query `term`） | `synapse-web/src/routes/handlers/thread.rs:53-57`（`SearchQuery { q: String, limit }`，`q` **必填**） | 后端读 `q`、缺 `q` 反序列化失败 → 搜索请求 400；`term` 被忽略 | P1 |
 | M-04 | thread 房间话题列表 | `src/thread/index.ts:136-152`（`getRoomThreads` 发 query `include`） | `synapse-web/src/routes/handlers/thread.rs`（`ListQuery` 读 `include`，见附录 D.2） | ~~`include` 被忽略，`include_all` 恒为默认~~ → **2026-10-20 已修复（B-20）**：`include=all\|participated` 真正生效，SQL 下推过滤 | ~~P2~~ ✅ |
 | M-07 | oidc 发现回退 | `src/client-auth.ts:59-61`（回退分支请求 `GET /auth_issuer`） | `synapse-web/src/routes/assembly.rs:198-204`（仅注册 `auth_metadata`，**无 `auth_issuer` 路由**） | 正常路径不触发；一旦落入 MSC2965 旧变体回退分支即 404 | P2 |
 
@@ -2026,7 +2025,7 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 | B.4 参数传递错误（body/query） | 12 | 全部已修（`createThread.name` 见下条说明） |
 | B.5 响应解析异常（形状/格式） | 6 | 全部已修（`getThreadReplies`/`getThread` 已适配裸响应形状；CAS 已改 `text/plain`/XML 解析；分块上传字段名已对齐；密钥请求列表已补 `next_batch`） |
 
-> **2026-12-10 追加**：上文「27 条」是 2026-10-17 复核时点口径；此后 M-02 / M-06 / R-01 已从 B.3 / B.5 删除（M-02、R-01 由后端改为包裹结构，M-06 经复核为过期条目），当前 B.2–B.5 合计 **25** 条（见 B.1）。其中 R-01 的处置方向与本节当时"SDK 适配裸数组"相反：后端 `/threads/{thread_id}/replies` 现返回 `{replies, next_batch?}`，SDK 两个 manager 同步改为解包（与 E.16 早已声明的 `next_batch` 游标对齐）。
+> **2026-12-10 追加**：上文「27 条」是 2026-10-17 复核时点口径；此后 M-02 / M-06 / R-01 / M-05 已从 B.3 / B.5 删除（M-02、R-01 由后端改为包裹结构，M-06 经复核为过期条目，M-05 由后端补 `term` 别名），当前 B.2–B.5 合计 **24** 条（见 B.1）。其中 R-01 的处置方向与本节当时"SDK 适配裸数组"相反：后端 `/threads/{thread_id}/replies` 现返回 `{replies, next_batch?}`，SDK 两个 manager 同步改为解包（与 E.16 早已声明的 `next_batch` 游标对齐）。
 
 **复核后需保留的两条已知语义缺陷（非"未修"，是修复不彻底）**：
 

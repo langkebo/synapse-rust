@@ -656,3 +656,35 @@ async fn test_room_thread_search_returns_envelope_and_paginates_by_cursor() {
     let (status, _) = room_thread_search(&app, &token, &room_id, "thread", Some(1), Some("not-a-cursor")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// M-05：SDK 的 `searchRoomThreads` 发的是 `?term=`，不是 `?q=`。
+///
+/// 修复前 `SearchQuery` 只有必填字段 `q` 且无别名 ⇒ serde 提取失败 ⇒ 400，
+/// 该搜索对 SDK 完全不可用。别名必须两个都认。
+#[tokio::test]
+async fn test_room_thread_search_accepts_sdk_term_alias() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let token = super::create_test_user(&app).await;
+    let room_id = create_room(&app, &token).await;
+    let root_event_id = send_message(&app, &token, &room_id, "term_alias_root_txn").await;
+    let thread_id = create_thread(&app, &token, &room_id, &root_event_id).await;
+    add_reply(&app, &token, &room_id, &thread_id).await;
+
+    let uri = format!("/_matrix/vendor/v1/rooms/{room_id}/threads/search?term=thread");
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "`term` 必须被接受（SDK 用的就是这个名字）");
+
+    let body = axum::body::to_bytes(response.into_body(), 8192).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let threads = json["threads"].as_array().expect("`threads` 必须是数组");
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0]["thread_id"], thread_id.as_str());
+}

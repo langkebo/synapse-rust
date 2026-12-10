@@ -2,7 +2,7 @@
   "schema_version": "1",
   "ledger_schema_version": "4",
   "lane": "sdk",
-  "generated_at": "2026-05-02T00:00:00Z",
+  "generated_at": "2026-09-16T00:00:00Z",
   "source": "synapse_ledger_export",
   "profile": "all",
   "profile_flags": {
@@ -5897,7 +5897,8 @@
       "query_params": [
         "from",
         "limit",
-        "q"
+        "q",
+        "term"
       ],
       "auth": null
     },

@@ -5199,7 +5199,8 @@
       "query_params": [
         "from",
         "limit",
-        "q"
+        "q",
+        "term"
       ]
     },
     {
