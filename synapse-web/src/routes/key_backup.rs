@@ -854,30 +854,20 @@ pub fn resolve_import_version(body: &Value) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::bad_request("version is required".to_string()))
 }
 
-/// Import keys
-/// POST /_matrix/client/v3/room_keys/import
-#[axum::debug_handler]
-async fn import_keys(
-    State(ctx): State<E2eeRoomContext>,
-    auth_user: AuthenticatedUser,
-    MatrixJson(body): MatrixJson<Value>,
-) -> Result<axum::response::Response, synapse_common::error::ApiError> {
-    let auth = body.get("auth").cloned();
-    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
-        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
-    }
-
-    let room_keys = body
-        .get("room_keys")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| synapse_common::error::ApiError::bad_request("Missing room_keys".to_string()))?;
-
-    let version = resolve_import_version(&body)?;
-
+/// 逐条导入 `room_keys`，返回 `{count, failed, total}` 汇总。
+///
+/// `import_keys`（版本取自请求体）与 `import_keys_by_version`（版本取自路径）的业务
+/// 主体逐行相同，仅版本来源不同，故收敛到此处。
+async fn import_room_keys(
+    ctx: &E2eeRoomContext,
+    auth_user: &AuthenticatedUser,
+    room_keys: &[Value],
+    version: &str,
+) -> Result<Value, ApiError> {
     let mut imported_count = 0;
     let mut failed_count = 0;
 
-    for key_data in room_keys.iter() {
+    for key_data in room_keys {
         let room_id = key_data.get("room_id").and_then(|v| v.as_str()).unwrap_or("");
         let session_id = key_data.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let session_data = key_data.get("session_data").and_then(|v| v.as_str()).unwrap_or("");
@@ -904,12 +894,35 @@ async fn import_keys(
         }
     }
 
-    Ok(Json(serde_json::json!({
+    Ok(serde_json::json!({
         "count": imported_count,
         "failed": failed_count,
         "total": room_keys.len()
     }))
-    .into_response())
+}
+
+/// Import keys
+/// POST /_matrix/client/v3/room_keys/import
+#[axum::debug_handler]
+async fn import_keys(
+    State(ctx): State<E2eeRoomContext>,
+    auth_user: AuthenticatedUser,
+    MatrixJson(body): MatrixJson<Value>,
+) -> Result<axum::response::Response, synapse_common::error::ApiError> {
+    let auth = body.get("auth").cloned();
+    if let Err(uia_response) = require_key_backup_uia(&ctx, auth.as_ref(), &auth_user.user_id).await {
+        return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
+    let room_keys = body
+        .get("room_keys")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| synapse_common::error::ApiError::bad_request("Missing room_keys".to_string()))?;
+
+    let version = resolve_import_version(&body)?;
+
+    let summary = import_room_keys(&ctx, &auth_user, room_keys, &version).await?;
+    Ok(Json(summary).into_response())
 }
 
 /// Import keys by version
@@ -931,42 +944,8 @@ async fn import_keys_by_version(
         .and_then(|v| v.as_array())
         .ok_or_else(|| synapse_common::error::ApiError::bad_request("Missing room_keys".to_string()))?;
 
-    let mut imported_count = 0;
-    let mut failed_count = 0;
-
-    for key_data in room_keys.iter() {
-        let room_id = key_data.get("room_id").and_then(|v| v.as_str()).unwrap_or("");
-        let session_id = key_data.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
-        let session_data = key_data.get("session_data").and_then(|v| v.as_str()).unwrap_or("");
-
-        if !room_id.is_empty() && !session_id.is_empty() && !session_data.is_empty() {
-            let params = synapse_e2ee::backup::BackupKeyUploadParams {
-                user_id: auth_user.user_id.clone(),
-                room_id: room_id.to_string(),
-                session_id: session_id.to_string(),
-                session_data: session_data.to_string(),
-                version: version.to_string(),
-                is_verified: key_data.get("is_verified").and_then(|v| v.as_bool()).unwrap_or(false),
-                first_message_index: key_data.get("first_message_index").and_then(|v| v.as_i64()).unwrap_or(0),
-                forwarded_count: key_data.get("forwarded_count").and_then(|v| v.as_i64()).unwrap_or(0),
-            };
-
-            if ctx.e2ee_backup_service.upload_backup_key(params).await.is_ok() {
-                imported_count += 1;
-            } else {
-                failed_count += 1;
-            }
-        } else {
-            failed_count += 1;
-        }
-    }
-
-    Ok(Json(serde_json::json!({
-        "count": imported_count,
-        "failed": failed_count,
-        "total": room_keys.len()
-    }))
-    .into_response())
+    let summary = import_room_keys(&ctx, &auth_user, room_keys, version.as_ref()).await?;
+    Ok(Json(summary).into_response())
 }
 
 #[cfg(test)]

@@ -18,6 +18,61 @@ impl Default for InMemoryEventStore {
     }
 }
 
+/// 过滤出满足 `keep` 的状态事件，按 `state_key` 只留 `origin_server_ts` 最新的一条，
+/// 转成 [`crate::event::StateEvent`] 并按时间倒序返回。
+///
+/// `get_state_events_by_type` / `get_state_events_at_or_before` 的固有方法与 trait 实现
+/// 共四处逐行相同、只差一个过滤谓词，故收敛到此处。
+fn latest_state_events(
+    events: &HashMap<String, crate::event::RoomEvent>,
+    keep: impl Fn(&crate::event::RoomEvent) -> bool,
+) -> Vec<crate::event::StateEvent> {
+    let mut by_state_key: HashMap<&str, &crate::event::RoomEvent> = HashMap::new();
+    for event in events.values() {
+        if !keep(event) {
+            continue;
+        }
+        let Some(key) = event.state_key.as_deref() else {
+            continue;
+        };
+        by_state_key
+            .entry(key)
+            .and_modify(|prev| {
+                if event.origin_server_ts > prev.origin_server_ts {
+                    *prev = event;
+                }
+            })
+            .or_insert(event);
+    }
+    let mut results: Vec<crate::event::StateEvent> = by_state_key
+        .into_values()
+        .map(|e| crate::event::StateEvent {
+            event_id: e.event_id.clone(),
+            room_id: e.room_id.clone(),
+            sender: e.user_id.clone(),
+            event_type: Some(e.event_type.clone()),
+            content: e.content.clone(),
+            state_key: e.state_key.clone(),
+            unsigned: None,
+            is_redacted: Some(false),
+            origin_server_ts: e.origin_server_ts,
+            depth: Some(e.depth),
+            processed_ts: Some(e.processed_ts),
+            not_before: Some(e.not_before),
+            status: e.status.clone(),
+            origin: Some(e.origin.clone()),
+            user_id: Some(e.user_id.clone()),
+            stream_ordering: e.stream_ordering,
+            prev_events: None,
+            auth_events: None,
+            signatures: None,
+            hashes: None,
+        })
+        .collect();
+    results.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
+    results
+}
+
 impl InMemoryEventStore {
     /// See [`new`].
     pub fn new() -> Self {
@@ -195,48 +250,7 @@ impl InMemoryEventStore {
         event_type: &str,
     ) -> Result<Vec<crate::event::StateEvent>, String> {
         let events = self.events.read().await;
-        let mut by_state_key: HashMap<&str, &crate::event::RoomEvent> = HashMap::new();
-        for event in events.values() {
-            if event.room_id != room_id || event.event_type != event_type {
-                continue;
-            }
-            let Some(key) = event.state_key.as_deref() else { continue };
-            by_state_key
-                .entry(key)
-                .and_modify(|prev| {
-                    if event.origin_server_ts > prev.origin_server_ts {
-                        *prev = event;
-                    }
-                })
-                .or_insert(event);
-        }
-        let mut results: Vec<crate::event::StateEvent> = by_state_key
-            .into_values()
-            .map(|e| crate::event::StateEvent {
-                event_id: e.event_id.clone(),
-                room_id: e.room_id.clone(),
-                sender: e.user_id.clone(),
-                event_type: Some(e.event_type.clone()),
-                content: e.content.clone(),
-                state_key: e.state_key.clone(),
-                unsigned: None,
-                is_redacted: Some(false),
-                origin_server_ts: e.origin_server_ts,
-                depth: Some(e.depth),
-                processed_ts: Some(e.processed_ts),
-                not_before: Some(e.not_before),
-                status: e.status.clone(),
-                origin: Some(e.origin.clone()),
-                user_id: Some(e.user_id.clone()),
-                stream_ordering: e.stream_ordering,
-                prev_events: None,
-                auth_events: None,
-                signatures: None,
-                hashes: None,
-            })
-            .collect();
-        results.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
-        Ok(results)
+        Ok(latest_state_events(&events, |e| e.room_id == room_id && e.event_type == event_type))
     }
 
     /// See [`get_state_events_at_or_before`].
@@ -246,48 +260,7 @@ impl InMemoryEventStore {
         origin_server_ts: i64,
     ) -> Result<Vec<crate::event::StateEvent>, String> {
         let events = self.events.read().await;
-        let mut by_state_key: HashMap<&str, &crate::event::RoomEvent> = HashMap::new();
-        for event in events.values() {
-            if event.room_id != room_id || event.origin_server_ts > origin_server_ts {
-                continue;
-            }
-            let Some(key) = event.state_key.as_deref() else { continue };
-            by_state_key
-                .entry(key)
-                .and_modify(|prev| {
-                    if event.origin_server_ts > prev.origin_server_ts {
-                        *prev = event;
-                    }
-                })
-                .or_insert(event);
-        }
-        let mut results: Vec<crate::event::StateEvent> = by_state_key
-            .into_values()
-            .map(|e| crate::event::StateEvent {
-                event_id: e.event_id.clone(),
-                room_id: e.room_id.clone(),
-                sender: e.user_id.clone(),
-                event_type: Some(e.event_type.clone()),
-                content: e.content.clone(),
-                state_key: e.state_key.clone(),
-                unsigned: None,
-                is_redacted: Some(false),
-                origin_server_ts: e.origin_server_ts,
-                depth: Some(e.depth),
-                processed_ts: Some(e.processed_ts),
-                not_before: Some(e.not_before),
-                status: e.status.clone(),
-                origin: Some(e.origin.clone()),
-                user_id: Some(e.user_id.clone()),
-                stream_ordering: e.stream_ordering,
-                prev_events: None,
-                auth_events: None,
-                signatures: None,
-                hashes: None,
-            })
-            .collect();
-        results.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
-        Ok(results)
+        Ok(latest_state_events(&events, |e| e.room_id == room_id && e.origin_server_ts <= origin_server_ts))
     }
 
     /// See [`seed_events`].
@@ -513,48 +486,7 @@ impl crate::event::reader::EventReader for InMemoryEventStore {
         event_type: &str,
     ) -> Result<Vec<crate::event::StateEvent>, sqlx::Error> {
         let events = self.events.read().await;
-        let mut by_state_key: HashMap<&str, &crate::event::RoomEvent> = HashMap::new();
-        for event in events.values() {
-            if event.room_id != room_id || event.event_type != event_type {
-                continue;
-            }
-            let Some(key) = event.state_key.as_deref() else { continue };
-            by_state_key
-                .entry(key)
-                .and_modify(|prev| {
-                    if event.origin_server_ts > prev.origin_server_ts {
-                        *prev = event;
-                    }
-                })
-                .or_insert(event);
-        }
-        let mut results: Vec<crate::event::StateEvent> = by_state_key
-            .into_values()
-            .map(|e| crate::event::StateEvent {
-                event_id: e.event_id.clone(),
-                room_id: e.room_id.clone(),
-                sender: e.user_id.clone(),
-                event_type: Some(e.event_type.clone()),
-                content: e.content.clone(),
-                state_key: e.state_key.clone(),
-                unsigned: None,
-                is_redacted: Some(false),
-                origin_server_ts: e.origin_server_ts,
-                depth: Some(e.depth),
-                processed_ts: Some(e.processed_ts),
-                not_before: Some(e.not_before),
-                status: e.status.clone(),
-                origin: Some(e.origin.clone()),
-                user_id: Some(e.user_id.clone()),
-                stream_ordering: e.stream_ordering,
-                prev_events: None,
-                auth_events: None,
-                signatures: None,
-                hashes: None,
-            })
-            .collect();
-        results.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
-        Ok(results)
+        Ok(latest_state_events(&events, |e| e.room_id == room_id && e.event_type == event_type))
     }
 
     async fn get_state_events_at_or_before(
@@ -563,48 +495,7 @@ impl crate::event::reader::EventReader for InMemoryEventStore {
         origin_server_ts: i64,
     ) -> Result<Vec<crate::event::StateEvent>, sqlx::Error> {
         let events = self.events.read().await;
-        let mut by_state_key: HashMap<&str, &crate::event::RoomEvent> = HashMap::new();
-        for event in events.values() {
-            if event.room_id != room_id || event.origin_server_ts > origin_server_ts {
-                continue;
-            }
-            let Some(key) = event.state_key.as_deref() else { continue };
-            by_state_key
-                .entry(key)
-                .and_modify(|prev| {
-                    if event.origin_server_ts > prev.origin_server_ts {
-                        *prev = event;
-                    }
-                })
-                .or_insert(event);
-        }
-        let mut results: Vec<crate::event::StateEvent> = by_state_key
-            .into_values()
-            .map(|e| crate::event::StateEvent {
-                event_id: e.event_id.clone(),
-                room_id: e.room_id.clone(),
-                sender: e.user_id.clone(),
-                event_type: Some(e.event_type.clone()),
-                content: e.content.clone(),
-                state_key: e.state_key.clone(),
-                unsigned: None,
-                is_redacted: Some(false),
-                origin_server_ts: e.origin_server_ts,
-                depth: Some(e.depth),
-                processed_ts: Some(e.processed_ts),
-                not_before: Some(e.not_before),
-                status: e.status.clone(),
-                origin: Some(e.origin.clone()),
-                user_id: Some(e.user_id.clone()),
-                stream_ordering: e.stream_ordering,
-                prev_events: None,
-                auth_events: None,
-                signatures: None,
-                hashes: None,
-            })
-            .collect();
-        results.sort_by_key(|e| std::cmp::Reverse(e.origin_server_ts));
-        Ok(results)
+        Ok(latest_state_events(&events, |e| e.room_id == room_id && e.origin_server_ts <= origin_server_ts))
     }
 
     async fn get_events_map(

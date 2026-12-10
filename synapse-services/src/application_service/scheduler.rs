@@ -1016,6 +1016,27 @@ impl ApplicationServiceScheduler {
 mod tests {
     use super::*;
 
+    /// 构造 `id` / `as_id` 唯一、其余字段固定的 `ApplicationService` 测试替身。
+    fn app_service(id: i64, as_id: &str) -> ApplicationService {
+        ApplicationService {
+            id,
+            as_id: as_id.to_string(),
+            url: Some("http://localhost".to_string()),
+            as_token: "a".to_string(),
+            hs_token: "b".to_string(),
+            sender_localpart: format!("@{as_id}:example.com"),
+            is_enabled: true,
+            is_rate_limited: false,
+            protocols: vec![],
+            namespaces: serde_json::json!({}),
+            created_ts: 0,
+            updated_ts: None,
+            description: None,
+            api_key: None,
+            config: serde_json::json!({}),
+        }
+    }
+
     #[test]
     fn test_default_constants() {
         assert_eq!(MAX_EVENTS_PER_TRANSACTION, 100);
@@ -1199,42 +1220,7 @@ mod tests {
     #[test]
     fn test_transaction_controller_prioritizes_pending_transactions() {
         let controller = TransactionController;
-        let services = vec![
-            ApplicationService {
-                id: 1,
-                as_id: "alpha".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@alpha:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-            ApplicationService {
-                id: 2,
-                as_id: "beta".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@beta:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-        ];
+        let services = vec![app_service(1, "alpha"), app_service(2, "beta")];
         let statistics = vec![
             serde_json::json!({
                 "as_id": "beta",
@@ -1257,42 +1243,7 @@ mod tests {
     #[test]
     fn test_transaction_controller_rotates_ready_services() {
         let controller = TransactionController;
-        let services = vec![
-            ApplicationService {
-                id: 1,
-                as_id: "alpha".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@alpha:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-            ApplicationService {
-                id: 2,
-                as_id: "beta".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@beta:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-        ];
+        let services = vec![app_service(1, "alpha"), app_service(2, "beta")];
         let statistics = vec![
             serde_json::json!({
                 "as_id": "alpha",
@@ -1328,76 +1279,8 @@ mod tests {
     #[test]
     fn test_transaction_controller_rotation_preserves_priority_buckets() {
         let controller = TransactionController;
-        let services = vec![
-            ApplicationService {
-                id: 1,
-                as_id: "alpha".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@alpha:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-            ApplicationService {
-                id: 2,
-                as_id: "beta".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@beta:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-            ApplicationService {
-                id: 3,
-                as_id: "gamma".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@gamma:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-            ApplicationService {
-                id: 4,
-                as_id: "delta".to_string(),
-                url: Some("http://localhost".to_string()),
-                as_token: "a".to_string(),
-                hs_token: "b".to_string(),
-                sender_localpart: "@delta:example.com".to_string(),
-                is_enabled: true,
-                is_rate_limited: false,
-                protocols: vec![],
-                namespaces: serde_json::json!({}),
-                created_ts: 0,
-                updated_ts: None,
-                description: None,
-                api_key: None,
-                config: serde_json::json!({}),
-            },
-        ];
+        let services =
+            vec![app_service(1, "alpha"), app_service(2, "beta"), app_service(3, "gamma"), app_service(4, "delta")];
         let statistics = vec![
             serde_json::json!({
                 "as_id": "alpha",

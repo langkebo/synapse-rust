@@ -191,24 +191,16 @@ use crate::test_mocks::FakeRoomAuth;
 
 const ROOM: &str = "!fed:localhost";
 
-/// Build a [`MembershipService`] over in-memory stores, seeding a public
-/// room and any given `(user, membership)` members.
-async fn inbound_service(members: &[(&str, &str)]) -> MembershipService {
-    let member_store = InMemoryMemberStore::new();
-    for (user, membership) in members {
-        member_store.add_member(ROOM, user, membership, None).await.unwrap();
-    }
-
-    let room_store = InMemoryRoomStore::new();
-    room_store.create_room(ROOM, "@creator:localhost", "public", "10", true).await.unwrap();
-
+/// 用两个已播种的内存存储装配 [`MembershipService`]，其余依赖固定为测试替身。
+///
+/// `inbound_service` 与 `mutual_service` 只差存储的播种方式，装配部分逐行相同。
+fn assemble_service(member_store: InMemoryMemberStore, room_store: InMemoryRoomStore) -> MembershipService {
     let event_store = StdArc::new(InMemoryEventStore::new());
     let event_reader: StdArc<dyn EventReader> = event_store.clone();
     let event_writer: StdArc<dyn EventWriter> = event_store;
     let member_storage: StdArc<dyn MemberStoreApi> = StdArc::new(member_store);
     let room_storage: StdArc<dyn RoomStoreApi> = StdArc::new(room_store);
     let user_storage: StdArc<dyn UserStore> = StdArc::new(FakeUserStore::new());
-
     let room_summary_service = StdArc::new(RoomSummaryService::new(
         StdArc::new(InMemoryRoomSummaryStore::new()),
         event_reader.clone(),
@@ -237,6 +229,20 @@ async fn inbound_service(members: &[(&str, &str)]) -> MembershipService {
         invite_policy_gate: StdArc::new(crate::test_mocks::FakeInvitePolicyGate::new()),
         event_admission_gate: StdArc::new(crate::test_mocks::FakeEventAdmissionGate::new()),
     })
+}
+
+/// Build a [`MembershipService`] over in-memory stores, seeding a public
+/// room and any given `(user, membership)` members.
+async fn inbound_service(members: &[(&str, &str)]) -> MembershipService {
+    let member_store = InMemoryMemberStore::new();
+    for (user, membership) in members {
+        member_store.add_member(ROOM, user, membership, None).await.unwrap();
+    }
+
+    let room_store = InMemoryRoomStore::new();
+    room_store.create_room(ROOM, "@creator:localhost", "public", "10", true).await.unwrap();
+
+    assemble_service(member_store, room_store)
 }
 
 #[tokio::test]
@@ -318,40 +324,7 @@ async fn mutual_service(members: &[(&str, &str, &str)]) -> MembershipService {
         member_store.add_member(room, user, membership, None).await.unwrap();
     }
 
-    let event_store = StdArc::new(InMemoryEventStore::new());
-    let event_reader: StdArc<dyn EventReader> = event_store.clone();
-    let event_writer: StdArc<dyn EventWriter> = event_store;
-    let member_storage: StdArc<dyn MemberStoreApi> = StdArc::new(member_store);
-    let room_storage: StdArc<dyn RoomStoreApi> = StdArc::new(room_store);
-    let user_storage: StdArc<dyn UserStore> = StdArc::new(FakeUserStore::new());
-    let room_summary_service = StdArc::new(RoomSummaryService::new(
-        StdArc::new(InMemoryRoomSummaryStore::new()),
-        event_reader.clone(),
-        Some(member_storage.clone()),
-    ));
-
-    MembershipService::new(MembershipServiceConfig {
-        member_storage,
-        room_storage,
-        event_reader,
-        event_writer,
-        user_storage,
-        room_auth: StdArc::new(FakeRoomAuth::new()),
-        server_name: "localhost".to_string(),
-        federation_client: None,
-        key_rotation_manager: None,
-        event_broadcaster: None,
-        room_summary_service,
-        cache: StdArc::new(CacheManager::new(&CacheConfig::default())),
-        resolution_cache: crate::room::state_record::ResolutionCache::default(),
-        key_rotation_storage: None,
-        app_service_manager: None,
-        db_pool: None,
-        device_list_storage: None,
-        policy_service: None,
-        invite_policy_gate: StdArc::new(crate::test_mocks::FakeInvitePolicyGate::new()),
-        event_admission_gate: StdArc::new(crate::test_mocks::FakeEventAdmissionGate::new()),
-    })
+    assemble_service(member_store, room_store)
 }
 
 #[tokio::test]

@@ -336,29 +336,48 @@ impl MessagingService {
         // event is already committed, so a failure degrades to the previous
         // timestamp derivation instead of failing the write.
         if should_update_summary {
-            if let Some(state_key) = state_key.as_deref() {
-                let state_groups = synapse_storage::state_groups::StateGroupStorage::new(self.event_writer.pool());
-                let record = crate::room::state_record::StateRecord {
-                    event_reader: self.event_reader.as_ref(),
-                    room_storage: self.room_storage.as_ref(),
-                    state_groups: &state_groups,
-                    resolution_cache: &self.resolution_cache,
-                };
-                if let Err(error) = record.after_state_event(&room_id, &event_id, &event_type, state_key).await {
-                    ::tracing::warn!(
-                        error = %error,
-                        room_id = %room_id,
-                        event_id = %event_id,
-                        event_type = %event_type,
-                        "Failed to maintain the room's resolved-state record"
-                    );
-                }
+            self.after_commit_bookkeeping(&room_id, &event_id, &event_type, state_key.as_deref(), &event).await;
+        }
+
+        Ok(event)
+    }
+
+    /// 事件已提交后的元数据维护：resolved-state 记录、canonical alias 投影、
+    /// room summary 队列化与 appservice 派发。
+    ///
+    /// 只在调用方不共享事务时执行（`tx.is_none()`），且各项都是 best-effort：
+    /// 失败只记日志，不回滚已提交的事件。图写入路径与 outlier 写入路径此前各有一份
+    /// 逐行相同的实现，故收敛到此处。
+    async fn after_commit_bookkeeping(
+        &self,
+        room_id: &str,
+        event_id: &str,
+        event_type: &str,
+        state_key: Option<&str>,
+        event: &synapse_storage::RoomEvent,
+    ) {
+        if let Some(state_key) = state_key {
+            let state_groups = synapse_storage::state_groups::StateGroupStorage::new(self.event_writer.pool());
+            let record = crate::room::state_record::StateRecord {
+                event_reader: self.event_reader.as_ref(),
+                room_storage: self.room_storage.as_ref(),
+                state_groups: &state_groups,
+                resolution_cache: &self.resolution_cache,
+            };
+            if let Err(error) = record.after_state_event(room_id, event_id, event_type, state_key).await {
+                ::tracing::warn!(
+                    error = %error,
+                    room_id = %room_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    "Failed to maintain the room's resolved-state record"
+                );
             }
         }
 
-        if should_update_summary && event_type == "m.room.canonical_alias" && state_key.as_deref() == Some("") {
+        if event_type == "m.room.canonical_alias" && state_key == Some("") {
             let canonical_alias = event.content.get("alias").and_then(|value| value.as_str());
-            if let Err(error) = self.room_storage.set_canonical_alias(&room_id, canonical_alias).await {
+            if let Err(error) = self.room_storage.set_canonical_alias(room_id, canonical_alias).await {
                 ::tracing::warn!(
                     error = %error,
                     room_id = %room_id,
@@ -368,36 +387,28 @@ impl MessagingService {
             }
         }
 
-        if should_update_summary {
-            if let Err(error) =
-                self.room_summary_service.queue_update(&room_id, &event_id, &event_type, state_key.as_deref()).await
-            {
-                ::tracing::warn!(
-                    error = %error,
-                    room_id = %room_id,
-                    event_id = %event_id,
-                    event_type = %event_type,
-                    state_key = ?state_key,
-                    "Failed to queue room summary update"
-                );
-            } else if let Err(error) = self.room_summary_service.process_pending_updates(32).await {
-                ::tracing::warn!(error = %error, room_id = %room_id, batch_size = 32_u64, "Failed to process room summary updates");
-            }
+        if let Err(error) = self.room_summary_service.queue_update(room_id, event_id, event_type, state_key).await {
+            ::tracing::warn!(
+                error = %error,
+                room_id = %room_id,
+                event_id = %event_id,
+                event_type = %event_type,
+                state_key = ?state_key,
+                "Failed to queue room summary update"
+            );
+        } else if let Err(error) = self.room_summary_service.process_pending_updates(32).await {
+            ::tracing::warn!(error = %error, room_id = %room_id, batch_size = 32_u64, "Failed to process room summary updates");
         }
 
-        if should_update_summary {
-            self.dispatch_appservice_event(
-                &event.event_id,
-                &event.room_id,
-                &event.event_type,
-                &event.user_id,
-                &event.content,
-                event.state_key.as_deref(),
-            )
-            .await;
-        }
-
-        Ok(event)
+        self.dispatch_appservice_event(
+            &event.event_id,
+            &event.room_id,
+            &event.event_type,
+            &event.user_id,
+            &event.content,
+            event.state_key.as_deref(),
+        )
+        .await;
     }
 
     /// Like [`Self::create_event_with_graph`] but expresses the outlier case —
@@ -433,65 +444,7 @@ impl MessagingService {
         }
 
         if should_update_summary {
-            if let Some(state_key) = state_key.as_deref() {
-                let state_groups = synapse_storage::state_groups::StateGroupStorage::new(self.event_writer.pool());
-                let record = crate::room::state_record::StateRecord {
-                    event_reader: self.event_reader.as_ref(),
-                    room_storage: self.room_storage.as_ref(),
-                    state_groups: &state_groups,
-                    resolution_cache: &self.resolution_cache,
-                };
-                if let Err(error) = record.after_state_event(&room_id, &event_id, &event_type, state_key).await {
-                    ::tracing::warn!(
-                        error = %error,
-                        room_id = %room_id,
-                        event_id = %event_id,
-                        event_type = %event_type,
-                        "Failed to maintain the room's resolved-state record"
-                    );
-                }
-            }
-        }
-
-        if should_update_summary && event_type == "m.room.canonical_alias" && state_key.as_deref() == Some("") {
-            let canonical_alias = event.content.get("alias").and_then(|value| value.as_str());
-            if let Err(error) = self.room_storage.set_canonical_alias(&room_id, canonical_alias).await {
-                ::tracing::warn!(
-                    error = %error,
-                    room_id = %room_id,
-                    canonical_alias = ?canonical_alias,
-                    "Failed to project canonical alias onto room"
-                );
-            }
-        }
-
-        if should_update_summary {
-            if let Err(error) =
-                self.room_summary_service.queue_update(&room_id, &event_id, &event_type, state_key.as_deref()).await
-            {
-                ::tracing::warn!(
-                    error = %error,
-                    room_id = %room_id,
-                    event_id = %event_id,
-                    event_type = %event_type,
-                    state_key = ?state_key,
-                    "Failed to queue room summary update"
-                );
-            } else if let Err(error) = self.room_summary_service.process_pending_updates(32).await {
-                ::tracing::warn!(error = %error, room_id = %room_id, batch_size = 32_u64, "Failed to process room summary updates");
-            }
-        }
-
-        if should_update_summary {
-            self.dispatch_appservice_event(
-                &event.event_id,
-                &event.room_id,
-                &event.event_type,
-                &event.user_id,
-                &event.content,
-                event.state_key.as_deref(),
-            )
-            .await;
+            self.after_commit_bookkeeping(&room_id, &event_id, &event_type, state_key.as_deref(), &event).await;
         }
 
         Ok(event)
