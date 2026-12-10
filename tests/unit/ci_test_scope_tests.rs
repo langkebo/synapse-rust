@@ -1896,8 +1896,7 @@ fn parse_yaml_int_list(line: &str) -> Vec<i64> {
     let inner = line
         .split_once('[')
         .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(items, _)| items)
-        .unwrap_or_else(|| panic!("不是 YAML 内联列表：{line}"));
+        .map_or_else(|| panic!("不是 YAML 内联列表：{line}"), |(items, _)| items);
     inner
         .split(',')
         .map(|item| item.trim().parse::<i64>().unwrap_or_else(|_| panic!("列表元素不是整数：{item:?}（{line}）")))
