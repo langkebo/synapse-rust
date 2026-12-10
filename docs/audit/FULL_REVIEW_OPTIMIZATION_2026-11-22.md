@@ -186,7 +186,7 @@
 
 | 候选 | 结论 | 理由 |
 |------|------|------|
-| 6 个成员 crate 补 `[lints] workspace = true` | 暂不实施 | 当前 CI 跑 `--all-targets`，而测试模块大量使用 `unwrap/expect`（仅 `synapse-services/src` 就有 256 处）；直接继承会让 CI 大面积变红。要做需先给测试模块加 `#![allow(clippy::unwrap_used)]` 或引入 `allow-unwrap-in-tests` 配置，属独立任务 |
+| 6 个成员 crate 补 `[lints] workspace = true` | ✅ 已完成（2026-12-10 核验） | 上一轮暂缓的顾虑（测试模块大量 `unwrap/expect` 会让 CI 变红）已由文件级 `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` 解决：9 个成员 crate 现已全部 `[lints] workspace = true`（`[workspace.lints.clippy]` 对三项 `deny`），`scripts/ci/check_clippy.sh all` 无告警 |
 | `.clippy.toml` 的 pedantic 阈值 | 保持现状 | 注释已说明：未启用 `pedantic` 组，阈值不生效；其中 `too-many-lines` 由 `check_file_size_ratchet.py` 独立执行（两处数值需同步） |
 
 ## 6. 回归验证
@@ -271,7 +271,7 @@ CAS `redirect` / `redirect/callback` 由 `400` 变 `404`，两个 `/versions` �
 
 | 优先级 | 事项 | 说明 |
 |--------|------|------|
-| P2 | 6 个成员 crate 的 lint 继承 | 见 §5；需先处理测试模块里的 `unwrap/expect` 口径 |
+| P2 | 6 个成员 crate 的 lint 继承 | ✅ 2026-12-10 已核验：见 §5；9 个成员 crate 均已 `[lints] workspace = true`，测试模块以文件级 `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` 豁免，`scripts/ci/check_clippy.sh all` 无告警 |
 | P2 | `sqlx` sqlite feature 链路 | 若上游发布 `sqlx-sqlite` 使用 `libsqlite3-sys ≥ 0.39` 的版本，可彻底消除 RUSTSEC-2026-0459 的登记（当前 Review-by 2026-12-31） |
 | P2 | `cargo audit` 默认库目录损坏 | ✅ 2026-12-07 已本地重建：`~/.cargo/advisory-db` 恢复为 git 工作树，加载 1617 条 advisory，`cargo audit` exit 0 |
 | P3 | `E2EE_INTEROP` 的本地体验 | ✅ 2026-12-07 核对：`TESTING.md` 本地命令示例已显式带 `E2EE_INTEROP=1`，并说明 `CI=true` 下未设会导致 3 条 interop 用例失败 |
