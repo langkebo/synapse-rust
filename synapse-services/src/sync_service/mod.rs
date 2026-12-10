@@ -178,18 +178,25 @@ impl SyncService {
         use_state_after: bool,
         state_after_is_unstable: bool,
     ) -> ApiResult<serde_json::Value> {
-        self.sync_with_request(SyncServiceRequest {
-            user_id,
-            device_id,
-            timeout,
-            is_full_state: full_state,
-            set_presence,
-            filter_id,
-            since,
-            use_state_after,
-            state_after_is_unstable,
-        })
-        .await
+        let started = std::time::Instant::now();
+        let result = self
+            .sync_with_request(SyncServiceRequest {
+                user_id,
+                device_id,
+                timeout,
+                is_full_state: full_state,
+                set_presence,
+                filter_id,
+                since,
+                use_state_after,
+                state_after_is_unstable,
+            })
+            .await;
+        // P2-5: `record_sync_request` 此前零调用（原有 record_sync_latency_metrics 是另一条指标）。
+        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+            metrics.record_sync_request(started.elapsed().as_secs_f64(), result.is_ok());
+        }
+        result
     }
 
     /// See [`sync_with_request`].

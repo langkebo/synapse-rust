@@ -29,9 +29,8 @@ impl MessagingService {
         self.send_message_timed(room_id, user_id, event_type, content, None).await
     }
 
-    /// Timing wrapper shared by [`Self::send_message`] (no txn) and
-    /// [`Self::send_message_with_txn`] (transactional dedup), so both paths are
-    /// covered by the same `message_delivery_latency_seconds` measurement.
+    /// Timing wrapper shared by [`Self::send_message`] (no txn) and [`Self::send_message_with_txn`]
+    /// (transactional dedup), so both paths are covered by the same `message_delivery_latency_seconds`.
     async fn send_message_timed(
         &self,
         room_id: &str,
@@ -44,6 +43,7 @@ impl MessagingService {
         let result = self.send_message_inner(room_id, user_id, event_type, content, txn_id).await;
         if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
             metrics.record_message_delivery(started.elapsed().as_secs_f64());
+            metrics.record_message_send(started.elapsed().as_secs_f64(), result.is_ok());
         }
         result
     }

@@ -682,24 +682,23 @@ impl CacheManager {
         }
     }
 
-    /// Records one cache operation into `cache_operations_total`.
+    /// Records one cache operation into `cache_operations_total`
+    /// (+ `record_cache_operation` 的 hit/miss 计数，P2-5)。
     ///
-    /// `cache_type` is the key's namespace prefix (`room_state:…` →
-    /// `room_state`), which is what the Grafana hit-rate panel groups by; keys
-    /// without a namespace report `other`. `backend` says whether L2 (Redis)
-    /// was in play. Best-effort by construction: with no global metrics handle
-    /// installed (unit tests, tools) this is a no-op, and it never fails a
-    /// cache call.
+    /// `cache_type` is the key's namespace prefix (`room_state:…` → `room_state`), which is
+    /// what the Grafana hit-rate panel groups by; keys without a namespace report `other`.
+    /// `backend` says whether L2 (Redis) was in play. Best-effort: no global metrics handle
+    /// (unit tests, tools) ⇒ no-op, and it never fails a cache call.
     ///
-    /// Scope: the single-key `get`/`get_checked`/`set`/`set_checked`/`delete`
-    /// paths. The batch variants (`get_batch`/`delete_batch`) issue one
-    /// operation per *call*, not per key, so they are intentionally not
-    /// counted here — the panel's ratio stays meaningful, its totals are a
-    /// lower bound for batch-heavy workloads.
+    /// Scope: the single-key `get`/`get_checked`/`set`/`set_checked`/`delete` paths. Batch
+    /// variants issue one operation per *call*, not per key, so their totals are a lower bound.
     fn note_cache_operation(&self, key: &str, operation: &str, result: &str) {
         let Some(metrics) = synapse_common::server_metrics::global_server_metrics() else {
             return;
         };
+        if operation == "get" {
+            metrics.record_cache_operation(result == "hit");
+        }
         let cache_type = key.split(':').next().filter(|prefix| !prefix.is_empty()).unwrap_or("other");
         metrics.record_cache_operation_labeled(
             cache_type,

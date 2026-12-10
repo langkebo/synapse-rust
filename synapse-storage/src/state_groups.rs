@@ -114,15 +114,20 @@ impl StateGroupStorage {
         Ok(id)
     }
 
-    /// See [`get_state_group`].
+    /// See [`get_state_group`]（计时上报 `record_state_group_resolve`，P2-5）。
     pub async fn get_state_group(&self, id: i64) -> Result<Option<StateGroup>, sqlx::Error> {
-        sqlx::query_as!(
+        let started = std::time::Instant::now();
+        let result = sqlx::query_as!(
             StateGroup,
             "SELECT id, room_id, event_id, state_hash, created_ts FROM state_groups WHERE id = $1",
             id,
         )
         .fetch_optional(&self.pool)
-        .await
+        .await;
+        if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+            metrics.record_state_group_resolve(started.elapsed().as_secs_f64());
+        }
+        result
     }
 
     /// See [`get_state_group_by_event`].

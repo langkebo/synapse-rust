@@ -3,13 +3,7 @@
 # 每一条都是待还的债，不是豁免：接通后请重跑 --update 让它从列表里消失。
 # 语法：每行一个方法名，`#` 起注释。
 
-record_cache_operation
 record_db_query
-record_message_send
-record_presence_update
-record_room_operation
-record_state_group_resolve
-record_sync_request
 
 # 因同名冲突而跳过检查（纯文本扫描无法区分接收者类型）的方法：
 #   - update_pool_metrics

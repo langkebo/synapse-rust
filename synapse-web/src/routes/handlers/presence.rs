@@ -144,7 +144,12 @@ pub(crate) async fn set_presence(
         }
     }
 
+    let started = std::time::Instant::now();
     ctx.presence_service.set_presence(&user_id, presence_state.as_str(), status_msg).await?;
+    // P2-5: `record_presence_update` 此前零调用；服务层是冻结文件，故在最热的 HTTP 入口计时。
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_presence_update(started.elapsed().as_secs_f64());
+    }
 
     Ok(Json(json!({})))
 }

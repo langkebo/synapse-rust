@@ -30,6 +30,7 @@ impl LifecycleService {
 
         if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
             metrics.record_room_creation(started.elapsed().as_secs_f64());
+            metrics.record_room_operation("create", started.elapsed().as_secs_f64(), result.is_ok());
             let (outcome, error_type) = match &result {
                 Ok(_) => ("success", "none"),
                 Err(e) => (
@@ -37,12 +38,11 @@ impl LifecycleService {
                     e.code_str(),
                 ),
             };
-            // B8: `requested_version` is user-controlled (`config.room_version`
-            // comes straight from the request body) and is emitted as a
-            // Prometheus label value. Left unvalidated it would let a caller mint
-            // unbounded distinct series and blow up metric cardinality, so the
-            // label is restricted to the known room-version enumeration and every
-            // other value is folded into `unknown`.
+            // B8: `requested_version` is user-controlled (`config.room_version` comes straight
+            // from the request body) and is emitted as a Prometheus label value. Left unvalidated
+            // it would let a caller mint unbounded distinct series and blow up metric cardinality,
+            // so the label is restricted to the known room-version enumeration and every other
+            // value is folded into `unknown`.
             let room_version_label = match requested_version.as_deref() {
                 Some(version) if is_supported_room_version(version) => version,
                 Some(_) => "unknown",
