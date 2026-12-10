@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 use synapse_common::current_timestamp_millis;
 use synapse_common::test_schema_guard::{
-    drop_schema_blocking, drop_schema_cleanup, drop_schema_if_unleased_blocking, register_exit_callback,
-    register_schema_cleanup, release_schema_lease, run_cleanup_blocking_outcome_lazy, running_under_nextest,
-    schema_lease_key, try_acquire_schema_lease, CleanupFn, CleanupOutcome, SchemaCleanup,
+    drop_schema_blocking, drop_schema_cleanup, register_exit_callback, register_schema_cleanup, release_schema_lease,
+    run_cleanup_blocking_outcome_lazy, running_under_nextest, schema_lease_key, try_acquire_schema_lease, CleanupFn,
+    CleanupOutcome, SchemaCleanup,
 };
 use synapse_services::database_initializer::{DatabaseInitMode, DatabaseInitService};
 use tokio::sync::OnceCell;

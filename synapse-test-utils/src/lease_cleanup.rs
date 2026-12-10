@@ -4,17 +4,9 @@ use super::*;
 // Schema pool (P0 optimization): LeasedSchema + acquire_pooled_schema
 // ============================================================================
 
-pub(crate) struct LeasedSchemaInner {
-    /// Shared poison flag: if a destructive test sets this, the
-    /// janitor DROPs the schema on release instead of reusing it.
-    /// Only field accessed outside the janitor (via `poison()`).
-    poisoned: Arc<AtomicBool>,
-}
-
 /// A schema leased from the pool. On release (drop of the last
-/// `Arc<PgPool>`) the schema is either TRUNCATEd and returned to
-/// `SCHEMA_POOL` for reuse by subsequent tests, or DROPped if it has
-/// been poisoned.
+/// `Arc<PgPool>`) the schema is TRUNCATEd and returned to
+/// `SCHEMA_POOL` for reuse by subsequent tests.
 ///
 /// Cleanup is delegated to the shared janitor in `synapse_common::test_schema_guard`
 /// (`register_schema_cleanup`): the janitor polls the pool's `Weak`
@@ -28,27 +20,14 @@ pub(crate) struct LeasedSchemaInner {
 pub struct LeasedSchema {
     /// The PgPool connected to this schema's search_path. Tests use this directly.
     pub pool: Arc<PgPool>,
-    inner: Option<LeasedSchemaInner>,
-}
-
-impl LeasedSchema {
-    /// Mark as poisoned — the schema will be DROPped on release instead of
-    /// TRUNCATEd. Call this in tests that modify schema structure (DROP TABLE,
-    /// ALTER, etc.) so the corrupted schema doesn't get reused.
-    pub fn poison(&mut self) {
-        if let Some(inner) = self.inner.as_mut() {
-            inner.poisoned.store(true, Ordering::SeqCst);
-        }
-    }
 }
 
 // No custom `Drop`: cleanup is driven by the janitor watching the pool's
 // weak reference, registered at acquisition time (see `acquire_pooled_schema`).
-// The `inner` field is kept only so `poison()` can reach the shared flag.
 
 /// Shared background cleanup body for a leased/returned schema: connect an admin
 /// pool, take the schema's connection lease, then TRUNCATE + re-seed (returning
-/// the schema name to `SCHEMA_POOL`) or DROP it if poisoned/corrupted. Used by
+/// the schema name to `SCHEMA_POOL`) or DROP it if the cleanup fails. Used by
 /// both the `LeasedSchema` path and the deferred `prepare_shared_test_pool`
 /// return path.
 ///
@@ -56,12 +35,7 @@ impl LeasedSchema {
 /// connection of the leased pool is still open, so the schema is still in use
 /// and must be neither TRUNCATEd nor DROPped. The janitor re-queues the entry
 /// for a later pass.
-pub(crate) async fn cleanup_schema(
-    database_url: String,
-    schema_name: String,
-    template_name: String,
-    poisoned: bool,
-) -> CleanupOutcome {
+pub(crate) async fn cleanup_schema(database_url: String, schema_name: String, template_name: String) -> CleanupOutcome {
     // Serialize cleanup (see CLEANUP_SEMAPHORE docs) to bound peak lock usage.
     // The semaphore is a process-lifetime static and never closed.
     let Ok(_cleanup_permit) = Arc::clone(&CLEANUP_SEMAPHORE).acquire_owned().await else {
@@ -106,10 +80,7 @@ pub(crate) async fn cleanup_schema(
     // takes the shared lease in `after_connect`, so a row published while this
     // session still held the exclusive lease would stall that process.
     let mut park_for_cross_process_reuse = false;
-    let outcome = if poisoned {
-        drop(drop_schema(&admin_pool, &schema_name).await);
-        CleanupOutcome::Done
-    } else {
+    let outcome =
         match truncate_and_reseed_schema(admin_pool.clone(), &database_url, &schema_name, &template_name).await {
             Ok(()) => {
                 if db_schema_pool_enabled() {
@@ -128,8 +99,7 @@ pub(crate) async fn cleanup_schema(
                 drop(drop_schema(&admin_pool, &schema_name).await);
                 CleanupOutcome::Done
             }
-        }
-    };
+        };
 
     if let Err(error) = release_schema_lease(&mut lease_conn, &schema_name).await {
         eprintln!("schema pool: failed to release the schema lease for {schema_name}: {error}");
@@ -175,17 +145,17 @@ pub(crate) fn run_schema_cleanup_blocking(
     schema_name: String,
     template_name: String,
 ) -> CleanupOutcome {
-    run_cleanup_blocking_outcome_lazy(move || async move {
-        cleanup_schema(database_url, schema_name, template_name, false).await
-    })
+    run_cleanup_blocking_outcome_lazy(
+        move || async move { cleanup_schema(database_url, schema_name, template_name).await },
+    )
 }
 
 /// Cleanup strategy for a schema that may be reused across tests — and, under
 /// nextest, across *processes*.
 ///
-/// * `on_release`: a poisoned schema is dropped (lease-guarded); otherwise it is
-///   TRUNCATEd + re-seeded and its name is parked in whichever pool fits the
-///   runner (`SCHEMA_POOL` under `cargo test`, the shared table under nextest).
+/// * `on_release`: the schema is TRUNCATEd + re-seeded and its name is parked in
+///   whichever pool fits the runner (`SCHEMA_POOL` under `cargo test`, the
+///   shared table under nextest).
 /// * `on_exit`: under nextest this runs the *same* park — the exit drain fires
 ///   right after the single test of the process, so dropping here would throw
 ///   away exactly the schema cross-process reuse exists to keep. The drain
@@ -195,21 +165,12 @@ pub(crate) fn run_schema_cleanup_blocking(
 ///
 /// Both paths are lease-guarded: releasing the outer `Arc<PgPool>` is not proof
 /// the schema is free, because services can keep only an inner `PgPool` clone.
-pub(crate) fn pooled_schema_cleanup(
-    database_url: &str,
-    schema_name: &str,
-    template_name: &str,
-    poisoned: Arc<AtomicBool>,
-) -> SchemaCleanup {
+pub(crate) fn pooled_schema_cleanup(database_url: &str, schema_name: &str, template_name: &str) -> SchemaCleanup {
     let on_release: CleanupFn = {
         let db = database_url.to_string();
         let sn = schema_name.to_string();
         let tn = template_name.to_string();
-        let poisoned = poisoned.clone();
         Box::new(move || {
-            if poisoned.load(Ordering::SeqCst) {
-                return drop_schema_if_unleased_blocking(&db, &sn);
-            }
             let db = db.clone();
             let sn = sn.clone();
             let tn = tn.clone();
@@ -222,10 +183,6 @@ pub(crate) fn pooled_schema_cleanup(
         let sn = schema_name.to_string();
         let tn = template_name.to_string();
         Box::new(move || {
-            if poisoned.load(Ordering::SeqCst) {
-                drop_schema_blocking(&db, &sn);
-                return CleanupOutcome::Done;
-            }
             let (cleanup_db, cleanup_sn, cleanup_tn) = (db.clone(), sn.clone(), tn.clone());
             let mut outcome = CleanupOutcome::Retry;
             for attempt in 1..=EXIT_PARK_ATTEMPTS {
@@ -263,7 +220,7 @@ pub(crate) fn register_pending_schema_return(
 ) {
     ensure_schema_pool_exit_drain(database_url);
     ensure_schema_pool_idle_reclaimer(database_url);
-    let cleanup = pooled_schema_cleanup(database_url, schema_name, template_name, Arc::new(AtomicBool::new(false)));
+    let cleanup = pooled_schema_cleanup(database_url, schema_name, template_name);
     register_schema_cleanup(pool, schema_name, cleanup);
 }
 
@@ -368,10 +325,10 @@ pub async fn acquire_pooled_schema() -> Result<LeasedSchema, String> {
     #[cfg(test)]
     crate::test_exit_hook::ensure();
     let database_url = resolve_test_database_url().await?;
-    // A cloned database is never reused, so `poison()` has nothing to mark.
+    // A cloned database is never reused, so there is nothing to return to the pool.
     if db_isolation::enabled() {
         let pool = db_isolation::prepare_pool(&database_url).await?;
-        return Ok(LeasedSchema { pool, inner: None });
+        return Ok(LeasedSchema { pool });
     }
     let template_name = get_template_schema_name(&database_url).await?;
 
@@ -387,14 +344,13 @@ pub async fn acquire_pooled_schema() -> Result<LeasedSchema, String> {
             admin_pool.close().await;
         }
         let pool = connected?;
-        let poisoned = Arc::new(AtomicBool::new(false));
         register_schema_cleanup(
             &pool,
             &schema_name,
-            pooled_schema_cleanup(&database_url, &schema_name, &template_name, poisoned.clone()),
+            pooled_schema_cleanup(&database_url, &schema_name, &template_name),
         );
         ensure_schema_pool_exit_drain(&database_url);
-        return Ok(LeasedSchema { pool, inner: Some(LeasedSchemaInner { poisoned }) });
+        return Ok(LeasedSchema { pool });
     }
 
     // Slow path: clone a new schema from the template
@@ -402,13 +358,8 @@ pub async fn acquire_pooled_schema() -> Result<LeasedSchema, String> {
     let (pool, schema_name) = clone_schema_from_template(&database_url, &template_name).await?;
     drop(_permit);
 
-    let poisoned = Arc::new(AtomicBool::new(false));
-    register_schema_cleanup(
-        &pool,
-        &schema_name,
-        pooled_schema_cleanup(&database_url, &schema_name, &template_name, poisoned.clone()),
-    );
+    register_schema_cleanup(&pool, &schema_name, pooled_schema_cleanup(&database_url, &schema_name, &template_name));
     ensure_schema_pool_exit_drain(&database_url);
 
-    Ok(LeasedSchema { pool, inner: Some(LeasedSchemaInner { poisoned }) })
+    Ok(LeasedSchema { pool })
 }
