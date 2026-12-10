@@ -1,6 +1,6 @@
 # synapse-rust 项目规则
 
-> 版本: v2.7.0
+> 版本: v2.7.1
 > 更新日期: 2026-12-10
 > 本规则基于项目实际实现，结合 PostgreSQL 最佳实践、数据模型规范和字段标准制定。
 
@@ -35,14 +35,14 @@ synapse-rust 是一个使用 Rust 编写的 Matrix homeserver 实现，兼容 Sy
 
 ### 1.3 目录结构
 
-> 本项目是 **Cargo workspace**：代码按职责拆分为 8 个成员 crate，根 crate `synapse-rust`
+> 本项目是 **Cargo workspace**：代码按职责拆分为 9 个成员 crate，根 crate `synapse-rust`
 > 只承载二进制入口与组装（thin binary）。**不存在** `src/storage/`、`src/services/`、
 > `src/web/routes/` 这类目录——它们分别是 `synapse-storage`、`synapse-services`、
 > `synapse-web` 三个成员 crate。
 
 ```
 synapse-rust/                          # workspace 根（thin binary crate）
-├── Cargo.toml                         # [workspace] members = 8 个 crate
+├── Cargo.toml                         # [workspace] members = 9 个 crate
 ├── migrations/                        # 数据库迁移（1 个统一基线 SQL）
 │   ├── 00000000_unified_schema_v12.sql # 唯一迁移文件（统一基线）
 │   ├── INDEXES.md / README.md         # 索引清单与迁移说明
@@ -60,6 +60,7 @@ synapse-rust/                          # workspace 根（thin binary crate）
 ├── synapse-services/                  # 业务逻辑层：auth/room/event/sync/media/push/rtc/admin + container
 ├── synapse-web/                       # HTTP 层：routes/、middleware/、federation/（Axum 路由）
 ├── synapse-test-utils/                # 测试工具（EnvGuard、env_lock 等）
+├── synapse-alert-handler/             # Alertmanager webhook 接收器（monitoring 告警转发，publish = false）
 ├── tests/                             # 测试文件
 │   ├── unit/                          # 单元测试（约 137 个文件）
 │   ├── integration/                   # 集成测试（约 173 个文件）
@@ -823,3 +824,4 @@ cargo audit
 | 2.5.2 | 2026-10-28 | 发布 v6.3.0：§1.1「当前版本」同步为 v6.3.0（唯一版本源仍是 `Cargo.toml` 的 `[workspace.package].version`） |
 | 2.6.0 | 2026-12-03 | 新增第十八节"重复代码治理"：工具链与阈值（Deslop/clippy/jscpd/similarity-rs/cargo-expand）、CI 接入、Rust 特有盲区、workspace 依赖去重、已知豁免；版本历史顺延为第十九节 |
 | 2.7.0 | 2026-12-10 | §18 修复 jscpd 口径：显式 `--max-lines 100000 --max-size 10mb`，避免默认值静默跳过超限文件导致口径不完整（拆分大文件后重复率 4.66→4.98 的假象根因）；同步 `check_duplication_ratchet.py` 与基线 |
+| 2.7.1 | 2026-12-10 | §1.3 修正 workspace 成员数：8 → **9**（补上 sqlx 升级时新增的 `synapse-alert-handler`，`publish = false` 的 Alertmanager webhook 接收器），目录树同步补该行 |

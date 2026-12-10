@@ -90,7 +90,7 @@
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
-| 编译单元 | Python 包层级 | Cargo Workspace：**8 个成员 crate + 根 crate** |
+| 编译单元 | Python 包层级 | Cargo Workspace：**9 个成员 crate + 根 crate** |
 | 许可证 | AGPL-3.0 | AGPL-3.0-only |
 
 ### 3.2 进程模型与扩展
