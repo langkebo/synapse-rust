@@ -2194,7 +2194,7 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=936
+BASELINE_DYNAMIC_TEST_INFRA=937
 BASELINE_STATIC=1492
 BASELINE_QUERY_BUILDER=17
 SQLX_CACHE_ENTRIES=1446
@@ -2202,6 +2202,11 @@ SQLX_CACHE_ENTRIES=1446
      `check_plan_numbers_fresh.sh` 原先取基线文件**首处**赋值（grep | head -1），
      而 `check_sqlx_dynamic_ratio.sh` 用 `source` 取**末处**生效值 ⇒ 文档长期对着过期数字
      保持“绿”。本次同步把脚本取值改为末处赋值（收紧读取口径，非放宽）。 -->
+<!-- 2026-12-10（拆分随访）: BASELINE_DYNAMIC_TEST_INFRA 936 → 937（净 +1）。
+     拆分 `background_update.rs` 为同目录子模块后，新测试夹具
+     `background_update/tests/mod.rs::expire_lock` 新增 1 处动态查询；
+     按项目规则 R9/D-13，测试基础设施内的查询宏不进 `cargo sqlx prepare`，
+     `--all-targets` 离线编译无法静态化 ⇒ 该夹具必须保持动态，只上调基线并登记理由。 -->
 <!-- 2026-12-09（unit 棘轮修复）: SQLX_CACHE_ENTRIES 1454 → 1446（净 −8）：
      本轮宏化 5 处（`history_boundary` 批量查询、`room_summary/summaries`、`maintenance`
      2 处、`maintenance/capacity`）新增 5 条缓存；同时 13 条已无源码引用的陈旧缓存
@@ -2896,7 +2901,7 @@ literal 台账 **57 → 52 → 40 → 33 →（可选）29**。
 **三组数字必须与代码同一次提交**，不允许只改基线、也不允许先抬基线吸收新增（P0-3 的教训）。
 
 > **S1–S3 实际收口后的生效基线（2026-12-09）**：`BASELINE_DYNAMIC_PRODUCTION` = **36**、
-> `BASELINE_DYNAMIC_TEST_INFRA` = **936**、`BASELINE_STATIC` = **1492**、`BASELINE_QUERY_BUILDER` = **17**、
+> `BASELINE_DYNAMIC_TEST_INFRA` = **937**、`BASELINE_STATIC` = **1492**、`BASELINE_QUERY_BUILDER` = **17**、
 > literal 台账 **10 / 7 文件**。上面的 103→…→79 链是**当批计划目标**，实际因 S1–S3 覆盖了原计划外的
 > 结构性站点而收得更低；以 §0.1.2 与 `scripts/ci/sqlx_dynamic_ratio_baseline` 末次赋值为准。
 

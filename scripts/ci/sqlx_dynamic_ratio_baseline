@@ -33,11 +33,11 @@
 #    **无条件编译**的测试基础设施，census 只按 `#[cfg(test)]` 切分，因此其 SQL
 #    计入 production。这是既有口径；改口径会连带影响同类站点，须独立批次评估。
 #
-# ── 当前实测（2026-12-09，python3 scripts/ci/sqlx_query_census.py --json）──────
-#   dynamic_production = 36      dynamic_test = 936
+# ── 当前实测（2026-12-10，python3 scripts/ci/sqlx_query_census.py --json）──────
+#   dynamic_production = 36      dynamic_test = 937
 #   static             = 1492（production 1491 + test 1）
-#   dynamic            = 972     query_builder = 17
-#   total              = 2464    ratio = 0.3945
+#   dynamic            = 973     query_builder = 17
+#   total              = 2465    ratio = 0.3947
 #
 # ── production 36 处的构成（按文件聚合，聚合值才是棘轮判据）────────────────────
 #   20  synapse-test-utils/src/lib.rs
@@ -103,10 +103,14 @@
 # 2026-12-09 修 d4b6130ca 起的 4 条字面量棘轮失败：production 53→36、test 926→936、
 #            static 1487→1492。同时压缩本文件（值不变），并在门禁里加
 #            「每个 BASELINE_* 只赋值一次」的 fail-closed 检查。
+# 2026-12-10 test 936→937：新增 `background_update/tests/mod.rs::expire_lock` 夹具（+1），
+#            把锁的 expires_at 回拨到过去，替代 `sleep` 等 1ms TTL 的固定窗口等待（消 flaky）。
+#            按 R9/D-13，`#[cfg(test)]` 内的查询宏不进 `cargo sqlx prepare`
+#            （`--all-targets` 会 E0432），故保持动态并上调基线；production/static 不变。
 #
 # ── 唯一赋值块（每个键只能出现一次；check_sqlx_dynamic_ratio.sh 会先校验）──────
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=936
+BASELINE_DYNAMIC_TEST_INFRA=937
 BASELINE_STATIC=1492
-BASELINE_DYNAMIC=972
+BASELINE_DYNAMIC=973
 BASELINE_QUERY_BUILDER=17

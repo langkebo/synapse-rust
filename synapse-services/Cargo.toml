@@ -16,7 +16,7 @@ test-utils = ["synapse-common/test-utils", "synapse-storage/test-utils", "synaps
 core-private-chat = ["friends", "burn-after-read"]
 friends = ["synapse-common/friends", "synapse-storage/friends", "synapse-federation/friends"]
 voice-extended = ["synapse-common/voice-extended", "synapse-storage/voice-extended"]
-saml-sso = ["synapse-common/saml-sso", "synapse-storage/saml-sso", "dep:xml-sec", "dep:flate2"]
+saml-sso = ["synapse-common/saml-sso", "synapse-storage/saml-sso", "dep:xml-sec", "dep:flate2", "dep:x509-cert"]
 cas-sso = ["synapse-common/cas-sso", "synapse-storage/cas-sso"]
 beacons = ["synapse-common/beacons", "synapse-storage/beacons"]
 voip-tracking = ["synapse-common/voip-tracking", "synapse-storage/voip-tracking"]
@@ -25,7 +25,7 @@ server-notifications = ["synapse-common/server-notifications", "synapse-storage/
 burn-after-read = ["synapse-common/burn-after-read", "synapse-storage/burn-after-read"]
 privacy-ext = ["synapse-common/privacy-ext", "synapse-storage/privacy-ext"]
 external-services = ["synapse-common/external-services", "synapse-storage/external-services"]
-builtin-oidc = ["synapse-common/builtin-oidc", "synapse-storage/builtin-oidc", "dep:rsa", "dep:rand010"]
+builtin-oidc = ["synapse-common/builtin-oidc", "synapse-storage/builtin-oidc", "dep:rsa", "dep:rand010", "dep:p256"]
 
 [dependencies]
 synapse-common = { path = "../synapse-common" }
@@ -69,11 +69,11 @@ rand010 = { workspace = true, optional = true }
 # - `arithmetic` feature: PublicKey::public_key() + to_sec1_point() for x/y export
 # - `getrandom` feature: SecretKey::generate() via system CSPRNG (no rand_core needed)
 # `p256 0.14` 已是 crates.io 上的最新稳定版（2026-10-22 实测）⇒ 本批无需改动。
-p256 = { version = "0.14", features = ["arithmetic", "getrandom"] }
+p256 = { version = "0.14", features = ["arithmetic", "getrandom"], optional = true }
 
 image = "0.25"
 infer = "0.19.0"
-x509-cert = "0.3"
+x509-cert = { version = "0.3", optional = true }
 ring = "0.17"
 xml-sec = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }

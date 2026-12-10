@@ -72,13 +72,16 @@ SAFE_FILES: dict[str, dict] = {
         "reason": "integration runner pre-checks the migrated public baseline (>=100 tables)",
         "rules": {"SBG-03"},
     },
-    # 测试隔离框架：明确在受控的 test database 上重置 public schema
-    "synapse-test-utils/src/lib.rs": {
+    # 测试隔离框架：明确在受控的 test database 上重置 public schema。
+    # 实现已从 `lib.rs` 拆到 `template_schema.rs`（lib.rs 只做 re-export），
+    # 豁免必须跟着真实命中文件走，否则 DROP 会被当成未豁免错误。
+    "synapse-test-utils/src/template_schema.rs": {
         "reason": "test isolation framework, guarded DROP public with deploy detection",
         "rules": {"SBG-01", "SBG-03"},
     },
-    # test_isolation.rs 里的 DROP 字面量是 SQL 注入防御的测试 payload（不是真实 DROP）
-    "synapse-common/src/test_isolation.rs": {
+    # test_isolation 的测试里 DROP 字面量是 SQL 注入防御的测试 payload（不是真实 DROP）；
+    # 这些用例从 `test_isolation.rs` 拆到 `test_isolation/tests/part2.rs`。
+    "synapse-common/src/test_isolation/tests/part2.rs": {
         "reason": "test payloads for SQL injection defense — DROP strings are test inputs, not real operations",
         "rules": {"SBG-01"},
     },
@@ -170,7 +173,7 @@ WARNING_BUDGET: dict[str, dict] = {
             "`scripts/ci/converge_public_schema.sh:245` 的 `table_schema='public'` 是**收敛脚本自身**"
             "在清点 public schema 剩余表数（该脚本的职责就是操作 public），语义上必须写死 public；"
             "已确认非 schema-blind 缺陷。保留告警是为了让它继续可见。"
-            "（对照：`synapse-test-utils` / `synapse-common/test_isolation.rs` 等同类命中已在 SAFE_FILES 降级）"
+            "（对照：`synapse-test-utils` / `synapse-common/test_isolation/tests` 等同类命中已在 SAFE_FILES 降级）"
         ),
         "expires": "2027-01-31",
         "allowed": 1,

@@ -1,5 +1,6 @@
 use super::*;
 
+#[test]
 fn test_event_since_ts_none_token_returns_zero() {
     assert_eq!(SyncService::event_since_ts(&None), 0);
 }

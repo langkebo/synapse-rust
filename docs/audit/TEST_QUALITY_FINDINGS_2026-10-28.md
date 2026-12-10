@@ -135,7 +135,7 @@ advisories ok
 
 逐条测试出处：
 
-- `cascade.rs` → [`db_tests.rs`](../../synapse-storage/src/event/db_tests.rs) 的
+- `cascade.rs` → [`db_tests/part6.rs`](../../synapse-storage/src/event/db_tests/part6.rs) 的
   `test_find_related_events_and_cascade_targets` 与
   `test_find_related_events_single_layer_filters_by_rel_type_wildcard_and_redaction`；
 - `history_boundary.rs` → [`trait_object_dispatch_tests.rs`](../../synapse-storage/src/event/trait_object_dispatch_tests.rs)

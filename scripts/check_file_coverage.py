@@ -84,6 +84,11 @@ TEST_ONLY_MARKERS: tuple[str, ...] = (
     "test_mocks/",
     "synapse-test-utils/",
     "/test_utils.rs",
+    # `test_isolation` 从单文件拆成目录（2026-12），模块本身是
+    # `#[cfg(any(test, feature = "test-utils"))]`，仍是测试支撑代码。
+    # 只保留旧的 `"/test_isolation.rs"` 会让拆分后的每个 part 变成"新文件"被棘轮按
+    # 50% 新文件地板判定（假红），故同时保留文件形态（其他 crate 仍用它）。
+    "/test_isolation/",
     "/test_isolation.rs",
     "/test_schema_guard.rs",
     "scripts/bench_harness.rs",
