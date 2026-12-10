@@ -15,12 +15,8 @@ use serde_json::json;
 use synapse_common::ApiError;
 use tokio_util::io::ReaderStream;
 
-/// Query parameters for signed media download URLs.
-#[derive(Debug, Default, serde::Deserialize)]
-pub(crate) struct SignedMediaQuery {
-    pub(crate) signature: Option<String>,
-    pub(crate) expires: Option<String>,
-}
+mod signature;
+pub(crate) use signature::{verify_optional_media_signature, SignedMediaQuery};
 
 /// Query parameters for thumbnail requests.
 #[derive(Debug, Default, serde::Deserialize)]
@@ -404,7 +400,9 @@ pub(crate) async fn download_media(
     method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
+    MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
+    verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
@@ -417,7 +415,9 @@ pub(crate) async fn download_media_with_filename(
     method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
+    MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
+    verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
@@ -434,9 +434,7 @@ pub(crate) async fn download_media_signed(
     let signature =
         query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
 
-    let expires: u64 = query.expires.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0);
-
-    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, expires) {
+    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, query.expiry_secs()) {
         return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
     }
 
@@ -458,9 +456,7 @@ pub(crate) async fn download_media_signed_with_filename(
     let signature =
         query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
 
-    let expires: u64 = query.expires.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0);
-
-    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, expires) {
+    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, query.expiry_secs()) {
         return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
     }
 
@@ -504,7 +500,12 @@ pub(crate) async fn download_media_v1(
     method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
+    MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Response {
+    if let Err(error) = verify_optional_media_signature(&ctx, &server_name, &media_id, &query) {
+        let (status, headers, body) = media_error_response(&error);
+        return (status, headers, body).into_response();
+    }
     if let Err(error) =
         ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await
     {
@@ -526,7 +527,12 @@ pub(crate) async fn download_media_v1_with_filename(
     method: Method,
     auth_user: OptionalAuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
+    MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Response {
+    if let Err(error) = verify_optional_media_signature(&ctx, &server_name, &media_id, &query) {
+        let (status, headers, body) = media_error_response(&error);
+        return (status, headers, body).into_response();
+    }
     if let Err(error) =
         ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await
     {

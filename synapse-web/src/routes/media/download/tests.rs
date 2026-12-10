@@ -18,6 +18,42 @@ fn test_remote_fetch_error_keeps_status_without_echoing_body() {
 }
 
 #[cfg(test)]
+mod signed_query_tests {
+    use super::super::SignedMediaQuery;
+
+    #[test]
+    fn expires_and_ts_are_the_same_expiry_timestamp() {
+        let from_expires =
+            SignedMediaQuery { signature: Some("sig".to_string()), expires: Some("1700000000".to_string()), ts: None };
+        assert_eq!(from_expires.expiry_secs(), 1_700_000_000);
+
+        // matrix-js-sdk 用 `ts` 拼过期时间（ROUTE_CONTRACT 附录 B M-01）。
+        let from_ts =
+            SignedMediaQuery { signature: Some("sig".to_string()), expires: None, ts: Some("1700000001".to_string()) };
+        assert_eq!(from_ts.expiry_secs(), 1_700_000_001);
+    }
+
+    #[test]
+    fn expires_wins_over_ts_and_unparsable_becomes_zero() {
+        let both = SignedMediaQuery { signature: None, expires: Some("5".into()), ts: Some("9".into()) };
+        assert_eq!(both.expiry_secs(), 5);
+
+        let garbage = SignedMediaQuery { signature: None, expires: None, ts: Some("not-a-number".into()) };
+        assert_eq!(garbage.expiry_secs(), 0);
+    }
+
+    #[test]
+    fn millisecond_timestamps_are_normalized_to_seconds() {
+        // `Date.now()` 原样值（或把服务端秒值乘 1000）：换算回秒才和签名载荷一致。
+        let ms = SignedMediaQuery { signature: Some("sig".into()), expires: Some("1700000000000".into()), ts: None };
+        assert_eq!(ms.expiry_secs(), 1_700_000_000);
+
+        let ms_ts = SignedMediaQuery { signature: Some("sig".into()), expires: None, ts: Some("1700000000999".into()) };
+        assert_eq!(ms_ts.expiry_secs(), 1_700_000_000);
+    }
+}
+
+#[cfg(test)]
 mod n2_tests {
     use super::super::{read_body_capped, MAX_ERROR_BODY_BYTES};
     use axum::http::StatusCode;
