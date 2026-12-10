@@ -23,6 +23,14 @@ fn test_service_response_from_cas_registered_service() {
     assert!(response.is_enabled);
 }
 
+/// 列表响应必须是 `{services: [...], total: n}`，而不是裸数组（附录 B M-02）。
+#[test]
+fn test_service_list_response_wraps_array() {
+    let value =
+        serde_json::to_value(ServiceListResponse { services: vec![], total: 0 }).expect("serialize list response");
+    assert_eq!(value, serde_json::json!({ "services": [], "total": 0 }));
+}
+
 /// Test that `ServiceTicketQuery` deserialization works.
 #[test]
 fn test_service_ticket_query_deserialization() {

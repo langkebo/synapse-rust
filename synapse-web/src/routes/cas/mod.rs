@@ -136,6 +136,16 @@ impl From<CasRegisteredService> for ServiceResponse {
     }
 }
 
+/// 服务列表响应：**不再**返回裸数组。
+///
+/// SDK `listServices` 按 `{services, total?}` 解析，裸数组会让 `.services` 恒为
+/// `undefined`（ROUTE_CONTRACT 附录 B M-02）。
+#[derive(Debug, Serialize)]
+struct ServiceListResponse {
+    services: Vec<ServiceResponse>,
+    total: usize,
+}
+
 /// See [`cas_routes`].
 pub fn cas_routes(state: AppState) -> Router<AppState> {
     // CAS 协议端点（模拟 CAS server 的协议面）统一收敛到 /_synapse/cas 命名空间下，

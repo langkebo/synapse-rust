@@ -1,3 +1,4 @@
+use super::thread_responses::{ReplyResponse, ThreadRepliesResponse, ThreadResponse};
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
@@ -10,7 +11,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
@@ -247,68 +248,6 @@ fn resolve_thread_participant_filter(include: Option<&str>, user_id: &str) -> Re
 struct ThreadQuery {
     include_replies: Option<bool>,
     reply_limit: Option<i32>,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadResponse {
-    thread_id: Option<String>,
-    root_event_id: String,
-    room_id: String,
-    sender: String,
-    reply_count: i64,
-    last_reply_event_id: Option<String>,
-    last_reply_sender: Option<String>,
-    last_reply_ts: Option<i64>,
-    participants: Option<serde_json::Value>,
-    is_fetched: bool,
-    created_ts: i64,
-}
-
-impl From<synapse_services::thread_service::ThreadRoot> for ThreadResponse {
-    fn from(root: synapse_services::thread_service::ThreadRoot) -> Self {
-        Self {
-            thread_id: root.thread_id,
-            root_event_id: root.root_event_id,
-            room_id: root.room_id,
-            sender: root.sender,
-            reply_count: root.reply_count.unwrap_or(0),
-            last_reply_event_id: root.last_reply_event_id,
-            last_reply_sender: root.last_reply_sender,
-            last_reply_ts: root.last_reply_ts,
-            participants: root.participants,
-            is_fetched: root.is_fetched,
-            created_ts: root.created_ts,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ReplyResponse {
-    event_id: String,
-    thread_id: String,
-    room_id: String,
-    sender: String,
-    content: serde_json::Value,
-    origin_server_ts: i64,
-    in_reply_to_event_id: Option<String>,
-    is_edited: bool,
-    is_redacted: bool,
-}
-
-impl From<synapse_services::thread_service::ThreadReply> for ReplyResponse {
-    fn from(reply: synapse_services::thread_service::ThreadReply) -> Self {
-        Self {
-            event_id: reply.event_id,
-            thread_id: reply.thread_id,
-            room_id: reply.room_id,
-            sender: reply.sender,
-            content: reply.content,
-            origin_server_ts: reply.origin_server_ts,
-            in_reply_to_event_id: reply.in_reply_to_event_id,
-            is_edited: reply.is_edited,
-            is_redacted: reply.is_redacted,
-        }
-    }
 }
 
 /// See [`create_thread_routes`].
@@ -665,14 +604,18 @@ async fn get_replies(
     MatrixPath((room_id, thread_id)): MatrixPath<(RoomId, String)>,
     MatrixQuery(query): MatrixQuery<RepliesQuery>,
     auth_user: AuthenticatedUser,
-) -> Result<Json<Vec<ReplyResponse>>, ApiError> {
+) -> Result<Json<ThreadRepliesResponse>, ApiError> {
     ensure_thread_room_access(&ctx, &auth_user, room_id.as_str()).await?;
 
     let direction = resolve_reply_direction(query.dir.as_deref())?;
     let replies =
         list_thread_replies(&ctx, room_id.as_str(), &thread_id, query.limit, query.from.as_deref(), direction).await?;
 
-    Ok(Json(replies.into_iter().map(ReplyResponse::from).collect()))
+    // 游标即本页最后一条回复的 `event_id`（与存储层 `from` 锚点同语义）；满页才下发。
+    let page_size = usize::try_from(query.limit.unwrap_or(50)).unwrap_or(50);
+    let next_batch = if replies.len() >= page_size { replies.last().map(|reply| reply.event_id.clone()) } else { None };
+
+    Ok(Json(ThreadRepliesResponse { replies: replies.into_iter().map(ReplyResponse::from).collect(), next_batch }))
 }
 
 async fn subscribe_thread(

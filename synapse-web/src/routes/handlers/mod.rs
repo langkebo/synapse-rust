@@ -29,6 +29,8 @@ pub mod search;
 pub mod sync;
 /// The `thread` module.
 pub mod thread;
+/// 线程路由的响应 DTO（自 `thread.rs` 拆出）。
+pub mod thread_responses;
 /// The `versions` module.
 pub mod versions;
 

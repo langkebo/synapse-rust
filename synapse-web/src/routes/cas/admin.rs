@@ -29,9 +29,10 @@ pub(super) async fn list_services(
     State(ctx): State<SsoContext>,
     _admin: AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let services = ctx.cas_service.list_services().await?;
-    let response: Vec<ServiceResponse> = services.into_iter().map(ServiceResponse::from).collect();
-    Ok(Json(response))
+    let services: Vec<ServiceResponse> =
+        ctx.cas_service.list_services().await?.into_iter().map(ServiceResponse::from).collect();
+    let total = services.len();
+    Ok(Json(ServiceListResponse { services, total }))
 }
 
 pub(super) async fn delete_service(
