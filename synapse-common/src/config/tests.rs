@@ -40,9 +40,12 @@ fn test_removed_config_keys_are_rejected_or_ignored_as_documented() {
     assert!(logging.is_ok(), "嵌套残留键应被静默忽略，实际：{:?}", logging.err());
 }
 
-#[test]
-fn test_config_database_url() {
-    let config = Config {
+/// 三个测试（`test_config_database_url` / `test_config_redis_url` /
+/// `test_resolve_env_variables_resolves_redis_password`）构造的 `Config` 除
+/// `redis` 段外逐字段相同；这里抽出共享骨架，调用方用结构体更新语法覆盖
+/// `redis` 即可。
+fn make_base_config() -> Config {
+    Config {
         server: ServerConfig {
             name: "test".to_string(),
             host: "127.0.0.1".to_string(),
@@ -185,7 +188,12 @@ fn test_config_database_url() {
         translate: TranslateConfig::default(),
         sso_redirect_allowlist: vec![],
         ..Config::default()
-    };
+    }
+}
+
+#[test]
+fn test_config_database_url() {
+    let config = make_base_config();
 
     let url = config.database_url();
     assert_eq!(url, "postgres://testuser:testpass@localhost:5432/testdb");
@@ -194,48 +202,6 @@ fn test_config_database_url() {
 #[test]
 fn test_config_redis_url() {
     let config = Config {
-        server: ServerConfig {
-            name: "test".to_string(),
-            host: "127.0.0.1".to_string(),
-            port: 8000,
-            public_baseurl: None,
-            signing_key_path: None,
-            macaroon_secret_key: None,
-            server_name: None,
-            serve_server_wellknown: false,
-            web_client_location: None,
-            registration_shared_secret: None,
-            admin_contact: None,
-            max_upload_size: 1000000,
-            remote_media_lifetime: 2592000,
-            local_media_lifetime: 0,
-            enable_registration: true,
-            enable_registration_captcha: false,
-            background_tasks_interval: 60,
-            dehydrated_device_cleanup_interval_secs: 3600,
-            expire_access_token: true,
-            expire_access_token_lifetime: 3600,
-            refresh_token_sliding_window_size: 1000,
-            allow_public_rooms_without_auth: false,
-            allow_public_rooms_over_federation: true,
-            auto_join_rooms: vec![],
-            autocreate_auto_join_rooms: true,
-            encryption_enabled_by_default_for_room_type: None,
-            app_service_config_files: vec![],
-            presence_enabled: true,
-            ..Default::default()
-        },
-        database: DatabaseConfig {
-            host: "localhost".to_string(),
-            port: 5432,
-            username: "testuser".to_string(),
-            password: "testpass".to_string(),
-            name: "testdb".to_string(),
-            max_size: 20,
-            min_idle: Some(5),
-            connection_timeout: 30,
-            ..Default::default()
-        },
         redis: RedisConfig {
             host: "redis.example.com".to_string(),
             port: 6380,
@@ -248,91 +214,7 @@ fn test_config_redis_url() {
             command_timeout_ms: 500,
             circuit_breaker: CircuitBreakerConfig::default(),
         },
-        logging: LoggingConfig { level: "info".to_string(), format: "json".to_string(), log_file: None },
-        federation: FederationConfig {
-            enabled: true,
-            allow_ingress: false,
-            server_name: "test.example.com".to_string(),
-            federation_port: 8448,
-            max_transaction_payload: 50000,
-            ca_file: None,
-            client_ca_file: None,
-            signing_key: Some("test_signing_key".to_string()),
-            key_id: Some("ed25519:test_key".to_string()),
-            trusted_key_servers: vec![],
-            signature_cache_ttl: 3600,
-            key_cache_ttl: 3600,
-            key_rotation_grace_period_ms: 60_0000,
-            key_fetch_max_concurrency: 32,
-            key_fetch_timeout_ms: 5000,
-            allow_http_key_fetch: false,
-            process_inbound_edus: false,
-            inbound_edus_max_per_txn: 100,
-            inbound_edu_max_concurrency: 8,
-            inbound_edu_acquire_timeout_ms: 250,
-            inbound_edu_per_origin_max_concurrency: 2,
-            process_inbound_presence_edus: false,
-            inbound_presence_updates_max_per_txn: 50,
-            inbound_presence_backoff_ms: 3000,
-            join_max_concurrency: 16,
-            join_acquire_timeout_ms: 750,
-            admission_mode: false,
-            signing_key_master_key: None,
-            ..Default::default()
-        },
-        security: SecurityConfig {
-            secret: "test_secret".to_string(),
-            expiry_time: 3600,
-            refresh_token_expiry: 604800,
-            argon2_m_cost: 4096,
-            argon2_t_cost: 3,
-            argon2_p_cost: 1,
-            allow_legacy_hashes: false,
-            login_failure_lockout_threshold: 5,
-            login_lockout_duration_seconds: 900,
-            login_lockout_fail_open_on_redis_error: true,
-            login_lockout_max_ip_attempts: 30,
-            login_lockout_ip_allowlist: Vec::new(),
-            admin_mfa_required: false,
-            admin_mfa_shared_secret: String::new(),
-            admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
-            admin_rbac_enabled: default_admin_rbac_enabled(),
-            ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: None,
-            ..Default::default()
-        },
-        search: SearchConfig {
-            elasticsearch_url: "http://localhost:9200".to_string(),
-            enabled: false,
-            postgres_fts: PostgresFtsConfig::default(),
-            provider: "elasticsearch".to_string(),
-            ..Default::default()
-        },
-        rate_limit: RateLimitConfig::default(),
-        admin_registration: AdminRegistrationConfig::default(),
-        worker: WorkerConfig::default(),
-        cors: CorsConfig {
-            allowed_origins: vec!["*".to_string()],
-            allow_credentials: false,
-            allowed_methods: default_allowed_methods(),
-            allowed_headers: default_allowed_headers(),
-            max_age_seconds: default_cors_max_age(),
-        },
-        smtp: SmtpConfig::default(),
-        sms: SmsConfig::default(),
-        voip: VoipConfig::default(),
-        push: PushConfig::default(),
-        url_preview: UrlPreviewConfig::default(),
-        media: MediaConfig::default(),
-        oidc: OidcConfig::default(),
-        saml: SamlConfig::default(),
-        retention: RetentionConfig::default(),
-        telemetry: crate::telemetry_config::OpenTelemetryConfig::default(),
-        prometheus: crate::telemetry_config::PrometheusConfig::default(),
-        performance: PerformanceConfig::default(),
-        experimental: ExperimentalConfig::default(),
-        identity: IdentityConfig::default(),
-        ..Config::default()
+        ..make_base_config()
     };
 
     let url = config.redis_url();
@@ -451,48 +333,6 @@ fn test_resolve_env_variables_resolves_redis_password() -> Result<(), String> {
     test_env::set("TEST_REDIS_USERNAME", "resolved-acl-user");
 
     let mut config = Config {
-        server: ServerConfig {
-            name: "test".to_string(),
-            host: "127.0.0.1".to_string(),
-            port: 8000,
-            public_baseurl: None,
-            signing_key_path: None,
-            macaroon_secret_key: None,
-            server_name: None,
-            serve_server_wellknown: false,
-            web_client_location: None,
-            registration_shared_secret: None,
-            admin_contact: None,
-            max_upload_size: 1000000,
-            remote_media_lifetime: 2592000,
-            local_media_lifetime: 0,
-            enable_registration: true,
-            enable_registration_captcha: false,
-            background_tasks_interval: 60,
-            dehydrated_device_cleanup_interval_secs: 3600,
-            expire_access_token: true,
-            expire_access_token_lifetime: 3600,
-            refresh_token_sliding_window_size: 1000,
-            allow_public_rooms_without_auth: false,
-            allow_public_rooms_over_federation: true,
-            auto_join_rooms: vec![],
-            autocreate_auto_join_rooms: true,
-            encryption_enabled_by_default_for_room_type: None,
-            app_service_config_files: vec![],
-            presence_enabled: true,
-            ..Default::default()
-        },
-        database: DatabaseConfig {
-            host: "localhost".to_string(),
-            port: 5432,
-            username: "testuser".to_string(),
-            password: "testpass".to_string(),
-            name: "testdb".to_string(),
-            max_size: 20,
-            min_idle: Some(5),
-            connection_timeout: 30,
-            ..Default::default()
-        },
         redis: RedisConfig {
             host: "localhost".to_string(),
             port: 6379,
@@ -508,94 +348,7 @@ fn test_resolve_env_variables_resolves_redis_password() -> Result<(), String> {
             command_timeout_ms: 500,
             circuit_breaker: CircuitBreakerConfig::default(),
         },
-        logging: LoggingConfig { level: "info".to_string(), format: "json".to_string(), log_file: None },
-        federation: FederationConfig {
-            enabled: true,
-            allow_ingress: false,
-            server_name: "test.example.com".to_string(),
-            federation_port: 8448,
-            max_transaction_payload: 50000,
-            ca_file: None,
-            client_ca_file: None,
-            signing_key: Some("test_signing_key".to_string()),
-            key_id: Some("ed25519:test_key".to_string()),
-            trusted_key_servers: vec![],
-            signature_cache_ttl: 3600,
-            key_cache_ttl: 3600,
-            key_rotation_grace_period_ms: 60_0000,
-            key_fetch_max_concurrency: 32,
-            key_fetch_timeout_ms: 5000,
-            allow_http_key_fetch: false,
-            process_inbound_edus: false,
-            inbound_edus_max_per_txn: 100,
-            inbound_edu_max_concurrency: 8,
-            inbound_edu_acquire_timeout_ms: 250,
-            inbound_edu_per_origin_max_concurrency: 2,
-            process_inbound_presence_edus: false,
-            inbound_presence_updates_max_per_txn: 50,
-            inbound_presence_backoff_ms: 3000,
-            join_max_concurrency: 16,
-            join_acquire_timeout_ms: 750,
-            admission_mode: false,
-            signing_key_master_key: None,
-            ..Default::default()
-        },
-        security: SecurityConfig {
-            secret: "test_secret".to_string(),
-            expiry_time: 3600,
-            refresh_token_expiry: 604800,
-            argon2_m_cost: 4096,
-            argon2_t_cost: 3,
-            argon2_p_cost: 1,
-            allow_legacy_hashes: false,
-            login_failure_lockout_threshold: 5,
-            login_lockout_duration_seconds: 900,
-            login_lockout_fail_open_on_redis_error: true,
-            login_lockout_max_ip_attempts: 30,
-            login_lockout_ip_allowlist: Vec::new(),
-            admin_mfa_required: false,
-            admin_mfa_shared_secret: String::new(),
-            admin_mfa_allowed_drift_steps: default_admin_mfa_allowed_drift_steps(),
-            admin_rbac_enabled: default_admin_rbac_enabled(),
-            ui_auth_session_timeout: default_ui_auth_session_timeout(),
-            csrf_secret: None,
-            ..Default::default()
-        },
-        search: SearchConfig {
-            elasticsearch_url: "http://localhost:9200".to_string(),
-            enabled: false,
-            postgres_fts: PostgresFtsConfig::default(),
-            provider: "elasticsearch".to_string(),
-            ..Default::default()
-        },
-        rate_limit: RateLimitConfig::default(),
-        admin_registration: AdminRegistrationConfig::default(),
-        worker: WorkerConfig::default(),
-        cors: CorsConfig {
-            allowed_origins: vec!["*".to_string()],
-            allow_credentials: false,
-            allowed_methods: default_allowed_methods(),
-            allowed_headers: default_allowed_headers(),
-            max_age_seconds: default_cors_max_age(),
-        },
-        smtp: SmtpConfig::default(),
-        sms: SmsConfig::default(),
-        voip: VoipConfig::default(),
-        push: PushConfig::default(),
-        url_preview: UrlPreviewConfig::default(),
-        media: MediaConfig::default(),
-        oidc: OidcConfig::default(),
-        builtin_oidc: BuiltinOidcConfig::default(),
-        saml: SamlConfig::default(),
-        retention: RetentionConfig::default(),
-        telemetry: crate::telemetry_config::OpenTelemetryConfig::default(),
-        prometheus: crate::telemetry_config::PrometheusConfig::default(),
-        performance: PerformanceConfig::default(),
-        experimental: ExperimentalConfig::default(),
-        identity: IdentityConfig::default(),
-        translate: TranslateConfig::default(),
-        sso_redirect_allowlist: vec![],
-        ..Config::default()
+        ..make_base_config()
     };
 
     config.resolve_env_variables()?;
