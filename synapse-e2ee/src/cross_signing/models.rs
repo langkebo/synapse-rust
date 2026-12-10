@@ -64,30 +64,6 @@ pub struct DeviceSignature {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SignatureVerificationRequest` type.
-pub struct SignatureVerificationRequest {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `device_id` field.
-    pub device_id: String,
-    /// The `key_id` field.
-    pub key_id: String,
-    /// The `signature` field.
-    pub signature: String,
-    /// The `signing_key_id` field.
-    pub signing_key_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `SignatureVerificationResponse` type.
-pub struct SignatureVerificationResponse {
-    /// The `valid` field.
-    pub valid: bool,
-    /// The `verified_at` field.
-    pub verified_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// The `UserSignatures` type.
 pub struct UserSignatures {
     /// The `user_id` field.

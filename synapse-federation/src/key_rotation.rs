@@ -13,7 +13,6 @@ use synapse_cache::{FederationSignatureCache, KeyRotationEvent};
 use synapse_common::current_timestamp_millis;
 use synapse_common::key_encryption::{decrypt_key, encrypt_key, is_encrypted};
 
-mod grace;
 use synapse_common::ApiError;
 use tokio::sync::RwLock;
 use tokio::time::{interval, Duration as TokioDuration};
@@ -77,14 +76,6 @@ pub struct SigningKey {
 struct FederationServerName {
     /// The `server_name` field.
     pub server_name: String,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-struct FederationKeyRecord {
-    /// The `public_key` field.
-    pub public_key: String,
-    /// The `expires_at` field.
-    pub expires_at: i64,
 }
 
 #[async_trait]
@@ -667,98 +658,6 @@ impl KeyRotationManager {
         Ok(self.current_key.read().await.clone())
     }
 
-    /// See [`verify_with_key_rotation`.
-    pub async fn verify_with_key_rotation(
-        &self,
-        _origin: &str,
-        key_id: &str,
-        signature: &str,
-        content: &[u8],
-    ) -> Result<bool, ApiError> {
-        if let Some(current) = &*self.current_key.read().await {
-            if current.key_id == key_id {
-                if let Ok(()) = self.verify_signature(&current.public_key, signature, content) {
-                    return Ok(true);
-                }
-            }
-        }
-
-        if let Some(historical) = self.historical_keys.read().await.get(key_id) {
-            if self.is_within_grace_period(historical).await {
-                if let Ok(()) = self.verify_signature(&historical.public_key, signature, content) {
-                    return Ok(true);
-                }
-            }
-        }
-
-        self.verify_from_database(key_id, signature, content).await
-    }
-
-    async fn is_within_grace_period(&self, key: &SigningKey) -> bool {
-        let grace_minutes = self.rotation_config.read().await.grace_period_minutes;
-        grace::is_within_grace_window(current_timestamp_millis(), key.expires_at, grace_minutes)
-    }
-
-    fn verify_signature(&self, public_key: &str, signature: &str, content: &[u8]) -> Result<(), ApiError> {
-        let pub_key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD_NO_PAD
-            .decode(public_key)
-            .map_err(|e| ApiError::internal_with_cause("Invalid public key format", e))?
-            .try_into()
-            .map_err(|bytes: Vec<u8>| {
-                ApiError::internal_with_cause(
-                    "Public key must be 32 bytes",
-                    std::io::Error::other(format!("got {} bytes", bytes.len())),
-                )
-            })?;
-
-        let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&pub_key_bytes)
-            .map_err(|e| ApiError::internal_with_cause("Invalid verifying key", e))?;
-
-        let sig_bytes = base64::engine::general_purpose::STANDARD
-            .decode(signature)
-            .map_err(|e| ApiError::internal_with_cause("Invalid signature format", e))?;
-
-        let dalek_signature = ed25519_dalek::Signature::from_slice(&sig_bytes)
-            .map_err(|e| ApiError::internal_with_cause("Invalid signature length", e))?;
-
-        verifying_key
-            .verify_strict(content, &dalek_signature)
-            .map_err(|e| ApiError::internal_with_cause("Signature verification failed", e))?;
-
-        Ok(())
-    }
-
-    async fn verify_from_database(&self, key_id: &str, signature: &str, content: &[u8]) -> Result<bool, ApiError> {
-        self.ensure_signing_keys_table().await?;
-
-        let key_record = sqlx::query_as!(
-            FederationKeyRecord,
-            r#"
-            SELECT public_key AS "public_key!",
-                   expires_at AS "expires_at!"
-            FROM federation_signing_keys WHERE key_id = $1
-            "#,
-            key_id
-        )
-        .fetch_optional(&*self.pool)
-        .await?;
-
-        match key_record {
-            Some(record) => {
-                let expires_at = record.expires_at;
-                let now = current_timestamp_millis();
-                let grace_minutes = self.rotation_config.read().await.grace_period_minutes;
-                if !grace::is_within_grace_window(now, expires_at, grace_minutes) {
-                    return Ok(false);
-                }
-
-                let public_key = record.public_key;
-                self.verify_signature(&public_key, signature, content).map(|_| true)
-            }
-            None => Ok(false),
-        }
-    }
-
     /// See [`get_server_keys_response`.
     pub async fn get_server_keys_response(&self) -> Result<serde_json::Value, ApiError> {
         let current_key = match &*self.current_key.read().await {
@@ -962,7 +861,6 @@ impl KeyRotationManagerApi for KeyRotationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::Signer;
 
     fn generate_test_signing_key(seed_byte: u8) -> (String, String) {
         let seed = [seed_byte; 32];
@@ -1079,35 +977,6 @@ mod tests {
         // 31 字节（合法 base64）应报 "must be 32 bytes"。
         let short = base64::engine::general_purpose::STANDARD_NO_PAD.encode([0u8; 31]);
         assert!(test_manager().derive_public_key(&short).is_err());
-    }
-
-    #[tokio::test]
-    async fn verify_signature_accepts_valid_signature() {
-        let (_, public) = generate_test_signing_key(0x07);
-        let seed = [0x07u8; 32];
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-        let content = b"hello federation";
-        let sig = signing_key.sign(content);
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
-
-        test_manager().verify_signature(&public, &sig_b64, content).expect("valid signature");
-    }
-
-    #[tokio::test]
-    async fn verify_signature_rejects_tampered_content() {
-        let (_, public) = generate_test_signing_key(0x08);
-        let seed = [0x08u8; 32];
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-        let sig = signing_key.sign(b"original content");
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
-
-        let err = test_manager().verify_signature(&public, &sig_b64, b"tampered content").unwrap_err();
-        assert!(err.to_string().to_lowercase().contains("verification"), "err was: {err}");
-    }
-
-    #[tokio::test]
-    async fn verify_signature_rejects_invalid_public_key() {
-        assert!(test_manager().verify_signature("not-base64!!", "AA", b"x").is_err());
     }
 }
 

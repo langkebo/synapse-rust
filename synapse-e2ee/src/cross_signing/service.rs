@@ -319,38 +319,6 @@ impl CrossSigningService {
         Ok(UserSignatures { user_id: user_id.to_string(), signatures })
     }
 
-    /// See [`verify_signature`].
-    pub async fn verify_signature(
-        &self,
-        request: &SignatureVerificationRequest,
-    ) -> Result<SignatureVerificationResponse, ApiError> {
-        let sig = self.storage.get_signature(&request.user_id, &request.key_id, &request.signing_key_id).await?;
-
-        let Some(_signature_record) = sig else {
-            return Ok(SignatureVerificationResponse { valid: false, verified_at: current_timestamp_utc() });
-        };
-
-        let signing_key = self.storage.get_cross_signing_key(&request.user_id, &request.signing_key_id).await?;
-
-        let Some(key) = signing_key else {
-            return Ok(SignatureVerificationResponse { valid: false, verified_at: current_timestamp_utc() });
-        };
-
-        let valid = verify_signed_json(
-            &request.user_id,
-            &request.signing_key_id,
-            &key.public_key,
-            &request.signature,
-            &serde_json::json!({
-                "user_id": request.user_id,
-                "key_id": request.key_id,
-            }),
-        )
-        .unwrap_or(false);
-
-        Ok(SignatureVerificationResponse { valid, verified_at: current_timestamp_utc() })
-    }
-
     /// See [`get_device_signatures`].
     pub async fn get_device_signatures(
         &self,
