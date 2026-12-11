@@ -216,7 +216,7 @@ impl SyncService {
         let total_started = Instant::now();
         self.update_presence(user_id, set_presence).await?;
 
-        let since_token = since.and_then(SyncToken::parse);
+        let since_token = Self::parse_since_token(since)?;
 
         if let (Some(device_id), Some(token)) = (device_id, &since_token) {
             if let Some(to_device_since) = token.to_device_stream_id {
@@ -299,6 +299,21 @@ impl SyncService {
         Ok(response)
     }
 
+    /// ERR-02：`since` 只有两种合法形态 —— 缺失/空白（初始同步）与可解析的位点。
+    ///
+    /// 不可解析的位点必须 400，不能静默当初始同步：那样客户端会拿到一个全量 200，
+    /// 以为自己仍在增量轨道上，从此永久错过两次同步之间的事件。HTTP `/sync` 在
+    /// `handlers/sync.rs` 已拦一次，但 `room_sync` 等服务层入口没有 —— 校验下沉到这里，
+    /// 任何调用方都拿不到"静默降级"这个选项。
+    fn parse_since_token(since: Option<&str>) -> ApiResult<Option<SyncToken>> {
+        match since.map(str::trim) {
+            None | Some("") => Ok(None),
+            Some(raw) => SyncToken::parse(raw)
+                .map(Some)
+                .ok_or_else(|| ApiError::bad_pagination("Invalid since token".to_string())),
+        }
+    }
+
     /// See [`room_sync`].
     pub async fn room_sync(
         &self,
@@ -309,7 +324,7 @@ impl SyncService {
         since: Option<&str>,
     ) -> ApiResult<serde_json::Value> {
         let total_started = Instant::now();
-        let since_token = since.and_then(SyncToken::parse);
+        let since_token = Self::parse_since_token(since)?;
         let is_incremental = since_token.is_some() && !is_full_state;
 
         let room_ids = vec![room_id.to_string()];

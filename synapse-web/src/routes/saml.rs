@@ -13,6 +13,7 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use synapse_common::config::SecurityConfig;
 use synapse_common::error::ApiError;
 use synapse_services::saml_service::{SamlAuthOutcome, SamlAuthResponse, SamlBinding, SamlLogoutResponseMessage};
 
@@ -279,6 +280,28 @@ pub(crate) async fn saml_bind(
     issue_saml_login_tokens(&ctx, auth_result).await
 }
 
+/// SEC-01: SAML 是重定向式流程，没有第二因子的输入通道，无法在这里校验 TOTP。
+///
+/// 若部署要求管理员 MFA，这条路径就**不能**被当作"已通过 MFA"——否则 IdP 侧账号被攻破
+/// 或断言配置过宽，就等于绕过了管理员的第二因子。这里选择 fail-closed：拒绝签发 token，
+/// 管理员须走 `/login`（密码 + TOTP）。普通用户不受影响。
+fn ensure_saml_login_allows_admin_mfa(
+    security: &SecurityConfig,
+    is_admin: bool,
+    user_id: &str,
+) -> Result<(), ApiError> {
+    if !(is_admin && security.admin_mfa_required) {
+        return Ok(());
+    }
+    ::tracing::warn!(
+        target: "security_audit",
+        event = "saml_admin_login_blocked_by_mfa",
+        user_id = user_id,
+        "Refusing to issue tokens for an admin via SAML while admin_mfa_required is enabled"
+    );
+    Err(ApiError::forbidden("Admin accounts requiring MFA must sign in with password and TOTP".to_string()))
+}
+
 async fn issue_saml_login_tokens(
     ctx: &SsoContext,
     auth_result: SamlAuthResponse,
@@ -288,6 +311,8 @@ async fn issue_saml_login_tokens(
         .get_user_by_id(&auth_result.user_id)
         .await?
         .ok_or_else(|| ApiError::internal("User not found after SAML auth"))?;
+
+    ensure_saml_login_allows_admin_mfa(&ctx.config.security, user.is_admin, &auth_result.user_id)?;
 
     let device_id = format!("SAML_{}", uuid::Uuid::new_v4().as_simple());
 
@@ -512,5 +537,17 @@ mod tests {
     fn saml_callback_body_rejects_unknown_fields() {
         let err = serde_json::from_str::<SamlCallbackBody>(r#"{"SAMLResponse":"abc","bogus":1}"#);
         assert!(err.is_err(), "deny_unknown_fields must reject unexpected keys");
+    }
+
+    /// SEC-01：只有"管理员 + `admin_mfa_required`"这一个组合被拒绝。
+    #[test]
+    fn saml_login_gates_only_admin_when_admin_mfa_required() {
+        let on = SecurityConfig { admin_mfa_required: true, ..Default::default() };
+        let err = ensure_saml_login_allows_admin_mfa(&on, true, "@admin:test").unwrap_err();
+        assert_eq!(err.kind, synapse_common::ApiErrorKind::Forbidden);
+        assert!(ensure_saml_login_allows_admin_mfa(&on, false, "@alice:test").is_ok());
+
+        let off = SecurityConfig { admin_mfa_required: false, ..Default::default() };
+        assert!(ensure_saml_login_allows_admin_mfa(&off, true, "@admin:test").is_ok());
     }
 }

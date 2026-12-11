@@ -331,11 +331,10 @@ impl Database {
     }
 }
 
-/// 初始化数据库 schema。
-pub fn initialize_database(_pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
-    tracing::info!("Database initialization completed");
-    Ok(())
-}
+// ARC-05：这里曾有一个 `initialize_database(&Pool)`——它不执行任何 DDL，却打印
+// "Database initialization completed" 并 `Ok(())`，让人以为 schema 由它建好。
+// schema 的唯一真源是 `migrations/00000000_unified_schema_v12.sql`，由
+// `synapse_services::database_initializer::initialize_database` 应用；空实现已删除。
 
 /// Returns the test database URL from environment or default.
 #[cfg(test)]

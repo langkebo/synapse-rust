@@ -479,3 +479,26 @@ async fn test_validate_token_rejects_deleted_user() {
     let err = h.service.validate_token(&access_token).await.unwrap_err();
     assert_eq!(err.kind, synapse_common::ApiErrorKind::Unauthorized, "deleted user token should be rejected");
 }
+
+/// SEC-08：refresh token 重放时若「黑名单写入」与「删除 access_tokens 行」**都失败**，
+/// 必须 fail-closed 返回 5xx，而不是照旧返回 401。
+///
+/// 本仓没有故障注入设施（`grep failpoint` 为空），无法在集成测试里让底层 DB 写失败，
+/// 因此这里退化为**源码形状守卫**：断言 `refresh_token` 的重放分支里存在该短路返回。
+/// 行为级覆盖要等 failpoint 就绪后替换（审计 §10.3 第 1 条）。
+#[test]
+fn test_refresh_reuse_revocation_failure_is_fail_closed() {
+    const SESSION_SRC: &str = include_str!("../session.rs");
+
+    assert!(
+        SESSION_SRC.contains("if blacklist_failed && delete_failed {"),
+        "refresh_token must fail-closed when both revocation paths fail"
+    );
+    let guard = SESSION_SRC.find("if blacklist_failed && delete_failed {").expect("fail-closed guard must exist");
+    let unauthorized = SESSION_SRC
+        .find("return Err(ApiError::authentication(\"Refresh token has been revoked\".to_string()));")
+        .expect("replay branch must still return 401 on the happy revocation path");
+    assert!(guard < unauthorized, "the fail-closed guard must run before the 401 replay response");
+    let guard_body = &SESSION_SRC[guard..unauthorized];
+    assert!(guard_body.contains("ApiError::internal("), "the fail-closed guard must return a 5xx (ApiError::internal)");
+}

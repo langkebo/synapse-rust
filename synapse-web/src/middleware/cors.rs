@@ -146,22 +146,23 @@ pub fn validate_cors_config_for_production() -> Result<(), String> {
 
 /// See [`validate_bind_address_for_dev_mode`].
 pub fn validate_bind_address_for_dev_mode(host: &str) -> Result<(), String> {
-    if !is_dev_mode() {
+    // WEB-03: 通配地址（0.0.0.0 / ::）不是本机地址，统一走 is_local_bind_address
+    if !is_dev_mode() || is_local_bind_address(host) {
         return Ok(());
     }
 
-    // WEB-03: 通配地址（0.0.0.0 / ::）不是本机地址，统一走 is_local_bind_address
-    let is_local = is_local_bind_address(host);
-
-    if !is_local {
-        return Err(format!(
-            "Development mode should only bind to local addresses. \
-             Current bind address '{host}' is not local. \
-             For development, use '127.0.0.1' or 'localhost'."
-        ));
+    // SEC-07：开发模式会放宽 CORS（同源放行）与 cookie/Origin 判定，绑到非回环地址
+    // 等于把这些放宽暴露给整个局域网。容器里确实需要端口映射，因此留一个**显式**
+    // 开关；默认阻断，绕过必须写进部署清单，而不是靠一条容易被日志淹没的 warn。
+    if std::env::var("ALLOW_INSECURE_DEV_BIND").as_deref() == Ok("1") {
+        return Ok(());
     }
 
-    Ok(())
+    Err(format!(
+        "FATAL (SEC-07): development mode must not bind to non-local address '{host}'. \
+         Use '127.0.0.1'/'localhost', or set ALLOW_INSECURE_DEV_BIND=1 to expose development \
+         mode outside this host on purpose."
+    ))
 }
 
 /// See [`cors_middleware`].
@@ -402,13 +403,36 @@ mod tests {
         let _env_lock = env_lock();
         let mut env_guard = EnvGuard::new();
         env_guard.set("RUST_ENV", "development");
+        env_guard.remove("ALLOW_INSECURE_DEV_BIND");
 
         let result = validate_bind_address_for_dev_mode("192.168.1.1");
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Development mode should only bind to local addresses"));
+        assert!(result.unwrap_err().contains("SEC-07"));
 
         let result = validate_bind_address_for_dev_mode("example.com");
         assert!(result.is_err());
+    }
+
+    /// SEC-07：默认 fatal，只有显式 `ALLOW_INSECURE_DEV_BIND=1` 才放行非回环绑定。
+    #[test]
+    fn sec07_non_local_bind_requires_explicit_override() {
+        let _env_lock = env_lock();
+        let mut env_guard = EnvGuard::new();
+        env_guard.set("RUST_ENV", "development");
+
+        env_guard.set("ALLOW_INSECURE_DEV_BIND", "1");
+        assert!(
+            validate_bind_address_for_dev_mode("0.0.0.0").is_ok(),
+            "explicit override must allow the docker port-mapping case"
+        );
+
+        for value in ["0", "true", ""] {
+            env_guard.set("ALLOW_INSECURE_DEV_BIND", value);
+            assert!(
+                validate_bind_address_for_dev_mode("0.0.0.0").is_err(),
+                "only the literal '1' may bypass the dev-mode bind guard, got {value:?}"
+            );
+        }
     }
 
     #[test]

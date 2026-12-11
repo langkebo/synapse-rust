@@ -27,8 +27,11 @@ impl SynapseServer {
             return Err(e.into());
         }
 
+        // SEC-07：开发模式绑到非回环地址是**启动期**错误，不是告警 ——
+        // 打印一行 warn 后继续跑，等于让放宽后的 CORS 直接对外。
         if let Err(e) = validate_bind_address_for_dev_mode(&config.server.host) {
-            ::tracing::warn!("{}", e);
+            ::tracing::error!("{}", e);
+            return Err(e.into());
         }
 
         let pool = match database::build_database_pool(&config).await {

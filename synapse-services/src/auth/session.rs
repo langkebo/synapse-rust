@@ -154,6 +154,11 @@ impl AuthService {
             // ① 按 hash 拉黑 —— 校验路径里黑名单检查**早于** token 缓存命中，最可靠；
             // ② 失效 `token:revocation_ok:{hash}` 短 TTL 缓存，否则 30s 内仍会跳过 DB 检查；
             // ③ 删该设备的 `access_tokens` 行 —— 跨实例、缓存全失效后也生效。
+            //
+            // SEC-08：①② 失败不能只告警。①与③都是落库操作，任一成功都能让 access token
+            // 失效；两者**同时**失败说明撤销链路整体不可用，此时若照旧返回 401，调用方会
+            // 以为会话已终止 —— 必须 fail-closed 返回 5xx 交给上层告警。
+            let mut blacklist_failed = false;
             let revoked_access_tokens = match self.token_storage.get_user_tokens(&t.user_id).await {
                 Ok(tokens) => {
                     let scoped: Vec<_> = tokens
@@ -166,6 +171,7 @@ impl AuthService {
                             .add_hash_to_blacklist(&token.token_hash, &t.user_id, Some("refresh_token_reuse_detected"))
                             .await
                         {
+                            blacklist_failed = true;
                             ::tracing::warn!(
                                 target: "security_audit",
                                 event = "refresh_token_reuse_blacklist_failed",
@@ -179,6 +185,7 @@ impl AuthService {
                     scoped.len()
                 }
                 Err(e) => {
+                    blacklist_failed = true;
                     ::tracing::warn!(
                         target: "security_audit",
                         event = "refresh_token_reuse_enumerate_failed",
@@ -198,7 +205,9 @@ impl AuthService {
                 Some(device_id) => self.token_storage.delete_user_device_tokens(&t.user_id, device_id).await,
                 None => self.token_storage.delete_user_tokens(&t.user_id).await,
             };
+            let mut delete_failed = false;
             if let Err(e) = delete_result {
+                delete_failed = true;
                 ::tracing::warn!(
                     target: "security_audit",
                     event = "refresh_token_reuse_delete_access_tokens_failed",
@@ -214,6 +223,19 @@ impl AuthService {
                 let logout_marker = format!("user:logout_all:{}", t.user_id);
                 let now = Utc::now().timestamp();
                 self.cache.set_raw(&logout_marker, &now.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
+            }
+
+            if blacklist_failed && delete_failed {
+                ::tracing::error!(
+                    target: "security_audit",
+                    event = "refresh_token_reuse_revocation_incomplete",
+                    user_id = t.user_id.as_str(),
+                    device_id = device_id.unwrap_or("<none>"),
+                    "Refresh token reuse detected but access token revocation failed on every path"
+                );
+                return Err(ApiError::internal(
+                    "Refresh token reuse detected but access token revocation failed".to_string(),
+                ));
             }
 
             ::tracing::warn!(
