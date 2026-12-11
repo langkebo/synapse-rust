@@ -43,20 +43,11 @@
 # （`scripts/ci/check_rand_rng_ratchet.sh`，baseline 47；政策说明见
 # docs/security/ci-security-grading.md）。 Review-by 2026-12-21.
 # RUSTSEC-2026-0459 — libsqlite3-sys < 0.39.0 bundled SQLite CVE-2026-119375
-# （打开数据库时若同目录存在异页大小的 `-wal`，可能读到未初始化的 page-cache 内存）。
-# 复核证据（2026-11-22）：
-#   · Cargo.lock 里是 libsqlite3-sys **0.30.1**，来自 `sqlx-sqlite 0.8.6` 的可选依赖；
-#   · `cargo tree -i libsqlite3-sys --workspace --all-features` → `warning: nothing to print.`
-#     即**当前任何 feature 组合都不会把它编进构建图**（本仓 8 个 Cargo.toml 均未启用
-#     sqlx 的 `sqlite` feature，`grep -rn sqlite --include='*.rs' synapse-*/src src` 为空）；
-#   · 它出现在 Cargo.lock 只是因为锁文件与 feature 无关，会记录包的全部可选依赖。
-# 因此暴露面为零：没有 SQLite 代码被编译、没有 `.db`/`-wal` 文件被打开。攻击前提
-# （本地打开攻击者构造的库文件对）在本仓不成立 —— 生产库是 PostgreSQL。
-# 长期方案：等 sqlx 升级到带 sqlx-sqlite 0.39+ 的版本后删除本条；或用
-# `cargo update -p sqlx` 观察是否已可消除。到期重新执行上面三条命令核查。
-# 2026-12-03：`deny.toml` 侧已移除（cargo-deny 只看构建图、报 advisory-not-detected）；
-# 本文件保留，因为 cargo-audit 扫的是 Cargo.lock、仍会命中。
-# Review-by 2026-12-31.
+# **已于 2026-12-11 消除，本条不再需要 ignore**：`cargo update -p libsqlite3-sys`
+# 把 Cargo.lock 里的 0.30.1 升到 **0.40.0**（sqlx-sqlite 0.9.1 的约束是
+# `>=0.30.1, <0.41.0`，advisory 的修复起点是 0.39.0），`cargo audit` 不再命中。
+# 保留这段历史是为了记住"锁文件里的可选依赖也能被 cargo-audit 扫到"——
+# 当时排除风险靠的是"不进构建图"，现在则是版本本身已修复，两者不互相替代。
 # RUSTSEC-2026-0543 — chrono 全版本被标记 unmaintained（无安全升级路径）。
 # 复核证据（2026-11-18，`cargo deny check advisories` 报出、`cargo tree -i chrono`
 # 显示经 sqlx / serde 等依赖面广泛使用）：advisory 是"停止维护"而非已知漏洞，
@@ -67,6 +58,5 @@
 ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",
-    "RUSTSEC-2026-0459",
     "RUSTSEC-2026-0543",
 ]
