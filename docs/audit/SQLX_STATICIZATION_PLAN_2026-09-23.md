@@ -2197,7 +2197,11 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1442
+SQLX_CACHE_ENTRIES=1447
+<!-- 2026-12-11（SEC-02 落地）: SQLX_CACHE_ENTRIES 1442 → 1447（净 +5）。
+     `admin_totp` CLI 的 set/show/clear 与 per-user 密钥读取、时间步认领共 5 条静态查询；
+     同轮 `sqlx_prepare.sh` 全量重生成时，按统一基线把 113 条 `updated_ts` 一族条目的
+     `nullable` 收敛为 false（与本条计数无关，只改内容不改条数）。 -->
 <!-- 2026-12-09（口径纠错）: 前三项由 37/865/1485 改为 **生效基线末次赋值** 36/936/1492。
      `check_plan_numbers_fresh.sh` 原先取基线文件**首处**赋值（grep | head -1），
      而 `check_sqlx_dynamic_ratio.sh` 用 `source` 取**末处**生效值 ⇒ 文档长期对着过期数字

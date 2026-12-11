@@ -484,7 +484,7 @@ impl RendezvousStorage {
                 // `content JSONB NOT NULL DEFAULT '{}'`, so sqlx infers the
                 // non-`Option` `serde_json::Value` the tuple contract requires.
                 let data = row.content.get("data").and_then(|value| value.as_str()).unwrap_or("").to_string();
-                let updated = row.updated_ts.unwrap_or(0);
+                let updated = row.updated_ts;
                 let etag = format!("\"{updated}\"");
                 Ok(Some((data, etag, updated, row.expires_at)))
             }
@@ -519,7 +519,7 @@ impl RendezvousStorage {
         .await?;
 
         let (current_updated, expires_at) = match current {
-            Some(row) if row.expires_at > now => (row.updated_ts.unwrap_or(0), row.expires_at),
+            Some(row) if row.expires_at > now => (row.updated_ts, row.expires_at),
             // Missing row or expired session — 404 M_NOT_FOUND per MSC4108.
             _ => {
                 tx.rollback().await?;

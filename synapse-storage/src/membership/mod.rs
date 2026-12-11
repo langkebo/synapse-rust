@@ -851,7 +851,7 @@ impl RoomMemberStorage {
                     avatar_url: row.avatar_url,
                     is_banned: row.is_banned,
                     invite_token: row.invite_token,
-                    updated_ts: row.updated_ts,
+                    updated_ts: Some(row.updated_ts),
                     joined_ts: row.joined_ts,
                     left_ts: row.left_ts,
                     reason: row.reason,
