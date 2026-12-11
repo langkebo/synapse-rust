@@ -1,6 +1,6 @@
-# STO-34b：分区转换 · staging 全量副本演练
+# STO-34b：分区转换 · 全量副本演练（有存量部署时为 staging）
 
-> 依据：`2026-12-05-synapse-rust-design-needed-items.md` §8.8（staging 演练）、§8.9（验收）。
+> 依据：`2026-12-05-synapse-rust-design-needed-items.md` §8.8（全量副本演练）、§8.9（验收）。
 > 阶段 1（`room_memberships`，HASH(room_id)）：
 > 转换脚本：`scripts/migration/partition_room_memberships.sql`；
 > 验收脚本：`scripts/migration/verify_room_memberships_partitioning.sql`。
@@ -9,8 +9,12 @@
 > 验收脚本：`scripts/migration/verify_events_partitioning.sql`。
 > §1–§10 的流程与判据以阶段 1 为范例；阶段 2 的**差异点**见 §11（脚本会自动处理
 > `events` 周边对象，不需要照抄 §1–§10 里的手工步骤，但演练口径完全相同）。
-> **本文件是「staging 演练是否真的做过」的唯一判据来源** —— 只有记录回填后，
-> `migrations/README.md` 的 staging 演练项才算完成；空库或合成数据上的演练不能替代。
+> **演练判据（2026-12-11 口径统一）**：
+> - **有存量生产部署**：必须用生产最近一次逻辑备份的全量副本，空库或合成数据不能替代；
+>   记录回填后 `migrations/README.md` 的演练项才算完成。
+> - **无存量部署（当前状态）**：项目未发布、无生产数据（`AGENTS.md` 铁律 1），
+>   以「等规模合成数据（≥100 万行）+ `pg_dump -Fc` / `pg_restore` 全量副本」作为等效判据，
+>   §9 记录须注明 `无生产副本（未发布）`；一旦出现存量部署，必须用生产副本重做。
 
 ---
 
@@ -25,7 +29,7 @@
 
 | 条件 | 要求 |
 |---|---|
-| 副本来源 | **生产库最近一次逻辑备份**（`pg_dump -Fc`）恢复到 staging，不接受空库/合成数据 |
+| 副本来源 | 有存量部署：**生产库最近一次逻辑备份**（`pg_dump -Fc`）恢复到 staging，不接受空库/合成数据；无存量部署（当前）：等规模合成数据集（≥100 万行）经 `pg_dump -Fc` / `pg_restore` 生成全量副本，记录注明 `无生产副本（未发布）` |
 | PostgreSQL 版本 | 与生产**同大版本**（分区/`pg_inherits` 行为一致；生产为 16.x） |
 | 磁盘 | `floor(可用空间) ≥ 2 × (room_memberships 表 + 索引 + 临时表)` |
 | 时间窗 | 维护窗口或低峰；转换要拿 `ACCESS EXCLUSIVE` 锁，**期间的读写会排队** |
@@ -197,10 +201,13 @@ time pg_restore --no-owner -d "$PGURL_ROLLBACK" /tmp/sto34b_staging.dump
 
 | 日期 | 执行人 | 副本来源（dump 名 / 备份时间） | 行数 | 表+索引大小 | DDL 耗时 | 最大锁等待 | 验收 / 一致性 | 幂等+重放 | 回滚 RTO | 结论 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| YYYY-MM-DD | | | | | | | | | | |
+| 2026-12-06 | 本地代跑 | 无生产副本（未发布）：旧基线 `d55050ad2` 建库 + 100 万行合成数据，容器内 `pg_dump -Fc`（9.3 MB）/ `pg_restore` | 1,000,000（转换前后守恒） | 392 MB → 373 MB（堆 89 MB，索引 303→283 MB） | 21.86 s | 7.06 s（并发 8 s 长读持有 ACCESS SHARE） | `verify_room_memberships_partitioning.sql` 退出 0；16 分区、`ONLY` 计数 0、等值查询单分区 | 二次执行 `nothing to do`；重放基线 0 ERROR（约 42 s） | RTO 25.27 s，RPO 0 | 阶段 1 等效口径通过 |
+| — | — | 阶段 2（`events`）等规模演练 | — | — | — | — | 仅 40 行功能验证（2026-12-07） | 功能验证通过 | — | **未执行**；按本表等效口径补做 |
 
-回填两处：本表 + `migrations/README.md` 的「staging 演练（§8.8）」条目。任何"大概差不多"
+回填两处：本表 + `migrations/README.md` 的「全量副本演练（§8.8）」条目。任何"大概差不多"
 都不算通过；不达标项必须写原因与后续动作（例如锁等待超限 → 改维护窗口/分批方案再演练）。
+无存量部署时，结论必须写「等效口径通过」或「未执行」，不得留空或用 `N/A` 了事；一旦出现
+存量部署，必须用生产副本重做并覆盖对应行。
 
 ---
 

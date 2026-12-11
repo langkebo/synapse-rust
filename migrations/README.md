@@ -460,10 +460,13 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   必须为 0（数据全部落在 `room_memberships_p0..p15`），且 `WHERE room_id = <常量>` 的 `EXPLAIN`
   只出现 1 个分区（Partition Pruning 生效）。CI 的 `db-migration-gate.yml` 在
   `unified-schema-apply` 中对该 job 刚应用基线的库执行同一脚本（新库路径的真回放验收）。
-- **staging 演练（§8.8）**：分区变更必须在**全量数据副本**上先演练、记录 DDL 耗时与锁等待，
-  再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。完整可复跑步骤
-  （副本校验、锁等待采样、验收、幂等重放、回滚 RTO、记录回填清单）见
+- **全量副本演练（§8.8）**：分区变更必须先在**全量数据副本**上演练、记录 DDL 耗时与锁等待，
+  再上生产；转换需要 `ACCESS EXCLUSIVE` 锁，应在低峰或维护窗口执行。**有存量生产部署时**
+  必须使用生产最近一次逻辑备份；**项目当前未发布、无存量部署**（`AGENTS.md` 铁律 1），
+  以等规模合成数据（≥100 万行）+ `pg_dump -Fc` / `pg_restore` 全量副本作为等效判据。
+  完整可复跑步骤（副本校验、锁等待采样、验收、幂等重放、回滚 RTO、记录回填清单）见
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)。
+  当前状态：阶段 1 已按等效口径完成（见下条）；阶段 2 仅 40 行功能验证，等规模演练**未执行**。
 - **本地演练记录（2026-12-06，非 staging）**：按
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)
   §1–§8 在本地 Docker PostgreSQL 16.15 上全流程复跑（**非 staging、非生产副本**）。
@@ -483,11 +486,12 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
     （含分区 DDL）0 个 `ERROR`，仍为 16 分区、行数不变（耗时约 42 s）。
   - **回滚**：将同一 dump 恢复到 `sto34b_drill_rollback`，`relkind='r'`、行数守恒，
     **RPO=0**（同备份），恢复 **RTO=25.27 s**。
-  **该记录不能替代 §8.8 要求的 staging 全量副本演练**：真实数据分布、索引膨胀、复制槽与
-  生产锁竞争仍需在 staging 复测并回填。
+  **该记录按 2026-12-11 口径统一后的等效判据视为阶段 1 完成**（无存量部署，不要求生产副本）；
+  一旦出现存量部署，必须用生产全量副本在 staging 重做并回填 runbook §9。
 - **回滚（§8.8）**：本仓库没有 `.undo.sql`，回滚口径是「**恢复发布前逻辑备份 + forward-fix**」
   （见上文「回滚（undo）」节）。分区表对读写语义透明、转换不丢失行；若必须在已切换的库上
-  在线反向，按「建普通表 → `INSERT … SELECT` → 换名切换」对称执行，同样先在 staging 演练并
+  在线反向，按「建普通表 → `INSERT … SELECT` → 换名切换」对称执行，同样先按 runbook 全量
+  副本判据演练并
   单独评审（不提供常驻反向脚本，避免第二条破坏性路径）。
 #### 阶段 2：`events`（HASH(event_id)）
 
@@ -521,7 +525,8 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
 - **转换锁与窗口**：与阶段 1 一样需要 `ACCESS EXCLUSIVE` 锁；`events` 通常是最大的表，
   应在低峰/维护窗口执行，并先按
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)
-  在 staging 全量副本上演练、记录 DDL 耗时与锁等待。回滚口径同为「恢复发布前逻辑备份 +
+  在 runbook 定义的全量副本上演练（有存量部署用生产副本；当前用等规模合成副本）、记录 DDL
+  耗时与锁等待。回滚口径同为「恢复发布前逻辑备份 +
   forward-fix」，不提供常驻反向脚本。
 - **本地验证记录（2026-12-07，非 staging）**：本地 Docker PostgreSQL 16 上跑通：
   ① 新库回放改后基线 → 16 分区 + 验收通过；② 旧基线建普通 `events` 灌入 40 条事件及
