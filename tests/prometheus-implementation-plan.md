@@ -34,11 +34,15 @@ reachability」步骤）当时报 **FAIL 新增未接通埋点**：Phase 1 定�
 （`test_cache_operations_total_records_hit_miss_and_set`、
 `create_room_records_failure_outcome_with_labels`）。
 
-**仍未接线**（门禁基线 `scripts/ci/metric_instrumentation_baseline` 里的 12 条历史债）：
-`record_auth_attempt`、`record_cache_operation`、`record_csrf_validation`、
-`record_db_query`、`record_message_send`、`record_presence_update`、
-`record_replay_attack_blocked`、`record_room_operation`、`record_security_validation`、
-`record_state_group_resolve`、`record_sync_request`、`record_token_validation`。
+**仍未接线**（门禁基线 `scripts/ci/metric_instrumentation_baseline` 里现剩 2 条）：
+`record_db_query`（sqlx 逐语句事件无成败标志，计时/失败分别走 `observe_db_query_duration`
+与 `From<sqlx::Error>`）、`record_megolm_session_key_read`（接收方取共享密钥的读路径尚未实现，
+`share_session` 只写不读；指标不能删——Prometheus p95 告警与 Grafana 面板依赖它）。
+
+其余 11 个方法（`record_auth_attempt`、`record_cache_operation`、`record_csrf_validation`、
+`record_message_send`、`record_presence_update`、`record_replay_attack_blocked`、
+`record_room_operation`、`record_security_validation`、`record_state_group_resolve`、
+`record_sync_request`、`record_token_validation`）已接通生产路径，不再属于未接线清单。
 
 ---
 
