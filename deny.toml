@@ -63,27 +63,30 @@ external-default-features = "allow"
 deny = []
 # ── DC5: 已知的多版本并存（均为主版本不兼容，由第三方传递，无法用 cargo update 消除） ──
 #
-# 原理：Rust 的版本解析允许同一 crate 的不同主版本共存（如 rand 0.8.x 与 0.9.x），
+# 原理：Rust 的版本解析允许同一 crate 的不同主版本共存（如 rand 0.9.x 与 0.10.x），
 # 因为它们 API 不兼容。以下条目均由于关键传递依赖尚未升级到新主版本导致：
 #
-# - rand 0.8.7 : rsa 0.9.10（JWT 签名核心）/ sqlx-postgres 0.8.6（数据库驱动）
-# - rand 0.9.5 : workspace 直接依赖，用于 RNG 核心逻辑
-# - rand 0.10.2: 已列入 skip（dev-only, quickcheck）
+# - rand 0.9.5 : opentelemetry_sdk 0.31（manifest 仍为 `^0.9`）、● 多个 workspace crate
+# - rand 0.10.2: vodozemac 0.11.2、sqlx-postgres 0.9.1、quickcheck（dev）、
+#   ● synapse-services（builtin-oidc RSA keygen 经 rand010 别名）
 #
-# - getrandom 0.2.17: rand_core 0.6 → crypto-common → aead → aes-gcm（E2EE crypto）
-# - getrandom 0.3.4 : rand_core 0.9 → rand 0.9（workspace 直接依赖）
-# - getrandom 0.4.3 : 已列入 skip（dev-only, tempfile → insta）
+# - rand_core 0.9.5 : rand 0.9.5、rand_chacha 0.9.0
+# - rand_core 0.10.1: rand 0.10.2 与 RustCrypto 新一代（crypto-common 0.2 / elliptic-curve 0.14 …）
 #
-# - rand_core 0.6.4 : getrandom 0.2 链，用于 E2EE crypto
-# - rand_core 0.9.5 : rand 0.9 链（workspace 直接依赖）
-# - rand_core 0.10.1: 已列入 skip（dev-only, quickcheck → rand 0.10）
+# - getrandom 0.2.17: ring 0.17（TLS 栈）
+# - getrandom 0.3.4 : rand_core 0.9.5、tempfile 3.27（dev）
+# - getrandom 0.4.3 : crypto-bigint 0.7、crypto-common 0.2、hpke 0.14、rand 0.10.2 …
 #
-# - hashbrown 0.14.5: dashmap 6.2 + hashlink 0.8 → config → yaml-rust2
-# - hashbrown 0.15.5: hashlink 0.10 → sqlx-core 0.8.6（数据库驱动）
-# - hashbrown 0.17.1: indexmap 2.x → h2 → hyper → axum（HTTP 框架）
+# - hashbrown 0.14.5: dashmap 6.2
+# - hashbrown 0.16.1: hashlink 0.11 → sqlx-core 0.9.1 / yaml-rust2 0.11（sqlx-core 亦直连）
+# - hashbrown 0.17.1: indexmap 2.14、lru 0.18
+#   （0.16 / 0.17 只有单一父族，`multiple-versions = "warn"` 已覆盖，不加 skip）
+#   —— 0.15.5 于 2026-12-11 随 `config` 松锁（`=0.15.22` → `0.15`）退出，
+#   连带 `hashlink 0.10` / `foldhash 0.1.5` 一起消失，故其 skip 同批删除。
 #
 # 维护义务：上游 crate 升级到新主版本后，请移除对应 skip 条目并验证。
-# 审计周期：每季度检查上游是否已迁移（rsa 0.10+、sqlx 0.9+、dashmap 7.x）。
+# 审计周期：每季度检查上游是否已迁移（dashmap 7.x、yaml-rust2 → hashlink 0.11、
+# opentelemetry_sdk → rand 0.10）。
 skip = [
     # 2026-11-22：删除 8 条 dev-only 通配 skip（criterion / quickcheck /
     # quickcheck_macros / arbitrary / mockall / wiremock / tempfile / fake）。
@@ -91,18 +94,18 @@ skip = [
     # 这些 crate 在当前锁文件里都没有多版本并存，skip 从来没生效过 ——
     # 按本文件开头的原则（"放检测不到的条目就是死配置"）清掉；将来真出现重复版本时，
     # 警告会重新出现，届时再按实际版本号加回精确条目，而不是通配。
-    # DC5: rand/rand_core 旧主版本，由 rsa 0.9.10（JWT 签名）和 sqlx-postgres 0.8.6（数据库）传递
-    # rsa 0.9.10 依赖 num-bigint-dig → rand 0.8；sqlx-postgres 因为 uuid 特性依赖 rand 0.8
-    { name = "rand", version = "0.8" },
-    { name = "rand_core", version = "0.6" },
-    # DC5: getrandom 旧主版本，E2EE crypto 链（aead/aes-gcm → crypto-common → rand_core 0.6 → getrandom 0.2）
-    # aes-gcm 是 E2EE 核心依赖，无法替换；需等待上游升级 rand_core
+    # 2026-12-11：同型清理 `rand 0.8` / `rand_core 0.6` 两条 —— `rsa 0.10`（2026-12-06）
+    # 与 `sqlx 0.9.1` 落地后，锁文件只剩 rand 0.9.5 / 0.10.2、rand_core 0.9.5 / 0.10.1，
+    # 两条 skip 均报 `unmatched-skip`（死配置）。删掉后若依赖被降级回 0.8 / 0.6，
+    # `multiple-versions` 告警会自己重新出现，不需要常驻豁免。
+    # DC5: getrandom 0.2 只剩 `ring 0.17`（TLS 栈）一个父节点；E2EE 的 aes-gcm 链已随
+    # RustCrypto 新一代落到 `rand_core 0.10 → getrandom 0.4`，不再经过 0.2。
     { name = "getrandom", version = "0.2" },
-    # DC5: hashbrown 旧主版本，dashmap 6.x（并发 HashMap）和 config（YAML 配置解析）传递
-    # dashmap 6.2 依赖 hashbrown 0.14；config → yaml-rust2 → hashlink 0.8 → hashbrown 0.14
+    # 2026-12-11：`config` 从 `=0.15.22` 松到 `0.15`（落 0.15.27，`yaml-rust2 0.11`）后，
+    # `hashlink` 收敛到 0.11、`hashbrown 0.15` 与 `foldhash 0.1.5` 整包退出，
+    # 本条 skip 随之成为死配置（`unmatched-skip`），同批删除。
+    # DC5: hashbrown 0.14，`dashmap 6.2`（并发缓存）传递
     { name = "hashbrown", version = "0.14" },
-    # DC5: hashbrown 中主版本，sqlx-core 0.8.6 通过 hashlink 0.10 传递
-    { name = "hashbrown", version = "0.15" },
 ]
 
 [licenses]

@@ -537,6 +537,7 @@ kpi
 langkebo
 launchd
 lcov
+lettre
 lf
 lh
 libc

@@ -55,10 +55,12 @@ aes-gcm = "0.11"
 ed25519-dalek = "3.0"
 
 
-# 精确锁 0.15.22：0.15.23+ 把 yaml-rust2 升到 0.11（→ hashlink 0.11 → hashbrown 0.16），
-# 会让重复依赖多出一版 hashbrown；0.15.17–0.15.22 用 yaml-rust2 0.10（hashlink 0.10，
-# 与 sqlx-core 收敛）。详见 docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md §3.3。
-config = { version = "=0.15.22", default-features = false, features = ["yaml", "convert-case"] }
+# 2026-12-11：此前精确锁 `=0.15.22` 是为了躲开 `hashlink 0.11`（当时 sqlx-core 0.8.6
+# 停在 0.10）；sqlx 0.9.1 已站到 `hashlink 0.11` 一侧，继续锁 0.15.22 反而把
+# `hashlink 0.10` / `hashbrown 0.15` 焊在图里。故松开为 `0.15`（落 0.15.27，
+# yaml-rust2 0.11），与 sqlx-core 收敛到 `hashlink 0.11` / `hashbrown 0.16`。
+# 依赖分裂 16 → 13 组。详见 docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md §3.3。
+config = { version = "0.15", default-features = false, features = ["yaml", "convert-case"] }
 
 tracing = { workspace = true, features = ["attributes"] }
 tracing-opentelemetry = "0.32"

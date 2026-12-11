@@ -50,29 +50,31 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 （`sha2 0.11` / `rsa 0.10` / `rand 0.10`），旧一代 `digest 0.10` / `sha2 0.10` / `hmac 0.12` / `hkdf 0.12` 整批退出，
 **族 A（RustCrypto 新老两代）已整族消除**；`rand 0.8`（唯一来源为旧 `sqlx-postgres`）随之消失。
 棘轮 baseline 由 **24 → 16**（`--update` 收紧）。
+2026-12-11 实测（**族 C 收敛**：`synapse-common` 的 `config` 从 `=0.15.22` 松到 `0.15`，落 0.15.27、`yaml-rust2 0.11.1`）：
+**37 个 crate 名 → 11 个多版本名 → 13 个分裂组**。`hashlink` 收敛到 0.11.1，`hashbrown 0.15.5` 与
+`foldhash 0.1.5` 整包退出，族 C 5 → **2 组**；baseline 由 **16 → 13**（`--update` 收紧）。
 
-**当前基线统计（2026-12-09 复核，BE-21 落地后）：**
+**当前基线统计（2026-12-11 复核，族 C 收敛后）：**
 
 > 复核方式：`cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu` 按 crate 名聚合。
-> 产出 **40 个列 0 行 → 13 个多版本名 → 16 个分裂组**。CI 门禁 `check_duplicate_deps_ratchet.py`
-> 与本节同口径；2026-12-09 起 baseline 文件值 = **16**。
+> 产出 **37 个 crate 名 → 11 个多版本名 → 13 个分裂组**。CI 门禁 `check_duplicate_deps_ratchet.py`
+> 与本节同口径；2026-12-11 起 baseline 文件值 = **13**。
 > ⚠️ **`--workspace` 与 `--target x86_64-unknown-linux-gnu` 不可省**（CI 以 Linux 为准；宿主 macOS 可能多出
 > 平台专属组）。也不要用 `Cargo.lock` 直接数「同名包 major.minor 不同」来复算 —— 那是错误口径。
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组（同名 ≥2 个不同版本） | **16 组**（2026-12-09 `sqlx 0.8 → 0.9` + 工具链 1.100.1 后实测；上一版 25 组） |
+| 版本分裂组（同名 ≥2 个不同版本） | **13 组**（2026-12-11 实测；上一版 16 组、再上一版 25 组） |
 | 同版本多来源出现（非 SemVer 分裂） | 见 §5（本次复核后另列） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本，`[patch]` 只能锁定同主版本） |
 | 最大根因 | `vodozemac 0.11` / `opentelemetry_sdk`（`rand 0.9`）/ `dashmap 6`（`hashbrown`）/ `lettre`+`vodozemac`（`base64`）/ `wiremock`（`deadpool`）/ `redis` 1.x（`num-bigint 0.5`）/ `syn` 2/3 生态 |
 
-**剩余 13 个多版本名（16 组）**：`base64`(0.22/0.23)、`deadpool`(0.12/0.13)、`deadpool-runtime`(0.1/0.3)、
-`foldhash`(0.1/0.2)、`getrandom`(0.2/0.3/0.4)、`hashbrown`(0.14/0.15/0.16/0.17)、`hashlink`(0.10/0.11)、
-`itertools`(0.13/0.14，dev-only)、`libwebp-sys2`(0.1/0.2)、`num-bigint`(0.4/0.5)、`rand`(0.9/0.10)、
-`rand_core`(0.9/0.10)、`syn`(2/3)。这 16 组均受上游锁定，本地无可再收窄项（BE-21 范围已全部落地）。
+**剩余 11 个多版本名（13 组）**：`base64`(0.22/0.23)、`deadpool`(0.12/0.13)、`deadpool-runtime`(0.1/0.3)、
+`getrandom`(0.2/0.3/0.4)、`hashbrown`(0.14/0.16/0.17)、`itertools`(0.13/0.14，dev-only)、
+`libwebp-sys2`(0.1/0.2)、`num-bigint`(0.4/0.5)、`rand`(0.9/0.10)、`rand_core`(0.9/0.10)、`syn`(2/3)。
+这 13 组均受上游锁定，本地无可再收窄项（BE-21 范围已全部落地）。
 
-> 下文 §2/§3 的逐族表仍是 **2026-12-06（25 组）** 快照，其中涉及“族 A / `sqlx 0.8` / `rand 0.8`”的描述已被
-> 本块 2026-12-09 实测取代，以本块为准；其余族（B/C/D/…）的根因与处置方向不变。
+> §2/§3 的逐族表已于 **2026-12-11** 按同一口径整体重算（A 0 / B 4 / C 2 / D 2 / E 1 / G 1 / H 1 / I 1 / K 1）。
 
 ---
 
@@ -85,33 +87,37 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 | `aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` | RustCrypto 旧一代（`aes 0.8` / `chacha20poly1305 0.10` / `cipher 0.4` …） | 本项目直连侧已升到新一代（`aes 0.9` / `chacha20poly1305 0.11` / `cipher 0.5`），不再双向并存 | 2026-10-24 复核确认 | ✅ **8 组已消除**（族 A 因此从 24 组降到 16 组，见 §3.1） |
 | `typenum` | 同版本多来源（旧 §5 记为 16 个之一） | 依赖图收敛为单一来源 | 2026-10-24 复核确认 | ✅ **已消除**（§5 因此从 16 个降到 15 个） |
 | `curve25519-dalek` / `ed25519` / `ed25519-dalek` | `curve25519-dalek 4.1.3` / `ed25519 2.2.3` / `ed25519-dalek 2.2.0`（本项目 5 个 crate 直连旧一代；新一代 5.0.0 / 3.0.0 仅经 `vodozemac 0.11`） | 直连 `ed25519-dalek` 升到 `3.0`，并用 `cargo update -p curve25519-dalek@5.0.0 --precise 5.1.0` 把传递侧提到修补版（消除 `RUSTSEC-2026-0620`） | 2026-11-30 | ✅ **3 组已消除**（族 A 从 16 组降到 13 组；API 面零源码改动） |
-| `hashlink` / `nom`（连带 `ahash`） | `hashlink 0.8.4`（via `yaml-rust2 0.8.1` ← `config 0.14.1`）/ `nom 7.1.3`（仅 `config 0.14.1`） | `synapse-common` 的 `config` 从 `0.14` 精确锁到 `=0.15.22`：`yaml-rust2` 升到 0.10.4（`hashlink ^0.10`，与 `sqlx-core` 收敛），`nom` 换为 `winnow`；`ahash 0.8.12`（`hashbrown 0.14` 的默认哈希实现，由 `hashlink 0.8.4` 打开）随之整包消失 | 2026-11-30 | ✅ **2 组已消除**（族 C 4 → 3、族 F 整族消失）；`hashbrown 0.14.5` 仍由 `dashmap 6.2.1` 锁定 |
+| `hashlink` / `nom`（连带 `ahash`） | `hashlink 0.8.4`（via `yaml-rust2 0.8.1` ← `config 0.14.1`）/ `nom 7.1.3`（仅 `config 0.14.1`） | `synapse-common` 的 `config` 从 `0.14` 精确锁到 `=0.15.22`：`yaml-rust2` 升到 0.10.4（`hashlink ^0.10`，与 `sqlx-core` 收敛），`nom` 换为 `winnow`；`ahash 0.8.12`（`hashbrown 0.14` 的默认哈希实现，由 `hashlink 0.8.4` 打开）随之整包消失 | 2026-11-30 | ✅ **2 组已消除**（族 F 整族消失、`ahash 0.8.12` 退场）；`hashlink` 于 2026-12-09（`sqlx 0.9.1`）回归、又于 2026-12-11（`config` 松锁）再次消除，**现无分裂**（见 §3.3） |
 
 ---
 
 ## 2. 根因族总览
 
-**25 组版本分裂可归入 10 个根因族**（2026-12-06 按当前树实测重算，逐组见 §3）。其中 **A 族（RustCrypto 新老两代）仍是主体**：`vodozemac 0.11` 走新一代码，而 `sqlx 0.8` 仍停在旧一代码。**本项目直连的 `rsa` / `x509-cert` 已于 2026-12-06 升到新一代**，连同先前的 `ed25519-dalek 3.0`，族 A 里已无"本项目自己踩在旧一代"的项。
+**13 组版本分裂落在 7 个仍有分裂的族**（2026-12-11 按当前树实测重算，逐组见 §3；族 A / F / J 已归零，表中保留行以记录状态）。**主体是族 B（`rand` 系，4 组）与族 C（`hashbrown` 系，2 组）**：`sqlx 0.8.6 → 0.9.1`（2026-12-09）把 RustCrypto 整族收敛为 0 组（§3.1），同时把 `hashlink 0.11` / `hashbrown 0.16` 拉进图；随后 `config` 从 `=0.15.22` 松到 `0.15`（2026-12-11，落 0.15.27 / `yaml-rust2 0.11`）让 config 侧也落到 `hashlink 0.11` / `hashbrown 0.16`，`hashbrown` 因此只剩 `0.14`（`dashmap 6.2`）/ `0.16` / `0.17`（`indexmap`、`lru`）三个版本（§3.3）。
 
 > ⚠️ 与 2026-10-04 的 10 族 / 38 组相比，本表是**重算结果**，不是平移：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已消失**（本项目直连的 RustCrypto 依赖已升到新一代，见 §1），`socket2` 也已收敛；新增 `num-bigint`（`redis` 1.x 侧）与 `deadpool` / `deadpool-runtime`（`wiremock` 0.12 ↔ `deadpool-redis` 0.13）两个族。
 
 | 族 | 主题 | 组数 | 优先级 |
 |----|------|------|--------|
-| A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 …） | 7 | P1 |
-| B | `rand` 三代并存（0.8 / 0.9 / 0.10）+ `getrandom` | 7 | P0 |
-| C | `hashbrown` / `foldhash`（`hashlink` 已消除） | 3 | P2 |
+| A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 …） | **0**（已整族收敛，§3.1） | — |
+| B | `rand` 0.9 / 0.10 两代 + `getrandom` 三代 | 4 | P0 |
+| C | `hashbrown`（0.14 / 0.16 / 0.17 三版本） | 2 | P2 |
 | D | `deadpool` / `deadpool-runtime`（`wiremock` ↔ `deadpool-redis`） | 2 | P3 |
 | E | `num-bigint`（`sqlx-postgres`/`bigdecimal`/`simple_asn1` ↔ `redis` 1.x） | 1 | P2 |
 | F | ~~`nom`~~（`config 0.15` 已改用 `winnow`，树中只剩 `nom 8`） | 0 | — |
 | G | `base64`（`lettre`/`vodozemac` 用 0.23） | 1 | P2 |
 | H | `syn` 2↔3（proc-macro 生态换代） | 1 | P2 |
 | I | `itertools`（`criterion` dev-only） | 1 | P3 |
-| J | `core-foundation`（macOS only） | 1 | P3 |
+| J | `core-foundation`（仅 macOS 宿主树；棘轮固定 Linux target，口径内 0 组） | 0 | — |
 | K | `libwebp-sys2`（图像 WebP 链） | 1 | P3 |
 
 **族数为什么从 10 变 11**：老的 D 族（`socket2`）整族消失，新的 D/E 两族（`deadpool`、`num-bigint`）各自独立成族 —— 不是把老族拆开，而是分裂集合本身变了（`git log --oneline -- Cargo.lock` 可见 10-24 的 46 处版本变更）。
 
 **2026-11-30 族数 11 → 10**：族 F（`nom`）随 `config 0.14 → 0.15.22` 整族消失（`config 0.15` 用 `winnow` 解析，树中只剩 `nom 8`）；族 C 由 4 组降到 3 组（`hashlink` 收敛，见 §3.3）。
+
+**2026-12-11 组数 25 → 16**：主因是 `sqlx 0.8.6 → 0.9.1`（`d50eb5a97`，2026-12-09，`rust-version` 同步 1.93 → 1.94）—— 它把 RustCrypto 旧一代整链带走（族 A 7 → **0**，§3.1），同时把 `hashlink 0.11` / `hashbrown 0.16` 拉进图，族 C 由 3 升到 **5**（`hashbrown` 四版本 = 3 组，加 `foldhash` 1、`hashlink` 1，见 §3.3）；`rand 0.8` / `rand_core 0.6` / `rand_chacha 0.3` 随 `rsa 0.10` + `sqlx 0.9.1` 退出（族 B 7 → **4**，§3.2）；族 J 只在 macOS 宿主树出现，棘轮口径固定 `x86_64-unknown-linux-gnu` 后计 0（§0；§3.6 保留原记录）。
+
+**2026-12-11 组数 16 → 13（族 C 5 → 2）**：`synapse-common` 的 `config` 从 `=0.15.22` 松到 `0.15`（落 0.15.27），`yaml-rust2` 随之 0.10.4 → 0.11.1（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 收敛到 `hashlink 0.11.1` / `hashbrown 0.16.1` ⇒ `hashlink` 组、`hashbrown 0.15` 组与 `foldhash 0.1` 组同时消失（§3.3）。**精确锁的初衷（躲开 `hashlink 0.11`）在 sqlx 0.9.1 落地后已反向失效**，这是本轮唯一的本地收敛点。
 
 ---
 
@@ -119,91 +125,80 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 
 > 「引入者」为 `cargo tree -i <crate>@<ver> --depth 1` 的直接依赖者；`●` 标记**本项目直连**的依赖（本地可主动升级的一侧）。
 
-### 3.1 族 A — RustCrypto 新老两代（7 组）
+### 3.1 族 A — RustCrypto 新老两代（7 组 → **0 组**，已整族收敛）
 
-**根因**：`vodozemac 0.11.0` 走新一代码（`hpke 0.14` → `digest 0.11` / `sha2 0.11` / `curve25519-dalek 5` / `ed25519-dalek 3`）；本项目直连侧（`rsa 0.10`、`x509-cert 0.3`、`ed25519-dalek 3`、`sha2 0.11`、`hmac 0.13`、`hkdf 0.13`）也都在新一代。**2026-12-06 起族 A 的旧一代只剩 `sqlx 0.8` 一个来源**（`digest 0.10` / `sha2 0.10` / `hmac 0.12` / `hkdf 0.12`）。
-
-> **2026-10-24 重算**：本族从 24 组降到 **16 组**（8 组 RustCrypto 旧一代直连已升级）。**2026-11-30** 再降到 **13 组**（`curve25519-dalek` / `ed25519` / `ed25519-dalek` 三组消除）。**2026-12-06** 再降到 **7 组**：`rsa 0.9 → 0.10` 消除 `const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pkcs8 0.10` / `signature 2` / `spki 0.7`，`x509-cert 0.2 → 0.3` 消除其残留的旧一代引用。
+**2026-12-11 实测**：棘轮口径下族 A **没有任何版本分裂**，旧一代已整链退出锁文件 —— 树中不再有 `digest 0.10` / `sha2 0.10` / `hmac 0.12` / `hkdf 0.12` / `block-buffer 0.10` / `crypto-common 0.1` / `cpufeatures 0.2` / `const-oid 0.9` / `der 0.7` / `pkcs1 0.7` / `pkcs8 0.10` / `pem-rfc7468 0.7` / `spki 0.7` / `signature 2`。
 
 | crate | 版本 | 直接依赖者（`cargo tree -i <crate>@<ver> --depth 1`） |
 |-------|------|-----------|
-| `block-buffer` | 0.10.4 | `digest 0.10.7` |
-| | 0.12.1 | `cipher`、`digest 0.11.3` |
-| `cpufeatures` | 0.2.17 | `sha2 0.10.9` |
-| | 0.3.0 | `aes`、`polyval`、`sha1`、`sha2 0.11.0` |
-| `crypto-common` | 0.1.7 | `digest 0.10.7` |
-| | 0.2.2 | `aead`、`cipher`、`digest 0.11.3`、`elliptic-curve 0.14.1`、`primefield`、`universal-hash` |
-| `digest` | 0.10.7 | `hmac 0.12.1`、`md-5 0.10.6`、`sha2 0.10.9` |
-| | 0.11.3 | `blake2 0.11.0`、`curve25519-dalek 5.1.0`、`ecdsa 0.17.0`、`elliptic-curve 0.14.1`、`hmac 0.13.0`、`sha1 0.11.0`、`sha2 0.11.0`、`signature 3.0.0` |
-| `hkdf` | 0.12.4 | `sqlx-postgres 0.8.6` |
-| | 0.13.0 | `hpke 0.14.1`、`vodozemac 0.11.0`、● `synapse-common`、● `synapse-e2ee` |
-| `hmac` | 0.12.1 | `hkdf 0.12.4`、`sqlx-postgres 0.8.6` |
-| | 0.13.0 | `hkdf 0.13.0`、`rfc6979 0.6.0`、`vodozemac 0.11.0`、● `synapse-common` / `synapse-services` / `synapse-web` / `synapse-rust` |
-| `sha2` | 0.10.9 | `sqlx-core`/`sqlx-postgres`/`sqlx-macros-core 0.8.6` |
-| | 0.11.0 | `ed25519-dalek 3.0.0`、`hpke 0.14.1`、`p256 0.14.0`、`rsa 0.10.0`、`vodozemac 0.11.0`、● 多数 workspace crate（含 `synapse-test-utils`） |
+| `digest` | 0.11.3 | `blake2 0.11.0`、`curve25519-dalek 5.1.0`、`hmac 0.13.0`、`md-5 0.11.0`、`rsa 0.10.0`、`sha1 0.11.0`、`sha2 0.11.0`、`signature 3.0.0` |
+| `sha2` | 0.11.0 | `ed25519-dalek 3.0.0`、`hpke 0.14.1`、`rsa 0.10.0`、`sqlx-core` / `sqlx-macros-core` / `sqlx-postgres 0.9.1`、`vodozemac 0.11.2`、● 多数 workspace crate（含 `synapse-test-utils`） |
+| `hmac` | 0.13.0 | `hkdf 0.13.0`、`rsa 0.10.0`、`sqlx-postgres 0.9.1`、`vodozemac 0.11.2`、● `synapse-common` / `synapse-services` / `synapse-web` / `synapse-rust` |
+| `hkdf` | 0.13.0 | `hpke 0.14.1`、`sqlx-postgres 0.9.1`、`vodozemac 0.11.2`、● `synapse-common` / `synapse-e2ee` |
+| `block-buffer` | 0.12.1 | `cipher 0.5.2`、`digest 0.11.3` |
+| `crypto-common` | 0.2.2 | `aead 0.6.1`、`cipher 0.5.2`、`digest 0.11.3`、`rsa 0.10.0`、`universal-hash 0.6.1` |
+| `signature` | 3.0.0 | `ed25519 3.0.0`、`ed25519-dalek 3.0.0`、`rsa 0.10.0` |
 
-**消除路径（2026-12-06 更新）**：本项目直连侧已全部落在新一代（`rsa 0.10` / `x509-cert 0.3` / `sha2 0.11` / `hkdf 0.13` / `hmac 0.13` / `ed25519-dalek 3`）。**本族剩余 7 组全部由 `sqlx 0.8.6` 持有**（`sqlx-postgres` 的 `hkdf 0.12` / `hmac 0.12` / `sha2 0.10` / `digest 0.10`，再经传递拉入 `block-buffer 0.10` / `crypto-common 0.1` / `cpufeatures 0.2`）。`sqlx 0.9.1` 已切到 `digest 0.11` 世代，但 **MSRV = 1.94.0**，高于本项目 `rust-version = 1.93.0` ⇒ 需先升工具链；本地无可收窄项。
+其余同族 crate 均单版本：`cpufeatures 0.3.0`、`der 0.8.3`、`spki 0.8.1`、`const-oid 0.10.2`、`pkcs1 0.8.0`、`pkcs8 0.11.0`、`pem-rfc7468 1.0.0`、`elliptic-curve 0.14.3`、`primeorder 0.14.0`、`universal-hash 0.6.1`、`aead 0.6.1`、`cipher 0.5.2`、`aes 0.9.3`、`chacha20 0.10.2`、`chacha20poly1305 0.11.0`、`poly1305 0.9.1`、`hybrid-array 0.4.14`、`crypto-bigint 0.7.11`、`curve25519-dalek 5.1.0`、`ed25519-dalek 3.0.0`。
+
+**收敛过程（历史）**：**24 组**（2026-10-04 基线）→ **16**（2026-10-24，本项目直连的 8 组旧一代升级）→ **13**（2026-11-30，`curve25519-dalek` / `ed25519` / `ed25519-dalek` 三组）→ **7**（2026-12-06，`rsa 0.9 → 0.10` + `x509-cert 0.2 → 0.3`）→ **0**（2026-12-11）：`sqlx 0.8.6 → 0.9.1`（`d50eb5a97`，2026-12-09，`rust-version` 1.93 → 1.94）把最后一个旧一代持有者切到 `digest 0.11` / `sha2 0.11` / `hmac 0.13` / `hkdf 0.13`，连同 `block-buffer 0.10` / `crypto-common 0.1` / `cpufeatures 0.2` 一并退出。
+
+**防复发**：本族归零后，任何旧一代 crate 重新进图都会让 `check_duplicate_deps_ratchet.py` 的组数超过 baseline（16）而判红；`cargo update -p <crate> --precise` 时不要把这些 crate 降回 0.10 / 0.12 代。
 
 **检查频率**：每月
 
-### 3.2 族 B — `rand` 三代并存
+### 3.2 族 B — `rand` 0.9 / 0.10 两代 + `getrandom` 三代（4 组）
 
-| crate | 版本 | 主要引入者 |
+> **2026-12-11 按实测重算**（口径同 §0 与棘轮：`cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu`）：本族 **7 → 4 组**。`rand 0.8` / `rand_core 0.6` / `rand_chacha 0.3` 这一代已随 `rsa 0.10`（2026-12-06）与 `sqlx 0.9.1` 整代退出；全仓同期实测 16 组 / 13 个多版本名（§2 已同步）。
+
+| crate | 版本 | 直接依赖者（`cargo tree -i <crate>@<ver> --depth 1`） |
 |-------|------|-----------|
-| `rand` | 0.8.7 | `sqlx-postgres 0.8.6` |
-| | 0.9.5 | `opentelemetry_sdk 0.31.0`、● 多个 workspace crate |
-| | 0.10.2 | `quickcheck 1.1.0`（dev）、`vodozemac 0.11.0`、● `synapse-services`（builtin-oidc RSA keygen，经 `rand010` 别名） |
-| `rand_core` | 0.6.4 | `crypto-common 0.1.7`、`password-hash 0.5.0`、`rand 0.8.7`、`rand_chacha 0.3.1` |
-| | 0.9.5 | `rand 0.9.5`、`rand_chacha 0.9.0` |
-| | 0.10.1 | `crypto-bigint`、`crypto-common 0.2.2`、`curve25519-dalek 5.1.0`、`ed25519-dalek 3.0.0`、`elliptic-curve 0.14.1`、`ff`、`getrandom`、`group`、`hpke 0.14.1`、`primefield`、`rand 0.10.2`、`signature 3.0.0`、`x25519-dalek 3.0.0` |
-| `rand_chacha` | 0.3.1 | `rand 0.8.7` |
-| | 0.9.0 | `rand 0.9.5` |
-| `getrandom` | 0.2.17 | `rand_core 0.6.4`、`ring` |
-| | 0.3.4 | `rand_core 0.9.5` |
-| | 0.4.3 | `crypto-bigint`、`crypto-common 0.2.2`、`hpke 0.14.1`、`rand 0.10.2`、`tempfile`、`uuid`、`vodozemac 0.11.0` |
+| `rand` | 0.9.5 | `opentelemetry_sdk 0.31.0`、● `synapse-common` / `-e2ee` / `-federation` / `-services` / `-storage` / `-web` / `synapse-rust`（`[workspace.dependencies]` 的 `rand = "0.9"`） |
+| | 0.10.2 | `vodozemac 0.11.2`、`sqlx-postgres 0.9.1`、`quickcheck 1.1.0`（dev）、● `synapse-services`（`builtin-oidc` RSA keygen 经 `rand010` 别名） |
+| `rand_core` | 0.9.5 | `rand 0.9.5`、`rand_chacha 0.9.0` |
+| | 0.10.1 | `rand 0.10.2`、`chacha20 0.10.2`、`crypto-bigint 0.7.11`、`crypto-common 0.2.2`、`crypto-primes 0.7.2`、`curve25519-dalek 5.1.0`、`ed25519-dalek 3.0.0`、`getrandom 0.4.3`、`hpke 0.14.1`、`rsa 0.10.0`、`signature 3.0.0`、`x25519-dalek 3.0.0` |
+| `rand_chacha` | 0.9.0 | `rand 0.9.5`（唯一版本，**已不构成分裂**） |
+| `getrandom` | 0.2.17 | `ring 0.17.14` |
+| | 0.3.4 | `rand_core 0.9.5`、`tempfile 3.27.0`（dev） |
+| | 0.4.3 | `rand 0.10.2`、`crypto-bigint 0.7.11`、`crypto-common 0.2.2`、`hpke 0.14.1`、`password-hash 0.6.1`、`phc 0.6.1`、`uuid 1.24.0`、`vodozemac 0.11.2` |
 
-**消除路径（2026-12-06 复核，结论：0 组可本地消除）**：
+**消除路径（2026-12-11 复核，结论：0 组可本地消除）**：
 
-- **0.8 分支**只剩 `sqlx-postgres 0.8.6` 一个父节点（`num-bigint-dig` 随 `rsa 0.9 → 0.10` 已整包退出），卡在 `sqlx 0.9`（MSRV 1.94 > 本项目 1.93）。
-- **0.9 分支**：`opentelemetry_sdk` **直到最新 0.33.1 的 manifest 仍是 `rand ^0.9`**（本地 crate 索引实测）。因此旧版写的"把直连 `rand` 统一到 0.10"**并不能消除 0.9** —— 直连侧走了，`opentelemetry_sdk` 仍会把它拉回来，组数不变；该动作只会引入无收益的跨大版本迁移，已据此撤回。
-- **0.10 分支**由 `vodozemac 0.11`（本项目 E2EE 依赖）、`quickcheck`（dev）与 ● `synapse-services`（`builtin-oidc` 的 RSA keygen，经 `rand010` 别名复用 `vodozemac 0.11` 已带入的 `rand 0.10`，不新增版本）固定，不可移除。
-- 连带项 `rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 全部只挂在 `rand 0.9` 之下，随 0.9 分支一起等 `opentelemetry_sdk` 迁到 `rand 0.10`。
+- **0.9 分支**：`rand 0.9.5` 的父族只有两支 —— ● 本项目直连（`rand = "0.9"`）与 `opentelemetry_sdk 0.31.0`。直连侧**不能**单独升 0.10：本地 crate 索引实测 `opentelemetry_sdk` 直到最新 0.33.1 的 manifest 仍是 `rand ^0.9`，直连走了它仍会把 0.9 拉回，组数不变，只会引入无收益的跨大版本迁移（2026-11-30 已据此撤回该建议）。
+- **0.10 分支**：由 `vodozemac 0.11.2`（E2EE 核心）、`sqlx-postgres 0.9.1`、`quickcheck`（dev）与 ● `synapse-services`（`rand010` 别名，复用 vodozemac 已带入的 0.10，不新增版本）固定，不可移除。
+- **连带项**：`rand_core 0.9.5` / `rand_chacha 0.9.0` / `getrandom 0.3.4` 只挂在 `rand 0.9` 之下（`getrandom 0.3.4` 另有 `tempfile` 这个 dev 父节点），随 0.9 分支一起等 `opentelemetry_sdk`。
+- **`getrandom 0.2.17`**：与 `rand` 已无关系，只剩 `ring 0.17.14`（rustls TLS 栈）一个父节点；消除需等 `ring` 侧迁到 `getrandom 0.3+`，属上游事项。
 
-**结论**：族 B 的 7 组**全部**只能等上游（`sqlx 0.9` + 工具链 1.94、`opentelemetry_sdk` 迁 `rand 0.10`），本地无可收窄项。
+**0.8 分支如何退出的（历史，2026-12-06 ~ 2026-12-11）**：
 
-**0.8 分支的父节点全在上游手里（2026-12-06 实测）**：
-
-- `fake 2.10.0` 曾是本族第三个父节点，但**全仓没有任何代码引用它**（`fake::`、`use fake`、`Dummy` derive 全部零命中，只有本项目自有的 `FakeUserStore` 同名前缀）。已作为未使用 dev-dependency 删除，连带的 `deunicode` 一并消失（包总数 623 → 621）。
-- `rsa 0.9 → 0.10` 升级后，`num-bigint-dig`（旧 `rsa 0.9` 的传递依赖）整包退出，`rand 0.8.7` 的父节点因此**只剩 `sqlx-postgres 0.8.6`** 一个。
-- `sqlx 0.9.0` 已经切到 `rand 0.10.1` 与 `rsa 0.10.0`，但 **MSRV = 1.94.0**，高于本项目 `rust-toolchain.toml` 的 1.93.0 —— 升 `sqlx` 前必须先升工具链，且 0.9 是大版本（feature 名重排、`sqlite` 拆成 `sqlite-bundled`/`sqlite-unbundled`）。
-- `rsa 0.10` 稳定版已发布，本项目已于 2026-12-06 升到 `0.10`（详见 §3.1 与 §7），不再是阻塞项。
-
-`argon2` **不是** `rand 0.8` 的直接父节点（它经由 `password-hash` 落在 `rand_core 0.6`），因此升级 `argon2` 不会缩短 0.8 这一代。
+- `fake 2.10.0` 曾把 `rand 0.8` 拉进图，但全仓零引用（`fake::` / `use fake` / `Dummy` derive 全部无命中，只有本项目自有的 `FakeUserStore` 同名前缀），已作为未使用 dev-dependency 删除，连带 `deunicode` 消失（包总数 623 → 621）。
+- `rsa 0.9 → 0.10` 让 `num-bigint-dig`（`rand 0.8` 的主要父节点）整包退出；`sqlx 0.8 → 0.9.1`（`rust-version` 同时抬到 1.94.0）把最后一个父节点 `sqlx-postgres 0.8.6` 切到 `rand 0.10.2`。
+- 因此 `rand 0.8.7` / `rand_core 0.6.4` / `rand_chacha 0.3.1` 全部退出锁文件，`deny.toml` 中对应的两条 `skip` 也于 2026-12-11 删除（`unmatched-skip` 归零，见 §7）。
 
 **检查频率**：每月
 
-### 3.3 族 C — `hashbrown` / `foldhash`（`hashlink` 已于 2026-11-30 消除）
+### 3.3 族 C — `hashbrown`（3 个版本，2 组；`hashlink` / `foldhash` 已收敛）
 
-| crate | 版本 | 主要引入者 | 根本原因 |
+> **2026-12-11 最终态**：本族 **5 → 2 组**。当日把 `synapse-common` 的 `config` 从 `=0.15.22` 松到 `0.15`（落 0.15.27），`yaml-rust2 0.10.4 → 0.11.1`（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 的 `hashlink 0.11` 收敛 ⇒ `hashlink 0.10.0`、`hashbrown 0.15.5`、`foldhash 0.1.5` 三个包整包退出。
+
+| crate | 版本 | 直接依赖者（`cargo tree -i <crate>@<ver> --depth 1`） | 根本原因 |
 |-------|------|-----------|----------|
-| `hashbrown` | 0.14.5 | `dashmap 6.2.1` | `dashmap` 稳定版仍锁 `hashbrown 0.14`（`7.x` 只有 rc） |
-| | 0.15.5 | `hashlink 0.10.0`（← `sqlx-core 0.8.6`、`yaml-rust2 0.10.4`） | `sqlx` 与新版 `yaml-rust2` 都用 `hashlink 0.10` |
-| | 0.17.1 | `indexmap 2.14.0`、`lru 0.18.4`、`vodozemac 0.11.2` | 新一代 `indexmap` / `lru` / `vodozemac` 使用 `hashbrown 0.17` |
-| `foldhash` | 0.1.5 | `hashbrown 0.15.5` | 随 `hashbrown 0.15` |
-| | 0.2.0 | `hashbrown 0.17.1` | 随 `hashbrown 0.17` |
+| `hashbrown` | 0.14.5 | `dashmap 6.2.1` | `dashmap` 稳定版锁 `hashbrown ^0.14.5`；`7.0.0-rc2` 才是 `^0.15.2`，无正式版 |
+| | 0.16.1 | `hashlink 0.11.1`（← `sqlx-core 0.9.1`、`yaml-rust2 0.11.1`）、`sqlx-core 0.9.1` | sqlx 与 config 两侧都收敛到 `hashlink 0.11` / `hashbrown 0.16` |
+| | 0.17.1 | `indexmap 2.14.0`、`lru 0.18.4` | 新一代 `indexmap` / `lru` 用 `hashbrown 0.17`（`--all-features` 下另有 `structured-asn1 0.30`） |
 
-**2026-11-30 已消除 `hashlink`（4 → 3 组）**：`synapse-common` 直连的 `config` 从 `0.14` 精确锁到 `=0.15.22`，
-`yaml-rust2` 因此从 0.8.1 升到 0.10.4（依赖 `hashlink ^0.10`），与 `sqlx-core` 的 `hashlink 0.10.0` 收敛，
-`hashlink 0.8.4` 从树中消失。同一改动顺带消除族 F（`nom 7.1.3` 只来自 `config 0.14`）与 `ahash 0.8.12`
-（`hashbrown 0.14` 的默认哈希实现，原仅由 `hashlink 0.8.4` 打开该 feature），见 §1。
+其余同族 crate 已单版本：`hashlink 0.11.1`（`sqlx-core 0.9.1`、`yaml-rust2 0.11.1`）、`foldhash 0.2.0`（`hashbrown 0.16 / 0.17`）。
 
-**为什么必须精确锁 `=0.15.22`**：`config 0.15.23+` 把 `yaml-rust2` 升到 0.11（→ `hashlink 0.11` → `hashbrown 0.16`），
-会给 `hashbrown` 再加一版、净收益归零；`0.15.17–0.15.22` 是唯一走 `yaml-rust2 0.10` 的窗口。验证方式：
-① `docker/config/homeserver.yaml` 经 `config` 0.14.1 与 0.15.22 解析后 JSON **逐字节一致**；
-② `synapse-common` 1027 项测试全绿；③ `cargo check --workspace --all-targets --all-features` 通过。
+**消除路径（2026-12-11 复核，剩余 2 组均为上游锁定）**：
 
-**剩余消除路径**：`hashbrown 0.14.5` 只能等 `dashmap 7` 正式版（当前仅 `7.0.0-rc2`，用 `hashbrown ^0.15.2`）；
-`hashbrown 0.15.5` 等 `sqlx 0.9`；`hashbrown 0.17.1` 一侧已是最新，`foldhash` 随之自动收敛。**检查频率**：每月
+- `hashbrown 0.14.5`：只能等 `dashmap 7` 正式版（`^0.15.2`）；rc 阶段不升。
+- `hashbrown 0.17.1`：`indexmap` / `lru` / `structured-asn1` 侧已是最新；`hashbrown 0.16` 与 `0.17` 主版本 API 不兼容，短期无汇合路径。
+
+**收敛过程（含一次回归）**：2026-11-30 把 `config` 精确锁到 `=0.15.22`，让当时的 `hashlink 0.8.4` 退出、与 `sqlx-core 0.8.6`（`hashlink 0.10`）收敛，族 C 4 → 3；2026-12-09 `sqlx 0.9.1` 把 sqlx 侧抬到 `hashlink 0.11`，而精确锁把 config 侧钉在 0.10 ⇒ **族 C 回归到 5 组**；2026-12-11 松开精确锁，两侧同落 0.11 ⇒ 5 → 2。教训：**跨包的"精确锁"只能对齐一次快照，上游一升级就可能反向成为分裂源** —— 锁的理由必须写明"对齐的是谁"，并随对方升级复核。
+
+**验证（2026-12-11）**：① `docker/config/homeserver.yaml` 与 `rate_limit.yaml` 经 `config 0.15.22` 与 `0.15.27` 解析出的 JSON **逐字节一致**（A/B 双跑 `diff` 为空）；② `synapse-common` **1049 + 2** 项测试全绿；③ `cargo clippy -p synapse-common --all-targets --features test-utils --locked -- -D warnings` 通过；④ 棘轮 16 → **13**（baseline 已 `--update` 收紧）。
+
+**检查频率**：每月
 
 ### 3.4 族 D / E — `deadpool`（`wiremock` ↔ `deadpool-redis`）与 `num-bigint`（16 → 新增）
 
@@ -253,11 +248,11 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组数 | **25 组**（2026-12-06 复核；§2 的逐族拆分已按同一份数据重算：7 / 7 / 3 / 2 / 1×6） |
+| 版本分裂组数 | **13 组**（2026-12-11 复核；§2 的逐族拆分已按同一份数据重算：B 4 / C 2 / D 2 / E·G·H·I·K 各 1，A·F·J 为 0） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本） |
-| 需上游升级 | **25 组**（2026-12-06 `rsa 0.9 → 0.10` + `x509-cert 0.2 → 0.3` 已消除 7 组，见 §1/§3.1；剩余 25 组本地无可收窄项） |
-| 最高杠杆本地动作 | 暂无剩余（`rsa`/`x509-cert` 于 2026-12-06 已落地；族 B 复核为上游全锁定，详见 §3.2；族 C 的 `config 0.15.22` 已于 2026-11-30 落地，详见 §3.3） |
-| 主要阻塞上游 | `sqlx 0.8`（族 A / `rand 0.8` / `hashbrown 0.15` / `num-bigint 0.4`）、`vodozemac 0.11`、`opentelemetry_sdk`、`dashmap 6`、`wiremock`、`redis 1.x`（`num-bigint 0.5`）、`syn` 2/3 生态、macOS `core-foundation`、`libwebp-sys2` |
+| 需上游升级 | **13 组**（族 A 已整族收敛、族 C 已从 5 收到 2，见 §3.1 / §3.3；剩余 13 组本地无可收窄项） |
+| 最高杠杆本地动作 | 暂无剩余（`sqlx 0.9.1` 于 2026-12-09、`config` 松锁于 2026-12-11 先后落地；族 B 复核为上游全锁定，详见 §3.2） |
+| 主要阻塞上游 | `vodozemac 0.11`（`rand 0.10`）、`opentelemetry_sdk`（`rand 0.9`）、`dashmap 6`（`hashbrown 0.14`）、`indexmap` / `lru`（`hashbrown 0.17`）、`wiremock`（`deadpool`）、`redis 1.x`（`num-bigint 0.5`）、`syn` 2/3 生态、macOS `core-foundation`、`libwebp-sys2` |
 | 编译体积影响 | 较小（Cargo 已做去重/LTO，重复主要体现为编译时间与 target 目录体积） |
 | 运行时影响 | 无（链接期已去重，各版本独立符号） |
 
@@ -304,3 +299,5 @@ cargo audit
 | 2026-12-05（INF-07） | **`sha2` 0.10↔0.11 分裂复核，结论：本地不可安全消除，不改 `Cargo.lock`**。`cargo tree -i sha2@0.10.9`：**全部**来自 `sqlx-core` / `sqlx-postgres` / `sqlx-macros-core 0.8.6`（另经 `rsa 0.9.10`），均为传递依赖、本项目无法钉版本；`sha2 0.11.0` 侧是本项目直连（`Cargo.toml` `sha2 = "0.11"`）+ `ed25519-dalek 3` / `vodozemac 0.11` / `hpke 0.14` / `p256 0.14`。**直接依赖已在 0.11，无"本项目踩旧代"可收窄项**；消除 0.10 只能等 `sqlx`/`rsa` 上游切到 digest 0.11（`sqlx 0.9` 受 MSRV 1.94 > 1.93 阻塞，`rsa 0.10` 仍为 rc）。建议：随 `sqlx` 大版本升级一并处理，勿单独强行 `[patch]`（`sha2` 0.10→0.11 API 有 `digest` 代际差异，且会波及 `rsa`/`sqlx` 的 `Oid`/`Digest` 实现）。 |
 | 2026-12-05（WEB-09） | **新增 `xml-sec 0.7`（SAML XML-DSig 验签，纯 Rust）并未改变棘轮组数（仍 31）**。`xml-sec` 经 `RustCryptoProvider` 引入 `rsa 0.10.0` / `pkcs1 0.8.0`，与已有的 `rsa 0.9.10` / `pkcs1 0.7.5` 在 `Cargo.lock` 中并存；但后两者只由 `synapse-services` 的 **dev-dependency** 边引入，而棘轮口径 `cargo tree -d --workspace --locked`（默认不含 dev 边）看不到它们 ⇒ 不计组。`check_duplicate_deps_ratchet.py` 实测 **91 个列 0 行 / 42 个 crate 名 / 31 组**，与 baseline 一致，**无需 `--update`**。若未来把 `rsa 0.9` 提为普通依赖或改用 `--all-targets` 口径，才会多出这两组，届时再按棘轮流程登记。 |
 | 2026-12-06（BE-21 落地） | **`rsa 0.9 → 0.10` + `x509-cert 0.2 → 0.3` + `criterion 0.5 → 0.8`，版本分裂组数 31 → 25（净消除 7 组）**。① `rsa 0.10`（MSRV 1.87）切到 `digest 0.11` / `sha2 0.11` / `hmac 0.13` / `signature 3` / `const-oid 0.10` / `crypto-bigint 0.7`，`x509-cert 0.3` 对齐 `der 0.8` / `spki 0.8` / `const-oid 0.10`，两者合起来让旧一代 `const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pkcs8 0.10` / `signature 2` / `spki 0.7` **整批退出**（族 A 13 → 7）；② `builtin-oidc` 的 RSA keygen 改用 `rand010`（`package = "rand"`、`version = "0.10"`，复用 `vodozemac 0.11` 已带入的 `rand 0.10`，不新增版本分裂）；③ 源码迁移 `RsaPrivateKey/RsaPublicKey → PrivateKey/PublicKey`、JWK 的 n/e 改用 `to_be_bytes_trimmed_vartime()`（避免前导零导致 OIDC 验签 `InvalidSignature`）；④ `x509-cert 0.3` 把 `CertificateInner::tbs_certificate` 与 `TbsCertificate::subject_public_key_info` 由公有字段改为方法，`saml_signature.rs` 两处改为 `certificate.tbs_certificate().subject_public_key_info()`；⑤ `criterion 0.8` 弃用 `criterion::black_box`（`-D warnings` 下直接报错），4 个 bench 改用 `std::hint::black_box`。验证：`cargo check -p synapse-services --features builtin-oidc --locked` 绿；`cargo test -p synapse-services --features builtin-oidc oidc` **36 passed**；`cargo test -p synapse-services --all-features saml` **51 passed**；`cargo clippy --workspace --all-targets --features test-utils --all-features --locked -- -D warnings` 绿。`check_duplicate_deps_ratchet.py` 实测 **25 组**，baseline 已收紧为 25。`criterion 0.5 → 0.8` 同步把 dev 侧 `itertools 0.10` 升到 0.13（仍与 `prost-derive`/`rav1e` 的 0.14 分裂，组数不变）。 |
+| 2026-12-11 | **依赖安全批次：4 项同 minor 补丁升级，消除 6 条 RUSTSEC + 2 个 yank，版本分裂组数不变（16 组，与 baseline 一致）**。① `serde_json → 1.0.157`（`de13a253b`，同步删除 `deny.toml` 中已失效的 ignore）；② `libsqlite3-sys 0.30.1 → 0.40.0`（`bc46978db`）：RUSTSEC-2026-0459（bundled SQLite CVE-2026-119375，修复起点 0.39.0，`sqlx-sqlite` 约束为 `>=0.30.1,<0.41.0`），`.cargo/audit.toml` 只留历史说明不留 ignore；③ `lettre 0.11.24 → 0.11.26` + `p521 0.14.0 → 0.14.1`（`03a484a2c`，连带 `email-encoding 0.4.4`）：RUSTSEC-2026-0665/0666/0667/0668/0669（lettre）与 RUSTSEC-2026-0662（p521，0.14.0 同时被 yank）；④ `ecdsa 0.17.0 → 0.17.1`（`905cd2a12`）消除 yank 告警（0.17.0 已 yank）。均为锁文件级升级，`Cargo.toml` 清单未改动、无新增版本分裂。验证：`scripts/ci/supply_chain_gate.sh` = OK（`cargo deny` `advisories ok` 0 errors；`cargo audit` 604 deps / 1641 advisories / **0 vulnerabilities / 0 warnings**）；`check_duplicate_deps_ratchet.py` 实测 16 组与 baseline 一致。**同日清理 `deny.toml` 两条死 skip**（`rand 0.8` / `rand_core 0.6`，随 `rsa 0.10` + `sqlx 0.9.1` 已整代退出锁文件）⇒ `unmatched-skip` 告警归零；§3.1 的 `ecdsa` 版本行同步订正为 0.17.1。 |
+| 2026-12-11（BE-21 族 C 收敛） | **`config =0.15.22` 松锁到 `0.15`（落 0.15.27），版本分裂 16 → 13 组（族 C 5 → 2）**。`synapse-common/Cargo.toml` 的 `config` 由精确锁改为 `0.15`，`yaml-rust2 0.10.4 → 0.11.1`（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 的 `hashlink 0.11` 收敛 ⇒ `hashlink 0.10.0` / `hashbrown 0.15.5` / `foldhash 0.1.5` 三包整包退出；`hashbrown` 只剩 0.14（`dashmap 6.2`）/ 0.16（sqlx + config）/ 0.17（`indexmap`、`lru`）。该精确锁在 `sqlx 0.9.1` 落地后已反向成为分裂源（完整回归-收敛过程见 §3.3）。同步删除 `deny.toml` 中 `hashbrown 0.15` 的死 skip。验证：① `docker/config/homeserver.yaml` + `rate_limit.yaml` 经 `config 0.15.22` 与 `0.15.27` 解析的 JSON **逐字节一致**；② `synapse-common` 1049 + 2 项测试全绿；③ `cargo clippy -p synapse-common --all-targets --features test-utils --locked -- -D warnings` 通过；④ 棘轮 `--update` 收紧为 **13**。 |
