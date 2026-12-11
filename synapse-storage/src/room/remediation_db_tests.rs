@@ -2,6 +2,7 @@
 
 use super::*;
 use sqlx::{Pool, Postgres};
+use synapse_common::current_timestamp_millis;
 
 async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<Pool<Postgres>>) {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated pool");

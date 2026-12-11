@@ -4,7 +4,6 @@
 # Regenerate: python3 scripts/ci/check_file_size_ratchet.py --update
 # Threshold: 600 lines.
 
-1562 synapse-storage/src/room/mod.rs
 1554 synapse-storage/src/thread/storage.rs
 1525 synapse-storage/src/captcha.rs
 1475 synapse-common/src/server_metrics.rs

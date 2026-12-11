@@ -18,7 +18,7 @@ async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<Pool<Postg
 }
 
 async fn ensure_test_room(pool: &Pool<Postgres>, room_id: &str, creator: &str) {
-    let now = current_timestamp_millis();
+    let now = synapse_common::current_timestamp_millis();
     sqlx::query(
             r#"INSERT INTO rooms (room_id, creator, join_rules, room_version, is_public, history_visibility, created_ts, last_activity_ts)
                VALUES ($1, $2, 'invite', '10', false, 'joined', $3, $3)

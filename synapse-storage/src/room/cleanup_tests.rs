@@ -5,6 +5,8 @@
 //! 与 `db_tests.rs` 分文件是为避开文件行数棘轮。
 
 use super::*;
+use serde_json::json;
+use synapse_common::current_timestamp_millis;
 
 async fn test_pool() -> (crate::test_isolation::IsolatedTestPool, Arc<Pool<Postgres>>) {
     let isolated = crate::test_isolation::isolated_test_pool().await.expect("isolated test pool");
