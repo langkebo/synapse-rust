@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PERF-03/04/05 的 EXPLAIN 门禁：把「索引能不能被用上」钉成可失败断言。
+# PERF-03/04/05 与 PRF-02/03/04 的 EXPLAIN 门禁：把「索引能不能被用上」钉成可失败断言。
 #
 # 存在理由：审计 W4 第一层的验收口径是**只能看 EXPLAIN**——测试通过不代表走了索引。
 # `LOWER(name) LIKE '%x%'` 与建在原始 `name` 上的 trgm 索引是**两个不同的表达式**，
@@ -10,7 +10,7 @@
 #     bash scripts/quality/explain_check.sh
 #   EXPLAIN_CHECK_EXISTING_DB=1 DATABASE_URL=<已灌好基线的库> \
 #     bash scripts/quality/explain_check.sh     # CI 复用现成库，不 clone
-# 退出码：0 = 三条关键查询都按预期用上索引；非 0 = 有退化（明细已在 stdout）。
+# 退出码：0 = 六条关键查询都按预期用上索引；非 0 = 有退化（明细已在 stdout）。
 #
 # 实现要点：
 #   * schema 来自 `scripts/test_db_template.sh`（与测试夹具同一套 base + 契约 SQL），
@@ -66,6 +66,31 @@ assert_source "PERF-04 消息搜索不再对 content 做 LOWER()" \
 assert_source "PERF-05 成员服务器查询不再用前导通配 LIKE" \
     synapse-storage/src/membership/mod.rs \
     "user_id LIKE '%:%'"
+
+# require_source：与 assert_source 相反，要求写法**必须存在**。
+# PRF-02/03/04 的收益完全来自 SQL 的形状（`LATERAL` 逐房间取、keyset 游标、批量 LATERAL），
+# 把它们改回「一次算全量再过滤」时，索引仍在、下面的计划断言也仍可能绿 —— 例如
+# `ROW_NUMBER() OVER (PARTITION BY room_id)` 同样能用上 (room_id, stream_ordering) 索引。
+# 因此这里必须同时钉住「代码仍是这个形状」。
+require_source() {
+    local title="$1" file="$2" pattern="$3"
+    if grep -Eq "${pattern}" "${file}"; then
+        echo "ok   ${title}"
+        return
+    fi
+    echo "FAIL ${title}：${file} 里找不到 /${pattern}/" >&2
+    FAILED=1
+}
+
+require_source "PRF-02 批量取事件仍是 unnest + LATERAL 逐房间 LIMIT" \
+    synapse-storage/src/event/batch.rs \
+    'CROSS JOIN LATERAL'
+require_source "PRF-03 同步房间列表仍走 keyset 分页" \
+    synapse-storage/src/membership/sync_rooms.rs \
+    'fn get_sync_rooms_page'
+require_source "PRF-04 未读计数仍按房间 LATERAL 聚合" \
+    synapse-storage/src/event/unread.rs \
+    'LEFT JOIN LATERAL'
 
 cleanup() {
     psql "${MAINT_URL}" -q -v ON_ERROR_STOP=0 -c "DROP DATABASE IF EXISTS \"${SCRATCH_DB}\" WITH (FORCE)" >/dev/null 2>&1 || true
@@ -158,8 +183,38 @@ assert_plan "PERF-05 room_memberships 无前导通配 LIKE" \
     "(Index (Only )?Scan using|Bitmap Index Scan on) (idx_room_memberships|idx_memberships_|room_memberships_p[0-9]+_)" \
     "%:%'::text\\)"
 
+# ── PRF-02/03/04：初始 /sync 的三条热点查询 ─────────────────────────────────
+# 这三条都因为 room_id 哈希分区而无法剪枝（PRF-03 更是按 user_id 查、与分区键无关，
+# 必然全分区 Append），所以「每个分区各自走索引」就是这类查询的上限形态。断言口径
+# 与上面一致：接受父表索引名与子分区自动命名的索引名，只禁止对基表做 Seq Scan。
+
+# PRF-02：初始同步按房间批量取最新 N 条事件。`unnest + LATERAL ... ORDER BY
+# stream_ordering DESC LIMIT N` 应让每个分区用 (room_id, stream_ordering) 索引走
+# 有界扫描；改回 `ROW_NUMBER()` 全量排名时索引也可能出现，故源码形状断言在上面。
+assert_plan "PRF-02 events 按房间取最新事件走 (room_id, stream_ordering)" \
+    "SELECT e.event_id, e.room_id, e.origin_server_ts, e.stream_ordering FROM unnest(ARRAY['!r:localhost']::text[]) AS t(room_id) CROSS JOIN LATERAL (SELECT event_id, room_id, origin_server_ts, stream_ordering FROM events WHERE room_id = t.room_id AND soft_failed = FALSE ORDER BY stream_ordering DESC LIMIT 50) e ORDER BY e.room_id, e.origin_server_ts DESC" \
+    "events_p[0-9]+_room_id_stream_ordering|idx_events_room_stream_ordering" \
+    "Seq Scan on events"
+
+# PRF-03：用户 /sync 房间列表。keyset 游标 + `(user_id, updated_ts, room_id)` 索引
+# 让每页只取 500 行；退化成全量排序时索引仍会出现，靠上面的 `get_sync_rooms_page` 断言钉住。
+assert_plan "PRF-03 room_memberships 按 (user_id, updated_ts) 走键集分页" \
+    "SELECT room_id, membership, updated_ts FROM room_memberships WHERE user_id = '@a:localhost' AND (membership IN ('join','invite','knock') OR (false AND membership = 'leave')) AND (NULL::BIGINT IS NULL OR updated_ts < NULL::BIGINT OR (updated_ts = NULL::BIGINT AND room_id > '')) ORDER BY updated_ts DESC NULLS LAST, room_id ASC LIMIT 500" \
+    "room_memberships_p[0-9]+_user_id_updated_ts|idx_room_memberships_user_updated" \
+    "Seq Scan on room_memberships"
+
+# PRF-04：批量未读计数。每个房间的计数应是一次 `(room_id, origin_server_ts)` 有界
+# 范围扫描（部分索引 `idx_events_room_unread`，子分区名为
+# `events_p<N>_room_id_origin_server_ts_idx*`），而不是把 events 与房间列表做一次
+# 交叉后再过滤。水位线必须是值（`origin_server_ts > <水位>` 出现在 Index Cond 里），
+# 不能退化成 join 谓词。
+assert_plan "PRF-04 events 未读计数走 (room_id, origin_server_ts) 范围扫描" \
+    "WITH target_rooms AS (SELECT UNNEST(ARRAY['!r:localhost']::text[]) AS room_id, UNNEST(ARRAY[0::bigint]) AS floor_ts), last_reads AS (SELECT tr.room_id, GREATEST(COALESCE(MAX(e.origin_server_ts), MAX(rm.origin_server_ts), 0), tr.floor_ts) AS last_read_ts FROM target_rooms tr LEFT JOIN read_markers rm ON rm.room_id = tr.room_id AND rm.user_id = '@a:localhost' LEFT JOIN events e ON e.event_id = rm.event_id GROUP BY tr.room_id, tr.floor_ts) SELECT lr.room_id, COALESCE(counts.highlight_count, 0), COALESCE(counts.notification_count, 0) FROM last_reads lr LEFT JOIN LATERAL (SELECT COUNT(*) AS notification_count, COUNT(*) FILTER (WHERE strpos(ev.content::text, '@a:localhost') > 0 OR strpos(ev.content::text, '@room') > 0) AS highlight_count FROM events ev WHERE ev.room_id = lr.room_id AND ev.soft_failed = FALSE AND ev.state_key IS NULL AND ev.origin_server_ts > lr.last_read_ts AND COALESCE(ev.user_id, ev.sender) <> '@a:localhost' AND EXISTS (SELECT 1 FROM room_memberships m WHERE m.room_id = lr.room_id AND m.user_id = '@a:localhost' AND m.membership IN ('join','invite'))) counts ON TRUE" \
+    "(events_p[0-9]+_room_id_origin_server_ts_idx[0-9]?|idx_events_room_unread)" \
+    "Seq Scan on events"
+
 if [ "${FAILED}" -ne 0 ]; then
     echo "❌ EXPLAIN 门禁未通过（见上）。" >&2
     exit 1
 fi
-echo "✅ 三条关键查询均按预期命中索引。"
+echo "✅ 六条关键查询均按预期命中索引。"
