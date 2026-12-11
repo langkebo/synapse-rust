@@ -7,7 +7,6 @@
 1402 synapse-storage/src/test_mocks/event.rs
 1380 synapse-federation/src/signing.rs
 1375 synapse-services/src/media_service.rs
-1355 synapse-storage/src/matrixrtc.rs
 1347 synapse-federation/src/event_auth/state_resolution.rs
 1337 synapse-web/src/middleware/federation_auth.rs
 1332 synapse-storage/src/widget.rs
