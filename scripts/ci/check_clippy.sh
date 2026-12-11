@@ -32,8 +32,13 @@ case "$mode" in
         ;;
     changed)
         # 快速档（pre-commit 默认）：只对**暂存改动涉及的 crate** 编译 + lint。
-        # 用 `--all-features` 与 pre-push 同口径，避免"测试代码没在 --all-features 下
-        # 编译过"这类盲区；crate 数少时通常 1–2 分钟，全量 `--workspace` 是 5–7 分钟。
+        #
+        # 特性档刻意用 `test-utils`（与 `all` 同档），**不用** `--all-features`：
+        # 对 `-p` 子集开 all-features 会造出 workspace 全量构建里不存在的特性组合，
+        # 把只在那些组合下才成立的死代码报出来（实测：`-p synapse-e2ee -p synapse-web
+        # --all-features` 报 `SamlIdpManager.storage` never read，而 `--workspace
+        # --all-features` 与 `--features test-utils` 都是绿的）。那属于假阳性，
+        # 全特性构造仍是 pre-push / CI 的职责。
         #
         # 取**暂存区**而不是工作区：pre-commit 时工作区与索引一致，裸 `git diff` 恒空，
         # 车道会永远"无改动"而静默跳过（这正是它必须显式 `--staged` 的原因）。
@@ -47,7 +52,7 @@ case "$mode" in
             packages+=(-p "$crate")
         done
         echo "clippy(changed): 受影响 crate = $crates"
-        exec cargo clippy "${packages[@]}" --all-targets --all-features --locked -- -D warnings
+        exec cargo clippy "${packages[@]}" --all-targets --features test-utils --locked -- -D warnings
         ;;
     *)
         echo "用法：bash scripts/ci/check_clippy.sh {all [额外 cargo 参数...]|production|changed}" >&2
