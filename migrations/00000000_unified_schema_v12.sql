@@ -3941,6 +3941,9 @@ CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_room_id ON event_receipts_s
 -- 2-R1: FK 父行（users）删除需要按 user_id 定位子行，否则退化为全表扫描。
 CREATE INDEX IF NOT EXISTS idx_event_receipts_user_id ON event_receipts(user_id);
 CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_user_id ON event_receipts_stream(user_id);
+-- PRF-10: `prune_old_event_receipts_stream` 的清理谓词是 `created_ts < $1`，
+-- 无此索引时每轮清理都会全表扫描这张只增不减的流表。
+CREATE INDEX IF NOT EXISTS idx_event_receipts_stream_created ON event_receipts_stream(created_ts);
 
 -- D16/P2：未读通知按 (user_id, event_id) 幂等。
 -- 写入端用 ON CONFLICT DO NOTHING 兜底，部分唯一索引负责并发/重试下的最终一致。
@@ -4014,6 +4017,8 @@ CREATE INDEX IF NOT EXISTS idx_worker_commands_target ON worker_commands(target_
 CREATE INDEX IF NOT EXISTS idx_worker_commands_status ON worker_commands(status);
 CREATE INDEX IF NOT EXISTS idx_worker_events_stream ON worker_events(stream_id);
 CREATE INDEX IF NOT EXISTS idx_worker_events_type ON worker_events(event_type);
+-- PRF-10: `prune_old_worker_events` 按 `created_ts < $1` 清理只增的复制流。
+CREATE INDEX IF NOT EXISTS idx_worker_events_created ON worker_events(created_ts);
 CREATE INDEX IF NOT EXISTS idx_worker_task_assignments_status_priority_created ON worker_task_assignments(status, priority DESC, created_ts ASC);
 CREATE INDEX IF NOT EXISTS idx_worker_task_assignments_worker_status ON worker_task_assignments(assigned_worker_id, status);
 
@@ -4028,6 +4033,8 @@ CREATE INDEX IF NOT EXISTS idx_module_execution_logs_module_name_executed ON mod
 CREATE INDEX IF NOT EXISTS idx_spam_results_event ON spam_check_results(event_id);
 CREATE INDEX IF NOT EXISTS idx_spam_results_room ON spam_check_results(room_id);
 CREATE INDEX IF NOT EXISTS idx_spam_results_sender_checked ON spam_check_results(sender, checked_ts DESC);
+-- PRF-10: `prune_old_spam_check_results` 按 `created_ts < $1` 清理，无此索引则全表扫描。
+CREATE INDEX IF NOT EXISTS idx_spam_results_created ON spam_check_results(created_ts);
 
 -- Third party rule results
 CREATE INDEX IF NOT EXISTS idx_third_party_results_event_checked ON third_party_rule_results(event_id, checked_ts DESC);
@@ -5596,6 +5603,11 @@ CREATE INDEX IF NOT EXISTS idx_device_lists_changes_user_device_stream
 -- device_lists_stream: user_id + stream_id 查询（查找某用户最新设备变更）
 CREATE INDEX IF NOT EXISTS idx_device_lists_stream_user
     ON device_lists_stream (user_id, stream_id DESC);
+
+-- PRF-10: 两张设备列表流表都由 pruning 按 `created_ts < $1` 清理；
+-- 上面按 user_id 排序的索引无法服务这个时间范围谓词，缺索引时每轮清理全表扫描。
+CREATE INDEX IF NOT EXISTS idx_device_lists_changes_created ON device_lists_changes(created_ts);
+CREATE INDEX IF NOT EXISTS idx_device_lists_stream_created ON device_lists_stream(created_ts);
 
 
 -- ============================================================================

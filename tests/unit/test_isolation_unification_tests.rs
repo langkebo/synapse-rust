@@ -44,8 +44,16 @@ const SERVICES: &str = "synapse-services/src/test_utils.rs";
 /// `synapse_common::test_isolation::ensure_template_schema` because the CI
 /// script `scripts/ci/prepare_test_db.sh` builds the template schema ahead
 /// of time (`test_template_ci`). It only delegates clone.
-const ROOT: &str = "synapse-test-utils/src/lib.rs";
-const COMMON: &str = "synapse-common/src/test_isolation.rs";
+///
+/// 2026-12-12：`2510fef7d` 把该 crate 拆成子模块后，`lib.rs` 只剩 re-export，
+/// clone 委托本体在 `template_clone.rs`。守卫要断言的是**真正执行 clone 的那份
+/// 生产代码**，所以指向子模块；继续指向 `lib.rs` 会让锚点检查直接 panic。
+const ROOT: &str = "synapse-test-utils/src/template_clone.rs";
+/// 共享实现的模块**目录**（2026-12-10 `2510fef7d` 由单文件拆成目录）。
+///
+/// 守卫必须读目录下**全部**生产文件：只读某一个路径时，7 条断言会以「文件不可读」
+/// 的 panic 失效，而不是继续测量它声称的事实。
+const COMMON: &str = "synapse-common/src/test_isolation";
 const COMMON_LIB: &str = "synapse-common/src/lib.rs";
 /// `synapse-e2ee`'s DB-backed tests that build their own `IsolatedTestPool` and
 /// therefore must feed it the same baseline bytes as every other caller, or they
@@ -364,10 +372,37 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // 16 分区守卫块与存量库转换/验收脚本说明）：baseline 276742 → 278575 字节 ⇒
 // 按 R10 第①条独立复算 FNV-1a 64 得 `a026e174461bef45`。自检：复算改动前的
 // `HEAD:migrations/…v12.sql`（276742 字节）得 `68be423e3b80f41d`，与当时的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "a026e174461bef45";
+// 2026-12-12：两件事共同改动了基线，一并在此登记。
+// ① 守卫修复：`2510fef7d` 拆分源文件后本文件 7 条断言失效（`COMMON` 指向已不
+//    存在的单文件、`ROOT` 的 clone 委托已移入 `template_clone.rs`）；
+// ② 补记 ARCH-06（`33b7cbabf`，42 处可空 `updated_ts` 收敛为 `NOT NULL DEFAULT`）
+//    的漏同步：基线 278575 → 284081 字节，按 R10 第①条独立复算
+//    `HEAD:migrations/…v12.sql` 得 `59714778ce708c64`（main 自那次提交起本守卫即为红）。
+// 本批（PRF-10：为 `event_receipts_stream` / `worker_events` / `spam_check_results` /
+// `device_lists_changes` / `device_lists_stream` 补 `created_ts` 单列索引，对齐
+// `pruning.rs` 的 `created_ts < $1` 清理谓词）改动后 285095 字节 ⇒ 取新值
+// `09ea16c841abd6aa`。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "09ea16c841abd6aa";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
+}
+
+/// [`COMMON`] 下全部生产代码（每个文件先按 [`production_half`] 截断，再按文件名排序拼接）。
+///
+/// 拼接**在截断之后**是刻意的：`mod.rs` 的 `#[cfg(test)] mod tests;` 排在
+/// `template_build.rs` 之前，若先拼接再截断，`build_template` 会被一起切掉，守卫 3
+/// 就会以"找不到 build_template"误报。
+fn read_common() -> String {
+    let mut files: Vec<std::path::PathBuf> = fs::read_dir(COMMON)
+        .unwrap_or_else(|error| panic!("{COMMON} must be readable: {error}"))
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("rs"))
+        .collect();
+    files.sort();
+    assert!(files.len() > 1, "{COMMON} must hold the split module files, found {}", files.len());
+    files.iter().map(|path| production_half(&read(&path.to_string_lossy())).to_string()).collect::<Vec<_>>().join("\n")
 }
 
 /// The non-`#[cfg(test)]` half of a fixture: the code that actually runs when a
@@ -780,7 +815,7 @@ fn every_fixture_delegates_clone_to_the_shared_module() {
     // The shared module is the one implementation: it owns both the template
     // builder and the clone. Asserting them on COMMON keeps the guard honest
     // after the pool moved here.
-    let common = read(COMMON);
+    let common = read_common();
     for symbol in ["pub async fn ensure_template_schema", "pub async fn clone_schema_from_template"] {
         assert!(common.contains(symbol), "{COMMON} must own `{symbol}` — it is the single implementation");
     }
@@ -874,7 +909,7 @@ fn the_shared_module_exists_is_exported_and_keeps_its_mechanisms() {
     let lib = strip_rust_comments(&read(COMMON_LIB));
     assert!(lib.contains("pub mod test_isolation;"), "synapse-common must export the shared test-isolation module");
 
-    let src = read(COMMON);
+    let src = read_common();
     for symbol in ["ensure_template_schema", "clone_schema_from_template", "pg_advisory_lock"] {
         assert!(src.contains(symbol), "{COMMON} must keep `{symbol}`");
     }
@@ -899,7 +934,7 @@ fn the_shared_module_exists_is_exported_and_keeps_its_mechanisms() {
 #[test]
 fn the_clone_never_reads_the_pg_sequences_view() {
     // Comment-stripped: the call site's own explanation names the view.
-    let src = strip_rust_comments(&read(COMMON));
+    let src = strip_rust_comments(&read_common());
     assert!(
         !src.contains("pg_sequences"),
         "{COMMON} must read sequence metadata from `pg_sequence` by `seqrelid`; the `pg_sequences` view \
@@ -922,7 +957,7 @@ fn the_clone_never_reads_the_pg_sequences_view() {
 /// answer identical for table constraints and gives the planner an index scan.
 #[test]
 fn phase_1d_never_probes_pg_constraint_by_conindid_alone() {
-    let src = strip_rust_comments(&read(COMMON));
+    let src = strip_rust_comments(&read_common());
     let mut probes = 0;
     let mut rest = src.as_str();
     while let Some(at) = rest.find("conindid =") {
@@ -956,7 +991,7 @@ fn phase_1d_never_probes_pg_constraint_by_conindid_alone() {
 /// `build_template`, and the clone path must not mention the parser at all.
 #[test]
 fn the_clone_path_does_not_replay_the_baseline_per_test() {
-    let src = read(COMMON);
+    let src = read_common();
     let production = production_half(&src);
 
     assert!(
@@ -1372,7 +1407,7 @@ fn exactly_one_place_builds_the_schema_clone() {
     assert!(visited > 100, "the scan found only {visited} .rs files under src/ and workspace crates — the walk is broken, so this guard would pass vacuously");
     assert_eq!(
         hits,
-        vec![COMMON.to_string()],
+        vec![format!("{COMMON}/clone_build.rs")],
         "the schema-clone SQL must be built in exactly one place ({COMMON}, via `seed_where_clause`). \
          Found it in {hits:?}. A second builder means a second clone implementation that will drift — \
          route the new caller through `synapse_common::test_isolation::clone_schema_from_template` \

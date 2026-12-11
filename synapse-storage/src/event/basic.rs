@@ -112,7 +112,7 @@ impl EventStorage {
                 COALESCE(origin_server_ts, 0) AS "processed_ts!", COALESCE(not_before, 0) AS "not_before!",
                 status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') AS "origin!",
                 stream_ordering, redacts, unsigned
-            FROM events WHERE room_id = $1
+            FROM events WHERE room_id = $1 AND soft_failed = FALSE
             ORDER BY origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC
             LIMIT $2"#,
             room_id,
