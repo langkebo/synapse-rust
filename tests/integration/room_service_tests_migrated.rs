@@ -961,7 +961,49 @@ async fn test_kick_non_member_is_rejected() {
     let room_id = room_val["room_id"].as_str().unwrap();
 
     let result = room_service.membership.kick_user(room_id, &bob_id, &alice_id, Some("bye")).await;
-    assert!(result.is_err(), "kicking a non-member must be rejected, got: {result:?}");
+    let err = result.expect_err("kicking a non-member must be rejected");
+    // BIZ-02：与 Synapse 对齐，权限语义错误返回 403 而不是 400。
+    assert!(err.is_forbidden(), "kicking a non-member must be M_FORBIDDEN, got: {err:?}");
+}
+
+/// BIZ-03：`/forget` 对齐 Synapse——只有 join 状态必须拒绝；leave / ban / 已 forget
+/// 都要能成功（含幂等重复调用），无投影时按幂等成功处理而不是 404。
+#[tokio::test]
+async fn test_forget_room_matches_synapse_semantics() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let bob_id = format!("@bob_{id}:localhost");
+    create_test_user(&pool, &alice_id, &format!("alice_{id}")).await;
+    create_test_user(&pool, &bob_id, &format!("bob_{id}")).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service(&pool, cache);
+    let config = CreateRoomConfig { visibility: Some("public".to_string()), ..Default::default() };
+    let room_val = room_service.lifecycle.create_room(&alice_id, config).await.unwrap();
+    let room_id = room_val["room_id"].as_str().unwrap().to_string();
+
+    room_service.membership.join_room(&room_id, &bob_id).await.expect("bob join");
+
+    let joined_forget = room_service.membership.forget_room(&room_id, &bob_id).await;
+    let err = joined_forget.expect_err("forgetting a joined room must be rejected");
+    assert!(err.is_bad_request(), "joined forget must be 400, got: {err:?}");
+
+    room_service.membership.leave_room(&room_id, &bob_id).await.expect("bob leave");
+    room_service.membership.forget_room(&room_id, &bob_id).await.expect("leave-state forget must succeed");
+    room_service.membership.forget_room(&room_id, &bob_id).await.expect("repeated forget must be idempotent");
+
+    // 被 ban 的房间也必须允许 forget；用独立房间避免依赖 forget 后的 rejoin 语义。
+    let ban_room_val = room_service
+        .lifecycle
+        .create_room(&alice_id, CreateRoomConfig { visibility: Some("public".to_string()), ..Default::default() })
+        .await
+        .unwrap();
+    let ban_room_id = ban_room_val["room_id"].as_str().unwrap().to_string();
+    room_service.membership.join_room(&ban_room_id, &bob_id).await.expect("bob join ban room");
+    room_service.membership.ban_user(&ban_room_id, &bob_id, &alice_id, Some("spam")).await.expect("ban bob");
+    room_service.membership.forget_room(&ban_room_id, &bob_id).await.expect("banned-state forget must succeed");
 }
 
 /// AUDIT-2026-07 S5 缺口4: unbanning a user who is not currently banned must be

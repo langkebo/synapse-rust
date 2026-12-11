@@ -478,10 +478,8 @@ impl MembershipService {
                         "Cannot forget a room you are still joined to. Leave the room first.".to_string(),
                     ));
                 }
-                "ban" => {
-                    return Err(ApiError::forbidden("Cannot forget a room you have been banned from.".to_string()));
-                }
-                "leave" | "invite" => {
+                // BIZ-03：仅 join 禁止 forget；ban/leave/已 forget 均允许（重复调用幂等）。
+                "ban" | "leave" | "invite" | "forget" => {
                     self.member_storage
                         .forget_member(room_id, user_id, None)
                         .await
@@ -492,7 +490,9 @@ impl MembershipService {
                 }
             },
             None => {
-                return Err(ApiError::not_found("No membership record found for this room".to_string()));
+                // BIZ-03：没有成员投影视为已经忘记；Synapse 同样把这种调用当作幂等成功，
+                // 返回 404 会让客户端把可重试的清理动作当成错误。
+                return Ok(());
             }
         }
 

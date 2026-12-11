@@ -165,6 +165,45 @@ pub(crate) fn log_edu_summary(
     );
 }
 
+/// ERR-05：EDU 处理链失败时不能退化成 `dropped: 0`——那会把失败 EDU 记成
+/// "未丢弃"，指标与告警都失真。失败时按至少 1 条丢弃计并留日志。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn process_inbound_edus_or_dropped(
+    ctx: &FederationContext,
+    origin: &str,
+    txn_id: &str,
+    request_id: &str,
+    edus: &[Value],
+    process_inbound_presence_edus: bool,
+    inbound_edus_max_per_txn: usize,
+    inbound_presence_updates_max_per_txn: usize,
+) -> EduProcessingStats {
+    match process_inbound_edus(
+        ctx,
+        origin,
+        txn_id,
+        request_id,
+        edus,
+        process_inbound_presence_edus,
+        inbound_edus_max_per_txn,
+        inbound_presence_updates_max_per_txn,
+    )
+    .await
+    {
+        Ok(stats) => stats,
+        Err(error) => {
+            ::tracing::warn!(
+                request_id = %request_id,
+                txn_id = %txn_id,
+                origin = %origin,
+                error = %error,
+                "Failed to process inbound EDUs — recording as dropped"
+            );
+            EduProcessingStats { total_dropped: 1, ..Default::default() }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

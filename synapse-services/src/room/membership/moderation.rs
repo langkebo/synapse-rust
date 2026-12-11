@@ -387,7 +387,8 @@ impl MembershipService {
         // unbanned first, and `to = leave` cannot tell kick from unban.
         let (from, _) = self.resolve_membership_from(room_id, target_user_id).await?;
         if !matches!(from, Some(Membership::Join | Membership::Invite | Membership::Knock)) {
-            return Err(ApiError::bad_request("User is not currently in the room".to_string()));
+            // BIZ-02：与 Synapse 对齐——目标不在房间内属权限语义错误（403），不是请求格式错误。
+            return Err(ApiError::forbidden("User is not currently in the room".to_string()));
         }
 
         // Third-party event admission (Synapse `check_event_allowed`), consulted
