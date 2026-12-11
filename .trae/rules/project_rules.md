@@ -93,7 +93,7 @@ synapse-rust/                          # workspace 根（thin binary crate）
 | 字段类型 | 后缀 | 数据类型 | 可空性 | 说明 |
 |----------|------|----------|--------|------|
 | 创建时间 | `created_ts` | BIGINT | NOT NULL | 毫秒级时间戳 |
-| 更新时间 | `updated_ts` | BIGINT | **两种并存：`NOT NULL` 或可空，新表必须显式选一个** | 毫秒级时间戳。基线 SQL 里两种写法各占约一半（`NOT NULL` 44 / 可空 42），谁也不是笔误 ⇒ 不强制统一，但**必须显式选**：计数由 `scripts/ci/check_schema_timestamp_convention.py` 的棘轮冻结（只许朝 `NOT NULL` 方向变，当前值见 `scripts/ci/schema_timestamp_baseline`）。选 `NOT NULL` 时务必带 `DEFAULT`，否则每条 `INSERT` 都要自己写 |
+| 更新时间 | `updated_ts` | BIGINT | `NOT NULL DEFAULT`（已统一） | 毫秒级时间戳。基线 SQL 已全部收敛为 `NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT`（2026-12-11：45 NOT NULL / 42 可空 → 87 / 0），计数由 `scripts/ci/check_schema_timestamp_convention.py` 的棘轮冻结（只许朝 `NOT NULL` 方向变，当前值见 `scripts/ci/schema_timestamp_baseline`）。选 `NOT NULL` 时务必带 `DEFAULT`，否则每条 `INSERT` 都要自己写 |
 | 过期时间 | `expires_at` | BIGINT | NULLABLE | 毫秒级时间戳 |
 | 撤销时间 | `revoked_at` | BIGINT | NULLABLE | 毫秒级时间戳 |
 | 最后使用时间 | `last_used_ts` | BIGINT | NULLABLE | 毫秒级时间戳 |

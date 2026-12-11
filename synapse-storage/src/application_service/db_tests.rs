@@ -453,13 +453,13 @@ async fn test_update_timestamp_sets_updated_ts() {
 
     let req = make_registration(&as_id, "http://localhost:9001", &as_token, &hs_token, &sender);
     let created = storage.register(req).await.expect("register should succeed");
-    assert!(created.updated_ts.is_none(), "newly created should have no updated_ts");
+    let inserted_ts = created.updated_ts.expect("DB default must stamp updated_ts");
 
     storage.update_timestamp(&as_id).await.expect("update_timestamp should succeed");
 
     let fetched = storage.get_by_id(&as_id).await.expect("get_by_id should succeed");
     let fetched = fetched.unwrap();
-    assert!(fetched.updated_ts.is_some(), "should have updated_ts after update_timestamp");
+    assert!(fetched.updated_ts.is_some_and(|ts| ts >= inserted_ts), "must not move backwards");
 
     cleanup_with_suffix(&pool, &suffix).await;
 }

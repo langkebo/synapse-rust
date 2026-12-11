@@ -431,7 +431,7 @@ async fn test_schema_contract_room_memberships_shape() {
     assert_column(&pool, "room_memberships", "room_id", &["text", "character varying"], false, None, None).await;
     assert_column(&pool, "room_memberships", "user_id", &["text", "character varying"], false, None, None).await;
     assert_column(&pool, "room_memberships", "membership", &["text", "character varying"], false, None, None).await;
-    assert_column(&pool, "room_memberships", "updated_ts", &["bigint"], true, None, None).await;
+    assert_column(&pool, "room_memberships", "updated_ts", &["bigint"], false, None, None).await;
 
     let pk_cols = primary_key_columns(&pool, "room_memberships").await;
     let has_id = has_column(&pool, "room_memberships", "id").await;
@@ -1273,7 +1273,7 @@ async fn test_schema_contract_space_summary_tables_shape() {
     assert_column(&pool, "space_members", "membership", &["text", "character varying"], false, Some("join"), None)
         .await;
     assert_column(&pool, "space_members", "joined_ts", &["bigint"], false, None, None).await;
-    assert_column(&pool, "space_members", "updated_ts", &["bigint"], true, None, None).await;
+    assert_column(&pool, "space_members", "updated_ts", &["bigint"], false, None, None).await;
     assert!(
         has_unique_constraint_on(&pool, "space_members", &["space_id", "user_id"]).await,
         "Expected space_members UNIQUE(space_id,user_id)"

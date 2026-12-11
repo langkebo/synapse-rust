@@ -738,7 +738,7 @@ mod db_tests {
         assert_eq!(created.name, "Test Widget");
         assert_eq!(created.data, serde_json::json!({"key": "value"}));
         assert!(created.created_ts > 0);
-        assert!(created.updated_ts.is_none());
+        assert!(created.updated_ts.is_some(), "NOT NULL DEFAULT must stamp updated_ts on insert");
         assert!(created.is_active);
 
         let found =

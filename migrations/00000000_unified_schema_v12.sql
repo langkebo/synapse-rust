@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS users (
     is_shadow_banned BOOLEAN DEFAULT FALSE,
     is_deactivated BOOLEAN DEFAULT FALSE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     displayname TEXT,
     avatar_url TEXT,
     email TEXT,
@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS user_privacy_settings (
     room_membership_visibility TEXT NOT NULL DEFAULT 'contacts',
     id BIGSERIAL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS user_settings (
@@ -310,7 +310,7 @@ CREATE TABLE IF NOT EXISTS account_validity (
     expiration_at BIGINT,
     renewal_token TEXT,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_account_validity PRIMARY KEY (id),
     CONSTRAINT uq_account_validity_user UNIQUE (user_id)
 );
@@ -336,7 +336,7 @@ CREATE TABLE IF NOT EXISTS room_memberships (
     avatar_url TEXT,
     is_banned BOOLEAN DEFAULT FALSE,
     invite_token TEXT,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     join_reason TEXT,
     banned_by TEXT,
     ban_reason TEXT,
@@ -822,7 +822,7 @@ CREATE TABLE IF NOT EXISTS device_keys (
     signatures JSONB,
     added_ts BIGINT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     ts_updated_ms BIGINT,
     is_verified BOOLEAN DEFAULT FALSE,
     is_blocked BOOLEAN DEFAULT FALSE,
@@ -920,7 +920,7 @@ CREATE TABLE IF NOT EXISTS key_backups (
     version BIGINT NOT NULL DEFAULT 1,
     etag TEXT,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_key_backups PRIMARY KEY (backup_id),
     CONSTRAINT uq_key_backups_user_version UNIQUE (user_id, version)
 );
@@ -980,7 +980,7 @@ CREATE TABLE IF NOT EXISTS e2ee_key_requests (
     fulfilled_by_device TEXT,
     fulfilled_ts BIGINT,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT uq_e2ee_key_requests_request UNIQUE (request_id)
 );
 
@@ -1097,7 +1097,7 @@ CREATE TABLE IF NOT EXISTS secure_key_backups (
     auth_data TEXT NOT NULL,
     key_count BIGINT NOT NULL DEFAULT 0,
     created_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
-    updated_ts BIGINT DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_secure_key_backups PRIMARY KEY (user_id, backup_id),
     CONSTRAINT fk_secure_key_backups_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
@@ -1154,7 +1154,7 @@ CREATE TABLE IF NOT EXISTS media_quota (
     max_bytes BIGINT DEFAULT 1073741824,
     used_bytes BIGINT DEFAULT 0,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_media_quota PRIMARY KEY (id),
     CONSTRAINT uq_media_quota_user UNIQUE (user_id),
     CONSTRAINT fk_media_quota_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
@@ -1173,7 +1173,7 @@ CREATE TABLE IF NOT EXISTS user_media_quota (
     current_storage_bytes BIGINT NOT NULL DEFAULT 0,
     current_files_count INTEGER NOT NULL DEFAULT 0,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_user_media_quota PRIMARY KEY (id),
     CONSTRAINT uq_user_media_quota_user UNIQUE (user_id),
     CONSTRAINT fk_user_media_quota_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
@@ -1188,7 +1188,7 @@ CREATE TABLE IF NOT EXISTS media_quota_config (
     retention_days INTEGER DEFAULT 90,
     is_enabled BOOLEAN DEFAULT TRUE,
     created_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     name TEXT NOT NULL DEFAULT 'default',
     description TEXT,
     max_storage_bytes BIGINT NOT NULL DEFAULT 10737418240,
@@ -1245,7 +1245,7 @@ CREATE TABLE IF NOT EXISTS upload_progress (
     uploaded_chunks INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     expires_at BIGINT NOT NULL,
     CONSTRAINT fk_upload_progress_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
@@ -1329,7 +1329,7 @@ CREATE TABLE IF NOT EXISTS cas_services (
     is_require_secure BOOLEAN DEFAULT TRUE,
     is_single_logout BOOLEAN DEFAULT FALSE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_cas_services PRIMARY KEY (id),
     CONSTRAINT uq_cas_services_service UNIQUE (service_id)
 );
@@ -1340,7 +1340,7 @@ CREATE TABLE IF NOT EXISTS cas_user_attributes (
     attribute_name TEXT NOT NULL,
     attribute_value TEXT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_cas_user_attributes PRIMARY KEY (id),
     CONSTRAINT uq_cas_user_attributes_user_name UNIQUE (user_id, attribute_name)
 );
@@ -1425,7 +1425,7 @@ CREATE TABLE IF NOT EXISTS saml_identity_providers (
     priority INTEGER DEFAULT 100,
     attribute_mapping JSONB DEFAULT '{}',
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     last_metadata_refresh_at BIGINT,
     metadata_valid_until_at BIGINT,
     CONSTRAINT pk_saml_identity_providers PRIMARY KEY (id),
@@ -1549,7 +1549,7 @@ CREATE TABLE IF NOT EXISTS captcha_template (
     is_default BOOLEAN DEFAULT FALSE,
     is_enabled BOOLEAN DEFAULT TRUE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_captcha_template PRIMARY KEY (id),
     CONSTRAINT uq_captcha_template_name UNIQUE (template_name)
 );
@@ -1560,7 +1560,7 @@ CREATE TABLE IF NOT EXISTS captcha_config (
     config_value TEXT NOT NULL,
     description TEXT,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_captcha_config PRIMARY KEY (id),
     CONSTRAINT uq_captcha_config_key UNIQUE (config_key)
 );
@@ -1581,7 +1581,7 @@ CREATE TABLE IF NOT EXISTS push_rules (
     is_default BOOLEAN DEFAULT FALSE,
     is_enabled BOOLEAN DEFAULT TRUE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_push_rules PRIMARY KEY (id),
     CONSTRAINT uq_push_rules_user_scope_kind_rule UNIQUE (user_id, scope, kind, rule_id)
 );
@@ -1599,7 +1599,7 @@ CREATE TABLE IF NOT EXISTS pushers (
     profile_tag TEXT,
     lang TEXT DEFAULT 'en',
     data JSONB DEFAULT '{}',
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     created_ts BIGINT NOT NULL,
     is_enabled BOOLEAN DEFAULT TRUE,
     CONSTRAINT pk_pushers PRIMARY KEY (id),
@@ -1620,7 +1620,7 @@ CREATE TABLE IF NOT EXISTS push_device (
     timezone TEXT,
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     last_used_at BIGINT,
     last_error TEXT,
     error_count INTEGER NOT NULL DEFAULT 0,
@@ -1682,7 +1682,7 @@ CREATE TABLE IF NOT EXISTS push_config (
     config_key TEXT NOT NULL,
     config_value TEXT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_push_config PRIMARY KEY (config_key)
 );
 
@@ -1696,7 +1696,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     profile_tag VARCHAR(255),
     is_read BOOLEAN DEFAULT FALSE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_notifications PRIMARY KEY (id),
     CONSTRAINT fk_notifications_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
     CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
@@ -1735,7 +1735,7 @@ CREATE TABLE IF NOT EXISTS spaces (
     visibility TEXT DEFAULT 'private',
     parent_space_id TEXT,
     room_type TEXT DEFAULT 'm.space',
-    updated_ts BIGINT
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS space_members (
@@ -1744,7 +1744,7 @@ CREATE TABLE IF NOT EXISTS space_members (
     user_id TEXT NOT NULL,
     membership TEXT NOT NULL DEFAULT 'join',
     joined_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     left_ts BIGINT,
     inviter TEXT,
     CONSTRAINT uq_space_members_space_user UNIQUE (space_id, user_id)
@@ -1767,7 +1767,7 @@ CREATE TABLE IF NOT EXISTS space_statistics (
     child_room_count BIGINT DEFAULT 0,
     member_count BIGINT DEFAULT 0,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS space_events (
@@ -1809,7 +1809,7 @@ CREATE TABLE IF NOT EXISTS federation_servers (
     last_failed_connect_at BIGINT,
     failure_count INTEGER DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_federation_servers PRIMARY KEY (id),
     CONSTRAINT uq_federation_servers_name UNIQUE (server_name)
 );
@@ -1820,7 +1820,7 @@ CREATE TABLE IF NOT EXISTS federation_blacklist (
     reason TEXT,
     added_ts BIGINT NOT NULL,
     added_by TEXT,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     block_type TEXT NOT NULL DEFAULT 'manual',
     blocked_by TEXT,
     created_ts BIGINT,
@@ -2038,7 +2038,7 @@ CREATE TABLE IF NOT EXISTS background_updates (
     created_ts BIGINT,
     started_ts BIGINT,
     completed_ts BIGINT,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     error_message TEXT,
     retry_count INTEGER DEFAULT 0,
     max_retries INTEGER DEFAULT 3,
@@ -2217,7 +2217,7 @@ CREATE TABLE IF NOT EXISTS sync_stream_id (
     id BIGSERIAL,
     stream_type TEXT,
     last_id BIGINT DEFAULT 0,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_sync_stream_id PRIMARY KEY (id),
     CONSTRAINT uq_sync_stream_id_type UNIQUE (stream_type)
 );
@@ -2345,7 +2345,7 @@ CREATE TABLE IF NOT EXISTS burn_after_read_settings (
     is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     burn_after_ms BIGINT NOT NULL DEFAULT 60000,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     PRIMARY KEY (user_id, room_id)
 );
 
@@ -2381,7 +2381,7 @@ CREATE TABLE IF NOT EXISTS burn_after_read_user_defaults (
     user_id TEXT NOT NULL PRIMARY KEY,
     default_burn_ms BIGINT NOT NULL DEFAULT 60000,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS key_rotation_pending (
@@ -2465,7 +2465,7 @@ CREATE TABLE IF NOT EXISTS report_rate_limits (
     block_reason TEXT,
     last_report_at BIGINT,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_report_rate_limits PRIMARY KEY (id),
     CONSTRAINT uq_report_rate_limits_user UNIQUE (user_id),
     CONSTRAINT fk_report_rate_limits_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE NOT VALID
@@ -2637,7 +2637,7 @@ CREATE TABLE IF NOT EXISTS registration_tokens (
     is_used BOOLEAN DEFAULT FALSE,
     is_enabled BOOLEAN DEFAULT TRUE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     expires_at BIGINT,
     last_used_ts BIGINT,
     created_by TEXT,
@@ -2703,7 +2703,7 @@ CREATE TABLE IF NOT EXISTS application_services (
     api_key TEXT,
     config JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     description TEXT,
     CONSTRAINT pk_application_services PRIMARY KEY (id),
     CONSTRAINT uq_application_services_id UNIQUE (as_id)
@@ -2893,7 +2893,7 @@ CREATE TABLE IF NOT EXISTS thread_roots (
     participants JSONB DEFAULT '[]',
     is_fetched BOOLEAN DEFAULT FALSE,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_thread_roots PRIMARY KEY (id),
     CONSTRAINT uq_thread_roots_room_root_event UNIQUE (room_id, root_event_id),
     CONSTRAINT fk_thread_roots_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
@@ -3192,7 +3192,7 @@ CREATE TABLE IF NOT EXISTS friend_requests (
     message TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_friend_requests PRIMARY KEY (id),
     CONSTRAINT uq_friend_requests_sender_receiver UNIQUE (sender_id, receiver_id),
     CONSTRAINT fk_friend_requests_sender FOREIGN KEY (sender_id) REFERENCES users(user_id) ON DELETE CASCADE,
@@ -3305,7 +3305,7 @@ CREATE TABLE IF NOT EXISTS rendezvous_session (
     status TEXT DEFAULT 'pending',
     expires_at BIGINT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT pk_rendezvous_session PRIMARY KEY (id),
     CONSTRAINT uq_rendezvous_session_id UNIQUE (session_id)
 );
@@ -3326,7 +3326,7 @@ CREATE TABLE IF NOT EXISTS qr_login_transactions (
     device_id TEXT,
     status TEXT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     expires_at BIGINT NOT NULL,
     CONSTRAINT fk_qr_login_transactions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
@@ -3358,7 +3358,7 @@ CREATE TABLE IF NOT EXISTS widgets (
     name TEXT NOT NULL,
     data JSONB NOT NULL DEFAULT '{}',
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     CONSTRAINT fk_widgets_room FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
     CONSTRAINT fk_widgets_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
@@ -3370,7 +3370,7 @@ CREATE TABLE IF NOT EXISTS widget_permissions (
     user_id TEXT NOT NULL,
     permissions JSONB NOT NULL DEFAULT '[]',
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     CONSTRAINT uq_widget_permissions_widget_user UNIQUE (widget_id, user_id),
     CONSTRAINT fk_widget_permissions_widget FOREIGN KEY (widget_id) REFERENCES widgets(widget_id) ON DELETE CASCADE,
     CONSTRAINT fk_widget_permissions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
@@ -3502,7 +3502,7 @@ CREATE TABLE IF NOT EXISTS call_sessions (
     answer_sdp TEXT,
     lifetime BIGINT NOT NULL,
     created_ts BIGINT NOT NULL,
-    updated_ts BIGINT,
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
     ended_ts BIGINT
 );
 
@@ -4936,8 +4936,8 @@ ALTER TABLE room_directory ADD COLUMN IF NOT EXISTS guest_can_join BOOLEAN NOT N
 -- runtime ColumnDecode error when querying the directory.
 ALTER TABLE room_directory ADD COLUMN IF NOT EXISTS member_count BIGINT NOT NULL DEFAULT 0;
 
--- updated_ts: last metadata update timestamp (nullable, set on upsert)
-ALTER TABLE room_directory ADD COLUMN IF NOT EXISTS updated_ts BIGINT;
+-- updated_ts: last metadata update timestamp (NOT NULL, defaults to insertion time).
+ALTER TABLE room_directory ADD COLUMN IF NOT EXISTS updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT;
 
 -- ---- 折入自 20260810150000_create_federation_dlq.sql ----
 -- FED-07: Federation Dead Letter Queue
