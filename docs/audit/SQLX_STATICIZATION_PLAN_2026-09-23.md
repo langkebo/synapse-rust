@@ -2194,8 +2194,8 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=937
-BASELINE_STATIC=1492
+BASELINE_DYNAMIC_TEST_INFRA=943
+BASELINE_STATIC=1483
 BASELINE_QUERY_BUILDER=17
 SQLX_CACHE_ENTRIES=1446
 <!-- 2026-12-09（口径纠错）: 前三项由 37/865/1485 改为 **生效基线末次赋值** 36/936/1492。
@@ -2207,6 +2207,12 @@ SQLX_CACHE_ENTRIES=1446
      `background_update/tests/mod.rs::expire_lock` 新增 1 处动态查询；
      按项目规则 R9/D-13，测试基础设施内的查询宏不进 `cargo sqlx prepare`，
      `--all-targets` 离线编译无法静态化 ⇒ 该夹具必须保持动态，只上调基线并登记理由。 -->
+<!-- 2026-12-11（补账，非本轮改动引入）: BASELINE_DYNAMIC_TEST_INFRA 937 → 943（+6）、
+     BASELINE_STATIC 1492 → 1483（−9），production 不变（36）。
+     +6 来自 `dcebab22e`（P2-2）新增的 `key_rotation/db_tests.rs` 夹具，跑真 schema、无 mock，
+     按 R9/D-13 保持动态；−9 来自 P3-1 的三批零引用代码删除（`5dd6d93ed` −1、`269e01016` −7、
+     `461c29552` −1），是代码被删除而非改回动态查询。两项都只是基线滞后，`sqlx_ratio_gate_tests`
+     在补账前对当前树判红。 -->
 <!-- 2026-12-09（unit 棘轮修复）: SQLX_CACHE_ENTRIES 1454 → 1446（净 −8）：
      本轮宏化 5 处（`history_boundary` 批量查询、`room_summary/summaries`、`maintenance`
      2 处、`maintenance/capacity`）新增 5 条缓存；同时 13 条已无源码引用的陈旧缓存

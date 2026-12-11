@@ -33,11 +33,11 @@
 #    **无条件编译**的测试基础设施，census 只按 `#[cfg(test)]` 切分，因此其 SQL
 #    计入 production。这是既有口径；改口径会连带影响同类站点，须独立批次评估。
 #
-# ── 当前实测（2026-12-10，python3 scripts/ci/sqlx_query_census.py --json）──────
-#   dynamic_production = 36      dynamic_test = 937
-#   static             = 1492（production 1491 + test 1）
-#   dynamic            = 973     query_builder = 17
-#   total              = 2465    ratio = 0.3947
+# ── 当前实测（2026-12-11，python3 scripts/ci/sqlx_query_census.py --json）──────
+#   dynamic_production = 36      dynamic_test = 943
+#   static             = 1483（production 1482 + test 1）
+#   dynamic            = 979     query_builder = 17
+#   total              = 2462    ratio = 0.3976
 #
 # ── production 36 处的构成（按文件聚合，聚合值才是棘轮判据）────────────────────
 #   20  synapse-test-utils/src/lib.rs
@@ -107,10 +107,15 @@
 #            把锁的 expires_at 回拨到过去，替代 `sleep` 等 1ms TTL 的固定窗口等待（消 flaky）。
 #            按 R9/D-13，`#[cfg(test)]` 内的查询宏不进 `cargo sqlx prepare`
 #            （`--all-targets` 会 E0432），故保持动态并上调基线；production/static 不变。
+# 2026-12-11 补账（P2-2 新 db_tests 与 P3-1 三批死代码清理都未同步基线）：
+#            test 937→943（dcebab22e 新增 `key_rotation/db_tests.rs` 的 6 处夹具动态 SQL，
+#            跑真 baseline schema、无 mock；按 R9/D-13 保持动态）；
+#            static 1492→1483（零引用代码删除连带移除 9 处编译期查询：5dd6d93ed −1、
+#            269e01016 −7、461c29552 −1 —— 是**删除**而非改回动态，production 不变）。
 #
 # ── 唯一赋值块（每个键只能出现一次；check_sqlx_dynamic_ratio.sh 会先校验）──────
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=937
-BASELINE_STATIC=1492
-BASELINE_DYNAMIC=973
+BASELINE_DYNAMIC_TEST_INFRA=943
+BASELINE_STATIC=1483
+BASELINE_DYNAMIC=979
 BASELINE_QUERY_BUILDER=17

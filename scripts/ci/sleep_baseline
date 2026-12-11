@@ -1,10 +1,16 @@
 # `sleep` 站点计数棘轮（见 scripts/ci/check_sleep_ratchet.py）。
 # 只允许减少：删掉一处后跑 --update 收紧；新增一处会红（先说明它为什么不是 flake 源）。
 # 逐桶：PROD=生产代码 / TEST_INLINE=生产文件里的 #[cfg(test)] / TEST_FILE=tests/**。
+#
+# 2026-12-11 桶迁移（非新增站点，合计 96 不变）：`presence/mod.rs` 的内联
+# `#[cfg(test)] mod db_tests` 拆成 `presence/db_tests*.rs` 后，唯一那处
+# `sleep(10ms)`（带 `sleep-reason:`）从 TEST_INLINE 归入 TEST_FILE
+# ⇒ TEST_INLINE 27→26、TEST_FILE 44→45。棘轮的 `--update` 只接受"每桶都不增"，
+# 无法表达跨桶迁移，故在此登记；站点数没变，flake 面无变化。
 
 PROD=25
-TEST_INLINE=27
-TEST_FILE=44
+TEST_INLINE=26
+TEST_FILE=45
 TEST_FILE_SRC_UNANNOTATED=0
 
 # 逐文件明细（PROD 桶；新增文件会在这里体现出来）
