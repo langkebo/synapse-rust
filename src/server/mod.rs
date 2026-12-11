@@ -25,7 +25,11 @@ use synapse_storage::*;
 use prometheus::render_appservice_scheduler_prometheus_metrics;
 use prometheus::{prometheus_auth_middleware, render_prometheus_metrics, PrometheusAuth, PrometheusMetricsState};
 #[cfg(test)]
-use synapse_web::routes::telemetry::{summarize_appservice_scheduler_metrics, AppserviceSchedulerTelemetrySummary};
+use synapse_web::routes::telemetry::AppserviceSchedulerTelemetrySummary;
+// `summarize_appservice_scheduler_metrics` 只在 `feature = "test-utils"` 的测试里用到
+//（`server/tests.rs` 经 `use super::*` 取用），默认档没有调用点，故按需收窄导入。
+#[cfg(all(test, feature = "test-utils"))]
+use synapse_web::routes::telemetry::summarize_appservice_scheduler_metrics;
 use worker_check::worker_replication_secret_check;
 
 mod construct;

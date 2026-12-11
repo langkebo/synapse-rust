@@ -1641,7 +1641,12 @@ async fn test_shared_megolm_session_key_readable_only_by_recipient() {
     let room_id = create_room(&app, &owner_token, "Key Archive Read").await;
 
     let session = services.e2ee.megolm_service.create_session(&room_id, &owner_user_id).await.unwrap();
-    services.e2ee.megolm_service.share_session(&session.session_id, &[recipient_user_id.clone()]).await.unwrap();
+    services
+        .e2ee
+        .megolm_service
+        .share_session(&session.session_id, std::slice::from_ref(&recipient_user_id))
+        .await
+        .unwrap();
 
     // 第一次是 DB 命中（miss_db_hit）并回填 cache，第二次命中 cache —— 两者内容必须一致。
     let first =

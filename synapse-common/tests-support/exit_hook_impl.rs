@@ -52,6 +52,10 @@
 use std::sync::Once;
 
 /// Installs the exit drain once per process.
+// reason: 本文件被 6 个 crate 以 `#[path]` 复用；`ensure` 的调用点在某些 consumer
+// 里只在特定 feature 的测试中（如 `synapse-rust` 的 `test-utils`），未启用该 feature
+// 的测试构建里没有调用点 —— 但函数仍是共享实现的必需部分，不能删除。
+#[allow(dead_code)]
 pub(crate) fn ensure() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
