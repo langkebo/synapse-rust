@@ -85,7 +85,7 @@ impl RoomSyncServices {
         worker_event_sink: Option<Arc<dyn crate::worker::WorkerEventSink>>,
     ) -> Result<Self, String> {
         let server_name_for_storage = infra.config.server.get_server_name().to_string();
-        let room_storage: Arc<dyn synapse_storage::room::RoomStoreApi> = Arc::new(RoomStorage::new(&infra.pool));
+        let room_storage = Arc::new(RoomStorage::new(&infra.pool));
         let event_storage_concrete = Arc::new(EventStorage::new(&infra.pool, server_name_for_storage));
         let event_reader: Arc<dyn synapse_storage::event::EventReader> = event_storage_concrete.clone();
         let event_redaction_service = Arc::new(crate::event_redaction_service::EventRedactionService::new(

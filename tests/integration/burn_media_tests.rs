@@ -15,6 +15,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use synapse_services::burn_after_read_service::{BurnAfterReadService, RoomMediaDeleter};
+use synapse_storage::admin_media::AdminMediaStorage;
 use synapse_storage::burn_after_read::{BurnAfterReadStorage, BurnAfterReadStoreApi};
 use tower::ServiceExt;
 
@@ -68,7 +69,8 @@ async fn upload_mxc(app: &axum::Router, token: &str) -> String {
 fn burn_media_service(ctx: &super::TestContext) -> BurnAfterReadService {
     let storage: Arc<dyn BurnAfterReadStoreApi> = Arc::new(BurnAfterReadStorage::new(&ctx.pool));
     let media = Arc::new(ctx.state.services.core.media_service.clone());
-    BurnAfterReadService::new(storage).with_media_deleter(Arc::new(RoomMediaDeleter::new(media, ctx.pool.clone())))
+    let media_storage = Arc::new(AdminMediaStorage::new(&ctx.pool));
+    BurnAfterReadService::new(storage).with_media_deleter(Arc::new(RoomMediaDeleter::new(media, media_storage)))
 }
 
 async fn media_metadata_rows(ctx: &super::TestContext, mxc_url: &str) -> i64 {

@@ -174,20 +174,11 @@ async fn validate_authorize_redirect_uri(
     client_id: &str,
     redirect_uri: &str,
 ) -> Result<(), ApiError> {
-    let registered = ctx
-        .oauth_client_storage
-        .get_client(client_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to look up OAuth client", e))?;
+    let registered = ctx.oauth_client_service.is_registered_redirect_uri(client_id, redirect_uri).await?;
 
     match registered {
-        Some(client) => {
-            if client.redirect_uris_vec().iter().any(|uri| uri == redirect_uri) {
-                Ok(())
-            } else {
-                Err(ApiError::invalid_param("redirect_uri is not registered for this client_id"))
-            }
-        }
+        Some(true) => Ok(()),
+        Some(false) => Err(ApiError::invalid_param("redirect_uri is not registered for this client_id")),
         None => {
             let own_callback = format!("{}/_matrix/client/v3/oidc/callback", ctx.config.server.get_public_baseurl());
             let configured_callback = ctx.oidc_service.as_ref().and_then(|s| s.get_config().callback_url.clone());

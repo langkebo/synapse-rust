@@ -800,7 +800,7 @@ pub struct SsoContext {
     pub oidc_session_service: Arc<synapse_services::oidc_session_service::OidcSessionService>,
     /// Registered OAuth/OIDC clients (`oauth_clients` table), used to validate
     /// `client_id` / `redirect_uri` before redirecting to the IdP.
-    pub oauth_client_storage: Arc<synapse_services::storage::oauth_client_storage::OAuthClientStorage>,
+    pub oauth_client_service: Arc<synapse_services::oauth_client_service::OAuthClientService>,
     #[cfg(feature = "builtin-oidc")]
     /// The `builtin_oidc_provider` field.
     pub builtin_oidc_provider: Option<Arc<synapse_services::builtin_oidc_provider::BuiltinOidcProvider>>,
@@ -836,7 +836,7 @@ impl FromRef<AppState> for SsoContext {
             oidc_service: state.services.sso.oidc_service.clone(),
             oidc_user_mapping_service: state.services.sso.oidc_user_mapping_service.clone(),
             oidc_session_service: state.services.sso.oidc_session_service.clone(),
-            oauth_client_storage: state.services.sso.oauth_client_storage.clone(),
+            oauth_client_service: state.services.sso.oauth_client_service.clone(),
             #[cfg(feature = "builtin-oidc")]
             builtin_oidc_provider: state.services.sso.builtin_oidc_provider.clone(),
             #[cfg(not(feature = "builtin-oidc"))]

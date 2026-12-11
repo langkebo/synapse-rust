@@ -137,6 +137,8 @@ pub mod notification_pipeline;
 /// Wake-up decorator around the storage-layer event writer, used to release
 /// long-polling sliding-sync clients as soon as an event is persisted.
 pub mod notifying_event_writer;
+/// Registered OAuth/OIDC client lookups consumed by the authorize endpoint.
+pub mod oauth_client_service;
 /// The `oidc_service` module.
 pub mod oidc_service;
 /// The `oidc_session_service` module.

@@ -68,7 +68,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use synapse_storage::event::{CreateEventParams, EventStorage, EventWriter, RoomEvent, StateEvent};
-use synapse_storage::room::RoomStoreApi;
+use synapse_storage::room::RoomStorage;
 
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
 
@@ -143,12 +143,12 @@ pub trait GraphMetadataSource: Send + Sync {
 /// `prev_events`.
 pub struct StorageGraphMetadataSource {
     events: Arc<EventStorage>,
-    rooms: Arc<dyn RoomStoreApi>,
+    rooms: Arc<RoomStorage>,
 }
 
 impl StorageGraphMetadataSource {
     /// Builds the source over the storage readers.
-    pub fn new(events: Arc<EventStorage>, rooms: Arc<dyn RoomStoreApi>) -> Self {
+    pub fn new(events: Arc<EventStorage>, rooms: Arc<RoomStorage>) -> Self {
         Self { events, rooms }
     }
 }
@@ -177,12 +177,7 @@ impl GraphMetadataSource for StorageGraphMetadataSource {
         room_id: &str,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<Option<String>, sqlx::Error> {
-        // Byte-identical SQL text to `RoomStorage::get_room_version_only`, so it
-        // reuses the same `.sqlx` offline entry (the macro cache keys on the
-        // query string); only the connection differs.
-        Ok(sqlx::query_scalar!(r#"SELECT room_version AS "room_version!" FROM rooms WHERE room_id = $1"#, room_id)
-            .fetch_optional(&mut **tx)
-            .await?)
+        self.rooms.get_room_version_only_in_tx(room_id, tx).await
     }
 }
 

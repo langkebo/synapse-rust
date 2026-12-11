@@ -223,11 +223,12 @@ impl ExtensionServices {
             let service = service
                 .with_redactor(Arc::new(crate::burn_after_read_service::RoomRedactor::new(rooms.room_service.clone())))
                 .with_rollout_config(rollout_config);
-            // B4：宽限期结束后清理无引用媒体。`MediaService` 不持池，适配器自带
-            // `PgPool` 读取 `media_metadata.uploader_user_id` 校验归属。
+            // B4：宽限期结束后清理无引用媒体。上传者校验与元数据行清理走
+            // `AdminMediaStorage`（适配器不持池、无内联 SQL）。
+            let media_storage = Arc::new(synapse_storage::admin_media::AdminMediaStorage::new(&infra.pool));
             let service = service.with_media_deleter(Arc::new(crate::burn_after_read_service::RoomMediaDeleter::new(
                 Arc::new(media_service.clone()),
-                infra.pool.clone(),
+                media_storage,
             )));
             Arc::new(service)
         };

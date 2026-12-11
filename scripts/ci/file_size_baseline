@@ -125,11 +125,11 @@
 672 synapse-services/src/media/mod.rs
 656 synapse-storage/src/feature_flags.rs
 652 synapse-services/src/user_service.rs
-643 synapse-web/src/routes/oidc/provider.rs
 638 synapse-services/src/application_service/mod.rs
 635 synapse-services/src/media/tests.rs
 635 synapse-storage/src/schema_validator.rs
 634 synapse-services/src/application_service/tests.rs
+634 synapse-web/src/routes/oidc/provider.rs
 633 synapse-storage/src/pruning.rs
 629 synapse-web/src/routes/handlers/search/search.rs
 627 synapse-federation/src/event_auth/state_map_auth.rs

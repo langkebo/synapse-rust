@@ -21,7 +21,7 @@ use crate::friend_room_service::models::FriendRoomService;
 use crate::friend_room_service::FRIENDSHIP_PROOF_EVENT_TYPE;
 use crate::media_service::MediaService;
 use crate::room::RoomService;
-use sqlx::PgPool;
+use synapse_storage::admin_media::AdminMediaStorage;
 
 /// 未启用 `friends` feature 时的准入端口（B3）。
 ///
@@ -246,17 +246,17 @@ impl BurnEligibilitySource for RoomEligibilitySource {
 
 /// 生产版媒体清理端口：校验 MXC 归属后删除本地文件与元数据。
 ///
-/// `MediaService` 自身不持有数据库连接池，因此这里额外接收 `PgPool` 读取
-/// `media_metadata.uploader_user_id`，并在文件删除后清理对应元数据行。
+/// `MediaService` 自身不持有数据库连接池：上传者校验与元数据行清理都经
+/// `AdminMediaStorage` 完成，适配器不再直接持有 `PgPool` 或内联 SQL（ARC-03）。
 pub struct RoomMediaDeleter {
     media_service: Arc<MediaService>,
-    pool: Arc<PgPool>,
+    media_storage: Arc<AdminMediaStorage>,
 }
 
 impl RoomMediaDeleter {
     /// 构造生产适配器。
-    pub fn new(media_service: Arc<MediaService>, pool: Arc<PgPool>) -> Self {
-        Self { media_service, pool }
+    pub fn new(media_service: Arc<MediaService>, media_storage: Arc<AdminMediaStorage>) -> Self {
+        Self { media_service, media_storage }
     }
 
     /// 解析 `mxc://server/media_id`；格式非法或指向远端服务器时返回 `None`。
@@ -270,13 +270,9 @@ impl RoomMediaDeleter {
     }
 
     async fn metadata_uploader(&self, media_id: &str) -> ApiResult<Option<String>> {
-        let uploader =
-            sqlx::query_scalar!(r#"SELECT uploader_user_id FROM media_metadata WHERE media_id = $1"#, media_id,)
-                .fetch_optional(&*self.pool)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Failed to load media uploader", e))?;
+        let info = self.media_storage.get_media_info(media_id).await?;
 
-        Ok(uploader.flatten())
+        Ok(info.and_then(|info| info.uploader_user_id))
     }
 }
 
@@ -307,10 +303,7 @@ impl BurnMediaDeleter for RoomMediaDeleter {
             Err(e) => return Err(e),
         }
 
-        sqlx::query!("DELETE FROM media_metadata WHERE media_id = $1", media_id)
-            .execute(&*self.pool)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to delete media metadata", e))?;
+        self.media_storage.delete_media(media_id).await?;
 
         Ok(true)
     }
