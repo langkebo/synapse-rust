@@ -1,22 +1,17 @@
 use crate::utils::auth::resolve_request_id;
 use axum::http::{HeaderMap, Method};
-use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
-use sha1::Sha1;
-use std::time::{SystemTime, UNIX_EPOCH};
 use synapse_common::config::SecurityConfig;
-use synapse_common::crypto::secure_compare;
 use synapse_common::ApiError;
 use synapse_services::account::UserService;
 use synapse_services::admin_audit_service::CreateAuditEventRequest;
-use synapse_services::user_service::User;
 
 mod allowlist;
 mod privileged;
+mod totp;
 
 use privileged::is_super_admin_only_endpoint;
-
-type HmacSha1 = Hmac<Sha1>;
+use totp::{decode_secret, verify_totp_code};
 
 /// The `AuthorizedAdmin` struct.
 #[derive(Clone, Debug)]
@@ -118,7 +113,7 @@ pub(crate) async fn authorize_admin_from_services(
             )
             })?;
 
-        verify_totp_code(security, mfa_code, Some(&user))?;
+        verify_totp_code(security, mfa_code, &user, user_service).await?;
     }
 
     Ok(AuthorizedAdmin { user_id, device_id, access_token, role })
@@ -161,7 +156,7 @@ async fn enforce_admin_login_mfa_impl(
         )
     })?;
 
-    verify_totp_code(security, mfa_code, Some(&user))
+    verify_totp_code(security, mfa_code, &user, user_service).await
 }
 
 /// C10：管理员未配置 `user_type` 时使用的角色。
@@ -261,98 +256,6 @@ fn is_sensitive_admin_request(method: &Method, path: &str) -> bool {
 /// 一旦管理 access token 泄漏，攻击者无需 MFA 就能把这些凭据复制走。
 fn is_credential_returning_admin_read(path: &str) -> bool {
     path.starts_with("/_synapse/admin/v1/registration_tokens")
-}
-
-fn verify_totp_code(security: &SecurityConfig, provided_code: &str, user: Option<&User>) -> Result<(), ApiError> {
-    if !security.admin_mfa_required {
-        return Ok(());
-    }
-
-    let secret = decode_secret(&security.admin_mfa_shared_secret).ok_or_else(|| {
-        ApiError::forbidden("Admin MFA is enabled but no valid TOTP secret is configured".to_string())
-    })?;
-
-    let provided_code = provided_code.trim();
-    if provided_code.len() != 6 || !provided_code.chars().all(|ch| ch.is_ascii_digit()) {
-        return Err(ApiError::forbidden("Invalid admin MFA code format".to_string()));
-    }
-
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal_with_cause("System time error", e))?
-        .as_secs();
-    let current_step = now / 30;
-    let drift = security.admin_mfa_allowed_drift_steps as i64;
-
-    for offset in -drift..=drift {
-        let Some(step) = current_step.checked_add_signed(offset) else {
-            continue;
-        };
-
-        if let Some(expected) = generate_totp_code(&secret, step) {
-            if secure_compare(&expected, provided_code) {
-                return Ok(());
-            }
-        }
-    }
-
-    let user_id = user.map_or("unknown", |value| value.user_id.as_str());
-    tracing::warn!(target: "admin_auth", user_id, "Admin MFA verification failed");
-    Err(ApiError::forbidden("Invalid admin MFA code".to_string()))
-}
-
-fn generate_totp_code(secret: &[u8], step: u64) -> Option<String> {
-    let mut mac = HmacSha1::new_from_slice(secret).ok()?;
-    mac.update(&step.to_be_bytes());
-    let hash = mac.finalize().into_bytes();
-    let offset = (hash[19] & 0x0f) as usize;
-    let binary = ((u32::from(hash[offset]) & 0x7f) << 24)
-        | (u32::from(hash[offset + 1]) << 16)
-        | (u32::from(hash[offset + 2]) << 8)
-        | u32::from(hash[offset + 3]);
-    Some(format!("{:06}", binary % 1_000_000))
-}
-
-/// 解码 TOTP 共享密钥。
-///
-/// 只接受 Base32（SEC-03）。此前非法输入会退化成"原始字节当密钥"，
-/// 于是 `CHANGE_ME` 这类配置错误仍然"能用"，没人会发现 MFA 的实际密钥是公开的。
-/// 现在非法密钥在启动时就被 [`synapse_common::config::Config::validate`] 拒绝，
-/// 这里再兜一层：解不出就返回 403，而不是拿一个错密钥去比码。
-fn decode_secret(secret: &str) -> Option<Vec<u8>> {
-    decode_base32_secret(secret.trim())
-}
-
-fn decode_base32_secret(secret: &str) -> Option<Vec<u8>> {
-    let mut bits = 0u32;
-    let mut bit_count = 0u8;
-    let mut output = Vec::new();
-
-    for ch in secret.chars().filter(|ch| !matches!(ch, ' ' | '-')) {
-        if ch == '=' {
-            break;
-        }
-
-        let value = match ch.to_ascii_uppercase() {
-            'A'..='Z' => ch.to_ascii_uppercase() as u8 - b'A',
-            '2'..='7' => (ch as u8 - b'2') + 26,
-            _ => return None,
-        };
-
-        bits = (bits << 5) | u32::from(value);
-        bit_count += 5;
-        while bit_count >= 8 {
-            bit_count -= 8;
-            output.push(((bits >> bit_count) & 0xff) as u8);
-            bits &= (1 << bit_count) - 1;
-        }
-    }
-
-    if output.is_empty() {
-        None
-    } else {
-        Some(output)
-    }
 }
 
 #[cfg(test)]
@@ -496,42 +399,6 @@ mod tests {
         assert!(is_role_allowed("admin", &Method::DELETE, "/_synapse/admin/v1/users/@user:localhost/rate_limit"));
     }
 
-    /// RFC 6238 附录 B 的 TOTP 向量（HMAC-SHA1，密钥是 ASCII 的
-    /// `12345678901234567890`）。规范值只取后 6 位，与 `generate_totp_code`
-    /// 的输出对齐。
-    ///
-    /// 钉这条是因为 `hmac` 0.13 / `digest` 0.11 升级会同时改变两处：
-    /// `new_from_slice` 从 `Mac` 移到 `KeyInit`，`finalize()` 的返回类型换成
-    /// `hybrid_array::Array`。下面 `hash[19]` / `hash[offset]` 这类**按下标取值**
-    /// 的写法如果被顺手改成 `.as_slice()` 的某种变形，编译能过、码值会错 ——
-    /// 而这里算错就等于 2FA 拦不住人（或把管理员锁在门外）。
-    #[test]
-    fn totp_matches_rfc6238_vectors() {
-        const SECRET: &[u8] = b"12345678901234567890";
-        // (unix 时间, RFC 6238 的 8 位期望值, 本函数应输出的 6 位)
-        //
-        // ⚠️ RFC 6238 附录 B 最后一行把标签写成 `20000000000`，但它给的
-        // `T = 0x0000000003F940AA`（= 66_666_666）实际对应 **2_000_000_000**：
-        // 2e10/30 = 666_666_666 = 0x27BC86AA，是另一个 T。这里按 T 的**真实取值**
-        // 取 unix 时间，并额外补一条 2e10 的行（该行 8 位值 65353130 已用
-        // Python 的 hmac+sha1 独立复算过，与本实现一致）。照抄标签会让这条 KAT
-        // 变成"记录错误实现"，正是它要防的东西。
-        let cases = [
-            (59u64, "94287082", "287082"),
-            (1_111_111_109, "07081804", "081804"),
-            (1_111_111_111, "14050471", "050471"),
-            (1_234_567_890, "89005924", "005924"),
-            (2_000_000_000, "69279037", "279037"),
-            (20_000_000_000, "65353130", "353130"),
-        ];
-        for (unix_time, eight_digit, six_digit) in cases {
-            // RFC 6238 的 T 是"30 秒步数"。
-            let step = unix_time / 30;
-            let code = generate_totp_code(SECRET, step).expect("HMAC-SHA1 accepts any key length");
-            assert_eq!(code, six_digit, "TOTP at T={unix_time} (8-digit reference: {eight_digit})");
-        }
-    }
-
     fn mfa_enabled_security() -> SecurityConfig {
         SecurityConfig {
             admin_mfa_required: true,
@@ -570,30 +437,5 @@ mod tests {
                 "GET {path} is not credential-returning and must stay MFA-free"
             );
         }
-    }
-
-    /// SEC-03 的运行期兜底：非法 Base32 密钥不能退化成"原始字节当密钥"继续校验，
-    /// 而应直接 403。启动校验已经拦下这类配置，这里是第二道闸。
-    #[test]
-    fn invalid_base32_mfa_secret_is_rejected_at_verification_time() {
-        let mut security = mfa_enabled_security();
-        security.admin_mfa_shared_secret = "CHANGE_ME".to_string();
-
-        let err = verify_totp_code(&security, "123456", None).unwrap_err();
-        assert!(
-            err.message.contains("no valid TOTP secret"),
-            "invalid Base32 must fail closed instead of being used as raw bytes: {err:?}"
-        );
-    }
-
-    /// 合法 Base32 密钥仍能正常校验（防"一律 403"的假绿）。
-    #[test]
-    fn valid_base32_mfa_secret_still_verifies() {
-        let security = mfa_enabled_security();
-        let secret = decode_base32_secret("JBSWY3DPEHPK3PXP").expect("valid base32");
-        let step = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs() / 30;
-        let code = generate_totp_code(&secret, step).expect("totp");
-
-        assert!(verify_totp_code(&security, &code, None).is_ok());
     }
 }

@@ -6371,3 +6371,16 @@ CREATE TABLE IF NOT EXISTS burn_redaction_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_burn_redaction_jobs_due
     ON burn_redaction_jobs (state, due_ts);
+
+-- SEC-02: 管理员 per-user TOTP 密钥 + 单次使用（防重放）计数。
+--
+-- 为什么不建独立表：密钥与账号是 1:1，且校验路径在每次管理请求上都会读它；
+-- 放 `users` 列可以省掉一次 JOIN，也避免多一张表的生命周期治理。
+--
+-- `admin_totp_secret` 为 NULL 表示该管理员尚未配置个人密钥，校验侧回落
+-- `security.admin_mfa_shared_secret`（存量管理员升级后不会被锁在门外）。
+-- `admin_totp_last_used_step` 记录最近一次成功校验命中的 30 秒时间步，校验侧用
+-- `UPDATE ... WHERE admin_totp_last_used_step < $1` 做**单调**认领，同一时间步
+-- （或更早的时间步）无法二次通过 —— 这是 TOTP 重放保护，不影响 `_ts`/`_at` 命名规范。
+ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_totp_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_totp_last_used_step BIGINT;

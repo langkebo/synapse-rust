@@ -347,6 +347,14 @@ impl UserStore for FakeUserStore {
         Ok(())
     }
 
+    async fn get_admin_totp_secret(&self, _user_id: &str) -> Result<Option<String>, sqlx::Error> {
+        Ok(None)
+    }
+
+    async fn claim_admin_totp_step(&self, _user_id: &str, _step: i64) -> Result<bool, sqlx::Error> {
+        Ok(true)
+    }
+
     async fn upgrade_guest_account(
         &self,
         _user_id: &str,

@@ -9,6 +9,7 @@ use synapse_common::constants::USER_PROFILE_CACHE_TTL;
 use synapse_common::current_timestamp_millis;
 
 mod admin;
+mod admin_mfa;
 mod batch;
 mod crud;
 mod profile;
@@ -192,6 +193,12 @@ pub trait UserStore: Send + Sync {
 
     /// See [`set_user_type`].
     async fn set_user_type(&self, user_id: &str, user_type: Option<&str>) -> Result<(), sqlx::Error>;
+
+    /// See [`get_admin_totp_secret`].
+    async fn get_admin_totp_secret(&self, user_id: &str) -> Result<Option<String>, sqlx::Error>;
+
+    /// See [`claim_admin_totp_step`].
+    async fn claim_admin_totp_step(&self, user_id: &str, step: i64) -> Result<bool, sqlx::Error>;
 
     /// See [`upgrade_guest_account`].
     async fn upgrade_guest_account(
@@ -446,6 +453,14 @@ impl UserStore for UserStorage {
 
     async fn set_user_type(&self, user_id: &str, user_type: Option<&str>) -> Result<(), sqlx::Error> {
         self.set_user_type(user_id, user_type).await
+    }
+
+    async fn get_admin_totp_secret(&self, user_id: &str) -> Result<Option<String>, sqlx::Error> {
+        self.get_admin_totp_secret(user_id).await
+    }
+
+    async fn claim_admin_totp_step(&self, user_id: &str, step: i64) -> Result<bool, sqlx::Error> {
+        self.claim_admin_totp_step(user_id, step).await
     }
 
     async fn upgrade_guest_account(

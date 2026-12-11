@@ -336,6 +336,16 @@ impl UserStore for MockUserStore {
         Ok(())
     }
 
+    async fn get_admin_totp_secret(&self, _user_id: &str) -> Result<Option<String>, sqlx::Error> {
+        self.fail_all_check()?;
+        Ok(None)
+    }
+
+    async fn claim_admin_totp_step(&self, _user_id: &str, _step: i64) -> Result<bool, sqlx::Error> {
+        self.fail_all_check()?;
+        Ok(true)
+    }
+
     async fn upgrade_guest_account(
         &self,
         _user_id: &str,

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE users\n        SET admin_totp_secret = $1, admin_totp_last_used_step = NULL\n        WHERE user_id = $2 AND is_admin\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5324c796301d1d93e9c2f8c80539a435e083193f63150083521a26a50025cad6"
+}

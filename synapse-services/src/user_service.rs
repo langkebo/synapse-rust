@@ -10,6 +10,8 @@ pub use synapse_storage::user::{User, UserDirectorySearchResult};
 use synapse_storage::user::{UserSearchResult, UserStore};
 use tracing::instrument;
 
+mod admin_mfa;
+
 /// Convenience layer over `UserStore` that maps `sqlx::Error` → `ApiError`
 /// and bundles common multi-step patterns duplicated across 15+ services.
 ///
@@ -618,8 +620,7 @@ mod tests {
         assert!(!service.active_user_exists("@unknown:example.com").await.expect("should succeed"));
     }
 
-    /// The two predicates must disagree exactly on the deactivated row: the row
-    /// exists (upstream #20172) but the account may not act.
+    /// The two predicates must disagree exactly on the deactivated row: it exists (upstream #20172) but may not act.
     #[tokio::test]
     async fn deactivated_user_exists_but_is_not_active() {
         let service = build_test_service_with_deactivated("@deactivated:example.com").await;
@@ -635,8 +636,7 @@ mod tests {
     }
 
     /// `ensure_active_user_exists` (the predicate the auth/federation/moderation
-    /// call sites use) must reject the deactivated account that
-    /// `ensure_user_exists` accepts.
+    /// call sites use) must reject the deactivated account `ensure_user_exists` accepts.
     #[tokio::test]
     async fn ensure_active_user_exists_rejects_deactivated_but_ensure_user_exists_accepts() {
         let service = build_test_service_with_deactivated("@deactivated:example.com").await;

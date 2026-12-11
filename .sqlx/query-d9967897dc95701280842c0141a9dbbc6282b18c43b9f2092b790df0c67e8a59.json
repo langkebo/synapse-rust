@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE users\n            SET admin_totp_last_used_step = $1\n            WHERE user_id = $2\n              AND (admin_totp_last_used_step IS NULL OR admin_totp_last_used_step < $1)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d9967897dc95701280842c0141a9dbbc6282b18c43b9f2092b790df0c67e8a59"
+}

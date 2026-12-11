@@ -153,6 +153,7 @@ mod token_storage_tests_migrated;
 mod user_storage_tests_migrated;
 
 // Service tests migrated from tests/unit/
+mod admin_mfa_storage_tests;
 mod admin_registration_service_tests_migrated;
 mod auth_service_coverage_tests;
 mod auth_service_tests_migrated;
