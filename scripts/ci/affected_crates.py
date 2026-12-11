@@ -18,7 +18,8 @@ PR 车道要"只跑受影响 crate 的 lcov"（`cargo llvm-cov -p <crate>`），
 
 ## 用法
 
-    python3 scripts/ci/affected_crates.py                       # HEAD 与工作区/暂存差异
+    python3 scripts/ci/affected_crates.py                       # HEAD 与工作区差异
+    python3 scripts/ci/affected_crates.py --staged               # 只取暂存区（pre-commit）
     python3 scripts/ci/affected_crates.py --base origin/main --head HEAD
     python3 scripts/ci/affected_crates.py --format space        # 供 $GITHUB_OUTPUT 用
     python3 scripts/ci/affected_crates.py --map src/server/router.rs   # 单路径查询
@@ -155,10 +156,16 @@ class UnknownPath(Exception):
         self.reason = reason
 
 
-def resolve_changed(base: str | None, head: str | None) -> list[str]:
-    """改动路径。删除的文件不算（它们不会被测量，也没有行可覆盖）。"""
+def resolve_changed(base: str | None, head: str | None, staged: bool = False) -> list[str]:
+    """改动路径。删除的文件不算（它们不会被测量，也没有行可覆盖）。
+
+    `staged=True` 取**暂存区**（`git diff --cached`）：pre-commit 时工作区与索引一致，
+    裸 `git diff` 恒为空 —— 快速 clippy 车道用它，否则每次提交都会"无改动"而静默跳过。
+    """
     spec = []
-    if base:
+    if staged:
+        spec = ["--cached"]
+    elif base:
         spec = [f"{base}...{head}" if head else f"{base}...HEAD"]
     command = [
         "git",
@@ -181,6 +188,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default=None, help="对比基线（如 origin/main）")
     parser.add_argument("--head", default=None, help="对比目标（默认 HEAD）")
+    parser.add_argument(
+        "--staged", action="store_true", help="只取暂存区差异（pre-commit 快速车道用）"
+    )
     parser.add_argument("--format", choices=("lines", "space", "json"), default="lines")
     parser.add_argument("--map", dest="single", default=None, help="只解析这一个路径")
     parser.add_argument(
@@ -223,7 +233,10 @@ def main() -> int:
     if args.self_check:
         return self_check(root_name, crates)
 
-    paths = resolve_changed(args.base, args.head)
+    if args.staged and args.base:
+        print("--staged 不能与 --base 同时使用", file=sys.stderr)
+        return 2
+    paths = resolve_changed(args.base, args.head, staged=args.staged)
     selected: set[str] = set()
     unknown: list[str] = []
     for path in paths:

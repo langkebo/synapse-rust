@@ -1,5 +1,5 @@
 #!/bin/bash
-# pre-commit guard: CI 同名门禁一次跑全（preflight）+ clippy（opt-in）+ advisory cargo-audit
+# pre-commit guard: CI 同名门禁一次跑全（preflight）+ clippy（受影响 crate，默认）+ advisory cargo-audit
 #
 # 启用（每个 clone 一次）：  git config core.hooksPath .githooks
 # 紧急绕过：                git commit --no-verify
@@ -25,12 +25,15 @@ if [ ! -x ./scripts/quality/preflight.sh ]; then
   exit 1
 fi
 
-# ── Stage 1（阻断）：CI 同名门禁（preflight；clippy 按需） ────────────────────
+# ── Stage 1（阻断）：CI 同名门禁（preflight；clippy 默认跑"受影响 crate"快速档） ──
+#   默认：preflight 内跑 `check_clippy.sh changed`（只编译/检查暂存改动涉及的 crate）。
+#   全量：SYNAPSE_PRECOMMIT_CLIPPY=1 换成 CI 同款两档 + unreachable!（约 7 分钟）。
 if [ "${SYNAPSE_PRECOMMIT_CLIPPY:-0}" = "1" ]; then
   preflight_args="--clippy"
+  echo "ℹ️  全量 clippy 两档已启用（SYNAPSE_PRECOMMIT_CLIPPY=1，约 7 分钟）"
 else
   preflight_args=""
-  echo "ℹ️  已跳过 clippy（设 SYNAPSE_PRECOMMIT_CLIPPY=1 追加两档；CI 每次 push 跑两档矩阵）"
+  echo "ℹ️  clippy 只覆盖受影响的 crate（设 SYNAPSE_PRECOMMIT_CLIPPY=1 跑全量两档）"
 fi
 
 # shellcheck disable=SC2086
@@ -41,10 +44,10 @@ if ! bash ./scripts/quality/preflight.sh $preflight_args; then
   exit 1
 fi
 
-# 成功路径的提示：clippy 默认没跑，`-D warnings` 的回归只有 CI（或手动那次）看得见。
+# 成功路径的提示：默认档只 lint 了受影响的 crate，全量矩阵仍在 pre-push / CI。
 if [ -z "$preflight_args" ]; then
-  echo "ℹ️  提醒：本次提交**没有**跑 clippy。推之前建议再跑一次"
-  echo "   SYNAPSE_PRECOMMIT_CLIPPY=1 git commit --amend --no-edit   # 或直接 cargo clippy …"
+  echo "ℹ️  本次 clippy 只覆盖受影响的 crate。全量两档在 pre-push / CI；"
+  echo "   本地全跑：SYNAPSE_PRECOMMIT_CLIPPY=1 git commit --amend --no-edit"
 fi
 
 # preflight 里的 `cargo fmt --all` 可能刚改过工作区文件 ⇒ 暂存快照过期，必须重新 add。

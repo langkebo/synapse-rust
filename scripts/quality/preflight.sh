@@ -7,9 +7,9 @@
 # 单跑某一个门的习惯不可靠，故把 CI 的同名入口按改动集一次跑完。
 #
 # 用法：
-#   bash scripts/quality/preflight.sh            # 快档（默认，目标 < 30 s）
+#   bash scripts/quality/preflight.sh            # 快档（默认；含"受影响 crate"的 clippy）
 #   bash scripts/quality/preflight.sh --slow     # 快档 + 慢档（重生成链 / format_check / 文档守卫）
-#   bash scripts/quality/preflight.sh --clippy   # 追加两档 clippy（约 7 分钟）
+#   bash scripts/quality/preflight.sh --clippy   # 换成全量 clippy 两档（约 7 分钟）
 # 退出码：0 = 全部通过；非 0 = 有失败项（明细已在 stdout）。
 #
 # P4-6：快 / 慢分档。慢档的三个步骤实测耗时：`format_check.sh` ≈ 204 s，
@@ -437,19 +437,25 @@ if [ "$clippy" -eq 1 ]; then
     # CODE-01：生产代码（lib+bins）禁 `unreachable!()`。作用域与 ci.yml / pre-push
     # 的同名步骤共用同一份脚本（守卫：`ci_test_scope_tests::production_code_denies_unreachable_macro`）。
     run "clippy (无 unreachable!)" bash scripts/ci/check_clippy.sh production
+else
+    # 快速档（默认）：只 lint **暂存改动涉及的 crate**。全量两档仍是 pre-push / CI 的职责。
+    # 2026-12 起默认开这一档：此前 clippy 完全 opt-in，`-D warnings` 的回归只有推到 CI 才看得见
+    # （2026-10-24 实测两次因此红推送）。
+    step "clippy（受影响的 crate，快速档）"
+    run "clippy (changed)" bash scripts/ci/check_clippy.sh changed
 fi
 
 printf '\n== 结论 ==\n'
 if [ "$fail" -eq 0 ]; then
-    # ⚠️ 不能笼统写"全部通过"：默认**不跑** clippy（`--clippy` 才跑）。
+    # ⚠️ 不能笼统写"全部通过"：默认只对**受影响的 crate** 跑 clippy。
     # 2026-10-24 实测两次：`media_thumbnail` 加到 8 个参数（too_many_arguments）、
     # 删掉 `notify_device_revocation` 后 `json`/`BackgroundJob` 变成未用导入 ——
     # 两次都是 `-D warnings` 会红，而提交时看到的是"OK 一大片 + 全部通过"，
-    # 直到手工跑 CI 那条 clippy 才发现。结论行必须把这件事说出来。
+    # 直到手工跑 CI 那条 clippy 才发现。结论行必须把覆盖范围说出来。
     if [ "$clippy" -eq 1 ]; then
-        echo "全部通过（CI 同名门禁 + clippy 两档）"
+        echo "全部通过（CI 同名门禁 + clippy 两档 + unreachable!）"
     else
-        echo "通过（⚠️ 未跑 clippy：加 --clippy 或设 SYNAPSE_PRECOMMIT_CLIPPY=1 才会跑；CI 每 push 跑两档）"
+        echo "通过（clippy 只覆盖受影响的 crate；全量两档由 pre-push / CI 兜底，本地全跑用 --clippy）"
     fi
     if [ "$slow" -eq 0 ]; then
         echo "NOTE 慢档未跑（--slow）：format_check.sh / 契约重生成链 / doc_credibility；"
