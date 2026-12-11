@@ -26,6 +26,12 @@ use vodozemac::megolm::{
     GroupSession, GroupSessionPickle, InboundGroupSession, InboundGroupSessionPickle, SessionConfig,
 };
 
+/// 共享密钥在 cache 里的存活时间（秒）。
+///
+/// 写入侧（`share_session`）与读取侧的回填必须用同一个值，否则"刚取到就被判过期"
+/// 或"早已该过期却还在服务"都会发生 —— 故抽成常量而不是各写一个 600。
+const SHARED_KEY_CACHE_TTL_SECS: u64 = 600;
+
 /// Configured maximum age of a megolm session in days (M-04).
 ///
 /// `0` means "not configured yet", in which case the bootstrap fallback
@@ -415,7 +421,7 @@ impl MegolmVodozemacService {
         let cache_start = Instant::now();
         for user_id in user_ids {
             let cache_key = format!("megolm_session_key:{user_id}:{session_id}");
-            if let Err(e) = self.cache.set(&cache_key, &sealed_key, 600).await {
+            if let Err(e) = self.cache.set(&cache_key, &sealed_key, SHARED_KEY_CACHE_TTL_SECS).await {
                 ::tracing::warn!(
                     user_id = %user_id,
                     session_id = %session_id,
@@ -434,6 +440,75 @@ impl MegolmVodozemacService {
         }
 
         Ok(())
+    }
+
+    /// 接收方取回共享的 Megolm session key（E-08 Step 3：cache → DB → at-rest 解封）。
+    ///
+    /// 返回值就是 `m.room_key` 事件里的 `session_key`（vodozemac 导出的会话密钥串），
+    /// 客户端可直接交给 `InboundGroupSession::import_session`。`None` 表示该 session
+    /// 从未共享给这个用户，或它已被过期清理 —— **不区分**"没共享"与"过期"，避免
+    /// 调用方据此探测他人会话是否存在。
+    ///
+    /// 指标 `megolm_session_key_read_total` 的 `result` 标签：
+    /// `hit`（cache 命中）/ `miss_db_hit`（落 DB 并回填 cache）/ `miss_db_miss`。
+    pub async fn get_session_key_for_user(&self, user_id: &str, session_id: &str) -> Result<Option<String>, ApiError> {
+        let started = Instant::now();
+        let cache_key = format!("megolm_session_key:{user_id}:{session_id}");
+
+        let cached = match self.cache.get::<String>(&cache_key).await {
+            Ok(value) => value,
+            Err(error) => {
+                // cache 只是快路径：读失败按 miss 处理并回落 DB，不能因为缓存抖动拒绝取密钥。
+                ::tracing::warn!(
+                    user_id = %user_id,
+                    session_id = %session_id,
+                    error = %error,
+                    "Failed to read shared megolm session key from cache"
+                );
+                None
+            }
+        };
+
+        let (sealed, result) = if let Some(sealed) = cached {
+            (Some(sealed), "hit")
+        } else {
+            match self.storage.get_session_key(user_id, session_id).await? {
+                Some(sealed) => {
+                    if let Err(error) = self.cache.set(&cache_key, &sealed, SHARED_KEY_CACHE_TTL_SECS).await {
+                        ::tracing::warn!(
+                            user_id = %user_id,
+                            session_id = %session_id,
+                            error = %error,
+                            "Failed to backfill shared megolm session key cache"
+                        );
+                    }
+                    (Some(sealed), "miss_db_hit")
+                }
+                None => (None, "miss_db_miss"),
+            }
+        };
+
+        if let Some(metrics) = &self.server_metrics {
+            metrics.record_megolm_session_key_read(result, started.elapsed().as_secs_f64() * 1000.0);
+        }
+
+        let Some(sealed) = sealed else {
+            return Ok(None);
+        };
+
+        let plaintext = self.at_rest.open(&sealed).map_err(|error| {
+            ::tracing::error!(
+                target: "security_audit",
+                event = "megolm_session_key_unseal_failed",
+                user_id = %user_id,
+                session_id = %session_id,
+                error = %error,
+            );
+            ApiError::internal_with_cause("Failed to unseal shared megolm session key", error)
+        })?;
+        String::from_utf8(plaintext)
+            .map(Some)
+            .map_err(|error| ApiError::internal_with_cause("Shared megolm session key is not valid UTF-8", error))
     }
 
     /// List all sessions for a room.

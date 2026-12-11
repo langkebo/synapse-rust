@@ -48,6 +48,11 @@ impl MegolmProvider {
         self.inner.share_session(session_id, user_ids).await
     }
 
+    /// See [`get_session_key_for_user`].
+    pub async fn get_session_key_for_user(&self, user_id: &str, session_id: &str) -> Result<Option<String>, ApiError> {
+        self.inner.get_session_key_for_user(user_id, session_id).await
+    }
+
     /// See [`get_room_sessions`].
     pub async fn get_room_sessions(&self, room_id: &str) -> Result<Vec<MegolmSession>, ApiError> {
         self.inner.get_room_sessions(room_id).await

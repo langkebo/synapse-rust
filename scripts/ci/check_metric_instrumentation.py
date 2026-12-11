@@ -117,13 +117,6 @@ BASELINE_REASONS = {
         "sqlx 的逐语句事件只给 elapsed、不给成功标志，因此计时走 observe_db_query_duration，"
         "失败计数走 From<sqlx::Error>；本方法保留给「调用方自己知道成败」的场景，暂无此类调用点"
     ),
-    "record_megolm_session_key_read": (
-        "接收方取共享密钥的读路径（cache→DB→at-rest 解密，E-08 Step 3）在本仓**没有生产调用方**："
-        "share_session 只写入 megolm_session_keys + cache，MegolmSessionStorage::get_session_key "
-        "仅被 db_tests 调用。不能删指标（docker/deploy/prometheus/alerting-rules.yml 的 p95 告警与 "
-        "Grafana security-auth 面板都依赖它），也不能接到一个自身无调用方的函数上（纯文本门禁会假绿）。"
-        "待接收方解密路径接线后重跑 --update 让本行消失"
-    ),
     # 2026-10-23 删掉 4 条**孤儿**（键不在基线里 ⇒ 永远不会被下面的 `.get(name)` 命中）：
     #   * record_megolm_vodozemac_pickle_persist / _dual_write_promotion / _lazy_migration_batch
     #     —— 这三个方法在 `.rs` 里**根本不存在**（`grep -rn <name> --include='*.rs'` 零命中）。

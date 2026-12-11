@@ -1,6 +1,7 @@
 use crate::routes::context::E2eeRoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::RoomId;
+use crate::routes::AppState;
 use crate::routes::MatrixJson;
 use crate::routes::{validate_room_id, AuthenticatedUser};
 use axum::extract::{Json, State};
@@ -168,6 +169,9 @@ pub(crate) async fn get_room_key_count(
 /// See [`claim_room_keys`].
 pub(crate) async fn claim_room_keys(
     State(ctx): State<E2eeRoomContext>,
+    // 第二个 State：`megolm_service` 不在 `E2eeRoomContext` 里，而 context.rs 已顶到
+    // file_size 棘轮上限（934 行）—— 为加一个字段去拆那个文件不划算，直接取根 state。
+    State(state): State<AppState>,
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<Value>,
@@ -191,12 +195,43 @@ pub(crate) async fn claim_room_keys(
         .map(|key| (key.session_id.clone(), room_key_to_json(&key)))
         .collect::<serde_json::Map<_, _>>();
 
-    Ok(Json(json!({
+    // E2EE-KEY-01：backup 里没有的 session，若曾由服务端 `share_session` 共享给该用户，
+    // 就从服务端共享存档取回（cache → DB → at-rest 解封）。只处理**显式请求**的 session id：
+    // 未带 `session_ids` 时不猜测，避免一次把全房密钥倒出来。
+    let mut archived = serde_json::Map::new();
+    if let Some(session_ids) = requested_sessions.as_ref() {
+        for session_id in session_ids {
+            if one_time_keys.contains_key(session_id) {
+                continue;
+            }
+            let Some(session_key) =
+                state.services.e2ee.megolm_service.get_session_key_for_user(&auth_user.user_id, session_id).await?
+            else {
+                continue;
+            };
+            archived.insert(
+                session_id.clone(),
+                json!({
+                    "algorithm": "m.megolm.v1.aes-sha2",
+                    "room_id": room_id.to_string(),
+                    "session_id": session_id,
+                    "session_key": session_key,
+                }),
+            );
+        }
+    }
+
+    let mut response = json!({
         "failures": {},
         "one_time_keys": {
             room_id.to_string(): one_time_keys
         }
-    })))
+    });
+    // 只在真有命中时加字段：未命中时响应与旧版逐字节一致，响应快照不需要重录。
+    if !archived.is_empty() {
+        response["archived_room_keys"] = json!({ room_id.to_string(): archived });
+    }
+    Ok(Json(response))
 }
 
 /// See [`get_room_keys_version`].

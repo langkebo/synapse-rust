@@ -1621,3 +1621,37 @@ async fn test_msc4140_non_owner_returns_404() {
     )
     .await;
 }
+
+/// E2EE-KEY-01：接收方取回共享 Megolm session key（cache → DB → at-rest 解封）。
+///
+/// 正向：被 `share_session` 共享过的用户能读回同一把 key（第二次走 cache，内容一致）。
+/// 负向：未共享的用户读到 `None` —— 存档不提供跨用户探测。
+#[tokio::test]
+async fn test_shared_megolm_session_key_readable_only_by_recipient() {
+    let Some((app, services)) = setup_test_app_with_services().await else {
+        return;
+    };
+
+    let owner_username = format!("key_archive_owner_{}", rand::random::<u32>());
+    let recipient_username = format!("key_archive_recipient_{}", rand::random::<u32>());
+    let outsider_username = format!("key_archive_outsider_{}", rand::random::<u32>());
+    let (owner_token, owner_user_id) = register_user(&app, &owner_username).await;
+    let (_recipient_token, recipient_user_id) = register_user(&app, &recipient_username).await;
+    let (_outsider_token, outsider_user_id) = register_user(&app, &outsider_username).await;
+    let room_id = create_room(&app, &owner_token, "Key Archive Read").await;
+
+    let session = services.e2ee.megolm_service.create_session(&room_id, &owner_user_id).await.unwrap();
+    services.e2ee.megolm_service.share_session(&session.session_id, &[recipient_user_id.clone()]).await.unwrap();
+
+    // 第一次是 DB 命中（miss_db_hit）并回填 cache，第二次命中 cache —— 两者内容必须一致。
+    let first =
+        services.e2ee.megolm_service.get_session_key_for_user(&recipient_user_id, &session.session_id).await.unwrap();
+    assert!(first.is_some(), "recipient must read back the shared session key");
+    let second =
+        services.e2ee.megolm_service.get_session_key_for_user(&recipient_user_id, &session.session_id).await.unwrap();
+    assert_eq!(first, second, "cache hit must return the same unsealed key");
+
+    let outsider =
+        services.e2ee.megolm_service.get_session_key_for_user(&outsider_user_id, &session.session_id).await.unwrap();
+    assert!(outsider.is_none(), "a user the session was not shared with must get None");
+}
