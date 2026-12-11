@@ -466,7 +466,7 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   以等规模合成数据（≥100 万行）+ `pg_dump -Fc` / `pg_restore` 全量副本作为等效判据。
   完整可复跑步骤（副本校验、锁等待采样、验收、幂等重放、回滚 RTO、记录回填清单）见
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)。
-  当前状态：阶段 1 已按等效口径完成（见下条）；阶段 2 仅 40 行功能验证，等规模演练**未执行**。
+  当前状态：阶段 1、阶段 2 均已按等效口径完成（阶段 2 记录见下文「阶段 2 → 等规模演练记录」）。
 - **本地演练记录（2026-12-06，非 staging）**：按
   [`docs/runbook/STO34B_PARTITION_STAGING_DRILL.md`](../docs/runbook/STO34B_PARTITION_STAGING_DRILL.md)
   §1–§8 在本地 Docker PostgreSQL 16.15 上全流程复跑（**非 staging、非生产副本**）。
@@ -536,6 +536,18 @@ ENABLED_EXTENSIONS=voice-extended,friends ./deploy.sh
   `ON CONFLICT (event_id)` 在分区表上工作正常；④ 转换脚本二次执行只打印
   `events is not a plain table; nothing to do`；⑤ 转换后重放基线、以及存量**未转换**库
   直接重放基线均 exit=0 且不破坏数据（分区守卫生效）。
+- **等规模演练记录（2026-12-11，等效口径、非 staging）**：旧基线 `8ad14e1cf` 建库，灌入
+  5 万 rooms / 100 万 events / 100 万 `event_search`（触发器维护）/ 5 万 `state_groups` /
+  100 万 `event_to_state_groups` / 10 万 `state_group_state`（灌数 2232 s）。容器内
+  `pg_dump -Fc`（133.8 MB，5.75 s）→ `pg_restore`（32.85 s）到副本库，行数逐表一致。
+  转换 **35.66 s**：转换自身等待 `ACCESS EXCLUSIVE` **7.77 s**（8 s 长读事务），
+  转换期间读请求排队最长 **32.19 s**、队列峰值 11。转换后 16 分区、`ONLY events`=0、
+  各依赖表行数守恒；表+索引 1432 MB → **1200 MB**（堆 230 MB，索引 1202→970 MB，
+  368 个子索引 = 23×16）。验收脚本退出 0；二次执行只打印 `nothing to do`；重放 HEAD
+  基线 7.31 s、0 ERROR、仍为分区表。回滚：同一 dump 恢复 **RTO 34.35 s**
+  （重复测量 30.56–40.31 s），RPO=0，恢复后为普通表且行数守恒。
+  **结论**：等效口径通过；转换的 `ACCESS EXCLUSIVE` 会让读请求排队至 32 s，
+  必须在维护窗口执行。出现存量部署后需用生产副本重做并覆盖 runbook §9。
 
 ```bash
 export DATABASE_URL=postgresql://user:pass@host:port/db

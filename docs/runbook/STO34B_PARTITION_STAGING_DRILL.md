@@ -202,7 +202,7 @@ time pg_restore --no-owner -d "$PGURL_ROLLBACK" /tmp/sto34b_staging.dump
 | 日期 | 执行人 | 副本来源（dump 名 / 备份时间） | 行数 | 表+索引大小 | DDL 耗时 | 最大锁等待 | 验收 / 一致性 | 幂等+重放 | 回滚 RTO | 结论 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-06 | 本地代跑 | 无生产副本（未发布）：旧基线 `d55050ad2` 建库 + 100 万行合成数据，容器内 `pg_dump -Fc`（9.3 MB）/ `pg_restore` | 1,000,000（转换前后守恒） | 392 MB → 373 MB（堆 89 MB，索引 303→283 MB） | 21.86 s | 7.06 s（并发 8 s 长读持有 ACCESS SHARE） | `verify_room_memberships_partitioning.sql` 退出 0；16 分区、`ONLY` 计数 0、等值查询单分区 | 二次执行 `nothing to do`；重放基线 0 ERROR（约 42 s） | RTO 25.27 s，RPO 0 | 阶段 1 等效口径通过 |
-| — | — | 阶段 2（`events`）等规模演练 | — | — | — | — | 仅 40 行功能验证（2026-12-07） | 功能验证通过 | — | **未执行**；按本表等效口径补做 |
+| 2026-12-11 | 本地代跑 | 无生产副本（未发布）：旧基线 `8ad14e1cf` 建库 + 100 万 events / 100 万 event_search / 100 万 event_to_state_groups / 10 万 state_group_state / 5 万 state_groups；容器内 `pg_dump -Fc`（133.8 MB）/ `pg_restore` | 1,000,000（转换前后守恒） | 1432 MB → 1200 MB（堆 230 MB，索引 1202→970 MB；368 个子索引 = 23×16） | 35.66 s（含转换等待） | 转换自身等待 7.77 s；读请求排队最长 32.19 s、队列峰值 11 | 验收脚本退出 0；16 分区、`ONLY` 计数 0、event_search/event_to_state_groups/state_group_state 行数守恒 | 二次执行 notice=1（`nothing to do`）；重放 HEAD 基线 7.31 s、0 ERROR | RTO 34.35 s（重复测量 30.56–40.31 s），RPO 0 | 阶段 2 等效口径通过；转换需 `ACCESS EXCLUSIVE`，读请求排队可达 32 s，须在维护窗口执行 |
 
 回填两处：本表 + `migrations/README.md` 的「全量副本演练（§8.8）」条目。任何"大概差不多"
 都不算通过；不达标项必须写原因与后续动作（例如锁等待超限 → 改维护窗口/分批方案再演练）。
