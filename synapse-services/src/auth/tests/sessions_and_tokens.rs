@@ -64,6 +64,46 @@ async fn test_verify_user_credentials_no_password_hash_returns_forbidden() {
     assert_eq!(err.code, synapse_common::MatrixErrorCode::Forbidden);
 }
 
+/// SEC-04 回归：用户不存在时也必须跑一次等成本的 dummy Argon2 校验。
+///
+/// 修复前 `verify_user_credentials` 对不存在用户直接返回，耗时差可被用来
+/// 枚举账号。取 3 次中位数、阈值放宽到 1/4，只拦截「完全不做哈希」的回归。
+#[tokio::test]
+async fn test_verify_user_credentials_unknown_user_burns_hash_time() {
+    let h = super::test_harness::build_test_auth_service();
+    let hash = hash_password_with_params("right-password", 65536, 3, 1).unwrap();
+    h.user_store.seed_user(make_test_user("@alice:test", Some(&hash), false, false)).await;
+
+    async fn median_micros<F, Fut>(call: F) -> u128
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let mut samples = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            call().await;
+            samples.push(started.elapsed().as_micros());
+        }
+        samples.sort_unstable();
+        samples[1]
+    }
+
+    let wrong_password = median_micros(|| async {
+        let _ = h.service.verify_user_credentials("@alice:test", "wrong-password").await;
+    })
+    .await;
+    let unknown_user = median_micros(|| async {
+        let _ = h.service.verify_user_credentials("@nobody:test", "wrong-password").await;
+    })
+    .await;
+
+    assert!(
+        unknown_user * 4 >= wrong_password,
+        "unknown-user path ({unknown_user}µs) must not be much faster than wrong-password path ({wrong_password}µs)"
+    );
+}
+
 // ============================================================================
 // get_or_create_device_id (login.rs) — 密码登录的设备落地与归属校验
 //

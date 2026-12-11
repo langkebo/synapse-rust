@@ -421,7 +421,8 @@ async function refresh(base: string, refreshToken: string) {
 **UIA 语义（本仓实测行为）**
 
 - 不带 `auth.type` → **401**，体为 `{errcode: "M_UIA_REQUIRED", error: "...", flows, params, session}`
-  （`UiaService::get_password_change_flows()` 决定 `flows`）。
+  （`UiaService::get_password_change_flows()` 决定 `flows`：`m.login.password` 与
+  `m.login.email.identity` 两个单阶段流，后者对应下面的邮箱改密流程）。
 - `auth.type = m.login.password` 时校验 `auth.password`；`auth.identifier.user` /
   `auth.user` / `auth.user_id` 三种写法都接受，用于确定要改哪个账户。
 - `logout_devices`（顶层，默认 `true`）决定是否吊销其它设备。

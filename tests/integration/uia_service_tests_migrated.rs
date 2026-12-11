@@ -3,7 +3,7 @@ use std::sync::Arc;
 use synapse_rust::cache::{CacheConfig, CacheManager};
 use synapse_rust::common::config::SecurityConfig;
 use synapse_rust::common::metrics::MetricsCollector;
-use synapse_services::auth::{AuthService, CredentialAuth, TokenAuth};
+use synapse_services::auth::{AuthService, CredentialAuth};
 use synapse_services::uia_service::{UiaFlow, UiaService, UiaSession};
 
 fn create_service() -> UiaService {
@@ -34,28 +34,19 @@ fn create_auth_service(pool: &Arc<sqlx::PgPool>) -> Arc<AuthService> {
     Arc::new(AuthService::new(pool, cache, metrics, &security, "localhost"))
 }
 
-fn create_lazy_auth_service() -> Arc<AuthService> {
-    let pool = Arc::new(
-        sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgresql://synapse:synapse@localhost:5432/synapse_test")
-            .expect("lazy postgres pool should construct"),
-    );
-    create_auth_service(&pool)
-}
-
 #[test]
 fn test_get_default_flows() {
     let flows = UiaService::get_default_flows();
-    assert_eq!(flows.len(), 2);
+    assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
-    assert_eq!(flows[1].stages, vec!["m.login.token"]);
 }
 
 #[test]
 fn test_get_password_change_flows() {
     let flows = UiaService::get_password_change_flows();
-    assert_eq!(flows.len(), 1);
+    assert_eq!(flows.len(), 2);
     assert_eq!(flows[0].stages, vec!["m.login.password"]);
+    assert_eq!(flows[1].stages, vec!["m.login.email.identity"]);
 }
 
 #[test]
@@ -137,11 +128,11 @@ fn test_is_session_complete_multiple_flows_one_complete() {
     let session = UiaSession {
         session_id: "test-session".to_string(),
         user_id: "@user:localhost".to_string(),
-        completed: vec!["m.login.token".to_string()],
+        completed: vec!["m.login.email.identity".to_string()],
         created_ts: 1000,
         flows: vec![
             UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ],
     };
     assert!(service.is_session_complete(&session));
@@ -156,7 +147,7 @@ fn test_is_session_complete_multiple_flows_none_complete() {
         completed: vec!["m.login.password".to_string()],
         created_ts: 1000,
         flows: vec![
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
             UiaFlow { stages: vec!["m.login.password".to_string(), "m.login.email.identity".to_string()] },
         ],
     };
@@ -186,7 +177,7 @@ fn test_build_uia_response_structure() {
         created_ts: 1000,
         flows: vec![
             UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ],
     };
     let response = service.build_uia_response(&session, "M_UIA_REQUIRED", "Authentication required");
@@ -198,74 +189,7 @@ fn test_build_uia_response_structure() {
     let flows = response["flows"].as_array().unwrap();
     assert_eq!(flows.len(), 2);
     assert_eq!(flows[0]["stages"], serde_json::json!(["m.login.password"]));
-    assert_eq!(flows[1]["stages"], serde_json::json!(["m.login.token"]));
-}
-
-#[tokio::test]
-async fn test_verify_token_stage_missing_token() {
-    use synapse_services::auth::TokenAuth;
-    let service = create_service();
-    let auth_service = create_lazy_auth_service();
-    let token_auth: Arc<dyn TokenAuth> = auth_service;
-    let auth = serde_json::json!({
-        "txn_id": "txn123"
-    });
-    let result = service.verify_token_stage(&auth, "@user:localhost", &token_auth).await;
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        e if e.is_bad_request() && e.internal_message().contains("Token required") => {}
-        _ => panic!("Expected BadRequest error"),
-    }
-}
-
-#[tokio::test]
-async fn test_verify_token_stage_missing_txn_id() {
-    let service = create_service();
-    let auth_service = create_lazy_auth_service();
-    let token_auth: Arc<dyn TokenAuth> = auth_service;
-    let auth = serde_json::json!({
-        "token": "sometoken"
-    });
-    let result = service.verify_token_stage(&auth, "@user:localhost", &token_auth).await;
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        e if e.is_bad_request() && e.internal_message().contains("Transaction ID required") => {}
-        _ => panic!("Expected BadRequest error"),
-    }
-}
-
-#[tokio::test]
-async fn test_verify_token_stage_empty_txn_id() {
-    let service = create_service();
-    let auth_service = create_lazy_auth_service();
-    let token_auth: Arc<dyn TokenAuth> = auth_service;
-    let auth = serde_json::json!({
-        "token": "sometoken",
-        "txn_id": ""
-    });
-    let result = service.verify_token_stage(&auth, "@user:localhost", &token_auth).await;
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        e if e.is_bad_request() && e.internal_message().contains("Transaction ID required") => {}
-        _ => panic!("Expected BadRequest error"),
-    }
-}
-
-#[tokio::test]
-async fn test_verify_token_stage_non_string_token_is_rejected() {
-    let service = create_service();
-    let auth_service = create_lazy_auth_service();
-    let token_auth: Arc<dyn TokenAuth> = auth_service;
-    let auth = serde_json::json!({
-        "token": 12345,
-        "txn_id": "txn123"
-    });
-    let result = service.verify_token_stage(&auth, "@user:localhost", &token_auth).await;
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        e if e.is_bad_request() && e.internal_message().contains("Token required") => {}
-        _ => panic!("Expected BadRequest error"),
-    }
+    assert_eq!(flows[1]["stages"], serde_json::json!(["m.login.email.identity"]));
 }
 
 #[test]
@@ -539,17 +463,17 @@ async fn test_validate_auth_multiple_flows_alternate_path() {
     let service = create_service();
     let flows = vec![
         UiaFlow { stages: vec!["m.login.password".to_string()] },
-        UiaFlow { stages: vec!["m.login.token".to_string()] },
+        UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
     ];
     let session = service.create_session("@user:localhost", flows.clone()).await;
     let auth = serde_json::json!({
-        "type": "m.login.token",
+        "type": "m.login.email.identity",
         "session": session.session_id
     });
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_ok());
     let auth_result = result.unwrap();
-    assert!(auth_result.completed.contains(&"m.login.token".to_string()));
+    assert!(auth_result.completed.contains(&"m.login.email.identity".to_string()));
 }
 
 #[tokio::test]

@@ -91,23 +91,33 @@ impl UiaService {
 
     /// UIA flows offered when no more specific flow set applies.
     ///
-    /// `m.login.email.identity` / `m.login.msisdn` are deliberately absent.
-    /// A threepid UIA stage is only safe when the submitted `sid` is proven to
-    /// belong to a validated, unexpired session for this account, and the
-    /// threepid store exposes no such lookup without the email token. Offering
-    /// the stage would therefore let any access token complete UIA without a
-    /// password. Password (and login token where applicable) are the only
-    /// proof-of-possession stages this server can actually verify.
+    /// Only `m.login.password` is offered:
+    ///
+    /// - `m.login.token` is absent because the UIA path has no way to redeem a
+    ///   one-time login token (consuming it here would also break the login it
+    ///   was minted for). Checking it with `validate_token` would instead treat
+    ///   a long-lived access token as proof of possession.
+    /// - `m.login.email.identity` / `m.login.msisdn` are absent because these
+    ///   generic flows have no `sid` lookup: without proving the submitted
+    ///   session belongs to this account, any access token could complete UIA
+    ///   without a password. Password changes opt into the email stage
+    ///   explicitly — see [`Self::get_password_change_flows`].
     pub fn get_default_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
-        ]
+        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
     }
 
-    /// Password-only flows for password changes.
+    /// Flows for password changes.
+    ///
+    /// Unlike [`Self::get_default_flows`], this set also advertises
+    /// `m.login.email.identity`: `change_password_uia` verifies the submitted
+    /// `sid` / `client_secret` against the email-verification store
+    /// (`claim_used_token`) before touching the password, so the stage proves
+    /// control of the address instead of being a token-shaped bypass.
     pub fn get_password_change_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        vec![
+            UiaFlow { stages: vec!["m.login.password".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
+        ]
     }
 
     /// Password-only flows for device deletion.
@@ -403,51 +413,6 @@ impl UiaService {
         }
     }
 
-    /// Verify `m.login.token` UIA stage.
-    ///
-    /// Validates that the token is present and that the transaction ID is
-    /// provided. Full token verification against stored login tokens is
-    /// performed when a token storage reference is available.
-    pub async fn verify_token_stage(
-        &self,
-        auth: &Value,
-        user_id: &str,
-        token_auth: &Arc<dyn crate::auth::TokenAuth>,
-    ) -> Result<(), ApiError> {
-        let token = auth
-            .get("token")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ApiError::bad_request("Token required for m.login.token".to_string()))?;
-
-        let txn_id = auth.get("txn_id").and_then(|v| v.as_str()).unwrap_or("");
-
-        if txn_id.is_empty() {
-            return Err(ApiError::bad_request("Transaction ID required".to_string()));
-        }
-
-        // Verify the token is valid and belongs to the user.
-        // In the UIA context, the token is typically a login token issued
-        // during the m.login.token registration/login flow.
-        match token_auth.validate_token(token).await {
-            Ok((token_user_id, _, _, _, _, _)) => {
-                if token_user_id != user_id {
-                    return Err(ApiError::forbidden("Token belongs to a different user".to_string()));
-                }
-            }
-            Err(_) => {
-                return Err(ApiError::forbidden("Invalid or expired token".to_string()));
-            }
-        }
-
-        tracing::info!(
-            target: "uia",
-            user_id = user_id,
-            "m.login.token stage accepted"
-        );
-
-        Ok(())
-    }
-
     /// See [`cleanup_expired_sessions`].
     pub fn cleanup_expired_sessions(&self) -> Result<(), ServiceError> {
         Ok(())
@@ -458,7 +423,7 @@ impl UiaService {
     /// This consolidates the common pattern shared by UIA-protected endpoints:
     /// 1. If no `auth` field → create session, return 401 with M_UIA_REQUIRED
     /// 2. Call `validate_auth` → if error, return 401 with UIA response
-    /// 3. Dispatch to `verify_password_stage` / `verify_token_stage` based on auth_type
+    /// 3. Dispatch to `verify_password_stage` based on auth_type
     /// 4. Return `Ok(())` if all verification passes
     ///
     /// Returns `Err(Value)` with the JSON body for a 401 response on auth failure.
@@ -467,7 +432,6 @@ impl UiaService {
         auth: Option<&Value>,
         user_id: &str,
         flows: Vec<UiaFlow>,
-        token_auth: &Arc<dyn crate::auth::TokenAuth>,
         credential_auth: &Arc<dyn crate::auth::CredentialAuth>,
     ) -> Result<(), Value> {
         let auth_val = match auth {
@@ -490,12 +454,6 @@ impl UiaService {
         match auth_type {
             "m.login.password" => {
                 if let Err(e) = self.verify_password_stage(auth_val, user_id, credential_auth).await {
-                    let session = self.create_session(user_id, flows).await;
-                    return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));
-                }
-            }
-            "m.login.token" => {
-                if let Err(e) = self.verify_token_stage(auth_val, user_id, token_auth).await {
                     let session = self.create_session(user_id, flows).await;
                     return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));
                 }

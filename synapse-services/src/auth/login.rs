@@ -127,7 +127,14 @@ impl AuthService {
         use std::sync::OnceLock;
         static DUMMY: OnceLock<String> = OnceLock::new();
         DUMMY
-            .get_or_init(|| hash_password_with_params("no-such-user", 65536, 3, 1).expect("argon2 dummy hash"))
+            .get_or_init(|| {
+                // SEC-04: 成本参数取全局 `Argon2Config`（由 `security.argon2_*`
+                // 初始化），这样 dummy 校验的耗时与真实口令哈希一致；固定常量
+                // 会在运维调低/调高成本后重新出现可测的时间差。
+                let config = synapse_common::argon2_config::Argon2Config::get_global();
+                hash_password_with_params("no-such-user", config.m_cost, config.t_cost, config.p_cost)
+                    .expect("argon2 dummy hash")
+            })
             .as_str()
     }
 
@@ -287,6 +294,14 @@ impl AuthService {
     /// Verify a user's password without creating a new session or device.
     /// This is intended for UIA (User-Interactive Authentication) flows where
     /// password verification is needed without the side effects of `login()`.
+    ///
+    /// 校验账号口令，供 UIA（`m.login.password` 阶段）等「用会话换口令」的
+    /// 路径使用。
+    ///
+    /// SEC-04：用户不存在 / 停用 / 无口令时同样要跑一次等成本的 Argon2 校验。
+    /// 否则这两类失败会比「口令错」快一个数量级，足以用来枚举账号。dummy hash
+    /// 与 `login_internal` 共用 [`Self::dummy_password_hash`]（`OnceLock` 缓存，
+    /// 成本参数取全局 `Argon2Config`），因此不会在每次请求里现场算 hash。
     pub async fn verify_user_credentials(&self, user_id: &str, password: &str) -> ApiResult<()> {
         let user_opt = self
             .user_storage
@@ -294,20 +309,18 @@ impl AuthService {
             .await
             .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
 
-        let user = user_opt.ok_or_else(ApiError::invalid_credentials)?;
-
-        if user.is_deactivated {
-            return Err(ApiError::invalid_credentials());
-        }
-
-        let password_hash = user.password_hash.ok_or_else(ApiError::invalid_credentials)?;
+        let password_hash = match user_opt.as_ref() {
+            Some(user) if !user.is_deactivated => user.password_hash.clone(),
+            _ => None,
+        };
+        let password_hash = password_hash.unwrap_or_else(|| Self::dummy_password_hash().to_string());
 
         let password_ok = self.verify_user_password(password, &password_hash).await?;
 
-        if !password_ok {
-            return Err(ApiError::invalid_credentials());
+        // 口令错误与账号不存在/停用/无口令统一返回同一错误，避免区分二者。
+        match user_opt {
+            Some(user) if !user.is_deactivated && user.password_hash.is_some() && password_ok => Ok(()),
+            _ => Err(ApiError::invalid_credentials()),
         }
-
-        Ok(())
     }
 }

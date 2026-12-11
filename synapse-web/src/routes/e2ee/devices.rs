@@ -266,13 +266,7 @@ pub(crate) async fn upload_device_signing(
     // per Matrix spec: POST /_matrix/client/v3/keys/device_signing/upload requires UIA
     if let Err(uia_response) = ctx
         .account_identity_service
-        .require_cross_signing_uia(
-            &ctx.uia_service,
-            body.auth.as_ref(),
-            &auth_user.user_id,
-            &ctx.token_auth,
-            &ctx.credential_auth,
-        )
+        .require_cross_signing_uia(&ctx.uia_service, body.auth.as_ref(), &auth_user.user_id, &ctx.credential_auth)
         .await
     {
         return Ok((StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());

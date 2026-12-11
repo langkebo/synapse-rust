@@ -315,13 +315,7 @@ pub(crate) async fn get_login_token(
 ) -> Result<Response, ApiError> {
     if let Err(uia_response) = ctx
         .account_identity_service
-        .require_login_token_uia(
-            &ctx.uia_service,
-            body.get("auth"),
-            &auth_user.user_id,
-            &ctx.token_auth,
-            &ctx.credential_auth,
-        )
+        .require_login_token_uia(&ctx.uia_service, body.get("auth"), &auth_user.user_id, &ctx.credential_auth)
         .await
     {
         return Ok((StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());

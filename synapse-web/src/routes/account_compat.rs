@@ -529,7 +529,7 @@ pub(crate) async fn change_password_uia(
                 Json(ctx.uia_service.build_uia_response(
                     &session,
                     "M_UIA_REQUIRED",
-                    "m.login.password authentication required",
+                    "User-Interactive Authentication required",
                 )),
             )
                 .into_response())
@@ -605,13 +605,7 @@ pub(crate) async fn deactivate_account(
     let auth = body.auth.as_ref();
     if let Err(uia_response) = ctx
         .account_identity_service
-        .require_deactivate_account_uia(
-            &ctx.uia_service,
-            auth,
-            &auth_user.user_id,
-            &ctx.token_auth,
-            &ctx.credential_auth,
-        )
+        .require_deactivate_account_uia(&ctx.uia_service, auth, &auth_user.user_id, &ctx.credential_auth)
         .await
     {
         return Ok((StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
@@ -710,7 +704,7 @@ pub(crate) async fn add_threepid(
     // verification session.
     if let Err(uia_response) = ctx
         .account_identity_service
-        .require_add_threepid_uia(&ctx.uia_service, body.auth.as_ref(), user_id, &ctx.token_auth, &ctx.credential_auth)
+        .require_add_threepid_uia(&ctx.uia_service, body.auth.as_ref(), user_id, &ctx.credential_auth)
         .await
     {
         return Ok((StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());

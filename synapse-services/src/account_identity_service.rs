@@ -1,5 +1,5 @@
 use crate::account::UserService;
-use crate::auth::{CredentialAuth, TokenAuth};
+use crate::auth::CredentialAuth;
 use crate::uia_service::UiaService;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -219,12 +219,9 @@ impl AccountIdentityService {
         uia_service: &UiaService,
         auth: Option<&Value>,
         user_id: &str,
-        token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service
-            .require_uia(auth, user_id, UiaService::get_deactivate_account_flows(), token_auth, credential_auth)
-            .await
+        uia_service.require_uia(auth, user_id, UiaService::get_deactivate_account_flows(), credential_auth).await
     }
 
     /// UIA gate for `POST /_matrix/client/v1/login/get_token` (MSC3882).
@@ -233,10 +230,9 @@ impl AccountIdentityService {
         uia_service: &UiaService,
         auth: Option<&Value>,
         user_id: &str,
-        token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service.require_uia(auth, user_id, UiaService::get_login_token_flows(), token_auth, credential_auth).await
+        uia_service.require_uia(auth, user_id, UiaService::get_login_token_flows(), credential_auth).await
     }
 
     /// See [`require_cross_signing_uia`].
@@ -245,10 +241,9 @@ impl AccountIdentityService {
         uia_service: &UiaService,
         auth: Option<&Value>,
         user_id: &str,
-        token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service.require_uia(auth, user_id, UiaService::get_cross_signing_flows(), token_auth, credential_auth).await
+        uia_service.require_uia(auth, user_id, UiaService::get_cross_signing_flows(), credential_auth).await
     }
 
     /// UIA gate for the 3PID mounts (`POST /account/3pid`,
@@ -258,10 +253,9 @@ impl AccountIdentityService {
         uia_service: &UiaService,
         auth: Option<&Value>,
         user_id: &str,
-        token_auth: &Arc<dyn TokenAuth>,
         credential_auth: &Arc<dyn CredentialAuth>,
     ) -> Result<(), Value> {
-        uia_service.require_uia(auth, user_id, UiaService::get_add_threepid_flows(), token_auth, credential_auth).await
+        uia_service.require_uia(auth, user_id, UiaService::get_add_threepid_flows(), credential_auth).await
     }
 
     /// See [`get_user_threepids`].

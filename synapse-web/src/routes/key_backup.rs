@@ -42,7 +42,6 @@ async fn require_key_backup_uia(ctx: &E2eeRoomContext, auth: Option<&Value>, use
             auth,
             user_id,
             synapse_services::uia_service::UiaService::get_default_flows(),
-            &ctx.token_auth,
             &ctx.credential_auth,
         )
         .await

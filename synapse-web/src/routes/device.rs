@@ -112,13 +112,6 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
                         return Some(uia_challenge(ctx, &session, "M_FORBIDDEN", &e.to_string()));
                     }
                 }
-                "m.login.token" => {
-                    if let Err(e) =
-                        ctx.uia_service.verify_token_stage(auth_val, &auth_user.user_id, &ctx.token_auth).await
-                    {
-                        return Some(uia_challenge(ctx, &session, "M_FORBIDDEN", &e.to_string()));
-                    }
-                }
                 _ => {
                     return Some(uia_challenge(
                         ctx,

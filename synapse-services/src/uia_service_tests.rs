@@ -2,22 +2,17 @@ use super::*;
 use synapse_cache::CacheConfig;
 
 #[test]
-fn test_get_default_flows_includes_password() {
+fn test_get_default_flows_is_password_only() {
     let flows = UiaService::get_default_flows();
-    assert!(flows.iter().any(|f| f.stages.contains(&"m.login.password".to_string())));
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0].stages, vec!["m.login.password".to_string()]);
 }
 
 #[test]
-fn test_get_default_flows_includes_token() {
-    let flows = UiaService::get_default_flows();
-    assert!(flows.iter().any(|f| f.stages.contains(&"m.login.token".to_string())));
-}
-
-#[test]
-fn test_get_password_change_flows() {
+fn test_get_password_change_flows_offers_password_and_email() {
     let flows = UiaService::get_password_change_flows();
-    assert!(flows.iter().any(|f| f.stages.contains(&"m.login.password".to_string())));
-    assert!(!flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
+    assert!(flows.iter().any(|f| f.stages == vec!["m.login.password".to_string()]));
+    assert!(flows.iter().any(|f| f.stages == vec!["m.login.email.identity".to_string()]));
 }
 
 #[test]
@@ -39,25 +34,30 @@ fn test_get_add_threepid_flows() {
     assert!(!flows.iter().any(|f| f.stages.contains(&"m.login.email.identity".to_string())));
 }
 
+/// 除改密外，任何 flow 集合都不得通告 threepid stage：这些入口没有 `sid`
+/// 归属校验，通告等于让任意 access token 免口令通过 UIA。
+/// 改密是唯一例外 —— `change_password_uia` 会用 `claim_used_token` 校验
+/// `sid` 并要求 `client_secret` 匹配，见 [`UiaService::get_password_change_flows`]。
 #[test]
 fn uia_flows_never_offer_unverifiable_threepid_stages() {
-    let all_flows = [
+    let password_only_flows = [
         UiaService::get_default_flows(),
-        UiaService::get_password_change_flows(),
         UiaService::get_delete_device_flows(),
         UiaService::get_deactivate_account_flows(),
         UiaService::get_login_token_flows(),
         UiaService::get_add_threepid_flows(),
         UiaService::get_cross_signing_flows(),
     ];
-    for flows in all_flows {
+    for flows in password_only_flows {
         for stage in flows.iter().flat_map(|flow| flow.stages.iter()) {
-            assert!(
-                stage == "m.login.password" || stage == "m.login.token",
-                "unverifiable UIA stage advertised: {stage}"
-            );
+            assert_eq!(stage, "m.login.password", "unverifiable UIA stage advertised: {stage}");
         }
     }
+
+    let password_change_stages: Vec<String> =
+        UiaService::get_password_change_flows().iter().flat_map(|flow| flow.stages.iter().cloned()).collect();
+    assert!(password_change_stages.contains(&"m.login.email.identity".to_string()));
+    assert!(!password_change_stages.contains(&"m.login.token".to_string()));
 }
 
 #[test]
@@ -113,15 +113,15 @@ fn test_is_session_complete_alternative_flow() {
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let service = UiaService::new(cache, 3600);
 
-    // Two alternative flows: password OR token
+    // Two alternative flows: password OR email identity
     let session = UiaSession {
         session_id: "test_session".to_string(),
         user_id: "@user:server".to_string(),
-        completed: vec!["m.login.token".to_string()],
+        completed: vec!["m.login.email.identity".to_string()],
         created_ts: 0,
         flows: vec![
             UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ],
     };
 
@@ -156,7 +156,7 @@ fn test_build_uia_response() {
         created_ts: 0,
         flows: vec![
             UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.token".to_string()] },
+            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ],
     };
 
