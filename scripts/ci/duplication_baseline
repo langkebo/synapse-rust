@@ -4,4 +4,4 @@
 #       显式 --max-lines 100000 --max-size 10mb（扫描 100% 源码，不跳过大文件），
 #       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。
 RUST_PERCENTAGE=5.30
-# 复核上下文（不参与判据）：clones=2184 duplicated_lines=22474
+# 复核上下文（不参与判据）：clones=2184 duplicated_lines=22473
