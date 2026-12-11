@@ -964,18 +964,9 @@ impl SamlService {
     }
 }
 
-/// The `SamlIdpManager` struct.
-pub struct SamlIdpManager {
-    storage: Arc<synapse_storage::saml::SamlStorage>,
-}
-
-impl SamlIdpManager {
-    /// See [`new`].
-    pub fn new(storage: Arc<synapse_storage::saml::SamlStorage>) -> Self {
-        Self { storage }
-    }
-}
-
+/// The `SamlIdpManager` struct was a thin wrapper around the unrouted IdP CRUD
+/// methods; those were removed in the P3-1 dead-code batch, leaving the manager
+/// with no readers. The struct is gone with them.
 fn pem_to_rsa_private_key(pem: &str) -> Result<Vec<u8>, ServiceError> {
     let der = pem.lines().filter(|line| !line.starts_with("-----")).fold(String::new(), |mut acc, line| {
         acc.push_str(line.trim());

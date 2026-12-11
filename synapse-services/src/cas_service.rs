@@ -4,7 +4,7 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 use synapse_storage::cas::{
-    CasProxyGrantingTicket, CasProxyTicket, CasSloSession, CasStoreApi, CasTicket, CasUserAttribute, CreatePgtRequest,
+    CasProxyGrantingTicket, CasProxyTicket, CasStoreApi, CasTicket, CasUserAttribute, CreatePgtRequest,
     CreateProxyTicketRequest, CreateTicketRequest,
 };
 pub use synapse_storage::cas::{CasRegisteredService, RegisterServiceRequest};

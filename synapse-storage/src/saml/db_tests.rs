@@ -725,129 +725,6 @@ async fn test_create_identity_provider_with_all_fields() {
 }
 
 #[tokio::test]
-async fn test_get_identity_provider_found_and_not_found() {
-    let (_isolated, pool) = test_pool().await;
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let entity_id = format!("https://idp-get-{suffix}.example.com");
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-
-    let storage = SamlStorage::new(&pool);
-    let req = CreateSamlIdentityProviderRequest {
-        entity_id: entity_id.clone(),
-        display_name: None,
-        description: None,
-        metadata_url: None,
-        metadata_xml: None,
-        enabled: None,
-        priority: None,
-        attribute_mapping: None,
-    };
-    storage.create_identity_provider(req).await.expect("create should succeed");
-
-    // Found
-    let found =
-        storage.get_identity_provider(&entity_id).await.expect("query should succeed").expect("idp should be found");
-    assert_eq!(found.entity_id, entity_id);
-
-    // Not found
-    let not_found = storage
-        .get_identity_provider(&format!("https://nonexistent-{suffix}.example.com"))
-        .await
-        .expect("query should succeed");
-    assert!(not_found.is_none());
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-}
-
-#[tokio::test]
-async fn test_get_all_identity_providers() {
-    let (_isolated, pool) = test_pool().await;
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let entity_a = format!("https://idp-all-a-{suffix}.example.com");
-    let entity_b = format!("https://idp-all-b-{suffix}.example.com");
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-
-    let storage = SamlStorage::new(&pool);
-
-    // Create two IdPs with different priorities
-    for (entity, prio) in [(&entity_a, 200), (&entity_b, 100)] {
-        let req = CreateSamlIdentityProviderRequest {
-            entity_id: entity.clone(),
-            display_name: None,
-            description: None,
-            metadata_url: None,
-            metadata_xml: None,
-            enabled: None,
-            priority: Some(prio),
-            attribute_mapping: None,
-        };
-        storage.create_identity_provider(req).await.expect("create should succeed");
-    }
-
-    let all = storage.get_all_identity_providers().await.expect("query should succeed");
-    assert!(all.len() >= 2, "should return at least 2 IdPs");
-
-    // Should be ordered by priority ASC (entity_b has priority 100, entity_a has 200)
-    let positions: Vec<&str> = all.iter().map(|p| p.entity_id.as_str()).collect();
-    let pos_b = positions.iter().position(|&e| e == entity_b.as_str());
-    let pos_a = positions.iter().position(|&e| e == entity_a.as_str());
-    assert!(pos_b.is_some() && pos_a.is_some());
-    assert!(pos_b.unwrap() < pos_a.unwrap(), "lower priority should come first");
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-}
-
-#[tokio::test]
-async fn test_get_enabled_identity_providers() {
-    let (_isolated, pool) = test_pool().await;
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let entity_enabled = format!("https://idp-on-{suffix}.example.com");
-    let entity_disabled = format!("https://idp-off-{suffix}.example.com");
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-
-    let storage = SamlStorage::new(&pool);
-
-    // Create enabled IdP
-    let req_on = CreateSamlIdentityProviderRequest {
-        entity_id: entity_enabled.clone(),
-        display_name: None,
-        description: None,
-        metadata_url: None,
-        metadata_xml: None,
-        enabled: Some(true),
-        priority: Some(10),
-        attribute_mapping: None,
-    };
-    storage.create_identity_provider(req_on).await.expect("create enabled should succeed");
-
-    // Create disabled IdP
-    let req_off = CreateSamlIdentityProviderRequest {
-        entity_id: entity_disabled.clone(),
-        display_name: None,
-        description: None,
-        metadata_url: None,
-        metadata_xml: None,
-        enabled: Some(false),
-        priority: Some(20),
-        attribute_mapping: None,
-    };
-    storage.create_identity_provider(req_off).await.expect("create disabled should succeed");
-
-    let enabled = storage.get_enabled_identity_providers().await.expect("query should succeed");
-
-    // Only enabled IdPs should be returned
-    let has_enabled = enabled.iter().any(|p| p.entity_id == entity_enabled);
-    let has_disabled = enabled.iter().any(|p| p.entity_id == entity_disabled);
-    assert!(has_enabled, "enabled IdP should be in results");
-    assert!(!has_disabled, "disabled IdP should NOT be in results");
-
-    cleanup_saml_test_data(&pool, &suffix).await;
-}
-
-#[tokio::test]
 async fn test_update_idp_metadata() {
     let (_isolated, pool) = test_pool().await;
     let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -874,11 +751,18 @@ async fn test_update_idp_metadata() {
         .await
         .expect("update_idp_metadata should succeed");
 
-    let updated =
-        storage.get_identity_provider(&entity_id).await.expect("query should succeed").expect("idp should exist");
+    // `get_identity_provider` 已随 P3-1 死代码清理删除；这里直接读回列以保留对
+    // `update_idp_metadata` 的覆盖。
+    let (metadata_xml, last_metadata_refresh_at) = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
+        "SELECT metadata_xml, last_metadata_refresh_at FROM saml_identity_providers WHERE entity_id = $1",
+    )
+    .bind(&entity_id)
+    .fetch_one(&*pool)
+    .await
+    .expect("query should succeed");
 
-    assert_eq!(updated.metadata_xml.as_deref(), Some("<xml>updated metadata</xml>"), "metadata_xml should be updated");
-    assert!(updated.last_metadata_refresh_ts.is_some(), "last_metadata_refresh_ts should be set");
+    assert_eq!(metadata_xml.as_deref(), Some("<xml>updated metadata</xml>"), "metadata_xml should be updated");
+    assert!(last_metadata_refresh_at.is_some(), "last_metadata_refresh_at should be set");
 
     cleanup_saml_test_data(&pool, &suffix).await;
 }
