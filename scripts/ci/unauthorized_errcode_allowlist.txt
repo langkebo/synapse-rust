@@ -41,7 +41,8 @@ synapse-web/src/routes/oidc/sso.rs	oidc	SSO login flow: the caller has no Matrix
 synapse-services/src/error.rs	oidc	ServiceError::OidcVerificationFailed -> ApiError: the credential is an id_token, not an access token
 synapse-services/src/oidc_service.rs	oidc	OIDC id_token validation: credential is the id_token
 synapse-services/src/oidc_session_service.rs	oidc	OIDC authorization session state/expiry: the state handle is the credential
-synapse-services/src/builtin_oidc_provider.rs	oidc	builtin OIDC provider (client auth / token endpoint): no Matrix access token exists here
+synapse-services/src/builtin_oidc_provider/grants.rs	oidc	builtin OIDC provider (client auth / token endpoint): no Matrix access token exists here
+synapse-services/src/builtin_oidc_provider/jwt.rs	oidc	builtin OIDC provider access-token verification surface: the JWT itself is the credential, not a Matrix access token
 synapse-services/src/saml_service.rs	oidc	SAML assertion / SLO credentials: SSO flow, no Matrix access token yet
 synapse-services/src/auth/mas_validator.rs	oidc	MSC3861 MAS token introspection: the MAS/OIDC token is the credential
 synapse-services/src/external_service_integration.rs	other	outbound webhook credential (shared secret), not a Matrix access token
