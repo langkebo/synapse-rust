@@ -554,19 +554,15 @@ impl RoomService {
             .ok_or_else(|| ApiError::internal("Room upgrade did not return replacement room"))?
             .to_string();
 
-        // BUS-10: auto-join the upgrading user *before* tombstoning the old room.
-        // The old code logged the failure and still tombstoned, leaving the
-        // upgrade half-done (old room closed, creator not in the replacement).
-        // Failing here leaves the old room usable and the request retryable.
+        // BUS-10: join the upgrading user *before* tombstoning, so a failure here
+        // leaves the old room usable and the request retryable.
         self.membership.join_room(&new_room_id, user_id).await.map_err(|e| {
             ApiError::internal_with_cause("Failed to auto-join the upgrading user to the replacement room", e)
         })?;
 
-        // BUS-10: move the old room's local aliases onto the replacement. The
-        // copied `m.room.canonical_alias` state alone left the alias table
-        // pointing at the tombstoned room, so `#room:server` resolved to a dead
-        // room. Best-effort per alias with rollback, so one clash does not abort
-        // the whole upgrade.
+        // BUS-10: move the old room's aliases onto the replacement — the copied
+        // `m.room.canonical_alias` state alone left `#room:server` resolving to a
+        // dead room. Best-effort per alias, so one clash cannot abort the upgrade.
         self.migrate_room_aliases(old_room_id, &new_room_id, user_id).await;
 
         let tombstone = self
@@ -585,8 +581,13 @@ impl RoomService {
                 None,
             )
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to create tombstone event", e))?;
-        let tombstone_event_id = tombstone.event_id;
+            .map_err(|e| ApiError::internal_with_cause("Failed to create tombstone event", e));
+        if tombstone.is_err() {
+            // PRF-08: the aliases already moved; put them back so a failed tombstone
+            // cannot leave `#alias` on the replacement while the old room stays live.
+            self.migrate_room_aliases(&new_room_id, old_room_id, user_id).await;
+        }
+        let tombstone_event_id = tombstone?.event_id;
 
         ::tracing::info!(
             old_room_id = %old_room_id,
@@ -607,9 +608,8 @@ impl RoomService {
             }
         }
 
-        // Phase 2: Invite local users concurrently, with the same bounded
-        // concurrency as the federation path below. MembershipService is
-        // Arc-based (Clone), so cloning is cheap, safe and shares no mutable state.
+        // Phase 2: invite local users concurrently, bounded like the federation
+        // phase below. MembershipService is Arc-based, so cloning is cheap.
         const INVITE_CONCURRENCY: usize = 16;
         let membership = self.membership.clone();
         let new_room_id = new_room_id.clone();

@@ -1098,6 +1098,41 @@ async fn test_upgrade_room_invites_all_former_local_members() {
     }
 }
 
+/// PRF-08: `upgrade_room` must carry the old room's **local aliases** onto the
+/// replacement. This is also the invariant the tombstone-failure rollback in
+/// `upgrade_room` relies on: rolling back is the same "list the room's aliases,
+/// move them" pass in the opposite direction, and the replacement starts with no
+/// alias rows of its own (`create_room` copies `m.room.canonical_alias` state
+/// only), so the reverse pass can only touch aliases this upgrade moved.
+#[tokio::test]
+async fn test_upgrade_room_moves_local_aliases_to_replacement() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let alice_id = format!("@alice_{id}:localhost");
+    let alice_name = format!("alice_{id}");
+    create_test_user(&pool, &alice_id, &alice_name).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service(&pool, cache.clone());
+
+    let config = CreateRoomConfig { room_version: Some("12".to_string()), ..Default::default() };
+    let room_val = room_service.lifecycle.create_room(&alice_id, config).await.unwrap();
+    let old_room_id = room_val["room_id"].as_str().unwrap().to_string();
+
+    let storage = RoomStorage::new(&pool);
+    let alias = format!("#upgrade-alias-{id}:localhost");
+    storage.set_room_alias(&old_room_id, &alias, &alice_id).await.expect("set_room_alias should succeed");
+
+    let new_room_id =
+        room_service.upgrade_room(&old_room_id, "12", &alice_id, &[]).await.expect("upgrade_room should succeed");
+
+    let old_aliases = storage.get_room_aliases(&old_room_id).await.expect("listing the old room's aliases");
+    assert!(old_aliases.is_empty(), "old room must not keep its aliases after the upgrade, got {old_aliases:?}");
+    let new_aliases = storage.get_room_aliases(&new_room_id).await.expect("listing the replacement's aliases");
+    assert_eq!(new_aliases, vec![alias], "the replacement room must own the old room's alias");
+}
+
 /// Regression test for P1-1 (`D-100` deleted the old `copy_room_state` and
 /// nothing replaced it): the replacement room must inherit the old room's
 /// user-visible state. Pre-fix every upgrade passed `preset: private_chat` and
