@@ -47,12 +47,18 @@ case "$mode" in
             echo "clippy(changed): 暂存区没有 Rust 改动，跳过"
             exit 0
         fi
-        packages=()
-        for crate in $crates; do
-            packages+=(-p "$crate")
-        done
+        # `test-utils` 是各 crate 自选的特性，并非每个成员都有（如 synapse-cache
+        # 就没有声明）。对没有该特性的 crate 传 `--features test-utils` 会让 cargo
+        # 直接报「不存在该特性」而整条车道失败，所以逐个 crate 选择特性档。
         echo "clippy(changed): 受影响 crate = $crates"
-        exec cargo clippy "${packages[@]}" --all-targets --features test-utils --locked -- -D warnings
+        for crate in $crates; do
+            if grep -qE '^test-utils[[:space:]]*=' "$crate/Cargo.toml"; then
+                cargo clippy -p "$crate" --all-targets --features test-utils --locked -- -D warnings || exit $?
+            else
+                cargo clippy -p "$crate" --all-targets --locked -- -D warnings || exit $?
+            fi
+        done
+        exit 0
         ;;
     *)
         echo "用法：bash scripts/ci/check_clippy.sh {all [额外 cargo 参数...]|production|changed}" >&2
