@@ -10,11 +10,13 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 use synapse_storage::admin_media::AdminMediaStorage;
+use synapse_storage::media::{MediaRoomAccess, MediaRoomAccessStorage};
 use tokio::sync::RwLock;
 
 mod construct;
 mod lookup;
 mod maintenance;
+mod room_access;
 mod streaming;
 mod thumbnail;
 mod upload;
@@ -98,6 +100,10 @@ pub struct MediaService {
     default_thumbnail_configs: Vec<ThumbnailSettings>,
     server_name: String,
     admin_media_storage: Option<AdminMediaStorage>,
+    /// SEC-06 / MSC3916：房间媒体成员校验的数据来源。
+    ///
+    /// `None` 表示实例没有接入数据库（单元测试、未配置 pool），下载链路跳过校验。
+    room_access_storage: Option<MediaRoomAccessStorage>,
     link_signer: Option<Arc<MediaLinkSigner>>,
     /// Optional metrics sink for the hash-level quarantine hit counter.
     /// `None` in unit tests and any construction path that does not wire it.

@@ -27,6 +27,7 @@ impl SyncService {
             is_incremental,
             use_state_after,
             state_after_is_unstable,
+            requested_room_count,
         } = request;
         let room_filter = response_filter.and_then(|filter| filter.room.as_ref());
         let event_fields = response_filter.and_then(|filter| filter.event_fields.as_deref());
@@ -81,8 +82,7 @@ impl SyncService {
             is_incremental,
             self.performance.sync_max_initial_rooms,
         );
-        let initial_rooms_omitted =
-            SyncService::initial_rooms_omitted(room_ids.len(), rooms_to_include.len(), is_incremental);
+        let omitted = Self::initial_rooms_omitted(requested_room_count, rooms_to_include.len(), is_incremental);
         let changed_members_by_room = if is_incremental && lazy_load_members {
             changed_members_by_room
                 .into_iter()
@@ -322,7 +322,7 @@ impl SyncService {
             "key_rotation_needed": key_rotation_needed,
             "device_list_changes": device_list_changes
         });
-        Ok(SyncService::with_initial_rooms_omitted(body, initial_rooms_omitted))
+        Ok(SyncService::with_initial_rooms_omitted(body, omitted))
     }
 
     /// BUS-01：把初始同步的省略计数写进 namespaced 扩展字段。

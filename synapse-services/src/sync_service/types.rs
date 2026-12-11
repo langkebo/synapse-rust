@@ -253,6 +253,8 @@ pub struct BuildSyncResponseRequest<'a> {
     pub use_state_after: bool,
     /// MSC4222: see [`SyncRequest::state_after_is_unstable`].
     pub state_after_is_unstable: bool,
+    /// PRF-03: pre-cap room count (the paged fetch is capped, so `room_ids.len()` hides the omitted rooms).
+    pub requested_room_count: usize,
 }
 
 /// The `BuildRoomSyncRequest` struct.
@@ -277,12 +279,9 @@ pub struct BuildRoomSyncRequest<'a> {
     pub state_after_is_unstable: bool,
     /// This caller's `m.room.history_visibility`, already resolved.
     ///
-    /// A **required** field rather than something the builder looks up itself:
-    /// `build_room_sync` assembles both the room's timeline and its unread
-    /// counts, and those two must agree about the boundary. Both axes come from
-    /// this one value, so a caller cannot supply the timeline cut and forget the
-    /// count floor (or the reverse) — which is exactly how the counts kept leaking
-    /// hidden history after every list surface had been fixed.
+    /// A **required** field so the timeline cut and the unread-count floor cannot
+    /// diverge: `build_room_sync` assembles both from this one value, which is
+    /// exactly how the counts kept leaking hidden history after earlier fixes.
     pub history_cut: HistoryCut,
     /// The position (`next_batch` stream id) of the response being built.
     ///

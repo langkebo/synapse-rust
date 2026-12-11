@@ -10,6 +10,8 @@ pub mod actions;
 pub mod error;
 /// The `federation` module.
 pub mod federation;
+/// Inbound federation invite bookkeeping.
+pub mod federation_invite;
 /// Friend-DM mirroring hook for ban / kick / unban.
 #[cfg(feature = "friends")]
 pub mod friend_dm_sync;
@@ -122,7 +124,7 @@ impl MembershipService {
     pub async fn get_pending_rooms(&self, user_id: &str) -> ApiResult<Vec<String>> {
         let memberships = self
             .member_storage
-            .get_sync_rooms(user_id, false)
+            .get_all_sync_rooms(user_id, false)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get pending rooms", e))?;
         Ok(memberships.into_iter().filter(|m| m.membership != "join").map(|m| m.room_id).collect())

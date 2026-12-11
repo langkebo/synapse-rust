@@ -63,11 +63,12 @@ impl EventStorage {
         prev_events_json: &serde_json::Value,
         auth_events_json: &serde_json::Value,
     ) -> Result<RoomEvent, sqlx::Error> {
-        sqlx::query_as!(
+        let inserted = sqlx::query_as!(
             RoomEvent,
             r#"
             INSERT INTO events (event_id, room_id, sender, user_id, event_type, content, state_key, origin_server_ts, is_redacted, redacts, depth, prev_events, auth_events)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10, $11, $12)
+            ON CONFLICT (event_id) DO NOTHING
             RETURNING event_id, room_id, sender as user_id, event_type, content, state_key,
                       COALESCE(depth, 0) as "depth!", origin_server_ts as "processed_ts",
                       origin_server_ts, 0::BIGINT as "not_before!", 'pending' as "status?",
@@ -86,8 +87,30 @@ impl EventStorage {
             prev_events_json,
             auth_events_json,
         )
-        .fetch_one(&mut *conn)
-        .await
+        .fetch_optional(&mut *conn)
+        .await?;
+
+        if let Some(event) = inserted {
+            return Ok(event);
+        }
+
+        // 重复投递：该 `event_id` 已存在（联邦事务 5xx 后远端重投时会走到这里）。
+        // 回读既有行，让调用方拿到真实的 `stream_ordering` 等字段，而不是报唯一
+        // 约束冲突 —— 后者会让重投陷入「永久 5xx」的重试循环。
+        sqlx::query_as!(
+            RoomEvent,
+            r#"
+            SELECT event_id, room_id, COALESCE(sender, user_id) as "user_id!", event_type, content, state_key,
+                   COALESCE(depth, 0) as "depth!", origin_server_ts as "processed_ts",
+                   origin_server_ts, 0::BIGINT as "not_before!", 'pending' as "status?",
+                   'self' as "origin!", stream_ordering, redacts, unsigned
+            FROM events WHERE event_id = $1
+            "#,
+            &params.event_id,
+        )
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
     }
 
     /// Create an event with complete PDU graph fields: `depth` / `prev_events` /

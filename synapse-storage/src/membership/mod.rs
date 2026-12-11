@@ -2,8 +2,11 @@
 pub(crate) mod api;
 mod mutations;
 mod mutual_rooms;
+/// Cursor pagination for the `/sync` room list (PRF-03).
+mod sync_rooms;
 
 pub use api::MemberStoreApi;
+pub use sync_rooms::{SyncRoomsCursor, SyncRoomsPage, UserRoomMembership, SYNC_ROOMS_PAGE_SIZE};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Postgres};
@@ -101,15 +104,6 @@ pub struct RoomMember {
     pub banned_ts: Option<i64>,
     /// The `join_reason` field.
     pub join_reason: Option<String>,
-}
-
-/// The `UserRoomMembership` struct.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
-pub struct UserRoomMembership {
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `membership` field.
-    pub membership: String,
 }
 
 /// The `RoomMemberStorage` struct.

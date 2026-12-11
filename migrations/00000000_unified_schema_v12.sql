@@ -3623,6 +3623,11 @@ CREATE INDEX IF NOT EXISTS idx_room_memberships_joined ON room_memberships(user_
 CREATE INDEX IF NOT EXISTS idx_room_memberships_user_status ON room_memberships(user_id, membership, joined_ts DESC);
 CREATE INDEX IF NOT EXISTS idx_room_memberships_room_status ON room_memberships(room_id, membership);
 CREATE INDEX IF NOT EXISTS idx_memberships_user_room ON room_memberships(user_id, room_id);
+-- PRF-03: `/sync` 同步房间枚举（`get_sync_rooms_page`）按 `updated_ts DESC, room_id ASC`
+-- 游标分页取每用户前 N 个房间；缺这条索引时每次同步要跨 `room_memberships` 的 16 个
+-- HASH(room_id) 分区全扫并排序。索引顺序与查询的 ORDER BY 完全一致，使分页退化为
+-- 范围扫描 + LIMIT。
+CREATE INDEX IF NOT EXISTS idx_room_memberships_user_updated ON room_memberships(user_id, updated_ts DESC, room_id);
 
 -- Events
 CREATE INDEX IF NOT EXISTS idx_events_sender ON events(sender);
@@ -3635,6 +3640,13 @@ CREATE INDEX IF NOT EXISTS idx_events_origin_server_ts ON events(origin_server_t
 CREATE INDEX IF NOT EXISTS idx_events_type_origin_ts ON events(event_type, origin_server_ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_not_redacted ON events(room_id, origin_server_ts DESC) WHERE is_redacted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_events_room_time ON events(room_id, origin_server_ts DESC);
+-- PRF-04：未读/高亮计数（`synapse-storage/src/event/unread.rs`）是"本房间 + 读水位线之后 +
+-- 非状态事件 + 未软删"的范围聚合。`idx_events_room_time` 虽含 (room_id, origin_server_ts)，
+-- 但缺 `soft_failed`/`state_key` 谓词，仍需逐行回表过滤；这条部分索引把扫描面收敛到
+-- 真正参与计数的行（状态事件与软删事件不进索引）。
+CREATE INDEX IF NOT EXISTS idx_events_room_unread
+    ON events(room_id, origin_server_ts)
+    WHERE soft_failed = FALSE AND state_key IS NULL;
 -- Keyset (cursor) deep-page index for `get_room_events_paginated_cursor`
 -- (`synapse-storage/src/event/pagination.rs`): room equality plus the exact
 -- `(origin_server_ts, stream_ordering)` order the row-value cursor predicate
@@ -3654,6 +3666,13 @@ CREATE INDEX IF NOT EXISTS idx_events_sender_time ON events(sender, origin_serve
 CREATE INDEX IF NOT EXISTS idx_events_stream_ordering ON events(stream_ordering);
 CREATE INDEX IF NOT EXISTS idx_events_room_stream_ordering ON events(room_id, stream_ordering DESC);
 CREATE INDEX IF NOT EXISTS idx_events_room_stream_ordering_not_redacted ON events(room_id, stream_ordering DESC) WHERE is_redacted = FALSE;
+-- SEC-06 / MSC3916：按 mxc 媒体 id 反查「媒体是否被房间引用」
+-- （`synapse-storage/src/media/room_access.rs` 的 `MediaRoomAccessStorage::lookup`）。
+-- 表达式必须与查询中逐字一致（同样的 `SUBSTRING(... FROM 7)` + `SPLIT_PART(..., '/', 2)`），
+-- 否则规划器用不上这条索引；部分谓词把范围收敛到会携带 `content.url` 的消息 / 贴纸事件。
+CREATE INDEX IF NOT EXISTS idx_events_media_id
+    ON events (SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 2))
+    WHERE event_type IN ('m.room.message', 'm.sticker');
 -- BE-12（2026-11-06）：覆盖索引曾把 `content` 放进 INCLUDE，于是它成了写入的硬前提 ——
 -- PostgreSQL btree v4 单个索引元组上限 2704 字节（压缩后），好友数到 34
 -- （`m.friends.list` 整份快照）或不可压缩正文 ≳2.6KB 时 INSERT 直接报

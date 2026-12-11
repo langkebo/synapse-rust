@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH refs AS (\n                SELECT DISTINCT room_id\n                FROM events\n                WHERE event_type IN ('m.room.message', 'm.sticker')\n                  AND content->>'url' LIKE 'mxc://%'\n                  AND SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 1) = $1\n                  AND SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 2) = $2\n            )\n            SELECT\n                EXISTS (SELECT 1 FROM refs) AS \"room_scoped!\",\n                EXISTS (\n                    SELECT 1\n                    FROM refs r\n                    JOIN room_memberships rm ON rm.room_id = r.room_id\n                    WHERE rm.user_id = $3\n                      AND rm.membership = 'join'\n                ) AS \"is_member!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_scoped!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_member!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "54d0a5ab49eb5ca94830b3f1410ea1de91aa4ef83562f67fff023592cbf74148"
+}

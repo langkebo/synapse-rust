@@ -11,7 +11,10 @@ pub use models::*;
 // Room domain group — re-exports room-related storage modules under `room::`.
 // Consumers should prefer `synapse_storage::room::RoomMemberStorage` over the
 // flat `synapse_storage::RoomMemberStorage`.
-pub use crate::membership::{MemberStoreApi, RoomMember, RoomMemberStorage, UserRoomMembership};
+pub use crate::membership::{
+    MemberStoreApi, RoomMember, RoomMemberStorage, SyncRoomsCursor, SyncRoomsPage, UserRoomMembership,
+    SYNC_ROOMS_PAGE_SIZE,
+};
 pub use crate::room_account_data::{RoomAccountDataRecord, RoomAccountDataStorage, RoomAccountDataStoreApi};
 pub use crate::thread::{
     CreateThreadReplyParams, CreateThreadRootParams, ThreadListParams, ThreadReadReceipt, ThreadRelation, ThreadReply,

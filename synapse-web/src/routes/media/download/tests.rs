@@ -55,7 +55,7 @@ mod signed_query_tests {
 
 #[cfg(test)]
 mod n2_tests {
-    use super::super::{read_body_capped, MAX_ERROR_BODY_BYTES};
+    use super::super::remote::{read_body_capped, MAX_ERROR_BODY_BYTES};
     use axum::http::StatusCode;
     use bytes::Bytes;
     use synapse_common::ApiError;

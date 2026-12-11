@@ -623,24 +623,36 @@ max_connections）都必须同步更新本表，否则门禁会失败。
 长时间维护（重建索引、大批量 `VACUUM`）请在**同一会话**内自行放开：
 `SET statement_timeout = 0;`。
 
-## 媒体下载的匿名读语义（legacy r0/v1，SEC-12）
+## 媒体下载的匿名读语义（legacy r0/v1，SEC-12 / SEC-06）
 
 `/_matrix/media/r0/download/*` 与 `/_matrix/media/v1/download/*`（含 `/{filename}` 变体）
-**不要求 access token**。这是 **Matrix legacy 语义**（媒体仓库在 v1.11 之前允许匿名读），
-不是本仓漏挂鉴权 —— 老客户端依赖它，收紧会让它们所有历史图片加载失败。
+**不要求 access token**，前提是该媒体**没有被任何房间事件引用**。这是 **Matrix legacy 语义**
+（媒体仓库在 v1.11 之前允许匿名读），不是本仓漏挂鉴权 —— 老客户端依赖它加载历史图片。
+
+SEC-06 收窄了这个口子：一旦媒体被 `m.room.message` / `m.sticker` 事件的
+`content.url`（`mxc://{server}/{media_id}`）引用，legacy 路径也要求**有效 access token
+且该用户已加入引用它的房间**；匿名请求返回 `401 M_MISSING_TOKEN`，非成员返回
+`403 M_FORBIDDEN`。判定只看事件引用，不做房间状态/加密事件的推断（见下"已知盲区"）。
+路由本身**不挂 `auth_middleware`**（保持 `Option` 语义），校验在 handler 内按媒体粒度执行，
+因此同一路径对"非房间媒体"仍是匿名可读。
 
 当前各路径的实际口径（由 `tests/unit/doc_credibility_guard_tests.rs` 与代码双向校验）：
 
 | 路径 | 鉴权 | 实现 |
 |---|---|---|
-| `/_matrix/media/r0/download/{server}/{media_id}[/{filename}]` | 匿名（token 可选） | `download_media_v1`（`OptionalAuthenticatedUser`） |
-| `/_matrix/media/v1/download/{server}/{media_id}[/{filename}]` | 匿名（token 可选） | 同上 |
-| `/_matrix/media/v3/download/...`、`/_matrix/media/v3/thumbnail/...` | 匿名（token 可选） | `download_media` / `get_thumbnail` |
-| `/_matrix/media/v3/download_signed/...` | HMAC 签名（`?signature=`） | `download_media_signed` |
+| `/_matrix/media/r0/download/{server}/{media_id}[/{filename}]` | 非房间媒体匿名；房间媒体需 token + 成员 | `download_media_v1`（`OptionalAuthenticatedUser` + `ensure_media_room_membership`） |
+| `/_matrix/media/v1/download/{server}/{media_id}[/{filename}]` | 同上 | 同上 |
+| `/_matrix/media/v3/download/...`、`/_matrix/media/v3/thumbnail/...` | 同上 | `download_media` / `get_thumbnail` |
+| `/_matrix/media/v3/download_signed/...` | HMAC 签名（`?signature=`）即授权，不再校验成员 | `download_media_signed` |
 | `/_matrix/media/r1/download/...` | **必须** access token | 路由层挂 `auth_middleware`（VULN-01/VULN-02） |
-| `/_matrix/client/v1/media/download/...`、`.../thumbnail/...` | **必须** access token | `download_media_authenticated` |
+| `/_matrix/client/v1/media/download/...`、`.../thumbnail/...` | **必须** access token（+ 房间媒体成员校验） | `download_media_authenticated` |
 
-**如需关闭 r0/v1 的匿名读**：这不是配置项，要改代码 —— 给 r0/v1 的 legacy 下载 router
+**已知盲区**（有意接受）：房间归属只能从 `events.content->>'url'` 反查，所以
+（1）加密房间里的媒体不被识别为房间媒体（事件体是密文）；（2）房间头像等状态事件引用的
+媒体、以及上传后尚未发送的媒体，仍按"非房间媒体"匿名可读。反查使用基线索引
+`idx_events_media_id`，无索引时每次下载会全扫 16 个 `events` 分区。
+
+**如需彻底关闭 r0/v1 的匿名读**：这不是配置项，要改代码 —— 给 r0/v1 的 legacy 下载 router
 挂 `auth_middleware`（与 r1 完全相同的做法，`synapse-web/src/routes/media/mod.rs` 里
 `create_media_r1_router` 即范例）。动手前先按**客户端版本分布**决定：客户端通常以
 `/_matrix/client/versions` 是否声明 `v1.11` 作为切换依据，未升级的客户端仍会走 r0/v1。

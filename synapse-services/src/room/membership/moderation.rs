@@ -76,48 +76,81 @@ impl MembershipService {
         let invite_content =
             self.admit_membership_event(room_id, &event_id, inviter_id, invitee_id, invite_content, true).await?;
 
-        let member = self
-            .member_storage
-            .add_member(room_id, invitee_id, "invite", None, None, Some(inviter_id), None)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to create invite event", e))?;
+        // PRF-01: the invite projection (`room_memberships`), the summary row and
+        // the authoritative `m.room.member` state event must land together. The
+        // previous three auto-commit writes could leave an invite with no state
+        // event (a "ghost invite": visible in `/sync` and the room summary, but
+        // unreplayable, so `/state` and federation both report the user as not
+        // invited). Same shape as `join_room_with_reason`.
+        let invite_event = {
+            let mut tx = match self.db_pool.as_ref() {
+                Some(pool) => Some(
+                    pool.begin()
+                        .await
+                        .map_err(|e| ApiError::internal_with_cause("Failed to begin invite transaction", e))?,
+                ),
+                None => None,
+            };
 
-        // Update room summary to reflect the new invite
-        let request = synapse_storage::room_summary::CreateSummaryMemberRequest {
-            room_id: room_id.to_string(),
-            user_id: invitee_id.to_string(),
-            display_name: None,
-            avatar_url: None,
-            membership: "invite".to_string(),
-            is_hero: None,
-            last_active_ts: member.joined_ts.or(member.updated_ts),
+            let member = self
+                .member_storage
+                .add_member(room_id, invitee_id, "invite", None, None, Some(inviter_id), tx.as_mut())
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to create invite membership", e))?;
+
+            // I-01: keep the `room_summary_members` projection in sync with the
+            // authoritative `room_memberships` row, inside the same transaction.
+            let request = synapse_storage::room_summary::CreateSummaryMemberRequest {
+                room_id: room_id.to_string(),
+                user_id: invitee_id.to_string(),
+                display_name: None,
+                avatar_url: None,
+                membership: "invite".to_string(),
+                is_hero: None,
+                last_active_ts: member.joined_ts.or(member.updated_ts),
+            };
+            if let Some(tx) = tx.as_mut() {
+                self.room_summary_service
+                    .add_member_in_tx(request, tx)
+                    .await
+                    .map_err(|e| ApiError::internal_with_context("Failed to update room summary on invite", &e))?;
+            } else if let Err(e) = self.room_summary_service.add_member(request).await {
+                ::tracing::warn!(
+                    room_id = %room_id,
+                    user_id = %invitee_id,
+                    error = %e,
+                    "Failed to update room summary member for invite (no shared tx — best effort)"
+                );
+            }
+
+            let invite_event = self
+                .create_membership_event(
+                    CreateEventParams {
+                        event_id,
+                        room_id: room_id.to_string(),
+                        user_id: inviter_id.to_string(),
+                        event_type: "m.room.member".to_string(),
+                        content: invite_content,
+                        state_key: Some(invitee_id.to_string()),
+                        origin_server_ts: current_timestamp_millis(),
+                        redacts: None,
+                    },
+                    tx.as_mut(),
+                )
+                .await?;
+
+            if let Some(tx) = tx {
+                tx.commit()
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to commit invite transaction", e))?;
+            }
+
+            invite_event
         };
-        if let Err(error) = self.room_summary_service.add_member(request).await {
-            ::tracing::warn!(
-                error = %error,
-                room_id = %room_id,
-                user_id = %invitee_id,
-                "Failed to update room summary member for invite"
-            );
-        }
 
-        let invite_event = self
-            .event_writer
-            .create_event(
-                CreateEventParams {
-                    event_id,
-                    room_id: room_id.to_string(),
-                    user_id: inviter_id.to_string(),
-                    event_type: "m.room.member".to_string(),
-                    content: invite_content,
-                    state_key: Some(invitee_id.to_string()),
-                    origin_server_ts: current_timestamp_millis(),
-                    redacts: None,
-                },
-                None,
-            )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record m.room.member invite event", e))?;
+        // The row is only visible after the commit above, so post-commit
+        // decorators run here — the same contract the join path follows.
+        self.event_writer.on_event_committed(&invite_event).await;
 
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
@@ -138,53 +171,6 @@ impl MembershipService {
                 "Failed to sign and broadcast invite event"
             );
         }
-
-        Ok(())
-    }
-
-    /// Record an *inbound* `m.room.member` invite that arrived over federation:
-    /// the local server is the invitee's home server and the inviting user lives
-    /// elsewhere, so no local PDU is minted here — the caller has already
-    /// persisted the origin-signed one.
-    ///
-    /// Mirrors the local-invite bookkeeping in [`Self::invite_user`]: the
-    /// `room_memberships` row (with `sender` = the remote inviter, so
-    /// `/rooms/{roomId}/state` and `/sync` report who invited the user) and the
-    /// best-effort room-summary member row.
-    pub async fn record_inbound_federation_invite(
-        &self,
-        room_id: &str,
-        invitee_id: &str,
-        inviter_id: &str,
-    ) -> ApiResult<()> {
-        let member = self
-            .member_storage
-            .add_member(room_id, invitee_id, "invite", None, None, Some(inviter_id), None)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record inbound invite membership", e))?;
-
-        let request = synapse_storage::room_summary::CreateSummaryMemberRequest {
-            room_id: room_id.to_string(),
-            user_id: invitee_id.to_string(),
-            display_name: None,
-            avatar_url: None,
-            membership: "invite".to_string(),
-            is_hero: None,
-            last_active_ts: member.joined_ts.or(member.updated_ts),
-        };
-        // Best-effort: a room we do not host may have no summary row yet, and
-        // the membership write above is the contract the caller depends on.
-        if let Err(error) = self.room_summary_service.add_member(request).await {
-            ::tracing::warn!(
-                error = %error,
-                room_id = %room_id,
-                user_id = %invitee_id,
-                "Failed to update room summary member for inbound invite"
-            );
-        }
-
-        // Invalidate room-state cache after membership state change.
-        crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
         Ok(())
     }

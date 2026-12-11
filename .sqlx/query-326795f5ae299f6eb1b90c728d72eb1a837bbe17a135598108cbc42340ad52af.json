@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT room_id, membership, updated_ts AS \"updated_ts!\"\n            FROM room_memberships\n            WHERE user_id = $1\n              AND (membership IN ('join', 'invite', 'knock') OR ($2 AND membership = 'leave'))\n              AND ($3::BIGINT IS NULL OR updated_ts < $3 OR (updated_ts = $3 AND room_id > $4))\n            ORDER BY updated_ts DESC NULLS LAST, room_id ASC\n            LIMIT $5\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "room_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "membership",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "membership"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "updated_ts!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "room_memberships",
+            "name": "updated_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "326795f5ae299f6eb1b90c728d72eb1a837bbe17a135598108cbc42340ad52af"
+}

@@ -9,12 +9,11 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use bytes::Bytes;
-use futures::{Stream, StreamExt};
 use serde_json::json;
 use synapse_common::ApiError;
 use tokio_util::io::ReaderStream;
 
+mod remote;
 mod signature;
 pub(crate) use signature::{verify_optional_media_signature, SignedMediaQuery};
 
@@ -162,100 +161,11 @@ pub(crate) fn media_error_response(error: &ApiError) -> (StatusCode, HeaderMap, 
 
 // ---------------------------------------------------------------------------
 // Remote media fetch helpers
+//
+// 具体实现见 `download/remote.rs`：这里是限流读取与联邦缩略图抓取，
+// 与本地媒体下载的鉴权/房间校验无关，拆出去以控制单文件规模。
 // ---------------------------------------------------------------------------
-
-/// How much of a **failed** federation response body we read for diagnostics.
-///
-/// The preview is only ever logged; 4 KiB is enough for an error string while
-/// keeping a hostile peer from making us allocate an unbounded buffer.
-const MAX_ERROR_BODY_BYTES: usize = 4096;
-
-/// Read at most `limit` bytes from a remote body.
-///
-/// Returns the bytes consumed and whether the stream still had more data. A
-/// chunk that would cross the ceiling is truncated, so the returned buffer is
-/// never larger than `limit`.
-async fn read_body_capped<S, E>(stream: S, limit: usize) -> Result<(Vec<u8>, bool), String>
-where
-    S: Stream<Item = Result<Bytes, E>>,
-    E: std::fmt::Display,
-{
-    futures::pin_mut!(stream);
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        let remaining = limit.saturating_sub(body.len());
-        if chunk.len() > remaining {
-            body.extend_from_slice(&chunk[..remaining]);
-            return Ok((body, true));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok((body, false))
-}
-
-/// Read a bounded preview of a failed federation response body, for logging.
-///
-/// The text never reaches the client: echoing a peer's error body would reflect
-/// whatever it chose to send (proxies, internal host names, HTML pages).
-async fn read_error_body_preview(resp: reqwest::Response) -> (usize, String) {
-    match read_body_capped(resp.bytes_stream(), MAX_ERROR_BODY_BYTES).await {
-        Ok((bytes, truncated)) => {
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            let preview =
-                if truncated { format!("{text}…<truncated at {MAX_ERROR_BODY_BYTES} bytes>") } else { text };
-            (bytes.len(), preview)
-        }
-        Err(e) => (0, format!("<failed to read body: {e}>")),
-    }
-}
-
-/// Fetch remote thumbnail via federation.
-async fn fetch_remote_thumbnail_via_federation(
-    ctx: &MediaContext,
-    server_name: &str,
-    media_id: &str,
-    width: u32,
-    height: u32,
-    method: &str,
-    animated: bool,
-) -> Result<synapse_services::media::MediaResponsePayload, ApiError> {
-    let federation_client = ctx.federation_client.clone();
-    let resp = federation_client
-        .media_thumbnail(server_name, server_name, media_id, width, height, method, animated)
-        .await
-        .map_err(|e| ApiError::not_found(format!("Remote thumbnail not reachable: {e}")))?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let (preview_len, preview) = read_error_body_preview(resp).await;
-        tracing::warn!(
-            %status,
-            body_bytes = preview_len,
-            body = %preview,
-            "remote thumbnail fetch failed"
-        );
-        return Err(ApiError::not_found(format!("Remote thumbnail fetch failed: {status}")));
-    }
-
-    // Animated thumbnails use WebP, static use JPEG
-    let content_type = if animated { "image/webp" } else { "image/jpeg" };
-
-    let max_bytes = usize::try_from(ctx.config.media.remote_thumbnail_max_bytes).unwrap_or(usize::MAX);
-    let content = match read_body_capped(resp.bytes_stream(), max_bytes).await {
-        Ok((content, false)) => content,
-        Ok((_, true)) => {
-            return Err(ApiError::too_large(format!("Remote thumbnail exceeds the {max_bytes}-byte limit")));
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "failed to read remote thumbnail body");
-            return Err(ApiError::internal("Failed to read remote thumbnail body"));
-        }
-    };
-
-    let headers = build_proxy_media_headers(content_type.to_string(), content.len(), None);
-    Ok(synapse_services::media::MediaResponsePayload { content, headers })
-}
+use remote::{fetch_remote_thumbnail_via_federation, read_error_body_preview};
 
 // ---------------------------------------------------------------------------
 // S3: Streaming download helpers (replaces full-buffer download_media_common)
@@ -390,6 +300,25 @@ pub(crate) async fn thumbnail_response_common(
     fetch_remote_thumbnail_via_federation(ctx, server_name, media_id, width, height, method, animated).await
 }
 
+/// SEC-06 / MSC3916：房间内媒体要求访问者是引用房间的成员。
+///
+/// 带有效签名的 URL（`?signature=&expires=`）由签发方保证了访问者资格，直接放行；
+/// 其余请求交给 [`MediaDomainService::ensure_media_room_membership`]，其中
+/// 「非房间媒体」仍然匿名可读，保持 Matrix legacy 语义。
+async fn ensure_room_media_access(
+    ctx: &MediaContext,
+    user_id: Option<&str>,
+    is_admin: bool,
+    server_name: &str,
+    media_id: &str,
+    signature_authorized: bool,
+) -> Result<(), ApiError> {
+    if signature_authorized {
+        return Ok(());
+    }
+    ctx.media_domain_service.ensure_media_room_membership(user_id, is_admin, server_name, media_id).await
+}
+
 // ---------------------------------------------------------------------------
 // Download handlers (S3: streaming — no full buffering into Vec<u8>)
 // ---------------------------------------------------------------------------
@@ -404,6 +333,15 @@ pub(crate) async fn download_media(
 ) -> Result<Response, ApiError> {
     verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(
+        &ctx,
+        auth_user.user_id.as_deref(),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        query.signature.is_some(),
+    )
+    .await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
@@ -419,6 +357,15 @@ pub(crate) async fn download_media_with_filename(
 ) -> Result<Response, ApiError> {
     verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(
+        &ctx,
+        auth_user.user_id.as_deref(),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        query.signature.is_some(),
+    )
+    .await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
@@ -476,6 +423,15 @@ pub(crate) async fn download_media_authenticated(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(
+        &ctx,
+        Some(auth_user.user_id.as_str()),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        false,
+    )
+    .await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
@@ -489,6 +445,15 @@ pub(crate) async fn download_media_authenticated_with_filename(
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
 ) -> Result<Response, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(
+        &ctx,
+        Some(auth_user.user_id.as_str()),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        false,
+    )
+    .await?;
     let (status, headers, body) =
         download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
     Ok((status, headers, body).into_response())
@@ -508,6 +473,19 @@ pub(crate) async fn download_media_v1(
     }
     if let Err(error) =
         ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await
+    {
+        let (status, headers, body) = media_error_response(&error);
+        return (status, headers, body).into_response();
+    }
+    if let Err(error) = ensure_room_media_access(
+        &ctx,
+        auth_user.user_id.as_deref(),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        query.signature.is_some(),
+    )
+    .await
     {
         let (status, headers, body) = media_error_response(&error);
         return (status, headers, body).into_response();
@@ -539,6 +517,19 @@ pub(crate) async fn download_media_v1_with_filename(
         let (status, headers, body) = media_error_response(&error);
         return (status, headers, body).into_response();
     }
+    if let Err(error) = ensure_room_media_access(
+        &ctx,
+        auth_user.user_id.as_deref(),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        query.signature.is_some(),
+    )
+    .await
+    {
+        let (status, headers, body) = media_error_response(&error);
+        return (status, headers, body).into_response();
+    }
     match download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await {
         Ok((status, headers, body)) => (status, headers, body).into_response(),
         Err(error) => {
@@ -560,6 +551,8 @@ pub(crate) async fn get_thumbnail(
     MatrixQuery(query): MatrixQuery<ThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(&ctx, auth_user.user_id.as_deref(), auth_user.is_admin, &server_name, &media_id, false)
+        .await?;
     let response = thumbnail_response_common(&ctx, &server_name, &media_id, &query).await?;
     let headers = media_response_headers(&response.headers);
     Ok((StatusCode::OK, headers, response.content))
@@ -573,6 +566,15 @@ pub(crate) async fn get_thumbnail_authenticated(
     MatrixQuery(query): MatrixQuery<ThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
+    ensure_room_media_access(
+        &ctx,
+        Some(auth_user.user_id.as_str()),
+        auth_user.is_admin,
+        &server_name,
+        &media_id,
+        false,
+    )
+    .await?;
     let response = thumbnail_response_common(&ctx, &server_name, &media_id, &query).await?;
     let headers = media_response_headers(&response.headers);
     Ok((StatusCode::OK, headers, response.content))

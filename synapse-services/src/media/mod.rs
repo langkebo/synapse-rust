@@ -3,10 +3,10 @@ pub mod chunked_upload;
 
 mod download;
 mod quota_api;
+mod room_access;
 mod upload_source;
 
 pub use chunked_upload::{ChunkedUploadService, CompleteUploadRequest};
-
 // Media domain group — re-exports media_service types under `media::`.
 pub use crate::media_service::{MediaService, ThumbnailMethod, ThumbnailSettings};
 

@@ -15,6 +15,7 @@ use synapse_common::*;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 mod edus;
+mod persist;
 use crate::federation::event_auth;
 use crate::routes::federation::transaction::edus::log_edu_summary;
 use crate::routes::federation::transaction::edus::process_inbound_edus as process_edus;
@@ -729,69 +730,23 @@ pub(super) async fn send_transaction(
             .await
         {
             Ok(_) => {
-                ctx.room_service
-                    .dispatch_appservice_event(&event_id, &room_id, event_type, user_id, &content_for_as, state_key)
-                    .await;
-
-                // Persist the **origin server's** signature/hash pair. Without it
-                // a re-emitted PDU would carry only our signature, and the peer
-                // that requires the sender's signature would reject it. The same
-                // post-insert mechanism the local signing path and the inbound
-                // membership path use — one mechanism, one predicate
-                // (`synapse_common::event_utils::signature_material`).
-                if let Some((hashes, signatures)) =
-                    synapse_common::event_utils::signature_material(pdu.get("hashes"), pdu.get("signatures"))
-                {
-                    if let Err(e) = ctx
-                        .room_service
-                        .messaging()
-                        .update_event_signatures_and_hashes(&event_id, &signatures, &hashes)
-                        .await
-                    {
-                        ::tracing::warn!(
-                            request_id = %request_id,
-                            txn_id = %txn_id,
-                            origin = origin,
-                            event_id = %event_id,
-                            error = %e,
-                            "failed to persist the origin server's signature material"
-                        );
-                    }
-                }
-
-                // P0-08: if this was a redaction PDU, apply the content
-                // stripping to the target event.  This is what makes
-                // redactions from remote servers actually take effect on
-                // events stored locally.  We do this after the redaction
-                // event itself is persisted so that the redaction is
-                // recorded even if the target is missing.
-                //
-                // `events.redacted_by` is a self-referential FK to
-                // `events.event_id` (`fk_events_redacted_by`), so it records the
-                // redaction EVENT's id — the PDU we just persisted, whose id is
-                // `event_id` (the value the log line below already calls
-                // `redaction_event_id`) — not the sending user's id. Passing the
-                // user id violated the constraint, so the target's content was
-                // never stripped even though the sender got `success` back.
-                if let Some(target_event_id) = &redacts_target {
-                    if let Err(e) = ctx
-                        .room_service
-                        .messaging()
-                        .redact_event_content(target_event_id, &room_id, Some(&event_id))
-                        .await
-                    {
-                        ::tracing::warn!(
-                            target: "security_audit",
-                            request_id = %request_id,
-                            txn_id = %txn_id,
-                            origin = %origin,
-                            redaction_event_id = %event_id,
-                            target_event_id = %target_event_id,
-                            error = %e,
-                            "Federation redaction PDU persisted but target content redaction failed"
-                        );
-                    }
-                }
+                persist::apply_side_effects(
+                    &ctx,
+                    persist::PersistedPdu {
+                        request_id: &request_id,
+                        txn_id: &txn_id,
+                        origin,
+                        event_id: &event_id,
+                        room_id: &room_id,
+                        event_type,
+                        user_id,
+                        state_key,
+                        content_for_as: &content_for_as,
+                        pdu,
+                        redacts_target: redacts_target.as_deref(),
+                    },
+                )
+                .await;
 
                 super::increment_counter(&ctx, "federation_inbound_txn_pdu_success_total");
                 results.push(json!({
@@ -800,19 +755,24 @@ pub(super) async fn send_transaction(
                 }));
             }
             Err(e) => {
+                // 持久化失败属于「本节点暂时写不进去」，与「该 PDU 本身不可接受」
+                // 是两类失败。绝不能按 per-PDU 拒绝吞掉：那样会在本地丢掉事件后
+                // 继续写去重键并返回 200，远端永远不会重投 —— 数据静默丢失。
+                // 正确语义：整事务返回 5xx，且**不写**去重缓存，让远端重投；
+                // 事件行 INSERT 已幂等（`ON CONFLICT (event_id) DO NOTHING`），
+                // 重投不会重复插入已提交的前 k 条。
                 super::increment_counter(&ctx, "federation_inbound_txn_pdu_error_total");
                 ::tracing::error!(
+                    target: "security_audit",
+                    event = "federation_pdu_persist_failed",
                     request_id = %request_id,
                     txn_id = %txn_id,
                     origin = %origin,
                     event_id = %event_id,
                     error = %e,
-                    "Failed to persist PDU"
+                    "Inbound PDU could not be persisted — failing the transaction so the sender retries"
                 );
-                results.push(json!({
-                    "event_id": event_id,
-                    "error": e.to_string()
-                }));
+                return Err(ApiError::internal("Failed to persist inbound event".to_string()));
             }
         }
     }

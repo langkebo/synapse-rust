@@ -971,7 +971,7 @@ fn project_rules_labels_msc3245_as_voice_messages() {
 /// 只改一边就会红，逼人重新读一遍裁决。
 #[test]
 fn signature_timestamp_claim_matches_the_outbound_header() {
-    const AUTH: &str = "synapse-web/src/middleware/federation_auth.rs";
+    const AUTH: &str = "synapse-web/src/middleware/federation_auth/middleware.rs";
     const CLIENT: &str = "synapse-federation/src/client.rs";
 
     let auth = read(AUTH);

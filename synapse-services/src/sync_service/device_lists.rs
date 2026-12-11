@@ -28,7 +28,7 @@ impl SyncService {
 
         let room_memberships = self
             .member_storage
-            .get_sync_rooms(user_id, true)
+            .get_all_sync_rooms(user_id, true)
             .await
             .map_err(map_internal!("Failed to get sync rooms for device list left users"))?;
         let room_ids: Vec<String> = room_memberships.into_iter().map(|membership| membership.room_id).collect();

@@ -97,96 +97,92 @@ impl EventStorage {
         //   按批追赶（sync token 推进到本批末尾），这是既有语义，不要顺手改掉。
         let rank_direction = if since_ts.is_none() && since_stream.is_none() { "DESC" } else { "ASC" };
 
-        let mut query = QueryBuilder::<Postgres>::new(
-            r"
-            SELECT event_id, room_id, user_id, event_type, content, state_key,
-                   depth, origin_server_ts, processed_at, not_before, status, origin, stream_ordering, redacts,
-                   unsigned
-            FROM (
-                SELECT
-                    event_id,
-                    room_id,
-                    COALESCE(user_id, sender) as user_id,
-                    event_type,
-                    content,
-                    state_key,
-                    COALESCE(depth, 0) as depth,
-                    COALESCE(origin_server_ts, 0) as origin_server_ts,
-                    COALESCE(processed_at, origin_server_ts, 0) as processed_at,
-                    COALESCE(not_before, 0) as not_before,
-                    status,
-                    COALESCE(origin, 'self') as origin,
-                    stream_ordering,
-                    redacts,
-                    unsigned,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY room_id
-                        ORDER BY stream_ordering
-            ",
-        );
-        query.push(rank_direction);
-        query.push(
-            r"
-                    ) AS rn
-                FROM events
-                WHERE room_id = ANY(
-",
-        );
-        query.push_bind(room_ids);
-        query.push(")");
-        // v1.4 P0-3: the soft-failed loser of a txn-dedup race must never be
-        // handed to `/sync`, so the predicate belongs in the base scan (before
-        // the ROW_NUMBER window) rather than after ranking.
-        query.push(" AND soft_failed = FALSE");
+        // PRF-02: `ROW_NUMBER() OVER (PARTITION BY room_id)` ranked **every**
+        // event of **every** requested room before `LIMIT` could apply, so an
+        // initial `/sync` for a user in a few busy rooms sorted the whole
+        // `events` table (or at least all of those rooms' history) just to keep
+        // `limit_per_room` rows per room. `unnest + LATERAL ... LIMIT` lets each
+        // room walk its `(room_id, stream_ordering)` index and stop after the
+        // per-room limit.
+        //
+        // Chunked so a user in thousands of rooms cannot build one oversized
+        // array bind / plan; a room appears in exactly one chunk, so merging per
+        // chunk results cannot exceed the per-room limit.
+        const ROOM_CHUNK: usize = 500;
+        let mut events = Vec::new();
+        for chunk in room_ids.chunks(ROOM_CHUNK) {
+            let mut query = QueryBuilder::<Postgres>::new(
+                r"
+                SELECT e.event_id, e.room_id, COALESCE(e.user_id, e.sender) as user_id, e.event_type,
+                       e.content, e.state_key, COALESCE(e.depth, 0) as depth,
+                       COALESCE(e.origin_server_ts, 0) as origin_server_ts,
+                       COALESCE(e.processed_at, e.origin_server_ts, 0) as processed_at,
+                       COALESCE(e.not_before, 0) as not_before, e.status, COALESCE(e.origin, 'self') as origin,
+                       e.stream_ordering, e.redacts, e.unsigned
+                FROM unnest(
+                ",
+            );
+            query.push_bind(chunk);
+            // v1.4 P0-3: the soft-failed loser of a txn-dedup race must never be
+            // handed to `/sync`, so the predicate belongs in the base scan
+            // (inside the LATERAL) rather than after ranking.
+            query.push(
+                r"::text[]) AS t(room_id)
+                CROSS JOIN LATERAL (
+                    SELECT event_id, room_id, user_id, sender, event_type, content, state_key, depth,
+                           origin_server_ts, processed_at, not_before, status, origin, stream_ordering,
+                           redacts, unsigned
+                    FROM events
+                    WHERE room_id = t.room_id AND soft_failed = FALSE",
+            );
 
-        if let Some(since_stream) = since_stream {
-            query.push(" AND stream_ordering > ");
-            query.push_bind(since_stream);
-        } else if let Some(since_ts) = since_ts {
-            query.push(" AND origin_server_ts > ");
-            query.push_bind(since_ts);
+            if let Some(since_stream) = since_stream {
+                query.push(" AND stream_ordering > ");
+                query.push_bind(since_stream);
+            } else if let Some(since_ts) = since_ts {
+                query.push(" AND origin_server_ts > ");
+                query.push_bind(since_ts);
+            }
+
+            if let Some(filter) = filter {
+                if let Some(types) = Self::non_empty_filter_values(filter.types.as_deref()) {
+                    query.push(" AND event_type = ANY(");
+                    query.push_bind(types);
+                    query.push(")");
+                }
+
+                if let Some(not_types) = Self::non_empty_filter_values(filter.not_types.as_deref()) {
+                    query.push(" AND NOT (event_type = ANY(");
+                    query.push_bind(not_types);
+                    query.push("))");
+                }
+
+                if let Some(senders) = Self::non_empty_filter_values(filter.senders.as_deref()) {
+                    query.push(" AND COALESCE(user_id, sender) = ANY(");
+                    query.push_bind(senders);
+                    query.push(")");
+                }
+
+                if let Some(not_senders) = Self::non_empty_filter_values(filter.not_senders.as_deref()) {
+                    query.push(" AND NOT (COALESCE(user_id, sender) = ANY(");
+                    query.push_bind(not_senders);
+                    query.push("))");
+                }
+            }
+
+            query.push(" ORDER BY stream_ordering ");
+            query.push(rank_direction);
+            query.push(" LIMIT ");
+            query.push_bind(limit_per_room);
+            query.push(
+                r"
+                ) e
+                ORDER BY e.room_id, e.origin_server_ts DESC
+                ",
+            );
+
+            events.extend(query.build_query_as::<RoomEvent>().fetch_all(&*self.pool).await?);
         }
-
-        if let Some(filter) = filter {
-            if let Some(types) = Self::non_empty_filter_values(filter.types.as_deref()) {
-                query.push(" AND event_type = ANY(");
-                query.push_bind(types);
-                query.push(")");
-            }
-
-            if let Some(not_types) = Self::non_empty_filter_values(filter.not_types.as_deref()) {
-                query.push(" AND NOT (event_type = ANY(");
-                query.push_bind(not_types);
-                query.push("))");
-            }
-
-            if let Some(senders) = Self::non_empty_filter_values(filter.senders.as_deref()) {
-                query.push(" AND COALESCE(user_id, sender) = ANY(");
-                query.push_bind(senders);
-                query.push(")");
-            }
-
-            if let Some(not_senders) = Self::non_empty_filter_values(filter.not_senders.as_deref()) {
-                query.push(" AND NOT (COALESCE(user_id, sender) = ANY(");
-                query.push_bind(not_senders);
-                query.push("))");
-            }
-        }
-
-        query.push(
-            r"
-            ) ranked
-            WHERE rn <=
-            ",
-        );
-        query.push_bind(limit_per_room);
-        query.push(
-            r"
-            ORDER BY room_id, origin_server_ts DESC
-            ",
-        );
-
-        let events: Vec<RoomEvent> = query.build_query_as().fetch_all(&*self.pool).await?;
 
         Ok(Self::group_room_events(room_ids, events, limit_per_room))
     }

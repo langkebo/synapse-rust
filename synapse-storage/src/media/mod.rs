@@ -10,6 +10,8 @@ pub mod filesystem;
 pub mod models;
 /// The `quarantine_stream` module.
 pub mod quarantine_stream;
+/// 房间媒体访问判定（MSC3916 / SEC-06）。
+pub mod room_access;
 /// The `s3` module.
 pub mod s3;
 
@@ -17,6 +19,7 @@ pub use backend::*;
 pub use chunked_upload::*;
 pub use models::*;
 pub use quarantine_stream::*;
+pub use room_access::*;
 
 // Media domain group — re-exports media_quota types under `media::`.
 // Consumers should prefer `synapse_storage::media::MediaQuotaStorage` over

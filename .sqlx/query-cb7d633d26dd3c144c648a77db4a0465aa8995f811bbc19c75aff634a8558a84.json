@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT GREATEST(\n                       COALESCE(MAX(e.origin_server_ts), MAX(rm.origin_server_ts), 0),\n                       $3\n                   ) AS \"last_read_ts!\"\n            FROM read_markers rm\n            LEFT JOIN events e ON e.event_id = rm.event_id\n            WHERE rm.room_id = $1 AND rm.user_id = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_read_ts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cb7d633d26dd3c144c648a77db4a0465aa8995f811bbc19c75aff634a8558a84"
+}

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{RoomMember, UserRoomMembership};
+use super::{RoomMember, SyncRoomsCursor, SyncRoomsPage, UserRoomMembership, SYNC_ROOMS_PAGE_SIZE};
 
 /// Storage-agnostic API for room membership persistence.
 ///
@@ -81,6 +81,58 @@ pub trait MemberStoreApi: Send + Sync {
 
     /// See [`get_sync_rooms`].
     async fn get_sync_rooms(&self, user_id: &str, include_leave: bool) -> Result<Vec<UserRoomMembership>, sqlx::Error>;
+
+    /// PRF-03: cursor-paginated variant of [`Self::get_sync_rooms`].
+    ///
+    /// Returns at most `limit` rooms in `/sync` order (`updated_ts DESC, room_id
+    /// ASC`) together with the cursor for the next page. Callers that need every
+    /// room should use [`Self::get_all_sync_rooms`] instead of guessing a limit.
+    ///
+    /// Default impl falls back to the unbounded [`Self::get_sync_rooms`]; the
+    /// Postgres backend overrides it with keyset pagination + `LIMIT`.
+    async fn get_sync_rooms_page(
+        &self,
+        user_id: &str,
+        include_leave: bool,
+        limit: i64,
+        after: Option<&SyncRoomsCursor>,
+    ) -> Result<SyncRoomsPage, sqlx::Error> {
+        let _ = (limit, after);
+        let rooms = self.get_sync_rooms(user_id, include_leave).await?;
+        Ok(SyncRoomsPage { rooms, next: None })
+    }
+
+    /// PRF-03: drain every `/sync` room page by page.
+    ///
+    /// Keeps the result buffer bounded per round trip instead of one unbounded
+    /// `SELECT` per call. Keyset pagination can drift if a membership is updated
+    /// while paging (a room can move ahead of the cursor and be missed by this
+    /// enumeration); `/sync` reacts on the next incremental round, where the
+    /// touched room's `updated_ts` is newer than the token.
+    async fn get_all_sync_rooms(
+        &self,
+        user_id: &str,
+        include_leave: bool,
+    ) -> Result<Vec<UserRoomMembership>, sqlx::Error> {
+        let mut rooms = Vec::new();
+        let mut after: Option<SyncRoomsCursor> = None;
+        loop {
+            let page = self.get_sync_rooms_page(user_id, include_leave, SYNC_ROOMS_PAGE_SIZE, after.as_ref()).await?;
+            rooms.extend(page.rooms);
+            match page.next {
+                Some(cursor) => after = Some(cursor),
+                None => break,
+            }
+        }
+        Ok(rooms)
+    }
+
+    /// PRF-03: number of rooms [`Self::get_sync_rooms`] would return.
+    ///
+    /// Default impl materialises the rows; the Postgres backend uses `COUNT(*)`.
+    async fn count_sync_rooms(&self, user_id: &str, include_leave: bool) -> Result<i64, sqlx::Error> {
+        Ok(self.get_sync_rooms(user_id, include_leave).await?.len() as i64)
+    }
 
     /// Remove (leave) a member from a room. When `tx` is supplied the
     /// mutation is part of a caller-managed transaction (used by MSC4267
@@ -328,6 +380,20 @@ impl MemberStoreApi for super::RoomMemberStorage {
 
     async fn get_sync_rooms(&self, user_id: &str, include_leave: bool) -> Result<Vec<UserRoomMembership>, sqlx::Error> {
         self.get_sync_rooms(user_id, include_leave).await
+    }
+
+    async fn get_sync_rooms_page(
+        &self,
+        user_id: &str,
+        include_leave: bool,
+        limit: i64,
+        after: Option<&SyncRoomsCursor>,
+    ) -> Result<SyncRoomsPage, sqlx::Error> {
+        self.get_sync_rooms_page(user_id, include_leave, limit, after).await
+    }
+
+    async fn count_sync_rooms(&self, user_id: &str, include_leave: bool) -> Result<i64, sqlx::Error> {
+        self.count_sync_rooms(user_id, include_leave).await
     }
 
     async fn remove_member(

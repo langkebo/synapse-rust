@@ -34,10 +34,10 @@
 #    计入 production。这是既有口径；改口径会连带影响同类站点，须独立批次评估。
 #
 # ── 当前实测（2026-12-11，python3 scripts/ci/sqlx_query_census.py --json）──────
-#   dynamic_production = 36      dynamic_test = 943
-#   static             = 1483（production 1482 + test 1）
-#   dynamic            = 979     query_builder = 17
-#   total              = 2462    ratio = 0.3976
+#   dynamic_production = 36      dynamic_test = 944
+#   static             = 1488（production 1487 + test 1）
+#   dynamic            = 980     query_builder = 17
+#   total              = 2468    ratio = 0.3971
 #
 # ── production 36 处的构成（按文件聚合，聚合值才是棘轮判据）────────────────────
 #   20  synapse-test-utils/src/lib.rs
@@ -112,10 +112,15 @@
 #            跑真 baseline schema、无 mock；按 R9/D-13 保持动态）；
 #            static 1492→1483（零引用代码删除连带移除 9 处编译期查询：5dd6d93ed −1、
 #            269e01016 −7、461c29552 −1 —— 是**删除**而非改回动态，production 不变）。
+# 2026-12-11 SEC-06 落地时补账：test 943→944。127fc8f0b（presence 拆分）删掉 3 个
+#            `get_identity_provider` / `get_enabled_identity_providers` 测试时，为保留
+#            `update_idp_metadata` 的覆盖新增 1 处 `sqlx::query_as` 夹具
+#            （saml/db_tests.rs）；当时只补了 key_rotation 的 +6，漏记这 +1。
+#            另有 static 1483→1488：PRF-01/02/03/04 与 SEC-06 新增的编译期查询（+5）。
 #
 # ── 唯一赋值块（每个键只能出现一次；check_sqlx_dynamic_ratio.sh 会先校验）──────
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=943
-BASELINE_STATIC=1483
-BASELINE_DYNAMIC=979
+BASELINE_DYNAMIC_TEST_INFRA=944
+BASELINE_STATIC=1488
+BASELINE_DYNAMIC=980
 BASELINE_QUERY_BUILDER=17

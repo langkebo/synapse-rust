@@ -2194,10 +2194,10 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=943
-BASELINE_STATIC=1483
+BASELINE_DYNAMIC_TEST_INFRA=944
+BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1446
+SQLX_CACHE_ENTRIES=1442
 <!-- 2026-12-09（口径纠错）: 前三项由 37/865/1485 改为 **生效基线末次赋值** 36/936/1492。
      `check_plan_numbers_fresh.sh` 原先取基线文件**首处**赋值（grep | head -1），
      而 `check_sqlx_dynamic_ratio.sh` 用 `source` 取**末处**生效值 ⇒ 文档长期对着过期数字
@@ -2213,6 +2213,13 @@ SQLX_CACHE_ENTRIES=1446
      按 R9/D-13 保持动态；−9 来自 P3-1 的三批零引用代码删除（`5dd6d93ed` −1、`269e01016` −7、
      `461c29552` −1），是代码被删除而非改回动态查询。两项都只是基线滞后，`sqlx_ratio_gate_tests`
      在补账前对当前树判红。 -->
+<!-- 2026-12-11（SEC-06 落地随访）: BASELINE_DYNAMIC_TEST_INFRA 943 → 944、BASELINE_STATIC 1483 → 1488、
+     SQLX_CACHE_ENTRIES 1446 → 1442。
+     test +1：`127fc8f0b`（presence 拆分）删 3 个 idp 测试时，为保留 `update_idp_metadata` 覆盖
+     新增 1 处 `sqlx::query_as` 夹具（`saml/db_tests.rs`），当时只补了 key_rotation 的 +6，漏记这 +1。
+     static +5：PRF-01/02/03/04 与 SEC-06（`media/room_access.rs`）新增的编译期查询，基线未同步。
+     `.sqlx` 净 −4：随本轮 `bash scripts/ci/sqlx_prepare.sh` 全量重生成按磁盘实测同步
+     （改写后旧文本条目成为孤儿被清出，新静态查询入缓存）。 -->
 <!-- 2026-12-09（unit 棘轮修复）: SQLX_CACHE_ENTRIES 1454 → 1446（净 −8）：
      本轮宏化 5 处（`history_boundary` 批量查询、`room_summary/summaries`、`maintenance`
      2 处、`maintenance/capacity`）新增 5 条缓存；同时 13 条已无源码引用的陈旧缓存

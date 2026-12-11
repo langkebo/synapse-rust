@@ -109,11 +109,8 @@ impl MembershipService {
         // check on the room and global blocklists.
         self.invite_policy_gate.check_join_allowed(room_id, user_id).await?;
 
-        // Delegate the state-machine verdict to the single membership-transition
-        // rulebook. Joins need no power level, so the state-only ctx is exact.
-        // For restricted / knock_restricted rooms, resolve whether the joiner
-        // satisfies an `allow` condition (MSC3083: `join` membership in one of
-        // the allowed spaces). Non-restricted rules skip the extra lookup.
+        // Delegate the state-machine verdict to the shared membership rulebook;
+        // restricted / knock_restricted joins also need the MSC3083 `allow` check.
         let restricted_join_authorized = if matches!(join_rule, JoinRule::Restricted | JoinRule::KnockRestricted) {
             self.is_restricted_join_authorized(room_id, user_id).await?
         } else {
@@ -149,6 +146,8 @@ impl MembershipService {
         if let Some(third_party_signed) = third_party_signed {
             join_content["third_party_signed"] = third_party_signed.clone();
         }
+        // BIZ-01 / MSC3083: restricted joins must advertise the authorising user.
+        self.add_join_authorisation(restricted_join_authorized, room_id, &mut join_content).await?;
         let join_content =
             self.admit_membership_event(room_id, &event_id, user_id, user_id, join_content, true).await?;
 

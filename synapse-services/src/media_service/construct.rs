@@ -68,6 +68,7 @@ impl MediaService {
             default_thumbnail_configs,
             server_name: server_name.to_string(),
             admin_media_storage: pool.as_ref().map(AdminMediaStorage::new),
+            room_access_storage: pool.as_ref().map(MediaRoomAccessStorage::new),
             link_signer: None,
             metrics: None,
             negative_cache: Arc::new(RwLock::new(HashMap::new())),

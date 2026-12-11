@@ -71,6 +71,71 @@ impl MembershipService {
         Ok(false)
     }
 
+    /// Resolve the user ID to advertise in `join_authorised_via_users_server`
+    /// for a successful restricted join (MSC3083).
+    ///
+    /// The value is a **user ID**, not a server name: the receiving side
+    /// (`synapse_federation::event_auth::state_map_auth::authorising_user_grants_join`)
+    /// looks up that user's `m.room.member` in the room and requires `join` plus
+    /// the room's invite power level. A bare server name would therefore be
+    /// rejected and the join declared unauthorised on replay.
+    ///
+    /// Preference order: the room creator (unlimited power in every room
+    /// version, and its membership is in the state every peer already holds),
+    /// then any joined member hosted on this server.
+    pub(crate) async fn resolve_join_authorising_user(&self, room_id: &str) -> ApiResult<Option<String>> {
+        let creator = self
+            .room_storage
+            .get_room(room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to load room", e))?
+            .and_then(|room| room.creator_user_id);
+
+        if let Some(creator) = creator {
+            let creator_is_joined = self
+                .member_storage
+                .get_room_member(room_id, &creator)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Failed to check room creator membership", e))?
+                .is_some_and(|member| member.membership == "join");
+            if creator_is_joined {
+                return Ok(Some(creator));
+            }
+        }
+
+        let local_suffix = format!(":{}", self.server_name);
+        let local_joined_member = self
+            .member_storage
+            .get_joined_members(room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to load joined room members", e))?
+            .into_iter()
+            .find(|member| member.user_id.ends_with(&local_suffix))
+            .map(|member| member.user_id);
+
+        Ok(local_joined_member)
+    }
+
+    /// Stamp `join_authorised_via_users_server` onto a restricted join's content
+    /// (BIZ-01 / MSC3083). No-op when `authorized` is false.
+    ///
+    /// Without this key `state_map_auth` rejects the join on replay
+    /// ("Join event is missing authorising user") and the peer's state diverges
+    /// from ours. The value is a user ID, see [`Self::resolve_join_authorising_user`].
+    pub(crate) async fn add_join_authorisation(
+        &self,
+        authorized: bool,
+        room_id: &str,
+        join_content: &mut serde_json::Value,
+    ) -> ApiResult<()> {
+        if authorized {
+            if let Some(authorising_user) = self.resolve_join_authorising_user(room_id).await? {
+                join_content["join_authorised_via_users_server"] = serde_json::Value::String(authorising_user);
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve the effective join rule for a room as the typed [`JoinRule`]:
     /// the `m.room.join_rules` state event wins, then the room record's
     /// `join_rule`, then a `public`/`invite` default from `is_public`. Unknown

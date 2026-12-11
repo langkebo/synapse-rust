@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COUNT(*) AS \"count!\"\n            FROM room_memberships\n            WHERE user_id = $1\n              AND (membership IN ('join', 'invite', 'knock') OR ($2 AND membership = 'leave'))\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fce05f45a6912e033d1ec2650bcc561b98fd9ac2b12dbe3bf4ca031a0f594990"
+}

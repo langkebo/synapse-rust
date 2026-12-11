@@ -35,8 +35,8 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=364
-INDEXES_DOC_ROWS=136
+BASELINE_INDEXES=367
+INDEXES_DOC_ROWS=140
 
 <!-- doc-metrics:end -->
 
@@ -108,6 +108,7 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | events | idx_events_room_stream_ordering_not_redacted | room_id, stream_ordering DESC | is_redacted = FALSE | 按流序号查找未删除事件 |
 | events | idx_events_friend_room | sender, room_id, origin_server_ts DESC | event_type = 'm.room.create' AND content->>'type' = 'm.friends' | 查找好友房间创建事件 |
 | events | idx_events_friend_list | room_id, state_key, origin_server_ts DESC | event_type = 'm.friends.list' | 查找好友列表事件（W5 分片：含 legacy `''` 与 `A`..`Z`/`#` 各 shard） |
+| events | idx_events_media_id | SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 2) | event_type IN ('m.room.message', 'm.sticker') | SEC-06/MSC3916：按 mxc 媒体 id 反查房间归属（表达式须与 `MediaRoomAccessStorage::lookup` 逐字一致） |
 | room_summaries | idx_room_summaries_space | is_space | is_space = TRUE | 查找 Space 类型的房间摘要 |
 | room_directory | idx_room_directory_public | is_public | is_public = TRUE | 查找公开房间目录 |
 | ~~room_invites~~ | ~~uq_room_invites_invite_code~~ | ~~invite_code (UNIQUE)~~ | — | **已删除**：baseline 的 v11-10 去重块（`DO $$` 循环删除非约束 `uq_*`）在建后即删；目录中不存在 |
@@ -168,8 +169,10 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | room_memberships | idx_room_memberships_user_status | user_id, membership, joined_ts DESC | 否 | 按用户状态和时间查询成员 |
 | room_memberships | idx_room_memberships_room_status | room_id, membership | 否 | 按房间和状态查询成员 |
 | room_memberships | idx_memberships_user_room | user_id, room_id | 否 | 按用户和房间查询成员 |
+| room_memberships | idx_room_memberships_user_updated | user_id, updated_ts DESC, room_id | 否 | `/sync` 同步房间分页（PRF-03，按最近活跃排序取前 N） |
 | room_memberships | idx_room_memberships_joined | user_id, room_id | 否 | 查找已加入的成员（Partial） |
 | events | idx_events_room_time | room_id, origin_server_ts DESC | 否 | 按房间和时间范围查询事件 |
+| events | idx_events_room_unread | room_id, origin_server_ts | 是 | 未读/高亮计数范围聚合（PRF-04，`WHERE soft_failed = FALSE AND state_key IS NULL`） |
 | events | idx_events_sender_type | sender, event_type | 否 | 按发送者和事件类型查询 |
 | events | idx_events_sender_time | sender, origin_server_ts DESC | 否 | 按发送者和时间查询事件 |
 | events | idx_events_room_stream_ordering | room_id, stream_ordering DESC | 否 | 按房间和流序号查询事件 |
@@ -181,6 +184,7 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | events | idx_events_friend_room | sender, room_id, origin_server_ts DESC | 否 | 好友房间事件查询（Partial） |
 | events | idx_events_friend_list | room_id, state_key, origin_server_ts DESC | 否 | 好友列表事件查询（Partial，W5 分片） |
 | events | idx_events_prev_events_gin | prev_events（GIN `jsonb_path_ops`） | 否 | 反向 DAG 查询：`prev_events @> jsonb_build_array(event_id)`（STO-34a，取代 `event_edges`） |
+| events | idx_events_media_id | SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 2) | 是 | 按 mxc 媒体 id 反查房间归属（SEC-06/MSC3916，Partial：仅消息/贴纸事件） |
 | event_relations | idx_event_relations_unique | event_id, relation_type, sender | UNIQUE | 事件关系唯一约束 |
 | event_relations | idx_event_relations_room_event | room_id, relates_to_event_id, relation_type | 否 | 按房间和关联事件查询关系 |
 | event_relations | idx_event_relations_sender | sender, relation_type | 否 | 按发送者和关系类型查询 |

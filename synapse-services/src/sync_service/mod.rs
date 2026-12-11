@@ -10,6 +10,7 @@ mod metrics;
 /// The `push_rules` module.
 pub mod push_rules;
 mod response;
+mod room_paging;
 mod selection;
 mod sticky_inject;
 #[cfg(test)]
@@ -231,8 +232,10 @@ impl SyncService {
 
         let rooms_started = Instant::now();
         let include_leave = room_filter.and_then(|filter| filter.include_leave).unwrap_or(false);
-        let room_memberships = self.member_storage.get_sync_rooms(user_id, include_leave).await?;
-        let filtered_memberships = Self::filter_sync_rooms(room_memberships, room_filter);
+        // PRF-03: paged fetch — the initial-sync ceiling bounds the query itself,
+        // not just the response (see `collect_sync_room_memberships`).
+        let (filtered_memberships, requested_room_count) =
+            self.collect_sync_room_memberships(user_id, include_leave, room_filter, is_incremental).await?;
         let room_sections = Self::room_sections_from_memberships(&filtered_memberships);
         let room_ids = Self::ordered_room_ids(&filtered_memberships);
         let rooms_lookup_ms = rooms_started.elapsed().as_secs_f64() * 1000.0;
@@ -271,6 +274,7 @@ impl SyncService {
                 is_incremental,
                 use_state_after,
                 state_after_is_unstable,
+                requested_room_count,
             })
             .await?;
         let response_build_ms = response_build_started.elapsed().as_secs_f64() * 1000.0;

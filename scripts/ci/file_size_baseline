@@ -14,16 +14,16 @@
 1219 synapse-common/src/test_schema_guard.rs
 1219 synapse-services/src/oidc_service.rs
 1216 synapse-services/src/search_service.rs
-1216 synapse-storage/src/membership/mod.rs
+1210 synapse-storage/src/membership/mod.rs
 1199 synapse-services/src/auth/power_levels.rs
 1186 synapse-common/src/rate_limit_config.rs
-1182 synapse-web/src/routes/federation/transaction.rs
 1180 synapse-storage/src/rendezvous.rs
 1179 synapse-storage/src/schema_health_check.rs
 1178 synapse-services/src/application_service/transaction.rs
 1156 synapse-e2ee/src/backup/storage.rs
 1145 synapse-web/src/routes/admin/user.rs
 1142 synapse-storage/src/invite_blocklist.rs
+1142 synapse-web/src/routes/federation/transaction.rs
 1126 synapse-federation/src/event_broadcaster.rs
 1124 synapse-common/src/crypto.rs
 1111 synapse-services/src/worker/topology_validator.rs
@@ -51,8 +51,8 @@
 1029 synapse-cache/src/circuit_breaker.rs
 1022 synapse-storage/src/event_report/db_tests.rs
 1022 synapse-web/src/routes/worker.rs
-1017 synapse-services/src/saml_service.rs
 1010 synapse-storage/src/worker/tests.rs
+1008 synapse-services/src/saml_service.rs
 996 synapse-services/src/widget_service.rs
 993 synapse-e2ee/src/cross_signing/service.rs
 991 synapse-services/src/event_notifier.rs
@@ -68,7 +68,6 @@
 964 synapse-web/src/routes/app_service.rs
 961 synapse-storage/src/privacy.rs
 957 synapse-services/src/refresh_token_service.rs
-953 synapse-storage/src/saml/db_tests.rs
 941 synapse-storage/src/retention.rs
 934 synapse-web/src/routes/context.rs
 926 synapse-common/src/security.rs
@@ -86,6 +85,7 @@
 850 synapse-web/src/routes/dm.rs
 838 synapse-services/src/sync_service/response.rs
 838 synapse-storage/src/token.rs
+837 synapse-storage/src/saml/db_tests.rs
 837 synapse-web/src/routes/handlers/room/members.rs
 835 synapse-storage/src/push_notification.rs
 835 synapse-web/src/routes/federation/membership/invite.rs
@@ -116,8 +116,8 @@
 697 synapse-web/src/routes/admin/room/management.rs
 693 synapse-services/src/account_data_service.rs
 690 synapse-services/src/presence_service.rs
-690 synapse-services/src/room/membership/actions.rs
 689 synapse-e2ee/src/olm/storage.rs
+689 synapse-services/src/room/membership/actions.rs
 689 synapse-storage/src/openid_token.rs
 687 synapse-storage/src/migration_checks.rs
 686 synapse-services/src/relations_service.rs
@@ -136,8 +136,8 @@
 626 synapse-services/src/admin_federation_service.rs
 625 synapse-storage/src/test_mocks/thread.rs
 624 synapse-storage/src/room/api.rs
-623 synapse-services/src/sync_service/types.rs
 623 synapse-storage/src/test_mocks/tests/burn_after_read.rs
+622 synapse-services/src/sync_service/types.rs
 619 synapse-storage/src/device/db_tests.rs
 615 synapse-services/src/room/summary/service.rs
 615 synapse-storage/src/monitoring.rs

@@ -295,7 +295,7 @@ impl SlidingSyncService {
                 // timeout expired.
                 let room_ids = self
                     .member_storage
-                    .get_sync_rooms(user_id, false)
+                    .get_all_sync_rooms(user_id, false)
                     .await
                     .map_err(|e| {
                         tracing::error!(
