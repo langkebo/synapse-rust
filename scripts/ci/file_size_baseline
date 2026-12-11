@@ -4,7 +4,6 @@
 # Regenerate: python3 scripts/ci/check_file_size_ratchet.py --update
 # Threshold: 600 lines.
 
-1375 synapse-services/src/media_service.rs
 1347 synapse-federation/src/event_auth/state_resolution.rs
 1337 synapse-web/src/middleware/federation_auth.rs
 1332 synapse-storage/src/widget.rs
