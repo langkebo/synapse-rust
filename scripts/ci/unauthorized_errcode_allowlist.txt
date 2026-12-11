@@ -31,7 +31,8 @@
 # the list cannot rot into a blanket exemption. Adding a new usage anywhere else
 # is RED until someone records why that credential is not an access token.
 
-synapse-web/src/middleware/federation_auth.rs	federation	X-Matrix request signature / replication shared key: not an access token
+synapse-web/src/middleware/federation_auth/middleware.rs	federation	X-Matrix request signature / replication shared key: not an access token
+synapse-web/src/middleware/federation_auth/verify.rs	federation	X-Matrix request signature / replication shared key: not an access token
 synapse-web/src/routes/federation/mod.rs	federation	S2S federation endpoints: signature is the credential, M_UNAUTHORIZED is the federation-spec errcode
 synapse-web/src/routes/oidc/builtin.rs	oidc	builtin OIDC provider: client authentication, no client access token exists at this point
 synapse-web/src/routes/oidc/mod.rs	oidc	OIDC token / userinfo surface: credential is the OIDC code or id_token
