@@ -142,6 +142,34 @@ async fn test_get_shared_room_users_no_shared() {
     cleanup_membership_data(&pool, &suffix).await;
 }
 
+#[tokio::test]
+async fn test_get_shared_users_limited_bounds_in_sql() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = RoomMemberStorage::new(&pool, "localhost");
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let user_a = format!("@mem_lim_a_{suffix}:localhost");
+    let user_b = format!("@mem_lim_b_{suffix}:localhost");
+    let user_c = format!("@mem_lim_c_{suffix}:localhost");
+    let room_id = format!("!room_lim_{suffix}:localhost");
+
+    cleanup_membership_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+    for user in [&user_a, &user_b, &user_c] {
+        ensure_test_user(&pool, user).await;
+        storage.add_member(&room_id, user, "join", None, None, None, None).await.unwrap();
+    }
+
+    let bounded = storage.get_shared_users_limited(&user_a, 2).await.unwrap();
+    assert_eq!(
+        bounded,
+        vec![user_b.clone(), user_c.clone()],
+        "PRF-06: ORDER BY user_id keeps the subset deterministic"
+    );
+    assert!(storage.get_shared_users_limited(&user_a, 0).await.unwrap().is_empty());
+
+    cleanup_membership_data(&pool, &suffix).await;
+}
+
 // ── 9b. get_users_no_longer_sharing_rooms_since (MSC4262 LEFT_ROOM) ──
 
 #[tokio::test]

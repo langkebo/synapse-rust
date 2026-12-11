@@ -607,9 +607,10 @@ impl RoomService {
             }
         }
 
-        // Phase 2: Invite local users concurrently.
-        // MembershipService is Arc-based (Clone), so cloning is cheap and safe for
-        // use inside concurrent futures — no shared mutable state.
+        // Phase 2: Invite local users concurrently, with the same bounded
+        // concurrency as the federation path below. MembershipService is
+        // Arc-based (Clone), so cloning is cheap, safe and shares no mutable state.
+        const INVITE_CONCURRENCY: usize = 16;
         let membership = self.membership.clone();
         let new_room_id = new_room_id.clone();
         let inviter_id = user_id.to_string();
@@ -636,11 +637,9 @@ impl RoomService {
                 }
             })
             .collect();
-        // Local invites: gather all results. Per-invite failures are warn-only
-        // (logged inside the closure) and do not fail the upgrade — matches
-        // Synapse behavior where a single invitee failure does not abort the
-        // whole room upgrade.
-        drop(futures::future::join_all(local_futures).await);
+        // Local invite failures are warn-only (logged in the closure) and never
+        // abort the upgrade, matching Synapse's per-invitee best-effort behavior.
+        drop(stream::iter(local_futures).buffer_unordered(INVITE_CONCURRENCY).collect::<Vec<()>>().await);
 
         // Phase 3: Invite remote users via federation concurrently, with bounded
         // concurrency.  Remote servers may be slow or unreachable; we limit
@@ -648,7 +647,6 @@ impl RoomService {
         // `join_max_concurrency = 16`).  Failures are logged but do not block
         // the upgrade — the room is functional even if some former members were
         // not re-invited automatically.
-        const FEDERATION_INVITE_CONCURRENCY: usize = 16;
         let remote_futures: Vec<_> = remotes
             .iter()
             .map(|invitee_id| {
@@ -673,7 +671,7 @@ impl RoomService {
         // Federation invites: always collect all results so a slow remote server
         // cannot block other invites.  Individual failures are warn-only (logged
         // inside the closure above).
-        drop(stream::iter(remote_futures).buffer_unordered(FEDERATION_INVITE_CONCURRENCY).collect::<Vec<()>>().await);
+        drop(stream::iter(remote_futures).buffer_unordered(INVITE_CONCURRENCY).collect::<Vec<()>>().await);
 
         // D-100：这里原先顺手把旧房间的状态事件搬到新房间（copy_room_state → room_state_events），
         // 但该表全仓没有任何读者 ⇒ 搬迁没有任何可观察效果，已连同表一起删除。

@@ -2197,7 +2197,11 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1447
+SQLX_CACHE_ENTRIES=1448
+<!-- 2026-12-12（PRF-06 落地）: SQLX_CACHE_ENTRIES 1447 → 1448（净 +1）。
+     presence 扇出的共享房间用户查询下沉 SQL 层上限：`get_shared_users_limited`
+     新增 1 条 `query_scalar!`（`ORDER BY m2.user_id LIMIT $2`），
+     旧的无上限 `get_shared_room_users` 保持不变（device_lists 仍需全集）。 -->
 <!-- 2026-12-11（SEC-02 落地）: SQLX_CACHE_ENTRIES 1442 → 1447（净 +5）。
      `admin_totp` CLI 的 set/show/clear 与 per-user 密钥读取、时间步认领共 5 条静态查询；
      同轮 `sqlx_prepare.sh` 全量重生成时，按统一基线把 113 条 `updated_ts` 一族条目的

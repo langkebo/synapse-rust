@@ -7,20 +7,11 @@ use super::{RoomMember, SyncRoomsCursor, SyncRoomsPage, UserRoomMembership, SYNC
 /// Storage-agnostic API for room membership persistence.
 ///
 /// Implemented by [`RoomMemberStorage`] (Postgres) and [`crate::test_mocks::InMemoryMemberStore`]
-/// (in-memory). Services should accept `Arc<dyn MemberStoreApi>` so tests can
-/// swap in the in-memory backend without a database.
-///
-/// # Mocking (STO-9 evaluation)
-///
-/// `mockall::automock` was evaluated and rejected for these traits:
-/// - It requires mockall as a **regular** dependency (not dev-only) because
-///   `#[automock]` generates code referencing `mockall` types during normal compilation.
-/// - The hand-written fake pattern (`FakeAuth`, `InMemory*Store`) is more
-///   maintainable: explicit, debuggable, and requires no extra dependencies.
-/// - For complex traits, use `mockall::mock!` **in test modules** to generate
-///   mocks without affecting production compilation.
-///
-/// Follows the same seam pattern as [`crate::event::EventReader`] / [`crate::event::EventWriter`].
+/// (in-memory). Services accept `Arc<dyn MemberStoreApi>` so tests can swap in the in-memory
+/// backend without a database. `mockall::automock` was evaluated and rejected (STO-9): it needs
+/// mockall as a regular dependency, whereas hand-written fakes are explicit, debuggable and
+/// dependency-free; use `mockall::mock!` inside test modules for complex traits. Follows the same
+/// seam pattern as [`crate::event::EventReader`] / [`crate::event::EventWriter`].
 #[async_trait]
 pub trait MemberStoreApi: Send + Sync {
     /// Returns a reference to the database connection pool.
@@ -63,6 +54,11 @@ pub trait MemberStoreApi: Send + Sync {
 
     /// See [`get_shared_room_users`].
     async fn get_shared_room_users(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error>;
+
+    /// PRF-06: bounded [`Self::get_shared_room_users`] for presence fan-out; in-memory fake falls back.
+    async fn get_shared_users_limited(&self, user_id: &str, _limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        self.get_shared_room_users(user_id).await
+    }
 
     /// Users the requester no longer shares a joined room with, where the split
     /// happened after `since_ts`.
@@ -368,6 +364,10 @@ impl MemberStoreApi for super::RoomMemberStorage {
 
     async fn get_shared_room_users(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
         self.get_shared_room_users(user_id).await
+    }
+
+    async fn get_shared_users_limited(&self, user_id: &str, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        self.get_shared_users_limited(user_id, limit).await
     }
 
     async fn get_users_no_longer_sharing_rooms_since(

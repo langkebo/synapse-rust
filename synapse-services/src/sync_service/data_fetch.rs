@@ -216,9 +216,8 @@ impl SyncService {
         Ok(result)
     }
 
-    /// ISSUE-01 / BUS-02: presence 扇出目标 —— 用户自己 + 共享房间（join）用户 +
-    /// 显式订阅目标。60s 缓存；目标数按 [`PRESENCE_FANOUT_LIMIT`] 硬截断，订阅
-    /// 优先、共享房间填充剩余预算，超限打 warn（presence 是 best-effort）。
+    /// ISSUE-01 / BUS-02: presence 扇出目标 —— 自己 + 共享房间（join）用户 + 显式订阅，
+    /// 60s 缓存；共享房间用户在 SQL 层按 [`PRESENCE_FANOUT_LIMIT`] 截断（PRF-06），超限打 warn（best-effort）。
     async fn presence_fanout_targets(&self, user_id: &str) -> ApiResult<Vec<String>> {
         let cache_key = format!("sync_v2:presence_targets:{user_id}");
         if let Ok(Some(cached)) = self.cache.get::<Vec<String>>(&cache_key).await {
@@ -228,7 +227,8 @@ impl SyncService {
         // 3-R2: presence 是 best-effort，查询失败降级为「仅自己」；但降级结果
         // 不能缓存，否则一次瞬时故障会把该用户 60s 内的扇出目标永久截断。
         let mut degraded = false;
-        let shared_users: Vec<String> = match self.member_storage.get_shared_room_users(user_id).await {
+        let limit = PRESENCE_FANOUT_LIMIT as i64;
+        let shared_users: Vec<String> = match self.member_storage.get_shared_users_limited(user_id, limit).await {
             Ok(users) => users,
             Err(e) => {
                 degraded = true;

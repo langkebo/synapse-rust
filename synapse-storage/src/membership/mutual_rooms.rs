@@ -6,6 +6,32 @@
 use super::RoomMemberStorage;
 
 impl RoomMemberStorage {
+    /// PRF-06: bounded variant of [`Self::get_shared_room_users`] for presence
+    /// fan-out, which only ever spends a fixed per-sync target budget.
+    ///
+    /// Same self-join, but the ceiling lives in SQL: a user in a few huge rooms
+    /// no longer materialises every co-member in the process just to have the
+    /// caller truncate the list afterwards. `ORDER BY user_id` keeps the kept
+    /// subset deterministic (and equal to what sort-then-truncate picked).
+    pub async fn get_shared_users_limited(&self, user_id: &str, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar!(
+            r#"
+            SELECT DISTINCT m2.user_id
+            FROM room_memberships m1
+            JOIN room_memberships m2 ON m1.room_id = m2.room_id
+            WHERE m1.user_id = $1 AND m1.membership = 'join'
+              AND m2.membership = 'join'
+              AND m2.user_id != $1
+            ORDER BY m2.user_id
+            LIMIT $2
+            "#,
+            user_id,
+            limit,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
     /// Returns rooms where both users have `join` membership.
     /// Uses keyset pagination for O(n) intersection of sorted room lists.
     ///
