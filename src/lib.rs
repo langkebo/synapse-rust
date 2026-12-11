@@ -21,8 +21,6 @@ pub use synapse_services::auth;
 pub mod cli;
 /// The `common` module.
 pub mod common;
-/// The `e2ee` module.
-pub mod e2ee;
 /// The `server` module.
 pub mod server;
 
@@ -43,9 +41,6 @@ pub mod worker;
 // re-exported here; everything else is reached path-qualified
 // (e.g. `synapse_rust::cache::CacheManager`).
 pub use common::{config, error, metrics, ApiError, PresenceState};
-pub use e2ee::backup::KeyBackupService;
-pub use e2ee::device_keys::DeviceKeyService;
-pub use e2ee::megolm::{EncryptedEvent, MegolmSession};
 pub use server::SynapseServer;
 pub use synapse_common::{map_database, map_internal};
 pub use synapse_e2ee::cross_signing;

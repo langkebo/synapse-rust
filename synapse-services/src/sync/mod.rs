@@ -12,7 +12,7 @@ pub use crate::sync_service::{
     BuildRoomSyncRequest, BuildRoomSyncValueRequest, BuildSyncResponseRequest, FetchEventsRequest, IncrementalUpdate,
     LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, RoomSyncState,
     StateEventsBatchParams, SyncEventFormat, SyncFilter, SyncPerformanceSnapshot, SyncRequest, SyncResponseFilter,
-    SyncRoomSection, SyncService, SyncServiceApi, SyncServiceDeps, SyncServiceRequest, SyncState, SyncToken,
+    SyncRoomSection, SyncService, SyncServiceDeps, SyncServiceRequest, SyncState, SyncToken,
 };
 
 // P7.4 — additional sync-domain service re-exports (previously flat in lib.rs).

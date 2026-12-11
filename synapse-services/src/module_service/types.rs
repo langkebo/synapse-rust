@@ -74,6 +74,11 @@ pub struct SpamCheckOutput {
 }
 
 /// The `SpamChecker` trait.
+///
+/// Kept as a trait on purpose: `ModuleService` holds `Vec<Arc<dyn SpamChecker>>`
+/// so admins can register additional checkers at runtime on top of the built-in
+/// `SimpleSpamChecker` — this is a multi-implementation plugin seam, not a
+/// single-impl indirection.
 #[async_trait]
 pub trait SpamChecker: Send + Sync {
     /// See [`name`].

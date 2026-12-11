@@ -1,6 +1,6 @@
 # Trait-count ratchet baseline (A5 / B4-1). See scripts/ci/check_trait_ratchet.py.
 # The numbers may only go DOWN. Bump them deliberately and say why.
-TOTAL=83
+TOTAL=81
 STORE_API=33
 #
 # 2026-12-08  TOTAL 81 -> 83 (+2) —— 棘轮回填：SAML 的两个 DI 接缝（WEB-07/08/09）

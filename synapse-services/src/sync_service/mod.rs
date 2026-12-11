@@ -1,5 +1,4 @@
 mod api;
-mod api_trait;
 mod data_fetch;
 mod device_lists;
 mod event_fetch;
@@ -18,7 +17,6 @@ mod tests;
 #[cfg(test)]
 mod tests_tokens;
 mod types;
-pub use api_trait::SyncServiceApi;
 pub use types::{
     BuildRoomSyncRequest, BuildRoomSyncValueRequest, BuildSyncResponseRequest, FetchEventsRequest, IncrementalUpdate,
     LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, RoomSyncState,

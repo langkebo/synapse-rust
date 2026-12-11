@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 use synapse_common::test_isolation::IsolatedTestPool;
-use synapse_rust::e2ee::backup::models::KeyBackup;
-use synapse_rust::e2ee::backup::storage::{BackupKeyInsertParams, BackupKeyStorage, KeyBackupStorage};
+use synapse_e2ee::backup::models::KeyBackup;
+use synapse_e2ee::backup::storage::{BackupKeyInsertParams, BackupKeyStorage, KeyBackupStorage};
 
 /// The workspace baseline migration, compiled in so the per-test schema is a
 /// clone of the migrated v12 template.

@@ -10,9 +10,9 @@ use synapse_rust::common::metrics::MetricsCollector;
 
 use synapse_e2ee::device_keys::DeviceKeyStorage;
 use synapse_e2ee::key_rotation::KeyRotationStorage;
+use synapse_e2ee::to_device::ToDeviceStorage;
 use synapse_rust::cache::{CacheConfig, CacheManager};
 use synapse_rust::common::Validator;
-use synapse_rust::e2ee::to_device::ToDeviceStorage;
 use synapse_services::room::service::{CreateRoomConfig, RoomService};
 use synapse_services::room::summary::RoomSummaryService;
 use synapse_services::sync_service::SyncService;

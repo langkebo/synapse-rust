@@ -6,9 +6,9 @@ use synapse_rust::common::metrics::MetricsCollector;
 
 use synapse_e2ee::device_keys::DeviceKeyStorage;
 use synapse_e2ee::key_rotation::KeyRotationStorage;
+use synapse_e2ee::to_device::storage::ToDeviceMessage;
+use synapse_e2ee::to_device::ToDeviceStorage;
 use synapse_rust::cache::{CacheConfig, CacheManager};
-use synapse_rust::e2ee::to_device::storage::ToDeviceMessage;
-use synapse_rust::e2ee::to_device::ToDeviceStorage;
 use synapse_services::sync_service::SyncService;
 use synapse_storage::device::DeviceStorage;
 use synapse_storage::event::EventStorage;
@@ -199,7 +199,7 @@ async fn test_record_transaction_atomic_dedup() {
     .await
     .expect("Failed to create unique index");
 
-    let storage = synapse_rust::e2ee::to_device::ToDeviceStorage::new(&pool);
+    let storage = synapse_e2ee::to_device::ToDeviceStorage::new(&pool);
 
     // First insert is not a duplicate
     let first = storage.record_transaction("@user:localhost", "DEVICE1", "mid1").await.unwrap();

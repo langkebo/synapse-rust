@@ -38,9 +38,9 @@ synapse-services/refresh_token_service.rs
 # Auth persistence is core too (pulled in by the old ambiguous `auth/`).
 synapse-storage/auth/
 
-# E2EE: the root facade, the implementation crate, and the storage side the old
-# ambiguous `e2ee/` also matched.
-src/e2ee/
+# E2EE: the implementation crate and the storage side the old ambiguous `e2ee/`
+# also matched. (The root `src/e2ee/` facade was deleted; tests import
+# `synapse_e2ee` directly.)
 synapse-e2ee/olm/
 synapse-e2ee/megolm/
 synapse-e2ee/cross_signing/

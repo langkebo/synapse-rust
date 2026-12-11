@@ -7,6 +7,12 @@ use serde::Deserialize;
 
 /// Push configuration.
 ///
+/// **Provider credentials are not read from this file.** APNs/FCM/Web Push
+/// credentials live in the database (`push_config` table, written through the
+/// admin config endpoint and consumed by
+/// `PushNotificationService::initialize_providers`); the `apns` / `fcm` /
+/// `web_push` sections here are presence-only placeholders (see [`ApnsConfig`]).
+///
 /// Official Synapse configuration documentation: <https://matrix-org.github.io/synapse/latest/usage/configuration/config_documentation.html#push>
 #[derive(Debug, Clone, Deserialize, Default)]
 /// Represents PushConfig.
@@ -55,17 +61,20 @@ pub struct PushConfig {
 
 /// APNs push configuration marker.
 ///
-/// The inner transport fields were never read by any code path (push delivery is
-/// not wired to APNs yet); only the *presence* of this section matters
-/// (`PushConfig::is_enabled`). Kept as an empty marker struct so existing YAML
-/// that contains an `apns:` section still parses. Add fields back only together
-/// with the APNs transport that consumes them.
+/// Placeholder only: the actual APNs credentials live in the database
+/// (`push_config` table), not in the config file. The inner transport fields
+/// were never read by any code path (push delivery is not wired to APNs yet);
+/// only the *presence* of this section matters (`PushConfig::is_enabled`). Kept
+/// as an empty marker struct so existing YAML that contains an `apns:` section
+/// still parses. Add fields back only together with the APNs transport that
+/// consumes them.
 #[derive(Debug, Clone, Deserialize)]
 /// Represents ApnsConfig.
 pub struct ApnsConfig {}
 
 /// FCM push configuration marker.
 ///
+/// Placeholder only — credentials live in the database (`push_config` table).
 /// See `ApnsConfig` for rationale: kept as an empty marker so presence-based
 /// enablement keeps working and existing YAML still parses.
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +83,7 @@ pub struct FcmConfig {}
 
 /// Web Push configuration marker.
 ///
+/// Placeholder only — credentials live in the database (`push_config` table).
 /// See `ApnsConfig` for rationale: kept as an empty marker so presence-based
 /// enablement keeps working and existing YAML still parses.
 #[derive(Debug, Clone, Deserialize)]

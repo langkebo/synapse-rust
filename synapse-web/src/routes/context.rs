@@ -75,7 +75,7 @@ pub struct RoomContext {
     /// The `cache` field.
     pub cache: Arc<CacheManager>,
     /// The `sync_service` field.
-    pub sync_service: Arc<dyn synapse_services::sync_service::SyncServiceApi>,
+    pub sync_service: Arc<synapse_services::sync_service::SyncService>,
     /// The `thread_service` field.
     pub thread_service: Arc<synapse_services::thread_service::ThreadService>,
     /// The `space_service` field.
@@ -255,7 +255,7 @@ impl FromRef<AppState> for E2eeRoomContext {
 #[derive(Clone)]
 pub struct SyncContext {
     /// The `sync_service` field.
-    pub sync_service: Arc<dyn synapse_services::sync_service::SyncServiceApi>,
+    pub sync_service: Arc<synapse_services::sync_service::SyncService>,
     /// The `validator` field.
     pub validator: Arc<synapse_common::validation::Validator>,
     /// The `token_auth` field.

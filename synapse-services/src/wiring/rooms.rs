@@ -38,7 +38,7 @@ pub struct RoomSyncServices {
     /// The `room_service` field.
     pub room_service: Arc<crate::room::RoomService>,
     /// The `sync_service` field.
-    pub sync_service: Arc<dyn crate::sync_service::SyncServiceApi>,
+    pub sync_service: Arc<crate::sync_service::SyncService>,
     /// The `sliding_sync_service` field.
     pub sliding_sync_service: Arc<crate::sliding_sync_service::SlidingSyncService>,
     /// The `typing_service` field.

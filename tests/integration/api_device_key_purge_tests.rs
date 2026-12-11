@@ -13,7 +13,7 @@ use base64::Engine as _;
 use ed25519_dalek::{Signer, SigningKey};
 use hyper::{Request, StatusCode};
 use serde_json::{json, Value};
-use synapse_rust::e2ee::signed_json::{canonical_json_bytes, remove_signatures_and_unsigned};
+use synapse_e2ee::signed_json::{canonical_json_bytes, remove_signatures_and_unsigned};
 use tower::ServiceExt;
 
 use crate::setup_fresh_test_app;

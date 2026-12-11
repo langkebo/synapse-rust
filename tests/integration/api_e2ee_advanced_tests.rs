@@ -5,7 +5,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use hyper::{Request, StatusCode};
 use serde_json::json;
 use serde_json::Value;
-use synapse_rust::e2ee::signed_json::{canonical_json_bytes, remove_signatures_and_unsigned};
+use synapse_e2ee::signed_json::{canonical_json_bytes, remove_signatures_and_unsigned};
 use tower::ServiceExt;
 
 use crate::{get_admin_token, setup_fresh_test_app};

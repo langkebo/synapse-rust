@@ -1,7 +1,7 @@
 # synapse-rust 项目规则
 
-> 版本: v2.7.1
-> 更新日期: 2026-12-10
+> 版本: v2.7.2
+> 更新日期: 2026-12-11
 > 本规则基于项目实际实现，结合 PostgreSQL 最佳实践、数据模型规范和字段标准制定。
 
 ---
@@ -50,7 +50,7 @@ synapse-rust/                          # workspace 根（thin binary crate）
 │   ├── bin/                           # 可执行入口（main/worker/healthcheck/迁移工具等）
 │   ├── server/                        # 应用组装（router、services、telemetry、database）
 │   ├── worker/                        # 工作进程支持
-│   ├── tasks/、common/、e2ee/、storage/ # 薄转发层，指向对应成员 crate
+│   ├── tasks/、common/、storage/      # 薄转发层，指向对应成员 crate
 │   ├── main.rs / lib.rs
 ├── synapse-common/                    # 公共模块：config、error、事件/PDU 模型、时间与校验
 ├── synapse-cache/                     # 缓存层：本地/远程缓存、失效、熔断
@@ -804,7 +804,7 @@ cargo audit
 
 | 模式 | 原因 |
 |------|------|
-| 根 `src/e2ee/mod.rs` ↔ `synapse-e2ee/src/lib.rs` 等薄转发层 | workspace 分层架构要求，属有意镜像 |
+| 根 `src/tasks/`、`src/storage/` 等薄转发层 | workspace 分层架构要求，属有意镜像。根 `src/e2ee/` 门面已删除（RED-01），测试直接引用 `synapse_e2ee` |
 | 同一 SQL 形状在 storage 不同域的重复 | 按域拆分存储层的代价，抽象会破坏职责边界 |
 | `ApiError::internal_with_cause` | 保留 cause 链与上下文，优于 `?` 的默认转换 |
 
@@ -825,3 +825,4 @@ cargo audit
 | 2.6.0 | 2026-12-03 | 新增第十八节"重复代码治理"：工具链与阈值（Deslop/clippy/jscpd/similarity-rs/cargo-expand）、CI 接入、Rust 特有盲区、workspace 依赖去重、已知豁免；版本历史顺延为第十九节 |
 | 2.7.0 | 2026-12-10 | §18 修复 jscpd 口径：显式 `--max-lines 100000 --max-size 10mb`，避免默认值静默跳过超限文件导致口径不完整（拆分大文件后重复率 4.66→4.98 的假象根因）；同步 `check_duplication_ratchet.py` 与基线 |
 | 2.7.1 | 2026-12-10 | §1.3 修正 workspace 成员数：8 → **9**（补上 sqlx 升级时新增的 `synapse-alert-handler`，`publish = false` 的 Alertmanager webhook 接收器），目录树同步补该行 |
+| 2.7.2 | 2026-12-11 | RED-01/03 冗余治理：删除根 crate `src/e2ee/` 门面（测试直接引用 `synapse_e2ee::`），删除单实现的 `SyncServiceApi` trait（`SyncContext`/`RoomsWiring` 直接用 `Arc<SyncService>`）；§1.3 / §18.6 同步；`SpamChecker`（多实现插件注册点）与 `BlockedRelationChecker`（friends 可选特性接缝）补保留理由 |
