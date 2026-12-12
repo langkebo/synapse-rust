@@ -1,5 +1,5 @@
 use serde_json::Value;
-use synapse_common::generate_pagination_token;
+use synapse_common::{current_timestamp_millis, generate_pagination_token};
 use synapse_storage::event::RoomEvent;
 
 use super::SlidingSyncService;
@@ -19,9 +19,13 @@ impl SlidingSyncService {
         room_id: &str,
         timeline_limit: Option<u32>,
         since_stream: Option<i64>,
-    ) -> Result<(Vec<Value>, bool, Option<String>), sqlx::Error> {
+    ) -> Result<(Vec<Value>, bool, String), sqlx::Error> {
         let Some(limit) = timeline_limit.filter(|limit| *limit > 0) else {
-            return Ok((Vec::new(), false, None));
+            // 客户端没有要 timeline（MSC3575 的 `timeline_limit` 缺省为 0），这里不发查询、
+            // 也不可能有被裁掉的事件，所以 `limited` 只能是 false。但 `prev_batch` 仍要给：
+            // `/sync` 在「时间线为空」时一律回退到「当前时刻」的游标，客户端据此向前翻页；
+            // 回 `null` 会让同一房间的游标有无随机取决于请求了哪条路径。
+            return Ok((Vec::new(), false, generate_pagination_token(current_timestamp_millis(), None)));
         };
         let limit = limit as usize;
 
@@ -46,10 +50,16 @@ impl SlidingSyncService {
         events: Vec<RoomEvent>,
         limit: usize,
         incoming: TimelineOrder,
-    ) -> (Vec<Value>, bool, Option<String>) {
+    ) -> (Vec<Value>, bool, String) {
         let window = sync_helpers::timeline_window(events, limit, incoming);
-        let prev_batch =
-            window.events.first().map(|event| generate_pagination_token(event.origin_server_ts, event.stream_ordering));
+        // 空窗口不能回 `null`：`/sync` 在同样场景下（房间没有事件、或请求了 0 条时间线）
+        // 会回退到「当前时刻」的两段式游标（`sync_service/response.rs` 的
+        // `generate_pagination_token(current_timestamp_millis(), None)`），客户端据此继续
+        // 向前翻页。两条路径必须同口径，否则同一房间的 `prev_batch` 会随走的路径不同而有无。
+        let prev_batch = window.events.first().map_or_else(
+            || generate_pagination_token(current_timestamp_millis(), None),
+            |event| generate_pagination_token(event.origin_server_ts, event.stream_ordering),
+        );
         let timeline = window.events.iter().map(sync_helpers::room_event_to_json).collect();
         (timeline, window.limited, prev_batch)
     }
@@ -85,7 +95,7 @@ mod tests {
         let events = vec![make_room_event(Some(100))];
         let (_timeline, _limited, prev_batch) =
             SlidingSyncService::timeline_from_events(events, 10, TimelineOrder::OldestFirst);
-        assert_eq!(prev_batch.as_deref(), Some("t1700000000000_100"));
+        assert_eq!(prev_batch, "t1700000000000_100");
     }
 
     #[test]
@@ -93,7 +103,18 @@ mod tests {
         let events = vec![make_room_event(None)];
         let (_timeline, _limited, prev_batch) =
             SlidingSyncService::timeline_from_events(events, 10, TimelineOrder::OldestFirst);
-        assert_eq!(prev_batch.as_deref(), Some("t1700000000000"));
+        assert_eq!(prev_batch, "t1700000000000");
+    }
+
+    /// 空窗口（房间无事件 / 请求 0 条）必须回退到「当前时刻」的游标，而不是 `null`：
+    /// `/sync` 在同场景下就是这么回的，客户端拿 `null` 会失去向前翻页的锚点。
+    #[test]
+    fn timeline_prev_batch_falls_back_to_now_when_window_is_empty() {
+        let (_timeline, limited, prev_batch) =
+            SlidingSyncService::timeline_from_events(Vec::new(), 10, TimelineOrder::OldestFirst);
+        assert!(!limited);
+        let millis = prev_batch.strip_prefix('t').expect("游标必须是 t<毫秒> 形式");
+        assert!(millis.parse::<u64>().is_ok(), "游标后半段应为毫秒时间戳，实际为 {prev_batch}");
     }
 
     /// 裁剪语义现在只有一份实现（`sync_helpers::timeline_window`），这里锁住两条
@@ -105,12 +126,12 @@ mod tests {
             SlidingSyncService::timeline_from_events(newest_first, 2, TimelineOrder::NewestFirst);
         assert!(limited);
         // 最新 2 条的升序 ⇒ 起点是 stream_ordering=4。
-        assert_eq!(prev_batch.as_deref(), Some("t1700000000000_4"));
+        assert_eq!(prev_batch, "t1700000000000_4");
 
         let oldest_first = vec![make_room_event(Some(3)), make_room_event(Some(4)), make_room_event(Some(5))];
         let (_timeline, limited, prev_batch) =
             SlidingSyncService::timeline_from_events(oldest_first, 2, TimelineOrder::OldestFirst);
         assert!(limited);
-        assert_eq!(prev_batch.as_deref(), Some("t1700000000000_4"));
+        assert_eq!(prev_batch, "t1700000000000_4");
     }
 }

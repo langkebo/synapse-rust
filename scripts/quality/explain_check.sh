@@ -10,7 +10,7 @@
 #     bash scripts/quality/explain_check.sh
 #   EXPLAIN_CHECK_EXISTING_DB=1 DATABASE_URL=<已灌好基线的库> \
 #     bash scripts/quality/explain_check.sh     # CI 复用现成库，不 clone
-# 退出码：0 = 六条关键查询都按预期用上索引；非 0 = 有退化（明细已在 stdout）。
+# 退出码：0 = 全部断言通过；非 0 = 有退化，或分区触及数与基线不符（明细已在 stdout）。
 #
 # 实现要点：
 #   * schema 来自 `scripts/test_db_template.sh`（与测试夹具同一套 base + 契约 SQL），
@@ -164,7 +164,7 @@ assert_plan "PERF-03 rooms(canonical_alias) trgm" \
 # 把候选收窄到「顺序扫描 vs 位图索引扫描」，才能证明 trgm 索引真的可用。
 # （BE-12 后 `idx_events_sync_covering` 不再 INCLUDE `content`，本查询也不可能对它
 # 做 Index Only Scan；关掉的开关只是让规划器候选收敛。）
-# STO-34b 后 `events` 是 HASH(room_id) 分区表：父表索引 `idx_events_content_trgm`
+# STO-34b 后 `events` 是 HASH(event_id) 分区表：父表索引 `idx_events_content_trgm`
 # 会由 PostgreSQL 自动传播为子分区索引 `events_p<N>_content_idx1`，计划里出现的是
 # 后者而非父表名。因此断言同时接受父表索引名与子分区索引名。
 PLAN_EXTRA_SETTINGS=("enable_indexscan = off" "enable_indexonlyscan = off")
@@ -184,9 +184,10 @@ assert_plan "PERF-05 room_memberships 无前导通配 LIKE" \
     "%:%'::text\\)"
 
 # ── PRF-02/03/04：初始 /sync 的三条热点查询 ─────────────────────────────────
-# 这三条都因为 room_id 哈希分区而无法剪枝（PRF-03 更是按 user_id 查、与分区键无关，
-# 必然全分区 Append），所以「每个分区各自走索引」就是这类查询的上限形态。断言口径
-# 与上面一致：接受父表索引名与子分区自动命名的索引名，只禁止对基表做 Seq Scan。
+# 这三条都因为 `events` 按 **event_id** 哈希分区、而谓词落在 room_id / user_id 上，
+# 无法剪枝，必然全分区 Append（PRF-11 的门禁把「触及几个分区」单独钉住）。所以
+# 「每个分区各自走索引」就是这类查询的上限形态。断言口径与上面一致：接受父表索引名
+# 与子分区自动命名的索引名，只禁止对基表做 Seq Scan。
 
 # PRF-02：初始同步按房间批量取最新 N 条事件。`unnest + LATERAL ... ORDER BY
 # stream_ordering DESC LIMIT N` 应让每个分区用 (room_id, stream_ordering) 索引走
@@ -203,18 +204,78 @@ assert_plan "PRF-03 room_memberships 按 (user_id, updated_ts) 走键集分页" 
     "room_memberships_p[0-9]+_user_id_updated_ts|idx_room_memberships_user_updated" \
     "Seq Scan on room_memberships"
 
-# PRF-04：批量未读计数。每个房间的计数应是一次 `(room_id, origin_server_ts)` 有界
-# 范围扫描（部分索引 `idx_events_room_unread`，子分区名为
-# `events_p<N>_room_id_origin_server_ts_idx*`），而不是把 events 与房间列表做一次
-# 交叉后再过滤。水位线必须是值（`origin_server_ts > <水位>` 出现在 Index Cond 里），
-# 不能退化成 join 谓词。
-assert_plan "PRF-04 events 未读计数走 (room_id, origin_server_ts) 范围扫描" \
+# PRF-04：批量未读计数。每个房间的计数应是一次 room_id 引导的分区索引扫描
+# （部分索引 `idx_events_room_unread` 的子分区名为
+# `events_p<N>_room_id_origin_server_ts_*`，覆盖索引则是
+# `events_p<N>_room_id_stream_ordering_*`），而不是把 events 与房间列表做一次
+# 交叉后再过滤，更不能退化成分区内的 Seq Scan。
+# 水位线这一条**不钉**：它来自 LATERAL 上层，规划器只能把它当 Filter 用、落不到
+# Index Cond；而空表上两种 room_id 引导索引的代价完全并列，「谁当头」由代价随机
+# 决定（实测：HEAD 版本这条断言在本机就是红的——规划器选了
+# `events_p<N>_room_id_stream_ordering_*`）。钉死索引名等于把一次正常的规划器
+# 选择变成一次无意义的重录，故这里只断言「分区内走房间索引、不 Seq Scan」。
+assert_plan "PRF-04 events 未读计数按房间走分区索引（无 Seq Scan）" \
     "WITH target_rooms AS (SELECT UNNEST(ARRAY['!r:localhost']::text[]) AS room_id, UNNEST(ARRAY[0::bigint]) AS floor_ts), last_reads AS (SELECT tr.room_id, GREATEST(COALESCE(MAX(e.origin_server_ts), MAX(rm.origin_server_ts), 0), tr.floor_ts) AS last_read_ts FROM target_rooms tr LEFT JOIN read_markers rm ON rm.room_id = tr.room_id AND rm.user_id = '@a:localhost' LEFT JOIN events e ON e.event_id = rm.event_id GROUP BY tr.room_id, tr.floor_ts) SELECT lr.room_id, COALESCE(counts.highlight_count, 0), COALESCE(counts.notification_count, 0) FROM last_reads lr LEFT JOIN LATERAL (SELECT COUNT(*) AS notification_count, COUNT(*) FILTER (WHERE strpos(ev.content::text, '@a:localhost') > 0 OR strpos(ev.content::text, '@room') > 0) AS highlight_count FROM events ev WHERE ev.room_id = lr.room_id AND ev.soft_failed = FALSE AND ev.state_key IS NULL AND ev.origin_server_ts > lr.last_read_ts AND COALESCE(ev.user_id, ev.sender) <> '@a:localhost' AND EXISTS (SELECT 1 FROM room_memberships m WHERE m.room_id = lr.room_id AND m.user_id = '@a:localhost' AND m.membership IN ('join','invite'))) counts ON TRUE" \
-    "(events_p[0-9]+_room_id_origin_server_ts_idx[0-9]?|idx_events_room_unread)" \
+    "(Index (Only )?Scan using|Bitmap Index Scan on) (events_p[0-9]+_room_id_|idx_events_room_unread)" \
     "Seq Scan on events"
+
+# ── PRF-11：分区触及数 ───────────────────────────────────────────────────────
+# `events` 是 `HASH (event_id)` 的 16 分区表（基线 00000000_unified_schema_v12.sql）。
+# 因此除「等值 event_id」以外，任何查询都必然 Append 全部 16 个分区：room_id /
+# origin_server_ts 与分区键无关，剪枝不了。这条成本是**结构性**的，上面那些「每个
+# 分区都走了索引」的断言看不见它——16 次索引扫描是 16 次，1 次也是 1 次。
+# 这里把「计划里实际出现几个分区表」钉成数字，分区策略或分区数一变就必须显式改基线；
+# 改善（触及数下降）同样要改，这是有意的棘轮：没有基线的数字，退化就无从发现。
+#
+# 计数口径与 scripts/migration/verify_events_partitioning.sql 一致：只匹配带结束引号
+# 的分区表名 `"events_pN"`，索引名 `events_pN_xxx` 因此不会被算成一次触及。
+plan_json_of() {
+    local sql="$1"
+    psql "${CHECK_URL}" -tAX -v ON_ERROR_STOP=1 -c "SET enable_seqscan = off" \
+        -c "EXPLAIN (FORMAT JSON, COSTS OFF) ${sql}"
+}
+
+# assert_partition_hits <标题> <EXPLAIN 的 SQL> <期望触及的分区数>
+assert_partition_hits() {
+    local title="$1" sql="$2" want="$3"
+    local plan hits=0 i
+    plan="$(plan_json_of "${sql}")"
+    for i in $(seq 0 15); do
+        if grep -Fq "\"events_p${i}\"" <<<"${plan}"; then
+            hits=$((hits + 1))
+        fi
+    done
+    if [ "${hits}" -ne "${want}" ]; then
+        echo "FAIL ${title}：触及 ${hits} 个分区（期望 ${want}）" >&2
+        echo "${plan}" >&2
+        FAILED=1
+        return
+    fi
+    echo "ok   ${title}（触及 ${hits} 个分区）"
+}
+
+# 1) 唯一能剪枝的形态：等值 event_id。
+assert_partition_hits "PRF-11 event_id 等值查只触及 1 个分区（剪枝生效）" \
+    "SELECT event_id FROM events WHERE event_id = '!prf11:example.org'" \
+    1
+
+# 2) 按 room_id 取最新事件（PRF-02 的形状）：16 个分区全触及。
+assert_partition_hits "PRF-11 按 room_id 取最新事件触及全部 16 个分区" \
+    "SELECT event_id FROM events WHERE room_id = '!r:localhost' AND soft_failed = FALSE ORDER BY stream_ordering DESC LIMIT 50" \
+    16
+
+# 3) 按 room_id 算未读（PRF-04 的形状）：16 个分区全触及。
+assert_partition_hits "PRF-11 按 room_id 算未读触及全部 16 个分区" \
+    "SELECT count(*) FROM events WHERE room_id = '!r:localhost' AND soft_failed = FALSE AND state_key IS NULL AND origin_server_ts > 0" \
+    16
+
+# 4) 无房间谓词的全局时间扫（事件回溯 / 清理）：16 个分区全触及。
+assert_partition_hits "PRF-11 全局 origin_server_ts 扫描触及全部 16 个分区" \
+    "SELECT count(*) FROM events WHERE origin_server_ts > 0" \
+    16
 
 if [ "${FAILED}" -ne 0 ]; then
     echo "❌ EXPLAIN 门禁未通过（见上）。" >&2
     exit 1
 fi
-echo "✅ 六条关键查询均按预期命中索引。"
+echo "✅ 全部 EXPLAIN 与源码形态断言通过。"

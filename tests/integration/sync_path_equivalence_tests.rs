@@ -430,6 +430,18 @@ fn state_key_set(events: &[Value]) -> Vec<(String, String)> {
     keys
 }
 
+/// 从一份 state/required_state 数组里抽出 `event_id` 集合并排序。
+///
+/// `(type, state_key)` 集合相同只能说明「两边挑了同一批槽位」；`event_id` 相同才说明
+/// 「两边读到了同一版状态内容」—— 两条路径的数据源不同（`/sync` 走 DB 批次、滑动同步走
+/// `room_state_cache` 缓存），这一层才是真正的等价。
+fn state_event_ids(events: &[Value]) -> Vec<String> {
+    let mut ids: Vec<String> =
+        events.iter().map(|event| event["event_id"].as_str().unwrap_or_default().to_string()).collect();
+    ids.sort();
+    ids
+}
+
 /// `/sync` 里房间的 state 事件（MSC4222 下键名可能是 `state_after`）。
 fn sync_state_events(sync_response: &Value, room_id: &str, field: &str) -> Vec<Value> {
     sync_response["rooms"]["join"][room_id][field]["events"]
@@ -456,8 +468,10 @@ async fn full_state_is_identical_across_both_paths() {
     let sync_response = fixture.sync(None).await;
     let sliding_rooms = fixture.sliding_with_required_state(50, Some(json!([["*", "*"]]))).await;
 
-    let sync_keys = state_key_set(&sync_state_events(&sync_response, &fixture.room_id, "state"));
-    let sliding_keys = state_key_set(&sliding_state_events(&sliding_rooms, &fixture.room_id));
+    let sync_events = sync_state_events(&sync_response, &fixture.room_id, "state");
+    let sliding_events = sliding_state_events(&sliding_rooms, &fixture.room_id);
+    let sync_keys = state_key_set(&sync_events);
+    let sliding_keys = state_key_set(&sliding_events);
 
     // 最低限度的语义：建房产生的关键状态，两边都必须给出。
     for required in ["m.room.create", "m.room.member", "m.room.power_levels", "m.room.join_rules"] {
@@ -475,6 +489,18 @@ async fn full_state_is_identical_across_both_paths() {
         sync_keys, sliding_keys,
         "同一房间状态下两条路径的**可见状态集合**不一致 —— 这正是 NEW-11 要拦住的语义漂移。\n\
          /sync  = {sync_keys:?}\n滑动同步 = {sliding_keys:?}"
+    );
+
+    // `(type, state_key)` 一致还不够：两条路径的**数据源**不同（DB 批次 vs 房间状态缓存），
+    // 只有 `event_id` 也逐项相同才能证明读到的是同一版状态内容。
+    //
+    // 这里只覆盖 client 格式。`/sync` 还支持 `event_format=federation`（额外带 `depth` /
+    // `origin`），而 MSC3575 的 `/sync` 没有这个开关 —— 滑动同步**没有**联邦形式可对，
+    // 这是两条协议的线格式差异，不是本路径的遗漏。
+    assert_eq!(
+        state_event_ids(&sync_events),
+        state_event_ids(&sliding_events),
+        "两条路径读到的状态事件不是同一版（数据源漂移）。\n/sync = {sync_response}\n滑动同步 = {sliding_rooms}"
     );
 }
 
@@ -631,4 +657,151 @@ fn sync_member_keys(sync_response: &Value, room_id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RED-04：**未读数**的等价断言
+//
+// 滑动同步的 `highlight_count` / `notification_count` 原先只是物化行
+// `sliding_sync_rooms` 里的快照 —— 而这两个列在 `synapse-services` 里没有任何写入方，
+// 于是客户端永远看到 0；`/sync` 却是每次都按「已读游标 + 可见性下限」现算的。
+// 现在两条路径都调用 `sync_helpers::unread_counts_for_rooms`（同一份已读游标、
+// 同一份 `history_cuts`），这条断言把这个共同口径钉住。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 断言 ⑧（RED-04）：同一房间、同一已读游标下，两条路径的未读数必须相等且非零。
+///
+/// 「相等但都是 0」什么也证明不了，所以最后单独断言右侧确实算出了 1 —— 它同时覆盖了
+/// 已读游标（第一条消息被排除）、发送者过滤（对端的消息计入）与提及高亮
+/// （`strpos(content, user_id)` 命中第二条）。
+#[tokio::test]
+async fn unread_counts_agree_across_both_paths() {
+    let fixture = SharedFixture::build(0).await;
+    let peer = fixture.add_member("unread").await;
+
+    // 对端先发一条，把请求者的已读游标推到这条上；之后只有第二条算未读。
+    let first = fixture
+        .room_service
+        .messaging
+        .send_message(&fixture.room_id, &peer, "m.room.message", &json!({ "msgtype": "m.text", "body": "hello" }))
+        .await
+        .expect("对端发消息失败");
+    let first_id = first["event_id"].as_str().expect("send_message 必须返回 event_id").to_string();
+    RoomStorage::new(&fixture.pool)
+        .update_read_marker(&fixture.room_id, &fixture.user_id, &first_id)
+        .await
+        .expect("写已读游标失败");
+
+    fixture
+        .room_service
+        .messaging
+        .send_message(
+            &fixture.room_id,
+            &peer,
+            "m.room.message",
+            &json!({ "msgtype": "m.text", "body": format!("@{} ping", fixture.user_id) }),
+        )
+        .await
+        .expect("对端发提及消息失败");
+
+    let sync_response = fixture.sync(None).await;
+    let sliding_rooms = fixture.sliding(10).await;
+
+    let sync_unread = &sync_response["rooms"]["join"][&fixture.room_id]["unread_notifications"];
+    let room_object = sliding_room(&sliding_rooms, &fixture.room_id);
+
+    assert_eq!(
+        room_object["notification_count"].as_i64(),
+        sync_unread["notification_count"].as_i64(),
+        "两条路径的 notification_count 不一致。\n/sync = {sync_response}\n滑动同步 = {sliding_rooms}"
+    );
+    assert_eq!(
+        room_object["highlight_count"].as_i64(),
+        sync_unread["highlight_count"].as_i64(),
+        "两条路径的 highlight_count 不一致。\n/sync = {sync_response}\n滑动同步 = {sliding_rooms}"
+    );
+
+    // 前置条件校验：数值必须来自真实计算，而不是"两边都恒为 0"。
+    assert_eq!(room_object["notification_count"].as_i64(), Some(1), "已读游标之后的未读数应为 1：{room_object}");
+    assert_eq!(room_object["highlight_count"].as_i64(), Some(1), "被提及的未读应为 1：{room_object}");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 批次 3：`prev_batch` / `limited` 的**落点**不同，取值必须相同
+//
+// 两条协议的线格式不一样：`/sync` 的 `timeline` 是对象（`{events, limited, prev_batch}`），
+// MSC3575 的 `timeline` 是纯数组，`limited` / `prev_batch` 挂在**房间对象层**。
+// 位置可以不同，取值必须一致 —— 否则「这个房间还能不能向前翻页」会随客户端请求哪条
+// 路径而变，而客户端恰恰是用 `prev_batch` 决定要不要回填历史消息的。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// `/sync`：`rooms.join[room_id].timeline.prev_batch`。
+fn sync_prev_batch(sync_response: &Value, room_id: &str) -> String {
+    sync_response["rooms"]["join"][room_id]["timeline"]["prev_batch"]
+        .as_str()
+        .unwrap_or_else(|| panic!("/sync 没有给 rooms.join[{room_id}].timeline.prev_batch：{sync_response}"))
+        .to_string()
+}
+
+/// 滑动同步：`rooms[room_id].prev_batch`（房间对象层，不在 `timeline` 里）。
+fn sliding_prev_batch(rooms: &Value, room_id: &str) -> String {
+    sliding_room(rooms, room_id)["prev_batch"]
+        .as_str()
+        .unwrap_or_else(|| panic!("滑动同步没有给 rooms[{room_id}].prev_batch：{rooms}"))
+        .to_string()
+}
+
+/// 断言 ⑨（批次 3）：同一房间、同一 timeline 上限下，两条路径的 `prev_batch` 必须**字节相同**，
+/// 且「是否被裁剪」的结论一致。
+#[tokio::test]
+async fn prev_batch_and_limited_agree_across_both_paths() {
+    let fixture = SharedFixture::build(3).await;
+
+    // 分支一：不裁剪 —— 游标指向整个窗口里最旧的那条事件。
+    let sync_response = fixture.sync(None).await;
+    let sliding_rooms = fixture.sliding(50).await;
+    assert_eq!(
+        sync_prev_batch(&sync_response, &fixture.room_id),
+        sliding_prev_batch(&sliding_rooms, &fixture.room_id),
+        "不裁剪时两条路径的 prev_batch 不一致。\n/sync = {sync_response}\n滑动同步 = {sliding_rooms}"
+    );
+    assert!(!sync_timeline_limited(&sync_response, &fixture.room_id), "前置条件：3 条事件、上限 50 不该被判成裁剪");
+    assert!(
+        !sliding_limited(&sliding_rooms, &fixture.room_id),
+        "前置条件：3 条事件、上限 50 不该被判成裁剪：{}",
+        sliding_rooms[&fixture.room_id]
+    );
+
+    // 分支二：裁到 2 条 —— 起点变成「最新 2 条里较旧的那条」，两边必须同步改变。
+    let limit = 2;
+    let filter_id = fixture.store_timeline_filter(limit as u32).await;
+    let truncated_sync = fixture.sync(Some(&filter_id)).await;
+    let truncated_sliding = fixture.sliding(limit as u32).await;
+    assert_eq!(
+        sync_prev_batch(&truncated_sync, &fixture.room_id),
+        sliding_prev_batch(&truncated_sliding, &fixture.room_id),
+        "裁剪后两条路径的 prev_batch 不一致。\n/sync = {truncated_sync}\n滑动同步 = {truncated_sliding}"
+    );
+    assert_ne!(
+        sync_prev_batch(&truncated_sync, &fixture.room_id),
+        sync_prev_batch(&sync_response, &fixture.room_id),
+        "前置条件：裁剪后的游标应当与完整窗口不同（否则这条断言没测到落点）"
+    );
+    assert!(sync_timeline_limited(&truncated_sync, &fixture.room_id), "裁剪后 /sync 必须报 limited");
+    assert!(
+        sliding_limited(&truncated_sliding, &fixture.room_id),
+        "裁剪后滑动同步必须报 limited：{}",
+        truncated_sliding[&fixture.room_id]
+    );
+
+    // 分支三：客户端没要 timeline（`timeline_limit = 0`）—— 两边都没有事件可发，但
+    // `prev_batch` 仍必须给（两条路径都回退到「当前时刻」的游标），不能一边 `null` 一边有值。
+    let zero_sliding = fixture.sliding(0).await;
+    let zero_token = zero_sliding[&fixture.room_id]["prev_batch"].as_str().unwrap_or_else(|| {
+        panic!("timeline_limit=0 时滑动同步也必须给 prev_batch：{}", zero_sliding[&fixture.room_id])
+    });
+    assert!(
+        zero_token.strip_prefix('t').is_some_and(|millis| millis.parse::<u64>().is_ok()),
+        "timeline_limit=0 时的 prev_batch 应当是 t<毫秒> 形式的回退游标，实际为 {zero_token}"
+    );
 }

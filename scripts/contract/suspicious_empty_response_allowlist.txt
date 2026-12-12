@@ -13,6 +13,5 @@ synapse-web/src/routes/e2ee/keys.rs::claim_keys	reason=空请求的规范响应�
 synapse-web/src/routes/federation/keys.rs::key_query_batch	reason=规范原文：请求未给出 server_keys 时必须返回空 server_keys 数组（两个分支都对应空请求）
 synapse-web/src/routes/federation/transaction.rs::send_transaction	reason=事务去重命中：同一 txn_id 已处理过，按规范重放返回空 results（没有新的 per-PDU 错误）
 synapse-web/src/routes/handlers/room/management/metadata.rs::get_room_turn_server	reason=未配置 TURN 时返回空凭据 + ttl=0 是 200 的约定形状，不是假成功（配置启用后走真实凭据分支）
-synapse-web/src/routes/handlers/rtc_transports.rs::get_rtc_transports	reason=VoIP 未启用或没有可用 STUN/TURN 时返回空 transports 列表；两个分支都对应"确实没有 ICE server"
 synapse-web/src/routes/oidc/builtin.rs::jwks_fallback	reason=/.well-known/jwks.json 的兜底：内置 OIDC 未启用时返回空 JWKS；契约面已标 unsupported=true
 synapse-web/src/routes/push.rs::get_push_rules_scope	reason=防御性分支：merge_default_push_rules 对对象内容总会注入 global，只有存储内容不是对象时才回落到全空 scope

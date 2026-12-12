@@ -38,45 +38,71 @@ impl SlidingSyncStorage {
 
         let now = current_timestamp_millis();
 
-        // Query 2: bump_stamp (latest event timestamp among bump_event_types).
-        // Falls back to DEFAULT_BUMP_EVENT_TYPES (which includes m.beacon_info)
-        // when the caller does not supply an explicit set.
+        // The event types that may bump this room. Falls back to
+        // DEFAULT_BUMP_EVENT_TYPES (which includes m.beacon_info) when the
+        // caller does not supply an explicit set.
         let bump_types: Vec<String> = bump_event_types
             .map_or_else(|| DEFAULT_BUMP_EVENT_TYPES.iter().map(|s| s.to_string()).collect(), |types| types.to_vec());
-        let bump_stamp = sqlx::query_scalar!(
-            r"
-            SELECT MAX(origin_server_ts)
-            FROM events
-            WHERE room_id = $1 AND event_type = ANY($2) AND soft_failed = FALSE
-            ",
+        // Query 2: bump_stamp + name/avatar + the room flags, all in one
+        // round-trip. `is_dm` / `is_encrypted` / `is_tombstoned` used to be
+        // copied from the previous row (or `false`), so every client read them
+        // as `false` forever — and `push_room_filters` filtered on them, so
+        // `is_encrypted: true` matched nothing. They are projected here from
+        // their real sources instead:
+        //   · `m.room.encryption` / `m.room.tombstone`: the latest state event
+        //     of that type (`EXISTS` — neither is ever undone);
+        //   · `m.direct`: the user's account data lists the room under some
+        //     peer's DM list.
+        //
+        // The two counts stay untouched on purpose: they are a snapshot, and a
+        // new message makes them wrong immediately. `/sliding_sync` therefore
+        // computes them on read (see `build_rooms_response`), exactly like
+        // `/sync` does — one batched query for the whole response, not one per
+        // room here.
+        let projection = sqlx::query!(
+            r#"
+            SELECT
+                (SELECT MAX(origin_server_ts)
+                 FROM events
+                 WHERE room_id = $1 AND event_type = ANY($2) AND soft_failed = FALSE) AS "bump_stamp",
+                (SELECT name FROM rooms WHERE room_id = $1) AS "name",
+                (SELECT avatar_url FROM rooms WHERE room_id = $1) AS "avatar",
+                EXISTS (
+                    SELECT 1 FROM events
+                    WHERE room_id = $1 AND event_type = 'm.room.encryption' AND state_key IS NOT NULL
+                ) AS "is_encrypted!",
+                EXISTS (
+                    SELECT 1 FROM events
+                    WHERE room_id = $1 AND event_type = 'm.room.tombstone' AND state_key IS NOT NULL
+                ) AS "is_tombstoned!",
+                -- `m.direct` 是 `{"@peer:hs": ["!room:hs", …], …}`；值必须是数组，
+                -- 否则 `@>` 会退化成"对象里有没有同名键"，而非法（非对象）content
+                -- 会让 `jsonb_each` 在运行时直接报错，所以先判类型再展开。
+                EXISTS (
+                    SELECT 1
+                    FROM account_data ad
+                    CROSS JOIN LATERAL jsonb_each(
+                        CASE WHEN jsonb_typeof(ad.content) = 'object' THEN ad.content ELSE '{}'::jsonb END
+                    ) AS dm_list(peer, rooms)
+                    WHERE ad.user_id = $3
+                      AND ad.data_type = 'm.direct'
+                      AND dm_list.rooms @> jsonb_build_array($1::text)
+                ) AS "is_dm!"
+            "#,
             room_id,
-            bump_types.as_slice()
+            bump_types.as_slice(),
+            user_id
         )
         .fetch_one(&*self.pool)
-        .await?
-        .unwrap_or(now);
+        .await?;
+        let bump_stamp = projection.bump_stamp.unwrap_or(now);
 
-        // Query 3: existing room data (for preserving counts/flags)
+        // Query 3: existing room data (for preserving the unread snapshot)
         let existing_room = self.get_room(user_id, device_id, room_id, conn_id).await?;
 
-        // S12: Query 4 — combined name + avatar (was 2 separate queries).
-        // Both columns come from the same `rooms` table, so one round-trip suffices.
-        let room_meta = sqlx::query!(
-            r"
-            SELECT name, avatar_url FROM rooms WHERE room_id = $1
-            ",
-            room_id
-        )
-        .fetch_optional(&*self.pool)
-        .await?;
-        let (room_info, avatar_info) = match room_meta {
-            Some(row) => (row.name, row.avatar_url),
-            None => (None, None),
-        };
-
-        // Query 5: upsert + return (was upsert + separate get_room).
+        // Query 4: upsert + return (was upsert + separate get_room).
         // `upsert_room` uses `RETURNING *`, so the result already contains
-        // the full row — no need for a 6th query to read it back.
+        // the full row — no need for a 5th query to read it back.
         let room = self
             .upsert_room(
                 user_id,
@@ -87,12 +113,13 @@ impl SlidingSyncStorage {
                 bump_stamp,
                 existing_room.as_ref().map_or(0, |room| room.highlight_count),
                 existing_room.as_ref().map_or(0, |room| room.notification_count),
-                existing_room.as_ref().is_some_and(|room| room.is_dm),
-                existing_room.as_ref().is_some_and(|room| room.is_encrypted),
-                existing_room.as_ref().is_some_and(|room| room.is_tombstoned),
+                // `is_dm` 跟随当前 `m.direct`；加密与墓碑都不会回退，故取并集。
+                projection.is_dm,
+                projection.is_encrypted || existing_room.as_ref().is_some_and(|room| room.is_encrypted),
+                projection.is_tombstoned || existing_room.as_ref().is_some_and(|room| room.is_tombstoned),
                 is_invited,
-                room_info.as_deref().or(existing_room.as_ref().and_then(|room| room.name.as_deref())),
-                avatar_info.as_deref().or(existing_room.as_ref().and_then(|room| room.avatar.as_deref())),
+                projection.name.as_deref().or(existing_room.as_ref().and_then(|room| room.name.as_deref())),
+                projection.avatar.as_deref().or(existing_room.as_ref().and_then(|room| room.avatar.as_deref())),
                 now,
             )
             .await?;

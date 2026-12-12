@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                (SELECT MAX(origin_server_ts)\n                 FROM events\n                 WHERE room_id = $1 AND event_type = ANY($2) AND soft_failed = FALSE) AS \"bump_stamp\",\n                (SELECT name FROM rooms WHERE room_id = $1) AS \"name\",\n                (SELECT avatar_url FROM rooms WHERE room_id = $1) AS \"avatar\",\n                EXISTS (\n                    SELECT 1 FROM events\n                    WHERE room_id = $1 AND event_type = 'm.room.encryption' AND state_key IS NOT NULL\n                ) AS \"is_encrypted!\",\n                EXISTS (\n                    SELECT 1 FROM events\n                    WHERE room_id = $1 AND event_type = 'm.room.tombstone' AND state_key IS NOT NULL\n                ) AS \"is_tombstoned!\",\n                -- `m.direct` 是 `{\"@peer:hs\": [\"!room:hs\", …], …}`；值必须是数组，\n                -- 否则 `@>` 会退化成\"对象里有没有同名键\"，而非法（非对象）content\n                -- 会让 `jsonb_each` 在运行时直接报错，所以先判类型再展开。\n                EXISTS (\n                    SELECT 1\n                    FROM account_data ad\n                    CROSS JOIN LATERAL jsonb_each(\n                        CASE WHEN jsonb_typeof(ad.content) = 'object' THEN ad.content ELSE '{}'::jsonb END\n                    ) AS dm_list(peer, rooms)\n                    WHERE ad.user_id = $3\n                      AND ad.data_type = 'm.direct'\n                      AND dm_list.rooms @> jsonb_build_array($1::text)\n                ) AS \"is_dm!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bump_stamp",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "avatar",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "is_encrypted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "is_tombstoned!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_dm!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "10d7496a497c3831a5163660bcdb385b9016b77359bc9a388c3fe317f78ceb81"
+}

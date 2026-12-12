@@ -1,6 +1,7 @@
 use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use synapse_common::ApiResult;
 use synapse_storage::event::RoomEvent;
 use synapse_storage::sliding_sync::{
     SlidingSyncFilters, SlidingSyncListData, SlidingSyncListQuery, SlidingSyncRequest, SlidingSyncRoom,
@@ -138,6 +139,9 @@ impl SlidingSyncService {
     /// `newly_materialized` 持有的是本连接本次请求新物化的房间：它们正在被
     /// 第一次展示，因此即使请求是增量的也必须带 `initial: true` —— 只用
     /// `pos.is_none()` 判断会让 `pos` 之后加入的房间看起来像普通更新。
+    /// 返回 `ApiResult` 而不是 `sqlx::Error`：本函数现在要解析各房间的可见性下限
+    /// （`history_cuts_for_rooms`，它与 `/messages`、`/search` 共用），那条路径的错误
+    /// 类型是 `ApiError`。调用方本来就把这里的失败包成 `ApiError`。
     pub(super) async fn build_rooms_response(
         &self,
         user_id: &str,
@@ -146,7 +150,7 @@ impl SlidingSyncService {
         request: &SlidingSyncRequest,
         since_stream: Option<i64>,
         initial_flags: InitialRoomFlags<'_>,
-    ) -> Result<serde_json::Value, sqlx::Error> {
+    ) -> ApiResult<serde_json::Value> {
         let mut rooms_json = serde_json::Map::new();
         let mut room_configs: HashMap<String, RoomSubscriptionConfig> = HashMap::new();
         // PERF-11: 先收集待构建的房间，再有界并发构建；语义与顺序同旧实现，只是把
@@ -223,6 +227,33 @@ impl SlidingSyncService {
                         planned.insert(room_id.clone());
                         pending.push((room_id, room, config, initial));
                     }
+                }
+            }
+        }
+
+        // RED-04：未读数按请求现算，不信任物化行里的快照。
+        //
+        // `sliding_sync_rooms.highlight_count` / `notification_count` 只在物化那一刻
+        // 写一次，之后来一条新消息就已过期（生产侧甚至没有写入方），而客户端一直读它。
+        // 这里换成与 `/sync` 完全相同的实现 `sync_helpers::unread_counts_for_rooms`：
+        // 同一份已读游标、同一份可见性下限（`history_cuts_for_rooms`），一次批量覆盖
+        // 本次响应里的全部房间，两栈数值不会分叉。
+        if !pending.is_empty() {
+            let room_ids: Vec<String> = pending.iter().map(|(room_id, ..)| room_id.clone()).collect();
+            let history_cuts = crate::room::messaging::history_visibility::history_cuts_for_rooms(
+                &*self.event_reader,
+                &room_ids,
+                user_id,
+            )
+            .await?;
+            let unread =
+                crate::sync_helpers::unread_counts_for_rooms(&*self.event_reader, &room_ids, user_id, &history_cuts)
+                    .await?;
+
+            for (room_id, room, ..) in &mut pending {
+                if let Some((highlight, notification)) = unread.get(room_id) {
+                    room.highlight_count = i32::try_from(*highlight).unwrap_or(i32::MAX);
+                    room.notification_count = i32::try_from(*notification).unwrap_or(i32::MAX);
                 }
             }
         }

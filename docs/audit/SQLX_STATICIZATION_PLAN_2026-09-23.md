@@ -2197,7 +2197,12 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1452
+SQLX_CACHE_ENTRIES=1451
+<!-- 2026-12-12（RED-04 批次 1 落地）: SQLX_CACHE_ENTRIES 1452 → 1451（净 −1 = 删 2 / 增 1）。
+     `synapse-storage/src/sliding_sync/repository/room_materialization.rs`（`materialize_room_from_activity`）：
+     把「bump 时间戳 `MAX(origin_server_ts)`」与「`rooms` 的 `name` / `avatar_url`」两条查询并入
+     投影查询，同时用 `EXISTS` 现算出 `is_encrypted` / `is_tombstoned` / `is_dm` 三个派生列
+     （原先没有任何写入方，恒为 false），因此删 2 条、增 1 条。 -->
 <!-- 2026-12-12（ERR-03 联邦侧落地）: SQLX_CACHE_ENTRIES 1449 → 1452（净 +3）。
      新增 `synapse-storage/src/federation_outbound.rs`（补偿队列 `federation_outbound_retries`）：
      入队 `INSERT ... ON CONFLICT ... DO UPDATE`、认领 `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE

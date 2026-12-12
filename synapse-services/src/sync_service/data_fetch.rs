@@ -714,41 +714,18 @@ impl SyncService {
     ///
     /// Takes the already-resolved `history_cuts` rather than deriving its own:
     /// the counts must use the **same** boundary the timeline filter used, and
-    /// `/sync` resolves that once for every room (see `response.rs`).
+    /// `/sync` resolves that once for every room (see `response.rs`). The body
+    /// lives in [`sync_helpers::unread_counts_for_rooms`] because sliding sync
+    /// answers the same question (RED-04).
     pub(crate) async fn get_unread_counts_batch(
         &self,
         room_ids: &[String],
         user_id: &str,
         history_cuts: &HashMap<String, HistoryCut>,
     ) -> ApiResult<HashMap<String, (i64, i64)>> {
-        let mut result: HashMap<String, (i64, i64)> =
-            room_ids.iter().cloned().map(|room_id| (room_id, (0, 0))).collect();
-        if room_ids.is_empty() {
-            return Ok(result);
-        }
-
-        // A missing entry means the room was not part of the cut resolution, which
-        // only happens for rooms the caller is leaving; `Unrestricted` (floor 0) is
-        // the neutral value there, and the read marker keeps deciding.
-        let room_floors: Vec<(String, i64)> = room_ids
-            .iter()
-            .map(|room_id| {
-                let cut = history_cuts.get(room_id).copied().unwrap_or(HistoryCut::Unrestricted);
-                (room_id.clone(), cut.unread_floor_ts())
-            })
-            .collect();
-
-        let rows = self
-            .event_reader
-            .get_unread_counts_batch(&room_floors, user_id)
+        crate::sync_helpers::unread_counts_for_rooms(&*self.event_reader, room_ids, user_id, history_cuts)
             .await
-            .map_err(map_internal!("Failed to get unread counts"))?;
-
-        for row in rows {
-            result.insert(row.room_id, (row.highlight_count, row.notification_count));
-        }
-
-        Ok(result)
+            .map_err(map_internal!("Failed to get unread counts"))
     }
 }
 

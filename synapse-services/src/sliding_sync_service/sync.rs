@@ -339,8 +339,7 @@ impl SlidingSyncService {
                 prev_event_stream_pos,
                 InitialRoomFlags { force_initial: subscriptions_changed, newly_materialized: &newly_materialized },
             )
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to build rooms response", e))?;
+            .await?;
 
         let mut extensions_response = self
             .build_extensions_response(
@@ -462,8 +461,7 @@ impl SlidingSyncService {
                             newly_materialized: &newly_materialized,
                         },
                     )
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Failed to rebuild rooms response", e))?;
+                    .await?;
 
                 extensions_response = self
                     .build_extensions_response(

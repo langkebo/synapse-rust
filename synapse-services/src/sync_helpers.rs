@@ -5,9 +5,12 @@
 //! depth/origin fields are needed.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use synapse_common::current_timestamp_millis;
 use synapse_storage::event::RoomEvent;
 use synapse_storage::StateEvent;
+
+use crate::room::messaging::history_visibility::HistoryCut;
 
 /// Convert a [`RoomEvent`] to its Client-format JSON representation.
 pub fn room_event_to_json(event: &RoomEvent) -> Value {
@@ -137,6 +140,44 @@ pub(crate) async fn changed_device_lists_since(
 ) -> Result<Vec<String>, sqlx::Error> {
     let (changed, _) = device_storage.get_device_lists_since_with_shared_rooms(since_stream_id, user_id).await?;
     Ok(visible_user_ids(changed))
+}
+
+/// 房间未读数的**唯一**批量实现（RED-04）。
+///
+/// `/sync`（`sync_service::data_fetch`）与滑动同步（`sliding_sync_service::filters`）
+/// 都从这里取。两条路径原先各自维护一份：`/sync` 按「已读游标 + 可见性下限」现算，
+/// 滑动同步则读 `sliding_sync_rooms.highlight_count` / `notification_count` 这两个
+/// **物化时写下的快照** —— 而它们没有生产写入方，客户端于是永远看到 0。
+///
+/// `history_cuts` 必须由调用方解析后传入，不能在这里重算：未读数的可见性下限必须与
+/// 时间线的截断边界是**同一份**，否则同一次响应里「时间线隐藏的历史」仍会通过计数
+/// 漏出去（PRF-04 的越权计数缺口就是这么来的）。
+pub(crate) async fn unread_counts_for_rooms(
+    reader: &dyn synapse_storage::event::EventReader,
+    room_ids: &[String],
+    user_id: &str,
+    history_cuts: &HashMap<String, HistoryCut>,
+) -> Result<HashMap<String, (i64, i64)>, sqlx::Error> {
+    let mut result: HashMap<String, (i64, i64)> = room_ids.iter().cloned().map(|room_id| (room_id, (0, 0))).collect();
+    if room_ids.is_empty() {
+        return Ok(result);
+    }
+
+    // 缺项只出现在「用户正在离开」的房间：`Unrestricted`（下限 0）是中性值，
+    // 那里仍由已读游标决定。
+    let room_floors: Vec<(String, i64)> = room_ids
+        .iter()
+        .map(|room_id| {
+            let cut = history_cuts.get(room_id).copied().unwrap_or(HistoryCut::Unrestricted);
+            (room_id.clone(), cut.unread_floor_ts())
+        })
+        .collect();
+
+    for row in reader.get_unread_counts_batch(&room_floors, user_id).await? {
+        result.insert(row.room_id, (row.highlight_count, row.notification_count));
+    }
+
+    Ok(result)
 }
 
 #[cfg(test)]
