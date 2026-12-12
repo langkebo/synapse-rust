@@ -883,3 +883,116 @@ async fn test_federation_public_rooms_post_filter_rejects_unsupported_and_malfor
     .await;
     assert_eq!(status, StatusCode::OK, "include_all_networks=false 必须被接受：{payload}");
 }
+
+// ── FED-DAG-01（路由层前置校验）：`POST /_matrix/federation/v1/get_missing_events/{roomId}` ──
+//
+// SQL 层的递归 CTE 已按房间收窄（`synapse-storage/src/event/dag.rs` 的 `e.room_id = $5`）；
+// 路由层再前移一层：`latest_events` 是远端可控输入，任何「本地不存在」或「属于别的房间」
+// 的种子都直接 400 `M_BAD_JSON`，不进入 DAG 遍历（计划 §1.1 的可选叠加项）。
+
+/// 以本地用户身份向房间发一条消息，返回 `event_id`。
+async fn send_room_message(app: &axum::Router, token: &str, room_id: &str, body: &str) -> String {
+    let txn = uuid::Uuid::new_v4().simple().to_string();
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/send/m.room.message/{txn}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "msgtype": "m.text", "body": body }).to_string()))
+        .unwrap();
+
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = axum::body::to_bytes(response.into_body(), 2048).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    json["event_id"].as_str().unwrap().to_string()
+}
+
+/// 签名的 `POST /_matrix/federation/v1/get_missing_events/{roomId}`，返回 `(状态码, JSON)`。
+async fn post_signed_get_missing_events(
+    app: &axum::Router,
+    key_id: &str,
+    signing_key: &ed25519_dalek::SigningKey,
+    room_id: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
+    let request = signed_federation_request(
+        "POST",
+        &format!("/_matrix/federation/v1/get_missing_events/{room_id}"),
+        "localhost",
+        key_id,
+        signing_key,
+        Some(body),
+    );
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn test_get_missing_events_rejects_latest_event_outside_the_room() {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [31u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
+
+    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
+        return;
+    };
+
+    let (token, _user_id) = register_user(&app, "dag01").await;
+    let room_a = create_room(&app, &token, "FED-DAG-01 room A").await;
+    let room_b = create_room(&app, &token, "FED-DAG-01 room B").await;
+    let message_a = send_room_message(&app, &token, &room_a, "in room A").await;
+    let message_b = send_room_message(&app, &token, &room_b, "in room B").await;
+
+    // 1. 正常请求（`latest_events` 全在本房）行为不变：200 + `events` 数组。
+    let (status, payload) = post_signed_get_missing_events(
+        &app,
+        key_id,
+        &signing_key,
+        &room_a,
+        &json!({"earliest_events": [], "latest_events": [message_a], "limit": 10}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同房请求必须成功：{payload}");
+    assert!(payload["events"].is_array(), "响应必须带 events 数组：{payload}");
+
+    // 2. 跨房种子：`latest_events` 混入房间 B 的事件 ⇒ 400 `M_BAD_JSON`，不进入 DAG。
+    let (status, payload) = post_signed_get_missing_events(
+        &app,
+        key_id,
+        &signing_key,
+        &room_a,
+        &json!({"earliest_events": [], "latest_events": [message_a, message_b], "limit": 10}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "跨房种子必须被拒绝：{payload}");
+    assert_eq!(payload["errcode"].as_str(), Some("M_BAD_JSON"), "必须是 400 M_BAD_JSON（不是 403）：{payload}");
+
+    // 3. 本地不存在的 event_id 同样被拒绝（计划 §1.1 的 COUNT 语义）。
+    let unknown = format!("$unknown_{}:localhost", uuid::Uuid::new_v4().simple());
+    let (status, payload) = post_signed_get_missing_events(
+        &app,
+        key_id,
+        &signing_key,
+        &room_a,
+        &json!({"earliest_events": [], "latest_events": [unknown], "limit": 10}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "未知 event_id 必须被拒绝：{payload}");
+    assert_eq!(payload["errcode"].as_str(), Some("M_BAD_JSON"), "必须是 400 M_BAD_JSON：{payload}");
+
+    // 4. 校验只覆盖 `latest_events`：跨房 id 放进 `earliest_events`（排除集）不触发拒绝。
+    let (status, payload) = post_signed_get_missing_events(
+        &app,
+        key_id,
+        &signing_key,
+        &room_a,
+        &json!({"earliest_events": [message_b], "latest_events": [message_a], "limit": 10}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跨房 id 只在 earliest_events 时不应被拒绝：{payload}");
+}

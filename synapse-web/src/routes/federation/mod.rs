@@ -75,6 +75,46 @@ pub(super) async fn validate_federation_origin_can_observe_room(
     Err(ApiError::not_found("Room not found".to_string()))
 }
 
+/// Returns the first event id in `latest_events` that either does not exist
+/// locally or belongs to another room. `room_of` yields `Some(room_id)` for an
+/// event id present in storage and `None` when it is unknown.
+fn first_foreign_latest_event(
+    latest_events: &[String],
+    room_id: &str,
+    room_of: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    latest_events.iter().find(|event_id| room_of(event_id.as_str()).as_deref() != Some(room_id)).cloned()
+}
+
+/// FED-DAG-01 路由层前置校验：要求 `latest_events` 里的每个 event_id 都存在且属于
+/// `room_id`，否则返回 `400 M_BAD_JSON`。
+///
+/// `latest_events` 直接来自联邦请求体，是远端可控输入。SQL 层的递归 CTE 已按房间
+/// 收窄（`synapse-storage/src/event/dag.rs` 的 `e.room_id = $5`），但那是「遍历中
+/// 排除」；这里在进入 DAG 前就拒绝，避免为跨房/未知种子白付一次遍历的工作量。
+/// 上游经典 v1（`event_federation.py:2161-2218`）选择「忽略不在本房者」，本仓选择
+/// 显式拒绝以尽早暴露调用方缺陷；错误码按计划 §1.1 用 400 而非 403（403 会与
+/// 「无权限」混淆）。
+pub(super) async fn validate_latest_events_belong_to_room(
+    ctx: &FederationContext,
+    room_id: &str,
+    latest_events: &[String],
+) -> ApiResult<()> {
+    if latest_events.is_empty() {
+        return Ok(());
+    }
+
+    let known = ctx.room_service.messaging().get_event_records(latest_events).await?;
+    match first_foreign_latest_event(latest_events, room_id, |event_id| {
+        known.get(event_id).map(|event| event.room_id.clone())
+    }) {
+        Some(event_id) => Err(ApiError::bad_request(format!(
+            "latest_events references an event that does not belong to this room: {event_id}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Invite-aware variant of [`validate_federation_origin_can_observe_room`].
 ///
 /// A federated invite is how a remote server *first learns* that a room exists:
@@ -429,6 +469,39 @@ mod tests {
         assert!(
             !has_event_auth,
             "non-standard /_synapse/federation/v1/event_auth should not be registered — use /_matrix/federation/v1/get_event_auth/{{room_id}}/{{event_id}} instead"
+        );
+    }
+
+    #[test]
+    fn first_foreign_latest_event_requires_room_ownership_and_presence() {
+        let latest = vec!["$a:example.com".to_string(), "$b:example.com".to_string()];
+        let room = "!room:example.com";
+
+        // 全部存在且属于本房间 ⇒ 放行。
+        assert_eq!(
+            first_foreign_latest_event(&latest, room, |event_id| match event_id {
+                "$a:example.com" | "$b:example.com" => Some(room.to_string()),
+                _ => None,
+            }),
+            None
+        );
+
+        // 一个属于别的房间 ⇒ 精确定位到它（FED-DAG-01 的跨房种子）。
+        assert_eq!(
+            first_foreign_latest_event(&latest, room, |event_id| match event_id {
+                "$a:example.com" => Some(room.to_string()),
+                "$b:example.com" => Some("!other:example.com".to_string()),
+                _ => None,
+            }),
+            Some("$b:example.com".to_string())
+        );
+
+        // 本地查无此事件 ⇒ 同样拒绝（计划 §1.1 的 COUNT 语义）。
+        assert_eq!(
+            first_foreign_latest_event(&latest, room, |event_id| {
+                (event_id == "$a:example.com").then(|| room.to_string())
+            }),
+            Some("$b:example.com".to_string())
         );
     }
 }

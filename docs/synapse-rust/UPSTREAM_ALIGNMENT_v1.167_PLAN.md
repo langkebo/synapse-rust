@@ -250,8 +250,8 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 
 **未纳入本次改动（保持边界）**
 
-1. **路由层前置校验未做** —— 本节把它标为「可选」，其收益是「不进入 DAG 遍历就拒绝畸形请求」，
-   与 SQL 层收紧不冲突。本次只做必做项；若后续要做，需按本节省略号前的提醒选 `400 M_BAD_JSON`。
+1. **路由层前置校验** —— 已于 2026-12-13 补上（本节的「备选方案」），见下方
+   `#### 实施记录（2026-12-13，P2）`。
 2. 未给 `latest_events` 的**空房间**情形加额外分支：`e.room_id = $5` 与 `event_id = ANY($1)` 同时不命中，
    CTE 自然返回空集，与既有 `latest_events.is_empty()` 早退行为一致。
 
@@ -270,6 +270,64 @@ bash scripts/ci/check_sqlx_cache_fresh.sh --compile                             
 ```
 
 **兼容性**：纯收紧。`latest_events` 本就在本房的正常调用行为完全不变，无 API/载荷变更。
+
+#### 实施记录（2026-12-13，P2）
+
+**范围**：本节「备选方案（更早失败，推荐叠加）」的路由层前置校验。SQL 层收紧已于 2026-12-12 落地
+（上一条实施记录）。
+
+**实现位置（与计划所写文件的偏差）**
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-web/src/routes/federation/mod.rs:81-116` | 新增纯谓词 `first_foreign_latest_event` 与校验器 `validate_latest_events_belong_to_room`，紧跟在既有的 `validate_federation_origin_can_observe_room` 之后，与其余联邦入口校验同处 |
+| `synapse-web/src/routes/federation/events.rs:64-65` | `get_missing_events` 在进入 DAG 前调用一次校验器 |
+| `synapse-web/src/routes/federation/mod.rs:475-506` | 单测 `first_foreign_latest_event_requires_room_ownership_and_presence` |
+| `tests/integration/api_federation_tests.rs:887-998` | 集成用例 `test_get_missing_events_rejects_latest_event_outside_the_room`（含 3 个 helper） |
+
+**偏差原因**：本节「涉及模块」表把校验标在 `events.rs`。但该文件已是 1073 行，正处在
+`scripts/ci/check_file_size_ratchet.py` 的 grandfather 基线（`scripts/ci/file_size_baseline:34`
+= `1073 synapse-web/src/routes/federation/events.rs`），该基线**只允许文件变短、不允许变长**。
+为守住门禁，校验器主体放进 `mod.rs`（437 → 510 行，仍在 600 行阈值内），`events.rs` 只留一行调用，
+并把该函数原有 6 行注释压到 5 行，使文件保持 1073 行不变。
+
+**实现要点**
+
+- 复用 `MessagingService::get_event_records`（`synapse-services/src/room/messaging/events/reads.rs:23`
+  → 既有静态查询 `get_events_map`），**未新增 SQL，`.sqlx` 缓存无需重生成**。
+- 校验口径按本节原文：`latest_events` 中**任一** event_id「本地不存在」或「`room_id` 不属于本房」
+  ⇒ `ApiError::bad_request`（`synapse-common/src/error/constructors.rs` 里该构造器发出的 errcode 正是
+  `M_BAD_JSON`、状态码 400），不用 403（本节的提醒：403 会与「无权限」混淆）。
+- 只校验 `latest_events`（DAG 的种子集）。`earliest_events` 是排除集，跨房 id 最多不命中，
+  没有放大效应；本节也只点名 `latest_events`。
+- `latest_events` 为空时直接放行（与 SQL 层「CTE 自然返回空集」一致），不多查一次库。
+- **与上游的有意分歧**：上游经典 v1 对不在本房的种子是「忽略」（`event_federation.py:2161-2218`
+  的 docstring 原文 *"appropriately ignoring any that aren't"*），本仓选择显式 400。理由是「尽早暴露调用方
+  缺陷 + 不进入遍历」，代价是对端若把本机未曾收到的事件放进 `latest_events`，会由「200 空结果」变成 400。
+  该分歧已写进 `mod.rs:89-97` 的文档注释，避免维护者误认为与上游逐字一致。
+
+**验证**
+
+```text
+cargo test -p synapse-web --lib --all-features first_foreign_latest_event          → 1 passed（3 组断言）
+cargo test --test integration --features="test-utils privacy-ext voice-extended \
+  voip-tracking beacons server-notifications" \
+  test_get_missing_events_rejects_latest_event_outside_the_room                      → 1 passed
+```
+
+集成用例真起 `create_router`、真建房（A/B）、真发消息拿 event_id、真 `X-Matrix` 签名，断言 4 条：
+①同房 `latest_events` ⇒ 200 且带 `events` 数组；②混入 B 房事件 ⇒ 400 `M_BAD_JSON`；
+③本地不存在的 event_id ⇒ 400 `M_BAD_JSON`；④跨房 id 只出现在 `earliest_events` ⇒ 仍 200
+（钉住校验边界只覆盖 `latest_events`）。
+
+**变异自证**
+
+临时注释掉 `events.rs:65` 的调用后重跑集成用例，在「跨房种子必须被拒绝」处失败：
+`left: 200 right: 400` —— 证明该用例确实由这行调用守着。恢复后 4 条断言全绿。
+
+> 顺带观察：变异后的响应体里全是**房间 A 自己的**事件（每条 `room_id` 均为 A），B 房事件一条都没有。
+> 这与 2026-12-12 那条记录一致 —— SQL 层已保证不漏内容，路由层这一层改变的是**状态码与是否进入遍历**，
+> 不是响应内容。
 
 ---
 

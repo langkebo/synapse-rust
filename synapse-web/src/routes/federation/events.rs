@@ -61,11 +61,11 @@ pub(super) async fn get_missing_events(
         .collect();
     let limit = synapse_common::pagination::clamp_page_limit(body.get("limit").and_then(|v| v.as_i64()), 10, 100);
 
-    // Walk the event DAG backwards from `latest_events` via `events.prev_events`
-    // until we hit `earliest_events`, collecting the events in between.
-    // This is the spec-compliant response to `/get_missing_events`: the
-    // requester already has `earliest_events` and `latest_events`, and wants
-    // the events that connect them.
+    // FED-DAG-01：`latest_events` 是远端可控输入，进入 DAG 前先核对房间归属。
+    super::validate_latest_events_belong_to_room(&ctx, &room_id, &latest_events).await?;
+
+    // Walk the DAG backwards from `latest_events` until `earliest_events`, collecting
+    // the events in between: the spec response — the requester has both ends and wants the middle.
     let events = ctx
         .room_service
         .messaging()
