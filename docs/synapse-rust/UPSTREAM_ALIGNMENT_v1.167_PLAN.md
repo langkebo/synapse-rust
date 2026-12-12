@@ -856,7 +856,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 |---|---|---|
 | **5.2.7.0** ✅ | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | **已完成**（2026-12-12）：7 个单测 + 变异自证 |
 | **5.2.7.1** ✅ | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言 |
-| **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
+| **5.2.7.2** ✅ | JWT 签发核心（room/identity 派生 + claims）| **已完成**（2026-12-12）：2 组规范向量逐字节通过 + 注入测试 |
 | **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
 | **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
 
@@ -1052,6 +1052,105 @@ python3 scripts/ci/check_doc_metrics.py                               # OK
 > **注**：`unstable_features` 的既有守卫（空路由面上不得有未背书 `true`）与
 > `docs/sdk/discovery.md` 的快照比对（精确 `assert_eq!`）都要求**新增键必须同步**。
 > 后者在本次改动中先失败、同步快照后通过 —— 这正是它应该有的行为。
+
+##### 5.2.7.2 实施记录（2026-12-12，同一分支）
+
+**已完成。** 落在 `synapse-common/src/livekit_jwt.rs`（纯计算模块，无网络/无 DB）。
+
+###### 测试向量：先取到，再动手
+
+按上一轮定下的规矩「没有向量不动手」，先去 `matrix-org/matrix-spec-proposals` 取到了
+`proposals/4195-matrixrtc-livekit.md` 的 *Hash derivation test vectors* 一节，**并用
+`openssl` 独立复核了两组期望值**（hex 与 base64 都逐字节一致）：
+
+| 用例 | 输入（Canonical JSON） | 期望（unpadded base64） |
+|---|---|---|
+| room name | `["!roomid:example.com","slot1234"]` | `O8437W3+jmzMVjoIP3tNwbm+XxHQk2iKpOA7aqw3qSc` |
+| participant identity | `["@alice:example.com","memberABC"]` | `M3VnsLXrkbxIDINXO64u8PZzFyD9ZYFiQULR2dshWYs` |
+
+###### 实现
+
+```rust
+livekit_room_name(room_id, slot_id)          // Base64( SHA256( Canonicalize([room_id, slot_id]) ) )
+livekit_participant_identity(sender, member_id)  // 同上，输入是 sender + member.id
+sign_livekit_jwt(api_key, api_secret, identity, &grant, now_secs) -> LivekitToken
+```
+
+- 复用本仓既有的 `canonical_json()`（`synapse-common/src/canonical_json.rs`），
+  **未引入任何新依赖** —— `sha2 0.11` / `hmac 0.13` / `base64 0.22` 都是工作区已有版本。
+- 输出编码用 `STANDARD_NO_PAD`（**不是** `URL_SAFE_NO_PAD`）。规范向量里出现了 `+`，
+  说明用的是标准表。
+- JWT 的 header/payload 用**普通** JSON（非 Canonical）—— Canonical 会重排键序，
+  虽不影响验签，但会让本仓产出的 token 与其它实现长得不一样，徒增排障难度。
+- `sign_livekit_jwt` 显式接收 `now_secs`，使 token 可复现（测试必需）。
+
+###### claims 对齐（规范 *Access token properties*）
+
+`iss` = api_key，`sub` = participant identity，`nbf` = now，`exp` = now + 3600，
+`video` = `{ room, roomCreate:false, roomJoin:true, canPublish, canSubscribe:true, canUpdateOwnMetadata:false, hidden:false }`。
+
+其中三个值**固定在测试里**（`video_grant_pins_security_sensitive_flags`）：
+
+- `roomCreate: false` —— 该权限同时允许持有者**删除任意** LiveKit 房间并踢出所有人，是 DoS 面。
+- `hidden: false` —— 否则参与者可潜伏窃听他人流。
+- `canUpdateOwnMetadata: false` —— 规范 SHOULD。
+
+###### 变异自证（两轮，第二轮发现了测试不足）
+
+**变异 1：`STANDARD_NO_PAD` → `URL_SAFE_NO_PAD`**
+
+```
+msc4195_vector_room_name                         FAILED
+derivation_uses_standard_base64_without_padding  FAILED
+→ 9 passed; 2 failed
+```
+
+> 注意 **participant identity 向量没红** —— 它的期望值恰好不含 `+` / `/`，两种 base64 表
+> 结果相同。这正是我额外加 `derivation_uses_standard_base64_without_padding` 那条断言的理由。
+
+**变异 2（第一轮）：跳过 `canonical_json`，手拼 `format!("[\"{a}\",\"{b}\"]")`**
+
+```
+→ 11 passed; 0 failed     ← 没抓住！
+```
+
+这是个**真实的测试缺陷**：规范向量的输入都是「干净字符串」，手拼与正解结果一致。
+于是我补了一条注入测试 `derivation_escapes_special_characters`，输入含
+双引号 / 反斜杠 / 换行，期望值用 **Python `json.dumps`** 作为第二份实现独立算出
+（不是从 Rust 实现反推）。
+
+**变异 2（第二轮，补测后重跑）**
+
+```
+derivation_escapes_special_characters            FAILED
+→ 11 passed; 1 failed     ← 精确命中
+```
+
+恢复后 12 passed。
+
+###### 验证
+
+```bash
+cargo fmt --all -- --check                                     # 通过
+cargo clippy -p synapse-common --lib --all-features --locked -- -D warnings   # 零告警
+cargo test -p synapse-common --lib livekit_jwt                  # 12 passed
+cargo test -p synapse-common --lib --all-features               # 1069 passed, 1 failed（见下）
+```
+
+> **既有的无关失败**：`crypto::tests::every_binary_entry_point_validates_the_token_hash_secret`
+> 报 `src/bin/admin_totp.rs 没有调用 ensure_token_hash_secret_or_exit(`。已用 `git stash`
+> 把本次改动移除后**复现同一失败**，确认是既有问题（该二进制缺启动期密钥校验），
+> 与本项无关，未在此提交里改动。
+
+###### 刻意未做的
+
+本子步**只做纯计算**，不含端点。以下仍属后续：
+
+- `5.2.7.3` 客户端 2 条端点 + LiveKit `RoomService/CreateRoom`
+- `5.2.7.4` 联邦 2 条端点 + 4 项防御 + 限流
+
+因此 `sign_livekit_jwt` 目前**没有生产调用方**（dead code 风险由 `pub` 导出避免）。
+`advertise_msc4195_stable` 的双重门禁第二个条件（端点存在）仍是 `false`，宣告逻辑不变。
 
 #### 5.2.8 验证方式
 

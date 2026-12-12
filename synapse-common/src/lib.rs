@@ -71,6 +71,8 @@ pub mod health;
 pub mod http_client;
 /// Module `key_encryption`.
 pub mod key_encryption;
+/// MSC4195 LiveKit token 派生与签发。
+pub mod livekit_jwt;
 /// Module `logging`.
 pub mod logging;
 /// Module `macros`.
