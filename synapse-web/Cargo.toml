@@ -45,6 +45,8 @@ synapse-federation = { path = "../synapse-federation" }
 synapse-services = { path = "../synapse-services" }
 synapse-test-utils = { path = "../synapse-test-utils", optional = true }
 
+async-trait = { workspace = true }
+
 tokio = { workspace = true, features = ["full", "test-util"] }
 tokio-util = { workspace = true, features = ["io"] }
 

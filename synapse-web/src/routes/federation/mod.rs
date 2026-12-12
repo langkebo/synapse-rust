@@ -53,36 +53,6 @@ pub(super) fn user_matches_origin(user_id: &str, origin: &str) -> bool {
     user_id.rsplit_once(':').is_some_and(|(_, server_name)| server_name == origin)
 }
 
-/// See [`validate_federation_origin_in_room`].
-pub(super) async fn validate_federation_origin_in_room(
-    ctx: &FederationContext,
-    room_id: &str,
-    origin: &str,
-) -> ApiResult<()> {
-    let joined_members = ctx.room_service.membership().get_room_members_by_membership(room_id, "join").await?;
-
-    if joined_members.iter().any(|member| user_matches_origin(&member.user_id, origin)) {
-        // Server is in the room — now check room-level server ACL
-        check_server_acl(ctx, room_id, origin).await?;
-        return Ok(());
-    }
-
-    // P2-fix: report `M_NOT_FOUND` with a neutral message, matching
-    // `validate_federation_origin_can_observe_room` below (which returns the same
-    // `not_found("Room not found")` for the same condition: the origin is not a
-    // member). Previously this returned `M_FORBIDDEN` with
-    // "Authenticated server has no joined members in this room", which states that
-    // the room *exists* but the origin lacks membership — an existence oracle that
-    // the sibling helper deliberately avoids. The two helpers are semantically
-    // identical, so returning different error classes for them was inconsistent.
-    //
-    // Reachability note: the only caller (`transaction.rs`) swallows this error
-    // into a per-PDU result entry rather than surfacing it as an HTTP status, so
-    // this was not an HTTP-level leak; the fix removes the inconsistency at the
-    // source so a future caller cannot reintroduce one.
-    Err(ApiError::not_found("Room not found".to_string()))
-}
-
 /// See [`validate_federation_origin_can_observe_room`].
 pub(super) async fn validate_federation_origin_can_observe_room(
     ctx: &FederationContext,
@@ -184,40 +154,7 @@ pub(super) async fn validate_federation_origin_shares_user_room(
 /// malformed, the request is denied. This prevents a corrupted/attacker-crafted
 /// ACL event from silently allowing denied servers through.
 pub(super) async fn check_server_acl(ctx: &FederationContext, room_id: &str, origin: &str) -> ApiResult<()> {
-    let acl_events = ctx.room_service.messaging().get_state_events_by_type(room_id, "m.room.server_acl").await?;
-
-    let Some(acl_event) = acl_events.first() else {
-        // No ACL event exists — all servers are allowed
-        return Ok(());
-    };
-
-    let Some(acl_content) = acl_event.get("content") else {
-        ::tracing::warn!(
-            room_id = %room_id, origin = %origin,
-            "m.room.server_acl event has no content, denying request (fail-closed)"
-        );
-        return Err(ApiError::forbidden(format!(
-            "Room '{}' has a malformed ACL event (missing content), request denied",
-            room_id
-        )));
-    };
-
-    let Some(acl) = synapse_federation::ServerAclContent::from_value(acl_content) else {
-        ::tracing::warn!(
-            room_id = %room_id, origin = %origin,
-            "Failed to parse m.room.server_acl content, denying request (fail-closed)"
-        );
-        return Err(ApiError::forbidden(format!(
-            "Room '{}' has a malformed ACL event (unparseable content), request denied",
-            room_id
-        )));
-    };
-
-    if !acl.is_server_allowed(origin) {
-        return Err(ApiError::forbidden(format!("Server '{}' is denied by room ACL for room '{}'", origin, room_id)));
-    }
-
-    Ok(())
+    synapse_services::federation_inbound::visibility::check_room_server_acl(&ctx.room_service, room_id, origin).await
 }
 
 /// Check whether the origin server is allowed by the room's ACL, returning a

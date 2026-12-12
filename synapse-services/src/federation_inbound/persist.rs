@@ -1,16 +1,15 @@
 //! Post-persist side effects for an inbound federation PDU.
 //!
-//! Kept out of `transaction.rs` so the transaction handler stays within the
-//! file-size ratchet (see audit `ERR-01` / `ARC-01`): the handler owns the
-//! per-PDU validation pipeline and the persist outcome, this module owns what
-//! happens *after* the event row is committed.
+//! Owns what happens *after* the event row is committed; the pipeline owns the
+//! per-PDU validation and the persist outcome (audit `ERR-01` / `ARC-01`).
 
-use crate::routes::context::FederationContext;
 use serde_json::Value;
+
+use crate::room::RoomService;
 
 /// Everything the post-persist side effects need about the PDU that was just
 /// committed. Borrowed so the caller keeps ownership of its locals.
-pub(super) struct PersistedPdu<'a> {
+pub(crate) struct PersistedPdu<'a> {
     /// Request correlation id (logs only).
     pub request_id: &'a str,
     /// Transaction id from the path (logs only).
@@ -41,7 +40,7 @@ pub(super) struct PersistedPdu<'a> {
 /// already committed and the sender will be told `success`, so returning an
 /// error would either duplicate the event on retry or make the sender believe a
 /// stored event was rejected.
-pub(super) async fn apply_side_effects(ctx: &FederationContext, pdu: PersistedPdu<'_>) {
+pub(crate) async fn apply_side_effects(room_service: &RoomService, pdu: PersistedPdu<'_>) {
     let PersistedPdu {
         request_id,
         txn_id,
@@ -56,7 +55,7 @@ pub(super) async fn apply_side_effects(ctx: &FederationContext, pdu: PersistedPd
         redacts_target,
     } = pdu;
 
-    ctx.room_service.dispatch_appservice_event(event_id, room_id, event_type, user_id, content_for_as, state_key).await;
+    room_service.dispatch_appservice_event(event_id, room_id, event_type, user_id, content_for_as, state_key).await;
 
     // Persist the **origin server's** signature/hash pair. Without it a
     // re-emitted PDU would carry only our signature, and the peer that requires
@@ -67,7 +66,7 @@ pub(super) async fn apply_side_effects(ctx: &FederationContext, pdu: PersistedPd
         synapse_common::event_utils::signature_material(pdu.get("hashes"), pdu.get("signatures"))
     {
         if let Err(e) =
-            ctx.room_service.messaging().update_event_signatures_and_hashes(event_id, &signatures, &hashes).await
+            room_service.messaging().update_event_signatures_and_hashes(event_id, &signatures, &hashes).await
         {
             ::tracing::warn!(
                 request_id = %request_id,
@@ -82,17 +81,14 @@ pub(super) async fn apply_side_effects(ctx: &FederationContext, pdu: PersistedPd
 
     // P0-08: if this was a redaction PDU, apply the content stripping to the
     // target event. This is what makes redactions from remote servers actually
-    // take effect on events stored locally. Done after the redaction event
-    // itself is persisted so the redaction is recorded even if the target is
-    // missing.
+    // take effect on events stored locally. Done after the redaction event itself
+    // is persisted so the redaction is recorded even if the target is missing.
     //
     // `events.redacted_by` is a self-referential FK to `events.event_id`
     // (`fk_events_redacted_by`), so it records the redaction EVENT's id — the
-    // PDU we just persisted, whose id is `event_id` — not the sending user's id.
+    // PDU we just persisted, whose id is `event_id` — not the sender's user id.
     if let Some(target_event_id) = redacts_target {
-        if let Err(e) =
-            ctx.room_service.messaging().redact_event_content(target_event_id, room_id, Some(event_id)).await
-        {
+        if let Err(e) = room_service.messaging().redact_event_content(target_event_id, room_id, Some(event_id)).await {
             ::tracing::warn!(
                 target: "security_audit",
                 request_id = %request_id,

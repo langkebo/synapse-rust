@@ -108,6 +108,8 @@ pub mod event_report_service;
 pub mod feature_flag_service;
 /// The `federation_blacklist_service` module.
 pub mod federation_blacklist_service;
+/// Inbound federation PDU pipeline (audit `ARC-01`).
+pub mod federation_inbound;
 /// The `federation_key_rotation_service` module.
 pub mod federation_key_rotation_service;
 /// The `graph_metadata` module: DAG metadata (`depth`/`prev_events`/`auth_events`)

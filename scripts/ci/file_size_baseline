@@ -31,7 +31,6 @@
 1096 synapse-services/src/retention_service.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
-1081 synapse-web/src/routes/federation/transaction.rs
 1073 synapse-web/src/routes/federation/events.rs
 1071 synapse-storage/src/oidc_session_storage.rs
 1070 synapse-storage/src/admin_federation.rs
