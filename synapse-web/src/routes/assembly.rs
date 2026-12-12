@@ -217,11 +217,13 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",
-            get(handlers::rtc_transports::get_rtc_transports),
+            get(handlers::rtc_transports::get_rtc_transports_unstable),
         )
         // MSC4143 stable path (upstream v1.165 #20425 stabilised it and moved
-        // the unstable path behind an experimental flag). Same handler: the
-        // response body is identical, only the namespace differs.
+        // the unstable path behind `experimental_features.msc4143_enabled`).
+        // 两条路径**不再共用 handler**：unstable 的信封键是 `rtc_transports`
+        // （空时为 `{}`），且开关为假时返回 404 `M_UNRECOGNIZED`
+        // （上游是不注册该 servlet；本仓路由表静态，故在 handler 内等价实现）。
         .route(
             "/_matrix/client/v1/rtc/transports",
             get(handlers::rtc_transports::get_rtc_transports),

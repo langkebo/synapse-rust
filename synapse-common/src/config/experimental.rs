@@ -106,6 +106,22 @@ pub struct ExperimentalConfig {
     /// `msc4512_enabled` field.
     pub msc4512_enabled: bool,
 
+    /// MSC4143: the **unstable** `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`
+    /// endpoint.
+    ///
+    /// **Default `false`, matching upstream** (`experimental.msc4143_enabled`
+    /// defaults to `False` there too). Upstream *does not register* the unstable
+    /// servlet unless this is true; this crate's route table is static, so the
+    /// route is always registered and the handler answers `404 M_UNRECOGNIZED`
+    /// instead — the same status/errcode a client sees from a missing route
+    /// (计划 `UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §1.5).
+    ///
+    /// The **stable** `/_matrix/client/v1/rtc/transports` endpoint is never gated:
+    /// it is part of the v1 surface, not an experiment.
+    #[serde(default)]
+    /// `msc4143_enabled` field.
+    pub msc4143_enabled: bool,
+
     /// MSC4388: secure out-of-band channel for sign in with QR.
     ///
     /// Controls whether the `/_matrix/client/unstable/io.element.msc4388/rendezvous`
@@ -270,6 +286,7 @@ impl Default for ExperimentalConfig {
             msc4210_enabled: true,
             msc4075_enabled: false,
             msc4512_enabled: false,
+            msc4143_enabled: false,
             msc4388_mode: Msc4388Mode::Off,
             burn_redaction_enabled: None,
             burn_redaction_dry_run: None,
@@ -370,6 +387,7 @@ mod tests {
             msc4210_enabled: false,
             msc4075_enabled: true,
             msc4512_enabled: true,
+            msc4143_enabled: true,
             msc4388_mode: Msc4388Mode::Open,
             burn_redaction_enabled: Some(true),
             burn_redaction_dry_run: Some(false),

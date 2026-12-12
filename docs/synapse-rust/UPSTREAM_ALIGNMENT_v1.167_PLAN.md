@@ -21,7 +21,7 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置 |
+| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
@@ -316,9 +316,10 @@ cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'            �
 
 **未纳入本次改动（保持边界）**
 
-1. `livekit_service_url` 的**下发**（本节「建议优化」第 2 条的后半句）不在 P1：它要求响应条目携带该键，
-   与 §1.5 / P2 的「原样下发」一并做，否则会引入对外载荷的一次中间形态。
-2. unstable 路径的返回键名（`transports` vs `rtc_transports`）属 §5.2.7.4 / P2，需产品确认后改。
+1. ~~`livekit_service_url` 的**下发**~~ —— **已由 P2 覆盖**（2026-12-12，见 §1.5 实施记录）：P1 只保证
+   `type` 原样，P2 才把 `livekit_service_url` 加进下发条目，避免引入对外载荷的中间形态。
+2. ~~unstable 路径的返回键名~~ —— **已由 P2 覆盖**（2026-12-12）：改为 `rtc_transports`，并挂到
+   `experimental.msc4143_enabled` 下。
 3. 「启动时 warn 一次提示迁移」未实现：`validate()` 是不依赖日志的纯函数，为此引入 `tracing` 依赖
    或把告警塞进 `validate` 都会污染该层；弃用告警不影响功能正确性，登记为可选后续项。
 
@@ -375,6 +376,8 @@ AS 只要声明了 `rtc/livekit` 的 `proxy_prefix`，其实现就**永远收不
 
 ### 1.5 RTC-DISCOVERY-01 · `/rtc/transports` 未按上游口径返回
 
+**状态：已修复（2026-12-12，P2）—— 实施记录见本节末尾。**
+
 **优先级：P3（载荷层面不一致，老客户端会静默丢字段）**
 
 #### 上游依据（源码取证）
@@ -387,7 +390,10 @@ AS 只要声明了 `rtc/livekit` 的 `proxy_prefix`，其实现就**永远收不
 | `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports` | 返回 **`{"rtc_transports": [...]}`**（空时为 `{}`），且**仅**在 `experimental_features.msc4143_enabled` 为真时注册 |
 | 两者 | 均 `allow_guest=True` |
 
-#### 本地现状
+#### 本地现状（2026-12-12 修复前）
+
+> 以下是修复前的取证结论，保留以说明「为什么这是缺陷」；修复后的实际状态见本节末尾的
+> `#### 实施记录`，两者不可混读。
 
 - `synapse-web/src/routes/handlers/rtc_transports.rs:107`：两条路径共用同一 handler，恒发
   `{"transports": ...}`；`:64` 只发 `type` + `url` 两个字段。
@@ -421,6 +427,98 @@ cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'
 - 改键名会影响已按本仓当前实现写死的调用方与 `docs/openapi/route-table.json`；本仓尚未对外承诺该契约，
   成本主要在快照更新。
 - **不要**为兼容而在 unstable 里同时发两个键 —— 那会把上游契约和本地扩展混在一起，后续无法判断谁在读哪个。
+
+#### 实施记录（2026-12-12，P2）
+
+**上游取证（复核行号）**
+
+| 事实 | 上游位置 |
+|---|---|
+| stable 恒返回 `{"transports": self._transports}` | `synapse/rest/client/matrixrtc.py:52` |
+| unstable 返回 `{"rtc_transports": ...}`，**列表为空时返回 `{}`** | `synapse/rest/client/matrixrtc.py:75-78` |
+| unstable servlet 仅在 `experimental_features.msc4143_enabled` 为真时注册 | `synapse/rest/client/matrixrtc.py:164-165` |
+| 该开关默认 `False` | `synapse/config/experimental.py:318` |
+| `matrix_rtc.transports` 是 `list[dict[str, Any]]`，只校验 `type`/`url`/`livekit_service_url`，其余键不透传也不存在 | `synapse/config/matrixrtc.py` |
+
+**改动 1 · 门禁配置**（`synapse-common/src/config/experimental.rs`）
+
+新增 `msc4143_enabled: bool`，`#[serde(default)]` ⇒ 默认 `false`，与上游一致；手写 `Default` 与
+`clone_preserves_values` 测试字面量同步。
+
+**改动 2 · 下发层**（`synapse-web/src/routes/handlers/rtc_transports.rs`）
+
+| 位置 | 改动 |
+|---|---|
+| `sfu_entry` | 由「固定 `type` + `url`」改为按**客户端可见字段**重建条目：`type` 恒出、`url` 非空才出、`livekit_service_url` 非空才出 |
+| `collect_inputs` | 原 handler 内装配逻辑抽出，携带 `livekit_service_url`（此前在 `LivekitTransport` 里没有该字段） |
+| `stable_body` | 恒 `{"transports": [...]}` |
+| `unstable_body` | `{"rtc_transports": [...]}`，**空数组时为 `{}`**（逐字对齐上游，不发 `transports` 兼容键） |
+| `unstable_enabled` | 开关为假 ⇒ `404 M_UNRECOGNIZED` |
+| `get_rtc_transports` | stable：**不受**开关影响 |
+| `get_rtc_transports_unstable` | 先过门禁，再复用同一份装配 |
+
+不变式由 I-1..I-4 扩到 I-5/I-6：**I-5** `livekit_service_url` 原样下发；**I-6** SFU 条目只含
+`type`/`url`/`livekit_service_url` 三个键。
+
+**为什么不是「配置字典整体透传」**：上游把管理员写的 dict 原样发出去；本仓把
+`livekit_api_key` / `livekit_api_secret` / `livekit_api_url` 放在 transport 条目里（本地签发 JWT 用），
+上游配置模型**没有**这几个键。若照搬「原样透传」，等于把服务端秘密发给任意已登录用户。
+故取「已知客户端字段逐字 + 未知键/秘密字段不透传」，并用键集合断言（I-6）锁住。
+
+**改动 3 · 路由**（`synapse-web/src/routes/assembly.rs`）
+
+unstable 路径改指 `get_rtc_transports_unstable`，两条路径不再共用 handler。门控沿用既有先例
+（`msc4388_rendezvous.rs:88`）：路由表是静态单表，不引入配置维度，改为常注册 + handler 内 404。
+
+**契约与快照**
+
+```text
+python3 scripts/contract/gen_route_handlers.py            → ROUTE_HANDLERS.json 1 行变化（unstable 的 handler 名）
+python3 scripts/contract/gen_derived_routes.py --check    → OK（997 行）
+python3 scripts/contract/gates.py fast                    → 8 项全绿
+python3 scripts/ci/check_doc_metrics.py                   → RS_LINES 565223 → 565433（快照已同步）
+```
+
+`ROUTE_CONTRACT.md` 重新生成后派生部分无 diff（995 routes / 45 categories）：本次只换 handler 名与载荷，
+未增删路径；人工附录新增 `A.13` 记录本节的 wire format 与门控差异（附录在重生成时被保留，已用
+`gen_contract_doc.py` 二次执行验证幂等）。`route-table*.json` 与 `ledger_export/*.json` 不含 handler 名，无需改动。
+
+**测试**
+
+```text
+cargo nextest run -p synapse-common --lib -E 'test(/experimental/)'                              → 7 passed
+cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'                               → 15 passed
+TEST_ISOLATED_SCHEMAS=1 cargo nextest run --test integration --features="test-utils privacy-ext \
+  voice-extended voip-tracking beacons server-notifications" -E 'test(/rtc_transports_tests/)'   → 3 passed
+```
+
+新增用例：`i5_livekit_service_url_is_forwarded`、`deprecated_only_transport_omits_url_key`
+（只配旧字段时**不**补空 `url`）、`i6_sfu_entry_carries_only_client_visible_keys`（断言键集合恰为
+`["livekit_service_url","type","url"]`）、`stable_body_uses_transports_key`、
+`unstable_body_uses_rtc_transports_key`、`unstable_body_empty_is_empty_object`、
+`unstable_gate_disabled_is_404_unrecognized`；集成侧
+`test_unstable_transports_uses_rtc_key_when_enabled`（开关开 ⇒ 200 + `rtc_transports`，且无 `transports` 键）。
+
+**变异自证**
+
+三处变异均使对应用例变红，恢复后转绿：`stable_body` 的键改回 `rtc_transports`（打红
+`stable_body_uses_transports_key`）；删除 `sfu_entry` 里的 `livekit_service_url` 分支（打红 I-5 与 I-6）；
+`unstable_enabled` 恒 `Ok`（打红 `unstable_gate_disabled_is_404_unrecognized`）。
+
+**与上游的可观测差异（有意保留，已记录）**
+
+1. **未认证 + 开关关闭**：上游「路由不存在」⇒ 404；本仓常注册 ⇒ 鉴权 extractor 先执行，得 401。
+   差异只在「开关关闭且未认证」这一格，且本仓不因开关变化而改变鉴权行为。
+2. **`allow_guest=True` 无差异**：本仓 `AuthenticatedUser` 不拒 guest token，语义已等价，未改。
+3. ICE server 条目（MSC4403）仍是**本地扩展**（上游 `matrix_rtc` 不下发 ICE），只走 `transports` 数组；
+   上游若只配 `matrix_rtc`、不配 coturn，本仓会多一条 `org.matrix.msc4403.ice-server-transport`。
+   该扩展需在 `ROUTE_CONTRACT.md` 的 `rtc/transports` 条目里继续按「本地扩展」标注。
+
+**未纳入本次改动**：§1.4（AS 代理遮蔽 `rtc/livekit`）是独立问题，留待后续排期；`livekit/get_token`
+的载荷不变。
+
+**兼容性**：本仓尚未对外承诺 unstable 契约，改键名成本主要在快照（已完成）；stable 路径只**增加**
+`livekit_service_url` 一个键，不删不改既有 `type`/`url`。
 
 ---
 

@@ -1881,6 +1881,31 @@ EXTERNAL_TYPE_FILES = ("synapse-storage/src/sliding_sync/models.rs",)
 
 `foreign` 剩下的是类型定义在扫描面之外且未纳入 `EXTERNAL_TYPE_FILES` 的（`m.call.*` 事件、feature-flags、room summary、one-time invite、worker replication 等）；`opaque` 剩下的是 `Value`/`Bytes` 或手动 `from_value` 的端点（`e2ee/devices.rs`、`key_backup.rs`、`federation/keys.rs`、`handlers/room/state.rs`、`account_data.rs` 等）。继续收编按 SDK 实际调用面排序，每收编一条，SDK 门禁的 `backend-body-opaque` 桶自动减一。
 
+### A.13 2026-12-12 `rtc/transports` 响应信封与门控（P2）
+
+`docs/synapse-rust/UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §1.5 的实施结果。**路由面未增删**（仍是 2 条），
+变的是**响应 wire format** 与 unstable 的门控；因此本文派生部分无结构变化，契约差异只能记在这里。
+
+| 路由 | 响应 | 门控 |
+|---|---|---|
+| `GET /_matrix/client/v1/rtc/transports` | `{"transports": [...]}` | **无**（v1 曲面，不受实验开关影响） |
+| `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports` | `{"rtc_transports": [...]}`；列表为空时 `{}` | `experimental.msc4143_enabled`（默认 `false`） |
+
+**门控实现与上游的等价性**：上游开关为假时**不注册**该 servlet（`synapse/rest/client/matrixrtc.py:164-165`）；
+本仓路由表是静态单表（契约链按它生成），故常注册 + handler 内返回 `404 M_UNRECOGNIZED`
+（`synapse-web/src/routes/handlers/rtc_transports.rs` 的 `unstable_enabled`）。已认证调用方看到的
+「状态码 + errcode」与「路由不存在」一致；**唯一差异**是未认证调用方在本仓会先被鉴权拦成 `401`
+（上游此时是 `404`，因为路由不存在）。这是有意保留的差异，不引入按配置动态注册的维度。
+
+**条目字段**：SFU 条目下发 `type`（配置原值，`m.livekit` 不得归一化）、`url`（配置非空时）、
+`livekit_service_url`（非空时）。`livekit_api_key` / `livekit_api_secret` / `livekit_api_url` 是本地签发
+JWT 用的服务端秘密（上游配置模型没有这三个键），**永不下发**——上游的「配置字典原样透传」在本仓
+按「已知客户端字段逐字 + 未知键/秘密字段不透传」实现。
+
+**本地扩展标注**：`org.matrix.msc4403.ice-server-transport` 条目来自 `voip.{stun,turn}_uris`，
+上游 `matrix_rtc` 不下发 ICE server。只配 `matrix_rtc` 的部署在本仓会**多**一条该类型条目，
+按本地扩展对待，不是上游契约。
+
 ---
 
 *本文件由 `scripts/contract/extract_registered.py` + `gen_contract_doc.py` 生成。路由面随代码变化，请定期重新生成。附录 A / 附录 B 为人工维护增补。*

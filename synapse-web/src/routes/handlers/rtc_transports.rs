@@ -28,12 +28,18 @@ pub(crate) const TYPE_ICE_SERVER: &str = "org.matrix.msc4403.ice-server-transpor
 ///
 /// `transport_type` 保存**配置原值**（`m.livekit` / `livekit`），不得归一化：
 /// 稳定版客户端按 `type == "m.livekit"` 匹配，改写会让它视作「无可用 SFU」。
+///
+/// 这里只保留**客户端可见**的三个字段。`livekit_api_key` / `livekit_api_secret` /
+/// `livekit_api_url` 是本地签发 JWT 用的服务端秘密（上游 `TransportConfigModel`
+/// 压根没有这几个键），**绝不下发** —— 见 [`sfu_entry`]。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LivekitTransport {
     /// 配置里的 `type` 原值。
     pub transport_type: String,
-    /// 下发给客户端的 URL（`url`，或旧字段回退）。
+    /// 配置里的 `url`；为空表示「只给了旧字段」。
     pub url: String,
+    /// 已弃用的 `livekit_service_url`（上游仍原样下发，老客户端只读这个）。
+    pub livekit_service_url: Option<String>,
 }
 
 /// 单个 transport 条目的输入快照。
@@ -61,19 +67,44 @@ pub(crate) struct TurnCredentialSnapshot {
     pub password: String,
 }
 
+/// **单个 SFU 条目 → 客户端 JSON**（对齐上游「配置条目逐字下发」）。
+///
+/// 上游 `matrixrtc.py:52` 直接返回 `hs.config.matrix_rtc.transports`，而它的配置类型是
+/// `list[dict[str, Any]]` —— 管理员写什么就发什么。本仓用结构体解析配置，因此按
+/// 「已知客户端字段逐字、未知键与秘密字段不透传」的规则重建条目：
+///
+/// - `type`：配置原值（I-4）；
+/// - `url`：仅当配置里非空时出现（只配旧字段时不补空串，否则等于伪造一个空地址）；
+/// - `livekit_service_url`：非空时出现 —— 老客户端只读这个键，上游也会给（I-5）；
+/// - `livekit_api_key` / `livekit_api_secret` / `livekit_api_url`：**永不出现**（I-6）。
+///   它们是本地签 JWT 的服务端秘密，上游配置模型里没有这些键，下发等于泄漏。
+fn sfu_entry(t: &LivekitTransport) -> Value {
+    let mut entry = serde_json::Map::new();
+    entry.insert("type".to_owned(), Value::String(t.transport_type.clone()));
+    if !t.url.is_empty() {
+        entry.insert("url".to_owned(), Value::String(t.url.clone()));
+    }
+    if let Some(service_url) = t.livekit_service_url.as_deref().filter(|s| !s.is_empty()) {
+        entry.insert("livekit_service_url".to_owned(), Value::String(service_url.to_owned()));
+    }
+    Value::Object(entry)
+}
+
 /// **多源拼接**：把两个来源组装成 MSC4143 的 `transports` 数组。
 ///
 /// 这是 §5.2.7.0 的核心不变式所在处，刻意做成纯函数以便逐条断言：
 /// - I-1 `livekit` 为空 **不**影响 ICE server 条目；
 /// - I-2 `stun_uris` 与 `turn` 都为空 **不**影响 livekit 条目；
 /// - I-3 两者都空 ⇒ 空数组（而非错误）；
-/// - I-4 SFU 条目的 `type` 是**配置原值**（`m.livekit` 不得被改写成 `livekit`）。
+/// - I-4 SFU 条目的 `type` 是**配置原值**（`m.livekit` 不得被改写成 `livekit`）；
+/// - I-5 `livekit_service_url` 原样下发（上游 §1.5 指出的字段裁剪）；
+/// - I-6 SFU 条目**不得**携带任何服务端秘密（见 [`sfu_entry`]）。
 pub(crate) fn assemble_transports(inputs: &TransportInputs) -> Vec<Value> {
     let mut transports: Vec<Value> = Vec::with_capacity(inputs.livekit.len() + 1);
 
     // 源 1：livekit（不依赖 voip）
     for t in &inputs.livekit {
-        transports.push(json!({ "type": t.transport_type, "url": t.url }));
+        transports.push(sfu_entry(t));
     }
 
     // 源 2：ICE server（不依赖 matrix_rtc）
@@ -95,41 +126,96 @@ pub(crate) fn assemble_transports(inputs: &TransportInputs) -> Vec<Value> {
     transports
 }
 
-/// MSC4143 — `org.matrix.msc4143/rtc/transports`（MSC4403）入口。
-///
-/// 返回的 `transports` 是**多源拼接**的结果，不是「某个服务是否启用」的开关。
-pub async fn get_rtc_transports(
-    State(ctx): State<RoomContext>,
-    auth_user: AuthenticatedUser,
-) -> Result<Json<Value>, ApiError> {
+/// 收集两个来源的输入快照（`assemble_transports` 之前的一步，需要 `RoomContext`）。
+fn collect_inputs(ctx: &RoomContext, user_id: &str) -> TransportInputs {
     let voip = &ctx.rtc_domain_service.infra;
 
     let livekit: Vec<LivekitTransport> = voip
         .matrix_rtc_transports()
         .iter()
         .filter(|t: &&RtcTransport| !t.effective_url().is_empty())
-        .map(|t| LivekitTransport { transport_type: t.transport_type.clone(), url: t.effective_url().to_string() })
+        .map(|t| LivekitTransport {
+            transport_type: t.transport_type.clone(),
+            url: t.url.clone(),
+            livekit_service_url: t.livekit_service_url.clone(),
+        })
         .collect();
 
     // `generate_turn_credentials` 内部已判空；失败只是「没有 TURN」，不让整体失败。
-    let turn = voip.generate_turn_credentials(&auth_user.user_id).ok().map(|c| TurnCredentialSnapshot {
+    let turn = voip.generate_turn_credentials(user_id).ok().map(|c| TurnCredentialSnapshot {
         uris: c.uris,
         username: c.username,
         password: c.password,
     });
 
-    let inputs = TransportInputs { livekit, stun_uris: voip.get_stun_uris(), turn };
+    TransportInputs { livekit, stun_uris: voip.get_stun_uris(), turn }
+}
 
-    Ok(Json(json!({ "transports": assemble_transports(&inputs) })))
+/// stable 信封：`{"transports": [...]}`（上游 `synapse/rest/client/matrixrtc.py:52`）。
+pub(crate) fn stable_body(transports: &[Value]) -> Value {
+    json!({ "transports": transports })
+}
+
+/// unstable 信封：`{"rtc_transports": [...]}`，**空时为 `{}`**（上游 `matrixrtc.py:75-78`）。
+///
+/// 空对象不是笔误：上游写的是 `if self._transports: return 200, {...}` / `return 200, {}`。
+/// 这里也**不**为了兼容而同时发 `transports` 键 —— 两个键并存会让后续无法判断调用方
+/// 在读哪个（计划 §1.5「风险注意事项」）。
+pub(crate) fn unstable_body(transports: &[Value]) -> Value {
+    if transports.is_empty() {
+        json!({})
+    } else {
+        json!({ "rtc_transports": transports })
+    }
+}
+
+/// unstable 端点门禁：`experimental.msc4143_enabled` 为假时 404 `M_UNRECOGNIZED`。
+///
+/// 上游是「开关为假就**不注册**该 servlet」（`rest/client/matrixrtc.py:164-165`）。
+/// 本仓路由表是静态的（契约链按静态表生成，加一维配置会让账本与快照成倍膨胀），
+/// 故改为常注册 + handler 内返回 404 `M_UNRECOGNIZED` —— 客户端可观测结果与
+/// 「路由不存在」等价，且 `/versions` 的 `unstable_features` 早已反映该开关。
+pub(crate) fn unstable_enabled(enabled: bool) -> Result<(), ApiError> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(ApiError::unrecognized(
+            "The unstable MSC4143 rtc/transports endpoint is not enabled on this homeserver".to_owned(),
+        ))
+    }
+}
+
+/// MSC4143 — `org.matrix.msc4143/rtc/transports`（MSC4403）入口。
+///
+/// 返回的 `transports` 是**多源拼接**的结果，不是「某个服务是否启用」的开关。
+/// stable 路径**不受** `msc4143_enabled` 影响：它是 v1 曲面的一部分，不是实验。
+pub async fn get_rtc_transports(
+    State(ctx): State<RoomContext>,
+    auth_user: AuthenticatedUser,
+) -> Result<Json<Value>, ApiError> {
+    let transports = assemble_transports(&collect_inputs(&ctx, &auth_user.user_id));
+    Ok(Json(stable_body(&transports)))
+}
+
+/// MSC4143 unstable 端点（`org.matrix.msc4143/rtc/transports`）。
+///
+/// 与 stable 的唯一差别是**信封键**（`rtc_transports`）与**门禁**；载荷共用同一份装配。
+pub async fn get_rtc_transports_unstable(
+    State(ctx): State<RoomContext>,
+    auth_user: AuthenticatedUser,
+) -> Result<Json<Value>, ApiError> {
+    unstable_enabled(ctx.config.experimental.msc4143_enabled)?;
+    let transports = assemble_transports(&collect_inputs(&ctx, &auth_user.user_id));
+    Ok(Json(unstable_body(&transports)))
 }
 
 #[cfg(test)]
 mod tests {
-    //! 不变式 I-1 / I-2 / I-3（计划 §5.2.7.0）的**真实实现**验证。
+    //! 不变式 I-1 至 I-6（计划 §5.2.7.0 与 §1.5）的**真实实现**验证。
     //!
-    //! 测试直接调用 [`assemble_transports`] —— 即 handler 实际使用的那段逻辑，
-    //! 而不是在测试里重写一遍拼接过程（后者会让测试与实现脱节，
-    //! 改坏 handler 后测试仍然绿）。
+    //! 测试直接调用 [`assemble_transports`] / [`stable_body`] / [`unstable_body`]
+    //! —— 即 handler 实际使用的那段逻辑，而不是在测试里重写一遍拼接过程
+    //! （后者会让测试与实现脱节，改坏 handler 后测试仍然绿）。
 
     use super::*;
 
@@ -138,7 +224,7 @@ mod tests {
     }
 
     fn lk(t: &str, url: &str) -> LivekitTransport {
-        LivekitTransport { transport_type: t.to_string(), url: url.to_string() }
+        LivekitTransport { transport_type: t.to_string(), url: url.to_string(), ..Default::default() }
     }
 
     /// I-1: matrix_rtc 为空时，voip 的 ICE server 必须照常产出。
@@ -245,5 +331,80 @@ mod tests {
         let out = assemble_transports(&inputs);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["ice_servers"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// I-5: `livekit_service_url` 必须原样下发 —— 老客户端只读这个键。
+    ///
+    /// 变异自证：删掉 [`sfu_entry`] 里插入 `livekit_service_url` 的分支，本用例变红。
+    #[test]
+    fn i5_livekit_service_url_is_forwarded() {
+        let transport = LivekitTransport {
+            transport_type: RtcTransport::TYPE_LIVEKIT.to_string(),
+            url: "wss://lk.example.com".to_string(),
+            livekit_service_url: Some("https://lk.example.com/livekit/jwt".to_string()),
+        };
+        let out = assemble_transports(&TransportInputs { livekit: vec![transport], ..Default::default() });
+        assert_eq!(out[0]["livekit_service_url"], "https://lk.example.com/livekit/jwt");
+    }
+
+    /// 只配了旧字段（`url` 为空）⇒ 条目只含 `livekit_service_url`，**不补空 `url`**。
+    #[test]
+    fn deprecated_only_transport_omits_url_key() {
+        let transport = LivekitTransport {
+            transport_type: RtcTransport::TYPE_LIVEKIT.to_string(),
+            url: String::new(),
+            livekit_service_url: Some("https://lk.example.com/livekit/jwt".to_string()),
+        };
+        let out = assemble_transports(&TransportInputs { livekit: vec![transport], ..Default::default() });
+        assert!(out[0].get("url").is_none(), "不得下发空 url: {}", out[0]);
+        assert_eq!(out[0]["livekit_service_url"], "https://lk.example.com/livekit/jwt");
+    }
+
+    /// I-6: 条目只允许出现客户端可见键，服务端秘密永不下发。
+    ///
+    /// 断言「键集合」而非逐键：将来有人往条目里透传 `livekit_api_key`
+    /// （或任何新字段）都会在这里变红。
+    #[test]
+    fn i6_sfu_entry_carries_only_client_visible_keys() {
+        let transport = LivekitTransport {
+            transport_type: RtcTransport::TYPE_M_LIVEKIT.to_string(),
+            url: "wss://lk.example.com".to_string(),
+            livekit_service_url: Some("https://lk.example.com/livekit/jwt".to_string()),
+        };
+        let entry = sfu_entry(&transport);
+        let mut keys: Vec<&str> = entry.as_object().expect("条目必须是对象").keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["livekit_service_url", "type", "url"], "条目键集合超出客户端可见字段");
+    }
+
+    /// stable 信封用 `transports` 键（上游 `matrixrtc.py:52`）。
+    #[test]
+    fn stable_body_uses_transports_key() {
+        let body = stable_body(&[json!({ "type": "m.livekit" })]);
+        assert_eq!(body["transports"].as_array().map(Vec::len), Some(1));
+        assert!(body.get("rtc_transports").is_none(), "stable 不得用 unstable 的键");
+    }
+
+    /// unstable 信封用 `rtc_transports` 键（上游 `matrixrtc.py:75-78`）。
+    #[test]
+    fn unstable_body_uses_rtc_transports_key() {
+        let body = unstable_body(&[json!({ "type": "m.livekit" })]);
+        assert_eq!(body["rtc_transports"].as_array().map(Vec::len), Some(1));
+        assert!(body.get("transports").is_none(), "unstable 不得同时发 stable 的键");
+    }
+
+    /// unstable 两源都空 ⇒ `{}`（不是 `{"rtc_transports": []}`）。
+    #[test]
+    fn unstable_body_empty_is_empty_object() {
+        assert_eq!(unstable_body(&[]), json!({}));
+    }
+
+    /// unstable 门禁：开关为假 ⇒ 404 `M_UNRECOGNIZED`（等价上游「不注册路由」）。
+    #[test]
+    fn unstable_gate_disabled_is_404_unrecognized() {
+        let err = unstable_enabled(false).expect_err("开关为假必须拒绝");
+        assert!(err.is_not_found(), "应为 404");
+        assert_eq!(err.code_str(), "M_UNRECOGNIZED");
+        assert!(unstable_enabled(true).is_ok(), "开关为真必须放行");
     }
 }
