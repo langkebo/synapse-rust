@@ -28,6 +28,8 @@ pub mod call;
 pub mod error;
 /// The `infra` module.
 pub mod infra;
+/// MSC4195 LiveKit SFU 控制面（CreateRoom + 建房缓存）。
+pub mod livekit_sfu;
 /// The `member_event` module.
 #[cfg(feature = "voip-tracking")]
 pub mod member_event;

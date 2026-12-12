@@ -151,6 +151,7 @@ fn create_test_config() -> Config {
         smtp: SmtpConfig::default(),
         sms: synapse_rust::common::config::SmsConfig::default(),
         voip: VoipConfig::default(),
+        matrix_rtc: synapse_common::config::MatrixRtcConfig::default(),
         push: synapse_rust::common::config::PushConfig::default(),
         url_preview: synapse_rust::common::config::UrlPreviewConfig::default(),
         media: synapse_rust::common::config::MediaConfig::default(),

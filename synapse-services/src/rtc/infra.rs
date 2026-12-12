@@ -6,6 +6,8 @@ use sha1::Sha1;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use synapse_common::config::{MatrixRtcConfig, RtcTransport, VoipConfig};
+
+use super::livekit_sfu::LivekitSfuClient;
 use synapse_common::error::ApiError;
 
 type HmacSha1 = Hmac<Sha1>;
@@ -51,6 +53,8 @@ pub type VoipSettings = RtcInfraSettings;
 pub struct RtcInfraService {
     config: Arc<VoipConfig>,
     matrix_rtc: Arc<MatrixRtcConfig>,
+    /// MSC4195 的 SFU 控制面（CreateRoom + 建房缓存）。进程内共享一份缓存。
+    sfu: Arc<LivekitSfuClient>,
 }
 
 impl RtcInfraService {
@@ -59,12 +63,34 @@ impl RtcInfraService {
     /// 保持原有签名（只有 `voip`），`matrix_rtc` 取默认值（无 livekit transport）。
     /// 需要宣告 SFU 的装配点应改用 [`new_with_matrix_rtc`]。
     pub fn new(config: Arc<VoipConfig>) -> Self {
-        Self { config, matrix_rtc: Arc::new(MatrixRtcConfig::default()) }
+        Self {
+            config,
+            matrix_rtc: Arc::new(MatrixRtcConfig::default()),
+            sfu: Arc::new(LivekitSfuClient::with_default_http()),
+        }
     }
 
     /// 两个来源都显式给出。生产装配走这里。
     pub fn new_with_matrix_rtc(config: Arc<VoipConfig>, matrix_rtc: Arc<MatrixRtcConfig>) -> Self {
-        Self { config, matrix_rtc }
+        Self { config, matrix_rtc, sfu: Arc::new(LivekitSfuClient::with_default_http()) }
+    }
+
+    /// SFU 控制面（MSC4195 `get_token` 用）。
+    pub fn sfu(&self) -> &Arc<LivekitSfuClient> {
+        &self.sfu
+    }
+
+    /// 找到某个 SFU url 对应的 transport 配置。
+    ///
+    /// 只返回**能签发 token**（key/secret 齐全）的条目：未配 key 的 focus 只做宣告，
+    /// 不签发 —— 这与 `MatrixRtcConfig::validate` 的口径一致。
+    pub fn issuing_transport_for_url(&self, url: &str) -> Option<&RtcTransport> {
+        self.matrix_rtc.transports.iter().find(|t| t.effective_url() == url && t.can_issue_tokens())
+    }
+
+    /// 是否应宣告 `org.matrix.msc4195.stable`（供 capability 探针复用同一口径）。
+    pub fn msc4195_stable_declared(&self) -> bool {
+        self.matrix_rtc.advertise_msc4195_stable
     }
 
     /// See [`is_enabled`].

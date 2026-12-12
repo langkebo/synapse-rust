@@ -21,6 +21,8 @@ pub mod health;
 pub mod presence;
 /// The `room` module.
 pub mod room;
+/// MSC4195 LiveKit token 签发（`get_token`）。
+pub mod rtc_livekit;
 /// The `rtc_transports` module.
 pub mod rtc_transports;
 /// The `search` module.

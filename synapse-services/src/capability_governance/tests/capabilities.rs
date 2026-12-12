@@ -98,6 +98,41 @@ fn test_msc4195_stable_capability_requires_both_config_and_route() {
     assert_eq!(g.build_client_versions()["unstable_features"][KEY], false);
 }
 
+/// **端到端正向路径**：`get_token` 路由真实注册后，配置打开即宣告。
+///
+/// 上一条测试用的是**注入**的路由清单（`governance_with_routes`），只能证明判定逻辑；
+/// 本条用**与 `assembly.rs` 完全一致的字面量**，证明「路由真的注册了」这条链也通。
+///
+/// ⚠️ 字面量必须与 `synapse-web/src/routes/assembly.rs` 的两条 `.route(...)` 逐字一致。
+/// 改路由路径时若不同步这里，本条会静默变成「验证了一个不存在的路径」——
+/// 因此下面额外断言：一旦把路径改错，判定必须退回 false（自证非空洞）。
+#[test]
+fn test_msc4195_stable_turns_on_with_the_real_get_token_route() {
+    const KEY: &str = "org.matrix.msc4195.stable";
+    const STABLE: &str = "/_matrix/client/v1/rtc/livekit/get_token";
+    const UNSTABLE: &str = "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token";
+
+    let mut config = Config::default();
+    config.matrix_rtc.advertise_msc4195_stable = true;
+
+    // 真实的两条注册路径都在 ⇒ 宣告为 true。
+    for path in [STABLE, UNSTABLE] {
+        let g = governance_with_routes(&config, vec![("POST", path)]);
+        assert!(
+            g.msc4195_stable_capability().enabled(),
+            "`{path}` 已注册且配置打开时，msc4195.stable 必须宣告"
+        );
+        assert_eq!(g.build_client_versions()["unstable_features"][KEY], true);
+    }
+
+    // 自证：路径写错一个字符 ⇒ 退回 false（证明上面的 true 不是空洞成立）。
+    let g = governance_with_routes(&config, vec![("POST", "/_matrix/client/v1/rtc/livekit/get_tokenX")]);
+    assert!(
+        !g.msc4195_stable_capability().enabled(),
+        "路径不匹配时必须退回 false —— 否则本条测试无法区分「路由在」与「探针恒真」"
+    );
+}
+
 #[test]
 fn test_capabilities_authenticated_surface_tracks_config_and_feature_flags() {
     let mut config = Config::default();

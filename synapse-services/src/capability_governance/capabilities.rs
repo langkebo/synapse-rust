@@ -56,7 +56,7 @@ impl CapabilityGovernance {
     ///
     /// 必须**同时**满足：
     /// 1. 运维显式打开 `matrix_rtc.advertise_msc4195_stable`（默认 `false`，对齐上游）；
-    /// 2. `POST /_matrix/client/v1/rtc/livekit/get_token` 的稳定端口径已注册。
+    /// 2. `get_token` 端点已注册（stable 或 unstable 任一命名空间）。
     ///
     /// 为什么必须是两条：
     ///
@@ -70,11 +70,17 @@ impl CapabilityGovernance {
     /// 因此本函数是 `config_controlled` 语义 —— 它的 `true` 由运维主动开启，
     /// 而不是由路由面推导。守卫在空路由面上看到它为 `false`，不会误报。
     ///
-    /// ⚠️ 待 `get_token` 端点落地后，应把第 2 条门禁加进来（届时本注释里的
-    /// 「目前没有该端点」不再成立）。在此之前，即使把配置开关设为 `true`，
-    /// 宣告也不会生效 —— 这是刻意的 fail-closed。
+    /// ⚠️ 第 2 条门禁探的是 **stable 或 unstable 任一**路径。只认 stable 会在
+    /// 「只注册 unstable」的构建里让宣告静默失效；而两条路径本来就共用同一 handler
+    /// （见 `assembly.rs`），对客户端而言能力等价，任一条在就足以支撑宣告。
     pub(super) fn msc4195_stable_capability(&self) -> CapabilityFlag {
-        let endpoint_present = self.manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token");
+        // stable 与 unstable 共用同一 handler，能力等价 ⇒ 任一存在即可宣告。
+        // 字面量必须与 `assembly.rs` 的两条 `.route(...)` 逐字一致。
+        let endpoint_present = self.manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token")
+            || self.manifest_has_route(
+                "POST",
+                "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+            );
         CapabilityFlag::config_controlled(self.config.matrix_rtc.advertise_msc4195_stable && endpoint_present)
     }
 

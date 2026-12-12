@@ -226,6 +226,20 @@ pub fn create_router(state: AppState) -> Router {
             "/_matrix/client/v1/rtc/transports",
             get(handlers::rtc_transports::get_rtc_transports),
         )
+        // MSC4195: 签发 LiveKit 访问令牌。stable 与 unstable 共用同一 handler
+        // （响应体相同，只有命名空间不同），与 rtc/transports 的做法一致。
+        //
+        // 注意：这两条路径的存在与否直接决定 `org.matrix.msc4195.stable` 的宣告
+        // —— `msc4195_stable_capability` 用 `manifest_has_route` 探这两个字面量。
+        // 改路径时务必同步该探针，否则宣告会静默失效（客户端因此发现不了该能力）。
+        .route(
+            "/_matrix/client/v1/rtc/livekit/get_token",
+            post(handlers::rtc_livekit::post_livekit_get_token),
+        )
+        .route(
+            "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+            post(handlers::rtc_livekit::post_livekit_get_token),
+        )
         // MSC3720: account status. Unstable-only, matching upstream Synapse
         // (the MSC has not been stabilised). Always registered; the handler
         // fails closed with 403 unless `experimental.msc3720_enabled` is set,
