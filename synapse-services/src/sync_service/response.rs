@@ -1,3 +1,4 @@
+use super::sticky_inject::{insert_sticky_events, load_for_sync};
 use super::types::*;
 use super::SyncService;
 use crate::room::messaging::history_visibility::HistoryCut;
@@ -136,12 +137,10 @@ impl SyncService {
             self.get_device_lists(user_id, since_token),
         )?;
 
-        // MSC4354: pre-fetch the rooms **in this response** with pins the user can see —
-        // own rows ∪ federation's room-level rows (`user_id NOT LIKE '@%'`). Bounded by
-        // `rooms_to_include`: with room-level rows in scope an unbounded prefetch would
-        // degenerate into "every room any peer ever pinned". Fail-open on error.
-        let sticky_rooms: HashSet<String> =
-            self.get_sticky_event_rooms(user_id, &rooms_to_include).await.into_iter().collect();
+        // MSC4354: pre-fetch the pins **in this response** (own rows ∪ federation's room-level
+        // rows). Bounded by `rooms_to_include` and truncated per room; under `lazy_load_members`
+        // the senders ride along to keep their memberships past the whitelist (STICKY-LAZY-01).
+        let sticky = load_for_sync(self, user_id, &rooms_to_include, lazy_load_members).await;
         let presence_events = Self::apply_sync_filter_to_values(
             presence_events,
             response_filter.and_then(|filter| filter.presence.as_ref()),
@@ -220,26 +219,30 @@ impl SyncService {
             let events =
                 Self::apply_history_cut(events, history_cuts.get(room_id).copied().unwrap_or(HistoryCut::Unrestricted));
             let (timeline_events, timeline_limited) = Self::apply_timeline_limit(&events, timeline_limit);
+            let sticky_room = sticky.get(room_id);
             let state_events = Self::apply_sync_filter_to_values(
                 state_by_room.get(room_id).cloned().unwrap_or_default(),
                 room_filter.and_then(|filter| filter.state.as_ref()),
             );
 
             let state_events = self
-                .apply_lazy_load_members(LazyLoadMembersRequest {
-                    state_events,
-                    timeline_events: &timeline_events,
-                    user_id,
-                    device_id,
-                    room_id,
-                    room_filter,
-                    changed_member_ids: changed_members_by_room.get(room_id),
-                    timeline_limited,
-                    state_after: use_state_after,
-                    enabled: lazy_load_members,
-                    response_position: stream_id,
-                    since_position: since_stream_ordering,
-                })
+                .apply_lazy_load_members(
+                    LazyLoadMembersRequest {
+                        state_events,
+                        timeline_events: &timeline_events,
+                        user_id,
+                        device_id,
+                        room_id,
+                        room_filter,
+                        changed_member_ids: changed_members_by_room.get(room_id),
+                        timeline_limited,
+                        state_after: use_state_after,
+                        enabled: lazy_load_members,
+                        response_position: stream_id,
+                        since_position: since_stream_ordering,
+                    },
+                    sticky_room.map(|room| room.senders.as_slice()).unwrap_or_default(),
+                )
                 .await;
             let state_events = Self::apply_event_fields_to_values(state_events, event_fields);
             let ephemeral_events = Self::apply_sync_filter_to_values(
@@ -266,13 +269,10 @@ impl SyncService {
                 state_after_is_unstable,
             });
 
-            // MSC4354: inject sticky_events. Only fetch for rooms flagged by the
-            // pre-fetch above, so a wide initial sync does not query every room.
-            // 注入逻辑与错误处理见 `sticky_inject`（BE-11）。
-            if let Some(storage) = self.sticky_event_storage.as_ref() {
-                if sticky_rooms.iter().any(|r| r == room_id) {
-                    super::sticky_inject::inject_room_sticky_events(&mut room_sync, storage, room_id, user_id).await;
-                }
+            // MSC4354: only rooms flagged by the pre-fetch above carry `sticky_events`, so a wide
+            // initial sync never queries every room. Per-room truncation already happened there.
+            if let Some(sticky_room) = sticky_room {
+                insert_sticky_events(&mut room_sync, &sticky_room.events);
             }
 
             if room_sync.is_object() && !room_sync.as_object().is_some_and(|o| o.is_empty()) {
@@ -517,20 +517,23 @@ impl SyncService {
         let lazy_load_members = Self::room_filter_requests_lazy_members(room_filter);
         let state_list = Self::apply_sync_filter_to_values(state_list, room_filter.and_then(|f| f.state.as_ref()));
         let state_list = self
-            .apply_lazy_load_members(LazyLoadMembersRequest {
-                state_events: state_list,
-                timeline_events: &timeline_events,
-                user_id,
-                device_id,
-                room_id,
-                room_filter,
-                changed_member_ids: Some(&changed_member_ids),
-                timeline_limited,
-                state_after: use_state_after,
-                enabled: lazy_load_members,
-                response_position,
-                since_position: Some(since_stream_ord),
-            })
+            .apply_lazy_load_members(
+                LazyLoadMembersRequest {
+                    state_events: state_list,
+                    timeline_events: &timeline_events,
+                    user_id,
+                    device_id,
+                    room_id,
+                    room_filter,
+                    changed_member_ids: Some(&changed_member_ids),
+                    timeline_limited,
+                    state_after: use_state_after,
+                    enabled: lazy_load_members,
+                    response_position,
+                    since_position: Some(since_stream_ord),
+                },
+                &[],
+            )
             .await;
         // state_list already contains the delta computed by
         // get_state_events_for_sync_batch above; pass it through unchanged.
@@ -810,27 +813,6 @@ impl SyncService {
             "event_id": event.event_id,
             "origin_server_ts": event.origin_server_ts
         })
-    }
-
-    /// MSC4354 helper: out of `room_ids`, the rooms where the user sees at least one
-    /// sticky event (own rows ∪ federation's room-level rows). Fail-open: a `None`
-    /// storage or an error yields an empty vector, so /sync keeps working without
-    /// sticky data instead of failing.
-    async fn get_sticky_event_rooms(&self, user_id: &str, room_ids: &[String]) -> Vec<String> {
-        match &self.sticky_event_storage {
-            Some(storage) => match storage.get_rooms_with_is_sticky_events(room_ids, user_id).await {
-                Ok(rooms) => rooms,
-                Err(e) => {
-                    ::tracing::warn!(
-                        user_id = %user_id,
-                        error = %e,
-                        "Failed to fetch sticky event rooms; returning empty set (fail-open)"
-                    );
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
-        }
     }
 }
 

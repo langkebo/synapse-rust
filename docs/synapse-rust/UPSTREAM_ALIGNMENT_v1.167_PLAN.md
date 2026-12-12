@@ -930,6 +930,67 @@ B 接受加入
 
 懒加载成员集合是被客户端**缓存**的。如果注入逻辑在「成员集合已下发」之后才追加，客户端可能不刷新——需确认注入发生在组装 `state` 阶段的**同一趟**内。
 
+#### 实施记录（2026-12-12，P3）
+
+**落点判定（先定面，再动手）**
+
+| 要求 | 落在哪 | 依据 |
+|---|---|---|
+| ① sender 进懒加载成员 | **经典 `/sync`** | 本仓唯一真实的懒加载实现在经典 `/sync`（`response.rs:240` 的 `enabled: lazy_load_members` → `lazy_load.rs` 的 `apply_lazy_load_members`）；本地 sliding sync 的 `sticky_events` 扩展是 MSC4508 通用格式，不做成员懒加载（`m.room.member:*` 直接返回全量成员），没有可放行的白名单 |
+| ② per-room `limit` | **经典 `/sync`，恒定按上游缺省 100** | 本地 `/sync` 没有 MSC4354 扩展的请求契约（`sticky_events` 是每房间内联数组，不是扩展），因此没有客户端 `limit` 可读 ⇒ 按上游缺省值截断，详见下 |
+
+**① 的实现口径：只放行白名单，不额外补一条成员事件**
+
+懒加载形态下，`state` 的输入本来就是**整份当前成员表**（`data_fetch.rs:183-187`
+`get_state_events_by_type_batch(room_ids, "m.room.member")`），随后由白名单（`required_members`）
+过滤。置顶事件不骑 timeline，作者不会被「timeline 发送者」这条规则带出来 ⇒ 白名单会把他挡掉。
+所以上游那句「sender 进懒加载成员」在本仓的等价实现就是**把 sender 塞进白名单**，
+无需再单独拼一条成员事件（那样反而会和输入里的同一条重复）。这与上游把 sender 并进
+`timeline_membership` 是同一件事。
+
+**改动清单**
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-services/src/sync_service/sticky_inject.rs` | 47 行 → 约 150 行：新增 `MAX_STICKY_EVENTS_PER_ROOM = 100`（`:27`）、`RoomSticky { events, senders }`、`load_for_sync(service, user_id, room_ids, include_senders)`（`:45`，一次预取、`events.truncate(...)`（`:70`）按房间截断、fail-open）、`sender_user_ids`（批量 `get_events_map` 取 sender，按房间去重）、`insert_sticky_events`（`:132`）；删除 `inject_room_sticky_events` |
+| `synapse-services/src/sync_service/lazy_load.rs` | `apply_lazy_load_members(request, sticky_senders)`（`:235`）；纯函数改名 `apply_lazy_load_members_with_sticky_senders`（`:329`，第 8 参 `sticky_senders`），非重建分支把 sender 并入 `required_members`（`:390`）；`apply_lazy_load_members_with_cache` 降为 `#[cfg(test)]` 薄封装（`:291`），22 处单测调用点零改动 |
+| `synapse-services/src/sync_service/response.rs` | 一次预取 `load_for_sync(...)`（`:143`）取代原 `get_sticky_event_rooms` + 逐房二次查询；注入改 `insert_sticky_events`（`:275`）；删除已无调用者的 `get_sticky_event_rooms`。**行数 838 → 827**（`scripts/ci/file_size_baseline` 的基线 838 是硬上限，只许减不许增） |
+
+**为什么 `limit` 是「按房间 100」而不是读客户端参数**
+
+上游 #20376 把 MSC4354 扩展的 `limit` 变成按房间生效（缺省 100、硬上限 100，
+`MAX_EVENTS_PER_ROOM_IN_SLIDING_SYNC`）。本仓 `/sync` 从没有这个扩展的请求契约，
+凭空加一个旋钮等于发明协议；按上游**缺省即硬上限**截断，既满足「每房间有界」，
+又与上游在不带 `limit` 时的行为逐字一致。该边界写在 `sticky_inject.rs:22-27` 的常量文档里。
+
+**测试**（`tests/integration/api_sync_sticky_lazy_load_tests.rs`，新文件，避开
+`room_service_tests_migrated.rs` 6150 行 / 600 行棘轮）
+
+1. `lazy_load_members_include_the_sender_of_a_sticky_event`：真 `RoomService` 建房 → 邀人 → 入房 →
+   该作者发消息 → 房主初始同步拿 `since` → 写入**房级**置顶行（owner key = 裸 origin，
+   `get_rooms_with_is_sticky_events` 的可见集合）→ 房主再发一条制造增量窗口 →
+   带 `lazy_load_members` filter 的**增量**同步。形态是关键：增量 `state` 是 delta（本就不含该成员）、
+   timeline 未裁剪（`limited=false` ⇒ 走白名单分支而非「重建形态」）、该作者在窗口内既没发消息也没改成员
+   ⇒ **只有放行白名单才能看到作者**。断言 `state.events` 含该作者的 `m.room.member`，
+   且同条件不带 filter 时不含（对照）。
+2. `sticky_events_are_capped_per_room`：一个房间写 101 个不同 `event_type` 的房级置顶行
+   （`DISTINCT ON (event_type)` 会全部留下），断言 `/sync` 的 `sticky_events.len() == 100`。
+
+**变异自证**（两条都实测变红后再复原）：把 `:390` 的循环改成 `.iter().take(0)` ⇒ 用例 1 在
+`state.events` 的主断言处（测试文件 `:276-279`）失败；把 `:70` 的 `truncate(MAX_STICKY_EVENTS_PER_ROOM)`
+改成 `truncate(101)` ⇒ 用例 2 的 `sticky.len() == 100` 断言失败。
+
+**门禁**：`env -u TEST_DB_TEMPLATE_SCHEMA bash scripts/quality/preflight.sh --slow` 全绿；
+`cargo nextest` 的 `sync_service` 49 条 + 新增 2 条全 PASS；`check_doc_metrics.py` 与
+`doc_credibility_guard_tests` 20 条全 PASS（指标已同步到 `TESTING.md`、对比文档、`project_rules.md`）。
+
+**保持边界（未做）**
+
+1. **未给本地 sliding sync 加 sticky 懒加载白名单**：它的 `m.room.member:*` 本来就返回全量成员，
+   sender 天然在内，不存在要补的缺口。
+2. **未新增 MSC4354 扩展的 `limit` 请求参数**：本地 `/sync` 没有该扩展契约（见上），
+   加参数属于新增协议面，不在本项范围。
+
 ---
 
 ## 3. 本地天然免疫项（无需行动，建议在对比文档中登记）

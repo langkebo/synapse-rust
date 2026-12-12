@@ -303,20 +303,23 @@ async fn timeline_limited_replays_membership_changes_only_for_state_after() {
         let changed = &changed;
         async move {
             service
-                .apply_lazy_load_members(LazyLoadMembersRequest {
-                    state_events: vec![make_member_event("@bob:b")],
-                    timeline_events: &[],
-                    user_id,
-                    device_id: None,
-                    room_id,
-                    room_filter: None,
-                    changed_member_ids: Some(changed),
-                    timeline_limited: true,
-                    state_after,
-                    enabled: true,
-                    response_position: 2,
-                    since_position: Some(1),
-                })
+                .apply_lazy_load_members(
+                    LazyLoadMembersRequest {
+                        state_events: vec![make_member_event("@bob:b")],
+                        timeline_events: &[],
+                        user_id,
+                        device_id: None,
+                        room_id,
+                        room_filter: None,
+                        changed_member_ids: Some(changed),
+                        timeline_limited: true,
+                        state_after,
+                        enabled: true,
+                        response_position: 2,
+                        since_position: Some(1),
+                    },
+                    &[],
+                )
                 .await
         }
     };

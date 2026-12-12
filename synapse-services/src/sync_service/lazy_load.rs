@@ -225,7 +225,15 @@ impl SyncService {
     }
 
     /// See [`apply_lazy_load_members`].
-    pub(crate) async fn apply_lazy_load_members(&self, request: LazyLoadMembersRequest<'_>) -> Vec<Value> {
+    ///
+    /// `sticky_senders` 是 STICKY-LAZY-01（上游 #20376）的输入：MSC4354 置顶事件的 sender。
+    /// 置顶事件不骑 timeline，其成员身份不会被「timeline 发送者」这条规则带出来，所以必须显式
+    /// 放进白名单，否则客户端只拿到置顶、拼不出作者。
+    pub(crate) async fn apply_lazy_load_members(
+        &self,
+        request: LazyLoadMembersRequest<'_>,
+        sticky_senders: &[String],
+    ) -> Vec<Value> {
         let LazyLoadMembersRequest {
             state_events,
             timeline_events,
@@ -252,7 +260,7 @@ impl SyncService {
         // from outside the window (see the helper for why `state_after` differs).
         let state_at_timeline_start = Self::state_block_describes_the_timeline_start(timeline_limited, state_after);
         let changed_member_ids = changed_member_ids.filter(|_| !state_at_timeline_start).cloned().unwrap_or_default();
-        let (filtered_events, sent_now) = Self::apply_lazy_load_members_with_cache(
+        let (filtered_events, sent_now) = Self::apply_lazy_load_members_with_sticky_senders(
             state_events,
             timeline_events,
             user_id,
@@ -260,6 +268,7 @@ impl SyncService {
             include_redundant_members,
             &changed_member_ids,
             state_at_timeline_start,
+            sticky_senders,
         );
 
         // Commit under one lock, and only the memberships this response actually
@@ -279,17 +288,9 @@ impl SyncService {
         filtered_events
     }
 
-    /// See [`apply_lazy_load_members_with_cache`].
-    ///
-    /// Pure: it decides what to hand over and reports every membership it handed
-    /// over as `(member_user_id, event_id)`, so the caller can record exactly
-    /// those.
-    ///
-    /// `state_at_timeline_start` is the **derived** decision from
-    /// [`SyncService::state_block_describes_the_timeline_start`], not the raw
-    /// `limited` flag: the caller resolves "limited" × "which form the client
-    /// reads" into one bit before any filtering happens, so this function cannot
-    /// apply the reconstruction rule to a `state_after` block.
+    /// 单测便捷入口：与 [`Self::apply_lazy_load_members_with_sticky_senders`] 相同，只是没有
+    /// 置顶 sender 要放行（`/sync` 两条生产路径都走后者）。
+    #[cfg(test)]
     pub(crate) fn apply_lazy_load_members_with_cache(
         state_events: Vec<Value>,
         timeline_events: &[RoomEvent],
@@ -298,6 +299,42 @@ impl SyncService {
         include_redundant_members: bool,
         changed_member_ids: &HashSet<String>,
         state_at_timeline_start: bool,
+    ) -> (Vec<Value>, Vec<(String, String)>) {
+        Self::apply_lazy_load_members_with_sticky_senders(
+            state_events,
+            timeline_events,
+            user_id,
+            known,
+            include_redundant_members,
+            changed_member_ids,
+            state_at_timeline_start,
+            &[],
+        )
+    }
+
+    /// Pure: it decides what to hand over and reports every membership it handed
+    /// over as `(member_user_id, event_id)`, so the caller can record exactly those.
+    ///
+    /// `state_at_timeline_start` is the **derived** decision from
+    /// [`SyncService::state_block_describes_the_timeline_start`], not the raw `limited`
+    /// flag: the caller resolves "limited" × "which form the client reads" into one bit
+    /// before any filtering happens, so this function cannot apply the reconstruction
+    /// rule to a `state_after` block.
+    ///
+    /// `sticky_senders`（STICKY-LAZY-01 / 上游 #20376 的 MSC4354 置顶事件 sender）只影响
+    /// `state_after` / 非裁剪形态：那些形态的 `state` 由「当前状态」过滤而来，不在白名单里的
+    /// 成员会被挡掉，而置顶不骑 timeline、其作者不会被「timeline 发送者」规则带出来；重建形态
+    /// （`state_at_timeline_start`）走既有的「客户端没有就发」规则，不需要白名单。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_lazy_load_members_with_sticky_senders(
+        state_events: Vec<Value>,
+        timeline_events: &[RoomEvent],
+        user_id: &str,
+        known: &LazyLoadedMemberState,
+        include_redundant_members: bool,
+        changed_member_ids: &HashSet<String>,
+        state_at_timeline_start: bool,
+        sticky_senders: &[String],
     ) -> (Vec<Value>, Vec<(String, String)>) {
         // Memberships riding the returned timeline are in the client's hands, so
         // they count as sent (upstream records `timeline_state` as well).
@@ -347,6 +384,11 @@ impl SyncService {
         }
         for user_id in changed_member_ids {
             required_members.insert(user_id.as_str());
+        }
+        // STICKY-LAZY-01：置顶事件不骑 timeline，作者的成员事件不会被上面两条规则带出来，
+        // 必须显式放行，否则客户端只看到置顶、拼不出作者。
+        for sender in sticky_senders {
+            required_members.insert(sender.as_str());
         }
 
         let mut kept = Vec::with_capacity(state_events.len());
