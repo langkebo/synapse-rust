@@ -473,27 +473,26 @@ impl MembershipService {
 
         match membership {
             Some(member) => match member.membership.as_str() {
-                "join" => {
-                    return Err(ApiError::bad_request(
-                        "Cannot forget a room you are still joined to. Leave the room first.".to_string(),
-                    ));
+                // join 必先离开；#20501 起 pending invite 也必先拒绝，否则客户端再无从处理该邀请。
+                "join" | "invite" => {
+                    let reason = if member.membership == "join" {
+                        "Cannot forget a room you are still joined to. Leave the room first."
+                    } else {
+                        "Cannot forget a room with a pending invite. Reject the invitation first."
+                    };
+                    return Err(ApiError::bad_request(reason.to_string()));
                 }
-                // BIZ-03：仅 join 禁止 forget；ban/leave/已 forget 均允许（重复调用幂等）。
-                "ban" | "leave" | "invite" | "forget" => {
+                // BIZ-03：ban/leave/已 forget 均允许（重复调用幂等）。
+                "ban" | "leave" | "forget" => {
                     self.member_storage
                         .forget_member(room_id, user_id, None)
                         .await
                         .map_err(|e| ApiError::internal_with_cause("Failed to forget room", e))?;
                 }
-                _ => {
-                    return Err(ApiError::bad_request(format!("Unknown membership state: {}", member.membership)));
-                }
+                _ => return Err(ApiError::bad_request(format!("Unknown membership state: {}", member.membership))),
             },
-            None => {
-                // BIZ-03：没有成员投影视为已经忘记；Synapse 同样把这种调用当作幂等成功，
-                // 返回 404 会让客户端把可重试的清理动作当成错误。
-                return Ok(());
-            }
+            // BIZ-03：没有成员投影视为已忘记，幂等成功（返回 404 会让可重试清理变成错误）。
+            None => return Ok(()),
         }
 
         Ok(())

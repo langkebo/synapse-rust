@@ -966,8 +966,10 @@ async fn test_kick_non_member_is_rejected() {
     assert!(err.is_forbidden(), "kicking a non-member must be M_FORBIDDEN, got: {err:?}");
 }
 
-/// BIZ-03：`/forget` 对齐 Synapse——只有 join 状态必须拒绝；leave / ban / 已 forget
+/// BIZ-03：`/forget` 对齐 Synapse——join 状态必须拒绝；leave / ban / 已 forget
 /// 都要能成功（含幂等重复调用），无投影时按幂等成功处理而不是 404。
+/// 上游 #20501 起 pending `invite` 也必须拒绝（见
+/// `api_room_access_semantics_tests::room_access_semantics_forget_rejected_with_pending_invite_off_room`）。
 #[tokio::test]
 async fn test_forget_room_matches_synapse_semantics() {
     let pool = crate::require_test_pool().await;

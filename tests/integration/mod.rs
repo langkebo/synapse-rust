@@ -65,6 +65,7 @@ mod api_refresh_token_routes_tests;
 mod api_registration_token_admin_routes_tests;
 mod api_relations_authorization_tests;
 mod api_rendezvous_routes_tests;
+mod api_room_access_semantics_tests;
 mod api_room_event_report_routes_tests;
 mod api_room_retention_tests;
 mod api_room_summary_routes_tests;

@@ -669,6 +669,95 @@ cargo nextest run --profile ci --all-features --test integration \
 若实际已是 403，则**只加测试不改代码**，零风险。
 若要改，只动错误映射，**不要把真正的 500（内部错误）也压成 403** —— 那会掩盖故障。
 
+#### 实施记录（2026-12-12，P2）
+
+**上游源码取证补充**（本地判断的直接依据，`/private/tmp/synapse-upstream`，`release-v1.167`）：
+
+- `/context` 的 404 只在**一个**条件下发生：`synapse/handlers/room.py` 里判
+  `event.internal_metadata.outlier and type == m.room.member and state_key == user`
+  才抛 *"No context is available for this event"*（404）；其余非成员一律 403。
+- `/forget` 只允许 membership ∈ `{None, LEAVE, BAN}`；`INVITE` 走 `400`
+  （`synapse/handlers/room_member.py` 的 forget 分支）。
+
+**实测结论（先测后改，未预设返回码）**
+
+| 用例（`tests/integration/api_room_access_semantics_tests.rs`） | 实测返回码 | 与上游 | 处置 |
+|---|---|---|---|
+| `:159` 拒绝邀请后 `GET /rooms/{id}/state` | `403 M_FORBIDDEN` | 一致 | 只加测试 |
+| `:197` 撤回 knock 后 `GET /rooms/{id}/members` | `403` | 一致 | 只加测试 |
+| `:265` `GET /rooms/{id}/context/{本人 membership eventId}` | `403` | **不一致**（上游 404） | 不改代码，见下 |
+| `:290` 服务器不在房间 + pending invite 时 `POST /rooms/{id}/forget` | `200`（改前） | **不一致**（上游 400） | **改代码** |
+
+**唯一需要改代码的一项：forget 放行了 pending invite**
+
+`synapse-services/src/room/membership/actions.rs:481-497` 原允许项是
+`"ban" | "leave" | "invite" | "forget"`。`invite` 在此分支被 forget 掉之后，
+`room_memberships` 的 invite 投影消失，客户端既无法接受也无法拒绝这条邀请（上游 #20501 的动机）。
+改为：
+
+- `"ban" | "leave" | "forget"` 仍允许（重复调用幂等，BIZ-03 不变）；
+- `"invite"` → `400` *"Cannot forget a room with a pending invite. Reject the invitation first."*；
+- `_` 分支仍以 `400` 拒绝 knock 等未知状态，未放宽。
+
+`leave_and_forget`（`:509`，`/leave` 带 `forget: true`）**不变**：它由 join 态进入，
+与「服务器不在房间 + pending invite」不是同一场景。
+
+**`/context` 为什么保留 403 而不对齐成 404**
+
+本地没有 outlier 概念：`get_event_context` 先过 `ensure_room_member_strict_ctx`，
+非 `join` 一律 403，请求根本到不了「事件是否存在」那一步。要复现上游的 404，需要
+在 `events` 或 handler 层引入 outlier 语义（schema 级改动），超出本节「补测试」的范围。
+两者的可观测效果一致（都不返回任何上下文、都不返回 500），仅状态码字面不同，
+属**已知差异**而非缺陷。用例断言本地实测值 `403`，并在文件头 `:12-13` 与用例 `:255-263`
+的注释里如实写明「上游 404 / 本地 403」及理由，避免后续维护者误以为已对齐。
+
+**测试造数的两个坑（已写入用例注释，避免后来者重踩）**
+
+1. `createRoom` 的 `preset` 本地只认 `private_chat` / `trusted_private_chat` / `public_chat`；
+   传 `"private"` 会 `400 Invalid preset value`。用例取 `private_chat`，
+   使 `rooms.is_public = false`，从而 `get_room_members` 的「公开房间」放行分支不生效。
+2. 拒绝邀请 / 撤回 knock 必须走 `POST /rooms/{id}/leave`（membership 服务允许从
+   `invite` / `knock` 自我 leave），**不能**用 `PUT .../state/m.room.member/{user}` ——
+   那条路径被 state 写入门禁拦成 403 *"You must be a member of this room to send state events"*，
+   会让用例在「还没测到读取语义」时就失败。
+
+**环境坑：`TEST_DB_TEMPLATE_SCHEMA=public`**
+
+本机 shell 导出的 `TEST_DB_TEMPLATE_SCHEMA=public` 会让夹具把**空的** `public` schema
+当作模板克隆，新建 schema 里 0 张表，所有 DB 集成测试以
+`relation "users" does not exist` 假失败（连既有的 `test_forget_room_matches_synapse_semantics`
+也一起红）。必须 unset 后运行，夹具会回落到复用 `test_template_v2_c8726048fdf821d9`（259 表）。
+
+**验证**
+
+```bash
+env -u TEST_DB_TEMPLATE_SCHEMA cargo nextest run --profile ci --all-features --test integration \
+  -E 'test(/room_access_semantics/)' --test-threads 1
+# Summary: 4 tests run: 4 passed, 1874 skipped
+
+env -u TEST_DB_TEMPLATE_SCHEMA cargo nextest run --profile ci --all-features \
+  -E 'test(/forget/)' --test-threads 1
+# Summary: 5 tests run: 5 passed
+```
+
+回归覆盖 `test_forget_member_invite` / `_leave` / `_joined_no_effect` /
+`test_forget_room_matches_synapse_semantics`（均为存储层直调，不受本次策略改动影响）。
+
+**顺带修正的失效注释**
+
+`tests/integration/room_service_tests_migrated.rs:969-972`
+（`test_forget_room_matches_synapse_semantics` 的 doc）原只写「join 状态必须拒绝」，
+补一句「上游 #20501 起 pending `invite` 也必须拒绝」，并指向本节新增用例，避免两条
+口径相反的注释同时存在。
+
+**未纳入本次改动（保持边界）**
+
+1. `/context` 的 404 语义未实现（理由见上，需 outlier 支持）。
+2. `/initialSync`（#20500 同条 release note 里也提到）未单独加用例：它与 `/state` 共用同一个门禁
+   （`synapse-web/src/routes/handlers/room/management/metadata.rs:66` 的 `ensure_room_view_access`，
+   且在 `:64` 先用 `not_found` 挡住不存在的房间），`/state` 的用例已覆盖该分支。
+3. 路由层未新增任何错误映射：另 3 条用例实测已正确，按本节「零风险」原则不动代码。
+
 ---
 
 ### 2.2 SYNC-DL-01 · `device_lists.changed` 在「邀请后加入」场景
