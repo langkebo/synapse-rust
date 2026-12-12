@@ -204,6 +204,7 @@ pub fn build_test_config() -> Config {
             search_index_name: "synapse_search".to_string(),
         },
         rate_limit: RateLimitConfig::default(),
+        rendezvous: synapse_common::config::RendezvousConfig::default(),
         admin_registration: AdminRegistrationConfig {
             enabled: true,
             shared_secret: "test_shared_secret".to_string(),

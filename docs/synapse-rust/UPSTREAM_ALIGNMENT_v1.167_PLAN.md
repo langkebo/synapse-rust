@@ -2143,6 +2143,79 @@ cargo nextest run --profile ci --all-features --test integration -E 'test(/msc43
 - 限流接入点要在**token 校验之前**（避免坏 token 也能打到校验逻辑），但要在**IP 解析之后**（依赖 `trusted_proxies`）。
 - 不要与 `rate_limit.yaml` 的 section 级替换机制冲突：`rendezvous.rate_limit` 应走**自己**的配置读取路径，不要塞进 `rate_limit.endpoints`（后者会被 `rate_limit.yaml` 整体替换）。
 
+#### 实施记录
+
+**配置层**：新增 `rendezvous:` 段（`synapse-common/src/config/rendezvous.rs`）。
+
+- 默认值常量与旧硬编码逐字相等：`:13` `DEFAULT_SESSION_TTL_MS = 2 * 60 * 1000`、
+  `:19` `DEFAULT_MAX_UNAUTHENTICATED_SESSIONS = 1000`、`:22` `DEFAULT_MAX_TOTAL_SESSIONS = 2000`；
+  新增限流默认 `:25` `DEFAULT_RATE_LIMIT_PER_SECOND = 10`、`:28` `DEFAULT_RATE_LIMIT_BURST = 20`。
+- `:34` `RendezvousConfig { session_ttl_ms, max_unauthenticated_sessions, max_total_sessions, rate_limit }`、
+  `:68` `RendezvousRateLimit { enabled, per_second, burst }`，均 `#[serde(deny_unknown_fields)]`
+  且每个字段带 `#[serde(default = "...")]`，空段即等于旧行为。
+- `synapse-common/src/config/mod.rs:41` 声明模块、`:102` 导出、`:164` 挂到 `Config`。
+
+**校验层**：`synapse-common/src/config/rendezvous.rs:70`（`RendezvousConfig::validate`，由
+`validation.rs:53` 调用）—— `session_ttl_ms` 必须落在 `1..=MAX_SESSION_TTL_MS`（MSC 规定
+会话上限 5 分钟）；两个 cap ≥1 且 `max_total_sessions >= max_unauthenticated_sessions`；
+`rate_limit.enabled` 时 `per_second`/`burst` ≥1。启动即拒错，而不是等到第一次建会话才 panic。
+校验放在 `rendezvous.rs` 而不是 `validation.rs`：后者已贴着 600 行的文件棘轮上限。
+
+**服务层**：`synapse-services/src/msc4388_rendezvous.rs`。
+
+- `:32` `MSC4388_SESSION_TTL_MS` 保留为 `DEFAULT_SESSION_TTL_MS` 的公开别名（既有调用/测试仍可引用）；
+  私有 `MAX_UNAUTHENTICATED_SESSIONS` / `MAX_TOTAL_SESSIONS` 删除，改由 `:40` `Msc4388Limits`
+  承载（`:49` `Default` 等于旧常量、`:59` `From<&RendezvousConfig>`）。
+- `Msc4388RendezvousStore` 多一个 `limits` 字段：`:159` `new()`（内置上限）、`:164` `with_limits()`；
+  `create()` 用 `limits` 判上限，`:194` `expires_in_ms` 直接取配置 TTL（不再读常量）。
+- `synapse-services/src/rendezvous_service.rs:110` 构造签名增加 `Msc4388Limits`；
+  `synapse-services/src/wiring/admin.rs:262-265` 从 `config.rendezvous` 转换注入。
+
+**Web 层**：`synapse-web/src/routes/msc4388_rendezvous.rs`。
+
+- `:55` 端点标识 `RATE_LIMIT_ENDPOINT_ID = "msc4388_rendezvous"`，`:63` 在 `.with_state(state)`
+  之前挂 `rate_limit_layer`；`:71` 该中间件按 `rendezvous.rate_limit` 取桶。
+- 顺序是「关闭态放行 → 限流 → 401/403 → 业务」：`msc4388_mode: off` 或 `rate_limit.enabled: false`
+  直接 `next.run()`，因此灰度前的探测不会拿到与功能无关的 429；限流层位于
+  `OptionalAuthenticatedUser` **之前**，坏 token 无法先消耗一次 token 校验。
+- IP 归因复用 `crate::utils::ip::effective_client_ip`（与全局限流器、登录锁定同一套
+  `trusted_proxies` / `ip_header_priority`），桶复用 `CacheManager::rate_limit_token_bucket_take`
+  —— Redis 可用时天然跨实例共享；配置了 `backend = redis` 但 Redis 不可用时按既有
+  `fail_open_on_error` 语义处理，默认放行（MSC4388 自身还有进程内会话上限兜底）。
+- 拒绝时返 429 + `Retry-After`，并打 `event = "rate_limit_rejected"` 的 warn（与全局限流器同字段）。
+- **auth 响应**无需改代码：`OptionalAuthenticatedUser`（`synapse-web/src/routes/extractors/auth.rs:131`）
+  对坏 token 已返回 `401 M_UNKNOWN_TOKEN`，而不是降级成匿名；`authenticated` 模式下匿名创建仍是
+  403 `M_FORBIDDEN`（MSC 的「已启用但不允许你创建」），discovery 也按模式回 `create_available`。
+
+**三处与计划草案的偏差**（均为避免双开关/无法表达的字段）：
+
+1. `rendezvous:` 段**不含** `msc4388_enabled`。本仓的功能开关已经是三态
+   `experimental.msc4388_mode`（`off`/`open`/`authenticated`），再放一个布尔开关会重演
+   `media.url_preview_enabled` vs `experimental.msc4452_enabled` 那种双真相源问题。
+2. 限流是**单条** per-IP 规则（`enabled` / `per_second` / `burst`），不是上游的
+   `msc4388_rc_create`（0.1/s）+ `msc4388_rc_requests`（5/s）两条桶：本地
+   `rate_limit_token_bucket_take` 的 `per_second` 是整数，表达不了 0.1/s，拆两条只会得到
+   「同一个端点按路径再分两桶」的假精度。
+3. 上游把这几个旋钮放在 `experimental:` 下，本仓放到独立的 `rendezvous:` 段；理由同上——
+   `experimental` 段在本仓只放**开关**，数值旋钮一律进各自的功能段（`media`、`presence` 同例）。
+
+**验证**：
+
+```bash
+cargo nextest run -p synapse-common --lib -E 'test(/rendezvous/)'
+cargo nextest run -p synapse-services --lib --all-features -E 'test(/msc4388/)'
+cargo nextest run -p synapse-web --lib --all-features -E 'test(/msc4388/)'
+bash scripts/quality/preflight.sh --slow
+```
+
+新增单测锁住：默认段等于旧常量（`rendezvous.rs:156` / `msc4388_rendezvous.rs:391`）、
+显式值只覆盖出现的字段（`rendezvous.rs:168`）、未知键报错（`rendezvous.rs:182`）、
+非法 TTL / 倒挂 cap / 0 限流被拒（`rendezvous.rs:195` / `:210` / `:228`）、
+配置 TTL 驱动 `expires_at_ms` 与 `expires_in_ms`（`msc4388_rendezvous.rs:396`）、
+配置 cap 替换内置上限（`:411`）、限流在认证之前拒绝且带 `Retry-After`
+（`msc4388_rendezvous.rs:344`）、关闭态不吃令牌（`:381`）。
+默认值不变 ⇒ 现网行为零变更；路由未新增，契约链不受影响。
+
 ---
 
 ### 5.5 三项共同的门禁影响

@@ -48,6 +48,10 @@ impl Config {
             }
         }
 
+        // IMP-04：MSC4388 的会话寿命、进程内上限与限流原先是写死的常量，现在可配。
+        // 数值校验在 `rendezvous::RendezvousConfig::validate`（本文件已贴着 600 行棘轮上限）。
+        self.rendezvous.validate()?;
+
         // 审查 Ticket #16：csrf_secret 显式配置为空字符串时会绕过 default_fn，
         // 导致 CSRF token 签名密钥为空，使 CSRF 保护完全失效。强制要求非空。
         //

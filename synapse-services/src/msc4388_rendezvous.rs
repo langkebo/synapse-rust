@@ -14,6 +14,10 @@
 //! `msc4388_mode` policy and browser-navigation rejection.
 
 use std::collections::{HashMap, VecDeque};
+use synapse_common::config::rendezvous::{
+    DEFAULT_MAX_TOTAL_SESSIONS, DEFAULT_MAX_UNAUTHENTICATED_SESSIONS, DEFAULT_SESSION_TTL_MS,
+};
+use synapse_common::config::RendezvousConfig;
 use synapse_common::ApiError;
 
 /// MSC4388 caps a rendezvous payload at 4 KiB.
@@ -21,19 +25,46 @@ pub const MSC4388_MAX_PAYLOAD_BYTES: usize = 4096;
 
 /// Session lifetime. The MSC allows up to 5 minutes; two minutes matches the
 /// upstream Synapse default and is ample for a QR handshake.
-pub const MSC4388_SESSION_TTL_MS: i64 = 2 * 60 * 1000;
-
-/// Hard cap on concurrent unauthenticated sessions per process. Without it an
-/// anonymous client could pin unbounded memory (each session ≤4 KiB).
-const MAX_UNAUTHENTICATED_SESSIONS: usize = 1000;
-
-/// Hard cap on **all** concurrent sessions per process, authenticated included.
 ///
-/// The per-authentication cap above only bounds anonymous traffic. An
-/// authenticated caller used to be exempt from every limit, so a single token
-/// could still pin the whole process's memory. This global ceiling applies to
-/// both kinds; the anonymous sub-cap stays stricter.
-const MAX_TOTAL_SESSIONS: usize = 2000;
+/// Kept as a public alias of the configuration default so existing callers and
+/// tests still have a named constant; the live value comes from
+/// [`Msc4388Limits::session_ttl_ms`].
+pub const MSC4388_SESSION_TTL_MS: i64 = DEFAULT_SESSION_TTL_MS;
+
+/// 会话寿命与进程内并发上限。
+///
+/// 这三项以前是写死的常量，现在由 `rendezvous:` 段配置（见
+/// [`synapse_common::config::RendezvousConfig`]）。`Default` 与旧常量逐字相等，
+/// 因此没写配置的部署行为不变。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Msc4388Limits {
+    /// 单个会话的存活时长（毫秒）。
+    pub session_ttl_ms: i64,
+    /// 未认证会话的进程内上限。
+    pub max_unauthenticated_sessions: usize,
+    /// 全部会话（含已认证）的进程内上限。
+    pub max_total_sessions: usize,
+}
+
+impl Default for Msc4388Limits {
+    fn default() -> Self {
+        Self {
+            session_ttl_ms: DEFAULT_SESSION_TTL_MS,
+            max_unauthenticated_sessions: DEFAULT_MAX_UNAUTHENTICATED_SESSIONS,
+            max_total_sessions: DEFAULT_MAX_TOTAL_SESSIONS,
+        }
+    }
+}
+
+impl From<&RendezvousConfig> for Msc4388Limits {
+    fn from(config: &RendezvousConfig) -> Self {
+        Self {
+            session_ttl_ms: config.session_ttl_ms,
+            max_unauthenticated_sessions: config.max_unauthenticated_sessions,
+            max_total_sessions: config.max_total_sessions,
+        }
+    }
+}
 
 /// Per-session transaction-id memory. Repeating an older transaction id then
 /// means "apply again" rather than "replay", which the MSC permits (the
@@ -85,11 +116,11 @@ struct Msc4388Session {
 }
 
 impl Msc4388Session {
-    fn new(data: String, authenticated: bool, now_ms: i64) -> Self {
+    fn new(data: String, authenticated: bool, now_ms: i64, ttl_ms: i64) -> Self {
         Self {
             data,
             sequence: 0,
-            expires_at_ms: now_ms.saturating_add(MSC4388_SESSION_TTL_MS),
+            expires_at_ms: now_ms.saturating_add(ttl_ms),
             authenticated,
             txns: HashMap::new(),
             txn_order: VecDeque::new(),
@@ -120,39 +151,47 @@ impl Msc4388Session {
 #[derive(Default)]
 pub struct Msc4388RendezvousStore {
     sessions: HashMap<String, Msc4388Session>,
+    limits: Msc4388Limits,
 }
 
 impl Msc4388RendezvousStore {
-    /// Create an empty store.
+    /// Create an empty store with the default limits.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Create an empty store honouring `limits`.
+    pub fn with_limits(limits: Msc4388Limits) -> Self {
+        Self { sessions: HashMap::new(), limits }
+    }
+
     /// Create a session holding `data`.
     ///
-    /// Every create is bounded by [`MAX_TOTAL_SESSIONS`]; unauthenticated creates
-    /// are additionally bounded by [`MAX_UNAUTHENTICATED_SESSIONS`]. Authentication
-    /// never lifts the global ceiling.
+    /// Every create is bounded by [`Msc4388Limits::max_total_sessions`];
+    /// unauthenticated creates are additionally bounded by
+    /// [`Msc4388Limits::max_unauthenticated_sessions`]. Authentication never
+    /// lifts the global ceiling.
     pub fn create(&mut self, data: String, authenticated: bool, now_ms: i64) -> Result<Msc4388Created, ApiError> {
         ensure_payload_fits(&data)?;
         self.purge_expired(now_ms);
 
-        if self.sessions.len() >= MAX_TOTAL_SESSIONS {
+        if self.sessions.len() >= self.limits.max_total_sessions {
             return Err(ApiError::rate_limited("Too many rendezvous sessions"));
         }
 
         if !authenticated
-            && self.sessions.values().filter(|session| !session.authenticated).count() >= MAX_UNAUTHENTICATED_SESSIONS
+            && self.sessions.values().filter(|session| !session.authenticated).count()
+                >= self.limits.max_unauthenticated_sessions
         {
             return Err(ApiError::rate_limited("Too many unauthenticated rendezvous sessions"));
         }
 
         let id = uuid::Uuid::new_v4().to_string();
-        let session = Msc4388Session::new(data, authenticated, now_ms);
+        let session = Msc4388Session::new(data, authenticated, now_ms, self.limits.session_ttl_ms);
         let created = Msc4388Created {
             id: id.clone(),
             sequence_token: session.sequence.to_string(),
-            expires_in_ms: MSC4388_SESSION_TTL_MS,
+            expires_in_ms: self.limits.session_ttl_ms,
         };
         self.sessions.insert(id, session);
         Ok(created)
@@ -319,7 +358,7 @@ mod tests {
     #[test]
     fn unauthenticated_sessions_are_capped() {
         let mut store = Msc4388RendezvousStore::new();
-        for _ in 0..MAX_UNAUTHENTICATED_SESSIONS {
+        for _ in 0..DEFAULT_MAX_UNAUTHENTICATED_SESSIONS {
             store.create("x".to_string(), false, T0).expect("create within cap");
         }
 
@@ -333,7 +372,7 @@ mod tests {
     #[test]
     fn authenticated_sessions_are_capped_by_the_global_limit() {
         let mut store = Msc4388RendezvousStore::new();
-        for _ in 0..MAX_TOTAL_SESSIONS {
+        for _ in 0..DEFAULT_MAX_TOTAL_SESSIONS {
             store.create("x".to_string(), true, T0).expect("create within the global cap");
         }
 
@@ -343,6 +382,46 @@ mod tests {
 
         // The ceiling is shared, so anonymous creates are rejected too.
         let err = store.create("x".to_string(), false, T0).expect_err("global cap must reject anonymous creates");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
+    }
+
+    /// 默认配置必须与旧写死常量逐一相等 —— 否则「没写 `rendezvous:` 段」的部署
+    /// 会在升级后悄悄改变会话寿命或并发上限。
+    #[test]
+    fn default_config_yields_the_built_in_limits() {
+        assert_eq!(Msc4388Limits::from(&RendezvousConfig::default()), Msc4388Limits::default());
+    }
+
+    #[test]
+    fn configured_session_ttl_drives_expiry_and_expires_in_ms() {
+        let ttl_ms = 5 * 60 * 1000;
+        let mut store =
+            Msc4388RendezvousStore::with_limits(Msc4388Limits { session_ttl_ms: ttl_ms, ..Msc4388Limits::default() });
+        let created = create(&mut store, "hello");
+
+        assert_eq!(created.expires_in_ms, ttl_ms, "create must report the configured lifetime");
+        assert_eq!(store.get(&created.id, T0 + 1000).expect("get").expires_in_ms, ttl_ms - 1000);
+
+        // 旧实现写死 2 分钟：这个时点在旧实现里已经过期，现在必须还活着。
+        assert!(store.get(&created.id, T0 + MSC4388_SESSION_TTL_MS).is_ok(), "must outlive the old 2-minute deadline");
+        assert!(store.get(&created.id, T0 + ttl_ms).is_err(), "must expire at the configured lifetime");
+    }
+
+    #[test]
+    fn configured_caps_replace_the_built_in_limits() {
+        let mut store = Msc4388RendezvousStore::with_limits(Msc4388Limits {
+            max_unauthenticated_sessions: 2,
+            max_total_sessions: 3,
+            ..Msc4388Limits::default()
+        });
+
+        store.create("x".to_string(), false, T0).expect("first anonymous session");
+        store.create("x".to_string(), false, T0).expect("second anonymous session");
+        let err = store.create("x".to_string(), false, T0).expect_err("anonymous cap must follow the config");
+        assert_eq!(err.kind, ApiErrorKind::RateLimited);
+
+        store.create("x".to_string(), true, T0).expect("authenticated create within the global cap");
+        let err = store.create("x".to_string(), true, T0).expect_err("global cap must follow the config");
         assert_eq!(err.kind, ApiErrorKind::RateLimited);
     }
 }

@@ -20,7 +20,9 @@ use synapse_common::ApiError;
 use synapse_storage::rendezvous::{RendezvousStoreApi, StoredRendezvousMessage};
 use tokio::sync::Mutex;
 
-use crate::msc4388_rendezvous::{Msc4388Created, Msc4388RendezvousStore, Msc4388SendOutcome, Msc4388Snapshot};
+use crate::msc4388_rendezvous::{
+    Msc4388Created, Msc4388Limits, Msc4388RendezvousStore, Msc4388SendOutcome, Msc4388Snapshot,
+};
 
 pub use synapse_storage::rendezvous::{
     clamp_expires_in_ms, CreateRendezvousSessionParams, Msc4108UpdateOutcome, RendezvousIntent, RendezvousMessage,
@@ -101,10 +103,10 @@ pub struct RendezvousService {
 
 impl RendezvousService {
     /// See [`new`].
-    pub fn new(storage: Arc<dyn RendezvousStoreApi>) -> Self {
+    pub fn new(storage: Arc<dyn RendezvousStoreApi>, msc4388_limits: Msc4388Limits) -> Self {
         Self {
             storage,
-            msc4388: Mutex::new(Msc4388RendezvousStore::new()),
+            msc4388: Mutex::new(Msc4388RendezvousStore::with_limits(msc4388_limits)),
             msc4108_limiter: Mutex::new(Msc4108CreateLimiter::default()),
         }
     }
@@ -329,7 +331,7 @@ mod tests {
     use synapse_storage::test_mocks::rendezvous::InMemoryRendezvousStore;
 
     fn service() -> RendezvousService {
-        RendezvousService::new(Arc::new(InMemoryRendezvousStore::new()))
+        RendezvousService::new(Arc::new(InMemoryRendezvousStore::new()), Msc4388Limits::default())
     }
 
     fn params() -> CreateRendezvousSessionParams {

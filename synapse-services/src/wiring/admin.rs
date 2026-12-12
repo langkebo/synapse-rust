@@ -259,7 +259,10 @@ impl AdminServices {
 
         let rendezvous_storage: Arc<dyn synapse_storage::rendezvous::RendezvousStoreApi> =
             Arc::new(synapse_storage::rendezvous::RendezvousStorage::new(pool.clone()));
-        let rendezvous_service = Arc::new(crate::rendezvous_service::RendezvousService::new(rendezvous_storage));
+        let rendezvous_service = Arc::new(crate::rendezvous_service::RendezvousService::new(
+            rendezvous_storage,
+            crate::msc4388_rendezvous::Msc4388Limits::from(&config.rendezvous),
+        ));
         let login_token_storage: Arc<dyn synapse_storage::login_token::LoginTokenStoreApi> =
             Arc::new(synapse_storage::login_token::LoginTokenStorage::new(pool));
         let login_token_service =

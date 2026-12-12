@@ -37,6 +37,8 @@ pub mod policy_server;
 pub mod push;
 /// Module `rate_limit`.
 pub mod rate_limit;
+/// Module `rendezvous`.
+pub mod rendezvous;
 /// Module `retention`.
 pub mod retention;
 /// Module `search`.
@@ -96,6 +98,8 @@ pub use policy_server::PolicyServerConfig;
 pub use push::{ApnsConfig, FcmConfig, PushConfig, WebPushConfig};
 /// Re-exported item.
 pub use rate_limit::{RateLimitConfig, RateLimitEndpointRule, RateLimitMatchType, RateLimitRule, SyncRateLimitConfig};
+/// Re-export of `rendezvous` config types.
+pub use rendezvous::{RendezvousConfig, RendezvousRateLimit};
 /// Re-exported item.
 pub use retention::RetentionConfig;
 /// Re-exported item.
@@ -154,6 +158,10 @@ pub struct Config {
     #[serde(default)]
     /// `rate_limit` field.
     pub rate_limit: RateLimitConfig,
+    /// MSC4388 rendezvous session configuration
+    #[serde(default)]
+    /// `rendezvous` field.
+    pub rendezvous: RendezvousConfig,
     /// Admin registration configuration
     #[serde(default)]
     /// `admin_registration` field.

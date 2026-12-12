@@ -14,21 +14,36 @@
 //!
 //! Everything is gated by `experimental.msc4388_mode` (`off` by default). The
 //! session store itself lives in [`synapse_services::msc4388_rendezvous`].
+//!
+//! ## 限流（IMP-04）
+//!
+//! 5 条端点共用一层 `rendezvous.rate_limit` 的**按 IP** 令牌桶，挂在路由层而不是
+//! handler 内，这样它先于 `OptionalAuthenticatedUser` 执行 —— 持坏 token 的请求
+//! 也拿不到"先做一次数据库/token 校验"的机会。顺序因此是：
+//! 关闭态(404，直接放行不计数) → 限流(429 + `Retry-After`) → 401/403 → 业务。
+//!
+//! 令牌桶复用全局限流器的同一套实现（`CacheManager::rate_limit_token_bucket_take`），
+//! 因此 Redis 可用时天然是跨实例共享的，IP 归因也与登录锁定、全局限流一致
+//! （`trusted_proxies` / `ip_header_priority`）。
 
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::OptionalAuthenticatedUser;
 use crate::routes::AppState;
+use crate::utils::ip::effective_client_ip;
 use axum::{
-    body::Bytes,
-    extract::State,
+    body::{Body, Bytes},
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderMap, StatusCode},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
     Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::net::SocketAddr;
+use synapse_cache::CacheKeyBuilder;
 use synapse_common::config::Msc4388Mode;
 use synapse_common::ApiError;
 use synapse_services::msc4388_rendezvous::Msc4388SendOutcome;
@@ -36,13 +51,79 @@ use synapse_services::msc4388_rendezvous::Msc4388SendOutcome;
 /// Unstable errcode for a lost CAS race, per MSC4388 §Unstable prefix.
 const CONCURRENT_WRITE_ERRCODE: &str = "IO_ELEMENT_MSC4388_CONCURRENT_WRITE";
 
+/// 令牌桶的端点标识，与全局限流器拼键的方式一致（`ratelimit:ip:{ip}:{id}`）。
+const RATE_LIMIT_ENDPOINT_ID: &str = "msc4388_rendezvous";
+
 /// See [`create_msc4388_rendezvous_router`].
 pub fn create_msc4388_rendezvous_router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/_matrix/client/unstable/io.element.msc4388/rendezvous", get(discover).post(create_session))
         .route("/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}", get(read_session).delete(delete_session))
         .route("/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}", axum::routing::put(send))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), rate_limit_layer))
         .with_state(state)
+}
+
+/// MSC4388 端点的按 IP 限流；配置见 [`synapse_common::config::RendezvousRateLimit`]。
+///
+/// 关闭态（`msc4388_mode: off`）直接放行：这些请求最终由 handler 回 404，让它们
+/// 消耗令牌只会给灰度前的连通性探测留下与功能无关的 429。
+async fn rate_limit_layer(State(state): State<AppState>, request: Request<Body>, next: Next) -> Response {
+    let config = &state.services.core.config;
+
+    if config.experimental.msc4388_mode == Msc4388Mode::Off || !config.rendezvous.rate_limit.enabled {
+        return next.run(request).await;
+    }
+
+    let limit = config.rendezvous.rate_limit;
+    let rate_limit = &config.rate_limit;
+    let peer_addr = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|connect_info| connect_info.0);
+    // 与全局限流器/登录锁定共用同一套归因，否则客户端可以用伪造的
+    // `X-Forwarded-For` 绕过其中一侧。
+    let ip = effective_client_ip(
+        request.headers(),
+        peer_addr,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    let cache_key = CacheKeyBuilder::ip_rate_limit(&ip, RATE_LIMIT_ENDPOINT_ID);
+
+    match state.cache.rate_limit_token_bucket_take(&cache_key, limit.per_second, limit.burst).await {
+        Ok(decision) if decision.allowed => next.run(request).await,
+        Ok(decision) => {
+            let path = request.uri().path().to_string();
+            tracing::warn!(
+                target: "rate_limit",
+                event = "rate_limit_rejected",
+                client_ip = %ip,
+                request_path = %path,
+                endpoint = RATE_LIMIT_ENDPOINT_ID,
+                per_second = limit.per_second,
+                burst_size = limit.burst,
+                retry_after_seconds = decision.retry_after_seconds,
+                "MSC4388 rate limit rejected request"
+            );
+
+            let retry_after_ms = decision.retry_after_seconds.saturating_mul(1000);
+            let mut response = ApiError::rate_limited_with_retry(retry_after_ms).into_response();
+            if let Ok(value) = decision.retry_after_seconds.to_string().parse() {
+                response.headers_mut().insert("retry-after", value);
+            }
+            response
+        }
+        Err(error) => {
+            // 与全局限流器同一个开关：默认放行（MSC4388 自身还有进程内会话上限兜底），
+            // 显式关掉 fail-open 时则拒绝。
+            if rate_limit.fail_open_on_error {
+                tracing::warn!(target: "rate_limit", client_ip = %ip, %error, "MSC4388 rate limiter unavailable, allowing request");
+                next.run(request).await
+            } else {
+                tracing::error!(target: "rate_limit", client_ip = %ip, %error, "MSC4388 rate limiter unavailable, rejecting request");
+                ApiError::rate_limited("").into_response()
+            }
+        }
+    }
 }
 
 /// `POST /rendezvous` body. `data` may be absent (the MSC treats it as empty).
@@ -253,5 +334,78 @@ mod tests {
             ("sec-fetch-site", "same-origin"),
         ])));
         assert!(!is_top_level_navigation(&HeaderMap::new()));
+    }
+
+    /// IMP-04：MSC4388 的端点共用一层按 IP 令牌桶，耗尽后返回 429 + `Retry-After`。
+    /// 这里**不带** `Authorization`，即限流发生在认证提取器之前 —— 否则一个持坏
+    /// token 的客户端每次都能先消耗一次 token 校验。
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn rate_limit_layer_rejects_with_retry_after_before_authentication() {
+        use synapse_cache::{CacheConfig, CacheManager};
+        use synapse_common::config::{ExperimentalConfig, Msc4388Mode, RendezvousRateLimit};
+        use synapse_services::ServiceContainer;
+        use tower::ServiceExt;
+
+        let mut services = ServiceContainer::new_test().await;
+        services.core.config_mut().experimental =
+            ExperimentalConfig { msc4388_mode: Msc4388Mode::Open, ..ExperimentalConfig::default() };
+        services.core.config_mut().rendezvous.rate_limit =
+            RendezvousRateLimit { enabled: true, per_second: 1, burst: 1 };
+        let cache = std::sync::Arc::new(CacheManager::new(&CacheConfig::default()));
+        // 子路由与 `routes::assembly` 一样以 `Router<AppState>` 形式返回，测试里必须
+        // 再套一层 `with_state` 才能得到可直接 `oneshot` 的 `Router<()>`。
+        let state = AppState::new(services, cache);
+        let app = create_msc4388_rendezvous_router(state.clone()).with_state(state);
+
+        let request = || {
+            Request::builder()
+                .method("GET")
+                .uri("/_matrix/client/unstable/io.element.msc4388/rendezvous")
+                .body(Body::empty())
+                .expect("request should build")
+        };
+
+        let first = app.clone().oneshot(request()).await.expect("first response");
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let second = app.oneshot(request()).await.expect("second response");
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(second.headers().contains_key("retry-after"), "429 must carry Retry-After");
+    }
+
+    /// 关闭态（`msc4388_mode: off`）的请求由 handler 回 404，不该被限流器计费：
+    /// 否则灰度前的连通性探测会留下与功能无关的 429。
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn rate_limit_layer_is_bypassed_while_msc4388_is_off() {
+        use synapse_cache::{CacheConfig, CacheManager};
+        use synapse_common::config::{ExperimentalConfig, Msc4388Mode, RendezvousRateLimit};
+        use synapse_services::ServiceContainer;
+        use tower::ServiceExt;
+
+        let mut services = ServiceContainer::new_test().await;
+        services.core.config_mut().experimental =
+            ExperimentalConfig { msc4388_mode: Msc4388Mode::Off, ..ExperimentalConfig::default() };
+        services.core.config_mut().rendezvous.rate_limit =
+            RendezvousRateLimit { enabled: true, per_second: 1, burst: 1 };
+        let cache = std::sync::Arc::new(CacheManager::new(&CacheConfig::default()));
+        let state = AppState::new(services, cache);
+        let app = create_msc4388_rendezvous_router(state.clone()).with_state(state);
+
+        for _ in 0..3 {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/_matrix/client/unstable/io.element.msc4388/rendezvous")
+                        .body(Body::empty())
+                        .expect("request should build"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
     }
 }
