@@ -32,12 +32,14 @@
 
 ## 1. 结论摘要
 
-**一句话**：协议面已与上游 v1.165.0 同级（宣告 Matrix v1.17），差距集中在**边缘语义与配置面兼容**，
-不再有"整块功能缺失"级别的问题；**代码待办已清零**，剩余只有 §10.2 的 3 项外部条件依赖
-（备份异地副本、生产规模性能对照、MSC4242 重估）。
+**一句话**：协议面已与上游 v1.165.0 同级（宣告 Matrix v1.17），差距集中在**边缘语义与配置面兼容**。
+**⚠️ 2026-12-12 改判**：产品决策把 MSC4195（LiveKit 直连）与 MSC4536（profiles 批量查询）
+从「按需不做」改为**真实完整实现**，因此「代码待办已清零」不再成立 —— 见 §4.4 与下表。
+已完成其中不改路由契约链的部分（配置面、派生+JWT 核心、`rtc/transports` 多源化）；
+**仍缺 `get_token` 4 条端点与 MSC4536 端点**，二者都要改契约链，是当前最大的代码待办。
 本轮新增的一条结论：**冗余的主要形态是"历史遗留的死源码"，不是"重复造功能"** ——
 `synapse-common/src/config/mod.rs` 里 14 段注释块、25 个永不参与编译的配置结构体是最大单笔债务，
-已于 2026-11-21 删除（删除当时 1404 → 494 行，−910；后续 P2-1 等新增校验后当前 544 行）；这类债务只需减法，不需要新写代码（§5.4）。
+已于 2026-11-21 删除（删除当时 1404 → 494 行，−910；后续 P2-1 等新增校验、以及 2026-12-12 新增 `matrix_rtc` 配置后当前 560 行）；这类债务只需减法，不需要新写代码（§5.4）。
 
 | 维度 | 结论 | 依据 |
 | --- | --- | --- |
@@ -49,9 +51,21 @@
 | 配置面兼容 | 🟡 `media.url_preview_enabled` 已接（P2-2）；`listeners:` / `media_store:` / `sentry:` 改为定向报错（P2-1） | §5 P2-1、P2-2 |
 | 代码质量门禁 | ✅ 70 个 `check_*` 脚本全部可达（`scripts/ci/check_gate_reachability.py`）；🟡 SQL 动态调用点占 41.1%（生产侧 7.3%） | §3.3 |
 | 冗余与过度开发 | ✅ 配置面 867 行死源码已删（−910 行）；✅ 契约面 9 个门禁已收成单一入口，pre-commit 快 / 慢分档（P4-6） | §5.4、§4.5 |
+| **RTC / 身份面（本轮新增）** | 🟡 **部分完成**：MSC4143 多源化 ✅、`matrix_rtc` 配置面 ✅、LiveKit 派生+JWT 核心 ✅（规范向量通过）；❌ **缺 `get_token` 4 条端点**（含联邦与限流）、❌ **缺 MSC4536 端点** | §4.4 |
 
-**差距计数**：P1 × 0（P1-1 已完成）、P2 × 8（全部完成）、P3 × 5（全部完成：P3-1 / P3-2 / P3-3，P3-4 的线程 CPU 指标已落地、其余三项按需不做，P3-5 媒体上传已改为流式）、P4 × 6（全部完成：P4-1 / P4-2 / P4-3 / P4-4 / P4-5 / P4-6）。
-代码待办：无（§10.2 的 3 项只等外部条件，不计入代码待办）。P3-4 中公告房 / MSC4536 / livekit 三项按需不做（理由见 §4.4），线程 CPU 指标已实现；P3-5 媒体上传已改为流式落盘 + 边写边计数。
+**差距计数**：P1 × 0（P1-1 已完成）、P2 × 8（全部完成）、P3 × 5（全部完成：P3-1 / P3-2 / P3-3，P3-4 的线程 CPU 指标已落地，P3-5 媒体上传已改为流式）、P4 × 6（全部完成：P4-1 / P4-2 / P4-3 / P4-4 / P4-5 / P4-6）。
+
+**代码待办（2026-12-12 重算，不再是「清零」）**：
+
+| 项 | 范围 | 是否改路由契约链 |
+| --- | --- | --- |
+| IMP-02 剩余：MSC4195 `get_token` | client stable/unstable + federation stable/unstable 共 **4 条**，含 `CreateRoom` 缓存与联邦 4 项防御 + 限流 | **是**（4 条字面量） |
+| IMP-03：MSC4536 profile query | `POST /_matrix/client/unstable/org.matrix.msc4536/profile/query` | **是**（1 条） |
+| IMP-01：阅后即焚（MSC2228） | 事件字段 `m.self_destruct` + 新表 + 后台执行器 | 否 |
+| IMP-04：MSC4388 限流/可配 TTL | 仅内部改动 | 否 |
+
+> 另：§10.2 的 3 项仍只等外部条件（备份异地副本、生产规模性能对照、MSC4242 重估），不计入上表。
+> 服务端公告房仍为**按需不做**（不在上述任何决策内）。
 
 ---
 
@@ -197,14 +211,78 @@ dynamic=961 static=1375 total=2336 ratio=0.4114 query_builder=17
 | MSC4354 传统 sync 对 sticky 发送者做 lazy-load（1.164 #20362） | 本仓 sticky 载荷只含 `event_type`/`event_id`/`is_sticky`，不含发送者字段（`sync_service/response.rs:281`） |
 | `statistics/database/rooms` 在无统计时 500（1.166 #20390） | 本仓无该 Admin 端点 |
 
-### 4.4 上游已实现、本仓未实现的新面（按需，不是缺陷）
+### 4.4 上游已实现的 RTC / 身份面：本仓现状
 
-| 面 | 上游 | 本仓现状 | 建议 |
+> **本节已于 2026-12-12 改判。** 原先把 MSC4195 / MSC4536 一律记为「按需不做」，
+> 产品决策已改为**真实完整实现**（见 `UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5）。
+> 下表按落地进度如实标注，**不要**再把已实现项当成缺口重查。
+
+| 面 | 上游 | 本仓现状 | 状态 |
 | --- | --- | --- | --- |
-| 服务端公告房 | 1.165 #20372 系列（实验） | 无 | **按需不做**：自建部署价值中等，且需要服务端房间生命周期与客户端协议联动；不在本轮范围 |
-| MSC4536 profiles 查询端点 | 1.166 #20332（实验） | 只有 `/_matrix/client/v3/user_directory/profiles/{user_id}`（语义不同，不能顶替） | **按需不做**：MSC 仍为实验态，端点语义与现有 profile 查询不同；跟随 MSC 状态再评估 |
-| `/rtc/livekit/*` + 访客 | 1.166 #20299 | 无 | **按需不做**：与是否内建 livekit 传输绑定，本仓不内建 SFU |
-| `synapse_thread_cpu_seconds_total` | 1.166 #20405 | ✅ 2026-11-22 落地：`synapse-common/src/thread_cpu_metrics.rs` 的 `thread_cpu_prometheus()`，读 Linux `/proc/self/task/<tid>/{stat,comm}`，按线程名聚合后挂在 `/metrics` | 已完成（非 Linux 平台不输出，避免用整进程 CPU 冒充线程级语义） |
+| MSC4143 `rtc/transports` | 1.163 稳定 | `handlers/rtc_transports.rs`，**多源拼接**（livekit + ICE server） | ✅ 已对齐（2026-12-12 解除对 `voip` 的单源依赖） |
+| MSC4195 `matrix_rtc.transports` 配置面 | 1.167 #20569 | `config/matrix_rtc.rs`（236 行）：`transports[]` + `advertise_msc4195_stable`，启动期 `validate()` fail-closed | ✅ 已对齐 |
+| MSC4195 room/identity 派生 + JWT | 1.167 #20569 | `livekit_jwt.rs`（347 行）：`SHA256(Canonicalize([..]))` → unpadded base64；HS256 签发 | ✅ 核心已完成（规范测试向量逐字节通过） |
+| MSC4195 `org.matrix.msc4195.stable` 宣告 | 1.167 #20569 | `capability_governance/versions.rs:60`，**双重门禁** | ⚠️ 已接线但恒为 `false`（见下） |
+| MSC4195 `POST /rtc/livekit/get_token`（client 2 条 + federation 2 条） | 1.167 #20569 | **无**（派生表零命中） | ❌ **未实现** |
+| MSC4195 成员离开时从 SFU 移除（SHOULD）/ `delegate_delayed_leave` | 1.167 | 无 | ❌ 未实现（上游同类实现亦未做，属已知缺口） |
+| MSC4536 profiles 查询端点 | 1.166 #20332（实验） | 只有 `/_matrix/client/v3/user_directory/profiles/{user_id}`（语义不同，不能顶替） | ❌ **未实现**（已决策要实现，见计划 IMP-03） |
+| 服务端公告房 | 1.165 #20372 系列（实验） | 无 | **按需不做**：自建部署价值中等，且需要服务端房间生命周期与客户端协议联动 |
+| `/rtc/livekit/*` 访客访问 | 1.166 #20299 | 无 | **跟随 MSC4195 端点**：端点落地后一并处理 guest / call guest |
+| `synapse_thread_cpu_seconds_total` | 1.166 #20405 | ✅ 2026-11-22 落地：`synapse-common/src/thread_cpu_metrics.rs` 的 `thread_cpu_prometheus()`，读 Linux `/proc/self/task/<tid>/{stat,comm}`，按线程名聚合后挂在 `/metrics` | ✅ 已完成（非 Linux 平台不输出，避免用整进程 CPU 冒充线程级语义） |
+
+#### 4.4.1 MSC4195：已做的与还差的
+
+**已做的三块**（都不改路由契约链）：
+
+1. **配置面** `matrix_rtc.transports`（`synapse-common/src/config/matrix_rtc.rs`）。
+   启动期 `validate()` 拒绝四类错误：`type != "livekit"`（含 `m.livekit` 这个会被
+   客户端静默忽略的常见拼写）、缺 `url`、`livekit_api_key`/`secret` 半配置、
+   两个签发 token 的 transport 共用同一 `url`。
+2. **纯计算核心**（`synapse-common/src/livekit_jwt.rs`）：
+   `livekit_room_name` / `livekit_participant_identity` / `sign_livekit_jwt`。
+   两组规范测试向量逐字节通过；另补了含引号/反斜杠/换行的注入测试
+   （规范向量本身用的是干净字符串，无法区分正解与「手拼字符串」）。
+3. **`rtc/transports` 多源化**：从「`voip` 未启用就整体返回空数组」改为逐源收集。
+   原有耦合的后果是：按上游建议删掉 coturn 配置后，客户端连 livekit transport 都拿不到。
+
+**还差的两块**（都要改路由契约链）：
+
+- **`get_token` 4 条端点**（client stable/unstable + federation stable/unstable），
+  含 LiveKit `RoomService/CreateRoom`（需按 `url` + 房间名做 1 分钟缓存，
+  否则 N 人通话会发 N 次建房）与联邦侧 4 项防御（本机在房间 / `user_id` 属 origin
+  且已 join / 房间 ACL 允许 origin / `url` 是本机 SFU）+ 每 origin 5 rps 限流。
+- **`org.matrix.msc4195.stable` 的宣告闸门**。当前是**双重门禁**：
+
+  ```rust
+  config.matrix_rtc.advertise_msc4195_stable
+    && manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token")
+  ```
+
+  第二个条件现在恒为 `false`，因此**即使把配置写成 `true` 也不会宣告**。
+  这是刻意的 fail-closed：该键的语义是「客户端可以来取 LiveKit token」，
+  宣告了却没有端点，客户端会反复重试并报「token 无效」——比不宣告更糟。
+  端点落地后第二条件自动生效，**这段代码无需再改**。
+
+**口径差异（易被误判为缺陷）**：上游能「删掉 coturn 只留 livekit transports」，
+是因为它的 `matrix_rtc.transports` 与 `voip` 是两个独立配置源；本仓此前把
+`rtc/transports` 绑在 `voip` 上，已按同一模型解耦。但 `voip` 段本身仍保留 ——
+**只有确认客户端不再发 1:1 通话时才能删**，且严格网络（对称 NAT / 全封 UDP）
+下的 TURN 归属 LiveKit 内建（`rtc.turn`），与 Synapse 无关。
+
+> **端口冲突提醒**：若同时运行 coturn 与 LiveKit 内建 TURN，两者 relay 端口范围
+> 必须错开（如 coturn `49152-49200`、LiveKit `52200-52299`）。重叠会导致后者
+> 绑定失败或部分端口静默不可用，表现为「部分用户能连、部分不能」，极难排查。
+
+#### 4.4.2 MSC4536：仍是完整缺口
+
+上游 1.166 #20332 的 `POST /_matrix/client/unstable/org.matrix.msc4536/profile/query`
+本仓**完全没有**。注意它与现有端点的差别：
+
+- 现有 `user_directory/profiles/{user_id}` 是**按目录搜索**，返回结构与可见性口径都不同；
+- MSC4536 是**批量取已知用户**的 profile（`users` 1..100 个，可选 `fields` 白名单
+  1..30 个），**仅本地、不发联邦**，无资料的用户**从结果中省略**而非返回 `{}`。
+
+不能互相顶替。已列入计划 IMP-03。
 
 ### 4.5 上游近三版的"优化思路"：几乎全是减法
 
@@ -528,8 +606,18 @@ body 用空值，不打开文件。
 
 #### P3-4 ✅ 上游新增面已收口（UG-20，2026-11-22）
 
-见 §4.4。四项中的线程 CPU 指标已落地；其余三项（服务端公告房 / MSC4536 / livekit）**按需不做**，
-理由逐条写在 §4.4 表格里（实验态、需要 SFU、与既有端点语义不同），不再作为待办跟踪。
+见 §4.4。线程 CPU 指标已落地。
+
+**⚠️ 2026-12-12 改判**：原来把「服务端公告房 / MSC4536 / livekit」三项统一记为按需不做，
+现按产品决策拆分：
+
+- **服务端公告房** —— 仍**按需不做**（实验态、自建部署价值中等、需服务端房间生命周期联动）。
+- **MSC4536** —— 改为**要实现**，已列入计划 IMP-03（1 条新路由）。
+- **MSC4195 livekit** —— 改为**要实现**，已列入计划 IMP-02；配置面、派生+JWT 核心、
+  `rtc/transports` 多源化**已完成**，`get_token` 4 条端点**待做**。
+
+因此本节不再是「已收口」，而是「拆分后部分转入实施跟踪」。详见 §4.4 与
+`UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5。
 
 **落地**：`synapse_common::thread_cpu_metrics::thread_cpu_prometheus()` 读 Linux `/proc/self/task/<tid>/{stat,comm}`，
 按线程名聚合累计 CPU 秒数，输出 `synapse_thread_cpu_seconds_total{thread="..."}`（counter），
@@ -873,7 +961,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 | 7 | ✅ **P2-7 `null` 拒绝**（2026-11-21 已完成） | 1 处校验：400 `M_BAD_JSON`，清空走 `DELETE` | 1 个 handler |
 | 8 | ✅ **P2-8 MSC4388**（2026-11-21 已完成） | 新版客户端 QR 登录 | 5 条不稳定路由 + 内存 CAS 存储 |
 | 9 | ✅ **P3-1 / P3-2**（2026-11-21 完成） | 性能与语义打磨：`HEAD` 只 stat 不读盘；滑同步新物化房间 `initial: true` | 各 1 处 + 2 个用例 |
-| 10 | ✅ **P3-3 MSC4242 口径降级**（2026-11-21 完成）；✅ **P3-4 / P3-5**（2026-11-22 完成：线程 CPU 指标落地、其余三项按需不做；媒体上传改流式） | P3-3 只改文档；P3-4 / P3-5 见 §4.4 / §5.3 | 文档 + metrics + 上传链路 |
+| 10 | ✅ **P3-3 MSC4242 口径降级**（2026-11-21 完成）；✅ **P3-4 / P3-5**（2026-11-22 完成：线程 CPU 指标落地；媒体上传改流式）；⚠️ P3-4 的「其余三项」已于 2026-12-12 改判（公告房仍不做，MSC4536 / livekit 转入 §10.1.1 实施） | P3-3 只改文档；P3-4 / P3-5 见 §4.4 / §5.3 | 文档 + metrics + 上传链路 |
 | 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 560）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
 | 12 | ✅ **P4-2 CAS 降级**（2026-11-21 已完成，选 ②） | 移出 `all-extensions` + S2 豁免登记；不再"开了也指不到 IdP" | `Cargo.toml` ×2 + 部署清单 |
 | 13 | ✅ **P4-4 生产组合构建档**（2026-11-21 复核完成） | C5 车道 `cargo check --features all-extensions --bins` 已存在 | 0 代码 |
@@ -882,6 +970,29 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 > 第 11–15 项与第 1–6 项**改的文件不重叠**，可并行推进。P4-1、P2-1/P2-2 均已于 2026-11-21 落地，
 > 配置面描述已统一为"没有该配置面"（不再有"类型已定义、只是没接线"的中间态）。
+
+#### 10.1.1 2026-12-12 新增的实施项（不在上面 P1–P4 编号内）
+
+产品决策把三项能力从「按需不做」改为**真实完整实现**。计划与逐项设计见
+`UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5（IMP-01…IMP-04）。按「是否改路由契约链」排序：
+
+| 顺序 | 事项 | 状态 | 改动面 |
+| --- | --- | --- | --- |
+| A1 | **IMP-02 前置：释放 `rtc/transports` 对 `voip` 的单源依赖** | ✅ 已完成 | `config/matrix_rtc.rs`（新）+ `RtcInfraService` + handler 重写 |
+| A2 | **IMP-02 子步：`org.matrix.msc4195.stable` 宣告** | ✅ 已接线（双重门禁，恒 `false`，待端点） | `capability_governance/{capabilities,versions}.rs` |
+| A3 | **IMP-02 子步：LiveKit 派生 + JWT 签发核心** | ✅ 已完成（规范向量逐字节通过） | `livekit_jwt.rs`（新，347 行） |
+| A4 | **IMP-02 剩余：`get_token` 4 条端点** | ❌ **待做** | 4 条路由字面量 + `CreateRoom` + 联邦防御 + 限流 ⇒ **整条契约链** |
+| A5 | **IMP-03：MSC4536 profile query** | ❌ **待做** | 1 条路由字面量 ⇒ **整条契约链** |
+| A6 | **IMP-01：阅后即焚（MSC2228）** | ❌ 待做 | 新表 + 事件字段校验 + 后台执行器（**不改路由**） |
+| A7 | **IMP-04：MSC4388 限流 / 可配 TTL** | ❌ 待做 | 仅内部改动（TTL 参数化 + 限流接入，**不改路由**） |
+
+> **执行顺序建议**：A7（最轻，不碰路由）→ A5（1 条路由，练手契约链）→ A4（4 条，最重）
+> → A6（不碰路由，可并行）。A1–A3 已落地，是本轮新增的 583 行代码（`matrix_rtc.rs` 236 +
+> `livekit_jwt.rs` 347）。
+
+> **A4 / A5 的共同风险**：新增路由字面量必须同步整条契约链（3 张派生表、6 个 fixtures、
+> 2 个 ledger 快照、`ROUTE_CONTRACT.md`、`route-table.json`、文档计数）。只改一半是本仓
+> 最高频的既有红灯，建议**单独一个 commit 只做契约链同步**。
 
 ### 10.2 只等外部条件
 
