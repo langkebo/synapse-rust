@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use synapse_common::config::VoipConfig;
+use synapse_common::config::{MatrixRtcConfig, RtcTransport, VoipConfig};
 use synapse_common::error::ApiError;
 
 type HmacSha1 = Hmac<Sha1>;
@@ -40,19 +40,55 @@ pub struct RtcInfraSettings {
 pub type VoipSettings = RtcInfraSettings;
 
 /// The `RtcInfraService` struct.
+///
+/// 持有**两个互相独立**的配置来源：
+/// - `config`（`voip`）：coturn 的 ICE server（STUN/TURN），服务于传统 1:1 VoIP 与
+///   打洞失败时的中继；
+/// - `matrix_rtc`：LiveKit SFU 的 transport 宣告，服务于 Element Call 群聊。
+///
+/// 二者**互不依赖** —— 任一为空都不应让 `/_matrix/client/v1/rtc/transports`
+/// 整体返回空列表。见 `docs/synapse-rust/UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5.2.7.0。
 pub struct RtcInfraService {
     config: Arc<VoipConfig>,
+    matrix_rtc: Arc<MatrixRtcConfig>,
 }
 
 impl RtcInfraService {
     /// See [`new`].
+    ///
+    /// 保持原有签名（只有 `voip`），`matrix_rtc` 取默认值（无 livekit transport）。
+    /// 需要宣告 SFU 的装配点应改用 [`new_with_matrix_rtc`]。
     pub fn new(config: Arc<VoipConfig>) -> Self {
-        Self { config }
+        Self { config, matrix_rtc: Arc::new(MatrixRtcConfig::default()) }
+    }
+
+    /// 两个来源都显式给出。生产装配走这里。
+    pub fn new_with_matrix_rtc(config: Arc<VoipConfig>, matrix_rtc: Arc<MatrixRtcConfig>) -> Self {
+        Self { config, matrix_rtc }
     }
 
     /// See [`is_enabled`].
+    ///
+    /// ⚠️ 这是 **`voip`（ICE server）单独的**启用判定，**不是**「rtc/transports 是否有内容」。
+    /// `rtc/transports` 的 handler **不得**以此作为整体早退条件（那会让只配 `matrix_rtc`
+    /// 的部署拿到空列表）。
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled()
+    }
+
+    /// 是否有可宣告的 LiveKit transport（来自 `matrix_rtc`，与 `voip` 无关）。
+    pub fn has_livekit_transports(&self) -> bool {
+        self.matrix_rtc.is_enabled()
+    }
+
+    /// `matrix_rtc.transports` 的只读访问。
+    pub fn matrix_rtc_transports(&self) -> &[RtcTransport] {
+        &self.matrix_rtc.transports
+    }
+
+    /// 该部署是否应宣告 `org.matrix.msc4195.stable`。
+    pub fn advertise_msc4195_stable(&self) -> bool {
+        self.matrix_rtc.advertise_msc4195_stable
     }
 
     /// See [`get_settings`].

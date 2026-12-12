@@ -854,7 +854,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 | 子步 | 内容 | 可验证点 |
 |---|---|---|
-| **5.2.7.0** | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | 表驱动测试：三种组合下 `transports` 内容正确 |
+| **5.2.7.0** ✅ | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | **已完成**（2026-12-12）：7 个单测 + 变异自证 |
 | **5.2.7.1** | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | 配置单测；versions 输出 |
 | **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
 | **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
@@ -929,6 +929,70 @@ voip:
 | I-1 | `matrix_rtc.transports` 为空 **不**影响 `voip` 的 ICE server 下发 |
 | I-2 | `voip` 为空（`turn_uris`/`stun_uris` 都空）**不**影响 `matrix_rtc` 的 livekit transport 下发 |
 | I-3 | 两者都空 ⇒ `transports: []`（空数组，而非错误） |
+
+###### 实施记录（2026-12-12，分支 `feat/upstream-align-imp02-decouple`）
+
+**已完成。** 实际改动与上面「改法」的差异只有一处：`RtcInfraService` 的
+**两个**配置来源封装为 `new_with_matrix_rtc(voip, matrix_rtc)`，同时保留原有的
+`new(voip)`（内部 `matrix_rtc` 取默认值）以避免改动既有 4 个测试的构造点。
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-common/src/config/matrix_rtc.rs` | **新增**。`MatrixRtcConfig` + `RtcTransport` + `validate()`（拒绝 `m.livekit`、缺 url、半配置凭据、签发 url 重复） |
+| `synapse-common/src/config/mod.rs` | 声明 `mod matrix_rtc`、`pub use`、`Config.matrix_rtc` 字段 |
+| `synapse-common/src/config/loader.rs` | `matrix_rtc` 字符串字段**无条件**插值（不跟随 `is_enabled`，理由见代码注释） |
+| `synapse-common/src/config/validation.rs` | `Config::validate` 末尾接入 `self.matrix_rtc.validate()?` |
+| `synapse-common/src/config/tests.rs` | `Config` 字面量补 `matrix_rtc` 字段 |
+| `synapse-services/src/rtc/infra.rs` | 加 `matrix_rtc` 字段 + `new_with_matrix_rtc` + `matrix_rtc_transports()` / `has_livekit_transports()` / `advertise_msc4195_stable()` |
+| `synapse-services/src/test_config.rs` | `Config` 字面量补字段 |
+| `synapse-services/src/wiring/extensions.rs` | 装配改用 `new_with_matrix_rtc` |
+| `synapse-web/src/routes/handlers/rtc_transports.rs` | 重写：抽出纯函数 `assemble_transports`，删除早退分支 |
+| `docker/config/homeserver.yaml` | 新增 `matrix_rtc` 段；`turn_shared_secret` 由 `:?` 改 `:-`（可空） |
+
+**为什么把拼接逻辑抽成 `assemble_transports` 纯函数**：它需要 `RoomContext`（依赖
+DB 与全部服务装配）才能跑真实 handler。若在测试里重写一遍拼接过程，改坏 handler
+后测试仍然绿 —— 那就成了假测试。抽成纯函数后，测试调用的是**handler 实际使用的那段
+代码**，变异自证才能生效。
+
+**变异自证结果**（已执行）：
+
+```
+注入变异：注释掉 assemble_transports 里 livekit 的 push
+  → i2_empty_voip_keeps_livekit_transport          FAILED
+  → both_present_concatenates_livekit_then_ice     FAILED
+  → multiple_livekit_transports_emit_one_entry_each FAILED
+  → test result: FAILED. 4 passed; 3 failed
+恢复后：test result: ok. 7 passed
+```
+
+**验证命令与结果**：
+
+```bash
+cargo fmt --all -- --check                      # 通过
+cargo clippy -p synapse-common --lib --all-features --locked -- -D warnings    # 零告警
+cargo clippy -p synapse-services --lib --features test-utils --all-features --locked -- -D warnings
+cargo clippy -p synapse-web --lib --all-features --locked -- -D warnings       # 零告警
+cargo test -p synapse-common --lib matrix_rtc            # 9 passed
+cargo test -p synapse-web --lib --all-features rtc_transports  # 7 passed
+cargo test -p synapse-common --lib config::              # 290 passed
+cargo test -p synapse-services --lib --features test-utils --all-features -- --test-threads=1 rtc::  # 50 passed
+python3 scripts/ci/check_doc_metrics.py                  # OK
+```
+
+> **已知的既有测试隔离缺陷（非本次引入）**：`synapse-services` 的
+> `rtc::metrics::tests::test_concurrent_increments` 在**并行**执行时会失败
+> （`left: 1001, right: 1000`）。原因是它断言一个**进程级全局静态计数器**
+> （`TURN_CREDENTIALS_ISSUED`）的精确值，而同批其它测试也在调用
+> `increment_turn_credentials_issued()`。用 `--test-threads=1` 跑即全绿。
+> 这是既有的测试设计问题（全局状态 + 并行），与本次改动无关，建议后续单独处理
+> （改成「记录基线差值」或在测试内加互斥）。
+
+**仍未做的（刻意留到后续子步）**：
+
+- `advertise_msc4195_stable` 目前**只存在于配置与访问器**，尚未接到
+  `/_matrix/client/versions` 的 `unstable_features` 输出 —— 属 5.2.7.1。
+- `matrix_rtc.transports` 目前只做**下发**（`rtc/transports`），不签发 token —— 属 5.2.7.2+。
+  在此之前配置 `livekit_api_key/secret` 不会产生效果，已在 yaml 注释里写明。
 
 
 #### 5.2.8 验证方式

@@ -464,12 +464,45 @@ voip:
     - "turn:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}?transport=tcp"
     - "turns:${TURN_HOST:-matrix.test}:${TURNS_PORT:-5349}?transport=tcp"
   # 必须与本地 coturn 的 static-auth-secret 一致（见 /Users/ljf/Desktop/hu_ts/coturn/turnserver.conf）
-  # 必填：不提供 TURN_SHARED_SECRET 时启动即报错，避免使用弱默认密钥。
-  turn_shared_secret: "${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required}"
+  #
+  # ⚠️ 2026-12-12 起由 `:?`（必填）改为 `:-`（可空）：`voip` 段与 `matrix_rtc` 是
+  # **两个独立的 transport 来源**，只跑 Element Call（LiveKit SFU）的部署不该被「没配
+  # coturn 就起不来」卡住。见 `docs/synapse-rust/UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5.2.7.0。
+  #
+  # 语义变化说明（不是放宽安全）：值为空时 `generate_turn_credentials` 返回错误，
+  # `/voip/turnServer` 与 `rtc/transports` 的 ICE server 条目**都不再下发** ——
+  # 也就是「不配就没有 TURN」，而不是「用弱默认密钥」。生产环境仍应配强口令。
+  turn_shared_secret: "${TURN_SHARED_SECRET:-}"
   turn_user_lifetime: "1h"
   turn_allow_guests: false
   stun_uris:
     - "stun:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}"
+
+# ── MatrixRTC / LiveKit SFU（与上面的 voip 段互相独立）───────────────────────
+# 两个来源分别供给 `/_matrix/client/v1/rtc/transports` 的两类 transport：
+#   · `matrix_rtc.transports`（本段）→ type: "livekit"（Element Call 群聊）
+#   · `voip.{stun,turn}_uris`（上段）→ type: "org.matrix.msc4403.ice-server-transport"
+# 任一为空都不影响另一源；两者都空时返回 `{"transports": []}`。
+#
+# ⚠️ 本仓当前只做**宣告**（下发 transport 列表）。MSC4195 的 token 签发端点
+# （`/rtc/livekit/get_token`）尚未实现 —— 计划见 §5.2.7.2~5.2.7.4。
+# 因此在 token 端点落地前，这里配置 `livekit_api_key/secret` 不会产生效果，
+# 客户端仍需自行向 lk-jwt-service 取 token（即上游 1.167 之前的部署形态）。
+matrix_rtc:
+  # 是否在 `/_matrix/client/versions` 宣告 `org.matrix.msc4195.stable`。
+  # 只有本部署确实能签发 token 时才置 true（宣告了却拿不到 token 会误导客户端）。
+  # 目前尚无 token 端点 ⇒ 保持 false。
+  advertise_msc4195_stable: false
+  # 留空 = 不宣告任何 SFU（默认）。
+  # 启用示例：
+  # transports:
+  #   - type: livekit                    # ⚠️ 不是 "m.livekit"（会被客户端静默忽略）
+  #     url: "wss://livekit.example.com"
+  #     livekit_service_url: "https://livekit.example.com/livekit/jwt"  # 旧客户端仍读
+  #     # 以下两项要么都给、要么都不给；给了才视为「本机能签发 token」
+  #     livekit_api_key: "${LIVEKIT_API_KEY:-}"
+  #     livekit_api_secret: "${LIVEKIT_API_SECRET:-}"
+  transports: []
 
 url_preview:
   enabled: false

@@ -221,6 +221,7 @@ pub fn build_test_config() -> Config {
         smtp: SmtpConfig::default(),
         sms: synapse_common::config::SmsConfig::default(),
         voip: synapse_common::config::VoipConfig::default(),
+        matrix_rtc: synapse_common::config::MatrixRtcConfig::default(),
         push: synapse_common::config::PushConfig::default(),
         url_preview: synapse_common::config::UrlPreviewConfig::default(),
         media: synapse_common::config::MediaConfig::default(),

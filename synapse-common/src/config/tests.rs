@@ -173,6 +173,7 @@ fn make_base_config() -> Config {
         smtp: SmtpConfig::default(),
         sms: SmsConfig::default(),
         voip: VoipConfig::default(),
+        matrix_rtc: MatrixRtcConfig::default(),
         push: PushConfig::default(),
         url_preview: UrlPreviewConfig::default(),
         media: MediaConfig::default(),

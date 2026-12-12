@@ -27,6 +27,8 @@ pub mod identity;
 pub mod logging;
 /// Module `mas`.
 pub mod mas;
+/// Module `smtp`.
+pub mod matrix_rtc;
 /// Module `performance`.
 pub mod performance;
 /// Module `policy_server`.
@@ -45,8 +47,7 @@ pub mod security;
 pub mod server;
 /// Module `sms`.
 pub mod sms;
-/// Module `smtp`.
-pub mod smtp;
+mod smtp;
 /// Module `task_scheduler`.
 pub mod task_scheduler;
 /// Module `translate`.
@@ -78,6 +79,8 @@ pub use identity::IdentityConfig;
 pub use logging::LoggingConfig;
 /// Re-exported item.
 pub use mas::MasConfig;
+/// Re-exported item.
+pub use matrix_rtc::{MatrixRtcConfig, RtcTransport};
 /// Re-exported item.
 pub use performance::PerformanceConfig;
 /// Re-exported item.
@@ -168,6 +171,12 @@ pub struct Config {
     #[serde(default)]
     /// `voip` field.
     pub voip: VoipConfig,
+    /// MatrixRTC / LiveKit SFU transports.
+    ///
+    /// 与 `voip` **互不依赖**：两者分别供给 `/_matrix/client/v1/rtc/transports`
+    /// 的 livekit 与 ice-server 两类 transport（计划 §5.2.7.0 的 I-1/I-2/I-3）。
+    #[serde(default)]
+    pub matrix_rtc: MatrixRtcConfig,
     /// Push notification configuration
     #[serde(default)]
     /// `push` field.

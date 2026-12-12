@@ -178,6 +178,9 @@ impl Config {
             );
         }
 
+        // IMP-02 / 5.2.7.0：matrix_rtc 的配置正确性。置于 Ok 之前 ⇒ 非法配置启动即失败。
+        self.matrix_rtc.validate()?;
+
         Ok(())
     }
 }
