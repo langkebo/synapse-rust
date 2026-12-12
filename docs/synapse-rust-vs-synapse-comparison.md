@@ -100,7 +100,7 @@
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,707 个 `.rs` / 565,680 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,708 个 `.rs` / 566,125 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -140,10 +140,10 @@ dynamic=961 static=1375 total=2336 ratio=0.4114 query_builder=17
 
 ### 3.4 路由契约
 
-以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2026-12-07 生成）。**当前为 993 条注册路由**
-（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、781 条唯一路径、761 个逻辑端点，
+以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2026-12-12 生成）。**当前为 999 条注册路由**
+（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、795 条唯一路径、775 个逻辑端点，
 分布在 **68 个模块**中；另有 19 条受 profile 门控（worker 11 + oidc 8），默认构建不注册。
-其中 **970 条是出货组合**（`default + all-extensions`，即 `ledger_export_sdk/all.json`）；
+其中 **985 条是出货组合**（`default + all-extensions`，即 `ledger_export_sdk/all.json`）；
 另外 14 条只由 `cas-sso` 门控——P4-2 起该 feature 不再进 `all-extensions`，故生产镜像不注册 CAS，
 但源码里仍保留（差分由 `check_route_surface_reconciliation.py` 的 R3 守着）。
 

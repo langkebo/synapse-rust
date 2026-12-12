@@ -15,6 +15,8 @@ pub mod federation_invite;
 /// Friend-DM mirroring hook for ban / kick / unban.
 #[cfg(feature = "friends")]
 pub mod friend_dm_sync;
+/// MSC4195 cross-server `get_token` host-membership check (extracted from `service.rs`).
+pub mod host_joined;
 /// The `moderation` module.
 pub mod moderation;
 /// MSC3083 restricted-join authorization (extracted from `service.rs`).

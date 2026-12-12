@@ -98,6 +98,10 @@ pub const STATUS_DIVERGENCE_WHITELIST: &[(ApiErrorKind, MatrixErrorCode)] = &[
     // `POST /login`). `login.yaml` mandates 400 there, while M_UNKNOWN's
     // spec status is 500.
     (ApiErrorKind::BadRequest, MatrixErrorCode::Unknown),
+    // `bad_gateway()`: 502 for a failed outbound hop (MSC4195 cross-server
+    // `get_token` forwarding). Matrix defines no M_BAD_GATEWAY → M_UNKNOWN
+    // (whose spec status is 500); 502 is what upstream returns here.
+    (ApiErrorKind::BadGateway, MatrixErrorCode::Unknown),
 ];
 
 /// BE-7：`M_UNKNOWN` **同码多义**的机器可读登记表。
@@ -109,7 +113,8 @@ pub const STATUS_DIVERGENCE_WHITELIST: &[(ApiErrorKind, MatrixErrorCode)] = &[
 /// 任何产出 `M_UNKNOWN` 却未登记在这里的 kind，或表里已不可达的条目，都会失败。
 ///
 /// 客户端应结合 HTTP 状态码判别：`400` = 请求内容问题，`409` = 状态冲突，
-/// `500` = 服务端缺陷，`501` = 该字段/能力未实现，`503` = 暂不可用。
+/// `500` = 服务端缺陷，`501` = 该字段/能力未实现，`502` = 转发给对端的那一跳失败，
+/// `503` = 暂不可用。
 /// 同时 `M_UNKNOWN` 响应体在 `errcode` / `error` 之外附带 `meaning` 字段
 /// （取值即本表第二列），客户端无需解析状态码即可拿到同一语义（BE-7）。
 pub const M_UNKNOWN_MEANINGS: &[(ApiErrorKind, &str)] = &[
@@ -117,5 +122,6 @@ pub const M_UNKNOWN_MEANINGS: &[(ApiErrorKind, &str)] = &[
     (ApiErrorKind::Conflict, "conflict"),
     (ApiErrorKind::Internal, "internal"),
     (ApiErrorKind::NotImplemented, "not_supported"),
+    (ApiErrorKind::BadGateway, "bad_gateway"),
     (ApiErrorKind::ServiceUnavailable, "service_unavailable"),
 ];

@@ -183,6 +183,20 @@ impl ApiError {
         }
     }
 
+    /// 502 Bad Gateway —— 上游（对端服务器）没有给出可用答复。
+    ///
+    /// 与 [`service_unavailable`](Self::service_unavailable) 的区别是**方向**：
+    /// 503 表示本机依赖不可用，502 表示本机正常、是**转发出去的那一跳**失败了。
+    /// Matrix 没有为 502 定义专门 errcode，故用 catch-all `M_UNKNOWN`
+    /// （其规范状态是 500），这一处状态/errcode 分叉登记在
+    /// [`STATUS_DIVERGENCE_WHITELIST`] 与 [`M_UNKNOWN_MEANINGS`]。
+    ///
+    /// 典型场景：MSC4195 跨服务器 `get_token` 转发（上游
+    /// `matrixrtc_livekit.py` 的 `_bad_gateway_error()`）。
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self { kind: ApiErrorKind::BadGateway, code: MatrixErrorCode::Unknown, message: message.into(), cause: None }
+    }
+
     /// MSC3806: Content scan failed — fail-closed.
     /// Returns 502 Bad Gateway + `M_CONTENT_SCAN_FAILED`.
     pub fn content_scan_failed(message: impl Into<String>) -> Self {

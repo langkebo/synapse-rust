@@ -40,7 +40,7 @@ pub struct RtcTransport {
     ///
     /// ⚠️ 上游 `synapse/config/matrixrtc.py` 的 `type` 是 `StrictStr`（**不枚举**），
     /// 条目原样下发给客户端；`m.livekit` 自上游 1.165 起是稳定值，
-    /// `livekit` 的弃用原文见上游 `docs/upgrade.md` 的 v1.165.0 段。
+    /// `livekit` 的弃用原文见上游 v1.165.0 的 upgrade 说明。
     /// 因此本字段**保留配置原值**，不再重写成统一常量 —— 改写会让稳定版客户端匹配不到 transport。
     #[serde(default, rename = "type")]
     pub transport_type: String,

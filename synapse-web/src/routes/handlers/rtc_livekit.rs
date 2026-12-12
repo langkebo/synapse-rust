@@ -13,14 +13,29 @@
 //!
 //! 客户端拿 `{ url, room_id, slot_id, member_id }` 换 `{ "jwt": ... }`。
 //!
-//! ## 校验顺序（每一项都有明确的错误码）
+//! ## 判定顺序
 //!
-//! 1. 用户必须是 `room_id` 的成员 → 否则 **403**；
-//! 2. 不带 `server_name`（或等于本机）时，`url` 必须是**本机配置且能签发 token**
-//!    的 SFU → 否则 **400 `M_INVALID_PARAM`**；
-//! 3. 带别的 `server_name` → 本仓**尚未实现**联邦转发（属计划 5.2.7.4），
-//!    返回 **400 `M_INVALID_PARAM`** 并说明，而不是静默当成本机处理
-//!    （那会用本机 key 签一个指向别人 SFU 的 token，必然被对方拒绝）。
+//! 先按 `server_name` 分流，两条分支的口径不同：
+//!
+//! **本机**（`server_name` 缺省、空串或等于本机）—— 本仓自有分支，上游默认
+//! 实现没有自带 SFU、直接 400（[`NO_LOCAL_SFU_MESSAGE`]）：先做成员校验（403），
+//! 再要求 `url` 匹配本机已配置且能签发的 focus（400），最后建房 + 签 JWT。
+//!
+//! **对端**（`server_name` 是别的服务器）—— 逐条对齐上游
+//! `MatrixRtcLiveKitHandler.get_token`（`synapse/handlers/matrixrtc_livekit.py:86-185`）：
+//!
+//! 1. `server_name` 结构非法 → **400 `M_INVALID_PARAM`** ``Invalid `server_name` ``；
+//! 2. 用户不是 `room_id` 的成员 → **403 `M_FORBIDDEN`**；
+//! 3. 目标服务器在房间里没有已加入的成员 → **403 `M_FORBIDDEN`**
+//!    —— 与上一条**同一句**通用文案，不透露是哪一侧失败；
+//! 4. 把 `{user_id, url, room_id, slot_id, member_id}`（**不含** `server_name`）
+//!    转发到对端 `/_matrix/federation/v1/rtc/livekit/get_token`；对端不识别该
+//!    端点时回退 unstable 路径，并把 `m.call#room` 映射回 `m.call#ROOM`；
+//! 5. 对端结果映射：403 `M_FORBIDDEN` → 403；400 `M_INVALID_PARAM` → 400；
+//!    其余（含连接失败/超时/对端没给 `jwt`）→ **502 `M_UNKNOWN`**。
+//!
+//! 对端分支**绝不能**回落到本机签发：那会用本机 key 签一个指向别人 SFU 的
+//! token，必然被对方拒绝，问题被推到播放端。
 //!
 //! ## 建房
 //!
@@ -29,13 +44,14 @@
 
 use crate::routes::context::RoomContext;
 use crate::routes::handlers::room::ensure_room_view_access;
-use crate::routes::ApiError;
-use crate::routes::AuthenticatedUser;
+use crate::routes::{ensure_room_member_strict_ctx, ApiError, AuthenticatedUser};
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::net::Ipv6Addr;
 use synapse_common::current_timestamp_millis;
 use synapse_common::livekit_jwt::{livekit_participant_identity, livekit_room_name, sign_livekit_jwt, VideoGrant};
+use tracing::warn;
 
 /// `get_token` 的请求体（MSC4195）。
 #[derive(Debug, Deserialize)]
@@ -54,29 +70,36 @@ pub struct GetTokenRequest {
 }
 
 /// MSC4195 — 签发 LiveKit 访问令牌。
+///
+/// 请求指向**本机**（`server_name` 缺省、空串或等于本机）时用本机配置的 SFU
+/// 签发（本仓自有，上游默认实现没有 SFU）；指向**别的服务器**时按上游语义
+/// 转发过去，见 [`federated_get_token`]。
 pub async fn post_livekit_get_token(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
     Json(req): Json<GetTokenRequest>,
 ) -> Result<Json<Value>, ApiError> {
+    let remote = req.server_name.as_deref().filter(|name| !name.is_empty() && *name != ctx.server_name);
+
+    let jwt = match remote {
+        Some(destination) => federated_get_token(&ctx, &auth_user, &req, destination).await?,
+        None => local_get_token(&ctx, &auth_user, &req).await?,
+    };
+
+    Ok(Json(json!({ "jwt": jwt })))
+}
+
+/// 本机 SFU 分支（**本仓自有**：上游默认实现没有自带 SFU，一律 400）。
+async fn local_get_token(
+    ctx: &RoomContext,
+    auth_user: &AuthenticatedUser,
+    req: &GetTokenRequest,
+) -> Result<String, ApiError> {
     // ── 1. 必须是房间成员（403）──────────────────────────────────────
     // 复用既有的严格成员判定，错误码与信息与其它房间读接口一致。
-    ensure_room_view_access(&ctx, &auth_user, &req.room_id).await?;
+    ensure_room_view_access(ctx, auth_user, &req.room_id).await?;
 
-    // ── 2. 跨服务器：本仓尚未实现联邦转发 ──────────────────────────
-    let is_local = match req.server_name.as_deref() {
-        None | Some("") => true,
-        Some(name) => name == ctx.server_name,
-    };
-    if !is_local {
-        return Err(ApiError::bad_request(
-            "MSC4195 federation get_token is not implemented on this homeserver yet; \
-             omit `server_name` to obtain a token from this server's own SFU"
-                .to_string(),
-        ));
-    }
-
-    // ── 3. url 必须是本机配置且能签发 token 的 focus ────────────────
+    // ── 2. url 必须是本机配置且能签发 token 的 focus ────────────────
     let infra = &ctx.rtc_domain_service.infra;
     let transport = infra.issuing_transport_for_url(&req.url).ok_or_else(|| {
         ApiError::bad_request(format!(
@@ -88,7 +111,7 @@ pub async fn post_livekit_get_token(
     let api_key = transport.livekit_api_key.as_deref().unwrap_or_default();
     let api_secret = transport.livekit_api_secret.as_deref().unwrap_or_default();
 
-    // ── 4. 派生 LiveKit 的 room name 与 participant identity ────────
+    // ── 3. 派生 LiveKit 的 room name 与 participant identity ────────
     // 规范要求：Base64(SHA256(Canonicalize([room_id, slot_id]))) 与
     //           Base64(SHA256(Canonicalize([sender, member_id])))，均无填充。
     let room_name = livekit_room_name(&req.room_id, &req.slot_id)
@@ -96,7 +119,7 @@ pub async fn post_livekit_get_token(
     let identity = livekit_participant_identity(&auth_user.user_id, &req.member_id)
         .map_err(|e| ApiError::internal_with_cause("livekit identity derivation failed", e))?;
 
-    // ── 5. 预建房间（token 里 roomCreate 恒 false）──────────────────
+    // ── 4. 预建房间（token 里 roomCreate 恒 false）──────────────────
     let api_base = synapse_services::rtc::livekit_sfu::resolve_api_base(transport);
     infra
         .sfu()
@@ -104,14 +127,208 @@ pub async fn post_livekit_get_token(
         .await
         .map_err(|e| ApiError::internal_with_cause("livekit room creation failed", e))?;
 
-    // ── 6. 签发 JWT ────────────────────────────────────────────────
+    // ── 5. 签发 JWT ────────────────────────────────────────────────
     let grant = VideoGrant { room: room_name, can_publish: true };
     // JWT 的 nbf/exp 是**秒**；current_timestamp_millis 返回毫秒。
     let now_secs = current_timestamp_millis() / 1000;
     let token = sign_livekit_jwt(api_key, api_secret, &identity, &grant, now_secs)
         .map_err(|e| ApiError::internal_with_cause("livekit token signing failed", e))?;
 
-    Ok(Json(json!({ "jwt": token.jwt })))
+    Ok(token.jwt)
+}
+
+/// 跨服务器分支：逐条对齐上游 `MatrixRtcLiveKitHandler.get_token` 的前四步。
+///
+/// 顺序不能改：上游先查 `server_name` 语法（400）再查成员（403），因此在
+/// 「语法非法 + 非成员」时客户端拿到的是 400。
+async fn federated_get_token(
+    ctx: &RoomContext,
+    auth_user: &AuthenticatedUser,
+    req: &GetTokenRequest,
+    destination: &str,
+) -> Result<String, ApiError> {
+    // ── 1. server_name 结构校验（400 `M_INVALID_PARAM`）────────────
+    if !is_valid_server_name(destination) {
+        return Err(ApiError::validation(INVALID_SERVER_NAME_MESSAGE));
+    }
+
+    // ── 2. 调用者必须是房间成员（403）──────────────────────────────
+    ensure_room_member_strict_ctx(ctx, auth_user, &req.room_id, ACCESS_DENIED_MESSAGE).await?;
+
+    // ── 3. 目标服务器也必须还在房间里（403，同一句文案）────────────
+    // 两侧共用一句通用文案是**有意的**：客户端不需要（也不应该）知道
+    // 是自己不在房间，还是对端不在房间。
+    if !ctx.room_service.membership.is_host_joined(&req.room_id, destination).await? {
+        return Err(ApiError::forbidden(ACCESS_DENIED_MESSAGE));
+    }
+
+    // ── 4. 转发给对端，映射它的答复 ────────────────────────────────
+    let body = json!({
+        // 上游转发体**不含** `server_name`：对端知道自己是哪个服务器。
+        "user_id": auth_user.user_id,
+        "url": req.url,
+        "room_id": req.room_id,
+        "slot_id": req.slot_id,
+        "member_id": req.member_id,
+    });
+
+    request_remote_token(ctx, destination, &body).await
+}
+
+// ── 跨服务器转发（MSC4195 `5.2.7.4b`）───────────────────────────────────
+
+/// 上游 `FEDERATION_V1_PREFIX + GET_TOKEN_PATH`。
+const FED_GET_TOKEN_PATH: &str = "/_matrix/federation/v1/rtc/livekit/get_token";
+/// 上游 `FEDERATION_MSC4195_UNSTABLE_PREFIX + GET_TOKEN_PATH`。
+const FED_GET_TOKEN_PATH_UNSTABLE: &str = "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token";
+
+/// 上游稳定的 room-wide slot id。
+const M_CALL_ROOM_SLOT_ID: &str = "m.call#room";
+/// unstable 时期（以及只实现 unstable 的对端）使用的拼法。
+const M_CALL_ROOM_SLOT_ID_UNSTABLE: &str = "m.call#ROOM";
+
+/// 上游 `_forbidden_error()` 的**逐字**文案：故意通用，不透露是哪一侧的
+/// 成员校验失败（`matrixrtc_livekit.py:60-68`）。
+const ACCESS_DENIED_MESSAGE: &str = "Access to this room is not permitted";
+
+/// 上游 `_bad_gateway_error()` 的**逐字**文案（`matrixrtc_livekit.py:70-77`）。
+const BAD_GATEWAY_MESSAGE: &str = "Unable to reach the specified homeserver";
+
+/// 上游对端 400 `M_INVALID_PARAM` 时的固定文案（`matrixrtc_livekit.py:163-168`）。
+const DESTINATION_REJECTED_URL_MESSAGE: &str = "The destination homeserver rejected the specified `url`";
+
+/// 上游 `Invalid server_name` 的**逐字**文案（`matrixrtc_livekit.py:122-127`）。
+const INVALID_SERVER_NAME_MESSAGE: &str = "Invalid `server_name`";
+
+/// 请求对端签一个 token，返回 `jwt`。
+///
+/// stable 端点未被识别时回退 unstable：老服务器只实现了 unstable 路径，
+/// 直接把 404 透传出去会让「同房间用别家 SFU」在混部集群里静默失效。
+async fn request_remote_token(ctx: &RoomContext, destination: &str, body: &Value) -> Result<String, ApiError> {
+    let (status, response) = send_token_request(ctx, destination, FED_GET_TOKEN_PATH, body).await?;
+
+    let (status, response) = if is_unknown_endpoint(status, &response) {
+        // `m.call#room` 是 stable 的拼法；只实现 unstable 的对端期望 `m.call#ROOM`。
+        // 映射只作用于转发体副本 —— 对端按这个 slot 认房间，映射错了两端会
+        // 各自连到 SFU 上**不同**的房间。
+        let unstable_body = with_unstable_slot_id(body);
+        send_token_request(ctx, destination, FED_GET_TOKEN_PATH_UNSTABLE, &unstable_body).await?
+    } else {
+        (status, response)
+    };
+
+    if (200..300).contains(&status) {
+        return response.get("jwt").and_then(Value::as_str).map(str::to_string).ok_or_else(bad_gateway_error);
+    }
+
+    Err(map_remote_failure(status, &response))
+}
+
+/// 发一次签名的联邦 `get_token` 请求。
+///
+/// 传输层失败（无法解析、连接失败、超时、联邦被拒）统一折叠成 502：上游
+/// 对 `RequestSendFailed` / `FederationDeniedError` 也是同一个 502。
+async fn send_token_request(
+    ctx: &RoomContext,
+    destination: &str,
+    path: &str,
+    body: &Value,
+) -> Result<(u16, Value), ApiError> {
+    let body = body.to_string();
+    ctx.federation_client.proxy_federation_request(destination, "POST", path, Some(&body)).await.map_err(|error| {
+        warn!(%destination, %error, "MSC4195 get_token forwarding failed");
+        bad_gateway_error()
+    })
+}
+
+/// 上游 `is_unknown_endpoint`（`synapse/http/client.py:1360`）：对端是否
+/// 根本不认识这个端点。
+///
+/// 注意 `proxy_federation_request` 把「空 body」和「`{}`」都折叠成空对象，
+/// 所以这里无法区分二者 —— 按**空 body** 处理（上游显式容忍的老
+/// Dendrite/Conduit 行为），宁可多回退一次 unstable，也不要把 404 透传给客户端。
+fn is_unknown_endpoint(status: u16, body: &Value) -> bool {
+    let unrecognized = body.get("errcode").and_then(Value::as_str) == Some("M_UNRECOGNIZED");
+    let not_json = match body {
+        Value::Object(map) => map.is_empty(),
+        // 非 JSON body 被退化成字符串；上游按「不以 `{` 开头」判定。
+        Value::String(text) => !text.starts_with('{'),
+        _ => true,
+    };
+    match status {
+        404 | 405 => not_json || unrecognized,
+        400 => unrecognized,
+        _ => false,
+    }
+}
+
+/// 把 stable 的 `m.call#room` 映射成 unstable 的 `m.call#ROOM`，其余原样。
+fn with_unstable_slot_id(body: &Value) -> Value {
+    match body.get("slot_id").and_then(Value::as_str) {
+        Some(M_CALL_ROOM_SLOT_ID) => {
+            let mut body = body.clone();
+            body["slot_id"] = json!(M_CALL_ROOM_SLOT_ID_UNSTABLE);
+            body
+        }
+        _ => body.clone(),
+    }
+}
+
+/// 把对端的非 2xx 答复映射成客户端可见的错误。
+///
+/// MSC4195 只允许两种「原样转述」：403 `M_FORBIDDEN` 与 400
+/// `M_INVALID_PARAM`；其余一律 502 —— 包括对端 5xx、404、以及非 JSON 的
+/// 错误页（对端可能根本不是 Synapse）。
+fn map_remote_failure(status: u16, body: &Value) -> ApiError {
+    let errcode = body.get("errcode").and_then(Value::as_str);
+    match (status, errcode) {
+        (403, Some("M_FORBIDDEN")) => ApiError::forbidden(ACCESS_DENIED_MESSAGE),
+        (400, Some("M_INVALID_PARAM")) => ApiError::validation(DESTINATION_REJECTED_URL_MESSAGE),
+        _ => bad_gateway_error(),
+    }
+}
+
+/// 502 `M_UNKNOWN`，对应上游 `_bad_gateway_error()`。
+fn bad_gateway_error() -> ApiError {
+    ApiError::bad_gateway(BAD_GATEWAY_MESSAGE)
+}
+
+/// 上游 `parse_and_validate_server_name`（`synapse/util/stringutils.py:143-177`）
+/// 的等价实现：可选 `:port` + IPv6 字面量 + RFC 1035 的宽松主机名。
+///
+/// 与上游的差异只有一处：端口按 `i64` 解析（上游 `int()` 还接受前后空白），
+/// 越界端口在这里是 400、在上游是「转发后 502」。这类输入不构成互通场景。
+fn is_valid_server_name(server_name: &str) -> bool {
+    if server_name.is_empty() {
+        return false;
+    }
+    // 上游：末尾是 `]` ⇒ 整串当 IPv6 字面量（不带端口）。
+    if server_name.ends_with(']') {
+        return valid_ipv6_literal(server_name);
+    }
+    let host = match server_name.rsplit_once(':') {
+        Some((host, port)) => {
+            if port.parse::<i64>().is_err() {
+                return false;
+            }
+            host
+        }
+        None => server_name,
+    };
+    if host.starts_with('[') {
+        return valid_ipv6_literal(host);
+    }
+    !host.is_empty()
+        && host
+            .split('.')
+            .all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+/// `[::1]` → `true`；括号缺失或内容不是合法 IPv6 → `false`。
+fn valid_ipv6_literal(host: &str) -> bool {
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .is_some_and(|inner| !inner.is_empty() && inner.parse::<Ipv6Addr>().is_ok())
 }
 
 // ── 无本机 SFU 的默认实现 ───────────────────────────────────────────────
@@ -160,6 +377,7 @@ mod tests {
     //! 这里锁住的是「字段缺失/可选字段的语义」这类容易静默出错的地方。
 
     use super::GetTokenRequest;
+    use serde_json::Value;
     use synapse_common::error::{ApiErrorKind, MatrixErrorCode};
 
     /// 3 个 handler 的错误必须与上游 `no_local_sfu_error()` 逐字一致：
@@ -221,5 +439,113 @@ mod tests {
                 "缺 `{field}` 必须解析失败，否则会用空串派生 room name / identity"
             );
         }
+    }
+
+    // ── 跨服务器转发（5.2.7.4b）─────────────────────────────────────────
+
+    /// `server_name` 的语法必须与上游 `parse_and_validate_server_name` 同口径。
+    ///
+    /// 合法样本全部来自上游正则 `[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*`（含可选端口与
+    /// IPv6 字面量），非法样本覆盖「本仓若用更宽松的 URL 解析就会放行」的输入。
+    #[test]
+    fn validates_server_name_like_upstream() {
+        for valid in [
+            "example.com",
+            "EXAMPLE.com",
+            "localhost",
+            "-weird.label",
+            "example.com:8448",
+            "[::1]",
+            "[::1]:8448",
+            "192.168.1.1",
+        ] {
+            assert!(super::is_valid_server_name(valid), "`{valid}` 应合法");
+        }
+        for invalid in [
+            "",
+            "exa mple.com",
+            "example..com",
+            "example.com:",
+            "example.com:abc",
+            "_xmpp.example.com",
+            "example.com/path",
+            "[::1",
+            "[not-v6]",
+        ] {
+            assert!(!super::is_valid_server_name(invalid), "`{invalid}` 应非法");
+        }
+    }
+
+    /// `is_unknown_endpoint` 的三种「未知端点」形态 + 两种「已识别」形态。
+    ///
+    /// 这条判定决定要不要回退 unstable：判宽了会对明确拒绝的对端多打一次请求，
+    /// 判窄了会让只实现 unstable 的老服务器把 404 直接透给客户端。
+    #[test]
+    fn classifies_unknown_endpoints() {
+        let empty = serde_json::json!({});
+        let unrecognized = serde_json::json!({ "errcode": "M_UNRECOGNIZED" });
+        let forbidden = serde_json::json!({ "errcode": "M_FORBIDDEN" });
+        let html = Value::String("<html>404</html>".to_string());
+
+        assert!(super::is_unknown_endpoint(404, &empty), "404 + 空 body ⇒ 未知端点");
+        assert!(super::is_unknown_endpoint(405, &html), "405 + 非 JSON ⇒ 未知端点");
+        assert!(super::is_unknown_endpoint(404, &unrecognized), "404 + M_UNRECOGNIZED ⇒ 未知端点");
+        assert!(super::is_unknown_endpoint(400, &unrecognized), "400 + M_UNRECOGNIZED ⇒ 未知端点");
+
+        assert!(!super::is_unknown_endpoint(404, &forbidden), "404 + 明确 errcode ⇒ 已识别");
+        assert!(!super::is_unknown_endpoint(400, &forbidden), "400 + M_FORBIDDEN ⇒ 已识别（不重试）");
+        assert!(!super::is_unknown_endpoint(500, &empty), "5xx 不是「端点不存在」");
+        assert!(!super::is_unknown_endpoint(200, &empty), "2xx 不需要回退");
+    }
+
+    /// 只有 stable 的 `m.call#room` 会被映射成 unstable 的 `m.call#ROOM`。
+    #[test]
+    fn maps_only_stable_room_slot_id() {
+        let body = serde_json::json!({ "slot_id": "m.call#room", "member_id": "m" });
+        let mapped = super::with_unstable_slot_id(&body);
+        assert_eq!(mapped["slot_id"], "m.call#ROOM");
+        assert_eq!(mapped["member_id"], "m", "其它字段必须原样保留");
+
+        // 非 room-wide 的 slot（例如某台设备的 slot id）不得被改写。
+        let other = serde_json::json!({ "slot_id": "m.call#device-1" });
+        assert_eq!(super::with_unstable_slot_id(&other)["slot_id"], "m.call#device-1");
+
+        // 原 body 不能被就地修改：失败重试路径还要用它。
+        assert_eq!(body["slot_id"], "m.call#room");
+    }
+
+    /// 对端错误映射：只有 403 `M_FORBIDDEN` 与 400 `M_INVALID_PARAM` 原样转述，
+    /// 其余一律 502 —— 与上游 `get_token` 的 `except` 分支逐条对应。
+    #[test]
+    fn maps_remote_failures_like_upstream() {
+        let forbidden = serde_json::json!({ "errcode": "M_FORBIDDEN" });
+        let err = super::map_remote_failure(403, &forbidden);
+        assert_eq!(err.kind, ApiErrorKind::Forbidden);
+        assert_eq!(err.code, MatrixErrorCode::Forbidden);
+        assert_eq!(err.message, "Access to this room is not permitted");
+
+        let invalid_param = serde_json::json!({ "errcode": "M_INVALID_PARAM" });
+        let err = super::map_remote_failure(400, &invalid_param);
+        assert_eq!(err.kind, ApiErrorKind::BadRequest);
+        assert_eq!(err.code, MatrixErrorCode::InvalidParam);
+        assert_eq!(err.message, "The destination homeserver rejected the specified `url`");
+
+        // 状态码对但 errcode 不对（例如 403 M_UNKNOWN）⇒ 502，不能当成员问题转述。
+        let unknown = serde_json::json!({ "errcode": "M_UNKNOWN" });
+        for (status, body) in [(403, &unknown), (400, &unknown), (404, &serde_json::json!({})), (500, &invalid_param)] {
+            let err = super::map_remote_failure(status, body);
+            assert_eq!(err.kind, ApiErrorKind::BadGateway, "{status} 必须映射到 502");
+            assert_eq!(err.code, MatrixErrorCode::Unknown);
+            assert_eq!(err.message, "Unable to reach the specified homeserver");
+        }
+    }
+
+    /// 502 的语义与文案是契约的一部分（客户端据 `M_UNKNOWN` + 502 判定「换一家 SFU」）。
+    #[test]
+    fn bad_gateway_error_matches_upstream_contract() {
+        let err = super::bad_gateway_error();
+        assert_eq!(err.kind, ApiErrorKind::BadGateway);
+        assert_eq!(err.code, MatrixErrorCode::Unknown);
+        assert_eq!(err.message, "Unable to reach the specified homeserver");
     }
 }

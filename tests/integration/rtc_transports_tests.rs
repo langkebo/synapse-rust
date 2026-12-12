@@ -277,3 +277,70 @@ async fn test_federation_livekit_get_token_always_returns_invalid_param() {
         assert_eq!(json["error"], NO_LOCAL_SFU_MESSAGE, "path {uri} 的文案必须与上游逐字一致");
     }
 }
+
+// ── MSC4195：客户端跨服务器转发（P4 / 5.2.7.4b）─────────────────────────
+
+/// 上游 `_forbidden_error()` 的逐字文案（`matrixrtc_livekit.py:60-68`）。
+const ACCESS_DENIED_MESSAGE: &str = "Access to this room is not permitted";
+
+/// `server_name` 语法非法 ⇒ 400 `M_INVALID_PARAM`，且**先于**成员校验。
+///
+/// 用户此时不是任何房间的成员；若本仓把成员校验放在前面，这条会拿到 403。
+/// 顺序错位是本项最容易回归的点（上游第一步就是语法校验）。
+#[tokio::test]
+async fn test_livekit_get_token_rejects_malformed_server_name() {
+    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
+        super::skip_or_fail_without_db();
+        return;
+    };
+
+    let token = register_and_get_token(&app).await;
+    let body = json!({
+        "url": "wss://sfu.remote.example",
+        "room_id": "!r:localhost",
+        "slot_id": "m.call#room",
+        "member_id": "member",
+        "server_name": "bad server name"
+    });
+
+    for uri in [
+        "/_matrix/client/v1/rtc/livekit/get_token",
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+    ] {
+        let (status, json) = post_json(&app, &token, uri, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "path {uri} 必须 400: {json}");
+        assert_eq!(json["errcode"], "M_INVALID_PARAM", "path {uri} 的 errcode 必须是 M_INVALID_PARAM");
+        assert_eq!(json["error"], "Invalid `server_name`", "path {uri} 的文案必须与上游逐字一致");
+    }
+}
+
+/// 用户不是房间成员 ⇒ 403 + 上游通用文案（**不是**旧的「未实现」400）。
+///
+/// 这条同时证明两件事：跨服务器分支已经真的走「成员校验」路径（不再是恒 400
+/// 的占位实现），并且 403 用的是不透露哪一侧失败的通用文案。
+#[tokio::test]
+async fn test_livekit_get_token_remote_requires_room_membership() {
+    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
+        super::skip_or_fail_without_db();
+        return;
+    };
+
+    let token = register_and_get_token(&app).await;
+    let body = json!({
+        "url": "wss://sfu.remote.example",
+        "room_id": "!nonexistent:localhost",
+        "slot_id": "m.call#room",
+        "member_id": "member",
+        "server_name": "remote.example"
+    });
+
+    for uri in [
+        "/_matrix/client/v1/rtc/livekit/get_token",
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+    ] {
+        let (status, json) = post_json(&app, &token, uri, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "path {uri} 必须 403: {json}");
+        assert_eq!(json["errcode"], "M_FORBIDDEN", "path {uri} 的 errcode 必须是 M_FORBIDDEN");
+        assert_eq!(json["error"], ACCESS_DENIED_MESSAGE, "path {uri} 的文案必须与上游逐字一致");
+    }
+}

@@ -2177,6 +2177,25 @@ EXPECTED_ANNOTATIONS = {
     ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score"): {
         "unsupported": True
     },
+    # MSC4195's delayed-leave proxy and federation token issuance answer 400
+    # `M_INVALID_PARAM` in the upstream default implementation too (neither has
+    # a local LiveKit SFU to proxy/issue against), and this repo mirrors it
+    # verbatim. `unsupported` makes the gate accept "the documented response
+    # really is this 400" — the reference behaviour, not a missing feature
+    # (compare the MSC3245 501s above).
+    (
+        "POST",
+        "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+    ): {"unsupported": True},
+    (
+        "POST",
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+    ): {"unsupported": True},
+    ("POST", "/_matrix/federation/v1/rtc/livekit/get_token"): {"unsupported": True},
+    (
+        "POST",
+        "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token",
+    ): {"unsupported": True},
     # -- dynamic: routes whose handler cannot be named statically by
     # construction (fallback chain). This set is the pinned counterpart of the
     # sidecar's `confidence: none`; `gen_route_handlers.py` fails if the two

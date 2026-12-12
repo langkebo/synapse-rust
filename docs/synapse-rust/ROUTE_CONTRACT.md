@@ -111,7 +111,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 以下端点**已注册且可达**，但规范描述的行为被有意不实现：handler 恒定返回同一个错误码，而不是给出一个可能被误当成真实结果的占位 200。登记表是 `scripts/contract/ledger_annotations.txt` 的 `unsupported=true`，守卫 `check_unsupported_endpoints.py` 把它与 handler 源码**双向**比对（漏登记 / 陈旧登记都转红），因此这张表不会悄悄漂移。
 
-当前共 **11** 条：
+当前共 **15** 条：
 
 | Method | Path |
 |---|---|
@@ -121,7 +121,11 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 | `GET` | `/_matrix/client/v3/thirdparty/user` |
 | `GET` | `/_matrix/client/v3/thirdparty/user/{protocol}` |
 | `GET` | `/_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}` |
+| `POST` | `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` |
+| `POST` | `/_matrix/client/v1/rtc/livekit/delegate_delayed_leave` |
 | `POST` | `/_matrix/client/v3/keys/backup/secure/{backup_id}/verify` |
+| `POST` | `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` |
+| `POST` | `/_matrix/federation/v1/rtc/livekit/get_token` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/convert` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/optimize` |
 | `POST` | `/_matrix/vendor/v1/voice/{media_id}/transcription` |

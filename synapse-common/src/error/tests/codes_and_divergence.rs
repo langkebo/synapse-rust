@@ -172,6 +172,7 @@ fn all_fixed_api_error_constructors() -> Vec<(&'static str, ApiError)> {
         ("conflict", ApiError::conflict("x")),
         ("internal", ApiError::internal("x")),
         ("service_unavailable", ApiError::service_unavailable("x")),
+        ("bad_gateway", ApiError::bad_gateway("x")),
         ("content_scan_failed", ApiError::content_scan_failed("x")),
         ("content_scan_disabled", ApiError::content_scan_disabled("x")),
         ("fed_proxy_destination_denied", ApiError::fed_proxy_destination_denied("x")),
@@ -317,5 +318,9 @@ fn test_m_unknown_meanings_table_is_exhaustive() {
         M_UNKNOWN_MEANINGS.iter().map(|(kind, _)| kind.default_http_status().as_u16()).collect();
     statuses.sort_unstable();
     statuses.dedup();
-    assert_eq!(statuses, vec![400, 409, 500, 501, 503], "M_UNKNOWN must stay registered for 400/409/500/501/503");
+    assert_eq!(
+        statuses,
+        vec![400, 409, 500, 501, 502, 503],
+        "M_UNKNOWN must stay registered for 400/409/500/501/502/503"
+    );
 }

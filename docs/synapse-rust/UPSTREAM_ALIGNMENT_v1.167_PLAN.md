@@ -21,7 +21,7 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失（**端点面已补齐 2026-12-12**，余 §5.2.7.4b 跨服务器转发）、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
+| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失（**已补齐 2026-12-12**，含 §5.2.7.4b 跨服务器转发）、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
@@ -209,10 +209,11 @@ MSC4195 **全部 6 条**已注册：客户端 `get_token` ×2（`synapse-web/src
 联邦 `get_token` ×2（`federation/mod.rs:332`/`:336`，恒 400），
 stable `v1` 与 unstable `io.element.msc4195` 均共用 `handlers/rtc_livekit.rs`；`matrix_rtc` 配置段与
 `org.matrix.msc4195.stable` 宣告已就位（§5.2.7.0–§5.2.7.4）。
-**仍缺**：跨服务器转发（§5.2.7.4b，本仓显式返回 400 而非静默降级）。
+**跨服务器转发已实现**（2026-12-12，P4，见 §5.2.7.4b）：`server_name` ≠ 本机时转发给对端，
+对端不可达 ⇒ 502，对端拒绝 ⇒ 原样 403/400。
 
 **差距影响**：仅用 TURN 中转的通话不受影响；客户端按 MSC4195 请求**本机** SFU 的 token 已可用，
-「同房间用别家 SFU」这条路径仍不可用（§5.2.7.4b）。
+「同房间用别家 SFU」这条路径也已可用（§5.2.7.4b）。
 
 ---
 
@@ -1122,7 +1123,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | MSC4195 client `get_token` ×2 | ❌ **无** | ✅ `assembly.rs:238`/`:242` |
 | MSC4195 `delegate_delayed_leave` ×2 | ❌ **无** | ✅ `assembly.rs:249`/`:253`（恒 400，与上游默认实现逐字对齐） |
 | MSC4195 federation `get_token` ×2 | ❌ **无** | ✅ `federation/mod.rs:332`/`:336`（恒 400，同上） |
-| 跨服务器转发（`server_name` ≠ 本机） | ❌ **无** | ❌ 返回 400 并说明（上游会转发，见 §5.2.7.4） |
+| 跨服务器转发（`server_name` ≠ 本机） | ❌ **无** | ✅ 转发到对端，502/403/400 映射与 unstable 回退（§5.2.7.4b） |
 | `matrix_rtc.transports` 配置段 | ❌ **无** | ✅ 但**拒收 `m.livekit`**（§1.3） |
 | JWT（HS256）签发能力 | ❌ 需新增 | ✅ `synapse_common::livekit_jwt` |
 | `org.matrix.msc4195.stable` 宣告 | ❌ **无** | ✅ 双重门禁（与上游口径不同，见 §5.2.7.1） |
@@ -1177,10 +1178,9 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 本机 SFU 分支（上游**没有**，本仓自有）：`url` 必须匹配已配置且能签发的 focus，否则 400；
 随后 `RoomService/CreateRoom`（Twirp，结果缓存 1 分钟）→ 签 JWT → `{ "jwt": ... }`。
 
-> **本仓现状差异（可接受但需记录）**：本仓先判成员（403）再判 `server_name`（400），
-> 因此 `{server_name: null}` + 非成员 会得到 **403**（上游 400）。写测试时按**本仓**期望断言，
-> 并在 `ROUTE_CONTRACT.md` 注明顺序差异；若要完全对齐，把 `server_name` 判定提到成员校验之前即可。
-> 远程分支本仓未实现（返回 400 并说明），属 §5.2.7.4 范围。
+> **本仓现状差异（仅本机分支，已记录）**：本机分支先判成员（403）再判 `url`（400），
+> 因此 `{server_name: null}` + 非成员 会得到 **403**（上游 400）。远程分支（§5.2.7.4b）已按上游顺序：
+> `server_name` 语法 400 → 成员 403 → 对端在房间 403 → 转发。
 
 **联邦 `get_token`**（源码取证：`synapse/federation/transport/server/federation.py`）：
 
@@ -1248,7 +1248,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | **5.2.7.2** ✅ | JWT 签发核心（room/identity 派生 + claims）| **已完成**（2026-12-12）：2 组规范向量逐字节通过 + 注入测试 |
 | **5.2.7.3** ✅ | 客户端 2 条端点 + CreateRoom | **已完成**（2026-12-12）：2 条路由 + 契约链全量同步 + 补齐先前遗漏的集成测试编译 |
 | **5.2.7.4** ✅ | 余下端点：client `delegate_delayed_leave` ×2 + federation `get_token` ×2（**计数已更正，见 §5.2.6**），**全部恒 400**（与上游默认实现逐字对齐，见 §5.2.4） | **已完成**（2026-12-12）：4 条路由的 400 断言 + 契约链全量同步；**不需要** ACL/成员防御用例（上游默认也没有） |
-| **5.2.7.4b** | 跨服务器转发（`server_name` ≠ 本机） | 三条：目的端不可达 ⇒ 502、目的端 403 ⇒ 403、目的端 400 ⇒ 400；unstable 回退 + `slot_id` 映射 |
+| **5.2.7.4b** ✅ | 跨服务器转发（`server_name` ≠ 本机） | **已完成**（2026-12-12，P4）：三条映射 + unstable 回退 + `slot_id` 映射，实施记录见 §5.2.7.4b |
 
 > 强烈建议按此顺序，每步单独提交。
 >
@@ -1543,7 +1543,7 @@ cargo test -p synapse-common --lib --all-features               # 1069 passed, 1
 本子步**只做纯计算**，不含端点。以下仍属后续：
 
 - `5.2.7.3` 客户端 2 条端点 + LiveKit `RoomService/CreateRoom`
-- `5.2.7.4` 余下 3 条端点（client `delegate_delayed_leave` ×2 + federation `get_token` ×1，全部恒 400）+ `5.2.7.4b` 跨服务器转发
+- `5.2.7.4` 余下 3 条端点（client `delegate_delayed_leave` ×2 + federation `get_token` ×1，全部恒 400）+ `5.2.7.4b` 跨服务器转发（**均已完成**，见 §5.2.7.4 / §5.2.7.4b）
 
 因此 `sign_livekit_jwt` 当时**没有生产调用方**（dead code 风险由 `pub` 导出避免）。
 `advertise_msc4195_stable` 的双重门禁第二个条件（端点存在）当时仍是 `false`，宣告逻辑不变。
@@ -1731,7 +1731,7 @@ python3 scripts/contract/route_metrics.py --check                       # OK
 
 - ~~**5.2.7.4 余下端点**~~ ✅ client `delegate_delayed_leave` ×2 + federation `get_token` ×2，
   全部恒 400 `M_INVALID_PARAM`（`no_local_sfu_error()` 同一文案）。
-- **5.2.7.4b** client 端跨服务器转发（当前明确返回 400 而非静默降级）。
+- ~~**5.2.7.4b** client 端跨服务器转发~~ ✅ **已完成**（2026-12-12，P4），实施记录见 §5.2.7.4b。
 - 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
 ##### 5.2.7.4 实施记录（2026-12-12，P3）
@@ -1822,7 +1822,8 @@ python3 scripts/contract/route_metrics.py --check                        # OK
 
 ###### 仍未做
 
-- **5.2.7.4b** 跨服务器转发（`server_name` ≠ 本机）：当前明确返回 400 而非静默降级。
+- ~~**5.2.7.4b** 跨服务器转发（`server_name` ≠ 本机）~~ ✅ **已完成**（2026-12-12，P4），
+  实施记录见 §5.2.7.4b。
 - 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
 ```bash
@@ -1852,6 +1853,108 @@ bash scripts/contract/check_route_contract.sh
 
 **另需一条变异自证**：临时把 handler 里新加的 livekit 分支注释掉，I-2 必须重新变红，
 否则说明测试没有真正覆盖到组装路径（可能只测了早退分支）。
+
+##### 5.2.7.4b 实施记录（2026-12-12，P4）
+
+**已完成。** 客户端 `POST /rtc/livekit/get_token` 在 `server_name` ≠ 本机时不再返回
+「未实现」400，而是按上游语义转发给对端。至此 MSC4195 的端点面与端点行为**都没有已知差距**
+（剩余一条 SHOULD：成员离开时从 SFU 移除）。
+
+#### 上游依据
+
+取证对象：`release-v1.167` 的 `synapse/handlers/matrixrtc_livekit.py`。
+
+| 行为 | 上游位置 |
+|---|---|
+| `server_name` 缺省/等于本机 ⇒ `no_local_sfu_error()`（**先于**成员校验） | `matrixrtc_livekit.py:119-120` |
+| `parse_and_validate_server_name` 失败 ⇒ 400 `M_INVALID_PARAM` ``Invalid `server_name` `` | `matrixrtc_livekit.py:122-127`、`synapse/util/stringutils.py:143-177` |
+| 请求者未 join ⇒ 403；对端不在房间 ⇒ 403（**同一句**通用文案） | `matrixrtc_livekit.py:131-137`、`:60-68` |
+| 转发体 `{user_id, url, room_id, slot_id, member_id}`（**不含** `server_name`），超时 30 s | `matrixrtc_livekit.py:139-148`、`:187-198`、`:219-225` |
+| `is_unknown_endpoint` ⇒ 改打 unstable，并把 `m.call#room` 映射为 `m.call#ROOM` | `matrixrtc_livekit.py:199-217`、`synapse/http/client.py:1360-1392` |
+| 对端 403/400 原样转述，其余 502；响应缺 `jwt` ⇒ 502 | `matrixrtc_livekit.py:149-183` |
+
+#### 方案
+
+按 `server_name` 分两条分支；**远程分支的顺序与上游逐条一致**：
+
+1. 缺省 / 空串 / 等于本机 ⇒ 本机分支（本仓自有，见 §5.2.4），继续签发 token；
+2. 其余 ⇒ `federated_get_token`：语法 400 → 成员 403 → 对端在房间 403 → 转发 → 结果映射。
+
+转发复用现成的 `FederationClientApi::proxy_federation_request`
+（`synapse-federation/src/client_api.rs`），不新增路由 —— 这只是一次**出站**请求，
+联邦签名与 30 s 超时沿用既有的 `send_signed_request`。
+
+#### 实施记录
+
+- `synapse-web/src/routes/handlers/rtc_livekit.rs:77` `post_livekit_get_token` 现在只做分流；
+  本机签发抽到 `:93` `local_get_token`（**行为不变**，仍先成员 403 再 `url` 400），
+  远程走 `:144` `federated_get_token`。
+- 四条逐字文案常量：`:192` `ACCESS_DENIED_MESSAGE`、`:195` `BAD_GATEWAY_MESSAGE`、
+  `:198` `DESTINATION_REJECTED_URL_MESSAGE`、`:201` `INVALID_SERVER_NAME_MESSAGE`；
+  两条联邦路径常量 `:181` / `:183`。
+- 纯函数（均可单测）：`:250` `is_unknown_endpoint`、`:266` `with_unstable_slot_id`、
+  `:282` `map_remote_failure`、`:292` `bad_gateway_error`、`:301` `is_valid_server_name`、
+  `:328` `valid_ipv6_literal`；`:207` `request_remote_token` 负责 stable → unstable 回退，
+  `:231` `send_token_request` 把传输层失败（解析/连接/超时/联邦被拒）统一折成 502。
+- `synapse-common/src/error/constructors.rs:196` 新增 `ApiError::bad_gateway`（502 + `M_UNKNOWN`）；
+  两处分叉登记表同步：`kind.rs:104`（`STATUS_DIVERGENCE_WHITELIST`）、
+  `kind.rs:125`（`M_UNKNOWN_MEANINGS`），穷举表与状态断言见
+  `synapse-common/src/error/tests/codes_and_divergence.rs:175`。
+- `synapse-services/src/room/membership/host_joined.rs:17` 新增 `MembershipService::is_host_joined`
+  （对端在本房间是否有已加入成员），底层仍走 `get_joined_servers_in_room`。
+  该方法**没有**留在 `service.rs`：那里的行数已贴着 600 行基线棘轮的 ceiling（889），
+  再加 18 行就会超限，故按 `restricted_join.rs` 的既有体例抽成同目录独立模块
+  （`mod.rs:17` 声明），`service.rs` 行数不变。
+
+**门禁修复**（三项都是进入本项前就红的既有项，不是本项代码引入；不修则无法交付）：
+
+- `scripts/contract/extract_registered.py:2180` 的 `EXPECTED_ANNOTATIONS` 补上 MSC4195 的 4 行
+  `unsupported=true`（`ledger_annotations.txt:439-442` 早有、pin 表漏登，P3 遗留）——
+  `check_annotation_fidelity` 的「表 vs 数据文件」层因此由红转绿。4 条 handler 至今仍恒返
+  400 `M_INVALID_PARAM`（联邦签发是**入站**那半边，本项只改客户端的**出站**转发），
+  故 `unsupported` 语义依旧成立，与 `check_unsupported_endpoints.py` 的双向比对一致。
+- `docs/synapse-rust/ROUTE_CONTRACT.md` 重新生成：`unsupported` 清单 11 → 15 条。
+  该 gate 把重生成结果与 `HEAD` 比对，**提交前构造性红**（`preflight.sh` 显式 SKIP 并说明），
+  提交后需复核。
+- `docs/synapse-rust-vs-synapse-comparison.md:143-146` 的路由计数（993 → 999 / 781 → 795 /
+  761 → 775 / 970 → 985，日期 2026-12-12）与 `synapse-common/src/config/matrix_rtc.rs:43`
+  的 `docs/upgrade.md` 指针（改指上游 v1.165.0 的 upgrade 说明），分别修掉
+  `counts_match_the_route_contract` 与 `code_referenced_docs_exist` 两项既有红。
+
+**三个实现决策**（都有注释留在代码里）：
+
+1. **本机分支保持原样**。上游默认实现没有 SFU、对 `server_name` 缺省一律 400；本仓能签发，
+   故保留签发路径（§5.2.4 已声明为「本仓自有」）。代价是「缺省 + 非成员」在本仓得到 403
+   （上游 400），这处顺序差异仍记在 §5.2.4。
+2. **空 body 的判定**。`proxy_federation_request` 把「空 body」与「`{}`」都退化成空对象，
+   无法区分；按**空 body** 处理（上游对这种老服务器显式宽容）。宁可对明确回 404 的对端
+   多打一次 unstable，也不把 404 透给客户端。
+3. **转述要求状态码与 errcode 同时命中**（`(403, M_FORBIDDEN)` / `(400, M_INVALID_PARAM)`），
+   否则一律 502 —— 与上游的 `if` 链一致，避免把「403 + 别的 errcode」误报成成员问题。
+
+#### 验证
+
+```bash
+cargo test -p synapse-common --lib
+cargo test -p synapse-web --lib rtc_livekit
+# 需 DB：容器 synapse-test-db（localhost:55432）
+TEST_DATABASE_URL="postgresql://synapse:synapse@localhost:55432/synapse_test" TEST_ISOLATED_SCHEMAS=1 \
+  cargo test --all-features --test integration rtc_transports_tests
+bash scripts/quality/preflight.sh --slow   # 契约 gate 在提交前 SKIP，其余全绿
+```
+
+新增单测锁住五件事：`server_name` 语法（8 合法 + 9 非法）、`is_unknown_endpoint` 的 8 种组合、
+`slot_id` 映射（含「原 body 不被就地修改」）、对端错误映射（403/400 原样 + 4 种 502）、
+502 的 `kind`/`errcode`/文案契约。集成测试新增两条：
+`tests/integration/rtc_transports_tests.rs:291`（语法非法 ⇒ 400，**且证明先于**成员校验）、
+`:322`（远程 + 非成员 ⇒ 403 通用文案，证明不再是旧的「未实现」400）。
+
+**变异自证**：把 `federated_get_token` 里的语法校验挪到成员校验**之后**，重跑集成测试，
+`:291` 立刻变红（403 `M_FORBIDDEN` vs 期望 400）；恢复后全绿。
+
+#### 仍未做
+
+- 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
 #### 5.2.9 风险
 
