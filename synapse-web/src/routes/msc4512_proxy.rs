@@ -13,6 +13,11 @@
 //!   the fallback still gets `M_UNRECOGNIZED`; only requests that resolve to a
 //!   registered prefix are forwarded, and only after authentication.
 //!
+//!   The only claimable prefix (`rtc/livekit`) also has **static** routes here,
+//!   which would win over the fallback; [`msc4512_prefix_probe`] is therefore
+//!   layered above routing to hand those paths to the application service
+//!   first, matching upstream's "do not register the servlet" behaviour.
+//!
 //! * **Outbound**: [`fed_proxy`] is a normal, registered client-server route
 //!   (`POST /_matrix/client/v1/appservice/fed_proxy`). An application service
 //!   uses it to have the homeserver sign and send a Server-Server request to a
@@ -35,6 +40,7 @@ use axum::extract::{FromRef, State};
 use axum::http::header;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Request, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::StreamExt;
@@ -42,6 +48,7 @@ use serde_json::{json, Map, Value};
 use synapse_common::ApiError;
 use synapse_services::application_service::proxy::{
     prefix_matches, proxy_config_from_value, split_scheme_and_remainder, AppServiceProxyTarget, ProxyScheme,
+    ALLOWED_PROXY_PREFIXES,
 };
 use tracing::warn;
 
@@ -75,33 +82,68 @@ fn unrecognized() -> Response {
         .into_response()
 }
 
-/// The global router fallback: dispatch a request to its application service
-/// when it falls under a registered `proxy_prefix`, otherwise 404.
-pub async fn msc4512_proxy_fallback(State(state): State<AppState>, request: Request<Body>) -> Response {
-    let config = state.services.core.config.clone();
+/// 一次入站请求的归属判定结果。
+///
+/// 刻意不用 `Result<Response, Request<Body>>`：`Request<Body>` 有 240 字节，放进 `Err`
+/// 会被 `clippy::result_large_err` 判错（`-D warnings` 下即编译失败），而把它装箱又会在
+/// **最热**的放行路径上多一次分配。判定与消费拆开后，放行路径连请求都不必移动。
+enum ProxyClaim {
+    /// 不属于任何已注册的 `proxy_prefix` —— 调用方保留原请求。
+    NotClaimed,
+    /// 认领了，但按代理语义直接拒绝（联邦入口关闭）。
+    Refused(Response),
+    /// 认领了，交给应用服务。
+    Forwarded { scheme: ProxyScheme, target: AppServiceProxyTarget },
+}
+
+/// 判定这次请求归谁：只看 URI 与配置，**不消费**请求。
+///
+/// 参数刻意收成 `path: &str` 而不是 `&Request<Body>`：后者持有 `&Request`，而
+/// `axum::body::Body` 是 `!Sync` 的，一旦它跨越 `resolve_proxy_target(...).await`
+/// 就让整个 future 变成 `!Send`，`Handler`/中间件直接编译不过。
+async fn claim_proxy(state: &AppState, path: &str) -> ProxyClaim {
+    let config = &state.services.core.config;
     if !config.experimental.msc4512_enabled {
-        return unrecognized();
+        return ProxyClaim::NotClaimed;
     }
 
-    let (parts, body) = request.into_parts();
-
-    let Some((scheme, remainder)) = split_scheme_and_remainder(parts.uri.path()) else {
-        return unrecognized();
+    let Some((scheme, remainder)) = split_scheme_and_remainder(path) else {
+        return ProxyClaim::NotClaimed;
     };
+
+    // 探针挂在**每一条**请求的路径上（不像 fallback 只接 404），而注册期已把
+    // `proxy_prefix` 限制在 [`ALLOWED_PROXY_PREFIXES`] 之内，因此这次零分配的前缀
+    // 比较足以判定「不可能有服务认领」—— 免掉绝大多数请求去碰代理路由缓存。
+    if !ALLOWED_PROXY_PREFIXES.iter().any(|prefix| prefix_matches(prefix, remainder)) {
+        return ProxyClaim::NotClaimed;
+    }
 
     let target = match state.services.admin.modules.app_service_manager.resolve_proxy_target(remainder).await {
         Ok(Some(target)) => target,
-        Ok(None) => return unrecognized(),
-        Err(error) => return error.into_response(),
+        Ok(None) => return ProxyClaim::NotClaimed,
+        Err(error) => return ProxyClaim::Refused(error.into_response()),
     };
 
     // Mirror `federation_auth_middleware`: with federation ingress off there is
     // no server-server surface at all, so the proxied one must be absent too.
     if scheme == ProxyScheme::Federation && (!config.federation.enabled || !config.federation.allow_ingress) {
-        return unrecognized();
+        return ProxyClaim::Refused(unrecognized());
     }
 
+    ProxyClaim::Forwarded { scheme, target }
+}
+
+/// 认领之后消费请求：读体 → 鉴权 → 转发。
+async fn forward_claimed(
+    state: &AppState,
+    request: Request<Body>,
+    scheme: ProxyScheme,
+    target: AppServiceProxyTarget,
+) -> Response {
+    let config = &state.services.core.config;
     let body_limit = config.federation.max_transaction_payload.max(64 * 1024) as usize;
+    let (parts, body) = request.into_parts();
+
     let body_bytes = match axum::body::to_bytes(body, body_limit).await {
         Ok(bytes) => bytes,
         Err(_) => return ApiError::bad_request("Invalid request body").into_response(),
@@ -120,7 +162,7 @@ pub async fn msc4512_proxy_fallback(State(state): State<AppState>, request: Requ
             }
         }
         ProxyScheme::Federation => {
-            let ctx = <FederationContext as FromRef<AppState>>::from_ref(&state);
+            let ctx = <FederationContext as FromRef<AppState>>::from_ref(state);
             match authenticate_federation_request(&ctx, &parts, &body_bytes).await {
                 Ok(auth) => (ORIGIN_HEADER, auth.origin),
                 Err(response) => return *response,
@@ -129,6 +171,34 @@ pub async fn msc4512_proxy_fallback(State(state): State<AppState>, request: Requ
     };
 
     forward_proxied_request(&target, &parts, body_bytes, injected_header, injected_value).await
+}
+
+/// Static-route probe for MSC4512 (and the reason MSC4195 endpoints behave like
+/// upstream's): a `rtc/livekit` application service serves
+/// `POST /_matrix/client/{v1,unstable/...}/rtc/livekit/*`, but those paths are
+/// **static** axum routes here, so they would win over the global fallback.
+/// Upstream instead simply does not register the servlet; the static table
+/// cannot be trimmed at runtime, so the equivalent is this probe — registered
+/// innermost, i.e. after every other middleware but before routing.
+///
+/// A request claimed by a registered `proxy_prefix` is forwarded and never
+/// reaches the built-in handler; everything else falls through untouched.
+pub async fn msc4512_prefix_probe(State(state): State<AppState>, request: Request<Body>, next: Next) -> Response {
+    match claim_proxy(&state, request.uri().path()).await {
+        ProxyClaim::NotClaimed => next.run(request).await,
+        ProxyClaim::Refused(response) => response,
+        ProxyClaim::Forwarded { scheme, target } => forward_claimed(&state, request, scheme, target).await,
+    }
+}
+
+/// The global router fallback: dispatch a request to its application service
+/// when it falls under a registered `proxy_prefix`, otherwise 404.
+pub async fn msc4512_proxy_fallback(State(state): State<AppState>, request: Request<Body>) -> Response {
+    match claim_proxy(&state, request.uri().path()).await {
+        ProxyClaim::NotClaimed => unrecognized(),
+        ProxyClaim::Refused(response) => response,
+        ProxyClaim::Forwarded { scheme, target } => forward_claimed(&state, request, scheme, target).await,
+    }
 }
 
 /// Forward an authenticated request to `target.proxy_url`, relaying the

@@ -130,6 +130,28 @@ async fn body_json(response: axum::response::Response) -> Value {
     serde_json::from_slice(&body).unwrap()
 }
 
+async fn post_json(app: &axum::Router, uri: &str, token: &str, body: &Value) -> axum::response::Response {
+    let request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap()
+}
+
+/// 一份**能让内置 handler 走到底**的 `get_token` 请求体：字段齐全，于是「非成员」
+/// 才会以 403 暴露出来 —— 若某个用例收到的是 400/422，说明请求根本没到 handler。
+fn livekit_body() -> Value {
+    json!({
+        "room_id": "!livekit:localhost",
+        "url": "https://sfu.invalid/livekit",
+        "slot_id": "slot-1",
+        "member_id": "member-1",
+    })
+}
+
 async fn fed_proxy_request(app: &axum::Router, token: &str, body: &Value) -> axum::response::Response {
     let request = Request::builder()
         .method("POST")
@@ -244,6 +266,57 @@ async fn client_request_without_access_token_is_unauthorized() {
         mock.inner().received_requests().await.unwrap_or_default().is_empty(),
         "an unauthenticated request must not be forwarded"
     );
+}
+
+/// §1.4（上游 #20376 的另一半）：`rtc/livekit/*` 同时是**静态路由**，不得抢在认领了
+/// `proxy_prefix = rtc/livekit` 的应用服务前面。
+///
+/// 上游的做法是「AS 代理这些端点时干脆不注册 servlet」；本仓路由表静态、运行时不可裁剪，
+/// 等价实现是装配在最内层的 `msc4512_prefix_probe`。去掉那层中间件，本用例就会拿到内置
+/// handler 的 403（非房间成员），而不是应用服务签发的 200。
+#[tokio::test]
+async fn appservice_claiming_rtc_livekit_shadows_the_static_handler() {
+    let (app, state) = enabled_app().await;
+    let (token, user_id) = register_user(&app, &format!("msc4512_shadow_{}", rand::random::<u32>())).await;
+
+    let mock = HttpMock::new().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jwt": "as-issued" })))
+        .mount(mock.inner())
+        .await;
+    register_appservice(
+        &state,
+        "msc4512_shadow",
+        "hs_token_shadow",
+        Some(json!({ "proxy_prefix": "rtc/livekit", "proxy_url": mock.base_url() })),
+    )
+    .await;
+
+    let response = post_json(&app, "/_matrix/client/v1/rtc/livekit/get_token", &token, &livekit_body()).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await, json!({ "jwt": "as-issued" }));
+    let received = mock.inner().received_requests().await.expect("读取 mock 请求失败");
+    assert_eq!(received.len(), 1, "内置 handler 抢走了请求或重复转发：{received:#?}");
+    assert_eq!(received[0].url.path(), "/_matrix/client/v1/rtc/livekit/get_token");
+    assert_eq!(
+        received[0].headers.get("x-matrix-user-identifier").and_then(|v| v.to_str().ok()),
+        Some(user_id.as_str())
+    );
+}
+
+/// 探针只在「有人认领」时接管：没有任何服务声明该前缀时，请求必须原样落到内置
+/// handler（本机实现对该用户不是成员 ⇒ 403），也就是行为与加入探针前一致。
+#[tokio::test]
+async fn unclaimed_rtc_livekit_still_reaches_the_static_handler() {
+    let (app, _state) = enabled_app().await;
+    let (token, _user_id) = register_user(&app, &format!("msc4512_unclaimed_{}", rand::random::<u32>())).await;
+
+    let response = post_json(&app, "/_matrix/client/v1/rtc/livekit/get_token", &token, &livekit_body()).await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = body_json(response).await;
+    assert_eq!(body["errcode"], json!("M_FORBIDDEN"));
 }
 
 /// Federation ingress is off by default, so the federated surface of a claimed

@@ -1,3 +1,4 @@
+use super::msc4512_proxy::msc4512_prefix_probe;
 use super::route_ledger::RouteLedger;
 use super::route_module::{route_modules, ProfileFlags};
 use super::{dm, ephemeral, handlers, media, typing, worker, *};
@@ -350,7 +351,7 @@ pub fn create_router(state: AppState) -> Router {
     // WEB-04: 中间件顺序修正。axum 的 .layer() 先注册者在**内层**（后执行），
     // 因此下方调用顺序即「请求到达的逆序」。修正后的请求流向（外→内）：
     //   request_id → cors → security_headers → method_not_allowed → compression
-    //   → shadow_ban → csrf → rate_limit → routes
+    //   → shadow_ban → csrf → rate_limit → client_audit → msc4512_prefix_probe → routes
     // 修正点：
     // 1. CORS 从最内层移到近最外层——此前 rate_limit/csrf 短路返回的 429/403
     //    不带 CORS 头，浏览器客户端连错误都读不到；预检 OPTIONS 也会先撞
@@ -358,6 +359,11 @@ pub fn create_router(state: AppState) -> Router {
     // 2. csrf 移到 rate_limit 之前——此前 CSRF 必失败的请求也消耗限流配额，
     //    且响应语义错误（应 403 而非 429）。
     router
+        // MSC4512（§1.4）：`rtc/livekit/*` 同时也是**静态路由**，会先于全局 fallback
+        // 命中内置 handler，应用服务的 `proxy_prefix` 因此永远收不到请求。上游的做法是
+        // 「AS 代理时干脆不注册 servlet」；本仓路由表静态不可裁剪，故等价实现是最内层
+        // 探针 —— 排在所有中间件之后、路由之前，命中已注册前缀就直接转发。
+        .layer(axum::middleware::from_fn_with_state(state.clone(), msc4512_prefix_probe))
         .layer(axum::middleware::from_fn_with_state(state.clone(), client_audit_middleware))
         .layer(axum::middleware::from_fn_with_state(core_ctx.clone(), rate_limit_middleware))
         .layer(axum::middleware::from_fn_with_state(core_ctx.clone(), csrf_middleware))

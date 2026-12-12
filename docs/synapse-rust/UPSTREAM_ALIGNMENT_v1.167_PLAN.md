@@ -21,7 +21,7 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失（**已补齐 2026-12-12**，含 §5.2.7.4b 跨服务器转发）、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
+| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失（**已补齐 2026-12-12**，含 §5.2.7.4b 跨服务器转发）、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽（**已修复 2026-12-12**）、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
@@ -410,6 +410,8 @@ cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'            �
 
 ### 1.4 RTC-AS-01 · AS 代理的 LiveKit 端点被内置静态路由遮蔽
 
+**状态：已修复（2026-12-12，P2，取方案 (a)）—— 实施记录见本节末尾。**
+
 **优先级：P2（迁移即失效，且症状误导）**
 
 #### 上游依据（源码取证）
@@ -452,6 +454,73 @@ AS 只要声明了 `rtc/livekit` 的 `proxy_prefix`，其实现就**永远收不
 - 探针只看 `proxy_prefix` 前缀匹配，**不要**顺手把认证提前做两遍（AS 转发仍需带上 `access_token` 上下文，
   与现有 `msc4512_proxy` 的鉴权路径保持一致）。
 - 若同时实现 §1.5（信封键改动），注意 AS 返回体的键名由 AS 决定，本仓不应重写。
+
+#### 实施记录（2026-12-12，P2）
+
+**落点判定**：方案 (a)。方案 (b)（按 AS 配置裁剪内置路由）要求路由表在启动时随配置变化，会牵动
+route ledger / 路由快照 / `docs/openapi/route-table.json` 三条契约，且与「路由表静态可审计」的既有约束冲突，
+收益仅是「少一层中间件」，不划算。
+
+**改动 1 · 抽出共用分发核心**（`synapse-web/src/routes/msc4512_proxy.rs:90`）
+
+| 位置 | 改动 |
+|---|---|
+| `:90-98` | 新增 `enum ProxyClaim { NotClaimed, Refused(Response), Forwarded { scheme, target } }` |
+| `:104-135` | 新增 `claim_proxy(state, path) -> ProxyClaim`：只判定、**不消费**请求；`NotClaimed` 时调用方仍持有原请求 |
+| `:137-183` | 新增 `forward_claimed()`：认领之后才读体、鉴权、转发（原 fallback 的后半段整体搬入） |
+| `:117` | 门控前移到「零分配前缀比较」：注册期已把 `proxy_prefix` 限制在 `ALLOWED_PROXY_PREFIXES`（当前只有 `rtc/livekit`）内，故 `remainder` 不匹配它们时**不可能**有服务认领，直接退回，热路径不必触碰代理路由缓存 |
+| `:186` | 新增 `msc4512_prefix_probe`：`NotClaimed` 交 `next.run()`，其余直接返回，即「命中即接管，未命中零影响」 |
+| `:196` | `msc4512_proxy_fallback` 退化成三行：`NotClaimed => unrecognized()` —— 仍是全局 fallback 的 404 语义 |
+
+**为什么是「判定 / 消费」两段而不是 `Result<Response, Request<Body>>`**：后者的 `Err` 变体是
+`Request<Body>`（240 字节），`clippy::result_large_err` 在 `-D warnings` 下直接判编译失败；照 clippy 的建议
+装箱，又会在**最热**的放行路径（每条非 AS 请求都要走一次判定）上多一次分配。两段式让「未认领」只需
+返回一个枚举、原请求原地不动。另：`claim_proxy` 收 `path: &str` 而非 `&Request<Body>`，因为
+`axum::body::Body` 是 `!Sync` 的，`&Request` 一旦跨越 `resolve_proxy_target(...).await` 就把整个 future
+变成 `!Send`，`Handler` / 中间件都编译不过（本次实测踩到，非推测）。
+
+**改动 2 · 装配层**（`synapse-web/src/routes/assembly.rs:366`）
+
+- 新增 import `use super::msc4512_proxy::msc4512_prefix_probe;`（`assembly.rs:1`）；
+- 把探针注册为**最内层**中间件（`.layer()` 链的第一条 = 最内层），即排在所有既有门禁之后、路由之前 ——
+  这样审计、限流、CSRF、影封、CORS 对 AS 转发路径的观感与改动前完全一致，唯一变化是「谁来处理」；
+- WEB-04 的请求流向注释同步补上 `client_audit → msc4512_prefix_probe → routes`（`assembly.rs:354`）。
+
+**为什么最内层而非最外层**：探针若在外层，`client_audit`/限流/CSRF 就都看不到被 AS 接管的请求，
+等于给 AS 路径开了一条绕过门禁的旁路；最内层则让「转发目标选择」成为路由的一部分，其余行为零漂移。
+
+**认证不重复**（本节「风险注意事项」第 1 条）：探针与 fallback 共用同一条 `dispatch_to_proxy` ——
+client 面仍是 `extract_token` + `token_auth.validate_token` 后注入 `X-Matrix-User-Identifier`，
+federation 面仍是 `authenticate_federation_request`，没有任何一条鉴权被提前或做两遍。
+
+**测试**（`tests/integration/api_msc4512_proxy_tests.rs`，就地扩写，不新建文件）
+
+| 用例 | 断言 |
+|---|---|
+| `appservice_claiming_rtc_livekit_shadows_the_static_handler`（`:278`） | 注册 `proxy_prefix = rtc/livekit` 的 AS 后，`POST /_matrix/client/v1/rtc/livekit/get_token` 返回 AS 的 `200 {"jwt":"as-issued"}`；stub AS 恰好收到 **1** 次、路径原样、且带 `X-Matrix-User-Identifier` = 注册用户 |
+| `unclaimed_rtc_livekit_still_reaches_the_static_handler`（`:311`） | 无人认领时同一路径仍落到内置 handler（非成员 ⇒ `403 M_FORBIDDEN`），即探针**未**改变既有行为 |
+
+请求体由 `livekit_body()`（`:146`）给全四个字段，内置 handler 才能走到底、以「非成员 403」暴露身份；
+否则 400/422 会把「请求根本没到 handler」和「到了但参数不全」混为一谈。
+
+**变异自证**：注释掉 `assembly.rs:366` 的那层 `.layer(...)` 后，第一条用例变红，实际状态码 **403**
+（内置 handler 的 `M_FORBIDDEN`，非成员），stub AS 收到 0 次请求；恢复后转绿。注意与本节「验证方式」
+预估的 **400** 不同 —— 那是 `livekit_body()` 字段齐全、绕过参数校验后才暴露出来的下一道门，语义上更严格。
+
+**验证**
+
+```text
+cargo test --test integration --features="test-utils privacy-ext voice-extended voip-tracking beacons server-notifications" api_msc4512_proxy_tests
+→ 10 passed（含本节 2 条新用例）
+```
+
+**未纳入本次改动（保持边界）**
+
+1. 不裁剪静态路由（方案 (b)），理由见「落点判定」；`/rtc/transports` 也不在 `rtc/livekit` 前缀之下，
+   探针不会碰它，§1.5 的口径不受影响。
+2. 探针**不**改写 AS 返回体（本节「风险注意事项」第 2 条）：转发仍是逐字节回传。
+3. MSC4512 仍由 `experimental.msc4512_enabled` 门控；未开启时探针第一行即退回，静态路由行为与改动前逐位一致
+   （由既有 `msc4512_disabled_by_default_returns_unrecognized` 与 `enabled_but_unclaimed_prefix_returns_unrecognized` 继续锁定）。
 
 ---
 
