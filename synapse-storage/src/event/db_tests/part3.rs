@@ -59,7 +59,6 @@ async fn test_get_missing_events_between_walks_dag() {
 }
 
 // --- upsert_ephemeral_event / get_ephemeral_events_batch ---
-
 #[tokio::test]
 async fn test_upsert_ephemeral_event_updates_existing() {
     let (_isolated, pool) = test_pool().await;

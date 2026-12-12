@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            -- STO-32: 递归项加**深度上限**与**行数上限**。之前只有在最外层\n            -- `LIMIT $3`——递归 CTE 会先把可达子图整个算完再截断，深 DAG（或\n            -- 恶意构造的长链）会把整个闭包物化进内存。现在递归到\n            -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，\n            -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。\n            -- FED-DAG-01: 把 `room_id` 下推进 CTE 的两个分支。`latest_events` 来自\n            -- 联邦请求体，是远端可控输入（本仓路由层只校验 origin 能否观察该房，不校验\n            -- 每个 event_id 的房间归属），所以跨房间种子会在这里沿无关 DAG 一路回溯：\n            -- 与合法候选争抢外层 `LIMIT $3` 的名额（合法缺失事件被静默削减），并让单个\n            -- 请求的数据库工作量与攻击者输入成正比。上游 v1\n            -- `event_federation.py:2161-2218` 在取种子那一步就带 `AND room_id = ?`。\n            WITH RECURSIVE dag_walk AS (\n                SELECT p.prev_id AS event_id, 0 AS depth\n                FROM events e\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE e.event_id = ANY($1)\n                  AND e.room_id = $5\n                  AND p.prev_id <> ALL($2)\n\n                UNION\n\n                SELECT p.prev_id, dw.depth + 1\n                FROM dag_walk dw\n                INNER JOIN events e ON e.event_id = dw.event_id AND e.room_id = $5\n                CROSS JOIN LATERAL jsonb_array_elements_text(\n                    CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END\n                ) AS p(prev_id)\n                WHERE p.prev_id <> ALL($2)\n                  AND dw.depth < $4\n            )\n            SELECT DISTINCT event_id AS \"event_id!\" FROM dag_walk\n            WHERE event_id <> ALL($1)\n            LIMIT $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6f5fb2c42009da574c666921ecf2054462208a9c9528b382947c4d31cc0e6f5d"
+}

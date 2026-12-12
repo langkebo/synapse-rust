@@ -142,3 +142,82 @@ async fn test_unread_counts_require_current_membership() {
     let left = storage.get_unread_counts(&room_id, &reader, 0).await.expect("unread counts");
     assert_eq!(left.notification_count, 0, "已离开者不再是成员 ⇒ 不得有未读");
 }
+
+// --- FED-DAG-01: 跨房间 latest_events 必须被 DAG 遍历直接排除 ---
+
+/// 上游 v1 `event_federation.py:2161-2218` 在取种子时就带 `AND room_id = ?`；
+/// 本仓此前只在 CTE 之后的取事件查询上过滤 `room_id`，于是远端可以把别的房间的
+/// `event_id` 塞进 `latest_events`，让递归 CTE 沿无关 DAG 空转（与合法候选争抢
+/// 外层 `LIMIT`）。
+///
+/// 注意这条用例守的是**响应契约**（结果里不得出现跨房事件、混入跨房种子后结果
+/// 逐元素不变），它**不能**反向证伪 CTE 的 `room_id` 谓词：尾部取事件查询本来就
+/// 带 `room_id` 过滤，把 CTE 谓词删掉本用例照样绿（已实测）。CTE 层的收紧靠
+/// 代码评审 + 上游对齐保证，这里钉住的是"任何一层都不得漏事件"。
+#[tokio::test]
+async fn test_get_missing_events_ignores_cross_room_latest_events() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = EventStorage::new(&pool, test_server_name());
+    let room_a = format!("!dagx_a_{}:example.com", uuid::Uuid::new_v4());
+    let room_b = format!("!dagx_b_{}:example.com", uuid::Uuid::new_v4());
+    let user_id = "@dagx:example.com";
+
+    ensure_test_room(&pool, &room_a).await;
+    ensure_test_room(&pool, &room_b).await;
+    ensure_test_user(&pool, user_id).await;
+
+    let mk = |eid: &str, room: &str, ts: i64| CreateEventParams {
+        event_id: eid.to_string(),
+        room_id: room.to_string(),
+        user_id: user_id.to_string(),
+        event_type: "m.room.message".to_string(),
+        content: serde_json::json!({"body": "node"}),
+        state_key: None,
+        origin_server_ts: ts,
+        redacts: None,
+    };
+
+    // 房间 A：root_a <- middle_a <- leaf_a
+    let root_a = format!("$dagx_ra_{}:example.com", uuid::Uuid::new_v4());
+    let middle_a = format!("$dagx_ma_{}:example.com", uuid::Uuid::new_v4());
+    let leaf_a = format!("$dagx_la_{}:example.com", uuid::Uuid::new_v4());
+    storage.create_event(mk(&root_a, &room_a, 1000), None).await.unwrap();
+    storage
+        .create_event_with_graph(mk(&middle_a, &room_a, 2000), std::slice::from_ref(&root_a), &[], 1, None)
+        .await
+        .unwrap();
+    storage
+        .create_event_with_graph(mk(&leaf_a, &room_a, 3000), std::slice::from_ref(&middle_a), &[], 2, None)
+        .await
+        .unwrap();
+
+    // 房间 B：与 A 完全无关的一条链
+    let root_b = format!("$dagx_rb_{}:example.com", uuid::Uuid::new_v4());
+    let leaf_b = format!("$dagx_lb_{}:example.com", uuid::Uuid::new_v4());
+    storage.create_event(mk(&root_b, &room_b, 1500), None).await.unwrap();
+    storage
+        .create_event_with_graph(mk(&leaf_b, &room_b, 2500), std::slice::from_ref(&root_b), &[], 1, None)
+        .await
+        .unwrap();
+
+    let clean = storage
+        .get_missing_events_between(&room_a, std::slice::from_ref(&root_a), std::slice::from_ref(&leaf_a), 10)
+        .await
+        .expect("clean walk should succeed");
+
+    // 远端在 latest_events 里混入房间 B 的事件：结果必须与只传 leaf_a 时逐元素相等。
+    let polluted = storage
+        .get_missing_events_between(&room_a, std::slice::from_ref(&root_a), &[leaf_a.clone(), leaf_b.clone()], 10)
+        .await
+        .expect("walk with cross-room seed should succeed");
+
+    let ids = |events: &[serde_json::Value]| -> Vec<String> {
+        events.iter().map(|v| v["event_id"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    assert_eq!(ids(&clean), ids(&polluted), "跨房间种子不得改变遍历结果");
+    assert_eq!(ids(&polluted), vec![middle_a.clone()], "只应回溯到房间 A 的中间事件");
+    assert!(!ids(&polluted).contains(&leaf_b), "房间 B 的事件不得出现在结果里");
+
+    let _ = storage.delete_room_events(&room_a).await;
+    let _ = storage.delete_room_events(&room_b).await;
+}

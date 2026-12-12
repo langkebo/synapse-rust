@@ -12,6 +12,7 @@ pub use synapse_common::config::performance::*;
 pub use synapse_common::config::policy_server::*;
 pub use synapse_common::config::push::*;
 pub use synapse_common::config::rate_limit::*;
+pub use synapse_common::config::rendezvous::*;
 pub use synapse_common::config::retention::*;
 pub use synapse_common::config::search::*;
 pub use synapse_common::config::security::*;

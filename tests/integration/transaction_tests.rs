@@ -135,6 +135,7 @@ fn create_test_config() -> Config {
             ..Default::default()
         },
         rate_limit: RateLimitConfig::default(),
+        rendezvous: synapse_rust::common::config::RendezvousConfig::default(),
         admin_registration: AdminRegistrationConfig {
             enabled: true,
             shared_secret: "test_shared_secret".to_string(),

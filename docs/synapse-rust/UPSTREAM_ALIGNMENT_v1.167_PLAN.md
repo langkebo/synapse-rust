@@ -192,6 +192,85 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 - 需同步 `.sqlx` 缓存，否则 `SQLX_OFFLINE=true` 编译会报 `no cached data`。
 - 若叠加路由层前置校验，注意**错误码语义**：畸形输入用 `400 M_BAD_JSON`，不要用 403（会与「无权限」混淆）。
 
+#### 实施记录（2026-12-12，P2）
+
+**上游依据**：经典 v1 `/get_missing_events` 在取种子那一步就带 `AND room_id = ?`
+（`synapse/storage/databases/main/event_federation.py:2161-2218`，docstring 明写
+*"check that latest_events and earliest_events are in the correct room, appropriately ignoring any that aren't"*）。
+本仓漏的是这层约束，与 #20436（MSC4242 state DAG）无关，责任方是本仓自写的递归 CTE。
+
+**改动 · SQL 层**（`synapse-storage/src/event/dag.rs`）
+
+| 位置 | 改动 |
+|---|---|
+| `:75-80` | 新增 `FED-DAG-01` 注释：写明输入来自联邦请求体（路由层只校验 origin 能否观察该房，**不**校验每个 event_id 归属），危害是「与合法候选争抢外层 `LIMIT $3` 名额 + 单请求数据库工作量与攻击者输入成正比」 |
+| `:88` | 基础分支加 `AND e.room_id = $5` |
+| `:95` | 递归分支 `INNER JOIN events e ON e.event_id = dw.event_id AND e.room_id = $5` |
+| `:110` | 参数绑定末尾追加 `room_id`（`$5`；既有顺序 `$1` latest / `$2` earliest / `$3` limit / `$4` max_depth 不变） |
+| `:119-121` | 修正此处注释：原写 *"the DAG walk should already be room-scoped, but this prevents any cross-room leakage"* 与实现不符（walk 当时并未 room-scoped），改为「CTE 已按房间收窄，这里再过滤一次，保证任何后续改动都不会把跨房事件带进响应」 |
+
+**关于注释口径的一处自我更正**：最初写的危害是「跨房节点吃掉 `MISSING_EVENTS_MAX_DEPTH` 深度预算」。
+细读 CTE 后确认 `dw.depth` 是**每条回溯路径各自递增**、跨房分支与本房分支各走各的，不存在共享预算；
+真正被消耗的是外层 `LIMIT $3` 的名额与遍历本身的工作量。已在 `:75-80` 按后者表述，避免留下第二个失实注释。
+
+**测试**（`synapse-storage/src/event/db_tests/part7.rs:146-157` 注释、`:158`
+`test_get_missing_events_ignores_cross_room_latest_events`）
+
+建房间 A（`root_a ← middle_a ← leaf_a`）与房间 B（独立链 `root_b ← leaf_b`），断言
+`get_missing_events_between(A, [root_a], [leaf_a], 10)` 与
+`get_missing_events_between(A, [root_a], [leaf_a, leaf_b], 10)` **逐元素相等**，且结果恰为 `[middle_a]`、
+不含 `leaf_b`。
+
+> **测试位置**：原计划放在 `part3.rs`（与 `test_get_missing_events_between_walks_dag` 同处），
+> 但加上该用例后 `part3.rs` 从 593 行涨到 668 行，触发 `check_file_size_ratchet.py` 的 600 行硬上限；
+> 故整体搬到 `part7.rs`（该文件原本只有 144 行），`part3.rs` 回到 593 行。
+
+**变异自证：在 API 层不可观测（如实声明）**
+
+计划原写「把 CTE 的 `e.room_id = $5` 去掉，上述测试必须变红」。**实测不成立**：
+把谓词改成 `($5::text IS NOT NULL)`（保留参数以避开 `query_scalar!` 的未使用参数编译错）后，
+该用例**仍然 PASS** —— 因为尾部取事件查询自带 `WHERE room_id = $1`，跨房 id 根本到不了响应，
+本用例只能观测「响应里没有跨房事件」，观测不到「CTE 少走了跨房分支」。
+同理，计划里「逐元素相等」这一断言也不足以分辨变异。
+
+结论：**CTE 层收紧的可证伪点在本仓该 API 下不存在**，只能靠代码评审 + 上游对齐保证；
+用例的价值改为钉住**响应契约**（任何一层都不得漏事件），测试注释 `:153-156` 已如实写明「已实测」
+与「不能反向证伪」，避免后续维护者误以为这条用例守着 CTE 谓词。
+
+**`.sqlx` 同步**
+
+该 SQL 用 `query_scalar!` 宏，SQL 文本（**含 SQL 内注释**）任一字符变化都会改变条目哈希。
+用唯一入口 `bash scripts/ci/sqlx_prepare.sh` 重生成：条目 `query-59912fe1….json` → `query-6f5fb2c4….json`
+（同一条 DAG 查询，仍只有 1 条；缓存总数 1451 → 1451）。
+
+> 生成前置：所选库必须是**干净应用过迁移**的库。本地旧库的 `rendezvous_session.updated_ts` 是 nullable
+> （建表语句带 `IF NOT EXISTS`，旧表被跳过），会让在线编译在 8 处报 `expected i64, found Option<i64>`；
+> 本次改用 `createdb synapse_prep_dag01` + `RESET_PUBLIC=0 TARGET_SCHEMA=public scripts/init_test_public_schema.sh`
+> 重建（261 表，`updated_ts NOT NULL`）后重生成成功。
+
+**未纳入本次改动（保持边界）**
+
+1. **路由层前置校验未做** —— 本节把它标为「可选」，其收益是「不进入 DAG 遍历就拒绝畸形请求」，
+   与 SQL 层收紧不冲突。本次只做必做项；若后续要做，需按本节省略号前的提醒选 `400 M_BAD_JSON`。
+2. 未给 `latest_events` 的**空房间**情形加额外分支：`e.room_id = $5` 与 `event_id = ANY($1)` 同时不命中，
+   CTE 自然返回空集，与既有 `latest_events.is_empty()` 早退行为一致。
+
+**顺带修复（IMP-04 遗留，`--all-targets` 编译才暴露）**
+
+- `tests/integration/transaction_tests.rs:138` 补 `rendezvous: synapse_rust::common::config::RendezvousConfig::default(),`
+  —— IMP-04 给 `Config` 加字段时漏了这个集成测试的构造点；
+- `src/common/config/mod.rs:15` 补 `pub use synapse_common::config::rendezvous::*;` —— 门面按模块逐条
+  re-export，缺它则上一条无法解析。
+
+**验证**
+
+```text
+cargo nextest run -p synapse-storage --lib --all-features -E 'test(/missing_events/)'   → 3 passed
+bash scripts/ci/check_sqlx_cache_fresh.sh --compile                                    → OK
+```
+
+**兼容性**：纯收紧。`latest_events` 本就在本房的正常调用行为完全不变，无 API/载荷变更。
+
 ---
 
 ### 1.2 RTC-MSC4195-01 · MSC4195 LiveKit 端点缺失

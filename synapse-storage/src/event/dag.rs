@@ -72,6 +72,12 @@ impl EventStorage {
             -- 恶意构造的长链）会把整个闭包物化进内存。现在递归到
             -- `MISSING_EVENTS_MAX_DEPTH` 层即停止，
             -- 外层 `LIMIT` 仍然存在（取最近的 `limit` 条）。
+            -- FED-DAG-01: 把 `room_id` 下推进 CTE 的两个分支。`latest_events` 来自
+            -- 联邦请求体，是远端可控输入（本仓路由层只校验 origin 能否观察该房，不校验
+            -- 每个 event_id 的房间归属），所以跨房间种子会在这里沿无关 DAG 一路回溯：
+            -- 与合法候选争抢外层 `LIMIT $3` 的名额（合法缺失事件被静默削减），并让单个
+            -- 请求的数据库工作量与攻击者输入成正比。上游 v1
+            -- `event_federation.py:2161-2218` 在取种子那一步就带 `AND room_id = ?`。
             WITH RECURSIVE dag_walk AS (
                 SELECT p.prev_id AS event_id, 0 AS depth
                 FROM events e
@@ -79,13 +85,14 @@ impl EventStorage {
                     CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END
                 ) AS p(prev_id)
                 WHERE e.event_id = ANY($1)
+                  AND e.room_id = $5
                   AND p.prev_id <> ALL($2)
 
                 UNION
 
                 SELECT p.prev_id, dw.depth + 1
                 FROM dag_walk dw
-                INNER JOIN events e ON e.event_id = dw.event_id
+                INNER JOIN events e ON e.event_id = dw.event_id AND e.room_id = $5
                 CROSS JOIN LATERAL jsonb_array_elements_text(
                     CASE WHEN jsonb_typeof(e.prev_events) = 'array' THEN e.prev_events ELSE '[]'::jsonb END
                 ) AS p(prev_id)
@@ -99,7 +106,8 @@ impl EventStorage {
             latest_events,
             earliest_events,
             limit,
-            MISSING_EVENTS_MAX_DEPTH
+            MISSING_EVENTS_MAX_DEPTH,
+            room_id
         )
         .fetch_all(&*self.pool)
         .await?;
@@ -108,9 +116,9 @@ impl EventStorage {
             return Ok(Vec::new());
         }
 
-        // Fetch the collected events as JSON values, filtered by room_id for
-        // safety (the DAG walk should already be room-scoped, but this
-        // prevents any cross-room leakage).
+        // Fetch the collected events as JSON values. `room_id` 既是安全边界也是
+        // FED-DAG-01 的收尾：CTE 已按房间收窄，这里再过滤一次，保证任何后续改动
+        // 都不会把跨房事件带进响应。
         // 宏按真 catalog 定型：非空列（event_id/room_id/sender/event_type/content/
         // origin_server_ts）给 `T`，可空列（state_key/depth/origin）给 `Option<T>` —— 序列化
         // 结果与原先"一律 `Option`"逐字节相同，但列名/类型错配在编译期就会被证伪。
