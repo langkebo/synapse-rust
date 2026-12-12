@@ -110,7 +110,7 @@ synapse-rust/                          # workspace 根（thin binary + 组装层
 ├── synapse-alert-handler/             # Alertmanager webhook 接收器（publish = false）
 ├── tests/                             # 测试文件
 │   ├── unit/                          # 单元测试（约 137 个文件）
-│   ├── integration/                   # 集成测试（约 177 个文件）
+│   ├── integration/                   # 集成测试（约 179 个文件）
 │   ├── e2e/                           # E2E 测试（3 个文件）
 │   ├── performance/                   # 性能测试（5 个文件）
 │   └── common/                        # 共享测试夹具（http_mock、snapshots 等）
@@ -1137,7 +1137,7 @@ cargo test --doc --locked --workspace
 | 层 | 位置 | 判定 |
 |---|---|---|
 | 单元 | 各 crate 内 `#[cfg(test)]` + `tests/unit/`（约 137 个文件） | 无 IO、无全局状态、毫秒级 |
-| 集成 | `tests/integration/`（约 177 个文件） | 真 PostgreSQL，经 HTTP 或 service 入口 |
+| 集成 | `tests/integration/`（约 179 个文件） | 真 PostgreSQL，经 HTTP 或 service 入口 |
 | E2E | `tests/e2e/`（3 个文件） | 多组件串联 |
 | 性能 | `tests/performance/`（5 个文件） | 阈值断言，只跑门禁要求的子集 |
 

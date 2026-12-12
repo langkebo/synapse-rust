@@ -66,6 +66,9 @@ impl CapabilityGovernance {
         features.insert("org.matrix.msc3882".to_string(), json!(self.msc3882_capability().enabled()));
         features.insert("org.matrix.msc4108".to_string(), json!(self.msc4108_capability().enabled()));
         features.insert("org.matrix.msc4140".to_string(), json!(self.msc4140_capability().enabled()));
+        // MSC4536: 批量 profile 查询。与 `msc3720` 同型：配置开关 **且** 路由已注册，
+        // 默认关闭 ⇒ 空路由面/默认配置下均为 false。
+        features.insert("org.matrix.msc4536".to_string(), json!(self.msc4536_capability().enabled()));
         // MSC4354: Sticky events — 上游 v1.163.0 仍在宣告这个不稳定名（其值为
         // `experimental.msc4354_enabled`）。本仓 sticky 路由无条件注册、无配置开关，
         // 故取值由路由面推导（见 `msc4354_capability` 的注释）。此前**只实现不宣告**，

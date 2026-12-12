@@ -229,6 +229,7 @@ pub fn build_test_config() -> Config {
         oidc: synapse_common::config::OidcConfig::default(),
         saml: synapse_common::config::SamlConfig::default(),
         retention: synapse_common::config::RetentionConfig::default(),
+        self_destruct: synapse_common::config::SelfDestructConfig::default(),
         policy_server: synapse_common::config::PolicyServerConfig::default(),
         mas: synapse_common::config::MasConfig::default(),
         telemetry: synapse_common::telemetry_config::OpenTelemetryConfig::default(),

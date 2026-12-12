@@ -262,6 +262,12 @@ pub fn create_router(state: AppState) -> Router {
             "/_matrix/client/unstable/org.matrix.msc3720/account_status",
             post(handlers::account_status::client_account_status),
         )
+        // MSC4536: 批量 profile 查询。路由始终注册（静态路由表），handler 在
+        // `experimental.msc4536_enabled` 关闭时返回 404 M_UNRECOGNIZED。
+        .route(
+            "/_matrix/client/unstable/org.matrix.msc4536/profile/query",
+            post(handlers::profile_query::post_profile_query),
+        )
         .route(
             "/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}",
             get(handlers::extended_profile::get_extended_profile),

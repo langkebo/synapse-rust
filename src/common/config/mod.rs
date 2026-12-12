@@ -16,6 +16,7 @@ pub use synapse_common::config::rendezvous::*;
 pub use synapse_common::config::retention::*;
 pub use synapse_common::config::search::*;
 pub use synapse_common::config::security::*;
+pub use synapse_common::config::self_destruct::*;
 pub use synapse_common::config::server::*;
 pub use synapse_common::config::sms::*;
 pub use synapse_common::config::smtp::*;

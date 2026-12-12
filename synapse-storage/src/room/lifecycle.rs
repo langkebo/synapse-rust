@@ -66,6 +66,17 @@ impl RoomStorage {
             }
         }
 
+        // IMP-01（MSC2228）：整房事件已删完，把本房的自毁调度行一次性标记为 vanished。
+        // 不这样做，这些行会留在到期索引里等 sweeper 逐条探测才发现事件不存在（#20493）。
+        let mut conn = self.pool.acquire().await?;
+        crate::event::self_destruct::mark_vanished_for_room(
+            &mut conn,
+            &[room_id.to_string()],
+            synapse_common::current_timestamp_millis(),
+        )
+        .await?;
+        drop(conn);
+
         self.delete_room_auxiliary_rows(room_id).await?;
         // Step 2: delete the room row; CASCADE FKs clean up the remaining small auxiliary tables.
         let mut tx = self.pool.begin().await?;

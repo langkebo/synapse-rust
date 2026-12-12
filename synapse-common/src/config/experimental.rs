@@ -33,6 +33,19 @@ pub struct ExperimentalConfig {
     /// `msc3720_enabled` field.
     pub msc3720_enabled: bool,
 
+    /// MSC4536: 批量 profile 查询（`POST /_matrix/client/unstable/org.matrix.msc4536/profile/query`）。
+    ///
+    /// 默认 `false`，与上游 Synapse 的 `experimental.msc4536_enabled` 一致。
+    /// 本仓的路由表是静态的，路由始终注册；关闭时 handler 直接返回
+    /// `404 M_UNRECOGNIZED`（与上游"未注册 servlet"对客户端等价），
+    /// 且 `org.matrix.msc4536` 不会出现在 `/versions` / `/capabilities`。
+    ///
+    /// 注：计划文档写作 `enable_msc4536`，此处沿用本仓 `experimental` 段既有的
+    /// `mscXXXX_enabled` 命名（与 `msc3720_enabled` / `msc4512_enabled` 一致）。
+    #[serde(default)]
+    /// `msc4536_enabled` field.
+    pub msc4536_enabled: bool,
+
     /// Controls whether private `io.hula.*` extensions (friends,
     /// burn_after_read, voice_extended) are declared in the authenticated
     /// `/capabilities` surface.
@@ -282,6 +295,7 @@ impl Default for ExperimentalConfig {
         Self {
             msc4452_enabled: false,
             msc3720_enabled: false,
+            msc4536_enabled: false,
             declare_private_extensions: true,
             msc4210_enabled: true,
             msc4075_enabled: false,
@@ -320,6 +334,10 @@ mod tests {
         let cfg = ExperimentalConfig::default();
         assert!(!cfg.msc4452_enabled, "msc4452 should default to false");
         assert!(!cfg.msc3720_enabled, "msc3720 should default to false");
+        assert!(
+            !cfg.msc4536_enabled,
+            "msc4536 should default to false — same as upstream's experimental.msc4536_enabled"
+        );
         assert!(cfg.declare_private_extensions, "declare_private_extensions should default to true");
         assert!(cfg.msc4210_enabled, "msc4210 should default to true (Matrix v1.17 removed the legacy rules)");
         assert!(
@@ -383,6 +401,7 @@ mod tests {
         let cfg = ExperimentalConfig {
             msc4452_enabled: true,
             msc3720_enabled: false,
+            msc4536_enabled: true,
             declare_private_extensions: false,
             msc4210_enabled: false,
             msc4075_enabled: true,

@@ -262,18 +262,16 @@ impl RetentionStorage {
 
     /// See [`delete_local_messages_before`].
     ///
-    /// Expired events are removed in `PRUNE_BATCH_SIZE`-sized batches (PERF-06).
-    /// A long-lived room can hold millions of expired events, and a single
-    /// unbounded `DELETE` would hold its lock and flush WAL for all of them at
-    /// once. The returned count is the total across batches, so the admin API's
-    /// `events_deleted` keeps its meaning. Interrupting a run part-way is
-    /// harmless: every batch only removes events that are already past the
-    /// retention cutoff, so a re-run simply continues the sweep.
+    /// Expired events go in `PRUNE_BATCH_SIZE` batches (PERF-06) so a millions-event room
+    /// never holds one long `DELETE` lock; the returned total keeps `events_deleted` mean-
+    /// ingful, and an interrupted run simply continues (each batch is cutoff-bounded).
     pub async fn delete_local_messages_before(&self, room_id: &str, cutoff_ts: i64) -> Result<i64, sqlx::Error> {
         let pool: &PgPool = self.pool.as_ref();
 
         let deleted = crate::pruning::prune_in_batches(crate::pruning::PRUNE_BATCH_SIZE, |batch| async move {
-            let result = sqlx::query!(
+            // IMP-01（MSC2228）：拿到本批真正删掉的事件并把它们的自毁调度行标记为 vanished，
+            // 否则调度行留在到期索引里、sweeper 每次都判"失败"一路退避（#20493）。
+            let ids = sqlx::query_scalar!(
                 r#"
                 DELETE FROM events
                 WHERE ctid IN (
@@ -284,15 +282,17 @@ impl RetentionStorage {
                     AND state_key IS NULL
                     LIMIT $3
                 )
+                RETURNING event_id
                 "#,
                 room_id,
                 cutoff_ts,
                 batch as i64,
             )
-            .execute(pool)
+            .fetch_all(pool)
             .await?;
 
-            Ok(result.rows_affected())
+            crate::event::self_destruct::mark_vanished_for_events(pool, &ids, current_timestamp_millis()).await?;
+            Ok(ids.len() as u64)
         })
         .await?;
 

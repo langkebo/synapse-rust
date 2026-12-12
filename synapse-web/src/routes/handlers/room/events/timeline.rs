@@ -250,6 +250,16 @@ pub(crate) async fn send_message(
     let mut body = body;
     ensure_message_write_access(&ctx, &auth_user, &room_id, &event_type, &mut body).await?;
 
+    // IMP-01（MSC2228）：自毁声明在"认证之后、事件构造之前"判掉。刻意放在延迟投递分支
+    // 之前 —— 否则 `?org.matrix.msc4140.delay=` 会成为绕过校验的旁路，等到真正投递时
+    // 才暴露畸形。
+    synapse_services::event::self_destruct::validate_content(
+        &body,
+        None,
+        synapse_common::time::current_timestamp_millis(),
+        &ctx.config.self_destruct,
+    )?;
+
     // MSC4140: If the request (query parameter, or the legacy body field)
     // carries `org.matrix.msc4140.delay`, schedule the event as a delayed event
     // instead of sending immediately. The server returns a `delay_id` (numeric)

@@ -1326,6 +1326,69 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 - **retention 交互**是本项最大风险点——若只做执行器侧的探测（方案 B）而不改 retention（方案 A），在 retention 大批量删除时会有短暂窗口内反复重试。
 - 客户端兼容：不认识 `m.self_destruct` 的客户端会正常显示，只是到期后消息消失（符合预期，但**用户可能困惑**，建议客户端有 UI 提示）。
 
+#### 实施记录（2026-12-12，P1）
+
+**落点**（按计划 §5.1.8 的模块表逐项对齐，只有服务层文件名与计划不同——见下方第 2 条）：
+
+| 层 | 文件:行 | 内容 |
+|---|---|---|
+| 配置 | `synapse-common/src/config/self_destruct.rs` | `SelfDestructConfig { enabled, max_self_destruct_ms, sweep_interval_secs, batch_size, max_retry }` + `Default`（默认开启、上限 30 天、5s 扫描、批 100、重试 5） |
+| 配置接入 | `synapse-common/src/config/mod.rs:48-49,111-112,232` | 模块、re-export、`Config.self_destruct` 字段 |
+| schema | `migrations/00000000_unified_schema_v12.sql:6473-6491` | 表 + 两条部分索引，列与计划 §5.1.3 **完全一致**（含 `next_retry_ts NOT NULL DEFAULT 0`） |
+| 基线指纹 | `tests/unit/test_isolation_unification_tests.rs:389` | `7d460f9e32eb4d2c` |
+| storage | `synapse-storage/src/event/self_destruct.rs` | `schedule`(:32) / `fetch_due`(:61) / `mark_done`(:89) / `mark_vanished`(:107) / `record_failure`(:126) / `is_live_event`(:151) / `mark_vanished_for_room`(:165) / `mark_vanished_for_events`(:190) |
+| 校验 | `synapse-services/src/event/self_destruct.rs:69` | `validate_content`，逐条对应 §5.1.4 的规则表 |
+| 执行器 | 同上 `:136` `sweep_due`、`:214` `run_sweeper` | tick 由 `sweep_interval_secs` 决定（`tokio::time::interval`，不用「扫完再 `sleep`」以免撞 `check_sleep_ratchet.py` 的 PROD 棘轮，且周期不随扫描耗时漂移），`tokio::select!` 监听 `broadcast::Receiver<()>` 停机 |
+| 写入接入（消息） | `synapse-services/src/room/messaging/messages.rs:221` | `schedule_declared(&mut tx, …)` 在 `tx.commit()` 前 |
+| 写入接入（HTTP 校验） | `synapse-web/.../events/timeline.rs:256`、`.../state/write.rs:64,168,281,356` | 见下方第 3、6 条 |
+| 清理侧联动 | `synapse-storage/src/retention.rs:294`、`room/lifecycle.rs:72`、`room/admin.rs:101` | 见下方第 5 条 |
+| 后台注册 | `src/server/startup_tasks.rs:280`、`src/server/mod.rs:153` | 与其它全局维护任务同一个 `run_global_maintenance` 开关 |
+| 集成测试 | `tests/integration/api_self_destruct_tests.rs` | 6 个用例 |
+
+**与计划不一致或需要说明的地方**：
+
+1. **服务层文件名为 `synapse-services/src/event/self_destruct.rs`**，不是计划 §5.1.8 写的 `self_destruct_service.rs`。仓库 `synapse-services/src/event/` 下既有模块（`redaction`、`relations`）都不带 `_service` 后缀，本文件跟随该目录既有命名。已更新 `synapse-services/src/event/mod.rs` 的 `pub mod` 与 re-export。
+
+2. **§5.1.3 的注释与 `is_done` 语义有一处计划自身的前后矛盾，已按"两支分离"实现**：§5.1.3 的说明文字写「探测到事件已不存在时置 `vanished_ts`、**标记 `is_done = TRUE`**」，但同节 schema 与 §5.1.5 的伪代码只写 `vanished_ts = now`。实现取后者并让两支都离开到期索引（索引谓词 `is_done = FALSE AND vanished_ts IS NULL`），这样「已抹除」与「按 §5.1.6 方案 A/B 收口」可以分别计数（`SweepReport.redacted` / `vanished`），也避免把 `is_done` 变成"两种完全不同的终态"共用的一个布尔。`event_self_destruct` 的 `last_error` 仍只由失败路径写入。
+
+3. **策略校验放在 HTTP 层、机制放在服务层**（计划 §5.1.4 只说"事件发送路径"）。`validate_content` 需要 `&SelfDestructConfig`，而 `MessagingService`/`RoomService` 的构造点分别是 13 处/8 处；把配置塞进服务层会把一个纯策略判断扩散成大面积构造改动。因此：`timeline.rs:256`（消息）、`state/write.rs:64,168,281,356`（三条状态写入入口）做「开关 / 上限 / state 禁用」的策略判断，服务层 `messages.rs:221` 只做**无策略**的解析 + 同事务登记。代价是：非 HTTP 的内部写事件路径不做策略校验——但这些路径本来也不会带 `m.self_destruct`（应用服务/AI 回复的 content 由服务端构造）。
+
+4. **`destroy_after_ms` 只做范围校验（1 ≤ n ≤ max），不改写 `expiry_ts`**。MSC2228 原文只给了字段形态、没有给出「`destroy_after_ms` 与 `expiry_ts` 同时存在时谁优先」的权威定义，而计划 §5.1.4 把 `expiry_ts` 定为必填。自行发明"以 `destroy_after_ms` 覆盖 `expiry_ts`"的语义会让本地行为与未来上游实现分叉，故按"声明即校验，`expiry_ts` 权威"实现，并在 `validate_content` 就地注释。单测 `destroy_after_ms_is_range_checked` 覆盖浮动/字符串/0/负数。
+
+5. **#20493 做了 A + B 两条防线**，且 A 覆盖三条删除路径：
+   - `retention.delete_local_messages_before` 改成 `DELETE … RETURNING event_id` + `mark_vanished_for_events`（`retention.rs:294`）；
+   - `delete_room`（`lifecycle.rs:72`）与 admin 空房清理（`admin.rs:101`）调 `mark_vanished_for_room`；
+   - sweeper（`self_destruct.rs:154`）对每条到期事件先 `is_live_event` 探测，为假则 `mark_vanished` —— 兜住"其它删除路径"（联邦拒绝、管理端单条删除等）。
+   `redact_event_content` 在事件不存在时返回 `Ok(())`（`synapse-storage/src/event/redaction.rs`），所以 **B 的探测不能省**：不探测就会把"事件早就没了"误记成"抹除成功"。
+
+6. **状态事件的四条写入入口全部守住**。routes 表里 `PUT /state/{eventType}`（空 state_key）与 `PUT /state/{eventType}/{stateKey}` 是两个独立 handler，`POST` 是第三个，`put_power_levels` 复用空 key 分支。只堵一个，客户端换个动词就能把房间状态写成到期自毁；`state_events_cannot_declare_self_destruct` 逐条断言三种入口都 403。
+
+7. **`timeline.rs` 的校验点放在 `ensure_message_write_access` 之后、`schedule_delayed_event_if_requested` 之前**：MSC4140 延迟投递会把事件暂存到 `scheduled_events` 再后台投递，若校验在其后，非法 `expiry_ts` 会先落进延迟表。
+
+8. **与本地 burn_after_read 的关系**：两套机制**完全并存**、互不读写对方的状态。§5.1.7 说「谁先到谁生效，实现上以更早的为准即可」——这一点由两个机制自身满足（自毁走 `event_self_destruct`，读后销毁走 `burn_after_read_pending`，任一方到达即 redact，另一方随后发现事件已抹除会各自收口），**不需要**跨表比较时间戳。刻意没有做「合并成一张表/一个执行器」，理由见 §5.1.1。
+
+9. **抹除方式复用既有唯一收口点 `redact_event_content(&event_id, &room_id, None)`**（`synapse-services/src/room/messaging/events/queries.rs:301` → `synapse-storage/src/event/redaction.rs:108`）：`content` 按房间版本规则裁剪、`is_redacted = TRUE`、`redacted_by = NULL`。**不产生 `m.room.redaction` 事件、不广播**——MSC2228 的自毁是服务端本地行为，不是用户发起的撤回。
+
+10. **门禁把三处写法钉死了**（不是设计选择，是既有棘轮）：①`run_sweeper` 用 `tokio::time::interval` 而不是「扫完 `sleep` 一轮」，否则 `check_sleep_ratchet.py` 的 PROD 桶 25 → 26 直接红 —— 顺带好处是周期不随一轮扫描耗时漂移；②新增 8 条静态查询必须同步 `docs/audit/SQLX_STATICIZATION_PLAN_2026-09-23.md` 的 `SQLX_CACHE_ENTRIES`（1451 → 1459，该块由 `check_plan_numbers_fresh.sh` 对照 `.sqlx` 实算条数）；③抹除/调度新增的 SQL 一律用 `query!`/`query_as!` 静态宏（`BASELINE_STATIC` 只许不降），测试内则故意用运行时 `sqlx::query` —— `cargo sqlx prepare` 不编译 test target，写成宏会让离线编译以"缓存缺失"报错。
+
+**变异自证**（都确认转红后还原）：
+
+| 变异 | 期望转红的用例 | 结果 |
+|---|---|---|
+| `sweep_due` 的 `Ok(true) => {}` 改成 `Ok(_) => {}`（不再区分"事件已不存在"） | `vanished_event_does_not_block_the_rest`（`(scanned,redacted,vanished)` 从 `(3,2,1)` 变 `(3,3,0)`） | 红 |
+| 删掉 `retention.rs:294` 的 `mark_vanished_for_events` | `retention_cleanup_marks_schedule_vanished`（`vanished_ts` 为空） | 红 |
+| 删掉 `state/write.rs:168`（带 state_key 的 PUT）的校验 | `state_events_cannot_declare_self_destruct`（`PUT with-key` 得 200） | 红 |
+| `timeline.rs` 把 `&ctx.config.self_destruct` 换成 `&Default::default()` | `disabled_server_rejects_self_destruct_instead_of_ignoring_it`（得 200） | 红 |
+
+**为满足文件行数棘轮做的压缩**：`messages.rs`（814 行即 HEAD 上限）、`retention.rs`（941）、`room/admin.rs`（975）都是"已封顶零增长"文件，新增逻辑靠压缩同文件既有注释（DB-03-a、D-103/D-100、`delete_local_messages_before` docstring）腾出空间，未删任何既有说明的事实内容。
+
+**验证命令**（本地无 `nextest` 时用 `cargo test`）：
+```bash
+TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh password)@localhost:5432/synapse_test" \
+  SQLX_OFFLINE=true cargo test --test integration --features="test-utils privacy-ext voice-extended voip-tracking beacons server-notifications" \
+  api_self_destruct_tests
+```
+
 ---
 
 ### IMP-02 · MSC4195 LiveKit 直连：完整实现方案
@@ -2448,6 +2511,91 @@ handler:
 
 - **可见性**：本地有 `can_view_profile_for_requester` 的语义（可能受 `require_auth_for_profile_requests` 影响），批量版必须与单用户版**完全一致**，否则会出现「单查看不到、批查能看到」的越权。**建议写一条对照测试**：对同一对 (requester, target)，断言单查与批查可见性一致。
 - 契约链 1 条新增也要走全链（不能只改 `assembly.rs`）。
+
+#### 实施记录（2026-12-13，P2）
+
+**落地范围**（1 个端点，真实现，非桩）
+
+- 开关：`synapse-common/src/config/experimental.rs:36-47` 新增 `msc4536_enabled`（默认 `false`，
+  `Default` 与默认值测试同步：`:298`、`:338-339`）。
+- 能力宣告：`synapse-services/src/capability_governance/capabilities.rs:237-241`
+  （`manifest_has_route` 与开关同时成立才 `true`）+ `versions.rs:71` 写入
+  `/versions`、`/capabilities` 的 `unstable_features`；`docs/sdk/discovery.md:61`、`:154`
+  两个快照块同步为 `false`。
+- handler：`synapse-web/src/routes/handlers/profile_query.rs`（327 行，含 9 个单测），
+  模块挂在 `handlers/mod.rs`，路由注册在 `assembly.rs:266-271`。
+- 集成测试：`tests/integration/api_profile_query_tests.rs`（309 行，6 个用例），
+  `tests/integration/mod.rs` 注册模块。
+
+**校验链与语义**（顺序即错误优先级）
+
+1. `ensure_enabled`（`profile_query.rs:45`）：开关关闭 → `404 M_UNRECOGNIZED`。
+2. 限流：复用 profile 写端点的 `rc_profile` 桶（`account_compat.rs` 的
+   `take_rc_profile_token` —— 可见性由 `pub(super)` 提升，避免另立一套配额）。
+3. `read_body`（`:60`）：`MAX_BODY_BYTES = 64 KiB`（`:40`），用 `+1` 字节探测真超限，
+   超限 → `413 M_TOO_LARGE`；`serde_json` 失败 → `400 M_NOT_JSON`；Content-Type 非 JSON
+   → `400 M_NOT_JSON`（允许 `application/json; charset=...`）。
+4. `parse_request`（`:84`）：缺 `users` → `M_MISSING_PARAM`；非对象 / `users` 非数组 /
+   空数组 / 超 `MAX_USERS=100`（`:34`）/ 元素非字符串 / id 形状非法 → `M_BAD_JSON`；
+   `fields` 缺省或 `null` → `None`，否则 `1..=MAX_FIELDS(30)`（`:36`）、每项
+   `1..=MAX_FIELD_BYTES(255)`（`:38`）；`users` 与 `fields` 均去重且保持首次出现顺序。
+5. `validate_user_id_entry`（`:134`）：`@localpart:server`，两者非空、总长 ≤ 255。
+6. `query_local_profiles`（`:169`）：按 `user_server_name`（`:163`，取**第一个** `:` 之后的
+   server，兼容 `host:port` 与 IPv6 字面量）过滤 `server == ctx.server_name`，远端直接省略，
+   **handler 内无任何联邦调用**；可见性走单查端点内部用的同一条
+   `can_view_profile_for_requester_batch`，单个 `get_profile` 失败只 `tracing::warn!` 后跳过。
+7. `project_profile`（`:149`）：只输出 `PUBLIC_PROFILE_FIELDS`（`:43`，`displayname` /
+   `avatar_url`），投影为空（无资料 / 全空串 / 只点了非公开字段）则整条用户省略，
+   绝不返回 `{}`。
+
+**偏差说明**（4 处，均刻意，且注释里写明）
+
+1. 配置键用 `experimental.msc4536_enabled`，不是计划里的 `enable_msc4536` —— 本段既有开关
+   全是 `mscXXXX_enabled`（`experimental.rs:43-46` 有说明）。
+2. 关闭时路由**仍静态注册**并返回 404，而不是"不注册"：路由表是编译期静态
+   `create_router`（`assembly.rs`），运行期开关只能"注册 + 显式 404"；与 MSC3720 等既有
+   开关一致，也让契约表/派生表不随配置漂移。
+3. `fields` 只支持公开字段白名单：MSC 里其它字段（如 `m.tz`）本地尚未建模，点名也不返回，
+   而不是返回空值。
+4. 风险项「单查/批查对照测试」以**结构性复用**替代：批查调用的
+   `can_view_profile_for_requester_batch` 正是单查 `can_view_profile_for_requester` 内部的
+   那个函数（`account_compat.rs:58-60` 是它的单元素包装），口径不可能分叉；行为侧由
+   `profile_query_omits_profiles_hidden_by_privacy_settings` 锁定。
+
+**契约链同步**（1 条新增路由的全链产物，均按 `gen_derived_routes.py` docstring 的顺序重生成）
+
+| 产物 | 变化 |
+|---|---|
+| `derived_route_table_always.inc.rs` | +1 行；派生表 1001 → **1002** 行，去重 999 → **1000** |
+| `tests/unit/fixtures/ledger_export/{default,worker,all}.json` | 各 +1 条（golden default 916 → **917**） |
+| `tests/unit/fixtures/ledger_export_sdk/{default,worker,all,manifest}.json` | 各 +1 条（sdk all 985 → **986**） |
+| `ROUTE_CONTRACT.md` | 总览 999/795/775 → **1000/796/776**；逐模块清单 +1；附录 B 与 E.12 同步 |
+| `API_COVERAGE_REPORT.md` | TOTALS / CLIENT / UPSTREAM_CLIENT 三个生成块（用户模块 23 → 24） |
+| `docs/openapi/route-table.json` / `route-table-sdk.json` | **917** / **986** 行 |
+| `docs/synapse-rust/ROUTE_HANDLERS.json` | +1 条（`post_profile_query`） |
+
+**验证**
+
+```bash
+cargo test -p synapse-web --lib profile_query                                    # 9/9
+cargo test -p synapse-services --features test-utils --lib capability_governance # 绿（含 msc4536 能力位）
+cargo run --bin synapse_ledger_export -- --profile={default,worker,all} ...      # 三档 fixture 重生成
+python3 scripts/contract/gen_derived_routes.py --check                           # 配对认证绿
+bash scripts/contract/check_route_contract.sh                                    # 除"相对 HEAD 漂移"外全绿
+env -u TEST_DB_TEMPLATE_SCHEMA -u TEST_ISOLATED_SCHEMAS TEST_DATABASE_URL=... \
+  cargo test --test integration --features="test-utils privacy-ext voice-extended voip-tracking beacons server-notifications" api_profile_query_tests  # 6/6
+```
+
+集成测试覆盖：默认关闭 404、缺 token 401、批量正查（`fields` 裁剪 + 未知用户/远端用户省略）、
+四类非法 body（`M_MISSING_PARAM` / `M_BAD_JSON` / `M_NOT_JSON` / `413`）+ 错误 Content-Type、
+隐私设置隐藏（他人不可见、本人可见）、guest token 可用。
+
+**变异自证**（两处都先红后绿，证明用例不是摆设）
+
+1. 把 `query_local_profiles` 的可见性判断恒真 → `profile_query_omits_profiles_hidden_by_privacy_settings`
+   立即红（`{"profiles":{"@pq_priv_alice…":{"displayname":"Alice Private"}}}` vs 期望 `{}`）。
+2. 把 `parse_request` 的 `fields` 强制置 `None` → `profile_query_returns_visible_local_profiles_and_omits_others`
+   红（只点 `displayname` 却多返回 `avatar_url`）。
 
 ---
 

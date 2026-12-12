@@ -24,6 +24,8 @@ pub mod reader;
 pub(crate) mod redaction;
 /// The `search` module.
 pub(crate) mod search;
+/// MSC2228（IMP-01）自毁事件的调度表存储。
+pub mod self_destruct;
 /// The `signature` module.
 pub(crate) mod signature;
 /// The `state` module.

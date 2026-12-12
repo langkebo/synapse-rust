@@ -97,6 +97,9 @@ impl RoomStorage {
                 }
             }
 
+            // IMP-01（MSC2228）：与 `delete_room` 同理，房间事件清完即收口自毁调度行（#20493）。
+            crate::event::self_destruct::mark_vanished_for_room(&mut tx, &empty_room_ids, now).await?;
+
             deleted_empty_rooms = sqlx::query!(r"DELETE FROM rooms WHERE room_id = ANY($1)", &empty_room_ids[..])
                 .execute(&mut *tx)
                 .await?
@@ -108,12 +111,9 @@ impl RoomStorage {
         results.insert("deleted_events_in_empty_rooms".to_string(), json!(deleted_events_in_empty_rooms));
         results.insert("deleted_empty_rooms".to_string(), json!(deleted_empty_rooms));
 
-        // D-103 / D-100：这里原有三步"孤儿清理"（events.room_id、room_memberships.room_id、
-        // room_state_events.room_id）。前两步**结构上不可能命中** —— `fk_events_room` 与
-        // `fk_room_memberships_room` 都是 `ON DELETE CASCADE` 外键（上一步删房间时已级联，
-        // 且孤儿行根本插不进去），属 D-95 同类的"不会失败的门禁"；第三步随
-        // `room_state_events` 表一起删除（D-100：该表全仓没有读者）。因此这里只保留
-        // 1a/1b 两步**真正有效**的清理（空房间及其事件），并同步从返回结果里去掉那三个恒为 0 的键。
+        // D-103 / D-100：原有三步"孤儿清理"已删除 —— 前两步被 `ON DELETE CASCADE`
+        // （`fk_events_room` / `fk_room_memberships_room`，删房间时已级联）结构上挡死，
+        // 第三步的 `room_state_events` 表全仓无读者、已随表删除。这里只留 1a/1b 有效清理。
 
         Ok(serde_json::Value::Object(results))
     }

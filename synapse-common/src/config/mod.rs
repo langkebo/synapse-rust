@@ -45,6 +45,8 @@ pub mod retention;
 pub mod search;
 /// Module `security`.
 pub mod security;
+/// Module `self_destruct`：MSC2228 自毁事件（IMP-01）的服务器侧上限。
+pub mod self_destruct;
 /// Module `server`.
 pub mod server;
 /// Module `sms`.
@@ -106,6 +108,8 @@ pub use retention::RetentionConfig;
 pub use search::{PostgresFtsConfig, PostgresFtsWeights, SearchConfig};
 /// Re-exported item.
 pub use security::{AdminRegistrationConfig, CorsConfig, SecurityConfig};
+/// Re-export of `self_destruct` config types.
+pub use self_destruct::SelfDestructConfig;
 /// Re-exported item.
 pub use server::ServerConfig;
 /// Re-exported item.
@@ -222,6 +226,10 @@ pub struct Config {
     #[serde(default)]
     /// `retention` field.
     pub retention: RetentionConfig,
+    /// MSC2228 self-destructing event policy (IMP-01).
+    #[serde(default)]
+    /// `self_destruct` field.
+    pub self_destruct: SelfDestructConfig,
     /// MSC4284 — Policy server configuration for room/user/content moderation.
     #[serde(default)]
     /// `policy_server` field.

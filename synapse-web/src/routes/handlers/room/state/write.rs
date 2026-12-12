@@ -58,6 +58,16 @@ pub(crate) async fn send_state_event(
 
     ensure_room_state_write_access(&ctx, &auth_user, &room_id, &final_event_type, state_key.as_deref(), &body).await?;
 
+    // IMP-01（MSC2228）：`m.self_destruct` 只适用于时间线事件。允许状态事件自带自毁，
+    // 等于让房间状态在到期时被静默抹掉（`m.room.power_levels` 之类会被清成 `{}`），
+    // 破坏状态解析 —— 所以在写入门禁之后、延迟投递分支之前直接 403。
+    synapse_services::event::self_destruct::validate_content(
+        &body,
+        Some(state_key.as_deref().unwrap_or("")),
+        now,
+        &ctx.config.self_destruct,
+    )?;
+
     // MSC4140: schedule as a delayed state event when the body carries a delay
     // hint, preserving the computed `state_key` for the dispatcher's state path.
     if let Some(response) = schedule_delayed_event_if_requested(
@@ -153,6 +163,9 @@ pub(crate) async fn put_state_event(
 
     let final_event_type = normalize_room_event_type(&event_type);
     ensure_room_state_write_access(&ctx, &auth_user, &room_id, &final_event_type, Some(&state_key), &body).await?;
+
+    // IMP-01（MSC2228）：状态事件不许带 `m.self_destruct`，理由见 [`send_state_event`]。
+    synapse_services::event::self_destruct::validate_content(&body, Some(&state_key), now, &ctx.config.self_destruct)?;
 
     if is_beacon_info_event(&final_event_type) && state_key != auth_user.user_id {
         return Err(ApiError::forbidden("beacon_info stateKey must match sender".to_string()));
@@ -263,6 +276,10 @@ pub(crate) async fn put_state_event_empty_key(
     let final_event_type = normalize_room_event_type(&event_type);
     ensure_room_state_write_access(&ctx, &auth_user, &room_id, &final_event_type, Some(""), &body).await?;
 
+    // IMP-01（MSC2228）：状态事件不许带 `m.self_destruct`，理由见 [`send_state_event`]。
+    // `put_power_levels` 也走这里，所以那条平台路由一并被覆盖。
+    synapse_services::event::self_destruct::validate_content(&body, Some(""), now, &ctx.config.self_destruct)?;
+
     // MSC4140: schedule as a delayed state event (empty `state_key`) when the
     // body carries a delay hint.
     if let Some(response) = schedule_delayed_event_if_requested(
@@ -333,6 +350,10 @@ pub(crate) async fn put_state_event_no_key(
 
     let final_event_type = normalize_room_event_type(&event_type);
     ensure_room_state_write_access(&ctx, &auth_user, &room_id, &final_event_type, Some(""), &body).await?;
+
+    // IMP-01（MSC2228）：状态事件不许带 `m.self_destruct`，理由见 [`send_state_event`]。
+    // `put_power_levels` 也走这里，所以那条平台路由一并被覆盖。
+    synapse_services::event::self_destruct::validate_content(&body, Some(""), now, &ctx.config.self_destruct)?;
 
     // MSC4140: schedule as a delayed state event (empty `state_key`) when the
     // body carries a delay hint.

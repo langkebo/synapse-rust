@@ -58,6 +58,7 @@
     "org.matrix.msc4354": true,
     "org.matrix.msc4445.initial_sync_timeline_topological_ordering": true,
     "org.matrix.msc4446": true,
+    "org.matrix.msc4536": false,
     "org.matrix.simplified_msc3575": true,
     "uk.half-shot.msc2666.query_mutual_rooms": true,
     "uk.tcpip.msc4133": true
@@ -150,6 +151,7 @@
     "org.matrix.msc4354": true,
     "org.matrix.msc4445.initial_sync_timeline_topological_ordering": true,
     "org.matrix.msc4446": true,
+    "org.matrix.msc4536": false,
     "org.matrix.simplified_msc3575": true,
     "uk.half-shot.msc2666.query_mutual_rooms": true,
     "uk.tcpip.msc4133": true

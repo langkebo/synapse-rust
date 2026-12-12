@@ -382,7 +382,11 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // `device_lists_changes` / `device_lists_stream` 补 `created_ts` 单列索引，对齐
 // `pruning.rs` 的 `created_ts < $1` 清理谓词）改动后 285095 字节 ⇒ 取新值
 // `09ea16c841abd6aa`。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "09ea16c841abd6aa";
+// ③ IMP-01（MSC2228 自毁事件）新增 `event_self_destruct` 表与
+//    `idx_event_self_destruct_due` 部分索引，基线 288541 → 290248 字节
+//    ⇒ 取新值 `7d460f9e32eb4d2c`。顺带修正：`3719a0892`（ERR-03）改基线后未同步本常量，
+//    该守卫自那次提交起一直为红（`HEAD` 实测 `619d61d9eb1842ec`），本次一并收口。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "7d460f9e32eb4d2c";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))

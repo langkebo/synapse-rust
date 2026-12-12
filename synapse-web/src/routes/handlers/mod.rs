@@ -19,6 +19,8 @@ pub mod extended_profile;
 pub mod health;
 /// The `presence` module.
 pub mod presence;
+/// MSC4536 批量 profile 查询。
+pub mod profile_query;
 /// The `room` module.
 pub mod room;
 /// MSC4195 LiveKit token 签发（`get_token`）。

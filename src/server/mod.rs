@@ -147,6 +147,12 @@ impl SynapseServer {
             self.spawn_background_scheduler_task(&shutdown_tx);
         }
 
+        // IMP-01（MSC2228）：自毁事件 sweeper。同属"全局维护"职责 —— 多实例部署时只让
+        // 主进程抹除，避免每个实例各自 redact 同一批事件。
+        if run_global_maintenance {
+            self.spawn_self_destruct_task(&shutdown_tx);
+        }
+
         // UG-11: upstream's `_user_parter_loop`. Deactivation enqueues an account
         // in `user_pending_deactivations` and returns; this task drains the queue
         // so a user in thousands of rooms cannot block the request. It runs in its

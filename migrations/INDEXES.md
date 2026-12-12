@@ -35,8 +35,8 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=374
-INDEXES_DOC_ROWS=140
+BASELINE_INDEXES=376
+INDEXES_DOC_ROWS=142
 
 <!-- doc-metrics:end -->
 
@@ -149,6 +149,8 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | rendezvous_session | idx_rendezvous_session_expires | expires_at | expires_at IS NOT NULL | 查找有过期时间的 Rendezvous 会话（原表名误写为 `rendezvous_sessions`，该表不存在） |
 | qr_login_transactions | idx_qr_login_transactions_expires | expires_at | expires_at IS NOT NULL | 查找有过期时间的二维码登录码（原表名误写为 `qr_login_codes`，该表不存在） |
 | rooms_summaries_mv | idx_rooms_summaries_mv_public_activity | is_public, joined_members DESC, last_activity_ts DESC | is_public = TRUE | 物化视图：公开房间排序 |
+| event_self_destruct | idx_event_self_destruct_due | expiry_ts | is_done = FALSE AND vanished_ts IS NULL | 取到期自毁事件（IMP-01 sweeper 热路径：`expiry_ts <= now AND next_retry_ts <= now ORDER BY expiry_ts, event_id LIMIT n`） |
+| event_self_destruct | idx_event_self_destruct_vanished | vanished_ts | is_done = FALSE AND vanished_ts IS NOT NULL | 列出"到期前就被 retention/purge 删掉"的自毁事件（#20493 现象，运维排查） |
 | ~~key_rotation_pending~~ | ~~idx_key_rotation_pending_unprocessed~~ | — | — | **不存在**：baseline 中无此索引，全部 Rust 源码里也无创建处；`key_rotation_pending` 只有 `key_rotation_pending_pkey(room_id, triggered_by_user_id)` 与 `idx_key_rotation_pending_room(room_id)` |
 
 ---

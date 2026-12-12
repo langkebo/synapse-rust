@@ -2197,7 +2197,13 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1451
+SQLX_CACHE_ENTRIES=1459
+<!-- 2026-12-12（IMP-01 阅后即焚落地）: SQLX_CACHE_ENTRIES 1451 → 1459（净 +8 = 增 8 / 改 1）。
+     新增 `synapse-storage/src/event/self_destruct.rs`（MSC2228 自毁物化表 `event_self_destruct`）
+     的 8 条 `query!`/`query_as!`：登记（`INSERT ... ON CONFLICT DO NOTHING`）、取到期批、置完成、
+     置「事件已先被删」、记失败退避、存活探测（`EXISTS`）、按房间置消失、按事件置消失。
+     `synapse-storage/src/retention.rs` 的批删改为 `DELETE ... RETURNING event_id`（同一条查询的
+     文本变化，条数不变但缓存键重命名），用于把被删事件的调度行一并标记为 vanished。 -->
 <!-- 2026-12-12（RED-04 批次 1 落地）: SQLX_CACHE_ENTRIES 1452 → 1451（净 −1 = 删 2 / 增 1）。
      `synapse-storage/src/sliding_sync/repository/room_materialization.rs`（`materialize_room_from_activity`）：
      把「bump 时间戳 `MAX(origin_server_ts)`」与「`rooms` 的 `name` / `avatar_url`」两条查询并入

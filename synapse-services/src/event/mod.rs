@@ -15,6 +15,11 @@
 pub use crate::event_broadcaster_trait::{BroadcastError, EventBroadcaster};
 pub use crate::event_notifier::{EventNotifier, EventNotifyKind, EventNotifyMessage};
 pub use crate::event_report_service::EventReportService;
+/// MSC2228（IMP-01）自毁事件：发送侧校验与到期抹除调度器。
+pub mod self_destruct;
+pub use self_destruct::{
+    parse_expiry, run_sweeper, sweep_due, validate_content, SelfDestructPlan, SweepReport, SELF_DESTRUCT_KEY,
+};
 
 // Event DTOs the HTTP layer needs. Re-exported through the service layer so
 // `src/web` depends on `synapse-services` instead of reaching into

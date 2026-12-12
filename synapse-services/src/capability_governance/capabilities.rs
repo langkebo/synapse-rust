@@ -228,6 +228,19 @@ impl CapabilityGovernance {
         )
     }
 
+    /// MSC4536 (profile query): declared only when the route is registered
+    /// **and** `experimental.msc4536_enabled` is on.
+    ///
+    /// 与 [`Self::msc3720_capability`] 同型：上游只按配置开关注册 servlet；
+    /// 本仓的路由表静态，必须再叠一条"路由真的在服务"的探针，避免宣告一个
+    /// 恒返回 `404 M_UNRECOGNIZED` 的能力。
+    pub(super) fn msc4536_capability(&self) -> CapabilityFlag {
+        CapabilityFlag::route_surface(
+            self.manifest_has_route("POST", "/_matrix/client/unstable/org.matrix.msc4536/profile/query")
+                && self.config.experimental.msc4536_enabled,
+        )
+    }
+
     pub(super) fn change_password_capability(&self) -> CapabilityFlag {
         CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v3/account/password"))
     }

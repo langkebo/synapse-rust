@@ -272,6 +272,17 @@ impl SynapseServer {
         });
     }
 
+    /// IMP-01（MSC2228）：到期自毁事件的抹除循环。
+    ///
+    /// 独立成 task 而不是并进 `spawn_background_scheduler_task`：自毁的间隔是秒级
+    /// （`self_destruct.sweep_interval_secs`，默认 5s），挤进分钟级的批量 tick 会让
+    /// "到期"退化成"最迟一分钟后"，客户端看到的销毁时刻就与它声明的 `expiry_ts` 不符。
+    pub(super) fn spawn_self_destruct_task(&self, shutdown_tx: &tokio::sync::broadcast::Sender<()>) {
+        let config = self.app_state.services.core.config.self_destruct.clone();
+        let messaging = self.app_state.services.rooms.room_service.messaging().clone();
+        tokio::spawn(synapse_services::event::self_destruct::run_sweeper(messaging, config, shutdown_tx.subscribe()));
+    }
+
     pub(super) fn spawn_pending_parting_task(&self, shutdown_tx: &tokio::sync::broadcast::Sender<()>) {
         let deactivation_service = self.app_state.services.account.account_deactivation_service.clone();
         let parting_notify = deactivation_service.pending_parting_notify();

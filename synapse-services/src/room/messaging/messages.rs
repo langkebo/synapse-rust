@@ -92,13 +92,10 @@ impl MessagingService {
         // DB-03-a: write the event and its relation (if any) in a single
         // transaction. Pre-fix, the two `create_*` calls were auto-committed
         // independently, so a relation write failure left an orphan event
-        // (only `tracing::warn`, no rollback). Now: both writes share a
-        // transaction so they either both succeed or both roll back.
-        //
+        // (only `tracing::warn`, no rollback). Now both share a transaction.
         // Trade-off: a relation-write failure (e.g. FK violation against a
-        // missing target event_id) now makes the entire message send fail
-        // rather than silently persisting an orphan event. The previous
-        // behavior masked structural problems as warnings.
+        // missing target event_id) now fails the whole send instead of
+        // persisting an orphan and masking the structural problem as a warning.
         let mut tx = self
             .event_writer
             .pool()
@@ -219,6 +216,9 @@ impl MessagingService {
                 return Ok(json!({ "event_id": winner }));
             }
         }
+
+        // IMP-01（MSC2228）：声明了自毁就在同一条事务里登记调度行（策略已在处理层校验过）。
+        crate::event::self_destruct::schedule_declared(&mut tx, &event.event_id, room_id, content, now).await?;
 
         tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit send_message transaction", e))?;
 

@@ -6453,3 +6453,39 @@ CREATE TABLE IF NOT EXISTS federation_outbound_retries (
 -- 取到期行是唯一热路径（`WHERE next_retry_ts <= now ORDER BY next_retry_ts LIMIT n`）。
 CREATE INDEX IF NOT EXISTS idx_federation_outbound_retries_due
     ON federation_outbound_retries (next_retry_ts);
+
+-- IMP-01（MSC2228）: 自毁事件调度表。
+--
+-- 事件内容里的 `m.self_destruct.expiry_ts` 只是**声明**；真正"到期后消失"要靠这一行：
+-- 发送路径在同一条事务里写入 `(event_id, room_id, expiry_ts)`，后台 sweeper 扫描到期行、
+-- 把事件内容抹成 `{}`（`events.is_redacted = TRUE`），再置 `is_done = TRUE`。
+--
+-- 为什么不直接从 `events.content` 里算到期时间：那需要 `content->'m.self_destruct'`
+-- 的全表扫描，而 sweeper 每几秒就要跑一次。这张表把"待办"物化出来，热路径只走
+-- `expiry_ts <= now` 的部分索引。
+--
+-- 状态机的三种终态（部分索引保证只扫未终结的行）：
+--   * `is_done = TRUE`            —— 已成功抹除；
+--   * `vanished_ts IS NOT NULL`   —— 事件行已不存在（保留期清理 / 房间 purge 先删了它）；
+--   * `retry_count >= max_retry`  —— 死信，保留 `last_error` 供运维排查，不再重试。
+-- `next_retry_ts` 是失败退避时刻（成功/从未失败恒为 0），所以到期条件为
+-- `expiry_ts <= now AND next_retry_ts <= now AND is_done = FALSE AND vanished_ts IS NULL`。
+CREATE TABLE IF NOT EXISTS event_self_destruct (
+    event_id        TEXT PRIMARY KEY,
+    room_id         TEXT NOT NULL,
+    expiry_ts       BIGINT NOT NULL,
+    created_ts      BIGINT NOT NULL,
+    is_done         BOOLEAN NOT NULL DEFAULT FALSE,
+    vanished_ts     BIGINT,
+    retry_count     INTEGER NOT NULL DEFAULT 0,
+    next_retry_ts   BIGINT NOT NULL DEFAULT 0,
+    last_error      TEXT
+);
+-- 取到期行是唯一热路径（`WHERE expiry_ts <= now ... ORDER BY expiry_ts, event_id LIMIT n`）。
+CREATE INDEX IF NOT EXISTS idx_event_self_destruct_due
+    ON event_self_destruct (expiry_ts)
+    WHERE is_done = FALSE AND vanished_ts IS NULL;
+-- 运维视角：到期前就被 retention/purge 删掉的事件（#20493 的现象），与"已抹除"区分开。
+CREATE INDEX IF NOT EXISTS idx_event_self_destruct_vanished
+    ON event_self_destruct (vanished_ts)
+    WHERE is_done = FALSE AND vanished_ts IS NOT NULL;

@@ -295,7 +295,7 @@ async fn take_rc_profile_for_caller(
 }
 
 /// Direct token-bucket take for authenticated callers (write endpoints).
-async fn take_rc_profile_token(
+pub(super) async fn take_rc_profile_token(
     cache: &synapse_cache::CacheManager,
     user_id: &str,
     rule: &synapse_common::rate_limit_config::RateLimitRule,

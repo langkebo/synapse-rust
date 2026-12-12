@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE event_self_destruct\n        SET is_done = TRUE, last_error = NULL\n        WHERE event_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b3b0283f8903abfcfb91f9d8e86655176a165d73494eb3eb7e03db36ba3f93d"
+}

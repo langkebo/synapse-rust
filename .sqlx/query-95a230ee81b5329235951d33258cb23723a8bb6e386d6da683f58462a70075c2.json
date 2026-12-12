@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE event_self_destruct\n        SET vanished_ts = $2\n        WHERE event_id = $1 AND is_done = FALSE AND vanished_ts IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "95a230ee81b5329235951d33258cb23723a8bb6e386d6da683f58462a70075c2"
+}
