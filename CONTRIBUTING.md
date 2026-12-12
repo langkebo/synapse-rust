@@ -119,11 +119,11 @@ python3 scripts/ci/check_root_canonical_ledger.py
 - [ ] `cargo clippy --all-features --locked -- -D warnings` passes
 - [ ] `cargo test --lib` passes (0 failures)
 - [ ] `cargo test --test unit` passes
-- [ ] No new `unwrap()` in production code (use `?` or `unwrap_or_default()`)
+- [ ] No new `unwrap()` / `expect()` / `panic!()` in production code (propagate with `?`; list the handler in `ApiErrorKind` — `unwrap_or_default()` 会静默吞错，同样不允许)
 - [ ] No new `todo!()` or `unimplemented!()`
 - [ ] SQL queries use parameterized bindings (no `format!` with SQL)
 - [ ] New routes have entries in `route_ledger.rs`
-- [ ] New migrations follow `YYYYMMDDHHMMSS_description.sql` naming
+- [ ] Schema changes are appended in-place to the single baseline (`migrations/00000000_unified_schema_v12.sql`, add-only) — 不新建 `YYYYMMDDHHMMSS_*.sql`
 - [ ] `.sqlx/` cache is updated if SQL queries changed
 - [ ] Documentation links are valid (CI: lychee step in `.github/workflows/docs-quality-gate.yml`)
 

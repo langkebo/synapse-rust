@@ -126,6 +126,51 @@ start the stack **by these service names**) and `docker/deploy/docker-compose.ym
    `git diff --cached --stat` 复核；提交后 `git status --short` 确认没有把别人的在途
    改动带走；需要并行时用 `git worktree` 开独立目录。
 
+10. **先删后加：新代码必须证明自己必要。** 未发布项目没有"以后会用到"的位置——
+    任何新表、新列、新配置、新路由、新 crate、新后台任务、新 `pub` 项，都必须在
+    PR 里回答五问（上游依据 / 现有能力 / 调用方 / 维护成本 / 验收断言，见
+    `.trae/rules/project_rules.md` §19.1）。答不上来的一律不写；决定不做的按
+    by-design 登记进台账（`docs/synapse-rust/ROUTE_CONTRACT.md`、
+    `docs/synapse-rust/MSC_SEMANTICS.md` 或 living audit），**MUST NOT** 只在
+    issue 里留一句"暂不支持"。
+    **反例**：`synapse-storage/src/search_index.rs` 与 `search_index` 表在被删除前
+    已无调用方，最终先删模块（D-27）、再 DROP 表（D-39）——"先建了再说"的代价是
+    两次迁移加一轮清理。
+
+11. **最小可行实现：第二次出现再抽象。** 一个实现不配 trait，一个调用者不配抽象层，
+    没有第二种形态不配枚举，没有第二处复用不配 helper。Rule of Three：第三份复制
+    出现时才提取，且提取前先用 `check_duplication_ratchet.py` 确认是"语义相同"而
+    不是"长得像"。**MUST NOT** 预留 hook / 插件 / 事件总线 / 空 impl：抽象会固化一个
+    还没被验证的假设。同理**MUST NOT** 用 feature 表达运行时开关（feature 只做模块
+    裁剪），也**MUST NOT** 在没有 `EXPLAIN` 或 bench 数据时做"性能优化"。
+
+12. **技术债只能以「棘轮 + 台账 + 期限」存在。** 修不完的问题写进基线（只降）并登记
+    在 `docs/quality/BASELINE_INVENTORY.md`，或进 living audit 带 P 级与关闭判据；
+    **MUST NOT** 用 `TODO` / `FIXME` / PR 评论当台账——它们不会变红、不会被检索，
+    下一轮 agent 会把它们当成"已批准的设计"。基线报"变好也红"是设计而非 bug：
+    赢一次就必须收紧一次（铁律 8 的推论）。
+
+## 架构防腐红线与清理节律
+
+判据命令、阈值、批次清单在 `.trae/rules/project_rules.md` §18–§20；基线清单的唯一
+事实源是 `docs/quality/BASELINE_INVENTORY.md`。本节只保留「为什么」与「什么时候必须
+停下来清理」。
+
+| 腐化形态 | 早期信号 | 必须停下来清理的时点 |
+|---|---|---|
+| 体量失控 | 单文件接近 600 行、单函数 > 80 行 | 破 600 行即冻结该文件新增 |
+| 双实现 | 同一职责出现第二份"更干净的" | 立刻删旧，不许并存 |
+| 抽象投机 | 单实现 trait、单调用者 helper | 第二次真实出现前一律内联 |
+| 死资产 | 零引用 `pub`、注释掉的声明、没接线的配置 | 每个里程碑收口清一批（只删不加） |
+| 假绿 | 门禁长期全绿、测试自造数据 | 用故意违规证明门禁能红（铁律 8） |
+| 口径分裂 | 同一数字两处不同、文档与脚本冲突 | 同一次提交里统一到权威源 |
+
+节律（MUST）：
+
+- 每个里程碑收口：跑 `bash scripts/quality/preflight.sh`，并至少关闭一条 P2 台账条目。
+- 每个版本 tag 前：按 `.trae/rules/project_rules.md` §18.5 清单走一遍清理批次。
+- 冻结项连续两个里程碑未动 → 升级 P1 并开专属批次（不允许"永远 P3"）。
+
 ## SQLx 静态化规则（改任何 SQL / 查询前必读）
 
 **为什么有这一节**：2026-09-23–25 的静态化战役把 `dynamic_production` 从 1532 降到 **5xx**、

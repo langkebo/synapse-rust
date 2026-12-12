@@ -248,6 +248,7 @@ dags
 dalek
 dashmap
 dbacp
+dco
 dcs
 ddl
 deadpool
@@ -507,6 +508,7 @@ jeprof
 jhcg
 jit
 jitsi
+jitter
 johennes
 joinhandle
 joinhandles
@@ -863,6 +865,7 @@ routeentry
 routeledger
 routemodule
 routetree
+rpc
 rpo
 rsa
 rsync
