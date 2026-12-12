@@ -1,4 +1,4 @@
-use crate::common::error::ApiError;
+use synapse_common::error::ApiError;
 
 use super::service::RoomStateService;
 
@@ -67,7 +67,7 @@ impl RoomStateService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::error::ApiError;
+    use synapse_common::error::ApiError;
 
     #[test]
     fn test_tags_error_not_found_maps_to_404() {

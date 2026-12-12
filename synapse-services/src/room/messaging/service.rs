@@ -3,9 +3,9 @@
 //!
 //! Extracted from RoomService as part of the domain split plan (Task 2).
 
-use crate::common::error::ApiResult;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
+use synapse_common::error::ApiResult;
 use synapse_storage::event::{EventReader, EventWriter, RoomEvent};
 use synapse_storage::membership::MemberStoreApi;
 use synapse_storage::relations::RelationsStoreApi;

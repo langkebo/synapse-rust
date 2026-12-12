@@ -1,8 +1,8 @@
 use super::types::*;
 use super::SyncService;
-use crate::*;
 use serde_json::{Map, Value};
 use synapse_common::*;
+use synapse_storage::event::RoomEvent;
 use synapse_storage::EventQueryFilter;
 
 impl SyncService {

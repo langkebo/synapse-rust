@@ -94,7 +94,6 @@
 800 synapse-services/src/room/lifecycle/create.rs
 794 synapse-common/src/validation.rs
 789 synapse-e2ee/src/key_rotation/service.rs
-781 synapse-services/src/container.rs
 772 synapse-common/src/redaction.rs
 768 synapse-federation/src/event_auth/rules.rs
 756 synapse-services/src/sync_service/data_fetch.rs

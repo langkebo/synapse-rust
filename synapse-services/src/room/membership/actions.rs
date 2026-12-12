@@ -1,8 +1,8 @@
 //! Room membership actions: join, leave, forget.
 
-use crate::common::error::{ApiError, ApiErrorKind, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiErrorKind, ApiResult};
 use synapse_common::{generate_event_id, is_legal, JoinRule, Membership, TransitionCtx};
 use synapse_storage::CreateEventParams;
 

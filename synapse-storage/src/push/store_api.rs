@@ -1,5 +1,5 @@
 //! `PushStoreApi` trait impl for [`PushStorage`] (extracted from `push/mod.rs` for the
-//! file-size ratchet).
+//! file-size ratchet), plus the ERR-03 投递失败重试队列的读写。
 
 use super::*;
 use async_trait::async_trait;
@@ -151,5 +151,112 @@ impl PushStoreApi for PushStorage {
 
     async fn ack_notification(&self, id: i64, user_id: &str, now: i64) -> Result<Option<i64>, sqlx::Error> {
         self.ack_notification(id, user_id, now).await
+    }
+}
+
+// ── ERR-03：HTTP pusher 投递失败的持久化重试队列 ──────────────────────────
+//
+// `HttpPusher::deliver_event` 是 best-effort 的：事件已落库，投递失败只记 warn。
+// 问题是 pusher 的 `data.url` 由客户端登记，对端重启、瞬时 5xx、网关抖动都在
+// 正常运维范围内 —— 只记日志意味着这些窗口里的通知**永久丢失**。
+//
+// 这里只负责队列表的读写，策略（退避序列、重试上限、实际重投）在
+// `synapse_services::push::retry_worker`。认领语义是 `DELETE ... RETURNING`
+// 一条语句完成「取走并删除」：删除本身排他，多实例并发下同一行只会被一个实例
+// 拿到，因此不需要 `FOR UPDATE SKIP LOCKED` + 独立事务。
+
+/// 一条待重投的 HTTP pusher 通知（`push_delivery_retries` 行）。
+#[derive(Debug, Clone)]
+pub struct PushDeliveryRetry {
+    /// 行 id（仅用于日志）。
+    pub id: i64,
+    /// pusher 所属用户。
+    pub user_id: String,
+    /// pusher 的 `device_id`。
+    pub device_id: String,
+    /// 客户端登记的 `data.url`。
+    pub url: String,
+    /// 首次投递时的通知整包（重投必须补发同一条，不能按事件重新构造）。
+    pub payload: Value,
+    /// 已失败次数（首次失败为 0，重投后再失败则 +1）。
+    pub retry_count: i32,
+    /// 首次入队时间。
+    pub created_ts: i64,
+}
+
+/// 新入队的重投项。
+#[derive(Debug, Clone)]
+pub struct NewPushDeliveryRetry<'a> {
+    /// pusher 所属用户。
+    pub user_id: &'a str,
+    /// pusher 的 `device_id`。
+    pub device_id: &'a str,
+    /// 客户端登记的 `data.url`。
+    pub url: &'a str,
+    /// 通知整包。
+    pub payload: &'a Value,
+    /// 已失败次数。
+    pub retry_count: i32,
+    /// 下次可重投的时间（毫秒时间戳）。
+    pub next_retry_ts: i64,
+    /// 最近一次失败原因。
+    pub last_error: Option<&'a str>,
+}
+
+impl PushStorage {
+    /// 入队一条待重投通知。
+    pub async fn enqueue_push_delivery_retry(&self, entry: &NewPushDeliveryRetry<'_>) -> Result<(), sqlx::Error> {
+        let now = synapse_common::current_timestamp_millis();
+        sqlx::query!(
+            r"
+            INSERT INTO push_delivery_retries (
+                user_id, device_id, url, payload, retry_count, next_retry_ts, last_error, created_ts
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ",
+            entry.user_id,
+            entry.device_id,
+            entry.url,
+            entry.payload,
+            entry.retry_count,
+            entry.next_retry_ts,
+            entry.last_error,
+            now
+        )
+        .execute(&*self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// 认领至多 `limit` 条到期行：取走即删除，返回给调用方重投。
+    ///
+    /// 崩溃语义：进程在「认领」与「重投」之间退出会丢这一条 —— 通知是 best-effort，
+    /// 用一次额外事务换 at-least-once 不划算；反过来，先重投后删会让多实例重复投递。
+    pub async fn claim_due_push_delivery_retries(
+        &self,
+        limit: i64,
+        now: i64,
+    ) -> Result<Vec<PushDeliveryRetry>, sqlx::Error> {
+        let rows = sqlx::query_as!(
+            PushDeliveryRetry,
+            r"
+            DELETE FROM push_delivery_retries
+            WHERE id IN (
+                SELECT id
+                FROM push_delivery_retries
+                WHERE next_retry_ts <= $1
+                ORDER BY next_retry_ts, id
+                LIMIT $2
+            )
+            RETURNING id, user_id, device_id, url, payload, retry_count, created_ts
+            ",
+            now,
+            limit
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        Ok(rows)
     }
 }

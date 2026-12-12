@@ -1,7 +1,7 @@
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::messaging::error::RoomMessagingError;
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
 use serde_json::json;
+use synapse_common::error::{ApiError, ApiResult};
 
 use crate::room::messaging::service::MessagingService;
 

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO federation_outbound_retries (event_id, room_id, retry_count, next_retry_ts, last_error, created_ts)\n            VALUES ($1, $2, 0, $3, $4, $5)\n            ON CONFLICT ON CONSTRAINT federation_outbound_retries_event_id_key\n            DO UPDATE SET next_retry_ts = EXCLUDED.next_retry_ts, last_error = EXCLUDED.last_error\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5eb60eab78cd90ac6131fae7a3c4177186884493b9a2d0b598d694ba864ed2dc"
+}

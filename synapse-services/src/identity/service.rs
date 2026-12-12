@@ -1,8 +1,8 @@
 use super::models::*;
 use super::storage::IdentityStorage;
-use crate::ApiResult;
 use reqwest::Client;
 use synapse_common::error::ApiError;
+use synapse_common::ApiResult;
 
 /// The `IdentityService` struct.
 pub struct IdentityService {

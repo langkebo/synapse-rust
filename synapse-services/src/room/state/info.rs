@@ -1,9 +1,9 @@
 //! Room info queries and basic metadata helpers.
 
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::state::error::RoomStateError;
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_storage::{Room, RoomSearchCursor, RoomSearchOrder};
 
 use super::service::RoomStateService;

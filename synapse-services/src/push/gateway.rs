@@ -175,7 +175,11 @@ fn is_blocked_ip(ip: &IpAddr, blacklist: &[String]) -> bool {
 }
 
 /// The `PushNotification` struct.
-#[derive(Debug, Clone, Serialize)]
+///
+/// `Deserialize` 不是给网关响应用的：ERR-03 的失败重投把整包写进
+/// `push_delivery_retries.payload`，重投时按原样取回（见
+/// `HttpPusher::retry_due_deliveries`），所以「发出去的形状」必须能反向读回。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushNotification {
     /// The `notification` field.
     pub notification: NotificationContent,
@@ -185,7 +189,7 @@ pub struct PushNotification {
 }
 
 /// The `NotificationContent` struct.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationContent {
     /// The `event_id` field.
     pub event_id: String,
@@ -213,7 +217,7 @@ pub struct NotificationContent {
 }
 
 /// The `NotificationCounts` struct.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationCounts {
     /// The `missed_calls` field.
     pub missed_calls: u32,
@@ -223,7 +227,7 @@ pub struct NotificationCounts {
 }
 
 /// The `PushDevice` struct.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushDevice {
     /// The `app_id` field.
     pub app_id: String,
@@ -241,7 +245,7 @@ pub struct PushDevice {
 }
 
 /// The `PushDeviceContent` struct.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushDeviceContent {
     /// The `app_id` field.
     pub app_id: String,

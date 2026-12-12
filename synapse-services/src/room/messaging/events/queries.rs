@@ -1,7 +1,7 @@
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::messaging::error::RoomMessagingError;
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_storage::CreateEventParams;
 
 use crate::room::messaging::service::MessagingService;

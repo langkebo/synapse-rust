@@ -4,6 +4,7 @@ use std::sync::Arc;
 mod notifications;
 mod push_rules;
 mod pushers;
+mod retries;
 
 /// 每个测试一个从迁移 baseline 克隆出来的独立 schema（返回 guard 与 pool）。
 ///

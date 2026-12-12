@@ -1,10 +1,10 @@
 use super::types::*;
 use super::SyncService;
-use crate::map_internal;
-use crate::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+use synapse_common::map_internal;
 use synapse_common::*;
+use synapse_storage::event::RoomEvent;
 use synapse_storage::event::SinceFilter;
 use tokio::sync::Notify;
 

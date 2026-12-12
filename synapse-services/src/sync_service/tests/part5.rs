@@ -1,4 +1,5 @@
 use super::*;
+use synapse_storage::EventReader;
 
 #[test]
 fn test_event_since_ts_none_token_returns_zero() {

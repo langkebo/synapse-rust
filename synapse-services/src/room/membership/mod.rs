@@ -23,10 +23,10 @@ pub mod restricted_join;
 pub mod service;
 pub use error::MembershipError;
 
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
-use crate::*;
 use serde_json::json;
+use synapse_common::error::{ApiError, ApiResult};
+use synapse_storage::membership::RoomMember;
 
 use moderation::{ModerationAction, ModerationTransition};
 use service::MembershipService;
@@ -155,7 +155,7 @@ impl MembershipService {
     }
 
     /// See [`get_joined_members_with_profiles`].
-    pub async fn get_joined_members_with_profiles(&self, room_id: &str) -> ApiResult<Vec<storage::RoomMember>> {
+    pub async fn get_joined_members_with_profiles(&self, room_id: &str) -> ApiResult<Vec<RoomMember>> {
         self.member_storage
             .get_joined_members(room_id)
             .await
@@ -163,7 +163,7 @@ impl MembershipService {
     }
 
     /// See [`get_membership_history`].
-    pub async fn get_membership_history(&self, room_id: &str, limit: i64) -> ApiResult<Vec<storage::RoomMember>> {
+    pub async fn get_membership_history(&self, room_id: &str, limit: i64) -> ApiResult<Vec<RoomMember>> {
         self.member_storage
             .get_membership_history(room_id, limit)
             .await
@@ -171,11 +171,7 @@ impl MembershipService {
     }
 
     /// See [`get_room_members_by_membership`].
-    pub async fn get_room_members_by_membership(
-        &self,
-        room_id: &str,
-        membership: &str,
-    ) -> ApiResult<Vec<storage::RoomMember>> {
+    pub async fn get_room_members_by_membership(&self, room_id: &str, membership: &str) -> ApiResult<Vec<RoomMember>> {
         self.member_storage
             .get_room_members(room_id, membership)
             .await
@@ -188,7 +184,7 @@ impl MembershipService {
         &self,
         room_ids: &[String],
         membership: &str,
-    ) -> ApiResult<std::collections::HashMap<String, Vec<storage::RoomMember>>> {
+    ) -> ApiResult<std::collections::HashMap<String, Vec<RoomMember>>> {
         self.member_storage
             .get_members_batch(room_ids, membership)
             .await
@@ -238,7 +234,7 @@ impl MembershipService {
     }
 
     /// See [`get_room_member_record`].
-    pub async fn get_room_member_record(&self, room_id: &str, user_id: &str) -> ApiResult<Option<storage::RoomMember>> {
+    pub async fn get_room_member_record(&self, room_id: &str, user_id: &str) -> ApiResult<Option<RoomMember>> {
         self.member_storage
             .get_room_member(room_id, user_id)
             .await
@@ -260,7 +256,7 @@ impl MembershipService {
         membership: &str,
         limit: i64,
         from: Option<&str>,
-    ) -> Result<Vec<storage::RoomMember>, MembershipError> {
+    ) -> Result<Vec<RoomMember>, MembershipError> {
         self.member_storage
             .get_room_members_paginated(room_id, membership, limit, from)
             .await
@@ -385,7 +381,7 @@ impl MembershipService {
         display_name: Option<&str>,
         join_reason: Option<&str>,
         tx: Option<&mut sqlx::Transaction<'_, sqlx::Postgres>>,
-    ) -> ApiResult<storage::RoomMember> {
+    ) -> ApiResult<RoomMember> {
         // P0-2 / DB-06: when the caller does not supply a transaction, we
         // open one ourselves so that the room_memberships write (member_storage)
         // and the room_summary_members write (room_summary_service) commit or
@@ -421,7 +417,7 @@ impl MembershipService {
             // We own this transaction. Write the summary in the same tx so a
             // failure rolls back the room_memberships insert too. This is the
             // DB-06 / P0-2 fix.
-            let request = storage::room_summary::CreateSummaryMemberRequest {
+            let request = synapse_storage::room_summary::CreateSummaryMemberRequest {
                 room_id: room_id.to_string(),
                 user_id: user_id.to_string(),
                 display_name: display_name.map(|value| value.to_string()),
@@ -446,7 +442,7 @@ impl MembershipService {
             // behavior. This path only happens in test setups that bypass
             // wiring. The summary write failure is logged but does not fail
             // the call.
-            let request = storage::room_summary::CreateSummaryMemberRequest {
+            let request = synapse_storage::room_summary::CreateSummaryMemberRequest {
                 room_id: room_id.to_string(),
                 user_id: user_id.to_string(),
                 display_name: display_name.map(|value| value.to_string()),

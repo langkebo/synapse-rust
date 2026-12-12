@@ -215,7 +215,7 @@ fn test_sso_providers_includes_oidc_when_enabled() {
     let mut config2 = Config::default();
     config2.builtin_oidc.enabled = true;
     config2.builtin_oidc.issuer = "https://hs.example.com".to_string();
-    config2.builtin_oidc.users.push(crate::config::BuiltinOidcUser {
+    config2.builtin_oidc.users.push(synapse_common::config::BuiltinOidcUser {
         id: "@alice:example.com".to_string(),
         username: "alice".to_string(),
         password: Some("password".to_string()),

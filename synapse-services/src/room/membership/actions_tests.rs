@@ -2,8 +2,8 @@
 //!
 //! 仍是 `actions` 的子模块，`use super::*` 语义不变。
 
-use crate::common::error::ApiError;
 use std::sync::Arc;
+use synapse_common::error::ApiError;
 
 use synapse_cache::{CacheConfig, CacheManager};
 use synapse_e2ee::test_mocks::InMemoryKeyRotationStorage;

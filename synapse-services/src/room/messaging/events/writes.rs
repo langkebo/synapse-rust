@@ -1,5 +1,5 @@
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_storage::CreateEventParams;
 
 use super::*;

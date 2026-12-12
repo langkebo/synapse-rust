@@ -35,7 +35,7 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=372
+BASELINE_INDEXES=374
 INDEXES_DOC_ROWS=140
 
 <!-- doc-metrics:end -->

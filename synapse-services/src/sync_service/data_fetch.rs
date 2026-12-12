@@ -1,10 +1,10 @@
 use super::types::*;
 use super::SyncService;
-use crate::map_internal;
 use crate::room::messaging::history_visibility::HistoryCut;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
+use synapse_common::map_internal;
 use synapse_common::*;
 use synapse_storage::event::SinceFilter;
 

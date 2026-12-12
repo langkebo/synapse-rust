@@ -1,6 +1,5 @@
 use super::RoomSummaryService;
 use crate::auth::RoomAuth;
-use crate::common::error::{ApiError, ApiResult};
 use crate::policy_service::PolicyService;
 use futures::stream;
 use futures::StreamExt;
@@ -10,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::generate_event_id;
 use synapse_common::task_queue::RedisTaskQueue;
 use synapse_common::validation::Validator;

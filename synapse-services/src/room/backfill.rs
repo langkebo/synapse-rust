@@ -26,7 +26,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use synapse_common::current_timestamp_millis;
 
-use crate::common::error::{ApiError, ApiResult};
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_federation::client_api::FederationClientApi;
 use synapse_federation::signing::{check_pdu_size_limits, verify_event_content_hash, verify_pdu_signature_with_client};
 use synapse_storage::CreateEventParams;

@@ -1,7 +1,7 @@
 //! Room alias and directory operations.
 
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::MatrixErrorCode;
 
 use super::super::utils::validate_room_alias_input;

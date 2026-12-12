@@ -6396,3 +6396,60 @@ CREATE INDEX IF NOT EXISTS idx_burn_redaction_jobs_due
 -- （或更早的时间步）无法二次通过 —— 这是 TOTP 重放保护，不影响 `_ts`/`_at` 命名规范。
 ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_totp_secret TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_totp_last_used_step BIGINT;
+
+-- ERR-03: HTTP pusher 投递失败的持久化重试队列。
+--
+-- 背景：`HttpPusher::deliver_event` 此前在 `send_notification` 失败时只记一条
+-- warn —— pusher 的 `data.url` 由客户端登记，对端重启/瞬时 5xx/网关抖动的窗口里
+-- 事件被**永久丢弃**，客户端不会再去拉 `/notifications` 之前就以为丢了通知。
+-- 事件本身已落库（投递在提交之后），所以这里只需要补一条"可重放"的待办：
+-- 失败时把 `url + payload` 落库，后台任务按退避序列重投，成功即删行。
+--
+-- 为什么存 `payload` 整包而不是 `event_id`：重投发生在数分钟后，届时房间状态
+-- （成员、未读数）已变，按 id 重新构造会发出与首次不同的通知；存整包才能保证
+-- "补发的是同一条通知"。上限由 `retry_count` 控制（默认 3 次，见
+-- `PushGatewayConfig::max_retries`），超限即丢弃并记 warn，避免失联 URL 永久占表。
+CREATE TABLE IF NOT EXISTS push_delivery_retries (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    device_id     TEXT NOT NULL,
+    url           TEXT NOT NULL,
+    payload       JSONB NOT NULL,
+    retry_count   INT NOT NULL DEFAULT 0,
+    next_retry_ts BIGINT NOT NULL,
+    last_error    TEXT,
+    created_ts    BIGINT NOT NULL
+);
+-- 取到期行是唯一热路径（`WHERE next_retry_ts <= now ORDER BY next_retry_ts LIMIT n`）。
+CREATE INDEX IF NOT EXISTS idx_push_delivery_retries_due
+    ON push_delivery_retries (next_retry_ts);
+
+-- ERR-03（批次 A）: 本地事件在**签名之前**失败时的持久化补偿队列。
+--
+-- 与 `federation_queue` 的分工：那张表存的是**已签名的出站事务**（按 destination 重投，
+-- 重投即重发同一份签名 JSON，避免重签）。但 `sign_and_broadcast_event` 的失败发生在
+-- "拿到 PDU 之前"——签名密钥读取报错、成员列表查询报错等瞬时故障会让事件根本到不了
+-- 那一层，此前只记一条 warn 就永久丢弃：本地可见、所有远端不可见，而远端也不会主动
+-- 来补（它连这个事件的存在都不知道）。
+--
+-- 因此这张表的**重试单元是事件，不是事务**：worker 按 `event_id` 重读事件行与图元数据
+-- 后**重新签名再广播**，而不是重放缓存下来的签名包。唯一键 `event_id` 让同一事件的
+-- 多次失败收敛为一行（`ON CONFLICT` 只刷新 `next_retry_ts` / `last_error`，
+-- 保留已有的 `retry_count`），避免故障窗口里堆积重复行。
+--
+-- 生命周期：成功即删除；`sign_and_broadcast_event` 的确定性跳过（图元数据缺失等）
+-- 同样删除——重投不会改变结果，留着只会空转。上限由 worker 的
+-- `FEDERATION_OUTBOUND_MAX_RETRIES` 控制，超限删除并记 warn。
+CREATE TABLE IF NOT EXISTS federation_outbound_retries (
+    id            BIGSERIAL PRIMARY KEY,
+    event_id      TEXT NOT NULL,
+    room_id       TEXT NOT NULL,
+    retry_count   INT NOT NULL DEFAULT 0,
+    next_retry_ts BIGINT NOT NULL,
+    last_error    TEXT,
+    created_ts    BIGINT NOT NULL,
+    CONSTRAINT federation_outbound_retries_event_id_key UNIQUE (event_id)
+);
+-- 取到期行是唯一热路径（`WHERE next_retry_ts <= now ORDER BY next_retry_ts LIMIT n`）。
+CREATE INDEX IF NOT EXISTS idx_federation_outbound_retries_due
+    ON federation_outbound_retries (next_retry_ts);

@@ -1,8 +1,8 @@
 //! Room message operations: send, paginate, ephemeral events, typing indicators.
 
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::generate_pagination_token;
 use synapse_storage::CreateEventParams;
 

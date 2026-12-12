@@ -42,6 +42,7 @@ synapse-common = { path = "../synapse-common" }
 synapse-cache = { path = "../synapse-cache" }
 synapse-e2ee = { path = "../synapse-e2ee", default-features = false }
 synapse-federation = { path = "../synapse-federation" }
+synapse-storage = { path = "../synapse-storage" }
 synapse-services = { path = "../synapse-services" }
 synapse-test-utils = { path = "../synapse-test-utils", optional = true }
 

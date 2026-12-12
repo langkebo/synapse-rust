@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE federation_outbound_retries\n            SET retry_count = retry_count + 1, next_retry_ts = $3\n            WHERE id IN (\n                SELECT id\n                FROM federation_outbound_retries\n                WHERE next_retry_ts <= $1\n                ORDER BY next_retry_ts, id\n                LIMIT $2\n                FOR UPDATE SKIP LOCKED\n            )\n            RETURNING id, event_id, room_id, retry_count, created_ts\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_outbound_retries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "event_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_outbound_retries",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "room_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "federation_outbound_retries",
+            "name": "room_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "retry_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "federation_outbound_retries",
+            "name": "retry_count"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "federation_outbound_retries",
+            "name": "created_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "81fa15a46232834723fd0c284e80acdbf7ca4b8e9d0a4910872c8f545ef44eaa"
+}

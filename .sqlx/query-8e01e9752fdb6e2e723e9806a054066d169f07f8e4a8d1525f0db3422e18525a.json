@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT membership FROM room_summary_members WHERE room_id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "membership",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summary_members",
+            "name": "membership"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8e01e9752fdb6e2e723e9806a054066d169f07f8e4a8d1525f0db3422e18525a"
+}

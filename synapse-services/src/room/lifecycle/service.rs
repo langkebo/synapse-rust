@@ -3,10 +3,10 @@
 //!
 //! Extracted from RoomService as part of the domain split plan (Task 4).
 
-use crate::common::error::{ApiError, ApiResult};
 use crate::policy_service::PolicyService;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::validation::Validator;
 use synapse_storage::{MemberStoreApi, RoomStoreApi, UserStore};
 

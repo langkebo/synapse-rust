@@ -2,8 +2,8 @@
 //!
 //! Extracted from `summary.rs` for file size reduction.
 
-use crate::common::ApiError;
-use crate::storage::room_summary::*;
+use synapse_common::ApiError;
+use synapse_storage::room_summary::*;
 use tracing::{info, instrument};
 
 use super::service::RoomSummaryService;
@@ -179,9 +179,10 @@ impl RoomSummaryService {
         // B.2: `m.room.member` state events are projected in memory and written
         // by the single batched member sync below, rather than by one
         // `add_member` per event. The per-member path costs an `ensure_summary`
-        // SELECT plus a full `refresh_member_counts` aggregate each, and its
-        // result is immediately overwritten by the batch anyway — an O(N)
-        // round-trip amplification on rooms with many members.
+        // SELECT plus a transaction that locks the summary row, reads the old
+        // membership and applies a count delta each, and its result is
+        // immediately overwritten by the batch anyway — an O(N) round-trip
+        // amplification on rooms with many members.
         let mut summary_members: Vec<CreateSummaryMemberRequest> = Vec::new();
 
         if !states.is_empty() {

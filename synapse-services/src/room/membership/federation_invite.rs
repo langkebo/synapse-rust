@@ -1,7 +1,7 @@
 //! Inbound federation invite bookkeeping (extracted from `moderation.rs` to keep
 //! that file within the size ratchet).
 
-use crate::common::error::{ApiError, ApiResult};
+use synapse_common::error::{ApiError, ApiResult};
 
 use super::service::MembershipService;
 

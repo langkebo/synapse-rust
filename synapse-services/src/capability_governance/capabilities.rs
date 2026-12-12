@@ -1,6 +1,6 @@
 use serde_json::{json, Map, Value};
 
-use crate::room_versions::client_room_versions_capability;
+use synapse_common::room_versions::client_room_versions_capability;
 
 use super::*;
 

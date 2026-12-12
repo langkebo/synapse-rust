@@ -1,6 +1,6 @@
 //! Room upgrade and migration operations.
 
-use crate::common::error::{ApiError, ApiResult};
+use synapse_common::error::{ApiError, ApiResult};
 
 use super::service::LifecycleService;
 

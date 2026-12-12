@@ -410,7 +410,7 @@ async fn get_invited_members_count_returns_summary_invited_count_when_summary_ex
     // fallback). The mock's create_summary does not increment on add_member,
     // so we assert 0 — what matters is that the summary path is exercised.
     ctx.summary_store
-        .create_summary(storage::room_summary::CreateRoomSummaryRequest {
+        .create_summary(synapse_storage::room_summary::CreateRoomSummaryRequest {
             room_id: ROOM.to_string(),
             room_type: None,
             name: Some("Cov Room".to_string()),
@@ -482,7 +482,7 @@ async fn add_member_without_tx_updates_room_summary() {
     let ctx = build_service().await;
     // Pre-create the room summary so add_member's summary update has a row to mutate.
     ctx.summary_store
-        .create_summary(storage::room_summary::CreateRoomSummaryRequest {
+        .create_summary(synapse_storage::room_summary::CreateRoomSummaryRequest {
             room_id: ROOM.to_string(),
             room_type: None,
             name: Some("Add Member Cov".to_string()),

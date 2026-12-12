@@ -1,6 +1,6 @@
 //! Room event operations: state events, event CRUD, signatures, create_event.
 
-use crate::common::error::ApiError;
+use synapse_common::error::ApiError;
 
 mod queries;
 mod reads;

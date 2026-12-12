@@ -2,8 +2,8 @@
 //!
 //! Extracted from `summary.rs` for file size reduction.
 
-use crate::common::{ApiError, ApiResult};
-use crate::storage::room_summary::*;
+use synapse_common::{ApiError, ApiResult};
+use synapse_storage::room_summary::*;
 use tracing::{instrument, warn};
 
 use super::service::RoomSummaryService;

@@ -1,10 +1,10 @@
 use super::lazy_load::LazyLoadedMemberState;
 use super::types::*;
 use super::SyncService;
-use crate::*;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use synapse_storage::event::{RoomEvent, StateEvent};
 use synapse_storage::UserRoomMembership;
 
 fn sample_room_event(event_id_suffix: &str) -> RoomEvent {

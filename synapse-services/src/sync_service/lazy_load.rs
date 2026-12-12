@@ -1,8 +1,8 @@
 use super::types::*;
 use super::SyncService;
-use crate::*;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use synapse_storage::event::RoomEvent;
 
 /// What a lazy-loading device has already been sent, per `(user, device, room)`.
 ///

@@ -49,6 +49,10 @@ pub struct RoomSyncServices {
     pub relations_service: Arc<crate::relations_service::RelationsService>,
     /// The `thread_service` field.
     pub thread_service: Arc<crate::thread_service::ThreadService>,
+    /// `kind: "http"` pusher 的投递器。投递本身挂在通知管道上（事件提交时触发），
+    /// 这里保留同一份 `Arc` 给后台重投任务用：失败通知的重投走
+    /// [`crate::push::retry_worker`]，必须和首次投递共用同一个网关策略。
+    pub http_pusher: Arc<crate::push::http_pusher::HttpPusher>,
 }
 
 impl RoomSyncServices {
@@ -136,7 +140,7 @@ impl RoomSyncServices {
         ));
         let notifying_writer_inner = notifying_writer_inner.with_notification_recorder(Arc::new(
             crate::notification_pipeline::NotificationPipeline::new(notification_push_storage, local_server_name)
-                .with_http_pusher(http_pusher),
+                .with_http_pusher(http_pusher.clone()),
         ));
         let notifying_writer: Arc<dyn synapse_storage::event::EventWriter> = Arc::new(notifying_writer_inner);
         let graph_metadata_resolver = Arc::new(crate::graph_metadata::GraphMetadataResolver::new(Arc::new(
@@ -321,6 +325,7 @@ impl RoomSyncServices {
             space_service,
             relations_service,
             thread_service,
+            http_pusher,
         })
     }
 }

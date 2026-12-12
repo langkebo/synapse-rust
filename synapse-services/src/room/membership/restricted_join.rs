@@ -5,9 +5,9 @@
 //! baseline).
 
 use super::service::MembershipService;
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::join_rules::extract_allowed_join_rooms;
 use std::str::FromStr;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::JoinRule;
 use tracing::warn;
 

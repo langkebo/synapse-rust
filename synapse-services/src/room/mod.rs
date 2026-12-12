@@ -72,6 +72,8 @@ pub const UPGRADE_MIGRATED_STATE_TYPES: [&str; 12] = [
 
 /// Outbound federation PDU construction/broadcast (single implementation).
 pub(crate) mod federation_broadcast;
+/// ERR-03: 补偿 worker，重投"签名前/广播中"失败的事件。
+pub(crate) mod federation_broadcast_retry;
 /// The `infrastructure` module.
 pub mod infrastructure;
 /// Canonical MSC3083 `allow`-array parsing shared by membership and summary.

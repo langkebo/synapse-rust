@@ -1,8 +1,8 @@
 //! Room membership moderation: invite, knock, ban, unban, kick.
 
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::{generate_event_id, is_legal, JoinRule, Membership, TransitionCtx};
 use synapse_storage::CreateEventParams;
 

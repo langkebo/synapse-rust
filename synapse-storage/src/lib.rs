@@ -63,6 +63,8 @@ pub mod event_report;
 pub mod feature_flags;
 /// The `federation_blacklist` module.
 pub mod federation_blacklist;
+/// ERR-03: 本地事件签名前失败的持久化补偿队列。
+pub mod federation_outbound;
 /// The `federation_queue` module.
 pub mod federation_queue;
 /// The `filter` module.

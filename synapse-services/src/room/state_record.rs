@@ -51,13 +51,13 @@
 //!   (the timestamp derivation) and logs, exactly like the signature/hash
 //!   enrichment next to it.
 
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_federation::event_auth::{EventAuthChain, EventData};
 use synapse_storage::event::EventReader;
 use synapse_storage::room::RoomStoreApi;

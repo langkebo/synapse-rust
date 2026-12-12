@@ -1,13 +1,13 @@
 use super::types::*;
 use super::SyncService;
-use crate::map_internal;
 use crate::room::messaging::history_visibility::HistoryCut;
-use crate::*;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
+use synapse_common::map_internal;
 use synapse_common::*;
 use synapse_storage::event::SinceFilter;
+use synapse_storage::event::{RoomEvent, StateEvent};
 
 impl SyncService {
     /// See [`build_sync_response`].

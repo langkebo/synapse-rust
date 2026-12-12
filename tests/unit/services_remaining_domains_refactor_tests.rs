@@ -298,3 +298,48 @@ fn test_push_upsert_pusher_request_path_identity() {
         assert_same_type(&a, &b);
     }
 }
+
+// =============================================================================
+// ARC-06 guard — 兄弟 crate 不得再次通过门面 re-export 暴露
+// =============================================================================
+//
+// 背景：`synapse-services` 曾把 5 个兄弟 crate 作为门面 re-export
+// （`pub use synapse_storage as storage;` 等，审计 ARC-06）。下游因此可以写
+// `synapse_services::storage::X` / `synapse_services::cache::X`，兄弟 crate 的类型
+// 透过本 crate 的公开面暴露，依赖方向无法静态验证。门面已删除；本守卫防止它回来
+// （`pub(crate)`、`pub use cache::` 这类别名形态也算违规）。
+
+/// `synapse-services` 的门面源文件（编译期读取，路径相对本测试文件）。
+const SERVICES_LIB_RS: &str = include_str!("../../synapse-services/src/lib.rs");
+
+/// 返回 `synapse-services/src/lib.rs` 中兄弟 crate 门面 re-export 的行号（1-based）。
+///
+/// 命中形态：`pub use synapse_cache as cache;`、`pub(crate) use common::*;`、
+/// `pub use synapse_storage::PresenceStorage;`、`pub use cache::{...}`。
+fn sibling_reexport_violations(src: &str) -> Vec<usize> {
+    let pattern = regex::Regex::new(
+        r"(?m)^\s*pub\s*(?:\(\s*(?:crate|super)\s*\))?\s+use\s+(?:synapse_)?(?:cache|common|e2ee|federation|storage)\b",
+    )
+    .expect("static regex must compile");
+    src.lines().enumerate().filter(|(_, line)| pattern.is_match(line)).map(|(idx, _)| idx + 1).collect()
+}
+
+#[test]
+fn services_lib_has_no_sibling_crate_reexports() {
+    let violations = sibling_reexport_violations(SERVICES_LIB_RS);
+    assert!(
+        violations.is_empty(),
+        "synapse-services/src/lib.rs 重新出现了兄弟 crate 门面 re-export（审计 ARC-06），行号：{violations:?}；\
+         下游应直接 `use synapse_storage::…` / `use synapse_cache::…`"
+    );
+}
+
+#[test]
+fn the_sibling_reexport_checker_rejects_the_historical_facade() {
+    // 红证明：把被删除的历史门面原文喂给谓词，必须逐行命中 —— 否则上一条断言
+    // 可能因为谓词什么都不返回而恒绿。
+    let historical = "pub use synapse_cache as cache;\n\
+                      pub(crate) use common::*;\n\
+                      pub use synapse_storage::PresenceStorage;\n";
+    assert_eq!(sibling_reexport_violations(historical), vec![1, 2, 3]);
+}

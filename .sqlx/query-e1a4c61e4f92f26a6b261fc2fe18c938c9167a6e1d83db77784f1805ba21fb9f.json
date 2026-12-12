@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE room_summaries\n            SET member_count = member_count + $2,\n                joined_member_count = joined_member_count + $3,\n                invited_member_count = invited_member_count + $4,\n                updated_ts = $5\n            WHERE room_id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e1a4c61e4f92f26a6b261fc2fe18c938c9167a6e1d83db77784f1805ba21fb9f"
+}

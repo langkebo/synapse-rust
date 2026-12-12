@@ -2197,7 +2197,20 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1444
+SQLX_CACHE_ENTRIES=1452
+<!-- 2026-12-12（ERR-03 联邦侧落地）: SQLX_CACHE_ENTRIES 1449 → 1452（净 +3）。
+     新增 `synapse-storage/src/federation_outbound.rs`（补偿队列 `federation_outbound_retries`）：
+     入队 `INSERT ... ON CONFLICT ... DO UPDATE`、认领 `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE
+     SKIP LOCKED) RETURNING`、完成删除 `DELETE ... WHERE id = $1`，共 3 条 `query!`/`query_as!`。
+     同文件的 `#[cfg(test)]` 计数断言用**非宏** `query_scalar`：`cargo sqlx prepare` 不编译测试
+     目标，写成宏会以"缓存缺失"的形式让离线编译失败。 -->
+<!-- 2026-12-12（ERR-03 + PRF-16 落地）: SQLX_CACHE_ENTRIES 1444 → 1449（净 +5 = 删 1 / 增 6）。
+     PRF-16（房间摘要成员计数改为增量投影，`room_summary/repository/members.rs`）：
+     删 1 条全量重算 `UPDATE room_summaries ... FROM (SELECT count(*) ...)`（`refresh_member_counts`
+     已删除），增 4 条 —— 聚合根行锁 `SELECT 1::INT ... FOR UPDATE`、批量读旧 membership、
+     单条读旧 membership、原子 delta `member_count = member_count + $2`。
+     ERR-03（HTTP push 投递失败重投队列）：增 2 条 —— 入队 `INSERT INTO push_delivery_retries`
+     与认领 `DELETE ... RETURNING`（`ORDER BY next_retry_ts, id`）。 -->
 <!-- 2026-12-12（ARC-04 落地）: SQLX_CACHE_ENTRIES 1448 → 1444（净 −4）。
      删除第二套迁移执行器 `synapse-services/src/database_initializer/`（其静态查询随之消失），
      测试回放逻辑迁到 `synapse-test-utils/src/migration_runner.rs` 并改用

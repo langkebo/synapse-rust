@@ -24,7 +24,6 @@ pub use types::{
     SyncRoomSection, SyncServiceDeps, SyncServiceRequest, SyncState, SyncToken,
 };
 
-use crate::*;
 use lazy_load::LazyLoadedMemberState;
 use lru::LruCache;
 use serde_json::json;
@@ -32,6 +31,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
+use synapse_storage::event::RoomEvent;
 
 use synapse_common::*;
 use synapse_e2ee::device_keys::DeviceKeyStoreApi;

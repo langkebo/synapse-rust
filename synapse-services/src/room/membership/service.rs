@@ -3,13 +3,13 @@
 //!
 //! Extracted from RoomService as part of the domain split plan (Task 1).
 
-use crate::common::error::{ApiError, ApiResult};
 use crate::policy_service::PolicyService;
 use crate::room::membership::error::MembershipError;
 use serde_json::json;
 use std::str::FromStr;
 use std::sync::Arc;
 use synapse_cache::CacheManager;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::{is_legal, JoinRule, Membership, TransitionCtx};
 use synapse_federation::client_api::FederationClientApi;
 use synapse_federation::key_rotation::SigningKey;

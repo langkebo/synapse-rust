@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT user_id, membership\n            FROM room_summary_members\n            WHERE room_id = $1 AND user_id = ANY($2::TEXT[])\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summary_members",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "membership",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "room_summary_members",
+            "name": "membership"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7e634964885902858d31ac2e75422239e62b8514878979a932e1b8efb7245329"
+}

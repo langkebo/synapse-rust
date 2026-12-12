@@ -4993,6 +4993,7 @@ dependencies = [
  "synapse-e2ee",
  "synapse-federation",
  "synapse-services",
+ "synapse-storage",
  "synapse-test-utils",
  "tokio",
  "tokio-util",

@@ -129,6 +129,9 @@ pub(crate) async fn sign_and_broadcast_event(ctx: &BroadcastContext, event: &Roo
                 error = %e,
                 "failed to read persisted graph metadata; skipping federation PDU"
             );
+            // ERR-03: 读图元数据失败是短暂的数据库故障，入补偿队列后由 worker
+            // 重读重签；此前这里只记一条 warn，事件对所有远端永久不可见。
+            record_failed_broadcast(ctx, event, &format!("read graph metadata: {e}")).await;
             return Ok(());
         }
     };
@@ -152,6 +155,7 @@ pub(crate) async fn sign_and_broadcast_event(ctx: &BroadcastContext, event: &Roo
                 error = %e,
                 "failed to read room version; skipping federation PDU"
             );
+            record_failed_broadcast(ctx, event, &format!("read room version: {e}")).await;
             return Ok(());
         }
     };
@@ -167,20 +171,29 @@ pub(crate) async fn sign_and_broadcast_event(ctx: &BroadcastContext, event: &Roo
     };
 
     // 2. Sign and hash.
-    let Some(signing_key) = key_rotation_manager
-        .get_current_key()
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get signing key", e))?
-    else {
-        ::tracing::warn!(
-            event_id = %event.event_id,
-            "no signing key available — federation PDU not broadcast"
-        );
-        return Ok(());
+    let signing_key = match key_rotation_manager.get_current_key().await {
+        Ok(Some(key)) => key,
+        Ok(None) => {
+            ::tracing::warn!(
+                event_id = %event.event_id,
+                "no signing key available — federation PDU not broadcast"
+            );
+            // 密钥尚未就绪是可自愈的：换钥/首次配置完成后重投即可发出去。
+            record_failed_broadcast(ctx, event, "no signing key available").await;
+            return Ok(());
+        }
+        Err(e) => {
+            record_failed_broadcast(ctx, event, &format!("read signing key: {e}")).await;
+            return Err(ApiError::internal_with_cause("Failed to get signing key", e));
+        }
     };
 
-    sign_and_hash_event(&room_version, &ctx.server_name, &signing_key.key_id, &signing_key.secret_key, &mut pdu)
-        .map_err(|e| ApiError::internal_with_cause("Failed to sign event", std::io::Error::other(e)))?;
+    if let Err(e) =
+        sign_and_hash_event(&room_version, &ctx.server_name, &signing_key.key_id, &signing_key.secret_key, &mut pdu)
+    {
+        record_failed_broadcast(ctx, event, &format!("sign event: {e}")).await;
+        return Err(ApiError::internal_with_cause("Failed to sign event", std::io::Error::other(e)));
+    }
 
     // 3. Persist the signature/hash pair so a later PDU projection can re-emit
     //    this event byte-identically (`SignatureAction::KeepStored`).
@@ -204,11 +217,40 @@ pub(crate) async fn sign_and_broadcast_event(ctx: &BroadcastContext, event: &Roo
                 error = %e,
                 "Failed to broadcast event to federation peers"
             );
+            // ERR-03: 走到这里说明 PDU 已签好但**没能交给传输层**（例如成员
+            // 列表读取失败）。`federation_queue` 只兜住"已入队之后"的失败，
+            // 这一层没人补，所以在这里入队重投。
+            record_failed_broadcast(ctx, event, &format!("broadcast: {e}")).await;
         }
     }
 
     Ok(())
 }
+
+/// ERR-03: 把"签名前/广播中"的失败写入补偿队列，交给
+/// [`super::federation_broadcast_retry`] 的 worker 重投。
+///
+/// 只记录**可能自愈**的失败（数据库瞬时错误、密钥未就绪、传输层未接手）。
+/// 确定性失败（事件行消失、房间版本未知、图元数据不全）仍在调用点直接跳过：
+/// 重投不会改变结果，入队只会空转到上限。
+async fn record_failed_broadcast(ctx: &BroadcastContext, event: &RoomEvent, error: &str) {
+    // 写入端从 `event_writer` 的池子现取：多一个上下文字段就得改两个调用点的
+    // 构造字面量，而 `membership/service.rs` 已经顶到行数棘轮上限。
+    let retry_store =
+        synapse_storage::federation_outbound::FederationOutboundRetryStorage::new((**ctx.event_writer.pool()).clone());
+    let next_retry_ts = synapse_common::current_timestamp_millis() + FEDERATION_OUTBOUND_FIRST_RETRY_MS;
+    if let Err(e) = retry_store.enqueue(&event.event_id, &event.room_id, next_retry_ts, Some(error)).await {
+        ::tracing::warn!(
+            event_id = %event.event_id,
+            room_id = %event.room_id,
+            error = %e,
+            "failed to enqueue federation outbound retry; this event will not be re-broadcast"
+        );
+    }
+}
+
+/// 首次重投延迟，也是 worker 计算指数退避的起点。
+pub(crate) const FEDERATION_OUTBOUND_FIRST_RETRY_MS: i64 = 30_000;
 
 #[cfg(test)]
 mod tests {

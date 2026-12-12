@@ -1,5 +1,4 @@
 use crate::room::messaging::history_visibility::HistoryCut;
-use crate::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -9,6 +8,7 @@ use synapse_common::*;
 use synapse_e2ee::device_keys::DeviceKeyStoreApi;
 use synapse_e2ee::key_rotation::KeyRotationStorage;
 use synapse_e2ee::to_device::ToDeviceStorage;
+use synapse_storage::event::RoomEvent;
 
 /// The `SyncToken` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]

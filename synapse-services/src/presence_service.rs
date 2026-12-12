@@ -1,7 +1,7 @@
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
+use synapse_common::error::{ApiError, ApiResult};
 
 use synapse_federation::event_broadcaster::EventBroadcaster;
 use synapse_storage::presence::PresenceStoreApi;

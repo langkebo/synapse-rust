@@ -1,5 +1,4 @@
 use crate::auth::{CredentialAuth, TokenAuth};
-use crate::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
@@ -10,6 +9,7 @@ use std::sync::Arc;
 use synapse_cache::CacheManager;
 use synapse_common::metrics::MetricsCollector;
 use synapse_common::*;
+use synapse_storage::user::UserStore;
 
 type HmacSha256 = Hmac<Sha256>;
 

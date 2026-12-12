@@ -1,6 +1,6 @@
 //! Room read marker operations (MSC2654, MSC4446).
 
-use crate::common::error::{ApiError, ApiResult};
+use synapse_common::error::{ApiError, ApiResult};
 
 use super::service::MessagingService;
 

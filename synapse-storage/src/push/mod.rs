@@ -1037,7 +1037,7 @@ impl PushStorage {
     }
 }
 
-mod store_api;
+pub mod store_api;
 
 #[cfg(test)]
 mod db_tests;

@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM push_delivery_retries\n            WHERE id IN (\n                SELECT id\n                FROM push_delivery_retries\n                WHERE next_retry_ts <= $1\n                ORDER BY next_retry_ts, id\n                LIMIT $2\n            )\n            RETURNING id, user_id, device_id, url, payload, retry_count, created_ts\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "device_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "retry_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "retry_count"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "push_delivery_retries",
+            "name": "created_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1a17be0b6bd1af5c3ff9824bc1cfda404047d0eb02dd680cbc4a3b67bee014bf"
+}

@@ -13,17 +13,8 @@
 #![warn(clippy::let_underscore_must_use, let_underscore_drop)]
 #![cfg_attr(test, allow(clippy::let_underscore_must_use, let_underscore_drop))]
 
-// Sibling crate aliases. Downstream code accesses these via the module path
-// (e.g., `synapse_services::cache::CacheManager`) rather than a flattened
-// root namespace.
-
 /// The `auth` module.
 pub mod auth;
-pub use synapse_cache as cache;
-pub use synapse_common as common;
-pub use synapse_e2ee as e2ee;
-pub use synapse_federation as federation;
-pub use synapse_storage as storage;
 
 /// The `container` module.
 pub mod container;
@@ -88,7 +79,7 @@ pub mod content_scanner;
 pub mod dehydrated_device_service;
 /// The `delayed_event_service` module.
 pub mod delayed_event_service;
-/// E2EE audit service (not the full e2ee crate — that is re-exported as `e2ee`).
+/// E2EE audit service (the E2EE implementation itself lives in `synapse-e2ee`).
 pub mod e2ee_audit;
 /// The `email_verification_service` module.
 pub mod email_verification_service;
@@ -303,28 +294,9 @@ pub mod error_conversion_tests;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_mocks;
 
-// Internal bridge imports of sibling crates.
-//
-// `common` and `storage` still expose broad internal namespaces so existing
-// `crate::...` references inside `synapse-services` remain stable while the
-// public root API stays explicit.
+// Same-domain convenience re-exports only. Sibling crates (`synapse-common`,
+// `synapse-cache`, `synapse-e2ee`, `synapse-federation`, `synapse-storage`)
+// are NOT re-exported here (audit ARC-06): downstream code must declare and
+// import them directly, otherwise a sibling's types leak through this crate's
+// facade and the dependency direction becomes unverifiable.
 pub use auth::{AuthService, Claims, ClaimsBuilder, PasswordPolicy, PasswordPolicyService, PasswordValidationResult};
-pub use cache::{
-    circuit_breaker, federation_signature_cache, invalidation, strategy, CacheConfig, CacheEntryKey, CacheError,
-    CacheInvalidationBroadcaster, CacheInvalidationConfig, CacheInvalidationManager, CacheInvalidationMessage,
-    CacheInvalidationSubscriber, CacheKeyBuilder, CacheManager, CacheTtl, CircuitBreaker, CircuitBreakerMetrics,
-    CircuitState, DegradationMetrics, FederationSignatureCache, InvalidationReceiver, InvalidationType,
-    KeyRotationCallback, KeyRotationEvent, LocalCache, RateLimitDecision, RedisCache, SignatureCacheConfig,
-    SignatureCacheEntry, SignatureCacheStats, CACHE_INVALIDATION_CHANNEL, DEFAULT_KEY_CACHE_TTL,
-    DEFAULT_KEY_ROTATION_GRACE_PERIOD_MS, DEFAULT_LOCAL_CACHE_TTL_SECS, DEFAULT_REDIS_CACHE_TTL_SECS,
-    DEFAULT_SIGNATURE_CACHE_TTL,
-}; // cache crate root items
-pub(crate) use common::*; // internal crate access; no longer flattened into public API
-pub use federation::{
-    client, event_auth, event_broadcaster, key_rotation, signing, EventAuthChain, EventBroadcaster, FederationClient,
-    KeyRotationManager,
-}; // federation crate root items
-#[cfg(feature = "friends")]
-pub use federation::{friend, FriendFederation, FriendFederationClient};
-pub use storage::PresenceStorage;
-pub(crate) use storage::*; // internal crate access; no longer flattened into public API

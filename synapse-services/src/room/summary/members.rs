@@ -4,8 +4,8 @@
 //! 这里提供带 `limit`/`from` 的分页入口，并在服务层统一做上限收敛，
 //! 保证任何调用方都拿不到无界结果。
 
-use crate::common::{ApiError, ApiResult};
-use crate::storage::room_summary::RoomSummaryMember;
+use synapse_common::{ApiError, ApiResult};
+use synapse_storage::room_summary::RoomSummaryMember;
 
 use super::service::RoomSummaryService;
 use super::{ROOM_SUMMARY_MEMBERS_PAGE_DEFAULT, ROOM_SUMMARY_MEMBERS_PAGE_MAX};

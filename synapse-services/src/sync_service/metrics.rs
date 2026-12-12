@@ -1,7 +1,7 @@
 use super::types::*;
 use super::SyncService;
-use crate::*;
 use std::collections::HashMap;
+use synapse_storage::event::RoomEvent;
 
 /// 3-R2: presence 扇出目标查询失败次数（降级为「仅自己」）。
 pub(crate) const SYNC_PRESENCE_TARGETS_FAILURES: &str = "sync_presence_targets_failures_total";

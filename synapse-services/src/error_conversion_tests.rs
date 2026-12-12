@@ -6,8 +6,8 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::common::error::{ApiError, ApiErrorKind, MatrixErrorCode};
     use crate::room::state::tags::TagsError;
+    use synapse_common::error::{ApiError, ApiErrorKind, MatrixErrorCode};
 
     /// Helper: pull the public golden surface out of an ApiError without a live
     /// HTTP renderer. PartialEq compares kind + code + message (cause is

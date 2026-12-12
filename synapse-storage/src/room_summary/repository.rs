@@ -1,7 +1,6 @@
 use super::models::*;
 use sqlx::PgPool;
 use std::sync::Arc;
-use synapse_common::current_timestamp_millis;
 
 mod heroes;
 mod members;
@@ -57,34 +56,5 @@ impl RoomSummaryStorage {
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(()),
             Err(error) => Err(error),
         }
-    }
-
-    async fn refresh_member_counts(&self, room_id: &str) -> Result<(), sqlx::Error> {
-        let now = current_timestamp_millis();
-        sqlx::query!(
-            r"
-            UPDATE room_summaries
-            SET
-                member_count = counts.member_count,
-                joined_member_count = counts.joined_member_count,
-                invited_member_count = counts.invited_member_count,
-                updated_ts = $2
-            FROM (
-                SELECT
-                    COUNT(*)::BIGINT AS member_count,
-                    COUNT(*) FILTER (WHERE membership = 'join')::BIGINT AS joined_member_count,
-                    COUNT(*) FILTER (WHERE membership = 'invite')::BIGINT AS invited_member_count
-                FROM room_summary_members
-                WHERE room_id = $1
-            ) AS counts
-            WHERE room_summaries.room_id = $1
-            ",
-            room_id,
-            now
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(())
     }
 }

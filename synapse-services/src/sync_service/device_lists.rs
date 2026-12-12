@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::types::*;
 use super::SyncService;
-use crate::map_internal;
+use synapse_common::map_internal;
 use synapse_common::ApiResult;
 use synapse_storage::event::SinceFilter;
 

@@ -1,14 +1,130 @@
 use super::*;
+use std::collections::HashMap;
 use synapse_common::current_timestamp_millis;
 
+/// 一条成员投影写入对 `room_summaries` 三个计数的增量。
+///
+/// PRF-16：此前每条写路径结束后都跑一次整房全量聚合（`COUNT(*) FILTER (...)` 扫
+/// 该房间全部成员行）。写放大是 O(成员数)，而且并发写各自基于同一份旧快照算出的
+/// 绝对值会互相覆盖 —— 后提交者的聚合结果包含前者的行，但前者先提交的值被覆盖后
+/// 若顺序反转就会永久漂移。现在改为「锁聚合根 → 读旧 membership → 写投影 →
+/// 原子累加 delta」：每次写入只做常数次往返，计数以 `x = x + delta` 累加，不覆盖。
+#[derive(Default, Clone, Copy)]
+struct MemberCountDelta {
+    members: i64,
+    joined: i64,
+    invited: i64,
+}
+
+impl MemberCountDelta {
+    /// 单个成员 `old -> new` 的状态迁移。`None` 表示该侧不存在（新增 / 删除）。
+    fn transition(old: Option<&str>, new: Option<&str>) -> Self {
+        fn bit(value: Option<&str>, target: &str) -> i64 {
+            if value == Some(target) {
+                1
+            } else {
+                0
+            }
+        }
+        fn present(value: Option<&str>) -> i64 {
+            if value.is_some() {
+                1
+            } else {
+                0
+            }
+        }
+
+        Self {
+            members: present(new) - present(old),
+            joined: bit(new, "join") - bit(old, "join"),
+            invited: bit(new, "invite") - bit(old, "invite"),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.members += other.members;
+        self.joined += other.joined;
+        self.invited += other.invited;
+    }
+}
+
 impl RoomSummaryStorage {
+    /// 锁住 `room_id` 的聚合根行，把同一房间的成员投影写入串行化。
+    ///
+    /// 必须先锁再读旧 membership：否则两个并发写会基于同一份旧状态各算一次 delta，
+    /// 计数随提交顺序漂移。返回 `false` 表示聚合根缺失（联邦房间在 `ensure_summary`
+    /// 之前、或房间已删除），此时调用方照旧写投影，计数更新影响 0 行。
+    async fn lock_summary_row<'e, E>(executor: E, room_id: &str) -> Result<bool, sqlx::Error>
+    where
+        E: sqlx::PgExecutor<'e>,
+    {
+        let locked =
+            sqlx::query_scalar!(r#"SELECT 1::INT AS "one" FROM room_summaries WHERE room_id = $1 FOR UPDATE"#, room_id)
+                .fetch_optional(executor)
+                .await?;
+        Ok(locked.is_some())
+    }
+
+    /// 读投影里该成员当前的 membership（调用方必须已持有聚合根行锁）。
+    async fn read_member_membership<'e, E>(
+        executor: E,
+        room_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, sqlx::Error>
+    where
+        E: sqlx::PgExecutor<'e>,
+    {
+        sqlx::query_scalar!(
+            "SELECT membership FROM room_summary_members WHERE room_id = $1 AND user_id = $2",
+            room_id,
+            user_id
+        )
+        .fetch_optional(executor)
+        .await
+    }
+
+    /// 把增量原子累加到聚合根上（`x = x + delta`，不是重新求值）。
+    async fn apply_member_count_delta<'e, E>(
+        executor: E,
+        room_id: &str,
+        delta: &MemberCountDelta,
+        now: i64,
+    ) -> Result<(), sqlx::Error>
+    where
+        E: sqlx::PgExecutor<'e>,
+    {
+        sqlx::query!(
+            r"
+            UPDATE room_summaries
+            SET member_count = member_count + $2,
+                joined_member_count = joined_member_count + $3,
+                invited_member_count = invited_member_count + $4,
+                updated_ts = $5
+            WHERE room_id = $1
+            ",
+            room_id,
+            delta.members,
+            delta.joined,
+            delta.invited,
+            now
+        )
+        .execute(executor)
+        .await?;
+
+        Ok(())
+    }
+
     /// See [`add_member`].
     pub async fn add_member(&self, request: CreateSummaryMemberRequest) -> Result<RoomSummaryMember, sqlx::Error> {
         tracing::info!(room_id = %request.room_id, user_id = %request.user_id, membership = %request.membership, "Adding member to room summary");
         // Ensure the aggregate root exists before the child row lands, otherwise
-        // `refresh_member_counts` below updates zero rows and the member becomes an orphan.
+        // the count update below hits zero rows and the member becomes an orphan.
         self.ensure_summary(&request.room_id).await?;
         let now = current_timestamp_millis();
+
+        let mut tx = self.pool.begin().await?;
+        Self::lock_summary_row(&mut *tx, &request.room_id).await?;
+        let previous = Self::read_member_membership(&mut *tx, &request.room_id, &request.user_id).await?;
 
         let row = sqlx::query_as!(
             RoomSummaryMember,
@@ -35,17 +151,24 @@ impl RoomSummaryStorage {
             request.last_active_ts,
             now
         )
-        .fetch_one(&*self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
-        self.refresh_member_counts(&request.room_id).await?;
+        Self::apply_member_count_delta(
+            &mut *tx,
+            &request.room_id,
+            &MemberCountDelta::transition(previous.as_deref(), Some(row.membership.as_str())),
+            now,
+        )
+        .await?;
+        tx.commit().await?;
 
         Ok(row)
     }
 
     /// DB-06 / P0-2: transactional variant of `add_member`. Writes the
     /// `room_summary_members` row inside the caller's transaction, then
-    /// runs the member-count refresh in the same transaction so both
+    /// applies the member-count delta in the same transaction so both
     /// tables stay consistent.
     pub async fn add_member_in_tx(
         &self,
@@ -54,6 +177,9 @@ impl RoomSummaryStorage {
     ) -> Result<RoomSummaryMember, sqlx::Error> {
         tracing::info!(room_id = %request.room_id, user_id = %request.user_id, membership = %request.membership, "Adding member to room summary (in tx)");
         let now = current_timestamp_millis();
+
+        Self::lock_summary_row(&mut **tx, &request.room_id).await?;
+        let previous = Self::read_member_membership(&mut **tx, &request.room_id, &request.user_id).await?;
 
         let row = sqlx::query_as!(
             RoomSummaryMember,
@@ -83,29 +209,12 @@ impl RoomSummaryStorage {
         .fetch_one(&mut **tx)
         .await?;
 
-        // refresh_member_counts has no tx variant; do it inline.
-        sqlx::query!(
-            r"
-            UPDATE room_summaries
-            SET
-                member_count = counts.member_count,
-                joined_member_count = counts.joined_member_count,
-                invited_member_count = counts.invited_member_count,
-                updated_ts = $2
-            FROM (
-                SELECT
-                    COUNT(*)::BIGINT AS member_count,
-                    COUNT(*) FILTER (WHERE membership = 'join')::BIGINT AS joined_member_count,
-                    COUNT(*) FILTER (WHERE membership = 'invite')::BIGINT AS invited_member_count
-                FROM room_summary_members
-                WHERE room_id = $1
-            ) AS counts
-            WHERE room_summaries.room_id = $1
-            ",
+        Self::apply_member_count_delta(
+            &mut **tx,
             &request.room_id,
-            now
+            &MemberCountDelta::transition(previous.as_deref(), Some(row.membership.as_str())),
+            now,
         )
-        .execute(&mut **tx)
         .await?;
 
         Ok(row)
@@ -124,7 +233,7 @@ impl RoomSummaryStorage {
         tracing::info!(room_id = %room_id, count = members.len(), "Batch adding members to room summary");
 
         // Ensure the aggregate root exists before the child rows land, otherwise
-        // `refresh_member_counts` below updates zero rows and the members become orphans.
+        // the count update below hits zero rows and the members become orphans.
         self.ensure_summary(room_id).await?;
 
         let now = current_timestamp_millis();
@@ -145,6 +254,25 @@ impl RoomSummaryStorage {
             last_active_tss.push(m.last_active_ts);
             nows.push(now);
         }
+
+        let mut tx = self.pool.begin().await?;
+        Self::lock_summary_row(&mut *tx, room_id).await?;
+
+        // 一次取回本批成员在投影里的旧状态，用于逐条算 delta。
+        let previous: HashMap<String, String> = sqlx::query!(
+            r"
+            SELECT user_id, membership
+            FROM room_summary_members
+            WHERE room_id = $1 AND user_id = ANY($2::TEXT[])
+            ",
+            room_id,
+            &user_ids
+        )
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.user_id, row.membership))
+        .collect();
 
         // NOTE(C9): intentionally dynamic. `query!` cannot type-check this call because the
         // per-element-nullable arrays below (`Vec<Option<String>>` / `Vec<Option<i64>>`) have no
@@ -177,10 +305,18 @@ impl RoomSummaryStorage {
         .bind(&is_heroes)
         .bind(&last_active_tss)
         .bind(&nows)
-        .execute(&*self.pool)
+        .execute(&mut *tx)
         .await?;
 
-        self.refresh_member_counts(room_id).await?;
+        let mut delta = MemberCountDelta::default();
+        for m in &members {
+            delta.merge(MemberCountDelta::transition(
+                previous.get(&m.user_id).map(String::as_str),
+                Some(m.membership.as_str()),
+            ));
+        }
+        Self::apply_member_count_delta(&mut *tx, room_id, &delta, now).await?;
+        tx.commit().await?;
 
         Ok(result.rows_affected() as usize)
     }
@@ -194,6 +330,11 @@ impl RoomSummaryStorage {
     ) -> Result<RoomSummaryMember, sqlx::Error> {
         tracing::info!(room_id = %room_id, user_id = %user_id, "Updating room summary member");
         let now = current_timestamp_millis();
+
+        let mut tx = self.pool.begin().await?;
+        Self::lock_summary_row(&mut *tx, room_id).await?;
+        let previous = Self::read_member_membership(&mut *tx, room_id, user_id).await?;
+
         let row = sqlx::query_as!(
             RoomSummaryMember,
             r"
@@ -216,10 +357,17 @@ impl RoomSummaryStorage {
             request.last_active_ts,
             now
         )
-        .fetch_one(&*self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
-        self.refresh_member_counts(room_id).await?;
+        Self::apply_member_count_delta(
+            &mut *tx,
+            room_id,
+            &MemberCountDelta::transition(previous.as_deref(), Some(row.membership.as_str())),
+            now,
+        )
+        .await?;
+        tx.commit().await?;
 
         Ok(row)
     }
@@ -227,18 +375,31 @@ impl RoomSummaryStorage {
     /// See [`remove_member`].
     pub async fn remove_member(&self, room_id: &str, user_id: &str) -> Result<(), sqlx::Error> {
         tracing::info!(room_id = %room_id, user_id = %user_id, "Removing member from room summary");
+        let now = current_timestamp_millis();
+
+        let mut tx = self.pool.begin().await?;
+        Self::lock_summary_row(&mut *tx, room_id).await?;
+        let previous = Self::read_member_membership(&mut *tx, room_id, user_id).await?;
+
         sqlx::query!("DELETE FROM room_summary_members WHERE room_id = $1 AND user_id = $2", room_id, user_id)
-            .execute(&*self.pool)
+            .execute(&mut *tx)
             .await?;
 
-        self.refresh_member_counts(room_id).await?;
+        Self::apply_member_count_delta(
+            &mut *tx,
+            room_id,
+            &MemberCountDelta::transition(previous.as_deref(), None),
+            now,
+        )
+        .await?;
+        tx.commit().await?;
 
         Ok(())
     }
 
     /// I-01: transactional variant of `remove_member`. Deletes the
     /// `room_summary_members` row inside the caller's transaction and
-    /// refreshes the aggregate counts in the same transaction so a
+    /// applies the member-count delta in the same transaction so a
     /// `room_memberships` leave/kick/ban cannot leave a stale projection
     /// row behind.
     pub async fn remove_member_in_tx(
@@ -248,34 +409,21 @@ impl RoomSummaryStorage {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<(), sqlx::Error> {
         tracing::info!(room_id = %room_id, user_id = %user_id, "Removing member from room summary (in tx)");
+        let now = current_timestamp_millis();
+
+        Self::lock_summary_row(&mut **tx, room_id).await?;
+        let previous = Self::read_member_membership(&mut **tx, room_id, user_id).await?;
+
         sqlx::query!("DELETE FROM room_summary_members WHERE room_id = $1 AND user_id = $2", room_id, user_id)
             .execute(&mut **tx)
             .await?;
 
-        let now = current_timestamp_millis();
-        // refresh_member_counts has no tx variant; do it inline.
-        sqlx::query!(
-            r"
-            UPDATE room_summaries
-            SET
-                member_count = counts.member_count,
-                joined_member_count = counts.joined_member_count,
-                invited_member_count = counts.invited_member_count,
-                updated_ts = $2
-            FROM (
-                SELECT
-                    COUNT(*)::BIGINT AS member_count,
-                    COUNT(*) FILTER (WHERE membership = 'join')::BIGINT AS joined_member_count,
-                    COUNT(*) FILTER (WHERE membership = 'invite')::BIGINT AS invited_member_count
-                FROM room_summary_members
-                WHERE room_id = $1
-            ) AS counts
-            WHERE room_summaries.room_id = $1
-            ",
+        Self::apply_member_count_delta(
+            &mut **tx,
             room_id,
-            now
+            &MemberCountDelta::transition(previous.as_deref(), None),
+            now,
         )
-        .execute(&mut **tx)
         .await?;
 
         Ok(())

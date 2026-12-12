@@ -16,10 +16,10 @@
 //! `synapse/handlers/federation.py::FederationHandler.do_invite_join` and
 //! `synapse/handlers/federation.py::FederationHandler.do_remotely_reject_invite`
 
-use crate::common::error::{ApiError, ApiResult};
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};
 use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_common::generate_event_id;
 use synapse_federation::signing::sign_and_hash_event;
 use synapse_storage::CreateEventParams;

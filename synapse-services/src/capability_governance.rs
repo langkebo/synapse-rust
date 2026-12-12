@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use crate::config::Config;
+use synapse_common::config::Config;
 
 mod capabilities;
 mod versions;

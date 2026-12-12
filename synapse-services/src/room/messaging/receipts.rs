@@ -1,8 +1,8 @@
 //! Room receipt operations: send and query read receipts.
 
-use crate::common::error::{ApiError, ApiResult};
 use serde_json::json;
 use synapse_common::current_timestamp_millis;
+use synapse_common::error::{ApiError, ApiResult};
 use synapse_storage::Receipt;
 
 use super::service::MessagingService;

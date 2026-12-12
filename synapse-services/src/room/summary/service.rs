@@ -3,13 +3,13 @@
 //! State and sync operations live in [`summary_state`].
 //! Stats and queue operations live in [`summary_stats`].
 
-use crate::common::{ApiError, ApiResult};
-use crate::storage::room_summary::*;
-pub use crate::storage::room_summary::{
+use std::sync::Arc;
+use synapse_common::{ApiError, ApiResult};
+use synapse_storage::room_summary::*;
+pub use synapse_storage::room_summary::{
     CreateRoomSummaryRequest, CreateSummaryMemberRequest, RoomSummaryMember, RoomSummaryResponse, RoomSummaryState,
     RoomSummaryStats, UpdateRoomSummaryRequest, UpdateSummaryMemberRequest,
 };
-use std::sync::Arc;
 use synapse_storage::MemberStoreApi;
 use tracing::{debug, info, instrument};
 
