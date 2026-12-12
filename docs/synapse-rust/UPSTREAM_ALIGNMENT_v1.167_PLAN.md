@@ -17,14 +17,14 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项** | **2 项**：`/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、MSC4195 配置面缺失（新特性） |
+| **需动手项（缺陷/差距）** | **2 项**：`/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、MSC4195 端点缺失 |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
 | **不适用** | 6 项（本地未实现该特性，或本地不用该技术栈） |
-| **建议不跟进** | MSC2228 自毁事件（需产品决策，见 §5） |
+| **已决策实施（新特性）** | **4 项**（2026-12-12 决定全部实现）：IMP-01 阅后即焚、IMP-02 MSC4195 LiveKit 直连、IMP-03 MSC4536、IMP-04 MSC4388（详见 §5） |
 
-**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现对应特性；真正需要写代码的只有 2 项，其中 1 项是**正确性缺陷**（不只是性能）。
+**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现；**缺陷类需动手的只有 2 项**（其中 1 项是正确性缺陷）。此外**已决定完整实现 4 项新特性**（§5），这 4 项不是「对齐落后」而是「能力扩展」，其中 2 项会改动路由契约链。
 
 ---
 
@@ -172,93 +172,19 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 
 ---
 
-### 1.2 RTC-MSC4195-01 · MSC4195 LiveKit 端点与配置面缺失
+### 1.2 RTC-MSC4195-01 · MSC4195 LiveKit 端点缺失
 
-**优先级：P3（新特性，非缺陷；且取决于产品是否需要）**
+**状态：已升级为实施项 —— 完整方案见 [§5-IMP-02](#imp-02--msc4195-livekit-直连完整实现方案)。**
 
-#### 上游依据
+本节仅保留「差距识别」结论，实现设计、步骤、验证与风险统一收敛到 §5，避免两处描述漂移。
 
-- **#20569**（v1.167.0rc1，Feature，**v1.167 头号变更**）：
-  > *Serve the LiveKit endpoints from MSC4195 by default when no application service proxies them and add the `matrix_rtc.advertise_msc4195_stable` (defaults to `false`) config option for advertising `org.matrix.msc4195.stable`.*
+**上游依据**：**#20569**（v1.167.0rc1，Feature，v1.167 头号变更）—— 默认提供 MSC4195 LiveKit 端点，并新增
+`matrix_rtc.advertise_msc4195_stable`（默认 `false`）宣告 `org.matrix.msc4195.stable`。
 
-- **#20299**（v1.166.0rc1，Feature）：
-  > *Allow guest user access for application service proxying to `/rtc/transports` and `/rtc/livekit/*`.*
+**本地现状**：只有 MSC4143 `rtc/transports`（`derived_route_table_always.inc.rs:306`/`:614`，
+`handlers/rtc_transports.rs`）；无 MSC4195 端点、无 `matrix_rtc` / `rtc_foci` 配置、无 `org.matrix.msc4195.stable` 宣告。
 
-#### 本地现状
-
-本地已有 **MSC4143**，无 **MSC4195**：
-
-| 项 | 本地 |
-|---|---|
-| `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports` | ✅ `synapse-web/src/routes/derived_route_table_always.inc.rs:306` |
-| `/_matrix/client/v1/rtc/transports` | ✅ 同上 `:614` |
-| `synapse-web/src/routes/handlers/rtc_transports.rs` | ✅ 存在 |
-| `/_matrix/client/v1/rtc/livekit/*` | ❌ **无** |
-| `matrix_rtc` 配置段 | ❌ **无** |
-| `org.matrix.msc4195.stable` 宣告 | ❌ **无** |
-
-#### 差距影响
-
-- 使用 **TURN 中转**的通话（本地现有 `voip.turn_uris` + coturn）**不受影响**。
-- 客户端若按 MSC4195 走 **LiveKit 直连**，会拿到 404。Element Call 新版本会尝试该路径。
-- 属于「新特性未跟进」，**不是缺陷**。
-
-#### 建议优化（分两阶段，阶段 1 可独立落地）
-
-**阶段 1（推荐先做，零行为变更）**：只加**配置面与宣告**
-
-```yaml
-# homeserver.yaml
-matrix_rtc:
-  advertise_msc4195_stable: false   # 默认 false，与上游一致
-```
-
-- 新增 `MatrixRtcConfig`（`synapse-common/src/config/`），`#[serde(default)]`
-- 在 `GET /_matrix/client/versions` 的 `unstable_features` 中，**仅当开关为 true 时**输出 `org.matrix.msc4195.stable`
-- 不实现端点 ⇒ 无新路由 ⇒ **不触碰路由契约链**（这是关键优势）
-
-**阶段 2（需明确需求后再做）**：实现 `/_matrix/client/v1/rtc/livekit/*`
-
-- ⚠️ **这一步会改路由字面量**，必须走完整契约链：
-  `routes/**` → `extract_registered.py` → 3 张派生表 → 6 个 fixtures → 2 个 ledger 快照 → `ROUTE_CONTRACT.md` → `route-table.json` → 文档计数
-- 只做一半是本仓**最高频的既有红灯**来源。
-
-#### 涉及模块
-
-| 阶段 | 文件 |
-|---|---|
-| 1 | `synapse-common/src/config/mod.rs`、新增 `config/matrix_rtc.rs`、`synapse-web/src/routes/versions.rs`（宣告处） |
-| 2 | `synapse-web/src/routes/handlers/rtc_livekit.rs`、`routes/assembly.rs`、**整条契约链** |
-
-#### 实施步骤（阶段 1）
-
-1. 新增 `MatrixRtcConfig { advertise_msc4195_stable: bool }`，在 `Config` 中挂 `pub matrix_rtc: MatrixRtcConfig`。
-2. `loader.rs` 的 `resolve_env_variables` 无需处理（纯 bool）。
-3. 在 versions 路由按开关输出 unstable feature。
-4. 补配置反序列化单测 + versions 输出单测。
-
-#### 验证方式
-
-```bash
-# 配置默认值
-cargo nextest run -p synapse-common --lib -E 'test(/matrix_rtc/)'
-
-# 宣告开关（开/关两种断言）
-cargo nextest run --test unit -E 'test(/versions.*msc4195/)'
-```
-
-手动核对：
-
-```bash
-curl -s http://127.0.0.1:8008/_matrix/client/versions | grep msc4195   # 默认应无输出
-SYNAPSE__MATRIX_RTC__ADVERTISE_MSC4195_STABLE=true <restart> && 再查  # 应出现
-```
-
-#### 风险注意事项
-
-- 阶段 1 是**纯增量**，默认 false ⇒ 对现有部署零影响。
-- 阶段 2 涉及契约链，**必须**在改完后跑 `bash scripts/contract/check_route_contract.sh` **并提交**（跨午夜时该文档头部日期会变，需把那一行一并提交，否则后续每次提交都会命中契约 gate 的 SKIP）。
-- 若新增 admin 写路由，还需登记 `test-support/admin_rbac_write_allowlist.txt` 并重生成 decision matrix。
+**差距影响**：仅用 TURN 中转的通话不受影响；客户端若按 MSC4195 走 LiveKit 直连会 404。
 
 ---
 
@@ -473,44 +399,615 @@ B 接受加入
 
 ---
 
-## 5. 需产品决策项
+## 5. 已决策实施项（全部要求实现）
 
-### DEC-01 · MSC2228 自毁事件（self-destructing events）是否实现
+> **决策记录（2026-12-12）**：用户明确要求 **阅后即焚、MSC4195 LiveKit 直连、MSC4536 profile query、MSC4388 限流/TTL** 全部**真实完整实现**。
+> 因此本节从「需产品决策」升级为「实施项」。原 `DEC-03` 把 MSC4536 与 MSC4388 合并为一条，但二者实施上无耦合（一个新增路由、一个只改配置），故拆成 **IMP-03 / IMP-04** 独立推进，合计 **4 项**。
+>
+> **路由影响不等**：IMP-02（4 条）、IMP-03（1 条）**新增路由字面量 ⇒ 必须走契约链**；IMP-01 走**事件字段**（`m.self_destruct`）、IMP-04 只改**已有端点**的内部实现 ⇒ **二者不新增路由**。
 
-- **上游状态**：v1.167 修的是该功能**内部**的缺陷（#20493：被 retention 清掉的事件会阻塞后续所有自毁事件过期）。说明上游已实现该功能。
-- **本地状态**：**未实现**。
-- **影响**：若产品需要「阅后即焚」语义，这是一整块缺失，不是「对齐落后」。
-- **建议**：在 `docs/synapse-rust-vs-synapse-comparison.md` 的 §10 中显式登记为「按需不做」或「待排期」，避免下次审计重复提出。
+### 实施项总览
 
-### DEC-02 · MSC4195 LiveKit 直连是否需要
-
-- 若**只用 TURN 中转**（当前 `voip` 配置指向 coturn）⇒ 只做 §1.2 的阶段 1（配置面），端点不做。
-- 若需要 Element Call 的 LiveKit 直连 ⇒ 做阶段 2，并预留契约链改动的工时。
-
-### DEC-03 · MSC4536 profile query（#20332）+ MSC4388 限流/TTL（#20404）
-
-- 本地**均未实现**。
-- MSC4388 本地有实现（`synapse-services/src/msc4388_rendezvous.rs`），且已有并发上限与 `constant_time_eq`；上游 #20404 加的是「限流 + 可配 TTL + 正确的 auth 响应」，需逐项比对（**未取证**）。
-- **建议**：单独开一轮 MSC4388 语义比对，不并入本方案。
+| 编号 | 主题 | 现状基数 | 净新增工作量 | 优先级 | 是否改路由 |
+|---|---|---|---|---|---|
+| **IMP-01** | 阅后即焚（MSC2228 语义 + 本地 burn_after_read 融合） | 2900 行 + 7 张表 | 中（含 schema 变更） | **P1** | **否**（事件字段，非路由） |
+| **IMP-02** | MSC4195 LiveKit 直连 | 仅 MSC4143 `rtc/transports` | 大（含 JWT 签发 + 联邦端点） | **P1** | 是（4 条） |
+| **IMP-03** | MSC4536 profile query | 无 | 小 | P2 | 是（1 条） |
+| **IMP-04** | MSC4388 限流 + 可配 TTL + auth 响应 | 已有实现，缺三项 | 小 | P2 | 否（仅内部改动） |
 
 ---
 
-## 6. 建议执行顺序
+### IMP-01 · 阅后即焚：完整实现方案
+
+**优先级：P1**
+
+#### 5.1.1 关键认知：本地**已有**一套，但它与 MSC2228 语义不同
+
+这是本项最容易走错的地方。桌面核查结论：
+
+**本地现有实现**（2900 行，`synapse-storage/src/burn_after_read/`）：
+
+| 维度 | 本地 `burn_after_read` |
+|---|---|
+| 触发主体 | **每用户 × 每房间**的设置行（`burn_after_read_settings`：`user_id`/`room_id`/`is_enabled`/`burn_after_ms`） |
+| 过期粒度 | **每用户视角**——`burn_after_read_pending` 按 `(user_id, room_id, event_id)` 记账（`:2352`） |
+| 生效方式 | 写入 pending 行 → 后台任务到期 → **删除/redact** |
+| 传输形态 | **vendor 前缀**：`/_matrix/vendor/v1/rooms/{room_id}/burn[/pending|/track|/{event_id}]`（6 条，`derived_route_table_always.inc.rs:2919-2959`） |
+| 特性开关 | Cargo feature `burn-after-read` |
+
+**MSC2228 的语义**（上游实现的那套）：
+
+| 维度 | MSC2228 |
+|---|---|
+| 触发主体 | **事件自身**携带 `m.self_destruct`（`{ "expiry_ts": <ms>, "destroy_after_ms"?: n }`） |
+| 过期粒度 | **事件级、全局**——到期后该事件对所有人生效地消失，与谁读过无关 |
+| 生效方式 | 调度器扫描全库到期事件 → redact |
+| 传输形态 | 标准事件 content 字段，无专用路由 |
+
+**⇒ 二者不是同一功能的两种写法，而是两种不同的能力。** 要做到「真实完整实现阅后即焚」，合理目标是：
 
 ```
-① FED-DAG-01   /get_missing_events 递归收窄           P2  纯收紧，独立可测
-② ROOM-SEM-01  房间读取语义集成测试（先测后改）         P2  可能零代码改动
-③ AS-RECOVER-01 appservice 恢复器竞态复核             P3  读代码判断
-④ SYNC-DL-01   device_lists 邀请后加入回归测试        P3
-⑤ SYNC-STICKY-01 sticky sender 懒加载 + per-room limit  P3
-⑥ RTC-MSC4195  配置面（默认 false，端点留待需求）      P3
+主路径：MSC2228 事件级自毁（跨客户端、跨服务器可互操作）
+         +
+保留：本地 burn_after_read 作为「按用户/按房间的阅后即焚策略」
+       （两者共存，不互相替代）
 ```
 
-**依赖关系**：
+**不建议**把本地 vendor 接口改名为 MSC2228——它们的记账模型不同（per-user vs per-event），强行合并会破坏已有的 7 张表与 586 行 DB 测试。
 
-- ① 改 SQL ⇒ 需重跑 `sqlx_prepare.sh` ⇒ **建议单独提交**，不与其它的混合，便于回滚。
-- ⑤ 阶段 2 依赖契约链，**不要与 ① 同批**（两者都会触发大量门禁，混在一起排障困难）。
-- ② 若发现代码需改，改动可能涉及与 ① 相同的路由层文件，建议 ② 在 ① 之后做。
+#### 5.1.2 上游依据与本次要补的关键缺陷
+
+- **MSC2228**（自毁事件）：事件 content 带 `m.self_destruct`，到期后由**服务端**执行 redaction。
+- **#20493**（v1.167.0rc1，Bugfix，**这是本项必须复刻的教训**）：
+  > *Fix a long-standing bug where an event purged (e.g. by message retention) before its MSC2228 expiry time would prevent all subsequent self-destructing events from being expired.*
+
+  含义：调度器如果**按「最早未过期事件」取游标**，一条被 retention 提前删掉的行会让游标永久卡死 ⇒ **后续所有自毁事件都不再过期**。
+  本地若照搬「取最早的到期行」这种写法，会**重蹈同一个 bug**。
+
+#### 5.1.3 需要新增/变更的数据模型
+
+现有 7 张表**全部保留**，另加一张 MSC2228 专用表（不要复用 `burn_after_read_pending`——它的主键是 `(user_id, room_id, event_id)`，装不下事件级语义）：
+
+```sql
+-- migrations/00000000_unified_schema_v12.sql（追加，基线是单文件，改它必须同步
+-- EXPECTED_BASELINE_FINGERPRINT；新列/新表一律用可空或带默认值，避免阻塞存量部署）
+
+CREATE TABLE IF NOT EXISTS event_self_destruct (
+    event_id        TEXT PRIMARY KEY,
+    room_id         TEXT NOT NULL,
+    expiry_ts       BIGINT NOT NULL,           -- 到期时刻（ms）
+    created_ts      BIGINT NOT NULL,
+    is_done         BOOLEAN NOT NULL DEFAULT FALSE,
+    -- #20493 的防线：事件被 retention/redaction 提前删除时标记，避免游标卡死
+    vanished_ts     BIGINT,
+    retry_count     INTEGER NOT NULL DEFAULT 0,
+    next_retry_ts   BIGINT NOT NULL DEFAULT 0,
+    last_error      TEXT
+);
+
+-- 扫描必须走这个索引：Q-a 取到期行，Q-b 取「已消失但未完成」的行
+CREATE INDEX IF NOT EXISTS idx_event_self_destruct_due
+    ON event_self_destruct (expiry_ts)
+    WHERE is_done = FALSE AND vanished_ts IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_event_self_destruct_vanished
+    ON event_self_destruct (vanished_ts)
+    WHERE is_done = FALSE AND vanished_ts IS NOT NULL;
+```
+
+> **为什么 `vanished_ts` 是必须的**：这是 #20493 的根因。事件被 retention 删掉后，调度器执行 redaction 会失败（事件不存在）；若把这行留在 `expiry_ts` 索引里反复重试，就会拖住整个扫描。正确做法是**探测到事件已不存在时置 `vanished_ts`、移出主索引、标记 `is_done = TRUE`**，并**继续处理下一批**。
+
+#### 5.1.4 写入侧：解析与校验 `m.self_destruct`
+
+新增到事件发送路径（**在认证与事件构造之间**，避免把非法值写进 DAG）：
+
+| 校验项 | 规则 | 错误 |
+|---|---|---|
+| 存在性 | content 含 `m.self_destruct` 才处理 | — |
+| 类型 | 必须是 object | `M_BAD_JSON` |
+| `expiry_ts` | 必填，`i64`，**必须 > now** | `M_BAD_JSON` |
+| `expiry_ts` 上限 | ≤ now + `max_self_destruct_ms`（建议默认 30 天） | `M_BAD_JSON` |
+| `destroy_after_ms` | 可选，若存在须 1 ≤ n ≤ `max_self_destruct_ms` | `M_BAD_JSON` |
+| 权限 | 有 `m.self_destruct` 的事件**不得**带 `state_key` | `M_FORBIDDEN` |
+
+> 最后一条很关键：MSC2228 只适用于**消息事件**。允许 state 事件自带自毁会导致房间状态被静默删除，破坏状态解析。
+
+写入成功后，**在同一事务内**插入 `event_self_destruct` 行——否则会出现「事件已落库但不会被过期」的静默漏洞。
+
+#### 5.1.5 过期执行器
+
+复用仓库既有后台任务范式（`CancellationToken` + `tokio::select! { biased; ... }`）：
+
+```rust
+// 每 tick（建议 5s，可配）:
+//   Q-a: SELECT event_id FROM event_self_destruct
+//        WHERE is_done = FALSE AND vanished_ts IS NULL
+//          AND expiry_ts <= $now AND next_retry_ts <= $now
+//        ORDER BY expiry_ts ASC, event_id ASC   -- ← 决胜键必需（本地有 ts_order 守卫）
+//        LIMIT $batch
+//   对每条：redact；成功 → is_done = TRUE
+//           事件不存在 → vanished_ts = now, is_done = TRUE   ← #20493
+//           失败 → retry_count += 1, next_retry_ts = 指数退避
+//                 超过 max_retry → 进死信（复用 burn_after_read 的 dead_letter 模式）
+```
+
+**必须注意的两点**：
+
+1. `ORDER BY` **必须带决胜键**（`event_id`）。本地有 `check_ts_order_tiebreak.py` 守卫，裸 `ORDER BY expiry_ts` 会直接红（当前工作区里 `push/retry.rs:95` 就是这种违规）。
+2. 提前探测事件是否存在，**不要依赖 redact 的报错来区分**「不存在」与「DB 抖动」——两者都可能是 `sqlx::Error`，混为一谈就会退化成 #20493。
+
+#### 5.1.6 与 retention 的交互（#20493 的完整答案）
+
+`retention.lifecycle_cleanup_enabled: true` 已在本地开启（`homeserver.yaml:412`）。retention 删事件时**必须同时**把 `event_self_destruct` 对应行置 `vanished_ts`：
+
+- 方案 A（推荐）：retention 的删除 SQL 里加 `UPDATE event_self_destruct SET vanished_ts = $now, is_done = TRUE WHERE event_id = ANY($deleted)`。
+- 方案 B（兜底）：执行器探测到 `events` 里不存在时自行标记（`§5.1.5` 已包含）。**两者都做**，A 是主路径，B 防遗漏。
+
+#### 5.1.7 保留本地 burn_after_read
+
+- **6 条 vendor 路由保持不变**（不改名、不废弃）。
+- `burn()` 的语义**不动**：仍是「按用户/房间策略，读后 n 秒销毁」。
+- 新增的 MSC2228 走**事件自带的 `expiry_ts`**，两套并存：一条消息可同时受两者影响（谁先到谁生效，实现上以更早的为准即可）。
+
+#### 5.1.8 涉及模块
+
+| 文件 | 改动 |
+|---|---|
+| `migrations/00000000_unified_schema_v12.sql` | 新表 + 2 索引（**同步 `EXPECTED_BASELINE_FINGERPRINT`**） |
+| `synapse-common/src/config/` | 新增 `self_destruct` 配置段（`enabled`/`max_self_destruct_ms`/`sweep_interval_secs`/`batch_size`/`max_retry`） |
+| `synapse-storage/src/event/self_destruct.rs`（新） | 写入/扫描/标记三组查询 |
+| `synapse-services/src/event/self_destruct_service.rs`（新） | 校验 + 调度器 |
+| `synapse-services/src/room/messaging/` | 发送路径接入校验与落表（同事务） |
+| `src/tasks/mod.rs` 或 worker | 注册后台执行器 |
+| `synapse-storage/src/pruning.rs` | retention 删除时同步标记 |
+
+**路由**：MSC2228 **不新增路由**（是事件字段）⇒ **不触碰契约链**。这是本项相对另两项的优势。
+
+#### 5.1.9 实施步骤
+
+1. 加配置段与校验函数（纯逻辑，先写单测）。
+2. 加表与索引，跑迁移校验；同步基线指纹。
+3. 写入路径接入：构造事件时校验 → 落库同事务插行。
+4. 实现扫描执行器（含 `vanished_ts` 分支）。
+5. retention 侧同步标记。
+6. 端到端测试。
+
+#### 5.1.10 验证方式
+
+| 层 | 用例 |
+|---|---|
+| 单测 | `expiry_ts` 缺失/过去/超上限 → 各自错误码；state 事件带自毁 → `M_FORBIDDEN` |
+| DB 测试 | 写入后 `event_self_destruct` 有行且与事件同事务 |
+| **回归（#20493 本体）** | 造 3 条自毁事件 → **主动删除中间那条**（模拟 retention）→ 断言另外 2 条**仍能正常过期**（不卡死） |
+| 集成 | 发一条 `expiry_ts = now+2s` → 等到期 → `GET /rooms/{id}/event/{eid}` 得 404 或 redacted |
+
+```bash
+TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh password)@localhost:5432/synapse_test" \
+  SQLX_OFFLINE=true cargo nextest run -p synapse-storage --lib --all-features -E 'test(/self_destruct/)'
+```
+
+#### 5.1.11 风险
+
+- **基线指纹**：修改单文件基线必须同步 `EXPECTED_BASELINE_FINGERPRINT`，否则 `test_get_missing_events` 同类守卫会红。
+- **`ts_order` 守卫**：所有新 `ORDER BY *_ts` 必须带决胜键。
+- **retention 交互**是本项最大风险点——若只做执行器侧的探测（方案 B）而不改 retention（方案 A），在 retention 大批量删除时会有短暂窗口内反复重试。
+- 客户端兼容：不认识 `m.self_destruct` 的客户端会正常显示，只是到期后消息消失（符合预期，但**用户可能困惑**，建议客户端有 UI 提示）。
+
+---
+
+### IMP-02 · MSC4195 LiveKit 直连：完整实现方案
+
+**优先级：P1**
+
+#### 5.2.1 规范要点（已取证）
+
+**端点**（4 条）：
+
+| 端点 | 方法 | 认证 |
+|---|---|---|
+| `/_matrix/client/v1/rtc/livekit/get_token` | POST | 用户 token（guest / call guest 允许） |
+| `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | 同上 |
+| `/_matrix/federation/v1/rtc/livekit/get_token` | POST | ServerSignatures |
+| `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | ServerSignatures |
+
+**客户端请求体**（ruma `client_api::rtc::livekit::get_token::Request` 已定型，可直接对齐）：
+
+```json
+{
+  "url": "wss://livekit.example.com",   // SFU 的 WebSocket URL
+  "room_id": "!abc:example.com",
+  "slot_id": "the_id",                   // m.rtc.member 里的 slot id
+  "member_id": "xyzABCDEF10123",         // 本人 m.rtc.member 的 member.id
+  "server_name": "example.com"           // 可选：指向别的服务器的 SFU
+}
+```
+
+**响应**：`{ "jwt": "<HS256 JWT>" }`
+
+**JWT claims**（对齐 MSC4195 测试向量）：
+
+```
+iss = <livekit_api_key>
+sub = participant identity
+nbf = now
+exp = now + 1h
+video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
+          roomCreate: false, canUpdateOwnMetadata: false }
+```
+
+**关键派生规则**（**必须用 MSC 的测试向量验证**）：
+
+- LiveKit room name = `unpadded_base64(sha256(canonical_json([room_id, slot_id])))`
+- participant identity = `unpadded_base64(sha256(canonical_json([user_id, member_id])))`
+
+#### 5.2.2 本地现状与差距
+
+| 项 | 本地 |
+|---|---|
+| MSC4143 `/_matrix/client/v1/rtc/transports` | ✅ 已有 |
+| MSC4143 unstable `org.matrix.msc4143/rtc/transports` | ✅ 已有 |
+| MSC4195 `get_token`（client 2 条 + federation 2 条） | ❌ **无** |
+| `matrix_rtc` / `rtc_foci` 配置 | ❌ **无** |
+| JWT（HS256）签发能力 | ❌ 需新增（检查现有 `jsonwebtoken`/`ring` 依赖） |
+| `org.matrix.msc4195.stable` 宣告 | ❌ **无** |
+
+#### 5.2.3 配置设计
+
+```yaml
+# homeserver.yaml
+matrix_rtc:
+  advertise_msc4195_stable: false        # 对齐上游默认
+  rtc_foci:
+    - type: livekit
+      url: "wss://livekit.example.com"   # 宣告给客户端
+      livekit_api_key: "${LIVEKIT_API_KEY:-}"        # 两个要么都给、要么都不给
+      livekit_api_secret: "${LIVEKIT_API_SECRET:-}"
+      livekit_api_url: ""                # 可选，默认把 url 的 ws(s)→http(s)
+```
+
+**校验规则**（启动时 fail-closed）：
+
+- `livekit_api_key` / `livekit_api_secret` **必须成对**出现，且**必须**配 `url`
+- 两个签发 token 的 focus **不能共用同一个 `url`**
+- 缺 key 的 focus 只做「宣告」，不签发 token
+
+#### 5.2.4 端点行为
+
+**客户端 `get_token`**：
+
+1. 用户必须是 `room_id` 成员，否则 **403**
+2. 若 `server_name` 为空或等于本机：
+   - `url` 必须是**已配置的 focus**，否则 **400 `M_INVALID_PARAM`**
+   - 通过 LiveKit `RoomService/CreateRoom`（Twirp over HTTP）确保房间存在（**记住 1 分钟，避免同一通话的每个成员都建一次**）
+   - 签发 JWT，返回 `{ "jwt": ... }`
+3. 若 `server_name` 是别的服务器：
+   - 该服务器必须在房间里，否则 403
+   - 走**联邦**转发（先 stable，404/405 或 `M_UNRECOGNIZED` 再 unstable）
+   - 转发时**加 `user_id`、去掉 `server_name`**
+
+**联邦 `get_token`**（防御要点，缺一不可）：
+
+- 本机必须在房间内
+- `user_id` 必须**属于 origin 服务器** 且**已 join**
+- 房间的 **server ACL 必须允许 origin**
+- `url` 必须是本机配置的 SFU
+- **每个 origin 限流 5 次/秒，burst 20**
+
+#### 5.2.5 涉及模块
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-common/src/config/matrix_rtc.rs`（新） | `MatrixRtcConfig` + `RtcFocus` + 校验 |
+| `synapse-services/src/rtc/livekit.rs`（新） | JWT 签发、room/identity 派生、CreateRoom |
+| `synapse-services/src/rtc/mod.rs`（新） | 服务装配 |
+| `synapse-web/src/routes/handlers/rtc_livekit.rs`（新） | 4 个 handler |
+| `synapse-web/src/routes/assembly.rs` | 路由注册 |
+| `synapse-federation/src/client/endpoints.rs` | 联邦转发方法 |
+| **路由契约链（7 处）** | 见 §5.2.6 |
+
+#### 5.2.6 路由契约链（**本项最耗时**）
+
+新增 4 条路由字面量 ⇒ 必须同步：
+
+```
+1. routes/** 的 #[route] 注解（两处：client + federation）
+2. scripts/contract/extract_registered.py 重新生成
+3. 3 张派生表：derived_route_table_always.inc.rs / _oidc.inc.rs / 第 3 张
+4. 6 个 fixtures
+5. 2 个 ledger 快照
+6. ROUTE_CONTRACT.md
+7. route-table.json + 文档计数
+```
+
+**只做一半是本仓最高频的既有红灯**。建议**单独一个 commit**，只做契约链同步，不混业务逻辑。
+
+#### 5.2.7 实施步骤（分 4 个可独立验证的子步）
+
+| 子步 | 内容 | 可验证点 |
+|---|---|---|
+| **5.2.7.1** | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | 配置单测；versions 输出 |
+| **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
+| **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
+| **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
+
+> 强烈建议按此顺序，每步单独提交。**5.2.7.2 必须先过测试向量**——room name 与 identity 派生错一个字节，客户端就连不上 SFU，且表现为「token 无效」难以定位。
+
+#### 5.2.8 验证方式
+
+```bash
+# 测试向量（最关键）
+cargo nextest run -p synapse-services --lib -E 'test(/livekit.*vector/)'
+
+# 端点
+cargo nextest run --profile ci --all-features --test integration -E 'test(/livekit/)'
+
+# 契约
+bash scripts/contract/check_route_contract.sh
+```
+
+#### 5.2.9 风险
+
+- **新增依赖**：HS256 JWT 需 `jsonwebtoken` 或 `ring`/`hmac`+`sha2`。本仓已有 `sha2`（0.10 + 0.11 双版本，见 INF-07），选依赖时**避免再引入第三个版本**。
+- **CreateRoom 缓存**是必需品，不是优化——否则 N 人通话会发 N 次 `CreateRoom`。
+- **未实现的两项 SHOULD**（上游同类实现也未做）：成员离开时从 SFU 移除（需 webhook）、`delegate_delayed_leave`。**建议在文档中显式登记为已知缺口**，不要静默。
+- 联邦转发需注意：本地 `stream_writers` 的 `events` 与 `device_lists` 必须同实例的约束与本项无关，但 RTC 相关 EDU 若涉及 device_lists 需遵守。
+
+---
+
+### IMP-03 · MSC4536 profile query：完整实现方案
+
+**优先级：P2**
+
+#### 5.3.1 规范要点（已取证，对齐 Synapse 行为）
+
+| 项 | 值 |
+|---|---|
+| 端点 | `POST /_matrix/client/unstable/org.matrix.msc4536/profile/query` |
+| 宣告 | `org.matrix.msc4536`（unstable feature） |
+| 认证 | 需要 token；**guest 允许** |
+| 限流 | 与 profile **写**端点同档 |
+| 请求 | `{ "users": [1..100 个 user id], "fields"?: [1..30 个字段名，每个 1..255 字节] }` |
+| 响应 | `{ "profiles": { "@a:x": { "displayname": "...", "avatar_url": "..." } } }` |
+| 缺 `users` | `M_MISSING_PARAM` |
+| 其他校验失败 | `M_BAD_JSON` |
+| 体积 | 64 KiB 上限 → `413 M_TOO_LARGE` |
+| **仅本地资料** | **不发联邦请求**（MSC 要求，Synapse 亦如此） |
+| 无资料的用户 | **从结果中省略**，不要映射成 `{}` |
+| 读失败的用户 | 记日志后**省略**，不要整批失败 |
+| 未在 AS 注册的用户 | 不向 AS 查询 |
+
+#### 5.3.2 本地现状
+
+- **完全没有**：派生表 `4536` 零命中，无 handler，无配置。
+- 但**有可复用的底层**：
+  - `synapse-web/src/routes/account_compat.rs` 已有单用户 profile 读取（含 `can_view_profile_for_requester` 可见性判断）
+  - `account_identity_service` 有 `can_view_profile_for_requester_batch`（**批量可见性判断已存在**）
+
+#### 5.3.3 设计要点
+
+```
+handler:
+  1. 解析 body（64 KiB 上限）
+  2. 校验 users 非空、1..=100；校验 fields 若存在则 1..=30 且每项 1..=255
+  3. 去重 users（保持首次出现顺序）
+  4. 用 can_view_profile_for_requester_batch 批量判可见性
+  5. 过滤出「本地用户」（server_name == self）——远端一律跳过
+  6. 逐个读资料（最多 100 次小查询；上游同类实现也是逐个读）
+  7. 按 fields 裁剪；无资料/无请求字段 → 省略
+  8. 返回 { "profiles": {...} }
+```
+
+**关键决策**：`fields` 的语义是**白名单**——只返回请求里点名的字段。若 `fields` 省略，返回全部公开字段（`displayname` / `avatar_url`）。
+
+#### 5.3.4 涉及模块
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-web/src/routes/handlers/profile_query.rs`（新） | handler |
+| `synapse-web/src/routes/assembly.rs` | 路由注册（**1 条新增**） |
+| `synapse-web/src/routes/versions.rs` | 宣告 `org.matrix.msc4536` |
+| `synapse-common/src/config/` | 可选开关 `enable_msc4536`（默认 false，与上游 experimental 一致） |
+| 路由契约链 | 1 条新增 ⇒ 全链同步 |
+
+#### 5.3.5 实施步骤
+
+1. 配置开关 + versions 宣告。
+2. handler（含全部校验分支）。
+3. 路由注册 + 契约链同步。
+4. 测试。
+
+#### 5.3.6 验证方式
+
+| 用例 | 期望 |
+|---|---|
+| 正常批量（2 个本地用户） | 返回 2 条完整资料 |
+| 带 `fields: ["displayname"]` | 只返回 displayname |
+| 重复 user id | 结果去重，不重复计数 |
+| 不存在的本地用户 | 结果中**省略**（不是 `{}`） |
+| 远端用户 | **省略**，且**不发联邦请求**（用 mock 断言零调用） |
+| `users` 缺失 | `M_MISSING_PARAM` |
+| `users: []` | `M_BAD_JSON` |
+| 101 个用户 | `M_BAD_JSON` |
+| body > 64 KiB | `413 M_TOO_LARGE` |
+
+#### 5.3.7 风险
+
+- **可见性**：本地有 `can_view_profile_for_requester` 的语义（可能受 `require_auth_for_profile_requests` 影响），批量版必须与单用户版**完全一致**，否则会出现「单查看不到、批查能看到」的越权。**建议写一条对照测试**：对同一对 (requester, target)，断言单查与批查可见性一致。
+- 契约链 1 条新增也要走全链（不能只改 `assembly.rs`）。
+
+---
+
+### IMP-04 · MSC4388 限流 + 可配 TTL + auth 响应
+
+**优先级：P2**
+
+#### 5.4.1 上游依据
+
+- **#20404**（v1.166.0rc1，Feature）：
+  > *Update experimental MSC4388 (sign-in with QR code) implementation to add rate limiting, configurable session TTL, and correct auth responses.*
+
+#### 5.4.2 本地现状（已核查）
+
+`synapse-services/src/msc4388_rendezvous.rs`：
+
+| 项 | 本地 | 差距 |
+|---|---|---|
+| TTL | **硬编码** `MSC4388_SESSION_TTL_MS = 2 * 60 * 1000`（`:24`） | ❌ 不可配 |
+| 并发上限 | `MAX_UNAUTHENTICATED_SESSIONS = 1000`、`MAX_TOTAL_SESSIONS = 2000`（`:28`/`:36`） | ✅ 已有（但也是硬编码） |
+| 载荷上限 | `MSC4388_MAX_PAYLOAD_BYTES = 4096`（`:20`） | ✅ 已有 |
+| txn id 上限 | `MAX_TXN_IDS_PER_SESSION = 100`（`:41`） | ✅ 已有 |
+| **限流** | **无** | ❌ **完全缺失** |
+| auth 响应 | 有 `authenticated` 标志与 `constant_time_eq` | 需按 MSC 修正响应内容 |
+
+#### 5.4.3 设计
+
+**配置**（对齐同类实现的字段命名，落到本仓 `rendezvous` 段）：
+
+```yaml
+rendezvous:
+  msc4388_enabled: true
+  session_ttl_ms: 120000          # 原硬编码 2min，改为可配（默认值不变）
+  max_unauthenticated_sessions: 1000
+  max_total_sessions: 2000
+  # 新增：每 IP 限流（仅 MSC4388 这一路）
+  rate_limit:
+    enabled: true
+    per_second: 10                # 每 IP 每秒恢复的配额
+    burst: 20                     # 突发上限
+```
+
+> **保留旧常量作为默认值**：`session_ttl_ms: 120000` 与现在的行为完全一致 ⇒ 默认无行为变更，避免影响现网。
+
+**限流实现**：复用本地已有的 `rate_limit` 基础设施（`synapse-web/src/middleware/rate_limit.rs` 已按 IP 取桶，且有 `trusted_proxies` 处理）。**不要**另写一套计数器。
+
+**auth 响应修正**：逐项比对 MSC4388 的响应要求。至少确认：
+- 未认证创建会话时，discovery 响应应告知「不能创建」（若启用 `authenticated_only` 语义）
+- 认证失败返回 `401`，不是 `403`
+- 会话创建成功返回的 `expires_in_ms` 应反映**配置值**而非常量
+
+#### 5.4.4 涉及模块
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-common/src/config/` | `rendezvous` 段新增字段 |
+| `synapse-services/src/msc4388_rendezvous.rs` | TTL 参数化（构造时传入，不再直接用常量） |
+| `synapse-web/src/routes/msc4388_rendezvous.rs` | 接入限流 + auth 响应修正 |
+| `synapse-services/src/wiring/` | 装配时传配置 |
+
+**路由**：**不新增**（端点是既有的）⇒ **不触碰契约链**。这是本项最轻的改动。
+
+#### 5.4.5 实施步骤
+
+1. 配置字段 + 默认值（保持现行为）。
+2. `Msc4388SessionStore` 改为持有 `ttl_ms` 字段（而非读常量）。
+3. 接入限流中间件（按 IP）。
+4. 修正 auth 响应码与 `expires_in_ms`。
+5. 测试。
+
+#### 5.4.6 验证方式
+
+| 用例 | 期望 |
+|---|---|
+| 默认配置下 TTL | 仍是 120s（**回归测试，确保默认不变**） |
+| 配 `session_ttl_ms: 300000` | `expires_in_ms` 反映 300000 |
+| 单 IP 超过 burst | `429` + `Retry-After` |
+| 未认证 + `authenticated_only` | discovery 告知不能创建 |
+| 错误 token | `401`（不是 403） |
+
+```bash
+cargo nextest run -p synapse-services --lib -E 'test(/msc4388/)'
+cargo nextest run --profile ci --all-features --test integration -E 'test(/msc4388/)'
+```
+
+#### 5.4.7 风险
+
+- **默认值必须保持不变**：现网若有客户端依赖 2min TTL，改默认值会破坏登录流程。所有新配置项都以「等于当前常量」为默认。
+- 限流接入点要在**token 校验之前**（避免坏 token 也能打到校验逻辑），但要在**IP 解析之后**（依赖 `trusted_proxies`）。
+- 不要与 `rate_limit.yaml` 的 section 级替换机制冲突：`rendezvous.rate_limit` 应走**自己**的配置读取路径，不要塞进 `rate_limit.endpoints`（后者会被 `rate_limit.yaml` 整体替换）。
+
+---
+
+### 5.5 三项共同的门禁影响
+
+| 门禁 | 影响 | 应对 |
+|---|---|---|
+| **路由契约链** | IMP-02（4 条）+ IMP-03（1 条）新增路由 | 每项单独 commit 同步全链；改完**提交后**复跑 `check_route_contract.sh` |
+| **路由契约 gate SKIP** | `ROUTE_CONTRACT.md` 头部日期跨午夜变化 | 把那一行提交掉，否则之后每次提交都 SKIP（= 链根本没校验） |
+| **admin RBAC** | 若新路由落进 admin 前缀 | 登记 `test-support/admin_rbac_write_allowlist.txt` + 重生成 decision matrix |
+| **SQLx 棘轮** | IMP-01 新增多个 `query_as!`（静态，不违反）；若用 `sqlx::query()` 则计入动态 | 优先用宏；新动态站点要登记基线 |
+| **文档度量** | 新增 `.rs` 文件 ⇒ `.rs 文件数` 漂移 | 提交前跑 `check_doc_metrics.py` 并同步对比文档的数字 |
+| **`ts_order` 守卫** | IMP-01 的扫描查询 | 所有 `ORDER BY *_ts` 带决胜键 |
+| **基线指纹** | IMP-01 改单文件基线 | 同步 `EXPECTED_BASELINE_FINGERPRINT` |
+
+### 5.6 建议的执行顺序（含前置）
+
+```
+前置：先清掉工作区既有的 ts_order 违规（push/retry.rs:95），否则所有提交都被拦
+  ↓
+IMP-04（最轻，不改路由，先拿到一个完整闭环）
+  ↓
+IMP-03（1 条路由 + 契约链，练手契约同步流程）
+  ↓
+IMP-01（不改路由，但含 schema + 后台任务，独立性强）
+  ↓
+IMP-02（4 条路由 + 契约链 + JWT + 联邦，最重，最后做）
+```
+
+**理由**：`IMP-04` 不碰路由契约，风险最低，能最快拿到「配置化 + 限流」的完整验证；`IMP-03` 只有 1 条路由，是熟悉契约链同步的最小样本；`IMP-01` 虽大但不碰路由，适合并行；`IMP-02` 最重，放在最后避免与其它项的契约改动混在一起排障。
+
+## 6. 建议执行顺序（差距修复 + 新特性实施 统一排序）
+
+### 6.1 全景顺序
+
+```
+═══ 阶段 0：解除阻塞（必做，否则所有提交都会被拦）═══
+ 0. 修 push/retry.rs:95 的 ts_order 违规（缺决胜键）      ← 当前工作区既有红
+
+═══ 阶段 1：小改动、零路由改动、拿到闭环 ═══
+ 1. IMP-04  MSC4388 限流 + 可配 TTL + auth 响应    P2   不改路由
+ 2. FED-DAG-01  /get_missing_events 递归收窄        P2   改 SQL（需 prepare）
+ 3. ROOM-SEM-01 房间读取语义集成测试（先测后改）     P2   可能零代码改动
+
+═══ 阶段 2：路由契约链 ═══
+ 4. IMP-03  MSC4536 profile query                  P2   1 条新路由（练手契约链）
+ 5. IMP-02  MSC4195 LiveKit 直连                    P1   4 条新路由 + 联邦 + JWT（最重）
+
+═══ 阶段 3：不改路由的大件 ═══
+ 6. IMP-01  阅后即焚（MSC2228 + 本地 burn 共存）    P1   schema + 后台任务
+
+═══ 阶段 4：收尾与补测 ═══
+ 7. AS-RECOVER-01 appservice 恢复器竞态复核         P3
+ 8. SYNC-DL-01   device_lists 邀请后加入回归测试     P3
+ 9. SYNC-STICKY-01 sticky sender 懒加载 + per-room limit  P3
+```
+
+### 6.2 排序理由（不是随意排的）
+
+| 决策 | 理由 |
+|---|---|
+| **阶段 0 必须最先** | `ts_order` 违规会让**所有人的提交**被 pre-commit 拦下；不修则后面每一步都在跟钩子搏斗 |
+| **IMP-04 排第一** | 唯一**完全不碰路由**的项，只改配置文件与一处 TTL 参数化；能在最短时间内验证「配置化 + 限流」闭环，且**默认值不变**⇒回滚成本极低 |
+| **IMP-03 排在 IMP-02 前** | 两者都要走契约链，但 IMP-03 只有 **1 条**路由。先用它走通「注解 → 派生表 → fixtures → ledger → 文档」全流程，再处理 IMP-02 的 4 条，可把契约链的排障成本压到最低 |
+| **IMP-01 与路由阶段并行** | MSC2228 是**事件字段**不是路由，与契约链完全解耦，可与阶段 2 并行推进而不冲突 |
+| **IMP-02 放最后** | 4 条路由 + JWT 测试向量 + 联邦防御 + 限流，任一处错都会表现为「token 无效/连不上」，排障最耗时。放在其它项已稳定后做，出问题时变量最少 |
+| **阶段 4 可穿插** | 这三项都是「读代码/补测试」，不产生路由或 schema 变更，任何时候都可插入 |
+
+### 6.3 依赖与冲突
+
+- **FED-DAG-01 与 IMP-01 都改 SQL**：前者改 `dag.rs` 的 CTE，后者改 `unified_schema_v12.sql` + 新增 storage 文件。两者不冲突，但**分别单独提交**（都需重跑 `sqlx_prepare.sh`，混在一起会让缓存 diff 难以审阅）。
+- **IMP-01 改基线文件** ⇒ 必须同步 `EXPECTED_BASELINE_FINGERPRINT`，且**不要与 IMP-02 的提交相邻**（IMP-02 也会触发大量门禁，两个红叠加难以定位）。
+- **IMP-02 与 IMP-03 都动 `assembly.rs` 与派生表**：若并行开发，**必须串行提交**，否则派生表会被互相覆盖。
+- **ROOM-SEM-01 若需改代码**，改动点在 `handlers/room/**`，与 IMP-03 的 profile handler 不同文件，无冲突。
+
+### 6.4 每项提交的最小粒度
+
+| 项 | 建议提交数 | 拆分方式 |
+|---|---|---|
+| IMP-04 | 1 | 配置 + TTL 参数化 + 限流 + auth 修正在一个 commit（同属一个小语义） |
+| FED-DAG-01 | 1 | SQL + `.sqlx` 增量 + 测试同一 commit（否则离线编译断） |
+| IMP-03 | 2 | ① 配置+handler+测试；② 路由注册+契约链全量同步 |
+| IMP-01 | 3 | ① 配置+校验；② schema+storage；③ 执行器+retention 联动 |
+| IMP-02 | 4 | 按 §5.2.7 的 4 个子步，每步一个 commit（5.2.7.2 必须先过测试向量） |
 
 ---
 
@@ -550,13 +1047,40 @@ bash scripts/contract/check_route_contract.sh
 
 ## 8. 风险与注意事项总览
 
+### 8.1 差距修复项
+
 | 项 | 风险 | 缓解 |
 |---|---|---|
-| ① 改 CTE | `.sqlx` 缓存必须同步，否则离线编译失败 | 提交 `dag.rs` 与 `.sqlx/` 增量在**同一 commit** |
-| ② 改错误码 | 可能把内部 500 误压成 403，掩盖故障 | 只对「明确的成员判定分支」返回 403，`sqlx::Error` 仍走 500 |
-| ⑤ 阶段 2 | 契约链只改一半 = 必红 | 按 §7 顺序，改完**提交后**复跑契约 |
-| 全部 | 多会话并发编辑本仓，`git add` 不带 pathspec 会带走别人的改动 | **只 `git add` 自己的文件**（显式 pathspec）；提交后必 `git status` |
-| 全部 | 文档度量守卫（`check_doc_metrics.py`）会因新增 `.rs` 报漂移 | 新增文件后同步 `docs/synapse-rust-vs-synapse-comparison.md` 的代码规模行 |
+| FED-DAG-01 改 CTE | `.sqlx` 缓存必须同步，否则离线编译失败 | `dag.rs` 与 `.sqlx/` 增量放**同一 commit** |
+| ROOM-SEM-01 改错误码 | 可能把内部 500 误压成 403，掩盖故障 | 只对「明确的成员判定分支」返回 403，`sqlx::Error` 仍走 500 |
+
+### 8.2 新特性实施项
+
+| 项 | 风险 | 缓解 |
+|---|---|---|
+| **IMP-01** 改单文件迁移基线 | 不同步 `EXPECTED_BASELINE_FINGERPRINT` ⇒ 基线守卫红 | 改 SQL 与改常量在**同一 commit** |
+| **IMP-01** 扫描查询排序 | 裸 `ORDER BY expiry_ts` 会触发 `check_ts_order_tiebreak.py` | 一律带决胜键（`event_id`） |
+| **IMP-01** 与 retention 交互 | 只做执行器侧探测（方案 B）时，retention 大批删除会有重试窗口 | **方案 A + B 都做**（retention 主动标记 + 执行器兜底） |
+| **IMP-01** 客户端兼容 | 不认识 `m.self_destruct` 的客户端会正常显示，到期消息静默消失 | 文档注明；建议客户端加 UI 提示 |
+| **IMP-02** JWT 依赖 | 引入新 crate 可能与现有 `sha2` 双版本（INF-07）叠加 | **复用现有版本**，不引入第三个 `sha2` 主版本 |
+| **IMP-02** room/identity 派生 | 派生错一个字节 ⇒ 客户端连不上，报「token 无效」，极难定位 | **必须**用 MSC 测试向量做逐字节断言（§5.2.7.2） |
+| **IMP-02** CreateRoom 频率 | 不通话的每个成员都建一次 room | **必须**做 1 分钟缓存（不是优化，是必需） |
+| **IMP-02** 未实现的 SHOULD | 「离开时从 SFU 移除」与 `delegate_delayed_leave` 不做 | **在文档中显式登记为已知缺口**，不静默 |
+| **IMP-03** 可见性一致性 | 批量版与单用户版可见性不一致 ⇒ 越权 | 写对照测试：同一 (requester, target) 单查与批查结果必须一致 |
+| **IMP-04** 默认值漂移 | 改 TTL 默认值会破坏现网登录流程 | 所有新配置项**默认值等于当前常量** |
+| **IMP-04** 限流配置位置 | 塞进 `rate_limit.endpoints` 会被 `rate_limit.yaml` 整体替换掉 | 走**独立**配置路径（`rendezvous.rate_limit`） |
+
+### 8.3 跨项门禁风险
+
+| 门禁 | 触发条件 | 应对 |
+|---|---|---|
+| **路由契约链** | IMP-02（4 条）+ IMP-03（1 条） | 每项单独 commit；改完**提交后**复跑 `check_route_contract.sh` |
+| **契约 gate SKIP** | `ROUTE_CONTRACT.md` 头部日期跨午夜变化 | 把那一行提交掉，否则之后每次提交都 SKIP（链根本没校验） |
+| **admin RBAC** | 新路由若落进 admin 前缀 | 登记 `test-support/admin_rbac_write_allowlist.txt` + 重生成 decision matrix |
+| **SQLx 棘轮** | IMP-01 若用 `sqlx::query()` 而非宏 | 优先用 `query_as!` 等宏；新动态站点必须登记基线 |
+| **文档度量** | 新增 `.rs` 文件 | 提交前跑 `check_doc_metrics.py` 并同步对比文档的数字 |
+| **多会话并发** | 本仓有其它会话在改 | **只 `git add` 自己的文件**（显式 pathspec）；提交后必 `git status` |
+| **单文件基线** | IMP-01 改 `unified_schema_v12.sql` | 同步 `EXPECTED_BASELINE_FINGERPRINT`；新列用可空或带默认值 |
 
 ---
 
@@ -564,11 +1088,11 @@ bash scripts/contract/check_route_contract.sh
 
 | PR | 类型 | 摘要 | 本地映射 |
 |---|---|---|---|
-| #20569 | Feature | MSC4195 LiveKit 端点 + `advertise_msc4195_stable` | **§1.2 差距** |
+| #20569 | Feature | MSC4195 LiveKit 端点 + `advertise_msc4195_stable` | **§5-IMP-02（已决策实现）** |
 | #20376 | Feature | sticky event senders 进 sliding sync 懒加载成员 | **本地未实现**（`sync_service/sticky_inject.rs` 仅 47 行，无 sender 与 per-room limit 处理）→ §2.4 |
 | #20453 | Bugfix | initial /sync 不返回被撤回邀请的 leave | **未取证**（`include_leave` 存在，无该场景测试） |
 | #20458 | Bugfix | appservice 恢复器早于调度器启动 | **§2.3** |
-| #20493 | Bugfix | retention 清掉的事件阻塞后续 MSC2228 过期 | §4 / §5-DEC-01（本地未实现） |
+| #20493 | Bugfix | retention 清掉的事件阻塞后续 MSC2228 过期 | **§5-IMP-01（已决策实现，`vanished_ts` 是该 bug 的正面解法）** |
 | #20500 | Bugfix | 未在房间时房间读取 500→403/404 | **§2.1**（代码已正确，缺测试） |
 | #20501 | Bugfix | forget 未检查 pending invite/knock | **§2.1** |
 | #20548 | Bugfix | 暴露 `Retry-After` 给跨域 | §3 本地已免疫 |
@@ -585,8 +1109,8 @@ bash scripts/contract/check_route_contract.sh
 | #20508 | Internal | Rust `Clock::sleep` | 不适用 |
 | #20512 | Internal | 多 homeserver 同进程缓存重载 | 不适用 |
 | #20531–#20572 | Internal | CI / 打包 / 依赖版本 | 不适用（构建体系不同） |
-| #20404 | Feature | MSC4388 限流 + 可配 TTL + auth 响应 | §5-DEC-03（需单独比对） |
-| #20332 | Feature | MSC4536 profile query | §5-DEC-03（未实现） |
+| #20404 | Feature | MSC4388 限流 + 可配 TTL + auth 响应 | **§5-IMP-04（已决策实现）** |
+| #20332 | Feature | MSC4536 profile query | **§5-IMP-03（已决策实现）** |
 | #20299 | Feature | AS 代理 `/rtc/livekit/*` 允许 guest | 与 §1.2 阶段 2 相关 |
 | #20282 | Bugfix | 联邦媒体 multipart 分块下载 | §4 未取证 |
 | #20429 | Bugfix | 媒体下载失败留空文件 | §4 需单独核查 |
