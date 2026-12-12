@@ -40,6 +40,7 @@
 | [`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) | E2EE 规范符合性核查（v1.0，基线 v6.2.0；v6.3.0 变更未复核） |
 | [`admin-registration-guide.md`](./synapse-rust/admin-registration-guide.md) | 管理员注册流程 |
 | [`DEPENDENCY_UPGRADE_TRACKER.md`](./synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md) | 依赖重复/升级追踪（唯一权威口径） |
+| [`UPSTREAM_ALIGNMENT_v1.167_PLAN.md`](./synapse-rust/UPSTREAM_ALIGNMENT_v1.167_PLAN.md) | **上游对齐方案（v1.166.0 / v1.167.0）**：逐条映射上游 CHANGES，含需动手项 2 / 需补测试 3 / 已确证未实现 1 / 天然免疫 7 / 不适用 6，附实施步骤与验证清单 |
 | [`前缀命名空间治理方案-2026-10-08.md`](./前缀命名空间治理方案-2026-10-08.md) | `_matrix/client/v1` 与 vendor 前缀治理方案（实施中） |
 
 ---
