@@ -92,14 +92,12 @@ pub(super) async fn validate_federation_origin_can_observe_room(
 ///
 /// "Host" is judged by the presence of the room's `m.room.create` state, not by
 /// a bare `rooms` row. Receiving an invite materialises a `rooms` row via
-/// [`RoomStorage::create_room`] while the sender's own membership is never
+/// `RoomStorage::create_room` while the sender's own membership is never
 /// written (an invite only writes the invitee's `m.room.member`), so a row-only
 /// test would flip this check on after the *first* invite and reject every
 /// subsequent invite from the same origin with `M_NOT_FOUND`. Holding the create
 /// event means we joined or created the room and therefore have the sender's
 /// membership to check.
-///
-/// [`RoomStorage::create_room`]: synapse_storage::RoomStorage::create_room
 pub(super) async fn validate_federation_invite_origin_can_observe_room(
     ctx: &FederationContext,
     room_id: &str,
