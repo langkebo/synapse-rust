@@ -4074,7 +4074,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4086,7 +4090,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4119,7 +4127,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4131,7 +4143,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4161,7 +4177,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4173,7 +4193,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4297,7 +4321,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4309,7 +4337,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": [],
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ],
       "auth": null
     },
     {
@@ -4322,7 +4354,8 @@
       ],
       "query_params": [
         "expires",
-        "signature"
+        "signature",
+        "ts"
       ],
       "auth": null
     },
@@ -4337,7 +4370,8 @@
       ],
       "query_params": [
         "expires",
-        "signature"
+        "signature",
+        "ts"
       ],
       "auth": null
     },

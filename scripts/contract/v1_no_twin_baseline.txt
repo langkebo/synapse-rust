@@ -50,6 +50,7 @@ POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/replies
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/subscribe
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/unsubscribe
 GET /_matrix/client/v1/rooms/{room_id}/timestamp_to_event
+POST /_matrix/client/v1/rtc/livekit/get_token
 GET /_matrix/client/v1/rtc/transports
 POST /_matrix/client/v1/sync
 GET /_matrix/client/v1/user/{user_id}/appservice

@@ -2463,7 +2463,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e =
-            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/r0/download/{server_name}/{media_id}", "media");
+            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/r0/download/{server_name}/{media_id}", "media")
+                .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2471,7 +2472,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/media/r0/download/{server_name}/{media_id}/{filename}",
             "media",
-        );
+        )
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2486,7 +2488,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e =
-            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/r1/download/{server_name}/{media_id}", "media");
+            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/r1/download/{server_name}/{media_id}", "media")
+                .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2494,7 +2497,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/media/r1/download/{server_name}/{media_id}/{filename}",
             "media",
-        );
+        )
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2507,7 +2511,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e =
-            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/v1/download/{server_name}/{media_id}", "media");
+            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/v1/download/{server_name}/{media_id}", "media")
+                .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2515,7 +2520,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/media/v1/download/{server_name}/{media_id}/{filename}",
             "media",
-        );
+        )
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2572,7 +2578,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e =
-            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/v3/download/{server_name}/{media_id}", "media");
+            RouteEntry::new(axum::http::Method::GET, "/_matrix/media/v3/download/{server_name}/{media_id}", "media")
+                .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2580,7 +2587,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_matrix/media/v3/download/{server_name}/{media_id}/{filename}",
             "media",
-        );
+        )
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2589,7 +2597,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             "/_matrix/media/v3/download_signed/{server_name}/{media_id}",
             "media",
         )
-        .with_query_params(&["expires", "signature"]);
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2598,7 +2606,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             "/_matrix/media/v3/download_signed/{server_name}/{media_id}/{filename}",
             "media",
         )
-        .with_query_params(&["expires", "signature"]);
+        .with_query_params(&["expires", "signature", "ts"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

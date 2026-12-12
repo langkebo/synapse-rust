@@ -2035,11 +2035,38 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/federation/v1/timestamp_to_event/{room_id}"): {
         "query_params": "ts"
     },
+    # 普通 `download` 也走 `SignedMediaQuery`（同一签名校验路径）：P1-2 让
+    # `/download` 真正校验签名后，它同样解析 `signature` / `expires` / `ts`。
+    # 此前只登记了 `download_signed` 的两条，导致表与 handler 长期不一致。
+    ("GET", "/_matrix/media/r0/download/{server_name}/{media_id}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/r0/download/{server_name}/{media_id}/{filename}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/r1/download/{server_name}/{media_id}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/r1/download/{server_name}/{media_id}/{filename}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/v1/download/{server_name}/{media_id}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/v1/download/{server_name}/{media_id}/{filename}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/v3/download/{server_name}/{media_id}"): {
+        "query_params": "expires,signature,ts"
+    },
+    ("GET", "/_matrix/media/v3/download/{server_name}/{media_id}/{filename}"): {
+        "query_params": "expires,signature,ts"
+    },
     ("GET", "/_matrix/media/v3/download_signed/{server_name}/{media_id}"): {
-        "query_params": "expires,signature"
+        "query_params": "expires,signature,ts"
     },
     ("GET", "/_matrix/media/v3/download_signed/{server_name}/{media_id}/{filename}"): {
-        "query_params": "expires,signature"
+        "query_params": "expires,signature,ts"
     },
     ("GET", "/_matrix/media/v3/thumbnail/{server_name}/{media_id}"): {
         "query_params": "animated,height,method,width"

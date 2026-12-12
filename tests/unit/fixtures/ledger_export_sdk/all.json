@@ -3887,7 +3887,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -3898,7 +3902,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -3928,7 +3936,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -3939,7 +3951,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -3966,7 +3982,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -3977,7 +3997,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -4088,7 +4112,11 @@
         "server_name",
         "media_id"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -4099,7 +4127,11 @@
         "media_id",
         "filename"
       ],
-      "query_params": []
+      "query_params": [
+        "expires",
+        "signature",
+        "ts"
+      ]
     },
     {
       "method": "GET",
@@ -4111,7 +4143,8 @@
       ],
       "query_params": [
         "expires",
-        "signature"
+        "signature",
+        "ts"
       ]
     },
     {
@@ -4125,7 +4158,8 @@
       ],
       "query_params": [
         "expires",
-        "signature"
+        "signature",
+        "ts"
       ]
     },
     {
