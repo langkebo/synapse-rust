@@ -62,6 +62,42 @@ fn test_msc3720_capability_requires_both_config_and_route() {
     assert_eq!(body["capabilities"]["org.matrix.msc3720.account_status"]["enabled"], false);
 }
 
+/// MSC4195 `org.matrix.msc4195.stable` 的**双重门禁**（计划 §5.2.7.1）。
+///
+/// 三条组合，缺一不可：
+/// 1. 配置关 + 端点有 ⇒ false（默认就是这一档）；
+/// 2. 配置开 + 端点**无** ⇒ **仍为 false**（fail-closed：宣告了却拿不到 token
+///    比不宣告更糟，客户端会一直重试并报「token 无效」）；
+/// 3. 配置开 + 端点有 ⇒ true。
+#[test]
+fn test_msc4195_stable_capability_requires_both_config_and_route() {
+    const KEY: &str = "org.matrix.msc4195.stable";
+    let route = ("POST", "/_matrix/client/v1/rtc/livekit/get_token");
+
+    // 1) 默认配置（advertise_msc4195_stable = false）+ 端点存在 ⇒ false
+    let g = governance_with_routes(&Config::default(), vec![route]);
+    assert!(!g.msc4195_stable_capability().enabled(), "MSC4195 stable 必须默认关闭");
+
+    // 2) 配置开 + 端点缺失 ⇒ 仍为 false（本项的核心安全语义）
+    let mut config = Config::default();
+    config.matrix_rtc.advertise_msc4195_stable = true;
+    let g = governance_with_routes(&config, vec![]);
+    assert!(
+        !g.msc4195_stable_capability().enabled(),
+        "没有 get_token 端点时不得宣告 msc4195.stable —— 宣告却拿不到 token 会让客户端反复失败"
+    );
+
+    // 3) 配置开 + 端点存在 ⇒ true
+    let g = governance_with_routes(&config, vec![route]);
+    assert!(g.msc4195_stable_capability().enabled());
+    assert_eq!(g.build_client_versions()["unstable_features"][KEY], true, "门禁齐全时必须在 /versions 宣告");
+
+    // 4) 配置关 + 端点存在 ⇒ 宣告为 false（而不是省略该键）——
+    //    客户端靠「键存在且为 false」区分「不支持」与「未实现」。
+    let g = governance_with_routes(&Config::default(), vec![route]);
+    assert_eq!(g.build_client_versions()["unstable_features"][KEY], false);
+}
+
 #[test]
 fn test_capabilities_authenticated_surface_tracks_config_and_feature_flags() {
     let mut config = Config::default();

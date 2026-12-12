@@ -54,6 +54,10 @@ impl CapabilityGovernance {
         features.insert("org.matrix.msc3814".to_string(), json!(self.msc3814_capability().enabled()));
         features.insert("org.matrix.msc4143".to_string(), json!(self.msc4143_capability().enabled()));
         features.insert("org.matrix.msc4186".to_string(), json!(self.msc4186_capability().enabled()));
+        // MSC4195（LiveKit stable 名）：**双重门禁** —— 配置开关 **且** get_token 端点已注册。
+        // 目前端点未实现 ⇒ 恒为 false；把配置写成 true 也不会宣告（刻意 fail-closed）。
+        // 详见 `msc4195_stable_capability` 的注释。
+        features.insert("org.matrix.msc4195.stable".to_string(), json!(self.msc4195_stable_capability().enabled()));
         // MSC4133：与稳定能力位 `m.profile_fields` **同源**（此前这里在 BASE 里硬写 `true`，
         // 而能力位走路由探针 ⇒ 同一能力两个来源，可各自漂移）。
         features.insert("uk.tcpip.msc4133".to_string(), json!(self.profile_fields_capability().enabled()));

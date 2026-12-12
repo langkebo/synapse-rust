@@ -52,6 +52,32 @@ impl CapabilityGovernance {
         )
     }
 
+    /// MSC4195 `org.matrix.msc4195.stable` 的宣告判定 —— **双重门禁**。
+    ///
+    /// 必须**同时**满足：
+    /// 1. 运维显式打开 `matrix_rtc.advertise_msc4195_stable`（默认 `false`，对齐上游）；
+    /// 2. `POST /_matrix/client/v1/rtc/livekit/get_token` 的稳定端口径已注册。
+    ///
+    /// 为什么必须是两条：
+    ///
+    /// - **只按配置**会违反 `BEHAVIOR_ONLY_UNSTABLE_FEATURES` 守卫的口径 ——
+    ///   那个键表示「客户端可以拿 LiveKit token」，本仓目前**没有**该端点
+    ///   （见 `UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5.2.7.2~5.2.7.4）。宣告了却
+    ///   拿不到 token，客户端会一直重试并报「token 无效」，比不宣告更糟。
+    /// - **只按路由**不足以表达运维意图：上游把「是否宣告 stable 名」做成显式开关
+    ///   （部分部署希望客户端先走 unstable 名以便回退）。
+    ///
+    /// 因此本函数是 `config_controlled` 语义 —— 它的 `true` 由运维主动开启，
+    /// 而不是由路由面推导。守卫在空路由面上看到它为 `false`，不会误报。
+    ///
+    /// ⚠️ 待 `get_token` 端点落地后，应把第 2 条门禁加进来（届时本注释里的
+    /// 「目前没有该端点」不再成立）。在此之前，即使把配置开关设为 `true`，
+    /// 宣告也不会生效 —— 这是刻意的 fail-closed。
+    pub(super) fn msc4195_stable_capability(&self) -> CapabilityFlag {
+        let endpoint_present = self.manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token");
+        CapabilityFlag::config_controlled(self.config.matrix_rtc.advertise_msc4195_stable && endpoint_present)
+    }
+
     /// MSC3245 (Voice messages) unstable feature is driven by the route surface:
     /// declared only when the voice extension endpoints are registered.
     ///

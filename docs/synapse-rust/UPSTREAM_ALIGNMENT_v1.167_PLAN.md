@@ -855,7 +855,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | 子步 | 内容 | 可验证点 |
 |---|---|---|
 | **5.2.7.0** ✅ | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | **已完成**（2026-12-12）：7 个单测 + 变异自证 |
-| **5.2.7.1** | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | 配置单测；versions 输出 |
+| **5.2.7.1** ✅ | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言 |
 | **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
 | **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
 | **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
@@ -989,11 +989,69 @@ python3 scripts/ci/check_doc_metrics.py                  # OK
 
 **仍未做的（刻意留到后续子步）**：
 
-- `advertise_msc4195_stable` 目前**只存在于配置与访问器**，尚未接到
-  `/_matrix/client/versions` 的 `unstable_features` 输出 —— 属 5.2.7.1。
+- ~~`advertise_msc4195_stable` 尚未接到 `/_matrix/client/versions`~~ —— **已在
+  5.2.7.1 完成**（见下节）。
 - `matrix_rtc.transports` 目前只做**下发**（`rtc/transports`），不签发 token —— 属 5.2.7.2+。
   在此之前配置 `livekit_api_key/secret` 不会产生效果，已在 yaml 注释里写明。
 
+
+##### 5.2.7.1 实施记录（2026-12-12，同一分支）
+
+**已完成。** 把 `org.matrix.msc4195.stable` 接到 `/_matrix/client/versions` 的 `unstable_features`。
+
+**关键设计：双重门禁，不是「配置为真就宣告」。**
+
+本仓有一条守卫 `test_unstable_features_require_a_route_probe_or_whitelist_entry`：
+在**空路由面**上取值为 `true` 的每个键，必须要么有路由探针，要么在
+`BEHAVIOR_ONLY_UNSTABLE_FEATURES` 白名单里。而 `org.matrix.msc4195.stable` 的语义是
+「客户端可以拿 LiveKit token」—— 本仓**还没有** `get_token` 端点（属 5.2.7.2+）。
+
+若只按配置开关宣告，就等于告诉客户端「来取 token」，而它一旦来取就是 404，
+客户端会反复重试并报「token 无效」—— **比不宣告更糟**。
+
+因此 `msc4195_stable_capability()` 要求**同时**满足：
+
+```rust
+config.matrix_rtc.advertise_msc4195_stable          // 运维显式开启（默认 false）
+  && manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token")  // 端点已注册
+```
+
+由于端点尚未实现，**即使把配置写成 `true` 也不会宣告** —— 刻意的 fail-closed。
+等 5.2.7.3 把端点落地后，第二条门禁自然生效，无需再改这段代码。
+
+| 文件 | 改动 |
+|---|---|
+| `synapse-services/src/capability_governance/capabilities.rs` | 新增 `msc4195_stable_capability()`（双重门禁） |
+| `synapse-services/src/capability_governance/versions.rs` | 在 `unstable_feature_flags()` 插入该键 |
+| `synapse-services/src/capability_governance/tests/capabilities.rs` | 新增 `test_msc4195_stable_capability_requires_both_config_and_route`（4 个组合） |
+| `docs/sdk/discovery.md` | 两处 `unstable_features` 快照同步（`/versions` 与 `/capabilities`） |
+| `TESTING.md` / `docs/synapse-rust-vs-synapse-comparison.md` | 代码规模与 `config/mod.rs` 行数随新增文件同步 |
+
+**测试覆盖的四个组合**：
+
+| 配置开关 | `get_token` 路由 | 期望宣告 | 说明 |
+|---|---|---|---|
+| off | 有 | `false` | 默认档 |
+| **on** | **无** | **`false`** | **核心安全语义**：宣告了却拿不到 token |
+| on | 有 | `true` | 门禁齐全 |
+| off | 有 | `false` | 键**存在**且为 `false`（客户端靠「键存在」区分「不支持」与「未实现」） |
+
+**变异自证（已执行）**：把 `&& endpoint_present` 去掉，只按配置判定 ⇒
+`test_msc4195_stable_capability_requires_both_config_and_route` 立即失败于
+「没有 get_token 端点时不得宣告 msc4195.stable」。恢复后 28 passed。
+
+**验证**：
+
+```bash
+cargo fmt --all -- --check                                            # 通过
+cargo clippy -p synapse-services --lib --features test-utils --all-features --locked -- -D warnings   # 零告警
+cargo test -p synapse-services --lib --features test-utils --all-features -- --test-threads=1 capability_governance  # 28 passed
+python3 scripts/ci/check_doc_metrics.py                               # OK
+```
+
+> **注**：`unstable_features` 的既有守卫（空路由面上不得有未背书 `true`）与
+> `docs/sdk/discovery.md` 的快照比对（精确 `assert_eq!`）都要求**新增键必须同步**。
+> 后者在本次改动中先失败、同步快照后通过 —— 这正是它应该有的行为。
 
 #### 5.2.8 验证方式
 
