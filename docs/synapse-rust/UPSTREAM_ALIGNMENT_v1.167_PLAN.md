@@ -182,7 +182,7 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 `matrix_rtc.advertise_msc4195_stable`（默认 `false`）宣告 `org.matrix.msc4195.stable`。
 
 **本地现状**：只有 MSC4143 `rtc/transports`（`derived_route_table_always.inc.rs:306`/`:614`，
-`handlers/rtc_transports.rs`）；无 MSC4195 端点、无 `matrix_rtc` / `rtc_foci` 配置、无 `org.matrix.msc4195.stable` 宣告。
+`handlers/rtc_transports.rs`）；无 MSC4195 端点、无 `matrix_rtc` 配置段、无 `org.matrix.msc4195.stable` 宣告。
 
 **差距影响**：仅用 TURN 中转的通话不受影响；客户端若按 MSC4195 走 LiveKit 直连会 404。
 
@@ -599,6 +599,131 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 
 **优先级：P1**
 
+#### 5.2.0 先厘清：三种通话路径与「TURN 的两个层面」
+
+> 本节是对「MSC4195 补齐后能否删掉 coturn」这个问题的完整回答。**结论不能用一个「是/否」给**，
+> 因为本地同时存在三种媒体路径，它们的 TURN 归属不同。
+
+**A · 传统 1:1 VoIP**（`m.call.invite` / `m.call.answer` / `m.call.candidates`）
+
+- 媒体终点是**另一个客户端**（P2P）。ICE 打洞失败时必须靠 TURN 中继。
+- TURN 凭证由 Synapse 的 `/voip/turnServer` 用 `voip.turn_shared_secret` 签发 → **必须是 coturn**。
+- 本地已配置：`docker/config/homeserver.yaml:458-472`（`turn_uris` + `turn_shared_secret` + `stun_uris`）。
+- **只有旧客户端才走这条路。**
+
+**B · Element Call + LiveKit SFU**（MSC4143 发现 + MSC4195 取 token）
+
+- 媒体终点是**一个公网可达的 SFU**。SFU 本身就是中继点 ⇒ 常规网络下 **不需要任何 TURN**。
+- 客户端用 `host` / `srflx` candidate 直连 SFU；UDP 不通时用 **TCP 7881** 兜底。
+- 只有**对称 NAT / 完全封锁 UDP** 的严格网络才需要 TURN 中继，且由 **LiveKit 内建 TURN**（`rtc.turn`）提供，
+  **与 Synapse 无关，也不经 coturn**。
+- 本地：**未实现**（MSC4195 零条路由）。
+
+**C · 本地当前实际形态（缺口所在）**
+
+本地 `synapse-web/src/routes/handlers/rtc_transports.rs:49-56` 只返回：
+
+```json
+{ "transports": [ { "type": "org.matrix.msc4403.ice-server-transport",
+                    "ice_servers": [ /* 全部来自 voip 配置 */ ] } ] }
+```
+
+即 **MSC4143 发现端点只回 coturn 的 ICE server，没有 `livekit` transport**。源码注释写的是
+*"so clients can use them for MatrixRTC calls even without a dedicated SFU"* —— 也就是说本地当前的
+MatrixRTC 假设是「用 coturn 打洞」，而不是「连 SFU」。
+
+##### ⇒ 两个层面必须分开设计
+
+| 层面 | 内容 | 归属 | 补齐 MSC4195 后 |
+|---|---|---|---|
+| **层面 1 · Synapse 的 TURN 配置** | `voip.turn_uris` / `turn_shared_secret`，服务于 `/voip/turnServer` | 只服务路径 A | **仍要保留**，除非确认客户端不再发 1:1 通话 |
+| **层面 2 · NAT 穿透的中继** | 打洞失败后谁转发媒体 | A 归 coturn；B 归 LiveKit 内建 TURN | B 的部分**不需要 coturn**，但需要 LiveKit 侧配置 |
+
+##### ⚠️ 本地存在一个「删 coturn 就整体失效」的耦合陷阱
+
+`rtc_transports.rs:22-24`：
+
+```rust
+if !voip_service.is_enabled() {
+    return Ok(Json(json!({ "transports": [] })));   // ← 直接返回空
+}
+```
+
+即 **`rtc/transports` 的返回内容完全依赖 `voip` 是否启用**。若按上游指南「Element Call 场景删掉
+`turn_uris` + `turn_shared_secret`」，在本仓会导致：
+
+```
+voip 未启用 → rtc/transports 返回 { "transports": [] }
+            → 客户端连 livekit transport 都拿不到（即使 MSC4195 已实现）
+```
+
+**这是本项最容易踩的坑**：上游能「删 coturn 只留 livekit transports」，是因为它的
+`matrix_rtc.transports` 是**独立配置源**，不依赖 `voip` 段；而本仓目前把它绑在了 `voip` 上。
+
+##### 因此 IMP-02 的设计要求（对 §5.2.3 / §5.2.4 的补充约束）
+
+1. **`rtc/transports` 必须改成「多源组装」**：先取 `matrix_rtc.transports`（livekit 条目），
+   再按需追加 `voip` 的 ICE server 条目，**任一源为空都不影响另一源**。
+   当前的单一 `voip` 依赖必须解除。
+2. **`voip` 段允许为空**：`turn_uris` / `turn_shared_secret` 缺失时 `voip` 视为「不提供 ICE server」，
+   而不是让整个 `rtc/transports` 返回空数组。
+3. **`matrix_rtc.transports` 是独立配置键**（对齐上游），`type` 字段的合法值是 `livekit`
+   （**不是** `m.livekit`），SFU 地址字段优先用 `url`（上游自从 1.161 起 `livekit_service_url` 已弃用，
+   但为兼容旧客户端可两者都给）。
+4. **MSC4143 稳定性开关**：上游需 `experimental_features.msc4143_enabled: true` 才下发 `matrix_rtc`。
+   本仓已稳定提供 `rtc/transports`（无需 feature flag），因此**不需要**引入该开关；
+   但若为了与上游配置面兼容而保留同名键，须明确它在本仓是无操作（避免运维误以为需要开）。
+
+##### 配置示例（对齐本仓，非照抄上游）
+
+```yaml
+# homeserver.yaml —— 补齐 MSC4195 后的推荐形态
+
+# 层面 1：保留 coturn 以支持旧客户端的 1:1 通话。
+# 若确认客户端只用 Element Call，可以整体注释掉本段（见下面的约束 2）。
+voip:
+  turn_uris:
+    - "turn:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}?transport=udp"
+    - "turn:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}?transport=tcp"
+  turn_shared_secret: "${TURN_SHARED_SECRET:-}"
+  stun_uris:
+    - "stun:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}"
+
+# 层面 2（SFU 路径）：新建，与 voip 解耦
+matrix_rtc:
+  advertise_msc4195_stable: false
+  transports:
+    - type: livekit
+      url: "wss://livekit.example.com"          # SFU 的 WebSocket URL
+      livekit_api_key: "${LIVEKIT_API_KEY:-}"   # 成对出现；有 key 才签发 token
+      livekit_api_secret: "${LIVEKIT_API_SECRET:-}"
+      livekit_api_url: ""                       # 可选，默认由 url 推导
+```
+
+```yaml
+# livekit.yaml —— SFU 侧（不属于本仓配置面，仅作部署参考）
+rtc:
+  tcp_port: 7881              # UDP 不通时的兜底
+  port_range_start: 50100
+  port_range_end: 50200
+  use_external_ip: true       # 用 STUN 发现公网 IP，同时提供 host + srflx candidate
+
+  # 仅严格网络（对称 NAT / 全封 UDP）才开内建 TURN。
+  # ⚠️ 若同时运行 coturn，两边 relay 端口范围必须错开：
+  #    coturn 用 49152-49200（或其既有配置），LiveKit 用 52200-52299。
+  # turn:
+  #   enabled: true
+  #   udp_port: 3478
+  #   relay_range_start: 52200
+  #   relay_range_end: 52299
+```
+
+> **端口错开这条不是可选建议**：coturn 与 LiveKit 内建 TURN 同时监听 relay 端口时，
+> 后启动的一方会绑定失败（或部分端口静默不可用），表现为「某些用户能连、某些不能」——
+> 极难排查。两个 range **必须**互不重叠。
+
+---
+
 #### 5.2.1 规范要点（已取证）
 
 **端点**（4 条）：
@@ -647,29 +772,33 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | MSC4143 `/_matrix/client/v1/rtc/transports` | ✅ 已有 |
 | MSC4143 unstable `org.matrix.msc4143/rtc/transports` | ✅ 已有 |
 | MSC4195 `get_token`（client 2 条 + federation 2 条） | ❌ **无** |
-| `matrix_rtc` / `rtc_foci` 配置 | ❌ **无** |
+| `matrix_rtc.transports` 配置段 | ❌ **无** |
 | JWT（HS256）签发能力 | ❌ 需新增（检查现有 `jsonwebtoken`/`ring` 依赖） |
 | `org.matrix.msc4195.stable` 宣告 | ❌ **无** |
 
 #### 5.2.3 配置设计
 
-```yaml
-# homeserver.yaml
-matrix_rtc:
-  advertise_msc4195_stable: false        # 对齐上游默认
-  rtc_foci:
-    - type: livekit
-      url: "wss://livekit.example.com"   # 宣告给客户端
-      livekit_api_key: "${LIVEKIT_API_KEY:-}"        # 两个要么都给、要么都不给
-      livekit_api_secret: "${LIVEKIT_API_SECRET:-}"
-      livekit_api_url: ""                # 可选，默认把 url 的 ws(s)→http(s)
-```
+完整 YAML 示例见 [§5.2.0](#520-先厘清三种通话路径与turn-的两个层面)（含 `voip` 与 `matrix_rtc` 两段）。
+此处只列**结构决策与校验规则**。
+
+**键名与类型**（以上游为准，勿自创）：
+
+| 键 | 说明 |
+|---|---|
+| `matrix_rtc.transports` | **列表**。上游自 1.161 起用此名（早期文档里的 `rtc_foci` 是 `.well-known` 侧的键名，不是配置键） |
+| `transports[].type` | 合法值 `livekit`（**不是** `m.livekit`） |
+| `transports[].url` | SFU 的 WebSocket URL，如 `wss://livekit.example.com` |
+| `transports[].livekit_service_url` | 上游已弃用（1.161 起），但旧客户端仍读；**建议两者同时给出** |
+| `matrix_rtc.advertise_msc4195_stable` | bool，默认 `false` |
 
 **校验规则**（启动时 fail-closed）：
 
-- `livekit_api_key` / `livekit_api_secret` **必须成对**出现，且**必须**配 `url`
-- 两个签发 token 的 focus **不能共用同一个 `url`**
-- 缺 key 的 focus 只做「宣告」，不签发 token
+- `livekit_api_key` / `livekit_api_secret` **必须成对**出现
+- 带 key 的 transport **必须**有 `url`（否则无法推出 token 的 `iss`）
+- 两个签发 token 的 transport **不能共用同一个 `url`**
+- 缺 key 的 transport 只做「宣告」，不签发 token
+- **`matrix_rtc.transports` 与 `voip` 互不依赖**：任一为空都不得让 `rtc/transports` 整体返回空
+  （见 §5.2.0 的耦合陷阱）
 
 #### 5.2.4 端点行为
 
@@ -721,20 +850,31 @@ matrix_rtc:
 
 **只做一半是本仓最高频的既有红灯**。建议**单独一个 commit**，只做契约链同步，不混业务逻辑。
 
-#### 5.2.7 实施步骤（分 4 个可独立验证的子步）
+#### 5.2.7 实施步骤（分 5 个可独立验证的子步）
 
 | 子步 | 内容 | 可验证点 |
 |---|---|---|
+| **5.2.7.0** | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | 独立测试：`voip` 为空 + `matrix_rtc` 有 livekit 时仍返回 livekit transport |
 | **5.2.7.1** | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | 配置单测；versions 输出 |
 | **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
 | **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
 | **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
 
-> 强烈建议按此顺序，每步单独提交。**5.2.7.2 必须先过测试向量**——room name 与 identity 派生错一个字节，客户端就连不上 SFU，且表现为「token 无效」难以定位。
+> 强烈建议按此顺序，每步单独提交。
+>
+> **5.2.7.0 必须最先做**：它是本项的前置条件。当前 `rtc_transports.rs:22-24` 在 `voip` 未启用时
+> 直接返回 `{ "transports": [] }`，于是「按上游建议删掉 coturn 配置」会让 Element Call 连
+> livekit transport 都拿不到。不先解除这个耦合，后面所有端点都白做。
+>
+> **5.2.7.2 必须先过测试向量**——room name 与 identity 派生错一个字节，客户端就连不上 SFU，
+> 且表现为「token 无效」难以定位。
 
 #### 5.2.8 验证方式
 
 ```bash
+# 5.2.7.0 多源组装（先证明解耦）
+cargo nextest run --test unit -E 'test(/rtc_transports.*multi_source/)'
+
 # 测试向量（最关键）
 cargo nextest run -p synapse-services --lib -E 'test(/livekit.*vector/)'
 
@@ -745,12 +885,26 @@ cargo nextest run --profile ci --all-features --test integration -E 'test(/livek
 bash scripts/contract/check_route_contract.sh
 ```
 
+**解耦的三种组合都必须覆盖**（对应 `rtc_transports` 的表驱动测试）：
+
+| `voip` 配置 | `matrix_rtc.transports` | 期望 `transports` |
+|---|---|---|
+| 有 turn/stun | 空 | 只有 `ice-server-transport` |
+| 空 | 有 livekit | **只有 `livekit` transport**（当前会返回空数组 ⇒ 回归点） |
+| 都有 | 都有 | 两者都在 |
+
 #### 5.2.9 风险
 
 - **新增依赖**：HS256 JWT 需 `jsonwebtoken` 或 `ring`/`hmac`+`sha2`。本仓已有 `sha2`（0.10 + 0.11 双版本，见 INF-07），选依赖时**避免再引入第三个版本**。
 - **CreateRoom 缓存**是必需品，不是优化——否则 N 人通话会发 N 次 `CreateRoom`。
 - **未实现的两项 SHOULD**（上游同类实现也未做）：成员离开时从 SFU 移除（需 webhook）、`delegate_delayed_leave`。**建议在文档中显式登记为已知缺口**，不要静默。
 - 联邦转发需注意：本地 `stream_writers` 的 `events` 与 `device_lists` 必须同实例的约束与本项无关，但 RTC 相关 EDU 若涉及 device_lists 需遵守。
+- **`voip` 与 `matrix_rtc` 的配置解耦是本项的前置风险**：解除前，运维按上游文档删 coturn 会导致
+  `rtc/transports` 整体返回空。必须在文档与部署指南里同时说明「本仓的解耦尚未完成前不要删 `voip`」。
+- **coturn 与 LiveKit 内建 TURN 的 relay 端口必须错开**（如 coturn `49152-49200`、LiveKit `52200-52299`）。
+  重叠时后者绑定失败或部分端口静默不可用，表现为「部分用户能连、部分不能」，极难排查。
+- **不要再自创 `type: m.livekit`**：上游合法值是 `livekit`。写错会导致客户端忽略该 transport，
+  且服务端无报错（只是下发了一个不被识别的条目）。
 
 ---
 
@@ -1065,6 +1219,9 @@ bash scripts/contract/check_route_contract.sh
 | **IMP-02** JWT 依赖 | 引入新 crate 可能与现有 `sha2` 双版本（INF-07）叠加 | **复用现有版本**，不引入第三个 `sha2` 主版本 |
 | **IMP-02** room/identity 派生 | 派生错一个字节 ⇒ 客户端连不上，报「token 无效」，极难定位 | **必须**用 MSC 测试向量做逐字节断言（§5.2.7.2） |
 | **IMP-02** CreateRoom 频率 | 不通话的每个成员都建一次 room | **必须**做 1 分钟缓存（不是优化，是必需） |
+| **IMP-02** `voip` 耦合 | 当前 `rtc/transports` 在 `voip` 未启用时返回空数组；按上游建议删 coturn 会让 Element Call 拿不到 livekit transport | **5.2.7.0 先解耦**（多源组装），并在部署文档标注「解耦前不要删 `voip`」 |
+| **IMP-02** TURN 端口冲突 | coturn 与 LiveKit 内建 TURN 的 relay 端口重叠 ⇒ 部分用户连不上 | 两个 range **必须错开**（如 `49152-49200` vs `52200-52299`） |
+| **IMP-02** `type` 写错 | 写成 `m.livekit` 会被客户端静默忽略 | 合法值只有 `livekit`；加配置校验拒绝其他值 |
 | **IMP-02** 未实现的 SHOULD | 「离开时从 SFU 移除」与 `delegate_delayed_leave` 不做 | **在文档中显式登记为已知缺口**，不静默 |
 | **IMP-03** 可见性一致性 | 批量版与单用户版可见性不一致 ⇒ 越权 | 写对照测试：同一 (requester, target) 单查与批查结果必须一致 |
 | **IMP-04** 默认值漂移 | 改 TTL 默认值会破坏现网登录流程 | 所有新配置项**默认值等于当前常量** |
