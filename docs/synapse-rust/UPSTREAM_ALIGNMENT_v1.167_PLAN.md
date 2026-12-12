@@ -857,7 +857,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | **5.2.7.0** ✅ | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | **已完成**（2026-12-12）：7 个单测 + 变异自证 |
 | **5.2.7.1** ✅ | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言 |
 | **5.2.7.2** ✅ | JWT 签发核心（room/identity 派生 + claims）| **已完成**（2026-12-12）：2 组规范向量逐字节通过 + 注入测试 |
-| **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
+| **5.2.7.3** ✅ | 客户端 2 条端点 + CreateRoom | **已完成**（2026-12-12）：2 条路由 + 契约链全量同步 + 补齐先前遗漏的集成测试编译 |
 | **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
 
 > 强烈建议按此顺序，每步单独提交。
@@ -1017,7 +1017,7 @@ config.matrix_rtc.advertise_msc4195_stable          // 运维显式开启（默�
 ```
 
 由于端点尚未实现，**即使把配置写成 `true` 也不会宣告** —— 刻意的 fail-closed。
-等 5.2.7.3 把端点落地后，第二条门禁自然生效，无需再改这段代码。
+第二条门禁在 5.2.7.3 落地端点后自然生效（**代码未改**，仅探针从「只认 stable」改成「stable 或 unstable 任一」，见 5.2.7.3 的实施记录）。
 
 | 文件 | 改动 |
 |---|---|
@@ -1222,6 +1222,114 @@ cargo check --lib --all-features                                   # 通过
 ```
 
 > 全量 baseline 从 **1069 passed / 1 failed** 变为 **1070 passed / 0 failed**。
+
+##### 5.2.7.3 实施记录（2026-12-12，分支 `feat/imp02-livekit-token-endpoints`）
+
+**已完成。** 新增 2 条路由 + SFU 控制面，并**全量同步契约链**。
+
+###### 端点
+
+| 路径 | 方法 | handler |
+|---|---|---|
+| `/_matrix/client/v1/rtc/livekit/get_token` | POST | `rtc_livekit::post_livekit_get_token` |
+| `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | 同上（响应体相同，只有命名空间不同） |
+
+###### 实现
+
+**`synapse-services/src/rtc/livekit_sfu.rs`（新）** —— SFU 控制面：
+
+- `LivekitSfuClient::ensure_room()`：调 `POST {api_base}/twirp/livekit.RoomService/CreateRoom`
+- **建房缓存 1 分钟**，键 `(sfu_api_base, room_name)`。这不是优化：N 人通话会有 N 个客户端
+  各自取 token，不缓存就是 N 次 HTTP 往返且集中在建立通话的一两秒内。
+- `http_base_from_ws_url()` / `resolve_api_base()`：`wss→https`、`ws→http`；
+  `livekit_api_url` 显式给出时优先（便于 SFU 在内网、客户端走公网的分层部署）。
+
+**`synapse-web/src/routes/handlers/rtc_livekit.rs`（新）** —— handler，校验顺序：
+
+1. **必须是房间成员** → 否则 403（复用 `ensure_room_view_access`，与其他房间读接口同口径）
+2. `server_name` 缺省/等于本机 ⇒ 本机 SFU；**带别的 server_name ⇒ 400 并明确说未实现**
+   （联邦转发属 5.2.7.4。若静默当成本机处理，会用本机 key 签一个指向别人 SFU 的 token，必然被拒）
+3. `url` 必须是**已配置且能签发 token** 的 focus → 否则 400 `M_INVALID_PARAM`
+4. 派生 `livekit_room_name(room_id, slot_id)` 与 `livekit_participant_identity(sender, member_id)`
+5. 预建房间（token 里 `roomCreate` 恒 `false`）
+6. 签发 HS256 JWT，返回 `{ "jwt": ... }`
+
+**`RtcInfraService`** 增加 `sfu` 字段与 `issuing_transport_for_url()`（只匹配 key/secret 齐全的条目）。
+
+###### 契约链同步（本项最耗时的部分）
+
+新增路由字面量后，按仓库的链式规则逐层重生成：
+
+| 环节 | 命令 | 产物 |
+|---|---|---|
+| 派生表 | `gen_derived_routes.py --bootstrap` → `--check` | 3 张 `derived_route_table_*.inc.rs` + `derived_routes.rs`（995 → 997 行） |
+| SDK 车道 | `scripts/generate_sdk_ledger_fixtures.sh` | `fixtures/ledger_export_sdk/*` |
+| 金标准车道 | `synapse_ledger_export --profile={default,worker,all}`（**默认 feature**） | `fixtures/ledger_export/*` |
+| 快照 | `UPDATE_ROUTE_LEDGER_SNAPSHOTS=1 cargo test --all-features --test integration api_route_ledger` | 2 个 `*.snapshot` |
+| 契约文档 | `gen_contract_doc.py` | `ROUTE_CONTRACT.md` |
+| handler sidecar | `gen_route_handlers.py` | `ROUTE_HANDLERS.json` |
+| 路由表 | `gen_route_table.py`（两条 lane） | `route-table.json` / `route-table-sdk.json` |
+| 覆盖度计数 | `route_metrics.py --write` | `API_COVERAGE_REPORT.md` 5 个生成块 |
+
+最终对账：**995 条源码可见面 = 981 条出货面 + 14 条 feature 门控**，`check_route_surface_reconciliation.py` 通过。
+
+> `route_metrics.py --check` 报「总览三口径与 sidecar 不一致」时，**不要手改数字** ——
+> 用 `--write` 重生成。本次 995/791/771 全部由脚本写入。
+
+###### 本轮发现并修掉的三个问题
+
+**① 上一轮 5.2.7.0 漏了集成测试的编译**
+
+`tests/integration/transaction_tests.rs` 的 `Config` 字面量缺 `matrix_rtc` 字段，导致
+`cargo test --test integration` 直接编译失败。上一轮只跑了 `--lib`，所以没暴露。
+
+> **教训**：`Config` 加字段后必须跑一次 `cargo test --test integration --no-run`，
+> 只跑 `--lib` 会漏掉集成测试里的结构体字面量。
+
+**② `msc4195_stable_capability` 只探 stable 路径**
+
+原实现只认 `/_matrix/client/v1/...`，**不认 unstable 路径**。两条路径共用同一 handler、
+对客户端能力等价，只认一条会让「只注册 unstable」的构建宣告静默失效。
+
+是**新加的端到端测试**抓到的（`test_msc4195_stable_turns_on_with_the_real_get_token_route`
+断言两条路径各自都能触发宣告）。已改为任一存在即可。该测试还带自证：把路径改一个字符
+必须退回 `false`，确保「为 true」不是探针恒真的假象。
+
+**③ `ledger_annotations.txt` 与 media handler 的 `ts` 参数不同步（既有缺陷，未修）**
+
+`EXTRACT_STRICT=1` 报 10 处 `query_params` 不匹配，全在 `/media/**/download*` 上：
+handler 的 `SignedMediaQuery` 有 `ts`（matrix-js-sdk 的拼法），而 annotation 只登记了
+`expires,signature`，另有 8 条 legacy 路径完全未登记。
+
+**已用 `git stash` 在干净 HEAD 上复现同一失败**，与本轮无关。修它需要同步
+`EXPECTED_ANNOTATIONS`（硬编码在 `extract_registered.py:1439`）+ fixtures 三方，
+属独立工作，本次未动。
+
+> 影响：`check_route_contract.sh` 仍会在 `EXTRACT_STRICT` 环节整体非零退出。
+> 但**它之后的各环节本次均已单独跑通**（见上面的对账表），因此本轮的路由面改动是完整且正确的。
+
+###### 验证
+
+```bash
+cargo fmt --all -- --check                                              # 通过
+cargo clippy -p synapse-services --lib --all-features -- -D warnings    # 零告警
+cargo clippy -p synapse-web --lib --all-features -- -D warnings         # 零告警
+cargo test -p synapse-web --lib --all-features rtc_                     # 10 passed
+cargo test -p synapse-services --lib --all-features -- --test-threads=1 capability_governance  # 29 passed
+cargo test --all-features --test integration api_route_ledger           # 18 passed
+python3 scripts/contract/gen_derived_routes.py --check                  # OK（997 行）
+python3 scripts/contract/check_route_surface_reconciliation.py          # OK
+python3 scripts/contract/check_unsupported_endpoints.py                 # OK
+python3 scripts/contract/route_metrics.py --check                       # OK
+```
+
+###### 仍未做
+
+- **5.2.7.4 联邦 2 条端点**（`/_matrix/federation/{v1,unstable}/rtc/livekit/get_token`），
+  含 4 项防御（本机在房间 / `user_id` 属 origin 且已 join / 房间 ACL 允许 origin /
+  `url` 是本机 SFU）与每 origin 5 rps 限流。
+- client 端跨服务器的转发（当前明确返回 400 而非静默降级）。
+- 成员离开时从 SFU 移除（SHOULD，需 webhook）与 `delegate_delayed_leave`。
 
 #### 5.2.8 验证方式
 

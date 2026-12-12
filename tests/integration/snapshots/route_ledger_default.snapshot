@@ -1,5 +1,5 @@
 # route-ledger snapshot: default
-count: 974
+count: 976
 
 DELETE /_matrix/app/v1/proxy/{as_id}/{*path} [app_service]
 DELETE /_matrix/client/unstable/io.element.msc4388/rendezvous/{id} [msc4388_rendezvous]
@@ -573,6 +573,7 @@ PATCH /_matrix/client/v1/proxy/{as_id}/{*path} [app_service]
 PATCH /_synapse/admin/v1/feature-flags/{flag_key} [feature_flags]
 POST /_matrix/app/v1/ping [app_service]
 POST /_matrix/app/v1/proxy/{as_id}/{*path} [app_service]
+POST /_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token [assembly::create_router]
 POST /_matrix/client/unstable/io.element.msc4388/rendezvous [msc4388_rendezvous]
 POST /_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy [app_service]
 POST /_matrix/client/unstable/org.matrix.msc3575/sync [sliding_sync]
@@ -595,6 +596,7 @@ POST /_matrix/client/v1/rendezvous/{session_id}/messages [rendezvous]
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/replies [thread]
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/subscribe [thread]
 POST /_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/unsubscribe [thread]
+POST /_matrix/client/v1/rtc/livekit/get_token [assembly::create_router]
 POST /_matrix/client/v1/sync [sliding_sync]
 POST /_matrix/client/v3/account/3pid [assembly::account_compat]
 POST /_matrix/client/v3/account/3pid/add [assembly::account_compat]
