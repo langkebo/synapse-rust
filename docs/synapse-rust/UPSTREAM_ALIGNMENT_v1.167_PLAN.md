@@ -664,7 +664,7 @@ voip 未启用 → rtc/transports 返回 { "transports": [] }
 
 1. **`rtc/transports` 必须改成「多源组装」**：先取 `matrix_rtc.transports`（livekit 条目），
    再按需追加 `voip` 的 ICE server 条目，**任一源为空都不影响另一源**。
-   当前的单一 `voip` 依赖必须解除。
+   当前的单一 `voip` 依赖必须解除 —— **具体改法与不变式见 [§5.2.7.0](#5270-展开解耦的具体做法已核实代码现状)**。
 2. **`voip` 段允许为空**：`turn_uris` / `turn_shared_secret` 缺失时 `voip` 视为「不提供 ICE server」，
    而不是让整个 `rtc/transports` 返回空数组。
 3. **`matrix_rtc.transports` 是独立配置键**（对齐上游），`type` 字段的合法值是 `livekit`
@@ -854,7 +854,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 | 子步 | 内容 | 可验证点 |
 |---|---|---|
-| **5.2.7.0** | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | 独立测试：`voip` 为空 + `matrix_rtc` 有 livekit 时仍返回 livekit transport |
+| **5.2.7.0** | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | 表驱动测试：三种组合下 `transports` 内容正确 |
 | **5.2.7.1** | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | 配置单测；versions 输出 |
 | **5.2.7.2** | JWT 签发核心（room/identity 派生 + claims）| **用 MSC 测试向量逐字节比对** |
 | **5.2.7.3** | 客户端 2 条端点 + CreateRoom | 集成测试：本地 SFU 场景 |
@@ -868,6 +868,68 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 >
 > **5.2.7.2 必须先过测试向量**——room name 与 identity 派生错一个字节，客户端就连不上 SFU，
 > 且表现为「token 无效」难以定位。
+
+##### 5.2.7.0 展开：解耦的具体做法（已核实代码现状）
+
+**现状三处事实**（均在本地实测）：
+
+1. `handlers/rtc_transports.rs:22-24` 在 `!voip_service.is_enabled()` 时**直接早退返回空数组**。
+2. `VoipConfig::is_enabled()`（`synapse-common/src/config/voip.rs:71-73`）的定义是
+   `!turn_uris.is_empty() || !stun_uris.is_empty()` —— 即**删掉 turn/stun 就等于「voip 未启用」**。
+3. `RtcInfraService`（`synapse-services/src/rtc/infra.rs:43-45`）**只持有 `Arc<VoipConfig>`**，
+   没有第二个配置来源。
+
+**关键发现：外层的早退是冗余的。** `generate_turn_credentials`（`infra.rs:69-76`）内部已经做了两道守卫：
+
+```rust
+if !self.is_enabled() { return Err(bad_request("VoIP/TURN is not configured")); }
+if self.config.turn_uris.is_empty() { return Err(bad_request("No TURN URIs configured")); }
+```
+
+所以 handler 里再判一次「整个服务是否启用」然后把**所有** transport 都清空，是过度反应——
+它把「ICE server 源为空」错误地升级成了「整个 transports 列表为空」。
+
+**改法（三步，均为小改动）**：
+
+```
+① RtcInfraService 增加第二个配置来源
+   pub struct RtcInfraService {
+       config: Arc<VoipConfig>,
+       matrix_rtc: Arc<MatrixRtcConfig>,   // 新增
+   }
+
+② handler 改为「逐源收集」，不再有全局早退
+   let mut transports = Vec::new();
+   // 源 1：livekit（来自 matrix_rtc）
+   for t in matrix_rtc.transports { transports.push(livekit_json(t)); }
+   // 源 2：ICE server（来自 voip），内部自行判空
+   if let Some(ice) = build_ice_servers(&voip, &user_id) { transports.push(ice); }
+   Ok(Json(json!({ "transports": transports })))
+
+③ 删除 rtc_transports.rs:22-24 的早退分支
+```
+
+**注意 `voip` 段的必填占位符**：`docker/config/homeserver.yaml:468` 写的是
+`${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required}`，即**不提供就启动失败**。
+解耦之后若运维只想跑 Element Call，必须把这个占位符改为可空：
+
+```yaml
+voip:
+  # 不提供 coturn 时整段可注释；这里改成默认空，避免「不配 TURN 就起不来」
+  turn_shared_secret: "${TURN_SHARED_SECRET:-}"
+```
+
+> 但**不要**在同一步里就把 `voip` 段整体注释掉。5.2.7.0 的目标是「两源互不依赖」，
+> 而不是「删掉 coturn」。删 coturn 是部署决策，等 MSC4195 全链路验证通过后再单独做。
+
+**三条不变式**（写进测试，防止回归）：
+
+| 不变式 | 断言 |
+|---|---|
+| I-1 | `matrix_rtc.transports` 为空 **不**影响 `voip` 的 ICE server 下发 |
+| I-2 | `voip` 为空（`turn_uris`/`stun_uris` 都空）**不**影响 `matrix_rtc` 的 livekit transport 下发 |
+| I-3 | 两者都空 ⇒ `transports: []`（空数组，而非错误） |
+
 
 #### 5.2.8 验证方式
 
@@ -885,13 +947,19 @@ cargo nextest run --profile ci --all-features --test integration -E 'test(/livek
 bash scripts/contract/check_route_contract.sh
 ```
 
-**解耦的三种组合都必须覆盖**（对应 `rtc_transports` 的表驱动测试）：
+**解耦的三种组合都必须覆盖**（对应 `rtc_transports` 的表驱动测试，即 §5.2.7.0 的 I-1/I-2/I-3）：
 
-| `voip` 配置 | `matrix_rtc.transports` | 期望 `transports` |
-|---|---|---|
-| 有 turn/stun | 空 | 只有 `ice-server-transport` |
-| 空 | 有 livekit | **只有 `livekit` transport**（当前会返回空数组 ⇒ 回归点） |
-| 都有 | 都有 | 两者都在 |
+| `voip` 配置 | `matrix_rtc.transports` | 期望 `transports` | 对应不变式 |
+|---|---|---|---|
+| 有 turn/stun | 空 | 只有 `ice-server-transport` | I-1 |
+| 空 | 有 livekit | **只有 `livekit` transport**（当前返回空数组 ⇒ 回归点） | I-2 |
+| 空 | 空 | `[]`（空数组，非错误） | I-3 |
+
+> **验证要点**：I-2 这条是**唯一能证明解耦成功**的用例。改动前它必然失败（返回空数组），
+> 改动后必须通过。建议先写这条测试、观察它变红，再改代码——即先证伪再修复。
+
+**另需一条变异自证**：临时把 handler 里新加的 livekit 分支注释掉，I-2 必须重新变红，
+否则说明测试没有真正覆盖到组装路径（可能只测了早退分支）。
 
 #### 5.2.9 风险
 
