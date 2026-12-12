@@ -40,7 +40,6 @@
 1058 synapse-web/src/routes/account_compat.rs
 1057 synapse-storage/src/friend_room/repository.rs
 1054 synapse-web/src/routes/handlers/thread.rs
-1052 synapse-services/src/database_initializer/mod.rs
 1052 synapse-storage/src/user/db_tests.rs
 1043 synapse-storage/src/push/mod.rs
 1042 synapse-services/src/thread_service.rs
@@ -109,7 +108,6 @@
 728 synapse-federation/src/client/tests.rs
 721 synapse-storage/src/room_account_data.rs
 714 synapse-common/src/config/tests.rs
-714 synapse-services/src/test_utils.rs
 707 synapse-services/src/test_mocks.rs
 703 synapse-common/src/config/loader.rs
 697 synapse-web/src/routes/admin/room/management.rs
@@ -131,6 +129,7 @@
 634 synapse-web/src/routes/oidc/provider.rs
 633 synapse-storage/src/pruning.rs
 629 synapse-web/src/routes/handlers/search/search.rs
+628 synapse-services/src/test_utils.rs
 627 synapse-federation/src/event_auth/state_map_auth.rs
 626 synapse-services/src/admin_federation_service.rs
 625 synapse-storage/src/test_mocks/thread.rs

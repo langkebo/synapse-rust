@@ -1,4 +1,3 @@
-use crate::infra::{DatabaseInitMode, DatabaseInitService};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use std::sync::LazyLock;
@@ -224,10 +223,10 @@ pub fn skip_or_fail_without_db(context: &str, error: &str) {
 ///
 /// The schema is cloned from the shared, fingerprint-named baseline template
 /// (see `synapse_common::test_isolation`), so it carries every baseline table.
-/// It must NOT be filled by the runtime `DatabaseInitService`: that initializer
-/// does not create every baseline table (notably the retention tables), so
-/// unqualified queries silently fell back to the shared `public` schema through
-/// `search_path = <schema>, public` and produced order-dependent failures.
+/// It must NOT be filled by a hand-rolled initializer that creates only part of
+/// the baseline: unqualified queries would then silently fall back to the shared
+/// `public` schema through `search_path = <schema>, public` and produce
+/// order-dependent failures.
 pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
     #[cfg(test)]
     crate::test_exit_hook::ensure();
@@ -284,10 +283,10 @@ pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
 
     let pool = Arc::new(pool);
 
-    // NOTE: the `DatabaseInitService ... .initialize()` block that used to sit
-    // here is deliberately GONE. The clone above already carries every baseline
-    // table; the runtime initializer does not create the retention tables, which
-    // is exactly what made those queries fall back to `public`.
+    // NOTE: no initializer runs here. The clone above already carries every
+    // baseline table; the removed runtime initializer did not create the
+    // retention tables, which is exactly what made those queries fall back to
+    // `public` (ARC-04 deleted that second migration executor).
     ensure_test_schema_contract(&pool).await?;
 
     // Register cleanup with the shared janitor (plain drop, as before).
@@ -353,101 +352,16 @@ async fn connect_admin_pool(database_url: &str, connect_timeout: Duration) -> Re
     .map_err(|error| format!("failed to connect admin pool: {error}"))
 }
 
-async fn init_template_schema(database_url: &str) -> Result<String, String> {
-    let template_name = format!("test_template_{}", std::process::id());
-    let connect_timeout = configured_test_pool_connect_timeout();
-
-    let admin_pool = connect_admin_pool(database_url, connect_timeout).await?;
-
-    // Drop if leftover from a previous crash
-    drop(sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {template_name} CASCADE"))).execute(&admin_pool).await);
-
-    sqlx::query(safe(format!("CREATE SCHEMA {template_name}")))
-        .execute(&admin_pool)
-        .await
-        .map_err(|error| format!("failed to create template schema {template_name}: {error}"))?;
-
-    synapse_common::test_extensions::pin_public_extensions(&admin_pool).await;
-
-    let search_path_sql = format!("SET search_path TO {template_name}, public");
-    let pool = tokio::time::timeout(
-        connect_timeout,
-        PgPoolOptions::new()
-            .max_connections(configured_test_pool_max_connections())
-            .min_connections(0)
-            .acquire_timeout(Duration::from_secs(30))
-            .idle_timeout(Some(Duration::from_secs(300)))
-            .max_lifetime(Some(Duration::from_secs(600)))
-            .after_connect(move |connection, _meta| {
-                let search_path_sql = search_path_sql.clone();
-                Box::pin(async move {
-                    sqlx::query(safe(search_path_sql)).execute(connection).await?;
-                    Ok(())
-                })
-            })
-            .connect(database_url),
-    )
-    .await
-    .map_err(|_| format!("failed to connect template pool: timed out after {connect_timeout:?}"))?
-    .map_err(|error| format!("failed to connect template pool: {error}"))?;
-
-    let pool = Arc::new(pool);
-
-    let init_timeout = configured_test_db_init_timeout();
-    let report = tokio::time::timeout(
-        init_timeout,
-        DatabaseInitService::new(pool.clone()).with_mode(DatabaseInitMode::Strict).initialize(),
-    )
-    .await
-    .map_err(|_| format!("template schema initialization timed out after {:?}", init_timeout))?
-    .map_err(|error| format!("template schema initialization failed: {error}"))?;
-
-    if !report.is_success {
-        return Err(format!("template schema initialization errors: {}", report.errors.join(" | ")));
-    }
-
-    // Close the template pool — we only need it for initialization
-    pool.close().await;
-
-    // Drop template schemas left behind by *earlier test processes*, whose
-    // lifetime is the process that created them (the name embeds the pid).
-    //
-    // These cannot go through `register_pending_schema_drop`: the template pool
-    // is closed here while clones still reference the template, so a
-    // `Weak<PgPool>` would expire and the template would vanish mid-run. Instead
-    // each process reaps its dead predecessors at init — which is exactly the
-    // pattern the root crate uses for its fingerprint-named templates.
-    drop_stale_sibling_templates(&admin_pool, &template_name).await;
-
-    Ok(template_name)
-}
-
-/// Drop `test_template_<pid>` schemas that are not `keep`.
+/// Build (or reuse) the shared baseline template schema.
 ///
-/// The pattern is anchored to digits only, so it can never match the root
-/// crate's `test_template_v<rev>_<hex>` family nor the
-/// `synapse_test_template_ready_*` marker names.
-async fn drop_stale_sibling_templates(admin_pool: &PgPool, keep: &str) {
-    let stale: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
-        "SELECT nspname FROM pg_namespace
-         WHERE nspname ~ '^test_template_[0-9]+$'
-           AND nspname <> $1
-         ORDER BY nspname",
-    )
-    .bind(keep)
-    .fetch_all(admin_pool)
-    .await;
-
-    let Ok(stale) = stale else {
-        return;
-    };
-    for schema in stale {
-        // Best-effort housekeeping: never fail template init over it.
-        match sqlx::query(safe(format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))).execute(admin_pool).await {
-            Ok(_) => eprintln!("test schema pool: dropped stale sibling template {schema}"),
-            Err(error) => eprintln!("test schema pool: failed to drop stale template {schema}: {error}"),
-        }
-    }
+/// Delegates to the ONE shared builder,
+/// [`synapse_common::test_isolation::ensure_template_schema`], which replays
+/// `migrations/00000000_unified_schema_v12.sql` — the same baseline
+/// `docker/db_migrate.sh` applies — into a fingerprint-named template. The former
+/// body replayed migrations through the runtime initializer, i.e. a *second*
+/// migration executor beside `db_migrate.sh` (deleted by ARC-04).
+async fn init_template_schema(database_url: &str) -> Result<String, String> {
+    synapse_common::test_isolation::ensure_template_schema(database_url, isolated_baseline_sql()).await
 }
 
 async fn ensure_template_schema_exists(database_url: &str, schema_name: &str) -> Result<(), String> {

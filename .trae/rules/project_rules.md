@@ -1,7 +1,7 @@
 # synapse-rust 项目规则
 
-> 版本: v2.7.2
-> 更新日期: 2026-12-11
+> 版本: v2.7.3
+> 更新日期: 2026-12-12
 > 本规则基于项目实际实现，结合 PostgreSQL 最佳实践、数据模型规范和字段标准制定。
 
 ---
@@ -470,6 +470,8 @@ async fn test_create_room() {
 | MSC4261 | Widget API | ✅ 已实现 | 完整实现 |
 | MSC3266 | Room summary batch | ✅ 已实现 | room_summary.rs Msc3266RoomSummaryBatchResponse |
 | MSC4133 | Extended profile | ✅ 已实现 | uk.tcpip.msc4133 命名空间，api_doc.rs |
+| MSC4108 | Rendezvous transport（二维码登录） | ✅ 已实现 | `synapse-web/src/routes/msc4108_rendezvous.rs` + `synapse-services` rendezvous_service；`/_matrix/client/unstable/org.matrix.msc4108/rendezvous` 的 POST/GET/PUT/DELETE |
+| MSC4512 | Application service proxy | ✅ 已实现 | `synapse-web/src/routes/msc4512_proxy.rs`：入站 `proxy_prefix` 由 `routes::assembly` 的 fallback 承载，出站 `POST /_matrix/client/v1/appservice/fed_proxy` |
 
 ### 10.2 待实现 MSC (低优先级)
 
@@ -826,3 +828,4 @@ cargo audit
 | 2.7.0 | 2026-12-10 | §18 修复 jscpd 口径：显式 `--max-lines 100000 --max-size 10mb`，避免默认值静默跳过超限文件导致口径不完整（拆分大文件后重复率 4.66→4.98 的假象根因）；同步 `check_duplication_ratchet.py` 与基线 |
 | 2.7.1 | 2026-12-10 | §1.3 修正 workspace 成员数：8 → **9**（补上 sqlx 升级时新增的 `synapse-alert-handler`，`publish = false` 的 Alertmanager webhook 接收器），目录树同步补该行 |
 | 2.7.2 | 2026-12-11 | RED-01/03 冗余治理：删除根 crate `src/e2ee/` 门面（测试直接引用 `synapse_e2ee::`），删除单实现的 `SyncServiceApi` trait（`SyncContext`/`RoomsWiring` 直接用 `Arc<SyncService>`）；§1.3 / §18.6 同步；`SpamChecker`（多实现插件注册点）与 `BlockedRelationChecker`（friends 可选特性接缝）补保留理由 |
+| 2.7.3 | 2026-12-12 | RED-06：§10.1 MSC 表补登已实现的 MSC4108（rendezvous）与 MSC4512（appservice proxy） |

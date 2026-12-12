@@ -198,20 +198,10 @@ pub(crate) async fn init_template_schema(database_url: &str, template_name: &str
     let pool = Arc::new(pool);
 
     let init_timeout = configured_test_db_init_timeout();
-    let report = tokio::time::timeout(
-        init_timeout,
-        DatabaseInitService::new(pool.clone())
-            .with_mode(DatabaseInitMode::Strict)
-            .with_migrations_dir(workspace_migrations_dir())
-            .initialize(),
-    )
-    .await
-    .map_err(|_| format!("template schema initialization timed out after {:?}", init_timeout))?
-    .map_err(|error| format!("template schema initialization failed: {error}"))?;
-
-    if !report.is_success {
-        return Err(format!("template schema initialization errors: {}", report.errors.join(" | ")));
-    }
+    tokio::time::timeout(init_timeout, crate::migration_runner::apply_migrations(&pool, &workspace_migrations_dir()))
+        .await
+        .map_err(|_| format!("template schema initialization timed out after {:?}", init_timeout))?
+        .map_err(|error| format!("template schema initialization failed: {error}"))?;
 
     // Acquire write lock so no clone_schema_from_template can run concurrently.
     // The ALTER TABLEs below take AccessExclusiveLock on template tables; a

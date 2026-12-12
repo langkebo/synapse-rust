@@ -1008,16 +1008,6 @@
       "lines_found": 93
     },
     {
-      "path": "synapse-services/database_initializer/mod.rs",
-      "line_pct": 81.11,
-      "lines_found": 683
-    },
-    {
-      "path": "synapse-services/database_initializer/models.rs",
-      "line_pct": 84.88,
-      "lines_found": 172
-    },
-    {
       "path": "synapse-services/dehydrated_device_service.rs",
       "line_pct": 88.68,
       "lines_found": 433

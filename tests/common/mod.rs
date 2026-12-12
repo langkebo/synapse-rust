@@ -7,13 +7,7 @@
 #![allow(dead_code)]
 pub mod http_mock;
 pub mod snapshots;
-use sqlx::PgPool;
-use std::sync::OnceLock;
 use std::time::Duration;
-use synapse_services::database_initializer::initialize_database;
-use synapse_test_utils::{env_lock_async, EnvGuard};
-
-static TEST_DB_INIT_MUTEX: OnceLock<tokio::sync::Mutex<bool>> = OnceLock::new();
 
 fn candidate_database_urls() -> Vec<String> {
     let mut urls = Vec::new();
@@ -131,21 +125,4 @@ where
 /// `synapse_common::test_isolation::tests_required`.
 pub(crate) fn integration_tests_required() -> bool {
     synapse_common::test_isolation::tests_required()
-}
-
-async fn ensure_test_schema(pool: &PgPool) -> Result<(), String> {
-    let init_mutex = TEST_DB_INIT_MUTEX.get_or_init(|| tokio::sync::Mutex::new(false));
-    let mut initialized = init_mutex.lock().await;
-    if *initialized {
-        return Ok(());
-    }
-
-    let _env_lock = env_lock_async().await;
-    let mut env_guard = EnvGuard::new();
-    env_guard.set("SYNAPSE_ENABLE_RUNTIME_DB_INIT", "true");
-    tokio::time::timeout(Duration::from_secs(120), initialize_database(pool))
-        .await
-        .map_err(|_| "schema init timed out after 120 seconds".to_string())??;
-    *initialized = true;
-    Ok(())
 }

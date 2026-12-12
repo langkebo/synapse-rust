@@ -11,7 +11,7 @@
 2026-10-15 实测存在：`device_lists_outbound_pokes` / `room_state_events` /
 `leak_alerts` / `push_devices`（均 0 行；前两者在代码里只剩注释），
 以及 `idx_schema_migrations_version`（由 `docker/deploy/scripts/init-db.sql`、
-`docker/db_migrate.sh`、`synapse-services/src/database_initializer/mod.rs` **三处**
+`docker/db_migrate.sh`、`synapse-test-utils/src/migration_runner.rs` **三处**
 分别创建，唯独基线里没有 ⇒ 新库与老库形态分叉）。
 
 根因（**历史形态**）：基线 `00000000_unified_schema_v12.sql` 当时是 create-only + `IF NOT EXISTS`

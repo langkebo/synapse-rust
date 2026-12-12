@@ -537,9 +537,9 @@ const ITEM_HEADS: [&str; 20] = [
 ///
 /// Guard 4 must inspect **only** the body of `prepare_isolated_test_pool`:
 /// `synapse-services/src/test_utils.rs` also owns the unrelated shared-pool
-/// path (`prepare_shared_test_pool` -> `init_template_schema`), which
-/// legitimately calls `DatabaseInitService`. A whole-file `contains` check
-/// would therefore fail on correct code. Stopping at the column-0 `}` (or, for
+/// path (`prepare_shared_test_pool` -> `init_template_schema`), whose body must
+/// not be able to satisfy or violate this guard. A whole-file `contains` check
+/// would therefore be over-broad. Stopping at the column-0 `}` (or, for
 /// an item that has none, the next column-0 keyword) keeps the window tight
 /// without hand-maintained line numbers, and still includes the function's last
 /// statement before its closing brace.
@@ -567,9 +567,9 @@ fn item_body<'a>(src: &'a str, marker: &str) -> &'a str {
 /// literals intact.
 ///
 /// Guard 4 must test *code*, not prose: `prepare_isolated_test_pool` carries an
-/// in-body note saying the `DatabaseInitService` block "is deliberately GONE",
-/// and a naive `contains` would fail on that comment while a real re-added call
-/// would be equally invisible under a comment-only check.
+/// in-body note about the initializer block that was removed there, and a naive
+/// `contains` would fail on that comment while a real re-added call would be
+/// equally invisible under a comment-only check.
 fn strip_rust_comments(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
@@ -1150,19 +1150,20 @@ fn clone_statements_split_the_clone_into_per_chunk_transactions() {
     );
 }
 
-/// Guard 4: `prepare_isolated_test_pool` does not fill the schema with the
-/// runtime initializer.
+/// Guard 4: `prepare_isolated_test_pool` does not fill the schema with a
+/// hand-rolled initializer.
 ///
-/// `DatabaseInitService` does not create every baseline table (notably the
-/// retention tables), so an isolated schema built that way makes unqualified
+/// The removed runtime initializer did not create every baseline table (notably
+/// the retention tables), so an isolated schema built that way made unqualified
 /// queries resolve against the shared `public` schema through
 /// `search_path = <schema>, public` — the order-dependent `media::tests` /
 /// `*::db_tests` failures.
 ///
-/// Scoped to the function body on purpose: the same file's unrelated shared-pool
-/// path (`prepare_shared_test_pool` -> `init_template_schema`) still uses the
-/// runtime initializer and must keep doing so. A whole-file `contains` check
-/// would fail on correct code.
+/// ARC-04 deleted that initializer (`synapse-services/src/database_initializer/`)
+/// outright and routed the shared-pool template through the one shared baseline
+/// builder. The check stays as a tripwire against reintroducing it, so it is
+/// still scoped to the function body: a whole-file `contains` would flag the
+/// historical notes in the module header instead of the code that runs.
 #[test]
 fn prepare_isolated_test_pool_does_not_use_the_runtime_initializer() {
     let src = read(SERVICES);

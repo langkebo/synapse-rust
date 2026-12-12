@@ -58,23 +58,10 @@ pub async fn prepare_isolated_test_pool() -> Result<Arc<PgPool>, String> {
     let pool = Arc::new(pool);
 
     let init_timeout = configured_test_db_init_timeout();
-    let report = tokio::time::timeout(
-        init_timeout,
-        DatabaseInitService::new(pool.clone())
-            .with_mode(DatabaseInitMode::Strict)
-            .with_migrations_dir(workspace_migrations_dir())
-            .initialize(),
-    )
-    .await
-    .map_err(|_| format!("database initialization timed out after {:?} for {schema_name}", init_timeout))?
-    .map_err(|error| format!("strict migration initialization failed for {schema_name}: {error}"))?;
-
-    if !report.is_success {
-        return Err(format!(
-            "strict migration initialization reported errors for {schema_name}: {}",
-            report.errors.join(" | ")
-        ));
-    }
+    tokio::time::timeout(init_timeout, crate::migration_runner::apply_migrations(&pool, &workspace_migrations_dir()))
+        .await
+        .map_err(|_| format!("database initialization timed out after {:?} for {schema_name}", init_timeout))?
+        .map_err(|error| format!("strict migration replay failed for {schema_name}: {error}"))?;
 
     ensure_test_schema_contract(&pool).await?;
 

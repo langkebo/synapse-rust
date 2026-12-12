@@ -84,8 +84,6 @@ pub mod captcha_service;
 pub mod client_push_service;
 /// The `content_scanner` module.
 pub mod content_scanner;
-/// The `database_initializer` module.
-pub mod database_initializer;
 /// The `dehydrated_device_service` module.
 pub mod dehydrated_device_service;
 /// The `delayed_event_service` module.

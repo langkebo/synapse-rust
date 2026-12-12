@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::common::config::Config;
-use synapse_services::database_initializer::DatabaseInitService;
 use synapse_storage::schema_health_check::run_schema_health_check;
 
 /// PG 会话参数**值**的统一形态：`30s`（不带引号）。
@@ -116,33 +115,24 @@ pub async fn build_database_pool(config: &Config) -> Result<PgPool, Box<dyn std:
     ::tracing::info!("[启动阶段 1/4] 数据库连接建立: {}", pg_version.as_deref().unwrap_or("unknown"));
     let pool = Arc::new(pool);
 
-    // 先执行运行时数据库初始化，确保所有表存在
-    let runtime_db_init_enabled = std::env::var("SYNAPSE_ENABLE_RUNTIME_DB_INIT")
-        .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"));
-    let skip_db_init = std::env::var("SYNAPSE_SKIP_DB_INIT")
-        .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"));
-    let migrations_dir = if std::path::Path::new("/app/migrations").exists() {
-        "/app/migrations"
-    } else if std::path::Path::new("./migrations").exists() {
-        "./migrations"
-    } else {
-        "(none)"
+    // ARC-04：运行时数据库初始化（`database_initializer`，即第二套迁移执行器）已删除。
+    // 迁移主链是 `docker/db_migrate.sh migrate`（容器 entrypoint 在启动 server 前执行）
+    // + `db-migration-gate.yml`；本进程只做 schema 健康检查（下方）来验证结果，不再自己
+    // 建表。旧开关 `SYNAPSE_ENABLE_RUNTIME_DB_INIT` / `SYNAPSE_SKIP_DB_INIT` 已无任何效果，
+    // 若仍被设置则明确告警，避免运维误以为运行时迁移还在跑。
+    let obsolete_runtime_switch = |name: &str| {
+        std::env::var(name).is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
     };
-    if !runtime_db_init_enabled || skip_db_init {
-        ::tracing::info!(
-            "[启动阶段 1/4] 运行时数据库初始化已禁用 (SYNAPSE_ENABLE_RUNTIME_DB_INIT={}, SYNAPSE_SKIP_DB_INIT={}); 迁移主链: docker/db_migrate.sh + db-migration-gate.yml, 迁移目录: {}",
-            runtime_db_init_enabled,
-            skip_db_init,
-            migrations_dir
+    if obsolete_runtime_switch("SYNAPSE_ENABLE_RUNTIME_DB_INIT") || obsolete_runtime_switch("SYNAPSE_SKIP_DB_INIT") {
+        ::tracing::warn!(
+            "[启动阶段 1/4] SYNAPSE_ENABLE_RUNTIME_DB_INIT / SYNAPSE_SKIP_DB_INIT 已废弃：\
+             运行时迁移执行器已删除（ARC-04）。迁移请使用 docker/db_migrate.sh；\
+             若 schema 未就绪，下方健康检查会失败并给出命令。"
         );
-    } else {
-        ::tracing::info!("[启动阶段 1/4] 开始运行时数据库初始化 (迁移目录: {})", migrations_dir);
-        let db_init_service = DatabaseInitService::new(pool.clone());
-        db_init_service.initialize().await?;
-        ::tracing::info!("[启动阶段 1/4] 运行时数据库初始化完成");
     }
+    ::tracing::info!("[启动阶段 1/4] 数据库迁移主链: docker/db_migrate.sh + db-migration-gate.yml");
 
-    // 运行数据库 Schema 健康检查（在运行时初始化之后）
+    // 运行数据库 Schema 健康检查（迁移由 docker/db_migrate.sh 完成，这里只做验证）
     let skip_schema_check_value = std::env::var(SKIP_SCHEMA_CHECK_ENV).ok();
     let skip_schema_check = schema_check_skip_requested(skip_schema_check_value.as_deref());
 

@@ -14,11 +14,8 @@ use std::str::FromStr;
 /// The `EduType` enum.
 pub enum EduType {
     /// The `Typing` variant.
-    /// The `Presence` variant.
-    /// The `DeviceListUpdate` variant.
     Typing,
     /// The `Presence` variant.
-    /// The `DeviceListUpdate` variant.
     Presence,
     /// The `DeviceListUpdate` variant.
     DeviceListUpdate,

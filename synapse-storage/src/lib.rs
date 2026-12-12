@@ -334,7 +334,9 @@ impl Database {
 // ARC-05：这里曾有一个 `initialize_database(&Pool)`——它不执行任何 DDL，却打印
 // "Database initialization completed" 并 `Ok(())`，让人以为 schema 由它建好。
 // schema 的唯一真源是 `migrations/00000000_unified_schema_v12.sql`，由
-// `synapse_services::database_initializer::initialize_database` 应用；空实现已删除。
+// `docker/db_migrate.sh migrate`（容器 entrypoint 启动 server 前执行）应用；空实现已删除。
+// ARC-04：`synapse_services::database_initializer` 这套第二迁移执行器也已删除，测试夹具改走
+// `synapse_test_utils::migration_runner`。
 
 /// Returns the test database URL from environment or default.
 #[cfg(test)]

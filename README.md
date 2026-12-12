@@ -143,8 +143,8 @@ cargo run --release
 - 该入口必须能确定目标：只认 `DATABASE_URL`，或 `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD`。裸跑会落到 `docker/.env` 的兜底值 `localhost:5432`，脚本因此在动手前就拒绝执行（H-14）—— 理由是 **DDL 打错实例的代价是建库/改表，不接受"猜出来"的目标**。（2026-10-15「环境收敛」后 `localhost:5432` 通常**就是本项目库**：容器已把 5432 发布到宿主回环、宿主自装的两台 Homebrew PG 已全部停用；但"通常是本项目库"仍不足以让脚本替你决定。）确实要打该实例时显式放行 `SYNAPSE_DB_MIGRATE_ALLOW_HOST_PSQL=1`
 - 新环境统一以 `migrations/00000000_unified_schema_v12.sql` 作为**唯一**基线；目录下不存在时间戳增量文件、扩展文件或 `.undo.sql` 回滚文件（`migrations/README.md` 是这条约定的权威说明）
 - Docker 容器只是由入口脚本自动调用该迁移入口，不构成第二套迁移方案
-- 服务启动默认只执行 schema health check，不执行运行时迁移
-- 仅在显式开启 `SYNAPSE_ENABLE_RUNTIME_DB_INIT` 且未设置 `SYNAPSE_SKIP_DB_INIT` 时，才进入运行时兼容初始化路径
+- 服务启动只执行 schema health check，不执行运行时迁移
+- 运行时兼容初始化路径（`synapse_services::database_initializer`，第二套迁移执行器）已删除（ARC-04）；旧开关 `SYNAPSE_ENABLE_RUNTIME_DB_INIT` / `SYNAPSE_SKIP_DB_INIT` 不再生效，设置时仅打印废弃告警
 - CI 会在构建前执行 `scripts/check_migration_consistency.py`，并统一通过 `docker/db_migrate.sh`（psql 逐文件、autocommit）把 `migrations/` 应用到干净库以检测 schema 漂移
 
 ## 环境变量（覆盖配置）

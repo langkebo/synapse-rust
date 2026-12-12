@@ -84,9 +84,8 @@ fn allowlist_path() -> PathBuf {
 
 /// 迁移到最新 baseline 的隔离 schema（v12 模板克隆）。
 ///
-/// 必须用模板克隆而不是 `prepare_isolated_test_pool()`：后者在 `Strict` 模式下跑
-/// `DatabaseInitService` 的**自建** schema，那份定义不是迁移 baseline，本守卫要检的
-/// 正是"生产 INSERT vs 迁移 baseline"。
+/// 模板必须由本文件的 `include_str!("../../migrations/00000000_unified_schema_v12.sql")`
+/// 构建：本守卫要检的正是"生产 INSERT vs 迁移 baseline"，不能依赖共享池当前 schema 的形态。
 async fn guard_pool() -> (IsolatedTestPool, PgPool) {
     let isolated = IsolatedTestPool::new(BASELINE_SQL)
         .await

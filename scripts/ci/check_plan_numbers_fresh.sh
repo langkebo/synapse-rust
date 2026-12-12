@@ -73,14 +73,19 @@ doc_block() {
     sed -n '/<!-- sqlx-plan-numbers:start -->/,/<!-- sqlx-plan-numbers:end -->/p' "$DOC"
 }
 
-if ! doc_block | grep -q 'sqlx-plan-numbers:start'; then
+# `grep -q` 命中即退出，sed 侧随即收到 SIGPIPE；`set -o pipefail` 下整条管道会
+# 以 141 失败 —— 块越大越容易触发（2026-12-12 该块增长到 17KB 后稳定复现，
+# 报的是"找不到标记块"，看着像锚点丢了，其实只是 sed 被提前关掉了 stdout）。
+# 因此先把块读进变量（命令替换会把 sed 的输出读完，不产生 SIGPIPE），再在变量上匹配。
+numbers_block="$(doc_block)"
+if ! grep -q 'sqlx-plan-numbers:start' <<<"$numbers_block"; then
     echo "FAIL 文档里找不到 <!-- sqlx-plan-numbers:start --> 标记块：$DOC" >&2
     echo "     该块是「文档数字随访」的锚点；删掉它会让本门禁静默失效。" >&2
     exit 1
 fi
 
 doc_value() {
-    doc_block | grep -E "^${1}=" | head -1 | cut -d= -f2- | tr -d '[:space:]'
+    grep -E "^${1}=" <<<"$numbers_block" | head -1 | cut -d= -f2- | tr -d '[:space:]'
 }
 
 truth_value() {

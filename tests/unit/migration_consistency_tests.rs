@@ -244,12 +244,8 @@ fn deploy_mounts_canonical_migrations_and_has_no_copy() {
 #[test]
 fn schema_migrations_executed_at_is_bigint_in_every_writer() {
     let root = repo_root();
-    let writers = [
-        "migrations/00000000_unified_schema_v12.sql",
-        "docker/db_migrate.sh",
-        "docker/deploy/scripts/init-db.sql",
-        "synapse-services/src/database_initializer/mod.rs",
-    ];
+    let writers =
+        ["migrations/00000000_unified_schema_v12.sql", "docker/db_migrate.sh", "docker/deploy/scripts/init-db.sql"];
 
     for rel in writers {
         let text = read(&root.join(rel));

@@ -1,7 +1,22 @@
 # Trait-count ratchet baseline (A5 / B4-1). See scripts/ci/check_trait_ratchet.py.
 # The numbers may only go DOWN. Bump them deliberately and say why.
-TOTAL=81
+TOTAL=82
 STORE_API=33
+#
+# 2026-12-12  TOTAL 81 -> 82 (+1) —— 棘轮回填：ARC-01 入站 PDU 管线的依赖倒置接缝
+#   发现方式：CI/本地 `check_trait_ratchet.py` 报 TOTAL=82（基线 81）；本批（ARC-04 +
+#   RED-06）没有 `pub trait` 增删 —— `git archive HEAD` 实测 HEAD 已是 82，即漂移来自
+#   已提交的 8c9e631bd（ARC-01），当时漏跑本棘轮。
+#   来源：
+#     · `synapse-services/src/federation_inbound/mod.rs:36`
+#       `pub trait InboundPduVerifier: Send + Sync`（入站 PDU 签名验签）
+#   为什么放行（依赖方向所迫，不是"单实现抽象"）：
+#     · 唯一生产实现 `synapse-web/src/routes/federation/transaction.rs:194`
+#       `impl InboundPduVerifier for FederationContext` —— 验签要联邦公钥缓存，
+#       它归 HTTP 层所有；而 `synapse-web` 依赖 `synapse-services`（反向不成立），
+#       所以管线下沉到 services 后只能靠这个 trait 把验签能力注入
+#       （`InboundPduPipeline.verifier: Arc<dyn InboundPduVerifier>`）。
+#     · 判据与 `GraphMetadataSource` / `EventSink` 同类：跨 crate 依赖倒置接缝。
 #
 # 2026-12-08  TOTAL 81 -> 83 (+2) —— 棘轮回填：SAML 的两个 DI 接缝（WEB-07/08/09）
 #   发现方式：CI `Repo Sanity` 报 TOTAL=83（基线 81）；本次工作树没有 `pub trait` 增删。

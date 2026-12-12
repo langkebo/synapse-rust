@@ -285,8 +285,9 @@ psql_admin() {
 
 # 迁移 advisory lock 的**取锁语句**（B4.2，2026-10-15）。
 #
-# key 与 Rust 侧**同一表达式**：`synapse-services/src/database_initializer/mod.rs`
-# 的 `migration_lock_key()` 用的是
+# key 与 Rust 侧**同一表达式**：`synapse-test-utils/src/migration_runner.rs`
+# 的 `migration_lock_key()` 用的是（测试夹具回放迁移时取同一把锁；生产侧唯一执行器是
+# 本脚本 —— 原 `synapse-services/src/database_initializer/` 已由 ARC-04 删除）
 #     hashtext(COALESCE(current_database() || ':' || current_schema(), current_database() || ':'))::bigint
 # 这里照抄同一条表达式，而**不是**各自硬编码一个魔数 —— 魔数会漂移，表达式不会。
 # 两处都留了互相指认的注释。
@@ -453,7 +454,8 @@ ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS executed_at BIGINT DEFAUL
 -- 它与上面的 `uq_schema_migrations_version`（UNIQUE(version)）**完全重复** ——
 -- 同一列的又一棵 btree，只带来双倍写放大与双倍空间，不提供任何新能力。
 -- 更糟的是本处曾写 `CREATE UNIQUE INDEX`、而 `docker/deploy/scripts/init-db.sql` 与
--- Rust `database_initializer` 写的是非唯一 ⇒ `IF NOT EXISTS` 下**谁先跑谁赢**，
+-- Rust 侧（现为测试夹具回放的 `synapse-test-utils/src/migration_runner.rs`）写的是非唯一 ⇒
+-- `IF NOT EXISTS` 下**谁先跑谁赢**，
 -- 同一版本号在不同机器上得到不同语义。三方已统一为"不建"，老库由基线的
 -- `DROP INDEX IF EXISTS` 收敛。
 SQL

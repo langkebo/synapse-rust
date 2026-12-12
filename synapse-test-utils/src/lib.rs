@@ -24,7 +24,6 @@ use synapse_common::test_schema_guard::{
     run_cleanup_blocking_outcome_lazy, running_under_nextest, schema_lease_key, try_acquire_schema_lease, CleanupFn,
     CleanupOutcome, SchemaCleanup,
 };
-use synapse_services::database_initializer::{DatabaseInitMode, DatabaseInitService};
 use tokio::sync::OnceCell;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock, Semaphore};
 
@@ -65,6 +64,7 @@ mod acquire_pool;
 mod db_url;
 mod env_config;
 mod lease_cleanup;
+mod migration_runner;
 mod pool_prepare;
 mod schema_pool_db;
 mod schema_pool_local;

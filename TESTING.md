@@ -138,8 +138,8 @@ INDEXES_DOC_ROWS=140
 LIVE_ROUTES=993
 ROUTE_TABLE_GOLDEN=910
 ROUTE_TABLE_SDK=979
-RS_FILES=1699
-RS_LINES=563471
+RS_FILES=1698
+RS_LINES=562551
 TEST_FILES_E2E=3
 TEST_FILES_INTEGRATION=174
 TEST_FILES_PERFORMANCE=5
@@ -384,7 +384,7 @@ TEST_DB_TEMPLATE_SCHEMA=public cargo test --locked --features test-utils --test 
 
 补充说明：
 
-- `TEST_DB_TEMPLATE_SCHEMA=public` 适合本地开发机与回归排查，可显著减少测试卡在 `DatabaseInitService::initialize()` strict 初始化阶段的概率。
+- `TEST_DB_TEMPLATE_SCHEMA=public` 适合本地开发机与回归排查，可显著减少测试卡在模板 schema 初始化阶段的概率（模板由 `synapse_common::test_isolation::ensure_template_schema` 回放统一基线构建）。
 - 使用该变量前，必须先执行 `bash docker/db_migrate.sh migrate`，确保 `public` schema 已经与当前代码所依赖的列/索引契约一致。
 - 若只跑单条高价值回归测试，建议保持定向执行，例如：
 

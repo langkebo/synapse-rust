@@ -98,11 +98,6 @@ SAFE_FILES: dict[str, dict] = {
         "reason": "Drift detection baseline apply to synapse DB, public schema is target",
         "rules": {"SBG-03"},
     },
-    # database_initializer：生产代码迁移后完整性验证，非守卫缺陷
-    "synapse-services/src/database_initializer/mod.rs": {
-        "reason": "Production migration validation & normalization utility, not a schema-blind guard",
-        "rules": {"SBG-03"},
-    },
 }
 
 # ── 检查目标 ──────────────────────────────────────────────────────────────────

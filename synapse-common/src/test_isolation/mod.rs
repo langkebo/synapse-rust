@@ -8,10 +8,11 @@
 //!   statement-by-statement **on every call** (measured: `baseline_replay`
 //!   median 4.416s, 99% of fixture cost), then was changed to clone a template.
 //! * `synapse-services::test_utils::prepare_isolated_test_pool` created an
-//!   *empty* schema and let the runtime `DatabaseInitService` fill it. That
-//!   initializer does not create every baseline table (e.g. the retention
-//!   tables), so queries silently fell back to the shared `public` schema via
-//!   `search_path = <schema>, public` and tests leaked state into each other.
+//!   *empty* schema and let the runtime initializer (since deleted by ARC-04)
+//!   fill it. That initializer did not create every baseline table (e.g. the
+//!   retention tables), so queries silently fell back to the shared `public`
+//!   schema via `search_path = <schema>, public` and tests leaked state into
+//!   each other.
 //!
 //! One implementation, two callers. The baseline SQL is passed in by the caller
 //! as a deliberate branch constraint: **`synapse-common` must not embed

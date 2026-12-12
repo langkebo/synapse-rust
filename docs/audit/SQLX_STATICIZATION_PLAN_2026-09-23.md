@@ -2197,7 +2197,15 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1448
+SQLX_CACHE_ENTRIES=1444
+<!-- 2026-12-12（ARC-04 落地）: SQLX_CACHE_ENTRIES 1448 → 1444（净 −4）。
+     删除第二套迁移执行器 `synapse-services/src/database_initializer/`（其静态查询随之消失），
+     测试回放逻辑迁到 `synapse-test-utils/src/migration_runner.rs` 并改用
+     `current_schema()` 计数（1 条新查询替换旧的 1 条）。
+     `sqlx_prepare.sh` 全量重生成实测 1448 → 1444：删 5 条（`media_metadata.uploader_user_id`、
+     `db_metadata.last_init_ts` 的 SELECT/INSERT、旧 `table_schema = 'public'` 计数、
+     `SELECT 1 as test`，均已 grep 证实源码 0 引用）、新增 1 条（`current_schema()` 计数）、
+     改 1 条（同 SQL 文本，元数据随基线收敛）。 -->
 <!-- 2026-12-12（PRF-06 落地）: SQLX_CACHE_ENTRIES 1447 → 1448（净 +1）。
      presence 扇出的共享房间用户查询下沉 SQL 层上限：`get_shared_users_limited`
      新增 1 条 `query_scalar!`（`ORDER BY m2.user_id LIMIT $2`），

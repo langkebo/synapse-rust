@@ -20,7 +20,6 @@ PROD_FILE synapse-common/src/task_queue.rs 1
 PROD_FILE synapse-common/src/test_isolation/template_build.rs 4
 PROD_FILE synapse-common/src/test_schema_guard.rs 2
 PROD_FILE synapse-federation/src/client.rs 1
-PROD_FILE synapse-services/src/database_initializer/mod.rs 1
 PROD_FILE synapse-services/src/event_notifier.rs 1
 PROD_FILE synapse-services/src/friend_room_service/mod.rs 1
 PROD_FILE synapse-services/src/push/providers/mod.rs 1

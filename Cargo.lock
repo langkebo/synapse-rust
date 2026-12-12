@@ -4960,7 +4960,6 @@ dependencies = [
  "sha2",
  "sqlx",
  "synapse-common",
- "synapse-services",
  "tokio",
  "tracing",
 ]

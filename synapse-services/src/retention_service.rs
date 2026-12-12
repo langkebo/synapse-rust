@@ -1067,7 +1067,7 @@ mod db_tests {
         cleanup_test_room(&pool, &room_id).await;
     }
 
-    /// Regression: the runtime DatabaseInitService does not create the
+    /// Regression: the canonical migration baseline is what creates the
     /// retention tables, so an isolated schema without the full baseline made
     /// `server_retention_policy` resolve to the shared `public` schema.
     #[tokio::test]
