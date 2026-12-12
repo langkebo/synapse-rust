@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(976);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(980);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -75,6 +75,14 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/app/v1/{as_id}", "app_service");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::POST,
+            "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+            "assembly::create_router",
+        );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -615,6 +623,14 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e =
             RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v1/rooms/{room_id}/timestamp_to_event", "search")
                 .with_query_params(&["dir", "ts"]);
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::POST,
+            "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+            "assembly::create_router",
+        );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -2184,6 +2200,14 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     {
         let e = RouteEntry::new(
             axum::http::Method::POST,
+            "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token",
+            "federation",
+        );
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::POST,
             "/_matrix/federation/unstable/org.matrix.msc3720/account_status",
             "federation",
         );
@@ -2332,6 +2356,10 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     {
         let e =
             RouteEntry::new(axum::http::Method::GET, "/_matrix/federation/v1/room/{room_id}/{event_id}", "federation");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/federation/v1/rtc/livekit/get_token", "federation");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

@@ -8,7 +8,7 @@
     "worker_enabled": false,
     "saml_enabled": false
   },
-  "entry_count": 962,
+  "entry_count": 966,
   "entries": [
     {
       "method": "GET",
@@ -171,6 +171,13 @@
       "path_params": [
         "as_id"
       ],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+      "registered_by": "assembly::create_router",
+      "path_params": [],
       "query_params": []
     },
     {
@@ -920,6 +927,13 @@
         "dir",
         "ts"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+      "registered_by": "assembly::create_router",
+      "path_params": [],
+      "query_params": []
     },
     {
       "method": "POST",
@@ -3352,6 +3366,13 @@
     },
     {
       "method": "POST",
+      "path": "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token",
+      "registered_by": "federation",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "POST",
       "path": "/_matrix/federation/unstable/org.matrix.msc3720/account_status",
       "registered_by": "federation",
       "path_params": [],
@@ -3592,6 +3613,13 @@
         "room_id",
         "event_id"
       ],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_matrix/federation/v1/rtc/livekit/get_token",
+      "registered_by": "federation",
+      "path_params": [],
       "query_params": []
     },
     {

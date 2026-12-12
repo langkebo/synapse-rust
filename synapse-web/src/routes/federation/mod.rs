@@ -324,6 +324,18 @@ pub fn create_federation_router(state: &AppState) -> Router<AppState> {
         // protected.
         .route("/_synapse/federation/v2/key/clone", post(keys::key_clone))
         .route("/_synapse/federation/v1/room_auth/{room_id}", get(events::get_room_auth))
+        // MSC4195 联邦 get_token。与上游默认实现一致：恒 400 `M_INVALID_PARAM`
+        // （本机没有可签发 token 的 SFU），且**不做** ACL/成员/`user_id` 归属校验。
+        // 注册该路由的意义在于错误码：不注册会得到 404 `M_UNRECOGNIZED`，
+        // 对端据此判定「本机不支持 MSC4195」而不是「本机拒绝该 url」。
+        .route(
+            "/_matrix/federation/v1/rtc/livekit/get_token",
+            post(crate::routes::handlers::rtc_livekit::fed_livekit_get_token),
+        )
+        .route(
+            "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token",
+            post(crate::routes::handlers::rtc_livekit::fed_livekit_get_token),
+        )
         // MSC3720: account status over federation. Unstable-only, matching
         // upstream. All requested users must be local (else 400 M_INVALID_PARAM);
         // the handler fails closed with 403 unless `experimental.msc3720_enabled`

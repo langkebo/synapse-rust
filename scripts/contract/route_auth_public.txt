@@ -155,9 +155,11 @@ POST /_matrix/client/v3/register/email/requestToken	public	email validation requ
 POST /_matrix/client/v3/register/email/submitToken	public	email validation token in the body is the credential
 POST /_matrix/client/v3/register/guest	public	guest registration (no session yet)
 POST /_matrix/federation/unstable/org.matrix.msc3720/account_status	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
+POST /_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/get_missing_events/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/knock/{room_id}/{user_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/publicRooms	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
+POST /_matrix/federation/v1/rtc/livekit/get_token	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/thirdparty/invite	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/user/keys/claim	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/user/keys/query	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token

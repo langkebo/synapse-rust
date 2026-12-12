@@ -242,6 +242,17 @@ pub fn create_router(state: AppState) -> Router {
             "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
             post(handlers::rtc_livekit::post_livekit_get_token),
         )
+        // MSC4195 延迟离开代理。本仓（与上游默认实现一样）没有本机 SFU，
+        // 恒 400 `M_INVALID_PARAM`；但**必须注册**——否则客户端拿到的是
+        // 404 `M_UNRECOGNIZED`，会把「服务器不支持延迟离开」误判成「端点不存在」。
+        .route(
+            "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+            post(handlers::rtc_livekit::post_livekit_delegate_delayed_leave),
+        )
+        .route(
+            "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+            post(handlers::rtc_livekit::post_livekit_delegate_delayed_leave),
+        )
         // MSC3720: account status. Unstable-only, matching upstream Synapse
         // (the MSC has not been stabilised). Always registered; the handler
         // fails closed with 403 unless `experimental.msc3720_enabled` is set,

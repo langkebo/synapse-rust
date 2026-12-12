@@ -1,4 +1,15 @@
-//! MSC4195 — `POST /_matrix/client/v1/rtc/livekit/get_token` 及其 unstable 路径。
+//! MSC4195 — LiveKit 端点（6 条路由共用 3 个 handler）。
+//!
+//! | 路径 | 方法 | handler |
+//! |---|---|---|
+//! | `/_matrix/client/{v1,unstable/io.element.msc4195}/rtc/livekit/get_token` | POST | [`post_livekit_get_token`] |
+//! | `/_matrix/client/{v1,unstable/io.element.msc4195}/rtc/livekit/delegate_delayed_leave` | POST | [`post_livekit_delegate_delayed_leave`] |
+//! | `/_matrix/federation/{v1,unstable/io.element.msc4195}/rtc/livekit/get_token` | POST | [`fed_livekit_get_token`] |
+//!
+//! 后两个 handler 与上游默认实现逐字对齐：本仓/上游默认都**没有**自带 SFU，
+//! 「延迟离开的代理」与「联邦签发」都无从谈起，故**恒返回 400 `M_INVALID_PARAM`**。
+//! 上游源码：`synapse/rest/client/matrixrtc.py:154-158`、
+//! `synapse/federation/transport/server/federation.py:926-929`。
 //!
 //! 客户端拿 `{ url, room_id, slot_id, member_id }` 换 `{ "jwt": ... }`。
 //!
@@ -103,6 +114,44 @@ pub async fn post_livekit_get_token(
     Ok(Json(json!({ "jwt": token.jwt })))
 }
 
+// ── 无本机 SFU 的默认实现 ───────────────────────────────────────────────
+
+/// 上游 `no_local_sfu_error()` 的**逐字**文案
+/// （源码：`synapse/handlers/matrixrtc_livekit.py:51-57`）。
+///
+/// 不要在实现里改写这句话：同一句同时表达「本机没有 SFU」与「`url` 不属于本机任何 SFU」，
+/// 客户端按 `errcode` 分支，运维按文案排障。
+const NO_LOCAL_SFU_MESSAGE: &str = "The request `url` does not match a LiveKit SFU of this server";
+
+/// 400 `M_INVALID_PARAM`，对应上游 `no_local_sfu_error()`。
+///
+/// 注意**不是** `M_BAD_JSON`（[`ApiError::bad_request`]）：请求体可能是完全合法的，
+/// 只是本机无 SFU 可代理/可签发。
+fn no_local_sfu_error() -> ApiError {
+    ApiError::validation(NO_LOCAL_SFU_MESSAGE)
+}
+
+/// MSC4195 — 代理延迟离开（stable + unstable 共用）。
+///
+/// 上游默认实现只做「鉴权 + 限流 + 恒 400」（源码：`synapse/rest/client/matrixrtc.py:154-158`），
+/// **完全不解析请求体** —— 因此空 body、畸形 body 都得到同一个 400，而不是解析错误。
+/// 本仓与之对齐：不取 `Json` extractor。鉴权由 [`AuthenticatedUser`] 提供，
+/// 客户端限流由全局 `rate_limit_middleware` 提供（不在 handler 内自定配额）。
+pub async fn post_livekit_delegate_delayed_leave(_auth_user: AuthenticatedUser) -> Result<Json<Value>, ApiError> {
+    Err(no_local_sfu_error())
+}
+
+/// MSC4195 — 联邦 `get_token`（stable + unstable 共用）。
+///
+/// 上游默认实现只有一句 `raise no_local_sfu_error()`
+/// （源码：`synapse/federation/transport/server/federation.py:926-929`），
+/// **没有** ACL / 成员 / `user_id` 归属 / `url` 是否已配置这些校验 —— 本仓同样不加，
+/// 否则会出现「上游放行、本仓拒绝」的可观测差异。
+/// 联邦签名校验与联邦限流由 `create_federation_router` 的中间件统一提供。
+pub async fn fed_livekit_get_token() -> Result<Json<Value>, ApiError> {
+    Err(no_local_sfu_error())
+}
+
 #[cfg(test)]
 mod tests {
     //! 请求体解析与校验顺序中**不依赖 DB** 的那部分。
@@ -111,6 +160,21 @@ mod tests {
     //! 这里锁住的是「字段缺失/可选字段的语义」这类容易静默出错的地方。
 
     use super::GetTokenRequest;
+    use synapse_common::error::{ApiErrorKind, MatrixErrorCode};
+
+    /// 3 个 handler 的错误必须与上游 `no_local_sfu_error()` 逐字一致：
+    /// 400 + `M_INVALID_PARAM` + 固定文案。任一处漂移（例如被改成 `M_BAD_JSON`，
+    /// 或文案被「润色」）都会让客户端对「服务器不支持延迟离开」的判定失效。
+    #[test]
+    fn no_local_sfu_error_matches_upstream_contract() {
+        let err = super::no_local_sfu_error();
+        assert_eq!(err.kind, ApiErrorKind::BadRequest, "上游是 HTTP 400");
+        assert_eq!(err.code, MatrixErrorCode::InvalidParam, "上游 errcode 是 M_INVALID_PARAM");
+        assert_eq!(
+            err.message, "The request `url` does not match a LiveKit SFU of this server",
+            "文案须与 synapse/handlers/matrixrtc_livekit.py:55 逐字一致"
+        );
+    }
 
     #[test]
     fn parses_full_request() {

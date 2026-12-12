@@ -21,7 +21,7 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
+| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失（**端点面已补齐 2026-12-12**，余 §5.2.7.4b 跨服务器转发）、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置（**已修复 2026-12-12**） |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
@@ -204,14 +204,15 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 `matrix_rtc.advertise_msc4195_stable`（默认 `false`）宣告 `org.matrix.msc4195.stable`。
 
 **本地现状（2026-12-12 实施后 / 源码取证）**：MSC4143 `rtc/transports` 已稳定提供；
-MSC4195 **客户端 2 条**已注册（`synapse-web/src/routes/assembly.rs:229`/`:237`，stable `v1` 与
-unstable `io.element.msc4195` 共用 `handlers/rtc_livekit.rs`），`matrix_rtc` 配置段与
-`org.matrix.msc4195.stable` 宣告已就位（§5.2.7.0–§5.2.7.3）。
-**仍缺**：联邦 `get_token` **1 条**、`delegate_delayed_leave` **2 条**（上游**有**这两类，见 §5.2.1 更正）、
-跨服务器转发（§5.2.7.4）。
+MSC4195 **全部 6 条**已注册：客户端 `get_token` ×2（`synapse-web/src/routes/assembly.rs:238`/`:242`）、
+客户端 `delegate_delayed_leave` ×2（`assembly.rs:249`/`:253`，恒 400）、
+联邦 `get_token` ×2（`federation/mod.rs:332`/`:336`，恒 400），
+stable `v1` 与 unstable `io.element.msc4195` 均共用 `handlers/rtc_livekit.rs`；`matrix_rtc` 配置段与
+`org.matrix.msc4195.stable` 宣告已就位（§5.2.7.0–§5.2.7.4）。
+**仍缺**：跨服务器转发（§5.2.7.4b，本仓显式返回 400 而非静默降级）。
 
 **差距影响**：仅用 TURN 中转的通话不受影响；客户端按 MSC4195 请求**本机** SFU 的 token 已可用，
-但「同房间用别家 SFU」与「上游会转发而我们 400」两条路径仍不可用。
+「同房间用别家 SFU」这条路径仍不可用（§5.2.7.4b）。
 
 ---
 
@@ -1118,9 +1119,9 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 |---|---|---|
 | MSC4143 `/_matrix/client/v1/rtc/transports` | ✅ 已有 | ✅ `assembly.rs:226` |
 | MSC4143 unstable `org.matrix.msc4143/rtc/transports` | ✅ 已有 | ✅ `assembly.rs:219`（**无条件注册**，上游有 `msc4143_enabled` 门控，见 §1.5） |
-| MSC4195 client `get_token` ×2 | ❌ **无** | ✅ `assembly.rs:229`/`:237` |
-| MSC4195 `delegate_delayed_leave` ×2 | ❌ **无** | ❌ **仍无**（上游有，恒 400） |
-| MSC4195 federation `get_token` ×1 | ❌ **无** | ❌ **仍无**（上游有，恒 400） |
+| MSC4195 client `get_token` ×2 | ❌ **无** | ✅ `assembly.rs:238`/`:242` |
+| MSC4195 `delegate_delayed_leave` ×2 | ❌ **无** | ✅ `assembly.rs:249`/`:253`（恒 400，与上游默认实现逐字对齐） |
+| MSC4195 federation `get_token` ×2 | ❌ **无** | ✅ `federation/mod.rs:332`/`:336`（恒 400，同上） |
 | 跨服务器转发（`server_name` ≠ 本机） | ❌ **无** | ❌ 返回 400 并说明（上游会转发，见 §5.2.7.4） |
 | `matrix_rtc.transports` 配置段 | ❌ **无** | ✅ 但**拒收 `m.livekit`**（§1.3） |
 | JWT（HS256）签发能力 | ❌ 需新增 | ✅ `synapse_common::livekit_jwt` |
@@ -1185,7 +1186,12 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 上游**默认实现只有一句** `raise no_local_sfu_error()` —— 即：
 
-- **恒返回 400 `M_INVALID_PARAM`**：*"This server does not have a LiveKit SFU, or the requested `url` does not match one of its SFUs."*
+- **恒返回 400 `M_INVALID_PARAM`**，文案（逐字，`synapse/handlers/matrixrtc_livekit.py:51-57`）：
+  *"The request `url` does not match a LiveKit SFU of this server"*。
+  > **更正（2026-12-12，P3 源码取证）**：此前此处引的是
+  > *"This server does not have a LiveKit SFU, or the requested `url` does not match one of its SFUs."*，
+  > 该句在 release-v1.167 的源码与 CHANGES 中**均不存在**，是实现者凭语义自拟的版本。
+  > 上游同一句话同时表示「本机无 SFU」与「`url` 不属于本机 SFU」，没有单独的「无 SFU」分支文案。
 - **没有** ACL 校验、**没有**成员校验、**没有** `user_id` 归属校验、也**不**校验 `url` 是否已配置。
 
 > **更正**：此前本文把「本机在房间 / `user_id` 属 origin 且已 join / ACL 允许 origin / `url` 必须匹配」
@@ -1212,8 +1218,14 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 #### 5.2.6 路由契约链（**本项最耗时**）
 
-本项共 **7 条**路由字面量（client 6 条 + 联邦 1 条）。client `get_token` ×2 已于 5.2.7.3 落地，
-余下 client `delegate_delayed_leave` ×2 + federation `get_token` ×1 ⇒ 每加一条都必须同步：
+本项共 **6 条**路由字面量（client 4 条 + 联邦 2 条），全部已落地：client `get_token` ×2 见 5.2.7.3，
+余下 client `delegate_delayed_leave` ×2 + federation `get_token` ×2 见 5.2.7.4。每加一条都必须同步：
+
+> **计数更正（2026-12-12，P3）**：此处原写「共 7 条（client 6 + 联邦 1）」。按 release-v1.167 源码逐条点数，
+> 实际是 **client 4 + 联邦 2 = 6 条**（`rest/client/matrixrtc.py` 的 `_get_token_route` /
+> `_delegate_delayed_leave_route` 各注册 stable + unstable；`federation/transport/server/federation.py:917-941`
+> 同样注册 stable + unstable 的 `get_token`）。原「联邦 1 条」漏了 unstable 联邦路径 —— 若只做 1 条，
+> 只实现 unstable 的对端会拿到 404 而不是上游同款 400。
 
 ```
 1. routes/** 的 #[route] 注解（两处：client + federation）
@@ -1235,7 +1247,7 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | **5.2.7.1** ✅ | 配置结构 + 校验 + `/versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言。**上游只在 `/versions` 宣告**（`config/matrixrtc.py:65-67`、`:124-126` 明写 "advertise ... in `/versions`"），well-known 侧无对应键，故本仓不注册 well-known 是正确的 |
 | **5.2.7.2** ✅ | JWT 签发核心（room/identity 派生 + claims）| **已完成**（2026-12-12）：2 组规范向量逐字节通过 + 注入测试 |
 | **5.2.7.3** ✅ | 客户端 2 条端点 + CreateRoom | **已完成**（2026-12-12）：2 条路由 + 契约链全量同步 + 补齐先前遗漏的集成测试编译 |
-| **5.2.7.4** | 余下 **3 条**端点：client `delegate_delayed_leave` ×2 + federation `get_token` ×1，**全部恒 400**（与上游默认实现逐字对齐，见 §5.2.4） | 3 条路由的 400 断言 + 契约链同步；**不需要** ACL/成员防御用例（上游默认也没有） |
+| **5.2.7.4** ✅ | 余下端点：client `delegate_delayed_leave` ×2 + federation `get_token` ×2（**计数已更正，见 §5.2.6**），**全部恒 400**（与上游默认实现逐字对齐，见 §5.2.4） | **已完成**（2026-12-12）：4 条路由的 400 断言 + 契约链全量同步；**不需要** ACL/成员防御用例（上游默认也没有） |
 | **5.2.7.4b** | 跨服务器转发（`server_name` ≠ 本机） | 三条：目的端不可达 ⇒ 502、目的端 403 ⇒ 403、目的端 400 ⇒ 400；unstable 回退 + `slot_id` 映射 |
 
 > 强烈建议按此顺序，每步单独提交。
@@ -1714,14 +1726,104 @@ python3 scripts/contract/route_metrics.py --check                       # OK
 
 ###### 仍未做
 
-- **5.2.7.4 余下 3 条端点**：client `delegate_delayed_leave` ×2 + federation `get_token` ×1。
-  按上游默认实现**全部恒 400 `M_INVALID_PARAM`**（`no_local_sfu_error()` 同一文案），
-  **不**需要 ACL/成员/`user_id` 归属/`url` 匹配这些校验 —— 上游默认实现里没有它们（见 §5.2.4 的更正）。
-  限流复用既有联邦限流器，不自定配额。
+> **更新（2026-12-12，P3）**：下面第 1 条（余下端点）**已完成**，实施记录见 §5.2.7.4；
+> 端点面合计 6 条（client 4 + 联邦 2），与上游逐条对齐。
+
+- ~~**5.2.7.4 余下端点**~~ ✅ client `delegate_delayed_leave` ×2 + federation `get_token` ×2，
+  全部恒 400 `M_INVALID_PARAM`（`no_local_sfu_error()` 同一文案）。
 - **5.2.7.4b** client 端跨服务器转发（当前明确返回 400 而非静默降级）。
 - 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
-#### 5.2.8 验证方式
+##### 5.2.7.4 实施记录（2026-12-12，P3）
+
+**已完成。** 新增 **4 条路由**（计数更正见 §5.2.6：联邦侧实际是 stable + unstable 两条），
+全部**恒 400 `M_INVALID_PARAM`**，并全量同步契约链。至此 MSC4195 端点面 6 条齐备。
+
+###### 端点
+
+| 路径 | 方法 | handler | 行为 |
+|---|---|---|---|
+| `/_matrix/client/v1/rtc/livekit/delegate_delayed_leave` | POST | `rtc_livekit::post_livekit_delegate_delayed_leave` | 恒 400 |
+| `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` | POST | 同上 | 恒 400 |
+| `/_matrix/federation/v1/rtc/livekit/get_token` | POST | `rtc_livekit::fed_livekit_get_token` | 恒 400 |
+| `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | 同上 | 恒 400 |
+
+注册位置：`synapse-web/src/routes/assembly.rs:249`/`:253`（client）、
+`synapse-web/src/routes/federation/mod.rs:332`/`:336`（联邦，走 `create_federation_router` 的
+签名校验 + 联邦限流中间件，**不自定配额**）。
+
+###### 实现
+
+`synapse-web/src/routes/handlers/rtc_livekit.rs`：
+
+- `:124` `NO_LOCAL_SFU_MESSAGE` —— 上游文案的**逐字**常量；
+- `:130` `no_local_sfu_error()` —— `ApiError::validation(...)` ⇒ 400 `M_INVALID_PARAM`；
+- `:140` `post_livekit_delegate_delayed_leave` —— **不取 `Json` extractor**，因为上游在 raise 之前
+  根本不读请求体（`rest/client/matrixrtc.py:154-158`）：空 body 与畸形 body 必须得到同一个 400，
+  而不是 400 `M_BAD_JSON`；
+- `:151` `fed_livekit_get_token` —— 只有一句 `Err(no_local_sfu_error())`。
+  上游此处**没有** ACL / 成员 / `user_id` 归属 / `url` 已配置这些校验（`federation.py:926-929`），
+  本仓**同样不加**；多一条校验就多一处「上游 400、本仓 403」的互通差异。
+
+**为什么必须注册而不是让它 404**：客户端与对端按 `errcode` 区分「不支持该能力」与「端点不存在」。
+不注册 ⇒ 404 `M_UNRECOGNIZED`，客户端会认为服务器根本没有实现 MSC4195 延迟离开；
+上游默认实现虽不能干活，但明确回 400 `M_INVALID_PARAM`，语义是「有这个端点，只是没有本机 SFU」。
+
+###### 两处更正（本轮取证）
+
+1. **文案**（§5.2.4 已改）：原文引的 *"This server does not have a LiveKit SFU, or the requested `url`
+   does not match one of its SFUs."* 在 release-v1.167 源码与 CHANGES 中**都不存在**。
+   上游真实文案只有一句：*"The request `url` does not match a LiveKit SFU of this server"*
+   （`synapse/handlers/matrixrtc_livekit.py:51-57`）。
+2. **联邦路径计数**（§5.2.6 已改）：原写「联邦 1 条」，实际 stable + unstable **两条**
+   （`federation/transport/server/federation.py:917-941`）。只做 stable 会让「只实现 unstable 的对端」
+   拿到 404。
+
+###### 契约链同步
+
+| 环节 | 命令 | 结果 |
+|---|---|---|
+| handler sidecar | `gen_route_handlers.py` | `ROUTE_HANDLERS.json` |
+| 派生表 | `gen_derived_routes.py --bootstrap` → `--check` | 997 → **1001** 行 |
+| SDK 车道 | `scripts/generate_sdk_ledger_fixtures.sh` | `fixtures/ledger_export_sdk/*` |
+| 金标准车道 | `synapse_ledger_export --profile={default,worker,all}`（默认 feature） | `fixtures/ledger_export/*` |
+| 快照 | `UPDATE_ROUTE_LEDGER_SNAPSHOTS=1 cargo test --all-features --test integration api_route_ledger` | 2 个 `*.snapshot` |
+| 契约文档 | `gen_contract_doc.py` | `ROUTE_CONTRACT.md`：**999** 条源码可见面 |
+| 路由表 | `gen_route_table.py`（两条 lane） | `route-table.json` 912 → **916**；`route-table-sdk.json` 981 → **985** |
+| 覆盖度计数 | `route_metrics.py --write` | `API_COVERAGE_REPORT.md` 5 个生成块 |
+
+对账：**999 条源码可见面 = 985 条出货面 + 14 条未随 all-extensions 出货的 feature 门控**，
+`check_route_surface_reconciliation.py` 通过；`route_metrics.py --check` 通过。
+
+###### 验证
+
+```bash
+cargo fmt --all -- --check                                              # 通过
+cargo clippy -p synapse-web --lib --all-features -- -D warnings          # 零告警
+cargo test -p synapse-web --lib --all-features rtc_                      # 19 passed（含新增 1 条）
+cargo nextest run --all-features --test integration -E 'test(/rtc_transports_tests/)'   # 6 passed
+cargo nextest run --all-features --test integration -E 'test(/declared_route_manifest|route_ledger/)'  # 18 passed
+python3 scripts/contract/gen_derived_routes.py --check                   # OK（1001 行）
+python3 scripts/contract/check_route_surface_reconciliation.py           # OK
+python3 scripts/contract/route_metrics.py --check                        # OK
+```
+
+**新增测试**（`tests/integration/rtc_transports_tests.rs`）：
+
+| 测试 | 断言 |
+|---|---|
+| `test_livekit_delegate_delayed_leave_always_returns_invalid_param` | 两条 client 路径：空 body 与带 body **都** 400 + `M_INVALID_PARAM` + 文案逐字一致 |
+| `test_livekit_delegate_delayed_leave_requires_auth` | 未认证 ⇒ 401（先鉴权后 raise，与上游顺序一致） |
+| `test_federation_livekit_get_token_always_returns_invalid_param` | 两条联邦路径（真实签名的 `X-Matrix` 请求）⇒ 400 `M_INVALID_PARAM`，且 `url` 故意**未配置**也不会变成 403/404 |
+| 单测 `no_local_sfu_error_matches_upstream_contract` | `kind == BadRequest`、`code == InvalidParam`、文案逐字 |
+
+**变异自证**：把 `no_local_sfu_error()` 里的 `ApiError::validation` 改成 `ApiError::bad_request`
+（即 `M_BAD_JSON`），单测与集成测试**同时变红**（`errcode` 断言命中），恢复后全绿。
+
+###### 仍未做
+
+- **5.2.7.4b** 跨服务器转发（`server_name` ≠ 本机）：当前明确返回 400 而非静默降级。
+- 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
 ```bash
 # 5.2.7.0 多源组装（先证明解耦）

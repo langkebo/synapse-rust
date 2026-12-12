@@ -432,6 +432,14 @@ GET /_matrix/vendor/v1/threads	query_ignored=filter
 
 # -- unsupported: registered, reachable, documented response not implemented.
 GET /_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}	unsupported=true
+# MSC4195 的「延迟离开代理」与「联邦签发」在上游默认实现里就是恒 400
+# `M_INVALID_PARAM`（本机没有可代理/可签发的 LiveKit SFU），本仓逐字对齐。
+# 标 unsupported 是为了让「文档写了响应、实际回 400」这条门禁认可：这 4 条
+# 的**契约响应就是 400**，不是本仓缺实现（对比 MSC3245 的 501）。
+POST /_matrix/client/v1/rtc/livekit/delegate_delayed_leave	unsupported=true
+POST /_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave	unsupported=true
+POST /_matrix/federation/v1/rtc/livekit/get_token	unsupported=true
+POST /_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token	unsupported=true
 # MSC3245 keeps media processing client-side: the three POSTs answer 501
 # M_UNRECOGNIZED, and `get_voice_config` advertises `server_side_processing:
 # false` for the same three capabilities. Marking them keeps the capability
