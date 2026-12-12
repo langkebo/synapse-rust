@@ -9,6 +9,10 @@
 > 本文补 **v1.166.0 正式发布版** 与 **v1.167.0**（新增区间）的对齐分析。
 > **本地版本**：workspace 6.3.0，MSRV 1.93.0（`Cargo.toml`），工具链 `1.100.1`（`rust-toolchain.toml`）
 > **核查方式**：逐条对照本地源码，结论均带 `路径:行号`。**未取证的条目明确标注为「未取证」**，不写推测性缺陷。
+> **上游源码取证（2026-12-12 第二轮）**：除 `CHANGES.md` 外，另取 `element-hq/synapse@release-v1.167`
+> **完整源码副本**（`git clone --depth 1 --branch release-v1.167`）逐文件核对。本文凡标「源码取证」的断言
+> 都带上游 `路径:行号`，可离线复核；本轮据此更正了 5 处此前只能靠 release note 转述的错误主张，
+> 更正明细见 [附录 C](#附录-c上游取证方法与更正记录2026-12-12-第二轮)。
 
 ---
 
@@ -17,14 +21,14 @@
 | 维度 | 结论 |
 |---|---|
 | **协议面** | 与上游 v1.167.0 **同级**，无整块功能缺失 |
-| **需动手项（缺陷/差距）** | **2 项**：`/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、MSC4195 端点缺失 |
+| **需动手项（缺陷/差距）** | **5 项**：§1.1 `/get_missing_events` 递归未按房间收窄（正确性 + 性能放大）、§1.2 MSC4195 端点缺失、§1.3 `type: m.livekit` 被拒收（上游 1.165 起的稳定值，**已修复 2026-12-12**）、§1.4 AS 代理的 LiveKit 端点被内置路由遮蔽、§1.5 `/rtc/transports` 未原样返回配置 |
 | **需补测试项** | **3 项**：未在房间时的房间读取语义、`device_lists` 邀请后加入、appservice 恢复器竞态 |
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
 | **不适用** | 6 项（本地未实现该特性，或本地不用该技术栈） |
 | **已决策实施（新特性）** | **4 项**（2026-12-12 决定全部实现）：IMP-01 阅后即焚、IMP-02 MSC4195 LiveKit 直连、IMP-03 MSC4536、IMP-04 MSC4388（详见 §5） |
 
-**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现；**缺陷类需动手的只有 2 项**（其中 1 项是正确性缺陷）。此外**已决定完整实现 4 项新特性**（§5），这 4 项不是「对齐落后」而是「能力扩展」，其中 2 项会改动路由契约链。
+**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现；**缺陷类需动手 5 项**，其中 **3 项涉正确性或互通**（§1.1 递归越界、§1.3 拒收上游稳定配置值、§1.4 AS 被遮蔽），另 2 项是端点/载荷层面的差距。此外**已决定完整实现 4 项新特性**（§5），这 4 项不是「对齐落后」而是「能力扩展」，其中 2 项会改动路由契约链。
 
 ---
 
@@ -36,10 +40,28 @@
 
 #### 上游依据
 
-- **#20436**（v1.166.0rc1，Bugfix）：
-  > *Ignore events from other rooms in `latest_events` when handling experimental MSC4242 state DAG `/get_missing_events` requests.*
+**（a）经典 v1 端点：上游在 SQL 里就把种子按房间收窄**（源码取证：`synapse/storage/databases/main/event_federation.py:2161-2218`）：
 
-上游把「请求体里的 `latest_events` 含其它房间事件」当作必须显式处理的输入，而不是依赖下游过滤。
+```python
+# docstring 原文：check that latest_events and earliest_events are in the correct room,
+# appropriately ignoring any that aren't
+WHERE event_id IN (...) AND room_id = ?
+```
+
+上游把「`latest_events` 的 event id 可能属于别的房间」写进 docstring 当作前置事实，
+**在取种子这一步就用 `AND room_id = ?` 过滤**，随后才走 DAG 展开。
+
+**（b）MSC4242 state DAG 端点的同类修复 —— #20436**（v1.166.0rc1，Bugfix）：
+> *Ignore events from other rooms in `latest_events` when handling experimental MSC4242 state DAG `/get_missing_events` requests.*
+
+对应上游 `event_federation.py:1261` 起的状态 DAG 查询：它 JOIN `msc4242_state_dag_edges e`
+并加 `e.room_id = ?`，因此跨房间种子在该表里**根本没有边**，自然被排除。
+
+> **归因更正**：#20436 修的是 **MSC4242 state DAG** 那条新端点；本仓实现的是**经典 v1
+> `/get_missing_events`**（`synapse-web/src/routes/federation/events.rs` 只有一条路由），
+> 所以本仓这个缺口**不是** #20436 的残留，而是本仓自写递归 CTE 时漏掉了 (a) 里上游早就有的
+> 房间约束。两处引用的结论一致（跨房间种子必须显式排掉），但责任方是本仓实现，不要记成「上游已修、
+> 本仓待跟进」。
 
 #### 本地现状
 
@@ -181,10 +203,224 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 **上游依据**：**#20569**（v1.167.0rc1，Feature，v1.167 头号变更）—— 默认提供 MSC4195 LiveKit 端点，并新增
 `matrix_rtc.advertise_msc4195_stable`（默认 `false`）宣告 `org.matrix.msc4195.stable`。
 
-**本地现状**：只有 MSC4143 `rtc/transports`（`derived_route_table_always.inc.rs:306`/`:614`，
-`handlers/rtc_transports.rs`）；无 MSC4195 端点、无 `matrix_rtc` 配置段、无 `org.matrix.msc4195.stable` 宣告。
+**本地现状（2026-12-12 实施后 / 源码取证）**：MSC4143 `rtc/transports` 已稳定提供；
+MSC4195 **客户端 2 条**已注册（`synapse-web/src/routes/assembly.rs:229`/`:237`，stable `v1` 与
+unstable `io.element.msc4195` 共用 `handlers/rtc_livekit.rs`），`matrix_rtc` 配置段与
+`org.matrix.msc4195.stable` 宣告已就位（§5.2.7.0–§5.2.7.3）。
+**仍缺**：联邦 `get_token` **1 条**、`delegate_delayed_leave` **2 条**（上游**有**这两类，见 §5.2.1 更正）、
+跨服务器转发（§5.2.7.4）。
 
-**差距影响**：仅用 TURN 中转的通话不受影响；客户端若按 MSC4195 走 LiveKit 直连会 404。
+**差距影响**：仅用 TURN 中转的通话不受影响；客户端按 MSC4195 请求**本机** SFU 的 token 已可用，
+但「同房间用别家 SFU」与「上游会转发而我们 400」两条路径仍不可用。
+
+---
+
+### 1.3 RTC-CFG-01 · `matrix_rtc.transports[].type` 拒收上游稳定值 `m.livekit`
+
+**状态：已修复（2026-12-12，P1）—— 实施记录见本节末尾。**
+
+**优先级：P2（互通 + 启动失败）**
+
+#### 上游依据（源码取证）
+
+- `synapse/config/matrixrtc.py` 的 `Transports`：`type` 是 `StrictStr`（**不枚举**），条目**原样**下发给客户端；
+  仅两条校验 —— `m.livekit` 必须给 `url`；`livekit` 必须给 `url` 或已弃用的 `livekit_service_url`。
+- `docs/usage/configuration/config_documentation.md`（release-v1.167，`matrix_rtc` 段）：
+  - `m.livekit` —— **稳定**的 transport 类型，必填 `url`；
+  - `livekit` —— **已弃用**；`docs/upgrade.md` 的 v1.165.0 段原文：
+    *"the `livekit` MatrixRTC transport type is deprecated in favour of `m.livekit`"*。
+
+#### 本地现状（2026-12-12 修复前）
+
+> 以下三段是修复前的取证结论，保留以说明「为什么这是缺陷」；修复后的实际状态见本节末尾的
+> `#### 实施记录`，两者不可混读。
+
+- `synapse-common/src/config/matrix_rtc.rs:73`：`TYPE_LIVEKIT = "livekit"` 是**唯一**接受值；
+  `:110-116` 对其它值直接判红，错误文案（`:112-113`）写着
+  *"`m.livekit` is a common mistake and is silently ignored by clients"*；
+  单测 `:175 rejects_m_livekit_typo` 把这条**反向结论**固化成了断言。
+- `synapse-web/src/routes/handlers/rtc_transports.rs:64` 恒发 `{"type": "livekit", "url": ...}`。
+
+#### 差距影响
+
+1. **运维直接起不来**：把上游现存配置（`type: m.livekit`）搬过来，本仓 `validate()` 判红、进程退出。
+2. **新客户端拿不到 SFU（更隐蔽）**：稳定版 MSC4143 客户端按 `type == "m.livekit"` 匹配 transport，
+   本仓只发已弃用的 `livekit` ⇒ 客户端视作「无可用 SFU」，群聊通话**静默降级**
+   （不报错、能进房间、但没有媒体），比启动失败更难排查。
+3. 方向相反：本仓把上游**稳定值**当错误，把上游**弃用值**当唯一正确值。
+
+#### 建议优化
+
+1. 配置层：接受 `m.livekit` 与 `livekit`，**保留配置原值**（不再重写成统一常量）；`url` 按上游规则校验
+   （`m.livekit` 必须 `url`；`livekit` 允许 `url` 或 `livekit_service_url`）。其它值仍拒绝。
+2. 下发层：`assemble_transports` 原样输出 type，并保留 `livekit_service_url`（§1.5）。
+3. 签发层：`issuing_transport_for_url` 按 URL 匹配（含 `livekit_service_url` 回退），**不以 type 作为签发条件**。
+4. 反转 `:175` 单测：`m.livekit` 必须被接受；新增「`m.livekit` 缺 `url` 必须被拒」。
+
+#### 验证方式
+
+```bash
+cargo nextest run -p synapse-common --lib -E 'test(/matrix_rtc/)'
+cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'
+```
+
+断言：对 `m.livekit` 输入，下发条目 `type == "m.livekit"`。
+**变异自证**：把 `assemble_transports` 改回硬编码 `TYPE_LIVEKIT`，该断言必须变红。
+
+#### 风险注意事项
+
+- 只放宽 type，**不**放宽 `url` / `livekit_api_key` / `livekit_api_secret` 的必填关系，
+  否则笔误配置会变成「起得来但不工作」。
+- 继续接受 `livekit`（弃用 ≠ 移除）；建议启动时 warn 一次，提示迁移到 `m.livekit`。
+
+#### 实施记录（2026-12-12，P1）
+
+**改动 1 · 配置层**（`synapse-common/src/config/matrix_rtc.rs`）
+
+| 位置 | 改动 |
+|---|---|
+| `:76` / `:79` | 保留 `TYPE_LIVEKIT = "livekit"`（弃用），新增 `TYPE_M_LIVEKIT = "m.livekit"`（稳定） |
+| `:82-84` | 新增 `has_accepted_type()`：两个值都算合法，其它值仍不认 |
+| `:115`、`:121-128` | `validate()` 改用 `has_accepted_type()`；错误文案改为列出 `"m.livekit"`（稳定）与 `"livekit"`（弃用），并带上实际收到的值 |
+| `:130-145` | `url` 校验按 type 分流：`m.livekit` 只认 `url`（缺则报 ``requires `url` `` 并显式说明不接受 `livekit_service_url`）；`livekit` 仍走 `effective_url()` 的旧字段回退 |
+
+`livekit_api_key`/`livekit_api_secret` 成对、两个可签发条目 URL 唯一两条规则**未改动** —— 只放宽 type，
+不放宽必填关系（本节「风险注意事项」第 1 条）。
+
+**改动 2 · 下发层**（`synapse-web/src/routes/handlers/rtc_transports.rs`）
+
+- 新增 `LivekitTransport { transport_type, url }`（`:29-37`），删除本地常量 `TYPE_LIVEKIT` 并改为复用配置层类型；
+- `TransportInputs.livekit_urls: Vec<String>` → `livekit: Vec<LivekitTransport>`（`:52`），URL 与 type 一起传递，避免下游重新猜 type；
+- `assemble_transports` 以**配置原值**下发（`:76`：`{"type": t.transport_type, "url": t.url}`），并把它固化为不变式 **I-4**；
+- handler 侧按 `!t.effective_url().is_empty()` 过滤、原样保留 `transport_type`（`:105-116`）。
+
+**测试**
+
+- `matrix_rtc.rs`：删除把反向结论固化的 `rejects_m_livekit_typo`；新增 `accepts_stable_m_livekit`、
+  `rejects_m_livekit_without_url`（断言错误含 ``requires `url` ``）、`rejects_unknown_transport_type`
+  （`livekitx`，断言错误列出 `m.livekit`）。共 11 条全绿。
+- `rtc_transports.rs`：新增 `i4_transport_type_is_verbatim`，同时断言 `m.livekit` 与 `livekit` **都不得被改写**。
+  共 8 条全绿。
+
+**验证**
+
+```text
+SQLX_OFFLINE=true cargo check -p synapse-common -p synapse-web --all-features   → OK
+cargo nextest run -p synapse-common --lib -E 'test(/matrix_rtc/)'              → 11 passed
+cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'            → 8 passed
+```
+
+**变异自证**：把 `:76` 的 `t.transport_type` 改回字面量 `"livekit"` 后，`i4_transport_type_is_verbatim` 变红，
+失败信息为 `left: String("livekit") / right: "m.livekit"`（断言文案「稳定值不得被改写」）；恢复后转绿。
+即该用例确实锁住了「改写 type」这一具体退化，而不是只锁住「数组非空」。
+
+**未纳入本次改动（保持边界）**
+
+1. `livekit_service_url` 的**下发**（本节「建议优化」第 2 条的后半句）不在 P1：它要求响应条目携带该键，
+   与 §1.5 / P2 的「原样下发」一并做，否则会引入对外载荷的一次中间形态。
+2. unstable 路径的返回键名（`transports` vs `rtc_transports`）属 §5.2.7.4 / P2，需产品确认后改。
+3. 「启动时 warn 一次提示迁移」未实现：`validate()` 是不依赖日志的纯函数，为此引入 `tracing` 依赖
+   或把告警塞进 `validate` 都会污染该层；弃用告警不影响功能正确性，登记为可选后续项。
+
+**兼容性**：既有 `type: livekit` 配置无需迁移，行为与修复前一致；新增能力仅为「接受并原样下发 `m.livekit`」。
+
+---
+
+### 1.4 RTC-AS-01 · AS 代理的 LiveKit 端点被内置静态路由遮蔽
+
+**优先级：P2（迁移即失效，且症状误导）**
+
+#### 上游依据（源码取证）
+
+- `synapse/config/matrixrtc.py`：`livekit_proxied_to_appservice` 为真 ⇔
+  `experimental_features.msc4512_enabled` 且存在 `proxy_prefix` 命中 `rtc/livekit` 的 AS。
+- `synapse/rest/client/matrixrtc.py`：为真时**默认 servlet 根本不注册**（AS 接管）；
+  `docs/upgrade.md` v1.167.0 段：*"If an application service is proxying the LiveKit endpoints,
+  then the stable ones are served by the application service instead of Synapse"*。
+
+#### 本地现状
+
+- MSC4512 是 **router fallback**（`synapse-web/src/routes/assembly.rs:320`），
+  代码注释自己写明：*"a path under a registered application service `proxy_prefix` is not a static route,
+  so it can only be resolved after every real route has been tried"*。
+- 但 `/rtc/transports`（`assembly.rs:219`/`:226`）与 `/rtc/livekit/get_token`（`:229`/`:237`）
+  都是**静态路由**，先于 fallback 命中。
+
+#### 差距影响
+
+AS 只要声明了 `rtc/livekit` 的 `proxy_prefix`，其实现就**永远收不到请求**：请求被内置 handler 接管，
+结果是 400（本机无 SFU）或本机签发的 token。**排障时极易误判成 AS 配置写错**——因为日志里看不到任何
+转发尝试。与上游「AS 优先」的语义正好相反。
+
+#### 建议优化
+
+推荐 **(a)**：在 fallback 之前加一层 prefix 探针中间件 —— 命中某个 AS 的 `proxy_prefix` 时直接交给
+`msc4512_proxy`，不再落到静态路由；代价小，行为与上游等价。
+**(b)** 备选：启动时按 AS 配置**裁剪**这两条内置路由（更贴合上游「不注册」），但要改 route ledger /
+快照 / `docs/openapi/route-table.json`，成本高且会让「路由表随配置变化」，不利于契约稳定。
+
+#### 验证方式
+
+- 单测：注册一个 `proxy_prefix = rtc/livekit` 的 AS，断言 `POST /_matrix/client/v1/rtc/livekit/get_token`
+  打到 stub AS（而不是内置 handler）。
+- 变异自证：去掉探针中间件，该测试必须变红（会拿到内置 400）。
+
+#### 风险注意事项
+
+- 探针只看 `proxy_prefix` 前缀匹配，**不要**顺手把认证提前做两遍（AS 转发仍需带上 `access_token` 上下文，
+  与现有 `msc4512_proxy` 的鉴权路径保持一致）。
+- 若同时实现 §1.5（信封键改动），注意 AS 返回体的键名由 AS 决定，本仓不应重写。
+
+---
+
+### 1.5 RTC-DISCOVERY-01 · `/rtc/transports` 未按上游口径返回
+
+**优先级：P3（载荷层面不一致，老客户端会静默丢字段）**
+
+#### 上游依据（源码取证）
+
+`synapse/rest/client/matrixrtc.py`：
+
+| 端点 | 上游行为 |
+|---|---|
+| `GET /_matrix/client/v1/rtc/transports` | 返回 `{"transports": <配置条目逐字>}` —— 不裁剪、不改写，`livekit_service_url` 也在内 |
+| `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports` | 返回 **`{"rtc_transports": [...]}`**（空时为 `{}`），且**仅**在 `experimental_features.msc4143_enabled` 为真时注册 |
+| 两者 | 均 `allow_guest=True` |
+
+#### 本地现状
+
+- `synapse-web/src/routes/handlers/rtc_transports.rs:107`：两条路径共用同一 handler，恒发
+  `{"transports": ...}`；`:64` 只发 `type` + `url` 两个字段。
+- `assembly.rs:219`：unstable 路径**无条件注册**（无 `msc4143_enabled` 开关）。
+
+#### 差距影响
+
+1. 只认 `livekit_service_url` 的老客户端拿不到地址（上游会给）。
+2. 按上游 unstable 契约读 `rtc_transports` 的客户端拿到空 ⇒ 视作「无 transport」。
+3. 本仓把实验端点常开；上游可用开关关闭，属可观测的攻击面差异（虽小）。
+
+#### 建议优化
+
+1. stable：返回配置条目**逐字**（保留 `livekit_service_url`、`m.livekit` 等全部字段）。
+2. unstable：按上游用 `rtc_transports` 键（不要给两条路径塞同一个信封键）。
+3. unstable 路由挂到 `experimental_features.msc4143_enabled` 开关下；本仓作为稳定能力卖点时，
+   至少要在 `ROUTE_CONTRACT.md` 写明「本仓常开」是**有意差异**。
+4. MSC4403 ICE server 条目属**本地扩展**（上游 `matrix_rtc` 不下发 ICE），继续只走 `transports` 数组，
+   并在文档里标注为扩展，避免被误当成上游契约。
+
+#### 验证方式
+
+```bash
+cargo nextest run -p synapse-web --lib -E 'test(/rtc_transports/)'
+```
+
+新增两条断言：stable 键为 `transports` 且含 `livekit_service_url`；unstable 键为 `rtc_transports`。
+
+#### 风险注意事项
+
+- 改键名会影响已按本仓当前实现写死的调用方与 `docs/openapi/route-table.json`；本仓尚未对外承诺该契约，
+  成本主要在快照更新。
+- **不要**为兼容而在 unstable 里同时发两个键 —— 那会把上游契约和本地扩展混在一起，后续无法判断谁在读哪个。
 
 ---
 
@@ -377,11 +613,11 @@ B 接受加入
 |---|---|---|
 | **#20382** server ACL 缓存内存 | 为非 glob 的 `*` / `*suffix` 条目**预编译正则**，缓存吃内存 | `synapse-federation/src/server_acl.rs:115` 用**手写字节级 `glob_match`**，无正则对象 |
 | **#20545** 联邦 Authorization 签名体 | 签名体与实际发送体可能不一致 | `synapse-federation/src/client.rs:440` 用 `canonical_federation_request_bytes` 对**同一份 body** 签名 |
-| **#20560** 联邦端口校验 | 端口需 1–5 位 ASCII 数字 ≤ 65535 | `client/requests.rs:20-25` 走 `parse_host_port` + `validate_federation_destination`，后者用 `ALLOWED_FEDERATION_PORTS`（443/8448）白名单；`port=0` 被白名单拒绝。有离线测试 `resolve_server_rejects_non_federation_port_without_network`（`client/tests.rs:720`） |
+| **#20560** 联邦端口校验 | 端口需 1–5 位 ASCII 数字 ≤ 65535 | `client/requests.rs:20-25` 走 `parse_host_port` + `validate_federation_destination`，后者用 `ALLOWED_FEDERATION_PORTS`（443/8448）白名单；`port=0` 被白名单拒绝。有离线测试 `resolve_server_rejects_non_federation_port_without_network`（`client/tests.rs:720`）。**注意本仓比上游更严**：上游只要求端口是 1–5 位数字且 ≤65535（几乎所有合法端口都放行），本仓只放行 443/8448，因此 `example.com:1234` 这类经 `.well-known` 委派到自定义端口的合法联邦目标会被拒——属**有意收紧还是过度收紧，需产品确认** |
 | **#20477** notary 缺 `minimum_valid_until_ts` 被拒 | Pydantic v2 迁移引入的回归 | `synapse-web/src/routes/federation/keys.rs:104-130` 用 `Value` 宽松解析，该字段**非必填** |
 | **#20426** SQLite < 3.40 弃用 | 启动时实校验版本 | 本地**不依赖 SQLite**（`Cargo.toml` 中 sqlite 相关依赖数 = 0，Postgres only） |
 | **#20548** `Retry-After` 暴露给跨域 | 被限流时浏览器读不到 | `synapse-web/src/middleware/cors.rs` 的 `Access-Control-Expose-Headers` **已含** `retry-after`，且有守卫测试 `exposed_headers_cover_every_header_the_server_writes` |
-| **#20556** `state_groups_state` 可空 event_id | 为未来版本预留写空值 | 本地表结构独立（无该列的可空需求） |
+| **#20556** `state_groups_state` 可空 event_id | 为未来版本预留写空值 | 本地**无 `state_groups_state` 表**（全局搜索零命中），不存在该可空列 |
 
 ---
 
@@ -394,7 +630,8 @@ B 接受加入
 | **#20429** 媒体下载失败留空文件 | 本地 `media_service` 有独立实现 | 建议单独核查（不属本文范围） |
 | **#20495** PG18 `device_lists_changes_in_room` 统计 | 本地表名为 `device_lists_changes`（无 `_in_room` 变体） | 若未来升 PG18 需评估统计抖动 |
 | **#20558** 禁止本地用户开 E2EE | 本地无该配置项 | 上游标注为 undocumented option；本地按需 |
-| **#20508/#20513/#20576** Rust 侧改进 | 本地本就是纯 Rust，无 PyO3 边界 | 不适用 |
+| **#20508/#20576** Rust 侧改进 | 本地本就是纯 Rust，无 PyO3 边界 | 不适用 |
+| **#20513** 降低跑单测的内存占用 | 上游 Python 测试基建项，与运行时无关 | 不适用 |
 | **#19997/#19998** Rust 数据库池基础 | 本地用 `sqlx::PgPool` | 不适用 |
 
 ---
@@ -432,7 +669,7 @@ B 接受加入
 | 触发主体 | **每用户 × 每房间**的设置行（`burn_after_read_settings`：`user_id`/`room_id`/`is_enabled`/`burn_after_ms`） |
 | 过期粒度 | **每用户视角**——`burn_after_read_pending` 按 `(user_id, room_id, event_id)` 记账（`:2352`） |
 | 生效方式 | 写入 pending 行 → 后台任务到期 → **删除/redact** |
-| 传输形态 | **vendor 前缀**：`/_matrix/vendor/v1/rooms/{room_id}/burn[/pending|/track|/{event_id}]`（6 条，`derived_route_table_always.inc.rs:2919-2959`） |
+| 传输形态 | **vendor 前缀**：`/_matrix/vendor/v1/rooms/{room_id}/burn[/pending\|/track\|/{event_id}]`（6 条，`derived_route_table_always.inc.rs:2919-2959`） |
 | 特性开关 | Cargo feature `burn-after-read` |
 
 **MSC2228 的语义**（上游实现的那套）：
@@ -667,12 +904,13 @@ voip 未启用 → rtc/transports 返回 { "transports": [] }
    当前的单一 `voip` 依赖必须解除 —— **具体改法与不变式见 [§5.2.7.0](#5270-展开解耦的具体做法已核实代码现状)**。
 2. **`voip` 段允许为空**：`turn_uris` / `turn_shared_secret` 缺失时 `voip` 视为「不提供 ICE server」，
    而不是让整个 `rtc/transports` 返回空数组。
-3. **`matrix_rtc.transports` 是独立配置键**（对齐上游），`type` 字段的合法值是 `livekit`
-   （**不是** `m.livekit`），SFU 地址字段优先用 `url`（上游自从 1.161 起 `livekit_service_url` 已弃用，
-   但为兼容旧客户端可两者都给）。
-4. **MSC4143 稳定性开关**：上游需 `experimental_features.msc4143_enabled: true` 才下发 `matrix_rtc`。
-   本仓已稳定提供 `rtc/transports`（无需 feature flag），因此**不需要**引入该开关；
-   但若为了与上游配置面兼容而保留同名键，须明确它在本仓是无操作（避免运维误以为需要开）。
+3. **`matrix_rtc.transports` 是独立配置键**（对齐上游），`type` 的**稳定值**是 `m.livekit`
+   （必填 `url`）；`livekit` 是上游 v1.165 起**弃用**的旧值，本仓仍需接受（**§1.3**）。
+   SFU 地址字段优先用 `url`；`livekit_service_url` 自 1.161 起弃用，**仅供 `type: livekit` 作回退**。
+4. **MSC4143 稳定性开关**：上游的 `experimental_features.msc4143_enabled` **只门控 unstable 路由**
+   （`/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`，源码取证 `synapse/rest/client/matrixrtc.py`），
+   稳定端点和 `matrix_rtc` 配置段都不受它控制。本仓两条路径都常开、也没有该开关，
+   属**有意差异**（§1.5），需在 `ROUTE_CONTRACT.md` 写明。
 
 ##### 配置示例（对齐本仓，非照抄上游）
 
@@ -726,14 +964,25 @@ rtc:
 
 #### 5.2.1 规范要点（已取证）
 
-**端点**（4 条）：
+**端点**（上游共 **6 条**；源码取证：`synapse/rest/client/matrixrtc.py` 的 `_get_token_route` /
+`_delegate_delayed_leave_route` + `synapse/federation/transport/server/federation.py`）：
 
 | 端点 | 方法 | 认证 |
 |---|---|---|
-| `/_matrix/client/v1/rtc/livekit/get_token` | POST | 用户 token（guest / call guest 允许） |
+| `/_matrix/client/v1/rtc/livekit/get_token` | POST | 用户 token（`allow_guest=True`） |
 | `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | 同上 |
+| `/_matrix/client/v1/rtc/livekit/delegate_delayed_leave` | POST | 同上 |
+| `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` | POST | 同上 |
 | `/_matrix/federation/v1/rtc/livekit/get_token` | POST | ServerSignatures |
 | `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` | POST | ServerSignatures |
+
+> **更正（此前本文写「4 条」并称 `delegate_delayed_leave` 上游也未做）**：上游**有**这两条
+> `delegate_delayed_leave`，只是默认实现**恒返回 400 `M_INVALID_PARAM`**（理由同联邦端点：本机没有 SFU，
+> 无「同 SFU 内延迟离开」可代理）。因此本仓若只做 4 条，客户端会拿到 **404 `M_UNRECOGNIZED`**，
+> 而按上游会拿到 **400** —— 客户端对这两种错误的处理不同（后者被当作「服务器不支持延迟离开」）。
+>
+> 同理，上游的**联邦** `get_token` 默认实现里**没有**成员校验/ACL 校验，只有一句
+> `raise no_local_sfu_error()`（400 `M_INVALID_PARAM`，`errcode` 文案见 §5.2.7.4）。
 
 **客户端请求体**（ruma `client_api::rtc::livekit::get_token::Request` 已定型，可直接对齐）：
 
@@ -767,14 +1016,19 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 #### 5.2.2 本地现状与差距
 
-| 项 | 本地 |
-|---|---|
-| MSC4143 `/_matrix/client/v1/rtc/transports` | ✅ 已有 |
-| MSC4143 unstable `org.matrix.msc4143/rtc/transports` | ✅ 已有 |
-| MSC4195 `get_token`（client 2 条 + federation 2 条） | ❌ **无** |
-| `matrix_rtc.transports` 配置段 | ❌ **无** |
-| JWT（HS256）签发能力 | ❌ 需新增（检查现有 `jsonwebtoken`/`ring` 依赖） |
-| `org.matrix.msc4195.stable` 宣告 | ❌ **无** |
+| 项 | 实施前 | 现在（源码取证） |
+|---|---|---|
+| MSC4143 `/_matrix/client/v1/rtc/transports` | ✅ 已有 | ✅ `assembly.rs:226` |
+| MSC4143 unstable `org.matrix.msc4143/rtc/transports` | ✅ 已有 | ✅ `assembly.rs:219`（**无条件注册**，上游有 `msc4143_enabled` 门控，见 §1.5） |
+| MSC4195 client `get_token` ×2 | ❌ **无** | ✅ `assembly.rs:229`/`:237` |
+| MSC4195 `delegate_delayed_leave` ×2 | ❌ **无** | ❌ **仍无**（上游有，恒 400） |
+| MSC4195 federation `get_token` ×1 | ❌ **无** | ❌ **仍无**（上游有，恒 400） |
+| 跨服务器转发（`server_name` ≠ 本机） | ❌ **无** | ❌ 返回 400 并说明（上游会转发，见 §5.2.7.4） |
+| `matrix_rtc.transports` 配置段 | ❌ **无** | ✅ 但**拒收 `m.livekit`**（§1.3） |
+| JWT（HS256）签发能力 | ❌ 需新增 | ✅ `synapse_common::livekit_jwt` |
+| `org.matrix.msc4195.stable` 宣告 | ❌ **无** | ✅ 双重门禁（与上游口径不同，见 §5.2.7.1） |
+
+> 按 2026-12-12 实施后的真实状态重写；§5.2.0 的「现状」是**实施前快照**，只作设计背景保留，勿再当现状引用。
 
 #### 5.2.3 配置设计
 
@@ -786,12 +1040,16 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | 键 | 说明 |
 |---|---|
 | `matrix_rtc.transports` | **列表**。上游自 1.161 起用此名（早期文档里的 `rtc_foci` 是 `.well-known` 侧的键名，不是配置键） |
-| `transports[].type` | 合法值 `livekit`（**不是** `m.livekit`） |
-| `transports[].url` | SFU 的 WebSocket URL，如 `wss://livekit.example.com` |
-| `transports[].livekit_service_url` | 上游已弃用（1.161 起），但旧客户端仍读；**建议两者同时给出** |
-| `matrix_rtc.advertise_msc4195_stable` | bool，默认 `false` |
+| `transports[].type` | **`m.livekit`（稳定，v1.165 起）**；`livekit` 已弃用但仍须接受（见 §1.3）。上游**不枚举**该字段，原样下发 |
+| `transports[].url` | SFU 的 WebSocket URL，如 `wss://livekit.example.com`。`m.livekit` **必填** |
+| `transports[].livekit_service_url` | 上游已弃用（1.161 起）；**仅 `type: livekit` 可作 `url` 的回退**，`m.livekit` 不接受 |
+| `matrix_rtc.advertise_msc4195_stable` | bool，默认 `false`。**仅在本机不自带端点（即 AS 代理）时才有意义** —— 上游内置端点模式下**恒宣告**该 feature flag |
 
-**校验规则**（启动时 fail-closed）：
+**校验规则**：
+
+> 上游只校验「`url` 是否存在」（**源码取证**：`synapse/config/matrixrtc.py` —— 上游从不自己签 token，
+> 所以不关心 key/secret）。下列第 1–4 条是**本仓扩展**（因为本仓要签发），实现时务必在代码注释里
+> 标注为本地约束，不要写成「上游要求」。
 
 - `livekit_api_key` / `livekit_api_secret` **必须成对**出现
 - 带 key 的 transport **必须**有 `url`（否则无法推出 token 的 `iss`）
@@ -802,25 +1060,45 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 
 #### 5.2.4 端点行为
 
-**客户端 `get_token`**：
+**客户端 `get_token`**（源码取证：`synapse/handlers/matrixrtc_livekit.py:119-225`）：
 
-1. 用户必须是 `room_id` 成员，否则 **403**
-2. 若 `server_name` 为空或等于本机：
-   - `url` 必须是**已配置的 focus**，否则 **400 `M_INVALID_PARAM`**
-   - 通过 LiveKit `RoomService/CreateRoom`（Twirp over HTTP）确保房间存在（**记住 1 分钟，避免同一通话的每个成员都建一次**）
-   - 签发 JWT，返回 `{ "jwt": ... }`
-3. 若 `server_name` 是别的服务器：
-   - 该服务器必须在房间里，否则 403
-   - 走**联邦**转发（先 stable，404/405 或 `M_UNRECOGNIZED` 再 unstable）
-   - 转发时**加 `user_id`、去掉 `server_name`**
+判定顺序（**上游真实顺序**）：
 
-**联邦 `get_token`**（防御要点，缺一不可）：
+1. `server_name` 缺省或等于本机 ⇒ **立即 400**（`no_local_sfu_error()`，**先于**成员校验）；
+2. `server_name` 语法非法 ⇒ 400 `M_INVALID_PARAM`；
+3. 请求者未 join ⇒ 403；4. 目标服务器不在房间 ⇒ 403；
+5. 转发：body 写入 `user_id`、**去掉 `server_name`**、超时 30s；
+6. 错误中继：目的端 `403 M_FORBIDDEN` ⇒ 本机 403；`400 M_INVALID_PARAM` ⇒ 本机 400
+   （文案 *"The destination homeserver rejected the specified `url`"*）；**其余一律 502**；
+   响应缺 `jwt` 字符串 ⇒ 502；
+7. 回退：**仅** `is_unknown_endpoint`（404 / `M_UNRECOGNIZED`）时改打 unstable，
+   并把 `slot_id` 从 `m.call#room` 映射回 unstable 的 `m.call#ROOM`（`M_CALL_ROOM_SLOT_ID*`，
+   上游 issue #20580 跟踪）。
 
-- 本机必须在房间内
-- `user_id` 必须**属于 origin 服务器** 且**已 join**
-- 房间的 **server ACL 必须允许 origin**
-- `url` 必须是本机配置的 SFU
-- **每个 origin 限流 5 次/秒，burst 20**
+本机 SFU 分支（上游**没有**，本仓自有）：`url` 必须匹配已配置且能签发的 focus，否则 400；
+随后 `RoomService/CreateRoom`（Twirp，结果缓存 1 分钟）→ 签 JWT → `{ "jwt": ... }`。
+
+> **本仓现状差异（可接受但需记录）**：本仓先判成员（403）再判 `server_name`（400），
+> 因此 `{server_name: null}` + 非成员 会得到 **403**（上游 400）。写测试时按**本仓**期望断言，
+> 并在 `ROUTE_CONTRACT.md` 注明顺序差异；若要完全对齐，把 `server_name` 判定提到成员校验之前即可。
+> 远程分支本仓未实现（返回 400 并说明），属 §5.2.7.4 范围。
+
+**联邦 `get_token`**（源码取证：`synapse/federation/transport/server/federation.py`）：
+
+上游**默认实现只有一句** `raise no_local_sfu_error()` —— 即：
+
+- **恒返回 400 `M_INVALID_PARAM`**：*"This server does not have a LiveKit SFU, or the requested `url` does not match one of its SFUs."*
+- **没有** ACL 校验、**没有**成员校验、**没有** `user_id` 归属校验、也**不**校验 `url` 是否已配置。
+
+> **更正**：此前本文把「本机在房间 / `user_id` 属 origin 且已 join / ACL 允许 origin / `url` 必须匹配」
+> 写成「联邦 get_token 的防御要点，缺一不可（上游要求）」。这四条在**上游默认实现里根本不存在** ——
+> 它们只在「本机持有 SFU 并真的签发 token」时才成为必要条件（那时是 MSC4195 对签发方的要求，
+> 不是上游 Synapse 的实现）。本仓默认无 SFU，照抄空壳即可；**实现时唯一要对齐的是错误码与文案**。
+
+**限流**：上游联邦 servlet 走 `BaseFederationServlet` 的**通用联邦限流**（`RATELIMIT = True`），
+并没有为 `get_token` 单独定义配额。此前本文的「每个 origin 5 次/秒，burst 20」**无出处，已删除**。
+本仓应复用既有联邦限流器；若确需具体数值，须在实现处写明基线来源（例如沿用本仓 `federation` 分类的现有配额），
+不要凭空给数。
 
 #### 5.2.5 涉及模块
 
@@ -829,14 +1107,15 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | `synapse-common/src/config/matrix_rtc.rs`（新） | `MatrixRtcConfig` + `RtcFocus` + 校验 |
 | `synapse-services/src/rtc/livekit.rs`（新） | JWT 签发、room/identity 派生、CreateRoom |
 | `synapse-services/src/rtc/mod.rs`（新） | 服务装配 |
-| `synapse-web/src/routes/handlers/rtc_livekit.rs`（新） | 4 个 handler |
+| `synapse-web/src/routes/handlers/rtc_livekit.rs`（新） | 6 条路由共用 3 个 handler：client `get_token`、client `delegate_delayed_leave`、federation `get_token` |
 | `synapse-web/src/routes/assembly.rs` | 路由注册 |
 | `synapse-federation/src/client/endpoints.rs` | 联邦转发方法 |
 | **路由契约链（7 处）** | 见 §5.2.6 |
 
 #### 5.2.6 路由契约链（**本项最耗时**）
 
-新增 4 条路由字面量 ⇒ 必须同步：
+本项共 **7 条**路由字面量（client 6 条 + 联邦 1 条）。client `get_token` ×2 已于 5.2.7.3 落地，
+余下 client `delegate_delayed_leave` ×2 + federation `get_token` ×1 ⇒ 每加一条都必须同步：
 
 ```
 1. routes/** 的 #[route] 注解（两处：client + federation）
@@ -855,10 +1134,11 @@ video = { room, roomJoin: true, canPublish: true, canSubscribe: true,
 | 子步 | 内容 | 可验证点 |
 |---|---|---|
 | **5.2.7.0** ✅ | **解除 `rtc/transports` 对 `voip` 的单源依赖**（多源组装） | **已完成**（2026-12-12）：7 个单测 + 变异自证 |
-| **5.2.7.1** ✅ | 配置结构 + 校验 + `.well-known`/`versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言 |
+| **5.2.7.1** ✅ | 配置结构 + 校验 + `/versions` 宣告（默认 false） | **已完成**（2026-12-12）：双重门禁 + 4 组合断言。**上游只在 `/versions` 宣告**（`config/matrixrtc.py:65-67`、`:124-126` 明写 "advertise ... in `/versions`"），well-known 侧无对应键，故本仓不注册 well-known 是正确的 |
 | **5.2.7.2** ✅ | JWT 签发核心（room/identity 派生 + claims）| **已完成**（2026-12-12）：2 组规范向量逐字节通过 + 注入测试 |
 | **5.2.7.3** ✅ | 客户端 2 条端点 + CreateRoom | **已完成**（2026-12-12）：2 条路由 + 契约链全量同步 + 补齐先前遗漏的集成测试编译 |
-| **5.2.7.4** | 联邦 2 条端点 + 4 项防御 + 限流 | 联邦测试：origin 归属/ACL/join 各一条 |
+| **5.2.7.4** | 余下 **3 条**端点：client `delegate_delayed_leave` ×2 + federation `get_token` ×1，**全部恒 400**（与上游默认实现逐字对齐，见 §5.2.4） | 3 条路由的 400 断言 + 契约链同步；**不需要** ACL/成员防御用例（上游默认也没有） |
+| **5.2.7.4b** | 跨服务器转发（`server_name` ≠ 本机） | 三条：目的端不可达 ⇒ 502、目的端 403 ⇒ 403、目的端 400 ⇒ 400；unstable 回退 + `slot_id` 映射 |
 
 > 强烈建议按此顺序，每步单独提交。
 >
@@ -938,7 +1218,7 @@ voip:
 
 | 文件 | 改动 |
 |---|---|
-| `synapse-common/src/config/matrix_rtc.rs` | **新增**。`MatrixRtcConfig` + `RtcTransport` + `validate()`（拒绝 `m.livekit`、缺 url、半配置凭据、签发 url 重复） |
+| `synapse-common/src/config/matrix_rtc.rs` | **新增**。`MatrixRtcConfig` + `RtcTransport` + `validate()`（**需修**：当前拒收 `m.livekit`，见 §1.3；其余校验为本地扩展） |
 | `synapse-common/src/config/mod.rs` | 声明 `mod matrix_rtc`、`pub use`、`Config.matrix_rtc` 字段 |
 | `synapse-common/src/config/loader.rs` | `matrix_rtc` 字符串字段**无条件**插值（不跟随 `is_enabled`，理由见代码注释） |
 | `synapse-common/src/config/validation.rs` | `Config::validate` 末尾接入 `self.matrix_rtc.validate()?` |
@@ -994,7 +1274,6 @@ python3 scripts/ci/check_doc_metrics.py                  # OK
 - `matrix_rtc.transports` 目前只做**下发**（`rtc/transports`），不签发 token —— 属 5.2.7.2+。
   在此之前配置 `livekit_api_key/secret` 不会产生效果，已在 yaml 注释里写明。
 
-
 ##### 5.2.7.1 实施记录（2026-12-12，同一分支）
 
 **已完成。** 把 `org.matrix.msc4195.stable` 接到 `/_matrix/client/versions` 的 `unstable_features`。
@@ -1018,6 +1297,14 @@ config.matrix_rtc.advertise_msc4195_stable          // 运维显式开启（默�
 
 由于端点尚未实现，**即使把配置写成 `true` 也不会宣告** —— 刻意的 fail-closed。
 第二条门禁在 5.2.7.3 落地端点后自然生效（**代码未改**，仅探针从「只认 stable」改成「stable 或 unstable 任一」，见 5.2.7.3 的实施记录）。
+
+> **与上游口径的差异（有意保留，勿当 bug 修）**：上游的 `advertise_msc4195_stable` 只在
+> **AS 代理**场景下起作用；一旦 Synapse 自己提供端点（本仓即此形态），它**恒宣告**该 flag，
+> 不看配置（源码取证：`synapse/config/matrixrtc.py`，`should_advertise = not livekit_proxied_to_appservice，
+> 或被 config 覆盖`）。本仓要求运维显式 `advertise_msc4195_stable: true`，因此**默认不宣告**。
+> 后果：Element Call 默认走 unstable 路径（本仓也提供），功能不受影响，只是不体现「已稳定」。
+> 若要与之对齐，把默认值改为「有端点即 true」，但这与上文的 fail-closed 守卫冲突（空路由面不得为 true），
+> 需先确认探针守卫的语义 —— 属**产品决策**，不要顺手改。
 
 | 文件 | 改动 |
 |---|---|
@@ -1146,10 +1433,14 @@ cargo test -p synapse-common --lib --all-features               # 1069 passed, 1
 本子步**只做纯计算**，不含端点。以下仍属后续：
 
 - `5.2.7.3` 客户端 2 条端点 + LiveKit `RoomService/CreateRoom`
-- `5.2.7.4` 联邦 2 条端点 + 4 项防御 + 限流
+- `5.2.7.4` 余下 3 条端点（client `delegate_delayed_leave` ×2 + federation `get_token` ×1，全部恒 400）+ `5.2.7.4b` 跨服务器转发
 
-因此 `sign_livekit_jwt` 目前**没有生产调用方**（dead code 风险由 `pub` 导出避免）。
-`advertise_msc4195_stable` 的双重门禁第二个条件（端点存在）仍是 `false`，宣告逻辑不变。
+因此 `sign_livekit_jwt` 当时**没有生产调用方**（dead code 风险由 `pub` 导出避免）。
+`advertise_msc4195_stable` 的双重门禁第二个条件（端点存在）当时仍是 `false`，宣告逻辑不变。
+
+> **2026-12-12 后记**：`5.2.7.3` 落地后上述两条**都已改变** —— `sign_livekit_jwt` 的生产调用方在
+> `handlers/rtc_livekit.rs:97`，双重门禁的第二个条件已能被真实路由点亮
+> （`capability_governance/capabilities.rs:76-85`）。本节其余内容保留为当时的实施快照。
 
 ##### 5.2.7.5 附带修复：`admin_totp` 缺启动期密钥校验（既有缺陷）
 
@@ -1248,7 +1539,7 @@ cargo check --lib --all-features                                   # 通过
 
 1. **必须是房间成员** → 否则 403（复用 `ensure_room_view_access`，与其他房间读接口同口径）
 2. `server_name` 缺省/等于本机 ⇒ 本机 SFU；**带别的 server_name ⇒ 400 并明确说未实现**
-   （联邦转发属 5.2.7.4。若静默当成本机处理，会用本机 key 签一个指向别人 SFU 的 token，必然被拒）
+   （联邦转发属 5.2.7.4b。若静默当成本机处理，会用本机 key 签一个指向别人 SFU 的 token，必然被拒）
 3. `url` 必须是**已配置且能签发 token** 的 focus → 否则 400 `M_INVALID_PARAM`
 4. 派生 `livekit_room_name(room_id, slot_id)` 与 `livekit_participant_identity(sender, member_id)`
 5. 预建房间（token 里 `roomCreate` 恒 `false`）
@@ -1325,11 +1616,12 @@ python3 scripts/contract/route_metrics.py --check                       # OK
 
 ###### 仍未做
 
-- **5.2.7.4 联邦 2 条端点**（`/_matrix/federation/{v1,unstable}/rtc/livekit/get_token`），
-  含 4 项防御（本机在房间 / `user_id` 属 origin 且已 join / 房间 ACL 允许 origin /
-  `url` 是本机 SFU）与每 origin 5 rps 限流。
-- client 端跨服务器的转发（当前明确返回 400 而非静默降级）。
-- 成员离开时从 SFU 移除（SHOULD，需 webhook）与 `delegate_delayed_leave`。
+- **5.2.7.4 余下 3 条端点**：client `delegate_delayed_leave` ×2 + federation `get_token` ×1。
+  按上游默认实现**全部恒 400 `M_INVALID_PARAM`**（`no_local_sfu_error()` 同一文案），
+  **不**需要 ACL/成员/`user_id` 归属/`url` 匹配这些校验 —— 上游默认实现里没有它们（见 §5.2.4 的更正）。
+  限流复用既有联邦限流器，不自定配额。
+- **5.2.7.4b** client 端跨服务器转发（当前明确返回 400 而非静默降级）。
+- 成员离开时从 SFU 移除（SHOULD，需 webhook）。
 
 #### 5.2.8 验证方式
 
@@ -1365,14 +1657,15 @@ bash scripts/contract/check_route_contract.sh
 
 - **新增依赖**：HS256 JWT 需 `jsonwebtoken` 或 `ring`/`hmac`+`sha2`。本仓已有 `sha2`（0.10 + 0.11 双版本，见 INF-07），选依赖时**避免再引入第三个版本**。
 - **CreateRoom 缓存**是必需品，不是优化——否则 N 人通话会发 N 次 `CreateRoom`。
-- **未实现的两项 SHOULD**（上游同类实现也未做）：成员离开时从 SFU 移除（需 webhook）、`delegate_delayed_leave`。**建议在文档中显式登记为已知缺口**，不要静默。
+- **`delegate_delayed_leave` 不是 SHOULD，是端点**：上游有 2 条（stable + unstable）且恒返 400。
+  本仓缺它会让客户端拿到 404 而非 400（§5.2.1）。真正的 SHOULD 只剩「成员离开时从 SFU 移除」（需 webhook）。
 - 联邦转发需注意：本地 `stream_writers` 的 `events` 与 `device_lists` 必须同实例的约束与本项无关，但 RTC 相关 EDU 若涉及 device_lists 需遵守。
-- **`voip` 与 `matrix_rtc` 的配置解耦是本项的前置风险**：解除前，运维按上游文档删 coturn 会导致
-  `rtc/transports` 整体返回空。必须在文档与部署指南里同时说明「本仓的解耦尚未完成前不要删 `voip`」。
+- **`voip` 与 `matrix_rtc` 的配置解耦**已于 5.2.7.0 完成（多源组装，7 个单测 + 变异自证）；
+  在此之前「按上游文档删 coturn ⇒ `rtc/transports` 整体为空」的陷阱已消除。
 - **coturn 与 LiveKit 内建 TURN 的 relay 端口必须错开**（如 coturn `49152-49200`、LiveKit `52200-52299`）。
   重叠时后者绑定失败或部分端口静默不可用，表现为「部分用户能连、部分不能」，极难排查。
-- **不要再自创 `type: m.livekit`**：上游合法值是 `livekit`。写错会导致客户端忽略该 transport，
-  且服务端无报错（只是下发了一个不被识别的条目）。
+- **`type` 必须写 `m.livekit`（稳定），不要写 `livekit`**：后者是上游 v1.165 起的弃用值。
+  本仓现状恰好相反（拒收 `m.livekit`、只发 `livekit`），见 §1.3 —— 这是要修的缺陷，不是约定。
 
 ---
 
@@ -1687,10 +1980,10 @@ bash scripts/contract/check_route_contract.sh
 | **IMP-02** JWT 依赖 | 引入新 crate 可能与现有 `sha2` 双版本（INF-07）叠加 | **复用现有版本**，不引入第三个 `sha2` 主版本 |
 | **IMP-02** room/identity 派生 | 派生错一个字节 ⇒ 客户端连不上，报「token 无效」，极难定位 | **必须**用 MSC 测试向量做逐字节断言（§5.2.7.2） |
 | **IMP-02** CreateRoom 频率 | 不通话的每个成员都建一次 room | **必须**做 1 分钟缓存（不是优化，是必需） |
-| **IMP-02** `voip` 耦合 | 当前 `rtc/transports` 在 `voip` 未启用时返回空数组；按上游建议删 coturn 会让 Element Call 拿不到 livekit transport | **5.2.7.0 先解耦**（多源组装），并在部署文档标注「解耦前不要删 `voip`」 |
+| **IMP-02** `voip` 耦合 | 当前 `rtc/transports` 在 `voip` 未启用时返回空数组；按上游建议删 coturn 会让 Element Call 拿不到 livekit transport | 已 **5.2.7.0 解耦**（多源组装 + 变异自证），部署文档可直接按上游建议删 coturn |
 | **IMP-02** TURN 端口冲突 | coturn 与 LiveKit 内建 TURN 的 relay 端口重叠 ⇒ 部分用户连不上 | 两个 range **必须错开**（如 `49152-49200` vs `52200-52299`） |
-| **IMP-02** `type` 写错 | 写成 `m.livekit` 会被客户端静默忽略 | 合法值只有 `livekit`；加配置校验拒绝其他值 |
-| **IMP-02** 未实现的 SHOULD | 「离开时从 SFU 移除」与 `delegate_delayed_leave` 不做 | **在文档中显式登记为已知缺口**，不静默 |
+| **IMP-02** `type` 写反 | 本仓拒收 `m.livekit`、只发 `livekit`（已弃用值）⇒ 新客户端静默忽略，通话无 SFU | **§1.3 修正**：接受 `m.livekit` 并原样下发；`livekit` 降为兼容接受 |
+| **IMP-02** 端点数量 | 只做 4 条 ⇒ `delegate_delayed_leave` 返回 404 而非上游的 400 | **§5.2.7.4**：补齐 2 条，恒 400 即可 |
 | **IMP-03** 可见性一致性 | 批量版与单用户版可见性不一致 ⇒ 越权 | 写对照测试：同一 (requester, target) 单查与批查结果必须一致 |
 | **IMP-04** 默认值漂移 | 改 TTL 默认值会破坏现网登录流程 | 所有新配置项**默认值等于当前常量** |
 | **IMP-04** 限流配置位置 | 塞进 `rate_limit.endpoints` 会被 `rate_limit.yaml` 整体替换掉 | 走**独立**配置路径（`rendezvous.rate_limit`） |
@@ -1699,7 +1992,7 @@ bash scripts/contract/check_route_contract.sh
 
 | 门禁 | 触发条件 | 应对 |
 |---|---|---|
-| **路由契约链** | IMP-02（4 条）+ IMP-03（1 条） | 每项单独 commit；改完**提交后**复跑 `check_route_contract.sh` |
+| **路由契约链** | IMP-02（6 条，余 4 条）+ IMP-03（1 条） | 每项单独 commit；改完**提交后**复跑 `check_route_contract.sh` |
 | **契约 gate SKIP** | `ROUTE_CONTRACT.md` 头部日期跨午夜变化 | 把那一行提交掉，否则之后每次提交都 SKIP（链根本没校验） |
 | **admin RBAC** | 新路由若落进 admin 前缀 | 登记 `test-support/admin_rbac_write_allowlist.txt` + 重生成 decision matrix |
 | **SQLx 棘轮** | IMP-01 若用 `sqlx::query()` 而非宏 | 优先用 `query_as!` 等宏；新动态站点必须登记基线 |
@@ -1733,25 +2026,52 @@ bash scripts/contract/check_route_contract.sh
 | #20382 | Internal | ACL 缓存内存优化 | §3 本地已免疫 |
 | #20508 | Internal | Rust `Clock::sleep` | 不适用 |
 | #20512 | Internal | 多 homeserver 同进程缓存重载 | 不适用 |
-| #20531–#20572 | Internal | CI / 打包 / 依赖版本 | 不适用（构建体系不同） |
+| #20531 | Internal | CI 固定 Python 版本 | 不适用（无 Python 构建） |
+| #20532 | Internal | CI 脚本用 VSCode 自动格式化 | 不适用 |
+| #20533 | Internal | Schema Diff CI 假阳性 `pg_attver` | 不适用 |
+| #20539 | Internal | PyO3 Cargo CI 构建 | 不适用 |
+| #20540 | Internal | 校验 signed json 签名的脚本 | 不适用（开发脚手架，本地无对应工具链） |
+| #20545 | Internal | 联邦 `Authorization` 在 Rust 侧按**实发** body 签名 | §3 已免疫（`synapse-federation/src/client.rs:440` 用 `canonical_federation_request_bytes` 签同一份 body） |
+| #20556 | Internal | `state_groups_state` 支持读空 event_id | §3 不适用（本地无该表，全局搜 `state_groups_state` 零命中） |
+| #20557 | Internal | 配置 schema 支持未文档化选项 | **有意差异**：本地 `synapse-common/src/config/mod.rs:136` 用 `deny_unknown_fields`，未知顶层键直接报错 |
+| #20565/#20571/#20572 | Internal | `rust/Cargo.toml` 最低依赖版本修正 + CI 校验 | 不适用（本仓独立 workspace，MSRV 由 `Cargo.toml` 的 `rust-version` 自管） |
+| #20567 | Internal | 联邦客户端的 server name Rust 解析器 | 本地等价实现：`routes/validators.rs:195` `validate_server_name` + `client.rs:314` `parse_host_port` |
+| #20568 | Internal | IP 字面量联邦目的地的 Rust 黑名单 | §3 已免疫（`client.rs:274-307` 拒绝**全部** IP 字面量，比上游更严） |
+| #20576 | Internal | 取消 Rust future 即中止 Rust 任务 | §4 不适用（本地纯 tokio，无 PyO3 边界） |
+| #20579 | Internal | `add_local_messages_from_client_to_device_inbox` 简化 | 不适用 |
 | #20404 | Feature | MSC4388 限流 + 可配 TTL + auth 响应 | **§5-IMP-04（已决策实现）** |
+| #20405 | Feature | `synapse_thread_cpu_seconds_total`（按线程类型报 CPU 时间） | **本地已实现**（`synapse-common/src/thread_cpu_metrics.rs`，模块注释直接引 #20405） |
 | #20332 | Feature | MSC4536 profile query | **§5-IMP-03（已决策实现）** |
-| #20299 | Feature | AS 代理 `/rtc/livekit/*` 允许 guest | 与 §1.2 阶段 2 相关 |
+| #20299 | Feature | AS 代理 `/rtc/transports`、`/rtc/livekit/*` 允许 guest | 与 §1.4 / §1.5 相关：本仓这两条路由 `allow_guest` 语义需与 AS 遮蔽问题一起解决 |
 | #20282 | Bugfix | 联邦媒体 multipart 分块下载 | §4 未取证 |
 | #20429 | Bugfix | 媒体下载失败留空文件 | §4 需单独核查 |
 | #20402 | Bugfix | SIGHUP 后日志中断 | **未取证**（本地 SIGTERM 有 `SIGTERM_QUICK_REFERENCE.md`；SIGHUP 行为未核） |
 | #20435 | Bugfix | 旧 token 的 sync 漏 membership | **未取证** |
-| #20436 | Bugfix | MSC4242 `/get_missing_events` 跨房事件 | **§1.1 差距** |
+| #20436 | Bugfix | MSC4242 `/get_missing_events` 跨房事件 | **§1.1 相邻证据**（上游修的是 MSC4242 state DAG 端点；本仓只有经典 v1 端点，缺口是本仓自写 CTE 漏约束，**不是**此 PR 的残留） |
 | #20476 | Bugfix | 空 `m.invite_permission_config` 抢占 MSC4155 | **未取证** |
 | #20477 | Bugfix | notary 缺 `minimum_valid_until_ts` 被拒 | §3 本地已免疫 |
 | #20487 | Bugfix | `device_lists.changed` 邀请后加入 | **§2.2** |
 | #20499 | Bugfix | `/leave` 等未在房间时 500 | **§2.1** |
 | #20389 | Bugfix | `RemoteHandler` 断连 | 不适用 |
 | #20390 | Bugfix | admin 统计 API 在无统计时 500 | **未取证** |
+| #20245 | Docs | admin API：单用户限流覆盖仅作用于发消息 | 文档项；本地无该 admin 覆盖端点 → 不适用 |
+| #20482 | Docs | MSC4143 transports 端点可跑在 worker 进程上 | 不适用（本仓无 worker 进程模型）；结论与 §1.5 的返回口径相关 |
 | #20491 | Internal | SIGHUP 重建 TLS context | 不适用（TLS 由反代终止） |
 | #20495 | Internal | PG18 `device_lists_changes_in_room` 统计 | §4 |
+| #20475 | Internal | bug 报告模板加 "ESS" | 不适用（仓库流程项） |
+| #20490 | Internal | `experimental_features.server_announcements.room_avatar_path` 当前无效 | 不适用（本地无 `server_announcements` 配置段） |
+| #20505 | Internal | 发布流程去掉无用的 tag 检查 | 不适用 |
+| #20509 | Internal | 每个测试结束跑 homeserver shutdown handler | 不适用（本地无 Python 测试基建） |
+| #20511 | Internal | CI 弃用 `apt-key`（Ubuntu 26.04 已移除） | 不适用 |
+| #20513 | Internal | 降低跑单测的内存占用 | 不适用 |
+| #20522 | Internal | `portdb` CI job 升级 PG 客户端 | 不适用 |
 
-> **「未取证」的 9 项**建议在下一轮对齐中单独核查，本文不把它们写成缺陷，也不把它们算作已对齐。
+> **覆盖率自证**：`v1.167.0rc1` **33 条**（其中 `#19997/#19998`、`#20565/#20571/#20572` 是两处多 PR 合并条目）
+> \+ `v1.166.0rc1` **26 条** = **59 条**，去重后 **62 个 PR 号**，上表逐条覆盖、无遗漏。
+> 两个正式版（`v1.167.0`、`v1.166.0`）原文均写 "No significant changes since ...rc1"，不新增条目。
+>
+> **「未取证」共 6 项**：`#20453`、`#20581`、`#20390`、`#20402`、`#20435`、`#20476`。本文不把它们写成缺陷，
+> 也不把它们算作已对齐；另有 `#20282` 在 §4 标为未取证、`#20429` 标为需单独核查，不计入这 6 项。
 
 ---
 
@@ -1763,3 +2083,54 @@ bash scripts/contract/check_route_contract.sh
 | `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md` | living audit，与本文无重叠（本文是**上游对齐**维度，审计是**内部缺陷**维度） |
 | `docs/audit/INDEX.md` | 若本文结论后续被引用，需在其中登记 |
 | `Tjg/docs/superpowers/reviews/2026-12-04-synapse-rust-remediation-tracker.md` | 134 条内部整改清单，与本文正交 |
+
+---
+
+## 附录 C：上游取证方法与更正记录（2026-12-12 第二轮）
+
+### C.1 取证方法
+
+第一轮的结论只能基于 `CHANGES.md` + `config_documentation.md` 的**文字转述**，遇到「上游到底怎么实现的」
+（例如端点是否存在、默认是否注册、字段是否校验）就只能写「未取证」。第二轮把上游源码整份取下来离线核对：
+
+```bash
+# 1) 浅克隆目标 tag 的完整源码（仅一次，约几十 MB）
+git clone --depth 1 --branch release-v1.167 \
+  https://github.com/element-hq/synapse.git /tmp/synapse-upstream
+
+# 2) 取文档（配置说明与升级说明，含 v1.165 起的弃用声明）
+curl -sSL \
+  https://raw.githubusercontent.com/element-hq/synapse/release-v1.167/docs/usage/configuration/config_documentation.md \
+  -o /tmp/cfg167.md
+```
+
+本轮实际核对的 5 个上游文件：
+
+| 上游文件 | 核对内容 |
+|---|---|
+| `synapse/config/matrixrtc.py` | `MatrixRtcConfig` / `Transports` 的字段校验、`livekit_proxied_to_appservice` 的生效条件、`advertise_msc4195_stable` 的有效值规则 |
+| `synapse/rest/client/matrixrtc.py` | 6 条端点的路由注册（stable `v1` + unstable）、`allow_guest`、返回载荷形状、unstable transports 的注册条件 |
+| `synapse/handlers/matrixrtc_livekit.py` | `get_token` 的转发/错误中继/slot 映射，以及 `delegate_delayed_leave` 的真实实现 |
+| `synapse/federation/transport/server/federation.py` | 联邦 `get_token` servlet 的默认实现与限流开关 |
+| `synapse/storage/databases/main/event_federation.py` | 经典 v1 `get_missing_events` 的房间前置过滤（`:2161-2218`）与 MSC4242 state DAG 查询（`:1261`） |
+
+### C.2 本轮更正的 6 处错误主张
+
+| # | 第一轮（release note 转述）的写法 | 第二轮（源码取证）的结论 | 影响面 |
+|---|---|---|---|
+| 1 | 暗示 `type: m.livekit` 是**笔误**、本仓拒收是对的 | **反了**：`m.livekit` 自 v1.165 起是**稳定**值，`livekit` 才是弃用值；上游 `type` 是 `StrictStr` 不枚举、原样下发 | 升级为缺陷 **§1.3（P2）** |
+| 2 | 「联邦 `get_token` 每 origin 5 次/秒、burst 20」 | **无出处**，上游该 servlet 只有 `RATELIMIT = True`，走通用联邦限流；具体速率由 `rc_federation` 配置决定 | §5.2.4 已改为「复用通用联邦限流」 |
+| 3 | 「`delegate_delayed_leave` 上游尚未实现」 | **上游有这两条端点**（stable + unstable），默认实现是恒 `400 M_INVALID_PARAM`（`raise no_local_sfu_error()`） | §1.2 / §5.2.1 由「SHOULD」改为「端点缺口」 |
+| 4 | 「`advertise_msc4195_stable` 控制是否宣告 flag」 | 只在 **AS 代理**场景有意义：上游内置端点时**恒宣告**，该配置仅在 `livekit_proxied_to_appservice` 为真时决定代理侧是否宣告 | §5.2.7.1 补「与上游口径的差异（有意保留）」 |
+| 5 | `#20436` 记为本仓 `/get_missing_events` 缺口的**来源** | #20436 修的是 **MSC4242 state DAG** 那条**新**端点；本仓只有经典 v1 端点，缺口是本仓自写递归 CTE 漏了上游 `:2161-2218` 早就有的 `room_id` 约束 | §1.1 增「归因更正」，附录 A 改标签 |
+| 6 | 附录 A 自称「全量映射」（暗含 60 条）、「未取证 9 项」 | 实际 **59 条 / 62 个 PR 号**；未取证 **6 项**。原表把 `#20531–#20572` 压成一行并统称「CI / 打包」，掩盖了 `#20545`（联邦签名体）、`#20556`（`state_groups_state`）、`#20557`（配置 schema）、`#20567`（server name 解析）、`#20568`（IP 黑名单）这 5 条**与实现相关**的条目 | 附录 A 已展开为逐条 |
+
+### C.3 由此新增的 3 个缺陷项
+
+第二轮取证不只是「纠正措辞」，还发现了第一轮完全没登记的问题——均由**逐行比对上游实现与本仓实现**得出：
+
+| 新项 | 发现方式 |
+|---|---|
+| **§1.3 RTC-CFG-01** | 读上游 `Transports` 校验规则与 `docs/upgrade.md` 的 v1.165 弃用声明，对比本仓 `matrix_rtc.rs:110-116` 的判红文案 |
+| **§1.4 RTC-AS-01** | 读上游 `livekit_proxied_to_appservice` 的「默认 servlet 不注册」语义，对比本仓 MSC4512 的 router fallback 注册顺序（`assembly.rs:320` 自陈"only resolved after every real route has been tried"） |
+| **§1.5 RTC-DISCOVERY-01** | 读上游两条 transports 路由的**不同返回形状**（`transports` vs `rtc_transports`）与注册条件，对比本仓两条路径共用同一 handler |

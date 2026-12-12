@@ -5,7 +5,8 @@
 //!
 //! 两个**互相独立**的来源（`docs/synapse-rust/UPSTREAM_ALIGNMENT_v1.167_PLAN.md` §5.2.7.0）：
 //!
-//! 1. `matrix_rtc.transports` → `type: "livekit"` 的 SFU 条目（Element Call 群聊）；
+//! 1. `matrix_rtc.transports` → SFU 条目（`type: m.livekit` 稳定 / `livekit` 已弃用，
+//!    **原样下发**，见计划 §1.3）；
 //! 2. `voip.{stun,turn}_uris` → ICE server 条目（传统 1:1 VoIP / 打洞失败的 TURN 中继）。
 //!
 //! ⚠️ 早期实现以 `if !voip_service.is_enabled() { return []; }` 整体早退，
@@ -18,12 +19,22 @@ use crate::routes::ApiError;
 use crate::routes::AuthenticatedUser;
 use axum::{extract::State, Json};
 use serde_json::{json, Value};
+use synapse_common::config::RtcTransport;
 
 /// Transport type string for an ICE server transport (MSC4403).
 pub(crate) const TYPE_ICE_SERVER: &str = "org.matrix.msc4403.ice-server-transport";
 
-/// Transport type string for a LiveKit SFU (MSC4143 / MSC4195).
-pub(crate) const TYPE_LIVEKIT: &str = "livekit";
+/// 单个发往客户端的 SFU 条目快照。
+///
+/// `transport_type` 保存**配置原值**（`m.livekit` / `livekit`），不得归一化：
+/// 稳定版客户端按 `type == "m.livekit"` 匹配，改写会让它视作「无可用 SFU」。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LivekitTransport {
+    /// 配置里的 `type` 原值。
+    pub transport_type: String,
+    /// 下发给客户端的 URL（`url`，或旧字段回退）。
+    pub url: String,
+}
 
 /// 单个 transport 条目的输入快照。
 ///
@@ -31,8 +42,8 @@ pub(crate) const TYPE_LIVEKIT: &str = "livekit";
 /// DB / 全部服务装配）被直接单测 —— 否则只能测到假想的分支，测不到真实实现。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TransportInputs {
-    /// `matrix_rtc.transports[].effective_url()` 的非空项，按配置顺序。
-    pub livekit_urls: Vec<String>,
+    /// `matrix_rtc.transports` 里能下发的条目（URL 非空），按配置顺序、保留原 `type`。
+    pub livekit: Vec<LivekitTransport>,
     /// STUN URI 列表（`voip.stun_uris`）。
     pub stun_uris: Vec<String>,
     /// TURN 凭证；`None` = voip 未配置或凭证生成失败。
@@ -53,15 +64,16 @@ pub(crate) struct TurnCredentialSnapshot {
 /// **多源拼接**：把两个来源组装成 MSC4143 的 `transports` 数组。
 ///
 /// 这是 §5.2.7.0 的核心不变式所在处，刻意做成纯函数以便逐条断言：
-/// - I-1 `livekit_urls` 为空 **不**影响 ICE server 条目；
+/// - I-1 `livekit` 为空 **不**影响 ICE server 条目；
 /// - I-2 `stun_uris` 与 `turn` 都为空 **不**影响 livekit 条目；
-/// - I-3 两者都空 ⇒ 空数组（而非错误）。
+/// - I-3 两者都空 ⇒ 空数组（而非错误）；
+/// - I-4 SFU 条目的 `type` 是**配置原值**（`m.livekit` 不得被改写成 `livekit`）。
 pub(crate) fn assemble_transports(inputs: &TransportInputs) -> Vec<Value> {
-    let mut transports: Vec<Value> = Vec::with_capacity(inputs.livekit_urls.len() + 1);
+    let mut transports: Vec<Value> = Vec::with_capacity(inputs.livekit.len() + 1);
 
     // 源 1：livekit（不依赖 voip）
-    for url in &inputs.livekit_urls {
-        transports.push(json!({ "type": TYPE_LIVEKIT, "url": url }));
+    for t in &inputs.livekit {
+        transports.push(json!({ "type": t.transport_type, "url": t.url }));
     }
 
     // 源 2：ICE server（不依赖 matrix_rtc）
@@ -92,8 +104,12 @@ pub async fn get_rtc_transports(
 ) -> Result<Json<Value>, ApiError> {
     let voip = &ctx.rtc_domain_service.infra;
 
-    let livekit_urls: Vec<String> =
-        voip.matrix_rtc_transports().iter().map(|t| t.effective_url().to_string()).filter(|u| !u.is_empty()).collect();
+    let livekit: Vec<LivekitTransport> = voip
+        .matrix_rtc_transports()
+        .iter()
+        .filter(|t: &&RtcTransport| !t.effective_url().is_empty())
+        .map(|t| LivekitTransport { transport_type: t.transport_type.clone(), url: t.effective_url().to_string() })
+        .collect();
 
     // `generate_turn_credentials` 内部已判空；失败只是「没有 TURN」，不让整体失败。
     let turn = voip.generate_turn_credentials(&auth_user.user_id).ok().map(|c| TurnCredentialSnapshot {
@@ -102,7 +118,7 @@ pub async fn get_rtc_transports(
         password: c.password,
     });
 
-    let inputs = TransportInputs { livekit_urls, stun_uris: voip.get_stun_uris(), turn };
+    let inputs = TransportInputs { livekit, stun_uris: voip.get_stun_uris(), turn };
 
     Ok(Json(json!({ "transports": assemble_transports(&inputs) })))
 }
@@ -121,11 +137,15 @@ mod tests {
         TurnCredentialSnapshot { uris: vec![uri.to_string()], username: "u".into(), password: "p".into() }
     }
 
+    fn lk(t: &str, url: &str) -> LivekitTransport {
+        LivekitTransport { transport_type: t.to_string(), url: url.to_string() }
+    }
+
     /// I-1: matrix_rtc 为空时，voip 的 ICE server 必须照常产出。
     #[test]
     fn i1_empty_livekit_keeps_ice_server() {
         let inputs = TransportInputs {
-            livekit_urls: vec![],
+            livekit: vec![],
             stun_uris: vec!["stun:example.com:3478".to_string()],
             turn: Some(turn("turn:example.com:3478?transport=udp")),
         };
@@ -142,12 +162,33 @@ mod tests {
     /// push 注释掉，本用例必须变红。
     #[test]
     fn i2_empty_voip_keeps_livekit_transport() {
-        let inputs =
-            TransportInputs { livekit_urls: vec!["wss://lk.example.com".to_string()], stun_uris: vec![], turn: None };
+        let inputs = TransportInputs {
+            livekit: vec![lk(RtcTransport::TYPE_M_LIVEKIT, "wss://lk.example.com")],
+            stun_uris: vec![],
+            turn: None,
+        };
         let out = assemble_transports(&inputs);
         assert_eq!(out.len(), 1, "voip 为空不得吞掉 livekit transport");
-        assert_eq!(out[0]["type"], TYPE_LIVEKIT);
+        assert_eq!(out[0]["type"], RtcTransport::TYPE_M_LIVEKIT);
         assert_eq!(out[0]["url"], "wss://lk.example.com");
+    }
+
+    /// I-4: 条目 `type` 必须是**配置原值**，两个合法值都不得被归一化。
+    ///
+    /// 变异自证：把 `assemble_transports` 改回硬编码 `"livekit"`，本用例必须变红
+    /// （稳定版客户端按 `type == "m.livekit"` 匹配，改写即静默无可用 SFU）。
+    #[test]
+    fn i4_transport_type_is_verbatim() {
+        let inputs = TransportInputs {
+            livekit: vec![
+                lk(RtcTransport::TYPE_M_LIVEKIT, "wss://a.example.com"),
+                lk(RtcTransport::TYPE_LIVEKIT, "wss://b.example.com"),
+            ],
+            ..Default::default()
+        };
+        let out = assemble_transports(&inputs);
+        assert_eq!(out[0]["type"], RtcTransport::TYPE_M_LIVEKIT, "稳定值不得被改写");
+        assert_eq!(out[1]["type"], RtcTransport::TYPE_LIVEKIT, "弃用值也不得被改写");
     }
 
     /// I-3: 两源都空 ⇒ 空数组（而非错误）。
@@ -161,13 +202,13 @@ mod tests {
     #[test]
     fn both_present_concatenates_livekit_then_ice() {
         let inputs = TransportInputs {
-            livekit_urls: vec!["wss://lk.example.com".to_string()],
+            livekit: vec![lk(RtcTransport::TYPE_M_LIVEKIT, "wss://lk.example.com")],
             stun_uris: vec!["stun:example.com:3478".to_string()],
             turn: Some(turn("turn:example.com:3478")),
         };
         let out = assemble_transports(&inputs);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0]["type"], TYPE_LIVEKIT);
+        assert_eq!(out[0]["type"], RtcTransport::TYPE_M_LIVEKIT);
         assert_eq!(out[1]["type"], TYPE_ICE_SERVER);
     }
 
@@ -175,7 +216,10 @@ mod tests {
     #[test]
     fn multiple_livekit_transports_emit_one_entry_each() {
         let inputs = TransportInputs {
-            livekit_urls: vec!["wss://a.example.com".to_string(), "wss://b.example.com".to_string()],
+            livekit: vec![
+                lk(RtcTransport::TYPE_M_LIVEKIT, "wss://a.example.com"),
+                lk(RtcTransport::TYPE_M_LIVEKIT, "wss://b.example.com"),
+            ],
             ..Default::default()
         };
         let out = assemble_transports(&inputs);
@@ -187,7 +231,7 @@ mod tests {
     /// 只有 STUN、没有 TURN ⇒ 仍然产出 ICE server 条目（一个 ice_server）。
     #[test]
     fn stun_only_still_emits_ice_server() {
-        let inputs = TransportInputs { livekit_urls: vec![], stun_uris: vec!["stun:x:3478".into()], turn: None };
+        let inputs = TransportInputs { livekit: vec![], stun_uris: vec!["stun:x:3478".into()], turn: None };
         let out = assemble_transports(&inputs);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["ice_servers"].as_array().map(Vec::len), Some(1));
@@ -197,7 +241,7 @@ mod tests {
     #[test]
     fn turn_only_still_emits_ice_server() {
         let inputs =
-            TransportInputs { livekit_urls: vec![], stun_uris: vec![], turn: Some(turn("turn:x:3478?transport=tcp")) };
+            TransportInputs { livekit: vec![], stun_uris: vec![], turn: Some(turn("turn:x:3478?transport=tcp")) };
         let out = assemble_transports(&inputs);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["ice_servers"].as_array().map(Vec::len), Some(1));

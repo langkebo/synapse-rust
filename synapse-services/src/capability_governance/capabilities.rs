@@ -77,10 +77,7 @@ impl CapabilityGovernance {
         // stable 与 unstable 共用同一 handler，能力等价 ⇒ 任一存在即可宣告。
         // 字面量必须与 `assembly.rs` 的两条 `.route(...)` 逐字一致。
         let endpoint_present = self.manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token")
-            || self.manifest_has_route(
-                "POST",
-                "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
-            );
+            || self.manifest_has_route("POST", "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token");
         CapabilityFlag::config_controlled(self.config.matrix_rtc.advertise_msc4195_stable && endpoint_present)
     }
 

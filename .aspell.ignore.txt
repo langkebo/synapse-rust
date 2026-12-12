@@ -288,6 +288,7 @@ dirs
 diskalmostfull
 displayname
 distroless
+dl
 dla
 dlq
 dm
@@ -331,6 +332,7 @@ errcode
 errexit
 eslint
 esm
+ess
 etag
 eval
 eventbroadcaster
@@ -352,6 +354,7 @@ fakecredentialauth
 fakeroomauth
 faketokenauth
 fanout
+favour
 fcm
 federationauth
 federationclient
@@ -749,6 +752,7 @@ prometheusql
 promql
 promtool
 prost
+proxying
 prs
 psycopg
 publicrooms
@@ -765,6 +769,7 @@ pydantic
 pylance
 pymalloc
 pynacl
+pyo
 pypi
 pytest
 pyyaml
@@ -799,6 +804,7 @@ readreceiptsmanager
 reasonless
 rebase
 reconciler
+recoverer
 recurse
 redactions
 redirecturl
@@ -902,6 +908,7 @@ searchindexstoreapi
 searchservice
 securenoncegenerator
 sed
+sem
 semver
 sendemail
 sendgrid
@@ -913,6 +920,7 @@ serverconfig
 serverhello
 servermetrics
 servernotificationservice
+serversignatures
 servicecontainer
 serviceerror
 serviceresponse
@@ -920,6 +928,7 @@ servicevalidate
 servlet
 sessioncontext
 sfu
+sfus
 sgr
 sha
 sharding
@@ -928,6 +937,7 @@ shfmt
 shippable
 shm
 sid
+sighup
 sigil
 sigkill
 sigpipe
@@ -1067,6 +1077,7 @@ tup
 turbofish
 turnserver
 twilio
+twirp
 tx
 txn
 txpostgres

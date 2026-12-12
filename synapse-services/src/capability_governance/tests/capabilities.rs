@@ -118,10 +118,7 @@ fn test_msc4195_stable_turns_on_with_the_real_get_token_route() {
     // 真实的两条注册路径都在 ⇒ 宣告为 true。
     for path in [STABLE, UNSTABLE] {
         let g = governance_with_routes(&config, vec![("POST", path)]);
-        assert!(
-            g.msc4195_stable_capability().enabled(),
-            "`{path}` 已注册且配置打开时，msc4195.stable 必须宣告"
-        );
+        assert!(g.msc4195_stable_capability().enabled(), "`{path}` 已注册且配置打开时，msc4195.stable 必须宣告");
         assert_eq!(g.build_client_versions()["unstable_features"][KEY], true);
     }
 

@@ -156,7 +156,9 @@ class UnknownPath(Exception):
         self.reason = reason
 
 
-def resolve_changed(base: str | None, head: str | None, staged: bool = False) -> list[str]:
+def resolve_changed(
+    base: str | None, head: str | None, staged: bool = False
+) -> list[str]:
     """改动路径。删除的文件不算（它们不会被测量，也没有行可覆盖）。
 
     `staged=True` 取**暂存区**（`git diff --cached`）：pre-commit 时工作区与索引一致，

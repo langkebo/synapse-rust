@@ -26,8 +26,8 @@ pub struct MatrixRtcConfig {
 
     /// Advertised RTC transports.
     ///
-    /// 目前只支持 `type: livekit`。v1 只做**宣告**（下发 `rtc/transports`），
-    /// 不签发 token —— token 签发（`MSC4195 get_token`）见计划 §5.2.7.2~5.2.7.4。
+    /// 合法 `type`：`m.livekit`（稳定，必须配 `url`）与 `livekit`（已弃用，允许回退
+    /// `livekit_service_url`）。条目**原样下发**给客户端（见 `rtc/transports`）。
     #[serde(default)]
     pub transports: Vec<RtcTransport>,
 }
@@ -35,10 +35,13 @@ pub struct MatrixRtcConfig {
 /// A single advertised RTC transport.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct RtcTransport {
-    /// Transport type. The only accepted value is [`RtcTransport::TYPE_LIVEKIT`].
+    /// Transport type。合法值见 [`RtcTransport::TYPE_M_LIVEKIT`]（稳定）与
+    /// [`RtcTransport::TYPE_LIVEKIT`]（已弃用）。
     ///
-    /// ⚠️ 上游合法值是 `livekit`（**不是** `m.livekit`）。写成 `m.livekit` 会被客户端
-    /// 静默忽略（服务端也不报错），因此这里在 `validate() `时显式拒绝。
+    /// ⚠️ 上游 `synapse/config/matrixrtc.py` 的 `type` 是 `StrictStr`（**不枚举**），
+    /// 条目原样下发给客户端；`m.livekit` 自上游 1.165 起是稳定值，
+    /// `livekit` 的弃用原文见上游 `docs/upgrade.md` 的 v1.165.0 段。
+    /// 因此本字段**保留配置原值**，不再重写成统一常量 —— 改写会让稳定版客户端匹配不到 transport。
     #[serde(default, rename = "type")]
     pub transport_type: String,
 
@@ -69,8 +72,16 @@ pub struct RtcTransport {
 }
 
 impl RtcTransport {
-    /// The only accepted `type` value.
+    /// 已弃用的 `type` 值（上游 1.165 起弃用，仍被旧客户端读取）。
     pub const TYPE_LIVEKIT: &'static str = "livekit";
+
+    /// 稳定的 `type` 值（上游 1.165 起推荐）。**必须**配 `url`，不接受 `livekit_service_url` 回退。
+    pub const TYPE_M_LIVEKIT: &'static str = "m.livekit";
+
+    /// `type` 是否是上游认可的值（稳定或已弃用）。
+    pub fn has_accepted_type(&self) -> bool {
+        self.transport_type == Self::TYPE_M_LIVEKIT || self.transport_type == Self::TYPE_LIVEKIT
+    }
 
     /// 该 transport 是否能签发 LiveKit token（即 key/secret 是否齐全）。
     pub fn can_issue_tokens(&self) -> bool {
@@ -97,8 +108,8 @@ impl MatrixRtcConfig {
     /// 启动期校验（fail-closed）。返回 `Err` 时进程应拒绝启动。
     ///
     /// 规则（计划 §5.2.3）：
-    /// - `type` 必须是 `livekit`；
-    /// - 每个 transport 必须有可用 URL；
+    /// - `type` 必须是 `m.livekit`（稳定）或 `livekit`（已弃用）；
+    /// - `m.livekit` 必须配 `url`；`livekit` 允许回退到已弃用的 `livekit_service_url`（对齐上游）；
     /// - `livekit_api_key` / `livekit_api_secret` 必须成对出现；
     /// - 两个**能签发 token** 的 transport 不能共用同一个 `url`（否则 token 归属有歧义）。
     pub fn validate(&self) -> Result<(), String> {
@@ -107,19 +118,30 @@ impl MatrixRtcConfig {
         let mut issuing_urls: HashMap<&str, usize> = HashMap::new();
 
         for (idx, t) in self.transports.iter().enumerate() {
-            if t.transport_type != RtcTransport::TYPE_LIVEKIT {
+            if !t.has_accepted_type() {
                 return Err(format!(
-                    "matrix_rtc.transports[{idx}].type must be \"livekit\" (got {:?}); \
-                     \"m.livekit\" is a common mistake and is silently ignored by clients",
+                    "matrix_rtc.transports[{idx}].type must be \"{}\" (stable) or \"{}\" (deprecated); got {:?}",
+                    RtcTransport::TYPE_M_LIVEKIT,
+                    RtcTransport::TYPE_LIVEKIT,
                     t.transport_type
                 ));
             }
 
-            let url = t.effective_url();
+            // 上游只对 `m.livekit` 强制 `url`；`livekit` 仍可回退到 `livekit_service_url`。
+            let stable = t.transport_type == RtcTransport::TYPE_M_LIVEKIT;
+            let url = if stable { t.url.as_str() } else { t.effective_url() };
             if url.is_empty() {
-                return Err(format!(
-                    "matrix_rtc.transports[{idx}] must set `url` (the SFU WebSocket URL, e.g. wss://livekit.example.com)"
-                ));
+                return Err(if stable {
+                    format!(
+                        "matrix_rtc.transports[{idx}]: `type: {}` requires `url` (the SFU WebSocket URL, \
+                         e.g. wss://livekit.example.com); `livekit_service_url` is not accepted for this type",
+                        RtcTransport::TYPE_M_LIVEKIT
+                    )
+                } else {
+                    format!(
+                        "matrix_rtc.transports[{idx}] must set `url` (the SFU WebSocket URL, e.g. wss://livekit.example.com)"
+                    )
+                });
             }
 
             let has_key = t.livekit_api_key.as_deref().is_some_and(|k| !k.is_empty());
@@ -170,13 +192,33 @@ mod tests {
         assert!(c.validate().is_ok());
     }
 
-    /// 上游合法值是 `livekit`；`m.livekit` 会被客户端静默忽略，必须在校验期拒绝。
+    /// `m.livekit` 是上游 1.165 起的**稳定**值，必须接受（否则把旧配置搬过来就起不来，
+    /// 且稳定版客户端会静默忽略 `livekit` 条目）。
     #[test]
-    fn rejects_m_livekit_typo() {
+    fn accepts_stable_m_livekit() {
         let c =
             MatrixRtcConfig { transports: vec![transport("m.livekit", "wss://lk.example.com")], ..Default::default() };
-        let err = c.validate().expect_err("m.livekit must be rejected");
-        assert!(err.contains("livekit"), "error should name the accepted value: {err}");
+        assert!(c.validate().is_ok(), "`m.livekit` 必须被接受");
+        assert!(c.transports[0].has_accepted_type());
+    }
+
+    /// 上游对 `m.livekit` 只认 `url`：只给 `livekit_service_url` 必须判红。
+    #[test]
+    fn rejects_m_livekit_without_url() {
+        let mut t = transport("m.livekit", "");
+        t.livekit_service_url = Some("https://lk.example.com/livekit/jwt".to_string());
+        let c = MatrixRtcConfig { transports: vec![t], ..Default::default() };
+        let err = c.validate().expect_err("`m.livekit` 缺 `url` 必须拒绝");
+        assert!(err.contains("requires `url`"), "错误信息应指明缺 url: {err}");
+    }
+
+    /// 上游 `type` 虽不枚举，但本仓只对两个已知值负责：其它值仍然 fail-closed。
+    #[test]
+    fn rejects_unknown_transport_type() {
+        let c =
+            MatrixRtcConfig { transports: vec![transport("livekitx", "wss://lk.example.com")], ..Default::default() };
+        let err = c.validate().expect_err("未知 type 必须拒绝");
+        assert!(err.contains("m.livekit"), "错误信息应列出合法值: {err}");
     }
 
     #[test]
