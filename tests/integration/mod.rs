@@ -81,6 +81,7 @@ mod api_space_lifecycle_routes_tests;
 mod api_space_routes_tests;
 mod api_sticky_event_tests;
 mod api_sticky_state_event_tests;
+mod api_sync_device_lists_changed_tests;
 mod api_sync_filter_tests;
 mod api_sync_isolation_rate_limit_tests;
 mod api_telemetry_alerts_tests;

@@ -206,6 +206,8 @@ pub(crate) async fn send_join(
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to update membership", e))?;
 
+        record_joiner_device_list_change(&ctx, &room_id, user_id).await;
+
         // UG-7 catch-up（#20233）：join 响应里没有房间已有的置顶，加入方只能靠这条补发
         // 才能看到它们。best-effort：补发失败不能让 join 失败。
         ctx.room_service.backfill_sticky_events_to_destination(&room_id, &auth.origin).await;
@@ -358,6 +360,8 @@ pub(crate) async fn send_join_v2(
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to update membership", e))?;
 
+        record_joiner_device_list_change(&ctx, &room_id, sender).await;
+
         // UG-7 catch-up（#20233）：同 `send_join`，加入方需要房间已有的置顶。
         ctx.room_service.backfill_sticky_events_to_destination(&room_id, &auth.origin).await;
 
@@ -407,6 +411,28 @@ pub(crate) async fn send_join_v2(
     }
 
     result
+}
+
+/// SYNC-DL-01 / 上游 #20487：联邦加入也要补写加入者的 device-list 变更行。
+///
+/// `/sync` 的 `device_lists.changed` 由 `sync_helpers::changed_device_lists_since`
+/// 过滤 `device_lists_stream` 得到，而该表只在设备增删改时写入。本地加入会在
+/// `membership::actions::join_room` 补一行（P2-3），**联邦加入不经过那条路径**：
+/// 远端成员加入后，本地成员既有的 `since` 位点永远等不到他的任何设备行，
+/// 于是不会重新拉取他的密钥，加密房间里对方发的消息直接解不开。
+///
+/// 成员行此时已提交，这里失败不得让 join 失败；用 `error` 级别记录，因为静默漏写
+/// 就是这个 bug 本身。
+async fn record_joiner_device_list_change(ctx: &FederationContext, room_id: &str, user_id: &str) {
+    if let Err(e) = ctx.account_device_list_service.record_device_list_change(user_id, None, "changed").await {
+        ::tracing::error!(
+            room_id = %room_id,
+            user_id = %user_id,
+            error = %e,
+            "Failed to record device-list change for federated join; \
+             local members may not re-fetch this user's keys"
+        );
+    }
 }
 
 async fn validate_federation_join_access(ctx: &FederationContext, room_id: &str, user_id: &str) -> ApiResult<()> {

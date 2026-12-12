@@ -799,6 +799,63 @@ B 接受加入
 
 `device_lists` 属于 `stream_writers` 八路之一，且**必须与 `events` 指向同一实例**（`homeserver.yaml` 有明确注释）。若改动涉及写路径，注意不要破坏该约束。
 
+#### 实施记录（2026-12-12，P3）
+
+**上游依据**：#20487（v1.166.0rc1）——*滑动同步与 `/keys/changes` 在用户「被邀请后加入」时不把该用户报进
+`device_lists.changed`*。上游是在**读取侧**（`synapse/handlers/device.py` 的 `get_user_ids_changed`）用
+`m.room.member` 的成员增量补齐「请求者已加入房间里新 join/invite/knock 的用户」。
+
+**实测结论（先测后改，两段分开下结论）**
+
+| 场景 | 实测 | 原因 |
+|---|---|---|
+| A、B 都在本机，A 邀请 B 后 B 接受 | **已绿**（不需要改） | 本地 2026-11-21 的 **P2-3** 已在 `synapse-services/src/room/membership/actions.rs:239-257` 的 `join_room` 里给加入者补写一行 `device_lists_stream`（`record_device_list_change(user_id, None, "changed")`），`/sync` 的共享房间过滤随即把它带出来 |
+| B 在**另一台服务器**，经联邦 `send_join` 加入 | **红**（`changed = []`） | 联邦入站 `send_join` / `send_join_v2` 自己 `add_member`，**不经过** `join_room`，所以 P2-3 的补写点被绕开 |
+
+即：计划里那句「本地 `device_lists.changed` 的触发条件是否覆盖 invite→join **未取证**」现在的答案是
+**本地加入已覆盖、联邦加入未覆盖**。第二条才是 #20487 的真实形态（A 是本机成员，B 是远端成员）。
+
+**改动**（`synapse-web/src/routes/federation/membership/join.rs`）
+
+| 位置 | 改动 |
+|---|---|
+| `:212`、`:366` | `send_join`（v1）与 `send_join_v2` 的 `add_member(...)` 之后再补一行 `record_joiner_device_list_change(&ctx, &room_id, <加入者>)` |
+| `:416-437` | 新增 helper `record_joiner_device_list_change`：调 `ctx.account_device_list_service.record_device_list_change(user_id, None, "changed")`，失败只记 `error` 日志、不让 join 失败（成员行此时已提交） |
+
+**为什么选「写侧」而不是照抄上游的「读侧」**
+
+本仓有三个读面共用 `device_lists_stream`：`/sync`（`sync_helpers::changed_device_lists_since`）、
+滑动同步（同一 helper，见 `sliding_sync_service/extensions.rs` 的 e2ee 扩展）、`/keys/changes`
+（`account_device_list_service::get_changed_user_ids`）。照抄读侧要给这三条通道各接一个「事件流位点」参数
+（滑动同步的 `since_pos` 与 `/sync` 的 token 编码并不相同），而写侧补一行就被三者共同看见，
+且与既有 P2-3 完全同构——**同一类事实只有一处写法**。
+
+`stream_writers` 约束：本改动与 P2-3 处于同一约束面——都在「处理该成员事件的实例」上写
+`device_lists`。若部署把 `events` 与 `device_lists` 拆到不同实例，P2-3 与本次改动会同样受影响，
+本次没有引入新的约束面。
+
+**测试**（新增 `tests/integration/api_sync_device_lists_changed_tests.rs`，293 行，3 条用例）
+
+| 用例 | 断言 | 实测 |
+|---|---|---|
+| `sync_device_lists_changed_includes_user_who_joins_after_invite` | 本地用户 alice 邀请 bob、bob 接受后，alice 的 `device_lists.changed` 含 bob，且不含 alice 自己 | 改前已 PASS（P2-3 覆盖，用作回归锁） |
+| `sync_device_lists_changed_includes_remote_user_joining_via_federation` | 远端 `@remote_joiner:localhost` 经 `PUT /_matrix/federation/v2/send_join/...` 加入后，alice 的 `device_lists.changed` 含该用户 | **改前 FAIL**（`changed = []`）→ 改后 PASS |
+| `sync_device_lists_changed_ignores_users_without_shared_rooms` | `since` 之后注册、但与 alice 无共享房间的用户不得出现在 `changed` | 改前后均 PASS（反例护栏，防「补成员增量」退化成全量返回） |
+
+**未纳入本次改动（保持边界）**
+
+1. **invite / knock 阶段不补报**：上游读侧把「新 invite、新 knock」也并入 `changed`；本地只在 `join`
+   补写。理由是本地 `device_lists.changed` 的语义被三条读面复用，凭空为「还没加入」的用户写
+   `changed` 行会让 `/keys/changes` 对所有本机用户报一次无关变更；而加密房间真正需要对方密钥的时刻是
+   `join`（`invite` 事件本身不加密、也不能读时间线）。
+2. **`/keys/changes` 未单独加测试**：它读的是同一张 `device_lists_stream`（全局、不按房间过滤），
+   新写的行落在 `from..to` 窗口内即可见——这是代码路径推导，本次没有为它补端到端用例。
+3. **滑动同步未改代码**：与 `/sync` 共用 `changed_device_lists_since`，写侧补齐后自动生效。
+
+**门禁**：`env -u TEST_DB_TEMPLATE_SCHEMA bash scripts/quality/preflight.sh --slow` 全绿；
+新增 3 条集成用例与既有 `send_join` 相关 3 条用例全部 PASS。`join.rs` 481 → 507 行（未触 600 行硬上限，
+且不在 `scripts/ci/file_size_baseline` 中）。
+
 ---
 
 ### 2.3 AS-RECOVER-01 · appservice 恢复器与调度器的启动竞态
