@@ -883,6 +883,47 @@ B 接受加入
 
 改动涉及启动顺序，需注意优雅关闭路径（`CancellationToken`）配套。
 
+#### 实施记录（2026-12-12，P3）
+
+**上游依据**：#20458（v1.167.0rc1）——*appservices could stay down indefinitely if a failed send had
+already started a recoverer for one of them before the scheduler started*。上游的 `_Recoverer` 是**独立对象**，
+失败时会自行起一个延迟任务并留下「已激活」状态；若它在调度循环启动前就激活，`_schedule` 随后会认为该 AS
+「已在恢复中」而不再重排，AS 于是永久停机。
+
+**结论：本仓构造不出该时序（不是「已修」，是「不存在」）**，依据是恢复器的所有权与读写位置：
+
+| 事实 | 证据 |
+|---|---|
+| 恢复器不是独立任务/对象，只是调度器上的字段 | `synapse-services/src/application_service/scheduler.rs:125`（`recoverers: Mutex<HashMap<String, Recoverer>>`），初值 `scheduler/construct.rs:69` |
+| 唯一写入口在调度器自己的 tick 里 | `scheduler/tick.rs:135`（`Err` 分支的 `recoverer_record_failure`）；全仓无其它调用点 |
+| 每 tick 都会重新判一次是否可投递 | `scheduler/tick.rs:69`（`if !self.is_recoverer_ready(...) { continue }`） |
+| 判定只看时间，没有「已激活/已排程」布尔位 | `scheduler/failure.rs:167` 的 `is_recoverer_ready` = `r.is_ready()`，而 `Recoverer::is_ready` 只比较 `Instant` |
+
+⇒ 调度器实例不存在时恢复器也不存在；即使失败记录写在 `start()`（`scheduler/construct.rs:85-129`）之前，
+它落在调度器实例上，之后每个 tick 都会重新判时间，最迟 `RECOVERY_MAX_BACKOFF_MS` 后必然被重新调度。
+
+**为什么不按计划第 2、3 步「加启动顺序保证 + 加竞态单测」**
+
+计划第 2 步的前提是「恢复器在调度器之前可能就绪」，实测不成立（见上表），加 `OnceCell`/`Notify` 属于
+给不存在的缺陷加机制。第 3 步「调度器未启动时恢复器被触发」在本仓**没有可写出的构造方式**：
+`recoverer_record_failure` 是 `pub(super)`，且只能从 tick 里调用，测试无法在调度器之外触发它。
+
+**新增单测**（`synapse-services/src/application_service/scheduler/tests.rs:204-241`
+`test_recoverer_state_cannot_park_appservice_forever`）：钉住可观测的那一半不变量——退避封顶
+`RECOVERY_MAX_BACKOFF_MS`、窗口过后**无条件**就绪（不依赖任何外部「解封」事件）、成功一次即回到初始退避。
+这条用例能反向证伪的改动是「引入粘滞位」或「去掉封顶」，两者都会让上游那种永久停机成为可能。
+
+**未纳入本次改动（保持边界）**
+
+1. **未加调度器实例级的「先失败后 `start()`」端到端用例**：需要 wiremock + 真库 + 真实等待退避窗口，
+   而 `tests/integration/room_service_tests_migrated.rs` 已 6150 行（触发 `check_file_size_ratchet.py`
+   的 600 行硬上限且未登记基线，不能继续加行）；单开新文件只为一个无法反向证伪的场景复制整套夹具，
+   收益不抵成本。计划里「已实测不可构造」的结论本身已写进上面的证据表。
+2. **未改启动顺序/关闭路径**：没有代码改动，`CancellationToken` 优雅关闭面不受影响。
+
+**门禁**：`env -u TEST_DB_TEMPLATE_SCHEMA bash scripts/quality/preflight.sh --slow` 全绿；
+`scheduler::tests` 4 条（含新增 1 条）全部 PASS。
+
 ---
 
 ### 2.4 SYNC-STICKY-01 · sticky event 在懒加载成员与 per-room limit 上未对齐
