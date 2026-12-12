@@ -1137,10 +1137,9 @@ cargo test -p synapse-common --lib livekit_jwt                  # 12 passed
 cargo test -p synapse-common --lib --all-features               # 1069 passed, 1 failed（见下）
 ```
 
-> **既有的无关失败**：`crypto::tests::every_binary_entry_point_validates_the_token_hash_secret`
-> 报 `src/bin/admin_totp.rs 没有调用 ensure_token_hash_secret_or_exit(`。已用 `git stash`
-> 把本次改动移除后**复现同一失败**，确认是既有问题（该二进制缺启动期密钥校验），
-> 与本项无关，未在此提交里改动。
+> **既有的无关失败 —— 已修复（见 §5.2.7.5）**：`crypto::tests::every_binary_entry_point_validates_the_token_hash_secret`
+> 原本报 `src/bin/admin_totp.rs 没有调用 ensure_token_hash_secret_or_exit(`。已用 `git stash`
+> 把本次改动移除后复现同一失败，确认是既有问题；随后单独修复，见下方 §5.2.7.5。
 
 ###### 刻意未做的
 
@@ -1151,6 +1150,78 @@ cargo test -p synapse-common --lib --all-features               # 1069 passed, 1
 
 因此 `sign_livekit_jwt` 目前**没有生产调用方**（dead code 风险由 `pub` 导出避免）。
 `advertise_msc4195_stable` 的双重门禁第二个条件（端点存在）仍是 `false`，宣告逻辑不变。
+
+##### 5.2.7.5 附带修复：`admin_totp` 缺启动期密钥校验（既有缺陷）
+
+**这条不在原计划内**，是实施 5.2.7.2 时跑全量回归撞见的既有失败，按用户要求一并修掉。
+
+###### 症状与判据
+
+`crypto::tests::every_binary_entry_point_validates_the_token_hash_secret` 失败：
+
+```
+src/bin/admin_totp.rs 没有调用 ensure_token_hash_secret_or_exit(：
+release 构建缺 TOKEN_HASH_SECRET 时，它会在第一次 hash_token 调用处 panic，而不是启动即退出
+```
+
+先确认既有性：`git stash` 移除当轮改动后**复现同一失败** ⇒ 与本轮无关。
+
+###### 根因有两层，第二层是意外发现
+
+**第一层（表面）**：`src/bin/admin_totp.rs` 的 `main` 没有调用 guard，
+且它也不在守卫的期望清单里（清单只列了 8 个，实际有 9 个 bin）。
+
+**第二层（修完才暴露）**：加上 guard 后 `cargo check --bin admin_totp` 直接编译失败：
+
+```
+error[E0603]: module `smtp` is private
+  --> src/common/config/mod.rs:20:33
+   | pub use synapse_common::config::smtp::*;
+```
+
+`synapse-common/src/config/mod.rs` 里写的是私有 `mod smtp;`（只导出 `SmtpConfig` 类型），
+而根 crate 以 `pub use synapse_common::config::smtp::*;` **整体重导出该模块**
+（与 `sms` / `voip` / `search` 等同级模块一致，它们都是 `pub mod`）。
+
+**为什么长期没暴露**：`src/bin/admin_totp.rs` 原先**不引用 `synapse_rust::`** 的任何符号
+（只用 `sqlx`），所以 root crate 的 lib 从未因它被编译 —— 这个可见性矛盾一直躺在那里。
+是本次加的 `synapse_rust::common::crypto::ensure_token_hash_secret_or_exit(...)` 调用
+**第一次把 root lib 拉进了该 bin 的编译单元**，才把它翻出来。
+
+> 教训：`cargo check --bin <name>` 才是验证 bin 的手段；只看 `--lib` 或走源码扫描的守卫
+> 都会漏掉这类「bin 依赖的 lib 面本身是坏的」问题。
+
+###### 改动（3 个文件，+15/−1）
+
+| 文件 | 改动 |
+|---|---|
+| `src/bin/admin_totp.rs` | `main` 首行加 `ensure_token_hash_secret_or_exit("admin_totp")`，并写明为何要在启动期退出 |
+| `synapse-common/src/config/mod.rs` | `mod smtp;` → `pub mod smtp;`（补 doc 注释说明为何必须 pub，以及这个不一致为何长期未暴露） |
+| `synapse-common/src/crypto.rs` | 守卫的期望清单补 `"admin_totp.rs"`（按字母序置首） |
+
+###### 变异自证
+
+把 guard 那一行注释掉：
+
+```
+every_binary_entry_point_validates_the_token_hash_secret  FAILED
+→ 报错正是「src/bin/admin_totp.rs 没有调用 ensure_token_hash_secret_or_exit(」
+```
+
+且守卫只扫**代码**不认注释（它逐行 `split("//")` 后再匹配），所以注释掉骗不过它。
+恢复后 1 passed。
+
+###### 验证
+
+```bash
+cargo fmt --all -- --check                                        # 通过
+cargo check --bin admin_totp --all-features                        # 通过（修复前 E0603）
+cargo clippy --bin admin_totp --all-features --locked -- -D warnings   # 零告警
+cargo test -p synapse-common --lib --all-features                  # 1070 passed, 0 failed
+cargo check --lib --all-features                                   # 通过
+```
+
+> 全量 baseline 从 **1069 passed / 1 failed** 变为 **1070 passed / 0 failed**。
 
 #### 5.2.8 验证方式
 

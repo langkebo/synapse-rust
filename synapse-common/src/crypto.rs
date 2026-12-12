@@ -1098,6 +1098,7 @@ mod tests {
         assert_eq!(
             checked,
             vec![
+                "admin_totp.rs",
                 "federation_sign_request.rs",
                 "generate_test_keypair.rs",
                 "healthcheck.rs",

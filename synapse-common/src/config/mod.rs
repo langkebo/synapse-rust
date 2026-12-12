@@ -47,7 +47,14 @@ pub mod security;
 pub mod server;
 /// Module `sms`.
 pub mod sms;
-mod smtp;
+/// Module `smtp`.
+///
+/// 必须是 `pub mod`：根 crate 的 `src/common/config/mod.rs` 以
+/// `pub use synapse_common::config::smtp::*;` 整体重导出本模块（与 `sms` / `voip`
+/// 等同级模块一致）。此前这里是私有 `mod smtp;`，只导出 `SmtpConfig` 类型 ——
+/// 这个不一致长期没暴露，是因为 `src/bin/admin_totp.rs` 原先不引用 `synapse_rust::`，
+/// root crate 的 lib 从未因它被编译；该 bin 加上启动期 guard（CODE-01b）后才触发。
+pub mod smtp;
 /// Module `task_scheduler`.
 pub mod task_scheduler;
 /// Module `translate`.

@@ -36,6 +36,12 @@ Requires DATABASE_URL.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // CODE-01b：`src/bin/` 的每个入口都必须**在 main 第一件事**校验 TOKEN_HASH_SECRET。
+    // 本工具会经 `hash_token` 间接依赖它（`--bin` 与主服务共享同一 hash 路径），
+    // release 构建缺 secret 时若不在此提前退出，会在第一次调用处 panic，
+    // 表现为"跑到一半崩"而不是"启动即拒绝"。
+    synapse_rust::common::crypto::ensure_token_hash_secret_or_exit("admin_totp");
+
     let mut args = std::env::args().skip(1);
     let Some(command) = args.next() else {
         eprintln!("{USAGE}");
