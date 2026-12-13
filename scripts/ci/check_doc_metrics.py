@@ -450,6 +450,29 @@ def duplication_percentage() -> float:
     return float(value)
 
 
+@functools.lru_cache(maxsize=1)
+def file_size_ratchet() -> tuple[int, int]:
+    """(参与扫描的 .rs 文件数, 超 `THRESHOLD` 行的文件数)。
+
+    口径与 `check_file_size_ratchet.scan()` 逐条相同（ROOTS / EXCLUDED / `.inc.rs`
+    生成物不算），输入换成暂存区快照。行数按它那条"末尾无换行也算一行"的规则数，
+    否则恰好卡在阈值上的文件会两边读到不同结论。
+    """
+    mod = _gate("file_size_ratchet", "scripts/ci/check_file_size_ratchet.py")
+    scanned = over = 0
+    for rel, blob in index_blobs("*.rs").items():
+        if not any(rel.startswith(root + "/") for root in mod.ROOTS):
+            continue
+        if any(marker in "/" + rel for marker in mod.EXCLUDED):
+            continue
+        if mod._is_generated(Path(rel).name):
+            continue
+        scanned += 1
+        lines = blob.count(b"\n") + (0 if blob.endswith(b"\n") or not blob else 1)
+        over += 1 if lines > mod.THRESHOLD else 0
+    return scanned, over
+
+
 METRICS = {
     "TEST_FILES_TESTS_DIR": lambda: len(git_files("tests")),
     "TEST_FILES_TESTS_DIR_RS": lambda: len(
@@ -509,6 +532,8 @@ METRICS = {
     ),
     "AUTH_PUBLIC_PCT": lambda: round(route_auth()[3] / route_auth()[0] * 100, 1),
     "DUP_PERCENTAGE": duplication_percentage,
+    "FILE_SIZE_SCANNED": lambda: file_size_ratchet()[0],
+    "FILE_SIZE_OVER_600": lambda: file_size_ratchet()[1],
 }
 
 # 块所在文档 → 该块必须出现的受管键。
@@ -675,6 +700,8 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
     (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"check_duplicate_deps_ratchet\.py\s+(?P<v>\d+) 组", "附录 A：依赖分裂读数"),
     (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"check_schema_timestamp_convention\.py\s+NOT NULL (?P<v>\d+)", "附录 A：updated_ts 读数"),
     (AUDIT_DOC, "DUP_PERCENTAGE", r"check_duplication_ratchet\.py\s+(?P<v>\d+\.\d+)%", "附录 A：重复率读数"),
+    (AUDIT_DOC, "FILE_SIZE_SCANNED", r"check_file_size_ratchet\.py\s+(?P<v>\d+) 文件", "附录 A：文件大小扫描数"),
+    (AUDIT_DOC, "FILE_SIZE_OVER_600", r"文件 / (?P<v>\d+) 超 600 行", "附录 A：超 600 行文件数"),
 )
 
 
