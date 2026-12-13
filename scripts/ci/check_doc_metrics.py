@@ -25,6 +25,10 @@ PERF-12 / DOC-07）的核心判据是「同一事实多份表示」：测试文�
    **别人尚未暂存的改动** —— 读磁盘会让同一份提交在不同人的工作区里时红时绿
    （2026-12-04 实测：一次纯文档提交被在途 `.rs` 重构顶红，另有 5 处误报来自
    他人未暂存的文档改动）。未跟踪的文档（`.trae/` 等）仍回退到工作区。
+6. **不重抄算法、不跑重工具**：`clippy allow` / `sleep` / 门禁可达性 / `updated_ts` /
+   鉴权覆盖各自已有一道门禁在算，本文件一律 import 它们的纯函数（口径不会分叉）；
+   依赖分裂与重复率不跑 `cargo tree` / `jscpd`（分钟级，且文档车道零 cargo 依赖），
+   读棘轮基线 —— 那两道门禁只在"当前值 == 基线"时绿，基线就是本车道能读的真值。
 
 ── 用法 ────────────────────────────────────────────────────────────────────
     python3 scripts/ci/check_doc_metrics.py            # 检查（默认）
@@ -38,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import importlib.util
 import json
 import re
 import subprocess
@@ -60,6 +65,7 @@ INDEX_PREFIXES = (
 )
 BASELINE_SQL = "migrations/00000000_unified_schema_v12.sql"
 INDEXES_DOC = "migrations/INDEXES.md"
+AUDIT_DOC = "docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md"
 
 
 def git_files(*pathspecs: str) -> list[str]:
@@ -219,6 +225,231 @@ def derived_table_rows() -> int:
     return total
 
 
+# ── 审计 §0.1 的度量 ────────────────────────────────────────────────────────
+# 这些数字各有一道门禁在算（clippy allow / sleep / 门禁可达性 / updated_ts …），
+# 但**审计报告里的那一份**以前没有任何东西看着：2026-12 实测已漂到
+# clippy 1381 文件（真值 1384）、门禁脚本 72（真值 73）、重复率 5.22（基线 5.13），
+# 而所有门禁全绿 —— 又一处"门禁绿、报告假"。
+#
+# 口径不在这里重写：一律 import 对应门禁脚本的**纯函数**。两份算法从第一行就会
+# 分叉，那正是本脚本要消灭的东西。唯一差别是快照：`.rs` 内容读暂存区（见
+# `index_blobs()`），因此 clippy / sleep 的扫描包一层"用暂存区文本喂给它的分类器"。
+
+# 审计 §二「>300 行生产函数」的口径：先抹字面量、再抹注释（顺序不能反），再配对
+# 花括号。测试上下文按 `#[cfg(test)]` 与 `tests/` 路径识别。
+FN_TOKEN_RE = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?\*/|b?r(#*)\"[\s\S]*?\"\1|b?\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])'",
+    re.S,
+)
+FN_DECL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)"
+)
+TEST_PATH_RE = re.compile(r"(^|/)tests?/|_tests\.rs|test_isolation|test-utils|derived_route_table")
+
+# 审计 §0.1「生产静默忽略」的 grep 口径（逐行计数，等同 `grep -cE`）。
+SILENT_IGNORE_RE = re.compile(r"let _ =|if let Ok\(|unwrap_or_default\(\)")
+
+
+@functools.lru_cache(maxsize=None)
+def _gate(name: str, rel: str):
+    """按路径加载同仓门禁脚本，只取它的纯函数（不执行它的 main）。"""
+    spec = importlib.util.spec_from_file_location(name, REPO / rel)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"FAIL 无法加载 {rel}（度量真源变了，先修本脚本）")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.lru_cache(maxsize=1)
+def clippy_allow() -> tuple[int, int, int, int]:
+    """(allow 处数, 参与扫描的文件数, 无理由处数, 无理由文件数)。
+
+    复用 `check_clippy_allow_ratchet.py` 的分类器（`_scan_text` 是纯函数：文本进、
+    站点出），只是把输入换成暂存区快照。
+    """
+    mod = _gate("clippy_allow_ratchet", "scripts/ci/check_clippy_allow_ratchet.py")
+    sites = []
+    files = 0
+    for rel, blob in index_blobs("*.rs").items():
+        if not any(rel.startswith(root + "/") for root in mod.ROOTS):
+            continue
+        if any(marker in "/" + rel for marker in mod.EXCLUDED):
+            continue
+        files += 1
+        sites.extend(mod._scan_text(blob.decode("utf-8", errors="replace"), rel))
+    unjustified = mod.unjustified_counts(sites)
+    return len(sites), files, sum(unjustified.values()), len(unjustified)
+
+
+@functools.lru_cache(maxsize=1)
+def sleep_buckets() -> dict[str, int]:
+    """`sleep` 站点按 `check_sleep_ratchet.collect()` 的口径分桶（输入为暂存区文本）。"""
+    mod = _gate("sleep_ratchet", "scripts/ci/check_sleep_ratchet.py")
+    counts = {"PROD": 0, "TEST_INLINE": 0, "TEST_FILE": 0}
+    for rel, blob in index_blobs("*.rs").items():
+        lines = blob.decode("utf-8", errors="replace").splitlines()
+        test_file = mod.is_test_file(rel)
+        spans = [] if test_file else mod.cfg_test_spans(lines)
+        for lineno, line in enumerate(lines, 1):
+            if line.lstrip().startswith("//") or not mod.SLEEP_RE.search(line):
+                continue
+            if test_file:
+                counts["TEST_FILE"] += 1
+            elif any(start <= lineno <= end for start, end in spans):
+                counts["TEST_INLINE"] += 1
+            else:
+                counts["PROD"] += 1
+    return counts
+
+
+@functools.lru_cache(maxsize=1)
+def big_rs_files() -> tuple[int, int]:
+    """>2000 行的 `.rs` 个数，以及其中生产文件（非测试/非生成）的个数。"""
+    over = [rel for rel, blob in index_blobs("*.rs").items() if blob.count(b"\n") > 2000]
+    return len(over), sum(1 for rel in over if not TEST_PATH_RE.search(rel))
+
+
+@functools.lru_cache(maxsize=1)
+def silent_ignore() -> tuple[int, int, int]:
+    """(命中行数, 有命中的文件数, 参与统计的文件数)。"""
+    lines = files = 0
+    blobs = index_blobs("*.rs")
+    for blob in blobs.values():
+        hits = sum(
+            1
+            for line in blob.decode("utf-8", errors="replace").splitlines()
+            if SILENT_IGNORE_RE.search(line)
+        )
+        lines += hits
+        files += 1 if hits else 0
+    return lines, files, len(blobs)
+
+
+def _mask_code(text: str) -> str:
+    """抹掉字符串/字符字面量与注释（保留换行，行号不变）。"""
+    return FN_TOKEN_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _cfg_test_spans(lines: list[str]) -> list[tuple[int, int]]:
+    """`#[cfg(test)]` 标注块的 (起始行, 结束行)，0-based，闭区间。"""
+    stack: list[tuple[int, bool]] = []
+    spans: list[tuple[int, int]] = []
+    pending = False
+    for index, line in enumerate(lines):
+        if re.match(r"^\s*#\[cfg\(test\)\]", line):
+            pending = True
+        for char in line:
+            if char == "{":
+                stack.append((index, pending))
+                pending = False
+            elif char == "}" and stack:
+                open_line, is_test = stack.pop()
+                if is_test:
+                    spans.append((open_line, index))
+        if line.strip() and not line.strip().startswith("#["):
+            pending = False
+    return spans
+
+
+@functools.lru_cache(maxsize=1)
+def long_production_functions() -> tuple[int, int]:
+    """(>300 行的生产函数个数, 其中最长者行数)。口径见审计 §二。"""
+    lengths: list[int] = []
+    for rel, blob in index_blobs("*.rs").items():
+        if TEST_PATH_RE.search(rel):
+            continue
+        lines = _mask_code(blob.decode("utf-8", errors="replace")).split("\n")
+        spans = _cfg_test_spans(lines)
+        for index, line in enumerate(lines):
+            if not FN_DECL_RE.match(line):
+                continue
+            # trait 里的签名声明（`fn f(&self) -> T;`）没有函数体，跳过。
+            probe, decl = index, False
+            while probe < len(lines) and probe < index + 15 and "{" not in lines[probe]:
+                decl, probe = decl or ";" in lines[probe], probe + 1
+            if decl:
+                continue
+            depth, started, end = 0, False, None
+            for cursor in range(index, len(lines)):
+                for char in lines[cursor]:
+                    if char == "{":
+                        depth, started = depth + 1, True
+                    elif char == "}" and started:
+                        depth -= 1
+                        if depth == 0:
+                            end = cursor + 1
+                            break
+                if end:
+                    break
+            if end and end - index >= 300:
+                if not any(start <= index <= stop for start, stop in spans):
+                    lengths.append(end - index)
+    return len(lengths), max(lengths, default=0)
+
+
+@functools.lru_cache(maxsize=1)
+def schema_timestamp() -> tuple[int, int]:
+    """(`updated_ts BIGINT NOT NULL` 列数, 可空 `updated_ts BIGINT` 列数)。"""
+    mod = _gate("schema_timestamp", "scripts/ci/check_schema_timestamp_convention.py")
+    blob = index_blobs(mod.SCHEMA).get(mod.SCHEMA)
+    if blob is None:
+        raise SystemExit(f"FAIL 暂存区里没有 {mod.SCHEMA}（度量真源变了，先修本脚本）")
+    strict = loose = 0
+    for raw in blob.decode("utf-8", errors="replace").splitlines():
+        if raw.lstrip().startswith("--"):
+            continue
+        for match in mod.OCCURRENCE_RE.finditer(raw):
+            if "NOT NULL" in match.group("rest").upper():
+                strict += 1
+            else:
+                loose += 1
+    return strict, loose
+
+
+@functools.lru_cache(maxsize=1)
+def route_auth() -> tuple[int, int, int, int]:
+    """(路由总数, 带标准提取器, 登记条数, kind=public 条数)。
+
+    与 `check_route_auth.main()` 同一组函数；百分比由本脚本现算（文档引用的就是它）。
+    """
+    mod = _gate("route_auth", "scripts/contract/check_route_auth.py")
+    whitelist = REPO / "scripts" / "contract" / "route_auth_public.txt"
+    text = whitelist.read_text(encoding="utf-8") if whitelist.exists() else ""
+    entries, _problems = mod.parse_entries(text)
+    resolver, routes = mod.load_resolver()
+    extractor = sum(1 for key in routes if mod.signature_auth(resolver, key))
+    public = sum(1 for kind, _reason in entries.values() if kind == "public")
+    return len(routes), extractor, len(entries), public
+
+
+def gate_script_count() -> int:
+    """受版本控制的 `check_*` 门禁脚本数（`check_gate_reachability.py` 的受管集合）。"""
+    return sum(
+        1
+        for path in git_files("scripts")
+        if Path(path).name.startswith("check_") and Path(path).suffix in {".py", ".sh"}
+    )
+
+
+def split_dep_groups() -> int:
+    """依赖版本分裂组数。
+
+    不跑 `cargo tree`：文档车道（`docs-quality-gate.yml`）零 cargo 依赖，而
+    `check_duplicate_deps_ratchet.py` 只在"当前值 == 基线"时绿 —— 基线文件就是本
+    车道能读到的那份真值。`--update` 收紧基线会同时顶红这里（正是目的）。
+    """
+    return _gate("duplicate_deps", "scripts/ci/check_duplicate_deps_ratchet.py").read_baseline()
+
+
+def duplication_percentage() -> float:
+    """jscpd 重复率（%）。同理不跑 jscpd（分钟级 + 需要 npx），读棘轮基线。"""
+    value = _gate("duplication", "scripts/ci/check_duplication_ratchet.py").read_baseline()
+    if value is None:
+        raise SystemExit("FAIL 缺少 scripts/ci/duplication_baseline")
+    return float(value)
+
+
 METRICS = {
     "TEST_FILES_TESTS_DIR": lambda: len(git_files("tests")),
     "TEST_FILES_TESTS_DIR_RS": lambda: len(
@@ -249,6 +480,35 @@ METRICS = {
         "docs/synapse-rust/ROUTE_HANDLERS.json", "counts.routes"
     ),
     "DERIVED_TABLE_ROWS": derived_table_rows,
+    # 审计 §0.1「数字真值」的其余行 —— 每一行都必须由这个字典现算，表格里不许手抄。
+    "CLIPPY_ALLOW_SITES": lambda: clippy_allow()[0],
+    "CLIPPY_ALLOW_FILES": lambda: clippy_allow()[1],
+    "CLIPPY_UNJUSTIFIED_SITES": lambda: clippy_allow()[2],
+    "CLIPPY_UNJUSTIFIED_FILES": lambda: clippy_allow()[3],
+    "SLEEP_SITES": lambda: sum(sleep_buckets().values()),
+    "SLEEP_PROD": lambda: sleep_buckets()["PROD"],
+    "SLEEP_TEST_INLINE": lambda: sleep_buckets()["TEST_INLINE"],
+    "SLEEP_TEST_FILE": lambda: sleep_buckets()["TEST_FILE"],
+    "BIG_RS_FILES": lambda: big_rs_files()[0],
+    "BIG_PROD_RS_FILES": lambda: big_rs_files()[1],
+    "LONG_PROD_FUNCTIONS": lambda: long_production_functions()[0],
+    "MAX_PROD_FUNCTION_LINES": lambda: long_production_functions()[1],
+    "SPLIT_DEPS_GROUPS": split_dep_groups,
+    "GATE_SCRIPTS": gate_script_count,
+    "UPDATED_TS_NOT_NULL": lambda: schema_timestamp()[0],
+    "UPDATED_TS_NULLABLE": lambda: schema_timestamp()[1],
+    "SILENT_IGNORE_LINES": lambda: silent_ignore()[0],
+    "SILENT_IGNORE_FILES": lambda: silent_ignore()[1],
+    "SILENT_IGNORE_SCANNED_FILES": lambda: silent_ignore()[2],
+    "AUTH_ROUTES": lambda: route_auth()[0],
+    "AUTH_EXTRACTOR_ROUTES": lambda: route_auth()[1],
+    "AUTH_DECLARED_ROUTES": lambda: route_auth()[2],
+    "AUTH_PUBLIC_ROUTES": lambda: route_auth()[3],
+    "AUTH_COVERAGE_PCT": lambda: round(
+        (route_auth()[0] - route_auth()[3]) / route_auth()[0] * 100, 1
+    ),
+    "AUTH_PUBLIC_PCT": lambda: round(route_auth()[3] / route_auth()[0] * 100, 1),
+    "DUP_PERCENTAGE": duplication_percentage,
 }
 
 # 块所在文档 → 该块必须出现的受管键。
@@ -362,14 +622,67 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
         r"(?P<v>\d+) 行去重为 \d+ 条",
         "总览：派生表行数（去重前）",
     ),
+    # ── 审计报告 §0.1「数字真值（一律脚本现算）」 ──────────────────────────────
+    # 这张表以前是手抄的，2026-12 实测已经漂移：代码规模 1725/571083、测试文件
+    # 416/328/137/180、clippy 1381 文件、门禁脚本 72、重复率 5.22% —— 而所有门禁
+    # 全绿。现在每一格都必须等于 `METRICS` 的现算值，改数字等于改门禁。
+    (AUDIT_DOC, "RS_FILES", r"\| `\.rs` 文件 / 行数 \| \*\*(?P<v>[\d,]+)\*\* /", "§0.1 代码规模：.rs 文件数"),
+    (AUDIT_DOC, "RS_LINES", r"`\.rs` 文件 / 行数 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*", "§0.1 代码规模：.rs 行数"),
+    (AUDIT_DOC, "TEST_FILES_TESTS_DIR", r"\| 测试文件 \| \*\*(?P<v>[\d,]+)\*\*（", "§0.1 测试文件：受管文件总数"),
+    (AUDIT_DOC, "TEST_FILES_TESTS_DIR_RS", r"测试文件 \| \*\*[\d,]+\*\*（`\.rs` \*\*(?P<v>[\d,]+)\*\*", "§0.1 测试文件：其中 .rs 数"),
+    (AUDIT_DOC, "TEST_FILES_UNIT", r"；unit \*\*(?P<v>\d+)\*\*", "§0.1 测试分层：unit"),
+    (AUDIT_DOC, "TEST_FILES_INTEGRATION", r"integration \*\*(?P<v>\d+)\*\* / e2e", "§0.1 测试分层：integration"),
+    (AUDIT_DOC, "TEST_FILES_E2E", r"e2e \*\*(?P<v>\d+)\*\* / perf", "§0.1 测试分层：e2e"),
+    (AUDIT_DOC, "TEST_FILES_PERFORMANCE", r"perf \*\*(?P<v>\d+)\*\*）", "§0.1 测试分层：perf"),
+    (AUDIT_DOC, "LIVE_ROUTES", r"活路由 / 派生表行 \| \*\*(?P<v>[\d,]+)\*\*", "§0.1 活路由条数"),
+    (AUDIT_DOC, "DERIVED_TABLE_ROWS", r"派生表行 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*", "§0.1 派生表行数"),
+    (AUDIT_DOC, "CLIPPY_ALLOW_SITES", r"clippy allow \| \*\*(?P<v>\d+) 处", "§0.1 clippy allow 处数"),
+    (AUDIT_DOC, "CLIPPY_ALLOW_FILES", r"clippy allow \| \*\*\d+ 处 / (?P<v>\d+) 文件", "§0.1 clippy allow 参与文件数"),
+    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_SITES", r"无理由 (?P<v>\d+) / \d+\*\*（棘轮基线）", "§0.1 clippy 无理由处数"),
+    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_FILES", r"无理由 \d+ / (?P<v>\d+)\*\*（棘轮基线）", "§0.1 clippy 无理由文件数"),
+    (AUDIT_DOC, "SLEEP_SITES", r"`tokio::time::sleep` \| \*\*(?P<v>\d+)\*\* 站点", "§0.1 sleep 站点总数"),
+    (AUDIT_DOC, "SLEEP_PROD", r"PROD \*\*(?P<v>\d+)\*\* / TEST_INLINE", "§0.1 sleep：PROD"),
+    (AUDIT_DOC, "SLEEP_TEST_INLINE", r"TEST_INLINE \*\*(?P<v>\d+)\*\* / TEST_FILE", "§0.1 sleep：TEST_INLINE"),
+    (AUDIT_DOC, "SLEEP_TEST_FILE", r"TEST_FILE \*\*(?P<v>\d+)\*\*）", "§0.1 sleep：TEST_FILE"),
+    (AUDIT_DOC, "BIG_RS_FILES", r"`>2000` 行 `\.rs` \| \*\*(?P<v>\d+)\*\*（", "§0.1 >2000 行文件数"),
+    (AUDIT_DOC, "BIG_PROD_RS_FILES", r"；\*\*生产 (?P<v>\d+)\*\* \|", "§0.1 >2000 行里的生产文件数"),
+    (AUDIT_DOC, "LONG_PROD_FUNCTIONS", r"`>300` 行生产函数 \| \*\*(?P<v>\d+)\*\*（最大", "§0.1 >300 行生产函数个数"),
+    (AUDIT_DOC, "MAX_PROD_FUNCTION_LINES", r"最大 `sync_inner` (?P<v>\d+) 行", "§0.1 最长生产函数行数"),
+    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"\| 依赖分裂 \| \*\*(?P<v>\d+) 组\*\*", "§0.1 依赖分裂组数"),
+    (AUDIT_DOC, "GATE_SCRIPTS", r"`check_\*` 门禁脚本 \| \*\*(?P<v>\d+) 个", "§0.1 门禁脚本数"),
+    (AUDIT_DOC, "GATE_SCRIPTS", r"全部 (?P<v>\d+) 个 `check_\*` 门禁脚本绿", "开头摘要：门禁脚本数"),
+    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"基线 SQL `updated_ts` \| \*\*(?P<v>\d+) 列\*\*", "§0.1 updated_ts 列数"),
+    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"`NOT NULL` \*\*(?P<v>\d+)\*\* / 可空", "§0.1 updated_ts NOT NULL 列数"),
+    (AUDIT_DOC, "UPDATED_TS_NULLABLE", r"可空 \*\*(?P<v>\d+)\*\*（可空列已清零）", "§0.1 updated_ts 可空列数"),
+    (AUDIT_DOC, "SILENT_IGNORE_LINES", r"全仓 \*\*(?P<v>[\d,]+) 行命中", "§0.1 静默忽略命中行数"),
+    (AUDIT_DOC, "SILENT_IGNORE_FILES", r"/ (?P<v>[\d,]+) 个文件有命中", "§0.1 静默忽略有命中文件数"),
+    (AUDIT_DOC, "SILENT_IGNORE_SCANNED_FILES", r"/ (?P<v>[\d,]+) 个文件参与统计", "§0.1 静默忽略参与统计文件数"),
+    (AUDIT_DOC, "AUTH_ROUTES", r"\| 鉴权覆盖 \| \*\*(?P<v>[\d,]+)\*\* 路由", "§0.1 鉴权覆盖：路由总数"),
+    (AUDIT_DOC, "AUTH_EXTRACTOR_ROUTES", r"：\*\*(?P<v>[\d,]+)\*\* 带提取器", "§0.1 鉴权覆盖：带提取器"),
+    (AUDIT_DOC, "AUTH_DECLARED_ROUTES", r"/ \*\*(?P<v>[\d,]+)\*\* 登记", "§0.1 鉴权覆盖：登记条数"),
+    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"需凭证 \*\*(?P<v>\d+\.\d+)%\*\*", "§0.1 鉴权覆盖：需凭证比例"),
+    (AUDIT_DOC, "AUTH_PUBLIC_ROUTES", r"真正公开 \*\*(?P<v>\d+)（", "§0.1 鉴权覆盖：真正公开条数"),
+    (AUDIT_DOC, "AUTH_PUBLIC_PCT", r"（(?P<v>\d+\.\d+)%）", "§0.1 鉴权覆盖：真正公开比例"),
+    (AUDIT_DOC, "DUP_PERCENTAGE", r"\| 重复率 \| \*\*(?P<v>\d+\.\d+)%", "§0.1 重复率"),
+    (AUDIT_DOC, "DUP_PERCENTAGE", r"重复率 (?P<v>\d+\.\d+)% 与基线一致", "开头摘要：重复率"),
+    (AUDIT_DOC, "TEST_FILES_TESTS_DIR", r"测试文件 408 → \*\*(?P<v>\d+)\*\*", "对比段：测试文件总数"),
+    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"依赖分裂 31 → \*\*(?P<v>\d+)\*\*", "对比段：依赖分裂组数"),
+    # 附录 A 的"实测通过清单"同样引用这些读数（2026-12 实测 72 与 5.22% 均已过期）。
+    (AUDIT_DOC, "GATE_SCRIPTS", r"完整 (?P<v>\d+) 个 `check_\*` 由", "附录 A 标题：门禁脚本数"),
+    (AUDIT_DOC, "GATE_SCRIPTS", r"check_gate_reachability\.py\s+(?P<v>\d+) 个 check_\*", "附录 A：门禁可达性读数"),
+    (AUDIT_DOC, "CLIPPY_ALLOW_SITES", r"check_clippy_allow_ratchet\.py\s+(?P<v>\d+) 处", "附录 A：clippy allow 读数"),
+    (AUDIT_DOC, "SLEEP_SITES", r"check_sleep_ratchet\.py\s+(?P<v>\d+) 站点", "附录 A：sleep 读数"),
+    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"check_duplicate_deps_ratchet\.py\s+(?P<v>\d+) 组", "附录 A：依赖分裂读数"),
+    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"check_schema_timestamp_convention\.py\s+NOT NULL (?P<v>\d+)", "附录 A：updated_ts 读数"),
+    (AUDIT_DOC, "DUP_PERCENTAGE", r"check_duplication_ratchet\.py\s+(?P<v>\d+\.\d+)%", "附录 A：重复率读数"),
 )
 
 
-def compute() -> dict[str, int]:
+def compute() -> dict[str, int | float]:
     return {name: fn() for name, fn in METRICS.items()}
 
 
-def render_block(values: dict[str, int]) -> str:
+def render_block(values: dict[str, int | float]) -> str:
     lines = [BLOCK_BEGIN]
     lines.append(
         "<!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->"
@@ -382,7 +695,9 @@ def render_block(values: dict[str, int]) -> str:
     return "\n".join(lines)
 
 
-def check_blocks(values: dict[str, int], problems: list[str], notes: list[str]) -> int:
+def check_blocks(
+    values: dict[str, int | float], problems: list[str], notes: list[str]
+) -> int:
     checked = 0
     for rel, managed in BLOCKS.items():
         text = doc_text(rel)
@@ -424,7 +739,9 @@ def check_blocks(values: dict[str, int], problems: list[str], notes: list[str]) 
     return checked
 
 
-def check_inline(values: dict[str, int], problems: list[str], notes: list[str]) -> int:
+def check_inline(
+    values: dict[str, int | float], problems: list[str], notes: list[str]
+) -> int:
     checked = 0
     for rel, key, pattern, desc in INLINE_SITES:
         text = doc_text(rel)
@@ -438,7 +755,10 @@ def check_inline(values: dict[str, int], problems: list[str], notes: list[str]) 
             )
             continue
         checked += 1
-        if int(m.group("v").replace(",", "")) != values[key]:
+        # 百分比度量（重复率、鉴权覆盖率）带小数；整数度量仍按整数比较。
+        written = m.group("v").replace(",", "")
+        want: int | float = float(written) if "." in written else int(written)
+        if want != values[key]:
             problems.append(f"{rel}: {desc} 写着 {m.group('v')}，实测 {values[key]}")
     return checked
 
