@@ -159,59 +159,20 @@ pub struct CreateAccountDataCallbackBody {
     pub data_types: Option<Vec<String>>,
 }
 
-/// The `ModuleResponse` struct.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ModuleResponse {
-    /// The `id` field.
-    pub id: i64,
-    /// The `module_name` field.
-    pub module_name: String,
-    /// The `module_type` field.
-    pub module_type: String,
-    /// The `version` field.
-    pub version: String,
-    /// The `description` field.
-    pub description: Option<String>,
-    /// The `is_enabled` field.
-    pub is_enabled: bool,
-    /// The `priority` field.
-    pub priority: i32,
-    /// The `config` field.
-    pub config: Option<serde_json::Value>,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-    /// The `updated_ts` field.
-    pub updated_ts: i64,
-    /// The `last_executed_ts` field.
-    pub last_executed_ts: Option<i64>,
-    /// The `execution_count` field.
-    pub execution_count: i32,
-    /// The `error_count` field.
-    pub error_count: i32,
-    /// The `last_error` field.
-    pub last_error: Option<String>,
-}
-
-impl From<Module> for ModuleResponse {
-    fn from(m: Module) -> Self {
-        Self {
-            id: m.id,
-            module_name: m.module_name,
-            module_type: m.module_type,
-            version: m.version,
-            description: m.description,
-            is_enabled: m.is_enabled,
-            priority: m.priority,
-            config: m.config,
-            created_ts: m.created_ts,
-            updated_ts: m.updated_ts,
-            last_executed_ts: m.last_executed_ts,
-            execution_count: m.execution_count,
-            error_count: m.error_count,
-            last_error: m.last_error,
-        }
-    }
-}
+/// 模块管理端点的响应体。
+///
+/// **就是 [`Module`]**——storage 实体与响应体的字段（14 个）、类型、serde 形态
+/// 逐字相同，此前在 web 层抄了一份并配一个 14 行纯搬运的 `From`。那份副本没有
+/// 任何独立语义：没有 `#[serde(rename)]`、没有字段裁剪、没有额外计算，
+/// 只是把同样的值搬一遍。
+///
+/// 保留这个别名而不是直接写 `Module`，是为了让「这是对外契约」这件事在
+/// handler 签名上仍然可读；把它换成 `Module` 或在此处加字段都是显式动作。
+///
+/// ⚠️ 若要给响应裁剪字段（例如不外泄 `config` / `last_error`），
+/// 就别再往别名上加东西——那需要一个真的独立结构体与显式转换，
+/// 否则裁剪会悄悄作用到 storage 实体上。
+pub type ModuleResponse = Module;
 
 /// The `SpamCheckResultResponse` struct.
 #[derive(Debug, Serialize, Deserialize)]
@@ -497,7 +458,7 @@ pub async fn create_module(
 
     let module = ctx.module_service.register_module(request).await?;
 
-    Ok((StatusCode::CREATED, Json(ModuleResponse::from(module))))
+    Ok((StatusCode::CREATED, Json(module)))
 }
 
 /// See [`get_module`].
@@ -509,7 +470,7 @@ pub async fn get_module(
     let module =
         ctx.module_service.get_module(&module_name).await?.ok_or_else(|| ApiError::not_found("Module not found"))?;
 
-    Ok(Json(ModuleResponse::from(module)))
+    Ok(Json(module))
 }
 
 /// See [`get_modules_by_type`].
@@ -520,7 +481,7 @@ pub async fn get_modules_by_type(
 ) -> Result<impl IntoResponse, ApiError> {
     let modules = ctx.module_service.get_modules_by_type(&module_type).await?;
 
-    let responses: Vec<ModuleResponse> = modules.into_iter().map(ModuleResponse::from).collect();
+    let responses: Vec<ModuleResponse> = modules;
 
     Ok(Json(responses))
 }
@@ -535,7 +496,7 @@ pub async fn get_all_modules(
 
     let (modules, next_batch) = ctx.module_service.get_all_modules(limit, query.from).await?;
 
-    let responses: Vec<ModuleResponse> = modules.into_iter().map(ModuleResponse::from).collect();
+    let responses: Vec<ModuleResponse> = modules;
 
     Ok(Json(serde_json::json!({
         "modules": responses,
@@ -552,7 +513,7 @@ pub async fn update_module_config(
 ) -> Result<impl IntoResponse, ApiError> {
     let module = ctx.module_service.update_module_config(&module_name, body.config).await?;
 
-    Ok(Json(ModuleResponse::from(module)))
+    Ok(Json(module))
 }
 
 /// See [`enable_module`].
@@ -564,7 +525,7 @@ pub async fn enable_module(
 ) -> Result<impl IntoResponse, ApiError> {
     let module = ctx.module_service.enable_module(&module_name, body.is_enabled).await?;
 
-    Ok(Json(ModuleResponse::from(module)))
+    Ok(Json(module))
 }
 
 /// See [`delete_module`].

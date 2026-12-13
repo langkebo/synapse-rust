@@ -73,13 +73,13 @@
 922 synapse-web/src/routes/directory_reporting.rs
 922 synapse-web/src/routes/room_summary.rs
 896 synapse-services/src/room/service.rs
-886 synapse-web/src/routes/module.rs
 868 synapse-common/src/config/server.rs
 865 synapse-storage/src/worker/repository.rs
 863 synapse-services/src/room/membership/service.rs
 854 synapse-storage/src/registration_token/db_tests.rs
 850 synapse-web/src/routes/admin/room/mod.rs
 850 synapse-web/src/routes/dm.rs
+847 synapse-web/src/routes/module.rs
 838 synapse-storage/src/token.rs
 837 synapse-storage/src/saml/db_tests.rs
 835 synapse-storage/src/push_notification.rs
