@@ -389,7 +389,11 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 // ④ 上一条的 290248 / `7d460f9e32eb4d2c` 是**落盘前的中间态**：`f6f0ff539` 实际提交的
 //    基线是 290644 字节，独立复算 `HEAD:migrations/…v12.sql` 得 `afedb3ad73964c25`
 //    （FNV-1a 64，与下面测试相同的算法）—— 该守卫自 `f6f0ff539` 起即为红。本次按实测收口。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "afedb3ad73964c25";
+// ⑤ `8fbec9947`（存量库 updated_ts 收敛为 NOT NULL，修管理注册 500）在基线末尾追加
+//    `DO $$ … $$` 自愈块与 `saml_logout_requests` 两列，290644 → 294393 字节 ⇒
+//    取新值 `b317a71760634843`。R10 自检：复算改动前 `HEAD~1` 的 290644 字节得
+//    `afedb3ad73964c25`，与本条改动前的常量逐字节一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "b317a71760634843";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
