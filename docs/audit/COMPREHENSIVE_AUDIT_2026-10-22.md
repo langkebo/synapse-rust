@@ -225,7 +225,7 @@ PY
 
 **无开放项。**
 
-- `check_gate_reachability.py`：**72 个 `check_*` 全部可达或已登记，豁免 0**
+- `check_gate_reachability.py`：**73 个 `check_*` 全部可达或已登记，豁免 0**
 - 分层无违规：`scripts/quality/check_route_layering.sh` → `PASS`
 - 依赖分裂 31 → **13 组**（`check_duplicate_deps_ratchet.py`）
 - 生产 `>2000` 行文件 **0 个**；`#[allow]` 无理由 **0 处**

@@ -702,6 +702,18 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
     (AUDIT_DOC, "DUP_PERCENTAGE", r"check_duplication_ratchet\.py\s+(?P<v>\d+\.\d+)%", "附录 A：重复率读数"),
     (AUDIT_DOC, "FILE_SIZE_SCANNED", r"check_file_size_ratchet\.py\s+(?P<v>\d+) 文件", "附录 A：文件大小扫描数"),
     (AUDIT_DOC, "FILE_SIZE_OVER_600", r"文件 / (?P<v>\d+) 超 600 行", "附录 A：超 600 行文件数"),
+    # §二 / §三 / §六 的"同义重复句"：同一个读数在正文里再讲一遍，改一处漏一处就会
+    # 自相矛盾（2026-12 实测：§六 仍写 72 个门禁，而 §0.1 已改 73）。
+    (AUDIT_DOC, "LONG_PROD_FUNCTIONS", r"\*\*(?P<v>\d+) 个生产函数 >300 行\*\*", "§二：>300 行生产函数个数"),
+    (AUDIT_DOC, "MAX_PROD_FUNCTION_LINES", r"行\*\*（最大 `sync_inner` (?P<v>\d+) 行）", "§二：最长生产函数行数"),
+    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"鉴权覆盖 (?P<v>\d+\.\d+)%，", "§三：鉴权覆盖比例"),
+    (AUDIT_DOC, "AUTH_PUBLIC_ROUTES", r"，(?P<v>\d+) 条公开端点逐条登记", "§三：公开端点条数"),
+    (AUDIT_DOC, "GATE_SCRIPTS", r"\*\*(?P<v>\d+) 个 `check_\*` 全部可达或已登记", "§六：门禁脚本数"),
+    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"依赖分裂 31 → \*\*(?P<v>\d+) 组\*\*", "§六：依赖分裂组数"),
+    (AUDIT_DOC, "BIG_PROD_RS_FILES", r"生产 `>2000` 行文件 \*\*(?P<v>\d+) 个\*\*", "§六：生产超大文件数"),
+    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_SITES", r"`#\[allow\]` 无理由 \*\*(?P<v>\d+) 处\*\*", "§六：clippy 无理由处数"),
+    (AUDIT_DOC, "AUTH_ROUTES", r"check_route_auth\.py\s+(?P<v>\d+) 路由", "附录 A：鉴权路由总数"),
+    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"/ (?P<v>\d+\.\d+)% 需凭证", "附录 A：鉴权覆盖比例"),
 )
 
 
