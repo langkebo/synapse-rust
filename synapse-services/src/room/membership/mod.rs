@@ -12,6 +12,8 @@ pub mod error;
 pub mod federation;
 /// Inbound federation invite bookkeeping.
 pub mod federation_invite;
+/// Outbound federation join flow (extracted from `federation` for file size).
+pub mod federation_join;
 /// Friend-DM mirroring hook for ban / kick / unban.
 #[cfg(feature = "friends")]
 pub mod friend_dm_sync;
@@ -580,20 +582,8 @@ impl MembershipService {
     }
 }
 
-// =============================================================================
-// B.3 batch 3/6 — coverage tests for MembershipService query/admin methods.
-//
-// Target: synapse-services/src/room/membership/mod.rs (was 0% covered).
-// Focus areas:
-//   - `get_room_members` JSON building (effective displayname/avatar_url,
-//     reason, origin_server_ts fallback chain, sender fallback)
-//   - `add_member` room-summary update path (no-tx branch)
-//   - `get_invited_members_count` room_summary_service delegation
-//   - `admin_ban_user_membership` storage delegation
-//
-// All tests use in-memory mocks (no DB required) so they run in `cargo test
-// --lib` and CI without PostgreSQL/Redis.
-// =============================================================================
+// Coverage tests for the query/admin methods defined in this file. In-memory
+// mocks only (no DB required); kept out of line to hold this file under the cap.
 
 #[cfg(test)]
 mod coverage_tests;

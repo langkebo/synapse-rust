@@ -124,30 +124,6 @@ pub struct BackupKeyInfo {
     pub session_data: serde_json::Value,
 }
 
-#[derive(Debug, Clone)]
-/// The `BackupKeyUpload` type.
-pub struct BackupKeyUpload {
-    /// The `session_id` field.
-    pub session_id: String,
-    /// The `session_data` field.
-    pub session_data: String,
-    /// The `first_message_index` field.
-    pub first_message_index: i64,
-    /// The `forwarded_count` field.
-    pub forwarded_count: i64,
-    /// The `is_verified` field.
-    pub is_verified: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `RecoveryRequest` type.
-pub struct RecoveryRequest {
-    /// The `version` field.
-    pub version: String,
-    /// The `rooms` field.
-    pub rooms: Option<Vec<String>>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// The `RecoveryResponse` type.
 pub struct RecoveryResponse {
@@ -176,36 +152,6 @@ pub struct RecoveryProgress {
     pub started_ts: i64,
     /// The `updated_ts` field.
     pub updated_ts: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `RecoverySession` type.
-pub struct RecoverySession {
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `version` field.
-    pub version: String,
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `session_id` field.
-    pub session_id: String,
-    /// The `session_data` field.
-    pub session_data: serde_json::Value,
-    /// The `first_message_index` field.
-    pub first_message_index: i64,
-    /// The `forwarded_count` field.
-    pub forwarded_count: i64,
-    /// The `is_verified` field.
-    pub is_verified: bool,
-    /// The `recovered_ts` field.
-    pub recovered_ts: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// The `BackupVerificationRequest` type.
-pub struct BackupVerificationRequest {
-    /// The `version` field.
-    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

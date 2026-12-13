@@ -237,7 +237,6 @@ pub use rtc::RtcInfraSettings;
 #[cfg(feature = "voip-tracking")]
 pub use rtc::RtcSessionService;
 pub use rtc::TurnCredentials;
-pub use rtc::VoipSettings;
 #[cfg(feature = "voip-tracking")]
 pub use rtc::{
     to_matrix_event, CallAnswer, CallAnswerEvent, CallCandidatesEvent, CallHangupEvent, CallInviteEvent, CallOffer,

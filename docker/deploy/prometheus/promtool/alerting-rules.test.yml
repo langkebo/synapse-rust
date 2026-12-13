@@ -197,3 +197,35 @@ tests:
         alertname: BurnRedactionFailures
         exp_alerts: []
 
+  # ── RTC SFU 摘除失败：5 分钟内出现失败 ⇒ 应响（RED-29）──────────────────
+  - interval: 1m
+    input_series:
+      - series: 'rtc_sfu_removal_failures_total'
+        values: '0+1x11'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RtcSfuRemovalFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: voip
+              service: synapse-rust
+            exp_annotations:
+              summary: "RTC SFU 参与者摘除失败（5 分钟内出现过）"
+              description: |-
+                通话结束后从 LiveKit 摘除参与者失败，登记表里的连接会一直留到凭证过期。
+                排查顺序：① 看 `rtc_sfu_participants_removed_total` 是否同步停滞
+                （停滞 = 整条摘除链路都不通，优先查 LiveKit 健康与网络/地址配置）；
+                ② 只有部分失败时查 `sfu_cleanup` 的 warn 日志里的 HTTP 状态码。
+                连接会在凭证过期后自行消散，但期间持续占用 SFU 侧配额，不要只靠自然过期。
+
+  # 反例：失败计数恒为 0 ⇒ 不应响
+  - interval: 1m
+    input_series:
+      - series: 'rtc_sfu_removal_failures_total'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RtcSfuRemovalFailures
+        exp_alerts: []
+

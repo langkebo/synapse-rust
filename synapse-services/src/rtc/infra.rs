@@ -39,9 +39,6 @@ pub struct RtcInfraSettings {
     pub stun_uris: Vec<String>,
 }
 
-/// Type alias `VoipSettings`.
-pub type VoipSettings = RtcInfraSettings;
-
 /// The `RtcInfraService` struct.
 ///
 /// 持有**两个互相独立**的配置来源：

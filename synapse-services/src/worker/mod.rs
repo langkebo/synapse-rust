@@ -53,6 +53,6 @@ pub use types::{
     WorkerTopologyEntry, WorkerTopologyPreset, WorkerTopologyPresetInstance, WorkerTopologySummary, WorkerType,
 };
 pub use write_streams::{
-    instance_base_url, non_local_routes, stream_for_write, write_route, WriteRoute, WriteStream,
-    WRITE_FORWARD_SECRET_HEADER, WRITE_FORWARD_STREAM_HEADER,
+    instance_base_url, stream_for_write, write_route, WriteRoute, WriteStream, WRITE_FORWARD_SECRET_HEADER,
+    WRITE_FORWARD_STREAM_HEADER,
 };

@@ -8,8 +8,7 @@
 //! flat `synapse_storage::UserStorage`.
 
 pub use crate::captcha::{
-    CaptchaConfig, CaptchaRateLimit, CaptchaSendLog, CaptchaStorage, CaptchaTemplate, CreateCaptchaRequest,
-    CreateSendLogRequest, RegistrationCaptcha,
+    CaptchaSendLog, CaptchaStorage, CaptchaTemplate, CreateCaptchaRequest, CreateSendLogRequest, RegistrationCaptcha,
 };
 pub use crate::device::{Device, DeviceListStoreApi, DeviceStorage};
 pub use crate::openid_token::{CreateOpenIdTokenRequest, OpenIdToken, OpenIdTokenStorage, OpenIdTokenStoreApi};
@@ -30,11 +29,10 @@ pub use crate::user::{
 pub use crate::cas::{
     CasProxyGrantingTicket, CasProxyTicket, CasRegisteredService, CasSloSession, CasStorage, CasStoreApi, CasTicket,
     CasUserAttribute, CreatePgtRequest, CreateProxyTicketRequest, CreateTicketRequest, RegisterServiceRequest,
-    ValidateTicketRequest,
 };
 pub use crate::email_verification::*;
 #[cfg(feature = "privacy-ext")]
-pub use crate::privacy::{CreatePrivacySettingsParams, PrivacySettingsUpdate, PrivacyStorage, UserPrivacySettings};
+pub use crate::privacy::{PrivacySettingsUpdate, PrivacyStorage, UserPrivacySettings};
 pub use crate::refresh_token::*;
 pub use crate::registration_token::*;
 #[cfg(feature = "saml-sso")]

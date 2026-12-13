@@ -10,7 +10,6 @@
 1248 synapse-web/src/routes/federation/keys.rs
 1245 synapse-storage/src/friend_room/db_tests.rs
 1244 synapse-storage/src/worker/db_tests.rs
-1240 synapse-services/src/room/membership/federation.rs
 1219 synapse-common/src/test_schema_guard.rs
 1219 synapse-services/src/oidc_service.rs
 1216 synapse-services/src/search_service.rs
@@ -24,7 +23,7 @@
 1145 synapse-web/src/routes/admin/user.rs
 1142 synapse-storage/src/invite_blocklist.rs
 1126 synapse-federation/src/event_broadcaster.rs
-1125 synapse-common/src/crypto.rs
+1113 synapse-common/src/crypto.rs
 1111 synapse-services/src/worker/topology_validator.rs
 1102 synapse-services/src/server_notification_service.rs
 1098 synapse-storage/src/application_service/db_tests.rs
@@ -64,8 +63,8 @@
 965 synapse-services/src/admin_user_service.rs
 964 synapse-storage/src/server_notification/repository.rs
 964 synapse-web/src/routes/app_service.rs
-961 synapse-storage/src/privacy.rs
 957 synapse-services/src/refresh_token_service.rs
+954 synapse-storage/src/privacy.rs
 941 synapse-storage/src/retention.rs
 934 synapse-web/src/routes/context.rs
 926 synapse-common/src/security.rs
@@ -91,11 +90,11 @@
 816 synapse-storage/src/test_mocks/room.rs
 814 synapse-services/src/room/messaging/messages.rs
 804 synapse-services/src/invite_blocklist_service.rs
-800 synapse-services/src/room/lifecycle/create.rs
 794 synapse-common/src/validation.rs
 789 synapse-e2ee/src/key_rotation/service.rs
 772 synapse-common/src/redaction.rs
 768 synapse-federation/src/event_auth/rules.rs
+766 synapse-services/src/room/membership/federation.rs
 755 synapse-web/src/routes/handlers/room/management/metadata.rs
 749 synapse-services/src/background_update_service.rs
 744 synapse-common/src/push_rules.rs
@@ -134,7 +133,6 @@
 625 synapse-storage/src/test_mocks/thread.rs
 624 synapse-storage/src/room/api.rs
 623 synapse-storage/src/test_mocks/tests/burn_after_read.rs
-622 synapse-services/src/sync_service/types.rs
 619 synapse-storage/src/device/db_tests.rs
 615 synapse-services/src/room/summary/service.rs
 615 synapse-storage/src/monitoring.rs

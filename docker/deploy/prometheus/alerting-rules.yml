@@ -645,3 +645,26 @@ groups:
             若确认是配置问题（如 redaction 端口未注入），先修配置再手动重放 job，
             不要直接清空 `burn_redaction_jobs`。
 
+  # === RTC / SFU 清理（RED-29）=== 2026-12-13
+  # `rtc_sfu_removal_failures_total` 由 `synapse-services/src/room/membership/sfu_cleanup.rs`
+  # 在成员离开后从 LiveKit 摘除参与者失败时递增。非零说明登记表里有连接在过期前一直留在
+  # SFU 上：LiveKit 不可达、凭证过期、或 SFU 地址/密钥配错都会这样，而**没有任何用户可见报错**。
+  # 计数器此前只写模块内原子量、`/metrics` 里根本没有这条序列，所以本条规则一度无法生效。
+  - name: rtc-media
+    rules:
+      - alert: RtcSfuRemovalFailures
+        expr: increase(rtc_sfu_removal_failures_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: voip
+          service: synapse-rust
+        annotations:
+          summary: "RTC SFU 参与者摘除失败（5 分钟内出现过）"
+          description: |-
+            通话结束后从 LiveKit 摘除参与者失败，登记表里的连接会一直留到凭证过期。
+            排查顺序：① 看 `rtc_sfu_participants_removed_total` 是否同步停滞
+            （停滞 = 整条摘除链路都不通，优先查 LiveKit 健康与网络/地址配置）；
+            ② 只有部分失败时查 `sfu_cleanup` 的 warn 日志里的 HTTP 状态码。
+            连接会在凭证过期后自行消散，但期间持续占用 SFU 侧配额，不要只靠自然过期。
+

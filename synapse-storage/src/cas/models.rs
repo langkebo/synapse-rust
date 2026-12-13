@@ -146,15 +146,6 @@ pub struct CreateTicketRequest {
     pub expires_in_seconds: i64,
 }
 
-/// The `ValidateTicketRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ValidateTicketRequest {
-    /// The `ticket_id` field.
-    pub ticket_id: String,
-    /// The `service_url` field.
-    pub service_url: String,
-}
-
 /// The `CreateProxyTicketRequest` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateProxyTicketRequest {

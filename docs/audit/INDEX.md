@@ -18,7 +18,7 @@
 
 | 文档 | 描述 | 更新日期 |
 |------|------|----------|
-| **[COMPREHENSIVE_AUDIT_2026-10-22.md](COMPREHENSIVE_AUDIT_2026-10-22.md)** | **未解决问题清单（living audit，逐轮更新；已关闭条目正文在 `archive/` 的 closed-detail）**。**2026-12-13 第八轮重审**（基线 `6cab467bf`）：按 8 维度 + 冗余专项（重点语音）重跑，已处理项不再显示；现 **8 条开放**（P2×4 / P3×4，P0/P1 = 0），其中 4 条为本轮新发现（**TEST-08** 零引用守卫在 HEAD 红——CI 的 `--test unit` 车道因此是红的、**RED-29** SFU 指标只写不读、RED-28/30 语音上限常量双份） | 2026-12-13（第八轮） |
+| **[COMPREHENSIVE_AUDIT_2026-10-22.md](COMPREHENSIVE_AUDIT_2026-10-22.md)** | **未解决问题清单（living audit，逐轮更新；已关闭条目正文在 `archive/` 的 closed-detail）**。**2026-12-13 第八轮重审**（基线 `6cab467bf`）：按 8 维度 + 冗余专项（重点语音）重跑，已处理项不再显示；现 **7 条开放**（P2×3 / P3×4，P0/P1 = 0），其中 3 条为本轮新发现（**RED-29** 全部 7 个 RTC 计数器未接 `/metrics`、RED-28/30 语音上限常量双份）；**TEST-08**（零引用守卫在 HEAD 红——CI 的 `--test unit` 车道因此是红的）已于 `9a65f960f` 关闭，索引见附录 D | 2026-12-13（第八轮，次日回填 TEST-08） |
 | **[REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md](REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md)** | **剩余问题与优化建议（第八轮复核快照 `96d64c34d`；非最新，最新待跟进见 11-22 报告 §7）**：10 条未解决（P1×4 / P2×3 / P3×3）+ 8 条被证伪的旧结论 + 对照上游 v1.163.0 的三批方案；含"工作区函数型门禁"方法论备注 | 2026-10-29 |
 | **[FULL_REVIEW_OPTIMIZATION_2026-11-22.md](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)** | **全量审查与优化报告（快照 `4f490b03`）**：静态检查 / 安全专项 / 回归证据 / 已修复 5 项 / 待跟进 6 项 | 2026-11-22 |
 | **[BACKEND_REMAINING_ISSUES_2026-12-02.md](BACKEND_REMAINING_ISSUES_2026-12-02.md)** | **后端遗留问题与优化方案（基线 `5dd97a6c`）**：20 条（P1×9 / P2×11）+ 交付前置 3 条 + 排期与验收建议；面向后端开发直接派工 | 2026-12-02 |

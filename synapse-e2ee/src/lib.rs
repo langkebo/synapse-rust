@@ -62,9 +62,8 @@ mod vodozemac_interop_tests;
 
 // Explicit exports for backup module
 pub use backup::models::{
-    BackupKeyInfo, BackupKeyUpload, BackupKeyUploadRequest, BackupUploadRequest, BackupUploadResponse,
-    BackupVerificationRequest, BackupVerificationResponse, BackupVersion, BatchRecoveryRequest, BatchRecoveryResponse,
-    KeyBackup, RecoveryProgress, RecoveryRequest, RecoveryResponse, RecoverySession,
+    BackupKeyInfo, BackupKeyUploadRequest, BackupUploadRequest, BackupUploadResponse, BackupVerificationResponse,
+    BackupVersion, BatchRecoveryRequest, BatchRecoveryResponse, KeyBackup, RecoveryProgress, RecoveryResponse,
 };
 pub use backup::service::KeyBackupService;
 

@@ -41,13 +41,6 @@ pub struct PrivacySettingsUpdate {
     pub room_membership_visibility: Option<String>,
 }
 
-/// The `CreatePrivacySettingsParams` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreatePrivacySettingsParams {
-    /// The `user_id` field.
-    pub user_id: String,
-}
-
 impl Default for UserPrivacySettings {
     fn default() -> Self {
         let now = current_timestamp_millis();

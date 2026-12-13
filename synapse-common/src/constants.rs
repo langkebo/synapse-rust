@@ -9,9 +9,6 @@ use std::time::Duration;
 // Database & Cache Constants
 // ============================================================================
 
-/// Default TTL for cache entries in seconds
-pub const DEFAULT_CACHE_TTL_SECONDS: u64 = 3600;
-
 /// Default TTL for user profile cache entries in seconds
 pub const USER_PROFILE_CACHE_TTL: u64 = 3600;
 
@@ -27,29 +24,6 @@ pub const DEFAULT_PAGE_SIZE: i64 = 20;
 
 /// Minimum pagination limit
 pub const MIN_PAGINATION_LIMIT: i64 = 1;
-
-// ============================================================================
-// Rate Limiting Constants
-// ============================================================================
-
-/// Max nonce requests per IP per hour
-pub const ADMIN_REGISTER_NONCE_RATE_LIMIT: u32 = 3;
-
-/// Max registration attempts per IP per hour
-pub const ADMIN_REGISTER_RATE_LIMIT: u32 = 2;
-
-/// Token bucket rate limit capacity
-pub const TOKEN_BUCKET_CAPACITY: u32 = 10;
-
-// ============================================================================
-// Time Durations
-// ============================================================================
-
-/// Session token lifetime (30 minutes)
-pub const SESSION_MAX_LIFETIME_SECS: u64 = 1800;
-
-/// Session idle timeout (10 minutes)
-pub const SESSION_IDLE_TIMEOUT_SECS: u64 = 600;
 
 // ============================================================================
 // Validation Constants
@@ -79,16 +53,6 @@ pub const MAX_MESSAGE_LENGTH: usize = 65536;
 /// Maximum device ID length
 pub const MAX_DEVICE_ID_LENGTH: usize = 255;
 
-/// Maximum room alias length
-pub const MAX_ROOM_ALIAS_LENGTH: usize = 255;
-
-// ============================================================================
-// File Size Limits
-// ============================================================================
-
-/// Maximum size for voice data files (10MB)
-pub const MAX_VOICE_DATA_SIZE: usize = 10 * 1024 * 1024;
-
 // ============================================================================
 // Room Defaults
 // ============================================================================
@@ -98,9 +62,6 @@ pub const DEFAULT_JOIN_RULE: &str = "invite";
 
 /// Default room history visibility
 pub const DEFAULT_HISTORY_VISIBILITY: &str = "joined";
-
-/// Default room guest access
-pub const DEFAULT_GUEST_ACCESS: &str = "forbidden";
 
 // ============================================================================
 // Timestamp Validation Window
@@ -117,21 +78,8 @@ pub const TIMESTAMP_WINDOW_SECONDS: i64 = 5 * 60;
 // Token Expiry
 // ============================================================================
 
-/// Default access token expiry in seconds (1 hour)
-pub const DEFAULT_ACCESS_TOKEN_EXPIRY_SECS: i64 = 3600;
-
 /// Default refresh token expiry in seconds (7 days)
 pub const DEFAULT_REFRESH_TOKEN_EXPIRY_SECS: i64 = 604800;
-
-// ============================================================================
-// Database Connection Pool
-// ============================================================================
-
-/// Default maximum database connections
-pub const DEFAULT_DB_MAX_CONNECTIONS: u32 = 5;
-
-/// Database connection acquire timeout in seconds
-pub const DB_ACQUIRE_TIMEOUT_SECS: u64 = 10;
 
 // ============================================================================
 // Helper Functions

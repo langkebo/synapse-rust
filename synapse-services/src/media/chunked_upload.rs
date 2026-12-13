@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
@@ -10,13 +9,6 @@ use uuid::Uuid;
 pub use synapse_storage::media::{ChunkUploadRequest, ChunkUploadResponse, CompletedUploadData, UploadProgress};
 
 pub(crate) mod scan;
-
-/// The `CompleteUploadRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompleteUploadRequest {
-    /// The `upload_id` field.
-    pub upload_id: String,
-}
 
 /// Upper bound on how many chunks one upload may declare.
 ///

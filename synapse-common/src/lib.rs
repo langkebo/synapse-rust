@@ -108,6 +108,8 @@ pub mod room_creator;
 pub mod room_id;
 /// Module `room_versions`.
 pub mod room_versions;
+/// Module `rtc_metrics` — RTC（TURN / 通话 / 会话 / SFU 清理）指标。
+pub mod rtc_metrics;
 /// Module `sanitizer`.
 pub mod sanitizer;
 /// Module `security`.
@@ -204,13 +206,10 @@ pub use config::{
 };
 /// Re-exported item.
 pub use constants::{
-    millis, secs, ADMIN_REGISTER_NONCE_RATE_LIMIT, ADMIN_REGISTER_RATE_LIMIT, DB_ACQUIRE_TIMEOUT_SECS,
-    DEFAULT_ACCESS_TOKEN_EXPIRY_SECS, DEFAULT_CACHE_TTL_SECONDS, DEFAULT_DB_MAX_CONNECTIONS, DEFAULT_GUEST_ACCESS,
-    DEFAULT_HISTORY_VISIBILITY, DEFAULT_JOIN_RULE, DEFAULT_PAGE_SIZE, DEFAULT_REFRESH_TOKEN_EXPIRY_SECS,
+    millis, secs, DEFAULT_HISTORY_VISIBILITY, DEFAULT_JOIN_RULE, DEFAULT_PAGE_SIZE, DEFAULT_REFRESH_TOKEN_EXPIRY_SECS,
     MAX_DEVICE_ID_LENGTH, MAX_DISPLAY_NAME_LENGTH, MAX_MESSAGE_LENGTH, MAX_PAGINATION_LIMIT, MAX_PASSWORD_LENGTH,
-    MAX_REASON_LENGTH, MAX_ROOM_ALIAS_LENGTH, MAX_USERNAME_LENGTH, MAX_VOICE_DATA_SIZE, MIN_PAGINATION_LIMIT,
-    MIN_PASSWORD_LENGTH, MIN_USERNAME_LENGTH, SESSION_IDLE_TIMEOUT_SECS, SESSION_MAX_LIFETIME_SECS,
-    TIMESTAMP_WINDOW_SECONDS, TOKEN_BUCKET_CAPACITY, USER_PROFILE_CACHE_TTL,
+    MAX_REASON_LENGTH, MAX_USERNAME_LENGTH, MIN_PAGINATION_LIMIT, MIN_PASSWORD_LENGTH, MIN_USERNAME_LENGTH,
+    TIMESTAMP_WINDOW_SECONDS, USER_PROFILE_CACHE_TTL,
 };
 #[cfg(test)]
 /// Re-exported item.
@@ -221,7 +220,7 @@ pub use crypto::{
     generate_device_id, generate_event_id, generate_room_id, generate_salt, generate_token, hash_password,
     hash_password_with_config, hash_password_with_params, hash_token, hmac_sha256, is_legacy_hash,
     migrate_password_hash, migrate_password_hash_with_config, random_string, secure_compare, secure_compare_bytes,
-    validate_token_hash_secret, verify_password, verify_password_legacy, verify_token_hash, ServerSigningKey,
+    validate_token_hash_secret, verify_password, verify_password_legacy, verify_token_hash,
 };
 /// Re-exported item.
 pub use error::{init_error_metrics, ApiError, ApiErrorCause, ApiErrorKind, ApiResponse, ApiResult, MatrixErrorCode};

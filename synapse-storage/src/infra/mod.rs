@@ -40,9 +40,8 @@ pub use crate::schema_health_check::*;
 #[cfg(feature = "server-notifications")]
 pub use crate::server_notification::{
     decode_server_notification_cursor, encode_server_notification_cursor, CreateNotificationRequest,
-    CreateTemplateRequest, NotificationDeliveryLog, NotificationTemplate, NotificationWithStatus,
-    ScheduledNotification, ServerNotification, ServerNotificationCursor, ServerNotificationStorage,
-    ServerNotificationStoreApi, UserNotificationStatus,
+    CreateTemplateRequest, NotificationTemplate, NotificationWithStatus, ScheduledNotification, ServerNotification,
+    ServerNotificationCursor, ServerNotificationStorage, ServerNotificationStoreApi, UserNotificationStatus,
 };
 pub use crate::trigram_ranking::*;
 pub use crate::worker::{

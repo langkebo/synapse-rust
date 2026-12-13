@@ -357,16 +357,3 @@ pub struct ThreadSearchParams {
     /// 三个字段由构造方保证**要么同时给、要么同时不给**（SQL 用 `$4 IS NULL` 判"无游标"）。
     pub cursor: Option<ThreadSearchCursor>,
 }
-
-/// The `ThreadWithReplies` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThreadWithReplies {
-    /// The `root` field.
-    pub root: ThreadRoot,
-    /// The `replies` field.
-    pub replies: Vec<ThreadReply>,
-    /// The `reply_count` field.
-    pub reply_count: i32,
-    /// The `participants` field.
-    pub participants: Vec<String>,
-}

@@ -45,7 +45,6 @@ pub use error::RtcError;
 pub use infra::RtcInfraService;
 pub use infra::RtcInfraSettings;
 pub use infra::TurnCredentials;
-pub use infra::VoipSettings;
 
 #[cfg(feature = "voip-tracking")]
 pub use call::CallOrchestrationService;

@@ -2,6 +2,7 @@
 
 use crate::burn_metrics::BurnMetrics;
 use crate::metrics::{Counter, DynamicCounterTemplate, DynamicGaugeTemplate, Gauge, Histogram, MetricsCollector};
+use crate::rtc_metrics::RtcMetricsRecord;
 use std::sync::{Arc, OnceLock};
 
 mod custom_metrics;
@@ -251,6 +252,9 @@ pub struct ServerMetrics {
 
     /// 阅后即焚 redaction 指标（拆到 `burn_metrics` 以免本文件继续增长）。
     pub burn: BurnMetrics,
+
+    /// RTC（TURN / 通话 / 会话 / SFU 清理）指标，写入侧见 `synapse-services/src/rtc/metrics.rs`。
+    pub rtc: RtcMetricsRecord,
 
     // ========================================================================
     // NEW CUSTOM METRICS FOR OBSERVABILITY OPTIMIZATION (2026-09-30)

@@ -6,7 +6,12 @@ use synapse_storage::voice::VoiceStorage;
 const ALLOWED_AUDIO_TYPES: &[&str] =
     &["audio/ogg", "audio/mp4", "audio/mpeg", "audio/webm", "audio/wav", "audio/aac", "audio/flac"];
 
-const MAX_VOICE_SIZE: usize = 50 * 1024 * 1024;
+/// 语音消息体积上限（50MB）。
+///
+/// 这是全仓唯一的口径：`synapse-common` 里旧的 `MAX_VOICE_DATA_SIZE`（10MB）零调用且
+/// 与实际生效值不一致，已删除（RED-28 / RED-30）。测试也引用本常量，避免再出现
+/// 第二份字面量。
+pub const MAX_VOICE_SIZE: usize = 50 * 1024 * 1024;
 
 /// The `VoiceMessageUploadParams` struct.
 #[derive(Debug, Clone)]
@@ -466,13 +471,13 @@ mod tests {
         let params = VoiceMessageUploadParams {
             user_id: "@alice:example.com".to_string(),
             room_id: Some("!room:example.com".to_string()),
-            content: vec![0u8; 50 * 1024 * 1024],
+            content: vec![0u8; MAX_VOICE_SIZE],
             content_type: "audio/ogg".to_string(),
             duration_ms: 60000,
             waveform: Some(vec![0u16; 100]),
         };
 
-        assert_eq!(params.content.len(), 50 * 1024 * 1024);
+        assert_eq!(params.content.len(), MAX_VOICE_SIZE);
         assert_eq!(params.duration_ms, 60000);
         assert_eq!(params.waveform.as_ref().unwrap().len(), 100);
     }

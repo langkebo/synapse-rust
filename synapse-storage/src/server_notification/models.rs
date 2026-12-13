@@ -103,25 +103,6 @@ pub struct NotificationTemplate {
     pub updated_ts: i64,
 }
 
-/// The `NotificationDeliveryLog` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct NotificationDeliveryLog {
-    /// The `id` field.
-    pub id: i64,
-    /// The `notification_id` field.
-    pub notification_id: i64,
-    /// The `user_id` field.
-    pub user_id: Option<String>,
-    /// The `delivery_method` field.
-    pub delivery_method: String,
-    /// The `status` field.
-    pub status: String,
-    /// The `error_message` field.
-    pub error_message: Option<String>,
-    /// The `delivered_ts` field.
-    pub delivered_ts: i64,
-}
-
 /// The `ScheduledNotification` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ScheduledNotification {

@@ -10,9 +10,9 @@ pub use crate::sliding_sync_service::SlidingSyncService;
 pub use crate::sync_helpers::{room_event_to_json, state_event_to_json};
 pub use crate::sync_service::{
     BuildRoomSyncRequest, BuildRoomSyncValueRequest, BuildSyncResponseRequest, FetchEventsRequest, IncrementalUpdate,
-    LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, RoomSyncState,
-    StateEventsBatchParams, SyncEventFormat, SyncFilter, SyncPerformanceSnapshot, SyncRequest, SyncResponseFilter,
-    SyncRoomSection, SyncService, SyncServiceDeps, SyncServiceRequest, SyncState, SyncToken,
+    LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, StateEventsBatchParams,
+    SyncEventFormat, SyncFilter, SyncPerformanceSnapshot, SyncResponseFilter, SyncRoomSection, SyncService,
+    SyncServiceDeps, SyncServiceRequest, SyncToken,
 };
 
 // P7.4 — additional sync-domain service re-exports (previously flat in lib.rs).

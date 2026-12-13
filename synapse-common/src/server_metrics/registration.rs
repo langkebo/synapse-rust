@@ -121,6 +121,9 @@ impl ServerMetrics {
             // B7: 阅后即焚真删除（redaction）结果与扫描量
             burn: BurnMetrics::register(&collector),
 
+            // RED-29: RTC 计数器（写入侧在 synapse-services/src/rtc/metrics.rs）
+            rtc: RtcMetricsRecord::register(&collector),
+
             // ========================================================================
             // NEW CUSTOM METRICS REGISTRATION (2026-09-30)
             // Phase 1 implementation from prometheus-custom-metrics.md

@@ -18,7 +18,7 @@ pub use crate::membership::{
 pub use crate::room_account_data::{RoomAccountDataRecord, RoomAccountDataStorage, RoomAccountDataStoreApi};
 pub use crate::thread::{
     CreateThreadReplyParams, CreateThreadRootParams, ThreadListParams, ThreadReadReceipt, ThreadRelation, ThreadReply,
-    ThreadRoot, ThreadStatistics, ThreadStorage, ThreadStoreApi, ThreadSubscription, ThreadSummary, ThreadWithReplies,
+    ThreadRoot, ThreadStatistics, ThreadStorage, ThreadStoreApi, ThreadSubscription, ThreadSummary,
 };
 
 // P7.3: relations/retention/room_summary/room_tag/beacon/widget/burn_after_read/friend_room
@@ -32,8 +32,7 @@ pub use crate::beacon::{
 pub use crate::burn_after_read::*;
 #[cfg(feature = "friends")]
 pub use crate::friend_room::{
-    AddFriendToGroupParams, CreateFriendGroupParams, DirectRoomFallbackLink, DmPartnerRecord, FriendDmLink,
-    FriendRequestRecord, FriendRoomStorage, RemoveFriendFromGroupParams, RenameFriendGroupParams,
+    DirectRoomFallbackLink, DmPartnerRecord, FriendDmLink, FriendRequestRecord, FriendRoomStorage,
 };
 pub use crate::relations::*;
 pub use crate::retention::*;

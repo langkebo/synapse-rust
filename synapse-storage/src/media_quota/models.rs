@@ -55,25 +55,6 @@ pub struct UserMediaQuota {
     pub updated_ts: Option<i64>,
 }
 
-/// The `MediaUsageLog` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct MediaUsageLog {
-    /// The `id` field.
-    pub id: i64,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `media_id` field.
-    pub media_id: String,
-    /// The `file_size_bytes` field.
-    pub file_size_bytes: i64,
-    /// The `mime_type` field.
-    pub mime_type: Option<String>,
-    /// The `operation` field.
-    pub operation: String,
-    /// The `timestamp` field.
-    pub timestamp: i64,
-}
-
 /// The `MediaQuotaAlert` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct MediaQuotaAlert {

@@ -19,9 +19,9 @@ mod tests_tokens;
 mod types;
 pub use types::{
     BuildRoomSyncRequest, BuildRoomSyncValueRequest, BuildSyncResponseRequest, FetchEventsRequest, IncrementalUpdate,
-    LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, RoomSyncState,
-    StateEventsBatchParams, SyncEventFormat, SyncFilter, SyncPerformanceSnapshot, SyncRequest, SyncResponseFilter,
-    SyncRoomSection, SyncServiceDeps, SyncServiceRequest, SyncState, SyncToken,
+    LazyLoadMembersRequest, LazyLoadedMembersCacheKey, RoomFilter, RoomSyncCounts, StateEventsBatchParams,
+    SyncEventFormat, SyncFilter, SyncPerformanceSnapshot, SyncResponseFilter, SyncRoomSection, SyncServiceDeps,
+    SyncServiceRequest, SyncToken,
 };
 
 use lazy_load::LazyLoadedMemberState;

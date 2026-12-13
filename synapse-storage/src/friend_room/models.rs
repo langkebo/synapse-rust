@@ -27,56 +27,6 @@ pub struct DmPartnerRecord {
     pub avatar_url: String,
 }
 
-/// 创建好友分组的参数
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CreateFriendGroupParams {
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `group_name` field.
-    pub group_name: String,
-}
-
-/// 添加好友到分组的参数
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct AddFriendToGroupParams {
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `group_name` field.
-    pub group_name: String,
-    /// The `friend_id` field.
-    pub friend_id: String,
-}
-
-/// 从分组移除好友的参数
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct RemoveFriendFromGroupParams {
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `group_name` field.
-    pub group_name: String,
-    /// The `friend_id` field.
-    pub friend_id: String,
-}
-
-/// 重命名好友分组的参数
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct RenameFriendGroupParams {
-    /// The `room_id` field.
-    pub room_id: String,
-    /// The `user_id` field.
-    pub user_id: String,
-    /// The `old_group_name` field.
-    pub old_group_name: String,
-    /// The `new_group_name` field.
-    pub new_group_name: String,
-}
-
 /// The `FriendRequestRecord` struct.
 #[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, serde::Deserialize)]
 pub struct FriendRequestRecord {

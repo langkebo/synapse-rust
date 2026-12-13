@@ -11,8 +11,11 @@
 //!
 //! # 已知盲区（判据偏保守，只会漏报，不会误报）
 //! * 同名项共享计数：两个 crate 各有一个 `pub fn new`，其中一个是死的也不会被报出。
-//! * 具名再导出让计数 +1：`pub use module::Item;` 之后再无引用的项不会被报出
-//!   （glob 再导出 `pub use module::*;` 不含项名，不受影响）。
+//! * 具名再导出**不算**引用（见 [`blank_reexports`]）：`pub use module::Item;` 只是把
+//!   名字搬到另一个路径，不构成「有人用过」。此前把 re-export 计入引用，等于给所有
+//!   `pub const` 开了豁免通道——只要在 `lib.rs` 里 `pub use` 一次就永不报警，
+//!   `MAX_VOICE_DATA_SIZE` 正是这样活下来的。glob 再导出（`pub use module::*;`）不含
+//!   项名，本来就不影响判定。
 //! * 只按名字计数，不区分类型：`a.stop()` 会让所有 crate 的 `stop` 都算作被引用。
 //! * 宏拼接的名字（`paste!`/`concat_idents!`）看不到。
 //!
@@ -26,8 +29,9 @@
 //! # 红证明
 //! 下面的 `scanner_*` / `gate_*` / `strip_tests` 元测试在临时目录里用探针文件跑
 //! 同一套扫描和判定逻辑：未引用的 `pub fn` 必须被报出、被引用的不得被报出、注释和
-//! 文档链接里的出现不算引用、原始字符串里的引号不能让剥离器失步、基线外的新违规和
-//! 基线内的过期行都必须让判定失败。扫描逻辑被改坏时，元测试先变红。
+//! 文档链接里的出现不算引用、原始字符串里的引号不能让剥离器失步、只有 `pub use`
+//! 的项必须被报出、基线外的新违规和基线内的过期行都必须让判定失败。扫描逻辑被改坏
+//! 时，元测试先变红。
 //!
 //! 对真实仓库的探针验证（新增本守卫时已做，改动扫描逻辑后必须重做）：在任一
 //! crate 的 `src/lib.rs` 里加一行 `pub fn unreferenced_probe() {}`，
@@ -208,6 +212,24 @@ pub(crate) fn strip_comments_and_literals(src: &str) -> String {
     String::from_utf8(out).expect("ASCII 替换不改变 UTF-8 合法性")
 }
 
+/// 把 `pub use ...;`（含 `pub(crate)` / `pub(super)` 等可见性限定）整条抹成空格。
+///
+/// 具名再导出只是把名字搬到另一个路径，不构成「有人调用过」。若把它计入引用，
+/// `pub use` 就成了零引用项的豁免通道：任何 `pub const` 只要在 `lib.rs` 里再导出一次
+/// 就永不报警（RED-28 的 `MAX_VOICE_DATA_SIZE` 即为此类）。glob 再导出不含项名，
+/// 不受影响。
+pub(crate) fn blank_reexports(src: &str, pattern: &Regex) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut last = 0;
+    for matched in pattern.find_iter(src) {
+        out.push_str(&src[last..matched.start()]);
+        out.extend(matched.as_str().chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+        last = matched.end();
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
 /// 递归收集 `*.rs` 文件（不依赖 walkdir）。
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(dir)
@@ -234,6 +256,8 @@ pub(crate) fn scan(root: &Path) -> ScanReport {
 
     let definition = Regex::new(DEFINITION_PATTERN).expect("DEFINITION_PATTERN 必须能编译");
     let identifier = Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("identifier pattern 必须能编译");
+    // 整条 `pub use ...;`，允许跨行（`pub use a::{B, C};`）与可见性限定。
+    let reexport = Regex::new(r"(?ms)^[ \t]*pub(?:\s*\([^)]*\))?\s+use\b.*?;").expect("reexport pattern 必须能编译");
 
     // 第一遍：剥注释/字面量，并收集定义。
     let mut stripped = Vec::with_capacity(files.len());
@@ -242,6 +266,8 @@ pub(crate) fn scan(root: &Path) -> ScanReport {
         let text = fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("unreferenced_item_guard: cannot read {} ({error})", path.display()));
         let text = strip_comments_and_literals(&text);
+        // 再导出不算引用：先整条抹掉，避免 `pub use` 把零引用项藏起来。
+        let text = blank_reexports(&text, &reexport);
         // 紧邻定义的连续属性行里若有 `#[test]` / `#[tokio::test]`，该函数由测试框架
         // 按名字调用，不算零引用。
         let mut attribute_run_is_test = false;
@@ -360,6 +386,25 @@ fn scanner_ignores_comments_strings_doc_links_and_mod_declarations() {
 fn scanner_skips_test_functions() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(&dir, "a.rs", "#[test]\n#[ignore]\npub fn sync_probe() {}\n#[tokio::test]\npub async fn async_probe() {}\n");
+    assert!(scan(dir.path()).violations.is_empty());
+}
+
+/// 加固回归：具名再导出不算引用，否则 `pub use` 就是零引用项的豁免通道
+/// （RED-28 的 `MAX_VOICE_DATA_SIZE` 靠 `lib.rs` 的一行 re-export 活了下来）。
+#[test]
+fn scanner_does_not_count_named_reexports_as_references() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(&dir, "a.rs", "pub const ORPHAN_CONST: usize = 1;\n");
+    write(&dir, "b.rs", "pub use a::{ORPHAN_CONST,};\npub(crate) use a::ORPHAN_CONST;\n");
+    assert_eq!(scan(dir.path()).violations, set(&[("a.rs", "ORPHAN_CONST")]));
+}
+
+/// 再导出不掩盖真实引用：存在调用点时仍然不算零引用。
+#[test]
+fn scanner_still_counts_real_uses_alongside_reexports() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(&dir, "a.rs", "pub const KEPT_CONST: usize = 1;\n");
+    write(&dir, "b.rs", "pub use a::KEPT_CONST;\nfn f() { let _ = KEPT_CONST; }\n");
     assert!(scan(dir.path()).violations.is_empty());
 }
 

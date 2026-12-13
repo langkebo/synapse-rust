@@ -6,13 +6,10 @@
 //! fakes. Keeping the seam this narrow is what lets the redaction loop be
 //! tested without a database.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use serde_json::Value;
 use synapse_common::config::Config;
 use synapse_common::{ApiError, ApiResult};
-use synapse_storage::burn_after_read::BurnAfterReadStoreApi;
 
 /// Everything the admission gate needs to know about a room, gathered once so
 /// the five conditions can be evaluated as a pure function.
@@ -340,23 +337,6 @@ fn retry_bounds(base: Option<i64>, max: Option<i64>, default_base: i64, default_
         ::tracing::warn!(base, max, default_base, default_max, "媒体退避区间非法（需 1 <= base <= max），回落默认值");
         (default_base, default_max)
     }
-}
-
-/// All collaborators the burn service needs, bundled so the constructor stays
-/// readable and tests can swap in a single field.
-pub struct BurnServiceDeps {
-    /// Durable storage for settings, pending rows, registry, media and jobs.
-    pub storage: Arc<dyn BurnAfterReadStoreApi>,
-    /// Admission gate source.
-    pub eligibility: Arc<dyn BurnEligibilitySource>,
-    /// Event reader used by `track` and the redactor.
-    pub events: Arc<dyn BurnEventReader>,
-    /// Author-identity redactor.
-    pub redactor: Arc<dyn BurnRedactor>,
-    /// Media cleanup port.
-    pub media: Arc<dyn BurnMediaDeleter>,
-    /// 阅后即焚灰度配置（处理器开关 + redaction 开关的单一来源）。
-    pub config: BurnRolloutConfig,
 }
 
 #[cfg(test)]

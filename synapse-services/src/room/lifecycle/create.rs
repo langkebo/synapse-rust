@@ -55,7 +55,62 @@ impl LifecycleService {
     }
 
     /// Body of [`create_room`]; see that method's documentation.
+    ///
+    /// Three semantic stages, each in its own helper: everything resolved before
+    /// the transaction ([`Self::prepare_room_creation`]), the initial state
+    /// written inside it ([`Self::write_creation_events`]), and the best-effort
+    /// bookkeeping after the commit ([`Self::finalize_room_creation`]).
     async fn create_room_inner(&self, user_id: &str, config: CreateRoomConfig) -> ApiResult<serde_json::Value> {
+        let prep = self.prepare_room_creation(user_id, &config).await?;
+        let room_id = prep.room_id.clone();
+
+        let mut tx = self
+            .room_storage
+            .pool()
+            .begin()
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to start transaction", e))?;
+
+        let result = self
+            .create_room_in_db(&room_id, user_id, prep.join_rule, prep.is_public, prep.room_version, Some(&mut tx))
+            .await;
+        if let Err(e) = &result {
+            ::tracing::error!(
+                room_id = %room_id,
+                user_id = %user_id,
+                join_rule = %prep.join_rule,
+                is_public = prep.is_public,
+                room_version = %prep.room_version,
+                error = %e,
+                "create_room_in_db failed"
+            );
+            drop(tx.rollback().await);
+            return Err(ApiError::internal_with_context("Failed to create room", e));
+        }
+
+        // The creation events below are emitted in one linear order inside this
+        // transaction. The write-path decorator cannot resolve their DAG metadata
+        // (transactional reads cannot see uncommitted rows), so the sequence is
+        // tracked here — see `creation_graph`.
+        let mut graph = CreationGraph::new(prep.room_version);
+
+        let join_rule = match self.write_creation_events(prep, user_id, &config, &mut graph, &mut tx).await {
+            Ok(join_rule) => join_rule,
+            Err(e) => {
+                drop(tx.rollback().await);
+                return Err(e);
+            }
+        };
+
+        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit transaction", e))?;
+
+        self.finalize_room_creation(&room_id, user_id, &config, &join_rule).await
+    }
+
+    /// Stage 1 of [`Self::create_room_inner`]: validate the request, derive the
+    /// room identity (MSC4291), and consult the policy server — all **before**
+    /// the transaction opens.
+    async fn prepare_room_creation(&self, user_id: &str, config: &CreateRoomConfig) -> ApiResult<RoomCreationPrep> {
         if let Some(alias) = &config.room_alias_name {
             if let Err(e) = self.validator.validate_username(alias) {
                 return Err(e.into());
@@ -98,7 +153,7 @@ impl LifecycleService {
         // 唯一，那一层由 `rooms` 插入的 `ON CONFLICT (room_id) DO NOTHING` 检出并转成显式 409
         // （见 `create_room_in_db` 的错误分类）。
         let now = synapse_common::current_timestamp_millis_monotonic();
-        let create_content = build_create_event_content(user_id, room_version, &config);
+        let create_content = build_create_event_content(user_id, room_version, config);
         // Resolved here, before `create_content` is moved into the create event write,
         // and reused by every place that must keep creators out of `power_levels.users`
         // (MSC4289 rule 10.4): the default map, `power_level_content_override`, and
@@ -157,427 +212,32 @@ impl LifecycleService {
         // the policy check HTTP request. No-op when no policy service is configured.
         self.check_create_policy(&room_id, user_id).await?;
 
-        let mut tx = self
-            .room_storage
-            .pool()
-            .begin()
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to start transaction", e))?;
+        Ok(RoomCreationPrep {
+            room_id,
+            create_event_id: derived_create_event_id,
+            room_version,
+            create_content,
+            creators,
+            join_rule,
+            is_public,
+            is_trusted_private,
+            now,
+        })
+    }
 
-        let result = self.create_room_in_db(&room_id, user_id, join_rule, is_public, room_version, Some(&mut tx)).await;
-        if let Err(e) = &result {
-            ::tracing::error!(
-                room_id = %room_id,
-                user_id = %user_id,
-                join_rule = %join_rule,
-                is_public,
-                room_version = %room_version,
-                error = %e,
-                "create_room_in_db failed"
-            );
-            drop(tx.rollback().await);
-            return Err(ApiError::internal_with_context("Failed to create room", e));
-        }
-
-        // The creation events below are emitted in one linear order inside this
-        // transaction. The write-path decorator cannot resolve their DAG metadata
-        // (transactional reads cannot see uncommitted rows), so the sequence is
-        // tracked here — see `creation_graph`.
-        let mut graph = CreationGraph::new(room_version);
-
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                Some(derived_create_event_id.as_str()),
-                &room_id,
-                user_id,
-                "m.room.create",
-                Some(""),
-                create_content,
-                now,
-                // The create event's content hash *is* the room id (MSC4291):
-                // a rewrite would desync the identity already derived above.
-                false,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = &result {
-            ::tracing::error!(
-                room_id = %room_id,
-                user_id = %user_id,
-                room_version = %room_version,
-                error = %e,
-                "m.room.create event failed"
-            );
-            drop(tx.rollback().await);
-            return Err(e.clone());
-        }
-        // The create event's persisted identity must be the one the room id was
-        // derived from, or the `rooms` row and its create event would disagree
-        // about the room's identity (MSC4291). Divergence would mean the
-        // derivation and the write path disagree, so fail the transaction rather
-        // than persist an unresolvable room.
-        if let Ok(create_event_id) = &result {
-            let expected_room_id = synapse_common::room_id::room_id_from_create_event_id(create_event_id);
-            if expected_room_id.as_deref() != Ok(room_id.as_str()) {
-                ::tracing::error!(
-                    room_id = %room_id,
-                    create_event_id = %create_event_id,
-                    "the v12 room id does not derive from the persisted create event"
-                );
-                drop(tx.rollback().await);
-                return Err(ApiError::internal_with_cause(
-                    "The create event id does not derive the room id",
-                    std::io::Error::other(format!("create event id {create_event_id}, room id {room_id}")),
-                ));
-            }
-        }
-
-        let result = self.add_creator_to_room(&room_id, user_id, Some(&mut tx)).await;
-        if let Err(e) = &result {
-            ::tracing::error!(
-                room_id = %room_id,
-                user_id = %user_id,
-                error = %e,
-                "add_creator_to_room failed"
-            );
-            drop(tx.rollback().await);
-            return Err(e.clone());
-        }
-
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                None,
-                &room_id,
-                user_id,
-                "m.room.member",
-                Some(user_id),
-                json!({
-                    "membership": "join",
-                    "displayname": user_id.trim_start_matches('@').split(':').next().unwrap_or(user_id),
-                }),
-                now + 1,
-                true,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        // MSC4289 (v12): the room-upgrade path must be out of reach of an ordinary PL-100
-        // admin. A tombstone upgrades the room, and the upgrading user becomes the
-        // **creator** of the replacement — so if an admin could send one, they could
-        // launder themselves into creator privileges. Upstream (Synapse) therefore sets
-        // `m.room.tombstone` to 150, above `state_default` (50) and above an admin (100);
-        // only a creator (unlimited) clears it by default.
-        let tombstone_level: i64 = if is_v12_plus { 150 } else { 100 };
-        let mut power_levels = json!({
-            "users": { user_id: 100 },
-            "users_default": 0,
-            "events": {
-                "m.room.name": 50,
-                "m.room.power_levels": 100,
-                "m.room.history_visibility": 100,
-                "m.room.canonical_alias": 50,
-                "m.room.avatar": 50,
-                "m.room.tombstone": tombstone_level,
-                "m.room.server_acl": 100,
-                "m.room.encryption": 100,
-            },
-            "events_default": 0,
-            "state_default": 50,
-            "ban": 50,
-            "kick": 50,
-            "redact": 50,
-            "invite": 0,
-        });
-        if let Some(override_obj) = config.power_level_content_override.as_ref().and_then(|v| v.as_object()) {
-            if let Some(target) = power_levels.as_object_mut() {
-                for (k, v) in override_obj {
-                    target.insert(k.clone(), v.clone());
-                }
-            }
-        }
-        // MSC4289 rule 10.4: a v12+ `m.room.power_levels` must **not** name a creator in
-        // `users`. The creator's power is unlimited (`AuthService::CREATOR_POWER_LEVEL`), so
-        // the entry can never be enforced — but it does make the event itself invalid, and
-        // that breaks every client that does a read-modify-write of this state:
-        // `GET …/state/m.room.power_levels` hands the entry back, the client adds its own
-        // change and PUTs the whole blob, and `verify_power_levels_change` rejects it with
-        // 403 (`power_levels.users must not name a room creator`). `setPowerLevel` would
-        // then be unusable in every room this server creates.
-        //
-        // Stripped **after** the `power_level_content_override` merge, because that merge
-        // replaces the whole `users` map and real clients do send the creator at 100
-        // (Element Call always does). Upstream does the same, for the same reason:
-        // Synapse `_copy_and_remove_creators_from_pl_users_map`, Dendrite #509.
-        if is_v12_plus {
-            let stripped = strip_creators_from_power_levels(&mut power_levels, &creators);
-            if !stripped.is_empty() {
-                ::tracing::info!(
-                    room_id = %room_id,
-                    stripped_creators = ?stripped,
-                    "stripped creator(s) from the initial m.room.power_levels.users (MSC4289 rule 10.4)"
-                );
-            }
-        }
-
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                None,
-                &room_id,
-                user_id,
-                "m.room.power_levels",
-                Some(""),
-                power_levels,
-                now + 2,
-                true,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                None,
-                &room_id,
-                user_id,
-                "m.room.join_rules",
-                Some(""),
-                json!({ "join_rule": join_rule }),
-                now + 3,
-                true,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let history_visibility = config.history_visibility.clone().unwrap_or_else(|| {
-            if is_trusted_private {
-                "invited".to_string()
-            } else {
-                "shared".to_string()
-            }
-        });
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                None,
-                &room_id,
-                user_id,
-                "m.room.history_visibility",
-                Some(""),
-                json!({ "history_visibility": history_visibility }),
-                now + 4,
-                true,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let guest_access = if is_public { "can_join" } else { "forbidden" };
-        let result = self
-            .write_creation_event(
-                &mut graph,
-                None,
-                &room_id,
-                user_id,
-                "m.room.guest_access",
-                Some(""),
-                json!({ "guest_access": guest_access }),
-                now + 5,
-                true,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let result = self
-            .set_room_metadata(
-                &room_id,
-                user_id,
-                config.name.as_deref(),
-                config.topic.as_deref(),
-                now + 6,
-                &mut graph,
-                Some(&mut tx),
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let result = self
-            .process_invites(
-                &room_id,
-                config.invite_list.as_ref(),
-                config.invite_reasons.as_ref(),
-                user_id,
-                now + 7,
-                &mut graph,
-                &mut tx,
-            )
-            .await;
-        if let Err(e) = result {
-            drop(tx.rollback().await);
-            return Err(e);
-        }
-
-        let mut initial_join_rule: Option<String> = None;
-        let mut has_encryption_in_initial_state = false;
-        if let Some(extra_state) = config.initial_state.as_ref() {
-            for (idx, evt) in extra_state.iter().enumerate() {
-                let Some(obj) = evt.as_object() else { continue };
-                let Some(event_type) = obj.get("type").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                if matches!(event_type, "m.room.create" | "m.room.member" | "m.room.tombstone") {
-                    drop(tx.rollback().await);
-                    return Err(ApiError::invalid_param(format!("{event_type} cannot be supplied in initial_state")));
-                }
-                let state_key = obj.get("state_key").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let mut content = obj.get("content").cloned().unwrap_or_else(|| json!({}));
-
-                // Third door into the same defect: `initial_state` may carry a
-                // `m.room.power_levels` event (only create/member/tombstone are refused
-                // above), and it is written verbatim through `write_creation_event` too —
-                // so a client that lists the creator here would poison the room exactly the
-                // same way as the default map does.
-                if is_v12_plus && event_type == "m.room.power_levels" {
-                    let stripped = strip_creators_from_power_levels(&mut content, &creators);
-                    if !stripped.is_empty() {
-                        ::tracing::info!(
-                            room_id = %room_id,
-                            stripped_creators = ?stripped,
-                            "stripped creator(s) from an initial_state m.room.power_levels (MSC4289 rule 10.4)"
-                        );
-                    }
-                }
-
-                if event_type == "m.room.encryption" {
-                    has_encryption_in_initial_state = true;
-                }
-
-                let result = self
-                    .write_creation_event(
-                        &mut graph,
-                        None,
-                        &room_id,
-                        user_id,
-                        event_type,
-                        Some(&state_key),
-                        content,
-                        now + 9 + idx as i64,
-                        true,
-                        Some(&mut tx),
-                    )
-                    .await;
-                if let Err(e) = result {
-                    ::tracing::error!(
-                        room_id = %room_id,
-                        user_id = %user_id,
-                        event_type = %event_type,
-                        error = %e,
-                        "Failed to apply initial_state event"
-                    );
-                    drop(tx.rollback().await);
-                    return Err(e);
-                }
-
-                if event_type == "m.room.join_rules" {
-                    if let Some(jr) = evt.get("content").and_then(|c| c.get("join_rule")).and_then(|v| v.as_str()) {
-                        initial_join_rule = Some(jr.to_string());
-                    }
-                }
-            }
-        }
-
-        if let Some(ref algorithm) = config.encryption {
-            if !has_encryption_in_initial_state {
-                let encryption_ts = config.initial_state.as_ref().map_or(now + 9, |s| now + 9 + s.len() as i64);
-                // B-6：Megolm **没有 break-in recovery**，一旦叶棘轮泄露，泄露前的内容
-                // 在旧 session 里永久可解。缩短 session 生命周期是唯一可用的缓解，
-                // 所以轮换参数必须显式写进状态事件（不写就等于交给客户端默认值，
-                // 线上出现过不同客户端默认值不一致的情况）。
-                let mut content = json!({ "algorithm": algorithm });
-                if let Some(obj) = content.as_object_mut() {
-                    if let Some(ms) = config.encryption_rotation_period_ms {
-                        obj.insert("rotation_period_ms".to_string(), json!(ms));
-                    }
-                    if let Some(msgs) = config.encryption_rotation_period_msgs {
-                        obj.insert("rotation_period_msgs".to_string(), json!(msgs));
-                    }
-                }
-                let result = self
-                    .write_creation_event(
-                        &mut graph,
-                        None,
-                        &room_id,
-                        user_id,
-                        "m.room.encryption",
-                        Some(""),
-                        content,
-                        encryption_ts,
-                        true,
-                        Some(&mut tx),
-                    )
-                    .await;
-                if let Err(e) = result {
-                    drop(tx.rollback().await);
-                    return Err(e);
-                }
-            }
-        }
-
-        if let Some(ref jr) = initial_join_rule {
-            if let Err(e) = self.room_storage.update_join_rule_in_tx(&mut tx, &room_id, jr).await {
-                ::tracing::warn!(error = %e, room_id = %room_id, join_rule = %jr, "Failed to update join_rules on rooms table");
-            }
-            join_rule = jr.as_str();
-        }
-
-        if is_trusted_private {
-            let privacy_content = json!({ "action": "block_screenshot" });
-            let result = self
-                .write_creation_event(
-                    &mut graph,
-                    None,
-                    &room_id,
-                    user_id,
-                    "com.hula.privacy",
-                    Some(""),
-                    privacy_content,
-                    now + 8,
-                    true,
-                    Some(&mut tx),
-                )
-                .await;
-            if let Err(e) = result {
-                drop(tx.rollback().await);
-                return Err(e);
-            }
-        }
-
-        tx.commit().await.map_err(|e| ApiError::internal_with_cause("Failed to commit transaction", e))?;
-
+    /// Stage 3 of [`Self::create_room_inner`]: after the commit, seed the state
+    /// record, publish the room summary and alias, invalidate the room-state
+    /// cache, and replay the creation events to application services.
+    ///
+    /// All of it is best-effort: the room already exists, so a failure here is a
+    /// warning, never a rollback.
+    async fn finalize_room_creation(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        config: &CreateRoomConfig,
+        join_rule: &str,
+    ) -> ApiResult<serde_json::Value> {
         // A1：建房把整段初始状态直接写进事务（`write_creation_event`），绕过了
         // `MessagingService` 那条维护状态记录的缝。A1 之后当前状态读是 fail-closed 的，
         // 所以新房间必须在返回给客户端之前拿到记录，否则在首次「状态写」之前读不出状态
@@ -593,7 +253,7 @@ impl LifecycleService {
             state_groups: &state_groups,
             resolution_cache: &resolution_cache,
         };
-        if let Err(error) = record.seed_new_room(&room_id).await {
+        if let Err(error) = record.seed_new_room(room_id).await {
             ::tracing::warn!(
                 error = %error,
                 room_id = %room_id,
@@ -602,7 +262,7 @@ impl LifecycleService {
         }
 
         let summary_request = synapse_storage::room_summary::CreateRoomSummaryRequest {
-            room_id: room_id.clone(),
+            room_id: room_id.to_string(),
             room_type: config.room_type.clone(),
             name: config.name.clone(),
             topic: config.topic.clone(),
@@ -629,7 +289,7 @@ impl LifecycleService {
         if let Some(ref alias) = config.room_alias_name {
             let full_alias = format!("#{}:{}", alias, self.server_name);
             validate_room_alias_input(&full_alias)?;
-            if let Err(e) = self.room_storage.set_room_alias(&room_id, &full_alias, user_id).await {
+            if let Err(e) = self.room_storage.set_room_alias(room_id, &full_alias, user_id).await {
                 ::tracing::warn!(error = %e, room_id = %room_id, room_alias = %full_alias, user_id = %user_id, "Failed to save room alias");
             }
         }
@@ -637,15 +297,15 @@ impl LifecycleService {
         let room_alias = self.format_room_alias(config.room_alias_name.as_deref());
 
         // Invalidate room-state cache after room creation writes initial state.
-        crate::room_state_cache::invalidate_room_state(&self.cache, &room_id).await;
+        crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
         // After the transaction commits, enqueue the initial state events for
         // any matching application services.  Events created inside the
         // transaction bypass the messaging layer's appservice dispatch, so we
         // replay them here.
-        self.dispatch_appservice_events_for_room(&room_id).await;
+        self.dispatch_appservice_events_for_room(room_id).await;
 
-        Ok(Self::build_room_response(&room_id, room_alias.as_deref()))
+        Ok(Self::build_room_response(room_id, room_alias.as_deref()))
     }
 
     fn generate_room_id(&self) -> String {
@@ -726,6 +386,21 @@ impl LifecycleService {
     }
 }
 
+/// Everything [`LifecycleService::create_room_inner`] resolves before it opens
+/// the transaction: the room identity derived from the create content (MSC4291)
+/// plus the defaults every creation event is written with.
+pub(super) struct RoomCreationPrep {
+    pub(super) room_id: String,
+    pub(super) create_event_id: String,
+    pub(super) room_version: &'static str,
+    pub(super) create_content: serde_json::Value,
+    pub(super) creators: BTreeSet<String>,
+    pub(super) join_rule: &'static str,
+    pub(super) is_public: bool,
+    pub(super) is_trusted_private: bool,
+    pub(super) now: i64,
+}
+
 /// Build the `m.room.create` event content from the room creation config.
 ///
 /// Extracted as a pure function so the content shape (including the
@@ -769,31 +444,6 @@ fn build_create_event_content(user_id: &str, room_version: &str, config: &Create
 /// drift the moment v12 adds another way to name a creator.
 fn creators_of(create_content: &serde_json::Value, sender: &str) -> BTreeSet<String> {
     synapse_common::room_creator::creators_from_create_event(sender, create_content)
-}
-
-/// Drop every creator from an `m.room.power_levels` content's `users` map, returning
-/// the user ids that were removed (empty when there was nothing to do).
-///
-/// MSC4289 rule 10.4 forbids naming a creator there, and the reason is not cosmetic:
-/// a creator's power is unlimited (`AuthService::CREATOR_POWER_LEVEL`), so the number
-/// can never be enforced — but its **presence** makes the event invalid, and this
-/// server writes its initial `m.room.power_levels` through `write_creation_event`,
-/// which does not run the auth check. Without this strip the room is born with a
-/// state event that every client then reads back and re-sends verbatim, only to be
-/// rejected with 403 (`power_levels.users must not name a room creator`).
-///
-/// Missing/non-object `users` is a no-op, not an error: the creation path is
-/// deliberately tolerant here (a malformed override must not fail room creation;
-/// the *client* write path is where malformed power levels get rejected).
-fn strip_creators_from_power_levels(content: &mut serde_json::Value, creators: &BTreeSet<String>) -> Vec<String> {
-    let Some(users) = content.get_mut("users").and_then(|users| users.as_object_mut()) else {
-        return Vec::new();
-    };
-    let stripped: Vec<String> = users.keys().filter(|target| creators.contains(*target)).cloned().collect();
-    for target in &stripped {
-        users.remove(target);
-    }
-    stripped
 }
 
 #[cfg(test)]

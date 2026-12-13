@@ -12,7 +12,6 @@ use base64::{
 use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;
 use rand::RngCore;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::argon2_config::Argon2Config;
@@ -451,17 +450,6 @@ pub fn encode_hex(data: impl AsRef<[u8]>) -> String {
 /// Decode a hexadecimal string into bytes.
 pub fn decode_hex(s: &str) -> Result<Vec<u8>, hex::FromHexError> {
     hex::decode(s)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-/// Represents ServerSigningKey.
-pub struct ServerSigningKey {
-    /// `key_id` field.
-    pub key_id: String,
-    /// `key` field.
-    pub key: String,
-    /// `expired_ts` field.
-    pub expired_ts: i64,
 }
 
 /// Generate an Ed25519 signing key pair for testing.

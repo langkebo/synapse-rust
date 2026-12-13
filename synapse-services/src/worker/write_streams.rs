@@ -287,17 +287,6 @@ pub fn write_route(config: &WorkerConfig, stream: WriteStream) -> WriteRoute {
     }
 }
 
-/// All streams whose write route is not `Local`, precomputed for the topology report
-/// and for the startup log line.
-pub fn non_local_routes(config: &WorkerConfig) -> Vec<(WriteStream, WriteRoute)> {
-    WriteStream::all()
-        .iter()
-        .copied()
-        .map(|stream| (stream, write_route(config, stream)))
-        .filter(|(_, route)| !matches!(route, WriteRoute::Local))
-        .collect()
-}
-
 /// Streams whose writes arrive in the **same request**, and so cannot have different
 /// writers.
 ///

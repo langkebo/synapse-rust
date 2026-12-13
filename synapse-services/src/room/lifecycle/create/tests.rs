@@ -1,6 +1,7 @@
 //! `room/lifecycle/create.rs` 的单元测试（从原文件拆出，满足文件行数棘轮）。
 
 use super::*;
+use crate::room::lifecycle::create_sequence::strip_creators_from_power_levels;
 
 // ── determine_join_rule ────────────────────────────────────────
 

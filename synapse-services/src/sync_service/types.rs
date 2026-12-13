@@ -249,9 +249,9 @@ pub struct BuildSyncResponseRequest<'a> {
     pub since_token: &'a Option<SyncToken>,
     /// The `is_incremental` field.
     pub is_incremental: bool,
-    /// MSC4222: see [`SyncRequest::use_state_after`].
+    /// MSC4222: 请求带 `state_after` 时为 true。
     pub use_state_after: bool,
-    /// MSC4222: see [`SyncRequest::state_after_is_unstable`].
+    /// MSC4222: `state_after` 指向的位置不稳定时为 true。
     pub state_after_is_unstable: bool,
     /// PRF-03: pre-cap room count (the paged fetch is capped, so `room_ids.len()` hides the omitted rooms).
     pub requested_room_count: usize,
@@ -273,9 +273,9 @@ pub struct BuildRoomSyncRequest<'a> {
     pub is_incremental: bool,
     /// The `room_filter` field.
     pub room_filter: Option<&'a RoomFilter>,
-    /// MSC4222: see [`SyncRequest::use_state_after`].
+    /// MSC4222: 请求带 `state_after` 时为 true。
     pub use_state_after: bool,
-    /// MSC4222: see [`SyncRequest::state_after_is_unstable`].
+    /// MSC4222: `state_after` 指向的位置不稳定时为 true。
     pub state_after_is_unstable: bool,
     /// This caller's `m.room.history_visibility`, already resolved.
     ///
@@ -433,48 +433,6 @@ pub enum SyncRoomSection {
     /// `Join` (the catch-all arm), so a room the user had only knocked on was
     /// rendered as a **joined** room in `/sync`.
     Knock,
-}
-
-/// The `SyncRequest` struct.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SyncRequest {
-    /// The `since` field.
-    pub since: Option<String>,
-    /// The `filter` field.
-    pub filter: Option<String>,
-    #[serde(rename = "full_state")]
-    /// The `is_full_state` field.
-    pub is_full_state: bool,
-    /// The `set_presence` field.
-    pub set_presence: Option<String>,
-    /// The `timeout` field.
-    pub timeout: u64,
-    /// MSC4222: The `state_after` field.
-    /// Event ID to use as a reference point for filtering state events in
-    /// left rooms. Only state events occurring after this event will be
-    /// included to prevent leaking membership information.
-    #[serde(rename = "state_after")]
-    pub state_after: Option<String>,
-}
-
-/// The `SyncState` struct.
-#[derive(Debug, Clone)]
-pub struct SyncState {
-    /// The `rooms` field.
-    pub rooms: HashMap<String, RoomSyncState>,
-    /// The `last_stream_id` field.
-    pub last_stream_id: i64,
-}
-
-/// The `RoomSyncState` struct.
-#[derive(Debug, Clone)]
-pub struct RoomSyncState {
-    /// The `timeline_limit` field.
-    pub timeline_limit: i64,
-    /// The `last_event_id` field.
-    pub last_event_id: Option<String>,
-    /// The `last_stream_id` field.
-    pub last_stream_id: i64,
 }
 
 /// The `SyncPerformanceSnapshot` struct.

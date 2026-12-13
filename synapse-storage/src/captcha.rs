@@ -66,27 +66,6 @@ pub struct CaptchaSendLog {
     pub provider_response: Option<String>,
 }
 
-/// The `CaptchaRateLimit` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct CaptchaRateLimit {
-    /// The `id` field.
-    pub id: i64,
-    /// The `target` field.
-    pub target: String,
-    /// The `ip_address` field.
-    pub ip_address: Option<String>,
-    /// The `captcha_type` field.
-    pub captcha_type: String,
-    /// The `request_count` field.
-    pub request_count: i32,
-    /// The `first_request_at` field.
-    pub first_request_at: i64,
-    /// The `last_request_at` field.
-    pub last_request_at: i64,
-    /// The `blocked_until` field.
-    pub blocked_until: Option<i64>,
-}
-
 /// The `CaptchaTemplate` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct CaptchaTemplate {
@@ -110,23 +89,6 @@ pub struct CaptchaTemplate {
     pub created_ts: i64,
     /// The `updated_ts` field.
     pub updated_ts: Option<i64>,
-}
-
-/// The `CaptchaConfig` struct.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct CaptchaConfig {
-    /// The `id` field.
-    pub id: i64,
-    /// The `config_key` field.
-    pub config_key: String,
-    /// The `config_value` field.
-    pub config_value: String,
-    /// The `description` field.
-    pub description: Option<String>,
-    /// The `created_ts` field.
-    pub created_ts: i64,
-    /// The `updated_ts` field.
-    pub updated_ts: i64,
 }
 
 /// The `CreateCaptchaRequest` struct.

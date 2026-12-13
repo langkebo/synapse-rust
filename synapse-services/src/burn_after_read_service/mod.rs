@@ -30,7 +30,7 @@ pub use adapters::RoomEligibilitySource;
 pub use adapters::DenyAllEligibility;
 pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
 pub use pipeline::BurnRedactionPipeline;
-pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts, BurnServiceDeps};
+pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts};
 pub use track::BurnMediaInput;
 
 /// Burn delay used when neither the request nor the reader's stored default
