@@ -43,7 +43,7 @@
 //! 预建（带 1 分钟缓存）。详见 `synapse_services::rtc::livekit_sfu`。
 
 use crate::routes::context::RoomContext;
-use crate::routes::{ensure_room_member_strict_ctx, require_room_view, ApiError, AuthenticatedUser};
+use crate::routes::{ensure_room_member_strict_ctx, require_room_view, ApiError, AuthenticatedUser, MatrixJson};
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -74,10 +74,13 @@ pub struct GetTokenRequest {
 /// 请求指向**本机**（`server_name` 缺省、空串或等于本机）时用本机配置的 SFU
 /// 签发（本仓自有，上游默认实现没有 SFU）；指向**别的服务器**时按上游语义
 /// 转发过去，见 [`federated_get_token`]。
+///
+/// 用 [`MatrixJson`] 而非 axum 的 `Json`：缺字段/类型错必须回 400 `M_BAD_JSON`，
+/// 而不是 axum 默认的 422（与本仓其它写端点一致；上游 Synapse 也是 400）。
 pub async fn post_livekit_get_token(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
-    Json(req): Json<GetTokenRequest>,
+    MatrixJson(req): MatrixJson<GetTokenRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let remote = req.server_name.as_deref().filter(|name| !name.is_empty() && *name != ctx.server_name);
 

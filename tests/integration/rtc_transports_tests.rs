@@ -314,6 +314,29 @@ async fn test_livekit_get_token_rejects_malformed_server_name() {
     }
 }
 
+/// 缺字段 ⇒ 400 `M_BAD_JSON`（**不是** axum 默认的 422）。
+///
+/// 这是 2026-12-14 在线探测发现的偏差：handler 原来用 `Json` extractor，空 body
+/// 会回 `422 ... missing field url`；本仓其它写端点统一走 `MatrixJson`，上游
+/// Synapse 也是 400。
+#[tokio::test]
+async fn test_livekit_get_token_missing_fields_returns_bad_json_400() {
+    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
+        super::skip_or_fail_without_db();
+        return;
+    };
+    let token = register_and_get_token(&app).await;
+
+    for uri in [
+        "/_matrix/client/v1/rtc/livekit/get_token",
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+    ] {
+        let (status, json) = post_json(&app, &token, uri, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "path {uri} 缺字段必须 400: {json}");
+        assert_eq!(json["errcode"], "M_BAD_JSON", "path {uri} 的 errcode 必须是 M_BAD_JSON");
+    }
+}
+
 /// 用户不是房间成员 ⇒ 403 + 上游通用文案（**不是**旧的「未实现」400）。
 ///
 /// 这条同时证明两件事：跨服务器分支已经真的走「成员校验」路径（不再是恒 400
