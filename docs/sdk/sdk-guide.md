@@ -501,6 +501,40 @@ X-RateLimit-Remaining: 0
 2. 对每个领域模块保留至少一组「真实响应快照」，字段名以 handler 为准。
 3. 覆盖四条异常路径：`M_UNKNOWN_TOKEN` → refresh 成功 / refresh 失败；`429`；`M_BAD_PAGINATION`；`5xx`。
 
+#### 路由覆盖门禁（B2-4b，SDK 侧必跑）
+
+后端有一道**反向**契约门禁：`scripts/contract/check_sdk_route_coverage.py`（判据细节见
+`docs/synapse-rust/ROUTE_CONTRACT.md` 附录 G）。它读 SDK **manager 源码里的
+`encodeUri("/...")` 字面量**（不读 `__generated__/route-table.ts`，那份表只增不减），
+断言「SDK 真实调用的每个端点都被后端服务，且 method 一致」。
+
+```bash
+# 在本仓根执行；SDK 默认取同级目录 ../matrix-js-sdk
+python3 scripts/contract/check_sdk_route_coverage.py
+
+# SDK 在别处 / CI 严格模式（SDK 缺失即失败）
+SDK_ROOT=/path/to/matrix-js-sdk python3 scripts/contract/check_sdk_route_coverage.py
+SDK_CONTRACT_STRICT=1 SDK_ROOT=/path/to/matrix-js-sdk \
+  python3 scripts/contract/check_sdk_route_coverage.py
+```
+
+退出码 `1` 的三种原因与正确动作：
+
+| 报错 | 正确动作 |
+|---|---|
+| `未被后端覆盖的端点` | **SDK 改路径/前缀**（常见：后端已迁到 `/_matrix/vendor/v1`，SDK 仍打 `client/v3`）。这不是后端缺端点 |
+| `方法不匹配` | 先核对契约（`ROUTE_CONTRACT.md` 附录 A / sidecar），再改 SDK 或请后端改 |
+| `allowlist 已失效 / 已无意义` | 后端已补端点，豁免条目要删（后端侧动作） |
+
+只有「后端确实缺一条规范端点」才允许登记豁免，写到
+`scripts/contract/sdk_uncovered_allowlist.txt`，格式 `<METHOD|*> <路径形状> # 理由`，
+必须写清「为什么现在不修 / 什么时候必须修 / follow-up」。**豁免不是让门禁变绿的快捷键**：
+后端补齐后条目会变成 stale 并让检查失败，必须删除。
+
+SDK 不在场时脚本会打印 `SKIPPED`（仍会跑谓词自检与豁免清单体检），
+**不要把 `SKIPPED` 当 `PASS`**。当前基线（2026-12-14）：
+`SDK 站点 112 / ledger 路径 986 / allowlist 0 条 / ✅ 全部覆盖`。
+
 ### 本地验证
 
 ```bash

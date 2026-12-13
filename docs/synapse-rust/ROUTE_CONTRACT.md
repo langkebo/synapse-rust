@@ -1,6 +1,6 @@
 # synapse-rust 路由契约（Route Contract）
 
-> 自动生成于 2026-12-13，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
+> 自动生成于 2026-12-14，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
 >
 > 本文件是后端 HTTP 契约的**事实来源之一**（机器侧权威为 `derived_routes.rs` 生成的 `RouteLedger`，启动时校验、集成测试 PATCH 探测）。人工文档（INDEX.md / API_COVERAGE_REPORT.md）须与之保持一致。
 >
@@ -2701,3 +2701,95 @@ bridge」，而不是「端点不存在」。errcode 与 `thirdparty/protocol/{p
 
 `/versions` 与 `/capabilities` 中**没有** `io.element.msc4388` 宣告键，客户端无法从发现面判断
 可用性，只能调用目标端点、以 404 判断不可用（SDK 侧对应端点探测）。
+
+## 附录 G — SDK 侧覆盖门禁（B2-4b，`check_sdk_route_coverage.py`，2026-12-14）
+
+> 本节位于「`## 附录`」之后，`gen_contract_doc.py` 重新生成时会**保留**。给 SDK 侧的
+> 对接说明看 G.2 / G.4，判定细节看 G.3。
+
+### G.1 它回答什么问题（以及不回答什么）
+
+契约有两个方向，缺一不可：
+
+| 方向 | 判据 | 守卫 |
+|---|---|---|
+| 后端 ⊆ 已登记 | 后端真实注册的路由必须全部进 ledger | `extract_registered.py`（B2-4a，`EXTRACT_STRICT=1`） |
+| **SDK ⊆ 后端** | **SDK 真实调用的端点必须被后端服务** | **本脚本（B2-4b）** |
+
+本脚本站在 SDK 一侧：它把 SDK 源码里每一处 `encodeUri("/...")` 当作一次真实调用，
+断言该调用能落到 ledger 的某条路径上。**它不校验响应体**（那是 sidecar / 附录 A 的范围），
+也不判断业务语义是否正确，只回答「这个请求会不会 404 / 405」。
+
+**为什么不读 SDK 的 `__generated__/route-table.ts`**：那份表只增不减（模块拆除后条目仍在），
+描述的是「曾经登记过」而不是「现在在调」。判据必须来自 manager 源码里的 URL 字面量。
+
+### G.2 怎么用
+
+```bash
+# 1) 默认：SDK 检出在与本仓同级（../matrix-js-sdk）
+python3 scripts/contract/check_sdk_route_coverage.py
+
+# 2) SDK 在别处
+SDK_ROOT=/path/to/matrix-js-sdk python3 scripts/contract/check_sdk_route_coverage.py
+
+# 3) 严格模式：SDK 缺失由「报告并跳过」升级为硬失败（CI 用）
+SDK_CONTRACT_STRICT=1 SDK_ROOT=/path/to/matrix-js-sdk \
+  python3 scripts/contract/check_sdk_route_coverage.py
+```
+
+入口接线：
+
+- `scripts/contract/gates.py` 的 `sdk` 门禁（`fast`，`preflight.sh` 会跑）；
+- `scripts/contract/check_route_contract.sh`（完整契约链，`slow`）；
+- `.github/workflows/e2ee-interop.yml` —— 唯一 checkout `matrix-js-sdk` 的车道，
+  只有这里能真正执行「逐站点比对」；其他 CI 车道只能跑谓词自检与豁免清单体检，
+  输出会明确打印 `SKIPPED … **未跑**：SDK 站点逐条比对`，**不要把 SKIPPED 当 PASS**。
+
+SDK 不在场时仍会跑的两项（刻意放在 SDK 存在性判断之前）：谓词自检（漏报/误报两向）、
+豁免清单卫生检查（被豁免的形状必须**仍然不被** ledger 服务，否则条目已腐烂）。
+
+### G.3 判据（三条，按顺序）
+
+1. **对齐匹配（前缀无关，主判据）**：SDK 相对路径省略了 `/_matrix/client/v3` 这类头，
+   所以拿它的**首段**去 ledger 路径里找落点，落点之后剩余段数必须相等且逐段相等
+   （`{var}` / `$var` 都是通配）。首段锚定 + 段数相等一起堵住假阳：
+   `/rooms/{}/guest_access` 不会命中 `/rooms/{}/state/{event_type}`。
+2. **前缀必须生效（R-11）**：当 `method` + `prefix` 在同一个请求对象里唯一出现、且没有
+   `+` 拼接时，能解出**完整路径**；这类站点必须被后端真的服务。缺了这条，后端把端点
+   从 `client/v3` 迁到 `vendor/v1` 后相对路径照样匹配，SDK 打旧前缀的 404 会被静默吃掉
+   （2026-10-08 实测：迁移 29 条后门禁仍全绿）。
+3. **方法收紧**：解出唯一 `Method.X` 的站点，额外校验 `(method, 路径)` 而不是只看路径。
+
+### G.4 退出码与「变红了怎么办」
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 全部覆盖（或 SDK 缺失且未开 `STRICT`，且豁免清单卫生检查通过） |
+| `1` | 存在未覆盖端点 / 方法不匹配 / allowlist 有 stale 或已无意义条目 / 开了 `STRICT` 但 SDK 缺失 |
+
+三种红对应的**正确动作**（SDK 侧请照此处理，不要先加豁免）：
+
+| 报错 | 含义 | 该谁改 |
+|---|---|---|
+| `未被后端覆盖的端点` | SDK 打的路径/前缀后端没有（典型：后端迁到 `/_matrix/vendor/v1` 而 SDK 仍打 `client/v3`） | **SDK 改前缀/路径**，这是 R-11 期望行为 |
+| `方法不匹配` | 路径存在但后端只服务别的 method | 先确认契约（附录 A / sidecar），再改 SDK 或后端 |
+| `allowlist 已失效 / 已无意义` | 后端已补上该端点，豁免必须删 | **删 allowlist 条目**（后端侧动作），不删会静默吃掉此后真实的不一致 |
+
+豁免清单 `scripts/contract/sdk_uncovered_allowlist.txt` 的规矩：格式
+`<METHOD|*> <路径形状> # 理由`；每条必须写清「为什么现在可以不修」和「什么时候必须修」；
+`$var` 与 `{var}` 归一成 `{}` 比较（SDK 变量改名不会让条目失效）；**新增一条豁免 =
+承认一处 SDK↔后端不一致，必须同时登记 follow-up**。当前 **0 条**（唯一历史条目
+SDK-SDK-1 已由 SDK 删除死代码消除，SDK-BE-2 的规范 fallback 页仍缺，但前端未使用该
+URL，记录保留在文件注释中，无活动条目）。
+
+### G.5 当前口径（2026-12-14 实测，`SDK_ROOT=../matrix-js-sdk`）
+
+```
+SDK 站点 112（其中 29 个解出唯一 method，做了方法校验）
+后端 ledger 路径 986
+allowlist 条目 0，命中 0
+✅ 所有 SDK 调用的端点都在 ledger 中（且 method 一致）
+```
+
+SDK 侧改动后请在本仓根跑一次上面的命令（G.2 第 1 条）；提交前 `preflight.sh` 也会跑
+`sdk` 门禁，SDK 不在场时请确认输出里的 `SKIPPED` 说明，而不是只看退出码。

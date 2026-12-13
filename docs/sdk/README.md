@@ -203,7 +203,29 @@ export async function call<T>(base: string, path: string, token: string | null,
 1. **端点存在性**以 `synapse_ledger_export` 导出为准：SDK lane 用
    `tests/unit/fixtures/ledger_export_sdk/*.json`，golden lane 的 CI 视图是
    `docs/openapi/route-table.json`；改路由必须同步契约链
-   （`scripts/contract/check_route_contract.sh`）。
+   （`scripts/contract/check_route_contract.sh`）。SDK 源码里实际调用的端点由下面的
+   B2-4b 门禁反向对账。
 2. **响应字段**以 handler 里 `json!({...})` / `Serialize` 结构体为准；本文每篇的示例均按此提取。
 3. **能力发现**优先于猜测：客户端应读 `/versions` 的 `unstable_features` 与 `/capabilities`，
    而不是按版本号硬编码分支。
+
+## SDK 侧覆盖门禁（B2-4b）
+
+后端会反向检查「SDK 真正在调的端点，后端是否都服务」：
+
+```bash
+# 本仓根执行；SDK 默认取同级 ../matrix-js-sdk
+python3 scripts/contract/check_sdk_route_coverage.py
+SDK_ROOT=/path/to/matrix-js-sdk python3 scripts/contract/check_sdk_route_coverage.py
+```
+
+它读 manager 源码里的 `encodeUri("/...")` 字面量（**不读** `__generated__/route-table.ts`，
+那份表只增不减），比对 `tests/unit/fixtures/ledger_export_sdk/all.json`（986 条）；
+同时对能解出唯一 method 的站点做方法校验，并检查前缀真的生效（后端把端点迁到
+`/_matrix/vendor/v1` 后，SDK 继续打 `client/v3` 会红，而不是被相对路径掩盖）。
+
+红了先看是谁的问题：`未被后端覆盖的端点` → **SDK 改路径/前缀**；`方法不匹配` → 核对本文档
+对应模块再定；`allowlist 已失效` → 后端已补齐，豁免条目要删。豁免只用于「后端确实缺一条
+规范端点」，格式与规矩见 `scripts/contract/sdk_uncovered_allowlist.txt` 与
+`docs/synapse-rust/ROUTE_CONTRACT.md` 附录 G。当前基线（2026-12-14）：
+`SDK 站点 112 / ledger 986 / allowlist 0 / 全部覆盖`。
