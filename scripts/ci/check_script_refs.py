@@ -79,8 +79,41 @@ def load_exceptions() -> dict[str, str]:
     return rows
 
 
-def resolves(ref: str) -> bool:
-    return any((ROOT / prefix / ref).exists() for prefix in RESOLVE_PREFIXES)
+ABS_PREFIX = re.compile(r"/(?:[A-Za-z0-9_.-]+/)*$")
+
+
+def is_absolute_container_path(line: str, start: int) -> bool:
+    """`scripts/` 前面是一条以 `/` 起头的绝对路径（`/app/scripts/x`、`:/scripts/x`）时，
+    这是容器内路径或挂载目标，不是仓库内相对引用 —— 它的源文件在 `docker/` 下，由
+    Dockerfile 的 `install … docker/db_migrate.sh /out/app/scripts/db_migrate.sh` 搬运。
+
+    只认「这段绝对路径前面是行首或分隔符」这一种形态：`docs/synapse-rust/scripts/x`
+    里的 `/scripts/` 前面是字母，仍是仓库内相对路径，必须照常解析。
+    """
+    match = ABS_PREFIX.search(line[:start])
+    if not match:
+        return False
+    before = line[match.start() - 1] if match.start() else ""
+    return before == "" or before in " \t\"'`(:=,[{"
+
+
+def resolves(ref: str, rel: str) -> bool:
+    """仓库根 / `docker/` / `docker/deploy/` / 引用所在文件目录及其各级祖先。
+
+    最后一项不是宽容，而是相对路径的本义：`tests/e2e/scripts/README.md` 里写的
+    `bash tests/e2e/<scripts 段>/key_backup.sh` 指的就是同目录下的那份；
+    `.agents/skills/diagnosing-bugs/SKILL.md` 里的脚本引用同理。少了它，这两处只能
+    靠例外登记糊过去，而它们本来就是对的。
+    """
+    if any((ROOT / prefix / ref).exists() for prefix in RESOLVE_PREFIXES):
+        return True
+    parent = Path(rel).parent
+    while True:
+        if (ROOT / parent / ref).exists():
+            return True
+        if parent == Path("."):
+            return False
+        parent = parent.parent
 
 
 def main() -> int:
@@ -98,10 +131,13 @@ def main() -> int:
             for match in REF.finditer(line):
                 ref = match.group(1)
                 total += 1
-                if ref in exceptions or resolves(ref):
+                if is_absolute_container_path(line, match.start(1)):
+                    continue
+                if ref in exceptions or resolves(ref, rel):
                     continue
                 violations.append(
-                    f"{rel}:{lineno}: `{ref}` 解析不到（试过仓库根与 docker/deploy/）"
+                    f"{rel}:{lineno}: `{ref}` 解析不到"
+                    "（试过仓库根、docker/、docker/deploy/ 与引用所在目录）"
                 )
 
     print(

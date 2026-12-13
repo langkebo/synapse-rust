@@ -1,2 +1,50 @@
-# `check_script_refs.py` 的例外表：`<引用路径>|<为什么它不必存在>`（一行一条）。
-# 只接受「引用本身不是调用」的形态（反例/示例/被禁用清单），不接受「文档懒得改」。
+# 活文档里解析不到的 `scripts/...` 引用的例外登记（见 scripts/ci/check_script_refs.py）。
+#
+# 格式：`<ref>|<理由>`。理由是给人看的，写清「为什么这个名字在本仓库解析不到、
+# 而且不需要解析到」。只登记两类：
+#
+#   1. 跨仓引用 —— 命令写在另一个仓库（matrix-js-sdk fork / Tjg）的文档里；
+#   2. 历史否定陈述 —— 句子本身在讲「这个脚本已于某日删除」，或「不得存在」的反例断言。
+#
+# 不要在这里登记「本来该存在、但路径写错了」的引用：那种要改对路径，或者把脚本补回来。
+# 例外是全局的（按 ref 不看位置），所以每一条都等于承诺：这个字符串在本仓库里
+# 永远不指一份可执行的本地脚本。
+
+# ── 跨仓：matrix-js-sdk fork 的 ledger / 契约工具链 ──────────────────────────────
+scripts/contract-sync.mjs|matrix-js-sdk fork 的 ledger 契约同步脚本；本仓只消费它生成的台账，不持有实现
+scripts/contract-module-map.mjs|matrix-js-sdk fork 的 ledger 模块映射（LEDGER_MODULE_ALIASES）
+scripts/audit/compare-routes.mjs|matrix-js-sdk fork 的路由对比工具，见于 pnpm contract:sync 之后的审计步骤
+scripts/refresh-sdk-pin.mjs|SDK 换包后重算 sdk_version / sdk_commit / tarball_sha256，属 Tjg/SDK 侧工具
+scripts/quality/check-wire-format.mjs|matrix-js-sdk fork 的报文格式门禁
+scripts/quality/check-query-param-coverage.mjs|matrix-js-sdk fork 的 query 参数覆盖门禁
+scripts/quality/check-route-set-parity.mjs|matrix-js-sdk fork 的路由集合对等门禁
+scripts/quality/check-sdk-contract-alignment.mjs|matrix-js-sdk fork 的 SDK 契约对齐门禁
+scripts/quality/check-vendor-prefix-migration.mjs|matrix-js-sdk fork 的 vendor 前缀迁移门禁
+scripts/quality/lib/admin-contract.mjs|matrix-js-sdk fork 的 admin 契约库
+
+# ── 跨仓：Tjg 前端仓库的棘轮命令（`cd Tjg && …` 之后的路径）──────────────────────
+scripts/check-ratchet.mjs|Tjg 仓库的棘轮脚本，出现在 `cd Tjg && …` 的命令里
+scripts/verify-sdk-pin.mjs|Tjg 仓库的 SDK pin 校验，同上
+
+# ── 历史否定陈述：基线/构建工具，已删除 ────────────────────────────────────────
+scripts/build_sqlx_migration_source.py|2026-09-20 删除（migrations/README.md:325），文档在讲它当年怎么选 baseline
+scripts/generate_next_baseline.py|同上，随 baseline 生成流程一并删除
+scripts/ci/check_sqlx_offline_cache.sh|「原先的 …」：缓存守卫已删除，改用 SQLX_OFFLINE 编译失败兜底
+scripts/check_config_consistency.py|随 config 手工副本删除（副本不存在了，一致性检查失去意义）
+scripts/ci/check_release_doc_spotcheck.sh|已删除并归档到 docs/archive/unused-scripts/，审计报告记录的是当时用法
+scripts/db/pre_refactor_schema_guard.sh|重构期一次性守卫，重构收口后删除；ci_backend_validation.sh 注释在讲这段历史
+scripts/run_ci_tests.sh|第二份 CI 测试实现，sweep A13 删除（铁律 2：同一职责只留一份）
+scripts/run_local_coverage.sh|第二份覆盖率实现，2026-09-22 用户裁定删除，ci.yml 与测试在讲这段历史
+scripts/ci/check_media_exemption_still_needed.sh|随 media §4 修复（改用共享隔离池）一并删除，豁免不再需要
+scripts/deploy-monitoring.sh|2026-10-23 随 monitoring 手工同步栈删除，多处文档在记录这次删除
+
+# ── 反例断言与未落地的提案 ────────────────────────────────────────────────────
+scripts/migrate.sh|死掉的第三迁移入口；文档与守卫都在断言 `docker/deploy/scripts/migrate.sh` 不得存在
+scripts/db_orphan_objects.sh|DB_OPTIMIZATION_PLAN 里「先上」的提案，未落地，无对应实现
+scripts/ci/check_baseline_drops_are_declared.sh|同上，计划中「新增」的门禁，未落地
+scripts/ci/check_coverage_raise_queue.py|覆盖率提升台账的守卫提案，未落地
+scripts/ci/check_state_ts_fallback_absent.sh|REMAINING_PROBLEMS 报告里的提案，未落地
+
+# ── 门禁自身夹具与变量前缀 ───────────────────────────────────────────────────
+scripts/ci/dummy.sh|check_feature_arg_consistency.py 在临时目录造的测试夹具，不落仓库
+scripts/key_backup.sh|实际路径是 `$ROOT_DIR/tests/e2e/scripts/key_backup.sh`，门禁只截取 `scripts/` 段

@@ -63,7 +63,7 @@ pub(crate) async fn ensure_schema_has_baseline(
         "the test schema `{schema_name}` has no `users` table — this database was never migrated \
          (or the template it was cloned from is empty).\n  \
          database: {}\n  \
-         fix: bash scripts/db_migrate.sh migrate   (or rebuild the template: \
+         fix: bash docker/db_migrate.sh migrate   (or rebuild the template: \
          bash scripts/test_db_template.sh ensure)\n  \
          also check TEST_DATABASE_URL: it must point at the throwaway test database \
          (port 5432 by default). A stale value from an old worktree (e.g. port 55432) is the \
