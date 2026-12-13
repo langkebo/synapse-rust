@@ -1,5 +1,5 @@
 # route-ledger snapshot: worker-enabled
-count: 991
+count: 992
 
 DELETE /_matrix/app/v1/proxy/{as_id}/{*path} [app_service]
 DELETE /_matrix/client/unstable/io.element.msc4388/rendezvous/{id} [msc4388_rendezvous]
@@ -589,6 +589,7 @@ POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delay_id}/cance
 POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delay_id}/restart [delayed_events]
 POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delay_id}/send [delayed_events]
 POST /_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events [room]
+POST /_matrix/client/unstable/org.matrix.msc4536/profile/query [assembly::create_router]
 POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync [sliding_sync]
 POST /_matrix/client/v1/appservice/fed_proxy [app_service]
 POST /_matrix/client/v1/login/get_token [assembly::auth_router]

@@ -174,9 +174,10 @@ impl RoomSummaryStorage {
     }
 
     /// DB-06 / P0-2: transactional variant of `add_member`. Writes the
-    /// `room_summary_members` row inside the caller's transaction, then
-    /// applies the member-count delta in the same transaction so both
-    /// tables stay consistent.
+    /// `room_summary_members` row inside the caller's transaction and keeps the
+    /// three counters consistent with `room_memberships`: the rows written by
+    /// the caller are already counted by `trg_sync_member_count`, so the delta
+    /// is only applied when this call had to materialise the aggregate root.
     pub async fn add_member_in_tx(
         &self,
         request: CreateSummaryMemberRequest,
@@ -188,7 +189,16 @@ impl RoomSummaryStorage {
         // 聚合根缺失时必须在**本事务内**补出来：否则这一次写入的 delta 只影响 0 行，
         // 子表多一行而计数不动，等根在别处被物化时计数从 0 起算 —— 之后任意一次
         // `invite -> join` 都会减成负数（见 `insert_summary_root_if_absent` 的说明）。
-        if !Self::lock_summary_row(&mut **tx, &request.room_id).await? {
+        //
+        // PRF-16 之后计数有两套写入方：`room_memberships` 上的
+        // `trg_sync_member_count` 触发器（每次成员行落库就累加）和本函数的
+        // `MemberCountDelta`。本函数的调用方都在同一事务里先写 `room_memberships`，
+        // 所以聚合根已存在时触发器已经记过一次，这里再累加就是同一次落库记两次
+        // （server notice 房 2 个成员被记成 3，见 `api_protocol_alignment_tests`
+        // 对 `member_count == 2` 的断言）。只有聚合根当时不存在、触发器那条 UPDATE
+        // 影响 0 行时，才由这里补根初值并补上本次增量。
+        let root_present = Self::lock_summary_row(&mut **tx, &request.room_id).await?;
+        if !root_present {
             Self::insert_summary_root_if_absent(&mut **tx, &request.room_id, now).await?;
             Self::lock_summary_row(&mut **tx, &request.room_id).await?;
         }
@@ -222,13 +232,15 @@ impl RoomSummaryStorage {
         .fetch_one(&mut **tx)
         .await?;
 
-        Self::apply_member_count_delta(
-            &mut **tx,
-            &request.room_id,
-            &MemberCountDelta::transition(previous.as_deref(), Some(row.membership.as_str())),
-            now,
-        )
-        .await?;
+        if !root_present {
+            Self::apply_member_count_delta(
+                &mut **tx,
+                &request.room_id,
+                &MemberCountDelta::transition(previous.as_deref(), Some(row.membership.as_str())),
+                now,
+            )
+            .await?;
+        }
 
         Ok(row)
     }

@@ -306,7 +306,12 @@ async fn appservice_claiming_rtc_livekit_shadows_the_static_handler() {
 }
 
 /// 探针只在「有人认领」时接管：没有任何服务声明该前缀时，请求必须原样落到内置
-/// handler（本机实现对该用户不是成员 ⇒ 403），也就是行为与加入探针前一致。
+/// handler，也就是行为与加入探针前一致。
+///
+/// 内置 handler 的第一步是 `require_room_view`，其顺序是 `400 → 404 → 403`：本用例
+/// 的 `room_id` 并不存在，所以答案是 `404 M_NOT_FOUND`（不存在的房间对非成员也回
+/// 404，避免泄露房间存在性，见 `synapse-web/src/routes/room_access.rs`），而不是
+/// 403。断言 404 同样能证明请求没有被代理（代理会返回 mock 的响应）。
 #[tokio::test]
 async fn unclaimed_rtc_livekit_still_reaches_the_static_handler() {
     let (app, _state) = enabled_app().await;
@@ -314,9 +319,9 @@ async fn unclaimed_rtc_livekit_still_reaches_the_static_handler() {
 
     let response = post_json(&app, "/_matrix/client/v1/rtc/livekit/get_token", &token, &livekit_body()).await;
 
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body = body_json(response).await;
-    assert_eq!(body["errcode"], json!("M_FORBIDDEN"));
+    assert_eq!(body["errcode"], json!("M_NOT_FOUND"));
 }
 
 /// Federation ingress is off by default, so the federated surface of a claimed

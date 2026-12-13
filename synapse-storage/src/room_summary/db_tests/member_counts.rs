@@ -81,7 +81,15 @@ async fn test_add_member_in_tx_creates_missing_summary_root() {
     let storage = RoomSummaryStorage::new(&pool);
     assert!(storage.get_summary(&room_id).await.unwrap().is_none());
 
+    // 生产调用形态：同一事务里先写权威成员行（`trg_sync_member_count` 此时因为
+    // 聚合根还不存在而影响 0 行），再写投影。计数只能由 `add_member_in_tx` 补。
     let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO room_memberships (room_id, user_id, membership, joined_ts) VALUES ($1, $2, 'invite', 0)")
+        .bind(&room_id)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     storage
         .add_member_in_tx(
             CreateSummaryMemberRequest {
@@ -106,6 +114,12 @@ async fn test_add_member_in_tx_creates_missing_summary_root() {
 
     // invite -> join：修复前 invited_member_count 会从 0 变 -1。
     let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE room_memberships SET membership = 'join', joined_ts = 1 WHERE room_id = $1 AND user_id = $2")
+        .bind(&room_id)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     storage
         .add_member_in_tx(
             CreateSummaryMemberRequest {
@@ -127,6 +141,52 @@ async fn test_add_member_in_tx_creates_missing_summary_root() {
     assert_eq!(summary.member_count, Some(1));
     assert_eq!(summary.joined_member_count, Some(1));
     assert_eq!(summary.invited_member_count, Some(0));
+
+    cleanup_summary_data(&pool, &suffix).await;
+}
+
+/// 聚合根已存在时，`room_memberships` 的写入已经由 `trg_sync_member_count` 记进
+/// `room_summaries`；`add_member_in_tx` 不得再累加一次（同一次落库只记一次）。
+#[tokio::test]
+async fn test_add_member_in_tx_does_not_double_count_membership_trigger() {
+    let (_isolated, pool) = test_pool().await;
+    let suffix = make_suffix();
+    let room_id = format!("!rs_txdup_{suffix}:localhost");
+    let user_id = format!("@rs_txdup_{suffix}:localhost");
+    cleanup_summary_data(&pool, &suffix).await;
+    ensure_test_room(&pool, &room_id).await;
+    ensure_test_user(&pool, &user_id).await;
+
+    let storage = RoomSummaryStorage::new(&pool);
+    storage.ensure_summary(&room_id).await.unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO room_memberships (room_id, user_id, membership, joined_ts) VALUES ($1, $2, 'join', 1)")
+        .bind(&room_id)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    storage
+        .add_member_in_tx(
+            CreateSummaryMemberRequest {
+                room_id: room_id.clone(),
+                user_id: user_id.clone(),
+                display_name: None,
+                avatar_url: None,
+                membership: "join".to_string(),
+                is_hero: Some(false),
+                last_active_ts: None,
+            },
+            &mut tx,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let summary = storage.get_summary(&room_id).await.unwrap().unwrap();
+    assert_eq!(summary.member_count, Some(1));
+    assert_eq!(summary.joined_member_count, Some(1));
 
     cleanup_summary_data(&pool, &suffix).await;
 }

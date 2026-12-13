@@ -77,9 +77,11 @@ expression: body
     "org.matrix.msc4143": "[feature_gated]",
     "org.matrix.msc4155": "[feature_gated]",
     "org.matrix.msc4186": "[feature_gated]",
+    "org.matrix.msc4195.stable": "[feature_gated]",
     "org.matrix.msc4354": "[feature_gated]",
     "org.matrix.msc4445.initial_sync_timeline_topological_ordering": "[feature_gated]",
     "org.matrix.msc4446": "[feature_gated]",
+    "org.matrix.msc4536": "[feature_gated]",
     "org.matrix.simplified_msc3575": "[feature_gated]",
     "uk.half-shot.msc2666.query_mutual_rooms": "[feature_gated]",
     "uk.tcpip.msc4133": "[feature_gated]"
