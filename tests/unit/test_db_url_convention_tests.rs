@@ -163,6 +163,25 @@ fn delegates_to_the_shared_resolver(source: &str) -> bool {
         && !source.lines().any(|line| is_code_line(line) && line.contains(":5432/synapse_test"))
 }
 
+/// The first **call** to the CI fallback gate (`if !…test_db_fallback_allowed()`),
+/// with its zero-based line index.
+///
+/// Deliberately matches the call rather than the name: `test_db.rs` also *defines*
+/// the gate, so a bare `contains("test_db_fallback_allowed")` was satisfied by the
+/// definition alone — measured 2026-12-13, that copy never consulted the gate in
+/// `test_database_url()` and this guard was green anyway.
+fn gate_call(source: &str) -> Option<(usize, &str)> {
+    source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| is_code_line(line) && line.contains('!') && line.contains("test_db_fallback_allowed()"))
+}
+
+/// Zero-based line index where the resolver's hard-coded fallback block starts.
+fn fallback_block_start(source: &str) -> Option<usize> {
+    source.lines().position(|line| line.contains("for fallback in [") || line.contains("for candidate in ["))
+}
+
 #[test]
 fn rust_resolvers_share_one_fallback_chain() {
     for file in RUST_RESOLVERS {
@@ -260,6 +279,11 @@ fn the_checker_rejects_the_old_chain() {
 /// environment named. The gate below is what turns that misconfiguration into a
 /// failure, and it lives in every copy of the resolver (they are kept in sync by
 /// this file's convention checks). Removing a gate must therefore fail here.
+///
+/// 2026-12-13：判据从 `contains("test_db_fallback_allowed")` 收紧到「**调用**且
+/// 在兜底块之前」—— `synapse-common/src/test_isolation/test_db.rs` 既是唯一实现、
+/// 又恰好是一份 resolver 副本，于是它仅凭"定义"就让旧判据空过：那份副本从未在
+/// `test_database_url()` 里调用门禁，配错目标照样静默回退。
 #[test]
 fn every_resolver_copy_disables_the_fallback_under_ci() {
     let resolvers = [
@@ -273,15 +297,76 @@ fn every_resolver_copy_disables_the_fallback_under_ci() {
     let mut gated = 0;
     for path in resolvers {
         let source = read(path);
+        let (gate_line, gate_text) = gate_call(&source).unwrap_or_else(|| {
+            panic!(
+                "{path} must **call** synapse_common::test_isolation::test_db_fallback_allowed \
+                 before using the hard-coded localhost fallback (otherwise a wrong \
+                 TEST_DATABASE_URL is silently masked under CI); defining the gate in the same \
+                 file does not count"
+            )
+        });
+        let fallback_line = fallback_block_start(&source)
+            .unwrap_or_else(|| panic!("{path} carries no `for … in [` fallback block to check"));
         assert!(
-            source.contains("test_db_fallback_allowed"),
-            "{path} must consult synapse_common::test_isolation::test_db_fallback_allowed before \
-             using the hard-coded localhost fallback (otherwise a wrong TEST_DATABASE_URL is \
-             silently masked under CI)"
+            gate_line < fallback_line,
+            "{path} appends the hard-coded localhost fallback (line {}) before consulting the \
+             gate (line {}): `{}`",
+            fallback_line + 1,
+            gate_line + 1,
+            gate_text.trim()
         );
         gated += 1;
     }
     assert_eq!(gated, resolvers.len(), "every resolver copy must gate the fallback");
+}
+
+/// The gate predicate must bite on the exact shape that was in the tree: a copy
+/// that *defines* `test_db_fallback_allowed` (or only mentions it in a comment)
+/// but never calls it in `test_database_url()`.
+#[test]
+fn the_gate_checker_rejects_a_resolver_that_only_defines_the_gate() {
+    let definition_only = concat!(
+        "pub fn test_db_fallback_allowed() -> bool {\n",
+        "    std::env::var_os(\"CI\").is_none()\n",
+        "}\n",
+        "pub fn test_database_url() -> String {\n",
+        "    // See synapse_common::test_isolation::test_db_fallback_allowed.\n",
+        "    for candidate in [\n",
+        "        \"postgresql://synapse:synapse@localhost:5432/synapse_test\",\n",
+        "    ] {\n",
+        "}\n",
+    );
+    assert!(
+        gate_call(definition_only).is_none(),
+        "a copy that merely defines/mentions the gate must not satisfy the guard"
+    );
+    let gated = concat!(
+        "pub fn test_database_url() -> String {\n",
+        "    if !test_db_fallback_allowed() {\n",
+        "        return String::new();\n",
+        "    }\n",
+        "    for candidate in [\n",
+        "        \"postgresql://synapse:synapse@localhost:5432/synapse_test\",\n",
+        "    ] {\n",
+        "}\n",
+    );
+    let (gate_line, _) = gate_call(gated).expect("the gated form must be accepted");
+    let fallback_line = fallback_block_start(gated).expect("fallback block");
+    assert!(gate_line < fallback_line, "the gate must precede the fallback block");
+    // Ordering must bite too: the same call appended *after* the block is useless.
+    let gated_too_late = concat!(
+        "pub fn test_database_url() -> String {\n",
+        "    for candidate in [\n",
+        "        \"postgresql://synapse:synapse@localhost:5432/synapse_test\",\n",
+        "    ] {\n",
+        "    if !test_db_fallback_allowed() {\n",
+        "        return String::new();\n",
+        "    }\n",
+        "}\n",
+    );
+    let (late_gate, _) = gate_call(gated_too_late).expect("the call is still found");
+    let late_block = fallback_block_start(gated_too_late).expect("fallback block");
+    assert!(late_gate > late_block, "a gate placed after the fallback block must not be accepted");
 }
 
 #[test]

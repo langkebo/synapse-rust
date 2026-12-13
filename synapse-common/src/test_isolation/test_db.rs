@@ -22,14 +22,30 @@ use super::*;
 /// Resolve the test database URL.
 ///
 /// Precedence: `TEST_DATABASE_URL`, then `DATABASE_URL`, then the documented
-/// local convention. The env-var path is deliberately zero-probe so the hot
-/// path never pays connection-probe latency.
+/// local convention — the last step only when [`test_db_fallback_allowed`]
+/// (i.e. not under `CI`). The env-var path is deliberately zero-probe so the hot
+/// path never pays connection-probe latency. When the fallback is not allowed and
+/// neither variable is set, this returns an empty string so the caller's next
+/// `connect(...)` fails loudly rather than silently using a different database.
 pub fn test_database_url() -> String {
     if let Ok(url) = std::env::var("TEST_DATABASE_URL") {
         return url;
     }
     if let Ok(url) = std::env::var("DATABASE_URL") {
         return url;
+    }
+    // Fail closed under CI: a missing `TEST_DATABASE_URL`/`DATABASE_URL` must not be
+    // papered over by the hard-coded localhost fallback (measured 2026-09-19 before
+    // this gate existed here: `CI=1 TEST_DATABASE_URL=…/does_not_exist` resolved to
+    // `localhost:5432/synapse_test` and passed against the wrong database).
+    // Returning an empty string keeps the signature total while making the very next
+    // `connect(&db_url)` fail with a configuration/protocol error — the same
+    // fail-closed outcome as the sibling resolvers' empty candidate list, and no
+    // `panic!` (clippy::panic is denied in production code, and this module compiles
+    // into the library).
+    // `tests/unit/test_db_url_convention_tests.rs` pins the **call** and its ordering.
+    if !test_db_fallback_allowed() {
+        return String::new();
     }
     // Test-DB fallback convention — asserted by
     // `tests/unit/test_db_url_convention_tests.rs`, so keep every copy in sync:
