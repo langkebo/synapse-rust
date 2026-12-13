@@ -20,8 +20,14 @@
   `http_requests_total` 仍为 0，而同期 `rate_limit_requests_total` 从 7 涨到 30。
 
 判据：
-1. 从 `impl ServerMetrics` 抽出埋点方法（前缀 `record_` / `observe_` / `update_`，
-   外加 `http_request_started` / `http_request_finished`）。
+1. 从**模块内所有** `impl ServerMetrics` 块抽出埋点方法（前缀 `record_` / `observe_` /
+   `update_`，外加 `http_request_started` / `http_request_finished`）。
+
+   ⚠️ 扫的是**模块**（`synapse-common/src/server_metrics.rs` + 同目录非测试子模块），
+   不是单个文件：2026-12 把 impl 拆到 `recorders.rs` / `registration.rs` /
+   `custom_metrics.rs` 之后，旧实现"在 `server_metrics.rs` 里找第一个
+   `impl ServerMetrics {`"立刻失效（`::error:: could not locate …`），
+   整项检查实质停摆。每次拆分文件都会重演，因此锚点必须按模块枚举。
 2. **同名冲突**方法直接跳过并告警：`record_failure` 这类名字大量存在于
    `CircuitBreaker` / 配额服务 / storage DAO 上，纯文本扫描无法区分接收者类型，
    跳过比给出假结论诚实。
@@ -46,10 +52,14 @@ import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+# `ServerMetrics` 的定义是**模块**而不是单文件：模块根 + 同目录子模块
+# （当前是 recorders / registration / custom_metrics，`tests.rs` 由 is_test_path 排除）。
 SERVER_METRICS_SRC = ROOT / "synapse-common" / "src" / "server_metrics.rs"
+SERVER_METRICS_MOD_DIR = ROOT / "synapse-common" / "src" / "server_metrics"
 BASELINE = ROOT / "scripts" / "ci" / "metric_instrumentation_baseline"
 
 # 埋点方法名前缀（这些方法存在就应当被生产代码调用）。
@@ -103,10 +113,26 @@ def _method_call_pattern(names: set[str], *, for_git_grep: bool) -> str:
     return f"\\.{space}*({alternation}){space}*\\("
 
 
+@lru_cache(maxsize=1)
+def _definition_files() -> frozenset[Path]:
+    """`ServerMetrics` 的**定义**文件集合（模块根 + 同目录非测试子模块）。"""
+    files: set[Path] = set()
+    if SERVER_METRICS_SRC.exists():
+        files.add(SERVER_METRICS_SRC.resolve())
+    if SERVER_METRICS_MOD_DIR.is_dir():
+        for path in sorted(SERVER_METRICS_MOD_DIR.glob("*.rs")):
+            if is_test_path(path.relative_to(ROOT).as_posix()):
+                continue
+            files.add(path.resolve())
+    if not files:
+        raise GateError(f"missing {SERVER_METRICS_SRC} and {SERVER_METRICS_MOD_DIR}")
+    return frozenset(files)
+
+
 def _is_definition_file(rel_path: str) -> bool:
-    """`synapse-common/src/server_metrics.rs`：埋点方法的**定义**，不是调用点。"""
+    """该路径是否属于埋点方法的**定义**（不是调用点）。"""
     try:
-        return (ROOT / rel_path).resolve() == SERVER_METRICS_SRC.resolve()
+        return (ROOT / rel_path).resolve() in _definition_files()
     except OSError:  # pragma: no cover - resolve() 失败时按"不是定义文件"处理
         return False
 
@@ -174,7 +200,7 @@ def list_rust_files() -> list[str]:
     kept = []
     for rel in files:
         rel = rel.replace(os.sep, "/")
-        if (ROOT / rel).resolve() == SERVER_METRICS_SRC.resolve():
+        if _is_definition_file(rel):
             continue
         if is_test_path(rel):
             continue
@@ -216,30 +242,49 @@ def grep(pattern: str) -> list[tuple[str, int, str]]:
     return hits
 
 
+# `impl ServerMetrics {` 块起点 —— 模块被拆成多个文件后，每个文件各有一份 impl，
+# 因此不能只找"第一个"。
+_IMPL_START = re.compile(r"^impl ServerMetrics \{")
+# `pub fn <name>(` / `pub(crate) fn <name>(` / `pub async fn <name>(`。
+_IMPL_FN = re.compile(r"^\s+pub(?:\s*\([^)]*\))?\s+(?:async\s+)?fn\s+([a-z_][a-z0-9_]*)\s*[(<]")
+
+
+def _collect_methods(path: Path, names: list[str]) -> int:
+    """收集该文件中**所有** `impl ServerMetrics { … }` 块里的 `pub fn` 名字。
+
+    返回找到的 `impl ServerMetrics` 块数。块尾用花括号配平定位，而不是"遇到第一个
+    `^}` 就停"：模块拆分后后者会把后面的 impl 整块漏掉，扫出"少几个方法"的假绿。
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError as exc:
+        raise GateError(f"cannot read {path}: {exc}") from exc
+
+    blocks = 0
+    depth = 0
+    for line in lines:
+        if depth == 0:
+            if not _IMPL_START.match(line):
+                continue
+            blocks += 1
+        else:
+            match = _IMPL_FN.match(line)
+            if match:
+                names.append(match.group(1))
+        depth += line.count("{") - line.count("}")
+        if depth < 0:
+            depth = 0
+    return blocks
+
+
 def extract_instrumentation_methods() -> list[str]:
-    """从 `impl ServerMetrics { … }` 中抽出埋点方法名。"""
-    if not SERVER_METRICS_SRC.exists():
-        raise GateError(f"missing {SERVER_METRICS_SRC}")
-
-    lines = SERVER_METRICS_SRC.read_text(encoding="utf-8", errors="ignore").splitlines()
-    impl_start = None
-    for index, line in enumerate(lines):
-        if re.match(r"^impl ServerMetrics \{", line):
-            impl_start = index
-            break
-    if impl_start is None:
-        raise GateError(
-            "could not locate `impl ServerMetrics {` — the scan anchor moved"
-        )
-
+    """从模块内**所有** `impl ServerMetrics { … }` 中抽出埋点方法名。"""
+    sources = sorted(_definition_files())
     names: list[str] = []
-    fn_pattern = re.compile(r"^\s+pub fn ([a-z_][a-z0-9_]*)\s*\(")
-    for line in lines[impl_start + 1 :]:
-        if re.match(r"^\}", line):
-            break
-        match = fn_pattern.match(line)
-        if match:
-            names.append(match.group(1))
+    blocks = sum(_collect_methods(path, names) for path in sources)
+    if blocks == 0:
+        scanned = ", ".join(str(path.relative_to(ROOT)) for path in sources)
+        raise GateError(f"could not locate any `impl ServerMetrics {{` in {scanned} — the scan anchor moved")
 
     checked = [
         n

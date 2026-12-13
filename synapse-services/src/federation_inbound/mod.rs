@@ -413,3 +413,29 @@ impl InboundPduPipeline {
         self.metrics.inc_counter("federation_inbound_txn_pdu_error_total");
     }
 }
+
+/// ERR-01 契约守卫（源码形状断言）：持久化失败必须产出**整事务级** `Fatal`。
+///
+/// 为什么在这里而不是 `synapse-web/src/routes/federation/transaction_tests.rs`：
+/// ERR-01 的实现已在 2026-12 的重构里从路由层下沉到本文件（`create_event_with_graph`
+/// 的 `Err` 分支）。旧守卫用 `include_str!("transaction.rs")` 只扫路由层，实现搬家后
+/// 就静默失效 —— 断言找不到错误文案而变红，语义却完好。守卫必须跟着实现走。
+///
+/// 两份守卫合起来才是 ERR-01：这里守**归类**（失败不得降级成 per-PDU 拒绝），
+/// 路由层那份守**顺序**（`Fatal` 的返回早于去重写入）。
+#[cfg(test)]
+mod err01_guard {
+    /// 本文件的源码。`include_str!` 允许自包含（只是编译期读文本，不会递归）。
+    const PIPELINE_SRC: &str = include_str!("mod.rs");
+
+    /// 持久化失败分支必须产出 `PduOutcome::Fatal`，而不是 `PduOutcome::Rejected`。
+    #[test]
+    fn pdu_persist_failure_returns_whole_transaction_error() {
+        assert!(
+            PIPELINE_SRC
+                .contains(r#"PduOutcome::Fatal(ApiError::internal("Failed to persist inbound event".to_string()))"#),
+            "ERR-01 回归：持久化失败必须产出 `PduOutcome::Fatal(ApiError::internal(..))`，\
+             不能吞成 per-PDU 拒绝 —— 那样会继续写去重键并返回 200，远端不再重投，事件静默丢失"
+        );
+    }
+}
