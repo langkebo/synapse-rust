@@ -147,11 +147,11 @@ async fn get_token(
     room_id: &str,
     member_id: &str,
 ) -> (StatusCode, Value) {
-    let uri = format!("/_matrix/client/v1/rtc/livekit/get_token");
+    let uri = "/_matrix/client/v1/rtc/livekit/get_token";
     call(
         app,
         "POST",
-        &uri,
+        uri,
         token,
         json!({ "url": ws_url, "room_id": room_id, "slot_id": "slot-1", "member_id": member_id }),
     )

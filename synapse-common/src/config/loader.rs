@@ -269,26 +269,8 @@ impl Config {
             .map(|value| resolve_env_in_string(value))
             .collect::<Result<Vec<_>, _>>()?;
 
-        // matrix_rtc：**无条件**插值（不跟随 is_enabled）。
-        // 与 `voip` 的写法有意不同：voip 只在 is_enabled 时插值，于是「只填了
-        // turn_shared_secret 却忘了 turn_uris」这类半配置不会被解析，错误会在
-        // 运行期才暴露。matrix_rtc 的字段全是可选字符串，无条件解析的成本可忽略，
-        // 且能让 5.2.7.0 的解耦路径（只配 livekit、不配 voip）正常工作。
-        for t in &mut self.matrix_rtc.transports {
-            t.url = resolve_env_in_string(&t.url)?;
-            if let Some(v) = t.livekit_service_url.take() {
-                t.livekit_service_url = Some(resolve_env_in_string(&v)?);
-            }
-            if let Some(v) = t.livekit_api_key.take() {
-                t.livekit_api_key = Some(resolve_env_in_string(&v)?);
-            }
-            if let Some(v) = t.livekit_api_secret.take() {
-                t.livekit_api_secret = Some(resolve_env_in_string(&v)?);
-            }
-            if let Some(v) = t.livekit_api_url.take() {
-                t.livekit_api_url = Some(resolve_env_in_string(&v)?);
-            }
-        }
+        // matrix_rtc：**无条件**插值（不跟随 is_enabled），实现见 `MatrixRtcConfig::resolve_env`。
+        self.matrix_rtc.resolve_env()?;
 
         if self.voip.is_enabled() {
             self.voip.turn_shared_secret =
@@ -395,7 +377,7 @@ pub(super) fn explain_upstream_only_section(
 /// - `${VAR:-default}` — use default if env var is unset
 /// - `${VAR:=assign}` — use default if env var is unset (deprecated, warns)
 /// - `${VAR:?error}` — error if env var is unset
-fn resolve_env_in_string(value: &str) -> Result<String, String> {
+pub(crate) fn resolve_env_in_string(value: &str) -> Result<String, String> {
     resolve_env_in_string_with(value, &|var| std::env::var(var))
 }
 

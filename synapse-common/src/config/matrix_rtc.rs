@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use crate::config::loader::resolve_env_in_string;
+
 // ============================================================================
 // SECTION: MatrixRTC / LiveKit SFU transports
 // ============================================================================
@@ -103,6 +105,31 @@ impl MatrixRtcConfig {
     /// Whether there is anything worth advertising.
     pub fn is_enabled(&self) -> bool {
         !self.transports.is_empty()
+    }
+
+    /// 把本段所有字符串字段里的 `${ENV}` 解析掉（**无条件**，不跟随 `is_enabled`）。
+    ///
+    /// 与 `voip` 的写法有意不同：voip 只在 `is_enabled` 时插值，于是「只填了
+    /// `turn_shared_secret` 却忘了 `turn_uris`」这类半配置不会被解析，错误会在运行期才暴露。
+    /// 本段字段全是可选字符串，无条件解析的成本可忽略，且能让 §5.2.7.0 的解耦路径
+    /// （只配 livekit、不配 voip）正常工作。
+    pub(crate) fn resolve_env(&mut self) -> Result<(), String> {
+        for t in &mut self.transports {
+            t.url = resolve_env_in_string(&t.url)?;
+            if let Some(v) = t.livekit_service_url.take() {
+                t.livekit_service_url = Some(resolve_env_in_string(&v)?);
+            }
+            if let Some(v) = t.livekit_api_key.take() {
+                t.livekit_api_key = Some(resolve_env_in_string(&v)?);
+            }
+            if let Some(v) = t.livekit_api_secret.take() {
+                t.livekit_api_secret = Some(resolve_env_in_string(&v)?);
+            }
+            if let Some(v) = t.livekit_api_url.take() {
+                t.livekit_api_url = Some(resolve_env_in_string(&v)?);
+            }
+        }
+        Ok(())
     }
 
     /// 启动期校验（fail-closed）。返回 `Err` 时进程应拒绝启动。

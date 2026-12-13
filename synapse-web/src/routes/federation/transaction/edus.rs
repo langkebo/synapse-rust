@@ -167,6 +167,8 @@ pub(crate) fn log_edu_summary(
 
 /// ERR-05：EDU 处理链失败时不能退化成 `dropped: 0`——那会把失败 EDU 记成
 /// "未丢弃"，指标与告警都失真。失败时按至少 1 条丢弃计并留日志。
+// reason: 本函数是 `process_inbound_edus` 的 ERR-05 包装层，必须原样转发请求上下文与两个配额开关；
+// 收敛成结构体要连带改所有调用点，收益仅是一次解构。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn process_inbound_edus_or_dropped(
     ctx: &FederationContext,

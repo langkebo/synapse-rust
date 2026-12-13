@@ -325,6 +325,8 @@ impl SyncService {
     /// `state_after` / 非裁剪形态：那些形态的 `state` 由「当前状态」过滤而来，不在白名单里的
     /// 成员会被挡掉，而置顶不骑 timeline、其作者不会被「timeline 发送者」规则带出来；重建形态
     /// （`state_at_timeline_start`）走既有的「客户端没有就发」规则，不需要白名单。
+    // reason: 8 个参数都是调用点已持有的独立输入（状态块、timeline、白名单开关），打包成结构体
+    // 只是把解构搬到调用点，不降耦合；上游对应实现同样是多参平铺。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_lazy_load_members_with_sticky_senders(
         state_events: Vec<Value>,
