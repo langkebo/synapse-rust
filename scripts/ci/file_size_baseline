@@ -95,7 +95,7 @@
 772 synapse-common/src/redaction.rs
 768 synapse-federation/src/event_auth/rules.rs
 766 synapse-services/src/room/membership/federation.rs
-755 synapse-web/src/routes/handlers/room/management/metadata.rs
+750 synapse-web/src/routes/handlers/room/management/metadata.rs
 749 synapse-services/src/background_update_service.rs
 744 synapse-common/src/push_rules.rs
 743 synapse-storage/src/event/reader.rs

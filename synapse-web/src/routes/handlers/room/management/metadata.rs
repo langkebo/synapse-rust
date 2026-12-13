@@ -2,7 +2,7 @@ use super::super::ensure_room_view_access;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::RoomId;
-use crate::routes::{validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_room_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -159,12 +159,7 @@ pub(crate) async fn get_room_capabilities(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let room = ctx
         .room_service

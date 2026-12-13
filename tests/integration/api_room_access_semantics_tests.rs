@@ -20,6 +20,9 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 const CLIENT: &str = "/_matrix/client/v3";
+/// 房间级 `/capabilities` 是本仓的私有扩展，唯一规范位置是 `/_matrix/vendor/v1`
+/// （`ROUTE_CONTRACT.md:653`）；`/_matrix/client/v3` 下只有服务端级 `/capabilities`。
+const VENDOR: &str = "/_matrix/vendor/v1";
 
 struct Actor {
     token: String,
@@ -217,6 +220,79 @@ async fn room_access_semantics_context_of_own_membership_event_is_denied() {
         "本地无 outlier 语义，本人 membership 事件的 /context 应为 403，实得 {status}: {body}"
     );
     assert_eq!(body["errcode"], "M_FORBIDDEN");
+}
+
+/// `/capabilities` 的「房间不存在 vs 无权限」边界：不存在必须 404，即使调用者不是成员。
+///
+/// 这是 `require_room_view` 三步顺序（validate → 404 → 403）的唯一可失败证据：
+/// 若把成员检查提到存在检查之前，本用例会拿到 403 —— 客户端于是无法区分
+/// 「房间不存在」与「存在但没权限」。上一版 36 处逐字复制时，这个顺序没有任何
+/// 单点约束，`get_event_keys` 等 9 处已经退化成 403。
+#[tokio::test]
+async fn room_access_semantics_capabilities_missing_room_is_404_before_403() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let room_id = format!("!room_sem_missing_{}:remote.example", uuid::Uuid::new_v4().simple());
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/capabilities"), Some(&alice.token), None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "房间不存在时必须先于成员检查返回 404（顺序反了会得到 403），实得 {status}: {body}"
+    );
+    assert_eq!(body["errcode"], "M_NOT_FOUND");
+}
+
+/// 存在的私房 + 非成员 → 403（而不是 404）：证明 404 只用于「不存在」。
+#[tokio::test]
+async fn room_access_semantics_capabilities_denied_for_non_member() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let bob = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "room-sem-capabilities").await;
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/capabilities"), Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "私房非成员读 capabilities 应 403，实得 {status}: {body}");
+    assert_eq!(body["errcode"], "M_FORBIDDEN");
+}
+
+/// 成员 → 200，且响应带出房间记录里的字段（证明门禁放行后 handler 仍拿到完整记录）。
+#[tokio::test]
+async fn room_access_semantics_capabilities_allowed_for_member() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "room-sem-capabilities-ok").await;
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/capabilities"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "房间成员读 capabilities 应成功，实得 {status}: {body}");
+    assert_eq!(body["room_id"], room_id);
+    assert!(body["room_version"].is_string(), "响应必须带出房间记录里的 room_version: {body}");
+}
+
+/// 非法 room_id → 400：`validate_room_id` 必须留在 helper 内部。
+///
+/// `MatrixPath<RoomId>` 只保证「非空字符串」，格式校验不在提取器里；
+/// 若把校验从 helper 挪回调用点，新迁移的端点就会漏掉这一层。
+#[tokio::test]
+async fn room_access_semantics_capabilities_rejects_malformed_room_id() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/!room_sem_no_server/capabilities"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 server name 的 room_id 应为 400，实得 {status}: {body}");
+    assert_eq!(body["errcode"], "M_INVALID_PARAM");
 }
 
 /// #20501：服务器不在房间、仍有 pending invite 时 forget 必须被拒绝。

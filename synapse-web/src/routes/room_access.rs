@@ -1,5 +1,6 @@
 use crate::routes::context::{AdminContext, RoomContext};
-use crate::routes::{ApiError, AuthenticatedUser};
+use crate::routes::handlers::room::ensure_room_view_access;
+use crate::routes::{validate_room_id, ApiError, AuthenticatedUser};
 use std::sync::Arc;
 
 // =============================================================================
@@ -67,6 +68,31 @@ pub(crate) async fn ensure_room_member_strict_ctx(
         return Err(ApiError::forbidden(error_message.to_string()));
     }
     Ok(())
+}
+
+/// Gate a **view** request on a room, in the one order that defines the answer.
+///
+/// The sequence is the policy, not an implementation detail: a room that does
+/// not exist must answer `404 M_NOT_FOUND` **even for a non-member**. Checking
+/// membership first turns `/rooms/!gone:server/capabilities` into `403`, which
+/// tells the client the room exists and contradicts every endpoint that gets the
+/// order right. Keeping the three steps here is what makes that boundary a
+/// single decision instead of 36 copies spread over 7 handler files.
+///
+/// `validate_room_id` stays inside because `MatrixPath<RoomId>` only enforces a
+/// non-empty string — the format check is not the extractor's job. The record is
+/// left to the caller: only some endpoints need it, and naming the storage type
+/// here would make the web layer depend on `synapse-storage` directly.
+pub(crate) async fn require_room_view(
+    ctx: &RoomContext,
+    auth_user: &AuthenticatedUser,
+    room_id: &str,
+) -> Result<(), ApiError> {
+    validate_room_id(room_id)?;
+    if !ctx.room_service.state().room_exists(room_id).await.map_err(ApiError::from)? {
+        return Err(ApiError::not_found("Room not found".to_string()));
+    }
+    ensure_room_view_access(ctx, auth_user, room_id).await
 }
 
 // =============================================================================
