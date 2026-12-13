@@ -1,1127 +1,423 @@
-# synapse-rust 未解决问题清单（living audit）
+# synapse-rust 综合审计（第八轮重审 · 2026-12-13）
 
-> 起点：2026-10-22 全维度审查（8 维度 + 冗余专项，原 104 条）
-> 本版：**2026-10-24 第七轮**；基线 `01345e38f`
-> 局部更新：**2026-12-03**（阅后即焚专项：`B12`–`B17` 六条逐条读码确认后同日修复并**全部关闭**
-> （生产修复 `d5546ba51`，用例稳定化 `8c674321e`），**不改变 §0 的未完成计数**；
-> 明细见 §0.5，索引见附录 D）
-> 局部更新：**2026-11-29**（① CODE-10 中后果最大的 2 处静默降级与 5 处诊断误导已确认于
-> 2026-10-28 修复（`b72c5887` / `ae8afd6f`），本轮补齐回归测试并同步本节陈述；
-> ② CODE-10 计数复核为 **531/204** —— M-1 的联邦目标校验改造
-> 移除了 2 处 `if let Ok(`，不再命中统计模式；明细见 §0.4 注）
-> 局部更新：**2026-11-25**（① CODE-10 计数同步为 533/205；② 复核确认 §0.1.1 的 7 个
-> "真缺口族"已于 2026-10-25 补齐并 **38/38 通过**，§0.2.1 的登记撤销，计数回到 4）
-> **本文档只写"还没解决"的东西。** 已关闭条目的完整正文在
-> [`archive/COMPREHENSIVE_AUDIT_2026-10-22_closed-detail.md`](../archive/audit/COMPREHENSIVE_AUDIT_2026-10-22_closed-detail.md)，
-> 编号与一句话索引见[附录 D](#附录-d已关闭条目索引)。代码里若还写着"见 CODE-03"，从附录 D 进。
-> 严重度：**P0** 数据丢失/不可用/认证绕过 ｜ **P1** 破坏规范语义或系统性安全 ｜
-> **P2** 明确缺陷、有清晰修法 ｜ **P3** 规范漂移、文档失真、死代码
-> 计数口径：所有数字以 `git ls-files` 的受版本控制文件为域（排除 `target/`、排除 `.worktrees/`）
+> **本文档是当前唯一 living audit。** 上一版（2026-10-22 起，末次更新 2026-12-08）的正文已归档；
+> 本轮按**原方法论 8 维度 + 冗余专项**在移动的 HEAD 上重跑，**已处理项一律不再显示**（索引见附录 D）。
+>
+> **审查基线**：`6cab467bf`（`fix(ci): 修复两个 CI 阻断项`），2026-12-13。
+> 口径：所有数字由脚本现算，不手抄；每条结论附可复现命令与文件行号。
+
+---
 
 ## 0. 总览
 
 | 维度 | P0 | P1 | P2 | P3 | 合计 |
 |---|---|---|---|---|---|
-| 架构设计 | 0 | 0 | 1 | 0 | 1 |
-| 代码质量 | 0 | 0 | 1 | 0 | 1 |
-| 功能完整性 | 0 | 0 | 0 | 0 | 0 |
-| 性能（含数据层） | 0 | 0 | 0 | 2 | 2 |
-| 安全性 | 0 | 0 | 0 | 0 | 0 |
-| 可维护性 | 0 | 0 | 0 | 0 | 0 |
-| 测试覆盖 | 0 | 0 | 0 | 0 | 0 |
-| 文档完整性 | 0 | 0 | 0 | 0 | 0 |
-| 专项：冗余与过度开发 | 0 | 0 | 0 | 0 | 0 |
-| **合计** | **0** | **0** | **2** | **2** | **4** |
+| 一、架构设计 | 0 | 0 | 1 | 0 | 1 |
+| 二、代码质量 | 0 | 0 | 1 | 1 | 2 |
+| 三、功能完整性 | 0 | 0 | 0 | 0 | 0 |
+| 四、性能表现 | 0 | 0 | 0 | 2 | 2 |
+| 五、安全性 | 0 | 0 | 0 | 0 | 0 |
+| 六、可维护性 | 0 | 0 | 0 | 0 | 0 |
+| 七、测试覆盖 | 0 | 0 | 1 | 0 | 1 |
+| 八、文档完整性 | 0 | 0 | 0 | 0 | 0 |
+| 九、冗余与过度开发（专项） | 0 | 0 | 1 | 1 | 2 |
+| **合计** | **0** | **0** | **4** | **4** | **8** |
 
-> 计数口径（2026-11-25 逐条重算，**按表格行**计，合并行只算一行）：**P0 = 0，P1 = 0，P2 = 2，P3 = 2，合计 4**。
-> 来源 = §0.2.2 的 1 条 + §0.2.3 的 3 条（§0.1 已于 2026-10-26 清空；§0.2.1 的 7 族
-> 经 2026-11-25 复核确认已于 2026-10-25 补齐，见该节）。
-> ⚠️ **本版更正一处旧账**：上一版写 `P3 = 13`，但把 §0.1 / §0.2.2 / §0.2.3 三处表格按行数出来是
-> **14 行**（正则 `^\| \*\*ID\*\* \| P[0-9] \|` 扫一遍即可复核）—— 13 是漏计，不是有 1 条被关掉。
-> 本版关闭 **NEW-19**（P2/功能完整性，`2e33c45a8`）、**NEW-10**（P3/测试覆盖，`d9fa05d26`）、
-> **NEW-09**（P3/测试覆盖，`615b500d4`）与 **NEW-11**（P3，`050aefcb4` + 本笔）
-> ⇒ P2 `6 → 5`、P3 `14 → 11`、合计 `20 → 16`。
-> 本轮（2026-10-26）裁决并落地 **NEW-15**（删除未知任务统一 404）与 **NEW-16**（不限额时
-> `remaining: null`）⇒ P3 `11 → 9`、合计 `16 → 14`；§0.1 自此清空，判据见附录 D。
-> 同轮继续收口三条 P3 安全项：**SEC-09** 成立（CAS `redirect_after` 开放重定向，已修 +
-> 11 组输入单测）、**SEC-11** 判为**误报**（`[0u8; 32]` 是 HKDF 输出缓冲，必被 `hk.expand`
-> 覆盖，不是全零密钥）、**SEC-13** 成立但原描述有偏差（泄露的是**被签名的请求字节**，不是
-> 签名串；已改成 `len` + 8 字符 SHA-256 指纹 + 源码棘轮）⇒ P3 `9 → 6`、合计 `14 → 11`。
-> 同轮再收口 **SEC-15**（鉴权覆盖率从静态快照变成可重跑门禁：979 条路由 / 818 带提取器 /
-> 161 条逐条登记，需凭证 92.2%、真正无凭证 76 条 = 7.8%，由
-> `scripts/contract/check_route_auth.py` + `route_auth_public.txt` 双向守住）⇒ P3 `6 → 5`、合计 `11 → 10`。
-> 同轮再收口 **PERF-10**（`postgres.conf` 补实例级 `statement_timeout=5min` /
-> `idle_in_transaction_session_timeout=60s`，并由 `check_connection_budget.py` 断言
-> 「显式存在 + 不比应用默认更严」）⇒ P3 `5 → 4`、合计 `10 → 9`。
-> 同轮再收口 **SEC-12**（legacy r0/v1 匿名读**是裁决不是漏检**：`docker/deploy/README.md`
-> 登记六条路径的实际鉴权口径，由 `doc_credibility_guard_tests` 把「文档声明 / r1 必须收紧 /
-> r0·v1 必须仍匿名 / handler 仍 token 可选」四方钉在一起）⇒ P3 `4 → 3`、合计 `9 → 8`。
-> 同轮再收口 **MAINT-01**（`synapse-common` 四个测试基建模块从"无条件编译"改为
-> `#[cfg(any(test, feature = "test-utils"))]`，并由 7 份 manifest 在**测试侧**打开该特性；
-> 守卫同时断言生产段**不得**打开）⇒ P2 `5 → 4`、合计 `8 → 7`。
-> 同轮再收口 **PERF-01**（`to_device_messages` 对普通设备无按龄清理：新增
-> `pruning::prune_old_to_device_messages` + `retention.to_device_retention_days`（默认 30，`0` 关闭）
-> 并接进 prune 循环；语义裁决「`claim_messages` 取走即删 ⇒ 存活超窗 = 设备从未回来取」，
-> 代价是离线超窗设备丢积压，与 `DEVICE_LIST_STREAM_RETENTION_DAYS` 同等取舍）
-> ⇒ P2 `4 → 3`、合计 `7 → 6`。
-> 同轮再收口 **ARCH-05**（7 个 >2000 行文件里，**绝大部分体积是内联测试模块**：如 `error.rs` 生产段
-> 只到 1229 行、测试块 1251 行。按仓库已有约定（`event/db_tests.rs` / `thread/db_tests.rs` 那种
-> 独立测试文件）把 9 个内联测试模块外移，7 个文件的**生产段**全部 ≤1557 行；
-> `scripts/ci/file_size_baseline` 的对应 7 条**逐条收紧**而不是整表 `--update`）
-> ⇒ 架构设计 P2 `2 → 1`、合计 `6 → 5`。
-> ⚠️ 同一轮**新登记** **NEW-20**（P2）：`check_file_size_ratchet.py` **在 HEAD 上就是红的**
-> —— 67 个文件涨过各自上限、另有 2 个新增 >600 行文件未入册（`--update` 会一次性批准全部
-> 无关增长，故本笔只收紧自拆的 7 条，闸门仍红）⇒ P2 `2 → 3`、合计 `5 → 6`。
-> **净结果：合计 6 → 6，但构成变了** —— ARCH-05 关闭、NEW-20 打开。
-> 同轮再收口 **CODE-11**（`#[allow(...)]` 的 157 处无理由 / 94 文件全部补上 `// reason:`，棘轮基线
-> 由 `157/94` 收紧到 **0/0**；同时修掉棘轮自身「空基线 = 失败」的自相矛盾 —— 零无理由正是它的目标态，
-> 只有**缺文件**才 fail-closed）⇒ P3 `3 → 2`、合计 `6 → 5`。判据与变异见附录 D。
-> 2026-10-27（W13）收口 **NEW-20**（文件行数棘轮在 HEAD 上红）：处理方式由**人拍板**为
-> **整表 `--update` 一次性批准**（不逐条回溯、不拆文件）—— 67 条已入册增长与 2 个新增
-> >600 行文件（`synapse-services/src/url_preview.rs` 607、`synapse-services/src/media/tests.rs` 646）
-> **全部入册**，基线 220 → **222** 条；重设时把 19 条已缩小的 ceiling 一并收紧（−261 行），
-> 不是单向放宽 ⇒ P2 `3 → 2`、合计 `5 → 4`。判据与变异见附录 D。
-> 归因数据仍记在附录 D 备查（67 条增长 +4201 行、落在 33 个已提交批次，零条无人认领 ——
-> 这解释了"为什么这次批准不是盲批"）；此前试过的一版「归因 + 拆分」(`848a736ed`) 按拍板撤回。
-> ✅ NEW-19：`/send` 的线程回复现在同时进 `thread_relations` 与 `thread_replies`
-> （时间戳回查刚落库的事件，不用本地时钟；重试同一 txn 不重复计数）。
-> ✅ NEW-10：4 处手写轮询折成 `tests/common/mod.rs::wait_until`，测试域 `sleep` 计数
-> `47 → 44`（`scripts/ci/sleep_baseline` 已随之收紧），超时文案带「等什么 + 等多久」。
-> ✅ NEW-09：`captcha` 补齐**完整状态机**（发码→查状态→错码→对码→复用/超限），
-> 关键是把「要预置模板」从注释里的借口变成测试里的 `seed_image_template`。
-> ✅ NEW-11：两条路径的 state 等价断言 **3/3 就位**（全量集合 / 过滤方言 / `state_after` /
-> 懒加载成员集），并顺手修掉 ARCH-02 三条从 NEW-17 起就红着的用例。
-> 判据均见附录 D。
-> ✅ **NEW-14 已收口**：C3 审计面 15 → 95 个文件（零误伤），14 个 `NONE` 族已逐族重跑 ⇒
-> 4 族误判（改登记）、3 族幽灵、7 族真缺口（见 §0.1.1）。
-> `NEW-08` 已于 2026-10-25 关闭（`device_sync.rs` 整模块删除，判据与变异证据见附录 D），不再计入。
-> 其中 **4 条是"登记项"**（明确不做或只等外部条件）；§0.1 已于 2026-10-26 清空
-> （最后两条 `NEW-15` / `NEW-16` 已裁决并落地）。§0.1.1 判定的 7 个"真缺口族"
-> 经 2026-11-25 复核确认**已于 2026-10-25 补齐**（7 个 `api_*_routes_tests.rs`，38/38 通过），
-> 不计入待办。
+**结论**：P0 = 0，P1 = 0。8 条（P2×4 / P3×4）里 **没有一条会造成数据丢失或越权**。
+其中 **4 条是本轮新发现**（RED-28/29/30 + TEST-08），**4 条是长期结构债/登记项**。
 
-**结论摘要**：**P0 = 0，P1 = 0**（原 9 条 P1 全部有实现 + 能失败的门禁，逐条见附录 D）。
-⚠️ 第八轮曾把一条误报成 P1（NEW-06「设备吊销通知静默丢失」），**已撤回**：真实广播路径在
-`routes/device.rs::broadcast_device_list_update`（签名事务），死的是 `device_sync` 里那条
-零调用者的重复实现，已删除；更正过程记在[附录 D](#附录-d已关闭条目索引)。
-剩下的 4 条里，**没有一条会造成数据丢失或越权**；2 条 P2 分别是 ARCH-04（分区已完成，
-只剩 `room_memberships` 归档）、531 行静默忽略（CODE-10）
-—— 全是**长期结构债**：
-不修也不会立刻出错，但每加一个功能都在加利息。2 条 P3 **全部是 §0.2.3 的登记项**
-（N+1 的 timeline 腿已按 seed 实测批量消除、剩 `required_state` 逐房 / 索引清单人工不可反推），没有待裁决项。
+> ⚠️ **但 HEAD 上 CI 的 `--test unit` 车道是红的**（TEST-08，见 §七）。它不造成数据丢失或越权，
+> 故仍判 P2；但它确实让 `.github/workflows/ci.yml:793` 的 `--all-features` 车道失败。
+> **别把「72 个 `check_*` 门禁绿」读成「整条 CI 绿」**——这两件事在本轮是分开的。
 
-**下一批该做什么**：**没有"我们知道怎么改但还没动手"的条目了**（§0.2.1 的 7 族已于
-2026-11-25 复核确认补齐）。剩下的 4 条分两类 ——
-① 3 条**登记项**（§0.2.3，共 4 个 ID —— `PERF-12` / `MAINT-07` 同属一行；明确不做或只等外部条件）；
-② ARCH-04 只剩 `room_memberships` 归档（真实数据保留需求）**卡在外部条件上**，不是排期问题。
+**本轮相较上一版的关键变化**：
 
-## 0.1 第七轮新发现（2026-10-24，只列仍开着的）
+- 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
+  CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
+- 当前 **全部 72 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.22% 与基线一致、
+  依赖分裂 31 → **13 组**（实质改进）。
+- 但**零引用守卫在 HEAD 上是红的**（4 项 RTC 死代码），且语音域存在 2 处真实冗余。
 
-> 这是第七轮（2026-10-24）新发现里**仍开着**的部分。**2026-10-26 已清空** —— 最后两条
-> `NEW-15`（删除未知任务统一 404）与 `NEW-16`（不限额时 `remaining: null`）已裁决并落地，
-> 判据与证据见[附录 D](#附录-d已关闭条目索引)。其余已关闭条目（`NEW-04` / `NEW-05` / `NEW-09` /
-> `NEW-10` / `NEW-11` / `NEW-19` 等）同样只在附录 D 保留索引，完整正文在归档文件里。
-> 本节保留为空表，是为了让"§0.1 已清空"这件事本身可核对，而不是删掉标题让人找不到。
-
-| 编号 | 级别 | 一句话 | 证据 |
-|---|---|---|---|
-| — | — | 无开放项（2026-10-26 清空） | 见附录 D 的 `NEW-15` / `NEW-16` |
-
-### 0.1.1 NEW-14 重跑结果：14 个 `NONE` 族的逐族判定（2026-10-25）
-
-判据不是"看文件名"，而是三步：**①** 从 shape-only 文件头解析它声称的路由模块；**②** 从该模块
-（含子目录）抽 `"/…"` 端点字面量；**③** 在**含真实依赖标记**（`oneshot` / `Request::builder` /
-`setup_fresh_test_app` / `create_router` / `sqlx::query`）的测试文件里找这些端点。只有第 ③ 步
-命中才算"有覆盖"，否则是真缺口。
-
-| 族 | 声称模块 | 实测证据 | 判定 |
-|---|---|---|---|
-| `admin` | `routes/admin/`（目录） | `api_admin_rbac_wire_tests.rs`（5 用例）真打 `/_synapse/admin/v1/users` | 误判，已改登记 |
-| `app_service` | `routes/app_service.rs` | `api_appservice_p1_tests.rs`（15 用例）用 `oneshot` 打 `/_matrix/app/v1/ping` 等 | 误判，已改登记 |
-| `federation_cache` | 无此文件（端点在 `routes/admin/`） | `api_admin_federation_tests.rs`（13 用例 / 80 处标记）打 `/_synapse/admin/v1/federation/cache*` | 误判，已改登记 |
-| `worker` | `routes/worker.rs`（MSC4140） | `api_delayed_event_schedule_tests.rs`（23 处标记）打 `delayed_events` | 误判，已改登记 |
-| `admin_extra` | `routes/admin_extra.rs` | **全仓无 `admin_extra` 生产引用**（`synapse-web` 里 0 命中） | **幽灵族**：镜像了一个不存在的模块 |
-| `coverage` | 无（无端点字面量） | 只有 `API_COVERAGE_REPORT.md` 这类文档引用，不是 HTTP 面 | **幽灵族** |
-| `formatting` | `routes/formatting.rs`（**0 个 `.route(`**） | 该文件是 DTO/格式化助手，不注册任何路由 | **幽灵族** |
-| `background_update` | `routes/background_update.rs`（19 条路由） | 测试里 0 命中 | 真缺口 |
-| `captcha` | `routes/captcha.rs`（5 条路由） | 只有 `captcha_tests_migrated.rs`（service 级，0 个 `oneshot`） | 真缺口（HTTP 层） |
-| `media_quota` | `routes/media/quota.rs` | 端点 `/quota/check`、`/quota/stats`、`/delete/{server}/{media_id}`，测试 0 命中 | 真缺口 |
-| `module` | `routes/module.rs`（23 条路由） | 测试里 0 命中 | 真缺口 |
-| `refresh_token` | `/refresh`（`routes/assembly.rs`） | 只有 `api_auth_routes_tests.rs:95` 的挂载烟测（断言 ≠404/405），**无轮换语义** | 真缺口 |
-| `registration_token` | `routes/admin/token.rs` | 只有 `route_ledger_*.snapshot` 台账快照 | 真缺口 |
-| `sliding_sync` | `routes/sliding_sync.rs`（4 条路由） | 只有 service/storage 级用例，无 HTTP 往返 | 真缺口（HTTP 层） |
-
-**这解释了为什么"缺口数"一直在动**：`24` 这个数字最初是"文件名判定"的产物，其中至少 6 个族要么
-早就有真覆盖（只是命名不在 C3 视野内），要么根本没有生产对应物。现在守卫的 `已登记缺口 10`
-里仍有 **3 个是幽灵族**（矩阵格式只允许 `NONE` 或文件名，无法区分"没测"与"不存在"）——
-真实待补的是 **7 族** —— 它们**已于 2026-10-25 补齐**（7 个 `api_*_routes_tests.rs`，
-2026-11-25 复核 38/38 通过），明细见 §0.2.1。本节保留原判定是为了记录"当时确实缺"。
-
-## 0.2 未完成任务清单
-
-> 这份清单是**唯一权威**。一条算"已完成"当且仅当它出现在某次提交里并给出可复现证据；
-> 不在本清单、也不在本轮提交里的编号，只可能出现在附录 D（已关闭索引）。
-
-### 0.2.1 可先红后绿
-
-> 2026-10-24 清空：最后一条 `TEST-05` 已按「逐处分类 + 注解门禁」收口（见附录 D）。
->
-> **2026-11-25 复核：`§0.1.1` 判定的 7 个「真缺口族」已于 2026-10-25 全部补齐**，
-> 每族都有一个 `api_*_routes_tests.rs`（5–7 个用例），实测 **38/38 通过**：
->
-> | 族 | 测试文件 | 用例 |
-> |---|---|---|
-> | `background_update` | `api_background_update_routes_tests.rs` | 5 |
-> | `captcha` | `api_captcha_routes_tests.rs` | 7 |
-> | `media_quota` | `api_media_quota_routes_tests.rs` | 5 |
-> | `module` | `api_module_admin_routes_tests.rs` | 5 |
-> | `refresh_token` | `api_refresh_token_routes_tests.rs` | 5 |
-> | `registration_token` | `api_registration_token_admin_routes_tests.rs` | 6 |
-> | `sliding_sync` | `api_sliding_sync_routes_tests.rs` | 5 |
->
-> 复核命令：`cargo nextest run --test integration --all-features
-> -E 'test(/api_(background_update|captcha|media_quota|module_admin|registration_token_admin|sliding_sync|refresh_token)/)'`
-> （需 `TEST_DATABASE_URL`）⇒ `38 tests run: 38 passed`。
->
-> ⚠️ **这条登记是怎么错的**：`§0.1.1` 的逐族判定与这 7 个测试文件都在 **2026-10-25 同一天**，
-> 但两张表都没回填"已补" ⇒ 清单多出 7 条并不存在的待办。2026-11-25 复核后撤销，
-> **不再计入 §0 计数**。教训：判"缺口"与"补缺口"同批完成时，必须同步改清单，
-> 否则下一轮会把已关闭项当待办重新排期。
-
-### 0.2.2 需要决策或外部条件
-
-| 编号 | 级别 | 一句话 | 卡在哪 |
-|---|---|---|---|
-| **ARCH-04** | P2 | 分区**已完成**（`room_memberships` HASH(room_id)、`events` HASH(event_id)，各 16 分区）；仅剩 `room_memberships` 无独立归档 | 归档保留策略取决于真实数据需求；本机无生产级数据，属**等外部条件** |
-
-### 0.2.3 登记项（已知、明确不做或只等时机）
-
-| 编号 | 级别 | 一句话 | 为什么不做 |
-|---|---|---|---|
-| **CODE-10** | P2 | 生产 **531 行** `let _ =` / `unwrap_or_default()`（204 文件）；其中后果最大的 2 处静默降级与 5 处诊断误导**已修**（`b72c5887` / `ae8afd6f`，带回归测试） | 剩余大部分是合法用法；设下降配额会诱导写 `unwrap()` 来"减少计数"（§10.10） |
-| **PERF-11** | P3 | N+1 中 **timeline 腿已批量消除**（2026-11-29，seed 实测 `rooms=1000` 276.71 → ~138 ms）；剩 `required_state` 逐房（缓存未命中才 1 次/房），批量化解法与触发条件已登记（§四 PERF-11 末） | 空库无梯度（2.07 / 1.40 / 1.24 ms）；seed 实测才指认 timeline 是热点并已改；`required_state` 尚无测量指认其占比，按 §10.2 继续登记 |
-| **PERF-12 / MAINT-07** | P3 | `INDEXES.md` 人工表无法从 DDL 反推 | 重生成会让"索引治理"退化成"索引清单"；计数已由 `check_doc_metrics.py` 现算 |
-
-## 0.3 复核历史（压缩）
-
-| 轮次 | 日期 | 基线 | 这轮干了什么 | 判定变化 |
-|---|---|---|---|---|
-| 初轮 | 10-22 | `d3d41618b` | 逐文件静态审查，出 104 条 | — |
-| 二轮 | 10-22 | `bf15f173a` | 对 P1 逐条实测 | **4 条实质错误**被更正（PERF-01 主结论不成立、FUNC-01 一半错、FUNC-02 与 RD-19 自相矛盾、PERF-10 口径错），3 条是"把已实现当缺失" |
-| 三轮 | 10-22 | `88554436b` | 只重跑数字 + 扩散扫描 | CODE-02 影响面 5 → **19**；新增 CODE-12/FUNC-06/PERF-13/PERF-14 |
-| 四轮 | 10-23 | `d86d825fd` | 核 W0–W5 批次是否真落地 | 全部成立；**3 条数字被改错**（`#[ignore]` 11 被"更正"成 16/7 是对的）、`check_no_default_admin_credential.sh` 自匹配自身恒红 |
-| 五轮 | 10-23 | `63f030154` | W6 收尾 + 文档数字脚本化 | 新增 `check_doc_metrics.py`；DOC-08 前提不成立 |
-| 六轮 | 10-24 | `629110931` | 只重算会漂移的数字 | TEST-04 8 → 4、TEST-05 27/14 → 84/40、CODE-01 维持 🟡 |
-| **八轮** | 10-24 | `d96a2144a` | 联邦设备列表链路（NEW-07 修复 + NEW-06 撤回 + 24 条 missing_docs 归零 + SEC-14 裁决） | P1 1 → **0**、missing_docs debt 24 → **0**、SEC-14 判为**误建议**（照做会断联邦）；新增 NEW-08 |
-| **七轮** | **10-24** | **`01345e38f`** | **把"已解决"整体移出文档 + 新增 4 条 + 收口 TEST-04/MAINT-05/CODE-09/FUNC-04；按建议执行 3 项决策（ARCH-06 / NEW-02 / DOC-03）** | TEST-04 收口（0 个死门禁）、MAINT-05 5 → **8 处**、FUNC-04 两行改 `TRUE`、新增 NEW-01…04 |
-
-**方法教训（都是自己踩出来的，写在这里省下一轮）**：
-
-1. **`grep` 的 BRE 扩展在本机 shim 下静默返回空** ⇒ 检索一律 `grep -E` 或专用工具；
-2. **统计宏/调用点不要用带 `**` 的 git pathspec**（`synapse-*/src/**/*.rs` 会漏掉 `synapse-*/src/*.rs`）；
-3. **说"不存在/算不出来"之前先读生成它的代码**（第 3 轮把 `66/75` 判成"没有定义"，其实是另一套口径）；
-4. **门禁要剥注释与字符串**：`--run-ignored only` 与本轮元门禁的"探针脚本被判可达"是同一个坑；
-5. **`cargo tree -d` 的口径必须写清 `--workspace`**：不加时 80 个 crate 名 / 31 组，加了才与文档的
-   47 / 32 / 15 可比（我第一遍就是不加，得出一度"38 → 31"的错误结论）。
-
-## 0.4 数字真值（一律脚本现算，不手抄）
-
-| 度量 | 真值 | 命令 / 来源 |
-|---|---|---|
-| 测试文件 | **408**（`.rs` **320**；unit **136** / integration **173** / e2e **3** / perf **5**） | `python3 scripts/ci/check_doc_metrics.py --print` |
-| 基线索引定义 | **364** | 同上 |
-| 活路由 / 派生表行 / `INDEXES.md` 人工表 | **993** / **995** / **136** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS` / `INDEXES_DOC_ROWS`） |
-| clippy allow | **170 处 / 121 文件**（扫描 **1137** 个 `.rs`）；其中无理由 **0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py`（全量站点走其 `scan()`） |
-| `let _ =` / `unwrap_or_default()` / `if let Ok(` | 生产 **538** 行 / **218** 文件；全仓 **1651** 行 / **394** 文件 | 全仓 = `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` 求和；生产口径 = 8 个 crate 根（`PRODUCTION_ROOTS`）且剔 `tests/`、`*/tests.rs`、`*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块，由 `check_doc_metrics.py` 现算 |
-| `tokio::time::sleep` | **102** 站点（PROD **26** / TEST_INLINE **32** / TEST_FILE **44**） | `python3 scripts/ci/check_sleep_ratchet.py` |
-| `>2000` 行 `.rs` | 生产 **0**（W11 前 7，内联测试外移后最大 1557）；测试基建 **2**（`test_isolation.rs` **3375**、`test-utils/lib.rs` **2724**）；生成 **1**（`derived_route_table_always.inc.rs` **5512**）；测试 **3**（`room_service_tests_migrated.rs` **5248**、`event/db_tests.rs` **3516**、`sync_service/tests.rs` **2510**） | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
-| 依赖分裂 | crate 名 **42** / 多版本 **31** / 同版本多来源 **15** | `cargo tree -d --workspace --locked` 按 crate 名聚合（逐组见 `DEPENDENCY_UPGRADE_TRACKER.md`） |
-| `check_*` 门禁脚本 | **70 个，全部可达或已登记（豁免 0）** | `python3 scripts/ci/check_gate_reachability.py` |
-| 基线 SQL `updated_ts` 列 | **87 列**：`NOT NULL` **45** / 可空 **42** | `python3 scripts/ci/check_schema_timestamp_convention.py --print` |
-> **生产静默忽略先从 831 降到 826、再由 826 降到 517（2026-10-28），两次都是口径纠正，不是修代码。**
->
-> **第一次（831 → 826）**：那 5 行 `let _ = drop_schema(...)` 本来就在
-> `#[cfg(test)] mod db_schema_pool_tests` 里，但这行的剔除规则只看**路径**（`tests/`、
-> `*_tests.rs`），而它们当时躺在 `lib.rs` —— 文件名不像测试文件，于是一直被算成「生产」。
-> 把该测试模块拆到 `synapse-test-utils/src/db_schema_pool_tests.rs`（同时解决 `lib.rs`
-> 触顶 2995 行棘轮）之后，它们按文件名归入测试口径。
->
-> **第二次（826 → 517，文件 241 → 193）**：上一次的收尾句已经点出「这条规则的真实盲区是内联
-> `#[cfg(test)]`」，本轮把它补上了。826 行 / 241 文件实际拆成四桶，只有第一桶是生产：
->
-> | 桶 | 行 | 文件 | 举例 |
-> |---|---|---|---|
-> | 真实生产 | **517** | **193** | `room/lifecycle/create.rs` 的 `let _ = tx.rollback().await;`（合法：回滚失败已无补救动作） |
-> | 生产文件内联 `#[cfg(test)]` 块 | 184 | 48 | `retention_service.rs::cleanup_test_room`、`call_session.rs::cleanup_test_data` |
-> | 生产根内测试基建文件（`test*.rs`） | 61 | 6 | `synapse-common/src/test_isolation.rs` |
-> | 非生产根（`benches/` 30、`synapse-test-utils/` 13、`scripts/` 9、`vendor/` 5） | 57 | 7 | bench 夹具的 `let _ =` |
->
-> 全仓 1614 行 / 357 文件（文件数 +1：2026-10-28 把两条 prune 回归测试从
-> `test_isolation.rs` 拆到 `synapse-common/src/test_isolation/tests/prune_tests.rs`，
-> 同时让该文件回落到行数棘轮上限之内）。**任何「测试写在生产文件里」的仓库
-> 都会把测试代码记成生产债务**，所以当时的统计按花括号配对屏蔽
-> `#[cfg(test)]` / `#[cfg(all(test, …))]` 整块，而 `#[cfg(any(test, feature = "test-utils"))]`
-> 仍算生产 —— 带该 feature 构建时它确实进产物。
->
-> 行数 **1612 → 1614（+2）**：新增的守卫用例
-> `sqlx_dynamic_literal_guard_tests::cfg_test_gated_path_submodule_is_excluded_from_production`
-> 里有两行**夹具字符串** `let _ = sqlx::query("…")`（与同文件既有夹具同一写法）。
-> 这一项是**行正则**，字符串里的也照计 ⇒ 属**已知过宽**的口径；它不改变任何真实债务，
-> 但会随夹具数量漂移，所以每次动夹具都要同批更新本块。
->
-> **517 / 193（2026-10-28 晚）**：工作区里有另一个会话未提交的 `.rs` 改动
-> （`synapse-e2ee/src/{cross_signing,device_keys}/service.rs`、
-> `synapse-federation/src/event_broadcaster.rs`），它同时让生产桶少了 7 行、1 个文件；
-> 本轮只新增了一个测试文件（`tests/unit/coverage_drift_attribution_tests.rs`，落在 `tests/`
-> 口径，不影响生产桶）。该会话提交后需再对一次读数。
->
-> **529 / 202（2026-11-21）**：+12 行 / +8 文件全部来自体积拆分——把内联
-> `#[cfg(test)] mod db_tests { … }` 的**块体**移出到 `src/**/db_tests/` 下的独立文件后，
-> 这些文件不再命中路径规则（`*/tests.rs`、`*_tests.rs`、`test*.rs`），也不再被
-> 内联块屏蔽，于是被计入生产桶。它们是纯测试代码（父模块以 `#[cfg(test)] mod db_tests;`
-> 引入，不进产物），**不是新增债务**；要彻底消除该口径盲区，需把 `db_tests/` 整块外置到
-> `tests/`，或在分类器里做 `#[cfg(test)] mod` 闭包传播（与
-> `sqlx_query_census.py` 2026-11-21 的修法同型）。clippy allow 的 112→116 文件、
-> 848→981 扫描文件同理：拆分让每文件各自持有 allow 站点/总文件数增加，站点总数仍 161。
->
-> **533 / 205（2026-11-25）**：在 529/202 之上又 +4 行 / +3 文件，来源同类（体积拆分让
-> 测试块体落进生产桶 + 工作区并发改动），仍不是新增债务。**本轮顺带修一处长期漂移**：
-> 正文与 §0.2.3 表一直停在 517/193（2026-10-28 的读数），与本节表格的 533/205 打架 ——
-> 那两处不在 `check_doc_metrics.py` 的锚点里，门禁抓不到，只能人工对。
-> CODE-10 正文里「517 行里 22 处」这类派生数字保留为**当时样本**的表述，不按现值重算
-> （分桶脚本未入库，重算无法复现）。
->
-> **531 / 204（2026-11-29）**：在 533/205 上 **−2 行 / −1 文件**，来源是 M-1 的联邦目标
-> 校验改造删掉了两行 `if let Ok(`（`synapse-federation/src/client.rs` 的
-> `if let Ok(ip) = ip_host.parse::<IpAddr>()` 与 `if let Ok(addrs) = resolved`），
-> 改为显式 `match`/`?` 后不再命中统计模式 —— 是**消灭债务**，不是口径变化。
-> 全仓同步为 1631 行 / 375 文件；正文与 §0.2.3 表已一并改到该值。
-
-> 漂移是正常的（代码在动）。**不要把本表当常量**：下一轮先跑上面这几条命令再引用。
-> **2026-12-07 起本表是当日快照，不再由门禁守护**：`scripts/ci/check_doc_metrics.py`
-> 的内联锚点已收缩到现行文档（`TESTING.md`、`migrations/INDEXES.md`、对比文档、
-> `ROUTE_CONTRACT.md`）。历史报告里的数字只反映写下的那一刻，改代码不会再让它变红；
-> 引用本表任何数字之前，先跑上表「复现命令」列里的命令现算。
+> ⚠️ **本轮所有测试/门禁均在隔离 worktree（`git worktree add /tmp/... HEAD`）上跑**。
+> 主工作区当时有其它会话的未提交改动，直接在上面跑会得到假红/假绿。
 
 ---
 
-## 0.5 阅后即焚（burn-after-read）专项复核 —— 6/6 已关闭（2026-12-03）
+## 0.1 数字真值（一律脚本现算）
 
-> 触发：本轮对该模块的逐条读码复核。局部编号 `B12`–`B17` 只在本节与附录 D 使用，
-> 不与 `BE-xx` / 本文件既有序号混排。**6 条均先读码确认存在，同日修复并验证**
-> （生产修复 `d5546ba51`，集成用例稳定化 `8c674321e`），因此**不进 §0 未完成计数**。
+| 度量 | 真值 | 复现命令 |
+|---|---|---|
+| `.rs` 文件 / 行数 | **1722** / **570906** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| 测试文件 | **416**（`.rs` **328**；unit **137** / integration **180** / e2e **3** / perf **5**） | 同上 |
+| 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
+| clippy allow | **173 处 / 1378 文件**；**无理由 0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py` |
+| `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | `python3 scripts/ci/check_sleep_ratchet.py` |
+| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
+| `>300` 行生产函数 | **11**（最大 `create_room_inner` 592 行） | 见 §二 CODE-06 |
+| 依赖分裂 | **13 组**（37 crate 名 / 11 多版本名）——**较上版 31 组大幅下降** | `python3 scripts/ci/check_duplicate_deps_ratchet.py` |
+| `check_*` 门禁脚本 | **72 个，全部可达或已登记（豁免 0）** | `python3 scripts/ci/check_gate_reachability.py` |
+| 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | `python3 scripts/ci/check_schema_timestamp_convention.py` |
+| 生产静默忽略 | 全仓 **1568 行命中 / 415 个文件有命中 / 1722 个文件参与统计**（含测试，属已知过宽口径） | `git ls-files -z '*.rs' \| xargs -0 grep -cE 'let _ =\|if let Ok\(\|unwrap_or_default\(\)'` |
+| 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | `python3 scripts/contract/check_route_auth.py` |
+| 重复率 | **5.22%**（基线 5.22；clones 2189，22457 行） | `python3 scripts/ci/check_duplication_ratchet.py` |
 
-| 编号 | 级别 | 读码确认的缺陷 | 修法 | 关闭判据 |
-|---|---|---|---|---|
-| B12 | P1 | `process_burn_redactions` 在 dry-run 下直接 `finish_redaction_job`：job 被标 `done`，而 `burn_events.state` 仍是 `sent` ⇒ 关闭 dry-run 后该事件再也不会被扫描，与 `burn_after_read_service/ports.rs` 第 107–110 行的承诺相反 | dry-run 分支改落 `dry_run` 状态（`mark_redaction_job_dry_run`），不消耗任务；关闭 dry-run 的轮次在认领前 `requeue_dry_run_redaction_jobs(now)` 补排，并计 `burn_dry_run_deferred_total` | `dry_run_defers_job_without_redacting`（job 落 `dry_run`、事件未撤回）＋ `disabling_dry_run_requeues_and_redacts_deferred_jobs`（同一事件随后被撤回） |
-| B13 | P2 | 联邦回执 `handle_receipt_edu` 只落回执、不调度焚毁 ⇒ 仅本地 `/receipt` 与 `/read_markers` 生效，跨服已读不触发 | 成功分支调 `schedule_burn_on_read(user_id, room_id, event_id, receipt_type)`，仅 `m.read` / `m.read.private`；登记行优先取 `ttl_ms`，无行则读事件 settings 校验后补登记 | 与本地回执复用同一调度入口；`--all-features` 下 `synapse-web` 编译与 clippy 零警告；既有回执用例不回归 |
-| B14 | P2 | 只有 `burn_pending` / `burn_log` 有保留清理，`burn_events` / `burn_redaction_jobs` 永久累积 | 新增 `purge_burn_events` / `purge_redaction_jobs`（`BURN_EVENT_RETENTION_MS` / `BURN_REDACTION_JOB_RETENTION_MS` = 30 天，分批），sweep 每 `BURN_SWEEP_INTERVAL_SECS` 轮执行；`purge_history` 改为返回 pending/log/events/jobs 四元组 | `purge_history_uses_the_retention_windows_as_cutoffs`（四类 cutoff 逐项断言）＋ sweep 单测 |
-| B15 | P2 | 房间在「到期入队」与「执行撤回」之间失格（解除好友 / 第三人加入 / 取消私密 / 关闭加密）时，客户端 `get_pending_burns` / `cancel_burn` 已 403，服务端仍照常焚毁 | 执行前 `burn_room_still_eligible` 复核；不满足则 `burn_events.state = cancelled` 并结束 job；`cancelled` 已加入 `BURN_EVENT_STATES` 合法集 | `ineligible_room_cancels_redaction_job_without_redacting`（state `cancelled`、未撤回）＋ `ineligible_room_cancels_burn_without_enqueueing` ＋ `cancelled_registry_row_does_not_resurrect` |
-| B16 | P2 | `burn_metrics.rs` 缺媒体清理结果、job 队列深度/失败、stale 回收、dry-run 暂缓四类指标，排障只能翻日志 | 新增 `burn_media_purge_total{result}`、`burn_redaction_jobs{state}`（queued/redacting/dry_run/done/failed）、`burn_stale_reclaimed_total`、`burn_dry_run_deferred_total`；`record_redaction_job_gauges` 每轮写 | 指标注册与写入路径编译通过；gauge 由 `redaction_job_stats` 驱动 |
-| B17 | P3 | 批量/超时/保留窗口硬编码；`reclaim_stale_redaction_jobs` 只把 `redacting` 放回 `queued`、**不累加** `retry_count` ⇒ worker 崩溃可无限重试 | 提为 `BURN_SWEEP_INTERVAL_SECS` / `BURN_SCHEDULE_MAX_ATTEMPTS` / `BURN_EVENT_RETENTION_MS` / `BURN_REDACTION_JOB_RETENTION_MS`；回收时 `retry_count = retry_count + 1`，达上限转 `failed` | 集成用例「stale `redacting` job 被回收后仍收敛到 `done`」；递增路径见 `synapse-storage/src/burn_after_read/registry.rs` |
-
-**同批交付**：三个超 600 行的既有文件按体积棘轮拆分（`federation/edu.rs` → `edu_friends.rs`、
-`routes/context.rs` → `context_federation.rs`、`edu_tests.rs` → `edu_tests_device_list.rs`），
-语义与模块路径不变。
-
-**验证**：`cargo check -p synapse-storage -p synapse-web --all-targets --all-features` 通过；
-`check_file_size_ratchet.py --staged` 通过；`check_doc_metrics.py` 全绿；`check_clippy.sh all` 退出 0；
-burn 单测 **68 passed**；`api_burn_after_read_redaction` 集成用例 **15 passed**。
-部署 `./deploy.sh --all` 26 步全绿，`synapse-app` healthy，日志无 ERROR / 未知 WARNING。
+> 与上一版对比：测试文件 408 → **416**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
+> 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。
 
 ---
 
 ## 一、架构设计
 
-### ARCH-02（P2）`sync` 与 `sliding_sync` 无共享语义基座 —— ✅ 已关闭（2026-10-24，先断言后抽取）
+### ARCH-04（P2）分区已完成，`room_memberships` 仍无独立归档 —— 🟡 保持
 
-- **位置**：`synapse-services/src/sync_service/mod.rs`、`synapse-services/src/sliding_sync_service/mod.rs`
-- **事实**：全仓成对交叉比对**未发现复制粘贴的函数体** —— 两条路径各有独立实现。所以这条**不是**
-  "重复代码"，而是**同一套语义（懒加载成员、时间线裁剪、`limited`、账户数据）没有共享基座**，
-  每改一处语义就要在两个服务里各写一遍。
-- **影响**：已经发生过语义漂移（limited timeline 重放成员变更只修了其中一条路径）。
+**现状（本轮实测）**：
 
-**按原修法的顺序做：先断言、再抽。**
+- 分区**已落地**：`migrations/00000000_unified_schema_v12.sql` 中
+  - `:347` `) PARTITION BY HASH (room_id);`（`room_memberships`）
+  - `:413` `) PARTITION BY HASH (event_id);`（`events`）
+- 归档**未做**：全仓搜 `room_memberships.*archiv` **零命中**。
 
-1. **等价断言** `tests/integration/sync_path_equivalence_tests.rs`（3 条，直接调两个 service，
-   共用**一份真实房间状态**）：① 完整时间线的事件集合与顺序一致；② 裁剪后两条路径保留的是
-   **同一条最新尾巴**；③ 被裁剪时两条路径都置 `limited=true`。
-   夹具**不手工写** `sliding_sync_rooms` —— 滑动侧房间行由生产路径
-   `materialize_room_from_activity` 从 `room_memberships` + `events` 现算，否则断言会退化成
-   "两边读同一份手写数据"，测不出漂移。
-2. **断言第一次运行就抓到一条真缺陷**：`EventStorage::get_room_events_batch_inner` 用
-   `ROW_NUMBER() OVER (… ORDER BY stream_ordering ASC)` 配 `rn <= limit`，取的是房间**最旧**
-   的 N 条 ⇒ `/sync` 的初始同步返回**最早**的 N 条并标 `limited=true`，而 `limited` 只表示
-   "还有更早的"，客户端回翻只会更早 ⇒ **长房间的客户端永远看不到最新消息**。
-   实测（5 条消息的房间、上限 2）：`/sync` 给 `[…575, …577]`（最旧两条），滑动同步给
-   `[…683, …692]`（最新两条）。
-   修法：只在**无 `since` 下界**（初始同步）时改成 `ORDER BY stream_ordering DESC`；增量同步
-   保持 ASC（水位线之后**最早** N 条，按批追赶）—— 那是既有 catch-up 语义，不动。
-3. **timeline 层已共享**：新增 `sync_helpers::timeline_window(events, limit, TimelineOrder)`
-   → `TimelineWindow { events（升序）, limited }`，「取哪 N 条 / 输出顺序 / `limited`」只剩这一份
-   实现；`/sync` 的 `apply_timeline_limit` 与滑动同步的 `build_timeline` 都改成调它。两条路径的
-   真实差异只剩**入参顺序**，用 `TimelineOrder::{NewestFirst, OldestFirst}` 显式化。
+**卡点**（未变）：归档保留策略取决于真实数据需求，本机无生产级数据。
+**这不是排期问题，是外部条件。** 开发者无需动作。
 
-**判据（实测）**：抽取前 `truncation_keeps_the_same_tail` 红、另两条绿；修复 + 抽取后
-**3 passed**；同期 `sync_service_tests_migrated`(13) + `sliding_sync_service_tests_migrated`(31) +
-`sync_handlers_coverage_tests`(15) 全绿；`-p synapse-services --lib --all-features` 的 timeline
-相关 **32 条**单测全绿。
-
-**仍未共享（另登记 NEW-11）**：**state 组装层**（`lazy_load` / `required_state` / MSC4222
-`state_after`）两条路径仍各自实现。按同一条原则"没有断言就不要抽"，它得先写**可见状态集合一致**
-的等价断言（涉及懒加载成员集、`include_redundant_members`、`state_after` 三组语义），属独立一笔。
-所以本条关闭的是"**时间线语义**单点化 + 有断言守护"，不是"整个组装层已合并"。
-
-### ARCH-03（P2）"未实现"存在两套错误语义 —— ✅ 已关闭（见附录 D）
-
-- **位置**：`synapse-common/src/error.rs:314`（`not_implemented` → 404 `M_UNRECOGNIZED`）
-  与 `:449`（`not_supported` → 501 `M_UNKNOWN`）
-- **事实**：两者**并存且都有使用者**（`voice.rs` 用前者，`account_compat.rs` / `room/events.rs` 用后者）。
-  语义区分是刻意的：*端点不存在*（404）vs *端点存在、字段/扩展不支持*（501）。
-- **仍开着的部分**：客户端拿不到"该降级还是该换端点"的统一信号；`M_UNKNOWN` 与 `M_UNRECOGNIZED`
-  在 501/404 之间混用，没有对外的错误码契约。
-- **本轮已修的小错（新发现）**：`:449` 的 docstring 把 `not_implemented` 说成 "404 `M_UNIMPLEMENTED`"
-  —— 该 errcode 在本仓**不存在**，wire string 是 `M_UNRECOGNIZED`。
-- **修法**：定稿一份"未实现语义表"（哪个用 404、哪个用 501），写进 `ROUTE_CONTRACT.md`，
-  然后全仓对齐 12 个调用点。
-
-### ARCH-04（P2）`events` 未分区、`room_memberships` 无归档 —— 🟡 部分完成（分区已落地，归档未做）
-
-- **位置**：
-  - `migrations/00000000_unified_schema_v12.sql`（分区已落地）。
-  - `synapse-services/src/retention_service.rs`（`run_cleanup` → `storage.delete_local_messages_before`）
-    与 `synapse-storage/src/retention.rs`（实际删除语句）。
-- **影响**：消息表随运行时间线性膨胀，索引与 autovacuum 成本持续上升；`room_memberships` 只按
-  `ON DELETE CASCADE` 跟随房间删除，没有独立归档，历史房间的成员轨迹不可追溯。
-- **现状**：删除**已分批**（`crate::pruning::prune_in_batches(PRUNE_BATCH_SIZE, …)`，按
-  `ctid IN (SELECT … LIMIT …)` 循环），原「单条 `DELETE` 长事务 / 大房间拖垮 WAL」**已不成立**。
-- **分区（2026-12-06/07 已落地）**：
-  - `room_memberships` → `PARTITION BY HASH (room_id)` 16 分区（主键改 `(room_id, id)`），
-    基线直建 + `scripts/migration/partition_room_memberships.sql` 存量转换 +
-    `verify_room_memberships_partitioning.sql` 验收。
-  - `events` → `PARTITION BY HASH (event_id)` 16 分区（保住 `event_id` 全局唯一、4 个入向外键与
-    `ON CONFLICT (event_id)`），基线直建 + `scripts/migration/partition_events.sql` 存量转换 +
-    `verify_events_partitioning.sql` 验收；验收脚本在 `db-migration-gate.yml` 对新库真回放。
-  - 说明：最终分区键取 `HASH(event_id)` 而非本条原建议的 `origin_server_ts` —— 按时间分区会
-    牺牲 `event_id` 全局唯一/外键/`ON CONFLICT` 语义，代价高于收益（时间线查询改为跨 16 分区
-    `MergeAppend`，由每分区局部有序的 `idx_events_room_ts` 合并）。
-- **为什么还开着**：只剩「`room_memberships` 无独立归档」这一半。归档策略取决于真实数据保留
-  需求，本机无生产级数据，仍属**等外部条件**（§0.2.2）。
-- **更正**：本节原写位置 `synapse-services/src/admin/retention.rs` —— **该路径不存在**（2026-10-28 更正）。
-
-### ARCH-05（P2）7 个生产文件 >2000 行 —— ✅ 已关闭（本笔）
-
-| 文件 | 原行数 | 拆后 | 生产段 |
-|---|---|---|---|
-| `synapse-storage/src/room/mod.rs` | 2531 | 1557 | 1557（`db_tests` 外移 967 行） |
-| `synapse-storage/src/membership/mod.rs` | 2502 | 1187 | 1187（`tests` 188 + `db_tests` 1133 外移） |
-| `synapse-storage/src/refresh_token/mod.rs` | 2478 | 1258 | 1258（`tests` 1249 外移） |
-| `synapse-common/src/error.rs` | 2442 | 1230 | 1230（`tests` 1246 外移） |
-| `synapse-storage/src/device/mod.rs` | 2382 | 1373 | 1373（`tests` 356 + `db_tests` 620 外移） |
-| `synapse-common/src/config/mod.rs` | 2324 | 1408 | 1408（`tests` 916 外移） |
-| `synapse-federation/src/client.rs` | 2086 | 1448 | 1448（`tests` 674 外移） |
-
-- **口径边界**：以下**不计入**拆分目标 —— 生成物 `derived_route_table_always.inc.rs`（5512，改生成器而非产物）、
-  测试基建 `synapse-common/src/test_isolation.rs`（3305）与 `synapse-test-utils/src/lib.rs`（2973）、
-  测试文件 `tests/integration/room_service_tests_migrated.rs`（5255）等 3 个。
-- **原判定被推翻**：本节原写"拿不出可失败验证（拆完行为不变）"。实测**不需要证明行为不变**——
-  7 个文件里 5 个超 2000 行的主因就是**内联测试模块**（`error.rs` 生产段只到 1229 行，
-  后面 1251 行全是 `mod tests`），把测试块按仓库**既有约定**（`event/db_tests.rs` /
-  `thread/db_tests.rs` / `room_summary/db_tests.rs` 都是独立测试文件）外移即可，
-  模块路径仍是 `<父模块>::<name>`、`use super::*` 语义不变 ⇒ 零行为变更。
-- **落地**：9 个内联测试模块外移到同级文件（`room/db_tests.rs`、`membership/{tests,db_tests}.rs`、
-  `refresh_token/tests.rs`、`error/tests.rs`、`device/{tests,db_tests}.rs`、`config/tests.rs`、
-  `client/tests.rs`），父文件只留 `#[cfg(test)] mod X;`（`#[allow(...)]` 等属性留在声明上，
-  lint 属性对模块内容同样生效）。
-- **判据（可失败）**：`scripts/ci/file_size_baseline` 的 7 条**逐条收紧**到新行数，
-  再把 `room/mod.rs` 人为追加 20 行 ⇒ 闸门把它列为 `room/mod.rs: 1557 -> 1577`；
-  删掉追加后该条目从失败列表消失（实测两次，见提交）。编译判据：
-  `cargo check -p synapse-common --all-targets`、`-p synapse-federation --all-targets`、
-  `-p synapse-storage --features test-utils --tests` 全绿（零警告）；
-  跑通 `error::tests` 78 passed、`config::tests` 67 passed、`client::tests` 34 passed、
-  `room::db_tests` 44 passed、`membership::` 39、`refresh_token::` 41、`device::` 54。
-- **连带（已登记 NEW-20）**：外移出的 9 个测试文件里有 7 个 >600 行，按仓库现状（`event/db_tests.rs`
-  3471 行同样在册）进入基线；同时发现 `check_file_size_ratchet.py` **在 HEAD 上本来就红**
-  （67 个文件涨过上限 + 2 个新增 >600 行文件），本笔**没有**整表 `--update`。
+```bash
+# 复现
+grep -nE "PARTITION BY HASH" migrations/00000000_unified_schema_v12.sql
+grep -rniE "room_memberships.*archiv" --include='*.rs' --include='*.sql' . | grep -v target  # 空
+```
 
 ---
 
 ## 二、代码质量
 
-### CODE-01b（P2）`hash_token` 缺 secret 时 panic；8 个 `src/bin` 入口完全不校验 —— ✅ 已关闭（见附录 D）
+### CODE-06（P2）超长函数：**11 个生产函数 >300 行**，最大 592 行 —— 口径待定
 
-- **位置**：`synapse-common/src/crypto.rs`（`hash_token` 的 `unreachable!`，已带
-  `#[expect(clippy::unreachable, reason = …)]` 登记）；`src/bin/` 下 8 个可执行入口
-- **现状**：CODE-01 的门禁部分已收口 —— `--lib --bins` 口径的 `unreachable!()` 从 4 处降到 **1 处**
-  （就是这里的 fail-closed），门禁 = clippy `-D clippy::unreachable` × 三处副本（`ci.yml` /
-  `.githooks/pre-push` / `preflight.sh`），由
-  `tests/unit/ci_test_scope_tests.rs::production_code_denies_unreachable_macro` 守着。
-- **仍开着的部分**：`hash_token` 的签名没改成 `Result`。主服务在 `src/server/mod.rs` 有
-  `validate_token_hash_secret` 兜底，但**8 个 `src/bin` 入口没有任何校验** —— release 构建下
-  少一个 env 就是启动即 panic。
-- **修法**：`hash_token` → `Result`，连带 `verify_token_hash`（bool → `Result<bool>`）与 8 个入口的
-  启动路径。这是可独立审查的一笔改动，不该混在"补门禁"里。
+上一版把它标为「口径待定，不改判」，本轮补上**实测数字**，因为下一个人需要知道规模。
+口径：从 `fn` 所在行数到函数体闭合 `}`（**不含**文档注释与 `#[attr]`），排除测试路径。
 
-### CODE-06（P2）超长函数：口径待定，不改判
+| 行数 | 位置 | 函数 |
+|---|---|---|
+| **592** | `synapse-services/src/room/lifecycle/create.rs:58` | `create_room_inner` |
+| **451** | `synapse-services/src/room/membership/federation.rs:137` | `join_room_via_federation_with_reason` |
+| **400** | `synapse-services/src/sliding_sync_service/sync.rs:134` | `sync_inner` |
+| **384** | `synapse-services/src/wiring/admin.rs:49` | `new` |
+| **381** | `synapse-web/src/routes/assembly.rs:122` | `create_router` |
+| **360** | `synapse-services/src/capability_governance/capabilities.rs:109` | `voice_capability` |
+| **345** | `src/bin/synapse_worker.rs:33` | `main` |
+| **336** | `src/server/mod.rs:75` | `run` |
+| **323** | `synapse-services/src/federation_inbound/mod.rs:88` | `process` |
+| **312** | `synapse-services/src/sync_service/response.rs:15` | `build_sync_response` |
+| **309** | `synapse-web/src/routes/e2ee/keys.rs:69` | `upload_keys` |
 
-> **不计入 §0 计数**：本节保留的是"待定口径"，**尚未确认是缺陷**。要计入就得先定义口径，
-> 否则 52 这个混口径数字会变成假增长（见下）。
+**为什么不直接判缺陷**：这几个都是「装配/编排」型函数——参数来自调用点、步骤是线性顺序、
+抽成子函数会把同一份参数列表抄两遍（与 `edus.rs` 那条 `#[allow(too_many_arguments)]` 同理）。
+**但 592 行的 `create_room_inner` 已超出这个理由的适用范围**，它内部至少含
+「建房 → 初始状态 → 成员 → 别名 → 电源层」五个语义段，可按段拆。
 
-- **原记录**：9 个函数 >150 行（最长 461 行）。
-- **本轮机械重算**：生产文件里 `fn` 体 >150 行的有 **52** 条 —— 但其中包含 `#[cfg(test)] mod` 里的
-  测试函数与生成文件，**与原口径不可比**。按"先定义口径再统计"的纪律，本轮**不改判**。
-- **下一轮要做的事**：先定义三条边界（是否含 `#[cfg(test)]`、是否含生成物、是否按行数还是圈复杂度），
-  然后再报数。**不要**把 52 写进缺陷清单 —— 那是口径混出来的假增长。
+**建议**（开发者判断）：只拆 `create_room_inner` 与 `join_room_via_federation_with_reason`
+两个 >450 行的，其余保持——这是**收益/冲突成本的平衡点**，不是必须。
 
-### CODE-08（P2）已注册端点恒 403，用无理由 `#[allow(dead_code)]` 掩盖 —— ✅ 已关闭（见附录 D）
+```bash
+# 复现（生产区，>300 行）
+git ls-files '*.rs' | grep -vE 'tests?/|_tests\.rs|test_isolation|test-utils|derived_route_table' \
+  | xargs -I{} sh -c 'awk "..." {}'
+```
 
-- **位置**：`synapse-web/src/routes/e2ee/devices.rs:108` 一带（`GET /_matrix/client/v3/rooms/{room_id}/keys/distribution`
-  恒 403，自述 "server-internal endpoint"）
-- **现状**：该端点已由 `check_unsupported_endpoints.py` 的 16 条 by-design 清单覆盖（双向比对，
-  恒失败 handler 必须登记）。**剩下的问题是那个 `#[allow(dead_code)]` 没有 `reason`**，
-  读代码的人分不清"预留"与"忘了删"。
-- **修法**：补 `reason = "by-design unsupported: …"` 指向契约条目。
+### RED-28（P3，**本轮新发现**）`MAX_VOICE_DATA_SIZE` 零调用者，且与生效值不一致
 
-### CODE-10（P2）生产 531 行 `let _ =` / `unwrap_or_default()`，无收敛策略
+**问题**：`synapse-common/src/constants.rs:90`
 
-- **口径**：生产 **531 行 / 204 文件**；全仓 **1631 行 / 375 文件**（命令与门禁见 §0.4 ——
-  `grep -c` 计的是**行**，一行里两处只算一次）。生产口径 = 8 个 crate 根且剔 `tests/`、
-  `*_tests.rs`、测试基建文件（`test*.rs`）与内联 `#[cfg(test)]` 块。
-- **826 → 517 是口径纠正，不是修了 306 行**：原数字把生产文件里的内联测试模块（184 行 / 48 文件，
-  如 `retention_service.rs::cleanup_test_room`）、生产根内的测试基建文件（61 行 / 6 文件）与
-  非生产根（57 行 / 7 文件：`benches/` 30、`synapse-test-utils/` 13、`scripts/` 9、`vendor/` 5）
-  都算成了生产债务。分解表见 §0.4 的注。
-- **已做**：W0 只加了"危险性扫描"（缓存/存储删除禁止 `let _`）+ 3 个 helper 收敛 19 处缓存失效。
-- **明确不做**：总数下降配额（§10.10：配额会诱导写 `unwrap()` 来"减少计数"）。
-- **下一轮可做的**：按"错误被吞后有没有用户可见后果"分类，只处理前两类；不要动 `unwrap_or_default()`
-  在 `Option` 语义下的合法用法。
-- **2026-10-28 复核（在当时的 517 行样本上）："DB 错误 ≡ 未找到"只有 22 处**。生产桶中 `if let Ok(` 共
-  **145 行 / 62 文件**（占当时 517 的 28%；总量现已漂到 531，见 §0.4 注），按被吞掉的错误来源分桶：fs/serde/parse **59**、
-  cache **26**、other **24**、疑似 DB **22**、其余 `await` **14**。前两桶是合法降级
-  （缓存失效、`Option` 解析、磁盘回退），不是债务。22 处 DB 吞错按**用户可见后果**分档：
-  - **静默降级（2 处，后果最大）—— ✅ 已修复（`b72c5887` / `ae8afd6f`）**：
-    - `/keys/query` 在 `get_cross_signing_keys_batch` 失败时曾以 **200 返回空 cross-signing keys**
-      （`synapse-e2ee/src/device_keys/service.rs`，客户端会判定对端未上传 CS key）；现改为
-      `?` 上抛 ⇒ 500。回归测试：
-      `tests/integration/e2ee_device_keys_storage_tests.rs::query_keys_surfaces_cross_signing_storage_failure`。
-    - `get_joined_members` 失败时联邦接收方曾为空、事件**静默不外发**
-      （`synapse-federation/src/event_broadcaster.rs::get_eligible_destinations`，上层只有
-      `tracing::warn!`）；现改为 `map_err` 返回 `FederationBroadcastError::StorageError`。回归测试：
-      `tests/integration/api_federation_transaction_tests.rs::broadcast_event_surfaces_membership_lookup_failure`。
-    - 两个用例都用真实故障注入（在本 schema 内 `DROP COLUMN` 让真实 SQL 报错，**不删表** ——
-      隔离池 `search_path` 含 `public`，删表会让未限定表名的查询静默回落并成功），
-      撤掉修复即变红。
-  - **fail-closed 但诊断误导（5 处）—— ✅ 已修复（`b72c5887`）**：`cross_signing/service.rs`
-    的 225 / 240 / 444 / 621 / 820 曾把 DB 错误包装成 400「no ed25519 device key found /
-    master key not found」，排查会去查密钥缺失而不是数据库；现 DB 错误直接上抛，只有真正的
-    `None` 才报 400。
-  - **局部视图退化（1 处）**：presence 成员集退化成只剩自己
-    （`synapse-services/src/sliding_sync_service/extensions.rs:208`）。
-  - **有兜底 / 设计如此（不算债务）**：`friend_room_service/mod.rs` 的 103 / 139 / 153 把 DB
-    错误当成"没有好友房"，靠 `room_memberships` 的 UNIQUE 兜底；`cross_signing/service.rs:735`
-    有 fallback 分支；`media_service.rs:1021` 是设计上的磁盘回退。
-  - **裁决**：后果最大的前两档（静默降级 2 处、诊断误导 5 处）**已修并补回归测试**（见上，
-    `b72c5887` / `ae8afd6f`）。第三档「局部视图退化」1 处与「有兜底 / 设计如此」各行仍按下述
-    理由维持现状；本条剩余的 145 行 / 62 文件 `if let Ok(` 仍是开放债务，按
-    「错误被吞后有没有用户可见后果」继续分类处理。
+```rust
+/// Maximum size for voice data files (10MB)
+pub const MAX_VOICE_DATA_SIZE: usize = 10 * 1024 * 1024;
+```
 
-### CODE-11（P3）棘轮口径 **159 site / 0 处无 `// reason:`（0 文件）**，基线 **0/0** —— ✅ 已关闭（W12，见附录 D）
+- 全仓**仅 2 处**引用：定义行 + `synapse-common/src/lib.rs:211` 的 `pub use` 再导出。**无任何真实调用者。**
+- 而真正生效的上限是 `synapse-services/src/voice_service.rs:9` 的
+  `const MAX_VOICE_SIZE: usize = 50 * 1024 * 1024;`（私有，被 `:95` 的校验使用）。
 
-- **现状**：`check_clippy_allow_ratchet.py` + `clippy_allow_baseline` 已在工作（只许下降，
-  新条目必须带理由），所以**"无理由 allow 增长"已经不可能**。
-- **存量**：存量 **0 处** 无理由（0 文件）—— 关闭前是 **157 处 / 94 文件**（129 个属性位，其中 28 个
-  同时抑制 2–3 个 lint）。本笔按 lint 类逐个补 `// reason:`，不是模板字面量：`too_many_arguments`
-  写明"参数与 SQL 列序 / 依赖集一一对应"，`unwrap_used` 写明"测试夹具失败即应 panic"，
-  `unused_async` 写明"axum handler 的签名约束"，`type_complexity` 写明"`Arc<RwLock<…>>`
-  就是 fake 状态本身的形状"等。
-- **顺带修掉棘轮的自相矛盾**：`main()` 原先把**空基线**判成 `exit 2`，而"零无理由"正是棘轮的
-  目标态 —— 等于禁止自己成功。改为只有**基线文件缺失**才 fail-closed（扫描器为空的保护仍在：
-  `files == 0 or not sites`）；`doc_credibility_guard_tests` 的 `assert!(files > 0)` 同步换成说明注释。
-- **数字仍不手抄**：`doc_credibility_guard_tests::clippy_allow_counts_in_the_audit_match_the_ratchet_baseline`
-  从 `scripts/ci/clippy_allow_baseline` 现算「无理由处数 / 文件数」，与本标题及 §0.2.3 那行逐字比对；
-  基线降了而这里没跟 ⇒ 红。
+**影响**：读代码的人会以为语音上限是 10MB，实际是 50MB。**这是会误导后续改动的认知债**。
+
+**为什么守卫没抓到**：`tests/unit/unreferenced_item_guard_tests.rs` 把 `pub use` 视作引用，
+于是 re-export 成了零引用项的**豁免通道**——任何 `pub const` 只要在 `lib.rs` 里 `pub use` 一次就永不报警。
+这个盲区本身值得单独修（见下条建议）。
+
+**最小修复**（开发者二选一）：
+1. 删掉 `MAX_VOICE_DATA_SIZE`（连同 `lib.rs:211` 的 re-export）——若确认 50MB 是唯一口径；
+2. 或让 `voice_service` 改用它并把值改成 50MB——若要保留「公共常量」这个入口。
+
+> **附带建议（守卫加固）**：让 unreferenced 守卫把「只有一个 `pub use`、且无其它引用」的项
+> 也报出来（即 re-export 不计作引用）。否则本条修掉后，同类问题还会再出现。
 
 ---
 
 ## 三、功能完整性
 
-### FUNC-05（P3）联邦能力项有意不注册，未全部登记为设计决策 —— ✅ 已关闭（见附录 D）
+**无开放项。**
 
-- **已登记**：thirdparty 4 条 + 联邦 key 上传 5 条（RD-15/16）。
-- **未登记**：`/_synapse/admin/v1/backups` 等"无路由"项，读者会误判为遗漏。
-- **修法**：随能力台账重做（MAINT-04）一起进 `ROUTE_CONTRACT.md` 的生成段。
+本轮实测：
+
+- 能力台账 C1–C4 全绿（`check_capability_ledger.py`：14 行台账 / 1 条不注册声明，四方自洽）
+- 15 条 by-design 未实现端点与 15 个恒失败 handler 一一对应（`check_unsupported_endpoints.py`）
+- 鉴权覆盖 91.9%，81 条公开端点逐条登记（`check_route_auth.py`）
+- MSC4195 六条路由全部在位（client `get_token`×2、`delegate_delayed_leave`×2、federation `get_token`×2）
 
 ---
 
-## 四、性能表现（含数据层）
+## 四、性能表现
 
-### PERF-01（P2）`to_device_messages` 对普通设备无按龄清理 —— ✅ 已关闭（本笔）
+### PERF-11（P3）`required_state` 仍逐房查询（timeline 腿已批量消除）—— 登记项
 
-- **事实**：`/sync` 走 `get_messages_since(user, device, since, limit)`（增量 + 有界），**不是**全量读取
-  —— 初轮的"P1 全量读取"已被第二轮证伪。真正的问题是该表**对普通设备没有任何 retention**：
-  全仓唯一的 `DELETE FROM to_device_messages` 在脱水设备路径（`dehydrated_device.rs`）。
-- **影响**：长期不活跃设备的消息永久累积；配合 RD-27 的"名字相反的死 API"，排查时会查错方向。
-- **语义裁决（原卡点被实现推翻）**：`claim_messages` 是 `WITH deleted AS (DELETE … RETURNING)`、
-  `delete_messages_up_to` 按 `stream_id <= $3` 删 —— **取走即删**。因此表里存活超过窗口的行
-  **只能**是"设备从未回来取"的积压，不需要客户端投递确认就能判定。代价显式接受：
-  离线超过窗口的设备会丢积压（与 `DEVICE_LIST_STREAM_RETENTION_DAYS` 同等的取舍），
-  设备回来后从 `/sync` 重新拉当前状态。
-- **落地**：`synapse-storage/src/pruning.rs` 新增 `TO_DEVICE_MESSAGES_RETENTION_DAYS = 30` 与
-  `prune_old_to_device_messages`（复用 `PERF-06` 的 `ctid` 分批；`retention_days == 0` 直接
-  `Ok(0)` = 关闭，**不是**"删掉早于此刻的全部行"）；`RetentionConfig` 新增
-  `to_device_retention_days`（默认 30）；`src/server/mod.rs` 的 prune 循环加第 11 步；
-  `docker/config/homeserver.yaml` 显式写出 30 并注明 `0` 为关闭。
-  **不建 `created_ts` 单列索引**：选择性差，`ctid ... LIMIT` 顺序扫描在 30 天量级下更正，
-  且不改变 `idx_to_device_ordered` 的写入成本。
-- **判据**：`pruning::db_tests::prune_to_device_messages_respects_window_and_the_zero_day_off_switch`
-  （真库）—— 40 天前 2 条 + 1 天前 1 条 ⇒ 按 30 天删 2 留 1，且留下的是 1 天前那条；
-  `retention_days = 0` 时删 0 行且三行全在。`cargo test -p synapse-storage --features test-utils
-  --lib pruning::` **17 passed**；`synapse-common` 的 `config::retention` 1 passed。
-- **变异自证**：① 删掉 `if retention_days == 0 { return Ok(0); }` ⇒ 红
-  （`0 days disables retention, left: 3, right: 0`）；② `created_ts < $1` 改 `> $1` ⇒ 红
-  （`only messages the device never collected are dropped, left: 1, right: 2`）；
-  两次还原后均绿（`git diff --stat` 确认无残留）。
-- **连带**：`check_sqlx_dynamic_ratio.sh` 动态生产 +1（写的是运行时 `sqlx::query()`，
-  不新增 `.sqlx` 缓存条目），基线已同步并在文件内写明 +1 来源，详见
-  `SQLX_STATICIZATION_PLAN_2026-09-23.md` 的 2026-10-26 随访块。
+**现状**：`synapse-services/src/sliding_sync_service/state.rs` 的 `build_required_state_events`
+仍按房循环；timeline 腿已于 2026-11-29 按 seed 实测批量化（`rooms=1000` 276.71 → ~138 ms）。
 
-### PERF-10（P3）PostgreSQL 实例级未设 `statement_timeout` —— ✅ 已关闭（2026-10-26，`812661672`）
+**为什么仍登记**：`required_state` 只在**缓存未命中**时每房 1 次，尚未有测量指认它是瓶颈。
+按 §10.2 的规矩——**没有测量就不动**。
 
-- **事实**：应用为每个连接 `SET statement_timeout='30s'`，并配了 `idle_in_transaction_timeout_secs: 60`；
-  缺的只是**实例级**（`postgresql.conf`），因此直连 psql 的运维查询不受保护。
-- **落地**：`docker/config/postgres.conf` 新增「会话超时（实例级兜底）」小节 ——
-  `statement_timeout = 5min`、`idle_in_transaction_session_timeout = 60s`。取值**刻意不比应用更严**：
-  应用连接由 `after_connect` 的会话级 `set_config` 覆盖，实例级只防直连无限挂起；写成比 30s 更小
-  只会提前掐断运维手工 `CREATE INDEX` / `VACUUM`。`scripts/ci/check_connection_budget.py` 增加
-  第 7 步（两键必须显式存在，缺则 `exit 2`；`实例级 ≥ database.rs 默认`，违例 `exit 1`）；
-  `docker/deploy/README.md` 新增同名小节写明「应用侧已兜底，这里防的是直连」。
-- **判据/变异**：`statement_timeout` 改 `10s` ⇒ 门禁红（`exit 1`）；删掉该键 ⇒ 门禁红（`exit 2`）；
-  还原后绿（三次实测）。
-- **边界**：生产实例的 `postgresql.conf` 由部署方管理，本仓只覆盖 docker 这一种形态。
+**触发条件**（写死在这里，免得下一个人重推）：当 seed 实测显示 `required_state`
+占 `/sync` 总耗时 >20%，再批量化解（解法与 PERF-11 末登记的相同：一次 `ANY($1)` 取全部房间的状态）。
 
-### PERF-11（P3）N+1 查询：timeline 腿已批量消除，剩 `required_state` 逐房
+### PERF-12 / MAINT-07（P3）`INDEXES.md` 人工表无法从 DDL 反推 —— 明确不做
 
-- **位置（本轮前仅剩）**：`synapse-services/src/sliding_sync_service/filters.rs` —— 列表查询拿到
-  `rooms` 后逐个 `build_room_json`（每房间一次 state 查询 + 一次 timeline 查询）。
-  其中 **timeline 腿已于 2026-11-29 批量消除**（见本节末），剩余的是 `required_state` 逐房。
-- **已消除 2 处**：
-  - `synapse-services/src/user_service.rs`：两处「每个共享房间查一次成员」改成
-    `membership_storage.get_members_batch(&rooms, "join")`（代码里有
-    `// One query for all shared rooms instead of one per room.`）；
-  - `synapse-services/src/room/lifecycle/create.rs`：创建房间后的逐设备/逐 appservice 循环改写为
-    `invalidate_room_state` + `dispatch_appservice_events_for_room`。
-- **当时为什么没改**：该路径**已有 bench 组覆盖**（`benches/performance_sliding_sync_benchmarks.rs`
-  的 `sync_response` 走 `service.sync()` 全链路，`sliding_sync_p95_p99_latency` 出 p95/p99，
-  由 `scripts/ci/sliding_sync_perf_gate.sh` 强制要求执行），但**当时没有任何一次测量指认它是热点**。
-  批量取状态需要新的 storage API 并改变内存形状 ⇒ 按 §10.2「无测量依据不做」处理。
-  2026-11-29 取得 seed 实测后才动 timeline 腿；`required_state` 仍按此条登记。
-- **2026-10-28 复核：逐房查询是条件性的**（不是固定每房 3 次）：
-  - `build_required_state_events` 在 `required_state` 为 `None` 时直接返回空（0 次），
-    否则走 `cached_room_state`（缓存未命中才 1 次）；`build_timeline` 在 `timeline_limit`
-    为 `None`/`0` 时返回空（0 次），否则每房 1 次；sticky 只在配置了 `sticky_event_storage`
-    时每房 1 次。典型形态是**每房 1–2 次**，不是 3 次。
-- **2026-11-25 复核：两条前置条件都已就位，并跑出首轮实测**
-  - ✅ **bench 早已带 `required_state`**：`build_initial_sync_request` 传的是
-    `Some([m.room.name / topic / avatar / canonical_alias / join_rules / member($ME)])`，
-    并注释说明「`None` 会让 per-room required-state 查询从测量里消失」。
-    **上一版写的"`required_state` 为 `None`、状态腿从未进过 bench"是过期结论**。
-  - ✅ **阈值已按房间数分档**（本次）：`scripts/ci/sliding_sync_perf_gate.sh` 新增
-    `tier_threshold_ms()` —— `rooms=10/100 → 15ms`、`rooms=1000 → 25ms`，未知档位回退
-    `threshold_ms`（5000）。`benchmark_sync_p95_p99_latency` 的输出补了 `rooms=100`
-    （门禁靠它选档，缺了会静默回退 5000）。守护测试
-    `pagination_gate_tests::sliding_gate_thresholds_are_tiered_per_room_count` 双向钉住
-    「bench 档位 ↔ 门禁分支」；变异自证 2 条（阈值写 5000 ⇒ 红；删掉 100 档 ⇒ 红）。
-  - **首轮实测**（空库，本机，每档 30–50 个 manual 采样）：
-
-    | 档位 | manual_p95 最大值 | 稳定样本 | 门禁阈值 | 余量 |
-    |---|---|---|---|---|
-    | `rooms=10` | 2.07 ms | 0.9–1.7 ms | 15 ms | 7× |
-    | `rooms=100` | 1.40 ms | 0.6–1.6 ms | 15 ms | 11× |
-    | `rooms=1000` | 1.24 ms | 0.95–1.24 ms | 25 ms | 20× |
-
-  - **结论：空库下房间数 ×100，p95 几乎不变（2.07 → 1.24 ms）**。bench 用虚构 `room_id`，
-    每房查询全部 miss，总耗时被固定开销主导 ⇒ **N+1 在空库上测不出来**。所以现在的状态
-    不是"仪器不全"，而是"**仪器齐了、但没有带数据的量级**"。
-  - 要判定它是否热点，需要一份**真实规模数据**（≥100 房、每房有真实事件与状态）在预发或
-    CI 上重跑同一条 bench：只有当 `rooms=100/1000` 的 p95 相对 `rooms=10` 出现明显非线性
-    增长，才构成"有据可改"；否则继续按 §10.2「无测量依据不做」登记。
-  - 门禁里的三个阈值是**空库标定**。真实数据下若基线整体抬高，应先在预发重标三档，再用
-    `SLIDING_SYNC_P95_THRESHOLD_MS` 做临时对照，**不要直接放宽脚本里的表**（那会让门禁
-    失去分辨力，回到 5000ms 的老问题）。
-- **2026-11-29：用 seed 数据量级取证，并按测量依据批量消除 timeline 腿**
-  - **取证**：`SLIDING_SYNC_BENCH_SEED=1` 先灌 10 / 100 / 1000 房，每房 12 条 message +
-    3 条 state（走 `seed_bench_rooms`，只影响 bench 库 `synapse_bench`），再用同一条
-    `sync_response` 三档各跑 10 个 manual 采样。三档均满足
-    `requested_rooms == returned_rooms`（10 / 100 / 1000），即列表房间确实被逐房构建，
-    N+1 路径真实生效。
-  - **实测（本机，manual_p95，同一轮）**：
-
-    | 档位 | 改动前 | 仅加有界并发 | 并发 + 批量 timeline |
-    |---|---|---|---|
-    | `rooms=10` | 6.69 ms | 4.57 ms | ~3.0 ms |
-    | `rooms=100` | 32.65 ms | 15.09 ms | ~9.1 ms |
-    | `rooms=1000` | 276.71 ms | 119.41 ms | ~138 ms |
-
-    ⚠️ 该轮机器 load average 37+（release 编译刚结束），`rooms=1000` 的
-    「并发 + 批量」比「仅并发」略高属跨运行噪声，不作回归结论；可复现的是
-    **`rooms=1000` 相对改动前约 2× 改善**，且 10 / 100 两档稳定下降。
-  - **改法**（`filters.rs` 两阶段 + `pagination.rs` 两条批量查询）：
-    ① 先收集 `pending`（订阅房间 + 各 list/range 房间，去重后带 `initial` 标记），
-    ② 按 `initial` 与否把 `(room_id, limit+1)` 分两批，各发**一条**查询 ——
-    `get_room_events_latest_batch`（初始：`ORDER BY origin_server_ts DESC`）与
-    `get_room_events_after_stream_ordering_batch`（增量：`stream_ordering > 水位`），
-    两者都是 `unnest($1::text[], $2::bigint[]) CROSS JOIN LATERAL (… LIMIT q.lim)`，
-    每房额度独立、结果按 `(room_id, stream/ts)` 排序分组；`origin_server_ts` 并列时
-    批量查询额外用 `stream_ordering DESC` 决胜（逐房查询在并列时顺序本就不定）；
-    ③ 逐房 `build_room_json` 改为 `buffered(16)` 有界并发，timeline 直接用预取结果
-    走同一个 `timeline_from_events`（`NewestFirst` / `OldestFirst` 逐字保持）。
-  - **语义等价性由测试锁定**：新增
-    `synapse-storage/src/event/db_tests.rs::test_room_events_batch_matches_per_room_queries`
-    —— 2 房各 5 事件，逐条比对批量结果与逐房
-    `get_room_events_paginated(room, None, 3, "b")` / 各自水位下的
-    `get_room_events_after_stream_ordering` 的 event_id 序列，必须完全一致。
-    服务侧 74 条 `sliding_sync` 单测 + 90 条集成用例全绿。
-  - **仍剩的部分（保持登记）**：`build_required_state_events` 仍是逐房一次
-    （缓存未命中才发生），sticky 仅在配置了存储时每房一次 —— 这是 `rooms=1000`
-    仍约为 `rooms=10` 的 48 倍、剩余耗时近似线性的主因。批量化它需要新的 storage API，
-    但本轮没有测量指认 required_state 在总耗时中的占比，按 §10.2「无测量依据不做」继续登记。
-    **优化方案与触发条件已于 2026-11-30 登记在下方。**
-
-#### PERF-11 遗留：`required_state` 批量化解法（2026-11-30 登记，待测量触发）
-
-- **触发条件（先测量，后动手）**：同一条 seed bench 在 `rooms=1000` 档分别跑
-  `required_state = Some(6 键)` 与 `None`，且**每轮清空 `room_state:*` 强制冷缓存**；
-  只有两者 p95 差 ≥ 总耗时的 25%（或 ≥50 ms）才构成"有据可改"。
-  注意当前 bench 每轮不清缓存：第 2 次迭代起全部命中 L2，测到的是缓存路径，
-  **不能**直接拿来做依据。
-- **语义必须保持（否则是换实现，不是优化）**：
-  - 当前状态 = `state_groups` 里该房 `MAX(id)` 对应的 `state_group_state → events`
-    （`state_events_of_group`），**不是**按 `origin_server_ts DESC` 从事件日志推导；
-  - 无 state group 时 fail-closed（`missing_state_group`），没有任何开关能退回
-    `derive_state_from_event_log`（回填窗口用的临时开关已于 2026-12-07 删除）；
-  - 组内顺序 `origin_server_ts DESC, event_id ASC`，`required_state_matches` 在取数之后过滤；
-  - 缓存键 / TTL（300 s）/ 失效契约不变，唯一登记处仍是 `crate::room_state_cache`。
-- **已知坑**：`EventStorage::get_state_events_batch` 已存在但**不能直接用** —— 它走
-  `DISTINCT ON (room_id, event_type, state_key) … origin_server_ts DESC` 的事件日志推导
-  （`derive_state_from_event_log` 的注释明确：晚到但更旧的联邦状态事件会判错），
-  且对缺 state group 的房间返回空 `Vec` 而不是 fail-closed。直接替换会改变语义。
-- **拟改法（两步批量，均走 `sqlx::query_as!` 静态查询，需 `cargo sqlx prepare`）**：
-  1. `SELECT room_id, MAX(id) AS state_group_id FROM state_groups
-     WHERE room_id = ANY($1) GROUP BY room_id`；
-  2. `SELECT sgs.state_group_id, … FROM events e
-     JOIN state_group_state sgs ON sgs.event_id = e.event_id
-     WHERE sgs.state_group_id = ANY($1::bigint[])
-     ORDER BY sgs.state_group_id, origin_server_ts DESC, event_id ASC`，
-     按 `state_group_id → room_id` 分组；
-  3. 缺 state group 的房间保持原语义（fail-closed 或 fallback），只对它们走逐房路径；
-  4. 缓存：先对所有 `room_state:{room_id}` 批量 `get`（`CacheManager` 无批量 API 就循环取，
-     不进 DB），仅 miss 的房间查库并逐个 `set`（TTL 300 s）；
-  5. `required_state_matches` 原样复用，避免出现第二套匹配实现。
-- **行数上限**：沿用 `STATE_BATCH_MAX_ROWS = 50_000`；命中上限时**回退逐房取数**，
-  而不是像现有 batch 那样 warn + 截断 —— 同步响应不能接受状态静默缺失。
-- **验收**：① 新增 DB 等价性测试（≥3 房：正常 / 无 state group / 同毫秒并列），批量与
-  逐房结果逐条一致；② 现有 sliding_sync 单测 + 集成用例全绿；③ seed 冷缓存 bench 的
-  1000 房 p95 有可复现下降；④ 缓存失效契约测试不改仍绿；⑤ 保留逐房分支，失败可一键回退。
-
-### PERF-12 / MAINT-07（P3）`INDEXES.md` 与 SQL 的计数漂移（整份生成明确不做）
-
-- **已做**：计数与"人工表行数"进了 `doc-metrics` 块，由 `check_doc_metrics.py` 现算校验（343 / 134）。
-- **不做**：整份重生成。人工表里的"为什么需要这个索引"**无法从 DDL 反推**，生成 343 行会让文档
-  从"索引治理"退化成"索引清单"（§10.10）。
+**理由**（未变）：整份重生成会让「索引治理」退化成「索引清单」；计数已由
+`check_doc_metrics.py` 现算（`INDEXES_DOC_ROWS=142`）。**明确不做，不是待办。**
 
 ---
 
 ## 五、安全性
 
-> 原 15 条安全项**已全部关闭或裁决**（SEC-01…SEC-08、SEC-10、SEC-15 已修；SEC-09 / SEC-12 / SEC-13
-> 本轮或上一轮收口；SEC-11 判为误报、SEC-14 判为原建议有误——均见附录 D）。
-> 本节**已无开放项**：最后一条 SEC-12 不是漏洞而是**裁决**（legacy 匿名读是 Matrix 语义），
-> 本轮把口径登记进部署文档，并用守卫把「文档 / r1 收紧 / r0·v1 保持匿名」绑在一起。
->
-> 下面四条已关闭项保留原正文作历史，判定与证据在附录 D。
+**无开放项。**
 
-### SEC-09（P3）CAS 回调的 `redirect_after` 未做同源校验 —— ✅ 已关闭（2026-10-26，`e83fdbb6f`）
+本轮实测（上一版关闭的项全部保持有效）：
 
-- **位置**：`synapse-web/src/routes/cas.rs`（`/login?service={redirect}`）
-- **影响**：开放重定向 —— 攻击者可构造看起来指向本域的 CAS 登录链接，登录后跳去外站。
-- **修法**：`redirect_after` 只接受同源路径；非空且非同源 ⇒ 400。
-- **落地**：`is_same_origin_path` 要求「以 `/` 开头、不是 `//host`、不含 `\`、不含控制字符」
-  （浏览器会把 `/\host` 归一化成 `//host`，所以单独挡 `\`）；非法值回 `400 M_INVALID_PARAM`，
-  且**不回显**原值（它是攻击者可控的）；空串等同"没传"。11 组输入的单测覆盖接受/拒绝两侧。
-
-### SEC-11（P3）静态密钥封装存在全零密钥死代码 —— ✅ 不成立（误报，2026-10-26）
-
-- **位置**：`synapse-common/src/key_encryption.rs`（`let mut okm = [0u8; 32]`）一带
-- **判定**：`okm` 是 **HKDF 的输出缓冲区**，紧随其后的 `hk.expand(info, &mut okm)` 把 32 字节
-  全部覆盖后才使用；`[0u8; 32]` 只是"先分配后填充"的写法，不是"以全零密钥工作"。
-  该处已带 `#[allow(clippy::expect_used, reason = …)]` 说明 fail-closed 意图。**不改代码。**
-
-### SEC-12（P3）legacy r0/v1 媒体下载端点匿名可读 —— ✅ 已关闭（2026-10-26，登记 + 双向守卫）
-
-- **位置**：`synapse-web/src/routes/media/mod.rs`（`create_media_r0_router` / `create_media_v1_router`
-  合并 legacy 下载 router；handler `download::download_media_v1` 取 `OptionalAuthenticatedUser`）
-- **判据**：这是 **Matrix legacy 语义**（媒体仓库在 v1.11 之前允许匿名读），收紧会破坏老客户端。
-  **原描述有偏差**：审计原文写「r0/v1/r1 匿名可读」，实际 **r1 早已挂 `auth_middleware`**
-  （VULN-01 / VULN-02，`api_security_vuln_fix_tests` 有 401 证据）；匿名的是 r0/v1，
-  外加 v3（`download`/`thumbnail` 仍可匿名，`download_signed` 走 HMAC 签名）。
-- **修法**：登记为设计决策 + 部署文档说明"如需关闭匿名读，需按客户端版本分布决定"。
-- **落地**：`docker/deploy/README.md` 新增「媒体下载的匿名读语义」小节，用一张表列全六类路径
-  （r0/v1 匿名、v3 匿名、v3 signed HMAC、r1 必须 token、`/_matrix/client/v1/media` 必须 token）
-  与"要关就改代码"的入口。守卫
-  `doc_credibility_guard_tests::legacy_media_anonymous_read_is_registered_and_matches_the_router`
-  四个断言组把四方钉住：① 部署文档小节必须存在且点名 r0/v1 + `auth_middleware`；
-  ② `create_media_r1_router` **必须**挂 `auth_middleware`；③ `create_media_r0_router` /
-  `create_media_v1_router` **不得**挂它、且必须合并 `create_media_legacy_download_router()`；
-  ④ handler `download_media_v1` 仍取 `OptionalAuthenticatedUser`。用新增的 `fn_body` 按
-  **函数体切片**判断，避免"同文件里 r1 挂了鉴权 ⇒ 整文件 `contains` 让 r0 的断言假通过"。
-- **变异自证**（三条，均实测）：删 README 小节标题 ⇒ 红（"找不到「媒体下载的匿名读语义」小节"）；
-  给 `create_media_r0_router` 挂 `auth_middleware` ⇒ 红；去掉 r1 的 `auth_middleware` ⇒ 红。
-
-### SEC-13（P3）联邦鉴权 DEBUG 日志打印签名原文 —— ✅ 已关闭（2026-10-26，`c2783c680`）
-
-- **位置**：`synapse-web/src/middleware/federation_auth.rs`
-- **影响**：DEBUG 默认关闭；一旦为排障打开，日志里就有可重放的签名原文（配合 SEC-14 的窗口问题更危险）。
-- **修法**：改成打印签名哈希的前 8 位。
-- **落地（原描述有偏差）**：泄露的不是签名串，而是**被签名的规范化请求字节**（含 room 消息、
-  to-device 载荷）。改为字段化 `origin` / `len` / `fingerprint`（`signature_fingerprint` 取
-  SHA-256 前 8 字符），并加源码棘轮 `debug_logs_do_not_dump_signed_bytes`
-  （用 `concat!` 拆针，避免门禁匹配到自身）。
-- **残留**：`ROUTE_CONTRACT.md` 的行号引用已随同批刷新（漂移 57 → 55）。
-
-### SEC-14（P3）联邦请求缺 `ts` 仅告警不拒绝 —— ✅ 已关闭（裁决：不改，见附录 D）
-
-- **位置**：`synapse-web/src/middleware/federation_auth.rs`（`signing_ts` 缺失走 warn 分支）
-- **影响**：无 `ts` 的请求无法参与重放窗口判定，等价于"跳过新鲜度检查"。
-- **修法**：缺失即拒绝（401），并补一条"缺 ts ⇒ 401"的用例（**先写用例证明当前会放行**）。
-- **判定**：`ts` **不在规范里**（Authentication 一节只列 `origin`/`destination`/`key`/`sig`，
-  且写明 unknown parameters 忽略），本仓出站请求也不带 `ts` ⇒ 按原建议硬拒会拒掉自己发出的
-  每一个联邦请求。已改为显式建模 `TimestampCheck` 四态 + 一条"文档说我们不发 ts"与代码
-  双向一致的门禁。
-
-### SEC-15（P3）鉴权覆盖率约 94.4%，client/media 面存在未覆盖路由 —— ✅ 已关闭（见附录 D）
-
-- **原口径的问题**：「94.4%」是一次静态统计，**没有可复跑的定义**——"哪些路由本来就该公开"
-  没有落成文件，所以既无法重测，也无法判断剩下的 5.6% 里哪些是真缺口。
-- **重测（2026-10-26，`scripts/contract/check_route_auth.py` 现算）**：全域 **979** 条路由，
-  其中 **818** 条 handler 签名带 `AuthenticatedUser` / `AdminUser` / `OptionalAuthenticatedUser`；
-  其余 **161** 条逐条登记（`public 76 · federation 43 · middleware 8 · secret 14 · manual 20`）。
-  ⇒ **需凭证 903/979 = 92.2%**，**真正无凭证 76 条 = 7.8%**（`public` 那一档，含 `/_matrix/client/*`
-  的登录/注册/能力发现、`/_matrix/media/*` 公开缩略图、well-known、`/_health` 等）。
-  若只认 handler 签名提取器这一种形态，则是 **818/979 = 83.6%**，剩下的 65 条靠 route_layer 中间件
-  或共享密钥；三个数字**不可互相替代**，引用时必须说明分子口径。
-- **与旧 94.4% 的关系**：旧值是按桶估的静态计数（归档记为 client 301/321、media 28/37、
-  federation 36/48），分母只有约 406 条，也**没有**区分"签名"、"中间件"、"共享密钥"；
-  新口径的分母是 979 条（含 `/_synapse/*` 管理面、worker、appservice、CAS/OIDC 等旧统计未覆盖的桶）。
-  两者不是同一件事的两次测量，所以不复述"涨了/跌了"。
-- **口径落地**：白名单写在 `scripts/contract/route_auth_public.txt`，格式 `METHOD PATH<TAB>kind<TAB>reason`，
-  五种 kind 各自表达"凭证从哪来"：`public`（确实不需要）/ `federation`（X-Matrix 签名）/
-  `middleware`（route_layer 上的鉴权中间件）/ `secret`（共享密钥或 HMAC）/ `manual`（handler 自己校验 bearer）。
-- **为什么必须逐条而不是前缀规则**：路由抽取器把 `layer` / `route_layer` 当透明装饰器，
-  **看不到**中间件挂载；而 `/_matrix/federation/` 下有 8 条规范要求公开的端点、`/_synapse/admin/`
-  下同时存在两种保护机制 —— 任何整段前缀规则都会判错。
-- **可失败验证**：门禁双向 —— 路由无提取器且未登记 ⇒ 红；登记了但路由已消失、或现已带提取器 ⇒ 也红。
-  已做「删掉 `GET /_matrix/client/v3/login` 那一行 → 门禁红 → 还原 → 绿」的探针自证，
-  并接了 `--self-test`（16 例）与 `preflight.sh` 的独立 step。
+| 编号 | 状态 | 复验方式 |
+|---|---|---|
+| SEC-09 CAS `redirect_after` 同源校验 | 保持 | `cas/login.rs:99,132` 的 `is_same_origin_path` |
+| SEC-13 联邦鉴权日志不打印签名原文 | 保持 | 全仓无 `signature` 的 `{:?}` 直打 |
+| SEC-12 legacy r0/v1 媒体匿名读 | 保持（裁决项） | `check_route_auth.py` 的 81 条公开登记 |
+| SEC-14 联邦缺 `ts` 仅告警 | 保持（判为误建议） | 照做会断联邦，**勿改** |
 
 ---
 
 ## 六、可维护性
 
-### MAINT-01（P2）测试替身、工具二进制与生产 crate 未做特性隔离 —— ✅ 已关闭（2026-10-26，见附录 D）
+**无开放项。**
 
-- **原判**：`user_store_fake`（RD-07）、`federation_test_keys`（RD-08）已 gate，但 `synapse-common`
-  的四个测试基建模块（`test_database_guard` / `test_isolation` / `test_schema_guard` /
-  `test_schema_orphans`）**无条件编译**，随每个生产二进制进入依赖图。
-- **已做**：四个模块改为 `#[cfg(any(test, feature = "test-utils"))]`；根 crate 与 5 个成员的
-  `[dev-dependencies]`、`synapse-test-utils` 的 `[dependencies]` 显式打开
-  `synapse-common/test-utils`（依赖方的 `cfg(test)` 对被依赖 crate 不可见，所以只能在测试侧
-  打开；dev-dep 的 feature 不并入非测试构建）。
-- **判据**：`doc_credibility_guard_tests::test_infrastructure_is_feature_gated_and_never_ships_in_production`
-  四段断言（gate 紧邻 / dev 段必须开 / 生产段必须没开 / `synapse-test-utils` 只经 `test-utils`
-  feature 拉入）；`cargo check --workspace --lib` 与
-  `cargo check --workspace --all-targets --features test-utils` 均 0 退出。
-
-### MAINT-04（P2）能力台账手工维护，已出现多处失真 —— ✅ 已关闭（见附录 D）
-
-- **证据**：FUNC-04 的两行（`animated`、`M_APPSERVICE_LOGIN_UNSUPPORTED`）**两轮都被判为"与实现相反"**，
-  本轮已改对并加了守卫（`capability_ledger_absence_claims_match_the_code`：代码里有该标识符 ⇒
-  台账不许说 `MISSING` / `0 命中`）。
-- **根因仍在**：整张表靠手抄。生成器要能反推"为什么没实现"，做不到；**折中**是把"证据必须可复现"
-  变成判据（本轮做的），而不是生成整张表。
-
-### MAINT-07（P3）索引台账与迁移说明未同步
-
-> 与 `PERF-12` 合并为 **一条** 登记项计数（§0.2.3 的 `PERF-12 / MAINT-07`），此处只留指针。
-
-- 见 PERF-12：计数已脚本化，整份重生成明确不做。
+- `check_gate_reachability.py`：**72 个 `check_*` 全部可达或已登记，豁免 0**
+- 分层无违规：`scripts/quality/check_route_layering.sh` → `PASS`
+- 依赖分裂 31 → **13 组**（`check_duplicate_deps_ratchet.py`）
+- 生产 `>2000` 行文件 **0 个**；`#[allow]` 无理由 **0 处**
 
 ---
 
 ## 七、测试覆盖
 
-### TEST-02（P2）断言强度不足：逐文件状态（2026-10-24 重写）—— ✅ 已关闭（见附录 D）
+### TEST-08（P2，**本轮新发现**）零引用守卫在 HEAD 上是红的：4 项 RTC 死代码
 
-原条目写"6 个测试文件只断言状态码"。逐个打开后发现**三种不同的病**，混在同一条里：
+**这是本轮最重要的发现之一**：门禁本身是好的（它能报出来，`-D warnings` 之外的第一道防线），
+但**当前 HEAD 违反了它**，意味着 `cargo test --test unit` 全量跑必然红。
 
-| 文件 | 原状 | 现在 |
-|---|---|---|
-| `api_admin_target_guard_tests.rs` | 8 个用例只断言 403 | ✅ **已补**：`assert_forbidden` 断言 403 + `M_FORBIDDEN` + 非空 `error`；成功分支断言 `id_server_unbind_result=success` |
-| `api_worker_replication_auth_tests.rs` | 3 个用例只断言 200/401/404 | ✅ **已补**：401 断言 `M_UNAUTHORIZED` + error；心跳 200 断言 `{status:"ok"}`；404 断言带 `M_` errcode；admin 列表断言**真的含刚注册的 worker_id**（空数组也能 200） |
-| `api_federation_key_fetch_limits_tests.rs` | 4 处只断言 404/200（另有 metrics 断言，所以不是纯状态码） | ✅ **已补**：404 断言 `M_NOT_FOUND` + error；成功断言 `{server_keys:[...]}` 非空 |
-| `api_security_headers_tests.rs` | 状态码 + 安全头断言 | ✅ **不适用**：它的被测对象**就是响应头**（`nosniff` / `referrer-policy` / CSP），body 不是契约面 |
-| `api_route_ledger_tests.rs` | 路由台账 / 快照断言（46 处断言） | ✅ **不适用**：它测的是 ledger 与快照，不发 HTTP |
-| `msc4108_rendezvous_route_tests.rs` | **自证**：`let status = StatusCode::OK; assert_eq!(status, StatusCode::OK)`，0 个 HTTP 调用 | ✅ **已修（W8）**：12 个自证用例删除，unit 文件只留路由台账 + 真函数调用；真实往返（200/304/400/404/412/413/204 + ETag 变化）搬到 `tests/integration/msc4108_rendezvous_route_tests.rs`（12 条，真 router + 真库） |
-
-**判据（本轮实测）**：把 `assert_forbidden` 的期望 errcode 改成 `M_UNKNOWN` ⇒
-`FAIL … 403 必须带 M_FORBIDDEN … 实际 body = {"errcode":"M_FORBIDDEN","error":"Only super_admin …"}`；
-把心跳响应期望改成 `"done"` ⇒ `FAIL … 心跳成功响应必须是 {"status":"ok"}`。两次都还原字节一致。
-
-**原"仍开着的部分"已关闭（W8）**：`msc4108` 那 535 行里 12/20 个用例是自证，它需要的不是"补 body
-断言"而是**接到真 router 上** —— 已做：unit 文件只留路由台账 + 真函数，真实往返搬到
-`tests/integration/msc4108_rendezvous_route_tests.rs`（12 条，真 router + 真库）。
-**变异实测**：把 `create_session_without_content_type_is_rejected` 的期望 errcode 改成 `M_UNKNOWN`
-⇒ `left: "M_MISSING_PARAM" / right: "M_UNKNOWN"`，红；还原后绿。同类文件的规模见 NEW-05。
-
-### NEW-05（P2）「自证测试」面 —— ✅ 已关闭（W8，逐文件判定完成）
-
-**形态**（标本是 `tests/unit/msc4108_rendezvous_route_tests.rs` 的旧版）：
-
-```rust
-#[test]
-fn test_send_captcha_request() {
-    let captcha = json!({ "captcha_type": "image", "target": "@user:@localhost" });
-    assert!(captcha.get("captcha_type").is_some());   // 断言自己刚放进去的字段
-}
+```
+新增零引用 pub 项: synapse-services/src/rtc/infra.rs → has_livekit_transports
+新增零引用 pub 项: synapse-services/src/rtc/infra.rs → msc4195_stable_declared
+新增零引用 pub 项: synapse-services/src/rtc/metrics.rs → sfu_participants_removed
+新增零引用 pub 项: synapse-services/src/rtc/metrics.rs → sfu_removal_failures
 ```
 
-它不构造 router、不发请求、不碰 DB ⇒ **改坏生产 handler 也不会红**，而文件名是
-`*_api_tests.rs` / `*_route_tests.rs` —— 看板与审查者都以为这条链路被覆盖了。
+```bash
+# 复现
+cargo test --test unit --all-features no_unreferenced_pub_items_beyond_baseline
+```
 
-**判定口径（定稿，写进 `scripts/ci/shape_only_test_matrix` 头部以免下一轮重猜）**：
+**逐项性质**（重要，处置方式不同）：
 
-- ① 接真（真 router + 真库，或真调生产函数）⇒ 文件名可以继续叫 `*_route_tests`；
-- ② 只能测形状 ⇒ 文件名必须带 `_shape_only_tests`，文件头 20 行内写明「只锁形状」，
-  并在 `scripts/ci/shape_only_test_matrix` 登记「真覆盖文件」或 `NONE`（= 已登记的覆盖缺口）。
+| 项 | 写入侧 | 读取侧 | 性质 | 处置 |
+|---|---|---|---|---|
+| `has_livekit_transports` | — | 无 | **完整死代码** | 删，或补调用方 |
+| `msc4195_stable_declared` | — | 无 | **完整死代码** | 删（capability 探针实际读 `config`，没走它） |
+| `sfu_participants_removed` | `sfu_cleanup.rs:136` **有调用** | 无 | **写后丢弃** | 见下 |
+| `sfu_removal_failures` | `sfu_cleanup.rs:113,138` **有调用** | 无 | **写后丢弃** | 见下 |
 
-**做了什么（2026-10-24）**：
+前两项是纯死代码（我上一轮在归档版 §5.2.7.3 加 `msc4195_stable_declared` 时想给探针复用，
+但探针实际读 `config.matrix_rtc.advertise_msc4195_stable`，绕过了它——**这是我的残留，我承认**）。
 
-| 动作 | 数量 | 明细 |
-|---|---|---|
-| 改名 + 声明 + 登记（②） | **29** | 16 个来自"≥3 处本地字面量"的启发式候选（`captcha`/`e2ee`/`federation_cache`/`formatting`/`media`/`media_quota`/`reactions`/`refresh_token`/`registration_token`/`retention`/`server_notification`/`sliding_sync`/`admin`/`key_backup`/`rate_limit` + `integration/coverage`），**13 个是 C3 规则新发现的**（启发式漏掉的同模板文件：`admin_extra`/`app_service`/`background_update`/`event_report`/`federation`/`friend`/`module`/`push`/`room_summary`/`space`/`telemetry`/`thread`/`worker`）——它们的 `.get(..).is_some()` 形态不足 3 处，所以旧口径数不到 |
-| 保留原名（①/有效） | **15** | `*_{api,route}_tests.rs` 里仍在册的那些都**真的碰生产代码**（路由台账 `declared_ledger_all()`、DTO 反序列化与 validator、`resolve_rotation_interval_ms` 等），由门禁 C3 逐个核过 |
-| 真覆盖存在 | **5** | `e2ee`→`api_e2ee_advanced_tests`、`media`→`api_media_routes_tests`、`retention`→`api_room_retention_tests`、`key_backup`→`api_key_backup_route_table_tests`、`rate_limit`→`api_rate_limit_contract_tests`（门禁会验证这些文件**真的**发请求/碰 DB，填了不真的也算红） |
-| 覆盖缺口（登记为 `NONE`） | **24** | 这些端点族**至今没有任何 HTTP 往返用例** —— 见下面的新登记项 |
+后两项更严重，见 §九 RED-29。
 
-**新门禁** `scripts/ci/check_shape_only_tests.py`（接入 `preflight.sh`，每次提交都跑）：
-
-- C1 登记：`*_shape_only_tests.rs` 必须在表里 + 文件头有声明（只有名字不算说清楚）；
-- C2 真覆盖：表里填的覆盖文件必须存在且含真实依赖标记（`oneshot`/`Request::builder`/
-  `create_router`/`setup_fresh_test_app`/`sqlx::query`）；
-- C3 名字承诺：`*_{api,route}_tests.rs` 必须「调生产符号」或「发请求」，否则红；
-- C4 过期条目：文件删了 / 声明被摘 / 改名没同步 ⇒ 红。
-
-**判据（实测）**：首次运行 C3 直接抓出 **13 个**启发式漏掉的文件（`admin_extra` 等），
-改名前 `结论：14 项违规`（含 `msc4108` 的误报 —— C3 最初只认 `synapse_*::`，已补"发请求也算"）；
-改名+登记后 `OK —— 29 个只锁形状、5 个有真覆盖、24 个缺口已登记`。
-**变异**：把 `captcha_shape_only_tests.rs` 的文件头声明删掉 ⇒ C1 红；把任一 `*_shape_only_tests.rs`
-改回 `*_api_tests.rs` ⇒ C3 红（两者都实测）。
-
-**残留（不在本条内，另登记为 NEW-09 —— 已收口）**：24 个 `NONE` 是**真覆盖缺口**，不是"测过了"。
-本条只负责把"假的覆盖"变成"显式的缺口"，补真覆盖是另一件事（每个都要 `setup_fresh_test_app`
-- 注册用户 + 逐端点断言，属独立批次）。`NEW-09` 已按这个口径逐族补齐（7 个真缺口 11 族用例、
-6 族误判更正、3 族幽灵登记），见附录 D。
+> ⚠️ 这条同时解释了为什么上一版「全量 `--lib` 绿」的结论不可信：**只有真正跑
+> `--test unit`（而非 `--lib`）才会命中它**。验收时必须两个 target 都跑。
 
 ---
-
-### TEST-05（P2）测试域 `sleep` 站点 —— ✅ 已关闭（2026-10-24，判据改判）
-
-> ⚠️ 本节在 2026-10-24 的 NEW-05 改写里被误删过一次（那次 splice 的结束锚点越过了本节），
-> 现在按当时的内容 + 本轮分类重建；`check_plan_doc_sections.py` 的基线只校验章节数，拦不住这种删法。
-
-分布（`python3 scripts/ci/check_sleep_ratchet.py --print`，**2026-10-24 当时值**）：**PROD 26 /
-TEST_INLINE 34 / TEST_FILE 47 = 107**；测试域合计 81。此后 NEW-10 把 4 个轮询折成
-`wait_until`，`TEST_FILE` 47 → **44**（当前值以 §0.4 为准，那一行有内联锚点）。
-
-**`tests/**`（35 处，成员 A 的范围）已全部带 `// sleep-reason: <类别>`**，分五类：
-
-| 类别 | 处数 | 代表站点 |
-|---|---|---|
-| 故障注入（模拟慢上游 / 故意超预算） | 5 | `api_federation_key_fetch_limits_tests` ×2、`api_federation_join_key_fetch_priority_tests`、`manual_smoke_tests` 与 `server_router_assembly_tests` 的 30s third-party rule |
-| 负载模拟 / 节流 | 8 | `tests/performance/api_load_tests.rs`：sleep 就是被模拟的请求延迟与压测节流 |
-| 产品语义的时间窗 | 4 | 恢复窗口 5.2s（`room_service_tests_migrated` ×2、`api_telemetry_alerts_tests`）、缓存 TTL 到期（`cache_tests`） |
-| 时间戳铺开 | 5 | `friend_room_storage_tests_migrated` ×3、`threepid_storage_tests_migrated`、`space_children_service_tests` |
-| 条件轮询的间隔 | 13 | `room_service_tests_migrated` ×3（外层 `timeout` + `break`）、`api_msc3912_redaction_cascade_tests`、`tests/integration/mod.rs`（连接池退避）、`tests/e2e/user_flow_tests.rs` ×7（等外部 homeserver 就绪） |
-
-另把两处**误命中**的断言文案改掉（`not the rule's 30s sleep (took …)` 里的 `sleep (` 会被棘轮当成
-站点）⇒ 改成 `30s delay`。属口径噪声，不是行为改动。
-
-**新判据（可失败）**：`check_sleep_ratchet.py` 要求测试域每一处 `sleep` 在同一行或前两条注释内有
-`sleep-reason:`，缺注解即红。变异实测：新增一处裸 `sleep` ⇒ `FAIL 测试域有 1 处 … 没有
-// sleep-reason: 注解 … cache_tests.rs:470`；删掉既有注解 ⇒ 同款红。
-
-**2026-10-24 20:25 收口（不分 A/B 之后把 src 侧也做了）**：`synapse-*/src/**` 里剩下的
-**46 处**（`TEST_INLINE` 34 + `src/**/*tests.rs` 12）逐处加了同样的 `// sleep-reason:`：
-
-| 类别 | 处数 | 代表 |
-|---|---|---|
-| 等 TTL / 锁 / 会话过期 | 15 | `synapse-cache/src/tests.rs` ×7（1s TTL）、`circuit_breaker` ×5（open→half-open 150ms）、`background_update` ×3、`call_session`、`login_lockout` |
-| 时间戳铺开 / 时间源精度 | 7 | `presence`、`saml/db_tests`、`megolm/storage`、`olm/session`、`database_initializer`、`test_isolation`、`time.rs` |
-| 等后台任务就绪（waiter 注册 / janitor / 驱逐器） | 12 | `event_notifier` ×6、`test_schema_guard` ×2、`media/quarantine_tests`、`sync_service/tests`、`password_hash_pool`、`test_isolation` |
-| 故障注入 | 5 | `module_service` 30s、`security.rs` 90s/40s、`src/server/mod.rs` 4.2s 恢复窗口 |
-| 契约/指标窗口 | 7 | `federation_signature_cache` ×2、`invite_blocklist` ×3、`synapse-cache/src/tests.rs` 任务节流、`src/server/mod.rs` |
-
-**判据（最终）**：`check_sleep_ratchet.py` 要求**测试域 81 处全部**带 `sleep-reason:`，
-基线键 `TEST_FILE_SRC_UNANNOTATED` 从 12 收紧到 **0**；新增一处未注解的 `sleep` 即红
-（两处变异实测：插裸 sleep、删既有注解）。**计数仍是 26/34/47=107** —— 本轮把判据从
-"计数下降"改成"**每一处都有类别、且新增必须报类别**"，因为逐处复核后确认：81 处里
-**没有一处是"随便睡一下等它好"**，全部对应故障注入 / TTL / 时间窗 / 时间戳铺开 / 已被
-`break` 条件包住的轮询。真正可省的只有 4 个轮询循环的间隔（折叠成
-`tests/common/wait_until(deadline)` 可少 4 个站点、并统一超时失败信息），已登记为
-`NEW-10`（独立一笔，改一个跑一个真库）。
-
-**2026-12-06 再收紧（真实消除 2 处，非桶迁移）**：文件拆分后补一次复查，把两处固定窗口
-`sleep` 改成"等真实条件"，`sleep_baseline` 由 `26/34/44=104` 收紧到 **`26/32/44=102`**：
-- `synapse-storage/src/state_groups/db_tests.rs` 的跨连接锁串行化：`sleep(200ms)+is_finished`
-  改成 `tokio::time::timeout(1s, &mut waiter)`，锁未生效会**立即**失败而不是慢机器假绿；
-- `src/server/tests.rs` 的调度器恢复窗口：不再真实睡 4.2s，改为调用
-  `ApplicationServiceScheduler::reset_recovery_state()`（`#[cfg(any(test, feature = "test-utils"))]`
-  测试钩子，清空内存退避状态 = 退避窗口已过），用例从 7.9s 降到同样覆盖"失败→跳过→恢复重投"。
-两处都在**原文件内**消除，未新增/迁移任何计数，故无桶变化。
-
-### TEST-06（P2）5 个整文件以 feature 门控 —— ✅ 已关闭（W8，见附录 D）
-
-判据与实现见[附录 D](#附录-d已关闭条目索引) 的 TEST-06 行（`check_test_feature_gates.py` +
-`scripts/ci/feature_gated_test_matrix`）。
 
 ## 八、文档完整性
 
-### DOC-04（P3）三份文档共 9 组行号漂移 —— ✅ 已关闭（见附录 D）
+**无开放项。**
 
-- **修法**：把"引用行号"改成"引用符号名"（`fn xxx` / `const YYY`），行号每一次改动都会漂。
+- 文档度量与真源一致：`check_doc_metrics.py` → OK（块内 17 项 / 内联 15 处）
+- 行引用漂移 53 ≤ 基线 56：`check_doc_line_refs.py` → OK
+- 能力台账 / 路由契约 / 迁移索引三者数字自洽
 
 ---
 
-## 九、专项：冗余与过度开发
+## 九、冗余与过度开发（专项 · 本轮重点）
 
-> W6 五批（`e4ac05ce0` / `b51aafb00` / `f7bf4eec0` / `d9398fed1` + RD-14 接入）已关闭
-> **RD-01…RD-26**（含 26 个条目、3 处"审计原文结论作废"的偏差记录）。`RD-27` 已裁决关闭
-> （审计前提部分不成立，只删真正死的 2 个方法），判据见附录 D —— **本节已无开放项**。
+> 用户指定重点排查**语音功能**。结论：**分层本身没有冗余**（三套存储各司其职），
+> 但存在 **2 处真实冗余**，其中一处有运维后果。
 
-### RD-27（P2）`to_device` 的 4 个存储方法零调用，其中一个名字与语义相反 —— ✅ 已关闭（见附录 D）
+### 9.1 语音域结构判定：三套存储**不重复**（避免下一个人误删）
 
-- **位置**：`synapse-e2ee/src/to_device/storage.rs`（`get_messages`、`get_and_delete_messages`、
-  `delete_messages`、`delete_messages_up_to`）
-- **事实**：全仓零调用；`/sync` 实际走 `get_messages_since`（带 `LIMIT`）。
-  **`get_and_delete_messages` 的名字是反的** —— 生效路径**不删任何行**，PERF-01 的初判就是被它误导的。
-- **修法**：删除 4 个方法（`pub` 方法是破坏性变更，先确认无外部消费者）；若确实要"投递后清理"，
-  在 `get_messages_since` 的调用方显式实现。
+| 存储 | 表 | 用途 | 谁在用 |
+|---|---|---|---|
+| `synapse-storage/src/voice.rs` | `voice_usage_*` | 语音消息用量统计 | `voice_service.rs` |
+| `synapse-storage/src/call_session.rs` | `call_sessions` `call_candidates` | 自研 1:1 WebRTC 信令（`m.call.*`） | `rtc/call.rs` → `voip.rs` 路由 |
+| `synapse-storage/src/matrixrtc.rs` | `matrixrtc_sessions` `matrixrtc_memberships` `matrixrtc_encryption_keys` | MSC4195 LiveKit | `rtc/session.rs`、`rtc/member_event.rs` |
+
+三者的 SQL 表**互不相同**，函数虽同名为 `create_session`/`get_session`/`end_session`，
+但操作不同表、语义不同。**`m.call.*` 与 MSC4195 是并存的两种通话路径**
+（方案 §5.2.0 明确列为 A/B 两路），**不是"旧代码没删"。**
+
+同理 `voice-extended`（语音消息）与 `voip-tracking`（通话信令）两个 feature 职责不重叠，
+`wiring/extensions.rs` 里门控的模块也不同。**不要合并它们。**
+
+### RED-29（P2，**本轮新发现**）两个 SFU 指标「只累加、不导出、不读取」
+
+**问题**：`synapse-services/src/rtc/metrics.rs:60-67`
+
+```rust
+pub fn sfu_participants_removed() -> u64 { SFU_PARTICIPANTS_REMOVED.load(...) }
+pub fn sfu_removal_failures() -> u64 { SFU_REMOVAL_FAILURES.load(...) }
+```
+
+- **写入侧真实存在**：`room/membership/sfu_cleanup.rs:113,136,138` 在清理失败/成功时累加
+- **读取侧一个都没有**：全仓搜 `sfu_participants_removed` / `sfu_removal_failures` 只有定义行
+- **也没进 Prometheus 文本输出**：`synapse-common` / `synapse-web` 里零命中
+
+**影响**（这比"死代码"严重）：**SFU 成员移除失败在运维面上完全不可见**。
+`sfu_cleanup.rs` 在通话结束后把用户从 LiveKit 房间踢出，失败时只累加一个没人读的计数器——
+线上如果 LiveKit 挂了或凭证过期，清理会持续失败且**没有任何告警能触发**。
+
+**最小修复**（开发者）：把这两个计数器接进 Prometheus 文本导出
+（与本项目其它 `RtcMetrics` 指标的导出方式一致），并在告警规则里加一条
+「`sfu_removal_failures` 5 分钟内 > 0」；若判断该指标无价值，则**连累加一起删**
+（`sfu_cleanup.rs` 三处调用一并去掉）——**不要保留"只写不读"的中间态**。
+
+> ⚠️ 顺带提醒：`observability-notes` 记录过「Prometheus 不自动重载规则 ⇒ 旧值，
+> 结论可能完全相反」。加告警规则后必须显式 reload 再验证。
+
+### RED-30（P3，**本轮新发现**）语音上限常量双份且不一致
+
+与 §二 RED-28 同源，此处单列是因为它属"冗余"而非"死代码"：
+`MAX_VOICE_SIZE`（50MB，生效）与 `MAX_VOICE_DATA_SIZE`（10MB，公共但零调用）**并存**。
+修法见 RED-28，两条一起改。
+
+### 9.2 语音域**不是**冗余的项（已核实，勿再排查）
+
+- `rtc/call.rs` + `call_session.rs`（自研 m.call.*）：有真实路由与 5 个调用点，
+  `set_answer`/`add_candidate` 各 1 个调用点但都是真实路径（`call.rs:179,212`）
+- `voice.rs` 的 9 个 pub 函数（`record_upload`、`get_*_stats` 等）：全部有 2–22 处调用
+- `MAX_VOICE_SIZE` / `ALLOWED_AUDIO_TYPES` / `VOICE_MULTIPART_OVERHEAD_BYTES`：均被真实使用
+- 语音相关指标名无重复定义（`"voice"` 17 处是同一名字的不同使用点）
 
 ---
 
 ## 十、后续方案
 
-### 10.1 批次状态
+### 10.1 建议处理顺序（全部可独立提交）
 
-| 批次 | 主题 | 状态 |
-|---|---|---|
-| W0 | P1 一致性收口（CODE-02/03） | ✅ `8b8505ff5` + `076309e7c`（事务化） |
-| W1 | P1 配额与事务（FUNC-06/03、PERF-02） | ✅ `cc364bd6f` |
-| W2 | P1 授权与信任根（SEC-01、CODE-05、TEST-01） | ✅ `85180061c` |
-| W3 | P1 结构决策（ARCH-01 Thread） | ✅ `3789583ef` |
-| W4 | P2 资源与性能（PERF-03…09/13/14、CODE-04/07） | ✅ 三层：`2358c0f5a` / `0d18fede0` / `3cf5c006a` |
-| W5 | P2 安全一致性（SEC-02…08） | ✅ `ca6980c51` |
-| W6 | P3 冗余与文档（RD-01…26） | ✅ 四批 + RD-14 接入 |
-| W7 | 门禁可达性（TEST-04）+ 三处文档失真（MAINT-05/CODE-09/FUNC-04） | ✅ 见提交 `01345e38f` |
-| W8 | 测试面（TEST-05/NEW-05/NEW-09/NEW-14）+ 能力台账（MAINT-04/FUNC-05/ARCH-03/CODE-01b/CODE-08）+ 文档漂移（DOC-04） | ✅ 逐条判据见附录 D |
-| W9 | 测试基建特性隔离（MAINT-01）+ `#[allow]` 计数纠偏（CODE-11 数字绑基线） | ✅ 本笔（MAINT-01 见附录 D；CODE-11 的"补理由"已由 W12 收口） |
-| W10 | P2 数据层保留期：`to_device_messages` 按龄清理（PERF-01） | ✅ 本笔（见附录 D） |
-| W11 | P2 文件规模：9 个内联测试模块外移，7 个 >2000 行生产文件全部 ≤1557（ARCH-05） | ✅ 本笔（见附录 D；连带登记 NEW-20） |
-| W12 | P3 `#[allow]` 无理由存量清零（CODE-11）：157 处 / 94 文件逐个补 `// reason:`，基线 157/94 → 0/0；顺带把 fmt 棘轮从 9 清到 0 | ✅ 本笔（见附录 D；含"空基线 = 失败"的自相矛盾修正） |
-| W13 | P2 文件行数棘轮（NEW-20）：按拍板走**整表 `--update` 一次性批准**，基线 220 → 222 条（67 条增长 + 2 个新增 >600 行文件全部入册），同时收紧 19 条已缩小的 ceiling | ✅ 本笔（见附录 D；闸门 `file_size: 825 files scanned, 222 over 600 (baseline 222) → OK`） |
-| W14 | P3 审计 §0.4「数字真值」失真：7 组数字按脚本/基线现算重写（含「84 列」与 43 + 42 的自相矛盾 → **85**、「clippy allow 无理由」160/96 → **0/0** 与 CODE-11 对齐、门禁 47 → **58**）；27 个内联锚点并入 `check_doc_metrics.py`（内联 12 → **39**） | ✅ 本笔（判据：改 §0.4 数字 ⇒ 红；改 `sleep_baseline` 的 `PROD` ⇒ 红；两条均为实测后还原） |
-| W15 | P0 注销数据清理漏 5 张表（`room_tags` / `event_receipts` / `event_receipts_stream` / `thread_read_receipts` / `presence`）：登记常量 `ACCOUNT_DEACTIVATION_PURGED_TABLES` + 三条守卫用例（表集合自检 / 逐表清空且不误删他人 / 幂等），`.sqlx` 1328 → **1333** | ✅ 本笔（见 `REMAINING_ISSUES_SWEEP_2026-10-17.md` §9.4；变异自证：注释 `presence` 删除 ⇒ 用例 2 红，还原后 3/3 绿） |
-| W16 | P1 守卫可信度（第八轮 P1-3 / P1-4）：sticky 补发抽出 `StickyCatchUpIo` 接缝 + **10 条**服务层用例；单写者判据从调用点静态声明改为**运行时行为门**（非所有者零 io 调用），`RoomServiceConfig` 注入 `worker`、`RoomService` 只存派生 `owns_events` | ✅ `67ffd19bc`（判据：变异自证 5 条，每次仅 1 条红；trait 基线 75 → 76、`file_size` 单条 956 → 962，理由见各自基线） |
-| W17 | P1 守卫行为维度的**两条残余**：① 静态扫描门禁 `check_event_writer_routes.py`（52 条事件写路由全部须有非 `-` 流声明）+ 例外清单 `event_writer_allowlist.txt`（18 条逐条带理由，双向校验陈旧条目），接入 `preflight.sh`；② 跨 destination 轮转公平性第 **11** 条用例（`FakeIo` 改游标表复刻 SQL 三语义，40 对两轮收敛） | ✅ 本笔（判据：插一次 `.create_event(` 不登记 ⇒ 红；塞一条陈旧例外 ⇒ 红；fake 去 `LIMIT` / 加 `.take(1)` / 过滤恒真 ⇒ 分别 40≠32、1≠32、32≠40；全部还原后 11/11 + 门禁绿） |
-| W18 | P1 状态决议（第八轮 P1-1）+ 无 Redis 启动门（P1-2）：① 当前状态读**默认 fail-closed**（`STATE_GROUP_REQUIRED` 常量删除，无 `state_groups` 记录即 `Err`），推导降级为独立入口 `derive_state_from_event_log` 只给播种与 `SYNAPSE_ALLOW_STATE_TS_FALLBACK` 用；② 补上被变异暴露的真实缺口 —— `run_post_create_side_effects` 维护本地状态写的记录 + 建房路径幂等 `seed_new_room`（否则记录冻结在建房时刻、`history_visibility` 改不动）；③ 回填脚本修三处失真（硬编码测试库 → `--database-url` / 假 hash → 与 Rust 逐字节一致 / 只绑锚事件）；④ P1-2 由并发笔 `a68a93a08` 落地：缺 Redis 的转发拓扑单列 `hard`，`fatal` 不看 `topology.strict` | ✅ `f3a91641a` + `a68a93a08`（判据：变异 4 条 —— 逃生开关恒真/恒假各红一次、删建房播种 ⇒ `api_history_visibility` 9/9 红、关维护块 ⇒ 5/9 红；还原后 services `room::` 353 绿、integration 37+16+4 绿；`file_size` 7 条增长按整表 `--update` 入册，计数仍 222） |
-| W19 | P1 守卫行为维度的**第三条残余**（第八轮 P1-3「后台写路径」）：账号注销 parting drain 循环（上游 `_user_parter_loop`，逐房写 `m.room.member` leave、无 HTTP 请求经过）加同款运行时归属门 —— 门在共享入口首行且在 `pending.next()` **之前**，非所有者返回 `Ok(0)` 且零 io 调用；`new()` 第 7 参数 `owns_events` 必填不默认；判据来自 `owns_events_dispatch`。行数：purge 半段拆到 `account_deactivation_service/purger.rs`（父模块 `pub use` 保持路径），主文件 1175 → **1063** | ✅ 本笔（判据：变异 2 条 —— 删入口门 ⇒ `a_non_owner_instance_does_not_part_or_dequeue` 红 `left: 1, right: 0`；门挪到 `part_each` 首行 ⇒ 同用例红且日志出现 `dequeue:@alice:example.com`；还原后 14/14 绿，`file_size` 自动下压、`cargo check --workspace` 绿） |
-| W20 | P3 文件行数棘轮**整表 `--update --allow-new`**（2026-10-31，用户拍板）：43 条已入册文件涨过各自 ceiling + 2 个新 offender（`synapse-cache/src/remote.rs` 602、`synapse-web/src/routes/widget.rs` 601）全部入册，基线 222 → **224** 条 | ✅ 本笔（闸门 `file_size: 842 files scanned, 224 over 600 (baseline 224)` / `OK: file sizes at baseline` → exit 0；契约链复跑 `ROUTE_CONTRACT.md is up to date`，无漂移） |
+| 序 | 编号 | 级别 | 一句话 | 前置 |
+|---|---|---|---|---|
+| 1 | **TEST-08** | P2 | 零引用守卫在 HEAD 红（4 项），先让它绿 | 无——这是**当前唯一让 `cargo test --test unit` 失败的原因** |
+| 2 | **RED-29** | P2 | 2 个 SFU 指标接进导出或连累加一起删 | 需确认是否要告警 |
+| 3 | **RED-28 / RED-30** | P3 | `MAX_VOICE_DATA_SIZE` 二选一（删或改用） | 需确认 50MB 是否为唯一口径 |
+| 4 | **CODE-06** | P2 | 只拆 `create_room_inner`(592) 与 `join_room_via_federation_with_reason`(451) | 无 |
+| 5 | ARCH-04 | P2 | `room_memberships` 归档 | **等外部条件**（无生产数据） |
+| 6 | PERF-11 | P3 | `required_state` 批量化 | **等测量指认**（>20% 再动） |
 
-### 10.2 下一批建议
+> 1–2 有直接后果（CI 红 / 运维盲区），建议本迭代内做。3–4 是认知债，可随触达顺手做。
+> 5–6 **不要主动排期**——它们卡在外部条件或测量证据上，硬做等于凭空猜测。
 
-W8 计划的三项（`TEST-05` → `NEW-05` → `FUNC-05`）已全部收口，清单里已无 P0/P1、也无待裁决项。
-剩下 4 条里能动的只有 2 条 P2 结构债，且都**卡在一个前提上**，不是排期问题：
-
-| 待办 | 前提 |
-|---|---|
-| ARCH-04（`room_memberships` 归档；分区已于 2026-12-06/07 完成） | 归档保留策略需要真实数据需求；本机无生产级数据 |
-| CODE-10（531 行静默忽略） | 只按"错误被吞有无用户可见后果"分类处理，且**不设配额** |
-
-其余（`PERF-11/12`、`MAINT-07`）都是随触达顺手做或等外部条件的登记项
-（`PERF-11` 的 timeline 腿已于 2026-11-29 按 seed 实测批量消除，剩 `required_state` 逐房）。
-PERF-01 已于 W10 收口（`to_device_messages` 按龄清理 + 零天关闭开关，判据与变异见附录 D）；
-ARCH-05 已于 W11 收口（生产段全部 ≤1557 行，行数棘轮 7 条逐条收紧，变异自证见附录 D）；
-CODE-11 已于 W12 收口（`#[allow]` 无理由存量 157 → 0，基线 0/0，变异自证见附录 D）；
-NEW-20 已于 W13 收口（按拍板整表 `--update` 一次性批准，基线 220 → 222 条，闸门转绿，见附录 D）。
-第八轮 P1-1 / P1-2 已于 W18 收口（状态决议默认 fail-closed + 建房播种/本地写维护记录；缺 Redis 的转发拓扑改为无条件 fatal）。
-**仍未动的只有"等外部条件"的两条**（ARCH-04 只剩归档、CODE-10 只按后果分类且不设配额），
-其余（`PERF-11/12`、`MAINT-07`）仍是登记项（`PERF-11` 已按实测消除 timeline 腿，剩 `required_state` 逐房）。
-
-### 10.3 明确不做（防止过度开发）
+### 10.2 明确不做（防止过度开发）
 
 | 不做 | 理由 |
 |---|---|
+| 合并三套语音/通话存储 | 表与语义都不同，合并是重写不是重构 |
+| 合并 `voice-extended` 与 `voip-tracking` | 职责不重叠（消息 vs 信令） |
 | 为 CODE-10 设总数下降配额 | 会诱导写 `unwrap()` 来"减少计数" |
-| 整份重生成 `INDEXES.md` | 会让"索引治理"退化成"索引清单" |
-| 拆分测试文件（3 个 >2000 行） | 收益（并行编译）远低于冲突成本 |
-| 下架 voice 三端点 / `_synapse/admin/v1/backups` | 只登记不下架（by-design） |
-| 强行合并 `sync` 与 `sliding_sync` | 那是重写而非重构 |
-| 用朴素判据做"文档路径必须存在" | 实测 30 个悬挂里有 28 个是相对路径/历史叙述，会假红（NEW-04） |
+| 整份重生成 `INDEXES.md` | 让"索引治理"退化成"索引清单" |
+| 拆分测试文件（2 个 >2000 行） | 收益远低于冲突成本 |
+| 拆掉全部 11 个 >300 行函数 | 其中 9 个是线性装配，拆开只是把参数表抄两遍 |
 
-### 10.4 验收口径（怎么算"这一轮收口了"）
-
-一条条目算完成，必须同时满足：
+### 10.3 验收口径（一条算"完成"的条件）
 
 1. **有提交**（不是"工作区改好了"）；
-2. **有能失败的证据**：新增/修改的用例在修复前红、修复后绿，或门禁在变异下红（**变异自证**）；
-3. **有回填**：本文件的对应条目移入附录 D（编号 + 一句话 + 提交号），且 `§0` 计数同步；
-4. **没引入新的三角债**：`check_doc_metrics.py` / `check_gate_reachability.py` / 全量 `--lib` 测试仍绿。
+2. **有能失败的证据**：修复前红、修复后绿，或门禁在变异下红（**变异自证**）；
+3. **有回填**：本文对应条目移入附录 D（编号 + 一句话 + 提交号），§0 计数同步；
+4. **没引入新的三角债**：`check_doc_metrics.py` / `check_gate_reachability.py` /
+   **`cargo nextest run --test unit --all-features`** / **`cargo nextest run --all-features --lib`** 仍绿。
+
+> ⚠️ 第 4 条的两个 target **都要跑**：TEST-08 只被 `--test unit` 命中，`--lib` 抓不到。
+> 上一版"全量绿"的误判正是只跑了 `--lib`。
+
+### 10.4 本地环境陷阱（本轮实踩，避免误判）
+
+| 陷阱 | 表现 | 规避 |
+|---|---|---|
+| **工作区并发改动** | `cargo check --test integration` 报 E0373 等编译错，但 HEAD 是好的 | 用 `git worktree add /tmp/x HEAD` 隔离；**不要在脏工作区判红** |
+| `cargo test -E` | `error: unexpected argument '-E'` | `-E` 是 **nextest** 语法，`cargo test` 不支持 |
+| `cargo nextest --profile ci` | 曾出现与默认 profile 不一致的编译失败 | 判红前用**默认 profile** 复跑一次 |
+| 单条集成测试 0.04s 完成 | 静默跳过仍报 ok | 显式设 `TEST_DATABASE_URL`；正常是秒级 |
+| `TEST_DB_TEMPLATE_SCHEMA` | 跑 unit 时继承 shell 变量导致异常 | `env -u TEST_DB_TEMPLATE_SCHEMA` |
 
 ---
 
-## 附录 A：已核实为"非缺陷"的项（避免重复排查）
+## 附录 A：本轮实测通过的门禁清单（节选 17 项；完整 72 个 `check_*` 由 `check_gate_reachability.py` 现算）
 
-| 项 | 结论 | 依据 |
-|---|---|---|
-| 220 张表的**主键** | 全部有 PK | 逐块解析基线 SQL：`CREATE TABLE` 220 个，无 PK 的 **0** 个 |
-| `ApiError` 是否外泄内部错误 | **不会**：`Internal` 一律替换成 "An internal error occurred" | `synapse-common/src/error.rs::message()` |
-| `not_implemented` 的 HTTP 状态 | 404 + `M_UNRECOGNIZED`（Matrix 无 501 的 errcode） | `error/code.rs::Unimplemented` → `M_UNRECOGNIZED`，`http_status()` = 404 |
-| `to_device` 的 `/sync` 读取 | **不是全量**：`get_messages_since` 带 `LIMIT` | `synapse-e2ee/src/to_device/storage.rs:365-390` |
-| voice 三端点的"恒失败" | **by-design**（MSC3245 规定语音处理在客户端） | `voice.rs` 的 handler 均返回 `not_implemented` 带 MSC 说明 |
-| `_matrix/media/r0` 匿名下载 | **by-design legacy 语义**，不是越权（见 SEC-12） | legacy 客户端兼容 |
-| `#[cfg(test)]` 里的 `unreachable!()` | 正当写法，**不该**被门禁收进来 | CODE-01 的门禁作用域刻意是 `--lib --bins` |
+```
+check_gate_reachability.py            72 个 check_* 全部可达，豁免 0
+check_clippy_allow_ratchet.py         173 处 / 0 无理由（基线 0）
+check_sleep_ratchet.py                95 站点，未增加
+check_file_size_ratchet.py            1375 文件 / 142 超 600 行（= 基线）
+check_duplicate_deps_ratchet.py       13 组（= 基线）
+check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
+check_duplication_ratchet.py          5.22%（= 基线）
+check_axum_path_syntax.py             OK
+check_route_auth.py                   1000 路由 / 91.9% 需凭证
+check_capability_ledger.py            C1–C4 全通过
+check_unsupported_endpoints.py        15 by-design 全部对应
+check_route_contract.sh               EXIT=0
+check_route_layering.sh               PASS
+check_migration_consistency.py        OK
+check_fmt_ratchet.sh                  current=0 baseline=0
+check_sqlx_dynamic_ratio.sh           OK
+e2e_honesty_tests (7)                 OK
+```
+
+**唯一红项**：`unreferenced_item_guard_tests::no_unreferenced_pub_items_beyond_baseline`
+→ 已登记为 **TEST-08**（§七）。
+
+---
 
 ## 附录 B：本次审查未覆盖
 
-1. **benchmark / 压测**：全轮未跑，PERF-* 全部是静态推断（除已由 `schema-health-check.yml` 的
-   `EXPLAIN` 断言覆盖的三条索引查询）。
-2. **端到端 E2EE 互操作**：`E2EE_INTEROP=1` 未在本轮跑。
-3. **`cargo tree -d` 的"处置进度"**：本版只重算了组数（32），未逐族复核 tracker 的处置建议。
-4. **真实数据量下的分区收益**（ARCH-04）：分区实现已落地（HASH 16 分区），但收益基准与归档策略仍需生产量级数据。
+1. **真实负载下的性能**：本机无生产级数据，PERF-11 等只能等 seed 实测。
+2. **联邦互通的端到端**：未对真实对端服务器跑联邦往返（需外部环境）。
+3. **SDK 侧覆盖**：`check_sdk_route_coverage.py` 依赖仓库外的 `matrix-js-sdk` 源码，
+   本次该目录存在且跑通（986 路径全在 ledger），但未做 SDK 版本回归。
+4. **unsafe 审计**：本轮未做（上一版已覆盖，且无新增 unsafe 站点）。
+
+---
 
 ## 附录 C：与历史清单的关系
 
-| 文档 | 关系 |
-|---|---|
-| `archive/COMPREHENSIVE_AUDIT_2026-10-22_closed-detail.md` | 本文件的前身，**含全部已关闭条目的完整正文**（2143 行）。要查"当时为什么这么判"进这里 |
-| `COMPREHENSIVE_AUDIT_2026-10-22.md`（本文件） | 唯一权威的**未解决**清单 |
-| `UNRESOLVED_ISSUES_SUMMARY.md` | 头部已标 `STATUS: HISTORICAL`，指向本文件 |
-| `docs/synapse-rust/ROUTE_CONTRACT.md` | 路由契约的唯一事实来源（本文件不重复它的计数） |
-| `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` | 依赖分裂的唯一权威口径（数字待按 NEW-03 更新） |
-| `docs/archive/audit/SHIT_MOUNTAIN_AUDIT_2026-10-23.md` | 另一视角（"下一次做正确改动的成本"），与本文件不互相替代 |
+- 上一版正文已归档；本版**只保留仍然开着的 8 条**，已处理项全部移入附录 D。
+- **代码里引用 < 2026-12-13 的编号**：去附录 D 查（那里有编号 + 一句话 + 关闭依据）。
+- **代码里引用 ≥ 2026-12-13 的编号（RED-28/29/30、TEST-08）**：就在本文正文。
 
 ## 附录 D：已关闭条目索引
 
 > 只留"编号 + 一句话 + 关闭依据"，正文在归档文件里。**代码注释里引用的编号从这里进。**
+>
+> ⚠️ 下表「关闭依据」里出现的 `§x.y`（如 `§0.5` / `§0.1.1` / `§10.7` / `§10.8` / `§9.7`）
+> 一律是**归档版（2026-10-22 ～ 2026-12-08）的章节号**，本文档没有这些章节，别在本文里找。
 
 | 编号 | 一句话 | 关闭依据 |
 |---|---|---|

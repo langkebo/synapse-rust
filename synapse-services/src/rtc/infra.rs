@@ -122,11 +122,6 @@ impl RtcInfraService {
         self.matrix_rtc.transports.iter().find(|t| t.effective_url() == url && t.can_issue_tokens())
     }
 
-    /// 是否应宣告 `org.matrix.msc4195.stable`（供 capability 探针复用同一口径）。
-    pub fn msc4195_stable_declared(&self) -> bool {
-        self.matrix_rtc.advertise_msc4195_stable
-    }
-
     /// See [`is_enabled`].
     ///
     /// ⚠️ 这是 **`voip`（ICE server）单独的**启用判定，**不是**「rtc/transports 是否有内容」。
@@ -134,11 +129,6 @@ impl RtcInfraService {
     /// 的部署拿到空列表）。
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled()
-    }
-
-    /// 是否有可宣告的 LiveKit transport（来自 `matrix_rtc`，与 `voip` 无关）。
-    pub fn has_livekit_transports(&self) -> bool {
-        self.matrix_rtc.is_enabled()
     }
 
     /// `matrix_rtc.transports` 的只读访问。

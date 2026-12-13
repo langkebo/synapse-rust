@@ -91,7 +91,11 @@ impl RtcMetrics {
 mod tests {
     use super::*;
 
+    // `test_turn_credentials_issued` 与 `test_concurrent_increments` 都读写同一个
+    // `TURN_CREDENTIALS_ISSUED` 并各自 `store(0)`：并行跑时后者的 1000 次累加会被前者清零。
+    // 用 `serial` 把两者串起来。
     #[test]
+    #[serial_test::serial]
     fn test_turn_credentials_issued() {
         // Reset to known state
         TURN_CREDENTIALS_ISSUED.store(0, Ordering::Relaxed);
@@ -147,6 +151,28 @@ mod tests {
     }
 
     #[test]
+    fn test_sfu_participants_removed() {
+        SFU_PARTICIPANTS_REMOVED.store(0, Ordering::Relaxed);
+
+        assert_eq!(RtcMetrics::sfu_participants_removed(), 0);
+
+        RtcMetrics::increment_sfu_participants_removed();
+        RtcMetrics::increment_sfu_participants_removed();
+        assert_eq!(RtcMetrics::sfu_participants_removed(), 2);
+    }
+
+    #[test]
+    fn test_sfu_removal_failures() {
+        SFU_REMOVAL_FAILURES.store(0, Ordering::Relaxed);
+
+        assert_eq!(RtcMetrics::sfu_removal_failures(), 0);
+
+        RtcMetrics::increment_sfu_removal_failures();
+        assert_eq!(RtcMetrics::sfu_removal_failures(), 1);
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn test_concurrent_increments() {
         // Test thread safety with concurrent increments
         TURN_CREDENTIALS_ISSUED.store(0, Ordering::Relaxed);
