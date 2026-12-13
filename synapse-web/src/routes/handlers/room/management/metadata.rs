@@ -129,13 +129,7 @@ pub(crate) async fn get_room_sync(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(params): MatrixQuery<RoomSyncQueryDto>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     if let Some(filter) = params.filter.as_deref() {
         if !filter.is_empty() {
@@ -199,14 +193,10 @@ pub(crate) async fn get_room_thread_by_id(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, thread_id)): MatrixPath<(RoomId, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
+    // `thread_id` 的格式校验仍排在房间门禁之前：非法 thread_id 在任何情况下
+    // 都是 400，不因房间不存在/无权限而变成 404/403（与迁移前一致）。
     crate::routes::validate_event_id(&thread_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let request = synapse_services::thread_service::GetThreadRequest {
         room_id: room_id.to_string(),
@@ -236,13 +226,7 @@ pub(crate) async fn get_room_turn_server(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let voip_service = &ctx.rtc_domain_service.infra;
 
@@ -271,12 +255,7 @@ pub(crate) async fn get_room_metadata(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let room = ctx
         .room_service
@@ -315,12 +294,7 @@ pub(crate) async fn get_room_vault_data(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let result = ctx
         .account_data_service
@@ -348,12 +322,7 @@ pub(crate) async fn set_room_vault_data(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     ctx.account_data_service.set_room_account_data(&auth_user.user_id, &room_id, "m.room.vault_data", &body).await?;
 
@@ -370,12 +339,7 @@ pub(crate) async fn get_room_rendered(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let room = ctx
         .room_service
@@ -420,12 +384,7 @@ pub(crate) async fn get_room_external_ids(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let aliases = ctx.room_service.state().get_room_aliases(&room_id).await?;
 
@@ -444,12 +403,7 @@ pub(crate) async fn get_room_service_types(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let room = ctx
         .room_service
@@ -479,11 +433,7 @@ pub(crate) async fn get_room_device(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, device_id)): MatrixPath<(String, DeviceId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     // D20：`device_id` 只在用户内唯一，所以这个「房间 + device_id」的旧接口
     // 可能命中多个账号的同名设备（如都叫 `WEB`）。逐个检查会员身份，返回
@@ -550,11 +500,7 @@ pub(crate) async fn get_room_spaces(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let rooms = if let Some(space) = ctx.space_service.get_space_by_room(&room_id).await? {
         let children = ctx.space_service.get_space_children(&space.space_id).await?;
@@ -606,12 +552,7 @@ pub(crate) async fn search_room_messages(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let search_term = body
         .get("search_term")
@@ -666,12 +607,7 @@ pub(crate) async fn get_retention_policy(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let policy = ctx.retention_service.resolve_effective_policy(&room_id).await?;
 
@@ -713,12 +649,7 @@ pub(crate) async fn set_retention_policy(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<RoomRetentionPolicyRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
     ctx.room_auth
         .verify_room_admin(&room_id, &auth_user.user_id)
         .await
