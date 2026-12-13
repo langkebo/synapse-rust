@@ -140,11 +140,24 @@ def main() -> int:
         return 0
 
     baseline = read_baseline()
-    if baseline is not None and len(violations) <= baseline:
-        print(f"OK 未解析引用 {len(violations)} ≤ 基线 {baseline}（只许下降）")
-        return 0
+    if baseline is None:
+        print(
+            f"FAIL 缺少基线 {BASELINE.relative_to(ROOT)}（跑 --update 建立）",
+            file=sys.stderr,
+        )
+        return 1
 
-    if violations:
+    if len(violations) < baseline:
+        # 单向棘轮不是棘轮：留着 84 个空位，真实漂移会先填满空位而门禁照样绿。
+        # 改善必须当场收紧，否则"只许下降"只是句口号。
+        print(
+            f"FAIL 未解析引用 {len(violations)} < 基线 {baseline}：改善未收紧。\n"
+            f"  跑 `python3 scripts/ci/check_script_refs.py --update` 把基线降到 {len(violations)}。",
+            file=sys.stderr,
+        )
+        return 1
+
+    if len(violations) > baseline:
         print(f"\n{len(violations)} 处解析不到（基线 {baseline}）：")
         for item in violations:
             print(f"  {item}")
@@ -154,7 +167,7 @@ def main() -> int:
             "③ 若引用本身是「反例/示例」而不是真实调用，登记到 scripts/ci/script_ref_exceptions。"
         )
         return 1
-    print("结论：OK —— 活文档里的每一处 `scripts/...` 引用都能解析到真实文件")
+    print(f"OK 未解析引用 {len(violations)} = 基线（只许下降，改善后随即收紧）")
     return 0
 
 

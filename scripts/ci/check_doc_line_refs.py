@@ -126,12 +126,20 @@ def main() -> int:
     if baseline is None:
         print("!! 缺少基线（跑 --update 建立）")
         return 1
+    if len(drift) < baseline:
+        # 单向棘轮留着空位，真实漂移会先填空位而门禁照样绿 —— 改善必须当场收紧。
+        print(
+            f"FAIL 漂移引用 {len(drift)} < 基线 {baseline}：改善未收紧。\n"
+            f"  跑 `python3 scripts/ci/check_doc_line_refs.py --update` 把基线降到 {len(drift)}。",
+            file=sys.stderr,
+        )
+        return 1
     if len(drift) > baseline:
         for item in drift:
             print("  " + item)
         print(f"FAIL 漂移引用 {len(drift)} > 基线 {baseline}")
         return 1
-    print(f"OK 漂移引用 {len(drift)} ≤ 基线 {baseline}")
+    print(f"OK 漂移引用 {len(drift)} = 基线（只许下降，改善后随即收紧）")
     return 0
 
 
