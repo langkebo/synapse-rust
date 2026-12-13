@@ -13,8 +13,12 @@ use serde_json::json;
 use synapse_common::ApiError;
 use tokio_util::io::ReaderStream;
 
+mod access;
 mod remote;
+mod serve;
 mod signature;
+use access::{check_media_access, MediaAccess};
+use serve::{legacy_download_response, serve_download, DownloadAuth, DownloadRequest};
 pub(crate) use signature::{verify_optional_media_signature, SignedMediaQuery};
 
 /// Query parameters for thumbnail requests.
@@ -300,25 +304,6 @@ pub(crate) async fn thumbnail_response_common(
     fetch_remote_thumbnail_via_federation(ctx, server_name, media_id, width, height, method, animated).await
 }
 
-/// SEC-06 / MSC3916：房间内媒体要求访问者是引用房间的成员。
-///
-/// 带有效签名的 URL（`?signature=&expires=`）由签发方保证了访问者资格，直接放行；
-/// 其余请求交给 [`MediaDomainService::ensure_media_room_membership`]，其中
-/// 「非房间媒体」仍然匿名可读，保持 Matrix legacy 语义。
-async fn ensure_room_media_access(
-    ctx: &MediaContext,
-    user_id: Option<&str>,
-    is_admin: bool,
-    server_name: &str,
-    media_id: &str,
-    signature_authorized: bool,
-) -> Result<(), ApiError> {
-    if signature_authorized {
-        return Ok(());
-    }
-    ctx.media_domain_service.ensure_media_room_membership(user_id, is_admin, server_name, media_id).await
-}
-
 // ---------------------------------------------------------------------------
 // Download handlers (S3: streaming — no full buffering into Vec<u8>)
 // ---------------------------------------------------------------------------
@@ -331,20 +316,13 @@ pub(crate) async fn download_media(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
-    verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(
-        &ctx,
-        auth_user.user_id.as_deref(),
-        auth_user.is_admin,
+    let request = DownloadRequest::new(
         &server_name,
         &media_id,
-        query.signature.is_some(),
-    )
-    .await?;
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+        &method,
+        DownloadAuth::Optional { auth_user: &auth_user, query: &query },
+    );
+    serve_download(&ctx, request).await
 }
 
 /// See [`download_media_with_filename`].
@@ -355,20 +333,14 @@ pub(crate) async fn download_media_with_filename(
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
-    verify_optional_media_signature(&ctx, &server_name, &media_id, &query)?;
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(
-        &ctx,
-        auth_user.user_id.as_deref(),
-        auth_user.is_admin,
+    let request = DownloadRequest::new(
         &server_name,
         &media_id,
-        query.signature.is_some(),
+        &method,
+        DownloadAuth::Optional { auth_user: &auth_user, query: &query },
     )
-    .await?;
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+    .with_filename(Some(&filename));
+    serve_download(&ctx, request).await
 }
 
 /// Signed media download — verifies HMAC signature before serving.
@@ -378,19 +350,8 @@ pub(crate) async fn download_media_signed(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
-    let signature =
-        query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
-
-    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, query.expiry_secs()) {
-        return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
-    }
-
-    // Check quarantine status — signed URLs prove ownership, not admin privilege
-    ctx.media_domain_service.ensure_media_not_quarantined(false, &server_name, &media_id).await?;
-
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+    let request = DownloadRequest::new(&server_name, &media_id, &method, DownloadAuth::Signed { query: &query });
+    serve_download(&ctx, request).await
 }
 
 /// Signed media download with filename.
@@ -400,19 +361,9 @@ pub(crate) async fn download_media_signed_with_filename(
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Result<Response, ApiError> {
-    let signature =
-        query.signature.as_deref().ok_or_else(|| ApiError::missing_token("Missing signature parameter".to_string()))?;
-
-    if !ctx.media_domain_service.verify_media_download_url(&server_name, &media_id, signature, query.expiry_secs()) {
-        return Err(ApiError::unknown_token("Invalid or expired media signature".to_string()));
-    }
-
-    // Check quarantine status — signed URLs prove ownership, not admin privilege
-    ctx.media_domain_service.ensure_media_not_quarantined(false, &server_name, &media_id).await?;
-
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+    let request = DownloadRequest::new(&server_name, &media_id, &method, DownloadAuth::Signed { query: &query })
+        .with_filename(Some(&filename));
+    serve_download(&ctx, request).await
 }
 
 /// See [`download_media_authenticated`].
@@ -422,19 +373,9 @@ pub(crate) async fn download_media_authenticated(
     auth_user: AuthenticatedUser,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(
-        &ctx,
-        Some(auth_user.user_id.as_str()),
-        auth_user.is_admin,
-        &server_name,
-        &media_id,
-        false,
-    )
-    .await?;
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+    let request =
+        DownloadRequest::new(&server_name, &media_id, &method, DownloadAuth::Required { auth_user: &auth_user });
+    serve_download(&ctx, request).await
 }
 
 /// See [`download_media_authenticated_with_filename`].
@@ -444,19 +385,10 @@ pub(crate) async fn download_media_authenticated_with_filename(
     auth_user: AuthenticatedUser,
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
 ) -> Result<Response, ApiError> {
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(
-        &ctx,
-        Some(auth_user.user_id.as_str()),
-        auth_user.is_admin,
-        &server_name,
-        &media_id,
-        false,
-    )
-    .await?;
-    let (status, headers, body) =
-        download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await?;
-    Ok((status, headers, body).into_response())
+    let request =
+        DownloadRequest::new(&server_name, &media_id, &method, DownloadAuth::Required { auth_user: &auth_user })
+            .with_filename(Some(&filename));
+    serve_download(&ctx, request).await
 }
 
 /// See [`download_media_v1`].
@@ -467,36 +399,13 @@ pub(crate) async fn download_media_v1(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Response {
-    if let Err(error) = verify_optional_media_signature(&ctx, &server_name, &media_id, &query) {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    if let Err(error) =
-        ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await
-    {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    if let Err(error) = ensure_room_media_access(
-        &ctx,
-        auth_user.user_id.as_deref(),
-        auth_user.is_admin,
+    let request = DownloadRequest::new(
         &server_name,
         &media_id,
-        query.signature.is_some(),
-    )
-    .await
-    {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    match download_media_stream_common(&ctx, &server_name, &media_id, None, method == Method::HEAD).await {
-        Ok((status, headers, body)) => (status, headers, body).into_response(),
-        Err(error) => {
-            let (status, headers, body) = media_error_response(&error);
-            (status, headers, body).into_response()
-        }
-    }
+        &method,
+        DownloadAuth::Optional { auth_user: &auth_user, query: &query },
+    );
+    legacy_download_response(serve_download(&ctx, request).await)
 }
 
 /// See [`download_media_v1_with_filename`].
@@ -507,36 +416,14 @@ pub(crate) async fn download_media_v1_with_filename(
     MatrixPath((server_name, media_id, filename)): MatrixPath<(ServerName, MediaId, String)>,
     MatrixQuery(query): MatrixQuery<SignedMediaQuery>,
 ) -> Response {
-    if let Err(error) = verify_optional_media_signature(&ctx, &server_name, &media_id, &query) {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    if let Err(error) =
-        ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await
-    {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    if let Err(error) = ensure_room_media_access(
-        &ctx,
-        auth_user.user_id.as_deref(),
-        auth_user.is_admin,
+    let request = DownloadRequest::new(
         &server_name,
         &media_id,
-        query.signature.is_some(),
+        &method,
+        DownloadAuth::Optional { auth_user: &auth_user, query: &query },
     )
-    .await
-    {
-        let (status, headers, body) = media_error_response(&error);
-        return (status, headers, body).into_response();
-    }
-    match download_media_stream_common(&ctx, &server_name, &media_id, Some(&filename), method == Method::HEAD).await {
-        Ok((status, headers, body)) => (status, headers, body).into_response(),
-        Err(error) => {
-            let (status, headers, body) = media_error_response(&error);
-            (status, headers, body).into_response()
-        }
-    }
+    .with_filename(Some(&filename));
+    legacy_download_response(serve_download(&ctx, request).await)
 }
 
 // ---------------------------------------------------------------------------
@@ -550,9 +437,13 @@ pub(crate) async fn get_thumbnail(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<ThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(&ctx, auth_user.user_id.as_deref(), auth_user.is_admin, &server_name, &media_id, false)
-        .await?;
+    check_media_access(
+        &ctx,
+        &server_name,
+        &media_id,
+        MediaAccess::Token { user_id: auth_user.user_id.as_deref(), is_admin: auth_user.is_admin },
+    )
+    .await?;
     let response = thumbnail_response_common(&ctx, &server_name, &media_id, &query).await?;
     let headers = media_response_headers(&response.headers);
     Ok((StatusCode::OK, headers, response.content))
@@ -565,14 +456,11 @@ pub(crate) async fn get_thumbnail_authenticated(
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<ThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    ctx.media_domain_service.ensure_media_not_quarantined(auth_user.is_admin, &server_name, &media_id).await?;
-    ensure_room_media_access(
+    check_media_access(
         &ctx,
-        Some(auth_user.user_id.as_str()),
-        auth_user.is_admin,
         &server_name,
         &media_id,
-        false,
+        MediaAccess::Token { user_id: Some(auth_user.user_id.as_str()), is_admin: auth_user.is_admin },
     )
     .await?;
     let response = thumbnail_response_common(&ctx, &server_name, &media_id, &query).await?;

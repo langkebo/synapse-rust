@@ -82,9 +82,9 @@
 850 synapse-web/src/routes/dm.rs
 838 synapse-storage/src/token.rs
 837 synapse-storage/src/saml/db_tests.rs
-837 synapse-web/src/routes/handlers/room/members.rs
 835 synapse-storage/src/push_notification.rs
 835 synapse-web/src/routes/federation/membership/invite.rs
+824 synapse-web/src/routes/handlers/room/members.rs
 822 synapse-services/src/sliding_sync_service/extensions.rs
 820 synapse-services/src/sync_service/response.rs
 816 synapse-storage/src/test_mocks/room.rs
@@ -115,7 +115,7 @@
 688 synapse-services/src/room/membership/actions.rs
 687 synapse-storage/src/migration_checks.rs
 686 synapse-services/src/relations_service.rs
-681 synapse-web/src/routes/handlers/room/management/metadata.rs
+680 synapse-web/src/routes/handlers/room/management/metadata.rs
 679 synapse-services/src/room/state_record.rs
 672 synapse-services/src/media/mod.rs
 656 synapse-storage/src/feature_flags.rs
