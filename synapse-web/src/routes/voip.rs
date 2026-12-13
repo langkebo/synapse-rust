@@ -10,8 +10,6 @@ use crate::routes::MatrixJson;
 use crate::routes::{ensure_room_member_ctx, validate_room_id};
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "voip-tracking")]
-use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 
 /// The `TurnServerResponse` struct.
@@ -191,51 +189,39 @@ async fn ensure_call_room_member(
 }
 
 /// Call invite event
+///
+/// `m.call.*` 挂在 `/send/{event_type}/{txn_id}` 上，幂等语义与普通消息一致：
+/// 同一个 `txn_id` 重发必须返回首轮写入的 `event_id`，不能重复落事件。
 #[cfg(feature = "voip-tracking")]
 #[axum::debug_handler]
 pub async fn call_invite(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath((room_id, _txn_id)): MatrixPath<(String, String)>,
+    MatrixPath((room_id, txn_id)): MatrixPath<(String, String)>,
     MatrixJson(content): MatrixJson<CallInviteEvent>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_call_room_member(&ctx, &auth_user, &room_id).await?;
 
-    let _session = ctx.rtc_domain_service.call.handle_invite(&room_id, &auth_user.user_id, content.clone()).await?;
+    // 先查 txn 标记：重放要在任何副作用之前短路，否则 `handle_invite` 会先报会话已存在。
+    let messaging = ctx.room_service.messaging();
+    if let Some(existing) = messaging.begin_txn(&auth_user.user_id, &room_id, &txn_id).await? {
+        return Ok(Json(serde_json::json!({ "event_id": existing })));
+    }
 
-    // The write entry owns event identity (decision §4.1): this value is only
-    // the placeholder it replaces for v3+ rooms, and the response must carry the
-    // ID of the row that was actually persisted.
-    let placeholder_event_id = format!("${}:{}", uuid::Uuid::new_v4(), ctx.server_name);
-    let now = current_timestamp_millis();
+    ctx.rtc_domain_service.call.handle_invite(&room_id, &auth_user.user_id, content.clone()).await?;
+
     let content_value = serde_json::to_value(content).unwrap_or_default();
+    // 写事件与登记 txn 标记在同一事务里，并发重试也只会落一条事件（输家取回赢家的 event_id）。
+    let stored =
+        messaging.send_message_with_txn(&room_id, &auth_user.user_id, "m.call.invite", &content_value, &txn_id).await?;
 
-    // create_event with tx=None already dispatches to appservices internally,
-    // so we don't need a separate dispatch_appservice_event call here.
-    let stored = ctx
-        .room_service
-        .messaging()
-        .create_event(
-            synapse_services::event::CreateEventParams {
-                event_id: placeholder_event_id,
-                room_id: room_id.clone(),
-                user_id: auth_user.user_id.clone(),
-                event_type: "m.call.invite".to_string(),
-                content: content_value.clone(),
-                state_key: None,
-                origin_server_ts: now,
-                redacts: None,
-            },
-            None,
-        )
-        .await?;
-
-    Ok(Json(serde_json::json!({
-        "event_id": stored.event_id
-    })))
+    Ok(Json(stored))
 }
 
 /// Call candidates event
+///
+/// 不登记 txn 标记：本端点只写 `call_candidates`、不写房间事件，没有可以挂
+/// dedup 的 `event_id`。重放安全由 `handle_candidates` 的候选去重保证。
 #[cfg(feature = "voip-tracking")]
 #[axum::debug_handler]
 pub async fn call_candidates(
@@ -252,51 +238,36 @@ pub async fn call_candidates(
 }
 
 /// Call answer event
+///
+/// 与 `call_invite` 相同：`txn_id` 重发返回首轮的 `event_id`。
 #[cfg(feature = "voip-tracking")]
 #[axum::debug_handler]
 pub async fn call_answer(
     State(ctx): State<RoomContext>,
     auth_user: AuthenticatedUser,
-    MatrixPath((room_id, _txn_id)): MatrixPath<(String, String)>,
+    MatrixPath((room_id, txn_id)): MatrixPath<(String, String)>,
     MatrixJson(content): MatrixJson<CallAnswerEvent>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_call_room_member(&ctx, &auth_user, &room_id).await?;
 
-    let _session = ctx.rtc_domain_service.call.handle_answer(&room_id, &auth_user.user_id, content.clone()).await?;
+    let messaging = ctx.room_service.messaging();
+    if let Some(existing) = messaging.begin_txn(&auth_user.user_id, &room_id, &txn_id).await? {
+        return Ok(Json(serde_json::json!({ "event_id": existing })));
+    }
 
-    // See `call_invite`: the placeholder is replaced by the write entry for v3+
-    // rooms, so the response must carry the persisted row's ID (and a write
-    // failure must surface instead of being swallowed).
-    let placeholder_event_id = format!("${}:{}", uuid::Uuid::new_v4(), ctx.server_name);
-    let now = current_timestamp_millis();
+    ctx.rtc_domain_service.call.handle_answer(&room_id, &auth_user.user_id, content.clone()).await?;
+
     let content_value = serde_json::to_value(content).unwrap_or_default();
+    let stored =
+        messaging.send_message_with_txn(&room_id, &auth_user.user_id, "m.call.answer", &content_value, &txn_id).await?;
 
-    // create_event with tx=None already dispatches to appservices internally,
-    // so we don't need a separate dispatch_appservice_event call here.
-    let stored = ctx
-        .room_service
-        .messaging()
-        .create_event(
-            synapse_services::event::CreateEventParams {
-                event_id: placeholder_event_id,
-                room_id: room_id.clone(),
-                user_id: auth_user.user_id.clone(),
-                event_type: "m.call.answer".to_string(),
-                content: content_value.clone(),
-                state_key: None,
-                origin_server_ts: now,
-                redacts: None,
-            },
-            None,
-        )
-        .await?;
-
-    Ok(Json(serde_json::json!({
-        "event_id": stored.event_id
-    })))
+    Ok(Json(stored))
 }
 
 /// Call hangup event
+///
+/// 不登记 txn 标记（同 `call_candidates`）；`handle_hangup` 对已结束的会话是
+/// 空操作，因此重放不会重复计数或改状态。
 #[cfg(feature = "voip-tracking")]
 #[axum::debug_handler]
 pub async fn call_hangup(

@@ -182,6 +182,8 @@ mod sync_path_equivalence_tests;
 mod sync_service_tests_migrated;
 mod to_device_sync_tests_migrated;
 mod uia_service_tests_migrated;
+#[cfg(feature = "voip-tracking")]
+mod voip_call_idempotency_tests;
 
 // D-36 守卫 B：生产 INSERT 列覆盖 CATALOG 检查（迁移模板 schema）。
 mod insert_column_coverage_tests;

@@ -133,6 +133,11 @@ impl CallOrchestrationService {
         // 检查是否已存在会话
         if let Some(existing) = self.storage.get_session(&content.call_id, room_id).await? {
             if existing.state != "ended" {
+                // 同一呼叫者重发同一 call_id 是客户端重试：会话已经建好，直接沿用，
+                // 让路由层按 txn 去重的事件写入补上首轮可能失败的那条事件。
+                if existing.caller_id == sender_id {
+                    return Ok(existing);
+                }
                 return Err(RtcError::SessionAlreadyExists);
             }
         }
@@ -173,17 +178,24 @@ impl CallOrchestrationService {
             return Err(RtcError::NotAuthorized);
         }
 
+        // 同一发送者的相同 candidate 只存一次：客户端重试（即使换了 txn_id）
+        // 不应该把 ICE 列表翻倍。
+        let stored = self.storage.get_candidates(&content.call_id, room_id).await?;
+        let mut seen: Vec<serde_json::Value> = stored
+            .iter()
+            .filter(|candidate| candidate.sender_id == sender_id)
+            .map(|candidate| candidate.candidate.clone())
+            .collect();
+
         // 添加所有候选人
         for candidate in content.candidates {
-            self.storage
-                .add_candidate(
-                    &content.call_id,
-                    room_id,
-                    sender_id,
-                    serde_json::to_value(candidate)
-                        .map_err(|e| RtcError::Internal(format!("failed to serialize candidate: {e}")))?,
-                )
-                .await?;
+            let value = serde_json::to_value(candidate)
+                .map_err(|e| RtcError::Internal(format!("failed to serialize candidate: {e}")))?;
+            if seen.contains(&value) {
+                continue;
+            }
+            self.storage.add_candidate(&content.call_id, room_id, sender_id, value.clone()).await?;
+            seen.push(value);
         }
 
         Ok(())
@@ -235,6 +247,11 @@ impl CallOrchestrationService {
         // 验证发送者是呼叫的参与者
         if session.caller_id != sender_id && session.callee_id.as_deref() != Some(sender_id) {
             return Err(RtcError::NotAuthorized);
+        }
+
+        // 已经是终态：重放挂断是空操作（不重复计数、不改时间戳）。
+        if session.state == "ended" {
+            return Ok(());
         }
 
         // 结束会话
