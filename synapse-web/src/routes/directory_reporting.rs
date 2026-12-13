@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 
+mod aliases;
+pub(crate) use aliases::{delete_room_alias, get_room_aliases, set_room_alias};
+
 /// BUS-09: 事件举报的固定服务端风险分。
 ///
 /// 与旧实现的默认值保持一致（`-100`），但不再接受客户端覆盖 —— 分值必须由
@@ -498,73 +501,6 @@ pub(crate) async fn get_scanner_info(
         "status": "not_configured",
         "message": "Content scanner is not enabled on this server"
     })))
-}
-
-/// See [`get_room_aliases`].
-pub(crate) async fn get_room_aliases(
-    State(ctx): State<AdminContext>,
-    auth_user: AuthenticatedUser,
-    MatrixPath(room_id): MatrixPath<RoomId>,
-) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_admin(&ctx, &auth_user, &room_id, "You must be a room member to view aliases").await?;
-
-    let aliases = ctx.room_service.state().get_room_aliases(&room_id).await?;
-    Ok(Json(json!({ "aliases": aliases })))
-}
-
-/// See [`set_room_alias`].
-pub(crate) async fn set_room_alias(
-    State(ctx): State<AdminContext>,
-    headers: HeaderMap,
-    auth_user: AuthenticatedUser,
-    MatrixPath((room_id, room_alias)): MatrixPath<(RoomId, RoomAlias)>,
-) -> Result<Json<Value>, ApiError> {
-    let request_id = resolve_request_id(&headers);
-    validate_room_alias(&room_alias)?;
-
-    if room_alias.len() > 255 {
-        return Err(ApiError::bad_request("Alias too long (max 255 characters)".to_string()));
-    }
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_alias_write_allowed(&ctx, &auth_user, &room_id).await?;
-
-    ctx.room_service.state().set_room_alias(&room_id, &room_alias, &auth_user.user_id).await?;
-    ::tracing::info!(
-        request_id = %request_id,
-        room_id = %room_id,
-        room_alias = %room_alias,
-        user_id = %auth_user.user_id,
-        "Set room alias"
-    );
-    Ok(Json(json!({
-        "room_id": room_id,
-        "alias": room_alias,
-        "created_ts": current_timestamp_millis()
-    })))
-}
-
-/// See [`delete_room_alias`].
-pub(crate) async fn delete_room_alias(
-    State(ctx): State<AdminContext>,
-    headers: HeaderMap,
-    auth_user: AuthenticatedUser,
-    MatrixPath((room_id, _room_alias)): MatrixPath<(RoomId, RoomAlias)>,
-) -> Result<Json<Value>, ApiError> {
-    let request_id = resolve_request_id(&headers);
-    ensure_room_alias_write_allowed(&ctx, &auth_user, &room_id).await?;
-    ctx.room_service.state().remove_room_alias(&room_id).await?;
-    ::tracing::info!(request_id = %request_id, room_id = %room_id, user_id = %auth_user.user_id, "Deleted room alias by room id");
-    Ok(Json(json!({})))
 }
 
 /// See [`get_room_by_alias`].

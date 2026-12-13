@@ -353,3 +353,74 @@ async fn room_access_semantics_forget_rejected_with_pending_invite_off_room() {
             .expect("读取 membership 投影");
     assert_eq!(membership.as_deref(), Some("invite"), "forget 被拒绝后 pending invite 必须保留");
 }
+
+/// 别名删除的定位粒度：`DELETE /directory/room/{room_id}/alias/{alias}` 只删点名的那个。
+///
+/// 修复前 handler 解构了 `(room_id, _room_alias)`，随后按 `room_id` 批量删除，
+/// 同一房间的其它别名会被连带删掉；跨房间传入别人的别名也会命中。
+#[tokio::test]
+async fn room_alias_delete_only_removes_the_named_alias() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "alias-delete-scope").await;
+    let other_room_id = create_private_room(&app, &alice, "alias-delete-other").await;
+
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let keep = format!("#keep-{suffix}:localhost");
+    let drop_me = format!("#drop-{suffix}:localhost");
+    let foreign = format!("#foreign-{suffix}:localhost");
+
+    async fn put_alias(app: &axum::Router, token: &str, room_id: &str, alias: &str) {
+        let (status, body) = send(
+            app,
+            "PUT",
+            &format!("{CLIENT}/directory/room/{room_id}/alias/{}", urlencoding::encode(alias)),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "创建别名 {alias} 失败: {body}");
+    }
+
+    put_alias(&app, &alice.token, &room_id, &keep).await;
+    put_alias(&app, &alice.token, &room_id, &drop_me).await;
+    put_alias(&app, &alice.token, &other_room_id, &foreign).await;
+
+    // 用 room_id 的权限删另一个房间的别名：必须 404，且 foreign 仍然指向原房间。
+    let (status, body) = send(
+        &app,
+        "DELETE",
+        &format!("{CLIENT}/directory/room/{room_id}/alias/{}", urlencoding::encode(&foreign)),
+        Some(&alice.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "跨房间删除别名必须 404: {body}");
+
+    let (status, body) = send(
+        &app,
+        "DELETE",
+        &format!("{CLIENT}/directory/room/{room_id}/alias/{}", urlencoding::encode(&drop_me)),
+        Some(&alice.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "删除别名失败: {body}");
+
+    let (status, _) =
+        send(&app, "GET", &format!("{CLIENT}/directory/room/{}", urlencoding::encode(&drop_me)), None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "被删除的别名应 404");
+
+    // 关键断言：没被点名的 keep 不能被连带删除。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/directory/room/{}", urlencoding::encode(&keep)), None, None).await;
+    assert_eq!(status, StatusCode::OK, "未点名的同房别名被连带删除: {body}");
+    assert_eq!(body["room_id"], room_id.as_str());
+
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/directory/room/{}", urlencoding::encode(&foreign)), None, None).await;
+    assert_eq!(status, StatusCode::OK, "跨房间删除不应生效: {body}");
+    assert_eq!(body["room_id"], other_room_id.as_str());
+}
