@@ -28,7 +28,7 @@ ambiguous fn create_federation_router (2 defs)   # admin/federation.rs vs federa
 ambiguous fn create_media_router (2 defs)        # admin/media.rs vs media/mod.rs — both kept as roots
 ambiguous fn create_room_router (2 defs)         # admin/room/mod.rs vs room.rs — both kept as roots
 ambiguous fn create_router (2 defs)              # assembly.rs vs federation/membership/mod.rs — both kept as roots
-ambiguous fn new (3 defs)                        # `RouteLedger::new()` / `Router::new()` — constructors, never router builders
+ambiguous fn new (4 defs)                        # `RouteDefinition::new()` / `RouteLedger::new()` / `AppState::new()` / `DownloadRequest::new()` — constructors/builders, never router builders
 ambiguous fn from_ref (13 defs)                  # axum `FromRef` impls — request-state extraction, not routing
 
 # --- opaque chain methods ----------------------------------------------------

@@ -34,10 +34,10 @@ const EXPECTED_SCAN_ROOT_COUNT: usize = 9;
 /// matcher removes a known site and turns the guard red, instead of silently
 /// shrinking coverage to "found at least one file somewhere".
 const KNOWN_CREATE_SCHEMA_SITES: [&str; 6] = [
-    "synapse-common/src/test_isolation.rs",
+    "synapse-common/src/test_isolation/mod.rs",
     "synapse-storage/src/test_utils.rs",
     "synapse-services/src/test_utils.rs",
-    "synapse-test-utils/src/lib.rs",
+    "synapse-test-utils/src/template_clone.rs",
     "tests/unit/migration_search_path_tests.rs",
     "tests/unit/test_schema_housekeeping_tests.rs",
 ];
