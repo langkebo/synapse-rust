@@ -31,6 +31,8 @@
 #    必须回来重看这一列。
 #
 # 生成方式：先按真实路由表逐条填写，之后只手工维护。
+POST	/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave	-
+POST	/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token	-
 POST	/_matrix/client/unstable/io.element.msc4388/rendezvous	-
 DELETE	/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}	-
 PUT	/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}	-
@@ -50,6 +52,7 @@ POST	/_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delay_id}/send	
 PUT	/_matrix/client/unstable/org.matrix.msc4140/rooms/{room_id}/delayed_event/{event_type}/{txn_id}	-
 POST	/_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events	events
 DELETE	/_matrix/client/unstable/org.matrix.msc4354/rooms/{room_id}/sticky_events/{event_type}	events
+POST	/_matrix/client/unstable/org.matrix.msc4536/profile/query	-
 POST	/_matrix/client/unstable/org.matrix.simplified_msc3575/sync	-
 DELETE	/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}	-
 PUT	/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}	-
@@ -69,6 +72,8 @@ POST	/_matrix/client/v1/rendezvous/{session_id}/messages	-
 POST	/_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/replies	-
 POST	/_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/subscribe	-
 POST	/_matrix/client/v1/rooms/{room_id}/threads/{thread_id}/unsubscribe	-
+POST	/_matrix/client/v1/rtc/livekit/delegate_delayed_leave	-
+POST	/_matrix/client/v1/rtc/livekit/get_token	-
 POST	/_matrix/client/v1/sync	-
 POST	/_matrix/client/v3/account/3pid	-
 POST	/_matrix/client/v3/account/3pid/add	-
@@ -324,12 +329,14 @@ POST	/_matrix/vendor/v1/widgets/{widget_id}/sessions	-
 # `m.signing_key_update` EDU 还会写 `device_lists`。它按 `events` 归属执行，
 # 因此 `validate_worker_config` 要求 `events` 与 `device_lists` 指向同一实例
 # （`coupled_stream_conflicts`）。
+POST	/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token	-
 POST	/_matrix/federation/unstable/org.matrix.msc3720/account_status	-
 PUT	/_matrix/federation/v1/exchange_third_party_invite/{room_id}	-
 POST	/_matrix/federation/v1/get_missing_events/{room_id}	-
 PUT	/_matrix/federation/v1/invite/{room_id}/{event_id}	-
 POST	/_matrix/federation/v1/knock/{room_id}/{user_id}	events
 POST	/_matrix/federation/v1/publicRooms	-
+POST	/_matrix/federation/v1/rtc/livekit/get_token	-
 PUT	/_matrix/federation/v1/send/{txn_id}	events
 PUT	/_matrix/federation/v1/send_join/{room_id}/{event_id}	events
 PUT	/_matrix/federation/v1/send_leave/{room_id}/{event_id}	events

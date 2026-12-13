@@ -244,7 +244,9 @@ FN_TOKEN_RE = re.compile(
 FN_DECL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)"
 )
-TEST_PATH_RE = re.compile(r"(^|/)tests?/|_tests\.rs|test_isolation|test-utils|derived_route_table")
+TEST_PATH_RE = re.compile(
+    r"(^|/)tests?/|_tests\.rs|test_isolation|test-utils|derived_route_table"
+)
 
 # 审计 §0.1「生产静默忽略」的 grep 口径（逐行计数，等同 `grep -cE`）。
 SILENT_IGNORE_RE = re.compile(r"let _ =|if let Ok\(|unwrap_or_default\(\)")
@@ -306,7 +308,9 @@ def sleep_buckets() -> dict[str, int]:
 @functools.lru_cache(maxsize=1)
 def big_rs_files() -> tuple[int, int]:
     """>2000 行的 `.rs` 个数，以及其中生产文件（非测试/非生成）的个数。"""
-    over = [rel for rel, blob in index_blobs("*.rs").items() if blob.count(b"\n") > 2000]
+    over = [
+        rel for rel, blob in index_blobs("*.rs").items() if blob.count(b"\n") > 2000
+    ]
     return len(over), sum(1 for rel in over if not TEST_PATH_RE.search(rel))
 
 
@@ -439,12 +443,16 @@ def split_dep_groups() -> int:
     `check_duplicate_deps_ratchet.py` 只在"当前值 == 基线"时绿 —— 基线文件就是本
     车道能读到的那份真值。`--update` 收紧基线会同时顶红这里（正是目的）。
     """
-    return _gate("duplicate_deps", "scripts/ci/check_duplicate_deps_ratchet.py").read_baseline()
+    return _gate(
+        "duplicate_deps", "scripts/ci/check_duplicate_deps_ratchet.py"
+    ).read_baseline()
 
 
 def duplication_percentage() -> float:
     """jscpd 重复率（%）。同理不跑 jscpd（分钟级 + 需要 npx），读棘轮基线。"""
-    value = _gate("duplication", "scripts/ci/check_duplication_ratchet.py").read_baseline()
+    value = _gate(
+        "duplication", "scripts/ci/check_duplication_ratchet.py"
+    ).read_baseline()
     if value is None:
         raise SystemExit("FAIL 缺少 scripts/ci/duplication_baseline")
     return float(value)
@@ -651,69 +659,359 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
     # 这张表以前是手抄的，2026-12 实测已经漂移：代码规模 1725/571083、测试文件
     # 416/328/137/180、clippy 1381 文件、门禁脚本 72、重复率 5.22% —— 而所有门禁
     # 全绿。现在每一格都必须等于 `METRICS` 的现算值，改数字等于改门禁。
-    (AUDIT_DOC, "RS_FILES", r"\| `\.rs` 文件 / 行数 \| \*\*(?P<v>[\d,]+)\*\* /", "§0.1 代码规模：.rs 文件数"),
-    (AUDIT_DOC, "RS_LINES", r"`\.rs` 文件 / 行数 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*", "§0.1 代码规模：.rs 行数"),
-    (AUDIT_DOC, "TEST_FILES_TESTS_DIR", r"\| 测试文件 \| \*\*(?P<v>[\d,]+)\*\*（", "§0.1 测试文件：受管文件总数"),
-    (AUDIT_DOC, "TEST_FILES_TESTS_DIR_RS", r"测试文件 \| \*\*[\d,]+\*\*（`\.rs` \*\*(?P<v>[\d,]+)\*\*", "§0.1 测试文件：其中 .rs 数"),
+    (
+        AUDIT_DOC,
+        "RS_FILES",
+        r"\| `\.rs` 文件 / 行数 \| \*\*(?P<v>[\d,]+)\*\* /",
+        "§0.1 代码规模：.rs 文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "RS_LINES",
+        r"`\.rs` 文件 / 行数 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 代码规模：.rs 行数",
+    ),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_TESTS_DIR",
+        r"\| 测试文件 \| \*\*(?P<v>[\d,]+)\*\*（",
+        "§0.1 测试文件：受管文件总数",
+    ),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_TESTS_DIR_RS",
+        r"测试文件 \| \*\*[\d,]+\*\*（`\.rs` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 测试文件：其中 .rs 数",
+    ),
     (AUDIT_DOC, "TEST_FILES_UNIT", r"；unit \*\*(?P<v>\d+)\*\*", "§0.1 测试分层：unit"),
-    (AUDIT_DOC, "TEST_FILES_INTEGRATION", r"integration \*\*(?P<v>\d+)\*\* / e2e", "§0.1 测试分层：integration"),
-    (AUDIT_DOC, "TEST_FILES_E2E", r"e2e \*\*(?P<v>\d+)\*\* / perf", "§0.1 测试分层：e2e"),
-    (AUDIT_DOC, "TEST_FILES_PERFORMANCE", r"perf \*\*(?P<v>\d+)\*\*）", "§0.1 测试分层：perf"),
-    (AUDIT_DOC, "LIVE_ROUTES", r"活路由 / 派生表行 \| \*\*(?P<v>[\d,]+)\*\*", "§0.1 活路由条数"),
-    (AUDIT_DOC, "DERIVED_TABLE_ROWS", r"派生表行 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*", "§0.1 派生表行数"),
-    (AUDIT_DOC, "CLIPPY_ALLOW_SITES", r"clippy allow \| \*\*(?P<v>\d+) 处", "§0.1 clippy allow 处数"),
-    (AUDIT_DOC, "CLIPPY_ALLOW_FILES", r"clippy allow \| \*\*\d+ 处 / (?P<v>\d+) 文件", "§0.1 clippy allow 参与文件数"),
-    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_SITES", r"无理由 (?P<v>\d+) / \d+\*\*（棘轮基线）", "§0.1 clippy 无理由处数"),
-    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_FILES", r"无理由 \d+ / (?P<v>\d+)\*\*（棘轮基线）", "§0.1 clippy 无理由文件数"),
-    (AUDIT_DOC, "SLEEP_SITES", r"`tokio::time::sleep` \| \*\*(?P<v>\d+)\*\* 站点", "§0.1 sleep 站点总数"),
-    (AUDIT_DOC, "SLEEP_PROD", r"PROD \*\*(?P<v>\d+)\*\* / TEST_INLINE", "§0.1 sleep：PROD"),
-    (AUDIT_DOC, "SLEEP_TEST_INLINE", r"TEST_INLINE \*\*(?P<v>\d+)\*\* / TEST_FILE", "§0.1 sleep：TEST_INLINE"),
-    (AUDIT_DOC, "SLEEP_TEST_FILE", r"TEST_FILE \*\*(?P<v>\d+)\*\*）", "§0.1 sleep：TEST_FILE"),
-    (AUDIT_DOC, "BIG_RS_FILES", r"`>2000` 行 `\.rs` \| \*\*(?P<v>\d+)\*\*（", "§0.1 >2000 行文件数"),
-    (AUDIT_DOC, "BIG_PROD_RS_FILES", r"；\*\*生产 (?P<v>\d+)\*\* \|", "§0.1 >2000 行里的生产文件数"),
-    (AUDIT_DOC, "LONG_PROD_FUNCTIONS", r"`>300` 行生产函数 \| \*\*(?P<v>\d+)\*\*（最大", "§0.1 >300 行生产函数个数"),
-    (AUDIT_DOC, "MAX_PROD_FUNCTION_LINES", r"最大 `sync_inner` (?P<v>\d+) 行", "§0.1 最长生产函数行数"),
-    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"\| 依赖分裂 \| \*\*(?P<v>\d+) 组\*\*", "§0.1 依赖分裂组数"),
-    (AUDIT_DOC, "GATE_SCRIPTS", r"`check_\*` 门禁脚本 \| \*\*(?P<v>\d+) 个", "§0.1 门禁脚本数"),
-    (AUDIT_DOC, "GATE_SCRIPTS", r"全部 (?P<v>\d+) 个 `check_\*` 门禁脚本绿", "开头摘要：门禁脚本数"),
-    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"基线 SQL `updated_ts` \| \*\*(?P<v>\d+) 列\*\*", "§0.1 updated_ts 列数"),
-    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"`NOT NULL` \*\*(?P<v>\d+)\*\* / 可空", "§0.1 updated_ts NOT NULL 列数"),
-    (AUDIT_DOC, "UPDATED_TS_NULLABLE", r"可空 \*\*(?P<v>\d+)\*\*（可空列已清零）", "§0.1 updated_ts 可空列数"),
-    (AUDIT_DOC, "SILENT_IGNORE_LINES", r"全仓 \*\*(?P<v>[\d,]+) 行命中", "§0.1 静默忽略命中行数"),
-    (AUDIT_DOC, "SILENT_IGNORE_FILES", r"/ (?P<v>[\d,]+) 个文件有命中", "§0.1 静默忽略有命中文件数"),
-    (AUDIT_DOC, "SILENT_IGNORE_SCANNED_FILES", r"/ (?P<v>[\d,]+) 个文件参与统计", "§0.1 静默忽略参与统计文件数"),
-    (AUDIT_DOC, "AUTH_ROUTES", r"\| 鉴权覆盖 \| \*\*(?P<v>[\d,]+)\*\* 路由", "§0.1 鉴权覆盖：路由总数"),
-    (AUDIT_DOC, "AUTH_EXTRACTOR_ROUTES", r"：\*\*(?P<v>[\d,]+)\*\* 带提取器", "§0.1 鉴权覆盖：带提取器"),
-    (AUDIT_DOC, "AUTH_DECLARED_ROUTES", r"/ \*\*(?P<v>[\d,]+)\*\* 登记", "§0.1 鉴权覆盖：登记条数"),
-    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"需凭证 \*\*(?P<v>\d+\.\d+)%\*\*", "§0.1 鉴权覆盖：需凭证比例"),
-    (AUDIT_DOC, "AUTH_PUBLIC_ROUTES", r"真正公开 \*\*(?P<v>\d+)（", "§0.1 鉴权覆盖：真正公开条数"),
-    (AUDIT_DOC, "AUTH_PUBLIC_PCT", r"（(?P<v>\d+\.\d+)%）", "§0.1 鉴权覆盖：真正公开比例"),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_INTEGRATION",
+        r"integration \*\*(?P<v>\d+)\*\* / e2e",
+        "§0.1 测试分层：integration",
+    ),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_E2E",
+        r"e2e \*\*(?P<v>\d+)\*\* / perf",
+        "§0.1 测试分层：e2e",
+    ),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_PERFORMANCE",
+        r"perf \*\*(?P<v>\d+)\*\*）",
+        "§0.1 测试分层：perf",
+    ),
+    (
+        AUDIT_DOC,
+        "LIVE_ROUTES",
+        r"活路由 / 派生表行 \| \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 活路由条数",
+    ),
+    (
+        AUDIT_DOC,
+        "DERIVED_TABLE_ROWS",
+        r"派生表行 \| \*\*[\d,]+\*\* / \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 派生表行数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_ALLOW_SITES",
+        r"clippy allow \| \*\*(?P<v>\d+) 处",
+        "§0.1 clippy allow 处数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_ALLOW_FILES",
+        r"clippy allow \| \*\*\d+ 处 / (?P<v>\d+) 文件",
+        "§0.1 clippy allow 参与文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_UNJUSTIFIED_SITES",
+        r"无理由 (?P<v>\d+) / \d+\*\*（棘轮基线）",
+        "§0.1 clippy 无理由处数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_UNJUSTIFIED_FILES",
+        r"无理由 \d+ / (?P<v>\d+)\*\*（棘轮基线）",
+        "§0.1 clippy 无理由文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "SLEEP_SITES",
+        r"`tokio::time::sleep` \| \*\*(?P<v>\d+)\*\* 站点",
+        "§0.1 sleep 站点总数",
+    ),
+    (
+        AUDIT_DOC,
+        "SLEEP_PROD",
+        r"PROD \*\*(?P<v>\d+)\*\* / TEST_INLINE",
+        "§0.1 sleep：PROD",
+    ),
+    (
+        AUDIT_DOC,
+        "SLEEP_TEST_INLINE",
+        r"TEST_INLINE \*\*(?P<v>\d+)\*\* / TEST_FILE",
+        "§0.1 sleep：TEST_INLINE",
+    ),
+    (
+        AUDIT_DOC,
+        "SLEEP_TEST_FILE",
+        r"TEST_FILE \*\*(?P<v>\d+)\*\*）",
+        "§0.1 sleep：TEST_FILE",
+    ),
+    (
+        AUDIT_DOC,
+        "BIG_RS_FILES",
+        r"`>2000` 行 `\.rs` \| \*\*(?P<v>\d+)\*\*（",
+        "§0.1 >2000 行文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "BIG_PROD_RS_FILES",
+        r"；\*\*生产 (?P<v>\d+)\*\* \|",
+        "§0.1 >2000 行里的生产文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "LONG_PROD_FUNCTIONS",
+        r"`>300` 行生产函数 \| \*\*(?P<v>\d+)\*\*（最大",
+        "§0.1 >300 行生产函数个数",
+    ),
+    (
+        AUDIT_DOC,
+        "MAX_PROD_FUNCTION_LINES",
+        r"最大 `sync_inner` (?P<v>\d+) 行",
+        "§0.1 最长生产函数行数",
+    ),
+    (
+        AUDIT_DOC,
+        "SPLIT_DEPS_GROUPS",
+        r"\| 依赖分裂 \| \*\*(?P<v>\d+) 组\*\*",
+        "§0.1 依赖分裂组数",
+    ),
+    (
+        AUDIT_DOC,
+        "GATE_SCRIPTS",
+        r"`check_\*` 门禁脚本 \| \*\*(?P<v>\d+) 个",
+        "§0.1 门禁脚本数",
+    ),
+    (
+        AUDIT_DOC,
+        "GATE_SCRIPTS",
+        r"全部 (?P<v>\d+) 个 `check_\*` 门禁脚本绿",
+        "开头摘要：门禁脚本数",
+    ),
+    (
+        AUDIT_DOC,
+        "UPDATED_TS_NOT_NULL",
+        r"基线 SQL `updated_ts` \| \*\*(?P<v>\d+) 列\*\*",
+        "§0.1 updated_ts 列数",
+    ),
+    (
+        AUDIT_DOC,
+        "UPDATED_TS_NOT_NULL",
+        r"`NOT NULL` \*\*(?P<v>\d+)\*\* / 可空",
+        "§0.1 updated_ts NOT NULL 列数",
+    ),
+    (
+        AUDIT_DOC,
+        "UPDATED_TS_NULLABLE",
+        r"可空 \*\*(?P<v>\d+)\*\*（可空列已清零）",
+        "§0.1 updated_ts 可空列数",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_IGNORE_LINES",
+        r"全仓 \*\*(?P<v>[\d,]+) 行命中",
+        "§0.1 静默忽略命中行数",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_IGNORE_FILES",
+        r"/ (?P<v>[\d,]+) 个文件有命中",
+        "§0.1 静默忽略有命中文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_IGNORE_SCANNED_FILES",
+        r"/ (?P<v>[\d,]+) 个文件参与统计",
+        "§0.1 静默忽略参与统计文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_ROUTES",
+        r"\| 鉴权覆盖 \| \*\*(?P<v>[\d,]+)\*\* 路由",
+        "§0.1 鉴权覆盖：路由总数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_EXTRACTOR_ROUTES",
+        r"：\*\*(?P<v>[\d,]+)\*\* 带提取器",
+        "§0.1 鉴权覆盖：带提取器",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_DECLARED_ROUTES",
+        r"/ \*\*(?P<v>[\d,]+)\*\* 登记",
+        "§0.1 鉴权覆盖：登记条数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_COVERAGE_PCT",
+        r"需凭证 \*\*(?P<v>\d+\.\d+)%\*\*",
+        "§0.1 鉴权覆盖：需凭证比例",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_PUBLIC_ROUTES",
+        r"真正公开 \*\*(?P<v>\d+)（",
+        "§0.1 鉴权覆盖：真正公开条数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_PUBLIC_PCT",
+        r"（(?P<v>\d+\.\d+)%）",
+        "§0.1 鉴权覆盖：真正公开比例",
+    ),
     (AUDIT_DOC, "DUP_PERCENTAGE", r"\| 重复率 \| \*\*(?P<v>\d+\.\d+)%", "§0.1 重复率"),
-    (AUDIT_DOC, "DUP_PERCENTAGE", r"重复率 (?P<v>\d+\.\d+)% 与基线一致", "开头摘要：重复率"),
-    (AUDIT_DOC, "TEST_FILES_TESTS_DIR", r"测试文件 408 → \*\*(?P<v>\d+)\*\*", "对比段：测试文件总数"),
-    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"依赖分裂 31 → \*\*(?P<v>\d+)\*\*", "对比段：依赖分裂组数"),
+    (
+        AUDIT_DOC,
+        "DUP_PERCENTAGE",
+        r"重复率 (?P<v>\d+\.\d+)% 与基线一致",
+        "开头摘要：重复率",
+    ),
+    (
+        AUDIT_DOC,
+        "TEST_FILES_TESTS_DIR",
+        r"测试文件 408 → \*\*(?P<v>\d+)\*\*",
+        "对比段：测试文件总数",
+    ),
+    (
+        AUDIT_DOC,
+        "SPLIT_DEPS_GROUPS",
+        r"依赖分裂 31 → \*\*(?P<v>\d+)\*\*",
+        "对比段：依赖分裂组数",
+    ),
     # 附录 A 的"实测通过清单"同样引用这些读数（2026-12 实测 72 与 5.22% 均已过期）。
-    (AUDIT_DOC, "GATE_SCRIPTS", r"完整 (?P<v>\d+) 个 `check_\*` 由", "附录 A 标题：门禁脚本数"),
-    (AUDIT_DOC, "GATE_SCRIPTS", r"check_gate_reachability\.py\s+(?P<v>\d+) 个 check_\*", "附录 A：门禁可达性读数"),
-    (AUDIT_DOC, "CLIPPY_ALLOW_SITES", r"check_clippy_allow_ratchet\.py\s+(?P<v>\d+) 处", "附录 A：clippy allow 读数"),
-    (AUDIT_DOC, "SLEEP_SITES", r"check_sleep_ratchet\.py\s+(?P<v>\d+) 站点", "附录 A：sleep 读数"),
-    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"check_duplicate_deps_ratchet\.py\s+(?P<v>\d+) 组", "附录 A：依赖分裂读数"),
-    (AUDIT_DOC, "UPDATED_TS_NOT_NULL", r"check_schema_timestamp_convention\.py\s+NOT NULL (?P<v>\d+)", "附录 A：updated_ts 读数"),
-    (AUDIT_DOC, "DUP_PERCENTAGE", r"check_duplication_ratchet\.py\s+(?P<v>\d+\.\d+)%", "附录 A：重复率读数"),
-    (AUDIT_DOC, "FILE_SIZE_SCANNED", r"check_file_size_ratchet\.py\s+(?P<v>\d+) 文件", "附录 A：文件大小扫描数"),
-    (AUDIT_DOC, "FILE_SIZE_OVER_600", r"文件 / (?P<v>\d+) 超 600 行", "附录 A：超 600 行文件数"),
+    (
+        AUDIT_DOC,
+        "GATE_SCRIPTS",
+        r"完整 (?P<v>\d+) 个 `check_\*` 由",
+        "附录 A 标题：门禁脚本数",
+    ),
+    (
+        AUDIT_DOC,
+        "GATE_SCRIPTS",
+        r"check_gate_reachability\.py\s+(?P<v>\d+) 个 check_\*",
+        "附录 A：门禁可达性读数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_ALLOW_SITES",
+        r"check_clippy_allow_ratchet\.py\s+(?P<v>\d+) 处",
+        "附录 A：clippy allow 读数",
+    ),
+    (
+        AUDIT_DOC,
+        "SLEEP_SITES",
+        r"check_sleep_ratchet\.py\s+(?P<v>\d+) 站点",
+        "附录 A：sleep 读数",
+    ),
+    (
+        AUDIT_DOC,
+        "SPLIT_DEPS_GROUPS",
+        r"check_duplicate_deps_ratchet\.py\s+(?P<v>\d+) 组",
+        "附录 A：依赖分裂读数",
+    ),
+    (
+        AUDIT_DOC,
+        "UPDATED_TS_NOT_NULL",
+        r"check_schema_timestamp_convention\.py\s+NOT NULL (?P<v>\d+)",
+        "附录 A：updated_ts 读数",
+    ),
+    (
+        AUDIT_DOC,
+        "DUP_PERCENTAGE",
+        r"check_duplication_ratchet\.py\s+(?P<v>\d+\.\d+)%",
+        "附录 A：重复率读数",
+    ),
+    (
+        AUDIT_DOC,
+        "FILE_SIZE_SCANNED",
+        r"check_file_size_ratchet\.py\s+(?P<v>\d+) 文件",
+        "附录 A：文件大小扫描数",
+    ),
+    (
+        AUDIT_DOC,
+        "FILE_SIZE_OVER_600",
+        r"文件 / (?P<v>\d+) 超 600 行",
+        "附录 A：超 600 行文件数",
+    ),
     # §二 / §三 / §六 的"同义重复句"：同一个读数在正文里再讲一遍，改一处漏一处就会
     # 自相矛盾（2026-12 实测：§六 仍写 72 个门禁，而 §0.1 已改 73）。
-    (AUDIT_DOC, "LONG_PROD_FUNCTIONS", r"\*\*(?P<v>\d+) 个生产函数 >300 行\*\*", "§二：>300 行生产函数个数"),
-    (AUDIT_DOC, "MAX_PROD_FUNCTION_LINES", r"行\*\*（最大 `sync_inner` (?P<v>\d+) 行）", "§二：最长生产函数行数"),
-    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"鉴权覆盖 (?P<v>\d+\.\d+)%，", "§三：鉴权覆盖比例"),
-    (AUDIT_DOC, "AUTH_PUBLIC_ROUTES", r"，(?P<v>\d+) 条公开端点逐条登记", "§三：公开端点条数"),
-    (AUDIT_DOC, "GATE_SCRIPTS", r"\*\*(?P<v>\d+) 个 `check_\*` 全部可达或已登记", "§六：门禁脚本数"),
-    (AUDIT_DOC, "SPLIT_DEPS_GROUPS", r"依赖分裂 31 → \*\*(?P<v>\d+) 组\*\*", "§六：依赖分裂组数"),
-    (AUDIT_DOC, "BIG_PROD_RS_FILES", r"生产 `>2000` 行文件 \*\*(?P<v>\d+) 个\*\*", "§六：生产超大文件数"),
-    (AUDIT_DOC, "CLIPPY_UNJUSTIFIED_SITES", r"`#\[allow\]` 无理由 \*\*(?P<v>\d+) 处\*\*", "§六：clippy 无理由处数"),
-    (AUDIT_DOC, "AUTH_ROUTES", r"check_route_auth\.py\s+(?P<v>\d+) 路由", "附录 A：鉴权路由总数"),
-    (AUDIT_DOC, "AUTH_COVERAGE_PCT", r"/ (?P<v>\d+\.\d+)% 需凭证", "附录 A：鉴权覆盖比例"),
+    (
+        AUDIT_DOC,
+        "LONG_PROD_FUNCTIONS",
+        r"\*\*(?P<v>\d+) 个生产函数 >300 行\*\*",
+        "§二：>300 行生产函数个数",
+    ),
+    (
+        AUDIT_DOC,
+        "MAX_PROD_FUNCTION_LINES",
+        r"行\*\*（最大 `sync_inner` (?P<v>\d+) 行）",
+        "§二：最长生产函数行数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_COVERAGE_PCT",
+        r"鉴权覆盖 (?P<v>\d+\.\d+)%，",
+        "§三：鉴权覆盖比例",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_PUBLIC_ROUTES",
+        r"，(?P<v>\d+) 条公开端点逐条登记",
+        "§三：公开端点条数",
+    ),
+    (
+        AUDIT_DOC,
+        "GATE_SCRIPTS",
+        r"\*\*(?P<v>\d+) 个 `check_\*` 全部可达或已登记",
+        "§六：门禁脚本数",
+    ),
+    (
+        AUDIT_DOC,
+        "SPLIT_DEPS_GROUPS",
+        r"依赖分裂 31 → \*\*(?P<v>\d+) 组\*\*",
+        "§六：依赖分裂组数",
+    ),
+    (
+        AUDIT_DOC,
+        "BIG_PROD_RS_FILES",
+        r"生产 `>2000` 行文件 \*\*(?P<v>\d+) 个\*\*",
+        "§六：生产超大文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "CLIPPY_UNJUSTIFIED_SITES",
+        r"`#\[allow\]` 无理由 \*\*(?P<v>\d+) 处\*\*",
+        "§六：clippy 无理由处数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_ROUTES",
+        r"check_route_auth\.py\s+(?P<v>\d+) 路由",
+        "附录 A：鉴权路由总数",
+    ),
+    (
+        AUDIT_DOC,
+        "AUTH_COVERAGE_PCT",
+        r"/ (?P<v>\d+\.\d+)% 需凭证",
+        "附录 A：鉴权覆盖比例",
+    ),
 )
 
 

@@ -246,7 +246,9 @@ def grep(pattern: str) -> list[tuple[str, int, str]]:
 # 因此不能只找"第一个"。
 _IMPL_START = re.compile(r"^impl ServerMetrics \{")
 # `pub fn <name>(` / `pub(crate) fn <name>(` / `pub async fn <name>(`。
-_IMPL_FN = re.compile(r"^\s+pub(?:\s*\([^)]*\))?\s+(?:async\s+)?fn\s+([a-z_][a-z0-9_]*)\s*[(<]")
+_IMPL_FN = re.compile(
+    r"^\s+pub(?:\s*\([^)]*\))?\s+(?:async\s+)?fn\s+([a-z_][a-z0-9_]*)\s*[(<]"
+)
 
 
 def _collect_methods(path: Path, names: list[str]) -> int:
@@ -284,7 +286,9 @@ def extract_instrumentation_methods() -> list[str]:
     blocks = sum(_collect_methods(path, names) for path in sources)
     if blocks == 0:
         scanned = ", ".join(str(path.relative_to(ROOT)) for path in sources)
-        raise GateError(f"could not locate any `impl ServerMetrics {{` in {scanned} — the scan anchor moved")
+        raise GateError(
+            f"could not locate any `impl ServerMetrics {{` in {scanned} — the scan anchor moved"
+        )
 
     checked = [
         n

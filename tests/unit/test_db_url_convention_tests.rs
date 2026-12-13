@@ -32,15 +32,17 @@ const CANONICAL_FALLBACKS: [&str; 2] = [
 
 /// Every Rust file that resolves a test-database target.
 ///
-/// The pool lifecycle moved to `synapse-common/src/test_isolation.rs` (so every
-/// crate's `#[cfg(test)]` fixtures can reach it); the resolver moved with it.
+/// The pool lifecycle moved to `synapse-common/src/test_isolation/` (so every
+/// crate's `#[cfg(test)]` fixtures can reach it); the resolver moved with it
+/// into `test_isolation/test_db.rs`, and `synapse-test-utils`'s copy into
+/// `src/db_url.rs` once that crate split into submodules.
 /// `synapse-storage/src/test_isolation.rs` is now a thin adapter with no chain
 /// of its own, so it is no longer listed.
 const RUST_RESOLVERS: [&str; 5] = [
-    "synapse-test-utils/src/lib.rs",
+    "synapse-test-utils/src/db_url.rs",
     "synapse-services/src/test_utils.rs",
     "synapse-storage/src/test_utils.rs",
-    "synapse-common/src/test_isolation.rs",
+    "synapse-common/src/test_isolation/test_db.rs",
     "tests/common/mod.rs",
 ];
 
@@ -261,8 +263,8 @@ fn the_checker_rejects_the_old_chain() {
 #[test]
 fn every_resolver_copy_disables_the_fallback_under_ci() {
     let resolvers = [
-        "synapse-common/src/test_isolation.rs",
-        "synapse-test-utils/src/lib.rs",
+        "synapse-common/src/test_isolation/test_db.rs",
+        "synapse-test-utils/src/db_url.rs",
         "synapse-services/src/test_utils.rs",
         "synapse-storage/src/test_utils.rs",
         "tests/common/mod.rs",

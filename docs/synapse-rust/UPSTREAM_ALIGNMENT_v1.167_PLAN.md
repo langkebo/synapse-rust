@@ -1393,7 +1393,7 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 | 配置 | `synapse-common/src/config/self_destruct.rs` | `SelfDestructConfig { enabled, max_self_destruct_ms, sweep_interval_secs, batch_size, max_retry }` + `Default`（默认开启、上限 30 天、5s 扫描、批 100、重试 5） |
 | 配置接入 | `synapse-common/src/config/mod.rs:48-49,111-112,232` | 模块、re-export、`Config.self_destruct` 字段 |
 | schema | `migrations/00000000_unified_schema_v12.sql:6473-6491` | 表 + 两条部分索引，列与计划 §5.1.3 **完全一致**（含 `next_retry_ts NOT NULL DEFAULT 0`） |
-| 基线指纹 | `tests/unit/test_isolation_unification_tests.rs:389` | `7d460f9e32eb4d2c` |
+| 基线指纹 | `tests/unit/test_isolation_unification_tests.rs:392` | `afedb3ad73964c25`（290644 字节；`f6f0ff539` 落盘后按实测收口） |
 | storage | `synapse-storage/src/event/self_destruct.rs` | `schedule`(:32) / `fetch_due`(:61) / `mark_done`(:89) / `mark_vanished`(:107) / `record_failure`(:126) / `is_live_event`(:151) / `mark_vanished_for_room`(:165) / `mark_vanished_for_events`(:190) |
 | 校验 | `synapse-services/src/event/self_destruct.rs:69` | `validate_content`，逐条对应 §5.1.4 的规则表 |
 | 执行器 | 同上 `:136` `sweep_due`、`:214` `run_sweeper` | tick 由 `sweep_interval_secs` 决定（`tokio::time::interval`，不用「扫完再 `sleep`」以免撞 `check_sleep_ratchet.py` 的 PROD 棘轮，且周期不随扫描耗时漂移），`tokio::select!` 监听 `broadcast::Receiver<()>` 停机 |

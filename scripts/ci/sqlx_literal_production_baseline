@@ -458,5 +458,12 @@ synapse-storage/src/room_summary/repository/state.rs	1
 # 2026-12-09：`synapse-test-utils/src/lib.rs` 5 → **4**（census 实测 4；
 #   原值多 1 处陈旧 slack。行和 11 → **10**、文件数 7，与
 #   `sqlx_query_census.py --list-production-dynamic` 的 literal 区逐行相等）。
+# 2026-12-13：`synapse-test-utils` 拆成子模块（`2510fef7d`），4 处站点随实现落到
+#   `acquire_pool.rs` / `env_config.rs` / `schema_pool_db.rs` / `template_schema.rs`。
+#   行和仍为 **10**、文件数 7 → **10**：只改键，不放松；若不重新分键，旧键 `lib.rs` 会
+#   变成"永不触发的 slack"，而 4 个新文件的计数被当成新增（HEAD 上本守卫因此为红）。
+synapse-test-utils/src/acquire_pool.rs	1
 synapse-test-utils/src/db_isolation.rs	1
-synapse-test-utils/src/lib.rs	4
+synapse-test-utils/src/env_config.rs	1
+synapse-test-utils/src/schema_pool_db.rs	1
+synapse-test-utils/src/template_schema.rs	1

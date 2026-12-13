@@ -33,13 +33,14 @@ use crate::common::repo_root;
 
 /// Read the pool ceiling from the source of truth.
 fn default_test_db_max_connections() -> u32 {
-    let source = "synapse-test-utils/src/lib.rs";
+    // `synapse-test-utils` 已拆成子模块（`2510fef7d`），常量落在 `env_config.rs`。
+    let source = "synapse-test-utils/src/env_config.rs";
     let src = std::fs::read_to_string(repo_root().join(source)).expect("read test-utils source");
     let marker = "const DEFAULT_TEST_DB_MAX_CONNECTIONS: u32 =";
-    let line = src
-        .lines()
-        .find(|line| line.trim_start().starts_with(marker))
-        .unwrap_or_else(|| panic!("`{marker}` not found in {source}"));
+    // 拆分子模块后可见性写成 `pub(crate) const …`，不能用 `starts_with`；用 `contains`
+    // 仍然只命中带类型的定义行（注释里的 `DEFAULT_TEST_DB_MAX_CONNECTIONS = 40` 不含类型）。
+    let line =
+        src.lines().find(|line| line.contains(marker)).unwrap_or_else(|| panic!("`{marker}` not found in {source}"));
     line.split('=')
         .nth(1)
         .and_then(|rest| rest.trim().trim_end_matches(';').trim().parse::<u32>().ok())

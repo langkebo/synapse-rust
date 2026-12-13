@@ -309,9 +309,11 @@ fn scan_mode_reports_a_non_empty_production_surface() {
     // （动态列/排序方向），子树被整体排除时同样会消失。
     // 2026-12-09：`event/basic.rs` 已完全静态化（0 处动态站点），不再适合当哨兵 —— 换用
     // `space/repository.rs`：其动态排序/分页 SQL 需运行期拼装列名，属结构性例外，不会降到 0。
+    // 2026-12-13：`synapse-test-utils/src/lib.rs` 已拆成子模块（`2510fef7d`），哨兵换成
+    // `schema_pool_db.rs`：池表建表前的 advisory lock 用的是字面量 SQL，结构性存在。
     for sentinel in [
         "synapse-storage/src/space/repository.rs",
-        "synapse-test-utils/src/lib.rs",
+        "synapse-test-utils/src/schema_pool_db.rs",
         "synapse-storage/src/event/pagination.rs",
     ] {
         assert!(

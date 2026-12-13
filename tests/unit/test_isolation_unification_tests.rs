@@ -386,7 +386,10 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 //    `idx_event_self_destruct_due` 部分索引，基线 288541 → 290248 字节
 //    ⇒ 取新值 `7d460f9e32eb4d2c`。顺带修正：`3719a0892`（ERR-03）改基线后未同步本常量，
 //    该守卫自那次提交起一直为红（`HEAD` 实测 `619d61d9eb1842ec`），本次一并收口。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "7d460f9e32eb4d2c";
+// ④ 上一条的 290248 / `7d460f9e32eb4d2c` 是**落盘前的中间态**：`f6f0ff539` 实际提交的
+//    基线是 290644 字节，独立复算 `HEAD:migrations/…v12.sql` 得 `afedb3ad73964c25`
+//    （FNV-1a 64，与下面测试相同的算法）—— 该守卫自 `f6f0ff539` 起即为红。本次按实测收口。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "afedb3ad73964c25";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))
