@@ -9,6 +9,8 @@ static CALL_STARTED: AtomicU64 = AtomicU64::new(0);
 static CALL_ENDED: AtomicU64 = AtomicU64::new(0);
 static SESSION_CREATED: AtomicU64 = AtomicU64::new(0);
 static MEMBERSHIP_CREATED: AtomicU64 = AtomicU64::new(0);
+static SFU_PARTICIPANTS_REMOVED: AtomicU64 = AtomicU64::new(0);
+static SFU_REMOVAL_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 /// The `RtcMetrics` struct.
 pub struct RtcMetrics;
@@ -42,6 +44,26 @@ impl RtcMetrics {
     /// See [`turn_credentials_issued`].
     pub fn turn_credentials_issued() -> u64 {
         TURN_CREDENTIALS_ISSUED.load(Ordering::Relaxed)
+    }
+
+    /// 成员离开后被成功从 SFU 摘除的连接数（MSC4195 §5.2.9）。
+    pub fn increment_sfu_participants_removed() {
+        SFU_PARTICIPANTS_REMOVED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 摘除失败的次数 —— 非零说明登记表里有连接在过期前一直留在 SFU 上。
+    pub fn increment_sfu_removal_failures() {
+        SFU_REMOVAL_FAILURES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// See [`increment_sfu_participants_removed`].
+    pub fn sfu_participants_removed() -> u64 {
+        SFU_PARTICIPANTS_REMOVED.load(Ordering::Relaxed)
+    }
+
+    /// See [`increment_sfu_removal_failures`].
+    pub fn sfu_removal_failures() -> u64 {
+        SFU_REMOVAL_FAILURES.load(Ordering::Relaxed)
     }
 
     /// See [`call_started`].

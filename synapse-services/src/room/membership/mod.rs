@@ -17,12 +17,16 @@ pub mod federation_invite;
 pub mod friend_dm_sync;
 /// MSC4195 cross-server `get_token` host-membership check (extracted from `service.rs`).
 pub mod host_joined;
+/// `m.room.member` 投影到 resolved-state record（从 `service.rs` 抽出）。
+pub mod member_state;
 /// The `moderation` module.
 pub mod moderation;
 /// MSC3083 restricted-join authorization (extracted from `service.rs`).
 pub mod restricted_join;
 /// The `service` module.
 pub mod service;
+/// MSC4195 §5.2.9 —— 成员离开时从 SFU 摘除（从 `service.rs` 抽出）。
+pub mod sfu_cleanup;
 pub use error::MembershipError;
 
 use crate::room::state::auth_events::{select_auth_events, AuthStateSnapshot};

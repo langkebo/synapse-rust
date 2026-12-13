@@ -158,10 +158,14 @@ impl ExtensionServices {
 
         // 两个独立的 RTC 配置来源：voip（coturn/ICE server）与 matrix_rtc（LiveKit SFU）。
         // 二者互不依赖，见 UPSTREAM_ALIGNMENT_v1.167_PLAN.md §5.2.7.0。
-        let rtc_infra = Arc::new(crate::rtc::RtcInfraService::new_with_matrix_rtc(
-            Arc::new(infra.config.voip.clone()),
-            Arc::new(infra.config.matrix_rtc.clone()),
-        ));
+        let rtc_infra = Arc::new(
+            crate::rtc::RtcInfraService::new_with_matrix_rtc(
+                Arc::new(infra.config.voip.clone()),
+                Arc::new(infra.config.matrix_rtc.clone()),
+            )
+            // 参与登记表写穿到共享缓存：token 由 A 进程签发、`leave` 落到 B 进程时才能摘除。
+            .with_cache(infra.cache.clone()),
+        );
         #[cfg(feature = "voip-tracking")]
         let rtc_call = Arc::new(crate::rtc::CallOrchestrationService::new(call_session_storage));
         #[cfg(feature = "voip-tracking")]

@@ -30,6 +30,8 @@ pub mod error;
 pub mod infra;
 /// MSC4195 LiveKit SFU 控制面（CreateRoom + 建房缓存）。
 pub mod livekit_sfu;
+/// MSC4195 参与登记表：本机签发过 token 的连接，离开时据此摘除。
+pub mod livekit_tracking;
 /// The `member_event` module.
 #[cfg(feature = "voip-tracking")]
 pub mod member_event;

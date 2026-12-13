@@ -2471,14 +2471,117 @@ bash scripts/quality/preflight.sh --slow   # 契约 gate 在提交前 SKIP，其
 
 #### 仍未做
 
-- 成员离开时从 SFU 移除（SHOULD，需 webhook）。
+- ~~成员离开时从 SFU 移除（SHOULD，需 webhook）~~ ✅ **已完成**（2026-12-13，P2），
+  实施记录见 §5.2.7.6。
+
+##### 5.2.7.6 实施记录（2026-12-13，P2）—— 成员离开时从 SFU 摘除
+
+**已完成。** 至此 MSC4195 的最后一条 SHOULD 落地：`leave` / `kick` / `ban`（含联邦入站的
+`m.room.member`）提交后，homeserver 主动向 LiveKit 发一次 `RemoveParticipant`，不再等
+JWT 到期（默认 1 小时）或客户端自觉断开。
+
+###### 核心约束：identity 不可反查
+
+`livekit_participant_identity(room/user, member_id)` 与 `livekit_room_name` 都是**单向哈希**，
+成员事件里只有 `user_id`，SFU 侧只有 `identity`。所以清理不能事后推导，只能**签发时登记**。
+
+###### 登记表
+
+新增 `synapse-services/src/rtc/livekit_tracking.rs`：
+
+- `:51` `Participation { api_base, room_name, identity, exp }` —— **不含** api_key/secret
+  （凭据不落缓存），也不含 user_id（它只是 L1 的键）；
+- `:71` `LivekitParticipationTracker`：L1 为
+  `Mutex<HashMap<room_id, HashMap<user_id, Vec<Participation>>>>`；
+- `:88` `track` / `:109` `take_user` / `:146` `tracks_room` / `:178` `publish`。
+  挂了 `CacheManager` 时每次变更写穿 L2（key `rtc:livekit:participants:{room_id}`），
+  `take_user` 取 L1 ∪ L2 去重 —— 多 worker 部署下签发与离开可能落在不同进程；
+  未挂缓存时退化为纯 L1（单进程与单测形态）；
+- `:252` `ttl_for`：TTL 恒为 `max(exp) - now`（下限 1 秒），不会比 token 活得更久。
+
+###### 清理挂点
+
+`MembershipService::project_member_state` 是本地与联邦所有 `m.room.member` 的唯一汇点。
+把它整段搬出 `service.rs`（889 行体积基线上，只许变短）到新模块
+`synapse-services/src/room/membership/member_state.rs`（`mod.rs:21` 声明），原处只留注释，
+`service.rs` 因此**净减 26 行**（889 → 863，仍小于体积基线的零余量上限）。
+
+`synapse-services/src/room/membership/sfu_cleanup.rs`（`mod.rs:29` 声明）：
+
+- `:58` `after_membership_committed` —— 在投影之后**无条件**调用（`member_state.rs:47`）；
+  投影失败也要收尾，因为清理只依赖「事件已提交」，与 resolved-state record 无关；
+- 守卫顺序（`:59` → `:64` → `:68` → `:82`）：未注入 RTC ⇒ 返回；房间从未签发过 token ⇒
+  返回（**零数据库读**，绝大多数成员事件与通话无关）；读事件；只有 `leave` / `ban` 继续
+  （`:102` `is_departure`，缺字段/类型错都按"不是离开"处理，宁可不摘也不误踢）；
+- `:87` `take_user(room_id, state_key)` —— 只摘**离开的那个人**，同房间其他人继续通话；
+- `:91` 逐条 `tokio::spawn`：`leave` 已提交并已回包，SFU 的 HTTP 往返不挂在请求路径上；
+- `:111` `remove_participant` 按 `api_base` 经 `RtcInfraService::transport_for_api_base`
+  **重新解析** key/secret（登记表里没有凭据）；解析不到只记失败指标 + 告警，让连接自然过期。
+
+###### 装配与签发
+
+- `synapse-services/src/rtc/infra.rs:91` `with_cache`、`:97` `participations()`、
+  `:105` `transport_for_api_base`；
+- `synapse-services/src/wiring/extensions.rs:167` 生产装配挂上 `infra.cache`；
+- `synapse-web/src/routes/handlers/rtc_livekit.rs:142-149` 签发成功后登记；
+- `synapse-services/src/container.rs:171` 在 Phase 5 调 `rebind_rtc_participant_tracker()`
+  （`:384`）：`RoomService` 已在 `Arc` 里，用
+  `Arc<RwLock<Option<Arc<RtcInfraService>>>>`（`service.rs:112`）实现 `&self` 注入且可重绑，
+  集成测试重建 RTC 运行时后据此重新挂上；
+- `synapse-services/src/rtc/metrics.rs:12-13` / `:50-65`：摘除成功数与失败数两个指标。
+
+###### 测试
+
+单测：`livekit_sfu.rs:252`/`:273`/`:293` 三条 wiremock（Twirp 请求体 + basic auth、
+404 视为成功、500 上报并截断 body）；`livekit_tracking.rs` 七条（登记-取走、重复登记收敛、
+一人离开不影响他人、多设备全摘、过期不登记、房间隔离、L2 TTL）；`sfu_cleanup.rs:154`
+三条谓词用例（`leave`/`ban` 是离开；`join`/`invite`/`knock` 不是；缺字段/类型错不算）。
+
+集成测试 `tests/integration/rtc_sfu_cleanup_tests.rs`（真 router + 真库 + wiremock 冒充
+LiveKit）：`:191` 取 token 后离开 ⇒ 收到 `RemoveParticipant` 且 identity 是那个哈希；
+`:212` 没取过 token 的房间离开 ⇒ **零请求**；`:232` bob 离开不误踢 alice，alice 随后自己
+离开才摘她；`:262` `ban` 同样触发。
+
+> **测试装置的一个坑**：用例的建房者与被移出者必须分开（`:128` `room_with_members`）。
+> 创建者随即离开会撞上 `room_summaries.member_count` 的既有计数时序问题
+> （`synapse-services/src/room/summary/service.rs:346` 的 check 约束报 -1），与 RTC 无关。
+
+###### 验证
+
+```bash
+cargo test -p synapse-services --lib --features "test-utils voip-tracking" rtc::
+env -u TEST_DB_TEMPLATE_SCHEMA -u TEST_ISOLATED_SCHEMAS \
+  TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh password)@localhost:5432/synapse_test" \
+  SQLX_OFFLINE=true cargo test --test integration \
+  --features="test-utils privacy-ext voice-extended voip-tracking beacons server-notifications" \
+  rtc_sfu_cleanup            # 4 passed
+bash scripts/quality/preflight.sh --slow
+```
+
+**变异自证**（两次）：
+
+1. 注释掉 `member_state.rs:47` 的 `after_membership_committed` 调用 ⇒ ①③④ 立刻红
+   （3 failed / 1 passed —— 只有"零请求"那条本来就该绿）；
+2. 再去掉 `tracks_room` 闸门、并把"查登记表"换成"按 `state_key` 直接摘"（天真实现）⇒
+   **4 条全红**，包含 ②「零请求」。证明确实是"登记表 + 闸门"共同挡住了无谓的 SFU 调用，
+   而不是某一条断言恰好成立。
+
+###### 已知边界（本项不做）
+
+- **webhook 入站路由**：上游还靠 LiveKit webhook 感知"客户端自己断开了"。本仓只处理矩阵
+  侧的离开；客户端主动下线后残留的 participant 仍要等 LiveKit 判定超时。不影响正确性
+  （该用户已在房间外），只影响 SFU 资源回收速度。
+- **远端 HS 的 SFU**：`server_name` ≠ 本机时 token 由对端签发（§5.2.7.4b），登记表在对端
+  进程里，本仓无从摘除 —— 与上游一致。
+- **空房清理**：最后一个成员离开后不主动删 LiveKit 房间（上游同样留给 LiveKit 的空房超时）。
 
 #### 5.2.9 风险
 
 - **新增依赖**：HS256 JWT 需 `jsonwebtoken` 或 `ring`/`hmac`+`sha2`。本仓已有 `sha2`（0.10 + 0.11 双版本，见 INF-07），选依赖时**避免再引入第三个版本**。
 - **CreateRoom 缓存**是必需品，不是优化——否则 N 人通话会发 N 次 `CreateRoom`。
 - **`delegate_delayed_leave` 不是 SHOULD，是端点**：上游有 2 条（stable + unstable）且恒返 400。
-  本仓缺它会让客户端拿到 404 而非 400（§5.2.1）。真正的 SHOULD 只剩「成员离开时从 SFU 移除」（需 webhook）。
+  本仓缺它会让客户端拿到 404 而非 400（§5.2.1）。~~真正的 SHOULD 只剩「成员离开时从 SFU 移除」（需 webhook）~~
+  —— 该条已于 2026-12-13 完成（§5.2.7.6），MSC4195 侧再无未做 SHOULD。
 - 联邦转发需注意：本地 `stream_writers` 的 `events` 与 `device_lists` 必须同实例的约束与本项无关，但 RTC 相关 EDU 若涉及 device_lists 需遵守。
 - **`voip` 与 `matrix_rtc` 的配置解耦**已于 5.2.7.0 完成（多源组装，7 个单测 + 变异自证）；
   在此之前「按上游文档删 coturn ⇒ `rtc/transports` 整体为空」的陷阱已消除。

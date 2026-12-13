@@ -168,6 +168,7 @@ impl ServiceContainer {
         let container = Self::build_container(&infra_phase, &storage_phase, domain_phase);
 
         // Phase 5: Post-construction side effects (burn-after-read processor, HTTP push retry)
+        container.rebind_rtc_participant_tracker();
         Self::start_burn_after_read_processor(&container, &infra_phase.infra.config).await;
         crate::push::retry_worker::start(&container, &infra_phase.infra.config.worker);
         crate::room::federation_broadcast_retry::start(&container, &infra_phase.infra.config.worker);
@@ -373,6 +374,15 @@ impl ServiceContainer {
     /// See [`voip_service`].
     pub fn voip_service(&self) -> &Arc<crate::rtc::RtcInfraService> {
         &self.extensions.rtc_domain_service.infra
+    }
+
+    /// 把 RTC 运行时挂到成员服务的离开路径上（MSC4195 §5.2.9：离开即从 SFU 摘除）。
+    ///
+    /// `RtcInfraService` 在 extensions 阶段才构造，晚于 `RoomService` —— 只能构造完
+    /// 再注入。集成测试重建 `RtcInfraService`（换成指向 wiremock 的 transport）之后
+    /// 必须重新调用本方法，否则离开路径仍指向旧的那份。
+    pub fn rebind_rtc_participant_tracker(&self) {
+        self.rooms.room_service.membership.set_rtc_tracker(Arc::clone(self.voip_service()));
     }
 
     // -------------------------------------------------------------------------

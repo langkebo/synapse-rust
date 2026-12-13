@@ -103,6 +103,13 @@ pub struct MembershipService {
     /// a refusal leaves no "member but no event" residue. A gate that can be
     /// absent is a gate that can be skipped.
     pub(crate) event_admission_gate: Arc<dyn crate::module_service::EventAdmissionGate>,
+    /// MSC4195 §5.2.9 —— 成员离开房间时把其 LiveKit 连接从 SFU 上摘掉。
+    ///
+    /// 装配期后注入（[`Self::set_rtc_tracker`]）：`RtcInfraService` 在 container
+    /// 的 extensions 阶段才构造，晚于本服务；而 `RoomService` 此刻已在 `Arc` 里，
+    /// 只能穿过 `&self` 完成注入，故用 `RwLock` 而非普通字段。
+    /// `None`（未注入）时离开路径完全不做 SFU 动作。
+    pub(crate) rtc_tracker: Arc<std::sync::RwLock<Option<Arc<crate::rtc::RtcInfraService>>>>,
     /// Best-effort mirroring of ban / kick / unban into friend DMs.
     ///
     /// Installed after construction (see [`Self::install_friend_dm_sync`])
@@ -186,6 +193,7 @@ impl MembershipService {
             policy_service: config.policy_service,
             invite_policy_gate: config.invite_policy_gate,
             event_admission_gate: config.event_admission_gate,
+            rtc_tracker: Arc::new(std::sync::RwLock::new(None)),
             #[cfg(feature = "friends")]
             friend_dm_sync: Arc::new(std::sync::OnceLock::new()),
         }
@@ -271,42 +279,8 @@ impl MembershipService {
         Ok(params.content)
     }
 
-    /// Project a **committed** `m.room.member` event onto the room's resolved
-    /// state record (MSC4297 v2.1).
-    ///
-    /// Every membership path in this module persists its event through
-    /// [`EventWriter::create_event`](synapse_storage::event::EventWriter::create_event)
-    /// directly, bypassing `MessagingService::create_event_with_graph` — the seam
-    /// that normally maintains the record. Without this call the record freezes at
-    /// the room's last non-membership state write, so `/state`, `/sync` and the
-    /// history-visibility lookup keep serving the *old* membership (P0-2 / I-13:
-    /// invite succeeds but the invitee never appears in current state).
-    ///
-    /// Callers must only pass events that are already committed; the record walk
-    /// reads the DAG through the pool. Best-effort: the event is durable, so a
-    /// projection failure is logged and degrades to the event-log derivation.
-    pub(crate) async fn project_member_state(&self, room_id: &str, event_id: &str, state_key: &str) {
-        if !self.room_storage.room_exists(room_id).await.unwrap_or(false) {
-            // The event for a non-existent room cannot be part of any record.
-            return;
-        }
-        let state_groups = synapse_storage::state_groups::StateGroupStorage::new(self.event_writer.pool());
-        let record = crate::room::state_record::StateRecord {
-            event_reader: self.event_reader.as_ref(),
-            room_storage: self.room_storage.as_ref(),
-            state_groups: &state_groups,
-            resolution_cache: &self.resolution_cache,
-        };
-        if let Err(error) = record.after_state_event(room_id, event_id, "m.room.member", state_key).await {
-            ::tracing::warn!(
-                room_id = %room_id,
-                event_id = %event_id,
-                state_key = %state_key,
-                error = %error,
-                "Failed to project the membership event onto the room's resolved-state record"
-            );
-        }
-    }
+    // `project_member_state` 已抽到 [`super::member_state`]（本文件是体积基线，
+    // 只许变短）；它同时是 SFU 侧收尾的挂点。
 
     // =========================================================================
     // MSC4284: Policy server enforcement helpers

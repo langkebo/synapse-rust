@@ -117,6 +117,8 @@ mod password_hash_pool_tests;
 mod protocol_compliance_tests;
 mod regex_cache_tests;
 mod rtc_transports_tests;
+// MSC4195 §5.2.9：成员离开房间时从 SFU 摘除其连接（真 router + 真库 + 真 HTTP）。
+mod rtc_sfu_cleanup_tests;
 mod third_party_rules_event_paths_tests;
 mod transaction_tests;
 mod voice_routes_tests;

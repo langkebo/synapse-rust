@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use synapse_common::config::{MatrixRtcConfig, RtcTransport, VoipConfig};
 
 use super::livekit_sfu::LivekitSfuClient;
+use super::livekit_tracking::LivekitParticipationTracker;
 use synapse_common::error::ApiError;
 
 type HmacSha1 = Hmac<Sha1>;
@@ -55,6 +56,8 @@ pub struct RtcInfraService {
     matrix_rtc: Arc<MatrixRtcConfig>,
     /// MSC4195 的 SFU 控制面（CreateRoom + 建房缓存）。进程内共享一份缓存。
     sfu: Arc<LivekitSfuClient>,
+    /// MSC4195 的参与登记表：签发过 token 的连接，成员离开时据此摘除。
+    participations: LivekitParticipationTracker,
 }
 
 impl RtcInfraService {
@@ -67,12 +70,43 @@ impl RtcInfraService {
             config,
             matrix_rtc: Arc::new(MatrixRtcConfig::default()),
             sfu: Arc::new(LivekitSfuClient::with_default_http()),
+            participations: LivekitParticipationTracker::new(None),
         }
     }
 
     /// 两个来源都显式给出。生产装配走这里。
     pub fn new_with_matrix_rtc(config: Arc<VoipConfig>, matrix_rtc: Arc<MatrixRtcConfig>) -> Self {
-        Self { config, matrix_rtc, sfu: Arc::new(LivekitSfuClient::with_default_http()) }
+        Self {
+            config,
+            matrix_rtc,
+            sfu: Arc::new(LivekitSfuClient::with_default_http()),
+            participations: LivekitParticipationTracker::new(None),
+        }
+    }
+
+    /// 把参与登记表挂到共享缓存上（多 worker 部署必需：签发与离开可能落在不同进程）。
+    ///
+    /// 不挂也能工作，但只在本进程内可见 —— 单进程部署与单测正是这个形态。
+    #[must_use]
+    pub fn with_cache(mut self, cache: Arc<synapse_cache::CacheManager>) -> Self {
+        self.participations = LivekitParticipationTracker::new(Some(cache));
+        self
+    }
+
+    /// 参与登记表（`get_token` 签发后登记、成员离开时取走）。
+    pub fn participations(&self) -> &LivekitParticipationTracker {
+        &self.participations
+    }
+
+    /// 按 SFU 的 HTTP API 基址找回能签发/管理它的 transport。
+    ///
+    /// 清理路径只有 `api_base`（登记时**不落盘任何凭据**），密钥必须在这里重新解析。
+    /// 配置被改动导致找不到时返回 `None`：那条连接已无从管理，只能放过。
+    pub fn transport_for_api_base(&self, api_base: &str) -> Option<&RtcTransport> {
+        self.matrix_rtc
+            .transports
+            .iter()
+            .find(|t| t.can_issue_tokens() && super::livekit_sfu::resolve_api_base(t) == api_base)
     }
 
     /// SFU 控制面（MSC4195 `get_token` 用）。

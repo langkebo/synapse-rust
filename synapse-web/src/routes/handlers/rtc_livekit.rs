@@ -51,6 +51,7 @@ use serde_json::{json, Value};
 use std::net::Ipv6Addr;
 use synapse_common::current_timestamp_millis;
 use synapse_common::livekit_jwt::{livekit_participant_identity, livekit_room_name, sign_livekit_jwt, VideoGrant};
+use synapse_services::rtc::livekit_tracking::Participation;
 use tracing::warn;
 
 /// `get_token` 的请求体（MSC4195）。
@@ -133,6 +134,19 @@ async fn local_get_token(
     let now_secs = current_timestamp_millis() / 1000;
     let token = sign_livekit_jwt(api_key, api_secret, &identity, &grant, now_secs)
         .map_err(|e| ApiError::internal_with_cause("livekit token signing failed", e))?;
+
+    // ── 6. 登记这次签发 ────────────────────────────────────────────
+    // 之后成员离开房间时，homeserver 只能靠这张表把连接从 SFU 上摘掉：
+    // identity 与 room name 都是单向哈希，事件侧事后无法反查。
+    // 见 `synapse_services::rtc::livekit_tracking`（MSC4195 §5.2.9）。
+    infra
+        .participations()
+        .track(
+            &req.room_id,
+            &auth_user.user_id,
+            Participation { api_base: api_base.clone(), room_name: grant.room, identity, exp: token.exp },
+        )
+        .await;
 
     Ok(token.jwt)
 }

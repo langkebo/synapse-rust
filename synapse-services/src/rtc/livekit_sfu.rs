@@ -120,6 +120,46 @@ impl LivekitSfuClient {
         Ok(())
     }
 
+    /// 把参与者从 SFU 房间里摘掉（`RoomService/RemoveParticipant`）。
+    ///
+    /// MSC4195 §5.2.9：成员离开房间后，若只靠客户端自觉断开，则该连接会一直
+    /// 持有发布权限，直到 JWT 过期（默认 1 小时）或 LiveKit 判定超时 —— 期间
+    /// 已离开的成员仍能向房间推流。签发 token 时登记、离开时摘除，才是完整闭环。
+    ///
+    /// 「参与者已经不在了」按**成功**处理：清理必须幂等。客户端先自行断开、
+    /// 多个 worker 重复清理、LiveKit 已回收空房间，都会让 SFU 回 `not_found`；
+    /// 把它当失败只会制造一堆无法处置的告警。
+    pub async fn remove_participant(
+        &self,
+        api_base: &str,
+        api_key: &str,
+        api_secret: &str,
+        room_name: &str,
+        identity: &str,
+    ) -> Result<(), LivekitSfuError> {
+        let url = format!("{}/twirp/livekit.RoomService/RemoveParticipant", api_base.trim_end_matches('/'));
+        let body = serde_json::json!({ "room": room_name, "identity": identity });
+
+        let resp = self
+            .http
+            .post(&url)
+            .basic_auth(api_key, Some(api_secret))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| LivekitSfuError::Transport(e.to_string()))?;
+
+        let status = resp.status();
+        // Twirp 把 `not_found` 映射为 HTTP 404：房间已回收或连接早已断开。
+        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+
+        let body = resp.text().await.unwrap_or_default();
+        let body: String = body.chars().take(256).collect();
+        Err(LivekitSfuError::Status { status: status.as_u16(), body })
+    }
+
     /// 清空缓存（测试用）。
     #[cfg(test)]
     pub async fn clear_cache(&self) {
@@ -198,5 +238,71 @@ mod tests {
         };
         t.livekit_api_url = Some(String::new());
         assert_eq!(resolve_api_base(&t), "https://lk.example.com", "空串不算显式配置");
+    }
+
+    // ── `remove_participant`（§5.2.9 离开即摘除）───────────────────────
+
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const REMOVE_PATH: &str = "/twirp/livekit.RoomService/RemoveParticipant";
+
+    /// 正常的 Twirp 调用：路径、body、Basic 认证都必须是 LiveKit 认的形态。
+    #[tokio::test]
+    async fn remove_participant_posts_twirp_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(REMOVE_PATH))
+            .and(header("authorization", "Basic a2V5OnNlY3JldA==")) // key:secret
+            .and(body_json(serde_json::json!({ "room": "room-1", "identity": "identity-1" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = LivekitSfuClient::with_default_http();
+        client
+            .remove_participant(&server.uri(), "key", "secret", "room-1", "identity-1")
+            .await
+            .expect("200 应视为成功");
+        server.verify().await;
+    }
+
+    /// 参与者早已不在（LiveKit 回 404 / `not_found`）不是失败 —— 清理必须幂等。
+    #[tokio::test]
+    async fn remove_participant_treats_not_found_as_success() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(REMOVE_PATH))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({ "code": "not_found", "msg": "participant not found" })),
+            )
+            .mount(&server)
+            .await;
+
+        let client = LivekitSfuClient::with_default_http();
+        client
+            .remove_participant(&server.uri(), "key", "secret", "room-1", "gone")
+            .await
+            .expect("not_found 应视为成功");
+    }
+
+    /// 其它状态码必须上报，否则「摘不掉」会被静默吞掉。
+    #[tokio::test]
+    async fn remove_participant_surfaces_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(REMOVE_PATH))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .mount(&server)
+            .await;
+
+        let client = LivekitSfuClient::with_default_http();
+        let err = client
+            .remove_participant(&server.uri(), "key", "secret", "room-1", "identity-1")
+            .await
+            .expect_err("500 必须报错");
+        assert!(matches!(err, LivekitSfuError::Status { status: 500, .. }), "got {err:?}");
     }
 }
