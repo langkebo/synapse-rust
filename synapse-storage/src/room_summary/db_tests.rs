@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 mod heroes;
+mod member_counts;
 mod members;
 mod state_and_queues;
 mod summary;

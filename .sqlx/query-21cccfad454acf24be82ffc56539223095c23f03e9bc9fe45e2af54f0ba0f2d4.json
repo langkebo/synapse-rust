@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO room_summaries (\n                room_id, join_rules, history_visibility, guest_access, is_direct, is_space,\n                is_encrypted, member_count, joined_member_count, invited_member_count, hero_users,\n                unread_notifications, unread_highlight, updated_ts, created_ts\n            )\n            SELECT $1, 'invite', 'shared', 'forbidden', FALSE, FALSE,\n                   FALSE,\n                   count(*)::INT,\n                   count(*) FILTER (WHERE membership = 'join')::INT,\n                   count(*) FILTER (WHERE membership = 'invite')::INT,\n                   '[]'::jsonb, 0, 0, $2, $2\n            FROM room_summary_members\n            WHERE room_id = $1\n            ON CONFLICT (room_id) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "21cccfad454acf24be82ffc56539223095c23f03e9bc9fe45e2af54f0ba0f2d4"
+}

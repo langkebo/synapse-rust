@@ -388,8 +388,29 @@ impl InboundPduPipeline {
                 PduOutcome::Accepted { event_id }
             }
             Err(e) => {
-                // 持久化失败属于「本节点暂时写不进去」，与「该 PDU 本身不可接受」
-                // 是两类失败。绝不能按 per-PDU 拒绝吞掉：那样会在本地丢掉事件后
+                // 「这个 PDU 不可接受」与「本节点暂时写不进去」是两类失败，必须先分流。
+                //
+                // 把 4xx 判定（第三方准入规则拒绝、事件本身不合法等）升格成整事务 5xx
+                // 同样是错的：远端会把一条永远不可能被接受的事件无限重投，本地每轮都要
+                // 重跑一遍规则判定，而这条事件永远顶在发送队列头部。
+                if is_pdu_refusal(&e) {
+                    self.pdu_error();
+                    ::tracing::warn!(
+                        target: "security_audit",
+                        event = "federation_pdu_refused_by_write_path_policy",
+                        request_id = %request_id,
+                        txn_id = %txn_id,
+                        origin = %origin,
+                        event_id = %event_id,
+                        status = e.http_status().as_u16(),
+                        error = %e,
+                        "Inbound PDU refused by write-path policy — reporting a per-PDU rejection"
+                    );
+                    return PduOutcome::Rejected { event_id, error: e.message };
+                }
+
+                // 持久化失败属于「本节点暂时写不进去」。
+                // 绝不能按 per-PDU 拒绝吞掉：那样会在本地丢掉事件后
                 // 继续写去重键并返回 200，远端永远不会重投 —— 数据静默丢失。
                 // 正确语义：整事务返回 5xx，且**不写**去重缓存，让远端重投；
                 // 事件行 INSERT 已幂等（`ON CONFLICT (event_id) DO NOTHING`）。
@@ -412,6 +433,22 @@ impl InboundPduPipeline {
     fn pdu_error(&self) {
         self.metrics.inc_counter("federation_inbound_txn_pdu_error_total");
     }
+}
+
+/// 写路径返回的 `ApiError` 属于「这个 PDU 不可接受」还是「本节点写不进去」。
+///
+/// ERR-01 只要求**持久化失败**不得降级成 per-PDU 拒绝；反过来也一样 —— 明确被策略
+/// 拒绝的事件不得升格成整事务 5xx。判据取 HTTP 语义而不是错误文案：
+///
+/// * **4xx（除 `408` / `429`）⇒ per-PDU 拒绝**。第三方准入规则的拒绝
+///   （[`crate::module_service::admission`] 的 `403 M_FORBIDDEN`，含规则超时后的
+///   fail-closed 拒绝）与事件本身不合法的 `400` / `404` 都在这里：同一份签名过的
+///   字节重投还会得到同一结论。
+/// * **`408` / `429` / 全部 5xx ⇒ [`PduOutcome::Fatal`]**。它们是「现在写不进去」，
+///   重投有意义。
+fn is_pdu_refusal(error: &ApiError) -> bool {
+    let status = error.http_status().as_u16();
+    (400..500).contains(&status) && status != 408 && status != 429
 }
 
 /// ERR-01 契约守卫（源码形状断言）：持久化失败必须产出**整事务级** `Fatal`。
@@ -437,5 +474,33 @@ mod err01_guard {
             "ERR-01 回归：持久化失败必须产出 `PduOutcome::Fatal(ApiError::internal(..))`，\
              不能吞成 per-PDU 拒绝 —— 那样会继续写去重键并返回 200，远端不再重投，事件静默丢失"
         );
+    }
+}
+
+/// [`is_pdu_refusal`] 的行为断言。
+///
+/// 与上面的形状守卫互补：形状守卫锁「持久化失败仍然是 `Fatal`」，这里锁「策略拒绝
+/// 仍然是 per-PDU 拒绝」—— 两条一起才排除了「一律 Fatal」（远端无限重投被拒事件）
+/// 与「一律 Rejected」（静默丢事件）两种退化。
+#[cfg(test)]
+mod refusal_classification {
+    use super::is_pdu_refusal;
+    use synapse_common::ApiError;
+
+    /// 第三方准入规则拒绝的原样形态：`ApiError::forbidden` + 规则给出的原因。
+    #[test]
+    fn policy_rejection_is_a_per_pdu_refusal() {
+        assert!(is_pdu_refusal(&ApiError::forbidden("blocked by m4_deny_event_type".to_string())));
+        // 事件本身不合法 / 房间未知：同样重投不变结论。
+        assert!(is_pdu_refusal(&ApiError::bad_request("malformed pdu".to_string())));
+        assert!(is_pdu_refusal(&ApiError::not_found("unknown room".to_string())));
+    }
+
+    /// 暂时性失败必须留在整事务 `Fatal` 分支，远端重投才有意义。
+    #[test]
+    fn transient_failures_stay_transaction_fatal() {
+        assert!(!is_pdu_refusal(&ApiError::internal("Failed to persist inbound event".to_string())));
+        assert!(!is_pdu_refusal(&ApiError::service_unavailable("db down".to_string())));
+        assert!(!is_pdu_refusal(&ApiError::rate_limited("slow down".to_string())));
     }
 }

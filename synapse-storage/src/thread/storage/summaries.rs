@@ -150,11 +150,11 @@ impl ThreadStorage {
             ThreadSummary,
             r#"
             SELECT
-                tr.id AS "id",
-                tr.room_id AS "room_id",
+                tr.id AS "id!",
+                tr.room_id AS "room_id!",
                 COALESCE(tr.thread_id, '') AS "thread_id!",
-                tr.root_event_id AS "root_event_id",
-                tr.sender AS "root_sender",
+                tr.root_event_id AS "root_event_id!",
+                tr.sender AS "root_sender!",
                 COALESCE(e.content, '{}'::jsonb) AS "root_content!",
                 COALESCE(e.origin_server_ts, tr.created_ts) AS "root_origin_server_ts!",
                 latest_reply.latest_event_id AS "latest_event_id?",
@@ -164,7 +164,7 @@ impl ThreadStorage {
                 COALESCE(reply_stats.reply_count, 0) AS "reply_count!",
                 COALESCE(participants.participants, jsonb_build_array(tr.sender)) AS "participants!",
                 tr.is_fetched AS "is_frozen!",
-                tr.created_ts AS "created_ts",
+                tr.created_ts AS "created_ts!",
                 GREATEST(
                     COALESCE(tr.updated_ts, tr.created_ts),
                     COALESCE(latest_reply.latest_origin_server_ts, COALESCE(tr.updated_ts, tr.created_ts))
@@ -222,8 +222,8 @@ impl ThreadStorage {
             ThreadStatistics,
             r#"
             SELECT
-                tr.id,
-                tr.room_id,
+                tr.id AS "id!",
+                tr.room_id AS "room_id!",
                 COALESCE(tr.thread_id, '') AS "thread_id!",
                 COALESCE(reply_stats.total_replies, 0) AS "total_replies!",
                 COALESCE(participant_stats.total_participants, 1) AS "total_participants!",
@@ -232,7 +232,7 @@ impl ThreadStorage {
                 reply_stats.first_reply_ts AS "first_reply_ts?",
                 reply_stats.last_reply_ts AS "last_reply_ts?",
                 reply_stats.avg_reply_time_ms AS "avg_reply_time_ms?",
-                tr.created_ts,
+                tr.created_ts AS "created_ts!",
                 COALESCE(tr.updated_ts, tr.created_ts) AS "updated_ts!"
             FROM thread_roots tr
             LEFT JOIN events e

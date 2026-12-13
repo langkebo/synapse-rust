@@ -2197,7 +2197,13 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1460
+SQLX_CACHE_ENTRIES=1461
+<!-- 2026-12-13（room_summaries 计数漂移修复）: SQLX_CACHE_ENTRIES 1460 → 1461（净 +1 = 增 1）。
+     新增 `synapse-storage/src/room_summary/repository.rs::insert_summary_root_if_absent` 的
+     `INSERT ... SELECT ... ON CONFLICT (room_id) DO NOTHING`：聚合根缺失时按 `room_summary_members`
+     派生三个成员计数，修掉「根为 0 / 子表有行」导致的 invite→join 减成 −1 与后续 join 500。
+     同时 `synapse-storage/src/thread/storage/summaries.rs` 的两条 `query_as!` 补 `!` 断言
+     （5 列在 schema 里均为 NOT NULL，SQL 文本变化 ⇒ 3 条缓存键重命名，条数不变）。 -->
 <!-- 2026-12-13（P3 应用服务事务幂等落地）: SQLX_CACHE_ENTRIES 1459 → 1460（净 +1）。
      新增 `synapse-storage/src/application_service/repository.rs::create_transaction_if_absent`
      的 `INSERT ... ON CONFLICT (as_id, txn_id) DO NOTHING RETURNING`，让应用服务重推

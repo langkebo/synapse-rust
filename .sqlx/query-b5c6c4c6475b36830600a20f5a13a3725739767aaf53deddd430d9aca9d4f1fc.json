@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE room_summaries\n            SET member_count = GREATEST(member_count + $2, 0),\n                joined_member_count = GREATEST(joined_member_count + $3, 0),\n                invited_member_count = GREATEST(invited_member_count + $4, 0),\n                updated_ts = $5\n            WHERE room_id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5c6c4c6475b36830600a20f5a13a3725739767aaf53deddd430d9aca9d4f1fc"
+}

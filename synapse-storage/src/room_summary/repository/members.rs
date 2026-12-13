@@ -84,6 +84,13 @@ impl RoomSummaryStorage {
     }
 
     /// 把增量原子累加到聚合根上（`x = x + delta`，不是重新求值）。
+    ///
+    /// 三个计数都包 `GREATEST(..., 0)`，与 `room_memberships` 上的
+    /// `sync_room_member_count` 触发器同口径：那份触发器的每次减法本来就有下界钳位，
+    /// 投影这条路径没有，于是一份漂移过的计数会把房间变成「任何人都 join 不进来」
+    /// （`ck_room_summaries_member_count_nonneg` → 500）。钳位只保证不把房间写坏，
+    /// 真正的修复在 [`RoomSummaryStorage::insert_summary_root_if_absent`]：根物化时
+    /// 的初值改为从子表聚合而不是硬编码 0。
     async fn apply_member_count_delta<'e, E>(
         executor: E,
         room_id: &str,
@@ -96,9 +103,9 @@ impl RoomSummaryStorage {
         sqlx::query!(
             r"
             UPDATE room_summaries
-            SET member_count = member_count + $2,
-                joined_member_count = joined_member_count + $3,
-                invited_member_count = invited_member_count + $4,
+            SET member_count = GREATEST(member_count + $2, 0),
+                joined_member_count = GREATEST(joined_member_count + $3, 0),
+                invited_member_count = GREATEST(invited_member_count + $4, 0),
                 updated_ts = $5
             WHERE room_id = $1
             ",
@@ -178,7 +185,13 @@ impl RoomSummaryStorage {
         tracing::info!(room_id = %request.room_id, user_id = %request.user_id, membership = %request.membership, "Adding member to room summary (in tx)");
         let now = current_timestamp_millis();
 
-        Self::lock_summary_row(&mut **tx, &request.room_id).await?;
+        // 聚合根缺失时必须在**本事务内**补出来：否则这一次写入的 delta 只影响 0 行，
+        // 子表多一行而计数不动，等根在别处被物化时计数从 0 起算 —— 之后任意一次
+        // `invite -> join` 都会减成负数（见 `insert_summary_root_if_absent` 的说明）。
+        if !Self::lock_summary_row(&mut **tx, &request.room_id).await? {
+            Self::insert_summary_root_if_absent(&mut **tx, &request.room_id, now).await?;
+            Self::lock_summary_row(&mut **tx, &request.room_id).await?;
+        }
         let previous = Self::read_member_membership(&mut **tx, &request.room_id, &request.user_id).await?;
 
         let row = sqlx::query_as!(
