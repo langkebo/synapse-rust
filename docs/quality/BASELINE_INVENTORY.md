@@ -1,6 +1,6 @@
 # 基线文件清单（Baseline Inventory）
 
-> 2026-12-09 实测：`scripts/` 下共 **30 个**基线数据文件（不含
+> 2026-12-13 实测：`scripts/` 下共 **31 个**基线数据文件（不含
 > `scripts/check_baseline_consolidation.py` —— 它是迁移合并检查器，名字含 baseline 但不是基线）。
 > 复核命令：`find scripts -name '*baseline*' -type f | sort`。
 >
@@ -30,6 +30,7 @@
 | `scripts/ci/plan_doc_sections_baseline` | `scripts/ci/check_plan_doc_sections.py` | 只降 | 计划文档缺节数 |
 | `scripts/ci/plan_doc_sections_baseline_sqlx` | 同上 | 只降 | SQLx 计划文档的专属豁免 |
 | `scripts/ci/rand_rng_baseline` | `scripts/ci/check_rand_rng_ratchet.sh` | 只降 | 非 CSPRNG 使用点 |
+| `scripts/ci/room_access_baseline` | `scripts/ci/check_room_access_ordering.py` | 只降 | 手写「先查存在、再看 view」的函数数（404/403 顺序） |
 | `scripts/ci/schema_timestamp_baseline` | `scripts/ci/check_schema_timestamp_convention.py` | 只降 | 可空 `updated_ts` 计数 |
 | `scripts/ci/script_ref_baseline` | `scripts/ci/check_script_refs.py` | 只降 | 失效脚本引用数 |
 | `scripts/ci/sleep_baseline` | `scripts/ci/check_sleep_ratchet.py` | 只降 | 无 `sleep-reason:` 的 sleep |

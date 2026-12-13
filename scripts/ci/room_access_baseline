@@ -1,0 +1,10 @@
+# 房间读取前置检查的收敛棘轮（见 scripts/ci/check_room_access_ordering.py）。
+# 只允许减少：新增的同函数体写法一律改回 require_room_view（见脚本头注释）。
+
+SAME_FN_BOTH=1
+ENSURE_VIEW_CALL_SITES=2
+
+# 明细（仅供阅读；路径/行号会随代码移动，不参与比较）
+DETAIL same_fn synapse-web/src/routes/room_access.rs:86 require_room_view
+DETAIL call_site synapse-web/src/routes/handlers/room/management/metadata.rs:50 room_initial_sync
+DETAIL call_site synapse-web/src/routes/room_access.rs:86 require_room_view

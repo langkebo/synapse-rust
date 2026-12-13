@@ -97,7 +97,7 @@ pub async fn enable_burn(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to configure burn-after-read")
@@ -139,7 +139,7 @@ pub async fn get_burn_settings(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to view burn-after-read settings")
@@ -188,7 +188,7 @@ pub async fn mark_burn_read(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to mark burn-after-read events")
@@ -259,7 +259,7 @@ pub async fn track_burn(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to track burn-after-read events")
@@ -296,7 +296,7 @@ pub async fn get_pending_burns(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(
@@ -335,7 +335,7 @@ pub async fn cancel_burn(
         .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
 
     if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
+        return Err(ApiError::not_found("Room not found".to_string()));
     }
 
     ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to cancel burn-after-read events")

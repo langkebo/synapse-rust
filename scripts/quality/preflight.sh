@@ -207,6 +207,14 @@ run "check_changed_line_coverage.py" python3 scripts/ci/check_changed_line_cover
 step "测试：sleep 站点棘轮"
 run "check_sleep_ratchet.py" python3 scripts/ci/check_sleep_ratchet.py
 
+# 房间读取前置检查的收敛棘轮（ROOM-SEM-02）：`room_exists` + `ensure_room_view_access`
+# 原先在 36 处 / 7 个文件里各自手抄，顺序（400 → 404 → 403）就是语义 —— 房间不存在时
+# 必须先答 404，哪怕调用者不是成员。散着写时改一处文案、挪一次判断都不留痕迹。
+# 判据落在**函数体**上：同函数体内两者并存，或 `ensure_room_view_access` 调用点增加，
+# 都判红（基线只许下降）。~50ms，只读 git ls-files 命中的 .rs，与改动集无关 ⇒ 每次都跑。
+step "测试：房间读取前置检查的收敛棘轮（room_access）"
+run "check_room_access_ordering.py" python3 scripts/ci/check_room_access_ordering.py
+
 # Rust 重复率棘轮（jscpd）：CI 已接（ci.yml `duplication ratio ratchet`），
 # 但 preflight 一直没接 —— `check_gate_reachability.py` 因此判它"不可达"。
 # 口径同 CI：`git archive HEAD` 快照 + `--format rust`，只降不升。

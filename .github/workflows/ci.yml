@@ -265,6 +265,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_sleep_ratchet.py
 
+      # ROOM-SEM-02：房间读取的三步前置检查（400 → 404 → 403）此前在 36 处 /
+      # 7 个文件里各抄一份，顺序就是语义 —— 房间不存在必须先答 404，哪怕调用者
+      # 不是成员，否则 `/rooms/!gone:server/xxx` 的 403 等于确认房间存在。
+      # 收敛到 `require_room_view` 后由本步守住"不再长回去"：判据落在函数体上，
+      # 同函数体内 `room_exists` 与 `ensure_room_view_access` 并存即红。
+      - name: Room access ordering ratchet (404 before 403)
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_room_access_ordering.py
+
       # 规则 §18.2/§18.3：jscpd 的 `percentage` 以前只写在季度报告里，季与季之间
       # 新增的克隆没有任何东西会让它变红。本步把它变成棘轮（只降不升）：
       #   current > baseline → FAIL（新增克隆）；current < baseline → FAIL（改善须 --update 锁定）。

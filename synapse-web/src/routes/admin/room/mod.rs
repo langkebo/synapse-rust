@@ -698,7 +698,7 @@ pub async fn get_room_version(
             "room_id": room_id,
             "room_version": version
         }))),
-        None => Err(ApiError::not_found(format!("Room {room_id} not found"))),
+        None => Err(ApiError::not_found("Room not found".to_string())),
     }
 }
 
