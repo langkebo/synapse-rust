@@ -5,8 +5,8 @@ use crate::routes::extractors::MatrixQuery;
 use crate::routes::MatrixJson;
 use crate::routes::{
     extractors::{RoomId, UserId},
-    is_member_ctx, is_member_or_creator_ctx, validate_membership, validate_moderation_reason, validate_room_id,
-    validate_user_id, AuthenticatedUser,
+    is_member_ctx, is_member_or_creator_ctx, require_room_view, validate_membership, validate_moderation_reason,
+    validate_room_id, validate_user_id, AuthenticatedUser,
 };
 use crate::utils::auth::resolve_request_id;
 use axum::{
@@ -636,14 +636,9 @@ pub(crate) async fn get_room_membership(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, target_user_id)): MatrixPath<(RoomId, UserId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_user_id(target_user_id.as_str())?;
 
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let membership = ctx
         .room_service
@@ -707,12 +702,7 @@ pub(crate) async fn get_room_invites(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let _invites = ctx.room_service.membership().get_joined_members_with_profiles(&room_id).await?;
 
