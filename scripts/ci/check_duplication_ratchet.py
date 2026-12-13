@@ -16,9 +16,13 @@
 
 ## 统计口径（与规则 §18.1 逐字一致）
 
-- **快照**：`git archive HEAD` 解包到临时目录再扫 —— 等价于 CI 的干净 checkout。
+- **快照**：把"这次要提交的树"解包到临时目录再扫（pre-commit 阶段取暂存区
+  `git write-tree`，CI 干净 checkout 上 index == HEAD，两者同值）。
   直接扫工作区会让同一提交在不同人的机器上得到不同数字（工作区里常有别人未提交的
-  在途重构；2026-12-04 的文档度量门禁就是被这件事顶红的）。
+  在途重构；2026-12-04 的文档度量门禁就是被这件事顶红的）。**不取 `HEAD` 是为了
+  不慢一拍**：pre-commit 时 `HEAD` 还是上一次提交，拿它判"这次提交是否新增克隆"
+  永远判的是上一刀，一次"先引入克隆、又在同一提交里消除"的修复会被上一提交的
+  数字顶红（2026-12-13 实测）。
 - **参数**：`--format rust --min-tokens 50 --min-lines 5`，外加显式
   `--max-lines 100000 --max-size 10mb`。后两个不是"放松"：jscpd 的默认值
   （`--max-lines 1000 --max-size 100kb`）会**静默跳过**超限文件，导致口径不完整。
@@ -99,10 +103,16 @@ def jscpd_cmd() -> list[str]:
     )
 
 
-def head_snapshot(dest: Path) -> None:
-    """把 HEAD 的受控文件解包到 `dest`（不读工作区，也不受暂存区污染）。"""
+def candidate_snapshot(dest: Path) -> None:
+    """把这次要提交的树解包到 `dest`（不读工作区；CI 上等价于 HEAD）。"""
+    tree = subprocess.run(
+        ["git", "-C", str(ROOT), "write-tree"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     proc = subprocess.run(
-        ["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD"],
+        ["git", "-C", str(ROOT), "archive", "--format=tar", tree],
         capture_output=True,
         check=True,
     )
@@ -111,11 +121,11 @@ def head_snapshot(dest: Path) -> None:
 
 
 def measure() -> tuple[Decimal, int, int]:
-    """返回 (重复占比百分数, 克隆对数, 重复行数)，全部来自 HEAD 快照。"""
+    """返回 (重复占比百分数, 克隆对数, 重复行数)，全部来自本次要提交的树。"""
     with tempfile.TemporaryDirectory(prefix="dup-ratchet-") as tmp:
         snapshot = Path(tmp) / "snap"
         snapshot.mkdir()
-        head_snapshot(snapshot)
+        candidate_snapshot(snapshot)
         report = Path(tmp) / "report"
         # cwd 指到快照里：jscpd 会从 cwd 自动加载 `.jscpd.json`，不能让它读到仓库根。
         proc = subprocess.run(
@@ -173,7 +183,8 @@ def write_baseline(value: Decimal, clones: int, duplicated_lines: int) -> None:
     BASELINE.write_text(
         "# jscpd Rust 克隆占比（规则 §18）。只许下降：\n"
         "#   python3 scripts/ci/check_duplication_ratchet.py --update\n"
-        "# 口径：git archive HEAD 快照 + --format rust --min-tokens 50 --min-lines 5，\n"
+        "# 口径：暂存区快照（git write-tree；CI 干净 checkout 上 == HEAD）\n"
+        "#       + --format rust --min-tokens 50 --min-lines 5，\n"
         "#       显式 --max-lines 100000 --max-size 10mb（扫描 100% 源码，不跳过大文件），\n"
         "#       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。\n"
         f"{BASELINE_KEY}={value}\n"

@@ -4,6 +4,34 @@
 
 use super::*;
 
+/// 生产调用形态的投影写入：在调用方事务里写 `room_summary_members` 一行。
+///
+/// `room_memberships` 的权威行由调用方先写（`trg_sync_member_count` 因此已经记过
+/// 一次账），这里只补投影，正好覆盖"同一次落库只记一次"的判据。
+async fn add_summary_member_tx(
+    storage: &RoomSummaryStorage,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    room_id: &str,
+    user_id: &str,
+    membership: &str,
+) {
+    storage
+        .add_member_in_tx(
+            CreateSummaryMemberRequest {
+                room_id: room_id.to_string(),
+                user_id: user_id.to_string(),
+                display_name: None,
+                avatar_url: None,
+                membership: membership.to_string(),
+                is_hero: Some(false),
+                last_active_ts: None,
+            },
+            tx,
+        )
+        .await
+        .unwrap();
+}
+
 /// 子表先于聚合根存在时，`ensure_summary` 的初值必须从子表派生，而不是硬编码 0。
 ///
 /// 修复前的复现路径：投影里已有 1 join + 1 invite，根物化时写 0/0/0，随后把那条
@@ -90,21 +118,7 @@ async fn test_add_member_in_tx_creates_missing_summary_root() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    storage
-        .add_member_in_tx(
-            CreateSummaryMemberRequest {
-                room_id: room_id.clone(),
-                user_id: user_id.clone(),
-                display_name: None,
-                avatar_url: None,
-                membership: "invite".to_string(),
-                is_hero: Some(false),
-                last_active_ts: None,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
+    add_summary_member_tx(&storage, &mut tx, &room_id, &user_id, "invite").await;
     tx.commit().await.unwrap();
 
     let summary = storage.get_summary(&room_id).await.unwrap().unwrap();
@@ -120,21 +134,7 @@ async fn test_add_member_in_tx_creates_missing_summary_root() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    storage
-        .add_member_in_tx(
-            CreateSummaryMemberRequest {
-                room_id: room_id.clone(),
-                user_id: user_id.clone(),
-                display_name: None,
-                avatar_url: None,
-                membership: "join".to_string(),
-                is_hero: Some(false),
-                last_active_ts: None,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
+    add_summary_member_tx(&storage, &mut tx, &room_id, &user_id, "join").await;
     tx.commit().await.unwrap();
 
     let summary = storage.get_summary(&room_id).await.unwrap().unwrap();
@@ -167,21 +167,7 @@ async fn test_add_member_in_tx_does_not_double_count_membership_trigger() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    storage
-        .add_member_in_tx(
-            CreateSummaryMemberRequest {
-                room_id: room_id.clone(),
-                user_id: user_id.clone(),
-                display_name: None,
-                avatar_url: None,
-                membership: "join".to_string(),
-                is_hero: Some(false),
-                last_active_ts: None,
-            },
-            &mut tx,
-        )
-        .await
-        .unwrap();
+    add_summary_member_tx(&storage, &mut tx, &room_id, &user_id, "join").await;
     tx.commit().await.unwrap();
 
     let summary = storage.get_summary(&room_id).await.unwrap().unwrap();

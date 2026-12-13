@@ -51,7 +51,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1732** / **572278** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1732** / **572267** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **419**（`.rs` **331**；unit **139** / integration **181** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **173 处 / 1385 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -61,9 +61,9 @@
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默忽略 | 全仓 **1570 行命中 / 416 个文件有命中 / 1732 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
+| 生产静默忽略 | 全仓 **1571 行命中 / 417 个文件有命中 / 1732 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
 | 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **5.09%**（基线 5.09；clones 2146，21926 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
+| 重复率 | **5.09%**（基线 5.09；clones 2148，21938 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **419**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。

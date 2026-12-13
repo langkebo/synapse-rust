@@ -165,7 +165,10 @@ impl AdminRegistrationService {
     }
 
     /// See [`register_admin_user`].
-    #[::tracing::instrument(skip(self))]
+    #[::tracing::instrument(
+        skip(self, request),
+        fields(username = %request.username, admin = request.admin.unwrap_or_default())
+    )]
     pub async fn register_admin_user(&self, request: AdminRegisterRequest) -> ApiResult<AdminRegisterResponse> {
         if !self.config.enabled {
             return Err(ApiError::forbidden("Admin registration is not enabled".to_string()));

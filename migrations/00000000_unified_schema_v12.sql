@@ -37,6 +37,9 @@
 --   v12.0.5 (2026-12-05): WEB-07 新增 saml_pending_bindings（一次性账号绑定令牌）；
 --                         saml_user_mapping 增加 bound_via / bound_ts 与 user_id 索引。
 --                         既有表靠 ADD COLUMN IF NOT EXISTS 自愈。
+--   v12.0.6 (2026-12-13): 42 张表的 updated_ts 收敛为 NOT NULL + 默认值（存量库
+--                         重放时由文件末尾的 DO 块自愈）；saml_logout_requests 补
+--                         idp_entity_id / expires_at。见该段注释里的 500 事故。
 --
 -- 不变式（tests/unit/migration_consistency_tests.rs 守着前两条）:
 --   - migrations/ 下只允许存在一个 `00000000_unified_schema_v*.sql` 基线
@@ -6489,3 +6492,79 @@ CREATE INDEX IF NOT EXISTS idx_event_self_destruct_due
 CREATE INDEX IF NOT EXISTS idx_event_self_destruct_vanished
     ON event_self_destruct (vanished_ts)
     WHERE is_done = FALSE AND vanished_ts IS NOT NULL;
+
+-- ============================================================================
+-- v12.0.6 (2026-12-13): `updated_ts` 的 NOT NULL 自愈 + saml_logout_requests 补列
+--
+-- 事故（2026-12-13 部署验证实测）：`POST /_synapse/admin/v1/register` 返回 500，
+-- 应用日志是
+--   `context=Failed to create user error=error occurred while decoding column 8: unexpected null`
+-- 位置索引 8 是 `users.updated_ts`。`sqlx` 的 `query_as!` 按**位置**解码，列的
+-- 可空性取自**编译期**的库 catalog：基线里它是 `BIGINT NOT NULL DEFAULT ...`，
+-- 于是生成的是非 `Option` 解码；而存量库里这一列仍是 `is_nullable = YES` 且
+-- 无默认值 —— 值本身不为空也没用，驱动走的是"列声明可空"的分支。
+--
+-- 根因不止 `users` 一张表：基线重放是 **add-only** 的
+-- （`CREATE TABLE IF NOT EXISTS` 对已存在的表整体空转），所以「事后把列收紧成
+-- NOT NULL / 补默认值」这类变更永远落不到存量库。线上实测 42 张表停在旧形态。
+--
+-- 逐表收敛，三步按顺序做：
+--   1. 补默认值，与各表基线定义一致：
+--      `DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT`；
+--   2. 回填历史 NULL（优先同表 `created_ts`，无该列时取当前毫秒）；
+--   3. `SET NOT NULL`。
+--
+-- 条件全部挂在 `is_nullable = 'YES'` 上，重复执行零副作用；`.sqlx/` 离线元数据
+-- 也因此无需重生成 —— 它记录的本来就是收敛后的形态。
+DO $$
+DECLARE
+    target RECORD;
+    has_created_ts BOOLEAN;
+BEGIN
+    FOR target IN
+        SELECT c.table_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema
+         AND t.table_name = c.table_name
+        WHERE c.table_schema = current_schema()
+          AND c.column_name = 'updated_ts'
+          AND c.is_nullable = 'YES'
+          AND c.data_type = 'bigint'
+          AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE %I ALTER COLUMN updated_ts SET DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT',
+            target.table_name
+        );
+
+        SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = target.table_name
+              AND column_name = 'created_ts'
+        ) INTO has_created_ts;
+
+        IF has_created_ts THEN
+            EXECUTE format(
+                'UPDATE %I SET updated_ts = COALESCE(created_ts, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT) WHERE updated_ts IS NULL',
+                target.table_name
+            );
+        ELSE
+            EXECUTE format(
+                'UPDATE %I SET updated_ts = (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT WHERE updated_ts IS NULL',
+                target.table_name
+            );
+        END IF;
+
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN updated_ts SET NOT NULL', target.table_name);
+    END LOOP;
+END;
+$$;
+
+-- `saml_logout_requests`：存量库建表早于这两列，`CREATE TABLE IF NOT EXISTS` 对已存在
+-- 的表整体空转，故显式补列（与上文表定义保持同一形态）。
+ALTER TABLE saml_logout_requests ADD COLUMN IF NOT EXISTS idp_entity_id TEXT;
+ALTER TABLE saml_logout_requests ADD COLUMN IF NOT EXISTS expires_at BIGINT;
