@@ -38,6 +38,10 @@ mod coverage_ratchet_exemption_tests;
 // PR 覆盖率车道：范围由 diff → crate 的映射决定，口径是"变更行下界"（不读合并基线）。
 mod e2ee_shape_only_tests;
 mod event_report_shape_only_tests;
+// 结构守卫：每个 `impl EventWriter` 都必须覆盖 trait 的必需方法名。
+// ⚠️ 只管「方法在不在」，管不了「方法体里少一行」——行为维度由
+//    notifying_event_writer_wakeup_tests 覆盖。
+mod event_writer_impl_coverage_tests;
 mod federation_cache_shape_only_tests;
 mod federation_device_list_writer_tests;
 mod federation_shape_only_tests;
@@ -60,6 +64,9 @@ mod module_shape_only_tests;
 mod msc4108_rendezvous_route_tests;
 mod msc_semantics_guard_tests;
 mod msc_tests;
+// 行为守卫：装饰器漏写 after_commit 时，sync 等待者不会被唤醒。
+// 纯内存（InMemoryEventStore + EventNotifier 的 DashMap），不依赖数据库。
+mod notifying_event_writer_wakeup_tests;
 mod placeholder_scan_tests;
 mod pr_coverage_lane_tests;
 mod push_notification_route_tests;
