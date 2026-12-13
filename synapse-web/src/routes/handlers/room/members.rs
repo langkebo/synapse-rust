@@ -1,4 +1,3 @@
-use super::ensure_room_view_access;
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
@@ -667,9 +666,7 @@ pub(crate) async fn get_membership_events(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<MembershipEventsRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let limit = body.limit.unwrap_or(100).min(1000) as i64;
 

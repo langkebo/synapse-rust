@@ -1,11 +1,11 @@
 //! Room state read endpoints.
 
-use super::super::{ensure_room_view_access, normalize_room_event_type, state_event_content_response};
+use super::super::{normalize_room_event_type, state_event_content_response};
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::RoomId;
-use crate::routes::{require_room_view, validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde_json::{json, Value};
 use synapse_common::ApiError;
@@ -146,8 +146,7 @@ pub(crate) async fn get_room_permissions(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let power_levels_events =
         ctx.room_service.messaging().get_state_events_by_type(&room_id, "m.room.power_levels").await?;

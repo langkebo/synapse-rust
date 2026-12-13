@@ -1,11 +1,11 @@
 //! Event signing, verification, translation, and conversion endpoints.
 
-use super::super::{ensure_room_view_access, get_room_event};
+use super::super::get_room_event;
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::{EventId, RoomId};
 use crate::routes::MatrixJson;
-use crate::routes::{require_room_view, validate_event_id, validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_event_id, AuthenticatedUser};
 use crate::utils::auth::resolve_request_id;
 use axum::extract::{Json, State};
 use axum::http::HeaderMap;
@@ -151,9 +151,8 @@ pub(crate) async fn translate_room_event(
     MatrixJson(body): MatrixJson<TranslateRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let request_id = resolve_request_id(&headers);
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let event = get_room_event(&ctx, &room_id, &event_id).await?;
     let source_text = event.get("content").and_then(|c| c.get("body")).and_then(|value| value.as_str()).unwrap_or("");
@@ -244,9 +243,8 @@ pub(crate) async fn convert_room_event(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let event = get_room_event(&ctx, &room_id, &event_id).await?;
 

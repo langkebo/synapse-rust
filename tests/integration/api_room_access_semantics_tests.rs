@@ -295,6 +295,41 @@ async fn room_access_semantics_capabilities_rejects_malformed_room_id() {
     assert_eq!(body["errcode"], "M_INVALID_PARAM");
 }
 
+/// 「只有 view_access」的 9 处端点补齐存在检查后：房间不存在一律 404，不再是 403。
+///
+/// 批 4 的行为变更登记项。这些端点此前只跑 `ensure_room_view_access`，房间不存在时
+/// 与「存在但没权限」同为 403，客户端无法区分；改走 `require_room_view` 后统一为
+/// 404 M_NOT_FOUND。存在但非成员仍是 403（见上方 capabilities 用例）。
+#[tokio::test]
+async fn room_access_semantics_missing_room_is_404_on_former_view_only_endpoints() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let room_id = format!("!room_sem_gap_{}:remote.example", uuid::Uuid::new_v4().simple());
+    let event_id = "$room_sem_gap_event:remote.example";
+
+    let cases: [(&str, String, Option<serde_json::Value>); 7] = [
+        ("GET", format!("{VENDOR}/rooms/{room_id}/permissions"), None),
+        ("GET", format!("{VENDOR}/rooms/{room_id}/resolve"), None),
+        ("POST", format!("{VENDOR}/rooms/{room_id}/get_membership_events"), Some(json!({}))),
+        ("GET", format!("{VENDOR}/rooms/{room_id}/receipts/m.read/{event_id}"), None),
+        ("GET", format!("{VENDOR}/rooms/{room_id}/keys/{event_id}"), None),
+        ("POST", format!("{VENDOR}/rooms/{room_id}/translate/{event_id}"), Some(json!({}))),
+        ("POST", format!("{VENDOR}/rooms/{room_id}/convert/{event_id}"), Some(json!({}))),
+    ];
+
+    for (method, uri, body) in cases {
+        let (status, response) = send(&app, method, &uri, Some(&alice.token), body).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{method} {uri} 在房间不存在时必须先于权限检查返回 404，实得 {status}: {response}"
+        );
+        assert_eq!(response["errcode"], "M_NOT_FOUND", "{method} {uri} 的错误码应为 M_NOT_FOUND: {response}");
+    }
+}
+
 /// #20501：服务器不在房间、仍有 pending invite 时 forget 必须被拒绝。
 #[tokio::test]
 async fn room_access_semantics_forget_rejected_with_pending_invite_off_room() {

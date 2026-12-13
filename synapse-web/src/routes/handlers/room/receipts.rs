@@ -1,10 +1,10 @@
-use super::{ensure_room_view_access, get_room_event};
+use super::get_room_event;
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::MatrixJson;
 use crate::routes::{
-    ensure_room_member_ctx, is_member_or_creator_ctx, validate_event_id, validate_receipt_type, validate_room_id,
-    AuthenticatedUser,
+    ensure_room_member_ctx, is_member_or_creator_ctx, require_room_view, validate_event_id, validate_receipt_type,
+    validate_room_id, AuthenticatedUser,
 };
 use axum::extract::{Json, State};
 use serde::{Deserialize, Serialize};
@@ -63,12 +63,11 @@ pub(crate) async fn get_receipts(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, receipt_type, event_id)): MatrixPath<(RoomId, String, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_receipt_type(&receipt_type)?;
     let event_id = event_id.replace("%24", "$");
     validate_event_id(&event_id)?;
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
     get_room_event(&ctx, &room_id, &event_id).await?;
 
     let receipts = ctx.room_service.messaging().get_receipts(&room_id, &receipt_type, &event_id).await?;

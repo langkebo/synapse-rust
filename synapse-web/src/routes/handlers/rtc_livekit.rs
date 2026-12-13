@@ -43,8 +43,7 @@
 //! 预建（带 1 分钟缓存）。详见 `synapse_services::rtc::livekit_sfu`。
 
 use crate::routes::context::RoomContext;
-use crate::routes::handlers::room::ensure_room_view_access;
-use crate::routes::{ensure_room_member_strict_ctx, ApiError, AuthenticatedUser};
+use crate::routes::{ensure_room_member_strict_ctx, require_room_view, ApiError, AuthenticatedUser};
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -98,7 +97,7 @@ async fn local_get_token(
 ) -> Result<String, ApiError> {
     // ── 1. 必须是房间成员（403）──────────────────────────────────────
     // 复用既有的严格成员判定，错误码与信息与其它房间读接口一致。
-    ensure_room_view_access(ctx, auth_user, &req.room_id).await?;
+    require_room_view(ctx, auth_user, &req.room_id).await?;
 
     // ── 2. url 必须是本机配置且能签发 token 的 focus ────────────────
     let infra = &ctx.rtc_domain_service.infra;

@@ -1,12 +1,11 @@
 //! Read-only room event endpoints: single event, event keys, threads,
 //! encrypted events, event fragments, reduced events, and event URLs.
 
-use super::super::ensure_room_view_access;
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{EventId, RoomId, UserId};
-use crate::routes::{require_room_view, validate_event_id, validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_event_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -49,10 +48,9 @@ pub(crate) async fn get_event_keys(
     let room_id = room_id.replace("%21", "!").replace("%3A", ":");
     let event_id = event_id.replace("%24", "$");
 
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     Err(ApiError::unrecognized("Event keys are not implemented by this server"))
 }
@@ -66,10 +64,9 @@ pub(crate) async fn get_room_thread(
     let room_id = room_id.replace("%21", "!").replace("%3A", ":");
     let event_id = event_id.replace("%24", "$");
 
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let root_event = ctx.room_service.messaging().get_event(&room_id, &event_id).await?;
 
