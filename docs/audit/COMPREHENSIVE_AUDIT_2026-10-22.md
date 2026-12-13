@@ -56,14 +56,14 @@
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **173 处 / 1384 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | 同上（`SLEEP_*`） |
-| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES`） |
-| `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 186） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES`；口径见 §二） |
-| 依赖分裂 | **13 组**（37 crate 名 / 11 多版本名）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
+| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
+| `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
+| 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
 | 生产静默忽略 | 全仓 **1570 行命中 / 416 个文件有命中 / 1731 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
 | 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **5.11%**（基线 5.11；clones 2154，21985 行） | 同上（`DUP_PERCENTAGE`） |
+| 重复率 | **5.11%**（基线 5.11；clones 2154，21985 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **419**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。
@@ -97,7 +97,7 @@ grep -rniE "room_memberships.*archiv" --include='*.rs' --include='*.sql' . | gre
 **无开放项。** CODE-06 已关闭（`c5d918c3b`），索引见附录 D。
 
 - **7 个生产函数 >300 行**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**
-  （最长 186 行）。这 7 个都是「装配/编排」型：参数来自调用点、步骤线性，抽成子函数只会把同一份参数表抄两遍。
+  （最长 172 行）。这 7 个都是「装配/编排」型：参数来自调用点、步骤线性，抽成子函数只会把同一份参数表抄两遍。
 - 两个 >450 行的已拆完，**只按语义段移动代码、行为不变**：`create_room_inner` 592 → 约 45、
   `join_room_via_federation_with_reason` 451 → 约 140（`lifecycle` 41 passed、`membership` 117 passed）。
 - 拆分后 helper 与调用方同文件会顶破单文件行数棘轮，因此按语义迁到

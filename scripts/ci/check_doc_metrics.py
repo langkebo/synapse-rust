@@ -356,10 +356,10 @@ def _cfg_test_spans(lines: list[str]) -> list[tuple[int, int]]:
     return spans
 
 
-@functools.lru_cache(maxsize=1)
-def long_production_functions() -> tuple[int, int]:
-    """(>300 行的生产函数个数, 其中最长者行数)。口径见审计 §二。"""
-    lengths: list[int] = []
+def _function_lengths_by_context() -> tuple[list[int], list[int]]:
+    """(生产区函数行数, `#[cfg(test)]` 内函数行数)。同一套花括号配对口径，按上下文分桶。"""
+    production: list[int] = []
+    inline_tests: list[int] = []
     for rel, blob in index_blobs("*.rs").items():
         if TEST_PATH_RE.search(rel):
             continue
@@ -386,10 +386,30 @@ def long_production_functions() -> tuple[int, int]:
                             break
                 if end:
                     break
-            if end and end - index >= 300:
-                if not any(start <= index <= stop for start, stop in spans):
-                    lengths.append(end - index)
-    return len(lengths), max(lengths, default=0)
+            if not end:
+                continue
+            target = (
+                inline_tests
+                if any(start <= index <= stop for start, stop in spans)
+                else production
+            )
+            target.append(end - index)
+    return production, inline_tests
+
+
+@functools.lru_cache(maxsize=1)
+def long_production_functions() -> tuple[int, int]:
+    """(>300 行的生产函数个数, 其中最长者行数)。口径见审计 §二。"""
+    production, _ = _function_lengths_by_context()
+    over = [length for length in production if length >= 300]
+    return len(over), max(over, default=0)
+
+
+@functools.lru_cache(maxsize=1)
+def max_test_function_lines() -> int:
+    """`#[cfg(test)]` 内最长函数行数 —— 支撑审计「测试上下文无 ≥300 行函数」。"""
+    _, inline_tests = _function_lengths_by_context()
+    return max(inline_tests, default=0)
 
 
 @functools.lru_cache(maxsize=1)
@@ -459,6 +479,27 @@ def duplication_percentage() -> float:
 
 
 @functools.lru_cache(maxsize=1)
+def duplication_context() -> tuple[int, int]:
+    """(`clones`, `duplicated_lines`) —— `duplication_baseline` 注释里的复核上下文。
+
+    同样不跑 jscpd：这两个数只在 `--update` 时由棘轮脚本写入，属"已记录实测值"，
+    文档只能引用、不能另抄一份（2026-12-13 之前审计 §0.1 就是手抄的机会主义者）。
+    """
+    rel = "scripts/ci/duplication_baseline"
+    blob = index_blobs(rel).get(rel)
+    if blob is None:
+        raise SystemExit(f"FAIL 暂存区里没有 {rel}（度量真源变了，先修本脚本）")
+    match = re.search(
+        r"clones=(\d+)\s+duplicated_lines=(\d+)", blob.decode("utf-8", errors="replace")
+    )
+    if match is None:
+        raise SystemExit(
+            f"FAIL {rel} 缺少 `clones=<n> duplicated_lines=<n>` 复核上下文行"
+        )
+    return int(match.group(1)), int(match.group(2))
+
+
+@functools.lru_cache(maxsize=1)
 def file_size_ratchet() -> tuple[int, int]:
     """(参与扫描的 .rs 文件数, 超 `THRESHOLD` 行的文件数)。
 
@@ -522,8 +563,17 @@ METRICS = {
     "SLEEP_TEST_FILE": lambda: sleep_buckets()["TEST_FILE"],
     "BIG_RS_FILES": lambda: big_rs_files()[0],
     "BIG_PROD_RS_FILES": lambda: big_rs_files()[1],
+    # `>2000` 行那一行点名了最大的两个文件：行数也现算（改名即红，不许留旧值）。
+    "RTS_MIGRATED_LINES": lambda: index_lines(
+        "tests/integration/room_service_tests_migrated.rs"
+    ),
+    "DERIVED_TABLE_INC_LINES": lambda: index_lines(
+        "synapse-web/src/routes/derived_route_table_always.inc.rs"
+    ),
     "LONG_PROD_FUNCTIONS": lambda: long_production_functions()[0],
     "MAX_PROD_FUNCTION_LINES": lambda: long_production_functions()[1],
+    # 「测试上下文无 ≥300 行函数」此前是手抄的 186，实际最长已降到 172（2026-12-13）。
+    "MAX_TEST_FUNCTION_LINES": max_test_function_lines,
     "SPLIT_DEPS_GROUPS": split_dep_groups,
     "GATE_SCRIPTS": gate_script_count,
     "UPDATED_TS_NOT_NULL": lambda: schema_timestamp()[0],
@@ -540,6 +590,10 @@ METRICS = {
     ),
     "AUTH_PUBLIC_PCT": lambda: round(route_auth()[3] / route_auth()[0] * 100, 1),
     "DUP_PERCENTAGE": duplication_percentage,
+    # 重复率那一行还带了 clones / duplicated_lines：它们是 `--update` 时写入基线的
+    # 复核上下文（不参与判据），文档同样只能引用，不许另抄。
+    "DUP_CLONES": lambda: duplication_context()[0],
+    "DUP_DUPLICATED_LINES": lambda: duplication_context()[1],
     "FILE_SIZE_SCANNED": lambda: file_size_ratchet()[0],
     "FILE_SIZE_OVER_600": lambda: file_size_ratchet()[1],
 }
@@ -877,6 +931,45 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
         "§0.1 鉴权覆盖：真正公开比例",
     ),
     (AUDIT_DOC, "DUP_PERCENTAGE", r"\| 重复率 \| \*\*(?P<v>\d+\.\d+)%", "§0.1 重复率"),
+    # 重复率那一行的 clones / 行数：此前手抄、无人看着（2026-12-13 首次接门禁）。
+    (
+        AUDIT_DOC,
+        "DUP_CLONES",
+        r"clones (?P<v>\d+)，",
+        "§0.1 重复率：clones",
+    ),
+    (
+        AUDIT_DOC,
+        "DUP_DUPLICATED_LINES",
+        r"clones \d+，(?P<v>\d+) 行",
+        "§0.1 重复率：duplicated lines",
+    ),
+    # `>2000 行` 那一行点名了两个最大文件，行数此前手抄（2026-12-13 首次接门禁）。
+    (
+        AUDIT_DOC,
+        "RTS_MIGRATED_LINES",
+        r"`room_service_tests_migrated\.rs` (?P<v>\d+)",
+        "§0.1 大文件：room_service_tests_migrated.rs 行数",
+    ),
+    (
+        AUDIT_DOC,
+        "DERIVED_TABLE_INC_LINES",
+        r"`derived_route_table_always\.inc\.rs` (?P<v>\d+)",
+        "§0.1 大文件：derived_route_table_always.inc.rs 行数",
+    ),
+    # 「测试上下文无 ≥300 行函数」的最长值：此前写 186，实测已 172（2026-12-13）。
+    (
+        AUDIT_DOC,
+        "MAX_TEST_FUNCTION_LINES",
+        r"无 ≥300 行函数\*\*（最长 (?P<v>\d+)）",
+        "§0.1 测试上下文最长函数",
+    ),
+    (
+        AUDIT_DOC,
+        "MAX_TEST_FUNCTION_LINES",
+        r"（最长 (?P<v>\d+) 行）",
+        "§二 测试上下文最长函数",
+    ),
     (
         AUDIT_DOC,
         "DUP_PERCENTAGE",
