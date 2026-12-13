@@ -38,7 +38,7 @@
 
 - 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
-- 当前 **全部 73 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.11% 与基线一致、
+- 当前 **全部 73 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.09% 与基线一致、
   依赖分裂 31 → **13 组**（实质改进）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
@@ -51,7 +51,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1731** / **571954** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1731** / **571956** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **419**（`.rs` **331**；unit **139** / integration **181** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **173 处 / 1384 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -63,7 +63,7 @@
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
 | 生产静默忽略 | 全仓 **1570 行命中 / 416 个文件有命中 / 1731 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
 | 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **5.11%**（基线 5.11；clones 2154，21985 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
+| 重复率 | **5.09%**（基线 5.09；clones 2146，21926 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **419**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。
@@ -348,7 +348,7 @@ check_sleep_ratchet.py                95 站点，未增加
 check_file_size_ratchet.py            1381 文件 / 139 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       13 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
-check_duplication_ratchet.py          5.11%（= 基线）
+check_duplication_ratchet.py          5.09%（= 基线）
 check_axum_path_syntax.py             OK
 check_route_auth.py                   1000 路由 / 91.9% 需凭证
 check_capability_ledger.py            C1–C4 全通过

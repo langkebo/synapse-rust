@@ -675,6 +675,8 @@ pub async fn get_room_version(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
+    require_room_exists_admin(&ctx, &room_id).await?;
+
     let version = ctx.room_service.state().get_room_version(&room_id).await.map_err(ApiError::from)?;
 
     match version {
