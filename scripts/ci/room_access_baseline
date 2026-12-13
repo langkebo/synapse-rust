@@ -4,6 +4,7 @@
 SAME_FN_BOTH=0
 SAME_FN_MEMBER=0
 ENSURE_VIEW_CALL_SITES=2
+ADMIN_ROOM_EXISTS_DIRECT=0
 
 # 明细（仅供阅读；路径/行号会随代码移动，不参与比较）
 DETAIL call_site synapse-web/src/routes/handlers/room/management/metadata.rs:50 room_initial_sync

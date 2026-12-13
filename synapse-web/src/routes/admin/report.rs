@@ -1,6 +1,7 @@
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::RoomId;
+use crate::routes::require_room_exists_admin;
 use crate::routes::AdminUser;
 use axum::{
     extract::State,
@@ -190,11 +191,7 @@ pub async fn get_room_reports(
     MatrixPath(room_id): MatrixPath<RoomId>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<RoomReportsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = params
         .limit
@@ -236,11 +233,7 @@ pub async fn get_room_report(
     State(ctx): State<AdminContext>,
     MatrixPath((room_id, report_id)): MatrixPath<(String, i64)>,
 ) -> Result<Json<Value>, ApiError> {
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let report = ctx.event_report_service.get_report(report_id).await?;
 
@@ -257,11 +250,7 @@ pub async fn delete_room_report(
     State(ctx): State<AdminContext>,
     MatrixPath((room_id, report_id)): MatrixPath<(String, i64)>,
 ) -> Result<Json<Value>, ApiError> {
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let report = ctx.event_report_service.get_report(report_id).await?;
 

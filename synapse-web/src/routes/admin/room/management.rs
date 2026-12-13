@@ -3,6 +3,7 @@ use crate::routes::admin::audit::{record_audit_event, resolve_request_id};
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::{RoomId, UserId};
+use crate::routes::require_room_exists_admin;
 use crate::routes::validate_moderation_reason;
 use crate::routes::AdminUser;
 use crate::routes::MatrixJson;
@@ -102,9 +103,7 @@ pub async fn block_room(
     headers: HeaderMap,
     MatrixJson(body): MatrixJson<BlockRoomRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     ctx.room_service.state().block_room(&room_id, &admin.user_id, body.reason.as_deref()).await?;
 
@@ -132,9 +131,7 @@ pub async fn get_room_block_status(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let blocked_at = ctx.room_service.state().get_room_block_status(&room_id).await?;
 
@@ -155,9 +152,7 @@ pub async fn unblock_room(
     MatrixPath(room_id): MatrixPath<RoomId>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     ctx.room_service.state().unblock_room(&room_id).await?;
 
@@ -184,9 +179,7 @@ pub async fn make_room_admin(
     MatrixJson(body): MatrixJson<MakeRoomAdminRequest>,
 ) -> Result<Json<Value>, ApiError> {
     crate::routes::admin::ensure_super_admin_for_privilege_change(&admin)?;
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     if ctx.account_identity_service.get_user_by_id(&body.user_id).await?.is_none() {
         return Err(ApiError::not_found("User not found".to_string()));
@@ -218,9 +211,7 @@ pub async fn purge_history(
     let dry_run = body.dry_run.unwrap_or(false);
     let delete_local_events = body.delete_local_events.unwrap_or(false);
 
-    if !ctx.room_service.state().room_exists(room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, room_id).await?;
 
     // 取值。尾臂**不再**是 `unreachable!()`：类型上它是可达的（两个边界同时给 / 都不给），
     // 只是上面刚拒绝过。写成 panic 的话，哪天有人调整上面的校验（或挪走它），
@@ -317,9 +308,7 @@ pub async fn backfill_room(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<BackfillRoomRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = body.limit.map(|n| n.min(u64::from(u32::MAX)) as u32);
 
@@ -345,9 +334,7 @@ pub async fn purge_room(
     let room_id =
         body.room_id.as_deref().ok_or_else(|| ApiError::bad_request("Missing 'room_id' field".to_string()))?;
 
-    if !ctx.room_service.state().room_exists(room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, room_id).await?;
 
     // P2 #33: 审计日志 - delete_room 操作
     tracing::warn!(
@@ -489,9 +476,7 @@ pub async fn kick_user_by_body(
 /// U-2: this must be the active predicate (row-existence would let deactivated
 /// accounts be force-joined / banned / kicked).
 async fn ensure_room_and_active_user(ctx: &AdminContext, room_id: &str, user_id: &str) -> Result<(), ApiError> {
-    if !ctx.room_service.state().room_exists(room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(ctx, room_id).await?;
 
     if !ctx.account_identity_service.active_user_exists(user_id).await? {
         return Err(ApiError::not_found("User not found".to_string()));
@@ -647,9 +632,7 @@ pub async fn redact_room_events(
     }
 
     // Verify room exists (fail-closed: don't reveal whether room has events)
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let request_id = resolve_request_id(&headers);
 

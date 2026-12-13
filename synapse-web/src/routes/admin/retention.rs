@@ -1,6 +1,7 @@
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::RoomId;
+use crate::routes::require_room_exists_admin;
 use crate::routes::AdminUser;
 use crate::routes::MatrixJson;
 use axum::{
@@ -93,11 +94,7 @@ pub async fn get_room_retention_policy(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let policy = ctx.retention_service.get_room_policy(&room_id).await?;
 
@@ -125,9 +122,7 @@ pub async fn set_room_retention_policy(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<RetentionPolicyRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let policy = ctx
         .retention_service
@@ -156,9 +151,7 @@ pub async fn run_retention(
 ) -> Result<Json<Value>, ApiError> {
     match body.room_id {
         Some(room_id) => {
-            if !ctx.room_service.state().room_exists(&room_id).await? {
-                return Err(ApiError::not_found("Room not found".to_string()));
-            }
+            require_room_exists_admin(&ctx, &room_id).await?;
 
             let log = ctx.retention_service.run_cleanup(&room_id).await?;
             Ok(Json(json!({

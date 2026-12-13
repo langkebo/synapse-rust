@@ -10,7 +10,7 @@ pub mod types;
 use crate::routes::admin::room::types::{RoomTokenSyncQueryParams, SearchAllRoomsRequest, SearchRoomMessagesRequest};
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::{EventId, RoomId};
-use crate::routes::{AdminUser, AppState};
+use crate::routes::{require_room_exists_admin, AdminUser, AppState};
 use axum::{
     extract::State,
     routing::{delete, get, post, put},
@@ -256,9 +256,7 @@ pub async fn get_room_aliases_admin(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let aliases = ctx.room_service.state().get_room_aliases(&room_id).await?;
 
@@ -390,9 +388,7 @@ pub async fn get_room_members_admin(
     MatrixPath(room_id): MatrixPath<RoomId>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<RoomMembersQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = params
         .limit
@@ -439,9 +435,7 @@ pub async fn get_room_state_admin(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let events = ctx.room_service.messaging().get_state_events(&room_id).await?;
 
@@ -469,9 +463,7 @@ pub async fn get_room_messages_admin(
     MatrixPath(room_id): MatrixPath<RoomId>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<RoomMessagesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = params
         .limit
@@ -523,9 +515,7 @@ pub async fn shutdown_room(
     let room_id =
         body.room_id.as_deref().ok_or_else(|| ApiError::bad_request("Missing 'room_id' field".to_string()))?;
 
-    if !ctx.room_service.state().room_exists(room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, room_id).await?;
 
     ctx.room_service.state().shutdown_room_and_remove_members(room_id).await?;
 
@@ -546,9 +536,7 @@ pub async fn get_event_context_admin(
     let room_id = room_id.replace("%21", "!").replace("%3A", ":");
     let event_id = event_id.replace("%24", "$").replace("%3A", ":");
 
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     Ok(Json(ctx.room_service.messaging().get_event_context_admin(&room_id, &event_id, 5).await?))
 }
@@ -561,9 +549,7 @@ pub async fn get_room_token_sync_admin(
     MatrixPath(room_id): MatrixPath<RoomId>,
     crate::routes::extractors::MatrixQuery(params): crate::routes::extractors::MatrixQuery<RoomTokenSyncQueryParams>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = params.limit.unwrap_or(100).clamp(MIN_PAGINATION_LIMIT, MAX_PAGINATION_LIMIT);
     let cursor = decode_room_token_sync_cursor(params.from.as_deref());
@@ -652,9 +638,7 @@ pub async fn search_room_messages_admin(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<SearchRoomMessagesRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let limit = body.limit.unwrap_or(50).min(200) as i64;
     let search_pattern = format!("%{}%", body.search_term.to_lowercase());
@@ -709,9 +693,7 @@ pub async fn get_room_forward_extremities(
     State(ctx): State<AdminContext>,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     let count = ctx.room_service.messaging().get_forward_extremities_count(&room_id).await.map_err(ApiError::from)?;
 
@@ -808,9 +790,7 @@ pub async fn cascade_redact_event(
     let reason = body.reason.clone();
 
     // Verify room exists
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     tracing::warn!(
         action = "admin.cascade_redact",

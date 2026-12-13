@@ -33,6 +33,12 @@
    途径加载"的路径上，按总数计数会把每处合法用法都当成回归。判据要落在"手抄了
    404 腿"这个形状上，也就是 `SAME_FN_MEMBER`。
 
+4. `ADMIN_ROOM_EXISTS_DIRECT`：`synapse-web/src/routes/admin/` 下函数体里
+   `room_exists(` 的出现次数。管理端 25 处曾直接手写「存在即 404」，恶意构造的
+   `!bad` 因此落到 404 而不是 400 `M_INVALID_PARAM`；收进
+   `room_exists_admin` 后当前合法值 0。管理端新代码一律用
+   `require_room_exists_admin(ctx, room_id)`。
+
 三项都只许下降；减少后跑 `--update` 收紧基线，增加则必须改回对应 helper。
 
 用法
@@ -118,11 +124,13 @@ def fn_spans(lines: list[str]) -> list[tuple[str, int, int]]:
     return spans
 
 
-def collect() -> tuple[list[str], list[str], list[str]]:
-    """返回 `(同函数体 view 手抄, 同函数体 member 手抄, 所有 ensure_room_view_access 调用点)`。"""
+def collect() -> tuple[list[str], list[str], list[str], list[str]]:
+    """返回 `(同函数体 view 手抄, 同函数体 member 手抄, 所有 ensure_room_view_access 调用点,
+    管理端函数体内的 room_exists 出现点)`。"""
     same_fn: list[str] = []
     same_fn_member: list[str] = []
     call_sites: list[str] = []
+    admin_room_exists: list[str] = []
     for rel in tracked_sources():
         try:
             lines = (
@@ -138,21 +146,27 @@ def collect() -> tuple[list[str], list[str], list[str]]:
             exists = any(ROOM_EXISTS_RE.search(l) for l in body)
             views = sum(len(ENSURE_VIEW_RE.findall(l)) for l in body)
             members = sum(len(ENSURE_MEMBER_RE.findall(l)) for l in body)
+            if rel.startswith("synapse-web/src/routes/admin/"):
+                admin_room_exists.extend(
+                    f"{rel}:{start} {name}"
+                    for _ in range(sum(len(ROOM_EXISTS_RE.findall(l)) for l in body))
+                )
             if views:
                 call_sites.extend(f"{rel}:{start} {name}" for _ in range(views))
                 if exists:
                     same_fn.append(f"{rel}:{start} {name}")
             if members and exists:
                 same_fn_member.append(f"{rel}:{start} {name}")
-    return same_fn, same_fn_member, call_sites
+    return same_fn, same_fn_member, call_sites, admin_room_exists
 
 
 def current_counts() -> dict[str, int]:
-    same_fn, same_fn_member, call_sites = collect()
+    same_fn, same_fn_member, call_sites, admin_room_exists = collect()
     return {
         "SAME_FN_BOTH": len(same_fn),
         "SAME_FN_MEMBER": len(same_fn_member),
         "ENSURE_VIEW_CALL_SITES": len(call_sites),
+        "ADMIN_ROOM_EXISTS_DIRECT": len(admin_room_exists),
     }
 
 
@@ -178,7 +192,7 @@ def read_baseline() -> dict[str, int]:
 
 
 def write_baseline(current: dict[str, int]) -> None:
-    same_fn, same_fn_member, call_sites = collect()
+    same_fn, same_fn_member, call_sites, admin_room_exists = collect()
     lines = [
         "# 房间读取前置检查的收敛棘轮（见 scripts/ci/check_room_access_ordering.py）。",
         "# 只允许减少：新增的同函数体写法一律改回 require_room_view / require_room_member（见脚本头注释）。",
@@ -190,6 +204,7 @@ def write_baseline(current: dict[str, int]) -> None:
     lines += [f"DETAIL same_fn {site}" for site in same_fn]
     lines += [f"DETAIL same_fn_member {site}" for site in same_fn_member]
     lines += [f"DETAIL call_site {site}" for site in call_sites]
+    lines += [f"DETAIL admin_room_exists {site}" for site in admin_room_exists]
     (REPO / BASELINE).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -197,7 +212,7 @@ def main(argv: list[str]) -> int:
     current = current_counts()
 
     if "--print" in argv:
-        same_fn, same_fn_member, call_sites = collect()
+        same_fn, same_fn_member, call_sites, admin_room_exists = collect()
         print(f"SAME_FN_BOTH = {current['SAME_FN_BOTH']}")
         for site in same_fn:
             print(f"  {site}")
@@ -206,6 +221,9 @@ def main(argv: list[str]) -> int:
             print(f"  {site}")
         print(f"ENSURE_VIEW_CALL_SITES = {current['ENSURE_VIEW_CALL_SITES']}")
         for site in call_sites:
+            print(f"  {site}")
+        print(f"ADMIN_ROOM_EXISTS_DIRECT = {current['ADMIN_ROOM_EXISTS_DIRECT']}")
+        for site in admin_room_exists:
             print(f"  {site}")
         return 0
 
@@ -237,24 +255,44 @@ def main(argv: list[str]) -> int:
         return 0
 
     problems: list[str] = []
-    for key in ("SAME_FN_BOTH", "SAME_FN_MEMBER", "ENSURE_VIEW_CALL_SITES"):
+    for key in (
+        "SAME_FN_BOTH",
+        "SAME_FN_MEMBER",
+        "ENSURE_VIEW_CALL_SITES",
+        "ADMIN_ROOM_EXISTS_DIRECT",
+    ):
         before = baseline.get(key, 0)
         after = current[key]
         if after > before:
             problems.append(f"{key} 从 {before} 增到 {after}（+{after - before}）")
     if problems:
-        same_fn, same_fn_member, call_sites = collect()
+        same_fn, same_fn_member, call_sites, admin_room_exists = collect()
         print(
             "FAIL 房间读取前置检查被重新手抄：\n  - " + "\n  - ".join(problems),
             file=sys.stderr,
         )
+        # 只打印回归那一类的命中点：把合法的 call_site 也列出来会让读者以为它们错了。
+        hits: list[str] = []
+        if current["SAME_FN_BOTH"] > baseline.get("SAME_FN_BOTH", 0):
+            hits += same_fn
+        if current["SAME_FN_MEMBER"] > baseline.get("SAME_FN_MEMBER", 0):
+            hits += same_fn_member
+        if current["ENSURE_VIEW_CALL_SITES"] > baseline.get(
+            "ENSURE_VIEW_CALL_SITES", 0
+        ):
+            hits += call_sites
+        if current["ADMIN_ROOM_EXISTS_DIRECT"] > baseline.get(
+            "ADMIN_ROOM_EXISTS_DIRECT", 0
+        ):
+            hits += admin_room_exists
         print("  命中点：", file=sys.stderr)
-        for site in dict.fromkeys(same_fn + same_fn_member + call_sites):
+        for site in dict.fromkeys(hits):
             print(f"    {site}", file=sys.stderr)
         print(
             "  顺序（400 → 404 → 403）就是语义：房间不存在必须先答 404，哪怕调用者不是成员。\n"
             "  view 端点改成 `require_room_view(ctx, auth_user, room_id).await?;`，\n"
-            "  成员端点改成 `require_room_member(ctx, auth_user, room_id, msg).await?;` ——\n"
+            "  成员端点改成 `require_room_member(ctx, auth_user, room_id, msg).await?;`，\n"
+            "  管理端只做存在性判定改成 `require_room_exists_admin(ctx, room_id).await?;` ——\n"
             "  它们已经包含 validate_room_id / room_exists / 第三步判定，且文案统一。",
             file=sys.stderr,
         )
@@ -263,7 +301,8 @@ def main(argv: list[str]) -> int:
     print(
         f"OK 房间读取前置检查未增加（SAME_FN_BOTH {current['SAME_FN_BOTH']} / "
         f"SAME_FN_MEMBER {current['SAME_FN_MEMBER']} / "
-        f"ENSURE_VIEW_CALL_SITES {current['ENSURE_VIEW_CALL_SITES']}）"
+        f"ENSURE_VIEW_CALL_SITES {current['ENSURE_VIEW_CALL_SITES']} / "
+        f"ADMIN_ROOM_EXISTS_DIRECT {current['ADMIN_ROOM_EXISTS_DIRECT']}）"
     )
     return 0
 
