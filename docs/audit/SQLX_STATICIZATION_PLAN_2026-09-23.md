@@ -2197,7 +2197,11 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1459
+SQLX_CACHE_ENTRIES=1460
+<!-- 2026-12-13（P3 应用服务事务幂等落地）: SQLX_CACHE_ENTRIES 1459 → 1460（净 +1）。
+     新增 `synapse-storage/src/application_service/repository.rs::create_transaction_if_absent`
+     的 `INSERT ... ON CONFLICT (as_id, txn_id) DO NOTHING RETURNING`，让应用服务重推
+     同一个 `PUT /_matrix/app/v1/transactions/{as_id}/{txn_id}` 时既不重复建行、也不重复投递。 -->
 <!-- 2026-12-12（IMP-01 阅后即焚落地）: SQLX_CACHE_ENTRIES 1451 → 1459（净 +8 = 增 8 / 改 1）。
      新增 `synapse-storage/src/event/self_destruct.rs`（MSC2228 自毁物化表 `event_self_destruct`）
      的 8 条 `query!`/`query_as!`：登记（`INSERT ... ON CONFLICT DO NOTHING`）、取到期批、置完成、

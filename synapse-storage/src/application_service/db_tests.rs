@@ -779,6 +779,36 @@ async fn test_create_and_complete_transaction() {
 }
 
 #[tokio::test]
+async fn test_create_transaction_if_absent_is_idempotent() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = ApplicationServiceStorage::new(&pool);
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let as_id = format!("as_test_{suffix}");
+    let txn_id = format!("txn_{suffix}");
+
+    cleanup_with_suffix(&pool, &suffix).await;
+
+    let events = vec![serde_json::json!({"type": "m.room.message", "body": "hi"})];
+    let first = storage
+        .create_transaction_if_absent(&as_id, &txn_id, &events)
+        .await
+        .expect("first create_transaction_if_absent should succeed");
+    assert!(first.is_some(), "首次推送应当建行");
+
+    // 应用服务带同一个 txn_id 重推：不再建行，已受理的事件也不被覆盖。
+    let replay = storage
+        .create_transaction_if_absent(&as_id, &txn_id, &events)
+        .await
+        .expect("replay create_transaction_if_absent should succeed");
+    assert!(replay.is_none(), "重复 txn_id 不应再建行");
+
+    let count = storage.count_pending_transactions(&as_id).await.expect("count_pending_transactions should succeed");
+    assert_eq!(count, 1, "重推之后仍只有一行");
+
+    cleanup_with_suffix(&pool, &suffix).await;
+}
+
+#[tokio::test]
 async fn test_fail_transaction_increments_retry() {
     let (_isolated, pool) = test_pool().await;
     let storage = ApplicationServiceStorage::new(&pool);

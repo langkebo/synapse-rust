@@ -698,7 +698,7 @@ pub async fn app_service_ping(
 /// See [`app_service_transactions`].
 pub async fn app_service_transactions(
     State(ctx): State<AdminContext>,
-    MatrixPath((as_id, _txn_id)): MatrixPath<(String, String)>,
+    MatrixPath((as_id, txn_id)): MatrixPath<(String, String)>,
     headers: HeaderMap,
     MatrixJson(body): MatrixJson<serde_json::Value>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -712,7 +712,7 @@ pub async fn app_service_transactions(
 
     let events = body.get("events").and_then(|e| e.as_array()).cloned().unwrap_or_default();
 
-    ctx.app_service_manager.send_transaction(&as_id, events).await?;
+    ctx.app_service_manager.send_transaction(&as_id, &txn_id, events).await?;
 
     Ok(empty_json())
 }

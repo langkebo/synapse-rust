@@ -537,6 +537,47 @@ impl ApplicationServiceStorage {
         .await
     }
 
+    /// See [`create_transaction_if_absent`].
+    ///
+    /// 幂等插入：`(as_id, txn_id)` 上已有行时不再写入，返回 `None`。应用服务
+    /// 重推同一个 `PUT /_matrix/app/v1/transactions/{as_id}/{txn_id}` 时靠它
+    /// 跳过重复投递，唯一约束 `uq_application_service_transactions_as_txn`
+    /// 负责并发下的原子性（`ON CONFLICT DO NOTHING`）。
+    pub async fn create_transaction_if_absent(
+        &self,
+        as_id: &str,
+        txn_id: &str,
+        events: &[serde_json::Value],
+    ) -> Result<Option<ApplicationServiceTransaction>, sqlx::Error> {
+        let now = current_timestamp_millis();
+        sqlx::query_as!(
+            ApplicationServiceTransaction,
+            r#"
+            INSERT INTO application_service_transactions (as_id, txn_id, transaction_id, events, sent_ts, created_ts)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (as_id, txn_id) DO NOTHING
+            RETURNING
+                id,
+                as_id,
+                txn_id,
+                transaction_id,
+                events AS "events!",
+                sent_ts,
+                completed_ts,
+                retry_count,
+                last_error
+            "#,
+            as_id,
+            txn_id,
+            Some(txn_id),
+            serde_json::json!(events),
+            now,
+            now,
+        )
+        .fetch_optional(&*self.pool)
+        .await
+    }
+
     /// See [`complete_transaction`].
     pub async fn complete_transaction(&self, as_id: &str, transaction_id: &str) -> Result<(), sqlx::Error> {
         let now = current_timestamp_millis();

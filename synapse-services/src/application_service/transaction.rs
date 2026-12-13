@@ -145,7 +145,15 @@ impl TransactionFailureKind {
 
 impl ApplicationServiceManager {
     /// See [`send_transaction`].
-    pub async fn send_transaction(&self, as_id: &str, events: Vec<serde_json::Value>) -> Result<(), ApiError> {
+    ///
+    /// `txn_id` 来自应用服务重推的路径参数：同一个 `(as_id, txn_id)` 只受理
+    /// 一次，重复推送直接返回成功，既不重复建行也不重复投递。
+    pub async fn send_transaction(
+        &self,
+        as_id: &str,
+        txn_id: &str,
+        events: Vec<serde_json::Value>,
+    ) -> Result<(), ApiError> {
         let service = self
             .storage
             .get_by_id(as_id)
@@ -153,15 +161,17 @@ impl ApplicationServiceManager {
             .map_err(|e| ApiError::internal_with_cause("Failed to get service", e))?
             .ok_or_else(|| ApiError::not_found("Application service not found"))?;
 
-        let transaction_id = format!("{}", uuid::Uuid::new_v4());
-
-        let _transaction = self
+        let transaction = self
             .storage
-            .create_transaction(as_id, &transaction_id, &events)
+            .create_transaction_if_absent(as_id, txn_id, &events)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to create transaction", e))?;
+        if transaction.is_none() {
+            info!(as_id, txn_id, "Application service transaction already accepted; skipping replay");
+            return Ok(());
+        }
 
-        self.deliver_transaction(&service, &transaction_id, &events).await
+        self.deliver_transaction(&service, txn_id, &events).await
     }
 
     /// See [`process_pending_for_service`].
