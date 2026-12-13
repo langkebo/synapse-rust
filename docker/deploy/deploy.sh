@@ -2161,6 +2161,12 @@ verify_db_version_consistency() {
     fi
 
     # 3) 表数漂移（相对 baseline 声明）
+    #
+    # 只数「独立表 + 分区父表」，排除分区子表（`relispartition`）：baseline 里
+    # `CREATE TABLE events (...)` 只声明一次，而 HASH 分区会额外生成 15 张子表，
+    # 用 information_schema 的 BASE TABLE 全量计数会把分区数当成 drift（2026-12-14
+    # 实测 262 vs 228 ⇒ drift=34 顶红，实际独立表只有 230，drift=2）。
+    # 口径与 `schema_health_check` 的 DB-02（排除 BASELINE_PARTITION_CHILD_TABLES）一致。
     local baseline_expected actual_count drift
     baseline_expected="$(
         grep -hcE '^CREATE TABLE (IF NOT EXISTS )?[a-zA-Z_][a-zA-Z0-9_]*' \
@@ -2168,7 +2174,7 @@ verify_db_version_consistency() {
             awk '{s += $1} END {print s + 0}'
     )"
     actual_count="$("${psql_cmd[@]}" -c \
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE';" 2>/dev/null |
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition;" 2>/dev/null |
         sed '/^[[:space:]]*$/d' | head -1 || true)"
 
     rm -f "$tmp_canonical" "$tmp_applied"
