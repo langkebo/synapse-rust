@@ -3,9 +3,9 @@
 
 use crate::routes::context::RoomContext;
 use crate::routes::extractors::{EventId, MatrixPath, RoomId};
-use crate::routes::room_access::ensure_room_member_ctx;
+use crate::routes::room_access::require_room_member;
 use crate::routes::MatrixJson;
-use crate::routes::{validators, ApiError, AppState, AuthenticatedUser};
+use crate::routes::{ApiError, AppState, AuthenticatedUser};
 use axum::{
     extract::{Query, State},
     routing::{get, post, put},
@@ -88,20 +88,7 @@ pub async fn enable_burn(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<EnableBurnRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to configure burn-after-read")
-        .await?;
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to configure burn-after-read").await?;
 
     let enabled = body.enabled.unwrap_or(true);
 
@@ -130,19 +117,7 @@ pub async fn get_burn_settings(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to view burn-after-read settings")
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to view burn-after-read settings")
         .await?;
 
     // B2：准入掩码在服务层统一完成——不满足「1:1 私密好友 + 已加密」的房间
@@ -179,20 +154,7 @@ pub async fn mark_burn_read(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to mark burn-after-read events")
-        .await?;
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to mark burn-after-read events").await?;
 
     // 消息级注册表优先：加密消息的 TTL 只有发送方 `track` 时留下的这一份。
     // 房间级设置只作兜底（未登记的老消息）。
@@ -250,19 +212,7 @@ pub async fn track_burn(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<TrackBurnRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to track burn-after-read events")
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to track burn-after-read events")
         .await?;
 
     // 透传 `ApiError`：TTL 越界是 400，准入失败是 403。
@@ -287,25 +237,8 @@ pub async fn get_pending_burns(
     MatrixPath(room_id): MatrixPath<RoomId>,
     Query(query): Query<PendingBurnsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(
-        &ctx,
-        &auth_user,
-        &room_id,
-        "You must be a room member to view pending burn-after-read events",
-    )
-    .await?;
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to view pending burn-after-read events")
+        .await?;
 
     // 透传 `ApiError`：服务层读路径不再做焚毁准入（B29），失格房间也会返回
     // 200 + 保留期内的行，客户端因此能看到 `is_processed` 并清理本地副本。
@@ -326,19 +259,7 @@ pub async fn cancel_burn(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validators::validate_room_id(&room_id)?;
-    let room_exists: bool = ctx
-        .room_service
-        .state()
-        .room_exists(&room_id)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to check room existence", e))?;
-
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to cancel burn-after-read events")
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to cancel burn-after-read events")
         .await?;
 
     // 透传 `ApiError`：准入失败是 403，包装成 500 会吞掉阅后即焚的准入语义。
@@ -392,7 +313,7 @@ pub async fn get_burn_stats(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::routes::validators;
 
     /// Test that `enable_burn` validates room_id correctly.
     #[test]

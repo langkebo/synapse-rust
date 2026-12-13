@@ -15,18 +15,18 @@
 1216 synapse-services/src/search_service.rs
 1210 synapse-storage/src/membership/mod.rs
 1199 synapse-services/src/auth/power_levels.rs
+1188 synapse-services/src/application_service/transaction.rs
 1186 synapse-common/src/rate_limit_config.rs
 1180 synapse-storage/src/rendezvous.rs
 1179 synapse-storage/src/schema_health_check.rs
-1178 synapse-services/src/application_service/transaction.rs
 1156 synapse-e2ee/src/backup/storage.rs
 1145 synapse-web/src/routes/admin/user.rs
 1142 synapse-storage/src/invite_blocklist.rs
+1128 synapse-storage/src/application_service/db_tests.rs
 1126 synapse-federation/src/event_broadcaster.rs
 1113 synapse-common/src/crypto.rs
 1111 synapse-services/src/worker/topology_validator.rs
 1102 synapse-services/src/server_notification_service.rs
-1098 synapse-storage/src/application_service/db_tests.rs
 1096 synapse-services/src/retention_service.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
@@ -48,6 +48,7 @@
 1029 synapse-cache/src/circuit_breaker.rs
 1022 synapse-storage/src/event_report/db_tests.rs
 1022 synapse-web/src/routes/worker.rs
+1020 synapse-storage/src/application_service/repository.rs
 1010 synapse-storage/src/worker/tests.rs
 1008 synapse-services/src/saml_service.rs
 996 synapse-services/src/widget_service.rs
@@ -55,7 +56,6 @@
 991 synapse-services/src/event_notifier.rs
 989 synapse-cache/src/tests.rs
 984 synapse-federation/src/key_rotation.rs
-979 synapse-storage/src/application_service/repository.rs
 979 synapse-storage/src/cas/db_tests.rs
 975 synapse-storage/src/room/admin.rs
 967 synapse-e2ee/src/device_keys/service.rs
@@ -75,8 +75,8 @@
 868 synapse-common/src/config/server.rs
 865 synapse-storage/src/worker/repository.rs
 863 synapse-services/src/room/membership/service.rs
-858 synapse-web/src/routes/directory_reporting.rs
 854 synapse-storage/src/registration_token/db_tests.rs
+853 synapse-web/src/routes/directory_reporting.rs
 850 synapse-web/src/routes/admin/room/mod.rs
 850 synapse-web/src/routes/dm.rs
 847 synapse-web/src/routes/module.rs
@@ -143,4 +143,3 @@
 602 synapse-storage/src/saml/repository.rs
 601 synapse-federation/src/test_mocks.rs
 601 synapse-web/src/routes/push.rs
-601 synapse-web/src/routes/widget.rs

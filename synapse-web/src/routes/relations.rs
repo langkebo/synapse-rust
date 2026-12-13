@@ -8,7 +8,7 @@ use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{EventId, RoomId};
-use crate::routes::room_access::ensure_room_member_ctx;
+use crate::routes::room_access::{ensure_room_member_ctx, require_room_member};
 use crate::routes::validators::{validate_event_id, validate_room_id};
 use crate::routes::MatrixJson;
 use crate::routes::{AppState, AuthenticatedUser};
@@ -279,10 +279,6 @@ async fn send_relation(
         )));
     }
 
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
     // Authorization, not just existence — mirroring `get_relations`, which has
     // always called `ensure_room_member_ctx` while this write path did not. Any
     // authenticated user could previously write `m.reference` / `m.replace` /
@@ -291,7 +287,7 @@ async fn send_relation(
     // Power-level key: a reaction is governed by `events["m.reaction"]`; the other
     // three relation types land as ordinary room messages.
     let pl_event_type = if rel_type == "m.annotation" { "m.reaction" } else { "m.room.message" };
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to send relations").await?;
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to send relations").await?;
     ctx.room_auth.verify_message_event_write(&room_id, &auth_user.user_id, pl_event_type).await?;
 
     let sender = auth_user.user_id.clone();

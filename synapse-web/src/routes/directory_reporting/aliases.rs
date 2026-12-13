@@ -4,7 +4,7 @@
 
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::{AuthenticatedUser, MatrixPath, RoomAlias, RoomId};
-use crate::routes::{ensure_room_member_admin, validate_room_alias, validate_room_id};
+use crate::routes::{ensure_room_member_admin, require_room_exists_admin, validate_room_alias, validate_room_id};
 use crate::utils::auth::resolve_request_id;
 use axum::{
     extract::{Json, State},
@@ -22,11 +22,7 @@ pub(crate) async fn get_room_aliases(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     ensure_room_member_admin(&ctx, &auth_user, &room_id, "You must be a room member to view aliases").await?;
 
@@ -48,9 +44,7 @@ pub(crate) async fn set_room_alias(
         return Err(ApiError::bad_request("Alias too long (max 255 characters)".to_string()));
     }
 
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     ensure_room_alias_write_allowed(&ctx, &auth_user, &room_id).await?;
 
@@ -83,9 +77,7 @@ pub(crate) async fn delete_room_alias(
     validate_room_id(&room_id)?;
     validate_room_alias(&room_alias)?;
 
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, &room_id).await?;
 
     // 别名不存在、或已指向别的房间：一律 404。按路径里的 room_id + alias 双重定位，
     // 避免「用 A 房间的权限删掉 B 房间的别名」以及「删一个连带删全部」。

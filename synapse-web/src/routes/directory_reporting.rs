@@ -7,7 +7,8 @@ use crate::routes::public_rooms_filter::parse_public_rooms_filter;
 use crate::routes::MatrixJson;
 use crate::routes::{
     account_compat::{can_view_profile_for_requester_batch, enforce_profile_visibility},
-    ensure_room_member_admin, validate_event_id, validate_room_alias, validate_room_id, validate_user_id,
+    ensure_room_member_admin, require_room_exists_admin, validate_event_id, validate_room_alias, validate_room_id,
+    validate_user_id,
     validators::validate_server_name,
 };
 use crate::utils::auth::resolve_request_id;
@@ -536,13 +537,7 @@ pub(crate) async fn set_room_alias_direct(
     validate_room_alias(&room_alias)?;
     let room_id = body.room_id.as_deref().ok_or_else(|| ApiError::bad_request("Missing room_id field".to_string()))?;
 
-    if !room_id.starts_with('!') {
-        return Err(ApiError::bad_request("Invalid room_id format".to_string()));
-    }
-
-    if !ctx.room_service.state().room_exists(room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_admin(&ctx, room_id).await?;
 
     ensure_room_alias_write_allowed(&ctx, &auth_user, room_id).await?;
 

@@ -4,7 +4,7 @@ use axum::{extract::State, routing::put, Json, Router};
 use serde::{Deserialize, Serialize};
 use synapse_common::current_timestamp_millis;
 
-use crate::routes::room_access::ensure_room_member_ctx;
+use crate::routes::room_access::require_room_member;
 use crate::routes::MatrixJson;
 use crate::routes::{AppState, AuthenticatedUser};
 use synapse_common::error::ApiError;
@@ -52,21 +52,14 @@ async fn add_reaction(
     MatrixPath((room_id, txn_id)): MatrixPath<(String, String)>,
     MatrixJson(body): MatrixJson<serde_json::Value>,
 ) -> Result<Json<ReactionResponse>, ApiError> {
-    // 验证房间存在
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
     // Authorization, not just existence.
     //
-    // `room_exists` is not an access check: without these two the endpoint let
-    // ANY authenticated user inject `m.annotation` events into ANY existing room
-    // (including private ones they are not in) — cross-room write / spam.
-    // `ensure_room_member_ctx` is the same membership gate the relations read
-    // path uses, and `verify_message_event_write` resolves the joined user's
-    // power level against the room's `events["m.reaction"]`/`events_default`
-    // (a non-member gets -1, so it is fail-closed on its own too).
-    ensure_room_member_ctx(&ctx, &auth_user, &room_id, "You must be a room member to react").await?;
+    // `require_room_member` 按 validate_room_id（400）→ room_exists（404）→ 成员判定（403）
+    // 的顺序做完三段：少了后两段时，这个端点让任何已认证用户往任意存在的房间注入
+    // `m.annotation`（含他们不在的私有房间）——跨房写入 / 垃圾信息。
+    // 成员判定与 relations 读路径同源，`verify_message_event_write` 再按
+    // `events["m.reaction"]` / `events_default` 复核（非成员得 -1，本身也 fail-closed）。
+    require_room_member(&ctx, &auth_user, &room_id, "You must be a room member to react").await?;
     ctx.room_auth.verify_message_event_write(&room_id, &auth_user.user_id, "m.reaction").await?;
 
     // 提取 relates_to 信息

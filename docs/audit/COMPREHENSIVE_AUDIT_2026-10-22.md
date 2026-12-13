@@ -51,7 +51,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1731** / **571887** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1731** / **571819** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **419**（`.rs` **331**；unit **139** / integration **181** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **173 处 / 1384 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -345,7 +345,7 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 check_gate_reachability.py            73 个 check_* 全部可达，豁免 0
 check_clippy_allow_ratchet.py         173 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
-check_file_size_ratchet.py            1381 文件 / 140 超 600 行（= 基线）
+check_file_size_ratchet.py            1381 文件 / 139 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       13 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
 check_duplication_ratchet.py          5.13%（= 基线）

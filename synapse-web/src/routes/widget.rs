@@ -1,7 +1,7 @@
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::RoomId;
-use crate::routes::room_access::ensure_room_member_strict_admin;
+use crate::routes::room_access::{ensure_room_member_strict_admin, require_room_exists_admin};
 use crate::routes::MatrixJson;
 use crate::routes::{AppState, AuthenticatedUser};
 use axum::{
@@ -177,10 +177,7 @@ async fn create_widget(
 
     let data = raw.get("data").cloned();
 
-    let room_exists = ctx.room_service.state().room_exists(room_id).await?;
-    if !room_exists {
-        return Err(ApiError::not_found("Room not found"));
-    }
+    require_room_exists_admin(&ctx, room_id).await?;
 
     ensure_room_widget_access(&ctx, &auth_user, room_id).await?;
     ensure_room_widget_manage_access(&ctx, &auth_user, room_id).await?;

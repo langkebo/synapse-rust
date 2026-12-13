@@ -253,7 +253,7 @@ pub use rendezvous::create_rendezvous_router;
 pub use room::create_room_router;
 pub(crate) use room_access::{
     ensure_room_member_admin, ensure_room_member_ctx, ensure_room_member_strict_admin, ensure_room_member_strict_ctx,
-    is_member_ctx, is_member_or_creator_ctx, require_room_view,
+    is_member_ctx, is_member_or_creator_ctx, require_room_exists, require_room_exists_admin, require_room_view,
 };
 pub use room_summary::create_room_summary_router;
 pub use route_module::ProfileFlags;

@@ -70,6 +70,51 @@ pub(crate) async fn ensure_room_member_strict_ctx(
     Ok(())
 }
 
+// =============================================================================
+// 400 + 404 腿：房间格式校验与存在性判定
+// =============================================================================
+
+/// 房间存在的**唯一**写法：`400 M_INVALID_PARAM` → `404 M_NOT_FOUND`。
+///
+/// `MatrixPath<RoomId>` 只保证非空字符串，格式校验是这里的事；而"房间不存在"
+/// 必须先于任何鉴权判定回答 404，否则等于告诉非成员"这个房间存在"。
+/// 需要 view 检查的端点用 [`require_room_view`]，需要成员检查的用
+/// [`require_room_member`]，两者都建立在本函数之上。
+pub(crate) async fn require_room_exists(ctx: &RoomContext, room_id: &str) -> Result<(), ApiError> {
+    require_room_exists_via(&ctx.room_service, room_id).await
+}
+
+/// See [`require_room_exists`]；`AdminContext` 版本。
+pub(crate) async fn require_room_exists_admin(ctx: &AdminContext, room_id: &str) -> Result<(), ApiError> {
+    require_room_exists_via(&ctx.room_service, room_id).await
+}
+
+async fn require_room_exists_via(
+    room_service: &Arc<synapse_services::room::RoomService>,
+    room_id: &str,
+) -> Result<(), ApiError> {
+    validate_room_id(room_id)?;
+    if !room_service.state().room_exists(room_id).await.map_err(ApiError::from)? {
+        return Err(ApiError::not_found("Room not found".to_string()));
+    }
+    Ok(())
+}
+
+/// 成员判定的完整前置：`400` → `404` → `403`。
+///
+/// 与 [`require_room_view`] 同构，只是第三步换成成员检查（管理员旁路在
+/// [`ensure_room_member_ctx`] 内）。手抄这三步的 handler 一律改调本函数：
+/// 顺序即语义，散在调用点就再也守不住。
+pub(crate) async fn require_room_member(
+    ctx: &RoomContext,
+    auth_user: &AuthenticatedUser,
+    room_id: &str,
+    error_message: &str,
+) -> Result<(), ApiError> {
+    require_room_exists_via(&ctx.room_service, room_id).await?;
+    ensure_room_member_ctx(ctx, auth_user, room_id, error_message).await
+}
+
 /// Gate a **view** request on a room, in the one order that defines the answer.
 ///
 /// The sequence is the policy, not an implementation detail: a room that does
@@ -88,10 +133,7 @@ pub(crate) async fn require_room_view(
     auth_user: &AuthenticatedUser,
     room_id: &str,
 ) -> Result<(), ApiError> {
-    validate_room_id(room_id)?;
-    if !ctx.room_service.state().room_exists(room_id).await.map_err(ApiError::from)? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists_via(&ctx.room_service, room_id).await?;
     ensure_room_view_access(ctx, auth_user, room_id).await
 }
 

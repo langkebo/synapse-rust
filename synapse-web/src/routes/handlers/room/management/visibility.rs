@@ -1,6 +1,6 @@
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::RoomId;
-use crate::routes::{ensure_room_member_ctx, AuthenticatedUser, OptionalAuthenticatedUser};
+use crate::routes::{ensure_room_member_ctx, require_room_exists, AuthenticatedUser, OptionalAuthenticatedUser};
 use axum::extract::{Json, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,9 +18,7 @@ pub(crate) async fn get_room_visibility(
     _auth_user: OptionalAuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists(&ctx, &room_id).await?;
 
     let visibility = ctx
         .room_service
@@ -48,9 +46,7 @@ pub(crate) async fn set_room_visibility(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixJson(body): MatrixJson<SetRoomVisibilityBody>,
 ) -> Result<Json<Value>, ApiError> {
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
+    require_room_exists(&ctx, &room_id).await?;
 
     let visibility =
         body.visibility.as_deref().ok_or_else(|| ApiError::bad_request("Missing visibility field".to_string()))?;
