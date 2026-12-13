@@ -6,7 +6,7 @@ use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{EventId, RoomId, UserId};
-use crate::routes::{validate_event_id, validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_event_id, validate_room_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,14 +20,9 @@ pub(crate) async fn get_single_event(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
 
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     // `get_event_for_client` (not `get_event`): an event from before the caller was
     // involved in the room must not be readable, and must 404 rather than 403 so
@@ -158,12 +153,7 @@ pub(crate) async fn get_room_encrypted_events(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<EncryptedEventsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let limit = query.limit.unwrap_or(100).clamp(MIN_PAGINATION_LIMIT, MAX_PAGINATION_LIMIT);
     let offset = query.from.unwrap_or(0);
@@ -229,7 +219,6 @@ pub(crate) async fn get_room_event_perspective(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<EventPerspectiveQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&query.event_id)?;
     if let Some(room_version) = query.room_version.as_deref() {
         if !synapse_common::is_supported_room_version(room_version) {
@@ -239,11 +228,7 @@ pub(crate) async fn get_room_event_perspective(
         }
     }
 
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     // History visibility applies to the anchor as well: an event from before the
     // caller was involved in the room must 404 instead of leaking into the window.
@@ -296,13 +281,9 @@ pub(crate) async fn get_room_user_fragments(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, user_id)): MatrixPath<(RoomId, UserId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     crate::routes::validate_user_id(&user_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let events = ctx
         .room_service
@@ -338,12 +319,7 @@ pub(crate) async fn get_room_reduced_events(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let events = ctx
         .room_service
@@ -381,13 +357,9 @@ pub(crate) async fn get_room_event_url(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let event = ctx
         .room_service

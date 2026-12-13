@@ -5,7 +5,7 @@ use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::RoomId;
-use crate::routes::{validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_room_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde_json::{json, Value};
 use synapse_common::ApiError;
@@ -27,15 +27,7 @@ pub(crate) async fn get_room_state(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<GetRoomStateQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let state_events = ctx.room_service.messaging().get_state_events(&room_id).await?;
 
@@ -64,15 +56,7 @@ pub(crate) async fn get_state_by_type(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_type)): MatrixPath<(RoomId, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    let room_exists = ctx.room_service.state().room_exists(&room_id).await?;
-
-    if !room_exists {
-        return Err(ApiError::not_found(format!("Room '{room_id}' not found")));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let final_event_type = normalize_room_event_type(&event_type);
 
@@ -98,13 +82,7 @@ pub(crate) async fn get_state_event(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_type, state_key)): MatrixPath<(RoomId, String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let final_event_type = normalize_room_event_type(&event_type);
 
@@ -128,13 +106,7 @@ pub(crate) async fn get_state_event_empty_key(
     auth_user: AuthenticatedUser,
     MatrixPath((room_id, event_type)): MatrixPath<(RoomId, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let final_event_type = normalize_room_event_type(&event_type);
 
@@ -154,13 +126,7 @@ pub(crate) async fn get_power_levels(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let events = ctx.room_service.messaging().get_state_events_by_type(&room_id, "m.room.power_levels").await?;
 

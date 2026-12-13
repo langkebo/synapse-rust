@@ -2,7 +2,7 @@
 //! the message queue, the room timeline, and unread counts.
 
 use super::super::{
-    apply_msc4354_sticky_ttl, ensure_message_write_access, ensure_room_view_access, msc4354_query_sticky_duration_ms,
+    apply_msc4354_sticky_ttl, ensure_message_write_access, msc4354_query_sticky_duration_ms,
     parse_pagination_direction, parse_room_messages_from_token, schedule_delayed_event_if_requested,
     thread_root_event_id, DelayedEventTarget, RoomWriteQuery,
 };
@@ -11,11 +11,10 @@ use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::RoomId;
 use crate::routes::MatrixJson;
-use crate::routes::{validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_room_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use synapse_common::map_internal;
 use synapse_common::ApiError;
 // 别名只为让 `clamp` 与 `query.limit` 落在**同一物理行**：分页门禁是逐行扫描
 // （`tests/unit/test_pagination_limit_clamp_tests.rs`），而 `max_width = 120`
@@ -138,13 +137,7 @@ pub(crate) async fn get_messages(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<RoomMessagesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let from = parse_room_messages_from_token(query.from.as_deref())?;
     let limit = query.limit.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(10).clamp(1, 1000) as i64;
@@ -364,12 +357,7 @@ pub(crate) async fn get_room_message_queue(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<MessageQueueQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let limit = synapse_common::pagination::clamp_page_limit(query.limit, 100, 500);
     let pending_events = ctx.room_service.messaging().get_pending_events(&room_id, limit).await?;
@@ -414,13 +402,7 @@ pub(crate) async fn get_room_timeline(
     MatrixPath(room_id): MatrixPath<RoomId>,
     MatrixQuery(query): MatrixQuery<RoomTimelineQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let from = parse_room_messages_from_token(query.from.as_deref())?;
     let to = parse_room_messages_from_token(query.to.as_deref())?;
@@ -449,13 +431,7 @@ pub(crate) async fn get_room_unread_count(
     auth_user: AuthenticatedUser,
     MatrixPath(room_id): MatrixPath<RoomId>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
-
-    if !ctx.room_service.state().room_exists(&room_id).await.map_err(map_internal!("Failed to check room existence"))? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
-
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let (notification_count, highlight_count) =
         ctx.sync_service.room_unread_counts(&room_id, &auth_user.user_id).await?;

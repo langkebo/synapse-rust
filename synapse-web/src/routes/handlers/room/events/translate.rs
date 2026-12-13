@@ -5,7 +5,7 @@ use crate::routes::context::RoomContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::{EventId, RoomId};
 use crate::routes::MatrixJson;
-use crate::routes::{validate_event_id, validate_room_id, AuthenticatedUser};
+use crate::routes::{require_room_view, validate_event_id, validate_room_id, AuthenticatedUser};
 use crate::utils::auth::resolve_request_id;
 use axum::extract::{Json, State};
 use axum::http::HeaderMap;
@@ -56,13 +56,9 @@ pub(crate) async fn sign_room_event(
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
     MatrixJson(body): MatrixJson<SignRoomEventRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let _event = ctx.room_service.messaging().get_event(&room_id, &event_id).await?;
 
@@ -108,13 +104,9 @@ pub(crate) async fn verify_room_event(
     MatrixPath((room_id, event_id)): MatrixPath<(RoomId, EventId)>,
     MatrixJson(body): MatrixJson<VerifyRoomEventRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_room_id(&room_id)?;
     validate_event_id(&event_id)?;
-    if !ctx.room_service.state().room_exists(&room_id).await? {
-        return Err(ApiError::not_found("Room not found".to_string()));
-    }
 
-    ensure_room_view_access(&ctx, &auth_user, &room_id).await?;
+    require_room_view(&ctx, &auth_user, &room_id).await?;
 
     let _event = ctx.room_service.messaging().get_event(&room_id, &event_id).await?;
 
