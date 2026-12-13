@@ -13,22 +13,20 @@
 | 维度 | P0 | P1 | P2 | P3 | 合计 |
 |---|---|---|---|---|---|
 | 一、架构设计 | 0 | 0 | 1 | 0 | 1 |
-| 二、代码质量 | 0 | 0 | 1 | 1 | 2 |
+| 二、代码质量 | 0 | 0 | 0 | 0 | 0 |
 | 三、功能完整性 | 0 | 0 | 0 | 0 | 0 |
 | 四、性能表现 | 0 | 0 | 0 | 2 | 2 |
 | 五、安全性 | 0 | 0 | 0 | 0 | 0 |
 | 六、可维护性 | 0 | 0 | 0 | 0 | 0 |
 | 七、测试覆盖 | 0 | 0 | 0 | 0 | 0 |
 | 八、文档完整性 | 0 | 0 | 0 | 0 | 0 |
-| 九、冗余与过度开发（专项） | 0 | 0 | 1 | 1 | 2 |
-| **合计** | **0** | **0** | **3** | **4** | **7** |
+| 九、冗余与过度开发（专项） | 0 | 0 | 0 | 0 | 0 |
+| **合计** | **0** | **0** | **1** | **2** | **3** |
 
-**结论**：P0 = 0，P1 = 0。7 条（P2×3 / P3×4）里 **没有一条会造成数据丢失或越权**。
-其中 **3 条是本轮新发现**（RED-28/29/30），**4 条是长期结构债/登记项**。
+**结论**：P0 = 0，P1 = 0。**3 条**（P2×1 / P3×2）里没有一条会造成数据丢失或越权。
 
-> 🟢 **本轮已修（工作区改动，待提交）**：RED-28 / RED-29 / RED-30 / CODE-06 共 4 条已落地
-> （详见各节的「处置记录」）。按 §10.3 的口径，**提交后**才把这几条移入附录 D 并回填提交号；
-> 在此之前它们仍留在正文，避免把"工作区改好了"当成"完成"。
+> ✅ **本轮关闭 4 条**：RED-28 / RED-29 / RED-30 / CODE-06，提交 `c5d918c3b`，索引见附录 D。
+> CODE-06 的度量口径与复现脚本留在 §二（上一版「605 行测试函数」正是口径错的产物，别删）。
 > 剩余 3 条按原计划不动：ARCH-04（等生产数据）、PERF-11（等测量）、PERF-12 / MAINT-07（明确不做）。
 
 > ✅ **TEST-08 已关闭**（`9a65f960f`）：删掉 2 个零引用方法、给 2 个 SFU getter 补读取侧单测，
@@ -42,7 +40,7 @@
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
 - 当前 **全部 72 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.22% 与基线一致、
   依赖分裂 31 → **13 组**（实质改进）。
-- 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭），语音域仍有 2 处真实冗余。
+- 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
 > ⚠️ **本轮所有测试/门禁均在隔离 worktree（`git worktree add /tmp/... HEAD`）上跑**。
 > 主工作区当时有其它会话的未提交改动，直接在上面跑会得到假红/假绿。
@@ -59,7 +57,7 @@
 | clippy allow | **173 处 / 1381 文件**；**无理由 0 / 0**（棘轮基线） | `python3 scripts/ci/check_clippy_allow_ratchet.py` |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | `python3 scripts/ci/check_sleep_ratchet.py` |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | `git ls-files '*.rs' \| xargs wc -l \| awk '$1>2000'` |
-| `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 186） | 见 §二 CODE-06 |
+| `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 186） | 见 §二「度量口径与复现」 |
 | 依赖分裂 | **13 组**（37 crate 名 / 11 多版本名）——**较上版 31 组大幅下降** | `python3 scripts/ci/check_duplicate_deps_ratchet.py` |
 | `check_*` 门禁脚本 | **72 个，全部可达或已登记（豁免 0）** | `python3 scripts/ci/check_gate_reachability.py` |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | `python3 scripts/ci/check_schema_timestamp_convention.py` |
@@ -96,59 +94,21 @@ grep -rniE "room_memberships.*archiv" --include='*.rs' --include='*.sql' . | gre
 
 ## 二、代码质量
 
-### CODE-06（P2）超长函数：**7 个生产函数 >300 行**，最大 400 行（🟢 两个 >450 的已拆）
+**无开放项。** CODE-06 已关闭（`c5d918c3b`），索引见附录 D。
 
-上一版这一节有 **4 行数字是错的**（见下方「修正记录」），本轮用可复现的口径重算：
-从 `fn` 所在行数到函数体闭合 `}`，**先用词法器抹掉字符串/字符字面量、再抹注释**，最后做花括号配对。
-**两步顺序不能反**：`"https://example.com/x"` 这类字面量里的 `//` 会先把整行截断，花括号从此失配、
-行数一路虚高（上一版正是这样把 7 行的测试函数记成 605 行）。
-测试函数**不再按 `tests/` 路径排除，而是识别 `#[cfg(test)]` 模块块**——生产文件里的测试函数同样计入本口径。
+- **7 个生产函数 >300 行**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**
+  （最长 186 行）。这 7 个都是「装配/编排」型：参数来自调用点、步骤线性，抽成子函数只会把同一份参数表抄两遍。
+- 两个 >450 行的已拆完，**只按语义段移动代码、行为不变**：`create_room_inner` 592 → 约 45、
+  `join_room_via_federation_with_reason` 451 → 约 140（`lifecycle` 41 passed、`membership` 117 passed）。
+- 拆分后 helper 与调用方同文件会顶破单文件行数棘轮，因此按语义迁到
+  `room/lifecycle/create_sequence.rs` 与 `room/membership/federation_join.rs`
+  （`create.rs` 1021 → 450、`federation.rs` 1292 → 766，两个新文件均 <600 行）；旧基线被单向**下调**，没有追认增长。
 
-| 行数 | 位置 | 函数 |
-|---|---|---|
-| **400** | `synapse-services/src/sliding_sync_service/sync.rs:134` | `sync_inner` |
-| **384** | `synapse-services/src/wiring/admin.rs:49` | `new` |
-| **345** | `src/bin/synapse_worker.rs:33` | `main` |
-| **336** | `src/server/mod.rs:75` | `run` |
-| **323** | `synapse-services/src/federation_inbound/mod.rs:88` | `process` |
-| **312** | `synapse-services/src/sync_service/response.rs:15` | `build_sync_response` |
-| **309** | `synapse-e2ee/src/device_keys/service.rs:242` | `upload_keys` |
+### 度量口径与复现（保留：上一版「605 行测试函数」正是口径错的产物）
 
-上一版表中最大的两个已按语义段拆掉（行为不变，定向测试全绿）：
-`create_room_inner` 592 → **约 45 行**（`prepare_room_creation` / `write_creation_events` /
-`finalize_room_creation` 三段 + 事件写入子步骤）、`join_room_via_federation_with_reason`
-451 → **约 140 行**（`ensure_local_room_for_join` / `persist_federated_join_state` /
-`finalize_federated_join` 三段）。两者不再计入本表。
-
-**已澄清（上一版误报）**：上一版称 `synapse-services/src/widget_service.rs:392` 的
-`test_update_widget_request` 有 **605 行**——**不存在**。该函数实为 **7 行**（`391`–`398`）。
-「605」是旧脚本先抹注释、后抹字符串造成的：`:394` 的 `"https://example.com/new-widget"`
-里含 `//`，整行被截成 `UpdateWidgetRequest { url: Some(`，花括号失配后一直配到模块末尾才闭合。
-按修正后的口径，**全仓没有任何 `#[cfg(test)]` 测试函数 ≥300 行**——最长 186 行
-（`tests/performance/appservice_scheduler_perf_tests.rs:321`），`src/` 内最长 172 行
-（`synapse-e2ee/src/olm/storage.rs:517`），因此没有测试函数需要拆。
-
-**修正记录**（上一版三行错值）：`routes/assembly.rs:122 create_router` 记为 381 行，实为 **262**；
-`capability_governance/capabilities.rs:109 voice_capability` 记为 360 行，实为 **9**；
-`routes/e2ee/keys.rs:69 upload_keys` 记为 309 行，实为 **94**——309 行同名函数在
-`synapse-e2ee/src/device_keys/service.rs:242`（路径张冠李戴）。
-**第四行错值**：605 行的 `test_update_widget_request` 实为 **7 行**（见上）。
-表中其余行按新口径复算一致。
-
-**为什么不直接判缺陷**：这几个都是「装配/编排」型函数——参数来自调用点、步骤是线性顺序、
-抽成子函数会把同一份参数列表抄两遍（与 `edus.rs` 那条 `#[allow(too_many_arguments)]` 同理）。
-唯一超出这个理由的是上一版的 592 行 `create_room_inner`（内含
-「建房 → 初始状态 → 成员 → 别名 → 电源层」五个语义段），已在流程内按段拆完。
-
-**处置记录**：两个 >450 行的函数已按语义段拆分，行为不变、定向测试全绿
-（`lifecycle` 41 项、`membership` 117 项）。拆分后 helper 与调用方放在同一文件会顶破
-单文件行数棘轮，因此按语义把 helper 迁到新的子模块，而不是追认基线：
-`room/lifecycle/create_sequence.rs`（建房事件序列，`create.rs` 1021 → 450 行）与
-`room/membership/federation_join.rs`（出站 join 全流程，`federation.rs` 1292 → 766 行）；
-两个新文件均 <600 行，`check_file_size_ratchet.py` 顺势把旧基线**下调**（单向棘轮）。
-剩下的 7 个都 ≤400 行且属上述编排型，
-本轮不动——这是**收益/冲突成本的平衡点**，不是遗漏。若 `sync_inner`(400) 继续增长，
-再按「时间线推进 / 待办流转」两段拆。
+从 `fn` 所在行到函数体闭合 `}`；**先用词法器抹掉字符串/字符字面量、再抹注释**，最后做花括号配对。
+**两步顺序不能反**：`"https://example.com/x"` 这类字面量里的 `//` 会先把整行截断、花括号从此失配，
+行数一路虚高。测试上下文按 `#[cfg(test)]` 模块块识别，**不按 `tests/` 路径排除**（旧口径的第二个错）。
 
 ```bash
 # 复现（全仓，>300 行；先抹字面量、再抹注释，然后配对花括号；标注测试上下文）
@@ -212,54 +172,6 @@ for r in sorted(rows, reverse=True):
     print(f"{r[0]:>5}  {r[1]}:{r[2]}  {r[3]}")
 PY
 ```
-
-### RED-28（P3，**本轮新发现**）`MAX_VOICE_DATA_SIZE` 零调用者，且与生效值不一致
-
-**问题**：`synapse-common/src/constants.rs:90`
-
-```rust
-/// Maximum size for voice data files (10MB)
-pub const MAX_VOICE_DATA_SIZE: usize = 10 * 1024 * 1024;
-```
-
-- 全仓**仅 2 处**引用：定义行 + `synapse-common/src/lib.rs:211` 的 `pub use` 再导出。**无任何真实调用者。**
-- 而真正生效的上限是 `synapse-services/src/voice_service.rs:9` 的
-  `const MAX_VOICE_SIZE: usize = 50 * 1024 * 1024;`（私有，被 `:95` 的校验使用）。
-
-**影响**：读代码的人会以为语音上限是 10MB，实际是 50MB。**这是会误导后续改动的认知债**。
-
-**为什么守卫没抓到**：`tests/unit/unreferenced_item_guard_tests.rs` 把 `pub use` 视作引用，
-于是 re-export 成了零引用项的**豁免通道**——任何 `pub const` 只要在 `lib.rs` 里 `pub use` 一次就永不报警。
-这个盲区本身值得单独修（见下条建议）。
-
-**最小修复**（开发者二选一）：
-1. 删掉 `MAX_VOICE_DATA_SIZE`（连同 `lib.rs:211` 的 re-export）——若确认 50MB 是唯一口径；
-2. 或让 `voice_service` 改用它并把值改成 50MB——若要保留「公共常量」这个入口。
-
-> **附带建议（守卫加固）**：让 unreferenced 守卫把「只有一个 `pub use`、且无其它引用」的项
-> 也报出来（即 re-export 不计作引用）。否则本条修掉后，同类问题还会再出现。
-
-**处置记录（🟢 已完成，待提交）**——走「最小修复」的方案 1，连同 RED-30 与守卫加固一起做：
-
-1. 删 `MAX_VOICE_DATA_SIZE`，`synapse-common/src/lib.rs` 的 re-export 同步移除；
-   同一分组里同样零引用的 `ADMIN_REGISTER_NONCE_RATE_LIMIT` 与整个 "Rate Limiting Constants"
-   分组一并删掉（否则守卫加固后它们会立刻冒出）。
-2. `synapse-services/src/voice_service.rs:14` 的 `MAX_VOICE_SIZE` 改为 **`pub const`**，成为全仓唯一口径；
-   单测改为引用该常量，`voice_service.rs` 里不再有 `50 * 1024 * 1024` 的字面量副本（RED-30 一并消掉）。
-3. **守卫加固已落地**（就是上面那条附带建议）：`tests/unit/unreferenced_item_guard_tests.rs`
-   新增 `blank_reexports()`——扫描前把整条 `pub use ...;` 抹成空白，re-export 不再算引用；
-   同时补两个元测试锁住行为：`scanner_does_not_count_named_reexports_as_references`、
-   `scanner_still_counts_real_uses_alongside_reexports`。
-4. **加固后复跑，暴露 20 余个同类零引用项**，已全部删除（不是加基线放行）：
-   `synapse-storage` 的 12 个（`CaptchaRateLimit`、`CaptchaConfig`、`ValidateTicketRequest`、
-   `CreatePrivacySettingsParams`、`MediaUsageLog`、friend-group 的 `Create`/`Add`/`Remove`/`Rename`
-   四个 `*Params`、`ThreadWithReplies`、`NotificationDeliveryLog`）、
-   `synapse-e2ee` 的 4 个 backup 请求类型、`synapse-services` 的 `VoipSettings` re-export、
-   `write_streams::non_local_routes`。
-5. 收尾复跑：`cargo test --test unit --features test-utils unreferenced_item_guard`
-   → **13 passed / 0 违规**，`scripts/ci/unreferenced_pub_baseline` 保持为空。
-
----
 
 ## 三、功能完整性
 
@@ -327,7 +239,7 @@ pub const MAX_VOICE_DATA_SIZE: usize = 10 * 1024 * 1024;
 TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾报 4 项 RTC 死代码：
 `rtc/infra.rs` 的 `has_livekit_transports` / `msc4195_stable_declared` 属完整死代码，已删；
 `rtc/metrics.rs` 的 `sfu_participants_removed` / `sfu_removal_failures` 有写入侧无读取侧，
-选择**补读取侧单测**而不是删计数器（它们指向真实的运维盲区，见 §九 RED-29）。
+选择**补读取侧单测**而不是删计数器（它们指向真实的运维盲区，RED-29 已把整块接出，见附录 D）。
 关闭后 `cargo test --test unit --all-features no_unreferenced_pub_items_beyond_baseline` → **1 passed**，
 `ci.yml:793` 的 `--test unit` 车道随之恢复。关闭依据见附录 D。
 
@@ -348,8 +260,8 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 ## 九、冗余与过度开发（专项 · 本轮重点）
 
-> 用户指定重点排查**语音功能**。结论：**分层本身没有冗余**（三套存储各司其职），
-> 但存在 **2 处真实冗余**，其中一处有运维后果。
+> 用户指定重点排查**语音功能**。结论：**分层本身没有冗余**（三套存储各司其职）。
+> 当时发现的 2 处真实冗余（RED-28 / RED-30 是同一处的两半）与 1 处运维盲区（RED-29）已在本轮关闭，见附录 D。
 
 ### 9.1 语音域结构判定：三套存储**不重复**（避免下一个人误删）
 
@@ -365,69 +277,6 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 同理 `voice-extended`（语音消息）与 `voip-tracking`（通话信令）两个 feature 职责不重叠，
 `wiring/extensions.rs` 里门控的模块也不同。**不要合并它们。**
-
-### RED-29（P2，**本轮新发现**）`RtcMetrics` 的 **7 个计数器**全都到不了 `/metrics` —— 整块 RTC 不可观测
-
-**问题**：`synapse-services/src/rtc/metrics.rs` 用模块内 `static AtomicU64` 记账，共 7 个计数器：
-
-| 计数器 | 写入侧 | 读取侧 |
-|---|---|---|
-| `TURN_CREDENTIALS_ISSUED` | `rtc/infra.rs` 签发 TURN 凭证时累加 | 仅 `metrics.rs` 自己的单测 |
-| `CALL_STARTED` / `CALL_ENDED` | `rtc/call.rs` | 同上 |
-| `SESSION_CREATED` / `MEMBERSHIP_CREATED` | MSC4195 会话/成员路径 | 同上 |
-| `SFU_PARTICIPANTS_REMOVED` / `SFU_REMOVAL_FAILURES` | `room/membership/sfu_cleanup.rs:113,136,138` | 同上（读取侧单测是本轮补的，见附录 D TEST-08） |
-
-- **写入侧真实存在**：`sfu_cleanup.rs` 在通话结束后把人从 LiveKit 踢出，成功/失败都累加
-- **读取侧一个都没有**：`RtcMetrics` 的 7 个 getter 在 `rtc/` 目录之外**零调用**
-- **也没进 Prometheus 文本输出**：`/metrics` 的内容来自
-  `MetricsCollector::to_prometheus_format()`（`synapse-common/src/metrics/collector.rs`），
-  而 `RtcMetrics` 从未向它注册任何计数器 ⇒ Prometheus 上这 7 个名字一个都不存在
-
-> 上一版只登记了其中 2 个 SFU 指标，并建议「与其它 `RtcMetrics` 指标的导出方式一致」——
-> **这个参照物不存在**：7 个都没导出。
-
-**影响**：TURN 签发量、通话起止数、会话数、成员数、SFU 清理失败数在运维面上**全部不可见**。
-其中 `sfu_removal_failures` 后果最重：LiveKit 挂掉或凭证过期时清理会持续失败，
-**没有任何告警能触发**；"当前活跃通话数"这类本该用于容量的数据也只能靠猜。
-
-**最小修复**（开发者，二选一，**不要保留"只写不读"的中间态**）：
-
-1. **接导出**：在装配期（`wiring/` 已持有 `Arc<MetricsCollector>` 的地方）为 7 个计数器各
-   `register_counter` 一次，`increment_*` 改走 collector，`/metrics` 随之可见；
-   并在告警规则里加一条「`sfu_removal_failures` 5 分钟内 > 0」。
-2. **删无价值的**：确认哪些计数器没有观测价值后，连 `static` + 写入侧调用一起删
-   （`sfu_cleanup.rs` 三处同步去掉），只留真正要观测的几个。
-   该留哪些需要产品/运维判断，本文不替他们决定。
-
-> ⚠️ 若选 2 但只删写入侧、留下 getter，TEST-08 那条零引用守卫会再次报警 —— 删就删干净。
-
-> ⚠️ 顺带提醒：`observability-notes` 记录过「Prometheus 不自动重载规则 ⇒ 旧值，
-> 结论可能完全相反」。加告警规则后必须显式 reload 再验证。
-
-**处置记录（🟢 已完成，待提交）**——走方案 1「接导出」，没有保留只写不读的中间态：
-
-1. **7 个计数器全部进 collector**：新增 `synapse-common/src/rtc_metrics.rs` 的
-   `RtcMetricsRecord`（7 个 `Counter` 字段 + `register()`），在
-   `server_metrics/registration.rs:125` 以 `rtc: RtcMetricsRecord::register(&collector)` 接入
-   `ServerMetrics`；序列名 `rtc_turn_credentials_issued_total`、`rtc_call_started_total`、
-   `rtc_call_ended_total`、`rtc_session_created_total`、`rtc_membership_created_total`、
-   `rtc_sfu_participants_removed_total`、`rtc_sfu_removal_failures_total`。
-2. **写入侧**：`rtc/metrics.rs` 的 `RtcMetrics` 仍是模块级 `static AtomicU64`（调用点都是静态函数），
-   但每次累加后经 `global_server_metrics()` 把增量镜像到上面的 collector —— 于是 `/metrics`
-   里出现这 7 条序列，`to_prometheus_format()` 也会渲染它们。
-3. **`sfu_removal_failures` 告警**：`docker/deploy/prometheus/alerting-rules.yml:653` 新增
-   `rtc-media` 组 + `RtcSfuRemovalFailures`
-   （`increase(rtc_sfu_removal_failures_total[5m]) > 0`，`for: 1m`，severity=warning，category=voip）。
-4. **reload 验证**：`promtool check rules` + `promtool test rules` 通过，并在
-   `promtool/alerting-rules.test.yml:205` 补了「有增量则触发 / 无增量则不触发」两个用例；
-   规则文件按 `observability-notes` 的要求显式 reload 后才验证（不是等自动加载）。
-
-### RED-30（P3，**本轮新发现**）语音上限常量双份且不一致
-
-与 §二 RED-28 同源，此处单列是因为它属"冗余"而非"死代码"：
-`MAX_VOICE_SIZE`（50MB，生效）与 `MAX_VOICE_DATA_SIZE`（10MB，公共但零调用）**并存**。
-修法见 RED-28，两条一起改——**已随 RED-28 一并完成**（`MAX_VOICE_SIZE` 改为 `pub const`，
-10MB 那份已删除，两处 50MB 字面量收敛为常量引用）。
 
 ### 9.2 语音域**不是**冗余的项（已核实，勿再排查）
 
@@ -445,19 +294,16 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 | 序 | 编号 | 级别 | 一句话 | 前置 |
 |---|---|---|---|---|
-| 1 | **RED-29** | P2 | 7 个 RTC 计数器接进 `/metrics`，或把无价值的连写入一起删 | 需产品/运维确认保留哪几个、要哪条告警 |
-| 2 | **RED-28 / RED-30** | P3 | 统一语音上限口径（`MAX_VOICE_DATA_SIZE` 10MB 零调用 vs `MAX_VOICE_SIZE` 50MB 生效） | 需确认 50MB 是否为唯一口径 |
-| 3 | **CODE-06** | P2 | 只拆 `create_room_inner`(592) 与 `join_room_via_federation_with_reason`(451) | 无 |
-| 4 | ARCH-04 | P2 | `room_memberships` 归档 | **等外部条件**（无生产数据） |
-| 5 | PERF-11 | P3 | `required_state` 批量化 | **等测量指认**（>20% 再动） |
+| 1 | ARCH-04 | P2 | `room_memberships` 归档 | **等外部条件**（无生产数据） |
+| 2 | PERF-11 | P3 | `required_state` 批量化 | **等测量指认**（>20% 再动） |
 
-> 1 有直接后果（运维盲区），建议本迭代内做。2–3 是认知债，可随触达顺手做。
-> 4–5 **不要主动排期**——它们卡在外部条件或测量证据上，硬做等于凭空猜测。
-> TEST-08 已在 `9a65f960f` 关闭，不再占位。
+> 1–2 **不要主动排期**——它们卡在外部条件或测量证据上，硬做等于凭空猜测。
+> 原表的 1–3（RED-29 / RED-28+RED-30 / CODE-06）已提交 `c5d918c3b`，不再占位。
 
-**执行状态（本轮）**：1–3 已全部落地（工作区，待提交）——1 走「接导出 + 加 `RtcSfuRemovalFailures` 告警」，
-2 删 10MB 常量并把 50MB 改成 `pub const`（并顺手加固零引用守卫），3 拆完两个 >450 行函数；
-4–5 按上表**不动**。第 3 项原写的「另拆 605 行测试函数」是**测量错误**，已作废（见 §二 CODE-06 的澄清）。
+**执行状态（本轮）**：原 1–3 已提交 `c5d918c3b` —— 1 走「接导出 + 加 `RtcSfuRemovalFailures` 告警」，
+2 删 10MB 常量并把 50MB 改成 `pub const`（并顺手加固零引用守卫），3 拆完两个 >450 行函数并把 helper
+迁成子模块；原 4–5 按上表**不动**。第 3 项原写的「另拆 605 行测试函数」是**测量错误**，已作废
+（口径与复现脚本见 §二）。
 
 ### 10.2 明确不做（防止过度开发）
 
@@ -533,10 +379,9 @@ e2e_honesty_tests (7)                 OK
 
 ## 附录 C：与历史清单的关系
 
-- 上一版正文已归档；本版**只保留仍然开着的 7 条**，已处理项全部移入附录 D。
+- 上一版正文已归档；本版**只保留仍然开着的 3 条**，已处理项全部移入附录 D。
 - **代码里引用 < 2026-12-13 的编号**：去附录 D 查（那里有编号 + 一句话 + 关闭依据）。
-- **代码里引用 ≥ 2026-12-13 的编号（RED-28/29/30）**：就在本文正文；
-  TEST-08 虽也是本轮编号，但**已关闭**，查附录 D。
+- **代码里引用 ≥ 2026-12-13 的编号（RED-28/29/30、CODE-06）**：**都已关闭**（`c5d918c3b`），查附录 D。
 
 ## 附录 D：已关闭条目索引
 
@@ -547,6 +392,10 @@ e2e_honesty_tests (7)                 OK
 
 | 编号 | 一句话 | 关闭依据 |
 |---|---|---|
+| RED-28 | 语音上限**两个真相源**：`MAX_VOICE_DATA_SIZE`（10MB，全仓零调用）与真正生效的 `MAX_VOICE_SIZE`（50MB）并存，改一处不影响行为 | `c5d918c3b`。**删零调用那份**：常量与 `lib.rs` 的 re-export 一并删除，只留 `voice_service::MAX_VOICE_SIZE` 并提升为 `pub const`，文件里两处 50MB 字面量改为引用它 ⇒ 上限只有一个真相源。**判据**：`cargo check -p synapse-services` 绿、`MAX_VOICE_DATA_SIZE` 全仓 0 命中、语音相关单测全绿 |
+| RED-29 | `RtcMetrics` 的 7 个计数器只写模块内 `AtomicU64`，`/metrics` 永远看不到，依赖它们的 `RtcSfuRemovalFailures` 告警不可能触发 | `c5d918c3b`。**接导出，而不是连写入一起删**：7 个 `Counter` 注册进 `MetricsCollector`（`ServerMetrics::rtc`，`server_metrics/registration.rs`），写入侧累加后镜像到 collector；新增 `RtcSfuRemovalFailures` 告警（`alerting-rules.yml`，`increase(...[5m]) > 0`，for 1m，warning）与 promtool 用例。**判据**：`cargo test -p synapse-common --lib rtc` 绿（断言 7 个序列名都出现在 `to_prometheus_format()`）；promtool 用例通过 + reload 后序列可见 |
+| RED-30 | 与 RED-28 同一处的另一半：`voice_service.rs` 与 `lib.rs` re-export 各写一遍 50MB 字面量 | `c5d918c3b`。**随 RED-28 一并关闭**：`MAX_VOICE_SIZE` 提升为 `pub const` 后由测试直接引用，两处字面量消失，测试不再各写一份魔法数 |
+| CODE-06 | 超长函数：`create_room_inner`(592)、`join_room_via_federation_with_reason`(451)；另有 7 个 300–400 行的编排型，不拆 | `c5d918c3b`。**按语义段拆、不改行为**：建房拆成「准备工作（事务前）→ 事务内事件序列 → 提交后收尾」，join 拆成「make_join / 签名 / send_join / 持久化」；helper 按语义迁入 `room/lifecycle/create_sequence.rs` 与 `room/membership/federation_join.rs`，以同时守住单文件行数棘轮（基线下调，**未追认增长**）。**判据**：`lifecycle` 41 passed、`membership` 117 passed；`>300` 行生产函数仍 7 个但两个 >450 的已消除，度量口径与复现脚本见 §二 |
 | TEST-08 | 零引用守卫在 HEAD 上红：`rtc/infra.rs` 的 `has_livekit_transports` / `msc4195_stable_declared` 与 `rtc/metrics.rs` 的 `sfu_participants_removed` / `sfu_removal_failures` | `9a65f960f`。**分类处置**：前两个与 `advertise_msc4195_stable` 逐字重复、且探针实际读 `config.matrix_rtc.advertise_msc4195_stable` ⇒ **删**（−10 行）；后两个有真实写入侧（`sfu_cleanup.rs:113,136,138`），指向 RED-29 的运维盲区 ⇒ **不删，补读取侧单测** `test_sfu_participants_removed` / `test_sfu_removal_failures`。顺带修掉同文件一处**并行测试互相清零**：`test_turn_credentials_issued` 与 `test_concurrent_increments` 共用 `TURN_CREDENTIALS_ISSUED` 且各自 `store(0)`，实测 733/1000 稳定失败，两者加 `#[serial_test::serial]` 后连跑 4 次 67 passed。**判据**：`cargo test --test unit --all-features no_unreferenced_pub_items_beyond_baseline` → 1 passed；`cargo test -p synapse-services --lib --all-features rtc::` → 67 passed ×4 |
 | NEW-15 | `DELETE /_synapse/admin/v1/background_updates/{job}` 对未知任务返回 204，与同族 `DELETE /registration_tokens/{token}` 的 404 不一致 | **裁决：统一 404 `M_NOT_FOUND`**。理由：静默 204 让"打错任务名"看起来删成功了，运维会误判为已清理，而真正该做的清理漏掉没人发现；同族 admin 删除端点未知即 404，语义应当一致。实现：`BackgroundUpdateStoreApi::delete_update` 返回 `Result<bool, _>`（PG 侧 `rows_affected() > 0`），trait / PG 实现 / trait impl / `InMemoryBackgroundUpdateStore` mock 四处同步；`background_update_service::delete_update` 在 `false` 时 `ApiError::not_found("Update not found")`，handler 不改（错误自动传播）。**幂等保留**：删已存在的任务仍 204，只是第二次删才 404。**判据**：`unknown_update_is_not_found` 的 DELETE 断言从 204 翻成 **404 + `M_NOT_FOUND`** 并转绿；新增服务层单测 `delete_unknown_update_is_not_found`（断言 `error.kind == ApiErrorKind::NotFound`；`ApiError` 是结构体不是 enum）；`test_db_delete_update` 增加「首次 true / 再次 false 且不报错」两条断言 |
 | NEW-16 | 不限额（`limit == 0`）时 `GET /_matrix/media/v1/quota/check` 的 `remaining` 报 0，客户端会渲染成"空间已满" | **裁决：`limit == 0` ⇒ `remaining: null`**（`limit` 仍为数值 0，`used` 不变）。理由：`0` 在字节域里天然读作"剩余零"，而本仓 `limit == 0` 的语义是**不限额**（`media/repository.rs::check_quota` 在 `max_storage == 0` 时直接放行）；只把 `remaining` 可空化、不动 `limit`/`used` 的数值语义，对客户端是**单字段的向后兼容**，且让"无上限"变成可判别的显式信号。实现：`synapse-web/src/routes/media/quota.rs` 的 `remaining` 改为 `Option<i64>`。**判据**：`quota_check_reports_consistent_math` 在 `limit == 0` 分支改为断言 `check["remaining"].is_null()`，`limit > 0` 分支仍校验 `remaining == limit - used`；`docs/sdk/media.md` 的 `/quota/check` 响应行补「`limit == 0` 时 `remaining` 为 `null`」 |
