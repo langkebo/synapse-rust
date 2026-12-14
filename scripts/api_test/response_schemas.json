@@ -1099,11 +1099,11 @@
     "get /_matrix/client/v3/logout/saml": {
       "method": "get",
       "path": "/_matrix/client/v3/logout/saml",
-      "status": 401,
+      "status": 405,
       "is_2xx": false,
       "is_4xx": true,
       "needs_auth": true,
-      "body_size": 79,
+      "body_size": 75,
       "schema": {
         "type": "object",
         "properties": {
@@ -1233,7 +1233,7 @@
       "is_2xx": true,
       "is_4xx": false,
       "needs_auth": false,
-      "body_size": 5331,
+      "body_size": 5303,
       "schema": {
         "type": "object",
         "properties": {
@@ -1255,7 +1255,7 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "null"
                 },
                 "num_joined_members": {
                   "type": "integer"
@@ -1276,7 +1276,6 @@
               "required": [
                 "guest_can_join",
                 "join_rule",
-                "name",
                 "num_joined_members",
                 "room_id",
                 "world_readable"
@@ -1298,6 +1297,66 @@
       },
       "sample_value": {
         "chunk": [
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": false,
+            "join_rule": "invite",
+            "name": null,
+            "num_joined_members": 0,
+            "room_id": "!XUBr3jPnfwH1Ipo969eBjEbfDSbb4TnPDVBwRiwCwmc",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "Summary Membership 1797208436599",
+            "num_joined_members": 0,
+            "room_id": "!Cwh73dKkzXvY3iBHXhxiK0pknrJR0XXHMIP3UMbTryY",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "sdk-integ-eph-typing-1797208410036",
+            "num_joined_members": 0,
+            "room_id": "!4oo-bApDY99R9fnFHQF7FD6EndTkAVzda6cwRIjqlmo",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "sdk-integ-decline-1797208392601",
+            "num_joined_members": 0,
+            "room_id": "!5iVWGPFIRpMPNZYCu_k38c3fTZz_GrthuognrC2NcQE",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
+          {
+            "avatar_url": null,
+            "canonical_alias": null,
+            "guest_can_join": true,
+            "join_rule": "public",
+            "name": "sdk-integ-accept-1797208390690",
+            "num_joined_members": 0,
+            "room_id": "!uksTyv2ICLk4r3ynCMqX7iX5AYSG-kETQyululn3OeY",
+            "room_type": null,
+            "topic": null,
+            "world_readable": false
+          },
           {
             "avatar_url": null,
             "canonical_alias": null,
@@ -1477,70 +1536,10 @@
             "room_type": null,
             "topic": null,
             "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-decline-1796928808530",
-            "num_joined_members": 1,
-            "room_id": "!gyJp1OjucYcih4SDAMqqynpU4bAclABK-mPAsJC_n8g",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-accept-1796928807000",
-            "num_joined_members": 1,
-            "room_id": "!YQenskYjBXILJqUEaPJ_4lxukjSsslGscK4tprSS8Dk",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-eph-typing-1796928805348",
-            "num_joined_members": 1,
-            "room_id": "!vi1Da4V0BQwpcSVcA1vhqvmNMEYCqKiCdMJ_ktlSZRI",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "Summary Membership 1796927784951",
-            "num_joined_members": 1,
-            "room_id": "!tVfInHJSLMcI7n8-uDtLd_p-T_oHmG_4D977O6qpo2Y",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
-          },
-          {
-            "avatar_url": null,
-            "canonical_alias": null,
-            "guest_can_join": true,
-            "join_rule": "public",
-            "name": "sdk-integ-decline-1796927778568",
-            "num_joined_members": 1,
-            "room_id": "!kCiXRD5Ex2C3xGgU6uLI9WiuMsNTy16mAt-ReINaN-g",
-            "room_type": null,
-            "topic": null,
-            "world_readable": false
           }
         ],
-        "next_batch": "1796927778573|!kCiXRD5Ex2C3xGgU6uLI9WiuMsNTy16mAt-ReINaN-g",
-        "total_room_count_estimate": 84
+        "next_batch": "1796928812837|!--fca4sIyvkucFaFTPd_D78OgVWRle2EFoF5Fef2Kek",
+        "total_room_count_estimate": 89
       },
       "content_type": "application/json"
     },
