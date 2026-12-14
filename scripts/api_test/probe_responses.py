@@ -260,6 +260,12 @@ def schema_compatible(archived, observed) -> bool:
         return True
     if not isinstance(archived, dict) or not isinstance(observed, dict):
         return False
+    # 标量 null 不代表结构变了：`null` 只说明采集那一刻该字段没有值
+    # （`publicRooms` 的 `room.name` 是可选字段，无名房间就是 null；而
+    # `infer_schema` 只取数组首元素，房间排序一变就会在 string/null 之间翻转）。
+    # 与下面「空数组 ⇒ 元素结构未知」是同一类数据方差容忍，否则守卫会周期性误报。
+    if archived.get("type") == "null" or observed.get("type") == "null":
+        return True
     if archived.get("type") != observed.get("type"):
         return False
 
