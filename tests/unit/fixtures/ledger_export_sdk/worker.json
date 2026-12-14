@@ -8,7 +8,7 @@
     "worker_enabled": true,
     "saml_enabled": false
   },
-  "entry_count": 978,
+  "entry_count": 979,
   "entries": [
     {
       "method": "GET",
@@ -1534,6 +1534,13 @@
     },
     {
       "method": "GET",
+      "path": "/_matrix/client/v3/logout/saml/callback",
+      "registered_by": "saml",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "POST",
       "path": "/_matrix/client/v3/logout/saml/callback",
       "registered_by": "saml",
       "path_params": [],

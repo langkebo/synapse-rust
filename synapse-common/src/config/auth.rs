@@ -388,8 +388,15 @@ impl SamlConfig {
     }
 
     /// Returns the sp sls url.
+    ///
+    /// 这是 SP 元数据里 `SingleLogoutService` 的 `Location`，即 **IdP 投递 SAML
+    /// 登出消息的端点**，必须指向真正消费它的 `/_matrix/client/v3/logout/saml/callback`。
+    /// 旧默认值指向 `/_matrix/client/v3/logout/saml` —— 那是**客户端**发起登出的端点
+    /// （需要 bearer 凭据、返回 `redirect_url`），IdP 打过去只会拿到 401。
     pub fn get_sp_sls_url(&self, server_name: &str) -> Option<String> {
-        self.sp_sls_url.clone().or_else(|| Some(format!("https://{server_name}/_matrix/client/v3/logout/saml")))
+        self.sp_sls_url
+            .clone()
+            .or_else(|| Some(format!("https://{server_name}/_matrix/client/v3/logout/saml/callback")))
     }
 }
 
@@ -514,7 +521,7 @@ mod tests {
         let config = SamlConfig::default();
         assert_eq!(
             config.get_sp_sls_url("matrix.example.com"),
-            Some("https://matrix.example.com/_matrix/client/v3/logout/saml".into())
+            Some("https://matrix.example.com/_matrix/client/v3/logout/saml/callback".into())
         );
     }
 }

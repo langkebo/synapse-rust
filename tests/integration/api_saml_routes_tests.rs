@@ -258,9 +258,12 @@ async fn missing_saml_response_is_400_on_both_bindings() {
         send(&app, "POST", "/_matrix/client/v3/login/saml/callback", None, Some(&json!({"SAMLRsponse": "abc"}))).await;
     assert_error(status, &value, StatusCode::BAD_REQUEST, "M_BAD_JSON", "POST 回调未知字段");
 
-    // logout 回调同样必须校验缺参。
+    // logout 回调同样必须校验缺参（GET=Redirect 绑定，POST=POST 绑定）。
     let (status, value) = send(&app, "GET", "/_matrix/client/v3/logout/saml/callback", None, None).await;
     assert_error(status, &value, StatusCode::BAD_REQUEST, "M_BAD_JSON", "GET 登出回调缺 SAMLResponse");
+
+    let (status, value) = send(&app, "POST", "/_matrix/client/v3/logout/saml/callback", None, Some(&json!({}))).await;
+    assert_error(status, &value, StatusCode::BAD_REQUEST, "M_BAD_JSON", "POST 登出回调缺 SAMLResponse");
 }
 
 /// base64 解不开 → 400；解开了但不是 XML → 400。两者都不能走到用户映射。
@@ -336,8 +339,16 @@ async fn sp_metadata_is_xml_entity_descriptor() {
     assert!(body.contains("<md:AssertionConsumerService"), "必须声明 ACS（否则 IdP 不知道往哪 POST）：{body}");
     assert!(body.contains("<md:SingleLogoutService"), "配置了 sls 就必须声明 SLS：{body}");
     assert!(
+        !body.contains("bindings:HTTP-Redirect"),
+        "SP 侧 SLO 端点是 POST-only（防登出 CSRF），元数据不能声明 Redirect 绑定：{body}"
+    );
+    assert!(
         body.contains("/_matrix/client/v3/login/saml/callback"),
         "ACS 默认 Location 必须指向真正消费 SAMLResponse 的 /login/saml/callback：{body}"
+    );
+    assert!(
+        body.contains("/_matrix/client/v3/logout/saml/callback"),
+        "SLS 默认 Location 必须指向真正消费登出消息的 /logout/saml/callback（不是需认证的发起端点）：{body}"
     );
     assert!(
         !body.contains("login/sso/redirect/saml"),

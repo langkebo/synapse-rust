@@ -145,6 +145,7 @@ POST /_matrix/client/v3/login	public	login flow entry point (no session yet)
 POST /_matrix/client/v3/login/saml/bind	public	SAML account-binding challenge: the one-time binding token is the credential (no session yet)
 POST /_matrix/client/v3/login/saml/callback	public	SAML ACS callback posted by the IdP (the assertion is the credential)
 POST /_matrix/client/v3/login/sso/redirect/saml	public	SSO redirect entry point hit by the browser before a session exists
+POST /_matrix/client/v3/logout/saml/callback	public	SAML SLO callback posted by the IdP (HTTP-POST binding; the signed logout response is the credential)
 POST /_matrix/client/v3/oidc/login	public	builtin OIDC login form POST: username/password are the credential (no session)
 POST /_matrix/client/v3/oidc/token	public	OIDC authorization-code flow (the code/redirect is the credential)
 POST /_matrix/client/v3/refresh	public	refresh_token is the credential (Client-Server §Refresh)

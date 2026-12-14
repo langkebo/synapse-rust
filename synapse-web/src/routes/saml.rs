@@ -396,6 +396,35 @@ pub async fn saml_logout_callback(
     })))
 }
 
+/// See [`saml_logout_callback_post`].
+///
+/// HTTP-POST 绑定：`SAMLResponse` 在 JSON body 里（与 ACS 的 `saml_callback_post`
+/// 同一形状），Base64 原样解码，不像 Redirect 绑定那样先 inflate。
+pub async fn saml_logout_callback_post(
+    State(ctx): State<SsoContext>,
+    MatrixJson(body): MatrixJson<SamlCallbackBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !ctx.saml_service.is_enabled() {
+        return Err(ApiError::forbidden("SAML authentication is not enabled"));
+    }
+
+    let saml_response = body.saml_response.ok_or_else(|| ApiError::bad_request("Missing SAML response"))?;
+
+    ctx.saml_service
+        .process_logout_response(SamlLogoutResponseMessage {
+            saml_response: &saml_response,
+            binding: SamlBinding::Post,
+            sig_alg: None,
+            signature: None,
+            raw_query: None,
+        })
+        .await?;
+
+    Ok(Json(serde_json::json!({
+        "message": "Logout successful"
+    })))
+}
+
 /// See [`get_saml_metadata`].
 pub async fn get_saml_metadata(State(ctx): State<SsoContext>) -> Result<impl IntoResponse, ApiError> {
     if !ctx.saml_service.is_enabled() {
@@ -439,7 +468,7 @@ pub async fn get_sp_metadata(State(ctx): State<SsoContext>) -> Result<impl IntoR
         acs_url,
         sls_url
             .map(|url| format!(
-                r#"<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect"
+                r#"<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"
                                    Location="{}"/>"#,
                 url
             ))
@@ -458,7 +487,11 @@ pub fn create_saml_router(state: AppState) -> axum::Router<AppState> {
         // 挂在 GET 上等于允许第三方页面用 `<img src>` / 顶层导航触发登出
         // （登出 CSRF）。浏览器跳转只发生在 IdP 一侧，SP 侧回调保持 GET。
         .route("/_matrix/client/v3/logout/saml", post(saml_logout))
+        // SP 元数据把这里声明为 `SingleLogoutService` 的 Location，所以两种绑定都要接：
+        // GET 走 Redirect（`SAMLResponse` 在 query 里），POST 走 POST 绑定（在 body 里）。
+        // 与下面的登录 ACS 一样拆成两条 `.route()`：路由提取器只认单方法的注册形状。
         .route("/_matrix/client/v3/logout/saml/callback", get(saml_logout_callback))
+        .route("/_matrix/client/v3/logout/saml/callback", post(saml_logout_callback_post))
         .route("/_matrix/client/v3/login/sso/redirect/saml", get(saml_login_redirect))
         .route("/_matrix/client/v3/login/sso/redirect/saml", post(saml_login))
         .route("/_matrix/client/v3/login/saml/callback", get(saml_callback_get))

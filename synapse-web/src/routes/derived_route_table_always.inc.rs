@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(981);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(982);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -1064,6 +1064,11 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     #[cfg(feature = "saml-sso")]
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/logout/saml/callback", "saml");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    #[cfg(feature = "saml-sso")]
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout/saml/callback", "saml");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

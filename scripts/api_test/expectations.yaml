@@ -422,6 +422,9 @@ overrides:
     expect_status: [200, 400, 403]
   "GET /_matrix/client/v3/logout/saml/callback":
     expect_status: [302, 303, 400, 403]
+  # POST 绑定：`SAMLResponse` 在 JSON body 里，缺参 400，未启用 403。
+  "POST /_matrix/client/v3/logout/saml/callback":
+    expect_status: [400, 403]
   # 元数据是 XML（`text/xml`），未启用时 403；启用后 200。不做 JSON 形状断言。
   "GET /_matrix/client/v3/saml/metadata":
     expect_status: [200, 403]

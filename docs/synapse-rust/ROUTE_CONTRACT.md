@@ -12,8 +12,8 @@
 > 数据源为本目录的 `ROUTE_HANDLERS.json`；`route_metrics.py --check` 会拿本节三个数字与 sidecar 对账，
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
-- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**1000**
-  · `/_matrix/client` 347 · `/_synapse/admin` 305 · 其他命名空间 348
+- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**1001**
+  · `/_matrix/client` 348 · `/_synapse/admin` 305 · 其他命名空间 348
 - **唯一路径**（去掉方法后的唯一 `absolute_path`）：**796**
   · `/_matrix/client` 258 · `/_synapse/admin` 238 · 其他命名空间 300
 - **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**776**
@@ -78,7 +78,7 @@
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 1002 行去重为 1000 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 1003 行去重为 1001 条的来源。
 
 当前共 **2** 条双档注册：
 
@@ -195,9 +195,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
 - `PUT` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}`
 
-### SAML （17 条）
+### SAML （18 条）
 
-#### `saml.rs` — 17 条 ✅派生表
+#### `saml.rs` — 18 条 ✅派生表
 
 - `DELETE` `/_synapse/admin/v1/saml/mapping/{name_id}`
 - `GET` `/_matrix/client/v3/login/saml/callback`
@@ -212,6 +212,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/v3/login/saml/callback`
 - `POST` `/_matrix/client/v3/login/sso/redirect/saml`
 - `POST` `/_matrix/client/v3/logout/saml`
+- `POST` `/_matrix/client/v3/logout/saml/callback`
 - `POST` `/_synapse/admin/v1/saml/logout`
 - `POST` `/_synapse/admin/v1/saml/metadata/refresh`
 - `PUT` `/_synapse/admin/v1/saml/config`
@@ -1925,10 +1926,10 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 
 > 本附录为人工维护，基于 **SDK Manager 源码 + 后端 handler 源码双侧实读**，逐条核对「已封装后端功能」的完整性；重新生成脚本不覆盖本段。
 > **审计对象**：`@langkebo/matrix-js-sdk@40.2.0-langkebo.5`（`/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）。
-> **后端事实源**：本文件路由面（**1000** 条注册条目；另两个口径 796 / 776 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
+> **后端事实源**：本文件路由面（**1001** 条注册条目；另两个口径 796 / 776 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
 > 　· 计数口径（2026-12-05 复核）：**993** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
-> 　　以及 `derived_route_table_*.inc.rs` 的 1000 行去重结果（981 `always` + 11 `worker` + 10 `oidc`）。
+> 　　以及 `derived_route_table_*.inc.rs` 的 1001 行去重结果（982 `always` + 11 `worker` + 10 `oidc`）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
 > 　　① **生成器口径**（本文件「总览」那两行用的就是它）：`artifacts/registered_routes.json["modules"]` 中**有路由的模块** = **67**；
 > 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **76** 个标签；
@@ -2400,7 +2401,7 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 | 产物 | 坐标 | 条数 | 用途 |
 |---|---|---|---|
 | `docs/openapi/route-table.json` | golden × default | **917** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
-| `docs/openapi/route-table-sdk.json` | sdk × all | **986** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 1000 见 §1） |
+| `docs/openapi/route-table-sdk.json` | sdk × all | **987** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 1001 见 §1） |
 | `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（2026-12-01 实测 904/915/922、953/964/972）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
 
 > **这三行不再手抄数字的理由**：2026-10-24 复核发现它们全是旧读数（`968 / 975` 与
