@@ -86,14 +86,18 @@ HTTP/1.1 401 Unauthorized
 ```
 ```json
 {
-  "flows": [{ "stages": ["m.login.dummy"] }, { "stages": ["m.login.password"] }],
+  "flows": [{ "stages": ["m.login.dummy"] }, { "stages": ["m.login.registration_token"] }],
   "params": {},
   "session": "e0f1c0d4-...-..."
 }
 ```
 
-客户端照 Matrix 语义处理：把 `session` 原样放回下一次请求的 `auth.session`，并选择 dummy
-或 password 完成注册。**不要**把"401"当作"用户名密码错误"。
+上面是 `server.enable_registration_without_verification=true` 且未开 captcha 时的形状：
+- 默认（`enable_registration_without_verification=false`）只有 `m.login.registration_token`；
+- 开启 `enable_registration_captcha` 时第一项换成 `m.login.registration_captcha`，dummy 不再公布。
+
+客户端照 Matrix 语义处理：把 `session` 原样放回下一次请求的 `auth.session`，并选择上面公布的
+任一阶段完成注册。**不要**把"401"当作"用户名密码错误"。
 
 **成功响应**（与登录同一形状，平铺，无信封）：
 
@@ -116,6 +120,7 @@ HTTP/1.1 401 Unauthorized
 |---|---|
 | `admin: true` 字段 | **被忽略**（仅记 warn 日志）。管理员必须走 `POST /_synapse/admin/v1/register`（共享密钥） |
 | 注册关闭 | `server.enable_registration=false` 时 403 `M_FORBIDDEN` |
+| 注册验证 | `server.enable_registration_without_verification=true` 且未开 captcha 时才公布 `m.login.dummy`（上游默认 false）；否则仅 `m.login.registration_token` |
 | 验证码 | 配置启用时先 `POST /register/captcha/send` → `verify`，状态见 `GET /register/captcha/status` |
 | 邮件验证 | `POST /register/email/requestToken` / `submitToken` |
 

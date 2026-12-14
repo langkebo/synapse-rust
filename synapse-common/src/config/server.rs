@@ -33,7 +33,6 @@ pub struct ServerConfig {
 
     // ===== 新增关键字段 =====
     /// 公开基础 URL
-    ///
     /// 客户端用于访问服务器的公开 URL。
     /// 当服务器位于反向代理后时必须设置。
     ///
@@ -50,7 +49,6 @@ pub struct ServerConfig {
     ///
     /// 用于联邦通信的 Ed25519 签名密钥文件路径。
     /// 如果不存在，服务器会在启动时自动生成。
-    ///
     /// 示例: "/etc/synapse/signing_key.pem"
     ///
     /// 用途:
@@ -61,12 +59,9 @@ pub struct ServerConfig {
     pub signing_key_path: Option<String>,
 
     /// Macaroon 密钥
-    ///
     /// 用于生成和验证访问令牌（Macaroon）的 HMAC 密钥。
     /// 这个密钥必须保密，泄露会破坏访问令牌安全性。
-    ///
     /// 生成方法: `openssl rand -hex 32`
-    ///
     /// 用途:
     /// - 签名访问令牌
     /// - 验证令牌完整性
@@ -191,6 +186,11 @@ pub struct ServerConfig {
 
     /// 是否启用注册验证码
     pub enable_registration_captcha: bool,
+
+    /// 上游 `enable_registration_without_verification`：为 true（且未启用 captcha）时
+    /// 注册 UIA 才公布 `m.login.dummy`；默认 false（与上游一致）。
+    #[serde(default)]
+    pub enable_registration_without_verification: bool,
 
     /// 后台任务执行间隔（秒）
     pub background_tasks_interval: u64,

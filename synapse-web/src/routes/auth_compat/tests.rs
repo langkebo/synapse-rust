@@ -97,15 +97,24 @@ mod registration_uia_tests {
     }
 
     #[test]
-    fn open_registration_advertises_dummy_and_token() {
-        let config = Config::default();
+    fn without_verification_flag_gates_dummy_flow() {
+        let mut config = Config::default();
         assert!(!config.server.enable_registration_captcha, "默认不启用 captcha");
+        assert!(!config.server.enable_registration_without_verification, "上游默认 false");
+        assert_eq!(
+            advertised_stages(&config),
+            vec!["m.login.registration_token"],
+            "未开启 enable_registration_without_verification 时不得广播 dummy"
+        );
+
+        config.server.enable_registration_without_verification = true;
         assert_eq!(advertised_stages(&config), vec!["m.login.dummy", "m.login.registration_token"]);
     }
 
     #[test]
     fn captcha_replaces_dummy_when_enabled() {
         let mut config = Config::default();
+        config.server.enable_registration_without_verification = true;
         config.server.enable_registration_captcha = true;
         assert_eq!(advertised_stages(&config), vec!["m.login.registration_captcha", "m.login.registration_token"]);
         assert!(
@@ -117,9 +126,10 @@ mod registration_uia_tests {
     /// WEB-05：注册没有可校验的账号密码，不得再广播一个「看起来需要密码」的阶段。
     #[test]
     fn password_stage_is_never_advertised() {
-        for captcha in [false, true] {
+        for (captcha, without_verification) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut config = Config::default();
             config.server.enable_registration_captcha = captcha;
+            config.server.enable_registration_without_verification = without_verification;
             assert!(!advertised_stages(&config).iter().any(|stage| stage == "m.login.password"));
         }
     }

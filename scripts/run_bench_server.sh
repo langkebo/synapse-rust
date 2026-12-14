@@ -128,6 +128,7 @@ server:
   registration_shared_secret: "bench_registration_secret_bench_reg_secret_01"
   max_upload_size: 10485760
   enable_registration: true
+  enable_registration_without_verification: true
   enable_registration_captcha: false
   background_tasks_interval: 300
   expire_access_token: false

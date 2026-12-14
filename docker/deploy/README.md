@@ -334,6 +334,7 @@ QQ / 163 / Gmail / SendGrid 用 587 + STARTTLS 即可（默认组合）。
 
 ```bash
 SYNAPSE__SERVER__ENABLE_REGISTRATION=true
+SYNAPSE__SERVER__ENABLE_REGISTRATION_WITHOUT_VERIFICATION=true
 ```
 
 或维持邀请制，用管理端 `admin_registration` 开号（`ADMIN_SECRET` 已配）。

@@ -187,15 +187,19 @@ pub(crate) async fn register(
 ///
 /// WEB-05：`m.login.password` 已移除 —— 注册没有可校验的账号密码，广播一个
 /// 「密码阶段」只会让客户端以为需要密码，而服务端实际什么都不校验。
-/// `enable_registration_captcha` 开启时，开放注册的唯一入口是 captcha 阶段；
+/// 上游 `enable_registration_without_verification`（默认 false）为 true 且未启用 captcha
+/// 时才公布 `m.login.dummy`；`enable_registration_captcha` 开启时走 captcha 阶段；
 /// 注册 token 始终可用（邀请制部署可据此控制谁能注册）。
 fn registration_uia_flows(config: &synapse_common::config::Config) -> Vec<synapse_services::uia_service::UiaFlow> {
     let stage = |name: &str| synapse_services::uia_service::UiaFlow { stages: vec![name.to_string()] };
+    let mut flows = Vec::with_capacity(2);
     if config.server.enable_registration_captcha {
-        vec![stage("m.login.registration_captcha"), stage("m.login.registration_token")]
-    } else {
-        vec![stage("m.login.dummy"), stage("m.login.registration_token")]
+        flows.push(stage("m.login.registration_captcha"));
+    } else if config.server.enable_registration_without_verification {
+        flows.push(stage("m.login.dummy"));
     }
+    flows.push(stage("m.login.registration_token"));
+    flows
 }
 
 /// 401 UIA challenge for `POST /register`.
@@ -237,9 +241,10 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
     };
 
     let captcha_required = ctx.config.server.enable_registration_captcha;
+    let without_verification = ctx.config.server.enable_registration_without_verification;
     match auth_type {
-        // 开放注册：没有 captcha 门禁时才允许 dummy。
-        "m.login.dummy" if !captcha_required => Ok(RegistrationProof::default()),
+        // 上游语义：显式开启 enable_registration_without_verification 且无 captcha 才允许 dummy。
+        "m.login.dummy" if !captcha_required && without_verification => Ok(RegistrationProof::default()),
         "m.login.registration_captcha" if captcha_required => {
             let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
             let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;

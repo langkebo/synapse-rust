@@ -18,6 +18,10 @@ server:
   # 需要开放时用 `SYNAPSE__SERVER__ENABLE_REGISTRATION=true` 显式覆盖
   # （bool 字段无法在 YAML 里用 `${VAR}` 插值，只能走 `SYNAPSE__` 环境变量）。
   enable_registration: false
+  # 上游 `enable_registration_without_verification`（默认 false）：为 true 且未启用
+  # captcha 时，注册 UIA 才公布 `m.login.dummy`（无需邮箱/验证码）；否则仅
+  # `m.login.registration_token`。需同时打开 enable_registration 才生效。
+  enable_registration_without_verification: false
   enable_registration_captcha: false
   background_tasks_interval: 300
   expire_access_token: true

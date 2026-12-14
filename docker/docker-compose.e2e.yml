@@ -30,3 +30,6 @@ services:
       # 用字符串 "true"：compose 的 environment 值一律是字符串，由 config crate 的
       # `Value::into_bool` 解析；写裸 true 会在某些 compose 版本被序列化成 "True"。
       SYNAPSE__SERVER__ENABLE_REGISTRATION: "true"
+      # 上游语义：还需 enable_registration_without_verification 才公布 m.login.dummy，
+      # e2e 的注册走 dummy 流程。
+      SYNAPSE__SERVER__ENABLE_REGISTRATION_WITHOUT_VERIFICATION: "true"

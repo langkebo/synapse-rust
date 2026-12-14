@@ -65,3 +65,28 @@ fn test_config_rejects_unknown_top_level_key() {
     let msg = err.to_string();
     assert!(msg.contains("unknown field"), "应报 unknown field，实际：{msg}");
 }
+
+/// 上游 `enable_registration_without_verification`：默认 false，显式 true 可反序列化。
+#[test]
+fn enable_registration_without_verification_defaults_false() {
+    let build = |extra: serde_json::Value| {
+        let mut server = json!({
+            "name": "example.com",
+            "enable_registration": true,
+            "enable_registration_captcha": false,
+            "background_tasks_interval": 60,
+            "expire_access_token": true,
+            "expire_access_token_lifetime": 86400,
+            "refresh_token_sliding_window_size": 3600,
+        });
+        if let Some(obj) = extra.as_object() {
+            for (k, v) in obj {
+                server[k] = v.clone();
+            }
+        }
+        serde_json::from_value::<ServerConfig>(server).expect("server config")
+    };
+
+    assert!(!build(json!({})).enable_registration_without_verification, "上游默认 false");
+    assert!(build(json!({"enable_registration_without_verification": true})).enable_registration_without_verification);
+}
