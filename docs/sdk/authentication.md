@@ -229,7 +229,8 @@ interface LoginRequest {
 | `GET` | `/_matrix/client/v3/login/saml/callback?SAMLResponse=&RelayState=` | `200`，见下方 `SamlAuthResult` |
 | `POST` | `/_matrix/client/v3/login/saml/callback` | 同上（请求体 JSON） |
 | `POST` | `/_matrix/client/v3/logout/saml` | 有活动会话 → `{"redirect_url": "..."}`；否则 `{"message": "No active SAML session found"}` |
-| `GET` | `/_matrix/client/v3/logout/saml/callback?SAMLResponse=` | `{"message": "Logout successful"}` |
+| `GET` | `/_matrix/client/v3/logout/saml/callback?SAMLResponse=` | `{"message": "Logout successful"}`（IdP 走 Redirect 绑定时） |
+| `POST` | `/_matrix/client/v3/logout/saml/callback` | 同上；`SAMLResponse` 放 JSON body（IdP 走 POST 绑定时，见下方元数据说明） |
 | `GET` | `/_matrix/client/v3/saml/metadata` | IdP 元数据（JSON）：`{entity_id, sso_url, slo_url, certificate}` |
 | `GET` | `/_matrix/client/v3/saml/sp_metadata` | SP 元数据（`application/xml; charset=utf-8`，交给 IdP 登记） |
 
@@ -269,6 +270,24 @@ interface SamlCallback {
 > 返回 JSON 里的 `redirect_url` 由前端自行跳转。真正的 SLO 回调是 `/logout/saml/callback`。
 > **必须是 POST**：该端点会生成并登记一个 IdP `LogoutRequest`，挂在 GET 上会被第三方页面
 > 用 `<img src>` / 顶层导航触发（登出 CSRF）；`GET /logout/saml` 返回 **405**。
+
+**SLO 的绑定与地址（SDK 侧不要自己拼）**
+
+`GET /saml/sp_metadata` 里 `<md:SingleLogoutService>` 声明的是 **`HTTP-POST`** 绑定，
+`Location` 为 `https://{server_name}/_matrix/client/v3/logout/saml/callback`：
+
+| 角色 | 谁调用 | 怎么调 |
+|---|---|---|
+| 发起登出 | 客户端（带用户 token） | `POST /logout/saml` → 取 `redirect_url` → **整页跳转** |
+| 投递 `LogoutResponse` | IdP → SP | `POST /logout/saml/callback`，`SAMLResponse` 放在表单/JSON body |
+| 投递 `LogoutResponse`（Redirect 绑定） | IdP → SP | `GET /logout/saml/callback?SAMLResponse=...`（按 Redirect 绑定编码，服务端仍兼容） |
+
+- 两个 callback 都**不校验** access token：签名过的 `LogoutResponse` 本身就是凭据（带上也不报错，
+  但没有意义）。响应体只是给人看的 JSON，SDK 不要从中解析业务字段。
+- `POST /logout/saml` 的两种响应要分开处理：带 `redirect_url` 才跳转；只有 `message`
+  （`No active SAML session found`）说明服务端没有可终止的 SAML 会话，此时直接走本地登出即可。
+- 把 SP 元数据交给 IdP 后，IdP 会按 `HTTP-POST` 绑定回调上面那张表的 POST 行。若 IdP 只支持
+  Redirect 绑定，服务端仍接受 GET 版本，无需改配置。
 
 ### CAS 单点登录
 
