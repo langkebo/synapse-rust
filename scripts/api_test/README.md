@@ -211,7 +211,7 @@ python3 scripts/api_test/schemathesis_authenticated_test.py --limit 10 --max-cas
 ```bash
 # 采集并改写 OpenAPI spec
 python3 scripts/api_test/probe_responses.py
-# 只刷新 response_schemas.json（--check 的参照基线），不改 spec
+# 只刷新 expectations.yaml 的 baseline 段（--check 的参照基线），不改 spec
 python3 scripts/api_test/probe_responses.py --record-only
 # 新鲜度门禁：重采存档里的路由并比对，漂移即红（preflight.sh 已接入）
 python3 scripts/api_test/probe_responses.py --check
@@ -222,12 +222,19 @@ python3 scripts/api_test/probe_responses.py --check
 2. 根据 spec `security` 字段决定是否带 token — 公开端点不带,需要认证端点带
 3. 逐端点发 curl 请求，采集 200 响应 JSON → 用 `infer_schema()` 转 JSON Schema
 4. 更新 spec 的 `responses.200.content.application/json.schema`
-5. `scripts/api_test/response_schemas.json` 存档原始采集结果（`--check` 的基线）
+5. 采集结果写入 `scripts/api_test/expectations.yaml` 的 `baseline:` 段（与人工期望同一个
+   文件，`--check` 的基线就在那里；采集只重写标记行之后的部分）
 
 **`--check` 的判据**：逐条比对 `status` 与归一化后的响应结构签名（`schema_signature()`，
 刻意忽略 `required` —— 它随样本里哪个键恰好存在浮动）。无活服务器 / 缺 `curl` 或
 PyYAML 时打印 `SKIP` 并退出 0（显式跳过，不允许静默通过）；有新可探测路由但存档没跟上
 也算漂移。
+
+**期望覆盖门禁**：`python3 scripts/api_test/expectation_coverage.py` 要求
+`scripts/contract/route_auth_public.txt` 里每条 `kind=public` 路由都在 `expectations.yaml`
+有可判定期望（成功体形状 / `expect_status` / 带原因的 `skip`），缺一条退出 1。
+`run_api_tests.py` 起跑前调用同一个函数，因此不存在第二份判据 —— 匿名 2xx 会被自动判
+PASS，「公开」必须是人写的声明 + 期望。
 
 **当前成果（2026-11-21 重采）**: 51 个可探测 GET 端点（spec 已全部迁到 `/v3` 前缀，
 旧存档里的 `/r0` 路径随之作废）；7 个 2xx、44 个 4xx（SAML/SSO 禁用、需 query param、

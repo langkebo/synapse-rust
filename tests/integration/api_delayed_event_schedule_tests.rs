@@ -150,9 +150,7 @@ async fn stored_row_count(pool: &sqlx::PgPool, room_id: &str, user_id: &str, eve
 /// string id would make this endpoint's own answer unusable.
 #[tokio::test]
 async fn dedicated_endpoint_schedules_a_message_event() {
-    let Some((app, pool, _)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
     let alice = super::create_test_user(&app).await;
     let alice_id = whoami_user_id(&app, &alice).await;
     let room_id = create_public_room(&app, &alice).await;
@@ -188,9 +186,7 @@ async fn dedicated_endpoint_schedules_a_message_event() {
 /// event rather than as a message.
 #[tokio::test]
 async fn dedicated_endpoint_carries_the_state_key_into_the_stored_row() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -237,9 +233,7 @@ async fn dedicated_endpoint_carries_the_state_key_into_the_stored_row() {
 /// must not schedule a second event — the client's retry is not a second intent.
 #[tokio::test]
 async fn dedicated_endpoint_replays_the_same_delay_id_for_the_same_txn_id() {
-    let Some((app, pool, _)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
     let alice = super::create_test_user(&app).await;
     let alice_id = whoami_user_id(&app, &alice).await;
     let room_id = create_public_room(&app, &alice).await;
@@ -267,9 +261,7 @@ async fn dedicated_endpoint_replays_the_same_delay_id_for_the_same_txn_id() {
 /// client retrying one must never be handed the other's answer.
 #[tokio::test]
 async fn dedicated_endpoint_and_send_keep_separate_idempotency_namespaces() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -323,9 +315,7 @@ async fn dedicated_endpoint_and_send_keep_separate_idempotency_namespaces() {
 /// queue a `m.room.power_levels` write and have a background task perform it.
 #[tokio::test]
 async fn dedicated_endpoint_refuses_a_state_event_the_caller_may_not_write() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -366,9 +356,7 @@ async fn dedicated_endpoint_refuses_a_state_event_the_caller_may_not_write() {
 /// Non-members and unknown rooms are refused before anything is stored.
 #[tokio::test]
 async fn dedicated_endpoint_refuses_non_members_and_unknown_rooms() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
     let stranger = super::create_test_user(&app).await;
@@ -393,9 +381,7 @@ async fn dedicated_endpoint_refuses_non_members_and_unknown_rooms() {
 /// the hint is neither dropped nor refused.
 #[tokio::test]
 async fn dedicated_endpoint_accepts_the_sticky_duration_hint() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -483,9 +469,7 @@ async fn get_room_event(app: &axum::Router, token: &str, room_id: &str, event_id
 /// be the number it asked for.
 #[tokio::test]
 async fn send_sticky_duration_hint_is_recorded_on_unsigned() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -521,9 +505,7 @@ async fn send_sticky_duration_hint_is_recorded_on_unsigned() {
 /// server's own sticky routes have always used.
 #[tokio::test]
 async fn send_sticky_duration_short_alias_is_accepted() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -546,9 +528,7 @@ async fn send_sticky_duration_short_alias_is_accepted() {
 /// never silently clamped or dropped.
 #[tokio::test]
 async fn send_sticky_duration_hint_out_of_range_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -637,9 +617,7 @@ fn listed_delay_ids(body: &Value) -> Vec<i64> {
 
 #[tokio::test]
 async fn convenience_subpaths_act_on_the_same_row_as_the_action_body() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -692,9 +670,7 @@ async fn convenience_subpaths_act_on_the_same_row_as_the_action_body() {
 
 #[tokio::test]
 async fn subpaths_do_not_bypass_ownership() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let bob = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
@@ -730,9 +706,7 @@ async fn subpaths_do_not_bypass_ownership() {
 
 #[tokio::test]
 async fn the_list_endpoint_returns_only_the_callers_pending_events() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let bob = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;

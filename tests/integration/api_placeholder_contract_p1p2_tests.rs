@@ -169,9 +169,7 @@ async fn assert_matrix_error(
 
 #[tokio::test]
 async fn test_power_levels_contract_allows_explicit_room_admin_to_kick() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("power_levels_alice_{}", rand::random::<u32>());
     let bob = format!("power_levels_bob_{}", rand::random::<u32>());
@@ -240,9 +238,7 @@ async fn test_power_levels_contract_allows_explicit_room_admin_to_kick() {
 
 #[tokio::test]
 async fn test_power_levels_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("power_levels_owner_{}", rand::random::<u32>());
     let outsider = format!("power_levels_outsider_{}", rand::random::<u32>());
@@ -270,9 +266,7 @@ async fn test_power_levels_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_membership_events_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("membership_events_owner_{}", rand::random::<u32>());
     let outsider = format!("membership_events_outsider_{}", rand::random::<u32>());
@@ -299,9 +293,7 @@ async fn test_membership_events_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_pinned_events_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("pinned_owner_{}", rand::random::<u32>());
     let outsider = format!("pinned_outsider_{}", rand::random::<u32>());
@@ -327,9 +319,7 @@ async fn test_pinned_events_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_pin_event_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("pin_event_owner_{}", rand::random::<u32>());
     let outsider = format!("pin_event_outsider_{}", rand::random::<u32>());
@@ -357,9 +347,7 @@ async fn test_pin_event_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_pin_event_contract_rejects_regular_members_without_power() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("pin_member_owner_{}", rand::random::<u32>());
     let member = format!("pin_member_joined_{}", rand::random::<u32>());
@@ -389,9 +377,7 @@ async fn test_pin_event_contract_rejects_regular_members_without_power() {
 
 #[tokio::test]
 async fn test_search_rooms_contract_hides_private_rooms_from_outsiders() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("search_private_owner_{}", rand::random::<u32>());
     let outsider = format!("search_private_outsider_{}", rand::random::<u32>());
@@ -426,9 +412,7 @@ async fn test_search_rooms_contract_hides_private_rooms_from_outsiders() {
 
 #[tokio::test]
 async fn test_search_rooms_contract_allows_members_to_find_joined_private_rooms() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("search_joined_owner_{}", rand::random::<u32>());
     let member = format!("search_joined_member_{}", rand::random::<u32>());
@@ -465,9 +449,7 @@ async fn test_search_rooms_contract_allows_members_to_find_joined_private_rooms(
 
 #[tokio::test]
 async fn test_protected_state_events_contract_rejects_regular_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("protected_state_alice_{}", rand::random::<u32>());
     let bob = format!("protected_state_bob_{}", rand::random::<u32>());
@@ -512,9 +494,7 @@ async fn test_protected_state_events_contract_rejects_regular_members() {
 
 #[tokio::test]
 async fn test_state_default_contract_rejects_regular_member_topic_write() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("state_default_alice_{}", rand::random::<u32>());
     let bob = format!("state_default_bob_{}", rand::random::<u32>());
@@ -542,9 +522,7 @@ async fn test_state_default_contract_rejects_regular_member_topic_write() {
 
 #[tokio::test]
 async fn test_get_state_event_empty_key_returns_raw_content_only() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("state_empty_key_reader_{}", rand::random::<u32>());
     let (alice_token, _) = register_user(&app, &alice).await;
@@ -575,9 +553,7 @@ async fn test_get_state_event_empty_key_returns_raw_content_only() {
 
 #[tokio::test]
 async fn test_get_state_event_with_state_key_returns_raw_content_only() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("state_keyed_reader_{}", rand::random::<u32>());
     let (alice_token, _) = register_user(&app, &alice).await;
@@ -617,9 +593,7 @@ async fn test_get_state_event_with_state_key_returns_raw_content_only() {
 /// envelope makes `res.json().filter(...)` throw on every client.
 #[tokio::test]
 async fn test_get_room_state_returns_bare_array() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("full_state_reader_{}", rand::random::<u32>());
     let (alice_token, _) = register_user(&app, &alice).await;
@@ -655,9 +629,7 @@ async fn test_get_room_state_returns_bare_array() {
 /// 404, not an `{"events": …}` collection.
 #[tokio::test]
 async fn test_get_state_by_type_does_not_fall_back_to_keyed_events() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("keyed_only_reader_{}", rand::random::<u32>());
     let (alice_token, _) = register_user(&app, &alice).await;
@@ -683,9 +655,7 @@ async fn test_get_state_by_type_does_not_fall_back_to_keyed_events() {
 
 #[tokio::test]
 async fn test_invite_only_join_contract_rejects_uninvited_user() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("invite_only_alice_{}", rand::random::<u32>());
     let bob = format!("invite_only_bob_{}", rand::random::<u32>());
@@ -719,9 +689,7 @@ async fn test_invite_only_join_contract_rejects_uninvited_user() {
 
 #[tokio::test]
 async fn test_room_info_contract_reflects_invites_and_guest_access() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("room_info_alice_{}", rand::random::<u32>());
     let bob = format!("room_info_bob_{}", rand::random::<u32>());
@@ -768,9 +736,7 @@ async fn test_room_info_contract_reflects_invites_and_guest_access() {
 
 #[tokio::test]
 async fn test_room_members_recent_contract_uses_coherent_index_tokens() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let alice = format!("members_recent_alice_{}", rand::random::<u32>());
     let bob = format!("members_recent_bob_{}", rand::random::<u32>());
@@ -830,9 +796,7 @@ async fn test_room_members_recent_contract_uses_coherent_index_tokens() {
 
 #[tokio::test]
 async fn test_scanner_info_contract_is_not_empty_success() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("scanner_info_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -866,9 +830,7 @@ async fn test_scanner_info_contract_is_not_empty_success() {
 
 #[tokio::test]
 async fn test_scanner_info_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("scanner_info_owner_{}", rand::random::<u32>());
     let outsider = format!("scanner_info_outsider_{}", rand::random::<u32>());
@@ -896,9 +858,7 @@ async fn test_scanner_info_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_room_account_data_write_ack_persists_value() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("room_account_data_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -941,9 +901,7 @@ async fn test_room_account_data_write_ack_persists_value() {
 
 #[tokio::test]
 async fn test_anti_screenshot_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("anti_screenshot_owner_{}", rand::random::<u32>());
     let outsider = format!("anti_screenshot_outsider_{}", rand::random::<u32>());
@@ -970,9 +928,7 @@ async fn test_anti_screenshot_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_anti_screenshot_contract_allows_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("anti_screenshot_member_{}", rand::random::<u32>());
     let (owner_token, _) = register_user(&app, &owner).await;
@@ -998,9 +954,7 @@ async fn test_anti_screenshot_contract_allows_members() {
 
 #[tokio::test]
 async fn test_privacy_state_merge_preserves_other_field() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("privacy_merge_owner_{}", rand::random::<u32>());
     let (owner_token, _) = register_user(&app, &owner).await;
@@ -1077,9 +1031,7 @@ async fn test_privacy_state_merge_preserves_other_field() {
 
 #[tokio::test]
 async fn test_anti_screenshot_read_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("as_read_owner_{}", rand::random::<u32>());
     let outsider = format!("as_read_outsider_{}", rand::random::<u32>());
@@ -1105,9 +1057,7 @@ async fn test_anti_screenshot_read_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_burn_after_read_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner = format!("burn_owner_{}", rand::random::<u32>());
     let outsider = format!("burn_outsider_{}", rand::random::<u32>());

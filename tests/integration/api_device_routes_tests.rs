@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -118,9 +118,7 @@ async fn get_device_response(
 
 #[tokio::test]
 async fn test_devices_routes_round_trip_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user(&app, "device_routes_round_trip").await;
     let device_id = get_first_device_id(&app, &token, "/_matrix/client/v3/devices").await;
 
@@ -200,9 +198,7 @@ async fn test_devices_routes_round_trip_across_versions() {
 
 #[tokio::test]
 async fn test_delete_devices_alias_is_shared() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, _) = register_user(&app, "device_routes_delete").await;
     let device_id = get_first_device_id(&app, &token, "/_matrix/client/v3/devices").await;
 
@@ -259,9 +255,7 @@ async fn test_delete_devices_alias_is_shared() {
 
 #[tokio::test]
 async fn test_delete_devices_only_removes_current_users_devices() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token_a, _) = register_user(&app, "device_routes_owner_a").await;
     let (token_b, _) = register_user(&app, "device_routes_owner_b").await;
 
@@ -318,9 +312,7 @@ async fn test_delete_devices_only_removes_current_users_devices() {
 
 #[tokio::test]
 async fn test_get_device_returns_not_found_for_other_users_device() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (alice_token, _) = register_user(&app, "device_routes_reader").await;
     let (bob_token, _) = register_user(&app, "device_routes_target").await;
     let bob_device = get_first_device_id(&app, &bob_token, "/_matrix/client/v3/devices").await;
@@ -333,9 +325,7 @@ async fn test_get_device_returns_not_found_for_other_users_device() {
 
 #[tokio::test]
 async fn test_device_list_updates_filters_users_without_shared_rooms() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (alice_token, alice_user_id) = register_user(&app, "device_updates_alice").await;
     let (bob_token, bob_user_id) = register_user(&app, "device_updates_bob").await;
     let bob_device = get_first_device_id(&app, &bob_token, "/_matrix/client/v3/devices").await;
@@ -365,9 +355,7 @@ async fn test_device_list_updates_filters_users_without_shared_rooms() {
 
 #[tokio::test]
 async fn test_device_list_updates_allows_users_with_shared_rooms() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (alice_token, _) = register_user(&app, "device_updates_shared_alice").await;
     let (bob_token, bob_user_id) = register_user(&app, "device_updates_shared_bob").await;
     let bob_device = get_first_device_id(&app, &bob_token, "/_matrix/client/v3/devices").await;

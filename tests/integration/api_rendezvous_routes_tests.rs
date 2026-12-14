@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -56,9 +56,7 @@ async fn create_rendezvous_session(app: &axum::Router) -> (String, String) {
 
 #[tokio::test]
 async fn test_rendezvous_session_requires_session_key_before_binding() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (session_id, session_key) = create_rendezvous_session(&app).await;
 
     let unauthorized_get = Request::builder()
@@ -120,9 +118,7 @@ async fn test_rendezvous_session_requires_session_key_before_binding() {
 /// lease alive for the whole test.
 #[tokio::test]
 async fn test_rendezvous_bound_user_can_access_without_key_but_other_user_cannot() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (session_id, session_key) = create_rendezvous_session(app).await;
 

@@ -63,10 +63,7 @@ async fn assert_route(app: &axum::Router, path: &str, expected: &[&str]) {
 
 #[tokio::test]
 async fn key_backup_routes_are_wired_under_v3() {
-    let Some(app) = setup_fresh_test_app().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     // (path, expected methods). All three nested prefixes (v1/r0/v3) share
     // the same inner `Router`; verifying v3 is sufficient to prove
@@ -91,10 +88,7 @@ async fn key_backup_routes_are_wired_under_v3() {
 
 #[tokio::test]
 async fn key_backup_routes_are_wired_under_v3_and_v1_is_retired() {
-    let Some(app) = setup_fresh_test_app().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     // v3 已由 `key_backup_routes_are_wired_under_v3` 覆盖；这里只钉住
     // A3 的退役决定（`synapse-web/src/routes/key_backup.rs` 仅 nest `/_matrix/client/v3`，

@@ -37,13 +37,13 @@ use tower::ServiceExt;
 
 use super::{setup_fresh_test_app_with_config, with_local_connect_info};
 
-type TestFixture = Option<(axum::Router, AppState)>;
+type TestFixture = (axum::Router, AppState);
 
 static DEFAULT_FIXTURE: OnceCell<TestFixture> = OnceCell::const_new();
 static WORKER_ENABLED_FIXTURE: OnceCell<TestFixture> = OnceCell::const_new();
 static WORKER_WITHOUT_REPLICATION_FIXTURE: OnceCell<TestFixture> = OnceCell::const_new();
-static DEFAULT_LEDGER: OnceCell<Option<RouteLedger>> = OnceCell::const_new();
-static WORKER_ENABLED_LEDGER: OnceCell<Option<RouteLedger>> = OnceCell::const_new();
+static DEFAULT_LEDGER: OnceCell<RouteLedger> = OnceCell::const_new();
+static WORKER_ENABLED_LEDGER: OnceCell<RouteLedger> = OnceCell::const_new();
 
 async fn default_fixture() -> TestFixture {
     DEFAULT_FIXTURE
@@ -97,16 +97,22 @@ async fn worker_enabled_fixture() -> TestFixture {
         .clone()
 }
 
-async fn default_ledger() -> Option<RouteLedger> {
+async fn default_ledger() -> RouteLedger {
     DEFAULT_LEDGER
-        .get_or_init(|| async { default_fixture().await.as_ref().map(|(_, state)| declared_ledger_for(state)) })
+        .get_or_init(|| async {
+            let (_, state) = default_fixture().await;
+            declared_ledger_for(&state)
+        })
         .await
         .clone()
 }
 
-async fn worker_enabled_ledger() -> Option<RouteLedger> {
+async fn worker_enabled_ledger() -> RouteLedger {
     WORKER_ENABLED_LEDGER
-        .get_or_init(|| async { worker_enabled_fixture().await.as_ref().map(|(_, state)| declared_ledger_for(state)) })
+        .get_or_init(|| async {
+            let (_, state) = worker_enabled_fixture().await;
+            declared_ledger_for(&state)
+        })
         .await
         .clone()
 }
@@ -165,10 +171,7 @@ async fn declared_route_manifest_size_stays_under_probe_warning_threshold() {
     // PROBE_CONCURRENCY needs raising or sampling needs to land first.
     const WARNING_ROUTE_COUNT: usize = 1450;
 
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     let report = ledger.validate().expect("manifest must validate");
     assert!(
         report.unique_tuples <= WARNING_ROUTE_COUNT,
@@ -183,10 +186,7 @@ async fn declared_route_manifest_size_stays_under_probe_warning_threshold() {
 
 #[tokio::test]
 async fn declared_route_manifest_validates_with_no_duplicates() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     let report = ledger.validate().expect("declared_ledger_for must be free of duplicate (method, path) tuples");
     assert!(report.unique_tuples >= 1, "ledger should declare at least one route, got {}", report.unique_tuples);
     assert_eq!(report.total_entries, report.unique_tuples);
@@ -194,10 +194,7 @@ async fn declared_route_manifest_validates_with_no_duplicates() {
 
 #[tokio::test]
 async fn declared_route_manifest_entries_are_actually_wired() {
-    let Some((app, state)) = default_fixture().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, state) = default_fixture().await;
 
     let ledger = declared_ledger_for(&state);
     assert!(!ledger.is_empty(), "ledger is empty — nothing to probe");
@@ -299,27 +296,18 @@ async fn declared_route_manifest_entries_are_actually_wired() {
 
 #[tokio::test]
 async fn declared_route_manifest_full_snapshot_matches_default_state() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     let actual = render_ledger_snapshot("default", &ledger);
     assert_route_ledger_snapshot("route_ledger_default.snapshot", &actual);
 }
 
 #[tokio::test]
 async fn worker_body_routes_follow_runtime_flag_in_ledger() {
-    let Some(disabled_ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let disabled_ledger = default_ledger().await;
     assert!(!has_declared_route(&disabled_ledger, Method::POST, "/_synapse/worker/v1/workers/{worker_id}/heartbeat"));
     assert!(!has_declared_route(&disabled_ledger, Method::GET, "/_synapse/worker/v1/events"));
 
-    let Some(enabled_ledger) = worker_enabled_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let enabled_ledger = worker_enabled_ledger().await;
     assert!(has_declared_route(&enabled_ledger, Method::POST, "/_synapse/worker/v1/workers/{worker_id}/heartbeat"));
     assert!(has_declared_route(&enabled_ledger, Method::GET, "/_synapse/worker/v1/events"));
 }
@@ -329,10 +317,7 @@ async fn worker_body_routes_are_live_when_worker_mode_enabled() {
     let heartbeat_uri = "/_synapse/worker/v1/workers/probe-worker/heartbeat";
     let events_uri = "/_synapse/worker/v1/events";
 
-    let Some((disabled_app, _state)) = default_fixture().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (disabled_app, _state) = default_fixture().await;
 
     let heartbeat_disabled = disabled_app
         .clone()
@@ -357,10 +342,7 @@ async fn worker_body_routes_are_live_when_worker_mode_enabled() {
         .expect("oneshot");
     assert_eq!(events_disabled.status(), StatusCode::NOT_FOUND);
 
-    let Some((enabled_app, _state)) = worker_enabled_fixture().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (enabled_app, _state) = worker_enabled_fixture().await;
 
     let heartbeat_enabled = enabled_app
         .clone()
@@ -388,10 +370,7 @@ async fn worker_body_routes_are_live_when_worker_mode_enabled() {
 
 #[tokio::test]
 async fn declared_route_manifest_full_snapshot_matches_worker_enabled_state() {
-    let Some(ledger) = worker_enabled_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = worker_enabled_ledger().await;
     let actual = render_ledger_snapshot("worker-enabled", &ledger);
     assert_route_ledger_snapshot("route_ledger_worker_enabled.snapshot", &actual);
 }
@@ -409,10 +388,7 @@ async fn declared_route_manifest_full_snapshot_matches_worker_enabled_state() {
 /// case, which must still be mounted and require the shared secret (401).
 #[tokio::test]
 async fn worker_body_routes_are_absent_without_http_replication() {
-    let Some((app, _state)) = worker_without_replication_fixture().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _state) = worker_without_replication_fixture().await;
 
     for (method, uri) in [
         (Method::POST, "/_synapse/worker/v1/workers/probe-worker/heartbeat"),
@@ -441,20 +417,14 @@ async fn worker_body_routes_are_absent_without_http_replication() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn friend_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     assert!(has_declared_route(&ledger, Method::GET, "/_matrix/vendor/v1/friends"));
 }
 
 #[cfg(feature = "voice-extended")]
 #[tokio::test]
 async fn voice_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     // ISSUE-13: the two former client-prefix twins (`/_matrix/client/v3/voice/config`
     // and `/_matrix/client/v1/voice/config`) were dead aliases of this single
     // canonical vendor route and were deleted.
@@ -465,10 +435,7 @@ async fn voice_routes_are_declared_when_feature_enabled() {
 #[cfg(feature = "external-services")]
 #[tokio::test]
 async fn external_service_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     assert!(has_declared_route(&ledger, Method::GET, "/_synapse/admin/v1/external_services"));
     assert!(has_declared_route(&ledger, Method::POST, "/_synapse/external/webhook/{service_id}"));
 }
@@ -476,30 +443,21 @@ async fn external_service_routes_are_declared_when_feature_enabled() {
 #[cfg(feature = "widgets")]
 #[tokio::test]
 async fn widget_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     assert!(has_declared_route(&ledger, Method::POST, "/_matrix/vendor/v1/widgets"));
 }
 
 #[cfg(feature = "burn-after-read")]
 #[tokio::test]
 async fn burn_after_read_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     assert!(has_declared_route(&ledger, Method::PUT, "/_matrix/vendor/v1/rooms/{room_id}/burn"));
 }
 
 #[cfg(feature = "cas-sso")]
 #[tokio::test]
 async fn cas_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     // ⚠️ 2026-09-30 C89：断言从根级 `/login` 改为 **`/_synapse/cas/login`** —— 与
     // `synapse-web/src/routes/route_module.rs` 里 C76 修的是**同一处陈旧预期**（那次只改了 route_module
     // 侧，这条集成断言漏了，而集成批次此前一直因前置作业红被 skip ⇒ 长期不可见）。
@@ -513,10 +471,7 @@ async fn cas_routes_are_declared_when_feature_enabled() {
 #[cfg(feature = "voip-tracking")]
 #[tokio::test]
 async fn voip_tracking_routes_are_declared_when_feature_enabled() {
-    let Some(ledger) = default_ledger().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ledger = default_ledger().await;
     assert!(has_declared_route(&ledger, Method::PUT, "/_matrix/client/v3/rooms/{room_id}/send/m.call.invite/{txn_id}"));
     assert!(has_declared_route(&ledger, Method::GET, "/_matrix/client/v3/rooms/{room_id}/call/{call_id}"));
 }

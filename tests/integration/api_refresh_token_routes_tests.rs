@@ -88,9 +88,7 @@ async fn login(app: &axum::Router, username: &str) -> (String, String, String, S
 /// 主干：refresh 必须换成**一对新令牌**，device_id 不变，expires_in 为正。
 #[tokio::test]
 async fn refresh_rotates_both_tokens_and_keeps_device() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (access, refresh, device, _user) = login(&app, "refresh_rotate_user").await;
 
     let (status, rotated) = call(&app, post_json(REFRESH, &json!({ "refresh_token": refresh }))).await;
@@ -110,9 +108,7 @@ async fn refresh_rotates_both_tokens_and_keeps_device() {
 /// 轮换后的新 access_token 必须真的能用（不是只在响应里改了个值）。
 #[tokio::test]
 async fn refreshed_access_token_is_usable() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (_access, refresh, _device, user) = login(&app, "refresh_usable_user").await;
 
     let (status, rotated) = call(&app, post_json(REFRESH, &json!({ "refresh_token": refresh }))).await;
@@ -127,9 +123,7 @@ async fn refreshed_access_token_is_usable() {
 /// 复用已轮换掉的 refresh_token ⇒ 401，**并且新 token 也一起失效**（全局吊销）。
 #[tokio::test]
 async fn reusing_old_refresh_token_revokes_all_tokens() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (_access, refresh, _device, _user) = login(&app, "refresh_reuse_user").await;
 
     // 第一次续期：成功，拿到新的一对
@@ -155,9 +149,7 @@ async fn reusing_old_refresh_token_revokes_all_tokens() {
 /// S4：复用检测只作废**该会话链**，同账号的其它设备必须保持登录。
 #[tokio::test]
 async fn reusing_old_refresh_token_keeps_other_devices_signed_in() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (_access_a, refresh_a, _device_a, _user) = login(&app, "refresh_reuse_scope_user").await;
 
     // 同一账号再登录一次 ⇒ 第二个 device（不重复注册）。
@@ -190,9 +182,7 @@ async fn reusing_old_refresh_token_keeps_other_devices_signed_in() {
 /// 缺 `refresh_token` 字段 ⇒ 400（不是 500，也不是 401）。
 #[tokio::test]
 async fn refresh_without_token_is_bad_request() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) = call(&app, post_json(REFRESH, &json!({}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "缺 refresh_token 必须 400：{value}");
@@ -202,9 +192,7 @@ async fn refresh_without_token_is_bad_request() {
 /// 随便编一个不存在的 refresh_token ⇒ 401。
 #[tokio::test]
 async fn refresh_with_unknown_token_is_unauthorized() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) = call(&app, post_json(REFRESH, &json!({ "refresh_token": "not-a-real-token" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "未知 refresh_token 必须 401：{value}");

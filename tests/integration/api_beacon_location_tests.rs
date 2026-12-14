@@ -7,9 +7,9 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await?;
-    Some((app, pool))
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>) {
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
+    (app, pool)
 }
 
 async fn whoami(app: &axum::Router, token: &str) -> String {
@@ -291,10 +291,7 @@ async fn send_beacon_with_ts_from_ip(
 
 #[tokio::test]
 async fn test_beacon_info_and_beacon_events_are_indexed() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -328,10 +325,7 @@ async fn test_beacon_info_and_beacon_events_are_indexed() {
 
 #[tokio::test]
 async fn test_beacon_location_is_rate_limited_to_1hz_per_beacon() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -352,10 +346,7 @@ async fn test_beacon_location_is_rate_limited_to_1hz_per_beacon() {
 
 #[tokio::test]
 async fn test_beacon_location_applies_sender_room_quota() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -377,10 +368,7 @@ async fn test_beacon_location_applies_sender_room_quota() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_beacon_location_applies_room_backpressure_token_bucket() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     // 房间级令牌桶在 `synapse-services/src/beacon_service.rs`：容量 20、每秒回填 5，
     // 且**按墙钟分数回填**（`CacheManager::rate_limit_token_bucket_take` 取的是
@@ -528,10 +516,7 @@ async fn test_beacon_location_applies_room_backpressure_token_bucket() {
 
 #[tokio::test]
 async fn test_beacon_info_state_key_must_match_sender() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token_a = super::create_test_user(&app).await;
     let token_b = super::create_test_user(&app).await;
@@ -583,10 +568,7 @@ async fn test_beacon_info_state_key_must_match_sender() {
 
 #[tokio::test]
 async fn test_beacon_location_rejected_when_beacon_is_not_live() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -604,10 +586,7 @@ async fn test_beacon_location_rejected_when_beacon_is_not_live() {
 
 #[tokio::test]
 async fn test_beacon_location_rejected_when_beacon_has_expired() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -625,10 +604,7 @@ async fn test_beacon_location_rejected_when_beacon_has_expired() {
 
 #[tokio::test]
 async fn test_beacon_lifecycle_stop_and_restart_rotates_active_beacon() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -653,10 +629,7 @@ async fn test_beacon_lifecycle_stop_and_restart_rotates_active_beacon() {
 
 #[tokio::test]
 async fn test_location_behavior_in_e2ee_room_uses_metadata_only() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;

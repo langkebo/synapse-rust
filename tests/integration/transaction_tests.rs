@@ -177,15 +177,15 @@ fn create_test_config() -> Config {
     }
 }
 
-async fn setup_test_app() -> Option<axum::Router> {
-    let pool = super::get_test_pool().await?;
+async fn setup_test_app() -> axum::Router {
+    let pool = super::get_test_pool().await;
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let config = create_test_config();
     let container = ServiceContainer::new(&pool, cache.clone(), config, None)
         .await
         .expect("the transaction-test fixture config must produce a service container");
     let state = AppState::new(container, cache);
-    Some(create_router(state))
+    create_router(state)
 }
 
 async fn register_user(app: &axum::Router, username: &str) -> Option<String> {
@@ -216,10 +216,7 @@ async fn register_user(app: &axum::Router, username: &str) -> Option<String> {
 
 #[tokio::test]
 async fn test_trusted_private_chat_transaction() {
-    let Some(app) = setup_test_app().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let app = setup_test_app().await;
 
     let Some(alice_token) = register_user(&app, &format!("alice_tx_{}", rand::random::<u32>())).await else {
         super::fail_closed("failed to register alice: register_user returned non-OK and no access_token");

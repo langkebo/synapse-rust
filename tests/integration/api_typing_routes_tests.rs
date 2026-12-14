@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -75,9 +75,7 @@ async fn set_typing(app: &axum::Router, token: &str, room_id: &str, user_id: &st
 
 #[tokio::test]
 async fn test_typing_read_routes_reject_non_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (owner_token, owner_user_id) = register_user(&app, "typing_guard_owner_reads").await;
     let (guest_token, _) = register_user(&app, "typing_guard_guest_reads").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -124,9 +122,7 @@ async fn test_typing_read_routes_reject_non_members() {
 
 #[tokio::test]
 async fn test_typing_write_and_bulk_routes_require_room_access() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (owner_token, owner_user_id) = register_user(&app, "typing_guard_owner_write").await;
     let (guest_token, guest_user_id) = register_user(&app, "typing_guard_guest_write").await;
     let (admin_token, _) = super::get_admin_token(&app).await;

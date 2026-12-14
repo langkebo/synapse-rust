@@ -17,8 +17,7 @@ async fn open_mode_app() -> axum::Router {
     let (app, _state) = setup_fresh_test_app_with_config(|container| {
         config_mut(container).experimental.msc4388_mode = Msc4388Mode::Open;
     })
-    .await
-    .expect("the open-mode rendezvous fixture must build");
+    .await;
     app
 }
 
@@ -54,7 +53,7 @@ async fn request(
 
 #[tokio::test]
 async fn msc4388_endpoints_are_not_served_by_default() {
-    let Some(app) = setup_fresh_test_app().await else { return };
+    let app = setup_fresh_test_app().await;
 
     for (method, uri) in [
         ("GET", RENDEZVOUS.to_string()),
@@ -147,8 +146,7 @@ async fn msc4388_authenticated_mode_gates_creation_behind_a_token() {
     let (app, _state) = setup_fresh_test_app_with_config(|container| {
         config_mut(container).experimental.msc4388_mode = Msc4388Mode::Authenticated;
     })
-    .await
-    .expect("the authenticated-mode rendezvous fixture must build");
+    .await;
 
     let (status, body) = request(&app, "GET", RENDEZVOUS, None, None, &[]).await;
     assert_eq!(status, StatusCode::OK);

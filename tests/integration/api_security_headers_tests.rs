@@ -4,14 +4,14 @@ use axum::{
 };
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
 /// Task 2.1: X-Content-Type-Options: nosniff on API responses
 #[tokio::test]
 async fn test_security_header_x_content_type_options_nosniff() {
-    let app = setup_test_app().await.expect("test app should start");
+    let app = setup_test_app().await;
 
     let request = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
 
@@ -29,7 +29,7 @@ async fn test_security_header_x_content_type_options_nosniff() {
 /// Task 2.2: Referrer-Policy: strict-origin-when-cross-origin on API responses
 #[tokio::test]
 async fn test_security_header_referrer_policy() {
-    let app = setup_test_app().await.expect("test app should start");
+    let app = setup_test_app().await;
 
     let request = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
 
@@ -47,7 +47,7 @@ async fn test_security_header_referrer_policy() {
 /// Task 2.3: Full security header set on API responses
 #[tokio::test]
 async fn test_security_header_full_set() {
-    let app = setup_test_app().await.expect("test app should start");
+    let app = setup_test_app().await;
 
     let request = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
 

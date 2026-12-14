@@ -35,9 +35,7 @@ async fn whoami(app: &Router, token: &str) -> String {
 }
 
 async fn new_fixture() -> Fixture {
-    let (app, _state) = setup_fresh_test_app_with_config(|_| {})
-        .await
-        .expect("integration setup panic: DB unreachable (see setup_fresh_test_app_with_config)");
+    let (app, _state) = setup_fresh_test_app_with_config(|_| {}).await;
     let token_a = create_test_user(&app).await;
     let token_b = create_test_user(&app).await;
     let user_a = whoami(&app, &token_a).await;

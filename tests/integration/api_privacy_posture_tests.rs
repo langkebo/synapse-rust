@@ -30,9 +30,7 @@ async fn get_json(app: &axum::Router, uri: &str, token: Option<&str>) -> (Status
 
 #[tokio::test]
 async fn health_reports_server_holds_room_keys() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (status, body) = get_json(&app, "/health", None).await;
     assert_eq!(status, StatusCode::OK, "health must be reachable: {body}");
@@ -47,9 +45,7 @@ async fn health_reports_server_holds_room_keys() {
 
 #[tokio::test]
 async fn capabilities_expose_the_privacy_capability() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (status, body) = get_json(&app, "/_matrix/client/v3/capabilities", None).await;
     assert_eq!(status, StatusCode::OK, "capabilities must be reachable: {body}");
@@ -71,9 +67,7 @@ async fn capabilities_expose_the_privacy_capability() {
 /// 两者必须一致，否则运维看到的与脚本断言的会是两套答案。
 #[tokio::test]
 async fn detailed_health_reports_room_key_custody() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (status, body) = get_json(&app, "/_health", None).await;
     assert_eq!(status, StatusCode::OK, "_health must be reachable: {body}");

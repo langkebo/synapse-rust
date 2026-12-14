@@ -81,9 +81,7 @@ async fn send_message(app: &axum::Router, token: &str, room_id: &str, txn: &str)
 /// 主干：举报成功，返回可用的 `report_id`。
 #[tokio::test]
 async fn report_event_returns_report_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "report_main").await;
     let room_id = create_room(&app, &token).await;
     let event_id = send_message(&app, &token, &room_id, "txn-report-1").await;
@@ -97,9 +95,7 @@ async fn report_event_returns_report_id() {
 /// `reason` 是可选的 —— 不带也必须成功（规范里是 optional，缺了不该 400）。
 #[tokio::test]
 async fn report_event_without_reason_is_accepted() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "report_no_reason").await;
     let room_id = create_room(&app, &token).await;
     let event_id = send_message(&app, &token, &room_id, "txn-report-2").await;
@@ -113,9 +109,7 @@ async fn report_event_without_reason_is_accepted() {
 /// 房间对但 event_id 不存在 ⇒ 404 `M_NOT_FOUND`（不能 200 假装记下了）。
 #[tokio::test]
 async fn report_event_for_unknown_event_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "report_unknown").await;
     let room_id = create_room(&app, &token).await;
 
@@ -128,9 +122,7 @@ async fn report_event_for_unknown_event_is_not_found() {
 /// 非成员举报他人房间的事件 ⇒ 403 `M_FORBIDDEN`（这是访问控制，不是参数问题）。
 #[tokio::test]
 async fn report_event_by_non_member_is_forbidden() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = register(&app, "report_owner").await;
     let outsider_token = register(&app, "report_outsider").await;
     let room_id = create_room(&app, &owner_token).await;

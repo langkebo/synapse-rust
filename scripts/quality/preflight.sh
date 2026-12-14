@@ -423,10 +423,11 @@ else
     echo "SKIP 本次未改动 .md / 契约链 ⇒ 守卫读的文件未变"
 fi
 
-# API 响应快照新鲜度（P4-5）：`scripts/api_test/response_schemas.json` 是 `--check` 的
-# 参照基线。没有活服务器 / 缺 curl 或 PyYAML 时它打印 `SKIP`（退出 0）——显式跳过，
+# API 响应快照新鲜度（P4-5）：基线是 `scripts/api_test/expectations.yaml` 的 `baseline:`
+# 段（2026-12-14 起与人工期望同一个文件，不再有单独的 response_schemas.json）。
+# 没有活服务器 / 缺 curl 或 PyYAML 时它打印 `SKIP`（退出 0）——显式跳过，
 # 不允许"没跑也算绿"。有服务器时重采同一批路由，`status` 或归一化响应结构漂移即红。
-# 故障形态：改了某条公开路由的响应却没同步重采 ⇒ 存档变成"看起来权威的过期事实"。
+# 故障形态：改了某条公开路由的响应却没同步重采 ⇒ 基线变成"看起来权威的过期事实"。
 # 不用 run：`run` 会吞掉成功时的 stdout，SKIP 理由就看不见了。
 # 必须带 `--anonymous`：快照是按匿名口径采集的（见 probe_responses.py 顶部说明）；
 # 不带时本机一旦能登录到测试账号，鉴权端点会从 401 变 200/404，门禁就会因为
@@ -437,6 +438,19 @@ if python3 scripts/api_test/probe_responses.py --check --anonymous >/tmp/preflig
 else
     echo "FAIL probe_responses.py --check"
     tail -20 /tmp/preflight_probe.log
+    fail=1
+fi
+
+# 公开路由 × 期望覆盖门禁（问题 13）：契约（route_auth_public.txt）声明「这条路由本该
+# 公开」，期望（expectations.yaml）声明「它公开时应该返回什么」。两边缺任一边即红 ——
+# 匿名 2xx 会被自动判 PASS，缺期望等于给鉴权回归开绿灯。判据只有一份实现（
+# scripts/api_test/expectation_coverage.py），run_api_tests.py 也调用它。
+step "公开路由 × 期望覆盖（问题 13）"
+if python3 scripts/api_test/expectation_coverage.py >/tmp/preflight_expectations.log 2>&1; then
+    tail -2 /tmp/preflight_expectations.log
+else
+    echo "FAIL expectation_coverage.py"
+    tail -20 /tmp/preflight_expectations.log
     fail=1
 fi
 

@@ -35,8 +35,8 @@ struct Fixture {
     ws_url: String,
 }
 
-async fn setup() -> Option<Fixture> {
-    let pool = super::get_test_pool().await?;
+async fn setup() -> Fixture {
+    let pool = super::get_test_pool().await;
     let sfu = MockServer::start().await;
     // 兜底 200：CreateRoom 与 RemoveParticipant 都成功。用例只数「摘除」的调用。
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({}))).mount(&sfu).await;
@@ -63,7 +63,7 @@ async fn setup() -> Option<Fixture> {
     container.rebind_rtc_participant_tracker();
 
     let state = AppState::new(container, cache);
-    Some(Fixture { app: synapse_web::create_router(state), sfu, ws_url })
+    Fixture { app: synapse_web::create_router(state), sfu, ws_url }
 }
 
 /// 发一个带 Bearer token 的请求，返回 `(status, body)`。
@@ -189,10 +189,7 @@ async fn wait_for_removal(sfu: &MockServer, identity: &str) {
 /// ① 取过 token 的人离开 ⇒ SFU 收到 `RemoveParticipant`（identity 必须是那个哈希）。
 #[tokio::test]
 async fn leave_removes_the_departing_member_from_the_sfu() {
-    let Some(fixture) = setup().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let fixture = setup().await;
     let (_carol, carol_token) = register(&fixture.app).await;
     let (alice, alice_token) = register(&fixture.app).await;
     let room_id = room_with_members(&fixture.app, &carol_token, &[(&alice, &alice_token)]).await;
@@ -210,10 +207,7 @@ async fn leave_removes_the_departing_member_from_the_sfu() {
 /// ② 从没取过 token 的房间，成员离开**不能**产生任何 SFU 请求。
 #[tokio::test]
 async fn leave_without_token_does_not_touch_the_sfu() {
-    let Some(fixture) = setup().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let fixture = setup().await;
     let (_carol, carol_token) = register(&fixture.app).await;
     let (bob, bob_token) = register(&fixture.app).await;
     // 建房者与离开者分开：见 `room_with_members` 的说明。
@@ -234,10 +228,7 @@ async fn leave_without_token_does_not_touch_the_sfu() {
 /// ③ 一个人离开不误踢同房间其他人：bob 走了，alice 的连接必须还在。
 #[tokio::test]
 async fn leaving_one_member_keeps_the_other_participants() {
-    let Some(fixture) = setup().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let fixture = setup().await;
     let (alice, alice_token) = register(&fixture.app).await;
     let (bob, bob_token) = register(&fixture.app).await;
     let (_carol, carol_token) = register(&fixture.app).await;
@@ -264,10 +255,7 @@ async fn leaving_one_member_keeps_the_other_participants() {
 /// ④ `ban` 与 `leave` 同等对待：被移出房间的人不该继续留在 SFU 里。
 #[tokio::test]
 async fn ban_removes_the_banned_member_from_the_sfu() {
-    let Some(fixture) = setup().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let fixture = setup().await;
     let (_alice, alice_token) = register(&fixture.app).await;
     let (bob, bob_token) = register(&fixture.app).await;
     let room_id = create_room(&fixture.app, &alice_token).await;

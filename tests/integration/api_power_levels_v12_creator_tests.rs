@@ -111,10 +111,7 @@ async fn put_power_levels(app: &axum::Router, token: &str, room_id: &str, conten
 /// PL-100 管理员就能 tombstone 房间、在替换房间里**变成创建者**——正是 v12 要堵的提权。
 #[tokio::test]
 async fn initial_power_levels_do_not_name_the_creator() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (token, user_id) = register(app, "v12_pl_initial").await;
     let room_id = create_room(app, &token, json!({})).await;
@@ -138,10 +135,7 @@ async fn initial_power_levels_do_not_name_the_creator() {
 /// C-7 的原始场景：**读-改-写**。`setPowerLevel(room, peer, 50)` 在自建房间上必须可用。
 #[tokio::test]
 async fn read_modify_write_power_levels_succeeds_in_a_self_created_room() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (owner_token, owner_id) = register(app, "v12_pl_owner").await;
     let (peer_token, peer_id) = register(app, "v12_pl_peer").await;
@@ -179,10 +173,7 @@ async fn read_modify_write_power_levels_succeeds_in_a_self_created_room() {
 /// 服务端应当**剥离**而不是让 createRoom 失败（上游 Dendrite #509 的做法）。
 #[tokio::test]
 async fn power_level_content_override_naming_the_creator_is_stripped() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (owner_token, owner_id) = register(app, "v12_pl_override_owner").await;
     let (_, peer_id) = register(app, "v12_pl_override_peer").await;
@@ -218,10 +209,7 @@ async fn power_level_content_override_naming_the_creator_is_stripped() {
 /// 它同样逐字落库、同样会带进创建者 ⇒ 必须走同一条剥离。
 #[tokio::test]
 async fn initial_state_power_levels_does_not_name_the_creator() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (owner_token, owner_id) = register(app, "v12_pl_initial_state_owner").await;
     let (_, peer_id) = register(app, "v12_pl_initial_state_peer").await;
@@ -275,10 +263,7 @@ async fn put_membership(
 /// 创建者保护上，且不能把正常情况下本来就该允许的封禁一起误杀。
 #[tokio::test]
 async fn membership_state_write_cannot_ban_or_kick_a_higher_powered_user() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (owner_token, owner_id) = register(app, "member_pl_owner").await;
     let (mod_token, mod_id) = register(app, "member_pl_mod").await;
@@ -324,10 +309,7 @@ async fn membership_state_write_cannot_ban_or_kick_a_higher_powered_user() {
 /// 直接把人塞进房间（或替别人排队敲门）。
 #[tokio::test]
 async fn membership_state_write_cannot_forge_another_users_join() {
-    let Some(ctx) = super::TestContext::new().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = &ctx.app;
     let (owner_token, _) = register(app, "member_join_owner").await;
     let (mod_token, mod_id) = register(app, "member_join_mod").await;

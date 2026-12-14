@@ -496,7 +496,9 @@ async fn join_room_member_internal(
     let existing_membership = ctx.room_service.membership().get_room_membership(room_id, user_id).await?;
 
     if existing_membership.as_deref() != Some("join") {
-        ctx.room_service.membership().join_room(room_id, user_id).await?;
+        // force join 必须走 `force_join_room`：普通 `join_room` 照走 join_rules，
+        // invite-only 房间会 403 —— 端点承诺（无视 join_rules）与实际行为不符。
+        ctx.room_service.membership().force_join_room(room_id, user_id).await?;
     }
 
     Ok(json!({

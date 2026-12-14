@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -134,9 +134,7 @@ async fn set_invite_list(app: &axum::Router, token: &str, room_id: &str, path: &
 
 #[tokio::test]
 async fn test_invite_blocklist_read_rejects_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, "invite_blocklist_owner_guard").await;
     let guest_token = register_user(&app, "invite_blocklist_guest_guard").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -177,9 +175,7 @@ async fn test_invite_blocklist_read_rejects_non_member() {
 
 #[tokio::test]
 async fn test_invite_allowlist_read_rejects_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, "invite_allowlist_owner_guard").await;
     let guest_token = register_user(&app, "invite_allowlist_guest_guard").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -220,9 +216,7 @@ async fn test_invite_allowlist_read_rejects_non_member() {
 
 #[tokio::test]
 async fn test_invite_lists_reject_joined_non_creator_writes() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (owner_token, _) = register_user_with_id(&app, &format!("invite_owner_{}", rand::random::<u32>())).await;
     let (member_token, member_user_id) =
         register_user_with_id(&app, &format!("invite_member_{}", rand::random::<u32>())).await;
@@ -243,9 +237,7 @@ async fn test_invite_lists_reject_joined_non_creator_writes() {
 
 #[tokio::test]
 async fn test_invite_lists_reject_creator_after_leaving_room() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, &format!("invite_departed_owner_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &owner_token, "Invite List Departed Owner Guard").await;
 

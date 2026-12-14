@@ -87,9 +87,7 @@ const LIST_URI: &str = "/_synapse/admin/v1/registration_tokens";
 /// 主干：创建（显式 token）→ 详情 → 列表 → 改 `uses_allowed` → 删除 → 再取 404。
 #[tokio::test]
 async fn registration_token_crud_round_trip() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     // 增删改要 super_admin（admin 只读，见文件头第 4 条）
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
@@ -138,9 +136,7 @@ async fn registration_token_crud_round_trip() {
 /// 不传 `token` ⇒ 服务端生成；`uses_allowed` 缺省（0）对外必须是 **null**（不限次数）。
 #[tokio::test]
 async fn registration_token_generated_when_token_omitted() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let (status, created) = call(&app, post_json(LIST_URI, &admin_token, &json!({}))).await;
@@ -157,9 +153,7 @@ async fn registration_token_generated_when_token_omitted() {
 /// 删除不存在的 token ⇒ 404（不能 200 假装删掉）。
 #[tokio::test]
 async fn delete_unknown_registration_token_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let uri = format!("{LIST_URI}/does-not-exist");
@@ -171,9 +165,7 @@ async fn delete_unknown_registration_token_is_not_found() {
 /// 非法游标 ⇒ 400（列表分页不能静默从头开始，否则客户端会无限翻同一页）。
 #[tokio::test]
 async fn list_rejects_invalid_cursor() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) = call(&app, get(&format!("{LIST_URI}?from=not-a-cursor"), &admin_token)).await;
@@ -185,9 +177,7 @@ async fn list_rejects_invalid_cursor() {
 /// 普通 `admin` 能**读**列表，但**不能**创建 —— 增删令牌是部署级动作（只给 `super_admin`）。
 #[tokio::test]
 async fn admin_can_read_but_not_create_registration_tokens() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, list) = call(&app, get(LIST_URI, &admin_token)).await;
@@ -201,9 +191,7 @@ async fn admin_can_read_but_not_create_registration_tokens() {
 /// 普通用户 ⇒ 403 `M_FORBIDDEN`（这一族必须真的挂在 `AdminUser` 下）。
 #[tokio::test]
 async fn registration_token_requires_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user_token = register(&app, "regtoken_plain_user").await;
 
     let (status, value) = call(&app, get(LIST_URI, &user_token)).await;

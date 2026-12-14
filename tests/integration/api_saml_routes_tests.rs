@@ -53,7 +53,7 @@ fn idp_metadata_xml() -> String {
 
 /// 打开 SAML 的测试 app。`metadata_url` 必须清空：`fetch_idp_metadata` 优先走 URL
 /// （会真发 HTTP 请求），只有 URL 为空时才用 `metadata_xml`。
-async fn saml_app() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
+async fn saml_app() -> (axum::Router, synapse_web::routes::state::AppState) {
     super::setup_fresh_test_app_with_raw_config(|config| {
         config.saml.enabled = true;
         config.saml.metadata_url = None;
@@ -64,7 +64,7 @@ async fn saml_app() -> Option<(axum::Router, synapse_web::routes::state::AppStat
 }
 
 /// 未启用 SAML 的对照 app（`SamlConfig::default()` 就是关闭态）。
-async fn disabled_saml_app() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
+async fn disabled_saml_app() -> (axum::Router, synapse_web::routes::state::AppState) {
     super::setup_fresh_test_app_with_raw_config(|config| {
         config.saml.enabled = false;
         config.saml.metadata_url = None;
@@ -163,9 +163,7 @@ fn unsigned_response_xml() -> String {
 /// 例如只关了 redirect 而忘了 callback/logout_callback，攻击面就还在。
 #[tokio::test]
 async fn disabled_saml_rejects_every_client_entry_point() {
-    let Some((app, _state)) = disabled_saml_app().await else {
-        return;
-    };
+    let (app, _state) = disabled_saml_app().await;
     let user = super::create_test_user(&app).await;
 
     let cases: [(&str, &str, Option<Value>); 7] = [
@@ -209,9 +207,7 @@ async fn disabled_saml_rejects_every_client_entry_point() {
 /// 这里逐个走读/写路径，避免"只给 GET 挂了中间件"。
 #[tokio::test]
 async fn admin_saml_routes_require_admin() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let user = super::create_test_user(&app).await;
 
     let reads = [
@@ -246,9 +242,7 @@ async fn admin_saml_routes_require_admin() {
 /// 缺 `SAMLResponse`：GET 与 POST 两种绑定都必须是 400 `M_BAD_JSON`，且不能吐 token。
 #[tokio::test]
 async fn missing_saml_response_is_400_on_both_bindings() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let (status, value) = send(&app, "GET", "/_matrix/client/v3/login/saml/callback", None, None).await;
     assert_error(status, &value, StatusCode::BAD_REQUEST, "M_BAD_JSON", "GET 回调缺 SAMLResponse");
@@ -272,9 +266,7 @@ async fn missing_saml_response_is_400_on_both_bindings() {
 /// base64 解不开 → 400；解开了但不是 XML → 400。两者都不能走到用户映射。
 #[tokio::test]
 async fn malformed_saml_response_is_400() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let (status, value) = send(
         &app,
@@ -307,9 +299,7 @@ async fn malformed_saml_response_is_400() {
 /// 这条用例挡的是"签名校验被短路"——历史上 XSW 缺陷正是先解析后验签。
 #[tokio::test]
 async fn unsigned_assertion_is_rejected_without_issuing_a_token() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let (status, value) = send(
         &app,
@@ -331,9 +321,7 @@ async fn unsigned_assertion_is_rejected_without_issuing_a_token() {
 /// SP 元数据：`application/xml` + 顶层 `md:EntityDescriptor` + ACS/SLS 两个服务声明。
 #[tokio::test]
 async fn sp_metadata_is_xml_entity_descriptor() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let (status, content_type, body) = send_raw(&app, "/_matrix/client/v3/saml/sp_metadata").await;
     assert_eq!(status, StatusCode::OK, "sp_metadata 必须 200：{body}");
@@ -365,9 +353,7 @@ async fn sp_metadata_is_xml_entity_descriptor() {
 /// IdP 元数据：返回解析后的四个字段（不是把 XML 原样吐出）。
 #[tokio::test]
 async fn idp_metadata_reports_parsed_entity_sso_slo_and_certificate() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let (status, value) = send(&app, "GET", "/_matrix/client/v3/saml/metadata", None, None).await;
     assert_eq!(status, StatusCode::OK, "metadata 必须 200：{value}");
@@ -381,9 +367,7 @@ async fn idp_metadata_reports_parsed_entity_sso_slo_and_certificate() {
 /// （C8：未传 redirectUrl 时服务端也要生成 RelayState，否则响应无法与请求关联）。
 #[tokio::test]
 async fn login_redirect_carries_saml_request_and_generated_relay_state() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
 
     let response = app
         .clone()
@@ -422,9 +406,7 @@ async fn login_redirect_carries_saml_request_and_generated_relay_state() {
 /// 空库时列表必须是 `{mappings: [], next_token: null}` —— 数组不是 `null`，游标不是 `""`。
 #[tokio::test]
 async fn admin_mapping_list_is_an_empty_page_with_null_cursor() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (admin, _admin_user) = super::get_admin_token(&app).await;
 
     let (status, value) = send(&app, "GET", "/_synapse/admin/v1/saml/mappings", Some(&admin), None).await;
@@ -437,9 +419,7 @@ async fn admin_mapping_list_is_an_empty_page_with_null_cursor() {
 /// 未知 `name_id` 的三个动词都是 404 `M_NOT_FOUND`（含 DELETE，不能"删 0 行也算成功"）。
 #[tokio::test]
 async fn admin_mapping_unknown_name_id_is_404_on_every_verb() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (admin, _admin_user) = super::get_admin_token(&app).await;
     // 写路径属于超管专属（`utils/admin_auth/privileged.rs` 把 `saml/config` 与
     // `saml/mapping/{id}` 的写方法列进黑名单：普通 admin 一律 403），所以这里换超管 token。
@@ -459,9 +439,7 @@ async fn admin_mapping_unknown_name_id_is_404_on_every_verb() {
 /// PUT 映射必须至少给一个字段，且拒绝未知字段（否则"以为改了属性其实没改"）。
 #[tokio::test]
 async fn admin_mapping_put_requires_a_known_field() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (super_admin, _super_admin_user) = super::get_admin_token_with_role(&app, "super_admin").await;
     let uri = "/_synapse/admin/v1/saml/mapping/alice%40idp.test";
 
@@ -480,9 +458,7 @@ async fn admin_mapping_put_requires_a_known_field() {
 /// 绝不能把私钥/证书原文吐给 admin 前端（会进日志、进浏览器缓存）。
 #[tokio::test]
 async fn admin_config_is_sanitized_and_never_leaks_secrets() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (admin, _admin_user) = super::get_admin_token(&app).await;
 
     let (status, value) = send(&app, "GET", "/_synapse/admin/v1/saml/config", Some(&admin), None).await;
@@ -510,9 +486,7 @@ async fn admin_config_is_sanitized_and_never_leaks_secrets() {
 /// `saml_config_overrides` 的那一步 —— 只改内存会让重启后配置回退）。
 #[tokio::test]
 async fn admin_config_rejects_secret_fields_and_persists_mutable_ones() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (super_admin, _super_admin_user) = super::get_admin_token_with_role(&app, "super_admin").await;
     let uri = "/_synapse/admin/v1/saml/config";
 
@@ -542,9 +516,7 @@ async fn admin_config_rejects_secret_fields_and_persists_mutable_ones() {
 /// 空 `user_id` 是 400 —— 不能把"没会话"当成错误，也不能把空串当成合法用户。
 #[tokio::test]
 async fn admin_logout_for_unknown_user_is_a_noop() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let (admin, _admin_user) = super::get_admin_token(&app).await;
 
     let (status, value) = send(
@@ -568,9 +540,7 @@ async fn admin_logout_for_unknown_user_is_a_noop() {
 /// 普通用户自助登出：没有 SAML 会话时返回说明性 200，而不是 404/500。
 #[tokio::test]
 async fn user_logout_without_saml_session_reports_no_session() {
-    let Some((app, _state)) = saml_app().await else {
-        return;
-    };
+    let (app, _state) = saml_app().await;
     let user = super::create_test_user(&app).await;
 
     let (status, value) = send(&app, "POST", "/_matrix/client/v3/logout/saml", Some(&user), Some(&json!({}))).await;

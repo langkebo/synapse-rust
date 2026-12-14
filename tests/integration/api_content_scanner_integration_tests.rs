@@ -62,7 +62,7 @@ async fn mock_webhook_handler(
 
 /// Create a test app with content scanner enabled pointing to a mock webhook.
 /// Returns (app, mock_server_addr).
-async fn setup_app_with_mock_scanner(block_next: bool) -> Option<(axum::Router, String, Arc<ScanState>)> {
+async fn setup_app_with_mock_scanner(block_next: bool) -> (axum::Router, String, Arc<ScanState>) {
     use synapse_rust::cache::{CacheConfig, CacheManager};
     use synapse_services::ServiceContainer;
     use synapse_web::routes::state::AppState;
@@ -119,7 +119,7 @@ async fn setup_app_with_mock_scanner(block_next: bool) -> Option<(axum::Router, 
     // `--all-features` — the feature set the second CI clippy entry uses).
     let app = synapse_web::create_router(state);
 
-    Some((app, addr, scan_state))
+    (app, addr, scan_state)
 }
 
 /// Helper to register a user and return access token.
@@ -163,10 +163,7 @@ fn assert_error_code(body: &Value, expected_code: &str) {
 
 #[tokio::test]
 async fn test_media_upload_blocked_when_scanner_disabled() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     // Disable scanner mid-test
     // Note: We can't easily disable after setup, so we test the disabled path via config
@@ -188,10 +185,7 @@ async fn test_media_upload_blocked_when_scanner_disabled() {
 
 #[tokio::test]
 async fn test_media_upload_blocked_on_scanner_failure() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(true).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(true).await;
 
     let token = register_user(&app, "media_upload_blocked").await;
 
@@ -222,10 +216,7 @@ async fn test_media_upload_with_id_blocked_on_scanner_failure() {
     // path skipped scanning entirely; with the scanner actually enabled the
     // probe was refused and the test panicked on a missing `content_uri`.)
 
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "media_upload_id_blocked").await;
 
@@ -286,10 +277,7 @@ async fn test_media_upload_with_id_blocked_on_scanner_failure() {
 
 #[tokio::test]
 async fn test_media_upload_succeeds_when_scanner_allows() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "media_upload_allowed").await;
 
@@ -317,10 +305,7 @@ async fn test_media_upload_succeeds_when_scanner_allows() {
 
 #[tokio::test]
 async fn test_message_send_blocked_on_scanner_failure() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(true).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(true).await;
 
     let token = register_user(&app, "msg_send_blocked").await;
 
@@ -366,10 +351,7 @@ async fn test_message_send_blocked_on_scanner_failure() {
 
 #[tokio::test]
 async fn test_message_send_succeeds_when_scanner_allows() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "msg_send_allowed").await;
 
@@ -414,10 +396,7 @@ async fn test_message_send_succeeds_when_scanner_allows() {
 
 #[tokio::test]
 async fn test_encrypted_message_skips_text_scan() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "encrypted_msg_skip").await;
 
@@ -487,10 +466,7 @@ async fn test_encrypted_message_skips_text_scan() {
 
 #[tokio::test]
 async fn test_non_message_events_skip_text_scan() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "non_msg_event_skip").await;
 
@@ -549,10 +525,7 @@ async fn test_non_message_events_skip_text_scan() {
 
 #[tokio::test]
 async fn test_scanner_is_invoked_for_each_upload() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "scanner_count_test").await;
 
@@ -577,10 +550,7 @@ async fn test_scanner_is_invoked_for_each_upload() {
 
 #[tokio::test]
 async fn test_scanner_is_invoked_for_each_message() {
-    let Some((app, _addr, _scan)) = setup_app_with_mock_scanner(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _addr, _scan) = setup_app_with_mock_scanner(false).await;
 
     let token = register_user(&app, "scanner_msg_count_test").await;
 
@@ -635,10 +605,7 @@ async fn test_scanner_is_invoked_for_each_message() {
 /// start passing because scanning became enabled in the test fixtures.
 #[tokio::test]
 async fn message_send_succeeds_while_scanner_is_disabled() {
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     assert!(
         !state.services.core.content_scanner.is_enabled(),
         "this test must run with scanning disabled — that is the shipped default"

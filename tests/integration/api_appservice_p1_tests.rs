@@ -9,9 +9,7 @@ use crate::{get_super_admin_token, setup_fresh_test_app};
 /// 验证：AppService 可以接收事件推送，事件正确存储到数据库
 #[tokio::test]
 async fn test_appservice_transaction_push() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -95,9 +93,7 @@ async fn test_appservice_transaction_push() {
 /// 验证：使用 as_token 可以访问 AppService API，无效 token 被拒绝
 #[tokio::test]
 async fn test_appservice_as_token_authentication() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -158,9 +154,7 @@ async fn test_appservice_as_token_authentication() {
 /// 注意：这个测试验证 hs_token 的存储和查询，实际的 HTTP 调用需要真实的 AppService 服务器
 #[tokio::test]
 async fn test_appservice_hs_token_storage() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -209,9 +203,7 @@ async fn test_appservice_hs_token_storage() {
 /// 验证：exclusive namespace 只能被一个 AppService 使用
 #[tokio::test]
 async fn test_appservice_namespace_exclusivity() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -327,9 +319,7 @@ async fn test_appservice_namespace_exclusivity() {
 /// P1-4b: virtual user 注册必须落在本地 exclusive user namespace 内
 #[tokio::test]
 async fn test_appservice_virtual_user_requires_exclusive_local_namespace() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
     let as_id = format!("test_as_virtual_guard_{}", rand::random::<u32>());
@@ -396,9 +386,7 @@ async fn test_appservice_virtual_user_requires_exclusive_local_namespace() {
 /// P1-4c: 管理面显式写入事件必须落在 AppService namespace 内
 #[tokio::test]
 async fn test_appservice_admin_push_event_requires_namespace_ownership() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     // 2026-10-21：`POST /appservices` 与 `…/events` 等同后门，已收紧到 super_admin。
     let (admin_token, _) = get_super_admin_token(&app).await;
@@ -476,9 +464,7 @@ async fn test_appservice_admin_push_event_requires_namespace_ownership() {
 /// P0-02: 管理面统计接口需要显式暴露 scheduler 聚合状态
 #[tokio::test]
 async fn test_appservice_statistics_expose_scheduler_summary() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
     let as_id = format!("test_as_scheduler_stats_{}", rand::random::<u32>());
@@ -563,9 +549,7 @@ async fn test_appservice_statistics_expose_scheduler_summary() {
 /// 验证：用户/房间别名查询能正确返回所属的 AppService
 #[tokio::test]
 async fn test_appservice_namespace_query() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -661,9 +645,7 @@ async fn test_appservice_namespace_query() {
 /// `protocols` by guessing an `as_id`.
 #[tokio::test]
 async fn test_appservice_query_requires_as_token() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (admin_token, _) = get_super_admin_token(&app).await;
 
     let as_id = format!("test_as_query_{}", rand::random::<u32>());
@@ -749,9 +731,7 @@ async fn test_appservice_query_requires_as_token() {
 /// 命名空间内的本地用户；命名空间外的用户必须被拒；无效 as_token 必须 401。
 #[tokio::test]
 async fn test_appservice_login_impersonates_exclusive_namespace_user() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (admin_token, _) = get_super_admin_token(&app).await;
 
     let suffix = rand::random::<u32>();
@@ -891,9 +871,7 @@ async fn test_appservice_login_impersonates_exclusive_namespace_user() {
 /// `requester.app_service_id` is set.
 #[tokio::test]
 async fn test_appservice_device_management_skips_uia_msc4190() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (admin_token, _) = get_super_admin_token(&app).await;
 
     let suffix = rand::random::<u32>();
@@ -1090,9 +1068,7 @@ async fn test_appservice_device_management_skips_uia_msc4190() {
 /// `test_appservice_device_management_skips_uia_msc4190` 同构。
 #[tokio::test]
 async fn test_appservice_pusher_management_via_login() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (admin_token, _) = get_super_admin_token(&app).await;
 
     let suffix = rand::random::<u32>();
@@ -1305,9 +1281,7 @@ async fn register_as_user(
 /// 正向：`inhibit_login: true` ⇒ 建用户，**不签发会话**。
 #[tokio::test]
 async fn test_appservice_register_user_without_login() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (as_token, prefix) = register_appservice_with_user_namespace(&app).await;
     let username = format!("{prefix}_alice");
 
@@ -1341,9 +1315,7 @@ async fn test_appservice_register_user_without_login() {
 /// 负控：缺 `inhibit_login` ⇒ 400 `M_APPSERVICE_LOGIN_UNSUPPORTED`（该码此前全仓零命中）。
 #[tokio::test]
 async fn test_appservice_register_requires_inhibit_login() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (as_token, prefix) = register_appservice_with_user_namespace(&app).await;
 
     for body in [
@@ -1362,9 +1334,7 @@ async fn test_appservice_register_requires_inhibit_login() {
 /// 负控：用户不在 AS 的 `users` 命名空间 ⇒ 403，且**不建用户**。
 #[tokio::test]
 async fn test_appservice_register_rejects_user_outside_namespace() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (as_token, _prefix) = register_appservice_with_user_namespace(&app).await;
     let username = format!("outsider_{}", rand::random::<u32>());
 

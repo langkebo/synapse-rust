@@ -425,7 +425,7 @@ admin	POST	/_synapse/admin/v1/invite/blocklist	allow
 admin	DELETE	/_synapse/admin/v1/invite/blocklist/{user_id}	allow
 admin	POST	/_synapse/admin/v1/invite/blocklist/{user_id}	allow
 admin	GET	/_synapse/admin/v1/jitsi/config	deny
-admin	POST	/_synapse/admin/v1/join/{room_id_or_alias}	deny
+admin	POST	/_synapse/admin/v1/join/{room_id_or_alias}	allow
 admin	GET	/_synapse/admin/v1/media	allow
 admin	POST	/_synapse/admin/v1/media/delete	deny
 admin	POST	/_synapse/admin/v1/media/protect/{media_id}	allow

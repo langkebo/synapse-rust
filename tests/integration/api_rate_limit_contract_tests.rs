@@ -10,11 +10,8 @@ use synapse_services::ServiceContainer;
 use synapse_web::routes::state::AppState;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_sync_rate_limit(
-    initial: RateLimitRule,
-    incremental: RateLimitRule,
-) -> Option<axum::Router> {
-    let pool = super::get_test_pool().await?;
+async fn setup_test_app_with_sync_rate_limit(initial: RateLimitRule, incremental: RateLimitRule) -> axum::Router {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).rate_limit.enabled = false;
     super::config_mut(&mut container).rate_limit.sync.enabled = true;
@@ -23,7 +20,7 @@ async fn setup_test_app_with_sync_rate_limit(
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 async fn register_user_and_get_token(app: &axum::Router) -> String {
@@ -51,12 +48,9 @@ async fn register_user_and_get_token(app: &axum::Router) -> String {
 
 #[tokio::test]
 async fn test_sync_rate_limited_returns_retry_after_ms() {
-    let Some(app) =
+    let app =
         setup_test_app_with_sync_rate_limit(RateLimitRule { per_second: 1, burst_size: 1 }, RateLimitRule::default())
-            .await
-    else {
-        return;
-    };
+            .await;
     let token = register_user_and_get_token(&app).await;
 
     let request = Request::builder()
@@ -92,14 +86,11 @@ async fn test_sync_rate_limited_returns_retry_after_ms() {
 
 #[tokio::test]
 async fn test_sliding_sync_rate_limited_returns_retry_after_ms() {
-    let Some(app) = setup_test_app_with_sync_rate_limit(
+    let app = setup_test_app_with_sync_rate_limit(
         RateLimitRule { per_second: 1, burst_size: 1 },
         RateLimitRule { per_second: 10, burst_size: 10 },
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     let token = register_user_and_get_token(&app).await;
 
     let mut limited_response = None;

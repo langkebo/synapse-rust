@@ -160,7 +160,6 @@ certs/
 target_amd64/
 target_arm64/
 .scratch/
-api_test/response_schemas.json
 
 # Trae 会话分享包（HTML bundle 产物，仓库内无引用）
 .trae-html-share-packages/

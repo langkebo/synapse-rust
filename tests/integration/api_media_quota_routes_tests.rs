@@ -98,9 +98,7 @@ async fn used_bytes(app: &axum::Router, token: &str) -> i64 {
 /// `limit == 0`（不限额）时 `remaining` 必须是 `null`，且 `unlimited == true`。
 #[tokio::test]
 async fn quota_check_reports_consistent_math() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "quota_math_user").await;
 
     let (status, check) = call(&app, get(CHECK, &token)).await;
@@ -153,9 +151,7 @@ async fn quota_check_reports_consistent_math() {
 /// 主干：上传 → `used` 涨 → `stats.storage_bytes` 与 `check.used` **一致** → 删除 → `used` 回落。
 #[tokio::test]
 async fn upload_then_delete_keeps_quota_accounting_consistent() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "quota_chain_user").await;
     let baseline = used_bytes(&app, &token).await;
 
@@ -217,9 +213,7 @@ async fn upload_then_delete_keeps_quota_accounting_consistent() {
 /// `alerts` 的空态必须是 `[]`（不是 `null`：客户端按数组解，null 会让告警列表崩）。
 #[tokio::test]
 async fn quota_alerts_empty_state_is_an_array() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "quota_alert_user").await;
 
     let (status, value) = call(&app, get("/_matrix/media/v1/quota/alerts", &token)).await;
@@ -231,9 +225,7 @@ async fn quota_alerts_empty_state_is_an_array() {
 /// 别人上传的媒体不能删 —— 403（访问控制不是参数校验）。
 #[tokio::test]
 async fn delete_other_users_media_is_forbidden() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner = register(&app, "quota_owner_user").await;
     let intruder = register(&app, "quota_intruder_user").await;
 
@@ -255,9 +247,7 @@ async fn delete_other_users_media_is_forbidden() {
 /// 未认证访问 `quota/check` ⇒ 401（额度是按用户算的，不能匿名查）。
 #[tokio::test]
 async fn quota_requires_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let request = Request::builder().method("GET").uri(CHECK).body(Body::empty()).unwrap();
     let (status, value) = call(&app, request).await;
@@ -313,9 +303,7 @@ async fn media_info(app: &axum::Router, admin: &str, server: &str, media_id: &st
 /// `quarantined`（用 GET 回读，而不是只看写请求的状态码）。
 #[tokio::test]
 async fn admin_quarantine_is_idempotent_and_visible_in_media_info() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_quarantine_user").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
     let (server, media_id) = upload_media(&app, &user, "quarantine-probe.bin", 128).await;
@@ -364,9 +352,7 @@ async fn admin_quarantine_is_idempotent_and_visible_in_media_info() {
 /// protect 幂等：重复保护仍 200，媒体保持可取用（`protected` 不是 `quarantined`）。
 #[tokio::test]
 async fn admin_protect_is_idempotent_and_keeps_media_available() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_protect_user").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
     let (server, media_id) = upload_media(&app, &user, "protect-probe.bin", 96).await;
@@ -398,9 +384,7 @@ async fn admin_protect_is_idempotent_and_keeps_media_available() {
 /// 且不得留下指向不存在媒体的审计行（旧实现返回 200 + 孤儿审计）。
 #[tokio::test]
 async fn admin_quarantine_unknown_media_is_404_without_orphan_audit_rows() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
     let server = "matrix.test";
     let media_id = "p12-does-not-exist";
@@ -426,9 +410,7 @@ async fn admin_quarantine_unknown_media_is_404_without_orphan_audit_rows() {
 /// media_id 不能解析成本地媒体（否则 `DELETE /media/attacker.example/<local>` 会删本地文件）。
 #[tokio::test]
 async fn admin_media_paths_are_scoped_to_the_local_server() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_media_scope_user").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
     let (server, media_id) = upload_media(&app, &user, "scope-probe.bin", 64).await;
@@ -455,9 +437,7 @@ async fn admin_media_paths_are_scoped_to_the_local_server() {
 /// `GET /_synapse/admin/v1/media/quota` 的字段必须是数值，且随上传增长。
 #[tokio::test]
 async fn admin_media_quota_reports_typed_totals_and_tracks_uploads() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_media_quota_user").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
 
@@ -480,9 +460,7 @@ async fn admin_media_quota_reports_typed_totals_and_tracks_uploads() {
 /// 非 admin 用户对 media 管理端点必须 403（`M_FORBIDDEN` + 非空 error），且无副作用。
 #[tokio::test]
 async fn non_admin_cannot_quarantine_or_protect() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_media_intruder").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
     let (server, media_id) = upload_media(&app, &user, "intruder-probe.bin", 32).await;
@@ -507,9 +485,7 @@ async fn non_admin_cannot_quarantine_or_protect() {
 /// 媒体列表分页：`next_batch` 必须是可续传游标，翻页不重复不丢行。
 #[tokio::test]
 async fn admin_media_list_pagination_is_cursor_stable() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user = register(&app, "admin_media_page_user").await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
 
@@ -528,4 +504,12 @@ async fn admin_media_list_pagination_is_cursor_stable() {
     let second_page = page2["media"].as_array().expect("media 必须是数组");
     assert_eq!(second_page.len(), 1, "游标应翻到第二页：{page2}");
     assert_ne!(first_page[0]["media_id"], second_page[0]["media_id"], "游标翻页返回了重复行：{page1} vs {page2}");
+
+    // `total` 必须是**全量**条数，与 limit / 游标无关。旧实现用 `media.len()` 当
+    // total，于是 limit=1 时 total 恒为 1，管理端算总页数永远是 1 页。
+    let total1 = page1["total"].as_i64().unwrap_or_else(|| panic!("total 必须是整数：{page1}"));
+    let total2 = page2["total"].as_i64().unwrap_or_else(|| panic!("total 必须是整数：{page2}"));
+    assert!(total1 >= 3, "本次已上传 3 条媒体，total 必须 >= 3（当前 {total1}）：{page1}");
+    assert_eq!(total1, total2, "total 不能随游标变化：{page1} vs {page2}");
+    assert_ne!(total1, first_page.len() as i64, "total 不能退化成当前页长度（limit=1 → total=1）：{page1}");
 }

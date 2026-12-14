@@ -148,9 +148,7 @@ async fn join_room(app: &axum::Router, token: &str, room_id: &str) {
 
 #[tokio::test]
 async fn test_v3_search_validation_is_preserved_after_router_refactor() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
 
     let request = Request::builder()
@@ -182,9 +180,7 @@ async fn test_v3_search_validation_is_preserved_after_router_refactor() {
 
 #[tokio::test]
 async fn test_search_recipients_route_still_works_under_the_vendor_nest() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
 
     // `/_matrix/vendor/v1/search_recipients` 是私有端点的唯一规范位置
@@ -214,9 +210,7 @@ async fn test_search_recipients_route_still_works_under_the_vendor_nest() {
 
 #[tokio::test]
 async fn test_room_context_rejects_non_member_and_admin_override() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = super::create_test_user(&app).await;
     let guest_token = super::create_test_user(&app).await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -254,9 +248,7 @@ async fn test_room_context_rejects_non_member_and_admin_override() {
 
 #[tokio::test]
 async fn test_user_level_thread_route_is_served_under_vendor_prefix() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     // ISSUE-13：用户级线程列表是私有扩展，唯一规范位置是 `/_matrix/vendor/v1`；
     // client 前缀下的旧路径已按铁律 1 删除（不再可达）。
@@ -279,9 +271,7 @@ async fn test_user_level_thread_route_is_served_under_vendor_prefix() {
 /// 修复前 `ThreadService::add_reply` 只写影子表，`events` 里没有任何事件 ⇒ 这条用例必红。
 #[tokio::test]
 async fn test_thread_reply_writes_canonical_m_thread_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
     let root_event_id = send_message(&app, &token, &room_id, "canonical_thread_root_txn").await;
@@ -321,9 +311,7 @@ async fn test_thread_reply_writes_canonical_m_thread_event() {
 /// 修复前 `create_thread` 不校验根事件 ⇒ 传一个不存在的 id 也能建出影子行，必红。
 #[tokio::test]
 async fn test_create_thread_rejects_unknown_root_event() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 
@@ -346,9 +334,7 @@ async fn test_create_thread_rejects_unknown_root_event() {
 
 #[tokio::test]
 async fn test_get_thread_returns_real_thread_details() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
     let root_event_id = send_message(&app, &token, &room_id, "thread_root_txn").await;
@@ -371,9 +357,7 @@ async fn test_get_thread_returns_real_thread_details() {
 
 #[tokio::test]
 async fn test_get_thread_forbids_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = super::create_test_user(&app).await;
     let outsider_token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &owner_token).await;
@@ -386,9 +370,7 @@ async fn test_get_thread_forbids_non_members() {
 
 #[tokio::test]
 async fn test_thread_management_requires_room_creator() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = super::create_test_user(&app).await;
     let member_token = super::create_test_user(&app).await;
     let member_user_id = get_user_id(&app, &member_token).await;
@@ -455,9 +437,7 @@ async fn test_thread_management_requires_room_creator() {
 
 #[tokio::test]
 async fn test_global_thread_routes_return_real_data() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
     let root_event_id = send_message(&app, &token, &room_id, "global_thread_root_txn").await;
@@ -541,9 +521,7 @@ async fn test_global_thread_routes_return_real_data() {
 
 #[tokio::test]
 async fn test_global_threads_only_include_joined_rooms() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = super::create_test_user(&app).await;
     let outsider_token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &owner_token).await;
@@ -606,9 +584,7 @@ async fn room_thread_search(
 /// ① 信封形状、② `limit` 截断时必给 `next_batch`、③ 相邻页不重复、④ 畸形游标 400。
 #[tokio::test]
 async fn test_room_thread_search_returns_envelope_and_paginates_by_cursor() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 
@@ -663,9 +639,7 @@ async fn test_room_thread_search_returns_envelope_and_paginates_by_cursor() {
 /// 该搜索对 SDK 完全不可用。别名必须两个都认。
 #[tokio::test]
 async fn test_room_thread_search_accepts_sdk_term_alias() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
     let root_event_id = send_message(&app, &token, &room_id, "term_alias_root_txn").await;

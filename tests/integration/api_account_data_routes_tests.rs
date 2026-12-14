@@ -8,19 +8,19 @@ use synapse_common::current_timestamp_millis;
 use synapse_rust::cache::CacheManager;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
-    super::setup_fresh_test_app_with_config(|_| {}).await.map(|(app, _)| app)
+async fn setup_test_app() -> axum::Router {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|_| {}).await;
+    app
 }
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>)> {
-    super::setup_fresh_test_app_with_config(|_| {}).await.map(|(app, state)| {
-        let pool = state.services.account.user_storage.pool().clone();
-        let cache = state.cache;
-        (app, pool, cache)
-    })
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>) {
+    let (app, state) = super::setup_fresh_test_app_with_config(|_| {}).await;
+    let pool = state.services.account.user_storage.pool().clone();
+    let cache = state.cache;
+    (app, pool, cache)
 }
 
-async fn setup_test_app_with_state() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
+async fn setup_test_app_with_state() -> (axum::Router, synapse_web::routes::state::AppState) {
     super::setup_fresh_test_app_with_config(|_| {}).await
 }
 
@@ -73,9 +73,7 @@ fn unique_username(prefix: &str) -> String {
 
 #[tokio::test]
 async fn test_account_data_round_trip_across_v3_and_r0() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("account_data_routes");
     let (token, user_id) = register_user(&app, &username).await;
     let content = json!({ "theme": "dark", "layout": "compact" });
@@ -108,9 +106,7 @@ async fn test_account_data_round_trip_across_v3_and_r0() {
 
 #[tokio::test]
 async fn test_account_data_list_returns_saved_entries() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("account_data_list_routes");
     let (token, user_id) = register_user(&app, &username).await;
 
@@ -148,9 +144,7 @@ async fn test_account_data_list_returns_saved_entries() {
 
 #[tokio::test]
 async fn test_room_account_data_round_trip_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("room_account_data_routes");
     let (token, user_id) = register_user(&app, &username).await;
     let room_id = "!room:localhost";
@@ -190,9 +184,7 @@ async fn test_room_account_data_round_trip_across_versions() {
 /// `room_account_data` ⇒ **标签永远到不了客户端**（Element 读的正是 sync 里的 `m.tag`）。
 #[tokio::test]
 async fn test_put_tag_is_visible_as_m_tag_account_data() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("tag_as_account_data");
     let (token, user_id) = register_user(&app, &username).await;
     let room_id = "!room:localhost";
@@ -270,9 +262,7 @@ async fn test_put_tag_is_visible_as_m_tag_account_data() {
 /// 且当某房间已有 `m.tag` 时以账户数据为准（即使 `tags` 为空也不回退）。
 #[tokio::test]
 async fn test_global_tags_reads_m_tag_account_data_and_falls_back_to_legacy_rows() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
     let (token, user_id) = register_user(&app, &unique_username("global_tags_m_tag")).await;
 
     let account_data_room = "!tags-accdata-room:localhost";
@@ -352,9 +342,7 @@ async fn test_global_tags_reads_m_tag_account_data_and_falls_back_to_legacy_rows
 
 #[tokio::test]
 async fn test_filter_round_trip_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("filter_routes");
     let (token, user_id) = register_user(&app, &username).await;
     let filter = json!({
@@ -397,9 +385,7 @@ async fn test_filter_round_trip_across_versions() {
 
 #[tokio::test]
 async fn test_filter_post_route_round_trip() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("filter_post_routes");
     let (token, user_id) = register_user(&app, &username).await;
     let filter = json!({
@@ -443,9 +429,7 @@ async fn test_filter_post_route_round_trip() {
 
 #[tokio::test]
 async fn test_openid_request_token_route_is_shared() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("openid_routes");
     let (token, user_id) = register_user(&app, &username).await;
 
@@ -472,9 +456,7 @@ async fn test_openid_request_token_route_is_shared() {
 
 #[tokio::test]
 async fn test_tags_routes_work_across_v3_and_r0() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let username = unique_username("tags_routes");
     let (token, user_id) = register_user(&app, &username).await;
     let room_id = "!tags-room:localhost";
@@ -555,9 +537,7 @@ async fn test_tags_routes_work_across_v3_and_r0() {
 
 #[tokio::test]
 async fn test_tags_routes_reject_admin_access_to_other_users_data() {
-    let Some((app, pool, cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_app_with_pool().await;
 
     let (owner_token, owner_user_id) = register_user(&app, &format!("tags_owner_{}", rand::random::<u32>())).await;
     let (admin_token, admin_user_id) = register_user(&app, &format!("tags_admin_{}", rand::random::<u32>())).await;
@@ -596,9 +576,7 @@ async fn test_tags_routes_reject_admin_access_to_other_users_data() {
 
 #[tokio::test]
 async fn test_secret_storage_key_account_data_write_syncs_internal_ssss() {
-    let Some((app, state)) = setup_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = setup_test_app_with_state().await;
     let username = unique_username("sss_key_write_sync");
     let (token, user_id) = register_user(&app, &username).await;
     let key_id = format!("sync-key-{}", rand::random::<u32>());
@@ -650,9 +628,7 @@ async fn test_secret_storage_key_account_data_write_syncs_internal_ssss() {
 
 #[tokio::test]
 async fn test_secret_storage_default_key_write_backfills_internal_ssss_from_standard_account_data() {
-    let Some((app, state)) = setup_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = setup_test_app_with_state().await;
     let username = unique_username("sss_default_backfill");
     let (token, user_id) = register_user(&app, &username).await;
     let key_id = format!("late-key-{}", rand::random::<u32>());
@@ -721,9 +697,7 @@ async fn test_secret_storage_default_key_write_backfills_internal_ssss_from_stan
 
 #[tokio::test]
 async fn test_secret_storage_default_key_falls_back_to_internal_ssss() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
     let username = unique_username("sss_default_fallback");
     let (token, user_id) = register_user(&app, &username).await;
     let key_id = format!("fallback-key-{}", rand::random::<u32>());
@@ -774,9 +748,7 @@ async fn test_dehydrated_device_ssss_precondition_accepts_account_data_default_k
     // `PUT` endpoint must accept either signal as proof that SSSS is set up;
     // otherwise Element bootstrap on a fresh account is stuck at "no
     // dehydrated device" forever.
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
     let username = unique_username("dh_account_data_ssss");
     let (token, user_id) = register_user(&app, &username).await;
 
@@ -848,9 +820,7 @@ async fn test_dehydrated_device_ssss_precondition_accepts_account_data_default_k
 /// `next_batch`/`limit`），且空页时 `next_batch` 为 `null`；旧的 `POST` 形态必须消失。
 #[tokio::test]
 async fn test_dehydrated_device_events_is_get_with_null_cursor_when_empty() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
     let username = unique_username("dh_events_get");
     let (token, user_id) = register_user(&app, &username).await;
 

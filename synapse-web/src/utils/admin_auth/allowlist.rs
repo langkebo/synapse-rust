@@ -103,6 +103,10 @@ const ADMIN_GRANTS: &[Grant] = &[
     // 房间治理
     g(Any, Prefix("/_synapse/admin/v1/rooms")),
     g(Any, Exact("/_synapse/admin/v1/shutdown_room")),
+    // 强制入房：与 `/rooms` 同属房间治理（审计文档 ADMIN_RBAC_SURFACE 标为
+    // "可放宽（运维需要）"）。此前漏了这条 ⇒ 普通 `admin` 调 force join 拿到
+    // 403 `Admin role 'admin' is not allowed`，看起来像 join_rules 拒绝。
+    g(Any, Prefix("/_synapse/admin/v1/join/")),
     // 房间统计：前缀不带结尾斜杠，否则集合端点会被漏掉（见文档 §9.2）
     g(Any, Prefix("/_synapse/admin/v1/room_stats")),
     // 注册令牌：只读（令牌增删是部署级动作，只给 super_admin）

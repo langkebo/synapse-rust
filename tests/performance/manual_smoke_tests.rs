@@ -34,7 +34,7 @@ fn with_local_connect_info(mut request: hyper::Request<axum::body::Body>) -> hyp
     request
 }
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
         Err(error) => crate::fail_closed(&format!("isolated schema setup failed: {error}")),
@@ -43,7 +43,7 @@ async fn setup_test_app() -> Option<axum::Router> {
     let container = ServiceContainer::new_test_with_pool(pool).await;
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(production_app(state))
+    production_app(state)
 }
 
 async fn create_test_user(app: &axum::Router) -> String {
@@ -249,9 +249,7 @@ async fn post_sliding_sync_with_latency(app: axum::Router, token: String) -> (St
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "手工负载冒烟：200 请求 / 20 并发，并按墙钟时间断言 p95/p99。结果依赖机器负载，在 CI 上会假失败。显式运行：cargo nextest run --all-features --test performance_manual --run-ignored ignored-only sliding_sync_poc_load_smoke -- --nocapture"]
 async fn sliding_sync_poc_load_smoke() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = create_test_user(&app).await;
 
@@ -318,9 +316,7 @@ async fn sliding_sync_poc_load_smoke() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "手工负载冒烟：热点房间反压（预期出现 429），按墙钟时间断言时延分位。结果依赖机器负载，在 CI 上会假失败。显式运行：cargo nextest run --all-features --test performance_manual --run-ignored ignored-only beacon_hot_room_backpressure_load_smoke -- --nocapture"]
 async fn beacon_hot_room_backpressure_load_smoke() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = create_test_user(&app).await;
     let owner_user_id = whoami(&app, &owner_token).await;
@@ -429,7 +425,7 @@ impl synapse_services::module_service::ThirdPartyRule for PermissivePerfRule {
 
 /// Like [`setup_test_app`], but also hands back the admission gate so the caller
 /// can register a rule (the admin surface's entry point).
-async fn setup_test_app_with_gate() -> Option<(axum::Router, Arc<synapse_services::module_service::ModuleService>)> {
+async fn setup_test_app_with_gate() -> (axum::Router, Arc<synapse_services::module_service::ModuleService>) {
     let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
         Err(error) => crate::fail_closed(&format!("isolated schema setup failed: {error}")),
@@ -439,7 +435,7 @@ async fn setup_test_app_with_gate() -> Option<(axum::Router, Arc<synapse_service
     let gate = container.admin.modules.module_service.clone();
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some((production_app(state), gate))
+    (production_app(state), gate)
 }
 
 /// One `PUT /rooms/{room}/send/m.room.message/{txn}`, returning the response.
@@ -503,7 +499,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 async fn admission_gate_send_latency_p50_p99() {
     const N: usize = 40;
 
-    let Some((app, gate)) = setup_test_app_with_gate().await else { return };
+    let (app, gate) = setup_test_app_with_gate().await;
     let token = create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 
@@ -581,7 +577,7 @@ impl synapse_services::module_service::ThirdPartyRule for HangingPerfRule {
 ///        --test performance_manual admission_gate_hanging_rule --nocapture`
 #[tokio::test]
 async fn admission_gate_hanging_rule_is_refused_by_the_rule_deadline() {
-    let Some((app, gate)) = setup_test_app_with_gate().await else { return };
+    let (app, gate) = setup_test_app_with_gate().await;
     let token = create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 

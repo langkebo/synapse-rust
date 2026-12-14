@@ -29,8 +29,8 @@ use synapse_web::routes::state::AppState;
 use tower::ServiceExt;
 
 /// Build a router with `inhibit_user_in_use_error` set explicitly.
-async fn setup(inhibit: bool) -> Option<axum::Router> {
-    let pool = super::get_test_pool().await?;
+async fn setup(inhibit: bool) -> axum::Router {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     // Keep the rate limiter out of the way: these tests are about response
     // contents, not about 429s.
@@ -39,7 +39,7 @@ async fn setup(inhibit: bool) -> Option<axum::Router> {
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 /// Register one account through the real endpoint and return its localpart and
@@ -90,7 +90,7 @@ async fn probe(app: &axum::Router, username: &str, token: Option<&str>) -> serde
 /// `true`. (WEB-28: anonymous callers are covered separately below.)
 #[tokio::test]
 async fn availability_probe_reports_the_truth_when_not_inhibited() {
-    let Some(app) = setup(false).await else { return };
+    let app = setup(false).await;
     let (taken, token) = register_a_user(&app).await;
     let free = format!("free_{}", rand::random::<u32>());
 
@@ -117,7 +117,7 @@ async fn availability_probe_reports_the_truth_when_not_inhibited() {
 /// which is only possible if it no longer consults the users table at all.
 #[tokio::test]
 async fn inhibiting_the_user_in_use_error_hides_membership_on_the_availability_probe() {
-    let Some(app) = setup(true).await else { return };
+    let app = setup(true).await;
     let (taken, token) = register_a_user(&app).await;
     let free = format!("free_{}", rand::random::<u32>());
 

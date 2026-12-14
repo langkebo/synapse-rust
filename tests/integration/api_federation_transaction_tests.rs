@@ -47,13 +47,10 @@ async fn persisted_state_event(storage: &EventStorage, room_id: &str, event_type
         .find(|event| event.event_type.as_deref() == Some(event_type) && event.state_key.as_deref() == Some(""))
 }
 
-async fn setup_federation_txn_test_app(
-    key_id: &str,
-    signing_key_b64: &str,
-) -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
+async fn setup_federation_txn_test_app(key_id: &str, signing_key_b64: &str) -> (axum::Router, Arc<sqlx::PgPool>) {
     let pool = super::require_test_pool().await;
     let app = build_federation_txn_app(pool.clone(), key_id, signing_key_b64).await;
-    Some((app, pool))
+    (app, pool)
 }
 
 /// Build the full router over `pool` with the federation wiring these tests need.
@@ -77,12 +74,12 @@ pub(super) async fn build_federation_txn_app(
     // both default to `false`), so the presence-EDU test below would silently assert nothing.
     super::config_mut(&mut container).federation.process_inbound_edus = true;
     super::config_mut(&mut container).federation.process_inbound_presence_edus = true;
-    // The `KeyRotationManager` is constructed *inside* `ServiceContainer::new`, so the
-    // `federation.signing_key` override above never reaches it — every PDU signing path
-    // silently no-ops without this. `initialize` installs the in-memory key *before* its
-    // at-rest persistence policy check (which refuses plaintext when no master key is
-    // configured), so assert on the installed key, not on the (deliberately
-    // unpersisted) result.
+    // The `KeyRotationManager` is constructed *inside* `ServiceContainer::new` from the
+    // config snapshot taken there, so the post-construction `federation.signing_key`
+    // override above still has to be installed explicitly. `initialize` installs the
+    // in-memory key *before* its at-rest persistence policy check (which refuses
+    // plaintext when no master key is configured), so assert on the installed key, not
+    // on the (deliberately unpersisted) result.
     let init_result = container.federation.key_rotation_manager.initialize(signing_key_b64, key_id).await;
     assert!(
         container.federation.key_rotation_manager.get_current_key().await.expect("key read").is_some(),
@@ -168,9 +165,7 @@ async fn test_send_transaction_rejects_invalid_signature() {
     let wrong_key_seed = [88u8; 32];
     let wrong_key = ed25519_dalek::SigningKey::from_bytes(&wrong_key_seed);
 
-    let Some((app, _pool)) = setup_federation_txn_test_app(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_txn_test_app(key_id, &signing_key_b64).await;
 
     let body = json!({
         "origin": "localhost",
@@ -205,9 +200,7 @@ async fn test_send_transaction_with_empty_pdus_returns_ok() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_txn_test_app(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_txn_test_app(key_id, &signing_key_b64).await;
 
     let body = json!({
         "origin": "localhost",
@@ -243,9 +236,7 @@ async fn test_send_transaction_with_invalid_pdu_returns_result_error() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_txn_test_app(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_txn_test_app(key_id, &signing_key_b64).await;
 
     // PDU with no hashes/signatures will fail content hash verification.
     let invalid_pdu = json!({
@@ -678,9 +669,7 @@ async fn test_send_transaction_persists_every_presence_update_in_one_edu() {
     let key_id = "ed25519:presence_batch";
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&[77u8; 32]);
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key.to_bytes());
-    let Some((app, pool)) = setup_federation_txn_test_app(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, pool) = setup_federation_txn_test_app(key_id, &signing_key_b64).await;
 
     let uuid = uuid::Uuid::new_v4();
     let suffix = uuid.as_simple();
@@ -750,9 +739,7 @@ async fn test_presence_edu_updates_are_written_as_a_single_batch() {
     let key_id = "ed25519:presence_batch_atomic";
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&[78u8; 32]);
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key.to_bytes());
-    let Some((app, pool)) = setup_federation_txn_test_app(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, pool) = setup_federation_txn_test_app(key_id, &signing_key_b64).await;
 
     let uuid = uuid::Uuid::new_v4();
     let suffix = uuid.as_simple();
@@ -986,7 +973,7 @@ struct CrossRoomAuthEventsFixture {
 }
 
 impl CrossRoomAuthEventsFixture {
-    async fn setup(key_id: &str, seed: [u8; 32], prefix: &str) -> Option<(IsolatedTestPool, Self)> {
+    async fn setup(key_id: &str, seed: [u8; 32], prefix: &str) -> (IsolatedTestPool, Self) {
         let isolated = match IsolatedTestPool::new(BASELINE_SQL).await {
             Ok(isolated) => isolated,
             // fail-closed：原先 `eprintln!("Skipping MSC4307 test …")` + `return None`
@@ -1010,7 +997,7 @@ impl CrossRoomAuthEventsFixture {
         // different rooms, or the "mismatch" probe below would assert nothing.
         assert_ne!(room_a, room_b, "the fixture must create two distinct rooms");
 
-        Some((
+        (
             isolated,
             Self {
                 app,
@@ -1022,7 +1009,7 @@ impl CrossRoomAuthEventsFixture {
                 room_a_create,
                 room_b_create,
             },
-        ))
+        )
     }
 
     fn signing_key(&self) -> ed25519_dalek::SigningKey {
@@ -1094,10 +1081,7 @@ async fn create_event_id_of(pool: &sqlx::PgPool, room_id: &str) -> String {
 #[tokio::test]
 async fn test_send_transaction_rejects_auth_event_from_another_room_v12() {
     let key_id = "ed25519:msc4307_cross_room";
-    let Some((_isolated, fixture)) = CrossRoomAuthEventsFixture::setup(key_id, [93u8; 32], "msc4307_cross").await
-    else {
-        return;
-    };
+    let (_isolated, fixture) = CrossRoomAuthEventsFixture::setup(key_id, [93u8; 32], "msc4307_cross").await;
 
     let response =
         fixture.send_topic_with_auth_events("msc4307_cross_1", std::slice::from_ref(&fixture.room_b_create)).await;
@@ -1128,9 +1112,7 @@ async fn test_send_transaction_rejects_auth_event_from_another_room_v12() {
 #[tokio::test]
 async fn test_send_transaction_accepts_auth_event_from_same_room_v12() {
     let key_id = "ed25519:msc4307_same_room";
-    let Some((_isolated, fixture)) = CrossRoomAuthEventsFixture::setup(key_id, [92u8; 32], "msc4307_same").await else {
-        return;
-    };
+    let (_isolated, fixture) = CrossRoomAuthEventsFixture::setup(key_id, [92u8; 32], "msc4307_same").await;
 
     let response =
         fixture.send_topic_with_auth_events("msc4307_same_1", std::slice::from_ref(&fixture.room_a_create)).await;
@@ -1151,10 +1133,7 @@ async fn test_send_transaction_accepts_auth_event_from_same_room_v12() {
 #[tokio::test]
 async fn test_send_transaction_rejects_unresolvable_auth_event_v12() {
     let key_id = "ed25519:msc4307_missing";
-    let Some((_isolated, fixture)) = CrossRoomAuthEventsFixture::setup(key_id, [91u8; 32], "msc4307_missing_ev").await
-    else {
-        return;
-    };
+    let (_isolated, fixture) = CrossRoomAuthEventsFixture::setup(key_id, [91u8; 32], "msc4307_missing_ev").await;
 
     let phantom = format!("$msc4307_phantom_{}:localhost", uuid::Uuid::new_v4().as_simple());
     let response = fixture.send_topic_with_auth_events("msc4307_missing_1", std::slice::from_ref(&phantom)).await;

@@ -23,9 +23,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await?;
-    Some((app, pool))
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>) {
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
+    (app, pool)
 }
 
 async fn whoami(app: &axum::Router, token: &str) -> String {
@@ -107,10 +107,7 @@ async fn persisted_delay_ms(pool: &sqlx::PgPool, delay_id: i64) -> i64 {
 /// `state_key` is the empty string and whose content has the delay hint stripped.
 #[tokio::test]
 async fn test_delayed_state_event_empty_key_round_trips() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -146,10 +143,7 @@ async fn test_delayed_state_event_empty_key_round_trips() {
 /// explicit state_key for a sender-owned state event.
 #[tokio::test]
 async fn test_delayed_state_event_explicit_state_key_round_trips() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
@@ -177,10 +171,7 @@ async fn test_delayed_state_event_explicit_state_key_round_trips() {
 /// a global state event must be scheduled with the empty state_key.
 #[tokio::test]
 async fn test_delayed_state_event_send_route_computes_empty_state_key() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -209,10 +200,7 @@ async fn test_delayed_state_event_send_route_computes_empty_state_key() {
 /// than silently scheduled.
 #[tokio::test]
 async fn test_delayed_state_event_rejects_invalid_delay() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -235,10 +223,7 @@ async fn test_delayed_state_event_rejects_invalid_delay() {
 /// field at all ⇒ the event must be scheduled rather than sent.
 #[tokio::test]
 async fn test_query_delay_schedules_a_state_event() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -269,10 +254,7 @@ async fn test_query_delay_schedules_a_state_event() {
 /// `Query` extractor at all, so the hint was invisible there in principle.
 #[tokio::test]
 async fn test_query_delay_schedules_a_message_event() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -302,10 +284,7 @@ async fn test_query_delay_schedules_a_message_event() {
 /// re-read the request back to itself.
 #[tokio::test]
 async fn test_query_delay_wins_over_the_legacy_body_field() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -332,10 +311,7 @@ async fn test_query_delay_wins_over_the_legacy_body_field() {
 /// silent immediate send.
 #[tokio::test]
 async fn test_query_delay_is_validated() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -370,10 +346,7 @@ async fn test_query_delay_is_validated() {
 /// tests would still be green and only this one would notice.
 #[tokio::test]
 async fn test_absent_delay_hint_still_sends_immediately() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let token = super::create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
@@ -404,10 +377,7 @@ async fn test_absent_delay_hint_still_sends_immediately() {
 /// check on the immediate path would never see it.
 #[tokio::test]
 async fn test_delayed_membership_write_is_authorized_before_scheduling() {
-    let Some((app, _pool)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_pool().await;
 
     let owner_token = super::create_test_user(&app).await;
     let owner_id = whoami(&app, &owner_token).await;

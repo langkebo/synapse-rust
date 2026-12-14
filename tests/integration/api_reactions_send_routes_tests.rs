@@ -91,9 +91,7 @@ fn annotation(target_event_id: &str, key: &str) -> Value {
 /// 主干：加反应成功，且返回的是**新事件**的 event_id。
 #[tokio::test]
 async fn add_reaction_returns_new_event_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "reaction_main").await;
     let room_id = create_room(&app, &token).await;
     let target = send_message(&app, &token, &room_id, "txn-react-target").await;
@@ -113,9 +111,7 @@ async fn add_reaction_returns_new_event_id() {
 /// 缺 `m.relates_to` ⇒ 400 `M_BAD_JSON`。
 #[tokio::test]
 async fn add_reaction_without_relates_to_is_bad_json() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "reaction_missing").await;
     let room_id = create_room(&app, &token).await;
 
@@ -128,9 +124,7 @@ async fn add_reaction_without_relates_to_is_bad_json() {
 /// `rel_type` 不是 `m.annotation` ⇒ 400（这个端点只收反应；别的 relation 走 `/send/m.<type>`）。
 #[tokio::test]
 async fn add_reaction_with_wrong_rel_type_is_bad_json() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "reaction_reltype").await;
     let room_id = create_room(&app, &token).await;
     let target = send_message(&app, &token, &room_id, "txn-react-target-2").await;
@@ -147,9 +141,7 @@ async fn add_reaction_with_wrong_rel_type_is_bad_json() {
 /// 非成员 ⇒ 403（不是 404「房间不存在」—— 房间是存在的，拒绝原因是没权限）。
 #[tokio::test]
 async fn add_reaction_by_non_member_is_forbidden() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = register(&app, "reaction_owner").await;
     let outsider_token = register(&app, "reaction_outsider").await;
     let room_id = create_room(&app, &owner_token).await;
@@ -172,9 +164,7 @@ fn get(uri: &str, token: &str) -> Request<Body> {
 /// `room_event_txn_dedup` 台账，与 `/send/{eventType}/{txnId}` 语义一致。
 #[tokio::test]
 async fn add_reaction_retry_with_same_txn_is_idempotent() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "reaction_idempotent").await;
     let room_id = create_room(&app, &token).await;
     let target = send_message(&app, &token, &room_id, "txn-react-target-4").await;

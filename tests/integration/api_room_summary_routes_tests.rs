@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -86,9 +86,7 @@ async fn join_room(app: &axum::Router, token: &str, room_id: &str) {
 
 #[tokio::test]
 async fn test_room_summary_route_rejects_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, "room_summary_owner_read_guard").await;
     let guest_token = register_user(&app, "room_summary_guest_read_guard").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -115,9 +113,7 @@ async fn test_room_summary_route_rejects_non_member() {
 
 #[tokio::test]
 async fn test_room_summary_members_route_rejects_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, "room_summary_owner_members_guard").await;
     let guest_token = register_user(&app, "room_summary_guest_members_guard").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -144,9 +140,7 @@ async fn test_room_summary_members_route_rejects_non_member() {
 
 #[tokio::test]
 async fn test_room_summary_create_rejects_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, "room_summary_owner_write_guard").await;
     let guest_token = register_user(&app, "room_summary_guest_write_guard").await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -187,9 +181,7 @@ async fn test_room_summary_create_rejects_non_member() {
 
 #[tokio::test]
 async fn test_room_summary_create_rejects_joined_non_creator_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (owner_token, _) = register_user_with_id(&app, "room_summary_owner_creator_guard").await;
     let (member_token, member_user_id) = register_user_with_id(&app, "room_summary_member_creator_guard").await;
     let room_id = create_room(&app, &owner_token, "Creator-only summary room").await;
@@ -239,9 +231,7 @@ async fn fetch_user_summaries(app: &axum::Router, token: &str) -> Vec<Value> {
 /// 本用例把那处补偿钉死：删掉投影、或新增别的事务内状态写入却忘了补偿，这里都会红。
 #[tokio::test]
 async fn summary_join_rule_follows_initial_state_join_rules() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "room_summary_join_rule_tx_path").await;
 
     // preset 派生 invite，`initial_state` 覆盖成 public —— 状态事件在创建事务内写入。
@@ -280,9 +270,7 @@ async fn summary_join_rule_follows_initial_state_join_rules() {
 /// 必须就地刷新 summary。这条覆盖 `events.rs` 里 `should_update_summary` 的正常分支。
 #[tokio::test]
 async fn summary_join_rule_follows_client_state_write() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "room_summary_join_rule_client_path").await;
     let room_id = create_room(&app, &token, "Join rule freshness (client path)").await;
 
@@ -306,9 +294,7 @@ async fn summary_join_rule_follows_client_state_write() {
 
 #[tokio::test]
 async fn test_room_summary_read_routes_share_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "room_summary_routes_shared").await;
     let room_id = create_room(&app, &token, "Shared summary room").await;
 
@@ -343,9 +329,7 @@ async fn test_room_summary_read_routes_share_across_versions() {
 
 #[tokio::test]
 async fn test_room_summary_create_rejects_path_body_mismatch() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "room_summary_path_body_mismatch").await;
     let room_id = create_room(&app, &token, "Mismatch summary room").await;
 
@@ -369,9 +353,7 @@ async fn test_room_summary_create_rejects_path_body_mismatch() {
 
 #[tokio::test]
 async fn test_room_summary_route_boundaries_are_preserved() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let room_id = "!room-summary-boundary:localhost";
 
     let r0_write_request = Request::builder()
@@ -413,9 +395,7 @@ async fn test_room_summary_route_boundaries_are_preserved() {
 
 #[tokio::test]
 async fn test_room_summary_snapshot_exposes_members_state_and_stats() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user_with_id(&app, "room_summary_snapshot").await;
     let room_id = create_room(&app, &token, "Snapshot summary room").await;
 
@@ -469,9 +449,7 @@ async fn test_room_summary_snapshot_exposes_members_state_and_stats() {
 
 #[tokio::test]
 async fn test_room_summary_internal_summaries_route_returns_list_object() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "room_summary_internal_list").await;
     let room_id = create_room(&app, &token, "Internal list summary room").await;
 
@@ -513,9 +491,7 @@ async fn test_room_summary_internal_summaries_route_returns_list_object() {
 /// everyone and the test would pass even with the IDOR present.
 #[tokio::test]
 async fn test_room_summary_batch_excludes_rooms_the_caller_cannot_see() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let owner_token = register_user(&app, &format!("batch_owner_{suffix}")).await;
     let (outsider_token, _) = register_user_with_id(&app, &format!("batch_outsider_{suffix}")).await;

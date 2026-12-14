@@ -89,9 +89,7 @@ async fn room_encryption(app: &axum::Router, token: &str, room_id: &str) -> Opti
 
 #[tokio::test]
 async fn dm_writes_short_megolm_rotation() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "rot_dm_a").await;
     let bob = register(&app, "rot_dm_b").await;
@@ -110,9 +108,7 @@ async fn dm_writes_short_megolm_rotation() {
 
 #[tokio::test]
 async fn friend_dm_writes_short_megolm_rotation() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "rot_fr_a").await;
     let bob = register(&app, "rot_fr_b").await;
@@ -131,9 +127,7 @@ async fn friend_dm_writes_short_megolm_rotation() {
 /// 可调：房间管理员能通过标准状态事件调整轮换参数（该事件 PL=100）。
 #[tokio::test]
 async fn room_admin_can_tune_rotation() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "rot_tune_a").await;
     let bob = register(&app, "rot_tune_b").await;
@@ -162,9 +156,7 @@ async fn room_admin_can_tune_rotation() {
 /// 非管理员不能改 m.room.encryption（PL 100）。
 #[tokio::test]
 async fn plain_member_cannot_tune_rotation() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "rot_deny_a").await;
     let bob = register(&app, "rot_deny_b").await;

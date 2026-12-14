@@ -25,8 +25,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    super::setup_fresh_test_app_with_pool().await.map(|(app, pool, _cache)| (app, pool))
+async fn setup_test_app() -> (axum::Router, Arc<sqlx::PgPool>) {
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
+    (app, pool)
 }
 
 async fn register_user_with_id(app: &axum::Router, username: &str) -> (String, String) {
@@ -239,9 +240,7 @@ async fn three_member_room(app: &axum::Router, suffix: u32, tag: &str) -> Cascad
 /// to cascade-redact another user's annotation on it.
 #[tokio::test]
 async fn msc3912_redact_cascade_denies_unprivileged_actor_on_foreign_child() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "deny").await;
 
@@ -268,9 +267,7 @@ async fn msc3912_redact_cascade_denies_unprivileged_actor_on_foreign_child() {
 /// The happy path: a moderator's cascade still reaches another user's child.
 #[tokio::test]
 async fn msc3912_redact_cascade_allows_privileged_actor_on_foreign_child() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "allow").await;
 
@@ -291,9 +288,7 @@ async fn msc3912_redact_cascade_allows_privileged_actor_on_foreign_child() {
 /// An empty `with_rel_types` list means "do not cascade" — not a 400.
 #[tokio::test]
 async fn msc3912_redact_empty_rel_types_succeeds_without_cascade() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "empty").await;
 
@@ -311,9 +306,7 @@ async fn msc3912_redact_empty_rel_types_succeeds_without_cascade() {
 /// The unstable spelling (`org.matrix.msc3912.with_relations`) follows the same rule.
 #[tokio::test]
 async fn msc3912_redact_empty_unstable_rel_types_succeeds_without_cascade() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "emptyunstable").await;
 
@@ -342,9 +335,7 @@ async fn msc3912_redact_empty_unstable_rel_types_succeeds_without_cascade() {
 /// cascade could never reach it.
 #[tokio::test]
 async fn msc3912_cascade_reaches_reaction_sent_via_dedicated_route() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "reactcascade").await;
 
@@ -394,9 +385,7 @@ async fn msc3912_cascade_reaches_reaction_sent_via_dedicated_route() {
 /// key-only (spec-shaped) request was silently stored as the default 👍.
 #[tokio::test]
 async fn reaction_compat_route_reads_spec_key_from_relates_to() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _owner_id) = register_user_with_id(&app, &format!("reactkey_owner_{suffix}")).await;
     let room_id = create_room(&app, &owner_token, "reaction key shape").await;
@@ -446,9 +435,7 @@ async fn get_redacted_by(pool: &sqlx::PgPool, event_id: &str) -> Option<String> 
 /// would violate the FK constraint `events.redacted_by -> events.event_id`).
 #[tokio::test]
 async fn msc3912_cascade_redaction_audits_with_redaction_event_id() {
-    let Some((app, pool)) = setup_test_app().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let room = three_member_room(&app, suffix, "audit").await;
 

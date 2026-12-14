@@ -113,9 +113,7 @@ async fn get_room_event(app: &axum::Router, token: &str, room_id: &str, event_id
 /// assertion is about the hint, not about state events carrying one by accident.
 #[tokio::test]
 async fn state_sticky_duration_hint_is_recorded_on_unsigned() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -155,9 +153,7 @@ async fn state_sticky_duration_hint_is_recorded_on_unsigned() {
 /// must honour the hint, and the short alias must be accepted by them.
 #[tokio::test]
 async fn state_sticky_duration_is_recorded_on_every_write_shape() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -206,9 +202,7 @@ async fn state_sticky_duration_is_recorded_on_every_write_shape() {
 /// the follow-up read is the proof that nothing was written.
 #[tokio::test]
 async fn state_sticky_duration_hint_out_of_range_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 

@@ -157,9 +157,7 @@ async fn burn_log_count(pool: &sqlx::PgPool, user_id: &str, event_id: &str) -> i
 /// audit entry, but leaves the shared room event untouched.
 #[tokio::test]
 async fn burn_expired_sweep_logs_and_marks_when_redaction_disabled() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, user_id) = burn_register_user(&app, "burnsweep").await;
     let room_id = burn_create_room(&app, &token, "burn sweep").await;
     let event_id = burn_send_message(&app, &token, &room_id).await;
@@ -192,9 +190,7 @@ async fn burn_expired_sweep_logs_and_marks_when_redaction_disabled() {
 /// performs a redaction.
 #[tokio::test]
 async fn burn_delete_burned_message_audits_without_redacting() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, user_id) = burn_register_user(&app, "burnsingle").await;
     let room_id = burn_create_room(&app, &token, "burn single").await;
     let event_id = burn_send_message(&app, &token, &room_id).await;
@@ -294,9 +290,7 @@ pub(super) async fn burn_private_friends_room(app: &axum::Router) -> (String, St
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_enable_accepts_private_encrypted_mutual_friend_dm() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, requester_token, _, _, _) = burn_private_friends_room(&app).await;
 
     let (status, body) = burn_call(
@@ -315,9 +309,7 @@ async fn burn_enable_accepts_private_encrypted_mutual_friend_dm() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_enable_rejects_room_that_is_not_a_direct_chat() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, _user_id) = burn_register_user(&app, "burnplain").await;
     let room_id = burn_create_room(&app, &token, "plain").await;
 
@@ -337,9 +329,7 @@ async fn burn_enable_rejects_room_that_is_not_a_direct_chat() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_send_with_burn_flag_rejects_ineligible_room() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, _user_id) = burn_register_user(&app, "burnsendgate").await;
     let room_id = burn_create_room(&app, &token, "send gate").await;
     let txn = format!("txn_{}", rand::random::<u32>());
@@ -364,9 +354,7 @@ async fn burn_send_with_burn_flag_rejects_ineligible_room() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_track_rejects_ineligible_room() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, _user_id) = burn_register_user(&app, "burntrack").await;
     let room_id = burn_create_room(&app, &token, "track gate").await;
     let event_id = burn_send_message(&app, &token, &room_id).await;
@@ -387,9 +375,7 @@ async fn burn_track_rejects_ineligible_room() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_mark_rejects_after_a_third_member_joins() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, requester_token, _requester_id, accepter_token, _accepter_id) = burn_private_friends_room(&app).await;
 
     // 开启时三人尚未加入，准入通过。
@@ -432,9 +418,7 @@ async fn burn_mark_rejects_after_a_third_member_joins() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn receipt_uses_registry_ttl_for_encrypted_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, requester_token, _requester_id, accepter_token, accepter_id) = burn_private_friends_room(&app).await;
 
     // 普通消息（服务端看不到焚毁标记），由发送方单独登记 30 秒 TTL。
@@ -481,9 +465,7 @@ async fn receipt_uses_registry_ttl_for_encrypted_event() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn private_receipt_also_schedules_burn() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, sender_token, _sender_id, reader_token, reader_id) = burn_private_friends_room(&app).await;
 
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
@@ -521,9 +503,7 @@ async fn private_receipt_also_schedules_burn() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn read_markers_private_marker_schedules_burn() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, sender_token, _sender_id, reader_token, reader_id) = burn_private_friends_room(&app).await;
 
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
@@ -623,9 +603,7 @@ pub(super) async fn burn_force_expire(pool: &sqlx::PgPool, event_id: &str) {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_expired_sweep_redacts_event_as_original_author() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
@@ -683,9 +661,7 @@ async fn burn_expired_sweep_redacts_event_as_original_author() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_expired_sweep_dry_run_leaves_event_intact() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
@@ -721,9 +697,7 @@ async fn burn_expired_sweep_dry_run_leaves_event_intact() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_get_settings_masks_after_third_member_joins() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (room_id, requester_token, _requester_id, accepter_token, _accepter_id) = burn_private_friends_room(&app).await;
 
     let (status, body) = burn_call(
@@ -761,9 +735,7 @@ async fn burn_get_settings_masks_after_third_member_joins() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;
@@ -801,9 +773,7 @@ async fn burn_sweep_enqueues_redaction_job_even_when_disabled() {
 #[cfg(feature = "friends")]
 #[tokio::test]
 async fn stale_redacting_job_is_reclaimed_and_redacted() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (room_id, sender_token, sender_id, reader_token, _reader_id) = burn_private_friends_room(&app).await;
     let event_id = burn_send_message(&app, &sender_token, &room_id).await;

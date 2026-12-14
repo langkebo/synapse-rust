@@ -5,6 +5,7 @@ use crate::routes::{validate_room_id, validate_user_id, AuthenticatedUser};
 use axum::extract::{Json, State};
 use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
+use synapse_common::room_versions::can_create_room_version;
 use synapse_common::ApiError;
 
 use crate::routes::context::RoomContext;
@@ -27,6 +28,26 @@ pub(crate) async fn upgrade_room(
     let additional_creators = body.additional_creators.as_deref().unwrap_or(&[]);
     for creator in additional_creators {
         validate_user_id(creator)?;
+    }
+
+    // 目标版本在这里校验，而不是留给 `create_room` 深处兜底：
+    //   - 不可创建的版本此前要到建替换房间时才失败，错误信息指不到 `new_version`；
+    //   - 同版本升级更糟 —— 校验缺席时会照常写 tombstone + 造一个替换房间，
+    //     用户拿到一个空房间，"升级"变成"搬家"。两种情况都必须是 4xx。
+    let current = ctx
+        .room_service
+        .state()
+        .get_room_record(&room_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Room not found".to_string()))?;
+    if !can_create_room_version(&body.new_version) {
+        return Err(ApiError::unsupported_room_version(format!(
+            "Room version {} is not supported for upgrade",
+            body.new_version
+        )));
+    }
+    if current.room_version == body.new_version {
+        return Err(ApiError::bad_state(format!("Room is already at version {}", body.new_version)));
     }
 
     let new_room_id =

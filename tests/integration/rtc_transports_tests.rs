@@ -9,8 +9,8 @@ use synapse_services::ServiceContainer;
 use synapse_web::routes::state::AppState;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_voip(msc4143_enabled: bool) -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    let pool = super::get_test_pool().await?;
+async fn setup_test_app_with_voip(msc4143_enabled: bool) -> (axum::Router, Arc<sqlx::PgPool>) {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool.clone()).await;
 
     // unstable MSC4143 端点由 `experimental.msc4143_enabled` 门控（上游默认 false）。
@@ -27,7 +27,7 @@ async fn setup_test_app_with_voip(msc4143_enabled: bool) -> Option<(axum::Router
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some((synapse_web::create_router(state), pool))
+    (synapse_web::create_router(state), pool)
 }
 
 /// 注册一个随机用户名并返回 access_token。
@@ -75,10 +75,7 @@ async fn get_json(app: &axum::Router, token: &str, uri: &str) -> (StatusCode, Va
 
 #[tokio::test]
 async fn test_get_rtc_transports_authenticated() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     let token = register_and_get_token(&app).await;
 
@@ -114,10 +111,7 @@ async fn test_get_rtc_transports_authenticated() {
 
 #[tokio::test]
 async fn test_unstable_transports_uses_rtc_key_when_enabled() {
-    let Some((app, _pool)) = setup_test_app_with_voip(true).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(true).await;
 
     let token = register_and_get_token(&app).await;
 
@@ -132,10 +126,7 @@ async fn test_get_rtc_transports_unauthenticated() {
     // 开关关闭时：上游是「路由不存在」⇒ 未认证也先得 404；本仓常注册，
     // 鉴权 extractor 先于 handler 执行 ⇒ 未认证得到 401。这是计划 §1.5
     // 「风险注意事项」记录的可观测差异，此处断言本仓行为稳定为 401。
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     for uri in ["/_matrix/client/unstable/org.matrix.msc4143/rtc/transports", "/_matrix/client/v1/rtc/transports"] {
         let req = Request::builder().method("GET").uri(uri).body(Body::empty()).unwrap();
@@ -175,10 +166,7 @@ async fn post_json(app: &axum::Router, token: &str, uri: &str, body: Option<Valu
 /// 另外验证「上游不解析请求体」：空 body 与任意 body 得到**相同**结果。
 #[tokio::test]
 async fn test_livekit_delegate_delayed_leave_always_returns_invalid_param() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     let token = register_and_get_token(&app).await;
 
@@ -204,10 +192,7 @@ async fn test_livekit_delegate_delayed_leave_always_returns_invalid_param() {
 /// 上游同样先 `get_user_by_req` 再 raise，顺序必须一致。
 #[tokio::test]
 async fn test_livekit_delegate_delayed_leave_requires_auth() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     for uri in [
         "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
@@ -289,10 +274,7 @@ const ACCESS_DENIED_MESSAGE: &str = "Access to this room is not permitted";
 /// 顺序错位是本项最容易回归的点（上游第一步就是语法校验）。
 #[tokio::test]
 async fn test_livekit_get_token_rejects_malformed_server_name() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     let token = register_and_get_token(&app).await;
     let body = json!({
@@ -321,10 +303,7 @@ async fn test_livekit_get_token_rejects_malformed_server_name() {
 /// Synapse 也是 400。
 #[tokio::test]
 async fn test_livekit_get_token_missing_fields_returns_bad_json_400() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
     let token = register_and_get_token(&app).await;
 
     for uri in [
@@ -343,10 +322,7 @@ async fn test_livekit_get_token_missing_fields_returns_bad_json_400() {
 /// 的占位实现），并且 403 用的是不透露哪一侧失败的通用文案。
 #[tokio::test]
 async fn test_livekit_get_token_remote_requires_room_membership() {
-    let Some((app, _pool)) = setup_test_app_with_voip(false).await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool) = setup_test_app_with_voip(false).await;
 
     let token = register_and_get_token(&app).await;
     let body = json!({

@@ -59,9 +59,7 @@ async fn register(app: &axum::Router, username: &str) -> String {
 /// （超出范围会让下游按比例采样算错）。
 #[tokio::test]
 async fn telemetry_status_reports_service_identity() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) = call(&app, get("/_synapse/admin/v1/telemetry/status", &admin_token)).await;
@@ -82,9 +80,7 @@ async fn telemetry_status_reports_service_identity() {
 /// 且 `database` 字段存在（哪怕是空对象）。
 #[tokio::test]
 async fn telemetry_health_reports_checks() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) = call(&app, get("/_synapse/admin/v1/telemetry/health", &admin_token)).await;
@@ -102,9 +98,7 @@ async fn telemetry_health_reports_checks() {
 /// `/alerts` 的空态必须是 `[]` 而不是 `null` —— 客户端按数组解，`null` 会让列表页崩。
 #[tokio::test]
 async fn telemetry_alerts_empty_state_is_an_array() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) = call(&app, get("/_synapse/admin/v1/telemetry/alerts", &admin_token)).await;
@@ -115,9 +109,7 @@ async fn telemetry_alerts_empty_state_is_an_array() {
 /// 非管理员 ⇒ 403（证明管理员门禁真的挂在这一族路由上，而不是只在 handler 里「以为有」）。
 #[tokio::test]
 async fn telemetry_requires_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "telemetry_plain_user").await;
 
     let (status, value) = call(&app, get("/_synapse/admin/v1/telemetry/status", &token)).await;

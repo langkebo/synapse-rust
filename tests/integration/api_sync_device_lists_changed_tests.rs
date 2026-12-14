@@ -110,9 +110,7 @@ fn changed_of(sync_body: &serde_json::Value) -> Vec<String> {
 /// #20487：邀请后加入的用户必须出现在请求者的 `device_lists.changed` 里。
 #[tokio::test]
 async fn sync_device_lists_changed_includes_user_who_joins_after_invite() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (alice_token, alice_id) = register(&app).await;
     let (bob_token, bob_id) = register(&app).await;
     let room_id = create_room(&app, &alice_token, "sync-dl-invite-join").await;
@@ -151,9 +149,7 @@ async fn sync_device_lists_changed_includes_user_who_joins_after_invite() {
 /// 反例护栏：没有任何共享房间的用户不得仅因「设备行落在 since 之后」而被报进 `changed`。
 #[tokio::test]
 async fn sync_device_lists_changed_ignores_users_without_shared_rooms() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (alice_token, _alice_id) = register(&app).await;
     let since =
         sync(&app, &alice_token, None).await["next_batch"].as_str().expect("/sync 必须返回 next_batch").to_string();
@@ -176,8 +172,7 @@ async fn sync_device_lists_changed_ignores_users_without_shared_rooms() {
 
 /// 带联邦签名的测试应用（与 `federation_existence_leak_tests` 同构：
 /// 同机自签，`origin` = 本机 `server_name` = `localhost`）。
-async fn setup_federation_app(
-) -> Option<(axum::Router, std::sync::Arc<sqlx::PgPool>, String, ed25519_dalek::SigningKey)> {
+async fn setup_federation_app() -> (axum::Router, std::sync::Arc<sqlx::PgPool>, String, ed25519_dalek::SigningKey) {
     use base64::engine::general_purpose::STANDARD_NO_PAD;
     use base64::Engine as _;
 
@@ -199,7 +194,7 @@ async fn setup_federation_app(
     let cache =
         std::sync::Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
     let state = synapse_web::routes::state::AppState::new(container, cache);
-    Some((synapse_web::create_router(state), pool, key_id.to_string(), signing_key))
+    (synapse_web::create_router(state), pool, key_id.to_string(), signing_key)
 }
 
 /// 构造 `send_join` 的签名请求（同机自签）。
@@ -255,9 +250,7 @@ fn build_join_event_body(room_id: &str, event_id: &str, sender: &str) -> serde_j
 /// 远程设备密钥，加密房间直接解不开 B 之后的消息。
 #[tokio::test]
 async fn sync_device_lists_changed_includes_remote_user_joining_via_federation() {
-    let Some((app, pool, key_id, signing_key)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, key_id, signing_key) = setup_federation_app().await;
     let (alice_token, _alice_id) = register(&app).await;
     let room_id = create_room(&app, &alice_token, "sync-dl-remote-join").await;
 

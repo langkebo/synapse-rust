@@ -4,9 +4,7 @@ use synapse_rust::common::error::MatrixErrorCode;
 
 #[tokio::test]
 async fn recover_rejects_stale_backup_version() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let storage = KeyBackupStorage::new(&ctx.pool);
     let user_id = "@opt007_stale:localhost";
 

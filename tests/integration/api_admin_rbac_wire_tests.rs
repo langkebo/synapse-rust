@@ -44,9 +44,7 @@ async fn status(
 /// 404 证明 super_admin 确实到了业务层。
 #[tokio::test]
 async fn plain_admin_is_denied_on_a_blacklisted_write_before_the_handler_runs() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (super_token, _) = super::get_super_admin_token(&app).await;
     // `DELETE /rooms/{room_id}` 属于"不可逆且影响全体成员"，第一批已收紧到 super_admin。
@@ -67,9 +65,7 @@ async fn plain_admin_is_denied_on_a_blacklisted_write_before_the_handler_runs() 
 /// 正控：允许面里的读端点在线上真的可用（否则"收紧"可能把整个 admin 面一起堵掉）。
 #[tokio::test]
 async fn plain_admin_can_reach_an_allowed_read() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
 
     assert_eq!(status(&app, "GET", "/_synapse/admin/v1/users", &plain_token, None).await, StatusCode::OK);
@@ -79,9 +75,7 @@ async fn plain_admin_can_reach_an_allowed_read() {
 /// 这条测试把它放到线上验证：审计能读，用户列表读不了，审计也写不了。
 #[tokio::test]
 async fn auditor_role_is_read_only_and_confined_to_audit() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (auditor_token, _) = super::get_admin_token_with_role(&app, "auditor").await;
 
     assert_eq!(
@@ -111,9 +105,7 @@ async fn auditor_role_is_read_only_and_confined_to_audit() {
 /// `media_admin` 同理：媒体能读，用户列表不能。
 #[tokio::test]
 async fn media_admin_role_is_confined_to_media() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (media_token, _) = super::get_admin_token_with_role(&app, "media_admin").await;
 
     assert_eq!(status(&app, "GET", "/_synapse/admin/v1/media", &media_token, None).await, StatusCode::OK);
@@ -123,9 +115,7 @@ async fn media_admin_role_is_confined_to_media() {
 /// `user_admin`：用户能管，媒体不能。
 #[tokio::test]
 async fn user_admin_role_is_confined_to_users() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (user_admin_token, _) = super::get_admin_token_with_role(&app, "user_admin").await;
     assert_eq!(status(&app, "GET", "/_synapse/admin/v1/users", &user_admin_token, None).await, StatusCode::OK);
     // 目标不存在 ⇒ 404 说明穿过了 RBAC；403 就是被 RBAC 拦下。

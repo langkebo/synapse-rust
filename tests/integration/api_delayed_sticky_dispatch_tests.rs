@@ -119,9 +119,7 @@ fn body_with(text: &str) -> Value {
 /// dispatcher, and read the event back through the real API.
 #[tokio::test]
 async fn a_scheduled_sticky_message_is_pinned_when_the_dispatcher_sends_it() {
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
     let room_id = create_public_room(&app, &token).await;
@@ -170,9 +168,7 @@ async fn a_scheduled_sticky_message_is_pinned_when_the_dispatcher_sends_it() {
 /// assertion above is about the hint, not about scheduled events carrying one.
 #[tokio::test]
 async fn a_scheduled_message_without_the_hint_is_not_pinned() {
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
     let room_id = create_public_room(&app, &token).await;
@@ -209,9 +205,7 @@ async fn a_scheduled_message_without_the_hint_is_not_pinned() {
 /// allowed") — the dispatcher would have no meaningful place to put the TTL.
 #[tokio::test]
 async fn a_sticky_state_event_cannot_be_scheduled() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &token).await;
 
@@ -231,9 +225,7 @@ async fn a_sticky_state_event_cannot_be_scheduled() {
 /// parsers.
 #[tokio::test]
 async fn the_send_delay_query_form_also_carries_the_sticky_hint() {
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     let token = super::create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
     let room_id = create_public_room(&app, &token).await;

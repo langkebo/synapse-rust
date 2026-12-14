@@ -91,9 +91,7 @@ async fn retention_policy_count(pool: &sqlx::PgPool, room_id: &str) -> i64 {
 
 #[tokio::test]
 async fn private_dm_installs_privacy_history_and_default_retention() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
 
     let (token_a, _user_a) = register_user(&app, "priv_dm_creator").await;
@@ -131,9 +129,7 @@ async fn private_dm_installs_privacy_history_and_default_retention() {
 
 #[tokio::test]
 async fn non_private_dm_keeps_defaults_and_has_no_retention_policy() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
 
     let (token_a, _user_a) = register_user(&app, "plain_dm_creator").await;
@@ -164,9 +160,7 @@ async fn non_private_dm_keeps_defaults_and_has_no_retention_policy() {
 
 #[tokio::test]
 async fn private_flag_on_existing_dm_does_not_rewrite_retention() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
 
     let (token_a, _user_a) = register_user(&app, "reuse_dm_creator").await;

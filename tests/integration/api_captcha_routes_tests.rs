@@ -84,9 +84,7 @@ const VERIFY: &str = "/_matrix/client/v3/register/captcha/verify";
 /// `send` 的前置条件：未配模板 ⇒ 400 且**文案要点名模板**（不是 500、也不是静默成功）。
 #[tokio::test]
 async fn captcha_send_without_configured_template_reports_error() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, sent) =
         call(&app, post_json(SEND, None, &json!({ "captcha_type": "image", "target": "unit-probe" }))).await;
@@ -102,9 +100,7 @@ async fn captcha_send_without_configured_template_reports_error() {
 /// 未知 `captcha_id` 验码：**绝不能被当作通过**（200 时 `verified` 必须是 false，否则必须带 errcode）。
 #[tokio::test]
 async fn verify_unknown_captcha_id_is_never_verified() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) =
         call(&app, post_json(VERIFY, None, &json!({ "captcha_id": "does-not-exist", "code": "123456" }))).await;
@@ -120,9 +116,7 @@ async fn verify_unknown_captcha_id_is_never_verified() {
 /// 未知 `captcha_id` 查状态 ⇒ 404（不能返回空对象让客户端以为"待验证"）。
 #[tokio::test]
 async fn captcha_status_for_unknown_id_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) = call(&app, get(&format!("{STATUS}?captcha_id=does-not-exist"), None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "未知 captcha_id 必须 404：{value}");
@@ -133,9 +127,7 @@ async fn captcha_status_for_unknown_id_is_not_found() {
 /// 非法 `captcha_type` ⇒ 400（不能让未知类型悄悄建出记录）。
 #[tokio::test]
 async fn captcha_send_with_invalid_type_is_bad_request() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) =
         call(&app, post_json(SEND, None, &json!({ "captcha_type": "carrier-pigeon", "target": "x" }))).await;
@@ -147,9 +139,7 @@ async fn captcha_send_with_invalid_type_is_bad_request() {
 /// 管理员清理端点：普通用户 403，管理员 200 且带 `cleaned_count`。
 #[tokio::test]
 async fn captcha_cleanup_requires_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     const CLEANUP: &str = "/_synapse/admin/v1/captcha/cleanup";
 
     let user_token = register(&app, "captcha_plain_user").await;
@@ -227,9 +217,7 @@ async fn captcha_status(app: &axum::Router, captcha_id: &str) -> Value {
 /// NEW-09 遗留收口：**完整状态机** —— 发码 → 查状态 → 错码 → 对码 → 复用。
 #[tokio::test]
 async fn captcha_full_state_machine() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     seed_image_template(&pool, "image-default-state-machine").await;
 
     // ① 发码
@@ -281,9 +269,7 @@ async fn captcha_full_state_machine() {
 /// 而不是让攻击者无限次猜。
 #[tokio::test]
 async fn captcha_exhausts_after_max_attempts() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let captcha_id = seed_captcha_with_known_code(&pool, "1234", 3).await;
     let wrong = "0000";
 

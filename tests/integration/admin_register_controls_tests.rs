@@ -80,13 +80,10 @@ fn post_register(body: Body) -> Request<Body> {
 /// `enabled = false` 时 nonce 端点必须明确拒绝，而不是发一个"之后也用不了"的 nonce。
 #[tokio::test]
 async fn nonce_is_refused_when_admin_registration_is_disabled() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         config_mut(container).admin_registration.enabled = false;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, get_nonce_request(None)).await;
 
@@ -99,15 +96,12 @@ async fn nonce_is_refused_when_admin_registration_is_disabled() {
 /// 这条是"配了一半"的典型形态 —— 此时最容易被误读成"注册接口坏了"。
 #[tokio::test]
 async fn nonce_is_refused_when_the_shared_secret_is_missing() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         config.admin_registration.shared_secret = String::new();
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, get_nonce_request(None)).await;
 
@@ -121,16 +115,13 @@ async fn nonce_is_refused_when_the_shared_secret_is_missing() {
 /// 只判状态码会把"guard 拦住了"误当成"白名单生效了"。
 #[tokio::test]
 async fn nonce_is_refused_when_the_peer_is_outside_the_ip_whitelist() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         // 回环地址不在这个网段里 ⇒ 只可能是 handler 的白名单判据拒绝的。
         config.admin_registration.ip_whitelist = vec!["10.0.0.0/8".to_string()];
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, get_nonce_request(None)).await;
 
@@ -147,17 +138,14 @@ async fn nonce_is_refused_when_the_peer_is_outside_the_ip_whitelist() {
 /// 把 `allow_external_access` 打开让 guard 放行，才测得到 handler 的转发头判据。
 #[tokio::test]
 async fn nonce_is_refused_when_the_forwarded_client_is_outside_the_ip_whitelist() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         config.admin_registration.ip_whitelist = vec!["127.0.0.1".to_string()];
         // guard 完全放行，于是只剩 handler 的判据在把关。
         config.admin_registration.allow_external_access = true;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app.clone(), get_nonce_request(Some("8.8.8.8"))).await;
 
@@ -174,15 +162,12 @@ async fn nonce_is_refused_when_the_forwarded_client_is_outside_the_ip_whitelist(
 /// `require_captcha = true` 但请求里没带 `captcha_id` ⇒ 400（不是 500，也不是放行）。
 #[tokio::test]
 async fn register_demands_a_captcha_id_when_captcha_is_required() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         config.admin_registration.require_captcha = true;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, post_register(register_body(&json!({})))).await;
 
@@ -194,15 +179,12 @@ async fn register_demands_a_captcha_id_when_captcha_is_required() {
 /// 给了 `captcha_id` 却没给 `captcha_code` ⇒ 400，且错误必须点名缺的是哪一个。
 #[tokio::test]
 async fn register_demands_a_captcha_code_when_the_id_is_present() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         config.admin_registration.require_captcha = true;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, post_register(register_body(&json!({ "captcha_id": "probe-captcha" })))).await;
 
@@ -216,16 +198,13 @@ async fn register_demands_a_captcha_code_when_the_id_is_present() {
 /// 状态码会让运维无法判断该改客户端还是改配置。
 #[tokio::test]
 async fn register_requires_an_approval_token_that_actually_matches() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         let config = config_mut(container);
         config.admin_registration.enabled = true;
         config.admin_registration.require_manual_approval = true;
         config.admin_registration.approval_tokens = vec!["expected-approval-token".to_string()];
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app.clone(), post_register(register_body(&json!({})))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "缺参数应当是 400：{body}");
@@ -245,13 +224,10 @@ async fn register_requires_an_approval_token_that_actually_matches() {
 /// 字段校验失败必须是 400 + `M_INVALID_PARAM`，而不是掉进服务层变成 500。
 #[tokio::test]
 async fn register_rejects_a_too_short_password_before_touching_the_service() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         config_mut(container).admin_registration.enabled = true;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = send(app, post_register(register_body(&json!({ "password": "short" })))).await;
 
@@ -267,13 +243,10 @@ async fn register_rejects_a_too_short_password_before_touching_the_service() {
 /// 再用一个错的 mac 提交。500 会让人以为服务端崩了，实际是客户端算错了签名。
 #[tokio::test]
 async fn a_wrong_hmac_is_a_client_error_not_a_server_error() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         config_mut(container).admin_registration.enabled = true;
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     // 先拿一个真 nonce，确保失败原因是 HMAC 而不是 nonce。
     let (status, nonce_body) = send(app.clone(), get_nonce_request(None)).await;

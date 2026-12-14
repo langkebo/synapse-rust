@@ -688,7 +688,17 @@ pub async fn get_room_version(
     }
 }
 
-/// Get room forward extremities count
+/// 管理端一次取回的 forward extremities 数量上限。
+///
+/// 上游返回全部极点；这里做上限保护，`count` 与 `results` 长度始终一致
+/// （upstream 形状 `{count, results}` 的不变式）。
+const FORWARD_EXTREMITIES_LIMIT: i64 = 100;
+
+/// Get the room's forward extremities (DAG leaves).
+///
+/// 上游形状是 `{count, results: [event_id…]}`；此前返回
+/// `{room_id, forward_extremities: <整数>}`，调用方拿不到极点列表，无法做
+/// DAG 排障（只知道"有 3 个"，不知道是哪三个）。
 #[axum::debug_handler]
 pub async fn get_room_forward_extremities(
     _admin: AdminUser,
@@ -697,11 +707,16 @@ pub async fn get_room_forward_extremities(
 ) -> Result<Json<Value>, ApiError> {
     require_room_exists_admin(&ctx, &room_id).await?;
 
-    let count = ctx.room_service.messaging().get_forward_extremities_count(&room_id).await.map_err(ApiError::from)?;
+    let results = ctx
+        .room_service
+        .messaging()
+        .get_forward_extremities(&room_id, FORWARD_EXTREMITIES_LIMIT)
+        .await
+        .map_err(ApiError::from)?;
 
     Ok(Json(json!({
-        "room_id": room_id,
-        "forward_extremities": count
+        "count": results.len(),
+        "results": results
     })))
 }
 

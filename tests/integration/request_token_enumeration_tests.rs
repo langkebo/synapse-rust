@@ -86,8 +86,8 @@ async fn register_user_and_get_id(app: &axum::Router) -> String {
 /// anti-enumeration knob set explicitly.
 async fn setup(
     inhibit: bool,
-) -> Option<(axum::Router, Arc<synapse_services::account_identity_service::AccountIdentityService>)> {
-    let pool = super::get_test_pool().await?;
+) -> (axum::Router, Arc<synapse_services::account_identity_service::AccountIdentityService>) {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     // Keep the rate limiter out of the way: this test is about response
     // contents, not about 429s.
@@ -97,7 +97,7 @@ async fn setup(
     let identity = container.account.account_identity_service.clone();
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some((synapse_web::create_router(state), identity))
+    (synapse_web::create_router(state), identity)
 }
 
 /// Bind `email` as a verified threepid of a freshly registered user, and return
@@ -124,7 +124,7 @@ async fn seed_registered_email(
 /// flows answer identically whether or not the address is registered.
 #[tokio::test]
 async fn inhibiting_hides_the_registration_state_on_every_request_token_flow() {
-    let Some((app, identity)) = setup(true).await else { return };
+    let (app, identity) = setup(true).await;
     let (registered, unknown) = seed_registered_email(&app, &identity).await;
 
     for uri in [PASSWORD_RESET, REGISTER] {
@@ -164,7 +164,7 @@ async fn inhibiting_hides_the_registration_state_on_every_request_token_flow() {
 /// proves the flag is actually wired rather than decorative.
 #[tokio::test]
 async fn turning_the_knob_off_restores_the_honest_spec_errors() {
-    let Some((app, identity)) = setup(false).await else { return };
+    let (app, identity) = setup(false).await;
     let (registered, unknown) = seed_registered_email(&app, &identity).await;
 
     // Registration: an already-taken address is a 400 `M_THREEPID_IN_USE`

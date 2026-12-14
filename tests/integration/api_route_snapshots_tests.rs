@@ -29,7 +29,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -56,9 +56,7 @@ async fn send_request(app: axum::Router, method: &str, uri: &str, body: Option<V
 
 #[tokio::test]
 async fn snapshot_login_flows_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, mut body) = send_request(app, "GET", "/_matrix/client/v3/login", None).await;
     assert_eq!(status, StatusCode::OK);
     // SSO identity_providers array may vary by feature flags; strip it before
@@ -81,9 +79,7 @@ async fn snapshot_login_flows_v3() {
 
 #[tokio::test]
 async fn snapshot_register_flows_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, body) = send_request(app, "GET", "/_matrix/client/v3/register", None).await;
     assert_eq!(status, StatusCode::OK);
     insta::assert_json_snapshot!("register_flows_v3", body);
@@ -91,9 +87,7 @@ async fn snapshot_register_flows_v3() {
 
 #[tokio::test]
 async fn snapshot_register_uia_401_challenge() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     // POST with empty body triggers UIA challenge: 401 with flows + session (uuid).
     let (status, body) = send_request(app, "POST", "/_matrix/client/v3/register", Some(b"{}".to_vec())).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -109,9 +103,7 @@ async fn snapshot_register_uia_401_challenge() {
 
 #[tokio::test]
 async fn snapshot_sync_unauthorized_without_token() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, body) = send_request(app, "GET", "/_matrix/client/v3/sync?timeout=0", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     insta::assert_json_snapshot!("sync_unauthorized_without_token", body);
@@ -123,9 +115,7 @@ async fn snapshot_sync_unauthorized_without_token() {
 
 #[tokio::test]
 async fn snapshot_join_unauthorized_without_token() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, body) =
         send_request(app, "POST", "/_matrix/client/v3/rooms/!nonexistent:localhost/join", Some(b"{}".to_vec())).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -139,9 +129,7 @@ async fn snapshot_join_unauthorized_without_token() {
 
 #[tokio::test]
 async fn snapshot_extended_profile_unauthorized_without_token() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, body) =
         send_request(app, "GET", "/_matrix/client/unstable/uk.tcpip.msc4133/profile/@nobody:localhost", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -154,9 +142,7 @@ async fn snapshot_extended_profile_unauthorized_without_token() {
 
 #[tokio::test]
 async fn snapshot_versions_endpoint() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, body) = send_request(app, "GET", "/_matrix/client/versions", None).await;
     assert_eq!(status, StatusCode::OK);
     insta::assert_json_snapshot!("versions_endpoint", body);
@@ -164,9 +150,7 @@ async fn snapshot_versions_endpoint() {
 
 #[tokio::test]
 async fn snapshot_capabilities_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (status, mut body) = send_request(app, "GET", "/_matrix/client/v3/capabilities", None).await;
     assert_eq!(status, StatusCode::OK);
     // unstable_features flags are feature-gated; replace their values with a
@@ -189,9 +173,7 @@ async fn snapshot_capabilities_v3() {
 
 #[tokio::test]
 async fn snapshot_login_invalid_credentials_error_shape() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let login_body = json!({
         "type": "m.login.password",
@@ -220,9 +202,7 @@ async fn snapshot_login_invalid_credentials_error_shape() {
 
 #[tokio::test]
 async fn snapshot_login_success_redacted_response_shape() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // Register a user to get valid credentials for login.
     let username = format!("snapshot_login_{}", rand::random::<u32>());
@@ -292,9 +272,7 @@ async fn snapshot_login_success_redacted_response_shape() {
 
 #[tokio::test]
 async fn snapshot_sync_authenticated_initial_response_shape() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // Register a user.
     let username = format!("snapshot_sync_{}", rand::random::<u32>());

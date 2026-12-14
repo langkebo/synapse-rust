@@ -33,7 +33,8 @@ impl AdminMediaStoreApi for InMemoryAdminMediaStore {
         };
 
         results.truncate(limit as usize);
-        Ok(AdminMediaPage { media: results, next_batch })
+        let total = media.len() as i64;
+        Ok(AdminMediaPage { media: results, next_batch, total })
     }
 
     async fn get_media_info(&self, media_id: &str) -> Result<Option<AdminMediaInfo>, ApiError> {
@@ -57,6 +58,7 @@ impl AdminMediaStoreApi for InMemoryAdminMediaStore {
         cursor: Option<MediaCursor>,
     ) -> Result<AdminMediaPage, ApiError> {
         let media = self.media.read().await;
+        let total = media.values().filter(|m| m.uploader_user_id.as_deref() == Some(user_id)).count() as i64;
         let mut results: Vec<AdminMediaInfo> =
             media.values().filter(|m| m.uploader_user_id.as_deref() == Some(user_id)).cloned().collect();
         results.sort_by(|a, b| b.created_ts.cmp(&a.created_ts).then_with(|| b.media_id.cmp(&a.media_id)));
@@ -74,7 +76,7 @@ impl AdminMediaStoreApi for InMemoryAdminMediaStore {
         };
 
         results.truncate(limit as usize);
-        Ok(AdminMediaPage { media: results, next_batch })
+        Ok(AdminMediaPage { media: results, next_batch, total })
     }
 
     async fn delete_user_media(&self, user_id: &str) -> Result<u64, ApiError> {
@@ -110,7 +112,8 @@ impl AdminMediaStoreApi for InMemoryAdminMediaStore {
         };
 
         results.truncate(limit as usize);
-        Ok(AdminMediaPage { media: results, next_batch })
+        let total = media.len() as i64;
+        Ok(AdminMediaPage { media: results, next_batch, total })
     }
 
     async fn delete_room_media(&self, _room_id: &str, media_id: &str) -> Result<bool, ApiError> {

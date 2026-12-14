@@ -77,9 +77,7 @@ fn http_pusher(pushkey: &str) -> Value {
 /// 新用户的 pusher 列表是空数组 —— 这也把「字段名是 `pushers`」钉住（客户端按这个名字解）。
 #[tokio::test]
 async fn new_user_has_empty_pusher_list() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "pusher_empty").await;
 
     let (status, value) = call(&app, get("/_matrix/client/v3/pushers", Some(&token))).await;
@@ -91,9 +89,7 @@ async fn new_user_has_empty_pusher_list() {
 /// 创建 → 读回 → 删除，这条是「改坏 handler 就会红」的主干。
 #[tokio::test]
 async fn set_pusher_is_listed_then_removed_by_null_kind() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "pusher_crud").await;
 
     let (status, created) =
@@ -127,9 +123,7 @@ async fn set_pusher_is_listed_then_removed_by_null_kind() {
 /// `kind` 非 null 时缺 `app_display_name` ⇒ 400 `M_BAD_JSON`（不是 axum 的 422）。
 #[tokio::test]
 async fn set_pusher_missing_required_field_is_bad_json() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "pusher_bad").await;
 
     let mut body = http_pusher("apns-key-2");
@@ -146,9 +140,7 @@ async fn set_pusher_missing_required_field_is_bad_json() {
 /// 未认证访问 `GET /pushers` ⇒ 401（不能返回空列表假装成功）。
 #[tokio::test]
 async fn pushers_require_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) = call(&app, get("/_matrix/client/v3/pushers", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "未认证必须是 401：{value}");
@@ -226,9 +218,7 @@ async fn inbox(app: &axum::Router, token: &str) -> Vec<Value> {
 /// P0：本地发送走事务写入，提交后仍必须给收件人写出一条 inbox 行。
 #[tokio::test]
 async fn local_message_reaches_the_recipients_notification_inbox() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (alice, _) = register_with_id(&app, "inbox_sender").await;
     let (bob, bob_id) = register_with_id(&app, "inbox_recipient").await;
 
@@ -251,9 +241,7 @@ async fn local_message_reaches_the_recipients_notification_inbox() {
 /// 且只压掉被静音的那个人。
 #[tokio::test]
 async fn room_mute_rule_suppresses_only_the_muted_member() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (alice, _) = register_with_id(&app, "mute_sender").await;
     let (bob, bob_id) = register_with_id(&app, "mute_member").await;
     let (carol, carol_id) = register_with_id(&app, "mute_control").await;

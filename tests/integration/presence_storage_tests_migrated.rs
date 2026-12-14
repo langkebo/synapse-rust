@@ -39,7 +39,7 @@ const BASELINE_SQL: &str = include_str!("../../migrations/00000000_unified_schem
 /// 原实现用 `prepare_empty_isolated_test_pool()` + 自建 users/presence/
 /// presence_subscriptions/typing 四张表。迁到模板后这四张表（连同
 /// `presence.user_id → users` 等真实外键）由 baseline 提供，自建 DDL 全部删除。
-async fn setup_test_database() -> Option<(IsolatedTestPool, Arc<sqlx::PgPool>, PresenceStorage)> {
+async fn setup_test_database() -> (IsolatedTestPool, Arc<sqlx::PgPool>, PresenceStorage) {
     let isolated = match IsolatedTestPool::new(BASELINE_SQL).await {
         Ok(isolated) => isolated,
         // fail-closed：原先这里是 `eprintln!("Skipping …")` + `return None`，调用点
@@ -53,15 +53,12 @@ async fn setup_test_database() -> Option<(IsolatedTestPool, Arc<sqlx::PgPool>, P
     let pool = isolated.pool();
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let storage = PresenceStorage::new(pool.clone(), cache);
-    Some((isolated, pool, storage))
+    (isolated, pool, storage)
 }
 
 #[tokio::test]
 async fn test_set_and_get_presence() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@presence_user_{suffix}:localhost");
@@ -78,10 +75,7 @@ async fn test_set_and_get_presence() {
 
 #[tokio::test]
 async fn test_get_presence_nonexistent() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let result = storage.get_presence("@nonexistent:localhost").await.unwrap();
     assert!(result.is_none());
@@ -89,10 +83,7 @@ async fn test_get_presence_nonexistent() {
 
 #[tokio::test]
 async fn test_set_presence_without_status_msg() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@presence_user_{suffix}:localhost");
@@ -109,10 +100,7 @@ async fn test_set_presence_without_status_msg() {
 
 #[tokio::test]
 async fn test_presence_upsert_updates_existing() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@presence_user_{suffix}:localhost");
@@ -131,10 +119,7 @@ async fn test_presence_upsert_updates_existing() {
 
 #[tokio::test]
 async fn test_get_presence_with_meta() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@presence_user_{suffix}:localhost");
@@ -153,10 +138,7 @@ async fn test_get_presence_with_meta() {
 
 #[tokio::test]
 async fn test_get_presence_with_meta_nonexistent() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let result = storage.get_presence_with_meta("@nonexistent:localhost").await.unwrap();
     assert!(result.is_none());
@@ -164,10 +146,7 @@ async fn test_get_presence_with_meta_nonexistent() {
 
 #[tokio::test]
 async fn test_get_presences_batch() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user1 = format!("@presence_user_{suffix}_1:localhost");
@@ -196,10 +175,7 @@ async fn test_get_presences_batch() {
 
 #[tokio::test]
 async fn test_get_presences_empty_input() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let result = storage.get_presences(&[]).await.unwrap();
     assert!(result.is_empty());
@@ -207,10 +183,7 @@ async fn test_get_presences_empty_input() {
 
 #[tokio::test]
 async fn test_add_and_get_subscriptions() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let subscriber = format!("@sub_{suffix}:localhost");
@@ -232,10 +205,7 @@ async fn test_add_and_get_subscriptions() {
 
 #[tokio::test]
 async fn test_add_subscription_idempotent() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let subscriber = format!("@sub_{suffix}:localhost");
@@ -253,10 +223,7 @@ async fn test_add_subscription_idempotent() {
 
 #[tokio::test]
 async fn test_remove_subscription() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let subscriber = format!("@sub_{suffix}:localhost");
@@ -280,10 +247,7 @@ async fn test_remove_subscription() {
 
 #[tokio::test]
 async fn test_get_subscribers() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let sub1 = format!("@sub_{suffix}_1:localhost");
@@ -305,10 +269,7 @@ async fn test_get_subscribers() {
 
 #[tokio::test]
 async fn test_get_subscriptions_empty() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let subs = storage.get_subscriptions("@nobody:localhost").await.unwrap();
     assert!(subs.is_empty());
@@ -316,10 +277,7 @@ async fn test_get_subscriptions_empty() {
 
 #[tokio::test]
 async fn test_get_subscribers_empty() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let subscribers = storage.get_subscribers("@nobody:localhost").await.unwrap();
     assert!(subscribers.is_empty());
@@ -327,10 +285,7 @@ async fn test_get_subscribers_empty() {
 
 #[tokio::test]
 async fn test_set_typing_start_and_stop() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@typing_user_{suffix}:localhost");
@@ -362,10 +317,7 @@ async fn test_set_typing_start_and_stop() {
 
 #[tokio::test]
 async fn test_set_typing_upsert() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user_id = format!("@typing_user_{suffix}:localhost");
@@ -388,10 +340,7 @@ async fn test_set_typing_upsert() {
 
 #[tokio::test]
 async fn test_get_presence_batch() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user1 = format!("@batch_user_{suffix}_1:localhost");
@@ -418,10 +367,7 @@ async fn test_get_presence_batch() {
 
 #[tokio::test]
 async fn test_get_presence_batch_empty_input() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let result = storage.get_presence_batch(&[]).await.unwrap();
     assert!(result.is_empty());
@@ -429,10 +375,7 @@ async fn test_get_presence_batch_empty_input() {
 
 #[tokio::test]
 async fn test_get_presence_snapshots() {
-    let (_isolated, pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, pool, storage) = setup_test_database().await;
 
     let suffix = unique_id();
     let user1 = format!("@snap_user_{suffix}_1:localhost");
@@ -462,10 +405,7 @@ async fn test_get_presence_snapshots() {
 
 #[tokio::test]
 async fn test_get_presence_snapshots_empty_input() {
-    let (_isolated, _pool, storage) = match setup_test_database().await {
-        Some(tuple) => tuple,
-        None => return,
-    };
+    let (_isolated, _pool, storage) = setup_test_database().await;
 
     let result = storage.get_presence_snapshots(&[]).await.unwrap();
     assert!(result.is_empty());

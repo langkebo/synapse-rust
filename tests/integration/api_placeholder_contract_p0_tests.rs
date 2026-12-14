@@ -71,7 +71,7 @@ async fn join_room(app: &axum::Router, token: &str, room_id: &str) {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
-async fn setup_test_app_with_services() -> Option<(axum::Router, synapse_services::ServiceContainer)> {
+async fn setup_test_app_with_services() -> (axum::Router, synapse_services::ServiceContainer) {
     use synapse_rust::cache::{CacheConfig, CacheManager};
     use synapse_services::ServiceContainer;
     use synapse_web::routes::state::AppState;
@@ -81,7 +81,7 @@ async fn setup_test_app_with_services() -> Option<(axum::Router, synapse_service
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container.clone(), cache);
 
-    Some((synapse_web::create_router(state), container))
+    (synapse_web::create_router(state), container)
 }
 
 async fn send_message(app: &axum::Router, token: &str, room_id: &str, txn_id: &str) -> String {
@@ -214,9 +214,7 @@ async fn login_user_with_password(app: &axum::Router, user: &str, password: &str
 
 #[tokio::test]
 async fn test_push_rules_scope_contract_rejects_non_global_scope() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("push_scope_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -239,9 +237,7 @@ async fn test_push_rules_scope_contract_rejects_non_global_scope() {
 
 #[tokio::test]
 async fn test_directory_room_alias_contract_returns_not_found_for_missing_alias() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("alias_lookup_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -269,9 +265,7 @@ async fn test_directory_room_alias_contract_returns_not_found_for_missing_alias(
 
 #[tokio::test]
 async fn test_account_data_contract_returns_not_found_for_missing_custom_type() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("account_missing_{}", rand::random::<u32>());
     let (token, user_id) = register_user(&app, &username).await;
@@ -298,9 +292,7 @@ async fn test_account_data_contract_returns_not_found_for_missing_custom_type() 
 
 #[tokio::test]
 async fn test_room_key_distribution_contract_rejects_client_access_without_session() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("key_dist_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -328,9 +320,7 @@ async fn test_room_key_distribution_contract_rejects_client_access_without_sessi
 
 #[tokio::test]
 async fn test_room_key_distribution_contract_rejects_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_username = format!("key_dist_owner_{}", rand::random::<u32>());
     let attacker_username = format!("key_dist_attacker_{}", rand::random::<u32>());
@@ -374,9 +364,7 @@ async fn test_room_key_distribution_contract_rejects_non_members() {
 
 #[tokio::test]
 async fn test_room_key_distribution_contract_rejects_members_even_with_session() {
-    let Some((app, services)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, services) = setup_test_app_with_services().await;
 
     let owner_username = format!("key_dist_member_owner_{}", rand::random::<u32>());
     let member_username = format!("key_dist_member_joined_{}", rand::random::<u32>());
@@ -412,9 +400,7 @@ async fn test_room_key_distribution_contract_rejects_members_even_with_session()
 
 #[tokio::test]
 async fn test_change_password_uia_rejects_dummy_auth() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("change_password_dummy_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -442,9 +428,7 @@ async fn test_change_password_uia_rejects_dummy_auth() {
 
 #[tokio::test]
 async fn test_add_threepid_requires_uia() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("add_threepid_uia_{}", rand::random::<u32>());
     let (token, user_id) = register_user(&app, &username).await;
@@ -508,9 +492,7 @@ async fn test_add_threepid_requires_uia() {
 async fn test_password_reset_email_flow_consumes_sid_after_success() {
     use synapse_storage::CreateThreepidRequest;
 
-    let Some((app, services)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, services) = setup_test_app_with_services().await;
 
     let username = format!("password_reset_flow_{}", rand::random::<u32>());
     let email = format!("{}@example.com", username);
@@ -710,9 +692,7 @@ async fn test_password_reset_email_flow_consumes_sid_after_success() {
 
 #[tokio::test]
 async fn test_key_rotation_management_contract_rejects_client_access() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("key_rotation_user_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -778,9 +758,7 @@ async fn test_key_rotation_management_contract_rejects_client_access() {
 
 #[tokio::test]
 async fn test_admin_server_placeholder_contract_returns_not_implemented_for_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
@@ -805,9 +783,7 @@ async fn test_admin_server_placeholder_contract_returns_not_implemented_for_admi
 
 #[tokio::test]
 async fn test_admin_experimental_features_returns_feature_map() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
@@ -829,9 +805,7 @@ async fn test_admin_experimental_features_returns_feature_map() {
 
 #[tokio::test]
 async fn test_thirdparty_contract_rejects_builtin_irc_placeholders() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("thirdparty_contract_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -893,9 +867,7 @@ async fn test_thirdparty_contract_rejects_builtin_irc_placeholders() {
 
 #[tokio::test]
 async fn test_report_room_contract_returns_success_payload() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("report_room_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -931,9 +903,7 @@ async fn test_report_room_contract_returns_success_payload() {
 #[tokio::test]
 async fn test_sync_events_contract_surfaces_service_errors() {
     let username = format!("sync_events_{}", rand::random::<u32>());
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (token, _) = register_user(&app, &username).await;
 
     let json = assert_matrix_error_with_body(
@@ -954,9 +924,7 @@ async fn test_sync_events_contract_surfaces_service_errors() {
 
 #[tokio::test]
 async fn test_room_event_keys_contract_rejects_invalid_event_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("event_keys_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -979,9 +947,7 @@ async fn test_room_event_keys_contract_rejects_invalid_event_id() {
 
 #[tokio::test]
 async fn test_room_thread_contract_rejects_invalid_event_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("thread_invalid_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1004,9 +970,7 @@ async fn test_room_thread_contract_rejects_invalid_event_id() {
 
 #[tokio::test]
 async fn test_room_thread_contract_returns_replies_when_thread_exists() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("thread_real_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1037,9 +1001,7 @@ async fn test_room_thread_contract_returns_replies_when_thread_exists() {
 
 #[tokio::test]
 async fn test_room_initial_sync_contract_returns_state_members_and_messages() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("initial_sync_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1076,9 +1038,7 @@ async fn test_room_initial_sync_contract_returns_state_members_and_messages() {
 
 #[tokio::test]
 async fn test_removed_private_room_placeholder_routes_return_404() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("room_placeholder_removed_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1135,9 +1095,7 @@ async fn test_removed_private_room_placeholder_routes_return_404() {
 
 #[tokio::test]
 async fn test_receipt_contract_rejects_invalid_event_id_and_receipt_type() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("receipt_contract_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1195,9 +1153,7 @@ fn url_encode_user_id(user_id: &str) -> String {
 
 #[tokio::test]
 async fn test_msc4260_report_user_returns_200_when_target_exists() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_reporter_{}", rand::random::<u32>());
     let target_name = format!("msc4260_target_{}", rand::random::<u32>());
@@ -1230,9 +1186,7 @@ async fn test_msc4260_report_user_returns_200_when_target_exists() {
 
 #[tokio::test]
 async fn test_msc4260_report_user_returns_404_when_target_missing() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_404_{}", rand::random::<u32>());
     let (reporter_token, _) = register_user(&app, &reporter_name).await;
@@ -1257,9 +1211,7 @@ async fn test_msc4260_report_user_returns_404_when_target_missing() {
 
 #[tokio::test]
 async fn test_msc4260_report_user_requires_reason_field() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_noreason_{}", rand::random::<u32>());
     let target_name = format!("msc4260_target_noreason_{}", rand::random::<u32>());
@@ -1285,9 +1237,7 @@ async fn test_msc4260_report_user_requires_reason_field() {
 
 #[tokio::test]
 async fn test_msc4260_report_user_accepts_empty_reason_string() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_empty_{}", rand::random::<u32>());
     let target_name = format!("msc4260_target_empty_{}", rand::random::<u32>());
@@ -1320,9 +1270,7 @@ async fn test_msc4260_report_user_accepts_empty_reason_string() {
 
 #[tokio::test]
 async fn test_msc4260_report_user_allows_self_report() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_self_{}", rand::random::<u32>());
     let (reporter_token, reporter_user_id) = register_user(&app, &reporter_name).await;
@@ -1351,9 +1299,7 @@ async fn test_msc4260_report_user_allows_self_report() {
 
 #[tokio::test]
 async fn test_msc4260_report_user_rejects_invalid_user_id_format() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let reporter_name = format!("msc4260_badid_{}", rand::random::<u32>());
     let (reporter_token, _) = register_user(&app, &reporter_name).await;
@@ -1391,9 +1337,7 @@ const MSC4140_ENDPOINT: &str = "/_matrix/client/unstable/org.matrix.msc4140/dela
 
 #[tokio::test]
 async fn test_msc4140_manage_requires_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     // No Authorization header → 401 M_MISSING_TOKEN (or similar auth error).
     let response = ServiceExt::<Request<Body>>::oneshot(
@@ -1413,9 +1357,7 @@ async fn test_msc4140_manage_requires_authentication() {
 
 #[tokio::test]
 async fn test_msc4140_manage_returns_404_for_nonexistent_delay_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("msc4140_404_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1437,9 +1379,7 @@ async fn test_msc4140_manage_returns_404_for_nonexistent_delay_id() {
 
 #[tokio::test]
 async fn test_msc4140_manage_rejects_invalid_action() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("msc4140_badaction_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1461,9 +1401,7 @@ async fn test_msc4140_manage_rejects_invalid_action() {
 
 #[tokio::test]
 async fn test_msc4140_manage_rejects_missing_action_field() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("msc4140_noaction_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
@@ -1487,9 +1425,7 @@ async fn test_msc4140_manage_rejects_missing_action_field() {
 
 #[tokio::test]
 async fn test_msc4140_cancel_succeeds_for_owner() {
-    let Some((app, container)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, container) = setup_test_app_with_services().await;
 
     let username = format!("msc4140_cancel_{}", rand::random::<u32>());
     let (token, user_id) = register_user(&app, &username).await;
@@ -1533,9 +1469,7 @@ async fn test_msc4140_cancel_succeeds_for_owner() {
 
 #[tokio::test]
 async fn test_msc4140_restart_succeeds_for_owner() {
-    let Some((app, container)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, container) = setup_test_app_with_services().await;
 
     let username = format!("msc4140_restart_{}", rand::random::<u32>());
     let (token, user_id) = register_user(&app, &username).await;
@@ -1581,9 +1515,7 @@ async fn test_msc4140_restart_succeeds_for_owner() {
 
 #[tokio::test]
 async fn test_msc4140_non_owner_returns_404() {
-    let Some((app, container)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, container) = setup_test_app_with_services().await;
 
     // Owner creates a delayed event.
     let owner_name = format!("msc4140_owner_{}", rand::random::<u32>());
@@ -1628,9 +1560,7 @@ async fn test_msc4140_non_owner_returns_404() {
 /// 负向：未共享的用户读到 `None` —— 存档不提供跨用户探测。
 #[tokio::test]
 async fn test_shared_megolm_session_key_readable_only_by_recipient() {
-    let Some((app, services)) = setup_test_app_with_services().await else {
-        return;
-    };
+    let (app, services) = setup_test_app_with_services().await;
 
     let owner_username = format!("key_archive_owner_{}", rand::random::<u32>());
     let recipient_username = format!("key_archive_recipient_{}", rand::random::<u32>());

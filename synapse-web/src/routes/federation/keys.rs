@@ -13,11 +13,11 @@ use synapse_common::*;
 
 /// See [`server_key`].
 pub(super) async fn server_key(State(ctx): State<FederationContext>) -> Result<Json<Value>, ApiError> {
-    if ctx.config.federation.signing_key.is_none() {
-        ctx.key_rotation_manager
-            .load_or_create_key()
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to initialize federation signing key", e))?;
+    // 尚无当前密钥时初始化；失败也继续——下面仍可用配置里的密钥响应（密钥管理器在接线时已拿到 `federation.signing_key`）。
+    if ctx.key_rotation_manager.get_current_key().await.ok().flatten().is_none() {
+        if let Err(error) = ctx.key_rotation_manager.load_or_create_key().await {
+            ::tracing::warn!(%error, "Failed to initialize the federation signing key");
+        }
     }
 
     Ok(Json(resolve_server_keys(&ctx).await?))

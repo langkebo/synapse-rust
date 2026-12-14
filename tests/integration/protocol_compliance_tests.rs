@@ -10,7 +10,7 @@ use synapse_storage::PresenceStorage;
 use synapse_storage::{CreateEventParams, EventStorage, RoomStorage};
 use tokio::runtime::Runtime;
 
-async fn setup_test_database() -> Option<Pool<Postgres>> {
+async fn setup_test_database() -> Pool<Postgres> {
     let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
         Ok(pool) => pool,
         // fail-closed：与下面那段"Setup must not swallow failures"的注释同一原则 —— 原先
@@ -48,7 +48,7 @@ async fn setup_test_database() -> Option<Pool<Postgres>> {
         .await
         .expect("reset users in the isolated schema");
 
-    Some((*pool).clone())
+    (*pool).clone()
 }
 
 async fn create_test_user(pool: &Pool<Postgres>, user_id: &str) {
@@ -95,10 +95,7 @@ async fn create_test_room(pool: &Pool<Postgres>, room_id: &str) {
 fn test_typing_set_and_clear() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let pool = match setup_test_database().await {
-            Some(p) => p,
-            None => return,
-        };
+        let pool = setup_test_database().await;
         let arc_pool = Arc::new(pool.clone());
         let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
         let presence = PresenceStorage::new(arc_pool.clone(), cache.clone());
@@ -133,10 +130,7 @@ fn test_typing_set_and_clear() {
 fn test_read_marker_update() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let pool = match setup_test_database().await {
-            Some(p) => p,
-            None => return,
-        };
+        let pool = setup_test_database().await;
         let arc_pool = Arc::new(pool.clone());
         let room_storage = RoomStorage::new(&arc_pool);
 
@@ -161,7 +155,7 @@ fn test_read_marker_update() {
 fn test_receipt_insert() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-            let pool = match setup_test_database().await { Some(p) => p, None => return };
+            let pool = setup_test_database().await;
             let arc_pool = Arc::new(pool.clone());
             let room_storage = RoomStorage::new(&arc_pool);
             let event_storage = EventStorage::new(&arc_pool, "localhost".to_string());

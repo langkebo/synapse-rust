@@ -90,6 +90,9 @@ POST /_synapse/admin/v1/invite/allowlist/{user_id}
 POST /_synapse/admin/v1/invite/blocklist
 POST /_synapse/admin/v1/invite/blocklist/{user_id}
 
+# --- join（强制入房，与 rooms 同属房间治理）---
+POST /_synapse/admin/v1/join/{room_id_or_alias}
+
 # --- media ---
 DELETE /_synapse/admin/v1/media/{media_id}
 DELETE /_synapse/admin/v1/media/{server_name}/{media_id}

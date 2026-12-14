@@ -284,6 +284,16 @@ impl MessagingService {
         self.event_reader.get_forward_extremities_count(room_id).await.map_err(RoomMessagingError::Database)
     }
 
+    /// The room's forward extremities as **event IDs** (DAG leaves), newest first.
+    ///
+    /// 管理端 DAG 排障要的是事件列表而不是计数：上游
+    /// `GET /_synapse/admin/v1/rooms/{room_id}/forward_extremities` 返回
+    /// `{count, results: [event_id…]}`，只给个整数既定位不到分叉点，也无法
+    /// 判断某个 extremity 是否被正确引用。
+    pub async fn get_forward_extremities(&self, room_id: &str, limit: i64) -> Result<Vec<String>, RoomMessagingError> {
+        self.event_reader.get_forward_extremities_in_room(room_id, limit).await.map_err(RoomMessagingError::Database)
+    }
+
     /// See [`count_events_by_status`].
     pub async fn count_events_by_status(&self, room_id: &str, status: &str) -> i64 {
         self.event_reader.count_room_events_by_status(room_id, status).await.unwrap_or(0)

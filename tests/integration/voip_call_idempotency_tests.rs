@@ -107,9 +107,7 @@ fn invite_body(call_id: &str, invitee: &str) -> Value {
 /// 同一 txn 重发 invite：200 + 同一个 event_id + 只落一条事件。
 #[tokio::test]
 async fn voip_call_invite_replay_returns_first_event_id() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_room(&app, &alice, "voip-invite-replay").await;
@@ -131,9 +129,7 @@ async fn voip_call_invite_replay_returns_first_event_id() {
 /// 候选重放（同 txn，甚至换 txn 重发同一批）：候选人列表不翻倍。
 #[tokio::test]
 async fn voip_call_candidates_replay_does_not_duplicate() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_room(&app, &alice, "voip-candidates-replay").await;
@@ -178,9 +174,7 @@ async fn voip_call_candidates_replay_does_not_duplicate() {
 /// 同一 txn 重发 answer：200 + 同一个 event_id + 只落一条事件，最终状态 connected。
 #[tokio::test]
 async fn voip_call_answer_replay_returns_first_event_id() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_room(&app, &alice, "voip-answer-replay").await;
@@ -222,9 +216,7 @@ async fn voip_call_answer_replay_returns_first_event_id() {
 /// 挂断可重放：第二次仍是 200，终态保持 ended。
 #[tokio::test]
 async fn voip_call_hangup_replay_is_noop() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_room(&app, &alice, "voip-hangup-replay").await;

@@ -89,9 +89,7 @@ async fn send_to_device(app: &axum::Router, from: &User, to: &User, seq: u64) ->
 
 #[tokio::test]
 async fn to_device_to_a_user_without_shared_rooms_is_rate_limited() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "td_rl_a").await;
     let bob = register(&app, "td_rl_b").await;
@@ -113,9 +111,7 @@ async fn to_device_to_a_user_without_shared_rooms_is_rate_limited() {
 
 #[tokio::test]
 async fn to_device_within_a_shared_room_keeps_a_higher_budget() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "td_room_a").await;
     let bob = register(&app, "td_room_b").await;

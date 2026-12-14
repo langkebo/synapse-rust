@@ -79,9 +79,7 @@ fn incoming_has_user(incoming: &Value, user_id: &str) -> bool {
 /// 主干：请求 → 收到 → 接受 → 双向成为好友。
 #[tokio::test]
 async fn friend_request_flow_creates_friendship() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (alice_token, alice_id) = register(&app, "friend_alice").await;
     let (bob_token, bob_id) = register(&app, "friend_bob").await;
 
@@ -130,9 +128,7 @@ async fn friend_request_flow_creates_friendship() {
 /// 给自己发请求 ⇒ 400（否则会自建 DM 房间）。
 #[tokio::test]
 async fn friend_request_to_self_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (token, user_id) = register(&app, "friend_self").await;
 
     let (status, value) =
@@ -144,9 +140,7 @@ async fn friend_request_to_self_is_rejected() {
 /// 非法 user_id ⇒ 400（`validate_user_id` 拦在服务层之前）。
 #[tokio::test]
 async fn friend_request_with_invalid_user_id_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (token, _) = register(&app, "friend_badid").await;
 
     let (status, value) =
@@ -163,9 +157,7 @@ async fn friend_request_with_invalid_user_id_is_rejected() {
 /// "忽略未知参数" 惯例相悖。
 #[tokio::test]
 async fn friend_list_ignores_unknown_query_parameters() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (token, _) = register(&app, "friend_unknown_q").await;
 
     let (status, value) =
@@ -180,9 +172,7 @@ async fn friend_list_ignores_unknown_query_parameters() {
 /// 未认证访问 ⇒ 401（不能返回空好友列表假装成功）。
 #[tokio::test]
 async fn friend_endpoints_require_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) = call(&app, get("/_matrix/vendor/v1/friends", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "未认证必须 401：{value}");
@@ -193,9 +183,7 @@ async fn friend_endpoints_require_authentication() {
 /// `FriendRoomError::Internal` 而返回 500 `M_UNKNOWN`）。
 #[tokio::test]
 async fn friend_request_to_unknown_user_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (token, _) = register(&app, "friend_ghost_sender").await;
 
     let (status, value) = call(
@@ -216,9 +204,7 @@ async fn friend_request_to_unknown_user_is_not_found() {
 /// `request_id` 并标记 `idempotent_replay: true`，而不是新建第二条请求。
 #[tokio::test]
 async fn friend_request_idempotency_key_deduplicates() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (alice_token, _alice_id) = register(&app, "friend_idem_alice").await;
     let (_bob_token, bob_id) = register(&app, "friend_idem_bob").await;
 
@@ -252,9 +238,7 @@ async fn friend_request_idempotency_key_deduplicates() {
 /// 写失败），断言删除返回 5xx 且好友仍在列表里（可以重试）。
 #[tokio::test]
 async fn remove_friend_keeps_friendship_when_proof_revocation_fails() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (alice_token, alice_id) = register(&app, "friend_revoke_alice").await;
     let (bob_token, bob_id) = register(&app, "friend_revoke_bob").await;
 

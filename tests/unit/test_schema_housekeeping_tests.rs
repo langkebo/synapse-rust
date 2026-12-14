@@ -20,9 +20,9 @@
 
 use sqlx::PgPool;
 
-async fn connect_admin() -> Option<PgPool> {
+async fn connect_admin() -> PgPool {
     // fail-closed：与 `migration_search_path_tests::connect_admin` 同口径 —— 缺库必须
-    // panic，而不是让调用点的 `else { return; }` 把空跑记成 `ok`。
+    // panic，而不是让调用点静默空跑、把空跑记成 `ok`。
     // 见 `docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` §2。
     let url = match std::env::var("TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL")) {
         Ok(url) => url,
@@ -30,10 +30,10 @@ async fn connect_admin() -> Option<PgPool> {
             panic!("no TEST_DATABASE_URL/DATABASE_URL for the schema housekeeping tests — refusing to skip-as-pass")
         }
     };
-    Some(match sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await {
+    match sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await {
         Ok(pool) => pool,
         Err(error) => panic!("schema housekeeping admin pool connect failed: {error}"),
-    })
+    }
 }
 
 fn schema_name(tag: &str) -> String {
@@ -48,10 +48,7 @@ async fn drop_schema_quietly(pool: &PgPool, name: &str) {
 
 #[tokio::test]
 async fn prune_drops_superseded_templates_and_keeps_the_current_one() {
-    let Some(pool) = connect_admin().await else {
-        eprintln!("skipping: no TEST_DATABASE_URL/DATABASE_URL reachable");
-        return;
-    };
+    let pool = connect_admin().await;
 
     let keep = schema_name("a4f2c0ffee000001");
     let stale_a = schema_name("a4f2c0ffee00dead");
@@ -105,10 +102,7 @@ async fn prune_drops_superseded_templates_and_keeps_the_current_one() {
 
 #[tokio::test]
 async fn prune_refuses_when_replacement_template_is_missing() {
-    let Some(pool) = connect_admin().await else {
-        eprintln!("skipping: no TEST_DATABASE_URL/DATABASE_URL reachable");
-        return;
-    };
+    let pool = connect_admin().await;
 
     let absent = schema_name("a4f2absent0000001");
     drop_schema_quietly(&pool, &absent).await;

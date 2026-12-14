@@ -21,7 +21,7 @@ use tower::ServiceExt;
 const BASE: &str = "/_matrix/client/unstable/org.matrix.msc4108/rendezvous";
 
 /// 真实装配的 app（生产 `build_router`，含 6 层中间件）。
-async fn app() -> Option<axum::Router> {
+async fn app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -67,7 +67,7 @@ async fn create_session(app: &axum::Router, payload: &str) -> (String, String) {
 
 #[tokio::test]
 async fn create_session_returns_url_and_the_mandated_caching_headers() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (status, headers, body) = send(&app, text_plain_request("POST", BASE, "initial-blob")).await;
 
     assert_eq!(status, StatusCode::OK);
@@ -89,7 +89,7 @@ async fn create_session_returns_url_and_the_mandated_caching_headers() {
 
 #[tokio::test]
 async fn create_session_without_content_type_is_rejected() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let request = Request::builder().method("POST").uri(BASE).body(Body::from("blob")).expect("request must build");
     let (status, _headers, body) = send(&app, request).await;
 
@@ -99,7 +99,7 @@ async fn create_session_without_content_type_is_rejected() {
 
 #[tokio::test]
 async fn create_session_with_json_content_type_is_rejected() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let request = Request::builder()
         .method("POST")
         .uri(BASE)
@@ -114,7 +114,7 @@ async fn create_session_with_json_content_type_is_rejected() {
 
 #[tokio::test]
 async fn create_session_payload_over_4k_is_rejected() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let payload = "x".repeat(4 * 1024 + 1);
     let (status, _headers, body) = send(&app, text_plain_request("POST", BASE, &payload)).await;
 
@@ -124,7 +124,7 @@ async fn create_session_payload_over_4k_is_rejected() {
 
 #[tokio::test]
 async fn get_session_returns_the_stored_payload_verbatim() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (session_id, created_etag) = create_session(&app, "stored-blob").await;
 
     let request = Request::builder()
@@ -142,7 +142,7 @@ async fn get_session_returns_the_stored_payload_verbatim() {
 
 #[tokio::test]
 async fn get_session_with_matching_if_none_match_returns_304_without_body() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (session_id, etag) = create_session(&app, "polled-blob").await;
 
     let request = Request::builder()
@@ -160,7 +160,7 @@ async fn get_session_with_matching_if_none_match_returns_304_without_body() {
 
 #[tokio::test]
 async fn get_unknown_session_returns_404() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let request = Request::builder()
         .method("GET")
         .uri(format!("{BASE}/does-not-exist-{}", uuid::Uuid::new_v4()))
@@ -174,7 +174,7 @@ async fn get_unknown_session_returns_404() {
 
 #[tokio::test]
 async fn update_session_returns_202_with_a_new_etag_and_persists_the_new_blob() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (session_id, old_etag) = create_session(&app, "v1").await;
 
     let (status, headers, body) = send(&app, text_plain_request("PUT", &format!("{BASE}/{session_id}"), "v2")).await;
@@ -194,7 +194,7 @@ async fn update_session_returns_202_with_a_new_etag_and_persists_the_new_blob() 
 
 #[tokio::test]
 async fn update_session_with_stale_if_match_returns_412_concurrent_write() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (session_id, _etag) = create_session(&app, "v1").await;
 
     let request = Request::builder()
@@ -217,7 +217,7 @@ async fn update_session_with_stale_if_match_returns_412_concurrent_write() {
 
 #[tokio::test]
 async fn delete_session_returns_204_and_the_session_disappears() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let (session_id, _etag) = create_session(&app, "to-be-deleted").await;
 
     let request = Request::builder()
@@ -242,7 +242,7 @@ async fn delete_session_returns_204_and_the_session_disappears() {
 
 #[tokio::test]
 async fn delete_unknown_session_returns_404() {
-    let Some(app) = app().await else { return };
+    let app = app().await;
     let request = Request::builder()
         .method("DELETE")
         .uri(format!("{BASE}/never-existed-{}", uuid::Uuid::new_v4()))

@@ -85,9 +85,7 @@ async fn media_metadata_rows(ctx: &super::TestContext, mxc_url: &str) -> i64 {
 /// 共享媒体：解除第一个事件的引用时不删文件；解除最后一个引用时删除。
 #[tokio::test]
 async fn burn_media_purge_deletes_only_after_last_reference() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let (token, user_id) = register(&ctx.app, "burn_media_shared").await;
     let mxc_url = upload_mxc(&ctx.app, &token).await;
 
@@ -109,9 +107,7 @@ async fn burn_media_purge_deletes_only_after_last_reference() {
 /// 上传者不匹配时不得删除文件（越权删除防护）。
 #[tokio::test]
 async fn burn_media_purge_refuses_foreign_uploader() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let (owner_token, _owner_id) = register(&ctx.app, "burn_media_owner").await;
     let (_intruder_token, intruder_id) = register(&ctx.app, "burn_media_intruder").await;
     let mxc_url = upload_mxc(&ctx.app, &owner_token).await;
@@ -155,9 +151,7 @@ async fn send_message_referencing(app: &axum::Router, token: &str, room_id: &str
 /// B5：房间事件图仍引用同一媒体时，不能只因为焚毁登记清空就删文件。
 #[tokio::test]
 async fn burn_media_purge_keeps_media_referenced_by_room_event() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let (token, user_id) = register(&ctx.app, "burn_media_event_ref").await;
     let mxc_url = upload_mxc(&ctx.app, &token).await;
     let room_id = create_room(&ctx.app, &token).await;
@@ -177,9 +171,7 @@ async fn burn_media_purge_keeps_media_referenced_by_room_event() {
 /// B6：缩略图与主媒体一起统计引用并清理，不能永久残留。
 #[tokio::test]
 async fn burn_media_purge_deletes_thumbnail_too() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let (token, user_id) = register(&ctx.app, "burn_media_thumb").await;
     let main_url = upload_mxc(&ctx.app, &token).await;
     let thumb_url = upload_mxc(&ctx.app, &token).await;

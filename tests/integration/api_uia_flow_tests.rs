@@ -40,9 +40,7 @@ struct Fixture {
 }
 
 async fn new_fixture() -> Fixture {
-    let (app, _state) = setup_fresh_test_app_with_config(|_| {})
-        .await
-        .expect("integration setup panic: DB unreachable (see setup_fresh_test_app_with_config)");
+    let (app, _state) = setup_fresh_test_app_with_config(|_| {}).await;
     let token = create_test_user(&app).await;
     let user_id = whoami(&app, &token).await;
     let localpart = user_id.trim_start_matches('@').split(':').next().expect("user id localpart").to_string();

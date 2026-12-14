@@ -22,7 +22,8 @@ Synapse-Rust 全量 API 路由健康测试执行器
   6. 支持配置基础 URL、认证 Token、环境变量与命令行参数，
      便于在 dev / test / prod 多环境运行
   7. 用例分层：--tier 可裁剪运行范围（L0 冒烟 / L1 匿名全量 / L2 认证读 /
-     L3 认证写），报告按层给出结果
+     L3 认证写 / L4 语义），报告按层给出结果。L0~L3 只判「状态码 + errcode」，
+     L4 用真实资源验证成功路径的响应形状与行为（见 semantic_checks.py）
   8. 数据隔离与趋势：每次运行给有状态的占位参数追加 run_nonce；运行摘要
      落 report_dir/history/history.jsonl，下次运行对比出「新增失败 / 已修复」
 
@@ -793,14 +794,23 @@ def _write_probe_is_safe(method: str, path: str) -> bool:
 #                 capabilities），无 token 也能跑，适合最频繁的门禁；
 #   L1 匿名全量 —— 所有路由的匿名探测（鉴权边界 + 路由存活 + 无 5xx）；
 #   L2 认证读  —— 带 token 的安全方法探测 + 跨账号越权矩阵；
-#   L3 认证写  —— 带 token 的写方法探测（受 AUTH_WRITE_UNSAFE_* 排除表约束）。
-# 默认 all（等价于 L0+L1+L2+L3），保持既有行为不变。
-TIER_ALL = ("L0", "L1", "L2", "L3")
+#   L3 认证写  —— 带 token 的写方法探测（受 AUTH_WRITE_UNSAFE_* 排除表约束）；
+#   L4 语义    —— 用真实资源（建房 / invite-only 房间 / 上传媒体）验证成功路径的
+#                 响应形状与行为是否满足外部规范（见 semantic_checks.py）。
+#
+# L0~L3 的判据都是「状态码 + errcode」：占位符资源返回 4xx 即 PASS，成功路径的
+# 响应体基本不被读到；而 expectations.yaml 的 baseline 段又是从实现自己录的。于是
+# 「形状本身就是缺陷」的问题（count 形状、total 语义、force join 不 force）在
+# L0~L3 里**原理上不可见**，健康度会长期停在 99.9%。L4 用来补这个盲区：
+# 断言的是 Matrix / Synapse 的外部规范与语义不变式，不是实现的自证。
+# L4 会产生持久副作用（测试房间/媒体），prod 环境自动跳过。
+TIER_ALL = ("L0", "L1", "L2", "L3", "L4")
 TIER_LABELS = {
     "L0": "冒烟（精选关键公开端点）",
     "L1": "匿名全量（鉴权边界 / 路由存活）",
     "L2": "认证读（安全方法 + 越权矩阵）",
     "L3": "认证写（写方法鉴权）",
+    "L4": "语义（真实资源 + 规范断言）",
 }
 # L0 冒烟路由：只认可匿名访问的关键入口。命中 = 一次运行就能判断
 # 「服务是否活着、客户端能否发现登录方式」，失败时无需等全量跑完。
@@ -1299,6 +1309,7 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
       - 越权探测 403 + M_FORBIDDEN + error  → PASS（归属校验生效）
       - 越权探测其它 4xx                    → WARN（归属校验前已短路，未真正验证）
       - 429                                 → WARN（触发限流）
+      - HEAD                                → 只按状态码判定（无响应体可取 errcode）
 
     关键设计：**没有任何一条规则允许"匿名访问写端点成功"**。此前的自动学习会把
     「某条写路由掉了鉴权中间件、匿名返回 200」学习成「公开端点」并判 PASS，使鉴权
@@ -1353,6 +1364,17 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
         if isinstance(result.parsed_json, dict)
         else None
     )
+
+    # HEAD 没有响应体：errcode / error 描述这类**取自体**的判据对它天然不可满足，
+    # 套用同一套规则只会造出永远摘不掉的 WARN（同一路径 GET 判 PASS、HEAD 判 WARN，
+    # 就是「两个规则来源不对称」最典型的症状）。HEAD 只按状态码判定，
+    # 响应体层面的合规性交给同一路径的 GET 探测负责。
+    if method == "HEAD":
+        if _status_is_success(status) or status in ACCEPTABLE_4XX or status in AUTH_REJECT_CODES:
+            result.checks.append(f"HEAD 无响应体，只按状态码判定（HTTP {status}）")
+            return VERDICT_PASS
+        result.issues.append(f"HEAD 出现未预期状态码 {status}")
+        return VERDICT_WARN
 
     if label == "cross-account":
         # 越权矩阵：用 user_b 的 token 读 user_a 的私有资源。
@@ -1587,7 +1609,11 @@ def build_report(
     # 把被有意排除的破坏性端点算进分母，会让覆盖率永远不可能达标。
     authed_safe = [p for p in authed_probes if p.spec.label == "authed"]
     authed_write = [p for p in authed_probes if p.spec.label == "authed-write"]
-    write_routes = [c for c in cases if c.method in WRITE_METHODS]
+    # L4 语义用例不是「路由清单里的一条路由」，而是场景；把它们算进写路由覆盖率
+    # 的分母/分子会让口径失真（它们没有 authed-write 探测），因此这里排除。
+    write_routes = [
+        c for c in cases if c.method in WRITE_METHODS and c.registered_by != "semantic"
+    ]
     # L3 未选中时（如 CI 只跑 L0,L1），写探测被分层裁剪，覆盖率应为 N/A 而不是
     # 0% —— 否则报告会长期挂着一条「写路由认证缺口」，掩盖真正的回归信号。
     tiers = set(cfg.get("tiers") or TIER_ALL)
@@ -2757,10 +2783,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument(
         "--tier",
         action="append",
-        choices=["all", "l0", "l1", "l2", "l3"],
+        choices=["all", "l0", "l1", "l2", "l3", "l4"],
         help=(
             "只运行指定分层（可重复，如 --tier l0 --tier l1），默认 all。"
-            "L0 冒烟 / L1 匿名全量 / L2 认证读 / L3 认证写"
+            "L0 冒烟 / L1 匿名全量 / L2 认证读 / L3 认证写 / L4 语义（会建房/上传）"
         ),
     )
     p.add_argument(
@@ -2884,13 +2910,37 @@ def main(argv: list[str] | None = None) -> int:
 
     # ---- 3. 构建计划并执行 ----
     cases, skipped = build_plan(entries, cfg)
-    if not cases:
+    # --tier l4 时路由探测全部被分层裁剪，计划里只剩 L4 语义用例（下面才构建），
+    # 此时不能按「清单无有效条目」报错退出。
+    if not cases and "L4" not in cfg["tiers"]:
         print("❌ 测试计划为空（路由清单无有效条目）", file=sys.stderr)
         return 2
 
     expectations = load_yaml(DEFAULT_EXPECTATIONS)
     schemas = expectations.get("schemas") or {}
     overrides = expectations.get("overrides") or {}
+
+    # ---- 公开路由 × 期望覆盖门禁（问题 13）----
+    # 静态判据，不发请求：路由台账里每条 kind=public 的路由都必须在
+    # expectations.yaml 有可判定的期望。缺一条就不跑 —— 否则「匿名 2xx 自动判
+    # PASS」会把鉴权回归读成绿灯。判据只有一份实现，preflight 也调用它。
+    import expectation_coverage
+
+    missing_expectations = expectation_coverage.missing_expectations(schemas, overrides)
+    if missing_expectations:
+        print(
+            f"❌ 公开路由缺少期望：{len(missing_expectations)} 条"
+            "（台账 × expectations.yaml 覆盖门禁）",
+            file=sys.stderr,
+        )
+        for key in missing_expectations:
+            print(f"  - {key}", file=sys.stderr)
+        print(
+            "  修法：在 schemas 里写成功体形状，或在 overrides 里写 expect_status；"
+            '确实不该测的写 skip: "原因"。详见 scripts/api_test/expectation_coverage.py',
+            file=sys.stderr,
+        )
+        return 2
 
     total_probes = sum(len(c.probes) for c in cases)
     print(
@@ -3015,6 +3065,37 @@ def main(argv: list[str] | None = None) -> int:
 
     duration_total = time.monotonic() - t_start
     print(f"[run] 完成：{done} 条，失败 {fail_count} 条（{duration_total:.1f}s）")
+
+    # ---- 3.5 L4 语义用例（真实资源 + 规范断言）----
+    #
+    # 单独串行执行：每条用例都是多步场景（建房 → 读 → 断言），并发执行会互相
+    # 抢资源、也让失败定位变难。它们并入 cases 后与 L0~L3 一起进入报告与评分，
+    # 这样健康度才覆盖「成功路径的语义正确性」。
+    if "L4" in cfg["tiers"]:
+        if str(cfg.get("env") or "").lower() == "prod":
+            print("[L4] prod 环境跳过语义用例（会创建真实房间与媒体）")
+        elif not token or not admin_token:
+            print("[L4] 缺少 user/admin token，跳过语义用例（无法验证成功路径）")
+        else:
+            import semantic_checks
+
+            sem_cases = semantic_checks.run_semantic_cases(
+                sys.modules[__name__],
+                cfg,
+                user_token=token,
+                admin_token=admin_token,
+                admin_mfa_secret=admin_mfa_secret,
+                outsider_token=cfg.get("_cross_token"),
+            )
+            cases.extend(sem_cases)
+            bad = [c for c in sem_cases if c.verdict != VERDICT_PASS]
+            print(
+                f"[L4] 语义用例 {len(sem_cases)} 条："
+                f"通过 {len(sem_cases) - len(bad)}，未通过 {len(bad)}"
+            )
+            for c in bad:
+                reason = "; ".join(c.probes[0].issues or c.probes[0].checks)
+                print(f"[L4]   ✗ {c.method} {c.path} → {c.verdict}：{reason}")
 
     # ---- 4. 报告 ----
     report_dir = Path(cfg.get("report_dir") or "reports")

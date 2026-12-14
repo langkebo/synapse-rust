@@ -134,9 +134,7 @@ async fn seed_remote_pending_invite(pool: &PgPool, invitee: &str) -> (String, St
 /// #20500 场景 1：拒绝邀请后读房间状态 → 403。
 #[tokio::test]
 async fn room_access_semantics_rejected_invite_cannot_read_state() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_private_room(&app, &alice, "room-sem-state").await;
@@ -161,9 +159,7 @@ async fn room_access_semantics_rejected_invite_cannot_read_state() {
 /// #20500 场景 2：撤回 knock 后读成员列表 → 403。
 #[tokio::test]
 async fn room_access_semantics_retracted_knock_cannot_read_members() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_private_room(&app, &alice, "room-sem-members").await;
@@ -206,9 +202,7 @@ async fn room_access_semantics_retracted_knock_cannot_read_members() {
 /// 用例钉住 403，防止将来有人为了「对齐 404」把 500 或 200 漏出来。
 #[tokio::test]
 async fn room_access_semantics_context_of_own_membership_event_is_denied() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let bob = register(&app).await;
     let (room_id, event_id) = seed_remote_pending_invite(&pool, &bob.user_id).await;
 
@@ -230,9 +224,7 @@ async fn room_access_semantics_context_of_own_membership_event_is_denied() {
 /// 单点约束，`get_event_keys` 等 9 处已经退化成 403。
 #[tokio::test]
 async fn room_access_semantics_capabilities_missing_room_is_404_before_403() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let room_id = format!("!room_sem_missing_{}:remote.example", uuid::Uuid::new_v4().simple());
 
@@ -249,9 +241,7 @@ async fn room_access_semantics_capabilities_missing_room_is_404_before_403() {
 /// 存在的私房 + 非成员 → 403（而不是 404）：证明 404 只用于「不存在」。
 #[tokio::test]
 async fn room_access_semantics_capabilities_denied_for_non_member() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_private_room(&app, &alice, "room-sem-capabilities").await;
@@ -265,9 +255,7 @@ async fn room_access_semantics_capabilities_denied_for_non_member() {
 /// 成员 → 200，且响应带出房间记录里的字段（证明门禁放行后 handler 仍拿到完整记录）。
 #[tokio::test]
 async fn room_access_semantics_capabilities_allowed_for_member() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let room_id = create_private_room(&app, &alice, "room-sem-capabilities-ok").await;
 
@@ -284,9 +272,7 @@ async fn room_access_semantics_capabilities_allowed_for_member() {
 /// 若把校验从 helper 挪回调用点，新迁移的端点就会漏掉这一层。
 #[tokio::test]
 async fn room_access_semantics_capabilities_rejects_malformed_room_id() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
 
     let (status, body) =
@@ -302,9 +288,7 @@ async fn room_access_semantics_capabilities_rejects_malformed_room_id() {
 /// 404 M_NOT_FOUND。存在但非成员仍是 403（见上方 capabilities 用例）。
 #[tokio::test]
 async fn room_access_semantics_missing_room_is_404_on_former_view_only_endpoints() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let room_id = format!("!room_sem_gap_{}:remote.example", uuid::Uuid::new_v4().simple());
     let event_id = "$room_sem_gap_event:remote.example";
@@ -333,9 +317,7 @@ async fn room_access_semantics_missing_room_is_404_on_former_view_only_endpoints
 /// #20501：服务器不在房间、仍有 pending invite 时 forget 必须被拒绝。
 #[tokio::test]
 async fn room_access_semantics_forget_rejected_with_pending_invite_off_room() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let bob = register(&app).await;
     let (room_id, _event_id) = seed_remote_pending_invite(&pool, &bob.user_id).await;
 
@@ -360,9 +342,7 @@ async fn room_access_semantics_forget_rejected_with_pending_invite_off_room() {
 /// 同一房间的其它别名会被连带删掉；跨房间传入别人的别名也会命中。
 #[tokio::test]
 async fn room_alias_delete_only_removes_the_named_alias() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let room_id = create_private_room(&app, &alice, "alias-delete-scope").await;
     let other_room_id = create_private_room(&app, &alice, "alias-delete-other").await;
@@ -446,9 +426,7 @@ async fn invite_and_join(app: &axum::Router, host: &Actor, guest: &Actor, room_i
 /// 被邀请但未加入的人**不算**成员；未知房间先判 404 而不是先判 403。
 #[tokio::test]
 async fn room_access_semantics_joined_members_visibility() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let stranger = register(&app).await;
@@ -509,9 +487,7 @@ async fn room_access_semantics_joined_members_visibility() {
 /// 3. `next_batch` 是 state_key（用户 ID）游标，不是事件 ID —— 传事件 ID 只会得到空页。
 #[tokio::test]
 async fn room_access_semantics_members_pagination_and_filters() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let carol = register(&app).await;
@@ -581,20 +557,22 @@ async fn room_access_semantics_members_pagination_and_filters() {
     assert_eq!(total, 3, "两页合计必须覆盖 3 个 membership: {body}");
 }
 
-/// P1-6：`/upgrade` 必须真的换版本、并把旧房间标成 tombstone。
+/// P1-6：`/upgrade` 必须在**进入建房间流程之前**校验 `new_version`。
 ///
-/// 本仓 `DEFAULT_ROOM_VERSION = "12"` 且 v1–v11 不可创建，因此这里同时钉两件事：
-/// * 升级到**不可创建**的版本必须是 4xx（不能把创建失败冒泡成 500）；
-/// * 升级到当前版本后新房间的 `room_version` 就是请求值，旧房间留下指向新房间的 tombstone。
+/// 此前 handler 完全不校验：不可创建的版本靠 `create_room` 深处兜底（最终也是
+/// 400，但错误指不到 `new_version`），而同版本升级会照常写 tombstone + 造一个
+/// 替换房间 —— 用户"升级"到一个空房间，旧房间还已被封存。现在两种都必须 4xx，
+/// 且旧房间不留下任何副作用（无 tombstone、版本不变、仍可读）。
+///
+/// 本仓 `DEFAULT_ROOM_VERSION = "12"` 且 v1–v11 不可创建，所以"成功的升级"当前
+/// 无法通过 HTTP 构造（没有第二个可创建版本）；能钉住的是两条拒绝路径。
 ///
 /// 读版本的端点是本仓私有扩展：客户端稳定面没有 `GET /rooms/{id}/version`
 /// （`ROUTE_CONTRACT.md` / `derived_route_table_always.inc.rs` 里它只注册在
 /// `/_matrix/vendor/v1` 与 `/_synapse/admin/v1`），响应用 `room_version` 字段。
 #[tokio::test]
-async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+async fn room_access_semantics_upgrade_validates_new_version_before_creating_room() {
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let room_id = create_private_room(&app, &alice, "upgrade-semantics").await;
 
@@ -603,7 +581,7 @@ async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
     assert_eq!(status, StatusCode::OK, "读房间版本失败: {body}");
     let before_version = body["room_version"].as_str().expect("必须返回 room_version").to_string();
 
-    // 不可创建的版本：必须是客户端错误。
+    // 不可创建的版本：400 M_UNSUPPORTED_ROOM_VERSION（不是靠 create_room 兜底的 500）。
     let (status, body) = send(
         &app,
         "POST",
@@ -612,9 +590,10 @@ async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
         Some(json!({ "new_version": "10" })),
     )
     .await;
-    assert!(status.is_client_error(), "升级到不可创建的版本必须是 4xx（不能 5xx），实得 {status}: {body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "升级到不可创建的版本必须 400: {body}");
+    assert_eq!(body["errcode"].as_str(), Some("M_UNSUPPORTED_ROOM_VERSION"), "{body}");
 
-    // 可创建的版本：升级成功。
+    // 与当前版本相同：400 M_BAD_STATE，并且**不得**造替换房间（旧实现会白造一个）。
     let (status, body) = send(
         &app,
         "POST",
@@ -623,19 +602,14 @@ async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
         Some(json!({ "new_version": before_version })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "升级失败: {body}");
-    let replacement = body["replacement_room"].as_str().expect("必须返回 replacement_room").to_string();
-    assert_ne!(replacement, room_id, "replacement_room 必须是新房间");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "同版本升级必须 400: {body}");
+    assert_eq!(body["errcode"].as_str(), Some("M_BAD_STATE"), "{body}");
+    assert!(body.get("replacement_room").is_none(), "同版本升级不得返回替换房间: {body}");
 
-    let (status, body) =
-        send(&app, "GET", &format!("{VENDOR}/rooms/{replacement}/version"), Some(&alice.token), None).await;
-    assert_eq!(status, StatusCode::OK, "读新房间版本失败: {body}");
-    assert_eq!(body["room_version"].as_str(), Some(before_version.as_str()), "新房间必须使用请求的版本: {body}");
-
+    // 拒绝之后旧房间必须原样：没有 tombstone、版本不变、仍可读。
     let (status, body) =
         send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/state/m.room.tombstone/"), Some(&alice.token), None).await;
-    assert_eq!(status, StatusCode::OK, "旧房间必须留下 tombstone: {body}");
-    assert_eq!(body["replacement_room"].as_str(), Some(replacement.as_str()), "tombstone 必须指向新房间: {body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "升级被拒后不得留下 tombstone: {body}");
 
     let (status, body) =
         send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/version"), Some(&alice.token), None).await;
@@ -651,9 +625,7 @@ async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
 /// 否则无论 forget 与否都看不到 leave 段，用例会空转。
 #[tokio::test]
 async fn room_access_semantics_forget_removes_room_from_sync() {
-    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let alice = register(&app).await;
     let bob = register(&app).await;
     let room_id = create_private_room(&app, &alice, "forget-semantics").await;

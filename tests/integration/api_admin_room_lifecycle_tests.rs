@@ -10,9 +10,7 @@ use tower::ServiceExt;
 /// 测试房间管理完整生命周期：创建 → 查询 → 删除 → 验证删除
 #[tokio::test]
 async fn test_admin_room_lifecycle_management() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = // 2026-10-21：本用例覆盖 `DELETE /rooms/{room_id}`（不可逆），已收紧到 super_admin。
     super::get_super_admin_token(&app).await;
 
@@ -145,9 +143,7 @@ async fn test_admin_room_lifecycle_management() {
 /// 测试房间历史清理功能
 #[tokio::test]
 async fn test_admin_room_history_purge() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     // 1. 创建测试用户
@@ -263,9 +259,7 @@ async fn test_admin_room_history_purge() {
 
 #[tokio::test]
 async fn test_admin_purge_history_requires_existing_room() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let missing_room_id = format!("!missingpurge{}:localhost", rand::random::<u32>());
@@ -292,9 +286,7 @@ async fn test_admin_purge_history_requires_existing_room() {
 /// 截断点既未给 `purge_up_to_ts` 也未给 `purge_up_to_event_id` → 400（上游口径：必须给其一）
 #[tokio::test]
 async fn test_admin_purge_history_requires_boundary() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let room_id = format!("!noboundary{}:localhost", rand::random::<u32>());
@@ -316,9 +308,7 @@ async fn test_admin_purge_history_requires_boundary() {
 /// 同时给两种截断点 → 400
 #[tokio::test]
 async fn test_admin_purge_history_rejects_duplicate_boundaries() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let room_id = format!("!twoboundary{}:localhost", rand::random::<u32>());
@@ -346,9 +336,7 @@ async fn test_admin_purge_history_rejects_duplicate_boundaries() {
 /// 测试批量房间查询和搜索
 #[tokio::test]
 async fn test_admin_room_list_and_search() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     // 1. 创建测试用户
@@ -454,9 +442,7 @@ async fn test_admin_room_list_and_search() {
 /// traffic.
 #[tokio::test]
 async fn test_admin_backfill_requires_existing_room() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let missing_room_id = format!("!missingbackfill{}:localhost", rand::random::<u32>());
@@ -587,9 +573,7 @@ async fn admin_room_redaction_state(pool: &sqlx::PgPool, event_id: &str) -> (boo
 /// failed with a foreign-key violation (HTTP 500) before redacting anything.
 #[tokio::test]
 async fn test_admin_cascade_redact_succeeds_and_records_no_redaction_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (admin_token, _) = // 2026-10-21：级联撤回不可逆，已收紧到 super_admin（ADMIN_RBAC_SURFACE §3）。
     super::get_super_admin_token(&app).await;
     let (user_token, _user_id) = admin_room_register_user(&app, "admincascade").await;
@@ -675,9 +659,7 @@ async fn admin_room_friend_entry(app: &axum::Router, token: &str, peer_id: &str)
 /// the room (`membership = leave`).
 #[tokio::test]
 async fn test_admin_moderation_syncs_friend_dm_membership_state() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
     let (alice_token, alice_id) = admin_room_register_user(&app, "dm_sync_a").await;
     let (bob_token, bob_id) = admin_room_register_user(&app, "dm_sync_b").await;
@@ -766,9 +748,7 @@ async fn test_admin_moderation_syncs_friend_dm_membership_state() {
 /// notifier, so the friend list stayed at `"banned"` after a C-S unban.
 #[tokio::test]
 async fn test_client_unban_syncs_friend_dm_membership_state() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (alice_token, alice_id) = admin_room_register_user(&app, "dm_unban_a").await;
     let (bob_token, bob_id) = admin_room_register_user(&app, "dm_unban_b").await;
 
@@ -841,9 +821,7 @@ async fn test_client_unban_syncs_friend_dm_membership_state() {
 /// super-admin token.
 #[tokio::test]
 async fn test_admin_batch_redact_succeeds_and_records_no_redaction_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let (user_token, _user_id) = admin_room_register_user(&app, "adminbatch").await;
     let room_id = admin_room_create_room(&app, &user_token, "Admin batch redact").await;
@@ -946,9 +924,7 @@ async fn admin_room_with_joined_target(app: &axum::Router, prefix: &str) -> (Str
 /// view, and a restart re-derives room state without it.
 #[tokio::test]
 async fn test_admin_ban_emits_membership_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (admin_token, admin_id, room_id, target_id) = admin_room_with_joined_target(&app, "evt_ban").await;
 
     let (status, body) = admin_room_call(
@@ -983,9 +959,7 @@ async fn test_admin_ban_emits_membership_event() {
 /// the event, peers keep the user banned.
 #[tokio::test]
 async fn test_admin_unban_emits_membership_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (admin_token, admin_id, room_id, target_id) = admin_room_with_joined_target(&app, "evt_unban").await;
     let room_segment = admin_room_encode_segment(&room_id);
     let target_segment = admin_room_encode_segment(&target_id);
@@ -1027,9 +1001,7 @@ async fn test_admin_unban_emits_membership_event() {
 /// An admin kick must land `m.room.member(leave)` as well.
 #[tokio::test]
 async fn test_admin_kick_emits_membership_event() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (admin_token, admin_id, room_id, target_id) = admin_room_with_joined_target(&app, "evt_kick").await;
 
     let (status, body) = admin_room_call(
@@ -1064,7 +1036,8 @@ async fn test_admin_kick_emits_membership_event() {
 // P1-4：purge_room / forward_extremities / make_admin 的**状态回读**
 //
 // 这三条都曾被"只断言 200"漏过：purge_room 对不存在的房间也返回 `success: true`、
-// forward_extremities 的形状与上游不一致、make_admin 整份覆盖 power_levels
+// forward_extremities 曾返回 `{room_id, forward_extremities: <int>}` 而非上游
+// `{count, results}`、make_admin 整份覆盖 power_levels
 // 把房间创建者和其它管理员静默降级。每一条都必须用 GET 回读验证副作用。
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1072,9 +1045,7 @@ async fn test_admin_kick_emits_membership_event() {
 /// "删了个寂寞还报 success"），已存在房间 → 200 且**回读** `GET /rooms/{id}` 变 404。
 #[tokio::test]
 async fn test_admin_purge_room_is_404_for_unknown_and_actually_deletes() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _admin_id) = super::get_admin_token(&app).await;
     // `purge_room` 属于超管专属权限（普通 admin 403，见 `ensure_super_admin_for_privilege_change`）。
     let (super_admin, _super_admin_id) = super::get_admin_token_with_role(&app, "super_admin").await;
@@ -1138,16 +1109,14 @@ async fn test_admin_purge_room_is_404_for_unknown_and_actually_deletes() {
 }
 
 /// `GET /_synapse/admin/v1/rooms/{room_id}/forward_extremities`：
-/// 未知房间 404；真实房间必须返回**数值**（不是 `null`、不是字符串），且 `room_id` 回显一致。
+/// 未知房间 404；真实房间返回**上游形状** `{count, results: [event_id…]}`。
 ///
-/// ⚠️ 形状与上游有差异：上游返回 `{count, results: [...]}`，这里返回
-/// `{room_id, forward_extremities: <int>}`（见 API 报告 P1-4 结论）。测试按现网契约钉住
-/// "类型必须是整数"，避免它退化成 `null` 而前端 `toLocaleString` 崩掉。
+/// P1-4：旧实现返回 `{room_id, forward_extremities: <int>}`，调用方拿不到极点
+/// 列表，只能知道"有几个"、无法做 DAG 排障。这里同时钉住三条不变式：
+/// `count == results.len()`、`results` 全是事件 ID、新建房间至少有一个极点。
 #[tokio::test]
-async fn test_admin_forward_extremities_is_a_number_and_room_scoped() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+async fn test_admin_forward_extremities_shape_matches_upstream() {
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _admin_id) = super::get_admin_token(&app).await;
     let (creator_token, _creator_id) = admin_room_register_user(&app, "extremities_owner").await;
     let room_id = admin_room_create_room(&app, &creator_token, "extremities").await;
@@ -1161,11 +1130,16 @@ async fn test_admin_forward_extremities_is_a_number_and_room_scoped() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "forward_extremities 必须 200：{body}");
-    assert_eq!(body["room_id"].as_str(), Some(room_id.as_str()), "room_id 必须回显：{body}");
-    let count = body["forward_extremities"]
-        .as_i64()
-        .unwrap_or_else(|| panic!("forward_extremities 必须是数值（null/字符串会让前端崩）：{body}"));
-    assert!(count >= 0, "向前端点数不能为负：{body}");
+    assert!(body.get("forward_extremities").is_none(), "不得再返回旧形状 `forward_extremities: <整数>`：{body}");
+    let count =
+        body["count"].as_i64().unwrap_or_else(|| panic!("`count` 必须是整数（上游形状 {{count, results}}）：{body}"));
+    let results = body["results"].as_array().unwrap_or_else(|| panic!("`results` 必须是事件 ID 数组：{body}"));
+    assert_eq!(count as usize, results.len(), "count 必须等于 results 长度：{body}");
+    assert!(!results.is_empty(), "新建房间至少应有 m.room.create 这一个极点：{body}");
+    for event_id in results {
+        let event_id = event_id.as_str().unwrap_or_else(|| panic!("results 元素必须是字符串：{body}"));
+        assert!(event_id.starts_with('$'), "results 元素必须是事件 ID：{body}");
+    }
 
     // 未知房间必须是 404，而不是 200 + 0（"0 个极点"和"房间不存在"是两件事）。
     let (status, body) = admin_room_call(
@@ -1180,6 +1154,53 @@ async fn test_admin_forward_extremities_is_a_number_and_room_scoped() {
     assert_eq!(body["errcode"], json!("M_NOT_FOUND"), "{body}");
 }
 
+/// `POST /_synapse/admin/v1/join/{room_id_or_alias}` 必须是**真正的 force join**：
+/// 无视房间的 join_rules 把用户加进去。
+///
+/// 旧实现直接调用普通 `join_room`，invite-only 房间照走状态机 → 403，
+/// 端点文档承诺（"无视 join_rules"）与实际行为不符。这里用三段断言钉住：
+/// 普通 join 必须 403（否则用例证明不了"绕过"）、管理端必须 200、
+/// 并且用**被加入者自己的 token** 回读 `joined_rooms`（admin 不是成员，读不到房间状态）。
+#[tokio::test]
+async fn test_admin_force_join_bypasses_invite_only_join_rules() {
+    let app = super::setup_fresh_test_app().await;
+    let (admin_token, _admin_id) = super::get_admin_token(&app).await;
+    let (creator_token, _creator_id) = admin_room_register_user(&app, "forcejoin_owner").await;
+    let (outsider_token, outsider_id) = admin_room_register_user(&app, "forcejoin_outsider").await;
+    // `admin_room_create_room` 用 `preset=private_chat` ⇒ invite-only。
+    let room_id = admin_room_create_room(&app, &creator_token, "force-join").await;
+    let encoded_room = admin_room_encode_segment(&room_id);
+
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{encoded_room}/join"),
+        &outsider_token,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "invite-only 房间的普通 join 必须 403（前置不成立）：{body}");
+
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_synapse/admin/v1/join/{encoded_room}"),
+        &admin_token,
+        Some(json!({ "user_id": outsider_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "force join 必须无视 join_rules 返回 200：{body}");
+    assert_eq!(body["membership"], json!("join"), "force join 必须回 membership=join：{body}");
+
+    let (status, body) = admin_room_call(&app, "GET", "/_matrix/client/v3/joined_rooms", &outsider_token, None).await;
+    assert_eq!(status, StatusCode::OK, "joined_rooms 必须 200：{body}");
+    let joined: Vec<&str> = body["joined_rooms"]
+        .as_array()
+        .map(|rooms| rooms.iter().filter_map(|id| id.as_str()).collect())
+        .unwrap_or_default();
+    assert!(joined.contains(&room_id.as_str()), "force join 返回 200 但用户并不在房间里：{body}");
+}
+
 /// `POST /_synapse/admin/v1/rooms/{room_id}/make_admin`：
 ///
 /// * 非超管 403（提权操作的白名单只放超管）；
@@ -1189,9 +1210,7 @@ async fn test_admin_forward_extremities_is_a_number_and_room_scoped() {
 ///   （旧实现整份覆盖 payload：一次"授予管理员"把其它所有人降级）。
 #[tokio::test]
 async fn test_admin_make_admin_promotes_without_demoting_existing_admins() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (super_admin, _super_admin_id) = super::get_admin_token_with_role(&app, "super_admin").await;
     let (plain_admin, _plain_admin_id) = super::get_admin_token(&app).await;
     let (creator_token, _creator_id) = admin_room_register_user(&app, "make_admin_owner").await;
@@ -1202,10 +1221,9 @@ async fn test_admin_make_admin_promotes_without_demoting_existing_admins() {
     let encoded_room = admin_room_encode_segment(&room_id);
 
     // 目标用户先加入，才能读房间状态。
-    // 注意：`POST /_synapse/admin/v1/join/{room_id}` 的文档写的是 "force join"，
-    // 但对 `private_chat` 房间会返回 403 `You are not invited to this room`
-    // —— 管理员并不能绕过邀请规则（见 API 报告 P1-4 结论）。这里走正常的
-    // invite → join，避免把该语义疑问混进本用例的断言。
+    // `POST /_synapse/admin/v1/join/{room_id}` 现在是真正的 force join（无视
+    // join_rules，见 `force_join_room`），但本用例仍走正常的 invite → join：
+    // 这里要验证的是 make_admin 的合并语义，不该依赖管理端越权语义。
     let (status, body) = admin_room_call(
         &app,
         "POST",

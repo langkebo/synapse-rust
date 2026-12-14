@@ -19,6 +19,8 @@ pub mod federation_join;
 pub mod friend_dm_sync;
 /// MSC4195 cross-server `get_token` host-membership check (extracted from `service.rs`).
 pub mod host_joined;
+/// 加入流程（`join_room_inner` 与 admin force-join，从 `actions.rs` 抽出以控制文件行数）。
+pub mod join_flow;
 /// `m.room.member` 投影到 resolved-state record（从 `service.rs` 抽出）。
 pub mod member_state;
 /// The `moderation` module.

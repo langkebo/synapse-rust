@@ -78,9 +78,7 @@ async fn room_encryption(app: &axum::Router, token: &str, room_id: &str) -> Opti
 
 #[tokio::test]
 async fn create_dm_writes_megolm_encryption_by_default() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, _user_a) = register_user(&app, "dm_enc_creator").await;
     let (_token_b, user_b) = register_user(&app, "dm_enc_invitee").await;
@@ -95,9 +93,7 @@ async fn create_dm_writes_megolm_encryption_by_default() {
 
 #[tokio::test]
 async fn create_dm_allows_plaintext_only_when_explicitly_requested() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, _user_a) = register_user(&app, "dm_plain_creator").await;
     let (_token_b, user_b) = register_user(&app, "dm_plain_invitee").await;
@@ -114,9 +110,7 @@ async fn create_dm_allows_plaintext_only_when_explicitly_requested() {
 
 #[tokio::test]
 async fn group_dm_branch_is_encrypted_too() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, _user_a) = register_user(&app, "gdm_creator").await;
     let (_t1, user_b) = register_user(&app, "gdm_invitee1").await;
@@ -133,9 +127,7 @@ async fn group_dm_branch_is_encrypted_too() {
 
 #[tokio::test]
 async fn friend_dm_endpoint_writes_megolm_encryption() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, _user_a) = register_user(&app, "friend_dm_creator").await;
     let (_token_b, user_b) = register_user(&app, "friend_dm_peer").await;

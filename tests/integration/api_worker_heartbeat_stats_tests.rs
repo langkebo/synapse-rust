@@ -35,8 +35,8 @@ const LOAD_STATS_COLUMNS: &str = "cpu_usage, memory_usage, active_connections, \
 /// which must be set **before** `create_router` assembles it. `TestContext` is
 /// the helper underneath `setup_fresh_test_app_with_pool`, so this reuses the
 /// same fresh cloned schema while allowing the container config to be tweaked.
-async fn setup_worker_app() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    let ctx = super::TestContext::new().await?;
+async fn setup_worker_app() -> (axum::Router, Arc<sqlx::PgPool>) {
+    let ctx = super::TestContext::new().await;
     let super::TestContext { app: _, mut state, pool } = ctx;
 
     {
@@ -49,7 +49,7 @@ async fn setup_worker_app() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
     }
 
     let app = synapse_web::create_router(state);
-    Some((app, pool))
+    (app, pool)
 }
 
 async fn register_worker(app: &axum::Router, admin_token: &str, worker_id: &str) {
@@ -126,9 +126,7 @@ async fn load_stats_row(pool: &sqlx::PgPool, worker_id: &str) -> sqlx::postgres:
 
 #[tokio::test]
 async fn worker_heartbeat_load_stats_are_persisted_and_returned_non_null() {
-    let Some((app, pool)) = setup_worker_app().await else {
-        return;
-    };
+    let (app, pool) = setup_worker_app().await;
     let (admin_token, _admin_user) = super::get_admin_token(&app).await;
     let worker_id = format!("hb-full-{}", rand::random::<u32>());
     register_worker(&app, &admin_token, &worker_id).await;
@@ -169,9 +167,7 @@ async fn worker_heartbeat_load_stats_are_persisted_and_returned_non_null() {
 
 #[tokio::test]
 async fn worker_heartbeat_from_collector_persists_only_queue_depth() {
-    let Some((app, pool)) = setup_worker_app().await else {
-        return;
-    };
+    let (app, pool) = setup_worker_app().await;
     let (admin_token, _admin_user) = super::get_admin_token(&app).await;
     let worker_id = format!("hb-collector-{}", rand::random::<u32>());
     register_worker(&app, &admin_token, &worker_id).await;

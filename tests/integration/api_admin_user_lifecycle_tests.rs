@@ -16,7 +16,7 @@ fn test_mutex() -> &'static tokio::sync::Mutex<()> {
     TEST_MUTEX.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-async fn setup_test_context() -> Option<(axum::Router, Arc<PgPool>, Arc<CacheManager>)> {
+async fn setup_test_context() -> (axum::Router, Arc<PgPool>, Arc<CacheManager>) {
     // fail-closed：缺库/建池失败必须 **panic**，不能返回 `None` —— 调用点是
     // `let Some(..) else { return; }`，返回 None 会让 libtest 记 `ok`（一条断言都不跑）。
     // 与 `tests/integration/mod.rs::TestContext::build` 同口径，
@@ -33,7 +33,7 @@ async fn setup_test_context() -> Option<(axum::Router, Arc<PgPool>, Arc<CacheMan
     let container = ServiceContainer::new_test_with_pool_and_cache(pool.clone(), cache.clone()).await;
     let state = AppState::new(container, cache.clone());
     let app = synapse_web::create_router(state);
-    Some((app, pool, cache))
+    (app, pool, cache)
 }
 
 async fn get_super_admin_token(app: &axum::Router, pool: &PgPool, cache: &CacheManager) -> String {
@@ -72,9 +72,7 @@ async fn get_super_admin_token(app: &axum::Router, pool: &PgPool, cache: &CacheM
 #[tokio::test]
 async fn test_admin_user_stats_reflect_real_counts() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
 
     let baseline_request = Request::builder()
@@ -144,9 +142,7 @@ async fn test_admin_user_stats_reflect_real_counts() {
 #[tokio::test]
 async fn test_admin_user_lifecycle_management() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
 
     // 1. 创建测试用户
@@ -322,9 +318,7 @@ async fn test_admin_user_lifecycle_management() {
 #[tokio::test]
 async fn test_admin_user_list_pagination_and_limits() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
 
     // 1. 创建多个测试用户
@@ -427,9 +421,7 @@ async fn test_admin_user_list_pagination_and_limits() {
 #[tokio::test]
 async fn test_admin_login_as_user_writes_audit_event() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
 
     // 1. 创建一个普通 target 用户
@@ -512,9 +504,7 @@ async fn test_admin_login_as_user_writes_audit_event() {
 /// `docs/audit/ADMIN_RBAC_SURFACE_2026-10-21.md` §2。
 #[tokio::test]
 async fn test_plain_admin_cannot_reset_super_admin_password() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_admin_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let super_id = format!("@{super_localpart}:localhost").replace('@', "%40").replace(':', "%3A");
@@ -537,9 +527,7 @@ async fn test_plain_admin_cannot_reset_super_admin_password() {
 /// 同一守卫不能把正常运维也堵掉：普通 admin 改**普通用户**的密码仍应成功。
 #[tokio::test]
 async fn test_plain_admin_can_reset_plain_user_password() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_admin_token, _) = super::get_admin_token(&app).await;
 
     let username = format!("pwd_target_{}", rand::random::<u32>());
@@ -634,9 +622,7 @@ async fn post_verify(app: &axum::Router, token: &str, user_id: &str, device_id: 
 #[tokio::test]
 async fn test_admin_verify_device_reports_unverified_without_cross_signing() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
     let (user_id, _token, device_id) = register_plain_user(&app, "verify_plain").await;
 
@@ -666,9 +652,7 @@ async fn test_admin_verify_device_reports_unverified_without_cross_signing() {
 #[tokio::test]
 async fn test_admin_verify_device_marks_verified_and_records_audit_entry() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
     let (user_id, _token, device_id) = register_plain_user(&app, "verify_signed").await;
 
@@ -719,9 +703,7 @@ async fn test_admin_verify_device_marks_verified_and_records_audit_entry() {
 #[tokio::test]
 async fn test_admin_verify_device_404s_for_unknown_device_and_for_another_users_device() {
     let _guard = test_mutex().lock().await;
-    let Some((app, pool, cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool, &cache).await;
     let (owner, _owner_token, owner_device) = register_plain_user(&app, "verify_owner").await;
     let (_other, _other_token, other_device) = register_plain_user(&app, "verify_other").await;
@@ -742,9 +724,7 @@ async fn test_admin_verify_device_404s_for_unknown_device_and_for_another_users_
 #[tokio::test]
 async fn test_admin_verify_device_rejects_non_admin_callers() {
     let _guard = test_mutex().lock().await;
-    let Some((app, _pool, _cache)) = setup_test_context().await else {
-        return;
-    };
+    let (app, _pool, _cache) = setup_test_context().await;
     let (user_id, token, device_id) = register_plain_user(&app, "verify_nonadmin").await;
 
     let (status, json) = post_verify(&app, &token, &user_id, &device_id).await;

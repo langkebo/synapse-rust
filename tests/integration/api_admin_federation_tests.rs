@@ -8,10 +8,10 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 use tower::ServiceExt;
 
-async fn setup_test_context() -> Option<(axum::Router, Arc<PgPool>)> {
-    let (app, state) = super::setup_fresh_test_app_with_config(|_| {}).await?;
+async fn setup_test_context() -> (axum::Router, Arc<PgPool>) {
+    let (app, state) = super::setup_fresh_test_app_with_config(|_| {}).await;
     let pool = state.services.account.user_storage.pool().clone();
-    Some((app, pool))
+    (app, pool)
 }
 
 async fn get_super_admin_token(app: &axum::Router, pool: &PgPool) -> String {
@@ -49,9 +49,7 @@ async fn register_user(app: &axum::Router, username: &str) -> String {
 
 #[tokio::test]
 async fn test_admin_federation_destinations_routes_work() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("fed-{}.example.com", suffix);
@@ -187,9 +185,7 @@ async fn test_admin_federation_destinations_routes_work() {
 
 #[tokio::test]
 async fn test_admin_federation_destination_writes_require_existing_destination() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let missing_destination = format!("missing-fed-{}.example.com", rand::random::<u32>());
 
@@ -230,9 +226,7 @@ async fn test_admin_federation_destination_writes_require_existing_destination()
 
 #[tokio::test]
 async fn test_admin_federation_single_entry_deletes_require_existing_target() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let missing_server_name = format!("missing-blacklist-{}.example.com", rand::random::<u32>());
     let missing_cache_key = format!("missing-fed-cache-{}", rand::random::<u32>());
@@ -259,9 +253,7 @@ async fn test_admin_federation_single_entry_deletes_require_existing_target() {
 
 #[tokio::test]
 async fn test_admin_federation_blacklist_cache_and_confirm_routes_work() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("blocked-{}.example.com", suffix);
@@ -376,9 +368,7 @@ async fn test_admin_federation_blacklist_cache_and_confirm_routes_work() {
 
 #[tokio::test]
 async fn test_admin_federation_routes_require_admin() {
-    let Some((app, _pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, _pool) = setup_test_context().await;
     let user_token = register_user(&app, &format!("nonadmin_{}", rand::random::<u32>())).await;
 
     let request = Request::builder()
@@ -392,9 +382,7 @@ async fn test_admin_federation_routes_require_admin() {
 
 #[tokio::test]
 async fn test_admin_federation_sensitive_routes_require_super_admin() {
-    let Some((app, _pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, _pool) = setup_test_context().await;
     let (admin_token, _username) = super::get_admin_token(&app).await;
     let server_name = format!("sensitive-fed-{}.example.com", rand::random::<u32>());
 
@@ -431,9 +419,7 @@ async fn test_admin_federation_sensitive_routes_require_super_admin() {
 
 #[tokio::test]
 async fn test_federation_admission_confirm_accept_pending_server() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("pending-accept-{}.example.com", suffix);
@@ -473,9 +459,7 @@ async fn test_federation_admission_confirm_accept_pending_server() {
 
 #[tokio::test]
 async fn test_federation_admission_confirm_reject_pending_server() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("pending-reject-{}.example.com", suffix);
@@ -513,9 +497,7 @@ async fn test_federation_admission_confirm_reject_pending_server() {
 
 #[tokio::test]
 async fn test_federation_admission_confirm_rejects_non_pending() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let active_server = format!("already-active-{}.example.com", suffix);
@@ -540,9 +522,7 @@ async fn test_federation_admission_confirm_rejects_non_pending() {
 
 #[tokio::test]
 async fn test_federation_admission_confirm_unknown_server() {
-    let Some((app, _pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, _pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &_pool).await;
 
     let confirm_request = Request::builder()
@@ -558,9 +538,7 @@ async fn test_federation_admission_confirm_unknown_server() {
 
 #[tokio::test]
 async fn test_federation_admission_list_pending() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
 
@@ -600,9 +578,7 @@ async fn test_federation_admission_list_pending() {
 
 #[tokio::test]
 async fn test_federation_admission_destinations_include_status() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("status-check-{}.example.com", suffix);
@@ -643,9 +619,7 @@ async fn test_federation_admission_destinations_include_status() {
 /// （否则会静默写出一条**创建即过期**、等于没拉黑的条目）。
 #[tokio::test]
 async fn test_admin_federation_blacklist_body_reason_and_expiry_are_persisted() {
-    let Some((app, pool)) = setup_test_context().await else {
-        return;
-    };
+    let (app, pool) = setup_test_context().await;
     let admin_token = get_super_admin_token(&app, &pool).await;
     let suffix = rand::random::<u32>();
     let server_name = format!("body-reason-{}.example.com", suffix);

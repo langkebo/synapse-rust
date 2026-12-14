@@ -79,9 +79,7 @@ async fn register(app: &axum::Router, username: &str) -> String {
 /// 主干：创建 → 详情 → 列表 → 删除 → 再取 404。
 #[tokio::test]
 async fn admin_notification_crud_round_trip() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let created = json!({
@@ -120,9 +118,7 @@ async fn admin_notification_crud_round_trip() {
 /// 列表形状必须稳定：`notifications` 是数组、`next_batch` 键存在（可为 null）。
 #[tokio::test]
 async fn admin_notification_list_shape_is_stable() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, list) = call(&app, get("/_synapse/admin/v1/notifications?limit=10", &admin_token)).await;
@@ -134,9 +130,7 @@ async fn admin_notification_list_shape_is_stable() {
 /// 删除不存在的 id ⇒ 404（不能返回 200 假装删掉了）。
 #[tokio::test]
 async fn delete_unknown_notification_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) =
@@ -148,9 +142,7 @@ async fn delete_unknown_notification_is_not_found() {
 /// 非管理员 ⇒ 403（这一族整体要求管理员，普通用户连列表都不该看到）。
 #[tokio::test]
 async fn admin_notification_requires_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "notification_plain_user").await;
 
     let (status, value) = call(&app, get("/_synapse/admin/v1/notifications", &token)).await;

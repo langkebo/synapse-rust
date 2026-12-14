@@ -5,14 +5,14 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
 /// Task 1.1: Unknown path → 404 JSON with M_UNRECOGNIZED
 #[tokio::test]
 async fn test_fallback_unknown_path_returns_404_json() {
-    let app = setup_test_app().await.expect("test app should start");
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -35,7 +35,7 @@ async fn test_fallback_unknown_path_returns_404_json() {
 /// Task 1.4: Method-not-allowed → 405 JSON with M_UNRECOGNIZED
 #[tokio::test]
 async fn test_method_not_allowed_returns_405_json() {
-    let app = setup_test_app().await.expect("test app should start");
+    let app = setup_test_app().await;
 
     // /health only accepts GET; POST should trigger 405
     let request = Request::builder()

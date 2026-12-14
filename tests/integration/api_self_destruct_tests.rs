@@ -22,9 +22,7 @@ use tower::ServiceExt;
 
 /// 建一个使用默认配置（`self_destruct.enabled = true`）的隔离 schema 应用。
 async fn app() -> (axum::Router, AppState) {
-    super::setup_fresh_test_app_with_config(|_| {})
-        .await
-        .expect("fresh test app setup panics on infrastructure failure, so it is always Some")
+    super::setup_fresh_test_app_with_config(|_| {}).await
 }
 
 /// 注册一个用户，返回 `(access_token, user_id)`。
@@ -300,8 +298,7 @@ async fn disabled_server_rejects_self_destruct_instead_of_ignoring_it() {
     let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).self_destruct.enabled = false;
     })
-    .await
-    .expect("fresh test app setup panics on infrastructure failure, so it is always Some");
+    .await;
     let (token, _user) = register(&app, "selfdestruct_disabled").await;
     let room_id = create_room(&app, &token).await;
 

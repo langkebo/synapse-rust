@@ -41,9 +41,7 @@ fn versions_request() -> Request<Body> {
 
 #[tokio::test]
 async fn production_assembly_is_reachable_and_its_layers_are_observable() {
-    let Some((_harness_app, state)) = setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (_harness_app, state) = setup_fresh_test_app_with_state().await;
     let metrics = state.services.core.server_metrics.clone();
 
     // The bare route table has to be built explicitly: the harness app is already
@@ -92,9 +90,7 @@ async fn production_assembly_is_reachable_and_its_layers_are_observable() {
 /// rewriter are both observable.
 #[tokio::test]
 async fn production_body_limit_surfaces_as_matrix_too_large() {
-    let Some((bare_app, state)) = setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (bare_app, state) = setup_fresh_test_app_with_state().await;
     let token = create_test_user(&bare_app).await;
 
     let mut config = (*state.services.core.config).clone();
@@ -161,9 +157,7 @@ impl synapse_services::module_service::ThirdPartyRule for HangingRule {
 /// handler long enough to observe it.
 #[tokio::test]
 async fn production_request_timeout_bounds_a_hung_write() {
-    let Some((bare_app, state)) = setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (bare_app, state) = setup_fresh_test_app_with_state().await;
     let token = create_test_user(&bare_app).await;
 
     // A room to send into: the admission gate is consulted on event writes only.

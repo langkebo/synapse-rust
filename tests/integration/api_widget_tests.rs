@@ -7,7 +7,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -189,9 +189,7 @@ async fn set_room_power_levels(app: &axum::Router, token: &str, room_id: &str, m
 
 #[tokio::test]
 async fn test_create_widget_succeeds_for_existing_room() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_user_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &token).await;
@@ -225,9 +223,7 @@ async fn test_create_widget_succeeds_for_existing_room() {
 
 #[tokio::test]
 async fn test_create_widget_forbidden_for_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_owner_{}", rand::random::<u32>())).await;
     let outsider_token = register_user(&app, &format!("widget_outsider_{}", rand::random::<u32>())).await;
@@ -258,9 +254,7 @@ async fn test_create_widget_forbidden_for_non_member() {
 
 #[tokio::test]
 async fn test_create_widget_rejects_joined_non_creator() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (owner_token, _) = register_user_with_id(&app, &format!("widget_create_owner_{}", rand::random::<u32>())).await;
     let (member_token, member_user_id) =
@@ -295,9 +289,7 @@ async fn test_create_widget_rejects_joined_non_creator() {
 
 #[tokio::test]
 async fn test_create_widget_allows_joined_room_moderator() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_mod_owner_{}", rand::random::<u32>())).await;
     let (moderator_token, moderator_user_id) =
@@ -334,9 +326,7 @@ async fn test_create_widget_allows_joined_room_moderator() {
 
 #[tokio::test]
 async fn test_create_widget_returns_not_found_for_missing_room() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_missing_{}", rand::random::<u32>())).await;
 
@@ -365,9 +355,7 @@ async fn test_create_widget_returns_not_found_for_missing_room() {
 /// produce when the typed model still allowed `room_id: None`.
 #[tokio::test]
 async fn test_create_widget_rejects_missing_room_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_noroom_{}", rand::random::<u32>())).await;
 
@@ -402,9 +390,7 @@ async fn test_create_widget_rejects_missing_room_id() {
 
 #[tokio::test]
 async fn test_get_widget_requires_authentication() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_auth_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &token).await;
@@ -422,9 +408,7 @@ async fn test_get_widget_requires_authentication() {
 
 #[tokio::test]
 async fn test_get_widget_forbidden_for_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_owner_{}", rand::random::<u32>())).await;
     let viewer_token = register_user(&app, &format!("widget_viewer_{}", rand::random::<u32>())).await;
@@ -447,9 +431,7 @@ async fn test_get_widget_forbidden_for_non_member() {
 
 #[tokio::test]
 async fn test_get_widget_forbidden_for_admin_without_room_access() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_owner_{}", rand::random::<u32>())).await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -472,9 +454,7 @@ async fn test_get_widget_forbidden_for_admin_without_room_access() {
 
 #[tokio::test]
 async fn test_joined_room_member_can_read_and_create_session_but_cannot_modify_widget() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (owner_token, _) = register_user_with_id(&app, &format!("widget_owner_manage_{}", rand::random::<u32>())).await;
     let (member_token, member_user_id) =
@@ -550,9 +530,7 @@ async fn test_joined_room_member_can_read_and_create_session_but_cannot_modify_w
 
 #[tokio::test]
 async fn test_create_widget_session_uses_path_widget_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_session_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &token).await;
@@ -581,9 +559,7 @@ async fn test_create_widget_session_uses_path_widget_id() {
 
 #[tokio::test]
 async fn test_create_widget_session_rejects_mismatched_body_widget_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_mismatch_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &token).await;
@@ -612,9 +588,7 @@ async fn test_create_widget_session_rejects_mismatched_body_widget_id() {
 
 #[tokio::test]
 async fn test_get_room_widget_capabilities_forbidden_for_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_caps_owner_{}", rand::random::<u32>())).await;
     let outsider_token = register_user(&app, &format!("widget_caps_outsider_{}", rand::random::<u32>())).await;
@@ -637,9 +611,7 @@ async fn test_get_room_widget_capabilities_forbidden_for_non_member() {
 
 #[tokio::test]
 async fn test_get_jitsi_config_forbidden_for_non_member() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_jitsi_owner_{}", rand::random::<u32>())).await;
     let outsider_token = register_user(&app, &format!("widget_jitsi_outsider_{}", rand::random::<u32>())).await;
@@ -671,9 +643,7 @@ async fn test_get_jitsi_config_forbidden_for_non_member() {
 
 #[tokio::test]
 async fn test_room_widget_routes_forbidden_for_admin_without_room_access() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_caps_owner_admin_{}", rand::random::<u32>())).await;
     let (admin_token, _) = super::get_admin_token(&app).await;
@@ -705,9 +675,7 @@ async fn test_room_widget_routes_forbidden_for_admin_without_room_access() {
 
 #[tokio::test]
 async fn test_get_room_widget_capabilities_rejects_widget_room_mismatch() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let token = register_user(&app, &format!("widget_caps_mismatch_{}", rand::random::<u32>())).await;
     let room_id = create_room(&app, &token).await;
@@ -730,9 +698,7 @@ async fn test_get_room_widget_capabilities_rejects_widget_room_mismatch() {
 
 #[tokio::test]
 async fn test_set_room_widget_capabilities_rejects_joined_non_creator() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (owner_token, _) =
         register_user_with_id(&app, &format!("widget_caps_owner_write_{}", rand::random::<u32>())).await;
@@ -766,9 +732,7 @@ async fn test_set_room_widget_capabilities_rejects_joined_non_creator() {
 
 #[tokio::test]
 async fn test_get_widget_session_forbidden_for_unrelated_user() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_session_owner_{}", rand::random::<u32>())).await;
     let outsider_token = register_user(&app, &format!("widget_session_outsider_{}", rand::random::<u32>())).await;
@@ -792,9 +756,7 @@ async fn test_get_widget_session_forbidden_for_unrelated_user() {
 
 #[tokio::test]
 async fn test_get_widget_session_forbidden_for_admin_without_room_access() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = register_user(&app, &format!("widget_session_owner_admin_{}", rand::random::<u32>())).await;
     let (admin_token, _) = super::get_admin_token(&app).await;

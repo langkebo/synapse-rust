@@ -18,8 +18,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>)>
-{
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>) {
     super::setup_fresh_test_app_with_pool().await
 }
 
@@ -34,10 +33,7 @@ async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>, 
 ///    （`created_ts, room_id`）不同构，发游标会让客户端续传跳进**未过滤**的列表。
 #[tokio::test]
 async fn test_public_rooms_post_filter_generic_search_term_filters_the_directory() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let term = format!("zzpub{suffix}");
@@ -157,10 +153,7 @@ async fn insert_directory_room(pool: &sqlx::PgPool, room_id: &str, name: &str, r
 /// **列表路径与搜索路径都要应用**（这正是 D-108 那类"只接一半"的错误最容易发生的地方）。
 #[tokio::test]
 async fn test_public_rooms_post_filter_room_types_selects_normal_and_space_rooms() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let prefix = format!("zzroomtype{suffix}");
@@ -240,10 +233,7 @@ async fn test_public_rooms_post_filter_room_types_selects_normal_and_space_rooms
 /// `include_all_networks: false`（顶层，规范默认值）必须接受。
 #[tokio::test]
 async fn test_public_rooms_post_filter_rejects_unsupported_and_malformed_fields() {
-    let Some((app, _pool, _cache)) = setup_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, _pool, _cache) = setup_test_app_with_pool().await;
 
     for (label, body) in [
         ("include_all_networks=true（顶层）", json!({"include_all_networks": true})),

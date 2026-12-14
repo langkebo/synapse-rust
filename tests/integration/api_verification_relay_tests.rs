@@ -52,9 +52,7 @@ async fn register_user(app: &axum::Router, prefix: &str) -> (String, String, Str
 /// `m.key.verification.*` to-device 事件必须被原样中继、并可从 `/sync` 取走。
 #[tokio::test]
 async fn verification_to_device_events_are_relayed_verbatim() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (_admin_token, _) = get_admin_token(&app).await;
 
     let (sender_token, sender_user_id, sender_device_id) = register_user(&app, "vfy_sender").await;
@@ -127,9 +125,7 @@ async fn verification_to_device_events_are_relayed_verbatim() {
 /// 这是本重构的核心断言 —— 只要任一端点还活着，服务端就仍在参与验证判定。
 #[tokio::test]
 async fn server_side_sas_endpoints_are_gone() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
     let (_admin_token, _) = get_admin_token(&app).await;
 
     let (token, _user_id, _device_id) = register_user(&app, "vfy_gone").await;

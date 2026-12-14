@@ -41,7 +41,6 @@ async fn enabled_app() -> (axum::Router, AppState) {
         super::config_mut(container).experimental.msc4512_enabled = true;
     })
     .await
-    .expect("fresh test app setup panics on infrastructure failure, so it is always Some")
 }
 
 async fn register_user(app: &axum::Router, username: &str) -> (String, String) {
@@ -174,9 +173,7 @@ async fn assert_error(response: axum::response::Response, status: StatusCode, er
 /// the plain `M_UNRECOGNIZED` 404 in that case.
 #[tokio::test]
 async fn msc4512_disabled_by_default_returns_unrecognized() {
-    let Some(app) = super::setup_test_app().await else {
-        return;
-    };
+    let app = super::setup_test_app().await;
 
     let response = ServiceExt::<Request<Body>>::oneshot(app, get_request("/_matrix/client/v3/rtc/livekit/foo", None))
         .await

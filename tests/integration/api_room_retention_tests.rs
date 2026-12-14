@@ -15,7 +15,7 @@ use tower::ServiceExt;
 const RETENTION_PATH: &str = "/_matrix/vendor/v1/rooms";
 
 async fn setup_test_app() -> axum::Router {
-    super::setup_fresh_test_app().await.expect("test app must build (DB unavailable is a hard failure)")
+    super::setup_fresh_test_app().await
 }
 
 async fn register_user(app: &axum::Router, username: &str) -> (String, String) {

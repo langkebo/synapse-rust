@@ -87,9 +87,7 @@ async fn register_plain_user(app: &axum::Router) -> String {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_delete_super_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/users/{}", path_user_id(&super_localpart));
@@ -106,9 +104,7 @@ async fn test_plain_admin_cannot_delete_super_admin() {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_deactivate_super_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/users/{}/deactivate", path_user_id(&super_localpart));
@@ -120,9 +116,7 @@ async fn test_plain_admin_cannot_deactivate_super_admin() {
 async fn test_plain_admin_cannot_deactivate_super_admin_via_legacy_path() {
     // `deactivate/{user_id}` 只是路径别名（B-32：上游 Element Admin 仍在用），
     // 共用同一个 handler，不能成为绕过守卫的旁路。
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/deactivate/{}", path_user_id(&super_localpart));
@@ -132,9 +126,7 @@ async fn test_plain_admin_cannot_deactivate_super_admin_via_legacy_path() {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_batch_deactivate_super_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
 
@@ -150,9 +142,7 @@ async fn test_plain_admin_cannot_batch_deactivate_super_admin() {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_logout_super_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/users/{}/logout", path_user_id(&super_localpart));
@@ -165,9 +155,7 @@ async fn test_plain_admin_cannot_logout_super_admin() {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_invalidate_super_admin_sessions() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/user_sessions/{}/invalidate", path_user_id(&super_localpart));
@@ -177,9 +165,7 @@ async fn test_plain_admin_cannot_invalidate_super_admin_sessions() {
 
 #[tokio::test]
 async fn test_plain_admin_cannot_shadow_ban_super_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
     let uri = format!("/_synapse/admin/v1/users/{}/shadow_ban", path_user_id(&super_localpart));
@@ -194,9 +180,7 @@ async fn test_plain_admin_cannot_shadow_ban_super_admin() {
 /// 只断言 200 的话，"200 但 body 形状变了"（客户端据此判断解绑结果）照样漏。
 #[tokio::test]
 async fn test_plain_admin_can_deactivate_plain_user() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (plain_token, _) = super::get_admin_token(&app).await;
     let plain_target = register_plain_user(&app).await;
     let uri = format!("/_synapse/admin/v1/users/{plain_target}/deactivate");

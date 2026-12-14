@@ -11,11 +11,11 @@ use synapse_rust::PresenceState;
 use synapse_storage::PresenceStorage;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>)> {
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>) {
     super::setup_fresh_test_app_with_pool().await
 }
 
@@ -145,9 +145,7 @@ async fn join_room(app: &axum::Router, token: &str, room_id: &str) {
 
 #[tokio::test]
 async fn test_device_management() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, _) = register_user(&app, &format!("user_{}", rand::random::<u32>())).await;
 
     // 1. Get Devices
@@ -207,9 +205,7 @@ async fn test_device_management() {
 
 #[tokio::test]
 async fn test_login_allows_same_device_id_across_users() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let alice = format!("device_owner_{}", rand::random::<u32>());
     let bob = format!("device_attacker_{}", rand::random::<u32>());
@@ -233,9 +229,7 @@ async fn test_login_allows_same_device_id_across_users() {
 
 #[tokio::test]
 async fn test_presence_management() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user(&app, &format!("user_{}", rand::random::<u32>())).await;
 
     // 1. Set Presence
@@ -271,9 +265,7 @@ async fn test_presence_management() {
 
 #[tokio::test]
 async fn test_presence_status_shared_across_r0_and_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user(&app, &format!("presence_shared_{}", rand::random::<u32>())).await;
 
     let set_request = Request::builder()
@@ -308,9 +300,7 @@ async fn test_presence_status_shared_across_r0_and_v3() {
 
 #[tokio::test]
 async fn test_presence_read_rejects_other_user() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (owner_token, owner_user_id) = register_user(&app, &format!("presence_owner_{}", rand::random::<u32>())).await;
     let (guest_token, _) = register_user(&app, &format!("presence_guest_{}", rand::random::<u32>())).await;
 
@@ -349,9 +339,7 @@ async fn test_presence_read_rejects_other_user() {
 
 #[tokio::test]
 async fn test_presence_admin_cannot_read_another_users_status() {
-    let Some((app, pool, cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_app_with_pool().await;
 
     let (owner_token, owner_user_id) =
         register_user(&app, &format!("presence_admin_owner_{}", rand::random::<u32>())).await;
@@ -386,9 +374,7 @@ async fn test_presence_admin_cannot_read_another_users_status() {
 
 #[tokio::test]
 async fn test_presence_list_boundary_is_preserved() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, _) = register_user(&app, &format!("presence_list_{}", rand::random::<u32>())).await;
 
     let v3_request = Request::builder()
@@ -425,9 +411,7 @@ async fn test_presence_list_boundary_is_preserved() {
 
 #[tokio::test]
 async fn test_presence_list_after_session_invalidation_and_relogin() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let username = format!("presence_relogin_{}", rand::random::<u32>());
     let (_, user_id) = register_user(&app, &username).await;
@@ -462,9 +446,7 @@ async fn test_presence_list_after_session_invalidation_and_relogin() {
 
 #[tokio::test]
 async fn test_presence_list_filters_users_without_shared_rooms() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (alice_token, alice_user_id) =
         register_user(&app, &format!("presence_filter_alice_{}", rand::random::<u32>())).await;
     let (bob_token, bob_user_id) = register_user(&app, &format!("presence_filter_bob_{}", rand::random::<u32>())).await;
@@ -521,9 +503,7 @@ async fn test_presence_list_filters_users_without_shared_rooms() {
 
 #[tokio::test]
 async fn test_presence_list_allows_users_with_shared_rooms() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (alice_token, alice_user_id) =
         register_user(&app, &format!("presence_shared_alice_{}", rand::random::<u32>())).await;
     let (bob_token, bob_user_id) = register_user(&app, &format!("presence_shared_bob_{}", rand::random::<u32>())).await;
@@ -584,9 +564,7 @@ async fn test_presence_list_allows_users_with_shared_rooms() {
 
 #[tokio::test]
 async fn test_presence_list_hides_stale_unauthorized_subscriptions() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
     let (alice_token, alice_user_id) =
         register_user(&app, &format!("presence_stale_alice_{}", rand::random::<u32>())).await;
     let (bob_token, bob_user_id) = register_user(&app, &format!("presence_stale_bob_{}", rand::random::<u32>())).await;
@@ -627,9 +605,7 @@ async fn test_presence_list_hides_stale_unauthorized_subscriptions() {
 
 #[tokio::test]
 async fn test_presence_routes_remain_stable_under_concurrency() {
-    let Some(pool) = super::get_test_pool().await else {
-        return;
-    };
+    let pool = super::get_test_pool().await;
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let presence = PresenceStorage::new(pool.clone(), cache.clone());
     let suffix = rand::random::<u32>();

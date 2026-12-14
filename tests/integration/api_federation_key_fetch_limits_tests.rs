@@ -169,22 +169,20 @@ fn assert_key_fetch_not_found(response: (StatusCode, serde_json::Value), context
 async fn setup_test_app_with_federation_key_fetch_config(
     key_fetch_timeout_ms: u64,
     key_fetch_max_concurrency: usize,
-) -> Option<axum::Router> {
-    let pool = super::get_test_pool().await?;
+) -> axum::Router {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).federation.key_fetch_timeout_ms = key_fetch_timeout_ms;
     super::config_mut(&mut container).federation.key_fetch_max_concurrency = key_fetch_max_concurrency;
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 #[tokio::test]
 async fn test_federation_key_fetch_respects_timeout_config() {
-    let Some(app) = setup_test_app_with_federation_key_fetch_config(1, 8).await else {
-        return;
-    };
+    let app = setup_test_app_with_federation_key_fetch_config(1, 8).await;
     let (origin, _metrics) = start_key_server(50, None).await;
 
     let request = Request::builder()
@@ -197,9 +195,7 @@ async fn test_federation_key_fetch_respects_timeout_config() {
 
 #[tokio::test]
 async fn test_federation_key_fetch_global_concurrency_limit_is_enforced() {
-    let Some(app) = setup_test_app_with_federation_key_fetch_config(5000, 1).await else {
-        return;
-    };
+    let app = setup_test_app_with_federation_key_fetch_config(5000, 1).await;
     let (origin, metrics) = start_key_server(50, None).await;
 
     let mut tasks = Vec::new();
@@ -231,9 +227,7 @@ async fn test_federation_key_fetch_global_concurrency_limit_is_enforced() {
 
 #[tokio::test]
 async fn test_federation_key_fetch_backoff_skips_retries() {
-    let Some(app) = setup_test_app_with_federation_key_fetch_config(5000, 8).await else {
-        return;
-    };
+    let app = setup_test_app_with_federation_key_fetch_config(5000, 8).await;
     let (origin, metrics) = start_key_server(0, Some(StatusCode::INTERNAL_SERVER_ERROR)).await;
 
     let request = Request::builder()

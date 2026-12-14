@@ -100,7 +100,7 @@
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,736 个 `.rs` / 575,296 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,739 个 `.rs` / 574,003 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -766,15 +766,16 @@ SDK lane fixture（default + `all-extensions`）重生成后条目数下降，`r
 `ALL_EXTENSIONS` 与根 `Cargo.toml` 的 `all-extensions` 成员一致（P4-2 已同步移除
 `cas-sso`）。
 
-#### P4-5 ✅ 生成物已有新鲜度门禁（2026-11-21 完成）
+#### P4-5 ✅ 生成物已有新鲜度门禁（2026-11-21 完成；2026-12-14 收敛为一处基线）
 
-**现象**：`scripts/api_test/response_schemas.json`（56,444 行）与
+**现象**：旧的响应快照 JSON（`api_test/response_schemas.json`，56,444 行，已于 2026-12-14
+删除，见下）与
 `synapse-web/src/routes/derived_route_table_always.inc.rs`（5,524 行）都在版本库里。后者由
 合约门禁守着；前者由 `scripts/api_test/probe_responses.py` 采集写入，**没有任何脚本比对它与
 当前路由/响应是否一致**。
 
-**证据**：`scripts/api_test/probe_responses.py:32`（输出路径常量）、
-`scripts/api_test/README.md:221`（"存档原始采集结果"）；`scripts/ci/` 下检索该文件名零命中。
+**证据**：`scripts/api_test/probe_responses.py`（输出路径常量）、
+`scripts/api_test/README.md`（"存档原始采集结果"）；`scripts/ci/` 下检索该文件名零命中。
 
 **影响**：路由或响应体改了而快照没重采，快照就变成"看起来权威"的过期事实；56k 行的 diff 噪音
 也会掩盖真实改动。
@@ -784,16 +785,29 @@ SDK lane fixture（default + `all-extensions`）重生成后条目数下降，`r
 - `--check` 不写文件，重采存档里的那批路由，逐条比对 `status` 与归一化响应结构
   （`schema_signature()`，忽略随样本浮动的 `required`）；spec 新增可探测路由而存档没跟上
   也算漂移。无活服务器 / 缺 `curl` 或 PyYAML ⇒ 打印 `SKIP` + 原因并退出 0。
-- `--record-only` 只刷新 `response_schemas.json`，不改写 OpenAPI spec。
+- `--record-only` 只刷新基线，不改写 OpenAPI spec。
 - 已接入 `scripts/quality/preflight.sh`（每次都跑；成功时打印 OK/SKIP 那两行，失败 `fail=1`）。
+
+**2026-12-14 收敛（问题 13）**：基线不再单独存一个 JSON。`response_schemas.json` 已并入
+`scripts/api_test/expectations.yaml` 的 `baseline:` 段 —— 同一个文件里既有**人写的期望**
+（`schemas:` / `overrides:`），也有**机器采到的现状**（`baseline:`），`--check` 比对的不再
+跨两个文件。采集只重写标记行之后的段落，手写部分原样保留。
+
+同时新增「公开路由 × 期望覆盖门禁」`scripts/api_test/expectation_coverage.py`：
+`scripts/contract/route_auth_public.txt` 里每条 `kind=public` 的路由，都必须在
+`expectations.yaml` 有可判定的期望（成功体形状，或 `expect_status`，或带原因的 `skip`），
+缺一条即退出 1。理由见 §4.1：匿名 2xx 会被自动判 PASS，所以"公开"这件事必须由
+人显式声明并附带期望，否则鉴权回归反而让测试更绿。`run_api_tests.py` 发请求前调用同一个
+函数，preflight 也跑同一份判据。
 
 **顺手修掉的真问题**：存档里的路径全是已不存在的 `/r0` 前缀（spec 早已迁到 `/v3`），
 `token_manager.py` 的登录 URL 也还写死在 `/r0`。两处都已改到 `/v3`，并用 `--record-only`
 重采了基线（`56,444` → `2,150` 行，51 个可探测端点：7 个 2xx / 44 个 4xx）。
 
-**验收**：篡改存档里任一条 `status` 后 `python3 scripts/api_test/probe_responses.py --check`
+**验收**：篡改基线里任一条 `status` 后 `python3 scripts/api_test/probe_responses.py --check`
 退出 1（实测：`get /_matrix/client/v1/config/client: status 201 → 200`），复原后退出 0；
-无服务器环境下打印 `SKIP`。
+无服务器环境下打印 `SKIP`。删掉任一 public 路由的期望后
+`python3 scripts/api_test/expectation_coverage.py` 退出 1。
 
 #### P4-6 ✅ 69 个 `check_*` 门禁的维护成本（2026-11-21 完成；当前 70 个）
 

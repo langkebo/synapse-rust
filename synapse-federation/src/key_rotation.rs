@@ -18,6 +18,7 @@ use tokio::sync::RwLock;
 use tokio::time::{interval, Duration as TokioDuration};
 use tokio_util::sync::CancellationToken;
 
+mod static_key;
 const DEFAULT_KEY_ROTATION_INTERVAL_DAYS: i64 = 7;
 const DEFAULT_KEY_ROTATION_THRESHOLD_DAYS: i64 = 1;
 const DEFAULT_KEY_GRACE_PERIOD_MINUTES: i64 = 5;
@@ -109,6 +110,8 @@ pub struct KeyRotationManager {
     rotation_enabled: Arc<RwLock<bool>>,
     signing_keys_table_ready: Arc<AtomicBool>,
     signing_key_path: Option<String>,
+    /// `federation.signing_key` 配置的静态种子（见 [`static_key`]）。
+    static_signing_key: Option<static_key::StaticSigningKey>,
     master_key: Option<Vec<u8>>,
     allow_plaintext_signing_keys: bool,
     rotation_config: Arc<RwLock<FederationRotationConfig>>,
@@ -135,9 +138,7 @@ impl KeyRotationManager {
         master_key: Option<Vec<u8>>,
     ) -> Self {
         if master_key.is_none() {
-            tracing::info!(
-                "No signing_key_master_key configured — key storage policy will be determined by allow_plaintext_signing_keys."
-            );
+            tracing::info!("No signing_key_master_key configured — storage follows allow_plaintext_signing_keys.");
         }
         Self {
             pool: pool.clone(),
@@ -147,6 +148,7 @@ impl KeyRotationManager {
             rotation_enabled: Arc::new(RwLock::new(true)),
             signing_keys_table_ready: Arc::new(AtomicBool::new(false)),
             signing_key_path,
+            static_signing_key: None,
             master_key,
             allow_plaintext_signing_keys: false,
             rotation_config: Arc::new(RwLock::new(FederationRotationConfig::default())),
@@ -423,6 +425,10 @@ impl KeyRotationManager {
 
     /// See [`load_or_create_key`.
     pub async fn load_or_create_key(&self) -> Result<(), ApiError> {
+        if let Some(static_key) = &self.static_signing_key {
+            return self.load_static_signing_key(static_key).await;
+        }
+
         self.ensure_signing_keys_table().await?;
 
         let existing_key = sqlx::query_as!(
@@ -513,17 +519,14 @@ impl KeyRotationManager {
         Ok(())
     }
 
-    /// See [`initialize`.
-    pub async fn initialize(&self, secret_key: &str, key_id: &str) -> Result<(), ApiError> {
-        self.ensure_signing_keys_table().await?;
-
+    /// 用给定种子构造当前密钥对象（不落库）。
+    async fn build_signing_key(&self, secret_key: &str, key_id: &str) -> Result<SigningKey, ApiError> {
         let created_ts = current_timestamp_millis();
         let interval_days = self.rotation_config.read().await.rotation_interval_days;
         let expires_at = (Utc::now() + Duration::days(interval_days)).timestamp_millis();
-
         let public_key = self.derive_public_key(secret_key)?;
 
-        let signing_key = SigningKey {
+        Ok(SigningKey {
             server_name: self.server_name.clone(),
             key_id: key_id.to_string(),
             secret_key: secret_key.to_string(),
@@ -535,13 +538,11 @@ impl KeyRotationManager {
             }),
             ts_added_ms: created_ts,
             ts_valid_until_ms: expires_at,
-        };
+        })
+    }
 
-        *self.current_key.write().await = Some(signing_key.clone());
-
-        let stored_secret_key =
-            Self::resolve_stored_secret_key(&self.master_key, self.allow_plaintext_signing_keys, secret_key)?;
-
+    /// 把密钥写入 `federation_signing_keys`（`stored_secret_key` 可能已加密）。
+    async fn persist_signing_key(&self, signing_key: &SigningKey, stored_secret_key: &str) -> Result<(), ApiError> {
         let key_json = json!({
             "public_key": signing_key.public_key
         });
@@ -561,7 +562,7 @@ impl KeyRotationManager {
             ",
             &self.server_name,
             &signing_key.key_id,
-            &stored_secret_key,
+            stored_secret_key,
             &signing_key.public_key,
             signing_key.created_ts,
             signing_key.expires_at,
@@ -572,6 +573,20 @@ impl KeyRotationManager {
         .execute(&*self.pool)
         .await?;
 
+        Ok(())
+    }
+
+    /// See [`initialize`.
+    pub async fn initialize(&self, secret_key: &str, key_id: &str) -> Result<(), ApiError> {
+        self.ensure_signing_keys_table().await?;
+
+        let signing_key = self.build_signing_key(secret_key, key_id).await?;
+        *self.current_key.write().await = Some(signing_key.clone());
+
+        let stored_secret_key =
+            Self::resolve_stored_secret_key(&self.master_key, self.allow_plaintext_signing_keys, secret_key)?;
+        self.persist_signing_key(&signing_key, &stored_secret_key).await?;
+
         if let Err(e) = self.export_signing_key_to_file(&signing_key).await {
             tracing::warn!("Failed to export signing key to file: {}", e);
         }
@@ -581,6 +596,10 @@ impl KeyRotationManager {
 
     /// See [`should_rotate_keys`.
     pub async fn should_rotate_keys(&self) -> bool {
+        // 配置钉住了签名种子时不做自动轮换：轮换会换成随机新密钥，配置随即失效。
+        if self.static_signing_key.is_some() {
+            return false;
+        }
         if let Some(key) = &*self.current_key.read().await {
             let now = current_timestamp_millis();
             let threshold_days = self.rotation_config.read().await.rotation_threshold_days;
@@ -605,7 +624,7 @@ impl KeyRotationManager {
         drop(current);
 
         let key_id = requested_key_id.unwrap_or_else(new_key_id);
-        let (key_id, secret_key) = self.generate_new_key_pair(&key_id);
+        let secret_key = base64::engine::general_purpose::STANDARD_NO_PAD.encode(rand::random::<[u8; 32]>());
 
         self.initialize(&secret_key, &key_id).await?;
 
@@ -629,28 +648,9 @@ impl KeyRotationManager {
         Ok(())
     }
 
-    fn generate_new_key_pair(&self, key_id: &str) -> (String, String) {
-        let secret_key = base64::engine::general_purpose::STANDARD_NO_PAD.encode(rand::random::<[u8; 32]>());
-
-        (key_id.to_string(), secret_key)
-    }
-
     fn derive_public_key(&self, secret_key: &str) -> Result<String, ApiError> {
-        let secret_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD_NO_PAD
-            .decode(secret_key)
-            .map_err(|e| ApiError::internal_with_cause("Invalid secret key format", e))?
-            .try_into()
-            .map_err(|bytes: Vec<u8>| {
-                ApiError::internal_with_cause(
-                    "Secret key must be 32 bytes",
-                    std::io::Error::other(format!("got {} bytes", bytes.len())),
-                )
-            })?;
-
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&secret_bytes);
-        let verifying_key = signing_key.verifying_key();
-
-        Ok(base64::engine::general_purpose::STANDARD_NO_PAD.encode(verifying_key.as_bytes()))
+        static_key::public_key_from_seed(secret_key)
+            .map_err(|e| ApiError::internal_with_cause("Invalid secret key format", std::io::Error::other(e)))
     }
 
     /// See [`get_current_key`.
@@ -950,14 +950,6 @@ mod tests {
         assert!(!ts_hex.is_empty());
         assert_eq!(rand_hex.len(), 8);
         u32::from_str_radix(rand_hex, 16).expect("rand should be hex");
-    }
-
-    #[tokio::test]
-    async fn generate_new_key_pair_returns_32_byte_secret() {
-        let (key_id, secret) = test_manager().generate_new_key_pair("ed25519:test");
-        assert_eq!(key_id, "ed25519:test");
-        let decoded = base64::engine::general_purpose::STANDARD_NO_PAD.decode(&secret).expect("valid base64");
-        assert_eq!(decoded.len(), 32, "secret should be 32 bytes");
     }
 
     #[tokio::test]

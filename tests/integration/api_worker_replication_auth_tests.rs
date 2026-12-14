@@ -52,7 +52,7 @@ fn heartbeat_request(worker_id: &str, secret: Option<&str>) -> Request<Body> {
     builder.body(Body::from(json!({ "status": "running", "load_stats": null }).to_string())).unwrap()
 }
 
-async fn setup_test_app_with_replication_secret() -> Option<(axum::Router, String, String)> {
+async fn setup_test_app_with_replication_secret() -> (axum::Router, String, String) {
     let pool = super::require_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).worker.enabled = true;
@@ -68,7 +68,7 @@ async fn setup_test_app_with_replication_secret() -> Option<(axum::Router, Strin
     let worker_id = format!("worker-{}", rand::random::<u32>());
     register_worker(&app, &admin_token, &worker_id).await;
 
-    Some((app, admin_token, worker_id))
+    (app, admin_token, worker_id)
 }
 
 async fn register_worker(app: &axum::Router, admin_token: &str, worker_id: &str) {
@@ -101,9 +101,7 @@ async fn register_worker(app: &axum::Router, admin_token: &str, worker_id: &str)
 
 #[tokio::test]
 async fn test_worker_endpoints_require_replication_secret_when_enabled() {
-    let Some((app, _admin_token, worker_id)) = setup_test_app_with_replication_secret().await else {
-        return;
-    };
+    let (app, _admin_token, worker_id) = setup_test_app_with_replication_secret().await;
 
     // ① 完全不带凭据
     assert_error(
@@ -183,9 +181,7 @@ async fn test_worker_body_endpoints_are_not_mounted_when_replication_http_disabl
 
 #[tokio::test]
 async fn test_admin_worker_endpoints_still_require_admin_jwt() {
-    let Some((app, admin_token, worker_id)) = setup_test_app_with_replication_secret().await else {
-        return;
-    };
+    let (app, admin_token, worker_id) = setup_test_app_with_replication_secret().await;
 
     // 只有共享 secret、没有 admin JWT ⇒ 401（这条守住"worker 凭据 ≠ 管理员凭据"）。
     // errcode 用 M_MISSING_TOKEN：请求根本没带 Authorization 头，属「缺少 access

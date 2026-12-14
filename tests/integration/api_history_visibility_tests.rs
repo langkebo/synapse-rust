@@ -155,9 +155,7 @@ async fn annotation_event_ids(app: &axum::Router, token: &str, room_id: &str, ta
 /// was involved must not be served either.
 #[tokio::test]
 async fn relations_hide_annotations_created_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -219,9 +217,7 @@ async fn search_event_ids(app: &axum::Router, token: &str, term: &str) -> Vec<St
 /// read pre-join history that `/messages` and `/sync` now hide.
 #[tokio::test]
 async fn search_hides_hits_from_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -279,9 +275,7 @@ async fn sync_timeline_event_ids(app: &axum::Router, token: &str, room_id: &str)
 /// very first `/sync` used to hand over the room's whole pre-join history.
 #[tokio::test]
 async fn sync_timeline_hides_history_from_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -356,9 +350,7 @@ async fn sync_unread_counts(app: &axum::Router, token: &str, room_id: &str) -> (
 /// it is not allowed to read.
 #[tokio::test]
 async fn unread_counts_ignore_history_from_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -423,9 +415,7 @@ async fn room_sync_event_ids(app: &axum::Router, token: &str, room_id: &str) -> 
 /// the room's pre-join history from here after `/sync` itself had been fixed.
 #[tokio::test]
 async fn room_sync_hides_history_from_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -460,9 +450,7 @@ async fn room_sync_hides_history_from_before_the_caller_joined() {
 /// (silent undercounting) in place of the one being fixed.
 #[tokio::test]
 async fn unread_counts_still_count_history_a_shared_room_makes_readable() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -492,9 +480,7 @@ async fn unread_counts_still_count_history_a_shared_room_makes_readable() {
 /// The core leak, at the endpoint clients actually page with.
 #[tokio::test]
 async fn joined_visibility_hides_history_from_before_the_caller_joined() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -552,9 +538,7 @@ async fn joined_visibility_hides_history_from_before_the_caller_joined() {
 /// `invited` is one step looser than `joined`: being invited is enough.
 #[tokio::test]
 async fn invited_visibility_exposes_history_from_the_invite() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 
@@ -578,9 +562,7 @@ async fn invited_visibility_exposes_history_from_the_invite() {
 /// `GET /event/{eventId}` must not become an oracle for hidden events.
 #[tokio::test]
 async fn single_event_read_hides_a_pre_join_event_before_its_id() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let alice = super::create_test_user(&app).await;
     let room_id = create_public_room(&app, &alice).await;
 

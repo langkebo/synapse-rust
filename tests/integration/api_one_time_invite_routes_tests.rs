@@ -58,9 +58,7 @@ async fn post_json(app: &axum::Router, uri: &str, token: Option<&str>, body: Opt
 
 #[tokio::test]
 async fn claim_creates_room_and_invites_claimer_once() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (owner_token, _owner_id) = register_user(&app, "oti_owner").await;
     let (claimer_token, claimer_id) = register_user(&app, "oti_claimer").await;
@@ -117,9 +115,7 @@ fn urlencoding(value: &str) -> String {
 
 #[tokio::test]
 async fn expired_token_is_rejected() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (owner_token, _) = register_user(&app, "oti_expired_owner").await;
     let (claimer_token, _) = register_user(&app, "oti_expired_claimer").await;
@@ -140,9 +136,7 @@ async fn expired_token_is_rejected() {
 
 #[tokio::test]
 async fn unknown_token_is_not_found() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
     let (claimer_token, _) = register_user(&app, "oti_unknown_claimer").await;
 
@@ -153,9 +147,7 @@ async fn unknown_token_is_not_found() {
 
 #[tokio::test]
 async fn endpoints_require_authentication() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app = ctx.app.clone();
 
     let (create_status, _) = post_json(&app, CREATE_PATH, None, None).await;

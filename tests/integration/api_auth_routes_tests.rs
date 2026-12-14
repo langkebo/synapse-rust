@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use synapse_common::room_versions::{DEFAULT_ROOM_VERSION, SUPPORTED_ROOM_VERSIONS};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -35,9 +35,7 @@ async fn register_user(app: &axum::Router, username: &str) -> String {
 
 #[tokio::test]
 async fn test_register_and_login_routes_work_across_r0_and_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let r0_register_request =
         Request::builder().method("GET").uri("/_matrix/client/v3/register").body(Body::empty()).unwrap();
@@ -78,9 +76,7 @@ async fn test_register_and_login_routes_work_across_r0_and_v3() {
 /// it is a 400 `M_UNKNOWN` (previously returned 200 + access token).
 #[tokio::test]
 async fn test_login_with_unknown_type_is_rejected() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .method("POST")
@@ -107,9 +103,7 @@ async fn test_login_with_unknown_type_is_rejected() {
 
 #[tokio::test]
 async fn test_auth_router_preserves_qr_and_refresh_boundaries() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let v1_qr_request =
         Request::builder().method("GET").uri("/_matrix/client/v1/login/get_qr_code").body(Body::empty()).unwrap();
@@ -139,9 +133,7 @@ async fn test_auth_router_preserves_qr_and_refresh_boundaries() {
 
 #[tokio::test]
 async fn test_client_capabilities_and_media_config_routes_work_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let r0_capabilities_request =
         Request::builder().method("GET").uri("/_matrix/client/v3/capabilities").body(Body::empty()).unwrap();
@@ -187,9 +179,7 @@ async fn test_client_capabilities_and_media_config_routes_work_across_versions()
 
 #[tokio::test]
 async fn test_versions_and_public_capabilities_match_declared_room_version_surface() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let versions_request =
         Request::builder().method("GET").uri("/_matrix/client/versions").body(Body::empty()).unwrap();
@@ -256,9 +246,7 @@ async fn test_versions_and_public_capabilities_match_declared_room_version_surfa
 
 #[tokio::test]
 async fn test_auth_metadata_returns_unrecognized_when_oidc_is_disabled() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -286,9 +274,7 @@ async fn test_auth_metadata_returns_unrecognized_when_oidc_is_disabled() {
 /// 用什么方式去换 token。
 #[tokio::test]
 async fn test_auth_metadata_advertises_public_clients_only_without_confidential_secrets() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(enable_builtin_oidc).await else {
-        return;
-    };
+    let (app, _state) = super::setup_fresh_test_app_with_config(enable_builtin_oidc).await;
 
     let (status, body) = get_auth_metadata(app).await;
 
@@ -315,17 +301,14 @@ async fn test_auth_metadata_advertises_public_clients_only_without_confidential_
 /// 判定"这个服务器不支持我"，然后退回密码登录 —— 静默降级，没人会报 bug。
 #[tokio::test]
 async fn test_auth_metadata_advertises_secret_methods_once_confidential_clients_exist() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         enable_builtin_oidc(container);
         super::config_mut(container)
             .builtin_oidc
             .client_secrets
             .insert("confidential-client".to_string(), "s3cr3t".to_string());
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (status, body) = get_auth_metadata(app).await;
 
@@ -377,9 +360,7 @@ async fn get_auth_metadata(app: axum::Router) -> (StatusCode, Value) {
 /// `api_route_ledger_tests` 的快照 + manifest 承担（全表覆盖），两者互补。
 #[tokio::test]
 async fn test_removed_auth_issuer_endpoint_is_not_served() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -404,9 +385,7 @@ async fn test_removed_auth_issuer_endpoint_is_not_served() {
 /// literal `:auth_type` segment never matches `<auth_type>/fallback/web`.
 #[tokio::test]
 async fn test_auth_fallback_web_route_matches_a_real_auth_type() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -435,9 +414,7 @@ async fn test_auth_fallback_web_route_matches_a_real_auth_type() {
 /// 若将来引入前缀/通配式宽松匹配，下面这些请求会变成 200/400/401/405，用例立刻红。
 #[tokio::test]
 async fn test_extraneous_path_suffix_and_trailing_slash_are_not_routed() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // 公开端点、需要认证的端点、敏感管理端点各覆盖一种形态。
     let cases = [

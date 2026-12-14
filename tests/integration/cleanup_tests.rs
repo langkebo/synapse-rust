@@ -7,8 +7,8 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_fresh_test_app_with_admin() -> Option<(axum::Router, String)> {
-    let ctx = TestContext::new().await?;
+async fn setup_fresh_test_app_with_admin() -> (axum::Router, String) {
+    let ctx = TestContext::new().await;
     let app = ctx.app.clone();
     let pool = ctx.pool.clone();
 
@@ -63,15 +63,12 @@ async fn setup_fresh_test_app_with_admin() -> Option<(axum::Router, String)> {
     let login_json: Value = serde_json::from_slice(&body).unwrap();
     let token = login_json["access_token"].as_str().unwrap().to_string();
 
-    Some((app, token))
+    (app, token)
 }
 
 #[tokio::test]
 async fn test_cleanup_api() {
-    let Some((app, admin_token)) = setup_fresh_test_app_with_admin().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, admin_token) = setup_fresh_test_app_with_admin().await;
 
     // 1. Call cleanup all
     let req = Request::builder()
@@ -109,10 +106,7 @@ async fn test_cleanup_api() {
 
 #[tokio::test]
 async fn test_cleanup_api_unauthorized() {
-    let Some(app) = setup_fresh_test_app().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let req = Request::builder()
         .method("POST")

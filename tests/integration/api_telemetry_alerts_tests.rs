@@ -14,7 +14,7 @@ use synapse_web::AppState;
 use tower::ServiceExt;
 use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
 
-async fn setup_test_app() -> Option<(axum::Router, AppState)> {
+async fn setup_test_app() -> (axum::Router, AppState) {
     // Use require_test_pool() for per-test schema isolation. The telemetry
     // tests assert exact appservice counts (e.g. total_services == 3), which
     // break when leftover registrations from earlier tests persist in the
@@ -25,14 +25,12 @@ async fn setup_test_app() -> Option<(axum::Router, AppState)> {
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
     let app = create_router(state.clone());
-    Some((app, state))
+    (app, state)
 }
 
 #[tokio::test]
 async fn test_telemetry_metrics_alerts_and_ack() {
-    let Some((app, state)) = setup_test_app().await else {
-        return;
-    };
+    let (app, state) = setup_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let counter = state.services.core.metrics.register_counter("telemetry_test_counter".to_string());
@@ -172,9 +170,7 @@ async fn test_telemetry_metrics_alerts_and_ack() {
 
 #[tokio::test]
 async fn test_telemetry_metrics_reflect_real_scheduler_recovery_flow() {
-    let Some((app, state)) = setup_test_app().await else {
-        return;
-    };
+    let (app, state) = setup_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let failing_server = MockServer::start().await;
@@ -383,9 +379,7 @@ async fn test_telemetry_metrics_reflect_real_scheduler_recovery_flow() {
 
 #[tokio::test]
 async fn test_telemetry_metrics_preserve_explainable_mixed_contention_counts() {
-    let Some((app, state)) = setup_test_app().await else {
-        return;
-    };
+    let (app, state) = setup_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let failing_server = MockServer::start().await;

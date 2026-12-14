@@ -8,11 +8,11 @@ use synapse_common::current_timestamp_millis;
 use synapse_rust::cache::CacheManager;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>)> {
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>, Arc<CacheManager>) {
     super::setup_fresh_test_app_with_pool().await
 }
 
@@ -81,9 +81,7 @@ async fn set_profile_visibility_private(pool: &sqlx::PgPool, user_id: &str) {
 
 #[tokio::test]
 async fn test_profile_validation_fixes() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user(&app, &format!("profile_{}", rand::random::<u32>())).await;
 
     // Test 1: Update displayname with too long string
@@ -205,9 +203,7 @@ async fn test_profile_validation_fixes() {
 
 #[tokio::test]
 async fn test_account_routes_work_across_r0_and_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, user_id) = register_user(&app, "test_account_versions").await;
 
     let r0_whoami_request = Request::builder()
@@ -308,9 +304,7 @@ async fn test_account_routes_work_across_r0_and_v3() {
 
 #[tokio::test]
 async fn test_private_profile_subfields_follow_profile_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) =
         register_user(&app, &format!("profile_private_alice_{}", rand::random::<u32>())).await;
@@ -379,9 +373,7 @@ async fn test_private_profile_subfields_follow_profile_visibility() {
 
 #[tokio::test]
 async fn test_msc4133_extended_profile_fields_support_crud_and_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) = register_user(&app, &format!("msc4133_alice_{}", rand::random::<u32>())).await;
     let (bob_token, _) = register_user(&app, &format!("msc4133_bob_{}", rand::random::<u32>())).await;
@@ -470,9 +462,7 @@ async fn test_msc4133_extended_profile_fields_support_crud_and_visibility() {
 /// read return 400 rather than 500 `M_UNKNOWN`.
 #[tokio::test]
 async fn test_msc4133_non_object_document_is_bad_request_not_server_error() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (token, user_id) = register_user(&app, &format!("msc4133_bad_{}", rand::random::<u32>())).await;
 
@@ -523,9 +513,7 @@ async fn test_msc4133_non_object_document_is_bad_request_not_server_error() {
 
 #[tokio::test]
 async fn test_admin_cannot_update_another_users_profile_via_client_api() {
-    let Some((app, pool, cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, cache) = setup_test_app_with_pool().await;
 
     let (admin_token, admin_user_id) = register_user(&app, &format!("profile_admin_{}", rand::random::<u32>())).await;
     let (_target_token, target_user_id) =
@@ -547,9 +535,7 @@ async fn test_admin_cannot_update_another_users_profile_via_client_api() {
 
 #[tokio::test]
 async fn test_user_directory_profile_respects_profile_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) =
         register_user(&app, &format!("directory_private_alice_{}", rand::random::<u32>())).await;
@@ -592,9 +578,7 @@ async fn test_user_directory_profile_respects_profile_visibility() {
 
 #[tokio::test]
 async fn test_user_directory_search_and_list_respect_profile_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) = register_user(&app, &format!("directory_list_alice_{}", rand::random::<u32>())).await;
     let (bob_token, bob_id) = register_user(&app, &format!("directory_list_bob_{}", rand::random::<u32>())).await;
@@ -656,9 +640,7 @@ async fn test_user_directory_search_and_list_respect_profile_visibility() {
 
 #[tokio::test]
 async fn test_client_search_users_respects_profile_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) = register_user(&app, &format!("alice_pvtest_{}", rand::random::<u32>())).await;
     let (bob_token, bob_id) = register_user(&app, &format!("bob_pvtest_{}", rand::random::<u32>())).await;
@@ -727,9 +709,7 @@ async fn test_client_search_users_respects_profile_visibility() {
 
 #[tokio::test]
 async fn test_search_recipients_respects_profile_visibility() {
-    let Some((app, pool, _cache)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = setup_test_app_with_pool().await;
 
     let (alice_token, alice_id) =
         register_user(&app, &format!("recipient_hidden_alice_{}", rand::random::<u32>())).await;

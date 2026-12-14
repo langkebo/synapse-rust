@@ -1533,6 +1533,10 @@ check_env_file() {
         # 生成密钥阶段就给出可读报错，而不是留给稍后的 `compose config` 抛原始错误。
         TOKEN_HASH_SECRET
         WORKER_REPLICATION_SECRET
+        # 联邦签名种子：必须是 base64 编码的 32 字节（`openssl rand -base64 32`）。
+        # 服务启动时会把它当作 ed25519 种子加载（并校验与 server.signing_key_path
+        # 指向的密钥一致），占位符会让容器反复重启而不是静默用一把假密钥签名。
+        FEDERATION_SIGNING_KEY
     )
     local missing_vars=()
     local var

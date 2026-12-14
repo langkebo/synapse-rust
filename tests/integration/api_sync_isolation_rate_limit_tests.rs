@@ -14,7 +14,7 @@ use tower::ServiceExt;
 async fn setup_test_app_with_sync_isolation_rate_limit(
     initial: RateLimitRule,
     incremental: RateLimitRule,
-) -> Option<axum::Router> {
+) -> axum::Router {
     let pool = super::require_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).rate_limit.enabled = false;
@@ -24,13 +24,13 @@ async fn setup_test_app_with_sync_isolation_rate_limit(
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 async fn setup_test_app_with_broken_sync_rate_limit_backend(
     initial: RateLimitRule,
     incremental: RateLimitRule,
-) -> Option<axum::Router> {
+) -> axum::Router {
     let pool = super::require_test_pool().await;
     let redis_pool = RedisPoolConfig::from_url("redis://127.0.0.1:1")
         .create_pool(Some(Runtime::Tokio1))
@@ -46,7 +46,7 @@ async fn setup_test_app_with_broken_sync_rate_limit_backend(
     super::config_mut(&mut container).rate_limit.sync.incremental = incremental;
 
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 async fn register_user_and_get_token(app: &axum::Router) -> String {
@@ -77,9 +77,7 @@ async fn test_sync_initial_vs_incremental_rate_limit_isolated() {
     let initial = RateLimitRule { per_second: 1, burst_size: 1 };
     let incremental = RateLimitRule { per_second: 100, burst_size: 100 };
 
-    let Some(app) = setup_test_app_with_sync_isolation_rate_limit(initial, incremental).await else {
-        return;
-    };
+    let app = setup_test_app_with_sync_isolation_rate_limit(initial, incremental).await;
     let token = register_user_and_get_token(&app).await;
 
     let request = Request::builder()
@@ -130,9 +128,7 @@ async fn test_sync_rate_limit_backend_errors_fail_open() {
     let initial = RateLimitRule { per_second: 1, burst_size: 1 };
     let incremental = RateLimitRule { per_second: 1, burst_size: 1 };
 
-    let Some(app) = setup_test_app_with_broken_sync_rate_limit_backend(initial, incremental).await else {
-        return;
-    };
+    let app = setup_test_app_with_broken_sync_rate_limit_backend(initial, incremental).await;
     let token = register_user_and_get_token(&app).await;
 
     let request = Request::builder()

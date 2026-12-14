@@ -363,38 +363,23 @@ mod tests {
         Ok(())
     }
 
-    async fn connect_integrity_pool() -> Option<Pool<Postgres>> {
-        match synapse_test_utils::prepare_isolated_test_pool().await {
-            Ok(pool) => {
-                let pool = (*pool).clone();
-                if let Err(error) = ensure_public_schema_contract_repairs(&pool).await {
-                    eprintln!(
-                        "Database integrity setup warning: unable to apply public schema contract repairs: {}",
-                        error
-                    );
-                }
-                Some(pool)
-            }
+    async fn connect_integrity_pool() -> Pool<Postgres> {
+        let pool = match synapse_test_utils::prepare_isolated_test_pool().await {
+            Ok(pool) => (*pool).clone(),
+            // 缺库必须 panic：返回 `None` 会让下面五个 integrity 用例一条断言都不跑却记 `ok`。
             Err(error) => {
-                eprintln!("Database integrity tests cannot prepare an isolated schema: {}", error);
-                // Fail closed when the environment says a database is required
-                // (`CI` / `INTEGRATION_TESTS_REQUIRED=1`). Every caller below starts
-                // with `let Some(pool) = … else { return; }`, so returning `None`
-                // here made all five integrity tests "pass" without running a
-                // single assertion — in CI, where a database is guaranteed, that
-                // is a fake skip. Route through the one shared decision helper
-                // (`skip_or_fail_without_db`) instead of a second convention.
-                super::super::skip_or_fail_without_db();
-                None
+                panic!("Database integrity tests cannot prepare an isolated schema: {error} — refusing to skip-as-pass")
             }
+        };
+        if let Err(error) = ensure_public_schema_contract_repairs(&pool).await {
+            eprintln!("Database integrity setup warning: unable to apply public schema contract repairs: {}", error);
         }
+        pool
     }
 
     #[tokio::test]
     async fn test_audit_critical_indexes_exist() {
-        let Some(pool) = connect_integrity_pool().await else {
-            return;
-        };
+        let pool = connect_integrity_pool().await;
 
         let checker = DatabaseIntegrityChecker::new(pool);
         let missing = checker.check_audit_critical_indexes().await.expect("Failed to check audit critical indexes");
@@ -404,9 +389,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_audit_critical_constraints_exist() {
-        let Some(pool) = connect_integrity_pool().await else {
-            return;
-        };
+        let pool = connect_integrity_pool().await;
 
         if let Err(error) = ensure_public_schema_contract_repairs(&pool).await {
             let checker = DatabaseIntegrityChecker::new(pool.clone());
@@ -427,9 +410,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_orphan_data_diagnostics_query_executes() {
-        let Some(pool) = connect_integrity_pool().await else {
-            return;
-        };
+        let pool = connect_integrity_pool().await;
 
         let checker = DatabaseIntegrityChecker::new(pool);
         let orphan_data = checker.check_orphan_data().await.expect("Failed to execute orphan data diagnostics");
@@ -444,9 +425,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_public_schema_contract_repairs_apply_cleanly() {
-        let Some(pool) = connect_integrity_pool().await else {
-            return;
-        };
+        let pool = connect_integrity_pool().await;
 
         if let Err(error) = ensure_public_schema_contract_repairs(&pool).await {
             let checker = DatabaseIntegrityChecker::new(pool);
@@ -471,9 +450,7 @@ mod tests {
     /// 从来就没被计入，所以偏差恰好是那 2 个普通视图。
     #[tokio::test]
     async fn count_public_tables_excludes_views_so_drift_is_zero() {
-        let Some(pool) = connect_integrity_pool().await else {
-            return;
-        };
+        let pool = connect_integrity_pool().await;
 
         let raw: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema()")

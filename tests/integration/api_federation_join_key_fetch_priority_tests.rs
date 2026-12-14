@@ -122,8 +122,8 @@ async fn start_key_server(
     (origin, metrics)
 }
 
-async fn setup_ingress_app(server_name: &str, key_fetch_max_concurrency: usize) -> Option<axum::Router> {
-    let pool = super::get_test_pool().await?;
+async fn setup_ingress_app(server_name: &str, key_fetch_max_concurrency: usize) -> axum::Router {
+    let pool = super::get_test_pool().await;
     let mut container = ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).server.name = server_name.to_string();
     container.core.server_name = server_name.to_string();
@@ -137,7 +137,7 @@ async fn setup_ingress_app(server_name: &str, key_fetch_max_concurrency: usize) 
 
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let state = AppState::new(container, cache);
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 fn signed_request(
@@ -170,9 +170,7 @@ async fn test_join_related_requests_can_bypass_general_key_fetch_saturation() {
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
     let verify_key_b64 = STANDARD_NO_PAD.encode(signing_key.verifying_key().as_bytes());
 
-    let Some(app) = setup_ingress_app(destination, 2).await else {
-        return;
-    };
+    let app = setup_ingress_app(destination, 2).await;
     let (origin, metrics) = start_key_server(200, key_id, &verify_key_b64, &signing_key).await;
 
     let txn_uri = "/_matrix/federation/v1/send/txn1";

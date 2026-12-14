@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -37,10 +37,7 @@ async fn register_user(app: &axum::Router, username: &str) -> String {
 fn test_friend_system_extended() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
         let alice_token = register_user(&app, &format!("alice_{}", rand::random::<u32>())).await;
 
         // 1. Get Friend List
@@ -76,10 +73,7 @@ fn test_friend_system_extended() {
 fn test_trusted_private_chat_preset() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
         let alice_token = register_user(&app, &format!("alice_{}", rand::random::<u32>())).await;
 
         // Create a trusted private chat room using the standard Matrix API
@@ -123,10 +117,7 @@ fn test_trusted_private_chat_preset() {
 fn test_voice_messages() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
         let _alice_token = register_user(&app, &format!("alice_{}", rand::random::<u32>())).await;
 
         // 1. Get Voice Config (this doesn't require database)
@@ -144,10 +135,7 @@ fn test_voice_messages() {
 fn test_thirdparty_routes_share_across_r0_and_v3() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
         let alice_token = register_user(&app, &format!("thirdparty_{}", rand::random::<u32>())).await;
 
         let v3_protocols_request = Request::builder()
@@ -224,10 +212,7 @@ fn test_thirdparty_routes_share_across_r0_and_v3() {
 fn test_client_config_endpoint_returns_config() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
 
         let request = Request::builder().uri("/_matrix/client/v1/config/client").body(Body::empty()).unwrap();
         let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
@@ -243,10 +228,7 @@ fn test_client_config_endpoint_returns_config() {
 fn test_push_routes_share_across_r0_and_v3() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
-        let app = match setup_test_app().await {
-            Some(app) => app,
-            None => return,
-        };
+        let app = setup_test_app().await;
         let alice_token = register_user(&app, &format!("push_{}", rand::random::<u32>())).await;
 
         let set_pusher_request = Request::builder()

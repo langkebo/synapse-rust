@@ -30,7 +30,6 @@ async fn enabled_app() -> (axum::Router, synapse_web::routes::state::AppState) {
         config.rate_limit.rc_profile.burst_size = 1000;
     })
     .await
-    .expect("fresh test app setup panics on infrastructure failure, so it is always Some")
 }
 
 async fn register_user(app: &axum::Router, username: &str) -> (String, String) {
@@ -135,9 +134,7 @@ async fn set_profile_visibility_private(state: &synapse_web::routes::state::AppS
 /// 默认配置关闭 ⇒ 即使已认证也返回 404 `M_UNRECOGNIZED`（等价于上游未注册 servlet）。
 #[tokio::test]
 async fn profile_query_is_404_when_disabled_by_default() {
-    let Some(app) = super::setup_test_app().await else {
-        return;
-    };
+    let app = super::setup_test_app().await;
     let (token, _) = register_user(&app, &format!("pq_off_{}", rand::random::<u32>())).await;
 
     let response = ServiceExt::<Request<Body>>::oneshot(

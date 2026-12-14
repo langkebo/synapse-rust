@@ -5,15 +5,13 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
 #[tokio::test]
 async fn test_admin_registration_nonce_rejects_remote_forwarded_ip() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .uri("/_synapse/admin/v1/register/nonce")
@@ -27,9 +25,7 @@ async fn test_admin_registration_nonce_rejects_remote_forwarded_ip() {
 
 #[tokio::test]
 async fn test_admin_registration_nonce_allows_local_forwarded_ip() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .uri("/_synapse/admin/v1/register/nonce")
@@ -43,9 +39,7 @@ async fn test_admin_registration_nonce_allows_local_forwarded_ip() {
 
 #[tokio::test]
 async fn test_admin_input_validation() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, _username) = super::get_admin_token(&app).await;
 
     // 1. Block invalid IP
@@ -102,9 +96,7 @@ async fn test_admin_input_validation() {
 
 #[tokio::test]
 async fn test_client_input_validation() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (token, _username) = super::get_admin_token(&app).await;
 
     // 1. Register with too long username

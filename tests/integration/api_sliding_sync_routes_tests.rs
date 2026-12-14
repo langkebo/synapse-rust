@@ -95,9 +95,7 @@ fn sync_body() -> Value {
 /// 主干：一次滑动同步必须返回 `pos`（客户端靠它做增量）+ `lists.main` + `rooms`。
 #[tokio::test]
 async fn sliding_sync_returns_pos_lists_and_rooms() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "slidingsync_user").await;
 
     let (status, value) = call(&app, post_json("/_matrix/client/v4/sync", &token, &sync_body())).await;
@@ -115,9 +113,7 @@ async fn sliding_sync_returns_pos_lists_and_rooms() {
 /// 刚创建的房间必须直接挂在 `rooms[room_id]` 上 —— 扁平结构，且带客户端建房间所需的字段。
 #[tokio::test]
 async fn sliding_sync_lists_joined_room() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "slidingsync_room_user").await;
     let room_id = create_room(&app, &token, &json!({ "name": "sliding sync probe", "preset": "private_chat" })).await;
 
@@ -152,9 +148,7 @@ async fn sliding_sync_lists_joined_room() {
 /// 四条路径必须**都接通**（台账里有名字 ≠ handler 接上了）。
 #[tokio::test]
 async fn all_four_sync_paths_are_wired() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "slidingsync_paths_user").await;
 
     for path in [
@@ -172,9 +166,7 @@ async fn all_four_sync_paths_are_wired() {
 /// 带 `pos` 的增量请求必须被接受（客户端第二轮就靠它，500 会让客户端反复全量同步）。
 #[tokio::test]
 async fn incremental_sync_with_pos_is_accepted() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "slidingsync_incr_user").await;
 
     let (status, first) = call(&app, post_json("/_matrix/client/v4/sync", &token, &sync_body())).await;
@@ -191,9 +183,7 @@ async fn incremental_sync_with_pos_is_accepted() {
 /// 未认证 ⇒ 401。
 #[tokio::test]
 async fn sliding_sync_requires_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let request = Request::builder()
         .method("POST")

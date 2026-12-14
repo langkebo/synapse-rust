@@ -76,9 +76,7 @@ fn assert_forbidden(status: StatusCode, body: &Value, what: &str) {
 }
 
 async fn new_app() -> Router {
-    let (app, _state) = setup_fresh_test_app_with_config(|_| {})
-        .await
-        .expect("integration setup panic: DB unreachable (see setup_fresh_test_app_with_config)");
+    let (app, _state) = setup_fresh_test_app_with_config(|_| {}).await;
     app
 }
 

@@ -28,9 +28,7 @@ async fn register_user(app: &axum::Router, username: &str) -> (String, String) {
 
 #[tokio::test]
 async fn test_appservice_list_empty() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_admin_token(&app).await;
 
@@ -52,9 +50,7 @@ async fn test_appservice_list_empty() {
 
 #[tokio::test]
 async fn test_appservice_register_and_query() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -108,9 +104,7 @@ async fn test_appservice_register_and_query() {
 
 #[tokio::test]
 async fn test_appservice_virtual_user() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (admin_token, _) = get_super_admin_token(&app).await;
 
@@ -183,9 +177,7 @@ async fn test_appservice_virtual_user() {
 
 #[tokio::test]
 async fn test_user_appservice_endpoint_is_self_only() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (alice_token, alice_id) =
         register_user(&app, &format!("appservice_self_alice_{}", rand::random::<u32>())).await;

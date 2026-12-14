@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -50,9 +50,7 @@ fn tiny_png() -> Vec<u8> {
 
 #[tokio::test]
 async fn test_media_routes_share_content_across_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_shared_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -120,14 +118,10 @@ async fn test_media_upload_with_id_accepts_over_2mb_body() {
     // G-1: 上传 body limit 的单一权威来源是 config.server.max_upload_size。
     // 默认测试 config 为 1MB（对齐 /config 注释），无法承载 3MB 负载；此处显式
     // 放宽到生产默认 50MB，以验证 S27/G-2 的 DefaultBodyLimit 修复（>2MB 不被 413）。
-    let Some(app) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).server.max_upload_size = 50 * 1024 * 1024;
     })
-    .await
-    .map(|(app, _)| app) else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
     let token = register_user(&app, &format!("media_put_limit_{}", rand::random::<u32>())).await;
 
     // 先通过普通上传拿到本地 server_name
@@ -175,14 +169,10 @@ async fn test_media_upload_with_id_accepts_over_2mb_body() {
 #[tokio::test]
 async fn test_media_preview_and_delete_boundaries() {
     // P2-11: preview_url endpoint requires msc4452_enabled=true to return 200.
-    let Some(app) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).experimental.msc4452_enabled = true;
     })
-    .await
-    .map(|(app, _)| app) else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
     let token = register_user(&app, "media_routes_delete").await;
 
     let upload_request = Request::builder()
@@ -258,9 +248,7 @@ async fn test_media_preview_and_delete_boundaries() {
 
 #[tokio::test]
 async fn test_client_v1_authenticated_media_download_requires_access_token() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_auth_download_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -301,14 +289,10 @@ async fn test_client_v1_authenticated_media_download_requires_access_token() {
 #[tokio::test]
 async fn test_client_v1_authenticated_media_thumbnail_and_preview_routes_work() {
     // P2-11: preview_url endpoint requires msc4452_enabled=true to return 200.
-    let Some(app) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).experimental.msc4452_enabled = true;
     })
-    .await
-    .map(|(app, _)| app) else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
     let token = register_user(&app, &format!("media_auth_thumbnail_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -356,9 +340,7 @@ async fn test_client_v1_authenticated_media_thumbnail_and_preview_routes_work() 
 
 #[tokio::test]
 async fn test_media_delete_forbids_admin_override() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = register_user(&app, &format!("media_owner_{}", rand::random::<u32>())).await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
@@ -399,9 +381,7 @@ async fn test_media_delete_forbids_admin_override() {
 
 #[tokio::test]
 async fn test_media_download_is_public_but_delete_requires_authentication() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_public_read_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -441,9 +421,7 @@ async fn test_media_download_is_public_but_delete_requires_authentication() {
 
 #[tokio::test]
 async fn test_media_upload_and_route_boundaries_are_preserved() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, "media_routes_boundaries").await;
 
     let r0_upload_request = Request::builder()
@@ -501,9 +479,7 @@ async fn test_media_upload_and_route_boundaries_are_preserved() {
 
 #[tokio::test]
 async fn test_named_media_upload_uses_provided_media_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_named_{}", rand::random::<u32>())).await;
 
     let bootstrap_upload_request = Request::builder()
@@ -551,9 +527,7 @@ async fn test_named_media_upload_uses_provided_media_id() {
 
 #[tokio::test]
 async fn test_named_media_upload_rejects_duplicate_media_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_duplicate_{}", rand::random::<u32>())).await;
 
     let media_id = format!("fixed_media_{}", rand::random::<u32>());
@@ -595,9 +569,7 @@ async fn test_named_media_upload_rejects_duplicate_media_id() {
 
 #[tokio::test]
 async fn test_named_media_upload_rejects_non_local_server_name() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_server_name_{}", rand::random::<u32>())).await;
     let media_id = format!("fixed_media_{}", rand::random::<u32>());
 
@@ -618,9 +590,7 @@ async fn test_named_media_upload_rejects_non_local_server_name() {
 
 #[tokio::test]
 async fn test_media_download_rejects_foreign_server_namespace() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_foreign_download_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -648,9 +618,7 @@ async fn test_media_download_rejects_foreign_server_namespace() {
 
 #[tokio::test]
 async fn test_media_delete_rejects_foreign_server_namespace() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_foreign_delete_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -687,9 +655,7 @@ async fn test_media_delete_rejects_foreign_server_namespace() {
 
 #[tokio::test]
 async fn test_media_thumbnail_rejects_foreign_server_namespace() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_foreign_thumbnail_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
@@ -717,9 +683,7 @@ async fn test_media_thumbnail_rejects_foreign_server_namespace() {
 
 #[tokio::test]
 async fn test_legacy_media_download_missing_returns_not_found_status() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let missing_media_id = format!("missing_media_{}", rand::random::<u32>());
 
@@ -769,9 +733,7 @@ async fn test_legacy_media_download_missing_returns_not_found_status() {
 #[tokio::test]
 async fn test_p2_11_preview_url_returns_403_when_msc4452_disabled() {
     // Default config has msc4452_enabled = false.
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     // S10: preview_url 强制认证，须先注册用户拿 token（否则返回 401 而非 403）。
     let token = register_user(&app, &format!("media_preview_disabled_{}", rand::random::<u32>())).await;
 
@@ -828,7 +790,7 @@ async fn unsafe_scan_verdict_blocks_upload_and_stores_nothing() {
         .mount(&mock)
         .await;
 
-    let Some((app, state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, state) = super::setup_fresh_test_app_with_config(|container| {
         {
             let config = super::config_mut(container);
             config.content_scanner.enabled = true;
@@ -844,10 +806,7 @@ async fn unsafe_scan_verdict_blocks_upload_and_stores_nothing() {
         container.core.content_scanner =
             std::sync::Arc::new(synapse_services::content_scanner::ContentScanner::new(scanner_config));
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let token = register_user(&app, &format!("scan_unsafe_{}", rand::random::<u32>())).await;
 
@@ -949,9 +908,7 @@ async fn quarantine_status_in_db(state: &synapse_web::routes::state::AppState, m
 /// Different content must be unaffected.
 #[tokio::test]
 async fn hash_level_quarantine_auto_quarantines_identical_reupload() {
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     assert!(
         !state.services.core.content_scanner.is_enabled(),
         "this test must prove hash-level quarantine without scanner involvement"
@@ -1010,10 +967,7 @@ async fn hash_level_quarantine_auto_quarantines_identical_reupload() {
 /// removes the row again.
 #[tokio::test]
 async fn test_thumbnail_request_records_index_row_and_delete_clears_it() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let token = register_user(&app, &format!("media_thumb_index_{}", rand::random::<u32>())).await;
 
     let thumbnail_uri = |server_name: &str, media_id: &str| {

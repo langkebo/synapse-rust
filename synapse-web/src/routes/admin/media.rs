@@ -127,7 +127,7 @@ pub async fn get_all_media(
 
     Ok(Json(json!({
         "media": media_list,
-        "total": media_list.len(),
+        "total": page.total,
         "next_batch": page.next_batch
     })))
 }
@@ -228,7 +228,7 @@ pub async fn get_user_media(
 
     let media_list: Vec<Value> = page.media.iter().map(media_row_to_json).collect();
 
-    Ok(Json(json!({ "media": media_list, "total": media_list.len(), "next_batch": page.next_batch })))
+    Ok(Json(json!({ "media": media_list, "total": page.total, "next_batch": page.next_batch })))
 }
 
 /// See [`delete_user_media`].
@@ -371,7 +371,7 @@ pub async fn get_room_media(
 
     Ok(Json(json!({
         "media": media_list,
-        "total": media_list.len(),
+        "total": page.total,
         "next_batch": page.next_batch
     })))
 }

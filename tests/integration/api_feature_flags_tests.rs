@@ -6,15 +6,13 @@ use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
 #[tokio::test]
 async fn test_feature_flag_create_get_list_and_update() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let flag_key = format!("room.summary.realtime_sync.{}", rand::random::<u32>());
 
@@ -118,9 +116,7 @@ async fn test_feature_flag_create_get_list_and_update() {
 
 #[tokio::test]
 async fn test_feature_flag_delete_removes_the_flag_and_then_reads_404() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let flag_key = format!("room.summary.delete_me.{}", rand::random::<u32>());
 
@@ -169,9 +165,7 @@ async fn test_feature_flag_delete_removes_the_flag_and_then_reads_404() {
 
 #[tokio::test]
 async fn test_feature_flag_list_rejects_a_malformed_cursor() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     // `from` 存在但解不出 `(updated_ts, flag_key)` ⇒ 400；静默忽略会把

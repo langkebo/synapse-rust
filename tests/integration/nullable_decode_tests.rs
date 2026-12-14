@@ -9,9 +9,7 @@ use synapse_storage::module::{AccountValidity, ModuleExecutionLog};
 
 #[tokio::test]
 async fn account_validity_decodes_null_expiration_at() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: AccountValidity = sqlx::query_as(
         "SELECT $1::text AS user_id, NULL::bigint AS expiration_at, NULL::bigint AS last_check_at, \
          NULL::text AS renewal_token, true AS is_valid, 0::bigint AS created_ts, 0::bigint AS updated_ts",
@@ -25,9 +23,7 @@ async fn account_validity_decodes_null_expiration_at() {
 
 #[tokio::test]
 async fn module_execution_log_decodes_null_execution_time_ms() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: ModuleExecutionLog = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS module_name, ''::text AS module_type, \
          NULL::text AS event_id, NULL::text AS room_id, NULL::bigint AS execution_time_ms, \
@@ -42,9 +38,7 @@ async fn module_execution_log_decodes_null_execution_time_ms() {
 
 #[tokio::test]
 async fn user_privacy_settings_decodes_null_updated_ts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::privacy::UserPrivacySettings = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS user_id, ''::text AS profile_visibility, \
          ''::text AS avatar_visibility, ''::text AS displayname_visibility, \
@@ -59,9 +53,7 @@ async fn user_privacy_settings_decodes_null_updated_ts() {
 
 #[tokio::test]
 async fn background_update_decodes_null_created_ts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::background_update::BackgroundUpdate = sqlx::query_as(
         "SELECT ''::text AS job_name, ''::text AS job_type, NULL::text AS description, \
          NULL::text AS table_name, NULL::text AS column_name, ''::text AS status, \
@@ -79,9 +71,7 @@ async fn background_update_decodes_null_created_ts() {
 
 #[tokio::test]
 async fn captcha_template_decodes_null_updated_ts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::captcha::CaptchaTemplate = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS template_name, ''::text AS captcha_type, \
          NULL::text AS subject, ''::text AS content, '{}'::jsonb AS variables, \
@@ -96,9 +86,7 @@ async fn captcha_template_decodes_null_updated_ts() {
 
 #[tokio::test]
 async fn application_service_transaction_decodes_null_sent_ts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::application_service::ApplicationServiceTransaction = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS as_id, ''::text AS txn_id, \
          NULL::text AS transaction_id, '{}'::jsonb AS events, NULL::bigint AS sent_ts, \
@@ -112,9 +100,7 @@ async fn application_service_transaction_decodes_null_sent_ts() {
 
 #[tokio::test]
 async fn registration_token_decodes_null_updated_ts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::registration_token::RegistrationToken = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS token, ''::text AS token_type, \
          NULL::text AS description, 0::int AS max_uses, 0::int AS uses_count, \
@@ -132,9 +118,7 @@ async fn registration_token_decodes_null_updated_ts() {
 
 #[tokio::test]
 async fn registration_token_usage_decodes_null_token_id() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::registration_token::RegistrationTokenUsage = sqlx::query_as(
         "SELECT 0::bigint AS id, NULL::bigint AS token_id, ''::text AS token, \
          ''::text AS user_id, NULL::text AS username, NULL::text AS email, \
@@ -149,9 +133,7 @@ async fn registration_token_usage_decodes_null_token_id() {
 
 #[tokio::test]
 async fn sliding_sync_room_decodes_null_bump_stamp_and_timestamp() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::SlidingSyncRoom = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS user_id, ''::text AS device_id, ''::text AS room_id, \
          NULL::text AS conn_id, NULL::text AS list_key, NULL::bigint AS bump_stamp, \
@@ -169,9 +151,7 @@ async fn sliding_sync_room_decodes_null_bump_stamp_and_timestamp() {
 
 #[tokio::test]
 async fn admin_room_token_sync_entry_decodes_null_room_timestamp_and_bump_stamp() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::AdminRoomTokenSyncEntry = sqlx::query_as(
         "SELECT ''::text AS user_id, ''::text AS device_id, NULL::text AS conn_id, \
          NULL::text AS list_key, NULL::bigint AS pos, NULL::bigint AS token_created_ts, \
@@ -189,9 +169,7 @@ async fn admin_room_token_sync_entry_decodes_null_room_timestamp_and_bump_stamp(
 
 #[tokio::test]
 async fn space_summary_decodes_null_children_count_and_member_count() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::SpaceSummary = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS space_id, '{}'::jsonb AS summary, \
          NULL::bigint AS children_count, NULL::bigint AS member_count, 0::bigint AS updated_ts",
@@ -205,9 +183,7 @@ async fn space_summary_decodes_null_children_count_and_member_count() {
 
 #[tokio::test]
 async fn room_summary_decodes_null_member_counts() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::room_summary::RoomSummary = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS room_id, NULL::text AS room_type, NULL::text AS name, \
          NULL::text AS topic, NULL::text AS avatar_url, NULL::text AS canonical_alias, \
@@ -228,9 +204,7 @@ async fn room_summary_decodes_null_member_counts() {
 
 #[tokio::test]
 async fn user_decodes_null_generation() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::user::User = sqlx::query_as(
         "SELECT ''::text AS user_id, ''::text AS username, NULL::text AS password_hash, \
          false AS is_admin, false AS is_guest, false AS is_shadow_banned, false AS is_deactivated, \
@@ -248,9 +222,7 @@ async fn user_decodes_null_generation() {
 
 #[tokio::test]
 async fn thread_root_decodes_null_reply_count() {
-    let Some(ctx) = TestContext::new().await else {
-        return;
-    };
+    let ctx = TestContext::new().await;
     let row: synapse_storage::thread::ThreadRoot = sqlx::query_as(
         "SELECT 0::bigint AS id, ''::text AS room_id, ''::text AS root_event_id, ''::text AS sender, \
          NULL::text AS thread_id, NULL::bigint AS reply_count, NULL::text AS last_reply_event_id, \

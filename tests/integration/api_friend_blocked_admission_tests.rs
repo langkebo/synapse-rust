@@ -90,9 +90,7 @@ async fn block(app: &axum::Router, owner: &User, other: &User) {
 
 #[tokio::test]
 async fn blocked_user_cannot_invite_the_blocker() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "blk_invite_a").await;
     let bob = register(&app, "blk_invite_b").await;
@@ -123,9 +121,7 @@ async fn blocked_user_cannot_invite_the_blocker() {
 
 #[tokio::test]
 async fn blocked_user_cannot_create_dm_with_the_blocker() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "blk_dm_a").await;
     let bob = register(&app, "blk_dm_b").await;
@@ -144,9 +140,7 @@ async fn blocked_user_cannot_create_dm_with_the_blocker() {
 
 #[tokio::test]
 async fn blocked_user_cannot_send_friend_request() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "blk_req_a").await;
     let bob = register(&app, "blk_req_b").await;
@@ -172,9 +166,7 @@ async fn blocked_user_cannot_send_friend_request() {
 /// 反向不成立：拉黑方自己仍可以建 DM —— 拉黑不该变成不可逆操作。
 #[tokio::test]
 async fn blocker_can_still_create_dm() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = register(&app, "blk_rev_a").await;
     let bob = register(&app, "blk_rev_b").await;

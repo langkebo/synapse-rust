@@ -5714,8 +5714,9 @@ fi
 
 echo ""
 echo "521. Federation Query Destination"
-http_json GET "$SERVER_URL/_matrix/federation/v1/query/destination" ""
-federation_smoke "Federation Query Destination" "$HTTP_STATUS" "$HTTP_BODY"
+if federation_http_json "Federation Query Destination" GET "$SERVER_URL/_matrix/federation/v1/query/destination"; then
+    federation_smoke "Federation Query Destination" "$HTTP_STATUS" "$HTTP_BODY"
+fi
 
 echo ""
 echo "522. Federation Query Auth"

@@ -97,9 +97,7 @@ async fn create_job(app: &axum::Router, admin_token: &str, job_name: &str) -> Va
 /// 主干：创建(pending) → start(running, 带 started_ts) → progress 累加 → complete(completed, 带 completed_ts) → history。
 #[tokio::test]
 async fn background_update_state_machine_round_trip() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let created = create_job(&app, &admin_token, "wave4_bg_job").await;
@@ -147,9 +145,7 @@ async fn background_update_state_machine_round_trip() {
 /// 重复 `start` ⇒ 400（不是把 running 又"启动"一次）。
 #[tokio::test]
 async fn start_non_pending_update_is_bad_request() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     create_job(&app, &admin_token, "wave4_bg_twice").await;
@@ -165,9 +161,7 @@ async fn start_non_pending_update_is_bad_request() {
 /// running 的任务可以 cancel ⇒ cancelled。
 #[tokio::test]
 async fn cancel_running_update_sets_cancelled() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     create_job(&app, &admin_token, "wave4_bg_cancel").await;
@@ -184,9 +178,7 @@ async fn cancel_running_update_sets_cancelled() {
 /// 未知任务 ⇒ 404（不能 200 返回空对象）。
 #[tokio::test]
 async fn unknown_update_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, value) = call(&app, get(&format!("{BASE}/no_such_job"), &admin_token)).await;
@@ -202,9 +194,7 @@ async fn unknown_update_is_not_found() {
 /// 普通用户 ⇒ 403。
 #[tokio::test]
 async fn background_updates_require_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let user_token = register(&app, "bgupd_plain_user").await;
 
     let (status, value) = call(&app, get(BASE, &user_token)).await;

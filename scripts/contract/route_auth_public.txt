@@ -88,7 +88,7 @@ GET /_matrix/federation/v1/members/{room_id}	federation	signed with X-Matrix by 
 GET /_matrix/federation/v1/members/{room_id}/joined	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 GET /_matrix/federation/v1/openid/userinfo	public	federation endpoint the spec keeps public (server keys/version/discovery/publicRooms)
 GET /_matrix/federation/v1/publicRooms	public	federation endpoint the spec keeps public (server keys/version/discovery/publicRooms)
-GET /_matrix/federation/v1/query/destination	public	federation endpoint the spec keeps public (server keys/version/discovery/publicRooms)
+GET /_matrix/federation/v1/query/destination	federation	signed with X-Matrix by federation_auth_middleware (route_layer); reports this server's real send/retry state for a destination, so it is not public
 GET /_matrix/federation/v1/query/directory	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 GET /_matrix/federation/v1/query/directory/room/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 GET /_matrix/federation/v1/query/profile	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token

@@ -5,7 +5,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -141,9 +141,7 @@ async fn test_voice_config_endpoint() {
     // A11: `max_size_bytes` must mirror the authoritative
     // `config.server.max_upload_size`, so read the expected value from the same
     // config the handler sees instead of pinning a hardcoded literal.
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
     let expected_max_size = state.services.core.config.server.max_upload_size;
 
     let token = create_test_user(&app).await;
@@ -191,9 +189,7 @@ async fn test_voice_config_endpoint() {
 
 #[tokio::test]
 async fn test_voice_upload_returns_content_uri() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 
@@ -218,9 +214,7 @@ async fn test_voice_upload_returns_content_uri() {
 
 #[tokio::test]
 async fn test_voice_upload_forbid_cross_room_upload() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = create_test_user(&app).await;
     let attacker_token = create_test_user(&app).await;
     let room_id = create_room(&app, &owner_token).await;
@@ -232,9 +226,7 @@ async fn test_voice_upload_forbid_cross_room_upload() {
 
 #[tokio::test]
 async fn test_voice_upload_without_room_succeeds() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = create_test_user(&app).await;
 
     let (status, json) = upload_voice_message(&app, &token, None).await;
@@ -247,9 +239,7 @@ async fn test_voice_upload_without_room_succeeds() {
 
 #[tokio::test]
 async fn test_voip_routes_work_across_r0_and_v3() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = create_test_user(&app).await;
 
     let r0_config_request = Request::builder()
@@ -330,9 +320,7 @@ async fn create_call_session(app: &axum::Router, token: &str, room_id: &str, cal
 
 #[tokio::test]
 async fn test_call_invite_rejects_non_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = create_test_user(&app).await;
     let outsider_token = create_test_user(&app).await;
@@ -348,9 +336,7 @@ async fn test_call_invite_rejects_non_members() {
 
 #[tokio::test]
 async fn test_get_call_session_rejects_non_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let owner_token = create_test_user(&app).await;
     let outsider_token = create_test_user(&app).await;
@@ -452,9 +438,7 @@ async fn send_call_event(
 #[cfg(feature = "voip-tracking")]
 #[tokio::test]
 async fn test_call_events_return_the_persisted_event_id() {
-    let Some((app, pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (caller_token, _caller_id) = create_test_user_with_id(&app).await;
     let (callee_token, callee_id) = create_test_user_with_id(&app).await;
 
@@ -596,14 +580,10 @@ async fn upload_voice_body(
 #[tokio::test]
 async fn test_voice_upload_accepts_body_above_the_axum_default_limit() {
     const MAX_UPLOAD: u64 = 4 * 1024 * 1024;
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).server.max_upload_size = MAX_UPLOAD;
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     let token = create_test_user(&app).await;
     // 2.5 MiB：> 2 MiB（axum 默认），< 4 MiB（权威上限）。
@@ -620,14 +600,10 @@ async fn test_voice_upload_accepts_body_above_the_axum_default_limit() {
 #[tokio::test]
 async fn test_voice_upload_rejects_body_above_the_configured_limit() {
     const MAX_UPLOAD: u64 = 512 * 1024;
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).server.max_upload_size = MAX_UPLOAD;
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     let token = create_test_user(&app).await;
     let audio = vec![0u8; 512 * 1024 + 32 * 1024];
@@ -648,14 +624,10 @@ async fn test_voice_upload_rejects_body_above_the_configured_limit() {
 #[tokio::test]
 async fn test_voice_upload_body_limit_is_content_type_case_insensitive() {
     const MAX_UPLOAD: u64 = 512 * 1024;
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).server.max_upload_size = MAX_UPLOAD;
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     let token = create_test_user(&app).await;
     let audio = vec![0u8; 512 * 1024 + 32 * 1024];
@@ -673,9 +645,7 @@ async fn test_voice_upload_body_limit_is_content_type_case_insensitive() {
 /// "0 秒语音"。这条用例把 `0` 和 `-1` 都钉成 400，防止两个入口再次分叉。
 #[tokio::test]
 async fn test_voice_register_rejects_non_positive_duration() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let token = create_test_user(&app).await;
     let room_id = create_room(&app, &token).await;
 
@@ -736,9 +706,7 @@ async fn register_voice(app: &axum::Router, token: &str, body: Value) -> (Status
 /// - 自己的、真实存在的音频 media → 200
 #[tokio::test]
 async fn test_voice_register_validates_media_ownership_and_size() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let owner_token = create_test_user(&app).await;
     let room_id = create_room(&app, &owner_token).await;
 
@@ -855,14 +823,10 @@ async fn test_voice_register_validates_media_ownership_and_size() {
 #[tokio::test]
 async fn test_voice_upload_streamed_body_without_content_length_is_still_rejected() {
     const MAX_UPLOAD: u64 = 512 * 1024;
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).server.max_upload_size = MAX_UPLOAD;
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     let token = create_test_user(&app).await;
     let audio = vec![0u8; 512 * 1024 + 32 * 1024];

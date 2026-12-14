@@ -29,7 +29,7 @@ use tower::ServiceExt;
 /// bug. `setup_fresh_test_app_with_config` is the project's mandated per-test
 /// entry point (see `mod.rs` §"DB Isolation Infrastructure"); the template-schema
 /// clone it performs is the cheap path (~100x cheaper than re-running migrations).
-async fn enabled_app() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
+async fn enabled_app() -> (axum::Router, synapse_web::routes::state::AppState) {
     super::setup_fresh_test_app_with_config(|container| {
         super::config_mut(container).experimental.msc3720_enabled = true;
     })
@@ -79,9 +79,7 @@ async fn body_json(response: axum::response::Response) -> Value {
 /// closed with 403 `M_FORBIDDEN` even for an authenticated user.
 #[tokio::test]
 async fn account_status_returns_403_when_disabled_by_default() {
-    let Some(app) = super::setup_test_app().await else {
-        return;
-    };
+    let app = super::setup_test_app().await;
     let (token, _) = register_user(&app, &format!("acct_status_off_{}", rand::random::<u32>())).await;
 
     let response =
@@ -95,9 +93,7 @@ async fn account_status_returns_403_when_disabled_by_default() {
 
 #[tokio::test]
 async fn account_status_requires_authentication() {
-    let Some((app, _state)) = enabled_app().await else {
-        return;
-    };
+    let (app, _state) = enabled_app().await;
 
     let response = ServiceExt::<Request<Body>>::oneshot(
         app,
@@ -111,9 +107,7 @@ async fn account_status_requires_authentication() {
 
 #[tokio::test]
 async fn account_status_reports_existing_and_missing_local_users() {
-    let Some((app, _state)) = enabled_app().await else {
-        return;
-    };
+    let (app, _state) = enabled_app().await;
     let (token, user_id) = register_user(&app, &format!("acct_status_on_{}", rand::random::<u32>())).await;
     let domain = user_id.rsplit_once(':').expect("registered user id has a domain").1;
     let ghost = format!("@acct_status_ghost_{}:{}", rand::random::<u32>(), domain);
@@ -139,9 +133,7 @@ async fn account_status_reports_existing_and_missing_local_users() {
 
 #[tokio::test]
 async fn account_status_empty_user_ids_is_an_empty_object() {
-    let Some((app, _state)) = enabled_app().await else {
-        return;
-    };
+    let (app, _state) = enabled_app().await;
     let (token, _) = register_user(&app, &format!("acct_status_empty_{}", rand::random::<u32>())).await;
 
     let response =
@@ -155,9 +147,7 @@ async fn account_status_empty_user_ids_is_an_empty_object() {
 
 #[tokio::test]
 async fn account_status_missing_user_ids_is_m_missing_param() {
-    let Some((app, _state)) = enabled_app().await else {
-        return;
-    };
+    let (app, _state) = enabled_app().await;
     let (token, _) = register_user(&app, &format!("acct_status_missing_{}", rand::random::<u32>())).await;
 
     let response =
@@ -169,9 +159,7 @@ async fn account_status_missing_user_ids_is_m_missing_param() {
 
 #[tokio::test]
 async fn account_status_malformed_user_id_is_m_invalid_param() {
-    let Some((app, _state)) = enabled_app().await else {
-        return;
-    };
+    let (app, _state) = enabled_app().await;
     let (token, _) = register_user(&app, &format!("acct_status_badid_{}", rand::random::<u32>())).await;
 
     let response = ServiceExt::<Request<Body>>::oneshot(

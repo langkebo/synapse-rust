@@ -22,7 +22,7 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -129,9 +129,7 @@ fn get(uri: String, token: &str) -> Request<Body> {
 
 #[tokio::test]
 async fn reaction_is_forbidden_for_non_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _) = register_user_with_id(&app, &format!("react_owner_{suffix}")).await;
     let (outsider_token, _) = register_user_with_id(&app, &format!("react_outsider_{suffix}")).await;
@@ -157,9 +155,7 @@ async fn reaction_is_forbidden_for_non_members() {
 
 #[tokio::test]
 async fn reaction_is_allowed_for_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, owner_id) = register_user_with_id(&app, &format!("react_member_{suffix}")).await;
     let (member_token, member_id) = register_user_with_id(&app, &format!("react_member2_{suffix}")).await;
@@ -188,9 +184,7 @@ async fn reaction_is_allowed_for_members() {
 
 #[tokio::test]
 async fn relation_is_forbidden_for_non_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _) = register_user_with_id(&app, &format!("rel_owner_{suffix}")).await;
     let (outsider_token, _) = register_user_with_id(&app, &format!("rel_outsider_{suffix}")).await;
@@ -209,9 +203,7 @@ async fn relation_is_forbidden_for_non_members() {
 
 #[tokio::test]
 async fn relation_is_allowed_for_members() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _) = register_user_with_id(&app, &format!("rel_member_{suffix}")).await;
 
@@ -237,9 +229,7 @@ async fn relation_is_allowed_for_members() {
 /// must be merged into a single `MethodRouter`).
 #[tokio::test]
 async fn relations_four_segment_get_filters_by_event_type() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _) = register_user_with_id(&app, &format!("rel_get_{suffix}")).await;
 
@@ -283,9 +273,7 @@ async fn relations_four_segment_get_filters_by_event_type() {
 
 #[tokio::test]
 async fn anti_screenshot_requires_power_level_not_only_membership() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (owner_token, _) = register_user_with_id(&app, &format!("as_owner_{suffix}")).await;
     let (member_token, member_id) = register_user_with_id(&app, &format!("as_member_{suffix}")).await;
@@ -328,9 +316,7 @@ async fn anti_screenshot_requires_power_level_not_only_membership() {
 /// 但 chunk 为空（证明过滤生效，而不是"路由有 200 就算过"）；③ 3 段路由仍返回该事件。
 #[tokio::test]
 async fn relations_event_type_route_filters_over_http() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let suffix = rand::random::<u32>();
     let (token, _) = register_user_with_id(&app, &format!("rel_evtype_{suffix}")).await;
 

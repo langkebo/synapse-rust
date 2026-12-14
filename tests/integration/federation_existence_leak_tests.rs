@@ -24,14 +24,9 @@ use tower::ServiceExt;
 // Test helpers
 // ---------------------------------------------------------------------------
 
-async fn setup_federation_app() -> Option<(
-    axum::Router,
-    Arc<sqlx::PgPool>,
-    String,
-    String,
-    ed25519_dalek::SigningKey,
-    Arc<synapse_rust::cache::CacheManager>,
-)> {
+async fn setup_federation_app(
+) -> (axum::Router, Arc<sqlx::PgPool>, String, String, ed25519_dalek::SigningKey, Arc<synapse_rust::cache::CacheManager>)
+{
     let key_id = "ed25519:test";
     let signing_key_seed = [17u8; 32];
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
@@ -62,7 +57,7 @@ async fn setup_federation_app() -> Option<(
     let cache = Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
     let state = synapse_web::routes::state::AppState::new(container, cache.clone());
     let app = synapse_web::create_router(state);
-    Some((app, pool, key_id.to_string(), signing_key_b64, signing_key, cache))
+    (app, pool, key_id.to_string(), signing_key_b64, signing_key, cache)
 }
 
 /// Register a remote server's verify key in the federation auth cache so that
@@ -199,9 +194,7 @@ fn build_join_event_body(room_id: &str, event_id: &str, sender: &str) -> Value {
 
 #[tokio::test]
 async fn send_join_v2_no_existence_leak_private_room_vs_nonexistent() {
-    let Some((app, _pool, key_id, _key_b64, signing_key, _cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, _pool, key_id, _key_b64, signing_key, _cache) = setup_federation_app().await;
 
     // 1. Create a private room via client API.
     let (token, _creator_id) = register_user(&app, "creator").await;
@@ -267,10 +260,7 @@ fn build_leave_event_body(room_id: &str, event_id: &str, sender: &str, origin: &
 
 #[tokio::test]
 async fn send_leave_v2_no_existence_leak_remote_server() {
-    let Some((app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     // 0. Register a remote server signing key in the cache so federation auth passes.
     let remote_origin = "remote.example";
@@ -377,10 +367,7 @@ fn build_invite_event_body(room_id: &str, sender: &str, invitee: &str, origin: &
 /// existence gate was passed.
 #[tokio::test]
 async fn invite_v2_observability_applies_only_to_hosted_rooms() {
-    let Some((app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     // 0. Register a remote server signing key in the cache.
     let remote_origin = "remote.example";
@@ -454,10 +441,7 @@ async fn invite_v2_observability_applies_only_to_hosted_rooms() {
 /// `/rooms/{roomId}/state` never show the invite.
 #[tokio::test]
 async fn invite_v2_persists_unknown_room_invite_as_outlier_and_records_membership() {
-    let Some((app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     // 0. Register the remote server's signing key so federation auth passes.
     let remote_origin = "remote.example";
@@ -574,10 +558,7 @@ fn build_knock_event_body(room_id: &str, sender: &str, origin: &str) -> Value {
 
 #[tokio::test]
 async fn knock_room_no_existence_leak_remote_server() {
-    let Some((app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     // 0. Register a remote server signing key in the cache.
     let remote_origin = "remote.example";
@@ -685,9 +666,7 @@ async fn create_room_with_version(app: &axum::Router, token: &str, room_version:
 /// stored ed25519 signature must verify over the projected signature material.
 #[tokio::test]
 async fn invite_v2_stored_signature_covers_the_projected_pdu() {
-    let Some((app, pool, key_id, _key_b64, signing_key, _cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, key_id, _key_b64, signing_key, _cache) = setup_federation_app().await;
 
     // Room version 11 is v3+: `event_id` is a reference hash and is not carried.
     let (token, creator_id) = register_user(&app, "creator").await;
@@ -843,9 +822,7 @@ fn signed_foreign_member_pdu(
 /// exists, and the invitee still sees nothing in `/sync`.
 #[tokio::test]
 async fn invite_v2_supplied_stripped_state_reaches_the_invitees_sync() {
-    let Some((app, _pool, _key_id, _key_b64, _signing_key, cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, _pool, _key_id, _key_b64, _signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_stripped_state";
@@ -933,9 +910,7 @@ async fn invite_v2_supplied_stripped_state_reaches_the_invitees_sync() {
 /// membership path use"). The invite path skipped it.
 #[tokio::test]
 async fn invite_v2_keeps_the_origin_signature_in_the_row_and_the_response() {
-    let Some((app, pool, _key_id, _key_b64, _signing_key, cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, _key_id, _key_b64, _signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_invite_sig";
@@ -1037,9 +1012,7 @@ async fn read_persisted_event(pool: &sqlx::PgPool, event_id: &str) -> synapse_st
 /// and the broadcast path refuses to build its outbound PDU at all.
 #[tokio::test]
 async fn client_message_in_v12_room_persists_graph_metadata() {
-    let Some((app, pool, _key_id, _key_b64, _signing_key, _cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, _key_id, _key_b64, _signing_key, _cache) = setup_federation_app().await;
 
     for room_version in ["12"] {
         let (token, _creator_id) = register_user(&app, "creator").await;
@@ -1095,9 +1068,7 @@ async fn client_message_in_v12_room_persists_graph_metadata() {
 /// only signs a projection that is `Complete`.
 #[tokio::test]
 async fn send_join_v2_in_v12_room_persists_graph_metadata_and_signs_the_member_event() {
-    let Some((app, pool, key_id, _key_b64, _signing_key, _cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, key_id, _key_b64, _signing_key, _cache) = setup_federation_app().await;
 
     let (token, _creator_id) = register_user(&app, "creator").await;
     let room_id = create_room_with_version(&app, &token, "12").await;
@@ -1244,9 +1215,7 @@ async fn send_client_message(app: &axum::Router, token: &str, room_id: &str) -> 
 ///   * `/send` (`MessagingService::send_message`) — the caller-transaction path.
 #[tokio::test]
 async fn local_events_persist_prev_events_on_both_write_shapes() {
-    let Some((app, pool, _key_id, _key_b64, _signing_key, _cache)) = setup_federation_app().await else {
-        return;
-    };
+    let (app, pool, _key_id, _key_b64, _signing_key, _cache) = setup_federation_app().await;
 
     let (token, _creator_id) = register_user(&app, "creator").await;
     let room_id = create_room_with_version(&app, &token, "12").await;
@@ -1298,10 +1267,7 @@ async fn local_events_persist_prev_events_on_both_write_shapes() {
 /// was never persisted (decision §4.1: the caller consumes the write entry's ID).
 #[tokio::test]
 async fn knock_room_returns_the_id_of_the_persisted_row() {
-    let Some((app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_knock";
@@ -1412,10 +1378,7 @@ async fn seed_remote_member(pool: &sqlx::PgPool, room_id: &str, user_id: &str, m
 /// guard is wired to `body["event"]` — the same bytes the handler persists.
 #[tokio::test]
 async fn send_leave_v1_verifies_a_volunteered_content_hash() {
-    let Some((app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_leave_integrity";
@@ -1453,10 +1416,7 @@ async fn send_leave_v1_verifies_a_volunteered_content_hash() {
 /// and the rejection must land before the row is written.
 #[tokio::test]
 async fn send_leave_v2_rejects_a_tampered_content_hash() {
-    let Some((app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_leave_tamper";
@@ -1511,10 +1471,7 @@ async fn send_leave_v2_rejects_a_tampered_content_hash() {
 /// existence guard and actually reaches the integrity check.
 #[tokio::test]
 async fn knock_room_rejects_a_tampered_content_hash() {
-    let Some((app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache)) = setup_federation_app().await
-    else {
-        return;
-    };
+    let (app, pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
 
     let remote_origin = "remote.example";
     let remote_key_id = "ed25519:remote_knock_tamper";

@@ -99,9 +99,7 @@ async fn send(app: &axum::Router, token: &str, room_id: &str, txn: &str, body: &
 /// 且 `replies` 里必须真有那条回复（NEW-19 之前这里是空的）。
 #[tokio::test]
 async fn threaded_send_alone_is_readable() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_send_only_user").await;
     let room_id = create_room(&app, &token).await;
 
@@ -168,9 +166,7 @@ async fn threaded_send_alone_is_readable() {
 /// 索引补写会再走一遍 —— 不能把 `reply_count` 累加两次，也不能让重试变成 5xx。
 #[tokio::test]
 async fn threaded_send_txn_retry_does_not_double_index() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_retry_user").await;
     let room_id = create_room(&app, &token).await;
 
@@ -198,9 +194,7 @@ async fn threaded_send_txn_retry_does_not_double_index() {
 /// 主干：登记线程根 → 加回复 → 读详情，`thread_id`/`root`/`replies`/`reply_count` 自洽。
 #[tokio::test]
 async fn thread_read_returns_root_and_replies() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_owner").await;
     let room_id = create_room(&app, &token).await;
 
@@ -263,9 +257,7 @@ async fn thread_read_returns_root_and_replies() {
 /// 登记线程根时 `room_id` 必填 —— 缺了必须 400（不能靠 root_event_id 反查房间）。
 #[tokio::test]
 async fn register_thread_without_room_id_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_no_room").await;
     let room_id = create_room(&app, &token).await;
     let root = send(&app, &token, &room_id, "txn-thread-root-3", &json!({ "msgtype": "m.text", "body": "root" })).await;
@@ -279,9 +271,7 @@ async fn register_thread_without_room_id_is_rejected() {
 /// 非成员 ⇒ 403（线程详情按房间可见性做门禁，不是「知道 event_id 就能读」）。
 #[tokio::test]
 async fn thread_read_by_non_member_is_forbidden() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let owner_token = register(&app, "thread_member").await;
     let outsider_token = register(&app, "thread_outsider").await;
     let room_id = create_room(&app, &owner_token).await;
@@ -297,9 +287,7 @@ async fn thread_read_by_non_member_is_forbidden() {
 /// 房间不存在 ⇒ 404（先判房间存在性，再判可见性）。
 #[tokio::test]
 async fn thread_read_unknown_room_is_not_found() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_missing_room").await;
 
     let uri = "/_matrix/client/v3/rooms/%21nonexistent%3Alocalhost/threads/$someevent%3Alocalhost";
@@ -311,9 +299,7 @@ async fn thread_read_unknown_room_is_not_found() {
 /// `thread_id` 不是 `$` 开头 ⇒ 400 `M_INVALID_PARAM`（不是 404 —— 参数就不合法）。
 #[tokio::test]
 async fn thread_read_invalid_thread_id_is_invalid_param() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "thread_bad_id").await;
     let room_id = create_room(&app, &token).await;
 

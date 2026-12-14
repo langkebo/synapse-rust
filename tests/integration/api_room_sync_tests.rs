@@ -52,9 +52,7 @@ fn encode_room_id(room_id: &str) -> String {
 
 #[tokio::test]
 async fn test_room_sync_requires_membership() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = format!("alice_{}", rand::random::<u32>());
     let bob = format!("bob_{}", rand::random::<u32>());
@@ -77,9 +75,7 @@ async fn test_room_sync_requires_membership() {
 
 #[tokio::test]
 async fn test_room_sync_returns_minimal_shape() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = format!("alice_{}", rand::random::<u32>());
     let alice_token = register_user(&app, &alice).await;
@@ -113,9 +109,7 @@ async fn test_room_sync_returns_minimal_shape() {
 
 #[tokio::test]
 async fn test_room_sync_incremental_omits_state() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice = format!("alice_{}", rand::random::<u32>());
     let alice_token = register_user(&app, &alice).await;
@@ -187,9 +181,7 @@ async fn register_user_with_id(app: &axum::Router, username: &str) -> (String, S
 /// (2026-10-03) after the invite itself started being accepted.
 #[tokio::test]
 async fn test_global_sync_shows_an_invited_room() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let alice_token = register_user(&app, &format!("sync_inv_alice_{}", rand::random::<u32>())).await;
     let (bob_token, bob_id) = register_user_with_id(&app, &format!("sync_inv_bob_{}", rand::random::<u32>())).await;

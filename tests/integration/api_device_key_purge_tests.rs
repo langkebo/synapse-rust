@@ -142,9 +142,7 @@ async fn logout(app: &axum::Router, token: &str) {
 
 #[tokio::test]
 async fn logout_purges_the_devices_key_material() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, user_id, device_a, username) = register_user(&app, "purge_logout").await;
     upload_device_keys(&app, &token_a, &user_id, &device_a, 11).await;
@@ -168,9 +166,7 @@ async fn logout_purges_the_devices_key_material() {
 
 #[tokio::test]
 async fn logout_all_purges_every_devices_key_material() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (token_a, user_id, device_a, username) = register_user(&app, "purge_logout_all").await;
     upload_device_keys(&app, &token_a, &user_id, &device_a, 21).await;

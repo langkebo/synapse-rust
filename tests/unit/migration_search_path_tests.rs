@@ -205,9 +205,9 @@ fn migration_foreign_keys_must_not_rely_on_search_path() {
     assert!(violations.is_empty(), "search_path-dependent foreign keys in migrations:\n  {}", violations.join("\n  "));
 }
 
-async fn connect_admin() -> Option<PgPool> {
+async fn connect_admin() -> PgPool {
     // fail-closed：unit 车道的 CI 配置里 `TEST_DATABASE_URL` 是必填的；缺库/连不上必须
-    // panic，否则调用点 `else { eprintln!("skipping …"); return; }` 会把空跑记成 `ok`。
+    // panic —— 返回 `None` 会让调用点静默空跑，libtest 记成 `ok`。
     // 见 `docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` §2。
     let url = match std::env::var("TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL")) {
         Ok(url) => url,
@@ -215,18 +215,15 @@ async fn connect_admin() -> Option<PgPool> {
             panic!("no TEST_DATABASE_URL/DATABASE_URL for the migration search_path tests — refusing to skip-as-pass")
         }
     };
-    Some(match sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await {
+    match sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await {
         Ok(pool) => pool,
         Err(error) => panic!("migration search_path admin pool connect failed: {error}"),
-    })
+    }
 }
 
 #[tokio::test]
 async fn heal_repoints_cross_schema_foreign_key_at_same_named_parent() {
-    let Some(pool) = connect_admin().await else {
-        eprintln!("skipping: no TEST_DATABASE_URL/DATABASE_URL reachable");
-        return;
-    };
+    let pool = connect_admin().await;
 
     let stale = format!("a4f2_stale_{}", std::process::id());
     let child = format!("a4f2_child_{}", std::process::id());

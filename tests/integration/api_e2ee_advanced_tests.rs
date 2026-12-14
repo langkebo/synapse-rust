@@ -30,9 +30,7 @@ fn attach_matrix_signature(value: &mut Value, signer_user_id: &str, key_id: &str
 /// 验证：用户可以创建密钥备份、存储会话密钥、恢复备份
 #[tokio::test]
 async fn test_e2ee_key_backup_lifecycle() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (_admin_token, _) = get_admin_token(&app).await;
 
@@ -232,9 +230,7 @@ async fn test_e2ee_key_backup_lifecycle() {
 /// 验证：用户可以上传 master/self-signing/user-signing keys，并进行交叉签名
 #[tokio::test]
 async fn test_e2ee_cross_signing_flow() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (_admin_token, _) = get_admin_token(&app).await;
 
@@ -465,9 +461,7 @@ async fn test_e2ee_cross_signing_flow() {
 /// 验证：ISSUE-6.3 后 verify 端点已移除（410 Gone），不存在的备份返回 404
 #[tokio::test]
 async fn test_e2ee_key_backup_error_handling() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let (_admin_token, _) = get_admin_token(&app).await;
 
@@ -552,9 +546,7 @@ async fn test_e2ee_key_backup_error_handling() {
 /// 4. 未知 request_id → 404。
 #[tokio::test]
 async fn room_key_request_can_be_fulfilled_via_extension_endpoint() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     let username = format!("d5_key_req_user_{}", rand::random::<u32>());
     let register_request = Request::builder()
@@ -679,9 +671,7 @@ async fn room_key_request_can_be_fulfilled_via_extension_endpoint() {
 /// 标成 fulfilled（未解密消息的自愈记录被污染）。
 #[tokio::test]
 async fn room_key_request_fulfill_rejects_other_users() {
-    let Some(app) = setup_fresh_test_app().await else {
-        return;
-    };
+    let app = setup_fresh_test_app().await;
 
     async fn register_user(app: &axum::Router, prefix: &str) -> String {
         let request = Request::builder()

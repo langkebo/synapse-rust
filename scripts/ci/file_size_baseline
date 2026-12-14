@@ -30,7 +30,6 @@
 1096 synapse-services/src/retention_service.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
-1073 synapse-web/src/routes/federation/events.rs
 1071 synapse-storage/src/oidc_session_storage.rs
 1070 synapse-storage/src/admin_federation.rs
 1069 synapse-services/src/account_deactivation_service.rs
@@ -42,6 +41,7 @@
 1052 synapse-storage/src/user/db_tests.rs
 1043 synapse-storage/src/push/mod.rs
 1042 synapse-services/src/thread_service.rs
+1042 synapse-web/src/routes/federation/events.rs
 1039 synapse-web/src/routes/key_backup.rs
 1034 synapse-storage/src/media/chunked_upload.rs
 1031 synapse-storage/src/dehydrated_device.rs
@@ -55,8 +55,8 @@
 993 synapse-e2ee/src/cross_signing/service.rs
 991 synapse-services/src/event_notifier.rs
 989 synapse-cache/src/tests.rs
-984 synapse-federation/src/key_rotation.rs
 979 synapse-storage/src/cas/db_tests.rs
+976 synapse-federation/src/key_rotation.rs
 975 synapse-storage/src/room/admin.rs
 967 synapse-e2ee/src/device_keys/service.rs
 967 synapse-services/src/telemetry_service.rs
@@ -77,8 +77,8 @@
 863 synapse-services/src/room/membership/service.rs
 854 synapse-storage/src/registration_token/db_tests.rs
 853 synapse-web/src/routes/directory_reporting.rs
-850 synapse-web/src/routes/admin/room/mod.rs
 850 synapse-web/src/routes/dm.rs
+847 synapse-web/src/routes/admin/room/mod.rs
 847 synapse-web/src/routes/module.rs
 838 synapse-storage/src/token.rs
 837 synapse-storage/src/saml/db_tests.rs
@@ -107,14 +107,13 @@
 715 synapse-common/src/config/tests.rs
 707 synapse-services/src/test_mocks.rs
 706 synapse-common/src/config/loader.rs
-697 synapse-web/src/routes/admin/room/management.rs
 693 synapse-services/src/account_data_service.rs
 690 synapse-services/src/presence_service.rs
 689 synapse-e2ee/src/olm/storage.rs
 689 synapse-storage/src/openid_token.rs
-688 synapse-services/src/room/membership/actions.rs
 687 synapse-storage/src/migration_checks.rs
 686 synapse-services/src/relations_service.rs
+682 synapse-web/src/routes/admin/room/management.rs
 680 synapse-web/src/routes/handlers/room/management/metadata.rs
 679 synapse-services/src/room/state_record.rs
 672 synapse-services/src/media/mod.rs

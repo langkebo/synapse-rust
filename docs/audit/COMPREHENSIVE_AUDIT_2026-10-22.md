@@ -51,18 +51,18 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1736** / **575296** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1739** / **574003** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **423**（`.rs` **335**；unit **139** / integration **185** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
-| clippy allow | **174 处 / 1385 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
+| clippy allow | **174 处 / 1388 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默忽略 | 全仓 **1576 行命中 / 419 个文件有命中 / 1736 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
-| 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
+| 生产静默忽略 | 全仓 **1581 行命中 / 420 个文件有命中 / 1739 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
+| 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **92.0%**，真正公开 **80（8.0%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **5.09%**（基线 5.09；clones 2148，21938 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **423**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
@@ -181,7 +181,7 @@ PY
 
 - 能力台账 C1–C4 全绿（`check_capability_ledger.py`：14 行台账 / 1 条不注册声明，四方自洽）
 - 15 条 by-design 未实现端点与 15 个恒失败 handler 一一对应（`check_unsupported_endpoints.py`）
-- 鉴权覆盖 91.9%，81 条公开端点逐条登记（`check_route_auth.py`）
+- 鉴权覆盖 92.0%，80 条公开端点逐条登记（`check_route_auth.py`）
 - MSC4195 六条路由全部在位（client `get_token`×2、`delegate_delayed_leave`×2、federation `get_token`×2）
 
 ---
@@ -345,12 +345,12 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 check_gate_reachability.py            73 个 check_* 全部可达，豁免 0
 check_clippy_allow_ratchet.py         174 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
-check_file_size_ratchet.py            1382 文件 / 139 超 600 行（= 基线）
+check_file_size_ratchet.py            1385 文件 / 138 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       13 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
 check_duplication_ratchet.py          5.09%（= 基线）
 check_axum_path_syntax.py             OK
-check_route_auth.py                   1000 路由 / 91.9% 需凭证
+check_route_auth.py                   1000 路由 / 92.0% 需凭证
 check_capability_ledger.py            C1–C4 全通过
 check_unsupported_endpoints.py        15 by-design 全部对应
 check_route_contract.sh               EXIT=0

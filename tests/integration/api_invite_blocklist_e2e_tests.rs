@@ -16,8 +16,8 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
-    super::TestContext::new().await.map(|ctx| ctx.app)
+async fn setup_test_app() -> axum::Router {
+    super::TestContext::new().await.app
 }
 
 async fn register_user(app: &axum::Router, username: &str) -> String {
@@ -161,9 +161,7 @@ async fn admin_get_global_allowlist(app: &axum::Router, token: &str) -> Value {
 /// lists and before MSC4155/ignore.
 #[tokio::test]
 async fn test_global_blocklist_blocks_invite() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_global_block").await;
@@ -191,9 +189,7 @@ async fn test_global_blocklist_blocks_invite() {
 /// appear in the global blocklist.
 #[tokio::test]
 async fn test_global_allowlist_overrides_blocklist() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_allowlist_override").await;
@@ -220,9 +216,7 @@ async fn test_global_allowlist_overrides_blocklist() {
 /// Global blocklist does not affect users not listed in it.
 #[tokio::test]
 async fn test_global_blocklist_does_not_affect_others() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_not_blocked").await;
@@ -243,9 +237,7 @@ async fn test_global_blocklist_does_not_affect_others() {
 /// Admin API round-trip: POST then GET global blocklist returns same data.
 #[tokio::test]
 async fn test_global_blocklist_admin_api_round_trip() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let users = vec!["@user_a_round_trip:localhost", "@user_b_round_trip:localhost"];
@@ -267,9 +259,7 @@ async fn test_global_blocklist_admin_api_round_trip() {
 /// Admin API round-trip: POST then GET global allowlist returns same data.
 #[tokio::test]
 async fn test_global_allowlist_admin_api_round_trip() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let users = vec!["@user_a_allow_round_trip:localhost", "@user_b_allow_round_trip:localhost"];
@@ -291,9 +281,7 @@ async fn test_global_allowlist_admin_api_round_trip() {
 /// Global blocklist + global allowlist: allowlist entry clears block.
 #[tokio::test]
 async fn test_global_allowlist_after_blocklist_coexists() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_coexist").await;
@@ -320,9 +308,7 @@ async fn test_global_allowlist_after_blocklist_coexists() {
 /// Empty global blocklist does not block anyone.
 #[tokio::test]
 async fn test_empty_global_blocklist_does_not_block() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_empty").await;
@@ -391,9 +377,7 @@ fn find_entry<'a>(list: &'a Value, key: &str, user_id: &str) -> Option<&'a Value
 
 #[tokio::test]
 async fn test_per_user_blocklist_add_remove_are_idempotent() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let victim = "@q1_victim:localhost";
 
@@ -433,9 +417,7 @@ async fn test_per_user_blocklist_add_remove_are_idempotent() {
 
 #[tokio::test]
 async fn test_per_user_lists_are_mutually_exclusive() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let user = "@q1_exclusive:localhost";
 
@@ -464,9 +446,7 @@ async fn test_per_user_lists_are_mutually_exclusive() {
 
 #[tokio::test]
 async fn test_per_user_endpoints_reject_invalid_user_id() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     for bad in ["notauser", "@nopcolon", "bad@host.example.com"] {
@@ -479,9 +459,7 @@ async fn test_per_user_endpoints_reject_invalid_user_id() {
 
 #[tokio::test]
 async fn test_per_user_endpoints_require_admin() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let user_token = register_user(&app, "q1_nonadmin").await;
 
     let (st, _) = per_user_write(&app, &user_token, "POST", "blocklist", "@someone:localhost", None).await;
@@ -493,9 +471,7 @@ async fn test_per_user_endpoints_require_admin() {
 /// per-user 端点必须真的接进邀请门禁（不只是"写进去了"）。
 #[tokio::test]
 async fn test_per_user_blocklist_is_enforced_by_invite_gate() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let inviter_token = register_user(&app, "inviter_q1_per_user").await;
     let invitee = "@q1_gated:localhost";
@@ -519,9 +495,7 @@ async fn test_per_user_blocklist_is_enforced_by_invite_gate() {
 /// per-user 端点与整体替换端点并存，各自语义不变：替换是"全量声明"，会覆盖 per-user 写入的行。
 #[tokio::test]
 async fn test_per_user_and_replace_endpoints_coexist() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let a = "@q1_coexist_a:localhost";
     let b = "@q1_coexist_b:localhost";

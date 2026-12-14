@@ -77,6 +77,11 @@ pub struct AdminMediaPage {
     pub media: Vec<AdminMediaInfo>,
     /// The `next_batch` field.
     pub next_batch: Option<String>,
+    /// 满足筛选条件的**全量**条数（与 `limit` / 游标无关）。
+    ///
+    /// 管理端要靠它算总页数：此前 handler 用 `media.len()` 当 `total`，
+    /// 于是 limit=1 时 total 恒为 1（"总数"变成"当前页长度"）。
+    pub total: i64,
 }
 
 /// The `AdminMediaQuotaSummary` struct.

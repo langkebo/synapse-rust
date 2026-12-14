@@ -237,37 +237,13 @@ pub fn with_local_connect_info(mut request: hyper::Request<axum::body::Body>) ->
 /// (`#[path = "../common/mod.rs"]`). Keeping a second copy here is what iron
 /// rule 2 forbids; `common::integration_tests_required` is the one
 /// implementation, and this alias preserves the integration-side name used by
-/// `skip_or_fail_without_db` and the pool helpers below.
+/// the pool helpers below.
 pub(crate) use common::integration_tests_required;
-
-/// Fail closed when a DB-backed fixture could not be built.
-///
-/// 18 call sites (`api_route_ledger_tests` × 16, `api_key_backup_route_table_tests` × 2)
-/// used to `return` straight from the `else` arm, so under CI — where a database
-/// *is* available — the tests silently "passed" without running a single assertion.
-/// That is the only end-to-end guard for the ledger contract chain
-/// (`route_manifest → router_ledger → ledger_export → SDK`), so the chain was
-/// never actually validated. See `docs/archive/audit/PROJECT_ACTUAL_ISSUES_2026-09-14.md` §2.5.
-/// `database_integrity_tests` × 5 hit the same silent skip through
-/// `connect_integrity_pool()` returning `None`, and now route through this helper too.
-///
-/// 2026-10-18（`BACKEND_OPEN_ISSUES_HANDOFF_2026-10-18.md` §1.1）：这里**不再**有
-/// 软跳过分支。`cargo test` 把 `return` 记为 `ok`，于是没有数据库的机器会在几十
-/// 毫秒内拿到一份全绿的集成套件。跳过即通过比失败更危险——它让"全绿"失去意义。
-/// 只跑不依赖数据库的用例时，请显式过滤（例如 `-- --skip api_`）。
-pub(crate) fn skip_or_fail_without_db() {
-    panic!(
-        "integration test database is not available: refusing to skip-as-pass. \
-         Set TEST_DATABASE_URL (e.g. postgresql://synapse:synapse@localhost:55432/synapse_test) \
-         and make sure the schema is migrated; the ledger contract chain must not pass without \
-         running (see BACKEND_OPEN_ISSUES_HANDOFF_2026-10-18.md §1.1)."
-    );
-}
 
 /// Fail closed when a fixture precondition (schema extension, registration, …)
 /// is unavailable for a reason other than "no database at all".
 ///
-/// Same contract as [`skip_or_fail_without_db`]: a test that cannot run must
+/// Same contract as the pool fixtures above: a test that cannot run must
 /// fail, not print `Skipping …` and return `ok`.
 pub(crate) fn fail_closed(reason: &str) -> ! {
     panic!("refusing to skip-as-pass: {reason}");
@@ -319,7 +295,7 @@ async fn prepare_test_pool_with_fallback() -> Result<Arc<sqlx::PgPool>, String> 
     }
 }
 
-pub async fn get_test_pool() -> Option<Arc<sqlx::PgPool>> {
+pub async fn get_test_pool() -> Arc<sqlx::PgPool> {
     init_tracing();
     // 关键修复（pool timed out 根因）：不再使用 TEST_POOL OnceCell 缓存。
     // 每个 #[tokio::test] 都会创建独立的 tokio runtime；sqlx pool 的连接绑定
@@ -348,7 +324,7 @@ pub async fn get_test_pool() -> Option<Arc<sqlx::PgPool>> {
                 "Integration test database schema ready: {}",
                 describe_integration_test_setup(mode, started.elapsed())
             );
-            Some(pool)
+            pool
         }
         Err(error) => {
             // 2026-10-18：不再按 CI 开关决定是否 panic —— 跳过即通过会让
@@ -427,18 +403,18 @@ pub fn config_mut(container: &mut synapse_services::ServiceContainer) -> &mut sy
     std::sync::Arc::make_mut(&mut container.core.config)
 }
 
-static DEFAULT_APP: tokio::sync::OnceCell<Option<(axum::Router, synapse_web::routes::state::AppState)>> =
+static DEFAULT_APP: tokio::sync::OnceCell<(axum::Router, synapse_web::routes::state::AppState)> =
     tokio::sync::OnceCell::const_new();
 
-static FEDERATION_APP: tokio::sync::OnceCell<Option<(axum::Router, synapse_web::routes::state::AppState)>> =
+static FEDERATION_APP: tokio::sync::OnceCell<(axum::Router, synapse_web::routes::state::AppState)> =
     tokio::sync::OnceCell::const_new();
 
-pub async fn setup_test_app() -> Option<axum::Router> {
+pub async fn setup_test_app() -> axum::Router {
     let cached = DEFAULT_APP.get_or_init(|| async { build_test_app(|_| {}).await }).await;
-    cached.as_ref().map(|(app, _)| app.clone())
+    cached.0.clone()
 }
 
-pub async fn setup_test_app_with_state() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
+pub async fn setup_test_app_with_state() -> (axum::Router, synapse_web::routes::state::AppState) {
     let cached = FEDERATION_APP
         .get_or_init(|| async {
             build_test_app(|container| {
@@ -447,10 +423,10 @@ pub async fn setup_test_app_with_state() -> Option<(axum::Router, synapse_web::r
             .await
         })
         .await;
-    cached.as_ref().map(|(app, state)| (app.clone(), state.clone()))
+    cached.clone()
 }
 
-async fn build_test_app<F>(configure: F) -> Option<(axum::Router, synapse_web::routes::state::AppState)>
+async fn build_test_app<F>(configure: F) -> (axum::Router, synapse_web::routes::state::AppState)
 where
     F: FnOnce(&mut synapse_services::ServiceContainer),
 {
@@ -458,24 +434,21 @@ where
     use synapse_services::ServiceContainer;
     use synapse_web::routes::state::AppState;
 
-    let pool = get_test_pool().await?;
+    let pool = get_test_pool().await;
     let cache = std::sync::Arc::new(CacheManager::new(&CacheConfig::default()));
     let mut container = ServiceContainer::new_test_with_pool_and_cache(pool, cache.clone()).await;
     configure(&mut container);
     let state = AppState::new(container, cache);
 
     let app = production_app(state.clone());
-    Some((app, state))
+    (app, state)
 }
 
-pub async fn setup_test_app_with_pool(
-) -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>)> {
+pub async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>) {
     let cached = DEFAULT_APP.get_or_init(|| async { build_test_app(|_| {}).await }).await;
-    cached.as_ref().map(|(app, state)| {
-        let pool = state.services.account.user_storage.pool().clone();
-        let cache = state.cache.clone();
-        (app.clone(), pool, cache)
-    })
+    let pool = cached.1.services.account.user_storage.pool().clone();
+    let cache = cached.1.cache.clone();
+    (cached.0.clone(), pool, cache)
 }
 
 // ============================================================================
@@ -503,7 +476,7 @@ pub async fn setup_test_app_with_pool(
 /// ```ignore
 /// #[tokio::test]
 /// async fn my_test() {
-///     let Some(ctx) = TestContext::new().await else { return };
+///     let ctx = TestContext::new().await;
 ///     let app = &ctx.app;
 ///     // ... test body ...
 /// }
@@ -551,7 +524,7 @@ async fn require_test_database() {
 impl TestContext {
     /// Create a new isolated context using the schema pool (fast — reuses
     /// TRUNCATEd schemas from previous tests, ~15-20x faster than cloning).
-    pub async fn new() -> Option<Self> {
+    pub async fn new() -> Self {
         init_tracing();
         // The atexit drain is what actually drops this test's schema: the
         // release path is lease-guarded and reports `Retry` while the pool is
@@ -560,11 +533,9 @@ impl TestContext {
         // `test_*` schema (measured 2026-10-20: 13 tests -> 13 residual).
         crate::common::ensure_schema_exit_hook();
 
-        // 2026-10-18：数据库不可达时 **panic**，不再 `return None`。
+        // 2026-10-18：数据库不可达时 **panic**，不再返回 `None`。
         // 以前 `None` 会让每个用例走 `else { return; }`，libtest 记为 `ok`
         // —— 基础设施故障被折叠成"通过"（实测 47 条 / 0.04s）。
-        // Setup failures 同样 panic；整个 `Option` 返回值仅为兼容既有
-        // ~50 个 `let Some(..) else { return; }` 调用点，实际恒为 `Some`。
         require_test_database().await;
 
         // Acquire from schema pool (fast) or clone (first N tests)
@@ -588,7 +559,7 @@ impl TestContext {
         // 会立即 drop 租约 → 后台 TRUNCATE 清空 schema → 并发下被复用 → 数据竞态。
         state.test_schema_lease = Some(Arc::new(lease));
         let app = production_app(state.clone());
-        Some(Self { app, state, pool })
+        Self { app, state, pool }
     }
 }
 
@@ -598,8 +569,8 @@ impl TestContext {
 /// This is the mandated replacement for `setup_test_app()` per project memory:
 /// "Test setup must use setup_fresh_test_app() instead of setup_test_app() to
 /// ensure isolated AppState and CacheManager".
-pub async fn setup_fresh_test_app() -> Option<axum::Router> {
-    TestContext::new().await.map(|ctx| ctx.app)
+pub async fn setup_fresh_test_app() -> axum::Router {
+    TestContext::new().await.app
 }
 
 /// Build the app through the **production** router assembly.
@@ -618,26 +589,25 @@ pub fn production_app(state: synapse_web::routes::state::AppState) -> axum::Rout
 }
 
 /// Build a fresh test app with state, bypassing the OnceCell cache.
-pub async fn setup_fresh_test_app_with_state() -> Option<(axum::Router, synapse_web::routes::state::AppState)> {
-    TestContext::new().await.map(|ctx| (ctx.app, ctx.state))
+pub async fn setup_fresh_test_app_with_state() -> (axum::Router, synapse_web::routes::state::AppState) {
+    let ctx = TestContext::new().await;
+    (ctx.app, ctx.state)
 }
 
 /// Build a fresh test app with pool + cache, bypassing the OnceCell cache.
 /// Drop-in replacement for `setup_test_app_with_pool()` — same return shape
 /// `(Router, Arc<PgPool>, Arc<CacheManager>)` but each call gets an isolated schema.
 pub async fn setup_fresh_test_app_with_pool(
-) -> Option<(axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>)> {
-    let ctx = TestContext::new().await?;
+) -> (axum::Router, Arc<sqlx::PgPool>, Arc<synapse_rust::cache::CacheManager>) {
+    let ctx = TestContext::new().await;
     let cache = ctx.state.cache.clone();
-    Some((ctx.app, ctx.pool, cache))
+    (ctx.app, ctx.pool, cache)
 }
 
 /// Build a fresh test app with custom container configuration, bypassing the
 /// OnceCell cache. Drop-in replacement for `setup_test_app_with_config()` —
 /// same signature but uses an isolated schema pool instead of `get_test_pool()`.
-pub async fn setup_fresh_test_app_with_config<F>(
-    configure: F,
-) -> Option<(axum::Router, synapse_web::routes::state::AppState)>
+pub async fn setup_fresh_test_app_with_config<F>(configure: F) -> (axum::Router, synapse_web::routes::state::AppState)
 where
     F: FnOnce(&mut synapse_services::ServiceContainer),
 {
@@ -670,7 +640,7 @@ where
     configure(&mut container);
     let state = AppState::new(container, cache);
     let app = production_app(state.clone());
-    Some((app, state))
+    (app, state)
 }
 
 /// 与 [`setup_fresh_test_app_with_config`] 相同，但闭包拿到的是**构造前的 `Config`**。
@@ -679,7 +649,7 @@ where
 /// 构造后再改 `container.core.config` 对它们无效。需要真正打开/关闭这类子系统的用例只能走这里。
 pub async fn setup_fresh_test_app_with_raw_config<F>(
     configure: F,
-) -> Option<(axum::Router, synapse_web::routes::state::AppState)>
+) -> (axum::Router, synapse_web::routes::state::AppState)
 where
     F: FnOnce(&mut synapse_common::config::Config),
 {
@@ -703,7 +673,7 @@ where
     let container = ServiceContainer::new_test_with_pool_and_cache_and_config(pool, cache.clone(), config).await;
     let state = AppState::new(container, cache);
     let app = production_app(state.clone());
-    Some((app, state))
+    (app, state)
 }
 
 pub async fn get_admin_token(app: &axum::Router) -> (String, String) {

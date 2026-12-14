@@ -189,12 +189,114 @@ schemas:
     fields:
       m.upload.size: integer
 
+  # ---- 公开发现类端点（well-known / JWKS / 联邦目录）----
+  #
+  # 这些端点的共同点是「匿名可达 + 必须真的有内容」：JWKS 空数组意味着客户端
+  # 无法验证 id_token 签名；server key 文档缺 verify_keys 意味着联邦签名失效
+  # （问题 8 的回归在这里会立刻变红）。
+  "GET /.well-known/jwks.json":
+    status: 200
+    type: object
+    fields:
+      keys: array
+
+  # 支持页只有配置了联系方式才非空，因此只锁「是对象」——锁 non_empty 会在
+  # 未配置联系方式的部署上误报。
+  "GET /.well-known/matrix/support":
+    status: 200
+    type: object
+
+  "GET /.well-known/openid-configuration":
+    status: 200
+    type: object
+    fields:
+      issuer: string
+      authorization_endpoint: string
+      token_endpoint: string
+      userinfo_endpoint: string
+      jwks_uri: string
+    non_empty: ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]
+
+  # `/_matrix/federation/v1` 与 `/version` 是同族：前者带 capabilities，后者只有
+  # `server: {name, version}`。两条都是「服务器身份」断言，改名/清空必须报错。
+  "GET /_matrix/federation/v1":
+    status: 200
+    type: object
+    fields:
+      server_name: string
+      version: string
+    non_empty: ["server_name", "version"]
+
+  "GET /_matrix/federation/v1/version":
+    status: 200
+    type: object
+    fields:
+      server:
+        type: object
+        fields:
+          name: string
+          version: string
+        non_empty: ["name", "version"]
+
+  "GET /_matrix/federation/v1/publicRooms":
+    status: 200
+    type: object
+    fields:
+      chunk: array
+      next_batch: string
+      total_room_count_estimate: number
+
+  # 服务器密钥文档有**两个入口**（联邦端口 / 客户端端口各一份），签名必须来自
+  # 配置里那把 `federation.signing_key`。verify_keys/signatures 任一为空即说明
+  # 「密钥只参与校验、没参与签名」（问题 8），所以这里对两者都要求非空。
+  "GET /_matrix/federation/v2/server":
+    status: 200
+    type: object
+    fields:
+      server_name: string
+      valid_until_ts: integer
+      verify_keys: object
+      signatures: object
+    non_empty: ["verify_keys", "signatures"]
+
+  "GET /_matrix/key/v2/server":
+    status: 200
+    type: object
+    fields:
+      server_name: string
+      valid_until_ts: integer
+      verify_keys: object
+      signatures: object
+    non_empty: ["verify_keys", "signatures"]
+
+  # 密钥**查询**（POST）不写 status：它是规范允许匿名的写端点，写 status 会走
+  # `has_explicit` 短路、把「写端点匿名 2xx」这条判定绕过去。只描述成功体形状。
+  "POST /_matrix/key/v2/query":
+    type: object
+    fields:
+      server_keys: array
+
+  "GET /_matrix/vendor/v1/spaces/public":
+    status: 200
+    type: object
+    fields:
+      spaces: array
+
+  # 同上：规范允许匿名调用（访客也能看公开房间目录），因此只写形状、不写 status。
+  "POST /_matrix/client/v3/publicRooms":
+    type: object
+    fields:
+      chunk: array
+      total_room_count_estimate: number
+
 # ---------------- 特殊端点覆盖规则 ----------------
 overrides:
-  # 明文健康检查：text/plain，内容必须为 healthy
+  # 容器探针：JSON，status 为 ok（DB 不可达时 503 + unhealthy，探针因此变红）
+  # 这条以前写的是 `expect_body_text: healthy`（假设 text/plain），handler 早已改成
+  # JSON 且用 "ok"，于是每轮都稳定多一条失败 —— 门禁在响，但没人当真。
   "GET /health":
     force_public: true
-    expect_body_text: "healthy"
+    expect_json_field: { status: "ok" }
 
   # 详细健康检查：status 必须为 healthy
   "GET /_health":
@@ -278,11 +380,548 @@ overrides:
   # 必须在此显式 `force_public: true`，否则新增/改动会导致 FAIL。
   #
   # 客户端公开房间目录搜索：Matrix 规范允许未登录调用（访客也能看公开目录）。
-  # 这里只声明 force_public、**不写 expect_status**：写 expect_status 会走
-  # `has_explicit` 短路分支，反而绕过"写端点匿名 2xx"这条判定逻辑。
+  # 成功体形状（`chunk` / `total_room_count_estimate`）写在上面 schemas 段且**不带
+  # status**；这里只声明 force_public —— 写 expect_status 会走 `has_explicit`
+  # 短路分支，反而绕过"写端点匿名 2xx"这条判定逻辑。
   "POST /_matrix/client/v3/publicRooms":
     force_public: true
 
   # 服务器密钥查询：联邦端点，签名在 body 内自校验，不依赖客户端 access_token。
+  # 成功体形状（`server_keys: []`）写在上面 schemas 段，这里只做匿名豁免。
   "POST /_matrix/key/v2/query":
     force_public: true
+
+  # ===========================================================================
+  # 以下条目由「公开路由 × 期望覆盖门禁」补齐（问题 13）。
+  #
+  # 判据：`scripts/contract/route_auth_public.txt` 里每条 kind=public 的路由都
+  # 必须在 expectations.yaml 有可判定的期望，否则 `expectation_coverage.py` 直接
+  # 报红（匿名 2xx 会被自动判 PASS，缺期望 = 给鉴权回归开绿灯）。
+  #
+  # 这些端点的共同形态是「凭据在请求体/断言/票据里，不在 access_token 里」，
+  # 因此 expect_status 只列**公开契约允许**的状态码：
+  #   - 401 一般**不在**列表里：它意味着「被要求 bearer 认证」，与 public 矛盾；
+  #     例外是媒体签名下载（401 = URL 签名缺失/无效，与 bearer 无关）。
+  #   - 405 一律**不在**列表里：台账声明了该方法却「方法不允许」= 接线错误。
+  #   - 5xx 一律**不在**列表里。
+  # ===========================================================================
+
+  # ---- SSO / SAML：断言由 IdP 直接 POST 到 ACS，本工具不带断言 ----
+  #
+  # 开发栈未启用 SAML 时统一 403 M_FORBIDDEN；启用后变成 302（重定向 IdP）或
+  # 200（成功/元数据 XML）。三种都属于公开契约。
+  "GET /_matrix/client/v3/login/sso/redirect/saml":
+    expect_status: [302, 303, 400, 403]
+  "POST /_matrix/client/v3/login/sso/redirect/saml":
+    expect_status: [302, 303, 400, 403]
+  "GET /_matrix/client/v3/login/saml/callback":
+    expect_status: [302, 303, 400, 403]
+  "POST /_matrix/client/v3/login/saml/callback":
+    expect_status: [302, 303, 400, 403]
+  "POST /_matrix/client/v3/login/saml/bind":
+    expect_status: [200, 400, 403]
+  "GET /_matrix/client/v3/logout/saml/callback":
+    expect_status: [302, 303, 400, 403]
+  # 元数据是 XML（`text/xml`），未启用时 403；启用后 200。不做 JSON 形状断言。
+  "GET /_matrix/client/v3/saml/metadata":
+    expect_status: [200, 403]
+  "GET /_matrix/client/v3/saml/sp_metadata":
+    expect_status: [200, 403]
+
+  # ---- CAS：页面/票据校验端点，均不含 bearer 凭据 ----
+  #
+  # 未启用 CAS 时全部 404 M_UNRECOGNIZED；启用后 login 会 302 到 IdP、票据校验
+  # 端点返回 `text/plain` 的 yes/no 或 XML。`POST /login` 额外允许 401：CAS 表单
+  # 自己校验用户名口令，错凭据就该 401，与 bearer 鉴权无关。
+  "GET /_synapse/cas/login":
+    expect_status: [200, 302, 303, 400, 404]
+  "POST /_synapse/cas/login":
+    expect_status: [200, 302, 303, 400, 401, 404]
+  "GET /_synapse/cas/logout":
+    expect_status: [200, 302, 303, 404]
+  "GET /_synapse/cas/serviceValidate":
+    expect_status: [200, 400, 404]
+  "GET /_synapse/cas/p3/serviceValidate":
+    expect_status: [200, 400, 404]
+  "GET /_synapse/cas/proxyValidate":
+    expect_status: [200, 400, 404]
+  "GET /_synapse/cas/proxy":
+    expect_status: [200, 400, 404]
+
+  # ---- OIDC：授权码/令牌端点由 RP 或浏览器直接访问 ----
+  "GET /_matrix/client/v3/login/sso/redirect":
+    expect_status: [302, 303, 400, 404]
+  "GET /_matrix/client/v3/login/sso/redirect/cas/callback":
+    expect_status: [302, 303, 400, 404]
+  "GET /_matrix/client/v3/oidc/authorize":
+    expect_status: [302, 303, 400, 404]
+  "GET /_matrix/client/v3/oidc/callback":
+    expect_status: [302, 303, 400, 404]
+  "POST /_matrix/client/v3/oidc/login":
+    expect_status: [200, 400, 404]
+  # token 端点自带 client 认证：错 client/授权码 → 400/401 都属协议正常响应。
+  "POST /_matrix/client/v3/oidc/token":
+    expect_status: [200, 400, 401, 404]
+
+  # ---- 客户端认证元数据（MSC2965 的 v1 / unstable 入口）----
+  # 未开认证发现能力时 404 M_UNRECOGNIZED；开启后 200 JSON。
+  "GET /_matrix/client/v1/auth_metadata":
+    expect_status: [200, 404]
+  "GET /_matrix/client/unstable/org.matrix.msc2965/auth_metadata":
+    expect_status: [200, 404]
+
+  # ---- 用户资料读取（含 MSC4133 聚合入口）----
+  # 与 displayname/avatar_url 同源：占位符 user_id 走 404，令牌桶可能 429。
+  "GET /_matrix/client/v3/profile/{user_id}":
+    expect_status: [200, 400, 404, 429]
+  "GET /_matrix/client/v3/profile/{user_id}/{key_name}":
+    expect_status: [200, 400, 404, 429]
+  "GET /_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}":
+    expect_status: [200, 400, 404, 429]
+  "GET /_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}":
+    expect_status: [200, 400, 404, 429]
+
+  # ---- 媒体签名下载（`download_signed`）----
+  # 这里的 401 是 M_MISSING_TOKEN —— URL 签名（`?a=&e=&v=`）缺失/无效，不是
+  # bearer 鉴权；该端点的设计就是「拿签名 URL 谁都能下」，所以 401 不能判成
+  # 「鉴权正确」之外的违规，也不能因为 public 就排除。
+  "GET /_matrix/media/v3/download_signed/{server_name}/{media_id}":
+    expect_status: [200, 400, 401, 403, 404]
+  "GET /_matrix/media/v3/download_signed/{server_name}/{media_id}/{filename}":
+    expect_status: [200, 400, 401, 403, 404]
+
+  # ---- 联邦密钥查询（GET 形态，MSC：密钥查询不需要 X-Matrix 签名）----
+  # 查询未知 server_name 返回 404；本地/缓存命中返回 200 + `server_keys`。
+  "GET /_matrix/federation/v2/query/{server_name}":
+    expect_status: [200, 400, 404]
+  "GET /_matrix/federation/v2/query/{server_name}/{key_id}":
+    expect_status: [200, 400, 404]
+  "GET /_matrix/key/v2/query/{server_name}":
+    expect_status: [200, 400, 404]
+  "GET /_matrix/key/v2/query/{server_name}/{key_id}":
+    expect_status: [200, 400, 404]
+  # OpenID userinfo 是联邦侧的「令牌换用户信息」：errbody/失效令牌 → 400/401/403。
+  "GET /_matrix/federation/v1/openid/userinfo":
+    expect_status: [200, 400, 401, 403]
+
+  # ---- Rendezvous（MSC4108 stable v1 / unstable，MSC4388 中转）----
+  #
+  # 这些是**规范允许匿名**的写端点：session_id 本身是能力凭证（CSPRNG），
+  # 因此 200 必须在列表里 —— 这不是「豁免鉴权」，而是「公开契约本来就包含成功」。
+  # 不存在的 session_id → 404；请求体不合法 → 400。
+  "POST /_matrix/client/v1/rendezvous":
+    expect_status: [200, 400, 404]
+  "POST /_matrix/client/unstable/org.matrix.msc4108/rendezvous":
+    expect_status: [200, 400, 404]
+  "GET /_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}":
+    expect_status: [200, 400, 404]
+  "PUT /_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}":
+    expect_status: [200, 400, 404]
+  "DELETE /_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}":
+    expect_status: [200, 404]
+  "GET /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}":
+    expect_status: [200, 400, 404]
+  "PUT /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}":
+    expect_status: [200, 400, 404]
+  "DELETE /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}":
+    expect_status: [200, 404]
+
+  # ---- 匿名可达的账户/注册子流程 ----
+  #
+  # 凭据（refresh_token / 验证码令牌 / 邮箱验证会话）在请求体里。空 body 一律
+  # 400/404；带合法凭据时 200。`POST /refresh` 的 401 是 M_UNKNOWN_TOKEN
+  # （refresh_token 无效），不是 bearer access_token 鉴权，因此保留在列表中。
+  "POST /_matrix/client/v3/refresh":
+    expect_status: [200, 400, 401, 403]
+  "GET /_matrix/client/v3/register/captcha/status":
+    expect_status: [200, 400, 404]
+  "POST /_matrix/client/v3/register/captcha/send":
+    expect_status: [200, 400, 404, 429]
+  "POST /_matrix/client/v3/register/email/requestToken":
+    expect_status: [200, 400, 403, 429]
+  "POST /_matrix/client/v3/account/3pid/email/submitToken":
+    expect_status: [200, 400, 403]
+  "POST /_matrix/client/v3/account/password/email/requestToken":
+    expect_status: [200, 400, 429]
+  "POST /_matrix/client/v3/account/password/email/submitToken":
+    expect_status: [200, 400]
+
+  # ---- 返回 HTML 页面而非 JSON 的公开入口 ----
+  # UIA 降级页与静态登录页：200 + text/html，没有 JSON 形状可断言；断言
+  # 「必须 200」已经能抓住「页面模板丢失 / 路由被 401 吞掉」这类回归。
+  "GET /_matrix/client/v3/auth/{auth_type}/fallback/web":
+    expect_status: [200]
+  "GET /_matrix/static/client/login/":
+    expect_status: [200]
+
+# ---- baseline: 机器采集的响应快照（勿手改）----
+# 单一来源：不要再开第二个 JSON 文件。本段由
+# `python3 scripts/api_test/probe_responses.py --record-only --anonymous` 生成，
+# **不要手改**：`--check`（preflight / CI）会重采这批路由，比对 status 与归一化
+# 结构签名。人工维护的精确规则在上面 `schemas:` / `overrides:` 两段；本段只记录
+# 「实现当前返回什么」，用来发现响应漂移。
+#
+# 覆盖范围：OpenAPI spec 里可安全探测的 GET 端点（无 path 参数、非 unstable、
+# 非 /_synapse/admin）。采集口径是**匿名**——带 token 会把鉴权端点从 401 变 200，
+# 与「公开契约」的判定口径不一致。
+baseline:
+  base_url: "http://localhost:8008"
+  summary: {"probed": 51, "got_2xx": 7, "got_4xx": 44, "errors": 0}
+  results:
+    "get /_matrix/client/v1/auth_metadata":
+      path: "/_matrix/client/v1/auth_metadata"
+      method: get
+      status: 404
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v1/config/client":
+      path: "/_matrix/client/v1/config/client"
+      method: get
+      status: 200
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"defaults":{"type":"object","properties":{"client_info":{"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"]}},"required":["client_info"]},"email":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"features":{"type":"object","properties":{"e2ee":{"type":"boolean"},"spaces":{"type":"boolean"},"threads":{"type":"boolean"},"voip":{"type":"boolean"}},"required":["e2ee","spaces","threads","voip"]},"homeserver":{"type":"object","properties":{"base_url":{"type":"string"},"server_name":{"type":"string"}},"required":["base_url","server_name"]},"identity_server":{"type":"object","properties":{"base_url":{"type":"string"}},"required":["base_url"]},"push":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}},"required":["defaults","email","features","homeserver","identity_server","push"]}
+    "get /_matrix/client/v1/media/config":
+      path: "/_matrix/client/v1/media/config"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v1/media/preview_url":
+      path: "/_matrix/client/v1/media/preview_url"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/account/3pid":
+      path: "/_matrix/client/v3/account/3pid"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/account/guest":
+      path: "/_matrix/client/v3/account/guest"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/account/whoami":
+      path: "/_matrix/client/v3/account/whoami"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/appservice/alias":
+      path: "/_matrix/client/v3/appservice/alias"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/appservice/user":
+      path: "/_matrix/client/v3/appservice/user"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/capabilities":
+      path: "/_matrix/client/v3/capabilities"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"capabilities":{"type":"object","properties":{"io.element.msc4452.preview_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.3pid_changes":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.change_password":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.forget_forced_upon_leave":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.hula.privacy":{"type":"object","properties":{"server_holds_room_keys":{"type":"boolean"}},"required":["server_holds_room_keys"]},"m.preview_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.profile_fields":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room.suggested":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room.summary":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room_versions":{"type":"object","properties":{"available":{"type":"object","properties":{"12":{"type":"string"}},"required":["12"]},"default":{"type":"string"}},"required":["available","default"]},"m.set_avatar_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.set_displayname":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.thread":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.voice":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"org.matrix.msc3720.account_status":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}},"required":["io.element.msc4452.preview_url","m.3pid_changes","m.change_password","m.forget_forced_upon_leave","m.hula.privacy","m.preview_url","m.profile_fields","m.room.suggested","m.room.summary","m.room_versions","m.set_avatar_url","m.set_displayname","m.thread","m.voice","org.matrix.msc3720.account_status"]},"unstable_features":{"type":"object","properties":{"io.hula.burn_after_read":{"type":"boolean"},"io.hula.friends":{"type":"boolean"},"m.lazy_load_members":{"type":"boolean"},"m.require_identity_server":{"type":"boolean"},"m.supports_login_via_phone_number":{"type":"boolean"},"org.matrix.msc1763":{"type":"boolean"},"org.matrix.msc3245":{"type":"boolean"},"org.matrix.msc3245.voice":{"type":"boolean"},"org.matrix.msc3266":{"type":"boolean"},"org.matrix.msc3814":{"type":"boolean"},"org.matrix.msc3873":{"type":"boolean"},"org.matrix.msc3882":{"type":"boolean"},"org.matrix.msc3886.sliding_sync":{"type":"boolean"},"org.matrix.msc3912":{"type":"boolean"},"org.matrix.msc3981":{"type":"boolean"},"org.matrix.msc3981.stable":{"type":"boolean"},"org.matrix.msc3983":{"type":"boolean"},"org.matrix.msc3983.thread":{"type":"boolean"},"org.matrix.msc4108":{"type":"boolean"},"org.matrix.msc4140":{"type":"boolean"},"org.matrix.msc4143":{"type":"boolean"},"org.matrix.msc4155":{"type":"boolean"},"org.matrix.msc4186":{"type":"boolean"},"org.matrix.msc4195.stable":{"type":"boolean"},"org.matrix.msc4354":{"type":"boolean"},"org.matrix.msc4445.initial_sync_timeline_topological_ordering":{"type":"boolean"},"org.matrix.msc4446":{"type":"boolean"},"org.matrix.msc4536":{"type":"boolean"},"org.matrix.simplified_msc3575":{"type":"boolean"},"uk.half-shot.msc2666.query_mutual_rooms":{"type":"boolean"},"uk.tcpip.msc4133":{"type":"boolean"}},"required":["io.hula.burn_after_read","io.hula.friends","m.lazy_load_members","m.require_identity_server","m.supports_login_via_phone_number","org.matrix.msc1763","org.matrix.msc3245","org.matrix.msc3245.voice","org.matrix.msc3266","org.matrix.msc3814","org.matrix.msc3873","org.matrix.msc3882","org.matrix.msc3886.sliding_sync","org.matrix.msc3912","org.matrix.msc3981","org.matrix.msc3981.stable","org.matrix.msc3983","org.matrix.msc3983.thread","org.matrix.msc4108","org.matrix.msc4140","org.matrix.msc4143","org.matrix.msc4155","org.matrix.msc4186","org.matrix.msc4195.stable","org.matrix.msc4354","org.matrix.msc4445.initial_sync_timeline_topological_ordering","org.matrix.msc4446","org.matrix.msc4536","org.matrix.simplified_msc3575","uk.half-shot.msc2666.query_mutual_rooms","uk.tcpip.msc4133"]}},"required":["capabilities","unstable_features"]}
+    "get /_matrix/client/v3/devices":
+      path: "/_matrix/client/v3/devices"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/events":
+      path: "/_matrix/client/v3/events"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/joined_rooms":
+      path: "/_matrix/client/v3/joined_rooms"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/keys/backup/secure":
+      path: "/_matrix/client/v3/keys/backup/secure"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/keys/changes":
+      path: "/_matrix/client/v3/keys/changes"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/keys/history":
+      path: "/_matrix/client/v3/keys/history"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/login":
+      path: "/_matrix/client/v3/login"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"flows":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string"}},"required":["type"]}}},"required":["flows"]}
+    "get /_matrix/client/v3/login/saml/callback":
+      path: "/_matrix/client/v3/login/saml/callback"
+      method: get
+      status: 403
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/login/sso/redirect/cas":
+      path: "/_matrix/client/v3/login/sso/redirect/cas"
+      method: get
+      status: 404
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/login/sso/redirect/cas/callback":
+      path: "/_matrix/client/v3/login/sso/redirect/cas/callback"
+      method: get
+      status: 404
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/login/sso/redirect/saml":
+      path: "/_matrix/client/v3/login/sso/redirect/saml"
+      method: get
+      status: 403
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/logout/saml":
+      path: "/_matrix/client/v3/logout/saml"
+      method: get
+      status: 405
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/logout/saml/callback":
+      path: "/_matrix/client/v3/logout/saml/callback"
+      method: get
+      status: 403
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/media/config":
+      path: "/_matrix/client/v3/media/config"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/notifications":
+      path: "/_matrix/client/v3/notifications"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/presence/list":
+      path: "/_matrix/client/v3/presence/list"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/publicRooms":
+      path: "/_matrix/client/v3/publicRooms"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"chunk":{"type":"array","items":{"type":"object","properties":{"avatar_url":{"type":"null"},"canonical_alias":{"type":"null"},"guest_can_join":{"type":"boolean"},"join_rule":{"type":"string"},"name":{"type":"string"},"num_joined_members":{"type":"integer"},"room_id":{"type":"string"},"room_type":{"type":"null"},"topic":{"type":"null"},"world_readable":{"type":"boolean"}},"required":["guest_can_join","join_rule","name","num_joined_members","room_id","world_readable"]}},"next_batch":{"type":"string"},"total_room_count_estimate":{"type":"integer"}},"required":["chunk","next_batch","total_room_count_estimate"]}
+    "get /_matrix/client/v3/pushers":
+      path: "/_matrix/client/v3/pushers"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/pushers/":
+      path: "/_matrix/client/v3/pushers/"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/pushrules":
+      path: "/_matrix/client/v3/pushrules"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/pushrules/":
+      path: "/_matrix/client/v3/pushrules/"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/pushrules/global/":
+      path: "/_matrix/client/v3/pushrules/global/"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/register":
+      path: "/_matrix/client/v3/register"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"flows":{"type":"array","items":{"type":"object","properties":{"stages":{"type":"array","items":{"type":"string"}}},"required":["stages"]}},"params":{"type":"object","properties":{}}},"required":["flows","params"]}
+    "get /_matrix/client/v3/register/available":
+      path: "/_matrix/client/v3/register/available"
+      method: get
+      status: 400
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/register/captcha/status":
+      path: "/_matrix/client/v3/register/captcha/status"
+      method: get
+      status: 400
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/room_keys/export":
+      path: "/_matrix/client/v3/room_keys/export"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/room_keys/keys":
+      path: "/_matrix/client/v3/room_keys/keys"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/room_keys/request":
+      path: "/_matrix/client/v3/room_keys/request"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/room_keys/version":
+      path: "/_matrix/client/v3/room_keys/version"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/saml/metadata":
+      path: "/_matrix/client/v3/saml/metadata"
+      method: get
+      status: 403
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/saml/sp_metadata":
+      path: "/_matrix/client/v3/saml/sp_metadata"
+      method: get
+      status: 403
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/sync":
+      path: "/_matrix/client/v3/sync"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/thirdparty/location":
+      path: "/_matrix/client/v3/thirdparty/location"
+      method: get
+      status: 401
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/thirdparty/protocols":
+      path: "/_matrix/client/v3/thirdparty/protocols"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/thirdparty/user":
+      path: "/_matrix/client/v3/thirdparty/user"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/upload/provider":
+      path: "/_matrix/client/v3/upload/provider"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/versions":
+      path: "/_matrix/client/v3/versions"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"unstable_features":{"type":"object","properties":{"io.hula.burn_after_read":{"type":"boolean"},"io.hula.friends":{"type":"boolean"},"m.lazy_load_members":{"type":"boolean"},"m.require_identity_server":{"type":"boolean"},"m.supports_login_via_phone_number":{"type":"boolean"},"org.matrix.msc1763":{"type":"boolean"},"org.matrix.msc3245":{"type":"boolean"},"org.matrix.msc3245.voice":{"type":"boolean"},"org.matrix.msc3266":{"type":"boolean"},"org.matrix.msc3814":{"type":"boolean"},"org.matrix.msc3873":{"type":"boolean"},"org.matrix.msc3882":{"type":"boolean"},"org.matrix.msc3886.sliding_sync":{"type":"boolean"},"org.matrix.msc3912":{"type":"boolean"},"org.matrix.msc3981":{"type":"boolean"},"org.matrix.msc3981.stable":{"type":"boolean"},"org.matrix.msc3983":{"type":"boolean"},"org.matrix.msc3983.thread":{"type":"boolean"},"org.matrix.msc4108":{"type":"boolean"},"org.matrix.msc4140":{"type":"boolean"},"org.matrix.msc4143":{"type":"boolean"},"org.matrix.msc4155":{"type":"boolean"},"org.matrix.msc4186":{"type":"boolean"},"org.matrix.msc4195.stable":{"type":"boolean"},"org.matrix.msc4354":{"type":"boolean"},"org.matrix.msc4445.initial_sync_timeline_topological_ordering":{"type":"boolean"},"org.matrix.msc4446":{"type":"boolean"},"org.matrix.msc4536":{"type":"boolean"},"org.matrix.simplified_msc3575":{"type":"boolean"},"uk.half-shot.msc2666.query_mutual_rooms":{"type":"boolean"},"uk.tcpip.msc4133":{"type":"boolean"}},"required":["io.hula.burn_after_read","io.hula.friends","m.lazy_load_members","m.require_identity_server","m.supports_login_via_phone_number","org.matrix.msc1763","org.matrix.msc3245","org.matrix.msc3245.voice","org.matrix.msc3266","org.matrix.msc3814","org.matrix.msc3873","org.matrix.msc3882","org.matrix.msc3886.sliding_sync","org.matrix.msc3912","org.matrix.msc3981","org.matrix.msc3981.stable","org.matrix.msc3983","org.matrix.msc3983.thread","org.matrix.msc4108","org.matrix.msc4140","org.matrix.msc4143","org.matrix.msc4155","org.matrix.msc4186","org.matrix.msc4195.stable","org.matrix.msc4354","org.matrix.msc4445.initial_sync_timeline_topological_ordering","org.matrix.msc4446","org.matrix.msc4536","org.matrix.simplified_msc3575","uk.half-shot.msc2666.query_mutual_rooms","uk.tcpip.msc4133"]},"versions":{"type":"array","items":{"type":"string"}}},"required":["unstable_features","versions"]}
+    "get /_matrix/client/v3/voip/config":
+      path: "/_matrix/client/v3/voip/config"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/voip/turnServer":
+      path: "/_matrix/client/v3/voip/turnServer"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v3/voip/turnServer/guest":
+      path: "/_matrix/client/v3/voip/turnServer/guest"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/versions":
+      path: "/_matrix/client/versions"
+      method: get
+      status: 200
+      needs_auth: false
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"unstable_features":{"type":"object","properties":{"io.hula.burn_after_read":{"type":"boolean"},"io.hula.friends":{"type":"boolean"},"m.lazy_load_members":{"type":"boolean"},"m.require_identity_server":{"type":"boolean"},"m.supports_login_via_phone_number":{"type":"boolean"},"org.matrix.msc1763":{"type":"boolean"},"org.matrix.msc3245":{"type":"boolean"},"org.matrix.msc3245.voice":{"type":"boolean"},"org.matrix.msc3266":{"type":"boolean"},"org.matrix.msc3814":{"type":"boolean"},"org.matrix.msc3873":{"type":"boolean"},"org.matrix.msc3882":{"type":"boolean"},"org.matrix.msc3886.sliding_sync":{"type":"boolean"},"org.matrix.msc3912":{"type":"boolean"},"org.matrix.msc3981":{"type":"boolean"},"org.matrix.msc3981.stable":{"type":"boolean"},"org.matrix.msc3983":{"type":"boolean"},"org.matrix.msc3983.thread":{"type":"boolean"},"org.matrix.msc4108":{"type":"boolean"},"org.matrix.msc4140":{"type":"boolean"},"org.matrix.msc4143":{"type":"boolean"},"org.matrix.msc4155":{"type":"boolean"},"org.matrix.msc4186":{"type":"boolean"},"org.matrix.msc4195.stable":{"type":"boolean"},"org.matrix.msc4354":{"type":"boolean"},"org.matrix.msc4445.initial_sync_timeline_topological_ordering":{"type":"boolean"},"org.matrix.msc4446":{"type":"boolean"},"org.matrix.msc4536":{"type":"boolean"},"org.matrix.simplified_msc3575":{"type":"boolean"},"uk.half-shot.msc2666.query_mutual_rooms":{"type":"boolean"},"uk.tcpip.msc4133":{"type":"boolean"}},"required":["io.hula.burn_after_read","io.hula.friends","m.lazy_load_members","m.require_identity_server","m.supports_login_via_phone_number","org.matrix.msc1763","org.matrix.msc3245","org.matrix.msc3245.voice","org.matrix.msc3266","org.matrix.msc3814","org.matrix.msc3873","org.matrix.msc3882","org.matrix.msc3886.sliding_sync","org.matrix.msc3912","org.matrix.msc3981","org.matrix.msc3981.stable","org.matrix.msc3983","org.matrix.msc3983.thread","org.matrix.msc4108","org.matrix.msc4140","org.matrix.msc4143","org.matrix.msc4155","org.matrix.msc4186","org.matrix.msc4195.stable","org.matrix.msc4354","org.matrix.msc4445.initial_sync_timeline_topological_ordering","org.matrix.msc4446","org.matrix.msc4536","org.matrix.simplified_msc3575","uk.half-shot.msc2666.query_mutual_rooms","uk.tcpip.msc4133"]},"versions":{"type":"array","items":{"type":"string"}}},"required":["unstable_features","versions"]}

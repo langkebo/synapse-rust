@@ -41,8 +41,8 @@ const STREAM_NAMES: [&str; 8] =
 /// `setup_fresh_test_app_with_config`, which shares one schema across tests:
 /// the `live` assertions below would then see workers registered by other
 /// tests.
-async fn worker_app(configure: impl FnOnce(&mut synapse_common::Config)) -> Option<axum::Router> {
-    let ctx = super::TestContext::new().await?;
+async fn worker_app(configure: impl FnOnce(&mut synapse_common::Config)) -> axum::Router {
+    let ctx = super::TestContext::new().await;
     let super::TestContext { app: _, mut state, pool: _ } = ctx;
 
     {
@@ -51,7 +51,7 @@ async fn worker_app(configure: impl FnOnce(&mut synapse_common::Config)) -> Opti
         configure(config);
     }
 
-    Some(synapse_web::create_router(state))
+    synapse_web::create_router(state)
 }
 
 /// Enable the worker surface (the register/heartbeat routes are mounted only
@@ -130,9 +130,7 @@ fn strings(value: &Value) -> Vec<String> {
 /// mounts them unconditionally.
 #[tokio::test]
 async fn topology_endpoints_require_admin() {
-    let Some(app) = worker_app(|_| {}).await else {
-        return;
-    };
+    let app = worker_app(|_| {}).await;
     let user_token = super::create_test_user(&app).await;
 
     for uri in ["/_synapse/worker/v1/topology", "/_synapse/worker/v1/topology/validate"] {
@@ -157,9 +155,7 @@ async fn topology_endpoints_require_admin() {
 /// A registered + heartbeating worker appears in `live` with a fresh age.
 #[tokio::test]
 async fn topology_reports_the_live_registry() {
-    let Some(app) = worker_app(enable_worker_surface).await else {
-        return;
-    };
+    let app = worker_app(enable_worker_surface).await;
     let (admin_token, _admin_user) = super::get_admin_token(&app).await;
     let worker_id = format!("topology-live-{}", rand::random::<u32>());
     register_worker(&app, &admin_token, &worker_id, "topology-test-worker", "frontend").await;
@@ -188,7 +184,7 @@ async fn topology_reports_the_live_registry() {
 /// synchrotron.
 #[tokio::test]
 async fn topology_validate_reconciles_config_against_registry() {
-    let Some(app) = worker_app(|config| {
+    let app = worker_app(|config| {
         enable_worker_surface(config);
         // A non-empty `instance_map` requires replication, else validation
         // reports a hard error.
@@ -204,10 +200,7 @@ async fn topology_validate_reconciles_config_against_registry() {
             InstanceLocationConfig { host: "127.0.0.1".to_string(), port: 8082, tls: false },
         );
     })
-    .await
-    else {
-        return;
-    };
+    .await;
 
     let (admin_token, _admin_user) = super::get_admin_token(&app).await;
     for (name, worker_type) in [("event_persister", "event_persister"), ("sync_worker", "synchrotron")] {

@@ -18,7 +18,7 @@ use tower::ServiceExt;
 // 注意：必须持有 TestContext 直到测试结束。`setup_fresh_test_app()` 只返回
 // Router 并立即 drop 租约，后台 TRUNCATE 会清空 schema 并被其他并发测试
 // 复用 —— 本文件的用例有两个串行请求，必现竞态（guest 用户被清空 → 401）。
-async fn setup_test_ctx() -> Option<super::TestContext> {
+async fn setup_test_ctx() -> super::TestContext {
     super::TestContext::new().await
 }
 
@@ -51,10 +51,7 @@ async fn register_guest(app: &axum::Router) -> String {
 
 #[tokio::test]
 async fn test_create_room_rejects_guest_token() {
-    let Some(ctx) = setup_test_ctx().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = setup_test_ctx().await;
     let app = &ctx.app;
     let guest_token = register_guest(app).await;
 
@@ -77,10 +74,7 @@ async fn test_create_room_rejects_guest_token() {
 
 #[tokio::test]
 async fn test_create_private_room_rejects_guest_token() {
-    let Some(ctx) = setup_test_ctx().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = setup_test_ctx().await;
     let app = &ctx.app;
     let guest_token = register_guest(app).await;
 
@@ -99,10 +93,7 @@ async fn test_create_private_room_rejects_guest_token() {
 
 #[tokio::test]
 async fn test_create_room_regular_user_still_succeeds() {
-    let Some(ctx) = setup_test_ctx().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = setup_test_ctx().await;
     let app = &ctx.app;
     let token = super::create_test_user(app).await;
 
@@ -124,10 +115,7 @@ async fn test_create_room_regular_user_still_succeeds() {
 
 #[tokio::test]
 async fn test_create_room_rejects_duplicate_name_then_allows_ignore_flag() {
-    let Some(ctx) = setup_test_ctx().await else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    let ctx = setup_test_ctx().await;
     let app = &ctx.app;
     let token = super::create_test_user(app).await;
 

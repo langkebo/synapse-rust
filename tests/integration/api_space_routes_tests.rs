@@ -106,16 +106,14 @@ async fn add_child(app: &axum::Router, token: &str, space_room_id: &str, child_r
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, std::sync::Arc<sqlx::PgPool>)> {
-    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await?;
-    Some((app, pool))
+async fn setup_test_app_with_pool() -> (axum::Router, std::sync::Arc<sqlx::PgPool>) {
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
+    (app, pool)
 }
 
 #[tokio::test]
 async fn test_space_summary_suite_keeps_summary_counts_and_child_projection_verified() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let token = register_user(&app, "space_summary_suite").await;
     let root_room_id = create_room(&app, &token, "Space Summary Root").await;
@@ -177,9 +175,7 @@ async fn test_space_summary_suite_keeps_summary_counts_and_child_projection_veri
 
 #[tokio::test]
 async fn test_space_children_hierarchy_suite_keeps_nested_chain_verified() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let token = register_user(&app, "space_hierarchy_suite").await;
     let root_room_id = create_room(&app, &token, "Hierarchy Root Space").await;
@@ -268,9 +264,7 @@ async fn test_space_children_hierarchy_suite_keeps_nested_chain_verified() {
 /// through either hierarchy endpoint (room IDs, ordering, suggested flags).
 #[tokio::test]
 async fn hierarchy_hides_child_rooms_the_caller_cannot_see() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_token = register_user(&app, "space_hier_owner").await;
     let outsider_token = register_user(&app, "space_hier_outsider").await;
@@ -341,9 +335,7 @@ async fn hierarchy_hides_child_rooms_the_caller_cannot_see() {
 
 #[tokio::test]
 async fn test_space_membership_state_suite_keeps_invite_join_leave_closure_verified() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_token = register_user(&app, "space_membership_owner").await;
     let guest_token = register_user(&app, "space_membership_guest").await;
@@ -496,9 +488,7 @@ async fn test_space_membership_state_suite_keeps_invite_join_leave_closure_verif
 
 #[tokio::test]
 async fn test_space_lifecycle_query_suite_keeps_create_update_lookup_and_delete_verified() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let token = register_user(&app, "space_lifecycle_owner").await;
     let room_id = create_room(&app, &token, "Lifecycle Space Room").await;
@@ -633,9 +623,7 @@ async fn test_space_lifecycle_query_suite_keeps_create_update_lookup_and_delete_
 
 #[tokio::test]
 async fn test_private_space_read_routes_reject_anonymous_and_non_members() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_token = register_user(&app, "space_read_guard_owner").await;
     let outsider_token = register_user(&app, "space_read_guard_outsider").await;
@@ -680,9 +668,7 @@ async fn test_private_space_read_routes_reject_anonymous_and_non_members() {
 
 #[tokio::test]
 async fn test_space_statistics_only_returns_visible_spaces() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
 
     let owner_token = register_user(&app, "space_stats_owner").await;
     let outsider_token = register_user(&app, "space_stats_outsider").await;
@@ -799,9 +785,7 @@ async fn test_space_statistics_only_returns_visible_spaces() {
 
 #[tokio::test]
 async fn test_create_space_route_rejects_non_creator_for_foreign_room() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_token = register_user(&app, "space_foreign_room_owner").await;
     let outsider_token = register_user(&app, "space_foreign_room_outsider").await;
@@ -829,9 +813,7 @@ async fn test_create_space_route_rejects_non_creator_for_foreign_room() {
 
 #[tokio::test]
 async fn test_space_shared_write_routes_reject_joined_non_creator() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let owner_token = register_user(&app, "space_write_owner").await;
     let member_token = register_user(&app, "space_write_member").await;

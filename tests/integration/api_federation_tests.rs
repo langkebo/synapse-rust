@@ -11,14 +11,21 @@ use synapse_common::room_versions::DEFAULT_ROOM_VERSION;
 use synapse_web::federation::signing::canonical_federation_request_bytes;
 use tower::ServiceExt;
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
-async fn setup_federation_test_app_with_pool(
-    key_id: &str,
-    signing_key_b64: &str,
-) -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
+/// `synapse-services/src/test_config.rs` 里配置的联邦签名种子。
+const TEST_SIGNING_KEY: &str = "vaHKerAFvTHAL9lAGI81AoxPGihV/Xj27u6hvUp63as=";
+
+/// 由种子派生 base64 公钥，用来断言"公布的 verify key 就是签名用的密钥"。
+fn public_key_of(seed_b64: &str) -> String {
+    let seed: [u8; 32] =
+        base64::engine::general_purpose::STANDARD.decode(seed_b64).expect("seed").try_into().expect("32-byte seed");
+    STANDARD_NO_PAD.encode(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().as_bytes())
+}
+
+async fn setup_federation_test_app_with_pool(key_id: &str, signing_key_b64: &str) -> (axum::Router, Arc<sqlx::PgPool>) {
     // Use require_test_pool() for per-test schema isolation. These
     // directory-query tests create rooms and aliases that can be
     // interfered with by other tests sharing the same schema in full
@@ -35,7 +42,7 @@ async fn setup_federation_test_app_with_pool(
     let cache =
         std::sync::Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
     let state = synapse_web::routes::state::AppState::new(container, cache);
-    Some((synapse_web::create_router(state), pool))
+    (synapse_web::create_router(state), pool)
 }
 
 fn signed_federation_request(
@@ -134,9 +141,7 @@ async fn request_openid_token(app: &axum::Router, token: &str, user_id: &str) ->
 
 #[tokio::test]
 async fn test_federation_version() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder().uri("/_matrix/federation/v1/version").body(Body::empty()).unwrap();
 
@@ -150,9 +155,7 @@ async fn test_federation_version() {
 
 #[tokio::test]
 async fn test_federation_queries() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // 1. Query Profile
     let request = Request::builder()
@@ -179,9 +182,7 @@ async fn test_federation_query_directory_returns_not_found_with_clear_message_fo
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let alias = format!("#missing-alias-{}:localhost", rand::random::<u32>());
     let uri = format!("/_matrix/federation/v1/query/directory?room_alias={}", urlencoding::encode(&alias));
@@ -208,9 +209,7 @@ async fn test_federation_query_directory_resolves_alias_after_creation() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let (token, _) = register_user(&app, "federation_alias").await;
     let room_id = create_room(&app, &token, "Federation Alias").await;
@@ -248,9 +247,7 @@ async fn test_federation_query_directory_resolves_alias_after_creation() {
 
 #[tokio::test]
 async fn test_federation_public_rooms() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder().uri("/_matrix/federation/v1/publicRooms").body(Body::empty()).unwrap();
 
@@ -259,29 +256,51 @@ async fn test_federation_public_rooms() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+/// S-9：`query/destination` 回报的是**本机到该目标的发送/退避状态**。
+///
+/// 此前它挂在联邦公共路由上，`retry_last_ts` / `retry_interval_ms` 是常量 0 ——
+/// 匿名请求也能读到一组看起来像真实探测结果的数字。现在两条都改：
+///
+/// 1. 未签名请求 401 `M_UNAUTHORIZED`；
+/// 2. 数值取自 `federation_servers`，写进真实的失败状态后端点必须读出来
+///    （否则断言 0 与常量 0 无法区分，本用例会空转）。
 #[tokio::test]
-async fn test_federation_query_destination_returns_minimal_payload() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+async fn test_federation_query_destination_requires_signature_and_reports_real_state() {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [61u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let request = Request::builder().uri("/_matrix/federation/v1/query/destination").body(Body::empty()).unwrap();
+    let (app, pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
-    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let destination = "remote.invalid";
+    let uri = format!("/_matrix/federation/v1/query/destination?destination={destination}");
 
-    assert_eq!(response.status(), StatusCode::OK);
+    // ① 未签名 ⇒ 401，且不泄露任何链路状态。
+    let (status, payload) = send_unsigned_federation_request(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "未签名请求必须 401：{payload}");
+    assert_eq!(payload["errcode"].as_str(), Some("M_UNAUTHORIZED"), "{payload}");
 
-    let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
-    let json: Value = serde_json::from_slice(&body).unwrap();
-    assert!(json["server_name"].is_string());
-    assert!(json["destination"].is_string());
-    assert_eq!(json["capabilities"]["m.change_password"], true);
+    // ② 签名但本机从未记录过该目标 ⇒ 两个时间戳都是 0（"没探测过"），
+    //    并且不再回静态的 `retry_interval_ms`。
+    //
+    //    `nonce` 是忽略的查询参数：同一个 URI 上两次完全相同的签名会被重放保护
+    //    正确拦下（`federation_replay_detected`），而本用例要在同一目标上连续读两次。
+    let (status, payload) =
+        send_signed_federation_request(&app, "GET", &format!("{uri}&nonce=1"), key_id, &signing_key, None).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert!(payload["server_name"].is_string(), "{payload}");
+    assert_eq!(payload["destination"], destination, "{payload}");
+    assert_eq!(payload["retry_last_ts"], 0, "没有连接记录时应为 0：{payload}");
+    assert_eq!(payload["last_successful_ts"], 0, "没有连接记录时应为 0：{payload}");
+    assert!(payload.get("retry_interval_ms").is_none(), "不应再回静态 retry 间隔：{payload}");
+    assert_eq!(payload["capabilities"]["m.change_password"], true);
 
     // G-2 / G-05: this surface used to have no assertion on its room-version
     // content at all, which hid a malformed shape (a flat `{version: {status}}`
     // map with no `available` wrapper). Assert the documented shape and the
     // federatable set, not just `default`.
-    let versions = &json["capabilities"]["m.room_versions"];
+    let versions = &payload["capabilities"]["m.room_versions"];
     assert_eq!(versions["default"], DEFAULT_ROOM_VERSION);
     let available = versions["available"]
         .as_object()
@@ -292,6 +311,28 @@ async fn test_federation_query_destination_returns_minimal_payload() {
     assert_eq!(available["12"], serde_json::json!("stable"));
     assert_eq!(available["11"], serde_json::json!("stable"), "v11 stays federatable though not creatable");
     assert!(available.get("13").is_none(), "room version 13 does not exist upstream");
+
+    // ③ 写入真实的失败状态 ⇒ 端点必须读到它。这一步才是「不再是 stub」的证据。
+    sqlx::query(
+        "INSERT INTO federation_servers (server_name, last_failed_connect_at, last_successful_connect_at, failure_count)
+         VALUES ($1, $2, $3, 3)
+         ON CONFLICT (server_name) DO UPDATE
+           SET last_failed_connect_at = EXCLUDED.last_failed_connect_at,
+               last_successful_connect_at = EXCLUDED.last_successful_connect_at,
+               failure_count = EXCLUDED.failure_count",
+    )
+    .bind(destination)
+    .bind(1_700_000_000_000i64)
+    .bind(1_699_999_000_000i64)
+    .execute(&*pool)
+    .await
+    .expect("seed the destination's real connect state");
+
+    let (status, payload) =
+        send_signed_federation_request(&app, "GET", &format!("{uri}&nonce=2"), key_id, &signing_key, None).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["retry_last_ts"], 1_700_000_000_000i64, "必须回真实失败时间：{payload}");
+    assert_eq!(payload["last_successful_ts"], 1_699_999_000_000i64, "必须回真实成功时间：{payload}");
 }
 
 /// The federation discovery endpoint (`GET /_matrix/federation/v1`) must
@@ -299,9 +340,7 @@ async fn test_federation_query_destination_returns_minimal_payload() {
 /// `{default, available}` shape. Untested before G-2.
 #[tokio::test]
 async fn test_federation_discovery_advertises_room_versions() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder().uri("/_matrix/federation/v1").body(Body::empty()).unwrap();
     let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
@@ -322,9 +361,7 @@ async fn test_federation_discovery_advertises_room_versions() {
 
 #[tokio::test]
 async fn test_federation_get_group_returns_not_found_without_placeholder() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder()
         .uri("/_matrix/federation/v1/groups/%2Bexample%3Atest.example.com")
@@ -343,9 +380,7 @@ async fn test_federation_key_clone_returns_server_keys() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let request = signed_federation_request(
         "POST",
@@ -367,9 +402,7 @@ async fn test_federation_key_clone_returns_server_keys() {
 
 #[tokio::test]
 async fn test_server_keys_endpoint_returns_verify_keys_without_config_signing_key() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder().uri("/_matrix/key/v2/server").body(Body::empty()).unwrap();
 
@@ -381,14 +414,34 @@ async fn test_server_keys_endpoint_returns_verify_keys_without_config_signing_ke
     let json: Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(json["server_name"], "test.example.com");
-    assert!(json["verify_keys"].as_object().is_some_and(|keys| !keys.is_empty()));
+    // 公布的 verify key 必须来自配置的签名种子；否则出站 PDU 的签名对端验不过。
+    assert_eq!(json["verify_keys"]["ed25519:test"]["key"], public_key_of(TEST_SIGNING_KEY));
+}
+
+/// 接线回归：`federation.signing_key` 必须成为密钥管理器里的当前密钥。
+///
+/// 此前这条配置只被 `/_matrix/key/v2/server` 的响应构造读取，PDU 签名走的是
+/// `federation_signing_keys` 表里的另一把密钥 —— 公布的 verify key 与签名密钥
+/// 不一致，联邦事件被对端静默丢弃，且没有任何测试能发现。
+#[tokio::test]
+async fn config_signing_key_is_the_current_signing_key() {
+    let (_app, state) = super::setup_test_app_with_state().await;
+    let manager = &state.services.federation.key_rotation_manager;
+
+    manager.load_or_create_key().await.expect("configured signing seed must initialize without DB persistence");
+
+    let key = manager.get_current_key().await.expect("read current key").expect("配置的签名密钥必须是当前密钥");
+    assert_eq!(key.key_id, "ed25519:test");
+    assert_eq!(key.public_key, public_key_of(TEST_SIGNING_KEY));
+
+    // 同一把密钥必须能真的签出 `/_matrix/key/v2/server`（带 `=` 的种子曾在这里静默失败）。
+    let signed = manager.get_server_keys_response().await.expect("configured key must be able to sign");
+    assert!(signed["signatures"]["test.example.com"]["ed25519:test"].is_string(), "{signed}");
 }
 
 #[tokio::test]
 async fn test_local_key_query_reuses_server_key_response() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let request = Request::builder().uri("/_matrix/key/v2/server").body(Body::empty()).unwrap();
 
@@ -424,9 +477,7 @@ async fn test_remote_key_query_fetches_real_remote_server_response() {
     // blacklisting, so a wiremock HTTP server on localhost cannot be reached.
     // Instead, we pre-populate the federation key cache with a properly
     // signed, valid Ed25519 key response and verify the handler returns it.
-    let Some((app, state)) = super::setup_fresh_test_app_with_state().await else {
-        return;
-    };
+    let (app, state) = super::setup_fresh_test_app_with_state().await;
 
     let key_id = "ed25519:test";
     let server_name = "remote.example.com";
@@ -489,9 +540,7 @@ async fn test_remote_key_query_fetches_real_remote_server_response() {
 
 #[tokio::test]
 async fn test_federation_openid_userinfo_validates_openid_token_without_placeholder() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let (access_token, user_id) = register_user(&app, "federation_openid").await;
     let openid_token = request_openid_token(&app, &access_token, &user_id).await;
@@ -537,9 +586,7 @@ async fn test_federation_openid_userinfo_validates_openid_token_without_placehol
 /// must be registered and return the spec-compliant wrapped format.
 #[tokio::test]
 async fn test_p2_16_notary_query_without_key_id_returns_wrapped_format() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // Query own server via the spec-defined notary path (no key_id).
     let request = Request::builder().uri("/_matrix/key/v2/query/test.example.com").body(Body::empty()).unwrap();
@@ -567,9 +614,7 @@ async fn test_p2_16_notary_query_without_key_id_returns_wrapped_format() {
 /// interoperability with Synapse/Dendrite.
 #[tokio::test]
 async fn test_p2_16_notary_query_with_key_id_returns_wrapped_format() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // First fetch own server keys to discover the key_id.
     let request = Request::builder().uri("/_matrix/key/v2/server").body(Body::empty()).unwrap();
@@ -604,9 +649,7 @@ async fn test_p2_16_notary_query_with_key_id_returns_wrapped_format() {
 /// registered and return the spec-compliant wrapped format.
 #[tokio::test]
 async fn test_p2_16_batch_notary_query_returns_wrapped_format() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     // Batch query for own server's keys.
     let body = serde_json::json!({
@@ -645,9 +688,7 @@ async fn test_p2_16_batch_notary_query_returns_wrapped_format() {
 /// the notary server must return an empty server_keys array in the response").
 #[tokio::test]
 async fn test_p2_16_batch_notary_query_empty_request_returns_empty_array() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
 
     let body = serde_json::json!({ "server_keys": {} });
     let request = Request::builder()
@@ -727,9 +768,7 @@ async fn test_federation_public_rooms_post_filter_generic_search_term_filters_th
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let term = format!("zzfed{suffix}");
@@ -784,9 +823,7 @@ async fn test_federation_public_rooms_post_filter_room_types_selects_normal_and_
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let prefix = format!("zzfedrt{suffix}");
@@ -854,9 +891,7 @@ async fn test_federation_public_rooms_post_filter_rejects_unsupported_and_malfor
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     for (label, body) in [
         ("include_all_networks=true（顶层）", json!({"include_all_networks": true})),
@@ -938,9 +973,7 @@ async fn test_get_missing_events_rejects_latest_event_outside_the_room() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let (token, _user_id) = register_user(&app, "dag01").await;
     let room_a = create_room(&app, &token, "FED-DAG-01 room A").await;
@@ -1041,9 +1074,7 @@ async fn test_federation_endpoints_reject_unsigned_requests() {
     let signing_key_seed = [37u8; 32];
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let (token, _user_id) = register_user(&app, "fed_unsigned").await;
     let room_id = create_room(&app, &token, "FED-UNSIGNED room").await;
@@ -1111,9 +1142,7 @@ async fn test_federation_backfill_limit_boundaries_and_cursor_validation() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let (token, _user_id) = register_user(&app, "fed_backfill").await;
     let room_id = create_room(&app, &token, "FED-BACKFILL room").await;
@@ -1202,9 +1231,7 @@ async fn test_federation_make_join_returns_a_complete_event_template() {
     let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
 
-    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
-        return;
-    };
+    let (app, _pool) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await;
 
     let (token, _user_id) = register_user(&app, "fed_makejoin").await;
     let room_id = create_room(&app, &token, "FED-MAKEJOIN room").await;

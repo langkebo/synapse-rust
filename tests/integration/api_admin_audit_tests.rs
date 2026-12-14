@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-async fn setup_test_app_with_pool() -> Option<(axum::Router, Arc<sqlx::PgPool>)> {
-    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await?;
-    Some((app, pool))
+async fn setup_test_app_with_pool() -> (axum::Router, Arc<sqlx::PgPool>) {
+    let (app, pool, _) = super::setup_fresh_test_app_with_pool().await;
+    (app, pool)
 }
 
-async fn setup_test_app() -> Option<axum::Router> {
+async fn setup_test_app() -> axum::Router {
     super::setup_fresh_test_app().await
 }
 
@@ -68,9 +68,7 @@ async fn create_test_user(app: &axum::Router) -> (String, String) {
 
 #[tokio::test]
 async fn test_admin_audit_write_query_and_trace() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
     let (admin_token, admin_user_id) = get_admin_token(&app).await;
     let admin_username = admin_user_id.trim_start_matches('@').split(':').next().unwrap_or(&admin_user_id).to_string();
     promote_admin_role(&pool, &admin_username, "super_admin").await;
@@ -136,9 +134,7 @@ async fn test_admin_audit_write_query_and_trace() {
 
 #[tokio::test]
 async fn test_shadow_ban_writes_audit_event() {
-    let Some((app, pool)) = setup_test_app_with_pool().await else {
-        return;
-    };
+    let (app, pool) = setup_test_app_with_pool().await;
     let (admin_token, admin_user_id) = get_admin_token(&app).await;
     let admin_username = admin_user_id.trim_start_matches('@').split(':').next().unwrap_or(&admin_user_id).to_string();
     promote_admin_role(&pool, &admin_username, "super_admin").await;
@@ -193,9 +189,7 @@ async fn test_shadow_ban_writes_audit_event() {
 
 #[tokio::test]
 async fn test_audit_query_requires_admin() {
-    let Some(app) = setup_test_app().await else {
-        return;
-    };
+    let app = setup_test_app().await;
     let (user_token, _) = create_test_user(&app).await;
 
     let request = Request::builder()

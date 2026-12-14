@@ -70,9 +70,7 @@ async fn create_room(app: &axum::Router, token: &str, name: &str) -> String {
 /// 主干：把一条既有房间包成 space，再按 `space_id` 读回。
 #[tokio::test]
 async fn create_space_then_read_back() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "space_owner").await;
     let room_id = create_room(&app, &token, "Space Backing Room").await;
 
@@ -97,9 +95,7 @@ async fn create_space_then_read_back() {
 /// 子项：加一条房间 → 列表里能看到；`via_servers` 原样保存。
 #[tokio::test]
 async fn space_child_add_and_list() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "space_parent").await;
     let backing = create_room(&app, &token, "Backing").await;
     let child_room = create_room(&app, &token, "Child Room").await;
@@ -135,9 +131,7 @@ async fn space_child_add_and_list() {
 /// `room_id` 是必填且非空（`#[validate(length(min = 1))]`）⇒ 空串必须 400，不能建出孤儿 space。
 #[tokio::test]
 async fn create_space_with_empty_room_id_is_rejected() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let token = register(&app, "space_empty").await;
 
     let (status, value) =
@@ -149,9 +143,7 @@ async fn create_space_with_empty_room_id_is_rejected() {
 /// 未认证 ⇒ 401（space 是全私有面，不能匿名列/建）。
 #[tokio::test]
 async fn space_endpoints_require_authentication() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (status, value) =
         call(&app, post_json("/_matrix/vendor/v1/spaces", None, &json!({ "room_id": "!x:localhost" }))).await;

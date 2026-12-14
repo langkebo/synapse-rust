@@ -78,9 +78,7 @@ async fn create_filter(app: &axum::Router, token: &str, user_id: &str, filter: V
 
 #[tokio::test]
 async fn test_sync_filter_applies_room_timeline_matchers_before_limit() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let username = format!("sync_filter_{}", rand::random::<u32>());
     let (token, user_id) = register_user(&app, &username).await;
@@ -148,9 +146,7 @@ async fn test_sync_filter_applies_room_timeline_matchers_before_limit() {
 
 #[tokio::test]
 async fn test_sync_malformed_since_token_returns_bad_pagination() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (token, _) = register_user(&app, &format!("sync_since_{}", rand::random::<u32>())).await;
 
@@ -176,9 +172,7 @@ async fn test_sync_malformed_since_token_returns_bad_pagination() {
 
 #[tokio::test]
 async fn test_sync_empty_since_token_treated_as_initial_sync() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
 
     let (token, _) = register_user(&app, &format!("sync_empty_{}", rand::random::<u32>())).await;
 

@@ -93,9 +93,7 @@ async fn receipt_count(pool: &sqlx::PgPool, event_id: &str, user_id: &str) -> i6
 /// expires the message is redacted as the original author.
 #[tokio::test]
 async fn federated_receipt_edu_starts_burn_and_redacts_on_expiry() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app =
         build_federation_txn_app(ctx.pool.clone(), KEY_ID, &STANDARD_NO_PAD.encode(test_signing_key().to_bytes()))
             .await;
@@ -164,9 +162,7 @@ async fn federated_receipt_edu_starts_burn_and_redacts_on_expiry() {
 /// B19: a receipt reported for a user who never joined the room cannot burn.
 #[tokio::test]
 async fn federated_receipt_edu_from_non_member_is_dropped() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app =
         build_federation_txn_app(ctx.pool.clone(), KEY_ID, &STANDARD_NO_PAD.encode(test_signing_key().to_bytes()))
             .await;
@@ -203,9 +199,7 @@ async fn federated_receipt_edu_from_non_member_is_dropped() {
 /// B13-4 / MSC2285: `m.read.private` is never federated, so it must not burn.
 #[tokio::test]
 async fn federated_private_receipt_edu_never_starts_burn() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app =
         build_federation_txn_app(ctx.pool.clone(), KEY_ID, &STANDARD_NO_PAD.encode(test_signing_key().to_bytes()))
             .await;
@@ -239,9 +233,7 @@ async fn federated_private_receipt_edu_never_starts_burn() {
 /// Terminal registry rows must not be resurrected by a late federated receipt.
 #[tokio::test]
 async fn federated_receipt_edu_does_not_resurrect_terminal_burns() {
-    let Some(ctx) = super::TestContext::new().await else {
-        return;
-    };
+    let ctx = super::TestContext::new().await;
     let app =
         build_federation_txn_app(ctx.pool.clone(), KEY_ID, &STANDARD_NO_PAD.encode(test_signing_key().to_bytes()))
             .await;

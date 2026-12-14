@@ -48,14 +48,10 @@ fn configure_instance(container: &mut synapse_services::ServiceContainer, instan
 
 #[tokio::test]
 async fn a_narrowed_instance_serves_its_own_prefix_and_refuses_the_rest() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         configure_instance(container, "sync_worker-1", true);
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     // Instance-agnostic: every instance answers capability discovery, otherwise a
     // healthy worker looks dead to a client that asks before syncing.
@@ -87,14 +83,10 @@ async fn a_narrowed_instance_serves_its_own_prefix_and_refuses_the_rest() {
 /// router never served — the classic vacuous negative test.
 #[tokio::test]
 async fn without_the_switch_the_same_paths_are_not_refused() {
-    let Some((app, _state)) = super::setup_fresh_test_app_with_config(|container| {
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
         configure_instance(container, "sync_worker-1", false);
     })
-    .await
-    else {
-        super::skip_or_fail_without_db();
-        return;
-    };
+    .await;
 
     for path in [MEDIA_CONFIG, ADMIN_USERS] {
         let (status, body) = get(&app, path).await;

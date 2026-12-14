@@ -16,6 +16,8 @@ use synapse_common::*;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{timeout, Instant};
 
+/// `query/destination`（本机对目标的联邦发送状态，从 `events` 抽出以控制文件行数）。
+pub mod destination_query;
 /// The `events` module.
 pub mod events;
 /// The `keys` module.
@@ -333,7 +335,6 @@ pub fn create_federation_router(state: &AppState) -> Router<AppState> {
         .route("/_matrix/federation/v1/version", get(federation_version))
         .route("/_matrix/federation/v1", get(federation_discovery))
         .route("/_matrix/federation/v1/publicRooms", get(events::get_public_rooms))
-        .route("/_matrix/federation/v1/query/destination", get(events::query_destination))
         .route("/_matrix/federation/v1/openid/userinfo", get(openid_userinfo));
 
     let protected = Router::new()
@@ -355,6 +356,10 @@ pub fn create_federation_router(state: &AppState) -> Router<AppState> {
         .route("/_matrix/federation/v1/user/keys/query", post(keys::keys_query))
         .route("/_matrix/federation/v2/user/keys/query", post(keys::keys_query))
         .route("/_matrix/federation/v1/publicRooms", post(events::post_public_rooms))
+        // S-9：`query/destination` 回报的是「本机到该目标的发送/退避状态」，
+        // 属于内部联邦链路信息，必须校验 X-Matrix 签名（此前挂在 public 组上，
+        // 匿名请求也能读到一组看起来像真实探测结果的数字）。
+        .route("/_matrix/federation/v1/query/destination", get(destination_query::query_destination))
         .route("/_matrix/federation/v1/query/directory", get(events::query_directory))
         .route("/_matrix/federation/v1/media/download/{server_name}/{media_id}", get(media::media_download))
         .route("/_matrix/federation/v1/media/thumbnail/{server_name}/{media_id}", get(media::media_thumbnail))

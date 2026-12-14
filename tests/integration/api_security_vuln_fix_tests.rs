@@ -21,7 +21,7 @@ use tower::ServiceExt;
 // 测试辅助
 // --------------------------------------------------------------------------- //
 
-async fn setup_app() -> Option<axum::Router> {
+async fn setup_app() -> axum::Router {
     // 项目规范：使用 setup_fresh_test_app() 而非 setup_test_app() 以获得隔离 schema
     super::setup_fresh_test_app().await
 }
@@ -65,10 +65,7 @@ async fn read_json(response: axum::response::Response) -> Value {
 
 #[tokio::test]
 async fn vuln_01_media_r1_download_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 VULN-01");
-        return;
-    };
+    let app = setup_app().await;
 
     // 不存在的 media_id — 修复前返回 200 + {}，修复后应返回 401（无 token）
     let request = Request::builder()
@@ -93,10 +90,7 @@ async fn vuln_01_media_r1_download_without_auth_returns_401() {
 
 #[tokio::test]
 async fn vuln_01_media_r1_download_with_auth_still_works() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 VULN-01 正向测试");
-        return;
-    };
+    let app = setup_app().await;
 
     let username = format!("vuln01_auth_{}", rand::random::<u32>());
     let Some((token, _user_id)) = register_user(&app, &username).await else {
@@ -128,10 +122,7 @@ async fn vuln_01_media_r1_download_with_auth_still_works() {
 
 #[tokio::test]
 async fn vuln_02_media_r1_download_with_filename_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 VULN-02");
-        return;
-    };
+    let app = setup_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -164,10 +155,7 @@ async fn vuln_02_media_r1_download_with_filename_without_auth_returns_401() {
 
 #[tokio::test]
 async fn sec_06_msc3916_client_media_download_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 download");
-        return;
-    };
+    let app = setup_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -192,10 +180,7 @@ async fn sec_06_msc3916_client_media_download_without_auth_returns_401() {
 
 #[tokio::test]
 async fn sec_06_msc3916_client_media_download_with_filename_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 download(filename)");
-        return;
-    };
+    let app = setup_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -217,10 +202,7 @@ async fn sec_06_msc3916_client_media_download_with_filename_without_auth_returns
 
 #[tokio::test]
 async fn sec_06_msc3916_client_media_thumbnail_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 thumbnail");
-        return;
-    };
+    let app = setup_app().await;
 
     let request = Request::builder()
         .method("GET")
@@ -244,10 +226,7 @@ async fn sec_06_msc3916_client_media_thumbnail_without_auth_returns_401() {
 
 #[tokio::test]
 async fn sec_06_msc3916_client_media_download_with_auth_not_blocked() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 正向测试");
-        return;
-    };
+    let app = setup_app().await;
 
     let username = format!("sec06_auth_{}", rand::random::<u32>());
     let Some((token, _user_id)) = register_user(&app, &username).await else {
@@ -277,10 +256,7 @@ async fn sec_06_msc3916_client_media_download_with_auth_not_blocked() {
 
 #[tokio::test]
 async fn sec_06_legacy_media_v3_download_stays_anonymous() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 legacy 语义测试");
-        return;
-    };
+    let app = setup_app().await;
 
     // legacy `/_matrix/media/v3/download` 对**未被房间引用的媒体**仍是匿名读路径，
     // 已在 docker/deploy/README.md 登记为「按设计保留」；不得在此处回退成 401。
@@ -363,10 +339,7 @@ async fn sec06_send_image(app: &axum::Router, token: &str, room_id: &str, txn_id
 
 #[tokio::test]
 async fn sec_06_room_media_on_legacy_path_requires_token_and_membership() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 房间媒体测试");
-        return;
-    };
+    let app = setup_app().await;
 
     let Some((owner_token, _)) = register_user(&app, &format!("sec06_owner_{}", rand::random::<u32>())).await else {
         eprintln!("[skip] 房主注册失败，跳过 SEC-06 房间媒体测试");
@@ -430,10 +403,7 @@ async fn sec_06_room_media_on_legacy_path_requires_token_and_membership() {
 
 #[tokio::test]
 async fn sec_06_unreferenced_media_on_legacy_path_is_readable_anonymously() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 SEC-06 非房间媒体测试");
-        return;
-    };
+    let app = setup_app().await;
 
     let Some((token, _)) = register_user(&app, &format!("sec06_plain_{}", rand::random::<u32>())).await else {
         eprintln!("[skip] 用户注册失败，跳过 SEC-06 非房间媒体测试");
@@ -461,10 +431,7 @@ async fn sec_06_unreferenced_media_on_legacy_path_is_readable_anonymously() {
 
 #[tokio::test]
 async fn vuln_05_generic_webhook_without_auth_returns_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 VULN-05");
-        return;
-    };
+    let app = setup_app().await;
 
     let request = Request::builder()
         .method("POST")
@@ -493,10 +460,7 @@ async fn vuln_05_generic_webhook_without_auth_returns_401() {
 
 #[tokio::test]
 async fn vuln_05_webhook_with_auth_not_blocked_by_401() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过 webhook 正向测试");
-        return;
-    };
+    let app = setup_app().await;
 
     let username = format!("vuln_webhook_{}", rand::random::<u32>());
     let Some((token, _user_id)) = register_user(&app, &username).await else {
@@ -527,10 +491,7 @@ async fn vuln_05_webhook_with_auth_not_blocked_by_401() {
 
 #[tokio::test]
 async fn regression_protected_route_still_requires_auth() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过回归测试");
-        return;
-    };
+    let app = setup_app().await;
 
     // /_matrix/client/v3/account/whoami 是标准受保护路由，无 token 应返回 401。
     // 此测试确保 media/webhook 的认证修复未意外破坏全局认证中间件。
@@ -550,10 +511,7 @@ async fn regression_protected_route_still_requires_auth() {
 
 #[tokio::test]
 async fn regression_public_route_still_accessible() {
-    let Some(app) = setup_app().await else {
-        eprintln!("[skip] 测试数据库不可用，跳过公开路由回归测试");
-        return;
-    };
+    let app = setup_app().await;
 
     // /_matrix/client/versions 是公开路由，无需认证。
     // 此测试确保 media 认证修复未意外将公开路由也加入认证要求。

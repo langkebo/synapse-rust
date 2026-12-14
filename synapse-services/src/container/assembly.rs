@@ -209,7 +209,7 @@ impl ServiceContainer {
         .await;
 
         // Federation — builds key_rotation_manager + federation_client; no rooms dependency
-        let federation = wiring::FederationServices::new(pool, config);
+        let federation = wiring::FederationServices::new(pool, config)?;
 
         // Reuse member_storage created in build_storage_layer (for MSC4204 profile notifications)
         let member_storage = storage.member_storage.clone();

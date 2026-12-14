@@ -228,6 +228,9 @@ federation:
   server_name: "${SERVER_NAME:-localhost}"
   federation_port: 8448
   max_transaction_payload: 10485760
+  # base64 编码的 32 字节 ed25519 种子（`openssl rand -base64 32`）。它现在**真正参与
+  # 签名**：启动时按种子加载，并校验与 server.signing_key_path 指向的密钥一致；
+  # 占位符或长度不符会让启动失败，而不是静默用另一把密钥。
   signing_key: "${FEDERATION_SIGNING_KEY:?FEDERATION_SIGNING_KEY is required}"
   key_id: "${FEDERATION_KEY_ID:-ed25519:local}"
   signing_key_master_key: "${FEDERATION_MASTER_KEY:-}"

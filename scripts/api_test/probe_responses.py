@@ -10,20 +10,27 @@ Week 2 Task 5 — Probe 活服务器 → 补 response schema 进 OpenAPI
   5. 同时采集真实 errcode 分布,补充 4xx schema 细节
 
 两种模式:
-  * 默认（采集）: 重采并覆写 `scripts/api_test/response_schemas.json` 与 OpenAPI spec。
+  * 默认（采集）: 重采并覆写 `scripts/api_test/expectations.yaml` 的 `baseline:`
+    段与 OpenAPI spec。
   * `--check`（新鲜度门禁，P4-5）: 不写任何文件；重采**存档里已有**的那批路由并比对
     `status` + 归一化的响应结构（忽略 `required` 这类随样本浮动的字段）。路由响应改了
     而没重采 ⇒ 退出码 1。没有活服务器 / 缺 curl 或 PyYAML ⇒ 打印 `SKIP` 并退出 0
     （显式跳过，不允许静默通过）。可与 `--anonymous` 组合，使复检与匿名存档同口径。
-  * `--record-only`: 只刷新 `response_schemas.json`，不改写 OpenAPI spec（用于更新
-    `--check` 的参照基线）。
+  * `--record-only`: 只刷新基线，不改写 OpenAPI spec（用于更新 `--check` 的参照基线）。
   * `--anonymous`: 不获取用户 token（按匿名请求探测），采集与 `--check` 均适用。
     适合只验证公开端点、不想因为探测而在服务器上创建/登录测试用户，或需要与
     匿名存档保持同一采集口径（带 token 会把鉴权端点从 `401` 变 `200`）。
 
+为什么基线放在 `expectations.yaml` 而不是单独的 JSON（问题 13）
+----------------------------------------------------------------
+以前这里有第三个来源 `response_schemas.json`：契约在 RouteContract，人工期望在
+expectations.yaml，机器快照在 JSON 里。三者会各自过期，且没人知道哪个说了算。
+现在机器快照并入 expectations.yaml 的 `baseline:` 段 —— 一个文件同时容纳
+「人写的期望」和「机器采到的现状」，`--check` 比对的是同一个文件里的两段。
+
 输出:
-  - scripts/api_test/probe_responses.py (主脚本)
-  - scripts/api_test/response_schemas.json (采集到的 schemas)
+  - scripts/api_test/expectations.yaml (`baseline:` 段，由 `split_head` 之前的
+    手写内容原样保留，只覆写标记行之后的部分)
   - docs/openapi/client.yaml (原位更新)
 """
 
@@ -39,7 +46,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_PATH = ROOT / "docs/openapi/client.yaml"
 CONFIG_PATH = ROOT / "scripts/api_test/config.yaml"
-OUTPUT_JSON = ROOT / "scripts/api_test/response_schemas.json"
+EXPECTATIONS_PATH = ROOT / "scripts/api_test/expectations.yaml"
+
+# 基线段的起始标记。`expectations.yaml` 里标记行之前是**手写内容**（schemas /
+# overrides），采集时原样保留；标记行及之后整段由本脚本重写。标记必须是本段的
+# **第一行**，否则重写时上方的说明注释会被留下来、与重新生成的注释重复一份。
+BASELINE_MARKER = "# ---- baseline: 机器采集的响应快照（勿手改）----"
+
+BASELINE_HEADER = f"""\
+{BASELINE_MARKER}
+# 单一来源：不要再开第二个 JSON 文件。本段由
+# `python3 scripts/api_test/probe_responses.py --record-only --anonymous` 生成，
+# **不要手改**：`--check`（preflight / CI）会重采这批路由，比对 status 与归一化
+# 结构签名。人工维护的精确规则在上面 `schemas:` / `overrides:` 两段；本段只记录
+# 「实现当前返回什么」，用来发现响应漂移。
+#
+# 覆盖范围：OpenAPI spec 里可安全探测的 GET 端点（无 path 参数、非 unstable、
+# 非 /_synapse/admin）。采集口径是**匿名**——带 token 会把鉴权端点从 401 变 200，
+# 与「公开契约」的判定口径不一致。
+baseline:
+"""
 
 # path params 默认值 (从 config.yaml 复用)
 DEFAULT_PATH_PARAMS = {
@@ -298,18 +324,84 @@ def parse_body(parsed_headers: dict, body: str):
     return None
 
 
+def read_baseline() -> dict:
+    """读 `expectations.yaml` 的 `baseline:` 段。
+
+    基线缺失是**结构问题**（文件被裁剪 / 标记行被删），不是「暂时没有基线」，
+    因此直接失败而不是返回空字典 —— 否则 `--check` 会退化成永远绿。
+    """
+    import yaml
+
+    text = EXPECTATIONS_PATH.read_text(encoding="utf-8")
+    if BASELINE_MARKER not in text:
+        raise SystemExit(
+            f"[probe] ERROR: {EXPECTATIONS_PATH.relative_to(ROOT)} 缺少基线标记行"
+            f"（{BASELINE_MARKER!r}），无法读取/覆写基线"
+        )
+    doc = yaml.safe_load(text) or {}
+    return doc.get("baseline") or {}
+
+
+def render_baseline(baseline: dict) -> str:
+    """渲染基线片段。schema 用 JSON 单行（JSON 是 YAML 子集，便于逐条 diff）。"""
+    lines = [
+        BASELINE_HEADER.rstrip("\n"),
+        f"  base_url: {json.dumps(baseline['base_url'])}",
+        "  summary: " + json.dumps(baseline["summary"], ensure_ascii=False),
+        "  results:",
+    ]
+    for key in sorted(baseline["results"]):
+        entry = baseline["results"][key]
+        schema = entry.get("schema")
+        lines += [
+            f"    {json.dumps(key)}:",
+            f"      path: {json.dumps(entry['path'])}",
+            f"      method: {entry['method']}",
+            f"      status: {int(entry['status'])}",
+            f"      needs_auth: {'true' if entry['needs_auth'] else 'false'}",
+            f"      content_type: {json.dumps(entry.get('content_type') or '')}",
+            "      schema: "
+            + (
+                json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+                if schema is not None
+                else "null"
+            ),
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def write_baseline(baseline: dict) -> None:
+    """只覆写标记行之后的部分：手写的 schemas / overrides 原样保留。"""
+    text = EXPECTATIONS_PATH.read_text(encoding="utf-8")
+    idx = text.find(BASELINE_MARKER)
+    if idx < 0:
+        raise SystemExit(
+            f"[probe] ERROR: {EXPECTATIONS_PATH.relative_to(ROOT)} 缺少基线标记行"
+            f"（{BASELINE_MARKER!r}），拒绝覆写整个文件"
+        )
+    EXPECTATIONS_PATH.write_text(
+        text[:idx] + render_baseline(baseline), encoding="utf-8"
+    )
+
+
 def check_mode() -> int:
     """`--check`：重采存档里的路由并比对，不写任何文件。"""
-    if not OUTPUT_JSON.exists():
-        print(f"[probe] SKIP: 参照基线不存在（{OUTPUT_JSON.relative_to(ROOT)}）")
-        return 0
     try:
-        import yaml
+        import yaml  # noqa: F401  （read_baseline 内部要用）
     except ImportError:
-        print("[probe] SKIP: PyYAML 不可用，无法解析 docs/openapi/client.yaml")
+        print("[probe] SKIP: PyYAML 不可用，无法解析 expectations.yaml / client.yaml")
         return 0
     if shutil.which("curl") is None:
         print("[probe] SKIP: curl 不可用")
+        return 0
+
+    baseline = read_baseline()
+    results: dict = baseline.get("results") or {}
+    if not results:
+        print(
+            "[probe] SKIP: expectations.yaml 的 `baseline.results` 为空"
+            "（先跑 --record-only --anonymous 采集一次）"
+        )
         return 0
 
     detected = detect_server()
@@ -319,12 +411,6 @@ def check_mode() -> int:
         )
         return 0
     base_url, verify_tls = detected
-
-    archived = json.loads(OUTPUT_JSON.read_text())
-    results: dict = archived.get("results") or {}
-    if not results:
-        print("[probe] SKIP: response_schemas.json 没有 results")
-        return 0
 
     spec = yaml.safe_load(SPEC_PATH.read_text()) or {}
     if "--anonymous" in sys.argv[1:]:
@@ -372,17 +458,17 @@ def check_mode() -> int:
             print(f"  - {key}")
 
     if drift:
-        print(f"[probe] FAIL: {len(drift)} 条与 response_schemas.json 不一致")
+        print(f"[probe] FAIL: {len(drift)} 条与 expectations.yaml 的 baseline 段不一致")
         for line in drift[:40]:
             print(f"  - {line}")
         if len(drift) > 40:
             print(f"  ... 另 {len(drift) - 40} 条")
         print(
-            "[probe] 重采: python3 scripts/api_test/probe_responses.py --anonymous（需活服务器）"
+            "[probe] 重采: python3 scripts/api_test/probe_responses.py --record-only --anonymous（需活服务器）"
         )
         return 1
 
-    print(f"[probe] OK: {len(results)} 条路由与 response_schemas.json 一致")
+    print(f"[probe] OK: {len(results)} 条路由与 expectations.yaml 的 baseline 段一致")
     return 0
 
 
@@ -465,17 +551,15 @@ def main() -> int:
         if parsed is not None:
             response_schema = infer_schema(parsed)
 
+        # 只留**可比对**的字段：is_2xx/is_4xx 由 status 推导，body_size/sample_value
+        # 是采集时刻的一次性事实（体积噪声，且没有任何判据读它们）。
         results[f"{method} {path}"] = {
             "method": method,
             "path": path,
             "status": status,
-            "is_2xx": is_2xx,
-            "is_4xx": is_4xx,
             "needs_auth": needs_auth,
-            "body_size": len(body),
-            "schema": response_schema,
-            "sample_value": parsed if is_2xx and parsed else None,
             "content_type": ct,
+            "schema": response_schema,
         }
 
         if idx % 20 == 0:
@@ -483,29 +567,19 @@ def main() -> int:
 
     print(f"[probe] done: {summary}")
 
-    # 写 JSON（显式补结尾换行：仓库里的快照文件是带换行的，`json.dumps` 不带，
-    # 否则每次刷新都会留下一个只差文件末换行的 diff，被 pre-commit 的
-    # end-of-file-fixer 反复修正）
-    OUTPUT_JSON.write_text(
-        json.dumps(
-            {
-                "summary": summary,
-                "base_url": base_url,
-                "results": results,
-            },
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-        + "\n"
+    write_baseline(
+        {"base_url": base_url, "summary": summary, "results": results}
     )
-    print(f"[probe] wrote: {OUTPUT_JSON}")
+    print(
+        f"[probe] wrote: {EXPECTATIONS_PATH.relative_to(ROOT)}（baseline 段，"
+        f"{len(results)} 条）"
+    )
 
     if "--record-only" in sys.argv[1:]:
         print("[probe] --record-only: 跳过 OpenAPI spec 改写")
         return 0
 
-    # Patch OpenAPI: 只更新 is_2xx + has schema 的端点
+    # Patch OpenAPI: 只更新 2xx + has schema 的端点
     patched = 0
     for path, path_item in spec.get("paths", {}).items():
         for method in ("get",):
@@ -514,7 +588,8 @@ def main() -> int:
                 continue
             key = f"{method} {path}"
             r = results.get(key)
-            if not r or not r.get("is_2xx") or not r.get("schema"):
+            is_2xx = bool(r) and 200 <= int(r.get("status") or 0) < 300
+            if not r or not is_2xx or not r.get("schema"):
                 continue
             content = (
                 op.setdefault("responses", {})

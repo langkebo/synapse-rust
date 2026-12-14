@@ -95,9 +95,7 @@ const MODULES: &str = "/_synapse/admin/v1/modules";
 /// 主干：创建(201) → 详情 → 列表 → 改配置 → 停用/启用 → 删除(204) → 再取 404。
 #[tokio::test]
 async fn module_lifecycle_round_trip() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     // 模块写操作是 super_admin 专属（见文件头 RBAC 说明）
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
@@ -156,9 +154,7 @@ async fn module_lifecycle_round_trip() {
 /// 缺必填字段 ⇒ 400（`module_name` / `module_type` / `version` 缺一个就不该建出记录）。
 #[tokio::test]
 async fn create_module_without_required_field_is_bad_json() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
 
     let incomplete = json!({ "module_name": "no_type_module", "version": "1.0.0" });
@@ -170,9 +166,7 @@ async fn create_module_without_required_field_is_bad_json() {
 /// `account_validity` 子资源：创建(201) → 查询 → 未登记的用户必须 404。
 #[tokio::test]
 async fn account_validity_round_trip() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_super_admin_token(&app).await;
     let (_, user_id) = register(&app, "validity_target").await;
 
@@ -195,9 +189,7 @@ async fn account_validity_round_trip() {
 /// 普通 `admin` 能读模块列表，但**不能**注册模块（写操作是 `super_admin` 专属）。
 #[tokio::test]
 async fn admin_can_list_modules_but_not_register_them() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (admin_token, _) = super::get_admin_token(&app).await;
 
     let (status, list) = call(&app, get(MODULES, &admin_token)).await;
@@ -212,9 +204,7 @@ async fn admin_can_list_modules_but_not_register_them() {
 /// 普通用户 ⇒ 403（这一族的 23 条路由必须都在 `AdminUser` 下）。
 #[tokio::test]
 async fn module_endpoints_require_admin() {
-    let Some(app) = super::setup_fresh_test_app().await else {
-        return;
-    };
+    let app = super::setup_fresh_test_app().await;
     let (user_token, _) = register(&app, "module_plain_user").await;
 
     let (status, value) = call(&app, get(MODULES, &user_token)).await;
