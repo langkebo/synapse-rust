@@ -8,14 +8,23 @@ Synapse-Rust 全量 API 路由健康测试执行器
   1. 自动遍历全部已定义 API 路由（来自 RouteLedger 导出的路由清单 JSON，
      覆盖 client-server / admin / federation / vendor 等全部路由）
   2. 逐路由发送请求，记录 HTTP 状态码、响应耗时、响应体结构与内容
-  3. 自动校验：
+  3. 自动校验（2026-12-14 收紧，详见 classify_verdict 文档）：
        - 状态码是否符合预期（自动学习端点是否需要认证）
+       - **写端点匿名 2xx = FAIL**（鉴权缺失；公开写端点须 force_public 显式申报）
+       - **405 = FAIL**（方法不允许 = handler 接线错误）；4xx 缺 errcode = WARN
+       - **跨账号越权 = FAIL**：user_b 的 token 读 user_a 的私有资源必须 403
        - 响应体 JSON 字段完整性 + 类型正确性（expectations.yaml 精确规则）
        - 关键业务异常值（如 /health 必须 healthy、versions 不能为空）
-  4. 汇总报告：通过/失败统计、失败接口详细信息（URL/参数/实际vs预期差异）、
-     整体接口健康度评分（JSON + Markdown + 自包含 HTML）
-  5. 支持配置基础 URL、认证 Token、环境变量与命令行参数，
+  4. 写路由默认带 token 探测（authed-write），会留下持久副作用的端点由
+     AUTH_WRITE_UNSAFE_* 排除表跳过；prod 环境强制关闭
+  5. 汇总报告：通过/失败统计、失败接口详细信息（URL/参数/实际vs预期差异）、
+     整体接口健康度评分、认证/写路由/越权三类覆盖率（JSON + Markdown + HTML）
+  6. 支持配置基础 URL、认证 Token、环境变量与命令行参数，
      便于在 dev / test / prod 多环境运行
+  7. 用例分层：--tier 可裁剪运行范围（L0 冒烟 / L1 匿名全量 / L2 认证读 /
+     L3 认证写），报告按层给出结果
+  8. 数据隔离与趋势：每次运行给有状态的占位参数追加 run_nonce；运行摘要
+     落 report_dir/history/history.jsonl，下次运行对比出「新增失败 / 已修复」
 
 用法示例：
     # 使用 config.yaml 默认配置（https://matrix.test）
@@ -24,14 +33,20 @@ Synapse-Rust 全量 API 路由健康测试执行器
     # 指定环境与地址
     python3 run_api_tests.py --env prod --base-url https://example.com
 
-    # 手动指定 token（跳过自动登录），并开启写操作探测
-    python3 run_api_tests.py --token "syt_xxx" --allow-write
+    # 手动指定 token（跳过自动登录）；写探测默认已开启
+    python3 run_api_tests.py --token "syt_xxx"
+
+    # 只做匿名探测（关闭写探测）：config.yaml 设 allow_write: false
+    # 或 API_TEST_ALLOW_WRITE=0 python3 run_api_tests.py
 
     # 默认即用 cargo **现导出**最新路由清单（首次较慢）；也可显式给出清单文件
     python3 run_api_tests.py --ledger /path/to/ledger.json
 
     # 只测某个模块（registered_by 过滤，如 admin）
     python3 run_api_tests.py --only-module admin
+
+    # 只跑冒烟 + 匿名全量（CI 提交门禁；不发起认证/写探测）
+    python3 run_api_tests.py --tier l0 --tier l1
 
 退出码：0 = 无 FAIL；1 = 存在 FAIL；2 = 运行错误
 =============================================================================
@@ -73,8 +88,20 @@ VERDICT_SKIP = "SKIP"
 
 # 需要认证的端点的典型响应码（自动学习也使用同样集合）
 AUTH_REJECT_CODES = {401, 403}
-# 路由存活但语义 4xx（占位符资源不存在 / 参数校验失败 / 方法不允许）→ 视为可用
-ACCEPTABLE_4XX = {400, 404, 405, 406, 409, 410, 422}
+# 只有这两种 errcode 能证明「token 本身无效/缺失」。
+# 403 M_FORBIDDEN 是权限语义（非成员访问房间、占位符资源不存在、账号被停用等），
+# 在全量探测里占很大比例；把它一并算作「认证降级」会让覆盖门禁恒假报警。
+TOKEN_INVALID_ERRCODES = {"M_UNKNOWN_TOKEN", "M_MISSING_TOKEN"}
+# 路由存活但语义 4xx（占位符资源不存在 / 参数校验失败）→ 视为可用。
+#
+# 2026-12-14 收紧：405（方法不允许）已移出本集合。路由清单声明了该方法，请求却
+# 得到「方法不允许」，只可能是 handler 接线错误（挂错方法 / 被同名路由覆盖），
+# 不是占位符资源导致的语义错误；此前算 PASS 等于给接线回归开绿灯。
+# 404 仍在本集合内，但**只有响应体带 Matrix errcode 时才判 PASS**：裸 404
+# （无 errcode）说明请求没落到任何 handler，即路由未注册 / 前缀不匹配。
+ACCEPTABLE_4XX = {400, 404, 406, 409, 410, 422}
+# 方法不允许：一律视为接线错误（见上）
+METHOD_NOT_ALLOWED = 405
 # 写操作（默认只做匿名探测，防止数据副作用）
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -102,6 +129,9 @@ class ProbeSpec:
     url: str  # 已实例化的完整 URL（不含 base_url）
     body: str | None = None
     is_write: bool = False
+    # 用例分层：L0 冒烟（关键公开端点）/ L1 匿名全量 / L2 认证读 / L3 认证写。
+    # `--tier` 可只跑其中若干层（如 CI 提交门禁只跑 L0,L1）。
+    tier: str = "L1"
 
 
 @dataclass
@@ -226,8 +256,15 @@ def load_config(cli: argparse.Namespace) -> dict:
     cfg.setdefault("concurrency", 8)
     cfg.setdefault("request_delay", 0.0)
     cfg.setdefault("max_response_bytes", 4096)
-    cfg.setdefault("allow_write", False)
+    # 写探测（authed-write）默认开启：只做匿名探测时，写路由的鉴权完全没有被
+    # 正向验证过（「匿名 401 = PASS」）。副作用风险由 AUTH_WRITE_UNSAFE_* 排除表
+    # 兜底；prod 环境仍强制关闭（见本函数末尾）。
+    # 关闭方式：config.yaml 里 `allow_write: false`，或 API_TEST_ALLOW_WRITE=0。
+    cfg.setdefault("allow_write", True)
     cfg.setdefault("path_params", {})
+    # 用例分层：--tier 可重复；未指定或包含 all → 运行全部分层
+    _tiers = {t.upper() for t in (getattr(cli, "tier", None) or [])}
+    cfg["tiers"] = set(TIER_ALL) if (not _tiers or "ALL" in _tiers) else _tiers
     # TLS 校验目标：True=系统信任库；也可为字符串（CA bundle 路径）
     # 自动探测 mkcert 根 CA（开发/测试环境常用 mkcert 签发受信证书）
     if cfg.get("verify_tls") is True:
@@ -402,14 +439,14 @@ def instantiate_path(path: str, param_values: dict[str, str]) -> tuple[str, str 
 # ---------------------------------------------------------------------------
 # 自动登录
 # ---------------------------------------------------------------------------
-def auto_login(
-    cfg: dict, base_url: str, verify: Any, timeout: float
-) -> tuple[str | None, str | None]:
-    """尝试用普通用户凭据登录获取 token。返回 (token, error)。"""
-    username = (cfg.get("auth") or {}).get("username")
-    password = (cfg.get("auth") or {}).get("password")
-    if not username or not password:
-        return None, "未配置 auth.username/password"
+def login_with_credentials(
+    base_url: str, verify: Any, timeout: float, username: str, password: str
+) -> tuple[str | None, str | None, str | None]:
+    """用指定凭据登录，返回 (access_token, user_id, error)。
+
+    越权矩阵需要两个**不同账号**的 token 与 user_id，因此不能复用只返回 token 的
+    `auto_login`。
+    """
     payload = {
         "type": "m.login.password",
         "identifier": {"type": "m.id.user", "user": username},
@@ -423,13 +460,90 @@ def auto_login(
             verify=verify,
         )
         if resp.status_code == 200:
-            token = (resp.json() or {}).get("access_token")
+            data = resp.json() or {}
+            token = data.get("access_token")
             if token:
-                return token, None
-            return None, f"登录返回 200 但缺少 access_token：{resp.text[:200]}"
-        return None, f"登录失败 HTTP {resp.status_code}：{resp.text[:200]}"
+                return token, data.get("user_id"), None
+            return None, None, f"登录返回 200 但缺少 access_token：{resp.text[:200]}"
+        return None, None, f"登录失败 HTTP {resp.status_code}：{resp.text[:200]}"
     except requests.RequestException as e:
-        return None, f"登录请求异常：{e}"
+        return None, None, f"登录请求异常：{e}"
+
+
+def auto_login(
+    cfg: dict, base_url: str, verify: Any, timeout: float
+) -> tuple[str | None, str | None]:
+    """尝试用普通用户凭据登录获取 token。返回 (token, error)。"""
+    username = (cfg.get("auth") or {}).get("username")
+    password = (cfg.get("auth") or {}).get("password")
+    if not username or not password:
+        return None, "未配置 auth.username/password"
+    token, _user_id, err = login_with_credentials(
+        base_url, verify, timeout, username, password
+    )
+    return token, err
+
+
+def whoami(
+    base_url: str, verify: Any, timeout: float, token: str
+) -> tuple[str | None, str | None]:
+    """用 access_token 查 whoami，返回 (user_id, error)。"""
+    try:
+        resp = requests.get(
+            f"{base_url}/_matrix/client/v3/account/whoami",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+            verify=verify,
+        )
+        if resp.status_code == 200:
+            return (resp.json() or {}).get("user_id"), None
+        return None, f"whoami 失败 HTTP {resp.status_code}"
+    except requests.RequestException as e:
+        return None, f"whoami 请求异常：{e}"
+
+
+def _prepare_cross_account(
+    cfg: dict, base_url: str, verify: Any, timeout: float
+) -> tuple[str | None, str | None, str | None]:
+    """准备跨账号越权矩阵，返回 (user_b token, user_a user_id, error)。
+
+    矩阵只需要两样东西：**user_b 的 token** 和 **user_a 的 user_id**
+    （被访问的资源归属方）。每个配置项都支持三种来源，优先级从高到低：
+      1. test_users.*.auth_token / user_id（config.yaml 直接指定）
+      2. 环境变量 API_TEST_USER_B_TOKEN / API_TEST_USER_A_ID
+      3. username + password 登录（user_a 的 user_id 取自登录响应或 whoami）
+    这样在**密码登录被禁用**的部署里也能跑越权矩阵，只要提供 token。
+    """
+    users = cfg.get("test_users") or {}
+    user_a = users.get("user_a") or {}
+    user_b = users.get("user_b") or {}
+
+    token_b = user_b.get("auth_token") or os.environ.get("API_TEST_USER_B_TOKEN")
+    user_b_id: str | None = None
+    if not token_b:
+        if not user_b.get("username") or not user_b.get("password"):
+            return None, None, "未配置 test_users.user_b（auth_token 或用户名/口令）"
+        token_b, user_b_id, err = login_with_credentials(
+            base_url, verify, timeout, user_b["username"], user_b["password"]
+        )
+        if not token_b:
+            return None, None, f"user_b 登录失败：{err}"
+    if not user_b_id:
+        user_b_id, _err = whoami(base_url, verify, timeout, token_b)
+
+    user_a_id = user_a.get("user_id") or os.environ.get("API_TEST_USER_A_ID")
+    if not user_a_id:
+        if not user_a.get("username") or not user_a.get("password"):
+            return None, None, "未配置 test_users.user_a（user_id 或用户名/口令）"
+        _token_a, user_a_id, err = login_with_credentials(
+            base_url, verify, timeout, user_a["username"], user_a["password"]
+        )
+        if not user_a_id:
+            return None, None, f"user_a 登录失败：{err}"
+
+    if user_b_id and user_b_id == user_a_id:
+        return None, None, "user_a 与 user_b 解析为同一账号，无法构造越权矩阵"
+    return token_b, user_a_id, None
 
 
 def auto_login_admin(
@@ -590,70 +704,317 @@ AUTH_WRITE_DESTRUCTIVE_ROUTES = {
     ("POST", "/_matrix/client/v3/refresh"),
 }
 
+# ---- 写探测的副作用排除表（deny-list）----
+#
+# 2026-12-14 起写探测默认开启（dev/test），因此必须逐族排除「空 body 也会留下
+# 持久副作用」的写路由。只排 logout / 改密这类**显式破坏性**端点远远不够：
+# 实测 `POST /createRoom` 会真实建房、`PUT /profile/{user_id}/displayname` 会改
+# 显示名、`POST /pushers` 会注册推送器，而 `/_matrix/vendor/v1/*`、
+# `/_synapse/admin/*` 几乎全是写业务状态的端点。
+#
+# 判定口径：**宁可漏测，不可改数据**。命中下列前缀/片段的路由只做匿名探测
+# （仍验证「匿名被 401/403 拒绝」），不做 authed-write 探测。
+#
+# 未命中的写路由基本都是「占位符资源作用域」（`/rooms/{room_id}/send/...` 等）：
+# 空 body + 确定性不存在的 room_id/event_id 只会得到 404/403，不会落库 ——
+# 这正是「写路由鉴权被正向验证」那部分覆盖率的来源。
+AUTH_WRITE_UNSAFE_PREFIXES = (
+    "/_synapse/",  # admin / worker / room_summary / federation 内部写端点
+    "/_matrix/vendor/",  # 业务扩展 API：建房/好友/空间/语音/组件，空 body 也可能落库
+    "/_matrix/media/",  # 媒体上传/删除：写入对象存储并产生真实文件
+    "/_matrix/app/",  # appservice 事务：写事务会向 AS 重放事件
+    "/_matrix/federation/",  # 联邦事务（本就不做 bearer 探测，这里双保险）
+)
+
+AUTH_WRITE_UNSAFE_MARKERS = (
+    "/account/",  # 3PID 绑定、改密、停用账户、访客升级
+    "account_data",  # 覆盖用户/房间级 account data
+    "createRoom",  # 空 body 也会真实建房间
+    "register",  # 注册 / 访客注册 / 验证码：创建账号
+    "login",  # 登录会新建设备与 access token
+    "logout",  # 终止当前会话（自我污染 token）
+    "refresh",  # 轮换 token，使当前 token 立即失效
+    "delete_devices",  # 批量删除设备（不可逆）
+    "devices",  # 改设备显示名 / 删设备
+    "/keys/",  # 上传设备密钥/签名/备份会污染 E2EE 状态
+    "room_keys",  # 密钥备份写入
+    "/profile/",  # 改显示名 / 头像 / 扩展资料字段
+    "/presence/",  # 在线状态
+    "pushers",  # 推送器：可能触发真实推送
+    "pushrules",  # 推送规则写入
+    "filter",  # 每次调用都会新增一条 filter 记录
+    "tags",  # 房间标签
+    "typing",  # 输入状态
+    "sendToDevice",  # 向设备队列投递事件
+    "directory/",  # 房间别名/目录写入（全局命名空间）
+    "rendezvous",  # 三方 rendezvous 会话
+    "rtc/",  # 语音/视频 token 与会议状态
+    "upload",  # 媒体/附件上传（含 chunk 系列）
+    "openid/",  # 签发 openid token
+    "dehydrated_device",  # 创建/删除脱水设备
+    "notifications",  # 通知 ack 会改变通知状态
+    "upgrade",  # 房间升级（不可逆）
+    "appservice",  # AS 代理/事务
+    "proxy",  # AS 代理透传
+    "/admin/",  # client 命名空间下的 admin 写端点
+)
+
+# 跨账号越权探测：只对「按 {user_id} 隔离的私有读端点」发起。
+#
+# 语义：用 user_b 的 token 去读 user_a 的私有数据（account_data / filter / tags）。
+# 期望被 403 拒绝；一旦返回 2xx 就说明**归属校验缺失**（横向越权）。
+# 只做读方法：写方法会在 body 校验阶段先短路，测不到归属检查，还可能真写数据。
+CROSS_ACCOUNT_USER_SCOPE = re.compile(
+    r"^/_matrix/client/(?:v3|r0|v1)/user/\{user_id\}/"
+)
+
+
+def _write_probe_is_safe(method: str, path: str) -> bool:
+    """该写路由能否安全地做「带 token 的空 body 探测」（无持久副作用）。
+
+    path 是**路由模板**（含 `{room_id}` 等占位符），不是实例化后的 URL。
+    """
+    method = method.upper()
+    if method not in WRITE_METHODS:
+        return False
+    if (method, path) in AUTH_WRITE_DESTRUCTIVE_ROUTES:
+        return False
+    if path.startswith(AUTH_WRITE_UNSAFE_PREFIXES):
+        return False
+    return not any(marker in path for marker in AUTH_WRITE_UNSAFE_MARKERS)
+
+
+# ---------------------------------------------------------------------------
+# 用例分层（tier）
+# ---------------------------------------------------------------------------
+# 全量探测约 1400+ 次，单次运行受服务端限流约束，不适合放进「每次提交」的门禁。
+# 分层后可按成本-收益裁剪：
+#   L0 冒烟    —— 精选关键公开端点（健康检查 / versions / login / well-known /
+#                 capabilities），无 token 也能跑，适合最频繁的门禁；
+#   L1 匿名全量 —— 所有路由的匿名探测（鉴权边界 + 路由存活 + 无 5xx）；
+#   L2 认证读  —— 带 token 的安全方法探测 + 跨账号越权矩阵；
+#   L3 认证写  —— 带 token 的写方法探测（受 AUTH_WRITE_UNSAFE_* 排除表约束）。
+# 默认 all（等价于 L0+L1+L2+L3），保持既有行为不变。
+TIER_ALL = ("L0", "L1", "L2", "L3")
+TIER_LABELS = {
+    "L0": "冒烟（精选关键公开端点）",
+    "L1": "匿名全量（鉴权边界 / 路由存活）",
+    "L2": "认证读（安全方法 + 越权矩阵）",
+    "L3": "认证写（写方法鉴权）",
+}
+# L0 冒烟路由：只认可匿名访问的关键入口。命中 = 一次运行就能判断
+# 「服务是否活着、客户端能否发现登录方式」，失败时无需等全量跑完。
+SMOKE_PATH_PREFIXES = (
+    "/health",
+    "/_health",
+    "/_matrix/client/versions",
+    "/_matrix/client/v3/versions",
+    "/_matrix/client/r0/versions",
+    "/_matrix/client/v3/login",
+    "/_matrix/client/r0/login",
+    "/_matrix/client/v3/capabilities",
+    "/_matrix/client/r0/capabilities",
+    "/_matrix/client/v3/version",
+    "/_matrix/client/r0/version",
+    "/.well-known/matrix/",
+)
+
+
+def _is_smoke_route(method: str, path: str) -> bool:
+    """该路由是否属于 L0 冒烟集（只对安全方法生效）。"""
+    if method not in SAFE_METHODS:
+        return False
+    return path == "/" or path.startswith(SMOKE_PATH_PREFIXES)
+
+
+# ---------------------------------------------------------------------------
+# 运行级数据隔离（run nonce）
+# ---------------------------------------------------------------------------
+# config.yaml 的 path_params 是**全局静态**模板：并发/重跑都会复用同一批占位值
+# （同一个 filter_id、同一个 txn_id），既可能命中上一次运行的残留数据，也让两次
+# 运行的结果不可区分。这里在每次运行给「有状态的占位参数」追加 run_nonce 后缀，
+# 使本次运行产生的资源名与历史运行天然隔离。
+#
+# 刻意**不**改 user_id / room_id / room_alias / sender / user / tag / scope /
+# server_name / media_id：这些要么是鉴权主体、要么是真实存在的资源/枚举值，
+# 篡改后会从「占位符 4xx」变成「参数非法」或改变权限语义。
+RUN_SCOPED_PARAMS = (
+    "event_id",
+    "thread_id",
+    "txn_id",
+    "transaction_id",
+    "filter_id",
+    "device_id",
+    "token",
+    "id",
+    "name",
+    "key_name",
+)
+
+# Matrix ID 形如 `@local:domain` / `!room:domain` / `$event:domain` / `#alias:domain`
+_MATRIX_ID_RE = re.compile(r"^([@!#$])([^:]*):(.+)$")
+
+
+def _apply_run_isolation(param_values: dict, nonce: str) -> tuple[dict, list[str]]:
+    """给有状态的占位参数追加本次运行的 nonce，返回 (新字典, 实际改动的键)。
+
+    Matrix ID 把 nonce 插在 localpart（冒号前），保持 sigil 与 domain 合法；
+    其余参数直接追加 `-<nonce>` 后缀。nonce 只含十六进制与连字符，不含
+    空格/斜杠/花括号，`instantiate_path` 的安全性检查仍然通过。
+    """
+    isolated = dict(param_values)
+    changed: list[str] = []
+    for key in RUN_SCOPED_PARAMS:
+        raw = param_values.get(key)
+        if not isinstance(raw, str) or not raw:
+            continue
+        m = _MATRIX_ID_RE.match(raw)
+        if m:
+            sigil, localpart, domain = m.groups()
+            isolated[key] = f"{sigil}{localpart}-{nonce}:{domain}"
+        else:
+            isolated[key] = f"{raw}-{nonce}"
+        changed.append(key)
+    return isolated, changed
+
 
 def build_plan(entries: list[dict], cfg: dict) -> tuple[list[CaseResult], list[str]]:
-    """为每条路由生成探测计划。返回 (cases, skipped_reasons)。"""
+    """为每条路由生成探测计划。返回 (cases, skipped_reasons)。
+
+    SKIP 语义（2026-12-14 补齐）：被跳过的路由**仍然进入 cases 并计为 SKIP**，
+    不再从统计里消失。此前占位符实例化失败的路由被直接 `continue` 掉，
+    路由清单与报告口径不一致（total 偏小、跳过原因为空），也无法审计。
+    """
     cases: list[CaseResult] = []
     skipped: list[str] = []
     param_values = cfg.get("path_params") or {}
+    # 数据隔离：静态模板值在每次运行时追加 run_nonce，避免与历史运行/并发运行
+    # 复用同一批资源名（见 _apply_run_isolation 注释）。
+    if cfg.get("run_nonce"):
+        param_values, _ = _apply_run_isolation(param_values, cfg["run_nonce"])
     allow_write = bool(cfg.get("allow_write"))
     token = cfg.get("_token")
+    tiers = set(cfg.get("tiers") or TIER_ALL)
+    tier_label = ", ".join(t for t in TIER_ALL if t in tiers)
+    overrides = (load_yaml(DEFAULT_EXPECTATIONS) or {}).get("overrides") or {}
+
+    def add_skip(method: str, path: str, registered_by: str, reason: str) -> None:
+        case = CaseResult(method=method, path=path, registered_by=registered_by)
+        # tier="-"：SKIP 归因于「未运行」而不是某一分层，避免污染 L1 的分层结果
+        # （否则 L0-only 运行会显示「L1 匿名全量 955 跳过」，误读成全量失败）。
+        probe = ProbeResult(
+            spec=ProbeSpec(label="skipped", method=method, url="", tier="-")
+        )
+        probe.verdict = VERDICT_SKIP
+        probe.issues.append(reason)
+        case.probes.append(probe)
+        cases.append(case)
+        skipped.append(f"{method} {path} — {reason}")
 
     for e in entries:
         method = (e.get("method") or "GET").upper()
         path = e.get("path") or ""
         registered_by = e.get("registered_by") or "unknown"
 
-        url, err = instantiate_path(path, param_values)
-        if err:
-            skipped.append(f"{method} {path} — {err}")
+        skip_reason = (overrides.get(f"{method} {path}") or {}).get("skip")
+        if skip_reason:
+            add_skip(method, path, registered_by, str(skip_reason))
             continue
 
-        probes: list[ProbeResult] = []
+        url, err = instantiate_path(path, param_values)
+        if err:
+            add_skip(method, path, registered_by, f"路径无法实例化：{err}")
+            continue
+
+        specs: list[ProbeSpec] = []
         is_write = method in WRITE_METHODS
         bearer_inapplicable = url.startswith(AUTH_BEARER_INAPPLICABLE_PREFIXES)
 
         # 1) 匿名探测（所有路由，验证「鉴权边界 + 路由存活 + 无 5xx」）
-        probes.append(
+        #    关键公开端点归入 L0 冒烟层，其余匿名探测归入 L1。
+        specs.append(
             ProbeSpec(
                 label="anonymous",
                 method=method,
                 url=url,
                 body="{}" if is_write and method not in {"DELETE"} else None,
                 is_write=False,
+                tier="L0" if _is_smoke_route(method, path) else "L1",
             )
         )
 
         # 2) 认证探测（无副作用方法：GET/HEAD；管理员端点使用 admin token）
         #    对 bearer 不适用的端点跳过（federation 签名 / appservice token）
         if method in SAFE_METHODS and token and not bearer_inapplicable:
-            probes.append(
+            specs.append(
                 ProbeSpec(
-                    label="authed", method=method, url=url, body=None, is_write=False
+                    label="authed",
+                    method=method,
+                    url=url,
+                    body=None,
+                    is_write=False,
+                    tier="L2",
                 )
             )
 
-        # 3) 写操作认证探测（仅在 --allow-write 时，空 body 预期 4xx）
-        #    跳过 bearer 不适用端点，以及会自我污染 token 的破坏性端点
+        # 3) 写操作认证探测（默认开启；空 body 预期 4xx）
+        #    跳过 bearer 不适用端点，以及会留下持久副作用的端点（见排除表）
         if (
             is_write
             and allow_write
             and token
             and not bearer_inapplicable
-            and (method, path) not in AUTH_WRITE_DESTRUCTIVE_ROUTES
+            and _write_probe_is_safe(method, path)
         ):
-            probes.append(
+            specs.append(
                 ProbeSpec(
                     label="authed-write",
                     method=method,
                     url=url,
                     body="{}" if method != "DELETE" else None,
                     is_write=True,
+                    tier="L3",
                 )
             )
 
+        # 4) 跨账号越权探测：user_b 的 token 读 user_a 的私有资源，期望 403
+        cross_token = cfg.get("_cross_token")
+        cross_user_id = cfg.get("_cross_user_id")
+        if (
+            cross_token
+            and cross_user_id
+            and method in SAFE_METHODS
+            and not bearer_inapplicable
+            and CROSS_ACCOUNT_USER_SCOPE.match(path)
+        ):
+            cross_url, cross_err = instantiate_path(
+                path, {**param_values, "user_id": cross_user_id}
+            )
+            if not cross_err:
+                specs.append(
+                    ProbeSpec(
+                        label="cross-account",
+                        method=method,
+                        url=cross_url,
+                        tier="L2",
+                    )
+                )
+
+        # 分层过滤：只保留被选中的层。某路由的探测全被裁掉时，仍以 SKIP 形式
+        # 进入 cases 并写明原因，避免「路由清单条数 ≠ 报告总数」的口径漂移。
+        chosen = [s for s in specs if s.tier in tiers]
+        if not chosen:
+            add_skip(
+                method,
+                path,
+                registered_by,
+                "分层过滤：本次仅运行 "
+                f"{tier_label}，该路由探测层（{', '.join(sorted({s.tier for s in specs}))}）被排除",
+            )
+            continue
+
         case = CaseResult(method=method, path=path, registered_by=registered_by)
-        for spec in probes:
+        for spec in chosen:
             case.probes.append(ProbeResult(spec=spec))
         cases.append(case)
 
@@ -873,21 +1234,40 @@ def _extract_errcode(result: ProbeResult) -> str | None:
     return None
 
 
+def _probe_errcode(probe: ProbeResult) -> str:
+    """取探测响应的 errcode（无则空串），用于识别 token 失效。"""
+    code = _extract_errcode(probe)
+    return code if isinstance(code, str) else ""
+
+
 def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
     """根据探测结果判定 PASS/WARN/FAIL。
 
-    自动学习规则：
-      - 连接层错误 / 5xx                    → FAIL
+    自动学习规则（2026-12-14 收紧后）：
+      - 连接层错误 / 5xx / 405              → FAIL
+      - 写路由匿名 2xx                      → FAIL（鉴权缺失；公开写端点须显式 force_public）
       - 匿名探测 401/403                    → PASS（鉴权边界正确，端点需认证）
-      - 匿名探测 2xx                        → PASS（公开端点可用）
-      - 匿名探测其它 4xx                    → PASS（路由存活，语义错误由占位符引起）
+      - 匿名探测 2xx（安全方法）            → PASS（公开端点可用）
+      - 404 且响应体无 errcode              → WARN（裸 404：疑似路由未注册/未接线）
+      - 其它 4xx 但无 errcode               → WARN（错误响应体不合规）
       - 认证探测 2xx                        → PASS
-      - 认证探测 401/403                    → FAIL（token 被拒 / 权限不足标记为疑点）
-      - 认证探测其它 4xx                    → PASS（占位符资源不存在属预期）
-      - 429                                → WARN（触发限流）
+      - 认证探测 403 + M_FORBIDDEN + error  → PASS（业务权限拒绝，占位符资源属预期）
+      - 认证探测 401 + M_FORBIDDEN          → WARN（状态码与 errcode 语义错配）
+      - 认证探测 401/403 + token 类 errcode → FAIL（token 无效/过期）
+      - 其它 401/403                        → WARN（无法确认权限语义还是鉴权异常）
+      - 越权探测 2xx                        → FAIL（user_b 读到了 user_a 的私有资源）
+      - 越权探测 403 + M_FORBIDDEN + error  → PASS（归属校验生效）
+      - 越权探测其它 4xx                    → WARN（归属校验前已短路，未真正验证）
+      - 429                                 → WARN（触发限流）
+
+    关键设计：**没有任何一条规则允许"匿名访问写端点成功"**。此前的自动学习会把
+    「某条写路由掉了鉴权中间件、匿名返回 200」学习成「公开端点」并判 PASS，使鉴权
+    回归反向固化成基线（删掉鉴权反而更绿）。现在公开写端点必须在 expectations.yaml
+    里 `force_public: true` 显式申报，否则匿名 2xx 一律 FAIL。
     """
     label = result.spec.label
     status = result.http_status
+    method = (result.spec.method or "").upper()
 
     # 显式规则优先
     if override and (
@@ -914,9 +1294,63 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
         result.issues.append(f"服务端错误 HTTP {status}（5xx 视为接口故障）")
         return VERDICT_FAIL
 
+    # 405：路由清单声明了该方法，请求却得到「方法不允许」→ 接线错误，一律 FAIL
+    if status == METHOD_NOT_ALLOWED:
+        result.issues.append(
+            "HTTP 405：路由清单声明了该方法却返回「方法不允许」，"
+            "属 handler 接线错误（挂错方法/被同名路由覆盖）"
+        )
+        return VERDICT_FAIL
+
     # 429 限流
     if status == 429:
         result.checks.append("触发限流（429），可用性存疑")
+        return VERDICT_WARN
+
+    errcode = _extract_errcode(result)
+    error_msg = (
+        result.parsed_json.get("error")
+        if isinstance(result.parsed_json, dict)
+        else None
+    )
+
+    if label == "cross-account":
+        # 越权矩阵：用 user_b 的 token 读 user_a 的私有资源。
+        # 这里**只有两种好结局**：403 + M_FORBIDDEN(+error)。2xx 等于越权成功。
+        if _status_is_success(status):
+            result.issues.append(
+                f"跨账号越权：user_b 的 token 成功访问了 user_a 的私有资源"
+                f"（HTTP {status}），归属校验缺失"
+            )
+            return VERDICT_FAIL
+        if status == 403 and errcode == "M_FORBIDDEN":
+            if not error_msg:
+                result.issues.append(
+                    "403 M_FORBIDDEN 缺少 error 描述：无法确认是归属校验拦截"
+                )
+                return VERDICT_WARN
+            result.checks.append(
+                f"跨账号越权被拒绝（403 {errcode}：{str(error_msg)[:60]}），隔离正确"
+            )
+            return VERDICT_PASS
+        if status in AUTH_REJECT_CODES:
+            if errcode in ("M_UNKNOWN_TOKEN", "M_MISSING_TOKEN"):
+                result.issues.append(
+                    f"跨账号探测所用 user_b token 无效（{status} {errcode}），越权未被验证"
+                )
+                return VERDICT_FAIL
+            result.issues.append(
+                f"跨账号探测被 {status} 拒绝（errcode={errcode or '缺失'}），"
+                "无法确认是归属校验而非鉴权异常"
+            )
+            return VERDICT_WARN
+        if status in ACCEPTABLE_4XX:
+            result.issues.append(
+                f"越权探测返回 {status}（errcode={errcode or '缺失'}）：请求在归属校验"
+                "之前已短路，横向越权未被真正验证"
+            )
+            return VERDICT_WARN
+        result.issues.append(f"越权探测出现未预期状态码 {status}")
         return VERDICT_WARN
 
     if label == "anonymous":
@@ -928,10 +1362,32 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
             result.checks.append("鉴权边界正确（未带 token 被 401/403 拒绝）")
             return VERDICT_PASS
         if _status_is_success(status):
+            # 写路由匿名 2xx = 鉴权中间件缺失/被绕过。这是本工具此前最大的盲区：
+            # 自动学习会把「掉了鉴权」学习成「公开端点」并判 PASS。
+            if method in WRITE_METHODS:
+                if override.get("force_public"):
+                    result.checks.append("显式申报的公开写端点，匿名 2xx 属预期")
+                    return VERDICT_PASS
+                result.issues.append(
+                    f"写端点匿名访问返回 {status}：鉴权中间件缺失或被绕过"
+                    "（若确为公开端点，请在 expectations.yaml 显式声明 force_public）"
+                )
+                return VERDICT_FAIL
             result.checks.append("公开端点响应 2xx")
             return VERDICT_PASS
+        if status == 404 and errcode is None:
+            result.issues.append(
+                "HTTP 404 且响应体无 Matrix errcode：裸 404 说明请求未落到任何 "
+                "handler（路由未注册/前缀不匹配），而非占位符资源不存在"
+            )
+            return VERDICT_WARN
         if status in ACCEPTABLE_4XX:
-            result.checks.append(f"路由存活（占位符资源/参数导致 {status}，属预期）")
+            if errcode is None:
+                result.issues.append(f"错误响应缺少 Matrix errcode（HTTP {status}）")
+                return VERDICT_WARN
+            result.checks.append(
+                f"路由存活（占位符资源/参数导致 {status} {errcode}，属预期）"
+            )
             return VERDICT_PASS
         result.issues.append(f"匿名探测出现未预期状态码 {status}")
         return VERDICT_WARN
@@ -944,11 +1400,23 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
                 result.checks.append("认证成功且响应 2xx")
             return VERDICT_PASS
         if status in AUTH_REJECT_CODES:
-            errcode = _extract_errcode(result)
             if errcode == "M_FORBIDDEN":
-                # 业务权限拒绝：占位符资源不存在 / 非成员访问房间数据等，属预期
+                # 403 + M_FORBIDDEN + error 描述：业务权限拒绝（非成员访问房间数据、
+                # 占位符资源不存在等），属预期。缺 error 描述则无法与「鉴权异常」区分。
+                if status == 401:
+                    result.issues.append(
+                        "401 配 M_FORBIDDEN：状态码与 errcode 语义错配"
+                        "（401 应为 M_UNKNOWN_TOKEN / M_MISSING_TOKEN）"
+                    )
+                    return VERDICT_WARN
+                if not error_msg:
+                    result.issues.append(
+                        "403 M_FORBIDDEN 缺少 error 描述：无法区分业务拒绝与鉴权异常"
+                    )
+                    return VERDICT_WARN
                 result.checks.append(
-                    f"业务权限拒绝（{errcode}，占位符资源/权限不足，属预期）"
+                    f"业务权限拒绝（{errcode}：{str(error_msg)[:60]}），"
+                    "占位符资源/权限不足属预期"
                 )
                 return VERDICT_PASS
             if errcode in ("M_UNKNOWN_TOKEN", "M_MISSING_TOKEN"):
@@ -956,14 +1424,27 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
                     f"认证探测被 {status} 拒绝（{errcode}：token 无效）"
                 )
                 return VERDICT_FAIL
-            # M_UNAUTHORIZED 及其它：无法确认是 token 问题还是权限语义 → 存疑
+            # M_UIA_REQUIRED / M_UNAUTHORIZED 及其它：无法确认是 token 问题还是
+            # 权限语义 → 存疑。注意这里**不能**放宽成 PASS：UIA 成功路径本应有
+            # 独立用例覆盖（见 api_uia_flow_tests），否则等于用白名单消警告。
             result.checks.append(
                 f"认证探测被 {status} 拒绝（errcode={errcode or '未知'}），"
                 "可能为权限语义而非 token 问题，标记为存疑"
             )
             return VERDICT_WARN
+        if status == 404 and errcode is None:
+            result.issues.append(
+                "HTTP 404 且响应体无 Matrix errcode：裸 404 说明请求未落到任何 "
+                "handler（路由未注册/前缀不匹配）"
+            )
+            return VERDICT_WARN
         if status in ACCEPTABLE_4XX:
-            result.checks.append(f"认证成功，占位符资源返回 {status}（属预期）")
+            if errcode is None:
+                result.issues.append(f"错误响应缺少 Matrix errcode（HTTP {status}）")
+                return VERDICT_WARN
+            result.checks.append(
+                f"认证成功，占位符资源返回 {status}（{errcode}，属预期）"
+            )
             return VERDICT_PASS
         result.issues.append(f"认证探测出现未预期状态码 {status}")
         return VERDICT_WARN
@@ -1034,16 +1515,71 @@ def build_report(
         else None
     )
     # 只统计"带上了 token"是不够的：token 可能是**无效/过期/被吊销**的 ——
-    # 此时覆盖率名义上仍是 100%，但每个 authed 探测都吃 401/403，等于什么都没验证。
-    # 因此再记一个「被鉴权拒绝」的计数，让"带着坏 token 全红"与"根本没 token"都能被发现。
-    authed_rejected = [
-        p for p in authed_with_token if (p.http_status or 0) in AUTH_REJECT_CODES
+    # 此时覆盖率名义上仍是 100%，但每个 authed 探测都吃 401，等于什么都没验证。
+    #
+    # 注意不能把 403 算进来（2026-12-14 修正）：403 M_FORBIDDEN 是**权限语义**，
+    # 对 `/admin/*`、他人的 user 资源等端点来说是 authed 探测的**正常**结果，
+    # 本仓实测 47% 的 authed 探测返回 403 —— 用 401/403 合并统计会让门禁在 token
+    # 完全健康时误报"认证降级"。真正的失效信号只有 401 + token 类 errcode。
+    authed_token_invalid = [
+        p
+        for p in authed_with_token
+        if p.http_status == 401 and _probe_errcode(p) in TOKEN_INVALID_ERRCODES
     ]
-    auth_reject_rate = (
-        round(len(authed_rejected) / len(authed_with_token) * 100, 1)
+    token_invalid_rate = (
+        round(len(authed_token_invalid) / len(authed_with_token) * 100, 1)
         if authed_with_token
         else None
     )
+
+    # ---- 认证覆盖率的第二个维度：写路由是否被认证验证过 ----
+    #
+    # 报表里的「认证覆盖率 100%」只覆盖安全方法（GET/HEAD）。写路由（POST/PUT/
+    # PATCH/DELETE）此前默认只有匿名探测，即写路由的鉴权与功能都没有被正向验证过。
+    # 2026-12-14 起写探测默认开启，但**只对无副作用的写路由**开启（见
+    # AUTH_WRITE_UNSAFE_* 排除表）；因此分母取「可安全探测的写路由」——
+    # 把被有意排除的破坏性端点算进分母，会让覆盖率永远不可能达标。
+    authed_safe = [p for p in authed_probes if p.spec.label == "authed"]
+    authed_write = [p for p in authed_probes if p.spec.label == "authed-write"]
+    write_routes = [c for c in cases if c.method in WRITE_METHODS]
+    # L3 未选中时（如 CI 只跑 L0,L1），写探测被分层裁剪，覆盖率应为 N/A 而不是
+    # 0% —— 否则报告会长期挂着一条「写路由认证缺口」，掩盖真正的回归信号。
+    tiers = set(cfg.get("tiers") or TIER_ALL)
+    write_probe_enabled = "L3" in tiers
+    write_routes_probeable = (
+        [c for c in write_routes if _write_probe_is_safe(c.method, c.path)]
+        if write_probe_enabled
+        else []
+    )
+    write_routes_authed = [
+        c
+        for c in write_routes_probeable
+        if any(p.spec.label == "authed-write" and p.used_token for p in c.probes)
+    ]
+    write_auth_coverage = (
+        round(len(write_routes_authed) / len(write_routes_probeable) * 100, 1)
+        if write_routes_probeable
+        else None
+    )
+    # 跨账号越权矩阵：PASS 的语义是「越权被 403 M_FORBIDDEN 拒绝」
+    cross_probes = [p for c in cases for p in c.probes if p.spec.label == "cross-account"]
+    cross_blocked = [p for p in cross_probes if p.verdict == VERDICT_PASS]
+
+    # ---- 分层结果 ----
+    # 按**探测**而非路由统计：同一条路由可能同时有 L0 匿名与 L2 认证探测，
+    # 只有探测级口径才能说清「这一层的质量如何」。
+    by_tier: dict[str, dict[str, int]] = {
+        t: {"total": 0, VERDICT_PASS: 0, VERDICT_WARN: 0, VERDICT_FAIL: 0, VERDICT_SKIP: 0}
+        for t in TIER_ALL
+    }
+    for c in cases:
+        for p in c.probes:
+            bucket = by_tier.get(p.spec.tier)
+            if bucket is None:
+                continue
+            bucket["total"] += 1
+            if p.verdict in VERDICT_SCORE or p.verdict == VERDICT_SKIP:
+                bucket[p.verdict] += 1
 
     failures = []
     for c in cases:
@@ -1145,6 +1681,13 @@ def build_report(
             "timeout_s": cfg.get("timeout"),
             "concurrency": cfg.get("concurrency"),
             "allow_write": bool(cfg.get("allow_write")),
+            # 本次运行实际启用的分层（决定报告可比较性）
+            "tiers": [t for t in TIER_ALL if t in tiers],
+            # 运行级数据隔离：nonce 与被打上后缀的占位参数（便于回溯请求）
+            "run_nonce": cfg.get("run_nonce"),
+            "isolation_params": [
+                k for k in RUN_SCOPED_PARAMS if k in (cfg.get("path_params") or {})
+            ],
         },
         "summary": {
             "total": len(cases),
@@ -1153,7 +1696,7 @@ def build_report(
             "failed": by_v[VERDICT_FAIL],
             "skipped": by_v[VERDICT_SKIP],
             "pass_rate": (
-                round(by_v[VERDICT_PASS] / len(cases) * 100, 1) if cases else 0.0
+                round(by_v[VERDICT_PASS] / len(counted) * 100, 1) if counted else 0.0
             ),
             "health_score": round(score, 1),
             "grade": score_grade(score),
@@ -1163,8 +1706,29 @@ def build_report(
             "auth_coverage": auth_coverage,
             "authed_probes": len(authed_probes),
             "authed_probes_with_token": len(authed_with_token),
-            "authed_probes_rejected": len(authed_rejected),
-            "auth_reject_rate": auth_reject_rate,
+            "authed_token_invalid": len(authed_token_invalid),
+            "token_invalid_rate": token_invalid_rate,
+            # 安全方法（GET/HEAD）与写方法（POST/PUT/PATCH/DELETE）分开报告：
+            # 合并成一个 100% 会掩盖「489 条写路由零认证验证」。
+            "authed_safe_probes": len(authed_safe),
+            "authed_safe_with_token": len([p for p in authed_safe if p.used_token]),
+            "authed_write_probes": len(authed_write),
+            "authed_write_with_token": len([p for p in authed_write if p.used_token]),
+            "write_routes_total": len(write_routes),
+            "write_routes_probeable": len(write_routes_probeable),
+            "write_routes_authed": len(write_routes_authed),
+            "write_routes_excluded": len(write_routes)
+            - len([c for c in write_routes if _write_probe_is_safe(c.method, c.path)]),
+            "write_auth_coverage": write_auth_coverage,
+            "write_probe_enabled": write_probe_enabled,
+            # 分层结果（探测级口径，见 by_tier 计算处注释）
+            "by_tier": by_tier,
+            # 跨账号越权矩阵：cross_account_blocked / cross_account_probes
+            "cross_account_probes": len(cross_probes),
+            "cross_account_blocked": len(cross_blocked),
+            "cross_account_failed": len(
+                [p for p in cross_probes if p.verdict == VERDICT_FAIL]
+            ),
             "user_token_obtained": bool(cfg.get("_token")),
             "admin_token_obtained": bool(cfg.get("_admin_token")),
         },
@@ -1200,15 +1764,311 @@ def build_report(
 
 
 def _render_auth_coverage(s: dict) -> str:
-    """把认证覆盖率渲染成人类可读字符串（报告里的一等指标）。"""
-    cov = s.get("auth_coverage")
+    """把认证覆盖率渲染成人类可读字符串（报告里的一等指标）。
+
+    2026-12-14 起拆成两段：安全方法 + 写方法。合并成单一百分比会把
+    「写路由只有匿名探测」掩盖成「100% 全覆盖」。
+    """
+    safe_total = s.get("authed_safe_probes", 0)
+    safe_token = s.get("authed_safe_with_token", 0)
+    if not safe_total:
+        safe = "N/A（本次无安全方法认证探测）"
+    else:
+        safe_cov = round(safe_token / safe_total * 100, 1)
+        mark = "✅" if safe_cov >= 100.0 else ("⚠️" if safe_cov > 0 else "❌")
+        safe = f"{mark} {safe_cov}%（{safe_token}/{safe_total}）"
+    return f"安全方法 {safe}｜{_render_write_auth_coverage(s)}"
+
+
+def _render_write_auth_coverage(s: dict) -> str:
+    """写路由（POST/PUT/PATCH/DELETE）的认证验证覆盖率。"""
+    cov = s.get("write_auth_coverage")
     if cov is None:
-        return "N/A（本次无需要认证的探测）"
+        if not s.get("write_probe_enabled", True):
+            return "写方法 N/A（本次未运行 L3 写探测分层）"
+        return "写方法 N/A（无可安全探测的写路由）"
     mark = "✅" if cov >= 100.0 else ("⚠️" if cov > 0 else "❌")
     return (
-        f"{mark} {cov}%"
-        f"（{s.get('authed_probes_with_token', 0)}/{s.get('authed_probes', 0)} 个认证探测实际带上 token）"
+        f"{mark} 写方法 {cov}%"
+        f"（{s.get('write_routes_authed', 0)}/{s.get('write_routes_probeable', 0)} 条"
+        f"可安全探测的写路由带 token；另 {s.get('write_routes_excluded', 0)} 条因副作用排除）"
     )
+
+
+def _render_cross_account(s: dict) -> str:
+    """跨账号越权矩阵的拦截率（PASS = 越权被 403 M_FORBIDDEN 拒绝）。"""
+    total = s.get("cross_account_probes", 0)
+    if not total:
+        return "N/A（未启用跨账号越权矩阵）"
+    blocked = s.get("cross_account_blocked", 0)
+    cov = round(blocked / total * 100, 1)
+    mark = "✅" if cov >= 100.0 else ("⚠️" if cov > 0 else "❌")
+    return f"{mark} {cov}%（{blocked}/{total} 次越权被 403 拒绝）"
+
+
+# ---------------------------------------------------------------------------
+# 运行历史与趋势
+# ---------------------------------------------------------------------------
+# 单次报告只能回答「现在是否正常」，回答不了「是不是比上次更差」：
+# 健康度从 100 掉到 92 时，是本次改动引入的回归，还是上次就已存在？
+# 这里把每次运行的摘要追加到 report_dir/history/history.jsonl，
+# 下一次运行读最后一条做 diff（新增失败 / 已修复 / 新增警告 / 模块变化）。
+HISTORY_DIRNAME = "history"
+HISTORY_FILENAME = "history.jsonl"
+MAX_TREND_ITEMS = 20
+
+
+def history_path(report_dir: Path) -> Path:
+    return report_dir / HISTORY_DIRNAME / HISTORY_FILENAME
+
+
+def load_history(report_dir: Path) -> dict | None:
+    """读取上一次运行的摘要记录；无历史 / 全部行损坏时返回 None。"""
+    path = history_path(report_dir)
+    if not path.exists():
+        return None
+    last: dict | None = None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # 历史文件是外部可变输入：坏行跳过，不阻断本次报告
+        if isinstance(rec, dict):
+            last = rec
+    return last
+
+
+def write_history(report_dir: Path, report: dict) -> None:
+    """把本次运行摘要追加到 history.jsonl（供下一次运行做趋势对比）。"""
+    s = report["summary"]
+    m = report["meta"]
+    rec = {
+        "generated_at": m.get("generated_at"),
+        "env": m.get("env"),
+        "base_url": m.get("base_url"),
+        "tiers": m.get("tiers"),
+        "run_nonce": m.get("run_nonce"),
+        "health_score": s.get("health_score"),
+        "pass_rate": s.get("pass_rate"),
+        "total": s.get("total"),
+        "passed": s.get("passed"),
+        "warned": s.get("warned"),
+        "failed": s.get("failed"),
+        "skipped": s.get("skipped"),
+        # 失败/警告键集用于算「新增」与「已修复」；同一路由可能有多条失败探测，
+        # 因此把 probe 一并写进键里，避免互相覆盖。
+        "failed_keys": [
+            f"{f['method']} {f['path']} ({f['probe']})" for f in report["failures"]
+        ],
+        "warned_keys": [f"{w['method']} {w['path']}" for w in report["warnings"]],
+        "modules": {
+            mod["module"]: {
+                VERDICT_PASS: mod[VERDICT_PASS],
+                VERDICT_WARN: mod[VERDICT_WARN],
+                VERDICT_FAIL: mod[VERDICT_FAIL],
+                VERDICT_SKIP: mod[VERDICT_SKIP],
+            }
+            for mod in report["modules"]
+        },
+    }
+    path = history_path(report_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def attach_trend(report: dict, prev: dict | None) -> dict:
+    """对比上一次运行，写入 report["trend"]（无历史时仍给出明确原因）。"""
+    s = report["summary"]
+    m = report["meta"]
+    if not prev:
+        report["trend"] = {
+            "available": False,
+            "reason": "无历史运行记录（本次即基线，下次运行起可对比）",
+        }
+        return report["trend"]
+
+    cur_failed = {
+        f"{f['method']} {f['path']} ({f['probe']})" for f in report["failures"]
+    }
+    prev_failed = set(prev.get("failed_keys") or [])
+    cur_warned = {f"{w['method']} {w['path']}" for w in report["warnings"]}
+    prev_warned = set(prev.get("warned_keys") or [])
+
+    cur_mods = {mod["module"]: mod for mod in report["modules"]}
+    module_deltas: list[dict] = []
+    for name, old in (prev.get("modules") or {}).items():
+        new = cur_mods.get(name)
+        if not new:
+            continue
+        old_total = sum(
+            old.get(k, 0) for k in (VERDICT_PASS, VERDICT_WARN, VERDICT_FAIL, VERDICT_SKIP)
+        )
+        new_total = (
+            new[VERDICT_PASS]
+            + new[VERDICT_WARN]
+            + new[VERDICT_FAIL]
+            + new[VERDICT_SKIP]
+        )
+        if not old_total or not new_total:
+            continue
+        delta_failed = new[VERDICT_FAIL] - int(old.get(VERDICT_FAIL, 0))
+        delta_rate = round(
+            new[VERDICT_PASS] / new_total * 100
+            - int(old.get(VERDICT_PASS, 0)) / old_total * 100,
+            1,
+        )
+        if delta_failed or abs(delta_rate) >= 0.1:
+            module_deltas.append(
+                {
+                    "module": name,
+                    "delta_pass_rate": delta_rate,
+                    "delta_failed": delta_failed,
+                    "failed": new[VERDICT_FAIL],
+                }
+            )
+    module_deltas.sort(key=lambda x: (x["delta_failed"], x["delta_pass_rate"]))
+
+    prev_score = float(prev.get("health_score") or 0.0)
+    prev_rate = float(prev.get("pass_rate") or 0.0)
+    prev_tiers = prev.get("tiers")
+    report["trend"] = {
+        "available": True,
+        "previous_at": prev.get("generated_at"),
+        "previous_env": prev.get("env"),
+        "previous_tiers": prev_tiers,
+        "prev_score": prev.get("health_score"),
+        "score_delta": round(s["health_score"] - prev_score, 1),
+        "prev_pass_rate": prev.get("pass_rate"),
+        "pass_rate_delta": round(s["pass_rate"] - prev_rate, 1),
+        "prev_failed": prev.get("failed"),
+        "failed_delta": s["failed"] - int(prev.get("failed") or 0),
+        "new_failures": sorted(cur_failed - prev_failed),
+        "fixed": sorted(prev_failed - cur_failed),
+        "new_warnings": sorted(cur_warned - prev_warned),
+        "resolved_warnings": sorted(prev_warned - cur_warned),
+        "module_deltas": module_deltas,
+        # 分层/环境/目标不一致时，分数差可能只是口径差，报告里必须提示
+        "comparable": (
+            (prev_tiers or []) == (m.get("tiers") or [])
+            and prev.get("env") == m.get("env")
+            and prev.get("base_url") == m.get("base_url")
+        ),
+    }
+    return report["trend"]
+
+
+def _render_trend_line(report: dict) -> str:
+    """一行趋势摘要（CLI 输出用）。"""
+    tr = report.get("trend") or {}
+    if not tr.get("available"):
+        return tr.get("reason") or "无历史运行记录"
+    parts = [
+        f"健康度 {tr.get('prev_score')} → {report['summary']['health_score']}"
+        f"（{tr.get('score_delta'):+}）",
+        f"失败 {tr.get('prev_failed')} → {report['summary']['failed']}"
+        f"（{tr.get('failed_delta'):+}）",
+        f"新增失败 {len(tr.get('new_failures') or [])}",
+        f"已修复 {len(tr.get('fixed') or [])}",
+        f"新增警告 {len(tr.get('new_warnings') or [])}",
+    ]
+    if not tr.get("comparable", True):
+        parts.append("⚠️ 分层/环境与上次不同，分数不可直接比较")
+    return "；".join(parts)
+
+
+def _render_tier_markdown(report: dict) -> list[str]:
+    """分层结果表（Markdown 片段）。"""
+    by_tier = report["summary"].get("by_tier") or {}
+    if not by_tier:
+        return []
+    lines = [
+        "## 分层结果",
+        "",
+        "| 分层 | 说明 | 探测数 | 通过 | 警告 | 失败 | 跳过 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for tier in report["meta"].get("tiers") or TIER_ALL:
+        row = by_tier.get(tier) or {}
+        lines.append(
+            f"| {tier} | {TIER_LABELS.get(tier, '-')} | {row.get('total', 0)} "
+            f"| {row.get(VERDICT_PASS, 0)} | {row.get(VERDICT_WARN, 0)} "
+            f"| {row.get(VERDICT_FAIL, 0)} | {row.get(VERDICT_SKIP, 0)} |"
+        )
+    enabled = ", ".join(report["meta"].get("tiers") or [])
+    lines += ["", f"> 本次启用分层：{enabled}（未启用的层不产生请求）", ""]
+    return lines
+
+
+def _render_trend_markdown(report: dict) -> list[str]:
+    """趋势小节（Markdown 片段）。"""
+    tr = report.get("trend") or {}
+    s = report["summary"]
+    lines = ["## 趋势（对比上次运行）", ""]
+    if not tr.get("available"):
+        lines += [f"- {tr.get('reason') or '无历史运行记录'}", ""]
+        return lines
+    lines += [
+        f"- **上次运行**: {tr.get('previous_at')}（环境 `{tr.get('previous_env')}`，"
+        f"分层 {', '.join(tr.get('previous_tiers') or []) or '-'}）",
+        f"- **健康度**: {tr.get('prev_score')} → {s['health_score']}"
+        f"（{tr.get('score_delta'):+}）",
+        f"- **通过率**: {tr.get('prev_pass_rate')}% → {s['pass_rate']}%"
+        f"（{tr.get('pass_rate_delta'):+}）",
+        f"- **失败数**: {tr.get('prev_failed')} → {s['failed']}（{tr.get('failed_delta'):+}）",
+        f"- **新增失败** {len(tr.get('new_failures') or [])} 项｜"
+        f"**已修复** {len(tr.get('fixed') or [])} 项｜"
+        f"**新增警告** {len(tr.get('new_warnings') or [])} 项",
+        "",
+    ]
+    if not tr.get("comparable", True):
+        lines += [
+            "> ⚠️ 上次运行的分层/环境/目标与本次不同，分数与通过率差可能只是口径差，"
+            "请以「新增失败/已修复」列表为准。",
+            "",
+        ]
+    if tr.get("new_failures"):
+        lines += ["### 新增失败", ""]
+        for key in (tr["new_failures"])[:MAX_TREND_ITEMS]:
+            lines.append(f"- ❌ `{key}`")
+        if len(tr["new_failures"]) > MAX_TREND_ITEMS:
+            lines.append(f"- …… 另有 {len(tr['new_failures']) - MAX_TREND_ITEMS} 项")
+        lines += [""]
+    if tr.get("fixed"):
+        lines += ["### 已修复", ""]
+        for key in (tr["fixed"])[:MAX_TREND_ITEMS]:
+            lines.append(f"- ✅ `{key}`")
+        if len(tr["fixed"]) > MAX_TREND_ITEMS:
+            lines.append(f"- …… 另有 {len(tr['fixed']) - MAX_TREND_ITEMS} 项")
+        lines += [""]
+    if tr.get("new_warnings"):
+        lines += ["### 新增警告", ""]
+        for key in (tr["new_warnings"])[:MAX_TREND_ITEMS]:
+            lines.append(f"- ⚠️ `{key}`")
+        if len(tr["new_warnings"]) > MAX_TREND_ITEMS:
+            lines.append(f"- …… 另有 {len(tr['new_warnings']) - MAX_TREND_ITEMS} 项")
+        lines += [""]
+    if tr.get("module_deltas"):
+        lines += [
+            "### 模块变化",
+            "",
+            "| 模块 | 通过率变化 | 失败数变化 | 当前失败数 |",
+            "| --- | --- | --- | --- |",
+        ]
+        for d in tr["module_deltas"]:
+            lines.append(
+                f"| {d['module']} | {d['delta_pass_rate']:+.1f}% "
+                f"| {d['delta_failed']:+d} | {d['failed']} |"
+            )
+        lines += [""]
+    return lines
 
 
 def render_markdown(report: dict) -> str:
@@ -1221,6 +2081,8 @@ def render_markdown(report: dict) -> str:
         f"- **生成时间**: {m['generated_at']}  |  **总耗时**: {m['duration_total_s']}s",
         f"- **路由清单**: {m.get('ledger', {}).get('name', '-')}（{m.get('ledger', {}).get('entry_count', '-')} 条）",
         f"- **并发**: {m['concurrency']}  |  **超时**: {m['timeout_s']}s  |  **写探测**: {'开启' if m['allow_write'] else '关闭（仅匿名 401 探测）'}",
+        f"- **分层**: {', '.join(m.get('tiers') or [])}  |  **run_nonce**: "
+        f"`{m.get('run_nonce') or '-'}`（隔离参数：{', '.join(m.get('isolation_params') or []) or '无'}）",
         f"- **认证覆盖率**: {_render_auth_coverage(s)}",
         "",
         "## 总体统计",
@@ -1236,9 +2098,13 @@ def render_markdown(report: dict) -> str:
         f"| **健康度评分** | **{s['health_score']} / 100（{s['grade']}）** |",
         f"| 请求总数 | {s['probe_requests']} 次 |",
         f"| 平均响应 | {s['duration']['avg_ms']}ms  |  最大 {s['duration']['max_ms']}ms |",
-        f"| **认证覆盖率** | {_render_auth_coverage(s)} |",
+        f"| **认证覆盖率（安全方法）** | {_render_auth_coverage(s)} |",
+        f"| **认证覆盖率（写方法）** | {_render_write_auth_coverage(s)} |",
+        f"| **跨账号越权拦截** | {_render_cross_account(s)} |",
         "",
     ]
+    # 分层结果：让读者先看到「这次只跑了哪几层」，再读评分
+    lines += _render_tier_markdown(report)
     # 认证覆盖率不是满分时的显式警告：此时"通过率/健康度"只反映匿名探测，
     # 不能据此判断接口功能正确性。把这句话直接写进报告，避免读者误读评分。
     if s.get("auth_coverage") is not None and s["auth_coverage"] < 100.0:
@@ -1253,6 +2119,33 @@ def render_markdown(report: dict) -> str:
             "> **不能**证明接口功能正确。上方的通过率与健康度分数只覆盖匿名部分，请勿据此判定可用性。",
             "",
         ]
+    # 写路由认证验证缺口：可安全探测的写路由里仍有未被带 token 探测的。
+    # 这行必须显式出现，否则"安全方法 100%"会被误读成"全部路由都验证过鉴权"。
+    if s.get("write_auth_coverage") is not None and s["write_auth_coverage"] < 100.0:
+        lines += [
+            (
+                "> ⚠️ **写路由认证验证缺口**："
+                f"{s['write_routes_total']} 条写路由（POST/PUT/PATCH/DELETE）中，"
+                f"{s['write_routes_probeable']} 条可安全探测、其中 {s['write_routes_authed']} 条"
+                f"被带 token 探测过；另 {s['write_routes_excluded']} 条因副作用/签名鉴权被"
+                "排除（见 `run_api_tests.py` 的 `AUTH_WRITE_UNSAFE_*`）。"
+                "未探测部分的「通过」只等于「匿名访问被拒绝」。"
+            ),
+            "",
+        ]
+    # 越权矩阵出现 2xx（越权成功）或 token 无效时必须显式告警：
+    # 这类问题在"匿名 401 = PASS"的口径下永远不会暴露。
+    if s.get("cross_account_failed"):
+        lines += [
+            (
+                "> ❌ **跨账号越权矩阵出现失败**："
+                f"{s['cross_account_failed']} 个越权探测返回了 2xx 或 token 无效，"
+                "意味着 user_b 的 token 能访问 user_a 的私有资源（横向越权）。"
+            ),
+            "",
+        ]
+    # 趋势小节：与上一次运行对比（新增失败 / 已修复 / 模块变化）
+    lines += _render_trend_markdown(report)
     if s["failed"]:
         lines += [
             "## 失败接口详情",
@@ -1323,6 +2216,58 @@ def render_html(report: dict) -> str:
             f"admin token={'有' if s.get('admin_token_obtained') else '无'}）。"
             "<br>未带 token 的探测已退化为<b>匿名 401 探测</b>：它只能证明「匿名访问被正确拒绝」，"
             "<b>不能</b>证明接口功能正确。下方的通过率与健康度分数仅覆盖匿名部分，请勿据此判定可用性。"
+            "</div>"
+        )
+    # 写路由认证验证缺口：安全方法 100% ≠ 全部路由都验证过鉴权。
+    _wcov = s.get("write_auth_coverage")
+    if _wcov is not None and _wcov < 100.0:
+        auth_banner += (
+            '<div class="card" style="border-color:#f59e0b;background:#fffbeb;margin-bottom:16px">'
+            f"<b>⚠️ 写路由认证验证缺口 {_wcov}%</b> —— "
+            f"{s.get('write_routes_total', 0)} 条写路由中 {s.get('write_routes_probeable', 0)} 条可安全探测、"
+            f"其中 {s.get('write_routes_authed', 0)} 条被带 token 探测过；"
+            f"另 {s.get('write_routes_excluded', 0)} 条因副作用/签名鉴权被排除。"
+            "未验证的写路由「通过」只等于「匿名访问被拒绝」。"
+            "</div>"
+        )
+    # 越权矩阵失败（2xx = 横向越权成功）：必须显著暴露
+    if s.get("cross_account_failed"):
+        auth_banner += (
+            '<div class="card" style="border-color:#ef4444;background:#fef2f2;margin-bottom:16px">'
+            f"<b>❌ 跨账号越权矩阵失败 {s.get('cross_account_failed')} 项</b> —— "
+            "user_b 的 token 能访问 user_a 的私有资源（横向越权），详见失败接口表。"
+            "</div>"
+        )
+    # 趋势横幅：与上一次运行对比，让「变差」在报告首页可见
+    trend_banner = ""
+    _tr = report.get("trend") or {}
+    if _tr.get("available"):
+        _delta = _tr.get("score_delta") or 0.0
+        _new_fails = len(_tr.get("new_failures") or [])
+        if _delta < 0 or _new_fails:
+            _bd, _bg = "#ef4444", "#fef2f2"
+        elif _delta > 0:
+            _bd, _bg = "#16a34a", "#f0fdf4"
+        else:
+            _bd, _bg = "#e5e7eb", "#f9fafb"
+        trend_banner = (
+            f'<div class="card" style="border-color:{_bd};background:{_bg};margin-bottom:16px">'
+            f"<b>趋势（对比 {escape_html(str(_tr.get('previous_at')))}）</b> —— "
+            f"健康度 {_tr.get('prev_score')} → {s['health_score']}（{_delta:+}）｜"
+            f"失败 {_tr.get('prev_failed')} → {s['failed']}（{_tr.get('failed_delta'):+}）｜"
+            f"新增失败 {_new_fails} 项｜已修复 {len(_tr.get('fixed') or [])} 项｜"
+            f"新增警告 {len(_tr.get('new_warnings') or [])} 项"
+            + (
+                "<br>⚠️ 上次运行的分层/环境与本次不同，分数差可能只是口径差。"
+                if not _tr.get("comparable", True)
+                else ""
+            )
+            + "</div>"
+        )
+    else:
+        trend_banner = (
+            '<div class="card" style="margin-bottom:16px">'
+            f"<b>趋势</b> —— {escape_html(str(_tr.get('reason') or '无历史运行记录'))}"
             "</div>"
         )
     fail_rows = ""
@@ -1420,9 +2365,12 @@ def render_html(report: dict) -> str:
     环境 <b>{m["env"]}</b> · 目标 <b>{m["base_url"]}</b> · 生成 {m["generated_at"]} ·
     总耗时 {m["duration_total_s"]}s · 并发 {m["concurrency"]} ·
     写探测 {"开启" if m["allow_write"] else "关闭"} · TLS 校验 {"开启" if m["verify_tls"] else "关闭"}
+    · 分层 {", ".join(m.get("tiers") or [])} · run_nonce <code>{escape_html(str(m.get("run_nonce") or "-"))}</code>
     · <b>认证覆盖率 {_render_auth_coverage(s)}</b>
+    · <b>越权拦截 {_render_cross_account(s)}</b>
   </div>
   {auth_banner}
+  {trend_banner}
   <div class="grid">
     <div class="card" style="text-align:center">
       <div class="ring"><div class="ring-inner"><div class="score">{score}</div><div class="grade">{grade}</div></div></div>
@@ -1514,9 +2462,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument(
         "--allow-write",
         action="store_true",
-        help="开启写操作认证探测（空 body，预期 4xx；prod 环境自动忽略）",
+        help=(
+            "开启写操作认证探测（空 body，预期 4xx）。已默认开启，保留本参数仅为兼容；"
+            "要关闭请用 config.yaml 的 allow_write: false 或 API_TEST_ALLOW_WRITE=0。"
+            "prod 环境自动忽略"
+        ),
     )
     p.add_argument("--only-module", help="只测试 registered_by 匹配该子串的路由")
+    p.add_argument(
+        "--tier",
+        action="append",
+        choices=["all", "l0", "l1", "l2", "l3"],
+        help=(
+            "只运行指定分层（可重复，如 --tier l0 --tier l1），默认 all。"
+            "L0 冒烟 / L1 匿名全量 / L2 认证读 / L3 认证写"
+        ),
+    )
+    p.add_argument(
+        "--no-history",
+        action="store_true",
+        help="不做趋势对比、也不写入运行历史（report_dir/history/history.jsonl）",
+    )
     p.add_argument("--report-dir", help="报告输出目录（默认 config.yaml report_dir）")
     p.add_argument("--json-out", help="JSON 报告输出路径")
     p.add_argument("--md-out", help="Markdown 报告输出路径")
@@ -1536,6 +2502,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     cli = parse_args(argv if argv is not None else sys.argv[1:])
     cfg = load_config(cli)
+    # 运行级数据隔离：每次运行一个短 nonce，给有状态的占位参数打后缀，
+    # 避免并发/重跑复用同一批资源名（详见 _apply_run_isolation）。
+    cfg["run_nonce"] = f"{datetime.now():%Y%m%d%H%M%S}-{os.urandom(2).hex()}"
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     t_start = time.monotonic()
 
@@ -1608,6 +2577,17 @@ def main(argv: list[str] | None = None) -> int:
         f"[auth] token 来源：{token_src}{'；admin：已获取' if admin_token else '；admin：未获取'}"
     )
 
+    # 跨账号越权矩阵：用 user_b 的 token 访问 user_a 的私有资源（期望 403）
+    cross_token, cross_user_id, cross_err = _prepare_cross_account(
+        cfg, cfg["base_url"], verify, timeout
+    )
+    cfg["_cross_token"] = cross_token
+    cfg["_cross_user_id"] = cross_user_id
+    if cross_token and cross_user_id:
+        print(f"[auth] 越权矩阵就绪：user_b 的 token 访问 user_a（{cross_user_id}）的私有资源")
+    else:
+        print(f"[auth] 越权矩阵未启用（{cross_err}），跳过 cross-account 探测")
+
     # ---- 3. 构建计划并执行 ----
     cases, skipped = build_plan(entries, cfg)
     if not cases:
@@ -1629,11 +2609,18 @@ def main(argv: list[str] | None = None) -> int:
     def work(item: tuple[CaseResult, dict[str, Any]]) -> tuple[str, str]:
         case, ctx = item
         for idx, probe in enumerate(case.probes):
+            # 已判定 SKIP 的路由（占位符无法实例化 / 显式 skip 规则）不发请求
+            if probe.spec.label == "skipped":
+                probe.verdict = VERDICT_SKIP
+                continue
             # 匿名探测不带 token；authed / authed-write 探测带 token，
             # admin 路径优先使用 admin token（缺失时回退普通用户 token）
             use_token: str | None = None
             extra_headers: dict[str, str] = {}
-            if probe.spec.label in ("authed", "authed-write"):
+            if probe.spec.label == "cross-account":
+                # 越权矩阵固定使用 user_b 的 token（main 中登录获取）
+                use_token = ctx["cross_token"]
+            elif probe.spec.label in ("authed", "authed-write"):
                 is_admin_path = "/_synapse/admin" in probe.spec.url or re.search(
                     r"/_matrix/client/(?:r0|v1|v3)/admin", probe.spec.url
                 )
@@ -1665,13 +2652,20 @@ def main(argv: list[str] | None = None) -> int:
             if probe.spec.label == "anonymous" and res.http_status in AUTH_REJECT_CODES:
                 needs_auth = True
             is_authed = probe.spec.label != "anonymous"
+            # 越权探测的语义与主探测相反（2xx 才是失败），因此**不套用**该路由的
+            # schema / expect_* 规则，只走 classify_verdict 的越权分支。
+            is_cross = probe.spec.label == "cross-account"
             # schema 精确校验应用条件：
             #   - force_public 端点：匿名探测也校验
             #   - 需认证端点：仅对 authed 探测校验（匿名 401 属预期，不校验结构）
             #   - 公开端点：匿名探测校验
-            if rule and (override.get("force_public") or not needs_auth or is_authed):
+            if (
+                rule
+                and not is_cross
+                and (override.get("force_public") or not needs_auth or is_authed)
+            ):
                 validate_schema(res, rule, probe.spec.method, case.path)
-            if override:
+            if override and not is_cross:
                 apply_override_checks(res, override, probe.spec.method, case.path)
             # 判定：显式规则（expect_* / schema status）失败即 FAIL；
             # 否则走自动学习（含 force_auth / force_public 语义）
@@ -1685,7 +2679,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
                 or (rule and "status" in rule)
-            )
+            ) and not is_cross
             if has_explicit:
                 res.verdict = VERDICT_PASS if not res.issues else VERDICT_FAIL
             else:
@@ -1706,6 +2700,7 @@ def main(argv: list[str] | None = None) -> int:
                         "token": token,
                         "admin_token": admin_token,
                         "admin_mfa_secret": admin_mfa_secret,
+                        "cross_token": cfg.get("_cross_token"),
                     },
                 ),
             ): c
@@ -1725,11 +2720,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[run] 完成：{done} 条，失败 {fail_count} 条（{duration_total:.1f}s）")
 
     # ---- 4. 报告 ----
-    report = build_report(cases, cfg, ledger_meta, skipped, started_at, duration_total)
     report_dir = Path(cfg.get("report_dir") or "reports")
     if not report_dir.is_absolute():
         report_dir = (SCRIPT_DIR / report_dir).resolve()
     report_dir.mkdir(parents=True, exist_ok=True)
+
+    # 历史必须**先读**（写历史放在最后），否则本次运行会把自己当成基线。
+    prev_run = None if cli.no_history else load_history(report_dir)
+    report = build_report(cases, cfg, ledger_meta, skipped, started_at, duration_total)
+    attach_trend(report, prev_run)
+    if cli.no_history:
+        report["trend"] = {"available": False, "reason": "已通过 --no-history 关闭历史对比"}
 
     json_out = (
         Path(cli.json_out) if cli.json_out else report_dir / "api_test_report.json"
@@ -1744,6 +2745,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     md_out.write_text(render_markdown(report), encoding="utf-8")
     html_out.write_text(render_html(report), encoding="utf-8")
+    if not cli.no_history:
+        write_history(report_dir, report)
 
     s = report["summary"]
     print()
@@ -1755,6 +2758,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"  健康度评分: {s['health_score']} / 100（{s['grade']}）")
     print(f"  认证覆盖率: {_render_auth_coverage(s)}")
+    print(f"  越权拦截:   {_render_cross_account(s)}")
+    print(f"  分层:       {', '.join(report['meta'].get('tiers') or [])}")
+    print(f"  趋势:       {_render_trend_line(report)}")
     print("=" * 64)
     print(f"  报告：{html_out}")
     print(f"        {md_out}")
@@ -1783,18 +2789,22 @@ def main(argv: list[str] | None = None) -> int:
     if admin_expected and not cfg.get("_admin_token"):
         degraded.append("admin token 未获取到（/_synapse/admin 探测已退化为匿名探测）")
 
-    # 第二类降级：token **带上了但没用**（无效/过期/被吊销）。
-    # 此时认证覆盖率仍是 100%，但每个 authed 探测都吃 401/403 —— 覆盖率的分子是对的，
-    # 语义却是空的。以「多数 authed 探测被鉴权拒绝」为判据。
-    reject_rate = s.get("auth_reject_rate")
+    # 第二类降级：token **带上了但已失效**（无效/过期/被吊销）。
+    # 此时认证覆盖率仍是 100%，但每个 authed 探测都吃 401 M_UNKNOWN_TOKEN ——
+    # 覆盖率的分子是对的，语义却是空的。
+    #
+    # 判据只取「401 + token 类 errcode」：403 M_FORBIDDEN 是权限语义，是 authed
+    # 探测的正常结果（本仓实测 47%），把它算进降级会让门禁在 token 健康时误报。
+    invalid_rate = s.get("token_invalid_rate")
     if (
         (s.get("authed_probes_with_token") or 0) > 0
-        and reject_rate is not None
-        and reject_rate > 50.0
+        and invalid_rate is not None
+        and invalid_rate > 5.0
     ):
         degraded.append(
-            f"token 已带上但被鉴权拒绝：{s['authed_probes_rejected']}/{s['authed_probes_with_token']} "
-            f"个 authed 探测返回 401/403（{reject_rate}%）—— token 可能无效/过期/被吊销"
+            f"token 已失效：{s['authed_token_invalid']}/{s['authed_probes_with_token']} "
+            f"个 authed 探测返回 401 + token 类 errcode（{invalid_rate}%）"
+            "—— token 已过期/被吊销/不属于该服务器"
         )
 
     if degraded:

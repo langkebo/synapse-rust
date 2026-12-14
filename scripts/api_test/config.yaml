@@ -11,9 +11,16 @@
 # =============================================================================
 
 # 环境名：dev | test | prod。仅用于报告标注与默认行为差异：
-#   - prod: 默认禁止一切写操作探测（即使 --allow-write 也会被降级为仅匿名探测）
-#   - dev/test: 可通过 --allow-write 开启带 token 的写操作探测（仍只发空 body）
+#   - prod: 强制禁止一切写操作探测（即使 allow_write: true 也会被降级为仅匿名探测）
+#   - dev/test: 默认开启带 token 的写操作探测（只发空 body）
 env: dev
+
+# 写操作认证探测（authed-write）开关。默认开启：
+#   只做匿名探测时，写路由的鉴权完全没被正向验证过（「匿名 401 = PASS」）。
+#   会留下持久副作用的写路由（建房/注册/上传/改资料/admin/vendor 等）由
+#   run_api_tests.py 的 AUTH_WRITE_UNSAFE_* 排除表跳过，不会真实改数据。
+# 关闭方式：这里改 false，或 API_TEST_ALLOW_WRITE=0。
+allow_write: true
 
 # 目标服务器基础 URL（测试目标）
 base_url: "https://matrix.test"
@@ -40,13 +47,22 @@ admin:
   # 留空 → 运行时自动登录签发；如需固定 token 可填入（有效期 24h，过期会触发大量 401 警告）
   auth_token: ""
 
-# 权限/边界/功能阶段使用的双非管理员用户（用于跨账户越权测试）
-# 注意：必须是非 admin 用户，否则 admin 端点和 user 端点用的是同一个 token
+# 跨账号越权矩阵：用 user_b 的 token 去读 user_a 的私有资源（account_data /
+# filter / tags），期望被 403 M_FORBIDDEN 拒绝；返回 2xx 即判 FAIL（横向越权）。
+# 必须是非 admin 用户，且 user_a ≠ user_b，否则跳过矩阵并在日志里说明原因。
+# 每个字段可三选一（优先级从高到低）：
+#   1. auth_token / user_id（本文件直接指定）
+#   2. 环境变量 API_TEST_USER_B_TOKEN / API_TEST_USER_A_ID（密码登录被禁用时用）
+#   3. username + password（自动登录；user_a 的 user_id 取自登录响应）
 test_users:
   user_a:
+    # 被访问方：只需要 user_id；留空则用 username/password 登录后取响应里的 user_id
+    user_id: ""
     username: "test2"
     password: "Ljf@1234"
   user_b:
+    # 访问方：需要 token；留空则用 username/password 登录
+    auth_token: ""
     username: "test4"
     password: "Ljf@1234"
 
@@ -68,6 +84,13 @@ ledger_path: "auto"
 
 # 路径参数 → 测试值映射（用于把 /rooms/{room_id}/... 等模板路径实例化）
 # 占位符值为"确定性不存在"的资源，期望 handler 返回 4xx 而不是 5xx
+#
+# 数据隔离：下列值是**模板**，不是最终请求值。每次运行时脚本会给有状态的
+# 参数（event_id / thread_id / txn_id / filter_id / device_id / token / id /
+# name / key_name，见 run_api_tests.py 的 RUN_SCOPED_PARAMS）自动追加本次
+# 运行的 run_nonce 后缀（Matrix ID 插在 `:` 之前），避免并发/重跑共用同一批
+# 资源名。user_id / room_id / room_alias / tag / scope / server_name 等**不**加
+# 后缀：它们是鉴权主体或枚举值，改了会改变权限语义。
 path_params:
   user_id: "@testuser1:matrix.test"
   room_id: "!apitest-nosuchroom:matrix.test"

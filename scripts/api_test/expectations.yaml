@@ -5,12 +5,21 @@
 #   1. schemas  — 精确校验（关键公开端点）：HTTP 状态码 + 字段存在性 + 类型 + 非空约束
 #   2. overrides — 覆盖自动分类：force_public / force_auth / expect_status / skip
 #                  （少数端点需要人工指定期望，避免自动学习误判）
+#      skip: "原因"  → 该路由不发请求、计为 SKIP（原因会写进报告），
+#                      健康度分母不含 SKIP，但报告会单列跳过数与原因。
+#      force_public 除了豁免"公开端点被 401"的判定，也是写端点匿名 2xx 的
+#                      唯一合法豁免；不写就 FAIL。
 #
-# 自动分类逻辑（无需逐端点配置）：
+# 自动分类逻辑（无需逐端点配置；2026-12-14 收紧）：
 #   - 匿名请求返回 401/403        → 该端点视为「需要认证」；匿名探测 401/403 = 鉴权正确 = PASS
-#   - 匿名请求返回 2xx 或其它 4xx  → 视为「公开端点」；2xx = PASS，4xx = 路由存活 = PASS
-#   - 任何 5xx / 超时 / 连接失败   → FAIL
+#   - 匿名请求返回 2xx（安全方法）  → 视为「公开端点」；2xx = PASS
+#   - 匿名请求返回 2xx（写方法）    → FAIL：写端点匿名成功 = 鉴权缺失/被绕过。
+#                                    确属规范允许的公开写端点须在此显式 force_public
+#   - 匿名/认证请求返回 405        → FAIL：路由清单声明了该方法却「方法不允许」= 接线错误
+#   - 404 但响应体无 Matrix errcode → WARN：裸 404 = 请求未落到任何 handler（路由未注册）
+#   - 其它 4xx 但无 errcode        → WARN：Matrix 错误响应必须带 errcode，缺失即不合规
 #   - 429                          → WARN（触发限流）
+#   - 任何 5xx / 超时 / 连接失败   → FAIL
 # =============================================================================
 
 # ---------------- 关键端点精确校验规则 ----------------
@@ -175,6 +184,15 @@ overrides:
   "POST /_matrix/client/v3/keys/device_signing/upload":
     expect_status: [200, 400, 401, 403, 429]
 
+  # key backup 导出：同样经 UIA 门控（`require_key_backup_uia`，防止被盗 token
+  # 一次性导出全部房间密钥）。不带 `auth` 查询参数时恒返回 401 M_UIA_REQUIRED
+  # + flows，属设计行为；本工具不构造 UIA 会话，因此 401 是这两条的常态，
+  # 200 只在带完整 `auth` 握手时出现。
+  "GET /_matrix/client/v3/room_keys/export":
+    expect_status: [200, 400, 401, 403, 429]
+  "GET /_matrix/client/v3/room_keys/export/{version}":
+    expect_status: [200, 400, 401, 403, 429]
+
   # profile：受 handler 级 rc_profile 令牌桶限制（默认 1 req/s、burst 5），
   # 全量探测会把桶打爆触发 429；占位符 user_id 亦会产生 404/400。均属预期。
   "GET /_matrix/client/v3/profile/{user_id}/displayname":
@@ -188,4 +206,21 @@ overrides:
 
   # 联邦端点（8448 端口由 nginx 转发，本工具只测客户端 443 入口上可达的端点）
   "GET /_matrix/federation/v1/version":
+    force_public: true
+
+  # ---- 公开写端点：必须显式申报 ----
+  #
+  # 2026-12-14 起「写端点（POST/PUT/PATCH/DELETE）匿名返回 2xx」一律判 FAIL：
+  # 该组合的本意是"鉴权中间件缺失/被绕过"，而旧版自动学习会把它学习成
+  # "公开端点"并判 PASS，等于让鉴权回归反向固化。确属规范允许匿名访问的写端点
+  # 必须在此显式 `force_public: true`，否则新增/改动会导致 FAIL。
+  #
+  # 客户端公开房间目录搜索：Matrix 规范允许未登录调用（访客也能看公开目录）。
+  # 这里只声明 force_public、**不写 expect_status**：写 expect_status 会走
+  # `has_explicit` 短路分支，反而绕过"写端点匿名 2xx"这条判定逻辑。
+  "POST /_matrix/client/v3/publicRooms":
+    force_public: true
+
+  # 服务器密钥查询：联邦端点，签名在 body 内自校验，不依赖客户端 access_token。
+  "POST /_matrix/key/v2/query":
     force_public: true
