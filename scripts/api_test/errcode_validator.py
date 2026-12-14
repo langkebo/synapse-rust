@@ -357,7 +357,10 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     ("/capabilities", {"GET"}, _BASE_OPTIONAL),
     ("/versions", {"GET"}, _BASE_OPTIONAL),
     ("/saml", {"GET"}, _BASE_OPTIONAL),
-    ("/logout/saml", {"GET"}, _BASE_OPTIONAL),
+    # SLO 发起端是 POST（GET 现在 405，见 routes/saml.rs 的登出 CSRF 说明）；
+    # 回调仍由 IdP 以 GET 跳转，必须单独列在前面，否则会被 /logout/saml 规则吞掉。
+    ("/logout/saml/callback", {"GET"}, _BASE_OPTIONAL),
+    ("/logout/saml", {"POST"}, _BASE_OPTIONAL),
     ("/publicRooms", {"GET", "POST"}, _BASE_OPTIONAL),
     ("/thirdparty/protocol/", {"GET"}, _BASE_AUTH | {"M_NOT_FOUND"}),
     ("/thirdparty", {"GET"}, _BASE_OPTIONAL | {"M_NOT_FOUND"}),

@@ -161,30 +161,42 @@ pub async fn delete_media(
 
 /// Upstream-shaped two-segment alias of [`get_media_info`].
 ///
-/// Backs `GET /_synapse/admin/v1/media/{server_name}/{media_id}`. The
-/// `{server_name}` segment is accepted for compatibility; this implementation
-/// resolves local media by `media_id` only.
+/// Backs `GET /_synapse/admin/v1/media/{server_name}/{media_id}`. Only the
+/// local server is managed by this instance; a foreign `server_name` must be a
+/// 404 rather than silently resolving a **local** `media_id` (that turned the
+/// path into an unscoped alias and let `DELETE /media/attacker.example/<local>`
+/// delete local media).
 #[axum::debug_handler]
 pub async fn get_media_info_by_server(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
-    MatrixPath((_server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
+    MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Json<Value>, ApiError> {
+    ensure_local_server(&ctx, &server_name)?;
     get_media_info(admin, State(ctx), MatrixPath(media_id)).await
 }
 
 /// Upstream-shaped two-segment alias of [`delete_media`].
 ///
-/// Backs `DELETE /_synapse/admin/v1/media/{server_name}/{media_id}`. The
-/// `{server_name}` segment is accepted for compatibility; this implementation
-/// deletes local media by `media_id` only.
+/// Backs `DELETE /_synapse/admin/v1/media/{server_name}/{media_id}`. Same
+/// server scoping as [`get_media_info_by_server`].
 #[axum::debug_handler]
 pub async fn delete_media_by_server(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
-    MatrixPath((_server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
+    MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Json<Value>, ApiError> {
+    ensure_local_server(&ctx, &server_name)?;
     delete_media(admin, State(ctx), MatrixPath(media_id)).await
+}
+
+/// Reject admin media paths that name a server this instance does not own.
+fn ensure_local_server(ctx: &AdminContext, server_name: &str) -> Result<(), ApiError> {
+    if server_name != ctx.server_name {
+        return Err(ApiError::not_found(format!("Media on server {server_name} is not managed by this instance")));
+    }
+
+    Ok(())
 }
 
 /// See [`get_media_quota`].

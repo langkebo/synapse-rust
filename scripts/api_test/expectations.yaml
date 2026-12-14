@@ -6,7 +6,7 @@
 #   2. overrides — 覆盖自动分类：force_public / force_auth / expect_status / skip
 #                  （少数端点需要人工指定期望，避免自动学习误判）
 #      skip: "原因"  → 该路由不发请求、计为 SKIP（原因会写进报告），
-#                      健康度分母不含 SKIP，但报告会单列跳过数与原因。
+#                      SKIP 按 0 分计入健康度/通过率分母并单列，跳过会拉低评分。
 #      force_public 除了豁免"公开端点被 401"的判定，也是写端点匿名 2xx 的
 #                      唯一合法豁免；不写就 FAIL。
 #
@@ -66,7 +66,69 @@ schemas:
     status: 200
     type: object
     fields:
-      capabilities: object
+      capabilities:
+        type: object
+        # P1-9: 嵌套 + 类型 + 非空。`m.room_versions` 是客户端决定能否进房间的
+        # 关键字段；把它写成裸 object 等于没校验，字段改名/清空都发现不了。
+        fields:
+          m.room_versions:
+            type: object
+            fields:
+              default: string
+              available: object
+            non_empty: ["default", "available"]
+
+  # P1-9: 同步 / 消息 / 公开目录的响应结构。此前只有"状态码 200"一条判定，
+  # 字段缺失、改名、类型退化（数组变字符串）都不会报错。
+  "GET /_matrix/client/v3/sync":
+    force_auth: true
+    status: 200
+    type: object
+    fields:
+      next_batch: string
+      rooms:
+        type: object
+        fields:
+          join: object
+          invite: object
+          leave: object
+          knock: object
+      presence:
+        type: object
+        fields:
+          events: array
+      account_data:
+        type: object
+        fields:
+          events: array
+      to_device:
+        type: object
+        fields:
+          events: array
+      device_lists:
+        type: object
+        fields:
+          changed: array
+          left: array
+      device_one_time_keys_count: object
+    non_empty: ["next_batch"]
+
+  # `/rooms/{room_id}/messages`：占位符房间在探测里必然 4xx（403/404），
+  # 所以**不写 status**——规则只描述成功响应形状，由 validate_schema 在非 2xx
+  # 时跳过，避免把"正常的越权拒绝"误判成结构不符。
+  "GET /_matrix/client/v3/rooms/{room_id}/messages":
+    type: object
+    fields:
+      chunk: array
+      start: string
+      end: string
+
+  "GET /_matrix/client/v3/publicRooms":
+    status: 200
+    type: object
+    fields:
+      chunk: array
+      total_room_count_estimate: number
 
   "GET /_matrix/client/v3/login":
     status: 200

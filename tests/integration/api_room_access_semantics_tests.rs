@@ -424,3 +424,280 @@ async fn room_alias_delete_only_removes_the_named_alias() {
     assert_eq!(status, StatusCode::OK, "跨房间删除不应生效: {body}");
     assert_eq!(body["room_id"], other_room_id.as_str());
 }
+
+/// 邀请一个用户并让其真正加入（`invite` → `join` 两步，不依赖公开房）。
+async fn invite_and_join(app: &axum::Router, host: &Actor, guest: &Actor, room_id: &str) {
+    let (status, body) = send(
+        app,
+        "POST",
+        &format!("{CLIENT}/rooms/{room_id}/invite"),
+        Some(&host.token),
+        Some(json!({ "user_id": guest.user_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "invite 失败: {body}");
+
+    let (status, body) =
+        send(app, "POST", &format!("{CLIENT}/rooms/{room_id}/join"), Some(&guest.token), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "join 失败: {body}");
+}
+
+/// P1-6：`/joined_members` 是「成员可见性」端点 —— 只有加入者能看到，
+/// 被邀请但未加入的人**不算**成员；未知房间先判 404 而不是先判 403。
+#[tokio::test]
+async fn room_access_semantics_joined_members_visibility() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let bob = register(&app).await;
+    let stranger = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "joined-members").await;
+
+    // 仅邀请（不加入）。
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{CLIENT}/rooms/{room_id}/invite"),
+        Some(&alice.token),
+        Some(json!({ "user_id": bob.user_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "invite 失败: {body}");
+
+    // 加入者：200，且只有自己（被邀请者还没 join）。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/joined_members"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "成员读 /joined_members 失败: {body}");
+    assert!(body["joined"][&alice.user_id].is_object(), "joined 必须包含自己: {body}");
+    assert!(body["joined"][&bob.user_id].is_null(), "invite ≠ join，未加入者不应出现: {body}");
+
+    // 被邀请但未加入：403（不是 200，也不是 404）。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/joined_members"), Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "invitee 读 /joined_members 必须 403: {body}");
+    assert_eq!(body["errcode"].as_str(), Some("M_FORBIDDEN"), "必须是 M_FORBIDDEN: {body}");
+
+    // 完全无关的用户：同样 403。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/joined_members"), Some(&stranger.token), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "非成员读 /joined_members 必须 403: {body}");
+
+    // 未知房间：404 先于 403（不泄露"房间存在但你没权限"）。
+    let unknown = format!("!nosuchroom{}:localhost", uuid::Uuid::new_v4().simple());
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{unknown}/joined_members"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知房间必须 404: {body}");
+    assert_eq!(body["errcode"].as_str(), Some("M_NOT_FOUND"), "必须是 M_NOT_FOUND: {body}");
+
+    // join 之后才出现，并且带 display_name（首段 localpart 兜底）。
+    let (status, body) =
+        send(&app, "POST", &format!("{CLIENT}/rooms/{room_id}/join"), Some(&bob.token), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "join 失败: {body}");
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/joined_members"), Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::OK, "加入后读 /joined_members 失败: {body}");
+    assert!(body["joined"][&alice.user_id].is_object(), "joined 必须包含创建者: {body}");
+    assert!(body["joined"][&bob.user_id].is_object(), "joined 必须包含刚加入的自己: {body}");
+}
+
+/// P1-6：`/members` 的 MSC4502 分页与过滤。
+///
+/// 三条容易退化的语义：
+/// 1. 不给 `membership` 时列出**所有** membership（invite 也在内），不能被静默默认成 `join`；
+/// 2. `limit` 截断后必须给出可续页的 `next_batch`，且用该游标续页不重复、不丢人；
+/// 3. `next_batch` 是 state_key（用户 ID）游标，不是事件 ID —— 传事件 ID 只会得到空页。
+#[tokio::test]
+async fn room_access_semantics_members_pagination_and_filters() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let bob = register(&app).await;
+    let carol = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "members-pagination").await;
+
+    invite_and_join(&app, &alice, &bob, &room_id).await;
+    // carol 只被邀请，不加入。
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{CLIENT}/rooms/{room_id}/invite"),
+        Some(&alice.token),
+        Some(json!({ "user_id": carol.user_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "invite carol 失败: {body}");
+
+    // 1. 无过滤：三条 membership 全在。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/members"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "读 /members 失败: {body}");
+    let chunk = body["chunk"].as_array().expect("/members 必须返回 chunk 数组");
+    let state_keys: Vec<&str> = chunk.iter().filter_map(|m| m["state_key"].as_str()).collect();
+    assert!(state_keys.contains(&alice.user_id.as_str()), "chunk 缺创建者: {body}");
+    assert!(state_keys.contains(&bob.user_id.as_str()), "chunk 缺加入者: {body}");
+    assert!(state_keys.contains(&carol.user_id.as_str()), "无 membership 过滤时必须包含 invitee: {body}");
+    for member in chunk {
+        assert_eq!(member["type"], "m.room.member", "chunk 元素必须是 membership 事件: {member}");
+        assert_eq!(member["room_id"], room_id.as_str(), "chunk 元素必须带 room_id: {member}");
+    }
+
+    // 2. membership=join 过滤掉 invitee。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/members?membership=join"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "membership=join 失败: {body}");
+    let chunk = body["chunk"].as_array().expect("chunk 数组");
+    let state_keys: Vec<&str> = chunk.iter().filter_map(|m| m["state_key"].as_str()).collect();
+    assert!(!state_keys.contains(&carol.user_id.as_str()), "membership=join 不应包含 invitee: {body}");
+    for member in chunk {
+        assert_eq!(member["content"]["membership"], "join", "成员内容必须是 join: {member}");
+    }
+
+    // 3. 分页：limit=1 给出 next_batch，续页不重复。
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/members?limit=1&dir=f"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "分页首页失败: {body}");
+    let first_page = body["chunk"].as_array().expect("chunk 数组");
+    assert_eq!(first_page.len(), 1, "limit=1 必须只返回 1 条: {body}");
+    let first_key = first_page[0]["state_key"].as_str().expect("state_key").to_string();
+    let next_batch = body["next_batch"].as_str().expect("还有下一页时必须给 next_batch").to_string();
+
+    let (status, body) = send(
+        &app,
+        "GET",
+        &format!("{CLIENT}/rooms/{room_id}/members?limit=100&dir=f&at={}", urlencoding::encode(&next_batch)),
+        Some(&alice.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "续页失败: {body}");
+    let rest = body["chunk"].as_array().expect("chunk 数组");
+    assert!(
+        rest.iter().all(|m| m["state_key"].as_str() != Some(first_key.as_str())),
+        "续页不能重复首页的人（游标是 state_key，不是 offset）: {body}"
+    );
+    let total = first_page.len() + rest.len();
+    assert_eq!(total, 3, "两页合计必须覆盖 3 个 membership: {body}");
+}
+
+/// P1-6：`/upgrade` 必须真的换版本、并把旧房间标成 tombstone。
+///
+/// 本仓 `DEFAULT_ROOM_VERSION = "12"` 且 v1–v11 不可创建，因此这里同时钉两件事：
+/// * 升级到**不可创建**的版本必须是 4xx（不能把创建失败冒泡成 500）；
+/// * 升级到当前版本后新房间的 `room_version` 就是请求值，旧房间留下指向新房间的 tombstone。
+///
+/// 读版本的端点是本仓私有扩展：客户端稳定面没有 `GET /rooms/{id}/version`
+/// （`ROUTE_CONTRACT.md` / `derived_route_table_always.inc.rs` 里它只注册在
+/// `/_matrix/vendor/v1` 与 `/_synapse/admin/v1`），响应用 `room_version` 字段。
+#[tokio::test]
+async fn room_access_semantics_upgrade_bumps_version_and_tombstones_old_room() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "upgrade-semantics").await;
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/version"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "读房间版本失败: {body}");
+    let before_version = body["room_version"].as_str().expect("必须返回 room_version").to_string();
+
+    // 不可创建的版本：必须是客户端错误。
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{CLIENT}/rooms/{room_id}/upgrade"),
+        Some(&alice.token),
+        Some(json!({ "new_version": "10" })),
+    )
+    .await;
+    assert!(status.is_client_error(), "升级到不可创建的版本必须是 4xx（不能 5xx），实得 {status}: {body}");
+
+    // 可创建的版本：升级成功。
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{CLIENT}/rooms/{room_id}/upgrade"),
+        Some(&alice.token),
+        Some(json!({ "new_version": before_version })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "升级失败: {body}");
+    let replacement = body["replacement_room"].as_str().expect("必须返回 replacement_room").to_string();
+    assert_ne!(replacement, room_id, "replacement_room 必须是新房间");
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{replacement}/version"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "读新房间版本失败: {body}");
+    assert_eq!(body["room_version"].as_str(), Some(before_version.as_str()), "新房间必须使用请求的版本: {body}");
+
+    let (status, body) =
+        send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/state/m.room.tombstone/"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "旧房间必须留下 tombstone: {body}");
+    assert_eq!(body["replacement_room"].as_str(), Some(replacement.as_str()), "tombstone 必须指向新房间: {body}");
+
+    let (status, body) =
+        send(&app, "GET", &format!("{VENDOR}/rooms/{room_id}/version"), Some(&alice.token), None).await;
+    assert_eq!(status, StatusCode::OK, "旧房间仍可读版本: {body}");
+    assert_eq!(body["room_version"].as_str(), Some(before_version.as_str()), "旧房间版本不应被改写: {body}");
+}
+
+/// P1-6：`forget` 之后房间必须从 `/sync` 里彻底消失，且不再可读。
+///
+/// `leave` 只是离开，`forget` 才是"从我的客户端抹掉"。注意 `rooms.leave`
+/// **默认不返回**（Matrix `RoomFilter.include_leave` 默认 `false`，本仓
+/// `sync_service/filter.rs:105` 同一默认），所以这里用内联 filter 显式打开，
+/// 否则无论 forget 与否都看不到 leave 段，用例会空转。
+#[tokio::test]
+async fn room_access_semantics_forget_removes_room_from_sync() {
+    let Some((app, _pool, _cache)) = super::setup_fresh_test_app_with_pool().await else {
+        return;
+    };
+    let alice = register(&app).await;
+    let bob = register(&app).await;
+    let room_id = create_private_room(&app, &alice, "forget-semantics").await;
+    invite_and_join(&app, &alice, &bob, &room_id).await;
+
+    const LEAVE_SYNC: &str = "/_matrix/client/v3/sync?timeout=0";
+    let leave_sync_uri = format!("{LEAVE_SYNC}&filter={}", urlencoding::encode(r#"{"room":{"include_leave":true}}"#));
+
+    // 离开之后仍在 sync 的 leave 里（需要显式 include_leave）。
+    let (status, body) =
+        send(&app, "POST", &format!("{CLIENT}/rooms/{room_id}/leave"), Some(&bob.token), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "leave 失败: {body}");
+
+    let (status, body) = send(&app, "GET", &format!("{CLIENT}/sync?timeout=0"), Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::OK, "sync 失败: {body}");
+    assert!(
+        body["rooms"]["leave"][&room_id].is_null(),
+        "默认 filter 不返回 leave 房间（include_leave 默认 false）: {body}"
+    );
+
+    let (status, body) = send(&app, "GET", &leave_sync_uri, Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::OK, "带 include_leave 的 sync 失败: {body}");
+    assert!(
+        body["rooms"]["leave"][&room_id].is_object(),
+        "include_leave=true 时 leave 之后房间必须出现在 rooms.leave: {body}"
+    );
+
+    // forget：默认勾选 include_leaves。
+    let (status, body) =
+        send(&app, "POST", &format!("{CLIENT}/rooms/{room_id}/forget"), Some(&bob.token), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "forget 失败: {body}");
+    assert_eq!(body["is_forgotten"].as_bool(), Some(true), "forget 必须回 is_forgotten=true: {body}");
+
+    // forget 之后连 include_leave 的 sync 都不再给这个房间。
+    let (status, body) = send(&app, "GET", &leave_sync_uri, Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::OK, "forget 后 sync 失败: {body}");
+    for section in ["join", "leave", "invite", "knock"] {
+        assert!(body["rooms"][section][&room_id].is_null(), "forget 之后房间不得再出现在 rooms.{section}: {body}");
+    }
+
+    // 忘掉之后连状态都读不了（不再是成员，且房间不再属于他）。
+    let (status, body) = send(&app, "GET", &format!("{CLIENT}/rooms/{room_id}/state"), Some(&bob.token), None).await;
+    assert!(
+        status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+        "forget 后读房间状态必须被拒，实得 {status}: {body}"
+    );
+}

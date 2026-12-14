@@ -1420,12 +1420,13 @@ jobs:
           RUST_LOG: info
         run: cargo nextest run --test integration --all-features --locked --test-threads 4 --no-fail-fast
 
-      # ── W8 / TEST-06：3 个整文件门控的 integration 文件要有一条**显式 feature** 的车道 ──
+      # ── W8 / TEST-06：4 个整文件门控的 integration 文件要有一条**显式 feature** 的车道 ──
       # `e2ee_audit_service_tests.rs` / `space_children_service_tests.rs` 是
-      # `#![cfg(feature = "test-utils")]`，`api_widget_tests.rs` 是 `#![cfg(feature = "widgets")]`。
+      # `#![cfg(feature = "test-utils")]`，`api_widget_tests.rs` 是 `#![cfg(feature = "widgets")]`，
+      # `api_saml_routes_tests.rs` 是 `#![cfg(feature = "saml-sso")]`。
       # 上面那条全量车道用 `--all-features`（门控必开），能跑它们，但"仅靠 --all-features 命中"
       # 无法区分「文件真的被编译了」与「门控名写错了所以整文件消失」—— 卡片判据明确不允许用
-      # `--all-features` 掩盖这一面。这里用**显式 feature 列表**（不是 --all-features）单独跑这 3 个
+      # `--all-features` 掩盖这一面。这里用**显式 feature 列表**（不是 --all-features）单独跑这 4 个
       # 文件，并用 `require_tests_ran.sh` 把"命中 0 个用例"变成退出码。
       # 登记处：`scripts/ci/feature_gated_test_matrix`；守卫：`check_test_feature_gates.py`。
       - name: Run whole-file feature-gated integration tests (TEST-06)
@@ -1437,7 +1438,7 @@ jobs:
           REDIS_URL: redis://localhost:6379
           RUST_BACKTRACE: 1
           RUST_LOG: info
-        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --features test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,widgets --locked --test-threads 4 -E 'test(e2ee_audit_service_tests) | test(space_children_service_tests) | test(api_widget_tests)'
+        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --features test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,widgets,saml-sso --locked --test-threads 4 -E 'test(e2ee_audit_service_tests) | test(space_children_service_tests) | test(api_widget_tests) | test(api_saml_routes_tests)'
 
       # ── 性能门禁：唯一一条「相对判据」的用例（2026-10-25）──────────────────
       # 其余 perf 用例全是 `#[ignore]` + 只打印（按墙钟断言在 CI 上会假失败），等于没有性能门禁。

@@ -144,14 +144,19 @@ impl AdminMediaService {
     pub async fn quarantine_media(&self, server_name: &str, media_id: &str, changed_by: &str) -> Result<i64, ApiError> {
         let now_ts = current_timestamp_millis();
 
-        // Record the quarantine change in the stream
+        // 先落状态再记审计：`set_media_quarantine_status` 的 bool 就是"这条媒体存在吗"。
+        // 旧顺序会先写一条审计行，再对不存在的媒体 UPDATE 0 行并返回 200 —— 管理端
+        // 得到一个"隔离成功"的假阳性，还留下指向不存在媒体的审计记录。
+        let existed =
+            self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "quarantined").await?;
+        if !existed {
+            return Err(ApiError::not_found(format!("Media {media_id} not found on {server_name}")));
+        }
+
         let stream_id = self
             .quarantine_change_storage
             .record_media_quarantine_change(media_id, server_name, "quarantine", changed_by, now_ts)
             .await?;
-
-        // Update the actual quarantine status on the media record
-        self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "quarantined").await?;
 
         Ok(stream_id)
     }
@@ -169,14 +174,16 @@ impl AdminMediaService {
     ) -> Result<i64, ApiError> {
         let now_ts = current_timestamp_millis();
 
-        // Record the unquarantine change in the stream
+        // 同 `quarantine_media`：先落状态，`false` 表示媒体不存在（404），不留假审计行。
+        let existed = self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "").await?;
+        if !existed {
+            return Err(ApiError::not_found(format!("Media {media_id} not found on {server_name}")));
+        }
+
         let stream_id = self
             .quarantine_change_storage
             .record_media_quarantine_change(media_id, server_name, "unquarantine", changed_by, now_ts)
             .await?;
-
-        // Update the actual quarantine status on the media record
-        self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "").await?;
 
         Ok(stream_id)
     }
@@ -268,12 +275,18 @@ impl AdminMediaService {
     #[instrument(skip(self), fields(media_id))]
     pub async fn protect_media(&self, server_name: &str, media_id: &str, changed_by: &str) -> Result<i64, ApiError> {
         let now_ts = current_timestamp_millis();
+
+        // 同 `quarantine_media`：不存在的媒体必须 404，而不是 200 + 孤儿审计行。
+        let existed =
+            self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "protected").await?;
+        if !existed {
+            return Err(ApiError::not_found(format!("Media {media_id} not found on {server_name}")));
+        }
+
         let stream_id = self
             .quarantine_change_storage
             .record_media_quarantine_change(media_id, server_name, "protect", changed_by, now_ts)
             .await?;
-
-        self.quarantine_change_storage.set_media_quarantine_status(media_id, server_name, "protected").await?;
 
         Ok(stream_id)
     }

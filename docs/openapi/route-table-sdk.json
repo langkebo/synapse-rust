@@ -1712,7 +1712,7 @@
       "auth": null
     },
     {
-      "method": "GET",
+      "method": "POST",
       "path": "/_matrix/client/v3/logout/saml",
       "registered_by": "saml",
       "path_params": [],

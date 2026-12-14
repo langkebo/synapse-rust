@@ -428,8 +428,11 @@ fi
 # 不允许"没跑也算绿"。有服务器时重采同一批路由，`status` 或归一化响应结构漂移即红。
 # 故障形态：改了某条公开路由的响应却没同步重采 ⇒ 存档变成"看起来权威的过期事实"。
 # 不用 run：`run` 会吞掉成功时的 stdout，SKIP 理由就看不见了。
+# 必须带 `--anonymous`：快照是按匿名口径采集的（见 probe_responses.py 顶部说明）；
+# 不带时本机一旦能登录到测试账号，鉴权端点会从 401 变 200/404，门禁就会因为
+# "有凭据"而随机变红——同一份存档出现两种口径。
 step "API 响应快照新鲜度（P4-5）"
-if python3 scripts/api_test/probe_responses.py --check >/tmp/preflight_probe.log 2>&1; then
+if python3 scripts/api_test/probe_responses.py --check --anonymous >/tmp/preflight_probe.log 2>&1; then
     tail -2 /tmp/preflight_probe.log
 else
     echo "FAIL probe_responses.py --check"

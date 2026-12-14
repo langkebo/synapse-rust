@@ -454,7 +454,10 @@ pub fn create_saml_router(state: AppState) -> axum::Router<AppState> {
     use axum::routing::*;
 
     let public_routes = axum::Router::new()
-        .route("/_matrix/client/v3/logout/saml", get(saml_logout))
+        // SLO 的**发起**必须走 POST：它会生成并登记一个 IdP LogoutRequest，
+        // 挂在 GET 上等于允许第三方页面用 `<img src>` / 顶层导航触发登出
+        // （登出 CSRF）。浏览器跳转只发生在 IdP 一侧，SP 侧回调保持 GET。
+        .route("/_matrix/client/v3/logout/saml", post(saml_logout))
         .route("/_matrix/client/v3/logout/saml/callback", get(saml_logout_callback))
         .route("/_matrix/client/v3/login/sso/redirect/saml", get(saml_login_redirect))
         .route("/_matrix/client/v3/login/sso/redirect/saml", post(saml_login))

@@ -439,4 +439,21 @@ impl ServiceContainer {
         let config = crate::test_config::build_test_config();
         Self::new(&pool, cache, config, None).await.expect("test service container")
     }
+
+    /// 测试构造器：允许在**接线前**替换整份 `Config`。
+    ///
+    /// `new_test_with_pool_and_cache` 固定用 `build_test_config()`，而部分子系统在接线阶段
+    /// 就把配置 clone 进服务（如 `SamlService::new(Arc::new(config.saml.clone()))`），
+    /// 构造完成后再改 `core.config` 对它们无效（`content_scanner` 之所以能那样改，是因为它
+    /// 每次请求都读容器配置）。要开关这类子系统只能走本入口。
+    #[cfg(any(test, feature = "test-utils"))]
+    // reason: 测试构造器：夹具配置本不该失败，失败即测试 bug（生产路径 `new` 返回 `Result`）
+    #[allow(clippy::expect_used)]
+    pub async fn new_test_with_pool_and_cache_and_config(
+        pool: Arc<sqlx::PgPool>,
+        cache: Arc<CacheManager>,
+        config: Config,
+    ) -> Self {
+        Self::new(&pool, cache, config, None).await.expect("test service container")
+    }
 }

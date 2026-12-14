@@ -356,12 +356,17 @@ pub async fn check_rate_limit(
 }
 
 /// See [`block_user`].
+///
+/// `report_rate_limits.user_id` 上有指向 `users(user_id)` 的外键，直接 INSERT
+/// 不存在的用户会以 500 `M_UNKNOWN` 收场（`block` 500 / `unblock` 204 的口径
+/// 还不一致）。这里先判存在，统一成 404 `M_NOT_FOUND`。
 pub async fn block_user(
     State(ctx): State<AdminContext>,
     _auth_user: AdminUser,
     MatrixPath(user_id): MatrixPath<UserId>,
     MatrixJson(body): MatrixJson<BlockUserBody>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_user_exists(&ctx, &user_id).await?;
     ctx.event_report_service.block_user_reports(&user_id, body.blocked_until, &body.reason).await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -373,9 +378,19 @@ pub async fn unblock_user(
     _auth_user: AdminUser,
     MatrixPath(user_id): MatrixPath<UserId>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_user_exists(&ctx, &user_id).await?;
     ctx.event_report_service.unblock_user_reports(&user_id).await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 404 for an admin target that does not exist, instead of leaking a DB error as 500.
+async fn ensure_user_exists(ctx: &AdminContext, user_id: &str) -> Result<(), ApiError> {
+    if ctx.user_service.get_user(user_id).await?.is_none() {
+        return Err(ApiError::not_found(format!("User {user_id} not found")));
+    }
+
+    Ok(())
 }
 
 /// See [`count_by_status`].

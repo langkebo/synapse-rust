@@ -1059,3 +1059,270 @@ async fn test_admin_kick_emits_membership_event() {
         events.last().expect("kick event").1
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P1-4：purge_room / forward_extremities / make_admin 的**状态回读**
+//
+// 这三条都曾被"只断言 200"漏过：purge_room 对不存在的房间也返回 `success: true`、
+// forward_extremities 的形状与上游不一致、make_admin 整份覆盖 power_levels
+// 把房间创建者和其它管理员静默降级。每一条都必须用 GET 回读验证副作用。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// `POST /_synapse/admin/v1/purge_room`：缺 `room_id` → 400，未知房间 → 404（而不是
+/// "删了个寂寞还报 success"），已存在房间 → 200 且**回读** `GET /rooms/{id}` 变 404。
+#[tokio::test]
+async fn test_admin_purge_room_is_404_for_unknown_and_actually_deletes() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let (admin_token, _admin_id) = super::get_admin_token(&app).await;
+    // `purge_room` 属于超管专属权限（普通 admin 403，见 `ensure_super_admin_for_privilege_change`）。
+    let (super_admin, _super_admin_id) = super::get_admin_token_with_role(&app, "super_admin").await;
+    let (creator_token, _creator_id) = admin_room_register_user(&app, "purge_room_owner").await;
+    let room_id = admin_room_create_room(&app, &creator_token, "purge-me").await;
+
+    // 非超管：403（不能被"普通 admin 也能清库"混过去）。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        "/_synapse/admin/v1/purge_room",
+        &admin_token,
+        Some(json!({ "room_id": room_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "普通 admin 不得 purge 房间：{body}");
+    assert_eq!(body["errcode"], json!("M_FORBIDDEN"), "{body}");
+
+    // 缺 room_id：必须在查库之前就 400。
+    let (status, body) =
+        admin_room_call(&app, "POST", "/_synapse/admin/v1/purge_room", &super_admin, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 room_id 必须 400：{body}");
+    assert_eq!(body["errcode"], json!("M_BAD_JSON"), "缺字段必须带 errcode：{body}");
+    assert!(body["error"].as_str().is_some_and(|error| !error.is_empty()), "error 不能为空：{body}");
+
+    // 未知房间：404 + M_NOT_FOUND（旧实现直接 success:true）。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        "/_synapse/admin/v1/purge_room",
+        &super_admin,
+        Some(json!({ "room_id": "!doesnotexist:matrix.test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知房间必须 404：{body}");
+    assert_eq!(body["errcode"], json!("M_NOT_FOUND"), "未知房间必须 M_NOT_FOUND：{body}");
+    assert!(body["error"].as_str().is_some_and(|error| !error.is_empty()), "error 不能为空：{body}");
+
+    // 已存在房间：200 并真的删掉。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        "/_synapse/admin/v1/purge_room",
+        &super_admin,
+        Some(json!({ "room_id": room_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "purge_room 必须 200：{body}");
+    assert_eq!(body["success"], json!(true), "{body}");
+    assert!(body["purge_id"].as_str().is_some_and(|id| !id.is_empty()), "必须返回 purge_id：{body}");
+
+    let (status, body) = admin_room_call(
+        &app,
+        "GET",
+        &format!("/_synapse/admin/v1/rooms/{}", admin_room_encode_segment(&room_id)),
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "purge 之后房间详情必须 404（状态回读）：{body}");
+}
+
+/// `GET /_synapse/admin/v1/rooms/{room_id}/forward_extremities`：
+/// 未知房间 404；真实房间必须返回**数值**（不是 `null`、不是字符串），且 `room_id` 回显一致。
+///
+/// ⚠️ 形状与上游有差异：上游返回 `{count, results: [...]}`，这里返回
+/// `{room_id, forward_extremities: <int>}`（见 API 报告 P1-4 结论）。测试按现网契约钉住
+/// "类型必须是整数"，避免它退化成 `null` 而前端 `toLocaleString` 崩掉。
+#[tokio::test]
+async fn test_admin_forward_extremities_is_a_number_and_room_scoped() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let (admin_token, _admin_id) = super::get_admin_token(&app).await;
+    let (creator_token, _creator_id) = admin_room_register_user(&app, "extremities_owner").await;
+    let room_id = admin_room_create_room(&app, &creator_token, "extremities").await;
+
+    let (status, body) = admin_room_call(
+        &app,
+        "GET",
+        &format!("/_synapse/admin/v1/rooms/{}/forward_extremities", admin_room_encode_segment(&room_id)),
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "forward_extremities 必须 200：{body}");
+    assert_eq!(body["room_id"].as_str(), Some(room_id.as_str()), "room_id 必须回显：{body}");
+    let count = body["forward_extremities"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("forward_extremities 必须是数值（null/字符串会让前端崩）：{body}"));
+    assert!(count >= 0, "向前端点数不能为负：{body}");
+
+    // 未知房间必须是 404，而不是 200 + 0（"0 个极点"和"房间不存在"是两件事）。
+    let (status, body) = admin_room_call(
+        &app,
+        "GET",
+        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.test/forward_extremities",
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知房间必须 404：{body}");
+    assert_eq!(body["errcode"], json!("M_NOT_FOUND"), "{body}");
+}
+
+/// `POST /_synapse/admin/v1/rooms/{room_id}/make_admin`：
+///
+/// * 非超管 403（提权操作的白名单只放超管）；
+/// * 未知房间 404、未知用户 404；
+/// * 成功后被提升者的 `m.room.power_levels.users[user]` 必须**回读**为 100；
+/// * **并且** `users` 里其它既有授权（这里是 50）与 `state_default` 等阈值不能被抹掉
+///   （旧实现整份覆盖 payload：一次"授予管理员"把其它所有人降级）。
+#[tokio::test]
+async fn test_admin_make_admin_promotes_without_demoting_existing_admins() {
+    let Some(app) = super::setup_fresh_test_app().await else {
+        return;
+    };
+    let (super_admin, _super_admin_id) = super::get_admin_token_with_role(&app, "super_admin").await;
+    let (plain_admin, _plain_admin_id) = super::get_admin_token(&app).await;
+    let (creator_token, _creator_id) = admin_room_register_user(&app, "make_admin_owner").await;
+    let (target_token, target_id) = admin_room_register_user(&app, "make_admin_target").await;
+    // 第三个用户：作为"既有的一次较低授权"，用来证明 make_admin 是**合并**而不是覆盖。
+    let (_other_token, other_id) = admin_room_register_user(&app, "make_admin_other").await;
+    let room_id = admin_room_create_room(&app, &creator_token, "make-admin").await;
+    let encoded_room = admin_room_encode_segment(&room_id);
+
+    // 目标用户先加入，才能读房间状态。
+    // 注意：`POST /_synapse/admin/v1/join/{room_id}` 的文档写的是 "force join"，
+    // 但对 `private_chat` 房间会返回 403 `You are not invited to this room`
+    // —— 管理员并不能绕过邀请规则（见 API 报告 P1-4 结论）。这里走正常的
+    // invite → join，避免把该语义疑问混进本用例的断言。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{encoded_room}/invite"),
+        &creator_token,
+        Some(json!({ "user_id": target_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "邀请失败：{body}");
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{encoded_room}/join"),
+        &target_token,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "加入失败：{body}");
+
+    // 提升前的基线：`createRoom` 写下的 power_levels `users` 是**空对象**
+    // （创建者的权限靠房间创建者身份隐式获得，且 MSC4289 rule 10.4 明确禁止
+    // `power_levels.users` 里出现创建者 —— 写了会 403）。所以这里由创建者显式写一份
+    // `users`，把"合并 vs 覆盖"变成可观测断言：其它用户 50（既有较低授权）、目标用户 50。
+    let state_uri = format!("/_matrix/client/v3/rooms/{encoded_room}/state/m.room.power_levels/");
+    let explicit_baseline = json!({
+        "users": { &other_id: 50, &target_id: 50 },
+        "users_default": 0,
+        "events_default": 0,
+        "state_default": 50,
+        "ban": 50,
+        "kick": 50,
+        "redact": 50,
+        "invite": 0
+    });
+    let (status, body) =
+        admin_room_call(&app, "PUT", &state_uri, &creator_token, Some(explicit_baseline.clone())).await;
+    assert_eq!(status, StatusCode::OK, "写入基线 power_levels 失败：{body}");
+
+    let (status, before) = admin_room_call(&app, "GET", &state_uri, &creator_token, None).await;
+    assert_eq!(status, StatusCode::OK, "提升前必须能读 power_levels：{before}");
+    assert_eq!(before["users"][&target_id], json!(50), "目标用户基线必须是 50：{before}");
+    assert_eq!(before["users"][&other_id], json!(50), "其它用户基线必须是 50：{before}");
+    let state_default_before = before["state_default"].as_i64().unwrap_or(50);
+
+    // 写路径：普通 admin 403。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_synapse/admin/v1/rooms/{encoded_room}/make_admin"),
+        &plain_admin,
+        Some(json!({ "user_id": target_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "非超管不得提权：{body}");
+    assert_eq!(body["errcode"], json!("M_FORBIDDEN"), "{body}");
+
+    // 未知房间 / 未知用户：404。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.test/make_admin",
+        &super_admin,
+        Some(json!({ "user_id": target_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知房间必须 404：{body}");
+
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_synapse/admin/v1/rooms/{encoded_room}/make_admin"),
+        &super_admin,
+        Some(json!({ "user_id": "@ghost:matrix.test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知用户必须 404：{body}");
+
+    // 成功路径。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_synapse/admin/v1/rooms/{encoded_room}/make_admin"),
+        &super_admin,
+        Some(json!({ "user_id": target_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "make_admin 必须 200：{body}");
+
+    // 状态回读：目标用户必须是 100。
+    let (status, after) = admin_room_call(&app, "GET", &state_uri, &creator_token, None).await;
+    assert_eq!(status, StatusCode::OK, "提升后必须能读 power_levels：{after}");
+    assert_eq!(after["users"][&target_id], json!(100), "目标用户必须被提升到 100：{after}");
+
+    // 关键回归保护：既有授权与阈值不能被覆盖掉。
+    assert_eq!(
+        after["users"][&other_id],
+        json!(50),
+        "既有用户的 50 不能被抹掉（旧实现整份覆盖 users，等于静默降级）：{after}"
+    );
+    assert_eq!(
+        after["state_default"].as_i64().unwrap_or(50),
+        state_default_before,
+        "state_default 阈值必须保持原值，不能被重置：before={before} after={after}"
+    );
+
+    // 幂等：再调一次不应改变任何东西。
+    let (status, body) = admin_room_call(
+        &app,
+        "POST",
+        &format!("/_synapse/admin/v1/rooms/{encoded_room}/make_admin"),
+        &super_admin,
+        Some(json!({ "user_id": target_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "重复 make_admin 必须 200：{body}");
+    let (status, again) = admin_room_call(&app, "GET", &state_uri, &creator_token, None).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["users"][&other_id], json!(50), "重复调用不得降级其它用户：{again}");
+    assert_eq!(again["users"][&target_id], json!(100), "重复调用不得改变目标用户：{again}");
+}

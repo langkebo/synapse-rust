@@ -375,10 +375,16 @@ impl SamlConfig {
     }
 
     /// Returns the sp acs url.
+    ///
+    /// ACS 是 IdP 回投 `SAMLResponse` 的端点，必须指向真正的消费方
+    /// `/_matrix/client/v3/login/saml/callback`（`saml.rs` 的 `saml_callback_post`）。
+    /// 旧默认值指向 `login/sso/redirect/saml` —— 那是**发起**登录的跳转端点，
+    /// 拿它当 ACS 会让 SP 元数据与 `validate_response_destination` 同时指向错误地址，
+    /// 真实 IdP 的断言 Destination 校验必然失败。
     pub fn get_sp_acs_url(&self, server_name: &str) -> String {
         self.sp_acs_url
             .clone()
-            .unwrap_or_else(|| format!("https://{server_name}/_matrix/client/v3/login/sso/redirect/saml"))
+            .unwrap_or_else(|| format!("https://{server_name}/_matrix/client/v3/login/saml/callback"))
     }
 
     /// Returns the sp sls url.
@@ -492,7 +498,7 @@ mod tests {
         let config = SamlConfig::default();
         assert_eq!(
             config.get_sp_acs_url("matrix.example.com"),
-            "https://matrix.example.com/_matrix/client/v3/login/sso/redirect/saml"
+            "https://matrix.example.com/_matrix/client/v3/login/saml/callback"
         );
     }
 

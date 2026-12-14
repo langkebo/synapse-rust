@@ -1092,14 +1092,17 @@ def execute_probe(
         res.duration_ms = (time.monotonic() - t0) * 1000
         res.http_status = resp.status_code
         res.content_type = resp.headers.get("Content-Type", "")
-        raw = resp.content[: max_bytes * 2].decode("utf-8", errors="replace")
-        res.body = raw[:max_bytes]
+        # JSON 必须从**完整响应体**解析：只留 max_bytes 给报告存储，若拿截断后的
+        # 文本去 json.loads，任何超过上限的响应（/sync 实测 >8KB）都会被判成
+        # 「200 但 body 不是合法 JSON」，让结构校验变成永不通过的门禁。
+        full = resp.content.decode("utf-8", errors="replace")
+        res.body = full[:max_bytes]
         # 尝试解析 JSON
         ct = res.content_type.lower()
-        stripped = raw.lstrip()
+        stripped = full.lstrip()
         if "json" in ct or stripped.startswith(("{", "[")):
             try:
-                res.parsed_json = json.loads(raw)
+                res.parsed_json = json.loads(full)
             except json.JSONDecodeError:
                 res.parsed_json = None
                 res.checks.append("响应非合法 JSON")
@@ -1156,6 +1159,11 @@ def validate_schema(result: ProbeResult, rule: dict, method: str, path: str) -> 
             f"状态码不符合预期：实际 {result.http_status}，期望 {exp_status}"
         )
         return
+    # 没写 `status` 的规则只描述**成功响应**的结构（例如占位符房间必然 403 的
+    # `/rooms/{roomId}/messages`）：4xx/5xx 交给 classify_verdict 判定，
+    # 不能拿成功体结构去要求错误体，否则规则会把正常的越权拒绝误判成 FAIL。
+    if exp_status is None and not _status_is_success(result.http_status):
+        return
     # 纯文本匹配
     if "expect_body_text" in rule:
         if result.body.strip() != rule["expect_body_text"]:
@@ -1174,27 +1182,59 @@ def validate_schema(result: ProbeResult, rule: dict, method: str, path: str) -> 
             f"顶层 JSON 类型不符：实际 {_json_type_name(result.parsed_json)}，期望 {exp_type}"
         )
         return
-    # 字段存在 + 类型
-    fields = rule.get("fields") or {}
-    for fname, ftype in fields.items():
-        if isinstance(result.parsed_json, dict) and fname in result.parsed_json:
-            actual = _json_type_name(result.parsed_json[fname])
-            if actual != ftype:
-                result.issues.append(
-                    f"字段 {fname!r} 类型不符：实际 {actual}，期望 {ftype}"
-                )
-        elif isinstance(result.parsed_json, dict):
-            result.issues.append(f"缺少字段 {fname!r}（期望 {ftype}）")
-        else:
-            result.issues.append(f"顶层不是对象，无法校验字段 {fname!r}")
+    # 字段存在 + 类型（P1-9：支持嵌套对象，fields 的值可以是字符串类型名，
+    # 也可以是 {type, fields, non_empty} 的子规则）
+    _validate_fields(result.parsed_json, rule.get("fields") or {}, "", result)
     # 非空约束
-    for fname in rule.get("non_empty") or []:
-        if (
-            isinstance(result.parsed_json, dict)
-            and isinstance(result.parsed_json.get(fname), (list, dict, str))
-            and len(result.parsed_json[fname]) == 0
-        ):
-            result.issues.append(f"字段 {fname!r} 不允许为空")
+    _validate_non_empty(result.parsed_json, rule.get("non_empty") or [], "", result)
+
+
+def _validate_fields(
+    data: object, fields: dict, prefix: str, result: ProbeResult
+) -> None:
+    for fname, spec in fields.items():
+        path = f"{prefix}{fname}"
+        if not isinstance(data, dict):
+            result.issues.append(f"顶层不是对象，无法校验字段 {path!r}")
+            continue
+        if fname not in data:
+            result.issues.append(f"缺少字段 {path!r}（期望 {_spec_type(spec)}）")
+            continue
+        actual = _json_type_name(data[fname])
+        expected = _spec_type(spec)
+        # JSON 没有独立的 integer 类型：`number` 规则必须同时接受整数
+        # （`total_room_count_estimate` 实测是 integer，写 number 才是规范意图）。
+        type_ok = actual == expected or {actual, expected} == {"integer", "number"}
+        if not type_ok:
+            result.issues.append(
+                f"字段 {path!r} 类型不符：实际 {actual}，期望 {expected}"
+            )
+            continue
+        if isinstance(spec, dict):
+            _validate_fields(data[fname], spec.get("fields") or {}, f"{path}.", result)
+            _validate_non_empty(
+                data[fname], spec.get("non_empty") or [], f"{path}.", result
+            )
+
+
+def _validate_non_empty(
+    data: object, names: list[str], prefix: str, result: ProbeResult
+) -> None:
+    if not isinstance(data, dict):
+        return
+    for fname in names:
+        value = data.get(fname)
+        if isinstance(value, (list, dict, str)) and len(value) == 0:
+            result.issues.append(f"字段 {prefix}{fname!r} 不允许为空")
+
+
+def _spec_type(spec: object) -> str | None:
+    if isinstance(spec, str):
+        return spec
+    if isinstance(spec, dict):
+        value = spec.get("type")
+        return value if isinstance(value, str) else None
+    return None
 
 
 def apply_override_checks(
@@ -1481,7 +1521,13 @@ def build_report(
     started_at: str,
     duration_total: float,
 ) -> dict:
-    counted = [c for c in cases if c.verdict != VERDICT_SKIP]
+    # P0-5（2026-12-14）：分母统一含 SKIP。
+    #
+    # 此前 SKIP 被从分母里剔除，于是「跳过」不会拉低通过率与健康度 —— 跳过越多，
+    # 分数越好看，而 SKIP 恰恰是「这条路由没被验证」的信号。现在 SKIP 按 0 分计入
+    # 分母，并在报告里单列；报告头、模块表、历史趋势都使用同一分母，避免两份
+    # 百分比对不上。
+    counted = cases
     by_v = {
         VERDICT_PASS: sum(1 for c in cases if c.verdict == VERDICT_PASS),
         VERDICT_WARN: sum(1 for c in cases if c.verdict == VERDICT_WARN),
@@ -1562,14 +1608,22 @@ def build_report(
         else None
     )
     # 跨账号越权矩阵：PASS 的语义是「越权被 403 M_FORBIDDEN 拒绝」
-    cross_probes = [p for c in cases for p in c.probes if p.spec.label == "cross-account"]
+    cross_probes = [
+        p for c in cases for p in c.probes if p.spec.label == "cross-account"
+    ]
     cross_blocked = [p for p in cross_probes if p.verdict == VERDICT_PASS]
 
     # ---- 分层结果 ----
     # 按**探测**而非路由统计：同一条路由可能同时有 L0 匿名与 L2 认证探测，
     # 只有探测级口径才能说清「这一层的质量如何」。
     by_tier: dict[str, dict[str, int]] = {
-        t: {"total": 0, VERDICT_PASS: 0, VERDICT_WARN: 0, VERDICT_FAIL: 0, VERDICT_SKIP: 0}
+        t: {
+            "total": 0,
+            VERDICT_PASS: 0,
+            VERDICT_WARN: 0,
+            VERDICT_FAIL: 0,
+            VERDICT_SKIP: 0,
+        }
         for t in TIER_ALL
     }
     for c in cases:
@@ -1909,7 +1963,8 @@ def attach_trend(report: dict, prev: dict | None) -> dict:
         if not new:
             continue
         old_total = sum(
-            old.get(k, 0) for k in (VERDICT_PASS, VERDICT_WARN, VERDICT_FAIL, VERDICT_SKIP)
+            old.get(k, 0)
+            for k in (VERDICT_PASS, VERDICT_WARN, VERDICT_FAIL, VERDICT_SKIP)
         )
         new_total = (
             new[VERDICT_PASS]
@@ -2094,7 +2149,7 @@ def render_markdown(report: dict) -> str:
         f"| ⚠️ 警告 | {s['warned']} |",
         f"| ❌ 失败 | {s['failed']} |",
         f"| ⏭️ 跳过 | {s['skipped']} |",
-        f"| 通过率 | {s['pass_rate']}% |",
+        f"| 通过率 | {s['pass_rate']}%（分母含 SKIP） |",
         f"| **健康度评分** | **{s['health_score']} / 100（{s['grade']}）** |",
         f"| 请求总数 | {s['probe_requests']} 次 |",
         f"| 平均响应 | {s['duration']['avg_ms']}ms  |  最大 {s['duration']['max_ms']}ms |",
@@ -2105,6 +2160,16 @@ def render_markdown(report: dict) -> str:
     ]
     # 分层结果：让读者先看到「这次只跑了哪几层」，再读评分
     lines += _render_tier_markdown(report)
+    # P0-5：SKIP 不再是"不计入分母"的中性结果，而是显式的"未验证"信号。
+    if s["skipped"]:
+        lines += [
+            (
+                "> ⚠️ **本次有路由被跳过（SKIP）**："
+                f"{s['skipped']} / {s['total']} 条未执行（见报告末尾 SKIP 列表）。"
+                "SKIP 按 0 分计入通过率与健康度分母，因此「跳过」会拉低评分而不是掩盖评分。"
+            ),
+            "",
+        ]
     # 认证覆盖率不是满分时的显式警告：此时"通过率/健康度"只反映匿名探测，
     # 不能据此判断接口功能正确性。把这句话直接写进报告，避免读者误读评分。
     if s.get("auth_coverage") is not None and s["auth_coverage"] < 100.0:
@@ -2431,6 +2496,226 @@ def escape_html(s: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 判定口径自检（离线，不依赖网络与服务器）
+# ---------------------------------------------------------------------------
+def _run_self_test() -> int:
+    """断言"让缺陷暴露"的元规则本身没有退化，并证明 SKIP 规则真实生效。
+
+    P0-1/2/3/5 改的都是判定口径：它们一旦退化，报告会重新变成"恒绿的假门禁"，
+    而任何接口用例都无法发现——因为接口没有坏，是尺子坏了。因此这里用最小
+    fixture 直接测尺子，`--self-test` 可离线运行（CI 不需要起服务）。
+    """
+    import tempfile
+
+    global DEFAULT_EXPECTATIONS
+
+    results: list[tuple[str, bool, str]] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        results.append((name, bool(ok), detail))
+
+    def probe(
+        label: str,
+        method: str,
+        status: int,
+        body: dict | None = None,
+        is_write: bool | None = None,
+    ):
+        spec = ProbeSpec(
+            label=label,
+            method=method,
+            url="/_matrix/client/v3/self-test",
+            is_write=(method in WRITE_METHODS) if is_write is None else is_write,
+        )
+        return ProbeResult(spec=spec, http_status=status, parsed_json=body or {})
+
+    # P0-1：匿名写方法返回 2xx 必须判 FAIL（而不是"学习成公开端点"）
+    check(
+        "P0-1 匿名 POST 2xx → FAIL",
+        classify_verdict(probe("anonymous", "POST", 200), {}, {}) == VERDICT_FAIL,
+    )
+    # 匿名写方法被 401/403 拒绝才是正确结果
+    check(
+        "P0-1 匿名 POST 401 → PASS",
+        classify_verdict(probe("anonymous", "POST", 401), {}, {}) == VERDICT_PASS,
+    )
+
+    # P0-2：405 一律 FAIL（说明方法没注册）；裸 404 只 WARN（占位资源可缺失）
+    check(
+        "P0-2 405 → FAIL",
+        classify_verdict(probe("authed", "DELETE", 405), {}, {}) == VERDICT_FAIL,
+    )
+    check(
+        "P0-2 裸 404 → WARN",
+        classify_verdict(probe("authed", "GET", 404), {}, {}) == VERDICT_WARN,
+    )
+
+    # P0-3/P1-7：越权探测语义与主探测相反——2xx 才是失败
+    check(
+        "P0-3 跨账号 2xx → FAIL",
+        classify_verdict(probe("cross-account", "GET", 200), {}, {}) == VERDICT_FAIL,
+    )
+    check(
+        "P0-3 跨账号 403 → PASS",
+        classify_verdict(
+            probe(
+                "cross-account",
+                "GET",
+                403,
+                {"errcode": "M_FORBIDDEN", "error": "forbidden"},
+            ),
+            {},
+            {},
+        )
+        == VERDICT_PASS,
+    )
+
+    # P1-9：嵌套 schema 校验必须真的下钻；类型退化（array→string）要报错，
+    # 而 JSON 没有 integer，`number` 规则必须接受整数。
+    _nested = ProbeResult(
+        spec=ProbeSpec(
+            label="authed", method="GET", url="/_matrix/client/v3/self-test"
+        ),
+        http_status=200,
+        parsed_json={"outer": {"chunk": "not-an-array", "count": 3}},
+    )
+    validate_schema(
+        _nested,
+        {
+            "status": 200,
+            "type": "object",
+            "fields": {
+                "outer": {
+                    "type": "object",
+                    "fields": {"chunk": "array", "count": "number"},
+                    "non_empty": ["chunk"],
+                }
+            },
+        },
+        "GET",
+        "/_matrix/client/v3/self-test",
+    )
+    check(
+        "P1-9 嵌套字段类型退化 → 报错",
+        any("chunk" in i and "类型不符" in i for i in _nested.issues),
+        "; ".join(_nested.issues),
+    )
+    check(
+        "P1-9 number 规则接受 integer",
+        not any("count" in i for i in _nested.issues),
+        "; ".join(_nested.issues),
+    )
+    # 没写 status 的成功体规则：4xx 时跳过结构校验（占位符房间的 messages 场景）
+    _err = ProbeResult(
+        spec=ProbeSpec(
+            label="authed", method="GET", url="/_matrix/client/v3/self-test"
+        ),
+        http_status=403,
+        parsed_json={"errcode": "M_FORBIDDEN", "error": "forbidden"},
+    )
+    validate_schema(_err, {"fields": {"chunk": "array"}}, "GET", "/x")
+    check(
+        "P1-9 无 status 规则在 4xx 时跳过结构校验",
+        not _err.issues,
+        "; ".join(_err.issues),
+    )
+
+    # P0-5：SKIP 必须真实生效，且计入分母
+    old_expect = DEFAULT_EXPECTATIONS
+    tmp = tempfile.NamedTemporaryFile(
+        "w", suffix=".yaml", delete=False, encoding="utf-8"
+    )
+    try:
+        tmp.write(
+            "version: 1\n"
+            "overrides:\n"
+            '  "GET /_matrix/client/v3/self-test/skip":\n'
+            '    skip: "自检：显式 skip 规则"\n'
+        )
+        tmp.close()
+        DEFAULT_EXPECTATIONS = Path(tmp.name)  # type: ignore[assignment]
+        cases, skipped = build_plan(
+            [
+                {
+                    "method": "GET",
+                    "path": "/_matrix/client/v3/self-test/skip",
+                    "registered_by": "self-test",
+                }
+            ],
+            {"allow_write": False, "tiers": set(TIER_ALL), "path_params": {}},
+        )
+        check(
+            "P0-5 显式 skip 规则生效且保留在 cases 中",
+            len(cases) == 1
+            and cases[0].verdict == VERDICT_SKIP
+            and len(skipped) == 1
+            and "显式 skip 规则" in skipped[0],
+            f"cases={len(cases)} skipped={skipped}",
+        )
+        # 占位符无法实例化时也必须以 SKIP 进入统计，而不是凭空消失
+        cases2, skipped2 = build_plan(
+            [
+                {
+                    "method": "GET",
+                    "path": "/_matrix/client/v3/user/{user_id}/account_data/{type}",
+                    "registered_by": "self-test",
+                }
+            ],
+            {
+                "allow_write": False,
+                "tiers": set(TIER_ALL),
+                "path_params": {"user_id": "bad user", "type": "t"},
+            },
+        )
+        check(
+            "P0-5 实例化失败 → SKIP 且写明原因",
+            len(cases2) == 1
+            and cases2[0].verdict == VERDICT_SKIP
+            and "路径无法实例化" in (skipped2[0] if skipped2 else ""),
+            f"cases={len(cases2)} skipped={skipped2}",
+        )
+    finally:
+        DEFAULT_EXPECTATIONS = old_expect  # type: ignore[assignment]
+        Path(tmp.name).unlink(missing_ok=True)
+
+    # P0-5：健康度/通过率分母含 SKIP —— 2 PASS + 1 SKIP ⇒ 66.7%，不是 100%
+    pass_case = CaseResult(method="GET", path="/a", registered_by="self-test")
+    p = probe("anonymous", "GET", 200)
+    p.verdict = VERDICT_PASS
+    pass_case.probes.append(p)
+    pass_case2 = CaseResult(method="GET", path="/b", registered_by="self-test")
+    p2 = probe("anonymous", "GET", 200)
+    p2.verdict = VERDICT_PASS
+    pass_case2.probes.append(p2)
+    skip_case = CaseResult(method="GET", path="/c", registered_by="self-test")
+    ps = ProbeSpec(label="skipped", method="GET", url="", tier="-")
+    rs = ProbeResult(spec=ps)
+    rs.verdict = VERDICT_SKIP
+    skip_case.probes.append(rs)
+    report = build_report(
+        [pass_case, pass_case2, skip_case],
+        {"tiers": set(TIER_ALL), "allow_write": False},
+        {},
+        ["GET /c — 自检"],
+        "2026-01-01T00:00:00Z",
+        0.1,
+    )
+    s = report["summary"]
+    check(
+        "P0-5 SKIP 计入分母（2 PASS + 1 SKIP → 66.7%）",
+        s["pass_rate"] == 66.7 and s["health_score"] == 66.7 and s["skipped"] == 1,
+        f"pass_rate={s['pass_rate']} health={s['health_score']} skipped={s['skipped']}",
+    )
+
+    failed = [n for n, ok, _ in results if not ok]
+    for name, ok, detail in results:
+        mark = "✅" if ok else "❌"
+        print(f"{mark} {name}" + (f"  [{detail}]" if detail and not ok else ""))
+    print(f"\n判定口径自检：{len(results) - len(failed)}/{len(results)} 通过")
+    return 0 if not failed else 1
+
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -2489,6 +2774,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--html-out", help="HTML 报告输出路径")
     p.add_argument("--quiet", action="store_true", help="减少日志输出")
     p.add_argument(
+        "--self-test",
+        action="store_true",
+        help="只运行判定口径自检（离线，校验 P0-1/2/3/5 元规则与 SKIP 语义），不发请求",
+    )
+    p.add_argument(
         "--allow-anonymous-only",
         action="store_true",
         help=(
@@ -2501,6 +2791,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     cli = parse_args(argv if argv is not None else sys.argv[1:])
+    if getattr(cli, "self_test", False):
+        return _run_self_test()
     cfg = load_config(cli)
     # 运行级数据隔离：每次运行一个短 nonce，给有状态的占位参数打后缀，
     # 避免并发/重跑复用同一批资源名（详见 _apply_run_isolation）。
@@ -2584,7 +2876,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg["_cross_token"] = cross_token
     cfg["_cross_user_id"] = cross_user_id
     if cross_token and cross_user_id:
-        print(f"[auth] 越权矩阵就绪：user_b 的 token 访问 user_a（{cross_user_id}）的私有资源")
+        print(
+            f"[auth] 越权矩阵就绪：user_b 的 token 访问 user_a（{cross_user_id}）的私有资源"
+        )
     else:
         print(f"[auth] 越权矩阵未启用（{cross_err}），跳过 cross-account 探测")
 
@@ -2669,17 +2963,20 @@ def main(argv: list[str] | None = None) -> int:
                 apply_override_checks(res, override, probe.spec.method, case.path)
             # 判定：显式规则（expect_* / schema status）失败即 FAIL；
             # 否则走自动学习（含 force_auth / force_public 语义）
-            has_explicit = bool(
-                (
-                    override
-                    and (
-                        "expect_status" in override
-                        or "expect_body_text" in override
-                        or "expect_json_field" in override
+            has_explicit = (
+                bool(
+                    (
+                        override
+                        and (
+                            "expect_status" in override
+                            or "expect_body_text" in override
+                            or "expect_json_field" in override
+                        )
                     )
+                    or (rule and "status" in rule)
                 )
-                or (rule and "status" in rule)
-            ) and not is_cross
+                and not is_cross
+            )
             if has_explicit:
                 res.verdict = VERDICT_PASS if not res.issues else VERDICT_FAIL
             else:
@@ -2730,7 +3027,10 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(cases, cfg, ledger_meta, skipped, started_at, duration_total)
     attach_trend(report, prev_run)
     if cli.no_history:
-        report["trend"] = {"available": False, "reason": "已通过 --no-history 关闭历史对比"}
+        report["trend"] = {
+            "available": False,
+            "reason": "已通过 --no-history 关闭历史对比",
+        }
 
     json_out = (
         Path(cli.json_out) if cli.json_out else report_dir / "api_test_report.json"

@@ -202,7 +202,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `DELETE` `/_synapse/admin/v1/saml/mapping/{name_id}`
 - `GET` `/_matrix/client/v3/login/saml/callback`
 - `GET` `/_matrix/client/v3/login/sso/redirect/saml`
-- `GET` `/_matrix/client/v3/logout/saml`
 - `GET` `/_matrix/client/v3/logout/saml/callback`
 - `GET` `/_matrix/client/v3/saml/metadata`
 - `GET` `/_matrix/client/v3/saml/sp_metadata`
@@ -212,6 +211,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_matrix/client/v3/login/saml/bind`
 - `POST` `/_matrix/client/v3/login/saml/callback`
 - `POST` `/_matrix/client/v3/login/sso/redirect/saml`
+- `POST` `/_matrix/client/v3/logout/saml`
 - `POST` `/_synapse/admin/v1/saml/logout`
 - `POST` `/_synapse/admin/v1/saml/metadata/refresh`
 - `PUT` `/_synapse/admin/v1/saml/config`

@@ -21,3 +21,4 @@ tests/unit/server_notification_service_tests.rs|server-notifications|unit|*
 tests/integration/e2ee_audit_service_tests.rs|test-utils|integration|e2ee_audit_service_tests
 tests/integration/space_children_service_tests.rs|test-utils|integration|space_children_service_tests
 tests/integration/api_widget_tests.rs|widgets|integration|api_widget_tests
+tests/integration/api_saml_routes_tests.rs|saml-sso|integration|api_saml_routes_tests

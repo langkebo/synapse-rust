@@ -1058,7 +1058,7 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     #[cfg(feature = "saml-sso")]
     {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/logout/saml", "saml");
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout/saml", "saml");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     #[cfg(feature = "saml-sso")]

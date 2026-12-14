@@ -318,27 +318,122 @@ impl RoomStateService {
     }
 
     /// See [`grant_room_admin`].
+    ///
+    /// 与上游 `make_room_admin` 一致：**合并**进房间当前的 `m.room.power_levels`，
+    /// 而不是整份覆盖。旧实现每次写一份全新 payload（只剩目标用户 100），后果是
+    /// 房间创建者与其它管理员被静默降级、`state_default`/`ban`/`kick`/`redact`
+    /// 等阈值被重置 —— 一次"授予管理员"实际剥夺了其它所有人的管理权。
     pub async fn grant_room_admin(&self, room_id: &str, user_id: &str) -> ApiResult<()> {
+        let current = self
+            .event_reader
+            .get_state_events_by_type(room_id, "m.room.power_levels")
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read current power levels", e))?
+            .into_iter()
+            .next()
+            .map(|event| event.content);
+
+        let mut power_levels = match current {
+            Some(content) if content.is_object() => content,
+            // 房间还没有 power_levels（极少见）：给一份上游默认值兜底。
+            _ => json!({
+                "users": {},
+                "users_default": 0,
+                "events_default": 0,
+                "state_default": 50,
+                "ban": 50,
+                "kick": 50,
+                "redact": 50,
+                "invite": 0,
+            }),
+        };
+
+        // `users` 缺失/类型不对时补成对象，否则下面的下标赋值会 panic。
+        if !power_levels["users"].is_object() {
+            power_levels["users"] = json!({});
+        }
+        // 已经高于 100 的等级不降级（幂等：重复调用不改变既有值和阈值）。
+        let already = power_levels["users"][user_id].as_i64().unwrap_or(0);
+        if already < 100 {
+            power_levels["users"][user_id] = json!(100);
+        }
+
         let event_id = synapse_common::generate_event_id(&self.server_name);
+        // 与上游一致：以服务端"支持用户"名义下发这次权限变更。
         let sender = format!("@admin:{}", self.server_name);
         let now = current_timestamp_millis();
-        let power_levels = json!({
-            "users": {
-                user_id: 100
-            },
-            "users_default": 0,
-            "events_default": 0,
-            "state_default": 50,
-            "ban": 50,
-            "kick": 50,
-            "redact": 50,
-            "invite": 0
-        });
+
+        // 必须按**正常状态写**落库：带上 `prev_events` / `depth` / `auth_events`。
+        // 旧实现用 `upsert_power_levels_event`（一条 `INSERT ... NULL` 图列的裸写），
+        // 结果是这条事件在 DAG 里没有父也没有子 —— 它既是新的 forward extremity
+        // （污染 extremities），又不在任何一条从 extremity 回溯出来的状态里，
+        // 于是"提权返回 200，但房间当前状态永远是旧内容"。
+        let room_version = self
+            .room_storage
+            .get_room_version_only(room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read room version", e))?
+            .unwrap_or_else(|| "10".to_string());
+        let state_events = self
+            .event_reader
+            .get_state_events(room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read room state", e))?;
+        let auth_state = super::auth_events::AuthStateSnapshot::from_state_events(&state_events);
+        let auth_events = super::auth_events::select_auth_events(
+            &room_version,
+            &auth_state,
+            "m.room.power_levels",
+            Some(""),
+            &sender,
+            &power_levels,
+        );
+        let prev_events = self
+            .event_reader
+            .get_forward_extremities_in_room(room_id, 10)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to read forward extremities", e))?;
+        let depth = self
+            .event_reader
+            .calculate_event_depth(room_id, &prev_events)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to calculate event depth", e))?;
 
         self.event_writer
-            .upsert_power_levels_event(&event_id, room_id, user_id, power_levels, now, &sender)
+            .create_event_with_graph(
+                synapse_storage::CreateEventParams {
+                    event_id: event_id.clone(),
+                    room_id: room_id.to_string(),
+                    user_id: sender.clone(),
+                    event_type: "m.room.power_levels".to_string(),
+                    content: power_levels,
+                    state_key: Some(String::new()),
+                    origin_server_ts: now,
+                    redacts: None,
+                },
+                &prev_events,
+                &auth_events,
+                depth,
+                None,
+            )
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to grant room admin", e))
+            .map_err(|e| ApiError::internal_with_cause("Failed to grant room admin", e))?;
+
+        // 与 `MessagingService` 的状态写接缝对齐：这条路径不经过它，所以要自己维护
+        // 房间的 resolved-state 记录，否则当前状态读（优先取最新的 `state_groups`）
+        // 看到的仍是旧内容。
+        let state_groups = synapse_storage::state_groups::StateGroupStorage::new(self.event_writer.pool());
+        let resolution_cache = crate::room::state_record::ResolutionCache::default();
+        let record = crate::room::state_record::StateRecord {
+            event_reader: self.event_reader.as_ref(),
+            room_storage: self.room_storage.as_ref(),
+            state_groups: &state_groups,
+            resolution_cache: &resolution_cache,
+        };
+        record
+            .after_state_event(room_id, &event_id, "m.room.power_levels", "")
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to record the room's new power levels", e))
     }
 
     /// See [`purge_history_before`].

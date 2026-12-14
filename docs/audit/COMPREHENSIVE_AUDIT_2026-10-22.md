@@ -51,21 +51,21 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1732** / **572297** | `python3 scripts/ci/check_doc_metrics.py --print` |
-| 测试文件 | **419**（`.rs` **331**；unit **139** / integration **181** / e2e **3** / perf **5**） | 同上 |
+| `.rs` 文件 / 行数 | **1736** / **575296** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| 测试文件 | **423**（`.rs` **335**；unit **139** / integration **185** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1000** / **1002** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
-| clippy allow | **173 处 / 1385 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
+| clippy allow | **174 处 / 1385 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5678）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默忽略 | 全仓 **1571 行命中 / 417 个文件有命中 / 1732 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
+| 生产静默忽略 | 全仓 **1576 行命中 / 419 个文件有命中 / 1736 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
 | 鉴权覆盖 | **1000** 路由：**837** 带提取器 / **163** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **5.09%**（基线 5.09；clones 2148，21938 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
-> 与上一版对比：测试文件 408 → **419**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
+> 与上一版对比：测试文件 408 → **423**、活路由 993 → **1000**、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。
 
 ---
@@ -343,7 +343,7 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 ```
 check_gate_reachability.py            73 个 check_* 全部可达，豁免 0
-check_clippy_allow_ratchet.py         173 处 / 0 无理由（基线 0）
+check_clippy_allow_ratchet.py         174 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
 check_file_size_ratchet.py            1382 文件 / 139 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       13 组（= 基线）
@@ -475,12 +475,12 @@ e2e_honesty_tests (7)                 OK
 ### CODE-11（已关闭）：`#[allow]` 无理由存量 **0 处**（`（0 文件）`），基线 0/0
 
 > 守卫 `doc_credibility_guard_tests::clippy_allow_counts_in_the_audit_match_the_ratchet_baseline`
-> 要求本节记录**基线现算值**：`0 处` / `（0 文件）`。棘轮 `--print` 的总站点数（当前 173 site）
+> 要求本节记录**基线现算值**：`0 处` / `（0 文件）`。棘轮 `--print` 的总站点数（当前 174 site）
 > 不在这条判据里 —— 基线只记无理由项，总数从基线文件算不出来。
 
 | 编号 | 描述 | 处置 |
 |---|---|---|
-| **CODE-11** | **存量 0 处**（`（0 文件）`），基线 0/0 | `--print` 当前 173 site / 0 unjustified；历史登记 157 处无 `// reason:`（94 文件），2026-10-26 W12 已全部补齐。总数随代码增长，不参与本判据 |
+| **CODE-11** | **存量 0 处**（`（0 文件）`），基线 0/0 | `--print` 当前 174 site / 0 unjustified；历史登记 157 处无 `// reason:`（94 文件），2026-10-26 W12 已全部补齐。总数随代码增长，不参与本判据 |
 | MAINT-01 | `synapse-common` 的 4 个测试基建模块（`test_database_guard` / `test_isolation` / `test_schema_guard` / `test_schema_orphans`）无条件编译，随每个生产二进制进入依赖图 | **已修（本提交）**：4 个模块改为 `#[cfg(any(test, feature = "test-utils"))]`。**为什么只能在测试侧打开**：依赖方的 `#[cfg(test)]` 对被依赖 crate 不可见，所以 `synapse-storage` / `synapse-e2ee` / `synapse-federation` / `synapse-services` / `synapse-web` 的**库内测试代码**看不到被关掉的模块 —— 只有把 `synapse-common/test-utils` 写进各自的 `[dev-dependencies]` 才成立；而 dev-dependency 的 feature 不并入非测试构建（resolver v2），生产依赖图因此保持干净。`synapse-test-utils` 是测试基建 crate 本身，走普通 `[dependencies]`。**判据**：`doc_credibility_guard_tests::test_infrastructure_is_feature_gated_and_never_ships_in_production` 四段断言（每个 `pub mod test_*;` 的紧邻上一行必须恰为 gate / 6 份消费者 manifest 的 `[dev-dependencies]` 必须含 `test-utils` 且 `[dependencies]` 必须不含 / `synapse-test-utils` 必须含 / 根 manifest 的 `synapse-test-utils` 必须 `optional` 且 `test-utils` feature 必须 `dep:synapse-test-utils`）；`cargo check --workspace --lib`（生产形态）与 `cargo check --workspace --all-targets --features test-utils`（规范测试形态）均 0 退出。**变异**：删掉 `test_isolation` 前的 gate ⇒ 红；去掉 `synapse-storage` dev 段的 `features = ["test-utils"]` ⇒ 红（两条均实测，还原后全绿） |
 | **NEW-20** | `check_file_size_ratchet.py` **在 HEAD 上就是红的**：67 个已入册文件涨过各自 ceiling，另有 2 个新增 >600 行文件未入册（`media/tests.rs` 646、`url_preview.rs` 607） | **已关闭（W13，2026-10-27）。处理方式由人拍板为「整表 `--update` 一次性批准」**：不逐条回溯、不拆文件，67 条增长与 2 个新增文件**全部入册**，基线 220 → **222** 条。**归因备查**（说明这次批准不是盲批）：以 `6fa889a45`（2026-10-20 上一次全表重设）为钉版，用 `git log 6fa889a45..HEAD --numstat -- <file>` 对 67 条**逐文件**回溯，合计 **+4201 行**，全部落在 **33 个已提交批次**里、**零条无人认领**；贡献最大的六批是 `157a911d0` 池化隔离 +868、`1ced60cd5` RustCrypto 升级 +357、`3cf5c006a` PERF-06/13/14 +346、`5f4a35d5e` 跨进程 schema 复用 +323、`1c8e706a6` B-19~B-21 +316、`575a2d5b8` push rules 排序锚点 +314；同期另有 **19 个文件缩小 261 行**。② **两个新增文件入册，不拆**：`synapse-services/src/url_preview.rs` **607**、`synapse-services/src/media/tests.rs` **646** 各自成为 grandfathered 条目（自此合法，且**只许降**）。③ **重设只改数字**：67 条上调 + 2 条新增、19 条**下调**（−261），不是单向放宽；门禁输出 `825 files scanned, 222 over 600 (baseline 222)` / `OK` / `exit 0`。**判据（两条变异实测，还原后均绿）**：① 给 `synapse-services/src/admin_user_service.rs` 追加 1 行 ⇒ `FAIL: 1 grandfathered file(s) grew past their ceiling: … 965 -> 966`；② 新建 601 行的 `synapse-services/src/tmp_new_offender.rs` ⇒ `FAIL: 1 file(s) exceed 600 lines and are not grandfathered` ⇒ 闸门对"下一条新增长"仍然有效。**代价写在这里**：基线里 67 条新 ceiling 等于"承认这 6 天的增长"，2 个新增文件 607 / 646 自此合法；`--update` 只做这一次，之后仍只许降。此前试过的「归因 + 拆分」版本（`848a736ed`）已按拍板撤回。**未做的事**：ARCH-04（`events` 分区）仍等真实数据量，CODE-10（当时 826 处静默忽略）仍是登记项且不设配额 |
 | B12 | dry-run 直接完成 redaction job，关闭 dry-run 后到期消息永不焚毁 | `d5546ba51`：dry-run 落 `dry_run` 状态、认领前 `requeue_dry_run_redaction_jobs` 补排；用例 `dry_run_defers_job_without_redacting` / `disabling_dry_run_requeues_and_redacts_deferred_jobs`。详见 §0.5 |

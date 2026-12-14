@@ -228,7 +228,7 @@ interface LoginRequest {
 | `POST` | `/_matrix/client/v3/login/sso/redirect/saml` | `200 {"redirect_url": "<IdP SSO URL>"}` |
 | `GET` | `/_matrix/client/v3/login/saml/callback?SAMLResponse=&RelayState=` | `200`，见下方 `SamlAuthResult` |
 | `POST` | `/_matrix/client/v3/login/saml/callback` | 同上（请求体 JSON） |
-| `GET` | `/_matrix/client/v3/logout/saml` | 有活动会话 → `{"redirect_url": "..."}`；否则 `{"message": "No active SAML session found"}` |
+| `POST` | `/_matrix/client/v3/logout/saml` | 有活动会话 → `{"redirect_url": "..."}`；否则 `{"message": "No active SAML session found"}` |
 | `GET` | `/_matrix/client/v3/logout/saml/callback?SAMLResponse=` | `{"message": "Logout successful"}` |
 | `GET` | `/_matrix/client/v3/saml/metadata` | IdP 元数据（JSON）：`{entity_id, sso_url, slo_url, certificate}` |
 | `GET` | `/_matrix/client/v3/saml/sp_metadata` | SP 元数据（`application/xml; charset=utf-8`，交给 IdP 登记） |
@@ -265,8 +265,10 @@ interface SamlCallback {
 - `refresh_token` 可能为 `null`（生成失败时仅记日志，access token 仍有效）。
 - 缺 `SAMLResponse` → **400 `M_BAD_JSON`**（`Missing SAML response`）。
 
-> `GET /logout/saml` 需要认证（`Authorization` 头）；它不是浏览器跳转端点，
+> `POST /logout/saml` 需要认证（`Authorization` 头）；它不是浏览器跳转端点，
 > 返回 JSON 里的 `redirect_url` 由前端自行跳转。真正的 SLO 回调是 `/logout/saml/callback`。
+> **必须是 POST**：该端点会生成并登记一个 IdP `LogoutRequest`，挂在 GET 上会被第三方页面
+> 用 `<img src>` / 顶层导航触发（登出 CSRF）；`GET /logout/saml` 返回 **405**。
 
 ### CAS 单点登录
 

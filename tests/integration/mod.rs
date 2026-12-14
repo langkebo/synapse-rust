@@ -4,6 +4,7 @@ mod admin_register_controls_tests;
 mod api_account_data_routes_tests;
 mod api_account_status_tests;
 mod api_admin_audit_tests;
+mod api_admin_event_report_routes_tests;
 mod api_admin_federation_tests;
 mod api_admin_rbac_wire_tests;
 mod api_admin_room_lifecycle_tests;
@@ -19,6 +20,7 @@ mod api_burn_after_read_redaction_tests;
 mod api_captcha_routes_tests;
 mod api_content_scanner_integration_tests;
 mod api_create_room_auth_tests;
+mod api_cross_account_authz_tests;
 mod api_delayed_event_schedule_tests;
 mod api_delayed_state_event_tests;
 mod api_delayed_sticky_dispatch_tests;
@@ -73,6 +75,7 @@ mod api_room_summary_routes_tests;
 mod api_room_sync_tests;
 mod api_route_ledger_tests;
 mod api_route_snapshots_tests;
+mod api_saml_routes_tests;
 mod api_search_thread_tests;
 mod api_security_headers_tests;
 mod api_security_vuln_fix_tests;
@@ -92,6 +95,7 @@ mod api_telemetry_routes_tests;
 mod api_thread_read_routes_tests;
 mod api_to_device_rate_limit_tests;
 mod api_typing_routes_tests;
+mod api_uia_flow_tests;
 mod api_verification_relay_tests;
 mod api_widget_tests;
 mod api_worker_heartbeat_stats_tests;
@@ -664,6 +668,39 @@ where
     let cache = std::sync::Arc::new(CacheManager::new(&CacheConfig::default()));
     let mut container = ServiceContainer::new_test_with_pool_and_cache(pool, cache.clone()).await;
     configure(&mut container);
+    let state = AppState::new(container, cache);
+    let app = production_app(state.clone());
+    Some((app, state))
+}
+
+/// 与 [`setup_fresh_test_app_with_config`] 相同，但闭包拿到的是**构造前的 `Config`**。
+///
+/// 少数子系统在接线阶段就把配置 clone 进服务（SAML：`SamlService::new(Arc::new(config.saml.clone()))`），
+/// 构造后再改 `container.core.config` 对它们无效。需要真正打开/关闭这类子系统的用例只能走这里。
+pub async fn setup_fresh_test_app_with_raw_config<F>(
+    configure: F,
+) -> Option<(axum::Router, synapse_web::routes::state::AppState)>
+where
+    F: FnOnce(&mut synapse_common::config::Config),
+{
+    use synapse_rust::cache::{CacheConfig, CacheManager};
+    use synapse_services::ServiceContainer;
+    use synapse_web::routes::state::AppState;
+
+    crate::common::ensure_schema_exit_hook();
+    require_test_database().await;
+    let pool = match synapse_test_utils::prepare_shared_test_pool().await {
+        Ok(pool) => pool,
+        Err(error) => panic!(
+            "integration setup failed (shared pool for the `raw_config` entry point): {error}\n\
+             This is an infrastructure failure, not a missing database — the test would \
+             otherwise pass vacuously without running a single assertion."
+        ),
+    };
+    let cache = std::sync::Arc::new(CacheManager::new(&CacheConfig::default()));
+    let mut config = synapse_services::test_config::build_test_config();
+    configure(&mut config);
+    let container = ServiceContainer::new_test_with_pool_and_cache_and_config(pool, cache.clone(), config).await;
     let state = AppState::new(container, cache);
     let app = production_app(state.clone());
     Some((app, state))

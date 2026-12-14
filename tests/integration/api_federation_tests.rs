@@ -996,3 +996,248 @@ async fn test_get_missing_events_rejects_latest_event_outside_the_room() {
     .await;
     assert_eq!(status, StatusCode::OK, "跨房 id 只在 earliest_events 时不应被拒绝：{payload}");
 }
+
+/// 发起一个**不带** `X-Matrix` 签名的联邦请求，返回 `(状态码, JSON)`。
+async fn send_unsigned_federation_request(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<&Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if body.is_some() {
+        builder = builder.header("Content-Type", "application/json");
+    }
+    let request = builder.body(Body::from(body.map(Value::to_string).unwrap_or_default())).unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// 发起一个**带** `X-Matrix` 签名的联邦请求，返回 `(状态码, JSON)`。
+async fn send_signed_federation_request(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    key_id: &str,
+    signing_key: &ed25519_dalek::SigningKey,
+    body: Option<&Value>,
+) -> (StatusCode, Value) {
+    let request = signed_federation_request(method, uri, "localhost", key_id, signing_key, body);
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// P1-5：联邦**读**端点（不是只有 `/send_transaction`）必须校验 `X-Matrix` 签名。
+///
+/// 未签名请求一律 401 `M_UNAUTHORIZED`，且不同端点/不同房间给出**同一个**错误 ——
+/// 不会因为"房间不存在"先返回 404 而泄露房间的存在性（签名校验先于业务校验）。
+#[tokio::test]
+async fn test_federation_endpoints_reject_unsigned_requests() {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [37u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+
+    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
+        return;
+    };
+
+    let (token, _user_id) = register_user(&app, "fed_unsigned").await;
+    let room_id = create_room(&app, &token, "FED-UNSIGNED room").await;
+    let event_id = send_room_message(&app, &token, &room_id, "unsigned probe").await;
+    let remote_user = "@remote:localhost".to_string();
+
+    let encoded_room = urlencoding::encode(&room_id);
+    let encoded_event = urlencoding::encode(&event_id);
+    let encoded_remote = urlencoding::encode(&remote_user);
+
+    let cases: Vec<(&str, String, Option<Value>)> = vec![
+        ("GET", format!("/_matrix/federation/v1/make_join/{encoded_room}/{encoded_remote}"), None),
+        (
+            "PUT",
+            format!("/_matrix/federation/v2/send_join/{encoded_room}/{encoded_event}"),
+            Some(json!({ "event": {} })),
+        ),
+        ("GET", format!("/_matrix/federation/v1/state_ids/{encoded_room}?event_id={encoded_event}"), None),
+        ("GET", format!("/_matrix/federation/v1/backfill/{encoded_room}?v=10&from={encoded_event}&limit=10"), None),
+        ("GET", format!("/_matrix/federation/v1/event/{encoded_event}"), None),
+    ];
+
+    for (method, uri, body) in cases {
+        let (status, payload) = send_unsigned_federation_request(&app, method, &uri, body.as_ref()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri} 未签名必须 401：{payload}");
+        assert_eq!(
+            payload["errcode"].as_str(),
+            Some("M_UNAUTHORIZED"),
+            "{method} {uri} 必须是 401 M_UNAUTHORIZED：{payload}"
+        );
+    }
+
+    // 头部形状合法但签名不正确：必须 401，不能因为"解析成功"就被当作已认证。
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/federation/v1/state_ids/{encoded_room}"))
+        .header("Authorization", "X-Matrix origin=\"localhost\",key=\"ed25519:test\",sig=\"AAAA\"")
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "伪造签名必须 401");
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+    let payload: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(payload["errcode"].as_str(), Some("M_UNAUTHORIZED"), "伪造签名必须是 M_UNAUTHORIZED：{payload}");
+
+    // 房间 ID 不存在时也必须先过签名校验（401 而非 404）。
+    let unknown_room_id = format!("!unknown{}:localhost", uuid::Uuid::new_v4().simple());
+    let unknown_room = urlencoding::encode(&unknown_room_id);
+    let (status, payload) = send_unsigned_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/state_ids/{unknown_room}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "未知房间也必须先 401（不泄露存在性）：{payload}");
+}
+
+/// P1-5：`/backfill` 的 `limit` 是远端可控输入，必须按 `1..=100` 夹取；
+/// `from` 是分页游标，缺失是 400、指向不存在的本地事件是 404（不静默回落到最新事件）。
+#[tokio::test]
+async fn test_federation_backfill_limit_boundaries_and_cursor_validation() {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [38u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
+
+    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
+        return;
+    };
+
+    let (token, _user_id) = register_user(&app, "fed_backfill").await;
+    let room_id = create_room(&app, &token, "FED-BACKFILL room").await;
+    let _first = send_room_message(&app, &token, &room_id, "backfill-1").await;
+    let _second = send_room_message(&app, &token, &room_id, "backfill-2").await;
+    let cursor = send_room_message(&app, &token, &room_id, "backfill-3").await;
+
+    let encoded_room = urlencoding::encode(&room_id);
+    let encoded_cursor = urlencoding::encode(&cursor);
+
+    // limit=0 夹到 1：不能退化成"不限量"，也不能 400。
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/backfill/{encoded_room}?v=10&from={encoded_cursor}&limit=0"),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "limit=0 必须被夹取而不是报错：{payload}");
+    let pdus = payload["pdus"].as_array().expect("backfill 必须返回 pdus 数组");
+    assert_eq!(pdus.len(), 1, "limit=0 必须夹到 1 条：{payload}");
+    assert_eq!(payload["origin"].as_str(), Some("localhost"), "响应必须回显 origin：{payload}");
+
+    // limit=1000 夹到 100。
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/backfill/{encoded_room}?v=10&from={encoded_cursor}&limit=1000"),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "limit=1000 必须被夹取：{payload}");
+    let pdus = payload["pdus"].as_array().expect("backfill 必须返回 pdus 数组");
+    assert!(pdus.len() <= 100, "limit 上限必须是 100：实际 {}", pdus.len());
+
+    // 缺 `from`（分页游标）⇒ 400；`v` 缺失 ⇒ 400。
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/backfill/{encoded_room}?v=10"),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 from 必须 400：{payload}");
+
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/backfill/{encoded_room}?from={encoded_cursor}"),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 v 必须 400：{payload}");
+
+    // 游标指向本地不存在的事件 ⇒ 404（旧实现会静默回落到最新事件）。
+    let unknown_cursor_id = format!("$missing{}:localhost", uuid::Uuid::new_v4().simple());
+    let unknown_cursor = urlencoding::encode(&unknown_cursor_id);
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!("/_matrix/federation/v1/backfill/{encoded_room}?v=10&from={unknown_cursor}&limit=10"),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "未知游标必须 404：{payload}");
+    assert_eq!(payload["errcode"].as_str(), Some("M_NOT_FOUND"), "未知游标必须是 M_NOT_FOUND：{payload}");
+}
+
+/// P1-5：`make_join` 的 happy path —— 返回的模板必须自带完整的图字段
+/// （`prev_events` / `auth_events` / `depth`），加入方才能签出与本服务器
+/// 落库行一致的 PDU；缺任何一项都会让 `send_join` 端的引用哈希校验失败。
+#[tokio::test]
+async fn test_federation_make_join_returns_a_complete_event_template() {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [39u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
+
+    let Some((app, _pool)) = setup_federation_test_app_with_pool(key_id, &signing_key_b64).await else {
+        return;
+    };
+
+    let (token, _user_id) = register_user(&app, "fed_makejoin").await;
+    let room_id = create_room(&app, &token, "FED-MAKEJOIN room").await;
+    let remote_user = "@joiner:localhost".to_string();
+
+    let (status, payload) = send_signed_federation_request(
+        &app,
+        "GET",
+        &format!(
+            "/_matrix/federation/v1/make_join/{}/{}",
+            urlencoding::encode(&room_id),
+            urlencoding::encode(&remote_user)
+        ),
+        key_id,
+        &signing_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "make_join 必须成功：{payload}");
+
+    assert!(payload["room_version"].is_string(), "必须带 room_version：{payload}");
+    let event = &payload["event"];
+    assert_eq!(event["type"], "m.room.member", "模板必须是 membership 事件：{event}");
+    assert_eq!(event["state_key"], remote_user, "state_key 必须是加入者：{event}");
+    assert_eq!(event["content"]["membership"], "join", "membership 必须是 join：{event}");
+    assert_eq!(event["room_id"], room_id, "必须带 room_id：{event}");
+    assert_eq!(event["sender"], remote_user, "sender 必须是加入者：{event}");
+    assert_eq!(event["origin"], "localhost", "origin 必须是本服务器：{event}");
+
+    let prev_events = event["prev_events"].as_array().expect("模板必须带 prev_events");
+    assert!(!prev_events.is_empty(), "prev_events 不能为空（否则是 DAG 孤儿）：{event}");
+    let auth_events = event["auth_events"].as_array().expect("模板必须带 auth_events");
+    assert!(!auth_events.is_empty(), "auth_events 不能为空：{event}");
+    let depth = event["depth"].as_i64().expect("模板必须带 depth");
+    assert!(depth >= 1, "depth 必须是正整数：{event}");
+}
