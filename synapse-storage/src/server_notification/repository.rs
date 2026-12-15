@@ -403,11 +403,10 @@ impl ServerNotificationStorage {
                 now,
             )
             .execute(&self.pool)
-            .await;
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to mark notification as read", e))?;
 
-            if let Ok(r) = result {
-                count += r.rows_affected() as i64;
-            }
+            count += result.rows_affected() as i64;
         }
 
         Ok(count)

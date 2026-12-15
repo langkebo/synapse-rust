@@ -114,7 +114,9 @@ impl super::FederationBlacklistStorage {
 
         // 0 行 = 本来就没启用：不写一条描述"从启用变为禁用"的失真审计。
         if affected == 0 {
-            tx.rollback().await.ok();
+            if let Err(e) = tx.rollback().await {
+                ::tracing::warn!(server_name = %server_name, error = %e, "Failed to roll back no-op blacklist removal");
+            }
             return Ok(());
         }
 

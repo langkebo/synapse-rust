@@ -39,7 +39,7 @@
 
 - 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
-- 当前 **全部 73 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.04% 与基线一致、
+- 当前 **全部 74 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.04% 与基线一致、
   依赖分裂 31 → **13 组**（实质改进）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
@@ -52,7 +52,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1780** / **581515** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1780** / **581583** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **424**（`.rs` **336**；unit **139** / integration **186** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1005** / **1007** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **174 处 / 1428 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -60,9 +60,9 @@
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5700）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **7**（最大 `sync_inner` 409 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
-| `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
+| `check_*` 门禁脚本 | **74 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默忽略 | 全仓 **1596 行命中 / 428 个文件有命中 / 1780 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
+| 生产静默吞错（P3-2） | 生产 **732** 站点 / **277** 个文件有命中 / **1016** 个文件参与统计；分档：DB **11** / `let _` **18** / `.ok()` **320** / `if let Ok` **115** / `unwrap_or_default()` **268**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
 | 鉴权覆盖 | **1005** 路由：**841** 带提取器 / **164** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **5.04%**（基线 5.04；clones 2174，22112 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
@@ -242,7 +242,7 @@ PY
 
 **无开放项。**
 
-- `check_gate_reachability.py`：**73 个 `check_*` 全部可达或已登记，豁免 0**
+- `check_gate_reachability.py`：**74 个 `check_*` 全部可达或已登记，豁免 0**
 - 分层无违规：`scripts/quality/check_route_layering.sh` → `PASS`
 - 依赖分裂 31 → **13 组**（`check_duplicate_deps_ratchet.py`）
 - 生产 `>2000` 行文件 **0 个**；`#[allow]` 无理由 **0 处**
@@ -356,10 +356,10 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 ---
 
-## 附录 A：本轮实测通过的门禁清单（节选 17 项；完整 73 个 `check_*` 由 `check_gate_reachability.py` 现算）
+## 附录 A：本轮实测通过的门禁清单（节选 17 项；完整 74 个 `check_*` 由 `check_gate_reachability.py` 现算）
 
 ```
-check_gate_reachability.py            73 个 check_* 全部可达，豁免 0
+check_gate_reachability.py            74 个 check_* 全部可达，豁免 0
 check_clippy_allow_ratchet.py         174 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
 check_file_size_ratchet.py            1425 文件 / 133 超 600 行（= 基线）

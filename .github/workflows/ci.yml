@@ -265,6 +265,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_sleep_ratchet.py
 
+      # P3-2：生产路径静默吞错棘轮（仅生产、按风险分档；panic 守卫防"改成 unwrap
+      # 消数字"；只许下降，不设总数下降配额）。
+      - name: Silent-error ratchet (production only, risk tiers)
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_silent_error_ratchet.py
+
       # ROOM-SEM-02：房间读取的三步前置检查（400 → 404 → 403）此前在 36 处 /
       # 7 个文件里各抄一份，顺序就是语义 —— 房间不存在必须先答 404，哪怕调用者
       # 不是成员，否则 `/rooms/!gone:server/xxx` 的 403 等于确认房间存在。

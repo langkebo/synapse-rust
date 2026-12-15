@@ -3,7 +3,7 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
 use synapse_common::error::ApiError;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use super::models::*;
 
@@ -486,7 +486,9 @@ impl SamlStorage {
         .map_err(|e| ApiError::internal_with_cause("Failed to lock SAML user mapping", e))?;
 
         if mapped_user_id != binding.user_id {
-            tx.rollback().await.ok();
+            if let Err(e) = tx.rollback().await {
+                warn!(name_id = %binding.name_id, error = %e, "SAML rollback failed");
+            }
             return Err(ApiError::saml_account_conflict("This identity is already bound to a different local account"));
         }
 
@@ -575,7 +577,6 @@ impl SamlStorage {
         .execute(&*self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to save SAML pending request", e))?;
-
         Ok(())
     }
 
@@ -596,7 +597,6 @@ impl SamlStorage {
         .fetch_optional(&*self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Failed to consume SAML pending request", e))?;
-
         Ok(row)
     }
 }

@@ -10,7 +10,11 @@
 >
 > **2026-12-08 复核**：`P2-3` 的两表分区已落地（`4f720316f`，`events` 与
 > `room_memberships` 各 16 个 HASH 分区），归档仍等量级；`P3-2` 引用的
-> `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，当前无门禁、无权威计数。
+> `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除。
+>
+> **2026-12-15 复核**：`P3-2` 已重建生产口径门禁 `check_silent_error_ratchet.py`
+> （仅 8 个生产根、按风险分档、含 `unwrap()`/`expect()`/panic 宏防作弊守卫，不设总数配额），
+> 并按 "DB 吞错优先改 `?` + 上下文" 完成首批收敛（`DB_SWALLOW` 11 处入基线）。
 >
 > **2026-12-15 复核**：`P2-3` 的 `events` 冷归档已按
 > [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)
@@ -41,7 +45,7 @@
 | **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **已关闭（2026-12-15）**：required_state 批量优化后冷缓存 1000 房 Some p95 390.10ms → **180.56ms**，与 None 差值 243.32ms → **26.67ms（62.4% → 17.3%）**，低于 25%/50ms 触发线；同批把 bench `create_service` 接上 sticky 存储并改为批量预取（`get_all_is_sticky_events_batch`），接线后冷缓存 p50 **167.10ms** / p95 **188.77ms**（无劣化）；实测与测试见 §3 P2-2、§4-C1 |
 | **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **已关闭（2026-12-15）**：分区见 `4f720316f`（两表均 `HASH` 16 分区）；`events` 冷归档按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7（默认关闭，恢复演练见 runbook §7）；F1–F4 后续项已落地、F5 度量与设计已交付（暂不迁移）；`room_memberships` 按计划 §7 不纳入冷归档（瘦身由 F4 承接） |
 | **P3-1** | P3 | 行数棘轮只报不压：`--update` 会把**新文件**直接纳入基线 | **已关闭（`92504e69f`）**：缩小即自动下压、条目消失自动删；`--update` 默认拒绝从未登记的新文件（`--allow-new` 为显式例外） |
-| **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | 未解决（登记项）；原 `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，**当前无门禁、无权威计数** |
+| **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | **门禁已重建（2026-12-15）**：`check_silent_error_ratchet.py` 仅统计 8 个生产根，按风险分档并设 `.unwrap()` / `.expect()` / panic 宏防作弊守卫（禁止总数配额）；首批 DB 吞错已改 `?` + 上下文收敛；剩余分档按批继续 |
 | **P3-3** | P3 | 覆盖率基线存在**两代数字**（608 已过时 / 683 现行） | **已关闭**：`docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` 的 608 已就地标注为"bootstrap 时代、现行 683" |
 
 ## 2. 本轮（同日）已关闭
@@ -343,14 +347,22 @@ HTTP 端点、F4 成员墓碑清理已落地，F5 交付容量度量脚本与设
 
 ### P3-2 生产路径静默吞错
 
-**证据（已失效）**：原文引用的 `scripts/ci/check_doc_metrics.py --print` 指标
-`SILENT_IGNORES_PROD_LINES=517` / `PROD_FILES=193` 已在 `1c0f703f5`
-（"移除 state_ts fallback 逃生口并收敛门禁与文档度量"）中删除，脚本内
-`grep SILENT` 零命中 —— 当前**没有**任何门禁或权威计数。
-**定性**：登记项。其中已分档的 DB 吞错应逐个改成 `?` + 上下文；**不设总数配额**
-（设配额会诱导写 `unwrap()` 来"减少计数"）。
-**待办**：若要重新纳入门禁，需先重建度量口径（当前按 `let _ =` / `unwrap_or_default()`
-粗测仍为数百行量级，但口径与旧指标不同，不能直接对比）。
+**现状（2026-12-15）**：已重建生产口径门禁 `scripts/ci/check_silent_error_ratchet.py`
+（基线 `scripts/ci/silent_error_baseline`），已接入 `scripts/quality/preflight.sh` 与 CI：
+- **仅生产**：只扫 `synapse-common/src`、`synapse-cache/src`、`synapse-storage/src`、
+  `synapse-e2ee/src`、`synapse-federation/src`、`synapse-services/src`、`synapse-web/src`、`src`
+  8 个根，路径任一段含 `test` 即排除，并跳过 `#[cfg(test)]` 项。
+- **按风险分档**：`DB_SWALLOW`（吞错行同时命中 SQL/存储/连接指示）优先；
+  其后 `let _ =`、`.ok()`、`if let Ok(`、`unwrap_or_default()`。
+- **防作弊守卫**：每行独立统计 `.unwrap()` / `.expect()` / panic 宏，
+  **不设总数配额**（总数配额会诱导改写成 `unwrap()` 来"减少计数"）。
+- **当前基线**：生产 732 站点 / 277 文件有命中 / 1016 文件参与统计；
+  `DB_SWALLOW=11`、`DISCARD_LET_UNDERSCORE=18`、`SWALLOW_OK=320`、
+  `IF_LET_OK=115`、`FALLBACK_DEFAULT=268`、`PANIC_UNWRAP=0`、`PANIC_EXPECT=46`、`PANIC_MACRO=2`。
+- **首批收敛**：13 个生产文件中的 DB 吞错与事务 rollback 改 `?` + 上下文，
+  或对可降级路径补 `tracing::warn!` / fail-closed 分支；`DB_SWALLOW` 已降入基线。
+- **后续**：按批继续收敛剩余分档（优先 `DB_SWALLOW` 与 `.ok()`），
+  每次只允许分档下降，禁止用 `--update` 追认增长。
 
 ### P3-3 覆盖率基线两代数字并存
 

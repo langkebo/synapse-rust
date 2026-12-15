@@ -56,8 +56,8 @@
 967 synapse-e2ee/src/device_keys/service.rs
 967 synapse-services/src/telemetry_service.rs
 965 synapse-services/src/admin_user_service.rs
-964 synapse-storage/src/server_notification/repository.rs
 964 synapse-web/src/routes/app_service.rs
+963 synapse-storage/src/server_notification/repository.rs
 957 synapse-services/src/refresh_token_service.rs
 954 synapse-storage/src/privacy.rs
 934 synapse-web/src/routes/context.rs

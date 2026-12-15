@@ -1,0 +1,13 @@
+# 生产路径静默吞错棘轮（见 scripts/ci/check_silent_error_ratchet.py）。
+# 仅生产口径：排除路径含 test 的测试域文件与 #[cfg(test)] 项区间。
+# 只许下降：任一分档或防作弊守卫增长即红；--update 只收紧、不追认增长。
+# 不设总数下降配额（设配额会诱导把 `?` 改写成 `unwrap()`）。
+
+DB_SWALLOW=11
+DISCARD_LET_UNDERSCORE=18
+SWALLOW_OK=320
+IF_LET_OK=115
+FALLBACK_DEFAULT=268
+PANIC_UNWRAP=0
+PANIC_EXPECT=46
+PANIC_MACRO=2

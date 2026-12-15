@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
-
 use super::SlidingSyncService;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use synapse_common::error::ApiError;
 
 /// SS-12: Extracted from 6 identical inline checks across all sliding-sync
@@ -234,8 +233,9 @@ impl SlidingSyncService {
             // SS-07: 需要 last_active_ts 计算真实的 last_active_ago，
             // 因此走 get_presence_snapshots 而非丢弃时间戳的 get_presences。
             if !snapshots.contains_key(user_id) {
-                if let Ok(own) = self.presence_storage.get_presence_snapshots(&[user_id.to_string()]).await {
-                    snapshots.extend(own);
+                match self.presence_storage.get_presence_snapshots(&[user_id.to_string()]).await {
+                    Ok(own) => snapshots.extend(own),
+                    Err(e) => tracing::warn!(error = %e, "Failed to load own presence snapshot"),
                 }
             }
             let now_ts = synapse_common::current_timestamp_millis();

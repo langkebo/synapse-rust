@@ -151,7 +151,7 @@ impl MediaQuotaStorage {
         )
         .execute(&*self.pool)
         .await
-        .ok();
+        .map_err(|e| ApiError::internal_with_cause("Failed to update server media quota usage", e))?;
 
         Ok(())
     }
@@ -163,7 +163,8 @@ impl MediaQuotaStorage {
         let max_storage = if let Some(custom) = user_quota.custom_max_storage_bytes {
             custom
         } else if let Some(config_id) = user_quota.quota_config_id {
-            self.get_config(config_id).await.ok().flatten().map_or(0, |c| c.max_storage_bytes)
+            // 配置读取失败不能退化成 0（0 = 不限容量）：那会静默放行超大上传。
+            self.get_config(config_id).await?.map_or(0, |c| c.max_storage_bytes)
         } else {
             0
         };

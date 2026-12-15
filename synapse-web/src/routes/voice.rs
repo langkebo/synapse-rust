@@ -460,8 +460,13 @@ async fn register_encrypted_voice(
 
     // Check if this voice was already registered (idempotent)
     // Note: get_voice_message_content returns Result<Value, ApiError> where NotFound
-    // means no existing record exists - we handle this via the Ok(existing) pattern
-    if let Ok(existing) = ctx.voice_service.get_voice_message_content(&req.media_id).await {
+    // means no existing record exists; 其它错误（如 DB 故障）必须向外抛，不能当成"未注册"。
+    let existing = match ctx.voice_service.get_voice_message_content(&req.media_id).await {
+        Ok(existing) => Some(existing),
+        Err(e) if e.kind == synapse_common::ApiErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(existing) = existing {
         let existing_user = existing.get("user_id").and_then(|v| v.as_str());
         if existing_user.is_some_and(|u| u == auth_user.user_id) {
             // Already registered by this user, return success

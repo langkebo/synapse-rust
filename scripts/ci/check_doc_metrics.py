@@ -248,8 +248,9 @@ TEST_PATH_RE = re.compile(
     r"(^|/)tests?/|_tests\.rs|test_isolation|test-utils|derived_route_table"
 )
 
-# 审计 §0.1「生产静默忽略」的 grep 口径（逐行计数，等同 `grep -cE`）。
-SILENT_IGNORE_RE = re.compile(r"let _ =|if let Ok\(|unwrap_or_default\(\)")
+# 审计 §0.1「生产静默吞错」口径已由 `check_silent_error_ratchet.py` 接管：
+# 仅生产根、排除测试域与 #[cfg(test)] 项，按风险分档（DB 吞错 / let _ / .ok() /
+# if let Ok / unwrap_or_default）并带 panic 防作弊守卫。旧全仓 grep 正则已废弃。
 
 
 @functools.lru_cache(maxsize=None)
@@ -315,19 +316,25 @@ def big_rs_files() -> tuple[int, int]:
 
 
 @functools.lru_cache(maxsize=1)
-def silent_ignore() -> tuple[int, int, int]:
-    """(命中行数, 有命中的文件数, 参与统计的文件数)。"""
-    lines = files = 0
-    blobs = index_blobs("*.rs")
-    for blob in blobs.values():
-        hits = sum(
-            1
-            for line in blob.decode("utf-8", errors="replace").splitlines()
-            if SILENT_IGNORE_RE.search(line)
-        )
-        lines += hits
-        files += 1 if hits else 0
-    return lines, files, len(blobs)
+def silent_error_prod() -> dict[str, int]:
+    """生产口径静默吞错分档计数（输入为暂存区文本，复用新门禁的纯函数）。"""
+    mod = _gate("silent_error_ratchet", "scripts/ci/check_silent_error_ratchet.py")
+    counts = {tier: 0 for tier in mod.TIERS}
+    scanned = 0
+    files_with_hits: set[str] = set()
+    for rel, blob in index_blobs("*.rs").items():
+        if not mod.is_production_rel(rel):
+            continue
+        scanned += 1
+        text = blob.decode("utf-8", errors="replace")
+        for tier, linenos in mod.scan_text(rel, text).items():
+            counts[tier] += len(linenos)
+            if tier in mod.SWALLOW_TIERS and linenos:
+                files_with_hits.add(rel)
+    counts["SITES"] = sum(counts[tier] for tier in mod.SWALLOW_TIERS)
+    counts["FILES"] = len(files_with_hits)
+    counts["SCANNED_FILES"] = scanned
+    return counts
 
 
 def _mask_code(text: str) -> str:
@@ -578,9 +585,17 @@ METRICS = {
     "GATE_SCRIPTS": gate_script_count,
     "UPDATED_TS_NOT_NULL": lambda: schema_timestamp()[0],
     "UPDATED_TS_NULLABLE": lambda: schema_timestamp()[1],
-    "SILENT_IGNORE_LINES": lambda: silent_ignore()[0],
-    "SILENT_IGNORE_FILES": lambda: silent_ignore()[1],
-    "SILENT_IGNORE_SCANNED_FILES": lambda: silent_ignore()[2],
+    "SILENT_PROD_SITES": lambda: silent_error_prod()["SITES"],
+    "SILENT_PROD_FILES": lambda: silent_error_prod()["FILES"],
+    "SILENT_PROD_SCANNED_FILES": lambda: silent_error_prod()["SCANNED_FILES"],
+    "SILENT_PROD_DB_SWALLOW": lambda: silent_error_prod()["DB_SWALLOW"],
+    "SILENT_PROD_DISCARD_LET": lambda: silent_error_prod()["DISCARD_LET_UNDERSCORE"],
+    "SILENT_PROD_SWALLOW_OK": lambda: silent_error_prod()["SWALLOW_OK"],
+    "SILENT_PROD_IF_LET_OK": lambda: silent_error_prod()["IF_LET_OK"],
+    "SILENT_PROD_FALLBACK_DEFAULT": lambda: silent_error_prod()["FALLBACK_DEFAULT"],
+    "SILENT_PROD_PANIC_UNWRAP": lambda: silent_error_prod()["PANIC_UNWRAP"],
+    "SILENT_PROD_PANIC_EXPECT": lambda: silent_error_prod()["PANIC_EXPECT"],
+    "SILENT_PROD_PANIC_MACRO": lambda: silent_error_prod()["PANIC_MACRO"],
     "AUTH_ROUTES": lambda: route_auth()[0],
     "AUTH_EXTRACTOR_ROUTES": lambda: route_auth()[1],
     "AUTH_DECLARED_ROUTES": lambda: route_auth()[2],
@@ -878,21 +893,69 @@ INLINE_SITES: tuple[tuple[str, str, str, str], ...] = (
     ),
     (
         AUDIT_DOC,
-        "SILENT_IGNORE_LINES",
-        r"全仓 \*\*(?P<v>[\d,]+) 行命中",
-        "§0.1 静默忽略命中行数",
+        "SILENT_PROD_SITES",
+        r"生产 \*\*(?P<v>[\d,]+)\*\* 站点",
+        "§0.1 生产静默吞错站点总数",
     ),
     (
         AUDIT_DOC,
-        "SILENT_IGNORE_FILES",
-        r"/ (?P<v>[\d,]+) 个文件有命中",
-        "§0.1 静默忽略有命中文件数",
+        "SILENT_PROD_FILES",
+        r"/ \*\*(?P<v>[\d,]+)\*\* 个文件有命中",
+        "§0.1 生产静默吞错有命中文件数",
     ),
     (
         AUDIT_DOC,
-        "SILENT_IGNORE_SCANNED_FILES",
-        r"/ (?P<v>[\d,]+) 个文件参与统计",
-        "§0.1 静默忽略参与统计文件数",
+        "SILENT_PROD_SCANNED_FILES",
+        r"/ \*\*(?P<v>[\d,]+)\*\* 个文件参与统计",
+        "§0.1 生产静默吞错参与统计文件数",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_DB_SWALLOW",
+        r"分档：DB \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 生产静默吞错：DB 吞错",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_DISCARD_LET",
+        r"`let _` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 生产静默吞错：let _ 丢弃",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_SWALLOW_OK",
+        r"`\.ok\(\)` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 生产静默吞错：.ok()",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_IF_LET_OK",
+        r"`if let Ok` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 生产静默吞错：if let Ok",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_FALLBACK_DEFAULT",
+        r"`unwrap_or_default\(\)` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 生产静默吞错：unwrap_or_default",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_PANIC_UNWRAP",
+        r"`\.unwrap\(\)` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 防作弊守卫：.unwrap()",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_PANIC_EXPECT",
+        r"`\.expect\(\)` \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 防作弊守卫：.expect()",
+    ),
+    (
+        AUDIT_DOC,
+        "SILENT_PROD_PANIC_MACRO",
+        r"panic 宏 \*\*(?P<v>[\d,]+)\*\*",
+        "§0.1 防作弊守卫：panic 宏",
     ),
     (
         AUDIT_DOC,

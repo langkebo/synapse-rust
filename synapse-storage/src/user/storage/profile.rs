@@ -34,10 +34,16 @@ impl UserStorage {
         .execute(&*self.pool)
         .await?;
 
-        if let Ok(Some(profile)) = self.get_user_profile(user_id).await {
-            let key = format!("user:profile:{user_id}");
-            if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
-                ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache updated user displayname profile");
+        match self.get_user_profile(user_id).await {
+            Ok(Some(profile)) => {
+                let key = format!("user:profile:{user_id}");
+                if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
+                    ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache updated user displayname profile");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                ::tracing::warn!(target: "cache", user_id = %user_id, error = %e, "Failed to reload profile after displayname update; cached profile may be stale");
             }
         }
 
@@ -57,10 +63,16 @@ impl UserStorage {
         .execute(&*self.pool)
         .await?;
 
-        if let Ok(Some(profile)) = self.get_user_profile(user_id).await {
-            let key = format!("user:profile:{user_id}");
-            if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
-                ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache updated user avatar profile");
+        match self.get_user_profile(user_id).await {
+            Ok(Some(profile)) => {
+                let key = format!("user:profile:{user_id}");
+                if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
+                    ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache updated user avatar profile");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                ::tracing::warn!(target: "cache", user_id = %user_id, error = %e, "Failed to reload profile after avatar update; cached profile may be stale");
             }
         }
 
@@ -111,10 +123,16 @@ impl UserStorage {
         }
 
         // Refresh the profile cache so subsequent lookups return the new value.
-        if let Ok(Some(profile)) = self.get_user_profile(user_id).await {
-            let key = format!("user:profile:{user_id}");
-            if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
-                ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache upserted profile");
+        match self.get_user_profile(user_id).await {
+            Ok(Some(profile)) => {
+                let key = format!("user:profile:{user_id}");
+                if let Err(e) = self.cache.set(&key, &profile, USER_PROFILE_CACHE_TTL).await {
+                    ::tracing::warn!(target: "cache", user_id = %user_id, cache_key = %key, error = %e, "Failed to cache upserted profile");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                ::tracing::warn!(target: "cache", user_id = %user_id, error = %e, "Failed to reload profile after profile upsert; cached profile may be stale");
             }
         }
 

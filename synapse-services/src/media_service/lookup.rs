@@ -88,14 +88,24 @@ impl MediaService {
         }
 
         if let Some(storage) = &self.admin_media_storage {
-            if let Ok(Some(media)) = storage.get_media_info(media_id).await {
-                return Some(serde_json::json!({
-                    "media_id": media_id,
-                    "content_type": media.content_type,
-                    "filename": media.file_name,
-                    "size": media.size,
-                    "uploader_user_id": media.uploader_user_id
-                }));
+            match storage.get_media_info(media_id).await {
+                Ok(Some(media)) => {
+                    return Some(serde_json::json!({
+                        "media_id": media_id,
+                        "content_type": media.content_type,
+                        "filename": media.file_name,
+                        "size": media.size,
+                        "uploader_user_id": media.uploader_user_id
+                    }));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    ::tracing::warn!(
+                        media_id = %media_id,
+                        error = %e,
+                        "Failed to load media metadata from database; falling back to filesystem lookup"
+                    );
+                }
             }
         }
 

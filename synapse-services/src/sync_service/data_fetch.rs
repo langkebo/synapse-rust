@@ -4,8 +4,8 @@ use crate::room::messaging::history_visibility::HistoryCut;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use synapse_common::current_timestamp_millis;
-use synapse_common::map_internal;
 use synapse_common::*;
+use synapse_common::{map_database, map_internal};
 use synapse_storage::event::SinceFilter;
 
 /// Canonical presence state used for incremental dedup comparison.
@@ -23,7 +23,7 @@ impl SyncService {
     /// BE-11: `/sync` is not an explicit presence update — use `touch_presence`
     /// so a `status_msg` set via `PUT .../presence/{userId}/status` survives.
     pub(crate) async fn update_presence(&self, user_id: &str, set_presence: &str) -> ApiResult<()> {
-        self.presence_storage.touch_presence(user_id, set_presence).await.ok();
+        self.presence_storage.touch_presence(user_id, set_presence).await.map_err(map_database!("presence touch"))?;
         Ok(())
     }
 

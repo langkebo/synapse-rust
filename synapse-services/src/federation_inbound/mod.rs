@@ -181,24 +181,39 @@ impl InboundPduPipeline {
         };
 
         if origin != self.config.server.name {
-            if let Ok(create_events) =
-                self.room_service.messaging().get_state_events_by_type(&room_id, "m.room.create").await
-            {
-                if let Some(create_event) = create_events.first() {
-                    if !synapse_federation::signing::check_event_federate(
-                        create_event.get("content").unwrap_or(&Value::Null),
-                    ) {
+            let create_events =
+                match self.room_service.messaging().get_state_events_by_type(&room_id, "m.room.create").await {
+                    Ok(events) => events,
+                    Err(e) => {
+                        // 安全路径 fail closed：读不到 create 事件就无法确认房间是否联邦，
+                        // 不能把"读失败"当成"没有 create 事件"而放行。
                         self.pdu_error();
                         ::tracing::warn!(
                             target: "security_audit",
-                            event = "federation_non_federated_room_rejected",
+                            event = "federation_state_load_failed",
                             room_id = room_id,
                             origin = origin,
                             event_id = event_id,
-                            "Rejected inbound PDU for non-federated room"
+                            error = %e,
+                            "Rejected inbound PDU because room state could not be loaded"
                         );
-                        return PduOutcome::Rejected { event_id, error: "This room is not federated".to_string() };
+                        return PduOutcome::Rejected { event_id, error: "Failed to load room state".to_string() };
                     }
+                };
+            if let Some(create_event) = create_events.first() {
+                if !synapse_federation::signing::check_event_federate(
+                    create_event.get("content").unwrap_or(&Value::Null),
+                ) {
+                    self.pdu_error();
+                    ::tracing::warn!(
+                        target: "security_audit",
+                        event = "federation_non_federated_room_rejected",
+                        room_id = room_id,
+                        origin = origin,
+                        event_id = event_id,
+                        "Rejected inbound PDU for non-federated room"
+                    );
+                    return PduOutcome::Rejected { event_id, error: "This room is not federated".to_string() };
                 }
             }
         }

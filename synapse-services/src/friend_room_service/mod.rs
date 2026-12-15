@@ -118,8 +118,8 @@ impl FriendRoomService {
             return Ok(room_id);
         }
 
-        // Check DB
-        if let Ok(Some(room_id)) = self.friend_storage.get_friend_list_room_id(user_id).await {
+        // Check DB（数据库错误不能当成"没有房间"继续建，否则会重复创建）
+        if let Some(room_id) = self.friend_storage.get_friend_list_room_id(user_id).await? {
             drop(self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await);
             return Ok(room_id);
         }
@@ -163,7 +163,7 @@ impl FriendRoomService {
                     return Ok(room_id);
                 }
                 // Re-check DB (room may have been created by the holder)
-                if let Ok(Some(room_id)) = self.friend_storage.get_friend_list_room_id(user_id).await {
+                if let Some(room_id) = self.friend_storage.get_friend_list_room_id(user_id).await? {
                     drop(self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await);
                     return Ok(room_id);
                 }
@@ -173,7 +173,7 @@ impl FriendRoomService {
 
         // ── Lock acquired (or we decided to proceed after Redis failure) ──
         // Double-check DB inside lock in case the holder just finished
-        if let Ok(Some(room_id)) = self.friend_storage.get_friend_list_room_id(user_id).await {
+        if let Some(room_id) = self.friend_storage.get_friend_list_room_id(user_id).await? {
             let _ = self.cache.release_lock(&lock_key).await;
             drop(self.cache.set(&room_cache_key, room_id.clone(), FRIEND_ROOM_ID_CACHE_TTL_SECS).await);
             return Ok(room_id);

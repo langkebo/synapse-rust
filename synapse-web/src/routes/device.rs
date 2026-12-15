@@ -213,25 +213,43 @@ async fn broadcast_device_list_update(ctx: &DeviceContext, user_id: &str, device
     if let Some(pos) = user_id.find(':') {
         let user_server = &user_id[pos + 1..];
         if user_server == server_name {
-            if let Ok(shared_rooms) = ctx.room_service.membership().get_joined_rooms(user_id).await {
-                let mut sent_servers: std::collections::HashSet<String> = std::collections::HashSet::new();
-                for room_id in &shared_rooms {
-                    if let Ok(members) = ctx.room_service.membership().get_joined_members_with_profiles(room_id).await {
-                        for member in &members {
-                            if let Some(mpos) = member.user_id.find(':') {
-                                let member_server = &member.user_id[mpos + 1..];
-                                if member_server != server_name && !sent_servers.contains(member_server) {
-                                    sent_servers.insert(member_server.to_string());
-                                    if let Err(e) =
-                                        ctx.event_broadcaster.broadcast_edu(member_server, &edu, server_name).await
-                                    {
-                                        ::tracing::warn!(
-                                            target_server = %member_server,
-                                            error = %e,
-                                            "Failed to broadcast device list update EDU — remote server will not see this device change until next device list resync"
-                                        );
-                                    }
-                                }
+            let shared_rooms = match ctx.room_service.membership().get_joined_rooms(user_id).await {
+                Ok(rooms) => rooms,
+                Err(e) => {
+                    ::tracing::warn!(
+                        user_id = %user_id,
+                        error = %e,
+                        "Failed to load joined rooms for device list update EDU; remote servers may miss this device change"
+                    );
+                    return;
+                }
+            };
+            let mut sent_servers: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for room_id in &shared_rooms {
+                let members = match ctx.room_service.membership().get_joined_members_with_profiles(room_id).await {
+                    Ok(members) => members,
+                    Err(e) => {
+                        ::tracing::warn!(
+                            user_id = %user_id,
+                            room_id = %room_id,
+                            error = %e,
+                            "Failed to load room members for device list update EDU; skipping this room"
+                        );
+                        continue;
+                    }
+                };
+                for member in &members {
+                    if let Some(mpos) = member.user_id.find(':') {
+                        let member_server = &member.user_id[mpos + 1..];
+                        if member_server != server_name && !sent_servers.contains(member_server) {
+                            sent_servers.insert(member_server.to_string());
+                            if let Err(e) = ctx.event_broadcaster.broadcast_edu(member_server, &edu, server_name).await
+                            {
+                                ::tracing::warn!(
+                                    target_server = %member_server,
+                                    error = %e,
+                                    "Failed to broadcast device list update EDU — remote server will not see this device change until next device list resync"
+                                );
                             }
                         }
                     }

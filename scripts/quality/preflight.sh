@@ -207,6 +207,11 @@ run "check_changed_line_coverage.py" python3 scripts/ci/check_changed_line_cover
 step "测试：sleep 站点棘轮"
 run "check_sleep_ratchet.py" python3 scripts/ci/check_sleep_ratchet.py
 
+# 生产路径静默吞错棘轮（P3-2）：仅生产、按风险分档（DB 吞错 / let _ / .ok() /
+# if let Ok / unwrap_or_default），panic 守卫防"改成 unwrap 消数字"；只许下降。
+step "质量：生产静默吞错棘轮"
+run "check_silent_error_ratchet.py" python3 scripts/ci/check_silent_error_ratchet.py
+
 # 房间读取前置检查的收敛棘轮（ROOM-SEM-02）：`room_exists` + `ensure_room_view_access`
 # 原先在 36 处 / 7 个文件里各自手抄，顺序（400 → 404 → 403）就是语义 —— 房间不存在时
 # 必须先答 404，哪怕调用者不是成员。散着写时改一处文案、挪一次判断都不留痕迹。
