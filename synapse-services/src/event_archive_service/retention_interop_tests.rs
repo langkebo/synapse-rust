@@ -32,6 +32,7 @@ fn config(enabled: bool, local_dir: &std::path::Path) -> RetentionConfig {
             batch_size: 10,
             local_dir: local_dir.to_string_lossy().into_owned(),
             max_rooms_per_cycle: 10,
+            ..ArchiveConfig::default()
         },
         ..RetentionConfig::default()
     }

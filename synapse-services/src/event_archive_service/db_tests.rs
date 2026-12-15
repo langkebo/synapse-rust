@@ -11,7 +11,7 @@ use synapse_common::metrics::MetricsCollector;
 use synapse_storage::archive::{ArchiveEventRow, ArchiveManifest, EventArchiveStorage};
 use synapse_storage::retention::RetentionStorage;
 
-use super::sink::{ArchiveSink, ArchiveSinkReceipt, LocalDirSink};
+use super::sink::{ArchiveSink, ArchiveSinkHead, ArchiveSinkReceipt, LocalDirSink};
 use super::ARCHIVE_FORMAT;
 use super::{retention_cutoff_ts, sha256_hex, ArchiveCycleSummary, ArchiveError, EventArchiveService};
 
@@ -31,6 +31,7 @@ fn archive_cfg(enabled: bool, dry_run: bool, batch_size: usize) -> ArchiveConfig
         batch_size,
         local_dir: "unused-by-explicit-sink".to_string(),
         max_rooms_per_cycle: 10,
+        ..ArchiveConfig::default()
     }
 }
 fn cycle_config(archive: ArchiveConfig) -> RetentionConfig {
@@ -162,6 +163,15 @@ impl ArchiveSink for FakeSink {
             }
         }
         Ok(data)
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
+        self.objects.lock().expect("lock objects").remove(key);
+        Ok(())
+    }
+
+    async fn head(&self, key: &str) -> Result<Option<ArchiveSinkHead>, ArchiveError> {
+        Ok(self.objects.lock().expect("lock objects").get(key).map(|data| ArchiveSinkHead { bytes: data.len() as i64 }))
     }
 }
 

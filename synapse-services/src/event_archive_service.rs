@@ -22,11 +22,14 @@ use tracing::{info, warn};
 /// Archive sink abstractions and the local-directory backend.
 pub mod sink;
 
+/// S3-compatible object storage backend for archive objects.
+pub mod s3_sink;
+
 mod metrics;
 
 use metrics::EventArchiveMetrics;
 
-pub use sink::{ArchiveSink, ArchiveSinkReceipt, LocalDirSink};
+pub use sink::{ArchiveSink, ArchiveSinkHead, ArchiveSinkReceipt, LocalDirSink, UnavailableSink};
 
 #[cfg(test)]
 mod db_tests;
@@ -392,13 +395,20 @@ impl EventArchiveService {
             bytes = body.len() as i64;
             checksum = sha256_hex(&body);
             let receipt = self.sink.put(&manifest.object_key, &body).await?;
-            if receipt.bytes != bytes || receipt.sha256 != checksum {
-                return Err(ArchiveError::Verification(format!(
+            let verification = if receipt.bytes != bytes || receipt.sha256 != checksum {
+                Err(ArchiveError::Verification(format!(
                     "sink receipt mismatch for {}: expected bytes={bytes} sha256={checksum}, got bytes={} sha256={}",
                     manifest.object_key, receipt.bytes, receipt.sha256
-                )));
+                )))
+            } else {
+                self.verify_stored_object(&manifest.object_key, bytes, &checksum, row_count).await
+            };
+            if let Err(error) = verification {
+                if let Err(delete_error) = self.sink.delete(&manifest.object_key).await {
+                    warn!(object_key = %manifest.object_key, error = %delete_error, "ARCH-04 failed to remove residual archive object");
+                }
+                return Err(error);
             }
-            self.verify_stored_object(&manifest.object_key, bytes, &checksum, row_count).await?;
         }
 
         self.storage.mark_exported(manifest.id, row_count as i64, bytes, &checksum, now_ts).await?;

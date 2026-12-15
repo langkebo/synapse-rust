@@ -22,9 +22,12 @@
 | **[REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md](REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md)** | **剩余问题与优化建议（第八轮复核快照 `96d64c34d`；非最新，最新待跟进见 11-22 报告 §7）**：10 条未解决（P1×4 / P2×3 / P3×3）+ 8 条被证伪的旧结论 + 对照上游 v1.163.0 的三批方案；含"工作区函数型门禁"方法论备注 | 2026-10-29 |
 | **[FULL_REVIEW_OPTIMIZATION_2026-11-22.md](FULL_REVIEW_OPTIMIZATION_2026-11-22.md)** | **全量审查与优化报告（快照 `4f490b03`）**：静态检查 / 安全专项 / 回归证据 / 已修复 5 项 / 待跟进 6 项 | 2026-11-22 |
 | **[BACKEND_REMAINING_ISSUES_2026-12-02.md](BACKEND_REMAINING_ISSUES_2026-12-02.md)** | **后端遗留问题与优化方案（基线 `5dd97a6c`）**：20 条（P1×9 / P2×11）+ 交付前置 3 条 + 排期与验收建议；面向后端开发直接派工 | 2026-12-02 |
-| **[ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)** | **ARCH-04 / P2-3 归档子项实现计划（基线 `4f8f06061`，`PROPOSED`，默认关闭等容量触发）**：manifest 表、配置、存储层、服务编排、接线、测试清单、上线与回滚、DoD | 2026-12-15 |
+| **[ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)** | **ARCH-04 / P2-3 归档子项实现计划（基线 `4f8f06061`，`DONE`，默认关闭等容量触发）**：manifest 表、配置、存储层、服务编排、接线、测试清单、上线与回滚、DoD | 2026-12-15 |
+| **[ARCH04_EVENTS_ARCHIVE_FINAL_REPORT_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_FINAL_REPORT_2026-12-15.md)** | **ARCH-04 `events` 冷归档最终总结报告**：S1–S7 交付物与提交索引、核心设计语义、测试与恢复演练实测证据、上线回滚与未纳入项 | 2026-12-15 |
+| **[ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md)** | **ARCH-04 未纳入事项后续实施建议**：S3/MinIO 后端、派生表回灌工具、归档管理端点、`room_memberships` 清理、`HASH→RANGE` 分区，含优先级/触发条件/设计/验收/实施顺序 | 2026-12-15 |
+| **[ARCH04_S3_CLIENT_ADR_2026-12-15.md](ARCH04_S3_CLIENT_ADR_2026-12-15.md)** | **ARCH-04 归档 S3 客户端选型 ADR**：对比 `object_store`、`aws-sdk-s3` 与自建最小 SigV4 客户端，记录采纳自建客户端的能力/限制/安全与验证 | 2026-12-15 |
 | **[UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)** | 未解决问题总览（2026-10-06 快照；头部已标 `STATUS: HISTORICAL`，仅作沿革保留，现行口径见上方 living audit 与 10-29 清单） | 🗄 历史 |
-| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-12-04 |
+| **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-12-15 |
 | **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md](COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261006.md)** | 全面系统遗留问题排查报告（2026-10-06 基线，`project_rules.md` §16 引用） | 2026-10-06 |
 | **[FINAL_AUDIT_SUMMARY_20261006.md](../archive/audit/FINAL_AUDIT_SUMMARY_20261006.md)** | 遗留问题审计最终总结（历史快照；明细见全面报告） | 2026-10-06 |
 | **[COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md](../archive/audit/COMPREHENSIVE_LEGACY_ISSUES_REPORT_20261004.md)** | 全面系统遗留问题排查报告（上一版，已被取代，已归档） | 2026-10-04 |

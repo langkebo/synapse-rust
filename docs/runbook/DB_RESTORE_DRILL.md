@@ -195,9 +195,30 @@ retention:
     enabled: false            # 默认关闭；关闭时 retention 行为与现状完全一致
     dry_run: true             # 开启后默认只统计候选，不导出不删除
     batch_size: 5000          # 每批导出/游标分页行数
+    backend: local            # local | s3；默认 local，既有配置零变化
     local_dir: ./data/event-archive
     max_rooms_per_cycle: 10   # 单轮最多处理的房间数
+    s3:                       # backend = s3 时生效
+      bucket: synapse-event-archive
+      prefix: events/         # 可选，仅拼接存储路径，不改 manifest.object_key
+      endpoint: ""            # MinIO/自建 S3 时填写（如 http://127.0.0.1:9000）；AWS 留空
+      region: cn-north-1
+      force_path_style: false # MinIO/IP 端点通常需要 true
+      server_side_encryption: AES256  # AES256 | KMS | none
+      kms_key_id: ""          # 仅 KMS 模式必填
+      request_timeout_secs: 30
+      max_retries: 3
+      multipart_threshold_bytes: 8388608
+      multipart_part_size_bytes: 8388608
 ```
+
+- S3 后端凭据**只从环境变量或云实例角色读取**，禁止写进 YAML：
+  `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`（可选 `AWS_SESSION_TOKEN`），
+  MinIO 可回退 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` 或 `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`；
+  未设置环境变量时按 ECS 凭据 URI、EC2 IMDSv2 实例角色解析。
+- `backend = s3` 但配置非法（缺 bucket、KMS 缺 key、阈值非法等）时归档写入 fail-closed
+  （`UnavailableSink`），不静默回退本地目录，也不会删除 `events` 行。
+- 选型说明见 [`ARCH04_S3_CLIENT_ADR_2026-12-15.md`](../audit/ARCH04_S3_CLIENT_ADR_2026-12-15.md)。
 
 - `enabled = false`（默认）：`EventArchiveService::run_archive_cycle` 直接返回空汇总，不产生任何查询/写入；
   retention lifecycle 与后台 scheduler 照旧直删到期事件。
@@ -210,7 +231,9 @@ retention:
 
 ### 7.2 对象布局、格式与 manifest
 
-- 对象 key：`{local_dir}/{room_id}/{cutoff_ts}-{manifest_id}.ndjson.zst`（`LocalDirSink` 原子写入：临时文件 + fsync + rename）。
+- 对象 key：`{room_id}/{cutoff_ts}-{manifest_id}.ndjson.zst`。
+  - `local` 后端落盘路径：`{local_dir}/{object_key}`（`LocalDirSink` 原子写入：临时文件 + fsync + rename）。
+  - `s3` 后端对象路径：`{prefix}/{object_key}`（`prefix` 为空时不加前缀；manifest 仍记录不带前缀的 `object_key`）。
 - 格式：zstd 压缩的 NDJSON（`format = 'ndjson.zst'`），每行是一个 `ArchiveEventRow` JSON：
   `event_id / room_id / sender / event_type / state_key / content / origin_server_ts /
   unsigned / redacts / is_redacted / redacted_at / redacted_by`。
@@ -225,6 +248,8 @@ retention:
   演练只要求能导入临时 schema 并按 `room_id` 查到历史消息，不要求在线房间可写回。
 
 ### 7.3 手工恢复校验步骤
+
+**本地目录后端**
 
 ```bash
 # ① 选一个已删除的 manifest（或指定 manifest id）
@@ -243,7 +268,36 @@ zstd -dc "$LOCAL_DIR/$OBJECT_KEY" > /tmp/archive_restore.ndjson
 wc -l < /tmp/archive_restore.ndjson
 ```
 
-### 7.4 演练脚本（本地目录后端，单房间样例）
+**S3 / MinIO 后端**
+
+凭据同样只从环境变量或云实例角色读取（`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`，
+MinIO 可用 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`），不要写进命令历史或配置。
+
+```bash
+S3_BUCKET=synapse-event-archive
+S3_PREFIX=events/
+OBJECT_KEY='!room:example.com/1700000000000-123.ndjson.zst'
+# AWS S3（endpoint 留空时使用 --region；MinIO 追加 --endpoint-url http://127.0.0.1:9000）
+aws s3api get-object \
+  --bucket "$S3_BUCKET" \
+  --key "${S3_PREFIX}${OBJECT_KEY}" \
+  /tmp/archive-object.zst
+
+# ② 校验对象大小与 sha256（必须与 manifest 的 bytes / checksum 一致）
+wc -c < /tmp/archive-object.zst
+shasum -a 256 /tmp/archive-object.zst
+
+# ③ 解压并核对 NDJSON 行数（= manifest.row_count）
+zstd -dc /tmp/archive-object.zst > /tmp/archive_restore.ndjson
+wc -l < /tmp/archive_restore.ndjson
+```
+
+> 没有 `aws` CLI 时可直接用 `scripts/ops/archive_restore_drill.sh --backend s3 ...`，
+> 脚本内置 Python3 标准库实现 SigV4 GET，不依赖额外工具。
+
+### 7.4 演练脚本（本地目录 / S3 兼容后端，单房间样例）
+
+本地目录后端：
 
 ```bash
 bash scripts/ops/archive_restore_drill.sh \
@@ -252,10 +306,32 @@ bash scripts/ops/archive_restore_drill.sh \
   --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse_test"
 ```
 
+S3 / MinIO 后端：
+
+```bash
+export AWS_ACCESS_KEY_ID='...'
+export AWS_SECRET_ACCESS_KEY='...'
+bash scripts/ops/archive_restore_drill.sh \
+  --backend s3 \
+  --s3-bucket synapse-event-archive \
+  --s3-prefix events/ \
+  --s3-endpoint http://127.0.0.1:9000 \
+  --s3-region us-east-1 \
+  --s3-force-path-style \
+  --manifest-id 123 \
+  --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse_test"
+```
+
+- `--s3-endpoint` 留空时访问 AWS S3（按 `--s3-region` 推导域名）；`--s3-force-path-style`
+  用于 MinIO / IP 端点。
+- 凭据也可用 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`；`AWS_SESSION_TOKEN` 可选。
+- 脚本需要本机有 `python3`（S3 SigV4 GET）、`zstd`、`psql`。
+
 脚本做的事：
 
 1. 从 `event_archive_manifests` 读取指定 manifest（`object_key / format / row_count / bytes / checksum / room_id`）；
-2. 按 `local_dir` 读取对象，校验 `bytes` 与压缩对象 sha256；
+2. 按 `--backend` 读取对象（`local_dir/object_key` 或 S3 的 `prefix/object_key`），
+   校验 `bytes` 与压缩对象 sha256；
 3. 解压 `ndjson.zst` 为 NDJSON，校验行数 = `row_count`；
 4. 创建临时 schema（默认 `archive_restore_drill_<pid>`），建最小 `events` 表并通过 `jsonb` 导入全部行；
 5. 按 `room_id` 查询恢复行数、时间范围与事件类型分布，任一步不一致即非零退出；
@@ -270,3 +346,4 @@ bash scripts/ops/archive_restore_drill.sh \
 | 日期 | 执行人 | 样例 manifest | 对象校验 | 导入行数 | 查询结果 | 备注 |
 |---|---|---|---|---|---|---|
 | **2026-12-15** | AI（自动） | 测试库临时 schema `archive_drill_demo` 样例 manifest `id=1`：`!drill:example.com` / `1760000000000-1.ndjson.zst` / 12 行 | `bytes=432`、`sha256=3e82754a…eb8c0f` 与 manifest 一致；解压 NDJSON 12 行 = `row_count` | **12**（total=12 / room=12） | `count=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000`、`event_types=2` | 本地目录后端演练脚本实测（退出码 0）；临时 schema `archive_restore_drill_97444` 自动清理，未触碰 `public.events` |
+| **2026-12-15** | AI（自动） | 测试库临时 schema `archive_s3_drill_demo` 样例 manifest `id=1`：`!s3drill:example.com` / `1760000000000-1.ndjson.zst` / 12 行 | `bytes=298`、`sha256=bd842086eaa05867e8534a67a40022f9f1f25e1560fb4594c868290a7f0c0473` 与 manifest 一致；解压 NDJSON 12 行 = `row_count` | **12**（total=12 / room=12） | `count=12`、`room_rows=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000` | S3 后端演练脚本实测（退出码 0，`--backend s3 --s3-bucket drill-bucket --s3-prefix events/ --s3-endpoint http://127.0.0.1:<mock> --s3-force-path-style`）；mock 端收到真实 SigV4 `Authorization` 与路径 `/drill-bucket/events/%21s3drill%3Aexample.com/1760000000000-1.ndjson.zst`；临时 schema 自动清理，未触碰 `public.events` |

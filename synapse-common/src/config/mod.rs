@@ -110,7 +110,7 @@ pub use rate_limit::{RateLimitConfig, RateLimitEndpointRule, RateLimitMatchType,
 /// Re-export of `rendezvous` config types.
 pub use rendezvous::{RendezvousConfig, RendezvousRateLimit};
 /// Re-exported item.
-pub use retention::{ArchiveConfig, RetentionConfig};
+pub use retention::{ArchiveBackend, ArchiveConfig, RetentionConfig, S3ArchiveConfig, S3ServerSideEncryption};
 /// Re-exported item.
 pub use search::{PostgresFtsConfig, PostgresFtsWeights, SearchConfig};
 /// Re-exported item.

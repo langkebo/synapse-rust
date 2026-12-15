@@ -128,8 +128,24 @@ impl AdminServices {
             metrics,
             audit_storage.clone(),
         ));
-        let event_archive_sink =
-            Arc::new(crate::event_archive_service::sink::LocalDirSink::new(&config.retention.archive.local_dir));
+        let archive_config = &config.retention.archive;
+        let event_archive_sink: Arc<dyn crate::event_archive_service::ArchiveSink> = match archive_config.backend {
+            synapse_common::config::ArchiveBackend::Local => {
+                Arc::new(crate::event_archive_service::LocalDirSink::new(&archive_config.local_dir))
+            }
+            synapse_common::config::ArchiveBackend::S3 => {
+                match crate::event_archive_service::s3_sink::S3Sink::new(&archive_config.s3) {
+                    Ok(sink) => Arc::new(sink),
+                    Err(error) => {
+                        tracing::error!(
+                            %error,
+                            "ARCH-04 archive.s3 configuration is invalid; archive writes fail closed"
+                        );
+                        Arc::new(crate::event_archive_service::UnavailableSink::new(error.to_string()))
+                    }
+                }
+            }
+        };
         let event_archive_service = Arc::new(crate::event_archive_service::EventArchiveService::new(
             Arc::new(synapse_storage::archive::EventArchiveStorage::new(pool)),
             retention_storage.clone(),

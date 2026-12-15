@@ -23,6 +23,13 @@ pub struct ArchiveSinkReceipt {
     pub sha256: String,
 }
 
+/// Metadata returned by [`ArchiveSink::head`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveSinkHead {
+    /// Object size in bytes reported by the storage backend.
+    pub bytes: i64,
+}
+
 /// Object storage boundary for compressed event archive objects.
 #[async_trait]
 pub trait ArchiveSink: Send + Sync {
@@ -31,6 +38,51 @@ pub trait ArchiveSink: Send + Sync {
 
     /// Reads the full object stored under `key`.
     async fn get(&self, key: &str) -> Result<Vec<u8>, ArchiveError>;
+
+    /// Deletes the object under `key` if present; missing objects succeed.
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError>;
+
+    /// Returns object metadata when `key` exists, or `None` when it is absent.
+    async fn head(&self, key: &str) -> Result<Option<ArchiveSinkHead>, ArchiveError>;
+}
+
+/// Fail-closed sink used when the configured backend cannot be constructed.
+///
+/// Every operation returns the construction error so misconfiguration is never
+/// masked by silently writing archives to a different backend.
+#[derive(Debug, Clone)]
+pub struct UnavailableSink {
+    reason: String,
+}
+
+impl UnavailableSink {
+    /// Creates a sink that rejects every operation with `reason`.
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into() }
+    }
+
+    fn error(&self) -> ArchiveError {
+        ArchiveError::Sink(self.reason.clone())
+    }
+}
+
+#[async_trait]
+impl ArchiveSink for UnavailableSink {
+    async fn put(&self, _key: &str, _body: &[u8]) -> Result<ArchiveSinkReceipt, ArchiveError> {
+        Err(self.error())
+    }
+
+    async fn get(&self, _key: &str) -> Result<Vec<u8>, ArchiveError> {
+        Err(self.error())
+    }
+
+    async fn delete(&self, _key: &str) -> Result<(), ArchiveError> {
+        Err(self.error())
+    }
+
+    async fn head(&self, _key: &str) -> Result<Option<ArchiveSinkHead>, ArchiveError> {
+        Err(self.error())
+    }
 }
 
 /// Local-directory archive sink.
@@ -127,6 +179,28 @@ impl ArchiveSink for LocalDirSink {
         let path = self.resolve(key)?;
         fs::read(&path).await.map_err(|e| ArchiveError::Sink(format!("failed to read archive object {key}: {e}")))
     }
+
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
+        let path = self.resolve(key)?;
+        match fs::remove_file(&path).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(ArchiveError::Sink(format!("failed to delete archive object {key}: {error}"))),
+        }
+    }
+
+    async fn head(&self, key: &str) -> Result<Option<ArchiveSinkHead>, ArchiveError> {
+        let path = self.resolve(key)?;
+        match fs::metadata(&path).await {
+            Ok(metadata) => {
+                let bytes = i64::try_from(metadata.len())
+                    .map_err(|_| ArchiveError::Sink(format!("archive object is too large to stat: {key}")))?;
+                Ok(Some(ArchiveSinkHead { bytes }))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(ArchiveError::Sink(format!("failed to stat archive object {key}: {error}"))),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -143,17 +217,23 @@ mod tests {
         assert_eq!(receipt.bytes, 5);
         assert_eq!(sink.get(key).await.expect("get first"), b"first");
 
+        assert_eq!(sink.head(key).await.expect("head").expect("object exists").bytes, 5);
         let receipt = sink.put(key, b"second payload").await.expect("overwrite");
         assert_eq!(receipt.bytes, 14);
         assert_eq!(sink.get(key).await.expect("get second"), b"second payload");
 
         let parent = dir.path().join("!room:test");
-        let mut entries = fs::read_dir(parent).await.expect("read archive dir");
+        let mut entries = fs::read_dir(&parent).await.expect("read archive dir");
         let mut names = Vec::new();
         while let Some(entry) = entries.next_entry().await.expect("entry") {
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
         assert_eq!(names, vec!["1000-1.ndjson.zst".to_string()], "no temp files left behind");
+
+        sink.delete(key).await.expect("delete");
+        assert_eq!(sink.head(key).await.expect("head after delete"), None);
+        assert!(sink.get(key).await.is_err(), "deleted object must be gone");
+        sink.delete(key).await.expect("delete is idempotent");
     }
 
     #[tokio::test]
@@ -163,6 +243,8 @@ mod tests {
         for key in ["", "../escape", "/abs/path", "room/../../escape"] {
             assert!(sink.put(key, b"x").await.is_err(), "key {key} must be rejected");
             assert!(sink.get(key).await.is_err(), "key {key} must be rejected");
+            assert!(sink.delete(key).await.is_err(), "key {key} must be rejected");
+            assert!(sink.head(key).await.is_err(), "key {key} must be rejected");
         }
     }
 }
