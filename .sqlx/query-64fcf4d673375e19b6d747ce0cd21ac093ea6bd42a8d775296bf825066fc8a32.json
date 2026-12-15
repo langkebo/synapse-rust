@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE event_archive_manifests\n            SET status = 'failed', error_message = $2\n            WHERE id = $1 AND status IN ('exporting', 'exported', 'deleting')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "64fcf4d673375e19b6d747ce0cd21ac093ea6bd42a8d775296bf825066fc8a32"
+}

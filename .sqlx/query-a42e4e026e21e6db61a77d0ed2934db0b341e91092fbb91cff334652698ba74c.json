@@ -98,8 +98,8 @@
       ]
     },
     "nullable": [
-      true,
-      true,
+      false,
+      false,
       null,
       null,
       null,
@@ -108,7 +108,7 @@
       null,
       null,
       null,
-      true,
+      false,
       null
     ]
   },

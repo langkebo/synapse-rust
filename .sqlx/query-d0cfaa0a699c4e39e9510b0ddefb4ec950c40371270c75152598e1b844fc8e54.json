@@ -1,0 +1,160 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, room_id, cutoff_ts, object_key, format, row_count, bytes, checksum,\n                   status, started_ts, completed_ts, error_message\n            FROM event_archive_manifests\n            WHERE status IN ('exporting', 'exported', 'deleting')\n            ORDER BY started_ts ASC, id ASC\n            LIMIT $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "room_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "room_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cutoff_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "cutoff_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "row_count",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "row_count"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "checksum",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "checksum"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "started_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "started_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "completed_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "completed_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "error_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "event_archive_manifests",
+            "name": "error_message"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "d0cfaa0a699c4e39e9510b0ddefb4ec950c40371270c75152598e1b844fc8e54"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE event_archive_manifests\n            SET status = 'deleted', completed_ts = $2\n            WHERE id = $1 AND status = 'deleting'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ef4735194c267f6fdeab8aa12279958c089bd96403c970002753eaaebbeba1e"
+}

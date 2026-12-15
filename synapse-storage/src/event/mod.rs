@@ -75,6 +75,44 @@ pub const ROOM_EVENT_COLS: &str = "\
     status, COALESCE(NULLIF(NULLIF(BTRIM(origin), ''), 'undefined'), 'self') as origin, \
     stream_ordering, redacts, unsigned";
 
+/// Shared retention delete predicate used by both the retention service and
+/// ARCH-04 archive deletion (single predicate source).
+pub(crate) async fn delete_local_messages_before_with_pool(
+    pool: &sqlx::PgPool,
+    room_id: &str,
+    cutoff_ts: i64,
+) -> Result<i64, sqlx::Error> {
+    let deleted = crate::pruning::prune_in_batches(crate::pruning::PRUNE_BATCH_SIZE, |batch| async move {
+        // IMP-01（MSC2228）：拿到本批真正删掉的事件并把它们的自毁调度行标记为 vanished，
+        // 否则调度行留在到期索引里、sweeper 每次都判"失败"一路退避（#20493）。
+        let ids = sqlx::query_scalar!(
+            r#"
+            DELETE FROM events
+            WHERE ctid IN (
+                SELECT ctid FROM events
+                WHERE room_id = $1
+                AND origin_server_ts < $2
+                AND event_type NOT IN ('m.room.create', 'm.room.power_levels', 'm.room.join_rules', 'm.room.history_visibility')
+                AND state_key IS NULL
+                LIMIT $3
+            )
+            RETURNING event_id
+            "#,
+            room_id,
+            cutoff_ts,
+            batch as i64,
+        )
+        .fetch_all(pool)
+        .await?;
+
+        crate::event::self_destruct::mark_vanished_for_events(pool, &ids, synapse_common::current_timestamp_millis()).await?;
+        Ok(ids.len() as u64)
+    })
+    .await?;
+
+    Ok(deleted as i64)
+}
+
 #[cfg(test)]
 mod tests;
 

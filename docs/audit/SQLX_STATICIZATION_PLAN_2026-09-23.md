@@ -2197,7 +2197,12 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1464
+SQLX_CACHE_ENTRIES=1472
+<!-- 2026-12-15（ARCH-04 S3 归档存储）: SQLX_CACHE_ENTRIES 1464 → 1472（净 +8 = 增 8）。
+     新增 `synapse-storage/src/archive.rs` 的 8 条静态查询：2 条 manifest 读
+     （active_manifest_for_room / pending_manifests）、1 条 start_manifest INSERT、
+     4 条状态迁移 UPDATE（mark_exported / mark_deleting / mark_deleted / mark_failed）
+     与 1 条候选事件读取 fetch_archive_batch。 -->
 <!-- 2026-12-15（P2-2 sticky 批量预取）: SQLX_CACHE_ENTRIES 1463 → 1464（净 +1 = 增 1）。
      新增 `synapse-storage/src/sticky_event/batch.rs::get_all_is_sticky_events_batch` 的静态查询：
      对 `room_sticky_events` 按 `room_id = ANY($1)` + `DISTINCT ON (room_id, event_type)` 批量读取生效置顶。 -->

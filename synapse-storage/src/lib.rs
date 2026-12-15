@@ -35,6 +35,8 @@ pub mod admin_media;
 pub mod application;
 /// The `application_service` module.
 pub mod application_service;
+/// ARCH-04 event cold-archive manifest storage.
+pub mod archive;
 /// The `audit` module.
 pub mod audit;
 /// The `auth` module.

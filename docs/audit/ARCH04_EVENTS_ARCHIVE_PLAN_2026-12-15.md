@@ -287,7 +287,7 @@ cargo test --locked --test integration --features "test-utils,privacy-ext,voice-
 |---|---|---|
 | S1 ✅ | Schema：manifest 表 + 索引写入 baseline；补齐文档/基线断言影响 | `cargo test -p synapse-storage schema_health_check`、`tests/unit/migration_consistency_tests` |
 | S2 ✅ | Config：`ArchiveConfig` + 默认关闭 + 配置单测 | `cargo test -p synapse-common retention` |
-| S3 | Storage：`archive.rs` + `db_tests.rs`，`query_as!` 静态宏 | 生成 `.sqlx` 缓存；真库 storage 测试全绿 |
+| S3 ✅ | Storage：`archive.rs` + `db_tests.rs`，`query_as!` 静态宏 | 生成 `.sqlx` 缓存；真库 storage 测试全绿 |
 | S4 | Service：`event_archive_service.rs` + `LocalDirSink` + `run_archive_cycle`（未接线） | 单测 + 服务级 fake/local sink 测试 |
 | S5 | 接线：`startup_tasks.rs` + 指标 + 日志；`enabled=false` 路径不变 | `api_room_retention_tests` + 既有 retention 单测全绿 |
 | S6 | 文档与门禁：更新 living audit ARCH-04/P2-3 状态、runbook、`SQLX_STATICIZATION_PLAN` 计数；如新增 `.rs` 则按暂存区真值同步 `TESTING.md` / `docs/synapse-rust-vs-synapse-comparison.md` / `COMPREHENSIVE_AUDIT_2026-10-22.md` | `bash scripts/quality/preflight.sh` 通过 |
