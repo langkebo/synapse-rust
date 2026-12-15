@@ -58,6 +58,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    The returned guard flushes telemetry on drop.
     let _telemetry_guard = synapse_rust::server::telemetry::init_telemetry(&config);
 
+    // 审计 #12：此时 tracing subscriber 已就绪，输出环境变量覆盖告警。
+    config.log_env_overrides();
+
     tracing::info!("Starting Synapse Rust Matrix Server...");
     tracing::info!("Server name: {}", config.server.name);
     tracing::info!("Listening on: {}:{}", config.server.host, config.server.port);

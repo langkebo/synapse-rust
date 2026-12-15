@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let config = Config::load()?;
+    config.log_env_overrides();
 
     // 脱敏：不打印 redis_url（其内嵌明文密码），仅记录 host:port。
     tracing::info!("Connecting to Redis at {}:{}", config.redis.host, config.redis.port);

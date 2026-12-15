@@ -12,10 +12,7 @@ use super::Config;
 
 #[path = "loader_support.rs"]
 pub(crate) mod loader_support;
-use loader_support::{
-    explain_upstream_only_section, normalize_server_name, single_underscore_env_aliases, warn_on_env_overrides,
-    warn_on_registration_env_override,
-};
+use loader_support::{explain_upstream_only_section, normalize_server_name, single_underscore_env_aliases};
 
 /// Assemble the file + environment sources shared by [`Config::load`] and its tests.
 ///
@@ -66,10 +63,9 @@ impl Config {
 
         config_values.resolve_env_variables().map_err(|e| format!("Failed to resolve environment variables: {e}"))?;
 
-        // 审计 #12：所有 `SYNAPSE__*` 环境变量覆盖项统一可观测（只打键名，不打值）。
-        warn_on_env_overrides();
-        // 注册开关被 `SYNAPSE__` 环境变量覆盖时告警（bool 字段无法在 YAML 插值）。
-        warn_on_registration_env_override(&config_values);
+        // 审计 #12：环境变量覆盖告警必须在 tracing subscriber 初始化之后输出
+        // （`Config::load` 调用时日志系统尚未 setup，在这里 `tracing::warn!`
+        // 会被直接丢弃）。故由调用方在初始化日志后调用 `log_env_overrides()`。
 
         // INF-03: development builds may auto-generate an ephemeral CSRF secret
         // (with a WARN); production builds leave it unset so `validate` fails startup.

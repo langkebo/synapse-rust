@@ -318,6 +318,17 @@ pub(crate) fn warn_on_env_overrides() {
     );
 }
 
+impl Config {
+    /// 审计 #12 / 配置原则 1：日志系统初始化后输出环境变量覆盖告警。
+    ///
+    /// 只列出被覆盖的键名（不打值），并额外提示注册开关的生效值，避免
+    /// `homeserver.yaml` 与 `.env` 出现第二份来源却无人察觉。
+    pub fn log_env_overrides(&self) {
+        warn_on_env_overrides();
+        warn_on_registration_env_override(self);
+    }
+}
+
 /// 当注册开关被 `SYNAPSE__SERVER__ENABLE_REGISTRATION*` 环境变量覆盖时打一条 WARN。
 ///
 /// bool 字段无法在 YAML 里插值，只能靠 `SYNAPSE__` 环境变量覆盖。环境变量存在时
