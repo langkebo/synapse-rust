@@ -1349,7 +1349,7 @@ def load_ledger_annotations() -> dict:
       response is not implemented on purpose (today: the vendor
       `.../keys/{event_id}` endpoint returns 404 `M_UNRECOGNIZED` by the C-1
       ruling since BE-02, and voice `convert`/`optimize`/`transcription` return
-      501 `M_UNRECOGNIZED` behind `server_side_processing: false`). Marking it
+      404 `M_UNRECOGNIZED` behind `server_side_processing: false`). Marking it
       keeps the gap visible on the contract surface instead of letting a
       placeholder 200 masquerade as a working feature. Not serialized into
       the fixtures.
@@ -2162,7 +2162,7 @@ EXPECTED_ANNOTATIONS = {
         "unsupported": True
     },
     # MSC3245 media processing is client-side by design: these three POSTs answer
-    # 501 `M_UNRECOGNIZED` and `get_voice_config` declares
+    # 404 `M_UNRECOGNIZED` and `get_voice_config` declares
     # `server_side_processing: {convert,optimize,transcription}: false`. Pinning
     # them keeps the capability declaration and the contract surface in sync.
     ("POST", "/_matrix/vendor/v1/voice/{media_id}/convert"): {"unsupported": True},
@@ -2185,7 +2185,7 @@ EXPECTED_ANNOTATIONS = {
     # a local LiveKit SFU to proxy/issue against), and this repo mirrors it
     # verbatim. `unsupported` makes the gate accept "the documented response
     # really is this 400" — the reference behaviour, not a missing feature
-    # (compare the MSC3245 501s above).
+    # (compare the MSC3245 404s above).
     (
         "POST",
         "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",

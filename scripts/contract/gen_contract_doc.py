@@ -511,6 +511,84 @@ _UNSUPPORTED = sorted(
     for (method, path), ann in load_ledger_annotations().items()
     if ann.get("unsupported")
 )
+# 每条 by-design 未实现端点的恒定响应与裁定依据：让读者一眼区分
+# "有意不支持" 与 "漏实现的缺陷"。集合必须与登记表完全一致，新增/删除
+# 端点却没写依据时生成直接失败，避免文档悄悄缺列。
+_UNSUPPORTED_META = {
+    ("GET", "/_matrix/client/v3/rooms/{room_id}/keys/distribution"): (
+        "`403 M_FORBIDDEN`",
+        "服务端内部簿记，客户端无合法调用用途（RD-19）",
+    ),
+    ("GET", "/_matrix/client/v3/thirdparty/location"): (
+        "`404 M_NOT_FOUND`",
+        "本机未配置第三方身份桥（location），保留路由以区分「无桥」与未知路径（RD-15）",
+    ),
+    ("GET", "/_matrix/client/v3/thirdparty/location/{protocol}"): (
+        "`404 M_NOT_FOUND`",
+        "本机未配置第三方身份桥（location），保留路由以区分「无桥」与未知路径（RD-15）",
+    ),
+    ("GET", "/_matrix/client/v3/thirdparty/user"): (
+        "`404 M_NOT_FOUND`",
+        "本机未配置第三方身份桥（user），保留路由以区分「无桥」与未知路径（RD-15）",
+    ),
+    ("GET", "/_matrix/client/v3/thirdparty/user/{protocol}"): (
+        "`404 M_NOT_FOUND`",
+        "本机未配置第三方身份桥（user），保留路由以区分「无桥」与未知路径（RD-15）",
+    ),
+    ("POST", "/_matrix/client/v3/keys/backup/secure/{backup_id}/verify"): (
+        "`410`（`M_NOT_FOUND`）",
+        "服务端不再持有备份密钥，无法校验 passphrase；由客户端本地校验",
+    ),
+    (
+        "POST",
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+    ): (
+        "`400 M_INVALID_PARAM`",
+        "无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，unstable 别名（MSC4195/RD-17）",
+    ),
+    ("POST", "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave"): (
+        "`400 M_INVALID_PARAM`",
+        "无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，stable 别名（MSC4195/RD-17）",
+    ),
+    (
+        "POST",
+        "/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token",
+    ): (
+        "`400 M_INVALID_PARAM`",
+        "无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，联邦 unstable 别名（MSC4195/RD-17）",
+    ),
+    ("POST", "/_matrix/federation/v1/rtc/livekit/get_token"): (
+        "`400 M_INVALID_PARAM`",
+        "无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，联邦 stable 别名（MSC4195/RD-17）",
+    ),
+    ("POST", "/_matrix/vendor/v1/voice/{media_id}/convert"): (
+        "`404 M_UNRECOGNIZED`",
+        "MSC3245 明确编码在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03）",
+    ),
+    ("POST", "/_matrix/vendor/v1/voice/{media_id}/optimize"): (
+        "`404 M_UNRECOGNIZED`",
+        "MSC3245 明确优化在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03）",
+    ),
+    ("POST", "/_matrix/vendor/v1/voice/{media_id}/transcription"): (
+        "`404 M_UNRECOGNIZED`",
+        "MSC3245 明确转写在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03）",
+    ),
+    ("GET", "/_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}"): (
+        "`404 M_UNRECOGNIZED`",
+        "无事件密钥存储；先校验房间可见性再恒定拒绝，避免旧 200 空列表误导（C-1/BE-02）",
+    ),
+    ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score"): (
+        "`403 M_FORBIDDEN`",
+        "举报评分不由客户端 API 修改；恒定拒绝并记录被拒请求（RD-18）",
+    ),
+}
+_missing_meta = sorted(set(_UNSUPPORTED) - set(_UNSUPPORTED_META))
+_extra_meta = sorted(set(_UNSUPPORTED_META) - set(_UNSUPPORTED))
+if _missing_meta or _extra_meta:
+    raise SystemExit(
+        "by-design 未实现端点缺少/多余元数据："
+        f"missing={_missing_meta} extra={_extra_meta}"
+    )
 lines.append(
     "以下端点**已注册且可达**，但规范描述的行为被有意不实现：handler 恒定返回同一个错误码，"
     "而不是给出一个可能被误当成真实结果的占位 200。登记表是 "
@@ -522,10 +600,11 @@ lines.append("")
 if _UNSUPPORTED:
     lines.append(f"当前共 **{len(_UNSUPPORTED)}** 条：")
     lines.append("")
-    lines.append("| Method | Path |")
-    lines.append("|---|---|")
+    lines.append("| Method | Path | 恒定响应 | 依据 / 不实现原因 |")
+    lines.append("|---|---|---|---|")
     for _meth, _path in _UNSUPPORTED:
-        lines.append(f"| `{_meth}` | `{_path}` |")
+        _resp, _basis = _UNSUPPORTED_META[(_meth, _path)]
+        lines.append(f"| `{_meth}` | `{_path}` | {_resp} | {_basis} |")
 else:
     lines.append("_（无）_")
 lines.append("")

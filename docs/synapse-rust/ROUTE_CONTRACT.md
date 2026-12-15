@@ -1,6 +1,6 @@
 # synapse-rust 路由契约（Route Contract）
 
-> 自动生成于 2026-12-15，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
+> 自动生成于 2026-12-16，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
 >
 > 本文件是后端 HTTP 契约的**事实来源之一**（机器侧权威为 `derived_routes.rs` 生成的 `RouteLedger`，启动时校验、集成测试 PATCH 探测）。人工文档（INDEX.md / API_COVERAGE_REPORT.md）须与之保持一致。
 >
@@ -113,23 +113,23 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 当前共 **15** 条：
 
-| Method | Path |
-|---|---|
-| `GET` | `/_matrix/client/v3/rooms/{room_id}/keys/distribution` |
-| `GET` | `/_matrix/client/v3/thirdparty/location` |
-| `GET` | `/_matrix/client/v3/thirdparty/location/{protocol}` |
-| `GET` | `/_matrix/client/v3/thirdparty/user` |
-| `GET` | `/_matrix/client/v3/thirdparty/user/{protocol}` |
-| `GET` | `/_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}` |
-| `POST` | `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` |
-| `POST` | `/_matrix/client/v1/rtc/livekit/delegate_delayed_leave` |
-| `POST` | `/_matrix/client/v3/keys/backup/secure/{backup_id}/verify` |
-| `POST` | `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` |
-| `POST` | `/_matrix/federation/v1/rtc/livekit/get_token` |
-| `POST` | `/_matrix/vendor/v1/voice/{media_id}/convert` |
-| `POST` | `/_matrix/vendor/v1/voice/{media_id}/optimize` |
-| `POST` | `/_matrix/vendor/v1/voice/{media_id}/transcription` |
-| `PUT` | `/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score` |
+| Method | Path | 恒定响应 | 依据 / 不实现原因 |
+|---|---|---|---|
+| `GET` | `/_matrix/client/v3/rooms/{room_id}/keys/distribution` | `403 M_FORBIDDEN` | 服务端内部簿记，客户端无合法调用用途（RD-19） |
+| `GET` | `/_matrix/client/v3/thirdparty/location` | `404 M_NOT_FOUND` | 本机未配置第三方身份桥（location），保留路由以区分「无桥」与未知路径（RD-15） |
+| `GET` | `/_matrix/client/v3/thirdparty/location/{protocol}` | `404 M_NOT_FOUND` | 本机未配置第三方身份桥（location），保留路由以区分「无桥」与未知路径（RD-15） |
+| `GET` | `/_matrix/client/v3/thirdparty/user` | `404 M_NOT_FOUND` | 本机未配置第三方身份桥（user），保留路由以区分「无桥」与未知路径（RD-15） |
+| `GET` | `/_matrix/client/v3/thirdparty/user/{protocol}` | `404 M_NOT_FOUND` | 本机未配置第三方身份桥（user），保留路由以区分「无桥」与未知路径（RD-15） |
+| `GET` | `/_matrix/vendor/v1/rooms/{room_id}/keys/{event_id}` | `404 M_UNRECOGNIZED` | 无事件密钥存储；先校验房间可见性再恒定拒绝，避免旧 200 空列表误导（C-1/BE-02） |
+| `POST` | `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` | `400 M_INVALID_PARAM` | 无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，unstable 别名（MSC4195/RD-17） |
+| `POST` | `/_matrix/client/v1/rtc/livekit/delegate_delayed_leave` | `400 M_INVALID_PARAM` | 无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，stable 别名（MSC4195/RD-17） |
+| `POST` | `/_matrix/client/v3/keys/backup/secure/{backup_id}/verify` | `410`（`M_NOT_FOUND`） | 服务端不再持有备份密钥，无法校验 passphrase；由客户端本地校验 |
+| `POST` | `/_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token` | `400 M_INVALID_PARAM` | 无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，联邦 unstable 别名（MSC4195/RD-17） |
+| `POST` | `/_matrix/federation/v1/rtc/livekit/get_token` | `400 M_INVALID_PARAM` | 无本机 LiveKit SFU；与上游 `no_local_sfu_error()` 逐字对齐，联邦 stable 别名（MSC4195/RD-17） |
+| `POST` | `/_matrix/vendor/v1/voice/{media_id}/convert` | `404 M_UNRECOGNIZED` | MSC3245 明确编码在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03） |
+| `POST` | `/_matrix/vendor/v1/voice/{media_id}/optimize` | `404 M_UNRECOGNIZED` | MSC3245 明确优化在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03） |
+| `POST` | `/_matrix/vendor/v1/voice/{media_id}/transcription` | `404 M_UNRECOGNIZED` | MSC3245 明确转写在客户端完成；服务端不提供语音处理（`server_side_processing=false`，ARCH-03） |
+| `PUT` | `/_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score` | `403 M_FORBIDDEN` | 举报评分不由客户端 API 修改；恒定拒绝并记录被拒请求（RD-18） |
 
 ## 模块级路由清单（逐模块）
 
