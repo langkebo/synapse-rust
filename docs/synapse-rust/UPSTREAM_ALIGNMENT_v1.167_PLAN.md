@@ -26,9 +26,9 @@
 | **已确证未实现** | **1 项**：sticky event 的 sender 懒加载成员 + per-room limit（§2.4） |
 | **本地天然免疫** | 7 项（Rust 重写导致的架构差异，附理由） |
 | **不适用** | 6 项（本地未实现该特性，或本地不用该技术栈） |
-| **已决策实施（新特性）** | **4 项**（2026-12-12 决定全部实现）：IMP-01 阅后即焚、IMP-02 MSC4195 LiveKit 直连、IMP-03 MSC4536、IMP-04 MSC4388（详见 §5） |
+| **已决策实施（新特性）** | **4 项，已全部实现（2026-12-15 复核）**：IMP-01 阅后即焚、IMP-02 MSC4195 LiveKit 直连、IMP-03 MSC4536、IMP-04 MSC4388（详见 §5） |
 
-**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现；**缺陷类需动手 5 项**，其中 **3 项涉正确性或互通**（§1.1 递归越界、§1.3 拒收上游稳定配置值、§1.4 AS 被遮蔽），另 2 项是端点/载荷层面的差距。此外**已决定完整实现 4 项新特性**（§5），这 4 项不是「对齐落后」而是「能力扩展」，其中 2 项会改动路由契约链。
+**一句话**：v1.166/v1.167 的上游变更中，绝大多数要么本地架构天然免疫，要么本地未实现；**缺陷类需动手 5 项**，其中 **3 项涉正确性或互通**（§1.1 递归越界、§1.3 拒收上游稳定配置值、§1.4 AS 被遮蔽），另 2 项是端点/载荷层面的差距。此外**4 项新特性**（§5：IMP-01…IMP-04）已于 2026-12-15 前全部落地，不再属于待办。
 
 ---
 
@@ -1179,7 +1179,7 @@ already started a recoverer for one of them before the scheduler started*。上�
 
 | 上游条目 | 本地状态 | 处理 |
 |---|---|---|
-| **#20493** MSC2228 自毁事件过期 | **完全未实现**（全局搜 `MSC2228` / `self_destruct` 零命中） | 见 §5，需产品决策 |
+| **#20493** MSC2228 自毁事件过期 | ✅ 已实现（IMP-01，`config/self_destruct.rs` + 存储/服务接线） | 见 §5 IMP-01 |
 | **#20282** 联邦媒体 multipart 分块下载 | 未取证本地是否有该路径 | 若本地联邦媒体下载不依赖 multipart，则不适用 |
 | **#20429** 媒体下载失败留空文件 | 本地 `media_service` 有独立实现 | 建议单独核查（不属本文范围） |
 | **#20495** PG18 `device_lists_changes_in_room` 统计 | 本地表名为 `device_lists_changes`（无 `_in_room` 变体） | 若未来升 PG18 需评估统计抖动 |
@@ -1198,6 +1198,8 @@ already started a recoverer for one of them before the scheduler started*。上�
 > **路由影响不等**：IMP-02（4 条）、IMP-03（1 条）**新增路由字面量 ⇒ 必须走契约链**；IMP-01 走**事件字段**（`m.self_destruct`）、IMP-04 只改**已有端点**的内部实现 ⇒ **二者不新增路由**。
 
 ### 实施项总览
+
+> **状态（2026-12-15）**：下表 4 项全部已实现并关闭，不再作为待办。
 
 | 编号 | 主题 | 现状基数 | 净新增工作量 | 优先级 | 是否改路由 |
 |---|---|---|---|---|---|
@@ -1471,7 +1473,7 @@ TEST_DATABASE_URL="postgresql://synapse:$(bash scripts/lib/db_credentials.sh pas
 - 客户端用 `host` / `srflx` candidate 直连 SFU；UDP 不通时用 **TCP 7881** 兜底。
 - 只有**对称 NAT / 完全封锁 UDP** 的严格网络才需要 TURN 中继，且由 **LiveKit 内建 TURN**（`rtc.turn`）提供，
   **与 Synapse 无关，也不经 coturn**。
-- 本地：**未实现**（MSC4195 零条路由）。
+- 本地：**已实现**（IMP-02，MSC4195 `get_token` / 联邦转发 / stable 宣告 / SFU 成员摘除均已落地）。
 
 **C · 本地当前实际形态（缺口所在）**
 
@@ -1910,7 +1912,7 @@ python3 scripts/ci/check_doc_metrics.py                  # OK
 本仓有一条守卫 `test_unstable_features_require_a_route_probe_or_whitelist_entry`：
 在**空路由面**上取值为 `true` 的每个键，必须要么有路由探针，要么在
 `BEHAVIOR_ONLY_UNSTABLE_FEATURES` 白名单里。而 `org.matrix.msc4195.stable` 的语义是
-「客户端可以拿 LiveKit token」—— 本仓**还没有** `get_token` 端点（属 5.2.7.2+）。
+「客户端可以拿 LiveKit token」—— 当时本仓**还没有** `get_token` 端点（属 5.2.7.2+，现已落地）。
 
 若只按配置开关宣告，就等于告诉客户端「来取 token」，而它一旦来取就是 404，
 客户端会反复重试并报「token 无效」—— **比不宣告更糟**。
@@ -1922,8 +1924,8 @@ config.matrix_rtc.advertise_msc4195_stable          // 运维显式开启（默�
   && manifest_has_route("POST", "/_matrix/client/v1/rtc/livekit/get_token")  // 端点已注册
 ```
 
-由于端点尚未实现，**即使把配置写成 `true` 也不会宣告** —— 刻意的 fail-closed。
-第二条门禁在 5.2.7.3 落地端点后自然生效（**代码未改**，仅探针从「只认 stable」改成「stable 或 unstable 任一」，见 5.2.7.3 的实施记录）。
+端点落地前（历史状态），**即使把配置写成 `true` 也不会宣告** —— 刻意的 fail-closed。
+第二条门禁在 5.2.7.3 落地端点后自然生效（**代码未改**，仅探针从「只认 stable」改成「stable 或 unstable 任一」，见 5.2.7.3 的实施记录）；当前端点已存在，是否宣告由 `advertise_msc4195_stable` 控制（默认 `false`）。
 
 > **与上游口径的差异（有意保留，勿当 bug 修）**：上游的 `advertise_msc4195_stable` 只在
 > **AS 代理**场景下起作用；一旦 Synapse 自己提供端点（本仓即此形态），它**恒宣告**该 flag，
@@ -2616,7 +2618,12 @@ bash scripts/quality/preflight.sh --slow
 
 #### 5.3.2 本地现状
 
-- **完全没有**：派生表 `4536` 零命中，无 handler，无配置。
+> **2026-12-15 复核**：已按本节方案实现。路由在 `synapse-web/src/routes/assembly.rs`，
+> handler 在 `synapse-web/src/routes/handlers/profile_query.rs`，开关为
+> `experimental.msc4536_enabled`（默认 `false`，关闭时 404 `M_UNRECOGNIZED`，对齐上游）。
+> 以下为实施前现状记录。
+
+- **实施前完全没有**：派生表 `4536` 零命中，无 handler，无配置。
 - 但**有可复用的底层**：
   - `synapse-web/src/routes/account_compat.rs` 已有单用户 profile 读取（含 `can_view_profile_for_requester` 可见性判断）
   - `account_identity_service` 有 `can_view_profile_for_requester_batch`（**批量可见性判断已存在**）
@@ -2937,6 +2944,8 @@ bash scripts/quality/preflight.sh --slow
 
 ### 5.6 建议的执行顺序（含前置）
 
+> **执行状态（2026-12-15）**：IMP-01…IMP-04 已全部完成，以下顺序保留为实施记录。
+
 ```
 前置：先清掉工作区既有的 ts_order 违规（push/retry.rs:95），否则所有提交都被拦
   ↓
@@ -2954,6 +2963,8 @@ IMP-02（4 条路由 + 契约链 + JWT + 联邦，最重，最后做）
 ## 6. 建议执行顺序（差距修复 + 新特性实施 统一排序）
 
 ### 6.1 全景顺序
+
+> **执行状态（2026-12-15）**：IMP-01…IMP-04 与 §1 的 5 项缺陷修复均已落地；以下排序保留为历史计划。
 
 ```
 ═══ 阶段 0：解除阻塞（必做，否则所有提交都会被拦）═══

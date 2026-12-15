@@ -4,6 +4,7 @@
 > **基线**：`4f8f06061`（工作区 clean）。  
 > **状态**：`DONE` —— S1–S7 已全部完成（提交见 §8），恢复演练记录见 `docs/runbook/DB_RESTORE_DRILL.md` §7.5；**默认关闭**，未达容量触发线不启用。
 > **范围**：仅覆盖 `events` 的「导出 → 校验 → 分批删除」冷归档；`room_memberships` 不纳入本计划（当前态表，见 §7）。
+> **后记（2026-12-15）**：原列为 Phase 6 / 明确不纳入的后续项已全部落地——F1 S3/MinIO 后端（`bce3ae7fc`）、F2 真实库回灌工具（`322336cdc`）、F3 归档管理 HTTP 端点（`728b6026f`）、F4 成员墓碑清理（`d9bd87616`）、F5 容量度量与设计评估（`d9bd87616`，暂不迁移）。下文 §5 / §7 保留为当时计划快照。
 
 ---
 
@@ -276,8 +277,8 @@ cargo test --locked --test integration --features "test-utils,privacy-ext,voice-
 
 - **`room_memberships` 归档**：当前态表（`UNIQUE (room_id, user_id)`，对 `rooms` / `users` 均 `ON DELETE CASCADE`），没有历史行可冷存；如后续要瘦身，另立方案（移走到 `room_memberships_archive` 或按 `updated_ts` 清理 `leave/ban` 行）。
 - **RANGE 分区改型**：仅在 §1 容量触发后单独立项。
-- **HTTP 管理端点**：首期只做后台任务与配置文件，不暴露 admin API；如需手工触发，先通过 restart/配置开关验证。
-- **S3/MinIO 后端**：Phase 6 单独提交，首期只实现 `LocalDirSink`。
+- **HTTP 管理端点**：首期只做后台任务与配置文件，不暴露 admin API；如需手工触发，先通过 restart/配置开关验证。（后记：已由 F3 实现，HTTP 触发默认关闭。）
+- **S3/MinIO 后端**：Phase 6 单独提交，首期只实现 `LocalDirSink`。（后记：已由 F1 实现。）
 
 ---
 

@@ -163,8 +163,8 @@ AND state_key IS NULL
 2. **演练态**：`enabled=true` + `dry_run=true`，核对候选行数/估算字节与周期耗时。
 3. **本地后端灰度**：`enabled=true` + `dry_run=false`，小 `max_rooms_per_cycle`，
    核对 manifest 状态、对象校验、删除计数与 Prometheus 指标。
-4. **对象存储扩展**：后续实现 S3/MinIO 后端时只新增 `ArchiveSink` 实现，不改编排层；
-   切换前先重跑 runbook §7 恢复演练。
+4. **对象存储扩展**：S3/MinIO 后端已实现（F1，`bce3ae7fc`），通过 `retention.archive.backend`
+   切换，不改编排层；切换前先重跑 runbook §7 恢复演练。
 5. **回滚**：将 `enabled` 置回 `false` 即回到原 retention 直删路径，无需回滚 schema；
    `event_archive_manifests` 残留行仅用于排查，不影响读路径。
 
@@ -176,6 +176,12 @@ AND state_key IS NULL
 > [`ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md)。
 >
 > **后续状态（2026-12-15）**：
+> - **F1 已实施**：S3/MinIO 归档后端（`bce3ae7fc`），`ArchiveBackend::{Local,S3}` +
+>   `s3_sink.rs`，依赖选型见 `docs/audit/ARCH04_S3_CLIENT_ADR_2026-12-15.md`。
+> - **F2 已实施**：单房间回灌工具 `scripts/ops/archive_restore_into_public.sh`
+>   （`322336cdc`）与真实库自测 `scripts/ops/archive_restore_into_public_selftest.sh`。
+> - **F3 已实施**：归档管理 HTTP 端点（`728b6026f`），位于 `synapse-web/src/routes/admin/archive.rs`，
+>   `http_trigger_enabled` 默认关闭且仅 `super_admin` 可达。
 > - **F4 已实施**：新增 `retention.membership_tombstone_ttl`（默认 `0` 关闭，零查询/零行为变化），
 >   仅清理满足「`leave` + 行超 TTL + 房间无 join 当前成员且无 cutoff 后事件」的成员墓碑，
 >   带批量上限、Prometheus 指标、日志与 admin retention 状态字段；
@@ -185,12 +191,9 @@ AND state_key IS NULL
 >   [`ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md)；
 >   当前 `events` 为 `HASH(event_id)` 16 分区，未触发 200 GiB / 1 亿行门槛，不执行 S1–S3 分区改型。
 
-- **`room_memberships` 归档**：当前态表，不纳入本计划；如需瘦身另立方案。
+- **`room_memberships` 冷归档**：当前态表，不纳入本计划；瘦身已由 F4 墓碑清理承接。
 - **`HASH` → `RANGE` 分区改型**：容量触发后单独立项。
-- **S3/MinIO 后端**：首期仅 `LocalDirSink`，通过 `ArchiveSink` trait 预留接缝。
-- **HTTP 管理端点**：首期仅后台任务 + 配置开关，不暴露 admin API。
-- **派生表恢复**：`event_search`、`state_group_state`、`event_relations` 等不随归档导出，
-  恢复后需重建或接受搜索结果缺失。
+- **派生表恢复**：已由 F2 回灌工具处理外键/触发器边界，见 runbook §7.5 与 §7.6。
 
 ---
 

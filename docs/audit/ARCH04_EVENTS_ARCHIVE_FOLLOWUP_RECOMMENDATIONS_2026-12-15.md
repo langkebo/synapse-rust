@@ -9,13 +9,13 @@
 
 ## 0. 总览与优先级
 
-| 编号 | 事项 | 优先级 | 建议触发条件 | 预估形态 |
+| 编号 | 事项 | 原优先级 | 状态（2026-12-15） | 交付形态 |
 |---|---|---|---|---|
-| **F1** | 对象存储后端（S3 / MinIO） | **P1** | 准备把 `retention.archive.enabled` 开到生产，或部署多实例 / 需要异地可读 | 新增 `ArchiveSink` 实现 + 配置段，不改编排层 |
-| **F2** | 恢复后的派生表处理与真实库回灌工具 | **P1** | 真正执行一次 `events` 回灌到 `public` 前；恢复演练升级时 | 新 ops 脚本 + runbook 扩展 + 真库测试 |
-| **F3** | 归档管理 HTTP 端点 | **P2** | 开启 `dry_run` 后产生 manifest，运维需要看状态/手工触发 | 只读端点先行，再补受控触发端点 |
-| **F4** | `room_memberships` 瘦身 / 清理 | **P2（先度量）** | 表体积或 `leave/ban` 墓碑行占比超过阈值 | 优先做留存清理，不建议照搬冷归档 |
-| **F5** | `events` 从 `HASH` 改 `RANGE` 分区 | **P3（先度量）** | 归档开启并完成至少一个 retention 周期后，时间线查询与清理仍明显受 16 分区拖累 | 独立设计文档 + 迁移脚本，成本最高 |
+| **F1** | 对象存储后端（S3 / MinIO） | **P1** | ✅ 已完成（`bce3ae7fc`）：`ArchiveBackend::{Local,S3}`、`s3_sink.rs`、ADR 已落 | 新增 `ArchiveSink` 实现 + 配置段，不改编排层 |
+| **F2** | 恢复后的派生表处理与真实库回灌工具 | **P1** | ✅ 已完成（`322336cdc`）：`archive_restore_into_public.sh` + 真库自测 | 新 ops 脚本 + runbook 扩展 + 真库测试 |
+| **F3** | 归档管理 HTTP 端点 | **P2** | ✅ 已完成（`728b6026f`）：`routes/admin/archive.rs` + 集成测试 | 只读端点先行，再补受控触发端点 |
+| **F4** | `room_memberships` 瘦身 / 清理 | **P2（先度量）** | ✅ 已完成（`d9bd87616`）：`retention.membership_tombstone_ttl` 默认关闭的 `leave` 墓碑清理 | 优先做留存清理，不建议照搬冷归档 |
+| **F5** | `events` 从 `HASH` 改 `RANGE` 分区 | **P3（先度量）** | ⏸ 度量已交付（`d9bd87616`），本轮暂不迁移 | 独立设计文档 + 迁移脚本，成本最高 |
 
 **跨事项前置建议**：无论先做哪一项，都建议补一个最小观测面板/巡检脚本，持续输出
 `events` 行数与分区体积、`event_archive_manifests` 各状态数量、归档对象目录/桶体积、
@@ -37,13 +37,18 @@ retention 周期耗时与失败数，作为 F1–F5 的触发判据。
 
 ## 1. F1：对象存储后端（S3 / MinIO）
 
-### 1.1 为什么现在不做
+> **状态（2026-12-15）**：已实现（`bce3ae7fc`）。配置 `retention.archive.backend` 支持
+> `local` / `s3`，新增 `synapse-services/src/event_archive_service/s3_sink.rs`，
+> 依赖选型见 `docs/audit/ARCH04_S3_CLIENT_ADR_2026-12-15.md`；`wiring/admin.rs` 按配置构造
+> `ArchiveBackend`。以下保留实施前设计记录。
+
+### 1.1 背景：为什么首期不做
 
 首期只实现 `LocalDirSink`（本地目录、临时文件 + fsync + rename）是为了先把
 「导出 → 校验 → 删除」状态机跑通并验证失败不删。本地目录在多实例部署、跨机容灾、
 磁盘容量与人工误删方面都不适合作为长期唯一落点。
 
-### 1.2 建议设计
+### 1.2 原建议设计（已按此落点实现）
 
 - **只扩 sink，不动服务编排**：现有 `ArchiveSink` 只有 `put`/`get` 两个方法
   （`synapse-services/src/event_archive_service/sink.rs`），服务通过 `get` 回读校验 sha256。
@@ -107,7 +112,7 @@ retention:
 > `scripts/ops/archive_restore_into_public_selftest.sh`；操作步骤、恢复字段边界与失败注入记录见
 > [`DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7.5、§7.6。
 
-### 2.1 现状与边界
+### 2.1 现状与边界（实施前盘点，保留作恢复契约）
 
 当前归档只保证恢复 `events` 行；[`DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7 的演练只导入临时 schema 的
 最小 `events` 表，没有触发器、外键与派生表。现状基线中依赖 `events` 的约束/派生结构至少包括：
@@ -173,7 +178,7 @@ WHERE tgrelid = 'events'::regclass AND NOT tgisinternal;
 > 默认 `false`，触发端点需显式开启且仅 `super_admin` 可达；集成测试见
 > `tests/integration/api_admin_archive_tests.rs`。
 
-### 3.1 建议范围
+### 3.1 实施范围（原建议）
 
 复用 `synapse-web/src/routes/admin/retention.rs` 的鉴权（管理员提取器）、错误映射与审计写法，
 新增 `synapse-web/src/routes/admin/archive.rs` 并在 `synapse-web/src/routes/admin/mod.rs` 挂载。
@@ -348,12 +353,12 @@ WHERE m.membership IN ('leave', 'ban', 'knock')
 
 ---
 
-## 6. 建议实施顺序
+## 6. 原建议实施顺序与完成情况
 
-1. **先 F1 + F2，再考虑生产开启 `archive.enabled`**：生产启用前至少有可离开单机磁盘的对象落点，
-   以及把归档对象安全回灌 `public.events` 的工具；两者都需在 runbook §7 留下实测记录。
-2. **F3 只读端点随 dry-run 起步**：先在灰度环境看 manifest 状态与延迟，再决定是否开放 HTTP 触发。
-3. **F4 先跑度量 SQL**：增长可忽略就登记「无需处理」，确有膨胀再做墓碑清理，不做冷归档；
-   现已实现默认关闭的 `leave` 墓碑清理，度量统一走 `scripts/ops/archive_capacity_gate.sh`。
-4. **F5 排在最后且以度量为门槛**：归档生效一个 retention 周期后再评估；不做也能关闭该议题；
-   当前已交付度量脚本与设计文档，待 `f5.gate=OVER_THRESHOLD` 且归档后仍劣化再评审启动 S0–S3。
+1. **F1 + F2（生产开启 `archive.enabled` 前置）**：✅ 已完成（`bce3ae7fc` / `322336cdc`），
+   runbook §7 已记录实测。
+2. **F3 只读端点随 dry-run 起步**：✅ 已完成（`728b6026f`），HTTP 触发默认关闭且限 `super_admin`。
+3. **F4 先跑度量再决定清理**：✅ 已完成（`d9bd87616`），默认关闭的 `leave` 墓碑清理，
+   度量统一走 `scripts/ops/archive_capacity_gate.sh`。
+4. **F5 以度量为门槛**：⏸ 已交付度量脚本与 S0 设计文档，待 `f5.gate=OVER_THRESHOLD`
+   且归档后仍劣化再评审启动 S0–S3。

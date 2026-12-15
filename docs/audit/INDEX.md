@@ -24,7 +24,7 @@
 | **[BACKEND_REMAINING_ISSUES_2026-12-02.md](BACKEND_REMAINING_ISSUES_2026-12-02.md)** | **后端遗留问题与优化方案（基线 `5dd97a6c`）**：20 条（P1×9 / P2×11）+ 交付前置 3 条 + 排期与验收建议；面向后端开发直接派工 | 2026-12-02 |
 | **[ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)** | **ARCH-04 / P2-3 归档子项实现计划（基线 `4f8f06061`，`DONE`，默认关闭等容量触发）**：manifest 表、配置、存储层、服务编排、接线、测试清单、上线与回滚、DoD | 2026-12-15 |
 | **[ARCH04_EVENTS_ARCHIVE_FINAL_REPORT_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_FINAL_REPORT_2026-12-15.md)** | **ARCH-04 `events` 冷归档最终总结报告**：S1–S7 交付物与提交索引、核心设计语义、测试与恢复演练实测证据、上线回滚与未纳入项 | 2026-12-15 |
-| **[ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md)** | **ARCH-04 未纳入事项后续实施建议**：S3/MinIO 后端、派生表回灌工具、归档管理端点、`room_memberships` 清理、`HASH→RANGE` 分区，含优先级/触发条件/设计/验收/实施顺序 | 2026-12-15 |
+| **[ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md](ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md)** | **ARCH-04 未纳入事项后续实施记录**：F1 S3/MinIO 后端、F2 派生表回灌工具、F3 归档管理端点、F4 `room_memberships` 墓碑清理均已实施；F5 `HASH→RANGE` 分区交付度量与设计、暂不迁移，含设计/验收/完成情况 | 2026-12-15 |
 | **[ARCH04_S3_CLIENT_ADR_2026-12-15.md](ARCH04_S3_CLIENT_ADR_2026-12-15.md)** | **ARCH-04 归档 S3 客户端选型 ADR**：对比 `object_store`、`aws-sdk-s3` 与自建最小 SigV4 客户端，记录采纳自建客户端的能力/限制/安全与验证 | 2026-12-15 |
 | **[UNRESOLVED_ISSUES_SUMMARY.md](../archive/audit/UNRESOLVED_ISSUES_SUMMARY.md)** | 未解决问题总览（2026-10-06 快照；头部已标 `STATUS: HISTORICAL`，仅作沿革保留，现行口径见上方 living audit 与 10-29 清单） | 🗄 历史 |
 | **[INDEX.md](INDEX.md)** | 本索引文档 | 2026-12-15 |

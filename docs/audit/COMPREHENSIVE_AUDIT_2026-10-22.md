@@ -27,7 +27,7 @@
 
 > ✅ **本轮关闭 4 条**：RED-28 / RED-29 / RED-30 / CODE-06，提交 `c5d918c3b`，索引见附录 D。
 > CODE-06 的度量口径与复现脚本留在 §二（上一版「605 行测试函数」正是口径错的产物，别删）。
-> ✅ **ARCH-04 已于 2026-12-15 关闭**：`events` 冷归档按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7（默认关闭、本地目录后端、导出→校验→删除、恢复演练见 runbook §7）；`room_memberships` 按计划 §7 明确不纳入归档。
+> ✅ **ARCH-04 已于 2026-12-15 关闭**：`events` 冷归档按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7（默认关闭、本地目录后端、导出→校验→删除、恢复演练见 runbook §7）；后续事项也已落地（F1 S3/MinIO 后端 `bce3ae7fc`、F2 真实库回灌 `322336cdc`、F3 归档管理端点 `728b6026f`、F4 成员墓碑清整 `d9bd87616`、F5 容量度量与设计 `d9bd87616` 暂不迁移）；`room_memberships` 按计划 §7 不纳入冷归档（瘦身由 F4 承接）。
 > 剩余 2 条按原计划不动：PERF-12 / MAINT-07（明确不做）；PERF-11 已于 2026-12-15 按冷缓存实测触发并关闭。
 
 > ✅ **TEST-08 已关闭**（`9a65f960f`）：删掉 2 个零引用方法、给 2 个 SFU getter 补读取侧单测，
@@ -87,7 +87,10 @@
   `enabled=false` 行为与计数不变（互操作真库测试覆盖）。
 - **恢复边界**：归档只保证恢复 `events` 消息行；派生表（`event_search` / `state_group_state` 等）
   不导出，恢复后需重建。恢复演练脚本与记录见 `docs/runbook/DB_RESTORE_DRILL.md` §7。
-- **保留项**：两表分区仍在；`room_memberships` 是当前态表，按计划 §7 明确不纳入归档。
+- **保留项**：两表分区仍在；`room_memberships` 是当前态表，按计划 §7 不纳入冷归档。
+- **后续已落地（2026-12-15）**：F1 S3/MinIO 后端（`bce3ae7fc`）、F2 真实库回灌工具
+  （`322336cdc`）、F3 归档管理 HTTP 端点（`728b6026f`，触发默认关闭）、F4 成员墓碑清理
+  （`d9bd87616`，默认关闭）、F5 容量度量脚本与分区设计（`d9bd87616`，暂不迁移）。
 
 ```bash
 # 复现
@@ -308,7 +311,7 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 | 序 | 编号 | 级别 | 一句话 | 前置 |
 |---|---|---|---|---|
-| 1 | ARCH-04 | P2 | `events` 冷归档（`room_memberships` 不纳入） | **已关闭（2026-12-15）**：ARCH-04 S1–S7 完成；见 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 与 runbook §7 |
+| 1 | ARCH-04 | P2 | `events` 冷归档（`room_memberships` 不纳入） | **已关闭（2026-12-15）**：ARCH-04 S1–S7 完成，F1–F4 后续项亦已落地、F5 度量与设计已交付（暂不迁移）；见 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 与 runbook §7 |
 | 2 | PERF-11 | P3 | `required_state` 批量化 | **已关闭（2026-12-15）**：冷缓存实测 62.4% 触发，落地后差值降至 17.3% |
 
 > ARCH-04 已按测量与演练关闭；`room_memberships` 归档明确不纳入本计划。PERF-11 已按测量证据关闭，不再占位。
@@ -406,7 +409,7 @@ e2e_honesty_tests (7)                 OK
 
 | 编号 | 一句话 | 关闭依据 |
 |---|---|---|
-| ARCH-04 | `events` 缺冷归档、只能直删 | 2026-12-15 按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7：manifest + `EventArchiveService`（导出→校验→删除、断点续跑、失败不删）+ `LocalDirSink` + startup 接线与 retention 互斥 + 恢复演练（runbook §7）；默认 `enabled=false`，`room_memberships` 明确不纳入 |
+| ARCH-04 | `events` 缺冷归档、只能直删 | 2026-12-15 按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7：manifest + `EventArchiveService`（导出→校验→删除、断点续跑、失败不删）+ `LocalDirSink` + startup 接线与 retention 互斥 + 恢复演练（runbook §7）；后续项 F1 S3/MinIO 后端（`bce3ae7fc`）、F2 真实库回灌（`322336cdc`）、F3 HTTP 端点（`728b6026f`）、F4 成员墓碑清理（`d9bd87616`）、F5 度量与设计（`d9bd87616`，暂不迁移）均已完成；默认 `enabled=false`，`room_memberships` 不纳入冷归档 |
 | RED-28 | 语音上限**两个真相源**：`MAX_VOICE_DATA_SIZE`（10MB，全仓零调用）与真正生效的 `MAX_VOICE_SIZE`（50MB）并存，改一处不影响行为 | `c5d918c3b`。**删零调用那份**：常量与 `lib.rs` 的 re-export 一并删除，只留 `voice_service::MAX_VOICE_SIZE` 并提升为 `pub const`，文件里两处 50MB 字面量改为引用它 ⇒ 上限只有一个真相源。**判据**：`cargo check -p synapse-services` 绿、`MAX_VOICE_DATA_SIZE` 全仓 0 命中、语音相关单测全绿 |
 | RED-29 | `RtcMetrics` 的 7 个计数器只写模块内 `AtomicU64`，`/metrics` 永远看不到，依赖它们的 `RtcSfuRemovalFailures` 告警不可能触发 | `c5d918c3b`。**接导出，而不是连写入一起删**：7 个 `Counter` 注册进 `MetricsCollector`（`ServerMetrics::rtc`，`server_metrics/registration.rs`），写入侧累加后镜像到 collector；新增 `RtcSfuRemovalFailures` 告警（`alerting-rules.yml`，`increase(...[5m]) > 0`，for 1m，warning）与 promtool 用例。**判据**：`cargo test -p synapse-common --lib rtc` 绿（断言 7 个序列名都出现在 `to_prometheus_format()`）；promtool 用例通过 + reload 后序列可见 |
 | RED-30 | 与 RED-28 同一处的另一半：`voice_service.rs` 与 `lib.rs` re-export 各写一遍 50MB 字面量 | `c5d918c3b`。**随 RED-28 一并关闭**：`MAX_VOICE_SIZE` 提升为 `pub const` 后由测试直接引用，两处字面量消失，测试不再各写一份魔法数 |
