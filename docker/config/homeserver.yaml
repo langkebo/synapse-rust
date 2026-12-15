@@ -1,12 +1,12 @@
 server:
+  # 规范 Matrix 身份单一来源：`name` 必填；省略 `server_name` 时由 `name` 派生，
+  # `federation.server_name` / `worker.replication.server_name` 也沿用该值（审计 #19）。
   name: "${SERVER_NAME:-localhost}"
   host: "0.0.0.0"
   port: 8008
   public_baseurl: "${PUBLIC_BASEURL:-http://localhost:8008}"
   signing_key_path: "/app/data/signing.key"
   macaroon_secret_key: "${MACAROON_SECRET:?MACAROON_SECRET is required}"
-  # 规范 Matrix 身份：server_name 是单一真相源；name 保留兼容（应与 server_name 一致）。
-  server_name: "${SERVER_NAME:-localhost}"
   registration_shared_secret: "${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET is required}"
   max_upload_size: 52428800
   # 单个请求的墙钟上限（秒）。缺省（不写）即 30s；长轮询端点（/sync、/events）另有
@@ -105,11 +105,12 @@ rate_limit:
     - "x-forwarded-for"
     - "x-real-ip"
     - "forwarded"
-  # 代理信任（登录锁定的客户端 IP 取值也走这里）。子网必须等于 docker compose
-  # 网络的 ipam 子网，见 `docker/docker-compose.yml` 的 `networks.synapse-network`。
+  # 代理信任（登录锁定的客户端 IP 取值也走这里）。子网与 compose 网络、`rate_limit.yaml`
+  # 共用同一个环境变量 `SYNAPSE_NETWORK_SUBNET`（单一事实来源，审计 #22），
+  # 不再需要在三处手工同步 CIDR。
   trust_forwarded: true
   trusted_proxies:
-    - "192.168.97.0/24"
+    - "${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}"
   include_headers: true
   exempt_paths:
     - "/"
@@ -543,8 +544,11 @@ matrix_rtc:
   #     livekit_api_secret: "${LIVEKIT_API_SECRET:-}"
   transports: []
 
-url_preview:
-  enabled: false
+# URL previews（审计 #18）：唯一开关是 `media.url_preview_enabled`（布尔；bool 无法用
+# `${VAR}` 插值，临时覆盖用 `SYNAPSE__MEDIA__URL_PREVIEW_ENABLED=true`）。
+# 上游 `url_preview.enabled` 不再被接受；`url_preview:` 只保留 `ip_range_blacklist`（如需自定义）。
+media:
+  url_preview_enabled: false
 
 push:
   enabled: false

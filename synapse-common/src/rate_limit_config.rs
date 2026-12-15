@@ -144,7 +144,7 @@ pub struct RateLimitConfigFile {
     /// CIDR strings for trusted reverse proxies (e.g. "10.0.0.0/8", "127.0.0.1/32").
     /// X-Forwarded-For / X-Real-IP / Forwarded headers are only trusted when the
     /// direct TCP peer address matches one of these networks.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::config::deserialize_env_string_list")]
     /// `trusted_proxies` field.
     pub trusted_proxies: Vec<String>,
     /// Whether to trust forwarded headers at all. When false (default), the peer

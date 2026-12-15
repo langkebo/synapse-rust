@@ -100,7 +100,7 @@
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,744 个 `.rs` / 574,758 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,745 个 `.rs` / 575,212 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -976,7 +976,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 | 8 | ✅ **P2-8 MSC4388**（2026-11-21 已完成） | 新版客户端 QR 登录 | 5 条不稳定路由 + 内存 CAS 存储 |
 | 9 | ✅ **P3-1 / P3-2**（2026-11-21 完成） | 性能与语义打磨：`HEAD` 只 stat 不读盘；滑同步新物化房间 `initial: true` | 各 1 处 + 2 个用例 |
 | 10 | ✅ **P3-3 MSC4242 口径降级**（2026-11-21 完成）；✅ **P3-4 / P3-5**（2026-11-22 完成：线程 CPU 指标落地；媒体上传改流式）；⚠️ P3-4 的「其余三项」已于 2026-12-12 改判（公告房仍不做，MSC4536 / livekit 转入 §10.1.1 实施） | P3-3 只改文档；P3-4 / P3-5 见 §4.4 / §5.3 | 文档 + metrics + 上传链路 |
-| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 583）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
+| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 586）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
 | 12 | ✅ **P4-2 CAS 降级**（2026-11-21 已完成，选 ②） | 移出 `all-extensions` + S2 豁免登记；不再"开了也指不到 IdP" | `Cargo.toml` ×2 + 部署清单 |
 | 13 | ✅ **P4-4 生产组合构建档**（2026-11-21 复核完成） | C5 车道 `cargo check --features all-extensions --bins` 已存在 | 0 代码 |
 | 14 | ✅ **P4-3 同步共享读取层**（2026-11-21 完成） | 改动集中、有既有用例兜底 | `sync_helpers` + 两处调用点 + 3 个单测 |

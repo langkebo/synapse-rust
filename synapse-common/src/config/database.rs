@@ -60,6 +60,7 @@ fn default_database_connection_timeout_secs() -> u64 {
 
 /// 数据库连接配置。
 #[derive(Clone, Deserialize, Educe)]
+#[serde(deny_unknown_fields)]
 #[educe(Debug)]
 /// Represents DatabaseConfig.
 pub struct DatabaseConfig {
@@ -136,6 +137,7 @@ impl Default for DatabaseConfig {
 
 /// Redis 缓存配置。
 #[derive(Clone, Deserialize, Default, Educe)]
+#[serde(deny_unknown_fields)]
 #[educe(Debug)]
 /// Represents RedisConfig.
 pub struct RedisConfig {
@@ -191,6 +193,7 @@ impl RedisConfig {
 
 /// 熔断器配置
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// Represents CircuitBreakerConfig.
 pub struct CircuitBreakerConfig {
     /// 是否启用熔断器

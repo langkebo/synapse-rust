@@ -122,6 +122,7 @@ fn default_ip_blacklist() -> Vec<String> {
 /// never wired and were removed. `url_blacklist` was also removed together with
 /// its `UrlBlacklistRule` type.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// Represents UrlPreviewConfig.
 pub struct UrlPreviewConfig {
     #[serde(default = "default_ip_blacklist")]

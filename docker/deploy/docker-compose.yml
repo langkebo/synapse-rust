@@ -249,6 +249,9 @@ services:
       DB_NAME: ${POSTGRES_DB:-synapse}
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
       SERVER_NAME: ${SERVER_NAME:?SERVER_NAME must be set}
+      # 与 networks.synapse-network.ipam 同源；homeserver.yaml/rate_limit.yaml 的
+      # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。
+      SYNAPSE_NETWORK_SUBNET: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}
       PUBLIC_BASEURL: ${PUBLIC_BASEURL:?PUBLIC_BASEURL must be set}
       # 双名环境变量已收敛为 `*_SHARED_SECRET`（与 homeserver.yaml 占位符一致）。
       ADMIN_SHARED_SECRET: ${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET must be set}
@@ -276,10 +279,9 @@ services:
       # CORS 唯一真相源：homeserver.yaml 的 cors.allowed_origins（不再注入 ALLOWED_ORIGINS，
       # 否则会在 YAML 列表之外形成第二份来源；需要动态调试时再临时设置该 env 作回退）。
       CORS_ORIGIN_PATTERN: ${CORS_ORIGIN_PATTERN:-^https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$}
-      SYNAPSE__DATABASE__POOL_SIZE: ${SYNAPSE__DATABASE__POOL_SIZE:-20}
-      SYNAPSE__DATABASE__MAX_SIZE: ${SYNAPSE__DATABASE__MAX_SIZE:-50}
-      SYNAPSE__DATABASE__MIN_IDLE: ${SYNAPSE__DATABASE__MIN_IDLE:-10}
-      SYNAPSE__DATABASE__CONNECTION_TIMEOUT: ${SYNAPSE__DATABASE__CONNECTION_TIMEOUT:-60}
+      # DB 连接池唯一来源：homeserver.yaml 的 `database.{max_size,min_idle,connection_timeout}`。
+      # 需要临时覆盖时用 `SYNAPSE__DATABASE__MAX_SIZE` 等环境变量（启动 WARN 会列出被覆盖键），
+      # 不再在 compose 里再写一份默认值（审计 #23）。
       RUST_LOG: ${RUST_LOG:-info}
       # jemalloc profiler 配置（内存泄漏诊断）。空值=关闭；.env 里 MALLOC_CONF 设值即启用。
       MALLOC_CONF: ${MALLOC_CONF:-}
@@ -287,12 +289,9 @@ services:
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-false}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-synapse:}
       SYNAPSE__SERVER__MEGOLM_ENCRYPTION_KEY_PATH: ${SYNAPSE_MEGOLM_ENCRYPTION_KEY_PATH:-/app/data/megolm.key}
-      # 邮箱 SMTP 端口/TLS 覆盖：此前只有 worker 块有这三条，app 与 worker 读同一份
-      # homeserver.yaml，缺了它们时 app 里 `SYNAPSE__SMTP__*` 不生效（.env 的 SMTP_PORT/TLS
-      # 只对 worker 生效）。与 worker 块保持一致。
-      SYNAPSE__SMTP__PORT: ${SMTP_PORT:-587}
-      SYNAPSE__SMTP__TLS: ${SMTP_TLS:-true}
-      SYNAPSE__SMTP__FORCE_TLS: ${SMTP_FORCE_TLS:-false}
+      # SMTP 端口/TLS 唯一来源：homeserver.yaml 的 `smtp.*` 字面量；需要临时覆盖时
+      # 用 `SYNAPSE__SMTP__PORT` / `SYNAPSE__SMTP__TLS` / `SYNAPSE__SMTP__FORCE_TLS`
+      # （启动 WARN 会列出被覆盖键），不再在 compose 里再写一份默认值（审计 #23）。
       # /metrics 抓取凭证：public: false 时依赖 bearer token（文件挂载见 volumes）。
       PROMETHEUS_AUTH_TOKEN_FILE: /run/secrets/prometheus-app-token
     volumes:
@@ -423,6 +422,9 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-synapse:}
       SERVER_NAME: ${SERVER_NAME:?SERVER_NAME must be set}
+      # 与 networks.synapse-network.ipam 同源；homeserver.yaml/rate_limit.yaml 的
+      # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。
+      SYNAPSE_NETWORK_SUBNET: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
       # worker 启动即 `ensure_token_hash_secret_or_exit`（缺失直接退出）；
       # 且必须与主进程同值，否则两边产出的 token 哈希互不认。
@@ -436,12 +438,8 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # `.env` 的 SMTP_PORT / SMTP_TLS / SMTP_FORCE_TLS 经 `SYNAPSE__` 覆盖生效
-      # （env 源按 u16/bool 转型）。默认值与 homeserver.yaml 字面量一致，
-      # 未在 `.env` 设置时行为不变。
-      SYNAPSE__SMTP__PORT: ${SMTP_PORT:-587}
-      SYNAPSE__SMTP__TLS: ${SMTP_TLS:-true}
-      SYNAPSE__SMTP__FORCE_TLS: ${SMTP_FORCE_TLS:-false}
+      # SMTP 端口/TLS 唯一来源：homeserver.yaml 的 `smtp.*` 字面量；临时覆盖用
+      # `SYNAPSE__SMTP__PORT` / `SYNAPSE__SMTP__TLS` / `SYNAPSE__SMTP__FORCE_TLS`。
       RUST_LOG: ${RUST_LOG:-info}
       TZ: ${TZ:-UTC}
     volumes:
@@ -520,11 +518,11 @@ services:
 networks:
   synapse-network:
     driver: bridge
-    # 固定子网：`rate_limit.trusted_proxies` / 登录锁定的 `trusted_proxies` 必须写死
-    # 一个 CIDR，而 docker 默认是**自动分配**（换宿主机就可能从 172.x 变成别的），
-    # 那样转发头会被判为不可信 → 所有客户端又都算到 nginx 的容器 IP 上。
-    # 改这里必须同步改 `docker/config/homeserver.yaml` 与
-    # `docker/config/rate_limit.yaml` 的 `trusted_proxies`。
+    # 固定子网：`homeserver.yaml` 与 `rate_limit.yaml` 的 `trusted_proxies` 都写成
+    # `"${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}"`（同一个环境变量，单一事实来源，
+    # 审计 #22），容器环境也注入同一变量，改子网无需再同步两份 YAML。
+    # docker 默认是**自动分配**（换宿主机可能从 172.x 变成别的），那样转发头会被判为
+    # 不可信 → 所有客户端又都算到 nginx 的容器 IP 上。
     ipam:
       config:
         - subnet: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}

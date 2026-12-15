@@ -3,7 +3,10 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 mod loader;
+mod loader_mapping;
 mod validation;
+
+pub(crate) use loader::loader_support::deserialize_env_string_list;
 
 // ============================================================================
 // Sub-module declarations

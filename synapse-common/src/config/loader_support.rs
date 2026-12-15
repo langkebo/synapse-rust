@@ -1,9 +1,18 @@
 //! 配置加载后的归一化与可观测辅助（从 `loader.rs` 拆出，守住单文件行数棘轮）。
 
-use config::Config as ConfigBuilder;
 use std::collections::HashMap;
 
 use super::Config;
+
+/// 审计 #22：`rate_limit.yaml` 的 `trusted_proxies` 支持 `${ENV}` 占位符，
+/// 与 `homeserver.yaml` 共用 `${SYNAPSE_NETWORK_SUBNET}`（单一事实来源）。
+pub(crate) fn deserialize_env_string_list<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = <Vec<String> as serde::Deserialize>::deserialize(deserializer)?;
+    raw.iter().map(|v| super::resolve_env_in_string(v).map_err(serde::de::Error::custom)).collect()
+}
 
 /// Top-level `Config` sections a legacy environment alias may target (INF-10).
 ///
@@ -87,166 +96,13 @@ where
     aliases
 }
 
-/// Turn a `deny_unknown_fields` failure into actionable advice when the file
-/// contains a section that exists upstream but is deliberately not modelled here
-/// (P2-1).
-///
-/// Copying an upstream `homeserver.yaml` used to fail with a bare
-/// `unknown field 'listeners'`, which reads like a typo. These sections are
-/// intentional omissions, so the error names the replacement instead; anything
-/// else keeps the original serde message as the fallback.
-pub(crate) fn explain_upstream_only_section(
-    config: &ConfigBuilder,
-    err: config::ConfigError,
-) -> Box<dyn std::error::Error> {
-    const UPSTREAM_ONLY: [(&str, &str); 3] = [
-        (
-            "listeners",
-            "synapse-rust does not read `listeners:`. Bind with `server.host` + `server.port` \
-             (client/federation share the port) and `federation.federation_port`; TLS is terminated \
-             by a reverse proxy in front of this process.",
-        ),
-        (
-            "media_store",
-            "synapse-rust does not read `media_store:`. The only supported media switch is \
-             `media.url_preview_enabled` (URL previews); storage providers/thumbnailing are not modelled.",
-        ),
-        (
-            "sentry",
-            "synapse-rust has no Sentry integration. Use `logging.*` for output and `telemetry.*` \
-             (OpenTelemetry) or `prometheus.*` for metrics.",
-        ),
-    ];
-
-    for (key, advice) in UPSTREAM_ONLY {
-        // The sections differ in shape upstream (`listeners:` is a sequence,
-        // `media_store:`/`sentry:` are maps), so probe both containers instead of
-        // assuming `get_table` — that would miss `listeners:` and fall back to the
-        // bare serde message.
-        if config.get_array(key).is_ok() || config.get_table(key).is_ok() {
-            return Box::new(config::ConfigError::Message(format!(
-                "Configuration section `{key}:` is not supported by synapse-rust. {advice}"
-            )));
-        }
-    }
-
-    // 审计 #11 / 规则 3：本仓保留 `server:` 嵌套形状（不搞双轨 schema），把上游
-    // 根级键给出定向错误 + 目标位置映射，而不是裸 `unknown field`。
-    const MAP: &str = "See docs/synapse-rust/CONFIG_MAPPING.md for the full upstream -> synapse-rust mapping.";
-
-    let root = root_table(config);
-
-    // 审计 #10：上游 reCAPTCHA 键本仓未实现，先于通用根键映射给出替代方案。
-    for key in ["recaptcha_public_key", "recaptcha_private_key", "recaptcha_siteverify_api"] {
-        if root.contains_key(key) {
-            return Box::new(config::ConfigError::Message(format!(
-                "Upstream root key `{key}:` (reCAPTCHA) is not supported by synapse-rust. \
-                 synapse-rust uses its own captcha service (`POST /_matrix/client/v3/register/captcha/send` \
-                 and `/verify`), enabled with `server.enable_registration_captcha: true` (requires \
-                 `smtp.enabled` or `sms.enabled` to deliver codes). For no verification use \
-                 `server.enable_registration_without_verification: true`; for invitation-only use \
-                 `server.registration_requires_token: true`. {MAP}"
-            )));
-        }
-    }
-
-    // 审计 #10：上游根级 `enable_registration_captcha` 在本仓位于 `server:` 下，
-    // 且语义是自有 captcha_service 而非 reCAPTCHA。
-    if root.contains_key("enable_registration_captcha") {
-        return Box::new(config::ConfigError::Message(format!(
-            "Upstream root key `enable_registration_captcha:` is not valid at the top level in \
-             synapse-rust. Move it to `server.enable_registration_captcha` (note: synapse-rust uses its \
-             own captcha service, not reCAPTCHA: codes are delivered via `smtp.enabled`/`sms.enabled`). {MAP}"
-        )));
-    }
-
-    // 审计 #13：上游 `form_secret`（CSRF 表单签名）对应本仓 `security.csrf_secret`。
-    if root.contains_key("form_secret") {
-        return Box::new(config::ConfigError::Message(format!(
-            "Upstream root key `form_secret:` is not valid at the top level in synapse-rust. \
-             Set `security.csrf_secret` instead (upstream `macaroon_secret_key` -> \
-             `server.macaroon_secret_key`, `registration_shared_secret` -> \
-             `server.registration_shared_secret`). {MAP}"
-        )));
-    }
-
-    // 审计 #9：上游 `trusted_third_party_id_servers` 对应本仓 `identity.trusted_servers`。
-    if root.contains_key("trusted_third_party_id_servers") {
-        return Box::new(config::ConfigError::Message(format!(
-            "Upstream root key `trusted_third_party_id_servers:` is not valid at the top level in \
-             synapse-rust. Move the list to `identity.trusted_servers`. {MAP}"
-        )));
-    }
-
-    // 审计 #11：上游根级键 -> 本仓 `server:` 嵌套键（形状保持数组/标量不变）。
-    const ROOT_KEY_REMAP: &[(&str, &str)] = &[
-        ("enable_registration", "server.enable_registration"),
-        ("enable_registration_without_verification", "server.enable_registration_without_verification"),
-        ("registration_requires_token", "server.registration_requires_token"),
-        ("registrations_require_3pid", "server.registrations_require_3pid"),
-        ("enable_3pid_changes", "server.enable_3pid_changes"),
-        ("registration_shared_secret", "server.registration_shared_secret"),
-        ("server_name", "server.server_name"),
-        ("public_baseurl", "server.public_baseurl"),
-        ("macaroon_secret_key", "server.macaroon_secret_key"),
-        ("signing_key_path", "server.signing_key_path"),
-        ("max_upload_size", "server.max_upload_size"),
-        ("media_store_path", "server.media_path"),
-        ("admin_contact", "server.admin_contact"),
-        ("web_client_location", "server.web_client_location"),
-        ("map_style_url", "server.map_style_url"),
-        ("serve_server_wellknown", "server.serve_server_wellknown"),
-        ("allow_guest_registration", "server.allow_guest_registration"),
-        ("inhibit_user_in_use_error", "server.inhibit_user_in_use_error"),
-        ("request_token_inhibit_3pid_errors", "server.request_token_inhibit_3pid_errors"),
-        ("expire_access_token", "server.expire_access_token"),
-        ("expire_access_token_lifetime", "server.expire_access_token_lifetime"),
-        ("auto_join_rooms", "server.auto_join_rooms"),
-        ("autocreate_auto_join_rooms", "server.autocreate_auto_join_rooms"),
-        ("presence_enabled", "server.presence_enabled"),
-        ("app_service_config_files", "server.app_service_config_files"),
-        ("allow_public_rooms_without_auth", "server.allow_public_rooms_without_auth"),
-        ("allow_public_rooms_over_federation", "server.allow_public_rooms_over_federation"),
-        ("encryption_enabled_by_default_for_room_type", "server.encryption_enabled_by_default_for_room_type"),
-    ];
-    for (key, target) in ROOT_KEY_REMAP {
-        if root.contains_key(*key) {
-            return Box::new(config::ConfigError::Message(format!(
-                "Upstream root key `{key}:` is not valid at the top level in synapse-rust. \
-                 Move it to `{target}` (keeping the same value shape). {MAP}"
-            )));
-        }
-    }
-
-    // 审计 #12 / 规则 1：bool/int/float 字段无法用 `${VAR}` 插值（YAML 解析后是字符串，
-    // serde 报 invalid type/digit），直接给出可执行的替代写法。
-    let message = err.to_string();
-    if message.contains("${") && message.contains("invalid") {
-        return Box::new(config::ConfigError::Message(format!(
-            "Configuration error: {message}. Hint: boolean/integer fields cannot use `${{VAR}}` \
-             interpolation in YAML. Write a literal value, or override the field with an environment \
-             variable `SYNAPSE__<SECTION>__<FIELD>` (e.g. `SYNAPSE__SERVER__ENABLE_REGISTRATION=true`); \
-             startup logs a WARN listing every environment-overridden key. {MAP}"
-        )));
-    }
-
-    Box::new(err)
-}
-
-/// 把已构建的配置源反序列化成 JSON 根表，用于探测上游根级键是否存在。
-fn root_table(config: &ConfigBuilder) -> serde_json::Map<String, serde_json::Value> {
-    config
-        .clone()
-        .try_deserialize::<serde_json::Value>()
-        .ok()
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
-}
-
 /// 归一化三处 `server_name`：以 `server.server_name` 为单一真相源
 /// （缺省/空白回退 `server.name`，再空则 `localhost`）；
 /// `federation.server_name` 与 `worker.replication.server_name` 省略时沿用该值，
-/// 显式写成不同值时保留原值并告警（兼容子域委派/测试夹具的本地多名称场景）。
+/// 显式写成不同值时保留原值（兼容子域委派/测试夹具的本地多名称场景）。
+///
+/// 差异告警统一由 [`log_startup_advisories`] 在日志系统初始化后输出（`Config::load`
+/// 里的 `tracing::warn!` 会被丢弃，见审计 #19）。
 pub(crate) fn normalize_server_name(config: &mut Config) {
     let canonical = match config.server.server_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => name.to_string(),
@@ -260,25 +116,94 @@ pub(crate) fn normalize_server_name(config: &mut Config) {
     }
     if config.federation.server_name.trim().is_empty() {
         config.federation.server_name = canonical.clone();
-    } else if config.federation.server_name != canonical {
+    }
+    if config.worker.replication.server_name.trim().is_empty() {
+        config.worker.replication.server_name = canonical;
+    }
+}
+
+/// 启动期非致命告警（审计 #19–#25、§六）：必须由 [`Config::log_env_overrides`]
+/// 在 tracing subscriber 初始化之后调用，否则会被日志系统丢弃。
+pub(crate) fn log_startup_advisories(config: &Config) {
+    let canonical = config
+        .server
+        .server_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(config.server.name.as_str())
+        .trim();
+    if config.server.name.trim() != canonical {
         tracing::warn!(
-            canonical = %canonical,
+            server_name = canonical,
+            name = %config.server.name,
+            "server.name differs from server.server_name; server.server_name is the authoritative Matrix local name"
+        );
+    }
+    if config.federation.server_name != canonical {
+        tracing::warn!(
+            canonical,
             federation = %config.federation.server_name,
             "federation.server_name differs from server.server_name; both are accepted as local names"
         );
     }
-    if config.worker.replication.server_name.trim().is_empty() {
-        config.worker.replication.server_name = canonical;
-    } else if config.worker.replication.server_name != canonical {
+    if config.worker.replication.server_name != canonical {
         tracing::warn!(
-            canonical = %canonical,
+            canonical,
             replication = %config.worker.replication.server_name,
             "worker.replication.server_name differs from server.server_name"
         );
     }
+
+    // 审计 #18：url_preview 开关曾有双源（media.url_preview_enabled 优先，legacy
+    // experimental.msc4452_enabled 兜底）；两者不一致时明确告警。
+    if let Some(enabled) = config.media.url_preview_enabled {
+        if enabled != config.experimental.msc4452_enabled {
+            tracing::warn!(
+                media_url_preview_enabled = enabled,
+                experimental_msc4452_enabled = config.experimental.msc4452_enabled,
+                "media.url_preview_enabled overrides deprecated experimental.msc4452_enabled; remove the legacy key"
+            );
+        }
+    }
+
+    // 审计 #25：Prometheus 端点无鉴权对外暴露时告警。
+    if config.prometheus.enabled && config.prometheus.public {
+        tracing::warn!(
+            port = config.prometheus.port,
+            path = %config.prometheus.path,
+            "prometheus.public is true: /metrics is exposed without authentication; set prometheus.public: false or protect the port at the reverse proxy/firewall"
+        );
+    }
+
+    // 审计 #24：service_version 固定为构建版本，显式写成其它值时告警。
+    if config.telemetry.service_version != env!("CARGO_PKG_VERSION") {
+        tracing::warn!(
+            configured = %config.telemetry.service_version,
+            expected = env!("CARGO_PKG_VERSION"),
+            "telemetry.service_version differs from the binary version; telemetry will report the configured value"
+        );
+    }
+
+    // §六：matrix_rtc 的 livekit 凭据缺失 / advertise_msc4195_stable 无签发能力时告警。
+    if config.matrix_rtc.advertise_msc4195_stable && !config.matrix_rtc.transports.iter().any(|t| t.can_issue_tokens())
+    {
+        tracing::warn!(
+            "matrix_rtc.advertise_msc4195_stable is true but no matrix_rtc.transports entry has livekit_api_key + livekit_api_secret; clients will be told MSC4195 is available but no LiveKit token can be issued"
+        );
+    }
+    for (index, transport) in config.matrix_rtc.transports.iter().enumerate() {
+        if !transport.can_issue_tokens() {
+            tracing::warn!(
+                index,
+                transport_type = %transport.transport_type,
+                "matrix_rtc transport is advertised without livekit_api_key + livekit_api_secret; it will be announced but cannot issue LiveKit tokens"
+            );
+        }
+    }
 }
 
-/// 列出所有生效的环境变量覆盖键（规范名 `SHAPE__<SECTION>__<FIELD>` 与遗留
+/// 列出所有生效的环境变量覆盖键（规范名 `SYNAPSE__<SECTION>__<FIELD>` 与遗留
 /// 单下划线别名都算），返回形如 `server.enable_registration` 的点分键名。
 ///
 /// 只返回键名，不返回值：覆盖项可能包含密钥，日志里不得出现明文。
@@ -323,9 +248,12 @@ impl Config {
     ///
     /// 只列出被覆盖的键名（不打值），并额外提示注册开关的生效值，避免
     /// `homeserver.yaml` 与 `.env` 出现第二份来源却无人察觉。
+    /// 同时输出阶段 D 的启动期 advisory（server_name 差异、url_preview 双源、
+    /// prometheus.public、telemetry.service_version、matrix_rtc 凭据）。
     pub fn log_env_overrides(&self) {
         warn_on_env_overrides();
         warn_on_registration_env_override(self);
+        log_startup_advisories(self);
     }
 }
 

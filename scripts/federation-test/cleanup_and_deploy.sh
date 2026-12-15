@@ -286,8 +286,8 @@ DB_NAME=synapse_a
 REDIS_PASSWORD=redis_a_pwd
 MACAROON_SECRET=$(openssl rand -hex 32)
 FORM_SECRET=$(openssl rand -hex 16)
-REGISTRATION_SECRET=$(openssl rand -hex 64)
-ADMIN_SECRET=$(openssl rand -hex 32)
+REGISTRATION_SHARED_SECRET=$(openssl rand -hex 64)
+ADMIN_SHARED_SECRET=$(openssl rand -hex 32)
 SECRET_KEY=$(openssl rand -hex 64)
 FEDERATION_SIGNING_KEY=${FED_KEY_A:-placeholder_a}
 FEDERATION_KEY_ID=ed25519:a
@@ -317,7 +317,7 @@ DB_PASSWORD=synapse_b_pwd
 DB_NAME=synapse_b
 MACAROON_SECRET=$(openssl rand -hex 32)
 FORM_SECRET=$(openssl rand -hex 16)
-REGISTRATION_SECRET=$(openssl rand -hex 64)
+REGISTRATION_SHARED_SECRET=$(openssl rand -hex 64)
 TZ=UTC
 EOF
         success "Created .env.b"

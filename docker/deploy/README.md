@@ -195,6 +195,7 @@ docker/deploy/
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | SERVER_NAME | matrix.test | 服务器域名 |
+| SYNAPSE_NETWORK_SUBNET | 192.168.97.0/24 | Docker 网络子网，同时注入 `homeserver.yaml` / `rate_limit.yaml` 的 `trusted_proxies`（唯一来源） |
 | PUBLIC_BASEURL | https://matrix.test | 对外公开 URL |
 | SYNAPSE_IMAGE | 自动推导 | **不要手工设置**。deploy.sh 按 `synapse-rust:<Cargo.toml version>-<git short HEAD>[-dirty]` 现算；`.env` 里的同名项会被忽略并告警。远程镜像走 `--image <ref>` |
 | POSTGRES_PASSWORD | (必填) | 数据库密码。**弱口令会被拒绝部署**（见下"数据库口令的三条约定"） |
@@ -204,6 +205,11 @@ docker/deploy/
 | TURN_HOST / TURN_PORT / TURNS_PORT | 127.0.0.1 / 3478 / 5349 | 本地 coturn 地址 |
 
 **密钥生成**：`./scripts/generate-secrets.sh` 可自动补全缺失的随机密钥。
+
+**配置单一事实来源**：连接池、SMTP 开关/端口/TLS、限流与代理网段都以
+`docker/config/homeserver.yaml`（及 `rate_limit.yaml`）为唯一来源，compose 与 `.env`
+不再重复注入同名 `SYNAPSE__*` 覆盖键。临时排查需要覆盖时再设置 `SYNAPSE__<段>__<字段>`，
+启动日志会打一条 WARN 列出被覆盖的键名（只列键名、不打印值）。
 
 **数据库口令的三条约定**（2026-10-15 起）：
 
@@ -255,15 +261,11 @@ synapse_worker   唯一消费者，src/bin/synapse_worker.rs → lettre 真正�
 ### 1. 填写 SMTP 凭据（`.env`）
 
 ```bash
-# docker/deploy/.env
-SYNAPSE__SMTP__ENABLED=true
+# docker/deploy/.env（字符串字段，由 homeserver.yaml 的 `${VAR}` 插值）
 SMTP_HOST=smtp.qq.com
-SMTP_PORT=587
 SMTP_USERNAME=you@qq.com
 SMTP_PASSWORD=<邮箱授权码，不是登录密码>
 SMTP_FROM=you@qq.com
-SMTP_TLS=true
-SMTP_FORCE_TLS=false
 ```
 
 `SMTP_FROM` 多数服务商要求与 `SMTP_USERNAME` 一致（QQ/163 尤其严格），
@@ -275,26 +277,32 @@ SMTP_FORCE_TLS=false
 
 ```yaml
 smtp:
-  enabled: true        # ← 改这里
+  enabled: true        # ← 改这里（唯一来源）
+  port: 587            # 587=STARTTLS；465=隐式 TLS（同时 force_tls: true）
+  tls: true
+  force_tls: false
   host: "${SMTP_HOST:-}"
   ...
 ```
 
-> ⚠️ **`enabled` / `port` / `tls` / `force_tls` 必须是字面量，不能写 `${VAR}`。**
+> ⚠️ **`enabled` / `port` / `tls` / `force_tls` 是字面量且只有一个来源（YAML）。**
 > `Config::load()` 是「先反序列化、后插值」：`"${SMTP_ENABLED:-false}"` 在反序列化
 > 阶段还是**字符串**，赋给 `bool` 字段直接类型错误、**启动失败**。只有
 > `host`/`username`/`password`/`from` 这四个 String 字段会被插值
-> （`synapse-common/src/config/loader.rs:240`，且仅在 `enabled == true` 时）。
+> （`synapse-common/src/config/loader.rs`，且仅在 `enabled == true` 时）。
 >
-> 想不改文件、纯用环境变量启用，走 `SYNAPSE__` 前缀（env 源会做转型）：
+> 不改 YAML 的临时覆盖走 `SYNAPSE__` 前缀（env 源会做转型）。一旦设置，启动日志
+> 会打一条 WARN 列出被覆盖的键名，方便排查双源：
 >
 > ```bash
 > SYNAPSE__SMTP__ENABLED=true
+> SYNAPSE__SMTP__PORT=587
+> SYNAPSE__SMTP__TLS=true
 > SYNAPSE__SMTP__FORCE_TLS=false
 > ```
 >
-> 注意 `.env` 里直接写 `SYNAPSE__SMTP__ENABLED=true` 才会经 env_file 生效；
-> 旧名 `SMTP_ENABLED` 无任何消费者，已移除。
+> 注意 `.env` 里直接写 `SYNAPSE__SMTP__*` 才会经 env_file 生效；
+> 旧名 `SMTP_ENABLED` / `SMTP_PORT` / `SMTP_TLS` / `SMTP_FORCE_TLS` 无任何消费者，已移除。
 
 ### 3. 确认 worker 在跑
 
@@ -322,7 +330,8 @@ SMTP enabled: smtp.qq.com:587 (from=you@qq.com, tls=true, force_tls=false)
 | `true` | `true` | **隐式 TLS**：建连即握手，无明文阶段 | 465 |
 
 QQ / 163 / Gmail / SendGrid 用 587 + STARTTLS 即可（默认组合）。
-只有服务商**只开 465**（部分企业邮箱）时才需要 `SMTP_PORT=465` + `SMTP_FORCE_TLS=true`。
+只有服务商**只开 465**（部分企业邮箱）时才需要 `smtp.port: 465` + `smtp.force_tls: true`
+（临时覆盖：`SYNAPSE__SMTP__PORT=465` + `SYNAPSE__SMTP__FORCE_TLS=true`）。
 
 > 与上游的一处**有意差异**：上游让 `smtp_port` 默认值随 `force_tls` 变化（465/25），
 > 本仓 `port` 是字面量（默认 587）不跟随 —— 避免「改了个开关，端口悄悄变了」。
@@ -364,11 +373,11 @@ docker compose exec redis redis-cli --no-auth-warning -a "$REDIS_PASSWORD" XLEN 
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 接口 200，收不到信，日志全静默 | 没有 `synapse_worker` 在消费 | `docker ps` 确认；`docker compose up -d synapse_worker` |
-| 日志 `SMTP not configured` | `smtp.enabled` 仍为 `false`，或 `host` 空 | 改 homeserver.yaml 或用 `SYNAPSE__SMTP__ENABLED=true` |
+| 日志 `SMTP not configured` | `smtp.enabled` 仍为 `false`，或 `host` 空 | 改 homeserver.yaml，或临时 `SYNAPSE__SMTP__ENABLED=true`（启动 WARN 会列出覆盖键） |
 | 启动时报配置类型错误 | 把 `${VAR}` 写进了 bool 字段 | 见上面「必须是字面量」 |
 | 发信报 501/550 或 `Sender address rejected` | `SMTP_FROM` 与 `SMTP_USERNAME` 的域不一致 | 两者改成同一地址 |
 | 发信报认证失败 | 用了登录密码而非**授权码** | QQ/163 需在网页端开启 SMTP 并生成授权码 |
-| 连接超时 / `connection refused` | 端口与 TLS 档位不匹配（465 却用 STARTTLS） | 465 必须配 `SMTP_FORCE_TLS=true` |
+| 连接超时 / `connection refused` | 端口与 TLS 档位不匹配（465 却用 STARTTLS） | 465 必须配 `smtp.force_tls: true`（或临时 `SYNAPSE__SMTP__FORCE_TLS=true`） |
 | 云主机上连不上 25 端口 | 多数云厂商封禁出站 25 | 改用 587 或 465 |
 
 ### 关闭

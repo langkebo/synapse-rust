@@ -83,7 +83,7 @@ echo ""
 if [ "$ADMIN_SHARED_SECRET" = "change-me-admin-shared-secret" ]; then
     for env_file in ".env" "docker/deploy/.env" "docker/.env"; do
         if [ -f "$env_file" ]; then
-            ADMIN_SHARED_SECRET=$(grep -E '^(ADMIN_SHARED_SECRET|ADMIN_SECRET)=' "$env_file" | head -n1 | cut -d= -f2- | tr -d '\r' || echo "$ADMIN_SHARED_SECRET")
+            ADMIN_SHARED_SECRET=$(grep -E '^ADMIN_SHARED_SECRET=' "$env_file" | head -n1 | cut -d= -f2- | tr -d '\r' || echo "$ADMIN_SHARED_SECRET")
             if [ -n "$ADMIN_SHARED_SECRET" ] && [ "$ADMIN_SHARED_SECRET" != "change-me-admin-shared-secret" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SECRET__" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SHARED_SECRET__" ]; then
                 break
             fi

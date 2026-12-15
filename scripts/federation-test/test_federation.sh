@@ -31,7 +31,7 @@ ARTIFACT_DIR="$ROOT_DIR/artifacts/federation-interop"
 SYNAPSE_A_BASE="http://localhost:18008"
 SYNAPSE_B_BASE="http://localhost:18009"
 
-# Container names (for reading ADMIN_SECRET / server_name)
+# Container names (for reading ADMIN_SHARED_SECRET / server_name)
 CONTAINER_A="synapse-federation-a"
 CONTAINER_B="synapse-federation-b"
 
@@ -97,9 +97,9 @@ register_user() {
     local container="$1" base_url="$2" username="$3" password="$4"
     local secret nonce
 
-    secret=$(docker exec "$container" printenv ADMIN_SECRET 2>/dev/null || echo "")
+    secret=$(docker exec "$container" printenv ADMIN_SHARED_SECRET 2>/dev/null || echo "")
     if [[ -z "$secret" ]]; then
-        warn "$container: ADMIN_SECRET unavailable, skipping registration"
+        warn "$container: ADMIN_SHARED_SECRET unavailable, skipping registration"
         return 1
     fi
 

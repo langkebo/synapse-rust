@@ -12,7 +12,8 @@ use super::Config;
 
 #[path = "loader_support.rs"]
 pub(crate) mod loader_support;
-use loader_support::{explain_upstream_only_section, normalize_server_name, single_underscore_env_aliases};
+use super::loader_mapping::{explain_upstream_only_section, reject_upstream_shapes};
+use loader_support::{normalize_server_name, single_underscore_env_aliases};
 
 /// Assemble the file + environment sources shared by [`Config::load`] and its tests.
 ///
@@ -50,6 +51,7 @@ impl Config {
             Ok(values) => values,
             Err(err) => return Err(explain_upstream_only_section(&config, err)),
         };
+        reject_upstream_shapes(&config_values)?;
 
         tracing::info!("Configuration loaded, resolving environment variables...");
         tracing::debug!(
@@ -246,6 +248,12 @@ impl Config {
             self.worker.replication.http.secret.take().map(|value| resolve_env_in_string(&value)).transpose()?;
         self.worker.replication.http.secret_path =
             self.worker.replication.http.secret_path.take().map(|value| resolve_env_in_string(&value)).transpose()?;
+
+        // 审计 #22：`rate_limit.trusted_proxies` 支持 `${SYNAPSE_NETWORK_SUBNET:-...}`，
+        // 与 YAML/compose 子网共用同一个环境变量（单一事实来源）。
+        for proxy in &mut self.rate_limit.trusted_proxies {
+            *proxy = resolve_env_in_string(proxy)?;
+        }
 
         // server_name 单一真相源：归一化三处 `server_name`（见 loader_support 模块）。
         normalize_server_name(self);

@@ -964,6 +964,7 @@ spaceservice
 spacestorage
 spikeinauthfailures
 splitter
+sqlalchemy
 sqli
 sqlite
 sqlstate
@@ -997,6 +998,7 @@ submittoken
 submodule
 submodules
 subquery
+subnet
 substring
 summarised
 suppressions
@@ -1195,6 +1197,7 @@ yagni
 yaml
 yamllint
 yyyy
+zipkin
 zeroize
 zeroized
 zeroizeondrop

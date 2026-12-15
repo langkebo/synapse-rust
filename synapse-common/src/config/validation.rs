@@ -57,20 +57,8 @@ impl Config {
                 .to_string());
         }
 
-        // P2-2: two switches now feed the same feature. `media.url_preview_enabled`
-        // wins (see `Config::url_preview_enabled`); shout when the legacy
-        // `experimental.msc4452_enabled` says the opposite so a half-migrated
-        // homeserver.yaml is visible at startup instead of silently overridden.
-        if let Some(enabled) = self.media.url_preview_enabled {
-            if enabled != self.experimental.msc4452_enabled {
-                tracing::warn!(
-                    media_url_preview_enabled = enabled,
-                    experimental_msc4452_enabled = self.experimental.msc4452_enabled,
-                    "media.url_preview_enabled and experimental.msc4452_enabled disagree; \
-                     media.url_preview_enabled takes precedence"
-                );
-            }
-        }
+        // P2-2（审计 #18）：url_preview 开关的双源差异告警已迁到
+        // `loader_support::log_startup_advisories`（tracing 初始化后输出，避免被丢弃）。
 
         // IMP-04：MSC4388 的会话寿命、进程内上限与限流原先是写死的常量，现在可配。
         // 数值校验在 `rendezvous::RendezvousConfig::validate`（本文件已贴着 600 行棘轮上限）。

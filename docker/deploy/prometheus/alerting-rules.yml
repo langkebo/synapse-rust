@@ -128,7 +128,8 @@ groups:
           description: |
             连接池利用率 {{ $value | humanizePercentage }}，超过 90% 阈值。
             可能导致请求排队、延迟升高。
-            建议：增大 `SYNAPSE__DATABASE__POOL_SIZE` 或检查慢查询。
+            建议：增大 `docker/config/homeserver.yaml` 的 `database.max_size`（或临时用
+            `SYNAPSE__DATABASE__MAX_SIZE` 覆盖）或检查慢查询。
 
       - alert: DatabasePoolExhausted
         expr: db_connections_idle == 0 and db_connections_active > 40

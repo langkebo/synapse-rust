@@ -15,7 +15,7 @@
 #
 # 必需环境变量（来自 .env.b）：
 #   SERVER_NAME, DB_USER, DB_PASSWORD, DB_NAME, MACAROON_SECRET, FORM_SECRET,
-#   REGISTRATION_SECRET
+#   REGISTRATION_SHARED_SECRET
 # 可选：
 #   PUBLIC_BASEURL, DB_HOST(默认 db), DB_PORT(默认 5432), DATA_DIR(默认 /data)
 # =============================================================================
@@ -32,7 +32,7 @@ DB_PASSWORD="${DB_PASSWORD:?DB_PASSWORD must be set}"
 DB_NAME="${DB_NAME:?DB_NAME must be set}"
 MACAROON_SECRET="${MACAROON_SECRET:?MACAROON_SECRET must be set}"
 FORM_SECRET="${FORM_SECRET:?FORM_SECRET must be set}"
-REGISTRATION_SECRET="${REGISTRATION_SECRET:?REGISTRATION_SECRET must be set}"
+REGISTRATION_SHARED_SECRET="${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET must be set}"
 
 CONFIG_FILE="${DATA_DIR}/homeserver.yaml"
 SIGNING_KEY_PATH="${DATA_DIR}/signing.key"
@@ -111,7 +111,7 @@ database:
 log_config: "${LOG_CONFIG}"
 media_store_path: "${MEDIA_STORE}"
 signing_key_path: "${SIGNING_KEY_PATH}"
-registration_shared_secret: "${REGISTRATION_SECRET}"
+registration_shared_secret: "${REGISTRATION_SHARED_SECRET}"
 macaroon_secret_key: "${MACAROON_SECRET}"
 form_secret: "${FORM_SECRET}"
 report_stats: false

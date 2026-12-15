@@ -88,15 +88,15 @@ ip_header_priority:
 # 一个攻击者打满 30 次，全站登录被一起锁死（这也正是联调报告里
 # "登录失败不限流/或者所有人一起被锁"两种相反现象的同一个根因）。
 #
-# 取值 = docker compose 网络子网（`docker/docker-compose.yml` 的
-# `networks.synapse-network.ipam.config.subnet`，默认 192.168.97.0/24）。
-# 改子网必须同步改这里，否则转发头被忽略（症状：限流桶又回到 nginx 上）。
+# 取值与 docker compose 网络子网、homeserver.yaml 的 `rate_limit.trusted_proxies`
+# 共用同一个环境变量 `SYNAPSE_NETWORK_SUBNET`（默认 192.168.97.0/24，单一事实来源，
+# 审计 #22）。改子网只需改 `.env` / compose 该项目变量，不再需要同步两份 YAML。
 #
 # 生效时机：仅当本文件 `enabled: true` 时；测试阶段的登录锁定另由
 # `security.login_lockout_enabled` 控制（见 homeserver.yaml）。
 trust_forwarded: true
 trusted_proxies:
-  - "192.168.97.0/24"
+  - "${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}"
 include_headers: true
 exempt_paths:
   - "/"

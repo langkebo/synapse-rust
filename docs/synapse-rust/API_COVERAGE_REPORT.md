@@ -426,7 +426,7 @@
 |---|---|---|
 | #20130 默认房间版本提升到 `"12"` | **TRUE** | `synapse-common/src/room_versions.rs:94` `DEFAULT_ROOM_VERSION = "12"`（本仓此前已采用 v12 默认，见 §5.1 首行） |
 | #20162 E2EE 一次性密钥每设备每算法上限 **500**，超限返回 `400` | **TRUE** | `synapse-e2ee/src/device_keys/service.rs:20-21` `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE = 500`、`:305-319` 计数并拒绝；单测 `:1010,1028,1039` |
-| #20187 Redis 连接支持 `username`（Redis 6+ ACL 认证） | **TRUE** | `synapse-common/src/config/database.rs:149,189,192` 依 `username`/`password` 拼 `redis://[username[:password]@]host:port/`；单测 `:295,307` |
+| #20187 Redis 连接支持 `username`（Redis 6+ ACL 认证） | **TRUE** | `synapse-common/src/config/database.rs:150,183,186,188` 依 `username`/`password` 拼 `redis://[username[:password]@]host:port/`；单测 `:295,307` |
 | #20218 客户端 profile 查询限流（`rc_profile`） | **TRUE** | `synapse-common/src/config/rate_limit.rs:95-97,110` 定义 `rc_profile`；`synapse-web/src/routes/account_compat.rs:99,119,140,206,238` 应用桶（桶函数 `:265,287`） |
 
 **Bugfixes（11）**
@@ -704,7 +704,7 @@ grep -n 'msc2965' /tmp/paths.txt                                 # 仅剩 auth_m
 # ⑥.1 v1.162 增量关键事实（§5.4/§5.5 依据；注释为本版实测值）
 grep -rn 'MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE' --include='*.rs' .   # 500（`synapse-e2ee/src/device_keys/service.rs` 的 `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE`）
 grep -rn 'rc_profile' --include='*.rs' . | grep -v '^./target'            # `synapse-common/src/config/rate_limit.rs` 的 `rc_profile` + `account_compat` 应用点
-grep -n 'username' synapse-common/src/config/database.rs                  # Redis username → redis://user:pass@host（:149,189,192）
+grep -n 'username' synapse-common/src/config/database.rs                  # Redis username → redis://user:pass@host（:150,183,186,188）
 grep -rn 'M_UNKNOWN_DEVICE' --include='*.rs' . | grep -v '^./target'      # `synapse-common/src/error/code.rs` 的 `M_UNKNOWN_DEVICE` + `routes/device.rs` 的读点
 grep -rn 'annotate_allowed_room_ids' --include='*.rs' .                   # `routes/handlers/search/hierarchy.rs` 的 `annotate_allowed_room_ids`（#20154）
 grep -rn 'msc4311_strict_validation' --include='*.rs' .                   # `synapse-common/src/config/federation.rs` 的 `msc4311_strict_validation`（宽限至 2027-06-01）

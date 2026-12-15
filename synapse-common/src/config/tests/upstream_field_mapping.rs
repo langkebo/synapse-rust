@@ -42,13 +42,13 @@ fn upstream_only_config_sections_explain_the_replacement() {
 
     let listeners = build("listeners:\n  - port: 8008\n");
     let err = listeners.clone().try_deserialize::<Config>().expect_err("`listeners:` must be rejected");
-    let message = crate::config::loader::loader_support::explain_upstream_only_section(&listeners, err).to_string();
+    let message = crate::config::loader_mapping::explain_upstream_only_section(&listeners, err).to_string();
     assert!(message.contains("listeners"), "{message}");
     assert!(message.contains("server.host"), "must name the replacement: {message}");
 
     let media_store = build("media_store:\n  url_preview_enabled: true\n");
     let err = media_store.clone().try_deserialize::<Config>().expect_err("`media_store:` must be rejected");
-    let message = crate::config::loader::loader_support::explain_upstream_only_section(&media_store, err).to_string();
+    let message = crate::config::loader_mapping::explain_upstream_only_section(&media_store, err).to_string();
     assert!(message.contains("media.url_preview_enabled"), "must name the replacement: {message}");
 
     // The `media:` spelling is accepted (P2-2) — this is the point of the mapping.
@@ -148,7 +148,7 @@ fn upstream_root_keys_explain_their_mapped_location() {
     ] {
         let source = build(yaml);
         let err = source.clone().try_deserialize::<Config>().expect_err("upstream root key must be rejected");
-        let message = crate::config::loader::loader_support::explain_upstream_only_section(&source, err).to_string();
+        let message = crate::config::loader_mapping::explain_upstream_only_section(&source, err).to_string();
         assert!(message.contains(expected), "`{yaml}` should point to `{expected}`: {message}");
         assert!(message.contains("CONFIG_MAPPING.md"), "should reference the mapping doc: {message}");
     }
@@ -168,7 +168,7 @@ fn bool_env_placeholder_error_gets_actionable_hint() {
         "invalid type: string \"${ENABLE_REGISTRATION}\", expected a boolean for key `server.enable_registration`"
             .to_string(),
     );
-    let message = crate::config::loader::loader_support::explain_upstream_only_section(&source, err).to_string();
+    let message = crate::config::loader_mapping::explain_upstream_only_section(&source, err).to_string();
     assert!(message.contains("Hint:"), "must include an actionable hint: {message}");
     assert!(message.contains("SYNAPSE__SERVER__ENABLE_REGISTRATION"), "{message}");
 }
@@ -183,4 +183,137 @@ fn env_override_keys_lists_canonical_and_legacy_names() {
         ("SYNAPSE_CONFIG_PATH".to_string(), "/app/homeserver.yaml".to_string()),
     ]);
     assert_eq!(keys, vec!["password_config.enabled", "redis.host", "server.enable_registration"]);
+}
+
+// ---------------------------------------------------------------------------
+// 阶段 C（审计 #14–#18）：上游形状与根级键的定向诊断
+// ---------------------------------------------------------------------------
+
+fn explain(yaml: &str) -> String {
+    let build = |yaml: &str| {
+        config::Config::builder()
+            .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
+            .build()
+            .expect("config build")
+    };
+    let source = build(yaml);
+    let err = source.clone().try_deserialize::<Config>().expect_err("上游形状必须被拒绝");
+    crate::config::loader_mapping::explain_upstream_only_section(&source, err).to_string()
+}
+
+/// 审计 #14：上游 `database: { name: psycopg2, args: {...} }` 给出扁平字段映射。
+#[test]
+fn upstream_database_args_shape_maps_to_flat_fields() {
+    let message = explain("database:\n  name: psycopg2\n  args:\n    user: synapse\n    dbname: synapse\n");
+    assert!(message.contains("psycopg2"), "{message}");
+    assert!(message.contains("database.args"), "{message}");
+    assert!(message.contains("database.username"), "{message}");
+    assert!(message.contains("database.name"), "{message}");
+    assert!(message.contains("CONFIG_MAPPING.md"), "{message}");
+
+    let unknown = explain("database:\n  host: localhost\n  db_pool: 10\n");
+    assert!(unknown.contains("db_pool"), "{unknown}");
+    assert!(unknown.contains("database.max_size"), "{unknown}");
+}
+
+/// 审计 #14：反序列化通过但 `database.name` 是驱动名时必须拒绝启动（规则 2）。
+#[test]
+fn database_driver_name_is_rejected_after_deserialization() {
+    let mut config = Config::default();
+    config.database.name = "psycopg2".to_string();
+    let err = crate::config::loader_mapping::reject_upstream_shapes(&config)
+        .expect_err("driver name as database name must be rejected");
+    assert!(err.to_string().contains("database.host"), "{err}");
+
+    config.database.name = "synapse".to_string();
+    crate::config::loader_mapping::reject_upstream_shapes(&config).expect("real database name must pass");
+}
+
+/// 审计 #15：上游 `redis.dbid` 不支持（固定 DB 0），未知键同样定向报错。
+#[test]
+fn upstream_redis_dbid_and_unknown_keys_are_rejected() {
+    let message = explain("redis:\n  enabled: true\n  dbid: 2\n");
+    assert!(message.contains("dbid"), "{message}");
+    assert!(message.contains("DB 0"), "{message}");
+    assert!(message.contains("CONFIG_MAPPING.md"), "{message}");
+
+    let unknown = explain("redis:\n  host: localhost\n  db: 2\n");
+    assert!(unknown.contains("unexpected key `db`"), "{unknown}");
+    assert!(unknown.contains("connection_timeout_ms"), "{unknown}");
+}
+
+/// 审计 #18：`url_preview.enabled` 指向 `media.url_preview_enabled`，未实现键明确拒绝。
+#[test]
+fn upstream_url_preview_shape_is_diagnosed() {
+    let message = explain("url_preview:\n  enabled: true\n");
+    assert!(message.contains("media.url_preview_enabled"), "{message}");
+
+    let unsupported = explain("url_preview:\n  url_blacklist:\n    - example.com\n");
+    assert!(unsupported.contains("url_preview.url_blacklist"), "{unsupported}");
+    assert!(unsupported.contains("not supported"), "{unsupported}");
+
+    // 唯一被接受的键仍可反序列化。
+    let preview: crate::config::UrlPreviewConfig =
+        serde_json::from_value(json!({"ip_range_blacklist": ["10.0.0.0/8"]})).expect("blacklist accepted");
+    assert_eq!(preview.ip_range_blacklist, vec!["10.0.0.0/8".to_string()]);
+}
+
+/// 审计 #16 / #17：上游根级段与根级键映射到本仓位置，扩展的上游专有段有定向提示。
+#[test]
+fn upstream_root_sections_and_keys_map_to_this_repo() {
+    for (yaml, expected) in [
+        ("email:\n  smtp_host: smtp.example.com\n", "smtp.host"),
+        ("metrics:\n  enabled: true\n", "prometheus:"),
+        ("opentracing:\n  enabled: false\n", "telemetry:"),
+        ("oidc_providers:\n  - id: foo\n", "oidc:"),
+        ("saml2_config:\n  enabled: true\n", "saml:"),
+        ("log_config: /etc/log.yaml\n", "logging:"),
+        ("log_level: INFO\n", "logging.level"),
+        ("turn_uri: turn:example.com\n", "voip.turn_uris"),
+        ("turn_shared_secret: secret\n", "voip.turn_shared_secret"),
+        ("url_preview_enabled: true\n", "media.url_preview_enabled"),
+        ("url_preview_ip_range_blacklist:\n  - 10.0.0.0/8\n", "url_preview.ip_range_blacklist"),
+        ("rc_login:\n  per_second: 0.1\n", "rate_limit"),
+        ("url_preview_ip_range_allowlist:\n  - 10.0.0.0/8\n", "not implemented"),
+        ("user_directory:\n  enabled: true\n", "search.*"),
+        ("tls:\n  cert: /cert.pem\n", "reverse proxy"),
+        ("experimental_features:\n  msc1234: true\n", "experimental:"),
+    ] {
+        let message = explain(yaml);
+        assert!(message.contains(expected), "`{yaml}` should map to `{expected}`: {message}");
+        assert!(message.contains("CONFIG_MAPPING.md"), "should point at mapping doc: {message}");
+    }
+}
+
+#[cfg(test)]
+mod trusted_proxies_env_tests {
+    //! 审计 #22：`rate_limit.yaml` 的 `trusted_proxies` 与 `homeserver.yaml` 共用
+    //! `${SYNAPSE_NETWORK_SUBNET:-...}`（单一事实来源）。加载时必须展开占位符，
+    //! 否则 IP 比对会拿字面量去匹配、代理信任静默失效。
+
+    use crate::rate_limit_config::RateLimitConfigFile;
+
+    fn temp_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("synapse_rl_proxy_{tag}_{}.yaml", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn trusted_proxies_placeholder_resolves_with_default() {
+        let path = temp_path("default");
+        let yaml = "enabled: true\ntrusted_proxies:\n  - \"${SYNAPSE_RATE_LIMIT_TEST_UNSET:-192.168.97.0/24}\"\n";
+        std::fs::write(&path, yaml).expect("write");
+        let cfg = RateLimitConfigFile::load(&path).await.expect("placeholder with default must load");
+        assert_eq!(cfg.trusted_proxies, vec!["192.168.97.0/24".to_string()]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn trusted_proxies_required_placeholder_failure_is_error() {
+        let path = temp_path("required");
+        let yaml = "enabled: true\ntrusted_proxies:\n  - \"${SYNAPSE_RATE_LIMIT_TEST_UNSET:?must be set}\"\n";
+        std::fs::write(&path, yaml).expect("write");
+        let err = RateLimitConfigFile::load(&path).await.expect_err("missing required env must fail loudly");
+        assert!(err.to_string().contains("SYNAPSE_RATE_LIMIT_TEST_UNSET"), "{err}");
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -10,9 +10,9 @@ PostgreSQL 的 `max_connections` 是**全局**资源，而每个 synapse 进程�
   1. 从源码读出生效的池上限（`default_database_max_size()`），避免脚本与代码漂移；
   2. 从**真实运行配置**读出生效的池上限与 `max_connections`
      （`docker/config/homeserver.yaml` 的 `database.max_size`、
-       `docker/deploy/docker-compose.yml` 的 `SYNAPSE__DATABASE__MAX_SIZE` 默认值、
        `docker/config/postgres.conf` 的 `max_connections`），
-     断言「代码默认 == 运行 yaml == compose 默认」——三者漂移即失败；
+     断言「代码默认 == 运行 yaml」，并断言 `docker/deploy/docker-compose.yml`
+     不再用 `SYNAPSE__DATABASE__*` 覆写连接池（单一事实来源，审计 #23）；
   3. 断言成文文档表 == 代码 == 运行配置（`max_connections` 对 `postgres.conf`）。
      历史上文档写 250 而运行 `postgres.conf` 实为 200（PERF-04），门禁只校验文档
      会放过真实超预算 → 假绿；本步即为堵这个缺口；
@@ -82,19 +82,22 @@ def yaml_pool_per_process() -> int:
     return int(m.group(1))
 
 
-def compose_pool_per_process() -> int:
-    """从 docker-compose.yml 读 `SYNAPSE__DATABASE__MAX_SIZE` 的生效默认值。"""
+def compose_database_overrides() -> list[str]:
+    """返回 docker-compose.yml 中仍覆写数据库池的环境变量键（应为空）。
+
+    连接池唯一来源已收敛为 `docker/config/homeserver.yaml` 的 `database:` 段
+    （审计 #23）；compose 里的 `SYNAPSE__DATABASE__*` 属于第二份来源，必须删除。
+    """
     text = _read(COMPOSE)
-    m = re.search(
-        r"SYNAPSE__DATABASE__MAX_SIZE:[ \t]*\$\{SYNAPSE__DATABASE__MAX_SIZE:-(\d+)\}",
-        text,
-    )
-    if not m:
-        # 也接受直接写字面量（未使用 env 默认值语法）的形式
-        m = re.search(r"SYNAPSE__DATABASE__MAX_SIZE:[ \t]*(\d+)", text)
-    if not m:
-        _fail_missing(COMPOSE, "`SYNAPSE__DATABASE__MAX_SIZE` 默认值")
-    return int(m.group(1))
+    keys: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        m = re.match(r"(SYNAPSE__DATABASE__[A-Z0-9_]+):", stripped)
+        if m:
+            keys.append(m.group(1))
+    return keys
 
 
 def runtime_max_connections() -> int:
@@ -244,18 +247,26 @@ def documented_budget() -> dict[str, int]:
 def main() -> int:
     code_pool = code_pool_per_process()
     yaml_pool = yaml_pool_per_process()
-    compose_pool = compose_pool_per_process()
+    compose_overrides = compose_database_overrides()
     runtime_max = runtime_max_connections()
     doc = documented_budget()
 
-    # 1) 三个池上限来源必须一致（代码默认 / 运行 yaml / compose env 默认）
-    if len({code_pool, yaml_pool, compose_pool}) != 1:
+    # 1) 池上限单一事实来源：代码默认 == 运行 yaml；compose 不得再覆写
+    if code_pool != yaml_pool:
         print(
             "❌ 池上限来源漂移："
             f"database.rs default={code_pool}，"
-            f"homeserver.yaml database.max_size={yaml_pool}，"
-            f"docker-compose.yml SYNAPSE__DATABASE__MAX_SIZE 默认={compose_pool}。"
-            "三者必须一致。",
+            f"homeserver.yaml database.max_size={yaml_pool}。"
+            "两者必须一致。",
+            file=sys.stderr,
+        )
+        return 1
+    if compose_overrides:
+        print(
+            "❌ docker-compose.yml 仍在覆写数据库池键："
+            f"{', '.join(compose_overrides)}。"
+            "连接池唯一来源是 docker/config/homeserver.yaml 的 `database:`；"
+            "compose 里的 SYNAPSE__DATABASE__* 属于第二份来源（审计 #23），请删除这些赋值行。",
             file=sys.stderr,
         )
         return 1
