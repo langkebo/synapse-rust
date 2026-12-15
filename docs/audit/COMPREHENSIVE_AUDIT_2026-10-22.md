@@ -51,7 +51,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1749** / **575879** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1749** / **575883** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **423**（`.rs` **335**；unit **139** / integration **185** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1001** / **1003** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **174 处 / 1398 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -211,7 +211,7 @@ PY
 ### PERF-12 / MAINT-07（P3）`INDEXES.md` 人工表无法从 DDL 反推 —— 明确不做
 
 **理由**（未变）：整份重生成会让「索引治理」退化成「索引清单」；计数已由
-`check_doc_metrics.py` 现算（`INDEXES_DOC_ROWS=142`）。**明确不做，不是待办。**
+`check_doc_metrics.py` 现算（`INDEXES_DOC_ROWS=144`）。**明确不做，不是待办。**
 
 ---
 

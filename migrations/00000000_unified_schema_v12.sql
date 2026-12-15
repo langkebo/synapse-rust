@@ -6568,3 +6568,36 @@ $$;
 -- 的表整体空转，故显式补列（与上文表定义保持同一形态）。
 ALTER TABLE saml_logout_requests ADD COLUMN IF NOT EXISTS idp_entity_id TEXT;
 ALTER TABLE saml_logout_requests ADD COLUMN IF NOT EXISTS expires_at BIGINT;
+
+-- ============================================================================
+-- v12.0.7 (2026-12-15): ARCH-04 `events` 冷归档 manifest 表
+--
+-- 方案见 docs/audit/ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md（S1 Schema）。
+-- 归档任务默认关闭；本表只记录「导出 → 校验 → 删除」批次状态与对象元数据，
+-- 不修改 `events` / `room_memberships` 现有形态。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS event_archive_manifests (
+    id BIGSERIAL PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    cutoff_ts BIGINT NOT NULL,
+    object_key TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('ndjson.zst')),
+    row_count BIGINT NOT NULL DEFAULT 0 CHECK (row_count >= 0),
+    bytes BIGINT NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+    checksum TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('exporting', 'exported', 'deleting', 'deleted', 'failed')),
+    started_ts BIGINT NOT NULL,
+    completed_ts BIGINT,
+    error_message TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_archive_manifests_status
+    ON event_archive_manifests (status, started_ts);
+
+CREATE INDEX IF NOT EXISTS idx_event_archive_manifests_room
+    ON event_archive_manifests (room_id, cutoff_ts DESC);
+
+-- 同一房间同时只允许一个未完成 manifest（防并发重复导出/重复删除）
+CREATE UNIQUE INDEX IF NOT EXISTS uq_event_archive_manifests_active_room
+    ON event_archive_manifests (room_id)
+    WHERE status IN ('exporting', 'exported', 'deleting');

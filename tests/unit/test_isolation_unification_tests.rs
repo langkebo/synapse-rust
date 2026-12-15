@@ -393,7 +393,11 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 //    `DO $$ … $$` 自愈块与 `saml_logout_requests` 两列，290644 → 294393 字节 ⇒
 //    取新值 `b317a71760634843`。R10 自检：复算改动前 `HEAD~1` 的 290644 字节得
 //    `afedb3ad73964c25`，与本条改动前的常量逐字节一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "b317a71760634843";
+// ⑥ ARCH-04（`docs/audit/ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md` S1）新增
+//    `event_archive_manifests` 表与 3 个索引（2 个 `idx_` + 1 个部分唯一 `uq_`），
+//    基线 294393 → 295956 字节 ⇒ 取新值 `5ac8a67491fa7826`。R10 自检：复算改动前
+//    `HEAD` 的 294393 字节得 `b317a71760634843`，与本条改动前的常量一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "5ac8a67491fa7826";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))

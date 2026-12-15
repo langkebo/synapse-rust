@@ -35,8 +35,8 @@
 <!-- doc-metrics:start -->
 <!-- 本块由 scripts/ci/check_doc_metrics.py --print 生成；手改必红。 -->
 
-BASELINE_INDEXES=376
-INDEXES_DOC_ROWS=142
+BASELINE_INDEXES=379
+INDEXES_DOC_ROWS=144
 
 <!-- doc-metrics:end -->
 
@@ -151,6 +151,9 @@ Partial Index（部分索引）通过 `WHERE` 子句仅索引满足条件的行�
 | rooms_summaries_mv | idx_rooms_summaries_mv_public_activity | is_public, joined_members DESC, last_activity_ts DESC | is_public = TRUE | 物化视图：公开房间排序 |
 | event_self_destruct | idx_event_self_destruct_due | expiry_ts | is_done = FALSE AND vanished_ts IS NULL | 取到期自毁事件（IMP-01 sweeper 热路径：`expiry_ts <= now AND next_retry_ts <= now ORDER BY expiry_ts, event_id LIMIT n`） |
 | event_self_destruct | idx_event_self_destruct_vanished | vanished_ts | is_done = FALSE AND vanished_ts IS NOT NULL | 列出"到期前就被 retention/purge 删掉"的自毁事件（#20493 现象，运维排查） |
+| event_archive_manifests | idx_event_archive_manifests_status | status, started_ts | — | ARCH-04 冷归档：按状态取待续跑/待删除 manifest（`pending_manifests` 热路径） |
+| event_archive_manifests | idx_event_archive_manifests_room | room_id, cutoff_ts DESC | — | ARCH-04 冷归档：按房间回溯历史批量 manifest |
+| event_archive_manifests | uq_event_archive_manifests_active_room | room_id | status IN ('exporting', 'exported', 'deleting') | ARCH-04 冷归档：同一房间同时只允许一个未完成 manifest（部分唯一索引，防并发重复导出/删除） |
 | ~~key_rotation_pending~~ | ~~idx_key_rotation_pending_unprocessed~~ | — | — | **不存在**：baseline 中无此索引，全部 Rust 源码里也无创建处；`key_rotation_pending` 只有 `key_rotation_pending_pkey(room_id, triggered_by_user_id)` 与 `idx_key_rotation_pending_room(room_id)` |
 
 ---
