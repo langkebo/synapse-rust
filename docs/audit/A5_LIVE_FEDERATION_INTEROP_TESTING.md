@@ -45,6 +45,12 @@ docker compose --env-file .env.b -f docker-compose-synapse-b.yml up -d
 bash scripts/federation-test/test_federation.sh
 ```
 
+**定期任务（2026-12-15 补）**：`.github/workflows/federation-interop.yml` 每周日 04:00 UTC
+与手动 `workflow_dispatch` 自动构建 `synapse-rust:federation-a`（`SKIP_IMAGE_BUILD=1` 复用）、
+起双实例并跑 `test_federation.sh`，失败时导出双栈与 nginx 日志 artifact，结束总是回收栈与共享网络。
+本地等价入口：`SKIP_IMAGE_BUILD=1 bash scripts/federation-test/cleanup_and_deploy.sh --all`
+后跑 `test_federation.sh`。
+
 ### 🔍 实测结果（2026-09-28）
 
 ```
@@ -92,6 +98,7 @@ bash scripts/federation-test/test_federation.sh
 | `docker/federation-test/certs/` | 测试自签 CA + 双 server_name 证书 |
 | `scripts/federation-test/test_federation.sh` | 联邦互操作测试脚本 |
 | `scripts/federation-test/cleanup_and_deploy.sh` | 清理/部署脚本 |
+| `.github/workflows/federation-interop.yml` | 周常 + dispatch 联邦互操作车道 |
 | `artifacts/federation-interop/federation_join_result.json` | 测试结果输出 |
 
 ---

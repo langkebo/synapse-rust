@@ -46,6 +46,41 @@ jobs:
       - name: Run Rust validation
         run: bash scripts/ci_backend_validation.sh rust
 
+  # 两进程写转发冒烟（2026-12-15 测试盲区补强）：
+  # `scripts/test/worker_topology_smoke.sh` 此前既无 workflow 也无 preflight 调用，
+  # 而它守的是单进程测试覆盖不到的部署形态。接进本 workflow 的周常 + 手动车道。
+  # 镜像用 buildx + gha 层缓存预建，避免脚本内 compose build 的 20-40 分钟冷编译。
+  worker-topology-smoke:
+    name: Worker Topology Smoke (write forwarding)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build synapse-rust image (gha layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tools
+          tags: synapse-rust:latest
+          load: true
+          build-args: |
+            CARGO_BUILD_JOBS=4
+          cache-from: type=gha,scope=worker-topology-smoke
+          cache-to: type=gha,mode=max,scope=worker-topology-smoke
+
+      - name: Run two-process topology smoke (with write forwarding)
+        env:
+          SKIP_IMAGE_BUILD: '1'
+          SKIP_BUILD: '1'
+          SMOKE_WRITE_FORWARDING: '1'
+        run: bash scripts/ci_backend_validation.sh worker-smoke
+
   migration-validation:
     name: Migration Validation
     runs-on: ubuntu-latest

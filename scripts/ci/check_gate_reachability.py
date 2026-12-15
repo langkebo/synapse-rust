@@ -18,7 +18,8 @@
 ## 判据
 
 1. 从**唯一入口**（workflow / git 钩子 / `preflight.sh`）出发做引用闭包；
-2. 闭包外的 `check_*` 脚本必须出现在 `scripts/ci/gate_reachability_optin.txt`，且**带理由**；
+2. 闭包外的 `check_*` 脚本与 `HAND_SMOKE` 关键手工冒烟脚本必须出现在
+   `scripts/ci/gate_reachability_optin.txt`，且**带理由**；
 3. 登记表里的条目一旦变得可达（说明已经接进去了），必须从登记表删除 —— 否则登记表会
    慢慢变成"第二个真相"，而没人再看得懂哪些是真豁免。
 
@@ -47,6 +48,28 @@ ROOT_FILES = ["scripts/quality/preflight.sh"]
 ROOT_DIRS = [".github/workflows", ".githooks"]
 
 OPTIN = "scripts/ci/gate_reachability_optin.txt"
+
+# 关键手工冒烟脚本（不是 `check_*` 命名，但同样是一份"可复跑的验证承诺"）。
+# 2026-12-15 测试盲区补强：这些脚本各自守着一块没有单测覆盖的运行时行为
+# （两进程写转发、归档容量/观测/回灌、联邦互通）。此前"它们存在"被误读为
+# "它们在跑"；现在判据与 check_* 相同：接进某条 workflow/preflight 车道，
+# 或在 optin 登记不能自动化的理由。清单里的路径若被删除，也直接判红。
+# 注意：用 (目录, 文件名) 而不是完整路径字面量 —— 本文件本身在
+# preflight 的引用闭包里，写成完整 `scripts/...` 字面量会被 REF_RE 当成"本脚本
+# 调用了它"，从而把未接线的冒烟脚本误判成可达（正是本脚本 docstring 警告的假边）。
+HAND_SMOKE = [
+    ("scripts/test", "worker_topology_smoke.sh"),
+    ("scripts/ops", "archive_capacity_gate_selftest.sh"),
+    ("scripts/ops", "archive_observation_selftest.sh"),
+    ("scripts/ops", "archive_restore_into_public_selftest.sh"),
+    ("scripts/ops", "archive_restore_drill.sh"),
+    ("scripts/federation-test", "test_federation.sh"),
+]
+
+
+def hand_smoke_paths() -> list[str]:
+    return [f"{directory}/{name}" for directory, name in HAND_SMOKE]
+
 
 # 引用形态：仓库相对路径（本仓脚本一律这么写，含 workflow 的 `run:` 行），
 # 以及 `"$(dirname "$0")/foo.py"` 这种同目录相对引用。
@@ -91,6 +114,10 @@ def text_of(rel: str) -> str:
 
 
 def edges_from(rel: str) -> set[str]:
+    if rel == OPTIN:
+        # 登记表只是声明，不"调用"任何脚本；不排除的话，登记本身会把被豁免脚本
+        # 变成可达，下一轮检查就报“已经接线了，登记项该删”，豁免永远立不住。
+        return set()
     body = strip_non_code(rel, text_of(rel))
     found: set[str] = set()
     for match in REF_RE.finditer(body):
@@ -129,7 +156,9 @@ def closure() -> tuple[set[str], dict[str, str]]:
     """返回 (可达集合, 每个可达脚本的父节点)。"""
     roots = [f for f in ROOT_FILES if (REPO / f).exists()]
     for directory in ROOT_DIRS:
-        roots.extend(tracked([directory]))
+        # 用 tracked_or_new：新增但尚未 `git add` 的 workflow 也要算入口，
+        # 否则本地 preflight 会把刚接线的脚本误报成不可达。
+        roots.extend(tracked_or_new([directory]))
 
     seen: set[str] = set()
     parent: dict[str, str] = {}
@@ -164,7 +193,8 @@ def subjects() -> list[str]:
         and Path(path).suffix in {".py", ".sh"}
         and (REPO / path).exists()
     ]
-    return sorted(out)
+    out.extend(path for path in hand_smoke_paths() if (REPO / path).exists())
+    return sorted(set(out))
 
 
 def load_optin() -> tuple[dict[str, str], list[str]]:
@@ -228,11 +258,16 @@ def main(argv: list[str]) -> int:
 
     dead = [gate for gate in gates if gate not in reachable and gate not in optin]
     stale = [script for script in optin if script in reachable]
+    missing_hand = [path for path in hand_smoke_paths() if not (REPO / path).exists()]
 
     if problems:
         print("FAIL 登记表自身有问题：")
         for problem in problems:
             print(f"  - {problem}")
+    if missing_hand:
+        print("FAIL 关键手工冒烟清单里有不存在的脚本（改名/删除后忘了同步清单）：")
+        for path in missing_hand:
+            print(f"  - {path}")
     if dead:
         print(
             "FAIL 以下门禁脚本没有被任何车道调用（workflow / git 钩子 / preflight.sh）："
@@ -250,11 +285,11 @@ def main(argv: list[str]) -> int:
         print("FAIL 登记表里有条目已经可达（说明已经接线了，登记项该删）：")
         for script in stale:
             print(f"  - {script}  ← 现在被 {parent.get(script, '?')} 调用")
-    if problems or dead or stale:
+    if problems or missing_hand or dead or stale:
         return 1
 
     print(
-        f"OK 门禁可达性：{len(gates)} 个 check_* 脚本全部可达或已登记（豁免 {len(optin)} 条）"
+        f"OK 门禁可达性：{len(gates)} 个门禁/手工冒烟脚本全部可达或已登记（豁免 {len(optin)} 条）"
     )
     return 0
 

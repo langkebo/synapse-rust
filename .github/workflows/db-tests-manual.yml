@@ -104,6 +104,15 @@ jobs:
         with:
           tool: cargo-nextest
 
+      - name: Run archive tooling selftests (isolated schemas)
+        run: |
+          # 2026-12-15 测试盲区补强：三条归档工具自测此前只存在于 scripts/ops/，
+          # 既无 workflow 也无 preflight 调用（只在文档里被提到）。它们按隔离 schema 跑，
+          # 不触碰 public、不需要 Rust 编译，复用本 workflow 的 postgres service 即可。
+          bash scripts/ops/archive_capacity_gate_selftest.sh
+          bash scripts/ops/archive_observation_selftest.sh
+          bash scripts/ops/archive_restore_into_public_selftest.sh
+
       - name: Run storage db_tests
         env:
           # ⚠️ dispatch 输入**必须走 env**，不能内插进脚本源码：

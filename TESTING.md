@@ -258,6 +258,10 @@ TEST_FILES_UNIT=139
 | `bash scripts/ci/run_coverage.sh`（`cargo llvm-cov` 两步 + 合并 lcov；CI 同款唯一实现） | 扩展验证 | 提供覆盖率证据；per-file 棘轮由 `scripts/check_file_coverage.py` 执行 |
 | `cargo bench --bench performance_api_benchmarks --no-run` | 扩展验证 | 性能专项基准 |
 | `cargo bench --bench performance_federation_benchmarks --no-run` | 扩展验证 | 联邦性能专项基准 |
+| `bash scripts/ci_backend_validation.sh worker-smoke` | 扩展验证（周常车道） | 多进程拓扑冒烟，含两进程写转发（`SMOKE_WRITE_FORWARDING=1`）；定时入口 `.github/workflows/backend-validation.yml` 的 `worker-topology-smoke` job |
+| `bash scripts/ci_backend_validation.sh load` | 扩展验证（周常车道） | 真实栈 + k6 负载（阈值不满足即失败）；定时入口 `.github/workflows/load-test.yml` |
+| `bash scripts/ops/archive_*_selftest.sh` | 扩展验证（手动车道） | 归档容量/观测/回灌三条自测（隔离 schema）；入口 `.github/workflows/db-tests-manual.yml` |
+| `bash scripts/federation-test/test_federation.sh` | 扩展验证（周常车道） | 双实例联邦互通；入口 `.github/workflows/federation-interop.yml` |
 | `cargo test --features performance-tests --test performance_manual -- --nocapture` | 手动分析 | 手动性能套件 |
 
 ### 2.4 CI 中只在 push/schedule 运行的门禁（刻意取舍；需在分支保护侧确认）
@@ -314,6 +318,22 @@ PR 侧只要求常开门禁（`Repo Sanity`、`Test & Lint (...)`、`Security Au
 
 > 依据：`docs/archive/GATE_INTEGRITY_FOLLOWUP_2026-09-19_LOG.md` §6.5（A7/A8）与 §6.6（check 名清单）。
 
+### 2.5 定期/手动 CI 车道（测试盲区补强，2026-12-15）
+
+以下车道都不在 PR 上跑（成本/时长取舍），由周常 `schedule` 或 `workflow_dispatch` 触发：
+
+| 车道 | workflow | 触发 | 本地入口 | 断言对象 |
+|---|---|---|---|---|
+| 多进程拓扑冒烟 | `.github/workflows/backend-validation.yml`（`worker-topology-smoke`） | 周常 + dispatch | `SKIP_IMAGE_BUILD=1 SKIP_BUILD=1 bash scripts/ci_backend_validation.sh worker-smoke` | 两进程拓扑对账 + 写转发落库（直查 `events`） |
+| 联邦互通 | `.github/workflows/federation-interop.yml` | 周常（周日 04:00 UTC）+ dispatch | `SKIP_IMAGE_BUILD=1 bash scripts/federation-test/cleanup_and_deploy.sh --all` 后跑 `test_federation.sh` | 本仓 ↔ 上游 Synapse 经 TLS 边车的建房/加入/消息互发 |
+| 真实负载 | `.github/workflows/load-test.yml` | 周常（周日 05:00 UTC）+ dispatch（`vus`/`duration` 可调） | `bash scripts/ci_backend_validation.sh load` | k6 阈值 `http_req_failed<5%`、p95<2000ms |
+| 归档工具自测 | `.github/workflows/db-tests-manual.yml` | dispatch | `bash scripts/ops/archive_capacity_gate_selftest.sh`（另两条同名自测） | 容量门槛/观测/回灌脚本行为（隔离 schema） |
+
+门禁侧守卫：`scripts/ci/check_gate_reachability.py` 除 `check_*` 外还把上述手工冒烟脚本列为
+`HAND_SMOKE`——每条要么被某条车道调用，要么在 `scripts/ci/gate_reachability_optin.txt` 带理由登记，
+脚本被改名/删除也会直接判红。`scripts/ci/check_script_refs.py` 在 `ci.yml` 的 `Repo Sanity` 里
+阻断 workflow/preflight 引用的脚本路径不存在。
+
 ## 三、运行测试
 
 ### 3.1 所有测试
@@ -354,6 +374,9 @@ E2EE_INTEROP=1 cargo test --test unit --features test-utils e2ee_api_tests
   `docker/docker-compose.e2e.yml` 打开注册、等 `/_matrix/client/versions` 就绪、
   再用注册探针确认覆盖层生效，最后 `nextest --run-ignored only --no-tests=fail` 只跑这 7 条
   （`--no-tests=fail` 保证"用例被删光"不会再呈现为绿）。
+- 联邦互通、真实负载、多进程写转发冒烟与归档工具自测的周期/手动车道见 §2.5；
+  不要只把它们当成本地脚本——脚本存在性由 `check_gate_reachability.py`（`HAND_SMOKE`）
+  与 `check_script_refs.py` 钉住。
 - `tests/performance/mod.rs` 已拆分为手动性能测试入口 `performance_manual`，仅在显式启用 `--features performance-tests` 时执行
 - Criterion 基准入口已拆分为 `performance_api_benchmarks` 与 `performance_federation_benchmarks`，对应 `benches/` 目录下的独立基准文件
 - `performance_manual` 属于手动验证套件，不计入常规发布门禁

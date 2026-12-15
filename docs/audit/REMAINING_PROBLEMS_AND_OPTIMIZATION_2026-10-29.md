@@ -220,7 +220,9 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 全新库上必然失败。静态校验已过：`bash -n` 通过、`worker_topology_deployment_tests` **9/9**。
 复跑命令（镜像健康后）：
 `SKIP_BUILD=1 SYNAPSE_IMAGE_TAG=<tag> bash scripts/test/worker_topology_smoke.sh`
-或用 `SKIP_BUILD=0` 现场重建镜像。该脚本**不在 CI 里跑**（无 workflow 引用），属手工验证。
+或用 `SKIP_BUILD=0` 现场重建镜像。该脚本此前不在 CI 里跑（无 workflow 引用）；
+2026-12-15 起已接入 `.github/workflows/backend-validation.yml` 的 `worker-topology-smoke`
+周常/dispatch 车道（见下方"已跑通"补注），并用 `check_gate_reachability.py` 的 `HAND_SMOKE` 钉住可达性。
 
 **✅ 已跑通（2026-12-15）**：`SKIP_BUILD=1 SYNAPSE_IMAGE_TAG=6.3.0-db4de50cf bash scripts/test/worker_topology_smoke.sh`
 → EXIT=0（拓扑对账 / surface_gate / client 面 / 写转发直查 `events` 表全部通过）。跑通前暴露并修掉两个真实阻塞：
@@ -230,6 +232,10 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
    已把该服务改为根二进制 + `surface_gate: true`，写路径由 `WorkerSurfaceGate` 的按流授权
    （`events`/`device_lists`）放行；队列消费者仍由基础 `docker-compose.yml` 的 `synapse_worker` 服务承担；
    `tests/unit/worker_topology_deployment_tests.rs` 守卫同步更新（11/11 passed）。
+   **已接入定期车道（2026-12-15）**：`.github/workflows/backend-validation.yml` 新增
+   `worker-topology-smoke` job（周常 + dispatch，`SKIP_IMAGE_BUILD=1 SKIP_BUILD=1`），
+   本地入口 `bash scripts/ci_backend_validation.sh worker-smoke`；
+   `scripts/ci/check_gate_reachability.py` 的 `HAND_SMOKE` 清单同时钉住脚本存在性与可达性。
 
 ### P2-2 sliding_sync 逐房 3 次查询
 

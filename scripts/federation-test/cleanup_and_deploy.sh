@@ -168,6 +168,10 @@ log "Step 2: Cleaning up old images..."
 if [[ "$DRY_RUN" == "true" ]]; then
     log "[DRY-RUN] Would remove image: synapse-rust:latest"
     log "[DRY-RUN] Would prune unused images"
+elif [[ "${SKIP_IMAGE_BUILD:-0}" == "1" ]]; then
+    # CI 车道用 buildx + gha 缓存预建了 `synapse-rust:federation-a`（--load 进本地）；
+    # 这里删镜像 / prune 会把它清掉或白耗时间，且后续 Step 4 会跳过构建。
+    log "SKIP_IMAGE_BUILD=1，跳过旧镜像清理与 prune"
 else
     # Remove specific image
     if docker images synapse-rust --format "{{.Repository}}:{{.Tag}}" | grep -q "latest"; then
@@ -219,6 +223,11 @@ log "Step 4: Building new Docker images..."
 
 if [[ "$DRY_RUN" == "true" ]]; then
     log "[DRY-RUN] Would run: cd $DOCKER_DIR && docker compose build"
+elif [[ "${SKIP_IMAGE_BUILD:-0}" == "1" ]]; then
+    log "SKIP_IMAGE_BUILD=1，复用已加载的 synapse-rust:federation-a 镜像"
+    if ! docker image inspect synapse-rust:federation-a >/dev/null 2>&1; then
+        error "SKIP_IMAGE_BUILD=1 但本地没有 synapse-rust:federation-a 镜像"
+    fi
 else
     cd "$DOCKER_DIR"
     log "Building synapse-rust image (this may take 5-10 minutes)..."
@@ -350,6 +359,9 @@ start_instance() {
         # B 端是上游真 Synapse：拉取镜像而非本地构建。
         log "Pulling container image for $name_prefix..."
         docker compose --env-file "$(basename "$env_file")" -f "$(basename "$compose_file")" pull
+    elif [[ "${SKIP_IMAGE_BUILD:-0}" == "1" ]]; then
+        # 镜像已由 workflow 的 buildx 步骤加载（tag federation-a），跳过 compose build。
+        log "SKIP_IMAGE_BUILD=1，复用已加载镜像启动 $name_prefix"
     else
         # A 端是 synapse-rust：本地构建镜像。
         log "Building synapse-rust image for $name_prefix..."

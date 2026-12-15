@@ -308,6 +308,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_gate_reachability.py
 
+      # 仓库里（workflow / 文档 / 脚本）引用的 `scripts/...` 路径必须真实存在。
+      # 这条此前只在 preflight 里跑，而 preflight 可被 --no-verify 绕过；手工冒烟脚本
+      # 接入 CI 车道后，workflow 里的脚本名写错会直接让车道失败在 checkout 之后 ——
+      # 让静态门禁在最便宜的 repo-sanity 先报出来（与 preflight 同一实现，不另写一份）。
+      - name: Referenced script paths exist
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_script_refs.py
+
       # Same invariant, wider net: no `crate::storage` import, `sqlx::query` or
       # raw `PgPool` anywhere under synapse-web/src/routes/. This script existed
       # since before the crate extraction but was never wired into CI, so the

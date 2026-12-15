@@ -385,6 +385,101 @@ run_e2e_http() {
     )
 }
 
+# 两进程拓扑冒烟（TEST 盲区补强，2026-12-15）：
+# 单进程内的 `worker_write_forwarding_two_instance_tests.rs` 只证明"路由会写转发"，
+# 证明不了 two-process 部署形态（master + worker 各自进程、共享 DB/Redis、真实 TCP）
+# 下转发是否成立。`scripts/test/worker_topology_smoke.sh` 正是那条手工冒烟，但此前
+# 没有任何 workflow/preflight 调用它 —— 它"存在"却从不运行。
+# 这里复用 `ensure_docker_env` 生成的 docker/.env（缺它脚本第一步就 exit 2），
+# 把它接进 `backend-validation.yml` 的周常 + 手动车道。
+run_worker_smoke() {
+    log "运行多进程拓扑冒烟（含两进程写转发：SMOKE_WRITE_FORWARDING=1）"
+    # 清掉 docker/.env 导出的端口变量，让烟测脚本优先使用它自己的旁挂端口默认值
+    # （18008/28449/15432），避免与本脚本其它车道共用 8008。
+    unset SYNAPSE_PORT FEDERATION_PORT DB_HOST_PORT
+    (
+        cd "$ROOT_DIR"
+        SKIP_BUILD="${SKIP_BUILD:-0}" SMOKE_WRITE_FORWARDING=1 \
+            bash scripts/test/worker_topology_smoke.sh
+    )
+}
+
+# 真实负载定期任务（TEST 盲区补强，2026-12-15）：
+# 起真实栈（默认生产形态：注册关闭、限流开启）→ 经 admin nonce/HMAC 引导一个临时
+# 管理员 → 用 k6 跑 `scripts/load-test/matrix-load-test.js`。vus/时长由 workflow 输入
+# 传入，结果 JSON 留在 `load-test-results/` 供 artifact 上传。
+run_load_test() {
+    local vus="${LOAD_TEST_VUS:-5}"
+    local duration="${LOAD_TEST_DURATION:-60s}"
+    local base_url="${LOAD_TEST_BASE_URL:-http://localhost:${SYNAPSE_PORT:-8008}}"
+
+    ensure_dependencies
+    ensure_image
+
+    if ! command -v k6 >/dev/null 2>&1; then
+        log "k6 is required for the load lane (install: brew install k6 / grafana/setup-k6-action)"
+        return 1
+    fi
+
+    log "启动 synapse-rust（默认栈，限流开启）"
+    docker_compose up -d synapse-rust
+    SERVICES_STARTED=true
+
+    if ! wait_for_http "${base_url}/_matrix/client/versions" 40 3; then
+        log "homeserver 在 ${base_url} 未就绪"
+        return 1
+    fi
+
+    local admin_secret="${ADMIN_SHARED_SECRET:-}"
+    if [ -z "$admin_secret" ]; then
+        log "docker/.env 里没有 ADMIN_SHARED_SECRET，无法引导管理员令牌"
+        return 1
+    fi
+
+    local nonce username password mac token
+    nonce="$(curl -fsS "${base_url}/_synapse/admin/v1/register/nonce" |
+        python3 -c 'import json,sys; print(json.load(sys.stdin).get("nonce",""))')" || {
+        log "拿不到管理员注册 nonce"
+        return 1
+    }
+    username="loadtest_admin_$(date +%s)_$$"
+    password="LoadTest-$(openssl rand -hex 8)!Aa1"
+    mac="$(
+        python3 - "$nonce" "$username" "$password" "$admin_secret" <<'PY'
+import hashlib, hmac, sys
+nonce, username, password, secret = sys.argv[1:5]
+message = (nonce.encode() + b"\x00" + username.encode() + b"\x00" + password.encode()
+           + b"\x00" + b"admin\x00\x00\x00" + b"\x00" + b"super_admin")
+print(hmac.new(secret.encode(), message, hashlib.sha256).hexdigest())
+PY
+    )"
+    token="$(curl -fsS -X POST "${base_url}/_synapse/admin/v1/register" \
+        -H 'Content-Type: application/json' \
+        -d "{\"nonce\":\"${nonce}\",\"username\":\"${username}\",\"password\":\"${password}\",\"admin\":true,\"user_type\":\"super_admin\",\"mac\":\"${mac}\"}" |
+        python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_token",""))')" || {
+        log "管理员注册请求失败"
+        return 1
+    }
+    if [ -z "$token" ]; then
+        log "管理员注册响应里没有 access_token"
+        return 1
+    fi
+
+    log "运行 k6 负载测试（vus=${vus}，duration=${duration}）"
+    mkdir -p "$ROOT_DIR/load-test-results"
+    (
+        cd "$ROOT_DIR"
+        k6 run \
+            --vus "$vus" \
+            --duration "$duration" \
+            --threshold 'http_req_failed=rate<0.05' \
+            --threshold 'http_req_duration=p(95)<2000' \
+            --env BASE_URL="$base_url" \
+            --env ADMIN_TOKEN="$token" \
+            scripts/load-test/matrix-load-test.js
+    )
+}
+
 run_appservice_gate() {
     mkdir -p "$APPSERVICE_GATE_OUTPUT_DIR"
 
@@ -431,6 +526,14 @@ case "$MODE" in
         COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.e2e.yml)
         run_e2e_http
         ;;
+    worker-smoke)
+        log "运行多进程拓扑冒烟（含两进程写转发）"
+        run_worker_smoke
+        ;;
+    load)
+        log "运行真实负载定期任务（k6）"
+        run_load_test
+        ;;
     all)
         log "运行完整后端 CI 验证"
         reset_stack
@@ -443,7 +546,7 @@ case "$MODE" in
         run_docker_smoke
         ;;
     *)
-        printf '用法: %s [rust|migration|docker|e2e|all]\n' "$0" >&2
+        printf '用法: %s [rust|migration|docker|e2e|worker-smoke|load|all]\n' "$0" >&2
         exit 1
         ;;
 esac

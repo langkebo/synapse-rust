@@ -1,0 +1,81 @@
+name: Load Test (k6)
+
+# 2026-12-15 测试盲区补强：真实负载此前只存在于手工脚本
+# （`scripts/load-test/matrix-load-test.js` + `scripts/test/perf/`），没有任何定期任务。
+# 这台车道起默认形态的真实栈（注册关闭、限流开启），用 admin nonce/HMAC 引导临时管理员，
+# 再以 k6 跑房间/发消息/同步负载；阈值不满足即失败，结果 JSON 作为 artifact 保留。
+#
+# 触发：每周一次 + 手动 dispatch（vus / duration 可调）。
+on:
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: "并发虚拟用户数"
+        required: false
+        default: '5'
+        type: string
+      duration:
+        description: "持续时长（k6 duration 语法，如 60s / 5m）"
+        required: false
+        default: '60s'
+        type: string
+  schedule:
+    # 每周日 05:00 UTC（避开 benchmark / e2e-http / federation-interop 窗口）
+    - cron: '0 5 * * 0'
+
+concurrency:
+  group: load-test-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+# 顶层默认只读（与仓库 Settings → Actions → Workflow permissions 的 read-only 一致）。
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: k6 load test (live stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build synapse-rust image (gha layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tools
+          tags: synapse-rust:latest
+          load: true
+          build-args: |
+            CARGO_BUILD_JOBS=4
+          cache-from: type=gha,scope=load-test
+          cache-to: type=gha,mode=max,scope=load-test
+
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1
+
+      # dispatch 输入必须走 env（不内插进 run 源码）：env 的值不参与 shell 解析。
+      - name: Run k6 load lane (live stack)
+        env:
+          SKIP_IMAGE_BUILD: '1'
+          LOAD_TEST_VUS: ${{ github.event.inputs.vus || '5' }}
+          LOAD_TEST_DURATION: ${{ github.event.inputs.duration || '60s' }}
+        run: bash scripts/ci_backend_validation.sh load
+
+      - name: Upload k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-results
+          path: load-test-results
+          if-no-files-found: ignore
+          retention-days: 30

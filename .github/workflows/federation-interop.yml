@@ -1,0 +1,88 @@
+name: Federation Interop
+
+# 2026-12-15 测试盲区补强：联邦互通此前只有手工入口
+# （`scripts/federation-test/cleanup_and_deploy.sh` + `test_federation.sh`），
+# 没有任何定期任务。单元测试只覆盖单机逻辑，证明不了两台真实 homeserver
+# （本仓 + 上游 Synapse）经 TLS/nginx 互发签名的联邦链路。
+#
+# 触发：每周一次（与 e2e-http / e2ee-interop 错开），并保留手动 dispatch 复跑。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 0'
+
+concurrency:
+  group: federation-interop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+# 顶层默认只读（与仓库 Settings → Actions → Workflow permissions 的 read-only 一致）。
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    name: synapse-rust <-> synapse federation interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # A 端镜像由 buildx + gha 层缓存预建并从缓存载入；脚本侧设 SKIP_IMAGE_BUILD=1
+      # 跳过自带的 5-10 分钟冷构建与旧镜像清理。
+      - name: Build synapse-rust image (federation-a tag)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tools
+          tags: synapse-rust:federation-a
+          load: true
+          build-args: |
+            CARGO_BUILD_JOBS=4
+          cache-from: type=gha,scope=federation-interop
+          cache-to: type=gha,mode=max,scope=federation-interop
+
+      - name: Deploy two-instance federation stack
+        env:
+          SKIP_IMAGE_BUILD: '1'
+        run: bash scripts/federation-test/cleanup_and_deploy.sh --all
+
+      - name: Run federation interop tests
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/federation-interop
+          bash scripts/federation-test/test_federation.sh 2>&1 | tee artifacts/federation-interop/test-federation.log
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          mkdir -p artifacts/federation-interop
+          docker logs synapse-federation-a > artifacts/federation-interop/synapse-a.log 2>&1 || true
+          docker logs synapse-federation-b > artifacts/federation-interop/synapse-b.log 2>&1 || true
+          docker logs federation-nginx-a > artifacts/federation-interop/nginx-a.log 2>&1 || true
+          docker logs federation-nginx-b > artifacts/federation-interop/nginx-b.log 2>&1 || true
+
+      - name: Upload federation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: federation-interop-logs
+          path: artifacts/federation-interop
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Tear down federation stack
+        if: always()
+        run: |
+          cd docker/federation-test
+          docker compose --env-file .env.a -f docker-compose-synapse-a.yml down -v --remove-orphans || true
+          docker compose --env-file .env.b -f docker-compose-synapse-b.yml down -v --remove-orphans || true
+          docker network rm federation_test_net_shared >/dev/null 2>&1 || true
