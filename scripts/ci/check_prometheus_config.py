@@ -28,7 +28,8 @@
 
 因此本门禁做下面这些检查，且**任何一步失败都必须让 CI 变红**（不允许静默跳过）：
 
-  A. `promtool check config` —— 抓取配置语法（含 rule_files 可达性）
+  A. `promtool check config` —— 抓取配置语法（含 rule_files 可达性；
+     抓取凭据文件如 `authorization.credentials_file` 用占位文件校验，门禁不读取真实密钥）
   B. `promtool check rules`  —— 告警/录制规则语法
   C. **死目标守卫**：每个 `static_configs.targets` 的 host 必须是
      compose 里真实存在的 service 名 / container_name，
@@ -65,6 +66,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -292,6 +294,45 @@ def resolve_rule_file(config_rel: str, raw_path: str) -> Path:
     return host
 
 
+def _credential_file_paths(doc: dict) -> list[str]:
+    """收集抓取配置里引用的凭据文件路径（promtool 会 stat/读取它们）。
+
+    这些文件由 `deploy.sh` 在部署机生成、只在容器内存在，仓库里没有，
+    因此门禁用占位文件替换后再交给 promtool —— 只校验语法，绝不读取真实密钥。
+    """
+    paths: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("credentials_file", "password_file", "bearer_token_file") and isinstance(value, str):
+                    paths.append(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(doc.get("scrape_configs") or [])
+    return sorted(set(paths))
+
+
+def _stub_credential_files(doc: dict, stubs: dict[str, Path]) -> dict:
+    """返回把凭据文件路径替换成占位文件的配置副本。"""
+
+    def rewrite(node: object) -> object:
+        if isinstance(node, dict):
+            return {
+                key: (str(stubs[value]) if key in ("credentials_file", "password_file", "bearer_token_file") and isinstance(value, str) else rewrite(value))
+                for key, value in node.items()
+            }
+        if isinstance(node, list):
+            return [rewrite(item) for item in node]
+        return node
+
+    return rewrite(doc)
+
+
 def check_config(kind: str, prefix: str, config_rel: str) -> list[str]:
     """A: promtool check config（含 rule_files 可达性）。"""
     config_abs = REPO / config_rel
@@ -308,24 +349,34 @@ def check_config(kind: str, prefix: str, config_rel: str) -> list[str]:
     except Failure as e:
         return [str(e)]
 
-    if kind == "docker":
-        mounts = [(config_abs, "/tmp/prom-check.yml"), *rule_mounts]
-        cmd = _docker_cmd(prefix, mounts, ["check", "config", "/tmp/prom-check.yml"])
-        proc = _run(cmd)
-    else:
-        # 本地 promtool 读不到容器内绝对路径（/etc/prometheus/...），
-        # 因此把 rule_files 重写成宿主真实路径后再校验（临时文件，不改动仓库）。
-        import tempfile
+    # /tmp 在 macOS/Linux 上都对 Docker Desktop 可见，便于把占位文件按原绝对路径挂进容器。
+    tmp_root = "/tmp" if Path("/tmp").is_dir() else None
+    stub_dir = Path(tempfile.mkdtemp(prefix="prom-cred-", dir=tmp_root))
+    try:
+        cred_stubs: dict[str, Path] = {}
+        for index, raw in enumerate(_credential_file_paths(doc)):
+            stub = stub_dir / f"cred-{index}"
+            stub.write_text("prometheus-gate-placeholder\n")
+            cred_stubs[raw] = stub
 
-        rewritten = dict(doc)
-        rewritten["rule_files"] = [str(host) for host, _ in rule_mounts]
-        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as fh:
-            yaml.safe_dump(rewritten, fh, allow_unicode=True, sort_keys=False)
-            tmp = fh.name
-        try:
-            proc = _run([prefix, "check", "config", tmp])
-        finally:
-            os.unlink(tmp)
+        rewritten = _stub_credential_files(doc, cred_stubs)
+        if kind != "docker":
+            # 本地 promtool 读不到容器内绝对路径（/etc/prometheus/...），
+            # 因此把 rule_files 重写成宿主真实路径后再校验（临时文件，不改动仓库）。
+            rewritten["rule_files"] = [str(host) for host, _ in rule_mounts]
+
+        tmp = stub_dir / "prom-check.yml"
+        tmp.write_text(yaml.safe_dump(rewritten, allow_unicode=True, sort_keys=False))
+
+        if kind == "docker":
+            mounts = [(tmp, "/tmp/prom-check.yml"), *rule_mounts]
+            mounts += [(stub, str(stub)) for stub in cred_stubs.values()]
+            cmd = _docker_cmd(prefix, mounts, ["check", "config", "/tmp/prom-check.yml"])
+            proc = _run(cmd)
+        else:
+            proc = _run([prefix, "check", "config", str(tmp)])
+    finally:
+        shutil.rmtree(stub_dir, ignore_errors=True)
 
     if proc.returncode == 0 and "FAILED" not in proc.stdout:
         return []

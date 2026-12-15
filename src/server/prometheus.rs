@@ -36,9 +36,9 @@ pub(crate) enum PrometheusAuth {
 impl PrometheusAuth {
     /// 从进程环境与配置解析策略。
     ///
-    /// 优先级：`PROMETHEUS_AUTH_TOKEN` > `prometheus.public` > 拒绝。
+    /// 优先级：`PROMETHEUS_AUTH_TOKEN` > `PROMETHEUS_AUTH_TOKEN_FILE` > `prometheus.public` > 拒绝。
     pub(crate) fn from_env(public: bool) -> Self {
-        let token = std::env::var("PROMETHEUS_AUTH_TOKEN").ok().filter(|s| !s.is_empty());
+        let token = std::env::var("PROMETHEUS_AUTH_TOKEN").ok().filter(|s| !s.is_empty()).or_else(token_from_file);
         Self::resolve(token, public)
     }
 
@@ -63,6 +63,26 @@ impl PrometheusAuth {
             }
             Self::Public => true,
             Self::Disabled => false,
+        }
+    }
+}
+
+/// 从 `PROMETHEUS_AUTH_TOKEN_FILE` 指向的文件读取 token（Docker secrets 挂载方式）。
+fn token_from_file() -> Option<String> {
+    let path = std::env::var("PROMETHEUS_AUTH_TOKEN_FILE").ok().filter(|s| !s.is_empty())?;
+    match std::fs::read_to_string(&path) {
+        Ok(contents) => {
+            let token = contents.trim();
+            if token.is_empty() {
+                tracing::warn!(path = %path, "PROMETHEUS_AUTH_TOKEN_FILE is empty; treating as unset");
+                None
+            } else {
+                Some(token.to_string())
+            }
+        }
+        Err(error) => {
+            tracing::warn!(path = %path, error = %error, "failed to read PROMETHEUS_AUTH_TOKEN_FILE");
+            None
         }
     }
 }

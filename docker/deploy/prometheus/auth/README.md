@@ -7,14 +7,18 @@
 
 | 文件 | 用途 | 挂载点 |
 |---|---|---|
+| `app-token` | Prometheus 抓取 synapse-rust 主进程指标时使用的 bearer token（app 侧以 `PROMETHEUS_AUTH_TOKEN_FILE` 读取） | `/etc/prometheus/app-token`（Prometheus） / `/run/secrets/prometheus-app-token`（app） |
 | `worker-token` | Prometheus 抓取 synapse worker 指标时使用的 bearer token，以单行纯文本存放 | `/etc/prometheus/worker-token` |
 | `basic_auth` | Prometheus Web UI 的 htpasswd 条目（`<user>:<apr1-hash>`） | 预留，当前未挂载 |
 
 ## 生成方式
 
-`worker-token`：任意高熵随机串，单行、无换行符之外的空白。
+`app-token` / `worker-token`：任意高熵随机串，单行、无换行符之外的空白。
+`deploy.sh` 的 `ensure_prometheus_tokens` 会在启动核心栈前自动生成缺失的 token；
+手动生成方式：
 
 ```bash
+openssl rand -hex 32 > app-token && chmod 600 app-token
 openssl rand -hex 32 > worker-token && chmod 600 worker-token
 ```
 
@@ -32,6 +36,8 @@ chmod 600 basic_auth
 
 ## 与 compose 的关系
 
-`prometheus.yml` 里 `synapse-rust` 抓取任务直连 `synapse-app:9090`（网络内回环），
-**不需要** `basic_auth`；`worker-token` 由 worker 抓取任务使用。目前仅
-`worker-token` 被实际挂载进 `synapse-prometheus`。
+`homeserver.yaml` 的 `prometheus.public: false` 是安全默认：`/metrics` 要求 Bearer token
+（`PROMETHEUS_AUTH_TOKEN` 或 `PROMETHEUS_AUTH_TOKEN_FILE` 至少配一个，否则一律 401）。
+`prometheus.yml` 的 `synapse-rust` 抓取任务通过 `credentials_file: /etc/prometheus/app-token`
+带 token 抓 `synapse-app:9090`；**不需要** `basic_auth`。`app-token` 与 `worker-token`
+都被实际挂载进 `synapse-prometheus`。

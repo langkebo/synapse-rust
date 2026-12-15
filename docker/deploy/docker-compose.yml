@@ -250,8 +250,7 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
       SERVER_NAME: ${SERVER_NAME:?SERVER_NAME must be set}
       PUBLIC_BASEURL: ${PUBLIC_BASEURL:?PUBLIC_BASEURL must be set}
-      REGISTRATION_SECRET: ${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET must be set}
-      ADMIN_SECRET: ${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET must be set}
+      # 双名环境变量已收敛为 `*_SHARED_SECRET`（与 homeserver.yaml 占位符一致）。
       ADMIN_SHARED_SECRET: ${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET must be set}
       REGISTRATION_SHARED_SECRET: ${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET must be set}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
@@ -274,7 +273,8 @@ services:
       FEDERATION_KEY_ID: ${FEDERATION_KEY_ID:-ed25519:auto}
       WORKER_REPLICATION_SECRET: ${WORKER_REPLICATION_SECRET:?WORKER_REPLICATION_SECRET must be set}
       TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRET must be set (>=32 bytes)}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8008,http://127.0.0.1:8008,http://localhost:6130,http://127.0.0.1:6130,http://localhost:8080,http://127.0.0.1:8080,https://localhost:8443,https://127.0.0.1:8443,tauri://localhost,https://tauri.localhost,vector://vector}
+      # CORS 唯一真相源：homeserver.yaml 的 cors.allowed_origins（不再注入 ALLOWED_ORIGINS，
+      # 否则会在 YAML 列表之外形成第二份来源；需要动态调试时再临时设置该 env 作回退）。
       CORS_ORIGIN_PATTERN: ${CORS_ORIGIN_PATTERN:-^https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$}
       SYNAPSE__DATABASE__POOL_SIZE: ${SYNAPSE__DATABASE__POOL_SIZE:-20}
       SYNAPSE__DATABASE__MAX_SIZE: ${SYNAPSE__DATABASE__MAX_SIZE:-50}
@@ -284,10 +284,17 @@ services:
       # jemalloc profiler 配置（内存泄漏诊断）。空值=关闭；.env 里 MALLOC_CONF 设值即启用。
       MALLOC_CONF: ${MALLOC_CONF:-}
       TZ: ${TZ:-UTC}
-      SYNAPSE_MEDIA_PATH: /app/data/media
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-false}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-synapse:}
       SYNAPSE__SERVER__MEGOLM_ENCRYPTION_KEY_PATH: ${SYNAPSE_MEGOLM_ENCRYPTION_KEY_PATH:-/app/data/megolm.key}
+      # 邮箱 SMTP 端口/TLS 覆盖：此前只有 worker 块有这三条，app 与 worker 读同一份
+      # homeserver.yaml，缺了它们时 app 里 `SYNAPSE__SMTP__*` 不生效（.env 的 SMTP_PORT/TLS
+      # 只对 worker 生效）。与 worker 块保持一致。
+      SYNAPSE__SMTP__PORT: ${SMTP_PORT:-587}
+      SYNAPSE__SMTP__TLS: ${SMTP_TLS:-true}
+      SYNAPSE__SMTP__FORCE_TLS: ${SMTP_FORCE_TLS:-false}
+      # /metrics 抓取凭证：public: false 时依赖 bearer token（文件挂载见 volumes）。
+      PROMETHEUS_AUTH_TOKEN_FILE: /run/secrets/prometheus-app-token
     volumes:
       # 必须挂载宿主机**目录**，不要改回 `synapse_data` 命名卷。
       #
@@ -329,6 +336,10 @@ services:
       # 配置唯一真相源是仓库根的 `docker/config/`（含 appservices/），
       # 本目录不再保留副本；与迁移目录 `../../migrations` 的处理方式一致。
       - ../config:/app/config:ro
+      # Prometheus 抓取 /metrics 用的 bearer token（由 deploy.sh 的
+      # ensure_prometheus_tokens 在启动核心栈前生成，与 prometheus.yml 的
+      # synapse-rust job 共用同一份文件）。
+      - ./prometheus/auth/app-token:/run/secrets/prometheus-app-token:ro
     healthcheck:
       test: [ "CMD", "/app/healthcheck" ]
       interval: 30s

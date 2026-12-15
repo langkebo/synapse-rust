@@ -53,6 +53,11 @@ scrape_configs:
     metrics_path: /metrics
     scrape_interval: 30s
     scrape_timeout: 10s
+    # homeserver.yaml 的 prometheus.public: false（安全默认）⇒ /metrics 要求 Bearer token。
+    # token 与 app 容器共用同一份宿主文件（deploy.sh 的 ensure_prometheus_tokens 生成）。
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/app-token
 
   # === 2. synapse worker metrics ===
   # 注释掉：Worker 端口 9091 未在 compose 中暴露，无 worker 服务运行

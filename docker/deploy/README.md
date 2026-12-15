@@ -256,7 +256,7 @@ synapse_worker   唯一消费者，src/bin/synapse_worker.rs → lettre 真正�
 
 ```bash
 # docker/deploy/.env
-SMTP_ENABLED=true
+SYNAPSE__SMTP__ENABLED=true
 SMTP_HOST=smtp.qq.com
 SMTP_PORT=587
 SMTP_USERNAME=you@qq.com
@@ -293,8 +293,8 @@ smtp:
 > SYNAPSE__SMTP__FORCE_TLS=false
 > ```
 >
-> 注意 `.env` 里的 `SMTP_ENABLED` 只是**给 compose 传参用的普通变量**，它不会
-> 自动写进 `smtp.enabled` —— 这两件事别混。
+> 注意 `.env` 里直接写 `SYNAPSE__SMTP__ENABLED=true` 才会经 env_file 生效；
+> 旧名 `SMTP_ENABLED` 无任何消费者，已移除。
 
 ### 3. 确认 worker 在跑
 
@@ -337,7 +337,7 @@ SYNAPSE__SERVER__ENABLE_REGISTRATION=true
 SYNAPSE__SERVER__ENABLE_REGISTRATION_WITHOUT_VERIFICATION=true
 ```
 
-或维持邀请制，用管理端 `admin_registration` 开号（`ADMIN_SECRET` 已配）。
+或维持邀请制，用管理端 `admin_registration` 开号（`ADMIN_SHARED_SECRET` 已配）。
 
 ### 端到端验证
 

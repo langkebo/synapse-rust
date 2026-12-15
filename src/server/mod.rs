@@ -365,7 +365,7 @@ impl SynapseServer {
                 }
                 PrometheusAuth::Disabled => {
                     ::tracing::warn!(
-                        "Prometheus /metrics 未配置凭据：所有请求将返回 401。请设置 PROMETHEUS_AUTH_TOKEN，或显式配置 prometheus.public = true 以允许匿名抓取"
+                        "Prometheus /metrics 未配置凭据：所有请求将返回 401。请设置 PROMETHEUS_AUTH_TOKEN（或 PROMETHEUS_AUTH_TOKEN_FILE），或显式配置 prometheus.public = true 以允许匿名抓取"
                     );
                 }
             }

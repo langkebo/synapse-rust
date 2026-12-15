@@ -104,16 +104,32 @@ pub(crate) fn is_dev_mode() -> bool {
 }
 
 /// See [`get_allowed_origins`].
+///
+/// 配置单源：`homeserver.yaml` 的 `cors.allowed_origins`（经
+/// [`set_config_allowed_origins_once`] 注入）是权威来源；`ALLOWED_ORIGINS`
+/// 环境变量仅在 YAML 未注入时作回退（测试/未加载 YAML 的场景）。两者都存在
+/// 且不一致时打一次 WARN 并忽略环境变量，避免第二份来源悄悄覆盖 YAML。
 pub(crate) fn get_allowed_origins() -> Vec<String> {
-    if let Ok(env_value) = std::env::var("ALLOWED_ORIGINS") {
-        let parsed: Vec<String> =
-            env_value.split(',').map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
-        if !parsed.is_empty() {
-            return parsed;
+    static ENV_IGNORED_WARNED: AtomicBool = AtomicBool::new(false);
+
+    let env_origins: Vec<String> = std::env::var("ALLOWED_ORIGINS")
+        .map(|env_value| env_value.split(',').map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect())
+        .unwrap_or_default();
+    let config_origins = CONFIG_ALLOWED_ORIGINS.get().cloned().unwrap_or_default();
+
+    if !config_origins.is_empty() {
+        if !env_origins.is_empty() && env_origins != config_origins && !ENV_IGNORED_WARNED.swap(true, Ordering::SeqCst)
+        {
+            tracing::warn!(
+                env_count = env_origins.len(),
+                config_count = config_origins.len(),
+                "ALLOWED_ORIGINS 环境变量与 homeserver.yaml 的 cors.allowed_origins 不一致；以 YAML 为准，环境变量被忽略"
+            );
         }
+        return config_origins;
     }
 
-    CONFIG_ALLOWED_ORIGINS.get().cloned().unwrap_or_default()
+    env_origins
 }
 
 /// See [`is_origin_allowed`].

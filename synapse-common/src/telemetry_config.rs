@@ -10,6 +10,9 @@ pub struct OpenTelemetryConfig {
     /// `service_name` field.
     pub service_name: String,
     /// `service_version` field.
+    ///
+    /// 省略时跟随构建版本（`CARGO_PKG_VERSION`），避免配置写死后与版本漂移。
+    #[serde(default = "default_service_version")]
     pub service_version: String,
     /// `service_namespace` field.
     pub service_namespace: String,
@@ -42,7 +45,7 @@ impl Default for OpenTelemetryConfig {
         Self {
             enabled: false,
             service_name: "synapse-rust".to_string(),
-            service_version: env!("CARGO_PKG_VERSION").to_string(),
+            service_version: default_service_version(),
             service_namespace: "matrix".to_string(),
             otlp_endpoint: None,
             trace_enabled: true,
@@ -57,6 +60,10 @@ impl Default for OpenTelemetryConfig {
             resource_attributes: None,
         }
     }
+}
+
+fn default_service_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 impl OpenTelemetryConfig {

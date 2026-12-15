@@ -1141,6 +1141,29 @@ ensure_app_data_keys() {
     log_success "已生成 megolm.key: ${key_file}（权限 0600）"
 }
 
+ensure_prometheus_tokens() {
+    DEPLOYMENT_PHASE="prometheus-tokens"
+    log_info "检查 Prometheus 抓取凭证（app-token / worker-token）..."
+    mkdir -p "$DEPLOY_ROOT/prometheus/auth"
+    local name token_file
+    for name in app-token worker-token; do
+        token_file="$DEPLOY_ROOT/prometheus/auth/$name"
+        if [ -s "$token_file" ]; then
+            log_success "$name 已存在"
+            continue
+        fi
+        # 必须先生成再启动容器 —— 源文件不存在时 Docker 会建一个**目录**再挂载，
+        # 容器内读取 token 失败，/metrics 将按 fail-closed 一直 401。
+        if openssl rand -hex 32 >"$token_file" 2>/dev/null; then
+            chmod 600 "$token_file" 2>/dev/null || true
+            log_info "已生成 prometheus $name"
+        else
+            log_warning "无法生成 $name（openssl 不可用），对应指标抓取将不可用"
+            rm -f "$token_file" 2>/dev/null || true
+        fi
+    done
+}
+
 # =============================================================================
 # /etc/hosts 域名映射检查 (matrix.test -> 127.0.0.1)
 # =============================================================================
@@ -1368,19 +1391,14 @@ start_monitoring() {
         return 0
     fi
 
-    # worker 抓取凭证：缺失时生成。必须先生成再 up —— 源文件不存在时 Docker 会
-    # 建一个**目录**再挂载，prometheus 会把它当文件读取失败。
-    local token_file="$DEPLOY_ROOT/prometheus/auth/worker-token"
-    if [ ! -s "$token_file" ]; then
-        mkdir -p "$(dirname "$token_file")"
-        if openssl rand -hex 32 >"$token_file" 2>/dev/null; then
-            chmod 600 "$token_file" 2>/dev/null || true
-            log_info "已生成 prometheus worker-token"
-        else
-            log_warning "无法生成 worker-token（openssl 不可用），prometheus worker 抓取将不可用"
-            rm -f "$token_file" 2>/dev/null || true
+    # 抓取凭证（app-token / worker-token）已由 ensure_prometheus_tokens 在启动核心栈前生成；
+    # 这里只做缺失检查（prometheus 挂载目录而非文件时读不到 token）。
+    local token_name
+    for token_name in app-token worker-token; do
+        if [ ! -s "$DEPLOY_ROOT/prometheus/auth/$token_name" ]; then
+            log_warning "缺少 prometheus/auth/$token_name，对应的 /metrics 抓取会失败（请先在宿主机生成）"
         fi
-    fi
+    done
 
     log_info "启动监控栈 (project=$MONITORING_PROJECT)..."
     # --force-recreate：核心栈重建时会连带重建共享网络（remove_existing_deployment），
@@ -2641,6 +2659,7 @@ main() {
     run_step "LAN_IP 漂移校验" verify_lan_ip_consistency
     run_step "SSL 证书准备" ensure_ssl_certs
     run_step "应用数据密钥准备" ensure_app_data_keys
+    run_step "Prometheus 抓取凭证准备" ensure_prometheus_tokens
     run_step "hosts 检查" ensure_hosts_entry
     run_step "本地 TURN 检查" check_local_turn
 

@@ -106,7 +106,6 @@
 721 synapse-storage/src/room_account_data.rs
 715 synapse-common/src/config/tests.rs
 707 synapse-services/src/test_mocks.rs
-706 synapse-common/src/config/loader.rs
 693 synapse-services/src/account_data_service.rs
 690 synapse-services/src/presence_service.rs
 689 synapse-e2ee/src/olm/storage.rs

@@ -47,10 +47,11 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerting-rules.yml:/etc/prometheus/alerting-rules.yml:ro
       - ./prometheus/recording-rules.yml:/etc/prometheus/recording-rules.yml:ro
-      # 抓取 worker 指标用的 bearer token。由 deploy.sh 在缺失时生成；
+      # 抓取 worker / app 指标用的 bearer token。由 deploy.sh 在缺失时生成；
       # 若源文件不存在，Docker 会**建目录**再挂载，prometheus 会读到目录，
-      # 所以部署流程必须保证它先存在。
+      # 所以部署流程必须保证它们先存在。
       - ./prometheus/auth/worker-token:/etc/prometheus/worker-token:ro
+      - ./prometheus/auth/app-token:/etc/prometheus/app-token:ro
     ports:
       # 变量必须叫 PROMETHEUS_UI_PORT，**不能**复用 PROMETHEUS_PORT：
       # 后者在核心栈里是「**应用自身**的 /metrics 端口」

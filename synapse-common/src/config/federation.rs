@@ -23,6 +23,10 @@ pub struct FederationConfig {
     /// 是否允许入口
     pub allow_ingress: bool,
     /// 联邦服务器名称
+    ///
+    /// 可省略：加载时由 `server.server_name`（缺省回退 `server.name`）归一化补齐，
+    /// 避免同一身份在配置里多处手写而产生漂移。
+    #[serde(default)]
     pub server_name: String,
     /// 联邦通信端口
     pub federation_port: u16,

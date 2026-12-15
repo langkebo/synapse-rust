@@ -208,9 +208,9 @@ assert_offline_topology_check() {
 }
 
 admin_token() { # 走 W-B 无关的既有管理员引导流程（nonce + HMAC-SHA256）
-    local admin_secret="${ADMIN_SECRET:-$(env_value ADMIN_SECRET)}"
+    local admin_secret="${ADMIN_SHARED_SECRET:-$(env_value ADMIN_SHARED_SECRET)}"
     if [[ -z "$admin_secret" ]]; then
-        fail "docker/.env 里没有 ADMIN_SECRET，无法建管理员令牌"
+        fail "docker/.env 里没有 ADMIN_SHARED_SECRET，无法建管理员令牌"
         return 1
     fi
 

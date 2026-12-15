@@ -68,7 +68,7 @@ REDIS_PASSWORD=synapse-redis
 SECRET_KEY=ci-secret-key-32chars-minimum-00000001
 MACAROON_SECRET=ci-macaroon-secret
 FORM_SECRET=ci-form-secret
-REGISTRATION_SECRET=ci-registration-secret
+REGISTRATION_SHARED_SECRET=ci-registration-secret
 # ⚠️ 必填（`docker/config/homeserver.yaml` 里是 `${TURN_SHARED_SECRET:?…}`，
 # `synapse-common/src/config/loader.rs::resolve_env_in_string_with` 对 `:?` 的语义是
 # **取不到就返回 Err**）⇒ 缺它容器在配置加载阶段就退出，日志是一行
@@ -86,7 +86,7 @@ WORKER_REPLICATION_SECRET=ci-worker-replication-secret
 CSRF_SECRET=ci-csrf-secret-ci-csrf-secret-ci-csrf-secret-01
 # 守卫：`tests/unit/ci_test_scope_tests.rs::ci_env_seeds_every_required_variable`。
 TOKEN_HASH_SECRET=ci-token-hash-secret-ci-token-hash-secret-01
-ADMIN_SECRET=ci-admin-secret
+ADMIN_SHARED_SECRET=ci-admin-secret
 FEDERATION_SIGNING_KEY=ci-federation-signing-key
 FEDERATION_KEY_ID=ed25519:ci
 RUN_MIGRATIONS=true

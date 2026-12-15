@@ -42,13 +42,13 @@ fn upstream_only_config_sections_explain_the_replacement() {
 
     let listeners = build("listeners:\n  - port: 8008\n");
     let err = listeners.clone().try_deserialize::<Config>().expect_err("`listeners:` must be rejected");
-    let message = crate::config::loader::explain_upstream_only_section(&listeners, err).to_string();
+    let message = crate::config::loader::loader_support::explain_upstream_only_section(&listeners, err).to_string();
     assert!(message.contains("listeners"), "{message}");
     assert!(message.contains("server.host"), "must name the replacement: {message}");
 
     let media_store = build("media_store:\n  url_preview_enabled: true\n");
     let err = media_store.clone().try_deserialize::<Config>().expect_err("`media_store:` must be rejected");
-    let message = crate::config::loader::explain_upstream_only_section(&media_store, err).to_string();
+    let message = crate::config::loader::loader_support::explain_upstream_only_section(&media_store, err).to_string();
     assert!(message.contains("media.url_preview_enabled"), "must name the replacement: {message}");
 
     // The `media:` spelling is accepted (P2-2) — this is the point of the mapping.

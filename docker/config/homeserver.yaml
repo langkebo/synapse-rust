@@ -5,8 +5,9 @@ server:
   public_baseurl: "${PUBLIC_BASEURL:-http://localhost:8008}"
   signing_key_path: "/app/data/signing.key"
   macaroon_secret_key: "${MACAROON_SECRET:?MACAROON_SECRET is required}"
+  # 规范 Matrix 身份：server_name 是单一真相源；name 保留兼容（应与 server_name 一致）。
   server_name: "${SERVER_NAME:-localhost}"
-  registration_shared_secret: "${REGISTRATION_SECRET:?REGISTRATION_SECRET is required}"
+  registration_shared_secret: "${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET is required}"
   max_upload_size: 52428800
   # 单个请求的墙钟上限（秒）。缺省（不写）即 30s；长轮询端点（/sync、/events）另有
   # 上限（缺省 90s，并会与请求里的 ?timeout= 取较大者再加 15s 余量）。
@@ -229,14 +230,15 @@ content_scanner:
 federation:
   enabled: true
   allow_ingress: true
-  server_name: "${SERVER_NAME:-localhost}"
+  # server_name 省略：加载时由 server.server_name（缺省回退 server.name）派生，
+  # 避免同一身份在多处手写漂移。显式填写不同值仍被接受并告警（子域委派场景）。
   federation_port: 8448
   max_transaction_payload: 10485760
   # base64 编码的 32 字节 ed25519 种子（`openssl rand -base64 32`）。它现在**真正参与
   # 签名**：启动时按种子加载，并校验与 server.signing_key_path 指向的密钥一致；
   # 占位符或长度不符会让启动失败，而不是静默用另一把密钥。
   signing_key: "${FEDERATION_SIGNING_KEY:?FEDERATION_SIGNING_KEY is required}"
-  key_id: "${FEDERATION_KEY_ID:-ed25519:local}"
+  key_id: "${FEDERATION_KEY_ID:-ed25519:auto}"
   signing_key_master_key: "${FEDERATION_MASTER_KEY:-}"
   allow_plaintext_signing_keys: false
   trusted_key_servers:
@@ -313,7 +315,7 @@ security:
 
 admin_registration:
   enabled: true
-  shared_secret: "${ADMIN_SECRET:?ADMIN_SECRET is required}"
+  shared_secret: "${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET is required}"
   nonce_timeout_seconds: 60
   allow_external_access: false
   production_only: false
@@ -427,7 +429,7 @@ worker:
       tls: false
   replication:
     enabled: true
-    server_name: "${SERVER_NAME:-localhost}"
+    # server_name 省略：加载时由 server.server_name（缺省回退 server.name）派生。
     http:
       enabled: true
       host: "127.0.0.1"
@@ -435,11 +437,17 @@ worker:
       secret: "${WORKER_REPLICATION_SECRET:?WORKER_REPLICATION_SECRET is required}"
 
 cors:
+  # 唯一真相源：本列表即生效的 CORS 允许源（`ALLOWED_ORIGINS` 环境变量仅作回退，
+  # 与本列表同时存在时会被忽略并告警）。
   allowed_origins:
     - "https://matrix.test"
     - "https://element.test"
     - "http://localhost:8008"
     - "http://127.0.0.1:8008"
+    - "http://localhost:8080"
+    - "http://127.0.0.1:8080"
+    - "https://localhost:8443"
+    - "https://127.0.0.1:8443"
     - "http://localhost:6130"
     - "http://127.0.0.1:6130"
     - "tauri://localhost"
@@ -535,7 +543,7 @@ retention:
 telemetry:
   enabled: true
   service_name: "synapse-rust"
-  service_version: "6.0.4"
+  # service_version 省略：默认跟随构建版本（CARGO_PKG_VERSION），避免写死后与发布版本漂移。
   service_namespace: "matrix"
   trace_enabled: false
   metrics_enabled: true
@@ -556,7 +564,8 @@ prometheus:
   port: 9090
   path: "/metrics"
   # 抓取默认 fail-closed（SEC-04）：代码里既没 token、也没显式 public 时 /metrics 一律 401。
-  # 部署栈的 Prometheus 走容器内网直连 synapse-app:9090 抓取，因此这里显式声明匿名可读；
-  # 9090 在 compose 里只映射到 127.0.0.1，不要改成对外的端口绑定。
-  # 若改为设置 PROMETHEUS_AUTH_TOKEN，需同步给 prometheus.yml 配 authorization 头。
-  public: true
+  # 安全默认是 `public: false`：部署栈由 PROMETHEUS_AUTH_TOKEN_FILE 提供 bearer token
+  # （见 docker-compose.yml 挂载的 /run/secrets/prometheus-app-token，prometheus.yml 的
+  # synapse-rust job 带对应 authorization 头）。仅在确实无法配 token 的内网环境才改为
+  # `public: true`，且 9090 只允许绑定 127.0.0.1，绝不对公网暴露。
+  public: false

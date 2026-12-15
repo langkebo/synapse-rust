@@ -252,6 +252,9 @@ pub struct ReplicationConfig {
     /// `enabled` field.
     pub enabled: bool,
     /// `server_name` field.
+    ///
+    /// 可省略：加载时由 `server.server_name`（缺省回退 `server.name`）归一化补齐。
+    #[serde(default)]
     pub server_name: String,
     /// `http` field.
     pub http: ReplicationHttpConfig,

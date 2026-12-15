@@ -65,7 +65,7 @@ pub fn check_cors_security() -> CorsSecurityReport {
     if !is_dev && allows_any_origin {
         errors.push(
             "🚨 SECURITY ERROR: Production environment cannot use '*' as CORS origin. \
-             Please configure ALLOWED_ORIGINS environment variable with specific domains."
+             Please configure `cors.allowed_origins` in homeserver.yaml with specific domains."
                 .to_string(),
         );
     }
@@ -73,8 +73,8 @@ pub fn check_cors_security() -> CorsSecurityReport {
     if !is_dev && allowed_origins.is_empty() && !has_pattern {
         errors.push(
             "🚨 SECURITY ERROR: No CORS origins configured in production. \
-             Configure `cors.allowed_origins` in homeserver.yaml, \
-             or set the ALLOWED_ORIGINS / CORS_ORIGIN_PATTERN environment variable."
+             Configure `cors.allowed_origins` in homeserver.yaml \
+             (ALLOWED_ORIGINS env var is only a fallback when YAML omits it)."
                 .to_string(),
         );
     }
