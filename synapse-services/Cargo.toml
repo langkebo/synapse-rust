@@ -43,7 +43,9 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "chrono", "j
 redis = { workspace = true, features = ["tokio-rustls-comp"] }
 deadpool-redis = { workspace = true }
 moka = { workspace = true, features = ["future", "sync"] }
-lru = "0.18.2"  # ≥0.18.2 修复 RUSTSEC-2026-0253 (pop() UAF) + RUSTSEC-2026-0002 (IterMut Stacked Borrows)
+# ≥0.18.2 修复 RUSTSEC-2026-0253 (pop() UAF) + RUSTSEC-2026-0002 (IterMut Stacked Borrows)。
+# 关默认特性以摘掉可选的 `hashbrown ^0.17`（默认开），回落 std HashMap，API 不变。
+lru = { version = "0.18.2", default-features = false }
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -96,7 +98,9 @@ regex = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 
 url = { workspace = true }
-webp-animation = "0.10.0"
+# 钉 0.9.0：它依赖 `libwebp-sys2 ^0.1.9`（与其它链收敛到 0.1.11），0.10.0 才切
+# `libwebp-sys2 ^0.2` 造成版本分裂；`encoder.rs` 与 0.9.0 逐行等价，调用面不变。
+webp-animation = "=0.9.0"
 
 [dev-dependencies]
 # MAINT-01: `#[cfg(test)]` fixtures (`src/test_utils.rs`, `src/test_config.rs`,

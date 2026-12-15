@@ -63,34 +63,39 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 降级边界，并在隔离的三方工作树里实测验证 **3 组可本地下压 → 10 组**（零 Rust 源码改动，
 `cargo check --workspace --all-targets --all-features --locked` 通过）。方案与证据见 §8；本轮只输出复盘与
 方案，**未改主工作区 `Cargo.toml` / `Cargo.lock` / baseline**。
+2026-12-16 落地（**按推荐顺序 1 → 3 → 2 实施**）：`redis` 关默认特性、`webp-animation = "=0.9.0"`、
+`lru` 关默认特性 + `indexmap --precise 2.13.1`；同口径实测 **77 个列 0 根行 → 35 个 crate 名 →
+9 个多版本名 → 10 个分裂组**，`baseline` 已 `--update` 收紧 13 → 10，
+`cargo check --workspace --all-targets --all-features --locked` 通过。
 
-**当前基线统计（2026-12-16 复核，与 2026-12-11 / 2026-12-12 逐项一致）：**
+**当前基线统计（2026-12-16 落地后复核）：**
 
 > 复核方式：`cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu` 按 crate 名聚合。
-> 产出 **84 个列 0 根行 → 37 个 crate 名 → 11 个多版本名 → 13 个分裂组**。CI 门禁
-> `check_duplicate_deps_ratchet.py` 与本节同口径；2026-12-11 起 baseline 文件值 = **13**
-> （2026-12-12 / 2026-12-16 复跑仍 13，逐项一致）。§8.4 的 3 条下压方案落地后 baseline 才会收紧到 **10**。
+> 产出 **77 个列 0 根行 → 35 个 crate 名 → 9 个多版本名 → 10 个分裂组**（24 个版本实例中的 3 个已退出）。
+> CI 门禁 `check_duplicate_deps_ratchet.py` 与本节同口径；2026-12-16 落地 §8.4 三条方案后
+> baseline 文件值 = **10**（由 13 单向收紧；更早为 16 / 25 / 31）。
 > ⚠️ **`--workspace` 与 `--target x86_64-unknown-linux-gnu` 不可省**（CI 以 Linux 为准；宿主 macOS 可能多出
 > 平台专属组）。也不要用 `Cargo.lock` 直接数「同名包 major.minor 不同」来复算 —— 那是错误口径。
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组（同名 ≥2 个不同版本） | **13 组**（2026-12-11 实测、2026-12-12 / 2026-12-16 复跑同值；上一版 16 组、再上一版 25 组） |
-| 可本地下压至 | **10 组**（3 条改动，§8.4 已在隔离工作树实测；方案未落地，baseline 仍 13） |
-| 不可突破下限 | **10 组**（落地 §8.4 后剩余 10 组逐条受上游硬锁，见 §8.5） |
-| 同版本多来源出现（非 SemVer 分裂） | **26 个 crate 名**（2026-12-16 复核，见 §5） |
+| 版本分裂组（同名 ≥2 个不同版本） | **10 组**（2026-12-16 落地 §8.4 后实测；落地前 13 组，再前 16 / 25 / 31 组） |
+| 可本地下压至 | **已落地**（2026-12-16 按 §8.4 实施 3 条改动，13 → 10，baseline 已收紧为 10） |
+| 不可突破下限 | **10 组**（剩余 10 组逐条受上游硬锁，见 §8.5） |
+| 同版本多来源出现（非 SemVer 分裂） | **26 个 crate 名**（2026-12-16 落地后复核，见 §5） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本，`[patch]` 只能锁定同主版本） |
-| 最大根因 | `vodozemac 0.11` / `opentelemetry_sdk`（`rand 0.9`）/ `dashmap 6`（`hashbrown 0.14`）/ `lettre`+`vodozemac`（`base64 0.23`）/ `wiremock`（`deadpool 0.12`）/ `redis` 1.x 默认特性（`num-bigint 0.5`）/ `syn` 2/3 生态 |
+| 最大根因 | `vodozemac 0.11` / `opentelemetry_sdk`（`rand 0.9`）/ `dashmap 6`（`hashbrown 0.14`）/ `lettre`+`vodozemac`（`base64 0.23`）/ `wiremock`（`deadpool 0.12`）/ `syn` 2/3 生态 |
 
-**剩余 11 个多版本名（13 组）**：`base64`(0.22/0.23)、`deadpool`(0.12/0.13)、`deadpool-runtime`(0.1/0.3)、
-`getrandom`(0.2/0.3/0.4)、`hashbrown`(0.14/0.16/0.17)、`itertools`(0.13/0.14，dev-only)、
-`libwebp-sys2`(0.1/0.2)、`num-bigint`(0.4/0.5)、`rand`(0.9/0.10)、`rand_core`(0.9/0.10)、`syn`(2/3)。
-2026-12-16 复盘订正：**13 组中 3 组可在本地下压**（`num-bigint`、`libwebp-sys2`、`hashbrown 0.16↔0.17`，
-方案见 §8.4，实测 13 → 10），其余 10 组受上游锁定（§8.5）；旧口径「13 组全部零可消除」已过期，原「13 组
-21 个版本实例」的记账也有误（应为 **24 个版本实例** = 13 组 + 11 个多版本名）。
+**剩余 9 个多版本名（10 组）**：`base64`(0.22/0.23)、`deadpool`(0.12/0.13)、
+`deadpool-runtime`(0.1/0.3)、`getrandom`(0.2/0.3/0.4)、`hashbrown`(0.14/0.16)、
+`itertools`(0.13/0.14，dev-only)、`rand`(0.9/0.10)、`rand_core`(0.9/0.10)、`syn`(2/3)。
+2026-12-16 落地：`num-bigint`、`libwebp-sys2` 整名退出，`hashbrown` 从 0.14/0.16/0.17 收敛到 0.14/0.16
+（方案见 §8.4，实测 13 → 10）；剩余 10 组受上游锁定（§8.5）；旧口径「13 组全部零可消除」已过期，原
+「13 组 21 个版本实例」的记账也有误（落地前为 **24 个版本实例** = 13 组 + 11 个多版本名，落地后为
+**21 个版本实例** = 10 组 + 9 个多版本名）。
 
 > §2/§3 的逐族表已于 **2026-12-11** 按同一口径整体重算（A 0 / B 4 / C 2 / D 2 / E 1 / G 1 / H 1 / I 1 / K 1）；
-> 2026-12-16 复盘补记 3 组可下压路径与逐项订正（见 §8）。
+> 2026-12-16 复盘补记 3 组可下压路径与逐项订正，并按 1 → 3 → 2 落地（见 §8）。
 
 ---
 
@@ -109,23 +114,23 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 
 ## 2. 根因族总览
 
-**13 组版本分裂落在 7 个仍有分裂的族**（2026-12-11 按当前树实测重算，逐组见 §3；族 A / F / J 已归零，表中保留行以记录状态）。**主体是族 B（`rand` 系，4 组）与族 C（`hashbrown` 系，2 组）**：`sqlx 0.8.6 → 0.9.1`（2026-12-09）把 RustCrypto 整族收敛为 0 组（§3.1），同时把 `hashlink 0.11` / `hashbrown 0.16` 拉进图；随后 `config` 从 `=0.15.22` 松到 `0.15`（2026-12-11，落 0.15.27 / `yaml-rust2 0.11`）让 config 侧也落到 `hashlink 0.11` / `hashbrown 0.16`，`hashbrown` 因此只剩 `0.14`（`dashmap 6.2`）/ `0.16` / `0.17`（`indexmap`、`lru`）三个版本（§3.3）。
+**10 组版本分裂落在 6 个仍有分裂的族**（2026-12-16 落地 §8.4 后实测；落地前为 13 组 / 7 族，逐组见 §3；族 A / E / F / J / K 已归零，表中保留行以记录状态）。**主体是族 B（`rand` 系，4 组）与族 C（`hashbrown` 系，1 组）**：`sqlx 0.8.6 → 0.9.1`（2026-12-09）把 RustCrypto 整族收敛为 0 组（§3.1），同时把 `hashlink 0.11` / `hashbrown 0.16` 拉进图；随后 `config` 从 `=0.15.22` 松到 `0.15`（2026-12-11，落 0.15.27 / `yaml-rust2 0.11`）让 config 侧也落到 `hashlink 0.11` / `hashbrown 0.16`，`hashbrown` 因此只剩 `0.14`（`dashmap 6.2`）/ `0.16` / `0.17`（`indexmap`、`lru`）三个版本（§3.3）；2026-12-16 落地后 `hashbrown 0.17` 退出，只剩 `0.14` / `0.16` 两个版本。
 
 > ⚠️ 与 2026-10-04 的 10 族 / 38 组相比，本表是**重算结果**，不是平移：`aead` / `aes` / `chacha20` / `chacha20poly1305` / `cipher` / `inout` / `poly1305` / `universal-hash` 8 组**已消失**（本项目直连的 RustCrypto 依赖已升到新一代，见 §1），`socket2` 也已收敛；新增 `num-bigint`（`redis` 1.x 侧）与 `deadpool` / `deadpool-runtime`（`wiremock` 0.12 ↔ `deadpool-redis` 0.13）两个族。
 
-| 族 | 主题 | 组数 | 下压后（§8.4） | 优先级 |
+| 族 | 主题 | 组数（落地前） | 落地后（§8.4） | 优先级 |
 |----|------|------|----------------|--------|
 | A | RustCrypto 新老两代（`digest` 0.10↔0.11 / `sha2` 0.10↔0.11 / `hkdf` 0.12↔0.13 …） | **0**（已整族收敛，§3.1） | 0 | — |
 | B | `rand` 0.9 / 0.10 两代 + `getrandom` 三代 | 4 | 4 | P0 |
-| C | `hashbrown`（0.14 / 0.16 / 0.17 三版本） | 2 | 1 | P2 |
+| C | `hashbrown`（落地前 0.14 / 0.16 / 0.17；落地后 0.14 / 0.16） | 2 | 1 | P2 |
 | D | `deadpool` / `deadpool-runtime`（`wiremock` ↔ `deadpool-redis`） | 2 | 2 | P3 |
-| E | `num-bigint`（`sqlx-postgres`/`bigdecimal`/`simple_asn1` ↔ `redis` 1.x） | 1 | 0 | P2 |
+| E | ~~`num-bigint`~~（2026-12-16 已整族消除） | 1 | 0 | P2 |
 | F | ~~`nom`~~（`config 0.15` 已改用 `winnow`，树中只剩 `nom 8`） | 0 | 0 | — |
 | G | `base64`（`lettre`/`vodozemac` 用 0.23） | 1 | 1 | P2 |
 | H | `syn` 2↔3（proc-macro 生态换代） | 1 | 1 | P2 |
 | I | `itertools`（`criterion` dev-only） | 1 | 1 | P3 |
 | J | `core-foundation`（仅 macOS 宿主树；棘轮固定 Linux target，口径内 0 组） | 0 | 0 | — |
-| K | `libwebp-sys2`（图像 WebP 链） | 1 | 0 | P3 |
+| K | ~~`libwebp-sys2`~~（2026-12-16 已整族消除） | 1 | 0 | P3 |
 | 合计 | — | **13** | **10** | — |
 
 **族数为什么从 10 变 11**：老的 D 族（`socket2`）整族消失，新的 D/E 两族（`deadpool`、`num-bigint`）各自独立成族 —— 不是把老族拆开，而是分裂集合本身变了（`git log --oneline -- Cargo.lock` 可见 10-24 的 46 处版本变更）。
@@ -136,7 +141,7 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 
 **2026-12-11 组数 16 → 13（族 C 5 → 2）**：`synapse-common` 的 `config` 从 `=0.15.22` 松到 `0.15`（落 0.15.27），`yaml-rust2` 随之 0.10.4 → 0.11.1（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 收敛到 `hashlink 0.11.1` / `hashbrown 0.16.1` ⇒ `hashlink` 组、`hashbrown 0.15` 组与 `foldhash 0.1` 组同时消失（§3.3）。**精确锁的初衷（躲开 `hashlink 0.11`）在 sqlx 0.9.1 落地后已反向失效**，这是本轮唯一的本地收敛点。
 
-**2026-12-16 复盘（实测仍 13 组，确认可下压到 10）**：逐组重验上游 manifest、默认特性开关与降级边界后，发现 **3 条本地路径**（§8.4）：族 E `num-bigint` 1 → **0**（根 `Cargo.toml` 的 `redis` 关默认特性，保住 `streams` / `script`）、族 K `libwebp-sys2` 1 → **0**（`webp-animation` 回 `=0.9.0`）、族 C `hashbrown` 2 → **1**（`lru` 关默认特性 + `indexmap` 精确锁 2.13.1）。其余族无变化；**方案尚未落地**，本表「组数」列仍是落地前实测值。
+**2026-12-16 复盘并落地（13 → 10 组）**：逐组重验上游 manifest、默认特性开关与降级边界后，找到 **3 条本地路径**（§8.4）并按推荐顺序落地：族 E `num-bigint` 1 → **0**（根 `Cargo.toml:286` 的 `redis` 关默认特性，保住 `streams` / `script`）、族 K `libwebp-sys2` 1 → **0**（`webp-animation = "=0.9.0"`）、族 C `hashbrown` 2 → **1**（`lru` 关默认特性 + `indexmap` 精确锁 2.13.1）。其余族无变化；落地后实测 77 根行 / 35 名 / 9 多版本名 / **10 组**，baseline 收紧为 10。
 
 ---
 
@@ -197,7 +202,7 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 
 **检查频率**：每月
 
-### 3.3 族 C — `hashbrown`（3 个版本，2 组；`hashlink` / `foldhash` 已收敛）
+### 3.3 族 C — `hashbrown`（2 个版本，1 组；`hashlink` / `foldhash` 已收敛）
 
 > **2026-12-11 最终态**：本族 **5 → 2 组**。当日把 `synapse-common` 的 `config` 从 `=0.15.22` 松到 `0.15`（落 0.15.27），`yaml-rust2 0.10.4 → 0.11.1`（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 的 `hashlink 0.11` 收敛 ⇒ `hashlink 0.10.0`、`hashbrown 0.15.5`、`foldhash 0.1.5` 三个包整包退出。
 
@@ -205,14 +210,14 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 |-------|------|-----------|----------|
 | `hashbrown` | 0.14.5 | `dashmap 6.2.1` | `dashmap` 稳定版锁 `hashbrown ^0.14.5`；`7.0.0-rc2` 才是 `^0.15.2`，无正式版 |
 | | 0.16.1 | `hashlink 0.11.1`（← `sqlx-core 0.9.1`、`yaml-rust2 0.11.1`）、`sqlx-core 0.9.1` | sqlx 与 config 两侧都收敛到 `hashlink 0.11` / `hashbrown 0.16` |
-| | 0.17.1 | `indexmap 2.14.0`、`lru 0.18.4` | 新一代 `indexmap` / `lru` 用 `hashbrown 0.17`（`--all-features` 下另有 `structured-asn1 0.30`）；**可本地下压，见下** |
+| | ~~0.17.1~~ | ~~`indexmap 2.14.0`、`lru 0.18.4`~~ | **已于 2026-12-16 消除**（§8.4 方案 2：`lru` 关默认特性 + `indexmap --precise 2.13.1`）；`--all-features` 下 `structured-asn1 0.30` 仍引 0.17.1（非默认特性口径） |
 
 其余同族 crate 已单版本：`hashlink 0.11.1`（`sqlx-core 0.9.1`、`yaml-rust2 0.11.1`）、`foldhash 0.2.0`（`hashbrown 0.16 / 0.17`）。
 
-**消除路径（2026-12-16 复盘：剩余 2 组中 1 组可本地下压）**：
+**消除路径（2026-12-16 复盘并落地：剩余 2 组中 0.17.1 已消除，剩 0.14.5 硬锁 1 组）**：
 
 - `hashbrown 0.14.5`：**硬锁**。只能等 `dashmap 7` 正式版；注册表实测 `7.0.0-rc0/rc1/rc2` 用 `hashbrown ^0.15.2`（且仍非 `0.16`，与 `sqlx` 侧无法汇合），无正式版，rc 不升。
-- `hashbrown 0.17.1`：**可本地下压（§8.4 方案 2）**。`lru 0.18.4` 的 `hashbrown ^0.17.0` 是 optional 依赖、由 `default = ["hashbrown"]` 打开；`synapse-services` 关掉 `lru` 默认特性后回落 `std::collections::HashMap`（`RandomState`），`LruCache` API 不变，且 `lru` 唯一消费者是 `synapse-services`（`src/sync_service/mod.rs:28`、`src/sync_service/mod.rs:97`）。`indexmap 2.13.1` 依赖 `hashbrown ^0.16.1`（与 `hashlink 0.11.1` / `sqlx-core 0.9.1` 对齐），`2.14.0` 才切 `^0.17`；全部直接依赖者均接受 2.13.1（`sqlx-core 0.9.1`、`toml_edit 0.25.13+spec-1.1.0`（`^2.13.0`）、`h2 0.4.16`、`tower 0.5.3`（dev）、`serde_norway 0.9.42`（dev））⇒ `cargo update -p indexmap --precise 2.13.1` 可行。**耐久性风险**：`indexmap` 精确锁钉的是传递依赖，后续 `cargo update` 会再选 `2.14+` / `2.15` 并把 `hashbrown 0.17` 拉回（棘轮随之判红，需重钉或复核）；`--all-features` 下 `structured-asn1 0.30` 仍引 `hashbrown 0.17.1`（默认特性口径不计，见 §0 口径）。
+- `hashbrown 0.17.1`：**已下压消除（2026-12-16 落地 §8.4 方案 2；0.17.1 退出默认树）**。`lru 0.18.4` 的 `hashbrown ^0.17.0` 是 optional 依赖、由 `default = ["hashbrown"]` 打开；`synapse-services` 已关掉 `lru` 默认特性（`synapse-services/Cargo.toml:48`），回落 `std::collections::HashMap`（`RandomState`），`LruCache` API 不变，且 `lru` 唯一消费者是 `synapse-services`（`src/sync_service/mod.rs:28`、`src/sync_service/mod.rs:97`）。`indexmap 2.13.1` 依赖 `hashbrown ^0.16.1`（与 `hashlink 0.11.1` / `sqlx-core 0.9.1` 对齐），`2.14.0` 才切 `^0.17`；全部直接依赖者均接受 2.13.1（`sqlx-core 0.9.1`、`toml_edit 0.25.13+spec-1.1.0`（`^2.13.0`）、`h2 0.4.16`、`tower 0.5.3`（dev）、`serde_norway 0.9.42`（dev））⇒ 已执行 `cargo update -p indexmap --precise 2.13.1`，实测落地。**耐久性风险**：`indexmap` 精确锁钉的是传递依赖，后续 `cargo update` 会再选 `2.14+` / `2.15` 并把 `hashbrown 0.17` 拉回（棘轮随之判红，需重钉或复核）；`--all-features` 下 `structured-asn1 0.30` 仍引 `hashbrown 0.17.1`（默认特性口径不计，见 §0 口径）。
 
 **收敛过程（含一次回归）**：2026-11-30 把 `config` 精确锁到 `=0.15.22`，让当时的 `hashlink 0.8.4` 退出、与 `sqlx-core 0.8.6`（`hashlink 0.10`）收敛，族 C 4 → 3；2026-12-09 `sqlx 0.9.1` 把 sqlx 侧抬到 `hashlink 0.11`，而精确锁把 config 侧钉在 0.10 ⇒ **族 C 回归到 5 组**；2026-12-11 松开精确锁，两侧同落 0.11 ⇒ 5 → 2。教训：**跨包的"精确锁"只能对齐一次快照，上游一升级就可能反向成为分裂源** —— 锁的理由必须写明"对齐的是谁"，并随对方升级复核。
 
@@ -233,10 +238,10 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 | `num-bigint` | 0.4.8 | `bigdecimal 0.4.10`、`num-rational 0.4.2`、`simple_asn1 0.6.4`、`sqlx-postgres 0.9.1` |
 | | 0.5.1 | `redis 1.7.1` |
 
-**消除路径（2026-12-16 复盘）**：
+**消除路径（2026-12-16 复盘并落地）**：
 
 - **`deadpool` / `deadpool-runtime`（2 组，硬锁）**：`wiremock 0.6.5`（dev，已是当前最新）非 optional 地依赖 `deadpool ^0.12.2`；`deadpool-redis 0.23.1` 用 `deadpool 0.13`。**降级否证**：退回 `deadpool-redis 0.22.1` 依赖 `redis ^0.32`，与 `redis 1.7` 冲突且会新引入 redis 主版本分裂，净收益为负，不可行。只影响 dev（`wiremock` 生产不消费），优先级 P3。
-- **`num-bigint 0.5.1`（可本地消除，§8.4 方案 1）**：根 `Cargo.toml:284` 的 `redis = { version = "1.7" }` 改 `redis = { version = "1.7", default-features = false, features = ["streams", "script"] }`。`redis 1.7.1` 的 `default = ["acl", "streams", "geospatial", "script", "num-bigint"]`，`num-bigint = ["dep:num-bigint"]` 是 optional `^0.5.1`；全仓只用到 `streams`（`synapse-common/src/task_queue.rs:250`）与 `script`（`synapse-cache/src/remote.rs:510`），无 `acl` / `geospatial` / `num_bigint` 用法；成员侧 `features = ["tokio-rustls-comp"]`（`Cargo.toml:77`、`synapse-services/Cargo.toml:43`）自带 `tokio-comp` / `tls-rustls`；`deadpool-redis 0.23.1` 本就 `default-features = false, features = ["aio"]`。效果：`num-bigint 0.5.1` 退出，只剩 0.4.8（−1 组）。**检查频率**：每季度
+- **`num-bigint 0.5.1`（已于 2026-12-16 按 §8.4 方案 1 消除）**：根 `Cargo.toml:286` 的 `redis` 已改为 `redis = { version = "1.7", default-features = false, features = ["streams", "script"] }`。`redis 1.7.1` 的 `default = ["acl", "streams", "geospatial", "script", "num-bigint"]`，`num-bigint = ["dep:num-bigint"]` 是 optional `^0.5.1`；全仓只用到 `streams`（`synapse-common/src/task_queue.rs:250`）与 `script`（`synapse-cache/src/remote.rs:510`），无 `acl` / `geospatial` / `num_bigint` 用法；成员侧 `features = ["tokio-rustls-comp"]`（`Cargo.toml:77`、`synapse-services/Cargo.toml:43`）自带 `tokio-comp` / `tls-rustls`；`deadpool-redis 0.23.1` 本就 `default-features = false, features = ["aio"]`。效果：`num-bigint 0.5.1` 退出，只剩 0.4.8（−1 组；落地实测族 E 1 → **0**）。**检查频率**：每季度
 
 ### 3.5 族 G / H — `base64` / `syn`（族 F `nom` 已消除）
 
@@ -261,23 +266,25 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 | | 0.14.0 | `prost-derive 0.14.4`（约束 `>=0.10.1, <=0.14`）、`rav1e 0.8.1`（`^0.14`） | 两侧均为当前最新 |
 | `core-foundation` | 0.9.4 | `system-configuration` | **仅 macOS** |
 | | 0.10.1 | `security-framework` | |
-| `libwebp-sys2` | 0.2.0 | `webp-animation 0.10.0`（← ● `synapse-services`） | 直连链的当前版本；0.2.0 只是 `libwebp-sys2-01 0.1.10` 的转发壳（`src/lib.rs` re-export） |
-| | 0.1.11 | `libwebp-sys2 0.2.0` | 上游自引用边（`cargo tree -i libwebp-sys2@0.1.11 -e normal,build --depth 2` 实测）；**可本地下压，见下** |
+| ~~`libwebp-sys2`~~ | ~~0.2.0~~ | ~~`webp-animation 0.10.0`（← ● `synapse-services`）~~ | **已于 2026-12-16 消除**（§8.4 方案 3：`webp-animation = "=0.9.0"`）；0.2.0 只是 `libwebp-sys2-01 0.1.10` 的转发壳（`src/lib.rs` re-export） |
+| | 0.1.11 | （落地后唯一版本） | 落地后 `webp-animation 0.9.0` 直接依赖 `libwebp-sys2 ^0.1.9`（落 0.1.11），无分裂 |
 
-**消除路径（2026-12-16 复盘）**：
+**消除路径（2026-12-16 复盘并落地）**：
 
 - **`itertools`（硬锁）**：`criterion 0.8.2` 与 `criterion-plot 0.8.2`（dev，均为当前最新）要求 `itertools ^0.13`；`prost-derive 0.14.4` 约束 `itertools = ">=0.10.1, <=0.14"`（解到 0.14）、`rav1e 0.8.1` 要求 `^0.14`。两侧的依赖版本都已是当前最新且边界不重叠（`^0.13` ↔ `^0.14`），把 `prost-derive` 升到 0.14.6 也不消除；只能等 `criterion 0.9` 切 `itertools ^0.14`，或 `rav1e` 降回 0.13（不可取）。
 - **`core-foundation`（仅 macOS，口径为 0 组）**：待 `security-framework` 与 `system-configuration` 统一，棘轮固定 Linux target 后不计。
-- **`libwebp-sys2`（可本地消除，§8.4 方案 3）**：`synapse-services/Cargo.toml:99` 的 `webp-animation = "0.10.0"` 改 `"=0.9.0"` 并 `cargo update -p webp-animation --precise 0.9.0`。`webp-animation 0.9.0` 依赖 `libwebp-sys2 ^0.1.9`（落 0.1.11），0.10.0 才切 `^0.2`；项目只在 `synapse-services/src/media_service/thumbnail.rs` 的 `generate_animated_thumbnail` 使用，`encoder.rs` 在 0.9.0 与 0.10.0 之间 diff 为空，`Encoder::new((w, h))` / `add_frame(&[u8], ts)` / `finalize(ts)` 完全一致。差异只在 `encoder_config.rs` 的 `WebPConfigInit` 返回值检查、`webp_data.rs` 的 null 保护与 decoder 测试的 `image 0.24 → 0.25`（未启用 `image` feature，不引入 `image 0.24`）。效果：`libwebp-sys2 0.2.0` 退出，只剩 0.1.11（−1 组）。**残留风险**：放弃上述两处健壮性修补（非安全公告）。**检查频率**：每季度
+- **`libwebp-sys2`（已于 2026-12-16 按 §8.4 方案 3 消除）**：`synapse-services/Cargo.toml:103` 的 `webp-animation` 已改为 `"=0.9.0"` 并执行 `cargo update -p webp-animation --precise 0.9.0`。`webp-animation 0.9.0` 依赖 `libwebp-sys2 ^0.1.9`（落 0.1.11），0.10.0 才切 `^0.2`；项目只在 `synapse-services/src/media_service/thumbnail.rs` 的 `generate_animated_thumbnail` 使用，`encoder.rs` 在 0.9.0 与 0.10.0 之间 diff 为空，`Encoder::new((w, h))` / `add_frame(&[u8], ts)` / `finalize(ts)` 完全一致。差异只在 `encoder_config.rs` 的 `WebPConfigInit` 返回值检查、`webp_data.rs` 的 null 保护与 decoder 测试的 `image 0.24 → 0.25`（未启用 `image` feature，不引入 `image 0.24`）。效果：`libwebp-sys2 0.2.0` 退出，只剩 0.1.11（−1 组；落地实测族 K 1 → **0**）。**残留风险**：放弃上述两处健壮性修补（非安全公告）。**检查频率**：每季度
 
-### 3.7 全量取证（2026-12-12 首版；2026-12-16 复盘订正）
+### 3.7 全量取证（2026-12-12 首版；2026-12-16 复盘订正并落地）
 
 > 复现命令（逐组跑，输出已按 `--depth 1` 取直接依赖者）：
 > `cargo tree -i <crate>@<version> --depth 1 --workspace --locked --target x86_64-unknown-linux-gnu`
 > 全仓口径：`cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu`
-> → **84 个列 0 根行 → 37 个 crate 名 / 11 个多版本名 / 13 个分裂组**（**24 个版本实例** = 13 组 + 11 个
+> → 落地前 **84 个列 0 根行 → 37 个 crate 名 / 11 个多版本名 / 13 个分裂组**（**24 个版本实例** = 13 组 + 11 个
 > 多版本名；旧表写「21 条 / 21 个版本实例」少算了 3 条，2026-12-16 逐组补跑订正）；
-> 棘轮 `check_duplicate_deps_ratchet.py` = `OK`（13）。
+> 棘轮落地前 `check_duplicate_deps_ratchet.py` = `OK`（13）。
+> **2026-12-16 落地 §8.4 后**：**77 个列 0 根行 → 35 个 crate 名 / 9 个多版本名 / 10 个分裂组**
+> （**21 个版本实例**），棘轮 `OK`（baseline **10**）。
 
 | crate@version | 直接依赖者（实测，● = 本项目直连） | 是否可由本地收窄 |
 |---------------|-------------------------------------|------------------|
@@ -291,13 +298,13 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 | `getrandom@0.4.3` | `rand 0.10.2`、`crypto-bigint 0.7.11`、`crypto-common 0.2.2`、`hpke 0.14.1`、`password-hash 0.6.1`、`phc 0.6.1`、`tempfile 3.27.0`（dev）、`uuid 1.24.0`、`vodozemac 0.11.2` | ❌ 新一代侧，无旧版本可退 |
 | `hashbrown@0.14.5` | `dashmap 6.2.1`（● `synapse-e2ee` / `synapse-services` 直连 `dashmap = "6.2"`） | ❌ 注册表实测 `dashmap` 仅 `7.0.0-rc0/rc1/rc2` 才用 `hashbrown ^0.15.2`，无正式版 |
 | `hashbrown@0.16.1` | `hashlink 0.11.1`（← `sqlx-core 0.9.1`、`yaml-rust2 0.11.1`）、`sqlx-core 0.9.1` | ❌ 上游 |
-| `hashbrown@0.17.1` | `indexmap 2.14.0`、`lru 0.18.4`（● 直连 `lru = "0.18.2"`，已是最新 0.18.4） | ✅ **可本地消除（§8.4 方案 2）**：`lru` 关默认特性 + `indexmap --precise 2.13.1` |
+| `hashbrown@0.17.1` | `indexmap 2.14.0`、`lru 0.18.4`（● 直连 `lru = "0.18.2"`，已是最新 0.18.4） | ✅ **已于 2026-12-16 消除（§8.4 方案 2）**：`lru` 关默认特性 + `indexmap --precise 2.13.1` |
 | `itertools@0.13.0` | `criterion 0.8.2`（dev，最新稳定版）、`criterion-plot 0.8.2`（← `criterion`，旧表漏记） | ❌ dev-only；两侧均最新且与 0.14 不重叠 |
 | `itertools@0.14.0` | `prost-derive 0.14.4`（约束 `>=0.10.1, <=0.14`）、`rav1e 0.8.1`（`^0.14`） | ❌ 上游；`prost-derive` 升 0.14.6 也不消除 |
-| `libwebp-sys2@0.1.11` | `libwebp-sys2 0.2.0`（上游自引用边） | ✅ **可本地消除（§8.4 方案 3）**：`webp-animation = "=0.9.0"` 后只剩 0.1.11 |
-| `libwebp-sys2@0.2.0` | `webp-animation 0.10.0`（● `synapse-services`，当前 0.10.0） | ✅ **可本地消除（§8.4 方案 3）**：0.2.0 只是 `libwebp-sys2-01 0.1.10` 转发壳 |
+| `libwebp-sys2@0.1.11` | `libwebp-sys2 0.2.0`（上游自引用边） | ✅ **已于 2026-12-16 消除（§8.4 方案 3）**：`webp-animation = "=0.9.0"` 后只剩 0.1.11 |
+| `libwebp-sys2@0.2.0` | `webp-animation 0.10.0`（● `synapse-services`，当前 0.10.0） | ✅ **已于 2026-12-16 消除（§8.4 方案 3）**：0.2.0 只是 `libwebp-sys2-01 0.1.10` 转发壳 |
 | `num-bigint@0.4.8` | `bigdecimal 0.4.10`、`num-rational 0.4.2`、`simple_asn1 0.6.4`、`sqlx-postgres 0.9.1` | ❌ 上游 |
-| `num-bigint@0.5.1` | `redis 1.7.1`（● 直连 `redis = "1.7"`） | ✅ **可本地消除（§8.4 方案 1）**：`redis` 关默认特性，保留 `streams` / `script` |
+| `num-bigint@0.5.1` | `redis 1.7.1`（● 直连 `redis = "1.7"`） | ✅ **已于 2026-12-16 消除（§8.4 方案 1）**：`redis` 关默认特性，保留 `streams` / `script` |
 | `rand@0.9.5` | `opentelemetry_sdk 0.31.0`、● `synapse-*`（`[workspace.dependencies] rand = "0.9"`） | ❌ 本地升 0.10 不消除：`opentelemetry_sdk` 直到 **0.33.1** 仍是 `rand ^0.9`（索引实测），且 `trace` 特性强制打开它 |
 | `rand@0.10.2` | `vodozemac 0.11.2`、`sqlx-postgres 0.9.1`、`quickcheck 1.1.0`（dev）、● `synapse-services`（`rand010` 别名） | ❌ 上游 |
 | `rand_core@0.9.5` | `rand 0.9.5`、`rand_chacha 0.9.0` | ❌ 随 `rand 0.9` |
@@ -305,13 +312,13 @@ RustCrypto（`const-oid 0.9` / `der 0.7` / `pem-rfc7468 0.7` / `pkcs1 0.7` / `pk
 | `syn@2.0.119` | **26 个** proc-macro（`axum-macros`、`sqlx-macros`、`sqlx-macros-core`、`tracing-attributes`、`zerocopy-derive`、`matrix-pickle-derive 0.2.3` 等；完整清单见 §3.5） | ❌ proc-macro 生态换代 |
 | `syn@3.0.3` | **8 个** proc-macro（`async-trait`（dev）、`displaydoc`、`educe`、`enum-ordinalize-derive`、`proc-macro-error3`、`serde_derive`、`thiserror-impl`、`tokio-macros`） | ❌ 同上 |
 
-**结论（2026-12-16 复盘订正）**：13 组的 24 个版本实例中，**3 组可本地下压**（`num-bigint 0.5.1`、
-`hashbrown 0.17.1` 组、`libwebp-sys2 0.2.0`，方案见 §8.4，隔离工作树实测 13 → **10 组**）；其余 **10 组**
-受上游/生态硬锁。旧结论「13 组 21 个版本实例无一存在可收窄形态」已被本轮实测推翻：真正被否定的只有
+**结论（2026-12-16 复盘订正并落地）**：13 组的 24 个版本实例中，**3 组已按 §8.4 在本地下压**
+（`num-bigint 0.5.1`、`hashbrown 0.17.1` 组、`libwebp-sys2 0.2.0`，13 → **10 组**，21 个版本实例）；
+其余 **10 组**受上游/生态硬锁。旧结论「13 组 21 个版本实例无一存在可收窄形态」已被本轮实测推翻：真正被否定的只有
 「统一直连 `rand` 到 0.10」「`dashmap` 升 7」两条，漏掉的三条本地路径恰好藏在**默认特性带入的可选依赖**
 （`redis` 默认开 `num-bigint`、`lru` 默认开 `hashbrown 0.17`）与**可回退的次版本 API 兼容边界**
 （`webp-animation 0.10 → 0.9`）里。因此本项验收口径仍为棘轮：`check_duplicate_deps_ratchet.py` 的
-baseline=13（方案未落地），落地后收紧为 10，只在组数上涨时要求定位新增来源。
+baseline=**10**（已 `--update` 收紧），只在组数上涨时要求定位新增来源。
 **检查频率**：每季度（随 `cargo update` 批次顺带复跑）
 
 ---
@@ -320,10 +327,10 @@ baseline=13（方案未落地），落地后收紧为 10，只在组数上涨时
 
 | 指标 | 值 |
 |------|-----|
-| 版本分裂组数 | **13 组**（2026-12-11 实测、2026-12-12 / 2026-12-16 复跑同值；§2 的逐族拆分已按同一份数据重算：B 4 / C 2 / D 2 / E·G·H·I·K 各 1，A·F·J 为 0）；**可本地下压至 10 组**（§8.4 已实测，未落地） |
+| 版本分裂组数 | **10 组**（2026-12-16 按 §8.4 落地后实测；落地前 13 组，更早 16 / 25 / 31；§2 逐族：B 4 / C 1 / D 2 / G 1 / H 1 / I 1，A·E·F·J·K 为 0） |
 | 可本地 `[patch]` 解决 | 0 组（全部跨主版本） |
-| 需上游升级 | **10 组**（落地 §8.4 后剩余；族 A 已整族收敛、族 C 已从 5 收到 2、族 E/K 可整族消除，见 §3.1 / §3.3 / §3.4 / §3.6 / §8.5） |
-| 最高杠杆本地动作 | **3 条**（§8.4）：① 关 `redis` 默认特性（消 `num-bigint 0.5.1`）；② 关 `lru` 默认特性 + 钉 `indexmap 2.13.1`（消 `hashbrown 0.17.1`）；③ `webp-animation = "=0.9.0"`（消 `libwebp-sys2 0.2.0`）。均已实测，未落地 |
+| 需上游升级 | **10 组**（当前剩余；族 A 已整族收敛、族 C 已从 5 收到 1、族 E/K 已整族消除，见 §3.1 / §3.3 / §3.4 / §3.6 / §8.5） |
+| 最高杠杆本地动作 | **3 条已落地**（§8.4，2026-12-16 按 1 → 3 → 2 实施）：① 关 `redis` 默认特性（消 `num-bigint 0.5.1`）；② `webp-animation = "=0.9.0"`（消 `libwebp-sys2 0.2.0`）；③ 关 `lru` 默认特性 + 钉 `indexmap 2.13.1`（消 `hashbrown 0.17.1`） |
 | 不可突破下限 | **10 组**（§8.5：`rand` 族 4、`base64` 1、`deadpool` 2、`itertools` 1、`syn` 1、`hashbrown` 残组 1） |
 | 主要阻塞上游 | `vodozemac 0.11`（`rand 0.10` / `base64 0.23`）、`opentelemetry_sdk`（`rand ^0.9`，直到 0.33.1）、`ring 0.17`（`getrandom 0.2`）、`dashmap 6`（`hashbrown 0.14`）、`wiremock`（`deadpool 0.12`）、`syn` 2/3 生态、`criterion` / `prost-derive` / `rav1e`（`itertools` 0.13↔0.14）、macOS `core-foundation` |
 | 编译体积影响 | 较小（Cargo 已做去重/LTO，重复主要体现为编译时间与 target 目录体积） |
@@ -337,7 +344,7 @@ baseline=13（方案未落地），落地后收紧为 10，只在组数上涨时
 
 > 2026-10-24 复核：旧表的 16 个里 `typenum` 曾收敛为单一来源（见 §1）。
 > **2026-12-06 复核**：`rsa 0.9 → 0.10` 引入 `crypto-bigint 0.7`（其传递依赖 `typenum 0.2` 与其它 RustCrypto crate 同版本），`typenum` 重新以同版本多来源出现，列表回到 16 个。
-> **2026-12-16 复核**：按 §0 口径从当前树实测，同版本多来源为 **26 个 crate 名**（84 个列 0 根行 = 37 个 crate 名 = 11 个多版本名 + 26 个单版本名）；较 16 个清单移除已不再重复的 `bitflags` / `subtle` / `typenum`，新增 `block-buffer` / `chacha20` / `crossbeam-utils` / `crypto-common` / `digest` / `form_urlencoded` / `hmac` / `hybrid-array` / `idna` / `serde_core` / `sha2` / `thiserror` / `tracing-core`（`sqlx 0.9` 与 RustCrypto 新一代、feature 分叉所致）。
+> **2026-12-16 复核**：按 §0 口径从当前树实测，同版本多来源为 **26 个 crate 名**（落地后 77 个列 0 根行 = 35 个 crate 名 = 9 个多版本名 + 26 个单版本名；落地前为 84 / 37 / 11 + 26）；较 16 个清单移除已不再重复的 `bitflags` / `subtle` / `typenum`，新增 `block-buffer` / `chacha20` / `crossbeam-utils` / `crypto-common` / `digest` / `form_urlencoded` / `hmac` / `hybrid-array` / `idna` / `serde_core` / `sha2` / `thiserror` / `tracing-core`（`sqlx 0.9` 与 RustCrypto 新一代、feature 分叉所致）。
 
 ## 6. 定期检查命令
 
@@ -377,6 +384,7 @@ cargo audit
 | 2026-12-11（BE-21 族 C 收敛） | **`config =0.15.22` 松锁到 `0.15`（落 0.15.27），版本分裂 16 → 13 组（族 C 5 → 2）**。`synapse-common/Cargo.toml` 的 `config` 由精确锁改为 `0.15`，`yaml-rust2 0.10.4 → 0.11.1`（`hashlink ^0.11`），与 `sqlx-core 0.9.1` 的 `hashlink 0.11` 收敛 ⇒ `hashlink 0.10.0` / `hashbrown 0.15.5` / `foldhash 0.1.5` 三包整包退出；`hashbrown` 只剩 0.14（`dashmap 6.2`）/ 0.16（sqlx + config）/ 0.17（`indexmap`、`lru`）。该精确锁在 `sqlx 0.9.1` 落地后已反向成为分裂源（完整回归-收敛过程见 §3.3）。同步删除 `deny.toml` 中 `hashbrown 0.15` 的死 skip。验证：① `docker/config/homeserver.yaml` + `rate_limit.yaml` 经 `config 0.15.22` 与 `0.15.27` 解析的 JSON **逐字节一致**；② `synapse-common` 1049 + 2 项测试全绿；③ `cargo clippy -p synapse-common --all-targets --features test-utils --locked -- -D warnings` 通过；④ 棘轮 `--update` 收紧为 **13**。 |
 | 2026-12-12（DEP-01 / DEP-03 收窄） | **13 组逐组取证：全部受上游锁定，本地 0 组可消除 ⇒ 本项从"待优化"降级为棘轮守护**。按审计 `2026-12-04-synapse-rust-full-audit.md` 的 DEP-01/DEP-03 要求，对 13 组 21 个版本实例各跑 `cargo tree -i <crate>@<ver> --depth 1 --workspace --locked --target x86_64-unknown-linux-gnu`，明细表新增为 **§3.7**；同口径全仓 `cargo tree -d` = 37 个 crate 名 / 11 个多版本名 / **13 个分裂组**，`check_duplicate_deps_ratchet.py` = `OK`（与 baseline 13 一致，无需 `--update`）。两条否证式硬证据：① `dashmap` 注册表实测只有 `7.0.0-rc0/rc1/rc2` 才切 `hashbrown ^0.15.2`，无正式版 ⇒ `hashbrown 0.14.5` 保留；② `opentelemetry_sdk` 0.29–**0.33.1** 的 manifest 恒为 `rand ^0.9` ⇒ 把直连 `rand` 升到 0.10 不会减少组数。同轮订正 §3.4 / §3.5 / §3.6 里残留的旧版本号（`sqlx-postgres 0.8.6` → `0.9.1`、`vodozemac 0.11.0` → `0.11.2`、`redis 1.x` → `1.7.1`、`libwebp-sys2` 改为实测的上游自引用链 `webp-animation 0.10.0 → libwebp-sys2 0.2.0 → 0.1.11`）。**同轮复核审计 §10.3 的三条门禁缺口，均已落地**：① 联邦入站失败契约测试 = `synapse-web/src/routes/federation/transaction_tests.rs`（`pdu_persist_failure_returns_whole_transaction_error` / `persist_failure_is_returned_before_dedup_write` / `dedup_write_follows_the_pdu_loop`）；② restricted join 授权字段断言 = `synapse-services/src/room/membership/actions_restricted_tests.rs`；③ 查询计划回归门禁 = `scripts/quality/explain_check.sh`（六条关键查询的索引断言）+ `scripts/ci/pagination_perf_gate.sh` + `tests/unit/pagination_db_gate_tests.rs`。**未改动 `Cargo.lock` / `Cargo.toml`**（无本地可收窄项，改版本只会引入无收益迁移）。 |
 | 2026-12-16（DEP-01 / DEP-03 系统性复盘） | **推翻「13 组全部上游硬锁」旧结论：确认 3 条本地下压路径，13 → 10 组（零 Rust 源码改动，已在隔离 `worktree` 实测）**。同口径复核仍为 84 个列 0 根行 / 37 名 / 11 个多版本名 / 13 组（**24 个版本实例**，旧文「21 个」为记账误差已订正），`check_duplicate_deps_ratchet.py` = `OK`（baseline 13 未动）。逐族重验上游 `manifest`、默认特性开关与降级边界，并**否证** 3 条无效路径（直连 `rand` 升 0.10、`deadpool-redis` 退回 0.22.1、`lettre` 降级丢 5 条 `RUSTSEC`）。**3 条可下压方案见 §8.4**：① 根 `Cargo.toml` 的 `redis` 关默认特性（消 `num-bigint 0.5.1`）；② `lru` 关默认特性 + `indexmap --precise 2.13.1`（消 `hashbrown 0.17.1`）；③ `webp-animation = "=0.9.0"`（消 `libwebp-sys2 0.2.0`）。隔离 `worktree` 实测 `cargo tree -d` = 77 根行 / 35 名 / 9 个多版本名 / **10 组**，`cargo check --workspace --all-targets --all-features --locked` 通过（2m17s，仅 1 条既有 `dead_code` 告警），`Cargo.lock` 51 行差异（11 增 / 40 删）。**本轮只复盘与订正文档，未改主工作区 `Cargo.toml` / `Cargo.lock` / baseline**；订正 §3.2（`getrandom` 来源）、§3.5（`syn` 26 + 8 完整名单）、§3.6（`criterion-plot`）、§3.7（24 实例逐行重写）、§5（同版本多来源 26 个）。 |
+| 2026-12-16（方案 1 → 3 → 2 落地） | **按推荐顺序落地三条下压方案：版本分裂 13 → 10 组，baseline `--update` 收紧至 10（零 Rust 源码改动）**。① 根 `Cargo.toml:286` 的 `redis` 关默认特性（保留 `streams` / `script`），消 `num-bigint 0.5.1`（族 E 1 → 0）；② `synapse-services/Cargo.toml:103` 的 `webp-animation = "=0.9.0"`，消 `libwebp-sys2 0.2.0`（族 K 1 → 0）；③ `synapse-services/Cargo.toml:48` 的 `lru` 关默认特性 + `cargo update -p indexmap --precise 2.13.1`，消 `hashbrown 0.17.1`（族 C 2 → 1）。实测 `cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu` = **77 个列 0 根行 → 35 个 crate 名 / 9 个多版本名 / 10 个分裂组**（21 个版本实例），`cargo check --workspace --all-targets --all-features --locked` 通过（仅 1 条既有 `dead_code` 告警），`check_duplicate_deps_ratchet.py` 通过（baseline 10）。同步 §0 / §2 / §3 / §4 / §5 / §8 与本文件下方 §8.4 落地状态，以及 `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md` §0.1「依赖分裂」守卫数字 13 → **10 组**（含 `check_doc_metrics.py` 内联锚点）。**耐久性提示**：`indexmap` 为传递依赖精确锁，后续 `cargo update` 会再拉 2.14+ 使 `hashbrown 0.17.1` 回归，需按批复核重钉。 |
 
 ---
 
@@ -385,7 +393,7 @@ cargo audit
 > 本节针对 `DEPENDENCY_UPGRADE_TRACKER.md` 记录的全部依赖升级项与版本变更记录做一次系统性复盘：
 > 版本分裂是怎么产生的、过去的下压策略效果如何、兼容边界重新校验后还有哪些可下压空间、降级是否可行、
 > 哪些限制不可突破。所有结论基于当前 `HEAD 3f0b7f5f3` 的依赖图与本地 registry 证据，3 条下压方案已在
-> 隔离 `worktree`（`/tmp/dep-review`）实测，**方案尚未落地主工作区**。
+> 隔离 `worktree`（`/tmp/dep-review`）实测，随后已按 1 → 3 → 2 在主工作区落地（2026-12-16），baseline 收紧为 10。
 
 ### 8.1 版本分裂的产生根源
 
@@ -398,7 +406,7 @@ cargo audit
 | 精确锁反噬 | 为躲开某个传递版本而钉的精确锁，在上游落地后方向反转成为分裂源 | `config =0.15.22` 曾用来躲 `hashlink 0.11`；`sqlx 0.9.1` 落地后该锁反而把 `hashbrown 0.15` 留在图里，松锁到 `0.15` 后一次消除 3 组（§3.3） |
 | 次版本 API 兼容边界未复核 | 只按「最新版」判断，未验证回退到上一个次版本是否仍满足同一兼容面 | `webp-animation 0.10.0` 强制 `libwebp-sys2 ^0.2`，但其 `0.9.0` 依赖 `^0.1.9` 且 `encoder.rs` 逐行同构，可本地回退消组（§8.4 方案 3） |
 | dev-only 仍计入棘轮口径 | 棘轮口径 `cargo tree -d --workspace --locked` 包含 dev 边 | `itertools 0.13`（`criterion`/`criterion-plot`）、`deadpool 0.12`（`wiremock`）、`syn 3`（`async-trait`） |
-| 棘轮只守不降 | 棘轮在 `current < baseline` 时只提示 `--update`，不会自动推动收敛 | 2026-12-11 收紧到 13 后，13 组保持至今；本轮才重新找到 3 组可下压 |
+| 棘轮只守不降 | 棘轮在 `current < baseline` 时只提示 `--update`，不会自动推动收敛 | 2026-12-11 收紧到 13 后，13 组保持至 2026-12-16；本轮重新找到 3 组并落地至 10 |
 
 ### 8.2 已采取的下压策略与实际效果
 
@@ -414,9 +422,9 @@ cargo audit
 | 2026-12-11 | `config =0.15.22 → 0.15` 松锁 | 16 → **13**（净 −3） | 松失效精确锁 |
 | 2026-12-11 | 4 项同 minor 安全补丁（`serde_json` / `libsqlite3-sys` / `lettre`+`p521` / `ecdsa`） | 13（不变） | 安全修复，不引入分裂 |
 | 2026-12-12 | 逐组取证、结论「0 组可消除」 | 13（不变） | 取证（结论被本轮推翻） |
-| 2026-12-16 | 本轮复盘：默认特性与兼容边界复核 | 13 → **10（方案，未落地）** | feature 裁剪 + 次版本回退 |
+| 2026-12-16 | 本轮复盘并落地：默认特性与兼容边界复核（按 1 → 3 → 2 实施） | 13 → **10（已落地）** | feature 裁剪 + 次版本回退 |
 
-**实际效果评估**：从 2026-10-04 的 38 组到 2026-12-11 的 13 组，**净消除 25 组（−66%）**，且全部生效动作都不是
+**实际效果评估**：从 2026-10-04 的 38 组到 2026-12-16 的 10 组，**净消除 28 组（−74%）**，且全部生效动作都不是
 `[patch]`（跨主版本不可 patch），集中在四类：① 直连依赖升到与传递侧同一代（贡献 −18 组，杠杆最高但依赖上游
 同代发布）；② feature 裁剪（禁用 `config/ron`、关默认特性，贡献直接 −1 组但可避免连带 3 包；本轮方案 1/2
 延续该策略）；③ 松开失效的精确锁（`config`，−3 组，**反直觉但收益最高的一次单点动作**）；④ 上游大版本换代
@@ -431,19 +439,21 @@ cargo audit
 | B `rand` 系 | `rand` 0.9.5 ↔ 0.10.2 | `opentelemetry_sdk` 0.33.1 | 0.29–0.33.1 恒为 `rand ^0.9`，且 `trace` 特性强制打开；本项目 `synapse-common/src/logging.rs:14`、`src/server/telemetry.rs:2` 用 `SdkTracerProvider`，`synapse-services/src/telemetry_service.rs:148` 用 `opentelemetry_otlp::SpanExporter` | ❌ 关特性/升直连均无解 |
 | B `ring` | `getrandom` 0.2.17 | `ring 0.17.14`（无 0.18） | `ring` 自身锁 `getrandom 0.2` | ❌ 上游 |
 | B `vodozemac`/`sqlx` | `rand` 0.10.2 / `getrandom` 0.4.3 | — | 由 `vodozemac 0.11.2`、`sqlx-postgres 0.9.1` 锁定 | ❌ 新一代侧 |
-| C `hashbrown` | 0.14.5 / 0.16.1 / 0.17.1 | `lru 0.18.4`、`indexmap 2.15`、`dashmap 7.0.0-rc2` | `lru` 的 `hashbrown ^0.17` 是 optional 默认开；`indexmap 2.13.1` 用 `^0.16.1`、2.14.0 才切 `^0.17`；`dashmap` 仍 `^0.14.5`（7 只有 rc 且 `^0.15.2`） | ⚠️ **0.17.1 可本地消**（方案 2）；0.14.5 硬锁 |
+| C `hashbrown` | 0.14.5 / 0.16.1 / 0.17.1 | `lru 0.18.4`、`indexmap 2.15`、`dashmap 7.0.0-rc2` | `lru` 的 `hashbrown ^0.17` 是 optional 默认开；`indexmap 2.13.1` 用 `^0.16.1`、2.14.0 才切 `^0.17`；`dashmap` 仍 `^0.14.5`（7 只有 rc 且 `^0.15.2`） | ⚠️ **0.17.1 已本地消**（方案 2）；0.14.5 硬锁 |
 | D `deadpool` | `deadpool` 0.12.3 ↔ 0.13.1、`deadpool-runtime` 0.1.4 ↔ 0.3.1 | `wiremock 0.6.5`、`deadpool-redis 0.23.1` | `wiremock` 非 optional `deadpool ^0.12.2`；`deadpool-redis 0.23.1` 用 0.13；退回 0.22.1 需 `redis ^0.32` | ❌ 降级净收益为负 |
-| E `num-bigint` | 0.4.8 ↔ 0.5.1 | `redis 1.7.1` | `redis` 默认特性开 `num-bigint`（optional `^0.5.1`）；仓库只用 `streams`/`script`，无 `acl`/`geospatial`/`num_bigint` 用法 | ✅ **可本地消**（方案 1） |
+| E `num-bigint` | 0.4.8 ↔ 0.5.1 | `redis 1.7.1` | `redis` 默认特性开 `num-bigint`（optional `^0.5.1`）；仓库只用 `streams`/`script`，无 `acl`/`geospatial`/`num_bigint` 用法 | ✅ **已本地消**（方案 1） |
 | G `base64` | 0.22.1 ↔ 0.23.1 | `vodozemac 0.12.0`、`lettre 0.11.26` | `vodozemac 0.12.0` 仍 `base64 ^0.23.1`；降级 `lettre` 丢 5 条 `RUSTSEC`（2026-12-11 修复） | ❌ 上游 |
 | H `syn` | 2.0.119 ↔ 3.0.3 | — | 2 侧 26 个、3 侧 8 个 proc-macro，均为上游宏 crate 约束 | ❌ 生态换代 |
 | I `itertools` | 0.13.0 ↔ 0.14.0 | `criterion 0.8.2`、`prost-derive 0.14.4`、`rav1e 0.8.1` | `criterion`/`criterion-plot` 要 `^0.13`；`prost-derive` 约束 `>=0.10.1, <=0.14`、`rav1e` 要 `^0.14` | ❌ 上游 |
-| K `libwebp-sys2` | 0.1.11 ↔ 0.2.0 | `webp-animation 0.10.0` | `0.2.0` 是 `libwebp-sys2-01 0.1.10` 转发壳；`encoder.rs` 0.9.0↔0.10.0 差异为空；唯一使用点 `synapse-services/src/media_service/thumbnail.rs` | ✅ **可本地消**（方案 3） |
+| K `libwebp-sys2` | 0.1.11 ↔ 0.2.0 | `webp-animation 0.10.0` | `0.2.0` 是 `libwebp-sys2-01 0.1.10` 转发壳；`encoder.rs` 0.9.0↔0.10.0 差异为空；唯一使用点 `synapse-services/src/media_service/thumbnail.rs` | ✅ **已本地消**（方案 3） |
 
 ### 8.4 可继续下压的具体方案与预期效果
 
+> **落地状态（2026-12-16）**：已按推荐顺序 1 → 3 → 2 全部实施并验证（baseline 已收紧为 10）。
+
 #### 方案 1（族 E，`redis` 关默认特性，−1 组）
 
-- **改动**：根 `Cargo.toml:284` 由 `redis = { version = "1.7" }` 改为
+- **改动**：根 `Cargo.toml:286` 由 `redis = { version = "1.7" }` 改为
   `redis = { version = "1.7", default-features = false, features = ["streams", "script"] }`。
 - **依据**：`redis 1.7.1` 的 `default = ["acl", "streams", "geospatial", "script", "num-bigint"]`，
   `num-bigint = ["dep:num-bigint"]`（optional，`^0.5.1`）；仓库只用到 `streams`
@@ -458,9 +468,9 @@ cargo audit
 
 #### 方案 2（族 C，`lru` 关默认特性 + `indexmap` 精确锁 2.13.1，−1 组）
 
-- **改动**：`synapse-services/Cargo.toml:46` 的
+- **改动**：`synapse-services/Cargo.toml:48` 的
   `lru = "0.18.2"  # ≥0.18.2 修复 RUSTSEC-2026-0253 (pop() UAF) + RUSTSEC-2026-0002 (IterMut Stacked Borrows)`
-  改为 `lru = { version = "0.18.2", default-features = false }`（保留原 `RUSTSEC` 注释）；
+  改为 `lru = { version = "0.18.2", default-features = false }`（`RUSTSEC` 注释已移到上方两行保留）；
   并执行 `cargo update -p indexmap --precise 2.13.1`。
 - **依据**：`lru 0.18.4` 的 `hashbrown ^0.17.0` 是 optional，由 `default = ["hashbrown"]` 打开，
   关闭后回落到 `std::collections::HashMap`（`RandomState`），`LruCache` API 不变；`lru` 在
@@ -478,7 +488,7 @@ cargo audit
 
 #### 方案 3（族 K，`webp-animation` 回 `=0.9.0`，−1 组）
 
-- **改动**：`synapse-services/Cargo.toml:99` 的 `webp-animation = "0.10.0"` 改为
+- **改动**：`synapse-services/Cargo.toml:103` 的 `webp-animation = "0.10.0"` 改为
   `webp-animation = "=0.9.0"`，并执行 `cargo update -p webp-animation --precise 0.9.0`。
 - **依据**：`webp-animation 0.9.0` 依赖 `libwebp-sys2 ^0.1.9`（落 0.1.11），0.10.0 才切到 `^0.2`；
   `libwebp-sys2 0.2.0` 只是 `libwebp-sys2-01 0.1.10` 的转发壳（`src/lib.rs` 做 re-export）；
@@ -491,9 +501,9 @@ cargo audit
 - **风险**：中低。放弃两处健壮性修补（均非安全公告），待 `webp-animation 0.11+` 切到 `libwebp-sys2 0.2`
   且与项目其他链收敛时再升回。
 
-#### 隔离 `worktree` 实测结果（三项合并）
+#### 隔离 `worktree` 实测结果（三项合并；2026-12-16 主工作区落地复核同值）
 
-基于 `HEAD 3f0b7f5f3` 在 `/tmp/dep-review` 应用以上 3 项改动后：
+基于 `HEAD 3f0b7f5f3` 在 `/tmp/dep-review` 应用以上 3 项改动后（随后主工作区按 1 → 3 → 2 落地并复跑同口径，结果逐项一致）：
 
 - `cargo tree -d --workspace --locked --target x86_64-unknown-linux-gnu`：**77 个列 0 根行 → 35 个 crate 名 →
   9 个多版本名 → 10 个分裂组**（剩 `base64` 1、`deadpool` 1、`deadpool-runtime` 1、`getrandom` 2、
@@ -504,24 +514,23 @@ cargo audit
   `webp-animation 0.10.0`、`lru` 的 `hashbrown` 依赖均已退出锁文件（`structured-asn1` 的
   `hashbrown 0.17.1` 仅存在于全特性路径）。
 
-**落地同步项**（本轮未执行，留待方案实施提交）：
+**落地同步项（2026-12-16 已执行）**：
 
-1. 按方案 1/2/3 修改两处 `Cargo.toml` 并跑对应 `cargo update -p ... --precise`。
-2. `python3 scripts/ci/check_duplicate_deps_ratchet.py --update` 把 baseline **13 → 10**（单向收紧，
-   不得用于追认增长）。
-3. 同步更新本文件 §0 / §2 / §3 / §4 与本轮 §8 的「已落地」状态，以及
-   `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md` §0.1 的「依赖分裂 13 组」守卫数字。
-4. 跑 `bash scripts/quality/preflight.sh`。
+1. 方案 1/2/3 已修改两处 `Cargo.toml` 并执行对应 `cargo update -p ... --precise`（`webp-animation` 0.9.0、`indexmap` 2.13.1）。
+2. `python3 scripts/ci/check_duplicate_deps_ratchet.py --update` 已把 baseline **13 → 10**（单向收紧，不得用于追认增长）。
+3. 已同步本文件 §0 / §2 / §3 / §4 / §5 / §7 / §8 的「已落地」状态，以及
+   `docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md` §0.1 的「依赖分裂」守卫数字（13 → 10，含 `check_doc_metrics.py` 内联锚点）。
+4. 已跑 `bash scripts/quality/preflight.sh` 与文档门禁（spell / metrics / line-refs）。
 
 **推荐实施顺序**：方案 1（`redis`，零 API 风险）→ 方案 3（`webp-animation`，功能面单点）→
 方案 2（`lru` + `indexmap`，需配套说明锁文件耐久性）。
 
-**预期总效果**：版本分裂 **13 → 10 组（−3）**，多版本名 **11 → 9**，版本实例 **24 → 21**，
+**总效果（已达成）**：版本分裂 **13 → 10 组（−3）**，多版本名 **11 → 9**，版本实例 **24 → 21**，
 零 Rust 源码改动。
 
 ### 8.5 不可突破的核心限制条件
 
-落地 §8.4 三项后剩余 **10 组**，逐条受上游/生态硬锁，**降级与关特性均已否证**：
+落地 §8.4 三项后剩余 **10 组**（即当前树），逐条受上游/生态硬锁，**降级与关特性均已否证**：
 
 | # | 剩余分裂组 | 锁定证据 | 否证的本地路径 |
 |---|------------|----------|----------------|
@@ -542,13 +551,12 @@ cargo audit
 
 ### 8.6 明确结论
 
-- **版本分裂可以继续下压**：从 **13 组 → 10 组**（−3 组，多版本名 11 → 9，版本实例 24 → 21）。
-  3 条方案均**零 Rust 源码改动**，已在隔离 `worktree` 通过全特性编译验证（`RC=0`）：
-  ① `redis` 关默认特性（族 E，−1）；② `lru` 关默认特性 + `indexmap --precise 2.13.1`（族 C，−1）；
-  ③ `webp-animation = "=0.9.0"`（族 K，−1）。
+- **版本分裂已继续下压**：从 **13 组 → 10 组**（−3 组，多版本名 11 → 9，版本实例 24 → 21），
+  2026-12-16 按推荐顺序 1 → 3 → 2 落地，3 条方案均**零 Rust 源码改动**，全特性编译验证通过（`RC=0`）：
+  ① `redis` 关默认特性（族 E，−1）；② `webp-animation = "=0.9.0"`（族 K，−1）；
+  ③ `lru` 关默认特性 + `indexmap --precise 2.13.1`（族 C，−1）。
 - **10 组是当前本地可达下限**：剩余 10 组逐条受上游跨主版本硬锁或生态换代窗口约束（§8.5），
   已否证的路径包括关 `opentelemetry_sdk` 的 `trace`、升直连 `rand`、降级 `lettre`、退回
   `deadpool-redis 0.22.1`、`dashmap 7` 预发布；核心不可突破条件均在项目控制面之外。
-- **本轮范围**：仅复盘与文档订正（含 §3.2 / §3.5 / §3.6 / §3.7 / §5 与本节），**未修改主工作区
-  `Cargo.toml` / `Cargo.lock` / `scripts/ci/duplicate_deps_baseline`**（baseline 仍 13）；方案落地按
-  §8.4 的同步项收紧到 10。
+- **本轮范围**：3 条方案已落地主工作区，baseline `scripts/ci/duplicate_deps_baseline` 已收紧为 **10**，
+  审计文档 §0.1 守卫数字同步为 10 组；后续 `cargo update` 需复核 `indexmap` 精确锁（耐久性提示）。
