@@ -382,9 +382,10 @@ services:
   # 需要它的场景：启用 `smtp.enabled` 做邮箱验证（见 README「邮箱验证」一节）。
   # 不启用邮箱时可整个服务注释掉，不影响其他功能。
   #
-  # ⚠️ 与 `docker/docker-compose.workers.yml`（多进程拓扑）不要同时用：
-  #    那边的 `event_persister` 跑的是同一个二进制。两个消费者争抢同一队列不会
-  #    重复发送（Redis 队列按 job 取走），但没必要，且排障时看不出谁发的信。
+  # ⚠️ 多进程拓扑 `docker/docker-compose.workers.yml` 叠加在 `docker/docker-compose.yml` 上时，
+  #    沿用的是那份文件里的 `synapse_worker` 服务（`event_persister` 已改为根二进制，
+  #    不再消费队列）。不要在同一个栈里再起第二个消费者：Redis 队列按 job 取走不会
+  #    重复发送，但没必要，且排障时看不出谁发的信。
   synapse_worker:
     image: ${SYNAPSE_IMAGE:-synapse-rust:local}
     pull_policy: ${SYNAPSE_PULL_POLICY:-never}

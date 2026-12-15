@@ -32,19 +32,24 @@
 #   2. 注册管理员**必须带 `user_type`（如 `super_admin`）且它要参与 HMAC**；否则角色
 #      归一化成"无角色"，RBAC 会拒掉 `/_synapse/worker/*`（实测 403）。
 #
-# ── 现在能断言到哪一步（W-H，2026-10-22）──────────────────────────────────────
+# ── 现在能断言到哪一步（W-H，2026-10-22；写转发 e2e 2026-12-15）────────────────
 # 栈里有两种进程（见 docker/docker-compose.workers.yml 头部）：
-#   * 4 个 HTTP 角色实例 = 根二进制 + `surface_gate: true`（client_reader / sync_worker /
-#     federation_reader / media_repository），各自只答自己角色的路径，其余 404；
-#   * 1 个任务消费者 = `synapse_worker`（event_persister），只开 `/metrics`。
+#   * 5 个 HTTP 角色实例 = 根二进制 + `surface_gate: true`（client_reader /
+#     event_persister / sync_worker / federation_reader / media_repository），
+#     各自只答自己角色的路径（+ event_persister 的按流写授权），其余 404；
+#   * 1 个任务消费者 = 基础 `docker/docker-compose.yml` 的 `synapse_worker` 服务
+#     （只开 `/metrics`），不在本叠加层的 5 个服务里。
 #
-# 因此本脚本断言三件事：
+# 因此本脚本断言四件事：
 #   1. 拓扑对账：`runtime.valid` 且 `runtime.missing == []`（五个实例都注册了）；
 #   2. **准入是真的**：直连角色实例的端口（只绑 127.0.0.1），
 #      `sync_worker` 答 `/sync`（401 而非 404）、对 `createRoom` 返 **404**；
 #      `client_reader` 对 `createRoom` 返 **405**（路由存在、只是 GET 不允许）——
 #      404 与 405 的差别正是 surface_gate 生效的证据；
-#   3. 客户端面仍能建房间 / 发消息 / `/sync` 读回（这一路走 master，证明拓扑没破坏功能）。
+#      `event_persister` 也是 gate 开的（`/sync` 404），写路径只靠按流授权放行；
+#   3. 客户端面仍能建房间 / 发消息 / `/sync` 读回（这一路走 master，证明拓扑没破坏功能）；
+#   4. `SMOKE_WRITE_FORWARDING=1` 时，写打到 client_reader 后由 event_persister 落库，
+#      直查 `events` 表佐证（不是只看 HTTP 200）。
 #
 # 反向代理的分流（`docker/nginx/worker-routing.conf`）不在本脚本里跑：dev 栈没有 nginx
 # 服务，那份 conf 属于生产栈；它的 upstream 域名在 nginx 启动时就要解析，脱离
@@ -86,6 +91,7 @@ readonly CLIENT_READER_PORT="${WORKER_CLIENT_READER_PORT:-18009}"
 readonly SYNC_WORKER_PORT="${WORKER_SYNC_WORKER_PORT:-18010}"
 readonly FEDERATION_READER_PORT="${WORKER_FEDERATION_READER_PORT:-18011}"
 readonly MEDIA_REPOSITORY_PORT="${WORKER_MEDIA_REPOSITORY_PORT:-18012}"
+readonly EVENT_PERSISTER_PORT="${WORKER_EVENT_PERSISTER_PORT:-18013}"
 
 # B1：写转发默认对**本烟测栈**打开。只有它配合 `worker.stream_writers` 的声明，
 # "写打到 reader、由 writer 落库"才是一句可断言的话；生产默认仍是 false。
@@ -312,6 +318,7 @@ assert_surface_gate() {
     # 所有实例都必须答探活（INSTANCE_AGNOSTIC_PATHS）
     assert_eq "$(http_status "$SYNC_WORKER_PORT" /health)" "200" "sync_worker 答 /health（与角色无关的探活面）"
     assert_eq "$(http_status "$CLIENT_READER_PORT" /health)" "200" "client_reader 答 /health"
+    assert_eq "$(http_status "$EVENT_PERSISTER_PORT" /health)" "200" "event_persister 答 /health"
 
     # sync_worker：拥有 /sync，不拥有 createRoom
     local sync_code
@@ -334,6 +341,11 @@ assert_surface_gate() {
     fi
     fed_code="$(http_status "$FEDERATION_READER_PORT" /_matrix/federation/v1/version)"
     assert_eq "$fed_code" "200" "federation_reader 答 /_matrix/federation/v1/version"
+
+    # event_persister：写转发目标。它的角色面只有复制控制面，读路径仍被 gate 404；
+    # 只有按流授权放行的写路径（events/device_lists）才对它开放 —— 由写转发断言验证。
+    assert_eq "$(http_status "$EVENT_PERSISTER_PORT" '/_matrix/client/v3/sync?timeout=0')" "404" \
+        "event_persister 对 /sync 返 404（角色面没被整块放开）"
 }
 
 assert_client_surface() { # assert_client_surface <admin_token>

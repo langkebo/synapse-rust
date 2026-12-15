@@ -166,8 +166,9 @@ database:
 #      `src/bin/synapse_worker.rs:118`。主二进制**不**消费队列，所以只起
 #      `docker-compose.yml`（只有 synapse-rust / db / redis）时队列只涨不落，
 #      且没有错误日志 —— 表现为「接口返回成功，但永远收不到邮件」。
-#      需要在 `docker-compose.workers.yml` 起 `event_persister` 服务
-#      （`command: ["/app/synapse_worker"]`），或单独起一个 `synapse_worker` 容器。
+#      需要栈里有一个 `command: ["/app/synapse_worker"]` 的容器：基础
+#      `docker-compose.yml` 的 `synapse_worker` 服务即为此用（`docker-compose.workers.yml`
+#      叠加在它上面时也沿用它；那边的 `event_persister` 已改为根二进制来接收写转发）。
 #      判据：`docker compose logs <worker> | grep -i 'SendEmail\|smtp'`。
 #
 # 变量全部走 `.env`，不在 YAML 里写明文口令。`from` 多数服务商要求与 `username`

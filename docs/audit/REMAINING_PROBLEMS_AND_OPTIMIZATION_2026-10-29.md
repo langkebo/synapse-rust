@@ -214,6 +214,15 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 `SKIP_BUILD=1 SYNAPSE_IMAGE_TAG=<tag> bash scripts/test/worker_topology_smoke.sh`
 或用 `SKIP_BUILD=0` 现场重建镜像。该脚本**不在 CI 里跑**（无 workflow 引用），属手工验证。
 
+**✅ 已跑通（2026-12-15）**：`SKIP_BUILD=1 SYNAPSE_IMAGE_TAG=6.3.0-db4de50cf bash scripts/test/worker_topology_smoke.sh`
+→ EXIT=0（拓扑对账 / surface_gate / client 面 / 写转发直查 `events` 表全部通过）。跑通前暴露并修掉两个真实阻塞：
+1. 本机 `docker/.env` 的 `FEDERATION_SIGNING_KEY` 是含 `_` 的非法 base64（master 启动即拒；本地配置，未入库）；
+2. **拓扑缺口**：`event_persister` 原先跑 `synapse_worker`（只开 `/metrics`、无 Matrix HTTP 监听），
+   而写转发按 `instance_map` 打到 `event_persister:8008` ⇒ 传输层连接被拒、createRoom 503。
+   已把该服务改为根二进制 + `surface_gate: true`，写路径由 `WorkerSurfaceGate` 的按流授权
+   （`events`/`device_lists`）放行；队列消费者仍由基础 `docker-compose.yml` 的 `synapse_worker` 服务承担；
+   `tests/unit/worker_topology_deployment_tests.rs` 守卫同步更新（11/11 passed）。
+
 ### P2-2 sliding_sync 逐房 3 次查询
 
 **证据**：`synapse-services/src/sliding_sync_service/filters.rs` 在两处房间循环里调用 `build_room_json`，

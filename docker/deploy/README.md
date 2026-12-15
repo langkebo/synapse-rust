@@ -384,7 +384,9 @@ docker compose exec redis redis-cli --no-auth-warning -a "$REDIS_PASSWORD" XLEN 
 
 不需要邮箱验证时：把 `smtp.enabled` 改回 `false`，并可将 `synapse_worker` 服务整体注释掉
 （它只消费队列，不影响其他功能）。若你用的是多进程拓扑
-`docker/docker-compose.workers.yml`，那边的 `event_persister` 跑同一个二进制 —— **不要两边同时起**。
+`docker/docker-compose.workers.yml`（叠加在 `docker/docker-compose.yml` 之上），队列同样由基础
+compose 的 `synapse_worker` 服务消费（`event_persister` 已改为根二进制作为写转发目标）——
+**不要在同一个栈里再起第二个消费者**。
 
 ### 关于短信验证（当前未启用）
 

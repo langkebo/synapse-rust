@@ -348,8 +348,14 @@ fn http_role_instances_run_the_root_binary_with_the_surface_gate_on() {
     // things that were previously missing: the root binary (the only one with those
     // routes) and `surface_gate: true` (otherwise it serves the whole API and the
     // proxy split buys nothing but extra copies of every endpoint).
+    //
+    // `event_persister` is included deliberately: it is the `events`/`device_lists`
+    // stream writer (see `WORKER_EVENT_WRITER` below), so write forwarding really dials
+    // `event_persister:8008`. Running `synapse_worker` there meant no `/_matrix/*`
+    // listener at all and every forwarded write failed at the transport layer (503).
+    // Its write paths are admitted by the gate's stream grant, not by dropping the gate.
     let compose = read(COMPOSE);
-    for service in ["client_reader", "sync_worker", "federation_reader", "media_repository"] {
+    for service in ["client_reader", "event_persister", "sync_worker", "federation_reader", "media_repository"] {
         let block = service_block(&compose, service);
         // 比较时去掉空白：compose 允许 `command: [ "/app/synapse-rust" ]`，
         // 这类纯格式差异不该让守卫失败（格式化工具会加这个空格）。
@@ -365,20 +371,25 @@ fn http_role_instances_run_the_root_binary_with_the_surface_gate_on() {
 }
 
 #[test]
-fn exactly_one_service_remains_the_redis_queue_consumer() {
-    // The root binary does **not** run the `BackgroundJob` loop (email/push). If every
-    // service switched to the root binary, those jobs would stop being consumed with
-    // no error anywhere — the queue would just grow. Keep exactly one `synapse_worker`.
+fn the_stack_still_has_a_redis_queue_consumer() {
+    // The root binary does **not** run the `BackgroundJob` loop (email/push). Every role
+    // service in the overlay now runs the root binary, so the consumer must come from
+    // the base compose file the overlay is layered on top of. Drop it there and those
+    // jobs stop being consumed with no error anywhere — the queue would just grow.
     let compose = read(COMPOSE);
-    let worker_binary_services =
-        ["client_reader", "event_persister", "sync_worker", "federation_reader", "media_repository"]
-            .into_iter()
-            .filter(|service| service_block(&compose, service).contains("/app/synapse_worker"))
-            .collect::<Vec<_>>();
-    assert_eq!(
-        worker_binary_services,
-        vec!["event_persister"],
-        "{COMPOSE}: exactly one service must stay on `synapse_worker` (the only Redis task consumer)"
+    for service in ["client_reader", "event_persister", "sync_worker", "federation_reader", "media_repository"] {
+        assert!(
+            !service_block(&compose, service).contains("/app/synapse_worker"),
+            "{service} must not run `synapse_worker`: it has no `/_matrix/*` listener, and its queue \
+             consumer duty belongs to the base compose `synapse_worker` service"
+        );
+    }
+    let base = read("docker/docker-compose.yml");
+    let consumer = service_block(&base, "synapse_worker");
+    assert!(
+        consumer.replace(' ', "").contains("command:[\"/app/synapse_worker\"]"),
+        "docker/docker-compose.yml: `synapse_worker` must stay on `/app/synapse_worker` — it is the only Redis \
+         task consumer in the layered multi-process stack"
     );
 }
 

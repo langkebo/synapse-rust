@@ -113,11 +113,11 @@ services:
   # （`src/bin/synapse_worker.rs`）。没有这个服务时队列只涨不落，且**没有错误日志**
   # —— 表现为「接口返回成功但邮件永远收不到」。
   #
-  # 与 `docker-compose.workers.yml` 的区别：那份是多进程拓扑（四路 HTTP 角色 +
-  # `event_persister` 跑 `synapse_worker`）。这里给**单进程主栈**补一个最小消费者，
-  # 让「只起 docker-compose.yml」也能正常发信。两者同时启用时会有两个消费者争抢
-  # 同一队列 —— Redis 队列按 job 取走，重复消费不会发生，但没必要；多进程栈部署时
-  # 用 `--profile` 或不启本服务即可。
+  # 与 `docker-compose.workers.yml` 的区别：那份是多进程拓扑（5 个 HTTP 角色实例，
+  # 含写转发目标 `event_persister`，跑根二进制）。队列消费者只有本服务：叠加
+  # `docker-compose.workers.yml` 时**沿用本服务**，不要再另起第二个消费者
+  # （Redis 队列按 job 取走不会重复消费，但没必要，且排障时看不出谁发的信）。
+  # 本服务同时给**单进程主栈**兜底，让「只起 docker-compose.yml」也能正常发信。
   #
   # ⚠️ 刻意**不**继承 `RUN_MIGRATIONS` / `VERIFY_SCHEMA`：迁移只由主进程执行，
   #    worker 同时跑迁移会与主进程争锁。这里显式关掉。
