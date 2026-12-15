@@ -1165,14 +1165,23 @@ ensure_prometheus_tokens() {
 }
 
 # =============================================================================
-# /etc/hosts 域名映射检查 (matrix.test -> 127.0.0.1)
+# /etc/hosts 域名映射检查 (matrix.test -> ${LAN_IP:-127.0.0.1})
 # =============================================================================
 ensure_hosts_entry() {
     DEPLOYMENT_PHASE="hosts-check"
     log_info "检查 /etc/hosts 域名映射..."
     local server_name="${SERVER_NAME:-matrix.test}"
 
-    # 逐字段判断：先去掉行内注释，再要求该行第一个字段是 127.0.0.1 且**任一后续
+    # nginx 端口发布在 `${LAN_IP:-0.0.0.0}:...`（见 docker-compose.yml）：设了
+    # LAN_IP 时回环地址上没有监听，/etc/hosts 必须指向 LAN_IP；只有未设 LAN_IP
+    # （或显式为 0.0.0.0）时解析到 127.0.0.1 才可用。2026-11-23 起本机把
+    # matrix.test 改指向 LAN_IP 供局域网设备访问，旧检查只认 127.0.0.1 会误报。
+    local expected_ip="${LAN_IP:-127.0.0.1}"
+    case "$expected_ip" in
+        0.0.0.0 | "") expected_ip="127.0.0.1" ;;
+    esac
+
+    # 逐字段判断：先去掉行内注释，再要求该行第一个字段是期望 IP 且**任一后续
     # 字段**等于域名。刻意不用
     #   grep -Eq "(^|[[:space:]])127\.0\.0\.1([[:space:]]+.*)?${server_name}\b"
     # 这种写法：BSD grep 走最左最长匹配，会把 `([[:space:]]+.*)?` 一路吃到行尾，
@@ -1180,24 +1189,24 @@ ensure_hosts_entry() {
     # `127.0.0.1 matrix.test element.test`，域名不在首位）误报「缺少域名映射」，
     # 还会诱导运维再追加一条重复记录（2026-09-21 在本机 /etc/hosts 上实测：
     # 旧正则不匹配、新写法匹配）。字段比较同时天然避开注释行与 IPv6 行。
-    if awk -v host="$server_name" '
+    if awk -v host="$server_name" -v ip="$expected_ip" '
         { sub(/#.*/, "") }
-        $1 == "127.0.0.1" {
+        $1 == ip {
             for (i = 2; i <= NF; i++) if ($i == host) { found = 1 }
         }
         END { exit(found ? 0 : 1) }
     ' /etc/hosts 2>/dev/null; then
-        log_success "/etc/hosts 已包含: 127.0.0.1 $server_name"
+        log_success "/etc/hosts 已包含: $expected_ip $server_name"
         return
     fi
 
-    log_warning "/etc/hosts 缺少域名映射: 127.0.0.1 $server_name"
+    log_warning "/etc/hosts 缺少域名映射: $expected_ip $server_name"
     if [ "$(id -u)" = "0" ]; then
-        echo "127.0.0.1 $server_name" >>/etc/hosts
+        echo "$expected_ip $server_name" >>/etc/hosts
         log_success "已自动添加 /etc/hosts 条目"
     else
         log_warning "请手动执行以下命令（HTTPS 域名解析必需）:"
-        log_warning "  sudo sh -c 'echo \"127.0.0.1 $server_name\" >> /etc/hosts'"
+        log_warning "  sudo sh -c 'echo \"$expected_ip $server_name\" >> /etc/hosts'"
     fi
 }
 
