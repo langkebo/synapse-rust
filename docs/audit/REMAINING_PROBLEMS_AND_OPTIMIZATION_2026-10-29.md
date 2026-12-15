@@ -11,6 +11,11 @@
 > **2026-12-08 复核**：`P2-3` 的两表分区已落地（`4f720316f`，`events` 与
 > `room_memberships` 各 16 个 HASH 分区），归档仍等量级；`P3-2` 引用的
 > `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，当前无门禁、无权威计数。
+>
+> **2026-12-15 复核**：`P2-3` 的 `events` 冷归档已按
+> [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)
+> 完成 S1–S7 并关闭（默认 `enabled=false`，本地目录后端，导出→校验→删除，恢复演练见
+> `docs/runbook/DB_RESTORE_DRILL.md` §7）；`room_memberships` 为状态表，按计划 §7 明确不纳入归档。
 
 ## 0. 取证口径
 
@@ -31,7 +36,7 @@
 | **P1-4** | P1 | sticky catch-up 的**服务层零测试** | **已关闭（`67ffd19bc` + 本轮）**：`StickyCatchUpIo` 接缝 + 11 条用例（含跨 destination 轮转公平性） |
 | **P2-1** | P2 | 写转发链路没有两进程 e2e | **断言已加**（脚本 + compose 开关 + `stream_writers` 声明），静态校验通过；**端到端未跑通**（镜像迁移入口，与环境有关） |
 | **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **已关闭（2026-12-15）**：required_state 批量优化后冷缓存 1000 房 Some p95 390.10ms → **180.56ms**，与 None 差值 243.32ms → **26.67ms（62.4% → 17.3%）**，低于 25%/50ms 触发线；同批把 bench `create_service` 接上 sticky 存储并改为批量预取（`get_all_is_sticky_events_batch`），接线后冷缓存 p50 **167.10ms** / p95 **188.77ms**（无劣化）；实测与测试见 §3 P2-2、§4-C1 |
-| **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **分区已关闭（`4f720316f`）**：两表均 `HASH` 16 分区（`partition_children=16`）；**归档仍等量级**（见 §4-C2） |
+| **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **已关闭（2026-12-15）**：分区见 `4f720316f`（两表均 `HASH` 16 分区）；`events` 冷归档按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md) 完成 S1–S7（默认关闭，恢复演练见 runbook §7）；`room_memberships` 按计划 §7 不纳入归档 |
 | **P3-1** | P3 | 行数棘轮只报不压：`--update` 会把**新文件**直接纳入基线 | **已关闭（`92504e69f`）**：缩小即自动下压、条目消失自动删；`--update` 默认拒绝从未登记的新文件（`--allow-new` 为显式例外） |
 | **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | 未解决（登记项）；原 `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，**当前无门禁、无权威计数** |
 | **P3-3** | P3 | 覆盖率基线存在**两代数字**（608 已过时 / 683 现行） | **已关闭**：`docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md` 的 608 已就地标注为"bootstrap 时代、现行 683" |
@@ -296,13 +301,16 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
     p95 **188.77ms**（n=241，min 157.90 / max 245.27）；较接线前 p95 180.56ms **+4.5%**（同量级，
     未触及 25% / 50ms 触发线）。
 
-### P2-3 `events` / `room_memberships` 分区与归档
+### P2-3 `events` / `room_memberships` 分区与归档（✅ 已关闭 2026-12-15）
 
-**现状（2026-12-08 复核）**：两表**均已分区** —— `4f720316f` 将 `events` 改为
+**现状（2026-12-15 复核）**：两表**均已分区** —— `4f720316f` 将 `events` 改为
 `HASH(event_id)` 16 分区；`room_memberships` 为 `HASH(room_id)` 16 分区
 （`migrations/00000000_unified_schema_v12.sql` 第 347 / 413 行；新库直接建成分区表，
 存量库分别走 `scripts/migration/partition_{events,room_memberships}.sql`）。
-**仍等量级**：归档/降冷方案未落地，分区只解决单表膨胀与清理粒度。
+**归档已落地**：`events` 冷归档按 [`ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md)
+完成 S1–S7（`event_archive_manifests` + `EventArchiveService` 导出→校验→删除 + `LocalDirSink`
+与 startup 接线，默认 `enabled=false`；开启时 retention 不再直接删除过期事件；恢复演练见
+`docs/runbook/DB_RESTORE_DRILL.md` §7）。`room_memberships` 为当前态表，按计划 §7 明确不纳入归档。
 **判据（2026-10-30 落地，现仅作保留观察）**：`docker/deploy/prometheus/alerting-rules.yml`
 的 `events-partition-trigger` 组（`EventsTablePartitionDue` / `EventsTablePartitionOverdue`）
 与 `docker/deploy/grafana/dashboards/postgresql.json` 两个面板；分区完成后这两条告警
@@ -412,7 +420,8 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 **C2 `events` 分区 / 归档（对应 P2-3）**：先加"何时该分区"的判据（单表行数与表体积阈值 + 面板），
 到阈值再立项。
 **状态**：判据已落地（`events-partition-trigger` 两条告警 + 两个面板 + allowlist）；
-**分区本身仍不排期**，等告警触发。
+**分区本身仍不排期**，等告警触发。**归档已于 2026-12-15 关闭**：按 ARCH-04 计划完成 S1–S7
+（`events` 冷归档默认关闭，开启后由归档服务独占导出→校验→删除），见计划文档与 runbook §7。
 **C3 行数棘轮自收紧（对应 P3-1）**：`over[p] < baseline[p]` 自动下压；新增文件禁止 `--update` 纳入。
 **状态**：已关闭（`92504e69f`）。
 
