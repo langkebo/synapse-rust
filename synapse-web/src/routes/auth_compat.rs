@@ -83,6 +83,11 @@ pub(crate) async fn register(
         return register_appservice_user(&ctx, &service, &body).await;
     }
 
+    // 审计 #9：上游 `password_config.enabled = false` 禁用本地密码注册/登录。
+    if !ctx.config.password_config.enabled {
+        return Err(ApiError::forbidden("Password registration is disabled on this server".to_string()));
+    }
+
     let username = body.get("username").and_then(|v| v.as_str());
     let password = body.get("password").and_then(|v| v.as_str());
 
@@ -189,7 +194,8 @@ pub(crate) async fn register(
 /// 「密码阶段」只会让客户端以为需要密码，而服务端实际什么都不校验。
 /// 上游 `enable_registration_without_verification`（默认 false）为 true 且未启用 captcha
 /// 时才公布 `m.login.dummy`；`enable_registration_captcha` 开启时走 captcha 阶段；
-/// 注册 token 始终可用（邀请制部署可据此控制谁能注册）。
+/// `registration_requires_token`（默认 false）显式为 true 时才公布 `m.login.registration_token`
+/// （审计 #8：此前无条件公布，与上游语义不一致）。
 fn registration_uia_flows(config: &synapse_common::config::Config) -> Vec<synapse_services::uia_service::UiaFlow> {
     let stage = |name: &str| synapse_services::uia_service::UiaFlow { stages: vec![name.to_string()] };
     let mut flows = Vec::with_capacity(2);
@@ -198,7 +204,9 @@ fn registration_uia_flows(config: &synapse_common::config::Config) -> Vec<synaps
     } else if config.server.enable_registration_without_verification {
         flows.push(stage("m.login.dummy"));
     }
-    flows.push(stage("m.login.registration_token"));
+    if config.server.registration_requires_token {
+        flows.push(stage("m.login.registration_token"));
+    }
     flows
 }
 
@@ -251,7 +259,7 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
             verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
             Ok(RegistrationProof { token: None, captcha_id: Some(captcha_id) })
         }
-        "m.login.registration_token" => {
+        "m.login.registration_token" if ctx.config.server.registration_requires_token => {
             let token = require_auth_str(auth, "token")
                 .ok_or_else(|| error_response(ApiError::bad_request("Registration token required".to_string())))?;
             validate_registration_token(ctx, &token).await.map_err(error_response)?;

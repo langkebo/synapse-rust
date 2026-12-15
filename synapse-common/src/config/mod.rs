@@ -29,6 +29,8 @@ pub mod logging;
 pub mod mas;
 /// Module `smtp`.
 pub mod matrix_rtc;
+/// Module `password_config`（上游 `password_config.enabled` / `policy`，审计 #9）。
+pub mod password_config;
 /// Module `performance`.
 pub mod performance;
 /// Module `policy_server`.
@@ -92,6 +94,8 @@ pub use logging::LoggingConfig;
 pub use mas::MasConfig;
 /// Re-exported item.
 pub use matrix_rtc::{MatrixRtcConfig, RtcTransport};
+/// 上游兼容的本地密码开关与策略。
+pub use password_config::{PasswordConfig, PasswordPolicyConfig};
 /// Re-exported item.
 pub use performance::PerformanceConfig;
 /// Re-exported item.
@@ -156,6 +160,9 @@ pub struct Config {
     pub federation: FederationConfig,
     /// Security configuration
     pub security: SecurityConfig,
+    /// 上游兼容的本地密码开关与策略（`password_config:`）
+    #[serde(default)]
+    pub password_config: PasswordConfig,
     /// Search configuration
     pub search: SearchConfig,
     /// Rate limiting configuration

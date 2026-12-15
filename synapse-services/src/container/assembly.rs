@@ -89,7 +89,8 @@ impl ServiceContainer {
                 token_storage.clone(),
                 refresh_token_storage.clone(),
             )
-            .with_audit_storage(audit_storage);
+            .with_audit_storage(audit_storage)
+            .with_password_policy(config.password_config.policy.clone());
             let service = match mas_validator {
                 Some(validator) => service.with_mas_validator(validator),
                 None => service,

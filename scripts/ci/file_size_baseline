@@ -35,7 +35,6 @@
 1069 synapse-services/src/account_deactivation_service.rs
 1067 synapse-e2ee/src/device_keys/storage.rs
 1058 synapse-services/src/worker/manager.rs
-1058 synapse-web/src/routes/account_compat.rs
 1057 synapse-storage/src/friend_room/repository.rs
 1054 synapse-web/src/routes/handlers/thread.rs
 1052 synapse-storage/src/user/db_tests.rs
@@ -67,12 +66,12 @@
 954 synapse-storage/src/privacy.rs
 941 synapse-storage/src/retention.rs
 934 synapse-web/src/routes/context.rs
+929 synapse-web/src/routes/account_compat.rs
 926 synapse-common/src/security.rs
 925 synapse-common/src/password_hash_pool.rs
 922 synapse-storage/src/room/db_tests.rs
 922 synapse-web/src/routes/room_summary.rs
 896 synapse-services/src/room/service.rs
-868 synapse-common/src/config/server.rs
 865 synapse-storage/src/worker/repository.rs
 863 synapse-services/src/room/membership/service.rs
 854 synapse-storage/src/registration_token/db_tests.rs
@@ -90,7 +89,6 @@
 816 synapse-storage/src/test_mocks/room.rs
 814 synapse-services/src/room/messaging/messages.rs
 804 synapse-services/src/invite_blocklist_service.rs
-794 synapse-common/src/validation.rs
 789 synapse-e2ee/src/key_rotation/service.rs
 772 synapse-common/src/redaction.rs
 768 synapse-federation/src/event_auth/rules.rs
@@ -98,6 +96,7 @@
 749 synapse-services/src/background_update_service.rs
 744 synapse-common/src/push_rules.rs
 743 synapse-storage/src/event/reader.rs
+740 synapse-common/src/validation.rs
 737 synapse-services/src/friend_room_service/models.rs
 735 synapse-e2ee/src/vodozemac_interop_tests.rs
 733 synapse-services/src/sync_service/data_fetch.rs
@@ -116,6 +115,7 @@
 680 synapse-web/src/routes/handlers/room/management/metadata.rs
 679 synapse-services/src/room/state_record.rs
 672 synapse-services/src/media/mod.rs
+667 synapse-common/src/config/server.rs
 656 synapse-storage/src/feature_flags.rs
 652 synapse-services/src/user_service.rs
 638 synapse-services/src/application_service/mod.rs

@@ -207,6 +207,15 @@ impl AuthService {
         Self { audit_storage: Some(storage), ..self }
     }
 
+    /// 应用 `password_config.policy`（审计 #9）。
+    ///
+    /// `validator` 同时被 `CoreServices` 暴露给 web 注册校验，因此在这里替换
+    /// 即可让服务层与路由层使用同一份策略（单一事实来源）。
+    pub fn with_password_policy(mut self, policy: synapse_common::config::PasswordPolicyConfig) -> Self {
+        self.validator = Arc::new(Validator::default().with_password_policy(policy));
+        self
+    }
+
     /// B-4: Late-bind the device-key purger. Called by the composition root once
     /// the E2EE services (assembled after auth) exist. Idempotent: a second call
     /// keeps the first value and logs, since only one instance is ever wired.

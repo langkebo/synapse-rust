@@ -108,6 +108,7 @@ fn create_test_config() -> Config {
             join_acquire_timeout_ms: 750,
             admission_mode: false,
             signing_key_master_key: None,
+            enable_3pid_changes: true,
             ..Default::default()
         },
         security: SecurityConfig {
@@ -127,6 +128,7 @@ fn create_test_config() -> Config {
             ui_auth_session_timeout: 900,
             ..Default::default()
         },
+        password_config: Default::default(),
         search: SearchConfig {
             enabled: false,
             elasticsearch_url: "http://localhost:9200".to_string(),

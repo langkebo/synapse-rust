@@ -7,12 +7,14 @@ use crate::utils::password_login::{authenticate_local_password, PasswordLoginCon
 
 /// See [`get_login_flows`].
 pub(crate) async fn get_login_flows(State(ctx): State<AuthContext>) -> Json<Value> {
-    let mut flows = vec![
-        json!({"type": "m.login.password"}),
-        // `get_login_token` tells clients this server can mint tokens via
-        // POST /_matrix/client/v1/login/get_token (MSC3882).
-        json!({"type": "m.login.token", "get_login_token": true}),
-    ];
+    let mut flows = Vec::new();
+    // 审计 #9：`password_config.enabled = false` 时不再公布本地密码登录。
+    if ctx.config.password_config.enabled {
+        flows.push(json!({"type": "m.login.password"}));
+    }
+    // `get_login_token` tells clients this server can mint tokens via
+    // POST /_matrix/client/v1/login/get_token (MSC3882).
+    flows.push(json!({"type": "m.login.token", "get_login_token": true}));
 
     // SSO provider 口径的唯一真源：与 `GET /capabilities` 的 `m.sso.providers`
     // 共用 `sso_provider_brands`。旧实现按编译特性无条件列 saml/cas、不看配置是否
@@ -199,6 +201,10 @@ pub(crate) async fn login(
     }
 
     // ── m.login.password (default) ──
+    // 审计 #9：password_config.enabled = false 时拒绝本地密码登录（SSO/MAS 不受影响）。
+    if !ctx.config.password_config.enabled {
+        return Err(ApiError::forbidden("Password login is disabled on this server".to_string()));
+    }
     let username = body
         .get("identifier")
         .and_then(|id| id.get("user"))

@@ -20,10 +20,18 @@ server:
   # （bool 字段无法在 YAML 里用 `${VAR}` 插值，只能走 `SYNAPSE__` 环境变量）。
   enable_registration: false
   # 上游 `enable_registration_without_verification`（默认 false）：为 true 且未启用
-  # captcha 时，注册 UIA 才公布 `m.login.dummy`（无需邮箱/验证码）；否则仅
-  # `m.login.registration_token`。需同时打开 enable_registration 才生效。
+  # captcha 时，注册 UIA 才公布 `m.login.dummy`（无需邮箱/验证码）。需同时打开
+  # enable_registration 才生效。
   enable_registration_without_verification: false
   enable_registration_captcha: false
+  # 审计 #8：`m.login.registration_token` 只在显式 true 时公布（上游默认 false）。
+  # 本部署显式保持 true，沿用「需邀请/注册 token」的现有行为。
+  registration_requires_token: true
+  # 审计 #7：上游要求注册时至少验证一种 3PID（email/msisdn）。本仓未实现该语义，
+  # 非空会在启动时直接拒绝并给出替代建议；显式写空列表表示不使用。
+  registrations_require_3pid: []
+  # 审计 #9：是否允许用户增删/绑定 3PID（email/msisdn，上游默认 true）。
+  enable_3pid_changes: true
   background_tasks_interval: 300
   expire_access_token: true
   expire_access_token_lifetime: 86400
@@ -51,6 +59,22 @@ server:
   # performance_check_interval_secs: 300
   # integrity_check_interval_secs: 3600
   # maintenance_interval_secs: 86400
+
+# ── 密码登录 / 注册策略（审计 #9，单一事实来源）─────────────────────────────
+# enabled=false 时：登录不公布/拒绝 m.login.password，注册拒绝密码注册
+# （OIDC/SAML/token/appservice 等其它登录方式不受影响）。
+# policy 由 `Validator` 单点执行（注册与改密复用同一份配置）。
+# 注：policy.enabled 默认 true 以保持本仓既有强度校验行为；上游未配置 policy
+# 时不强制，这里显式写出来便于运维核对。
+password_config:
+  enabled: true
+  policy:
+    enabled: true
+    minimum_length: 8
+    require_lowercase: true
+    require_uppercase: true
+    require_digit: true
+    require_symbol: true
 
 rate_limit:
   # ✅ 限流已开启（与 `docker/config/rate_limit.yaml` 的 `enabled` 保持一致）。

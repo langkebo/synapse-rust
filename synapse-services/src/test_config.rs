@@ -102,6 +102,9 @@ pub fn build_test_config() -> Config {
             // integration tests would silently exercise the *honest* branch
             // (the opposite of what ships).
             request_token_inhibit_3pid_errors: true,
+            // `ServerConfig::default()` 把 bool 置 false，而生产 YAML 反序列化默认是
+            // true（审计 #9）；测试容器显式对齐生产行为。
+            enable_3pid_changes: true,
             ..Default::default()
         },
         database: DatabaseConfig {
@@ -197,6 +200,7 @@ pub fn build_test_config() -> Config {
             audit_channel_capacity: 1024,
             audit_flush_interval_ms: 1000,
         },
+        password_config: synapse_common::config::PasswordConfig::default(),
         search: SearchConfig {
             enabled: false,
             elasticsearch_url: "http://localhost:9200".to_string(),

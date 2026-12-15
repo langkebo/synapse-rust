@@ -64,6 +64,7 @@ pub fn is_well_formed_user_id(user_id: &str) -> bool {
 }
 
 mod compliance;
+mod password;
 
 pub use compliance::{is_compliant_user_id, is_compliant_user_id_localpart};
 
@@ -74,6 +75,7 @@ pub struct Validator {
     email_regex: Regex,
     device_id_regex: Regex,
     url_regex: Regex,
+    password_policy: crate::config::PasswordPolicyConfig,
 }
 
 impl Validator {
@@ -85,6 +87,7 @@ impl Validator {
             email_regex: Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")?,
             device_id_regex: Regex::new(r"^[a-zA-Z0-9._\-]{1,255}$")?,
             url_regex: Regex::new(r"^https?://[a-zA-Z0-9.-]+(:[0-9]+)?(/.*)?$")?,
+            password_policy: crate::config::PasswordPolicyConfig::default(),
         })
     }
 
@@ -112,64 +115,6 @@ impl Validator {
 
         if !self.username_regex.is_match(username) {
             return Err(ValidationError::new("username", "Username contains invalid characters", "INVALID_FORMAT"));
-        }
-
-        Ok(())
-    }
-
-    /// Validates the password.
-    pub fn validate_password(&self, password: &str) -> ValidationResult {
-        if password.is_empty() {
-            return Err(ValidationError::new("password", "Password cannot be empty", "EMPTY"));
-        }
-
-        if password.len() < MIN_PASSWORD_LENGTH {
-            return Err(ValidationError::new(
-                "password",
-                &format!("Password must be at least {MIN_PASSWORD_LENGTH} characters"),
-                "TOO_SHORT",
-            ));
-        }
-
-        if password.len() > MAX_PASSWORD_LENGTH {
-            return Err(ValidationError::new(
-                "password",
-                &format!("Password must be at most {MAX_PASSWORD_LENGTH} characters"),
-                "TOO_LONG",
-            ));
-        }
-
-        let has_upper = password.chars().any(|c| c.is_uppercase());
-        let has_lower = password.chars().any(|c| c.is_lowercase());
-        let has_digit = password.chars().any(|c| c.is_ascii_digit());
-        let has_special = password.chars().any(|c| "!@#$%^&*()_+-=[]{}|;:,.<>?".contains(c));
-
-        if !has_upper {
-            return Err(ValidationError::new(
-                "password",
-                "Password must contain at least one uppercase letter",
-                "NO_UPPERCASE",
-            ));
-        }
-
-        if !has_lower {
-            return Err(ValidationError::new(
-                "password",
-                "Password must contain at least one lowercase letter",
-                "NO_LOWERCASE",
-            ));
-        }
-
-        if !has_digit {
-            return Err(ValidationError::new("password", "Password must contain at least one digit", "NO_DIGIT"));
-        }
-
-        if !has_special {
-            return Err(ValidationError::new(
-                "password",
-                "Password must contain at least one special character",
-                "NO_SPECIAL",
-            ));
         }
 
         Ok(())
@@ -357,6 +302,7 @@ impl Validator {
             device_id_regex: Regex::new(r"^[a-zA-Z0-9._\-]+$")
                 .expect("hardcoded fallback regex is syntactically valid"),
             url_regex: Regex::new(r"^https?://.+").expect("hardcoded fallback regex is syntactically valid"),
+            password_policy: crate::config::PasswordPolicyConfig::default(),
         }
     }
 }

@@ -101,14 +101,25 @@ mod registration_uia_tests {
         let mut config = Config::default();
         assert!(!config.server.enable_registration_captcha, "默认不启用 captcha");
         assert!(!config.server.enable_registration_without_verification, "上游默认 false");
-        assert_eq!(
-            advertised_stages(&config),
-            vec!["m.login.registration_token"],
-            "未开启 enable_registration_without_verification 时不得广播 dummy"
-        );
+        assert!(!config.server.registration_requires_token, "上游默认 false（审计 #8）");
+        assert!(advertised_stages(&config).is_empty(), "未开启任何注册验证方式时不得广播 dummy / registration_token");
 
         config.server.enable_registration_without_verification = true;
+        assert_eq!(advertised_stages(&config), vec!["m.login.dummy"]);
+
+        config.server.registration_requires_token = true;
         assert_eq!(advertised_stages(&config), vec!["m.login.dummy", "m.login.registration_token"]);
+    }
+
+    /// 审计 #8：`m.login.registration_token` 只在显式开启 `registration_requires_token`
+    /// 时公布（此前无条件公布，与上游语义不一致）。
+    #[test]
+    fn registration_token_is_only_advertised_when_configured() {
+        let mut config = Config::default();
+        assert!(advertised_stages(&config).is_empty(), "默认不得广播 m.login.registration_token");
+
+        config.server.registration_requires_token = true;
+        assert_eq!(advertised_stages(&config), vec!["m.login.registration_token"]);
     }
 
     #[test]
@@ -116,6 +127,7 @@ mod registration_uia_tests {
         let mut config = Config::default();
         config.server.enable_registration_without_verification = true;
         config.server.enable_registration_captcha = true;
+        config.server.registration_requires_token = true;
         assert_eq!(advertised_stages(&config), vec!["m.login.registration_captcha", "m.login.registration_token"]);
         assert!(
             !advertised_stages(&config).iter().any(|stage| stage == "m.login.dummy"),
@@ -132,6 +144,63 @@ mod registration_uia_tests {
             config.server.enable_registration_without_verification = without_verification;
             assert!(!advertised_stages(&config).iter().any(|stage| stage == "m.login.password"));
         }
+    }
+}
+
+/// 审计 #9：`password_config` 默认值与策略注入（单一事实来源）。
+#[cfg(test)]
+mod password_config_tests {
+    use synapse_common::config::Config;
+    use synapse_common::validation::Validator;
+
+    #[test]
+    fn password_config_defaults_keep_existing_behaviour() {
+        let config = Config::default();
+        assert!(config.password_config.enabled, "默认允许本地密码登录/注册");
+        let policy = &config.password_config.policy;
+        assert!(policy.enabled, "默认策略开启，保持既有硬编码校验");
+        assert_eq!(policy.minimum_length, 8);
+        assert!(policy.require_lowercase);
+        assert!(policy.require_uppercase);
+        assert!(policy.require_digit);
+        assert!(policy.require_symbol);
+    }
+
+    #[test]
+    fn password_config_deserializes_enabled_and_policy() {
+        let config: synapse_common::config::PasswordConfig = serde_json::from_value(serde_json::json!({
+            "enabled": false,
+            "policy": {
+                "enabled": true,
+                "minimum_length": 12,
+                "require_lowercase": true,
+                "require_uppercase": false,
+                "require_digit": true,
+                "require_symbol": false
+            }
+        }))
+        .unwrap();
+        assert!(!config.enabled);
+        assert_eq!(config.policy.minimum_length, 12);
+        assert!(!config.policy.require_uppercase);
+        assert!(!config.policy.require_symbol);
+    }
+
+    #[test]
+    fn validator_follows_configured_password_policy() {
+        let mut policy = Config::default().password_config.policy;
+        policy.minimum_length = 12;
+        policy.require_symbol = false;
+        let validator = Validator::default().with_password_policy(policy);
+
+        assert!(validator.validate_password("Short1!").is_err(), "短于 minimum_length 应拒绝");
+        assert!(validator.validate_password("LongEnough12").is_ok(), "不要求 symbol 时纯字母数字可过");
+
+        let mut disabled = Config::default().password_config.policy;
+        disabled.enabled = false;
+        let validator = Validator::default().with_password_policy(disabled);
+        assert!(validator.validate_password("a").is_ok(), "policy.enabled=false 时跳过强度检查");
+        assert!(validator.validate_password("").is_err(), "空密码始终拒绝");
     }
 }
 

@@ -8,6 +8,30 @@ use super::Config;
 impl Config {
     /// Validate the configuration for correctness and security.
     pub fn validate(&self) -> Result<(), String> {
+        // 审计 #7 / 规则 2：`registrations_require_3pid` 要求注册期绑定 3PID，本仓
+        // 不支持。非空时拒绝启动并给出替代建议，而不是静默忽略。
+        if !self.server.registrations_require_3pid.is_empty() {
+            return Err(format!(
+                "server.registrations_require_3pid is set to {:?}, but this server does not support \
+                 requiring 3PID bindings during registration. Remove server.registrations_require_3pid \
+                 and use one of: (a) server.registration_requires_token = true plus registration tokens \
+                 (POST /_matrix/client/v3/register with m.login.registration_token), or \
+                 (b) server.enable_registration_captcha = true with SMTP/SMS configured, or \
+                 (c) server.enable_registration_without_verification = true for open registration.",
+                self.server.registrations_require_3pid
+            ));
+        }
+
+        // 审计 #10 / 规则 2：`enable_registration_captcha` 走本仓自有 captcha_service，
+        // 必须有可用的投递通道（SMTP 或 SMS）；都没有时注册验证码发不出去，启动时明确 warn。
+        if self.server.enable_registration_captcha && !self.smtp.enabled && !self.sms.enabled {
+            tracing::warn!(
+                "server.enable_registration_captcha is true but neither smtp.enabled nor sms.enabled is \
+                 configured; the registration captcha endpoints (/register/captcha/send) cannot deliver \
+                 codes and registration verification will fail until a delivery channel is enabled."
+            );
+        }
+
         if self.admin_registration.enabled && self.admin_registration.shared_secret.is_empty() {
             return Err("admin_registration.enabled is true but shared_secret is not configured. \
                  Please set admin_registration.shared_secret in your configuration file."
