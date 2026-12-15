@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# ARCH-04 事件冷归档恢复演练（本地目录后端，单房间样例）。
+#
+# 从 `event_archive_manifests` 取一条已导出/已删除的 manifest，校验本地归档对象
+# 的大小与 sha256，解压 ndjson.zst，核对行数，再导入临时 schema 的 `events` 表并
+# 按 room_id 查询历史消息。全程不触碰 public.events，任一步不一致即非零退出。
+#
+# 用法：
+#   bash scripts/ops/archive_restore_drill.sh \
+#     --local-dir ./data/event-archive \
+#     --manifest-id 123 \
+#     --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse_test"
+#
+# 可选参数：--schema <name>（默认 archive_restore_drill_<pid>）、--keep-schema。
+set -euo pipefail
+
+LOCAL_DIR=""
+MANIFEST_ID=""
+DATABASE_URL_ARG=""
+SCHEMA_NAME=""
+KEEP_SCHEMA=0
+
+usage() {
+    cat <<'EOF'
+用法：bash scripts/ops/archive_restore_drill.sh --local-dir <dir> --manifest-id <id> --database-url <url> [--schema <name>] [--keep-schema]
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "${1}" in
+        --local-dir)
+            LOCAL_DIR="${2:?--local-dir 需要参数}"
+            shift 2
+            ;;
+        --manifest-id)
+            MANIFEST_ID="${2:?--manifest-id 需要参数}"
+            shift 2
+            ;;
+        --database-url)
+            DATABASE_URL_ARG="${2:?--database-url 需要参数}"
+            shift 2
+            ;;
+        --schema)
+            SCHEMA_NAME="${2:?--schema 需要参数}"
+            shift 2
+            ;;
+        --keep-schema)
+            KEEP_SCHEMA=1
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "未知参数：${1}" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ -z "${LOCAL_DIR}" ] || [ -z "${MANIFEST_ID}" ]; then
+    echo "缺少 --local-dir 或 --manifest-id" >&2
+    usage >&2
+    exit 2
+fi
+if ! printf '%s' "${MANIFEST_ID}" | grep -Eq '^[0-9]+$'; then
+    echo "--manifest-id 必须是数字：${MANIFEST_ID}" >&2
+    exit 2
+fi
+if [ ! -d "${LOCAL_DIR}" ]; then
+    echo "本地归档目录不存在：${LOCAL_DIR}" >&2
+    exit 2
+fi
+
+DATABASE_URL_ARG="${DATABASE_URL_ARG:-${DATABASE_URL:-${TEST_DATABASE_URL:-}}}"
+if [ -z "${DATABASE_URL_ARG}" ]; then
+    echo "未提供连接串：传 --database-url 或设置 DATABASE_URL / TEST_DATABASE_URL" >&2
+    exit 2
+fi
+
+for tool in psql zstd awk wc; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+        echo "未找到命令：${tool}" >&2
+        exit 2
+    fi
+done
+if command -v shasum >/dev/null 2>&1; then
+    sha256_of() { shasum -a 256 "${1}" | awk '{print $1}'; }
+elif command -v sha256sum >/dev/null 2>&1; then
+    sha256_of() { sha256sum "${1}" | awk '{print $1}'; }
+else
+    echo "未找到 shasum / sha256sum" >&2
+    exit 2
+fi
+
+if [ -z "${SCHEMA_NAME}" ]; then
+    SCHEMA_NAME="archive_restore_drill_$$"
+fi
+if ! printf '%s' "${SCHEMA_NAME}" | grep -Eq '^[a-z_][a-z0-9_]*$'; then
+    echo "--schema 只允许小写字母、数字与下划线：${SCHEMA_NAME}" >&2
+    exit 2
+fi
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/archive_restore_drill.XXXXXX")"
+SCHEMA_CREATED=0
+
+cleanup() {
+    local status=$?
+    if [ "${SCHEMA_CREATED}" -eq 1 ] && [ "${KEEP_SCHEMA}" -eq 0 ]; then
+        psql "${DATABASE_URL_ARG}" -tAX -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS ${SCHEMA_NAME} CASCADE" >/dev/null 2>&1 || true
+    fi
+    rm -rf "${WORK_DIR}"
+    exit "${status}"
+}
+trap cleanup EXIT
+
+# ① 读取 manifest
+MANIFEST_LINE="$(
+    psql "${DATABASE_URL_ARG}" -tAX -v ON_ERROR_STOP=1 -F '|' -c \
+        "SELECT room_id, object_key, format, row_count, bytes, checksum, status FROM event_archive_manifests WHERE id = ${MANIFEST_ID}"
+)"
+if [ -z "${MANIFEST_LINE}" ]; then
+    echo "未找到 manifest id=${MANIFEST_ID}" >&2
+    exit 1
+fi
+IFS='|' read -r ROOM_ID OBJECT_KEY FORMAT ROW_COUNT EXPECTED_BYTES EXPECTED_CHECKSUM STATUS <<<"${MANIFEST_LINE}"
+
+if [ "${FORMAT}" != "ndjson.zst" ]; then
+    echo "不支持的归档格式：${FORMAT}" >&2
+    exit 1
+fi
+case "${STATUS}" in
+    exported | deleted) ;;
+    *)
+        echo "manifest 状态不是 exported/deleted：${STATUS}" >&2
+        exit 1
+        ;;
+esac
+
+# ② 校验对象大小与压缩对象 sha256
+OBJECT_PATH="${LOCAL_DIR%/}/${OBJECT_KEY}"
+if [ ! -f "${OBJECT_PATH}" ]; then
+    echo "归档对象不存在：${OBJECT_PATH}" >&2
+    exit 1
+fi
+ACTUAL_BYTES="$(wc -c <"${OBJECT_PATH}" | tr -d '[:space:]')"
+ACTUAL_CHECKSUM="$(sha256_of "${OBJECT_PATH}")"
+if [ "${ACTUAL_BYTES}" != "${EXPECTED_BYTES}" ]; then
+    echo "对象大小不一致：manifest bytes=${EXPECTED_BYTES} actual=${ACTUAL_BYTES}" >&2
+    exit 1
+fi
+if [ "${ACTUAL_CHECKSUM}" != "${EXPECTED_CHECKSUM}" ]; then
+    echo "对象 sha256 不一致：manifest=${EXPECTED_CHECKSUM} actual=${ACTUAL_CHECKSUM}" >&2
+    exit 1
+fi
+
+# ③ 解压 NDJSON 并核对行数
+NDJSON_PATH="${WORK_DIR}/archive.ndjson"
+zstd -dc "${OBJECT_PATH}" >"${NDJSON_PATH}"
+ACTUAL_ROWS="$(wc -l <"${NDJSON_PATH}" | tr -d '[:space:]')"
+if [ "${ACTUAL_ROWS}" != "${ROW_COUNT}" ]; then
+    echo "NDJSON 行数不一致：manifest row_count=${ROW_COUNT} actual=${ACTUAL_ROWS}" >&2
+    exit 1
+fi
+
+# ④ 导入临时 schema 的最小 events 表
+NDJSON_SQL="${NDJSON_PATH//\'/\'\'}"
+SQL_FILE="${WORK_DIR}/import.sql"
+cat >"${SQL_FILE}" <<SQL
+CREATE SCHEMA ${SCHEMA_NAME};
+CREATE TABLE ${SCHEMA_NAME}.events (
+    event_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    content JSONB NOT NULL,
+    origin_server_ts BIGINT NOT NULL,
+    state_key TEXT,
+    is_redacted BOOLEAN,
+    redacted_at BIGINT,
+    redacted_by TEXT,
+    unsigned JSONB,
+    redacts TEXT
+);
+CREATE TABLE ${SCHEMA_NAME}.archive_lines (line JSONB NOT NULL);
+\copy ${SCHEMA_NAME}.archive_lines(line) FROM '${NDJSON_SQL}'
+INSERT INTO ${SCHEMA_NAME}.events (
+    event_id, room_id, sender, event_type, content, origin_server_ts,
+    state_key, is_redacted, redacted_at, redacted_by, unsigned, redacts
+)
+SELECT
+    line->>'event_id',
+    line->>'room_id',
+    line->>'sender',
+    line->>'event_type',
+    line->'content',
+    (line->>'origin_server_ts')::bigint,
+    line->>'state_key',
+    (line->>'is_redacted')::boolean,
+    (line->>'redacted_at')::bigint,
+    line->>'redacted_by',
+    NULLIF(line->'unsigned', 'null'::jsonb),
+    line->>'redacts'
+FROM ${SCHEMA_NAME}.archive_lines;
+SQL
+
+psql "${DATABASE_URL_ARG}" -v ON_ERROR_STOP=1 -f "${SQL_FILE}" >/dev/null
+SCHEMA_CREATED=1
+
+IMPORTED_TOTAL="$(
+    psql "${DATABASE_URL_ARG}" -tAX -v ON_ERROR_STOP=1 -c \
+        "SELECT count(*) FROM ${SCHEMA_NAME}.events"
+)"
+IMPORTED_ROOM="$(
+    psql "${DATABASE_URL_ARG}" -tAX -v ON_ERROR_STOP=1 -v room_id="${ROOM_ID}" <<SQL
+SELECT count(*) FROM ${SCHEMA_NAME}.events WHERE room_id = :'room_id';
+SQL
+)"
+if [ "${IMPORTED_TOTAL}" != "${ROW_COUNT}" ] || [ "${IMPORTED_ROOM}" != "${ROW_COUNT}" ]; then
+    echo "导入行数不一致：manifest=${ROW_COUNT} total=${IMPORTED_TOTAL} room=${IMPORTED_ROOM}" >&2
+    exit 1
+fi
+
+# ⑤ 按 room_id 查询恢复后的历史消息
+STATS="$(
+    psql "${DATABASE_URL_ARG}" -tAX -v ON_ERROR_STOP=1 -F '|' -v room_id="${ROOM_ID}" <<SQL
+SELECT count(*),
+       count(DISTINCT event_id),
+       coalesce(min(origin_server_ts), 0),
+       coalesce(max(origin_server_ts), 0),
+       coalesce(count(DISTINCT event_type), 0)
+FROM ${SCHEMA_NAME}.events
+WHERE room_id = :'room_id';
+SQL
+)"
+IFS='|' read -r QUERY_COUNT DISTINCT_EVENTS TS_MIN TS_MAX EVENT_TYPES <<<"${STATS}"
+if [ "${QUERY_COUNT}" != "${ROW_COUNT}" ] || [ "${DISTINCT_EVENTS}" != "${ROW_COUNT}" ]; then
+    echo "查询校验失败：count=${QUERY_COUNT} distinct_event_id=${DISTINCT_EVENTS} expected=${ROW_COUNT}" >&2
+    exit 1
+fi
+
+echo "manifest_id=${MANIFEST_ID} room_id=${ROOM_ID} status=${STATUS} format=${FORMAT}"
+echo "object_key=${OBJECT_KEY} bytes=${ACTUAL_BYTES} sha256=${ACTUAL_CHECKSUM}"
+echo "ndjson_rows=${ACTUAL_ROWS} imported_rows=${IMPORTED_TOTAL} room_rows=${IMPORTED_ROOM}"
+echo "query: count=${QUERY_COUNT} distinct_event_ids=${DISTINCT_EVENTS} ts_min=${TS_MIN} ts_max=${TS_MAX} event_types=${EVENT_TYPES}"
+if [ "${KEEP_SCHEMA}" -eq 1 ]; then
+    echo "PASS: archive restore drill succeeded (kept schema ${SCHEMA_NAME})"
+else
+    echo "PASS: archive restore drill succeeded (schema ${SCHEMA_NAME} cleaned up)"
+fi

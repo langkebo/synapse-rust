@@ -2,7 +2,7 @@
 
 > **来源**：`COMPREHENSIVE_AUDIT_2026-10-22.md` 的 ARCH-04 / `REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md` 的 P2-3 归档子项。  
 > **基线**：`4f8f06061`（工作区 clean）。  
-> **状态**：`PROPOSED` —— **默认关闭、等容量触发**；未达触发线不启用。  
+> **状态**：`DONE` —— S1–S7 已全部完成（提交见 §8），恢复演练记录见 `docs/runbook/DB_RESTORE_DRILL.md` §7.5；**默认关闭**，未达容量触发线不启用。
 > **范围**：仅覆盖 `events` 的「导出 → 校验 → 分批删除」冷归档；`room_memberships` 不纳入本计划（当前态表，见 §7）。
 
 ---
@@ -288,10 +288,10 @@ cargo test --locked --test integration --features "test-utils,privacy-ext,voice-
 | S1 ✅ | Schema：manifest 表 + 索引写入 baseline；补齐文档/基线断言影响 | `cargo test -p synapse-storage schema_health_check`、`tests/unit/migration_consistency_tests` |
 | S2 ✅ | Config：`ArchiveConfig` + 默认关闭 + 配置单测 | `cargo test -p synapse-common retention` |
 | S3 ✅ | Storage：`archive.rs` + `db_tests.rs`，`query_as!` 静态宏 | 生成 `.sqlx` 缓存；真库 storage 测试全绿 |
-| S4 | Service：`event_archive_service.rs` + `LocalDirSink` + `run_archive_cycle`（未接线） | 单测 + 服务级 fake/local sink 测试 |
-| S5 | 接线：`startup_tasks.rs` + 指标 + 日志；`enabled=false` 路径不变 | `api_room_retention_tests` + 既有 retention 单测全绿 |
-| S6 | 文档与门禁：更新 living audit ARCH-04/P2-3 状态、runbook、`SQLX_STATICIZATION_PLAN` 计数；如新增 `.rs` 则按暂存区真值同步 `TESTING.md` / `docs/synapse-rust-vs-synapse-comparison.md` / `COMPREHENSIVE_AUDIT_2026-10-22.md` | `bash scripts/quality/preflight.sh` 通过 |
-| S7 | 恢复演练脚本 + 演练记录（本地目录后端，单房间样例） | 能从归档对象恢复全部导出消息；写入 runbook |
+| S4 ✅ | Service：`event_archive_service.rs` + `LocalDirSink` + `run_archive_cycle`（未接线） | 单测 + 服务级 fake/local sink 测试（`98fabfb43`） |
+| S5 ✅ | 接线：`startup_tasks.rs` + 指标 + 日志；`enabled=false` 路径不变 | `api_room_retention_tests` + 既有 retention 单测全绿（`464ed7248`） |
+| S6 ✅ | 文档与门禁：更新 living audit ARCH-04/P2-3 状态、runbook、`SQLX_STATICIZATION_PLAN` 计数；如新增 `.rs` 则按暂存区真值同步 `TESTING.md` / `docs/synapse-rust-vs-synapse-comparison.md` / `COMPREHENSIVE_AUDIT_2026-10-22.md` | `bash scripts/quality/preflight.sh` 通过 |
+| S7 ✅ | 恢复演练脚本 + 演练记录（本地目录后端，单房间样例） | 能从归档对象恢复全部导出消息；写入 runbook（`scripts/ops/archive_restore_drill.sh`，记录见 runbook §7.5） |
 
 提交要求沿用仓库约束：逐路径 `git add`（禁用 `git add -A`）、中文提交信息、每次提交前 `bash scripts/quality/preflight.sh`、SQLx 新查询先跑 `scripts/ci/sqlx_prepare.sh` 并还原无关污染缓存文件。
 
@@ -309,10 +309,10 @@ cargo test --locked --test integration --features "test-utils,privacy-ext,voice-
 
 ## 10. 完成定义（DoD）
 
-- [ ] 默认关闭时零行为变化，既有 retention 回归与 `preflight.sh` 全绿。
-- [ ] 导出、校验、删除三段均有失败注入测试，证明“失败不删”。
-- [ ] 中断续跑、重复执行、并发同房间互斥测试通过。
-- [ ] 归档筛选谓词与 retention 删除谓词由真库测试锁死一致。
-- [ ] 恢复演练可从归档恢复单房间全部导出消息并校验 sha256。
-- [ ] 指标、日志、runbook、审计文档（ARCH-04 / P2-3）状态同步更新。
-- [ ] 新增 `.rs` 文件均 ≤600 行、新 SQL 全部静态宏且 `.sqlx` 缓存与计数文档同步。
+- [x] 默认关闭时零行为变化，既有 retention 回归与 `preflight.sh` 全绿。
+- [x] 导出、校验、删除三段均有失败注入测试，证明“失败不删”。
+- [x] 中断续跑、重复执行、并发同房间互斥测试通过。
+- [x] 归档筛选谓词与 retention 删除谓词由真库测试锁死一致。
+- [x] 恢复演练可从归档恢复单房间全部导出消息并校验 sha256（S7）。
+- [x] 指标、日志、runbook、审计文档（ARCH-04 / P2-3）状态同步更新。
+- [x] 新增 `.rs` 文件均 ≤600 行、新 SQL 全部静态宏且 `.sqlx` 缓存与计数文档同步。

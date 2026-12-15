@@ -177,3 +177,96 @@ EOF
 > （模板 `docker/deploy/systemd/backup.env.example`）；R-4 的判据见 `migrations/README.md`。
 > 本清单与 `scripts/ci/backup_restore_drill.sh`（自动证明“备份格式/恢复链路可用”）互补：
 > 自动车道证明**链路**，本清单证明**这次发布用的那份备份**。
+
+---
+
+## 7. 事件冷归档恢复演练（ARCH-04）
+
+> ARCH-04 的冷归档是**应用层数据归档**（`events` 表到期消息导出后删除），与 §2 的整库逻辑备份互补：
+> §2 恢复的是“备份时刻的整库”，本节恢复的是“备份之后被 retention 删掉、但已有归档对象的历史消息”。
+
+### 7.1 启用与默认语义
+
+配置项在 `retention.archive`（`synapse-common/src/config/retention.rs`）：
+
+```yaml
+retention:
+  archive:
+    enabled: false            # 默认关闭；关闭时 retention 行为与现状完全一致
+    dry_run: true             # 开启后默认只统计候选，不导出不删除
+    batch_size: 5000          # 每批导出/游标分页行数
+    local_dir: ./data/event-archive
+    max_rooms_per_cycle: 10   # 单轮最多处理的房间数
+```
+
+- `enabled = false`（默认）：`EventArchiveService::run_archive_cycle` 直接返回空汇总，不产生任何查询/写入；
+  retention lifecycle 与后台 scheduler 照旧直删到期事件。
+- `enabled = true` + `dry_run = true`：只统计候选行数/估算字节，不写 manifest、不导出、不删除。
+- `enabled = true` + `dry_run = false`：由归档服务独占“导出 → 校验 → 删除”；
+  `src/server/startup_tasks.rs` 中的 retention lifecycle 与后台 scheduler **跳过事件直删**，避免绕过归档或重复删除。
+- 归档谓词与 retention 删除谓词一致：`room_id = ? AND origin_server_ts < cutoff_ts
+  AND state_key IS NULL AND event_type NOT IN ('m.room.create', 'm.room.power_levels',
+  'm.room.join_rules', 'm.room.history_visibility')`；`cutoff_ts = now - max_lifetime`。
+
+### 7.2 对象布局、格式与 manifest
+
+- 对象 key：`{local_dir}/{room_id}/{cutoff_ts}-{manifest_id}.ndjson.zst`（`LocalDirSink` 原子写入：临时文件 + fsync + rename）。
+- 格式：zstd 压缩的 NDJSON（`format = 'ndjson.zst'`），每行是一个 `ArchiveEventRow` JSON：
+  `event_id / room_id / sender / event_type / state_key / content / origin_server_ts /
+  unsigned / redacts / is_redacted / redacted_at / redacted_by`。
+- 校验字段（`event_archive_manifests`）：
+  - `row_count` = NDJSON 行数；
+  - `bytes` = 压缩对象字节数；
+  - `checksum` = 压缩对象整体 sha256（hex）；
+  - `status` 状态机 `exporting → exported → deleting → deleted`，失败置 `failed` 且**不删除**原表事件。
+- 恢复边界：归档只保证恢复 `events` 的**消息事件行**；`event_search`、`state_group_state`、
+  `event_relations` 等派生表不随归档导出，恢复后需要重建/接受搜索结果缺失；
+  `room_memberships` 是当前态表，不纳入归档（见 `ARCH04_EVENTS_ARCHIVE_PLAN_2026-12-15.md` §7）。
+  演练只要求能导入临时 schema 并按 `room_id` 查到历史消息，不要求在线房间可写回。
+
+### 7.3 手工恢复校验步骤
+
+```bash
+# ① 选一个已删除的 manifest（或指定 manifest id）
+psql "$DATABASE_URL" -c "SELECT id, room_id, object_key, row_count, bytes, checksum, status
+  FROM event_archive_manifests WHERE status = 'deleted' ORDER BY completed_ts DESC LIMIT 5;"
+
+LOCAL_DIR=./data/event-archive
+OBJECT_KEY='!room:example.com/1700000000000-123.ndjson.zst'
+
+# ② 校验对象大小与 sha256（必须与 manifest 的 bytes / checksum 一致）
+wc -c < "$LOCAL_DIR/$OBJECT_KEY"
+shasum -a 256 "$LOCAL_DIR/$OBJECT_KEY"
+
+# ③ 解压并核对 NDJSON 行数（= manifest.row_count）
+zstd -dc "$LOCAL_DIR/$OBJECT_KEY" > /tmp/archive_restore.ndjson
+wc -l < /tmp/archive_restore.ndjson
+```
+
+### 7.4 演练脚本（本地目录后端，单房间样例）
+
+```bash
+bash scripts/ops/archive_restore_drill.sh \
+  --local-dir ./data/event-archive \
+  --manifest-id 123 \
+  --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse_test"
+```
+
+脚本做的事：
+
+1. 从 `event_archive_manifests` 读取指定 manifest（`object_key / format / row_count / bytes / checksum / room_id`）；
+2. 按 `local_dir` 读取对象，校验 `bytes` 与压缩对象 sha256；
+3. 解压 `ndjson.zst` 为 NDJSON，校验行数 = `row_count`；
+4. 创建临时 schema（默认 `archive_restore_drill_<pid>`），建最小 `events` 表并通过 `jsonb` 导入全部行；
+5. 按 `room_id` 查询恢复行数、时间范围与事件类型分布，任一步不一致即非零退出；
+6. 默认清理临时 schema（`--keep-schema` 保留现场）。
+
+> 恢复演练只写入临时 schema，**不触碰**生产库 `public.events`。
+> 若演练用的 manifest 位于独立 schema（例如测试库临时 schema），在调用脚本时加
+> `PGOPTIONS='-c search_path=<schema>'` 指定 manifest 所在 schema。
+
+### 7.5 演练记录
+
+| 日期 | 执行人 | 样例 manifest | 对象校验 | 导入行数 | 查询结果 | 备注 |
+|---|---|---|---|---|---|---|
+| **2026-12-15** | AI（自动） | 测试库临时 schema `archive_drill_demo` 样例 manifest `id=1`：`!drill:example.com` / `1760000000000-1.ndjson.zst` / 12 行 | `bytes=432`、`sha256=3e82754a…eb8c0f` 与 manifest 一致；解压 NDJSON 12 行 = `row_count` | **12**（total=12 / room=12） | `count=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000`、`event_types=2` | 本地目录后端演练脚本实测（退出码 0）；临时 schema `archive_restore_drill_97444` 自动清理，未触碰 `public.events` |
