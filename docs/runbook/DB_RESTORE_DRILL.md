@@ -523,3 +523,85 @@ TEST_DATABASE_URL="$TEST_DATABASE_URL" \
 `*_cycle_duration_ms` 的 P50/P95 与平均耗时、失败速率、删除事件速率、上次失败任务与删除量。
 DB 与存储的物理信息（分区行数/体积、manifest 状态分布、local/S3 对象体积与字节漂移）由
 `archive_observation.sh` 定期巡检输出，面板与巡检脚本共同覆盖四类判据。
+
+### 7.8 灰度演练实测（演练态 + 本地后端小范围真实周期）
+
+> 对应 `docs/audit/ARCH04_EVENTS_ARCHIVE_FINAL_REPORT_2026-12-15.md` §5 步骤 2–3：
+> 先在隔离测试 schema 上跑 `enabled=true, dry_run=true`，再用
+> `enabled=true, dry_run=false`、小 `max_rooms_per_cycle` 跑真实周期。
+
+**环境与夹具**
+
+- PostgreSQL 16 测试库隔离 schema `archive_canary_1797339575`（完整基线 263 表 / 16 个 `events` 分区），
+  临时本地归档目录 `/tmp/archive_canary_1797339575/objects`，不触碰 `public`。
+- 3 个房间策略（`ORDER BY room_id`）：
+  - `!canary_a:example.com`：`max_lifetime=1800000`（30 分钟），9 条事件：5 条到期消息
+    （`$ca1`–`$ca5`）+ 1 条到期状态事件 `m.room.topic`（`state_key=''`）+ 1 条到期豁免类型
+    `m.room.power_levels` + 2 条近期消息（`$ca8`、`$ca9`）；候选 5。
+  - `!canary_b:example.com`：`max_lifetime=3600000`（1 小时），4 条事件：3 条到期消息
+    （`$cb1`–`$cb3`）+ 1 条近期消息；候选 3。
+  - `!canary_c:example.com`：`max_lifetime=NULL`（server 默认也为 `NULL`），2 条到期满消息；
+    应被整房间跳过。
+- 临时集成 harness 直接驱动真实 `EventArchiveService`、`LocalDirSink`、
+  `EventArchiveStorage`、`RetentionStorage` 与 `MetricsCollector`（含 `RetentionService`
+  注册的 retention 指标），验证后删除、不提交。
+
+**演练态（`enabled=true, dry_run=true, max_rooms_per_cycle=2, batch_size=2`）**
+
+- `processed_rooms=2`（A、B）、`exported_rows=0`、`exported_bytes=0`、`deleted_rows=0`、`failed_rooms=0`。
+- 逐房间 `archive_room`：A 候选 5（估算 NDJSON 字节 1570）、B 候选 3（估算 942）、
+  C `skipped=true`（`candidate_rows=0`）。估算字节按 `serde_json::to_vec(row).len() + 1` 逐行累计，
+  压缩后实际对象字节见下表。
+- `events` 仍为 15 行、`event_archive_manifests` 0 行、本地目录 0 个对象。
+
+**真实周期（`dry_run=false, batch_size=2`）**
+
+| 周期 | `max_rooms_per_cycle` | `processed_rooms` | `exported_rows` | `exported_bytes` | `deleted_rows` | `failed_rooms` | 备注 |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | 1 | 5 | 248 | 5 | 0 | 仅房间 A；B/C 未动 |
+| 2 | 2 | 2 | 3 | 228 | 3 | 0 | A 0 候选（新建空 manifest、不写对象）+ B 3 行 |
+
+- 最终 `events` 行数：A=4（状态/豁免/近期保留）、B=1、C=2，总计 7。
+- manifest（全部 `status=deleted`、`error_message` 为空、`completed_ts` 已写入）：
+
+| id | 房间 | 截止时间 `cutoff_ts` | 行数 | 字节 | 对象校验 | 对象 key |
+|---|---|---|---|---|---|---|
+| 1 | `!canary_a:example.com` | `1797338283995` | 5 | 248 | `sha256=c20b79cb…717512`，解压 NDJSON 5 行 = `row_count`，事件集合 `$ca1`–`$ca5` | `!canary_a:example.com/1797338283995-1.ndjson.zst` |
+| 2 | `!canary_a:example.com` | `1797338284069` | 0 | 0 | `checksum=""`，不创建对象文件 | `!canary_a:example.com/1797338284069-2.ndjson.zst` |
+| 3 | `!canary_b:example.com` | `1797336484069` | 3 | 228 | `sha256=adf13dde…ae77d6`，解压 NDJSON 3 行 = `row_count`，事件集合 `$cb1`–`$cb3` | `!canary_b:example.com/1797336484069-3.ndjson.zst` |
+
+- 对象目录仅 2 个文件，总字节 476 = manifest `bytes` 合计 = `exported_bytes_total`。
+
+**Prometheus 指标（3 轮周期后快照）**
+
+`event_archive_runs_total=3`、`event_archive_exported_rows_total=8`、
+`event_archive_exported_bytes_total=476`、`event_archive_deleted_rows_total=8`、
+`event_archive_failures_total=0`、`event_archive_pending_manifests=0`、
+`event_archive_lag_seconds=0`、`event_archive_last_run_ts=1797340084110`、
+`event_archive_last_duration_ms=40.39625`、`event_archive_cycle_duration_ms_count=3`、
+`event_archive_cycle_duration_ms_sum=225.309874`；`retention_lifecycle_*` 10 项必需指标均为
+注册态（`cycles_total=0`、`cycles_failed_total=0`、`events_deleted_total=0`）。
+
+**巡检与恢复演练**
+
+- `archive_observation.sh --backend local --local-dir ... --metrics-file ... --max-lag-seconds 60`
+  退出码 0：`events.partition_count=16`、`events.total_rows=7`、`manifests.total=3`
+  （`deleted=3`，`active=0`）、`objects.count=2`、`objects.bytes=476`、`objects.bytes_delta=0`、
+  `checks.status=PASS`（`failed_manifests=0`、`stale_manifests=0`）。
+- `archive_restore_drill.sh --manifest-id 1`（房间 A，5 行，`bytes=248`）与 `--manifest-id 3`
+  （房间 B，3 行，`bytes=228`）均退出码 0：manifest 校验、对象 sha256、解压行数、
+  临时 schema 导入与 `room_id` 查询全部通过，临时 schema 自动清理。
+
+**演练发现并修复的缺陷（关键）**
+
+- 首次真实周期中 `deleted_rows` 为 14 而非 5，房间 B/C 的事件（含未到期行与状态事件）被误删。
+- 根因：共享删除函数 `delete_local_messages_before_with_pool` 使用
+  `DELETE FROM events WHERE ctid IN (SELECT ctid FROM events WHERE ... LIMIT ...)`；
+  `events` 是 `HASH(event_id)` 16 分区父表，`ctid` 只在单分区内唯一，
+  外层 `DELETE` 会把其他分区中相同 `ctid` 的行一并删除。
+- 修复：改为按分区键 `event_id` 删除
+  `DELETE FROM events WHERE event_id IN (SELECT event_id FROM events WHERE ... LIMIT ...)`
+  （`synapse-storage/src/event/mod.rs`），同步更新 `.sqlx` 离线缓存；
+  回归测试 `fetch_batch_matches_retention_delete_predicate_with_stable_cursor`
+  将其他房间事件由 1 条增至 8 条，确保 `ctid` 误删必现并断言跨房间零误删。
+- 修复后重建隔离 schema 并重跑整套灰度演练，以上所有断言、巡检与恢复演练均通过。

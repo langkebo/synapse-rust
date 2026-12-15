@@ -21,7 +21,8 @@
 - **恢复边界明确**：归档只保证恢复 `events` 消息行；`event_search` / `state_group_state` 等
   派生表不导出，恢复后需重建。恢复演练脚本实测恢复 12/12 条样例消息，临时 schema 自动清理。
 - **容量触发未到**：当前 dev 库 `events` 约 1,356 行 / 89 MiB，未达计划 §1 的 200 GB / 1 亿行阈值，
-  因此上线后保持默认关闭，待触发条件满足再按 §5 灰度开启。
+  因此上线后保持默认关闭，待触发条件满足再按 §5 灰度开启。§5 步骤 2–3 已在测试库隔离 schema
+  完成演练（含 dry-run、真实周期、巡检与恢复演练，见 §4.3），未改生产默认值。
 
 ---
 
@@ -137,6 +138,22 @@ AND state_key IS NULL
   `count=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000`、`event_types=2`；
 - 脚本退出码 0，临时 schema `archive_restore_drill_97444` 自动清理，未触碰 `public.events`；
 - 记录见 `docs/runbook/DB_RESTORE_DRILL.md` §7.5。
+
+### 4.3 灰度演练实测（2026-12-15）
+
+- 按 §5 步骤 2–3 在 PostgreSQL 16 隔离 schema 上用临时 harness 驱动真实
+  `EventArchiveService`：dry-run 周期处理 A/B 两个有策略房间（候选 5/3，估算字节 1570/942，
+  无 manifest/对象/删除），C 无 `max_lifetime` 被跳过；真实周期 1（`max_rooms_per_cycle=1`）
+  仅处理 A（导出/校验/删除 5 行、对象 248 字节），周期 2 处理 A 空候选（0 行 manifest、不写对象）
+  与 B（3 行、228 字节）；`events` 剩余 A=4/B=1/C=2，3 个 manifest 均 `deleted`。
+- 指标核对：`runs=3`、`exported_rows=8`、`exported_bytes=476`、`deleted_rows=8`、`failures=0`、
+  `pending_manifests=0`、`lag_seconds=0`；`archive_observation.sh` 四类输出完整且
+  `checks.status=PASS`（`objects.bytes_delta=0`）；`archive_restore_drill.sh` 对 manifest 1/3
+  校验 sha256、解压行数并导入临时 schema 全部通过（退出码 0）。
+- 演练发现并修复共享删除谓词的跨分区误删缺陷：`DELETE ... WHERE ctid IN (SELECT ctid ...)`
+  在 `HASH(event_id)` 分区表上会删除其他分区同 `ctid` 的行（首轮真实周期误删 14 行，
+  含未到期/其他房间事件）；改为按 `event_id` 删除并加强真库回归测试后重跑全部通过。
+- 完整记录见 `docs/runbook/DB_RESTORE_DRILL.md` §7.8。
 
 ---
 
