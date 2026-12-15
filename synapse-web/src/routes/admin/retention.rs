@@ -187,6 +187,7 @@ pub async fn get_retention_status(_admin: AdminUser, State(ctx): State<AdminCont
             "expired_beacons_deleted": summary.expired_beacons_deleted,
             "expired_uploads_deleted": summary.expired_uploads_deleted,
             "expired_audit_events_deleted": summary.expired_audit_events_deleted,
+            "expired_membership_tombstones_deleted": summary.expired_membership_tombstones_deleted,
             "failed_tasks": summary.failed_tasks
         })
     });
@@ -196,6 +197,7 @@ pub async fn get_retention_status(_admin: AdminUser, State(ctx): State<AdminCont
         "rooms_with_custom_policy": status.rooms_with_custom_policy,
         "lifecycle_cleanup_enabled": ctx.config.retention.lifecycle_cleanup_enabled,
         "audit_retention_days": ctx.config.retention.audit_retention_days,
+        "membership_tombstone_ttl": ctx.config.retention.membership_tombstone_ttl,
         "last_run": last_run
     })))
 }

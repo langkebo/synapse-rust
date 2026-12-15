@@ -27,6 +27,15 @@ pub struct RetentionConfig {
     #[serde(default = "default_retention_to_device_days")]
     pub to_device_retention_days: u64,
 
+    /// F4: retention days (TTL) for `leave` membership tombstones in inactive rooms.
+    ///
+    /// `0` (default) disables the cleanup entirely: the lifecycle cycle returns
+    /// without issuing any SQL. Only `leave` rows in rooms with no current join
+    /// member and no event newer than the cutoff are eligible; `join` / `invite`
+    /// / `ban` rows are never deleted.
+    #[serde(default = "default_retention_membership_tombstone_ttl")]
+    pub membership_tombstone_ttl: u64,
+
     /// ARCH-04 cold archive of expired `events` before deletion.
     #[serde(default)]
     pub archive: ArchiveConfig,
@@ -192,6 +201,10 @@ fn default_retention_to_device_days() -> u64 {
     30
 }
 
+fn default_retention_membership_tombstone_ttl() -> u64 {
+    0
+}
+
 fn default_archive_dry_run() -> bool {
     true
 }
@@ -230,6 +243,7 @@ impl Default for RetentionConfig {
             lifecycle_cleanup_interval_secs: default_retention_lifecycle_interval_secs(),
             audit_retention_days: default_retention_audit_retention_days(),
             to_device_retention_days: default_retention_to_device_days(),
+            membership_tombstone_ttl: default_retention_membership_tombstone_ttl(),
             archive: ArchiveConfig::default(),
         }
     }
@@ -246,6 +260,7 @@ mod tests {
         assert_eq!(config.lifecycle_cleanup_interval_secs, 300);
         assert_eq!(config.audit_retention_days, 90);
         assert_eq!(config.to_device_retention_days, 30);
+        assert_eq!(config.membership_tombstone_ttl, 0, "F4 membership tombstone cleanup must default to disabled");
         assert!(!config.archive.enabled);
         assert!(config.archive.dry_run);
         assert_eq!(config.archive.batch_size, 5_000);
@@ -316,6 +331,15 @@ mod tests {
         assert_eq!(config.archive.batch_size, 5_000);
         assert_eq!(config.archive.local_dir, "./data/event-archive");
         assert_eq!(config.archive.max_rooms_per_cycle, 10);
+        assert_eq!(config.membership_tombstone_ttl, 0);
+    }
+
+    #[test]
+    fn test_membership_tombstone_ttl_yaml_override() {
+        let config: RetentionConfig =
+            serde_norway::from_str("membership_tombstone_ttl: 45\n").expect("ttl YAML should load");
+        assert_eq!(config.membership_tombstone_ttl, 45);
+        assert!(config.lifecycle_cleanup_enabled, "unspecified lifecycle flag keeps its default");
     }
 
     #[test]

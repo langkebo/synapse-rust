@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                DELETE FROM room_memberships AS m\n                USING (\n                    SELECT c.room_id, c.user_id\n                    FROM room_memberships AS c\n                    WHERE c.membership = 'leave'\n                      AND c.updated_ts < $1\n                      AND NOT EXISTS (\n                          SELECT 1 FROM room_memberships AS j\n                          WHERE j.room_id = c.room_id AND j.membership = 'join'\n                      )\n                      AND NOT EXISTS (\n                          SELECT 1 FROM events AS e\n                          WHERE e.room_id = c.room_id AND e.origin_server_ts >= $1\n                      )\n                    ORDER BY c.room_id, c.user_id\n                    LIMIT $2\n                ) AS victims\n                WHERE m.room_id = victims.room_id\n                  AND m.user_id = victims.user_id\n                  AND m.membership = 'leave'\n                  AND m.updated_ts < $1\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "339447a1ba73a2aaa91b9ae38e29c9173b63def5b16e5cb77456dd3425a57855"
+}

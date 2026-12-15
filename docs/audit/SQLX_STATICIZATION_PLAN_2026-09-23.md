@@ -2197,7 +2197,10 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1477
+SQLX_CACHE_ENTRIES=1478
+<!-- 2026-12-15（ARCH-04 F4 成员墓碑清理）: SQLX_CACHE_ENTRIES 1477 → 1478（净 +1 = 增 1）。
+     新增 `synapse-storage/src/retention/membership.rs::delete_membership_tombstones_before`
+     的批量删除静态查询（按 `leave` + `updated_ts < cutoff` + 无 join 当前成员 + 无 cutoff 后事件分批清理）。 -->
 <!-- 2026-12-15（ARCH-04 F3 归档管理端点）: SQLX_CACHE_ENTRIES 1473 → 1477（净 +4 = 增 4）。
      新增 `synapse-storage/src/archive.rs` 的 4 条静态查询：manifest 状态聚合、
      按 id 读取与列表/计数（列表与计数各按可选过滤分支覆盖）。 -->

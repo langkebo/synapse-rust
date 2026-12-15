@@ -25,8 +25,13 @@ retention 周期耗时与失败数，作为 F1–F5 的触发判据。
 > 隔离库自测 `scripts/ops/archive_observation_selftest.sh`、Grafana 面板
 > `docker/deploy/grafana/dashboards/event-archive.json`，使用说明见
 > [`../runbook/DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7.7。
-> F1（S3/MinIO 后端）、F2（真实库回灌工具）与 F3（归档管理 HTTP 端点）已分别提交完成，
-> 本文件保留为设计建议记录；F4–F5 尚未实施。
+> F1（S3/MinIO 后端）、F2（真实库回灌工具）与 F3（归档管理 HTTP 端点）已分别提交完成。
+> **F4 已实施**（`retention.membership_tombstone_ttl` 默认 `0` 关闭，仅清理非活跃房间的 `leave` 墓碑行）；
+> **F5 已按门槛评估并暂不执行分区迁移**，本轮交付度量脚本
+> `scripts/ops/archive_capacity_gate.sh`（自测 `scripts/ops/archive_capacity_gate_selftest.sh`）
+> 与 S0 影响清单设计文档
+> [`ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md)。
+> 本文件保留为设计建议记录。
 
 ---
 
@@ -205,6 +210,18 @@ WHERE tgrelid = 'events'::regclass AND NOT tgisinternal;
 
 ## 4. F4：`room_memberships` 瘦身 / 清理
 
+> **状态（2026-12-15）**：已实现（默认关闭）。配置项 `retention.membership_tombstone_ttl`
+> 默认 `0`（关闭时零查询、零行为变化）；开启后仅清理满足「`leave` + 超过 TTL + 房间无 `join`
+> 成员 + 房间无近期事件」的行，`join`/`invite`/`ban` 永不清理，且不依赖 `archive.enabled`。
+> 删除 SQL 在 `synapse-storage/src/retention/membership.rs`（静态宏、单批 1000 行），
+> 生命周期接入 `synapse-services/src/retention_service.rs` 的 `finish_lifecycle_cycle` 独立阶段；
+> 观测见 `retention_lifecycle_membership_tombstones_deleted_total`、
+> `retention_lifecycle_last_membership_tombstones_deleted` 指标、
+> `DataLifecycleCleanupSummary.expired_membership_tombstones_deleted` 与
+> `GET /_synapse/admin/v1/retention/status`。真库测试见
+> `synapse-storage/src/retention/membership/db_tests.rs` 与
+> `synapse-services/src/retention_service/db_tests.rs`。
+
 ### 4.1 结论前置：不建议照搬 events 冷归档
 
 `room_memberships` 是**当前态表**（成员关系可反复 join/leave，唯一键 `(room_id, user_id)`），
@@ -236,6 +253,17 @@ WHERE m.membership IN ('leave', 'ban', 'knock')
 
 （阈值与字段以实际表结构为准；脚本化前先冻结口径，结果写入审计/度量记录。）
 
+> 已冻结为只读脚本，直接输出 `room_memberships` 叶子分区合计行数/分布/体积、
+> `leave`/`ban` 行数与墓碑候选（谓词与清理 SQL 完全一致，仅计 `leave`）：
+>
+> ```bash
+> bash scripts/ops/archive_capacity_gate.sh --database-url "postgresql://..." \
+>     --membership-ttl-days 30
+> ```
+>
+> 输出字段 `f4.memberships.*` 与 `f4.gate`，口径见设计文档 §1.1–§1.3；
+> 隔离库自测 `bash scripts/ops/archive_capacity_gate_selftest.sh`。
+
 ### 4.3 建议方案
 
 - **若增长可忽略**：明确登记为「无需处理」，只在容量看板保留 `room_memberships` 体积与
@@ -258,6 +286,16 @@ WHERE m.membership IN ('leave', 'ban', 'knock')
 
 ## 5. F5：`events` 从 `HASH` 改 `RANGE` 分区（高成本，先度量）
 
+> **状态（2026-12-15）**：按门槛评估后**本轮不执行 S0–S3 分区迁移**，不修改现有
+> `HASH(event_id)` 16 分区基线与 `scripts/migration/partition_events.sql`。已交付只读度量脚本
+> `scripts/ops/archive_capacity_gate.sh`（自测 `scripts/ops/archive_capacity_gate_selftest.sh`）
+> 与 S0 影响清单/迁移回滚设计文档
+> [`ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md)。
+> 度量口径固定：`events` 行数/体积（叶子分区合计，含索引与 TOAST）、
+> 200 GiB（`214748364800` 字节）/ 1 亿行门槛、固定时间线查询的
+> `EXPLAIN (ANALYZE, BUFFERS)` 扫描分区数与耗时；仅当 `f5.gate=OVER_THRESHOLD` 且归档
+> 1–2 个周期后仍劣化时才启动后续迁移。
+
 ### 5.1 为什么最后做
 
 当前 `events` 为 `HASH(event_id)` 16 分区，主键 `PK(event_id)`，并有 4 个入向外键
@@ -277,6 +315,17 @@ WHERE m.membership IN ('leave', 'ban', 'knock')
 - 观察归档开启并清理 1–2 个周期后，`events` 总行数、索引体积、vacuum/autovacuum 压力是否下降；
 - 若归档把表稳定压在阈值内、查询 p95 无劣化 ⇒ 明确不做 F5，把结论记入审计文档；
 - 若仍劣化 ⇒ 先写独立设计文档（含主键/外键/冲突目标/查询路径逐项影响清单），再进入实施。
+
+> **当前结论（2026-12-15）**：不执行迁移；度量命令已脚本化（只读）：
+>
+> ```bash
+> bash scripts/ops/archive_capacity_gate.sh --database-url "postgresql://..." \
+>     --membership-ttl-days 30 [--room-id <room_id>] [--explain-output /tmp/plan.json]
+> ```
+>
+> 输出 `f5.events.*`、`f5.vacuum.*`、`f5.manifests.*`、`f5.timeline.*` 与
+> `f5.gate=BELOW_THRESHOLD|OVER_THRESHOLD`；逐项影响清单、S0 设计、S1–S3 步骤与回滚方案见
+> [`ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md)。
 
 ### 5.3 若决定实施：建议分阶段
 
@@ -304,5 +353,7 @@ WHERE m.membership IN ('leave', 'ban', 'knock')
 1. **先 F1 + F2，再考虑生产开启 `archive.enabled`**：生产启用前至少有可离开单机磁盘的对象落点，
    以及把归档对象安全回灌 `public.events` 的工具；两者都需在 runbook §7 留下实测记录。
 2. **F3 只读端点随 dry-run 起步**：先在灰度环境看 manifest 状态与延迟，再决定是否开放 HTTP 触发。
-3. **F4 先跑度量 SQL**：增长可忽略就登记「无需处理」，确有膨胀再做墓碑清理，不做冷归档。
-4. **F5 排在最后且以度量为门槛**：归档生效一个 retention 周期后再评估；不做也能关闭该议题。
+3. **F4 先跑度量 SQL**：增长可忽略就登记「无需处理」，确有膨胀再做墓碑清理，不做冷归档；
+   现已实现默认关闭的 `leave` 墓碑清理，度量统一走 `scripts/ops/archive_capacity_gate.sh`。
+4. **F5 排在最后且以度量为门槛**：归档生效一个 retention 周期后再评估；不做也能关闭该议题；
+   当前已交付度量脚本与设计文档，待 `f5.gate=OVER_THRESHOLD` 且归档后仍劣化再评审启动 S0–S3。

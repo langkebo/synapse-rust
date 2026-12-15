@@ -568,6 +568,10 @@ retention:
   # Days before a to-device message that was never collected by its device is
   # dropped. 0 disables the prune (the queue then grows without bound).
   to_device_retention_days: 30
+  # F4: days before a `leave` membership tombstone in an inactive room (no join
+  # member, no event newer than the cutoff) is deleted. 0 (default) disables the
+  # cleanup with zero SQL; `join` / `invite` / `ban` rows are never deleted.
+  membership_tombstone_ttl: 0
 
 telemetry:
   enabled: true

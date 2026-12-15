@@ -39,7 +39,7 @@
 | S7 Drill | `08fd0ce59` | `scripts/ops/archive_restore_drill.sh`（252 行）、`docs/runbook/DB_RESTORE_DRILL.md` §7 | 恢复演练脚本（manifest 校验 → 对象 bytes/sha256 校验 → 解压行数校验 → 临时 schema 导入 → `room_id` 查询）与实测记录 |
 
 > 所有新增 `.rs` 文件均 ≤ 600 行；新增 SQL 全部使用 `query_as!`/`query_scalar!` 静态宏，
-> `SQLX_CACHE_ENTRIES=1477` 与 `.sqlx/` 实际条目一致。
+> `SQLX_CACHE_ENTRIES=1478` 与 `.sqlx/` 实际条目一致（含 F4 成员墓碑清理新增 1 条）。
 
 ---
 
@@ -174,6 +174,16 @@ AND state_key IS NULL
 
 > 逐项设计建议、优先级与验收标准见
 > [`ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md)。
+>
+> **后续状态（2026-12-15）**：
+> - **F4 已实施**：新增 `retention.membership_tombstone_ttl`（默认 `0` 关闭，零查询/零行为变化），
+>   仅清理满足「`leave` + 行超 TTL + 房间无 join 当前成员且无 cutoff 后事件」的成员墓碑，
+>   带批量上限、Prometheus 指标、日志与 admin retention 状态字段；
+>   真库测试覆盖谓词保守性、边界与非 join 语义不变。
+> - **F5 按门槛暂不迁移**：已交付可重复只读度量脚本 `scripts/ops/archive_capacity_gate.sh`
+>   （含隔离 schema 自测）与 S0 影响清单/分区设计文档
+>   [`ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md`](ARCH04_EVENTS_ARCHIVE_F5_PARTITION_DESIGN_2026-12-15.md)；
+>   当前 `events` 为 `HASH(event_id)` 16 分区，未触发 200 GiB / 1 亿行门槛，不执行 S1–S3 分区改型。
 
 - **`room_memberships` 归档**：当前态表，不纳入本计划；如需瘦身另立方案。
 - **`HASH` → `RANGE` 分区改型**：容量触发后单独立项。

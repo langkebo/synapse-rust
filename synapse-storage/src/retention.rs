@@ -3,6 +3,8 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod membership;
+
 /// The `RoomRetentionPolicy` struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomRetentionPolicy {

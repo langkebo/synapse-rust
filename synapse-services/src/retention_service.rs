@@ -47,6 +47,8 @@ pub struct DataLifecycleCleanupSummary {
     pub expired_uploads_deleted: u64,
     /// The `expired_audit_events_deleted` field.
     pub expired_audit_events_deleted: u64,
+    /// F4: `leave` membership tombstones deleted by this cycle.
+    pub expired_membership_tombstones_deleted: u64,
     /// The `failed_tasks` field.
     pub failed_tasks: u64,
 }
@@ -70,6 +72,7 @@ struct RetentionLifecycleMetrics {
     beacons_deleted_total: Counter,
     uploads_deleted_total: Counter,
     audit_events_deleted_total: Counter,
+    membership_tombstones_deleted_total: Counter,
     last_run_ts: Gauge,
     last_failure_ts: Gauge,
     last_duration_ms: Gauge,
@@ -78,6 +81,7 @@ struct RetentionLifecycleMetrics {
     last_beacons_deleted: Gauge,
     last_uploads_deleted: Gauge,
     last_audit_events_deleted: Gauge,
+    last_membership_tombstones_deleted: Gauge,
     cycle_duration_ms: Histogram,
 }
 
@@ -91,6 +95,8 @@ impl RetentionLifecycleMetrics {
             uploads_deleted_total: metrics.register_counter("retention_lifecycle_uploads_deleted_total".to_string()),
             audit_events_deleted_total: metrics
                 .register_counter("retention_lifecycle_audit_events_deleted_total".to_string()),
+            membership_tombstones_deleted_total: metrics
+                .register_counter("retention_lifecycle_membership_tombstones_deleted_total".to_string()),
             last_run_ts: metrics.register_gauge("retention_lifecycle_last_run_ts".to_string()),
             last_failure_ts: metrics.register_gauge("retention_lifecycle_last_failure_ts".to_string()),
             last_duration_ms: metrics.register_gauge("retention_lifecycle_last_duration_ms".to_string()),
@@ -100,6 +106,8 @@ impl RetentionLifecycleMetrics {
             last_uploads_deleted: metrics.register_gauge("retention_lifecycle_last_uploads_deleted".to_string()),
             last_audit_events_deleted: metrics
                 .register_gauge("retention_lifecycle_last_audit_events_deleted".to_string()),
+            last_membership_tombstones_deleted: metrics
+                .register_gauge("retention_lifecycle_last_membership_tombstones_deleted".to_string()),
             cycle_duration_ms: metrics.register_histogram("retention_lifecycle_cycle_duration_ms".to_string()),
         }
     }
@@ -110,6 +118,7 @@ impl RetentionLifecycleMetrics {
         self.beacons_deleted_total.inc_by(summary.expired_beacons_deleted);
         self.uploads_deleted_total.inc_by(summary.expired_uploads_deleted);
         self.audit_events_deleted_total.inc_by(summary.expired_audit_events_deleted);
+        self.membership_tombstones_deleted_total.inc_by(summary.expired_membership_tombstones_deleted);
         self.last_run_ts.set(summary.completed_ts as f64);
         self.last_duration_ms.set(summary.duration_ms as f64);
         self.last_failed_tasks.set(summary.failed_tasks as f64);
@@ -117,6 +126,7 @@ impl RetentionLifecycleMetrics {
         self.last_beacons_deleted.set(summary.expired_beacons_deleted as f64);
         self.last_uploads_deleted.set(summary.expired_uploads_deleted as f64);
         self.last_audit_events_deleted.set(summary.expired_audit_events_deleted as f64);
+        self.last_membership_tombstones_deleted.set(summary.expired_membership_tombstones_deleted as f64);
         self.cycle_duration_ms.observe(summary.duration_ms as f64);
 
         if summary.failed_tasks > 0 {
@@ -567,6 +577,23 @@ impl RetentionService {
             }
         }
 
+        // F4: independent of `archive.enabled`; ttl=0 short-circuits before any SQL.
+        match self.cleanup_membership_tombstones(config.membership_tombstone_ttl, started_ts).await {
+            Ok(count) => {
+                summary.expired_membership_tombstones_deleted = count;
+            }
+            Err(error) => {
+                summary.failed_tasks += 1;
+                warn!(
+                    error = %error,
+                    started_ts,
+                    membership_tombstone_ttl = config.membership_tombstone_ttl,
+                    failed_tasks = summary.failed_tasks,
+                    "Failed to cleanup membership tombstones"
+                );
+            }
+        }
+
         summary.duration_ms = started.elapsed().as_millis() as i64;
         summary.completed_ts = current_timestamp_millis();
         self.lifecycle_metrics.observe_cycle(summary);
@@ -578,6 +605,7 @@ impl RetentionService {
             expired_beacons_deleted = result.expired_beacons_deleted,
             expired_uploads_deleted = result.expired_uploads_deleted,
             expired_audit_events_deleted = result.expired_audit_events_deleted,
+            expired_membership_tombstones_deleted = result.expired_membership_tombstones_deleted,
             failed_tasks = result.failed_tasks,
             duration_ms = result.duration_ms,
             "Completed data lifecycle cleanup cycle"
@@ -601,6 +629,17 @@ impl RetentionService {
             .map_err(|e| ApiError::internal_with_cause("Failed to cleanup audit events", e))
     }
 
+    async fn cleanup_membership_tombstones(&self, retention_days: u64, now_ts: i64) -> Result<u64, ApiError> {
+        let Some(cutoff_ts) = Self::cutoff_ts_from_days(now_ts, retention_days) else {
+            return Ok(0);
+        };
+
+        self.storage
+            .delete_membership_tombstones_before(cutoff_ts)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to cleanup membership tombstones", e))
+    }
+
     fn cutoff_ts_from_days(now_ts: i64, retention_days: u64) -> Option<i64> {
         if retention_days == 0 {
             return None;
@@ -612,485 +651,8 @@ impl RetentionService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn is_protected_event_type(event_type: &str) -> bool {
-        matches!(
-            event_type,
-            "m.room.create" | "m.room.power_levels" | "m.room.join_rules" | "m.room.history_visibility"
-        )
-    }
-
-    #[test]
-    fn test_is_protected_event_type_create() {
-        assert!(is_protected_event_type("m.room.create"));
-    }
-
-    #[test]
-    fn test_is_protected_event_type_power_levels() {
-        assert!(is_protected_event_type("m.room.power_levels"));
-    }
-
-    #[test]
-    fn test_is_protected_event_type_join_rules() {
-        assert!(is_protected_event_type("m.room.join_rules"));
-    }
-
-    #[test]
-    fn test_is_protected_event_type_history_visibility() {
-        assert!(is_protected_event_type("m.room.history_visibility"));
-    }
-
-    #[test]
-    fn test_is_not_protected_event_type_message() {
-        assert!(!is_protected_event_type("m.room.message"));
-    }
-
-    #[test]
-    fn test_is_not_protected_event_type_member() {
-        assert!(!is_protected_event_type("m.room.member"));
-    }
-
-    #[test]
-    fn test_create_room_retention_policy_request() {
-        let request = synapse_storage::retention::CreateRoomRetentionPolicyRequest {
-            room_id: "!room:example.com".to_string(),
-            max_lifetime: Some(86_400_000),
-            min_lifetime: Some(0),
-            is_expire_on_clients: Some(true),
-        };
-        assert_eq!(request.room_id, "!room:example.com");
-        assert_eq!(request.max_lifetime, Some(86_400_000));
-    }
-
-    #[test]
-    fn test_update_room_retention_policy_request() {
-        let request = synapse_storage::retention::UpdateRoomRetentionPolicyRequest {
-            max_lifetime: Some(172800000),
-            min_lifetime: None,
-            is_expire_on_clients: Some(false),
-        };
-        assert_eq!(request.max_lifetime, Some(172800000));
-        assert!(request.min_lifetime.is_none());
-    }
-
-    #[test]
-    fn test_update_room_retention_policy_request_default() {
-        let request = synapse_storage::retention::UpdateRoomRetentionPolicyRequest::default();
-        assert!(request.max_lifetime.is_none());
-        assert!(request.min_lifetime.is_none());
-        assert!(request.is_expire_on_clients.is_none());
-    }
-
-    #[test]
-    fn test_room_retention_policy_structure() {
-        let policy = synapse_storage::retention::RoomRetentionPolicy {
-            id: 1,
-            room_id: "!room:example.com".to_string(),
-            max_lifetime: Some(86_400_000),
-            min_lifetime: 0,
-            is_expire_on_clients: true,
-            is_server_default: false,
-            created_ts: 1234567890,
-            updated_ts: 1234567890,
-        };
-        assert_eq!(policy.room_id, "!room:example.com");
-        assert!(policy.max_lifetime.is_some());
-        assert!(!policy.is_server_default);
-    }
-
-    #[test]
-    fn test_server_retention_policy_structure() {
-        let policy = synapse_storage::retention::ServerRetentionPolicy {
-            id: 1,
-            max_lifetime: Some(604800000),
-            min_lifetime: 0,
-            is_expire_on_clients: true,
-            created_ts: 1234567890,
-            updated_ts: 1234567890,
-        };
-        assert!(policy.max_lifetime.is_some());
-        assert_eq!(policy.min_lifetime, 0);
-    }
-
-    #[test]
-    fn test_retention_cleanup_log_structure() {
-        let log = synapse_storage::retention::RetentionCleanupLog {
-            id: 1,
-            room_id: "!room:example.com".to_string(),
-            events_deleted: 100,
-            state_events_deleted: 5,
-            media_deleted: 10,
-            bytes_freed: 1024000,
-            started_ts: 1234567890,
-            completed_ts: Some(1234567999),
-            status: "completed".to_string(),
-            error_message: None,
-        };
-        assert_eq!(log.events_deleted, 100);
-        assert_eq!(log.status, "completed");
-        assert!(log.error_message.is_none());
-    }
-
-    #[test]
-    fn test_retention_cleanup_log_failed() {
-        let log = synapse_storage::retention::RetentionCleanupLog {
-            id: 1,
-            room_id: "!room:example.com".to_string(),
-            events_deleted: 0,
-            state_events_deleted: 0,
-            media_deleted: 0,
-            bytes_freed: 0,
-            started_ts: 1234567890,
-            completed_ts: Some(1234567999),
-            status: "failed".to_string(),
-            error_message: Some("Database error".to_string()),
-        };
-        assert_eq!(log.status, "failed");
-        assert!(log.error_message.is_some());
-    }
-
-    #[test]
-    fn test_cutoff_ts_from_days_zero_disables_cleanup() {
-        assert_eq!(RetentionService::cutoff_ts_from_days(1_000, 0), None);
-    }
-
-    #[test]
-    fn test_cutoff_ts_from_days_positive_retention() {
-        assert_eq!(RetentionService::cutoff_ts_from_days(172_800_000, 1), Some(86_400_000));
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod db_tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
-
-    use sqlx::postgres::PgPool;
-    use synapse_common::metrics::MetricsCollector;
-    use synapse_common::ApiErrorKind;
-    use synapse_storage::audit::AuditEventStorage;
-    use synapse_storage::media::ChunkedUploadStorage;
-    use synapse_storage::retention::{CreateRoomRetentionPolicyRequest, UpdateServerRetentionPolicyRequest};
-
-    static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-    fn unique_test_suffix() -> String {
-        let counter = TEST_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let nanos =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-        format!("{counter}{nanos}")
-    }
-
-    /// Each test gets its own schema cloned from the full baseline template.
-    ///
-    /// These tests used to run against the shared `public` schema, which made
-    /// them the canary for cross-test pollution: `test_run_cleanup_requires_room_policy`
-    /// sets the server policy to `max_lifetime = NULL` and expects `run_cleanup`
-    /// to reject the room, but a concurrently running test that had just set a
-    /// server-wide policy (visible through `public`) made the cleanup succeed
-    /// instead. `#[serial_test::serial]` does not help here — it is a
-    /// process-local lock and nextest runs every test in its own process.
-    ///
-    /// The clone carries the baseline's seeded `server_retention_policy` row
-    /// (`id = 1, max_lifetime NULL`) since `clone_schema_from_template` copies
-    /// row data as well as structure, so no per-test seeding is needed here.
-    async fn test_pool() -> Arc<PgPool> {
-        crate::test_utils::prepare_isolated_test_pool().await.expect("Failed to prepare isolated test pool")
-    }
-
-    async fn pool_schema_name(pool: &Arc<PgPool>) -> String {
-        sqlx::query_scalar("SELECT current_schema()").fetch_one(&**pool).await.expect("current_schema")
-    }
-
-    fn build_retention_service(pool: &Arc<PgPool>) -> super::RetentionService {
-        let metrics = Arc::new(MetricsCollector::new());
-        super::RetentionService::new(
-            Arc::new(synapse_storage::retention::RetentionStorage::new(pool)),
-            Arc::new(ChunkedUploadStorage::new(pool)),
-            &metrics,
-            Arc::new(AuditEventStorage::new(pool)),
-        )
-    }
-
-    /// Reset server_retention_policy row to its seeded default so tests
-    /// that mutate it don't leak global state to subsequent tests.
-    /// Uses raw SQL because `update_server_policy` COALESCEs NULL inputs and
-    /// therefore cannot clear `max_lifetime` back to NULL.
-    async fn reset_server_policy(pool: &Arc<PgPool>) {
-        let _ = sqlx::query(
-            "UPDATE server_retention_policy SET max_lifetime = NULL, min_lifetime = 0, is_expire_on_clients = false WHERE id = 1",
-        )
-        .execute(&**pool)
-        .await;
-    }
-
-    /// Helper: ensure a minimal room row exists in the DB.
-    async fn ensure_test_room(pool: &Arc<PgPool>, room_id: &str) {
-        let now = synapse_common::current_timestamp_millis();
-        sqlx::query("INSERT INTO rooms (room_id, creator, created_ts) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-            .bind(room_id)
-            .bind("test_creator")
-            .bind(now)
-            .execute(&**pool)
-            .await
-            .expect("failed to create test room");
-    }
-
-    /// Helper: clear retention state for a room.
-    async fn cleanup_test_room(pool: &Arc<PgPool>, room_id: &str) {
-        let _ =
-            sqlx::query("DELETE FROM room_retention_policies WHERE room_id = $1").bind(room_id).execute(&**pool).await;
-        let _ = sqlx::query("DELETE FROM events WHERE room_id = $1").bind(room_id).execute(&**pool).await;
-        let _ = sqlx::query("DELETE FROM rooms WHERE room_id = $1").bind(room_id).execute(&**pool).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 1. set_room_policy -> create_room_policy -> get_room_policy 一致性
-    // ------------------------------------------------------------------
-    #[tokio::test]
-    async fn test_set_and_get_room_policy() {
-        let pool = test_pool().await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_1:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        let request = CreateRoomRetentionPolicyRequest {
-            room_id: room_id.clone(),
-            max_lifetime: Some(86_400_000), // 1 day
-            min_lifetime: Some(0),
-            is_expire_on_clients: Some(true),
-        };
-
-        let policy = service.set_room_policy(request).await.expect("set_room_policy failed");
-        assert_eq!(policy.room_id, room_id);
-        assert_eq!(policy.max_lifetime, Some(86_400_000));
-        assert!(!policy.is_server_default);
-
-        let fetched = service.get_room_policy(&room_id).await.expect("get_room_policy failed");
-        assert_eq!(fetched.as_ref().unwrap().max_lifetime, Some(86_400_000));
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 2. get_effective_policy: room policy > server policy (serial: mutates global server state)
-    // ------------------------------------------------------------------
-    #[serial_test::serial]
-    #[tokio::test]
-    async fn test_effective_policy_room_over_server() {
-        let pool = test_pool().await;
-        reset_server_policy(&pool).await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_2:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        // Set a server-wide default policy (7-day retention).
-        let server_req = UpdateServerRetentionPolicyRequest {
-            max_lifetime: Some(604_800_000), // 7 days
-            min_lifetime: Some(86_400_000),
-            is_expire_on_clients: Some(true),
-        };
-        let server_policy = service.update_server_policy(server_req).await.expect("update_server_policy failed");
-        assert_eq!(server_policy.max_lifetime, Some(604_800_000));
-
-        // Room policy with 1-day retention should override the server default.
-        let room_req = CreateRoomRetentionPolicyRequest {
-            room_id: room_id.clone(),
-            max_lifetime: Some(86_400_000),
-            min_lifetime: Some(0),
-            is_expire_on_clients: Some(true),
-        };
-        service.set_room_policy(room_req).await.expect("set_room_policy failed");
-
-        let effective = service.get_effective_policy(&room_id).await.expect("get_effective_policy failed");
-        // Room 1-day retention wins over the server 7-day default.
-        assert_eq!(effective.max_lifetime, Some(86_400_000));
-        // min_lifetime / is_expire_on_clients come from the room policy when one exists.
-        assert_eq!(effective.min_lifetime, 0);
-        assert!(effective.is_expire_on_clients);
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 3. get_effective_policy: falls back to server policy when no room policy (serial)
-    // ------------------------------------------------------------------
-    #[serial_test::serial]
-    #[tokio::test]
-    async fn test_effective_policy_server_fallback() {
-        let pool = test_pool().await;
-        reset_server_policy(&pool).await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_3:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        // Server default policy (3-day retention).
-        let server_req = UpdateServerRetentionPolicyRequest {
-            max_lifetime: Some(259_200_000), // 3 days
-            min_lifetime: Some(43_200_000),  // 12 hours
-            is_expire_on_clients: Some(false),
-        };
-        service.update_server_policy(server_req).await.expect("update_server_policy failed");
-
-        // No room policy → effective policy must inherit the server default.
-        let effective = service.get_effective_policy(&room_id).await.expect("get_effective_policy failed");
-        assert_eq!(effective.max_lifetime, Some(259_200_000));
-        assert_eq!(effective.min_lifetime, 43_200_000);
-        assert!(!effective.is_expire_on_clients); // matches server setting
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 4. run_cleanup: no room policy + NULL server max_lifetime → bad_request (serial: depends on server state)
-    // ------------------------------------------------------------------
-    #[serial_test::serial]
-    #[tokio::test]
-    async fn test_run_cleanup_requires_room_policy() {
-        let pool = test_pool().await;
-        reset_server_policy(&pool).await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_4:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        // Ensure no room policy exists for this room
-        let _ =
-            sqlx::query("DELETE FROM room_retention_policies WHERE room_id = $1").bind(&room_id).execute(&*pool).await;
-
-        // Without room policy AND server max_lifetime = NULL,
-        // run_cleanup should fail with bad_request
-        let result = service.run_cleanup(&room_id).await;
-        assert!(result.is_err(), "run_cleanup without policy should error");
-        let err = result.unwrap_err();
-        assert_eq!(err.kind, ApiErrorKind::BadRequest);
-        assert!(err.message.contains("No retention policy configured"));
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 5. set_room_policy validates max_lifetime is non-negative
-    // ------------------------------------------------------------------
-    #[tokio::test]
-    async fn test_set_room_policy_rejects_negative_max_lifetime() {
-        let pool = test_pool().await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_5:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        let request = CreateRoomRetentionPolicyRequest {
-            room_id: room_id.clone(),
-            max_lifetime: Some(-1_000), // invalid: negative
-            min_lifetime: Some(0),
-            is_expire_on_clients: Some(false),
-        };
-
-        let result = service.set_room_policy(request).await;
-        assert!(result.is_err(), "negative max_lifetime should be rejected");
-        let err = result.unwrap_err();
-        assert_eq!(err.kind, ApiErrorKind::BadRequest);
-        assert!(err.message.contains("cannot be negative"));
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    // ------------------------------------------------------------------
-    // 6. run_cleanup end-to-end: deletes expired events, preserves protected + fresh
-    // ------------------------------------------------------------------
-    #[tokio::test]
-    async fn test_run_cleanup_deletes_expired_events() {
-        let pool = test_pool().await;
-        let service = build_retention_service(&pool);
-        let room_id = format!("!test_room_6:example.com{}", unique_test_suffix());
-        ensure_test_room(&pool, &room_id).await;
-
-        // Set 1-day retention policy
-        let policy_req = CreateRoomRetentionPolicyRequest {
-            room_id: room_id.clone(),
-            max_lifetime: Some(86_400_000), // 1 day in ms
-            min_lifetime: Some(0),
-            is_expire_on_clients: Some(true),
-        };
-        service.set_room_policy(policy_req).await.expect("set_room_policy failed");
-
-        // Insert events with known timestamps
-        let now = synapse_common::current_timestamp_millis();
-        let expired_ts = now - 172_800_000; // ~2 days ago (beyond 1-day retention)
-        let fresh_ts = now - 43_200_000; // ~12 hours ago (within retention)
-        let suffix = unique_test_suffix();
-
-        // Event that SHOULD be deleted (expired)
-        sqlx::query(
-            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, state_key) VALUES ($1, $2, $3, 'm.room.message', '{}'::jsonb, $4, NULL)"
-        )
-        .bind(format!("$exp{}:example.com{}", suffix, unique_test_suffix())).bind(&room_id).bind("@alice:example.com").bind(expired_ts)
-        .execute(&*pool)
-        .await
-        .expect("insert expired event failed");
-
-        // Event that should NOT be deleted (fresh)
-        sqlx::query(
-            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, state_key) VALUES ($1, $2, $3, 'm.room.message', '{}'::jsonb, $4, NULL)"
-        )
-        .bind(format!("$fresh{}:example.com{}", suffix, unique_test_suffix())).bind(&room_id).bind("@alice:example.com").bind(fresh_ts)
-        .execute(&*pool)
-        .await
-        .expect("insert fresh event failed");
-
-        // Protected event types that survive regardless of age
-        sqlx::query(
-            "INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts, state_key) VALUES ($1, $2, $3, 'm.room.create', '{}'::jsonb, $4, NULL) ON CONFLICT DO NOTHING"
-        )
-        .bind(format!("$create{}:example.com{}", suffix, unique_test_suffix())).bind(&room_id).bind("@alice:example.com").bind(now)
-        .execute(&*pool)
-        .await
-        .expect("insert m.room.create failed");
-
-        // Run cleanup
-        let result = service.run_cleanup(&room_id).await;
-        assert!(result.is_ok(), "run_cleanup should succeed");
-        let log = result.unwrap();
-        // Exactly 1 event deleted (the expired message event)
-        assert_eq!(log.events_deleted, 1, "should delete exactly 1 expired event");
-
-        // Verify remaining state
-        let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM events WHERE room_id = $1")
-            .bind(&room_id)
-            .fetch_one(&*pool)
-            .await
-            .expect("query event count failed");
-        // Expected survivors: 1 fresh + 1 create (protected) = 2
-        assert_eq!(rows.0, 2, "expired event deleted, protected create survives");
-
-        cleanup_test_room(&pool, &room_id).await;
-    }
-
-    /// Regression: the canonical migration baseline is what creates the
-    /// retention tables, so an isolated schema without the full baseline made
-    /// `server_retention_policy` resolve to the shared `public` schema.
-    #[tokio::test]
-    async fn isolated_schema_contains_retention_tables() {
-        let pool = test_pool().await;
-        let (local_tables, resolved): (i64, Option<String>) = sqlx::query_as(
-            r#"
-            SELECT
-              (SELECT count(*) FROM pg_tables
-                WHERE schemaname = current_schema()
-                  AND tablename IN ('server_retention_policy', 'room_retention_policies')),
-              (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.oid = 'server_retention_policy'::regclass)
-            "#,
-        )
-        .fetch_one(&*pool)
-        .await
-        .expect("retention table probe");
-        assert_eq!(local_tables, 2, "both retention tables must exist in the isolated schema");
-        assert_eq!(
-            resolved.as_deref(),
-            Some(pool_schema_name(&pool).await.as_str()),
-            "server_retention_policy must resolve inside the isolated schema, not public"
-        );
-    }
-}
+#[cfg(test)]
+mod db_tests;
