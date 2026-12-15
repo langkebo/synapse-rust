@@ -90,6 +90,11 @@ retention:
 
 ## 2. F2：恢复后的派生表处理与真实库回灌工具
 
+> **状态（2026-12-15）**：已实现。工具为 `scripts/ops/archive_restore_into_public.sh`
+> （公共 S3/sha256 逻辑抽到 `scripts/ops/lib/archive_restore_common.sh`），真实库自测为
+> `scripts/ops/archive_restore_into_public_selftest.sh`；操作步骤、恢复字段边界与失败注入记录见
+> [`DB_RESTORE_DRILL.md`](../../runbook/DB_RESTORE_DRILL.md) §7.5、§7.6。
+
 ### 2.1 现状与边界
 
 当前归档只保证恢复 `events` 行；[`DB_RESTORE_DRILL.md`](../../runbook/DB_RESTORE_DRILL.md) §7 的演练只导入临时 schema 的

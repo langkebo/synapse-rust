@@ -347,3 +347,79 @@ bash scripts/ops/archive_restore_drill.sh \
 |---|---|---|---|---|---|---|
 | **2026-12-15** | AI（自动） | 测试库临时 schema `archive_drill_demo` 样例 manifest `id=1`：`!drill:example.com` / `1760000000000-1.ndjson.zst` / 12 行 | `bytes=432`、`sha256=3e82754a…eb8c0f` 与 manifest 一致；解压 NDJSON 12 行 = `row_count` | **12**（total=12 / room=12） | `count=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000`、`event_types=2` | 本地目录后端演练脚本实测（退出码 0）；临时 schema `archive_restore_drill_97444` 自动清理，未触碰 `public.events` |
 | **2026-12-15** | AI（自动） | 测试库临时 schema `archive_s3_drill_demo` 样例 manifest `id=1`：`!s3drill:example.com` / `1760000000000-1.ndjson.zst` / 12 行 | `bytes=298`、`sha256=bd842086eaa05867e8534a67a40022f9f1f25e1560fb4594c868290a7f0c0473` 与 manifest 一致；解压 NDJSON 12 行 = `row_count` | **12**（total=12 / room=12） | `count=12`、`room_rows=12`、`distinct_event_ids=12`、`ts_min=1760000000000`、`ts_max=1760000011000` | S3 后端演练脚本实测（退出码 0，`--backend s3 --s3-bucket drill-bucket --s3-prefix events/ --s3-endpoint http://127.0.0.1:<mock> --s3-force-path-style`）；mock 端收到真实 SigV4 `Authorization` 与路径 `/drill-bucket/events/%21s3drill%3Aexample.com/1760000000000-1.ndjson.zst`；临时 schema 自动清理，未触碰 `public.events` |
+| **2026-12-15** | AI（自动） | 测试库隔离 schema `f2_restore_selftest_<pid>`（`scripts/ops/archive_restore_into_public_selftest.sh`）：manifest 101–106，主路径 manifest 101 = `!f2s1:example.com` / 5 行 | 主路径与 manifest `bytes`/`sha256` 一致；manifest 105 故意写入错误 `sha256`，脚本在对象校验阶段中止且零写入 | **5**（`staged=5` / `restored=5` / `inserted=5` / `skipped_conflicts=0`）；幂等重跑 `inserted=0` / `skipped_conflicts=5` | `count=5`、`ts_min=1700000001000`、`ts_max=1700000005000`、`event_search=2`（触发器自动填充）、样例词 `zebralexeme` 命中 2、`fk_orphans=0`；其他房间 1 行未变 | 真实库（完整 263 表/外键/触发器）隔离 schema 实测，8 项断言全过；失败注入覆盖 sha256 不一致、悬空 `redacted_by`/`redacts`、中途断连回滚、同房间 advisory lock、禁触发器后 `event_search` 分批重建与重跑幂等；staging schema 均自动清理，未触碰 `public.events` |
+
+### 7.6 真实库回灌工具（`archive_restore_into_public.sh`）
+
+> §7.4 的演练脚本只写入临时 schema；真正把归档对象回灌到目标库（默认 `public`，由连接
+> `search_path` 的 `current_schema()` 决定）使用 `scripts/ops/archive_restore_into_public.sh`。
+> 它只回灌**单个房间**的历史事件，不创建房间、不触碰其他房间数据。
+
+**前置条件（必须先满足）**
+
+1. 按 §2 完成最近逻辑备份的**可读核验**，确认回灌异常时可回退；
+2. 选定且只选定一个目标 `room_id`，该房间必须已存在于 `rooms` 表；
+3. manifest 的 `format = 'ndjson.zst'`、`status ∈ exported|deleted`，且 `--confirm-room`
+   必须与 manifest 的 `room_id` 完全一致（防误灌）；
+4. 同一房间同时只允许一次回灌：脚本在导入事务内持有
+   `pg_try_advisory_xact_lock(hashtext('archive_restore_into_public:' || room_id))`，
+   获取失败即中止。
+
+**命令示例**
+
+本地目录后端：
+
+```bash
+bash scripts/ops/archive_restore_into_public.sh \
+  --local-dir ./data/event-archive \
+  --manifest-id 123 \
+  --confirm-room '!room:example.com' \
+  --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse_test"
+```
+
+S3 / MinIO 后端参数与 §7.4 相同（`--backend s3 --s3-bucket ... --s3-prefix ... --s3-endpoint ... --s3-region ... --s3-force-path-style`），
+凭据仍只从环境变量/实例角色读取。
+
+**执行流程与失败语义**
+
+1. 读取 manifest 并校验 `format` / `status` / `--confirm-room`；
+2. 取对象（本地或 S3 SigV4 GET），校验压缩对象 `bytes` 与 `sha256`，解压后校验 NDJSON 行数
+   = `row_count`；
+3. 建立临时 staging schema（默认 `archive_restore_public_<pid>`，`--stage-schema` 可指定、
+   `--keep-stage-schema` 保留现场），把 NDJSON 解析进带主键/非空约束的 staging `events`，
+   校验事件字段、`event_id` 唯一、总行数与目标 `room_id` 一致性；
+4. 目标库预检：`rooms` 中存在目标房间；`event_id` 不与目标库其他房间冲突；外键引用预检
+   （见下方「恢复契约」）；任一失败均中止且不写入目标库；
+5. 在**单个事务**内获取 advisory lock、`INSERT INTO events (...) ON CONFLICT (event_id) DO NOTHING`，
+   失败整体回滚（含连接中断），不会留下半恢复房间；重跑幂等；
+6. 触发器启用时（`trg_event_search_insert` 的 `tgenabled ∈ ('O','A')`）在同一事务内核对
+   `event_search` 行数，不一致立即回滚；触发器缺失/禁用时在后置阶段按 `event_id` 顺序
+   每批 1000 行、独立事务重建 `event_search`（先删该批派生行，再按触发器等价谓词
+   `m.room.message`/`m.room.name`/`m.room.topic` 且未红撤、`stream_ordering > 0` 重建，
+   `ON CONFLICT (event_id, key) DO NOTHING`），失败时已回灌事件保留、修复后可幂等重跑；
+7. 回灌后核对：恢复行数、时间范围、事件类型、同房间时间范围内行数、`event_search`
+   期望/实际行数、样例消息关键词全文检索命中、外键孤儿数为 0；最后输出 manifest id、
+   行数、跳过冲突数、派生动作与耗时并打印 `PASS: archive restore into public succeeded`。
+
+**外键与派生数据恢复契约**
+
+| 依赖/派生对象 | 关系 | 回灌处理 |
+|---|---|---|
+| `fk_events_redacted_by` | `events.redacted_by → events.event_id`，`ON DELETE SET NULL` | 预检 `redacted_by` 必须存在于目标库或本批恢复集合（否则列出明细并中止，不静默置空）；显式 `--allow-dangling-redaction` 时仅把悬空 `redacted_by` 置 `NULL` 并打印数量，数据库自引用外键继续兜底 |
+| `redacts`（无数据库外键） | 指向被红撤事件 | 预检必须存在于目标库或本批；默认中止；显式 `--allow-dangling-redaction` 时保留原值并打印数量，由运维在记录中留证 |
+| `fk_event_search_event` | `event_search.event_id → events.event_id`，`ON DELETE CASCADE` | 触发器 `trg_event_search_insert` 启用时自动填充；触发器缺失/禁用时后置分批重建（见上述第 6 步），并核对期望/实际数量与样例关键词可检索 |
+| `fk_state_groups_event` / `fk_state_group_state_event` / `fk_event_to_state_groups_event` | `state_groups` / `state_group_state` / `event_to_state_groups → events`，`ON DELETE CASCADE` | 归档谓词只导出 `state_key IS NULL` 事件，且归档不包含状态派生表；**不重建**这些表（接受缺失） |
+| `event_relations` 等关系/线程派生数据 | 无指向 `events` 的外键 | 不导出、不重建；恢复后关系/线程元数据缺失（接受缺失） |
+| 原始签名 / 哈希 / DAG | — | 恢复行只保留归档字段：`event_id / room_id / sender / event_type / content / origin_server_ts / state_key / is_redacted / redacted_at / redacted_by / unsigned / redacts`；**不恢复** `signatures` / `hashes` / `prev_events` / `auth_events` / `depth` / `transaction_id` / 原始 `stream_ordering`（由目标库序列重新生成），不恢复 `state_groups` 等派生状态；按此最小字段契约使用恢复结果 |
+
+**真实库自测（含失败注入与幂等）**
+
+```bash
+TEST_DATABASE_URL="$TEST_DATABASE_URL" \
+  bash scripts/ops/archive_restore_into_public_selftest.sh
+```
+
+自测在隔离 schema（`TARGET_SCHEMA=f2_restore_selftest_<pid>`，用完 `DROP SCHEMA ... CASCADE`）
+上运行，不触碰 `public`；覆盖正常回灌、幂等重跑、悬空引用预检与显式放行、sha256 校验失败、
+中途断连回滚与修复后重跑、同房间 advisory lock 并发互斥、禁用触发器后的 `event_search`
+重建与幂等、`--confirm-room` 不匹配及目标房间缺失中止。
