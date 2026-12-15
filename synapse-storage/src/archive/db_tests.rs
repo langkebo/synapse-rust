@@ -84,8 +84,12 @@ async fn fetch_batch_matches_retention_delete_predicate_with_stable_cursor() {
     }
     let state = event_id("state");
     insert_event(&pool, &state, &room_id, "m.room.topic", Some(""), 1_500).await;
-    let other_room_event = event_id("otherroom");
-    insert_event(&pool, &other_room_event, &other_room, "m.room.message", None, 1_500).await;
+    let mut other_room_events = Vec::new();
+    for idx in 0..8 {
+        let id = event_id(&format!("otherroom{idx}"));
+        insert_event(&pool, &id, &other_room, "m.room.message", None, 1_500).await;
+        other_room_events.push(id);
+    }
 
     // Page through with limit=2 using (origin_server_ts, event_id) cursor.
     let cutoff = 3_000;
@@ -117,7 +121,8 @@ async fn fetch_batch_matches_retention_delete_predicate_with_stable_cursor() {
     expected_remaining.extend(exempt);
     expected_remaining.sort();
     assert_eq!(remaining, expected_remaining, "exempt / state / recent rows must survive");
-    assert_eq!(event_ids_in_room(&pool, &other_room).await, vec![other_room_event]);
+    other_room_events.sort();
+    assert_eq!(event_ids_in_room(&pool, &other_room).await, other_room_events);
     assert!(storage.fetch_archive_batch(&room_id, cutoff, i64::MIN, "", 10).await.unwrap().is_empty());
 }
 

@@ -88,8 +88,8 @@ pub(crate) async fn delete_local_messages_before_with_pool(
         let ids = sqlx::query_scalar!(
             r#"
             DELETE FROM events
-            WHERE ctid IN (
-                SELECT ctid FROM events
+            WHERE event_id IN (
+                SELECT event_id FROM events
                 WHERE room_id = $1
                 AND origin_server_ts < $2
                 AND event_type NOT IN ('m.room.create', 'm.room.power_levels', 'm.room.join_rules', 'm.room.history_visibility')
