@@ -95,7 +95,6 @@
 766 synapse-services/src/room/membership/federation.rs
 749 synapse-services/src/background_update_service.rs
 744 synapse-common/src/push_rules.rs
-743 synapse-storage/src/event/reader.rs
 740 synapse-common/src/validation.rs
 737 synapse-services/src/friend_room_service/models.rs
 735 synapse-e2ee/src/vodozemac_interop_tests.rs

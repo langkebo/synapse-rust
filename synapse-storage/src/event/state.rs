@@ -1,4 +1,13 @@
+use std::collections::{HashMap, HashSet};
+
 use super::models::*;
+
+/// Row shape for the batched latest-state-group lookup.
+#[derive(sqlx::FromRow)]
+struct LatestStateGroupRow {
+    room_id: String,
+    state_group_id: i64,
+}
 
 /// Shared SELECT column list for StateEvent outer queries.
 /// Uses COALESCE wrappers so null columns don't break deserialization.
@@ -133,6 +142,70 @@ impl EventStorage {
 
         // A4/A1: fail closed, same as [`Self::get_state_event`].
         Err(missing_state_group(room_id, "get_state_events"))
+    }
+
+    /// PERF-12: batched form of [`Self::get_state_events`].
+    ///
+    /// Two queries total, independent of `room_ids.len()`: one for each room's
+    /// newest `state_groups` row and one for the state events of those groups.
+    /// A room with no record fails closed with [`missing_state_group`], exactly
+    /// like the per-room read, and the per-room event order matches
+    /// [`Self::state_events_of_group`].
+    pub async fn get_current_state_events_batch(
+        &self,
+        room_ids: &[String],
+    ) -> Result<HashMap<String, Vec<StateEvent>>, sqlx::Error> {
+        if room_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let latest = sqlx::query_as!(
+            LatestStateGroupRow,
+            r#"SELECT room_id, MAX(id) AS "state_group_id!"
+               FROM state_groups
+               WHERE room_id = ANY($1)
+               GROUP BY room_id"#,
+            room_ids,
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        let present: HashSet<&str> = latest.iter().map(|row| row.room_id.as_str()).collect();
+        for room_id in room_ids {
+            if !present.contains(room_id.as_str()) {
+                return Err(missing_state_group(room_id, "get_current_state_events_batch"));
+            }
+        }
+
+        let state_group_ids: Vec<i64> = latest.iter().map(|row| row.state_group_id).collect();
+        let events = sqlx::query_as!(
+            StateEvent,
+            r#"
+            SELECT e.event_id, e.room_id, COALESCE(e.sender, e.user_id) AS "sender!", e.event_type,
+                   e.content, e.state_key,
+                   COALESCE(e.unsigned, '{}'::jsonb) AS unsigned,
+                   COALESCE(e.is_redacted, false) AS is_redacted,
+                   COALESCE(e.origin_server_ts, 0) AS "origin_server_ts!",
+                   e.depth, NULL::BIGINT AS processed_ts, e.not_before, e.status, e.origin,
+                   e.user_id, e.stream_ordering, e.prev_events, e.auth_events, e.signatures, e.hashes
+            FROM events e
+            JOIN state_group_state sgs ON sgs.event_id = e.event_id
+            WHERE sgs.state_group_id = ANY($1)
+            ORDER BY e.room_id, COALESCE(e.origin_server_ts, 0) DESC, e.event_id ASC
+            "#,
+            &state_group_ids,
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        let mut by_room: HashMap<String, Vec<StateEvent>> = HashMap::with_capacity(room_ids.len());
+        for room_id in room_ids {
+            by_room.entry(room_id.clone()).or_default();
+        }
+        for event in events {
+            by_room.entry(event.room_id.clone()).or_default().push(event);
+        }
+        Ok(by_room)
     }
 
     /// The room's current state **derived from the event log alone**

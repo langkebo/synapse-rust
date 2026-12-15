@@ -126,6 +126,65 @@ async fn room_state_cache_invalidation_clears_on_write() {
     assert_eq!(name, Some("FreshRoom"), "should return the newly added event, not cached empty");
 }
 
+/// PERF-12: the batch cache path fills `room_state:*` under the same key as the
+/// single-room path, serves cached values on a hit, and a state-write
+/// invalidation only refetches the invalidated room.
+#[tokio::test]
+async fn cached_room_states_batch_shares_cache_and_refetches_only_invalidated() {
+    let event_store = Arc::new(InMemoryEventStore::new());
+    let svc = create_cached_test_service(event_store.clone());
+    let room_a = "!batch_cache_a:example.com";
+    let room_b = "!batch_cache_b:example.com";
+
+    let add_state = |room_id: &'static str, event_id: &'static str, name: &'static str| {
+        let event_store = event_store.clone();
+        async move {
+            event_store
+                .create_event(synapse_storage::event::CreateEventParams {
+                    event_id: event_id.to_string(),
+                    room_id: room_id.to_string(),
+                    user_id: "@alice:example.com".to_string(),
+                    event_type: "m.room.name".to_string(),
+                    content: serde_json::json!({ "name": name }),
+                    state_key: Some(String::new()),
+                    origin_server_ts: 1000,
+                    redacts: None,
+                })
+                .await
+                .unwrap();
+        }
+    };
+    add_state(room_a, "$a1:example.com", "A1").await;
+    add_state(room_b, "$b1:example.com", "B1").await;
+
+    let reader: &dyn synapse_storage::event::EventReader = event_store.as_ref();
+    let ids = vec![room_a.to_string(), room_b.to_string(), room_a.to_string()];
+
+    let first = crate::room_state_cache::cached_room_states_batch(&svc.cache, reader, &ids).await.unwrap();
+    assert_eq!(first.len(), 2, "duplicate room ids collapse to one entry");
+    assert_eq!(first[room_a].len(), 1);
+    assert_eq!(first[room_b].len(), 1);
+
+    // Write new state into both rooms, then invalidate only room A.
+    add_state(room_a, "$a2:example.com", "A2").await;
+    add_state(room_b, "$b2:example.com", "B2").await;
+    crate::room_state_cache::invalidate_room_state(&svc.cache, room_a).await;
+
+    let second = crate::room_state_cache::cached_room_states_batch(&svc.cache, reader, &ids).await.unwrap();
+    assert_eq!(second[room_a].len(), 2, "invalidated room must be refetched");
+    assert_eq!(second[room_b].len(), 1, "non-invalidated room must stay cached");
+    assert_eq!(
+        second[room_b][0].content.get("name").and_then(|n| n.as_str()),
+        Some("B1"),
+        "cached entry must be the pre-write value"
+    );
+
+    // The single-room path reads the exact same cache entry the batch path wrote.
+    let single = crate::room_state_cache::cached_room_state(&svc.cache, reader, room_b).await.unwrap();
+    assert_eq!(single.len(), 1, "single-room path must reuse the batch cache entry");
+    assert_eq!(single[0].content.get("name").and_then(|n| n.as_str()), Some("B1"));
+}
+
 // ── MSC4186: txn_id idempotency ─────────────────────────────────────
 //
 // MSC4186 §6.1: When a request includes `txn_id`, the server MUST cache

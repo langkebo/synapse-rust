@@ -27,7 +27,7 @@
 
 > ✅ **本轮关闭 4 条**：RED-28 / RED-29 / RED-30 / CODE-06，提交 `c5d918c3b`，索引见附录 D。
 > CODE-06 的度量口径与复现脚本留在 §二（上一版「605 行测试函数」正是口径错的产物，别删）。
-> 剩余 3 条按原计划不动：ARCH-04（等生产数据）、PERF-11（等测量）、PERF-12 / MAINT-07（明确不做）。
+> 剩余 2 条按原计划不动：ARCH-04（等生产数据）、PERF-12 / MAINT-07（明确不做）；PERF-11 已于 2026-12-15 按冷缓存实测触发并关闭。
 
 > ✅ **TEST-08 已关闭**（`9a65f960f`）：删掉 2 个零引用方法、给 2 个 SFU getter 补读取侧单测，
 > 零引用守卫转绿，`.github/workflows/ci.yml:793` 的 `--test unit` 车道随之恢复。
@@ -38,7 +38,7 @@
 
 - 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
-- 当前 **全部 73 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.08% 与基线一致、
+- 当前 **全部 73 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 5.07% 与基线一致、
   依赖分裂 31 → **13 组**（实质改进）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
@@ -51,19 +51,19 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1745** / **575269** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1747** / **575651** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **423**（`.rs` **335**；unit **139** / integration **185** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1001** / **1003** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
-| clippy allow | **174 处 / 1394 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
+| clippy allow | **174 处 / 1396 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5683）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **7**（最大 `sync_inner` 400 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **73 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默忽略 | 全仓 **1584 行命中 / 422 个文件有命中 / 1745 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
+| 生产静默忽略 | 全仓 **1585 行命中 / 422 个文件有命中 / 1747 个文件参与统计**（含测试，属已知过宽口径） | 同上（`SILENT_IGNORE_*`） |
 | 鉴权覆盖 | **1001** 路由：**837** 带提取器 / **164** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **5.08%**（基线 5.08；clones 2149，21926 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
+| 重复率 | **5.07%**（基线 5.07；clones 2153，21963 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **423**、活路由 993 → **1001**、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **13**。代码在增长，但**结构性债务在下降**。
@@ -188,16 +188,25 @@ PY
 
 ## 四、性能表现
 
-### PERF-11（P3）`required_state` 仍逐房查询（timeline 腿已批量消除）—— 登记项
+### PERF-11（P3）`required_state` 仍逐房查询（timeline 腿已批量消除）—— **已关闭（2026-12-15）**
 
-**现状**：`synapse-services/src/sliding_sync_service/state.rs` 的 `build_required_state_events`
-仍按房循环；timeline 腿已于 2026-11-29 按 seed 实测批量化（`rooms=1000` 276.71 → ~138 ms）。
+**原现状**：`synapse-services/src/sliding_sync_service/state.rs` 的 `build_required_state_events`
+按房循环；timeline 腿已于 2026-11-29 按 seed 实测批量化（`rooms=1000` 276.71 → ~138 ms）。
 
-**为什么仍登记**：`required_state` 只在**缓存未命中**时每房 1 次，尚未有测量指认它是瓶颈。
-按 §10.2 的规矩——**没有测量就不动**。
+**原触发条件**：当 seed 实测显示 `required_state` 占 `/sync` 总耗时 >20%，再批量化解。
+**实测触发**（2026-12-15，1000 房冷缓存、同库同 seed、每轮清 `room_state:*`）：
+`required_state=Some(6 键)` p95 **390.10ms** vs `None` **146.78ms**（差 **62.4% / +243ms**）⇒ 触发。
 
-**触发条件**（写死在这里，免得下一个人重推）：当 seed 实测显示 `required_state`
-占 `/sync` 总耗时 >20%，再批量化解（解法与 PERF-11 末登记的相同：一次 `ANY($1)` 取全部房间的状态）。
+**落地**：`filters.rs::build_rooms_response` 改为经 `room_state_cache::cached_room_states_batch`
+批量预取（沿用 `room_state:{room_id}` 键 / 300s TTL）；存储层新增
+`EventReader::get_current_state_events_batch`（固定两条查询：每房最新 `state_groups` 记录 + 该组状态事件；
+与逐房 `get_state_events` 同语义：读决议记录、缺记录 fail-closed，不退回时间戳推导）；
+`build_room_json` 用 `required_state_events_from_state` 过滤预取结果。
+**复测**：Some p50 163.26ms / p95 **180.56ms**，None p50 143.16ms / p95 153.89ms；
+差值 62.4% → **17.3%（+26.67ms）**，Some p95 较优化前 **−53.7%**。
+**判据**：`test_current_state_events_batch_matches_per_room_reads_and_fails_closed`（真库批量与逐房一致、
+最新组胜出、空组为空、缺记录 fail-closed）与 `cached_room_states_batch_shares_cache_and_refetches_only_invalidated`。
+细节见 `docs/audit/REMAINING_PROBLEMS_AND_OPTIMIZATION_2026-10-29.md` §3 P2-2。
 
 ### PERF-12 / MAINT-07（P3）`INDEXES.md` 人工表无法从 DDL 反推 —— 明确不做
 
@@ -295,9 +304,9 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 | 序 | 编号 | 级别 | 一句话 | 前置 |
 |---|---|---|---|---|
 | 1 | ARCH-04 | P2 | `room_memberships` 归档 | **等外部条件**（无生产数据） |
-| 2 | PERF-11 | P3 | `required_state` 批量化 | **等测量指认**（>20% 再动） |
+| 2 | PERF-11 | P3 | `required_state` 批量化 | **已关闭（2026-12-15）**：冷缓存实测 62.4% 触发，落地后差值降至 17.3% |
 
-> 1–2 **不要主动排期**——它们卡在外部条件或测量证据上，硬做等于凭空猜测。
+> ARCH-04 **不要主动排期**——它卡在外部条件上，硬做等于凭空猜测。PERF-11 已按测量证据关闭，不再占位。
 > 原表的 1–3（RED-29 / RED-28+RED-30 / CODE-06）已提交 `c5d918c3b`，不再占位。
 
 **执行状态（本轮）**：原 1–3 已提交 `c5d918c3b` —— 1 走「接导出 + 加 `RtcSfuRemovalFailures` 告警」，
@@ -345,10 +354,10 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 check_gate_reachability.py            73 个 check_* 全部可达，豁免 0
 check_clippy_allow_ratchet.py         174 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
-check_file_size_ratchet.py            1391 文件 / 137 超 600 行（= 基线）
+check_file_size_ratchet.py            1393 文件 / 136 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       13 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
-check_duplication_ratchet.py          5.08%（= 基线）
+check_duplication_ratchet.py          5.07%（= 基线）
 check_axum_path_syntax.py             OK
 check_route_auth.py                   1001 路由 / 91.9% 需凭证
 check_capability_ledger.py            C1–C4 全通过
@@ -369,7 +378,7 @@ e2e_honesty_tests (7)                 OK
 
 ## 附录 B：本次审查未覆盖
 
-1. **真实负载下的性能**：本机无生产级数据，PERF-11 等只能等 seed 实测。
+1. **真实负载下的性能**：本机无生产级数据，仍需依赖 bench seed 实测（PERF-11 已按 seed 冷缓存实测关闭）。
 2. **联邦互通的端到端**：未对真实对端服务器跑联邦往返（需外部环境）。
 3. **SDK 侧覆盖**：`check_sdk_route_coverage.py` 依赖仓库外的 `matrix-js-sdk` 源码，
    本次该目录存在且跑通（986 路径全在 ledger），但未做 SDK 版本回归。

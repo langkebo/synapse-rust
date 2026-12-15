@@ -1,0 +1,231 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT e.event_id, e.room_id, COALESCE(e.sender, e.user_id) AS \"sender!\", e.event_type,\n                   e.content, e.state_key,\n                   COALESCE(e.unsigned, '{}'::jsonb) AS unsigned,\n                   COALESCE(e.is_redacted, false) AS is_redacted,\n                   COALESCE(e.origin_server_ts, 0) AS \"origin_server_ts!\",\n                   e.depth, NULL::BIGINT AS processed_ts, e.not_before, e.status, e.origin,\n                   e.user_id, e.stream_ordering, e.prev_events, e.auth_events, e.signatures, e.hashes\n            FROM events e\n            JOIN state_group_state sgs ON sgs.event_id = e.event_id\n            WHERE sgs.state_group_id = ANY($1)\n            ORDER BY e.room_id, COALESCE(e.origin_server_ts, 0) DESC, e.event_id ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "room_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "room_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sender!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "event_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "event_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "content",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "state_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "state_key"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "unsigned",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "is_redacted",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "origin_server_ts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "depth",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "depth"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "processed_ts",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "not_before",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "not_before"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "origin",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "stream_ordering",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "stream_ordering"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "prev_events",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "prev_events"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "auth_events",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "auth_events"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "signatures",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "signatures"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "hashes",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "hashes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      true,
+      null,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f6d7bd3f61b0a6a7fe32e29b230e516ac3a6888125a4abc17f070856afc3b427"
+}

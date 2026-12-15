@@ -32,6 +32,8 @@
 //! Because admission decisions now depend on this entry, **any new state-write
 //! path must invalidate it** — otherwise a rule evaluates against stale state.
 
+use std::collections::HashMap;
+
 use synapse_cache::CacheManager;
 use synapse_storage::event::{EventReader, StateEvent};
 
@@ -76,4 +78,46 @@ pub async fn cached_room_state(
     let fetched = reader.get_state_events(room_id).await?;
     drop(cache.set(&key, &fetched, ROOM_STATE_CACHE_TTL_SECS).await);
     Ok(fetched)
+}
+
+/// PERF-12: batched form of [`cached_room_state`] for the sliding-sync list path.
+///
+/// Each room is looked up in `cache` under the same `room_state:{room_id}` key
+/// and TTL as the single-room path; only the misses go to
+/// [`EventReader::get_current_state_events_batch`]. A cold cache therefore costs
+/// a fixed number of queries for the whole batch instead of one (or two) per
+/// room, while both paths keep sharing one cache entry and one invalidation
+/// contract.
+pub async fn cached_room_states_batch(
+    cache: &CacheManager,
+    reader: &dyn EventReader,
+    room_ids: &[String],
+) -> Result<HashMap<String, Vec<StateEvent>>, sqlx::Error> {
+    let mut result: HashMap<String, Vec<StateEvent>> = HashMap::with_capacity(room_ids.len());
+    let mut misses: Vec<String> = Vec::new();
+    for room_id in room_ids {
+        if result.contains_key(room_id) {
+            continue;
+        }
+        let key = room_state_cache_key(room_id);
+        match cache.get::<Vec<StateEvent>>(&key).await {
+            Ok(Some(cached)) => {
+                result.insert(room_id.clone(), cached);
+            }
+            _ => misses.push(room_id.clone()),
+        }
+    }
+
+    if misses.is_empty() {
+        return Ok(result);
+    }
+
+    let fetched = reader.get_current_state_events_batch(&misses).await?;
+    for room_id in misses {
+        let events = fetched.get(&room_id).cloned().unwrap_or_default();
+        let key = room_state_cache_key(&room_id);
+        drop(cache.set(&key, &events, ROOM_STATE_CACHE_TTL_SECS).await);
+        result.insert(room_id, events);
+    }
+    Ok(result)
 }

@@ -2197,7 +2197,11 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1461
+SQLX_CACHE_ENTRIES=1463
+<!-- 2026-12-15（PERF-11 / P2-2 required_state 批量优化）: SQLX_CACHE_ENTRIES 1461 → 1463（净 +2 = 增 2）。
+     新增 `synapse-storage/src/event/state.rs::get_current_state_events_batch` 的两条静态查询：
+     每房最新 `state_groups` 记录（`SELECT room_id, MAX(id) ... GROUP BY room_id`）与这些组的
+     状态事件（`JOIN state_group_state ... ORDER BY room_id, origin_server_ts DESC, event_id ASC`）。 -->
 <!-- 2026-12-13（room_summaries 计数漂移修复）: SQLX_CACHE_ENTRIES 1460 → 1461（净 +1 = 增 1）。
      新增 `synapse-storage/src/room_summary/repository.rs::insert_summary_root_if_absent` 的
      `INSERT ... SELECT ... ON CONFLICT (room_id) DO NOTHING`：聚合根缺失时按 `room_summary_members`

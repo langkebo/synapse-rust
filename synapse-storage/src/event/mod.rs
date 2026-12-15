@@ -20,6 +20,7 @@ pub(crate) mod models;
 pub(crate) mod pagination;
 /// The `reader` module.
 pub mod reader;
+mod reader_forward;
 /// The `redaction` module.
 pub(crate) mod redaction;
 /// The `search` module.

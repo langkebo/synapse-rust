@@ -2,7 +2,7 @@ use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use synapse_common::ApiResult;
-use synapse_storage::event::RoomEvent;
+use synapse_storage::event::{RoomEvent, StateEvent};
 use synapse_storage::sliding_sync::{
     SlidingSyncFilters, SlidingSyncListData, SlidingSyncListQuery, SlidingSyncRequest, SlidingSyncRoom,
 };
@@ -19,6 +19,15 @@ use crate::sync_helpers::TimelineOrder;
 pub(super) struct InitialRoomFlags<'a> {
     pub force_initial: bool,
     pub newly_materialized: &'a HashSet<String>,
+}
+
+/// 批量预取得到的逐房素材（PERF-11 timeline / PERF-12 required_state）。
+///
+/// 任一字段为 `None` 表示该房间没有命中预取，`build_room_json` 回落到逐房查询。
+#[derive(Default)]
+struct RoomPrefetch {
+    timeline: Option<Vec<RoomEvent>>,
+    state: Option<Vec<StateEvent>>,
 }
 
 /// PERF-11: 逐房 JSON 构建的有界并发度。
@@ -292,10 +301,29 @@ impl SlidingSyncService {
             }
         }
 
+        // PERF-12: 批量预取 required_state。逐房 `build_required_state_events` 在冷缓存时
+        // 每个房间各发两次查询（最新 state group + 该组状态事件），1000 房 = 2000 次往返；
+        // P2-2 冷缓存消融实测 `required_state` 使 1000 房 p95 从 146.78ms 涨到 390.10ms。
+        // 这里与 timeline 同款：先按同一 `room_state:{room_id}` 键 / TTL 查缓存，未命中的
+        // 房间合并成固定两次查询（与逐房 `get_state_events` 语义一致：读决议记录、缺记录
+        // fail-closed），回填缓存后由 `required_state_events_from_state` 过滤。
+        let state_room_ids: Vec<String> = pending
+            .iter()
+            .filter(|(_, _, config, _)| config.required_state.is_some())
+            .map(|(room_id, ..)| room_id.clone())
+            .collect();
+        let mut prefetched_state = if state_room_ids.is_empty() {
+            HashMap::new()
+        } else {
+            crate::room_state_cache::cached_room_states_batch(&self.cache, self.event_reader.as_ref(), &state_room_ids)
+                .await?
+        };
+
         let built = futures::stream::iter(pending.into_iter().map(|(room_id, room, config, initial)| {
-            let prebuilt = prefetched.remove(&room_id);
+            let prefetch =
+                RoomPrefetch { timeline: prefetched.remove(&room_id), state: prefetched_state.remove(&room_id) };
             async move {
-                let payload = self.build_room_json(user_id, &room, &config, initial, since_stream, prebuilt).await?;
+                let payload = self.build_room_json(user_id, &room, &config, initial, since_stream, prefetch).await?;
                 Ok::<_, sqlx::Error>((room_id, payload))
             }
         }))
@@ -317,15 +345,20 @@ impl SlidingSyncService {
         config: &RoomSubscriptionConfig,
         initial: bool,
         since_stream: Option<i64>,
-        prebuilt_timeline: Option<Vec<RoomEvent>>,
+        prefetch: RoomPrefetch,
     ) -> Result<serde_json::Value, sqlx::Error> {
         let mut room_json = Self::room_to_json(room);
-        let required_state_events =
-            self.build_required_state_events(&room.room_id, config.required_state.as_ref()).await?;
+        let required_state_events = match prefetch.state {
+            Some(state_events) => match config.required_state.as_ref() {
+                Some(required_state) => Self::required_state_events_from_state(state_events, required_state),
+                None => Vec::new(),
+            },
+            None => self.build_required_state_events(&room.room_id, config.required_state.as_ref()).await?,
+        };
         // S14: 增量同步按水位线过滤 timeline；初始同步取最新 N 条。
         // PERF-11: 命中批量预取时只做窗口裁剪（与逐房路径共用 `timeline_from_events`），
         // 未命中才回落逐房查询。
-        let (timeline, limited, prev_batch) = match prebuilt_timeline {
+        let (timeline, limited, prev_batch) = match prefetch.timeline {
             Some(events) => {
                 let limit = config.timeline_limit.filter(|limit| *limit > 0).map_or(0, |limit| limit as usize);
                 let order = if initial { TimelineOrder::NewestFirst } else { TimelineOrder::OldestFirst };

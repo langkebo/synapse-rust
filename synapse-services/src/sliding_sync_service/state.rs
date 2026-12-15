@@ -28,11 +28,26 @@ impl SlidingSyncService {
         // `crate::room_state_cache`（铁律 2：该职责只允许一份实现）。
         let state_events: Vec<StateEvent> =
             crate::room_state_cache::cached_room_state(&self.cache, self.event_reader.as_ref(), room_id).await?;
-        Ok(state_events
+        Ok(Self::required_state_events_from_state(state_events, required_state))
+    }
+
+    /// PERF-12: filters an already-prefetched room state into the
+    /// `required_state` JSON payload.
+    ///
+    /// The batch list path prefetches every room's full state through
+    /// [`crate::room_state_cache::cached_room_states_batch`] and calls this
+    /// per room, so a cold cache costs two queries for the whole sync instead
+    /// of two per room. Output must stay identical to
+    /// [`Self::build_required_state_events`].
+    pub(super) fn required_state_events_from_state(
+        state_events: Vec<StateEvent>,
+        required_state: &[Vec<String>],
+    ) -> Vec<Value> {
+        state_events
             .into_iter()
             .filter(|event| Self::required_state_matches(required_state, event))
             .map(|event| sync_helpers::state_event_to_json(&event))
-            .collect())
+            .collect()
     }
 
     /// See [`required_state_matches`].
