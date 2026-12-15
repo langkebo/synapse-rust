@@ -183,6 +183,12 @@ fn connect_bench_pool(rt: &Runtime) -> Option<Arc<sqlx::PgPool>> {
 /// Creates a `SlidingSyncService` wired against the given pool, using the
 /// default performance config (5000 ms latency threshold).
 fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
+    create_service_with_cache(pool).0
+}
+
+/// Same as [`create_service`], but also returns the cache manager so the
+/// required-state ablation can invalidate `room_state:*` entries between syncs.
+fn create_service_with_cache(pool: &Arc<sqlx::PgPool>) -> (SlidingSyncService, Arc<CacheManager>) {
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let storage = Arc::new(SlidingSyncStorage::new(pool.clone()));
     let event_storage = Arc::new(EventStorage::new(pool, "localhost".to_string()));
@@ -195,9 +201,9 @@ fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
     let user_storage: Arc<dyn synapse_storage::user::UserStore> =
         Arc::new(synapse_storage::user::UserStorage::new(pool, cache.clone()));
 
-    SlidingSyncService::new(
+    let service = SlidingSyncService::new(
         storage,
-        cache,
+        cache.clone(),
         event_storage,
         Arc::new(synapse_e2ee::device_keys::DeviceKeyStorage::new(pool))
             as Arc<dyn synapse_e2ee::device_keys::DeviceKeyStoreApi>,
@@ -210,7 +216,8 @@ fn create_service(pool: &Arc<sqlx::PgPool>) -> SlidingSyncService {
         metrics,
         &PerformanceConfig::default(),
         None,
-    )
+    );
+    (service, cache)
 }
 
 /// Builds a `SlidingSyncRequest` for an initial sync with a single list
@@ -224,17 +231,20 @@ fn build_initial_sync_request(room_count: usize) -> SlidingSyncRequest {
             sort: vec!["by_recency".to_string()],
             filters: None,
             timeline_limit: Some(10),
-            // A realistic client default. `None` would make the per-room
-            // required-state query disappear from the measurement, which is
-            // exactly the cost tiering here is meant to expose.
-            required_state: Some(vec![
-                vec!["m.room.name".to_string(), String::new()],
-                vec!["m.room.topic".to_string(), String::new()],
-                vec!["m.room.avatar".to_string(), String::new()],
-                vec!["m.room.canonical_alias".to_string(), String::new()],
-                vec!["m.room.join_rules".to_string(), String::new()],
-                vec!["m.room.member".to_string(), "$ME".to_string()],
-            ]),
+            // A realistic client default. `SLIDING_SYNC_BENCH_REQUIRED_STATE=none`
+            // drops it for the P2-2 cold-cache ablation only.
+            required_state: if required_state_enabled() {
+                Some(vec![
+                    vec!["m.room.name".to_string(), String::new()],
+                    vec!["m.room.topic".to_string(), String::new()],
+                    vec!["m.room.avatar".to_string(), String::new()],
+                    vec!["m.room.canonical_alias".to_string(), String::new()],
+                    vec!["m.room.join_rules".to_string(), String::new()],
+                    vec!["m.room.member".to_string(), "$ME".to_string()],
+                ])
+            } else {
+                None
+            },
             slow_by: None,
             bump_event_types: None,
         },
@@ -309,6 +319,24 @@ fn generate_room_ids(prefix: &str, count: usize) -> Vec<String> {
 /// Whether seed data should be written before measuring.
 fn seed_enabled() -> bool {
     matches!(std::env::var("SLIDING_SYNC_BENCH_SEED").as_deref(), Ok("1"))
+}
+
+/// Whether the initial-sync request carries the 6-key `required_state` filter.
+///
+/// P2-2 / PERF-11 判据用：设 `SLIDING_SYNC_BENCH_REQUIRED_STATE=none`（或 `0`/`off`）
+/// 时把它设为 `None`，与默认 `Some(6 键)` 在同库同数据下对照，量化 required_state
+/// 在 `/sync` 总耗时中的占比。默认开启，不影响门禁。
+fn required_state_enabled() -> bool {
+    !matches!(std::env::var("SLIDING_SYNC_BENCH_REQUIRED_STATE").as_deref(), Ok("0" | "none" | "off"))
+}
+
+/// Whether `room_state:{room_id}` is invalidated before every timed sync.
+///
+/// 审计 §10.2 要求强制冷缓存：默认只有第一次同步会查状态，之后全部命中缓存，
+/// 测到的是缓存路径。设 `SLIDING_SYNC_BENCH_COLD_CACHE=1` 后每轮在计时前清掉
+/// 本次请求涉及房间的 `room_state:*`，让每次同步都执行逐房状态查询。默认关闭。
+fn cold_cache_enabled() -> bool {
+    matches!(std::env::var("SLIDING_SYNC_BENCH_COLD_CACHE").as_deref(), Ok("1"))
 }
 
 /// Row counts written by [`seed_bench_rooms`].
@@ -631,10 +659,15 @@ fn benchmark_sync_response_time(c: &mut Criterion) {
         return;
     };
     require_bench_group("sync_response");
+    eprintln!(
+        "[bench-ablation] required_state={} cold_cache={}",
+        if required_state_enabled() { "some" } else { "none" },
+        cold_cache_enabled()
+    );
 
     for &room_count in &SYNC_ROOM_COUNTS {
         c.bench_with_input(BenchmarkId::new("sliding_sync_response", room_count), &room_count, |b, &room_count| {
-            let service = create_service(&pool);
+            let (service, cache) = create_service_with_cache(&pool);
             let user_suffix = BENCH_USER_COUNTER.fetch_add(1, Ordering::SeqCst);
             let user_id = format!("@bench_sync_{user_suffix}:localhost");
             let device_id = "BENCHDEVICE".to_string();
@@ -664,10 +697,22 @@ fn benchmark_sync_response_time(c: &mut Criterion) {
                 if seed_enabled() {
                     clear_sync_token(&rt, &pool, &user_id, &device_id);
                 }
+                if cold_cache_enabled() {
+                    rt.block_on(async {
+                        for room_id in &room_ids {
+                            synapse_services::room_state_cache::invalidate_room_state(&cache, room_id).await;
+                        }
+                    });
+                }
                 let request = build_initial_sync_request(room_count);
                 let started = Instant::now();
                 let _ = rt.block_on(async { service.sync(&user_id, &device_id, request).await });
                 let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                if cold_cache_enabled() {
+                    // 冷缓存消融需要原始样本：1000 房时 criterion 每样本只跑
+                    // 几次迭代，按窗口算 p95 只剩几颗样本，必须跨轮合并才能看分布。
+                    eprintln!("[bench-ablation-sample] rooms={room_count} ms={elapsed_ms:.2}");
+                }
 
                 if manual_samples.len() < LATENCY_SAMPLE_SIZE {
                     manual_samples.push(elapsed_ms);
@@ -773,15 +818,16 @@ fn benchmark_sync_p95_p99_latency(c: &mut Criterion) {
         // 冷启动预热：连接池、查询计划与页缓存的首轮访问比稳态贵数倍（CI 实测
         // 首轮 p95 17.3ms vs 稳态 ~3ms）。门禁逐条 `[perf]` 样本判、阈值仅 15ms，
         // 不预热就会把冷启动当成性能回归。预热轮次不计入采样。
-        rt.block_on(async {
-            for _ in 0..10 {
-                if seed_enabled() {
-                    clear_sync_token(&rt, &pool, &user_id, &device_id);
-                }
-                let request = build_initial_sync_request(P95_ROOM_COUNT);
-                let _ = service.sync(&user_id, &device_id, request).await;
+        for _ in 0..10 {
+            if seed_enabled() {
+                // `clear_sync_token` 内部自己 `rt.block_on`，不能在 async 块里调用。
+                clear_sync_token(&rt, &pool, &user_id, &device_id);
             }
-        });
+            let request = build_initial_sync_request(P95_ROOM_COUNT);
+            rt.block_on(async {
+                let _ = service.sync(&user_id, &device_id, request).await;
+            });
+        }
 
         let mut samples: Vec<f64> = Vec::with_capacity(LATENCY_SAMPLE_SIZE);
 

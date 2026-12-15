@@ -30,7 +30,7 @@
 | **P1-3** | P1 | 写归属守卫不校验 handler 行为，只看路由集合与 stream 归属 | **行为维度已补（`67ffd19bc`）**：sticky 补发 tick 的归属改为运行时门；**静态扫描已补**：`check_event_writer_routes.py`（52 条事件写路由 / 18 条约一条理由的例外）；**后台写路径已补（本轮）**：账号注销 parting drain 循环加同款运行时门（见 §2 R-10） |
 | **P1-4** | P1 | sticky catch-up 的**服务层零测试** | **已关闭（`67ffd19bc` + 本轮）**：`StickyCatchUpIo` 接缝 + 11 条用例（含跨 destination 轮转公平性） |
 | **P2-1** | P2 | 写转发链路没有两进程 e2e | **断言已加**（脚本 + compose 开关 + `stream_writers` 声明），静态校验通过；**端到端未跑通**（镜像迁移入口，与环境有关） |
-| **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **bench 已就位**：分档 [10,100,1000] + 6 项 `required_state`；基线数字需种子库（见 §4-C1） |
+| **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **基线已补（2026-12-15）**：1000 房冷缓存 `required_state` Some p95 390.10ms vs None 146.78ms（占比 62.4%），触发批量优化条件；**优化未做**（见 §3 P2-2、§4-C1） |
 | **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **分区已关闭（`4f720316f`）**：两表均 `HASH` 16 分区（`partition_children=16`）；**归档仍等量级**（见 §4-C2） |
 | **P3-1** | P3 | 行数棘轮只报不压：`--update` 会把**新文件**直接纳入基线 | **已关闭（`92504e69f`）**：缩小即自动下压、条目消失自动删；`--update` 默认拒绝从未登记的新文件（`--allow-new` 为显式例外） |
 | **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | 未解决（登记项）；原 `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，**当前无门禁、无权威计数** |
@@ -232,9 +232,33 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 **前置已就位（2026-10-30）**：`benches/performance_sliding_sync_benchmarks.rs` 的分档改为
 `[10, 100, 1000]`，且 initial-sync 请求带 6 项 `required_state`（`m.room.{name,topic,avatar,canonical_alias,join_rules}` + `m.room.member/$ME`）。
 此前 `required_state: None` 会让每房最贵的那次查询直接消失在测量里 —— 这也是"逐房 3 次"一直没被量化的原因。
-**仍未做**：基线**数字**。bench 只在 `BENCHMARK_DATABASE_URL` 可达时跑，本地默认库 `synapse_bench` 不存在
+**此前缺数原因（2026-10-30）**：bench 只在 `BENCHMARK_DATABASE_URL` 可达时跑，本地默认库 `synapse_bench` 不存在
 （CI 的 `benchmark.yml` 才 provision），而 bench 本身不造房间数据 ⇒ 空库跑出来的数字没有意义。
 取数方式：在 CI job 里带 artifact，或本地建迁移后的 `synapse_bench` 并灌 N 房 fixture。
+
+**基线测量（2026-12-15，已补）**：本地 PG16 容器 `synapse-test-db`（`127.0.0.1:55432`）中新建
+`synapse_bench`，用 `scripts/init_test_public_schema.sh` 应用全部迁移；`SLIDING_SYNC_BENCH_SEED=1`
+灌 N 房 fixture（每房 3 条 state + 12 条 message；上述 6 项 `required_state` 命中 2 条：
+`m.room.name` 与 `m.room.member/$ME`）。
+- **稳态（缓存预热，默认 bench）**：`[perf] sliding_sync_response` 测量阶段 20 个 criterion 样本的
+  p95 中位数 —— 10 房 **7.19ms**、100 房 **20.94ms**、1000 房 **147.74ms**
+  （criterion 自身 6.21 / 16.91 / 146.60ms）。按审计 §10.2，这测到的是缓存路径（probe 已把
+  `room_state:*` 预热），**不能当触发判据**。
+- **冷缓存对照（触发判据）**：1000 房，`SLIDING_SYNC_BENCH_SEED=1 SLIDING_SYNC_BENCH_COLD_CACHE=1`，
+  每轮计时前清空本次 1000 个 `room_state:*`（原始样本取自测量阶段）：
+  - `required_state=Some(6 键)`：p50 **330.55ms** / p95 **390.10ms**（n=80，min 315.03 / max 422.43）
+  - `required_state=None`（`SLIDING_SYNC_BENCH_REQUIRED_STATE=none`）：p50 **137.39ms** / p95 **146.78ms**
+    （n=210，min 123.74 / max 165.48）
+  - 差值：p50 **+193.14ms（58.4%）**，p95 **+243.32ms（62.4%）**
+- **`p95_p99` 组（100 房，seed，稳态）**：manual p95 中位 **24.10ms** / p99 中位 **25.14ms**
+  （criterion 23.69ms）。高于空库标定的 15ms 档位阈值 —— 符合"阈值是空库标定、真实数据需重跑再收紧"
+  的既有说明；门禁本身不带 seed，不受影响。
+- **判据结论**：按预注册触发条件（冷缓存下 `required_state` 占 `/sync` 总耗时 ≥25% 或 ≥50ms），
+  实测 **62.4% / +243ms ⇒ 触发批量优化**（`build_required_state_events` 按房列表批量取状态）。
+  本轮只执行测量与补基线，**查询收敛优化仍未实施**。
+- **bench 改动**：新增 `SLIDING_SYNC_BENCH_REQUIRED_STATE=none` 与 `SLIDING_SYNC_BENCH_COLD_CACHE=1`
+  （默认关闭，门禁行为不变）；冷缓存模式输出 `[bench-ablation]` 与逐样本 `[bench-ablation-sample]`；
+  修复 `p95_p99` 在 seed 下预热循环内嵌套 `rt.block_on` 的 panic（此前只跑无 seed 门禁未暴露）。
 
 ### P2-3 `events` / `room_memberships` 分区与归档
 
@@ -345,8 +369,9 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 
 **C1 sliding_sync 查询收敛（对应 P2-2）**：先建带 `required_state` 的分档 bench（10/100/1000 房），
 再考虑把 required_state 与 sticky 改成按房列表批量取。
-**状态**：bench 已改（`[10, 100, 1000]` + 6 项 `required_state`）；**基线数字仍缺**，
-需种子库（见 §3 P2-2 的取数方式）。**查询收敛未动** —— 没有基线就不改。
+**状态**：基线已补（2026-12-15，见 §3 P2-2）：1000 房冷缓存 `required_state`
+Some p95 390.10ms vs None 146.78ms（占 **62.4%**，+243ms）⇒ 触发批量优化条件成立；
+**查询收敛优化仍未动**（下一步：`build_required_state_events` 批量取状态）。
 **C2 `events` 分区 / 归档（对应 P2-3）**：先加"何时该分区"的判据（单表行数与表体积阈值 + 面板），
 到阈值再立项。
 **状态**：判据已落地（`events-partition-trigger` 两条告警 + 两个面板 + allowlist）；
