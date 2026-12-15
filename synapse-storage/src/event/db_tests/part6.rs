@@ -138,3 +138,47 @@ async fn test_current_state_prefers_the_resolved_state_record() {
         "a type-scoped read must not fall back to the losing branch"
     );
 }
+
+#[tokio::test]
+async fn test_delete_room_events_does_not_delete_other_room_across_partitions() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = EventStorage::new(&pool, test_server_name());
+    let target_room = format!("!evt_del_target_{}:example.com", uuid::Uuid::new_v4());
+    let other_room = format!("!evt_del_other_{}:example.com", uuid::Uuid::new_v4());
+    let user_id = "@deleter:example.com";
+
+    ensure_test_room(&pool, &target_room).await;
+    ensure_test_room(&pool, &other_room).await;
+    ensure_test_user(&pool, user_id).await;
+
+    // 两个房间各写入足够多的行，确保分布在多个 HASH(event_id) 分区且存在
+    // 跨分区相同 ctid；旧 ctid 谓词会连带删掉其他房间的行。
+    let mut other_ids = Vec::new();
+    for idx in 0..64 {
+        for (prefix, room_id, record) in [("t", &target_room, false), ("o", &other_room, true)] {
+            let event_id = format!("$del_{prefix}_{idx}_{}:example.com", uuid::Uuid::new_v4());
+            let params = CreateEventParams {
+                event_id: event_id.clone(),
+                room_id: room_id.clone(),
+                user_id: user_id.to_string(),
+                event_type: "m.room.message".to_string(),
+                content: serde_json::json!({"body": "partition regression"}),
+                state_key: None,
+                origin_server_ts: current_timestamp_millis(),
+                redacts: None,
+            };
+            storage.create_event(params, None).await.unwrap();
+            if record {
+                other_ids.push(event_id);
+            }
+        }
+    }
+
+    storage.delete_room_events(&target_room).await.expect("delete_room_events should succeed");
+    assert_eq!(storage.count_room_events(&target_room).await.unwrap(), 0, "target room must be fully deleted");
+    assert_eq!(
+        storage.count_room_events(&other_room).await.unwrap(),
+        other_ids.len() as i64,
+        "other room events must survive cross-partition deletion"
+    );
+}

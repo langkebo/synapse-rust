@@ -246,16 +246,20 @@ impl EventStorage {
     ///
     /// STO-30: 原先是一条 `DELETE ... WHERE room_id = $1`——单个大房间会把整表该房的
     /// 行一次性锁住，事务持续到删完，WAL 峰值与锁等待都无上限。改为**分批删除**
-    /// （每批 `DELETE_ROOM_EVENTS_BATCH` 行，走 ctid 子查询避免全表扫描排序），
-    /// 循环到该房间没有剩余行为止。语义不变（仍是"删完这个房间的事件"）。
+    /// （每批 `DELETE_ROOM_EVENTS_BATCH` 行），循环到该房间没有剩余行为止。
+    /// 语义不变（仍是"删完这个房间的事件"）。
+    ///
+    /// `events` 按 `HASH(event_id)` 分区，`ctid` 只在单个分区内唯一；按 `ctid`
+    /// 回查父表会误删其他分区中碰巧相同 `ctid` 的行。因此分批谓词按分区键
+    /// `event_id` 定位。
     pub async fn delete_room_events(&self, room_id: &str) -> Result<(), sqlx::Error> {
         loop {
             let deleted = sqlx::query!(
                 r"
                 DELETE FROM events
-                WHERE ctid = ANY(ARRAY(
-                    SELECT ctid FROM events WHERE room_id = $1 LIMIT $2
-                ))
+                WHERE event_id IN (
+                    SELECT event_id FROM events WHERE room_id = $1 LIMIT $2
+                )
                 ",
                 room_id,
                 DELETE_ROOM_EVENTS_BATCH,
