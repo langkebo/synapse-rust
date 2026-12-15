@@ -286,7 +286,7 @@ cargo test --locked --test integration --features "test-utils,privacy-ext,voice-
 | 步骤 | 内容 | 验证 |
 |---|---|---|
 | S1 ✅ | Schema：manifest 表 + 索引写入 baseline；补齐文档/基线断言影响 | `cargo test -p synapse-storage schema_health_check`、`tests/unit/migration_consistency_tests` |
-| S2 | Config：`ArchiveConfig` + 默认关闭 + 配置单测 | `cargo test -p synapse-common retention` |
+| S2 ✅ | Config：`ArchiveConfig` + 默认关闭 + 配置单测 | `cargo test -p synapse-common retention` |
 | S3 | Storage：`archive.rs` + `db_tests.rs`，`query_as!` 静态宏 | 生成 `.sqlx` 缓存；真库 storage 测试全绿 |
 | S4 | Service：`event_archive_service.rs` + `LocalDirSink` + `run_archive_cycle`（未接线） | 单测 + 服务级 fake/local sink 测试 |
 | S5 | 接线：`startup_tasks.rs` + 指标 + 日志；`enabled=false` 路径不变 | `api_room_retention_tests` + 既有 retention 单测全绿 |
