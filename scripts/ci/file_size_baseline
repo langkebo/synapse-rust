@@ -16,10 +16,7 @@
 1210 synapse-storage/src/membership/mod.rs
 1199 synapse-services/src/auth/power_levels.rs
 1188 synapse-services/src/application_service/transaction.rs
-1186 synapse-common/src/rate_limit_config.rs
 1180 synapse-storage/src/rendezvous.rs
-1179 synapse-storage/src/schema_health_check.rs
-1156 synapse-e2ee/src/backup/storage.rs
 1145 synapse-web/src/routes/admin/user.rs
 1142 synapse-storage/src/invite_blocklist.rs
 1128 synapse-storage/src/application_service/db_tests.rs
@@ -27,7 +24,6 @@
 1113 synapse-common/src/crypto.rs
 1111 synapse-services/src/worker/topology_validator.rs
 1102 synapse-services/src/server_notification_service.rs
-1096 synapse-services/src/retention_service.rs
 1096 synapse-storage/src/worker/models.rs
 1096 synapse-web/src/federation/edu.rs
 1071 synapse-storage/src/oidc_session_storage.rs
@@ -64,13 +60,13 @@
 964 synapse-web/src/routes/app_service.rs
 957 synapse-services/src/refresh_token_service.rs
 954 synapse-storage/src/privacy.rs
-941 synapse-storage/src/retention.rs
 934 synapse-web/src/routes/context.rs
 929 synapse-web/src/routes/account_compat.rs
 926 synapse-common/src/security.rs
 925 synapse-common/src/password_hash_pool.rs
 922 synapse-storage/src/room/db_tests.rs
 922 synapse-web/src/routes/room_summary.rs
+913 synapse-storage/src/retention.rs
 896 synapse-services/src/room/service.rs
 865 synapse-storage/src/worker/repository.rs
 863 synapse-services/src/room/membership/service.rs
@@ -115,6 +111,7 @@
 679 synapse-services/src/room/state_record.rs
 672 synapse-services/src/media/mod.rs
 667 synapse-common/src/config/server.rs
+658 synapse-services/src/retention_service.rs
 656 synapse-storage/src/feature_flags.rs
 652 synapse-services/src/user_service.rs
 638 synapse-services/src/application_service/mod.rs
