@@ -1,9 +1,10 @@
-# synapse-rust 综合审计（第八轮重审 · 2026-12-13）
+# synapse-rust 综合审计（第八轮重审 · 2026-12-13；2026-12-16 复审至 `a0bee8935`）
 
 > **本文档是当前唯一 living audit。** 上一版（2026-10-22 起，末次更新 2026-12-08）的正文已归档；
 > 本轮按**原方法论 8 维度 + 冗余专项**在移动的 HEAD 上重跑，**已处理项一律不再显示**（索引见附录 D）。
 >
 > **审查基线**：`6cab467bf`（`fix(ci): 修复两个 CI 阻断项`），2026-12-13。
+> **复审基线**：`a0bee8935`（`docs(contract): 补全 by-design 未实现端点的恒定响应与原因`），2026-12-16。
 > 口径：所有数字由脚本现算，不手抄；每条结论附可复现命令与文件行号。
 
 ---
@@ -43,6 +44,24 @@
   依赖分裂 31 → **13 组**（实质改进）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
+**2026-12-16 复审增量**（仍为 0 P0 / 0 P1、2 条 P3 明确不做，**无新增开放项**；以下为 12-15 晚至 12-16 的 5 笔提交）：
+
+- `85819257d`：同步文档状态，ARCH-04 后续项 F1–F5 与 MSC4195/MSC4536 实施状态对齐代码，已实现项从待办移除。
+- `b2236c548`：测试盲区补强 —— 两进程写转发冒烟接入 `backend-validation.yml`、归档 3 个自检脚本接入
+  `db-tests-manual.yml`；新增 `federation-interop.yml` 与 `load-test.yml`（每周 cron + `workflow_dispatch`）；
+  `check_gate_reachability.py` 把 6 个关键手工冒烟纳入存在性检查。
+- `735c7cc8c`：拆掉 3 个 >600 行生产文件（`rate_limit_config.rs` 1186→359、`backup/storage.rs` 1156→594、
+  `schema_health_check.rs` 1179→566），删除 3 条过期行数基线并收紧 2 处 retention 基线，重复率 5.05% → 5.04%。
+- `e8cbee7df`：P3-2 门禁重建 —— `check_silent_error_ratchet.py` 仅扫生产、按风险分档、带防作弊守卫；
+  首批 13 个文件把 DB 吞错改成 `?` + 上下文，基线只许下降（不设总数配额）。
+- `a0bee8935`：`ROUTE_CONTRACT.md` 的 15 条 by-design 端点新增「恒定响应」「依据 / 不实现原因」两列；
+  `extract_registered.py` 中语音端点的陈旧 `501 M_UNRECOGNIZED` 注释同步订正为 `404 M_UNRECOGNIZED`。
+
+> 复审复跑：`preflight.sh` RC=0、`check_doc_metrics.py` OK（块内 17 项 / 内联 89 处）、
+> `check_doc_line_refs.py` 漂移 48 = 基线 48、`check_gate_reachability.py` 80 个脚本可达（豁免 1 条）、
+> `check_route_contract.sh` EXIT=0。新增的 `federation-interop.yml` / `load-test.yml` 需外部环境，
+> 本次只核对脚本与接线，未触发远端运行（见附录 B）。
+
 > ⚠️ **本轮所有测试/门禁均在隔离 worktree（`git worktree add /tmp/... HEAD`）上跑**。
 > 主工作区当时有其它会话的未提交改动，直接在上面跑会得到假红/假绿。
 
@@ -60,7 +79,7 @@
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5700）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **7**（最大 `sync_inner` 409 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **13 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
-| `check_*` 门禁脚本 | **74 个，全部可达或已登记（豁免 0）** | 同上（`GATE_SCRIPTS`） |
+| `check_*` 门禁脚本 | **74 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 80 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
 | 生产静默吞错（P3-2） | 生产 **732** 站点 / **277** 个文件有命中 / **1016** 个文件参与统计；分档：DB **11** / `let _` **18** / `.ok()` **320** / `if let Ok` **115** / `unwrap_or_default()` **268**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
 | 鉴权覆盖 | **1005** 路由：**841** 带提取器 / **164** 登记；需凭证 **91.9%**，真正公开 **81（8.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
@@ -111,6 +130,12 @@ ls synapse-services/src/event_archive_service.rs synapse-services/src/event_arch
 - 拆分后 helper 与调用方同文件会顶破单文件行数棘轮，因此按语义迁到
   `room/lifecycle/create_sequence.rs` 与 `room/membership/federation_join.rs`
   （`create.rs` 1021 → 450、`federation.rs` 1292 → 766，两个新文件均 <600 行）；旧基线被单向**下调**，没有追认增长。
+
+- 2026-12-16 复审（`735c7cc8c`）继续拆了 3 个 >600 行生产模块，**只移动代码、行为不变**：
+  `rate_limit_config.rs` 1186 → 359（拆 `schema.rs` + 测试子模块）、`backup/storage.rs` 1156 → 594、
+  `schema_health_check.rs` 1179 → 566；`file_size_baseline` 删除 3 条过期条目，
+  `retention_service.rs` 1096 → 658、`retention.rs` 941 → 913 两条随棘轮自然收紧，重复率 5.05% → 5.04%。
+  现有 `>600` 行文件 133 个（`FILE_SIZE_OVER_600`，= 基线）；**未用 `--update` 追认任何增长**。
 
 ### 度量口径与复现（保留：上一版「605 行测试函数」正是口径错的产物）
 
@@ -189,6 +214,9 @@ PY
 
 - 能力台账 C1–C4 全绿（`check_capability_ledger.py`：14 行台账 / 1 条不注册声明，四方自洽）
 - 15 条 by-design 未实现端点与 15 个恒失败 handler 一一对应（`check_unsupported_endpoints.py`）
+- 15 条端点已在 `ROUTE_CONTRACT.md` 显性列出「恒定响应」与「依据 / 不实现原因」（`a0bee8935`，
+  生成器对 `_UNSUPPORTED_META` 与 `_UNSUPPORTED` 做集合双向断言）；3 条 vendor/内部候选
+  （`keys/distribution`、vendor event keys、`report score`）经评估全部保留（均有测试或 SDK 契约依赖）
 - 鉴权覆盖 91.9%，81 条公开端点逐条登记（`check_route_auth.py`）
 - MSC4195 六条路由全部在位（client `get_token`×2、`delegate_delayed_leave`×2、federation `get_token`×2）
 
@@ -242,10 +270,17 @@ PY
 
 **无开放项。**
 
-- `check_gate_reachability.py`：**74 个 `check_*` 全部可达或已登记，豁免 0**
+- `check_gate_reachability.py`：**74 个 `check_*` 全部可达或已登记，豁免 0**（另有 6 个关键手工冒烟脚本并入同一检查，共 80 个；唯一豁免项是 `scripts/ops/archive_restore_drill.sh`，需真实 manifest 与人工确认参数）
 - 分层无违规：`scripts/quality/check_route_layering.sh` → `PASS`
 - 依赖分裂 31 → **13 组**（`check_duplicate_deps_ratchet.py`）
 - 生产 `>2000` 行文件 **0 个**；`#[allow]` 无理由 **0 处**
+- 单文件 >600 行棘轮：`file_size_baseline` 现存 133 条（较上轮 136 → 133），**只许下降**；
+  `--update` 只能收紧、禁止追认增长
+- P3-2 静默吞错门禁：`check_silent_error_ratchet.py` 仅扫生产、按风险分档（当前 732 站点 / 277 文件；
+  DB 11 / `let _` 18 / `.ok()` 320 / `if let Ok` 115 / `unwrap_or_default()` 268），
+  并带 `.unwrap()` 0 / `.expect()` 46 / panic 宏 2 的防作弊守卫；已接入 `preflight.sh` 与 `ci.yml`。
+  首批 13 个文件把 DB 吞错改成 `?` + 上下文，基线只许下降、不设总数配额（防止为降计数而写 `unwrap()`）
+- 重复率 5.04%（`check_duplication_ratchet.py`，= 基线）
 
 ---
 
@@ -260,6 +295,18 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 关闭后 `cargo test --test unit --all-features no_unreferenced_pub_items_beyond_baseline` → **1 passed**，
 `ci.yml:793` 的 `--test unit` 车道随之恢复。关闭依据见附录 D。
 
+**测试盲区补强（2026-12-16，`b2236c548`）**：此前只在本地手工执行的冒烟与外部场景已接上车到/定期任务 ——
+
+- 两进程写转发冒烟（`worker_topology_smoke.sh` 的 `SMOKE_WRITE_FORWARDING=1` 路径）接入
+  `backend-validation.yml` 的 `worker-smoke` 与 `ci_backend_validation.sh`，不再只靠单进程路由测试；
+- 归档 3 个自检脚本（事件归档 / 容量门 / 恢复回灌）接入 `db-tests-manual.yml`；
+- 新增 `federation-interop.yml`（两实例联邦栈）与 `load-test.yml`（k6 live stack），均为每周日 cron + `workflow_dispatch`；
+- `check_gate_reachability.py` 的 `HAND_SMOKE` 清单把 6 个关键手工冒烟脚本纳入存在性/可达性检查
+  （唯一登记豁免 `archive_restore_drill.sh`，需真实 manifest 与人工确认参数）。
+
+> 本次复审**未实际触发**两个新 workflow（需 GitHub Actions 与外部环境），只核对脚本存在性、车道接线与门禁；
+> 见附录 B。
+
 > ⚠️ 这条同时解释了为什么上一版「全量 `--lib` 绿」的结论不可信：**只有真正跑
 > `--test unit`（而非 `--lib`）才会命中它**。验收时必须两个 target 都跑（§10.3）。
 
@@ -269,9 +316,11 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 **无开放项。**
 
-- 文档度量与真源一致：`check_doc_metrics.py` → OK（块内 17 项 / 内联 15 处）
-- 行引用漂移 53 ≤ 基线 56：`check_doc_line_refs.py` → OK
+- 文档度量与真源一致：`check_doc_metrics.py` → OK（块内 17 项 / 内联 89 处）
+- 行引用漂移 48 = 基线 48：`check_doc_line_refs.py` → OK
 - 能力台账 / 路由契约 / 迁移索引三者数字自洽
+- `ROUTE_CONTRACT.md` 的 15 条 by-design 端点已补「恒定响应 / 依据」两列（`a0bee8935`），
+  `extract_registered.py` 中语音端点的陈旧 `501 M_UNRECOGNIZED` 注释同步订正为 `404 M_UNRECOGNIZED`
 
 ---
 
@@ -328,7 +377,8 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 |---|---|
 | 合并三套语音/通话存储 | 表与语义都不同，合并是重写不是重构 |
 | 合并 `voice-extended` 与 `voip-tracking` | 职责不重叠（消息 vs 信令） |
-| 为 CODE-10 设总数下降配额 | 会诱导写 `unwrap()` 来"减少计数" |
+| 为 CODE-10 / P3-2 设总数下降配额 | 会诱导写 `unwrap()` 来"减少计数"；门禁按风险分档，棘轮只许下降 |
+| 用 `--update` 追认文件行数 / 静默吞错基线增长 | 追认增长会把债务藏在"= 基线"后面，违反只收紧原则 |
 | 整份重生成 `INDEXES.md` | 让"索引治理"退化成"索引清单" |
 | 拆分测试文件（2 个 >2000 行） | 收益远低于冲突成本 |
 | 拆掉全部 7 个 >300 行生产函数 | 其中 7 个是线性装配，拆开只是把参数表抄两遍（两个 >450 行的已单独拆完） |
@@ -356,10 +406,11 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 ---
 
-## 附录 A：本轮实测通过的门禁清单（节选 17 项；完整 74 个 `check_*` 由 `check_gate_reachability.py` 现算）
+## 附录 A：本轮实测通过的门禁清单（节选 18 项；完整 74 个 `check_*` 由 `check_gate_reachability.py` 现算）
 
 ```
-check_gate_reachability.py            74 个 check_* 全部可达，豁免 0
+check_gate_reachability.py            74 个 check_* 全部可达，豁免 0（另含 6 个手工冒烟，共 80 个；豁免 1 条 archive_restore_drill.sh）
+check_silent_error_ratchet.py         732 站点 / 277 文件；DB 11 / let _ 18 / .ok() 320 / if let Ok 115 / unwrap_or_default 268（= 基线）
 check_clippy_allow_ratchet.py         174 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
 check_file_size_ratchet.py            1425 文件 / 133 超 600 行（= 基线）
@@ -387,9 +438,12 @@ e2e_honesty_tests (7)                 OK
 ## 附录 B：本次审查未覆盖
 
 1. **真实负载下的性能**：本机无生产级数据，仍需依赖 bench seed 实测（PERF-11 已按 seed 冷缓存实测关闭）。
+   `load-test.yml`（k6 live stack，每周 cron + 手动触发）已创建并接线，本次只核对存在性，未实际触发远端运行。
 2. **联邦互通的端到端**：未对真实对端服务器跑联邦往返（需外部环境）。
+   `federation-interop.yml`（两实例 Docker 栈，每周 cron + 手动触发）与 `test_federation.sh` 已纳入可达性检查，
+   本次只核对存在性与接线，未实际跑通。
 3. **SDK 侧覆盖**：`check_sdk_route_coverage.py` 依赖仓库外的 `matrix-js-sdk` 源码，
-   本次该目录存在且跑通（986 路径全在 ledger），但未做 SDK 版本回归。
+   本次该目录存在且跑通（SDK 站点 106，ledger 路径 991），但未做 SDK 版本回归。
 4. **unsafe 审计**：本轮未做（上一版已覆盖，且无新增 unsafe 站点）。
 
 ---
