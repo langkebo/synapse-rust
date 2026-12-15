@@ -423,3 +423,103 @@ TEST_DATABASE_URL="$TEST_DATABASE_URL" \
 上运行，不触碰 `public`；覆盖正常回灌、幂等重跑、悬空引用预检与显式放行、sha256 校验失败、
 中途断连回滚与修复后重跑、同房间 advisory lock 并发互斥、禁用触发器后的 `event_search`
 重建与幂等、`--confirm-room` 不匹配及目标房间缺失中止。
+
+### 7.7 灰度上线前归档观测面板与巡检脚本（ARCH-04）
+
+> 对应 `docs/audit/ARCH04_EVENTS_ARCHIVE_FOLLOWUP_RECOMMENDATIONS_2026-12-15.md` §0 跨事项前置建议：
+> 开启 `retention.archive.enabled` 灰度前，用只读面板/巡检持续产出 F1–F5 的触发判据。
+>
+> 交付物：
+> - 巡检脚本 `scripts/ops/archive_observation.sh`（S3 对象列举复用 `scripts/ops/lib/archive_restore_common.sh` 的 SigV4 实现）
+> - 隔离 schema 真库自测 `scripts/ops/archive_observation_selftest.sh`
+> - Grafana 面板 `docker/deploy/grafana/dashboards/event-archive.json`（uid `event-archive`）
+
+**巡检命令（local 后端）**
+
+```bash
+bash scripts/ops/archive_observation.sh \
+  --backend local --local-dir ./data/event-archive \
+  --metrics-url http://127.0.0.1:9090/metrics \
+  --metrics-token-file /path/to/metrics-token \
+  --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse" \
+  --max-failed-manifests 0 --max-stale-manifests 0 \
+  --max-lag-seconds 7200 --max-object-drift-bytes 0
+```
+
+**巡检命令（S3 / MinIO 后端）**
+
+```bash
+export AWS_ACCESS_KEY_ID='...'
+export AWS_SECRET_ACCESS_KEY='...'
+bash scripts/ops/archive_observation.sh \
+  --backend s3 --s3-bucket synapse-event-archive --s3-prefix events/ \
+  --s3-region cn-north-1 --s3-endpoint http://127.0.0.1:9000 --s3-force-path-style \
+  --metrics-file /tmp/synapse-metrics.txt \
+  --database-url "postgresql://synapse:synapse@127.0.0.1:55432/synapse" \
+  --max-failed-manifests 0 --max-stale-manifests 0
+```
+
+- metrics 来源三选一：`--metrics-url`（可另配 `--metrics-token` 或 `--metrics-token-file`，二者互斥）、
+  `--metrics-file`、`--skip-metrics`；未提供或混用均 exit 2。
+- S3 凭据读取环境变量（`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`，可回退
+  `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` 或 `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`），
+  缺失即 exit 2；不把凭据写入配置或命令行参数。
+- 脚本只读：不修改数据库、归档对象或 schema（`schema` 取自连接串当前的 `current_schema()`）。
+
+**四类输出**
+
+输出为 `key=value` 行（stdout；失败时 stderr 追加 `FAIL: ...` 并 exit 1）：
+
+1. `events.*`：`schema=<current_schema>`、`events.relkind=p`（必须为分区父表）、
+   `events.partition.<name>.rows/heap_bytes/index_bytes/total_bytes`（逐分区 `count(*)` 精确计数）、
+   `events.partition_count`、`events.total_rows`、`events.heap_bytes` / `events.index_bytes` / `events.total_bytes`。
+2. `manifests.*`：`manifests.total`、`manifests.status.{exporting,exported,deleting,deleted,failed}`、
+   `manifests.active`（`exporting + deleting`）、`manifests.stale_active`（活跃且 `started_ts` 早于
+   `now - --stale-seconds`）、`manifests.object_bytes`（`exported/deleting/deleted` 的 `bytes` 之和）、
+   `manifests.last_started_ts`、`manifests.last_completed_ts`。
+3. `objects.*`：`objects.backend`（`local`/`s3`）、`objects.root`（local）或
+   `objects.bucket`/`objects.prefix`（s3）、`objects.count`、`objects.bytes`、
+   `objects.bytes_delta`（实际对象字节 − `manifests.object_bytes`）。
+   local 递归统计普通文件；s3 通过 SigV4 ListObjectsV2 分页累加 `Contents/Size`。
+4. `metrics.*` 与指标值：`metrics.status=ok|skipped`、`metrics.source=<url|path|none>`，以及
+   `archive.runs_total / exported_rows_total / exported_bytes_total / deleted_rows_total / failures_total /
+   pending_manifests / lag_seconds / last_run_ts / last_duration_ms / cycle_count / cycle_sum_ms` 与
+   `retention.cycles_total / cycles_failed_total / events_deleted_total / last_run_ts / last_failure_ts /
+   last_duration_ms / last_failed_tasks / last_events_deleted / cycle_count / cycle_sum_ms`。
+   必需 Prometheus 指标共 21 项（归档 11 项 + retention 10 项），缺任一即 exit 1。
+
+**阈值与退出码**
+
+| 参数 | 默认 | 判定 |
+|---|---|---|
+| `--stale-seconds` | `3600` | 活跃 manifest 停留超过该秒数记为 stale |
+| `--max-failed-manifests` | `0` | `checks.failed_manifests` 超过该值则 FAIL |
+| `--max-stale-manifests` | `0` | `checks.stale_manifests` 超过该值则 FAIL |
+| `--max-lag-seconds` | 不设置 | 设置后 `archive.lag_seconds` 超过该值则 FAIL；需 metrics 来源（不能与 `--skip-metrics` 同用） |
+| `--max-object-drift-bytes` | 不设置 | 设置后 `\|checks.object_bytes_delta\|` 超过该值则 FAIL |
+
+退出码：`0` 采集成功且 `checks.status=PASS`；`1` 采集失败或阈值检查 `FAIL`（面板仍完整输出到 stdout）；
+`2` 参数或环境错误（非法整数、互斥选项、目录/凭据缺失、未指定 metrics 来源等）。
+
+**真实库自测**
+
+```bash
+TEST_DATABASE_URL="$TEST_DATABASE_URL" \
+  bash scripts/ops/archive_observation_selftest.sh
+```
+
+在隔离 schema（`TARGET_SCHEMA=archive_obs_selftest_<pid>`，结束 `DROP SCHEMA ... CASCADE`）上运行，
+不触碰 `public`。夹具含 16 个 `events` 分区、3 条事件、6 条 manifest
+（`exporting=2` / `exported=1` / `deleting=1` / `deleted=1` / `failed=1`，`active=3`、`stale_active=2`、
+`object_bytes=600`）和 3 个本地归档文件（600 字节）；覆盖 metrics 文件与 URL + Bearer token、
+`--skip-metrics`、缺必需指标、lag/漂移/默认阈值失败路径、S3 ListObjectsV2 分页 mock 与参数校验，
+实测全部通过。
+
+**Grafana 面板**
+
+自动加载 `docker/deploy/grafana/dashboards/event-archive.json`（uid `event-archive`，标题「事件冷归档（ARCH-04）」）。
+面板只使用已注册的 Prometheus 指标（经 `scripts/ci/check_dashboard_metrics.py` 校验）：
+归档/retention 周期运行速率、行与字节速率、待处理 manifest、lag、距上次运行、上次耗时、
+`*_cycle_duration_ms` 的 P50/P95 与平均耗时、失败速率、删除事件速率、上次失败任务与删除量。
+DB 与存储的物理信息（分区行数/体积、manifest 状态分布、local/S3 对象体积与字节漂移）由
+`archive_observation.sh` 定期巡检输出，面板与巡检脚本共同覆盖四类判据。

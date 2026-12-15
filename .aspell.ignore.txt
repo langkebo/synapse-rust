@@ -567,6 +567,7 @@ lifecycleserviceconfig
 limitexceeded
 linter
 linux
+listobjectsv
 livekit
 ljf
 llm

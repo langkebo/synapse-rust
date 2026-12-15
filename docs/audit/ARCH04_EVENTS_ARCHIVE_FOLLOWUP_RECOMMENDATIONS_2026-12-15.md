@@ -21,6 +21,13 @@
 `events` 行数与分区体积、`event_archive_manifests` 各状态数量、归档对象目录/桶体积、
 retention 周期耗时与失败数，作为 F1–F5 的触发判据。
 
+> **实施状态（2026-12-15）**：该前置项已落地——巡检脚本 `scripts/ops/archive_observation.sh`、
+> 隔离库自测 `scripts/ops/archive_observation_selftest.sh`、Grafana 面板
+> `docker/deploy/grafana/dashboards/event-archive.json`，使用说明见
+> [`../runbook/DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7.7。
+> F1（S3/MinIO 后端）与 F2（真实库回灌工具）已分别提交完成，本文件保留为设计建议记录；
+> F3–F5 尚未实施。
+
 ---
 
 ## 1. F1：对象存储后端（S3 / MinIO）
@@ -93,11 +100,11 @@ retention:
 > **状态（2026-12-15）**：已实现。工具为 `scripts/ops/archive_restore_into_public.sh`
 > （公共 S3/sha256 逻辑抽到 `scripts/ops/lib/archive_restore_common.sh`），真实库自测为
 > `scripts/ops/archive_restore_into_public_selftest.sh`；操作步骤、恢复字段边界与失败注入记录见
-> [`DB_RESTORE_DRILL.md`](../../runbook/DB_RESTORE_DRILL.md) §7.5、§7.6。
+> [`DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7.5、§7.6。
 
 ### 2.1 现状与边界
 
-当前归档只保证恢复 `events` 行；[`DB_RESTORE_DRILL.md`](../../runbook/DB_RESTORE_DRILL.md) §7 的演练只导入临时 schema 的
+当前归档只保证恢复 `events` 行；[`DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7 的演练只导入临时 schema 的
 最小 `events` 表，没有触发器、外键与派生表。现状基线中依赖 `events` 的约束/派生结构至少包括：
 
 - 4 个入向外键：`state_groups`、`event_to_state_groups`、`state_group_state`、`event_search`；

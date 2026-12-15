@@ -169,6 +169,7 @@ impl EventArchiveService {
         if !archive.enabled {
             return Ok(summary);
         }
+        let cycle_started = std::time::Instant::now();
         let batch_limit = batch_limit(archive)?;
         let now_ts = current_timestamp_millis();
         let pending_limit = i64::try_from(archive.max_rooms_per_cycle.max(1))
@@ -240,7 +241,8 @@ impl EventArchiveService {
             let lag_ms = now_ts.saturating_sub(started).max(0);
             (lag_ms as f64) / 1000.0
         });
-        self.metrics.observe_cycle(&summary, pending_remaining, lag_seconds);
+        let duration_ms = cycle_started.elapsed().as_secs_f64() * 1000.0;
+        self.metrics.observe_cycle(&summary, pending_remaining, lag_seconds, duration_ms);
         Ok(summary)
     }
 

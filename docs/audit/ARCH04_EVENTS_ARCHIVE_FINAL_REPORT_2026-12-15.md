@@ -79,7 +79,7 @@ AND state_key IS NULL
 
 ### 3.4 指标与日志
 
-新增 7 个指标（`event_archive_service/metrics.rs`）：
+新增 10 个指标（`event_archive_service/metrics.rs`）：
 
 - `event_archive_runs_total`
 - `event_archive_exported_rows_total`
@@ -88,6 +88,11 @@ AND state_key IS NULL
 - `event_archive_failures_total`
 - `event_archive_pending_manifests`（gauge）
 - `event_archive_lag_seconds`（gauge）
+- `event_archive_last_run_ts`（gauge）
+- `event_archive_last_duration_ms`（gauge）
+- `event_archive_cycle_duration_ms`（直方图）
+
+灰度前观测面板与巡检脚本见 `docs/runbook/DB_RESTORE_DRILL.md` §7.7。
 
 一轮周期记录 `ArchiveCycleSummary`（处理房间数、导出行数/字节、删除行数、失败房间数），
 单房间失败隔离只记 `warn!` 与失败计数，不中断其余房间。
