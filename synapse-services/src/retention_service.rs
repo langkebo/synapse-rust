@@ -354,7 +354,7 @@ impl RetentionService {
 
         let max_lifetime =
             policy.max_lifetime.ok_or_else(|| ApiError::bad_request("No retention policy configured for this room"))?;
-        let cutoff_ts = current_timestamp_millis() - max_lifetime;
+        let cutoff_ts = crate::event_archive_service::retention_cutoff_ts(current_timestamp_millis(), max_lifetime);
         let started_ts = current_timestamp_millis();
 
         match self.storage.delete_local_messages_before(room_id, cutoff_ts).await {

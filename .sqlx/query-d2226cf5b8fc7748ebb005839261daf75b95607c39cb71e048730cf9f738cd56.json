@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE event_archive_manifests\n            SET object_key = $2\n            WHERE id = $1 AND status = 'exporting'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d2226cf5b8fc7748ebb005839261daf75b95607c39cb71e048730cf9f738cd56"
+}

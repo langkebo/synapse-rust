@@ -85,6 +85,8 @@ pub mod e2ee_audit;
 pub mod email_verification_service;
 /// Event services domain group — re-exports event service types under `event::`.
 pub mod event;
+/// ARCH-04 expired-event cold archive service.
+pub mod event_archive_service;
 /// The `event_broadcaster_trait` module.
 pub mod event_broadcaster_trait;
 /// The `event_notifier` module.

@@ -129,6 +129,29 @@ impl EventArchiveStorage {
         Ok(row)
     }
 
+    /// Sets the final object key for an `exporting` manifest.
+    ///
+    /// The key format `{room_id}/{cutoff_ts}-{manifest_id}.ndjson.zst` embeds
+    /// the generated manifest id, so the service first inserts a placeholder
+    /// and immediately stores the final key before writing any object.
+    pub async fn set_object_key(&self, id: i64, object_key: &str) -> Result<(), sqlx::Error> {
+        let result = sqlx::query!(
+            r#"
+            UPDATE event_archive_manifests
+            SET object_key = $2
+            WHERE id = $1 AND status = 'exporting'
+            "#,
+            id,
+            object_key,
+        )
+        .execute(&*self.pool)
+        .await?;
+        if result.rows_affected() != 1 {
+            return Err(transition_error("set_object_key", id));
+        }
+        Ok(())
+    }
+
     /// Lists non-terminal manifests in FIFO order for resume.
     pub async fn pending_manifests(&self, limit: i64) -> Result<Vec<ArchiveManifest>, sqlx::Error> {
         let rows = sqlx::query_as!(
