@@ -31,6 +31,9 @@ pub use sink::{ArchiveSink, ArchiveSinkReceipt, LocalDirSink};
 #[cfg(test)]
 mod db_tests;
 
+#[cfg(all(test, not(feature = "beacons")))]
+mod retention_interop_tests;
+
 /// On-disk archive object format stored in `event_archive_manifests.format`.
 pub const ARCHIVE_FORMAT: &str = "ndjson.zst";
 

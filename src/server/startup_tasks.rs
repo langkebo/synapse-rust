@@ -129,6 +129,7 @@ impl SynapseServer {
             background_tasks_interval
         };
         let megolm_service = self.app_state.services.e2ee.megolm_service.clone();
+        let event_archive_service = self.app_state.services.admin.modules.event_archive_service.clone();
         let mut shutdown_rx0 = self
             .app_state
             .shutdown_signal
@@ -142,6 +143,24 @@ impl SynapseServer {
             loop {
                 tokio::select! {
                     _ = interval_timer.tick() => {
+                        if retention_config.archive.enabled {
+                            match event_archive_service.run_archive_cycle(&retention_config).await {
+                                Ok(summary) => {
+                                    if summary.processed_rooms > 0 || summary.failed_rooms > 0 {
+                                        ::tracing::info!(
+                                            dry_run = summary.dry_run,
+                                            processed_rooms = summary.processed_rooms,
+                                            exported_rows = summary.exported_rows,
+                                            exported_bytes = summary.exported_bytes,
+                                            deleted_rows = summary.deleted_rows,
+                                            failed_rooms = summary.failed_rooms,
+                                            "Event archive cycle finished"
+                                        );
+                                    }
+                                }
+                                Err(error) => ::tracing::warn!(%error, "Event archive cycle failed"),
+                            }
+                        }
                         if retention_config.lifecycle_cleanup_enabled {
                             #[cfg(feature = "beacons")]
                             {
@@ -195,6 +214,7 @@ impl SynapseServer {
         let room_service = self.app_state.services.rooms.room_service.clone();
         let event_broadcaster = self.app_state.services.core.event_broadcaster.clone();
         let remote_media_lifetime = self.app_state.services.core.config.server.remote_media_lifetime;
+        let archive_enabled = self.app_state.services.core.config.retention.archive.enabled;
         let local_media_lifetime = self.app_state.services.core.config.server.local_media_lifetime;
         let configured_bg_interval = self.app_state.services.core.config.server.background_tasks_interval;
         let bg_tick_secs =
@@ -224,8 +244,10 @@ impl SynapseServer {
                         if let Err(e) = bg_service.cleanup_expired_locks().await {
                             ::tracing::warn!("Background lock cleanup failed: {}", e);
                         }
-                        if let Err(e) = retention_service.run_scheduled_cleanups().await {
-                            ::tracing::warn!("Retention cleanup failed: {}", e);
+                        if !archive_enabled {
+                            if let Err(e) = retention_service.run_scheduled_cleanups().await {
+                                ::tracing::warn!("Retention cleanup failed: {}", e);
+                            }
                         }
                         room_service.run_sticky_catch_up_tick().await;
                         media_cleanup_counter += 1;

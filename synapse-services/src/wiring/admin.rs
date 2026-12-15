@@ -128,6 +128,14 @@ impl AdminServices {
             metrics,
             audit_storage.clone(),
         ));
+        let event_archive_sink =
+            Arc::new(crate::event_archive_service::sink::LocalDirSink::new(&config.retention.archive.local_dir));
+        let event_archive_service = Arc::new(crate::event_archive_service::EventArchiveService::new(
+            Arc::new(synapse_storage::archive::EventArchiveStorage::new(pool)),
+            retention_storage.clone(),
+            event_archive_sink,
+            metrics,
+        ));
 
         let refresh_token_storage: Arc<dyn synapse_storage::refresh_token::RefreshTokenStoreApi> =
             Arc::new(synapse_storage::refresh_token::RefreshTokenStorage::new(pool));
@@ -417,6 +425,7 @@ impl AdminServices {
                 module_service,
                 account_validity_service,
                 retention_service,
+                event_archive_service,
                 push_notification_service,
                 app_service_manager,
                 app_service_scheduler,

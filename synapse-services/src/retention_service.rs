@@ -488,16 +488,7 @@ impl RetentionService {
         let started = Instant::now();
         let mut summary = DataLifecycleCleanupSummary { started_ts, ..Default::default() };
 
-        match self.run_scheduled_cleanups_detailed().await {
-            Ok(outcome) => {
-                summary.expired_events_deleted = outcome.events_deleted as u64;
-                summary.failed_tasks += outcome.rooms_failed as u64;
-            }
-            Err(error) => {
-                summary.failed_tasks += 1;
-                warn!(error = %error, started_ts, failed_tasks = summary.failed_tasks, "Failed to run scheduled retention cleanups");
-            }
-        }
+        self.cleanup_expired_events(&mut summary, config.archive.enabled).await;
 
         match beacon_service.cleanup_expired_beacons().await {
             Ok(count) => {
@@ -520,6 +511,17 @@ impl RetentionService {
         let started = Instant::now();
         let mut summary = DataLifecycleCleanupSummary { started_ts, ..Default::default() };
 
+        self.cleanup_expired_events(&mut summary, config.archive.enabled).await;
+
+        self.finish_lifecycle_cycle(&mut summary, config, started_ts, started).await
+    }
+
+    async fn cleanup_expired_events(&self, summary: &mut DataLifecycleCleanupSummary, archive_enabled: bool) {
+        if archive_enabled {
+            // ARCH-04: cold archive service owns export → verify → delete when enabled.
+            return;
+        }
+        let started_ts = summary.started_ts;
         match self.run_scheduled_cleanups_detailed().await {
             Ok(outcome) => {
                 summary.expired_events_deleted = outcome.events_deleted as u64;
@@ -530,8 +532,6 @@ impl RetentionService {
                 warn!(error = %error, started_ts, failed_tasks = summary.failed_tasks, "Failed to run scheduled retention cleanups");
             }
         }
-
-        self.finish_lifecycle_cycle(&mut summary, config, started_ts, started).await
     }
 
     async fn finish_lifecycle_cycle(

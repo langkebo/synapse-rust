@@ -80,6 +80,8 @@ pub struct AdminModuleServices {
     pub account_validity_service: Arc<crate::module_service::AccountValidityService>,
     /// The `retention_service` field.
     pub retention_service: Arc<crate::retention_service::RetentionService>,
+    /// ARCH-04 expired-event cold archive service.
+    pub event_archive_service: Arc<crate::event_archive_service::EventArchiveService>,
     /// The `push_notification_service` field.
     pub push_notification_service: Arc<crate::push_notification_service::PushNotificationService>,
     /// The `app_service_manager` field.

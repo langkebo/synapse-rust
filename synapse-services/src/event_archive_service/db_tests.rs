@@ -37,7 +37,7 @@ fn cycle_config(archive: ArchiveConfig) -> RetentionConfig {
     RetentionConfig { archive, ..RetentionConfig::default() }
 }
 
-async fn test_pool() -> Arc<PgPool> {
+pub(super) async fn test_pool() -> Arc<PgPool> {
     crate::test_utils::prepare_isolated_test_pool().await.expect("prepare isolated test pool")
 }
 fn build_service(pool: &Arc<PgPool>, sink: Arc<dyn ArchiveSink>) -> EventArchiveService {
@@ -50,7 +50,7 @@ fn build_service(pool: &Arc<PgPool>, sink: Arc<dyn ArchiveSink>) -> EventArchive
     )
 }
 
-async fn ensure_room(pool: &PgPool, room_id: &str, max_lifetime: i64) {
+pub(super) async fn ensure_room(pool: &PgPool, room_id: &str, max_lifetime: i64) {
     sqlx::query("INSERT INTO rooms (room_id, creator, created_ts) VALUES ($1, $2, $3)")
         .bind(room_id)
         .bind("test_creator")
@@ -72,7 +72,7 @@ async fn ensure_room(pool: &PgPool, room_id: &str, max_lifetime: i64) {
     .expect("insert room retention policy");
 }
 
-async fn insert_event(pool: &PgPool, event_id: &str, room_id: &str, ts: i64) {
+pub(super) async fn insert_event(pool: &PgPool, event_id: &str, room_id: &str, ts: i64) {
     sqlx::query(
         r#"INSERT INTO events (event_id, room_id, sender, event_type, content, origin_server_ts)
            VALUES ($1, $2, '@sender:test.com', 'm.room.message', '{"body":"old"}'::jsonb, $3)"#,
@@ -92,7 +92,7 @@ async fn event_count(pool: &PgPool, room_id: &str) -> i64 {
         .await
         .expect("count events")
 }
-async fn event_ids(pool: &PgPool, room_id: &str) -> Vec<String> {
+pub(super) async fn event_ids(pool: &PgPool, room_id: &str) -> Vec<String> {
     sqlx::query_scalar("SELECT event_id FROM events WHERE room_id = $1 ORDER BY event_id")
         .bind(room_id)
         .fetch_all(pool)
@@ -100,7 +100,7 @@ async fn event_ids(pool: &PgPool, room_id: &str) -> Vec<String> {
         .expect("list event ids")
 }
 
-async fn manifests_for_room(pool: &PgPool, room_id: &str) -> Vec<ArchiveManifest> {
+pub(super) async fn manifests_for_room(pool: &PgPool, room_id: &str) -> Vec<ArchiveManifest> {
     sqlx::query_as::<_, ArchiveManifest>(
         r#"SELECT id, room_id, cutoff_ts, object_key, format, row_count, bytes, checksum,
                   status, started_ts, completed_ts, error_message
