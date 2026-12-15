@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(982);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(986);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -3933,6 +3933,23 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     {
         let e =
             RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/appservices/{as_id}/users", "app_service");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/archive/manifests", "admin::archive")
+            .with_query_params(&["from", "limit", "room_id", "status"]);
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/archive/manifests/{id}", "admin::archive");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/archive/run", "admin::archive");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/archive/status", "admin::archive");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {

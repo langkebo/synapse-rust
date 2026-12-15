@@ -1825,6 +1825,9 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/admin/v1/appservices/{as_id}/events"): {
         "query_params": "from,limit"
     },
+    ("GET", "/_synapse/admin/v1/archive/manifests"): {
+        "query_params": "from,limit,room_id,status"
+    },
     ("GET", "/_synapse/admin/v1/audit/events"): {
         "query_params": "action,actor_id,from,limit,resource_id,resource_type,result"
     },

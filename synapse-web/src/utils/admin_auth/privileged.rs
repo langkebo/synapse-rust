@@ -81,6 +81,8 @@ const RULES: &[Rule] = &[
     Rule { write_only: false, matcher: RouteMatch::DeviceBatchDelete },
     Rule { write_only: false, matcher: RouteMatch::Contains("/purge") },
     Rule { write_only: false, matcher: RouteMatch::Contains("/retention") },
+    // ARCH-04 归档手动触发：与 retention 同属高危删除面，仅 super_admin。
+    Rule { write_only: true, matcher: RouteMatch::Exact("/_synapse/admin/v1/archive/run") },
     Rule { write_only: false, matcher: RouteMatch::Exact("/_synapse/admin/info") },
     Rule { write_only: false, matcher: RouteMatch::Contains("/send_server_notice") },
     Rule { write_only: true, matcher: RouteMatch::Contains("/registration_tokens") },

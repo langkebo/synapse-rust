@@ -38,6 +38,23 @@ pub struct ArchiveManifest {
     pub error_message: Option<String>,
 }
 
+/// Aggregate counts of `event_archive_manifests` grouped by lifecycle status.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ArchiveManifestSummary {
+    /// Manifests still exporting their object.
+    pub exporting: i64,
+    /// Exported and waiting for verified deletion.
+    pub exported: i64,
+    /// Currently deleting archived rows.
+    pub deleting: i64,
+    /// Fully archived and deleted.
+    pub deleted: i64,
+    /// Failed attempts that need operator attention.
+    pub failed: i64,
+    /// Oldest `started_ts` among non-terminal manifests (`NULL` when idle).
+    pub oldest_active_started_ts: Option<i64>,
+}
+
 /// One event row selected for archiving.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ArchiveEventRow {
@@ -296,6 +313,87 @@ impl EventArchiveStorage {
     /// marks self-destruct schedule rows as vanished.
     pub async fn delete_archived_events_before(&self, room_id: &str, cutoff_ts: i64) -> Result<i64, sqlx::Error> {
         crate::event::delete_local_messages_before_with_pool(self.pool.as_ref(), room_id, cutoff_ts).await
+    }
+
+    /// Returns manifest counts grouped by lifecycle status.
+    pub async fn manifest_summary(&self) -> Result<ArchiveManifestSummary, sqlx::Error> {
+        sqlx::query_as!(
+            ArchiveManifestSummary,
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE status = 'exporting') AS "exporting!",
+                COUNT(*) FILTER (WHERE status = 'exported') AS "exported!",
+                COUNT(*) FILTER (WHERE status = 'deleting') AS "deleting!",
+                COUNT(*) FILTER (WHERE status = 'deleted') AS "deleted!",
+                COUNT(*) FILTER (WHERE status = 'failed') AS "failed!",
+                MIN(started_ts) FILTER (WHERE status IN ('exporting', 'exported', 'deleting'))
+                    AS "oldest_active_started_ts"
+            FROM event_archive_manifests
+            "#,
+        )
+        .fetch_one(&*self.pool)
+        .await
+    }
+
+    /// Fetches one manifest by primary key.
+    pub async fn manifest_by_id(&self, id: i64) -> Result<Option<ArchiveManifest>, sqlx::Error> {
+        sqlx::query_as!(
+            ArchiveManifest,
+            r#"
+            SELECT id, room_id, cutoff_ts, object_key, format, row_count, bytes, checksum,
+                   status, started_ts, completed_ts, error_message
+            FROM event_archive_manifests
+            WHERE id = $1
+            "#,
+            id,
+        )
+        .fetch_optional(&*self.pool)
+        .await
+    }
+
+    /// Lists manifests in descending id order with an optional keyset cursor.
+    pub async fn list_manifests(
+        &self,
+        room_id: Option<&str>,
+        status: Option<&str>,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<ArchiveManifest>, sqlx::Error> {
+        sqlx::query_as!(
+            ArchiveManifest,
+            r#"
+            SELECT id, room_id, cutoff_ts, object_key, format, row_count, bytes, checksum,
+                   status, started_ts, completed_ts, error_message
+            FROM event_archive_manifests
+            WHERE ($1::TEXT IS NULL OR room_id = $1)
+              AND ($2::TEXT IS NULL OR status = $2)
+              AND ($3::BIGINT IS NULL OR id < $3)
+            ORDER BY id DESC
+            LIMIT $4
+            "#,
+            room_id,
+            status,
+            before_id,
+            limit,
+        )
+        .fetch_all(&*self.pool)
+        .await
+    }
+
+    /// Counts manifests matching the optional room/status filters (cursor ignored).
+    pub async fn count_manifests(&self, room_id: Option<&str>, status: Option<&str>) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM event_archive_manifests
+            WHERE ($1::TEXT IS NULL OR room_id = $1)
+              AND ($2::TEXT IS NULL OR status = $2)
+            "#,
+            room_id,
+            status,
+        )
+        .fetch_one(&*self.pool)
+        .await
     }
 }
 

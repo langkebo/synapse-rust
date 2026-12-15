@@ -192,6 +192,7 @@ GET	/_matrix/vendor/v1/voice/user/{user_id}	reject	already-deny	VoiceListQuery
 GET	/_synapse/admin/v1/appservices/query/alias	ignore	shared-struct	QueryAlias	QueryAlias shared with /_matrix/client/v3/appservice/user
 GET	/_synapse/admin/v1/appservices/query/user	ignore	shared-struct	QueryUser	QueryUser shared with /_matrix/client/v3/appservice/user
 GET	/_synapse/admin/v1/appservices/{as_id}/events	ignore	upstream-admin-parity	QueryLimit
+GET	/_synapse/admin/v1/archive/manifests	reject	already-deny	ListArchiveManifestsQuery
 GET	/_synapse/admin/v1/audit/events	reject	already-deny	AuditEventQueryParams
 GET	/_synapse/admin/v1/background_updates	reject	already-deny	QueryParams
 GET	/_synapse/admin/v1/background_updates/stats	reject	already-deny	QueryParams

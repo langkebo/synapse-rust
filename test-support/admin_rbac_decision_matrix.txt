@@ -26,6 +26,10 @@ super_admin	POST	/_synapse/admin/v1/appservices/{as_id}/state	allow
 super_admin	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	allow
 super_admin	GET	/_synapse/admin/v1/appservices/{as_id}/users	allow
 super_admin	POST	/_synapse/admin/v1/appservices/{as_id}/users	allow
+super_admin	GET	/_synapse/admin/v1/archive/manifests	allow
+super_admin	GET	/_synapse/admin/v1/archive/manifests/{id}	allow
+super_admin	POST	/_synapse/admin/v1/archive/run	allow
+super_admin	GET	/_synapse/admin/v1/archive/status	allow
 super_admin	GET	/_synapse/admin/v1/audit/events	allow
 super_admin	POST	/_synapse/admin/v1/audit/events	allow
 super_admin	GET	/_synapse/admin/v1/audit/events/{event_id}	allow
@@ -331,6 +335,10 @@ admin	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 admin	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	allow
 admin	GET	/_synapse/admin/v1/appservices/{as_id}/users	allow
 admin	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+admin	GET	/_synapse/admin/v1/archive/manifests	allow
+admin	GET	/_synapse/admin/v1/archive/manifests/{id}	allow
+admin	POST	/_synapse/admin/v1/archive/run	deny
+admin	GET	/_synapse/admin/v1/archive/status	allow
 admin	GET	/_synapse/admin/v1/audit/events	allow
 admin	POST	/_synapse/admin/v1/audit/events	deny
 admin	GET	/_synapse/admin/v1/audit/events/{event_id}	allow
@@ -636,6 +644,10 @@ auditor	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 auditor	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	deny
 auditor	GET	/_synapse/admin/v1/appservices/{as_id}/users	deny
 auditor	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+auditor	GET	/_synapse/admin/v1/archive/manifests	deny
+auditor	GET	/_synapse/admin/v1/archive/manifests/{id}	deny
+auditor	POST	/_synapse/admin/v1/archive/run	deny
+auditor	GET	/_synapse/admin/v1/archive/status	deny
 auditor	GET	/_synapse/admin/v1/audit/events	allow
 auditor	POST	/_synapse/admin/v1/audit/events	deny
 auditor	GET	/_synapse/admin/v1/audit/events/{event_id}	allow
@@ -941,6 +953,10 @@ security_admin	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 security_admin	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	deny
 security_admin	GET	/_synapse/admin/v1/appservices/{as_id}/users	deny
 security_admin	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+security_admin	GET	/_synapse/admin/v1/archive/manifests	deny
+security_admin	GET	/_synapse/admin/v1/archive/manifests/{id}	deny
+security_admin	POST	/_synapse/admin/v1/archive/run	deny
+security_admin	GET	/_synapse/admin/v1/archive/status	deny
 security_admin	GET	/_synapse/admin/v1/audit/events	allow
 security_admin	POST	/_synapse/admin/v1/audit/events	allow
 security_admin	GET	/_synapse/admin/v1/audit/events/{event_id}	allow
@@ -1246,6 +1262,10 @@ user_admin	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 user_admin	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	deny
 user_admin	GET	/_synapse/admin/v1/appservices/{as_id}/users	deny
 user_admin	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+user_admin	GET	/_synapse/admin/v1/archive/manifests	deny
+user_admin	GET	/_synapse/admin/v1/archive/manifests/{id}	deny
+user_admin	POST	/_synapse/admin/v1/archive/run	deny
+user_admin	GET	/_synapse/admin/v1/archive/status	deny
 user_admin	GET	/_synapse/admin/v1/audit/events	deny
 user_admin	POST	/_synapse/admin/v1/audit/events	deny
 user_admin	GET	/_synapse/admin/v1/audit/events/{event_id}	deny
@@ -1551,6 +1571,10 @@ media_admin	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 media_admin	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	deny
 media_admin	GET	/_synapse/admin/v1/appservices/{as_id}/users	deny
 media_admin	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+media_admin	GET	/_synapse/admin/v1/archive/manifests	deny
+media_admin	GET	/_synapse/admin/v1/archive/manifests/{id}	deny
+media_admin	POST	/_synapse/admin/v1/archive/run	deny
+media_admin	GET	/_synapse/admin/v1/archive/status	deny
 media_admin	GET	/_synapse/admin/v1/audit/events	deny
 media_admin	POST	/_synapse/admin/v1/audit/events	deny
 media_admin	GET	/_synapse/admin/v1/audit/events/{event_id}	deny
@@ -1856,6 +1880,10 @@ none	POST	/_synapse/admin/v1/appservices/{as_id}/state	deny
 none	GET	/_synapse/admin/v1/appservices/{as_id}/state/{state_key}	deny
 none	GET	/_synapse/admin/v1/appservices/{as_id}/users	deny
 none	POST	/_synapse/admin/v1/appservices/{as_id}/users	deny
+none	GET	/_synapse/admin/v1/archive/manifests	deny
+none	GET	/_synapse/admin/v1/archive/manifests/{id}	deny
+none	POST	/_synapse/admin/v1/archive/run	deny
+none	GET	/_synapse/admin/v1/archive/status	deny
 none	GET	/_synapse/admin/v1/audit/events	deny
 none	POST	/_synapse/admin/v1/audit/events	deny
 none	GET	/_synapse/admin/v1/audit/events/{event_id}	deny

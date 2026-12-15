@@ -8,7 +8,7 @@
     "worker_enabled": true,
     "saml_enabled": true
   },
-  "entry_count": 987,
+  "entry_count": 991,
   "entries": [
     {
       "method": "GET",
@@ -6360,6 +6360,41 @@
       "path_params": [
         "as_id"
       ],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/manifests",
+      "registered_by": "admin::archive",
+      "path_params": [],
+      "query_params": [
+        "from",
+        "limit",
+        "room_id",
+        "status"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/manifests/{id}",
+      "registered_by": "admin::archive",
+      "path_params": [
+        "id"
+      ],
+      "query_params": []
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/archive/run",
+      "registered_by": "admin::archive",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/status",
+      "registered_by": "admin::archive",
+      "path_params": [],
       "query_params": []
     },
     {

@@ -2197,7 +2197,10 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1473
+SQLX_CACHE_ENTRIES=1477
+<!-- 2026-12-15（ARCH-04 F3 归档管理端点）: SQLX_CACHE_ENTRIES 1473 → 1477（净 +4 = 增 4）。
+     新增 `synapse-storage/src/archive.rs` 的 4 条静态查询：manifest 状态聚合、
+     按 id 读取与列表/计数（列表与计数各按可选过滤分支覆盖）。 -->
 <!-- 2026-12-15（ARCH-04 S4 归档服务）: SQLX_CACHE_ENTRIES 1472 → 1473（净 +1 = 增 1）。
      新增 `synapse-storage/src/archive.rs::set_object_key` 的静态查询：在 manifest 仍为
      `exporting` 时写入包含 manifest id 的最终 `object_key`（占位 key 插入后立即替换）。 -->

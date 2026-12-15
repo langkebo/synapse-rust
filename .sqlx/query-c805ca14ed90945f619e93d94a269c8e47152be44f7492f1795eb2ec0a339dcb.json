@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COUNT(*) AS \"count!\"\n            FROM event_archive_manifests\n            WHERE ($1::TEXT IS NULL OR room_id = $1)\n              AND ($2::TEXT IS NULL OR status = $2)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c805ca14ed90945f619e93d94a269c8e47152be44f7492f1795eb2ec0a339dcb"
+}

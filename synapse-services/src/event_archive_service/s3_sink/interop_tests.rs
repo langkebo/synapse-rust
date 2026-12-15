@@ -50,6 +50,7 @@ fn archive_config(s3: &S3ArchiveConfig) -> RetentionConfig {
         archive: ArchiveConfig {
             enabled: true,
             dry_run: false,
+            http_trigger_enabled: false,
             batch_size: 10,
             local_dir: "unused-by-s3-sink".to_string(),
             max_rooms_per_cycle: 10,

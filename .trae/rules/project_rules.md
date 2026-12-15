@@ -110,7 +110,7 @@ synapse-rust/                          # workspace 根（thin binary + 组装层
 ├── synapse-alert-handler/             # Alertmanager webhook 接收器（publish = false）
 ├── tests/                             # 测试文件
 │   ├── unit/                          # 单元测试（约 139 个文件）
-│   ├── integration/                   # 集成测试（约 185 个文件）
+│   ├── integration/                   # 集成测试（约 186 个文件）
 │   ├── e2e/                           # E2E 测试（3 个文件）
 │   ├── performance/                   # 性能测试（5 个文件）
 │   └── common/                        # 共享测试夹具（http_mock、snapshots 等）

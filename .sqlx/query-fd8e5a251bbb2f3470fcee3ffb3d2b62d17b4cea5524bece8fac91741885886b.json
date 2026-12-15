@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                COUNT(*) FILTER (WHERE status = 'exporting') AS \"exporting!\",\n                COUNT(*) FILTER (WHERE status = 'exported') AS \"exported!\",\n                COUNT(*) FILTER (WHERE status = 'deleting') AS \"deleting!\",\n                COUNT(*) FILTER (WHERE status = 'deleted') AS \"deleted!\",\n                COUNT(*) FILTER (WHERE status = 'failed') AS \"failed!\",\n                MIN(started_ts) FILTER (WHERE status IN ('exporting', 'exported', 'deleting'))\n                    AS \"oldest_active_started_ts\"\n            FROM event_archive_manifests\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exporting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "exported!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "deleting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "deleted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "oldest_active_started_ts",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fd8e5a251bbb2f3470fcee3ffb3d2b62d17b4cea5524bece8fac91741885886b"
+}

@@ -249,6 +249,7 @@ GET /_matrix/vendor/v1/rooms/{room_id}/burn/pending	query_params=from,limit
 GET /_synapse/admin/v1/appservices/query/alias	query_params=alias
 GET /_synapse/admin/v1/appservices/query/user	query_params=user_id
 GET /_synapse/admin/v1/appservices/{as_id}/events	query_params=from,limit
+GET /_synapse/admin/v1/archive/manifests	query_params=from,limit,room_id,status
 GET /_synapse/admin/v1/audit/events	query_params=action,actor_id,from,limit,resource_id,resource_type,result
 GET /_synapse/admin/v1/background_updates	query_params=from,limit
 GET /_synapse/admin/v1/background_updates/stats	query_params=from,limit

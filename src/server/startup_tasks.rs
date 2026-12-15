@@ -158,6 +158,9 @@ impl SynapseServer {
                                         );
                                     }
                                 }
+                                Err(synapse_services::event_archive_service::ArchiveError::Busy) => {
+                                    ::tracing::debug!("Event archive cycle skipped: previous cycle still running");
+                                }
                                 Err(error) => ::tracing::warn!(%error, "Event archive cycle failed"),
                             }
                         }

@@ -25,8 +25,8 @@ retention 周期耗时与失败数，作为 F1–F5 的触发判据。
 > 隔离库自测 `scripts/ops/archive_observation_selftest.sh`、Grafana 面板
 > `docker/deploy/grafana/dashboards/event-archive.json`，使用说明见
 > [`../runbook/DB_RESTORE_DRILL.md`](../runbook/DB_RESTORE_DRILL.md) §7.7。
-> F1（S3/MinIO 后端）与 F2（真实库回灌工具）已分别提交完成，本文件保留为设计建议记录；
-> F3–F5 尚未实施。
+> F1（S3/MinIO 后端）、F2（真实库回灌工具）与 F3（归档管理 HTTP 端点）已分别提交完成，
+> 本文件保留为设计建议记录；F4–F5 尚未实施。
 
 ---
 
@@ -161,6 +161,12 @@ WHERE tgrelid = 'events'::regclass AND NOT tgisinternal;
 ---
 
 ## 3. F3：归档管理 HTTP 端点
+
+> **状态（2026-12-15）**：已实现。路由位于 `synapse-web/src/routes/admin/archive.rs`，
+> 存储查询在 `synapse-storage/src/archive.rs`，服务聚合在
+> `synapse-services/src/event_archive_service/status.rs`；`retention.archive.http_trigger_enabled`
+> 默认 `false`，触发端点需显式开启且仅 `super_admin` 可达；集成测试见
+> `tests/integration/api_admin_archive_tests.rs`。
 
 ### 3.1 建议范围
 

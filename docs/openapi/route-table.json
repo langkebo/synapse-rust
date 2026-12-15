@@ -10,7 +10,7 @@
     "worker_enabled": false,
     "saml_enabled": false
   },
-  "total_routes": 917,
+  "total_routes": 921,
   "_meta": {
     "generated_by": "gen_route_table.py",
     "note": "本文件由 CI 自动生成，禁止手改。如需刷新: python3 scripts/api_test/gen_route_table.py"
@@ -6677,6 +6677,45 @@
       "path_params": [
         "as_id"
       ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/manifests",
+      "registered_by": "admin::archive",
+      "path_params": [],
+      "query_params": [
+        "from",
+        "limit",
+        "room_id",
+        "status"
+      ],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/manifests/{id}",
+      "registered_by": "admin::archive",
+      "path_params": [
+        "id"
+      ],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/archive/run",
+      "registered_by": "admin::archive",
+      "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/archive/status",
+      "registered_by": "admin::archive",
+      "path_params": [],
       "query_params": [],
       "auth": null
     },

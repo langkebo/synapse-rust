@@ -31,6 +31,11 @@ GET /_synapse/admin/v1/appservices/{as_id}/state
 GET /_synapse/admin/v1/appservices/{as_id}/state/{state_key}
 GET /_synapse/admin/v1/appservices/{as_id}/users
 
+# --- v1/archive ---
+GET /_synapse/admin/v1/archive/manifests
+GET /_synapse/admin/v1/archive/manifests/{id}
+GET /_synapse/admin/v1/archive/status
+
 # --- v1/audit ---
 GET /_synapse/admin/v1/audit/events
 GET /_synapse/admin/v1/audit/events/{event_id}

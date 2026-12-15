@@ -130,6 +130,8 @@ const ADMIN_GRANTS: &[Grant] = &[
     g(Any, Prefix("/_synapse/admin/v1/appservices")),
     // 审计日志：只读（手写审计事件会污染审计链，见黑名单）
     g(Read, Prefix("/_synapse/admin/v1/audit")),
+    // ARCH-04 归档：只读状态/manifest（手动触发 `/archive/run` 在黑名单，仅 super_admin）
+    g(Read, Prefix("/_synapse/admin/v1/archive")),
     // 单设备操作：读 + 删单个设备；批量删除交给黑名单
     g(ReadOrDelete, UserDevices),
     // 联邦治理

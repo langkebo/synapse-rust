@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use synapse_common::config::{ArchiveConfig, RetentionConfig};
 use synapse_common::current_timestamp_millis;
 use synapse_common::metrics::MetricsCollector;
-use synapse_storage::archive::{ArchiveEventRow, ArchiveManifest, EventArchiveStorage};
+use synapse_storage::archive::{ArchiveEventRow, EventArchiveStorage};
 use synapse_storage::retention::RetentionStorage;
 use tracing::{info, warn};
 
@@ -26,13 +26,23 @@ pub mod sink;
 pub mod s3_sink;
 
 mod metrics;
+mod status;
 
 use metrics::EventArchiveMetrics;
+use status::{batch_limit, is_unique_violation};
+
+pub use status::{ArchiveManifestCounts, ArchiveManifestPage, ArchiveStatus, VALID_MANIFEST_STATUSES};
+
+/// Manifest row exposed by the admin archive endpoints.
+pub use synapse_storage::archive::ArchiveManifest;
 
 pub use sink::{ArchiveSink, ArchiveSinkHead, ArchiveSinkReceipt, LocalDirSink, UnavailableSink};
 
 #[cfg(test)]
 mod db_tests;
+
+#[cfg(test)]
+mod status_tests;
 
 #[cfg(all(test, not(feature = "beacons")))]
 mod retention_interop_tests;
@@ -56,6 +66,8 @@ pub enum ArchiveError {
     Codec(String),
     /// Invalid archive configuration or manifest state.
     Config(String),
+    /// 本进程内已有一轮归档周期在执行。
+    Busy,
 }
 
 impl std::fmt::Display for ArchiveError {
@@ -66,6 +78,7 @@ impl std::fmt::Display for ArchiveError {
             Self::Verification(message) => write!(f, "archive verification failed: {message}"),
             Self::Codec(message) => write!(f, "archive codec error: {message}"),
             Self::Config(message) => write!(f, "archive configuration error: {message}"),
+            Self::Busy => write!(f, "archive cycle is already running"),
         }
     }
 }
@@ -143,6 +156,8 @@ pub struct EventArchiveService {
     retention_storage: Arc<RetentionStorage>,
     sink: Arc<dyn ArchiveSink>,
     metrics: EventArchiveMetrics,
+    /// 进程内互斥：定时任务与 HTTP 触发不允许并发执行同一轮归档。
+    cycle_lock: tokio::sync::Mutex<()>,
 }
 
 impl EventArchiveService {
@@ -153,7 +168,13 @@ impl EventArchiveService {
         sink: Arc<dyn ArchiveSink>,
         metrics: &Arc<MetricsCollector>,
     ) -> Self {
-        Self { storage, retention_storage, sink, metrics: EventArchiveMetrics::new(metrics) }
+        Self {
+            storage,
+            retention_storage,
+            sink,
+            metrics: EventArchiveMetrics::new(metrics),
+            cycle_lock: tokio::sync::Mutex::new(()),
+        }
     }
 
     /// Runs one archive cycle over rooms that have retention policies.
@@ -169,6 +190,7 @@ impl EventArchiveService {
         if !archive.enabled {
             return Ok(summary);
         }
+        let _cycle_guard = self.cycle_lock.try_lock().map_err(|_| ArchiveError::Busy)?;
         let cycle_started = std::time::Instant::now();
         let batch_limit = batch_limit(archive)?;
         let now_ts = current_timestamp_millis();
@@ -574,15 +596,4 @@ impl EventArchiveService {
             warn!(manifest_id = id, error = %error, "ARCH-04 failed to mark manifest as failed");
         }
     }
-}
-
-fn batch_limit(config: &ArchiveConfig) -> Result<i64, ArchiveError> {
-    if config.batch_size == 0 {
-        return Err(ArchiveError::Config("archive.batch_size must be greater than 0".to_string()));
-    }
-    i64::try_from(config.batch_size).map_err(|_| ArchiveError::Config("archive.batch_size is too large".to_string()))
-}
-
-fn is_unique_violation(error: &sqlx::Error) -> bool {
-    error.as_database_error().is_some_and(|db_error| db_error.is_unique_violation())
 }

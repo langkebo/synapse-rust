@@ -64,6 +64,10 @@ pub struct ArchiveConfig {
     /// S3-compatible object storage settings (used when `backend = s3`).
     #[serde(default)]
     pub s3: S3ArchiveConfig,
+
+    /// 是否允许管理 HTTP 端点手动触发归档周期（默认关闭，只走定时任务）。
+    #[serde(default)]
+    pub http_trigger_enabled: bool,
 }
 
 /// Object storage backend used by the ARCH-04 event archive pipeline.
@@ -214,6 +218,7 @@ impl Default for ArchiveConfig {
             max_rooms_per_cycle: default_archive_max_rooms_per_cycle(),
             backend: ArchiveBackend::Local,
             s3: S3ArchiveConfig::default(),
+            http_trigger_enabled: false,
         }
     }
 }
@@ -247,6 +252,7 @@ mod tests {
         assert_eq!(config.archive.local_dir, "./data/event-archive");
         assert_eq!(config.archive.max_rooms_per_cycle, 10);
         assert_eq!(config.archive.backend, ArchiveBackend::Local);
+        assert!(!config.archive.http_trigger_enabled, "HTTP archive trigger must default to disabled");
     }
 
     #[test]

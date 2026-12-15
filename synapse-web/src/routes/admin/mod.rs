@@ -1,4 +1,6 @@
 /// The `audit` module.
+/// ARCH-04 归档管理端点。
+pub mod archive;
 pub mod audit;
 /// The `cleanup` module.
 pub mod cleanup;
@@ -39,6 +41,7 @@ use crate::routes::AppState;
 use axum::middleware;
 use axum::Router;
 
+pub use archive::create_archive_router;
 pub use audit::create_audit_router;
 pub use cleanup::create_cleanup_router;
 pub use device_verify::create_device_verify_router;
@@ -111,6 +114,7 @@ pub fn create_admin_module_router(state: AppState) -> Router<crate::routes::AppS
         .merge(create_media_router())
         .merge(create_report_router())
         .merge(create_retention_router())
+        .merge(create_archive_router())
         .merge(create_policy_router())
         .merge(room::create_room_router(state.clone()))
         .route("/_synapse/admin/info", axum::routing::get(server::get_admin_info));

@@ -39,7 +39,7 @@
 | S7 Drill | `08fd0ce59` | `scripts/ops/archive_restore_drill.sh`（252 行）、`docs/runbook/DB_RESTORE_DRILL.md` §7 | 恢复演练脚本（manifest 校验 → 对象 bytes/sha256 校验 → 解压行数校验 → 临时 schema 导入 → `room_id` 查询）与实测记录 |
 
 > 所有新增 `.rs` 文件均 ≤ 600 行；新增 SQL 全部使用 `query_as!`/`query_scalar!` 静态宏，
-> `SQLX_CACHE_ENTRIES=1473` 与 `.sqlx/` 实际条目一致。
+> `SQLX_CACHE_ENTRIES=1477` 与 `.sqlx/` 实际条目一致。
 
 ---
 

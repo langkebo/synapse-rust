@@ -3,6 +3,7 @@ mod account_deactivation_purge_tests;
 mod admin_register_controls_tests;
 mod api_account_data_routes_tests;
 mod api_account_status_tests;
+mod api_admin_archive_tests;
 mod api_admin_audit_tests;
 mod api_admin_event_report_routes_tests;
 mod api_admin_federation_tests;
