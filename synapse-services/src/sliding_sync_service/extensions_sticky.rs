@@ -12,7 +12,7 @@
 //
 // 旧内联字段保留一版，兼容已上线的客户端。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Value};
 use synapse_storage::sliding_sync::SlidingSyncListQuery;
@@ -25,6 +25,34 @@ use super::{SlidingSyncRequest, SlidingSyncService};
 const STICKY_EXTENSION_CACHE_TTL_SECS: u64 = 30 * 60;
 
 impl SlidingSyncService {
+    /// PERF-13: 批量预取各房间生效中的置顶（内联 `sticky_events` 字段用）。
+    ///
+    /// 读取失败按原语义记 warn 并吞掉（sticky 故障不得打断整个 sync），返回空 map，
+    /// 本批房间一律省略 `sticky_events`。
+    pub(super) async fn prefetch_sticky_events_for_rooms(
+        &self,
+        room_ids: &[String],
+        user_id: &str,
+    ) -> HashMap<String, Vec<synapse_storage::sticky_event::StickyEvent>> {
+        let Some(sticky_storage) = &self.sticky_event_storage else {
+            return HashMap::new();
+        };
+        if room_ids.is_empty() {
+            return HashMap::new();
+        }
+        match sticky_storage.get_all_is_sticky_events_batch(room_ids, user_id).await {
+            Ok(sticky) => sticky,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    user_id = %user_id,
+                    "Failed to batch load sticky events for sliding sync response; omitting sticky_events"
+                );
+                HashMap::new()
+            }
+        }
+    }
+
     /// 见 [`apply_sticky_events_extension`]。
     ///
     /// 调用点固定在 `build_extensions_response` 之后、rooms 响应装配完之后：

@@ -30,7 +30,7 @@
 | **P1-3** | P1 | 写归属守卫不校验 handler 行为，只看路由集合与 stream 归属 | **行为维度已补（`67ffd19bc`）**：sticky 补发 tick 的归属改为运行时门；**静态扫描已补**：`check_event_writer_routes.py`（52 条事件写路由 / 18 条约一条理由的例外）；**后台写路径已补（本轮）**：账号注销 parting drain 循环加同款运行时门（见 §2 R-10） |
 | **P1-4** | P1 | sticky catch-up 的**服务层零测试** | **已关闭（`67ffd19bc` + 本轮）**：`StickyCatchUpIo` 接缝 + 11 条用例（含跨 destination 轮转公平性） |
 | **P2-1** | P2 | 写转发链路没有两进程 e2e | **断言已加**（脚本 + compose 开关 + `stream_writers` 声明），静态校验通过；**端到端未跑通**（镜像迁移入口，与环境有关） |
-| **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **required_state 已批量优化（2026-12-15）**：冷缓存 1000 房 Some p95 390.10ms → **180.56ms**，与 None 差值 243.32ms → **26.67ms（62.4% → 17.3%）**，低于 25%/50ms 触发线；实测见 §3 P2-2、§4-C1；sticky 仍随 `create_service` 传 `None` 未启用 |
+| **P2-2** | P2 | sliding_sync 逐房 3 次查询（required_state / timeline / sticky） | **已关闭（2026-12-15）**：required_state 批量优化后冷缓存 1000 房 Some p95 390.10ms → **180.56ms**，与 None 差值 243.32ms → **26.67ms（62.4% → 17.3%）**，低于 25%/50ms 触发线；同批把 bench `create_service` 接上 sticky 存储并改为批量预取（`get_all_is_sticky_events_batch`），接线后冷缓存 p50 **167.10ms** / p95 **188.77ms**（无劣化）；实测与测试见 §3 P2-2、§4-C1 |
 | **P2-3** | P2 | `events` / `room_memberships` 分区与归档（等量级） | **分区已关闭（`4f720316f`）**：两表均 `HASH` 16 分区（`partition_children=16`）；**归档仍等量级**（见 §4-C2） |
 | **P3-1** | P3 | 行数棘轮只报不压：`--update` 会把**新文件**直接纳入基线 | **已关闭（`92504e69f`）**：缩小即自动下压、条目消失自动删；`--update` 默认拒绝从未登记的新文件（`--allow-new` 为显式例外） |
 | **P3-2** | P3 | 生产路径静默吞错（`let _ =` / `unwrap_or_default()`） | 未解决（登记项）；原 `SILENT_IGNORES_PROD_LINES` 度量已随 `1c0f703f5` 删除，**当前无门禁、无权威计数** |
@@ -279,8 +279,22 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
   - `required_state=None`：p50 **143.16ms** / p95 **153.89ms**（n=241，min 127.39 / max 275.92）
   - 差值：p50 **+20.10ms（14.0%）**、p95 **+26.67ms（17.3%）**；Some p95 较优化前 **−209.54ms（−53.7%）**，
     与 None 的差值 **−216.65ms（−89.0%）**，已低于预注册的 25% / 50ms 触发线。
-- **剩余**：同轮 query-count 代理仍显示每房常量级存储调用（timeline 已是批量；sticky 因服务未接线仍是
-  `None` 未启用），本轮不扩大范围。
+- **sticky 接线与批量预取（2026-12-15，同批关闭 P2-2）**：
+  - 接线：`benches/performance_sliding_sync_benchmarks.rs` 的 `create_service_with_cache` 不再传 `None`，
+    改为 `Some(Arc::new(StickyEventStorage::new(pool.clone())))`（生产 `wiring/rooms.rs` 自 `8baf75de2`
+    起已接线，此前仅 bench 代理未启用该路径）。
+  - 批量：`StickyEventStorage::get_all_is_sticky_events_batch`（`synapse-storage/src/sticky_event/batch.rs`）
+    用一条 `room_id = ANY($1)` 查询取回多房生效置顶，`DISTINCT ON (room_id, event_type)` / 本人行优先 /
+    过期过滤与逐房读一致；`build_rooms_response` 在内联 `sticky_events` 前经
+    `prefetch_sticky_events_for_rooms` 批量预取一次，`build_room_json` 只消费预取结果，读取失败仍按原语义
+    记 warn 并省略该字段。SQLx 离线缓存净 +1（`SQLX_CACHE_ENTRIES` 1463 → 1464）。
+  - 判据测试：`test_get_all_is_sticky_events_batch_matches_per_room_reads`（真库：批量与逐房逐字段一致、
+    本人行覆盖房级行、过期过滤、重复 room_id 折叠、空输入）；集成
+    `test_perf13_inline_room_sticky_events_are_prefetched_without_semantic_drift`（多房内联 `sticky_events`
+    去重覆盖、空房省略）。既有 `test_p2_5_sticky_events_extension_is_scoped_deduplicated_and_incremental` 回归通过。
+  - 复测（接线 sticky + 批量后，同库同 seed，1000 房，冷缓存 `required_state=Some`）：p50 **167.10ms** /
+    p95 **188.77ms**（n=241，min 157.90 / max 245.27）；较接线前 p95 180.56ms **+4.5%**（同量级，
+    未触及 25% / 50ms 触发线）。
 
 ### P2-3 `events` / `room_memberships` 分区与归档
 
@@ -393,7 +407,8 @@ backfill 归零重放 / backfill 本机短路与 reset 失败短路。
 再考虑把 required_state 与 sticky 改成按房列表批量取。
 **状态**：基线已补并触发（2026-12-15）：1000 房冷缓存 `required_state` Some p95 390.10ms vs None 146.78ms
 （占 **62.4%**，+243ms）；**required_state 批量优化已落地并复测**：Some p95 **180.56ms** vs None 153.89ms
-（差值 **17.3% / +26.67ms**，低于触发线），细节与判据见 §3 P2-2；sticky 仍未接线（`create_service` 传 `None`）。
+（差值 **17.3% / +26.67ms**，低于触发线），细节与判据见 §3 P2-2；**sticky 已接线并批量预取**（同批，
+`get_all_is_sticky_events_batch`，复测 p50 167.10ms / p95 188.77ms），P2-2 关闭。
 **C2 `events` 分区 / 归档（对应 P2-3）**：先加"何时该分区"的判据（单表行数与表体积阈值 + 面板），
 到阈值再立项。
 **状态**：判据已落地（`events-partition-trigger` 两条告警 + 两个面板 + allowlist）；

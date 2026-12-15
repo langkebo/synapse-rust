@@ -2197,7 +2197,10 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=944
 BASELINE_STATIC=1488
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1463
+SQLX_CACHE_ENTRIES=1464
+<!-- 2026-12-15（P2-2 sticky 批量预取）: SQLX_CACHE_ENTRIES 1463 → 1464（净 +1 = 增 1）。
+     新增 `synapse-storage/src/sticky_event/batch.rs::get_all_is_sticky_events_batch` 的静态查询：
+     对 `room_sticky_events` 按 `room_id = ANY($1)` + `DISTINCT ON (room_id, event_type)` 批量读取生效置顶。 -->
 <!-- 2026-12-15（PERF-11 / P2-2 required_state 批量优化）: SQLX_CACHE_ENTRIES 1461 → 1463（净 +2 = 增 2）。
      新增 `synapse-storage/src/event/state.rs::get_current_state_events_batch` 的两条静态查询：
      每房最新 `state_groups` 记录（`SELECT room_id, MAX(id) ... GROUP BY room_id`）与这些组的

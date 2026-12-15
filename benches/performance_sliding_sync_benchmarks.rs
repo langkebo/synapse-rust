@@ -215,7 +215,7 @@ fn create_service_with_cache(pool: &Arc<sqlx::PgPool>) -> (SlidingSyncService, A
         user_storage,
         metrics,
         &PerformanceConfig::default(),
-        None,
+        Some(Arc::new(synapse_storage::sticky_event::StickyEventStorage::new(pool.clone()))),
     );
     (service, cache)
 }

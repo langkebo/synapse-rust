@@ -1876,3 +1876,66 @@ async fn test_p2_5_sticky_events_extension_is_scoped_deduplicated_and_incrementa
         .collect();
     assert_eq!(event_types4, vec!["m.room.message"], "初始同步不得下发墓碑，got: {sticky4:?}");
 }
+
+/// PERF-13：内联的 room `sticky_events` 字段改由批量预取填充后，多房间响应的
+/// 去重 / 本人行覆盖 / 空房省略语义必须不变。
+#[tokio::test]
+async fn test_perf13_inline_room_sticky_events_are_prefetched_without_semantic_drift() {
+    let pool = crate::require_test_pool().await;
+    let service = create_service_with_sticky(&pool);
+    let suffix = unique_id();
+    let user_id = format!("@perf13_sticky_{suffix}:localhost");
+    let room_a = format!("!perf13_a_{suffix}:localhost");
+    let room_b = format!("!perf13_b_{suffix}:localhost");
+    let room_c = format!("!perf13_c_{suffix}:localhost");
+
+    for room in [&room_a, &room_b, &room_c] {
+        seed_membership(&pool, &user_id, room, "join").await;
+    }
+
+    let sticky = StickyEventStorage::new(pool.clone());
+    sticky
+        .set_is_sticky_event(&room_a, "remote.example", "$perf13_a_origin:localhost", "m.room.message", true, None)
+        .await
+        .unwrap();
+    sticky
+        .set_is_sticky_event(&room_a, &user_id, "$perf13_a_own:localhost", "m.room.message", true, None)
+        .await
+        .unwrap();
+    sticky
+        .set_is_sticky_event(&room_a, &user_id, "$perf13_a_topic:localhost", "m.room.topic", true, None)
+        .await
+        .unwrap();
+    sticky
+        .set_is_sticky_event(&room_b, &user_id, "$perf13_b_msg:localhost", "m.room.message", true, None)
+        .await
+        .unwrap();
+
+    let resp = service.sync(&user_id, "DEV1", make_list_request(None)).await.unwrap();
+    let rooms = joined_rooms(&resp);
+
+    let room_a_json = rooms
+        .get(&room_a)
+        .unwrap_or_else(|| panic!("room A must be in response, keys: {:?}", rooms.keys().collect::<Vec<_>>()));
+    let a_sticky = room_a_json
+        .get("sticky_events")
+        .and_then(|value| value.as_array())
+        .expect("room A must carry inline sticky_events");
+    assert_eq!(a_sticky.len(), 2, "one pin per event_type with user row override, got: {a_sticky:?}");
+    let own = a_sticky.iter().find(|entry| entry["event_type"] == "m.room.message").expect("message pin");
+    assert_eq!(own["event_id"], "$perf13_a_own:localhost");
+    assert_eq!(own["is_sticky"], true);
+    let topic = a_sticky.iter().find(|entry| entry["event_type"] == "m.room.topic").expect("topic pin");
+    assert_eq!(topic["event_id"], "$perf13_a_topic:localhost");
+
+    let b_sticky = rooms
+        .get(&room_b)
+        .and_then(|room| room.get("sticky_events"))
+        .and_then(|value| value.as_array())
+        .expect("room B must carry inline sticky_events");
+    assert_eq!(b_sticky.len(), 1);
+    assert_eq!(b_sticky[0]["event_id"], "$perf13_b_msg:localhost");
+
+    let c_sticky = rooms.get(&room_c).and_then(|room| room.get("sticky_events"));
+    assert!(c_sticky.is_none(), "room without live pins must omit sticky_events, got: {c_sticky:?}");
+}

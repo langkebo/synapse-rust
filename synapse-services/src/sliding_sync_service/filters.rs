@@ -6,6 +6,7 @@ use synapse_storage::event::{RoomEvent, StateEvent};
 use synapse_storage::sliding_sync::{
     SlidingSyncFilters, SlidingSyncListData, SlidingSyncListQuery, SlidingSyncRequest, SlidingSyncRoom,
 };
+use synapse_storage::sticky_event::StickyEvent;
 
 use super::{RoomSubscriptionConfig, SlidingListRangeSnapshot, SlidingListWindowSnapshot, SlidingSyncService};
 use crate::sync_helpers::TimelineOrder;
@@ -21,13 +22,15 @@ pub(super) struct InitialRoomFlags<'a> {
     pub newly_materialized: &'a HashSet<String>,
 }
 
-/// 批量预取得到的逐房素材（PERF-11 timeline / PERF-12 required_state）。
+/// 批量预取得到的逐房素材（PERF-11 timeline / PERF-12 required_state / PERF-13 sticky）。
 ///
-/// 任一字段为 `None` 表示该房间没有命中预取，`build_room_json` 回落到逐房查询。
+/// 任一字段为 `None` 表示该房间没有命中预取，`build_room_json` 回落到逐房查询
+/// （sticky 没有逐房回落：预取失败或未接线时按原语义省略该字段）。
 #[derive(Default)]
 struct RoomPrefetch {
     timeline: Option<Vec<RoomEvent>>,
     state: Option<Vec<StateEvent>>,
+    sticky: Option<Vec<StickyEvent>>,
 }
 
 /// PERF-11: 逐房 JSON 构建的有界并发度。
@@ -319,11 +322,24 @@ impl SlidingSyncService {
                 .await?
         };
 
+        // PERF-13: 批量预取 sticky events（原逐房 `get_all_is_sticky_events`，
+        // 生产已接线 sticky 存储，1000 房 = 1000 次往返）。失败语义见
+        // `prefetch_sticky_events_for_rooms`。
+        let mut prefetched_sticky = if pending.is_empty() {
+            HashMap::new()
+        } else {
+            let sticky_room_ids: Vec<String> = pending.iter().map(|(room_id, ..)| room_id.clone()).collect();
+            self.prefetch_sticky_events_for_rooms(&sticky_room_ids, user_id).await
+        };
+
         let built = futures::stream::iter(pending.into_iter().map(|(room_id, room, config, initial)| {
-            let prefetch =
-                RoomPrefetch { timeline: prefetched.remove(&room_id), state: prefetched_state.remove(&room_id) };
+            let prefetch = RoomPrefetch {
+                timeline: prefetched.remove(&room_id),
+                state: prefetched_state.remove(&room_id),
+                sticky: prefetched_sticky.remove(&room_id),
+            };
             async move {
-                let payload = self.build_room_json(user_id, &room, &config, initial, since_stream, prefetch).await?;
+                let payload = self.build_room_json(&room, &config, initial, since_stream, prefetch).await?;
                 Ok::<_, sqlx::Error>((room_id, payload))
             }
         }))
@@ -340,7 +356,6 @@ impl SlidingSyncService {
 
     async fn build_room_json(
         &self,
-        user_id: &str,
         room: &SlidingSyncRoom,
         config: &RoomSubscriptionConfig,
         initial: bool,
@@ -381,35 +396,20 @@ impl SlidingSyncService {
         room_json["bump_stamp"] = json!(room.bump_stamp.unwrap_or(0));
 
         // MSC4354: Inject sticky events into the sliding sync room response.
-        // When sticky_event_storage is configured and the room has sticky
-        // events for this user, they are surfaced as a `sticky_events` array
-        // keyed by event type. Errors are logged and swallowed so that a
-        // sticky-event storage failure does not break the entire sync.
-        if let Some(sticky_storage) = &self.sticky_event_storage {
-            match sticky_storage.get_all_is_sticky_events(&room.room_id, user_id).await {
-                Ok(sticky_events) if !sticky_events.is_empty() => {
-                    let sticky_json: Vec<serde_json::Value> = sticky_events
-                        .iter()
-                        .map(|e| {
-                            json!({
-                                "event_type": e.event_type,
-                                "event_id": e.event_id,
-                                "is_sticky": e.is_sticky,
-                            })
-                        })
-                        .collect();
-                    room_json["sticky_events"] = json!(sticky_json);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        room_id = %room.room_id,
-                        user_id = %user_id,
-                        "Failed to load sticky events for sliding sync room response; omitting sticky_events"
-                    );
-                }
-            }
+        // PERF-13: 已由 `build_rooms_response` 按房列表批量预取；未接线 / 预取失败 /
+        // 该房没有生效置顶时 `prefetch.sticky` 为 None，按原语义省略该字段。
+        if let Some(sticky_events) = prefetch.sticky.filter(|events| !events.is_empty()) {
+            let sticky_json: Vec<serde_json::Value> = sticky_events
+                .iter()
+                .map(|e| {
+                    json!({
+                        "event_type": e.event_type,
+                        "event_id": e.event_id,
+                        "is_sticky": e.is_sticky,
+                    })
+                })
+                .collect();
+            room_json["sticky_events"] = json!(sticky_json);
         }
 
         Ok(room_json)

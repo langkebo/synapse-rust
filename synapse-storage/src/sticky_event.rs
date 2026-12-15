@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod batch;
 /// 联邦补发游标（UG-7 catch-up：#20165 增量补发 / #20233 新成员补发）。
 mod destinations;
 pub use destinations::{PendingStickyDelivery, StickyDeliveryRow};
@@ -541,3 +542,6 @@ mod db_tests_room_level;
 
 #[cfg(test)]
 mod db_tests_destinations;
+
+#[cfg(test)]
+mod db_tests_batch;
