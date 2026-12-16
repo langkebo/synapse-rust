@@ -143,7 +143,9 @@ def check_forward_extremities(ctx: dict):
         cfg, ctx["user_token"], f"apitester-fwd-{ctx['nonce']}", invite_only=False
     )
     if not room_id:
-        return _skip("GET", path, f"前置失败：无法创建房间（HTTP {created.http_status}）")
+        return _skip(
+            "GET", path, f"前置失败：无法创建房间（HTTP {created.http_status}）"
+        )
 
     url = f"/_synapse/admin/v1/rooms/{_q(room_id)}/forward_extremities"
     res = _call(
@@ -193,14 +195,24 @@ def check_admin_media_total(ctx: dict):
         )
         if up.http_status != 200:
             return _skip(
-                "GET", path, f"前置失败：媒体上传返回 {up.http_status}，无法验证分页总数"
+                "GET",
+                path,
+                f"前置失败：媒体上传返回 {up.http_status}，无法验证分页总数",
             )
 
     page1 = _call(
-        cfg, "GET", f"{path}?limit=1", ctx["admin_token"], headers=_admin_headers(cfg, "GET", path)
+        cfg,
+        "GET",
+        f"{path}?limit=1",
+        ctx["admin_token"],
+        headers=_admin_headers(cfg, "GET", path),
     )
     page100 = _call(
-        cfg, "GET", f"{path}?limit=100", ctx["admin_token"], headers=_admin_headers(cfg, "GET", path)
+        cfg,
+        "GET",
+        f"{path}?limit=100",
+        ctx["admin_token"],
+        headers=_admin_headers(cfg, "GET", path),
     )
     issues: list[str] = []
     if page1.http_status != 200 or page100.http_status != 200:
@@ -226,7 +238,9 @@ def check_admin_media_total(ctx: dict):
                 )
         if len(media1) > 1:
             issues.append(f"limit=1 却返回了 {len(media1)} 条")
-    return _finish("GET", path, page1, issues, ["limit=1 与 limit=100 的 total 必须一致"])
+    return _finish(
+        "GET", path, page1, issues, ["limit=1 与 limit=100 的 total 必须一致"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -237,14 +251,20 @@ def check_force_join(ctx: dict):
     path = "/_synapse/admin/v1/join/{room_id_or_alias}"
     if not ctx["outsider_token"] or not ctx["outsider_user_id"]:
         return _skip(
-            "POST", path, "缺少 user_b 凭据（越权矩阵未就绪），无法验证 force join 是否绕过 join_rules"
+            "POST",
+            path,
+            "缺少 user_b 凭据（越权矩阵未就绪），无法验证 force join 是否绕过 join_rules",
         )
 
     room_id, created = _create_room(
         cfg, ctx["user_token"], f"apitester-forcejoin-{ctx['nonce']}", invite_only=True
     )
     if not room_id:
-        return _skip("POST", path, f"前置失败：无法创建 invite-only 房间（HTTP {created.http_status}）")
+        return _skip(
+            "POST",
+            path,
+            f"前置失败：无法创建 invite-only 房间（HTTP {created.http_status}）",
+        )
 
     # 前置校验：未受邀的 user_b 走普通 join 必须被 join_rules 拒绝（403），
     # 否则这条用例证明不了「admin 绕过」这件事。
@@ -302,7 +322,9 @@ def check_upgrade_same_version(ctx: dict):
         cfg, ctx["user_token"], f"apitester-upgrade-{ctx['nonce']}", invite_only=False
     )
     if not room_id:
-        return _skip("POST", path, f"前置失败：无法创建房间（HTTP {created.http_status}）")
+        return _skip(
+            "POST", path, f"前置失败：无法创建房间（HTTP {created.http_status}）"
+        )
 
     create_ev = _call(
         cfg,
@@ -313,7 +335,9 @@ def check_upgrade_same_version(ctx: dict):
     version = (create_ev.parsed_json or {}).get("room_version")
     if not version:
         return _skip(
-            "POST", path, f"前置失败：读不到 m.room.create.room_version（HTTP {create_ev.http_status}）"
+            "POST",
+            path,
+            f"前置失败：读不到 m.room.create.room_version（HTTP {create_ev.http_status}）",
         )
 
     res = _call(
@@ -379,14 +403,18 @@ def check_proxy_empty_wildcard(ctx: dict):
             head = _call(cfg, "HEAD", url)
             decisive = decisive or got
             errcode = (got.parsed_json or {}).get("errcode")
-            checks.append(f"GET {url} → {got.http_status} {errcode or '<无 errcode>'}；HEAD → {head.http_status}")
+            checks.append(
+                f"GET {url} → {got.http_status} {errcode or '<无 errcode>'}；HEAD → {head.http_status}"
+            )
             if got.http_status != head.http_status:
                 issues.append(
                     f"{url}: GET {got.http_status} 与 HEAD {head.http_status} 不一致"
                     "（同一路由两套规则来源的典型症状）"
                 )
             if got.http_status != 404:
-                issues.append(f"{url}: 期望 404（空通配路径不是端点），实际 {got.http_status}")
+                issues.append(
+                    f"{url}: 期望 404（空通配路径不是端点），实际 {got.http_status}"
+                )
             elif not errcode:
                 issues.append(
                     f"{url}: 404 缺少 errcode（裸 404 无法区分「路由不存在」与「as_id 未注册」）"
@@ -398,7 +426,11 @@ def check_proxy_empty_wildcard(ctx: dict):
 # 用例清单
 # ---------------------------------------------------------------------------
 _CASES = (
-    ("GET", "/_synapse/admin/v1/rooms/{room_id}/forward_extremities", check_forward_extremities),
+    (
+        "GET",
+        "/_synapse/admin/v1/rooms/{room_id}/forward_extremities",
+        check_forward_extremities,
+    ),
     ("GET", "/_synapse/admin/v1/media", check_admin_media_total),
     ("POST", "/_synapse/admin/v1/join/{room_id_or_alias}", check_force_join),
     ("POST", "/_matrix/client/v3/rooms/{room_id}/upgrade", check_upgrade_same_version),

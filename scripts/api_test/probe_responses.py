@@ -567,9 +567,7 @@ def main() -> int:
 
     print(f"[probe] done: {summary}")
 
-    write_baseline(
-        {"base_url": base_url, "summary": summary, "results": results}
-    )
+    write_baseline({"base_url": base_url, "summary": summary, "results": results})
     print(
         f"[probe] wrote: {EXPECTATIONS_PATH.relative_to(ROOT)}（baseline 段，"
         f"{len(results)} 条）"

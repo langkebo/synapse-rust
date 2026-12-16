@@ -355,6 +355,7 @@ fakeauth
 fakecredentialauth
 fakeroomauth
 faketokenauth
+fallbacks
 fanout
 favour
 fcm

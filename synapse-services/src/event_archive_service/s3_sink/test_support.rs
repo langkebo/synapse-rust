@@ -78,10 +78,12 @@ impl MockS3 {
         self.state.lock().expect("lock state").get_failures.extend_from_slice(statuses);
     }
 
+    #[cfg(not(feature = "beacons"))]
     pub(super) fn fail_next_deletes(&self, statuses: &[u16]) {
         self.state.lock().expect("lock state").delete_failures.extend_from_slice(statuses);
     }
 
+    #[cfg(not(feature = "beacons"))]
     pub(super) fn set_tamper_get(&self, tamper: bool) {
         self.state.lock().expect("lock state").tamper_get = tamper;
     }

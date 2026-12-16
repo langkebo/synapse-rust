@@ -431,7 +431,10 @@ fn the_admin_section_of_the_map_is_exactly_the_writers() {
     // `POST /_synapse/admin/v1/burn/pending/replay` 与
     // `POST /_synapse/admin/v1/burn/media/replay`，二者只改 `burn_after_read_pending`
     // / `burn_events.state`，归属记 `-` ⇒ 总数再 +2，`attributed` 仍为 16。
-    assert_eq!(rows.len(), 160, "the admin write surface changed; re-decide every new row");
+    // 161 而不是 160：2026-12-16 补齐 `POST /_synapse/admin/v1/archive/run`（ARCH-04），
+    // 它只触发事件冷归档周期（写归档 manifest / 外部对象存储，不动任何房间事件流），
+    // 归属记 `-` ⇒ 总数再 +1，`attributed` 仍为 16。
+    assert_eq!(rows.len(), 161, "the admin write surface changed; re-decide every new row");
     let attributed: Vec<&Row> = rows.iter().filter(|row| row.stream.is_some()).collect();
     assert_eq!(attributed.len(), 16, "admin rows attributed to a stream: {attributed:?}");
     assert_eq!(attributed.iter().filter(|row| row.stream.as_deref() == Some("events")).count(), 12);

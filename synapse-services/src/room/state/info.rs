@@ -430,10 +430,15 @@ impl RoomStateService {
             state_groups: &state_groups,
             resolution_cache: &resolution_cache,
         };
-        record
-            .after_state_event(room_id, &event_id, "m.room.power_levels", "")
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to record the room's new power levels", e))
+        if let Err(error) = record.after_state_event(room_id, &event_id, "m.room.power_levels", "").await {
+            ::tracing::warn!(
+                room_id = %room_id,
+                event_id = %event_id,
+                error = %error,
+                "Failed to record the room's new power levels in the resolved-state record"
+            );
+        }
+        Ok(())
     }
 
     /// See [`purge_history_before`].

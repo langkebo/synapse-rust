@@ -305,7 +305,11 @@ def _credential_file_paths(doc: dict) -> list[str]:
     def walk(node: object) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
-                if key in ("credentials_file", "password_file", "bearer_token_file") and isinstance(value, str):
+                if key in (
+                    "credentials_file",
+                    "password_file",
+                    "bearer_token_file",
+                ) and isinstance(value, str):
                     paths.append(value)
                 else:
                     walk(value)
@@ -323,7 +327,12 @@ def _stub_credential_files(doc: dict, stubs: dict[str, Path]) -> dict:
     def rewrite(node: object) -> object:
         if isinstance(node, dict):
             return {
-                key: (str(stubs[value]) if key in ("credentials_file", "password_file", "bearer_token_file") and isinstance(value, str) else rewrite(value))
+                key: (
+                    str(stubs[value])
+                    if key in ("credentials_file", "password_file", "bearer_token_file")
+                    and isinstance(value, str)
+                    else rewrite(value)
+                )
                 for key, value in node.items()
             }
         if isinstance(node, list):
@@ -371,7 +380,9 @@ def check_config(kind: str, prefix: str, config_rel: str) -> list[str]:
         if kind == "docker":
             mounts = [(tmp, "/tmp/prom-check.yml"), *rule_mounts]
             mounts += [(stub, str(stub)) for stub in cred_stubs.values()]
-            cmd = _docker_cmd(prefix, mounts, ["check", "config", "/tmp/prom-check.yml"])
+            cmd = _docker_cmd(
+                prefix, mounts, ["check", "config", "/tmp/prom-check.yml"]
+            )
             proc = _run(cmd)
         else:
             proc = _run([prefix, "check", "config", str(tmp)])

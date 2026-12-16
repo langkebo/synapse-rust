@@ -36,6 +36,7 @@ fn create_test_config() -> Config {
             remote_media_lifetime: 86400 * 30,
             local_media_lifetime: 0,
             enable_registration: true,
+            enable_registration_without_verification: true,
             enable_registration_captcha: false,
             background_tasks_interval: 60,
             dehydrated_device_cleanup_interval_secs: 3600,

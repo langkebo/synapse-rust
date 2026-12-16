@@ -21,10 +21,14 @@ scripts/quality/check-route-set-parity.mjs|matrix-js-sdk fork 的路由集合对
 scripts/quality/check-sdk-contract-alignment.mjs|matrix-js-sdk fork 的 SDK 契约对齐门禁
 scripts/quality/check-vendor-prefix-migration.mjs|matrix-js-sdk fork 的 vendor 前缀迁移门禁
 scripts/quality/lib/admin-contract.mjs|matrix-js-sdk fork 的 admin 契约库
+scripts/quality/check-swallow-fallbacks.mjs|matrix-js-sdk fork 的吞错回退门禁，见 SDK 封装审计报告
+scripts/quality/check-msc-changes.mjs|matrix-js-sdk fork 的 MSC 变更门禁，见 SDK 封装审计报告
+scripts/quality/check-cross-repo-pin.mjs|matrix-js-sdk fork 的跨仓钉点校验门禁，见 SDK 封装审计报告
 
 # ── 跨仓：Tjg 前端仓库的棘轮命令（`cd Tjg && …` 之后的路径）──────────────────────
 scripts/check-ratchet.mjs|Tjg 仓库的棘轮脚本，出现在 `cd Tjg && …` 的命令里
 scripts/verify-sdk-pin.mjs|Tjg 仓库的 SDK pin 校验，同上
+scripts/pack-sdk-tarball.mjs|Tjg 仓库的 SDK tarball 打包脚本，文档写为 `../Tjg/scripts/…`
 
 # ── 历史否定陈述：基线/构建工具，已删除 ────────────────────────────────────────
 scripts/build_sqlx_migration_source.py|2026-09-20 删除（migrations/README.md:325），文档在讲它当年怎么选 baseline

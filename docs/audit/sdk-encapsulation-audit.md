@@ -738,3 +738,94 @@ MSC3882 实为 *Allow an existing session to sign in a new session*，与设备�
   空列表 `{}` / 缺参 `M_MISSING_PARAM` / 非法 id `M_INVALID_PARAM`）⇒ 6/6。
 - 契约：`check_route_contract.sh`、`gen_derived_routes.py --check`、
   ledger golden/sdk 字节一致性测试、`gen_route_table.py --check` ⇒ 全绿。
+
+---
+
+## 14. 2026-12-16 全面复审：镜像追平 `b25027ce9` 后的封装面与门禁现状
+
+> 复审基准：`synapse-rust` HEAD `b25027ce999c3b0bf1f503d018cc9413a59bbb89`（`ROUTE_CONTRACT.md` 1005 条注册路由）；`matrix-js-sdk` 工作区（含 2026-12-16 未提交改动：契约镜像刷新 + P0/P1/P2 修复 + 2 条 wire-format 修复）。
+> §0–§13 的计数（917 / 1047 / 1151 等）为历史口径，已被后端路由清理与镜像追平取代；本节给出当前有效数字。
+
+### 14.1 基准与口径刷新
+
+| 口径 | 数值 | 说明 |
+| --- | --- | --- |
+| 后端注册路由 | 1005 | `docs/synapse-rust/ROUTE_CONTRACT.md`；含 14 条可选 cargo feature `cas-sso` 的 CAS 路由 |
+| SDK 车道 ledger（all） | 991 | `ledger_export_sdk`，即 `profile=all` |
+| 同上 default / worker | 972 / 983 | 镜像 `route-manifest.{default,worker,all}.json` |
+| SDK 镜像模块 | 51 个模块 / 991 条 | `docs/api-contract/generated/modules/*.json` |
+| SDK route-table | 49 文件 / 953 字面量（去重 948） | 占 991 的 96.2% |
+| SDK 路线覆盖统计 | 926 / 991（93.4%） | 877 强覆盖 + 49 版本别名，见 `ROUTE-COVERAGE-STATS.md` |
+
+口径说明：14 条 CAS 路由仅存在于可选 feature `cas-sso`，不进入 `ledger_export_sdk`，因此 `quality:route-set-parity` 显式豁免、`audit:contract-drift` 恒报这 14 条，**均属预期，不是缺口**。本轮契约镜像已追平 `b25027ce9`：新增 4 条归档管理端点 `/_synapse/admin/v1/archive/*`（`admin` 页 193 → 197），新增 `AdminArchiveManager`，route-table 949 → 953。
+
+### 14.2 本轮已闭环（SDK 工作区改动，尚未提交）
+
+| 级别 | 项 | 落点 |
+| --- | --- | --- |
+| P0 | MSC4155 文档与 JSDoc 对齐 | `docs/MSC_SEMANTICS.md`、`docs/MSC_SDK_MAPPING.md`、源码 JSDoc |
+| P1 | `RoomManager.redactEvent` 支持 `with_rel_types` | `src/room/RoomManager.ts` |
+| P1 | `queryProfiles` 改走生成的契约路径断言 | 对应 manager + 生成契约表 |
+| P1 | MSC4204 / 线程路由文档映射修正 | `docs/MSC_SDK_MAPPING.md` |
+| P2 | sticky REST 建模 `sticky_duration_ms` / `sticky_expiry_ts` | room-summary 类型与文档 |
+| P2 | sliding sync `profile_updates` 类型化（`null` = `LEFT_ROOM`） | `src/sliding-sync.ts`、`src/sliding-sync/__generated__/dto.ts` |
+| P2 | MSC3720 双入口收敛：保留 fail-closed 的 `AccountStatusManager`，`AccountManager.getAccountStatuses` 标 `@deprecated` 并委托 | `src/account/*` |
+| P2 | 文档整体刷新 | `docs/MSC_SEMANTICS.md`、`docs/MSC_SDK_MAPPING.md`、`docs/sdk-encapsulation-audit.md`、`docs/api-contract/*` |
+| 修复 | wire-format 2 条：`updateSummary` 因门禁把局部 `const body` 误绑定到 `UpdateSummaryBody` 参数（改名 `stickyBody` 后解析正常）；`syncSummary` 后端不读请求体，不再发送 body | `src/room-summary/sub-managers/room-event-operation-manager.ts`、`src/room-summary/index.ts` |
+
+### 14.3 门禁复核矩阵（2026-12-16）
+
+通过项：
+
+| 门禁 | 结果 | 关键数字 |
+| --- | --- | --- |
+| `contract:check` / `contract:codegen:check` | ✅ | 镜像与 51 个模块 manifest 字节一致 |
+| `quality:contracts`（汇总） | ✅ | 仅 `quality:msc` 非严格模式带基线漂移告警 |
+| `quality:route-set-parity` | ✅ | route-table 49 文件 / 953 条；ledger 51 模块 / 991 条；豁免 CAS 14 条；0 违规 / 0 waiver |
+| `quality:path-contract` | ✅ | 477 文件 / 911 调用 / 909 匹配 / 2 waiver（wildcard）/ 0 mismatch / 9 dynamic 跳过；2 个包装器未覆盖：`requestOtherUrl`（5/5 文件）、`sendToDeviceRequest`（2/2 文件） |
+| `quality:wire-format` | ✅ | 后端 `b25027ce9`；1095 调用点 / 6 路径未解析 / 0 未豁免违规 / 0 waiver；sidecar v5 974 条（654 none / 76 opaque / 229 typed name match / 15 ambiguous+foreign） |
+| `quality:docs-counts`、`quality:unsupported-docs`、`quality:debt-markers`、`quality:type-coverage`、`quality:contract-freshness`、`quality:pin-vs-backend`、`quality:waiver-expiry`、`quality:contract-provenance`、`quality:unsupported-claims`、`audit:known-issues`、`audit:doc-version-claims`、`quality:gate-reachability` | ✅ | 全部通过 |
+
+失败项（1 个，跨仓流程问题，非 SDK 代码缺陷；此前另有 2 个基线门禁已在本节执行记录中修复）：
+
+| 门禁 | 现象 | 判定 |
+| --- | --- | --- |
+| `quality:cross-repo-pin` | `Tjg/meta/sdk-pin.json` 的 `synapse_rust_commit` = `3491ee46…`，实际 HEAD = `b25027ce9…`；SDK 车道 ledger 快照在钉点后发生变化；`sdk_commit` / `ledger_schema` / `tarball_sha256` 三项 OK | 跨仓钉点未随本轮刷新，需先提交 SDK / 后端再跑脚本给出的 5 步流程 |
+
+已在本次复审中修复的 2 项（2026-12-16 执行后复核转绿）：
+
+| 门禁 | 原现象 | 处置与现状 |
+| --- | --- | --- |
+| `quality:swallow-fallbacks` | 2 条 `STALE`（`src/app-service/index.ts:717`、`:756`，对应 SDK 提交 `689147322` 删除的 `queryUsers` / `queryLocations`），0 新增 | 执行 `--update-baseline --accept-new` 回收 STALE，并把既有白名单站点 `src/tags/index.ts:148`（带 `@swallow-error` owner `langkebo` / expires `2027-06-30`）纳入基线；现 39/39 绿、stale 0、new 0 |
+| `quality:msc:strict` | 基线 75 vs 当前 76：新增 MSC4262，移动 MSC3912 / MSC4354 / MSC2677；文档覆盖率已 100% | 执行 `--update-baseline --accept-new`；基线 75 → 76，严格模式绿，文档覆盖率 100%（76/0） |
+
+### 14.4 残留问题与已执行动作
+
+已执行（2026-12-16，均落在 SDK / 后端工作区，未提交）：
+
+1. **swallow-fallbacks 基线回收**：`node scripts/quality/check-swallow-fallbacks.mjs --update-baseline --accept-new`，回收 2 条 app-service STALE，基线 39 条。
+2. **msc:strict 基线刷新**：`node scripts/quality/check-msc-changes.mjs --update-baseline --accept-new`，基线 76 条（含 MSC4262 新增项与 3 项移动）。
+3. **后端文档修正**：`docs/synapse-rust/MSC_SEMANTICS.md` 第 57 行 MSC4262 行已改写——保留「编号借用 + 形状漂移」结论，把「无 `fields` / `removed` / `null` 语义」更正为「无 `fields` opt-in / `{updated, removed}` 形状；已实现用户离开共享房间时该 uid 值为 `null`（LEFT_ROOM，upstream #20203）」；SDK `docs/MSC_SEMANTICS.md` 第 35 行同步去掉「后端文档与实现形状漂移」表述。
+4. **元数据同步（部分）**：`docs/api-contract/contract-version.yml` 全局字段已同步为 `b25027ce9` / `972/983/991` / `released 2026-12-16`；`docs/api-contract/cas.md` 第 147 行「974 条」更正为「972 条（all profile 991 条）」。
+
+仍待处理：
+
+5. **跨仓钉点漂移（流程，需提交）**：提交 SDK / 后端改动后依次执行 `pnpm contract:sync && pnpm contract:codegen` → `pnpm quality:wire-format:refresh && pnpm quality:admin-response-contract:refresh` → `node ../Tjg/scripts/pack-sdk-tarball.mjs --apply --allow-commit-drift` → `node scripts/quality/check-cross-repo-pin.mjs`；或在 `scripts/quality/cross-repo-pin-waivers.json` 登记限时豁免。
+6. **模块级元数据**：`contract-version.yml` 的模块级 `endpoints` / `coverage` 仍为 2026-12-14 快照（与 generated 存在 17 个模块条数差异，且缺 `dehydrated_device` / `msc4388_rendezvous` / `vendor` 三个新模块）；因 `coverage` 无机器派生来源，已在文件头注明待模块页复核时统一重算，当前无门禁校验该文件。
+7. **静态校验盲区（持续跟踪，非缺陷）**：`path-contract` 未覆盖包装器 `requestOtherUrl`（5/5 文件）与 `sendToDeviceRequest`（2/2 文件），另有 12 处 namespace 外调用、14 个 identity 包装器；`wire-format` 有 6 处路径无法静态解析（动态路径 / 变量拼接）；`audit:contract-drift` 恒有 14 条 CAS 可选特性差异。
+8. **前提声明**：`synapse-rust` 工作区当前处于 dirty 状态（`docs/openapi/route-table.json`、`docs/synapse-rust/MSC_SEMANTICS.md` 等未提交），本节数字基于该工作区与当前 SDK 工作区测得。
+
+### 14.5 复现命令
+
+```bash
+# 在 matrix-js-sdk 仓库根执行
+pnpm contract:check && pnpm contract:codegen:check
+pnpm quality:contracts              # 当前全绿（含 msc:strict）
+pnpm quality:route-set-parity
+pnpm quality:path-contract
+pnpm quality:wire-format
+pnpm quality:swallow-fallbacks      # 当前绿：39/39
+pnpm quality:msc                    # 当前绿
+pnpm quality:msc:strict             # 当前绿：基线 76 = 当前 76
+pnpm quality:cross-repo-pin         # 仍红：pin 漂移（需提交后刷新）
+```

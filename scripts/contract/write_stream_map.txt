@@ -383,6 +383,7 @@ POST	/_synapse/admin/v1/appservices/{as_id}/events	-
 POST	/_synapse/admin/v1/appservices/{as_id}/ping	-
 POST	/_synapse/admin/v1/appservices/{as_id}/state	-
 POST	/_synapse/admin/v1/appservices/{as_id}/users	-
+POST	/_synapse/admin/v1/archive/run	-
 POST	/_synapse/admin/v1/audit/events	-
 POST	/_synapse/admin/v1/background_updates	-
 POST	/_synapse/admin/v1/background_updates/cleanup_locks	-

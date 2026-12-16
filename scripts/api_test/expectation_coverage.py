@@ -72,9 +72,7 @@ def load_public_routes(path: Path = LEDGER) -> list[str]:
     return routes
 
 
-def declared_expectation(
-    schemas: dict, overrides: dict, key: str
-) -> str | None:
+def declared_expectation(schemas: dict, overrides: dict, key: str) -> str | None:
     """`key` 在 expectations.yaml 里属于哪种「可判定期望」，没有则 None。"""
     rule = schemas.get(key) or {}
     if isinstance(rule, dict) and any(k in rule for k in SHAPE_KEYS):
@@ -142,7 +140,7 @@ def main(argv: list[str]) -> int:
     print(
         "  修法：在 `schemas:` 写成功响应形状（type/fields/non_empty），"
         "或在 `overrides:` 写 `expect_status: [...]`；"
-        "确实不该测的写 `skip: \"原因\"`。",
+        '确实不该测的写 `skip: "原因"`。',
         file=sys.stderr,
     )
     return 1

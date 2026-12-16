@@ -2194,10 +2194,17 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=944
-BASELINE_STATIC=1488
+BASELINE_DYNAMIC_TEST_INFRA=968
+BASELINE_STATIC=1522
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1478
+SQLX_CACHE_ENTRIES=1480
+<!-- 2026-12-16（发布前收尾：动态 SQL 合规化 + 棘轮跟随实测收紧）:
+     SQLX_CACHE_ENTRIES 1478 → 1480（净 +2 = 增 2）——`synapse-storage/src/admin_media/query.rs`
+     的 `get_user_media` / `get_room_media` 两处计数查询由 `sqlx::query_scalar::<_, i64>(字面量)`
+     改为 `sqlx::query_scalar!` 编译期宏（列别名标 `total!` 保证非空）。
+     BASELINE_DYNAMIC_TEST_INFRA 944 → 968、BASELINE_STATIC 1488 → 1522：
+     跟随 12-15 的 ARCH-04 归档与 F4 留存批次真库 `db_tests` 新增夹具与静态查询，
+     逐文件增減明细见 `scripts/ci/sqlx_dynamic_ratio_baseline`。 -->
 <!-- 2026-12-15（ARCH-04 F4 成员墓碑清理）: SQLX_CACHE_ENTRIES 1477 → 1478（净 +1 = 增 1）。
      新增 `synapse-storage/src/retention/membership.rs::delete_membership_tombstones_before`
      的批量删除静态查询（按 `leave` + `updated_ts < cutoff` + 无 join 当前成员 + 无 cutoff 后事件分批清理）。 -->

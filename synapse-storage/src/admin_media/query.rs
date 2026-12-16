@@ -116,12 +116,13 @@ impl AdminMediaStorage {
         };
 
         // 该用户的全量媒体数（与游标/limit 无关；否则 total 就是当前页长度）。
-        let total: i64 =
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::BIGINT FROM media_metadata WHERE uploader_user_id = $1")
-                .bind(user_id)
-                .fetch_one(&*self.pool)
-                .await
-                .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
+        let total: i64 = sqlx::query_scalar!(
+            r#"SELECT COUNT(*)::BIGINT AS "total!" FROM media_metadata WHERE uploader_user_id = $1"#,
+            user_id
+        )
+        .fetch_one(&*self.pool)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
 
         Ok(AdminMediaPage { media: media.into_iter().map(map_media_row).collect(), next_batch, total })
     }
@@ -161,10 +162,10 @@ impl AdminMediaStorage {
         };
 
         // 房间内全量媒体数（同一筛选条件、去掉游标；管理端要靠它算总页数）。
-        let total: i64 = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(DISTINCT mm.media_id)::BIGINT FROM room_events re INNER JOIN media_metadata mm ON mm.media_id = SPLIT_PART(SUBSTRING(re.content->>'url' FROM 7), '/', 2) WHERE re.room_id = $1 AND re.content->>'url' LIKE 'mxc://%' AND mm.content_type IS NOT NULL",
+        let total: i64 = sqlx::query_scalar!(
+            r#"SELECT COUNT(DISTINCT mm.media_id)::BIGINT AS "total!" FROM room_events re INNER JOIN media_metadata mm ON mm.media_id = SPLIT_PART(SUBSTRING(re.content->>'url' FROM 7), '/', 2) WHERE re.room_id = $1 AND re.content->>'url' LIKE 'mxc://%' AND mm.content_type IS NOT NULL"#,
+            room_id
         )
-        .bind(room_id)
         .fetch_one(&*self.pool)
         .await
         .map_err(|e| ApiError::internal_with_cause("Database error", e))?;

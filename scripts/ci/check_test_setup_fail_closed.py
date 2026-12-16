@@ -136,7 +136,9 @@ def main() -> int:
             violations.append((rel, index + 1, name, " / ".join(reasons)))
         for match in FAIL_OPEN_DESTRUCTURE.finditer(text):
             line_no = text.count("\n", 0, match.start()) + 1
-            violations.append((rel, line_no, "let Some(…)", "调用点 fail-open（拿不到夹具就 return）"))
+            violations.append(
+                (rel, line_no, "let Some(…)", "调用点 fail-open（拿不到夹具就 return）")
+            )
 
     violations.sort()
     print(
@@ -148,15 +150,13 @@ def main() -> int:
             print(f"  {rel}:{line}  {name}  [{reason}]")
         print(
             "\n修法：夹具直接返回实体（`-> axum::Router` / `-> PgPool` / `-> TestContext`），\n"
-            "缺库在夹具里 panic（`panic!(\"<哪个夹具> failed: {e} — refusing to skip-as-pass\")`）。\n"
+            '缺库在夹具里 panic（`panic!("<哪个夹具> failed: {e} — refusing to skip-as-pass")`）。\n'
             "仅当『无库不跑』是设计意图时才登记白名单并写明理由。\n"
             "背景：docs/audit/TEST_COMPROMISE_AUDIT_2026-10-25.md §2"
         )
         return 1
 
-    print(
-        "OK 没有 fail-open 的测试夹具：夹具不返回 Option，缺库/建池失败一律 panic"
-    )
+    print("OK 没有 fail-open 的测试夹具：夹具不返回 Option，缺库/建池失败一律 panic")
     return 0
 
 

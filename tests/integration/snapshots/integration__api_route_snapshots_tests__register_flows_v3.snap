@@ -8,11 +8,6 @@ expression: body
       "stages": [
         "m.login.dummy"
       ]
-    },
-    {
-      "stages": [
-        "m.login.registration_token"
-      ]
     }
   ],
   "params": {}

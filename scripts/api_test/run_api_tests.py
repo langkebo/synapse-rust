@@ -1370,7 +1370,11 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
     # 就是「两个规则来源不对称」最典型的症状）。HEAD 只按状态码判定，
     # 响应体层面的合规性交给同一路径的 GET 探测负责。
     if method == "HEAD":
-        if _status_is_success(status) or status in ACCEPTABLE_4XX or status in AUTH_REJECT_CODES:
+        if (
+            _status_is_success(status)
+            or status in ACCEPTABLE_4XX
+            or status in AUTH_REJECT_CODES
+        ):
             result.checks.append(f"HEAD 无响应体，只按状态码判定（HTTP {status}）")
             return VERDICT_PASS
         result.issues.append(f"HEAD 出现未预期状态码 {status}")

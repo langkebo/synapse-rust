@@ -60,14 +60,23 @@ const COMMON_LIB: &str = "synapse-common/src/lib.rs";
 /// mint a second template.
 ///
 /// This is a **list** for two reasons. First, `synapse-e2ee` has more than one
-/// carrier (`backup/storage.rs` since C19b, `olm/storage.rs` since C25), and the
+/// carrier (`backup/storage/db_tests.rs` since C19b, `olm/storage.rs` since C25), and the
 /// guard's property is about *every* fixture, not one representative. Second, the
 /// original single entry (`verification/service.rs`) was left dangling when
 /// `88001b4a9` deleted that module, so the guard panicked on a missing file and
 /// stopped checking the property at all (D-52). Re-point a path here whenever its
 /// module is removed; keeping all carriers listed makes that failure visible for
 /// each of them.
-const E2EE: &[&str] = &["synapse-e2ee/src/backup/storage.rs", "synapse-e2ee/src/olm/storage.rs"];
+const E2EE: &[&str] = &[
+    "synapse-e2ee/src/backup/service/db_tests.rs",
+    "synapse-e2ee/src/backup/storage/db_tests.rs",
+    "synapse-e2ee/src/key_request/service.rs",
+    "synapse-e2ee/src/key_request/storage.rs",
+    "synapse-e2ee/src/key_rotation/db_tests.rs",
+    "synapse-e2ee/src/key_rotation/service/db_tests.rs",
+    "synapse-e2ee/src/megolm/storage/db_tests.rs",
+    "synapse-e2ee/src/olm/storage.rs",
+];
 
 /// D-79（2026-09-26）：`synapse-federation` 补上了自己的 per-test schema 适配器，于是它
 /// 也持有一份 `BASELINE_SQL` 副本 —— 「每个副本都要被扫到」正是本守卫自己的要求，

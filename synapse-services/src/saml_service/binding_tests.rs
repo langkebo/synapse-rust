@@ -127,7 +127,9 @@ async fn setup(
 }
 
 fn acs_url() -> String {
-    format!("https://{SERVER}/_matrix/client/v3/login/sso/redirect/saml")
+    // 与 `SamlConfig::get_sp_acs_url` 的默认值一致：IdP 投递 Response 的消费端点是
+    // `callback`，不是客户端发起登录的 `sso/redirect/saml`。
+    format!("https://{SERVER}/_matrix/client/v3/login/saml/callback")
 }
 
 fn build_response(request_id: &str, name_id: &str, uid: &str) -> String {

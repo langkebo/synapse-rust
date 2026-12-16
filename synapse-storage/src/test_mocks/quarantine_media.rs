@@ -100,8 +100,9 @@ impl QuarantinedMediaChangeStoreApi for InMemoryQuarantineMediaChangeStore {
         _server_name: &str,
         _quarantine_status: &str,
     ) -> Result<bool, ApiError> {
-        // No media_metadata table in this in-memory double; report as no-op.
-        Ok(false)
+        // No media_metadata table in this in-memory double; report as no-op
+        // success, matching `set_media_quarantine_status_batch`.
+        Ok(true)
     }
 
     async fn get_current_stream_id(&self) -> Result<i64, ApiError> {
