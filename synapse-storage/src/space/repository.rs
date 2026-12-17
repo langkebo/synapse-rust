@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
+mod children;
 mod hierarchy;
 
 fn escape_like_pattern(input: &str) -> String {
@@ -86,13 +87,8 @@ impl SpaceStorage {
 
     /// See [`get_space_by_room`].
     pub async fn get_space_by_room(&self, room_id: &str) -> Result<Option<Space>, sqlx::Error> {
-        sqlx::query_as!(
-            Space,
-            r#"SELECT space_id, room_id AS "room_id!", name, topic, avatar_url, creator, join_rule AS "join_rule!", visibility, created_ts, updated_ts, is_public AS "is_public!", parent_space_id, room_type FROM spaces WHERE room_id = $1"#,
-            room_id,
-        )
-        .fetch_optional(&*self.pool)
-        .await
+        let mut conn = self.pool.acquire().await?;
+        Self::get_space_by_room_on(&mut conn, room_id).await
     }
 
     /// See [`get_spaces_by_rooms_batch`].
@@ -148,57 +144,6 @@ impl SpaceStorage {
     /// See [`delete_space`].
     pub async fn delete_space(&self, space_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query!(r"DELETE FROM spaces WHERE space_id = $1", space_id).execute(&*self.pool).await?;
-        Ok(())
-    }
-
-    /// See [`add_child`].
-    pub async fn add_child(&self, request: AddChildRequest) -> Result<SpaceChild, sqlx::Error> {
-        let now = current_timestamp_millis();
-        let via_servers =
-            serde_json::Value::Array(request.via_servers.iter().cloned().map(serde_json::Value::String).collect());
-
-        sqlx::query_as!(
-            SpaceChild,
-            r#"
-            INSERT INTO space_children (
-                space_id, room_id, sender, is_suggested, via_servers, added_ts
-            )
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (space_id, room_id) DO UPDATE SET
-                via_servers = EXCLUDED.via_servers,
-                is_suggested = EXCLUDED.is_suggested,
-                sender = EXCLUDED.sender,
-                added_ts = EXCLUDED.added_ts
-            RETURNING
-                id,
-                space_id,
-                room_id,
-                sender,
-                is_suggested AS "is_suggested!",
-                ARRAY(SELECT jsonb_array_elements_text(via_servers)) as "via_servers!",
-                added_ts,
-                NULL::TEXT as "order",
-                NULL::BOOLEAN as suggested,
-                NULL::TEXT as added_by,
-                NULL::BIGINT as removed_ts
-            "#,
-            &request.space_id,
-            &request.room_id,
-            &request.sender,
-            request.is_suggested,
-            &via_servers,
-            now,
-        )
-        .fetch_one(&*self.pool)
-        .await
-    }
-
-    /// See [`remove_child`].
-    pub async fn remove_child(&self, space_id: &str, room_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query!(r"DELETE FROM space_children WHERE space_id = $1 AND room_id = $2", space_id, room_id)
-            .execute(&*self.pool)
-            .await?;
-
         Ok(())
     }
 
@@ -376,80 +321,6 @@ impl SpaceStorage {
             space_id,
         )
         .fetch_optional(&*self.pool)
-        .await
-    }
-
-    /// See [`update_space_summary`].
-    pub async fn update_space_summary(&self, space_id: &str) -> Result<(), sqlx::Error> {
-        let now = current_timestamp_millis();
-
-        let children_count: i64 =
-            sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM space_children WHERE space_id = $1"#, space_id,)
-                .fetch_one(&*self.pool)
-                .await?;
-
-        let member_count: i64 = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) AS "count!" FROM space_members WHERE space_id = $1 AND membership = 'join'"#,
-            space_id,
-        )
-        .fetch_one(&*self.pool)
-        .await?;
-
-        let summary = serde_json::json!({
-            "children_count": children_count,
-            "member_count": member_count,
-        });
-
-        sqlx::query!(
-            r"
-            INSERT INTO space_summaries (space_id, summary, children_count, member_count, updated_ts)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (space_id) DO UPDATE SET
-                summary = EXCLUDED.summary,
-                children_count = EXCLUDED.children_count,
-                member_count = EXCLUDED.member_count,
-                updated_ts = EXCLUDED.updated_ts
-            ",
-            space_id,
-            &summary,
-            children_count,
-            member_count,
-            now,
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(())
-    }
-
-    /// See [`add_space_event`].
-    pub async fn add_space_event(
-        &self,
-        event_id: &str,
-        space_id: &str,
-        event_type: &str,
-        sender: &str,
-        content: serde_json::Value,
-        state_key: Option<&str>,
-    ) -> Result<SpaceEvent, sqlx::Error> {
-        let now = current_timestamp_millis();
-
-        sqlx::query_as!(
-            SpaceEvent,
-            r"
-            INSERT INTO space_events (event_id, space_id, event_type, sender, content, state_key, origin_server_ts)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING event_id, space_id, event_type, sender, content, state_key, origin_server_ts, processed_ts
-            ",
-            event_id,
-            space_id,
-            event_type,
-            sender,
-            &content,
-            state_key,
-            now,
-        )
-        .fetch_one(&*self.pool)
         .await
     }
 

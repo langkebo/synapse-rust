@@ -6614,10 +6614,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_event_archive_manifests_active_room
 -- 存量库（已是旧形态，`CREATE TABLE IF NOT EXISTS` 对已存在表整体空转）在下面
 -- 先回填并合并旧伪空间到其真实 `room_id`，再把约束补齐。
 --
--- 合并规则：所有以旧 `space_id` 为键的子表行改挂到真实 ID（冲突则去重）；
--- `space_events` 直接改 `space_id`；`spaces.parent_space_id` 与
--- `space_hierarchy.parent_space_id` 指向旧 ID 的同步改写；目标 ID 已存在时删除
--- 旧 `spaces` 行，否则原地改 `space_id`。全流程幂等。
+-- 合并顺序（真实旧库演练教训）：`space_summaries` / `space_events` 都带
+-- `REFERENCES spaces(space_id)` 外键，而旧实现先改挂子表再改父行 ⇒ 目标父行
+-- 尚不存在，直接触发 `fk_space_summary_space` 违例；直接 UPDATE `spaces.space_id`
+-- 又会因为引用方外键没有 ON UPDATE CASCADE 而失败。因此改为：
+--   复制目标父行（已存在则跳过）→ 改挂所有子表 → 改写 parent_space_id → 删除旧父行。
+-- 旧库若已存在 `uq_spaces_room_id`，旧伪空间行与其复制出的新行 `room_id` 相同会
+-- 冲突，所以在存在伪空间行时先临时摘下唯一/检查约束，收敛后再统一补回。
+-- 所有子表冲突都以 DO NOTHING / 去重方式处理，全流程幂等。
 -- ============================================================================
 DO $$
 DECLARE
@@ -6628,6 +6632,11 @@ BEGIN
     UPDATE spaces SET room_id = space_id WHERE room_id IS NULL OR room_id = '';
 
     -- 2. 迁移历史伪空间 `!space_<uuid>` 到真实房间 ID，并合并所有引用子表。
+    IF EXISTS (SELECT 1 FROM spaces WHERE space_id <> room_id) THEN
+        ALTER TABLE spaces DROP CONSTRAINT IF EXISTS uq_spaces_room_id;
+        ALTER TABLE spaces DROP CONSTRAINT IF EXISTS ck_spaces_space_id_is_room_id;
+    END IF;
+
     LOOP
         old_id := NULL;
         new_id := NULL;
@@ -6639,6 +6648,21 @@ BEGIN
          LIMIT 1;
         EXIT WHEN old_id IS NULL;
 
+        -- 2.1 先补齐目标父行（已存在则跳过），后续带 FK 的子表改挂才有落点。
+        INSERT INTO spaces (
+            space_id, room_id, name, creator, created_ts, is_public, is_private,
+            member_count, topic, avatar_url, canonical_alias, history_visibility,
+            join_rule, visibility, parent_space_id, room_type, updated_ts
+        )
+        SELECT
+            new_id, new_id, name, creator, created_ts, is_public, is_private,
+            member_count, topic, avatar_url, canonical_alias, history_visibility,
+            join_rule, visibility, parent_space_id, room_type, updated_ts
+          FROM spaces
+         WHERE space_id = old_id
+        ON CONFLICT (space_id) DO NOTHING;
+
+        -- 2.2 改挂无外键子表。
         INSERT INTO space_children (space_id, room_id, sender, is_suggested, via_servers, added_ts)
         SELECT new_id, room_id, sender, is_suggested, via_servers, added_ts
           FROM space_children
@@ -6660,6 +6684,7 @@ BEGIN
         ON CONFLICT (space_id, room_id) DO NOTHING;
         DELETE FROM space_hierarchy WHERE space_id = old_id;
 
+        -- 2.3 改挂带外键子表（目标父行已在 2.1 补齐）。
         DELETE FROM space_summaries
          WHERE space_id = old_id
            AND EXISTS (SELECT 1 FROM space_summaries WHERE space_id = new_id);
@@ -6672,14 +6697,11 @@ BEGIN
 
         UPDATE space_events SET space_id = new_id WHERE space_id = old_id;
 
+        -- 2.4 改写父子引用，再删除已无引用的旧父行（不会级联丢子表数据）。
         UPDATE spaces SET parent_space_id = new_id WHERE parent_space_id = old_id;
         UPDATE space_hierarchy SET parent_space_id = new_id WHERE parent_space_id = old_id;
 
-        IF EXISTS (SELECT 1 FROM spaces WHERE space_id = new_id) THEN
-            DELETE FROM spaces WHERE space_id = old_id;
-        ELSE
-            UPDATE spaces SET space_id = new_id WHERE space_id = old_id;
-        END IF;
+        DELETE FROM spaces WHERE space_id = old_id;
     END LOOP;
 
     -- 3. 约束收敛（新库已内联创建，此处分支幂等跳过）。

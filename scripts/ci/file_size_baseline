@@ -4,7 +4,6 @@
 # Regenerate: python3 scripts/ci/check_file_size_ratchet.py --update
 # Threshold: 600 lines.
 
-1254 synapse-storage/src/space/repository.rs
 1252 synapse-storage/src/federation_blacklist.rs
 1248 synapse-storage/src/refresh_token/mod.rs
 1248 synapse-web/src/routes/federation/keys.rs
@@ -21,6 +20,7 @@
 1142 synapse-storage/src/invite_blocklist.rs
 1128 synapse-storage/src/application_service/db_tests.rs
 1126 synapse-federation/src/event_broadcaster.rs
+1125 synapse-storage/src/space/repository.rs
 1113 synapse-common/src/crypto.rs
 1111 synapse-services/src/worker/topology_validator.rs
 1102 synapse-services/src/server_notification_service.rs

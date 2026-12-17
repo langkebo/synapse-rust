@@ -143,3 +143,94 @@ pub(super) async fn test_get_space_member_and_child_count() {
 
     cleanup(&pool, &space.space_id).await;
 }
+
+// === Test 17: m.space.child event projection keeps the index in sync ===
+#[tokio::test]
+pub(super) async fn test_project_space_child_event_upserts_and_deletes_index_row() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = SpaceStorage::new(&pool, "example.com");
+    let room_id = format!("!sp_proj_{}:example.com", uuid::Uuid::new_v4());
+    let child_room_id = format!("!child_proj_{}:example.com", uuid::Uuid::new_v4());
+    let space = storage
+        .create_space(CreateSpaceRequest {
+            room_id,
+            name: Some("Projection Space".to_string()),
+            topic: None,
+            avatar_url: None,
+            creator: "@proj:example.com".to_string(),
+            join_rule: None,
+            visibility: None,
+            is_public: None,
+            parent_space_id: None,
+        })
+        .await
+        .unwrap();
+
+    storage
+        .project_space_child_event(
+            &space.room_id,
+            &child_room_id,
+            "@proj:example.com",
+            &serde_json::json!({"via": ["example.com"], "suggested": true}),
+            1234,
+        )
+        .await
+        .expect("project add should succeed");
+    let children = storage.get_space_children(&space.space_id).await.unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].room_id, child_room_id);
+    assert_eq!(children[0].via_servers, vec!["example.com".to_string()]);
+    assert!(children[0].is_suggested);
+    assert_eq!(children[0].added_ts, 1234);
+
+    // Empty `via` is the spec removal marker and must delete the index row.
+    storage
+        .project_space_child_event(&space.room_id, &child_room_id, "@proj:example.com", &serde_json::json!({}), 5678)
+        .await
+        .expect("project remove should succeed");
+    assert!(storage.get_space_children(&space.space_id).await.unwrap().is_empty());
+
+    cleanup(&pool, &space.space_id).await;
+}
+
+// === Test 18: tx variants roll back together ===
+#[tokio::test]
+pub(super) async fn test_add_child_tx_rolls_back_on_drop() {
+    let (_isolated, pool) = test_pool().await;
+    let storage = SpaceStorage::new(&pool, "example.com");
+    let room_id = format!("!sp_tx_{}:example.com", uuid::Uuid::new_v4());
+    let child_room_id = format!("!child_tx_{}:example.com", uuid::Uuid::new_v4());
+    let space = storage
+        .create_space(CreateSpaceRequest {
+            room_id,
+            name: Some("Tx Space".to_string()),
+            topic: None,
+            avatar_url: None,
+            creator: "@tx:example.com".to_string(),
+            join_rule: None,
+            visibility: None,
+            is_public: None,
+            parent_space_id: None,
+        })
+        .await
+        .unwrap();
+
+    let mut tx = storage.begin().await.expect("begin tx");
+    storage
+        .add_child_tx(
+            &mut tx,
+            AddChildRequest {
+                space_id: space.space_id.clone(),
+                room_id: child_room_id,
+                sender: "@tx:example.com".to_string(),
+                is_suggested: false,
+                via_servers: vec!["example.com".to_string()],
+            },
+        )
+        .await
+        .expect("add_child_tx");
+    tx.rollback().await.expect("rollback");
+    assert!(storage.get_space_children(&space.space_id).await.unwrap().is_empty());
+
+    cleanup(&pool, &space.space_id).await;
+}

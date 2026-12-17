@@ -77,22 +77,25 @@ impl SpaceStorage {
         .fetch_all(&*self.pool)
         .await?;
 
-        let has_child_events = !rows.is_empty();
-        let mut events: Vec<serde_json::Value> = rows
-            .into_iter()
-            .filter(|row| row.content.get("via").and_then(|via| via.as_array()).is_some_and(|via| !via.is_empty()))
-            .map(|row| {
-                serde_json::json!({
-                    "type": "m.space.child",
-                    "state_key": row.state_key,
-                    "content": row.content,
-                    "sender": row.sender,
-                    "origin_server_ts": row.origin_server_ts,
+        let mut events: Vec<serde_json::Value> =
+            rows.into_iter()
+                .filter(|row| {
+                    row.content.get("via").and_then(|via| via.as_array()).is_some_and(|via| {
+                        via.iter().any(|server| server.as_str().is_some_and(|s| !s.trim().is_empty()))
+                    })
                 })
-            })
-            .collect();
+                .map(|row| {
+                    serde_json::json!({
+                        "type": "m.space.child",
+                        "state_key": row.state_key,
+                        "content": row.content,
+                        "sender": row.sender,
+                        "origin_server_ts": row.origin_server_ts,
+                    })
+                })
+                .collect();
 
-        if !has_child_events {
+        if events.is_empty() {
             let children = if let Some(space) = self.get_space_by_room(room_id).await? {
                 self.get_space_children(&space.space_id).await?
             } else {

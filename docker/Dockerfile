@@ -185,9 +185,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 COPY . .
 
 # [O2-1] 真实编译阶段：使用 target/ 缓存，增量构建不再重编依赖
+#
+# 注意：`COPY . .` 会把上一阶段追加过镜像源的 `.cargo/config.toml` 覆盖回仓库原版，
+# 若不在此处重新追加，`cargo build` 会重新访问 crates.io（实测国内网络 SSL EOF）。
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/workspace/target,sharing=locked \
+    if [ -n "${CARGO_REGISTRY}" ] && [ "${CARGO_REGISTRY}" != "https://index.crates.io/" ]; then \
+        printf '[source.crates-io]\nreplace-with = "mirror"\n\n[source.mirror]\nregistry = "sparse+%s"\n' \
+            "${CARGO_REGISTRY}" >> .cargo/config.toml; \
+    fi && \
     cargo build --release --locked ${CARGO_FEATURE_ARGS} --bin synapse-rust --bin synapse_worker --bin healthcheck && \
     install -Dm755 target/release/synapse-rust          /out/app/synapse-rust && \
     # W-D: the worker process binary. Without it a containerised multi-process

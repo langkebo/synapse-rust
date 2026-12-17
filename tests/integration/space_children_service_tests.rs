@@ -501,3 +501,75 @@ async fn hierarchy_children_state_reads_real_state_events() {
     assert_eq!(grandchild_state["content"], serde_json::json!({"via": ["localhost"], "suggested": true}));
     assert_eq!(grandchild_state["sender"], creator);
 }
+
+/// An empty `via` list must be filled with this server's name so the child
+/// link is not mistaken for a removal marker.
+#[tokio::test]
+async fn add_child_with_empty_via_defaults_to_server_name() {
+    let pool = require_test_pool().await;
+    let svc = build_service(&pool);
+
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let space_room = format!("!space_{suffix}:localhost");
+    let child_room = format!("!child_{suffix}:localhost");
+    let creator = format!("@creator_{suffix}:localhost");
+    seed_room_with_creator(&pool, &space_room, &creator).await;
+    seed_room_with_creator(&pool, &child_room, &creator).await;
+    let space_id = seed_space(&pool, &space_room, &creator).await;
+
+    let child = svc
+        .add_child(AddChildRequest {
+            space_id,
+            room_id: child_room.clone(),
+            sender: creator,
+            is_suggested: false,
+            via_servers: vec![],
+        })
+        .await
+        .expect("add_child");
+    assert_eq!(child.via_servers, vec!["localhost".to_string()]);
+    let (_, content) =
+        latest_space_child_event(&pool, &space_room, &child_room).await.expect("m.space.child state event");
+    assert_eq!(content["via"], serde_json::json!(["localhost"]));
+}
+
+/// Generic `m.space.child` state writes (e.g. `/send_state` on a space room)
+/// must project into the `space_children` index, and empty content must remove
+/// the child row.
+#[tokio::test]
+async fn generic_space_child_state_event_projects_index() {
+    let pool = require_test_pool().await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let space_room = format!("!space_{suffix}:localhost");
+    let child_room = format!("!child_{suffix}:localhost");
+    let creator = format!("@creator_{suffix}:localhost");
+    seed_room_with_creator(&pool, &space_room, &creator).await;
+    seed_room_with_creator(&pool, &child_room, &creator).await;
+    seed_space(&pool, &space_room, &creator).await;
+    let pool_arc = Arc::new(pool.clone());
+    let storage = SpaceStorage::new(&pool_arc, "localhost");
+    let messaging = build_messaging(&pool_arc);
+
+    let build_params = |content: serde_json::Value| synapse_storage::CreateEventParams {
+        event_id: format!("${}:localhost", uuid::Uuid::new_v4()),
+        room_id: space_room.clone(),
+        user_id: creator.clone(),
+        event_type: "m.space.child".to_string(),
+        content,
+        state_key: Some(child_room.clone()),
+        origin_server_ts: synapse_common::current_timestamp_millis(),
+        redacts: None,
+    };
+    messaging
+        .create_event(build_params(serde_json::json!({"via": ["localhost"], "suggested": true})), None)
+        .await
+        .expect("add m.space.child state event");
+    let children = storage.get_space_children(&space_room).await.expect("get_space_children");
+    assert_eq!(children.len(), 1, "generic state write must be projected into the index");
+    assert_eq!(children[0].room_id, child_room);
+    assert!(children[0].is_suggested);
+
+    messaging.create_event(build_params(serde_json::json!({})), None).await.expect("remove state event");
+    let children = storage.get_space_children(&space_room).await.expect("get_space_children");
+    assert!(children.is_empty(), "empty m.space.child content must remove the index row");
+}

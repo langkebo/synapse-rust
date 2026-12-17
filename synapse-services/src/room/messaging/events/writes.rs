@@ -187,7 +187,7 @@ impl MessagingService {
     /// dispatch, federation broadcast) only fire on the auto-commit path, i.e.
     /// when `should_update_summary` is true and this service owns the event
     /// lifecycle rather than a caller-managed transaction.
-    async fn run_post_create_side_effects(
+    pub(crate) async fn run_post_create_side_effects(
         &self,
         room_id: &str,
         event_type: &str,
@@ -239,6 +239,8 @@ impl MessagingService {
                 );
             }
         }
+
+        self.maintain_space_child_projection(room_id, event_type, state_key, event).await;
 
         if event_type == "m.room.canonical_alias" && state_key == Some("") {
             let canonical_alias = event.content.get("alias").and_then(|value| value.as_str());
@@ -375,6 +377,8 @@ impl MessagingService {
             }
         }
 
+        self.maintain_space_child_projection(room_id, event_type, state_key, event).await;
+
         if event_type == "m.room.canonical_alias" && state_key == Some("") {
             let canonical_alias = event.content.get("alias").and_then(|value| value.as_str());
             if let Err(error) = self.room_storage.set_canonical_alias(room_id, canonical_alias).await {
@@ -409,6 +413,37 @@ impl MessagingService {
             event.state_key.as_deref(),
         )
         .await;
+    }
+
+    /// Keep the `space_children` index in step with the authoritative
+    /// `m.space.child` state events, regardless of whether the event arrived
+    /// through the space API, generic `/state`, or federation.
+    async fn maintain_space_child_projection(
+        &self,
+        room_id: &str,
+        event_type: &str,
+        state_key: Option<&str>,
+        event: &synapse_storage::RoomEvent,
+    ) {
+        if event_type != "m.space.child" {
+            return;
+        }
+        let Some(child_room_id) = state_key else {
+            return;
+        };
+        let space_storage = synapse_storage::space::SpaceStorage::new(self.event_writer.pool(), "");
+        if let Err(error) = space_storage
+            .project_space_child_event(room_id, child_room_id, &event.user_id, &event.content, event.origin_server_ts)
+            .await
+        {
+            ::tracing::warn!(
+                error = %error,
+                room_id = %room_id,
+                child_room_id = %child_room_id,
+                event_id = %event.event_id,
+                "Failed to project m.space.child state event into space index"
+            );
+        }
     }
 
     /// Like [`Self::create_event_with_graph`] but expresses the outlier case —
