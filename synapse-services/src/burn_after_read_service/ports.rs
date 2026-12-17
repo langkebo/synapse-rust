@@ -16,6 +16,10 @@ use synapse_common::{ApiError, ApiResult};
 #[derive(Debug, Clone, Default)]
 pub struct BurnRoomFacts {
     /// `m.direct` room (`is_direct` flag on the room summary).
+    ///
+    /// 方案 A：仅作为兼容信息保留，不参与准入判定；是否为合法目标由
+    /// `joined_member_count` / `peer` / `is_private` / `is_mutual_friend` /
+    /// `is_encrypted` 共同决定，见 [`evaluate_eligibility`]。
     pub is_direct: bool,
     /// Number of joined members. Must be exactly two.
     pub joined_member_count: i64,
@@ -35,10 +39,12 @@ pub struct BurnRoomFacts {
 /// two mutual friends, where the event's author is the only other party. Any
 /// deviation returns `403` with a specific, log-friendly error code rather than
 /// silently degrading the deletion promise.
+///
+/// 方案 A：以「私密 1:1 加密好友房」作为完整准入条件，`is_direct` 仅作为兼容
+/// 信息保留、不参与判定（私密房可能没有 `m.direct` 标记）。判定顺序按
+/// 成员数 → 唯一 peer → 私密标记 → 互为好友 → 已加密，保证错误码与实际失败
+/// 原因一致。
 pub fn evaluate_eligibility(facts: &BurnRoomFacts) -> ApiResult<()> {
-    if !facts.is_direct {
-        return Err(ApiError::forbidden("burn_after_read_requires_direct_room".to_string()));
-    }
     if facts.joined_member_count != 2 {
         return Err(ApiError::forbidden("burn_after_read_requires_two_members".to_string()));
     }
@@ -359,12 +365,18 @@ mod tests {
         assert!(evaluate_eligibility(&eligible()).is_ok());
     }
 
+    #[test]
+    fn accepts_private_room_without_direct_flag() {
+        let mut facts = eligible();
+        facts.is_direct = false;
+        assert!(evaluate_eligibility(&facts).is_ok(), "方案 A：私密 1:1 加密好友房无需 m.direct 标记");
+    }
+
     type Case<'a> = (fn(&mut BurnRoomFacts), &'a str);
 
     #[test]
     fn rejects_each_missing_condition() {
         let cases: Vec<Case<'_>> = vec![
-            (|f| f.is_direct = false, "burn_after_read_requires_direct_room"),
             (|f| f.joined_member_count = 3, "burn_after_read_requires_two_members"),
             (|f| f.peer = None, "burn_after_read_requires_unique_peer"),
             (|f| f.is_private = false, "burn_after_read_requires_private_room"),

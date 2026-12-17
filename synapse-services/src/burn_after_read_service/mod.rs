@@ -304,7 +304,7 @@ impl BurnAfterReadService {
         self
     }
 
-    /// 校验 `room_id` 满足「1:1 + 私密 + 互为好友 + 已加密」才允许阅后即焚（B0-3）。
+    /// 校验 `room_id` 满足「恰好两名成员 + 唯一 peer + 私密 + 互为好友 + 已加密」才允许阅后即焚（B0-3、方案 A）。
     ///
     /// 五条判定见 [`evaluate_eligibility`]。未注入端口属于装配错误，必须
     /// **fail-closed**（B11）：返回内部错误而不是放行，生产装配一定会注入端口。
@@ -363,7 +363,7 @@ impl BurnAfterReadService {
             Err(e) if e.http_status().as_u16() == 403 => return Ok(false),
             Err(e) => return Err(e),
         };
-        if !facts.is_direct || !facts.is_private || !facts.is_encrypted {
+        if !facts.is_private || !facts.is_encrypted {
             return Ok(false);
         }
 

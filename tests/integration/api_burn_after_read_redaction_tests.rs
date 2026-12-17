@@ -211,7 +211,9 @@ async fn burn_delete_burned_message_audits_without_redacting() {
 // ---------------------------------------------------------------------------
 // B2: 四入口（enable / send / track / mark）必须对不满足阅后即焚准入的房间返回 403。
 //
-// 准入的五条件是「1:1 私聊 + 恰好两名 joined 成员 + 私密标记 + 互为好友 + 已加密」。
+// 准入的五条件是「恰好两名 joined 成员 + 唯一 peer + 私密标记 + 互为好友 + 已加密」。
+// 方案 A：`is_direct` 不再参与判定，私密 1:1 房间无需 `m.direct` 标记
+// （见 `burn_enable_accepts_private_room_without_direct_flag`）。
 // 生产接线只在 `friends` feature 下注入准入端口，故这些用例一并门控在 `friends`。
 // ---------------------------------------------------------------------------
 
@@ -305,10 +307,72 @@ async fn burn_enable_accepts_private_encrypted_mutual_friend_dm() {
     assert_eq!(body["enabled"], json!(true));
 }
 
-/// 普通房间（非 1:1 私聊）不得开启阅后即焚。
+/// 方案 A：私密 1:1 加密好友房即使没有 `m.direct` 标记，也必须允许开启阅后即焚。
 #[cfg(feature = "friends")]
 #[tokio::test]
-async fn burn_enable_rejects_room_that_is_not_a_direct_chat() {
+async fn burn_enable_accepts_private_room_without_direct_flag() {
+    let (app, pool, _cache) = super::setup_fresh_test_app_with_pool().await;
+    // 先用好友流程建立互为好友关系（同时产出带 m.direct 的 DM，本用例另建房间）。
+    let (_dm_room, requester_token, _requester_id, accepter_token, accepter_id) = burn_private_friends_room(&app).await;
+
+    let room_id = burn_create_room(&app, &requester_token, "private non-direct").await;
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/invite"),
+        &requester_token,
+        Some(json!({ "user_id": accepter_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "inviting the friend must succeed");
+
+    let (status, _) =
+        burn_call(&app, "POST", &format!("/_matrix/client/v3/rooms/{room_id}/join"), &accepter_token, None).await;
+    assert_eq!(status, StatusCode::OK, "the friend must be able to join");
+
+    let (status, _) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/private"),
+        &requester_token,
+        Some(json!({ "is_private": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "marking the room private must succeed");
+
+    let (status, _) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.encryption"),
+        &requester_token,
+        Some(json!({ "algorithm": "m.megolm.v1.aes-sha2" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "enabling encryption must succeed");
+
+    let summary_is_direct: bool = sqlx::query_scalar("SELECT is_direct FROM room_summaries WHERE room_id = $1")
+        .bind(&room_id)
+        .fetch_one(&*pool)
+        .await
+        .expect("room summary must exist");
+    assert!(!summary_is_direct, "premise: this room must not carry the m.direct flag");
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &requester_token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a private 1:1 room without m.direct must accept burn enable: {body}");
+    assert_eq!(body["enabled"], json!(true));
+}
+
+/// 单人普通房间（不满足「恰好两名成员」）不得开启阅后即焚。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_enable_rejects_single_member_room() {
     let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
     let (token, _user_id) = burn_register_user(&app, "burnplain").await;
     let room_id = burn_create_room(&app, &token, "plain").await;
@@ -321,8 +385,42 @@ async fn burn_enable_rejects_room_that_is_not_a_direct_chat() {
         Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "non-DM rooms must be rejected: {body}");
-    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+    assert_eq!(status, StatusCode::FORBIDDEN, "single-member rooms must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_two_members"));
+}
+
+/// 两人但未标记私密的房间不得开启阅后即焚（按新判定顺序返回私密房错误码）。
+#[cfg(feature = "friends")]
+#[tokio::test]
+async fn burn_enable_rejects_two_member_room_that_is_not_private() {
+    let (app, _pool, _cache) = super::setup_fresh_test_app_with_pool().await;
+    let (owner_token, _owner_id) = burn_register_user(&app, "burnnopriv").await;
+    let (member_token, member_id) = burn_register_user(&app, "burnnoprivb").await;
+    let room_id = burn_create_room(&app, &owner_token, "not private").await;
+
+    let (status, _) = burn_call(
+        &app,
+        "POST",
+        &format!("/_matrix/client/v3/rooms/{room_id}/invite"),
+        &owner_token,
+        Some(json!({ "user_id": member_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "inviting the second member must succeed");
+    let (status, _) =
+        burn_call(&app, "POST", &format!("/_matrix/client/v3/rooms/{room_id}/join"), &member_token, None).await;
+    assert_eq!(status, StatusCode::OK, "the second member must be able to join");
+
+    let (status, body) = burn_call(
+        &app,
+        "PUT",
+        &format!("/_matrix/vendor/v1/rooms/{room_id}/burn"),
+        &owner_token,
+        Some(json!({ "enabled": true, "burn_after_ms": 60_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "non-private rooms must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_private_room"));
 }
 
 /// 在正文里带 `m.burn_after_read` 发送消息时，不满足准入的房间必须 403。
@@ -346,8 +444,8 @@ async fn burn_send_with_burn_flag_rejects_ineligible_room() {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "burn-tagged send in a non-DM must be rejected: {body}");
-    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+    assert_eq!(status, StatusCode::FORBIDDEN, "burn-tagged send in a single-member room must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_two_members"));
 }
 
 /// 在不满足准入的房间登记 E2EE 燃烧事件必须 403。
@@ -367,8 +465,8 @@ async fn burn_track_rejects_ineligible_room() {
         Some(json!({ "event_id": event_id, "ttl_ms": 60_000 })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "track in a non-DM must be rejected: {body}");
-    assert_eq!(body["error"], json!("burn_after_read_requires_direct_room"));
+    assert_eq!(status, StatusCode::FORBIDDEN, "track in a single-member room must be rejected: {body}");
+    assert_eq!(body["error"], json!("burn_after_read_requires_two_members"));
 }
 
 /// 房间在开启后加入第三名成员，就不再满足「恰好两名成员」，标记必须 403。
