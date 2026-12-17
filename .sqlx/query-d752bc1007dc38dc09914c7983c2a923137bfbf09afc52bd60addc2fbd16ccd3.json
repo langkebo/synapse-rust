@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT ON (state_key)\n                state_key AS \"state_key!\",\n                sender,\n                content,\n                origin_server_ts\n            FROM events\n            WHERE room_id = $1\n              AND event_type = 'm.space.child'\n              AND state_key IS NOT NULL\n              AND COALESCE(is_redacted, FALSE) = FALSE\n            ORDER BY state_key, origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "state_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sender",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "sender"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "content",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "origin_server_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "origin_server_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d752bc1007dc38dc09914c7983c2a923137bfbf09afc52bd60addc2fbd16ccd3"
+}

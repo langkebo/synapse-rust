@@ -48,4 +48,73 @@ impl SpaceStorage {
 
         Ok(SpaceHierarchy { space, children, members })
     }
+
+    /// Current `m.space.child` state events of `room_id`, read from the real
+    /// event log (K-44). Only state events whose content still carries a
+    /// non-empty `via` list are children; an empty-content `m.space.child`
+    /// event is the canonical "removed" marker and is filtered out.
+    ///
+    /// Legacy fallback: spaces that predate the dual-write have no
+    /// `m.space.child` events at all, so their `space_children` index rows are
+    /// projected instead.
+    pub(super) async fn get_children_state_events(&self, room_id: &str) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT DISTINCT ON (state_key)
+                state_key AS "state_key!",
+                sender,
+                content,
+                origin_server_ts
+            FROM events
+            WHERE room_id = $1
+              AND event_type = 'm.space.child'
+              AND state_key IS NOT NULL
+              AND COALESCE(is_redacted, FALSE) = FALSE
+            ORDER BY state_key, origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC
+            "#,
+            room_id,
+        )
+        .fetch_all(&*self.pool)
+        .await?;
+
+        let has_child_events = !rows.is_empty();
+        let mut events: Vec<serde_json::Value> = rows
+            .into_iter()
+            .filter(|row| row.content.get("via").and_then(|via| via.as_array()).is_some_and(|via| !via.is_empty()))
+            .map(|row| {
+                serde_json::json!({
+                    "type": "m.space.child",
+                    "state_key": row.state_key,
+                    "content": row.content,
+                    "sender": row.sender,
+                    "origin_server_ts": row.origin_server_ts,
+                })
+            })
+            .collect();
+
+        if !has_child_events {
+            let children = if let Some(space) = self.get_space_by_room(room_id).await? {
+                self.get_space_children(&space.space_id).await?
+            } else {
+                Vec::new()
+            };
+            events = children
+                .into_iter()
+                .map(|child| {
+                    serde_json::json!({
+                        "type": "m.space.child",
+                        "state_key": child.room_id,
+                        "content": {
+                            "via": child.via_servers,
+                            "suggested": child.is_suggested,
+                        },
+                        "sender": child.sender,
+                        "origin_server_ts": child.added_ts,
+                    })
+                })
+                .collect();
+        }
+
+        Ok(events)
+    }
 }

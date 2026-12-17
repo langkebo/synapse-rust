@@ -284,6 +284,7 @@ impl RoomSyncServices {
         let space_service = Arc::new(crate::room::space::SpaceService::new(
             space_storage,
             room_storage.clone(),
+            Arc::new(room_service.messaging.clone()),
             infra.config.server.name.clone(),
         ));
 

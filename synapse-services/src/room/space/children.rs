@@ -18,7 +18,7 @@ impl SpaceService {
             "Adding child to space"
         );
 
-        self.ensure_space_creator_access(&request.space_id, &request.sender).await?;
+        let space = self.ensure_space_creator_access(&request.space_id, &request.sender).await?;
 
         let _room = self
             .room_storage
@@ -37,6 +37,14 @@ impl SpaceService {
             warn!(error = %e, space_id = %child.space_id, room_id = %child.room_id, "Failed to update space summary");
             ApiError::internal_with_cause("Failed to update space summary", e)
         })?;
+
+        // K-44: the authoritative child link is an `m.space.child` state event
+        // in the space's real room; the `space_children` row is only an index.
+        let state_content = json!({
+            "via": child.via_servers,
+            "suggested": child.is_suggested,
+        });
+        self.write_space_child_state_event(&space.room_id, &child.room_id, &child.sender, state_content).await?;
 
         let event_id = format!("${}:{}", uuid::Uuid::new_v4(), self.server_name);
         let content = json!({
@@ -74,7 +82,7 @@ impl SpaceService {
     pub async fn remove_child(&self, space_id: &str, room_id: &str, user_id: &str) -> Result<(), ApiError> {
         info!(space_id = %space_id, room_id = %room_id, user_id = %user_id, "Removing child from space");
 
-        self.ensure_space_creator_access(space_id, user_id).await?;
+        let space = self.ensure_space_creator_access(space_id, user_id).await?;
 
         self.space_storage
             .remove_child(space_id, room_id)
@@ -85,6 +93,10 @@ impl SpaceService {
             warn!(error = %e, space_id = %space_id, room_id = %room_id, user_id = %user_id, "Failed to update space summary");
             ApiError::internal_with_cause("Failed to update space summary", e)
         })?;
+
+        // K-44: per the spec a child is removed by sending empty content under
+        // the child's state key in the space's real room.
+        self.write_space_child_state_event(&space.room_id, room_id, user_id, json!({})).await?;
 
         let event_id = format!("${}:{}", uuid::Uuid::new_v4(), self.server_name);
         let content = json!({
@@ -107,6 +119,34 @@ impl SpaceService {
             })?;
 
         info!(space_id = %space_id, room_id = %room_id, user_id = %user_id, "Removed child from space");
+        Ok(())
+    }
+
+    /// Write an `m.space.child` state event into the space's real room.
+    ///
+    /// `state_key` is the child room ID; adding a child sends `{"via": [...],
+    /// "suggested": bool}` and removing it sends `{}` (Matrix spec I-1).
+    async fn write_space_child_state_event(
+        &self,
+        space_room_id: &str,
+        child_room_id: &str,
+        sender: &str,
+        content: serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let params = synapse_storage::CreateEventParams {
+            event_id: synapse_common::crypto::generate_event_id(&self.server_name),
+            room_id: space_room_id.to_string(),
+            user_id: sender.to_string(),
+            event_type: "m.space.child".to_string(),
+            content,
+            state_key: Some(child_room_id.to_string()),
+            origin_server_ts: synapse_common::current_timestamp_millis(),
+            redacts: None,
+        };
+        self.messaging
+            .create_event(params, None)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to write m.space.child state event", e))?;
         Ok(())
     }
 
@@ -138,15 +178,18 @@ impl SpaceService {
 
         let mut repointed = 0;
         for parent in parents {
-            if let Err(error) = self.ensure_space_creator_access(&parent.space_id, user_id).await {
-                warn!(
-                    space_id = %parent.space_id,
-                    %old_room_id,
-                    %error,
-                    "Skipping space child re-point: no write access to the parent space"
-                );
-                continue;
-            }
+            let space = match self.ensure_space_creator_access(&parent.space_id, user_id).await {
+                Ok(space) => space,
+                Err(error) => {
+                    warn!(
+                        space_id = %parent.space_id,
+                        %old_room_id,
+                        %error,
+                        "Skipping space child re-point: no write access to the parent space"
+                    );
+                    continue;
+                }
+            };
 
             // The replacement room lives on this server, so route through the
             // new room's own server rather than reusing the old `via` list
@@ -204,6 +247,18 @@ impl SpaceService {
                 warn!(space_id = %parent.space_id, %new_room_id, %error, "Failed to add replacement space child event");
             }
 
+            // K-44: mirror the re-point into the real room's state events so the
+            // `/state`, `/sync`, and hierarchy views agree with the index.
+            let state_add_content = json!({
+                "via": [new_server],
+                "suggested": parent.is_suggested,
+            });
+            if let Err(error) =
+                self.write_space_child_state_event(&space.room_id, new_room_id, user_id, state_add_content).await
+            {
+                warn!(space_id = %space.room_id, %new_room_id, %error, "Failed to write replacement m.space.child state event");
+            }
+
             // Per the spec a child is removed by sending empty content under the
             // old room's state key.
             let remove_event_id = format!("${}:{}", uuid::Uuid::new_v4(), self.server_name);
@@ -220,6 +275,11 @@ impl SpaceService {
                 .await
             {
                 warn!(space_id = %parent.space_id, %old_room_id, %error, "Failed to remove old space child event");
+            }
+            if let Err(error) =
+                self.write_space_child_state_event(&space.room_id, old_room_id, user_id, json!({})).await
+            {
+                warn!(space_id = %space.room_id, %old_room_id, %error, "Failed to write old m.space.child removal state event");
             }
 
             repointed += 1;

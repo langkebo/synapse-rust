@@ -508,7 +508,7 @@ async fn test_space_lifecycle_query_suite_keeps_create_update_lookup_and_delete_
     )
     .await;
     let space_id = create_json["space_id"].as_str().unwrap().to_string();
-    assert_ne!(space_id, room_id);
+    assert_eq!(space_id, room_id, "K-40: space_id must equal real room_id");
 
     let get_request = Request::builder()
         .method("GET")

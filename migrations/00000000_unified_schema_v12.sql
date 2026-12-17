@@ -1723,7 +1723,7 @@ CREATE TABLE IF NOT EXISTS space_children (
 
 CREATE TABLE IF NOT EXISTS spaces (
     space_id TEXT NOT NULL PRIMARY KEY,
-    room_id TEXT,
+    room_id TEXT NOT NULL,
     name TEXT,
     creator TEXT NOT NULL,
     created_ts BIGINT NOT NULL,
@@ -1738,7 +1738,9 @@ CREATE TABLE IF NOT EXISTS spaces (
     visibility TEXT DEFAULT 'private',
     parent_space_id TEXT,
     room_type TEXT DEFAULT 'm.space',
-    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
+    updated_ts BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT,
+    CONSTRAINT uq_spaces_room_id UNIQUE (room_id),
+    CONSTRAINT ck_spaces_space_id_is_room_id CHECK (space_id = room_id)
 );
 
 CREATE TABLE IF NOT EXISTS space_members (
@@ -6601,3 +6603,100 @@ CREATE INDEX IF NOT EXISTS idx_event_archive_manifests_room
 CREATE UNIQUE INDEX IF NOT EXISTS uq_event_archive_manifests_active_room
     ON event_archive_manifests (room_id)
     WHERE status IN ('exporting', 'exported', 'deleting');
+
+-- ============================================================================
+-- v12.0.8 (2026-12-17): K-40 `spaces.space_id = spaces.room_id` 收敛
+--
+-- 旧实现给每个空间合成 `!space_<uuid>:<server>` 作为 `space_id`，与真实房间
+-- `room_id` 脱节：客户端拿到的空间 ID 不是任何真实房间，`/rooms/{spaceId}/...`
+-- 无从路由，且重复注册同一房间会产生多行。基线现已声明
+-- `room_id TEXT NOT NULL`、`uq_spaces_room_id`、`ck_spaces_space_id_is_room_id`；
+-- 存量库（已是旧形态，`CREATE TABLE IF NOT EXISTS` 对已存在表整体空转）在下面
+-- 先回填并合并旧伪空间到其真实 `room_id`，再把约束补齐。
+--
+-- 合并规则：所有以旧 `space_id` 为键的子表行改挂到真实 ID（冲突则去重）；
+-- `space_events` 直接改 `space_id`；`spaces.parent_space_id` 与
+-- `space_hierarchy.parent_space_id` 指向旧 ID 的同步改写；目标 ID 已存在时删除
+-- 旧 `spaces` 行，否则原地改 `space_id`。全流程幂等。
+-- ============================================================================
+DO $$
+DECLARE
+    old_id TEXT;
+    new_id TEXT;
+BEGIN
+    -- 1. 历史 room_id 为空的记录：以 space_id 回填（此形态从不合法，只补不丢）。
+    UPDATE spaces SET room_id = space_id WHERE room_id IS NULL OR room_id = '';
+
+    -- 2. 迁移历史伪空间 `!space_<uuid>` 到真实房间 ID，并合并所有引用子表。
+    LOOP
+        old_id := NULL;
+        new_id := NULL;
+        SELECT s.space_id, s.room_id
+          INTO old_id, new_id
+          FROM spaces s
+         WHERE s.space_id <> s.room_id
+         ORDER BY s.created_ts, s.space_id
+         LIMIT 1;
+        EXIT WHEN old_id IS NULL;
+
+        INSERT INTO space_children (space_id, room_id, sender, is_suggested, via_servers, added_ts)
+        SELECT new_id, room_id, sender, is_suggested, via_servers, added_ts
+          FROM space_children
+         WHERE space_id = old_id
+        ON CONFLICT (space_id, room_id) DO NOTHING;
+        DELETE FROM space_children WHERE space_id = old_id;
+
+        INSERT INTO space_members (space_id, user_id, membership, joined_ts, updated_ts, left_ts, inviter)
+        SELECT new_id, user_id, membership, joined_ts, updated_ts, left_ts, inviter
+          FROM space_members
+         WHERE space_id = old_id
+        ON CONFLICT (space_id, user_id) DO NOTHING;
+        DELETE FROM space_members WHERE space_id = old_id;
+
+        INSERT INTO space_hierarchy (space_id, room_id, parent_space_id, depth, children, via_servers, created_ts, updated_ts)
+        SELECT new_id, room_id, parent_space_id, depth, children, via_servers, created_ts, updated_ts
+          FROM space_hierarchy
+         WHERE space_id = old_id
+        ON CONFLICT (space_id, room_id) DO NOTHING;
+        DELETE FROM space_hierarchy WHERE space_id = old_id;
+
+        DELETE FROM space_summaries
+         WHERE space_id = old_id
+           AND EXISTS (SELECT 1 FROM space_summaries WHERE space_id = new_id);
+        UPDATE space_summaries SET space_id = new_id WHERE space_id = old_id;
+
+        DELETE FROM space_statistics
+         WHERE space_id = old_id
+           AND EXISTS (SELECT 1 FROM space_statistics WHERE space_id = new_id);
+        UPDATE space_statistics SET space_id = new_id WHERE space_id = old_id;
+
+        UPDATE space_events SET space_id = new_id WHERE space_id = old_id;
+
+        UPDATE spaces SET parent_space_id = new_id WHERE parent_space_id = old_id;
+        UPDATE space_hierarchy SET parent_space_id = new_id WHERE parent_space_id = old_id;
+
+        IF EXISTS (SELECT 1 FROM spaces WHERE space_id = new_id) THEN
+            DELETE FROM spaces WHERE space_id = old_id;
+        ELSE
+            UPDATE spaces SET space_id = new_id WHERE space_id = old_id;
+        END IF;
+    END LOOP;
+
+    -- 3. 约束收敛（新库已内联创建，此处分支幂等跳过）。
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'spaces'::regclass AND conname = 'uq_spaces_room_id'
+    ) THEN
+        ALTER TABLE spaces ADD CONSTRAINT uq_spaces_room_id UNIQUE (room_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'spaces'::regclass AND conname = 'ck_spaces_space_id_is_room_id'
+    ) THEN
+        ALTER TABLE spaces ADD CONSTRAINT ck_spaces_space_id_is_room_id CHECK (space_id = room_id);
+    END IF;
+
+    ALTER TABLE spaces ALTER COLUMN room_id SET NOT NULL;
+END;
+$$;

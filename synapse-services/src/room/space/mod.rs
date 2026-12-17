@@ -23,6 +23,7 @@ use tracing::{error, info, instrument, warn};
 pub struct SpaceService {
     pub(crate) space_storage: Arc<synapse_storage::space::SpaceStorage>,
     pub(crate) room_storage: Arc<dyn RoomStoreApi>,
+    pub(crate) messaging: Arc<crate::room::MessagingService>,
     pub(crate) server_name: String,
 }
 
@@ -31,9 +32,10 @@ impl SpaceService {
     pub fn new(
         space_storage: Arc<synapse_storage::space::SpaceStorage>,
         room_storage: Arc<dyn RoomStoreApi>,
+        messaging: Arc<crate::room::MessagingService>,
         server_name: String,
     ) -> Self {
-        Self { space_storage, room_storage, server_name }
+        Self { space_storage, room_storage, messaging, server_name }
     }
 
     // ── Core CRUD ──
@@ -432,7 +434,7 @@ impl SpaceService {
     }
 
     /// See [`ensure_space_creator_access`].
-    pub(crate) async fn ensure_space_creator_access(&self, space_id: &str, user_id: &str) -> Result<(), ApiError> {
+    pub(crate) async fn ensure_space_creator_access(&self, space_id: &str, user_id: &str) -> Result<Space, ApiError> {
         let space = self
             .space_storage
             .get_space(space_id)
@@ -444,6 +446,6 @@ impl SpaceService {
             return Err(ApiError::forbidden("Only the space creator can modify this space"));
         }
 
-        Ok(())
+        Ok(space)
     }
 }

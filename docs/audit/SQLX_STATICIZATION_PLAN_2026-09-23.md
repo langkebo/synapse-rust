@@ -2197,7 +2197,11 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=968
 BASELINE_STATIC=1522
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1480
+SQLX_CACHE_ENTRIES=1481
+<!-- 2026-12-17（K-40 / K-44 space 修复）:
+     SQLX_CACHE_ENTRIES 1480 → 1481（净 +1）：`create_space` 改为按 `room_id` 幂等 upsert
+     （`ON CONFLICT (room_id)`），并新增 `events` 表 `m.space.child` 状态事件查询
+     （`get_children_state_events` 搬家到 `synapse-storage/src/space/repository/hierarchy.rs`）。 -->
 <!-- 2026-12-16（发布前收尾：动态 SQL 合规化 + 棘轮跟随实测收紧）:
      SQLX_CACHE_ENTRIES 1478 → 1480（净 +2 = 增 2）——`synapse-storage/src/admin_media/query.rs`
      的 `get_user_media` / `get_room_media` 两处计数查询由 `sqlx::query_scalar::<_, i64>(字面量)`

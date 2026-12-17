@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO spaces (\n                space_id, room_id, name, topic, avatar_url, creator,\n                join_rule, visibility, is_public, created_ts, parent_space_id\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)\n            RETURNING space_id, room_id AS \"room_id!\", name, topic, avatar_url, creator, join_rule AS \"join_rule!\", visibility, created_ts, updated_ts, is_public AS \"is_public!\", parent_space_id, room_type\n            ",
+  "query": "\n            INSERT INTO spaces (\n                space_id, room_id, name, topic, avatar_url, creator,\n                join_rule, visibility, is_public, created_ts, parent_space_id\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'invite'), COALESCE($8, 'private'), COALESCE($9, FALSE), $10, $11)\n            ON CONFLICT (room_id) DO UPDATE SET\n                name = COALESCE($3, spaces.name),\n                topic = COALESCE($4, spaces.topic),\n                avatar_url = COALESCE($5, spaces.avatar_url),\n                join_rule = COALESCE($7, spaces.join_rule),\n                visibility = COALESCE($8, spaces.visibility),\n                is_public = COALESCE($9, spaces.is_public),\n                parent_space_id = COALESCE($11, spaces.parent_space_id),\n                updated_ts = $10\n            RETURNING space_id, room_id AS \"room_id!\", name, topic, avatar_url, creator, join_rule AS \"join_rule!\", visibility, created_ts, updated_ts, is_public AS \"is_public!\", parent_space_id, room_type\n            ",
   "describe": {
     "columns": [
       {
@@ -164,7 +164,7 @@
     },
     "nullable": [
       false,
-      true,
+      false,
       true,
       true,
       true,
@@ -178,5 +178,5 @@
       true
     ]
   },
-  "hash": "a00b28298c3bb18014662ee0d4a366f60cdfcddecee34af0b1973809010711b2"
+  "hash": "7beda93fd4c9a5fc12ba4a7e1a9b477ca859ca93288b81173d9f77fddbbc7055"
 }

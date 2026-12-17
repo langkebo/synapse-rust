@@ -406,7 +406,12 @@ const V12: &str = include_str!("../../migrations/00000000_unified_schema_v12.sql
 //    `event_archive_manifests` 表与 3 个索引（2 个 `idx_` + 1 个部分唯一 `uq_`），
 //    基线 294393 → 295956 字节 ⇒ 取新值 `5ac8a67491fa7826`。R10 自检：复算改动前
 //    `HEAD` 的 294393 字节得 `b317a71760634843`，与本条改动前的常量一致。
-const EXPECTED_BASELINE_FINGERPRINT: &str = "5ac8a67491fa7826";
+// ⑦ K-40（`spaces.space_id` 对齐真实 `room_id`）：`spaces` 表 `room_id` 收紧为
+//    `NOT NULL` 并内联 `uq_spaces_room_id` / `ck_spaces_space_id_is_room_id`，文件
+//    末尾追加旧伪空间 `!space_<uuid>` 的存量数据收敛 DO 块，基线 295956 → 300570
+//    字节 ⇒ 取新值 `a844580e19bfc829`。R10 自检：复算改动前 `HEAD` 的 295956 字节得
+//    `5ac8a67491fa7826`，与本条改动前的常量一致。
+const EXPECTED_BASELINE_FINGERPRINT: &str = "a844580e19bfc829";
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{path} must be readable: {error}"))

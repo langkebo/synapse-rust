@@ -15,25 +15,25 @@ fn escape_like_pattern(input: &str) -> String {
 #[derive(Clone)]
 pub struct SpaceStorage {
     pool: Arc<PgPool>,
-    /// The homeserver's own name, used to mint the synthetic `space_id`.
-    ///
-    /// v12+ room IDs are domainless (`!<hash>`), so the server portion can no
-    /// longer be derived from `room_id`; it must come from configuration.
-    server_name: String,
 }
 
 impl SpaceStorage {
     /// See [`new`].
-    pub fn new(pool: &Arc<PgPool>, server_name: &str) -> Self {
-        Self { pool: pool.clone(), server_name: server_name.to_string() }
+    ///
+    /// The `server_name` argument is retained so existing wiring does not need
+    /// to change, but it is no longer used: a space's identifier is its real
+    /// room ID (K-40), not a server-scoped synthetic ID.
+    pub fn new(pool: &Arc<PgPool>, _server_name: &str) -> Self {
+        Self { pool: pool.clone() }
     }
 
     /// See [`create_space`].
     pub async fn create_space(&self, request: CreateSpaceRequest) -> Result<Space, sqlx::Error> {
         let now = current_timestamp_millis();
-        // Synthetic space identifier, always scoped to this homeserver.
-        let space_id = format!("!space_{}:{}", uuid::Uuid::new_v4(), self.server_name);
-
+        // Matrix spaces are events in a real room: the space identifier *is*
+        // the room's `room_id` (K-40). Registration is idempotent per room so
+        // the createRoom auto-register path and an explicit createSpace call
+        // converge on the same row instead of failing on `uq_spaces_room_id`.
         let space = sqlx::query_as!(
             Space,
             r#"
@@ -41,18 +41,27 @@ impl SpaceStorage {
                 space_id, room_id, name, topic, avatar_url, creator,
                 join_rule, visibility, is_public, created_ts, parent_space_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'invite'), COALESCE($8, 'private'), COALESCE($9, FALSE), $10, $11)
+            ON CONFLICT (room_id) DO UPDATE SET
+                name = COALESCE($3, spaces.name),
+                topic = COALESCE($4, spaces.topic),
+                avatar_url = COALESCE($5, spaces.avatar_url),
+                join_rule = COALESCE($7, spaces.join_rule),
+                visibility = COALESCE($8, spaces.visibility),
+                is_public = COALESCE($9, spaces.is_public),
+                parent_space_id = COALESCE($11, spaces.parent_space_id),
+                updated_ts = $10
             RETURNING space_id, room_id AS "room_id!", name, topic, avatar_url, creator, join_rule AS "join_rule!", visibility, created_ts, updated_ts, is_public AS "is_public!", parent_space_id, room_type
             "#,
-            &space_id,
+            &request.room_id,
             &request.room_id,
             request.name.as_deref(),
             request.topic.as_deref(),
             request.avatar_url.as_deref(),
             &request.creator,
-            request.join_rule.unwrap_or_else(|| "invite".to_string()),
-            request.visibility.unwrap_or_else(|| "private".to_string()),
-            request.is_public.unwrap_or(false),
+            request.join_rule.as_deref(),
+            request.visibility.as_deref(),
+            request.is_public,
             now,
             request.parent_space_id.as_deref(),
         )
@@ -907,30 +916,6 @@ impl SpaceStorage {
         };
 
         Ok(room)
-    }
-
-    async fn get_children_state_events(&self, room_id: &str) -> Result<Vec<serde_json::Value>, sqlx::Error> {
-        let children = if let Some(space) = self.get_space_by_room(room_id).await? {
-            self.get_space_children(&space.space_id).await?
-        } else {
-            Vec::new()
-        };
-
-        Ok(children
-            .into_iter()
-            .map(|child| {
-                serde_json::json!({
-                    "type": "m.space.child",
-                    "state_key": child.room_id,
-                    "content": {
-                        "via": child.via_servers,
-                        "suggested": child.is_suggested,
-                    },
-                    "sender": child.sender,
-                    "origin_server_ts": child.added_ts,
-                })
-            })
-            .collect())
     }
 
     async fn get_space_member_count(&self, space_id: &str) -> Result<i64, sqlx::Error> {

@@ -118,6 +118,9 @@ pub const SEED_REFERENCE_TABLES: &[&str] = &[
     "room_summary_members",
     "server_media_quota",
     "server_retention_policy",
+    "space_children",
+    "space_hierarchy",
+    "space_members",
     "sync_stream_id",
 ];
 

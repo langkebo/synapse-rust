@@ -25,28 +25,32 @@
 #![cfg(feature = "test-utils")]
 
 use std::sync::Arc;
-use synapse_common::current_timestamp_millis;
+use synapse_rust::cache::{CacheConfig, CacheManager};
+use synapse_services::room::messaging::service::{MessagingService, MessagingServiceConfig};
 use synapse_services::room::space::SpaceService;
+use synapse_services::room::summary::RoomSummaryService;
+use synapse_storage::event::EventStorage;
+use synapse_storage::membership::RoomMemberStorage;
+use synapse_storage::relations::RelationsStorage;
 use synapse_storage::room::RoomStorage;
+use synapse_storage::room_summary::RoomSummaryStorage;
 use synapse_storage::space::{AddChildRequest, CreateSpaceRequest, SpaceStorage};
 use synapse_storage::RoomStoreApi;
 
 use crate::require_test_pool;
 
-/// Insert a minimal row into `rooms` with a given creator so that
-/// `SpaceService::ensure_room_creator_access` (which compares
-/// `room.creator` to the caller) succeeds.
+/// Seed a room with resolvable current state (so writing `m.space.child`
+/// state events through `MessagingService` has auth events to select) and
+/// point `rooms.creator` at the test user so that
+/// `SpaceService::ensure_room_creator_access` succeeds.
 async fn seed_room_with_creator(pool: &sqlx::PgPool, room_id: &str, creator: &str) {
-    sqlx::query(
-        "INSERT INTO rooms (room_id, creator, created_ts) VALUES ($1, $2, $3)
-         ON CONFLICT (room_id) DO NOTHING",
-    )
-    .bind(room_id)
-    .bind(creator)
-    .bind(current_timestamp_millis())
-    .execute(pool)
-    .await
-    .expect("seed_room_with_creator");
+    crate::ensure_test_room_with_state(pool, room_id, creator).await;
+    sqlx::query("UPDATE rooms SET creator = $1 WHERE room_id = $2")
+        .bind(creator)
+        .bind(room_id)
+        .execute(pool)
+        .await
+        .expect("seed_room_with_creator");
 }
 
 /// Create a space via `SpaceStorage` directly (the service's
@@ -69,11 +73,59 @@ async fn seed_space(pool: &sqlx::PgPool, room_id: &str, creator: &str) -> String
     storage.create_space(req).await.map(|s| s.space_id).expect("create_space")
 }
 
+fn build_messaging(pool: &Arc<sqlx::PgPool>) -> Arc<MessagingService> {
+    let event_storage: Arc<EventStorage> = Arc::new(EventStorage::new(pool, "localhost".to_string()));
+    let member_storage = Arc::new(RoomMemberStorage::new(pool, "localhost"));
+    let room_summary_service = Arc::new(RoomSummaryService::new(
+        Arc::new(RoomSummaryStorage::new(pool)),
+        event_storage.clone(),
+        Some(member_storage.clone()),
+    ));
+    Arc::new(MessagingService::new(MessagingServiceConfig {
+        event_reader: event_storage.clone(),
+        event_writer: event_storage,
+        room_storage: Arc::new(RoomStorage::new(pool)),
+        member_storage,
+        server_name: "localhost".to_string(),
+        beacon_service: None,
+        relations_storage: Arc::new(RelationsStorage::new(pool)),
+        event_broadcaster: None,
+        app_service_manager: None,
+        key_rotation_manager: None,
+        room_summary_service,
+        cache: Arc::new(CacheManager::new(&CacheConfig::default())),
+        resolution_cache: synapse_services::room::ResolutionCache::default(),
+        event_admission_gate: Arc::new(synapse_services::test_mocks::FakeEventAdmissionGate::new()),
+    }))
+}
+
 fn build_service(pool: &sqlx::PgPool) -> SpaceService {
     let pool_arc = Arc::new(pool.clone());
     let space_storage = Arc::new(SpaceStorage::new(&pool_arc, "localhost"));
     let room_storage: Arc<dyn RoomStoreApi> = Arc::new(RoomStorage::new(&pool_arc));
-    SpaceService::new(space_storage, room_storage, "localhost".to_string())
+    let messaging = build_messaging(&pool_arc);
+    SpaceService::new(space_storage, room_storage, messaging, "localhost".to_string())
+}
+
+/// Latest persisted `m.space.child` state event for `child_room` in the
+/// space's real room, as `(event_id, content)`. `None` means no such event.
+async fn latest_space_child_event(
+    pool: &sqlx::PgPool,
+    space_room_id: &str,
+    child_room: &str,
+) -> Option<(String, serde_json::Value)> {
+    sqlx::query_as(
+        "SELECT event_id, content FROM events
+         WHERE room_id = $1 AND event_type = 'm.space.child' AND state_key = $2
+           AND COALESCE(is_redacted, FALSE) = FALSE
+         ORDER BY origin_server_ts DESC, stream_ordering DESC NULLS LAST, event_id DESC
+         LIMIT 1",
+    )
+    .bind(space_room_id)
+    .bind(child_room)
+    .fetch_optional(pool)
+    .await
+    .expect("query m.space.child state events")
 }
 
 #[tokio::test]
@@ -99,6 +151,7 @@ async fn add_child_happy_path_persists_row_and_event() {
     };
     let child = svc.add_child(req).await.expect("add_child");
 
+    assert_eq!(space_id, space_room, "K-40: space_id must be the real room_id");
     assert_eq!(child.space_id, space_id);
     assert_eq!(child.room_id, child_room);
     assert!(child.is_suggested);
@@ -107,6 +160,13 @@ async fn add_child_happy_path_persists_row_and_event() {
     let listed = svc.get_space_children(&space_id).await.expect("get_space_children");
     assert_eq!(listed.len(), 1, "exactly one child must be persisted");
     assert_eq!(listed[0].room_id, child_room);
+
+    // K-44: the child link must exist as a real `m.space.child` state event in
+    // the space's room, keyed by the child's room ID.
+    let (event_id, content) =
+        latest_space_child_event(&pool, &space_room, &child_room).await.expect("m.space.child state event");
+    assert!(!event_id.is_empty());
+    assert_eq!(content, serde_json::json!({"via": ["localhost"], "suggested": true}));
 }
 
 #[tokio::test]
@@ -198,6 +258,11 @@ async fn remove_child_happy_path_drops_row() {
 
     let listed = svc.get_space_children(&space_id).await.expect("get_space_children");
     assert!(listed.is_empty(), "child row must be gone after remove");
+
+    // K-44: removal is an empty-content `m.space.child` state event under the
+    // child's state key.
+    let (_, content) = latest_space_child_event(&pool, &space_room, &child_room).await.expect("removal state event");
+    assert_eq!(content, serde_json::json!({}), "removal must overwrite the child with empty content");
 }
 
 #[tokio::test]
@@ -356,4 +421,83 @@ async fn repoint_child_references_skips_spaces_without_write_access() {
     let listed = svc.get_space_children(&space_id).await.expect("get_space_children");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].room_id, old_room, "rejected re-point must not mutate the space");
+}
+
+/// K-44: the hierarchy response's `children_state` is sourced from real
+/// `m.space.child` state events, not from the `space_children` index. Deleting
+/// the index row for a nested child must not hide it from the room's
+/// `children_state`.
+#[tokio::test]
+async fn hierarchy_children_state_reads_real_state_events() {
+    let pool = require_test_pool().await;
+    let svc = build_service(&pool);
+
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let parent_space = format!("!parent_{suffix}:localhost");
+    let child_space = format!("!childspace_{suffix}:localhost");
+    let grandchild = format!("!grandchild_{suffix}:localhost");
+    let creator = format!("@creator_{suffix}:localhost");
+
+    seed_room_with_creator(&pool, &parent_space, &creator).await;
+    seed_room_with_creator(&pool, &child_space, &creator).await;
+    seed_room_with_creator(&pool, &grandchild, &creator).await;
+    seed_space(&pool, &parent_space, &creator).await;
+    let child_space_id = seed_space(&pool, &child_space, &creator).await;
+
+    // Public so the anonymous hierarchy call may see the nested space.
+    sqlx::query("UPDATE spaces SET is_public = TRUE WHERE space_id = ANY($1)")
+        .bind(vec![parent_space.clone(), child_space_id.clone()])
+        .execute(pool.as_ref())
+        .await
+        .expect("make spaces public");
+    sqlx::query("UPDATE rooms SET is_public = TRUE WHERE room_id = ANY($1)")
+        .bind(vec![parent_space.clone(), child_space_id.clone(), grandchild.clone()])
+        .execute(pool.as_ref())
+        .await
+        .expect("make rooms public");
+
+    // parent -> child space -> grandchild.
+    svc.add_child(AddChildRequest {
+        space_id: parent_space.clone(),
+        room_id: child_space_id.clone(),
+        sender: creator.clone(),
+        is_suggested: false,
+        via_servers: vec!["localhost".to_string()],
+    })
+    .await
+    .expect("add child space");
+    svc.add_child(AddChildRequest {
+        space_id: child_space_id.clone(),
+        room_id: grandchild.clone(),
+        sender: creator.clone(),
+        is_suggested: true,
+        via_servers: vec!["localhost".to_string()],
+    })
+    .await
+    .expect("add grandchild");
+
+    // Drop the index row only; the real state event remains.
+    sqlx::query("DELETE FROM space_children WHERE space_id = $1 AND room_id = $2")
+        .bind(&child_space_id)
+        .bind(&grandchild)
+        .execute(pool.as_ref())
+        .await
+        .expect("delete index row");
+
+    let resp =
+        svc.get_space_hierarchy_v1(&parent_space, 2, false, None, None, None).await.expect("get_space_hierarchy_v1");
+
+    let child_node = resp
+        .rooms
+        .iter()
+        .find(|room| room.room_id == child_space_id)
+        .expect("child space must appear in the hierarchy");
+    let grandchild_state = child_node
+        .children_state
+        .iter()
+        .find(|event| event.get("state_key").and_then(|key| key.as_str()) == Some(grandchild.as_str()))
+        .expect("grandchild must come from the real m.space.child state event, not the index");
+    assert_eq!(grandchild_state["type"], "m.space.child");
+    assert_eq!(grandchild_state["content"], serde_json::json!({"via": ["localhost"], "suggested": true}));
+    assert_eq!(grandchild_state["sender"], creator);
 }
