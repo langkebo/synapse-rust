@@ -17,6 +17,26 @@ pub struct PresenceSnapshot {
     pub last_active_ts: Option<i64>,
 }
 
+/// K-74：应用强杀等场景下客户端无法上报 offline，由 homeserver 按
+/// `server.idle_timeout` 把超过该时长没有活跃心跳的 `online` 判定为 `offline`。
+///
+/// `idle_timeout_ms <= 0` 表示关闭判定（兼容未配置 tuning 的调用方）。
+pub fn effective_presence_state(
+    presence: &str,
+    last_active_ts: Option<i64>,
+    now_ts: i64,
+    idle_timeout_ms: i64,
+) -> String {
+    if idle_timeout_ms <= 0 || presence != "online" {
+        return presence.to_string();
+    }
+
+    match last_active_ts {
+        Some(ts) if now_ts.saturating_sub(ts) <= idle_timeout_ms => "online".to_string(),
+        _ => "offline".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -24,6 +44,22 @@ mod tests {
 
     fn now_ms() -> i64 {
         current_timestamp_millis()
+    }
+
+    #[test]
+    fn test_effective_presence_state_idle_timeout() {
+        let now = 1_000_000_000_i64;
+        // 在 idle 窗口内保持 online
+        assert_eq!(effective_presence_state("online", Some(now - 10_000), now, 300_000), "online");
+        // 超出 idle 窗口判定为离线（强杀后心跳中断）
+        assert_eq!(effective_presence_state("online", Some(now - 300_001), now, 300_000), "offline");
+        // online 但无活跃时间戳同样视为离线
+        assert_eq!(effective_presence_state("online", None, now, 300_000), "offline");
+        // 显式 offline / unavailable 不参与判定
+        assert_eq!(effective_presence_state("unavailable", Some(now - 999_999), now, 300_000), "unavailable");
+        assert_eq!(effective_presence_state("offline", Some(now), now, 300_000), "offline");
+        // 关闭判定
+        assert_eq!(effective_presence_state("online", Some(0), now, 0), "online");
     }
 
     #[test]

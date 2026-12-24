@@ -118,6 +118,10 @@ pub async fn set_typing(
                         .messaging()
                         .set_typing_ephemeral_event(&room_id, &writer, &remaining, 30_000)
                         .await?;
+                } else {
+                    // 停止输入且无人继续输入：写一条空的 typing tombstone，
+                    // 让增量 sync 能感知 `m.typing {user_ids: []}` 的清除事件。
+                    ctx.room_service.messaging().set_typing_ephemeral_event(&room_id, &user_id, &[], 30_000).await?;
                 }
                 Ok(remaining)
             })

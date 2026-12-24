@@ -105,7 +105,7 @@ impl ServiceContainer {
         // device_storage already created above for ARCH-01 DI sharing.
         let threepid_storage: Arc<dyn ThreepidStoreApi> = Arc::new(ThreepidStorage::new(pool));
         let presence_storage: Arc<dyn synapse_storage::presence::PresenceStoreApi> =
-            Arc::new(PresenceStorage::new(pool.clone(), cache.clone()));
+            Arc::new(PresenceStorage::new(pool.clone(), cache.clone()).with_idle_timeout(config.server.idle_timeout));
         let presence_tuning = crate::presence_service::PresenceTuning {
             excluded_rooms: config.server.exclude_rooms_from_presence.clone(),
             last_active_granularity: config.server.last_active_granularity,

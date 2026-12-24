@@ -388,6 +388,7 @@ impl SyncService {
                 event_type: None,
                 to_device_stream_id: None,
                 device_list_stream_id: None,
+                ephemeral_stream_id: None,
             }
             .encode()),
         );

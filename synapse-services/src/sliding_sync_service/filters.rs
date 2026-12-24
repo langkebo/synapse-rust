@@ -370,6 +370,10 @@ impl SlidingSyncService {
             },
             None => self.build_required_state_events(&room.room_id, config.required_state.as_ref()).await?,
         };
+        // D-03: `sliding_sync_rooms.name/avatar` 是入房物化时的快照，房间改名/换头像后不更新；
+        // 用本次下发的 required_state 里最新的 m.room.name / m.room.avatar 覆盖摘要字段，
+        // 避免客户端被陈旧摘要拉回旧值。
+        Self::override_room_metadata_from_events(&mut room_json, &required_state_events);
         // S14: 增量同步按水位线过滤 timeline；初始同步取最新 N 条。
         // PERF-11: 命中批量预取时只做窗口裁剪（与逐房路径共用 `timeline_from_events`），
         // 未命中才回落逐房查询。

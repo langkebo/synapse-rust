@@ -8,7 +8,6 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::map_internal;
 use synapse_common::*;
 use synapse_storage::event::SinceFilter;
-use synapse_storage::event::{RoomEvent, StateEvent};
 
 impl SyncService {
     /// See [`build_sync_response`].
@@ -75,7 +74,15 @@ impl SyncService {
         } else {
             (HashMap::<String, HashSet<String>>::new(), HashMap::<String, i64>::new())
         };
-        let rooms_to_include = Self::rooms_to_include(
+        let since_ephemeral_stream_id = since_token.as_ref().and_then(|token| token.ephemeral_stream_id).unwrap_or(0);
+        let prefetched_ephemeral = if is_incremental {
+            Some(self.get_room_ephemeral_events_batch(room_ids, Some(since_ephemeral_stream_id)).await?)
+        } else {
+            None
+        };
+        let ephemeral_changed_rooms: HashSet<String> =
+            prefetched_ephemeral.as_ref().map_or_else(HashSet::new, |(events, _)| events.keys().cloned().collect());
+        let mut rooms_to_include = Self::rooms_to_include(
             room_ids,
             &room_events,
             &changed_members_by_room,
@@ -83,6 +90,18 @@ impl SyncService {
             is_incremental,
             self.performance.sync_max_initial_rooms,
         );
+        if is_incremental && !ephemeral_changed_rooms.is_empty() {
+            let selected: HashSet<&str> = rooms_to_include.iter().map(String::as_str).collect();
+            rooms_to_include = room_ids
+                .iter()
+                .filter(|room_id| selected.contains(room_id.as_str()) || ephemeral_changed_rooms.contains(*room_id))
+                .cloned()
+                .collect();
+        }
+        let (ephemeral_by_room, ephemeral_stream_id) = match prefetched_ephemeral {
+            Some(batch) => batch,
+            None => self.get_room_ephemeral_events_batch(&rooms_to_include, None).await?,
+        };
         let omitted = Self::initial_rooms_omitted(requested_room_count, rooms_to_include.len(), is_incremental);
         let changed_members_by_room = if is_incremental && lazy_load_members {
             changed_members_by_room
@@ -115,7 +134,6 @@ impl SyncService {
 
         let (
             state_by_room,
-            ephemeral_by_room,
             room_account_data_by_room,
             unread_counts_by_room,
             presence_events,
@@ -128,7 +146,6 @@ impl SyncService {
                 event_format,
                 StateEventsBatchParams { since_ts, since_stream_ordering, is_incremental, lazy_load_members, user_id },
             ),
-            self.get_room_ephemeral_events_batch(&rooms_to_include),
             self.get_room_account_data_events_batch(user_id, &rooms_to_include),
             self.get_unread_counts_batch(&rooms_to_include, user_id, &history_cuts),
             self.get_presence_events(user_id, since_token),
@@ -306,6 +323,7 @@ impl SyncService {
                 event_type: None,
                 to_device_stream_id: Some(to_device_stream_id),
                 device_list_stream_id: Some(device_list_stream_id),
+                ephemeral_stream_id: (ephemeral_stream_id > 0).then_some(ephemeral_stream_id),
             }.encode(),
             "rooms": {
                 "join": joined_rooms,
@@ -558,26 +576,6 @@ impl SyncService {
         }))
     }
 
-    /// See [`event_to_json`].
-    pub(crate) fn event_to_json(event: &RoomEvent, event_format: SyncEventFormat) -> Value {
-        let mut obj = crate::sync_helpers::room_event_to_json(event);
-        if event_format == SyncEventFormat::Federation {
-            obj["depth"] = json!(event.depth);
-            obj["origin"] = json!(event.origin);
-        }
-        obj
-    }
-
-    /// See [`state_event_to_json`].
-    pub(crate) fn state_event_to_json(event: &StateEvent, event_format: SyncEventFormat) -> Value {
-        let mut obj = crate::sync_helpers::state_event_to_json(event);
-        if event_format == SyncEventFormat::Federation {
-            obj["depth"] = json!(event.depth);
-            obj["origin"] = json!(event.origin);
-        }
-        obj
-    }
-
     /// See [`build_room_sync_value`].
     pub(crate) fn build_room_sync_value(request: BuildRoomSyncValueRequest<'_>) -> Value {
         let BuildRoomSyncValueRequest {
@@ -801,20 +799,9 @@ impl SyncService {
             }
         }
     }
-
-    /// Convert a `StateEvent` to the stripped state event JSON format used
-    /// in the `invite_state.events` / `knock_state.events` array of the sync response.
-    fn state_event_to_stripped_value(event: &synapse_storage::event::StateEvent) -> Value {
-        json!({
-            "type": event.event_type,
-            "state_key": event.state_key,
-            "sender": event.sender,
-            "content": event.content,
-            "event_id": event.event_id,
-            "origin_server_ts": event.origin_server_ts
-        })
-    }
 }
+
+mod serialization;
 
 #[cfg(test)]
 mod tests;

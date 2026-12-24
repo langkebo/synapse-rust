@@ -477,6 +477,19 @@ impl FriendRoomService {
             }
         }
 
+        // K-72：好友关系按「互为好友」口径维护（is_mutual_friend 要求双向），
+        // 删除必须同步从对端好友列表移除本人，否则对端 /friends 仍保留单向关系。
+        // 先更新对端再更新本人：对端写失败时本人仍是好友，客户端可安全重试。
+        if friend_id != user_id {
+            if let Some(friend_room) =
+                self.friend_storage.get_friend_list_room_id(friend_id).await.map_err(FriendRoomError::Database)?
+            {
+                if self.friend_storage.is_friend(&friend_room, user_id).await.map_err(FriendRoomError::Database)? {
+                    self.update_friend_list(friend_id, &friend_room, user_id, "remove", None).await?;
+                }
+            }
+        }
+
         self.update_friend_list(user_id, &friend_room, friend_id, "remove", None).await?;
         drop(self.presence_storage.remove_subscription(user_id, friend_id).await);
         drop(self.presence_storage.remove_subscription(friend_id, user_id).await);

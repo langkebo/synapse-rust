@@ -12,8 +12,23 @@ pub(crate) use write::*;
 
 #[cfg(test)]
 mod tests {
+    use super::super::normalize_room_event_type;
     use super::filter_state_events_by_type;
     use serde_json::json;
+
+    #[test]
+    fn test_normalize_room_event_type_preserves_namespaced_types() {
+        assert_eq!(normalize_room_event_type("org.matrix.msc3672.beacon_info"), "org.matrix.msc3672.beacon_info");
+        assert_eq!(normalize_room_event_type("m.beacon_info"), "m.beacon_info");
+        assert_eq!(normalize_room_event_type("m.room.member"), "m.room.member");
+        assert_eq!(normalize_room_event_type("com.hula.custom"), "com.hula.custom");
+    }
+
+    #[test]
+    fn test_normalize_room_event_type_prefixes_short_names() {
+        assert_eq!(normalize_room_event_type("create"), "m.room.create");
+        assert_eq!(normalize_room_event_type("power_levels"), "m.room.power_levels");
+    }
 
     fn state_event(event_type: &str, state_key: &str) -> serde_json::Value {
         json!({

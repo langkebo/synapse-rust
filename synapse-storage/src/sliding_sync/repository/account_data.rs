@@ -81,6 +81,9 @@ impl SlidingSyncStorage {
         .fetch_all(&*self.pool)
         .await?;
 
+        // V-02/K-38：按 MSC4186 receipts extension 的标准形状返回
+        // `{ roomId: { type: 'm.receipt', content: { eventId: { receiptType: { userId: { ts, ...data } } } } } }`，
+        // 与 matrix-js-sdk `ExtensionReceipts.onResponse` 直接对接（不再依赖客户端转置归一化）。
         let mut rooms_map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         for row in rows {
             let room_id: String = row.room_id;
@@ -90,31 +93,35 @@ impl SlidingSyncStorage {
             let ts: i64 = row.ts;
             let data: serde_json::Value = row.data;
 
-            let room_obj = rooms_map
+            let content = rooms_map
                 .entry(room_id)
-                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
+                .or_insert_with(|| serde_json::json!({ "type": "m.receipt", "content": {} }))
                 .as_object_mut()
-                .expect("or_insert_with always inserts Value::Object");
+                .and_then(|room_obj| room_obj.get_mut("content"))
+                .and_then(|content| content.as_object_mut())
+                .expect("or_insert_with always inserts m.receipt object with content");
 
-            let receipt_type_obj = room_obj
-                .entry(receipt_type)
-                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
-                .as_object_mut()
-                .expect("or_insert_with always inserts Value::Object");
-
-            let event_obj = receipt_type_obj
+            let event_obj = content
                 .entry(event_id)
                 .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
                 .as_object_mut()
                 .expect("or_insert_with always inserts Value::Object");
 
-            event_obj.insert(
-                user_id,
-                serde_json::json!({
-                    "ts": ts,
-                    "data": data
-                }),
-            );
+            let receipt_type_obj = event_obj
+                .entry(receipt_type)
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
+                .as_object_mut()
+                .expect("or_insert_with always inserts Value::Object");
+
+            // 顶层 ts 为准，`data` 中的附加字段（如 thread_id）平铺到回执元数据里
+            let mut meta = serde_json::Map::new();
+            if let Some(data_obj) = data.as_object() {
+                for (key, value) in data_obj {
+                    meta.insert(key.clone(), value.clone());
+                }
+            }
+            meta.insert("ts".to_owned(), serde_json::json!(ts));
+            receipt_type_obj.insert(user_id, serde_json::Value::Object(meta));
         }
 
         Ok(serde_json::Value::Object(rooms_map))

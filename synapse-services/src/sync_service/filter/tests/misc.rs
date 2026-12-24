@@ -46,6 +46,7 @@ fn sync_token_encode_simple() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     };
     assert_eq!(token.encode(), "s42");
 }
@@ -58,6 +59,7 @@ fn sync_token_encode_with_device_lists() {
         event_type: None,
         to_device_stream_id: Some(20),
         device_list_stream_id: Some(30),
+        ephemeral_stream_id: None,
     };
     assert_eq!(token.encode(), "s10_20_30");
 }
@@ -70,6 +72,7 @@ fn sync_token_roundtrip() {
         event_type: None,
         to_device_stream_id: Some(55),
         device_list_stream_id: Some(66),
+        ephemeral_stream_id: None,
     };
     let encoded = original.encode();
     let parsed = SyncToken::parse(&encoded).unwrap();
@@ -86,6 +89,7 @@ fn sync_token_roundtrip_simple() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     };
     let encoded = original.encode();
     let parsed = SyncToken::parse(&encoded).unwrap();
@@ -140,6 +144,7 @@ fn to_device_since_extracts_value() {
         event_type: None,
         to_device_stream_id: Some(25),
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     });
     assert_eq!(SyncService::to_device_since_stream_id(&token), 25);
 }
@@ -157,6 +162,7 @@ fn device_list_since_extracts_value() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: Some(35),
+        ephemeral_stream_id: None,
     });
     assert_eq!(SyncService::device_list_since_stream_id(&token), 35);
 }

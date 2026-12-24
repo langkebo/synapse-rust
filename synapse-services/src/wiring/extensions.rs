@@ -231,6 +231,9 @@ impl ExtensionServices {
             );
             let service = service
                 .with_redactor(Arc::new(crate::burn_after_read_service::RoomRedactor::new(rooms.room_service.clone())))
+                .with_state_publisher(Arc::new(crate::burn_after_read_service::RoomStateEventPublisher::new(
+                    rooms.room_service.clone(),
+                )))
                 .with_rollout_config(rollout_config);
             // B4：宽限期结束后清理无引用媒体。上传者校验与元数据行清理走
             // `AdminMediaStorage`（适配器不持池、无内联 SQL）。

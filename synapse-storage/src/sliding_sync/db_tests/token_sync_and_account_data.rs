@@ -288,6 +288,11 @@ async fn test_get_receipts_for_rooms_with_rows() {
         .expect("get_receipts_for_rooms should succeed");
     let obj = data.as_object().expect("should be object");
     assert!(obj.contains_key(&room_id), "should contain the room_id key");
+    // V-02/K-38：标准 MSC4186 形状，SDK 可直接当 m.receipt 事件消费
+    let room_entry = obj.get(&room_id).expect("room entry");
+    assert_eq!(room_entry.get("type").and_then(|v| v.as_str()), Some("m.receipt"));
+    let receipt_ts = room_entry.pointer(&format!("/content/{event_id}/m.read/{user_id}/ts")).and_then(|v| v.as_i64());
+    assert_eq!(receipt_ts, Some(now));
 
     sqlx::query("DELETE FROM event_receipts WHERE room_id = $1").bind(&room_id).execute(&*pool).await.unwrap();
 }

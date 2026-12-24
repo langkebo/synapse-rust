@@ -28,8 +28,9 @@ pub use adapters::RoomEligibilitySource;
 // B3：未启用 `friends` 时用显式拒绝端口，保证缺端口也是 fail-closed。
 #[cfg(not(feature = "friends"))]
 pub use adapters::DenyAllEligibility;
-pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor};
+pub use adapters::{RoomEventReader, RoomMediaDeleter, RoomRedactor, RoomStateEventPublisher};
 pub use pipeline::BurnRedactionPipeline;
+pub use ports::BurnStateEventPublisher;
 pub use ports::{evaluate_eligibility, BurnEligibilitySource, BurnRolloutConfig, BurnRoomFacts};
 pub use track::BurnMediaInput;
 
@@ -243,6 +244,9 @@ pub struct BurnAfterReadService {
     /// 媒体清理端口（B4）：redaction 宽限期结束后删除不再被引用的媒体。
     /// 单测构造为 `None`，生产装配注入，见 [`Self::with_media_deleter`]。
     media_deleter: Option<Arc<dyn ports::BurnMediaDeleter>>,
+    /// 房间级开关状态事件发布端口（`m.room.burn_after_read`）。单测构造为
+    /// `None`，生产装配注入，见 [`Self::with_state_publisher`]。
+    state_publisher: Option<Arc<dyn ports::BurnStateEventPublisher>>,
     /// 阅后即焚灰度配置（处理器开关 + redaction 开关）。默认关闭 redaction，
     /// 避免单测与未显式开启的环境改动事件图。
     rollout_config: ports::BurnRolloutConfig,
@@ -264,6 +268,7 @@ impl BurnAfterReadService {
             event_reader: None,
             redactor: None,
             media_deleter: None,
+            state_publisher: None,
             rollout_config: ports::BurnRolloutConfig::default(),
             media_retry: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
@@ -301,6 +306,12 @@ impl BurnAfterReadService {
     /// 注入媒体清理端口（生产装配使用）。
     pub fn with_media_deleter(mut self, media_deleter: Arc<dyn ports::BurnMediaDeleter>) -> Self {
         self.media_deleter = Some(media_deleter);
+        self
+    }
+
+    /// 注入房间级开关状态事件发布端口（生产装配使用）。
+    pub fn with_state_publisher(mut self, state_publisher: Arc<dyn ports::BurnStateEventPublisher>) -> Self {
+        self.state_publisher = Some(state_publisher);
         self
     }
 

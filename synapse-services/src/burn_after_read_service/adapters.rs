@@ -13,7 +13,7 @@ use serde_json::Value;
 use synapse_common::{ApiError, ApiResult};
 
 use super::ports::{BurnEligibilitySource, BurnRoomFacts};
-use super::ports::{BurnEventReader, BurnMediaDeleter, BurnRedactor};
+use super::ports::{BurnEventReader, BurnMediaDeleter, BurnRedactor, BurnStateEventPublisher};
 use crate::event::CreateEventParams;
 #[cfg(feature = "friends")]
 use crate::friend_room_service::models::FriendRoomService;
@@ -110,6 +110,46 @@ impl BurnRedactor for RoomRedactor {
         // 3. 真正把目标事件内容替换为 redacted 版本（create_event 本身只写
         //    redaction 事件，不修改被撤回事件的 content）。
         messaging.redact_event_content(event_id, room_id, Some(&redaction.event_id)).await?;
+        Ok(())
+    }
+}
+
+/// 生产版房间级焚毁开关状态事件发布适配器。
+pub struct RoomStateEventPublisher {
+    room_service: Arc<RoomService>,
+}
+
+impl RoomStateEventPublisher {
+    /// 构造生产适配器。
+    pub fn new(room_service: Arc<RoomService>) -> Self {
+        Self { room_service }
+    }
+}
+
+#[async_trait]
+impl BurnStateEventPublisher for RoomStateEventPublisher {
+    async fn publish_burn_state(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        enabled: bool,
+        burn_after_ms: i64,
+    ) -> ApiResult<()> {
+        let messaging = self.room_service.messaging();
+        let params = CreateEventParams {
+            event_id: synapse_common::generate_event_id(&messaging.server_name),
+            room_id: room_id.to_string(),
+            user_id: user_id.to_string(),
+            event_type: "m.room.burn_after_read".to_string(),
+            content: serde_json::json!({
+                "enabled": enabled,
+                "burn_after_ms": burn_after_ms
+            }),
+            state_key: Some(String::new()),
+            origin_server_ts: synapse_common::current_timestamp_millis(),
+            redacts: None,
+        };
+        messaging.create_event(params, None).await?;
         Ok(())
     }
 }

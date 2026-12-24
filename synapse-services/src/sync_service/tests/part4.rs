@@ -18,6 +18,7 @@ fn test_device_list_since_stream_id_without_device_list_id() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     });
     assert_eq!(SyncService::device_list_since_stream_id(&since), 0);
 }
@@ -30,6 +31,7 @@ fn test_device_list_since_stream_id_with_device_list_id() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: Some(99),
+        ephemeral_stream_id: None,
     });
     assert_eq!(SyncService::device_list_since_stream_id(&since), 99);
 }

@@ -30,7 +30,8 @@ impl PresenceStorage {
         };
         for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
-                map.insert(uid.clone(), (snapshot.presence, snapshot.status_msg));
+                let presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+                map.insert(uid.clone(), (presence, snapshot.status_msg));
             } else {
                 missing_ids.push(uid.clone());
             }
@@ -67,7 +68,8 @@ impl PresenceStorage {
             tracing::warn!(target: "cache", "Failed to batch cache {} presence entries: {}", cache_entries.len(), e);
         }
         for row in rows {
-            map.insert(row.user_id, (row.presence, row.status_msg));
+            let presence = self.effective_presence(&row.presence, Some(row.last_active_ts));
+            map.insert(row.user_id, (presence, row.status_msg));
         }
 
         Ok(map)
@@ -94,7 +96,8 @@ impl PresenceStorage {
         };
         for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
-                results.push((snapshot.user_id, snapshot.presence, snapshot.status_msg));
+                let presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+                results.push((snapshot.user_id, presence, snapshot.status_msg));
             } else {
                 missing_ids.push(uid.clone());
             }
@@ -132,7 +135,10 @@ impl PresenceStorage {
             tracing::warn!(target: "cache", "Failed to batch cache {} presence entries: {}", cache_entries.len(), e);
         }
 
-        results.extend(rows.into_iter().map(|row| (row.user_id, row.presence, row.status_msg)));
+        results.extend(rows.into_iter().map(|row| {
+            let presence = self.effective_presence(&row.presence, Some(row.last_active_ts));
+            (row.user_id, presence, row.status_msg)
+        }));
         Ok(results)
     }
 
@@ -155,7 +161,8 @@ impl PresenceStorage {
         };
         for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
-                results.push((snapshot.user_id, snapshot.presence, snapshot.status_msg, snapshot.last_active_ts));
+                let presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+                results.push((snapshot.user_id, presence, snapshot.status_msg, snapshot.last_active_ts));
             } else {
                 missing_ids.push(uid.clone());
             }
@@ -193,8 +200,10 @@ impl PresenceStorage {
             tracing::warn!(target: "cache", "Failed to batch cache {} presence entries: {}", cache_entries.len(), e);
         }
 
-        results
-            .extend(rows.into_iter().map(|row| (row.user_id, row.presence, row.status_msg, Some(row.last_active_ts))));
+        results.extend(rows.into_iter().map(|row| {
+            let presence = self.effective_presence(&row.presence, Some(row.last_active_ts));
+            (row.user_id, presence, row.status_msg, Some(row.last_active_ts))
+        }));
         Ok(results)
     }
 
@@ -219,7 +228,7 @@ impl PresenceStorage {
         };
         for (uid, snapshot) in user_ids.iter().zip(snapshots) {
             if let Some(snapshot) = snapshot {
-                map.insert(snapshot.user_id.clone(), snapshot);
+                map.insert(snapshot.user_id.clone(), self.effective_snapshot(snapshot));
             } else {
                 missing_ids.push(uid.clone());
             }
@@ -257,7 +266,7 @@ impl PresenceStorage {
         }
 
         for snapshot in rows {
-            map.insert(snapshot.user_id.clone(), snapshot);
+            map.insert(snapshot.user_id.clone(), self.effective_snapshot(snapshot));
         }
 
         Ok(map)
@@ -281,7 +290,7 @@ impl PresenceStorage {
             return Ok(Vec::new());
         }
 
-        sqlx::query_as!(
+        Ok(sqlx::query_as!(
             PresenceSnapshot,
             r#"
             SELECT DISTINCT ON (m.user_id)
@@ -300,6 +309,9 @@ impl PresenceStorage {
             limit,
         )
         .fetch_all(&*self.pool)
-        .await
+        .await?
+        .into_iter()
+        .map(|snapshot| self.effective_snapshot(snapshot))
+        .collect::<Vec<_>>())
     }
 }

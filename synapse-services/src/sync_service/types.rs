@@ -23,6 +23,11 @@ pub struct SyncToken {
     pub to_device_stream_id: Option<i64>,
     /// The `device_list_stream_id` field.
     pub device_list_stream_id: Option<i64>,
+    /// Watermark (epoch ms) of the newest ephemeral event delivered in this token.
+    /// Ephemeral rows (typing / receipts) are keyed by millisecond timestamps, so
+    /// they need their own watermark separate from the timeline stream ordering.
+    #[serde(default)]
+    pub ephemeral_stream_id: Option<i64>,
 }
 
 impl SyncToken {
@@ -30,20 +35,25 @@ impl SyncToken {
     pub fn parse(token: &str) -> Option<Self> {
         if let Some(stripped) = token.strip_prefix('s') {
             if let Some((event_stream_id, rest)) = stripped.split_once('_') {
-                let (to_device_stream_id, device_list_stream_id) =
-                    rest.split_once('_').and_then(|(to_device, device_list)| {
-                        let to_device_id = to_device.parse::<i64>().ok()?;
-                        let device_list_id = device_list.parse::<i64>().ok()?;
-                        Some((to_device_id, device_list_id))
-                    })?;
+                let mut parts = rest.split('_');
+                let to_device_id = parts.next()?.parse::<i64>().ok()?;
+                let device_list_id = parts.next()?.parse::<i64>().ok()?;
+                let ephemeral_stream_id = match parts.next() {
+                    Some(value) => Some(value.parse::<i64>().ok()?),
+                    None => None,
+                };
+                if parts.next().is_some() {
+                    return None;
+                }
 
                 let stream_id = event_stream_id.parse::<i64>().ok()?;
                 Some(Self {
                     stream_id,
                     room_id: None,
                     event_type: None,
-                    to_device_stream_id: Some(to_device_stream_id),
-                    device_list_stream_id: Some(device_list_stream_id),
+                    to_device_stream_id: Some(to_device_id),
+                    device_list_stream_id: Some(device_list_id),
+                    ephemeral_stream_id,
                 })
             } else {
                 stripped.parse::<i64>().ok().map(|stream_id| Self {
@@ -52,6 +62,7 @@ impl SyncToken {
                     event_type: None,
                     to_device_stream_id: None,
                     device_list_stream_id: None,
+                    ephemeral_stream_id: None,
                 })
             }
         } else {
@@ -62,9 +73,12 @@ impl SyncToken {
     /// See [`encode`].
     pub fn encode(&self) -> String {
         match (self.to_device_stream_id, self.device_list_stream_id) {
-            (Some(to_device), Some(device_list)) => {
-                format!("s{}_{}_{}", self.stream_id, to_device, device_list)
-            }
+            (Some(to_device), Some(device_list)) => match self.ephemeral_stream_id {
+                Some(ephemeral) if ephemeral > 0 => {
+                    format!("s{}_{}_{}_{}", self.stream_id, to_device, device_list, ephemeral)
+                }
+                _ => format!("s{}_{}_{}", self.stream_id, to_device, device_list),
+            },
             _ => format!("s{}", self.stream_id),
         }
     }
@@ -500,81 +514,4 @@ pub struct StateEventsBatchParams<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // ── SyncToken::parse / SyncToken::encode ──────────────────────────
-
-    #[test]
-    fn sync_token_roundtrip_simple() {
-        let token_str = "s42";
-        let token = SyncToken::parse(token_str).unwrap();
-        assert_eq!(token.stream_id, 42);
-        assert_eq!(token.to_device_stream_id, None);
-        assert_eq!(token.device_list_stream_id, None);
-        assert_eq!(token.encode(), "s42");
-    }
-
-    #[test]
-    fn sync_token_roundtrip_with_to_device_and_device_list() {
-        let token_str = "s100_200_300";
-        let token = SyncToken::parse(token_str).unwrap();
-        assert_eq!(token.stream_id, 100);
-        assert_eq!(token.to_device_stream_id, Some(200));
-        assert_eq!(token.device_list_stream_id, Some(300));
-        assert_eq!(token.encode(), "s100_200_300");
-    }
-
-    #[test]
-    fn sync_token_encode_simple() {
-        let token = SyncToken {
-            stream_id: 7,
-            room_id: None,
-            event_type: None,
-            to_device_stream_id: None,
-            device_list_stream_id: None,
-        };
-        assert_eq!(token.encode(), "s7");
-    }
-
-    #[test]
-    fn sync_token_encode_with_to_device() {
-        let token = SyncToken {
-            stream_id: 10,
-            room_id: None,
-            event_type: None,
-            to_device_stream_id: Some(20),
-            device_list_stream_id: Some(30),
-        };
-        assert_eq!(token.encode(), "s10_20_30");
-    }
-
-    #[test]
-    fn sync_token_parse_invalid_no_s_prefix() {
-        assert!(SyncToken::parse("42").is_none());
-    }
-
-    #[test]
-    fn sync_token_parse_invalid_empty() {
-        assert!(SyncToken::parse("").is_none());
-    }
-
-    #[test]
-    fn sync_token_parse_invalid_non_numeric() {
-        assert!(SyncToken::parse("sabc").is_none());
-    }
-
-    #[test]
-    fn sync_token_parse_partial_triplet_returns_none() {
-        // Only one underscore: triplet parsing requires two underscores
-        assert!(SyncToken::parse("s1_2").is_none());
-    }
-
-    #[test]
-    fn sync_token_parse_negative_stream_id() {
-        let token = SyncToken::parse("s-1_-2_-3").unwrap();
-        assert_eq!(token.stream_id, -1);
-        assert_eq!(token.to_device_stream_id, Some(-2));
-        assert_eq!(token.device_list_stream_id, Some(-3));
-    }
-}
+mod tests;

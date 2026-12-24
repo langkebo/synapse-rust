@@ -152,7 +152,9 @@ impl BackgroundTaskManager {
     }
 }
 
-use deadpool_redis::{Config, Pool, Runtime};
+use std::time::Duration;
+
+use deadpool_redis::{Manager, Pool, Runtime};
 use redis::AsyncCommands;
 
 /// Represents RedisTaskQueue.
@@ -164,10 +166,19 @@ impl RedisTaskQueue {
     /// Constructs a new instance.
     pub fn new(config: &crate::config::RedisConfig) -> Result<Self, TaskQueueError> {
         let conn_str = config.connection_url();
-        let cfg = Config::from_url(conn_str);
+        // XREADGROUP 的 BLOCK 为 2000ms，必须保证连接响应超时大于该值，
+        // 否则 redis 1.x 默认 500ms 超时会让每次阻塞读取都以 `timed out` 告终。
+        let response_timeout = Duration::from_millis(config.command_timeout_ms.max(5_000));
+        let manager = Manager::new_with_config(
+            conn_str,
+            redis::AsyncConnectionConfig::new().set_response_timeout(Some(response_timeout)),
+        )
+        .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to create Redis pool: {e}")))?;
 
-        let pool = cfg
-            .create_pool(Some(Runtime::Tokio1))
+        let pool = Pool::builder(manager)
+            .max_size(config.pool_size.max(1) as usize)
+            .runtime(Runtime::Tokio1)
+            .build()
             .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to create Redis pool: {e}")))?;
         Ok(Self { pool })
     }
@@ -362,13 +373,53 @@ impl RedisTaskQueue {
             .await
             .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to get pending info: {e}")))?;
 
-        // Parse the summary response: [count, min_id, max_id, [[consumer, count], ...]]
-        let (count, _min, _max, consumers_list): (u64, String, String, Vec<(String, u64)>) =
-            redis::from_redis_value(info_val)
-                .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to parse pending info: {e}")))?;
+        let (count, consumers_list) = parse_pending_summary(info_val)?;
 
         Ok(QueueMetrics { queue_length, consumer_lag: count, consumers: consumers_list })
     }
+}
+
+type PendingSummary = (u64, Vec<(String, u64)>);
+
+/// Parses the `XPENDING` summary reply `[count, min_id, max_id, [[consumer, count], ...]]`.
+///
+/// When a group has no pending entries Redis replies with `[0, nil, nil, nil]`, so the
+/// min / max / consumers fields must be treated as optional rather than decoded into
+/// non-nullable types.
+fn parse_pending_summary(value: redis::Value) -> Result<PendingSummary, TaskQueueError> {
+    let items = match value {
+        redis::Value::Array(items) => items,
+        redis::Value::Nil => return Ok((0, Vec::new())),
+        _ => {
+            return Err(TaskQueueError::SubmissionError(
+                "Failed to parse pending info: expected array reply".to_string(),
+            ));
+        }
+    };
+    let Some(first) = items.first() else {
+        return Ok((0, Vec::new()));
+    };
+    let count: u64 = redis::from_redis_value(first.clone())
+        .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to parse pending info: {e}")))?;
+    if count == 0 {
+        return Ok((0, Vec::new()));
+    }
+    let consumers = match items.get(3) {
+        Some(redis::Value::Array(entries)) => entries
+            .iter()
+            .map(|entry| {
+                redis::from_redis_value::<(String, u64)>(entry.clone())
+                    .map_err(|e| TaskQueueError::SubmissionError(format!("Failed to parse pending info: {e}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(redis::Value::Nil) | None => Vec::new(),
+        Some(_) => {
+            return Err(TaskQueueError::SubmissionError(
+                "Failed to parse pending info: expected consumer array".to_string(),
+            ));
+        }
+    };
+    Ok((count, consumers))
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -439,6 +490,27 @@ mod tests {
 
         assert!(task_id.is_ok(), "Task submission should succeed");
         assert_eq!(task_id.unwrap(), 1);
+    }
+
+    #[test]
+    fn parse_pending_summary_accepts_empty_reply() {
+        let empty =
+            redis::Value::Array(vec![redis::Value::Int(0), redis::Value::Nil, redis::Value::Nil, redis::Value::Nil]);
+        assert_eq!(parse_pending_summary(empty).unwrap(), (0, Vec::new()));
+    }
+
+    #[test]
+    fn parse_pending_summary_reads_consumers() {
+        let reply = redis::Value::Array(vec![
+            redis::Value::Int(2),
+            redis::Value::BulkString(b"1-0".to_vec()),
+            redis::Value::BulkString(b"2-0".to_vec()),
+            redis::Value::Array(vec![redis::Value::Array(vec![
+                redis::Value::BulkString(b"worker-a".to_vec()),
+                redis::Value::Int(2),
+            ])]),
+        ]);
+        assert_eq!(parse_pending_summary(reply).unwrap(), (2, vec![("worker-a".to_string(), 2)]));
     }
 
     #[tokio::test]

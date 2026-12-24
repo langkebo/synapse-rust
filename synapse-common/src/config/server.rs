@@ -288,7 +288,7 @@ pub struct ServerConfig {
     pub sync_online_timeout: u64,
 
     /// 空闲超时（毫秒），默认 300000 (5 分钟)。
-    /// 用户超过该时间无活动后，presence 由 online 切换为 unavailable。
+    /// 用户超过该时间无活动（如客户端被强杀、心跳中断）后，读取时把 online 判定为 offline。
     #[serde(default = "default_idle_timeout")]
     /// `idle_timeout` field.
     pub idle_timeout: u64,

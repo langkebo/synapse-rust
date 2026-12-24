@@ -394,6 +394,9 @@ services:
     command: [ "/app/synapse_worker" ]
     # 与主进程一致的最小权限面。该二进制**不监听任何端口**（只跑消费者），
     # 因此没有 ports / healthcheck —— 存活判据看 `docker ps` 的 Up 状态与日志。
+    # 镜像内置 HEALTHCHECK 探活主进程 HTTP 端口，这里显式关闭避免误报 unhealthy。
+    healthcheck:
+      disable: true
     read_only: true
     tmpfs:
       - /tmp
@@ -422,6 +425,8 @@ services:
       DB_NAME: ${POSTGRES_DB:-synapse}
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-synapse:}
+      # worker 不监听 HTTP，心跳必须指向主进程服务名，不能回退到容器内 127.0.0.1。
+      SYNAPSE_WORKER_BASE_URL: http://synapse:8008
       SERVER_NAME: ${SERVER_NAME:?SERVER_NAME must be set}
       # 与 networks.synapse-network.ipam 同源；homeserver.yaml/rate_limit.yaml 的
       # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。

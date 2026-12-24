@@ -12,7 +12,7 @@ mod batch;
 mod snapshot;
 mod subscriptions;
 pub use api::PresenceStoreApi;
-pub use snapshot::PresenceSnapshot;
+pub use snapshot::{effective_presence_state, PresenceSnapshot};
 
 use sqlx::{Pool, Postgres};
 use std::sync::Arc;
@@ -25,12 +25,31 @@ use tracing;
 pub struct PresenceStorage {
     pool: Arc<Pool<Postgres>>,
     cache: Arc<CacheManager>,
+    /// K-74：超过该时长没有活跃心跳的 online 读取时判定为 offline；0 表示关闭。
+    idle_timeout_ms: i64,
 }
 
 impl PresenceStorage {
     /// See [`new`].
     pub fn new(pool: Arc<Pool<Postgres>>, cache: Arc<CacheManager>) -> Self {
-        Self { pool, cache }
+        Self { pool, cache, idle_timeout_ms: 0 }
+    }
+
+    /// K-74：按 homeserver `server.idle_timeout` 配置强杀/断网后的离线超时判定。
+    pub fn with_idle_timeout(mut self, idle_timeout_ms: u64) -> Self {
+        self.idle_timeout_ms = idle_timeout_ms as i64;
+        self
+    }
+
+    /// 将行内存储状态换算为对外生效状态（读取路径统一经过此函数）。
+    pub(crate) fn effective_presence(&self, presence: &str, last_active_ts: Option<i64>) -> String {
+        effective_presence_state(presence, last_active_ts, current_timestamp_millis(), self.idle_timeout_ms)
+    }
+
+    /// 对快照应用空闲超时判定。
+    pub(crate) fn effective_snapshot(&self, mut snapshot: PresenceSnapshot) -> PresenceSnapshot {
+        snapshot.presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+        snapshot
     }
 
     /// See [`set_presence`].
@@ -190,7 +209,8 @@ impl PresenceStorage {
         tracing::debug!(user_id = %user_id, "Querying presence");
         let key = CacheKeyBuilder::user_presence(user_id);
         if let Ok(Some(snapshot)) = self.cache.get::<PresenceSnapshot>(&key).await {
-            return Ok(Some((snapshot.presence, snapshot.status_msg)));
+            let presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+            return Ok(Some((presence, snapshot.status_msg)));
         }
 
         let result =
@@ -212,7 +232,9 @@ impl PresenceStorage {
             }
         }
 
-        Ok(result.map(|(presence, status_msg, _)| (presence, status_msg)))
+        Ok(result.map(|(presence, status_msg, last_active_ts)| {
+            (self.effective_presence(&presence, last_active_ts), status_msg)
+        }))
     }
 
     /// See [`get_presence_with_meta`].
@@ -222,7 +244,8 @@ impl PresenceStorage {
     ) -> Result<Option<(String, Option<String>, Option<i64>)>, sqlx::Error> {
         let key = CacheKeyBuilder::user_presence(user_id);
         if let Ok(Some(snapshot)) = self.cache.get::<PresenceSnapshot>(&key).await {
-            return Ok(Some((snapshot.presence, snapshot.status_msg, snapshot.last_active_ts)));
+            let presence = self.effective_presence(&snapshot.presence, snapshot.last_active_ts);
+            return Ok(Some((presence, snapshot.status_msg, snapshot.last_active_ts)));
         }
 
         let result =
@@ -244,7 +267,9 @@ impl PresenceStorage {
             }
         }
 
-        Ok(result)
+        Ok(result.map(|(presence, status_msg, last_active_ts)| {
+            (self.effective_presence(&presence, last_active_ts), status_msg, last_active_ts)
+        }))
     }
 
     /// See [`set_typing`].

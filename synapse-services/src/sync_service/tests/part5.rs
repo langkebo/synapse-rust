@@ -446,6 +446,7 @@ async fn incremental_room_sync_returns_state_delta_not_empty() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     };
 
     let result = service

@@ -16,6 +16,7 @@ fn test_sync_token_encode() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     };
     assert_eq!(token.encode(), "s1234567890");
 }
@@ -28,6 +29,7 @@ fn test_sync_token_roundtrip() {
         event_type: None,
         to_device_stream_id: None,
         device_list_stream_id: None,
+        ephemeral_stream_id: None,
     };
     let encoded = original.encode();
     let parsed = SyncToken::parse(&encoded).unwrap();
@@ -42,6 +44,7 @@ fn test_sync_token_multistream_roundtrip() {
         event_type: None,
         to_device_stream_id: Some(4321),
         device_list_stream_id: Some(9876),
+        ephemeral_stream_id: None,
     };
     let encoded = original.encode();
     assert_eq!(encoded, "s1777000000000_4321_9876");

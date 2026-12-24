@@ -24,6 +24,10 @@ impl BurnAfterReadService {
             .await
             .map_err(|e| synapse_common::ApiError::internal_with_cause("Failed to set burn settings", e))?;
 
+        if let Some(publisher) = self.state_publisher.as_ref() {
+            publisher.publish_burn_state(room_id, user_id, enabled, burn_after_ms).await?;
+        }
+
         Ok(())
     }
 

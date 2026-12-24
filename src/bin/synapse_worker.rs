@@ -257,45 +257,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             config.worker.replication.http.secret_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok())
         }));
     let heartbeat_shutdown = CancellationToken::new();
-    let heartbeat_handle = match heartbeat_secret {
-        Some(secret) => {
-            let base_url = resolve_base_url(std::env::var("SYNAPSE_WORKER_BASE_URL").ok(), config.server.port);
-            // W-G: announce who we are, so the heartbeat can create our registry row.
-            // Without this a worker holding only the shared secret can never register
-            // (the register route needs an admin token), and `update_worker_status` is a
-            // plain UPDATE that quietly changes zero rows — the worker then beats for
-            // ever while the topology reports it missing.
-            let identity = WorkerIdentity {
-                worker_name: resolved_current_instance_name(&config.worker),
-                worker_type: current_instance_worker_type(&config.worker).as_str().to_string(),
-                host: Some(metrics_host.clone()),
-                port: Some(metrics_port),
-            };
-            tracing::info!(
-                worker_name = %identity.worker_name,
-                worker_type = %identity.worker_type,
-                "Worker self-announcement enabled (W-G)"
-            );
-            let sender =
-                HeartbeatSender::new(base_url, worker_id.clone(), secret, heartbeat_interval).with_identity(identity);
-            tracing::info!(
-                worker_id = %worker_id,
-                interval_ms = heartbeat_interval.as_millis() as u64,
-                "Worker heartbeat sender enabled"
-            );
-            let queue_for_heartbeat = queue.clone();
-            let heartbeat_shutdown_signal = heartbeat_shutdown.clone();
-            Some(tokio::spawn(sender.run(heartbeat_shutdown_signal, move || {
-                let queue = queue_for_heartbeat.clone();
-                async move { heartbeat_load_stats(&queue).await }
-            })))
-        }
-        None => {
-            tracing::warn!(
-                "Worker heartbeat disabled: no usable worker.replication.http secret \
+    let heartbeat_handle = if !config.worker.enabled {
+        // 控制面（`/_synapse/worker/v1/*`）只在 master 开启 `worker.enabled` 时挂载，
+        // 此配置下发送心跳只会持续收到 404，直接关闭以免制造常驻噪声。
+        tracing::info!("Worker heartbeat sender disabled: worker.enabled is false (control-plane routes not mounted)");
+        None
+    } else {
+        match heartbeat_secret {
+            Some(secret) => {
+                let base_url = resolve_base_url(
+                    Some(std::env::var("SYNAPSE_WORKER_BASE_URL").unwrap_or_else(|_| String::new())),
+                    config.server.port,
+                );
+                // W-G: announce who we are, so the heartbeat can create our registry row.
+                // Without this a worker holding only the shared secret can never register
+                // (the register route needs an admin token), and `update_worker_status` is a
+                // plain UPDATE that quietly changes zero rows — the worker then beats for
+                // ever while the topology reports it missing.
+                let identity = WorkerIdentity {
+                    worker_name: resolved_current_instance_name(&config.worker),
+                    worker_type: current_instance_worker_type(&config.worker).as_str().to_string(),
+                    host: Some(metrics_host.clone()),
+                    port: Some(metrics_port),
+                };
+                tracing::info!(
+                    worker_name = %identity.worker_name,
+                    worker_type = %identity.worker_type,
+                    "Worker self-announcement enabled (W-G)"
+                );
+                let sender = HeartbeatSender::new(base_url, worker_id.clone(), secret, heartbeat_interval)
+                    .with_identity(identity);
+                tracing::info!(
+                    worker_id = %worker_id,
+                    interval_ms = heartbeat_interval.as_millis() as u64,
+                    "Worker heartbeat sender enabled"
+                );
+                let queue_for_heartbeat = queue.clone();
+                let heartbeat_shutdown_signal = heartbeat_shutdown.clone();
+                Some(tokio::spawn(sender.run(heartbeat_shutdown_signal, move || {
+                    let queue = queue_for_heartbeat.clone();
+                    async move { heartbeat_load_stats(&queue).await }
+                })))
+            }
+            None => {
+                tracing::warn!(
+                    "Worker heartbeat disabled: no usable worker.replication.http secret \
                  (set worker.replication.http.secret / secret_path, or SYNAPSE_WORKER__REPLICATION__HTTP__SECRET)"
-            );
-            None
+                );
+                None
+            }
         }
     };
 

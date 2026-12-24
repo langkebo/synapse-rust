@@ -102,7 +102,11 @@ pub(crate) async fn ensure_room_view_access(
 
 /// See [`normalize_room_event_type`].
 pub(crate) fn normalize_room_event_type(event_type: &str) -> String {
-    if event_type.starts_with("m.room.") || event_type.starts_with("m.") {
+    // 带命名空间点号的事件类型（`m.beacon_info`、`org.matrix.msc3672.beacon_info`、
+    // `com.hula.*` 等）本身已是完整类型，不能再加 `m.room.` 前缀，否则会变成
+    // `m.room.org.matrix.msc3672.beacon_info`，导致读/写路径都找不到事件，
+    // 且状态写鉴权退化为 `state_default` 拒绝非管理员用户写入自身信标。
+    if event_type.contains('.') {
         event_type.to_string()
     } else {
         format!("m.room.{event_type}")

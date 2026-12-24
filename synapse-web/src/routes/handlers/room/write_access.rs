@@ -18,9 +18,16 @@
 //! file-size ratchet (`scripts/ci/check_file_size_ratchet.py`), which the previous
 //! path had just crossed.
 
+use super::state::is_beacon_info_event;
 use crate::routes::context::RoomContext;
 use crate::routes::{ensure_room_member_ctx, AuthenticatedUser};
 use synapse_common::{ApiError, ContentSanitizer};
+
+/// MSC3672：`beacon_info` 的 `state_key` 必须等于发送者，且允许任意房间成员写入自己的信标，
+/// 不受 `state_default` 限制（否则默认 PL 50 会让普通成员无法启动信标）。
+fn is_self_beacon_info_write(event_type: &str, state_key: Option<&str>, user_id: &str) -> bool {
+    is_beacon_info_event(event_type) && state_key == Some(user_id)
+}
 
 /// See [`ensure_room_state_write_access`].
 ///
@@ -43,6 +50,10 @@ pub(crate) async fn ensure_room_state_write_access(
     content: &serde_json::Value,
 ) -> Result<(), ApiError> {
     ensure_room_member_ctx(ctx, auth_user, room_id, "You must be a member of this room to send state events").await?;
+
+    if is_self_beacon_info_write(event_type, state_key, &auth_user.user_id) {
+        return Ok(());
+    }
 
     ctx.room_auth.verify_state_event_write(room_id, &auth_user.user_id, event_type).await?;
 
@@ -146,4 +157,26 @@ pub(crate) async fn ensure_message_write_access(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_self_beacon_info_write;
+
+    #[test]
+    fn self_beacon_info_write_is_allowed() {
+        let alice = "@alice:example.com";
+        assert!(is_self_beacon_info_write("m.beacon_info", Some(alice), alice));
+        assert!(is_self_beacon_info_write("org.matrix.msc3672.beacon_info", Some(alice), alice));
+    }
+
+    #[test]
+    fn non_self_beacon_info_write_is_not_whitelisted() {
+        let alice = "@alice:example.com";
+        let bob = "@bob:example.com";
+        assert!(!is_self_beacon_info_write("m.beacon_info", Some(bob), alice));
+        assert!(!is_self_beacon_info_write("m.beacon_info", None, alice));
+        assert!(!is_self_beacon_info_write("m.room.name", Some(alice), alice));
+        assert!(!is_self_beacon_info_write("org.matrix.msc3672.beacon_info", Some(""), alice));
+    }
 }

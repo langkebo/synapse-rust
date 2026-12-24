@@ -125,6 +125,47 @@ async fn friend_request_flow_creates_friendship() {
     assert_eq!(list["total"], 1, "total 必须与实际条数一致：{list}");
 }
 
+/// K-72：删除好友必须双向解除，对端 `/friends` 与 `/friends/check` 同步失效。
+#[tokio::test]
+async fn remove_friend_is_bidirectional() {
+    let app = super::setup_fresh_test_app().await;
+    let (alice_token, alice_id) = register(&app, "friend_remove_alice").await;
+    let (bob_token, bob_id) = register(&app, "friend_remove_bob").await;
+
+    // 建立互为好友关系
+    let (status, sent) =
+        call(&app, post_json("/_matrix/vendor/v1/friends/request", Some(&alice_token), &json!({ "user_id": bob_id })))
+            .await;
+    assert_eq!(status, StatusCode::OK, "发好友请求必须 200：{sent}");
+    let accept_uri = format!("/_matrix/vendor/v1/friends/request/{alice_id}/accept");
+    let (status, accepted) = call(&app, post_json(&accept_uri, Some(&bob_token), &json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "接受好友请求必须 200：{accepted}");
+
+    // Alice 删除 Bob
+    let delete_uri = format!("/_matrix/vendor/v1/friends/{bob_id}");
+    let request =
+        bearer(Request::builder().method("DELETE").uri(&delete_uri), Some(&alice_token)).body(Body::empty()).unwrap();
+    let (status, removed) = call(&app, request).await;
+    assert_eq!(status, StatusCode::OK, "删除好友必须 200：{removed}");
+    assert_eq!(removed["removed"], true, "{removed}");
+
+    // 双向 check 与列表都不再包含对方
+    for (token, target, who) in
+        [(&alice_token, bob_id.as_str(), "Alice→Bob"), (&bob_token, alice_id.as_str(), "Bob→Alice")]
+    {
+        let check_uri = format!("/_matrix/vendor/v1/friends/check/{target}");
+        let (status, check) = call(&app, get(&check_uri, Some(token))).await;
+        assert_eq!(status, StatusCode::OK, "{who} check 必须 200：{check}");
+        assert_eq!(check["is_friend"], false, "{who} 删除后必须非好友：{check}");
+        assert_eq!(check["are_friends"], false, "{who} 删除后必须非互为好友：{check}");
+
+        let (status, list) = call(&app, get("/_matrix/vendor/v1/friends", Some(token))).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let friends = list["friends"].as_array().unwrap_or_else(|| panic!("必须是 {{friends: [...]}}：{list}"));
+        assert!(friends.is_empty(), "{who} 删除后好友列表必须为空：{list}");
+    }
+}
+
 /// 给自己发请求 ⇒ 400（否则会自建 DM 房间）。
 #[tokio::test]
 async fn friend_request_to_self_is_rejected() {

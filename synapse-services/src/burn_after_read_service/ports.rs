@@ -104,6 +104,21 @@ pub trait BurnRedactor: Send + Sync {
     async fn redact_as_author(&self, room_id: &str, event_id: &str, author_user_id: &str) -> ApiResult<()>;
 }
 
+/// Publishes the room-level burn-after-read setting as a standard room state
+/// event (`m.room.burn_after_read`, empty state key).
+#[async_trait]
+pub trait BurnStateEventPublisher: Send + Sync {
+    /// Persist and broadcast `m.room.burn_after_read` reflecting the latest
+    /// room-level setting.
+    async fn publish_burn_state(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        enabled: bool,
+        burn_after_ms: i64,
+    ) -> ApiResult<()>;
+}
+
 /// Deletes media that only this burn event referenced.
 #[async_trait]
 pub trait BurnMediaDeleter: Send + Sync {

@@ -15,6 +15,7 @@ mod connections;
 mod extensions;
 mod extensions_sticky;
 mod filters;
+mod metadata;
 mod state;
 mod sync;
 mod timeline;

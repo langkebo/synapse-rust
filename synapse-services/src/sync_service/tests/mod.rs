@@ -111,7 +111,14 @@ fn make_timeline_event(user_id: &str, event_type: &str, state_key: Option<&str>)
 }
 
 fn make_token(stream_id: i64) -> SyncToken {
-    SyncToken { stream_id, room_id: None, event_type: None, to_device_stream_id: None, device_list_stream_id: None }
+    SyncToken {
+        stream_id,
+        room_id: None,
+        event_type: None,
+        to_device_stream_id: None,
+        device_list_stream_id: None,
+        ephemeral_stream_id: None,
+    }
 }
 
 // ========== S6-D: Event-driven wake-up tests ==========

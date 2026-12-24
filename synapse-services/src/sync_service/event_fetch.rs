@@ -124,6 +124,7 @@ impl SyncService {
 
         let since_to_device = since_token.and_then(|t| t.to_device_stream_id).unwrap_or(0);
         let since_device_lists = since_token.and_then(|t| t.device_list_stream_id).unwrap_or(0);
+        let since_ephemeral = since_token.and_then(|t| t.ephemeral_stream_id).unwrap_or(0);
 
         // Pre-fetch notify slots once. Arc<Notify> instances are stable
         // across calls (lazily created, never evicted), so we can reuse
@@ -148,7 +149,7 @@ impl SyncService {
 
             // Check DB for incremental updates
             let (has_events, has_to_device, has_device_lists) = tokio::try_join!(
-                self.has_incremental_room_updates(room_ids, since_stream_ord),
+                self.has_incremental_room_updates(room_ids, since_stream_ord, since_ephemeral),
                 self.has_incremental_to_device_updates(user_id, device_id, since_to_device),
                 self.has_incremental_device_list_updates(since_device_lists),
             )?;
@@ -193,11 +194,30 @@ impl SyncService {
         }
     }
 
-    async fn has_incremental_room_updates(&self, room_ids: &[String], since_stream_ord: i64) -> ApiResult<bool> {
-        self.event_reader
+    async fn has_incremental_room_updates(
+        &self,
+        room_ids: &[String],
+        since_stream_ord: i64,
+        since_ephemeral: i64,
+    ) -> ApiResult<bool> {
+        if self
+            .event_reader
             .has_room_events_since(room_ids, since_stream_ord)
             .await
-            .map_err(map_internal!("Failed to poll for events"))
+            .map_err(map_internal!("Failed to poll for events"))?
+        {
+            return Ok(true);
+        }
+        if room_ids.is_empty() {
+            return Ok(false);
+        }
+        let now = current_timestamp_millis();
+        let rows = self
+            .event_reader
+            .get_ephemeral_events_batch(room_ids, now, self.sync_ephemeral_limit())
+            .await
+            .map_err(map_internal!("Failed to poll for ephemeral events"))?;
+        Ok(rows.values().flatten().any(|row| row.stream_id > since_ephemeral))
     }
 
     async fn has_incremental_to_device_updates(
