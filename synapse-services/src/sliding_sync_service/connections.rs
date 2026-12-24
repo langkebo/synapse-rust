@@ -190,9 +190,13 @@ impl SlidingSyncService {
         // 仅当 payload 变化时才 insert，此处检查 rooms 是否存在且非空。
         if let Some(t) = obj.get("typing") {
             if let Some(rooms) = t.get("rooms").and_then(|r| r.as_object()) {
-                let has_typing = rooms
-                    .values()
-                    .any(|room| room.get("user_ids").and_then(|u| u.as_array()).is_some_and(|a| !a.is_empty()));
+                let has_typing = rooms.values().any(|room| {
+                    room.get("content")
+                        .and_then(|c| c.get("user_ids"))
+                        .or_else(|| room.get("user_ids"))
+                        .and_then(|u| u.as_array())
+                        .is_some_and(|a| !a.is_empty())
+                });
                 if has_typing {
                     return true;
                 }

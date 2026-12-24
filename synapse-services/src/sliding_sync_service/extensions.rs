@@ -168,11 +168,11 @@ impl SlidingSyncService {
         if typing_enabled {
             let room_ids: Vec<String> =
                 rooms_response.as_object().map(|obj| obj.keys().cloned().collect()).unwrap_or_default();
-            let mut typing_rooms = serde_json::Map::new();
+            let mut typing = serde_json::Map::new();
             match self.typing_service.get_typing_users_batch(&room_ids).await {
                 Ok(batch) => {
                     for (room_id, user_ids) in batch {
-                        typing_rooms.insert(room_id, serde_json::json!({ "user_ids": user_ids }));
+                        typing.insert(room_id, serde_json::json!({"type":"m.typing","content":{"user_ids":user_ids}}));
                     }
                 }
                 Err(e) => {
@@ -182,7 +182,7 @@ impl SlidingSyncService {
             response_extensions.insert(
                 "typing".to_string(),
                 serde_json::json!({
-                    "rooms": typing_rooms
+                    "rooms": typing
                 }),
             );
         }
