@@ -3,6 +3,15 @@ use std::collections::HashSet;
 
 use super::*;
 
+/// Result of one reconcile pass.
+///
+/// `succeeded` is false when any storage step failed: callers must then skip
+/// recording the throttle marker so the next request retries immediately.
+pub(super) struct ReconcileOutcome {
+    pub(super) newly_materialized: HashSet<String>,
+    pub(super) succeeded: bool,
+}
+
 impl SlidingSyncService {
     /// Build the connection tracker key from (user_id, device_id, conn_id).
     pub(super) fn connection_tracker_key(user_id: &str, device_id: &str, conn_id: Option<&str>) -> String {
@@ -38,7 +47,7 @@ impl SlidingSyncService {
         user_id: &str,
         device_id: &str,
         conn_id: Option<&str>,
-    ) -> HashSet<String> {
+    ) -> ReconcileOutcome {
         let current = match self.storage.get_membership_room_ids(user_id).await {
             Ok(ids) => ids,
             Err(error) => {
@@ -49,7 +58,7 @@ impl SlidingSyncService {
                     error = %error,
                     "B6: failed to load membership rooms; skipping reconcile"
                 );
-                return HashSet::new();
+                return ReconcileOutcome { newly_materialized: HashSet::new(), succeeded: false };
             }
         };
         let materialized = match self.storage.get_materialized_room_ids(user_id, device_id, conn_id).await {
@@ -62,9 +71,10 @@ impl SlidingSyncService {
                     error = %error,
                     "B6: failed to load materialised rooms; skipping reconcile"
                 );
-                return HashSet::new();
+                return ReconcileOutcome { newly_materialized: HashSet::new(), succeeded: false };
             }
         };
+        let mut succeeded = true;
 
         let current: HashSet<String> = current.into_iter().collect();
         let materialized: HashSet<String> = materialized.into_iter().collect();
@@ -72,6 +82,7 @@ impl SlidingSyncService {
         // Rooms the user has left. Only explicit non-member membership rows
         // trigger removal — see `delete_departed_rooms`.
         if let Err(error) = self.storage.delete_departed_rooms(user_id, device_id, conn_id).await {
+            succeeded = false;
             self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
             tracing::warn!(
                 user_id = %user_id,
@@ -85,7 +96,7 @@ impl SlidingSyncService {
         // same bounded parallelism the initial-sync path used.
         let missing: Vec<String> = current.difference(&materialized).cloned().collect();
         if missing.is_empty() {
-            return HashSet::new();
+            return ReconcileOutcome { newly_materialized: HashSet::new(), succeeded };
         }
         const MAX_CONCURRENT_MATERIALIZE: usize = 8;
         let results: Vec<(String, Result<_, _>)> = stream::iter(missing)
@@ -104,6 +115,7 @@ impl SlidingSyncService {
                     newly_materialized.insert(room_id);
                 }
                 Err(error) => {
+                    succeeded = false;
                     self.increment_counter(SLIDING_SYNC_RECONCILE_FAILURES_COUNTER);
                     tracing::warn!(
                         user_id = %user_id,
@@ -115,7 +127,7 @@ impl SlidingSyncService {
                 }
             }
         }
-        newly_materialized
+        ReconcileOutcome { newly_materialized, succeeded }
     }
 
     /// Returns true if any list in a sliding-sync lists response carries a

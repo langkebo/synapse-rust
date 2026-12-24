@@ -71,13 +71,13 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1787** / **583010** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1787** / **583060** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **424**（`.rs` **336**；unit **139** / integration **186** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **1005** / **1007** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **176 处 / 1435 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **45**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5700）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
-| `>300` 行生产函数 | **7**（最大 `sync_inner` 409 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
+| `>300` 行生产函数 | **7**（最大 `sync_inner` 429 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **10 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降，12-16 落地三条下压方案后为本地可达下限** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **74 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 80 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
@@ -123,7 +123,7 @@ ls synapse-services/src/event_archive_service.rs synapse-services/src/event_arch
 
 **无开放项。** CODE-06 已关闭（`c5d918c3b`），索引见附录 D。
 
-- **7 个生产函数 >300 行**（最大 `sync_inner` 409 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**
+- **7 个生产函数 >300 行**（最大 `sync_inner` 429 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**
   （最长 172 行）。这 7 个都是「装配/编排」型：参数来自调用点、步骤线性，抽成子函数只会把同一份参数表抄两遍。
 - 两个 >450 行的已拆完，**只按语义段移动代码、行为不变**：`create_room_inner` 592 → 约 45、
   `join_room_via_federation_with_reason` 451 → 约 140（`lifecycle` 41 passed、`membership` 117 passed）。

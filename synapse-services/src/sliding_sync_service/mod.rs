@@ -85,6 +85,9 @@ pub struct SlidingSyncService {
     sticky_event_storage: Option<Arc<synapse_storage::sticky_event::StickyEventStorage>>,
     /// Tracks last-access timestamp per (user_id, device_id, conn_id) for LRU + TTL GC.
     connection_tracker: Arc<moka::sync::Cache<String, i64>>,
+    /// K-82/V-06: serializes reconcile per (user_id, device_id, conn_id) so a
+    /// concurrent initial sync cannot observe an unfinished reconcile.
+    reconcile_locks: Arc<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// MSC4186: txn_id idempotency cache. When a request carries a `txn_id`,
     /// the server caches the response keyed by `(user_id, device_id, txn_id)`
     /// and returns the cached body for subsequent retries with the same
@@ -168,6 +171,7 @@ impl SlidingSyncService {
             user_storage,
             sticky_event_storage,
             connection_tracker: Arc::new(connection_tracker),
+            reconcile_locks: Arc::new(dashmap::DashMap::new()),
             txn_id_cache: Arc::new(txn_id_cache),
             metrics,
             latency_threshold_ms: performance.sliding_sync_latency_threshold_ms,

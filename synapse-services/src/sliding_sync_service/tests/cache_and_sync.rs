@@ -42,6 +42,7 @@ fn create_cached_test_service(event_store: Arc<InMemoryEventStore>) -> SlidingSy
                 .time_to_live(std::time::Duration::from_millis(TXN_ID_CACHE_TTL_MS))
                 .build(),
         ),
+        reconcile_locks: Arc::new(dashmap::DashMap::new()),
         metrics: Arc::new(MetricsCollector::new()),
         latency_threshold_ms: PerformanceConfig::default().sliding_sync_latency_threshold_ms,
         sticky_event_storage: None,
@@ -321,6 +322,7 @@ fn create_mocked_test_service(
                 .time_to_live(std::time::Duration::from_millis(TXN_ID_CACHE_TTL_MS))
                 .build(),
         ),
+        reconcile_locks: Arc::new(dashmap::DashMap::new()),
         metrics: Arc::new(MetricsCollector::new()),
         latency_threshold_ms: PerformanceConfig::default().sliding_sync_latency_threshold_ms,
         sticky_event_storage: None,
@@ -404,8 +406,9 @@ async fn reconcile_membership_failure_is_counted() {
     let member_store = Arc::new(synapse_storage::test_mocks::InMemoryMemberStore::new());
     let service = create_mocked_test_service(sync_store, member_store);
 
-    let materialized = service.reconcile_materialized_rooms("@alice:example.com", "DEV1", None).await;
-    assert!(materialized.is_empty(), "failure must not report rooms as newly materialised");
+    let outcome = service.reconcile_materialized_rooms("@alice:example.com", "DEV1", None).await;
+    assert!(outcome.newly_materialized.is_empty(), "failure must not report rooms as newly materialised");
+    assert!(!outcome.succeeded, "failure must not allow recording the reconcile throttle marker");
 
     let counter = service
         .metrics

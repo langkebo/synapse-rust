@@ -56,6 +56,7 @@ pub(super) fn create_test_service() -> SlidingSyncService {
                 .time_to_live(std::time::Duration::from_millis(TXN_ID_CACHE_TTL_MS))
                 .build(),
         ),
+        reconcile_locks: Arc::new(dashmap::DashMap::new()),
         metrics: Arc::new(MetricsCollector::new()),
         latency_threshold_ms: PerformanceConfig::default().sliding_sync_latency_threshold_ms,
         sticky_event_storage: None,

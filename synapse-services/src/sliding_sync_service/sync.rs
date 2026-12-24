@@ -161,20 +161,27 @@ impl SlidingSyncService {
 
         let conn_id = request.conn_id.as_deref();
 
+        // Touch the connection in the LRU tracker (records last access time).
+        //
+        // K-82/V-06: register the current connection BEFORE GC runs. The GC
+        // treats "not in tracker" as expired; running it first (or on a freshly
+        // restarted process with an empty tracker) deleted the very connection
+        // that was serving this request, leaving an empty materialised snapshot.
+        let now = current_timestamp_millis();
+        let tracker_key = Self::connection_tracker_key(user_id, device_id, conn_id);
+        self.connection_tracker.insert(tracker_key, now);
+
         // Lazy GC: clean up expired connections for this user/device.
         //
         // BUS-05: this used to run on *every* request (including the 250 ms
         // empty long-poll), listing all of the device's connections each time.
         // It is bookkeeping, not request data, so a 30 s marker bounds it to at
         // most two runs per minute per device.
-        if self.maintenance_due(format!("sliding_sync:gc:{user_id}:{device_id}"), 30).await {
+        let gc_marker = format!("sliding_sync:gc:{user_id}:{device_id}");
+        if self.maintenance_due(&gc_marker, 30).await {
             self.gc_expired_connections(user_id, device_id).await;
+            self.mark_maintenance_done(&gc_marker, 30).await;
         }
-
-        // Touch the connection in the LRU tracker (records last access time).
-        let now = current_timestamp_millis();
-        let tracker_key = Self::connection_tracker_key(user_id, device_id, conn_id);
-        self.connection_tracker.insert(tracker_key, now);
 
         let is_initial = request.pos.is_none();
 
@@ -249,11 +256,33 @@ impl SlidingSyncService {
         // connection. An empty long-poll every 250 ms no longer re-reads the
         // whole room set; newly joined rooms still appear within the window
         // (well under the long-poll timeout the client already tolerates).
+        //
+        // K-82/V-06: throttle is NOT enough for concurrent initial syncs. The
+        // first request used to record the marker before materialising, so a
+        // second concurrent request skipped reconcile, read an empty snapshot
+        // and returned `200 rooms=0` with a valid pos. Serialize reconcile per
+        // connection and record the marker only after a successful pass; a
+        // waiter re-checks the marker after acquiring the lock and then reads
+        // the fully materialised snapshot.
         let mut newly_materialized = HashSet::new();
-        let reconcile_marker = format!("sliding_sync:reconcile:{user_id}:{device_id}:{}", conn_id.unwrap_or("-"));
-        if self.maintenance_due(reconcile_marker, 5).await {
-            newly_materialized = self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+        let reconcile_key = format!("sliding_sync:reconcile:{user_id}:{device_id}:{}", conn_id.unwrap_or("-"));
+        let reconcile_lock = self
+            .reconcile_locks
+            .entry(reconcile_key.clone())
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        {
+            let _guard = reconcile_lock.lock().await;
+            if self.maintenance_due(&reconcile_key, 5).await {
+                let outcome = self.reconcile_materialized_rooms(user_id, device_id, conn_id).await;
+                newly_materialized = outcome.newly_materialized;
+                if outcome.succeeded {
+                    self.mark_maintenance_done(&reconcile_key, 5).await;
+                }
+            }
         }
+        drop(reconcile_lock);
+        self.reconcile_locks.remove_if(&reconcile_key, |_, lock| std::sync::Arc::strong_count(lock) == 1);
 
         if let Some(unsubs) = &request.unsubscribe_rooms {
             // B-1.5: Previously each room in `unsubscribe_rooms` triggered an
@@ -532,19 +561,20 @@ impl SlidingSyncService {
         ))
     }
 
-    /// BUS-05: rate-limit a per-request maintenance step.
+    /// BUS-05: check whether a per-request maintenance step should run.
     ///
-    /// Returns `true` (and records the marker) when no marker exists for `key`;
-    /// `false` when the step already ran within `ttl_secs`. A cache failure does
-    /// not suppress maintenance — the step then simply runs again, which is the
-    /// pre-existing behaviour.
-    async fn maintenance_due(&self, key: String, ttl_secs: u64) -> bool {
-        if matches!(self.cache.get::<u8>(&key).await, Ok(Some(_))) {
-            return false;
-        }
-        if let Err(e) = self.cache.set(&key, &1u8, ttl_secs).await {
+    /// Returns `true` when no marker exists for `key`; `false` when the step
+    /// already completed within `ttl_secs`. The caller records the marker with
+    /// [`Self::mark_maintenance_done`] only after the step finishes successfully.
+    /// A cache failure does not suppress maintenance — the step then simply
+    /// runs again, which is the pre-existing behaviour.
+    async fn maintenance_due(&self, key: &str, _ttl_secs: u64) -> bool {
+        !matches!(self.cache.get::<u8>(key).await, Ok(Some(_)))
+    }
+
+    async fn mark_maintenance_done(&self, key: &str, ttl_secs: u64) {
+        if let Err(e) = self.cache.set(key, &1u8, ttl_secs).await {
             tracing::debug!("Failed to record sliding sync maintenance marker: {e}");
         }
-        true
     }
 }
