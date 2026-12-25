@@ -125,11 +125,13 @@ if [ -z "$HASH" ]; then
 fi
 
 # 使用 psql 变量绑定传参，避免 SQL 注入。
+# psql 的 -c 不会展开 :'var' 变量，改用 stdin 才能正确绑定参数。
 compose exec -T postgres psql \
     -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
     -v ON_ERROR_STOP=1 \
     -v user_id="$ADMIN_USER_ID" \
-    -v password_hash="$HASH" \
-    -c "UPDATE users SET password_hash = :'password_hash' WHERE user_id = :'user_id';"
+    -v password_hash="$HASH" <<'SQL'
+UPDATE users SET password_hash = :'password_hash' WHERE user_id = :'user_id';
+SQL
 
 echo "管理员密码已更新: $ADMIN_USER_ID"
