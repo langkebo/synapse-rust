@@ -480,6 +480,7 @@ cors:
     - "http://localhost:6130"
     - "http://127.0.0.1:6130"
     - "tauri://localhost"
+    - "http://tauri.localhost"
     - "https://tauri.localhost"
     - "vector://vector"
     - "vector://riot"

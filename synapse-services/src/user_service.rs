@@ -12,6 +12,9 @@ use tracing::instrument;
 
 mod admin_mfa;
 
+#[cfg(test)]
+mod profile_notify_tests;
+
 /// Convenience layer over `UserStore` that maps `sqlx::Error` → `ApiError`
 /// and bundles common multi-step patterns duplicated across 15+ services.
 ///
@@ -514,25 +517,6 @@ mod tests {
         // Update only avatar_url
         let result = service.update_profile("@alice:example.com", None, Some("mxc://example.com/avatar2")).await;
         assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn update_profile_notifies_shared_room_members() {
-        let user_storage: Arc<dyn UserStore> = Arc::new(FakeUserStore::new());
-        let member_store = Arc::new(InMemoryMemberStore::new());
-
-        // Seed: alice and bob in room1; alice and carol in room2; dave in room3 (not shared)
-        member_store.add_member("!room1:test", "@alice:example.com", "join", None).await.unwrap();
-        member_store.add_member("!room1:test", "@bob:example.com", "join", None).await.unwrap();
-        member_store.add_member("!room2:test", "@alice:example.com", "join", None).await.unwrap();
-        member_store.add_member("!room2:test", "@carol:example.com", "join", None).await.unwrap();
-        member_store.add_member("!room3:test", "@dave:example.com", "join", None).await.unwrap();
-
-        let svc = UserService::new(user_storage);
-        svc.set_member_storage(member_store.clone());
-
-        let result = svc.update_profile("@alice:example.com", Some("Alice Updated"), None).await;
-        assert!(result.is_ok(), "profile update should succeed: {:?}", result);
     }
 
     #[tokio::test]

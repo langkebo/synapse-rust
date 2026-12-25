@@ -124,12 +124,24 @@ impl RoomStorage {
         since_room_id: Option<&str>,
         types: &crate::room::RoomTypeFilter,
     ) -> Result<Vec<Room>, sqlx::Error> {
+        // 摘要字段（名称/简介/头像/加入规则）由 room_summaries 随状态事件更新，
+        // rooms 表的同名列只在建房间时写入；公开目录必须优先读取摘要，否则改名/改简介后仍返回旧值。
         let rows: Vec<RoomRecord> = if let (Some(ts), Some(room_id)) = (since_ts, since_room_id) {
-            sqlx::query_as!(
-                RoomRecord,
+            sqlx::query_as::<_, RoomRecord>(
                 r#"
-                SELECT r.room_id, r.name, r.topic, r.avatar_url, r.canonical_alias, r.join_rules AS join_rule, r.creator AS creator_user_id, r.room_version,
-                      r.is_public, rs.member_count as member_count, rs.is_encrypted AS "is_encrypted?", r.history_visibility, r.created_ts
+                SELECT r.room_id,
+                       COALESCE(rs.name, r.name) AS name,
+                       COALESCE(rs.topic, r.topic) AS topic,
+                       COALESCE(rs.avatar_url, r.avatar_url) AS avatar_url,
+                       r.canonical_alias,
+                       COALESCE(rs.join_rules, r.join_rules) AS join_rules,
+                       r.creator AS creator,
+                       r.room_version,
+                       r.is_public,
+                       COALESCE(rs.member_count, 0) AS member_count,
+                       rs.is_encrypted AS is_encrypted,
+                       r.history_visibility,
+                       r.created_ts
                 FROM rooms r
                 LEFT JOIN room_summaries rs ON rs.room_id = r.room_id
                 WHERE r.is_public = TRUE AND (r.created_ts < $2 OR (r.created_ts = $2 AND r.room_id < $3))
@@ -139,20 +151,30 @@ impl RoomStorage {
                 ORDER BY r.created_ts DESC, r.room_id DESC
                 LIMIT $1
                 "#,
-                limit,
-                ts,
-                room_id,
-                types.types.as_deref(),
-                types.include_normal,
             )
+            .bind(limit)
+            .bind(ts)
+            .bind(room_id)
+            .bind(types.types.as_deref())
+            .bind(types.include_normal)
             .fetch_all(&*self.pool)
             .await?
         } else {
-            sqlx::query_as!(
-                RoomRecord,
+            sqlx::query_as::<_, RoomRecord>(
                 r#"
-                SELECT r.room_id, r.name, r.topic, r.avatar_url, r.canonical_alias, r.join_rules AS join_rule, r.creator AS creator_user_id, r.room_version,
-                      r.is_public, rs.member_count as member_count, rs.is_encrypted AS "is_encrypted?", r.history_visibility, r.created_ts
+                SELECT r.room_id,
+                       COALESCE(rs.name, r.name) AS name,
+                       COALESCE(rs.topic, r.topic) AS topic,
+                       COALESCE(rs.avatar_url, r.avatar_url) AS avatar_url,
+                       r.canonical_alias,
+                       COALESCE(rs.join_rules, r.join_rules) AS join_rules,
+                       r.creator AS creator,
+                       r.room_version,
+                       r.is_public,
+                       COALESCE(rs.member_count, 0) AS member_count,
+                       rs.is_encrypted AS is_encrypted,
+                       r.history_visibility,
+                       r.created_ts
                 FROM rooms r
                 LEFT JOIN room_summaries rs ON rs.room_id = r.room_id
                 WHERE r.is_public = TRUE
@@ -162,10 +184,10 @@ impl RoomStorage {
                 ORDER BY r.created_ts DESC, r.room_id DESC
                 LIMIT $1
                 "#,
-                limit,
-                types.types.as_deref(),
-                types.include_normal,
             )
+            .bind(limit)
+            .bind(types.types.as_deref())
+            .bind(types.include_normal)
             .fetch_all(&*self.pool)
             .await?
         };

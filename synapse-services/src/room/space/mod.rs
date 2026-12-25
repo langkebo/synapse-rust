@@ -42,10 +42,17 @@ impl SpaceService {
 
     /// See [`create_space`].
     #[instrument(skip(self, request), fields(room_id = %request.room_id, creator = %request.creator))]
-    pub async fn create_space(&self, request: CreateSpaceRequest) -> Result<Space, ApiError> {
+    pub async fn create_space(&self, mut request: CreateSpaceRequest) -> Result<Space, ApiError> {
         info!("Creating space");
 
         self.ensure_room_creator_access(&request.room_id, &request.creator).await?;
+
+        // Matrix 房间的实际 m.room.join_rules 为权威来源：vendor spaces.join_rule 只是镜像，
+        // 自动登记路径（createRoom 带 creation_content.type=m.space）不会传 join_rule，
+        // 若沿用默认 invite，会出现 vendor=invite / 房间 state=public 的分裂。
+        if let Some(room_join_rule) = self.resolve_room_join_rule(&request.room_id).await {
+            request.join_rule = Some(room_join_rule);
+        }
 
         let space = self.space_storage.create_space(request).await.map_err(|e| {
             error!(error = %e, "Failed to persist space to storage");
@@ -103,9 +110,39 @@ impl SpaceService {
     ) -> Result<Space, ApiError> {
         info!("Updating space");
 
-        self.ensure_space_creator_access(space_id, user_id).await?;
+        let space = self.ensure_space_creator_access(space_id, user_id).await?;
+        let mut request = request.clone();
 
-        self.space_storage.update_space(space_id, request).await.map_err(|e| {
+        // join_rule 变更同步写入房间 m.room.join_rules 状态事件，保证 vendor 记录与
+        // Matrix 房间状态一致（否则目录加入会被按旧 join_rule 错误拒绝）。
+        // 未显式传 join_rule 时，用房间当前状态回填 vendor 镜像，修复历史记录漂移。
+        let explicit_join_rule = request.join_rule.is_some();
+        if !explicit_join_rule {
+            request.join_rule = self.resolve_room_join_rule(&space.room_id).await;
+        }
+        if explicit_join_rule {
+            if let Some(join_rule) = request.join_rule.as_deref() {
+                let params = synapse_storage::CreateEventParams {
+                    event_id: synapse_common::crypto::generate_event_id(&self.server_name),
+                    room_id: space.room_id.clone(),
+                    user_id: user_id.to_string(),
+                    event_type: "m.room.join_rules".to_string(),
+                    content: json!({ "join_rule": join_rule }),
+                    state_key: Some(String::new()),
+                    origin_server_ts: synapse_common::current_timestamp_millis(),
+                    redacts: None,
+                };
+                let event =
+                    self.messaging.create_event(params, None).await.map_err(|e| {
+                        ApiError::internal_with_cause("Failed to write m.room.join_rules state event", e)
+                    })?;
+                self.messaging
+                    .run_post_create_side_effects(&space.room_id, "m.room.join_rules", Some(""), &event, true)
+                    .await;
+            }
+        }
+
+        self.space_storage.update_space(space_id, &request).await.map_err(|e| {
             error!(error = %e, "Failed to update space in storage");
             ApiError::internal("Failed to update space")
         })
@@ -176,6 +213,7 @@ impl SpaceService {
             .get_space_members(space_id)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get space members", e))?;
+        let join_rule = self.effective_join_rule(&space).await;
 
         let mut state = vec![json!({
             "type": "m.room.create",
@@ -213,7 +251,7 @@ impl SpaceService {
         state.push(json!({
             "type": "m.room.join_rules",
             "state_key": "",
-            "content": { "join_rule": space.join_rule }
+            "content": { "join_rule": join_rule }
         }));
 
         for child in children {
@@ -431,6 +469,33 @@ impl SpaceService {
         }
 
         Ok(())
+    }
+
+    /// 读取房间当前 m.room.join_rules 的 join_rule 值（无状态事件/读取失败返回 None）。
+    pub(crate) async fn resolve_room_join_rule(&self, room_id: &str) -> Option<String> {
+        let events = match self.messaging.get_state_events_by_type(room_id, "m.room.join_rules").await {
+            Ok(events) => events,
+            Err(error) => {
+                tracing::warn!(error = %error, room_id, "Failed to load m.room.join_rules state");
+                return None;
+            }
+        };
+        events.iter().find_map(|event| {
+            let state_key = event.get("state_key").and_then(|value| value.as_str()).unwrap_or("");
+            if !state_key.is_empty() {
+                return None;
+            }
+            event
+                .get("content")
+                .and_then(|content| content.get("join_rule"))
+                .and_then(|value| value.as_str())
+                .map(ToString::to_string)
+        })
+    }
+
+    /// 空间的生效加入规则：优先 Matrix 房间状态，回退到 vendor 记录。
+    pub(crate) async fn effective_join_rule(&self, space: &Space) -> String {
+        self.resolve_room_join_rule(&space.room_id).await.unwrap_or_else(|| space.join_rule.clone())
     }
 
     /// See [`ensure_space_creator_access`].

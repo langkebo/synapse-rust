@@ -102,6 +102,9 @@ mod remediation_db_tests;
 mod api_dyn_tests;
 
 #[cfg(test)]
+mod public_summary_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

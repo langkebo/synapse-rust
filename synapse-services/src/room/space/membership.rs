@@ -82,7 +82,8 @@ impl SpaceService {
             .map_err(|e| ApiError::internal_with_cause("Failed to get space", e))?
             .ok_or_else(|| ApiError::not_found("Space not found"))?;
 
-        if space.join_rule == "invite" {
+        let join_rule = self.effective_join_rule(&space).await;
+        if join_rule == "invite" {
             let existing = self
                 .space_storage
                 .get_space_member(space_id, user_id)
