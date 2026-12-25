@@ -521,6 +521,10 @@ impl MembershipService {
                 .map_err(|e| ApiError::internal_with_cause("Failed to commit moderation transaction", e))?;
         }
 
+        // 与 invite / leave 路径一致：事务提交后通知 Sliding Sync 长轮询，
+        // 否则被踢/封禁用户要等长轮询超时或其它消息唤醒才能看到 membership 变更。
+        self.event_writer.on_event_committed(&event).await;
+
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
