@@ -94,6 +94,8 @@ SDK 必须按家族分别建模，**不要假设它们共享同一个用户对�
 注意这里又变回 **`displayname`**（与 `/profile/{user_id}` 一致），和 1.1/1.2 的
 `display_name` 不同——SDK 应在内部归一，不要把这个差异泄漏给业务层。
 
+**已知限制（2026-12-26）**：该目录资料卡只返回标准字段 `user_id` / `displayname` / `avatar_url`，**不包含** MSC4133 扩展资料字段（如 `resume` / `sex`）；需要个人简介等扩展资料时请调用 `GET /_matrix/client/v3/profile/{user_id}` 或 MSC4133 扩展端点。
+
 **可见性**：
 
 | 情况 | 结果 |

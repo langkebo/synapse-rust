@@ -767,3 +767,51 @@ async fn test_search_recipients_respects_profile_visibility() {
     let results = json["results"].as_array().unwrap();
     assert!(results.iter().any(|entry| entry["user_id"] == alice_id));
 }
+
+#[tokio::test]
+async fn test_msc4133_full_profile_merges_extended_fields_for_self_and_peer() {
+    let (app, _pool, _cache) = setup_test_app_with_pool().await;
+
+    let suffix = rand::random::<u32>();
+    let (alice_token, alice_id) = register_user(&app, &format!("msc4133_full_alice_{suffix}")).await;
+    let (bob_token, _) = register_user(&app, &format!("msc4133_full_bob_{suffix}")).await;
+
+    let set_displayname_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/profile/{alice_id}/displayname"))
+        .header("Authorization", format!("Bearer {alice_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "displayname": "Alice Full Profile" }).to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), set_displayname_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for (field, value) in [("resume", json!("跨端个人简介")), ("sex", json!("男"))] {
+        let request = Request::builder()
+            .method("PUT")
+            .uri(format!("/_matrix/client/unstable/uk.tcpip.msc4133/profile/{alice_id}/{field}"))
+            .header("Authorization", format!("Bearer {alice_token}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap();
+        let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    for (caller, token) in [("self", &alice_token), ("peer", &bob_token)] {
+        let request = Request::builder()
+            .method("GET")
+            .uri(format!("/_matrix/client/v3/profile/{alice_id}"))
+            .header("Authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "full profile failed for {caller}");
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["user_id"], alice_id, "user_id mismatch for {caller}");
+        assert_eq!(json["displayname"], "Alice Full Profile", "displayname mismatch for {caller}");
+        assert_eq!(json["resume"], "跨端个人简介", "resume missing from full profile for {caller}");
+        assert_eq!(json["sex"], "男", "sex missing from full profile for {caller}");
+    }
+}

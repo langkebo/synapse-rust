@@ -396,7 +396,7 @@ async function refresh(base: string, refreshToken: string) {
 
 | 方法 | 端点 | 认证 | 说明 |
 |---|---|---|---|
-| `GET` | `/profile/{user_id}` | 否 | 返回 `{displayname?, avatar_url?}` |
+| `GET` | `/profile/{user_id}` | 否 | 返回 `{displayname?, avatar_url?}` 及已合并的 MSC4133 扩展资料字段（标准字段优先） |
 | `GET` | `/profile/{user_id}/displayname` | 否 | `{displayname}` |
 | `GET` | `/profile/{user_id}/avatar_url` | 否 | `{avatar_url}` |
 | `PUT` | `/profile/{user_id}/displayname` | 是（本人或管理员） | 体：`{"displayname": "..."}` |
@@ -420,6 +420,11 @@ async function refresh(base: string, refreshToken: string) {
 能力发现：`capabilities.m.profile_fields.enabled`（当前 `true`）。
 
 > `PUT /profile/{user_id}/avatar_url` 不会校验 `mxc://` 前缀之外的语义；传空字符串表示清除头像。
+
+**已知限制（2026-12-26）**：整包 `GET /profile/{user_id}` 已合并 MSC4133 扩展资料文档中的非标准字段（如 `resume` / `sex`，标准字段优先）；但以下两个接口仍只返回标准字段，不包含 MSC4133 扩展字段，需要简介等扩展资料时请使用整包 `/profile/{user_id}` 或 MSC4133 端点：
+
+- `POST /_matrix/client/unstable/org.matrix.msc4536/profile/query`（默认关闭；`fields` 白名单仅 `displayname` / `avatar_url`）
+- `GET /user_directory/profiles/{user_id}`（目录资料卡仅 `user_id` / `displayname` / `avatar_url`）
 
 ---
 
