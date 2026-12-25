@@ -91,25 +91,8 @@ pub(crate) async fn enforce_profile_visibility(
     Ok(())
 }
 
-/// See [`get_profile`].
-pub(crate) async fn get_profile(
-    State(ctx): State<AuthContext>,
-    headers: HeaderMap,
-    MatrixPath(user_id): MatrixPath<UserId>,
-) -> Result<Json<Value>, ApiError> {
-    validate_user_id(&user_id)?;
-    // O-5: Rate limit per-caller for profile reads.
-    take_rc_profile_for_caller(&ctx, &headers, &user_id).await?;
-    enforce_profile_visibility(ctx.token_auth.as_ref(), &ctx.account_identity_service, &headers, &user_id).await?;
-
-    // Remote user: proxy profile query via federation.
-    // Reference: element-hq/synapse `synapse/handlers/profile.py::ProfileHandler.get_profile`
-    if let Some(remote_profile) = try_fetch_remote_profile(&ctx, &user_id).await? {
-        return Ok(Json(remote_profile));
-    }
-
-    Ok(Json(ctx.registration_service.get_profile(&user_id).await?))
-}
+mod profile;
+pub(crate) use profile::get_profile;
 
 /// See [`get_displayname`].
 pub(crate) async fn get_displayname(

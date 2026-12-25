@@ -143,3 +143,37 @@ mod spec_body_field_tests {
         assert!(err.message.contains("API_COVERAGE_REPORT.md"), "message 要指路，别让客户端猜");
     }
 }
+
+#[cfg(test)]
+mod extended_profile_merge_tests {
+    use super::super::profile::merge_extended_profile_fields;
+    use serde_json::json;
+
+    #[test]
+    fn merges_extended_fields_into_profile_response() {
+        let mut profile = json!({
+            "user_id": "@alice:test",
+            "displayname": "Alice",
+            "avatar_url": "mxc://test/abc"
+        });
+        merge_extended_profile_fields(
+            &mut profile,
+            Some(json!({
+                "displayname": "Should Not Override",
+                "resume": "D-13 merged",
+                "gender": "female"
+            })),
+        );
+        assert_eq!(profile["displayname"], "Alice");
+        assert_eq!(profile["resume"], "D-13 merged");
+        assert_eq!(profile["gender"], "female");
+    }
+
+    #[test]
+    fn ignores_missing_or_non_object_extended_document() {
+        let mut profile = json!({ "user_id": "@alice:test" });
+        merge_extended_profile_fields(&mut profile, None);
+        merge_extended_profile_fields(&mut profile, Some(json!("not-object")));
+        assert_eq!(profile, json!({ "user_id": "@alice:test" }));
+    }
+}
