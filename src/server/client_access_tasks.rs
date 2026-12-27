@@ -14,6 +14,31 @@ use synapse_storage::ClientAccessStorage;
 /// 全局登出标记 TTL，与 `synapse_services::auth::TOKEN_CACHE_TTL_SECS`（300s）保持一致。
 const EMERGENCY_LOGOUT_MARKER_TTL_SECS: u64 = 300;
 
+/// 刷新“残留旧 kid 绑定”指标：统计 signing_kid 已不在当前密钥环中的绑定数。
+pub(super) async fn refresh_old_kid_binding_gauge(pool: &sqlx::PgPool) {
+    let configured_kids = auth_secrets_runtime::token_signing_configured_kids();
+    if configured_kids.is_empty() {
+        return;
+    }
+    match sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM token_client_bindings \
+         WHERE signing_kid IS NOT NULL AND NOT (signing_kid = ANY($1))",
+    )
+    .bind(&configured_kids)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => {
+            if let Some(metrics) = global_server_metrics() {
+                metrics.update_client_access_old_kid_bindings(count);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "failed to measure residual old-kid client bindings");
+        }
+    }
+}
+
 impl SynapseServer {
     /// 启动时核对 `auth_secrets.token_signing` 生效的 `active_kid`。
     ///
@@ -33,7 +58,7 @@ impl SynapseServer {
                 if let Some(metrics) = global_server_metrics() {
                     metrics.record_client_access_key_rotation("emergency");
                 }
-                self.apply_token_signing_emergency_rotation(pool, &outcome).await;
+                self.apply_token_signing_emergency_rotation(pool.clone(), &outcome).await;
             }
             Ok(outcome) if !outcome.removed_kids.is_empty() || outcome.previous_active_kid.is_some() => {
                 self.apply_token_signing_rotation_changes(&pool, &active_kid, &outcome).await;
@@ -43,6 +68,7 @@ impl SynapseServer {
                 tracing::warn!(%error, "token_signing key rotation state reconciliation failed");
             }
         }
+        refresh_old_kid_binding_gauge(pool.as_ref()).await;
     }
 
     /// 应用非应急的密钥环变更：清理被移除 kid 的绑定/撤销缓存，并记录审计。
@@ -247,6 +273,7 @@ impl SynapseServer {
                                 tracing::warn!(%error, "token binding cleanup failed");
                             }
                         }
+                        refresh_old_kid_binding_gauge(pool.as_ref()).await;
                     }
                 }
             }

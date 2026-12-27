@@ -21,7 +21,9 @@
 | `X-Tjg-Token-Hash` | 所有受保护请求（必需） | `anonymous` 或 64 位小写十六进制 SHA-256 |
 | `X-Tjg-Public-Key` | 匿名首次绑定（登录/注册） | `base64url(规范化 JWK JSON)`，无填充 |
 | `X-Tjg-Proof` | 所有受保护请求 | `v1.<payload>.<signature>`（见 §3） |
-| `X-Tjg-Attestation` | `client_access.require_attestation=true` | 应用证明凭证，由配置的验证服务校验 |
+| `X-Tjg-Attestation` | 平台策略为 `required` 时必需；`optional` 时可选 | 应用证明凭证，摘要纳入签名原文第 9 行；由配置的验证服务校验 |
+| `X-Tjg-Platform` | 建议所有请求 | 客户端平台（`windows`/`macos`/`linux`/`android`/`ios` 等），用于应用证明平台策略分组；缺失按 `unknown` |
+| `X-Tjg-Key-Backing` | 可选（登录/刷新） | 设备私钥托管方式，服务端归一化为 `hardware`/`software`/`unknown` 用于指标与审计 |
 
 所有请求头值两侧均做首尾空白 trim；空值视为缺失。每次发送（包括重试）都必须重新生成 `X-Tjg-Timestamp` 与 `X-Tjg-Nonce`，不得复用旧 Proof。
 
@@ -125,7 +127,7 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 
 1. 检查 `X-Tjg-Proof-Version == "1"` 与各必需头；
 2. 校验时间戳：`|now_ms - ts| <= proof_max_clock_skew_seconds * 1000`（默认 60 秒，允许范围 10..=600）；
-3. 校验 nonce 字符/长度，并在验签通过后通过 Redis 单命令 `SET NX PX` 占用 `client:proof:nonce:{key_id}:{nonce}`，TTL 为 `proof_nonce_ttl_seconds`（默认 120 秒，必须 ≥ 时钟偏差）；
+3. 校验 nonce 字符/长度，并在验签通过后通过 Redis 单命令 `SET NX PX` 占用 `client:proof:nonce:{key_id}:{nonce}`，TTL 为 `proof_nonce_ttl_seconds`（默认 120 秒，必须 ≥ 时钟偏差）；`app_only`/enforce 模式下 Redis 不可用时 fail-closed（返回 500 `M_UNKNOWN`，不退回单进程内存表），`audit` 模式才允许本地回退并记录告警；
 4. 按路由语义取得设备公钥（匿名首次绑定取 `X-Tjg-Public-Key`；匿名后续与已认证/刷新请求取 `client_installations` 记录，缓存未命中回源数据库），设备不存在或已吊销即拒绝；
 5. 重算 `key_id`、核对载荷与请求头、核对 `token_hash`，最后执行 ES256 验签；
 6. 非匿名请求同时校验 access/refresh token 的 `token_client_bindings` 绑定与 `install_id`/`key_id`/`user_id`/`device_id` 一致性。
@@ -147,15 +149,19 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 |---|---|---|
 | `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少/无效 Proof、缺少 `X-Tjg-Token-Hash`、版本不支持、时间戳超窗、nonce 格式非法、公钥/`key_id` 不符、载荷与头/请求不匹配、验签失败、首次绑定冲突 |
 | `M_CLIENT_PROOF_REPLAY` | 403 | nonce 在 TTL 内已被使用 |
-| `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表、`app_only` 访问浏览器回退页、`require_mtls=true` 但未提供可信 mTLS 客户端证书 |
+| `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表、`require_origin=true` 时缺少/非法 `Origin`、`app_only` 访问浏览器回退页、`require_mtls=true` 但未提供可信 mTLS 客户端证书 |
 | `M_CLIENT_REVOKED` | 403 | 设备安装已吊销 |
-| `M_CLIENT_ATTESTATION_REQUIRED` | 403 | `require_attestation=true` 时缺少凭证、验证服务返回非 2xx 或 `{"valid":true}` 之外的响应 |
+| `M_CLIENT_ATTESTATION_REQUIRED` | 403 | 当前平台策略为 `required` 时缺少凭证、验证服务返回 `valid`/`integrity_ok` 为 false 或缺失、nonce/challenge 不匹配、包名不匹配、凭证过期；客户端应升级或重新采集证明，不得绕过 |
+| `M_CLIENT_ATTESTATION_UNAVAILABLE` | 503 | 应用证明验证服务临时不可用（网络错误、超时、非 2xx、响应超限/非法 JSON）；客户端应退避重试，不应提示升级客户端 |
 | `M_CLIENT_BINDING_MISMATCH` | 403 | Token 未绑定、绑定类型不符（access/refresh）、`install_id`/`key_id` 与绑定不一致、`token_hash` 不匹配 |
 
 ## 7. 应用证明与 mTLS（可选增强）
 
-- `require_attestation=true`：客户端必须在 `X-Tjg-Attestation` 提供凭证，并按 §2.2 将凭证摘要纳入签名原文；服务端在 Proof 验签与 nonce 防重放通过后 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "...", "nonce": "...", "timestamp_ms": ..., "method": "...", "path": "..."}`（身份与请求上下文取自已验签 Proof），2xx 且响应 JSON `{"valid": true}` 视为通过；可选返回 `expires_at_ms`（服务端时间校验）与 `expires_in_seconds`（限制缓存 TTL）。验证服务调用可配置 `attestation_verifier_auth_token`（`env:`/`file:`/`kms:`/`hsm:` SecretRef，以 `Authorization: Bearer` 发送），成功结果按 `sha256(install_id\nkey_id\nattestation)` 缓存 `attestation_cache_ttl_seconds`（默认 60 秒，0 禁用）。验证服务不可用或响应非法时请求被拒绝（fail-closed），响应体上限 64 KiB。
-- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。多级代理通过 `mtls_trusted_proxy_hops`（含直连 peer 的总层数）与 `mtls_proxy_chain_header`（默认 `x-forwarded-for`）校验：链头条目数必须精确等于 hops，首条为未命中可信代理网段的客户端地址，其余每一级中间代理都必须命中 `mtls_trusted_proxies`；可选的 `mtls_allowed_forwarder_identities` 要求 XFCC `By` 命中指定网关身份。非可信 peer 注入的头或链不完整的请求一律拒绝。
+- 应用证明平台策略：`X-Tjg-Platform` 按 `android`、`ios`（含 `iphone`/`ipad`）、`desktop`（其它非空值）与 `unknown` 分组。`client_access.attestation_platform_policy` 可为各分组配置 `exempt`/`optional`/`required`（默认：`desktop` 恒为 `optional` 且禁止配置为 `required`；`android`/`ios`/`unknown` 由 `require_attestation` 决定，`true` 为 `required`、`false` 为 `exempt`）。`require_attestation=true` 且显式 policy 未对任何 `android`/`ios`/`unknown` 生效为 `required` 时启动校验拒绝。未配置 `attestation_verification_url` 且存在 `required` 策略时启动校验拒绝。
+- 凭证校验：`require_attestation=true` 或平台策略为 `required` 时，客户端必须在 `X-Tjg-Attestation` 提供凭证，并按 §2.2 将凭证摘要纳入签名原文；`optional` 平台未提供凭证时放行，提供凭证时照常校验；`exempt` 平台不调用验证服务。服务端在 Proof 验签与 nonce 防重放通过后 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "...", "nonce": "...", "challenge": "...", "platform": "...", "expected_package_name": null | "...", "timestamp_ms": ..., "method": "...", "path": "..."}`（身份、`nonce`/`challenge` 与请求上下文取自已验签 Proof）。响应需 2xx 且 JSON `{"valid": true}` 或 `{"integrity_ok": true}`（任一项显式为 `false` 视为无效）；若返回 `nonce`/`challenge` 必须与请求 nonce 一致；配置 `attestation_expected_package_name` 时必须返回相同 `package_name`；可选返回 `expires_at_ms`（服务端时间校验）与 `expires_in_seconds`（限制缓存 TTL）。验证服务调用可配置 `attestation_verifier_auth_token`（`env:`/`file:`/`kms:`/`hsm:` SecretRef，以 `Authorization: Bearer` 发送）；结果缓存键包含 `install_id`、`key_id`、本次 Proof `nonce` 与 attestation 摘要（`attestation_cache_ttl_seconds`，默认 60 秒，0 禁用），不同请求 nonce 不复用验证结果。凭证无效/过期/包名或 nonce 不匹配返回 403 `M_CLIENT_ATTESTATION_REQUIRED`；网络错误、超时、非 2xx、响应超限或非法 JSON 返回 503 `M_CLIENT_ATTESTATION_UNAVAILABLE`（fail-closed，响应体上限 64 KiB）。
+- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。多级代理通过 `mtls_trusted_proxy_hops`（含直连 peer 的总层数）与 `mtls_proxy_chain_header`（默认 `x-forwarded-for`）校验：链头条目数必须精确等于 hops，首条为未命中可信代理网段的客户端地址，其余每一级中间代理都必须命中 `mtls_trusted_proxies`；可选的 `mtls_allowed_forwarder_identities` 要求 XFCC `By` 命中指定网关身份。非可信 peer 注入的头或链不完整的请求一律拒绝。网关必须覆盖/清理入站 `X-Forwarded-Client-Cert`（示例见 `docker/deploy/nginx/conf.d/client-mtls.conf.example`），否则伪造证书头会穿透到应用。
+- `require_origin`：默认 `false` 兼容不发送 `Origin` 的原生客户端；设为 `true` 时缺失/非法 `Origin` 返回 `M_CLIENT_FORBIDDEN`。`Origin` 仅作为浏览器来源辅助约束，不能替代 Proof。
+- 设备密钥 backing 上报：客户端可在登录/刷新请求携带 `X-Tjg-Key-Backing`（`hardware`/`os_keystore`/`secure_enclave`/`android_keystore`/`keychain`/`strongbox` 归一化为 `hardware`；`software`/`memory`/`file` 归一化为 `software`；其它/缺失为 `unknown`）。服务端记录 `client_access_key_backing_reports_total{backing}` 指标，并在登录与 refresh 重绑时写入 `event=client_key_backing` / `client_key_backing_refresh` 的结构化审计日志（含平台、key_id、install_id）；`software` 额外输出 `tracing::warn!`。
 
 ## 8. 固定测试向量
 
@@ -177,4 +183,4 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 
 - 协议变更必须升版本（`X-Tjg-Proof-Version`），不得在 v1 内改变字段含义或编码规则；签名原文唯一兼容扩展为 §2.2 约定的 attestation 第 9 行（未携带 attestation 时严格保持原 8 行）；
 - 服务端在 `client_access.mode=audit` 阶段只记录不拦截，便于客户端灰度；切到 `app_only` 前客户端必须以 `VITE_CLIENT_PROOF_MODE=enforce` 发布并确保设备身份密钥可用；
-- 客户端遇到 `M_CLIENT_PROOF_REQUIRED`/`M_CLIENT_PROOF_REPLAY` 应使用新 nonce/timestamp 重签重试一次；遇到 `M_CLIENT_REVOKED` 应清理会话并重新走设备绑定；遇到 `M_CLIENT_ATTESTATION_REQUIRED`/`M_CLIENT_FORBIDDEN` 应提示客户端升级或环境不受支持，不得绕过。
+- 客户端遇到 `M_CLIENT_PROOF_REQUIRED`/`M_CLIENT_PROOF_REPLAY` 应使用新 nonce/timestamp 重签重试一次；遇到 `M_CLIENT_ATTESTATION_UNAVAILABLE` 应退避重试；遇到 `M_CLIENT_REVOKED` 应清理会话并重新走设备绑定；遇到 `M_CLIENT_ATTESTATION_REQUIRED`/`M_CLIENT_FORBIDDEN` 应提示客户端升级或环境不受支持，不得绕过。

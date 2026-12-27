@@ -22,8 +22,9 @@
 
 - 真实密钥只进 `env:`、`file:` 或 `kms:`/`hsm:` 引用，禁止进入 Git、镜像层、日志或测试夹具；
 - 各类密钥相互独立，禁止复用同一密钥或同一 `kid` 语义；
-- `Debug`/配置转储/日志只允许出现 `kid`、算法与来源（`env`/`file`/`kms`），不得打印密钥值或明文 Token；
-- 启动时一次性解析并校验：引用缺失、对称密钥过弱、私钥无法解析为 PKCS#8、算法不匹配、`active_kid` 不存在、重复 `kid`、生产环境占位/默认值，均拒绝启动。
+- `Debug`/配置转储/日志只允许出现 `kid`、算法与来源（`env`/`file`/`kms`），不得打印密钥值或明文 Token；`SmtpConfig` 的 `Debug` 已将 `password` 脱敏为 `***REDACTED***`；
+- 启动时一次性解析并校验：引用缺失、对称密钥过弱、私钥无法解析为 PKCS#8、算法不匹配、`active_kid` 不存在、重复 `kid`、生产环境占位/默认值，均拒绝启动；
+- 配置校验阶段解析出的 `token_signing`/`email_token_hmac`/`password_pepper` 值会按配置指纹暂存为 prepared runtime，`initialize_from_config` 直接复用，不再二次读取 env/file/KMS/HSM；轮换与 `smtp_password` 变更均在重启后生效，无在线热重载。
 
 ## 2. 密钥来源
 
@@ -102,10 +103,12 @@ scripts/ops/auth_secret_rotate.sh normal-rotate --purpose token_signing --new-ki
 
 - [ ] 新 `kid` 未与现有 `kid` 冲突，密钥文件权限 `0600`；
 - [ ] 配置备份 `<config>.bak.<UTC 时间戳>` 已生成；
-- [ ] 启动日志无 `auth_secrets` 校验失败；
+- [ ] 启动日志无 `auth_secrets` 校验失败；日志/配置 dump 中仅出现 `kid`/来源，无密钥值和 SMTP 明文口令；
 - [ ] 审计日志出现 `token_signing_normal_rotation`（或对应 kid 记录）；
 - [ ] 监控 `ClientAccessRejectionRateHigh` / `ClientAccessProofVerificationSlow` 无异常；
-- [ ] 旧 `kid` 移除前已确认旧 token/旧密码哈希已过期或迁移完成。
+- [ ] 监控 `ClientAccessOldKidBindingsRemain` 在移除旧 kid 后回落为 0，`ClientAccessKeyRotationEmergency` 无误报；
+- [ ] 旧 `kid` 移除前已确认旧 token/旧密码哈希已过期或迁移完成；
+- [ ] 确认 SecretRef 仅在启动时解析一次（KMS/HSM 解析器日志无重复读取），本次变更通过滚动重启生效。
 
 ## 5. 应急轮换（密钥泄露 / 强制全局重新登录）
 
@@ -182,11 +185,19 @@ bash scripts/ops/auth_secret_rotation_drill.sh
 
 建议每季度或每次变更 `auth_secret_rotate.sh` 后运行演练，并在预发/测试环境做一次真实的正常轮换演练（重启 + 新 token `kid` 检查 + 旧 token 兼容检查）。
 
+重启演练检查清单（预发环境）：
+
+- [ ] 正常轮换：新增 kid → 重启 → 新 token 使用新 kid，旧 token 仍可用，无 `ClientAccessOldKidBindingsRemain`；
+- [ ] 移除旧 kid：重启 → 旧 kid 绑定被定向清理，日志/审计出现 `token_signing_kid_removed`，`client_access_old_kid_bindings` 归零；
+- [ ] 应急轮换：重启 → 全量吊销与 `user:logout_all` 生效，旧 access 返回 401，审计出现 `emergency_rotate`；
+- [ ] 配置 dump/日志 grep 密钥值、SMTP 口令、Bearer Token 均无命中；
+- [ ] 若启用了 KMS/HSM 解析器，确认一次启动仅调用一次/密钥。
+
 ## 7. 审计与日志脱敏
 
 - 结构化审计日志统一 `target="security_audit"`，字段：`event`、`request_id`、`user_id`、`install_id`、`kid`、`details`；
 - 覆盖事件：登录成功（密码/`m.login.token`/`m.login.application_service`）、refresh、管理员建号/批量建号、管理员设备吊销、`token_signing` 正常轮换与应急轮换；
-- 禁止记录：密钥值（含 KMS/HSM 解析结果）、明文 access/refresh token、密码、SMTP 口令；
+- 禁止记录：密钥值（含 KMS/HSM 解析结果）、明文 access/refresh token、密码、SMTP 口令（`SmtpConfig` 的 `Debug` 已脱敏为 `***REDACTED***`，日志/配置 dump 不得打印 `smtp.password`）；
 - `audit_events` 表同步记录管理类与密钥轮换事件，便于与日志/指标交叉核对。
 
 ## 8. 客户端接入相关运维开关
@@ -204,7 +215,10 @@ bash scripts/ops/auth_secret_rotation_drill.sh
     proxy_set_header X-Forwarded-Client-Cert $http_x_forwarded_client_cert;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     ```
-- `client_access.require_attestation=true`：必须同时配置 `attestation_verification_url`（校验 URL 合法性，非 loopback 必须 `https://`，禁止内嵌凭据）；客户端在 `X-Tjg-Attestation` 提供凭证并把凭证 SHA-256 摘要纳入 Proof 签名原文第 9 行；服务端在 Proof 验签与 nonce 防重放通过后 POST `{attestation, install_id, key_id, nonce, timestamp_ms, method, path}`（使用已验签身份与请求上下文），可通过 `attestation_verifier_auth_token`（SecretRef，Bearer）认证，成功结果按 `attestation_cache_ttl_seconds` 缓存。仅 2xx 且响应 JSON `{"valid": true}`（可选 `expires_at_ms`/`expires_in_seconds`）视为通过，响应体上限 64 KiB，验证服务不可用时 fail-closed。注意：当前 Tjg 客户端尚未内置 Play Integrity / App Attest / DeviceCheck 凭证采集，开启前需先完成客户端接入，否则真实客户端请求会被拒绝。
-- `client_access.require_mtls=true`：必须配置 `mtls_trusted_proxies`，且 `mtls_allowed_cert_sha256` 非空或显式设置 `mtls_trust_gateway_chain_validation: true`；后者表示由可信网关负责证书链、有效期与 CRL/OCSP 校验，服务端只信任网关透传结果。多级代理部署必须同时设置 `mtls_trusted_proxy_hops` 使链头条目精确匹配，否则请求会被拒绝。
+- `client_access.require_attestation` 与 `attestation_platform_policy`：按 `X-Tjg-Platform` 分组（`android`/`ios`/`desktop`/`unknown`）配置 `exempt`/`optional`/`required`。未显式配置时 `desktop` 恒为 `optional`（禁止设为 `required`），移动端与 `unknown` 由 `require_attestation` 决定；`require_attestation=true` 且 policy 无任何生效的 `required` 平台时启动校验拒绝。客户端在 `X-Tjg-Attestation` 提供凭证并把凭证 SHA-256 摘要纳入 Proof 签名原文第 9 行；服务端在 Proof 验签与 nonce 防重放通过后 POST `{attestation, install_id, key_id, nonce, challenge, platform, expected_package_name, timestamp_ms, method, path}`（使用已验签身份、Proof nonce 与请求上下文），可通过 `attestation_verifier_auth_token`（SecretRef，Bearer）认证。验证服务需 2xx 且返回 `{"valid": true}` 或 `{"integrity_ok": true}`（可返回 `nonce`/`challenge`、`package_name`、`expires_at_ms`/`expires_in_seconds`），配置 `attestation_expected_package_name` 时必须校验包名；结果缓存键包含 install_id/key_id/Proof nonce/attestation 摘要（`attestation_cache_ttl_seconds`，0 禁用）。凭证无效/过期/包名或 nonce 不匹配返回 403 `M_CLIENT_ATTESTATION_REQUIRED`，验证服务网络/超时/非 2xx/响应非法返回 503 `M_CLIENT_ATTESTATION_UNAVAILABLE`（fail-closed，响应体上限 64 KiB）。注意：当前 Tjg 客户端尚未内置 Play Integrity / App Attest / DeviceCheck 凭证采集，桌面端无采集能力；开启移动端 `required` 前需先完成客户端接入。
+- `client_access.require_mtls=true`：必须配置 `mtls_trusted_proxies`，且 `mtls_allowed_cert_sha256` 非空或显式设置 `mtls_trust_gateway_chain_validation: true`；后者表示由可信网关负责证书链、有效期与 CRL/OCSP 校验，服务端只信任网关透传结果。多级代理部署必须同时设置 `mtls_trusted_proxy_hops` 使链头条目精确匹配，否则请求会被拒绝。nginx 配置模板见 `docker/deploy/nginx/conf.d/client-mtls.conf.example`；默认配置已在各 location 清空入站 `X-Forwarded-Client-Cert`，启用时必须由网关用 `$ssl_client_escaped_cert` 覆盖并避免透传客户端输入。
+- `client_access.require_origin`：默认 `false` 兼容无 Origin 的原生客户端；设为 `true` 时所有受保护请求必须携带匹配 `allowed_client_origins` 的 `Origin`，否则返回 `M_CLIENT_FORBIDDEN`。Origin 仅作浏览器来源辅助约束，不能替代 Proof。
+- Redis nonce 防重放：`app_only`/enforce 下 Redis `SET NX PX` 失败会 fail-closed（返回 500 `M_UNKNOWN`，日志 `Client proof nonce store unavailable; failing closed`），不再退回单进程内存表；`audit` 模式仍允许本地回退并告警。多实例部署必须保证 Redis 高可用，监控 `ClientAccessCriticalRejections` 与 Redis 错误指标。
+- 设备密钥 backing 与绑定冲突：客户端上报 `X-Tjg-Key-Backing`，服务端记录 `client_access_key_backing_reports_total{backing}` 与 `client_key_backing`/`client_key_backing_refresh` 审计日志（`software` 额外 warn）；绑定冲突分类记录 `client_access_binding_conflicts_total{reason}`；旧 kid 绑定残留记录 `client_access_old_kid_bindings`；对应告警见 `docs/monitoring/client-access.md`。
 - 过期绑定清理：`binding_cleanup_interval_seconds`（60–86400，默认 3600）与 `binding_cleanup_legacy_grace_seconds`（0–2592000，默认 604800）；监控 `client_access_binding_cleanup_deleted_total`/`client_access_binding_cleanup_failures_total` 及告警 `ClientAccessBindingCleanupFailures`，密钥轮换监控 `client_access_key_rotations_total{kind}` 与 `ClientAccessKeyRotationEmergency`。应急/正常轮换启动对账在重启后生效，当前不提供在线热重载。
 - 启用上述开关后同步观察 `docs/monitoring/client-access.md` 中的 `mtls_required` 等拒绝原因与 `ClientAccessCriticalRejections` 告警。

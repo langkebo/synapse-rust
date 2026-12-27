@@ -68,7 +68,7 @@ pub use invalidation::{
     DEFAULT_LOCAL_CACHE_TTL_SECS, DEFAULT_REDIS_CACHE_TTL_SECS,
 };
 pub use local::LocalCache;
-pub use manager::{CacheManager, RateLimitDecision};
+pub use manager::{CacheManager, NonceClaim, RateLimitDecision};
 pub use rate_limit_metrics::RateLimitMetrics;
 pub use remote::RedisCache;
 pub use strategy::{CacheKeyBuilder, CacheTtl};

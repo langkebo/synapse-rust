@@ -321,6 +321,14 @@ pub struct ServerMetrics {
     pub client_access_attestation_verifier_calls_total: Counter,
     /// 应用证明验证结果缓存命中次数。
     pub client_access_attestation_cache_hits_total: Counter,
+    /// 应用证明失败次数，标签 `reason`（missing/rejected/network/upstream_status 等）。
+    pub client_access_attestation_failures_total: DynamicCounterTemplate,
+    /// 客户端绑定冲突次数，标签 `reason`。
+    pub client_access_binding_conflicts_total: DynamicCounterTemplate,
+    /// 设备密钥 backing 上报次数，标签 `backing`（hardware/os_keystore/software/unknown）。
+    pub client_access_key_backing_reports_total: DynamicCounterTemplate,
+    /// 指向已从密钥环移除/未知旧 kid 的残留绑定数。
+    pub client_access_old_kid_bindings: Gauge,
     /// 过期 Token 绑定清理删除数量。
     pub client_access_binding_cleanup_deleted_total: Counter,
     /// 过期 Token 绑定清理失败次数。

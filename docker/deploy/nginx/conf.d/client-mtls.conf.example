@@ -1,0 +1,27 @@
+# TJG-Client-Proof v1 mTLS 网关示例（默认不启用；`.example` 不会被 nginx 自动加载）。
+#
+# 启用前置条件：
+#   1. 客户端 CA 证书挂载到 /etc/nginx/ssl/client-ca.pem；
+#   2. homeserver.yaml 设置 client_access.require_mtls: true，并把本 nginx 容器 IP/网段写入
+#      client_access.mtls_trusted_proxies；单级网关 mtls_trusted_proxy_hops: 1；
+#   3. 若未配置 mtls_allowed_cert_sha256 白名单，需显式设置
+#      mtls_trust_gateway_chain_validation: true（由网关完成证书链与吊销校验）。
+#
+# 将以下指令加入 default.conf 的 443 server 块，并把 default.conf 各 location 中
+# `proxy_set_header X-Forwarded-Client-Cert "";` 替换为：
+#   proxy_set_header X-Forwarded-Client-Cert $ssl_client_escaped_cert;
+# 单级网关建议同时覆盖 X-Forwarded-For，防止客户端伪造代理链条目：
+#   proxy_set_header X-Forwarded-For $remote_addr;
+#
+# server 块示例：
+#   ssl_client_certificate /etc/nginx/ssl/client-ca.pem;
+#   ssl_verify_client      optional;   # 未携带证书的普通流量仍进入应用，由 require_mtls/Proof 决定拒绝
+#   ssl_verify_depth       2;
+#
+# 说明：
+# - 不要使用 ssl_verify_client on 全局强制，否则未登录/匿名探测与普通 HTTPS 流量会在网关层被一刀切；
+#   推荐 optional + 应用层 server require_mtls（仅受保护请求强制）。
+# - 必须覆盖 X-Forwarded-Client-Cert，不能使用 $http_x_forwarded_client_cert 透传客户端输入，
+#   否则公网客户端可伪造证书头绕过可信网关假设。
+# - 两级代理场景见 docs/runbook/AUTH_SECRETS_RUNBOOK.md §8 的两级代理示例，并同步设置
+#   mtls_trusted_proxy_hops: 2 与 mtls_allowed_forwarder_identities。

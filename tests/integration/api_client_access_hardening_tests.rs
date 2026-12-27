@@ -13,7 +13,7 @@ use hyper::Request;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use synapse_common::config::ClientAccessMode;
+use synapse_common::config::{AttestationPlatformMode, ClientAccessMode};
 use synapse_services::client_access::{ClientAccessService, ClientAccessStorage};
 
 use super::api_client_access_support::{now_ms, setup_app_only, sha256_hex, signed_request, unique_nonce, TestInstall};
@@ -236,11 +236,45 @@ async fn handle_attestation(
     if !authorized {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "valid": false })));
     }
-    let valid = payload.get("attestation").and_then(Value::as_str) == Some("good-attestation")
-        && payload.get("install_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-        && payload.get("key_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty());
-    seen.lock().expect("verifier state poisoned").push(payload);
-    (StatusCode::OK, Json(json!({ "valid": valid })))
+    let attestation = payload.get("attestation").and_then(Value::as_str).unwrap_or_default();
+    let nonce = payload.get("nonce").and_then(Value::as_str).unwrap_or_default();
+    let contract_ok = payload.get("install_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+        && payload.get("key_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+        && payload.get("challenge").and_then(Value::as_str) == Some(nonce)
+        && payload.get("platform").is_some()
+        && payload.get("expected_package_name").and_then(Value::as_str) == Some("com.example.tjg");
+    seen.lock().expect("verifier state poisoned").push(payload.clone());
+    let response = match attestation {
+        "good-attestation" if contract_ok => json!({
+            "valid": true,
+            "nonce": nonce,
+            "challenge": nonce,
+            "package_name": "com.example.tjg",
+        }),
+        "integrity-ok" if contract_ok => json!({
+            "integrity_ok": true,
+            "nonce": nonce,
+            "package_name": "com.example.tjg",
+        }),
+        "stale-nonce" if contract_ok => json!({
+            "valid": true,
+            "nonce": "other-nonce",
+            "package_name": "com.example.tjg",
+        }),
+        "wrong-package" if contract_ok => json!({
+            "valid": true,
+            "nonce": nonce,
+            "package_name": "com.example.other",
+        }),
+        "expired" if contract_ok => json!({
+            "valid": true,
+            "nonce": nonce,
+            "package_name": "com.example.tjg",
+            "expires_at_ms": 0,
+        }),
+        _ => json!({ "valid": false }),
+    };
+    (StatusCode::OK, Json(response))
 }
 
 #[tokio::test]
@@ -262,6 +296,7 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
         config.client_access.attestation_verification_url = Some(url);
         config.client_access.attestation_timeout_seconds = 3;
         config.client_access.attestation_cache_ttl_seconds = 60;
+        config.client_access.attestation_expected_package_name = Some("com.example.tjg".to_string());
         config.client_access.attestation_verifier_auth_token = Some(token_ref.as_str().into());
     })
     .await;
@@ -350,14 +385,52 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
     assert_eq!(payloads[1]["method"], "GET");
     assert_eq!(payloads[1]["path"], "/_matrix/client/v3/login");
 
-    // 相同 attestation + 新 nonce 命中短期缓存，不再调用外部验证服务。
+    // 相同 attestation + 新 nonce 必须重新经过验证服务，证明结果不能跨请求 nonce 复用。
     let new_nonce = unique_nonce();
     let response = app.clone().oneshot(with_local_connect_info(build_good_request(&new_nonce, ts))).await.unwrap();
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(seen.lock().expect("verifier state").len(), 2, "cached attestation must not call verifier again");
+    let payloads = seen.lock().expect("verifier state").clone();
+    assert_eq!(payloads.len(), 3, "new proof nonce must re-verify attestation");
+    assert_eq!(payloads[2]["nonce"], new_nonce.as_str());
+    assert_eq!(payloads[2]["challenge"], new_nonce.as_str());
+    assert_eq!(payloads[2]["expected_package_name"], "com.example.tjg");
+
+    // 验证服务返回 integrity_ok 也可作为完整性 verdict。
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-attestation", "integrity-ok"), ("x-tjg-platform", "android")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for attestation in ["stale-nonce", "wrong-package", "expired"] {
+        let (status, body) = signed_request_with_extra_headers(
+            &app,
+            &install,
+            "GET",
+            "/_matrix/client/v3/login",
+            "anonymous",
+            None,
+            None,
+            None,
+            true,
+            &[("x-tjg-attestation", attestation)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{attestation}: {body}");
+        assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED", "{attestation}: {body}");
+    }
     std::env::remove_var(&token_env);
     server.abort();
 }
@@ -509,8 +582,8 @@ async fn app_only_attestation_verifier_auth_failure_is_fail_closed() {
         &[("x-tjg-attestation", "good-attestation")],
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_UNAVAILABLE");
     assert!(seen.lock().expect("verifier state").is_empty(), "unauthorized verifier must not record payload");
     server.abort();
 }
@@ -595,4 +668,95 @@ async fn multi_level_mtls_proxy_chain_and_forwarder_identity_are_enforced() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+}
+
+#[tokio::test]
+async fn app_only_attestation_platform_policy_requires_mobile_but_not_desktop() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_attestation = false;
+        config.client_access.attestation_verification_url =
+            Some("http://127.0.0.1:1/client-attestation/verify".to_string());
+        config.client_access.attestation_platform_policy = [
+            ("android".to_string(), AttestationPlatformMode::Required),
+            ("desktop".to_string(), AttestationPlatformMode::Exempt),
+        ]
+        .into_iter()
+        .collect();
+    })
+    .await;
+    let install = TestInstall::new("platform-policy");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "desktop")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "android")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
+}
+
+#[tokio::test]
+async fn app_only_require_origin_rejects_missing_header_and_accepts_allowlisted_origin() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_origin = true;
+        config.client_access.allowed_client_origins = vec!["https://app.tjg.example".to_string()];
+    })
+    .await;
+    let install = TestInstall::new("require-origin");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        Some("https://app.tjg.example"),
+        true,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

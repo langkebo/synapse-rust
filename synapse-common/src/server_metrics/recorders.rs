@@ -211,6 +211,26 @@ impl ServerMetrics {
         self.client_access_attestation_cache_hits_total.inc();
     }
 
+    /// 记录一次应用证明失败/临时不可用，`reason` 为稳定短标签。
+    pub fn record_client_access_attestation_failure(&self, reason: &str) {
+        self.client_access_attestation_failures_total.observe(&[reason]);
+    }
+
+    /// 记录一次客户端绑定冲突，`reason` 为稳定短标签。
+    pub fn record_client_access_binding_conflict(&self, reason: &str) {
+        self.client_access_binding_conflicts_total.observe(&[reason]);
+    }
+
+    /// 记录一次设备密钥 backing 上报。
+    pub fn record_client_access_key_backing(&self, backing: &str) {
+        self.client_access_key_backing_reports_total.observe(&[backing]);
+    }
+
+    /// 更新指向已移除/未知旧 kid 的残留绑定数量。
+    pub fn update_client_access_old_kid_bindings(&self, count: i64) {
+        self.client_access_old_kid_bindings.set(count.max(0) as f64);
+    }
+
     /// 记录一次绑定清理结果：成功时累加删除数量，失败时递增失败计数。
     pub fn record_client_access_binding_cleanup(&self, deleted: u64, success: bool) {
         if success {

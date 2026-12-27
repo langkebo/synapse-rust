@@ -31,6 +31,10 @@ pub const HEADER_PUBLIC_KEY: &str = "x-tjg-public-key";
 pub const HEADER_PROOF: &str = "x-tjg-proof";
 /// 应用证明凭证头名称（Play Integrity / App Attest 等）。
 pub const HEADER_ATTESTATION: &str = "x-tjg-attestation";
+/// 客户端平台头名称（android/ios/windows/macos/linux/desktop）。
+pub const HEADER_PLATFORM: &str = "x-tjg-platform";
+/// 设备密钥存储 backing 上报头（hardware/os_keystore/software）。
+pub const HEADER_KEY_BACKING: &str = "x-tjg-key-backing";
 /// 匿名请求使用的 Token 哈希占位符。
 pub const ANONYMOUS_TOKEN_HASH: &str = "anonymous";
 
@@ -55,6 +59,8 @@ pub struct ClientProofHeaders {
     pub proof: Option<String>,
     /// `X-Tjg-Attestation`（`require_attestation=true` 时必需）。
     pub attestation: Option<String>,
+    /// `X-Tjg-Platform`（用于按平台选择应用证明策略）。
+    pub platform: Option<String>,
 }
 
 /// Proof 校验失败原因，对应 §5.7 错误码。
@@ -70,6 +76,8 @@ pub enum ClientProofError {
     Revoked,
     /// 需要应用证明（`M_CLIENT_ATTESTATION_REQUIRED`）。
     AttestationRequired,
+    /// 应用证明验证服务临时不可用（`M_CLIENT_ATTESTATION_UNAVAILABLE`，可重试）。
+    AttestationUnavailable,
     /// Token 与设备绑定不匹配（`M_CLIENT_BINDING_MISMATCH`）。
     BindingMismatch,
 }
@@ -83,6 +91,7 @@ impl ClientProofError {
             Self::Forbidden(_) => "M_CLIENT_FORBIDDEN",
             Self::Revoked => "M_CLIENT_REVOKED",
             Self::AttestationRequired => "M_CLIENT_ATTESTATION_REQUIRED",
+            Self::AttestationUnavailable => "M_CLIENT_ATTESTATION_UNAVAILABLE",
             Self::BindingMismatch => "M_CLIENT_BINDING_MISMATCH",
         }
     }
@@ -91,6 +100,7 @@ impl ClientProofError {
     pub fn status_code(&self) -> u16 {
         match self {
             Self::ProofRequired(_) => 401,
+            Self::AttestationUnavailable => 503,
             _ => 403,
         }
     }
@@ -103,6 +113,9 @@ impl ClientProofError {
             Self::Forbidden(detail) => format!("Client access forbidden: {detail}"),
             Self::Revoked => "Client installation has been revoked".to_string(),
             Self::AttestationRequired => "Client attestation is required".to_string(),
+            Self::AttestationUnavailable => {
+                "Client attestation verifier is temporarily unavailable; retry later".to_string()
+            }
             Self::BindingMismatch => "Token is not bound to this client installation".to_string(),
         }
     }

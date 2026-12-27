@@ -188,6 +188,17 @@ impl ServerMetrics {
                 .register_counter("client_access_attestation_verifier_calls_total".to_string()),
             client_access_attestation_cache_hits_total: collector
                 .register_counter("client_access_attestation_cache_hits_total".to_string()),
+            client_access_attestation_failures_total: collector.create_dynamic_counter_template(
+                "client_access_attestation_failures_total".to_string(),
+                vec!["reason"],
+            ),
+            client_access_binding_conflicts_total: collector
+                .create_dynamic_counter_template("client_access_binding_conflicts_total".to_string(), vec!["reason"]),
+            client_access_key_backing_reports_total: collector.create_dynamic_counter_template(
+                "client_access_key_backing_reports_total".to_string(),
+                vec!["backing"],
+            ),
+            client_access_old_kid_bindings: collector.register_gauge("client_access_old_kid_bindings".to_string()),
             client_access_binding_cleanup_deleted_total: collector
                 .register_counter("client_access_binding_cleanup_deleted_total".to_string()),
             client_access_binding_cleanup_failures_total: collector

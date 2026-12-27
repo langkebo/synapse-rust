@@ -24,18 +24,19 @@ fn headers_with(name: &str, value: &str) -> HeaderMap {
 }
 
 #[test]
-fn origin_without_header_is_allowed_for_native_clients() {
+fn origin_without_header_is_allowed_only_when_not_required() {
     let allowed = vec!["https://app.tjg.example".to_string()];
-    assert!(origin_allowed(&allowed, &HeaderMap::new()));
+    assert!(origin_allowed(&allowed, &HeaderMap::new(), false));
+    assert!(!origin_allowed(&allowed, &HeaderMap::new(), true));
 }
 
 #[test]
 fn origin_matching_is_case_and_trailing_slash_insensitive() {
     let allowed = vec!["https://app.tjg.example/".to_string(), "https://TJG.example".to_string()];
-    assert!(origin_allowed(&allowed, &headers_with("origin", "https://app.tjg.example")));
-    assert!(origin_allowed(&allowed, &headers_with("origin", "  https://tjg.example/  ")));
-    assert!(!origin_allowed(&allowed, &headers_with("origin", "https://evil.example")));
-    assert!(!origin_allowed(&[], &headers_with("origin", "https://app.tjg.example")));
+    assert!(origin_allowed(&allowed, &headers_with("origin", "https://app.tjg.example"), false));
+    assert!(origin_allowed(&allowed, &headers_with("origin", "  https://tjg.example/  "), false));
+    assert!(!origin_allowed(&allowed, &headers_with("origin", "https://evil.example"), false));
+    assert!(!origin_allowed(&[], &headers_with("origin", "https://app.tjg.example"), false));
 }
 
 #[test]
@@ -128,6 +129,11 @@ fn proof_errors_map_to_protocol_matrix_codes() {
         matrix_code_for(&ClientProofError::AttestationRequired),
         MatrixErrorCode::ClientAttestationRequired
     ));
+    assert!(matches!(
+        matrix_code_for(&ClientProofError::AttestationUnavailable),
+        MatrixErrorCode::ClientAttestationUnavailable
+    ));
+    assert_eq!(ClientProofError::AttestationUnavailable.status_code(), 503);
     assert!(matches!(matrix_code_for(&ClientProofError::BindingMismatch), MatrixErrorCode::ClientBindingMismatch));
 }
 

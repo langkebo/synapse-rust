@@ -29,6 +29,7 @@ mod tombstones;
 use rate_limit::LocalRateLimitState;
 use tombstones::Tombstones;
 
+pub use client_nonce::NonceClaim;
 pub use rate_limit::RateLimitDecision;
 
 /// Per-key single-flight guard type used by `get_or_fetch`.

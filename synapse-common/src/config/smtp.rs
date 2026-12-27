@@ -1,9 +1,11 @@
+use std::fmt;
+
 use serde::Deserialize;
 
 /// SMTP邮件服务配置。
 ///
 /// 配置用于发送验证邮件的SMTP服务器参数。
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 pub struct SmtpConfig {
     /// 是否启用SMTP功能
     #[serde(default = "default_smtp_enabled")]
@@ -42,6 +44,21 @@ pub struct SmtpConfig {
     pub force_tls: bool,
 }
 
+impl fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &"***REDACTED***")
+            .field("from", &self.from)
+            .field("tls", &self.tls)
+            .field("force_tls", &self.force_tls)
+            .finish()
+    }
+}
+
 fn default_smtp_enabled() -> bool {
     false
 }
@@ -57,6 +74,19 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_redacts_smtp_password() {
+        let config = SmtpConfig {
+            enabled: true,
+            host: "smtp.example.com".to_string(),
+            password: "super-secret-smtp-password".to_string(),
+            ..SmtpConfig::default()
+        };
+        let rendered = format!("{config:?}");
+        assert!(rendered.contains("***REDACTED***"));
+        assert!(!rendered.contains("super-secret-smtp-password"));
+    }
 
     #[test]
     fn test_smtp_config_default() {

@@ -134,6 +134,8 @@ pub enum MatrixErrorCode {
     ClientRevoked,
     /// M_CLIENT_ATTESTATION_REQUIRED: 当前策略要求应用证明但客户端未提供。
     ClientAttestationRequired,
+    /// M_CLIENT_ATTESTATION_UNAVAILABLE: 应用证明验证服务临时不可用，客户端可稍后重试。
+    ClientAttestationUnavailable,
     /// M_CLIENT_BINDING_MISMATCH: Token 与设备安装/公钥绑定不匹配。
     ClientBindingMismatch,
 }
@@ -194,6 +196,7 @@ impl MatrixErrorCode {
             Self::ClientForbidden => "M_CLIENT_FORBIDDEN",
             Self::ClientRevoked => "M_CLIENT_REVOKED",
             Self::ClientAttestationRequired => "M_CLIENT_ATTESTATION_REQUIRED",
+            Self::ClientAttestationUnavailable => "M_CLIENT_ATTESTATION_UNAVAILABLE",
             Self::ClientBindingMismatch => "M_CLIENT_BINDING_MISMATCH",
         }
     }
@@ -271,6 +274,7 @@ impl MatrixErrorCode {
             Self::ClientForbidden => StatusCode::FORBIDDEN,
             Self::ClientRevoked => StatusCode::FORBIDDEN,
             Self::ClientAttestationRequired => StatusCode::FORBIDDEN,
+            Self::ClientAttestationUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::ClientBindingMismatch => StatusCode::FORBIDDEN,
         }
     }
@@ -336,6 +340,7 @@ impl MatrixErrorCode {
             "M_CLIENT_FORBIDDEN" => Some(Self::ClientForbidden),
             "M_CLIENT_REVOKED" => Some(Self::ClientRevoked),
             "M_CLIENT_ATTESTATION_REQUIRED" => Some(Self::ClientAttestationRequired),
+            "M_CLIENT_ATTESTATION_UNAVAILABLE" => Some(Self::ClientAttestationUnavailable),
             "M_CLIENT_BINDING_MISMATCH" => Some(Self::ClientBindingMismatch),
             _ => None,
         }
@@ -479,6 +484,11 @@ mod tests {
             (MatrixErrorCode::ClientForbidden, "M_CLIENT_FORBIDDEN", StatusCode::FORBIDDEN),
             (MatrixErrorCode::ClientRevoked, "M_CLIENT_REVOKED", StatusCode::FORBIDDEN),
             (MatrixErrorCode::ClientAttestationRequired, "M_CLIENT_ATTESTATION_REQUIRED", StatusCode::FORBIDDEN),
+            (
+                MatrixErrorCode::ClientAttestationUnavailable,
+                "M_CLIENT_ATTESTATION_UNAVAILABLE",
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
             (MatrixErrorCode::ClientBindingMismatch, "M_CLIENT_BINDING_MISMATCH", StatusCode::FORBIDDEN),
         ] {
             assert_eq!(code.as_str(), expected);

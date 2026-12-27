@@ -199,7 +199,7 @@ fn validate_key_ring(
     keys: &[SecretKeyEntry],
     expect_private_pem: bool,
     production: bool,
-) -> Result<(), String> {
+) -> Result<Vec<(String, String)>, String> {
     if active_kid.trim().is_empty() {
         return Err(format!("auth_secrets.{purpose}.active_kid must not be empty"));
     }
@@ -224,6 +224,7 @@ fn validate_key_ring(
     if !seen.contains(active_kid) {
         return Err(format!("auth_secrets.{purpose}.active_kid '{}' does not exist in keys", active_kid));
     }
+    let mut resolved = Vec::with_capacity(keys.len());
     for entry in keys {
         if expect_private_pem {
             if let Some(algorithm) = entry.algorithm.as_deref() {
@@ -251,14 +252,15 @@ fn validate_key_ring(
         } else if production {
             validate_production_secret(purpose, &entry.kid, &value)?;
         }
+        resolved.push((entry.kid.clone(), value));
     }
-    Ok(())
+    Ok(resolved)
 }
 
 impl SecretRingConfig {
     /// 校验引用完整性并加载一次密钥值，确认长度、强度与格式。
     pub fn validate(&self, purpose: &str, expect_private_pem: bool) -> Result<(), String> {
-        validate_key_ring(purpose, &self.active_kid, &self.keys, expect_private_pem, is_production_env())
+        validate_key_ring(purpose, &self.active_kid, &self.keys, expect_private_pem, is_production_env()).map(|_| ())
     }
 }
 
@@ -283,7 +285,7 @@ impl PasswordPepperConfig {
         let active_kid = self.active_kid.as_deref().unwrap_or_default();
         let keys =
             self.keys.as_deref().ok_or_else(|| "auth_secrets.password_pepper.keys must not be empty".to_string())?;
-        validate_key_ring("password_pepper", active_kid, keys, false, is_production_env())
+        validate_key_ring("password_pepper", active_kid, keys, false, is_production_env()).map(|_| ())
     }
 }
 
@@ -322,11 +324,14 @@ impl AuthSecretsConfig {
     }
 
     fn validate_with_production(&self, production: bool) -> Result<(), String> {
+        let mut resolved = crate::auth_secrets_runtime::ResolvedSecretValues::default();
         if let Some(ring) = &self.token_signing {
-            validate_key_ring("token_signing", &ring.active_kid, &ring.keys, true, production)?;
+            resolved.token_signing =
+                validate_key_ring("token_signing", &ring.active_kid, &ring.keys, true, production)?;
         }
         if let Some(ring) = &self.email_token_hmac {
-            validate_key_ring("email_token_hmac", &ring.active_kid, &ring.keys, false, production)?;
+            resolved.email_token_hmac =
+                validate_key_ring("email_token_hmac", &ring.active_kid, &ring.keys, false, production)?;
             let deadline = self.legacy_email_hash_valid_until.as_deref().ok_or_else(|| {
                 "auth_secrets.legacy_email_hash_valid_until is required when email_token_hmac is configured".to_string()
             })?;
@@ -341,16 +346,11 @@ impl AuthSecretsConfig {
                     .keys
                     .as_deref()
                     .ok_or_else(|| "auth_secrets.password_pepper.keys must not be empty".to_string())?;
-                validate_key_ring("password_pepper", active_kid, keys, false, production)?;
+                resolved.password_pepper = validate_key_ring("password_pepper", active_kid, keys, false, production)?;
             }
         }
-        if let Some(smtp_password) = &self.smtp_password {
-            let value = smtp_password.resolve().map_err(|e| format!("auth_secrets.smtp_password: {e}"))?;
-            if value.is_empty() {
-                return Err("auth_secrets.smtp_password must not be empty".to_string());
-            }
-        }
-        Ok(())
+        // smtp_password 已由配置加载阶段解析进 smtp.password，这里不再重复解析同一 SecretRef。
+        crate::auth_secrets_runtime::prepare_runtime_from_validated(self, &resolved)
     }
 }
 

@@ -626,14 +626,27 @@ client_access:
   proof_max_clock_skew_seconds: 60
   proof_nonce_ttl_seconds: 120
   # 可选增强：应用证明（Play Integrity / App Attest / DeviceCheck）。开启时必须提供验证服务地址，
-  # 客户端在 X-Tjg-Attestation 带头且其摘要纳入 Proof 签名原文第 9 行；
-  # 服务端在 Proof 验签与 nonce 防重放后 POST {attestation, install_id, key_id, nonce, timestamp_ms, method, path}
-  # 并要求 2xx + {"valid": true}（可选 expires_at_ms / expires_in_seconds）。
+  # 客户端在 X-Tjg-Attestation 带头且其摘要纳入 Proof 签名原文第 9 行；X-Tjg-Platform 决定平台策略。
+  # 服务端在 Proof 验签与 nonce 防重放后 POST
+  # {attestation, install_id, key_id, nonce, challenge, platform, expected_package_name, timestamp_ms, method, path}
+  # 并要求 2xx + {"valid": true} 或 {"integrity_ok": true}（可选 nonce/challenge、package_name、
+  # expires_at_ms / expires_in_seconds）。临时不可用返回 503 M_CLIENT_ATTESTATION_UNAVAILABLE，客户端可重试。
+  # 平台策略：未显式配置时 desktop 恒为 optional，android/ios/unknown 按 require_attestation 决定；
+  # desktop 不允许设为 required（桌面端无法采集证明），启动校验会拒绝此类配置。
   require_attestation: false
+  # attestation_platform_policy:
+  #   android: required
+  #   ios: required
+  #   desktop: exempt
+  #   unknown: optional
+  # attestation_expected_package_name: "com.example.tjg"
   # attestation_verification_url: "https://verifier.internal/v1/client-attestation"
   attestation_timeout_seconds: 5
   # attestation_verifier_auth_token: "env:ATTESTATION_VERIFIER_TOKEN"  # 可选：Bearer Token（SecretRef）
   attestation_cache_ttl_seconds: 60
+  # Origin 仅作为浏览器来源辅助约束，不能替代 Proof；默认允许原生客户端不带 Origin。
+  # 需要强制所有受保护请求携带并匹配 allowed_client_origins 时设为 true。
+  require_origin: false
   # 可选增强：mTLS。由可信网关终止 TLS 客户端证书并透传已验证证书头；服务端只接受可信代理来源。
   require_mtls: false
   # mtls_client_cert_header: "x-forwarded-client-cert"

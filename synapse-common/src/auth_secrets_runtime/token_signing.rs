@@ -200,7 +200,28 @@ fn validate_claims(claims: &Claims, server_name: &str) -> Result<(), TokenSignin
 }
 
 /// 解析 `token_signing` 密钥环；`active_kid` 必须存在于 `entries`。
+#[cfg(test)]
 pub(crate) fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry]) -> Result<TokenSigningRing, String> {
+    resolve_ring_with(active_kid, entries, |entry| entry.key.resolve())
+}
+
+/// 使用启动校验阶段已解析的 PEM 值构建密钥环，避免重复读取 `SecretRef`。
+pub(crate) fn resolve_ring_from_values(
+    active_kid: &str,
+    entries: &[SecretKeyEntry],
+    values: &[(String, String)],
+) -> Result<TokenSigningRing, String> {
+    resolve_ring_with(active_kid, entries, |entry| super::lookup_resolved_key(values, &entry.kid))
+}
+
+fn resolve_ring_with<F>(
+    active_kid: &str,
+    entries: &[SecretKeyEntry],
+    mut resolve: F,
+) -> Result<TokenSigningRing, String>
+where
+    F: FnMut(&SecretKeyEntry) -> Result<String, String>,
+{
     if active_kid.trim().is_empty() {
         return Err("auth_secrets.token_signing.active_kid must not be empty".to_string());
     }
@@ -224,8 +245,7 @@ pub(crate) fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry]) -> Resu
         if keys.iter().any(|key: &TokenSigningKey| key.kid == entry.kid) {
             return Err(format!("auth_secrets.token_signing.keys contains duplicate kid '{}'", entry.kid));
         }
-        let pem =
-            entry.key.resolve().map_err(|error| format!("auth_secrets.token_signing.keys.{}: {error}", entry.kid))?;
+        let pem = resolve(entry).map_err(|error| format!("auth_secrets.token_signing.keys.{}: {error}", entry.kid))?;
         keys.push(parse_key(&entry.kid, entry.algorithm.as_deref(), &pem)?);
     }
     if !keys.iter().any(|key| key.kid == active_kid) {

@@ -675,6 +675,10 @@ groups:
   #   client_access_proof_verification_duration_ms (histogram -> _bucket/_sum/_count)
   #   client_access_active_installations
   #   client_access_attestation_verifier_calls_total / client_access_attestation_cache_hits_total
+  #   client_access_attestation_failures_total{reason}
+  #   client_access_binding_conflicts_total{reason}
+  #   client_access_key_backing_reports_total{backing}
+  #   client_access_old_kid_bindings
   #   client_access_binding_cleanup_deleted_total / client_access_binding_cleanup_failures_total
   #   client_access_key_rotations_total{kind}
   # `client_access.mode=matrix_open` 时中间件不启用，上述序列不存在，本组规则不会产生结果
@@ -783,4 +787,84 @@ groups:
             服务启动对账发现原 `active_kid` 已从密钥环移除，已触发应急轮换并吊销全部会话/绑定。
             确认操作来自 `scripts/ops/auth_secret_rotate.sh emergency-rotate` 或故障转移，
             并核对 `audit_events` 与 `security_audit` 中 `auth_secrets.token_signing.emergency_rotate` 记录。
+
+      - alert: ClientAccessAttestationUnavailable
+        expr: |
+          sum by (reason) (
+            rate(client_access_attestation_failures_total{
+              reason=~"network|upstream_status|response_too_large|invalid_json|read_failed"
+            }[5m])
+          ) > 0
+        for: 2m
+        labels:
+          severity: warning
+          category: reliability
+          service: synapse-rust
+        annotations:
+          summary: "应用证明验证服务临时不可用（reason={{ $labels.reason }}）"
+          description: |-
+            验证服务出现网络错误、非 2xx、响应超限或非法 JSON，服务端按 fail-closed 返回
+            503 `M_CLIENT_ATTESTATION_UNAVAILABLE`（客户端可重试，不应提示升级客户端）。
+            检查 `client_access.attestation_verification_url` 连通性、验证服务健康状态、
+            `attestation_timeout_seconds` 与 `attestation_verifier_auth_token` 是否过期。
+
+      - alert: ClientAccessAttestationFailuresHigh
+        expr: sum by (reason) (rate(client_access_attestation_failures_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "应用证明校验失败持续出现（reason={{ $labels.reason }}）"
+          description: |-
+            `reason` 为 `missing`/`rejected`/`missing_verdict`/`nonce_mismatch`/`package_mismatch`/`expired`
+            表示客户端凭证无效或平台策略要求升级（403 `M_CLIENT_ATTESTATION_REQUIRED`）；
+            `network`/`upstream_status`/`invalid_json` 等表示验证服务临时故障（503）。
+            排查 `client_access.attestation_platform_policy`、`attestation_expected_package_name`、
+            客户端版本与验证服务返回契约（valid/integrity_ok、nonce/challenge、package_name）。
+
+      - alert: ClientAccessBindingConflicts
+        expr: sum by (reason) (increase(client_access_binding_conflicts_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "客户端 Token 绑定冲突（reason={{ $labels.reason }}）"
+          description: |-
+            15 分钟内出现绑定冲突：`anonymous_key_conflict`、`anonymous_install_conflict`、
+            `token_binding_mismatch`、`missing_installation`、`installation_mismatch`、`missing_binding`、
+            `upsert_conflict`。常见原因是同一设备身份被复制到多端、刷新/吊销后客户端未重新绑定、
+            或同设备多账号安装映射异常；结合中间件拒绝日志（M_CLIENT_BINDING_MISMATCH）与设备吊销记录排查。
+
+      - alert: ClientAccessOldKidBindingsRemain
+        expr: max(client_access_old_kid_bindings) > 0
+        for: 30m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "存在已移出密钥环的旧签名 kid 绑定残留"
+          description: |-
+            `token_client_bindings.signing_kid` 中仍有不在当前 `token_signing` 密钥环内的记录。
+            正常轮换移除旧 kid 后启动对账应定向吊销并清理对应绑定；长期残留说明清理未生效或
+            仍有新绑定写入旧 kid。检查 `token_signing` 配置、`token_signing_kid_removed` 审计事件
+            以及后台过期绑定清理任务。
+
+      - alert: ClientAccessSoftwareKeyBacking
+        expr: sum(rate(client_access_key_backing_reports_total{backing="software"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "检测到客户端设备密钥使用软件 backing"
+          description: |-
+            客户端上报 `X-Tjg-Key-Backing` 为 `software`（硬件密钥创建/访问失败后降级或平台不支持）。
+            核对安全审计日志 `event=client_key_backing` 中的 `platform`/`key_id`/`install_id`；
+            若移动端应使用 Keystore/Secure Enclave 却持续软件降级，排查客户端硬件密钥初始化失败。
 

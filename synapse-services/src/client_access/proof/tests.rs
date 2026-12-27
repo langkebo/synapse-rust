@@ -54,6 +54,7 @@ fn headers_for(
         public_key: None,
         proof: Some(proof),
         attestation: attestation.map(str::to_string),
+        platform: None,
     }
 }
 
@@ -184,6 +185,7 @@ fn shared_fixture_vectors_match_protocol_contract() {
             public_key: header("X-Tjg-Public-Key"),
             proof: header("X-Tjg-Proof"),
             attestation: None,
+            platform: None,
         };
         let verify = &vector["verify"];
         let expected_token_hash = verify["expected_token_hash"].as_str().expect("expected token hash");

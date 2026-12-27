@@ -2,35 +2,35 @@
 //!
 //! 仅在 `client_access.mode` 为 `audit`/`app_only` 时由路由层调用；默认
 //! `matrix_open` 不挂载中间件，本模块不会产生任何每请求开销。
-
 mod attestation;
 mod binding_ops;
 /// Proof 协议解析与 P-256 验签。
 pub mod proof;
-
-use std::sync::Arc;
-use std::time::Duration;
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+pub use proof::{
+    key_id_for_jwk, parse_public_key_jwk, sha256_hex, verify_proof_headers, ClientProofError, ClientProofHeaders,
+    VerifiedProof, ANONYMOUS_TOKEN_HASH, HEADER_ATTESTATION, HEADER_INSTALL_ID, HEADER_KEY_BACKING, HEADER_KEY_ID,
+    HEADER_NONCE, HEADER_PLATFORM, HEADER_PROOF, HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP,
+    HEADER_TOKEN_HASH,
+};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
 use synapse_cache::CacheManager;
 use synapse_common::config::ClientAccessConfig;
 pub use synapse_storage::ClientAccessStorage;
 use synapse_storage::{ClientInstallation, ClientInstallationUpsert, TokenClientBinding};
-
-pub use proof::{
-    key_id_for_jwk, parse_public_key_jwk, sha256_hex, verify_proof_headers, ClientProofError, ClientProofHeaders,
-    VerifiedProof, ANONYMOUS_TOKEN_HASH, HEADER_ATTESTATION, HEADER_INSTALL_ID, HEADER_KEY_ID, HEADER_NONCE,
-    HEADER_PROOF, HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP, HEADER_TOKEN_HASH,
-};
-
 const CACHE_TTL_SECS: u64 = 60;
 const LAST_SEEN_THROTTLE_SECS: i64 = 300;
 const INSTALLATION_CACHE_PREFIX: &str = "client:installation:";
 const BINDING_CACHE_PREFIX: &str = "client:binding:";
 const LAST_SEEN_CACHE_PREFIX: &str = "client:seen:";
-
+fn record_binding_conflict(reason: &str) {
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_client_access_binding_conflict(reason);
+    }
+}
 /// 路由语义分类，决定 `token_hash` 的期望值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofRouteKind {
@@ -41,7 +41,6 @@ pub enum ProofRouteKind {
     /// 刷新 Token 请求，期望 `token_hash = sha256(refresh_token)`。
     Refresh,
 }
-
 /// 服务层错误：Proof 校验失败或内部存储/系统错误。
 #[derive(Debug)]
 pub enum ClientAccessError {
@@ -50,13 +49,11 @@ pub enum ClientAccessError {
     /// 服务端内部错误（映射为 500）。
     Internal(String),
 }
-
 impl From<ClientProofError> for ClientAccessError {
     fn from(value: ClientProofError) -> Self {
         Self::Proof(value)
     }
 }
-
 /// 供 handler 绑定 Token 使用的已校验设备身份（放入请求 extensions）。
 #[derive(Debug, Clone)]
 pub struct ClientProofContext {
@@ -69,7 +66,6 @@ pub struct ClientProofContext {
     /// 本次请求 Proof 中的 Token 哈希。
     pub token_hash: String,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedInstallation {
     install_id: String,
@@ -79,7 +75,6 @@ struct CachedInstallation {
     algorithm: String,
     status: String,
 }
-
 impl From<&ClientInstallation> for CachedInstallation {
     fn from(row: &ClientInstallation) -> Self {
         Self {
@@ -92,26 +87,22 @@ impl From<&ClientInstallation> for CachedInstallation {
         }
     }
 }
-
 impl CachedInstallation {
     fn is_active(&self) -> bool {
         self.status == "active"
     }
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedBinding {
     install_id: String,
     key_id: String,
     token_kind: String,
 }
-
 impl From<&TokenClientBinding> for CachedBinding {
     fn from(row: &TokenClientBinding) -> Self {
         Self { install_id: row.install_id.clone(), key_id: row.key_id.clone(), token_kind: row.token_kind.clone() }
     }
 }
-
 /// Token 绑定时记录到设备安装上的客户端环境信息。
 pub struct ClientBindingMetadata<'a> {
     /// 客户端平台标识。
@@ -119,7 +110,6 @@ pub struct ClientBindingMetadata<'a> {
     /// 客户端版本号。
     pub app_version: &'a str,
 }
-
 /// 客户端接入服务：组合配置、缓存与 PostgreSQL 存储。
 #[derive(Clone)]
 pub struct ClientAccessService {
@@ -128,7 +118,6 @@ pub struct ClientAccessService {
     config: ClientAccessConfig,
     http: reqwest::Client,
 }
-
 impl ClientAccessService {
     /// 构造服务。
     pub fn new(storage: ClientAccessStorage, cache: Arc<CacheManager>, config: ClientAccessConfig) -> Self {
@@ -136,12 +125,10 @@ impl ClientAccessService {
         let http = synapse_common::http_client::no_redirect_client_with_timeout(Duration::from_secs(30));
         Self { storage, cache, config, http }
     }
-
     /// 当前配置引用。
     pub fn config(&self) -> &ClientAccessConfig {
         &self.config
     }
-
     /// 校验一次请求的 Proof 与设备/Token 绑定，返回可放入 extensions 的身份上下文。
     pub async fn verify_request(
         &self,
@@ -251,23 +238,33 @@ impl ClientAccessService {
 
         let nonce_key = format!("client:proof:nonce:{}:{}", verified.key_id, verified.nonce);
         let ttl = Duration::from_secs(self.config.proof_nonce_ttl_seconds);
-        if !self.cache.claim_client_proof_nonce(&nonce_key, ttl).await {
-            return Err(ClientProofError::Replay.into());
+        match self.cache.claim_client_proof_nonce_strict(&nonce_key, ttl, self.config.enforce()).await {
+            synapse_cache::NonceClaim::Claimed => {}
+            synapse_cache::NonceClaim::Replayed => return Err(ClientProofError::Replay.into()),
+            synapse_cache::NonceClaim::Unavailable => {
+                tracing::error!(
+                    key_id = %verified.key_id,
+                    nonce = %verified.nonce,
+                    "Client proof nonce store unavailable; failing closed"
+                );
+                return Err(ClientAccessError::Internal(
+                    "client proof nonce store unavailable; retry later".to_string(),
+                ));
+            }
         }
 
-        if self.config.require_attestation {
-            let attestation_request = attestation::AttestationRequest {
-                attestation: headers.attestation.as_deref(),
-                install_id: &verified.install_id,
-                key_id: &verified.key_id,
-                nonce: &verified.nonce,
-                timestamp_ms: verified.timestamp_ms,
-                now_ms,
-                method,
-                path_with_query,
-            };
-            attestation::verify_attestation(&self.http, &self.cache, &self.config, &attestation_request).await?;
-        }
+        let attestation_request = attestation::AttestationRequest {
+            attestation: headers.attestation.as_deref(),
+            install_id: &verified.install_id,
+            key_id: &verified.key_id,
+            nonce: &verified.nonce,
+            timestamp_ms: verified.timestamp_ms,
+            now_ms,
+            method,
+            path_with_query,
+            platform: headers.platform.as_deref().unwrap_or("unknown"),
+        };
+        attestation::verify_attestation(&self.http, &self.cache, &self.config, &attestation_request).await?;
 
         if let Some(installation) = installation_for_seen {
             self.touch_last_seen_throttled(&installation.install_id);
@@ -290,6 +287,7 @@ impl ClientAccessService {
         let install_id = headers.install_id.as_deref().map(str::trim).unwrap_or_default();
         if let Some(by_key) = self.get_installation_by_key_id(key_id).await? {
             if by_key.install_id != install_id {
+                record_binding_conflict("anonymous_key_conflict");
                 return Err(ClientProofError::ProofRequired(
                     "public key is already bound to a different install_id".into(),
                 )
@@ -306,6 +304,7 @@ impl ClientAccessService {
             .map_err(|e| ClientAccessError::Internal(format!("load installation failed: {e}")))?;
         if let Some(existing) = existing {
             if existing.key_id != key_id {
+                record_binding_conflict("anonymous_install_conflict");
                 return Err(ClientProofError::ProofRequired(
                     "install_id is already bound to another public key".into(),
                 )
@@ -326,11 +325,15 @@ impl ClientAccessService {
         let install_id = headers.install_id.as_deref().map(str::trim).unwrap_or_default();
         let key_id = headers.key_id.as_deref().map(str::trim).unwrap_or_default();
         if binding.install_id != install_id || binding.key_id != key_id {
+            record_binding_conflict("token_binding_mismatch");
             return Err(ClientProofError::BindingMismatch.into());
         }
-        let installation =
-            self.get_installation_by_key_id(&binding.key_id).await?.ok_or(ClientProofError::BindingMismatch)?;
+        let Some(installation) = self.get_installation_by_key_id(&binding.key_id).await? else {
+            record_binding_conflict("missing_installation");
+            return Err(ClientProofError::BindingMismatch.into());
+        };
         if installation.install_id != binding.install_id {
+            record_binding_conflict("installation_mismatch");
             return Err(ClientProofError::BindingMismatch.into());
         }
         if !installation.is_active() {
@@ -351,6 +354,7 @@ impl ClientAccessService {
                 }
             }
         }
+        record_binding_conflict("missing_binding");
         Ok(ClientProofError::BindingMismatch.into())
     }
 
@@ -447,6 +451,7 @@ impl ClientAccessService {
             .await
             .map_err(|e| ClientAccessError::Internal(format!("upsert client installation failed: {e}")))?;
         if !upserted {
+            record_binding_conflict("upsert_conflict");
             return Err(ClientProofError::BindingMismatch.into());
         }
         let cached_installation = CachedInstallation {
@@ -512,6 +517,7 @@ impl ClientAccessService {
             .await
             .map_err(|e| ClientAccessError::Internal(format!("load installation failed: {e}")))?;
         let Some(existing) = existing else {
+            record_binding_conflict("missing_installation");
             return Err(ClientProofError::BindingMismatch.into());
         };
         if existing.install_id != proof.install_id || existing.status != "active" {

@@ -111,8 +111,9 @@ pub async fn client_access_middleware(
     let path_with_query =
         request.uri().path_and_query().map_or_else(|| path.clone(), |value| value.as_str().to_string());
 
-    let allowed_origins = &state.services.core.config.client_access.allowed_client_origins;
-    if !origin_allowed(allowed_origins, request.headers()) {
+    let client_access_config = &state.services.core.config.client_access;
+    let allowed_origins = &client_access_config.allowed_client_origins;
+    if !origin_allowed(allowed_origins, request.headers(), client_access_config.require_origin) {
         record_rejection(mode, "origin_not_allowed");
         let error = ClientAccessError::Proof(ClientProofError::Forbidden(
             "origin is not in client_access.allowed_client_origins".to_string(),

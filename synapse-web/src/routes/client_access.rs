@@ -42,6 +42,41 @@ fn platform_and_version(headers: &HeaderMap) -> (String, String) {
     (header_or_unknown(headers, "x-tjg-platform"), header_or_unknown(headers, "x-tjg-app-version"))
 }
 
+/// 归一化 `X-Tjg-Key-Backing` 上报值，未知值按 `unknown` 处理。
+fn normalized_key_backing(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "hardware" | "os_keystore" | "secure_enclave" | "android_keystore" | "keychain" | "strongbox" => "hardware",
+        "software" | "memory" | "file" => "software",
+        _ => "unknown",
+    }
+}
+
+/// 记录设备密钥 backing 上报指标与结构化审计日志；软件密钥降级显式告警。
+fn audit_key_backing(headers: &HeaderMap, proof: &ClientProofContext, user_id: &str, event: &str) {
+    let backing = normalized_key_backing(&header_or_unknown(headers, "x-tjg-key-backing"));
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_client_access_key_backing(backing);
+    }
+    let request_id = audit_request_id(headers);
+    let platform = header_or_unknown(headers, "x-tjg-platform");
+    let details = serde_json::json!({
+        "key_backing": backing,
+        "platform": platform,
+        "key_id": proof.key_id,
+    })
+    .to_string();
+    log_security_audit(event, &request_id, user_id, &proof.install_id, &signing_kid_for_audit(), &details);
+    if backing == "software" {
+        tracing::warn!(
+            target: "security_audit",
+            user_id = %user_id,
+            install_id = %proof.install_id,
+            key_id = %proof.key_id,
+            "Client device key reported software backing instead of hardware/OS keystore"
+        );
+    }
+}
+
 /// 请求关联 ID（优先 `Idempotency-Key` / `X-Request-Id`，缺失时生成）。
 pub(crate) fn audit_request_id(headers: &HeaderMap) -> String {
     crate::utils::auth::resolve_request_id(headers)
@@ -115,6 +150,7 @@ pub(crate) async fn bind_new_session_tokens(
         return Ok(());
     };
     let service = service(state);
+    audit_key_backing(headers, proof, user_id, "client_key_backing");
     let (platform, app_version) = platform_and_version(headers);
     let metadata = ClientBindingMetadata { platform: &platform, app_version: &app_version };
     if let Err(error) = service.bind_issued_tokens(proof, user_id, device_id, metadata, tokens).await {
@@ -144,6 +180,7 @@ pub(crate) async fn rebind_refreshed_tokens(
         return Ok(());
     };
     let service = service(state);
+    audit_key_backing(headers, proof, user_id, "client_key_backing_refresh");
     let (platform, app_version) = platform_and_version(headers);
     if let Err(error) = service.bind_refreshed_tokens(proof, user_id, device_id, &platform, &app_version, tokens).await
     {

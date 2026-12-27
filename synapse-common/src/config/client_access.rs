@@ -4,9 +4,35 @@
 //! `audit` 仅观测不拦截；`app_only` 强制官方桌面端/移动端 Proof。
 //! 该配置段是访问策略的唯一入口，非法组合在启动期校验失败。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::auth_secrets::SecretRef;
+
+/// 应用证明按平台/客户端类型的执行策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AttestationPlatformMode {
+    /// 豁免：即使客户端提供凭证也不调用验证服务。
+    Exempt,
+    /// 可选：提供凭证时校验，未提供时放行。
+    #[default]
+    Optional,
+    /// 强制：必须提供并通过应用证明校验。
+    Required,
+}
+
+/// 将 `X-Tjg-Platform`（android/ios/windows/macos/linux/desktop 等）归一化为策略分组。
+pub fn attestation_platform_group(platform: Option<&str>) -> &'static str {
+    match platform.map(|value| value.trim().to_ascii_lowercase()) {
+        Some(value) if value == "android" => "android",
+        Some(value) if matches!(value.as_str(), "ios" | "iphone" | "ipad") => "ios",
+        Some(value) if value == "unknown" => "unknown",
+        Some(value) if !value.is_empty() => "desktop",
+        _ => "unknown",
+    }
+}
 
 /// 客户端接入模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -65,8 +91,18 @@ pub struct ClientAccessConfig {
     pub proof_nonce_ttl_seconds: u64,
     /// 是否要求应用证明（客户端在 `X-Tjg-Attestation` 提供 Play Integrity / App Attest 凭证，
     /// 由 `attestation_verification_url` 指定的验证服务校验）。
+    ///
+    /// 兼容开关：未配置 `attestation_platform_policy` 时对 android/ios/unknown 生效，
+    /// desktop 始终不会被全局强制（避免锁死不支持采集凭证的桌面端）。
     pub require_attestation: bool,
-    /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id, nonce, timestamp_ms, method, path}`，返回 `{"valid": true}` 视为通过。
+    /// 按平台分组的应用证明策略：key 支持 `android`/`ios`/`desktop`/`unknown`；
+    /// 未显式配置时，desktop 默认 `optional`，其余按 `require_attestation` 决定。
+    pub attestation_platform_policy: BTreeMap<String, AttestationPlatformMode>,
+    /// 验证服务返回的包名/Bundle ID 必须与之匹配（可选）。
+    pub attestation_expected_package_name: Option<String>,
+    /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id, nonce, challenge, platform,
+    /// expected_package_name, timestamp_ms, method, path}`，返回 `{"valid": true}` 或
+    /// `{"integrity_ok": true}` 视为通过；临时不可用返回 503 `M_CLIENT_ATTESTATION_UNAVAILABLE`。
     pub attestation_verification_url: Option<String>,
     /// 应用证明验证请求超时（秒），默认 5。
     pub attestation_timeout_seconds: u64,
@@ -76,6 +112,9 @@ pub struct ClientAccessConfig {
     pub attestation_cache_ttl_seconds: u64,
     /// 是否要求客户端证书（mTLS）：由可信网关终止 mTLS 并透传已验证客户端证书头。
     pub require_mtls: bool,
+    /// 是否要求每个受保护请求都携带 `Origin`；默认 `false` 以兼容不发送 Origin
+    /// 的原生客户端。Origin 仅作为浏览器来源辅助约束，不能替代 Proof。
+    pub require_origin: bool,
     /// 可信网关透传的客户端证书头（支持 PEM / percent-encoded PEM / XFCC `Cert="..."`）。
     pub mtls_client_cert_header: String,
     /// 允许注入 `mtls_client_cert_header` 的网关 IP/CIDR 列表；`require_mtls=true` 时必须非空。
@@ -109,11 +148,14 @@ impl Default for ClientAccessConfig {
             proof_max_clock_skew_seconds: 60,
             proof_nonce_ttl_seconds: 120,
             require_attestation: false,
+            attestation_platform_policy: BTreeMap::new(),
+            attestation_expected_package_name: None,
             attestation_verification_url: None,
             attestation_timeout_seconds: 5,
             attestation_verifier_auth_token: None,
             attestation_cache_ttl_seconds: 60,
             require_mtls: false,
+            require_origin: false,
             mtls_client_cert_header: "x-forwarded-client-cert".to_string(),
             mtls_trusted_proxies: Vec::new(),
             mtls_allowed_cert_sha256: Vec::new(),
@@ -248,6 +290,38 @@ impl ClientAccessConfig {
                 );
             }
         }
+        for (platform, mode) in &self.attestation_platform_policy {
+            if !matches!(platform.as_str(), "android" | "ios" | "desktop" | "unknown") {
+                return Err(format!(
+                    "client_access.attestation_platform_policy contains unsupported platform '{platform}' \
+                     (expected android, ios, desktop or unknown)"
+                ));
+            }
+            if platform == "desktop" && *mode == AttestationPlatformMode::Required {
+                return Err(
+                    "client_access.attestation_platform_policy.desktop must not be required (desktop attestation \
+                     collection is unavailable; use optional or exempt)"
+                        .to_string(),
+                );
+            }
+        }
+        if self.require_attestation && !self.attestation_platform_policy.is_empty() {
+            let any_required = ["android", "ios", "unknown"]
+                .iter()
+                .any(|platform| self.attestation_mode_for(Some(platform)) == AttestationPlatformMode::Required);
+            if !any_required {
+                return Err(
+                    "client_access.require_attestation has no applicable platform to enforce; set android/ios/unknown \
+                     to required or disable require_attestation"
+                        .to_string(),
+                );
+            }
+        }
+        if let Some(package_name) = &self.attestation_expected_package_name {
+            if package_name.trim().is_empty() {
+                return Err("client_access.attestation_expected_package_name must not be empty".to_string());
+            }
+        }
         match self.attestation_verification_url.as_deref().map(str::trim) {
             Some(url) if !url.is_empty() => {
                 let parsed = url::Url::parse(url)
@@ -271,11 +345,9 @@ impl ClientAccessConfig {
                 }
             }
             _ => {
-                if self.require_attestation {
-                    return Err(
-                        "client_access.require_attestation requires client_access.attestation_verification_url"
-                            .to_string(),
-                    );
+                if self.any_attestation_required() {
+                    return Err("client_access attestation policy requires client_access.attestation_verification_url"
+                        .to_string());
                 }
             }
         }
@@ -290,6 +362,30 @@ impl ClientAccessConfig {
     /// 当前模式是否强制拒绝未通过校验的请求。
     pub fn enforce(&self) -> bool {
         self.mode == ClientAccessMode::AppOnly
+    }
+
+    /// 按请求平台返回有效应用证明策略。
+    pub fn attestation_mode_for(&self, platform: Option<&str>) -> AttestationPlatformMode {
+        let group = attestation_platform_group(platform);
+        if let Some(mode) = self.attestation_platform_policy.get(group) {
+            return *mode;
+        }
+        if group == "desktop" {
+            return AttestationPlatformMode::Optional;
+        }
+        if self.require_attestation {
+            AttestationPlatformMode::Required
+        } else {
+            AttestationPlatformMode::Exempt
+        }
+    }
+
+    /// 是否存在需要外部验证服务的应用证明策略（用于启动期要求 verifier URL）。
+    pub fn any_attestation_required(&self) -> bool {
+        self.require_attestation
+            || ["android", "ios", "unknown"]
+                .iter()
+                .any(|platform| self.attestation_mode_for(Some(platform)) == AttestationPlatformMode::Required)
     }
 }
 
@@ -381,6 +477,39 @@ mod tests {
         config.attestation_verifier_auth_token = Some(SecretRef::from("env:ATTESTATION_VERIFIER_TOKEN"));
         config.attestation_verification_url = Some("ftp://attestation.internal".to_string());
         assert!(config.validate().expect_err("bad scheme").contains("http:// or https://"));
+    }
+
+    #[test]
+    fn platform_attestation_policy_keeps_desktop_usable_and_rejects_empty_global_policy() {
+        let mut config = ClientAccessConfig {
+            require_attestation: true,
+            attestation_verification_url: Some("https://attestation.internal/verify".to_string()),
+            ..ClientAccessConfig::default()
+        };
+        // Legacy global switch: mobile/unknown enforced, desktop remains optional.
+        assert_eq!(config.attestation_mode_for(Some("android")), AttestationPlatformMode::Required);
+        assert_eq!(config.attestation_mode_for(Some("ios")), AttestationPlatformMode::Required);
+        assert_eq!(config.attestation_mode_for(Some("windows")), AttestationPlatformMode::Optional);
+        config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Exempt);
+        config.attestation_platform_policy.insert("android".to_string(), AttestationPlatformMode::Required);
+        config.validate().expect("valid per-platform policy");
+
+        config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Required);
+        assert!(config.validate().expect_err("desktop required must fail").contains("desktop"));
+        config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Exempt);
+        config.attestation_platform_policy.insert("android".to_string(), AttestationPlatformMode::Optional);
+        config.attestation_platform_policy.insert("ios".to_string(), AttestationPlatformMode::Optional);
+        config.attestation_platform_policy.insert("unknown".to_string(), AttestationPlatformMode::Optional);
+        assert!(config
+            .validate()
+            .expect_err("global require without applicable platform")
+            .contains("applicable platform"));
+        config.attestation_platform_policy.insert("android".to_string(), AttestationPlatformMode::Required);
+        config.attestation_platform_policy.insert("bogus".to_string(), AttestationPlatformMode::Required);
+        assert!(config.validate().expect_err("unsupported platform").contains("unsupported platform"));
+        config.attestation_platform_policy.remove("bogus");
+        config.attestation_expected_package_name = Some("com.example.tjg".to_string());
+        config.validate().expect("expected package name accepted");
     }
 
     #[test]
