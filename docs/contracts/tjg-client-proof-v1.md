@@ -146,7 +146,7 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 ## 7. 应用证明与 mTLS（可选增强）
 
 - `require_attestation=true`：客户端必须在 `X-Tjg-Attestation` 提供凭证，并按 §2.2 将凭证摘要纳入签名原文；服务端在 Proof 验签与 nonce 防重放通过后 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "...", "nonce": "...", "timestamp_ms": ..., "method": "...", "path": "..."}`（身份与请求上下文取自已验签 Proof），2xx 且响应 JSON `{"valid": true}` 视为通过；可选返回 `expires_at_ms`（服务端时间校验）与 `expires_in_seconds`（限制缓存 TTL）。验证服务调用可配置 `attestation_verifier_auth_token`（`env:`/`file:`/`kms:`/`hsm:` SecretRef，以 `Authorization: Bearer` 发送），成功结果按 `sha256(install_id\nkey_id\nattestation)` 缓存 `attestation_cache_ttl_seconds`（默认 60 秒，0 禁用）。验证服务不可用或响应非法时请求被拒绝（fail-closed），响应体上限 64 KiB。
-- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。非可信 peer 注入的头一律忽略。
+- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。多级代理通过 `mtls_trusted_proxy_hops`（含直连 peer 的总层数）与 `mtls_proxy_chain_header`（默认 `x-forwarded-for`）校验：链头条目数必须精确等于 hops，首条为未命中可信代理网段的客户端地址，其余每一级中间代理都必须命中 `mtls_trusted_proxies`；可选的 `mtls_allowed_forwarder_identities` 要求 XFCC `By` 命中指定网关身份。非可信 peer 注入的头或链不完整的请求一律拒绝。
 
 ## 8. 固定测试向量
 

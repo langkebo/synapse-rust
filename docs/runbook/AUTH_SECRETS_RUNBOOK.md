@@ -185,8 +185,20 @@ bash scripts/ops/auth_secret_rotation_drill.sh
 
 ## 8. 客户端接入相关运维开关
 
-- `client_access.require_mtls=true`：必须同时配置 `mtls_trusted_proxies`（可信网关 IP/CIDR），由网关终止 mTLS 并透传 `mtls_client_cert_header`（默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM、XFCC `Cert="..."`）；可配置 `mtls_allowed_cert_sha256` 指纹白名单。服务端会校验 peer IP 属于可信代理，非可信来源伪造的证书头会被忽略并拒绝。Nginx 示例：`proxy_set_header X-Forwarded-Client-Cert $ssl_client_escaped_cert;` 并配置 `ssl_client_certificate` / `ssl_verify_client on`。
+- `client_access.require_mtls=true`：必须同时配置 `mtls_trusted_proxies`（可信网关 IP/CIDR），由网关终止 mTLS 并透传 `mtls_client_cert_header`（默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM、XFCC `Cert="..."`）；可配置 `mtls_allowed_cert_sha256` 指纹白名单。服务端会校验 peer IP 属于可信代理，非可信来源伪造的证书头会被忽略并拒绝。
+  - **多级可信代理链**：`mtls_trusted_proxy_hops`（默认 1，含直连 peer 的总层数）与 `mtls_proxy_chain_header`（默认 `x-forwarded-for`）。携带链头时其条目数必须**精确等于 hops**：第 1 条为客户端地址（不得命中可信代理网段），其余 `hops-1` 条为从客户端到直连 peer 之间的每一级中间代理，且必须全部命中 `mtls_trusted_proxies`；客户端伪造额外 XFF 条目会因长度不匹配被拒绝。`hops > 1` 时链头必须存在。
+  - **转发者身份（可选）**：`mtls_allowed_forwarder_identities` 非空时，要求 XFCC `By="..."` 命中白名单，用于确认客户端证书由指定网关校验（Envoy/支持 XFCC 的代理可透传 `By`）。
+  - **单级网关 Nginx 示例**：`ssl_client_certificate ...; ssl_verify_client on; proxy_set_header X-Forwarded-Client-Cert $ssl_client_escaped_cert; proxy_set_header X-Forwarded-For $remote_addr;`（`mtls_trusted_proxy_hops: 1`）。
+  - **两级代理示例**（边缘 `edge` 终止 mTLS 并清洗 XFF，内层 `inner` 追加转发链；两级 IP 均列入 `mtls_trusted_proxies`，`mtls_trusted_proxy_hops: 2`）：
+    ```nginx
+    # edge：覆盖客户端可能自带的 XFF，避免伪造额外条目
+    proxy_set_header X-Forwarded-Client-Cert "By=\"edge-gateway\";Cert=\"$ssl_client_escaped_cert\"";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    # inner：透传证书头并追加 edge 地址；直连 synapse 的 peer 为 inner（不在 XFF 中）
+    proxy_set_header X-Forwarded-Client-Cert $http_x_forwarded_client_cert;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    ```
 - `client_access.require_attestation=true`：必须同时配置 `attestation_verification_url`（校验 URL 合法性，非 loopback 必须 `https://`，禁止内嵌凭据）；客户端在 `X-Tjg-Attestation` 提供凭证并把凭证 SHA-256 摘要纳入 Proof 签名原文第 9 行；服务端在 Proof 验签与 nonce 防重放通过后 POST `{attestation, install_id, key_id, nonce, timestamp_ms, method, path}`（使用已验签身份与请求上下文），可通过 `attestation_verifier_auth_token`（SecretRef，Bearer）认证，成功结果按 `attestation_cache_ttl_seconds` 缓存。仅 2xx 且响应 JSON `{"valid": true}`（可选 `expires_at_ms`/`expires_in_seconds`）视为通过，响应体上限 64 KiB，验证服务不可用时 fail-closed。注意：当前 Tjg 客户端尚未内置 Play Integrity / App Attest / DeviceCheck 凭证采集，开启前需先完成客户端接入，否则真实客户端请求会被拒绝。
-- `client_access.require_mtls=true`：必须配置 `mtls_trusted_proxies`，且 `mtls_allowed_cert_sha256` 非空或显式设置 `mtls_trust_gateway_chain_validation: true`；后者表示由可信网关负责证书链、有效期与 CRL/OCSP 校验，服务端只信任网关透传结果。多级代理部署需确保直连 peer 与所有透传证书头的代理均在可信列表中。
+- `client_access.require_mtls=true`：必须配置 `mtls_trusted_proxies`，且 `mtls_allowed_cert_sha256` 非空或显式设置 `mtls_trust_gateway_chain_validation: true`；后者表示由可信网关负责证书链、有效期与 CRL/OCSP 校验，服务端只信任网关透传结果。多级代理部署必须同时设置 `mtls_trusted_proxy_hops` 使链头条目精确匹配，否则请求会被拒绝。
 - 过期绑定清理：`binding_cleanup_interval_seconds`（60–86400，默认 3600）与 `binding_cleanup_legacy_grace_seconds`（0–2592000，默认 604800）；监控 `client_access_binding_cleanup_deleted_total`/`client_access_binding_cleanup_failures_total` 及告警 `ClientAccessBindingCleanupFailures`，密钥轮换监控 `client_access_key_rotations_total{kind}` 与 `ClientAccessKeyRotationEmergency`。应急/正常轮换启动对账在重启后生效，当前不提供在线热重载。
 - 启用上述开关后同步观察 `docs/monitoring/client-access.md` 中的 `mtls_required` 等拒绝原因与 `ClientAccessCriticalRejections` 告警。

@@ -640,6 +640,9 @@ client_access:
   # mtls_trusted_proxies: ["10.0.0.0/8", "172.16.0.0/12"]
   # mtls_allowed_cert_sha256: []   # 可选：客户端证书 DER 的 SHA-256 小写十六进制白名单
   # mtls_trust_gateway_chain_validation: false  # 白名单为空时必须显式 true，确认信任网关链/吊销校验
+  # mtls_trusted_proxy_hops: 1     # 可信代理链总层数（含直连 peer）；多级代理必须设为实际层数并配置下一行链头
+  # mtls_proxy_chain_header: "x-forwarded-for"  # 链头必须精确包含 hops 条（客户端 + 各中间代理，不含直连 peer）
+  # mtls_allowed_forwarder_identities: []       # 可选：XFCC By 转发者身份白名单（如 "edge-gateway"）
   binding_cleanup_interval_seconds: 3600
   binding_cleanup_legacy_grace_seconds: 604800
 

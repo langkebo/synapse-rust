@@ -223,3 +223,52 @@ fn mtls_fingerprint_allowlist_matches_certificate_der_sha256() {
     config.mtls_allowed_cert_sha256 = vec!["0".repeat(64)];
     assert!(!super::mtls::mtls_verified(&config, &headers, peer));
 }
+
+#[test]
+fn mtls_proxy_chain_requires_every_intermediate_proxy_trusted() {
+    let encoded_pem = "-----BEGIN%20CERTIFICATE-----%0AZmFrZS1kZXItY2VydA%3D%3D%0A-----END%20CERTIFICATE-----";
+    let peer = Some("10.9.9.9:8443".parse().expect("peer addr"));
+    let build = |xff: Option<&str>| {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-client-cert", HeaderValue::from_static(encoded_pem));
+        if let Some(xff) = xff {
+            headers.insert("x-forwarded-for", HeaderValue::from_str(xff).expect("xff header"));
+        }
+        headers
+    };
+
+    let single = mtls_config();
+    assert!(super::mtls::mtls_verified(&single, &build(None), peer));
+    assert!(super::mtls::mtls_verified(&single, &build(Some("203.0.113.7")), peer));
+    assert!(!super::mtls::mtls_verified(&single, &build(Some("203.0.113.7, 10.1.0.5")), peer));
+
+    let mut multi = mtls_config();
+    multi.mtls_trusted_proxy_hops = 2;
+    assert!(!super::mtls::mtls_verified(&multi, &build(None), peer), "multi-hop requires chain header");
+    assert!(super::mtls::mtls_verified(&multi, &build(Some("203.0.113.7, 10.1.0.5")), peer));
+    assert!(!super::mtls::mtls_verified(&multi, &build(Some("203.0.113.7, 192.168.1.5")), peer));
+    assert!(!super::mtls::mtls_verified(&multi, &build(Some("203.0.113.7")), peer));
+    assert!(!super::mtls::mtls_verified(&multi, &build(Some("198.51.100.9, 203.0.113.7, 10.1.0.5")), peer));
+    assert!(!super::mtls::mtls_verified(&multi, &build(Some("10.2.0.5, 10.1.0.5")), peer));
+    assert!(!super::mtls::mtls_verified(&multi, &build(Some("unknown, 10.1.0.5")), peer));
+}
+
+#[test]
+fn mtls_allowed_forwarder_identity_checks_xfcc_by() {
+    let encoded_pem = "-----BEGIN%20CERTIFICATE-----%0AZmFrZS1kZXItY2VydA%3D%3D%0A-----END%20CERTIFICATE-----";
+    let peer = Some("10.1.2.3:4433".parse().expect("peer addr"));
+    let mut config = mtls_config();
+    config.mtls_allowed_forwarder_identities = vec!["spiffe://cluster.local/ns/edge/sa/nginx".to_string()];
+    let build = |by: Option<&str>| {
+        let mut headers = HeaderMap::new();
+        let value = match by {
+            Some(by) => format!("By=\"{by}\";Cert=\"{encoded_pem}\""),
+            None => format!("Cert=\"{encoded_pem}\""),
+        };
+        headers.insert("x-forwarded-client-cert", HeaderValue::from_str(&value).expect("xfcc header"));
+        headers
+    };
+    assert!(super::mtls::mtls_verified(&config, &build(Some("spiffe://cluster.local/ns/edge/sa/nginx")), peer));
+    assert!(!super::mtls::mtls_verified(&config, &build(Some("spiffe://evil/proxy")), peer));
+    assert!(!super::mtls::mtls_verified(&config, &build(None), peer));
+}

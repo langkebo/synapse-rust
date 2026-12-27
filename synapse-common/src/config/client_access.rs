@@ -56,6 +56,12 @@ pub struct ClientAccessConfig {
     pub mtls_allowed_cert_sha256: Vec<String>,
     /// 白名单为空时，必须显式设为 `true` 才允许仅依赖网关的证书链校验结果。
     pub mtls_trust_gateway_chain_validation: bool,
+    /// 可信代理链总层数（包含直连 peer），默认 1；多级代理时设为实际可信网关层数。
+    pub mtls_trusted_proxy_hops: u8,
+    /// 代理链地址头（默认 `x-forwarded-for`），用于校验中间代理均命中可信列表。
+    pub mtls_proxy_chain_header: String,
+    /// 可选 XFCC `By` 转发者身份白名单；非空时要求 `By` 命中，用于确认证书由指定网关校验。
+    pub mtls_allowed_forwarder_identities: Vec<String>,
     /// 过期 Token 绑定后台清理间隔（秒），默认 3600。
     pub binding_cleanup_interval_seconds: u64,
     /// 无关联 Token 行的 legacy 绑定记录宽限时长（秒），默认 604800（7 天）。
@@ -84,6 +90,9 @@ impl Default for ClientAccessConfig {
             mtls_trusted_proxies: Vec::new(),
             mtls_allowed_cert_sha256: Vec::new(),
             mtls_trust_gateway_chain_validation: false,
+            mtls_trusted_proxy_hops: 1,
+            mtls_proxy_chain_header: "x-forwarded-for".to_string(),
+            mtls_allowed_forwarder_identities: Vec::new(),
             binding_cleanup_interval_seconds: 3600,
             binding_cleanup_legacy_grace_seconds: 604800,
         }
@@ -146,6 +155,26 @@ impl ClientAccessConfig {
         }
         if !header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err(format!("client_access.mtls_client_cert_header is not a valid header name: {header}"));
+        }
+        let chain_header = self.mtls_proxy_chain_header.trim();
+        if chain_header.is_empty() {
+            return Err("client_access.mtls_proxy_chain_header must not be empty".to_string());
+        }
+        if !chain_header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(format!("client_access.mtls_proxy_chain_header is not a valid header name: {chain_header}"));
+        }
+        if chain_header.eq_ignore_ascii_case(header) {
+            return Err("client_access.mtls_proxy_chain_header must differ from mtls_client_cert_header".to_string());
+        }
+        if !(1..=8).contains(&self.mtls_trusted_proxy_hops) {
+            return Err("client_access.mtls_trusted_proxy_hops must be between 1 and 8".to_string());
+        }
+        for identity in &self.mtls_allowed_forwarder_identities {
+            if identity.trim().is_empty() {
+                return Err(
+                    "client_access.mtls_allowed_forwarder_identities must not contain empty entries".to_string()
+                );
+            }
         }
         for proxy in &self.mtls_trusted_proxies {
             if !valid_ip_or_cidr(proxy) {
@@ -284,6 +313,15 @@ mod tests {
         mtls.validate().expect("explicit gateway chain trust accepted");
         mtls.mtls_trusted_proxies = vec!["not-an-ip".to_string()];
         assert!(mtls.validate().expect_err("bad proxy").contains("IP or CIDR"));
+        mtls.mtls_trusted_proxies = vec!["127.0.0.1".to_string()];
+        mtls.mtls_trusted_proxy_hops = 0;
+        assert!(mtls.validate().expect_err("bad hops").contains("between 1 and 8"));
+        mtls.mtls_trusted_proxy_hops = 2;
+        mtls.mtls_proxy_chain_header = "x-forwarded-client-cert".to_string();
+        assert!(mtls.validate().expect_err("same header").contains("must differ"));
+        mtls.mtls_proxy_chain_header = "x-forwarded-for".to_string();
+        mtls.mtls_allowed_forwarder_identities = vec![" ".to_string()];
+        assert!(mtls.validate().expect_err("empty forwarder").contains("must not contain empty entries"));
     }
 
     #[test]

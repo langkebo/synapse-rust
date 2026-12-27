@@ -514,3 +514,85 @@ async fn app_only_attestation_verifier_auth_failure_is_fail_closed() {
     assert!(seen.lock().expect("verifier state").is_empty(), "unauthorized verifier must not record payload");
     server.abort();
 }
+
+#[tokio::test]
+async fn multi_level_mtls_proxy_chain_and_forwarder_identity_are_enforced() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_mtls = true;
+        config.client_access.mtls_trusted_proxies = vec!["127.0.0.1".to_string(), "10.0.0.0/8".to_string()];
+        config.client_access.mtls_trust_gateway_chain_validation = true;
+        config.client_access.mtls_trusted_proxy_hops = 2;
+        config.client_access.mtls_allowed_forwarder_identities = vec!["edge-gateway".to_string()];
+    })
+    .await;
+    let install = TestInstall::new("mtls-chain");
+    let pem = "-----BEGIN CERTIFICATE-----\nZmFrZS1kZXItY2VydA==\n-----END CERTIFICATE-----";
+    let encoded = percent_encode(pem);
+    let good_cert = format!("By=\"edge-gateway\";Cert=\"{encoded}\"");
+    let wrong_forwarder = format!("By=\"other-gateway\";Cert=\"{encoded}\"");
+    let good_chain = "203.0.113.7, 10.1.0.5";
+    let untrusted_chain = "203.0.113.7, 192.168.1.5";
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", good_cert.as_str()), ("x-forwarded-for", good_chain)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", good_cert.as_str()), ("x-forwarded-for", untrusted_chain)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", good_cert.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", wrong_forwarder.as_str()), ("x-forwarded-for", good_chain)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+}
