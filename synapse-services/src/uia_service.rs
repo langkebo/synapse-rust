@@ -5,6 +5,7 @@ use synapse_cache::CacheManager;
 use synapse_common::current_timestamp_millis;
 use synapse_common::ApiError;
 
+use crate::auth_capabilities;
 use crate::error::ServiceError;
 
 /// The `UiaSession` struct.
@@ -103,7 +104,7 @@ impl UiaService {
     ///   without a password. Password changes opt into the email stage
     ///   explicitly — see [`Self::get_password_change_flows`].
     pub fn get_default_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// Flows for password changes.
@@ -114,20 +115,17 @@ impl UiaService {
     /// (`claim_used_token`) before touching the password, so the stage proves
     /// control of the address instead of being a token-shaped bypass.
     pub fn get_password_change_flows() -> Vec<UiaFlow> {
-        vec![
-            UiaFlow { stages: vec!["m.login.password".to_string()] },
-            UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
-        ]
+        auth_capabilities::password_change_uia_flows()
     }
 
     /// Password-only flows for device deletion.
     pub fn get_delete_device_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// Password-only flows for account deactivation.
     pub fn get_deactivate_account_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// UIA flows accepted by `POST /_matrix/client/v1/login/get_token`.
@@ -135,7 +133,7 @@ impl UiaService {
     /// A login token must not be usable to mint another login token, so the
     /// `m.login.token` stage is deliberately excluded here.
     pub fn get_login_token_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// UIA flows accepted by the 3PID endpoints (`POST /account/3pid`,
@@ -144,12 +142,12 @@ impl UiaService {
     /// The `sid` proves control of the address, not of the account: without
     /// UIA a stolen access token alone would be enough to attach a new 3PID.
     pub fn get_add_threepid_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// Password-only flows for cross-signing key replacement.
     pub fn get_cross_signing_flows() -> Vec<UiaFlow> {
-        vec![UiaFlow { stages: vec!["m.login.password".to_string()] }]
+        auth_capabilities::password_only_uia_flows()
     }
 
     /// See [`create_session`].
@@ -320,10 +318,9 @@ impl UiaService {
         user_id: &str,
         credential_auth: &Arc<dyn crate::auth::CredentialAuth>,
     ) -> Result<(), ApiError> {
-        let password = auth
-            .get("password")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ApiError::bad_request("Password required for m.login.password".to_string()))?;
+        let password = auth.get("password").and_then(|v| v.as_str()).ok_or_else(|| {
+            ApiError::bad_request(format!("Password required for {}", auth_capabilities::AUTH_TYPE_PASSWORD))
+        })?;
 
         let identifier_user = auth
             .get("identifier")
@@ -452,7 +449,7 @@ impl UiaService {
         // Verify the specific auth type
         let auth_type = auth_val.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match auth_type {
-            "m.login.password" => {
+            auth_capabilities::AUTH_TYPE_PASSWORD => {
                 if let Err(e) = self.verify_password_stage(auth_val, user_id, credential_auth).await {
                     let session = self.create_session(user_id, flows).await;
                     return Err(self.build_uia_response(&session, "M_FORBIDDEN", &e.to_string()));

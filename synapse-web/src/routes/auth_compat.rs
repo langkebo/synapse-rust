@@ -21,6 +21,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
+use synapse_services::auth_capabilities;
 use synapse_services::captcha_service::VerifyCaptchaRequest;
 use synapse_services::client_access::ClientProofContext;
 
@@ -212,35 +213,13 @@ pub(crate) async fn register(
     Ok(Json(response).into_response())
 }
 
-/// UIA flows advertised by `POST /register`.
-///
-/// Single source of truth for both the 401 challenge body and the stage
-/// allow-list, so the two can never drift apart.
-///
-/// WEB-05：`m.login.password` 已移除 —— 注册没有可校验的账号密码，广播一个
-/// 「密码阶段」只会让客户端以为需要密码，而服务端实际什么都不校验。
-/// 上游 `enable_registration_without_verification`（默认 false）为 true 且未启用 captcha
-/// 时才公布 `m.login.dummy`；`enable_registration_captcha` 开启时走 captcha 阶段；
-/// `registration_requires_token`（默认 false）显式为 true 时才公布 `m.login.registration_token`
-/// （审计 #8：此前无条件公布，与上游语义不一致）。
-fn registration_uia_flows(config: &synapse_common::config::Config) -> Vec<synapse_services::uia_service::UiaFlow> {
-    let stage = |name: &str| synapse_services::uia_service::UiaFlow { stages: vec![name.to_string()] };
-    let mut flows = Vec::with_capacity(2);
-    if config.server.enable_registration_captcha {
-        flows.push(stage("m.login.registration_captcha"));
-    } else if config.server.enable_registration_without_verification {
-        flows.push(stage("m.login.dummy"));
-    }
-    if config.server.registration_requires_token {
-        flows.push(stage("m.login.registration_token"));
-    }
-    flows
-}
-
 /// 401 UIA challenge for `POST /register`.
+///
+/// WEB-05：flows 与 `POST /register` 的阶段门禁同源
+/// （[`auth_capabilities::registration_uia_flows`]），两者不会漂移。
 fn registration_uia_challenge(config: &synapse_common::config::Config, errcode: &str, error: &str) -> Response {
     let flows: Vec<Value> =
-        registration_uia_flows(config).iter().map(|flow| json!({ "stages": flow.stages })).collect();
+        auth_capabilities::registration_uia_flows(config).iter().map(|flow| json!({ "stages": flow.stages })).collect();
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({
@@ -276,17 +255,19 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
     };
 
     let captcha_required = ctx.config.server.enable_registration_captcha;
-    let without_verification = ctx.config.server.enable_registration_without_verification;
+    // CS-12：阶段门禁与 `GET /register/flows` 广播同源（单一真源模块）。
+    if !auth_capabilities::registration_stage_enabled(&ctx.config, auth_type) {
+        return Err(challenge(&format!("Unrecognised auth type: {auth_type}")));
+    }
     match auth_type {
-        // 上游语义：显式开启 enable_registration_without_verification 且无 captcha 才允许 dummy。
-        "m.login.dummy" if !captcha_required && without_verification => Ok(RegistrationProof::default()),
-        "m.login.registration_captcha" if captcha_required => {
+        auth_capabilities::AUTH_TYPE_DUMMY => Ok(RegistrationProof::default()),
+        auth_capabilities::AUTH_TYPE_REGISTRATION_CAPTCHA => {
             let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
             let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
             verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
             Ok(RegistrationProof { token: None, captcha_id: Some(captcha_id) })
         }
-        "m.login.registration_token" if ctx.config.server.registration_requires_token => {
+        auth_capabilities::AUTH_TYPE_REGISTRATION_TOKEN => {
             let token = require_auth_str(auth, "token")
                 .ok_or_else(|| error_response(ApiError::bad_request("Registration token required".to_string())))?;
             validate_registration_token(ctx, &token).await.map_err(error_response)?;

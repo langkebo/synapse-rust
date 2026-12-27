@@ -209,6 +209,33 @@ fn test_msc3245_versions_key_follows_voice_route_not_room_summary() {
     );
 }
 
+/// CS-12：`GET /capabilities` 的认证能力位由单一真源声明表推导 ——
+/// 每条声明的探针路由存在时该能力位必须为 true，路由缺席时必须为 false。
+#[test]
+fn test_auth_capabilities_follow_single_source_declarations() {
+    for declaration in crate::auth_capabilities::AUTH_CAPABILITY_DECLARATIONS {
+        let enabled = governance_with_routes(&Config::default(), vec![(declaration.method, declaration.route)]);
+        assert!(
+            enabled.auth_capability(declaration.capability).enabled(),
+            "{} 应在探针路由 {} {} 存在时启用",
+            declaration.capability,
+            declaration.method,
+            declaration.route
+        );
+        let body = enabled.build_capabilities_response(false);
+        assert_eq!(body["capabilities"][declaration.capability]["enabled"], true);
+
+        let disabled = governance_with_routes(&Config::default(), vec![]);
+        assert!(
+            !disabled.auth_capability(declaration.capability).enabled(),
+            "{} 不得在探针路由缺席时宣告",
+            declaration.capability
+        );
+        let body = disabled.build_capabilities_response(false);
+        assert_eq!(body["capabilities"][declaration.capability]["enabled"], false);
+    }
+}
+
 #[test]
 fn test_capability_governance_classifies_route_and_config_sources() {
     let g = governance_with_full_routes(&Config::default());

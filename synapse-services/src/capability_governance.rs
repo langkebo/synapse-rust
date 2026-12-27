@@ -10,6 +10,8 @@ use std::collections::HashSet;
 
 use synapse_common::config::Config;
 
+use crate::auth_capabilities;
+
 mod capabilities;
 mod versions;
 

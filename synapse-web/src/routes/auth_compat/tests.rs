@@ -89,8 +89,8 @@ mod email_token_body_tests {
 /// UIA stage list for `POST /register`（WEB-05）。
 #[cfg(test)]
 mod registration_uia_tests {
-    use super::registration_uia_flows;
     use synapse_common::config::Config;
+    use synapse_services::auth_capabilities::registration_uia_flows;
 
     fn advertised_stages(config: &Config) -> Vec<String> {
         registration_uia_flows(config).into_iter().flat_map(|flow| flow.stages).collect()

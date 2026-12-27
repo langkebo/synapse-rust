@@ -16,6 +16,9 @@
 /// The `auth` module.
 pub mod auth;
 
+/// 认证能力单一真源（CS-12）：登录方式、注册 UIA、账户 UIA 与认证相关 capability 声明。
+pub mod auth_capabilities;
+
 /// The `container` module.
 pub mod container;
 pub use container::ServiceContainer;

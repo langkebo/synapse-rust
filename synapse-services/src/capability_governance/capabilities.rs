@@ -241,8 +241,21 @@ impl CapabilityGovernance {
         )
     }
 
+    /// 认证/账户安全相关能力位的统一探针（CS-12 单一真源）。
+    ///
+    /// 能力键名与探针路由取自 [`auth_capabilities::AUTH_CAPABILITY_DECLARATIONS`]，
+    /// 未声明的键一律返回 `false`，避免在此处另起一份路由字面量。
+    pub(super) fn auth_capability(&self, capability: &str) -> CapabilityFlag {
+        match auth_capabilities::auth_capability_declaration(capability) {
+            Some(declaration) => {
+                CapabilityFlag::route_surface(self.manifest_has_route(declaration.method, declaration.route))
+            }
+            None => CapabilityFlag::route_surface(false),
+        }
+    }
+
     pub(super) fn change_password_capability(&self) -> CapabilityFlag {
-        CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v3/account/password"))
+        self.auth_capability(auth_capabilities::CAPABILITY_CHANGE_PASSWORD)
     }
 
     /// Public entry-point for external callers that need the boolean value
@@ -251,18 +264,19 @@ impl CapabilityGovernance {
         self.change_password_capability().enabled()
     }
 
+    #[cfg(test)]
     pub(super) fn set_displayname_capability(&self) -> CapabilityFlag {
-        CapabilityFlag::route_surface(
-            self.manifest_has_route("PUT", "/_matrix/client/v3/profile/{user_id}/displayname"),
-        )
+        self.auth_capability(auth_capabilities::CAPABILITY_SET_DISPLAYNAME)
     }
 
+    #[cfg(test)]
     pub(super) fn set_avatar_url_capability(&self) -> CapabilityFlag {
-        CapabilityFlag::route_surface(self.manifest_has_route("PUT", "/_matrix/client/v3/profile/{user_id}/avatar_url"))
+        self.auth_capability(auth_capabilities::CAPABILITY_SET_AVATAR_URL)
     }
 
+    #[cfg(test)]
     pub(super) fn threepid_changes_capability(&self) -> CapabilityFlag {
-        CapabilityFlag::route_surface(self.manifest_has_route("POST", "/_matrix/client/v3/account/3pid"))
+        self.auth_capability(auth_capabilities::CAPABILITY_THREEPID_CHANGES)
     }
 
     // -----------------------------------------------------------------------
@@ -341,27 +355,12 @@ impl CapabilityGovernance {
     pub fn build_capabilities_response(&self, authenticated: bool) -> Value {
         let mut capabilities = Map::new();
 
-        self.insert_enabled_capability(
-            &mut capabilities,
-            "m.change_password",
-            self.change_password_capability().enabled(),
-        );
+        // CS-12：认证/账户安全能力位与探针路由同源，新增方式只改声明表。
+        for declaration in auth_capabilities::AUTH_CAPABILITY_DECLARATIONS {
+            let enabled = self.auth_capability(declaration.capability).enabled();
+            self.insert_enabled_capability(&mut capabilities, declaration.capability, enabled);
+        }
         capabilities.insert("m.room_versions".to_string(), client_room_versions_capability());
-        self.insert_enabled_capability(
-            &mut capabilities,
-            "m.set_displayname",
-            self.set_displayname_capability().enabled(),
-        );
-        self.insert_enabled_capability(
-            &mut capabilities,
-            "m.set_avatar_url",
-            self.set_avatar_url_capability().enabled(),
-        );
-        self.insert_enabled_capability(
-            &mut capabilities,
-            "m.3pid_changes",
-            self.threepid_changes_capability().enabled(),
-        );
         self.insert_enabled_capability(&mut capabilities, "m.room.summary", self.room_summary_capability().enabled());
         self.insert_enabled_capability(
             &mut capabilities,
