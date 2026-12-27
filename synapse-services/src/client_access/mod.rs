@@ -123,7 +123,9 @@ pub struct ClientAccessService {
 impl ClientAccessService {
     /// 构造服务。
     pub fn new(storage: ClientAccessStorage, cache: Arc<CacheManager>, config: ClientAccessConfig) -> Self {
-        Self { storage, cache, config, http: reqwest::Client::new() }
+        // 验证器请求附带 Bearer token；禁止跟随重定向，避免凭据被转发到其他主机。
+        let http = synapse_common::http_client::no_redirect_client_with_timeout(Duration::from_secs(30));
+        Self { storage, cache, config, http }
     }
 
     /// 当前配置引用。

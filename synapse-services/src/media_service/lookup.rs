@@ -44,6 +44,7 @@ impl MediaService {
     /// BE-03：磁盘文件名就是 `media_id`（`validate_media_id` 已禁止路径分隔符），
     /// 所以查找只做一次 `stat`，不再像旧实现那样 `read_dir` 线性扫描整个媒体目录。
     pub(super) async fn find_media_file_name(&self, media_id: &str) -> ApiResult<Option<String>> {
+        Self::validate_media_id(media_id)?;
         if self.negative_cache_hit(media_id).await {
             self.record_lookup_metric("media_file_lookup_negative_cache_hits_total");
             return Ok(None);

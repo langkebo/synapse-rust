@@ -311,7 +311,7 @@ pub(crate) fn validate_federation_host_not_ssrf(host: &str) -> Result<(), String
 /// 端口缺省为 [`DEFAULT_FEDERATION_PORT`]；显式端口必须能解析为 `u16`，否则
 /// 返回 `None` 让调用方 fail-closed（不再像旧实现那样 `unwrap_or` 成 8448 ——
 /// 那会把 `host:abc` 这类畸形输入悄悄"修正"成一个可连接的目标）。
-fn parse_host_port(authority: &str) -> Option<(String, u16)> {
+pub(crate) fn parse_host_port(authority: &str) -> Option<(String, u16)> {
     if let Some(rest) = authority.strip_prefix('[') {
         let close = rest.find(']')?;
         let host = rest[..close].to_string();
@@ -336,7 +336,7 @@ fn parse_host_port(authority: &str) -> Option<(String, u16)> {
 ///
 /// 之所以不在这里做 DNS：`resolve_server` 的 `host:port` 分支必须在离线测试里
 /// 可用；需要解析的场景走 [`resolve_federation_destination`]。
-fn validate_federation_destination(host: &str, port: u16) -> Result<(), String> {
+pub(crate) fn validate_federation_destination(host: &str, port: u16) -> Result<(), String> {
     validate_federation_host_not_ssrf(host)?;
     if host.is_empty() {
         return Err("M-1: empty federation host not allowed".to_string());
@@ -358,9 +358,19 @@ fn validate_federation_destination(host: &str, port: u16) -> Result<(), String> 
 /// 返回已验证的 IP 集合，供调用方钉扎进 HTTP client（"校验用的地址 == 连接用的
 /// 地址"），从而消除校验与连接之间的 DNS rebinding 窗口。解析失败或结果为空时
 /// fail-closed。
-fn resolve_federation_destination(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
+pub(crate) fn resolve_federation_destination(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
     validate_federation_destination(host, port)?;
     synapse_common::security::resolve_host_checked(host, &synapse_common::security::ssrf_blacklist())
+}
+
+/// 构造联邦目标 URL；IPv6 主机自动加方括号，默认 443 端口省略。
+pub(crate) fn federation_url(host: &str, port: u16, path: &str) -> String {
+    let authority = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    if port == 443 {
+        format!("https://{authority}{path}")
+    } else {
+        format!("https://{authority}:{port}{path}")
+    }
 }
 
 /// The `FederationClient` type.

@@ -22,8 +22,9 @@ impl MediaService {
         let height = height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
         // Cache key includes animated flag to distinguish animated vs static thumbnails
         // Animated thumbnails use .webp extension, static use .jpg
+        let method_key = thumbnail_method.as_str();
         let (animated_suffix, output_ext) = if animated { ("_animated", "webp") } else { ("", "jpg") };
-        let thumbnail_filename = format!("{media_id}_{width}x{height}_{method}{animated_suffix}.{output_ext}");
+        let thumbnail_filename = format!("{media_id}_{width}x{height}_{method_key}{animated_suffix}.{output_ext}");
         let thumbnail_path = self.thumbnail_path.join(&thumbnail_filename);
 
         if let Ok(content) = tokio::fs::read(&thumbnail_path).await {
@@ -68,7 +69,7 @@ impl MediaService {
                 "Failed to cache thumbnail"
             );
         } else {
-            self.register_thumbnail(media_id, width, height, method, animated, thumbnail.len() as i64).await;
+            self.register_thumbnail(media_id, width, height, method_key, animated, thumbnail.len() as i64).await;
         }
 
         Ok(thumbnail)

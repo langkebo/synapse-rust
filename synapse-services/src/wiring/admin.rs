@@ -396,6 +396,7 @@ impl AdminServices {
             Arc::new(AccessTokenStorage::new(pool)),
             refresh_token_storage.clone(),
             registration_token_service.clone(),
+            cache.clone(),
         ));
 
         let admin_user_service = Arc::new(

@@ -5,7 +5,7 @@ use axum::{
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{any, delete, get, post, put},
     Json, Router,
 };
@@ -455,8 +455,6 @@ pub async fn proxy_to_as(
     method: axum::http::Method,
     body: Bytes,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
-    use axum::http::Response;
-
     validate_as_id(&as_id)?;
 
     let service = ctx.app_service_manager.get(&as_id).await?;
@@ -492,10 +490,11 @@ pub async fn proxy_to_as(
     let safe_path = sanitize_proxy_path(&path)?;
     let target_url = format!("{}/_matrix/app/v1/{}", base_url.trim_end_matches('/'), safe_path);
 
-    // Forward the request through the process-wide pooled client (audit F-1):
-    // a fresh `reqwest::Client` per request would drop connection reuse and the
-    // configured connect/total timeouts.
-    let mut req_builder = synapse_common::http_client::default_client().request(method, &target_url);
+    // 禁止跟随重定向：请求携带 AS 的 `hs_token`（Authorization）以及调用方的
+    // 可转发头部，30x 会把共享密钥带到未注册的目标。
+    let mut req_builder =
+        synapse_common::http_client::no_redirect_client_with_timeout(std::time::Duration::from_secs(30))
+            .request(method, &target_url);
 
     // Only relay an allow-list of end-to-end headers. `Content-Type` is
     // forwarded verbatim rather than forced to JSON: the AS API namespace also
@@ -515,13 +514,12 @@ pub async fn proxy_to_as(
         ApiError::internal_with_cause(&format!("Failed to forward request to application service {as_id}"), e)
     })?;
 
-    // Extract status code and headers from response
     let status = response.status();
     let response_headers = response.headers().clone();
-    let response_body = response
-        .text()
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to read application service response body", e))?;
+    let response_body = match crate::routes::msc4512_proxy::collect_limited_response_body(response).await {
+        Ok(body) => body,
+        Err(error) => return Ok(error.into_response()),
+    };
 
     // Build response with forwarded headers (excluding hop-by-hop)
     let mut response_builder = Response::builder().status(status);

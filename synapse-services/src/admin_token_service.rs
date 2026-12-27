@@ -43,6 +43,7 @@ pub struct AdminTokenService {
     token_storage: Arc<dyn AccessTokenStoreApi>,
     refresh_token_storage: Arc<dyn RefreshTokenStoreApi>,
     registration_token_service: Arc<dyn RegistrationTokenApi>,
+    cache: Arc<synapse_cache::CacheManager>,
 }
 
 impl AdminTokenService {
@@ -51,8 +52,9 @@ impl AdminTokenService {
         token_storage: Arc<dyn AccessTokenStoreApi>,
         refresh_token_storage: Arc<dyn RefreshTokenStoreApi>,
         registration_token_service: Arc<dyn RegistrationTokenApi>,
+        cache: Arc<synapse_cache::CacheManager>,
     ) -> Self {
-        Self { token_storage, refresh_token_storage, registration_token_service }
+        Self { token_storage, refresh_token_storage, registration_token_service, cache }
     }
 
     /// See [`create_registration_token`].
@@ -153,6 +155,23 @@ impl AdminTokenService {
     /// See [`delete_user_access_token`].
     #[instrument(skip(self))]
     pub async fn delete_user_access_token(&self, user_id: &str, token_id: i64) -> Result<(), ApiError> {
+        let token = self
+            .token_storage
+            .get_user_tokens(user_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Database error", e))?
+            .into_iter()
+            .find(|token| token.id == token_id)
+            .ok_or_else(|| ApiError::not_found("Token not found".to_string()))?;
+
+        // 管理员删除令牌必须真正吊销：先按 token_hash 写入黑名单并失效撤销状态
+        // 缓存，再删除行，避免 JWT 在自然过期前仍被接受。
+        self.token_storage
+            .add_hash_to_blacklist(&token.token_hash, user_id, Some("admin_token_delete"))
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Database error", e))?;
+        self.cache.delete(&format!("token:revocation_ok:{}", token.token_hash)).await;
+
         let deleted = self
             .token_storage
             .delete_user_token_by_id(user_id, token_id)
@@ -216,11 +235,16 @@ mod tests {
     use crate::test_mocks::InMemoryRegistrationTokenService;
     use synapse_storage::test_mocks::{InMemoryAccessTokenStore, InMemoryRefreshTokenStore};
 
+    fn test_cache() -> Arc<synapse_cache::CacheManager> {
+        Arc::new(synapse_cache::CacheManager::new(&synapse_cache::CacheConfig::default()))
+    }
+
     fn test_service() -> AdminTokenService {
         AdminTokenService::new(
             Arc::new(InMemoryAccessTokenStore::new()),
             Arc::new(InMemoryRefreshTokenStore::new()),
             Arc::new(InMemoryRegistrationTokenService::new()),
+            test_cache(),
         )
     }
 
@@ -229,7 +253,7 @@ mod tests {
         refresh_store: InMemoryRefreshTokenStore,
         reg_svc: InMemoryRegistrationTokenService,
     ) -> AdminTokenService {
-        AdminTokenService::new(Arc::new(token_store), Arc::new(refresh_store), Arc::new(reg_svc))
+        AdminTokenService::new(Arc::new(token_store), Arc::new(refresh_store), Arc::new(reg_svc), test_cache())
     }
 
     // ── create_registration_token ──────────────────────────────────────
@@ -343,6 +367,27 @@ mod tests {
         let svc = test_service();
         let err = svc.delete_user_access_token("@alice:example.com", 999).await.unwrap_err();
         assert!(err.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn delete_user_access_token_blacklists_token_before_deleting() {
+        let token_store = InMemoryAccessTokenStore::new();
+        let token = token_store
+            .create_token("raw-admin-revoked-token", "@alice:example.com", Some("DEV1"), None)
+            .await
+            .expect("create token");
+        let svc = test_service_with(
+            token_store.clone(),
+            InMemoryRefreshTokenStore::new(),
+            InMemoryRegistrationTokenService::new(),
+        );
+
+        svc.delete_user_access_token("@alice:example.com", token.id).await.unwrap();
+        assert!(svc.get_user_access_tokens("@alice:example.com").await.unwrap().is_empty());
+        assert!(
+            token_store.is_in_blacklist("raw-admin-revoked-token").await.unwrap(),
+            "deleted access token must be blacklisted so JWTs cannot stay valid until expiry"
+        );
     }
 
     // ── get_user_refresh_tokens ────────────────────────────────────────

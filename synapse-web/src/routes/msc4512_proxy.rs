@@ -219,7 +219,9 @@ async fn forward_proxied_request(
     };
     let target_url = format!("{}{}", target.proxy_url.trim_end_matches('/'), path_and_query);
 
-    let mut builder = synapse_common::http_client::default_client().request(parts.method.clone(), &target_url);
+    // 禁止跟随重定向：转发请求携带 AS 的 `hs_token`，30x 会把密钥泄漏到未注册目标。
+    let mut builder = synapse_common::http_client::no_redirect_client_with_timeout(std::time::Duration::from_secs(30))
+        .request(parts.method.clone(), &target_url);
 
     for (name, value) in parts.headers.iter() {
         let name_str = name.as_str();
@@ -251,31 +253,12 @@ async fn forward_proxied_request(
         }
     };
 
-    // MED-10: reject early when the upstream declares an oversized body.
-    if response.content_length().is_some_and(|length| length > MAX_PROXY_RESPONSE_BYTES as u64) {
-        return proxy_response_too_large();
-    }
-
     let status = response.status();
     let response_headers = response.headers().clone();
-    // Stream rather than `bytes()`: the proxied surface is generic and may carry
-    // non-UTF-8 payloads, and chunked responses must be capped while reading.
-    let mut body_stream = response.bytes_stream();
-    let mut response_body = Vec::new();
-    while let Some(chunk) = body_stream.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                return ApiError::internal_with_cause("Failed to read application service response body", error)
-                    .into_response();
-            }
-        };
-        if response_body.len().saturating_add(chunk.len()) > MAX_PROXY_RESPONSE_BYTES {
-            return proxy_response_too_large();
-        }
-        response_body.extend_from_slice(&chunk);
-    }
-    let response_body = Bytes::from(response_body);
+    let response_body = match collect_limited_response_body(response).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
 
     let mut response_builder = Response::builder().status(status);
     for (name, value) in response_headers.iter() {
@@ -288,6 +271,43 @@ async fn forward_proxied_request(
         Ok(response) => response,
         Err(error) => ApiError::internal_with_cause("Failed to build proxy response", error).into_response(),
     }
+}
+
+/// Failure modes of [`collect_limited_response_body`].
+pub(crate) enum ProxyResponseError {
+    TooLarge,
+    Read(reqwest::Error),
+}
+
+impl ProxyResponseError {
+    pub(crate) fn into_response(self) -> Response {
+        match self {
+            Self::TooLarge => proxy_response_too_large(),
+            Self::Read(error) => {
+                ApiError::internal_with_cause("Failed to read application service response body", error).into_response()
+            }
+        }
+    }
+}
+
+/// MED-10: read a proxied application-service response while enforcing the
+/// [`MAX_PROXY_RESPONSE_BYTES`] cap. Shared with the admin appservice proxy.
+/// Streams rather than calling `bytes()` so chunked responses without
+/// `Content-Length` cannot bypass the size limit.
+pub(crate) async fn collect_limited_response_body(response: reqwest::Response) -> Result<Bytes, ProxyResponseError> {
+    if response.content_length().is_some_and(|length| length > MAX_PROXY_RESPONSE_BYTES as u64) {
+        return Err(ProxyResponseError::TooLarge);
+    }
+    let mut body_stream = response.bytes_stream();
+    let mut response_body = Vec::new();
+    while let Some(chunk) = body_stream.next().await {
+        let chunk = chunk.map_err(ProxyResponseError::Read)?;
+        if response_body.len().saturating_add(chunk.len()) > MAX_PROXY_RESPONSE_BYTES {
+            return Err(ProxyResponseError::TooLarge);
+        }
+        response_body.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(response_body))
 }
 
 /// MED-10: the upstream response exceeded [`MAX_PROXY_RESPONSE_BYTES`]. Reported

@@ -97,11 +97,7 @@ impl FederationClient {
     }
 
     pub(super) fn build_url(resolved: &ResolvedServer, path: &str) -> String {
-        if resolved.port == 443 {
-            format!("https://{}{}", resolved.host, path)
-        } else {
-            format!("https://{}:{}{}", resolved.host, resolved.port, path)
-        }
+        crate::client::federation_url(&resolved.host, resolved.port, path)
     }
 
     /// Signed federation request + metrics + access stats.

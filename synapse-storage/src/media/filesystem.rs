@@ -73,11 +73,28 @@ impl FilesystemBackend {
         Ok(Self { base_path, thumbnail_path, max_path_depth: config.max_path_depth })
     }
 
-    fn get_media_path(&self, media_id: &str) -> PathBuf {
-        if media_id.contains("..") || media_id.contains('/') || media_id.contains('\\') {
-            tracing::warn!("Rejected media_id with path traversal characters: {}", &media_id[..media_id.len().min(32)]);
-            return self.base_path.clone();
+    fn validate_media_id(media_id: &str) -> Result<(), ApiError> {
+        let valid = !media_id.is_empty()
+            && media_id.len() <= 255
+            && media_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'='));
+        if !valid {
+            tracing::warn!("Rejected invalid media_id: {}", &media_id[..media_id.len().min(32)]);
+            return Err(ApiError::bad_request("Invalid media ID"));
         }
+        Ok(())
+    }
+
+    fn validate_thumbnail_method(method: &str) -> Result<(), ApiError> {
+        if matches!(method, "crop" | "scale") {
+            Ok(())
+        } else {
+            tracing::warn!("Rejected invalid thumbnail method: {}", &method[..method.len().min(32)]);
+            Err(ApiError::bad_request("Invalid thumbnail method"))
+        }
+    }
+
+    fn get_media_path(&self, media_id: &str) -> Result<PathBuf, ApiError> {
+        Self::validate_media_id(media_id)?;
         let mut path = self.base_path.clone();
 
         if self.max_path_depth > 0 {
@@ -88,23 +105,21 @@ impl FilesystemBackend {
         }
 
         path.push(media_id);
-        path
+        Ok(path)
     }
 
-    fn get_thumbnail_path(&self, media_id: &str, width: u32, height: u32, method: &str) -> PathBuf {
-        if media_id.contains("..") || media_id.contains('/') || media_id.contains('\\') {
-            tracing::warn!("Rejected media_id with path traversal characters: {}", &media_id[..media_id.len().min(32)]);
-            return self.thumbnail_path.clone();
-        }
+    fn get_thumbnail_path(&self, media_id: &str, width: u32, height: u32, method: &str) -> Result<PathBuf, ApiError> {
+        Self::validate_media_id(media_id)?;
+        Self::validate_thumbnail_method(method)?;
         let filename = format!("{media_id}_{width}x{height}_{method}.jpg");
-        self.thumbnail_path.join(filename)
+        Ok(self.thumbnail_path.join(filename))
     }
 }
 
 #[async_trait]
 impl MediaStorageBackend for FilesystemBackend {
     async fn store(&self, media_id: &str, data: &[u8], _content_type: &str) -> Result<(), ApiError> {
-        let path = self.get_media_path(media_id);
+        let path = self.get_media_path(media_id)?;
 
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
@@ -126,7 +141,7 @@ impl MediaStorageBackend for FilesystemBackend {
     }
 
     async fn retrieve(&self, media_id: &str) -> Result<Option<Vec<u8>>, ApiError> {
-        let path = self.get_media_path(media_id);
+        let path = self.get_media_path(media_id)?;
 
         if !path.exists() {
             return Ok(None);
@@ -145,7 +160,7 @@ impl MediaStorageBackend for FilesystemBackend {
     }
 
     async fn delete(&self, media_id: &str) -> Result<bool, ApiError> {
-        let path = self.get_media_path(media_id);
+        let path = self.get_media_path(media_id)?;
 
         if !path.exists() {
             return Ok(false);
@@ -157,12 +172,12 @@ impl MediaStorageBackend for FilesystemBackend {
     }
 
     async fn exists(&self, media_id: &str) -> Result<bool, ApiError> {
-        let path = self.get_media_path(media_id);
+        let path = self.get_media_path(media_id)?;
         Ok(path.exists())
     }
 
     async fn get_size(&self, media_id: &str) -> Result<Option<u64>, ApiError> {
-        let path = self.get_media_path(media_id);
+        let path = self.get_media_path(media_id)?;
 
         if !path.exists() {
             return Ok(None);
@@ -182,7 +197,7 @@ impl MediaStorageBackend for FilesystemBackend {
         method: &str,
         data: &[u8],
     ) -> Result<(), ApiError> {
-        let path = self.get_thumbnail_path(media_id, width, height, method);
+        let path = self.get_thumbnail_path(media_id, width, height, method)?;
 
         fs::create_dir_all(&self.thumbnail_path)
             .await
@@ -207,7 +222,7 @@ impl MediaStorageBackend for FilesystemBackend {
         height: u32,
         method: &str,
     ) -> Result<Option<Vec<u8>>, ApiError> {
-        let path = self.get_thumbnail_path(media_id, width, height, method);
+        let path = self.get_thumbnail_path(media_id, width, height, method)?;
 
         if !path.exists() {
             return Ok(None);
@@ -228,6 +243,8 @@ impl MediaStorageBackend for FilesystemBackend {
     }
 
     async fn delete_thumbnails(&self, media_id: &str) -> Result<u64, ApiError> {
+        Self::validate_media_id(media_id)?;
+        let prefix = format!("{media_id}_");
         let mut count = 0u64;
 
         let mut entries = match fs::read_dir(&self.thumbnail_path).await {
@@ -244,7 +261,16 @@ impl MediaStorageBackend for FilesystemBackend {
             let file_name = entry.file_name();
             let name = file_name.to_string_lossy();
 
-            if name.starts_with(media_id) && fs::remove_file(entry.path()).await.is_ok() {
+            let Some(rest) = name.strip_prefix(&prefix) else { continue };
+            let Some((dimensions, variant)) = rest.split_once('_') else { continue };
+            let Some((width, height)) = dimensions.split_once('x') else { continue };
+            let dimensions_valid = !width.is_empty()
+                && !height.is_empty()
+                && width.bytes().all(|b| b.is_ascii_digit())
+                && height.bytes().all(|b| b.is_ascii_digit());
+            let variant_valid =
+                matches!(variant, "crop.jpg" | "scale.jpg" | "crop_animated.webp" | "scale_animated.webp");
+            if dimensions_valid && variant_valid && fs::remove_file(entry.path()).await.is_ok() {
                 count += 1;
             }
         }
@@ -300,21 +326,21 @@ mod tests {
     #[test]
     fn media_path_basic() {
         let backend = make_backend("/media", 0);
-        let path = backend.get_media_path("abc123");
+        let path = backend.get_media_path("abc123").unwrap();
         assert_eq!(path, PathBuf::from("/media/abc123"));
     }
 
     #[test]
     fn media_path_with_depth() {
         let backend = make_backend("/media", 2);
-        let path = backend.get_media_path("abc123");
+        let path = backend.get_media_path("abc123").unwrap();
         assert_eq!(path, PathBuf::from("/media/a/b/abc123"));
     }
 
     #[test]
     fn media_path_depth_exceeds_id_length() {
         let backend = make_backend("/media", 10);
-        let path = backend.get_media_path("ab");
+        let path = backend.get_media_path("ab").unwrap();
         // Only 2 chars available, depth=10 but media_id is only "ab", so 2 dirs
         assert_eq!(path, PathBuf::from("/media/a/b/ab"));
     }
@@ -322,29 +348,25 @@ mod tests {
     #[test]
     fn media_path_rejects_dot_dot_traversal() {
         let backend = make_backend("/media", 2);
-        let path = backend.get_media_path("../etc/passwd");
-        // Returns just the base path (path traversal rejected)
-        assert_eq!(path, PathBuf::from("/media"));
+        assert!(backend.get_media_path("../etc/passwd").is_err());
     }
 
     #[test]
     fn media_path_rejects_slash_traversal() {
         let backend = make_backend("/media", 2);
-        let path = backend.get_media_path("foo/bar");
-        assert_eq!(path, PathBuf::from("/media"));
+        assert!(backend.get_media_path("foo/bar").is_err());
     }
 
     #[test]
     fn media_path_rejects_backslash_traversal() {
         let backend = make_backend("/media", 2);
-        let path = backend.get_media_path("foo\\bar");
-        assert_eq!(path, PathBuf::from("/media"));
+        assert!(backend.get_media_path("foo\\bar").is_err());
     }
 
     #[test]
     fn media_path_depth_zero_no_subdirs() {
         let backend = make_backend("/media", 0);
-        let path = backend.get_media_path("abcdef");
+        let path = backend.get_media_path("abcdef").unwrap();
         assert_eq!(path, PathBuf::from("/media/abcdef"));
     }
 
@@ -353,21 +375,21 @@ mod tests {
     #[test]
     fn thumbnail_path_basic() {
         let backend = make_backend("/media", 0);
-        let path = backend.get_thumbnail_path("abc123", 100, 200, "scale");
+        let path = backend.get_thumbnail_path("abc123", 100, 200, "scale").unwrap();
         assert_eq!(path, PathBuf::from("/media/thumbnails/abc123_100x200_scale.jpg"));
     }
 
     #[test]
     fn thumbnail_path_rejects_traversal() {
         let backend = make_backend("/media", 0);
-        let path = backend.get_thumbnail_path("../bad", 100, 100, "crop");
-        assert_eq!(path, PathBuf::from("/media/thumbnails"));
+        assert!(backend.get_thumbnail_path("../bad", 100, 100, "crop").is_err());
+        assert!(backend.get_thumbnail_path("abc123", 100, 100, "../escape").is_err());
     }
 
     #[test]
     fn thumbnail_path_zero_dimensions() {
         let backend = make_backend("/media", 0);
-        let path = backend.get_thumbnail_path("abc", 0, 0, "crop");
+        let path = backend.get_thumbnail_path("abc", 0, 0, "crop").unwrap();
         assert_eq!(path, PathBuf::from("/media/thumbnails/abc_0x0_crop.jpg"));
     }
 }

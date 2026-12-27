@@ -3,7 +3,6 @@ use crate::signing::canonical_federation_request_bytes;
 use crate::KeyRotationManager;
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
 use ed25519_dalek::{Signer, SigningKey};
-use reqwest::Client;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -28,7 +27,6 @@ pub fn build_transaction_body(origin: &str, edu_type: EduType, content: &Value) 
 
 /// The `FriendFederationClient` type.
 pub struct FriendFederationClient {
-    client: Client,
     server_name: String,
     signing_key_id: String,
     signing_key: Option<SigningKey>,
@@ -46,8 +44,6 @@ impl FriendFederationClient {
             std::env::var("FEDERATION_SIGNING_KEY").ok().and_then(|key_b64| Self::decode_signing_key(&key_b64));
 
         Self {
-            // F-1: 复用共享 HTTP client（带超时与连接池），不再裸用 Client::new()
-            client: synapse_common::http_client::default_client(),
             server_name,
             signing_key_id,
             signing_key,
@@ -132,8 +128,15 @@ impl FriendFederationClient {
     /// transaction body (`{ origin, pdus: [], edus: [{ edu_type, content }] }`).
     /// The signature covers the *whole* transaction body, not the bare content.
     pub async fn send_edu(&self, destination: &str, edu_type: EduType, content: &Value) -> ApiResult<()> {
+        // 复用联邦目标的统一校验与 DNS 黑名单检查，并用钉扎 IP + 禁止重定向的
+        // client 发送，避免好友 EDU 成为绕过 SSRF 防护的入口。
+        let (host, port) = crate::client::parse_host_port(destination)
+            .ok_or_else(|| ApiError::bad_request("Invalid federation destination".to_string()))?;
+        crate::client::validate_federation_destination(&host, port)
+            .map_err(|reason| ApiError::bad_request(format!("Invalid federation destination: {reason}")))?;
+
         let path = format!("/_matrix/federation/v1/send/{}", uuid::Uuid::new_v4());
-        let url = format!("https://{destination}{path}");
+        let url = crate::client::federation_url(&host, port, &path);
 
         let body = build_transaction_body(&self.server_name, edu_type, content);
         let body_str =
@@ -141,9 +144,23 @@ impl FriendFederationClient {
 
         let auth_header = self.sign_request("PUT", &path, destination, Some(&body)).await?;
 
+        let verified_ips = crate::client::resolve_federation_destination(&host, port).map_err(|reason| {
+            tracing::warn!(error = %reason, "Invalid federation destination");
+            ApiError::bad_request("Invalid federation destination")
+        })?;
+        let client = synapse_common::http_client::pinned_client_for_url(
+            &url,
+            &verified_ips,
+            std::time::Duration::from_secs(30),
+            true,
+        )
+        .map_err(|reason| {
+            tracing::warn!(error = %reason, "Failed to prepare federation transport");
+            ApiError::internal("Failed to prepare federation transport")
+        })?;
+
         tracing::info!("Sending federation EDU {edu_type} to {}", url);
-        let response = self
-            .client
+        let response = client
             .put(&url)
             .header("Authorization", auth_header)
             .header("Content-Type", "application/json")
@@ -357,17 +374,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_edu_builds_auth_header_then_fails_at_http() {
+    async fn send_edu_rejects_ip_literal_and_invalid_destination() {
         let _guard = env_lock().lock().unwrap();
         let _k = EnvVarGuard::set("FEDERATION_SIGNING_KEY", &valid_b64_signing_key());
         let client = FriendFederationClient::new("example.com".to_string(), None);
-        let err =
-            client.send_edu("127.0.0.1:1", EduType::FriendRequest, &serde_json::json!({"k": "v"})).await.unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("Federation request failed") || msg.contains("request failed") || msg.contains("connect"),
-            "expected HTTP/network error after sign_request success, got: {msg}"
-        );
+        for destination in ["127.0.0.1:8448", "[::1]:8448", "evil.example@127.0.0.1", "evil.example:9999"] {
+            let err = client
+                .send_edu(destination, EduType::FriendRequest, &serde_json::json!({"k": "v"}))
+                .await
+                .expect_err("unsafe/invalid federation destination must be rejected");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("Invalid federation destination"),
+                "destination {destination} should fail SSRF validation, got: {msg}"
+            );
+        }
     }
 
     #[tokio::test]

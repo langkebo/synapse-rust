@@ -92,9 +92,7 @@ impl FriendRoomService {
                 remote_delivery = true,
                 "Sending remote friend request"
             );
-            let parts: Vec<&str> = receiver_id.split(':').collect();
-            if parts.len() >= 2 {
-                let domain = parts[1];
+            if let Some((_, domain)) = receiver_id.split_once(':') {
                 let invite_content = json!({
                     "requester_id": sender_id,
                     "target_user_id": receiver_id,
@@ -230,9 +228,7 @@ impl FriendRoomService {
         self.presence_storage.add_subscription(requester_id, user_id).await?;
 
         if self.is_remote_user(requester_id) {
-            let parts: Vec<&str> = requester_id.split(':').collect();
-            if parts.len() >= 2 {
-                let domain = parts[1];
+            if let Some((_, domain)) = requester_id.split_once(':') {
                 let accept_content = json!({
                     "requester_id": requester_id,
                     "accepter_id": user_id,
@@ -422,11 +418,9 @@ impl FriendRoomService {
 
         if self.is_remote_user(friend_id) {
             tracing::info!(user_id = %user_id, friend_id = %friend_id, remote_delivery = true, "Adding remote friend");
-            let parts: Vec<&str> = friend_id.split(':').collect();
-            if parts.len() < 2 {
+            let Some((_, domain)) = friend_id.split_once(':') else {
                 return Err(FriendRoomError::InvalidInput("Invalid user ID format".to_string()));
-            }
-            let domain = parts[1];
+            };
 
             let invite_content = json!({
                 "requester_id": user_id,

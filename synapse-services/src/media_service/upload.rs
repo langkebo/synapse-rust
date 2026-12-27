@@ -13,8 +13,9 @@ impl MediaService {
     /// See [`upload_media`], for content the HTTP layer has already spooled to
     /// `temp_path` inside the media directory.
     ///
-    /// The spooled file is owned by this call: it is renamed into place on
-    /// success and deleted on every failure path.
+    /// The spooled file is owned by this call: it is hard-linked into place on
+    /// success (atomic, never overwrites an existing media ID) and deleted on
+    /// every exit path.
     pub async fn upload_media_from_file(
         &self,
         user_id: &str,
@@ -38,7 +39,8 @@ impl MediaService {
     /// spooled to `temp_path`.
     ///
     /// Same ownership contract as [`upload_media_from_file`]: the spooled file
-    /// is renamed into place on success and deleted on every failure path.
+    /// is hard-linked into place on success (never overwrites an existing media
+    /// ID) and deleted on every exit path.
     pub async fn upload_media_with_id_from_file(
         &self,
         user_id: &str,
@@ -106,9 +108,9 @@ impl MediaService {
         filename: Option<&str>,
     ) -> ApiResult<serde_json::Value> {
         let size = payload.size();
-        // Deletes the spooled temp file if anything below returns early; the
-        // successful rename into place disarms it.
-        let mut spooled_guard = match &payload {
+        // Deletes the spooled temp file on every exit path; a successful commit
+        // hard-links it into place so the temp name is still owned by the guard.
+        let _spooled_guard = match &payload {
             UploadPayload::Spooled { path, .. } => Some(SpooledTempFileGuard(Some(path.clone()))),
             UploadPayload::Buffered(_) => None,
         };
@@ -131,7 +133,9 @@ impl MediaService {
 
         self.ensure_media_dir().await?;
 
-        if self.find_media_file_name(media_id).await?.is_some() {
+        // 冲突检查不能被负缓存短路：多实例共享媒体目录时，旧实例的 404 负缓存
+        // 不能覆盖磁盘上已存在的文件；真正的并发写入由下方 create_new/hard_link 兜底。
+        if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
             return Err(ApiError::conflict(format!("Media ID already exists: {media_id}")));
         }
 
@@ -175,20 +179,39 @@ impl MediaService {
         let write_result: Result<(), std::io::Error> = match payload {
             UploadPayload::Buffered(content) => {
                 let content_vec = content.to_vec();
-                tokio::task::spawn_blocking(move || std::fs::write(&file_path_for_write, content_vec))
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Write task panicked", e))?
+                tokio::task::spawn_blocking(move || {
+                    use std::io::Write as _;
+                    let mut file =
+                        std::fs::OpenOptions::new().write(true).create_new(true).open(&file_path_for_write)?;
+                    let result = file.write_all(&content_vec).and_then(|_| file.flush());
+                    drop(file);
+                    if let Err(error) = result {
+                        if let Err(cleanup_error) = std::fs::remove_file(&file_path_for_write) {
+                            ::tracing::warn!(
+                                path = %file_path_for_write.display(),
+                                error = %cleanup_error,
+                                "Failed to remove partially written media file"
+                            );
+                        }
+                        return Err(error);
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Write task panicked", e))?
             }
-            // The HTTP layer already wrote the body to a temp file in this same
-            // directory, so committing it is a rename rather than a second copy.
+            // 用 hard_link 原子提交且不覆盖已有文件；临时文件随后由 guard 删除。
             UploadPayload::Spooled { path, .. } => {
-                tokio::task::spawn_blocking(move || std::fs::rename(&path, &file_path_for_write))
+                tokio::task::spawn_blocking(move || std::fs::hard_link(&path, &file_path_for_write))
                     .await
                     .map_err(|e| ApiError::internal_with_cause("Write task panicked", e))?
             }
         };
 
         if let Err(e) = write_result {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(ApiError::conflict(format!("Media ID already exists: {media_id}")));
+            }
             ::tracing::error!(
                 media_id = %media_id,
                 user_id = %user_id,
@@ -215,12 +238,8 @@ impl MediaService {
             return Err(ApiError::internal(error_msg));
         }
 
-        if let Some(guard) = spooled_guard.as_mut() {
-            guard.disarm();
-        }
-
-        // 上传前的重复检查会把 media_id 记进负缓存；落盘成功必须立即清除，
-        // 否则刚写完的文件会在 TTL 内被自己的负缓存挡住。
+        // 若其他路径曾把这个 media_id 记为未命中负缓存，落盘成功后必须清除，
+        // 否则刚写完的文件会在 TTL 内被旧的负缓存挡住。
         self.forget_negative(media_id).await;
 
         ::tracing::info!(
@@ -346,14 +365,8 @@ impl UploadPayload<'_> {
     }
 }
 
-/// Deletes a spooled temp file unless the upload committed it (renamed into place).
+/// Deletes a spooled temp file on every exit path (including after a successful hard-link commit).
 struct SpooledTempFileGuard(Option<std::path::PathBuf>);
-
-impl SpooledTempFileGuard {
-    fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
 
 impl Drop for SpooledTempFileGuard {
     fn drop(&mut self) {

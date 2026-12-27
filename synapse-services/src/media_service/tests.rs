@@ -28,6 +28,12 @@ fn test_thumbnail_config_default() {
 }
 
 #[test]
+fn thumbnail_method_as_str_is_canonical_lowercase() {
+    assert_eq!(ThumbnailMethod::Crop.as_str(), "crop");
+    assert_eq!(ThumbnailMethod::Scale.as_str(), "scale");
+}
+
+#[test]
 fn test_thumbnail_method_equality() {
     assert_eq!(ThumbnailMethod::Crop, ThumbnailMethod::Crop);
     assert_eq!(ThumbnailMethod::Scale, ThumbnailMethod::Scale);
@@ -259,6 +265,90 @@ async fn find_media_file_name_is_deterministic_and_caches_misses() {
 
     service.forget_negative(media_id).await;
     assert!(service.find_media_file_name(media_id).await.expect("lookup").is_some());
+}
+
+#[tokio::test]
+async fn find_media_file_name_rejects_path_traversal() {
+    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let media_path = temp_dir.path().to_str().unwrap();
+    let service = MediaService::new(media_path, None, "test.server").await;
+
+    assert!(service.find_media_file_name("../escape").await.is_err());
+    assert!(service.find_media_file_name("a/b").await.is_err());
+}
+
+#[tokio::test]
+async fn upload_does_not_overwrite_existing_media_id() {
+    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let media_path = temp_dir.path().to_str().unwrap();
+    let service = MediaService::new(media_path, None, "test.server").await;
+    let target = service.media_path.join("m_overwrite");
+
+    service
+        .upload_media_with_id("@u:test.server", "m_overwrite", b"original", "image/png", None)
+        .await
+        .expect("first upload");
+
+    let buffered_err = service
+        .upload_media_with_id("@u:test.server", "m_overwrite", b"overwrite", "image/png", None)
+        .await
+        .expect_err("duplicate media ID must be rejected");
+    assert!(buffered_err.to_string().contains("already exists"), "unexpected error: {buffered_err}");
+    assert_eq!(tokio::fs::read(&target).await.expect("read target"), b"original");
+
+    let temp_upload = service.new_upload_temp_path().await.expect("temp path");
+    tokio::fs::write(&temp_upload, b"spooled overwrite").await.expect("write temp");
+    let spooled_err = service
+        .upload_media_with_id_from_file("@u:test.server", "m_overwrite", temp_upload.clone(), 17, "image/png", None)
+        .await
+        .expect_err("duplicate spooled upload must be rejected");
+    assert!(spooled_err.to_string().contains("already exists"), "unexpected error: {spooled_err}");
+    assert_eq!(tokio::fs::read(&target).await.expect("read target"), b"original");
+    assert!(!temp_upload.exists(), "rejected spooled upload must clean up its temp file");
+}
+
+#[tokio::test]
+async fn spooled_upload_commits_without_leaving_temp_file() {
+    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let media_path = temp_dir.path().to_str().unwrap();
+    let service = MediaService::new(media_path, None, "test.server").await;
+
+    let temp_upload = service.new_upload_temp_path().await.expect("temp path");
+    tokio::fs::write(&temp_upload, b"spooled payload").await.expect("write temp");
+    service
+        .upload_media_with_id_from_file(
+            "@u:test.server",
+            "m_spooled",
+            temp_upload.clone(),
+            15,
+            "application/octet-stream",
+            None,
+        )
+        .await
+        .expect("spooled upload");
+
+    let target = service.media_path.join("m_spooled");
+    assert_eq!(tokio::fs::read(&target).await.expect("read target"), b"spooled payload");
+    assert!(!temp_upload.exists(), "successful spooled upload must remove its temp file");
+}
+
+#[tokio::test]
+async fn thumbnail_cache_filename_uses_canonical_method() {
+    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let media_path = temp_dir.path().to_str().unwrap();
+    let service = MediaService::new(media_path, None, "test.server").await;
+
+    let img = image::RgbImage::from_pixel(16, 16, image::Rgb([1u8, 2, 3]));
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    service.upload_media_with_id("@u:test.server", "m_case", &png, "image/png", None).await.unwrap();
+
+    let thumbnail = service.get_thumbnail("test.server", "m_case", 8, 8, "CROP", false).await.unwrap();
+    assert!(!thumbnail.is_empty());
+    assert!(
+        service.thumbnail_path.join("m_case_8x8_crop.jpg").exists(),
+        "uppercase request method must use the canonical lowercase cache filename"
+    );
 }
 
 // BE-03: 删除媒体后，下一次查找必须看不到文件（而不是返回旧映射）。

@@ -98,7 +98,10 @@ async fn spool_upload_body(ctx: &MediaContext, body: axum::body::Body) -> Result
     let path = ctx.media_domain_service.new_upload_temp_path().await?;
 
     let result = async {
-        let mut file = tokio::fs::File::create(&path)
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to create upload temp file", e))?;
         let mut stream = body.into_data_stream();

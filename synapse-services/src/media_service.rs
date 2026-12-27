@@ -60,6 +60,16 @@ pub enum ThumbnailMethod {
     Scale,
 }
 
+impl ThumbnailMethod {
+    /// Canonical lowercase method string used in cache filenames and metadata.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Crop => "crop",
+            Self::Scale => "scale",
+        }
+    }
+}
+
 impl FromStr for ThumbnailMethod {
     type Err = String;
 

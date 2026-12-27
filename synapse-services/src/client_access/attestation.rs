@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use futures::StreamExt;
 use synapse_cache::CacheManager;
 use synapse_common::config::ClientAccessConfig;
 
@@ -93,9 +94,20 @@ pub(super) async fn verify_attestation(
     if response.content_length().is_some_and(|length| length > MAX_VERIFIER_RESPONSE_BYTES) {
         return Err(ClientAccessError::Internal("attestation verifier response exceeds size limit".to_string()));
     }
-    let body: serde_json::Value = response
-        .json()
-        .await
+    // 流式读取并累计上限：chunked 响应没有 Content-Length，不能依赖头部检查。
+    let mut body_bytes = Vec::new();
+    let mut body_stream = response.bytes_stream();
+    while let Some(chunk) = body_stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            tracing::warn!(error = %error, "Failed to read attestation verifier response body");
+            ClientAccessError::Internal("attestation verifier response read failed".to_string())
+        })?;
+        if body_bytes.len().saturating_add(chunk.len()) as u64 > MAX_VERIFIER_RESPONSE_BYTES {
+            return Err(ClientAccessError::Internal("attestation verifier response exceeds size limit".to_string()));
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes)
         .map_err(|_| ClientAccessError::Internal("attestation verifier returned invalid JSON".to_string()))?;
     if body.get("valid").and_then(serde_json::Value::as_bool) != Some(true) {
         return Err(ClientProofError::AttestationRequired.into());

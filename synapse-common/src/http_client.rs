@@ -81,9 +81,25 @@ fn cached_client(timeout: Duration, no_redirect: bool, no_proxy: bool) -> reqwes
                     timeout_ms = key.0,
                     no_redirect = no_redirect,
                     no_proxy = no_proxy,
-                    "F-1: failed to build HTTP client with custom timeout, falling back to shared default client"
+                    "F-1: failed to build HTTP client with custom timeout; using fallback client"
                 );
-                default_client()
+                if no_redirect {
+                    // 安全兜底：需要禁重定向的调用方（携带凭据的外部请求）绝不能
+                    // 回退到允许重定向的 default_client，否则凭据可能被重定向泄漏。
+                    reqwest::Client::builder()
+                        .user_agent(USER_AGENT)
+                        .redirect(reqwest::redirect::Policy::none())
+                        .build()
+                        .unwrap_or_else(|fallback_error| {
+                            tracing::warn!(
+                                error = %fallback_error,
+                                "F-1: failed to build no-redirect fallback client, using reqwest::Client::new()"
+                            );
+                            reqwest::Client::new()
+                        })
+                } else {
+                    default_client()
+                }
             })
         })
         .clone()
