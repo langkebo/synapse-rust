@@ -20,6 +20,7 @@ mod api_beacon_location_tests;
 mod api_burn_after_read_redaction_tests;
 mod api_captcha_routes_tests;
 mod api_client_access_hardening_tests;
+pub(crate) mod api_client_access_support;
 mod api_client_access_tests;
 mod api_content_scanner_integration_tests;
 mod api_create_room_auth_tests;

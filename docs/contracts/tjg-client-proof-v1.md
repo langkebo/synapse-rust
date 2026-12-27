@@ -51,7 +51,8 @@
 
 ### 2.2 签名原文（signing input）
 
-签名原文为 UTF-8 字符串，固定 8 行、以单个 `\n` 连接，**末尾没有换行符**：
+签名原文为 UTF-8 字符串，默认固定 8 行、以单个 `\n` 连接，**末尾没有换行符**。
+启用应用证明并携带 `X-Tjg-Attestation` 时，在上述 8 行之后追加第 9 行 `sha256_hex(attestation.trim())`（小写十六进制），把凭证绑定到设备 Proof；未携带该头时保持原 8 行契约兼容：
 
 ```text
 v1
@@ -144,8 +145,8 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 
 ## 7. 应用证明与 mTLS（可选增强）
 
-- `require_attestation=true`：客户端必须在 `X-Tjg-Attestation` 提供凭证；服务端 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "..."}`，2xx 且响应 JSON `{"valid": true}` 视为通过，超时 `attestation_timeout_seconds`（默认 5 秒）。验证服务不可用时请求被拒绝（fail-closed）。
-- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单。非可信 peer 注入的头一律忽略。
+- `require_attestation=true`：客户端必须在 `X-Tjg-Attestation` 提供凭证，并按 §2.2 将凭证摘要纳入签名原文；服务端在 Proof 验签与 nonce 防重放通过后 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "...", "nonce": "...", "timestamp_ms": ..., "method": "...", "path": "..."}`（身份与请求上下文取自已验签 Proof），2xx 且响应 JSON `{"valid": true}` 视为通过；可选返回 `expires_at_ms`（服务端时间校验）与 `expires_in_seconds`（限制缓存 TTL）。验证服务调用可配置 `attestation_verifier_auth_token`（`env:`/`file:`/`kms:`/`hsm:` SecretRef，以 `Authorization: Bearer` 发送），成功结果按 `sha256(install_id\nkey_id\nattestation)` 缓存 `attestation_cache_ttl_seconds`（默认 60 秒，0 禁用）。验证服务不可用或响应非法时请求被拒绝（fail-closed），响应体上限 64 KiB。
+- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。非可信 peer 注入的头一律忽略。
 
 ## 8. 固定测试向量
 
@@ -165,6 +166,6 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 
 ## 9. 升级与兼容性要求
 
-- 协议变更必须升版本（`X-Tjg-Proof-Version`），不得在 v1 内改变签名原文、字段含义或编码规则；
+- 协议变更必须升版本（`X-Tjg-Proof-Version`），不得在 v1 内改变字段含义或编码规则；签名原文唯一兼容扩展为 §2.2 约定的 attestation 第 9 行（未携带 attestation 时严格保持原 8 行）；
 - 服务端在 `client_access.mode=audit` 阶段只记录不拦截，便于客户端灰度；切到 `app_only` 前客户端必须以 `VITE_CLIENT_PROOF_MODE=enforce` 发布并确保设备身份密钥可用；
 - 客户端遇到 `M_CLIENT_PROOF_REQUIRED`/`M_CLIENT_PROOF_REPLAY` 应使用新 nonce/timestamp 重签重试一次；遇到 `M_CLIENT_REVOKED` 应清理会话并重新走设备绑定；遇到 `M_CLIENT_ATTESTATION_REQUIRED`/`M_CLIENT_FORBIDDEN` 应提示客户端升级或环境不受支持，不得绕过。

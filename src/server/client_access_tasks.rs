@@ -6,14 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use synapse_common::auth_secrets_runtime;
+use synapse_common::server_metrics::global_server_metrics;
 use synapse_storage::audit::{AuditEventStorage, CreateAuditEventRequest};
 use synapse_storage::token_signing_state::{TokenSigningRotationOutcome, TokenSigningStateStorage};
 use synapse_storage::ClientAccessStorage;
 
-/// 过期 Token 绑定清理周期（秒）。
-const TOKEN_BINDING_CLEANUP_INTERVAL_SECS: u64 = 3600;
-/// 历史未记录 `token_store_hash` 的绑定宽限期（秒）。
-const LEGACY_BINDING_GRACE_SECS: i64 = 7 * 24 * 3600;
 /// 全局登出标记 TTL，与 `synapse_services::auth::TOKEN_CACHE_TTL_SECS`（300s）保持一致。
 const EMERGENCY_LOGOUT_MARKER_TTL_SECS: u64 = 300;
 
@@ -32,10 +29,16 @@ impl SynapseServer {
         let storage = TokenSigningStateStorage::new((*pool).clone());
         match storage.reconcile_active_kid(&active_kid, &configured_kids, current_timestamp_millis()).await {
             Ok(outcome) if outcome.emergency_rotation => {
+                if let Some(metrics) = global_server_metrics() {
+                    metrics.record_client_access_key_rotation("emergency");
+                }
                 self.apply_token_signing_emergency_rotation(pool, &outcome).await;
             }
             Ok(outcome) => {
                 if let Some(previous) = outcome.previous_active_kid {
+                    if let Some(metrics) = global_server_metrics() {
+                        metrics.record_client_access_key_rotation("normal");
+                    }
                     let now_ms = current_timestamp_millis();
                     let request_id = format!("startup:{now_ms}");
                     tracing::info!(
@@ -154,8 +157,11 @@ impl SynapseServer {
         }
         let pool = self.app_state.services.database_pool();
         let shutdown = self.app_state.services.shutdown_token.clone();
+        let client_access = self.app_state.services.core.config.client_access.clone();
+        let interval_secs = client_access.binding_cleanup_interval_seconds;
+        let legacy_grace_secs = client_access.binding_cleanup_legacy_grace_seconds as i64;
         tokio::spawn(async move {
-            let mut timer = tokio::time::interval(Duration::from_secs(TOKEN_BINDING_CLEANUP_INTERVAL_SECS));
+            let mut timer = tokio::time::interval(Duration::from_secs(interval_secs));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             // interval 首次 tick 立即完成；跳过以避免启动瞬间与对账争用连接。
             timer.tick().await;
@@ -169,12 +175,22 @@ impl SynapseServer {
                     _ = timer.tick() => {
                         let storage = ClientAccessStorage::new((*pool).clone());
                         match storage
-                            .cleanup_expired_bindings(current_timestamp_millis(), LEGACY_BINDING_GRACE_SECS)
+                            .cleanup_expired_bindings(current_timestamp_millis(), legacy_grace_secs)
                             .await
                         {
                             Ok(0) => tracing::debug!("token binding cleanup: no expired bindings"),
-                            Ok(deleted) => tracing::info!(deleted, "token binding cleanup: removed expired bindings"),
-                            Err(error) => tracing::warn!(%error, "token binding cleanup failed"),
+                            Ok(deleted) => {
+                                if let Some(metrics) = global_server_metrics() {
+                                    metrics.record_client_access_binding_cleanup(deleted, true);
+                                }
+                                tracing::info!(deleted, "token binding cleanup: removed expired bindings");
+                            }
+                            Err(error) => {
+                                if let Some(metrics) = global_server_metrics() {
+                                    metrics.record_client_access_binding_cleanup(0, false);
+                                }
+                                tracing::warn!(%error, "token binding cleanup failed");
+                            }
                         }
                     }
                 }

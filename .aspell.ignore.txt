@@ -225,6 +225,7 @@ createeventparams
 createroom
 credentialauth
 creds
+crl
 crlf
 cron
 crontab
@@ -694,6 +695,7 @@ nullable
 oauth
 oauthclientstoreapi
 observability
+ocsp
 og
 oid
 oidc
@@ -931,6 +933,7 @@ searchindexstorage
 searchindexstoreapi
 searchservice
 secp
+secretref
 securenoncegenerator
 sed
 sem

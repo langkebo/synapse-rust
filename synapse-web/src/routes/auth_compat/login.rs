@@ -75,11 +75,17 @@ pub(crate) async fn login(
             .and_then(|v| v.as_str())
             .ok_or_else(|| ApiError::bad_request("Token required for m.login.token".to_string()))?;
 
-        let (user_id, _existing_device_id) = ctx
-            .login_token_service
-            .consume(token)
-            .await?
-            .ok_or_else(|| ApiError::forbidden("Invalid or expired login token".to_string()))?;
+        let Some((user_id, _existing_device_id)) = ctx.login_token_service.consume(token).await? else {
+            log_security_audit(
+                "auth.login.m_token_failed",
+                &audit_request_id(&headers),
+                "",
+                &audit_install_id(proof.as_ref(), &headers),
+                &signing_kid_for_audit(),
+                "reason=invalid_or_expired_token",
+            );
+            return Err(ApiError::forbidden("Invalid or expired login token".to_string()));
+        };
 
         // The login token may not name a device.
         // `device_id: None`), so the service generates a fresh id. It also
@@ -146,6 +152,14 @@ pub(crate) async fn login(
             .ok_or_else(|| ApiError::bad_request("User required for m.login.application_service".to_string()))?;
 
         if !ctx.app_service_manager.can_login_as(&service, user_id) {
+            log_security_audit(
+                "auth.login.application_service_failed",
+                &audit_request_id(&headers),
+                user_id,
+                &audit_install_id(proof.as_ref(), &headers),
+                &signing_kid_for_audit(),
+                &format!("reason=namespace_denied as_id={}", service.as_id),
+            );
             return Err(ApiError::forbidden("Application service may not log in as this user".to_string()));
         }
 
@@ -208,6 +222,14 @@ pub(crate) async fn login(
     // ── m.login.password (default) ──
     // 审计 #9：password_config.enabled = false 时拒绝本地密码登录。
     if !ctx.config.password_config.enabled {
+        log_security_audit(
+            "auth.login.failed",
+            &audit_request_id(&headers),
+            "",
+            &audit_install_id(proof.as_ref(), &headers),
+            &signing_kid_for_audit(),
+            "method=password reason=password_login_disabled",
+        );
         return Err(ApiError::forbidden("Password login is disabled on this server".to_string()));
     }
     let username = body
@@ -286,7 +308,21 @@ pub(crate) async fn login(
     };
     let login_req = PasswordLoginRequest { username, password, device_id, initial_display_name, mfa_code };
 
-    let (user, access_token, refresh_token, device_id) = authenticate_local_password(&login_ctx, &login_req).await?;
+    let (user, access_token, refresh_token, device_id) = match authenticate_local_password(&login_ctx, &login_req).await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            log_security_audit(
+                "auth.login.failed",
+                &audit_request_id(&headers),
+                login_req.username,
+                &audit_install_id(proof.as_ref(), &headers),
+                &signing_kid_for_audit(),
+                "method=password",
+            );
+            return Err(error);
+        }
+    };
 
     bind_new_session_tokens(
         &state,

@@ -350,7 +350,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     ("/widgets", {"POST"}, _BASE_AUTH),
     ("/external_services", {"GET"}, _BASE_AUTH),
     ("/user/burn", {"GET", "POST", "PUT"}, _BASE_AUTH),
-    ("/auth_metadata", {"GET"}, _BASE_AUTH),
     ("/config/client", {"GET"}, _BASE_AUTH),
     ("/rendezvous", {"POST"}, _BASE_AUTH),
     ("/version", {"GET"}, _BASE_AUTH),

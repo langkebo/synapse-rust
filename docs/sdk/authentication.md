@@ -450,7 +450,8 @@ async function refresh(base: string, refreshToken: string) {
   JS 层只拿公开身份与已签名 Header，禁止将私钥写入 localStorage 或上传服务端；
 - 服务端 `app_only` 前必须先以 `audit` 模式灰度，确认拒绝原因中不再有正常客户端；
 - 启用 `require_attestation=true` 时客户端还需在请求头附带 `X-Tjg-Attestation`（Play Integrity / App Attest /
-  DeviceCheck 凭证）；启用 `require_mtls=true` 时需通过部署侧分发的客户端证书经可信网关访问。
+  DeviceCheck 凭证），并将 `sha256_hex(attestation.trim())` 作为签名原文第 9 行绑定到 Proof（不带该头时保持 8 行）；
+  启用 `require_mtls=true` 时需通过部署侧分发的客户端证书经可信网关访问。
 
 ### 请求头（每次请求与重试都要重新生成 timestamp/nonce）
 
@@ -472,7 +473,7 @@ X-Tjg-Proof: v1.<base64url(payload JSON)>.<base64url(64字节 r||s)>
   首次请求通过 `X-Tjg-Public-Key` 提交公钥并绑定 `install_id`；
 - 已认证请求 `token_hash = sha256(access_token 原文)` 小写十六进制；刷新请求
   `token_hash = sha256(refresh_token 原文)` 小写十六进制，同时放在 `X-Tjg-Token-Hash` 头；
-- 签名原文为 8 行 `\n` 分隔（末尾无换行）：`v1`、`install_id`、`key_id`、`ts`、`nonce`、`METHOD`（大写）、
+- 签名原文为 8 行 `\n` 分隔（末尾无换行）；携带 `X-Tjg-Attestation` 时在第 8 行后追加第 9 行 `sha256_hex(attestation.trim())`。8 行内容：`v1`、`install_id`、`key_id`、`ts`、`nonce`、`METHOD`（大写）、
   `path_with_query`、`token_hash`。
 
 ### 设备安装绑定与生命周期

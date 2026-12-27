@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::auth_secrets::SecretRef;
+
 /// 客户端接入模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -40,14 +42,24 @@ pub struct ClientAccessConfig {
     pub attestation_verification_url: Option<String>,
     /// 应用证明验证请求超时（秒），默认 5。
     pub attestation_timeout_seconds: u64,
+    /// 应用证明验证服务的 Bearer Token 引用（`env:`/`file:`/`kms:`/`hsm:`），可选。
+    pub attestation_verifier_auth_token: Option<SecretRef>,
+    /// 应用证明验证成功结果缓存时长（秒），0 表示禁用缓存，默认 60。
+    pub attestation_cache_ttl_seconds: u64,
     /// 是否要求客户端证书（mTLS）：由可信网关终止 mTLS 并透传已验证客户端证书头。
     pub require_mtls: bool,
     /// 可信网关透传的客户端证书头（支持 PEM / percent-encoded PEM / XFCC `Cert="..."`）。
     pub mtls_client_cert_header: String,
     /// 允许注入 `mtls_client_cert_header` 的网关 IP/CIDR 列表；`require_mtls=true` 时必须非空。
     pub mtls_trusted_proxies: Vec<String>,
-    /// 可选客户端证书 SHA-256 白名单（证书 DER 的小写十六进制指纹）；为空表示信任网关的链校验结果。
+    /// 可选客户端证书 SHA-256 白名单（证书 DER 的小写十六进制指纹）。
     pub mtls_allowed_cert_sha256: Vec<String>,
+    /// 白名单为空时，必须显式设为 `true` 才允许仅依赖网关的证书链校验结果。
+    pub mtls_trust_gateway_chain_validation: bool,
+    /// 过期 Token 绑定后台清理间隔（秒），默认 3600。
+    pub binding_cleanup_interval_seconds: u64,
+    /// 无关联 Token 行的 legacy 绑定记录宽限时长（秒），默认 604800（7 天）。
+    pub binding_cleanup_legacy_grace_seconds: u64,
 }
 
 impl Default for ClientAccessConfig {
@@ -65,10 +77,15 @@ impl Default for ClientAccessConfig {
             require_attestation: false,
             attestation_verification_url: None,
             attestation_timeout_seconds: 5,
+            attestation_verifier_auth_token: None,
+            attestation_cache_ttl_seconds: 60,
             require_mtls: false,
             mtls_client_cert_header: "x-forwarded-client-cert".to_string(),
             mtls_trusted_proxies: Vec::new(),
             mtls_allowed_cert_sha256: Vec::new(),
+            mtls_trust_gateway_chain_validation: false,
+            binding_cleanup_interval_seconds: 3600,
+            binding_cleanup_legacy_grace_seconds: 604800,
         }
     }
 }
@@ -111,6 +128,12 @@ impl ClientAccessConfig {
                     .to_string(),
             );
         }
+        if !(60..=86400).contains(&self.binding_cleanup_interval_seconds) {
+            return Err("client_access.binding_cleanup_interval_seconds must be between 60 and 86400".to_string());
+        }
+        if self.binding_cleanup_legacy_grace_seconds > 2_592_000 {
+            return Err("client_access.binding_cleanup_legacy_grace_seconds must be between 0 and 2592000".to_string());
+        }
         self.validate_mtls()?;
         self.validate_attestation()?;
         Ok(())
@@ -146,6 +169,11 @@ impl ClientAccessConfig {
                     .to_string(),
             );
         }
+        if self.require_mtls && self.mtls_allowed_cert_sha256.is_empty() && !self.mtls_trust_gateway_chain_validation {
+            return Err("client_access.require_mtls requires either mtls_allowed_cert_sha256 or explicit \
+                 mtls_trust_gateway_chain_validation=true"
+                .to_string());
+        }
         Ok(())
     }
 
@@ -153,11 +181,35 @@ impl ClientAccessConfig {
         if !(1..=30).contains(&self.attestation_timeout_seconds) {
             return Err("client_access.attestation_timeout_seconds must be between 1 and 30".to_string());
         }
+        if self.attestation_cache_ttl_seconds > 3600 {
+            return Err("client_access.attestation_cache_ttl_seconds must be between 0 and 3600".to_string());
+        }
+        if let Some(token) = &self.attestation_verifier_auth_token {
+            if token.source_kind() == "unsupported" {
+                return Err(
+                    "client_access.attestation_verifier_auth_token must use env:, file:, kms: or hsm:".to_string()
+                );
+            }
+        }
         match self.attestation_verification_url.as_deref().map(str::trim) {
             Some(url) if !url.is_empty() => {
-                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                let parsed = url::Url::parse(url)
+                    .map_err(|_| format!("client_access.attestation_verification_url is not a valid URL: {url}"))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
                     return Err(format!(
                         "client_access.attestation_verification_url must use http:// or https://: {url}"
+                    ));
+                }
+                if parsed.host_str().is_none() {
+                    return Err(format!("client_access.attestation_verification_url must include a host: {url}"));
+                }
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    return Err("client_access.attestation_verification_url must not contain credentials".to_string());
+                }
+                let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"));
+                if parsed.scheme() == "http" && !loopback {
+                    return Err(format!(
+                        "client_access.attestation_verification_url must use https:// for non-loopback hosts: {url}"
                     ));
                 }
             }
@@ -219,10 +271,17 @@ mod tests {
         assert!(mtls.validate().expect_err("require_mtls without proxies must fail").contains("mtls_trusted_proxies"));
 
         mtls.mtls_trusted_proxies = vec!["10.0.0.0/8".to_string(), "127.0.0.1".to_string()];
+        assert!(mtls
+            .validate()
+            .expect_err("require_mtls without whitelist or explicit gateway trust must fail")
+            .contains("mtls_trust_gateway_chain_validation"));
+        mtls.mtls_allowed_cert_sha256 = vec!["a".repeat(64)];
         mtls.validate().expect("valid mtls config");
         mtls.mtls_allowed_cert_sha256 = vec!["abc".to_string()];
         assert!(mtls.validate().expect_err("bad fingerprint").contains("64-char hex"));
-        mtls.mtls_allowed_cert_sha256 = vec!["a".repeat(64)];
+        mtls.mtls_allowed_cert_sha256.clear();
+        mtls.mtls_trust_gateway_chain_validation = true;
+        mtls.validate().expect("explicit gateway chain trust accepted");
         mtls.mtls_trusted_proxies = vec!["not-an-ip".to_string()];
         assert!(mtls.validate().expect_err("bad proxy").contains("IP or CIDR"));
     }
@@ -233,9 +292,27 @@ mod tests {
         assert!(config.validate().expect_err("missing verifier").contains("attestation_verification_url"));
         config.attestation_verification_url = Some("https://attestation.internal/verify".to_string());
         config.validate().expect("valid attestation config");
+        config.attestation_verification_url = Some("http://127.0.0.1:18080/verify".to_string());
+        config.validate().expect("loopback http verifier allowed for local testing");
+        for bad_url in [
+            "http://attestation.internal/verify",
+            "https://user:pass@attestation.internal/verify",
+            "https://",
+            "not a url",
+        ] {
+            config.attestation_verification_url = Some(bad_url.to_string());
+            config.validate().expect_err("unsafe verifier url must be rejected");
+        }
+        config.attestation_verification_url = Some("https://attestation.internal/verify".to_string());
         config.attestation_timeout_seconds = 0;
         assert!(config.validate().expect_err("bad timeout").contains("between 1 and 30"));
         config.attestation_timeout_seconds = 5;
+        config.attestation_cache_ttl_seconds = 3601;
+        assert!(config.validate().expect_err("bad cache ttl").contains("between 0 and 3600"));
+        config.attestation_cache_ttl_seconds = 60;
+        config.attestation_verifier_auth_token = Some(SecretRef::from("plain-token"));
+        assert!(config.validate().expect_err("plain token source").contains("env:, file:, kms: or hsm:"));
+        config.attestation_verifier_auth_token = Some(SecretRef::from("env:ATTESTATION_VERIFIER_TOKEN"));
         config.attestation_verification_url = Some("ftp://attestation.internal".to_string());
         assert!(config.validate().expect_err("bad scheme").contains("http:// or https://"));
     }

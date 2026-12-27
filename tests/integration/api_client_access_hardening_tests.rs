@@ -16,7 +16,7 @@ use tower::ServiceExt;
 use synapse_common::config::ClientAccessMode;
 use synapse_services::client_access::{ClientAccessService, ClientAccessStorage};
 
-use super::api_client_access_tests::{now_ms, setup_app_only, sha256_hex, signed_request, unique_nonce, TestInstall};
+use super::api_client_access_support::{now_ms, setup_app_only, sha256_hex, signed_request, unique_nonce, TestInstall};
 use super::with_local_connect_info;
 
 fn percent_encode(value: &str) -> String {
@@ -52,7 +52,10 @@ async fn signed_request_with_extra_headers(
 ) -> (StatusCode, Value) {
     let nonce = unique_nonce();
     let ts = now_ms();
-    let headers = install.proof_headers(method, uri, token_hash, &nonce, ts, include_public_key);
+    let attestation =
+        extras.iter().find(|(name, _)| name.eq_ignore_ascii_case("x-tjg-attestation")).map(|(_, value)| *value);
+    let headers =
+        install.proof_headers_with_attestation(method, uri, token_hash, &nonce, ts, include_public_key, attestation);
     let mut builder = Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         builder = builder.header(name, value);
@@ -134,6 +137,7 @@ async fn app_only_requires_mtls_certificate_from_trusted_proxy() {
         config.client_access.mode = ClientAccessMode::AppOnly;
         config.client_access.require_mtls = true;
         config.client_access.mtls_trusted_proxies = vec!["127.0.0.1".to_string()];
+        config.client_access.mtls_trust_gateway_chain_validation = true;
     })
     .await;
     let install = TestInstall::new("mtls-basic");
@@ -224,13 +228,19 @@ async fn app_only_mtls_fingerprint_allowlist_is_enforced() {
 
 async fn handle_attestation(
     AxumState(seen): AxumState<Arc<Mutex<Vec<Value>>>>,
+    headers: axum::http::HeaderMap,
     Json(payload): Json<Value>,
-) -> Json<Value> {
+) -> (StatusCode, Json<Value>) {
+    let authorized =
+        headers.get("authorization").and_then(|value| value.to_str().ok()) == Some("Bearer test-verifier-token");
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "valid": false })));
+    }
     let valid = payload.get("attestation").and_then(Value::as_str) == Some("good-attestation")
         && payload.get("install_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
         && payload.get("key_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty());
     seen.lock().expect("verifier state poisoned").push(payload);
-    Json(json!({ "valid": valid }))
+    (StatusCode::OK, Json(json!({ "valid": valid })))
 }
 
 #[tokio::test]
@@ -243,11 +253,16 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
         let _ = axum::serve(listener, verifier).await;
     });
 
+    let token_env = format!("SYNAPSE_TEST_ATTESTATION_TOKEN_{}", unique_nonce());
+    std::env::set_var(&token_env, "test-verifier-token");
+    let token_ref = format!("env:{token_env}");
     let (app, _state) = super::setup_fresh_test_app_with_raw_config(move |config| {
         config.client_access.mode = ClientAccessMode::AppOnly;
         config.client_access.require_attestation = true;
         config.client_access.attestation_verification_url = Some(url);
         config.client_access.attestation_timeout_seconds = 3;
+        config.client_access.attestation_cache_ttl_seconds = 60;
+        config.client_access.attestation_verifier_auth_token = Some(token_ref.as_str().into());
     })
     .await;
     let install = TestInstall::new("attestation");
@@ -258,6 +273,23 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
     assert!(seen.lock().expect("verifier state").is_empty(), "missing header must not call verifier");
+
+    // 无效 Proof 即使携带合法 attestation 头也必须在验签阶段拒绝，不得调用外部验证服务。
+    let nonce = unique_nonce();
+    let ts = now_ms();
+    let mut builder = Request::builder().method("GET").uri("/_matrix/client/v3/login");
+    for (name, value) in install.proof_headers("GET", "/_matrix/client/v3/login", "anonymous", &nonce, ts, true) {
+        let value = if name == "X-Tjg-Proof" { "v1.invalid.invalid".to_string() } else { value };
+        builder = builder.header(name, value);
+    }
+    let request = builder.header("x-tjg-attestation", "good-attestation").body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_PROOF_REQUIRED");
+    assert!(seen.lock().expect("verifier state").is_empty(), "invalid proof must not call verifier");
 
     let (status, body) = signed_request_with_extra_headers(
         &app,
@@ -275,21 +307,37 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
 
-    let (status, body) = signed_request_with_extra_headers(
-        &app,
-        &install,
-        "GET",
-        "/_matrix/client/v3/login",
-        "anonymous",
-        None,
-        None,
-        None,
-        true,
-        &[("x-tjg-attestation", "good-attestation")],
-    )
-    .await;
+    let nonce = unique_nonce();
+    let ts = now_ms();
+    let build_good_request = |nonce: &str, ts: i64| {
+        let mut builder = Request::builder().method("GET").uri("/_matrix/client/v3/login");
+        for (name, value) in install.proof_headers_with_attestation(
+            "GET",
+            "/_matrix/client/v3/login",
+            "anonymous",
+            nonce,
+            ts,
+            true,
+            Some("good-attestation"),
+        ) {
+            builder = builder.header(name, value);
+        }
+        builder.header("x-tjg-attestation", "good-attestation").body(Body::empty()).unwrap()
+    };
+    let response = app.clone().oneshot(with_local_connect_info(build_good_request(&nonce, ts))).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["flows"].is_array());
+
+    // 相同 nonce 重放必须在 attestation 校验前被拒绝，不重复调用外部验证服务。
+    let response = app.clone().oneshot(with_local_connect_info(build_good_request(&nonce, ts))).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_PROOF_REPLAY");
 
     let payloads = seen.lock().expect("verifier state").clone();
     assert_eq!(payloads.len(), 2, "bad and good attestations must both be verified");
@@ -297,6 +345,20 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
     assert_eq!(payloads[1]["attestation"], "good-attestation");
     assert_eq!(payloads[1]["install_id"], install.install_id.as_str());
     assert_eq!(payloads[1]["key_id"], install.key_id.as_str());
+    assert_eq!(payloads[1]["nonce"], nonce.as_str());
+    assert_eq!(payloads[1]["timestamp_ms"], ts);
+    assert_eq!(payloads[1]["method"], "GET");
+    assert_eq!(payloads[1]["path"], "/_matrix/client/v3/login");
+
+    // 相同 attestation + 新 nonce 命中短期缓存，不再调用外部验证服务。
+    let new_nonce = unique_nonce();
+    let response = app.clone().oneshot(with_local_connect_info(build_good_request(&new_nonce, ts))).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seen.lock().expect("verifier state").len(), 2, "cached attestation must not call verifier again");
+    std::env::remove_var(&token_env);
     server.abort();
 }
 
@@ -413,4 +475,42 @@ async fn app_only_revocation_and_logout_all_immediately_invalidate_caches() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_BINDING_MISMATCH");
+}
+
+#[tokio::test]
+async fn app_only_attestation_verifier_auth_failure_is_fail_closed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind verifier");
+    let url = format!("http://{}/verify", listener.local_addr().expect("verifier addr"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let verifier = Router::new().route("/verify", post(handle_attestation)).with_state(seen.clone());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, verifier).await;
+    });
+
+    // 不配置验证器 Bearer Token：验证服务返回 401，必须 fail-closed 拒绝请求。
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(move |config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_attestation = true;
+        config.client_access.attestation_verification_url = Some(url);
+        config.client_access.attestation_timeout_seconds = 3;
+    })
+    .await;
+    let install = TestInstall::new("attestation-auth");
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-attestation", "good-attestation")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
+    assert!(seen.lock().expect("verifier state").is_empty(), "unauthorized verifier must not record payload");
+    server.abort();
 }

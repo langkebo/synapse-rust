@@ -201,6 +201,32 @@ impl ServerMetrics {
         self.client_access_active_installations.set(count as f64);
     }
 
+    /// 记录一次应用证明验证服务调用。
+    pub fn record_client_access_attestation_verifier_call(&self) {
+        self.client_access_attestation_verifier_calls_total.inc();
+    }
+
+    /// 记录一次应用证明验证结果缓存命中。
+    pub fn record_client_access_attestation_cache_hit(&self) {
+        self.client_access_attestation_cache_hits_total.inc();
+    }
+
+    /// 记录一次绑定清理结果：成功时累加删除数量，失败时递增失败计数。
+    pub fn record_client_access_binding_cleanup(&self, deleted: u64, success: bool) {
+        if success {
+            if deleted > 0 {
+                self.client_access_binding_cleanup_deleted_total.inc_by(deleted);
+            }
+        } else {
+            self.client_access_binding_cleanup_failures_total.inc();
+        }
+    }
+
+    /// 记录一次 Token 签名密钥轮换，`kind` 为 `normal` 或 `emergency`。
+    pub fn record_client_access_key_rotation(&self, kind: &str) {
+        self.client_access_key_rotations_total.observe(&[kind]);
+    }
+
     /// Record a Megolm session-key read for a recipient.
     ///
     /// `result` is a free-form label (e.g. `"hit"`, `"miss_db_hit"`,

@@ -184,6 +184,16 @@ impl ServerMetrics {
                 .register_histogram("client_access_proof_verification_duration_ms".to_string()),
             client_access_active_installations: collector
                 .register_gauge("client_access_active_installations".to_string()),
+            client_access_attestation_verifier_calls_total: collector
+                .register_counter("client_access_attestation_verifier_calls_total".to_string()),
+            client_access_attestation_cache_hits_total: collector
+                .register_counter("client_access_attestation_cache_hits_total".to_string()),
+            client_access_binding_cleanup_deleted_total: collector
+                .register_counter("client_access_binding_cleanup_deleted_total".to_string()),
+            client_access_binding_cleanup_failures_total: collector
+                .register_counter("client_access_binding_cleanup_failures_total".to_string()),
+            client_access_key_rotations_total: collector
+                .create_dynamic_counter_template("client_access_key_rotations_total".to_string(), vec!["kind"]),
             collector,
         }
     }

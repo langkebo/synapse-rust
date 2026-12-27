@@ -401,13 +401,6 @@ overrides:
   #   - 5xx 一律**不在**列表里。
   # ===========================================================================
 
-  # ---- 客户端认证元数据（MSC2965 的 v1 / unstable 入口）----
-  # 未开认证发现能力时 404 M_UNRECOGNIZED；开启后 200 JSON。
-  "GET /_matrix/client/v1/auth_metadata":
-    expect_status: [200, 404]
-  "GET /_matrix/client/unstable/org.matrix.msc2965/auth_metadata":
-    expect_status: [200, 404]
-
   # ---- 用户资料读取（含 MSC4133 聚合入口）----
   # 与 displayname/avatar_url 同源：占位符 user_id 走 404，令牌桶可能 429。
   "GET /_matrix/client/v3/profile/{user_id}":

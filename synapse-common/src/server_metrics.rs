@@ -317,6 +317,16 @@ pub struct ServerMetrics {
     pub client_access_proof_verification_duration_ms: Histogram,
     /// 当前 active 状态的客户端安装数。
     pub client_access_active_installations: Gauge,
+    /// 应用证明验证服务实际调用次数。
+    pub client_access_attestation_verifier_calls_total: Counter,
+    /// 应用证明验证结果缓存命中次数。
+    pub client_access_attestation_cache_hits_total: Counter,
+    /// 过期 Token 绑定清理删除数量。
+    pub client_access_binding_cleanup_deleted_total: Counter,
+    /// 过期 Token 绑定清理失败次数。
+    pub client_access_binding_cleanup_failures_total: Counter,
+    /// Token 签名密钥轮换次数，标签 `kind`（normal/emergency）。
+    pub client_access_key_rotations_total: DynamicCounterTemplate,
     collector: Arc<MetricsCollector>,
 }
 

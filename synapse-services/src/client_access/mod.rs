@@ -141,9 +141,6 @@ impl ClientAccessService {
         access_token: Option<&str>,
         now_ms: i64,
     ) -> Result<ClientProofContext, ClientAccessError> {
-        if self.config.require_attestation {
-            attestation::verify_attestation(&self.http, &self.config, headers).await?;
-        }
         let (expected_token_hash, public_key_jwk, installation_for_seen) = match route_kind {
             ProofRouteKind::Anonymous => {
                 let public_key = headers.public_key.as_deref().map(str::trim).filter(|v| !v.is_empty());
@@ -231,9 +228,6 @@ impl ClientAccessService {
             }
         };
 
-        let install_id = headers.install_id.as_deref().map(str::trim).unwrap_or_default().to_string();
-        let key_id = headers.key_id.as_deref().map(str::trim).unwrap_or_default().to_string();
-
         let verified: VerifiedProof = verify_proof_headers(
             headers,
             &public_key_jwk,
@@ -250,13 +244,27 @@ impl ClientAccessService {
             return Err(ClientProofError::Replay.into());
         }
 
+        if self.config.require_attestation {
+            let attestation_request = attestation::AttestationRequest {
+                attestation: headers.attestation.as_deref(),
+                install_id: &verified.install_id,
+                key_id: &verified.key_id,
+                nonce: &verified.nonce,
+                timestamp_ms: verified.timestamp_ms,
+                now_ms,
+                method,
+                path_with_query,
+            };
+            attestation::verify_attestation(&self.http, &self.cache, &self.config, &attestation_request).await?;
+        }
+
         if let Some(installation) = installation_for_seen {
             self.touch_last_seen_throttled(&installation.install_id);
         }
 
         Ok(ClientProofContext {
-            install_id,
-            key_id,
+            install_id: verified.install_id,
+            key_id: verified.key_id,
             public_key_jwk: verified.public_key_jwk,
             token_hash: verified.token_hash,
         })

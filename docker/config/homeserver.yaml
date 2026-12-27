@@ -626,15 +626,22 @@ client_access:
   proof_max_clock_skew_seconds: 60
   proof_nonce_ttl_seconds: 120
   # 可选增强：应用证明（Play Integrity / App Attest / DeviceCheck）。开启时必须提供验证服务地址，
-  # 客户端在 X-Tjg-Attestation 带头；服务端 POST {attestation, install_id, key_id} 并要求 2xx + {"valid": true}。
+  # 客户端在 X-Tjg-Attestation 带头且其摘要纳入 Proof 签名原文第 9 行；
+  # 服务端在 Proof 验签与 nonce 防重放后 POST {attestation, install_id, key_id, nonce, timestamp_ms, method, path}
+  # 并要求 2xx + {"valid": true}（可选 expires_at_ms / expires_in_seconds）。
   require_attestation: false
   # attestation_verification_url: "https://verifier.internal/v1/client-attestation"
   attestation_timeout_seconds: 5
+  # attestation_verifier_auth_token: "env:ATTESTATION_VERIFIER_TOKEN"  # 可选：Bearer Token（SecretRef）
+  attestation_cache_ttl_seconds: 60
   # 可选增强：mTLS。由可信网关终止 TLS 客户端证书并透传已验证证书头；服务端只接受可信代理来源。
   require_mtls: false
   # mtls_client_cert_header: "x-forwarded-client-cert"
   # mtls_trusted_proxies: ["10.0.0.0/8", "172.16.0.0/12"]
   # mtls_allowed_cert_sha256: []   # 可选：客户端证书 DER 的 SHA-256 小写十六进制白名单
+  # mtls_trust_gateway_chain_validation: false  # 白名单为空时必须显式 true，确认信任网关链/吊销校验
+  binding_cleanup_interval_seconds: 3600
+  binding_cleanup_legacy_grace_seconds: 604800
 
 # 后端专用密钥引用：真实密钥只放在 env、挂载的 secret 文件或 KMS/HSM，禁止写入仓库/前端/镜像。
 # 启用前取消注释并注入对应环境变量或挂载文件；启动时会解析校验，缺失或格式错误会阻止启动。

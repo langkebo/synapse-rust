@@ -11,6 +11,11 @@
 | `client_access_rejections_total` | counter | `mode`（`audit`/`app_only`）、`reason`（错误码或拒绝原因） | `synapse-web/src/middleware/client_access/mod.rs` 每次拒绝/审计记录 |
 | `client_access_proof_verification_duration_ms` | histogram | 无（`_bucket/_sum/_count`） | 中间件完成 Proof 校验后记录耗时（毫秒） |
 | `client_access_active_installations` | gauge | 无 | `src/server/startup_tasks.rs` 周期统计 `client_installations` 活跃数（仅启用中间件时刷新） |
+| `client_access_attestation_verifier_calls_total` | counter | 无 | `synapse-services/src/client_access/attestation.rs` 实际调用外部验证服务次数 |
+| `client_access_attestation_cache_hits_total` | counter | 无 | 应用证明验证结果短期缓存命中次数 |
+| `client_access_binding_cleanup_deleted_total` | counter | 无 | `src/server/client_access_tasks.rs` 过期绑定清理删除数量 |
+| `client_access_binding_cleanup_failures_total` | counter | 无 | `src/server/client_access_tasks.rs` 过期绑定清理失败次数 |
+| `client_access_key_rotations_total` | counter | `kind`（`normal`/`emergency`） | `src/server/client_access_tasks.rs` `token_signing` 密钥轮换对账 |
 
 `reason` 取值：
 
@@ -34,6 +39,8 @@
 | `ClientAccessCriticalRejections` | `sum by (mode, reason) (rate(client_access_rejections_total{reason=~"M_CLIENT_PROOF_REQUIRED\|M_CLIENT_BINDING_MISMATCH\|M_CLIENT_REVOKED\|mtls_required\|origin_not_allowed"}[5m])) > 0.2` | 0.2/s / 5m | warning | 关键拒绝持续出现。`M_CLIENT_PROOF_REQUIRED` 激增优先排查客户端升级与时钟；`M_CLIENT_BINDING_MISMATCH`/`M_CLIENT_REVOKED` 对照审计事件 `auth_secrets.token_signing.emergency_rotate` 与管理员吊销记录；`mtls_required` 检查可信网关是否正确透传 `mtls_client_cert_header`；`origin_not_allowed` 检查 `client_access.allowed_origins`。 |
 | `ClientAccessProofVerificationSlow` | `histogram_quantile(0.99, sum(rate(client_access_proof_verification_duration_ms_bucket[5m])) by (le)) > 100` | P99 100ms / 5m | warning | ES256 验签本身为毫秒级；持续偏高通常是 Redis nonce 操作变慢、`client_installations` 缓存频繁回源 PostgreSQL、CPU 饱和，或启用 `require_attestation` 后外部验证服务变慢。 |
 | `ClientAccessActiveInstallationsZero` | `max(client_access_active_installations) == 0` | 0 / 15m | warning | 仅启用中间件时该指标存在。持续为 0 说明设备绑定全部过期/被吊销，或登录/刷新未写入绑定。检查过期绑定清理任务日志与最近的吊销/应急轮换审计事件；新部署尚无登录时确认后可静默。 |
+| `ClientAccessBindingCleanupFailures` | `increase(client_access_binding_cleanup_failures_total[15m]) > 0` | > 0 / 10m | warning | 过期绑定清理失败。检查 PostgreSQL 可用性、锁等待与 `token binding cleanup failed` 日志；长期失败会导致绑定表膨胀并延长过期 Token 残留窗口。 |
+| `ClientAccessKeyRotationEmergency` | `increase(client_access_key_rotations_total{kind="emergency"}[5m]) > 0` | > 0 / 立即 | warning | 发现 `token_signing` 应急轮换并已吊销全部会话/绑定。核对是否为计划操作，并检查 `auth_secrets.token_signing.emergency_rotate` 审计事件。 |
 
 ## 排障常用查询
 
@@ -46,6 +53,15 @@ histogram_quantile(0.99, sum(rate(client_access_proof_verification_duration_ms_b
 
 # 活跃安装数（仅启用中间件时有值）
 max(client_access_active_installations)
+
+# 应用证明外部调用与缓存命中
+sum(rate(client_access_attestation_verifier_calls_total[5m]))
+sum(rate(client_access_attestation_cache_hits_total[5m]))
+
+# 过期绑定清理与密钥轮换
+increase(client_access_binding_cleanup_deleted_total[1h])
+increase(client_access_binding_cleanup_failures_total[1h])
+sum by (kind) (increase(client_access_key_rotations_total[24h]))
 
 # 拒绝原因占比
 sum by (reason) (increase(client_access_rejections_total[1h])) / sum(increase(client_access_rejections_total[1h]))
