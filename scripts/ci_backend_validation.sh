@@ -36,6 +36,22 @@ docker_compose() {
     )
 }
 
+ensure_auth_token_signing_key() {
+    local key_file="$DOCKER_DIR/data/auth_token_signing_2026_12.pem"
+    if [ -s "$key_file" ]; then
+        return 0
+    fi
+    mkdir -p "$DOCKER_DIR/data"
+    local tmp_file="${key_file}.tmp.$$"
+    if ! (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp_file" 2>/dev/null && [ -s "$tmp_file" ]); then
+        log "生成 auth token signing 私钥失败: $key_file"
+        rm -f "$tmp_file"
+        return 1
+    fi
+    mv -f "$tmp_file" "$key_file"
+    chmod 600 "$key_file"
+}
+
 ensure_docker_env() {
     if [ -f "$DOCKER_DIR/.env" ]; then
         return 0
@@ -504,6 +520,7 @@ trap on_error ERR
 
 ensure_docker_env
 load_docker_env
+ensure_auth_token_signing_key
 ensure_clean_stack
 
 case "$MODE" in

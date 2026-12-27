@@ -82,11 +82,29 @@ async fn normal_rotation_keeps_sessions_and_emergency_rotation_revokes_all() {
     let binding_access = format!("bind_access_{user_id}");
     let binding_refresh = format!("bind_refresh_{user_id}");
     storage
-        .bind_token(&binding_access, "inst-rotate", "key-rotate", "access", Some("kid-old"), &access_hash)
+        .bind_token(
+            &binding_access,
+            "inst-rotate",
+            "key-rotate",
+            "access",
+            Some("kid-old"),
+            &access_hash,
+            &user_id,
+            &device_id,
+        )
         .await
         .expect("bind access");
     storage
-        .bind_token(&binding_refresh, "inst-rotate", "key-rotate", "refresh", Some("kid-old"), &refresh_hash)
+        .bind_token(
+            &binding_refresh,
+            "inst-rotate",
+            "key-rotate",
+            "refresh",
+            Some("kid-old"),
+            &refresh_hash,
+            &user_id,
+            &device_id,
+        )
         .await
         .expect("bind refresh");
 
@@ -179,19 +197,37 @@ async fn cleanup_expired_bindings_removes_stale_rows_and_keeps_live_ones() {
     let binding_legacy_old = format!("bind_legacy_old_{user_id}");
     let binding_legacy_recent = format!("bind_legacy_recent_{user_id}");
     storage
-        .bind_token(&binding_expired, "inst-c", "key-c", "access", Some("kid"), &expired_hash)
+        .bind_token(&binding_expired, "inst-c", "key-c", "access", Some("kid"), &expired_hash, &user_id, &device_id)
         .await
         .expect("bind expired");
     storage
-        .bind_token(&binding_revoked, "inst-c", "key-c", "access", Some("kid"), &revoked_hash)
+        .bind_token(&binding_revoked, "inst-c", "key-c", "access", Some("kid"), &revoked_hash, &user_id, &device_id)
         .await
         .expect("bind revoked");
     storage
-        .bind_token(&binding_active_access, "inst-c", "key-c", "access", Some("kid"), &active_access_hash)
+        .bind_token(
+            &binding_active_access,
+            "inst-c",
+            "key-c",
+            "access",
+            Some("kid"),
+            &active_access_hash,
+            &user_id,
+            &device_id,
+        )
         .await
         .expect("bind active access");
     storage
-        .bind_token(&binding_active_refresh, "inst-c", "key-c", "refresh", Some("kid"), &active_refresh_hash)
+        .bind_token(
+            &binding_active_refresh,
+            "inst-c",
+            "key-c",
+            "refresh",
+            Some("kid"),
+            &active_refresh_hash,
+            &user_id,
+            &device_id,
+        )
         .await
         .expect("bind active refresh");
     for (token_hash, age_hours) in [(&binding_legacy_old, 2_i64), (&binding_legacy_recent, 0_i64)] {

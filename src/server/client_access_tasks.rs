@@ -149,12 +149,11 @@ impl SynapseServer {
         }
     }
 
-    /// 周期性清理已失效的 Token 绑定；仅在启用 `client_access` 时启动，
-    /// 保证默认 `matrix_open` 部署不触碰新表。
+    /// 周期性清理已失效的 Token 绑定与孤儿安装关联。
+    ///
+    /// 不再依赖当前 `client_access.mode`：从 `app_only`/`audit` 回滚到 `matrix_open`
+    /// 后仍需按 TTL 回收旧绑定，避免残留数据与失效索引持续存在。
     pub(super) fn spawn_client_access_binding_cleanup_task(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if !self.app_state.services.core.config.client_access.middleware_enabled() {
-            return Ok(());
-        }
         let pool = self.app_state.services.database_pool();
         let shutdown = self.app_state.services.shutdown_token.clone();
         let client_access = self.app_state.services.core.config.client_access.clone();

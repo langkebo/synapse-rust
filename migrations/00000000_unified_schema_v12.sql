@@ -6759,3 +6759,35 @@ CREATE INDEX IF NOT EXISTS idx_token_client_bindings_install_id ON token_client_
 -- signing_kid 用于应急密钥轮换按 kid 吊销绑定）。
 ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS signing_kid TEXT NOT NULL DEFAULT '';
 ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS token_store_hash TEXT NOT NULL DEFAULT '';
+
+-- B-05: 同一设备安装实例可关联多个账号；安装记录保留首次绑定的 user_id 作为主账号，
+-- 账号维度关系写入 client_installation_users，Token 绑定记录 user_id/device_id 归属，
+-- 以支持按账号、按设备精确清理而不影响同设备上的其他账号。
+CREATE TABLE IF NOT EXISTS client_installation_users (
+    install_id  TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (install_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_client_installation_users_user_id ON client_installation_users(user_id);
+ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS device_id TEXT NOT NULL DEFAULT '';
+
+INSERT INTO client_installation_users (install_id, user_id)
+SELECT install_id, user_id FROM client_installations
+ON CONFLICT (install_id, user_id) DO NOTHING;
+
+UPDATE token_client_bindings b
+SET user_id = ci.user_id
+FROM client_installations ci
+WHERE b.install_id = ci.install_id AND b.user_id = '';
+
+UPDATE token_client_bindings b
+SET device_id = COALESCE(
+    (SELECT a.device_id FROM access_tokens a
+     WHERE b.token_kind = 'access' AND a.token_hash = b.token_store_hash AND a.device_id IS NOT NULL),
+    (SELECT r.device_id FROM refresh_tokens r
+     WHERE b.token_kind = 'refresh' AND r.token_hash = b.token_store_hash AND r.device_id IS NOT NULL),
+    ''
+)
+WHERE b.device_id = '';

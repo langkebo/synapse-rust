@@ -236,6 +236,31 @@ email_token_hmac:
     assert!(weak.validate_with_production(true).unwrap_err().contains("too weak for production"));
 }
 
+#[test]
+fn allow_legacy_hs256_defaults_false_and_can_be_enabled_for_migration() {
+    let pem_var = unique_env("TEST_AUTH_SIGNING_PEM_STRICT");
+    std::env::set_var(&pem_var, es256_pem());
+    let base = format!(
+        r#"
+token_signing:
+  active_kid: "2026-12"
+  keys:
+    - kid: "2026-12"
+      algorithm: "ES256"
+      key: "env:{pem_var}"
+"#
+    );
+    let strict: AuthSecretsConfig = serde_norway::from_str(&base).expect("strict yaml");
+    assert!(!strict.allow_legacy_hs256);
+    strict.validate_with_production(true).expect("strict token_signing valid");
+
+    let migration: AuthSecretsConfig =
+        serde_norway::from_str(&format!("{base}allow_legacy_hs256: true\n")).expect("migration yaml");
+    assert!(migration.allow_legacy_hs256);
+    migration.validate_with_production(true).expect("migration token_signing valid");
+    std::env::remove_var(&pem_var);
+}
+
 #[cfg(unix)]
 #[test]
 fn kms_and_hsm_references_resolve_through_external_resolver() {

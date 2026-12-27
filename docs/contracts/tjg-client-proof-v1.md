@@ -18,7 +18,7 @@
 | `X-Tjg-Key-Id` | 所有受保护请求 | 设备 P-256 公钥指纹（见 §4），1..=128 字节 |
 | `X-Tjg-Timestamp` | 所有受保护请求 | Unix 毫秒时间戳（十进制整数） |
 | `X-Tjg-Nonce` | 所有受保护请求 | base64url 随机值，长度 16..=64，字符集 `[A-Za-z0-9_-]` |
-| `X-Tjg-Token-Hash` | 所有受保护请求（服务端强制比对；refresh 必填） | `anonymous` 或 64 位小写十六进制 SHA-256 |
+| `X-Tjg-Token-Hash` | 所有受保护请求（必需） | `anonymous` 或 64 位小写十六进制 SHA-256 |
 | `X-Tjg-Public-Key` | 匿名首次绑定（登录/注册） | `base64url(规范化 JWK JSON)`，无填充 |
 | `X-Tjg-Proof` | 所有受保护请求 | `v1.<payload>.<signature>`（见 §3） |
 | `X-Tjg-Attestation` | `client_access.require_attestation=true` | 应用证明凭证，由配置的验证服务校验 |
@@ -75,7 +75,7 @@ v1
 | 普通已认证请求 | `lowercase_hex(sha256(access_token 原始字符串 UTF-8))` |
 | 刷新（`POST .../refresh`） | `lowercase_hex(sha256(refresh_token 原始字符串 UTF-8))` |
 
-`token_hash` 只对 Token 原文做 SHA-256，不包含 `Bearer` 前缀，不做二次编码。刷新请求的 `X-Tjg-Token-Hash` 与载荷 `token_hash` 必须一致，且 Handler 校验请求体中的 refresh token 哈希与其一致。
+`token_hash` 只对 Token 原文做 SHA-256，不包含 `Bearer` 前缀，不做二次编码。所有受保护请求都必须携带非空的 `X-Tjg-Token-Hash`（包括匿名首次绑定与匿名后续请求），且请求头值与载荷 `token_hash`、服务端按路由语义计算的预期值三者一致；请求头缺失或为空按缺少必需头拒绝，返回 `M_CLIENT_PROOF_REQUIRED`。刷新请求的 Handler 还会校验请求体中的 refresh token 哈希与上述值一致。
 
 ### 2.4 匿名路由分类
 
@@ -128,15 +128,22 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 3. 校验 nonce 字符/长度，并在验签通过后通过 Redis 单命令 `SET NX PX` 占用 `client:proof:nonce:{key_id}:{nonce}`，TTL 为 `proof_nonce_ttl_seconds`（默认 120 秒，必须 ≥ 时钟偏差）；
 4. 按路由语义取得设备公钥（匿名首次绑定取 `X-Tjg-Public-Key`；匿名后续与已认证/刷新请求取 `client_installations` 记录，缓存未命中回源数据库），设备不存在或已吊销即拒绝；
 5. 重算 `key_id`、核对载荷与请求头、核对 `token_hash`，最后执行 ES256 验签；
-6. 非匿名请求同时校验 access/refresh token 的 `token_client_bindings` 绑定与 `install_id`/`key_id` 一致性。
+6. 非匿名请求同时校验 access/refresh token 的 `token_client_bindings` 绑定与 `install_id`/`key_id`/`user_id`/`device_id` 一致性。
 
-时间窗校验失败、字段不一致、未知设备或验签失败均映射为 `M_CLIENT_PROOF_REQUIRED`（HTTP 401）；Token 绑定不一致映射为 `M_CLIENT_BINDING_MISMATCH`（HTTP 403）。
+时间窗校验失败、字段不一致、缺少 `X-Tjg-Token-Hash`、未知设备或验签失败均映射为 `M_CLIENT_PROOF_REQUIRED`（HTTP 401）；Token 绑定不一致映射为 `M_CLIENT_BINDING_MISMATCH`（HTTP 403）。
+
+### 5.1 绑定生命周期与多账号
+
+- 同一设备安装（`install_id`）可以关联多个账号：`client_installation_users` 保存安装与账号的映射，`token_client_bindings` 保存 Token 的 `user_id`/`device_id` 归属；列表与清理均按账号和设备维度精确执行，不因同设备上存在其他账号而误删。
+- 自助改密、账号停用/删除、管理员批量停用、管理员驱逐、设备吊销、单设备登出与 Guest 注册/升级都会同步清理对应绑定；`logout_devices=true` 清理该账号全部设备的绑定，`logout_devices=false` 仅保留当前设备绑定。
+- 签发新会话时绑定写入失败会在 `app_only` 下撤销已签发的 access/refresh token，避免返回未绑定的孤儿 Token；清理任务不再受 `client_access.mode` 门控，回滚到 `matrix_open` 后仍按 TTL 回收过期绑定与孤儿安装关联。
+- 已吊销的设备安装（`status = 'revoked'`）不能被后续请求重新激活；客户端必须生成新的安装身份重新绑定。
 
 ## 6. 错误码
 
 | `errcode` | HTTP | 触发条件 |
 |---|---|---|
-| `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少/无效 Proof、版本不支持、时间戳超窗、nonce 格式非法、公钥/`key_id` 不符、载荷与头/请求不匹配、验签失败、首次绑定冲突 |
+| `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少/无效 Proof、缺少 `X-Tjg-Token-Hash`、版本不支持、时间戳超窗、nonce 格式非法、公钥/`key_id` 不符、载荷与头/请求不匹配、验签失败、首次绑定冲突 |
 | `M_CLIENT_PROOF_REPLAY` | 403 | nonce 在 TTL 内已被使用 |
 | `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表、`app_only` 访问浏览器回退页、`require_mtls=true` 但未提供可信 mTLS 客户端证书 |
 | `M_CLIENT_REVOKED` | 403 | 设备安装已吊销 |

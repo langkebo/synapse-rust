@@ -50,6 +50,13 @@ pub trait TokenAuth: Send + Sync {
     /// See [`revoke_devices`].
     async fn revoke_devices(&self, user_id: &str, device_ids: &[String]) -> ApiResult<u64>;
 
+    /// 按原始 refresh token 值吊销单条 refresh token。
+    ///
+    /// 用于 Token 已签发但设备绑定失败时的补偿撤销，避免遗留可用孤儿 refresh token。
+    async fn revoke_refresh_token(&self, _refresh_token: &str) -> ApiResult<()> {
+        Ok(())
+    }
+
     /// See [`token_expiry`].
     fn token_expiry(&self) -> i64;
 }

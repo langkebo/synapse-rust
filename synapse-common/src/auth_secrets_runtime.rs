@@ -65,6 +65,8 @@ struct AuthSecretsRuntime {
     email_token_hmac: Option<KeyRing>,
     password_pepper: Option<KeyRing>,
     token_signing: Option<token_signing::TokenSigningRing>,
+    /// 是否允许继续接受/签发 legacy HS256 共享密钥令牌。
+    allow_legacy_hs256: bool,
 }
 
 static AUTH_SECRETS_RUNTIME: OnceLock<AuthSecretsRuntime> = OnceLock::new();
@@ -116,7 +118,10 @@ fn build_runtime(config: &AuthSecretsConfig) -> Result<AuthSecretsRuntime, Strin
         Some(ring) => Some(token_signing::resolve_ring(&ring.active_kid, &ring.keys)?),
         None => None,
     };
-    Ok(AuthSecretsRuntime { email_token_hmac, password_pepper, token_signing })
+    // 未配置非对称密钥环时 HS256 仍是唯一可用路径；配置后默认拒绝 HS256，
+    // 只有显式 allow_legacy_hs256=true 才保留迁移窗口。
+    let allow_legacy_hs256 = token_signing.is_none() || config.allow_legacy_hs256;
+    Ok(AuthSecretsRuntime { email_token_hmac, password_pepper, token_signing, allow_legacy_hs256 })
 }
 
 fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry], purpose: &str) -> Result<KeyRing, String> {
@@ -356,6 +361,22 @@ pub fn token_signing_active_kid() -> Option<String> {
     token_signing_ring().map(|ring| ring.active_kid().to_string())
 }
 
+fn legacy_hs256_allowed_for(runtime: Option<&AuthSecretsRuntime>) -> bool {
+    match runtime {
+        // 运行时尚未初始化（例如纯单元测试）时保持既有 HS256 行为。
+        None => true,
+        Some(runtime) => runtime.allow_legacy_hs256,
+    }
+}
+
+/// 是否允许 legacy HS256 共享密钥签发/校验。
+///
+/// 配置 `token_signing` 后默认返回 `false`，仅当显式 `allow_legacy_hs256: true`
+/// 时为滚动迁移窗口返回 `true`。
+pub fn legacy_hs256_allowed() -> bool {
+    legacy_hs256_allowed_for(runtime())
+}
+
 /// 当前密钥环中所有已配置 `kid`，用于区分正常轮换与应急轮换。
 pub fn token_signing_configured_kids() -> Vec<String> {
     match token_signing_ring() {
@@ -391,6 +412,18 @@ pub fn decode_token_signing_jwt(
 mod tests {
     use super::*;
     use crate::crypto::{hash_password_with_params, verify_password};
+
+    #[test]
+    fn legacy_hs256_policy_defaults_to_allowed_only_without_token_signing() {
+        let legacy_only = AuthSecretsRuntime { allow_legacy_hs256: true, ..Default::default() };
+        let strict_asymmetric = AuthSecretsRuntime { allow_legacy_hs256: false, ..Default::default() };
+        let migration_window = AuthSecretsRuntime { allow_legacy_hs256: true, ..Default::default() };
+
+        assert!(legacy_hs256_allowed_for(None));
+        assert!(legacy_hs256_allowed_for(Some(&legacy_only)));
+        assert!(!legacy_hs256_allowed_for(Some(&strict_asymmetric)));
+        assert!(legacy_hs256_allowed_for(Some(&migration_window)));
+    }
 
     fn ring(active_kid: &str, keys: &[(&str, &str)]) -> KeyRing {
         KeyRing {

@@ -66,8 +66,15 @@ pub(crate) async fn register(
         let (user, device_id, access_token) =
             ctx.credential_auth.register_guest_account(guest_device_id, guest_display_name).await?;
 
-        bind_new_session_tokens(&state, client_proof.as_ref(), &headers, &user.user_id, &[(&access_token, "access")])
-            .await?;
+        bind_new_session_tokens(
+            &state,
+            client_proof.as_ref(),
+            &headers,
+            &user.user_id,
+            &device_id,
+            &[(&access_token, "access")],
+        )
+        .await?;
 
         return Ok(Json(json!({
             "access_token": access_token,
@@ -207,7 +214,8 @@ pub(crate) async fn register(
         if !refresh_token.is_empty() {
             tokens.push((refresh_token, "refresh"));
         }
-        bind_new_session_tokens(&state, Some(context), &headers, &user_id, &tokens).await?;
+        let device_id = response.get("device_id").and_then(Value::as_str).unwrap_or_default();
+        bind_new_session_tokens(&state, Some(context), &headers, &user_id, device_id, &tokens).await?;
     }
 
     Ok(Json(response).into_response())

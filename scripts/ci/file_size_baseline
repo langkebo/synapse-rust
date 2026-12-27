@@ -15,7 +15,6 @@
 1199 synapse-services/src/auth/power_levels.rs
 1188 synapse-services/src/application_service/transaction.rs
 1180 synapse-storage/src/rendezvous.rs
-1145 synapse-web/src/routes/admin/user.rs
 1142 synapse-storage/src/invite_blocklist.rs
 1128 synapse-storage/src/application_service/db_tests.rs
 1126 synapse-federation/src/event_broadcaster.rs
@@ -32,6 +31,7 @@
 1057 synapse-storage/src/friend_room/repository.rs
 1054 synapse-web/src/routes/handlers/thread.rs
 1052 synapse-storage/src/user/db_tests.rs
+1044 synapse-web/src/routes/admin/user.rs
 1043 synapse-storage/src/push/mod.rs
 1042 synapse-services/src/thread_service.rs
 1042 synapse-web/src/routes/federation/events.rs

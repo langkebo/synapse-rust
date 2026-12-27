@@ -3,8 +3,10 @@
 > 文档性质：方案优化说明与实施蓝图。
 > 适用范围：`synapse-rust` 后端与 `Tjg` 桌面端/移动端客户端。
 > 实施状态：2026-12-27 已按本方案完成 `synapse-rust` 后端改造（认证方式收敛、`client_access` 门禁、`auth_secrets` 与安装管理面）与 `Tjg` 客户端改造（删除 OIDC/SAML/CAS/SSO、设备身份/Proof 注入与启动门禁）；落地记录与验证见 4.4。下述 4.1/4.2 为方案文档阶段的历史验证记录。
+> 复审状态（2026-12-27 补充）：已完成前后端及 SDK 一致性复审，问题清单与分阶段优化方案见第六章。当前参考配置为 `matrix_open` 目标、前端 Proof 默认 `off`，不能直接宣称已开启完整分层访问门禁，也不能直接切换 `app_only` / `enforce`。
+> B-01 ~ B-05 修复状态（2026-12-27，工作树待合入）：`client_access.mode` 占位符在枚举反序列化阶段解析；参考部署已启用 `auth_secrets.token_signing`（ES256，`/app/data/auth_token_signing_2026_12.pem`，默认 `allow_legacy_hs256=false` 严格拒绝 HS256）；`X-Tjg-Token-Hash` 在全路由统一强制；绑定生命周期覆盖自助改密/停用、管理员批量停用/删除/evict/设备吊销/`login_as_user`、Guest 注册/升级、单设备登出，绑定失败补偿撤销孤儿 Token，清理任务不再受模式门控；`install_id` 支持多账号映射并按 `(user_id, device_id)` 精确清理，已吊销安装不可复活。
 > 项目定位：独立项目，不考虑上游 Matrix 生态兼容；联邦通信仅限本项目体系内部模块互联。
-> 本次补充重点：收敛认证方式（删除未真正落地的 OIDC/SAML/CAS/SSO），保留本地注册登录、邮箱认证与超级管理员建号设密，并设计后端专用密钥体系，确保前端被逆向也无法获取后端密钥。
+> 本次补充重点：收敛认证方式（删除未真正落地的 OIDC/SAML/CAS/SSO），保留本地注册登录、邮箱认证与超级管理员建号设密，并设计后端专用密钥体系，确保前端被逆向也无法获取后端密钥；同时补充前后端与 SDK 侧的问题清单、优先级、优化路线和验收口径，作为后续实施与评审的统一基线。
 
 ---
 
@@ -683,7 +685,7 @@ Content-Type: application/json
 2. 登录/注册请求携带 `X-Tjg-Public-Key` 与 Proof；服务端校验后保存设备并绑定新 Token。
 3. 后续请求自动附带 Proof；客户端业务代码无需改动。
 4. 刷新请求携带 refresh token 哈希 Proof；新 Token 延续绑定。
-5. 登出清理本地 Token 与服务端绑定；设备吊销后需重新登录。
+5. 登出清理本地 Token 与服务端绑定；设备被吊销后必须清理本地设备身份（`install_id` / `key_id` / 私钥）并重新走首次绑定，不能仅重新登录（见 6.3 的 F-02）。
 
 ### 5.5 管理操作
 
@@ -714,12 +716,12 @@ DELETE /_synapse/admin/v1/client_installations/{install_id}
 
 | 错误码 | 含义 | 客户端处理 |
 |---|---|---|
-| `M_CLIENT_PROOF_REQUIRED` | 缺少或无效 Proof | 检查本地身份，重新签名重试一次 |
+| `M_CLIENT_PROOF_REQUIRED` | 缺少或无效 Proof | 检查本地身份，重新签名重试一次；若由匿名路由分类不一致导致，应修正契约而非无限重试 |
 | `M_CLIENT_PROOF_REPLAY` | nonce 已使用 | 重新生成 Proof 后重试，避免复用旧请求 |
 | `M_CLIENT_FORBIDDEN` | 来源或客户端被禁止 | 提示仅支持官方桌面端/移动端 |
-| `M_CLIENT_REVOKED` | 设备已吊销 | 清理本地 Token，跳转登录 |
-| `M_CLIENT_ATTESTATION_REQUIRED` | 需要应用证明 | 提示需要更新客户端 |
-| `M_CLIENT_BINDING_MISMATCH` | Token 与设备不匹配 | 清理会话并重新登录 |
+| `M_CLIENT_REVOKED` | 设备已吊销 | 清理本地 Token，重置设备身份（`install_id` / `key_id` / 私钥）后重新登录绑定；仅重新登录会被服务端继续拒绝 |
+| `M_CLIENT_ATTESTATION_REQUIRED` | 需要应用证明 | 提示需要更新客户端（区分平台不支持与临时采集失败） |
+| `M_CLIENT_BINDING_MISMATCH` | Token 与设备不匹配 | 清理会话并重新登录；若设备身份已失效则重置设备身份后重新绑定 |
 
 ### 5.8 回滚预案
 
@@ -732,7 +734,115 @@ DELETE /_synapse/admin/v1/client_installations/{install_id}
 
 ---
 
-## 六、结论
+## 六、前后端及 SDK 侧一致性问题与优化方案（2026-12-27 复审补充）
+
+### 6.1 复审结论与当前运行现状
+
+**结论**：设备 Proof 的协议细节（规范化 JWK、`key_id`、8/9 行签名原文、base64url、64 字节固定长度 ECDSA 签名、`token_hash` 分类、时间戳/nonce、单次重试）前后端实现高度一致，共享 fixture 字节一致；后端也具备 `token_signing`、`token_client_bindings`、mTLS、应用证明与安装管理能力。但当前运行配置未启用分层体系，且前后端在媒体、吊销重绑、匿名路由、Token 生命周期等方面存在阻断性不一致，不能直接切换 `app_only` / `enforce`。
+
+当前参考部署的真实状态：
+
+| 检查项 | 当前状态 | 证据 |
+|---|---|---|
+| 后端访问控制模式 | 配置写为 `client_access.mode: "${CLIENT_ACCESS_MODE:-matrix_open}"`；该字段为枚举，占位符在反序列化阶段不会解析，当前配置无法直接启动；目标模式为 `matrix_open`（中间件不挂载），切到 `audit` / `app_only` 才启用 Proof | `docker/config/homeserver.yaml:619-620`、`synapse-common/src/config/client_access.rs:258-260` |
+| 后端增强项 | `require_attestation: false`、`require_mtls: false` | `docker/config/homeserver.yaml:631,638` |
+| 后端专用密钥 | `auth_secrets` 整段被注释，`token_signing` / `email_token_hmac` / `password_pepper` 均未启用 | `docker/config/homeserver.yaml:654` |
+| Token 签发 | 未配置 `token_signing` 时回退 HS256 + `security.secret`；解码仍保留 HS256 兜底路径 | `synapse-services/src/auth/token.rs:280-291,391-410` |
+| 前端 Proof | `.env.local` 未设置 `VITE_CLIENT_PROOF_MODE`，默认 `off` | `Tjg/src/services/matrix/network/clientAuthProof.ts:114-125` |
+| 实际安全边界 | 当前实际是 TLS + 共享密钥 HS256；分层设备证明/非对称 Token 签名尚未生效 | 上述配置与代码共同决定 |
+
+补充说明：
+
+- `client_access.mode` 当前仍写为 `"${CLIENT_ACCESS_MODE:-matrix_open}"`，而 `client_access.mode` 是枚举字段，配置加载在反序列化阶段不会解析该占位符，直接启动会报 `enum ClientAccessMode does not have variant constructor ...`；启用 Proof 中间件前必须改为字面量 `"matrix_open"`，或在配置加载器中为枚举字段补齐环境变量占位符解析，并同步配置模板与部署检查。
+- B-01 中启用 `auth_secrets` 后，后端 `token_signing` 才会从 HS256 回退路径切换到非对称签发；在此之前不应把当前状态描述为“前后端不共享密钥”。
+- 复审期间工作区存在未提交并行改动（后端 `admin/register.rs`、`admin/user.rs`、`Tjg` 的 `device_identity.rs`、`clientAuthProof.ts` 等）；本文按当前工作树评估，落地前需统一复核。
+
+### 6.2 后端 `synapse-rust` 侧问题与优化
+
+| 编号 | 优先级 | 问题与现状 | 优化方案 |
+|---|---|---|---|
+| B-01 | P0 | **分层密钥体系未启用且配置入口有阻塞**：`auth_secrets` 被注释，`token_signing` 未配置，生产仍用 HS256 共享密钥；`client_access.mode` 仍为无法反序列化的占位符配置，Proof 中间件当前无法正常挂载；目标模式 `matrix_open` 下 Proof 不启用 | 修复 `client_access.mode` 占位符（改为字面量或补齐枚举解析）；用 `scripts/ops/auth_secret_rotate.sh` 生成 ES256/EdDSA 私钥并写入 `/run/secrets`（`0600`）或 KMS/HSM，启用 `auth_secrets.token_signing`；按需启用 `email_token_hmac` 与 `password_pepper`；保持 `matrix_open` 直到客户端准备完成，再按 `matrix_open -> audit -> app_only` 灰度 |
+| B-02 | P0 | **HS256 降级面**：配置 `token_signing` 后仍会接受 HS256 JWT；解码遇非 ES256/EdDSA 时回退 HS256；`security.secret` 仍为必需配置，分层体系没有真正关闭共享密钥路径 | 增加严格模式开关（如 `allow_legacy_hs256`）：启用非对称密钥环后默认拒绝 HS256 签发与校验；仅保留显式迁移窗口；补充降级/算法混淆/旧 HS256 Token 被拒测试 |
+| B-03 | P0 | **`X-Tjg-Token-Hash` 未强制**：后端仅要求 payload 中 `token_hash` 匹配，头字段仅在存在时比对，和契约“受保护请求必须携带”不一致 | 对 Access/Refresh/匿名首次绑定统一强制头存在且与 payload、预期哈希一致，缺失返回 `M_CLIENT_PROOF_REQUIRED`；同步契约测试 |
+| B-04 | P1 | **Token 绑定生命周期与原子性不完整**：自助改密/注销未清理绑定（`account_compat.rs:381-388,499,583`）；管理员批量停用/删除/evict 未清理（`admin/user.rs:120,307,991`）；Guest upgrade、管理员 `login_as_user` 等路径未绑定；单设备登出只解绑 access；绑定清理仅在 `mode != matrix_open` 时运行；Token 已签发后绑定失败会留下孤儿 Token（工作树中已有部分管理员路径修复，但尚未提交且未覆盖完成） | 将“Token 签发 + 绑定”纳入事务或准备补偿撤销；逐一列出所有签发/清理入口并补齐自助、管理员、Guest、应用服务内部路径；登出同时解绑 access+refresh；绑定清理任务不要依赖当前模式或提供模式切换清理钩子；增加失败注入测试 |
+| B-05 | P1 | **同设备多账号策略冲突**：安装记录 upsert 仅在 `user_id` 相同时更新（`synapse-storage/src/client_access.rs:88-105`），同一 `install_id` 切换不同账号会绑定冲突，`app_only` 下无法使用 | 明确产品策略：若支持多账号，按 `(user_id, install_id)` 维度维护绑定/安装关系；若不支持，返回明确的专用错误码并更新契约与前端提示，避免落入通用 `M_CLIENT_BINDING_MISMATCH` 后反复登出 |
+| B-06 | P1 | **刷新后旧 access token 仍有效**：刷新只删缓存，旧 access token 未标记 revoked、旧绑定仍保留；`is_token_revoked` 仅检查 `is_revoked=TRUE`，缓存未命中后会重新解码并接受旧 access token 直到过期，与代码注释“轮换后失效”不符 | 刷新轮换时在同一事务中显式吊销旧 access token、写入黑名单/缓存失效、解绑旧绑定；明确 refresh token 自身的轮换与吊销语义；补充旧 access 在缓存失效后仍返回 401 的测试 |
+| B-07 | P1 | **`token_signing` 轮换与声明校验边界**：启动对账只比较 `active_kid` 是否变化，移除非 active 旧 kid 不触发清理；应急轮换 `DELETE FROM access_tokens` 不设置 revoked 标记，叠加 `user:logout_all` 秒级 `iat < logout_ts` 与缓存清理边界；`token_signing.rs` 声明 5s leeway 但 `token.rs` 严格按 `exp < now`；服务端未校验 `kid` 字符集；旧无前缀邮箱 HMAC 无截止策略；refresh token 为不透明随机串，不受签名 kid 直接约束 | 对账改为按密钥环集合差异清理旧 kid 相关绑定/Token 或明确文档化；应急轮换改为显式撤销并清所有相关缓存、使用毫秒级/jti 标记；统一 leeway；服务端校验 `kid` 为 `[A-Za-z0-9._-]{1,64}`；为旧邮箱哈希设置迁移期限；明确旧 kid 移除后 refresh 换新 access 的预期行为并写入 runbook |
+| B-08 | P1 | **应用证明与平台策略不完整**：桌面端采集返回 `None`，全局开启 `require_attestation=true` 会锁死桌面端；客户端 attestation 使用随机 nonce 并缓存约 50s，与本次 Proof 的 nonce/时间戳/路径无密码学绑定，若验证服务严格校验 nonce 会失败；失败负缓存 30s 会被前端提示为“客户端需要升级” | 增加按平台/客户端类型的证明策略配置（移动端强制、桌面端可选或豁免），并在启动校验中拒绝“无适用平台却全局强制”的配置；明确验证服务契约（完整性 verdict、包名、nonce/challenge 关系）；区分临时证明不可用与需要升级的错误码/重试策略；补充桌面端与移动端验证矩阵 |
+| B-09 | P2 | **mTLS / Origin / 防重放降级边界**：`require_mtls` 当前关闭，nginx 证书终止与 XFCC 透传尚未配置；Origin 白名单在缺少 `Origin` 头时放行；Redis 不可用时 nonce 退化为单进程内存表，多实例下跨实例重放无法拦截 | 开启 mTLS 前配置 nginx 客户端证书终止、XFCC/转发链头、清理入站伪造头并严格限定 `mtls_trusted_proxies`/hops；明确 Origin 仅作为浏览器来源辅助约束，不能替代 Proof；`enforce` 下 Redis 不可用时防重放 fail-closed 或使用共享持久降级方案；补充多实例重放与代理链测试 |
+| B-10 | P2 | **密钥运维、脱敏与可观测性细节**：硬件密钥失败会静默降级为软件密钥且服务端不可见；`SmtpConfig` 派生 `Debug`，解析后的 `smtp_password` 明文有进入配置 dump 的风险（`synapse-common/src/config/smtp.rs:6-22`）；启动时 SecretRef 解析两次且无热重载；轮换/绑定/证明指标尚未形成完整告警闭环 | 为 `SmtpConfig` 自定义脱敏 `Debug`；SecretRef 启动只解析一次；增加设备密钥 backing 上报/审计字段、证明成功率、绑定冲突、旧 kid 残留等指标与告警；轮换保持“重启生效”但提供明确检查清单与演练 |
+
+### 6.3 前端 `Tjg` 侧问题与优化
+
+| 编号 | 优先级 | 问题与现状 | 优化方案 |
+|---|---|---|---|
+| F-01 | P0 | **媒体/头像/缩略图绕过 Proof**：`mxcUrlToHttp`、`AvatarUtils`、`Image.vue` 直接生成媒体 URL 由 WebView `<img>` 加载，不携带 `X-Tjg-*` 头；服务端中间件未豁免媒体路径，`app_only` 下图片/头像/缩略图会 401，`matrix_open` 下问题被掩盖 | 所有媒体、头像、缩略图、附件统一经 `runtimeFetch`（带 Proof）获取 Blob/ArrayBuffer 后生成对象 URL；迁移到认证媒体端点；集中管理对象 URL 生命周期与缓存；补充 `enforce` 下媒体全链路 E2E |
+| F-02 | P0 | **`M_CLIENT_REVOKED` 后只登出，不重置设备身份**：`clientProofFetchHandler.ts:43-54` 与 `sessionInvalidNotifier.ts:103-108` 只清理会话；Tjg 没有清理/轮换设备身份命令；重新登录仍使用被吊销的 `key_id` / `install_id`，会被服务端持续拒绝，形成永久锁定 | 新增 Tauri 命令重置设备身份：清除桌面 SecureStore、删除 Android Keystore 别名、删除 iOS Secure Enclave/Keychain 项并重新生成 `install_id` / `key_id` / P-256 密钥；`M_CLIENT_REVOKED` 执行“登出 + 重置身份 + 提示重新绑定”；补充吊销后重新绑定的 E2E；服务端评估是否需要显式提示/解除吊销能力 |
+| F-03 | P0 | **匿名路由分类缺口**：`/account/guest` 等登录前探测不在匿名列表，前端按 Access 路由以 `token_hash=anonymous` 签名，后端 Access 路由要求已绑定 access token，返回 `M_CLIENT_PROOF_REQUIRED`，`enforce` 下重试一次后抛错，访客能力探测/登录入口异常 | 与后端共用单一匿名路由清单，补齐 `/account/guest` 等匿名/免鉴权路径（或明确豁免）；匿名探测请求不要进入 Proof 重试死循环；补充未登录状态全部探测请求的回归测试 |
+| F-04 | P1 | **`X-Tjg-Public-Key` 契约漂移**：前端在所有匿名路径都携带公钥（`clientAuthProof.ts:370`），而契约写“仅首次绑定登录/注册携带”；原因是新安装首次调用 `register/available`、邮箱验证等路径时服务端尚无安装记录，不带公钥会被拒 | 二选一并在契约中固化：推荐允许匿名路径附带公钥但只在登录/注册成功时持久化安装；或新增预绑定/挑战接口解决首次可用性探测；同步契约文档、前后端 fixture 与测试，避免两端各自解释 |
+| F-05 | P1 | **URL query `access_token` 兜底**：`Tjg/src/services/matrix/media/mediaDownloadHelpers.ts:191-193` 仍保留 `?access_token=` 最后兜底；`extractBearerToken` 只读 `Authorization` 头（`clientAuthProof.ts:226-234`），服务端也只接受 Bearer 头，导致 token_hash 分类不一致、Token 出现在 URL/日志/浏览器历史中 | 移除 query token 兜底；媒体下载统一走带 Authorization 的 runtimeFetch/原生代理；补充“构建/运行时 URL 不含 access_token”测试；日志与错误上报脱敏保持覆盖 |
+| F-06 | P1 | **重试复用请求输入**：`clientProofFetchHandler.ts:83` 直接再次调用 `fetchFn(input, init)`，若调用方传入已消费 body 的 `Request`，或请求包含不可重放流式 body，重试会失败；当前 SDK 多使用 URL + init，风险尚未暴露 | 重试前克隆/重建可重放请求（URL + headers + body 副本），对不可重放流式 body 明确失败或使用请求工厂；确保每次重试重新生成时间戳/nonce；覆盖 `Request`、JSON、表单与上传场景测试 |
+| F-07 | P2 | **时钟、证明失败与硬件回退可见性**：设备时间偏移时单次重试无法恢复；应用证明负缓存期间会被提示为“需要升级客户端”；硬件密钥失败静默降级为软件 SecureStore，用户与服务端均不可见；WebView 内 JS 可调用 Rust 对任意 method/path/token 签名 | 通过响应 `Date` 或专用校时接口在登录前校准偏移；区分证明临时不可用/平台不支持/需要升级三类提示；持久化并上报密钥 backing 与降级告警；在威胁模型中明确 WebView 被攻破时签名 oracle 的边界 |
+| F-08 | P2 | **模式与测试基线**：默认 Proof `off`，生产校验依赖构建环境变量；复审期间存在未提交的 Proof 头合并/管理员请求签名改动；部分 E2E 只覆盖 JSON API，未覆盖媒体、访客、吊销重绑 | CI 中生产构建强制 `enforce` 并检查缺失配置；将媒体/访客/吊销/刷新/匿名首次绑定纳入自动 E2E；未提交并行改动统一评审后合入并更新 fixture |
+
+### 6.4 SDK 侧问题与优化（`matrix-js-sdk` fork 与打包依赖）
+
+| 编号 | 优先级 | 问题与现状 | 优化方案 |
+|---|---|---|---|
+| S-01 | P0 | **媒体 URL API 默认使用未认证媒体端点且无 Proof 适配**：fork 的 `getHttpUriForMxc` 支持 `useAuthentication` 参数，但 `MatrixClient.mxcUrlToHttp` / `getHttpUriForMxc` 未透出该参数（`matrix-js-sdk/src/client.ts:4850-4874`），默认走 `/_matrix/media/v3`；返回的 URL 直接交给 `<img>`，无法携带 Proof 头 | 在 fork 中默认启用认证媒体端点并暴露 `useAuthentication` 参数；提供 `fetchMedia` / `downloadContent` 等经由注入 `fetchFn` 的媒体获取 API，返回 Blob/可取消流；同步更新类型声明、契约文档与测试，重新打包 `Tjg/vendor/matrix-js-sdk.tgz` |
+| S-02 | P0 | **Query token 兜底与 SDK 契约不一致**：SDK HTTP 层已移除 access_token query fallback（`matrix-js-sdk/src/http-api/fetch.ts:237-246`），但应用侧 `mediaDownloadHelpers` 仍有 query 兜底且绕开 SDK 抓取；下载链路部分测试才验证不含 `access_token=` | SDK 与媒体辅助层统一禁止把 token 放入 URL，只允许 Authorization 头与注入 fetchFn；补齐 `downloadContent`、缩略图、头像、附件、语音/视频等所有媒体下载的 Proof 覆盖测试 |
+| S-03 | P1 | **错误码/重试责任边界**：`M_CLIENT_*` 已有映射与单次重试包装，但重试逻辑主要在 Tjg fetch wrapper；SDK 自身刷新/重试/错误转换可能与之叠加，流式/媒体请求未全部走同一链路 | 明确唯一重试责任方为 runtimeFetch（仅 `M_CLIENT_PROOF_REQUIRED` / `REPLAY` 重试一次，且重签新 nonce）；SDK 统一抛出保留 `errcode/status/retry_after_ms` 的结构化错误，不自行吞掉或重复重试；补充 SDK 契约测试 |
+| S-04 | P1 | **fetchFn 注入覆盖与请求体重放**：`ConnectionManager` 已注入 runtimeFetch，但需确认 sync、上传、媒体、推送、QR 等模块全部走注入 fetchFn；SDK 若以 `Request` 形式调用，Proof 包装层重试可能遇到已消费 body | 审计 SDK 所有网络出口是否统一使用 `opts.fetchFn`；为 Proof 重试提供可重放请求构造（URL + init 或 body 工厂）；上传/分片/长轮询增加 Proof 重试测试，避免重复上传或 body 丢失 |
+| S-05 | P2 | **SDK 会话刷新与设备吊销语义**：`MatrixTokenManager` / 刷新协调器主要按网络/401/404/429 分类，未内置 `M_CLIENT_REVOKED` 后重置设备身份、`M_CLIENT_BINDING_MISMATCH` 后重建绑定流程；刷新后旧 access 失效策略依赖后端修复 | SDK 暴露会话失效原因与设备身份状态回调；多账号场景按后端最终策略处理；刷新成功的 Token 更新、旧 Token 清理和失败回滚纳入契约测试 |
+| S-06 | P2 | **SDK 契约同步与发布流程**：SDK 以本地源码仓库开发、`Tjg/vendor/matrix-js-sdk.tgz` 打包消费；匿名路由、错误码、媒体能力、共享 fixture 易出现版本漂移 | 建立单一契约源（路由/头/错误码/fixture）并生成 SDK 常量与校验测试；发版清单固定“SDK 源码改动 -> 单测/契约测试 -> 重新打包 tarball -> Tjg 更新 -> 集成验证”；在 CI 中校验 vendor 包版本与契约哈希 |
+
+### 6.5 跨端协议与配置一致性
+
+| 编号 | 优先级 | 问题 | 优化方案 |
+|---|---|---|---|
+| X-01 | P0 | 同一份协议在 Rust、TS 前端、SDK 三处各自维护：匿名路径列表、头要求、公钥携带规则、错误码已出现漂移 | 建立单一 `client-access-contract` 源文件（YAML/JSON）生成或校验三端常量与 fixture；CI 检查三端一致；契约变更必须同步更新 `docs/contracts/tjg-client-proof-v1.md`、前端、SDK 与本文件 |
+| X-02 | P0 | 文档/对外口径与实际部署状态不一致：文档描述已落地，但实际是 `matrix_open` 目标（且 `mode` 占位符待修复）+ Proof `off` + `auth_secrets` 注释 + HS256 | 在任何环境切换前以配置校验/启动日志明确输出 `mode`、是否启用 `token_signing`、Proof 版本与平台证明策略；发布检查清单禁止把“代码已实现”写成“已启用”，本文件 6.1 作为统一状态口径 |
+| X-03 | P1 | 吊销、绑定不匹配、访客探测、多账号的语义在前后端与文档中不统一（5.7 原表述“吊销只清理 Token 后登录”已不成立） | 固定语义矩阵：`REVOKED` = 清理会话并重置设备身份后重绑；`BINDING_MISMATCH` = 清理会话并重新认证/必要时重建绑定；`FORBIDDEN/ATTESTATION_REQUIRED` = 禁止绕过并提示；匿名探测不触发 Proof 死循环；多账号策略单列并测试 |
+| X-04 | P1 | 可选增强（mTLS、attestation、桌面端兼容）缺乏统一启用策略：桌面无 attestation、nonce 绑定不明、nginx mTLS 未配置 | 在契约/配置/runbook 中明确“默认关闭、按平台/环境灰度启用、失败 fail-closed、可回滚”；列出桌面/移动/网关分别的启用前置条件与验收用例 |
+
+### 6.6 分阶段实施路线
+
+| 阶段 | 目标 | 任务编号 | 退出条件 |
+|---|---|---|---|
+| Phase 0：后端密钥体系激活（不改变客户端行为） | 开启非对称签发并堵住共享密钥降级与绑定漏洞 | B-01、B-02、B-03、B-04、B-06、B-07、B-10 | `token_signing` 生效且 HS256 已禁；缺失 `X-Tjg-Token-Hash` 被拒；刷新旧 access 失效；全量绑定清理入口测试通过；工作区改动合入 |
+| Phase 1：审计模式打通 | `mode=audit` + `VITE_CLIENT_PROOF_MODE=audit`，修复前后端与 SDK 的媒体/匿名/吊销/契约问题 | B-05、B-08、F-01 ~ F-08、S-01 ~ S-04、X-01、X-03 | 媒体 Blob 加载、访客探测、首次匿名绑定、吊销后重新绑定、SDK 媒体下载无 query token 全部通过；共享契约 CI 通过 |
+| Phase 2：强制模式上线 | 切换 `app_only` + `enforce` | X-02、X-04 及 Phase 1 全部阻塞项 | 灰度环境无 `M_CLIENT_PROOF_REQUIRED` 异常尖峰；核心 E2E 与媒体/刷新/吊销/多账号验证通过；保留一键回滚 |
+| Phase 3：增强与运维加固 | 按需启用 mTLS / 平台 attestation，完善可观测性与威胁模型 | B-08、B-09、B-10、F-07、S-05、S-06 | 平台策略/验证服务契约明确；多实例重放与代理链测试通过；密钥轮换/应急演练完成；指标告警闭环 |
+
+### 6.7 回归验收补充
+
+| 新增验收场景 | 预期结果 |
+|---|---|
+| 启用 `token_signing` 后提交 HS256 JWT | 被拒绝，不再通过 `security.secret` 校验 |
+| Access/匿名请求缺少 `X-Tjg-Token-Hash` | 返回 `M_CLIENT_PROOF_REQUIRED` 或统一拒绝，不因头缺失放行 |
+| 新安装首次调用 `register/available`、邮箱验证、登录/注册 | 匿名公钥规则按统一契约工作，不因未绑定安装被误拒 |
+| 未登录访客探测 `/account/guest` | 不进入 Proof 死循环，能正确判定访客能力 |
+| `app_only/enforce` 下打开头像、图片、缩略图、附件 | 经 runtimeFetch/原生代理携带 Proof 加载成功，URL 不含 `access_token` |
+| 设备被吊销后登录 | 清理本地设备身份并重新生成 `install_id`/`key_id` 后绑定成功，不永久锁定 |
+| 刷新 Token 后使用旧 access token（清缓存后） | 返回 401，旧 access 绑定被清理 |
+| 同一设备切换第二个账号 | 按明确策略要么支持多用户绑定成功，要么返回专用错误并提示，不得静默进入反复登出 |
+| 移除非 active 旧签名 kid / 执行应急轮换 | 对应绑定/Token/缓存被清理，旧 Token 拒绝，无同秒边界绕过 |
+| SDK 媒体接口在 `app_only` 下下载与展示 | 使用认证媒体端点与注入 fetchFn，不产生 query token、不绕过 Proof |
+| 共享契约清单校验 | Rust、TS 前端、SDK 的匿名路径/头要求/错误码/fixture 完全一致 |
+| 桌面端与移动端 attestation 策略 | 按平台策略执行：移动端证明通过，桌面端按配置豁免或明确失败，不出现“全局开启后桌面不可用” |
+
+### 6.8 统一认知约定
+
+1. **状态认知**：当前“代码已实现”不等于“已启用”。在 6.1 配置未改变前，统一表述为“分层密钥能力已实现但处于默认关闭状态，生产仍为 `matrix_open` 目标（`mode` 占位符待修复）+ Proof `off` + HS256 兼容路径”。
+2. **密钥边界**：客户端只持有每安装实例的 P-256 私钥（本机安全存储/硬件密钥库），服务端只保存客户端公钥；服务端 `token_signing`、邮箱 HMAC、密码 pepper、SMTP 等密钥只在后端受管密钥存储中，永不下发前端或进入仓库/镜像。
+3. **协议唯一源**：Proof v1 的签名原文、头字段、`token_hash` 规则、匿名路径、错误码以共享契约与 fixture 为唯一来源；Rust、Tjg 前端、SDK 不得各自维护第二份“事实标准”。
+4. **强制模式定义**：`app_only/enforce` 不仅覆盖 JSON API，还必须覆盖媒体加载、头像、缩略图、附件、访客探测、刷新与设备重绑等完整客户端链路；任何绕过传输层的直连 URL 都视为未完成。
+5. **错误语义**：仅 `M_CLIENT_PROOF_REQUIRED` / `M_CLIENT_PROOF_REPLAY` 允许自动重签重试一次；`M_CLIENT_REVOKED` 必须重置设备身份后重新绑定；`M_CLIENT_BINDING_MISMATCH` 清理会话并重新认证；`M_CLIENT_FORBIDDEN` / `M_CLIENT_ATTESTATION_REQUIRED` 不得绕过。
+6. **变更纪律**：任何协议/配置/密钥/错误语义变更，必须同步更新本文件对应编号状态、`docs/contracts/tjg-client-proof-v1.md`、前后端测试 fixture、SDK 与部署 runbook，并按 6.7 补充验收用例。
+
+---
+
+## 七、结论
 
 本次优化把原方案收敛为“独立项目、认证方式收敛、后端密钥不出服务器、内部联邦、默认零影响、按模式启用”的实施蓝图：
 
@@ -742,3 +852,4 @@ DELETE /_synapse/admin/v1/client_installations/{install_id}
 - **性能效率**：`matrix_open` 零额外开销；启用态不读 body、不逐请求查库、不逐请求读系统密钥库，密钥启动加载缓存，防重放与缓存均走轻量路径。
 - **可维护性**：单一模式开关、版本化协议、统一错误码与可观测指标，移除外部 Web/上游生态与半成品 SSO 负担，密钥运维与契约同步有章可循，支持灰度与回滚。
 - **行为不变性**：默认配置与保留功能的现有行为、输入输出、性能目标保持一致，所有访问策略改变仅在未来显式启用 `app_only` / `enforce` 后生效。
+- **复审基线与未关闭项**：第六章列出前后端及 SDK 侧尚未关闭的问题与分阶段优化路线；在这些 P0/P1 项完成前，不得将当前部署口径表述为已启用双层密钥或 `app_only`，后续实现与评审以 6.7、6.8 作为共同验收与认知基线。

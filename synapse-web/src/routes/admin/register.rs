@@ -15,9 +15,9 @@ use axum::{
     extract::ConnectInfo,
     extract::State,
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -26,6 +26,7 @@ use synapse_common::error::MatrixErrorCode;
 use synapse_common::ApiError;
 use synapse_services::admin_registration_service::AdminRegisterRequest;
 use synapse_services::captcha_service::VerifyCaptchaRequest;
+use synapse_services::client_access::ClientProofContext;
 use validator::Validate;
 
 /// 已构造好的错误响应，装箱以缩小 `Result` 的 Err 变体。
@@ -256,11 +257,15 @@ async fn get_nonce(
 /// 注册管理员账号
 async fn register(
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
+    proof: Option<Extension<ClientProofContext>>,
     _guard: LocalhostGuard,
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
     MatrixJson(payload): MatrixJson<RegisterRequest>,
 ) -> Result<Json<RegisterResponse>, BoxedResponse> {
+    let proof = proof.map(|Extension(context)| context);
+
     // Validate input
     if let Err(e) = payload.validate() {
         return Err(register_error_response(400, "M_INVALID_PARAM", &format!("Validation error: {e}")).into());
@@ -293,11 +298,24 @@ async fn register(
         .await
         .map_err(|e| map_admin_register_service_error(&e))?;
 
+    // 管理员注册属于匿名路由，签发出的 access/refresh token 需要同样绑定到
+    // 当前设备安装，否则在 app_only 模式下首个带 Proof 的请求会因缺少绑定被拒绝。
+    crate::routes::client_access::bind_new_session_tokens(
+        &state,
+        proof.as_ref(),
+        &headers,
+        &response.user_id,
+        &response.device_id,
+        &[(&response.access_token, "access"), (&response.refresh_token, "refresh")],
+    )
+    .await
+    .map_err(|error| BoxedResponse::from(error.into_response()))?;
+
     crate::routes::client_access::log_security_audit(
         "admin.user.register",
         &crate::routes::client_access::audit_request_id(&headers),
         &response.user_id,
-        &crate::routes::client_access::audit_install_id(None, &headers),
+        &crate::routes::client_access::audit_install_id(proof.as_ref(), &headers),
         &crate::routes::client_access::signing_kid_for_audit(),
         &format!("device_id={}", response.device_id),
     );

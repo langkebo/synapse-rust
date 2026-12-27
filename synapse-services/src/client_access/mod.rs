@@ -4,6 +4,7 @@
 //! `matrix_open` 不挂载中间件，本模块不会产生任何每请求开销。
 
 mod attestation;
+mod binding_ops;
 /// Proof 协议解析与 P-256 验签。
 pub mod proof;
 
@@ -109,6 +110,14 @@ impl From<&TokenClientBinding> for CachedBinding {
     fn from(row: &TokenClientBinding) -> Self {
         Self { install_id: row.install_id.clone(), key_id: row.key_id.clone(), token_kind: row.token_kind.clone() }
     }
+}
+
+/// Token 绑定时记录到设备安装上的客户端环境信息。
+pub struct ClientBindingMetadata<'a> {
+    /// 客户端平台标识。
+    pub platform: &'a str,
+    /// 客户端版本号。
+    pub app_version: &'a str,
 }
 
 /// 客户端接入服务：组合配置、缓存与 PostgreSQL 存储。
@@ -415,24 +424,20 @@ impl ClientAccessService {
     }
 
     /// 登录/注册/刷新成功后写入设备安装与 Token 绑定。
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "入参直接对应登录/刷新响应中的签发上下文，扁平参数避免为一次性调用引入临时结构体"
-    )]
     pub async fn bind_issued_tokens(
         &self,
         proof: &ClientProofContext,
         user_id: &str,
-        platform: &str,
-        app_version: &str,
+        device_id: &str,
+        metadata: ClientBindingMetadata<'_>,
         tokens: &[(&str, &str)],
     ) -> Result<(), ClientAccessError> {
         let storage = self.storage.clone();
         let input = ClientInstallationUpsert {
             install_id: proof.install_id.clone(),
             user_id: user_id.to_string(),
-            platform: platform.to_string(),
-            app_version: app_version.to_string(),
+            platform: metadata.platform.to_string(),
+            app_version: metadata.app_version.to_string(),
             key_id: proof.key_id.clone(),
             public_key_jwk: proof.public_key_jwk.clone(),
             algorithm: "ES256".to_string(),
@@ -469,6 +474,8 @@ impl ClientAccessService {
                     kind,
                     signing_kid.as_deref(),
                     &token_store_hash,
+                    user_id,
+                    device_id,
                 )
                 .await
                 .map_err(|e| ClientAccessError::Internal(format!("bind token failed: {e}")))?;
@@ -486,10 +493,15 @@ impl ClientAccessService {
         Ok(())
     }
 
-    /// Refresh 场景：复用已有安装的用户与设备信息，写入轮换后的新 Token 绑定。
+    /// Refresh 场景：按当前会话所属用户写入轮换后的新 Token 绑定。
+    ///
+    /// 同一设备可登录多个账号，因此归属用户必须取自本次 refresh token 的会话，
+    /// 不能复用安装记录的首次绑定账号。
     pub async fn bind_refreshed_tokens(
         &self,
         proof: &ClientProofContext,
+        user_id: &str,
+        device_id: &str,
         platform: &str,
         app_version: &str,
         tokens: &[(&str, &str)],
@@ -511,7 +523,8 @@ impl ClientAccessService {
         } else {
             app_version
         };
-        self.bind_issued_tokens(proof, &existing.user_id, platform, app_version, tokens).await
+        self.bind_issued_tokens(proof, user_id, device_id, ClientBindingMetadata { platform, app_version }, tokens)
+            .await
     }
 
     /// 删除单个原始 Token 的绑定（登出、Refresh Token 轮换）。
@@ -523,18 +536,6 @@ impl ClientAccessService {
             .map_err(|e| ClientAccessError::Internal(format!("delete token binding failed: {e}")))?;
         self.cache.delete(&format!("{BINDING_CACHE_PREFIX}{token_hash}")).await;
         Ok(())
-    }
-
-    /// 清理某用户的全部 Token 绑定（logout_all / 账号注销），并立即失效对应绑定缓存。
-    pub async fn clear_user_bindings(&self, user_id: &str) -> Result<u64, ClientAccessError> {
-        let hashes = self
-            .storage
-            .delete_bindings_for_user(user_id)
-            .await
-            .map_err(|e| ClientAccessError::Internal(format!("clear user bindings failed: {e}")))?;
-        let keys: Vec<String> = hashes.iter().map(|hash| format!("{BINDING_CACHE_PREFIX}{hash}")).collect();
-        self.cache.delete_batch(&keys).await;
-        Ok(hashes.len() as u64)
     }
 
     /// 列出设备安装记录。

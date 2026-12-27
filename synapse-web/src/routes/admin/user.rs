@@ -2,6 +2,7 @@ use super::audit::{audit_user_write, record_audit_event, resolve_request_id};
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::AdminUser;
+use crate::routes::AppState;
 use crate::routes::MatrixJson;
 use axum::{
     extract::State,
@@ -12,7 +13,6 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::current_timestamp_millis;
-use synapse_common::types::DeviceId;
 use synapse_common::types::UserId;
 use synapse_common::ApiError;
 use synapse_common::{MAX_PAGINATION_LIMIT, MIN_PAGINATION_LIMIT};
@@ -20,8 +20,10 @@ use synapse_services::admin_user_service::{decode_user_cursor, encode_user_curso
 use synapse_services::user_service::User as AdminUserRecord;
 use validator::Validate;
 
+mod device_admin;
 mod helpers;
-use helpers::resolve_user;
+pub use device_admin::{delete_user_device_admin, delete_user_device_admin_compat, login_as_user};
+use helpers::{log_admin_user_action_error, resolve_user};
 
 /// Request body for [`set_admin`].
 #[derive(Debug, Deserialize)]
@@ -115,10 +117,11 @@ pub fn create_user_router() -> Router<crate::routes::AppState> {
         .route("/_synapse/admin/v1/account/{user_id}", post(update_account))
 }
 
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 async fn evict_user(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
 ) -> Result<Json<Value>, ApiError> {
     let user_id = user_id.as_str();
@@ -126,6 +129,7 @@ async fn evict_user(
     // WEB-15: evicting a super-admin from all rooms is a disruptive privilege action.
     ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
     let eviction = ctx.admin_user_service.evict_user_from_joined_rooms(&user.user_id).await?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user.user_id).await;
     let failures: Vec<Value> = eviction
         .failures
         .into_iter()
@@ -302,10 +306,11 @@ async fn get_user(
     }
 }
 
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 async fn delete_user(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
@@ -321,15 +326,11 @@ async fn delete_user(
         "Admin deleting user"
     );
 
-    ctx.admin_user_service.delete_user(&user.user_id).await.map_err(|e| {
-        tracing::error!(
-            admin_user = %admin.user_id,
-            target_user = %user.user_id,
-            error = %e,
-            "Failed to delete user"
-        );
-        e
-    })?;
+    ctx.admin_user_service
+        .delete_user(&user.user_id)
+        .await
+        .map_err(|e| log_admin_user_action_error(&admin.user_id, &user.user_id, "delete_user", e))?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user.user_id).await;
 
     // 记录审计日志
     let request_id = resolve_request_id(&headers);
@@ -438,10 +439,11 @@ pub async fn set_admin(
 }
 
 /// See [`deactivate_user`].
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 pub async fn deactivate_user(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
@@ -473,15 +475,11 @@ pub async fn deactivate_user(
         "Admin deactivating user"
     );
 
-    ctx.credential_auth.deactivate_user(&user.user_id).await.map_err(|e| {
-        tracing::error!(
-            admin_user = %admin.user_id,
-            target_user = %user.user_id,
-            error = %e,
-            "Failed to deactivate user"
-        );
-        e
-    })?;
+    ctx.credential_auth
+        .deactivate_user(&user.user_id)
+        .await
+        .map_err(|e| log_admin_user_action_error(&admin.user_id, &user.user_id, "deactivate_user", e))?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user.user_id).await;
 
     // 记录审计日志
     let request_id = resolve_request_id(&headers);
@@ -512,10 +510,11 @@ pub async fn deactivate_user(
 }
 
 /// See [`reset_user_password`].
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 pub async fn reset_user_password(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
     MatrixJson(body): MatrixJson<ResetPasswordBody>,
 ) -> Result<Json<Value>, ApiError> {
@@ -537,6 +536,7 @@ pub async fn reset_user_password(
     // This is intentional — an admin resetting a user's password must force
     // re-auth on all their devices.
     ctx.registration_service.change_password(&user.user_id, None, &body.new_password, None, true).await?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user.user_id).await;
 
     Ok(Json(json!({})))
 }
@@ -594,135 +594,12 @@ pub async fn get_user_devices_admin(
     })))
 }
 
-/// See [`delete_user_device_admin`].
-#[axum::debug_handler]
-pub async fn delete_user_device_admin(
-    admin: AdminUser,
-    State(ctx): State<AdminContext>,
-    MatrixPath((user_id, device_id)): MatrixPath<(String, DeviceId)>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    let user = resolve_user(&ctx, &user_id).await?;
-    // WEB-15: revoking a super-admin's device (e.g. logging them out / dropping
-    // their E2EE identity) must be restricted to a super-admin.
-    ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
-    let rows = ctx.token_auth.revoke_device(&user.user_id, device_id.as_str()).await?;
-
-    if rows == 0 {
-        return Err(ApiError::not_found("Device not found".to_string()));
-    }
-
-    let request_id = resolve_request_id(&headers);
-    if let Err(e) = record_audit_event(
-        &ctx,
-        &admin.user_id,
-        "admin.user.delete_device",
-        "device",
-        device_id.as_str(),
-        request_id,
-        json!({
-            "admin_role": admin.role,
-            "target_user": user.user_id,
-            "device_id": device_id.as_str(),
-        }),
-    )
-    .await
-    {
-        tracing::warn!("Failed to record audit event: {}", e);
-    }
-
-    Ok(Json(json!({})))
-}
-
-/// See [`delete_user_device_admin_compat`].
-#[axum::debug_handler]
-pub async fn delete_user_device_admin_compat(
-    admin: AdminUser,
-    state: State<AdminContext>,
-    path: MatrixPath<(String, DeviceId)>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    delete_user_device_admin(admin, state, path, headers).await
-}
-
-/// See [`login_as_user`].
-#[axum::debug_handler]
-pub async fn login_as_user(
-    admin: AdminUser,
-    State(ctx): State<AdminContext>,
-    MatrixPath(user_id): MatrixPath<UserId>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    let user = ctx.user_service.get_user_or_not_found(&user_id).await?;
-
-    if user.is_deactivated {
-        return Err(ApiError::bad_request("User is deactivated".to_string()));
-    }
-
-    let device_id = synapse_common::random_string(10);
-    let is_admin = user.is_admin;
-
-    // P0-1 (权限审查 2026-10-05): 禁止普通 admin 互登录其它管理员账户——会签发出含
-    // `is_admin` 位的 token，等同获得同级或更高权限。仅 super_admin 可对管理员账户互登录。
-    if is_admin {
-        crate::routes::admin::ensure_super_admin_for_privilege_change(&admin)?;
-    }
-
-    // 在插入 access_tokens 之前必须先在 devices 表中创建对应设备记录，
-    // 否则 access_tokens.device_id 上的 fk_access_tokens_device 外键约束会拒绝插入。
-    // 见 Admin User Login 500 Internal Error 修复 (2026-09-01)。
-    ctx.account_device_list_service
-        .create_device(&device_id, &user.user_id, Some("Admin Login Device"))
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to create device for admin login", e))?;
-
-    let token = ctx
-        .token_auth
-        .generate_access_token(&user.user_id, &device_id, is_admin)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to generate token", e))?;
-
-    // A1 (API 路由审计 2026-09-04): 显式记录 admin 互登录事件。中间件那一次记的 actor_id
-    // 来自最终生效的 token（即 target user），溯源不到发起的 admin，故单独记一条。
-    // `record_audit_event` 内部已 warn-兜底，不会因审计失败阻塞 API 响应。
-    let request_id = resolve_request_id(&headers);
-    if let Err(e) = record_audit_event(
-        &ctx,
-        &admin.user_id,
-        "admin.login_as_user",
-        "user",
-        &user.user_id,
-        request_id,
-        json!({
-            "admin_role": admin.role,
-            "target_user": user.user_id,
-            "target_is_admin": is_admin,
-            "device_id": &device_id,
-        }),
-    )
-    .await
-    {
-        tracing::warn!(
-            target: "admin_audit",
-            admin_user = %admin.user_id,
-            target_user = %user.user_id,
-            error = %e,
-            "Failed to record login_as_user audit event"
-        );
-    }
-
-    Ok(Json(json!({
-        "access_token": token,
-        "device_id": device_id,
-        "user_id": user.user_id
-    })))
-}
-
 /// See [`logout_user_devices`].
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 pub async fn logout_user_devices(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
 ) -> Result<Json<Value>, ApiError> {
     let user = resolve_user(&ctx, &user_id).await?;
@@ -737,6 +614,7 @@ pub async fn logout_user_devices(
     // refresh token 全量吊销、设备清理、logout_all 标记 —
     // 直接 DELETE FROM devices 会留下可继续换发新 access token 的 refresh token。
     ctx.token_auth.logout_all(&user.user_id).await?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user.user_id).await;
 
     // B-4：踢下线同样要清密钥材料，否则被踢的设备仍能被 /keys/query 查到、被 /keys/claim 取到 OTK。
     if let Err(err) = ctx.device_keys_service.purge_all_device_keys(&user.user_id).await {
@@ -980,10 +858,11 @@ pub struct BatchDeactivateRequest {
 }
 
 /// See [`batch_deactivate_users`].
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 pub async fn batch_deactivate_users(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixJson(body): MatrixJson<BatchDeactivateRequest>,
 ) -> Result<Json<Value>, ApiError> {
     if body.users.len() > 100 {
@@ -999,6 +878,14 @@ pub async fn batch_deactivate_users(
     }
 
     let result = ctx.admin_user_service.batch_deactivate_users(&body.users).await?;
+
+    // 批量停用同样要终止会话并清理客户端绑定，否则已签发 token 仍可继续使用。
+    for target_user_id in &result.succeeded {
+        if let Err(error) = ctx.token_auth.logout_all(target_user_id).await {
+            tracing::warn!(user_id = %target_user_id, ?error, "批量停用后吊销用户会话失败");
+        }
+        crate::routes::client_access::clear_user_token_bindings_best_effort(&state, target_user_id).await;
+    }
 
     Ok(Json(json!({
         "deactivated": result.succeeded,
@@ -1039,10 +926,11 @@ pub async fn get_user_sessions(
 }
 
 /// Invalidate all user sessions
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 pub async fn invalidate_user_sessions(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    State(state): State<AppState>,
     MatrixPath(user_id): MatrixPath<UserId>,
 ) -> Result<Json<Value>, ApiError> {
     let user = resolve_user(&ctx, &user_id).await?;
@@ -1054,6 +942,7 @@ pub async fn invalidate_user_sessions(
     let sessions_removed = ctx.admin_user_service.get_user_device_count(&canonical_user_id).await?;
 
     ctx.token_auth.logout_all(&canonical_user_id).await?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &canonical_user_id).await;
 
     Ok(Json(json!({
         "invalidated": true,

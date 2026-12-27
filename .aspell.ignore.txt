@@ -89,6 +89,7 @@ arg
 argparse
 args
 argv
+arraybuffer
 asc
 asic
 asid
@@ -371,6 +372,7 @@ federationcontext
 federationqueuestoreapi
 federationreader
 federationslow
+fetchfn
 ffi
 fh
 filterstorage
@@ -534,6 +536,7 @@ jscpd
 jsdoc
 json
 jsonb
+jti
 junit
 jwk
 jwks
@@ -907,6 +910,7 @@ rtt
 rulebook
 ruma
 runbook
+runtimefetch
 rustc
 rustcrypto
 rustdoc
@@ -935,6 +939,7 @@ searchservice
 secp
 secretref
 securenoncegenerator
+securestore
 sed
 sem
 semver

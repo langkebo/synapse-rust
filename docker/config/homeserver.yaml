@@ -647,33 +647,38 @@ client_access:
   binding_cleanup_legacy_grace_seconds: 604800
 
 # 后端专用密钥引用：真实密钥只放在 env、挂载的 secret 文件或 KMS/HSM，禁止写入仓库/前端/镜像。
-# 启用前取消注释并注入对应环境变量或挂载文件；启动时会解析校验，缺失或格式错误会阻止启动。
+# 启动时会解析校验，缺失或格式错误会阻止启动。
 # KMS/HSM 通过 SYNAPSE_AUTH_SECRETS_RESOLVER 指定的外部命令解析：命令接收完整引用（如 kms:projects/p/...）
 # 作为唯一参数并在 stdout 输出密钥值；命令必须快速、非交互、失败返回非 0。
 # 密钥生成、正常轮换与应急吊销见 docs/runbook/AUTH_SECRETS_RUNBOOK.md 与 scripts/ops/auth_secret_rotate.sh。
-# auth_secrets:
-#   token_signing:
-#     active_kid: "2026-12"
-#     keys:
-#       - kid: "2026-12"
-#         algorithm: "ES256"   # ES256 或 EdDSA（PKCS#8 私钥，需与算法匹配）
-#         key: "file:/run/secrets/auth_token_signing_2026_12.pem"
-#   # 示例：KMS/HSM 引用（需同时配置 SYNAPSE_AUTH_SECRETS_RESOLVER）
-#   # token_signing:
-#   #   active_kid: "2026-12"
-#   #   keys:
-#   #     - kid: "2026-12"
-#   #       algorithm: "ES256"
-#   #       key: "kms:projects/example/locations/global/keyRings/auth/cryptoKeys/token-signing/versions/1"
-#   email_token_hmac:
-#     active_kid: "2026-12"
-#     keys:
-#       - kid: "2026-12"
-#         key: "env:AUTH_EMAIL_TOKEN_HMAC_2026_12"
-#   password_pepper:
-#     enabled: false
-#     active_kid: "2026-12"
-#     keys:
-#       - kid: "2026-12"
-#         key: "env:AUTH_PASSWORD_PEPPER_2026_12"
-#   smtp_password: "env:SMTP_PASSWORD"
+#
+# 参考部署启用非对称 token 签名：私钥文件位于数据卷 `/app/data/`（0600，不入库/镜像），
+# 由 docker/deploy/deploy.sh 与 CI 验证脚本在缺失时生成；ES256/EdDSA 轮换只需换 kid 与文件。
+# 不配置 `key` 指向真实密钥时不要启用本段；`allow_legacy_hs256` 默认 false（拒绝 HS256 降级）。
+auth_secrets:
+  allow_legacy_hs256: false
+  token_signing:
+    active_kid: "2026-12"
+    keys:
+      - kid: "2026-12"
+        algorithm: "ES256"   # ES256 或 EdDSA（PKCS#8 私钥，需与算法匹配）
+        key: "file:/app/data/auth_token_signing_2026_12.pem"
+  # 示例：KMS/HSM 引用（需同时配置 SYNAPSE_AUTH_SECRETS_RESOLVER）
+  #   active_kid: "2026-12"
+  #   keys:
+  #     - kid: "2026-12"
+  #       algorithm: "ES256"
+  #       key: "kms:projects/example/locations/global/keyRings/auth/cryptoKeys/token-signing/versions/1"
+  # 按需启用（需注入对应环境变量）：
+  # email_token_hmac:
+  #   active_kid: "2026-12"
+  #   keys:
+  #     - kid: "2026-12"
+  #       key: "env:AUTH_EMAIL_TOKEN_HMAC_2026_12"
+  # password_pepper:
+  #   enabled: false
+  #   active_kid: "2026-12"
+  #   keys:
+  #     - kid: "2026-12"
+  #       key: "env:AUTH_PASSWORD_PEPPER_2026_12"
+  # smtp_password: "env:SMTP_PASSWORD"

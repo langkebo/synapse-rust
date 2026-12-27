@@ -406,6 +406,14 @@ impl crate::auth::TokenAuth for AuthService {
         self.revoke_devices(user_id, device_ids).await
     }
 
+    async fn revoke_refresh_token(&self, refresh_token: &str) -> ApiResult<()> {
+        let token_hash = synapse_common::crypto::hash_token(refresh_token);
+        self.refresh_token_storage
+            .revoke_token(&token_hash, "client_binding_failed")
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to revoke refresh token", e))
+    }
+
     fn token_expiry(&self) -> i64 {
         self.token_expiry
     }

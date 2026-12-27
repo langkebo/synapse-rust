@@ -263,6 +263,23 @@ impl AuthService {
         admin: bool,
         appservice_id: Option<String>,
     ) -> ApiResult<(String, i64)> {
+        self.build_access_token_with_policy(
+            user_id,
+            device_id,
+            admin,
+            appservice_id,
+            synapse_common::auth_secrets_runtime::legacy_hs256_allowed(),
+        )
+    }
+
+    fn build_access_token_with_policy(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        admin: bool,
+        appservice_id: Option<String>,
+        allow_legacy_hs256: bool,
+    ) -> ApiResult<(String, i64)> {
         let now = Utc::now();
         let claims = super::ClaimsBuilder::new()
             .sub(user_id.to_string())
@@ -282,6 +299,9 @@ impl AuthService {
         {
             Some(token) => token,
             None => {
+                if !allow_legacy_hs256 {
+                    return Err(ApiError::internal("Legacy HS256 token signing is disabled by auth_secrets policy"));
+                }
                 let mut header = Header::new(Algorithm::HS256);
                 header.typ = Some("JWT".to_string());
 
@@ -389,6 +409,14 @@ impl AuthService {
 
     /// See [`decode_token`].
     pub(crate) fn decode_token(&self, token: &str) -> Result<super::Claims, jsonwebtoken::errors::Error> {
+        self.decode_token_with_policy(token, synapse_common::auth_secrets_runtime::legacy_hs256_allowed())
+    }
+
+    fn decode_token_with_policy(
+        &self,
+        token: &str,
+        allow_legacy_hs256: bool,
+    ) -> Result<super::Claims, jsonwebtoken::errors::Error> {
         match synapse_common::auth_secrets_runtime::decode_token_signing_jwt(token, &self.server_name) {
             Ok(Some(claims)) => return Ok(claims),
             Ok(None) => {}
@@ -398,6 +426,9 @@ impl AuthService {
             Err(synapse_common::auth_secrets_runtime::TokenSigningJwtError::Invalid) => {
                 return Err(jsonwebtoken::errors::ErrorKind::InvalidToken.into());
             }
+        }
+        if !allow_legacy_hs256 {
+            return Err(jsonwebtoken::errors::ErrorKind::InvalidAlgorithm.into());
         }
         let mut validation = Validation::new(Algorithm::HS256);
         validation.leeway = 5;
@@ -471,6 +502,32 @@ mod s4_revocation_cache_tests {
 
         assert!(h.service.validate_token(&token_a).await.is_err(), "logout_all 后 token_a 必须失效");
         assert!(h.service.validate_token(&token_b).await.is_err(), "logout_all 后 token_b 必须失效");
+    }
+
+    #[tokio::test]
+    async fn legacy_hs256_decode_is_rejected_when_policy_disables_it() {
+        let h = build_test_auth_service();
+        let (token, _) = h
+            .service
+            .build_access_token_with_policy("@alice:example.com", "DEV1", false, None, true)
+            .expect("legacy HS256 issuance in migration window");
+
+        assert!(h.service.decode_token_with_policy(&token, true).is_ok());
+        let error = h
+            .service
+            .decode_token_with_policy(&token, false)
+            .expect_err("strict token_signing policy must reject legacy HS256 tokens");
+        assert!(matches!(error.kind(), jsonwebtoken::errors::ErrorKind::InvalidAlgorithm));
+    }
+
+    #[tokio::test]
+    async fn legacy_hs256_issuance_is_rejected_when_policy_disables_it() {
+        let h = build_test_auth_service();
+        let error = h
+            .service
+            .build_access_token_with_policy("@alice:example.com", "DEV1", false, None, false)
+            .expect_err("strict policy must not fall back to HS256 issuance");
+        assert!(error.to_string().contains("HS256"), "unexpected error: {error}");
     }
 
     #[tokio::test]

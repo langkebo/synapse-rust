@@ -6,6 +6,7 @@ use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::UserId;
 use crate::routes::extractors::{AuthenticatedUser, MatrixJson, OptionalAuthenticatedUser};
 use crate::routes::validate_user_id;
+use crate::routes::AppState;
 use crate::utils::auth::bearer_token;
 use crate::utils::auth::resolve_request_id;
 use axum::{
@@ -91,7 +92,11 @@ pub(crate) async fn enforce_profile_visibility(
     Ok(())
 }
 
+mod binding;
+mod erasure;
 mod profile;
+use binding::clear_password_change_bindings;
+use erasure::reject_unsupported_account_erasure;
 pub(crate) use profile::get_profile;
 
 /// See [`get_displayname`].
@@ -311,6 +316,7 @@ pub(crate) struct ChangePasswordBody {
 /// See [`change_password_uia`].
 pub(crate) async fn change_password_uia(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     auth_user: OptionalAuthenticatedUser,
     MatrixJson(body): MatrixJson<ChangePasswordBody>,
@@ -386,6 +392,14 @@ pub(crate) async fn change_password_uia(
                     logout_devices,
                 )
                 .await?;
+
+            clear_password_change_bindings(
+                &state,
+                authenticated_user_id,
+                auth_user.device_id.as_deref(),
+                logout_devices,
+            )
+            .await;
 
             Ok(Json(json!({})).into_response())
         }
@@ -499,6 +513,8 @@ pub(crate) async fn change_password_uia(
                 .change_password(&user_id, None, new_password, current_device_id, logout_devices)
                 .await?;
 
+            clear_password_change_bindings(&state, &user_id, current_device_id, logout_devices).await;
+
             Ok(Json(json!({})).into_response())
         }
         _ => {
@@ -561,27 +577,10 @@ pub(crate) struct DeactivateAccountBody {
     erase: Option<bool>,
 }
 
-/// `erase: true` 的拒绝语义（ARCH-03 语义表：**端点可用、请求字段被拒** ⇒ 501 + `M_UNKNOWN`）。
-///
-/// 为什么是 501 而不是 404：`/account/deactivate` 这个端点是提供了的，只有 `erase` 这个
-/// 字段/操作没实现；404 `M_UNRECOGNIZED` 表示"端点不存在"，会误导客户端去换端点。
-/// 为什么必须在任何副作用之前返回：接受 `erase: true` 却只做"不擦除的停用"，等于对一条
-/// 从未执行的指令回了 success。
-///
-/// 这条 message 刻意带上文档路径：客户端作者拿到 501 时要知道"能做什么、不能做什么"，
-/// 而不是去猜是不是服务端坏了（`.trae/rules/project_rules.md` 里 MSC3245 那类
-/// "能力台账与实现不符"的坑，就是靠 message 指路才不再复发）。
-fn reject_unsupported_account_erasure() -> ApiError {
-    ApiError::not_supported(
-        "erase=true is not supported by this server (account deactivation without erasure is; \
-         see docs/synapse-rust/API_COVERAGE_REPORT.md §6.5); the account was not deactivated"
-            .to_string(),
-    )
-}
-
 /// See [`deactivate_account`].
 pub(crate) async fn deactivate_account(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<DeactivateAccountBody>,
 ) -> Result<axum::response::Response, ApiError> {
@@ -606,6 +605,7 @@ pub(crate) async fn deactivate_account(
     // bare identity teardown, which left scheduled messages able to fire, the
     // user still joined to their rooms, and pushers alive.
     ctx.account_deactivation_service.deactivate(&user_id).await?;
+    crate::routes::client_access::clear_user_token_bindings_best_effort(&state, &user_id).await;
 
     ctx.cache.delete(&format!("user:active:{user_id}")).await;
 

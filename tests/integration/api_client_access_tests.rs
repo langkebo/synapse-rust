@@ -433,3 +433,120 @@ async fn app_only_rejects_stale_wrong_binding_unknown_install_and_non_admin() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_BINDING_MISMATCH");
 }
+
+#[tokio::test]
+async fn same_install_supports_two_accounts_and_logout_isolates_bindings() {
+    let (app, _state) = setup_app_only().await;
+    let install = TestInstall::new("shared-device");
+
+    let register_body = |username: &str| {
+        json!({
+            "username": username,
+            "password": "SharedDevice@123",
+            "auth": {"type": "m.login.dummy"},
+        })
+    };
+
+    let alice_username = format!("shared_alice_{}", rand::random::<u32>());
+    let (status, alice_body) = signed_request(
+        &app,
+        &install,
+        "POST",
+        "/_matrix/client/v3/register",
+        "anonymous",
+        Some(register_body(&alice_username)),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{alice_body}");
+    let alice_user = alice_body["user_id"].as_str().unwrap().to_string();
+    let alice_token = alice_body["access_token"].as_str().unwrap().to_string();
+
+    let bob_username = format!("shared_bob_{}", rand::random::<u32>());
+    let (status, bob_body) = signed_request(
+        &app,
+        &install,
+        "POST",
+        "/_matrix/client/v3/register",
+        "anonymous",
+        Some(register_body(&bob_username)),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bob_body}");
+    let bob_user = bob_body["user_id"].as_str().unwrap().to_string();
+    let bob_token = bob_body["access_token"].as_str().unwrap().to_string();
+    assert_ne!(alice_user, bob_user);
+
+    // 同一安装上的两个账号都可以通过绑定校验。
+    for (token, expected_user) in [(&alice_token, &alice_user), (&bob_token, &bob_user)] {
+        let (status, body) = signed_request(
+            &app,
+            &install,
+            "GET",
+            "/_matrix/client/v3/account/whoami",
+            &sha256_hex(token),
+            None,
+            Some(token),
+            None,
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["user_id"], expected_user.as_str());
+    }
+
+    // 账号 A 登出只清理 A 的绑定，同设备上的账号 B 不受影响。
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "POST",
+        "/_matrix/client/v3/logout",
+        &sha256_hex(&alice_token),
+        None,
+        Some(&alice_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &sha256_hex(&alice_token),
+        None,
+        Some(&alice_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "logged-out account token must be rejected: {body}");
+
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &sha256_hex(&bob_token),
+        None,
+        Some(&bob_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["user_id"], bob_user.as_str());
+}

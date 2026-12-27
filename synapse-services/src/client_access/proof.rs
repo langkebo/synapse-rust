@@ -330,10 +330,14 @@ pub fn verify_proof_headers(
     if payload.token_hash != expected_token_hash {
         return Err(ClientProofError::BindingMismatch);
     }
-    if let Some(header_hash) = headers.token_hash.as_deref() {
-        if header_hash.trim() != expected_token_hash {
-            return Err(ClientProofError::BindingMismatch);
-        }
+    let header_hash = headers
+        .token_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ClientProofError::ProofRequired("missing X-Tjg-Token-Hash".into()))?;
+    if header_hash != expected_token_hash {
+        return Err(ClientProofError::BindingMismatch);
     }
 
     let base_signing_input = format!(

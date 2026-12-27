@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::auth_secrets::SecretRef;
 
 /// 客户端接入模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientAccessMode {
     /// 默认开放模式：不挂载 Proof 中间件，行为与历史版本一致。
@@ -19,6 +19,34 @@ pub enum ClientAccessMode {
     Audit,
     /// 仅允许携带有效 TJG-Client-Proof 的官方客户端。
     AppOnly,
+}
+
+impl<'de> Deserialize<'de> for ClientAccessMode {
+    /// 反序列化时先解析 `${ENV:-default}` 占位符。
+    ///
+    /// `Config::load` 先反序列化再统一做字符串字段插值；若 YAML 中 `mode` 写
+    /// 占位符，默认派生会把它当未知枚举值直接报错。这里在枚举解析前求值，
+    /// 保持 `mode: "${CLIENT_ACCESS_MODE:-matrix_open}"` 与
+    /// `SYNAPSE__CLIENT_ACCESS__MODE` 环境变量覆盖都可用。
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        let resolved = if raw.contains("${") {
+            super::loader::resolve_env_in_string(&raw).map_err(serde::de::Error::custom)?
+        } else {
+            raw
+        };
+        match resolved.trim().to_ascii_lowercase().as_str() {
+            "matrix_open" => Ok(Self::MatrixOpen),
+            "audit" => Ok(Self::Audit),
+            "app_only" => Ok(Self::AppOnly),
+            other => Err(serde::de::Error::custom(format!(
+                "unknown client_access.mode `{other}`, expected one of `matrix_open`, `audit`, `app_only`"
+            ))),
+        }
+    }
 }
 
 /// `client_access:` 配置段。
@@ -38,7 +66,7 @@ pub struct ClientAccessConfig {
     /// 是否要求应用证明（客户端在 `X-Tjg-Attestation` 提供 Play Integrity / App Attest 凭证，
     /// 由 `attestation_verification_url` 指定的验证服务校验）。
     pub require_attestation: bool,
-    /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id}`，返回 `{"valid": true}` 视为通过。
+    /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id, nonce, timestamp_ms, method, path}`，返回 `{"valid": true}` 视为通过。
     pub attestation_verification_url: Option<String>,
     /// 应用证明验证请求超时（秒），默认 5。
     pub attestation_timeout_seconds: u64,
@@ -363,5 +391,26 @@ mod tests {
 
         let skew = ClientAccessConfig { proof_max_clock_skew_seconds: 1, ..ClientAccessConfig::default() };
         assert!(skew.validate().expect_err("bad skew").contains("between 10 and 600"));
+    }
+
+    #[test]
+    fn mode_placeholder_resolves_during_deserialization() {
+        let var = format!("TEST_CLIENT_ACCESS_MODE_{}", std::process::id());
+        crate::config::test_env::remove(&var);
+
+        let defaulted: ClientAccessMode =
+            serde_json::from_str(&format!("\"${{{var}:-audit}}\"")).expect("placeholder default");
+        assert_eq!(defaulted, ClientAccessMode::Audit);
+
+        crate::config::test_env::set(&var, "app_only");
+        let from_env: ClientAccessMode =
+            serde_json::from_str(&format!("\"${{{var}}}\"")).expect("placeholder env value");
+        assert_eq!(from_env, ClientAccessMode::AppOnly);
+
+        crate::config::test_env::remove(&var);
+        let literal: ClientAccessMode = serde_json::from_str("\"matrix_open\"").expect("literal");
+        assert_eq!(literal, ClientAccessMode::MatrixOpen);
+        let invalid = serde_json::from_str::<ClientAccessMode>("\"bogus\"").expect_err("unknown mode");
+        assert!(invalid.to_string().contains("unknown client_access.mode"));
     }
 }

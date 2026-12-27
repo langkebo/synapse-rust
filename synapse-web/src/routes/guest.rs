@@ -1,14 +1,17 @@
+use crate::routes::client_access::bind_new_session_tokens;
 use crate::routes::context::AuthContext;
 use crate::routes::MatrixJson;
 use crate::routes::{ApiError, AppState, AuthenticatedUser};
 use axum::{
     extract::State,
+    http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use synapse_services::client_access::ClientProofContext;
 use synapse_services::uia_service::UiaFlow;
 use validator::Validate;
 
@@ -30,6 +33,9 @@ pub struct GuestRegisterBody {
 /// See [`register_guest`].
 pub async fn register_guest(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
+    client_proof: Option<Extension<ClientProofContext>>,
+    headers: HeaderMap,
     body: Option<MatrixJson<GuestRegisterBody>>,
 ) -> Result<Json<Value>, ApiError> {
     if !ctx.config.server.enable_registration {
@@ -47,6 +53,16 @@ pub async fn register_guest(
         .credential_auth
         .register_guest_account(body.device_id.as_deref(), body.initial_device_display_name.as_deref())
         .await?;
+
+    bind_new_session_tokens(
+        &state,
+        client_proof.as_ref().map(|Extension(context)| context),
+        &headers,
+        &user.user_id,
+        &device_id,
+        &[(&access_token, "access")],
+    )
+    .await?;
 
     Ok(Json(json!({
         "access_token": access_token,
@@ -87,6 +103,9 @@ pub struct UpgradeGuestRequest {
 /// See [`upgrade_guest`].
 pub async fn upgrade_guest(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
+    client_proof: Option<Extension<ClientProofContext>>,
+    headers: HeaderMap,
     auth_user: AuthenticatedUser,
     MatrixJson(body): MatrixJson<UpgradeGuestRequest>,
 ) -> Result<Response, ApiError> {
@@ -107,6 +126,16 @@ pub async fn upgrade_guest(
         .credential_auth
         .upgrade_guest_account(&auth_user.user_id, auth_user.device_id.as_deref(), &body.username, &body.password)
         .await?;
+
+    bind_new_session_tokens(
+        &state,
+        client_proof.as_ref().map(|Extension(context)| context),
+        &headers,
+        &auth_user.user_id,
+        auth_user.device_id.as_deref().unwrap_or(""),
+        &[(&access_token, "access")],
+    )
+    .await?;
 
     Ok(Json(json!({
         "success": true,

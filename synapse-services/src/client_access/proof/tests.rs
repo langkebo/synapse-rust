@@ -22,8 +22,39 @@ struct ProofInput<'a> {
     token_hash: &'a str,
 }
 
-fn sign(signing_key: &SigningKey, input: &ProofInput<'_>) -> String {
-    sign_with_attestation(signing_key, input, None)
+fn headers_for(
+    key: &SigningKey,
+    key_id: String,
+    nonce: &str,
+    method: &str,
+    path: &str,
+    attestation: Option<&str>,
+    token_hash_header: Option<&str>,
+) -> ClientProofHeaders {
+    let proof = sign_with_attestation(
+        key,
+        &ProofInput {
+            install_id: "install-1",
+            key_id: &key_id,
+            ts: 1_790_000_000_000,
+            nonce,
+            method,
+            path,
+            token_hash: "anonymous",
+        },
+        attestation,
+    );
+    ClientProofHeaders {
+        version: Some("1".into()),
+        install_id: Some("install-1".into()),
+        key_id: Some(key_id),
+        timestamp: Some("1790000000000".into()),
+        nonce: Some(nonce.into()),
+        token_hash: token_hash_header.map(str::to_string),
+        public_key: None,
+        proof: Some(proof),
+        attestation: attestation.map(str::to_string),
+    }
 }
 
 fn sign_with_attestation(signing_key: &SigningKey, input: &ProofInput<'_>, attestation: Option<&str>) -> String {
@@ -53,31 +84,15 @@ fn sign_with_attestation(signing_key: &SigningKey, input: &ProofInput<'_>, attes
 #[test]
 fn binds_attestation_digest_into_signature() {
     let (key, key_id, jwk) = make_key();
-    let nonce = "abcdefghijklmnop1234";
-    let proof = sign_with_attestation(
+    let mut headers = headers_for(
         &key,
-        &ProofInput {
-            install_id: "install-1",
-            key_id: &key_id,
-            ts: 1_790_000_000_000,
-            nonce,
-            method: "GET",
-            path: "/_matrix/client/v3/login",
-            token_hash: "anonymous",
-        },
+        key_id,
+        "abcdefghijklmnop1234",
+        "GET",
+        "/_matrix/client/v3/login",
         Some("device-attestation"),
+        Some("anonymous"),
     );
-    let mut headers = ClientProofHeaders {
-        version: Some("1".into()),
-        install_id: Some("install-1".into()),
-        key_id: Some(key_id),
-        timestamp: Some("1790000000000".into()),
-        nonce: Some(nonce.into()),
-        token_hash: None,
-        public_key: None,
-        proof: Some(proof),
-        attestation: Some("device-attestation".into()),
-    };
     assert!(verify_proof_headers(
         &headers,
         &jwk,
@@ -98,30 +113,15 @@ fn binds_attestation_digest_into_signature() {
 #[test]
 fn verifies_valid_v1_proof() {
     let (key, key_id, jwk) = make_key();
-    let nonce = "abcdefghijklmnop1234";
-    let proof = sign(
+    let headers = headers_for(
         &key,
-        &ProofInput {
-            install_id: "install-1",
-            key_id: &key_id,
-            ts: 1_790_000_000_000,
-            nonce,
-            method: "POST",
-            path: "/_matrix/client/v3/sync?timeout=1",
-            token_hash: "anonymous",
-        },
+        key_id.clone(),
+        "abcdefghijklmnop1234",
+        "POST",
+        "/_matrix/client/v3/sync?timeout=1",
+        None,
+        Some("anonymous"),
     );
-    let headers = ClientProofHeaders {
-        version: Some("1".into()),
-        install_id: Some("install-1".into()),
-        key_id: Some(key_id.clone()),
-        timestamp: Some("1790000000000".into()),
-        nonce: Some(nonce.into()),
-        token_hash: None,
-        public_key: None,
-        proof: Some(proof),
-        attestation: None,
-    };
     let verified = verify_proof_headers(
         &headers,
         &jwk,
@@ -139,30 +139,8 @@ fn verifies_valid_v1_proof() {
 #[test]
 fn rejects_tampered_proof_and_stale_timestamp() {
     let (key, key_id, jwk) = make_key();
-    let nonce = "abcdefghijklmnop1234";
-    let proof = sign(
-        &key,
-        &ProofInput {
-            install_id: "install-1",
-            key_id: &key_id,
-            ts: 1_790_000_000_000,
-            nonce,
-            method: "GET",
-            path: "/_matrix/client/v3/sync",
-            token_hash: "anonymous",
-        },
-    );
-    let mut headers = ClientProofHeaders {
-        version: Some("1".into()),
-        install_id: Some("install-1".into()),
-        key_id: Some(key_id),
-        timestamp: Some("1790000000000".into()),
-        nonce: Some(nonce.into()),
-        token_hash: None,
-        public_key: None,
-        proof: Some(proof),
-        attestation: None,
-    };
+    let mut headers =
+        headers_for(&key, key_id, "abcdefghijklmnop1234", "GET", "/_matrix/client/v3/sync", None, Some("anonymous"));
     assert!(verify_proof_headers(&headers, &jwk, "anonymous", "GET", "/_matrix/client/v3/sync", 60, 1_790_000_000_000)
         .is_ok());
     assert!(verify_proof_headers(&headers, &jwk, "anonymous", "GET", "/_matrix/client/v3/sync", 60, 1_790_000_200_000)
@@ -170,6 +148,16 @@ fn rejects_tampered_proof_and_stale_timestamp() {
     headers.proof = Some("v1.bad.sig".into());
     assert!(verify_proof_headers(&headers, &jwk, "anonymous", "GET", "/_matrix/client/v3/sync", 60, 1_790_000_000_000)
         .is_err());
+}
+
+#[test]
+fn missing_token_hash_header_is_rejected_as_proof_required() {
+    let (key, key_id, jwk) = make_key();
+    let headers = headers_for(&key, key_id, "abcdefghijklmnop1234", "GET", "/_matrix/client/v3/sync", None, None);
+    let error =
+        verify_proof_headers(&headers, &jwk, "anonymous", "GET", "/_matrix/client/v3/sync", 60, 1_790_000_000_000)
+            .expect_err("missing X-Tjg-Token-Hash must be rejected");
+    assert_eq!(error.code(), "M_CLIENT_PROOF_REQUIRED");
 }
 
 #[test]

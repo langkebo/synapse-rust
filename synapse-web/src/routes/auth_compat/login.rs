@@ -6,8 +6,9 @@ use synapse_services::client_access::ClientProofContext;
 
 use super::*;
 use crate::routes::client_access::{
-    audit_install_id, audit_request_id, bind_new_session_tokens, clear_user_token_bindings_best_effort,
-    log_security_audit, rebind_refreshed_tokens, signing_kid_for_audit, unbind_access_token_best_effort,
+    audit_install_id, audit_request_id, bind_new_session_tokens, clear_device_token_bindings_best_effort,
+    clear_user_token_bindings_best_effort, log_security_audit, rebind_refreshed_tokens, signing_kid_for_audit,
+    unbind_access_token_best_effort,
 };
 use crate::routes::extractors::AuthenticatedUser;
 use crate::routes::formatting::format_token_response;
@@ -115,6 +116,7 @@ pub(crate) async fn login(
             proof.as_ref(),
             &headers,
             &user_id,
+            &device_id,
             &[(&access_token, "access"), (&refresh_token, "refresh")],
         )
         .await?;
@@ -198,6 +200,7 @@ pub(crate) async fn login(
             proof.as_ref(),
             &headers,
             user_id,
+            device_id,
             &[(&access_token, "access"), (&refresh_token, "refresh")],
         )
         .await?;
@@ -329,6 +332,7 @@ pub(crate) async fn login(
         proof.as_ref(),
         &headers,
         &user.user_id(),
+        &device_id,
         &[(&access_token, "access"), (&refresh_token, "refresh")],
     )
     .await?;
@@ -401,7 +405,11 @@ pub(crate) async fn logout(
     auth_user: AuthenticatedUser,
 ) -> Result<Json<Value>, ApiError> {
     ctx.token_auth.logout(&auth_user.access_token, auth_user.device_id.as_deref()).await?;
-    unbind_access_token_best_effort(&state, &auth_user.access_token).await;
+    if let Some(device_id) = auth_user.device_id.as_deref() {
+        clear_device_token_bindings_best_effort(&state, &auth_user.user_id, device_id).await;
+    } else {
+        unbind_access_token_best_effort(&state, &auth_user.access_token).await;
+    }
 
     // B-4：登出即清该设备的密钥材料。否则 device_keys / OTK 留在库里，
     // 仍可被 /keys/query、/keys/claim 查到 —— 登录态结束了，可建立 Olm 会话的设备还在。
@@ -476,6 +484,8 @@ pub(crate) async fn refresh_token(
         &state,
         proof.as_ref(),
         &headers,
+        &user_id,
+        &device_id,
         refresh_token,
         &[(&new_access, "access"), (&new_refresh, "refresh")],
     )

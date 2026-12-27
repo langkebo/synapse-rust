@@ -1095,6 +1095,7 @@ ensure_app_data_keys() {
     fi
 
     mkdir -p "$data_dir"
+    ensure_auth_token_signing_key "$data_dir" || return 1
 
     if [ -s "$key_file" ]; then
         # 已在位：只做完整性校验，绝不重写。
@@ -1133,6 +1134,40 @@ ensure_app_data_keys() {
     mv -f "$tmp_file" "$key_file"
     chmod 600 "$key_file"
     log_success "已生成 megolm.key: ${key_file}（权限 0600）"
+}
+
+ensure_auth_token_signing_key() {
+    local data_dir="$1"
+    local key_file="${data_dir}/auth_token_signing_2026_12.pem"
+
+    if [ -s "$key_file" ]; then
+        if ! grep -q "BEGIN PRIVATE KEY" "$key_file" 2>/dev/null; then
+            log_error "现有 token 签名私钥格式不正确: ${key_file}（需为 PKCS#8 PEM）"
+            return 1
+        fi
+        local current_mode
+        current_mode="$(stat -f '%Lp' "$key_file" 2>/dev/null || stat -c '%a' "$key_file" 2>/dev/null || echo '')"
+        if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
+            chmod 600 "$key_file"
+            log_warning "已将 auth_token_signing_2026_12.pem 权限由 ${current_mode} 收紧为 600"
+        fi
+        log_success "token 签名私钥已存在（kid=2026-12，ES256）"
+        return 0
+    fi
+
+    if [ -e "$key_file" ]; then
+        log_warning "token 签名私钥存在但为空，视为未供给，重新生成..."
+    fi
+    log_info "生成 auth_secrets.token_signing 私钥（ES256 / P-256，kid=2026-12）..."
+    local tmp_file="${key_file}.tmp.$$"
+    if ! (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp_file" 2>/dev/null && [ -s "$tmp_file" ]); then
+        log_error "生成 token 签名私钥失败: ${key_file}"
+        rm -f "$tmp_file"
+        return 1
+    fi
+    mv -f "$tmp_file" "$key_file"
+    chmod 600 "$key_file"
+    log_success "已生成 token 签名私钥: ${key_file}（权限 0600）；请做好备份，丢失会导致全量会话无法验签"
 }
 
 ensure_prometheus_tokens() {

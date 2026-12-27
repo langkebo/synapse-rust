@@ -278,6 +278,13 @@ pub struct AuthSecretsConfig {
     pub password_pepper: Option<PasswordPepperConfig>,
     /// SMTP 认证口令引用（可选）。
     pub smtp_password: Option<SecretRef>,
+    /// 是否允许在启用 `token_signing` 后继续接受 legacy HS256 共享密钥令牌。
+    ///
+    /// 默认 `false`：一旦配置 `token_signing`，签发/校验都只接受 ES256/EdDSA，
+    /// 防止服务端共享密钥被降级伪造。仅在滚动迁移窗口显式设为 `true`。
+    /// 未配置 `token_signing` 时 HS256 仍是唯一签发路径，本开关不生效。
+    #[serde(default)]
+    pub allow_legacy_hs256: bool,
 }
 
 impl AuthSecretsConfig {
