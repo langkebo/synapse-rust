@@ -53,6 +53,7 @@ impl SynapseServer {
         let shutdown = self.app_state.services.shutdown_token.clone();
         let server_metrics = self.app_state.services.core.server_metrics.clone();
         let database = self.scheduled_tasks.database.clone();
+        let client_access_enabled = self.app_state.services.core.config.client_access.middleware_enabled();
         tokio::spawn(async move {
             use std::time::Duration;
             let mut timer = tokio::time::interval(Duration::from_secs(30));
@@ -104,6 +105,16 @@ impl SynapseServer {
                             }
                             Err(error) => {
                                 tracing::warn!(%error, "stream position metric refresh failed");
+                            }
+                        }
+                        // 启用客户端访问控制时，周期刷新活跃安装数指标；默认 matrix_open 不查询新表。
+                        if client_access_enabled {
+                            let storage = synapse_storage::ClientAccessStorage::new(pool_ref.clone());
+                            match storage.count_active_installations().await {
+                                Ok(count) => server_metrics.update_client_access_active_installations(count),
+                                Err(error) => {
+                                    tracing::warn!(%error, "client access active installation metric refresh failed");
+                                }
                             }
                         }
                         tracing::debug!(

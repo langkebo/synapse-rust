@@ -95,6 +95,12 @@ impl ClientAccessConfig {
                     .to_string(),
             );
         }
+        if self.require_mtls {
+            return Err(
+                "client_access.require_mtls is not implemented yet; terminate mTLS at the ingress proxy and keep require_mtls=false"
+                    .to_string(),
+            );
+        }
         Ok(())
     }
 
@@ -106,5 +112,31 @@ impl ClientAccessConfig {
     /// 当前模式是否强制拒绝未通过校验的请求。
     pub fn enforce(&self) -> bool {
         self.mode == ClientAccessMode::AppOnly
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_only_requires_origins_and_rejects_unsupported_mtls() {
+        let mut config = ClientAccessConfig { mode: ClientAccessMode::AppOnly, ..ClientAccessConfig::default() };
+        config.allowed_client_origins = vec!["tauri://localhost".to_string()];
+        config.validate().expect("valid app_only config");
+
+        let mut mtls = config;
+        mtls.require_mtls = true;
+        assert!(mtls.validate().expect_err("require_mtls must fail fast").contains("require_mtls"));
+    }
+
+    #[test]
+    fn rejects_wildcard_origin_and_bad_skew() {
+        let mut config = ClientAccessConfig { mode: ClientAccessMode::Audit, ..ClientAccessConfig::default() };
+        config.allowed_client_origins = vec!["*".to_string()];
+        assert!(config.validate().expect_err("wildcard origin").contains("wildcards"));
+
+        let skew = ClientAccessConfig { proof_max_clock_skew_seconds: 1, ..ClientAccessConfig::default() };
+        assert!(skew.validate().expect_err("bad skew").contains("between 10 and 600"));
     }
 }

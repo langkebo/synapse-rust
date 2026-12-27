@@ -4,7 +4,7 @@ use crate::current_timestamp_millis;
 // argon2 0.6 起 `password_hash::PasswordHash` 是**已弃用**的别名（真身迁到 `phc`），
 // 而 `argon2::PasswordHash` 是非弃用的 re-export；`SaltString` 已被移除
 // （password-hash 0.6 改用"自动生成盐 / 原始字节盐"）。
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use base64::{
     engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
     Engine as _,
@@ -45,14 +45,7 @@ pub fn hash_password(password: &str) -> Result<String, String> {
 pub fn hash_password_with_config(password: &str, config: &Argon2Config) -> Result<String, String> {
     let params = config.to_argon2_params().map_err(|e| e.to_string())?;
     let argon2 = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-
-    // password-hash 0.6：盐不再由调用方传入（`SaltString` 已删除）。`hash_password`
-    // 自己取 16 字节随机盐（`getrandom` feature，argon2 0.6 默认启用），
-    // 生成的 PHC 串格式与 0.5 一致 —— 这点由 KAT
-    // `password_hash_produced_before_the_upgrade_still_verifies` 反向钉住。
-    let password_hash = argon2.hash_password(password.as_bytes()).map_err(|e| e.to_string())?.to_string();
-
-    Ok(password_hash)
+    crate::auth_secrets_runtime::hash_password_with_argon2(&argon2, password)
 }
 
 /// hash password with params.
@@ -63,6 +56,10 @@ pub fn hash_password_with_params(password: &str, m_cost: u32, t_cost: u32, p_cos
 
 /// Verifies a password against a hash asynchronously.
 pub fn verify_password(password: &str, password_hash: &str, allow_legacy: bool) -> Result<bool, String> {
+    if crate::auth_secrets_runtime::is_pepper_protected(password_hash) {
+        return crate::auth_secrets_runtime::verify_password_with_argon2(password, password_hash);
+    }
+
     if password_hash.starts_with("$argon2") {
         let parsed_hash = PasswordHash::new(password_hash).map_err(|e| e.to_string())?;
         return Ok(Argon2::default().verify_password(password.as_bytes(), &parsed_hash).is_ok());
@@ -140,7 +137,7 @@ pub fn verify_password_legacy(password: &str, password_hash: &str) -> bool {
 
 /// Returns true if legacy hash.
 pub fn is_legacy_hash(password_hash: &str) -> bool {
-    !password_hash.starts_with("$argon2")
+    !crate::auth_secrets_runtime::is_argon2_password_hash(password_hash)
 }
 
 /// Migrates the password.

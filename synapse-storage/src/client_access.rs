@@ -259,6 +259,14 @@ impl ClientAccessStorage {
         Ok(count)
     }
 
+    /// 统计处于 `active` 状态的设备安装数量（指标用）。
+    pub async fn count_active_installations(&self) -> Result<i64, sqlx::Error> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM client_installations WHERE status = 'active'")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count)
+    }
+
     /// 节流更新 `last_seen_at`：仅当距上次更新超过 `min_interval_secs` 秒时写入。
     pub async fn touch_last_seen(&self, install_id: &str, min_interval_secs: i64) -> Result<(), sqlx::Error> {
         sqlx::query(

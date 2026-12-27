@@ -177,6 +177,13 @@ impl ServerMetrics {
                 "megolm_session_key_read_duration_ms".to_string(),
                 Self::labels(&[("unit", "ms")]),
             ),
+
+            client_access_rejections_total: collector
+                .create_dynamic_counter_template("client_access_rejections_total".to_string(), vec!["mode", "reason"]),
+            client_access_proof_verification_duration_ms: collector
+                .register_histogram("client_access_proof_verification_duration_ms".to_string()),
+            client_access_active_installations: collector
+                .register_gauge("client_access_active_installations".to_string()),
             collector,
         }
     }

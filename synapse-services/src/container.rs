@@ -148,7 +148,7 @@ impl ServiceContainer {
         task_queue: Option<Arc<RedisTaskQueue>>,
     ) -> Result<Self, String> {
         // Phase 1: Build shared infrastructure
-        let infra_phase = Self::build_infrastructure(pool, cache, config, task_queue);
+        let infra_phase = Self::build_infrastructure(pool, cache, config, task_queue)?;
 
         // Phase 2: Build auth service + core storage layer
         let storage_phase = Self::build_storage_layer(
@@ -204,8 +204,11 @@ impl ServiceContainer {
         cache: Arc<CacheManager>,
         config: Config,
         task_queue: Option<Arc<RedisTaskQueue>>,
-    ) -> InfraPhase {
+    ) -> Result<InfraPhase, String> {
         Self::warn_on_unsafe_defaults(&config);
+        // 解析并发布 auth_secrets 密钥环（邮箱 token HMAC / 密码 pepper）；失败即拒绝启动。
+        synapse_common::auth_secrets_runtime::initialize_from_config(&config.auth_secrets)
+            .map_err(|error| format!("auth_secrets runtime initialization failed: {error}"))?;
         let ui_auth_session_timeout = config.security.ui_auth_session_timeout;
 
         let metrics = Arc::new(MetricsCollector::new());
@@ -231,7 +234,7 @@ impl ServiceContainer {
 
         let shutdown_token = tokio_util::sync::CancellationToken::new();
 
-        InfraPhase { infra, server_metrics, ui_auth_session_timeout, shutdown_token }
+        Ok(InfraPhase { infra, server_metrics, ui_auth_session_timeout, shutdown_token })
     }
 
     // -------------------------------------------------------------------------

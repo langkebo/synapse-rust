@@ -4,7 +4,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::Argon2;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
@@ -214,14 +214,12 @@ impl PasswordHashPool {
 
         self.metrics.total_hash_operations.inc();
 
-        let password = password.to_string();
         let argon2 = self.argon2.clone();
+        let password = password.to_string();
 
         let result = tokio::task::spawn_blocking(move || {
-            argon2
-                .hash_password(password.as_bytes())
-                .map(|hash| hash.to_string())
-                .map_err(|e| PasswordHashError::HashFailed(e.to_string()))
+            crate::auth_secrets_runtime::hash_password_with_argon2(&argon2, &password)
+                .map_err(PasswordHashError::HashFailed)
         })
         .await
         .map_err(|e| PasswordHashError::TaskJoinError(e.to_string()))??;
@@ -253,12 +251,9 @@ impl PasswordHashPool {
 
         let password = password.to_string();
         let hash = hash.to_string();
-
         let result = tokio::task::spawn_blocking(move || {
-            let parsed_hash =
-                PasswordHash::new(&hash).map_err(|e| PasswordHashError::InvalidHashFormat(e.to_string()))?;
-
-            Ok(Argon2::default().verify_password(password.as_bytes(), &parsed_hash).is_ok())
+            crate::auth_secrets_runtime::verify_password_with_argon2(&password, &hash)
+                .map_err(PasswordHashError::InvalidHashFormat)
         })
         .await
         .map_err(|e| PasswordHashError::TaskJoinError(e.to_string()))??;
@@ -312,12 +307,9 @@ impl PasswordHashPool {
 
         let password = password.to_string();
         let hash = hash.to_string();
-
         let join_result = tokio::task::spawn_blocking(move || {
-            let parsed_hash =
-                PasswordHash::new(&hash).map_err(|e| PasswordHashError::InvalidHashFormat(e.to_string()))?;
-
-            Ok(Argon2::default().verify_password(password.as_bytes(), &parsed_hash).is_ok())
+            crate::auth_secrets_runtime::verify_password_with_argon2(&password, &hash)
+                .map_err(PasswordHashError::InvalidHashFormat)
         })
         .await;
 
@@ -348,9 +340,14 @@ impl PasswordHashPool {
             return None;
         }
 
-        let password = password.to_string();
+        if let Err(error) = crate::auth_secrets_runtime::prepare_password_for_hash(password) {
+            tracing::error!(%error, "password pepper preparation failed; rejecting hash operation");
+            self.metrics.rejected_operations.inc();
+            return None;
+        }
         let argon2 = self.argon2.clone();
         let metrics = self.metrics.clone();
+        let password = password.to_string();
 
         metrics.queued_operations.inc();
 
@@ -360,10 +357,8 @@ impl PasswordHashPool {
             metrics.total_hash_operations.inc();
 
             let result = tokio::task::spawn_blocking(move || {
-                argon2
-                    .hash_password(password.as_bytes())
-                    .map(|hash| hash.to_string())
-                    .map_err(|e| PasswordHashError::HashFailed(e.to_string()))
+                crate::auth_secrets_runtime::hash_password_with_argon2(&argon2, &password)
+                    .map_err(PasswordHashError::HashFailed)
             })
             .await
             .map_err(|e| PasswordHashError::TaskJoinError(e.to_string()))??;

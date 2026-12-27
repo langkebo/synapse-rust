@@ -173,6 +173,16 @@ impl Config {
             self.smtp.from = resolve_env_in_string(&self.smtp.from)?;
         }
 
+        // `auth_secrets.smtp_password` 是服务器侧口令来源：配置后覆盖 `smtp.password`，
+        // 使主进程与邮件 worker 使用同一份解析后的口令（配置转储仍保持脱敏）。
+        if let Some(smtp_password) = &self.auth_secrets.smtp_password {
+            let value = smtp_password.resolve().map_err(|e| format!("auth_secrets.smtp_password: {e}"))?;
+            if value.is_empty() {
+                return Err("auth_secrets.smtp_password must not be empty".to_string());
+            }
+            self.smtp.password = value;
+        }
+
         self.admin_registration.shared_secret = resolve_env_in_string(&self.admin_registration.shared_secret)?;
         self.admin_registration.ip_whitelist = self
             .admin_registration

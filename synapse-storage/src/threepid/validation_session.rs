@@ -1,6 +1,6 @@
 //! 3PID 验证会话（validation session）的创建、查询、置为已验证与清理。
 
-use synapse_common::crypto::hash_token;
+use synapse_common::auth_secrets_runtime::{email_token_hash, email_token_hash_candidates};
 use synapse_common::current_timestamp_millis;
 use synapse_common::error::ApiError;
 
@@ -25,7 +25,7 @@ impl ThreepidStorage {
     ) -> Result<i64, ApiError> {
         // Store only the HMAC token hash, never the raw token, so a DB leak
         // cannot be replayed against `submitToken` (审查 #30).
-        let token_hash = hash_token(token);
+        let token_hash = email_token_hash(token);
         sqlx::query_scalar!(
             r"
             INSERT INTO threepid_validation_session
@@ -54,24 +54,31 @@ impl ThreepidStorage {
         client_secret: &str,
         token: &str,
     ) -> Result<Option<ThreepidValidationSession>, ApiError> {
-        let token_hash = hash_token(token);
-        sqlx::query_as!(
-            ThreepidValidationSession,
-            r"
+        let now = current_timestamp_millis();
+        let mut matched = None;
+        for token_hash in email_token_hash_candidates(token) {
+            matched = sqlx::query_as!(
+                ThreepidValidationSession,
+                r"
             SELECT id, session_id, medium, address, client_secret, token,
                 send_attempt, next_link, is_validated, validated_at, created_ts, expires_at
             FROM threepid_validation_session
             WHERE session_id = $1 AND client_secret = $2 AND token = $3
             AND is_validated = FALSE AND expires_at > $4
             ",
-            session_id,
-            client_secret,
-            token_hash.as_str(),
-            current_timestamp_millis(),
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get validation session", e))
+                session_id,
+                client_secret,
+                token_hash.as_str(),
+                now,
+            )
+            .fetch_optional(&*self.pool)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get validation session", e))?;
+            if matched.is_some() {
+                break;
+            }
+        }
+        Ok(matched)
     }
 
     /// See [`get_validation_session_by_token`].
@@ -79,19 +86,25 @@ impl ThreepidStorage {
         &self,
         token: &str,
     ) -> Result<Option<ThreepidValidationSession>, ApiError> {
-        let token_hash = hash_token(token);
-        sqlx::query_as!(
-            ThreepidValidationSession,
-            r"
+        let mut matched = None;
+        for token_hash in email_token_hash_candidates(token) {
+            matched = sqlx::query_as!(
+                ThreepidValidationSession,
+                r"
             SELECT id, session_id, medium, address, client_secret, token,
                 send_attempt, next_link, is_validated, validated_at, created_ts, expires_at
             FROM threepid_validation_session WHERE token = $1
             ",
-            token_hash.as_str(),
-        )
-        .fetch_optional(&*self.pool)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to get validation session by token", e))
+                token_hash.as_str(),
+            )
+            .fetch_optional(&*self.pool)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get validation session by token", e))?;
+            if matched.is_some() {
+                break;
+            }
+        }
+        Ok(matched)
     }
 
     /// See [`mark_validation_validated`].

@@ -1237,12 +1237,13 @@ def mutation_check() -> int:
         ex.gated_router_builders = orig_gated
 
     # Mutation 5 — a registered_by rule goes stale (step 2a fidelity). Drop the
-    # two `@/.well-known/` swimlane rules: both OIDC registrars then resolve to
-    # whatever file-level rule remains, and the labels drift against the fixture.
+    # `@/_matrix/vendor/v1` domain rules: those routes then fall back to the
+    # `create_vendor_router` catch-all (`vendor`), and the labels drift against
+    # the fixture.
     orig_load = ex.load_ledger_origins
 
     def without_swimlane_rules():
-        return [r for r in orig_load() if "/.well-known/" not in (r[2] or "")]
+        return [r for r in orig_load() if "/_matrix/vendor/v1" not in (r[2] or "")]
 
     ex.load_ledger_origins = without_swimlane_rules
     try:
@@ -1265,7 +1266,7 @@ def mutation_check() -> int:
                         drift += 1
         if drift:
             print(
-                f"  ok   mutation#5 (swimlane rules dropped) turns the suite RED: {drift} label(s) drift"
+                f"  ok   mutation#5 (vendor domain rules dropped) turns the suite RED: {drift} label(s) drift"
             )
         else:
             print(

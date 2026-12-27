@@ -145,7 +145,6 @@ POST /_matrix/client/v3/keys/signatures/upload	body_opaque=true
 POST /_matrix/client/v3/keys/upload	body_opaque=true
 POST /_matrix/client/v3/keys/upload/{device_id}	body_opaque=true
 POST /_matrix/client/v3/login	body_opaque=true
-POST /_matrix/client/v3/oidc/login	body_opaque=true
 POST /_matrix/client/v3/sendToDevice/{event_type}/{transaction_id}	body_opaque=true
 POST /_matrix/federation/unstable/org.matrix.msc3720/account_status	body_opaque=true
 POST /_matrix/federation/v1/publicRooms	body_opaque=true
@@ -164,7 +163,6 @@ PUT /_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}/actions	body_opaque=tr
 PUT /_matrix/client/v3/sendToDevice/{event_type}/{transaction_id}	body_opaque=true
 PUT /_matrix/vendor/v1/rooms/{room_id}/relations/{event_id}/{rel_type}/{txn_id}	body_opaque=true
 PUT /_matrix/vendor/v1/rooms/{room_id}/vault_data	body_opaque=true
-PUT /_synapse/admin/v1/saml/config	body_opaque=true
 # -- P2: opaque bodies that only became visible once handler resolution
 # stopped dropping `Json<Value>` routes (P0).
 POST /_matrix/client/unstable/org.matrix.msc3720/account_status	body_opaque=true
@@ -204,13 +202,6 @@ GET /_matrix/vendor/v1/threads/subscribed	query_params=from,limit
 GET /_matrix/client/v3/appservice/alias	query_params=alias
 GET /_matrix/client/v3/appservice/user	query_params=user_id
 GET /_matrix/client/v3/keys/history	query_params=from,limit
-GET /_matrix/client/v3/login/saml/callback	query_params=RelayState,SAMLRequest,SAMLResponse,SigAlg,Signature,relay_state,saml_request,saml_response,sig_alg,signature
-GET /_matrix/client/v3/login/sso/redirect	query_params=redirectUrl,redirect_url
-GET /_matrix/client/v3/login/sso/redirect/cas	query_params=redirect_after
-GET /_matrix/client/v3/login/sso/redirect/cas/callback	query_params=redirect_after,ticket
-GET /_matrix/client/v3/login/sso/redirect/saml	query_params=redirectUrl,redirect_url
-GET /_matrix/client/v3/oidc/authorize	query_params=client_id,code_challenge,code_challenge_method,nonce,redirect_uri,response_type,scope,state
-GET /_matrix/client/v3/oidc/callback	query_params=code,error,error_description,state
 GET /_matrix/client/v3/register/captcha/status	query_params=captcha_id
 GET /_matrix/client/v3/room_keys/export	query_params=auth
 GET /_matrix/client/v3/room_keys/export/{version}	query_params=auth
@@ -254,6 +245,7 @@ GET /_synapse/admin/v1/audit/events	query_params=action,actor_id,from,limit,reso
 GET /_synapse/admin/v1/background_updates	query_params=from,limit
 GET /_synapse/admin/v1/background_updates/stats	query_params=from,limit
 GET /_synapse/admin/v1/background_updates/{job_name}/history	query_params=from,limit
+GET /_synapse/admin/v1/client_installations	query_params=limit,offset,user_id
 GET /_synapse/admin/v1/burn/media/dead-letters	query_params=after_created_at,after_event_id,limit,room_id,user_id
 GET /_synapse/admin/v1/burn/pending/dead-letters	query_params=after_id,error,limit,room_id,user_id
 GET /_synapse/admin/v1/event_reports	query_params=limit,since_id,since_score,since_ts
@@ -276,7 +268,6 @@ GET /_synapse/admin/v1/notifications/active	query_params=limit
 GET /_synapse/admin/v1/registration_tokens	query_params=from,limit
 GET /_synapse/admin/v1/rooms/search	query_params=from,is_encrypted,is_public,limit,offset,order_by,search_term
 GET /_synapse/admin/v1/rooms/{room_id}/token_sync	query_params=from,limit,offset
-GET /_synapse/admin/v1/saml/mappings	query_params=from,limit
 GET /_synapse/admin/v1/server_notices	query_params=from,limit
 GET /_synapse/admin/v1/spaces	query_params=from,limit
 GET /_synapse/admin/v1/spaces/{space_id}/rooms	query_params=from,limit
@@ -308,13 +299,6 @@ PUT /_matrix/client/unstable/org.matrix.msc4140/rooms/{room_id}/delayed_event/{e
 PUT /_matrix/client/v3/room_keys/keys	query_params=version
 PUT /_matrix/client/v3/room_keys/keys/{room_id}	query_params=version
 PUT /_matrix/client/v3/room_keys/keys/{room_id}/{session_id}	query_params=version body_opaque=true
-
-GET /_synapse/cas/login	query_params=gateway,renew,service
-GET /_synapse/cas/logout	query_params=service
-GET /_synapse/cas/p3/serviceValidate	query_params=pgt_url,renew,service,ticket
-GET /_synapse/cas/proxy	query_params=pgt,target_service
-GET /_synapse/cas/proxyValidate	query_params=pgt_url,renew,service,ticket
-GET /_synapse/cas/serviceValidate	query_params=pgt_url,renew,service,ticket
 
 # -- P1: handlers that used to take a bare Query<Value>/Query<HashMap<..>> and now
 # take a named struct. The names below are that struct's wire names; the

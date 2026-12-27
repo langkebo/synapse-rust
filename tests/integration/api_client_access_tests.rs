@@ -152,10 +152,43 @@ async fn setup_app_only() -> (Router, synapse_web::routes::state::AppState) {
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn signed_request_at(
+    app: &Router,
+    install: &TestInstall,
+    method: &str,
+    uri: &str,
+    token_hash: &str,
+    ts_ms: i64,
+    bearer: Option<&str>,
+    include_public_key: bool,
+) -> (StatusCode, Value) {
+    let headers = install.proof_headers(method, uri, token_hash, &unique_nonce(), ts_ms, include_public_key);
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(bearer) = bearer {
+        builder = builder.header("Authorization", format!("Bearer {bearer}"));
+    }
+    let request = builder.body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 2 * 1024 * 1024).await.unwrap();
+    let json = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&bytes)}));
+    (status, json)
+}
+
 #[tokio::test]
 async fn matrix_open_mode_keeps_historical_routes_unchanged() {
     let app = super::setup_fresh_test_app().await;
-    let request = Request::builder().method("GET").uri("/_matrix/client/v3/login").body(Body::empty()).unwrap();
+    let request = Request::builder()
+        .method("GET")
+        .uri("/_matrix/client/v3/login")
+        .header("X-Tjg-Proof-Version", "1")
+        .header("X-Tjg-Install-Id", "garbage")
+        .body(Body::empty())
+        .unwrap();
     let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
@@ -432,4 +465,135 @@ async fn app_only_full_flow_binds_refreshes_and_revokes_installations() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["errcode"], "M_CLIENT_REVOKED");
+}
+
+#[tokio::test]
+async fn audit_mode_allows_without_proof_and_keeps_browser_fallback() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::Audit;
+    })
+    .await;
+
+    // audit 模式：无 Proof 仍按历史行为放行，不绑定设备，浏览器回退页仍可访问。
+    for uri in ["/_matrix/client/v3/login", "/_matrix/static/client/login/"] {
+        let request = Request::builder().method("GET").uri(uri).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+        assert_ne!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+    }
+
+    // 畸形 Proof 头在 audit 模式下记录后放行到业务鉴权（无 token -> M_MISSING_TOKEN）。
+    let request = Request::builder()
+        .method("GET")
+        .uri("/_matrix/client/v3/account/whoami")
+        .header("X-Tjg-Proof-Version", "1")
+        .header("X-Tjg-Install-Id", "garbage")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["errcode"], "M_MISSING_TOKEN");
+}
+
+#[tokio::test]
+async fn app_only_rejects_stale_wrong_binding_unknown_install_and_non_admin() {
+    let (app, _state) = setup_app_only().await;
+    let install = TestInstall::new("guards");
+    let username = format!("guards_{}", rand::random::<u32>());
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "POST",
+        "/_matrix/client/v3/register",
+        "anonymous",
+        Some(json!({
+            "username": &username,
+            "password": "GuardsTest@123",
+            "auth": {"type": "m.login.dummy"},
+        })),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let access_token = body["access_token"].as_str().expect("access token").to_string();
+    let access_hash = sha256_hex(&access_token);
+
+    // 过期时间戳（超出允许时钟偏移）被拒绝。
+    let (status, body) = signed_request_at(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &access_hash,
+        now_ms() - 3_600_000,
+        Some(&access_token),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_PROOF_REQUIRED");
+
+    // token_hash 与 Bearer token 不匹配被拒绝。
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &sha256_hex("not-the-access-token"),
+        None,
+        Some(&access_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_BINDING_MISMATCH");
+
+    // 未登记的安装（省略公钥且 key_id 未知）首次匿名入口被拒绝。
+    let ghost = TestInstall::new("ghost");
+    let (status, body) =
+        signed_request(&app, &ghost, "GET", "/_matrix/client/v3/login", "anonymous", None, None, None, false, None)
+            .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_PROOF_REQUIRED");
+
+    // 普通用户调用管理员安装管理接口被拒绝。
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        &format!("/_synapse/admin/v1/client_installations?user_id=@none:example.org"),
+        &access_hash,
+        None,
+        Some(&access_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_FORBIDDEN");
+
+    // 未知的 refresh token 哈希被拒绝。
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "POST",
+        "/_matrix/client/v3/refresh",
+        &sha256_hex("unknown-refresh-token"),
+        Some(json!({"refresh_token": "unknown-refresh-token"})),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_BINDING_MISMATCH");
 }

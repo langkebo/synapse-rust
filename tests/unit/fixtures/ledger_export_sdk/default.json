@@ -6488,7 +6488,11 @@
       "path": "/_synapse/admin/v1/client_installations",
       "registered_by": "admin::client_installations",
       "path_params": [],
-      "query_params": []
+      "query_params": [
+        "limit",
+        "offset",
+        "user_id"
+      ]
     },
     {
       "method": "DELETE",

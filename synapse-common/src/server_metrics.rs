@@ -309,6 +309,14 @@ pub struct ServerMetrics {
     pub megolm_session_key_read_total: Counter,
     /// Megolm session key read duration (ms).
     pub megolm_session_key_read_duration_ms: Histogram,
+
+    // Client access (TJG-Client-Proof) metrics
+    /// 客户端 Proof 拒绝次数，标签 `mode`（audit/app_only）与 `reason`。
+    pub client_access_rejections_total: DynamicCounterTemplate,
+    /// 客户端 Proof 校验耗时（ms）。
+    pub client_access_proof_verification_duration_ms: Histogram,
+    /// 当前 active 状态的客户端安装数。
+    pub client_access_active_installations: Gauge,
     collector: Arc<MetricsCollector>,
 }
 

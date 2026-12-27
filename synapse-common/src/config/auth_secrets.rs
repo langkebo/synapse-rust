@@ -229,6 +229,19 @@ mod tests {
         format!("{prefix}_{}_{}", std::process::id(), NEXT_ENV_ID.fetch_add(1, Ordering::Relaxed))
     }
 
+    #[test]
+    fn smtp_password_secret_overrides_smtp_password_on_config_load() {
+        let var = unique_env("TEST_AUTH_SMTP_PASSWORD");
+        crate::config::test_env::set(&var, "resolved-smtp-secret");
+        let mut config = crate::config::Config::default();
+        config.smtp.enabled = true;
+        config.smtp.password = "yaml-plaintext".to_string();
+        config.auth_secrets = serde_norway::from_str(&format!("smtp_password: \"env:{var}\"")).expect("yaml");
+        config.resolve_env_variables().expect("resolve env variables");
+        assert_eq!(config.smtp.password, "resolved-smtp-secret");
+        crate::config::test_env::remove(&var);
+    }
+
     fn parse_plan_yaml() -> AuthSecretsConfig {
         let email_var = unique_env("TEST_AUTH_EMAIL_HMAC");
         let pepper_var = unique_env("TEST_AUTH_PEPPER");

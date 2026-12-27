@@ -512,12 +512,14 @@ CREATE INDEX idx_token_client_bindings_install_id ON token_client_bindings(insta
 
 | 范围 | 已落地内容 |
 |---|---|
-| 后端配置与密钥 | 新增 `client_access`（默认 `mode: matrix_open`，`audit`/`app_only` 显式开启）与 `auth_secrets`（`env:`/`file:` 引用、`active_kid`/`keys`、启动校验、Debug 脱敏）；旧 `oidc`/`saml`/`cas`/`mas` 配置检测后明确报错 |
+| 后端配置与密钥 | 新增 `client_access`（默认 `mode: matrix_open`，`audit`/`app_only` 显式开启）与 `auth_secrets`（`env:`/`file:` 引用、`active_kid`/`keys`、启动校验、Debug 脱敏）；旧 `oidc`/`saml`/`cas`/`mas` 配置检测后明确报错；`require_mtls=true` 因尚未实现而启动即失败，避免静默无效 |
+| 密钥运行时接入 | `synapse_common::auth_secrets_runtime` 启动时由服务容器解析并发布密钥环：`email_token_hmac` 生成 `v1:<kid>:` 标签哈希、校验兼容旧无前缀哈希并按候选 kid 查询；`password_pepper` 启用后哈希带 `$tjg-pepper-v1$<kid>$` 前缀，登录按 kid 验证、未知 kid fail-closed、旧哈希在登录成功后自动 rehash 迁移；`auth_secrets.smtp_password` 加载时解析并覆盖 `smtp.password`，主进程与邮件 worker 共用同一口令来源 |
+| 可观测性 | 新增 `client_access_rejections_total{mode,reason}`、`client_access_proof_verification_duration_ms`、`client_access_active_installations`（仅在访问控制启用时周期性刷新，默认 `matrix_open` 不查询新表）；拒绝日志统一携带 `request_id`、`mode`、`install_id`、`reason`、`method`、`path` |
 | 后端门禁 | 仅 `mode != matrix_open` 时挂载客户端访问中间件；`app_only` 校验 Origin 白名单、TJG-Client-Proof v1 ES256 验签、时间窗、Redis nonce 防重放、设备吊销状态与 Token 绑定，并关闭浏览器回退页/静态登录入口；`matrix_open` 不挂载中间件 |
 | 后端存储与管理 | 迁移新增 `client_installations` 与 `token_client_bindings`；登录/注册/刷新写入绑定，刷新沿用原设备身份；新增 `GET /_synapse/admin/v1/client_installations` 与 `DELETE /_synapse/admin/v1/client_installations/{install_id}`（管理员鉴权 + 审计） |
 | 认证方式收敛 | 删除 OIDC/SAML/CAS/SSO 路由、服务、配置、编译特性、发现字段、HTML 回退页、测试与文档引用；保留本地注册/登录、邮箱认证、管理员建号设密、QR 登录、应用服务内部通道；访客注册默认关闭 |
-| 客户端（Tjg） | Rust 侧 `utils/device_identity.rs` + `command/device_identity_command.rs` 生成/持久化每安装 P-256 私钥并提供 `get_client_device_identity` / `sign_client_proof`（私钥不返回 JS）；前端 `services/matrix/network/clientAuthProof.ts` 在 `runtimeFetch` 单点注入 Proof 与平台/版本头，`VITE_CLIENT_PROOF_MODE=off/audit/enforce` 默认 `off`（`build/validateEnv.mjs` 校验取值），生产 `enforce` 禁止浏览器回退与非 Tauri 启动（`bootstrap/clientProofGate.ts`）；`M_CLIENT_*` 错误码已接入 `matrixErrorTranslator` / `errorCodeMaps` / `sessionInvalidNotifier`（重签重试一次、吊销或绑定不匹配触发统一登出）与中英文 i18n；构建产物密钥扫描（`build/buildSecretScan.mjs` + `scripts/check-build-secrets.mjs`）接入 Vite `closeBundle` 与 CI（quality-gate / release），`validateEnv` 与扫描脚本共享禁用的 `VITE_*` 敏感键集合，产物扫描私钥头、后端密钥字段与高置信 `password` 字面量 |
-| 本地验证 | 快档与慢档门禁通过；客户端访问端到端集成测试覆盖 `matrix_open` 不变、`app_only` 无 Proof/坏 Origin/重放/注册登录绑定/刷新重绑/管理员吊销/浏览器回退页拒绝等场景；Tjg 侧 `vue-tsc --noEmit`、Rust 设备身份单测与前端 Proof/门禁单测通过（含重试重新签名、fail-closed 禁止浏览器回退、生产启动门禁）；`pnpm build` 触发产物扫描通过，`pnpm audit:build-secrets` / `pnpm verify:env` 通过，`src/__tests__/buildSecretScan.test.ts` 覆盖敏感模式、误报排除与 `VITE_*` 敏感键拒绝 |
+| 客户端（Tjg） | Rust 侧 `utils/device_identity.rs` + `command/device_identity_command.rs` 生成/持久化每安装 P-256 私钥并提供 `get_client_device_identity` / `sign_client_proof`（私钥不返回 JS）；前端 `services/matrix/network/clientAuthProof.ts` 在 `runtimeFetch` 单点注入 Proof 与平台/版本头，`VITE_CLIENT_PROOF_MODE=off/audit/enforce` 默认 `off`（`build/validateEnv.mjs` 校验取值），生产 `enforce` 禁止浏览器回退与非 Tauri 启动（`bootstrap/clientProofGate.ts`）；`M_CLIENT_*` 错误码已接入 `matrixErrorTranslator` / `errorCodeMaps` / `sessionInvalidNotifier`（重签重试一次、吊销或绑定不匹配触发统一登出）与中英文 i18n；构建产物密钥扫描（Tjg `build/buildSecretScan.mjs` + `check-build-secrets.mjs` CLI）接入 Vite `closeBundle` 与 CI（quality-gate / release），`validateEnv` 与扫描脚本共享禁用的 `VITE_*` 敏感键集合，产物扫描私钥头、后端密钥字段与高置信 `password` 字面量 |
+| 本地验证 | 快档与慢档门禁通过；客户端访问集成测试 4 条全部通过，覆盖 `matrix_open` 不变、`audit` 无 Proof 放行、`app_only` 无 Proof/坏 Origin/重放/注册登录绑定/刷新重绑/管理员吊销/浏览器回退页拒绝、过期时间戳、`token_hash` 不匹配、未知安装、未知 refresh token 与非管理员调用管理接口；`auth_secrets_runtime` 单测、配置加载 SMTP 覆盖测试与独立进程冒烟通过（邮箱 HMAC 多 kid 轮换、密码 pepper 哈希与验证、旧 Argon2 触发 rehash、`smtp_password` 覆盖）；Tjg 侧 `vue-tsc --noEmit`、Rust 设备身份单测与前端 Proof/门禁单测通过（含重试重新签名、fail-closed 禁止浏览器回退、生产启动门禁）；`pnpm build` 触发产物扫描通过，`pnpm audit:build-secrets` / `pnpm verify:env` 通过，`src/__tests__/buildSecretScan.test.ts` 覆盖敏感模式、误报排除与 `VITE_*` 敏感键拒绝 |
 
 ---
 
@@ -671,6 +673,7 @@ DELETE /_synapse/admin/v1/client_installations/{install_id}
 4. **轮换**：新增 `kid` 并切 `active_kid` → 重启/重载 → 旧会话/旧 token 过期 → 移除旧 key。
 5. **应急**：怀疑泄露时立即新增 `kid`、吊销旧 `kid` 相关会话/绑定、清理缓存并审计；必要时强制全部客户端重新登录。
 6. **检查**：日志、指标、配置 dump 仅出现 `kid` 与来源，不出现密钥值；前端构建产物扫描无敏感模式。
+7. **运行时行为说明**：配置 `email_token_hmac` 后新邮箱 token 落库格式为 `v1:<base64url(kid)>:<base64url(HMAC-SHA256)>`，旧无前缀哈希仍可在过渡期校验；配置 `password_pepper.enabled=true` 后新密码哈希带 `$tjg-pepper-v1$<base64url(kid)>$` 前缀，旧 Argon2 哈希在登录成功后自动升级，未知 `kid` 或未配置对应密钥时校验 fail-closed；轮换期间必须保留旧 key，直到所有邮箱 token 过期且旧密码哈希完成登录迁移。`auth_secrets.smtp_password` 若配置则覆盖 `smtp.password`（空值启动报错），用于统一主进程与邮件 worker 的口令来源。
 
 ### 5.7 错误处理
 

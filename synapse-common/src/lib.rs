@@ -27,6 +27,8 @@ extern crate self as synapse_common;
 
 /// Module `argon2_config`.
 pub mod argon2_config;
+/// 后端专用 `auth_secrets` 的运行时密钥环（邮箱 token HMAC / 密码 pepper）。
+pub mod auth_secrets_runtime;
 /// Module `background_job`.
 pub mod background_job;
 /// Module `burn_metrics` — 阅后即焚 redaction 指标。

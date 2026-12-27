@@ -153,6 +153,20 @@ fn error_response(error: ClientAccessError) -> Response {
     client_access_api_error(error).into_response()
 }
 
+fn mode_label(mode: ClientAccessMode) -> &'static str {
+    match mode {
+        ClientAccessMode::MatrixOpen => "matrix_open",
+        ClientAccessMode::Audit => "audit",
+        ClientAccessMode::AppOnly => "app_only",
+    }
+}
+
+fn record_rejection(mode: ClientAccessMode, reason: &str) {
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_client_access_rejection(mode_label(mode), reason);
+    }
+}
+
 /// 客户端 Proof 校验中间件。
 pub async fn client_access_middleware(
     State(state): State<AppState>,
@@ -166,10 +180,20 @@ pub async fn client_access_middleware(
 
     let mode = state.services.core.config.client_access.mode;
     let enforce = mode == ClientAccessMode::AppOnly;
+    let headers = parse_proof_headers(request.headers());
+    let install_id = headers.install_id.as_deref().unwrap_or("");
     if enforce && is_browser_fallback_path(&path) {
+        record_rejection(mode, "browser_fallback");
         let error = ClientAccessError::Proof(ClientProofError::Forbidden(
             "browser fallback pages are disabled in app_only mode".to_string(),
         ));
+        tracing::warn!(
+            mode = %mode_label(mode),
+            install_id = %install_id,
+            reason = "browser_fallback",
+            path = %path,
+            "client access rejected"
+        );
         return error_response(error);
     }
     let method = request.method().clone();
@@ -177,36 +201,72 @@ pub async fn client_access_middleware(
         request.uri().path_and_query().map_or_else(|| path.clone(), |value| value.as_str().to_string());
 
     if !origin_allowed(&state, request.headers()) {
+        record_rejection(mode, "origin_not_allowed");
         let error = ClientAccessError::Proof(ClientProofError::Forbidden(
             "origin is not in client_access.allowed_client_origins".to_string(),
         ));
         if enforce {
+            tracing::warn!(
+                mode = %mode_label(mode),
+                install_id = %install_id,
+                reason = "origin_not_allowed",
+                method = %method,
+                path = %path,
+                "client access rejected"
+            );
             return error_response(error);
         }
-        tracing::warn!(code = %error_code(&error), method = %method, path = %path, "client access rejected (audit mode)");
+        tracing::warn!(
+            mode = %mode_label(mode),
+            install_id = %install_id,
+            reason = "origin_not_allowed",
+            code = %error_code(&error),
+            method = %method,
+            path = %path,
+            "client access rejected (audit mode)"
+        );
         return next.run(request).await;
     }
 
-    let headers = parse_proof_headers(request.headers());
     let route_kind = proof_route_kind(&method, &path);
     let uri = request.uri().to_string();
     let access_token = crate::middleware::extract_token(request.headers(), &uri);
     let service = client_access_service(&state);
 
-    match service
+    let verification_started = std::time::Instant::now();
+    let verification = service
         .verify_request(&headers, route_kind, method.as_str(), &path_with_query, access_token.as_deref(), now_ms())
-        .await
-    {
+        .await;
+    let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.0;
+    if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
+        metrics.record_client_access_proof_verification(verification_ms);
+    }
+
+    match verification {
         Ok(context) => {
             request.extensions_mut().insert(context);
             next.run(request).await
         }
         Err(error) => {
+            let reason = error_code(&error);
+            record_rejection(mode, reason);
             if enforce {
+                tracing::warn!(
+                    mode = %mode_label(mode),
+                    install_id = %install_id,
+                    reason = %reason,
+                    method = %method,
+                    path = %path,
+                    error = %error_text(&error),
+                    "client access rejected"
+                );
                 error_response(error)
             } else {
                 tracing::warn!(
-                    code = %error_code(&error),
+                    mode = %mode_label(mode),
+                    install_id = %install_id,
+                    reason = %reason,
+                    code = %reason,
                     method = %method,
                     path = %path,
                     error = %error_text(&error),

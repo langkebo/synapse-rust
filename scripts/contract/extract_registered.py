@@ -1559,7 +1559,6 @@ EXPECTED_ANNOTATIONS = {
     ("POST", "/_matrix/client/v3/keys/upload"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/keys/upload/{device_id}"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/login"): {"body_opaque": True},
-    ("POST", "/_matrix/client/v3/oidc/login"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/sendToDevice/{event_type}/{transaction_id}"): {
         "body_opaque": True
     },
@@ -1591,7 +1590,6 @@ EXPECTED_ANNOTATIONS = {
         "/_matrix/vendor/v1/rooms/{room_id}/relations/{event_id}/{rel_type}/{txn_id}",
     ): {"body_opaque": True},
     ("PUT", "/_matrix/vendor/v1/rooms/{room_id}/vault_data"): {"body_opaque": True},
-    ("PUT", "/_synapse/admin/v1/saml/config"): {"body_opaque": True},
     # P2: opaque bodies that only became visible once handler resolution
     # stopped dropping `Json<Value>` routes (P0).
     ("POST", "/_matrix/client/unstable/org.matrix.msc3720/account_status"): {
@@ -1613,18 +1611,6 @@ EXPECTED_ANNOTATIONS = {
     },
     ("PUT", "/_matrix/client/v3/profile/{user_id}/{key_name}"): {"body_opaque": True},
     # -- query_params / auth / rate_limit_exempt.
-    ("GET", "/_synapse/cas/login"): {"query_params": "gateway,renew,service"},
-    ("GET", "/_synapse/cas/logout"): {"query_params": "service"},
-    ("GET", "/_synapse/cas/p3/serviceValidate"): {
-        "query_params": "pgt_url,renew,service,ticket"
-    },
-    ("GET", "/_synapse/cas/proxy"): {"query_params": "pgt,target_service"},
-    ("GET", "/_synapse/cas/proxyValidate"): {
-        "query_params": "pgt_url,renew,service,ticket"
-    },
-    ("GET", "/_synapse/cas/serviceValidate"): {
-        "query_params": "pgt_url,renew,service,ticket"
-    },
     ("DELETE", "/_matrix/client/v3/room_keys/keys"): {"query_params": "version"},
     ("DELETE", "/_matrix/client/v3/room_keys/keys/{room_id}"): {
         "query_params": "version"
@@ -1704,27 +1690,6 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/client/v3/appservice/alias"): {"query_params": "alias"},
     ("GET", "/_matrix/client/v3/appservice/user"): {"query_params": "user_id"},
     ("GET", "/_matrix/client/v3/keys/history"): {"query_params": "from,limit"},
-    ("GET", "/_matrix/client/v3/login/saml/callback"): {
-        "query_params": "RelayState,SAMLRequest,SAMLResponse,SigAlg,Signature,relay_state,saml_request,saml_response,sig_alg,signature"
-    },
-    ("GET", "/_matrix/client/v3/login/sso/redirect"): {
-        "query_params": "redirectUrl,redirect_url"
-    },
-    ("GET", "/_matrix/client/v3/login/sso/redirect/cas"): {
-        "query_params": "redirect_after"
-    },
-    ("GET", "/_matrix/client/v3/login/sso/redirect/cas/callback"): {
-        "query_params": "redirect_after,ticket"
-    },
-    ("GET", "/_matrix/client/v3/login/sso/redirect/saml"): {
-        "query_params": "redirectUrl,redirect_url"
-    },
-    ("GET", "/_matrix/client/v3/oidc/authorize"): {
-        "query_params": "client_id,code_challenge,code_challenge_method,nonce,redirect_uri,response_type,scope,state"
-    },
-    ("GET", "/_matrix/client/v3/oidc/callback"): {
-        "query_params": "code,error,error_description,state"
-    },
     ("GET", "/_matrix/client/v3/register/captcha/status"): {
         "query_params": "captcha_id"
     },
@@ -1834,6 +1799,9 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/admin/v1/background_updates/{job_name}/history"): {
         "query_params": "from,limit"
     },
+    ("GET", "/_synapse/admin/v1/client_installations"): {
+        "query_params": "limit,offset,user_id"
+    },
     ("GET", "/_synapse/admin/v1/event_reports"): {
         "query_params": "limit,since_id,since_score,since_ts"
     },
@@ -1878,7 +1846,6 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_synapse/admin/v1/rooms/{room_id}/token_sync"): {
         "query_params": "from,limit,offset"
     },
-    ("GET", "/_synapse/admin/v1/saml/mappings"): {"query_params": "from,limit"},
     ("GET", "/_synapse/admin/v1/server_notices"): {"query_params": "from,limit"},
     ("GET", "/_synapse/admin/v1/spaces"): {"query_params": "from,limit"},
     ("GET", "/_synapse/admin/v1/spaces/{space_id}/rooms"): {

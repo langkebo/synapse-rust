@@ -1,5 +1,6 @@
 use super::AuthService;
 use std::sync::Arc;
+use synapse_common::auth_secrets_runtime::{is_argon2_password_hash, password_hash_needs_pepper_rehash};
 use synapse_common::crypto::hash_password_with_params;
 use synapse_common::password_hash_pool::{PasswordHashError, PasswordHashPool};
 use synapse_common::*;
@@ -94,7 +95,7 @@ impl AuthService {
             }
         }
 
-        if is_legacy_hash(&password_hash_owned) {
+        if is_legacy_hash(&password_hash_owned) || password_hash_needs_pepper_rehash(&password_hash_owned) {
             if let Err(e) = self.migrate_password(&user.user_id, password).await {
                 ::tracing::warn!(
                     target: "password_migration",
@@ -144,7 +145,7 @@ impl AuthService {
         // so a burst of concurrent logins queues behind a CPU-count limit instead
         // of spawning an unbounded number of blocking computations that saturate
         // every core. Legacy (non-Argon2) hashes are cheap and keep the direct path.
-        if password_hash.starts_with("$argon2") {
+        if is_argon2_password_hash(password_hash) {
             let pool = PasswordHashPool::get_or_init_default();
             return match pool.verify_password_queued(password, password_hash).await {
                 Ok(ok) => Ok(ok),

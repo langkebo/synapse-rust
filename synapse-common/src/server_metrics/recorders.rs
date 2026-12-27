@@ -186,6 +186,21 @@ impl ServerMetrics {
         self.megolm_share_cache_errors_total.inc();
     }
 
+    /// 记录一次客户端访问中间件拒绝；`mode` 为 `audit`/`app_only`，`reason` 为错误码或具体拒绝原因。
+    pub fn record_client_access_rejection(&self, mode: &str, reason: &str) {
+        self.client_access_rejections_total.observe(&[mode, reason]);
+    }
+
+    /// 记录一次客户端 Proof 校验耗时（毫秒）。
+    pub fn record_client_access_proof_verification(&self, duration_ms: f64) {
+        self.client_access_proof_verification_duration_ms.observe(duration_ms);
+    }
+
+    /// 更新当前 active 客户端安装数。
+    pub fn update_client_access_active_installations(&self, count: i64) {
+        self.client_access_active_installations.set(count as f64);
+    }
+
     /// Record a Megolm session-key read for a recipient.
     ///
     /// `result` is a free-form label (e.g. `"hit"`, `"miss_db_hit"`,

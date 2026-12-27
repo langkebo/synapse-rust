@@ -63,7 +63,8 @@ impl EmailVerificationStorage {
         let now = current_timestamp_millis();
         let expires_at = now + expires_in_seconds * 1000;
         // 只落库 keyed hash：明文 token 一旦随备份/日志外泄即可直接用于验证。
-        let token_hash = synapse_common::crypto::hash_token(token);
+        // 配置 `auth_secrets.email_token_hmac` 后按 active kid 计算并带 kid 前缀，用于轮换。
+        let token_hash = synapse_common::auth_secrets_runtime::email_token_hash(token);
 
         // 单列 `RETURNING id` ⇒ `query_scalar!` + `fetch_one`（原元组包装结构体 `TokenIdRow`
         // 只服务这一处，随之删除）。`user_id` / `session_data` 是 `Option`，按值直传即可。
@@ -139,7 +140,7 @@ impl EmailVerificationStorage {
 
         // First, before any state check — see the ordering note above.
         // 库内是 keyed hash；比较仍在恒定时间内完成，避免按字节提前返回。
-        if !synapse_common::crypto::verify_token_hash(submitted_token, &verification_token.token) {
+        if !synapse_common::auth_secrets_runtime::verify_email_token_hash(submitted_token, &verification_token.token) {
             return Err(ApiError::bad_request(INVALID_TOKEN_MESSAGE.to_string()));
         }
 

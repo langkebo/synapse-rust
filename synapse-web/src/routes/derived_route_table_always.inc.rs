@@ -4061,7 +4061,8 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::GET,
             "/_synapse/admin/v1/client_installations",
             "admin::client_installations",
-        );
+        )
+        .with_query_params(&["limit", "offset", "user_id"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
