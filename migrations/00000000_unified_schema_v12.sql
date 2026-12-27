@@ -6747,9 +6747,15 @@ CREATE TABLE IF NOT EXISTS token_client_bindings (
     install_id  TEXT NOT NULL,
     key_id      TEXT NOT NULL,
     token_kind  TEXT NOT NULL,
+    signing_kid TEXT NOT NULL DEFAULT '',
+    token_store_hash TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_client_installations_user_id ON client_installations(user_id);
 CREATE INDEX IF NOT EXISTS idx_client_installations_status ON client_installations(status);
 CREATE INDEX IF NOT EXISTS idx_token_client_bindings_install_id ON token_client_bindings(install_id);
+-- 已建表环境补齐新增列（token_store_hash 用于关联 access_tokens/refresh_tokens 哈希，
+-- signing_kid 用于应急密钥轮换按 kid 吊销绑定）。
+ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS signing_kid TEXT NOT NULL DEFAULT '';
+ALTER TABLE token_client_bindings ADD COLUMN IF NOT EXISTS token_store_hash TEXT NOT NULL DEFAULT '';

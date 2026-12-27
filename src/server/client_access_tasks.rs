@@ -1,0 +1,157 @@
+//! 客户端访问控制后台任务：`token_signing` 应急轮换对账与过期 Token 绑定清理。
+
+use super::*;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use synapse_common::auth_secrets_runtime;
+use synapse_storage::audit::{AuditEventStorage, CreateAuditEventRequest};
+use synapse_storage::token_signing_state::{TokenSigningRotationOutcome, TokenSigningStateStorage};
+use synapse_storage::ClientAccessStorage;
+
+/// 过期 Token 绑定清理周期（秒）。
+const TOKEN_BINDING_CLEANUP_INTERVAL_SECS: u64 = 3600;
+/// 历史未记录 `token_store_hash` 的绑定宽限期（秒）。
+const LEGACY_BINDING_GRACE_SECS: i64 = 7 * 24 * 3600;
+/// 全局登出标记 TTL，与 `synapse_services::auth::TOKEN_CACHE_TTL_SECS`（300s）保持一致。
+const EMERGENCY_LOGOUT_MARKER_TTL_SECS: u64 = 300;
+
+impl SynapseServer {
+    /// 启动时核对 `auth_secrets.token_signing` 生效的 `active_kid`。
+    ///
+    /// - 未配置 `token_signing`：直接返回，行为与既有 HS256 完全一致；
+    /// - 正常轮换（旧 `active_kid` 仍在密钥环）：只更新记录，旧会话继续有效；
+    /// - 应急轮换（旧 `active_kid` 已从密钥环移除）：吊销全部会话与绑定、清理缓存并写审计。
+    pub(super) async fn reconcile_token_signing_key_state(&self) {
+        let Some(active_kid) = auth_secrets_runtime::token_signing_active_kid() else {
+            return;
+        };
+        let configured_kids = auth_secrets_runtime::token_signing_configured_kids();
+        let pool = self.app_state.services.database_pool();
+        let storage = TokenSigningStateStorage::new((*pool).clone());
+        match storage.reconcile_active_kid(&active_kid, &configured_kids, current_timestamp_millis()).await {
+            Ok(outcome) if outcome.emergency_rotation => {
+                self.apply_token_signing_emergency_rotation(pool, &outcome).await;
+            }
+            Ok(outcome) => {
+                if let Some(previous) = outcome.previous_active_kid {
+                    tracing::info!(
+                        target: "security_audit",
+                        event = "token_signing_normal_rotation",
+                        old_kid = %previous,
+                        new_kid = %active_kid,
+                        "token_signing active kid rotated; old kid remains in key ring"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "token_signing key rotation state reconciliation failed");
+            }
+        }
+    }
+
+    async fn apply_token_signing_emergency_rotation(
+        &self,
+        pool: Arc<sqlx::PgPool>,
+        outcome: &TokenSigningRotationOutcome,
+    ) {
+        let cache = self.app_state.services.core.cache.clone();
+        for binding_hash in &outcome.binding_hashes {
+            cache.delete(&format!("client:binding:{binding_hash}")).await;
+        }
+        for key_id in &outcome.installation_key_ids {
+            cache.delete(&format!("client:installation:{key_id}")).await;
+        }
+        for token_hash in &outcome.revocation_hashes {
+            cache.delete(&format!("token:revocation_ok:{token_hash}")).await;
+        }
+        let now_secs = chrono::Utc::now().timestamp();
+        for user_id in &outcome.affected_user_ids {
+            cache
+                .set_raw(&format!("user:logout_all:{user_id}"), &now_secs.to_string(), EMERGENCY_LOGOUT_MARKER_TTL_SECS)
+                .await;
+        }
+
+        let revoked_kid = match &outcome.previous_active_kid {
+            Some(kid) => kid.clone(),
+            None => "unknown".to_string(),
+        };
+        let new_active_kid = auth_secrets_runtime::token_signing_active_kid();
+        let cleared_caches =
+            outcome.binding_hashes.len() + outcome.installation_key_ids.len() + outcome.revocation_hashes.len();
+        tracing::warn!(
+            target: "security_audit",
+            event = "token_signing_emergency_rotation",
+            revoked_kid = %revoked_kid,
+            deleted_bindings = outcome.deleted_bindings,
+            deleted_access_tokens = outcome.deleted_access_tokens,
+            revoked_refresh_tokens = outcome.revoked_refresh_tokens,
+            cleared_caches,
+            affected_users = outcome.affected_user_ids.len(),
+            "token_signing emergency rotation: revoked sessions and bindings, forced global re-login"
+        );
+
+        let request = CreateAuditEventRequest {
+            actor_id: "system:auth_secrets".to_string(),
+            action: "auth_secrets.token_signing.emergency_rotate".to_string(),
+            resource_type: "token_signing".to_string(),
+            resource_id: revoked_kid,
+            result: "success".to_string(),
+            request_id: format!("startup:{}", current_timestamp_millis()),
+            details: Some(serde_json::json!({
+                "new_active_kid": new_active_kid.as_deref().unwrap_or("unknown"),
+                "deleted_bindings": outcome.deleted_bindings,
+                "deleted_access_tokens": outcome.deleted_access_tokens,
+                "revoked_refresh_tokens": outcome.revoked_refresh_tokens,
+                "cleared_binding_caches": outcome.binding_hashes.len(),
+                "cleared_installation_caches": outcome.installation_key_ids.len(),
+                "cleared_revocation_caches": outcome.revocation_hashes.len(),
+                "force_logout_all": true,
+            })),
+        };
+        let audit = AuditEventStorage::new(&pool);
+        if let Err(error) =
+            audit.create_event(&uuid::Uuid::new_v4().to_string(), current_timestamp_millis(), &request).await
+        {
+            tracing::warn!(%error, "failed to write token_signing emergency rotation audit event");
+        }
+    }
+
+    /// 周期性清理已失效的 Token 绑定；仅在启用 `client_access` 时启动，
+    /// 保证默认 `matrix_open` 部署不触碰新表。
+    pub(super) fn spawn_client_access_binding_cleanup_task(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.app_state.services.core.config.client_access.middleware_enabled() {
+            return Ok(());
+        }
+        let pool = self.app_state.services.database_pool();
+        let shutdown = self.app_state.services.shutdown_token.clone();
+        tokio::spawn(async move {
+            let mut timer = tokio::time::interval(Duration::from_secs(TOKEN_BINDING_CLEANUP_INTERVAL_SECS));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // interval 首次 tick 立即完成；跳过以避免启动瞬间与对账争用连接。
+            timer.tick().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => {
+                        tracing::info!("token binding cleanup task exiting on shutdown");
+                        break;
+                    }
+                    _ = timer.tick() => {
+                        let storage = ClientAccessStorage::new((*pool).clone());
+                        match storage
+                            .cleanup_expired_bindings(current_timestamp_millis(), LEGACY_BINDING_GRACE_SECS)
+                            .await
+                        {
+                            Ok(0) => tracing::debug!("token binding cleanup: no expired bindings"),
+                            Ok(deleted) => tracing::info!(deleted, "token binding cleanup: removed expired bindings"),
+                            Err(error) => tracing::warn!(%error, "token binding cleanup failed"),
+                        }
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+}

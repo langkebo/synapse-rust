@@ -159,6 +159,8 @@ pub mod thread;
 pub mod threepid;
 /// The `token` module.
 pub mod token;
+/// The `token_signing_state` module.
+pub mod token_signing_state;
 /// The `trigram_ranking` module.
 pub mod trigram_ranking;
 /// The `user` module.

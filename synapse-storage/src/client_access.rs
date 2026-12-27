@@ -144,29 +144,74 @@ impl ClientAccessStorage {
     }
 
     /// 写入或覆盖一条 Token 绑定。
+    ///
+    /// `signing_kid` 为签发该会话 token 时 `token_signing` 的 `active_kid`（未配置时为空串），
+    /// `token_store_hash` 为 `access_tokens` / `refresh_tokens` 落库使用的哈希，
+    /// 用于应急轮换吊销底层会话与过期清理时判断 token 是否仍有效。
     pub async fn bind_token(
         &self,
         token_hash: &str,
         install_id: &str,
         key_id: &str,
         token_kind: &str,
+        signing_kid: Option<&str>,
+        token_store_hash: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO token_client_bindings (token_hash, install_id, key_id, token_kind) \
-             VALUES ($1, $2, $3, $4) \
+            "INSERT INTO token_client_bindings \
+             (token_hash, install_id, key_id, token_kind, signing_kid, token_store_hash) \
+             VALUES ($1, $2, $3, $4, COALESCE($5::TEXT, ''), $6) \
              ON CONFLICT (token_hash) DO UPDATE SET \
                install_id = EXCLUDED.install_id, \
                key_id = EXCLUDED.key_id, \
                token_kind = EXCLUDED.token_kind, \
+               signing_kid = EXCLUDED.signing_kid, \
+               token_store_hash = EXCLUDED.token_store_hash, \
                created_at = NOW()",
         )
         .bind(token_hash)
         .bind(install_id)
         .bind(key_id)
         .bind(token_kind)
+        .bind(signing_kid)
+        .bind(token_store_hash)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// 清理已失效的 Token 绑定（后台定时任务调用）。
+    ///
+    /// 删除满足以下任一条件的绑定：
+    /// - 已记录 `token_store_hash`，但对应 `access_tokens` / `refresh_tokens` 行已不存在、
+    ///   已吊销或已过期（按 `now_ms` 毫秒时间戳比较）；
+    /// - 历史行未记录 `token_store_hash` 且创建时间超过 `legacy_grace_secs` 秒。
+    pub async fn cleanup_expired_bindings(&self, now_ms: i64, legacy_grace_secs: i64) -> Result<u64, sqlx::Error> {
+        let result = sqlx::query(
+            "DELETE FROM token_client_bindings b \
+             WHERE ( \
+               b.token_store_hash <> '' AND NOT ( \
+                 (b.token_kind = 'access' AND EXISTS ( \
+                   SELECT 1 FROM access_tokens a \
+                   WHERE a.token_hash = b.token_store_hash \
+                     AND a.is_revoked IS NOT TRUE \
+                     AND (a.expires_at IS NULL OR a.expires_at >= $1) \
+                 )) \
+                 OR (b.token_kind = 'refresh' AND EXISTS ( \
+                   SELECT 1 FROM refresh_tokens r \
+                   WHERE r.token_hash = b.token_store_hash \
+                     AND r.is_revoked IS NOT TRUE \
+                     AND (r.expires_at IS NULL OR r.expires_at >= $1) \
+                 )) \
+               ) \
+             ) \
+             OR (b.token_store_hash = '' AND b.created_at < NOW() - ($2::BIGINT * INTERVAL '1 second'))",
+        )
+        .bind(now_ms)
+        .bind(legacy_grace_secs)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// 查询 Token 绑定。

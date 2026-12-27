@@ -423,10 +423,19 @@ impl ClientAccessService {
             Ok(raw) => self.cache.set_raw(&installation_key, &raw, CACHE_TTL_SECS).await,
             Err(error) => tracing::warn!(%error, "encode client installation cache failed"),
         }
+        let signing_kid = synapse_common::auth_secrets_runtime::token_signing_active_kid();
         for (raw_token, kind) in tokens {
             let token_hash = sha256_hex(raw_token);
+            let token_store_hash = synapse_common::crypto::hash_token(raw_token);
             storage
-                .bind_token(&token_hash, &proof.install_id, &proof.key_id, kind)
+                .bind_token(
+                    &token_hash,
+                    &proof.install_id,
+                    &proof.key_id,
+                    kind,
+                    signing_kid.as_deref(),
+                    &token_store_hash,
+                )
                 .await
                 .map_err(|e| ClientAccessError::Internal(format!("bind token failed: {e}")))?;
             let cached = CachedBinding {

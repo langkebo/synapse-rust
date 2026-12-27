@@ -515,6 +515,7 @@ CREATE INDEX idx_token_client_bindings_install_id ON token_client_bindings(insta
 | 后端配置与密钥 | 新增 `client_access`（默认 `mode: matrix_open`，`audit`/`app_only` 显式开启）与 `auth_secrets`（`env:`/`file:` 引用、`active_kid`/`keys`、启动校验、Debug 脱敏）；旧 `oidc`/`saml`/`cas`/`mas` 配置检测后明确报错；`require_mtls=true` 因尚未实现而启动即失败，避免静默无效 |
 | 密钥运行时接入 | `synapse_common::auth_secrets_runtime` 启动时由服务容器解析并发布密钥环：`email_token_hmac` 生成 `v1:<kid>:` 标签哈希、校验兼容旧无前缀哈希并按候选 kid 查询；`password_pepper` 启用后哈希带 `$tjg-pepper-v1$<kid>$` 前缀，登录按 kid 验证、未知 kid fail-closed、旧哈希在登录成功后自动 rehash 迁移；`auth_secrets.smtp_password` 加载时解析并覆盖 `smtp.password`，主进程与邮件 worker 共用同一口令来源 |
 | 可观测性 | 新增 `client_access_rejections_total{mode,reason}`、`client_access_proof_verification_duration_ms`、`client_access_active_installations`（仅在访问控制启用时周期性刷新，默认 `matrix_open` 不查询新表）；拒绝日志统一携带 `request_id`、`mode`、`install_id`、`reason`、`method`、`path` |
+| P0 修复（token_signing / 应急轮换 / 绑定清理） | 接入 `auth_secrets.token_signing` 运行时：配置后 access token 由 `active_kid` 私钥以 ES256/EdDSA 签发 JWT（未配置沿用 HS256），校验接受密钥环内任意 `kid`（正常轮换旧会话不失效，移除旧 `kid` 后立即校验失败），`db_metadata` 记录并核对 `auth_secrets.token_signing.active_kid`；启动时若发现记录的旧 `active_kid` 已从密钥环移除，判定为应急轮换并在事务内删除全部 `token_client_bindings`、`access_tokens` 并吊销全部 `refresh_tokens`（`revoked_reason='token_signing_emergency_rotation'`），提交后清理绑定/安装/吊销缓存、写入 `user:logout_all:*` 标记并记录 `security_audit` 审计事件；`token_client_bindings` 新增 `signing_kid` 与 `token_store_hash`，仅 `client_access` 非 `matrix_open` 时每小时清理已过期/已吊销/不存在 token 的绑定（历史空哈希行按 7 天宽限）；新增存储层集成测试覆盖首次记录、正常/应急轮换、幂等与绑定清理 |
 | 后端门禁 | 仅 `mode != matrix_open` 时挂载客户端访问中间件；`app_only` 校验 Origin 白名单、TJG-Client-Proof v1 ES256 验签、时间窗、Redis nonce 防重放、设备吊销状态与 Token 绑定，并关闭浏览器回退页/静态登录入口；`matrix_open` 不挂载中间件 |
 | 后端存储与管理 | 迁移新增 `client_installations` 与 `token_client_bindings`；登录/注册/刷新写入绑定，刷新沿用原设备身份；新增 `GET /_synapse/admin/v1/client_installations` 与 `DELETE /_synapse/admin/v1/client_installations/{install_id}`（管理员鉴权 + 审计） |
 | 认证方式收敛 | 删除 OIDC/SAML/CAS/SSO 路由、服务、配置、编译特性、发现字段、HTML 回退页、测试与文档引用；保留本地注册/登录、邮箱认证、管理员建号设密、QR 登录、应用服务内部通道；访客注册默认关闭 |
@@ -673,7 +674,7 @@ DELETE /_synapse/admin/v1/client_installations/{install_id}
 4. **轮换**：新增 `kid` 并切 `active_kid` → 重启/重载 → 旧会话/旧 token 过期 → 移除旧 key。
 5. **应急**：怀疑泄露时立即新增 `kid`、吊销旧 `kid` 相关会话/绑定、清理缓存并审计；必要时强制全部客户端重新登录。
 6. **检查**：日志、指标、配置 dump 仅出现 `kid` 与来源，不出现密钥值；前端构建产物扫描无敏感模式。
-7. **运行时行为说明**：配置 `email_token_hmac` 后新邮箱 token 落库格式为 `v1:<base64url(kid)>:<base64url(HMAC-SHA256)>`，旧无前缀哈希仍可在过渡期校验；配置 `password_pepper.enabled=true` 后新密码哈希带 `$tjg-pepper-v1$<base64url(kid)>$` 前缀，旧 Argon2 哈希在登录成功后自动升级，未知 `kid` 或未配置对应密钥时校验 fail-closed；轮换期间必须保留旧 key，直到所有邮箱 token 过期且旧密码哈希完成登录迁移。`auth_secrets.smtp_password` 若配置则覆盖 `smtp.password`（空值启动报错），用于统一主进程与邮件 worker 的口令来源。
+7. **运行时行为说明**：配置 `email_token_hmac` 后新邮箱 token 落库格式为 `v1:<base64url(kid)>:<base64url(HMAC-SHA256)>`，旧无前缀哈希仍可在过渡期校验；配置 `password_pepper.enabled=true` 后新密码哈希带 `$tjg-pepper-v1$<base64url(kid)>$` 前缀，旧 Argon2 哈希在登录成功后自动升级，未知 `kid` 或未配置对应密钥时校验 fail-closed；轮换期间必须保留旧 key，直到所有邮箱 token 过期且旧密码哈希完成登录迁移。`auth_secrets.smtp_password` 若配置则覆盖 `smtp.password`（空值启动报错），用于统一主进程与邮件 worker 的口令来源。配置 `auth_secrets.token_signing` 后 access token 由 `active_kid` 私钥以 ES256/EdDSA 签发，校验接受密钥环内任意 `kid`；启动时对比 `db_metadata` 记录的上一 `active_kid`，仅当旧 `active_kid` 已从密钥环移除时按应急轮换自动吊销全部会话/绑定、清理缓存并审计；`token_client_bindings` 中过期或吊销 token 的绑定由后台每小时清理（历史空 `token_store_hash` 行按 7 天宽限）。
 
 ### 5.7 错误处理
 

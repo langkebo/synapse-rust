@@ -20,6 +20,10 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use crate::config::auth_secrets::{AuthSecretsConfig, SecretKeyEntry};
 use crate::crypto::{encode_base64, hash_token, hmac_sha256, secure_compare};
 
+mod token_signing;
+
+pub use token_signing::TokenSigningJwtError;
+
 /// 带 pepper 的密码哈希前缀。
 const PASSWORD_PEPPER_HASH_PREFIX: &str = "$tjg-pepper-v1$";
 /// 邮箱验证 token 哈希版本前缀。
@@ -55,6 +59,7 @@ impl KeyRing {
 struct AuthSecretsRuntime {
     email_token_hmac: Option<KeyRing>,
     password_pepper: Option<KeyRing>,
+    token_signing: Option<token_signing::TokenSigningRing>,
 }
 
 static AUTH_SECRETS_RUNTIME: OnceLock<AuthSecretsRuntime> = OnceLock::new();
@@ -102,7 +107,11 @@ fn build_runtime(config: &AuthSecretsConfig) -> Result<AuthSecretsRuntime, Strin
         }
         _ => None,
     };
-    Ok(AuthSecretsRuntime { email_token_hmac, password_pepper })
+    let token_signing = match &config.token_signing {
+        Some(ring) => Some(token_signing::resolve_ring(&ring.active_kid, &ring.keys)?),
+        None => None,
+    };
+    Ok(AuthSecretsRuntime { email_token_hmac, password_pepper, token_signing })
 }
 
 fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry], purpose: &str) -> Result<KeyRing, String> {
@@ -324,6 +333,53 @@ fn needs_pepper_rehash_with_ring(ring: Option<&KeyRing>, password_hash: &str) ->
 /// 登录成功后是否需要按当前 pepper 配置重算密码哈希。
 pub fn password_hash_needs_pepper_rehash(password_hash: &str) -> bool {
     needs_pepper_rehash_with_ring(password_pepper_ring(), password_hash)
+}
+
+// ── 非对称 token_signing 密钥环 ─────────────────────────────────────────
+
+fn token_signing_ring() -> Option<&'static token_signing::TokenSigningRing> {
+    runtime().and_then(|runtime| runtime.token_signing.as_ref())
+}
+
+/// `auth_secrets.token_signing` 是否已配置并加载到运行时密钥环。
+pub fn token_signing_enabled() -> bool {
+    token_signing_ring().is_some()
+}
+
+/// 当前签发新 JWT 使用的 `active_kid`；未配置 `token_signing` 时返回 `None`。
+pub fn token_signing_active_kid() -> Option<String> {
+    token_signing_ring().map(|ring| ring.active_kid().to_string())
+}
+
+/// 当前密钥环中所有已配置 `kid`，用于区分正常轮换与应急轮换。
+pub fn token_signing_configured_kids() -> Vec<String> {
+    match token_signing_ring() {
+        Some(ring) => ring.configured_kids(),
+        None => Vec::new(),
+    }
+}
+
+/// 使用当前 `active_kid` 私钥签发 access token JWT；未配置时返回 `Ok(None)`，
+/// 由调用方沿用既有 HS256 路径。
+pub fn encode_token_signing_jwt(claims: &crate::claims::Claims) -> Result<Option<String>, String> {
+    match token_signing_ring() {
+        Some(ring) => ring.encode_jwt(claims).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// 校验并解码 `token_signing` 签发的 JWT。
+///
+/// 返回 `Ok(None)` 表示非 ES256/EdDSA 形态（例如未启用前签发的 HS256 token），
+/// 调用方应继续走既有 HS256 校验；`Err` 表示 token_signing 形态但校验失败。
+pub fn decode_token_signing_jwt(
+    token: &str,
+    server_name: &str,
+) -> Result<Option<crate::claims::Claims>, TokenSigningJwtError> {
+    let Some(ring) = token_signing_ring() else {
+        return Ok(None);
+    };
+    ring.decode_jwt(token, server_name)
 }
 
 #[cfg(test)]

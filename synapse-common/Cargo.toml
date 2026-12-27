@@ -49,7 +49,8 @@ educe = { workspace = true }
 
 argon2 = "0.6"
 aes-gcm = "0.11"
-ed25519-dalek = "3.0"
+ed25519-dalek = { version = "3.0", features = ["pem"] }
+p256 = { version = "0.14", features = ["arithmetic", "getrandom"] }
 
 
 # 2026-12-11：此前精确锁 `=0.15.22` 是为了躲开 `hashlink 0.11`（当时 sqlx-core 0.8.6

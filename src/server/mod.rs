@@ -32,6 +32,7 @@ use synapse_web::routes::telemetry::AppserviceSchedulerTelemetrySummary;
 use synapse_web::routes::telemetry::summarize_appservice_scheduler_metrics;
 use worker_check::worker_replication_secret_check;
 
+mod client_access_tasks;
 mod construct;
 mod database;
 mod prometheus;
@@ -114,6 +115,13 @@ impl SynapseServer {
 
         if run_global_maintenance {
             self.spawn_retention_and_megolm_cleanup_task()?;
+        }
+
+        // token_signing 应急轮换对账：配置了密钥环时，旧 active_kid 从密钥环移除即吊销存量会话。
+        self.reconcile_token_signing_key_state().await;
+
+        if run_global_maintenance {
+            self.spawn_client_access_binding_cleanup_task()?;
         }
 
         let router = self.router.clone();

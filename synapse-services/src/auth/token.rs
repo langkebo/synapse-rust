@@ -277,11 +277,18 @@ impl AuthService {
             .build()
             .map_err(|e| ApiError::internal_with_cause("Invalid JWT claims", e))?;
 
-        let mut header = Header::new(Algorithm::HS256);
-        header.typ = Some("JWT".to_string());
+        let token = match synapse_common::auth_secrets_runtime::encode_token_signing_jwt(&claims)
+            .map_err(|e| ApiError::internal_with_context("Failed to generate token", &e))?
+        {
+            Some(token) => token,
+            None => {
+                let mut header = Header::new(Algorithm::HS256);
+                header.typ = Some("JWT".to_string());
 
-        let token = encode(&header, &claims, &EncodingKey::from_secret(&self.jwt_secret))
-            .map_err(|e| ApiError::internal_with_cause("Failed to generate token", e))?;
+                encode(&header, &claims, &EncodingKey::from_secret(&self.jwt_secret))
+                    .map_err(|e| ApiError::internal_with_cause("Failed to generate token", e))?
+            }
+        };
 
         let expires_at = (now + Duration::seconds(self.token_expiry)).timestamp_millis();
 
@@ -382,6 +389,16 @@ impl AuthService {
 
     /// See [`decode_token`].
     pub(crate) fn decode_token(&self, token: &str) -> Result<super::Claims, jsonwebtoken::errors::Error> {
+        match synapse_common::auth_secrets_runtime::decode_token_signing_jwt(token, &self.server_name) {
+            Ok(Some(claims)) => return Ok(claims),
+            Ok(None) => {}
+            Err(synapse_common::auth_secrets_runtime::TokenSigningJwtError::Expired) => {
+                return Err(jsonwebtoken::errors::ErrorKind::ExpiredSignature.into());
+            }
+            Err(synapse_common::auth_secrets_runtime::TokenSigningJwtError::Invalid) => {
+                return Err(jsonwebtoken::errors::ErrorKind::InvalidToken.into());
+            }
+        }
         let mut validation = Validation::new(Algorithm::HS256);
         validation.leeway = 5;
         validation.set_required_spec_claims(&["exp", "iat", "sub"]);
