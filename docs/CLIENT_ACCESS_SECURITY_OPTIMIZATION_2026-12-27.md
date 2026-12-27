@@ -512,16 +512,16 @@ CREATE INDEX idx_token_client_bindings_install_id ON token_client_bindings(insta
 
 | 范围 | 已落地内容 |
 |---|---|
-| 后端配置与密钥 | 新增 `client_access`（默认 `mode: matrix_open`，`audit`/`app_only` 显式开启）与 `auth_secrets`（`env:`/`file:` 引用、`active_kid`/`keys`、启动校验、Debug 脱敏）；旧 `oidc`/`saml`/`cas`/`mas` 配置检测后明确报错；`require_mtls=true` 由可信网关（`mtls_trusted_proxies`）透传客户端证书头实现，`require_attestation=true` 支持可插拔 HTTP 验证服务 |
+| 后端配置与密钥 | 新增 `client_access`（默认 `mode: matrix_open`，`audit`/`app_only` 显式开启）与 `auth_secrets`（`env:`/`file:` 引用、`active_kid`/`keys`、启动校验、Debug 脱敏）；旧 `oidc`/`saml`/`cas`/`mas` 配置检测后明确报错；`require_mtls=true` 由可信网关（`mtls_trusted_proxies`）透传客户端证书头实现（启动校验要求代理列表非空，且 `mtls_allowed_cert_sha256` 白名单非空或显式 `mtls_trust_gateway_chain_validation=true`），`require_attestation=true` 支持可插拔 HTTP 验证服务 |
 | 密钥运行时接入 | `synapse_common::auth_secrets_runtime` 启动时由服务容器解析并发布密钥环：`email_token_hmac` 生成 `v1:<kid>:` 标签哈希、校验兼容旧无前缀哈希并按候选 kid 查询；`password_pepper` 启用后哈希带 `$tjg-pepper-v1$<kid>$` 前缀，登录按 kid 验证、未知 kid fail-closed、旧哈希在登录成功后自动 rehash 迁移；`auth_secrets.smtp_password` 加载时解析并覆盖 `smtp.password`，主进程与邮件 worker 共用同一口令来源 |
 | 可观测性 | 新增 `client_access_rejections_total{mode,reason}`、`client_access_proof_verification_duration_ms`、`client_access_active_installations`（仅在访问控制启用时周期性刷新，默认 `matrix_open` 不查询新表）；拒绝日志统一携带 `request_id`、`mode`、`install_id`、`reason`、`method`、`path` |
 | P0 修复（token_signing / 应急轮换 / 绑定清理） | 接入 `auth_secrets.token_signing` 运行时：配置后 access token 由 `active_kid` 私钥以 ES256/EdDSA 签发 JWT（未配置沿用 HS256），校验接受密钥环内任意 `kid`（正常轮换旧会话不失效，移除旧 `kid` 后立即校验失败），`db_metadata` 记录并核对 `auth_secrets.token_signing.active_kid`；启动时若发现记录的旧 `active_kid` 已从密钥环移除，判定为应急轮换并在事务内删除全部 `token_client_bindings`、`access_tokens` 并吊销全部 `refresh_tokens`（`revoked_reason='token_signing_emergency_rotation'`），提交后清理绑定/安装/吊销缓存、写入 `user:logout_all:*` 标记并记录 `security_audit` 审计事件；`token_client_bindings` 新增 `signing_kid` 与 `token_store_hash`，仅 `client_access` 非 `matrix_open` 时每小时清理已过期/已吊销/不存在 token 的绑定（历史空哈希行按 7 天宽限）；新增存储层集成测试覆盖首次记录、正常/应急轮换、幂等与绑定清理 |
 | 后端门禁 | 仅 `mode != matrix_open` 时挂载客户端访问中间件；`app_only` 校验 Origin 白名单、TJG-Client-Proof v1 ES256 验签、时间窗、Redis nonce 防重放、设备吊销状态与 Token 绑定，并关闭浏览器回退页/静态登录入口；`matrix_open` 不挂载中间件 |
-| 复审加固（2026-12-27） | 应用证明摘要纳入 Proof 签名原文第 9 行（未携带保持 8 行 v1 兼容）；验证移到 Proof 验签与 nonce 防重放之后并使用已验签身份；验证器支持 Bearer Token SecretRef、64 KiB 响应上限、过期字段校验、短期结果缓存与上下文（nonce/timestamp/method/path）绑定；`attestation_verification_url` 校验合法 URL、非 loopback 强制 HTTPS、禁止凭据；mTLS 白名单为空时必须显式确认网关链校验，并新增多级代理链校验（`mtls_trusted_proxy_hops` / `mtls_proxy_chain_header` / 可选 XFCC `By` 白名单）；清理 `auth_metadata` 遗留测试期望；拆分接近上限的测试文件；新增轮换/清理/证明验证指标与告警；补充登录失败审计与集成测试覆盖验签顺序、重放与缓存命中；Tjg 客户端 attestation 采集仍待前端阶段补齐 |
+| 复审加固（2026-12-27） | 应用证明摘要纳入 Proof 签名原文第 9 行（未携带保持 8 行 v1 兼容）；验证移到 Proof 验签与 nonce 防重放之后并使用已验签身份；验证器支持 Bearer Token SecretRef、64 KiB 响应上限、过期字段校验、短期结果缓存与上下文（nonce/timestamp/method/path）绑定；`attestation_verification_url` 校验合法 URL、非 loopback 强制 HTTPS、禁止凭据；mTLS 白名单为空时必须显式确认网关链校验，并新增多级代理链校验（`mtls_trusted_proxy_hops` / `mtls_proxy_chain_header` / 可选 XFCC `By` 白名单）；清理 `auth_metadata` 遗留测试期望；拆分接近上限的测试文件；新增轮换/清理/证明验证指标与告警；补充登录失败审计与集成测试覆盖验签顺序、重放与缓存命中；Tjg 客户端 attestation 采集已补齐（Android Play Integrity / iOS DeviceCheck，桌面端降级 8 行兼容） |
 | 后端存储与管理 | 迁移新增 `client_installations` 与 `token_client_bindings`；登录/注册/刷新写入绑定，刷新沿用原设备身份；新增 `GET /_synapse/admin/v1/client_installations` 与 `DELETE /_synapse/admin/v1/client_installations/{install_id}`（管理员鉴权 + 审计） |
 | 认证方式收敛 | 删除 OIDC/SAML/CAS/SSO 路由、服务、配置、编译特性、发现字段、HTML 回退页、测试与文档引用；保留本地注册/登录、邮箱认证、管理员建号设密、QR 登录、应用服务内部通道；访客注册默认关闭 |
 | 客户端（Tjg） | Rust 侧 `utils/device_identity.rs` + `command/device_identity_command.rs` 生成/持久化每安装 P-256 私钥并提供 `get_client_device_identity` / `sign_client_proof`（私钥不返回 JS）；前端 `services/matrix/network/clientAuthProof.ts` 在 `runtimeFetch` 单点注入 Proof 与平台/版本头，`VITE_CLIENT_PROOF_MODE=off/audit/enforce` 默认 `off`（`build/validateEnv.mjs` 校验取值），生产 `enforce` 禁止浏览器回退与非 Tauri 启动（`bootstrap/clientProofGate.ts`）；`M_CLIENT_*` 错误码已接入 `matrixErrorTranslator` / `errorCodeMaps` / `sessionInvalidNotifier`（重签重试一次、吊销或绑定不匹配触发统一登出）与中英文 i18n；构建产物密钥扫描（Tjg `build/buildSecretScan.mjs` + `check-build-secrets.mjs` CLI）接入 Vite `closeBundle` 与 CI（quality-gate / release），`validateEnv` 与扫描脚本共享禁用的 `VITE_*` 敏感键集合，产物扫描私钥头、后端密钥字段与高置信 `password` 字面量 |
-| 本地验证 | 快档与慢档门禁通过；客户端访问集成测试 11 条全部通过（基础 4 条 + 加固 7 条：appservice 豁免、mTLS 可信代理/指纹白名单/多级代理链与 XFCC By 身份、attestation 验证服务/验签顺序/缓存命中/鉴权失败 fail-closed、吊销/全局登出缓存即时失效），覆盖 `matrix_open` 不变、`audit` 无 Proof 放行、`app_only` 无 Proof/坏 Origin/重放/注册登录绑定/刷新重绑/管理员吊销/浏览器回退页拒绝、过期时间戳、`token_hash` 不匹配、未知安装、未知 refresh token 与非管理员调用管理接口；`auth_secrets_runtime` 单测、配置加载 SMTP 覆盖测试与独立进程冒烟通过（邮箱 HMAC 多 kid 轮换、密码 pepper 哈希与验证、旧 Argon2 触发 rehash、`smtp_password` 覆盖）；Tjg 侧 `vue-tsc --noEmit`、Rust 设备身份单测与前端 Proof/门禁单测通过（含重试重新签名、fail-closed 禁止浏览器回退、生产启动门禁）；`pnpm build` 触发产物扫描通过，`pnpm audit:build-secrets` / `pnpm verify:env` 通过，`src/__tests__/buildSecretScan.test.ts` 覆盖敏感模式、误报排除与 `VITE_*` 敏感键拒绝 |
+| 本地验证 | 快档与慢档门禁通过；客户端访问集成测试共 11 条全部通过：基础 `tests/integration/api_client_access_tests.rs` 4 条 + 加固 `tests/integration/api_client_access_hardening_tests.rs` 7 条。基础 4 条覆盖 `matrix_open` 历史路由不变、`audit` 无 Proof 放行且保留浏览器回退页、`app_only` 全流程（注册/登录写入绑定、刷新沿用原设备并重绑、管理员吊销/列表）、`app_only` 拒绝过期时间戳、`token_hash` 不匹配、错误绑定、未知安装、未知 refresh token 与非管理员调用管理接口。加固 7 条覆盖：① appservice 内部路径豁免；② mTLS 证书必须由可信代理透传；③ mTLS 证书 SHA-256 指纹白名单（大小写不敏感命中、非白名单拒绝）；④ attestation 验证服务接受/拒绝（缺失头不调用验证器、无效 Proof 先于 attestation 拒绝、坏证明拒绝、同一 nonce 重放先于 attestation 拒绝、相同 attestation + 新 nonce 命中 60s 缓存不重复调用）；⑤ attestation 验证服务鉴权失败 fail-closed；⑥ 吊销与全局登出后绑定/安装/吊销缓存即时失效；⑦ 多级 mTLS 可信代理链与 XFCC `By` 转发者身份校验。另有 `synapse-web/src/middleware/client_access/tests.rs` 中间件单测与 `synapse-common` 配置校验单测通过；`auth_secrets_runtime` 单测、配置加载 SMTP 覆盖测试与独立进程冒烟通过（邮箱 HMAC 多 kid 轮换、密码 pepper 哈希与验证、旧 Argon2 触发 rehash、`smtp_password` 覆盖）；Tjg 侧 `vue-tsc --noEmit`、Rust 设备身份/应用证明单测与前端 Proof/门禁单测通过（含重试重新签名、attestation 第 9 行摘要与头透传、拒绝提示事件、fail-closed 禁止浏览器回退、生产启动门禁）；`pnpm build` 触发产物扫描通过，`pnpm audit:build-secrets` / `pnpm verify:env` 通过，`src/__tests__/buildSecretScan.test.ts` 覆盖敏感模式、误报排除与 `VITE_*` 敏感键拒绝 |
 
 ---
 
@@ -550,12 +550,12 @@ client_access:
   attestation_cache_ttl_seconds: 60
   require_mtls: false
   mtls_client_cert_header: "x-forwarded-client-cert"
-  # mtls_trusted_proxies: ["10.0.0.0/8", "172.16.0.0/12"]
-  # mtls_allowed_cert_sha256: []
-  # mtls_trust_gateway_chain_validation: false
-  # mtls_trusted_proxy_hops: 1
-  # mtls_proxy_chain_header: "x-forwarded-for"
-  # mtls_allowed_forwarder_identities: []
+  mtls_trusted_proxies: []                # require_mtls=true 时必须非空（允许注入证书头的网关 IP/CIDR）
+  mtls_allowed_cert_sha256: []            # 可选：客户端证书 DER 的 64 位十六进制 SHA-256 白名单
+  mtls_trust_gateway_chain_validation: false  # 白名单为空时必须显式设为 true，才允许仅信任网关的证书链校验结果
+  mtls_trusted_proxy_hops: 1              # 可信代理链总层数（包含直连 peer）；多级代理按实际可信网关层数设置
+  mtls_proxy_chain_header: "x-forwarded-for"  # 用于校验中间代理均命中 mtls_trusted_proxies
+  mtls_allowed_forwarder_identities: []   # 可选：XFCC By 转发者身份白名单；非空时要求 By 命中
   binding_cleanup_interval_seconds: 3600
   binding_cleanup_legacy_grace_seconds: 604800
 
@@ -579,6 +579,26 @@ auth_secrets:
       - kid: "2026-12"
         key: "env:AUTH_PASSWORD_PEPPER_2026_12"
   smtp_password: "env:SMTP_PASSWORD"
+```
+
+启用 mTLS（`require_mtls: true`）时，启动校验要求同时满足：
+
+1. `mtls_trusted_proxies` 非空（仅接受这些网关 IP/CIDR 注入的 `mtls_client_cert_header`）；
+2. `mtls_allowed_cert_sha256` 非空（每项为 64 位十六进制 SHA-256 指纹），或显式设置 `mtls_trust_gateway_chain_validation: true`（仅信任可信网关已完成的证书链校验）；
+3. 多级代理按实际层数设置 `mtls_trusted_proxy_hops`，并保证 `mtls_proxy_chain_header` 中每一跳均命中 `mtls_trusted_proxies`；如网关在 XFCC 中写入 `By`，建议配置 `mtls_allowed_forwarder_identities` 限定转发者身份。
+
+不满足上述条件时服务启动失败并给出明确配置错误；运行期网关未透传可校验证书头时按 mTLS 校验失败拒绝请求。最小示例：
+
+```yaml
+client_access:
+  mode: app_only
+  require_mtls: true
+  mtls_client_cert_header: "x-forwarded-client-cert"
+  mtls_trusted_proxies: ["10.0.0.0/8"]
+  mtls_allowed_cert_sha256: ["<64位hex客户端证书DER SHA-256>"]
+  # 或改为仅信任网关链校验：
+  # mtls_trust_gateway_chain_validation: true
+  mtls_trusted_proxy_hops: 1
 ```
 
 同时清理已删除认证方式的配置：
