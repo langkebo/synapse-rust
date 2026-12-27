@@ -43,6 +43,8 @@ pub(super) fn proof_route_kind(method: &Method, path: &str) -> ProofRouteKind {
             | "/_matrix/client/r0/account/password/email/requestToken"
             | "/_matrix/client/v3/account/password/email/submitToken"
             | "/_matrix/client/r0/account/password/email/submitToken"
+            | "/_matrix/client/v3/account/guest"
+            | "/_matrix/client/r0/account/guest"
             | "/_synapse/admin/v1/register"
             | "/_synapse/admin/v1/register/nonce"
     );

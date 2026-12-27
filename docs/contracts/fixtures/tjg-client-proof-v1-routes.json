@@ -1,0 +1,31 @@
+{
+  "contract": "TJG-Client-Proof v1",
+  "contract_version": "1",
+  "anonymous_paths": [
+    "/_matrix/client/v3/login",
+    "/_matrix/client/r0/login",
+    "/_matrix/client/v3/register",
+    "/_matrix/client/r0/register",
+    "/_matrix/client/v3/register/available",
+    "/_matrix/client/r0/register/available",
+    "/_matrix/client/v3/register/email/requestToken",
+    "/_matrix/client/r0/register/email/requestToken",
+    "/_matrix/client/v3/register/email/submitToken",
+    "/_matrix/client/r0/register/email/submitToken",
+    "/_matrix/client/v3/account/guest",
+    "/_matrix/client/r0/account/guest",
+    "/_matrix/client/v3/account/password",
+    "/_matrix/client/r0/account/password",
+    "/_matrix/client/v3/account/password/email/requestToken",
+    "/_matrix/client/r0/account/password/email/requestToken",
+    "/_matrix/client/v3/account/password/email/submitToken",
+    "/_matrix/client/r0/account/password/email/submitToken",
+    "/_synapse/admin/v1/register",
+    "/_synapse/admin/v1/register/nonce"
+  ],
+  "non_anonymous_examples": [
+    "/_matrix/client/v3/account/deactivate",
+    "/_matrix/client/v3/account/guest/upgrade",
+    "/_matrix/client/v3/sync"
+  ]
+}

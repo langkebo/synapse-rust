@@ -41,8 +41,19 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_millis() as i64)
 }
 
+/// 为客户端 Proof 相关响应附加服务端时间戳，供客户端在重试前校准时钟（F-07）。
+fn with_server_time_header(mut response: Response) -> Response {
+    match axum::http::HeaderValue::from_str(&now_ms().to_string()) {
+        Ok(value) => {
+            response.headers_mut().insert("x-tjg-server-time", value);
+        }
+        Err(error) => tracing::warn!(%error, "failed to encode x-tjg-server-time header"),
+    }
+    response
+}
+
 fn error_response(error: ClientAccessError) -> Response {
-    client_access_api_error(error).into_response()
+    with_server_time_header(client_access_api_error(error).into_response())
 }
 
 fn mode_label(mode: ClientAccessMode) -> &'static str {
@@ -138,7 +149,7 @@ pub async fn client_access_middleware(
             path = %path,
             "client access rejected (audit mode)"
         );
-        return next.run(request).await;
+        return with_server_time_header(next.run(request).await);
     }
 
     let route_kind = proof_route_kind(&method, &path);
@@ -171,7 +182,7 @@ pub async fn client_access_middleware(
     match verification {
         Ok(context) => {
             request.extensions_mut().insert(context);
-            next.run(request).await
+            with_server_time_header(next.run(request).await)
         }
         Err(error) => {
             let reason = error_code(&error);
@@ -198,7 +209,7 @@ pub async fn client_access_middleware(
                     error = %error_text(&error),
                     "client access rejected (audit mode)"
                 );
-                next.run(request).await
+                with_server_time_header(next.run(request).await)
             }
         }
     }

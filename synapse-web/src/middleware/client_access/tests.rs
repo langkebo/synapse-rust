@@ -60,7 +60,30 @@ fn route_kind_classifies_refresh_anonymous_and_access() {
         ProofRouteKind::Anonymous
     ));
     assert!(matches!(proof_route_kind(&Method::POST, "/_synapse/admin/v1/register"), ProofRouteKind::Anonymous));
+    assert!(matches!(proof_route_kind(&Method::GET, "/_matrix/client/v3/account/guest"), ProofRouteKind::Anonymous));
+    assert!(matches!(proof_route_kind(&Method::POST, "/_matrix/client/v3/account/deactivate"), ProofRouteKind::Access));
     assert!(matches!(proof_route_kind(&Method::GET, "/_matrix/client/v3/sync"), ProofRouteKind::Access));
+}
+
+#[test]
+fn route_kind_matches_shared_contract_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/contracts/fixtures/tjg-client-proof-v1-routes.json"))
+            .expect("routes fixture must be valid json");
+    for path in fixture["anonymous_paths"].as_array().expect("anonymous_paths must be an array") {
+        let path = path.as_str().expect("anonymous path must be a string");
+        assert!(
+            matches!(proof_route_kind(&Method::GET, path), ProofRouteKind::Anonymous),
+            "{path} must be classified as Anonymous"
+        );
+    }
+    for path in fixture["non_anonymous_examples"].as_array().expect("non_anonymous_examples must be an array") {
+        let path = path.as_str().expect("non-anonymous path must be a string");
+        assert!(
+            matches!(proof_route_kind(&Method::GET, path), ProofRouteKind::Access),
+            "{path} must be classified as Access"
+        );
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@
 - 适用范围：`synapse-rust` 服务端中间件与 `Tjg` 客户端（含 Tauri Rust 侧 `device_identity`）
 - 设计背景：`docs/CLIENT_ACCESS_SECURITY_OPTIMIZATION_2026-12-27.md` §3.3
 - 固定测试向量：`docs/contracts/fixtures/tjg-client-proof-v1-vectors.json`
+- 匿名路由共享清单：`docs/contracts/fixtures/tjg-client-proof-v1-routes.json`
 
 本文是前后端唯一权威的字节级契约。实现与本契约不一致时，以固定 fixture 在两侧测试中的校验结果为准。
 
@@ -19,7 +20,7 @@
 | `X-Tjg-Timestamp` | 所有受保护请求 | Unix 毫秒时间戳（十进制整数） |
 | `X-Tjg-Nonce` | 所有受保护请求 | base64url 随机值，长度 16..=64，字符集 `[A-Za-z0-9_-]` |
 | `X-Tjg-Token-Hash` | 所有受保护请求（必需） | `anonymous` 或 64 位小写十六进制 SHA-256 |
-| `X-Tjg-Public-Key` | 匿名首次绑定（登录/注册） | `base64url(规范化 JWK JSON)`，无填充 |
+| `X-Tjg-Public-Key` | 匿名路由（登录/注册/匿名探测，见 §2.4） | `base64url(规范化 JWK JSON)`，无填充；匿名请求可携带用于本次验签，但服务端仅在登录/注册等会话签发成功时持久化安装绑定，匿名探测不提前绑定账号 |
 | `X-Tjg-Proof` | 所有受保护请求 | `v1.<payload>.<signature>`（见 §3） |
 | `X-Tjg-Attestation` | 平台策略为 `required` 时必需；`optional` 时可选 | 应用证明凭证，摘要纳入签名原文第 9 行；由配置的验证服务校验 |
 | `X-Tjg-Platform` | 建议所有请求 | 客户端平台（`windows`/`macos`/`linux`/`android`/`ios` 等），用于应用证明平台策略分组；缺失按 `unknown` |
@@ -73,7 +74,7 @@ v1
 
 | 路由语义 | 值 |
 |---|---|
-| 匿名（登录 / 注册 / 密码重置等匿名入口） | 字面量 `anonymous` |
+| 匿名（登录 / 注册 / 访客探测 / 密码重置等匿名入口，见 §2.4） | 字面量 `anonymous` |
 | 普通已认证请求 | `lowercase_hex(sha256(access_token 原始字符串 UTF-8))` |
 | 刷新（`POST .../refresh`） | `lowercase_hex(sha256(refresh_token 原始字符串 UTF-8))` |
 
@@ -87,11 +88,14 @@ v1
 - `/_matrix/client/{v3,r0}/register`
 - `/_matrix/client/{v3,r0}/register/available`
 - `/_matrix/client/{v3,r0}/register/email/{requestToken,submitToken}`
+- `/_matrix/client/{v3,r0}/account/guest`（访客能力探测/访客信息，未鉴权 `GET` 期望 401/403）
 - `/_matrix/client/{v3,r0}/account/password`
 - `/_matrix/client/{v3,r0}/account/password/email/{requestToken,submitToken}`
 - `/_synapse/admin/v1/register`、`/_synapse/admin/v1/register/nonce`
 
-`POST` 且路径以 `/refresh` 结尾按刷新语义校验；其余路径按已认证语义校验。
+`POST` 且路径以 `/refresh` 结尾按刷新语义校验；其余路径按已认证语义校验，例如 `/_matrix/client/v3/account/deactivate`、`/_matrix/client/v3/account/guest/upgrade` 等必须携带 access token 并按已认证语义签名（`X-Tjg-Token-Hash = sha256(access_token)`，不附带 `X-Tjg-Public-Key`）。
+
+上述清单的唯一来源为 `docs/contracts/fixtures/tjg-client-proof-v1-routes.json`；修改匿名路径时必须同步服务端 `proof_route_kind`、客户端 `clientProofRoutes.json` 与本契约。
 
 ### 2.5 豁免路径（不校验 Proof）
 
@@ -104,6 +108,8 @@ v1
   `/_matrix/client/v1/user/*/appservice`
 
 `app_only` 模式下，浏览器回退页（`/_matrix/static/client/login*` 与 `/_matrix/client/*/fallback/web`）直接拒绝。
+
+`/_matrix/client/versions` 响应包含 `X-Tjg-Server-Time`（Unix 毫秒）并在 CORS 中暴露，供客户端在登录前主动校准 Proof 时间戳偏移；Proof 相关错误响应同样附带该头，供重试前校准。客户端在响应头不可读时仍可按本地时钟继续并依赖服务端时间窗校验。
 
 ## 3. 线格式与签名编码
 
@@ -128,7 +134,7 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 1. 检查 `X-Tjg-Proof-Version == "1"` 与各必需头；
 2. 校验时间戳：`|now_ms - ts| <= proof_max_clock_skew_seconds * 1000`（默认 60 秒，允许范围 10..=600）；
 3. 校验 nonce 字符/长度，并在验签通过后通过 Redis 单命令 `SET NX PX` 占用 `client:proof:nonce:{key_id}:{nonce}`，TTL 为 `proof_nonce_ttl_seconds`（默认 120 秒，必须 ≥ 时钟偏差）；`app_only`/enforce 模式下 Redis 不可用时 fail-closed（返回 500 `M_UNKNOWN`，不退回单进程内存表），`audit` 模式才允许本地回退并记录告警；
-4. 按路由语义取得设备公钥（匿名首次绑定取 `X-Tjg-Public-Key`；匿名后续与已认证/刷新请求取 `client_installations` 记录，缓存未命中回源数据库），设备不存在或已吊销即拒绝；
+4. 按路由语义取得设备公钥：匿名路由若携带 `X-Tjg-Public-Key` 则用该次公钥验签（不立即持久化安装绑定，匿名探测不产生账号绑定；安装记录仅在登录/注册/访客注册等成功签发会话时写入）；匿名路由省略公钥与已认证/刷新请求取 `client_installations` 记录（缓存未命中回源数据库）；设备不存在或已吊销即拒绝；
 5. 重算 `key_id`、核对载荷与请求头、核对 `token_hash`，最后执行 ES256 验签；
 6. 非匿名请求同时校验 access/refresh token 的 `token_client_bindings` 绑定与 `install_id`/`key_id`/`user_id`/`device_id` 一致性。
 
@@ -161,7 +167,7 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 - 凭证校验：`require_attestation=true` 或平台策略为 `required` 时，客户端必须在 `X-Tjg-Attestation` 提供凭证，并按 §2.2 将凭证摘要纳入签名原文；`optional` 平台未提供凭证时放行，提供凭证时照常校验；`exempt` 平台不调用验证服务。服务端在 Proof 验签与 nonce 防重放通过后 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "...", "nonce": "...", "challenge": "...", "platform": "...", "expected_package_name": null | "...", "timestamp_ms": ..., "method": "...", "path": "..."}`（身份、`nonce`/`challenge` 与请求上下文取自已验签 Proof）。响应需 2xx 且 JSON `{"valid": true}` 或 `{"integrity_ok": true}`（任一项显式为 `false` 视为无效）；若返回 `nonce`/`challenge` 必须与请求 nonce 一致；配置 `attestation_expected_package_name` 时必须返回相同 `package_name`；可选返回 `expires_at_ms`（服务端时间校验）与 `expires_in_seconds`（限制缓存 TTL）。验证服务调用可配置 `attestation_verifier_auth_token`（`env:`/`file:`/`kms:`/`hsm:` SecretRef，以 `Authorization: Bearer` 发送）；结果缓存键包含 `install_id`、`key_id`、本次 Proof `nonce` 与 attestation 摘要（`attestation_cache_ttl_seconds`，默认 60 秒，0 禁用），不同请求 nonce 不复用验证结果。凭证无效/过期/包名或 nonce 不匹配返回 403 `M_CLIENT_ATTESTATION_REQUIRED`；网络错误、超时、非 2xx、响应超限或非法 JSON 返回 503 `M_CLIENT_ATTESTATION_UNAVAILABLE`（fail-closed，响应体上限 64 KiB）。
 - `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单；白名单为空时必须显式设置 `mtls_trust_gateway_chain_validation: true` 才允许启动，确认由网关负责证书链与吊销校验。多级代理通过 `mtls_trusted_proxy_hops`（含直连 peer 的总层数）与 `mtls_proxy_chain_header`（默认 `x-forwarded-for`）校验：链头条目数必须精确等于 hops，首条为未命中可信代理网段的客户端地址，其余每一级中间代理都必须命中 `mtls_trusted_proxies`；可选的 `mtls_allowed_forwarder_identities` 要求 XFCC `By` 命中指定网关身份。非可信 peer 注入的头或链不完整的请求一律拒绝。网关必须覆盖/清理入站 `X-Forwarded-Client-Cert`（示例见 `docker/deploy/nginx/conf.d/client-mtls.conf.example`），否则伪造证书头会穿透到应用。
 - `require_origin`：默认 `false` 兼容不发送 `Origin` 的原生客户端；设为 `true` 时缺失/非法 `Origin` 返回 `M_CLIENT_FORBIDDEN`。`Origin` 仅作为浏览器来源辅助约束，不能替代 Proof。
-- 设备密钥 backing 上报：客户端可在登录/刷新请求携带 `X-Tjg-Key-Backing`（`hardware`/`os_keystore`/`secure_enclave`/`android_keystore`/`keychain`/`strongbox` 归一化为 `hardware`；`software`/`memory`/`file` 归一化为 `software`；其它/缺失为 `unknown`）。服务端记录 `client_access_key_backing_reports_total{backing}` 指标，并在登录与 refresh 重绑时写入 `event=client_key_backing` / `client_key_backing_refresh` 的结构化审计日志（含平台、key_id、install_id）；`software` 额外输出 `tracing::warn!`。
+- 设备密钥 backing 上报：客户端需持久化最近一次设备密钥 `backing`/`degraded` 状态；当硬件密钥不可用回退为软件密钥时，记录本地告警、向用户展示降级提示，并在登录/刷新请求携带 `X-Tjg-Key-Backing`（`hardware`/`os_keystore`/`secure_enclave`/`android_keystore`/`keychain`/`strongbox` 归一化为 `hardware`；`software`/`memory`/`file` 归一化为 `software`；其它/缺失为 `unknown`）。服务端记录 `client_access_key_backing_reports_total{backing}` 指标，并在登录与 refresh 重绑时写入 `event=client_key_backing` / `client_key_backing_refresh` 的结构化审计日志（含平台、key_id、install_id）；`software` 额外输出 `tracing::warn!`。
 
 ## 8. 固定测试向量
 
@@ -178,6 +184,13 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 - 客户端 JS：`Tjg/src/services/matrix/network/__tests__/clientAuthProof.test.ts` 用 fixture 校验请求头映射。
 
 `Tjg/src/services/matrix/network/__tests__/fixtures/tjg-client-proof-v1-vectors.json` 必须与本文档 fixture 逐字节一致（新增/修改向量时两侧同步提交）。
+
+### 8.1 匿名路由共享清单
+
+`docs/contracts/fixtures/tjg-client-proof-v1-routes.json` 固化 §2.4 的匿名路由分类（`anonymous_paths`）与非匿名示例（`non_anonymous_examples`），是 Rust 与 TS 的单一来源：
+
+- 服务端：`synapse-web/src/middleware/client_access/tests.rs` 的 `route_kind_matches_shared_contract_fixture` 测试逐项校验 `proof_route_kind`；
+- 客户端 JS：`Tjg/src/services/matrix/network/clientProofRoutes.json` 与本文档 fixture 逐字节一致，运行时由 `clientAuthProof.ts` 直接导入，测试校验匿名/已认证语义与 fixture 对齐。
 
 ## 9. 升级与兼容性要求
 

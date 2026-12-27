@@ -69,6 +69,16 @@ fn client_versions_headers() -> HeaderMap {
         HeaderValue::from_static("public, max-age=600, s-maxage=3600, stale-while-revalidate=600"),
     );
     headers.insert(VARY, HeaderValue::from_static("Authorization"));
+    // 客户端登录前主动时钟校准信号（TJG-Client-Proof v1 / F-07）：
+    // 浏览器跨域可能读不到 Date，显式暴露服务端时间戳毫秒，配合 CORS expose。
+    let now_ms =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |duration| duration.as_millis());
+    match HeaderValue::from_str(&now_ms.to_string()) {
+        Ok(value) => {
+            headers.insert("x-tjg-server-time", value);
+        }
+        Err(error) => tracing::warn!(%error, "failed to encode x-tjg-server-time header"),
+    }
     headers
 }
 
