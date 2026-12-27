@@ -57,19 +57,8 @@ async fn send_request(app: axum::Router, method: &str, uri: &str, body: Option<V
 #[tokio::test]
 async fn snapshot_login_flows_v3() {
     let app = setup_test_app().await;
-    let (status, mut body) = send_request(app, "GET", "/_matrix/client/v3/login", None).await;
+    let (status, body) = send_request(app, "GET", "/_matrix/client/v3/login", None).await;
     assert_eq!(status, StatusCode::OK);
-    // SSO identity_providers array may vary by feature flags; strip it before
-    // snapshotting to keep the snapshot stable across feature configurations.
-    if let Some(flows) = body.get_mut("flows").and_then(|v| v.as_array_mut()) {
-        for flow in flows.iter_mut() {
-            if let Some(obj) = flow.as_object_mut() {
-                if obj.contains_key("identity_providers") {
-                    obj.insert("identity_providers".to_string(), Value::String("[redacted_sso_providers]".into()));
-                }
-            }
-        }
-    }
     insta::assert_json_snapshot!("login_flows_v3", body);
 }
 

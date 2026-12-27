@@ -10,7 +10,7 @@
 #     grow: stale entries keep "covering" positions that no longer exist and
 #     make the next regression easier to absorb.
 #
-# Why the 12 entries below are safe to allow is not a matter of taste: the
+# Why the entries below are safe to allow is not a matter of taste: the
 # strict gate independently proves the *outcome* is correct —
 #   * every route declared by a `*_route_manifest()` is derived  (0 missing), and
 #   * every route present in the authoritative `ledger_export` fixtures is
@@ -24,12 +24,12 @@
 # both fail, the name stays unresolved and every same-named definition is kept
 # as an evaluation root — the conservative choice: each candidate's own literal
 # paths are still walked. Marking a single winner instead would drop routes.
+ambiguous fn from_ref (12 defs)                            # axum `FromRef` impls — request-state extraction, not routing
 ambiguous fn create_federation_router (2 defs)   # admin/federation.rs vs federation/mod.rs — both kept as roots
 ambiguous fn create_media_router (2 defs)        # admin/media.rs vs media/mod.rs — both kept as roots
 ambiguous fn create_room_router (2 defs)         # admin/room/mod.rs vs room.rs — both kept as roots
 ambiguous fn create_router (2 defs)              # assembly.rs vs federation/membership/mod.rs — both kept as roots
 ambiguous fn new (4 defs)                        # `RouteDefinition::new()` / `RouteLedger::new()` / `AppState::new()` / `DownloadRequest::new()` — constructors/builders, never router builders
-ambiguous fn from_ref (13 defs)                  # axum `FromRef` impls — request-state extraction, not routing
 
 # --- opaque chain methods ----------------------------------------------------
 # Called on an accumulator that already holds the routes, so the correct action

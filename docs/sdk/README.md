@@ -2,8 +2,8 @@
 
 面向客户端（Tjg / HuLa / Element 类 SDK）的接口契约文档。**每一条端点、字段、状态码都以本仓
 源码为准**；端点存在性以 `synapse_ledger_export` 导出为准——SDK lane（`--features all-extensions`）
-对应 `tests/unit/fixtures/ledger_export_sdk/default.json`（**1019 条**），
-`docs/openapi/route-table.json` 则是 CI 对账用的 golden lane × default profile 视图（**959 条**）。
+对应 `tests/unit/fixtures/ledger_export_sdk/default.json`（**952 条**），
+`docs/openapi/route-table.json` 则是 CI 对账用的 golden lane × default profile 视图（**919 条**）。
 
 ## 服务与部署事实
 
@@ -26,7 +26,7 @@
 |---|---|
 | [sdk-guide.md](./sdk-guide.md) | **封装指导**：分层架构、Token 刷新单飞、sync 循环、事件管线、E2EE 会话、重试与幂等、能力探测、测试与发布 |
 | [discovery.md](./discovery.md) | `/versions`、`/capabilities`、`.well-known/*`、`/login` 流程发现、健康检查 |
-| [authentication.md](./authentication.md) | 注册（含 UIA）、登录、登出、refresh、账户资料、密码、停用、3PID、guest 升级、**SAML / CAS 单点登录**、AS 客户端面 |
+| [authentication.md](./authentication.md) | 注册（含 UIA）、登录、登出、refresh、账户资料、密码、停用、3PID、guest 升级、AS 客户端面 |
 | [devices.md](./devices.md) | 设备与会话、`delete_devices`、Presence、Pushers、Notifications |
 | [directory.md](./directory.md) | User Directory（`user_directory/*`）、用户搜索、`publicRooms`、目录可见性、房间别名、Thirdparty、举报 |
 | [sync.md](./sync.md) | `/sync`（v3 GET 与 v1/v4 POST）、Filter、Account Data、Tags、回执与 typing 的 sync 投影、Sticky |
@@ -38,7 +38,7 @@
 | [rtc.md](./rtc.md) | VoIP/TURN、MSC3079 `m.call.*` 通话事件、MSC4143 RTC transports、Widget API（MSC4261） |
 | [extensions.md](./extensions.md) | `/_matrix/vendor/v1/*` 扩展：房间摘要、线程、置顶、延迟事件、Sticky、Direct、Spaces、搜索、翻译、**语音（voice）** |
 | [appservices.md](./appservices.md) | Application Service：客户端面、`/_matrix/app/v1/*` 回调面、管理面、MSC4512 `fed_proxy` |
-| [admin.md](./admin.md) | `/_synapse/admin/v1/*`（用户、房间、媒体、联邦、后台任务、注册令牌、modules、telemetry、policy、**通知/服务器通告**、**SAML/CAS 管理**） |
+| [admin.md](./admin.md) | `/_synapse/admin/v1/*`（用户、房间、媒体、联邦、后台任务、注册令牌、modules、telemetry、policy、**通知/服务器通告**、**客户端设备管理**） |
 | [errors.md](./errors.md) | 错误响应格式、全部 `errcode`、限流头、重试策略 |
 
 ## 三条必须知道的全局契约
@@ -121,7 +121,7 @@ curl "http://127.0.0.1:8008/_matrix/client/v3/sync?access_token=$TOKEN"   # → 
 | 签名媒体 URL 签名错误/过期 | `M_UNKNOWN_TOKEN` | `Invalid or expired media signature` |
 
 `M_UNAUTHORIZED` **不属于 C-S 规范面**，只保留给非 access-token 的凭据校验（federation `X-Matrix` 签名、
-OpenID token 校验、OIDC/SAML 凭据）；客户端不应在 C-S 端点上看到它。
+OpenID token 校验）；客户端不应在 C-S 端点上看到它。
 
 **SDK 的处理口径**：`M_UNKNOWN_TOKEN` → 有 refresh_token 就 refresh 一次，失败再清会话跳登录；
 `M_MISSING_TOKEN` → 直接视为未登录（不要 refresh）。
@@ -130,23 +130,22 @@ OpenID token 校验、OIDC/SAML 凭据）；客户端不应在 C-S 端点上看�
 
 | 前缀 | 用途 | 备注 |
 |---|---|---|
-| `/_matrix/client/v3/` | Matrix 客户端 API 主体（含 SAML/CAS 登录、`m.call.*` 通话） | 249 条 |
-| `/_matrix/client/v1/` | 较新的稳定端点（threads、relations、media、profile 部分） | 111 条，与 v3 并存，不是替代 |
-| `/_matrix/client/unstable/` | MSC 命名空间（`org.matrix.msc4140`、`msc4354`、`msc3575`、`msc3814`、`msc4143`…） | 31 条，需 `/versions` 的 `unstable_features` 为 `true` |
+| `/_matrix/client/v3/` | Matrix 客户端 API 主体（含 `m.call.*` 通话） | 241 条 |
+| `/_matrix/client/v1/` | 较新的稳定端点（threads、relations、media、profile 部分） | 45 条，与 v3 并存，不是替代 |
+| `/_matrix/client/unstable/` | MSC 命名空间（`org.matrix.msc4140`、`msc4354`、`msc3575`、`msc3814`、`msc4143`…） | 38 条，需 `/versions` 的 `unstable_features` 为 `true` |
 | `/_matrix/media/v3/` | 媒体（**非鉴权**直链） | 10 条；另见 `/_matrix/client/v1/media/*`（需鉴权） |
-| `/_matrix/vendor/v1/` | 本仓客户端扩展（好友、摘要、线程、置顶、burn、spaces、widgets、**voice**…） | 197 条，非 Matrix 规范 |
-| `/_synapse/admin/v1/` | 管理 API（含 SAML/CAS 管理、通知与服务器通告） | 289 条，需管理员 token；`/_synapse/admin/` 合计 294 条（含 `v2/users` 4 条与 `/info` 1 条） |
+| `/_matrix/vendor/v1/` | 本仓客户端扩展（好友、摘要、线程、置顶、burn、spaces、widgets、**voice**…） | 204 条，非 Matrix 规范 |
+| `/_synapse/admin/v1/` | 管理 API（含通知与服务器通告、客户端设备管理） | 293 条，需管理员 token；`/_synapse/admin/` 合计 298 条（含 `v2/users` 4 条与 `/info` 1 条） |
 | `/_matrix/federation/v1/` | 服务端互通 | 35 条，客户端不应调用 |
 | `/_matrix/app/v1/` | Application Service 回调面 | 12 条，由 AS（非客户端）实现/调用 |
-| `/_synapse/cas/` | CAS 协议面（`login`、`serviceValidate`、`proxyValidate`、`proxy`、`p3/serviceValidate`、`logout`） | 6 条，供 CAS IdP 调用，非 SDK 直连 |
 
-> 上表按 SDK lane（`--features all-extensions`）× `default` profile 计数，共 **1019** 条
+> 上表按 SDK lane（`--features all-extensions`）× `default` profile 计数，共 **952** 条
 > （源：`tests/unit/fixtures/ledger_export_sdk/default.json`，`generated_at = 2026-05-02T00:00:00Z`）。
-> golden lane（默认特性闭包）为 **959** 条，即 `docs/openapi/route-table.json` 的 CI 对账口径。
+> golden lane（默认特性闭包）为 **919** 条，即 `docs/openapi/route-table.json` 的 CI 对账口径。
 > `/_matrix/client/v1/` 中的 "v1" 是**端点版本**，与本服务产品版本 `6.3.0` 无关。
 >
-> 扩展族（SAML/CAS、voice、`m.call.*`、admin 通知）在源码中受 Cargo 特性门控
-> （`saml-sso` / `cas-sso` / `voice-extended` / `voip-tracking` / `server-notifications`）；
+> 扩展族（voice、`m.call.*`、admin 通知）在源码中受 Cargo 特性门控
+> （`voice-extended` / `voip-tracking` / `server-notifications`）；
 > 参考部署用 `--features all-extensions` 构建，故本文按 SDK lane 的「已编译」口径描述；
 > route-table 只反映 golden lane，不含这些扩展族。
 > SDK 仍应以**实际请求结果**（404 表示未编译）为准做能力探测。

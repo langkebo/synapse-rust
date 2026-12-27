@@ -53,14 +53,14 @@ def derive_lane(profile_flags: dict | None) -> str | None:
     """Feature lane of the source ledger, derived from `profile_flags`.
 
     The two lanes (`golden` = default features, `sdk` = default + all-extensions)
-    differ by exactly one compile-time feature, `saml-sso`, which surfaces as
-    `profile_flags.saml_enabled` (see docs/openapi/README.md「权威口径与
-    (lane, profile) 坐标轴」). A new lane-dividing feature would invalidate this
-    derivation and must be revisited here.
+    differ by the `all-extensions` feature group, which surfaces as
+    `profile_flags.extensions_enabled` (see docs/openapi/README.md「权威口径与
+    (lane, profile) 坐标轴」). A new lane-dividing mechanism would invalidate
+    this derivation and must be revisited here.
     """
     if profile_flags is None:
         return None
-    return "sdk" if profile_flags.get("saml_enabled") else "golden"
+    return "sdk" if profile_flags.get("extensions_enabled") else "golden"
 
 
 def build_route_table(ledger: dict) -> dict:

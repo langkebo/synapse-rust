@@ -95,12 +95,9 @@ def entry_path_key(entry: dict) -> tuple:
     """(method, path) identity — the dimension on which profile rank is monotone.
 
     A higher-rank colliding variant *replaces* a lower-rank one at the same
-    (method, path) rather than adding a new path: in the sdk lane the two
-    `/.well-known/{jwks.json,openid-configuration}` routes are served by
-    `oidc_fallback` at lower profiles and by `oidc` at `all` (see
-    synapse-web/src/routes/derived_routes.rs). So `default ⊆ worker ⊆ all` must be
-    asserted on (method, path); the full entry tuple would falsely flag the twin
-    swap as a violation.
+    (method, path) rather than adding a new path. So `default ⊆ worker ⊆ all`
+    must be asserted on (method, path); the full entry tuple would falsely flag a
+    twin swap as a violation.
     """
     return (entry["method"], entry["path"])
 
@@ -147,15 +144,14 @@ def derived_route_surface() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]
     """从派生表解析 `(全部注册路由, 未随出货组合编译的路由)`。
 
     派生表是**源码可见面**（含 `#[cfg(feature = …)]` 行），而 ledger 是某个
-    编译产物。两者唯一的合法差额是"门控 feature 不在出货闭包里"的行——目前
-    只有 P4-2 移出 `all-extensions` 的 `cas-sso`。
+    编译产物。两者唯一的合法差额是"门控 feature 不在出货闭包里"的行。
     """
     shipped = shipped_features()
     everything: set[tuple[str, str]] = set()
     not_shipped: set[tuple[str, str]] = set()
     cfg_re = re.compile(r'#\[cfg\(feature = "([^"]+)"\)\]')
     entry_re = re.compile(r'RouteEntry::new\(\s*axum::http::Method::(\w+),\s*"([^"]+)"')
-    for name in ("always", "worker", "oidc"):
+    for name in ("always", "worker"):
         path = (
             ROOT
             / "synapse-web"
@@ -269,11 +265,8 @@ def reconcile(route_table: dict, route_table_sdk: dict | None) -> list[str]:
                 for key in sorted(missing)[:5]:
                     found.append(f"    {low} 独有: {key}")
 
-    # R5 — schema_version uniform across fixtures; saml_enabled reflects the
-    # compile-time `saml-sso` feature, which `profile_for_name` only writes into
-    # the `saml`/`all` profiles. Hence the golden lane is false everywhere and
-    # only sdk × all is true. `derive_lane` (gen_route_table.py) relies on
-    # "golden ⇒ saml_enabled false", so that direction is pinned here.
+    # R5 — schema_version uniform across fixtures; profile_flags carries
+    # `worker_enabled` and the lane marker `extensions_enabled`.
     schema_versions = {
         lane: fixture(lane, PROFILES[0])["schema_version"] for lane in LANES
     }
@@ -281,11 +274,14 @@ def reconcile(route_table: dict, route_table_sdk: dict | None) -> list[str]:
         found.append(f"R5 fixture schema_version 不一致：{schema_versions}")
     for lane in LANES:
         for profile in PROFILES:
-            saml = fixture(lane, profile)["profile_flags"]["saml_enabled"]
-            expected = lane == "sdk" and profile == "all"
-            if saml != expected:
+            flags = fixture(lane, profile)["profile_flags"]
+            if set(flags) != {"worker_enabled", "extensions_enabled"}:
                 found.append(
-                    f"R5 {lane} lane × {profile} profile: saml_enabled={saml}，应 {expected}"
+                    f"R5 {lane} lane × {profile} profile: profile_flags 键 {sorted(flags)} 不符"
+                )
+            elif flags.get("extensions_enabled") != (lane == "sdk"):
+                found.append(
+                    f"R5 {lane} lane × {profile} profile: extensions_enabled={flags.get('extensions_enabled')} 不符"
                 )
 
     return found

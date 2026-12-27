@@ -124,18 +124,18 @@ pub enum MatrixErrorCode {
     /// 存在的唯一目的是让客户端能把「请补 MFA 验证码」与「权限不足 / 验证码错误」
     /// 区分开：三者都是 403，只有 `errcode` 能表达可操作的下一步。
     AdminMfaRequired,
-    /// M_SAML_SIGNATURE_INVALID: 入站 SAML 协议消息的 XML-DSig 签名无效。
-    ///
-    /// 与 `M_FORBIDDEN`（403）区分开：IdP 回包的签名无法验证时，客户端应联系管理员
-    /// 检查 IdP 证书 / 消息来源，而不是「重新登录」。
-    SamlSignatureInvalid,
-    /// M_SAML_LOGOUT_INVALID: SLO 回包语义不合法（Issuer 不匹配、StatusCode 非 Success、
-    /// InResponseTo 未知或已过期、一次性消费失败）。
-    SamlLogoutInvalid,
-    /// M_SAML_ACCOUNT_CONFLICT: SAML 登录要绑定/关联的本地账号与既有绑定冲突。
-    SamlAccountConflict,
-    /// M_SAML_USER_NOT_FOUND: SAML 断言对应的本地账号不存在，且未开启自动建号。
-    SamlUserNotFound,
+    /// M_CLIENT_PROOF_REQUIRED: 关闭式客户端接入要求携带合法的 TJG-Client-Proof。
+    ClientProofRequired,
+    /// M_CLIENT_PROOF_REPLAY: Proof nonce 已被使用（重放）。
+    ClientProofReplay,
+    /// M_CLIENT_FORBIDDEN: Origin 或客户端来源不在允许列表内。
+    ClientForbidden,
+    /// M_CLIENT_REVOKED: 设备安装已被管理员吊销。
+    ClientRevoked,
+    /// M_CLIENT_ATTESTATION_REQUIRED: 当前策略要求应用证明但客户端未提供。
+    ClientAttestationRequired,
+    /// M_CLIENT_BINDING_MISMATCH: Token 与设备安装/公钥绑定不匹配。
+    ClientBindingMismatch,
 }
 
 impl MatrixErrorCode {
@@ -189,10 +189,12 @@ impl MatrixErrorCode {
             Self::FedProxyPathNotAllowed => "M_FEDPROXY_PATH_NOT_ALLOWED",
             Self::FedProxyConnectionFailed => "M_FEDPROXY_CONNECTION_FAILED",
             Self::AdminMfaRequired => "M_ADMIN_MFA_REQUIRED",
-            Self::SamlSignatureInvalid => "M_SAML_SIGNATURE_INVALID",
-            Self::SamlLogoutInvalid => "M_SAML_LOGOUT_INVALID",
-            Self::SamlAccountConflict => "M_SAML_ACCOUNT_CONFLICT",
-            Self::SamlUserNotFound => "M_SAML_USER_NOT_FOUND",
+            Self::ClientProofRequired => "M_CLIENT_PROOF_REQUIRED",
+            Self::ClientProofReplay => "M_CLIENT_PROOF_REPLAY",
+            Self::ClientForbidden => "M_CLIENT_FORBIDDEN",
+            Self::ClientRevoked => "M_CLIENT_REVOKED",
+            Self::ClientAttestationRequired => "M_CLIENT_ATTESTATION_REQUIRED",
+            Self::ClientBindingMismatch => "M_CLIENT_BINDING_MISMATCH",
         }
     }
 
@@ -264,10 +266,12 @@ impl MatrixErrorCode {
             Self::FedProxyConnectionFailed => StatusCode::BAD_GATEWAY,
             // 与同义分支保持一致：缺 MFA 仍是「已认证但权限不足」⇒ 403，仅 errcode 不同。
             Self::AdminMfaRequired => StatusCode::FORBIDDEN,
-            Self::SamlSignatureInvalid => StatusCode::FORBIDDEN,
-            Self::SamlLogoutInvalid => StatusCode::BAD_REQUEST,
-            Self::SamlAccountConflict => StatusCode::CONFLICT,
-            Self::SamlUserNotFound => StatusCode::NOT_FOUND,
+            Self::ClientProofRequired => StatusCode::UNAUTHORIZED,
+            Self::ClientProofReplay => StatusCode::FORBIDDEN,
+            Self::ClientForbidden => StatusCode::FORBIDDEN,
+            Self::ClientRevoked => StatusCode::FORBIDDEN,
+            Self::ClientAttestationRequired => StatusCode::FORBIDDEN,
+            Self::ClientBindingMismatch => StatusCode::FORBIDDEN,
         }
     }
 
@@ -327,10 +331,12 @@ impl MatrixErrorCode {
             "M_FEDPROXY_PATH_NOT_ALLOWED" => Some(Self::FedProxyPathNotAllowed),
             "M_FEDPROXY_CONNECTION_FAILED" => Some(Self::FedProxyConnectionFailed),
             "M_ADMIN_MFA_REQUIRED" => Some(Self::AdminMfaRequired),
-            "M_SAML_SIGNATURE_INVALID" => Some(Self::SamlSignatureInvalid),
-            "M_SAML_LOGOUT_INVALID" => Some(Self::SamlLogoutInvalid),
-            "M_SAML_ACCOUNT_CONFLICT" => Some(Self::SamlAccountConflict),
-            "M_SAML_USER_NOT_FOUND" => Some(Self::SamlUserNotFound),
+            "M_CLIENT_PROOF_REQUIRED" => Some(Self::ClientProofRequired),
+            "M_CLIENT_PROOF_REPLAY" => Some(Self::ClientProofReplay),
+            "M_CLIENT_FORBIDDEN" => Some(Self::ClientForbidden),
+            "M_CLIENT_REVOKED" => Some(Self::ClientRevoked),
+            "M_CLIENT_ATTESTATION_REQUIRED" => Some(Self::ClientAttestationRequired),
+            "M_CLIENT_BINDING_MISMATCH" => Some(Self::ClientBindingMismatch),
             _ => None,
         }
     }
@@ -468,10 +474,12 @@ mod tests {
     #[test]
     fn saml_codes_roundtrip_and_map_status() {
         for (code, expected, status) in [
-            (MatrixErrorCode::SamlSignatureInvalid, "M_SAML_SIGNATURE_INVALID", StatusCode::FORBIDDEN),
-            (MatrixErrorCode::SamlLogoutInvalid, "M_SAML_LOGOUT_INVALID", StatusCode::BAD_REQUEST),
-            (MatrixErrorCode::SamlAccountConflict, "M_SAML_ACCOUNT_CONFLICT", StatusCode::CONFLICT),
-            (MatrixErrorCode::SamlUserNotFound, "M_SAML_USER_NOT_FOUND", StatusCode::NOT_FOUND),
+            (MatrixErrorCode::ClientProofRequired, "M_CLIENT_PROOF_REQUIRED", StatusCode::UNAUTHORIZED),
+            (MatrixErrorCode::ClientProofReplay, "M_CLIENT_PROOF_REPLAY", StatusCode::FORBIDDEN),
+            (MatrixErrorCode::ClientForbidden, "M_CLIENT_FORBIDDEN", StatusCode::FORBIDDEN),
+            (MatrixErrorCode::ClientRevoked, "M_CLIENT_REVOKED", StatusCode::FORBIDDEN),
+            (MatrixErrorCode::ClientAttestationRequired, "M_CLIENT_ATTESTATION_REQUIRED", StatusCode::FORBIDDEN),
+            (MatrixErrorCode::ClientBindingMismatch, "M_CLIENT_BINDING_MISMATCH", StatusCode::FORBIDDEN),
         ] {
             assert_eq!(code.as_str(), expected);
             assert_eq!(MatrixErrorCode::from_str(expected), Some(code));

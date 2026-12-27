@@ -1047,11 +1047,7 @@ _CFG_FEATURE = re.compile(r'feature\s*=\s*"([^"]+)"')
 
 # Flag stems as they appear in a `merge_into` condition -> the `ProfileFlags`
 # field they stand for.
-_PROFILE_FLAG_STEMS = (
-    ("oidc", "oidc_enabled"),
-    ("worker", "worker_enabled"),
-    ("saml", "saml_enabled"),
-)
+_PROFILE_FLAG_STEMS = (("worker", "worker_enabled"),)
 
 
 def cargo_feature_table(cargo_toml: str) -> dict:
@@ -3874,8 +3870,7 @@ def profile_sets(res: Resolver) -> dict:
     guards = {r: res.guards.get(r, set()) for r in routes}
     always = {r for r in routes if "" in guards[r]}
     worker = {r for r in routes if "worker_enabled" in guards[r]}
-    oidc = {r for r in routes if "oidc_enabled" in guards[r]}
-    return {"default": always, "worker": always | worker, "all": always | worker | oidc}
+    return {"default": always, "worker": always | worker, "all": always | worker}
 
 
 def load_lane(subdir: str) -> set:

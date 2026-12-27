@@ -42,8 +42,6 @@ test-utils = ["dep:synapse-test-utils", "synapse-common/test-utils", "synapse-se
 core-private-chat = ["friends", "burn-after-read", "synapse-web/core-private-chat"]
 friends = ["synapse-services/friends", "synapse-web/friends"]
 voice-extended = ["synapse-services/voice-extended", "synapse-web/voice-extended"]
-saml-sso = ["synapse-services/saml-sso", "synapse-web/saml-sso"]
-cas-sso = ["synapse-services/cas-sso", "synapse-web/cas-sso"]
 beacons = ["synapse-services/beacons", "synapse-web/beacons"]
 voip-tracking = ["synapse-services/voip-tracking", "synapse-storage/voip-tracking", "synapse-web/voip-tracking"]
 widgets = ["synapse-services/widgets", "synapse-web/widgets"]
@@ -51,15 +49,12 @@ server-notifications = ["synapse-services/server-notifications", "synapse-web/se
 burn-after-read = ["synapse-services/burn-after-read", "synapse-web/burn-after-read"]
 privacy-ext = ["synapse-services/privacy-ext", "synapse-storage/privacy-ext", "synapse-web/privacy-ext"]
 external-services = ["synapse-services/external-services", "synapse-web/external-services"]
-builtin-oidc = ["synapse-services/builtin-oidc", "synapse-web/builtin-oidc"]
 
 # Meta-feature: enable all extensions (default for backwards compatibility)
 all-extensions = [
     "friends", "voice-extended",
-    "saml-sso",
     "beacons", "voip-tracking", "widgets", "server-notifications",
     "burn-after-read", "privacy-ext", "external-services",
-    "builtin-oidc",
     "synapse-web/all-extensions"
 ]
 [dependencies]
@@ -132,6 +127,7 @@ urlencoding = { workspace = true }
 validator = { version = "0.20.0", features = ["derive"] }
 image = "0.25"
 hex = "0.4.3"
+p256 = { version = "0.14", features = ["arithmetic", "getrandom"] }
 
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).
@@ -292,10 +288,6 @@ serde_json = "1.0"
 # `Value`/`Error`），底层换成维护中的 `unsafe-libyaml-norway` ⇒ 无需 waiver 即消除该条。
 serde_norway = "0.9"
 rand = "0.9"
-# `rsa 0.10` 的密钥生成要求 `rand_core 0.10` 的 `CryptoRngCore`，与上面的 `rand 0.9`
-# 不是同一 trait。用 package 重命名并行引入 0.10（`vodozemac 0.11` 已带 rand 0.10，
-# 不会新增版本分裂），仅供 builtin-oidc 的 RSA keygen 使用。
-rand010 = { package = "rand", version = "0.10" }
 # ── RustCrypto：2026-10-22 已升到 digest 0.11 世代（P-A 批）───────────────────
 # `sha1 0.10→0.11` / `sha2 0.10→0.11` / `hmac 0.12→0.13`，`hkdf 0.12→0.13` 在
 # `synapse-common` 与 `synapse-e2ee` 就地声明（它俩绑 digest 0.11 的 `Sha256`）。
@@ -320,12 +312,6 @@ tracing-subscriber = { version = "0.3" }
 moka = { version = "0.12" }
 parking_lot = "0.12"
 zeroize = "1"
-# XML-DSig 验签（SAML）：纯 Rust 实现，不依赖 libxmlsec1 系统库。
-# 只启用验签路径（`rustcrypto` 提供 CryptoProvider，`c14n` 做规范化），
-# 不启用 XMLEnc / 签名生成。
-xml-sec = { version = "0.7", default-features = false, features = ["std", "xmldsig", "rustcrypto", "c14n", "xml-backend-roxmltree"] }
-# SAML HTTP-Redirect 绑定的 DEFLATE 解压（SAMLRequest/SAMLResponse 传输编码）。
-flate2 = "1"
 # ARCH-04 事件归档对象格式 `ndjson.zst`（冷存储压缩）。
 zstd = "0.13"
 # Educe 0.7 replaces derivative 2.2: identical Debug derive API, removes RUSTSEC-2024-0401.

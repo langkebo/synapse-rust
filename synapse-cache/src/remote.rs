@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
 
+mod nonce;
+
 /// Redis-backed cache with circuit-breaker protection and degradation metrics.
 #[derive(Clone, Debug)]
 pub struct RedisCache {

@@ -21,23 +21,12 @@ pub use crate::user::{
     UserStorage, UserStore,
 };
 
-// P7.3: email_verification, refresh_token, registration_token, saml, cas, and
-// privacy are auth-related storage modules — group them under `auth::` so
-// they are flat-re-exported via `pub use auth::*;` rather than via explicit
-// flat re-exports in lib.rs.
-#[cfg(feature = "cas-sso")]
-pub use crate::cas::{
-    CasProxyGrantingTicket, CasProxyTicket, CasRegisteredService, CasSloSession, CasStorage, CasStoreApi, CasTicket,
-    CasUserAttribute, CreatePgtRequest, CreateProxyTicketRequest, CreateTicketRequest, RegisterServiceRequest,
-};
+// P7.3: email_verification, refresh_token, registration_token, and privacy are
+// auth-related storage modules — group them under `auth::` so they are
+// flat-re-exported via `pub use auth::*;` rather than via explicit flat
+// re-exports in lib.rs.
 pub use crate::email_verification::*;
 #[cfg(feature = "privacy-ext")]
 pub use crate::privacy::{PrivacySettingsUpdate, PrivacyStorage, UserPrivacySettings};
 pub use crate::refresh_token::*;
 pub use crate::registration_token::*;
-#[cfg(feature = "saml-sso")]
-pub use crate::saml::{
-    CreateSamlAuthEventRequest, CreateSamlIdentityProviderRequest, CreateSamlLogoutRequestRequest,
-    CreateSamlSessionRequest, CreateSamlUserMappingRequest, SamlAuthEvent, SamlIdentityProvider, SamlLogoutRequest,
-    SamlSession, SamlStorage, SamlUserMapping,
-};

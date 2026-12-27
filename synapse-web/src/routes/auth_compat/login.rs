@@ -1,8 +1,16 @@
 //! Login, token, logout, and refresh compatibility endpoints.
 
+use axum::Extension;
+use synapse_services::client_access::ClientProofContext;
+
 use super::*;
+use crate::routes::client_access::{
+    bind_new_session_tokens, clear_user_token_bindings_best_effort, rebind_refreshed_tokens,
+    unbind_access_token_best_effort,
+};
 use crate::routes::extractors::AuthenticatedUser;
 use crate::routes::formatting::format_token_response;
+use crate::routes::AppState;
 use crate::utils::password_login::{authenticate_local_password, PasswordLoginContext, PasswordLoginRequest};
 
 /// See [`get_login_flows`].
@@ -15,35 +23,6 @@ pub(crate) async fn get_login_flows(State(ctx): State<AuthContext>) -> Json<Valu
     // `get_login_token` tells clients this server can mint tokens via
     // POST /_matrix/client/v1/login/get_token (MSC3882).
     flows.push(json!({"type": "m.login.token", "get_login_token": true}));
-
-    // SSO provider 口径的唯一真源：与 `GET /capabilities` 的 `m.sso.providers`
-    // 共用 `sso_provider_brands`。旧实现按编译特性无条件列 saml/cas、不看配置是否
-    // 真的能拉起服务，于是会出现「flows 里有 saml，但 /login/sso/redirect 返回
-    // 400/403」；现在两边同源，声明的 brand 都能落到真实路由上。
-    let brands = synapse_services::capability_governance::sso_provider_brands(&ctx.config);
-
-    let sso_providers: Vec<Value> =
-        brands.iter().map(|brand| json!({"id": *brand, "name": brand.to_uppercase(), "brand": *brand})).collect();
-
-    // CAS 在 Matrix 里是一条独立的登录类型（`m.login.cas`），同时也作为
-    // `m.login.sso` 的 provider 项出现；其余 brand 只挂在 `m.login.sso` 下。
-    if brands.contains(&"cas") {
-        flows.push(json!({"type": "m.login.cas"}));
-    }
-
-    // 如果有任何 SSO 提供商，添加 m.login.sso 类型
-    if !sso_providers.is_empty() {
-        flows.push(json!({
-            "type": "m.login.sso",
-            "identity_providers": sso_providers
-        }));
-    }
-
-    // 检查内置 OIDC Provider
-    #[cfg(feature = "builtin-oidc")]
-    if ctx.builtin_oidc_provider.is_some() {
-        flows.push(json!({"type": "m.login.oidc"}));
-    }
 
     Json(json!({ "flows": flows }))
 }
@@ -87,10 +66,13 @@ pub(crate) fn resolve_login_type(body: &Value) -> Result<String, ApiError> {
 /// See [`login`].
 pub(crate) async fn login(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
+    proof: Option<Extension<ClientProofContext>>,
     peer: crate::utils::ip::PeerAddr,
     headers: HeaderMap,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
+    let proof = proof.map(|Extension(context)| context);
     let login_type = resolve_login_type(&body)?;
 
     // ── m.login.token: QR sign-in token exchange ──
@@ -108,7 +90,7 @@ pub(crate) async fn login(
             .await?
             .ok_or_else(|| ApiError::forbidden("Invalid or expired login token".to_string()))?;
 
-        // The login token may not name a device (the CAS callback mints one with
+        // The login token may not name a device.
         // `device_id: None`), so the service generates a fresh id. It also
         // materialises the `devices` row required by the `access_tokens.device_id`
         // / `refresh_token_families.device_id` foreign keys and rejects an id
@@ -131,6 +113,14 @@ pub(crate) async fn login(
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to generate refresh token", e))?;
 
+        bind_new_session_tokens(
+            &state,
+            proof.as_ref(),
+            &headers,
+            &user_id,
+            &[(&access_token, "access"), (&refresh_token, "refresh")],
+        )
+        .await?;
         return Ok(Json(format_token_response(
             &access_token,
             &refresh_token,
@@ -201,7 +191,7 @@ pub(crate) async fn login(
     }
 
     // ── m.login.password (default) ──
-    // 审计 #9：password_config.enabled = false 时拒绝本地密码登录（SSO/MAS 不受影响）。
+    // 审计 #9：password_config.enabled = false 时拒绝本地密码登录。
     if !ctx.config.password_config.enabled {
         return Err(ApiError::forbidden("Password login is disabled on this server".to_string()));
     }
@@ -269,7 +259,7 @@ pub(crate) async fn login(
         &rate_limit.ip_header_priority,
         &rate_limit.trusted_proxies,
     );
-    // 锁定 → 密码 → 管理员 MFA → 会话，顺序与 CAS 表单共用同一实现
+    // 锁定 → 密码 → 管理员 MFA → 会话
     // （审计 WEB-02 / WEB-03：MFA 曾排在密码之前，失败也不计数）。
     let login_ctx = PasswordLoginContext {
         cache: ctx.cache.as_ref(),
@@ -282,6 +272,15 @@ pub(crate) async fn login(
     let login_req = PasswordLoginRequest { username, password, device_id, initial_display_name, mfa_code };
 
     let (user, access_token, refresh_token, device_id) = authenticate_local_password(&login_ctx, &login_req).await?;
+
+    bind_new_session_tokens(
+        &state,
+        proof.as_ref(),
+        &headers,
+        &user.user_id(),
+        &[(&access_token, "access"), (&refresh_token, "refresh")],
+    )
+    .await?;
 
     Ok(Json(format_token_response(
         &access_token,
@@ -339,9 +338,11 @@ pub(crate) async fn get_login_token(
 /// See [`logout`].
 pub(crate) async fn logout(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
     auth_user: AuthenticatedUser,
 ) -> Result<Json<Value>, ApiError> {
     ctx.token_auth.logout(&auth_user.access_token, auth_user.device_id.as_deref()).await?;
+    unbind_access_token_best_effort(&state, &auth_user.access_token).await;
 
     // B-4：登出即清该设备的密钥材料。否则 device_keys / OTK 留在库里，
     // 仍可被 /keys/query、/keys/claim 查到 —— 登录态结束了，可建立 Olm 会话的设备还在。
@@ -363,9 +364,11 @@ pub(crate) async fn logout(
 /// See [`logout_all`].
 pub(crate) async fn logout_all(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
     auth_user: AuthenticatedUser,
 ) -> Result<Json<Value>, ApiError> {
     ctx.token_auth.logout_all(&auth_user.user_id).await?;
+    clear_user_token_bindings_best_effort(&state, &auth_user.user_id).await;
 
     // B-4：登出全部设备时清空该用户的全部密钥材料（逐设备清理，语义与单设备登出一致）。
     if let Err(err) = ctx.device_keys_service.purge_all_device_keys(&auth_user.user_id).await {
@@ -388,12 +391,36 @@ pub struct RefreshTokenBody {
 /// See [`refresh_token`].
 pub(crate) async fn refresh_token(
     State(ctx): State<AuthContext>,
+    State(state): State<AppState>,
+    proof: Option<Extension<ClientProofContext>>,
+    headers: HeaderMap,
     MatrixJson(body): MatrixJson<RefreshTokenBody>,
 ) -> Result<Json<Value>, ApiError> {
     let refresh_token =
         body.refresh_token.as_deref().ok_or_else(|| ApiError::bad_request("Refresh token required".to_string()))?;
+    let proof = proof.map(|Extension(context)| context);
+
+    // app_only 下中间件已验证 Proof 的 token_hash 绑定；这里再确认请求体里的
+    // refresh_token 正是该哈希对应的 Token，防止用旧绑定 Proof 调换他人 Token。
+    if let Some(context) = proof.as_ref() {
+        if synapse_services::client_access::sha256_hex(refresh_token) != context.token_hash {
+            return Err(crate::middleware::client_access::client_access_api_error(
+                synapse_services::client_access::ClientAccessError::Proof(
+                    synapse_services::client_access::ClientProofError::BindingMismatch,
+                ),
+            ));
+        }
+    }
 
     let (new_access, new_refresh, device_id) = ctx.token_auth.refresh_token(refresh_token).await?;
+    rebind_refreshed_tokens(
+        &state,
+        proof.as_ref(),
+        &headers,
+        refresh_token,
+        &[(&new_access, "access"), (&new_refresh, "refresh")],
+    )
+    .await?;
 
     Ok(Json(json!({
         "access_token": new_access,

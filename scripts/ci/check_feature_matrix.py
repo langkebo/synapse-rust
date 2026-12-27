@@ -73,7 +73,6 @@ NON_CAPABILITY = {"default", "test-utils", "performance-tests", "all-extensions"
 # `all-extensions` 不必包含的特性：元特性（其成员已被 all-extensions 覆盖）。
 ALL_EXTENSIONS_EXEMPT = {
     "core-private-chat": "元特性：成员 friends / burn-after-read 已在 all-extensions 内",
-    "cas-sso": "P4-2：experimental 且无配置面，已从 all-extensions 移除（生产不启用）",
 }
 
 # 能力台账（S4）：每个 `[features]` 键都必须在这里登记，且只登记一次。
@@ -89,8 +88,6 @@ FEATURE_STATUS = {
     "core-private-chat": ("meta", "friends + burn-after-read + synapse-web 私有聊天门"),
     "friends": ("supported", "好友关系与好友房间"),
     "voice-extended": ("supported", "MSC3245 voice 扩展（服务端仅配置/消息转换占位）"),
-    "saml-sso": ("experimental", "SAML 登录：实现存在，未承诺互通性"),
-    "cas-sso": ("experimental", "CAS 登录：实现存在，未承诺互通性"),
     "beacons": ("supported", "MSC3488 beacon 位置共享"),
     "voip-tracking": ("supported", "VoIP 通话事件跟踪"),
     "widgets": ("supported", "MSC4261 widget 端点（默认开启）"),
@@ -98,7 +95,6 @@ FEATURE_STATUS = {
     "burn-after-read": ("supported", "阅后即焚事件"),
     "privacy-ext": ("supported", "隐私扩展"),
     "external-services": ("supported", "admin external_service 端点（默认开启）"),
-    "builtin-oidc": ("supported", "内建 OIDC Provider"),
     "all-extensions": ("meta", "全部扩展特性的聚合名"),
     "test-utils": ("internal", "测试基建（EnvGuard / env_lock）"),
     "performance-tests": ("internal", "性能用例开关"),

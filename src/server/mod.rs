@@ -428,16 +428,6 @@ impl SynapseServer {
         .max(0);
         ::tracing::info!(user_count_estimate, "warmup: users 表行数估算 (pg_class.reltuples)");
 
-        #[cfg(feature = "saml-sso")]
-        {
-            if let Err(e) = self.app_state.services.sso.saml_service.hydrate_runtime_overrides().await {
-                ::tracing::warn!(
-                    "Failed to hydrate SAML runtime config overrides: {}. Continuing with base config.",
-                    e
-                );
-            }
-        }
-
         ::tracing::info!("Warmup completed successfully.");
         Ok(())
     }

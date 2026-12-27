@@ -334,3 +334,14 @@ client 桶注册条目 329 → 333、唯一路径 242 → 246，模块数与逻�
 **不是规范端点**，是为 Synapse 兼容面保留的 v1，依据列里已逐字标注，不与"规范指定"混记）。
 受此影响 `v1_surface_baseline` 由 `V1_ROUTES_MAX=39 / V1_PATHS_MAX=27` 据实放宽到
 `43 / 31`（**这是"v1 保留面"上限，不是退役队列计数**；可退队列仍为 0）。
+
+## 2026-12-27 移除 MSC2965 `auth_metadata`
+
+- 背景：后端按安全优化方案删除 OIDC/SAML/CAS/SSO 外部认证与发现。
+- 删除端点：`GET /_matrix/client/v1/auth_metadata` 与 unstable 变体
+  `GET /_matrix/client/unstable/org.matrix.msc2965/auth_metadata`（以及 `auth_issuer`）。
+- 依据：客户端统一走本地密码 / Token 登录，不再需要 OIDC/MAS 认证元数据发现；
+  `auth_metadata` 属 A 族规范指定 v1，但端点整体移除后不存在可迁移的替代路径。
+- 基线：`v1_no_twin_baseline.txt` 删除对应行并在文件头写明理由；
+  `v1_surface_baseline` 收紧为 `V1_ROUTES_MAX=45 / V1_PATHS_MAX=33`；
+  `route_auth_public.txt` 同步删除两条公开登记。

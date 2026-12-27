@@ -1,5 +1,7 @@
 /// The `auth` module.
 pub mod auth;
+/// 客户端接入控制（TJG-Client-Proof v1）。
+pub mod client_access;
 /// The `cors` module.
 pub mod cors;
 /// The `csrf` module.
@@ -20,6 +22,7 @@ pub mod worker_surface;
 pub mod write_forwarding;
 
 pub use auth::*;
+pub use client_access::client_access_middleware;
 pub use cors::*;
 pub use csrf::*;
 pub use federation_auth::*;

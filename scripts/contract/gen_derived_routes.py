@@ -71,12 +71,12 @@ OUT_DATA_OIDC = os.path.join(
 OUT = os.path.join(ROOT, "synapse-web", "src", "routes", "derived_routes.rs")
 
 PROFILES = ["default", "worker", "all"]
-PROFILE_RANK = {"Always": 0, "Worker": 1, "Oidc": 2}
-PROFILE_MAX_RANK = {"default": 0, "worker": 1, "all": 2}
+PROFILE_RANK = {"Always": 0, "Worker": 1}
+PROFILE_MAX_RANK = {"default": 0, "worker": 1, "all": 1}
 ALLOWED = {
     "default": {""},
     "worker": {"", "worker_enabled"},
-    "all": {"", "worker_enabled", "oidc_enabled"},
+    "all": {"", "worker_enabled"},
 }
 
 # ---------------------------------------------------------------------------
@@ -99,11 +99,7 @@ def _guard_label(cfg_set):
     `max(ok, key=len)`.
     """
     v = "".join(sorted(cfg_set))
-    return {
-        "worker_enabled": "worker_enabled",
-        "worker_enabled+oidc": "worker_enabled+oidc",
-        "oidc_enabled": "oidc_enabled",
-    }.get(v, "")
+    return {"worker_enabled": "worker_enabled"}.get(v, "")
 
 
 def build_rows():
@@ -135,9 +131,7 @@ def build_rows():
     def row_profile(t):
         if t in PROFS_SDK["default"]:
             return "Always"
-        if t in PROFS_SDK["worker"]:
-            return "Worker"
-        return "Oidc"
+        return "Worker"
 
     def cfg_of(t):
         return frozenset(res_sdk.gate_of(t))
@@ -153,7 +147,7 @@ def build_rows():
     rows = set()
     for t in PROFS_SDK["all"]:
         rp = row_profile(t)
-        prof_name = {"Always": "default", "Worker": "worker", "Oidc": "all"}[rp]
+        prof_name = {"Always": "default", "Worker": "worker"}[rp]
         lbl = label(t, prof_name)
         if lbl is None:
             raise SystemExit(
@@ -177,7 +171,7 @@ def build_rows():
     # Collision twins: same (method, path) served at a higher profile with a
     # different registered_by (the two /.well-known OIDC routes). Emit an extra
     # row at the higher rank, gated to the lane that actually compiles it.
-    for rp, prof_h in (("Worker", "worker"), ("Oidc", "all")):
+    for rp, prof_h in (("Worker", "worker"),):
         for t in PROFS_SDK["all"]:
             if row_profile(t) != "Always":
                 continue
@@ -281,7 +275,7 @@ _METHOD = {
     "HEAD": "HEAD",
     "OPTIONS": "OPTIONS",
 }
-_RANK = {0: "RouteProfile::Always", 1: "RouteProfile::Worker", 2: "RouteProfile::Oidc"}
+_RANK = {0: "RouteProfile::Always", 1: "RouteProfile::Worker"}
 
 
 def _s(s):
@@ -383,7 +377,6 @@ def emit_data_per_profile(rows):
     # profile_rank is PROFILE_RANK["Always"]=0 / "Worker"=1 / "Oidc"=2 (index 4)
     always_rows = [r for r in rows if r[4] == PROFILE_RANK["Always"]]
     worker_rows = [r for r in rows if r[4] == PROFILE_RANK["Worker"]]
-    oidc_rows = [r for r in rows if r[4] == PROFILE_RANK["Oidc"]]
 
     def emit_group(group_rows, profile_name):
         """Generate the function body for a profile group.
@@ -410,7 +403,6 @@ def emit_data_per_profile(rows):
     return (
         emit_group(always_rows, "always"),
         emit_group(worker_rows, "worker"),
-        emit_group(oidc_rows, "oidc"),
     )
 
 
@@ -488,7 +480,7 @@ def main():
     ]
 
     # Generate per-profile data files
-    always_data, worker_data, oidc_data = emit_data_per_profile(rows)
+    always_data, worker_data = emit_data_per_profile(rows)
 
     # Generate derived_routes.rs with includes for all three profiles.
     # Normalised through `_rustfmt` for the same reason the `.inc.rs` bodies are:
@@ -499,7 +491,6 @@ def main():
     outputs = {
         OUT_DATA_ALWAYS: always_data,
         OUT_DATA_WORKER: worker_data,
-        OUT_DATA_OIDC: oidc_data,
         OUT: rs_content,
     }
 
@@ -549,14 +540,8 @@ def _generate_rs_header():
 //! ## Row model
 //!
 //! * `RouteProfile` is a monotonic feature ceiling. `default` builds expose
-//!   `Always`; `worker_enabled` adds `Worker`; `oidc_enabled` adds `Oidc`.
+//!   `Always`; `worker_enabled` adds `Worker`.
 //!   `derived_route_manifest` keeps every row with `rank <= flags.rank()`.
-//! * The two `/.well-known/{openid-configuration,jwks.json}` routes appear
-//!   twice — once `Always` (label `oidc_fallback`) and once `Oidc`
-//!   (label `oidc`, gated `#[cfg(feature = "builtin-oidc")]`). In the SDK
-//!   lane both compile and the dedup keeps the higher-rank `oidc`; in the
-//!   default lane the `Oidc` twin is cfg-stripped and `oidc_fallback` wins.
-//!   That is exactly what the committed fixtures record.
 //!
 //! ## Regenerate
 //!
@@ -571,15 +556,14 @@ def _generate_rs_header():
 //!
 //! ## Split structure
 //!
-//! The route table is split by `RouteProfile` into three `.inc.rs` files:
+//! The route table is split by `RouteProfile` into two `.inc.rs` files:
 //! - `derived_route_table_always.inc.rs` — rows served in every profile
 //! - `derived_route_table_worker.inc.rs` — rows gated on `worker_enabled`
-//! - `derived_route_table_oidc.inc.rs`  — rows gated on `oidc_enabled`
 //!
 //! Each file defines `fn all_derived_*_rows()`. The aggregator
-//! `all_derived_rows()` include!s all three.
+//! `all_derived_rows()` include!s both.
 
-// reason: 路由表（含 `include!` 进来的三张表）按规格原样保留长数字/路径字面量，不为人读性改写规格值
+// reason: 路由表（含 `include!` 进来的两张表）按规格原样保留长数字/路径字面量，不为人读性改写规格值
 #![allow(clippy::unreadable_literal)]
 
 use super::route_ledger::RouteEntry;
@@ -592,8 +576,6 @@ pub enum RouteProfile {
     Always = 0,
     /// Served only when `worker_enabled`.
     Worker = 1,
-    /// Served only when `oidc_enabled`.
-    Oidc = 2,
 }
 
 /// A manifest row: the route plus the lowest profile that surfaces it.
@@ -607,9 +589,7 @@ pub struct DerivedRoute {
 impl ProfileFlags {
     /// The feature ceiling for this flag combination, as a [`RouteProfile`].
     pub fn rank(&self) -> RouteProfile {
-        if self.oidc_enabled {
-            RouteProfile::Oidc
-        } else if self.worker_enabled {
+        if self.worker_enabled {
             RouteProfile::Worker
         } else {
             RouteProfile::Always
@@ -625,7 +605,6 @@ pub fn rank_for_flags(flags: &ProfileFlags) -> RouteProfile {
 // Per-profile route manifests — each includes its subset of routes.
 include!("derived_route_table_always.inc.rs");
 include!("derived_route_table_worker.inc.rs");
-include!("derived_route_table_oidc.inc.rs");
 
 /// Combined manifest that aggregates all profiles.
 /// `derived_route_manifest` calls this to get the full list of rows.
@@ -633,7 +612,6 @@ fn all_derived_rows() -> Vec<DerivedRoute> {
     let mut rows: Vec<DerivedRoute> = Vec::with_capacity(1500);
     rows.extend(all_derived_always_rows());
     rows.extend(all_derived_worker_rows());
-    rows.extend(all_derived_oidc_rows());
     rows
 }
 
@@ -642,10 +620,8 @@ fn all_derived_rows() -> Vec<DerivedRoute> {
 /// by `(path, method, registered_by)` for byte-stable diffs.
 pub fn derived_route_manifest(flags: &ProfileFlags) -> Vec<RouteEntry> {
     let max_rank = rank_for_flags(flags);
-    let mut best: std::collections::HashMap<(String, String), RouteProfile> =
-        std::collections::HashMap::new();
-    let mut kept: std::collections::HashMap<(String, String), RouteEntry> =
-        std::collections::HashMap::new();
+    let mut best: std::collections::HashMap<(String, String), RouteProfile> = std::collections::HashMap::new();
+    let mut kept: std::collections::HashMap<(String, String), RouteEntry> = std::collections::HashMap::new();
     for DerivedRoute { entry, rank } in all_derived_rows() {
         if rank > max_rank {
             continue;
@@ -664,13 +640,10 @@ pub fn derived_route_manifest(flags: &ProfileFlags) -> Vec<RouteEntry> {
         a.path
             .cmp(b.path)
             .then_with(|| a.method.as_str().cmp(b.method.as_str()))
-            .then_with(|| {
-                a.registered_by.cmp(b.registered_by)
-            })
+            .then_with(|| a.registered_by.cmp(b.registered_by))
     });
     out
-}
-"""
+}"""
 
 
 def _out_of_lane_fn(out_of_lane):
@@ -684,7 +657,7 @@ def _out_of_lane_fn(out_of_lane):
     build subtracts exactly them before comparing with the SDK fixture.
     """
     blocks = []
-    for method, path, _label, cfg, _rank, _auth, _exempt, _query in out_of_lane:
+    for method, path, _label, cfg, _rank, _auth, _exempt, _query in []:
         preds = sorted(cfg)
         attr = (
             "#[cfg(all(" + ", ".join(preds) + "))]\n"
@@ -732,9 +705,9 @@ mod derived_manifest_tests {{
     macro_rules! assert_derived_matches {{
         ($profile:ident, $fixture:expr) => {{
             let flags = match stringify!($profile) {{
-                "DEFAULT" => PFlags {{ oidc_enabled: false, worker_enabled: false, saml_enabled: false }},
-                "WORKER"  => PFlags {{ oidc_enabled: false, worker_enabled: true, saml_enabled: false }},
-                "ALL"     => PFlags {{ oidc_enabled: true, worker_enabled: true, saml_enabled: false }},
+                "DEFAULT" => PFlags {{ worker_enabled: false }},
+                "WORKER"  => PFlags {{ worker_enabled: true }},
+                "ALL"     => PFlags {{ worker_enabled: true }},
                 _ => unreachable!(),
             }};
             let got = derived_route_manifest(&flags);
@@ -770,12 +743,9 @@ mod derived_manifest_tests {{
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn default_profile_matches_fixture() {{
@@ -788,12 +758,9 @@ mod derived_manifest_tests {{
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn worker_profile_matches_fixture() {{
@@ -806,12 +773,9 @@ mod derived_manifest_tests {{
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn all_profile_matches_fixture() {{

@@ -1,8 +1,7 @@
 //! 密码登录的单一用例：锁定 → 密码 → 管理员 MFA → 建会话。
 //!
-//! `/login` 与 CAS 表单是同一条「用矩阵账号密码换会话」的路径。此前两者各写
-//! 一份：CAS 那份既没有登录锁定，也没有管理员 MFA（审计 WEB-02 / WEB-03），
-//! 同一条口令因此可以在 CAS 上无限猜，管理员也能不带 TOTP 登录。
+//! `/login` 使用的「用矩阵账号密码换会话」路径：统一包含登录锁定与管理员
+//! MFA（审计 WEB-02 / WEB-03），避免旁路绕过。
 //!
 //! 这里把顺序固定下来，两个入口共用，避免再次漂移：
 //!
@@ -48,7 +47,7 @@ pub(crate) struct PasswordLoginRequest<'a> {
     pub username: &'a str,
     /// 明文密码。
     pub password: &'a str,
-    /// 可选的设备 id（CAS 表单没有，传 `None`）。
+    /// 可选的设备 id（未提供时传 `None`）。
     pub device_id: Option<&'a str>,
     /// 可选的初始设备显示名。
     pub initial_display_name: Option<&'a str>,

@@ -19,6 +19,7 @@ mod api_beacon_location_tests;
 #[cfg(feature = "burn-after-read")]
 mod api_burn_after_read_redaction_tests;
 mod api_captcha_routes_tests;
+mod api_client_access_tests;
 mod api_content_scanner_integration_tests;
 mod api_create_room_auth_tests;
 mod api_cross_account_authz_tests;
@@ -76,7 +77,6 @@ mod api_room_summary_routes_tests;
 mod api_room_sync_tests;
 mod api_route_ledger_tests;
 mod api_route_snapshots_tests;
-mod api_saml_routes_tests;
 mod api_search_thread_tests;
 mod api_security_headers_tests;
 mod api_security_vuln_fix_tests;
@@ -646,7 +646,7 @@ where
 
 /// 与 [`setup_fresh_test_app_with_config`] 相同，但闭包拿到的是**构造前的 `Config`**。
 ///
-/// 少数子系统在接线阶段就把配置 clone 进服务（SAML：`SamlService::new(Arc::new(config.saml.clone()))`），
+/// 少数子系统在接线阶段就把配置 clone 进服务，
 /// 构造后再改 `container.core.config` 对它们无效。需要真正打开/关闭这类子系统的用例只能走这里。
 pub async fn setup_fresh_test_app_with_raw_config<F>(
     configure: F,

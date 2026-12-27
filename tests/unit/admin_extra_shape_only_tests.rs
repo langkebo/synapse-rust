@@ -35,44 +35,6 @@ fn test_media_quota_stats_response() {
     assert!(stats.get("local_media_size").is_some());
 }
 
-// Test 3: CAS config response format
-#[test]
-fn test_cas_config_response() {
-    let config = json!({
-        "service_url": "https://cas.example.com",
-        "service_url": "https://cas.example.com",
-        "attributes": {
-            "name": "user"
-        }
-    });
-
-    assert!(config.get("service_url").is_some());
-}
-
-// Test 4: SAML config response format
-#[test]
-fn test_saml_config_response() {
-    let config = json!({
-        "saml20": true,
-        "attribute_mapping": {
-            "uid": "user"
-        }
-    });
-
-    assert!(config.get("saml20").is_some());
-}
-
-// Test 5: OIDC config response format
-#[test]
-fn test_oidc_config_response() {
-    let config = json!({
-        "enabled": true,
-        "providers": []
-    });
-
-    assert!(config.get("enabled").is_some());
-}
-
 // Test 6: Federation cache response format
 #[test]
 fn test_federation_cache_response() {

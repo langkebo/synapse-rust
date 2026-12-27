@@ -3,7 +3,7 @@
 # 这一批**分三类**，都不是缺陷（逐条出处见 docs/audit/A3_v1_deprecation_strategy.md
 # 的「2026-10-22 复核」与「2026-10-22 第三批」两节）：
 #   A. MSC/规范把稳定前缀定为 v1 —— MSC3266 summary / MSC3856 threads / MSC3916 media /
-#      MSC4108 rendezvous / MSC2965 auth_metadata / MSC2946 hierarchy / MSC3882 login token /
+#      MSC4108 rendezvous / MSC2946 hierarchy / MSC3882 login token /
 #      spec v1.6 timestamp_to_event / Matrix v1.11 media config / MSC4143 rtc/transports
 #      (upstream v1.165 #20425 stabilised it under client/v1)；
 #   B. MSC4512 的 AS 协议路径 —— proxy/*（7 方法）、appservice/fed_proxy。
@@ -17,12 +17,15 @@
 #
 # 因此**不要**给这里任何一条补 v3 孪生：那是凭空扩大非标准 API 面，门禁会直接拦。
 #
+# 2026-12-27 移除：GET /_matrix/client/v1/auth_metadata（MSC2965）。
+#   理由：后端按安全优化方案删除 OIDC/SAML/CAS/SSO 与外部认证发现，不再需要 auth_metadata；
+#   客户端统一走本地密码/Token 登录，没有替代端点可迁。unstable 变体同步删除。
+#
 # 每消失一行都必须是刻意决定：先把替代路径（v3 双注册 / vendor 前缀）做实，
 # 再在本文件里删掉该行并写清迁移依据。门禁两个方向都查：
 #   * 真实路由里已不存在的条目 → 红（防止只删代码、忘删基线）；
 #   * 真实路由里新出现、基线未登记的无孪生 v1 端点 → 红（防止退役面反弹）。
 POST /_matrix/client/v1/appservice/fed_proxy
-GET /_matrix/client/v1/auth_metadata
 GET /_matrix/client/v1/config/client
 POST /_matrix/client/v1/login/get_token
 POST /_matrix/client/v1/login/qr_token

@@ -2,8 +2,6 @@ mod account;
 /// The `credential_auth` module.
 pub mod credential_auth;
 mod login;
-/// The `mas_validator` module.
-pub mod mas_validator;
 /// The `password_policy` module.
 pub mod password_policy;
 mod power_levels;
@@ -30,7 +28,6 @@ use synapse_common::{ApiError, ApiResult};
 use synapse_storage::*;
 
 pub use credential_auth::CredentialAuth;
-pub use mas_validator::{MasTokenClaims, MasTokenValidator, OidcMasTokenValidator};
 pub use room_auth::RoomAuth;
 pub use token_auth::TokenAuth;
 
@@ -89,11 +86,6 @@ pub struct AuthService {
     pub argon2_p_cost: u32,
     /// The `allow_legacy_hashes` field.
     pub allow_legacy_hashes: bool,
-    /// MSC3861: Optional MAS token validator. When set (MAS deployed),
-    /// `validate_token` first tries the MAS path for RS256/ES256/EdDSA
-    /// JWTs before falling back to the local HS256 path. `None` preserves
-    /// the legacy behavior (local tokens only).
-    pub mas_validator: Option<Arc<dyn MasTokenValidator>>,
     /// C1: Tamper-evident audit storage. When set, security events
     /// (login success/failure, password change, token revocation) are
     /// persisted to the `audit_events` table in addition to tracing logs.
@@ -184,20 +176,10 @@ impl AuthService {
             argon2_t_cost: security.argon2_t_cost,
             argon2_p_cost: security.argon2_p_cost,
             allow_legacy_hashes: security.allow_legacy_hashes,
-            mas_validator: None,
             audit_storage: None,
             device_key_purger: Arc::new(std::sync::OnceLock::new()),
             account_validity_service: Arc::new(std::sync::OnceLock::new()),
         }
-    }
-
-    /// MSC3861: Attach a MAS token validator. When set, `validate_token`
-    /// will first attempt MAS (RS256/ES256/EdDSA JWT) validation before
-    /// falling back to the local HS256 path. Call this when the server
-    /// is configured to use an external MAS / OIDC provider for auth.
-    pub fn with_mas_validator(mut self, validator: Arc<dyn MasTokenValidator>) -> Self {
-        self.mas_validator = Some(validator);
-        self
     }
 
     /// C1: Attach tamper-evident audit storage. When set, auth security events

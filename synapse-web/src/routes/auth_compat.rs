@@ -6,20 +6,23 @@
 //! - [`tokens`]: email `requestToken` / `submitToken`
 //! - [`fallback_pages`]: the spec HTML fallback pages
 
+use crate::routes::client_access::bind_new_session_tokens;
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixJson;
 use crate::routes::extractors::{MatrixQuery, OptionalAuthenticatedUser};
+use crate::routes::AppState;
 use crate::utils::ip::{effective_client_ip, PeerAddr};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
 use synapse_services::captcha_service::VerifyCaptchaRequest;
+use synapse_services::client_access::ClientProofContext;
 
 mod fallback_pages;
 mod login;
@@ -40,11 +43,14 @@ pub(crate) struct RegisterQuery {
 /// See [`register`].
 pub(crate) async fn register(
     State(ctx): State<RegisterContext>,
+    State(state): State<AppState>,
+    client_proof: Option<Extension<ClientProofContext>>,
     peer: PeerAddr,
     headers: HeaderMap,
     MatrixQuery(query): MatrixQuery<RegisterQuery>,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Response, ApiError> {
+    let client_proof = client_proof.map(|Extension(context)| context);
     let is_guest = query.kind.as_deref() == Some("guest") || body.get("kind").and_then(|v| v.as_str()) == Some("guest");
 
     if is_guest {
@@ -58,6 +64,9 @@ pub(crate) async fn register(
         let guest_display_name = body.get("initial_device_display_name").and_then(|v| v.as_str());
         let (user, device_id, access_token) =
             ctx.credential_auth.register_guest_account(guest_device_id, guest_display_name).await?;
+
+        bind_new_session_tokens(&state, client_proof.as_ref(), &headers, &user.user_id, &[(&access_token, "access")])
+            .await?;
 
         return Ok(Json(json!({
             "access_token": access_token,
@@ -159,7 +168,12 @@ pub(crate) async fn register(
         &rate_limit.ip_header_priority,
         &rate_limit.trusted_proxies,
     );
-    let user_agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok());
+    let user_agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| {
+        let Ok(text) = value.to_str() else {
+            return None;
+        };
+        Some(text)
+    });
 
     let response =
         ctx.registration_service.register_user(&username, password, displayname, initial_device_display_name).await?;
@@ -180,6 +194,19 @@ pub(crate) async fn register(
         if let Err(err) = ctx.captcha_service.invalidate_captcha(&captcha_id).await {
             tracing::error!(captcha_id = %captcha_id, "注册成功但作废 captcha 失败: {err}");
         }
+    }
+
+    if let Some(context) = client_proof.as_ref() {
+        let access_token = response.get("access_token").and_then(Value::as_str).unwrap_or_default();
+        let refresh_token = response.get("refresh_token").and_then(Value::as_str).unwrap_or_default();
+        let mut tokens: Vec<(&str, &str)> = Vec::with_capacity(2);
+        if !access_token.is_empty() {
+            tokens.push((access_token, "access"));
+        }
+        if !refresh_token.is_empty() {
+            tokens.push((refresh_token, "refresh"));
+        }
+        bind_new_session_tokens(&state, Some(context), &headers, &user_id, &tokens).await?;
     }
 
     Ok(Json(response).into_response())

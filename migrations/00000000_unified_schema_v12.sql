@@ -6722,3 +6722,34 @@ BEGIN
     ALTER TABLE spaces ALTER COLUMN room_id SET NOT NULL;
 END;
 $$;
+
+-- ============================================================================
+-- client_access: 官方客户端设备安装与 Token 绑定（TJG-Client-Proof v1）
+-- 不修改现有 access_tokens / refresh_tokens 表。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS client_installations (
+    install_id      TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    platform        TEXT NOT NULL,
+    app_version     TEXT NOT NULL,
+    key_id          TEXT NOT NULL UNIQUE,
+    public_key_jwk  TEXT NOT NULL,
+    algorithm       TEXT NOT NULL DEFAULT 'ES256',
+    status          TEXT NOT NULL DEFAULT 'active',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at    TIMESTAMPTZ NULL,
+    revoked_at      TIMESTAMPTZ NULL,
+    revoke_reason   TEXT NULL
+);
+
+CREATE TABLE IF NOT EXISTS token_client_bindings (
+    token_hash  TEXT PRIMARY KEY,
+    install_id  TEXT NOT NULL,
+    key_id      TEXT NOT NULL,
+    token_kind  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_installations_user_id ON client_installations(user_id);
+CREATE INDEX IF NOT EXISTS idx_client_installations_status ON client_installations(status);
+CREATE INDEX IF NOT EXISTS idx_token_client_bindings_install_id ON token_client_bindings(install_id);

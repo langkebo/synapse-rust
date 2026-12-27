@@ -50,7 +50,7 @@ password_config:
   的明确报错（不静默忽略）。
 - 本仓 `policy.enabled` 默认 `true`，用于保持既有硬编码密码强度校验的行为；上游
   未配置 policy 时不强制。迁移时按需显式写出。
-- 其它登录方式（`m.login.token`、appservice、OIDC/SAML 等）不受
+- 其它登录方式（`m.login.token`、appservice 等）不受
   `password_config.enabled` 影响。
 
 ## 三、服务器 / 密钥键映射（审计 #11、#13）
@@ -105,7 +105,7 @@ password_config:
 | `user_directory:` | `search.*` |
 | `caches:` | `redis:` |
 | `spam_checker:` | `content_scanner:` / `third_party_rules:` |
-| `password_providers:` | `password_config:` / `oidc:` / `saml:` / `builtin_oidc:` |
+| `password_providers:` | `password_config:`（OIDC/SAML/CAS/SSO 已移除） |
 | `server_notices:` / `account_validity:` / `consent:` / `deactivate_account:` | 未建模 |
 | `stats:` | `prometheus:` |
 | `experimental_features:` | `experimental:` |
@@ -188,8 +188,7 @@ effective-value WARN。遗留别名支持的段见 `synapse-common/src/config/lo
 | `log_config` | `logging:` |
 | `metrics` | `prometheus:` |
 | `opentracing` | `telemetry:`（OTLP；不支持 Jaeger/Zipkin exporter） |
-| `oidc_providers` | `oidc:`（单外部 provider）或 `builtin_oidc:` |
-| `saml2_config` | `saml:` |
+| `oidc_providers` / `saml2_config` | **已移除**：`oidc:`、`builtin_oidc:`、`saml:`、`cas:`、`mas:` 均不再支持，出现即明确报错（不静默忽略） |
 | `turn_uri` / `turn_uris` / `turn_shared_secret` / `turn_user_lifetime` / `turn_allow_guests` | `voip.turn_uris` / `voip.turn_shared_secret` / `voip.turn_user_lifetime` / `voip.turn_allow_guests` |
 | `rc_*`（限流规则） | `rate_limit:` 段 + `docker/config/rate_limit.yaml`（`per_second` → `per_second`，`burst_count` → `burst_size`） |
 
@@ -222,7 +221,6 @@ effective-value WARN。遗留别名支持的段见 `synapse-common/src/config/lo
   （避免向客户端宣告一个签不出 token 的能力）；缺凭据的 transport 也会逐条 WARN。
 - **与上游同名但语义不同**：`server:`（本仓集中承载上游根级服务器键）、
   `experimental:`（替代上游 `experimental_features:`）、`smtp:`（替代上游 `email:`）、
-  `prometheus:`（替代上游 `metrics:`）、`telemetry:`（替代上游 `opentracing:`）、
-  `oidc:` / `builtin_oidc:` / `saml:`（替代上游 `oidc_providers` / `saml2_config`）。
+  `prometheus:`（替代上游 `metrics:`）、`telemetry:`（替代上游 `opentracing:`）。
 - 这些自定义段在部署用 `docker/config/homeserver.yaml` 中均有注释说明；上游配置
   迁移时按第五节映射改写即可。

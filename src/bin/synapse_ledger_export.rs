@@ -84,11 +84,9 @@ Usage:
     synapse_ledger_export [--profile=NAME] [--output=PATH] [--commit=SHA] [--timestamp=ISO]
 
 Profiles:
-    default   conditional surfaces off (oidc_enabled/worker_enabled/saml_enabled all false)
-    oidc      oidc_enabled = true
+    default   conditional surfaces off (worker_enabled = false)
     worker    worker_enabled = true
-    saml      saml_enabled + oidc_enabled = true
-    all       every flag true
+    all       every supported conditional surface enabled
 
 Note:
     Feature-gated routes only appear if this binary is compiled with the matching
@@ -112,14 +110,7 @@ fn missing_feature_warnings(profile: &str) -> Vec<&'static str> {
     #[allow(unused_mut)]
     let mut warnings = Vec::new();
 
-    if matches!(profile, "all" | "saml") {
-        #[cfg(not(feature = "saml-sso"))]
-        warnings.push("requested profile enables SAML flags, but this binary was built without `saml-sso`");
-    }
-
     if profile == "all" {
-        #[cfg(not(feature = "cas-sso"))]
-        warnings.push("requested profile implies CAS coverage, but this binary was built without `cas-sso`");
         #[cfg(not(feature = "external-services"))]
         warnings.push("requested profile implies external-service coverage, but this binary was built without `external-services`");
         #[cfg(not(feature = "voice-extended"))]
@@ -138,7 +129,7 @@ fn run(args: CliArgs) -> Result<(), String> {
     }
 
     let flags = profile_for_name(&args.profile)
-        .ok_or_else(|| format!("unknown profile '{}' (expected default / oidc / worker / saml / all)", args.profile))?;
+        .ok_or_else(|| format!("unknown profile '{}' (expected default / worker / all)", args.profile))?;
 
     for warning in missing_feature_warnings(&args.profile) {
         eprintln!("warning: {warning}");

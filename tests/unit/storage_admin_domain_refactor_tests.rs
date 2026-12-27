@@ -94,7 +94,7 @@ fn test_access_token_storage_path_identity() {
 
 // =============================================================================
 // P7.1: New domain groupings (media, push, event, account, sync,
-//       space, infra, application, oidc)
+//       space, infra, application)
 // =============================================================================
 
 // --- media domain grouping (media, media_quota) ---
@@ -209,18 +209,6 @@ fn test_background_update_storage_path_identity() {
 fn test_application_service_storage_path_identity() {
     let legacy_ref: Option<&synapse_storage::ApplicationServiceStorage> = None;
     let grouped_ref: Option<&synapse_storage::application::ApplicationServiceStorage> = None;
-    if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
-        assert_same_type(a, b);
-    }
-}
-
-// --- oidc domain grouping (oauth_client_storage, oidc_session_storage,
-//     oidc_user_mapping) ---
-
-#[test]
-fn test_oidc_user_mapping_storage_path_identity() {
-    let legacy_ref: Option<&synapse_storage::OidcUserMappingStorage> = None;
-    let grouped_ref: Option<&synapse_storage::oidc::OidcUserMappingStorage> = None;
     if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
         assert_same_type(a, b);
     }

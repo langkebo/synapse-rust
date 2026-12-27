@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(feature = "burn-after-read")]
 use crate::burn_after_read::BurnAfterReadStoreApi;
-use crate::oidc_user_mapping::OidcUserMappingStoreApi;
 use crate::room_summary::RoomSummaryStoreApi;
 use crate::sliding_sync::SlidingSyncStoreApi;
 use crate::user::UserStore;

@@ -1,22 +1,16 @@
-use axum::extract::FromRef;
 use axum::Router;
 
 #[cfg(feature = "burn-after-read")]
 use crate::routes::burn_after_read;
-#[cfg(feature = "cas-sso")]
-use crate::routes::cas;
-use crate::routes::context::SsoContext;
 #[cfg(feature = "external-services")]
 use crate::routes::external_service;
 #[cfg(feature = "friends")]
 use crate::routes::friend_room;
-#[cfg(feature = "saml-sso")]
-use crate::routes::saml;
 #[cfg(feature = "voice-extended")]
 use crate::routes::voice;
 #[cfg(feature = "widgets")]
 use crate::routes::widget;
-use crate::routes::{federation, oidc, room, state::AppState, worker};
+use crate::routes::{federation, room, state::AppState, worker};
 
 /// Pure-data profile flags that select the conditional route surfaces exposed
 /// by `derived_routes::derived_route_manifest`. Used by the offline
@@ -29,12 +23,8 @@ use crate::routes::{federation, oidc, room, state::AppState, worker};
 /// never drift apart.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProfileFlags {
-    /// The `oidc_enabled` field.
-    pub oidc_enabled: bool,
     /// The `worker_enabled` field.
     pub worker_enabled: bool,
-    /// The `saml_enabled` field.
-    pub saml_enabled: bool,
 }
 
 impl ProfileFlags {
@@ -42,21 +32,13 @@ impl ProfileFlags {
     /// conditional route surfaces in `derived_routes`. Every flag here must be
     /// readable without a database round-trip.
     pub fn from_state(state: &AppState) -> Self {
-        #[cfg(feature = "saml-sso")]
-        let saml_enabled = state.services.sso.saml_service.is_enabled();
-        #[cfg(not(feature = "saml-sso"))]
-        let saml_enabled = false;
-        Self {
-            oidc_enabled: oidc::oidc_enabled(&SsoContext::from_ref(state)),
-            worker_enabled: state.services.core.config.worker.enabled,
-            saml_enabled,
-        }
+        Self { worker_enabled: state.services.core.config.worker.enabled }
     }
 
     /// Convenience: every conditional route surface off. Equivalent to a
     /// freshly-default `ProfileFlags` and used as the canonical "minimal"
     /// profile for offline tooling.
-    pub const DEFAULT: Self = Self { oidc_enabled: false, worker_enabled: false, saml_enabled: false };
+    pub const DEFAULT: Self = Self { worker_enabled: false };
 
     /// Convenience: every conditional route surface on, i.e. the widest
     /// [`RouteProfile`] ceiling. Offline consumers that need the full
@@ -64,7 +46,7 @@ impl ProfileFlags {
     /// this so no row is filtered out by the runtime ceiling.
     ///
     /// [`RouteProfile`]: super::derived_routes::RouteProfile
-    pub const ALL: Self = Self { oidc_enabled: true, worker_enabled: true, saml_enabled: true };
+    pub const ALL: Self = Self { worker_enabled: true };
 }
 
 /// State-aware route modules that participate in live Axum assembly.
@@ -85,16 +67,8 @@ pub trait RouteModule: Send + Sync {
 pub struct RoomModule;
 /// The `FederationModule` struct.
 pub struct FederationModule;
-/// The `OidcModule` struct.
-pub struct OidcModule;
 /// The `WorkerBodyModule` struct.
 pub struct WorkerBodyModule;
-/// The `SamlModule` struct.
-#[cfg(feature = "saml-sso")]
-pub struct SamlModule;
-/// The `CasModule` struct.
-#[cfg(feature = "cas-sso")]
-pub struct CasModule;
 /// The `BurnAfterReadModule` struct.
 #[cfg(feature = "burn-after-read")]
 pub struct BurnAfterReadModule;
@@ -115,16 +89,8 @@ pub struct ExternalServiceModule;
 pub static ROOM_MODULE: RoomModule = RoomModule;
 /// Static `FEDERATION_MODULE`.
 pub static FEDERATION_MODULE: FederationModule = FederationModule;
-/// Static `OIDC_MODULE`.
-pub static OIDC_MODULE: OidcModule = OidcModule;
 /// Static `WORKER_BODY_MODULE`.
 pub static WORKER_BODY_MODULE: WorkerBodyModule = WorkerBodyModule;
-/// Static `SAML_MODULE`.
-#[cfg(feature = "saml-sso")]
-pub static SAML_MODULE: SamlModule = SamlModule;
-/// Static `CAS_MODULE`.
-#[cfg(feature = "cas-sso")]
-pub static CAS_MODULE: CasModule = CasModule;
 /// Static `BURN_AFTER_READ_MODULE`.
 #[cfg(feature = "burn-after-read")]
 pub static BURN_AFTER_READ_MODULE: BurnAfterReadModule = BurnAfterReadModule;
@@ -150,12 +116,7 @@ pub static EXTERNAL_SERVICE_MODULE: ExternalServiceModule = ExternalServiceModul
 /// compat-manifest path in `assembly.rs`) is treated as a regression.
 pub fn route_modules() -> Vec<&'static dyn RouteModule> {
     let mut modules: Vec<&'static dyn RouteModule> = vec![&ROOM_MODULE, &FEDERATION_MODULE];
-    #[cfg(feature = "saml-sso")]
-    modules.push(&SAML_MODULE);
-    modules.push(&OIDC_MODULE);
     modules.push(&WORKER_BODY_MODULE);
-    #[cfg(feature = "cas-sso")]
-    modules.push(&CAS_MODULE);
     #[cfg(feature = "burn-after-read")]
     modules.push(&BURN_AFTER_READ_MODULE);
     #[cfg(feature = "widgets")]
@@ -181,17 +142,6 @@ impl RouteModule for FederationModule {
     }
 }
 
-impl RouteModule for OidcModule {
-    fn merge_into(&self, router: Router<AppState>, state: AppState) -> Router<AppState> {
-        let sso_ctx = SsoContext::from_ref(&state);
-        if oidc::oidc_enabled(&sso_ctx) {
-            router.merge(oidc::create_oidc_router(state))
-        } else {
-            router.merge(oidc::create_oidc_fallback_router())
-        }
-    }
-}
-
 impl RouteModule for WorkerBodyModule {
     fn merge_into(&self, router: Router<AppState>, state: AppState) -> Router<AppState> {
         // The worker-side (body) surface is only meaningful when HTTP
@@ -212,20 +162,6 @@ impl RouteModule for WorkerBodyModule {
         } else {
             router
         }
-    }
-}
-
-#[cfg(feature = "saml-sso")]
-impl RouteModule for SamlModule {
-    fn merge_into(&self, router: Router<AppState>, state: AppState) -> Router<AppState> {
-        router.merge(saml::create_saml_router(state))
-    }
-}
-
-#[cfg(feature = "cas-sso")]
-impl RouteModule for CasModule {
-    fn merge_into(&self, router: Router<AppState>, state: AppState) -> Router<AppState> {
-        router.merge(cas::cas_routes(state))
     }
 }
 
@@ -271,11 +207,10 @@ mod tests {
     use crate::routes::route_ledger::RouteEntry;
     use axum::http::Method;
 
-    /// Widest possible feature ceiling: `oidc_enabled` selects
-    /// [`RouteProfile::Oidc`], the highest rank, so every `#[cfg]`-visible row
-    /// in the derived table is surfaced.
+    /// Widest possible feature ceiling: every `#[cfg]`-visible row in the
+    /// derived table is surfaced.
     fn all_routes() -> Vec<RouteEntry> {
-        derived_route_manifest(&ProfileFlags { oidc_enabled: true, worker_enabled: true, saml_enabled: true })
+        derived_route_manifest(&ProfileFlags::ALL)
     }
 
     fn contains(entries: &[RouteEntry], method: &Method, path: &str) -> bool {
@@ -294,30 +229,6 @@ mod tests {
         let entries = all_routes();
         assert!(contains(&entries, &Method::GET, "/_matrix/vendor/v1/friends"));
         assert!(contains(&entries, &Method::DELETE, "/_matrix/vendor/v1/friends/{user_id}"));
-    }
-
-    /// The derived table must carry the SAML routes when `saml-sso` is on.
-    #[cfg(feature = "saml-sso")]
-    #[test]
-    fn saml_manifest_declares_core_routes() {
-        let entries = all_routes();
-        assert!(contains(&entries, &Method::GET, "/_matrix/client/v3/login/sso/redirect/saml"));
-        assert!(contains(&entries, &Method::POST, "/_synapse/admin/v1/saml/metadata/refresh"));
-    }
-
-    /// The derived table must carry the CAS routes when `cas-sso` is on.
-    ///
-    /// ⚠️ 2026-09-30 C76：断言从根级 `/login` 改为 **`/_synapse/cas/login`**。CAS 模块**有意**
-    /// 挂到 `/_synapse/cas` 前缀下，以避免占用根级路径与 Matrix 标准端点冲突
-    /// （`synapse-web/src/routes/cas.rs:141` 的注释就写着这一点），C71 重新生成派生表后表里
-    /// 是真实路径 `/_synapse/cas/*`；CI 的 `OpenAPI Artifact`（用 fresh default-feature 导出做
-    /// `--check`）已独立证明该表与**路由器**一致 ⇒ 旧断言 `/login` 才是错的那一侧。
-    #[cfg(feature = "cas-sso")]
-    #[test]
-    fn cas_manifest_declares_core_routes() {
-        let entries = all_routes();
-        assert!(contains(&entries, &Method::GET, "/_synapse/cas/login"));
-        assert!(contains(&entries, &Method::GET, "/_synapse/admin/v1/cas/services"));
     }
 
     /// The derived table must carry the widget routes when `widgets` is on.

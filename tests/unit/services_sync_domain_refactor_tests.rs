@@ -131,12 +131,3 @@ fn test_infra_feature_flag_service_path_identity() {
         assert_same_type(a, b);
     }
 }
-
-#[test]
-fn test_identity_oidc_service_path_identity() {
-    let legacy_ref: Option<&synapse_services::oidc_service::OidcService> = None;
-    let grouped_ref: Option<&synapse_services::identity::OidcService> = None;
-    if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
-        assert_same_type(a, b);
-    }
-}

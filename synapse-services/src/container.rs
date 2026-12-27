@@ -50,8 +50,6 @@ pub struct ServiceContainer {
     pub core: wiring::CoreServices,
     /// The `account` field.
     pub account: wiring::AccountServices,
-    /// The `sso` field.
-    pub sso: wiring::SsoServices,
     /// The `extensions` field.
     pub extensions: wiring::ExtensionServices,
 
@@ -105,7 +103,6 @@ struct DomainPhase {
     rooms: wiring::RoomSyncServices,
     admin: wiring::AdminServices,
     federation: wiring::FederationServices,
-    sso: wiring::SsoServices,
     core: wiring::CoreServices,
     media_domain_service: Arc<crate::media::MediaDomainService>,
     /// T04: Event broadcaster for federation outbound EDU broadcast.
@@ -123,7 +120,7 @@ struct DomainPhase {
 //   Phase 2: Storage layer       — auth + 8 core storages
 //   Phase 3: Domain assemblies   — linearized DAG:
 //              e2ee → admin → federation → member_storage → event_broadcaster
-//              → rooms → sso → core → media
+//              → rooms → core → media
 //   Phase 4: Extensions + Final  — extensions, account services, container assembly
 //   Phase 5: Side effects        — burn-after-read processor startup
 //
@@ -242,8 +239,7 @@ impl ServiceContainer {
     // -------------------------------------------------------------------------
 
     fn build_container(infra: &InfraPhase, storage: &StoragePhase, domains: DomainPhase) -> Self {
-        let DomainPhase { e2ee, rooms, admin, federation, sso, core, media_domain_service, event_broadcaster } =
-            domains;
+        let DomainPhase { e2ee, rooms, admin, federation, core, media_domain_service, event_broadcaster } = domains;
 
         // T04: Wire federation event broadcaster into presence_service for outbound presence EDU broadcast
         storage
@@ -327,7 +323,6 @@ impl ServiceContainer {
                 user_service: storage.user_service.clone(),
                 account_deactivation_service,
             }),
-            sso,
             extensions,
             shutdown_token: infra.shutdown_token.clone(),
         }

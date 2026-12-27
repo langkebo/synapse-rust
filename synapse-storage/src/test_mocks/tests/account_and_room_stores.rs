@@ -1,51 +1,6 @@
-//! OidcUserMapping / RateLimit / Member / RoomTag 内存 store 用例。
+//! RateLimit / Member / RoomTag 内存 store 用例。
 
 use super::*;
-
-// ── OidcUserMappingStore tests ──────────────────────────────────
-
-#[tokio::test]
-async fn oidc_insert_and_get_mapping() {
-    let store = InMemoryOidcUserMappingStore::new();
-    store.insert_mapping("https://idp.example.com", "sub-123", "@alice:example.com", 1_700_000_000_000).await.unwrap();
-    let bound = store.get_bound_user_id("https://idp.example.com", "sub-123").await.unwrap();
-    assert_eq!(bound.as_deref(), Some("@alice:example.com"));
-}
-
-#[tokio::test]
-async fn oidc_get_none_for_unknown_subject() {
-    let store = InMemoryOidcUserMappingStore::new();
-    let bound = store.get_bound_user_id("https://idp.example.com", "unknown").await.unwrap();
-    assert!(bound.is_none());
-}
-
-#[tokio::test]
-async fn oidc_update_last_authenticated_increments_counter() {
-    let store = InMemoryOidcUserMappingStore::new();
-    store.insert_mapping("https://idp.example.com", "sub-123", "@alice:example.com", 1_700_000_000_000).await.unwrap();
-    store.update_last_authenticated("https://idp.example.com", "sub-123", 1_700_000_010_000).await.unwrap();
-    // Verify mapping still resolves correctly after update
-    let bound = store.get_bound_user_id("https://idp.example.com", "sub-123").await.unwrap();
-    assert_eq!(bound.as_deref(), Some("@alice:example.com"));
-}
-
-#[tokio::test]
-async fn oidc_issuer_isolation() {
-    let store = InMemoryOidcUserMappingStore::new();
-    store
-        .insert_mapping("https://idp-a.example.com", "sub-1", "@alice:a.example.com", 1_700_000_000_000)
-        .await
-        .unwrap();
-    store
-        .insert_mapping("https://idp-b.example.com", "sub-1", "@alice:b.example.com", 1_700_000_000_000)
-        .await
-        .unwrap();
-
-    let a = store.get_bound_user_id("https://idp-a.example.com", "sub-1").await.unwrap();
-    let b = store.get_bound_user_id("https://idp-b.example.com", "sub-1").await.unwrap();
-    assert_eq!(a.as_deref(), Some("@alice:a.example.com"));
-    assert_eq!(b.as_deref(), Some("@alice:b.example.com"));
-}
 
 // ── InMemoryRateLimitStore tests ───────────────────────────────────
 

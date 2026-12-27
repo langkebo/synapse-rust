@@ -1,6 +1,6 @@
 # synapse-rust 路由契约（Route Contract）
 
-> 自动生成于 2026-12-16，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker,oidc}.inc.rs`）派生覆盖。
+> 自动生成于 2026-12-26，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{always,worker}.inc.rs`）派生覆盖。
 >
 > 本文件是后端 HTTP 契约的**事实来源之一**（机器侧权威为 `derived_routes.rs` 生成的 `RouteLedger`，启动时校验、集成测试 PATCH 探测）。人工文档（INDEX.md / API_COVERAGE_REPORT.md）须与之保持一致。
 >
@@ -12,16 +12,16 @@
 > 数据源为本目录的 `ROUTE_HANDLERS.json`；`route_metrics.py --check` 会拿本节三个数字与 sidecar 对账，
 > 任何一处手改或漂移都判红。引用「路由数量」时必须写明口径，三个数字不可互相替代。
 
-- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**1005**
-  · `/_matrix/client` 348 · `/_synapse/admin` 309 · 其他命名空间 348
-- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**800**
-  · `/_matrix/client` 258 · `/_synapse/admin` 242 · 其他命名空间 300
-- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**780**
-  · `/_matrix/client` 240 · `/_synapse/admin` 240 · 其他命名空间 300
-- 含路由注册的模块文件：**69**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
-- `derived_routes.rs` 中的 `registered_by` 标签：**78**
-- 非默认 profile 门控的路由（`default` 构建不注册）：**19**（worker **11** · oidc **8**，明细见「运行时 Profile 门控」）
-- 已被派生表覆盖的模块：**69**
+- **注册路由条目**（唯一 `(method, absolute_path)`，经 `.nest()` 前缀解析后去重）：**963**
+  · `/_matrix/client` 326 · `/_synapse/admin` 298 · 其他命名空间 339
+- **唯一路径**（去掉方法后的唯一 `absolute_path`）：**767**
+  · `/_matrix/client` 239 · `/_synapse/admin` 236 · 其他命名空间 292
+- **逻辑端点**（唯一路径再折叠 `v1`/`v3`/`r0`/`unstable/<seg>` → `vX`）：**748**
+  · `/_matrix/client` 222 · `/_synapse/admin` 234 · 其他命名空间 292
+- 含路由注册的模块文件：**67**（生成器口径；sidecar 口径 113/74/51 的差异见附录 B）
+- `derived_routes.rs` 中的 `registered_by` 标签：**75**
+- 非默认 profile 门控的路由（`default` 构建不注册）：**11**（worker **11**，明细见「运行时 Profile 门控」）
+- 已被派生表覆盖的模块：**67**
 
 > **路径为何是绝对的**：本清单由 `extract_registered.py` 从真实 router 构造解析得到，
 > 已递归应用 `.nest("/prefix", ..)` 的前缀。
@@ -38,13 +38,13 @@
 
 第二条尤其关键：它保证本清单**不会漏掉任何一个真实对外服务的路由**。
 反向差额（本清单多于 ledger）来自源码扫描会看到、而默认 feature 构建不注册的路由
-（SAML / CAS / Voice / ExternalServices 等 gated 模块）。
+（Voice / ExternalServices 等 gated 模块）。
 
 ## 运行时 Profile 门控（默认构建不注册的路由）
 
-派生表按 `RouteProfile` **单调**分档：`always`（rank 0）⊂ `worker`（rank 1）⊂ `oidc`（rank 2）；`derived_route_manifest()` 仅在 `rank <= profile_rank(flags)` 时保留该行，`flags` 由运行时配置（`worker.enabled` / `oidc.enabled`）给出。
+派生表按 `RouteProfile` **单调**分档：`always`（rank 0）⊂ `worker`（rank 1）；`derived_route_manifest()` 仅在 `rank <= profile_rank(flags)` 时保留该行，`flags` 由运行时配置（`worker.enabled`）给出。
 
-**下表的路由只有在对应 profile 打开时才注册**：默认构建里它们不在 `RouteLedger` 中，集成测试的 405 探测也不覆盖，照本文档拼接 URL 只会拿到 404 而不是 405；下游客户端的端点生成器若照单全收，会生成一批默认部署必然打不通的调用。名单由 `derived_route_table_{worker,oidc}.inc.rs` **机器反解**（不是手抄），随生成器一起更新；若提取布局变化导致反解失效，生成器直接报错而不产出缺标注的文档。
+**下表的路由只有在对应 profile 打开时才注册**：默认构建里它们不在 `RouteLedger` 中，集成测试的 405 探测也不覆盖，照本文档拼接 URL 只会拿到 404 而不是 405；下游客户端的端点生成器若照单全收，会生成一批默认部署必然打不通的调用。名单由 `derived_route_table_{worker}.inc.rs` **机器反解**（不是手抄），随生成器一起更新；若提取布局变化导致反解失效，生成器直接报错而不产出缺标注的文档。
 
 ### 仅 `worker` profile（11 条，需 `worker.enabled = true`）
 
@@ -62,30 +62,12 @@
 | `POST` | `/_synapse/worker/v1/workers/{worker_id}/disconnect` |
 | `POST` | `/_synapse/worker/v1/workers/{worker_id}/heartbeat` |
 
-### 仅 `oidc` profile（8 条，需 `oidc.enabled = true`）
-
-| Method | Path |
-|---|---|
-| `GET` | `/_matrix/client/v3/login/sso/redirect` |
-| `GET` | `/_matrix/client/v3/login/sso/userinfo` |
-| `GET` | `/_matrix/client/v3/oidc/authorize` |
-| `GET` | `/_matrix/client/v3/oidc/callback` |
-| `POST` | `/_matrix/client/v3/oidc/login` |
-| `POST` | `/_matrix/client/v3/oidc/logout` |
-| `POST` | `/_matrix/client/v3/oidc/token` |
-| `GET` | `/_matrix/client/v3/oidc/userinfo` |
-
 **逐模块清单里的两种标注**（都从派生表反解，不是人工维护）：
 
 - 〔仅 `X` profile〕 —— 该路由**只**在 profile `X` 下注册，默认构建里不存在（即上表成员）；
-- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 1007 行去重为 1005 条的来源。
+- 〔`always` / `X` 双档注册〕 —— 同一 `(method, path)` 在 `always` 与 `X` 两档都注册，但两档的 `registered_by` 不同（默认档走回退实现，`X` 档走完整实现）。默认档可用，**不**计入上表；这类孪生行正是派生表 963 行去重为 963 条的来源。
 
-当前共 **2** 条双档注册：
-
-| Method | Path | 额外档位 |
-|---|---|---|
-| `GET` | `/.well-known/jwks.json` | `oidc` |
-| `GET` | `/.well-known/openid-configuration` | `oidc` |
+当前没有双档注册的孪生行。
 
 ## 前缀之外 / 未装配的注册
 
@@ -104,7 +86,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 **已知缺口 / 漂移**：
 
 - 无未装配的孤儿路由。`synapse-web/src/routes/threepid.rs` 曾定义 `create_threepid_router()`（裸 `/requestToken`、`/submitToken`，**从未** merge 进任何路由树且路径非 Matrix 规范形状）—— B5-4 已删除该模块：真实 3PID 端点在 `account_compat.rs`（`/account/3pid/...`，已在 `assembly.rs` 装配），被删代码自引入起即无调用方，纯属死代码。
-  **机器证据**：`test_extract_registered.py::check_non_namespace_bucket` 现在把「前缀之外」桶**精确**钉死为 3 条有意根级注册（3 条探活 + 0 条 CAS 根协议端点）。该桶出现任何新成员——无论是死灰复燃的未装配 router 还是新增非 Matrix 根端点——都会让守卫转红并要求显式裁定。
+  **机器证据**：`test_extract_registered.py::check_non_namespace_bucket` 现在把「前缀之外」桶**精确**钉死为 3 条有意根级注册（3 条探活）。该桶出现任何新成员——无论是死灰复燃的未装配 router 还是新增非 Matrix 根端点——都会让守卫转红并要求显式裁定。
 - `space/children_hierarchy.rs`、`space/lifecycle_query.rs`、`space/membership_state.rs`、`space/summary.rs`：路由在派生表中统一归入 `space` 标签（已覆盖）。
 
 ## 有意不实现的端点（by-design unsupported）
@@ -133,25 +115,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 
 ## 模块级路由清单（逐模块）
 
-### CAS （14 条）
-
-#### `cas/mod.rs` — 14 条 ✅派生表
-
-- `DELETE` `/_synapse/admin/v1/cas/services/{service_id}`
-- `GET` `/_matrix/client/v3/login/sso/redirect/cas`
-- `GET` `/_matrix/client/v3/login/sso/redirect/cas/callback`
-- `GET` `/_synapse/admin/v1/cas/services`
-- `GET` `/_synapse/admin/v1/cas/users/{user_id}/attributes`
-- `GET` `/_synapse/cas/login`
-- `GET` `/_synapse/cas/logout`
-- `GET` `/_synapse/cas/p3/serviceValidate`
-- `GET` `/_synapse/cas/proxy`
-- `GET` `/_synapse/cas/proxyValidate`
-- `GET` `/_synapse/cas/serviceValidate`
-- `POST` `/_synapse/admin/v1/cas/services`
-- `POST` `/_synapse/admin/v1/cas/users/{user_id}/attributes`
-- `POST` `/_synapse/cas/login`
-
 ### MSC4108 （4 条）
 
 #### `msc4108_rendezvous.rs` — 4 条 ✅派生表
@@ -160,21 +123,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}`
 - `POST` `/_matrix/client/unstable/org.matrix.msc4108/rendezvous`
 - `PUT` `/_matrix/client/unstable/org.matrix.msc4108/rendezvous/{session_id}`
-
-### OIDC （10 条）
-
-#### `oidc/mod.rs` — 10 条 ✅派生表（8 条仅 `oidc` profile）
-
-- `GET` `/.well-known/jwks.json` 〔`always` / `oidc` 双档注册〕
-- `GET` `/.well-known/openid-configuration` 〔`always` / `oidc` 双档注册〕
-- `GET` `/_matrix/client/v3/login/sso/redirect` 〔仅 `oidc` profile〕
-- `GET` `/_matrix/client/v3/login/sso/userinfo` 〔仅 `oidc` profile〕
-- `GET` `/_matrix/client/v3/oidc/authorize` 〔仅 `oidc` profile〕
-- `GET` `/_matrix/client/v3/oidc/callback` 〔仅 `oidc` profile〕
-- `GET` `/_matrix/client/v3/oidc/userinfo` 〔仅 `oidc` profile〕
-- `POST` `/_matrix/client/v3/oidc/login` 〔仅 `oidc` profile〕
-- `POST` `/_matrix/client/v3/oidc/logout` 〔仅 `oidc` profile〕
-- `POST` `/_matrix/client/v3/oidc/token` 〔仅 `oidc` profile〕
 
 ### Rendezvous （11 条）
 
@@ -194,29 +142,6 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}`
 - `POST` `/_matrix/client/unstable/io.element.msc4388/rendezvous`
 - `PUT` `/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}`
-
-### SAML （18 条）
-
-#### `saml.rs` — 18 条 ✅派生表
-
-- `DELETE` `/_synapse/admin/v1/saml/mapping/{name_id}`
-- `GET` `/_matrix/client/v3/login/saml/callback`
-- `GET` `/_matrix/client/v3/login/sso/redirect/saml`
-- `GET` `/_matrix/client/v3/logout/saml/callback`
-- `GET` `/_matrix/client/v3/saml/metadata`
-- `GET` `/_matrix/client/v3/saml/sp_metadata`
-- `GET` `/_synapse/admin/v1/saml/config`
-- `GET` `/_synapse/admin/v1/saml/mapping/{name_id}`
-- `GET` `/_synapse/admin/v1/saml/mappings`
-- `POST` `/_matrix/client/v3/login/saml/bind`
-- `POST` `/_matrix/client/v3/login/saml/callback`
-- `POST` `/_matrix/client/v3/login/sso/redirect/saml`
-- `POST` `/_matrix/client/v3/logout/saml`
-- `POST` `/_matrix/client/v3/logout/saml/callback`
-- `POST` `/_synapse/admin/v1/saml/logout`
-- `POST` `/_synapse/admin/v1/saml/metadata/refresh`
-- `PUT` `/_synapse/admin/v1/saml/config`
-- `PUT` `/_synapse/admin/v1/saml/mapping/{name_id}`
 
 ### Worker （26 条）
 
@@ -940,7 +865,7 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/_matrix/client/v3/thirdparty/user`
 - `GET` `/_matrix/client/v3/thirdparty/user/{protocol}`
 
-### 管理 (Admin) （159 条）
+### 管理 (Admin) （161 条）
 
 #### `admin/room/mod.rs` — 46 条 ✅派生表
 
@@ -1133,6 +1058,11 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `POST` `/_synapse/admin/v1/cleanup/rooms`
 - `POST` `/_synapse/admin/v1/cleanup/tokens`
 
+#### `admin/client_installations.rs` — 2 条 ✅派生表
+
+- `DELETE` `/_synapse/admin/v1/client_installations/{install_id}`
+- `GET` `/_synapse/admin/v1/client_installations`
+
 #### `admin/policy.rs` — 2 条 ✅派生表
 
 - `GET` `/_synapse/admin/v1/policy/status`
@@ -1221,9 +1151,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `PUT` `/_matrix/federation/v2/send_join/{room_id}/{event_id}`
 - `PUT` `/_matrix/federation/v2/send_leave/{room_id}/{event_id}`
 
-### 装配 (Assembly) （95 条）
+### 装配 (Assembly) （93 条）
 
-#### `assembly.rs` — 95 条 ✅派生表
+#### `assembly.rs` — 93 条 ✅派生表
 
 - `DELETE` `/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}`
 - `DELETE` `/_matrix/client/v3/directory/room/{room_alias}`
@@ -1234,11 +1164,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - `GET` `/.well-known/matrix/server`
 - `GET` `/.well-known/matrix/support`
 - `GET` `/_health`
-- `GET` `/_matrix/client/unstable/org.matrix.msc2965/auth_metadata`
 - `GET` `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`
 - `GET` `/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}`
 - `GET` `/_matrix/client/unstable/uk.tcpip.msc4133/profile/{user_id}/{key_name}`
-- `GET` `/_matrix/client/v1/auth_metadata`
 - `GET` `/_matrix/client/v1/config/client`
 - `GET` `/_matrix/client/v1/media/config`
 - `GET` `/_matrix/client/v1/rtc/transports`
@@ -1441,9 +1369,9 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 ## 附录 A — 前端裸调→SDK 迁移专项契约（基于 handler 实读，2026-08-17）
 
 > 本附录为人工维护，补充自动生成路由面之外的**请求/响应 wire-format** 与已知漂移；重新生成脚本不覆盖本段。
-> 实读源：`synapse-web/src/routes/handlers/room/members.rs`、`synapse-web/src/routes/oidc/provider.rs`、`synapse-web/src/routes/captcha.rs`、`synapse-web/src/routes/e2ee/{keys.rs,devices.rs}`。
+> 实读源：`synapse-web/src/routes/handlers/room/members.rs`、`synapse-web/src/routes/captcha.rs`、`synapse-web/src/routes/e2ee/{keys.rs,devices.rs}`。
 
-### A.1 本次迁移涉及的 6 个端点（已迁 Tjg 前端裸调 → SDK Manager 方法）
+### A.1 本次迁移涉及的 5 个端点（已迁 Tjg 前端裸调 → SDK Manager 方法）
 
 #### 1. `POST /knock/{room_id_or_alias}`
 - **注册**：`room.rs` manifest ✅（路径 `POST /knock/{room_id_or_alias}`，位于 `/_matrix/client/v3`）
@@ -1459,32 +1387,21 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 - **响应**：`{ "room_id": "<resolved room id>" }`
 - **迁移结论**：原「`via` 被忽略」的历史 bug 已修复——`?via=` 优先，body `via_servers` 作为回退。该端点契约类别同为 `query: literal`（见 A.4）。
 
-#### 3. `POST /_matrix/client/v3/oidc/logout`
-- **注册**：`oidc/mod.rs` manifest ✅（r0 + v3）
-- **Handler**：`oidc/provider.rs::oidc_logout`
-- **请求**：body 同时接受两族字段（全部可选）——
-  - 会话族：`refresh_token`、`device_id`（矩阵客户端注销）
-  - RP-Initiated Logout 族（MSC2964 / OIDC RP-Initiated Logout）：`client_id`、`id_token_hint`、`post_logout_redirect_uri`、`state`
-- **语义**：`device_id` → 撤销该设备；`refresh_token` → 校验归属后撤销（已过期/已撤销视为幂等成功）；两者都不传（含空 `{}`）→ **400 `M_MISSING_PARAM`**，不再返回假的 `{"success":true}`。非本人 `refresh_token` → 403。
-- **响应**：`{ "success": true, "device_revoked": <bool>, "refresh_token_revoked": <bool> }`
-  （RP 字段目前只做读取与日志，不改响应形状；`post_logout_redirect_uri` 的跳转由客户端自行完成。`refresh_token` 已过期/已撤销时按幂等成功处理：`success=true` 且 `refresh_token_revoked=false`。）
-- **迁移结论**：SDK `OidcManager.logout()` 若发送空 `{}`，现在会拿到 400 `M_MISSING_PARAM`；须至少传 `device_id` 或 `refresh_token`（RP 三字段可与它们同时传，但不能替代）。
-
-#### 4. `DELETE /_matrix/client/v3/register/captcha/clean`
+#### 3. `DELETE /_matrix/client/v3/register/captcha/clean`
 - **注册**：路由树已注册（`captcha.rs` L121）且 **已纳入 `captcha_route_manifest()`**（漂移已于 2026-08-17 修复）
 - **Handler**：`captcha.rs::cleanup_expired`（L99）
 - **请求**：无 body / 无 query（名义 AdminContext，实际为 client 公开 DELETE 路由，未强制 admin）
 - **响应**：`{ "cleaned_count": <number>, "message": "Cleaned up N expired captchas" }`
 - **迁移结论**：SDK `CaptchaManager.deleteExpiredCaptchas()` → `DELETE /_matrix/client/v3/register/captcha/clean`，返回 `CaptchaCleanupResponse { cleaned_count, message }`。✅ 注意字段是 `cleaned_count`（**非** `cleaned`）。
 
-#### 5. `GET /_matrix/client/{r0,v1,v3}/room_keys/request`
+#### 4. `GET /_matrix/client/{r0,v1,v3}/room_keys/request`
 - **注册**：`e2ee/keys.rs` manifest ✅（本文档 E2EE 节原漏列 GET，已补）
 - **Handler**：`e2ee/devices.rs::get_room_key_requests`（L308）
 - **请求**：**query 参数** `limit`（默认 100，clamp 1–1000）、`from`（cursor）、`status`、`room_id`、`session_id`
 - **响应（⚠️ 包裹结构）**：`{ "requests": [ …RoomKeyRequest… ], "next_batch": <cursor|null> }`
 - **🔴 SDK 类型陷阱**：`E2EEManager.listRoomKeyRequests()` 的 `.d.ts` 声明为 `Promise<RoomKeyRequestResponse[]>`，但运行时返回上述原始 body（**包裹对象**）。调用方**必须解包 `.requests ?? []`**，否则会把对象当数组返回。Tjg `MatrixDeviceService.getRoomKeyRequests()` 已修复并新增 3 个回归测试。
 
-#### 6. `DELETE /_matrix/client/{r0,v1,v3}/room_keys/request/{request_id}`
+#### 5. `DELETE /_matrix/client/{r0,v1,v3}/room_keys/request/{request_id}`
 - **注册**：`e2ee/keys.rs` manifest ✅
 - **Handler**：`e2ee/devices.rs::delete_room_key_request`（L345）
 - **请求**：`request_id` 取 path（SDK 侧 `encodeURIComponent`）
@@ -1497,13 +1414,12 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 |---|---|---|---|---|
 | 1 | `RoomManager.knockRoom()` | `POST /_matrix/client/v3/knock/{id}` | ✅ `room.rs` | 命中 |
 | 2 | `RoomManager.joinRoom()` | `POST /_matrix/client/v3/join/{id}` | ✅ `room.rs` | 命中 |
-| 3 | `OidcManager.logout()` | `POST /_matrix/client/v3/oidc/logout` | ✅ `oidc/mod.rs` | 命中（空 body 现为 400 `M_MISSING_PARAM`） |
-| 4 | `CaptchaManager.deleteExpiredCaptchas()` | `DELETE /_matrix/client/v3/register/captcha/clean` | ✅ `captcha.rs`（漂移已修复） | 命中 |
-| 5 | `E2EEManager.listRoomKeyRequests()` | `GET /_matrix/client/v3/room_keys/request` | ✅ `e2ee/keys.rs` | 命中（须解包 `.requests`） |
-| 6 | `E2EEManager.deleteRoomKeyRequest(id)` | `DELETE /_matrix/client/v3/room_keys/request/{id}` | ✅ `e2ee/keys.rs` | 命中 |
+| 3 | `CaptchaManager.deleteExpiredCaptchas()` | `DELETE /_matrix/client/v3/register/captcha/clean` | ✅ `captcha.rs`（漂移已修复） | 命中 |
+| 4 | `E2EEManager.listRoomKeyRequests()` | `GET /_matrix/client/v3/room_keys/request` | ✅ `e2ee/keys.rs` | 命中（须解包 `.requests`） |
+| 5 | `E2EEManager.deleteRoomKeyRequest(id)` | `DELETE /_matrix/client/v3/room_keys/request/{id}` | ✅ `e2ee/keys.rs` | 命中 |
 
-- 6 个端点 SDK 调用路径均与后端**已注册路由**一致，**无 404 风险**。
-- 唯一硬伤（#5 包裹解包）已在 Tjg 侧修复（工作区，未提交），并新增 3 个回归测试锁住数组形状。
+- 5 个端点 SDK 调用路径均与后端**已注册路由**一致，**无 404 风险**。
+- 唯一硬伤（#4 包裹解包）已在 Tjg 侧修复（工作区，未提交），并新增 3 个回归测试锁住数组形状。
 - #2 `via_servers` 为历史 bug，迁移前后行为等价，建议单独立项前后端协同修复。
 
 ### A.3 已知漂移（manifest vs 路由树）
@@ -1723,31 +1639,28 @@ B2-2 已删除全部 ~120 个手抄 `*_route_manifest()` 助手：路由元数�
 |---|---|
 | `[]` | 默认部署即可达（`always` 路由器） |
 | `["worker"]` | 仅当合并 `worker_enabled` 路由器（`worker.enabled = true`）时可达 |
-| `["oidc"]` | 仅当合并 `oidc_enabled` 路由器（`oidc.enabled = true`）时可达 |
 
-- 推导自提取器的 `guards`，其累积集合是 `default ⊆ worker ⊆ all`；本字段发布的是**边际**（最小可服务档位），因此与本文档 §「运行时 Profile 门控」的 19 条门控路由（worker 11 + oidc 8）逐条对应。
-- 实测分布（2026-11-21）：`"" = 965` / `worker = 11` / `oidc = 8`，合计 **984**（= `ROUTE_HANDLERS.json` 的 `counts.profile`）。
-- 下游用途：端点生成器/SDK 门禁可直接过滤掉默认部署下必然 404 的 worker / oidc 路由，不再需要自己解析 `derived_route_table_*.inc.rs`。
+- 推导自提取器的 `guards`，其累积集合是 `default ⊆ worker ⊆ all`；本字段发布的是**边际**（最小可服务档位），因此与本文档 §「运行时 Profile 门控」的 11 条门控路由（worker 11）逐条对应。
+- 实测分布（2026-12-27）：`"" = 952` / `worker = 11`，合计 **963**（= `ROUTE_HANDLERS.json` 的 `counts.profile`）。
+- 下游用途：端点生成器/SDK 门禁可直接过滤掉默认部署下必然 404 的 worker 路由，不再需要自己解析 `derived_route_table_*.inc.rs`。
 - 守卫：某条路由若不属于三个档位中的任何一档（被一个没有任何部署会合并的 cfg 守卫包住），生成器**直接失败**而不是发布 `[]`（那等于谎称可达）。
 
 #### 2. `attribution` / `attribution_note`：归属是「推导」还是「钉死」（P2-10）
 
-- `derived`（981 条）：`file` / `handler` 由注册点静态解析得到。
-- `explicit`（3 条）：解析器**按构造**无法给出唯一定义，在 `gen_route_handlers.py` 的 `EXPLICIT_ROUTE_HANDLERS` 中带证据钉死，`attribution_note` 说明原因：
+- `derived`（962 条）：`file` / `handler` 由注册点静态解析得到。
+- `explicit`（1 条）：解析器**按构造**无法给出唯一定义，在 `gen_route_handlers.py` 的 `EXPLICIT_ROUTE_HANDLERS` 中带证据钉死，`attribution_note` 说明原因：
 
 | Method | Path | `file` / `handler` | 原因 |
 |---|---|---|---|
 | `GET` | `/` | `assembly.rs` / `create_router` | 服务横幅是 `create_router` 里的**内联闭包**，没有命名函数 |
-| `GET` | `/.well-known/jwks.json` | `oidc/builtin.rs` / `jwks` | 主 router 与 fallback router 双注册（`jwks_fallback` 为关闭 builtin-oidc 时的同路径变体） |
-| `GET` | `/.well-known/openid-configuration` | `oidc/builtin.rs` / `openid_discovery` | 同上（`get_openid_configuration` 为 fallback 变体） |
 
 守卫：钉死的路径若已不再注册，生成器失败（stale pin 不允许静默保留）。
 
 #### 3. 结果：`status` / `confidence` 不再有不确定档
 
-- `status`：`exact = 984`（`ambiguous` 0、`unresolved` 0）；`confidence`：`high = 984`（`low` 0、`none` 0）。数字取自 `ROUTE_HANDLERS.json` 的 `counts.status` / `counts.confidence`（2026-11-21）。
+- `status`：`exact = 963`（`ambiguous` 0、`unresolved` 0）；`confidence`：`high = 963`（`low` 0、`none` 0）。数字取自 `ROUTE_HANDLERS.json` 的 `counts.status` / `counts.confidence`（2026-12-27）。
 - 因此 `ledger_annotations.txt` 的 `dynamic=true` 清单与 `EXPECTED_ANNOTATIONS` 中的对应项**已清空**（原唯一成员就是 `GET /`）。`check_dynamic_allowlist()` 的双向相等约束保留，空集是预期稳态。
-- `body` / `query` 的 `ambiguous` 桶随之归零（2026-11-21 实测：`body` `none` 665 / `opaque` 78 / `typed` 226 / `foreign` 15；`query` `typed` 191 / `none` 793 —— 均取自 `counts`）。
+- `body` / `query` 的 `ambiguous` 桶随之归零（2026-12-27 实测：`body` `none` 649 / `opaque` 77 / `typed` 222 / `foreign` 15；`query` `typed` 196 / `none` 767 —— 均取自 `counts`）。
 
 ### A.11 2026-10-21 sidecar schema v5：`query_unknown` / `query_ignored`（P2-7 + P2-8）
 
@@ -1806,7 +1719,6 @@ P2-7 首次发布 `query_unknown` 时给出 `reject = 0 / ignore = 201 / null = 
 | `ignore` | `vendor-open` | `_matrix/vendor` 扩展，已部署客户端要能跨服务端版本存活 |
 | `ignore` | `federation-forward-compat` | S2S：对端版本未知 |
 | `ignore` | `upstream-admin-parity` | 对齐上游 Synapse admin，上游本就在忽略 |
-| `ignore` | `external-idp` | CAS 重定向参数由外部 IdP 决定 |
 | `ignore` | `shared-struct` | 结构体与 client 面路由共用，收紧会改 client API |
 | `ignore` | `manual-deserialize` | 手写 `Deserialize`，serde 属性是死代码且会让 sidecar 说谎 |
 | `ignore` | `compat-alias` | 有明确 back-compat 别名，代码注释已声明保持开放 |
@@ -1933,18 +1845,16 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 
 > 本附录为人工维护，基于 **SDK Manager 源码 + 后端 handler 源码双侧实读**，逐条核对「已封装后端功能」的完整性；重新生成脚本不覆盖本段。
 > **审计对象**：`@langkebo/matrix-js-sdk@40.2.0-langkebo.5`（`/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）。
-> **后端事实源**：本文件路由面（**1005** 条注册条目；另两个口径 796 / 776 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
-> 　· 计数口径（2026-12-05 复核）：**993** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
+> **后端事实源**：本文件路由面（**963** 条注册条目；另两个口径 796 / 776 见「总览」）+ `synapse-web/src/routes/**` handler 源码。
+> 　· 计数口径（2026-12-27 复核）：**963** = `all` profile 去重后的 `method + path` 条目数，三处独立读数一致 ——
 > 　　`tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`、`docs/synapse-rust/ROUTE_HANDLERS.json` 的 `counts.routes`、
-> 　　以及 `derived_route_table_*.inc.rs` 的 1005 行去重结果（986 `always` + 11 `worker` + 10 `oidc`）。
+> 　　以及 `derived_route_table_*.inc.rs` 的 963 行去重结果（952 `always` + 11 `worker`，无 OIDC/SAML/CAS profile）。
 > 　· **模块口径有三种，混用就会互相"打假"**（2026-10-24 逐一实跑复核）：
 > 　　① **生成器口径**（本文件「总览」那两行用的就是它）：`artifacts/registered_routes.json["modules"]` 中**有路由的模块** = **67**；
-> 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **76** 个标签；
-> 　　② **sidecar 口径**（`ROUTE_HANDLERS.json` 现算）：源文件 `file` **113** / `registered_by` **74** / 其首段（模块）**51**；
-> 　　③ 两者只差 **1** 个标签：`oidc_fallback` —— 它是 `/.well-known/{jwks.json,openid-configuration}` 的
-> 　　　**always 孪生**合成标签（见 `derived_routes.rs` 头部注释：同一路径在 `Oidc` 车道另有一条，cfg 裁掉后由它兜底），
-> 　　　sidecar 把这两条路径记在 `oidc` 名下，所以不含这个字面量。
-> 　　⇒ **67/76 与 113/74/51 都是可复现的**，不是"算不出来"，引用时必须写明口径。
+> 　　　`derived_routes.rs` + `derived_route_table_*.inc.rs` 的 `RouteEntry::new(…, "<label>")` 去重 = **75** 个标签；
+> 　　② **sidecar 口径**（`ROUTE_HANDLERS.json` 现算）：源文件 `file` **128** / `registered_by` **75** / 其首段（模块）**49**；
+> 　　③ OIDC 已删除，派生表与 sidecar 不再包含 `oidc` / `oidc_fallback` 标签。
+> 　　⇒ **67/75 与 128/75/49 都是可复现的**，不是"算不出来"，引用时必须写明口径。
 > 　· 复算（一次跑完三种口径；`artifacts/registered_routes.json` 未受版本控制，缺失时先跑 `python3 scripts/contract/extract_registered.py`）：
 >
 > ```bash
@@ -1960,7 +1870,7 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 > print("sidecar 口径:", len(r), len({x["file"] for x in r}),
 >       len({x["registered_by"] for x in r}), len({x["registered_by"].split("::")[0] for x in r}))
 > PY
-> # 实测：66 / 75 / 979 113 74 51
+> # 实测：67 / 75 / 963 128 75 49
 > ```
 > **证据产物**：`artifacts/sdk-contract-gap-report.md`、`artifacts/sdk-contract-gap.json`、`scripts/quality/path-contract-coverage.json`；镜像 commit **`2946e19eb`**（2026-10-17）。
 > ⚠️ **时点提示**：本节 B.1–B.7 的**所有数字**（覆盖率、分桶、缺口条数）都是 **2026-10-09 审计时点**的口径，此后后端与 SDK 均有前进；
@@ -1983,22 +1893,24 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 | 类别 | P1 | P2 | 合计 | 判定 |
 |---|---:|---:|---:|---|
 | 功能遗漏（GAP） | 0 | 3 | 3 | 后端已注册、SDK 无消费者 |
-| 接口不匹配（路径/契约） | 1 | 2 | 3 | 路径或响应包裹结构不一致 |
-| 参数传递错误（body/query） | 10 | 2 | 12 | 键名/必填缺失，多为 400 |
-| 响应解析异常（形状/格式） | 4 | 1 | 5 | 裸数组/包裹/序列化格式不符 |
-| **合计** | **16** | **8** | **24** | 全部含双侧 `file:line` 证据 |
+| 接口不匹配（路径/契约） | 1 | 1 | 2 | 路径或响应包裹结构不一致 |
+| 参数传递错误（body/query） | 8 | 1 | 9 | 键名/必填缺失，多为 400 |
+| 响应解析异常（形状/格式） | 3 | 1 | 4 | 裸数组/包裹/序列化格式不符 |
+| **合计** | **12** | **6** | **18** | 全部含双侧 `file:line` 证据 |
 
 > 另有「已核实无问题」4 项（见 B.6）与「扫描器盲区/假阳性」说明（见 B.7）。
 >
-> **2026-12-10 口径变更**：M-02（cas 服务列表裸数组）、R-01（thread 回复列表裸数组）已由后端改为包裹结构并从 B.3 / B.5 删除（`P1` 合计 19→17、总合计 27→25）；M-06（e2ee 密钥请求字段名）经复核为**过期条目**（SDK 早已按后端 `status: pending/cancelled/fulfilled` 实现），同样删除。**M-05（thread 搜索 `q` vs SDK `term`）同日修复**：`SearchQuery.q` 增加 `#[serde(alias = "term")]`，`term` 不再 400，条目一并从 B.3 删除（`P1` 合计 17→16、总合计 25→24）。上表为删行后的当前值。
+> **2026-12-10 口径变更**：M-02（cas 服务列表裸数组）、R-01（thread 回复列表裸数组）已由后端改为包裹结构并从 B.3 / B.5 删除（`P1` 合计 19→17、总合计 27→25）；M-06（e2ee 密钥请求字段名）经复核为**过期条目**（SDK 早已按后端 `status: pending/cancelled/fulfilled` 实现），同样删除。**M-05（thread 搜索 `q` vs SDK `term`）同日修复**：`SearchQuery.q` 增加 `#[serde(alias = "term")]`，`term` 不再 400，条目一并从 B.3 删除（`P1` 合计 17→16、总合计 25→24）。
+>
+> **2026-12-27 口径变更**：后端移除 OIDC/SAML/CAS/SSO，相关条目 M-07 / P-07 / P-08 / P-09 / R-03 一并删除（`P1` 合计 16→12、总合计 24→18）。上表为删行后的当前值。
 
 ### B.2 功能遗漏（后端已实现、SDK 未封装）
 
 | # | 功能模块 | 后端位置 | 影响范围 | 等级 |
 |---|---|---|---|---|
 | G-01 | app_service 通配代理 | `synapse-web/src/routes/app_service.rs:722-723`（`any(proxy_to_as)`，`/_matrix/app/v1/proxy/{as_id}/{*path}` + `/_matrix/client/v1/proxy/{as_id}/{*path}`） | 通配代理的全部 method（对应 gap report §2 客户端面缺口 7 条）；SDK 无任何消费者。属纯代理性质，是否需 SDK 封装待定 | P2 |
-| G-02 | admin.media protect/unprotect | `synapse-web/src/routes/admin/media.rs:57`、`:59`（`protect/{server_name}/{media_id}` 与 `protect/{media_id}`）、`:66`（`unprotect/{media_id}`） | SDK `admin/sub-managers/admin-media-manager.ts` 仅封装 quarantine（:117）/unquarantine（:141），**无 protect/unprotect** → 媒体保护功能缺失 | P2 |
-| G-03 | account 邮箱验证 submitToken | `synapse-web/src/routes/assembly.rs:391`（`account/password/email/submitToken`）、`:397`（`account/3pid/email/submitToken`） | SDK `account/index.ts:257` 仅硬编码 `/register/email/submitToken`；密码重置 / 3PID 绑定的邮箱验证码提交流程无封装 | P2 |
+| G-02 | admin.media protect/unprotect | `synapse-web/src/routes/admin/media.rs`（`protect/{server_name}/{media_id}`、`protect/{media_id}`、`unprotect/{media_id}`） | SDK `admin/sub-managers/admin-media-manager.ts` 仅封装 quarantine（:117）/unquarantine（:141），**无 protect/unprotect** → 媒体保护功能缺失 | P2 |
+| G-03 | account 邮箱验证 submitToken | `synapse-web/src/routes/assembly.rs:427`（`account/password/email/submitToken`）、`:433`（`account/3pid/email/submitToken`） | SDK `account/index.ts:257` 仅硬编码 `/register/email/submitToken`；密码重置 / 3PID 绑定的邮箱验证码提交流程无封装 | P2 |
 
 ### B.3 接口不匹配（路径或响应包裹结构）
 
@@ -2006,32 +1918,27 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 |---|---|---|---|---|---|
 | M-01 | media 签名下载 | `src/media/index.ts:439-470`（`getDownloadUrl`，客户端把 `signature`/`ts` 挂到 `:464-467`） | 真实签名端点 `synapse-web/src/routes/media/mod.rs:113-117` → handler `download.rs`（`download_media_signed` 读 `signature` + `expires`）；普通 `download_media` 也走同一套可选签名校验 | ~~SDK 把签名附加到普通 `download`，后端忽略 → 签名不生效；且 SDK 传 `ts`、后端读 `expires`~~ → **2026-12-10 已修复**：普通 `download`/`download_v1` 现在校验 `signature`（无效 → 403，残缺签名 URL → 403），`SignedMediaQuery` 同时接受 `expires` 与 `ts`；两侧时间戳统一按秒，13 位毫秒值在服务端换算回秒（`expiry_secs()`），SDK 侧 `getDownloadUrl` 也把毫秒入参换算成秒 | ~~P1~~ ✅ |
 | M-04 | thread 房间话题列表 | `src/thread/index.ts:136-152`（`getRoomThreads` 发 query `include`） | `synapse-web/src/routes/handlers/thread.rs`（`ListQuery` 读 `include`，见附录 D.2） | ~~`include` 被忽略，`include_all` 恒为默认~~ → **2026-10-20 已修复（B-20）**：`include=all\|participated` 真正生效，SQL 下推过滤 | ~~P2~~ ✅ |
-| M-07 | oidc 发现回退 | `src/client-auth.ts:59-61`（回退分支请求 `GET /auth_issuer`） | `synapse-web/src/routes/assembly.rs:198-204`（仅注册 `auth_metadata`，**无 `auth_issuer` 路由**） | 正常路径不触发；一旦落入 MSC2965 旧变体回退分支即 404 | P2 |
 
 ### B.4 参数传递错误（body / query 键名或必填缺失）
 
 | # | 功能模块 | SDK 位置（发出） | 后端位置（期望） | 影响与证据 | 等级 |
 |---|---|---|---|---|---|
-| P-01 | room_summary 批量摘要 | `src/room-summary/index.ts:498-516`（`batchGetSummaries` 发 `is_suggested_only`，见 `:504`）；`:532-546`（`fetchBatchSummaries` 见 `:543`） | `synapse-web/src/routes/room_summary.rs:526-535`（`RoomSummaryBatchRequest`，`#[serde(deny_unknown_fields)]` + `#[serde(default, rename="suggested_only")]`） | 键名 `is_suggested_only` 为未知字段 → `deny_unknown_fields` **400**。对照：同文件 `batchGetRoomSummaries`（`:456`）发的是**正确**的 `suggested_only`（`:469`） | P1 |
+| P-01 | room_summary 批量摘要 | `src/room-summary/index.ts:498-516`（`batchGetSummaries` 发 `is_suggested_only`，见 `:504`）；`:532-546`（`fetchBatchSummaries` 见 `:543`） | `synapse-web/src/routes/room_summary.rs`（`RoomSummaryBatchRequest`，`#[serde(deny_unknown_fields)]` + `#[serde(default, rename="suggested_only")]`） | 键名 `is_suggested_only` 为未知字段 → `deny_unknown_fields` **400**。对照：同文件 `batchGetRoomSummaries`（`:456`）发的是**正确**的 `suggested_only`（`:469`） | P1 |
 | P-02 | thread 创建话题 | `src/thread/index.ts:158-174`（`createThread` 发 `{event_id, name?}`） | `synapse-web/src/routes/handlers/thread.rs:24-36`（`CreateThreadBody` 需 `root_event_id` + `content`） | 字段名不符且缺必填 → 反序列化失败 400 | P1 |
 | P-03 | thread 全局创建话题 | `src/thread/index.ts:503-517`（`createGlobalThread` 发 `{room_id, event_id, name?}`） | 同上 `synapse-web/src/routes/handlers/thread.rs:24-36` | 同 P-02 | P1 |
 | P-04 | thread 创建回复 | `src/thread/index.ts:412-431`（`createThreadReply` 仅发 `{content}`） | `synapse-web/src/routes/handlers/thread.rs:58-65`（`CreateReplyBody` 需 `event_id` + `root_event_id` + `content`） | 缺必填字段 → 400 | P1 |
 | P-05 | thread 标记已读 | `src/thread/index.ts:322-340`（`markThreadRead` 发 `{read_up_to}`） | `synapse-web/src/routes/handlers/thread.rs:74-77`（`MarkReadBody` 需 `event_id` + `origin_server_ts`） | 字段名不符且缺必填 → 400 | P1 |
 | P-06 | thread 订阅 | `src/thread/index.ts:346-360`（`subscribeThread` 发 `{}`） | `synapse-web/src/routes/handlers/thread.rs:68-70`（`SubscribeBody` 需 `notification_level`） | 缺必填字段 → 400 | P1 |
-| P-07 | cas proxy | `src/cas/index.ts:315-327`（`proxy` 发 query `targetService`） | `synapse-web/src/routes/cas/mod.rs:72`（`ProxyQuery { target_service: String }`，**非 Option**） | 参数名不符且必填缺失 → 400 | P1 |
-| P-09 | cas 注册服务 | `src/cas/index.ts:170-185`（`createService` body 缺 `service_id`、用 `service_url` 代 `service_url_pattern`）；响应类型 `:69-72` 期望 `{id, name}` | `cas/mod.rs:100`（`RegisterServiceBody` 需 `service_id` + `name` + `service_url_pattern`）；响应 `cas/mod.rs:119` 用 `service_id`/`is_enabled` | 请求缺必填 + 响应字段名不符，注册服务链路不可用 | P1 |
 | P-10 | e2ee 创建密钥请求 | `src/room-keys/index.ts:49-53`（`CreateRoomKeyRequest` 仅 `room_id/session_id/device_id?`） | `synapse-web/src/routes/e2ee/devices.rs:376-382`（`CreateRoomKeyRequestBody` 需 `algorithm` + `room_id` + `session_id`） | 缺必填 `algorithm` → 400 | P1 |
 | P-12 | friend_room 添加好友 | `src/friend/sub-managers/friend-request-manager.ts:135-152`（`addFriend` body 于 `:149` 发 `{user_id, reason}`） | `synapse-web/src/routes/friend_room.rs:123-129`（`AddFriendRequest`，`#[serde(deny_unknown_fields)]`，字段为 `{user_id, message}`） | `reason` 为未知字段 → **400**。对照：同文件 `sendFriendRequest`（`:97-120`）发的是**正确**的 `message`（`:114`） | P1 |
-| P-08 | cas validate 系列 | `src/cas/index.ts:252-313`（`serviceValidate`/`proxyValidate`/`p3ServiceValidate` 发 query `pgtUrl`，见 `:261`/`:282`/`:303`） | `cas/mod.rs:62`/`:72`/`:82`（读 `pgt_url`，均 `Option`） | 参数名不符 → 后端静默丢弃（无 400，`pgt_url` 恒为 None） | P2 |
-| P-11 | e2ee 列表分页 | `src/device-keys/index.ts:398-414`（声明 `limit` 于 `:402`，但 params 仅写入 `status`/`room_id`/`session_id`，见 `:405-407`） | `synapse-web/src/routes/e2ee/devices.rs:338-351`（后端支持 `limit` 分页） | `limit` 参数从未下发 → 分页能力失效（静默） | P2 |
+| P-11 | e2ee 列表分页 | `src/device-keys/index.ts:398-414`（声明 `limit` 于 `:402`，但 params 仅写入 `status`/`room_id`/`session_id`，见 `:405-407`） | `synapse-web/src/routes/e2ee/devices.rs`（后端支持 `limit` 分页） | `limit` 参数从未下发 → 分页能力失效（静默） | P2 |
 
 ### B.5 响应解析异常（形状 / 包裹 / 序列化格式）
 
 | # | 功能模块 | SDK 位置（期望） | 后端位置（实际） | 影响与证据 | 等级 |
 |---|---|---|---|---|---|
-| R-03 | cas 校验响应格式 | `src/cas/index.ts:98-107`（`CasServiceValidateResponse`/`CasProxyResponse`，按 **JSON** 解析） | `cas/protocol.rs:7`（`service_validate` 返回 **`text/plain`** `yes\n{user}\n`）；`proxy_validate`/`proxy`/`p3_service_validate`（`cas/protocol.rs:25/53/68`）返回 **XML** | JSON 解析非 JSON 响应 → 抛错；CAS 校验链路不可用 | P1 |
 | R-04 | media 分块上传 | `src/media/index.ts:138-163`：`ChunkUploadResponse.received_bytes`（`:141`）、`ChunkUploadCompleteResponse.upload_id`（`:146`）、`ChunkUploadProgressResponse.received_chunks/bytes_received/total_bytes`（`:160-162`） | `synapse-web/src/routes/media/upload.rs`：chunk 返回 `uploaded_chunks/uploaded_size/status`（`:269-274`）、complete 返回 `content_uri/media_id/size`（`:292-294`）、progress 返回 `uploaded_chunks/uploaded_size/total_size`（`:335-342`） | 字段名系统性不符 → 分块进度/完成结果字段读到 `undefined`（`received_bytes`、`upload_id`、`received_chunks` 等） | P1 |
-| R-05 | e2ee 创建密钥请求响应 | `src/e2ee/index.ts:135-141`（`RoomKeyRequestResponse` 声明 `room_id/session_id/algorithm/state`）、`createRoomKeyRequest` `:308-310` | `synapse-web/src/routes/e2ee/devices.rs:275-300`（仅返回 `{request_id}`） | 期望的 4 个字段全部缺失 → 调用方拿到全 `undefined` | P1 |
+| R-05 | e2ee 创建密钥请求响应 | `src/e2ee/index.ts:135-141`（`RoomKeyRequestResponse` 声明 `room_id/session_id/algorithm/state`）、`createRoomKeyRequest` `:308-310` | `synapse-web/src/routes/e2ee/devices.rs`（仅返回 `{request_id}`） | 期望的 4 个字段全部缺失 → 调用方拿到全 `undefined` | P1 |
 | R-06 | e2ee 密钥请求列表分页 | `src/device-keys/index.ts:161-163` 与 `src/room-keys/index.ts:45-47`（`RoomKeyRequestsResponse` 仅 `requests`，**缺 `next_batch`**） | `synapse-web/src/routes/e2ee/devices.rs:319-351`（返回 `requests` + **`next_batch`**） | `next_batch` 游标丢失 → 无法翻页（数据截断） | P1 |
 | R-02 | thread 话题详情 | `src/thread/index.ts:225-238`（`getThread`）；响应类型 `IThreadResponse { thread }`（`:112-114`） | `synapse-web/src/routes/handlers/thread.rs:512-529`（`get_thread` 返回 `ThreadDetailResponse`，**非 `{thread}` 包裹**） | 取 `.thread` 得 `undefined`（形状不符） | P2 |
 
@@ -2039,17 +1946,17 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 
 | 功能模块 | SDK 位置 | 后端位置 | 结论 |
 |---|---|---|---|
-| admin 房间 redact | `src/admin/sub-managers/admin-room-manager.ts:480-486`（`POST /admin/room/{roomId}/redact`，V3 前缀） | `synapse-web/src/routes/admin/room/mod.rs:148-151`；响应 `{redacted}`（`management.rs:652-654`） | ✅ 路径与响应字段一致 |
+| admin 房间 redact | `src/admin/sub-managers/admin-room-manager.ts:480-486`（`POST /admin/room/{roomId}/redact`，V3 前缀） | `synapse-web/src/routes/admin/room/mod.rs:148-151`；响应 `{redacted}` | ✅ 路径与响应字段一致 |
 | appservices 管理面字面路径 | `src/.../app-service/index.ts`（统一 `/appservices`） | `synapse-web/src/routes/app_service.rs:728-744` | ✅ 一致（无历史下划线 bug） |
 | m.call.* 呼叫事件 | 走通用 `sendEvent`（`PUT /rooms/$roomId/send/$eventType/$txnId`，`client-send-paths.ts:43`） | `synapse-web/src/routes/room.rs:64` | ✅ 命中通用发事件端点 |
-| pushrules global | `getPushRulesByScope("global")` → `/pushrules/global` | `synapse-web/src/routes/push.rs:19` | ✅ 命中 |
+| pushrules global | `getPushRulesByScope("global")` → `/pushrules/global` | `synapse-web/src/routes/push.rs` | ✅ 命中 |
 
 ### B.7 扫描器口径与已知盲区
 
 1. **服务端面缺口 58 条不构成 SDK 问题**：gap report §6 的 58 条（federation 30 / admin 15 / app_service 13）多为 `SERVER_ONLY` 面（联邦/管理内部），非 SDK 客户端受众；仅 app_service 通配代理（G-01）与客户端面相关。
-2. **T3 70 条含解析器盲区假阳性**：分布于 key_backup 18 / media 15 / assembly 13 / cas 9 / push_notification 4 / msc4108_rendezvous 3 / room_summary 3 / oidc 2 / thread 2 / friend_room 1。经源码核对，**key_backup 的 `room_keys/keys` 族实际已实现**（`src/rust-crypto/backup.ts:624/691/756/772/977`、`PerSessionKeyBackupDownloader.ts:264`），属 T3 构造面识别盲区（构造器路径未命中调用面）→ **非真缺口**。其余 T3 项需按本轮同样方法逐条人工复核，勿直接当缺口处理。
+2. **T3 59 条含解析器盲区假阳性**：分布于 key_backup 18 / media 15 / assembly 13 / push_notification 4 / msc4108_rendezvous 3 / room_summary 3 / thread 2 / friend_room 1（cas 9 / oidc 2 已随端点移除）。经源码核对，**key_backup 的 `room_keys/keys` 族实际已实现**（`src/rust-crypto/backup.ts:624/691/756/772/977`、`PerSessionKeyBackupDownloader.ts:264`），属 T3 构造面识别盲区（构造器路径未命中调用面）→ **非真缺口**。其余 T3 项需按本轮同样方法逐条人工复核，勿直接当缺口处理。
 3. **`path-contract` 门禁实测（`pnpm quality:path-contract`）**：扫描 459 文件、提取 608 调用、匹配 579（含 1 通配）、豁免 29、**不匹配 0**、动态跳过 56、**未校验 8**、域外 7、已校验包装器 11、恒等包装器 46、**未覆盖包装器 3**。
-   - **未校验 8 个调用点**（动态路径，绕过静态校验）：形态 `this-method 4 / identifier 2 / other 1 / concat 1`；文件 `client-auth.ts:1`、`client.ts:1`、`room-summary/sub-managers/room-invite-policy-manager.ts:4`、`rust-crypto/backup.ts:1`、`rust-crypto/rust-crypto.ts:1`；包装器 `authedRequest 3 / request 1 / requestV3 4`。`client-auth.ts` 的未校验项即 M-07（`/auth_issuer` 回退）。
+   - **未校验 8 个调用点**（动态路径，绕过静态校验）：形态 `this-method 4 / identifier 2 / other 1 / concat 1`；文件 `client-auth.ts:1`、`client.ts:1`、`room-summary/sub-managers/room-invite-policy-manager.ts:4`、`rust-crypto/backup.ts:1`、`rust-crypto/rust-crypto.ts:1`；包装器 `authedRequest 3 / request 1 / requestV3 4`。
    - **未覆盖包装器 3 个**：`requestOtherUrl`、`rawJsonRequest`、`sendToDeviceRequest`——这些包装器发起的请求不在静态校验覆盖内，需人工兜底。
 4. **复现命令**（在 `/Users/ljf/Desktop/hu_ts/matrix-js-sdk`）：
    - 审计：`pnpm contract:sync && pnpm contract:codegen && node scripts/audit/compare-routes.mjs`
@@ -2067,7 +1974,7 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 | B.2 功能遗漏（GAP） | 3 | G-01（`appservice/fed_proxy` 通配代理）**仍未封装且待产品决策**；其余 2 条已随本轮封装修复 |
 | B.3 接口不匹配（路径/契约） | 6 | 全部已修 |
 | B.4 参数传递错误（body/query） | 12 | 全部已修（`createThread.name` 见下条说明） |
-| B.5 响应解析异常（形状/格式） | 6 | 全部已修（`getThreadReplies`/`getThread` 已适配裸响应形状；CAS 已改 `text/plain`/XML 解析；分块上传字段名已对齐；密钥请求列表已补 `next_batch`） |
+| B.5 响应解析异常（形状/格式） | 6 | 全部已修（`getThreadReplies`/`getThread` 已适配裸响应形状；分块上传字段名已对齐；密钥请求列表已补 `next_batch`） |
 
 > **2026-12-10 追加**：上文「27 条」是 2026-10-17 复核时点口径；此后 M-02 / M-06 / R-01 / M-05 已从 B.3 / B.5 删除（M-02、R-01 由后端改为包裹结构，M-06 经复核为过期条目，M-05 由后端补 `term` 别名），当前 B.2–B.5 合计 **24** 条（见 B.1）。其中 R-01 的处置方向与本节当时"SDK 适配裸数组"相反：后端 `/threads/{thread_id}/replies` 现返回 `{replies, next_batch?}`，SDK 两个 manager 同步改为解包（与 E.16 早已声明的 `next_batch` 游标对齐）。
 
@@ -2099,14 +2006,14 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 | ID | 级别 | 问题 | 证据位置 |
 |---|---|---|---|
 | I-01 | **P1** | `/summaries` 的成员投影表 `room_summary_members` **未随 membership 维护**：join 不写（新加入房间在 `/summaries` 里看不到）、leave 不清理（user1 实测 49 条已 leave 房间仍在返回）。`INNER JOIN` 把缺失放大成静默数据丢失。 | `synapse-services/src/room/summary/service.rs:54`；`synapse-storage/src/room_summary/repository/summaries.rs:110-124`；`synapse-services/src/room/membership/actions.rs:64`（`join_room` 无任何 summary 调用） |
-| I-02 | **P1** | 裸 `axum::extract::Json<T>` 的端点错误响应**缺 `errcode`**：`createRoom` 的 415 / 语法错 400 均返回 `text/plain`；`summaries/batch` 未知字段返回 **422 `text/plain`** 且泄漏内部字段名。`MatrixJson` 已正确实现但仅 17 处使用，裸 `Json` ≥60 处。 | `routes/handlers/room/management/create.rs:79`；对照 `routes/extractors/json.rs:16-35` |
+| I-02 | **P1** | 裸 `axum::extract::Json<T>` 的端点错误响应**缺 `errcode`**：`createRoom` 的 415 / 语法错 400 均返回 `text/plain`；`summaries/batch` 未知字段返回 **422 `text/plain`** 且泄漏内部字段名。`MatrixJson` 已正确实现但仅 17 处使用，裸 `Json` ≥60 处。 | `routes/handlers/room/management/create.rs:79`；对照 `routes/extractors/json.rs` |
 | I-03 | P2 | 登录失败返回 **`401` + `M_FORBIDDEN`**：规范（`login.yaml`）规定失败为 **403 `M_FORBIDDEN`**，401 会让「通用 401 处理」误伤登录接口。~~且连续 3 次失败无限流~~ → **2026-10-18 复核更正：限流存在**（第 6 次 429 + `retry_after_ms=300000`，阈值 `login_failure_lockout_threshold: 5`；原报告只试了 3 次）。 | `POST /_matrix/client/v3/login`；`synapse-services/src/auth/login.rs:53`；`synapse-web/src/utils/login_lockout.rs` |
 | I-04 | P2 | `createRoom` 对 `{"name":123}` **静默接受并 200**（`Json<Value>` 无类型校验，非字符串被跳过）。 | `create.rs` |
-| I-05 | P3 | `/summaries` 的 `INNER JOIN room_summary_members` 使"投影无行"变成永久不可见（无告警、无回退）。 | `synapse-storage/src/room_summary/repository/summaries.rs:226` |
+| I-05 | P3 | `/summaries` 的 `INNER JOIN room_summary_members` 使"投影无行"变成永久不可见（无告警、无回退）。 | `synapse-storage/src/room_summary/repository/summaries.rs` |
 
 **已核实无问题**（防复报）：401 三态（`M_MISSING_TOKEN` / `M_UNKNOWN_TOKEN` / 200）、403 admin 面、404 分 `M_UNRECOGNIZED` 与 `M_NOT_FOUND`、405、`400 M_INVALID_PARAM`（非法用户/房间 ID）、非成员读单房间 `/summary` 返回 403、`M_UIA_REQUIRED` 注销流程。
 
-**401 口径（BE-2）**：客户端 C-S API 的 access/refresh token 失败**只允许**两种 errcode —— 未携带令牌 `M_MISSING_TOKEN`，令牌无效/过期/撤销/重放 `M_UNKNOWN_TOKEN`；签名媒体的 `signature` 缺失/失效同理（`media/download.rs`）。`M_UNAUTHORIZED` 仅保留给**非 access-token 凭据**：federation `X-Matrix` 签名与重放检测、OpenID token 校验、OIDC/SAML 凭据（`middleware/federation_auth.rs`、`routes/oidc/*`、`routes/federation/mod.rs`），不得出现在任何 client/vendor/admin/media/appservice 端点。
+**401 口径（BE-2）**：客户端 C-S API 的 access/refresh token 失败**只允许**两种 errcode —— 未携带令牌 `M_MISSING_TOKEN`，令牌无效/过期/撤销/重放 `M_UNKNOWN_TOKEN`；签名媒体的 `signature` 缺失/失效同理（`media/download.rs`）。`M_UNAUTHORIZED` 仅保留给**非 access-token 凭据**：federation `X-Matrix` 签名与重放检测、OpenID token 校验（`middleware/federation_auth.rs`、`routes/federation/mod.rs`），不得出现在任何 client/vendor/admin/media/appservice 端点。
 
 **一处需澄清的"疑似越权"**：普通用户 `/summaries` 返回的 12 条非 joined 房间，经 `room_memberships` 对拍确认全部是 **invite**（invite 用户看摘要符合语义），**不构成越权**；越权判据必须对拍成员关系，不能只看列表内容。
 
@@ -2236,34 +2143,9 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 
 ## 附录 E — 请求参数/响应契约修复（2026-10-20，B-22 ~ B-32 / D-15）
 
-本节记录后端缺口台账 §O 共 12 条的落地口径，**同为人工维护段，重新生成契约时原样保留**。
+本节记录后端缺口台账 §O 共 10 条的落地口径（OIDC PKCE 与 CAS `renew` 两条随对应端点移除），**同为人工维护段，重新生成契约时原样保留**。
 与附录 D 同源，根因仍是三类：**参数声明但未消费**、**消费了非规范名**、**路由整体缺失**。
 所有 `alias` 都只做「输入兼容」，响应侧只输出规范名。
-
-### E.1 B-22 OIDC authorize 的 PKCE（RFC 7636）
-
-端点：`GET /_matrix/client/v3/oidc/authorize`（`synapse-web/src/routes/oidc/provider.rs`）。
-
-| 参数 | 必填 | 行为 |
-|---|---|---|
-| `response_type` | ✅ | 仅 `code`；其它 → 400 |
-| `client_id` | ✅ | 已注册客户端按其 `redirect_uris` 校验；未注册客户端仅接受本服务器回调或 allowlist 内的 URI |
-| `redirect_uri` | ✅ | 必须属于该 `client_id`，否则 400（否则是开放重定向） |
-| `scope` | ❌ | 必须是配置 `scopes` 的子集 |
-| `state` / `nonce` | ❌ | 缺省由服务端生成，并在响应中原样返回 |
-| `code_challenge` | ❌ | 客户端自带时**必须**随后带 `code_verifier` 换 token |
-| `code_challenge_method` | ❌ | 仅 `S256`；缺省按 `plain` 处理并拒绝（400 `M_INVALID_PARAM`） |
-
-1. **不再下发 verifier（安全修复）**：响应固定为
-   `{"authorization_url", "state", "nonce"}`，**没有** `code_verifier` 字段。此前下发 verifier
-   等于让任何调用方都能在 token 端点冒充客户端，PKCE 形同虚设。
-2. **challenge 长度校验**：43–128 个 unreserved 字符，越界 → 400。
-3. **服务端代生成仅限机密客户端**：只有请求里**完全没有** `code_challenge` 时，服务端才生成
-   `(verifier, challenge=S256(verifier))` 并把 verifier 只留在会话存储里（`oidc_sessions`），
-   永不回传；客户端自带 challenge 时服务端**不生成** verifier，token 端点用会话里的
-   challenge 校验客户端提交的 verifier。
-4. **会话存储形状不变**：仍是 `(state, nonce, code_verifier, code_challenge, code_challenge_method, redirect_uri)`，
-   区别只在「自带 challenge 的会话 `code_verifier` 为空串」。
 
 ### E.2 B-23 `publicRooms` 的 `server`
 
@@ -2357,21 +2239,6 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
    两者都给时 serde 取先出现的那个键，不做额外合并。
 2. 值域：无符号整数；不可解析时按缺省处理（与既有 `full_state` / `since` 的宽松策略一致）。
 
-### E.9 B-30 CAS `proxyValidate` 的 `renew`
-
-| 端点 | `service` | `ticket` | `renew` | `pgt_url` |
-|---|---|---|---|---|
-| `GET /_synapse/cas/proxyValidate` | ✅ | ✅ | ✅ | ✅ |
-| `GET /_synapse/cas/serviceValidate` | ✅ | ✅ | ✅ | ✅ |
-| `GET /_synapse/cas/p3/serviceValidate` | ✅ | ✅ | ✅ | ✅ |
-
-1. 此前 `proxyValidate` 声明了 `service`/`ticket` 却漏了 `renew`，按 CAS 协议带 `renew` 的调用
-   会因 `Query` 反序列化失败而 400（`renew` 是可选布尔，缺省 false）。
-2. 三个端点现在都接受并解析 `renew`（`#[serde(rename = "renew")] _renew: Option<bool>`），
-   当前实现不使用其值，但**不再因为多传一个合法参数而拒绝请求**。
-3. CAS 协议面统一挂在 `/_synapse/cas` 下（避免占用根级 `/login`、`/logout`）；
-   Matrix 侧的 SSO 入口是 `/_matrix/client/v3/login/sso/redirect/cas`，不在此列表。
-
 ### E.10 B-31 语音消息删除路由
 
 | 项 | 值 |
@@ -2407,9 +2274,9 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
 
 | 产物 | 坐标 | 条数 | 用途 |
 |---|---|---|---|
-| `docs/openapi/route-table.json` | golden × default | **921** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
-| `docs/openapi/route-table-sdk.json` | sdk × all | **991** | 出货组合摄入的最大完整面（P4-2 起 `cas-sso` 不在 `all-extensions` 内；源码可见面的 1005 见 §1） |
-| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（2026-12-01 实测 904/915/922、953/964/972）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
+| `docs/openapi/route-table.json` | golden × default | **919** | CI drift 基线、`placeholder_scan_tests` 的唯一输入 |
+| `docs/openapi/route-table-sdk.json` | sdk × all | **963** | 出货组合摄入的最大完整面（源码可见面的 1005 见 §1） |
+| `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json` | 两 lane × 三 profile，共 6 份 | **各文件自带 `entry_count`**（2026-12-27 实测 919/930/930、952/963/963）—— 不在此手抄，见下方复算命令 | 契约提取的输入 |
 
 > **这三行不再手抄数字的理由**：2026-10-24 复核发现它们全是旧读数（`968 / 975` 与
 > `968/979/986、1029/1040/1048`），而 R6 门禁只比对 `route-table-sdk.json` 与 fixture，
@@ -2429,7 +2296,7 @@ JWT 用的服务端秘密（上游配置模型没有这三个键），**永不�
    以证明这条断言真的会失败。
 3. **两视图都由 `gen_route_table.py` 生成**，命令分别指向对应 fixture；任何一份 fixture 重导后
    都要重跑两视图，否则 R6 报 drift。
-4. **不要拿 golden 视图当全集**：它刻意不含 feature-gated 路由族（`/voice/*`、SAML/CAS 回调、
+4. **不要拿 golden 视图当全集**：它刻意不含 feature-gated 路由族（`/voice/*`、
    `server-notifications` 等）；SDK 侧对账请用 `route-table-sdk.json`。
 
 ### E.13 本轮计数变化
@@ -2794,7 +2661,7 @@ URL，记录保留在文件注释中，无活动条目）。
 
 ```
 SDK 站点 112（其中 29 个解出唯一 method，做了方法校验）
-后端 ledger 路径 986
+后端 ledger 路径 963
 allowlist 条目 0，命中 0
 ✅ 所有 SDK 调用的端点都在 ledger 中（且 method 一致）
 ```

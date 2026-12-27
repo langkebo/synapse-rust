@@ -71,6 +71,8 @@ pub mod application_service;
 pub mod background_update_service;
 /// The `captcha_service` module.
 pub mod captcha_service;
+/// 官方客户端接入控制（TJG-Client-Proof v1）。
+pub mod client_access;
 /// The `client_push_service` module.
 pub mod client_push_service;
 /// The `content_scanner` module.
@@ -130,14 +132,6 @@ pub mod notification_pipeline;
 /// Wake-up decorator around the storage-layer event writer, used to release
 /// long-polling sliding-sync clients as soon as an event is persisted.
 pub mod notifying_event_writer;
-/// Registered OAuth/OIDC client lookups consumed by the authorize endpoint.
-pub mod oauth_client_service;
-/// The `oidc_service` module.
-pub mod oidc_service;
-/// The `oidc_session_service` module.
-pub mod oidc_session_service;
-/// The `oidc_user_mapping_service` module.
-pub mod oidc_user_mapping_service;
 /// The `one_time_invite_service` module.
 pub mod one_time_invite_service;
 /// The `presence_service` module.
@@ -190,13 +184,6 @@ pub mod uia_service;
 pub mod user_service;
 
 // =============================================================================
-// L2 — Optional authentication extensions (feature-gated, off by default)
-// =============================================================================
-/// The `builtin_oidc_provider` module.
-#[cfg(feature = "builtin-oidc")]
-pub mod builtin_oidc_provider;
-
-// =============================================================================
 // L3 — Experimental / non-core extensions (feature-gated, off by default)
 // =============================================================================
 /// The `friend_room_service` module.
@@ -206,21 +193,6 @@ pub mod friend_room_service;
 /// The `voice_service` module.
 #[cfg(feature = "voice-extended")]
 pub mod voice_service;
-
-/// The `saml_service` module.
-#[cfg(feature = "saml-sso")]
-pub mod saml_service;
-
-/// XML-DSig verification for SAML protocol messages.
-#[cfg(feature = "saml-sso")]
-pub mod saml_signature;
-
-#[cfg(all(test, feature = "saml-sso"))]
-mod saml_signature_tests;
-
-/// The `cas_service` module.
-#[cfg(feature = "cas-sso")]
-pub mod cas_service;
 
 /// The `beacon_service` module.
 #[cfg(feature = "beacons")]

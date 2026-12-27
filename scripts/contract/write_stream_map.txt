@@ -23,7 +23,6 @@
 #                        **或**向联邦对端广播房间级 PDU/EDU（sticky 元数据就是这一类）；
 #   * `device_lists` —— 写 `device_lists_stream` / `device_lists_changes`
 #                        （建设备、改设备名、删设备、改设备密钥/交叉签名），
-#                        之后 `broadcast_device_list_update` 会给同房间的远端服务器发
 #                        `m.device_list_update` EDU —— 重复就是重复广播。
 #
 # ⚠️ 棘轮的**盲区**：它比的是路由集合，不是 handler 行为。一条已经存在的路由**开始**
@@ -113,14 +112,9 @@ POST	/_matrix/client/v3/keys/upload	device_lists
 POST	/_matrix/client/v3/keys/upload/{device_id}	device_lists
 POST	/_matrix/client/v3/knock/{room_id_or_alias}	events
 POST	/_matrix/client/v3/login	-
-POST	/_matrix/client/v3/login/saml/callback	-
-POST	/_matrix/client/v3/login/sso/redirect/saml	-
 POST	/_matrix/client/v3/logout	-
 POST	/_matrix/client/v3/logout/all	device_lists
 POST	/_matrix/client/v3/notifications/{notification_id}/ack	-
-POST	/_matrix/client/v3/oidc/login	-
-POST	/_matrix/client/v3/oidc/logout	-
-POST	/_matrix/client/v3/oidc/token	-
 POST	/_matrix/client/v3/presence/list	presence
 POST	/_matrix/client/v3/presence/{user_id}/status	presence
 PUT	/_matrix/client/v3/presence/{user_id}/status	presence
@@ -370,7 +364,6 @@ POST	/_matrix/federation/v2/user/keys/query	-
 #     （`synapse-storage/src/room/admin.rs:417`），没有 `m.room.join_rules`。
 #
 # ⚠️ 与客户端面**同名不同路**：`/_matrix/client/v3/admin/room/{id}/redact` 住在客户端
-#    命名空间（已归 `events`），而 `/_synapse/admin/v1/rooms/{id}/cascade_redact` **不**
 #    持久化 `m.room.redaction`（只回填 `events.redacted_by`），所以后者是 `-`。
 POST	/_synapse/admin/v1/account/{user_id}	-
 POST	/_synapse/admin/v1/account_data_callbacks	-
@@ -398,9 +391,6 @@ POST	/_synapse/admin/v1/burn/media/replay	-
 POST	/_synapse/admin/v1/burn/pending/replay	-
 POST	/_synapse/admin/v1/burn/redaction/replay	-
 POST	/_synapse/admin/v1/captcha/cleanup	-
-POST	/_synapse/admin/v1/cas/services	-
-DELETE	/_synapse/admin/v1/cas/services/{service_id}	-
-POST	/_synapse/admin/v1/cas/users/{user_id}/attributes	-
 POST	/_synapse/admin/v1/cleanup/all	-
 POST	/_synapse/admin/v1/cleanup/rooms	-
 POST	/_synapse/admin/v1/cleanup/tokens	-
@@ -479,7 +469,6 @@ POST	/_synapse/admin/v1/rooms/{room_id}/backfill	events
 POST	/_synapse/admin/v1/rooms/{room_id}/ban	events
 POST	/_synapse/admin/v1/rooms/{room_id}/ban/{user_id}	events
 POST	/_synapse/admin/v1/rooms/{room_id}/block	-
-POST	/_synapse/admin/v1/rooms/{room_id}/cascade_redact	-
 POST	/_synapse/admin/v1/rooms/{room_id}/kick	events
 POST	/_synapse/admin/v1/rooms/{room_id}/kick/{user_id}	events
 DELETE	/_synapse/admin/v1/rooms/{room_id}/listings/public	-
@@ -496,11 +485,6 @@ DELETE	/_synapse/admin/v1/rooms/{room_id}/reports/{report_id}	-
 POST	/_synapse/admin/v1/rooms/{room_id}/search	-
 POST	/_synapse/admin/v1/rooms/{room_id}/unban/{user_id}	events
 POST	/_synapse/admin/v1/rooms/{room_id}/unblock	-
-PUT	/_synapse/admin/v1/saml/config	-
-POST	/_synapse/admin/v1/saml/logout	-
-DELETE	/_synapse/admin/v1/saml/mapping/{name_id}	-
-PUT	/_synapse/admin/v1/saml/mapping/{name_id}	-
-POST	/_synapse/admin/v1/saml/metadata/refresh	-
 POST	/_synapse/admin/v1/send_server_notice	events
 DELETE	/_synapse/admin/v1/server_notices/{notice_id}	-
 POST	/_synapse/admin/v1/shutdown_room	-

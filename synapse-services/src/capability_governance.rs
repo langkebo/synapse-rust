@@ -236,45 +236,6 @@ pub struct CapabilityGovernance {
     route_surface: HashSet<RouteCheck>,
 }
 
-/// List the SSO provider brands clients may see in the login flows.
-///
-/// This is the **single source of truth** shared by two surfaces that used to
-/// drift apart:
-///
-/// * `GET /capabilities` → `m.sso.providers` ([`CapabilityGovernance::sso_providers`])
-/// * `GET /login` → `flows[].identity_providers`
-///   (`synapse-web/src/routes/auth_compat.rs::get_login_flows`)
-///
-/// 判据 = 「配置启用」**且**「承载该 provider 的路由确实编译进来了」，与
-/// `CapabilityGovernance::manifest_has_route` 一族同一条不变量：声明的每个 brand
-/// 都必须能落到真实路由上，否则客户端按 brand 拼 URL 只会拿到 404
-/// （BE-01 同类——`m.voice` 曾无条件 `true` 而 `/_matrix/vendor/v1/voice/*` 全 404）。
-///
-/// * `saml` —— 25 条路由只在 `saml-sso` feature 下注册；且配置必须真的能拉起
-///   SAML 服务，判据与 `SamlConfig::is_enabled()`（`enabled` + metadata）以及
-///   `/login/sso/redirect` 逐字一致。
-/// * `oidc` —— 只认**外部** OIDC IdP（`config.oidc.is_enabled()`）。外部 OIDC 的
-///   `/login/sso/redirect`、`/oidc/callback` 恒注册，故无需 feature 门控。
-///   内置 provider（`builtin-oidc`）**不进**这里：它有自己的 `m.login.oidc` 流与
-///   `POST /_matrix/client/v3/oidc/login`，`/login/sso/redirect` 并不服务它。
-/// * `cas` —— 无配置面，只要编入 `cas-sso` 即注册路由（并有独立的 `m.login.cas` 流）。
-///   P4-2 起 `cas-sso` 已从 `all-extensions` 移除（实验性、无配置面 ⇒ 指不到真实
-///   IdP），生产组合默认不含 CAS；仅显式 `--features cas-sso` 构建时才宣告。
-pub fn sso_provider_brands(config: &Config) -> Vec<&'static str> {
-    let mut brands = Vec::new();
-    if cfg!(feature = "saml-sso") && config.saml.is_enabled() {
-        brands.push("saml");
-    }
-    if config.oidc.is_enabled() {
-        brands.push("oidc");
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        brands.push("cas");
-    }
-    brands
-}
-
 impl CapabilityGovernance {
     /// See [`new`].
     pub fn new(config: &Config, route_surface: Vec<RouteCheck>) -> Self {

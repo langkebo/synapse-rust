@@ -68,17 +68,15 @@ pub struct LedgerArtifact {
 /// The `ProfileFlagsJson` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProfileFlagsJson {
-    /// The `oidc_enabled` field.
-    pub oidc_enabled: bool,
     /// The `worker_enabled` field.
     pub worker_enabled: bool,
-    /// The `saml_enabled` field.
-    pub saml_enabled: bool,
+    /// 导出二进制是否编译了 `all-extensions`（用于区分 golden / sdk lane）。
+    pub extensions_enabled: bool,
 }
 
 impl From<&ProfileFlags> for ProfileFlagsJson {
     fn from(f: &ProfileFlags) -> Self {
-        Self { oidc_enabled: f.oidc_enabled, worker_enabled: f.worker_enabled, saml_enabled: f.saml_enabled }
+        Self { worker_enabled: f.worker_enabled, extensions_enabled: cfg!(feature = "all-extensions") }
     }
 }
 
@@ -104,14 +102,9 @@ pub struct LedgerEntryJson {
 /// Named profile presets recognised by the exporter. Centralised here
 /// so both the binary CLI and consumer tests agree on the set.
 pub fn profile_for_name(name: &str) -> Option<ProfileFlags> {
-    let saml_enabled = cfg!(feature = "saml-sso");
-
     match name {
         "default" => Some(ProfileFlags::DEFAULT),
-        "oidc" => Some(ProfileFlags { oidc_enabled: true, ..ProfileFlags::DEFAULT }),
-        "worker" => Some(ProfileFlags { worker_enabled: true, ..ProfileFlags::DEFAULT }),
-        "saml" => Some(ProfileFlags { saml_enabled, oidc_enabled: true, ..ProfileFlags::DEFAULT }),
-        "all" => Some(ProfileFlags { oidc_enabled: true, worker_enabled: true, saml_enabled }),
+        "worker" | "all" => Some(ProfileFlags { worker_enabled: true }),
         _ => None,
     }
 }
@@ -284,12 +277,8 @@ mod tests {
     #[test]
     fn worker_profile_strictly_supersets_default() {
         let default = build_artifact("default", &ProfileFlags::DEFAULT, None, "2026-05-02T00:00:00Z".into());
-        let worker = build_artifact(
-            "worker",
-            &ProfileFlags { worker_enabled: true, ..ProfileFlags::DEFAULT },
-            None,
-            "2026-05-02T00:00:00Z".into(),
-        );
+        let worker =
+            build_artifact("worker", &ProfileFlags { worker_enabled: true }, None, "2026-05-02T00:00:00Z".into());
         assert!(worker.entry_count > default.entry_count);
         let heartbeat = "/_synapse/worker/v1/workers/{worker_id}/heartbeat";
         assert!(worker.entries.iter().any(|e| e.path == heartbeat));
@@ -327,12 +316,9 @@ mod tests {
 
     #[test]
     fn profile_flags_respect_compiled_features() {
-        let saml = profile_for_name("saml").expect("saml profile should exist");
         let all = profile_for_name("all").expect("all profile should exist");
 
-        assert_eq!(saml.saml_enabled, cfg!(feature = "saml-sso"));
-        assert_eq!(all.saml_enabled, cfg!(feature = "saml-sso"));
-        assert!(all.oidc_enabled);
         assert!(all.worker_enabled);
+        assert!(!profile_for_name("default").unwrap().worker_enabled);
     }
 }

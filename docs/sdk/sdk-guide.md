@@ -86,7 +86,7 @@ const caps = await http.get<{
     'm.room_versions': { default: string; available: Record<string, string> };
     'm.change_password'?: { enabled: boolean };
     'm.set_displayname'?: { enabled: boolean };
-    // 认证后还会追加 io.hula.* / m.sso / external_services 等
+    // 认证后还会追加 io.hula.* / external_services 等
   };
 }>('/_matrix/client/v3/capabilities');
 ```
@@ -168,7 +168,7 @@ export async function call<T>(
 | `M_UNKNOWN_TOKEN` | 令牌无效/过期/已登出/已撤销 | 若有 refresh_token 就 refresh 一次；失败再清会话并跳登录 |
 
 **关键**：客户端 C-S 面的 401 只有这两个 errcode（BE-2）。`M_UNAUTHORIZED` 不属于 C-S 规范面，
-只用于 federation / OpenID / OIDC/SAML 等非 access-token 凭据校验 —— 在 C-S 端点上看到它属于服务端缺陷。
+只用于 federation / OpenID 等非 access-token 凭据校验 —— 在 C-S 端点上看到它属于服务端缺陷。
 
 注意：`?access_token=` 查询参数被服务端忽略，带 query token 的请求会得到 `M_MISSING_TOKEN`。
 

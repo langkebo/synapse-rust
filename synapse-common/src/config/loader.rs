@@ -173,17 +173,6 @@ impl Config {
             self.smtp.from = resolve_env_in_string(&self.smtp.from)?;
         }
 
-        if self.oidc.enabled {
-            self.oidc.issuer = resolve_env_in_string(&self.oidc.issuer)?;
-            self.oidc.client_id = resolve_env_in_string(&self.oidc.client_id)?;
-            self.oidc.client_secret = self.oidc.client_secret.take().map(|v| resolve_env_in_string(&v)).transpose()?;
-        }
-
-        if self.saml.enabled {
-            self.saml.metadata_url = self.saml.metadata_url.take().map(|v| resolve_env_in_string(&v)).transpose()?;
-            self.saml.sp_entity_id = resolve_env_in_string(&self.saml.sp_entity_id)?;
-        }
-
         self.admin_registration.shared_secret = resolve_env_in_string(&self.admin_registration.shared_secret)?;
         self.admin_registration.ip_whitelist = self
             .admin_registration

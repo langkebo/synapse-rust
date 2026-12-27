@@ -9,8 +9,8 @@
 //! schema_health_check, trigram_ranking, server_notification), media
 //! (url_preview_storage, voice), room (relations, retention, room_summary,
 //! room_tag, beacon, widget, burn_after_read, friend_room), auth
-//! (email_verification, refresh_token, registration_token, saml, cas,
-//! privacy), application (module), plus the new ai and rtc domain groups.
+//! (email_verification, refresh_token, registration_token, privacy),
+//! application (module), plus the new ai and rtc domain groups.
 
 /// Compile-time type identity check: asserts that two paths resolve to the
 /// same concrete type. If either path is unreachable or the types differ,
@@ -234,7 +234,7 @@ fn test_friend_room_storage_path_identity() {
 
 // =============================================================================
 // auth domain grouping (email_verification, refresh_token, registration_token,
-// saml, cas, privacy)
+// privacy)
 // =============================================================================
 
 #[test]
@@ -268,26 +268,6 @@ fn test_refresh_token_storage_path_identity() {
 fn test_registration_token_storage_path_identity() {
     let legacy_ref: Option<&synapse_storage::RegistrationTokenStorage> = None;
     let grouped_ref: Option<&synapse_storage::auth::RegistrationTokenStorage> = None;
-    if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
-        assert_same_type(a, b);
-    }
-}
-
-#[cfg(feature = "saml-sso")]
-#[test]
-fn test_saml_storage_path_identity() {
-    let legacy_ref: Option<&synapse_storage::SamlStorage> = None;
-    let grouped_ref: Option<&synapse_storage::auth::SamlStorage> = None;
-    if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
-        assert_same_type(a, b);
-    }
-}
-
-#[cfg(feature = "cas-sso")]
-#[test]
-fn test_cas_storage_path_identity() {
-    let legacy_ref: Option<&synapse_storage::CasStorage> = None;
-    let grouped_ref: Option<&synapse_storage::auth::CasStorage> = None;
     if let (Some(a), Some(b)) = (legacy_ref, grouped_ref) {
         assert_same_type(a, b);
     }

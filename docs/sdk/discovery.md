@@ -11,7 +11,6 @@
 - [能力 `/capabilities`](#能力-capabilities)
 - [`.well-known` 发现](#well-known-发现)
 - [登录流程发现 `GET /login`](#登录流程发现-get-login)
-- [OIDC / 认证元数据](#oidc--认证元数据)
 - [服务端版本与健康检查](#服务端版本与健康检查)
 - [客户端接入顺序](#客户端接入顺序)
 
@@ -95,7 +94,6 @@
 | 仅认证后出现 | 含义 |
 |---|---|
 | `io.hula.friends` | 好友系统（`/_matrix/vendor/v1/friends/*`）可用 |
-| `m.sso` | 含 `providers` 列表的 SSO 能力 |
 | `external_services` | 外部服务注册可用 |
 | `io.hula.voice_extended` | 扩展语音消息 |
 | `io.hula.burn_after_read` | 阅后即焚 |
@@ -228,8 +226,6 @@
 | `GET /.well-known/matrix/client` | 无 | `{"m.homeserver":{"base_url":"..."}}`；配置了 `map_style_url` 时额外含 `m.tile_server.map_style_url` |
 | `GET /.well-known/matrix/server` | 无 | `{"m.server":"host:8448"}`（端口取 `federation_port`） |
 | `GET /.well-known/matrix/support` | 无 | 配置了 `server.support_url` 时为 `{"support_page":"https://..."}`；否则为 `{}`（**不返回 `contacts`**） |
-| `GET /.well-known/openid-configuration` | 无 | OIDC 发现文档（`issuer`、`authorization_endpoint`、`token_endpoint`、`userinfo_endpoint`、`jwks_uri`） |
-| `GET /.well-known/jwks.json` | 无 | OIDC 签名公钥集 |
 
 客户端接入应遵循：**用户输入 `example.org` → 拉 `https://example.org/.well-known/matrix/client`
 → 取 `m.homeserver.base_url` 作为 API 基址**。`m.homeserver.base_url` 与 `m.server` 是两回事
@@ -250,60 +246,17 @@
 }
 ```
 
-- **默认构建**只返回上面两种。`identity_providers` 与 `GET /capabilities` 的
-  `m.sso.providers` **同源**（`capability_governance::sso_provider_brands`），两边口径永远一致：
-  - `saml` —— 编译了 `saml-sso` **且**运行时 SAML 可用（`saml.enabled` 且已配置
-    `metadata_url` / `metadata_xml`，与 `SamlConfig::is_enabled()` 完全一致）；
-  - `oidc` —— 运行时配置了**外部** OIDC IdP（`oidc.enabled` + `issuer` + `client_id`）；
-  - `cas` —— 只看编译特性 `cas-sso`（CAS 没有配置面，编进来即注册路由）。
-  - 内置 OIDC provider（`builtin-oidc`）**不出现在** `identity_providers` / `m.sso.providers`，
-    它通过独立的 `m.login.oidc` 流表达（且需运行时配置了内置 provider）。
-
-- 参考部署（`--features all-extensions`）**不含 `cas-sso`**（CAS 是显式 opt-in，需要单独
-  `--features cas-sso`），SAML 未启用、无外部 OIDC，因此 `flows` 与上面的默认构建一致，
-  仍只有 `m.login.password` / `m.login.token`。
-- 显式编入 `--features cas-sso` 后，`flows` 会多出 `m.login.cas` 与带 `cas` provider 的
-  `m.login.sso`，形如：
-
-```json
-{
-  "flows": [
-    { "type": "m.login.password" },
-    { "type": "m.login.token" },
-    { "type": "m.login.cas" },
-    { "type": "m.login.sso",
-      "identity_providers": [
-        { "id": "cas", "name": "CAS", "brand": "cas" }
-      ] }
-  ]
-}
-```
-
-- provider 已按「配置启用 + 路由已编译」收敛，`identity_providers` 中每一项都应能真正
-  发起跳转；仍建议 SDK 对跳转失败（4xx/5xx）降级到密码登录，而不是崩溃。
-- 返回的 `type` 随构建特性与配置变化。
+- `/login` 的 `flows` **只有** `m.login.password` 与 `m.login.token`；不再返回
+  `m.login.sso` / `m.login.cas` / `m.login.oidc`，也没有 `identity_providers`。
+- OIDC / SAML / CAS / SSO 登录及发现路由已删除；旧路由（`/login/sso/*`、`/oidc/*`、
+  `/saml/*`、`/.well-known/openid-configuration`、`/.well-known/jwks.json`、
+  `/auth_metadata` 等）返回 **404 `M_UNRECOGNIZED`**。
 - `m.login.application_service` **不在此列表**（与上游一致），但 `POST /login` 仍接受它。
 - 客户端应遍历 `flows` 渲染登录方式，而不是内置固定列表。
-- 跳转端点：`GET /_matrix/client/v3/login/sso/redirect/saml?redirectUrl=` 与
-  `GET /_matrix/client/v3/login/sso/redirect/cas?redirect_after=`
-  （详见 [authentication.md](./authentication.md#saml-20-单点登录)）。
 
 > 注册的 UIA 流程与登录**不同**：`POST /register` 不带 `auth` 时返回 **401** 且体为
 > `{"flows":[{"stages":["m.login.dummy"]},{"stages":["m.login.password"]}],"params":{},"session":"<uuid>"}`。
 > 详见 [authentication.md](./authentication.md)。
-
----
-
-## OIDC / 认证元数据
-
-| 端点 | 行为 |
-|---|---|
-| `GET /_matrix/client/v1/auth_metadata`（MSC2965） | **仅在启用 OIDC/SSO 时**返回元数据（含 `ui_locales_supported`）。未启用时实测返回 **404 `M_UNRECOGNIZED`**，`error` 为 `Authentication metadata is not available because OIDC/SSO is not enabled` |
-| `GET /_matrix/client/unstable/org.matrix.msc2965/auth_metadata` | 同上，不稳定命名空间 |
-| `GET /.well-known/openid-configuration` | 独立于上者，**默认配置下也返回 200** |
-
-**语言支持**：服务端只提供 `en`。启用 OIDC 时 `ui_locales_supported` 为 `["en"]`；
-**未启用 OIDC 时没有该字段可读**——客户端不得假设该字段一定存在，界面文案一律客户端本地化。
 
 ---
 
@@ -340,7 +293,7 @@ const versions = await fetch(`${base}/_matrix/client/v3/versions`).then(r => r.j
 const slidingSync = versions.unstable_features['org.matrix.simplified_msc3575'] === true;
 const supportsDelayed = versions.unstable_features['org.matrix.msc4140'] === true;
 
-// 3) 登录后补读能力（这一步才能看到 io.hula.friends 等 5 项）
+// 3) 登录后补读能力（这一步才能看到 io.hula.friends 等 4 项）
 const caps = await call(base, '/_matrix/client/v3/capabilities', accessToken);
 const friendsEnabled = caps.capabilities['io.hula.friends']?.enabled === true;
 const canThread = caps.capabilities['m.thread']?.enabled === true;
@@ -349,5 +302,4 @@ const canThread = caps.capabilities['m.thread']?.enabled === true;
 **常见误用**
 
 - ❌ 用 `server_version` 判断功能（版本号与能力无关，能力随配置变化）。
-- ❌ 假设 `/capabilities` 一定含 `m.sso`（未认证时不含）。
 - ❌ 把 `m.room_versions.available` 当数组（它是对象，键是版本号字符串）。

@@ -606,41 +606,6 @@ fn test_get_login_flows_always_includes_password_and_token() {
 }
 
 #[test]
-fn test_get_login_flows_includes_sso_when_oidc_enabled() {
-    // When `ctx.oidc_service.is_some()`, the handler adds an SSO flow with
-    // an `oidc` identity_provider entry.
-    let oidc_service_present = true;
-    if oidc_service_present {
-        let mut sso_providers = Vec::new();
-        sso_providers.push(json!({
-            "id": "oidc",
-            "name": "OIDC",
-            "brand": "oidc"
-        }));
-        let flows = [
-            json!({"type": "m.login.password"}),
-            json!({"type": "m.login.token"}),
-            json!({
-                "type": "m.login.sso",
-                "identity_providers": sso_providers
-            }),
-        ];
-        let has_sso = flows.iter().any(|f| f.get("type").and_then(|v| v.as_str()) == Some("m.login.sso"));
-        assert!(has_sso);
-    }
-}
-
-#[test]
-fn test_get_login_flows_excludes_sso_when_oidc_disabled() {
-    let oidc_service_present = false;
-    if !oidc_service_present {
-        let flows = [json!({"type": "m.login.password"}), json!({"type": "m.login.token"})];
-        let has_sso = flows.iter().any(|f| f.get("type").and_then(|v| v.as_str()) == Some("m.login.sso"));
-        assert!(!has_sso);
-    }
-}
-
-#[test]
 fn test_get_login_flows_response_shape() {
     let response = json!({
         "flows": [
@@ -980,52 +945,12 @@ fn test_login_fallback_page_includes_password_form() {
 }
 
 #[test]
-fn test_login_fallback_page_includes_sso_links_when_sso_present() {
-    // When m.login.sso is in the flows with identity_providers, the HTML
-    // includes an `<a>` link per provider.
-    let flows_html = r#"
-    <div class="flow">
-        <h3>SSO Login</h3>
-        <a href="/_matrix/client/v3/login/sso/redirect?redirectUrl=/">Login with OIDC</a><br>
-    </div>
-    "#;
-    assert!(flows_html.contains("SSO Login"));
-    assert!(flows_html.contains("/_matrix/client/v3/login/sso/redirect"));
-}
-
-#[test]
-fn test_login_fallback_page_includes_cas_link_when_cas_enabled() {
-    // When m.login.cas is in the flows, the HTML includes a CAS link.
-    let flows_html = r#"
-    <div class="flow">
-        <h3>CAS Login</h3>
-        <a href="/cas/login?service=/">Login with CAS</a>
-    </div>
-    "#;
-    assert!(flows_html.contains("CAS Login"));
-    assert!(flows_html.contains("/cas/login"));
-}
-
-#[test]
-fn test_login_fallback_page_escapes_untrusted_provider_names() {
-    // Provider names are user/config-controlled and must be HTML-escaped
-    // before insertion into the template. The handler calls html_escape.
-    let provider_name = r#"<script>alert("xss")</script>"#;
-    let escaped = html_escape(provider_name);
-    let flows_html =
-        format!(r#"<a href="/_matrix/client/v3/login/sso/redirect?redirectUrl=/">Login with {escaped}</a><br>"#);
-    assert!(flows_html.contains("&lt;script&gt;"));
-    assert!(!flows_html.contains("<script>alert"));
-}
-
-#[test]
 fn test_login_fallback_page_skips_unknown_flow_types() {
-    // The match in login_fallback_page only handles m.login.password,
-    // m.login.sso, and m.login.cas. Unknown types are silently skipped
-    // (the `_ => {}` branch).
-    let unknown_flow = json!({"type": "m.login.unknown"});
-    let flow_type = unknown_flow.get("type").and_then(|t| t.as_str()).unwrap_or("");
-    assert!(!matches!(flow_type, "m.login.password" | "m.login.sso" | "m.login.cas"));
+    // 登录回退页仅渲染 m.login.password；已移除的 m.login.sso/cas/oidc
+    // 及未知类型都静默跳过（`_ => {}` 分支）。
+    for flow_type in ["m.login.unknown", "m.login.sso", "m.login.cas", "m.login.oidc"] {
+        assert!(!matches!(flow_type, "m.login.password"));
+    }
 }
 
 // ============================================================================

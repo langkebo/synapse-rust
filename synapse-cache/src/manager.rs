@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 mod batch;
+mod client_nonce;
 mod construct;
 mod counters;
 mod local_ops;
@@ -44,6 +45,8 @@ pub struct CacheManager {
     pub(crate) redis: Option<Arc<RedisCache>>,
     pub(crate) use_redis: bool,
     rate_limit_local: Arc<moka::sync::Cache<String, LocalRateLimitState>>,
+    /// 无 Redis 时的进程内 nonce 防重放表（`key -> 过期时刻`），仅单实例有效。
+    pub(crate) client_nonces_local: Arc<parking_lot::Mutex<HashMap<String, std::time::Instant>>>,
     invalidation_manager: Option<Arc<CacheInvalidationManager>>,
     local_cache_ttl: Duration,
     /// Per-key single-flight guards used by `get_or_fetch` to prevent cache

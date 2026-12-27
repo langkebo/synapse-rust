@@ -126,12 +126,9 @@ fn assert_fixture_matches(profile: &str, fixture_bytes: &[u8]) {
 #[cfg(not(any(
     feature = "all-extensions",
     feature = "voice-extended",
-    feature = "saml-sso",
-    feature = "cas-sso",
     feature = "voip-tracking",
     feature = "server-notifications",
     feature = "privacy-ext",
-    feature = "builtin-oidc",
 )))]
 fn default_profile_matches_fixture() {
     let fixture = include_bytes!("fixtures/ledger_export/default.json");
@@ -146,12 +143,9 @@ fn default_profile_matches_fixture() {
 #[cfg(not(any(
     feature = "all-extensions",
     feature = "voice-extended",
-    feature = "saml-sso",
-    feature = "cas-sso",
     feature = "voip-tracking",
     feature = "server-notifications",
     feature = "privacy-ext",
-    feature = "builtin-oidc",
 )))]
 fn worker_profile_matches_fixture() {
     let fixture = include_bytes!("fixtures/ledger_export/worker.json");
@@ -166,12 +160,9 @@ fn worker_profile_matches_fixture() {
 #[cfg(not(any(
     feature = "all-extensions",
     feature = "voice-extended",
-    feature = "saml-sso",
-    feature = "cas-sso",
     feature = "voip-tracking",
     feature = "server-notifications",
     feature = "privacy-ext",
-    feature = "builtin-oidc",
 )))]
 fn all_profile_matches_fixture() {
     let fixture = include_bytes!("fixtures/ledger_export/all.json");
@@ -186,12 +177,9 @@ fn all_profile_matches_fixture() {
 #[cfg(not(any(
     feature = "all-extensions",
     feature = "voice-extended",
-    feature = "saml-sso",
-    feature = "cas-sso",
     feature = "voip-tracking",
     feature = "server-notifications",
     feature = "privacy-ext",
-    feature = "builtin-oidc",
 )))]
 fn worker_fixture_strictly_supersets_default_fixture() {
     let d_bytes = include_bytes!("fixtures/ledger_export/default.json");
@@ -228,12 +216,9 @@ fn worker_fixture_strictly_supersets_default_fixture() {
 #[cfg(not(any(
     feature = "all-extensions",
     feature = "voice-extended",
-    feature = "saml-sso",
-    feature = "cas-sso",
     feature = "voip-tracking",
     feature = "server-notifications",
     feature = "privacy-ext",
-    feature = "builtin-oidc",
 )))]
 fn all_fixture_contains_every_other_profile_entry() {
     let combos: &[&str] = &["fixtures/ledger_export/default.json", "fixtures/ledger_export/worker.json"];
@@ -317,7 +302,7 @@ fn schema_doc_version_matches_code() {
 fn render_idempotent_twice_same_bytes() {
     for (profile_name, flags) in [
         ("default", ProfileFlags::DEFAULT),
-        ("worker", ProfileFlags { worker_enabled: true, ..ProfileFlags::DEFAULT }),
+        ("worker", ProfileFlags { worker_enabled: true }),
         ("all", ProfileFlags::ALL),
     ] {
         let first =

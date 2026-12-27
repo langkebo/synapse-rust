@@ -10,14 +10,8 @@
 //! ## Row model
 //!
 //! * `RouteProfile` is a monotonic feature ceiling. `default` builds expose
-//!   `Always`; `worker_enabled` adds `Worker`; `oidc_enabled` adds `Oidc`.
+//!   `Always`; `worker_enabled` adds `Worker`.
 //!   `derived_route_manifest` keeps every row with `rank <= flags.rank()`.
-//! * The two `/.well-known/{openid-configuration,jwks.json}` routes appear
-//!   twice — once `Always` (label `oidc_fallback`) and once `Oidc`
-//!   (label `oidc`, gated `#[cfg(feature = "builtin-oidc")]`). In the SDK
-//!   lane both compile and the dedup keeps the higher-rank `oidc`; in the
-//!   default lane the `Oidc` twin is cfg-stripped and `oidc_fallback` wins.
-//!   That is exactly what the committed fixtures record.
 //!
 //! ## Regenerate
 //!
@@ -32,15 +26,14 @@
 //!
 //! ## Split structure
 //!
-//! The route table is split by `RouteProfile` into three `.inc.rs` files:
+//! The route table is split by `RouteProfile` into two `.inc.rs` files:
 //! - `derived_route_table_always.inc.rs` — rows served in every profile
 //! - `derived_route_table_worker.inc.rs` — rows gated on `worker_enabled`
-//! - `derived_route_table_oidc.inc.rs`  — rows gated on `oidc_enabled`
 //!
 //! Each file defines `fn all_derived_*_rows()`. The aggregator
-//! `all_derived_rows()` include!s all three.
+//! `all_derived_rows()` include!s both.
 
-// reason: 路由表（含 `include!` 进来的三张表）按规格原样保留长数字/路径字面量，不为人读性改写规格值
+// reason: 路由表（含 `include!` 进来的两张表）按规格原样保留长数字/路径字面量，不为人读性改写规格值
 #![allow(clippy::unreadable_literal)]
 
 use super::route_ledger::RouteEntry;
@@ -53,8 +46,6 @@ pub enum RouteProfile {
     Always = 0,
     /// Served only when `worker_enabled`.
     Worker = 1,
-    /// Served only when `oidc_enabled`.
-    Oidc = 2,
 }
 
 /// A manifest row: the route plus the lowest profile that surfaces it.
@@ -68,9 +59,7 @@ pub struct DerivedRoute {
 impl ProfileFlags {
     /// The feature ceiling for this flag combination, as a [`RouteProfile`].
     pub fn rank(&self) -> RouteProfile {
-        if self.oidc_enabled {
-            RouteProfile::Oidc
-        } else if self.worker_enabled {
+        if self.worker_enabled {
             RouteProfile::Worker
         } else {
             RouteProfile::Always
@@ -86,7 +75,6 @@ pub fn rank_for_flags(flags: &ProfileFlags) -> RouteProfile {
 // Per-profile route manifests — each includes its subset of routes.
 include!("derived_route_table_always.inc.rs");
 include!("derived_route_table_worker.inc.rs");
-include!("derived_route_table_oidc.inc.rs");
 
 /// Combined manifest that aggregates all profiles.
 /// `derived_route_manifest` calls this to get the full list of rows.
@@ -94,7 +82,6 @@ fn all_derived_rows() -> Vec<DerivedRoute> {
     let mut rows: Vec<DerivedRoute> = Vec::with_capacity(1500);
     rows.extend(all_derived_always_rows());
     rows.extend(all_derived_worker_rows());
-    rows.extend(all_derived_oidc_rows());
     rows
 }
 
@@ -127,7 +114,6 @@ pub fn derived_route_manifest(flags: &ProfileFlags) -> Vec<RouteEntry> {
     });
     out
 }
-
 #[cfg(test)]
 mod derived_manifest_tests {
     use super::*;
@@ -143,62 +129,6 @@ mod derived_manifest_tests {
     fn out_of_sdk_lane() -> std::collections::HashSet<(&'static str, &'static str)> {
         #[allow(unused_mut)]
         let mut rows: std::collections::HashSet<(&'static str, &'static str)> = std::collections::HashSet::new();
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_matrix/client/v3/login/sso/redirect/cas"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_matrix/client/v3/login/sso/redirect/cas/callback"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/admin/v1/cas/services"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("POST", "/_synapse/admin/v1/cas/services"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("DELETE", "/_synapse/admin/v1/cas/services/{service_id}"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/admin/v1/cas/users/{user_id}/attributes"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("POST", "/_synapse/admin/v1/cas/users/{user_id}/attributes"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/login"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("POST", "/_synapse/cas/login"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/logout"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/p3/serviceValidate"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/proxy"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/proxyValidate"));
-        }
-        #[cfg(feature = "cas-sso")]
-        {
-            rows.insert(("GET", "/_synapse/cas/serviceValidate"));
-        }
         rows
     }
 
@@ -210,9 +140,9 @@ mod derived_manifest_tests {
     macro_rules! assert_derived_matches {
         ($profile:ident, $fixture:expr) => {
             let flags = match stringify!($profile) {
-                "DEFAULT" => PFlags { oidc_enabled: false, worker_enabled: false, saml_enabled: false },
-                "WORKER" => PFlags { oidc_enabled: false, worker_enabled: true, saml_enabled: false },
-                "ALL" => PFlags { oidc_enabled: true, worker_enabled: true, saml_enabled: false },
+                "DEFAULT" => PFlags { worker_enabled: false },
+                "WORKER" => PFlags { worker_enabled: true },
+                "ALL" => PFlags { worker_enabled: true },
                 _ => unreachable!(),
             };
             let got = derived_route_manifest(&flags);
@@ -245,12 +175,9 @@ mod derived_manifest_tests {
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn default_profile_matches_fixture() {
@@ -263,12 +190,9 @@ mod derived_manifest_tests {
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn worker_profile_matches_fixture() {
@@ -281,12 +205,9 @@ mod derived_manifest_tests {
     #[cfg(not(any(
         feature = "all-extensions",
         feature = "voice-extended",
-        feature = "saml-sso",
-        feature = "cas-sso",
         feature = "voip-tracking",
         feature = "server-notifications",
         feature = "privacy-ext",
-        feature = "builtin-oidc",
     )))]
     #[test]
     fn all_profile_matches_fixture() {

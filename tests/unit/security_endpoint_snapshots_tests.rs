@@ -64,27 +64,6 @@ fn snapshot_auth_compat_login_flows_shape() {
 }
 
 #[test]
-fn snapshot_auth_compat_login_flows_with_sso_shape() {
-    // When OIDC is enabled, an m.login.sso flow with identity_providers is
-    // appended. The provider list is dynamic — redact it to lock the shape.
-    let body = json!({
-        "flows": [
-            {"type": "m.login.password"},
-            {"type": "m.login.token"},
-            {
-                "type": "m.login.sso",
-                "identity_providers": [
-                    {"id": "oidc", "name": "OIDC", "brand": "oidc"}
-                ]
-            }
-        ]
-    });
-    insta::assert_json_snapshot!("auth_compat_login_flows_with_sso_shape", body, {
-        ".flows[2].identity_providers" => "[redacted_sso_providers]",
-    });
-}
-
-#[test]
 fn snapshot_auth_compat_register_flows_shape() {
     // Mirrors get_register_flows handler output:
     //   { "flows": [{"stages": ["m.login.dummy"]}, {"stages": ["m.login.password"]}],

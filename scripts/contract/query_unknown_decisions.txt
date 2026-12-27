@@ -34,8 +34,6 @@
 #                           to send parameters this build does not know
 #   upstream-admin-parity   _synapse/admin endpoint mirroring upstream Synapse,
 #                           which ignores unknown parameters
-#   external-idp            parameter set dictated by an external CAS identity
-#                           provider's redirect, not by us
 #   shared-struct           struct is also used by a client-facing route, so it
 #                           cannot be tightened without changing the client API
 #   manual-deserialize      struct has a hand-written Deserialize impl; a serde
@@ -75,14 +73,7 @@ POST	/_matrix/client/v3/join/{room_id_or_alias}	ignore	matrix-cs-ignore	ViaQuery
 GET	/_matrix/client/v3/keys/changes	ignore	matrix-cs-ignore	KeyChangesParams
 GET	/_matrix/client/v3/keys/history	ignore	matrix-cs-ignore	AuditPaginationQuery
 POST	/_matrix/client/v3/knock/{room_id_or_alias}	ignore	matrix-cs-ignore	ViaQuery
-GET	/_matrix/client/v3/login/saml/callback	reject	already-deny	SamlCallbackQuery
-GET	/_matrix/client/v3/login/sso/redirect	ignore	matrix-cs-ignore	SsoRedirectQuery
-GET	/_matrix/client/v3/login/sso/redirect/cas	ignore	matrix-cs-ignore	SsoRedirectQuery
-GET	/_matrix/client/v3/login/sso/redirect/cas/callback	ignore	matrix-cs-ignore	SsoCallbackQuery
-GET	/_matrix/client/v3/login/sso/redirect/saml	reject	already-deny	SamlLoginQuery
 GET	/_matrix/client/v3/notifications	ignore	matrix-cs-ignore	NotificationsQuery
-GET	/_matrix/client/v3/oidc/authorize	ignore	matrix-cs-ignore	OidcAuthorizeRequest
-GET	/_matrix/client/v3/oidc/callback	ignore	matrix-cs-ignore	OidcCallbackRequest
 GET	/_matrix/client/v3/publicRooms	ignore	matrix-cs-ignore	PublicRoomsQuery
 POST	/_matrix/client/v3/publicRooms	ignore	matrix-cs-ignore	PublicRoomsQuery
 POST	/_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}	ignore	matrix-cs-ignore	PushRuleOrderQuery
@@ -202,6 +193,7 @@ GET	/_synapse/admin/v1/burn/pending/dead-letters	ignore	upstream-admin-parity	De
 POST	/_synapse/admin/v1/burn/media/replay	ignore	upstream-admin-parity	DeadLetterLimitQuery
 POST	/_synapse/admin/v1/burn/pending/replay	ignore	upstream-admin-parity	DeadLetterLimitQuery
 POST	/_synapse/admin/v1/burn/redaction/replay	ignore	upstream-admin-parity	ReplayFailedRedactionsQuery
+GET	/_synapse/admin/v1/client_installations	ignore	upstream-admin-parity	ListClientInstallationsQuery
 GET	/_synapse/admin/v1/event_reports	ignore	upstream-admin-parity	QueryParams
 GET	/_synapse/admin/v1/event_reports/reporter/{reporter_user_id}	ignore	upstream-admin-parity	QueryParams
 GET	/_synapse/admin/v1/event_reports/room/{room_id}	ignore	upstream-admin-parity	QueryParams
@@ -234,7 +226,6 @@ GET	/_synapse/admin/v1/rooms/{room_id}/members	ignore	upstream-admin-parity	Room
 GET	/_synapse/admin/v1/rooms/{room_id}/messages	ignore	upstream-admin-parity	RoomMessagesQuery
 GET	/_synapse/admin/v1/rooms/{room_id}/reports	ignore	upstream-admin-parity	RoomReportsQuery
 GET	/_synapse/admin/v1/rooms/{room_id}/token_sync	reject	already-deny	RoomTokenSyncQueryParams
-GET	/_synapse/admin/v1/saml/mappings	reject	already-deny	SamlMappingListQuery
 GET	/_synapse/admin/v1/server_notices	reject	already-deny	ServerNoticesQuery
 GET	/_synapse/admin/v1/spaces	reject	already-deny	SpaceListQuery
 GET	/_synapse/admin/v1/spaces/{space_id}/rooms	reject	already-deny	SpaceListQuery
@@ -244,12 +235,6 @@ GET	/_synapse/admin/v1/users	ignore	upstream-admin-parity	AdminUsersQuery
 GET	/_synapse/admin/v1/users/{user_id}/media	ignore	upstream-admin-parity	MediaPageQuery
 GET	/_synapse/admin/v1/users/{user_id}/rooms	ignore	upstream-admin-parity	UserRoomsQuery
 GET	/_synapse/admin/v2/users	ignore	upstream-admin-parity	AdminUsersV2Query
-GET	/_synapse/cas/login	ignore	external-idp	ServiceTicketQuery
-GET	/_synapse/cas/logout	ignore	external-idp	LogoutQuery
-GET	/_synapse/cas/p3/serviceValidate	ignore	external-idp	P3ServiceValidateQuery
-GET	/_synapse/cas/proxy	ignore	external-idp	ProxyQuery
-GET	/_synapse/cas/proxyValidate	ignore	external-idp	ProxyValidateQuery
-GET	/_synapse/cas/serviceValidate	ignore	external-idp	ValidateQuery
 POST	/_synapse/room_summary/v1/updates/process	reject	internal-strict	QueryLimit	project-private AdminUser endpoint, no in-repo caller sends extra params
 GET	/_synapse/worker/v1/events	reject	internal-strict	QueryStream	project-private AdminUser endpoint, in-repo callers send no extra params
 GET	/_synapse/worker/v1/replication/{worker_id}/position	reject	internal-strict	QueryPosition	project-private AdminUser endpoint, in-repo callers send no extra params

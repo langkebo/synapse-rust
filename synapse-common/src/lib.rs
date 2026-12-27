@@ -161,8 +161,6 @@ pub mod traits;
 pub mod types;
 /// Module `validation`.
 pub mod validation;
-/// Module `xml_parser`.
-pub mod xml_parser;
 
 // Explicit re-exports — each item is an intentional API commitment.
 // Note: RateLimitConfig, RateLimitRule, RateLimitEndpointRule, and
@@ -195,12 +193,11 @@ pub use claims::{Claims, ClaimsBuilder};
 pub use config::{
     default_admin_mfa_allowed_drift_steps, default_admin_rbac_enabled, default_allowed_headers,
     default_allowed_methods, default_cors_max_age, default_dehydrated_device_cleanup_interval_secs,
-    default_ui_auth_session_timeout, AdminRegistrationConfig, ApnsConfig, BuiltinOidcConfig, BuiltinOidcUser,
-    CircuitBreakerConfig, Config, ConfigError, CorsConfig, DatabaseConfig, ExperimentalConfig, FcmConfig,
-    FederationConfig, FederationRateLimitConfig, IdentityConfig, InstanceLocationConfig, LoggingConfig, MasConfig,
-    OidcAttributeMapping, OidcConfig, PerformanceConfig, PolicyServerConfig, PostgresFtsConfig, PostgresFtsWeights,
-    PushConfig, RedisConfig, ReplicationConfig, ReplicationHttpConfig, RetentionConfig, SamlAttributeMapping,
-    SamlConfig, SearchConfig, SecurityConfig, ServerConfig, SmsConfig, SmtpConfig, StreamWriters, SyncRateLimitConfig,
+    default_ui_auth_session_timeout, AdminRegistrationConfig, ApnsConfig, CircuitBreakerConfig, Config, ConfigError,
+    CorsConfig, DatabaseConfig, ExperimentalConfig, FcmConfig, FederationConfig, FederationRateLimitConfig,
+    IdentityConfig, InstanceLocationConfig, LoggingConfig, PerformanceConfig, PolicyServerConfig, PostgresFtsConfig,
+    PostgresFtsWeights, PushConfig, RedisConfig, ReplicationConfig, ReplicationHttpConfig, RetentionConfig,
+    SearchConfig, SecurityConfig, ServerConfig, SmsConfig, SmtpConfig, StreamWriters, SyncRateLimitConfig,
     ThirdPartyRuleConfig, ThirdPartyRuleModification, ThirdPartyRulesConfig, TranslateConfig, TrustedKeyServer,
     UrlPreviewConfig, VoipConfig, WebPushConfig, WorkerConfig,
 };
@@ -298,5 +295,3 @@ pub use types::{
 };
 /// Re-exported item.
 pub use validation::{ValidationContext, ValidationError, ValidationResult, Validator};
-/// Re-exported item.
-pub use xml_parser::{parse_saml_metadata, parse_saml_response, SamlAssertionData, SamlMetadataParsed, XmlParseError};

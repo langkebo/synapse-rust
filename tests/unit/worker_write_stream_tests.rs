@@ -118,24 +118,18 @@ fn ledger_writes() -> BTreeSet<(String, String)> {
 /// Each family is listed with the feature that gates it, so turning a feature **on** makes
 /// the row mandatory again in the same build.
 fn absent_because_feature_is_off(path: &str) -> bool {
-    let saml = !cfg!(feature = "saml-sso")
-        && (path.starts_with("/_matrix/client/v3/login/saml")
-            || path.starts_with("/_matrix/client/v3/login/sso/redirect/saml"));
-    let oidc = !cfg!(feature = "builtin-oidc") && path.starts_with("/_matrix/client/v3/oidc/");
     let voice = !cfg!(feature = "voice-extended") && path.starts_with("/_matrix/vendor/v1/voice/");
     let calls = !cfg!(feature = "voip-tracking") && path.contains("/send/m.call.");
     // The admin namespace has feature-gated modules of its own. These rows are in the map
     // because the strict `all-extensions` lane does register them; the lean unit lane
     // does not, and deleting them here would hide them from the lane that matters.
-    let saml_admin = !cfg!(feature = "saml-sso") && path.starts_with("/_synapse/admin/v1/saml/");
-    let cas_admin = !cfg!(feature = "cas-sso") && path.starts_with("/_synapse/admin/v1/cas/");
     let notifications = !cfg!(feature = "server-notifications")
         && (path.starts_with("/_synapse/admin/v1/notifications")
             || path.starts_with("/_synapse/admin/v1/server_notices")
             || path == "/_synapse/admin/v1/send_server_notice"
             || (path.starts_with("/_synapse/admin/v1/users/")
                 && (path.ends_with("/notification") || path.contains("/pushers/"))));
-    saml || oidc || voice || calls || saml_admin || cas_admin || notifications
+    voice || calls || notifications
 }
 
 #[test]

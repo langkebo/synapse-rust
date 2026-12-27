@@ -7,8 +7,6 @@
 // =============================================================================
 /// MSC3720 account-status endpoints.
 pub mod account_status;
-/// The `auth_discovery` module.
-pub mod auth_discovery;
 /// The `client_config` module.
 pub mod client_config;
 /// The `dehydrated_device` module.

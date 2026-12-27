@@ -25,13 +25,13 @@
 
   | 维度 | 取值 | 定义 |
   | --- | --- | --- |
-  | lane（编译期 `#[cfg(feature = "…")]`） | `golden` / `sdk` | golden = 默认特性闭包；sdk = `default + all-extensions`。差值不是单一开关，而是整组 `all-extensions` 编译进来的门控路由：sdk 相对 golden 在 default profile 多 49 条（`saml-sso` 16 / `server-notifications` 15 / `voice-extended` 13 / `voip-tracking` 5），在 all profile 多 50 条。`cas-sso` 自 P4-2 起刻意不在 `all-extensions` 内（实验性、无配置面），它的 14 条路由只出现在源码可见面 |
-  | profile（运行期 guard） | `default ⊂ worker ⊂ all` | 由 `ProfileFlags` 的 `worker_enabled`/`oidc_enabled`/`saml_enabled` 决定，派生表按 `RouteProfile` 单调过滤（按 `(method,path)`；高 rank 的碰撞孪生会**替换**低 rank 条目，不新增 path） |
+  | lane（编译期 `#[cfg(feature = "…")]`） | `golden` / `sdk` | golden = 默认特性闭包；sdk = `default + all-extensions`。差值不是单一开关，而是整组 `all-extensions` 编译进来的门控路由：sdk 相对 golden 在 default / all profile 均多 33 条（`server-notifications` 15 / `voice-extended` 13 / `voip-tracking` 5）；OIDC/SAML/CAS/SSO 路由已删除 |
+  | profile（运行期 guard） | `default ⊂ worker ⊂ all` | 由 `ProfileFlags` 的 `worker_enabled` 决定（`all` 与 `worker` 等价），派生表按 `RouteProfile` 单调过滤（按 `(method,path)`；高 rank 的碰撞孪生会**替换**低 rank 条目，不新增 path） |
 
-- **权威计数** = sdk lane × all profile = **972**（出货组合的最大完整面，SDK 实际摄入的
+- **权威计数** = sdk lane × all profile = **963**（出货组合的最大完整面，SDK 实际摄入的
   lane；等于 `tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`）。其余数字
   都是该坐标的**子集**，不是并列权威。`ROUTE_CONTRACT.md` 的总览计数是**源码可见面**
-  **986** = 972 + 14 条仅由 `cas-sso`（P4-2 起不随 `all-extensions` 出货）门控的路由。
+  **963**（= 出货 963 + 未随 `all-extensions` 出货的 feature 门控 0 条；以 reconciler R3 为准）。
 - 6 个合法坐标的 fixture 落在 `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json`。
 - `docs/openapi/route-table.json` 是 **golden lane × default profile** 的扁平视图；其头部
   `lane` / `profile` / `profile_flags` / `ledger_schema_version` **自描述**该坐标与来源 ledger
@@ -43,7 +43,7 @@
   **最大完整面**（D-15）。它以 `tests/unit/fixtures/ledger_export_sdk/all.json` 为源生成，
   由同一 reconciler 的 R6 逐条对账。**它以 `route-table.json` 为宇宙的消费者必须改读这个
   文件**：`route-table.json` 来自默认特性导出，按定义不可能包含 `#[cfg(feature = "…")]`
-  路由族（`/voice/*`、SAML/CAS 回调、`server-notifications` 等），把 golden 视图当全集会把
+  路由族（`/voice/*`、`server-notifications` 等），把 golden 视图当全集会把
   整族"已服务"路由误判为 `route-not-resolved`。
 
 ```bash
@@ -91,7 +91,7 @@ python3 scripts/api_test/generate_openapi.py --all-profiles
     "default": {
       "file": "openapi/client.yaml",
       "ledger_file": "scripts/api_test/reports/ledger_default.json",
-      "profile_flags": {"oidc_enabled": false, "worker_enabled": false, "saml_enabled": false},
+      "profile_flags": {"worker_enabled": false, "extensions_enabled": false},
       "client_server_endpoints": 898,
       "operations": 898,
       "tags": 47
@@ -104,10 +104,8 @@ python3 scripts/api_test/generate_openapi.py --all-profiles
 
 | Profile | 说明 | 独有端点 |
 | --- | --- | --- |
-| `default` | 最小 profile (oidc=off, worker=off, saml=off) | 基础端点 |
-| `oidc` | 启用 OIDC SSO | OIDC 认证回调端点 |
+| `default` | 最小 profile (worker=off) | 基础端点 |
 | `worker` | 启用 Worker 模式 | Worker 通信端点 |
-| `saml` | 启用 SAML SSO | SAML 回调端点 |
 | `all` | 所有 feature 全开 | 全部端点 |
 
 > ⚠️ 其他 profile 需要先跑 `cargo run --bin synapse_ledger_export -- --profile=<name>` 导出对应 ledger JSON。

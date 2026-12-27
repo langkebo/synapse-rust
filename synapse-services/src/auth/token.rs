@@ -29,37 +29,6 @@ impl AuthService {
     ) -> ApiResult<(String, Option<String>, bool, bool, bool, Option<String>)> {
         ::tracing::debug!(target: "token_validation", "Validating token");
 
-        // MSC3861: When a MAS token validator is configured, first try the
-        // MAS path. MAS tokens are RS256/ES256/EdDSA JWTs issued by the
-        // external MAS provider; the validator returns `Ok(Some(claims))`
-        // for valid MAS tokens, `Ok(None)` for non-MAS tokens (fall back to
-        // local HS256 path), and `Err` for tokens that look like MAS tokens
-        // but fail verification (reject — do NOT fall back, to prevent
-        // confusion between providers).
-        if let Some(mas_validator) = &self.mas_validator {
-            match mas_validator.validate(token).await {
-                Ok(Some(claims)) => {
-                    ::tracing::debug!(
-                        target: "token_validation",
-                        user_id = %claims.user_id,
-                        "MAS token validated successfully"
-                    );
-                    return Ok((claims.user_id, claims.device_id, claims.is_admin, false, claims.is_guest, None));
-                }
-                Ok(None) => {
-                    ::tracing::debug!(target: "token_validation", "Token is not a MAS token, falling back to local HS256 path");
-                }
-                Err(e) => {
-                    ::tracing::warn!(
-                        target: "token_validation",
-                        error = %e,
-                        "MAS token validation failed for a token that appears to be a MAS token"
-                    );
-                    return Err(e);
-                }
-            }
-        }
-
         // S4 修复：撤销/黑名单状态短 TTL 缓存。此前每个认证请求都在此固定
         // 执行 2 次串行 DB 查询（is_in_blacklist + is_token_revoked），挂在
         // 全站最热路径（sync、发消息等所有 C-S 调用）上。撤销状态变更频率

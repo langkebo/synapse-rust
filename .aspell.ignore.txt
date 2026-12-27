@@ -303,6 +303,7 @@ doctest
 dod
 domainless
 dos
+dpop
 dsig
 dsl
 dsn
@@ -311,10 +312,12 @@ dto
 dup
 dyn
 ecdh
+ecdsa
 ech
 echarts
 ecr
 ecs
+eddsa
 edu
 edus
 eecoveragedrop
@@ -454,6 +457,7 @@ homeserver
 homeservers
 hotfix
 hq
+hsm
 html
 htpasswd
 http
@@ -530,6 +534,7 @@ jsonb
 junit
 jwk
 jwks
+jws
 jwt
 kahn
 kat
@@ -539,10 +544,12 @@ kegsay
 keyatrest
 keychain
 keygen
+keyring
 keyrotationconfig
 keyrotationmanager
 keyrotationstorage
 keyset
+keystore
 keyverificationmanager
 kib
 kms
@@ -578,6 +585,7 @@ localcache
 localhost
 localhostguard
 localpart
+localstorage
 lockfile
 logcontext
 logoutresponse
@@ -648,6 +656,7 @@ msc
 mscs
 msrv
 mtime
+mtls
 multer
 musl
 mut

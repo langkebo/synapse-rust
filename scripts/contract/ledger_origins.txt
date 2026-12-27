@@ -36,17 +36,10 @@
 
 # --- 泳道差异：先写的胜出 ------------------------------------------------
 # `/.well-known/jwks.json` 与 `/.well-known/openid-configuration` 在 default
-# 泳道记为 `oidc_fallback`、在 all-extensions 泳道记为 `oidc`。原因不是笔误：
-# all-extensions 会额外编译完整 OIDC router，于是这两条路由**多了一个登记者**，
 # ledger 记录的是先登记的那个。把完整 router 的规则写在前面即可复现，
 # 提取器不需要知道"泳道"这个概念。
-oidc/mod.rs::create_oidc_router@/.well-known/          oidc
-oidc/mod.rs::create_oidc_fallback_router@/.well-known/ oidc_fallback
 
-# CAS 协议端点（`cas_sso` 特性）已收敛到 `/_synapse/cas/` 命名空间下（`d4e22f9ea`），
-# 故 qualifier 用前缀 `/_synapse/cas/`（`@/login` 在迁移后失配）。同名**相对**路径
 # `/_matrix/client/v3/login` 由 auth-compat router 注册，走下文的不带前缀规则兜底。
-cas/mod.rs::cas_routes@/_synapse/cas/                  cas
 assembly.rs::create_auth_compat_router@/login          assembly::auth_compat
 
 # --- assembly.rs：一个文件注册 11 个 ledger 名字 -----------------------------

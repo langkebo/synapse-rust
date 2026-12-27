@@ -15,8 +15,6 @@ default = []
 test-utils = []
 friends = []
 voice-extended = []
-saml-sso = []
-cas-sso = []
 beacons = []
 voip-tracking = []
 widgets = []
@@ -24,7 +22,6 @@ server-notifications = []
 burn-after-read = []
 privacy-ext = []
 external-services = []
-builtin-oidc = []
 
 [dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
@@ -74,7 +71,6 @@ thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
 parking_lot = { workspace = true }
 regex = { workspace = true }
-quick-xml = "0.41"
 url = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 

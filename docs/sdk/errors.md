@@ -130,7 +130,18 @@ interface MatrixError {
 | `M_UNKNOWN_TOKEN` | 令牌无效/过期/已撤销（含签名媒体的签名错误或过期） |
 
 > `M_UNAUTHORIZED` **不是 C-S 规范 errcode**，本服务只把它保留给非 access-token 的凭据校验
-> （federation `X-Matrix` 签名、OpenID token、OIDC/SAML 凭据）。客户端 C-S 端点不应收到它。
+> （federation `X-Matrix` 签名、OpenID token）。客户端 C-S 端点不应收到它。
+
+### 客户端接入控制错误（`app_only` / `audit`）
+
+| 错误码 | HTTP | 说明 |
+|---|---|---|
+| `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少或无效 Proof（协议版本、请求头、时间窗、签名、公钥格式错误） |
+| `M_CLIENT_PROOF_REPLAY` | 403 | nonce 已使用（重放请求） |
+| `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表或客户端来源被禁止 |
+| `M_CLIENT_REVOKED` | 403 | 设备安装已吊销，需清理本地 Token 并重新登录 |
+| `M_CLIENT_ATTESTATION_REQUIRED` | 403 | 服务端要求应用证明 |
+| `M_CLIENT_BINDING_MISMATCH` | 403 | Token 与设备安装不匹配，需清理会话并重新登录 |
 
 ---
 

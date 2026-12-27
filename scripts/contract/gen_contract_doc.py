@@ -101,7 +101,7 @@ if not derived_labels:
 
 # ---- per-profile registration gate -------------------------------------------
 # The derived table is split by the LOWEST `RouteProfile` at which a row goes
-# live (`_always` rank 0 < `_worker` 1 < `_oidc` 2), and `derived_route_manifest`
+# live (`_always` rank 0 < `_worker` 1), and `derived_route_manifest`
 # keeps a row only while `rank <= profile_rank(flags)`. A route that appears ONLY
 # in a non-`always` file is therefore *not registered at all* in a default build:
 # it is absent from `RouteLedger` and the integration PATCH probe never sees it,
@@ -116,7 +116,7 @@ _ROW_RE = re.compile(
     r'RouteEntry::new\(\s*axum::http::Method::([A-Z]+),\s*"([^"]*)"', re.DOTALL
 )
 profile_rows = {}  # profile name -> [(method, path)]
-for _profile in ("always", "worker", "oidc"):
+for _profile in ("always", "worker"):
     _p_file = f"{ROOT}/synapse-web/src/routes/derived_route_table_{_profile}.inc.rs"
     if not os.path.exists(_p_file):
         continue
@@ -134,11 +134,11 @@ for _profile in ("always", "worker", "oidc"):
         )
     profile_rows[_profile] = _rows
 
-if len(profile_rows) < 3:
+if len(profile_rows) < 2:
     raise SystemExit(
         "gen_contract_doc: found only "
         f"{sorted(profile_rows)} of the per-profile route tables "
-        "(expected derived_route_table_{always,worker,oidc}.inc.rs); refusing to emit a "
+        "(expected derived_route_table_{always,worker}.inc.rs); refusing to emit a "
         "doc that annotates nothing as profile-gated."
     )
 
@@ -154,9 +154,8 @@ def gated_profiles(meth, path):
     """Profiles whose registration is the ONLY one this route ever gets.
 
     Empty when the route is live in a `default` build — which includes a row a
-    higher profile re-registers under a different `registered_by` (the two
-    `/.well-known` OIDC twins): an override at a higher rank is not a gate; see
-    `twin_profiles` for that case.
+    higher profile re-registers under a different `registered_by`: an override at
+    a higher rank is not a gate; see `twin_profiles` for that case.
     """
     profs = profiles_of.get((meth, path), set())
     return [] if "always" in profs else sorted(profs)
@@ -175,7 +174,7 @@ GATED_BY_PROFILE = {
         for meth, path in profile_rows[_profile]
         if "always" not in profiles_of[(meth, path)]
     ]
-    for _profile in ("worker", "oidc")
+    for _profile in ("worker",)
 }
 gated_only = sorted(
     (meth, path, gated_profiles(meth, path))
@@ -220,7 +219,6 @@ CAT = {
     "push": "推送 (Push)",
     "space": "空间 (Space)",
     "presence": "在线状态 (Presence)",
-    "oidc": "OIDC",
     "voip": "通话 (VoIP)",
     "key_backup": "密钥备份 (Key Backup)",
     "key_rotation": "密钥轮转",
@@ -242,8 +240,6 @@ CAT = {
     "burn_after_read": "阅后即焚",
     "msc4108": "MSC4108",
     "rendezvous": "Rendezvous",
-    "saml": "SAML",
-    "cas": "CAS",
     "openclaw": "OpenClaw",
     "worker": "Worker",
     "push_notification": "推送通知",
@@ -298,7 +294,7 @@ lines = []
 lines.append("# synapse-rust 路由契约（Route Contract）")
 lines.append("")
 lines.append(
-    f"> 自动生成于 {_generated_stamp()}，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{{always,worker,oidc}}.inc.rs`）派生覆盖。"
+    f"> 自动生成于 {_generated_stamp()}，源 = `synapse-web/src/routes/**` 真实 `.route()` 注册面 + `derived_routes.rs`（含按 profile 拆分的 `derived_route_table_{{always,worker}}.inc.rs`）派生覆盖。"
 )
 lines.append(">")
 lines.append(
@@ -359,7 +355,7 @@ lines.append(
 # is a different quantity (the profile-gated subset, already counted above).
 lines.append(
     f"- 非默认 profile 门控的路由（`default` 构建不注册）：**{len(gated_only)}**"
-    f"（worker **{len(GATED_BY_PROFILE['worker'])}** · oidc **{len(GATED_BY_PROFILE['oidc'])}**，"
+    f"（worker **{len(GATED_BY_PROFILE['worker'])}**，"
     "明细见「运行时 Profile 门控」）"
 )
 lines.append(
@@ -391,28 +387,25 @@ lines.append("第二条尤其关键：它保证本清单**不会漏掉任何一�
 lines.append(
     "反向差额（本清单多于 ledger）来自源码扫描会看到、而默认 feature 构建不注册的路由"
 )
-lines.append("（SAML / CAS / Voice / ExternalServices 等 gated 模块）。")
+lines.append("（Voice / ExternalServices 等 gated 模块）。")
 lines.append("")
 lines.append("## 运行时 Profile 门控（默认构建不注册的路由）")
 lines.append("")
 lines.append(
-    "派生表按 `RouteProfile` **单调**分档：`always`（rank 0）⊂ `worker`（rank 1）⊂ `oidc`（rank 2）；"
+    "派生表按 `RouteProfile` **单调**分档：`always`（rank 0）⊂ `worker`（rank 1）；"
     "`derived_route_manifest()` 仅在 `rank <= profile_rank(flags)` 时保留该行，`flags` 由运行时配置"
-    "（`worker.enabled` / `oidc.enabled`）给出。"
+    "（`worker.enabled`）给出。"
 )
 lines.append("")
 lines.append(
     "**下表的路由只有在对应 profile 打开时才注册**：默认构建里它们不在 `RouteLedger` 中，"
     "集成测试的 405 探测也不覆盖，照本文档拼接 URL 只会拿到 404 而不是 405；"
     "下游客户端的端点生成器若照单全收，会生成一批默认部署必然打不通的调用。"
-    "名单由 `derived_route_table_{worker,oidc}.inc.rs` **机器反解**（不是手抄），随生成器一起更新；"
+    "名单由 `derived_route_table_{worker}.inc.rs` **机器反解**（不是手抄），随生成器一起更新；"
     "若提取布局变化导致反解失效，生成器直接报错而不产出缺标注的文档。"
 )
 lines.append("")
-for _prof, _need in (
-    ("worker", "`worker.enabled = true`"),
-    ("oidc", "`oidc.enabled = true`"),
-):
+for _prof, _need in (("worker", "`worker.enabled = true`"),):
     _gated_rows = GATED_BY_PROFILE[_prof]
     lines.append(f"### 仅 `{_prof}` profile（{len(_gated_rows)} 条，需 {_need}）")
     lines.append("")
@@ -493,10 +486,15 @@ lines.append(
 # `non_ns`）与写死的这句话就互相矛盾。改为直接从 `non_ns` 计算。
 _LIVENESS_PATHS = ("/", "/health", "/_health")
 _root_liveness = sum(1 for _mod, _meth, _p in non_ns if _p in _LIVENESS_PATHS)
-_root_cas = len(non_ns) - _root_liveness
+_root_other = len(non_ns) - _root_liveness
+_root_detail = (
+    f"{_root_liveness} 条探活"
+    if _root_other == 0
+    else f"{_root_liveness} 条探活 + {_root_other} 条其他根级协议端点"
+)
 lines.append(
     "  **机器证据**：`test_extract_registered.py::check_non_namespace_bucket` 现在把「前缀之外」桶**精确**钉死为 "
-    f"{len(non_ns)} 条有意根级注册（{_root_liveness} 条探活 + {_root_cas} 条 CAS 根协议端点）。"
+    f"{len(non_ns)} 条有意根级注册（{_root_detail}）。"
     "该桶出现任何新成员——无论是死灰复燃的未装配 router 还是新增非 Matrix 根端点——都会让守卫转红并要求显式裁定。"
 )
 lines.append(

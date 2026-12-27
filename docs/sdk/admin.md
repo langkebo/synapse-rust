@@ -5,8 +5,8 @@
 `tests/unit/fixtures/ledger_export_sdk/default.json` 为准（`docs/openapi/route-table.json`
 是 golden lane 视图，不含下列特性门控端点）。
 
-> **特性门控**：通知 / 服务器通告族需 `server-notifications`，SAML 管理需 `saml-sso`，
-> CAS 管理需 `cas-sso`。默认特性集只含 `core-private-chat`、`widgets`、`external-services`、
+> **特性门控**：通知 / 服务器通告族需 `server-notifications`。默认特性集只含
+> `core-private-chat`、`widgets`、`external-services`、
 > `beacons`，因此上述端点在默认构建下返回 **404**（不是 403）。SDK 应以运行时探测为准，
 > 参考部署使用 `--features all-extensions`，全部可用。
 
@@ -27,8 +27,7 @@
 - [Application Service 管理](#application-service-管理)
 - [服务端管理（功能开关 / 保留策略 / 外部服务）](#服务端管理功能开关--保留策略--外部服务)
 - [通知与服务器通告](#通知与服务器通告)
-- [SAML 管理](#saml-管理)
-- [CAS 管理](#cas-管理)
+- [客户端设备管理](#客户端设备管理)
 - [管理端已知形状差异](#管理端已知形状差异)
 
 ---
@@ -645,77 +644,18 @@ AS 对象（`AppServiceResponse`）关键字段：
 
 ---
 
-## SAML 管理
+## 客户端设备管理
 
-> 本族受编译特性 `saml-sso` 门控；默认特性集下返回 **404**。共 8 条。
-> 客户端登录/回调面见 [authentication.md](./authentication.md)。
+`app_only` / `audit` 模式的官方客户端设备安装管理接口。沿用现有管理员认证与审计记录。
 
 | 方法 | 端点 | 说明 |
 |---|---|---|
-| `POST` | `/saml/metadata/refresh` | 重新拉取 IdP 元数据 → `{entity_id, sso_url, slo_url, certificate}`；SAML 未启用 → 403 |
-| `GET` | `/saml/config` | 当前生效配置 |
-| `PUT` | `/saml/config` | 传入部分配置，应用运行时覆盖后返回**合并结果** |
-| `GET` | `/saml/mappings` | 映射分页列表 |
-| `GET` | `/saml/mapping/{name_id}` | 单个映射；不存在 → 404 |
-| `PUT` | `/saml/mapping/{name_id}` | 更新映射；不存在 → 404 |
-| `DELETE` | `/saml/mapping/{name_id}` | `{"removed": n}`；`n == 0` → 404 |
-| `POST` | `/saml/logout` | 管理员发起登出 |
+| `GET` | `/client_installations` | 查询设备安装列表；可选 `user_id` 过滤，`limit` 默认 100（clamp 1..=1000）、`offset` 默认 0；返回 `client_installations`、`total_count`、`offset`、`limit` |
+| `DELETE` | `/client_installations/{install_id}` | 吊销设备并清理其全部 Token 绑定；不存在 → 404；记录审计事件 `admin.client_installation.revoke` |
 
-**分页**（`GET /saml/mappings`）：query 仅 `limit` / `from`（`deny_unknown_fields`）。
-`limit` 默认 **50**、clamp **1..=500**；`from` 是 `name_id` 游标。
-响应 `{"mappings": [...], "next_token": "..."}`，**仅当返回行数等于 `limit`** 时才给
-`next_token`（值为最后一条 `name_id`）。
-
-**映射对象**：
-
-```jsonc
-{ "name_id": "user@idp.example", "user_id": "@alice:matrix.test",
-  "issuer": "https://idp.example/metadata",
-  "first_seen_ts": 1760000000000, "last_authenticated_ts": 1760000000000,
-  "authentication_count": 3, "attributes": { "email": ["..."] } }
-```
-
-**更新体**（`deny_unknown_fields`）：`{"user_id"?: "...", "attributes"?: {...}}`。
-两者都缺 → **400**（`At least one of user_id / attributes must be provided`）。
-
-**登出体**：`{"user_id": "@alice:matrix.test"}`。
-空字符串 → **400**；SAML 未启用 → **403**。响应：
-
-```jsonc
-{ "user_id": "@alice:matrix.test", "redirect_url": "https://idp.example/slo...", "sessions_invalidated": 1 }
-```
-
-无会话时不报错，返回 `redirect_url: null`、`sessions_invalidated: 0`。
-
----
-
-## CAS 管理
-
-> 本族受编译特性 `cas-sso` 门控；默认特性集下返回 **404**。共 5 条。
-> 客户端重定向与 `/_synapse/cas/*` 协议面见 [authentication.md](./authentication.md)。
-
-| 方法 | 端点 | 响应 / 说明 |
-|---|---|---|
-| `POST` | `/cas/services` | 注册服务，**201** + 服务对象 |
-| `GET` | `/cas/services` | 服务对象**裸数组** |
-| `DELETE` | `/cas/services/{service_id}` | **204 无 body** |
-| `POST` | `/cas/users/{user_id}/attributes` | 体 `{attribute_name, attribute_value}` → `{user_id, attribute_name, attribute_value}` |
-| `GET` | `/cas/users/{user_id}/attributes` | **裸数组** `[{"name": "...", "value": "..."}]` |
-
-**注册体**：
-
-```jsonc
-{ "service_id": "my-service", "name": "My Service", "description": null,
-  "service_url_pattern": "https://app.example/*",
-  "allowed_attributes": ["mail"], "allowed_proxy_callbacks": [],
-  "require_secure": true, "single_logout": false }
-```
-
-**服务对象**：`{service_id, name, description, service_url_pattern, is_enabled}`。
-
-> CAS 未配置时，这 5 条同样会被 `cas_config_check_middleware` 拦截，返回
-> **500**（`CAS service is not available...`）——而不是 404/403。属性读接口的元素键是
-> `name` / `value`，写接口的键是 `attribute_name` / `attribute_value`，两者不对称。
+安装对象字段：`install_id`、`user_id`、`platform`、`app_version`、`key_id`、`algorithm`、
+`status`（`active` / `revoked`）、`created_at`、`last_seen_at`、`revoked_at`、`revoke_reason`。
+吊销后该设备的后续请求返回 `M_CLIENT_REVOKED`，需重新登录绑定。
 
 ---
 

@@ -10,13 +10,6 @@ expression: body
     {
       "get_login_token": true,
       "type": "m.login.token"
-    },
-    {
-      "type": "m.login.cas"
-    },
-    {
-      "identity_providers": "[redacted_sso_providers]",
-      "type": "m.login.sso"
     }
   ]
 }

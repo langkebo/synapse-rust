@@ -85,6 +85,31 @@ pub(crate) fn explain_upstream_only_section(
 ) -> Box<dyn std::error::Error> {
     const UPSTREAM_ONLY: &[(&str, &str)] = &[
         (
+            "oidc",
+            "external OIDC login has been removed from synapse-rust. Remove `oidc:`; only local \
+             registration/login, email verification and admin account creation are supported.",
+        ),
+        (
+            "builtin_oidc",
+            "the built-in OIDC provider has been removed from synapse-rust. Remove `builtin_oidc:`; \
+             only local registration/login, email verification and admin account creation are supported.",
+        ),
+        (
+            "saml",
+            "SAML SSO has been removed from synapse-rust. Remove `saml:`; only local registration/login, \
+             email verification and admin account creation are supported.",
+        ),
+        (
+            "cas",
+            "CAS SSO has been removed from synapse-rust. Remove `cas:`; only local registration/login, \
+             email verification and admin account creation are supported.",
+        ),
+        (
+            "mas",
+            "Matrix Authentication Service integration has been removed from synapse-rust. Remove `mas:`; \
+             only local registration/login, email verification and admin account creation are supported.",
+        ),
+        (
             "listeners",
             "synapse-rust does not read `listeners:`. Bind with `server.host` + `server.port` \
              (client/federation share the port) and `federation.federation_port`; TLS is terminated \
@@ -115,7 +140,7 @@ pub(crate) fn explain_upstream_only_section(
         (
             "password_providers",
             "synapse-rust does not load upstream `password_providers:`. Use `password_config:` for local \
-             passwords and `oidc:`/`saml:`/`builtin_oidc:` for SSO.",
+             passwords; external OIDC/SAML/SSO login has been removed.",
         ),
         ("server_notices", "synapse-rust does not model `server_notices:`."),
         ("account_validity", "synapse-rust does not model `account_validity:`."),
@@ -263,12 +288,8 @@ pub(crate) fn explain_upstream_only_section(
     const ROOT_SECTION_REMAP: &[(&str, &str)] = &[
         ("metrics", "Use `prometheus:` (`enabled`, `port`, `path`, `public`) instead."),
         ("opentracing", "Use `telemetry:` (OpenTelemetry OTLP) instead; Jaeger/Zipkin exporters are not supported."),
-        (
-            "oidc_providers",
-            "Use `oidc:` for a single external provider (`issuer`/`client_id`/`client_secret`) or \
-             `builtin_oidc:` for the built-in provider.",
-        ),
-        ("saml2_config", "Use `saml:` instead (`enabled`, `metadata_url`, `sp_entity_id`, ...)."),
+        ("oidc_providers", "External OIDC/SSO login has been removed from synapse-rust."),
+        ("saml2_config", "SAML login has been removed from synapse-rust."),
         ("log_config", "Use `logging:` instead (`level`, `format`, `log_file`)."),
         (
             "turn_uri",

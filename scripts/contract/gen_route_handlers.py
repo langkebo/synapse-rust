@@ -167,31 +167,10 @@ EXPLICIT_ROUTE_HANDLERS = {
             "no named fn exists to point at"
         ),
     },
-    ("GET", "/.well-known/jwks.json"): {
-        "file": "oidc/builtin.rs",
-        "handler": "jwks",
-        "body": ("none", None),
-        "query": ("none", None, None),
-        "note": (
-            "builtin-oidc router serves `jwks`; `jwks_fallback` serves the same "
-            "path from the fallback router when builtin OIDC is off"
-        ),
-    },
-    ("GET", "/.well-known/openid-configuration"): {
-        "file": "oidc/builtin.rs",
-        "handler": "openid_discovery",
-        "body": ("none", None),
-        "query": ("none", None, None),
-        "note": (
-            "builtin-oidc router serves `openid_discovery`; "
-            "`get_openid_configuration` is the fallback-router twin"
-        ),
-    },
 }
 DERIVED_TABLES = {
     "always": "derived_route_table_always.inc.rs",
     "worker": "derived_route_table_worker.inc.rs",
-    "oidc": "derived_route_table_oidc.inc.rs",
 }
 _DERIVED_ROW_RE = re.compile(r"\bRouteEntry::new\s*\(")
 
@@ -561,10 +540,8 @@ def build() -> dict:
                 "ledger."
             ),
             "derived_tables": (
-                "row counts of the three per-profile tables. `total` is their "
-                "sum; `distinct` de-duplicates by (method, path). The gap is "
-                "the two `/.well-known/{openid-configuration,jwks.json}` OIDC "
-                "twins, which ship as an Always row plus an Oidc row."
+                "row counts of the two per-profile tables. `total` is their "
+                "sum; `distinct` de-duplicates by (method, path)."
             ),
             "sdk_ledger": (
                 "the SDK-side ledger is a cross-repo view and is intentionally "

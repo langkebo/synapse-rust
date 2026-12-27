@@ -1,13 +1,12 @@
 // Re-export config types directly from synapse_common
-pub use synapse_common::config::auth::*;
-pub use synapse_common::config::builtin_oidc::*;
+pub use synapse_common::config::auth_secrets::*;
+pub use synapse_common::config::client_access::*;
 pub use synapse_common::config::database::*;
 pub use synapse_common::config::error::*;
 pub use synapse_common::config::experimental::*;
 pub use synapse_common::config::federation::*;
 pub use synapse_common::config::identity::*;
 pub use synapse_common::config::logging::*;
-pub use synapse_common::config::mas::*;
 pub use synapse_common::config::performance::*;
 pub use synapse_common::config::policy_server::*;
 pub use synapse_common::config::push::*;

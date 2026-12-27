@@ -12,9 +12,9 @@
 
 pub use synapse_storage::test_mocks::{
     shared_fake_user_store, FakeUserStore, InMemoryAccessTokenStore, InMemoryAccountDataStore, InMemoryAdminMediaStore,
-    InMemoryBackgroundUpdateStore, InMemoryDeviceListStore, InMemoryEventStore, InMemoryMemberStore,
-    InMemoryOidcUserMappingStore, InMemoryPushStore, InMemoryRateLimitStore, InMemoryRefreshTokenStore,
-    InMemoryRelationsStore, InMemoryRoomStore, InMemoryRoomTagStore, InMemoryThreepidStore, SharedFakeUserStore,
+    InMemoryBackgroundUpdateStore, InMemoryDeviceListStore, InMemoryEventStore, InMemoryMemberStore, InMemoryPushStore,
+    InMemoryRateLimitStore, InMemoryRefreshTokenStore, InMemoryRelationsStore, InMemoryRoomStore, InMemoryRoomTagStore,
+    InMemoryThreepidStore, SharedFakeUserStore,
 };
 
 use std::collections::HashMap;

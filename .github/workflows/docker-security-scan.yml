@@ -115,7 +115,7 @@ jobs:
           # `--build-arg CARGO_FEATURE_ARGS` **刻意不传**（2026-10-30）：feature 集的
           # 单一真相源是 `docker/Dockerfile` 的 ARG 默认值。此前这里抄了一份"7 项"的
           # 串，于是 **Trivy 扫的镜像 ≠ `deploy.sh --all` 出货的镜像**（少 beacons /
-          # voip-tracking / server-notifications / privacy-ext / builtin-oidc 五项）——
+          # voip-tracking / server-notifications / privacy-ext 项）——
           # 扫描结论对出货镜像不成立。不传即继承默认值（all-extensions）。
           # 门禁：`scripts/ci/check_feature_arg_consistency.py`。
           VERSION="$(grep -E '^version = ' Cargo.toml | head -n1 | cut -d'"' -f2)"

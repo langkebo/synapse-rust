@@ -177,9 +177,6 @@ fn make_base_config() -> Config {
         push: PushConfig::default(),
         url_preview: UrlPreviewConfig::default(),
         media: MediaConfig::default(),
-        oidc: OidcConfig::default(),
-        builtin_oidc: BuiltinOidcConfig::default(),
-        saml: SamlConfig::default(),
         retention: RetentionConfig::default(),
         telemetry: crate::telemetry_config::OpenTelemetryConfig::default(),
         prometheus: crate::telemetry_config::PrometheusConfig::default(),
@@ -187,7 +184,6 @@ fn make_base_config() -> Config {
         experimental: ExperimentalConfig::default(),
         identity: IdentityConfig::default(),
         translate: TranslateConfig::default(),
-        sso_redirect_allowlist: vec![],
         ..Config::default()
     }
 }

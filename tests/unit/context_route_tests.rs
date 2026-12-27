@@ -6,7 +6,7 @@
 // `context.rs` defines 11 `*Context` structs that bundle shared services
 // for different route groups (CoreContext, RoomContext, E2eeRoomContext,
 // SyncContext, DeviceContext, AuthContext, AdminContext, FederationContext,
-// MediaContext, SsoContext, FriendContext). Each implements `Clone` and
+// MediaContext, FriendContext). Each implements `Clone` and
 // `FromRef<AppState>` so axum's `State<T>` extractor can derive them.
 //
 // The module exposes two pure helpers (`CoreContext::rate_limit_config` and
@@ -17,7 +17,7 @@
 
 use synapse_web::routes::context::{
     AdminContext, AuthContext, CoreContext, DeviceContext, E2eeRoomContext, FederationContext, MediaContext,
-    RoomContext, SsoContext, SyncContext,
+    RoomContext, SyncContext,
 };
 
 // ============================================================================
@@ -78,12 +78,6 @@ fn test_media_context_is_clone_send_sync() {
     assert_traits::<MediaContext>();
 }
 
-#[test]
-fn test_sso_context_is_clone_send_sync() {
-    fn assert_traits<T: Clone + Send + Sync>() {}
-    assert_traits::<SsoContext>();
-}
-
 // ============================================================================
 // FromRef<AppState> — every context must implement axum's extractor trait
 // ============================================================================
@@ -107,7 +101,6 @@ fn test_all_contexts_implement_from_ref() {
     assert_from_ref::<AdminContext>();
     assert_from_ref::<FederationContext>();
     assert_from_ref::<MediaContext>();
-    assert_from_ref::<SsoContext>();
 }
 
 // ============================================================================
@@ -272,7 +265,6 @@ fn test_auth_context_public_fields_are_accessible() {
         let _ = &ctx.refresh_token_service;
         let _ = &ctx.metrics;
         let _ = &ctx.identity_service;
-        let _ = &ctx.oidc_service;
         let _ = &ctx.rendezvous_service;
     }
     let _ = assert_fields;
@@ -471,28 +463,6 @@ fn test_media_context_public_fields_are_accessible() {
     let _ = assert_fields;
 }
 
-#[test]
-fn test_sso_context_public_fields_are_accessible() {
-    fn assert_fields(ctx: &SsoContext) {
-        let _ = &ctx.validator;
-        let _ = &ctx.token_auth;
-        let _ = &ctx.credential_auth;
-        let _ = &ctx.room_auth;
-        let _ = &ctx.config;
-        let _ = &ctx.server_name;
-        let _ = &ctx.cache;
-        let _ = &ctx.registration_service;
-        let _ = &ctx.user_service;
-        let _ = &ctx.account_identity_service;
-        let _ = &ctx.account_device_list_service;
-        let _ = &ctx.oidc_service;
-        let _ = &ctx.oidc_user_mapping_service;
-        let _ = &ctx.admin_audit_service;
-        let _ = &ctx.refresh_token_service;
-    }
-    let _ = assert_fields;
-}
-
 // ============================================================================
 // Feature-gated context fields — compile-time contract for optional surfaces
 // ============================================================================
@@ -537,7 +507,6 @@ fn test_eleven_context_structs_exist() {
         _g: AdminContext,
         _h: FederationContext,
         _i: MediaContext,
-        _j: SsoContext,
     ) {
     }
     let _ = _assert_contexts;

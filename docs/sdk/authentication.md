@@ -8,8 +8,6 @@
 - [认证模型](#认证模型)
 - [注册](#注册)
 - [登录](#登录)
-- [SAML 2.0 单点登录](#saml-20-单点登录)
-- [CAS 单点登录](#cas-单点登录)
 - [登出与 refresh](#登出与-refresh)
 - [当前用户 whoami](#当前用户-whoami)
 - [用户资料 Profile](#用户资料-profile)
@@ -194,21 +192,10 @@ interface LoginRequest {
 `user_id` / `well_known`）。
 
 **其他 `type`**：`m.login.token`（QR/一次性 token）、`m.login.application_service`（仅 AS，
-且不出现在 `/login` 的 `flows` 中）。以下三种**受编译特性与运行时配置双重门控**：
-
-| `type` | 启用条件 | 参考部署 |
-|---|---|---|
-| `m.login.cas` | 仅看编译特性 `cas-sso`（CAS 没有配置面，编进来即注册路由） | 不出现（`all-extensions` 不含 `cas-sso`，需显式编入） |
-| `m.login.sso` | 编译了 `cas-sso`，或编译了 `saml-sso` 且运行时 SAML 可用，或运行时配置了外部 OIDC（`providers` 非空） | 不出现（三个条件均不满足） |
-| `m.login.oidc` | 编译时 `builtin-oidc` feature，**且**配置了内置 OIDC provider | 未配置时不出现在 `flows` |
-
-> `m.login.password` 与 `m.login.token` 在默认构建中**始终**出现在 `flows` 里。
-> `m.login.sso` 的 `identity_providers` 与 `GET /capabilities` 的 `m.sso.providers`
-> **同源**（`capability_governance::sso_provider_brands`）：`saml` 需要
-> `saml.enabled` **且**已配置 metadata，`oidc` 只认外部 IdP，`cas` 只看编译特性。
-> 参考部署（`--features all-extensions`，不含 `cas-sso`、SAML 未启用、无外部 OIDC）
-> 因此 `flows` 里没有 `m.login.sso`，也没有任何 provider。
-> 详见 [discovery.md](./discovery.md#登录流程发现-get-login)。
+且不出现在 `/login` 的 `flows` 中）。`m.login.password` 与 `m.login.token` **始终**出现在
+`/login` 的 `flows` 里；OIDC / SAML / CAS / SSO 登录已移除，`flows` 不再出现
+`m.login.sso` / `m.login.cas` / `m.login.oidc`，相关路由返回 **404 `M_UNRECOGNIZED`**。
+详见 [discovery.md](./discovery.md#登录流程发现-get-login)。
 
 **错误**
 
@@ -221,107 +208,6 @@ interface LoginRequest {
 
 > 登录失败计数按 `(client_ip, username)` 维度累计，登录成功后清零。429 时应退避到
 > `retry_after_ms` 之后再试，不要立即重试。
-
-### SAML 2.0 单点登录
-
-编译特性 `saml-sso`。**运行时未启用 SAML 时，下列端点全部返回 403** `M_FORBIDDEN`
-（`SAML authentication is not enabled`），而不是 404——路由已注册，功能未开启。
-
-| 方法 | 端点 | 响应 |
-|---|---|---|
-| `GET` | `/_matrix/client/v3/login/sso/redirect/saml?redirectUrl=` | **307** `Location: <IdP SSO URL>` |
-| `POST` | `/_matrix/client/v3/login/sso/redirect/saml` | `200 {"redirect_url": "<IdP SSO URL>"}` |
-| `GET` | `/_matrix/client/v3/login/saml/callback?SAMLResponse=&RelayState=` | `200`，见下方 `SamlAuthResult` |
-| `POST` | `/_matrix/client/v3/login/saml/callback` | 同上（请求体 JSON） |
-| `POST` | `/_matrix/client/v3/logout/saml` | 有活动会话 → `{"redirect_url": "..."}`；否则 `{"message": "No active SAML session found"}` |
-| `GET` | `/_matrix/client/v3/logout/saml/callback?SAMLResponse=` | `{"message": "Logout successful"}`（IdP 走 Redirect 绑定时） |
-| `POST` | `/_matrix/client/v3/logout/saml/callback` | 同上；`SAMLResponse` 放 JSON body（IdP 走 POST 绑定时，见下方元数据说明） |
-| `GET` | `/_matrix/client/v3/saml/metadata` | IdP 元数据（JSON）：`{entity_id, sso_url, slo_url, certificate}` |
-| `GET` | `/_matrix/client/v3/saml/sp_metadata` | SP 元数据（`application/xml; charset=utf-8`，交给 IdP 登记） |
-
-请求字段（`deny_unknown_fields`）：
-
-```typescript
-// GET 用 query / POST 用 JSON body
-interface SamlRedirectRequest {
-  redirectUrl?: string;   // 兼容 snake_case: redirect_url
-}
-
-// 回调：标准 SAML 字段为 PascalCase，同时接受 snake_case 别名
-interface SamlCallback {
-  SAMLResponse?: string;  // alias: saml_response（必填）
-  SAMLRequest?: string;   // alias: saml_request
-  RelayState?: string;    // alias: relay_state
-}
-```
-
-回调成功**直接返回 Matrix 凭据**，不经过 UIA：
-
-```json
-{
-  "user_id": "@alice:matrix.test",
-  "access_token": "...",
-  "device_id": "SAML_1f2e3d...",
-  "expires_in": 3600,
-  "refresh_token": "..."
-}
-```
-
-- `expires_in` 固定 3600 秒；`device_id` 由服务端生成，前缀 `SAML_`。
-- `refresh_token` 可能为 `null`（生成失败时仅记日志，access token 仍有效）。
-- 缺 `SAMLResponse` → **400 `M_BAD_JSON`**（`Missing SAML response`）。
-
-> `POST /logout/saml` 需要认证（`Authorization` 头）；它不是浏览器跳转端点，
-> 返回 JSON 里的 `redirect_url` 由前端自行跳转。真正的 SLO 回调是 `/logout/saml/callback`。
-> **必须是 POST**：该端点会生成并登记一个 IdP `LogoutRequest`，挂在 GET 上会被第三方页面
-> 用 `<img src>` / 顶层导航触发（登出 CSRF）；`GET /logout/saml` 返回 **405**。
-
-**SLO 的绑定与地址（SDK 侧不要自己拼）**
-
-`GET /saml/sp_metadata` 里 `<md:SingleLogoutService>` 声明的是 **`HTTP-POST`** 绑定，
-`Location` 为 `https://{server_name}/_matrix/client/v3/logout/saml/callback`：
-
-| 角色 | 谁调用 | 怎么调 |
-|---|---|---|
-| 发起登出 | 客户端（带用户 token） | `POST /logout/saml` → 取 `redirect_url` → **整页跳转** |
-| 投递 `LogoutResponse` | IdP → SP | `POST /logout/saml/callback`，`SAMLResponse` 放在表单/JSON body |
-| 投递 `LogoutResponse`（Redirect 绑定） | IdP → SP | `GET /logout/saml/callback?SAMLResponse=...`（按 Redirect 绑定编码，服务端仍兼容） |
-
-- 两个 callback 都**不校验** access token：签名过的 `LogoutResponse` 本身就是凭据（带上也不报错，
-  但没有意义）。响应体只是给人看的 JSON，SDK 不要从中解析业务字段。
-- `POST /logout/saml` 的两种响应要分开处理：带 `redirect_url` 才跳转；只有 `message`
-  （`No active SAML session found`）说明服务端没有可终止的 SAML 会话，此时直接走本地登出即可。
-- 把 SP 元数据交给 IdP 后，IdP 会按 `HTTP-POST` 绑定回调上面那张表的 POST 行。若 IdP 只支持
-  Redirect 绑定，服务端仍接受 GET 版本，无需改配置。
-
-### CAS 单点登录
-
-编译特性 `cas-sso`，且需要在管理面注册 CAS 服务（见 [admin.md](./admin.md#cas-管理)）。
-
-**客户端面**只有一条：
-
-| 方法 | 端点 | 响应 |
-|---|---|---|
-| `GET` | `/_matrix/client/v3/login/sso/redirect/cas?redirect_after=/room/!abc:example.org` | **302** `Location: /login?service=<urlencoded redirect_after>`；未配置 CAS → **500** `M_UNKNOWN`；缺 `redirect_after` 或值为空 → **400** `M_MISSING_PARAM`；非站内路径 → **400** `M_INVALID_PARAM` |
-
-> 注意：CAS 的 SSO 重定向**不指向外部 IdP**，而是回到本服务自己的 `/login?service=...`。
-> 未配置 CAS 时是 **500**（配置中间件拦截），不是 400/403。
-> `redirect_after` 是必填参数：省略它意味着调用方拼错了 URL，服务端不再用 `/login` 兜底
-> （那会让集成错误看起来像一次成功的 SSO 启动）。
-
-**CAS 协议面**（`/_synapse/cas/*`，由 CAS 服务端/IdP 调用，SDK 不应直接依赖）：
-
-| 方法 | 端点 | 响应 |
-|---|---|---|
-| `GET` | `/_synapse/cas/login?service=` | 302 到 `/cas/login?service=...` |
-| `GET` | `/_synapse/cas/serviceValidate?service=&ticket=` | `text/plain`：成功 `yes\n{user_id}\n`，失败 `no\n\n` |
-| `GET` | `/_synapse/cas/proxyValidate`、`/proxy`、`/p3/serviceValidate` | `application/xml; charset=utf-8`（成功含 `<cas:user>`，失败 `INVALID_TICKET`） |
-| `GET` | `/_synapse/cas/logout?service=` | 带 `service` → 302 到该地址；否则 200 HTML 页面 |
-
-> CAS 协议面未配置时由中间件统一返回 **500**（`CAS service is not available...`），
-> 与 SAML 的 403 行为不同。
-
----
 
 ## 登出与 refresh
 

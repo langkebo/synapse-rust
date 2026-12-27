@@ -1,11 +1,7 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(986);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(952);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/.well-known/jwks.json", "oidc_fallback");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -18,10 +14,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/.well-known/matrix/support", "assembly::create_router");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/.well-known/openid-configuration", "oidc_fallback");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -138,14 +130,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::POST,
             "/_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy",
             "app_service",
-        );
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    {
-        let e = RouteEntry::new(
-            axum::http::Method::GET,
-            "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata",
-            "assembly::create_router",
         );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
@@ -410,10 +394,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v1/appservice/fed_proxy", "app_service");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v1/auth_metadata", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -998,77 +978,12 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/login", "assembly::auth_compat");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/login/saml/bind", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/login/saml/callback", "saml")
-            .with_query_params(&[
-                "RelayState",
-                "SAMLRequest",
-                "SAMLResponse",
-                "SigAlg",
-                "Signature",
-                "relay_state",
-                "saml_request",
-                "saml_response",
-                "sig_alg",
-                "signature",
-            ]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/login/saml/callback", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/login/sso/redirect/cas", "cas")
-            .with_query_params(&["redirect_after"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/login/sso/redirect/cas/callback", "cas")
-            .with_query_params(&["redirect_after", "ticket"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/login/sso/redirect/saml", "saml")
-            .with_query_params(&["redirectUrl", "redirect_url"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/login/sso/redirect/saml", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout", "assembly::auth_compat");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout/all", "assembly::auth_compat");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout/saml", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/logout/saml/callback", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/logout/saml/callback", "saml");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -1916,16 +1831,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/client/v3/rooms/{room_id}/upgrade", "room");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/saml/metadata", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/client/v3/saml/sp_metadata", "saml");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -4139,31 +4044,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/captcha/cleanup", "captcha");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/cas/services", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/cas/services", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::DELETE, "/_synapse/admin/v1/cas/services/{service_id}", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/cas/users/{user_id}/attributes", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/cas/users/{user_id}/attributes", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/cleanup/all", "admin::cleanup");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -4174,6 +4054,22 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/cleanup/tokens", "admin::cleanup");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::GET,
+            "/_synapse/admin/v1/client_installations",
+            "admin::client_installations",
+        );
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::DELETE,
+            "/_synapse/admin/v1/client_installations/{install_id}",
+            "admin::client_installations",
+        );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
@@ -5114,47 +5010,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
         let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/rooms/{room_id}/version", "admin::room");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/saml/config", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::PUT, "/_synapse/admin/v1/saml/config", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/saml/logout", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::DELETE, "/_synapse/admin/v1/saml/mapping/{name_id}", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/saml/mapping/{name_id}", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::PUT, "/_synapse/admin/v1/saml/mapping/{name_id}", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/admin/v1/saml/mappings", "saml")
-            .with_query_params(&["from", "limit"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "saml-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/admin/v1/saml/metadata/refresh", "saml");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
     #[cfg(feature = "server-notifications")]
     {
         let e =
@@ -5545,46 +5400,6 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
     }
     {
         let e = RouteEntry::new(axum::http::Method::PUT, "/_synapse/admin/v2/users/{user_id}", "admin::user");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/login", "cas")
-            .with_query_params(&["gateway", "renew", "service"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::POST, "/_synapse/cas/login", "cas");
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/logout", "cas").with_query_params(&["service"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/p3/serviceValidate", "cas")
-            .with_query_params(&["pgt_url", "renew", "service", "ticket"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/proxy", "cas")
-            .with_query_params(&["pgt", "target_service"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/proxyValidate", "cas")
-            .with_query_params(&["pgt_url", "renew", "service", "ticket"]);
-        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
-    }
-    #[cfg(feature = "cas-sso")]
-    {
-        let e = RouteEntry::new(axum::http::Method::GET, "/_synapse/cas/serviceValidate", "cas")
-            .with_query_params(&["pgt_url", "renew", "service", "ticket"]);
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     #[cfg(feature = "external-services")]

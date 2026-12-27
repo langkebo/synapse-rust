@@ -31,11 +31,6 @@ pub enum ServiceError {
     },
     /// Invalid or expired password reset token.
     InvalidResetToken,
-    /// OIDC token verification failed (signature, key, claims, etc.).
-    OidcVerificationFailed {
-        /// Human-readable error message; typically includes reason and subject.
-        message: String,
-    },
 
     // ===== Application Service Domain =====
     /// Failed to list active application services.
@@ -169,13 +164,6 @@ pub enum ServiceError {
         message: String,
     },
 
-    // ===== SAML Domain =====
-    /// SAML assertion or response verification failed.
-    SamlError {
-        /// Human-readable error message.
-        message: String,
-    },
-
     // ===== General =====
     /// Resource not found.
     NotFound {
@@ -212,7 +200,6 @@ impl ServiceError {
             ServiceError::AuthFailed { message } => ApiError::bad_request(format!("authentication failed: {message}")),
             ServiceError::TokenRevoked { .. } => ApiError::invalid_param("token has been revoked"),
             ServiceError::InvalidResetToken => ApiError::invalid_param("invalid or expired reset token"),
-            ServiceError::OidcVerificationFailed { message } => ApiError::unauthorized(message),
 
             // Application Service -> 500/503
             ServiceError::ApplicationServiceListFailed { message } => {
@@ -235,11 +222,6 @@ impl ServiceError {
                 "push provider error",
                 std::io::Error::other(format!("provider {provider}: {message}")),
             ),
-
-            // SAML -> 500
-            ServiceError::SamlError { message } => {
-                ApiError::internal_with_cause("SAML error", std::io::Error::other(message))
-            }
 
             // Membership -> 400/403/404
             ServiceError::EncryptedRoom { room_id: _, reason } => {
@@ -313,7 +295,6 @@ impl fmt::Display for ServiceError {
                 write!(f, "token revoked: {token_type}")
             }
             ServiceError::InvalidResetToken => write!(f, "invalid reset token"),
-            ServiceError::OidcVerificationFailed { message } => write!(f, "oidc verification failed: {message}"),
             ServiceError::ApplicationServiceListFailed { message } => {
                 write!(f, "failed to list active application services: {message}")
             }
@@ -367,7 +348,6 @@ impl fmt::Display for ServiceError {
             ServiceError::PushProviderError { provider, message } => {
                 write!(f, "push provider {provider} error: {message}")
             }
-            ServiceError::SamlError { message } => write!(f, "SAML error: {message}"),
             ServiceError::NotFound { resource } => write!(f, "{resource} not found"),
             ServiceError::Forbidden { reason } => write!(f, "forbidden: {reason}"),
             ServiceError::BadRequest { message } => write!(f, "bad request: {message}"),

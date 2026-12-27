@@ -3,7 +3,7 @@
 refresh_openapi_specs.py — 一键刷新所有 profile 的 OpenAPI spec
 
 执行流:
-  1. 调 export_ledger.sh 为每个 profile (default/oidc/worker/saml/all) 导出 ledger JSON
+  1. 调 export_ledger.sh 为每个 profile (default/worker/all) 导出 ledger JSON
   2. 调 generate_openapi.py --all-profiles 生成 client-{profile}.yaml + index.json
   3. 输出 changelog: 哪些端点新增/删除/路径变化
 
@@ -19,7 +19,7 @@ refresh_openapi_specs.py — 一键刷新所有 profile 的 OpenAPI spec
   python3 scripts/api_test/refresh_openapi_specs.py --profile default
 
   # 自定义 profile 列表
-  python3 scripts/api_test/refresh_openapi_specs.py --profiles default,oidc
+  python3 scripts/api_test/refresh_openapi_specs.py --profiles default,worker
 
   # 跳过 export (假定 ledger 已就绪)
   python3 scripts/api_test/refresh_openapi_specs.py --skip-export
@@ -36,7 +36,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent.parent
 
-ALL_PROFILES = ["default", "oidc", "worker", "saml", "all"]
+ALL_PROFILES = ["default", "worker", "all"]
 
 # 路径配置
 EXPORT_SCRIPT = SCRIPT_DIR / "export_ledger.sh"
@@ -113,7 +113,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--profile", default="", help="单 profile 模式 (例: default)")
     ap.add_argument(
-        "--profiles", default="", help="自定义 profile 列表 (例: default,oidc)"
+        "--profiles", default="", help="自定义 profile 列表 (例: default,worker)"
     )
     ap.add_argument(
         "--skip-export",

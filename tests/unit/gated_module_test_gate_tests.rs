@@ -68,8 +68,8 @@ fn matrix_is_non_empty_and_has_no_duplicate_filters() {
     for row in &rows {
         assert!(seen.insert(row.filter.clone()), "登记表出现重复过滤器 `{}`", row.filter);
     }
-    // D-25 点名的 4 个模块必须都在表里，否则那张表不能宣称覆盖了这个缺口。
-    for required in ["friend_room", "server_notification", "saml", "cas"] {
+    // D-25 点名的模块必须都在表里，否则那张表不能宣称覆盖了这个缺口。
+    for required in ["friend_room", "server_notification"] {
         assert!(
             rows.iter().any(|row| row.filter == required),
             "D-25 点名的门控模块 `{required}` 必须登记在 {MATRIX} 中"

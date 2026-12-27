@@ -5,7 +5,7 @@
 ----------------------
 同一份「出货镜像带哪些 feature」被 6 个入口各写了一份，而且全都停在"7 项"：
 
-    --features core-private-chat,widgets,external-services,voice-extended,cas-sso,saml-sso,friends --no-default-features
+    --features core-private-chat,widgets,external-services,voice-extended,friends --no-default-features
 
 分别是 `docker/Dockerfile`、`docker/complement/Dockerfile`（两处）、
 `docker/docker-compose.yml`、`docker-security-scan.yml`、`e2e-http.yml`、
@@ -14,7 +14,7 @@
 后果不是"不好看"，而是三条**结论失效**：
 
 1. `docker compose build` 出来的镜像比 `deploy.sh --all` 少 5 项能力
-   （beacons / voip-tracking / server-notifications / privacy-ext / builtin-oidc）——
+   （beacons / voip-tracking / server-notifications / privacy-ext）——
    本地与 CI 起栈验证的功能 ≠ 出货的功能；
 2. **Trivy 扫的就是那 7 项镜像**，于是"镜像扫描通过"对出货镜像不成立；
 3. Complement 协议兼容性测试跑的是更小的集合，「测过了」覆盖不到出货组合。

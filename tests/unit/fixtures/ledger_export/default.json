@@ -4,23 +4,15 @@
   "synapse_rust_commit": "0000000000000000000000000000000000000000",
   "state_profile": "default",
   "profile_flags": {
-    "oidc_enabled": false,
     "worker_enabled": false,
-    "saml_enabled": false
+    "extensions_enabled": false
   },
-  "entry_count": 921,
+  "entry_count": 919,
   "entries": [
     {
       "method": "GET",
       "path": "/",
       "registered_by": "assembly::create_router",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/.well-known/jwks.json",
-      "registered_by": "oidc_fallback",
       "path_params": [],
       "query_params": []
     },
@@ -42,13 +34,6 @@
       "method": "GET",
       "path": "/.well-known/matrix/support",
       "registered_by": "assembly::create_router",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/.well-known/openid-configuration",
-      "registered_by": "oidc_fallback",
       "path_params": [],
       "query_params": []
     },
@@ -233,13 +218,6 @@
       "method": "POST",
       "path": "/_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy",
       "registered_by": "app_service",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata",
-      "registered_by": "assembly::create_router",
       "path_params": [],
       "query_params": []
     },
@@ -528,13 +506,6 @@
       "method": "POST",
       "path": "/_matrix/client/v1/appservice/fed_proxy",
       "registered_by": "app_service",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/v1/auth_metadata",
-      "registered_by": "assembly::create_router",
       "path_params": [],
       "query_params": []
     },
@@ -6345,6 +6316,22 @@
       "path": "/_synapse/admin/v1/cleanup/tokens",
       "registered_by": "admin::cleanup",
       "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "GET",
+      "path": "/_synapse/admin/v1/client_installations",
+      "registered_by": "admin::client_installations",
+      "path_params": [],
+      "query_params": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/_synapse/admin/v1/client_installations/{install_id}",
+      "registered_by": "admin::client_installations",
+      "path_params": [
+        "install_id"
+      ],
       "query_params": []
     },
     {

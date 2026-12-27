@@ -132,20 +132,13 @@ fn test_msc4195_stable_turns_on_with_the_real_get_token_route() {
 
 #[test]
 fn test_capabilities_authenticated_surface_tracks_config_and_feature_flags() {
-    let mut config = Config::default();
-    config.saml.enabled = true;
-    // `SamlConfig::is_enabled()` 还要求 metadata，`/login/sso/redirect` 同判据。
-    config.saml.metadata_url = Some("https://idp.example.com/metadata".to_string());
+    let config = Config::default();
 
     let g = governance_with_full_routes(&config);
     let body = g.build_capabilities_response(true);
     let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
 
-    assert_eq!(capabilities["m.sso"]["enabled"], g.sso_capability().enabled());
-    // saml 只有在 `saml-sso` 编译进来的构建里才会出现在 providers 中：声明
-    // 的 brand 必须能落到真实路由上（BE-01 同类不变量）。
-    let declared_providers = capabilities["m.sso"]["providers"].as_array().expect("providers should be an array");
-    assert_eq!(declared_providers.contains(&serde_json::Value::String("saml".to_string())), cfg!(feature = "saml-sso"));
+    assert!(!capabilities.contains_key("m.sso"));
     assert_eq!(capabilities["io.hula.friends"], g.friends_capability().enabled());
     assert_eq!(capabilities["external_services"]["enabled"], g.external_services_capability().enabled());
     assert_eq!(capabilities["io.hula.voice_extended"]["enabled"], g.voice_extended_capability().enabled());
@@ -234,7 +227,6 @@ fn test_capability_governance_classifies_route_and_config_sources() {
     assert_eq!(g.voice_extended_capability().governance(), GovernanceClass::RouteSurface);
     assert_eq!(g.widget_capability().governance(), GovernanceClass::RouteSurface);
     assert_eq!(g.burn_after_read_capability().governance(), GovernanceClass::RouteSurface);
-    assert_eq!(g.sso_capability().governance(), GovernanceClass::ConfigControlled);
 }
 
 #[test]
@@ -259,7 +251,7 @@ fn test_capabilities_response_snapshot_public_surface() {
     }
 
     let private_only: &[&str] =
-        &["m.sso", "io.hula.friends", "io.hula.widget", "io.hula.burn_after_read", "io.hula.sliding_sync"];
+        &["io.hula.friends", "io.hula.widget", "io.hula.burn_after_read", "io.hula.sliding_sync"];
     for key in private_only {
         assert!(!capabilities.contains_key(*key), "private capability leaked to unauthenticated user: {key}");
     }
@@ -272,7 +264,7 @@ fn test_capabilities_response_snapshot_authenticated_surface() {
     let capabilities = body["capabilities"].as_object().expect("capabilities should be an object");
 
     let authenticated_only: &[&str] =
-        &["io.hula.friends", "m.sso", "external_services", "io.hula.voice_extended", "io.hula.burn_after_read"];
+        &["io.hula.friends", "external_services", "io.hula.voice_extended", "io.hula.burn_after_read"];
     for key in authenticated_only {
         assert!(capabilities.contains_key(*key), "missing authenticated capability: {key}");
     }
@@ -297,7 +289,6 @@ fn test_all_capabilities_have_governance_classification() {
         "m.profile_fields",
         "m.forget_forced_upon_leave",
         "io.hula.friends",
-        "m.sso",
         "external_services",
         "io.hula.voice_extended",
         "io.hula.burn_after_read",
@@ -334,7 +325,6 @@ fn test_no_residual_static_stable_governance() {
         g.voice_capability(),
         g.thread_capability(),
         g.sliding_sync_capability(),
-        g.sso_capability(),
         g.friends_capability(),
         g.external_services_capability(),
         g.voice_extended_capability(),

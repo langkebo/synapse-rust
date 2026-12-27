@@ -819,14 +819,18 @@ def check_lane_profile_modeling() -> None:
             'all(feature = "widgets", not(feature = "voice-extended"))', golden
         )
         is True
-        and ex.cfg_allows('any(feature = "nope", feature = "saml-sso")', golden)
+        and ex.cfg_allows('any(feature = "nope", feature = "voice-extended")', golden)
         is False
-        and ex.cfg_allows('any(feature = "nope", feature = "saml-sso")', sdk) is True,
+        and ex.cfg_allows('any(feature = "nope", feature = "voice-extended")', sdk)
+        is True,
     )
     check(
-        "cas-sso is declared but not shipped (P4-2): off in both lanes",
-        ex.cfg_allows('feature = "cas-sso"', golden) is False
-        and ex.cfg_allows('feature = "cas-sso"', sdk) is False,
+        "removed SSO features are off in both lanes",
+        all(
+            ex.cfg_allows(f'feature = "{name}"', golden) is False
+            and ex.cfg_allows(f'feature = "{name}"', sdk) is False
+            for name in ("saml-sso", "cas-sso", "builtin-oidc")
+        ),
     )
     check(
         "an unknown bare cfg flag evaluates to off (no cfg(test) code survives extraction)",
@@ -840,12 +844,8 @@ def check_lane_profile_modeling() -> None:
     # Runtime profile guards must be *read from the assembly*, not guessed.
     gated = ex.gated_router_builders(ex.load_sources())
     check(
-        "runtime profile guards are read out of merge_into (exactly two gated routers)",
-        gated
-        == {
-            "create_oidc_router": "oidc_enabled",
-            "create_worker_body_router": "worker_enabled",
-        },
+        "runtime profile guards are read out of merge_into (worker gated router only)",
+        gated == {"create_worker_body_router": "worker_enabled"},
         f"got {gated}",
     )
 
@@ -921,17 +921,6 @@ def check_emitted_gates() -> None:
         voip in rows
         and union.gate_of(voip) == frozenset({'feature = "voip-tracking"'}),
         f"gate={sorted(union.gate_of(voip)) if voip in rows else 'row missing'}",
-    )
-    # ...and the reverse: a route whose relative path is also registered by an
-    # ungated router must not inherit the gated one's condition, nor drop it.
-    # Note: the original /login path has been moved to /_synapse/cas/login;
-    # check that the nested path still carries the correct gate.
-    cas_nested_login = ("GET", "/_synapse/cas/login")
-    check(
-        "CAS nested route inherits its module gate correctly",
-        cas_nested_login in rows
-        and union.gate_of(cas_nested_login) == frozenset({'feature = "cas-sso"'}),
-        f"gate={sorted(union.gate_of(cas_nested_login)) if cas_nested_login in rows else 'row missing'}",
     )
 
     for lane_name, feats in sorted(lanes.items()):
@@ -1010,54 +999,6 @@ def check_ledger_origins() -> None:
         if not any(name == who for name, _body, _preds in ex.iter_fns(src)):
             stale.append(f"{owner}::{who} (fn not found)")
     check("no ledger_origins rule is stale", not stale, f"stale: {stale[:5]}")
-
-    # (c) the table is decisive: reordering two rules that target one route must
-    # change the answer. `/.well-known/jwks.json` is the real case — the full
-    # OIDC router is listed above the fallback one precisely so the
-    # all-extensions lane reads `oidc` while the default lane reads
-    # `oidc_fallback`.
-    probe = "/.well-known/jwks.json"
-    ra = ex.resolve_label(
-        probe,
-        {
-            ("oidc/mod.rs", "create_oidc_router"),
-            ("oidc/mod.rs", "create_oidc_fallback_router"),
-        },
-        origins,
-    )
-    rb = ex.resolve_label(
-        probe, {("oidc/mod.rs", "create_oidc_fallback_router")}, origins
-    )
-    check(
-        "the two OIDC registrars resolve to different ledger names",
-        ra == "oidc" and rb == "oidc_fallback",
-        f"both-registrars={ra!r}, fallback-only={rb!r}",
-    )
-    flipped = [(o, w, q, v) for (o, w, q, v) in origins]
-    i = next(
-        n
-        for n, (o, w, q, _v) in enumerate(flipped)
-        if (o, w, q) == ("oidc/mod.rs", "create_oidc_router", "/.well-known/")
-    )
-    j = next(
-        n
-        for n, (o, w, q, _v) in enumerate(flipped)
-        if (o, w, q) == ("oidc/mod.rs", "create_oidc_fallback_router", "/.well-known/")
-    )
-    flipped[i], flipped[j] = flipped[j], flipped[i]
-    swapped = ex.resolve_label(
-        probe,
-        {
-            ("oidc/mod.rs", "create_oidc_router"),
-            ("oidc/mod.rs", "create_oidc_fallback_router"),
-        },
-        flipped,
-    )
-    check(
-        "rule order is what decides, not an accident of the set",
-        swapped == "oidc_fallback",
-        f"got {swapped!r}",
-    )
 
     # Ambiguity must fail loudly rather than pick. Two registrars with two
     # defaults and no rule to separate them is exactly the state that used to be

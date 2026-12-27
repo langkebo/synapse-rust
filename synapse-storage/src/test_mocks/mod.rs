@@ -51,11 +51,6 @@ use crate::background_update::{
     BackgroundUpdate, BackgroundUpdateHistory, BackgroundUpdateStats, BackgroundUpdateStoreApi,
     CreateBackgroundUpdateRequest,
 };
-#[cfg(feature = "cas-sso")]
-use crate::cas::{
-    CasProxyGrantingTicket, CasProxyTicket, CasRegisteredService, CasSloSession, CasStoreApi, CasTicket,
-    CasUserAttribute, CreatePgtRequest, CreateProxyTicketRequest, CreateTicketRequest, RegisterServiceRequest,
-};
 use crate::rate_limit::RateLimitStoreApi;
 use crate::room_tag::RoomTagStoreApi;
 use crate::threepid::{CreateThreepidRequest, ThreepidStoreApi, ThreepidValidationSession, UserThreepid};
@@ -74,9 +69,6 @@ pub mod admin_media;
 pub mod audit_event;
 /// The `background_update` module.
 pub mod background_update;
-/// The `cas` module.
-#[cfg(feature = "cas-sso")]
-pub mod cas;
 /// The `dehydrated_device` module.
 pub mod dehydrated_device;
 /// The `delayed_event` module.
@@ -91,10 +83,6 @@ pub mod filter;
 pub mod login_token;
 /// The `member` module.
 pub mod member;
-/// The `oidc_session` module.
-pub mod oidc_session;
-/// The `oidc_user_mapping` module.
-pub mod oidc_user_mapping;
 /// The `openid_token` module.
 pub mod openid_token;
 /// The `presence` module.
@@ -137,14 +125,11 @@ pub use account_data::InMemoryAccountDataStore;
 pub use admin_media::InMemoryAdminMediaStore;
 pub use audit_event::InMemoryAuditEventStore;
 pub use background_update::InMemoryBackgroundUpdateStore;
-#[cfg(feature = "cas-sso")]
-pub use cas::InMemoryCasStore;
 pub use dehydrated_device::InMemoryDehydratedDeviceStore;
 pub use device_list::InMemoryDeviceListStore;
 pub use event::InMemoryEventStore;
 pub use filter::InMemoryFilterStore;
 pub use member::InMemoryMemberStore;
-pub use oidc_user_mapping::InMemoryOidcUserMappingStore;
 pub use openid_token::InMemoryOpenIdTokenStore;
 pub use presence::InMemoryPresenceStore;
 pub use push::InMemoryPushStore;

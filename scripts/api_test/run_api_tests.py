@@ -314,7 +314,7 @@ def export_ledger(profile: str = "default") -> Path | None:
 
     使用与 `deploy.sh --all`（all-extensions）部署镜像一致的 features，
     确保 ledger 覆盖全部已编译路由（含 server-notifications / beacons /
-    voip-tracking / privacy-ext / builtin-oidc）。
+    voip-tracking / privacy-ext）。
     """
     features = "all-extensions"
     out = (

@@ -836,8 +836,8 @@ jobs:
 
       # ── B16: 让 `cfg(not(any(...)))` 门控的 golden 真正编译 ──
       # `synapse-web/src/routes/derived_routes.rs` 里 default/worker/all 三个
-      # ledger golden 用 `#[cfg(not(any(all-extensions, voice-extended, saml-sso,
-      # cas-sso, voip-tracking, server-notifications, privacy-ext, builtin-oidc)))]`
+      # ledger golden 用 `#[cfg(not(any(all-extensions, voice-extended,
+      # voip-tracking, server-notifications, privacy-ext)))]`
       # 门控；上方 `--workspace --lib --all-features`（line ~380）打开
       # all-extensions 后它们被关掉，而 `--test unit` 不编译依赖 crate 的
       # `cfg(test)` ⇒ 三份 `ledger_export/*.json` 在 CI 里从未被校验
@@ -855,7 +855,7 @@ jobs:
       # `#[cfg(feature = "voice-extended")]` / `#[cfg(feature = "beacons")]` 门控的模块，
       # `storage_remaining_domains_refactor_tests` / `server_notification_service_tests` /
       # `context_route_tests` / `burn_after_read_route_tests` / `api_optimized_features_tests`
-      # 里还有按 `server-notifications` / `saml-sso` / `cas-sso` / `privacy-ext` / `widgets` /
+      # 里还有按 `server-notifications` / `privacy-ext` / `widgets` /
       # `burn-after-read` / `friends` / `voip-tracking` 门控的测试 —— 这些在 CI 里从未编译过
       # （sweep §3 B17）。第一次让 voice_ 编译就暴露了两条真红（FT-130 断言写反、
       # `get_event_context_admin` 断言永不成立），已在 993a1dd6 修复；这里用
@@ -1437,7 +1437,6 @@ jobs:
       # ── W8 / TEST-06：4 个整文件门控的 integration 文件要有一条**显式 feature** 的车道 ──
       # `e2ee_audit_service_tests.rs` / `space_children_service_tests.rs` 是
       # `#![cfg(feature = "test-utils")]`，`api_widget_tests.rs` 是 `#![cfg(feature = "widgets")]`，
-      # `api_saml_routes_tests.rs` 是 `#![cfg(feature = "saml-sso")]`。
       # 上面那条全量车道用 `--all-features`（门控必开），能跑它们，但"仅靠 --all-features 命中"
       # 无法区分「文件真的被编译了」与「门控名写错了所以整文件消失」—— 卡片判据明确不允许用
       # `--all-features` 掩盖这一面。这里用**显式 feature 列表**（不是 --all-features）单独跑这 4 个
@@ -1452,7 +1451,7 @@ jobs:
           REDIS_URL: redis://localhost:6379
           RUST_BACKTRACE: 1
           RUST_LOG: info
-        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --features test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,widgets,saml-sso --locked --test-threads 4 -E 'test(e2ee_audit_service_tests) | test(space_children_service_tests) | test(api_widget_tests) | test(api_saml_routes_tests)'
+        run: bash scripts/ci/require_tests_ran.sh cargo nextest run --test integration --features test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,widgets --locked --test-threads 4 -E 'test(e2ee_audit_service_tests) | test(space_children_service_tests) | test(api_widget_tests)'
 
       # ── 性能门禁：唯一一条「相对判据」的用例（2026-10-25）──────────────────
       # 其余 perf 用例全是 `#[ignore]` + 只打印（按墙钟断言在 CI 上会假失败），等于没有性能门禁。

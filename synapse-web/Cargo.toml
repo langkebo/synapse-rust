@@ -19,8 +19,6 @@ test-utils = ["dep:synapse-test-utils", "synapse-services/test-utils", "synapse-
 core-private-chat = ["friends", "burn-after-read"]
 friends = ["synapse-services/friends"]
 voice-extended = ["synapse-services/voice-extended"]
-saml-sso = ["synapse-services/saml-sso"]
-cas-sso = ["synapse-services/cas-sso"]
 beacons = ["synapse-services/beacons"]
 voip-tracking = ["synapse-services/voip-tracking"]
 widgets = ["synapse-services/widgets"]
@@ -28,13 +26,10 @@ server-notifications = ["synapse-services/server-notifications"]
 burn-after-read = ["synapse-services/burn-after-read"]
 privacy-ext = ["synapse-services/privacy-ext"]
 external-services = ["synapse-services/external-services"]
-builtin-oidc = ["synapse-services/builtin-oidc"]
 all-extensions = [
     "friends", "voice-extended",
-    "saml-sso",
     "beacons", "voip-tracking", "widgets", "server-notifications",
-    "burn-after-read", "privacy-ext", "external-services",
-    "builtin-oidc"
+    "burn-after-read", "privacy-ext", "external-services"
 ]
 
 [dependencies]

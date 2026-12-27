@@ -51,7 +51,7 @@
 #         整个部署窗口内的写入一起丢掉）；任一步骤失败即停止后续步骤，避免半成品部署。
 #
 # 可用扩展功能:
-#   friends, voice-extended, saml-sso,
+#   friends, voice-extended,
 #   beacons, voip-tracking, widgets, server-notifications,
 #   burn-after-read, privacy-ext, external-services
 # =============================================================================
@@ -132,7 +132,6 @@ SSL_CERTS_REGENERATED=false
 ALL_EXTENSIONS=(
     friends
     voice-extended
-    saml-sso
     beacons
     voip-tracking
     widgets
@@ -140,13 +139,11 @@ ALL_EXTENSIONS=(
     burn-after-read
     privacy-ext
     external-services
-    builtin-oidc
 )
 
 EXTENSION_DESCRIPTIONS=(
     "好友系统 (好友请求、好友分组)"
     "语音消息扩展 (语音消息录制/播放)"
-    "SAML SSO 单点登录"
     "位置信标 (实时位置共享)"
     "VoIP 通话追踪 (通话会话、MatrixRTC)"
     "Widget 小组件"
@@ -154,7 +151,6 @@ EXTENSION_DESCRIPTIONS=(
     "阅后即焚消息"
     "隐私扩展 (已读回执控制、在线状态隐藏)"
     "外部服务集成 (Webhook 通知)"
-    "内置 OIDC Provider (内建身份提供方)"
 )
 
 # Default product mode: preserve the private chat core while slimming optional
@@ -313,7 +309,6 @@ show_usage() {
 可用扩展功能:
   friends              好友系统
   voice-extended       语音消息扩展
-  saml-sso             SAML SSO 单点登录
   beacons              位置信标
   voip-tracking        VoIP 通话追踪
   widgets              Widget 小组件
@@ -321,7 +316,6 @@ show_usage() {
   burn-after-read      阅后即焚
   privacy-ext          隐私扩展
   external-services    外部服务集成
-  builtin-oidc         内置 OIDC Provider
 
 注意: --image / --skip-build 会复用已有镜像，此时上面的 feature 选择不生效。
 EOF

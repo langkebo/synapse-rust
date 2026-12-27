@@ -95,7 +95,7 @@ IMP-03（MSC4536）、IMP-04（MSC4388 限流/可配 TTL）均已实现并完成
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,790 个 `.rs` / 583,370 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,737 个 `.rs` / 565,153 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -135,11 +135,11 @@ dynamic=961 static=1375 total=2336 ratio=0.4114 query_builder=17
 
 ### 3.4 路由契约
 
-以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2026-12-15 生成）。**当前为 1,005 条注册路由**
-（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、800 条唯一路径、780 个逻辑端点，
-分布在 **69 个模块**中；另有 19 条受 profile 门控（worker 11 + oidc 8），默认构建不注册。
-其中 **939 条是出货组合**（`default + all-extensions`，即 `tests/unit/fixtures/ledger_export/all.json`）；
-其余差额来自 feature / profile 门控（P4-2 起 `cas-sso` 不再进 `all-extensions`，生产镜像不注册 CAS）。
+以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2026-12-26 生成）。**当前为 963 条注册路由**
+（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、767 条唯一路径、748 个逻辑端点，
+分布在 **67 个模块**中；另有 11 条受 profile 门控（worker 11），默认构建不注册。
+其中 **963 条是出货组合**（`sdk` lane × `all` profile，即 `tests/unit/fixtures/ledger_export_sdk/all.json`），
+源码可见面与出货面一致；OIDC/SAML/CAS/SSO 路由已随认证收敛删除，不再存在对应 feature 门控路由。
 路由面差分由 `check_route_surface_reconciliation.py` 守护。
 
 | 口径 | 定义 | 用途 |
@@ -647,8 +647,9 @@ body 用空值，不打开文件。
 
 **为什么必须删（不是风格问题）**：
 
-1. **同域「活体 + 注释副本」并存**，读者无法判断哪个是真的：SAML 的活体是
-   `synapse-common/src/config/auth.rs` 的 `SamlConfig`，注释里的 `Saml2Config` 是旧副本；
+1. **同域「活体 + 注释副本」并存**，读者无法判断哪个是真的：SAML 的活体配置类型
+   `SamlConfig` 与注释里的 `Saml2Config` 曾是旧副本关系（SAML 的配置、实现与路由已在
+   2026-12-27 认证收敛中整体删除）；
 2. **活代码的注释指向死结构体**：`synapse-services/src/capability_governance/capabilities.rs`
    把 `url_preview_enabled` 的承载者指成注释里的 `MediaStoreConfig`；
 3. **诱导「假接线」**：把 `media_store` / `listeners` / `sentry` 接进 `Config` 能编译通过，
@@ -675,8 +676,8 @@ body 用空值，不打开文件。
 回调地址、属性映射没有任何配置来源；原先那份 `CasConfig` 已在 P4-1 清理时删除，**当前完全没有
 CAS 配置面**。
 
-**证据**：`synapse-services/src/wiring/sso.rs:60`（`CasService::new(cas_storage, server_name)`，
-无 config 入参）；`synapse-common/src/config/` 下检索不到 CAS 相关配置类型。
+**证据**：当时的 `CasService::new(cas_storage, server_name)` 调用（仅传存储与服务器名，
+无 config 入参；相关接线文件已随 CAS/SSO 实现删除）；`synapse-common/src/config/` 下检索不到 CAS 相关配置类型。
 
 **影响**：启用 feature 也指不到真实 CAS IdP ⇒ 该能力事实上不可用；同时它让
 `--features all-extensions` 多背一套存储表、服务与路由的构建成本。
@@ -693,6 +694,9 @@ SDK lane fixture（default + `all-extensions`）重生成后条目数下降，`r
 与 `TESTING.md` 的 `ROUTE_TABLE_SDK` 同步；`grep -c cas-sso Cargo.toml synapse-web/Cargo.toml`
 在 `all-extensions` 块内为 0。CAS 路由代码保留（仍可显式 `--features cas-sso` 编入），
 只是不再随生产组合出货。
+
+> 后续（2026-12-27）：按认证收敛方案，CAS/SAML/OIDC/SSO 的代码、配置、feature、路由与
+> 回退页已整体删除，上述"仍可显式编入"不再成立。
 
 #### P4-3 ✅ 抽同步共享读取层（2026-11-21 完成）
 
@@ -936,7 +940,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 门禁 | 结果 |
 | --- | --- |
-| `check_doc_metrics.py` | OK（测试文件 424 个，其中 `.rs` 336 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等内联数字） |
+| `check_doc_metrics.py` | OK（测试文件 424 个，其中 `.rs` 334 个；另锚定 `.rs` 总行数、`config/mod.rs` 行数等内联数字） |
 | `doc_credibility_guard_tests` | 20/20 通过（路径存在 / 计数一致 / 过期声明已划线） |
 | `check_doc_spelling.sh` | 0 未知词 |
 | `check_sqlx_dynamic_ratio.sh` | OK（production 108 ≤ 108、test 853 ≤ 853、static 1375 ≥ 1360） |
@@ -945,8 +949,8 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 
 | 维度 | 数值 |
 | --- | --- |
-| 测试文件数 | 424 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 336 个） |
-| 测试分层 | 4 层：`tests/unit`(139 文件) + `tests/integration`(186) + `tests/e2e`(3) + `tests/performance`(5) |
+| 测试文件数 | 421 个文件（`git ls-files tests \| wc -l`，其中 `.rs` 336 个） |
+| 测试分层 | 4 层：`tests/unit`(137 文件) + `tests/integration`(186) + `tests/e2e`(3) + `tests/performance`(5) |
 
 > 这两行的数字由 `scripts/ci/check_doc_metrics.py` 校验，改动测试结构时同步更新。
 > 同脚本还锚定了 §3.1 的 `.rs` 总行数与 §10.1 P4-1 的 `config/mod.rs` 行数；
@@ -970,7 +974,7 @@ bash scripts/check_doc_spelling.sh docs/synapse-rust-vs-synapse-comparison.md
 | 8 | ✅ **P2-8 MSC4388**（2026-11-21 已完成） | 新版客户端 QR 登录 | 5 条不稳定路由 + 内存 CAS 存储 |
 | 9 | ✅ **P3-1 / P3-2**（2026-11-21 完成） | 性能与语义打磨：`HEAD` 只 stat 不读盘；滑同步新物化房间 `initial: true` | 各 1 处 + 2 个用例 |
 | 10 | ✅ **P3-3 MSC4242 口径降级**（2026-11-21 完成）；✅ **P3-4 / P3-5**（2026-11-22 完成：线程 CPU 指标落地；媒体上传改流式）；✅ P3-4 的「其余三项」已于 2026-12-15 收口（公告房仍不做，MSC4536 / livekit 已在 §10.1.1 完成实施） | P3-3 只改文档；P3-4 / P3-5 见 §4.4 / §5.3 | 文档 + metrics + 上传链路 |
-| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 586）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
+| 11 | ✅ **P4-1 删配置死源码**（2026-11-21 已完成） | 纯减法：−910 行，`config/mod.rs` 1404 → 494（当前 564）；check / clippy / 275 个配置单测全绿 | 1 个 config 文件 |
 | 12 | ✅ **P4-2 CAS 降级**（2026-11-21 已完成，选 ②） | 移出 `all-extensions` + S2 豁免登记；不再"开了也指不到 IdP" | `Cargo.toml` ×2 + 部署清单 |
 | 13 | ✅ **P4-4 生产组合构建档**（2026-11-21 复核完成） | C5 车道 `cargo check --features all-extensions --bins` 已存在 | 0 代码 |
 | 14 | ✅ **P4-3 同步共享读取层**（2026-11-21 完成） | 改动集中、有既有用例兜底 | `sync_helpers` + 两处调用点 + 3 个单测 |

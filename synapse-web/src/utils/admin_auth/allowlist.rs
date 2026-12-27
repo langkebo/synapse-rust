@@ -136,8 +136,6 @@ const ADMIN_GRANTS: &[Grant] = &[
     g(ReadOrDelete, UserDevices),
     // 联邦治理
     g(Any, Prefix("/_synapse/admin/v1/federation")),
-    // CAS：读 + 用户属性（服务增删是 SSO 配置，见黑名单）
-    g(Any, Prefix("/_synapse/admin/v1/cas")),
     // worker / room_summary 内部面
     g(Any, Prefix("/_synapse/worker/v1/")),
     g(Any, Prefix("/_synapse/room_summary/v1/")),
@@ -152,8 +150,6 @@ const ADMIN_GRANTS: &[Grant] = &[
     g(Any, Prefix("/_synapse/admin/v1/modules")),
     // 账号有效期：单人 renew 给 admin，全站批量在黑名单
     g(Any, Prefix("/_synapse/admin/v1/account_validity")),
-    // SAML：读 + mapping 读（配置与映射写收紧，见黑名单/§4.1）
-    g(Any, Prefix("/_synapse/admin/v1/saml")),
     // 外部服务 / webhook：读 + health 探测（注册/改/删收紧，见 §4.1）
     g(Any, Prefix("/_synapse/admin/v1/external_services")),
     g(Any, Prefix("/_synapse/admin/v1/external_webhook")),

@@ -15,10 +15,9 @@ pub(crate) async fn login_fallback_page(
     for flow in flows_data {
         let flow_type = flow.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
-        match flow_type {
-            "m.login.password" => {
-                flows_html.push_str(
-                    r#"
+        if flow_type == "m.login.password" {
+            flows_html.push_str(
+                r#"
                 <div class="flow">
                     <h3>Password Login</h3>
                     <form method="POST" action="/_matrix/client/v3/login">
@@ -35,33 +34,7 @@ pub(crate) async fn login_fallback_page(
                     </form>
                 </div>
                 "#,
-                );
-            }
-            "m.login.sso" => {
-                if let Some(providers) = flow.get("identity_providers").and_then(|p| p.as_array()) {
-                    flows_html.push_str("<div class=\"flow\"><h3>SSO Login</h3>");
-                    for provider in providers {
-                        let id = provider.get("id").and_then(|i| i.as_str()).unwrap_or("");
-                        let name = provider.get("name").and_then(|n| n.as_str()).unwrap_or(id);
-                        let safe_name = html_escape(name);
-                        flows_html.push_str(&format!(
-                            r#"<a href="/_matrix/client/v3/login/sso/redirect?redirectUrl=/">Login with {safe_name}</a><br>"#
-                        ));
-                    }
-                    flows_html.push_str("</div>");
-                }
-            }
-            "m.login.cas" => {
-                flows_html.push_str(
-                    r#"
-                <div class="flow">
-                    <h3>CAS Login</h3>
-                    <a href="/cas/login?service=/">Login with CAS</a>
-                </div>
-                "#,
-                );
-            }
-            _ => {}
+            );
         }
     }
 
@@ -129,7 +102,7 @@ pub(crate) async fn login_fallback_page(
 }
 
 /// Escape HTML special characters to prevent XSS when inserting untrusted
-/// strings (e.g. SSO provider names) into HTML templates.
+/// strings into HTML templates.
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
 }
@@ -141,7 +114,7 @@ fn html_escape(s: &str) -> String {
 /// and the user completes the stage there. The page must call back into the
 /// client via `window.onAuthDone` (per spec) once the stage completes.
 ///
-/// This server exposes only password / SSO / token flows today, so the page
+/// This server exposes only password / token flows today, so the page
 /// renders whichever stages the running build actually offers and tells the
 /// user when the requested `auth_type` is not available. A per-request UIA
 /// session id is echoed back as a hidden field so that, once server-side UIA
@@ -161,10 +134,9 @@ pub(crate) async fn auth_fallback_web(
     for flow in flows_data {
         let flow_type = flow.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
-        match flow_type {
-            "m.login.password" => {
-                stages_html.push_str(
-                    r#"
+        if flow_type == "m.login.password" {
+            stages_html.push_str(
+                r#"
                 <div class="flow">
                     <h3>Password Login</h3>
                     <form method="POST" action="/_matrix/client/v3/login">
@@ -181,33 +153,7 @@ pub(crate) async fn auth_fallback_web(
                     </form>
                 </div>
                 "#,
-                );
-            }
-            "m.login.sso" => {
-                if let Some(providers) = flow.get("identity_providers").and_then(|p| p.as_array()) {
-                    stages_html.push_str("<div class=\"flow\"><h3>SSO Login</h3>");
-                    for provider in providers {
-                        let id = provider.get("id").and_then(|i| i.as_str()).unwrap_or("");
-                        let name = provider.get("name").and_then(|n| n.as_str()).unwrap_or(id);
-                        let safe_name = html_escape(name);
-                        stages_html.push_str(&format!(
-                            r#"<a href="/_matrix/client/v3/login/sso/redirect?redirectUrl=/">Login with {safe_name}</a><br>"#
-                        ));
-                    }
-                    stages_html.push_str("</div>");
-                }
-            }
-            "m.login.cas" => {
-                stages_html.push_str(
-                    r#"
-                <div class="flow">
-                    <h3>CAS Login</h3>
-                    <a href="/cas/login?service=/">Login with CAS</a>
-                </div>
-                "#,
-                );
-            }
-            _ => {}
+            );
         }
     }
 
@@ -286,7 +232,7 @@ pub(crate) async fn auth_fallback_web(
     <script>
         // Spec contract: clients poll for window.onAuthDone to close the
         // fallback webview. Defined eagerly so a page that finishes early
-        // (e.g. SSO redirect back) still signals the waiting client.
+        // still signals the waiting client.
         window.onAuthDone = function () {{}};
     </script>
 </body>

@@ -12,10 +12,10 @@ pub(crate) use loader::loader_support::deserialize_env_string_list;
 // Sub-module declarations
 // ============================================================================
 
-/// Module `auth`.
-pub mod auth;
-/// Module `builtin_oidc`.
-pub mod builtin_oidc;
+/// 后端专用密钥引用（`auth_secrets:`）。
+pub mod auth_secrets;
+/// 客户端接入策略（`client_access:`）。
+pub mod client_access;
 /// Module `database`.
 pub mod database;
 /// Module `error`.
@@ -28,8 +28,6 @@ pub mod federation;
 pub mod identity;
 /// Module `logging`.
 pub mod logging;
-/// Module `mas`.
-pub mod mas;
 /// Module `smtp`.
 pub mod matrix_rtc;
 /// Module `password_config`（上游 `password_config.enabled` / `policy`，审计 #9）。
@@ -77,10 +75,10 @@ pub mod worker;
 // Re-exports for backward compatibility
 // ============================================================================
 
-/// Re-exported item.
-pub use auth::{OidcAttributeMapping, OidcConfig, SamlAttributeMapping, SamlConfig};
-/// Re-exported item.
-pub use builtin_oidc::{BuiltinOidcConfig, BuiltinOidcUser};
+/// 后端专用密钥引用配置类型。
+pub use auth_secrets::{AuthSecretsConfig, PasswordPepperConfig, SecretKeyEntry, SecretRef, SecretRingConfig};
+/// 客户端接入策略配置类型。
+pub use client_access::{ClientAccessConfig, ClientAccessMode};
 /// Re-exported item.
 pub use database::{CircuitBreakerConfig, DatabaseConfig, RedisConfig};
 /// Re-exported item.
@@ -93,8 +91,6 @@ pub use federation::{FederationConfig, FederationRateLimitConfig, TrustedKeyServ
 pub use identity::IdentityConfig;
 /// Re-exported item.
 pub use logging::LoggingConfig;
-/// Re-exported item.
-pub use mas::MasConfig;
 /// Re-exported item.
 pub use matrix_rtc::{MatrixRtcConfig, RtcTransport};
 /// 上游兼容的本地密码开关与策略。
@@ -166,6 +162,12 @@ pub struct Config {
     /// 上游兼容的本地密码开关与策略（`password_config:`）
     #[serde(default)]
     pub password_config: PasswordConfig,
+    /// 客户端接入策略（默认 `matrix_open`，不改变现有行为）。
+    #[serde(default)]
+    pub client_access: ClientAccessConfig,
+    /// 后端专用密钥引用（`env:`/`file:`；默认不配置时沿用现有行为）。
+    #[serde(default)]
+    pub auth_secrets: AuthSecretsConfig,
     /// Search configuration
     pub search: SearchConfig,
     /// Rate limiting configuration
@@ -220,18 +222,6 @@ pub struct Config {
     #[serde(default)]
     /// `media` field.
     pub media: MediaConfig,
-    /// OIDC single sign-on configuration (external Provider)
-    #[serde(default)]
-    /// `oidc` field.
-    pub oidc: OidcConfig,
-    /// Built-in OIDC Provider configuration
-    #[serde(default)]
-    /// `builtin_oidc` field.
-    pub builtin_oidc: BuiltinOidcConfig,
-    /// SAML single sign-on configuration
-    #[serde(default)]
-    /// `saml` field.
-    pub saml: SamlConfig,
     /// Message retention policy configuration
     #[serde(default)]
     /// `retention` field.
@@ -244,12 +234,6 @@ pub struct Config {
     #[serde(default)]
     /// `policy_server` field.
     pub policy_server: PolicyServerConfig,
-    /// MSC3861 — Matrix Authentication Service (MAS) configuration.
-    /// When enabled, the homeserver delegates auth to MAS and validates
-    /// MAS-issued access tokens (JWTs) instead of local HS256 tokens.
-    #[serde(default)]
-    /// `mas` field.
-    pub mas: MasConfig,
     /// OpenTelemetry configuration
     #[serde(default)]
     /// `telemetry` field.
@@ -278,12 +262,6 @@ pub struct Config {
     #[serde(default)]
     /// `translate` field.
     pub translate: TranslateConfig,
-    /// Allowed redirect URL prefixes for SSO post-login redirects.
-    /// If empty, only same-origin paths (starting with `/`) are permitted.
-    /// Example: `["https://app.example.com/"]`
-    #[serde(default)]
-    /// `sso_redirect_allowlist` field.
-    pub sso_redirect_allowlist: Vec<String>,
     /// Content Scanner configuration (MSC3806)
     #[serde(default)]
     /// `content_scanner` field.

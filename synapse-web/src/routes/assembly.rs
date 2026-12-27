@@ -62,7 +62,6 @@ pub fn declared_ledger_all() -> RouteLedger {
 // - dehydrated_device       → handlers::dehydrated_device::*
 // - get_rtc_transports      → handlers::rtc_transports::get_rtc_transports
 // - extended_profile        → handlers::extended_profile::*
-// - auth_metadata/issuer    → handlers::auth_discovery::*
 
 fn create_client_capabilities_router() -> Router<AppState> {
     Router::new().route("/capabilities", get(get_capabilities))
@@ -199,15 +198,6 @@ pub fn create_router(state: AppState) -> Router {
         .route("/.well-known/matrix/server", get(handlers::get_well_known_server))
         .route("/.well-known/matrix/client", get(handlers::get_well_known_client))
         .route("/.well-known/matrix/support", get(handlers::get_well_known_support))
-        .route(
-            "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata",
-            get(handlers::auth_discovery::get_auth_metadata),
-        )
-        // MSC2965 stable path: same handler as unstable path above.
-        .route(
-            "/_matrix/client/v1/auth_metadata",
-            get(handlers::auth_discovery::get_auth_metadata),
-        )
         // MSC3814 — dehydrated device family. Nested (not inlined) so the
         // contract extractor buckets these routes under their own
         // `registered_by` key (`dehydrated_device`) rather than `assembly`,
@@ -364,13 +354,19 @@ pub fn create_router(state: AppState) -> Router {
     //    CSRF/限流。现在所有错误响应都会经过 CORS 后处理。
     // 2. csrf 移到 rate_limit 之前——此前 CSRF 必失败的请求也消耗限流配额，
     //    且响应语义错误（应 403 而非 429）。
-    router
+    let mut router = router
         // MSC4512（§1.4）：`rtc/livekit/*` 同时也是**静态路由**，会先于全局 fallback
         // 命中内置 handler，应用服务的 `proxy_prefix` 因此永远收不到请求。上游的做法是
         // 「AS 代理时干脆不注册 servlet」；本仓路由表静态不可裁剪，故等价实现是最内层
         // 探针 —— 排在所有中间件之后、路由之前，命中已注册前缀就直接转发。
         .layer(axum::middleware::from_fn_with_state(state.clone(), msc4512_prefix_probe))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), client_audit_middleware))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), client_audit_middleware));
+    // 客户端接入控制：默认 `matrix_open` 不挂载，保持历史行为与零额外开销。
+    if state.services.core.config.client_access.middleware_enabled() {
+        router = router
+            .layer(axum::middleware::from_fn_with_state(state.clone(), crate::middleware::client_access_middleware));
+    }
+    router
         .layer(axum::middleware::from_fn_with_state(core_ctx.clone(), rate_limit_middleware))
         .layer(axum::middleware::from_fn_with_state(core_ctx.clone(), csrf_middleware))
         .layer(axum::middleware::from_fn_with_state(core_ctx, shadow_ban_middleware))

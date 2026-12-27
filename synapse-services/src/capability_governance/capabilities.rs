@@ -269,10 +269,6 @@ impl CapabilityGovernance {
     // Capability flag functions (config-driven)
     // -----------------------------------------------------------------------
 
-    pub(super) fn sso_capability(&self) -> CapabilityFlag {
-        CapabilityFlag::config_controlled(!self.sso_providers().is_empty())
-    }
-
     // -----------------------------------------------------------------------
     // Capability flag functions (config + route-surface)
     // -----------------------------------------------------------------------
@@ -329,15 +325,6 @@ impl CapabilityGovernance {
         capabilities.insert(name.to_string(), json!({ "enabled": enabled }));
     }
 
-    /// List the SSO provider brands that should be declared in `m.sso.providers`.
-    ///
-    /// Returns a list of brand strings (e.g. `"saml"`, `"oidc"`) that clients
-    /// use to render login buttons. Delegates to [`sso_provider_brands`] so that
-    /// `GET /capabilities` and `GET /login` can never declare different sets.
-    pub fn sso_providers(&self) -> Vec<&'static str> {
-        sso_provider_brands(&self.config)
-    }
-
     /// `GET /_matrix/client/v3/capabilities` 的 `unstable_features` 段。
     ///
     /// 与 `/versions.unstable_features` **同源**（[`Self::unstable_feature_flags`]）：两个端点
@@ -353,7 +340,6 @@ impl CapabilityGovernance {
     /// returned (no `m.sso`, no `io.hula.*` private extensions).
     pub fn build_capabilities_response(&self, authenticated: bool) -> Value {
         let mut capabilities = Map::new();
-        let sso_providers = self.sso_providers();
 
         self.insert_enabled_capability(
             &mut capabilities,
@@ -435,13 +421,6 @@ impl CapabilityGovernance {
 
         if authenticated {
             capabilities.insert("io.hula.friends".to_string(), json!(self.friends_capability().enabled()));
-            capabilities.insert(
-                "m.sso".to_string(),
-                json!({
-                    "enabled": self.sso_capability().enabled(),
-                    "providers": sso_providers
-                }),
-            );
             self.insert_enabled_capability(
                 &mut capabilities,
                 "external_services",

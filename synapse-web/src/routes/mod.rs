@@ -16,6 +16,8 @@ pub mod auth_source;
 pub mod background_update;
 /// The `captcha` module.
 pub mod captcha;
+/// 认证流程中的客户端设备绑定与清理辅助。
+pub(crate) mod client_access;
 /// The `context` module.
 pub mod context;
 mod delayed_events;
@@ -64,8 +66,6 @@ pub mod msc4108_rendezvous;
 pub mod msc4388_rendezvous;
 /// The `msc4512_proxy` module.
 pub mod msc4512_proxy;
-/// The `oidc` module.
-pub mod oidc;
 /// The `one_time_invite` module.
 pub mod one_time_invite;
 /// The `pinned` module.
@@ -136,18 +136,6 @@ pub mod friend_room;
 #[cfg(feature = "voice-extended")]
 pub mod voice;
 
-/// The `saml` module.
-#[cfg(feature = "saml-sso")]
-pub mod saml;
-
-/// The `saml_admin` module.
-#[cfg(feature = "saml-sso")]
-pub mod saml_admin;
-
-/// The `cas` module.
-#[cfg(feature = "cas-sso")]
-pub mod cas;
-
 /// The `widget` module.
 #[cfg(feature = "widgets")]
 pub mod widget;
@@ -193,8 +181,6 @@ pub use background_update::create_background_update_router;
 #[cfg(feature = "burn-after-read")]
 pub use burn_after_read::create_burn_after_read_router;
 pub use captcha::create_captcha_router;
-#[cfg(feature = "cas-sso")]
-pub use cas::cas_routes;
 pub use delayed_events::create_delayed_events_router;
 pub use device::create_device_router;
 pub(crate) use directory_reporting::{
@@ -242,7 +228,6 @@ pub use moderation::create_moderation_router;
 pub use module::create_module_router;
 pub use msc4108_rendezvous::create_msc4108_rendezvous_router;
 pub use msc4388_rendezvous::create_msc4388_rendezvous_router;
-pub use oidc::create_oidc_router;
 pub use presence::create_presence_router;
 pub use push::create_push_router;
 pub use push_notification::create_push_notification_router;
@@ -257,8 +242,6 @@ pub(crate) use room_access::{
 };
 pub use room_summary::create_room_summary_router;
 pub use route_module::ProfileFlags;
-#[cfg(feature = "saml-sso")]
-pub use saml::create_saml_router;
 pub use sliding_sync::create_sliding_sync_router;
 pub use space::create_space_router;
 pub use state::AppState;

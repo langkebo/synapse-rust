@@ -103,25 +103,18 @@ const RULES: &[Rule] = &[
     },
     // 功能开关：能关掉安全相关特性。
     Rule { write_only: true, matcher: RouteMatch::PrefixExceptSuffixes("/_synapse/admin/v1/feature-flags", &[]) },
-    // SSO 配置：改错可致全站登不上，改对可放行未授权身份。
-    Rule { write_only: true, matcher: RouteMatch::Exact("/_synapse/admin/v1/saml/config") },
     // 全站账号有效期：到期停用全部账号（单人 `…/{user_id}/renew` 保留）。
     Rule { write_only: true, matcher: RouteMatch::Exact("/_synapse/admin/v1/account_validity") },
     // 不可逆的全局清理 / 批量删除。
     Rule { write_only: false, matcher: RouteMatch::Exact("/_synapse/admin/v1/cleanup/all") },
     Rule { write_only: false, matcher: RouteMatch::Exact("/_synapse/admin/v1/media/delete") },
     Rule { write_only: false, matcher: RouteMatch::Exact("/_synapse/admin/v1/rooms/cleanup") },
-    // CAS 服务是 SSO 集成配置：改错可致全站登不上，改对可放行未授权身份
-    // ——与 `saml/config` 同一类。用户属性（`cas/users/{id}/attributes`）可逆，保留。
-    Rule { write_only: true, matcher: RouteMatch::PrefixExceptSuffixes("/_synapse/admin/v1/cas/services", &[]) },
     // 外部服务带 `webhook_url` + `api_key`：可把事件外发到任意地址、也可伪造回调
     // ——与 `appservices` 同一类后门。`/{as_id}/health/check` 只是探测，保留。
     Rule {
         write_only: true,
         matcher: RouteMatch::PrefixExceptSuffix("/_synapse/admin/v1/external_services", "/health/check"),
     },
-    // SAML 身份映射：决定 IdP 的 name_id 落到哪个本地账号，改对即可放行他人身份。
-    Rule { write_only: true, matcher: RouteMatch::PrefixExceptSuffixes("/_synapse/admin/v1/saml/mapping/", &[]) },
     // `cleanup/all` 收紧后仍留着它的破坏性主体 `cleanup/rooms`（删异常房间数据）。
     // `cleanup/tokens` 只清过期令牌，保留。
     Rule { write_only: false, matcher: RouteMatch::Exact("/_synapse/admin/v1/cleanup/rooms") },

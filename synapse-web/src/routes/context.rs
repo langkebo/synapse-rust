@@ -442,11 +442,6 @@ pub struct AuthContext {
     pub metrics: Arc<synapse_common::metrics::MetricsCollector>,
     /// The `identity_service` field.
     pub identity_service: Arc<synapse_services::identity::IdentityService>,
-    /// The `oidc_service` field.
-    pub oidc_service: Option<Arc<synapse_services::oidc_service::OidcService>>,
-    #[cfg(feature = "builtin-oidc")]
-    /// The `builtin_oidc_provider` field.
-    pub builtin_oidc_provider: Option<Arc<synapse_services::builtin_oidc_provider::BuiltinOidcProvider>>,
     /// The `rendezvous_service` field.
     pub rendezvous_service: Arc<synapse_services::rendezvous_service::RendezvousService>,
     /// The `login_token_service` field.
@@ -478,9 +473,6 @@ impl FromRef<AppState> for AuthContext {
             refresh_token_service: state.services.admin.user.refresh_token_service.clone(),
             metrics: state.services.core.metrics.clone(),
             identity_service: state.services.extensions.identity_service.clone(),
-            oidc_service: state.services.sso.oidc_service.clone(),
-            #[cfg(feature = "builtin-oidc")]
-            builtin_oidc_provider: state.services.sso.builtin_oidc_provider.clone(),
             rendezvous_service: state.services.admin.modules.rendezvous_service.clone(),
             login_token_service: state.services.admin.modules.login_token_service.clone(),
             app_service_manager: state.services.admin.modules.app_service_manager.clone(),
@@ -759,95 +751,6 @@ impl FromRef<AppState> for MediaContext {
     }
 }
 
-// ── SsoContext ────────────────────────────────────────────────────────────
-
-/// The `SsoContext` struct.
-#[derive(Clone)]
-pub struct SsoContext {
-    /// The `validator` field.
-    pub validator: Arc<synapse_common::validation::Validator>,
-    /// The `token_auth` field.
-    pub token_auth: Arc<dyn synapse_services::auth::TokenAuth>,
-    /// The `credential_auth` field.
-    pub credential_auth: Arc<dyn synapse_services::auth::CredentialAuth>,
-    /// The `room_auth` field.
-    pub room_auth: Arc<dyn synapse_services::auth::RoomAuth>,
-    /// The `config` field.
-    pub config: Arc<synapse_common::config::Config>,
-    /// The `server_name` field.
-    pub server_name: String,
-    /// The `cache` field.
-    pub cache: Arc<CacheManager>,
-    /// The `registration_service` field.
-    pub registration_service: Arc<synapse_services::registration_service::RegistrationService>,
-    /// The `user_service` field.
-    pub user_service: Arc<synapse_services::account::UserService>,
-    /// The `account_identity_service` field.
-    pub account_identity_service: Arc<synapse_services::account_identity_service::AccountIdentityService>,
-    /// The `account_device_list_service` field.
-    pub account_device_list_service: Arc<synapse_services::account_device_list_service::AccountDeviceListService>,
-    #[cfg(feature = "saml-sso")]
-    /// The `saml_service` field.
-    pub saml_service: Arc<synapse_services::saml_service::SamlService>,
-    #[cfg(feature = "cas-sso")]
-    /// The `cas_service` field.
-    pub cas_service: Arc<synapse_services::cas_service::CasService>,
-    /// The `oidc_service` field.
-    pub oidc_service: Option<Arc<synapse_services::oidc_service::OidcService>>,
-    /// The `oidc_mapping_storage` field.
-    pub oidc_user_mapping_service: Arc<synapse_services::oidc_user_mapping_service::OidcUserMappingService>,
-    /// The `oidc_session_service` field.
-    pub oidc_session_service: Arc<synapse_services::oidc_session_service::OidcSessionService>,
-    /// Registered OAuth/OIDC clients (`oauth_clients` table), used to validate
-    /// `client_id` / `redirect_uri` before redirecting to the IdP.
-    pub oauth_client_service: Arc<synapse_services::oauth_client_service::OAuthClientService>,
-    #[cfg(feature = "builtin-oidc")]
-    /// The `builtin_oidc_provider` field.
-    pub builtin_oidc_provider: Option<Arc<synapse_services::builtin_oidc_provider::BuiltinOidcProvider>>,
-    #[cfg(not(feature = "builtin-oidc"))]
-    /// The `builtin_oidc_provider` field.
-    pub builtin_oidc_provider: Option<()>,
-    /// The `admin_audit_service` field.
-    pub admin_audit_service: Option<Arc<synapse_services::admin::AdminAuditService>>,
-    /// The `refresh_token_service` field.
-    pub refresh_token_service: Arc<synapse_services::refresh_token_service::RefreshTokenService>,
-    /// The `login_token_service` field.
-    pub login_token_service: Arc<synapse_services::login_token_service::LoginTokenService>,
-}
-
-impl FromRef<AppState> for SsoContext {
-    fn from_ref(state: &AppState) -> Self {
-        Self {
-            validator: state.services.core.validator.clone(),
-            token_auth: state.services.core.token_auth.clone(),
-            credential_auth: state.services.core.credential_auth.clone(),
-            room_auth: state.services.core.room_auth.clone(),
-            config: state.services.core.config.clone(),
-            server_name: state.services.core.server_name.clone(),
-            cache: state.cache.clone(),
-            registration_service: state.services.core.registration_service.clone(),
-            user_service: state.services.account.user_service.clone(),
-            account_identity_service: state.services.account.account_identity_service.clone(),
-            account_device_list_service: state.services.account.account_device_list_service.clone(),
-            #[cfg(feature = "saml-sso")]
-            saml_service: state.services.sso.saml_service.clone(),
-            #[cfg(feature = "cas-sso")]
-            cas_service: state.services.sso.cas_service.clone(),
-            oidc_service: state.services.sso.oidc_service.clone(),
-            oidc_user_mapping_service: state.services.sso.oidc_user_mapping_service.clone(),
-            oidc_session_service: state.services.sso.oidc_session_service.clone(),
-            oauth_client_service: state.services.sso.oauth_client_service.clone(),
-            #[cfg(feature = "builtin-oidc")]
-            builtin_oidc_provider: state.services.sso.builtin_oidc_provider.clone(),
-            #[cfg(not(feature = "builtin-oidc"))]
-            builtin_oidc_provider: None,
-            admin_audit_service: state.services.admin.security.admin_audit_service.clone().into(),
-            refresh_token_service: state.services.admin.user.refresh_token_service.clone(),
-            login_token_service: state.services.admin.modules.login_token_service.clone(),
-        }
-    }
-}
-
 // ── FriendContext ─────────────────────────────────────────────────────────
 
 /// The `FriendContext` struct.
@@ -916,19 +819,5 @@ pub struct OneTimeInviteContext {
 impl FromRef<AppState> for OneTimeInviteContext {
     fn from_ref(state: &AppState) -> Self {
         Self { one_time_invite_service: state.services.extensions.one_time_invite_service.clone() }
-    }
-}
-
-#[cfg(test)]
-mod sso_context_tests {
-    use super::SsoContext;
-    use std::sync::Arc;
-
-    #[test]
-    fn sso_context_exposes_login_token_service() {
-        fn assert_field(ctx: &SsoContext) -> &Arc<synapse_services::login_token_service::LoginTokenService> {
-            &ctx.login_token_service
-        }
-        let _asserted: fn(&SsoContext) -> &Arc<synapse_services::login_token_service::LoginTokenService> = assert_field;
     }
 }

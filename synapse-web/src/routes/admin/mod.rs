@@ -4,6 +4,8 @@ pub mod archive;
 pub mod audit;
 /// The `cleanup` module.
 pub mod cleanup;
+/// 官方客户端设备安装管理（client_access）。
+pub mod client_installations;
 /// The `device_verify` module.
 pub mod device_verify;
 /// The `federation` module.
@@ -44,6 +46,7 @@ use axum::Router;
 pub use archive::create_archive_router;
 pub use audit::create_audit_router;
 pub use cleanup::create_cleanup_router;
+pub use client_installations::create_client_installations_router;
 pub use device_verify::create_device_verify_router;
 pub use federation::create_federation_router;
 pub use media::create_media_router;
@@ -107,7 +110,8 @@ pub fn create_admin_module_router(state: AppState) -> Router<crate::routes::AppS
         .merge(create_security_router())
         .merge(create_cleanup_router(state.clone()))
         .merge(create_notification_router())
-        .merge(create_device_verify_router());
+        .merge(create_device_verify_router())
+        .merge(create_client_installations_router());
     let protected = admin_router
         .merge(create_token_router())
         .merge(create_federation_router())

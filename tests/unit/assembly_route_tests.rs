@@ -183,19 +183,16 @@ fn test_declared_manifest_includes_directory_alias_extras() {
 // ============================================================================
 
 #[test]
-fn test_default_profile_excludes_oidc_specific_routes() {
-    // The DEFAULT profile has oidc_enabled=false, so OIDC-specific routes
-    // are not in the manifest. The OIDC routes come from the route_module
-    // trait, not assembly_compat_manifest.
+fn test_default_profile_excludes_removed_sso_routes() {
+    // OIDC/SAML/CAS/SSO 认证已整体移除，路由清单中不应再出现相关入口。
     let ledger = declared_ledger_for_profile(&ProfileFlags::DEFAULT);
-    let oidc_entries: Vec<&RouteEntry> = ledger
-        .iter()
-        .filter(|e| e.registered_by == "oidc" || e.path.contains("/_matrix/client/v3/account/sso/oidc"))
-        .collect();
-    // OIDC routes are feature-gated and not present in the default profile.
-    // This test is intentionally loose — it documents that the DEFAULT
-    // profile does not auto-enable OIDC routes.
-    let _ = oidc_entries;
+    for entry in ledger.iter() {
+        let path = entry.path;
+        assert!(!path.contains("/login/sso"), "removed SSO login route still present: {path}");
+        assert!(!path.contains("/_synapse/admin/v1/oidc"), "removed OIDC admin route still present: {path}");
+        assert!(!path.contains("/saml"), "removed SAML route still present: {path}");
+        assert!(!path.starts_with("/cas/"), "removed CAS route still present: {path}");
+    }
 }
 
 #[test]
@@ -271,8 +268,7 @@ fn test_worker_enabled_profile_adds_worker_routes() {
     // Enabling the worker flag must add at least one route to the manifest
     // (the worker admin router exposes additional endpoints).
     let default = declared_ledger_for_profile(&ProfileFlags::DEFAULT);
-    let worker_on =
-        declared_ledger_for_profile(&ProfileFlags { oidc_enabled: false, worker_enabled: true, saml_enabled: false });
+    let worker_on = declared_ledger_for_profile(&ProfileFlags { worker_enabled: true });
 
     let default_count = default.iter().count();
     let worker_count = worker_on.iter().count();
@@ -282,18 +278,6 @@ fn test_worker_enabled_profile_adds_worker_routes() {
         default_count,
         worker_count
     );
-}
-
-#[test]
-fn test_oidc_enabled_profile_changes_manifest_size() {
-    // Flipping oidc_enabled must not produce an empty manifest (OIDC routes
-    // are additive on top of the always-on surface).
-    let oidc_off = declared_ledger_for_profile(&ProfileFlags::DEFAULT);
-    let oidc_on =
-        declared_ledger_for_profile(&ProfileFlags { oidc_enabled: true, worker_enabled: false, saml_enabled: false });
-
-    assert!(!oidc_on.is_empty(), "oidc-enabled manifest must not be empty");
-    assert!(!oidc_off.is_empty(), "oidc-disabled manifest must not be empty");
 }
 
 // ============================================================================
@@ -376,8 +360,8 @@ fn test_fallback_handler_is_set_in_create_router() {
 
 #[test]
 fn test_top_level_inline_manifest_contributes_routes_to_default_profile() {
-    // The inline `.route(...)` calls in create_router contribute ~25 entries
-    // (GET / , /health, /_health, versions, pushrules, well-known, MSC2965,
+    // The inline `.route(...)` calls in create_router contribute ~23 entries
+    // (GET / , /health, /_health, versions, pushrules, well-known,
     // MSC3814, MSC4143, MSC4133). We assert a representative subset is present
     // in the default manifest.
     let ledger = declared_ledger_for_profile(&ProfileFlags::DEFAULT);
@@ -398,10 +382,7 @@ fn test_top_level_inline_manifest_contributes_routes_to_default_profile() {
         "/.well-known/matrix/server",
         "/.well-known/matrix/client",
         "/.well-known/matrix/support",
-        "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata",
-        // `auth_issuer` was dropped (upstream Synapse 1.161 #20163 removed the endpoint
-        // that "never ended up being used"); `auth_metadata` above MUST stay.
-        "/_matrix/client/v1/auth_metadata",
+        // MSC2965 `auth_metadata` / `auth_issuer` 随 OIDC/MAS 支持移除。
         "/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device",
         "/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device/status",
         "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",

@@ -48,9 +48,9 @@ TEST_THREADS="${TEST_THREADS:-4}"
 # （基线里那三条 0.0 就是这么冻住的，见 TEST_COMPROMISE_AUDIT_2026-10-25 §7.5）。
 # 实测（本机、单线程）：这三个模块的测试 **27 + 19 + 25 = 71 条全过**，storage 腿的耗时
 # 边际增量 ~2 min（它本来就是单线程跑全量，见步骤 1 注释）。
-STORAGE_FEATURES="test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,cas-sso,saml-sso,external-services,builtin-oidc,friends,widgets,burn-after-read"
+STORAGE_FEATURES="test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,external-services,friends,widgets,burn-after-read"
 # 其余 crate + 集成测试的 feature 集必须与 route_ledger 快照一致（见文件头注释）。
-REST_FEATURES="test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications,cas-sso,saml-sso"
+REST_FEATURES="test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications"
 
 # 步骤 2 的**报告范围**：`cargo llvm-cov report` 不支持 `--workspace`，必须逐个 `-p`。
 # 这份名单 = **全部**工作区成员（含 synapse-storage）。

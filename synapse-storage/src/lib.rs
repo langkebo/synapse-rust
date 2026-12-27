@@ -45,6 +45,8 @@ pub mod auth;
 pub mod background_update;
 /// The `baseline_tables` module.
 pub mod baseline_tables;
+/// 官方客户端设备安装与 Token 绑定存储（TJG-Client-Proof v1）。
+pub mod client_access;
 /// The `dehydrated_device` module.
 pub mod dehydrated_device;
 /// The `delayed_events` module.
@@ -91,8 +93,6 @@ pub mod migration_checks;
 pub mod module;
 /// The `monitoring` module.
 pub mod monitoring;
-/// OIDC storage domain group — re-exports oidc modules under `oidc::`.
-pub mod oidc;
 /// The `one_time_invite` module.
 pub mod one_time_invite;
 /// The `openid_token` module.
@@ -184,14 +184,6 @@ pub mod friend_room;
 #[cfg(feature = "voice-extended")]
 pub mod voice;
 
-/// The `saml` module.
-#[cfg(feature = "saml-sso")]
-pub mod saml;
-
-/// The `cas` module.
-#[cfg(feature = "cas-sso")]
-pub mod cas;
-
 /// The `beacon` module.
 #[cfg(feature = "beacons")]
 pub mod beacon;
@@ -227,12 +219,6 @@ pub mod burn_after_read;
 /// The `captcha` module.
 pub mod captcha;
 
-/// The `oauth_client_storage` module.
-pub mod oauth_client_storage;
-/// The `oidc_session_storage` module.
-pub mod oidc_session_storage;
-/// The `oidc_user_mapping` module.
-pub mod oidc_user_mapping;
 /// The `url_preview_storage` module.
 pub mod url_preview_storage;
 
@@ -260,7 +246,7 @@ mod schema_const_guard_tests;
 // All storage modules are now grouped into a domain. The domain globs below
 // flat-re-export every grouped module's public types at the crate root for
 // backward compatibility. Domains: account, admin, application, auth, e2ee,
-// event, infra, media, oidc, push, room, space, sync (always on)
+// event, infra, media, push, room, space, sync (always on)
 // plus rtc (voip-tracking) feature-gated group.
 
 // Domain group globs — backward-compatibility flat re-exports via domain modules.
@@ -270,12 +256,12 @@ pub use self::room::*;
 pub use account::*; // account domain group (account_data, qr_login, rendezvous)
 pub use admin::*; // admin domain group (admin_federation, admin_media, audit)
 pub use application::*; // application domain group (application_service, module)
-pub use auth::*; // auth domain group (user, device, token, threepid, captcha, openid_token, email_verification, refresh_token, registration_token; saml, cas, privacy when feature-gated)
+pub use auth::*; // auth domain group (user, device, token, threepid, captcha, openid_token, email_verification, refresh_token, registration_token; privacy when feature-gated)
+pub use client_access::*;
 pub use e2ee::*; // e2ee domain group (dehydrated_device, e2ee_audit)
 pub use event::*; // event domain group (event)
 pub use infra::*; // infra domain group (background_update, feature_flags, federation_blacklist, federation_queue, maintenance, monitoring, performance, rate_limit, schema_validator, worker, pruning, schema_health_check, trigram_ranking; server_notification when feature-gated)
 pub use media::*; // media domain group (media, media_quota, url_preview_storage; voice when feature-gated)
-pub use oidc::*; // oidc domain group (oauth_client_storage, oidc_session_storage, oidc_user_mapping)
 pub use push::*; // push domain group (push, push_notification)
 pub use space::*; // space domain group (space, sticky_event)
 pub use sync::*; // sync domain group (sliding_sync, filter, presence)
