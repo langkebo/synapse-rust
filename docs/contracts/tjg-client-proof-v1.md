@@ -138,6 +138,8 @@ X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad
 - 自助改密、账号停用/删除、管理员批量停用、管理员驱逐、设备吊销、单设备登出与 Guest 注册/升级都会同步清理对应绑定；`logout_devices=true` 清理该账号全部设备的绑定，`logout_devices=false` 仅保留当前设备绑定。
 - 签发新会话时绑定写入失败会在 `app_only` 下撤销已签发的 access/refresh token，避免返回未绑定的孤儿 Token；清理任务不再受 `client_access.mode` 门控，回滚到 `matrix_open` 后仍按 TTL 回收过期绑定与孤儿安装关联。
 - 已吊销的设备安装（`status = 'revoked'`）不能被后续请求重新激活；客户端必须生成新的安装身份重新绑定。
+- 刷新轮换（`POST /refresh`）在同一事务内显式吊销旧 access token（保留行并置 `is_revoked=TRUE`、写黑名单兜底）、解绑旧 access/refresh 绑定并清理 token/撤销/绑定缓存；旧 access token 即使缓存失效后仍固定返回 401。旧 refresh token 以 CAS 标记 `Rotated`，再次使用会触发该设备会话链的重放吊销。
+- 运维移除 `token_signing` 的非 active 旧 `kid` 时，该 `kid` 对应的已绑定会话（access/refresh）被定向吊销，客户端刷新失败后需重新登录；当前 `active_kid` 的会话不受影响。旧 `active_kid` 被移除时触发应急轮换，吊销全部会话与绑定。
 
 ## 6. 错误码
 

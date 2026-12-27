@@ -480,6 +480,7 @@ async fn test_p2_12_refresh_token_invalidates_old_access_token_cache() {
         is_admin: false,
         exp: now + 3600,
         iat: now,
+        iat_ms: None,
         device_id: Some(device_id.clone()),
         iss: Some("localhost".to_string()),
         aud: Some("localhost".to_string()),

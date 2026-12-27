@@ -9,10 +9,10 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 
 use crate::claims::Claims;
-use crate::config::auth_secrets::SecretKeyEntry;
+use crate::config::auth_secrets::{is_valid_kid, SecretKeyEntry};
 
-/// 与既有 HS256 校验保持一致的 JWT 过期 leeway（秒）。
-const JWT_LEEWAY_SECS: i64 = 5;
+/// JWT 过期 leeway（秒）；B-07 起 token_signing 与 HS256 / `validate_token` 统一使用该值。
+pub const JWT_LEEWAY_SECS: i64 = 5;
 
 /// 支持的 `token_signing` 签名算法。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +152,9 @@ impl TokenSigningRing {
             return Err(TokenSigningJwtError::Invalid);
         }
         let kid = header.kid.as_deref().filter(|kid| !kid.is_empty()).ok_or(TokenSigningJwtError::Invalid)?;
+        if !is_valid_kid(kid) {
+            return Err(TokenSigningJwtError::Invalid);
+        }
         let signature = URL_SAFE_NO_PAD.decode(signature_b64).map_err(|_| TokenSigningJwtError::Invalid)?;
         let signing_input_len = header_b64.len() + 1 + payload_b64.len();
         let signing_input = token.as_bytes().get(..signing_input_len).ok_or(TokenSigningJwtError::Invalid)?;
@@ -201,6 +204,12 @@ pub(crate) fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry]) -> Resu
     if active_kid.trim().is_empty() {
         return Err("auth_secrets.token_signing.active_kid must not be empty".to_string());
     }
+    if !is_valid_kid(active_kid) {
+        return Err(format!(
+            "auth_secrets.token_signing.active_kid '{}' must match [A-Za-z0-9._-]{{1,64}}",
+            active_kid
+        ));
+    }
     if entries.is_empty() {
         return Err("auth_secrets.token_signing.keys must not be empty".to_string());
     }
@@ -208,6 +217,9 @@ pub(crate) fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry]) -> Resu
     for entry in entries {
         if entry.kid.trim().is_empty() {
             return Err("auth_secrets.token_signing.keys contains an empty kid".to_string());
+        }
+        if !is_valid_kid(&entry.kid) {
+            return Err(format!("auth_secrets.token_signing.keys.{} must match [A-Za-z0-9._-]{{1,64}}", entry.kid));
         }
         if keys.iter().any(|key: &TokenSigningKey| key.kid == entry.kid) {
             return Err(format!("auth_secrets.token_signing.keys contains duplicate kid '{}'", entry.kid));
@@ -346,6 +358,41 @@ mod tests {
             TokenSigningJwtError::Invalid,
             "移除旧 kid 后其签发 token 必须立即失效"
         );
+    }
+
+    #[test]
+    fn expired_token_uses_shared_leeway_consistently() {
+        let ring = build_ring("k1", &[("k1", None, es256_pem(8))]);
+        let now = chrono::Utc::now().timestamp();
+        let mut within_leeway = claims(SERVER_NAME);
+        within_leeway.exp = now - (JWT_LEEWAY_SECS - 1);
+        let token = ring.encode_jwt(&within_leeway).unwrap();
+        assert!(ring.decode_jwt(&token, SERVER_NAME).unwrap().is_some(), "exp 在 leeway 内必须与 HS256 校验保持一致");
+
+        let mut beyond_leeway = claims(SERVER_NAME);
+        beyond_leeway.exp = now - JWT_LEEWAY_SECS - 1;
+        let token = ring.encode_jwt(&beyond_leeway).unwrap();
+        assert_eq!(ring.decode_jwt(&token, SERVER_NAME).unwrap_err(), TokenSigningJwtError::Expired);
+    }
+
+    #[test]
+    fn invalid_kid_charset_is_rejected_by_resolver() {
+        use crate::config::auth_secrets::SecretRef;
+        let var = "TEST_TOKEN_SIGNING_INVALID_KID_KEY";
+        std::env::set_var(var, es256_pem(9));
+        let key_ref = SecretRef::from(format!("env:{var}").as_str());
+        let entry = |kid: &str| SecretKeyEntry {
+            kid: kid.to_string(),
+            algorithm: Some("ES256".to_string()),
+            key: key_ref.clone(),
+        };
+        let long_kid = "a".repeat(65);
+        for bad_kid in ["bad kid", "kid/1", "kid:1", long_kid.as_str()] {
+            let error = resolve_ring(bad_kid, &[entry(bad_kid)]).err().expect("invalid kid must be rejected");
+            assert!(error.contains("[A-Za-z0-9._-]{1,64}"), "unexpected error: {error}");
+        }
+        assert!(resolve_ring("ok.kid-1_2", &[entry("ok.kid-1_2")]).is_ok());
+        std::env::remove_var(var);
     }
 
     #[test]

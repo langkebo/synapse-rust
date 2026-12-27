@@ -1,5 +1,4 @@
 use super::AuthService;
-use chrono::Utc;
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
 
@@ -104,8 +103,8 @@ impl AuthService {
         self.purge_all_device_keys(user_id).await;
 
         let logout_marker = format!("user:logout_all:{user_id}");
-        let now = Utc::now().timestamp();
-        self.cache.set_raw(&logout_marker, &now.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
+        let now_ms = current_timestamp_millis();
+        self.cache.set_raw(&logout_marker, &now_ms.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
 
         Ok(())
     }
@@ -221,8 +220,8 @@ impl AuthService {
             // device_id 的兜底路径置该标记。
             if device_id.is_none() {
                 let logout_marker = format!("user:logout_all:{}", t.user_id);
-                let now = Utc::now().timestamp();
-                self.cache.set_raw(&logout_marker, &now.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
+                let now_ms = current_timestamp_millis();
+                self.cache.set_raw(&logout_marker, &now_ms.to_string(), super::TOKEN_CACHE_TTL_SECS).await;
             }
 
             if blacklist_failed && delete_failed {
@@ -267,21 +266,6 @@ impl AuthService {
                     return Err(ApiError::user_deactivated("User account has been deactivated"));
                 }
 
-                let claimed = self
-                    .refresh_token_storage
-                    .revoke_token_cas(&token_hash, "Rotated")
-                    .await
-                    .map_err(|e| ApiError::internal_with_cause("Failed to claim refresh token", e))?;
-                if !claimed {
-                    ::tracing::warn!(
-                        target: "security_audit",
-                        event = "refresh_token_concurrent_use",
-                        user_id = u.user_id.as_str(),
-                        "Concurrent refresh of the same token rejected"
-                    );
-                    return Err(ApiError::authentication("Refresh token has been revoked".to_string()));
-                }
-
                 let device_id = match t.device_id.clone() {
                     Some(d) if !d.is_empty() => d,
                     _ => {
@@ -289,19 +273,61 @@ impl AuthService {
                     }
                 };
 
-                // P2-12 (Synapse v1.154 #19483): invalidate the old access_token
-                // cache entry before issuing new tokens. The refresh_token row
-                // stores the linked access_token string in `access_token_id`.
-                // Without this invalidation, a stale cache entry would allow
-                // the rotated-out access_token to keep passing validation until
-                // its TTL expires — a token-revocation bypass window.
-                if let Some(old_access_token) = t.access_token_id.as_deref() {
+                // B-06：旧 refresh token 轮换时，在同一事务内显式吊销其关联的旧
+                // access token、写入黑名单并解绑旧 Token 绑定；不能只删缓存，
+                // 否则缓存未命中后重新解码仍会接受旧 access token。
+                let old_access_token = t.access_token_id.as_deref().filter(|token| !token.is_empty());
+                let old_access_token_hash = old_access_token.map(synapse_common::crypto::hash_token);
+                let old_access_binding_hash = old_access_token.map(crate::client_access::sha256_hex);
+                let mut binding_hashes = vec![crate::client_access::sha256_hex(refresh_token)];
+                binding_hashes.extend(old_access_binding_hash);
+                let blacklist_expires_at_ms = current_timestamp_millis() + self.token_expiry * 1000;
+                let rotation = self
+                    .refresh_token_storage
+                    .revoke_on_rotation(
+                        &token_hash,
+                        old_access_token_hash.as_deref(),
+                        &binding_hashes,
+                        &u.user_id,
+                        "Rotated",
+                        blacklist_expires_at_ms,
+                    )
+                    .await
+                    .map_err(|e| ApiError::internal_with_cause("Failed to rotate refresh token", e))?;
+                let Some(rotation) = rotation else {
+                    ::tracing::warn!(
+                        target: "security_audit",
+                        event = "refresh_token_concurrent_use",
+                        user_id = u.user_id.as_str(),
+                        "Concurrent refresh of the same token rejected"
+                    );
+                    return Err(ApiError::authentication("Refresh token has been revoked".to_string()));
+                };
+
+                if let Some(old_access_token) = old_access_token {
+                    // 幂等补偿：DB 事务已吊销；此处在内存/异常路径下同步撤销状态。
+                    if let Err(error) = self.token_storage.delete_token(old_access_token).await {
+                        ::tracing::warn!(%error, "idempotent access token revoke failed after rotation");
+                    }
+                    if let Some(hash) = rotation.old_access_token_hash.as_deref() {
+                        if let Err(error) =
+                            self.token_storage.add_hash_to_blacklist(hash, &u.user_id, Some("Rotated")).await
+                        {
+                            ::tracing::warn!(%error, "idempotent access token blacklist failed after rotation");
+                        }
+                    }
                     self.cache.delete_token(old_access_token).await;
                     ::tracing::debug!(
                         target: "token_rotation",
                         user_id = u.user_id.as_str(),
-                        "P2-12: invalidated old access_token cache entry during refresh_token rotation"
+                        "B-06: revoked old access_token during refresh_token rotation"
                     );
+                }
+                if let Some(hash) = rotation.old_access_token_hash.as_deref() {
+                    self.invalidate_revocation_ok_by_hash(hash).await;
+                }
+                for binding_hash in &rotation.deleted_binding_hashes {
+                    self.cache.delete(&format!("client:binding:{binding_hash}")).await;
                 }
 
                 let new_access_token = self.generate_access_token(&u.user_id, &device_id, u.is_admin).await?;

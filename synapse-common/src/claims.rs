@@ -20,6 +20,10 @@ pub struct Claims {
     pub exp: i64,
     /// `iat` field.
     pub iat: i64,
+    /// B-07: 毫秒级签发时间，用于关闭 `user:logout_all` 秒级边界绕过；旧 token 无此字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `iat_ms` field.
+    pub iat_ms: Option<i64>,
     /// `device_id` field.
     pub device_id: Option<String>,
     /// P1-18: JWT issuer claim — prevents token confusion when jwt_secret is reused across services.
@@ -46,6 +50,7 @@ pub struct ClaimsBuilder {
     is_admin: bool,
     exp: Option<i64>,
     iat: Option<i64>,
+    iat_ms: Option<i64>,
     device_id: Option<String>,
     iss: Option<String>,
     aud: Option<String>,
@@ -74,6 +79,7 @@ impl ClaimsBuilder {
             is_admin: false,
             exp: None,
             iat: None,
+            iat_ms: None,
             device_id: None,
             iss: None,
             aud: None,
@@ -119,6 +125,12 @@ impl ClaimsBuilder {
         self
     }
 
+    /// Sets the millisecond-precision issuance timestamp.
+    pub fn iat_ms(mut self, iat_ms: i64) -> Self {
+        self.iat_ms = Some(iat_ms);
+        self
+    }
+
     /// Devices the id.
     pub fn device_id(mut self, device_id: Option<String>) -> Self {
         self.device_id = device_id;
@@ -147,7 +159,12 @@ impl ClaimsBuilder {
     ///
     /// Returns an error instead of panicking when `sub` or `exp` is unset.
     pub fn build(self) -> Result<Claims, ClaimsBuildError> {
-        let now = chrono::Utc::now().timestamp();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now = now_ms / 1000;
+        let explicit_iat = self.iat;
+        let iat = explicit_iat.unwrap_or(now);
+        let iat_ms =
+            self.iat_ms.or_else(|| Some(if explicit_iat.is_some() { iat.saturating_mul(1000) } else { now_ms }));
         let sub = self.sub.ok_or(ClaimsBuildError("ClaimsBuilder: sub is required"))?;
         let exp = self.exp.ok_or(ClaimsBuildError("ClaimsBuilder: exp is required"))?;
         Ok(Claims {
@@ -156,7 +173,8 @@ impl ClaimsBuilder {
             jti: self.jti.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             is_admin: self.is_admin,
             exp,
-            iat: self.iat.unwrap_or(now),
+            iat,
+            iat_ms,
             device_id: self.device_id,
             iss: self.iss,
             aud: self.aud,

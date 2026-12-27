@@ -558,7 +558,6 @@ async fn test_pattern_invalidation_purges_redis_l2_with_contains_semantics() {
     let _: i64 = conn.del(&untouched).await.unwrap_or(0);
     assert_eq!(l2_keep.as_deref(), Some("keep"), "non-matching L2 keys must survive");
 }
-
 #[tokio::test]
 #[allow(missing_docs)]
 async fn test_cache_manager_token_operations() {
@@ -574,6 +573,7 @@ async fn test_cache_manager_token_operations() {
         device_id: Some("DEVICE123".to_string()),
         exp: now + 3600,
         iat: now,
+        iat_ms: None,
         iss: None,
         aud: None,
         appservice_id: None,
@@ -659,7 +659,6 @@ async fn test_get_or_fetch_single_flight_only_one_fetch() {
     // the cached result via the double-check inside the single-flight guard.
     assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
-
 #[test]
 #[allow(missing_docs)]
 fn test_claims_struct() {
@@ -671,6 +670,7 @@ fn test_claims_struct() {
         device_id: Some("DEVICE456".to_string()),
         exp: 1234567890,
         iat: 1234567890,
+        iat_ms: None,
         iss: None,
         aud: None,
         appservice_id: None,

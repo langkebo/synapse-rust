@@ -55,6 +55,7 @@ email_token_hmac:
   keys:
     - kid: "2026-12"
       key: "env:{email_var}"
+legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"
 password_pepper:
   enabled: false
   active_kid: "2026-12"
@@ -214,6 +215,7 @@ email_token_hmac:
   keys:
     - kid: "k"
       key: "env:{var}"
+legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"
 "#
     ))
     .unwrap();
@@ -230,10 +232,72 @@ email_token_hmac:
   keys:
     - kid: "k"
       key: "env:{weak_var}"
+legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"
 "#
     ))
     .unwrap();
     assert!(weak.validate_with_production(true).unwrap_err().contains("too weak for production"));
+}
+
+#[test]
+fn kid_charset_is_validated_and_old_email_hash_requires_deadline() {
+    let pem_var = unique_env("TEST_AUTH_SIGNING_KID_CHARSET");
+    std::env::set_var(&pem_var, es256_pem());
+    for bad_kid in ["bad kid", "kid/1", "kid:1", &"a".repeat(65)] {
+        let bad: AuthSecretsConfig = serde_norway::from_str(&format!(
+            r#"
+token_signing:
+  active_kid: "{bad_kid}"
+  keys:
+    - kid: "{bad_kid}"
+      algorithm: "ES256"
+      key: "env:{pem_var}"
+"#
+        ))
+        .unwrap();
+        assert!(bad.validate().unwrap_err().contains("[A-Za-z0-9._-]{1,64}"), "kid '{bad_kid}' must be rejected");
+    }
+    let ok: AuthSecretsConfig = serde_norway::from_str(&format!(
+        r#"
+token_signing:
+  active_kid: "2026.12_a-b"
+  keys:
+    - kid: "2026.12_a-b"
+      algorithm: "ES256"
+      key: "env:{pem_var}"
+"#
+    ))
+    .unwrap();
+    ok.validate().expect("valid kid charset");
+    std::env::remove_var(&pem_var);
+
+    let email_var = unique_env("TEST_AUTH_EMAIL_DEADLINE");
+    std::env::set_var(&email_var, "email-hmac-secret-value-12345678901234567890");
+    let missing_deadline: AuthSecretsConfig = serde_norway::from_str(&format!(
+        r#"
+email_token_hmac:
+  active_kid: "k"
+  keys:
+    - kid: "k"
+      key: "env:{email_var}"
+"#
+    ))
+    .unwrap();
+    assert!(missing_deadline.validate().unwrap_err().contains("legacy_email_hash_valid_until is required"));
+
+    let invalid_deadline: AuthSecretsConfig = serde_norway::from_str(&format!(
+        r#"
+email_token_hmac:
+  active_kid: "k"
+  keys:
+    - kid: "k"
+      key: "env:{email_var}"
+legacy_email_hash_valid_until: "not-a-timestamp"
+"#
+    ))
+    .unwrap();
+    assert!(invalid_deadline.validate().unwrap_err().contains("RFC3339"));
+    std::env::remove_var(&email_var);
 }
 
 #[test]

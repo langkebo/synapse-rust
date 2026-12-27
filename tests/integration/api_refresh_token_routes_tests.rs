@@ -105,6 +105,56 @@ async fn refresh_rotates_both_tokens_and_keeps_device() {
     );
 }
 
+/// B-06：刷新轮换必须显式吊销旧 access token（保留行 + is_revoked=TRUE + 黑名单 +
+/// 清理缓存/撤销标记），且旧 access token 的绑定被解绑；缓存失效后重新请求仍 401。
+#[tokio::test]
+async fn refresh_rotation_explicitly_revokes_old_access_token() {
+    let (app, pool, cache) = super::setup_fresh_test_app_with_pool().await;
+    let (old_access, refresh, _device, user) = login(&app, "refresh_revoke_old_user").await;
+    let old_hash = synapse_common::crypto::hash_token(&old_access);
+
+    // 先访问一次：写入 token 缓存与 `token:revocation_ok` 标记，覆盖热路径。
+    let (status, whoami) = call(&app, get("/_matrix/client/v3/account/whoami", &old_access)).await;
+    assert_eq!(status, StatusCode::OK, "旧 access token 刷新前必须有效：{whoami}");
+    let revoked_before: Option<bool> = sqlx::query_scalar("SELECT is_revoked FROM access_tokens WHERE token_hash = $1")
+        .bind(&old_hash)
+        .fetch_optional(&*pool)
+        .await
+        .unwrap();
+    assert_eq!(revoked_before, Some(false), "刷新前 access token 行不应处于吊销态");
+
+    let (status, rotated) = call(&app, post_json(REFRESH, &json!({ "refresh_token": refresh }))).await;
+    assert_eq!(status, StatusCode::OK, "refresh 必须 200：{rotated}");
+    let new_access = rotated["access_token"].as_str().expect("必须返回新 access_token").to_string();
+
+    // ① 显式吊销旧行（保留行）并写黑名单兜底。
+    let revoked_after: Option<bool> = sqlx::query_scalar("SELECT is_revoked FROM access_tokens WHERE token_hash = $1")
+        .bind(&old_hash)
+        .fetch_optional(&*pool)
+        .await
+        .unwrap();
+    assert_eq!(revoked_after, Some(true), "旧 access token 行必须保留并置 is_revoked=TRUE");
+    let blacklisted: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM token_blacklist WHERE token_hash = $1)")
+        .bind(&old_hash)
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
+    assert!(blacklisted, "旧 access token 必须写入黑名单兜底");
+
+    // ② 缓存与撤销检查标记必须已清理。
+    assert!(cache.get_token(&old_access).await.is_none(), "旧 access token 缓存必须清空");
+    cache.delete(&format!("token:revocation_ok:{old_hash}")).await;
+
+    // ③ 即使缓存全部失效（跨实例/重启/淘汰），旧 access token 仍必须 401。
+    let (status, stale) = call(&app, get("/_matrix/client/v3/account/whoami", &old_access)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "缓存失效后旧 access token 必须仍为 401：{stale}");
+
+    // ④ 新 access token 正常可用。
+    let (status, whoami) = call(&app, get("/_matrix/client/v3/account/whoami", &new_access)).await;
+    assert_eq!(status, StatusCode::OK, "新 access token 必须可用：{whoami}");
+    assert_eq!(whoami["user_id"], user.as_str());
+}
+
 /// 轮换后的新 access_token 必须真的能用（不是只在响应里改了个值）。
 #[tokio::test]
 async fn refreshed_access_token_is_usable() {

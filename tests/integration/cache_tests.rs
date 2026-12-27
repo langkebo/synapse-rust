@@ -19,6 +19,7 @@ mod cache_integration_tests {
             device_id: Some("DEVICE123".to_string()),
             exp: now + 3600,
             iat: now,
+            iat_ms: None,
             iss: None,
             aud: None,
             appservice_id: None,

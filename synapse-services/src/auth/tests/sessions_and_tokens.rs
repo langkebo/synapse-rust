@@ -212,6 +212,41 @@ async fn test_refresh_token_success_returns_new_tokens() {
     assert!(!new_access.is_empty(), "new access token must be non-empty");
 }
 
+/// B-06：刷新轮换必须显式吊销旧 access token、写黑名单并清理缓存；
+/// 缓存失效后重新校验旧 access token 仍返回 401。
+#[tokio::test]
+async fn test_refresh_rotation_revokes_old_access_after_cache_invalidation() {
+    let h = super::test_harness::build_test_auth_service();
+    let password = "pw";
+    let hash = hash_password_with_params(password, 65536, 3, 1).unwrap();
+    h.user_store.seed_user(make_test_user("@alice:test", Some(&hash), false, false)).await;
+
+    let (_user, old_access, refresh_token, _device) =
+        h.service.login("@alice:test", password, None, None).await.expect("login should succeed");
+    h.service.validate_token(&old_access).await.expect("old access token should be valid before rotation");
+
+    let (new_access, _new_refresh, _device, _user_id) =
+        h.service.refresh_token(&refresh_token).await.expect("refresh should succeed");
+
+    assert!(
+        h.token_store.is_token_revoked(&old_access).await.unwrap(),
+        "old access token must be explicitly revoked after rotation"
+    );
+    assert!(
+        h.token_store.is_in_blacklist(&old_access).await.unwrap(),
+        "old access token must be blacklisted after rotation"
+    );
+    assert!(h.service.cache.get_token(&old_access).await.is_none(), "old access token cache entry must be invalidated");
+
+    // 模拟缓存全部失效（跨实例/重启/缓存淘汰）后再次校验，仍必须拒绝。
+    h.service.cache.delete_token(&old_access).await;
+    h.service.invalidate_revocation_ok_by_hash(&synapse_common::crypto::hash_token(&old_access)).await;
+    let err = h.service.validate_token(&old_access).await.unwrap_err();
+    assert_eq!(err.kind, synapse_common::ApiErrorKind::Unauthorized, "old access token must stay 401");
+
+    h.service.validate_token(&new_access).await.expect("new access token should be valid");
+}
+
 #[tokio::test]
 async fn test_refresh_token_revoked_detects_reuse_and_revokes_all() {
     let h = super::test_harness::build_test_auth_service();

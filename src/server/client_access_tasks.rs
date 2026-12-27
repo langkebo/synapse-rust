@@ -19,6 +19,7 @@ impl SynapseServer {
     ///
     /// - 未配置 `token_signing`：直接返回，行为与既有 HS256 完全一致；
     /// - 正常轮换（旧 `active_kid` 仍在密钥环）：只更新记录，旧会话继续有效；
+    /// - 仅移除非 active 旧 `kid`：定向清理该 `kid` 的绑定与关联 Token 缓存；
     /// - 应急轮换（旧 `active_kid` 已从密钥环移除）：吊销全部会话与绑定、清理缓存并写审计。
     pub(super) async fn reconcile_token_signing_key_state(&self) {
         let Some(active_kid) = auth_secrets_runtime::token_signing_active_kid() else {
@@ -34,44 +35,99 @@ impl SynapseServer {
                 }
                 self.apply_token_signing_emergency_rotation(pool, &outcome).await;
             }
-            Ok(outcome) => {
-                if let Some(previous) = outcome.previous_active_kid {
-                    if let Some(metrics) = global_server_metrics() {
-                        metrics.record_client_access_key_rotation("normal");
-                    }
-                    let now_ms = current_timestamp_millis();
-                    let request_id = format!("startup:{now_ms}");
-                    tracing::info!(
-                        target: "security_audit",
-                        event = "token_signing_normal_rotation",
-                        request_id = %request_id,
-                        user_id = "system:auth_secrets",
-                        install_id = "none",
-                        kid = %active_kid,
-                        old_kid = %previous,
-                        "token_signing active kid rotated; old kid remains in key ring"
-                    );
-                    let request = CreateAuditEventRequest {
-                        actor_id: "system:auth_secrets".to_string(),
-                        action: "auth_secrets.token_signing.rotate".to_string(),
-                        resource_type: "token_signing".to_string(),
-                        resource_id: previous.clone(),
-                        result: "success".to_string(),
-                        request_id,
-                        details: Some(serde_json::json!({
-                            "old_active_kid": previous,
-                            "new_active_kid": active_kid,
-                            "emergency": false,
-                        })),
-                    };
-                    let audit = AuditEventStorage::new(&pool);
-                    if let Err(error) = audit.create_event(&uuid::Uuid::new_v4().to_string(), now_ms, &request).await {
-                        tracing::warn!(%error, "failed to write token_signing normal rotation audit event");
-                    }
-                }
+            Ok(outcome) if !outcome.removed_kids.is_empty() || outcome.previous_active_kid.is_some() => {
+                self.apply_token_signing_rotation_changes(&pool, &active_kid, &outcome).await;
             }
+            Ok(_) => {}
             Err(error) => {
                 tracing::warn!(%error, "token_signing key rotation state reconciliation failed");
+            }
+        }
+    }
+
+    /// 应用非应急的密钥环变更：清理被移除 kid 的绑定/撤销缓存，并记录审计。
+    async fn apply_token_signing_rotation_changes(
+        &self,
+        pool: &Arc<sqlx::PgPool>,
+        active_kid: &str,
+        outcome: &TokenSigningRotationOutcome,
+    ) {
+        let cache = self.app_state.services.core.cache.clone();
+        if !outcome.removed_kids.is_empty() {
+            for binding_hash in &outcome.binding_hashes {
+                cache.delete(&format!("client:binding:{binding_hash}")).await;
+            }
+            for token_hash in &outcome.revocation_hashes {
+                cache.delete(&format!("token:revocation_ok:{token_hash}")).await;
+            }
+            let now_ms = current_timestamp_millis();
+            let request_id = format!("startup:{now_ms}");
+            tracing::warn!(
+                target: "security_audit",
+                event = "token_signing_kid_removed",
+                request_id = %request_id,
+                user_id = "system:auth_secrets",
+                install_id = "none",
+                kid = %active_kid,
+                removed_kids = %outcome.removed_kids.join(","),
+                deleted_bindings = outcome.deleted_bindings,
+                revoked_access_tokens = outcome.revoked_access_tokens,
+                revoked_refresh_tokens = outcome.revoked_refresh_tokens,
+                "token_signing old kid removed; revoked bound sessions signed by removed kid"
+            );
+            let request = CreateAuditEventRequest {
+                actor_id: "system:auth_secrets".to_string(),
+                action: "auth_secrets.token_signing.kid_removed".to_string(),
+                resource_type: "token_signing".to_string(),
+                resource_id: outcome.removed_kids.join(","),
+                result: "success".to_string(),
+                request_id,
+                details: Some(serde_json::json!({
+                    "new_active_kid": active_kid,
+                    "removed_kids": outcome.removed_kids,
+                    "deleted_bindings": outcome.deleted_bindings,
+                    "revoked_access_tokens": outcome.revoked_access_tokens,
+                    "revoked_refresh_tokens": outcome.revoked_refresh_tokens,
+                })),
+            };
+            let audit = AuditEventStorage::new(pool);
+            if let Err(error) = audit.create_event(&uuid::Uuid::new_v4().to_string(), now_ms, &request).await {
+                tracing::warn!(%error, "failed to write token_signing kid removal audit event");
+            }
+        }
+        if let Some(previous) = &outcome.previous_active_kid {
+            if let Some(metrics) = global_server_metrics() {
+                metrics.record_client_access_key_rotation("normal");
+            }
+            let now_ms = current_timestamp_millis();
+            let request_id = format!("startup:{now_ms}");
+            tracing::info!(
+                target: "security_audit",
+                event = "token_signing_normal_rotation",
+                request_id = %request_id,
+                user_id = "system:auth_secrets",
+                install_id = "none",
+                kid = %active_kid,
+                old_kid = %previous,
+                "token_signing active kid rotated; old kid remains in key ring"
+            );
+            let request = CreateAuditEventRequest {
+                actor_id: "system:auth_secrets".to_string(),
+                action: "auth_secrets.token_signing.rotate".to_string(),
+                resource_type: "token_signing".to_string(),
+                resource_id: previous.clone(),
+                result: "success".to_string(),
+                request_id,
+                details: Some(serde_json::json!({
+                    "old_active_kid": previous,
+                    "new_active_kid": active_kid,
+                    "remove_kids": outcome.removed_kids,
+                    "emergency": false,
+                })),
+            };
+            let audit = AuditEventStorage::new(pool);
+            if let Err(error) = audit.create_event(&uuid::Uuid::new_v4().to_string(), now_ms, &request).await {
+                tracing::warn!(%error, "failed to write token_signing normal rotation audit event");
             }
         }
     }
@@ -91,10 +147,10 @@ impl SynapseServer {
         for token_hash in &outcome.revocation_hashes {
             cache.delete(&format!("token:revocation_ok:{token_hash}")).await;
         }
-        let now_secs = chrono::Utc::now().timestamp();
+        let now_ms = current_timestamp_millis();
         for user_id in &outcome.affected_user_ids {
             cache
-                .set_raw(&format!("user:logout_all:{user_id}"), &now_secs.to_string(), EMERGENCY_LOGOUT_MARKER_TTL_SECS)
+                .set_raw(&format!("user:logout_all:{user_id}"), &now_ms.to_string(), EMERGENCY_LOGOUT_MARKER_TTL_SECS)
                 .await;
         }
 
@@ -116,7 +172,7 @@ impl SynapseServer {
             kid = %new_kid,
             revoked_kid = %revoked_kid,
             deleted_bindings = outcome.deleted_bindings,
-            deleted_access_tokens = outcome.deleted_access_tokens,
+            revoked_access_tokens = outcome.revoked_access_tokens,
             revoked_refresh_tokens = outcome.revoked_refresh_tokens,
             cleared_caches,
             affected_users = outcome.affected_user_ids.len(),
@@ -133,7 +189,7 @@ impl SynapseServer {
             details: Some(serde_json::json!({
                 "new_active_kid": new_kid,
                 "deleted_bindings": outcome.deleted_bindings,
-                "deleted_access_tokens": outcome.deleted_access_tokens,
+                "revoked_access_tokens": outcome.revoked_access_tokens,
                 "revoked_refresh_tokens": outcome.revoked_refresh_tokens,
                 "cleared_binding_caches": outcome.binding_hashes.len(),
                 "cleared_installation_caches": outcome.installation_key_ids.len(),

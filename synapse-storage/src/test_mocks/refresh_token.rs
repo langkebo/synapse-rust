@@ -1,7 +1,7 @@
 use super::*;
 use crate::refresh_token::{
     CreateRefreshTokenRequest, RecordUsageRequest, RefreshToken, RefreshTokenFamily, RefreshTokenRotation,
-    RefreshTokenStats, RefreshTokenStoreApi, RefreshTokenUsage,
+    RefreshTokenStats, RefreshTokenStoreApi, RefreshTokenUsage, RotationRevocationOutcome,
 };
 use synapse_common::current_timestamp_millis;
 
@@ -157,6 +157,25 @@ impl RefreshTokenStoreApi for InMemoryRefreshTokenStore {
             }
         }
         Ok(false)
+    }
+
+    async fn revoke_on_rotation(
+        &self,
+        old_refresh_token_hash: &str,
+        old_access_token_hash: Option<&str>,
+        binding_hashes: &[String],
+        _user_id: &str,
+        reason: &str,
+        _blacklist_expires_at_ms: i64,
+    ) -> Result<Option<RotationRevocationOutcome>, sqlx::Error> {
+        if !self.revoke_token_cas(old_refresh_token_hash, reason).await? {
+            return Ok(None);
+        }
+        Ok(Some(RotationRevocationOutcome {
+            old_access_token_hash: old_access_token_hash.map(str::to_string),
+            revoked_old_access_token: old_access_token_hash.is_some(),
+            deleted_binding_hashes: binding_hashes.to_vec(),
+        }))
     }
 
     async fn revoke_token_by_id(&self, id: i64, reason: &str) -> Result<(), sqlx::Error> {

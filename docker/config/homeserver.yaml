@@ -675,6 +675,7 @@ auth_secrets:
   #   keys:
   #     - kid: "2026-12"
   #       key: "env:AUTH_EMAIL_TOKEN_HMAC_2026_12"
+  # legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"  # 配置 email_token_hmac 时必填
   # password_pepper:
   #   enabled: false
   #   active_kid: "2026-12"

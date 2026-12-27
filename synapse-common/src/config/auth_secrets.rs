@@ -176,6 +176,23 @@ fn validate_production_secret(purpose: &str, kid: &str, value: &str) -> Result<(
         .map_err(|e| format!("auth_secrets.{purpose}.keys.{kid} is too weak for production: {e}"))
 }
 
+/// `kid` 字符集与长度约束：仅允许 `[A-Za-z0-9._-]`，长度 1..=64。
+///
+/// B-07：服务端在配置校验、运行时解析与 JWT header 解析三处统一校验，避免
+/// 非法字符进入日志、缓存键或审计字段。
+pub fn is_valid_kid(kid: &str) -> bool {
+    !kid.is_empty()
+        && kid.len() <= 64
+        && kid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// 解析旧邮箱哈希迁移截止时间（RFC3339 → Unix 秒）。
+pub fn parse_email_hash_deadline(value: &str) -> Result<i64, String> {
+    chrono::DateTime::parse_from_rfc3339(value.trim())
+        .map(|dt| dt.timestamp())
+        .map_err(|e| format!("auth_secrets.legacy_email_hash_valid_until must be an RFC3339 timestamp: {e}"))
+}
+
 fn validate_key_ring(
     purpose: &str,
     active_kid: &str,
@@ -186,6 +203,9 @@ fn validate_key_ring(
     if active_kid.trim().is_empty() {
         return Err(format!("auth_secrets.{purpose}.active_kid must not be empty"));
     }
+    if !is_valid_kid(active_kid) {
+        return Err(format!("auth_secrets.{purpose}.active_kid '{}' must match [A-Za-z0-9._-]{{1,64}}", active_kid));
+    }
     if keys.is_empty() {
         return Err(format!("auth_secrets.{purpose}.keys must not be empty"));
     }
@@ -193,6 +213,9 @@ fn validate_key_ring(
     for entry in keys {
         if entry.kid.trim().is_empty() {
             return Err(format!("auth_secrets.{purpose}.keys contains an empty kid"));
+        }
+        if !is_valid_kid(&entry.kid) {
+            return Err(format!("auth_secrets.{purpose}.keys.{} must match [A-Za-z0-9._-]{{1,64}}", entry.kid));
         }
         if !seen.insert(entry.kid.as_str()) {
             return Err(format!("auth_secrets.{purpose}.keys contains duplicate kid '{}'", entry.kid));
@@ -274,6 +297,11 @@ pub struct AuthSecretsConfig {
     pub token_signing: Option<SecretRingConfig>,
     /// 邮箱验证 token 的服务端 HMAC 密钥。
     pub email_token_hmac: Option<SecretRingConfig>,
+    /// 旧无前缀邮箱 token 哈希的最后可校验时间（RFC3339，UTC）。
+    ///
+    /// 配置 `email_token_hmac` 时必填；超过该时间后不再接受/查询 legacy 无前缀哈希。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_email_hash_valid_until: Option<String>,
     /// 可选密码 pepper 密钥。
     pub password_pepper: Option<PasswordPepperConfig>,
     /// SMTP 认证口令引用（可选）。
@@ -299,6 +327,12 @@ impl AuthSecretsConfig {
         }
         if let Some(ring) = &self.email_token_hmac {
             validate_key_ring("email_token_hmac", &ring.active_kid, &ring.keys, false, production)?;
+            let deadline = self.legacy_email_hash_valid_until.as_deref().ok_or_else(|| {
+                "auth_secrets.legacy_email_hash_valid_until is required when email_token_hmac is configured".to_string()
+            })?;
+            parse_email_hash_deadline(deadline)?;
+        } else if let Some(deadline) = &self.legacy_email_hash_valid_until {
+            parse_email_hash_deadline(deadline)?;
         }
         if let Some(pepper) = &self.password_pepper {
             if pepper.enabled {

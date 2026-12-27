@@ -71,7 +71,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1758** / **570464** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1758** / **571285** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **424**（`.rs` **337**；unit **137** / integration **189** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **963** / **963** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **169 处 / 1405 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -81,7 +81,7 @@
 | 依赖分裂 | **10 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降，12-16 落地三条下压方案后为本地可达下限** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **74 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 80 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默吞错（P3-2） | 生产 **710** 站点 / **267** 个文件有命中 / **1000** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **253**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
+| 生产静默吞错（P3-2） | 生产 **711** 站点 / **268** 个文件有命中 / **1000** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **254**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
 | 鉴权覆盖 | **963** 路由：**834** 带提取器 / **129** 登记；需凭证 **94.4%**，真正公开 **54（5.6%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **4.95%**（基线 4.95；clones 2086，21143 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 

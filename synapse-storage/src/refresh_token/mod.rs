@@ -5,7 +5,7 @@ use std::sync::Arc;
 use synapse_common::current_timestamp_millis;
 
 mod revoke;
-
+pub use revoke::RotationRevocationOutcome;
 /// The `RefreshToken` struct.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct RefreshToken {
@@ -270,6 +270,16 @@ pub trait RefreshTokenStoreApi: Send + Sync {
     async fn revoke_token(&self, token_hash: &str, reason: &str) -> Result<(), sqlx::Error>;
     /// See [`revoke_token_cas`].
     async fn revoke_token_cas(&self, token_hash: &str, reason: &str) -> Result<bool, sqlx::Error>;
+    /// B-06：刷新轮换时在同一事务内显式吊销旧 access token、写黑名单、解绑旧绑定。
+    async fn revoke_on_rotation(
+        &self,
+        old_refresh_token_hash: &str,
+        old_access_token_hash: Option<&str>,
+        binding_hashes: &[String],
+        user_id: &str,
+        reason: &str,
+        blacklist_expires_at_ms: i64,
+    ) -> Result<Option<RotationRevocationOutcome>, sqlx::Error>;
     /// See [`revoke_token_by_id`].
     async fn revoke_token_by_id(&self, id: i64, reason: &str) -> Result<(), sqlx::Error>;
     /// See [`revoke_all_user_tokens`].
@@ -872,39 +882,6 @@ impl RefreshTokenStorage {
         Ok(())
     }
 
-    /// CONC-02: atomically rotate a refresh token.
-    ///
-    /// Performs the compare-and-swap revocation of the old token, the insertion
-    /// of the new token, and the rotation-log/family-counter update inside a
-    /// single transaction. Returns:
-    ///   * `Ok(Some(new_token))` when this call won the CAS and rotated, or
-    ///   * `Ok(None)` when the old token was already revoked (CAS miss), in
-    ///     which case nothing is written and the caller applies its replay /
-    ///     benign-race policy.
-    pub async fn rotate_token_atomic(
-        &self,
-        old_token_hash: &str,
-        revoke_reason: &str,
-        new_token: CreateRefreshTokenRequest,
-        family_id: &str,
-        rotation_reason: &str,
-    ) -> Result<Option<RefreshToken>, sqlx::Error> {
-        let now = current_timestamp_millis();
-        let mut tx = self.pool.begin().await?;
-
-        if !Self::revoke_token_cas_on(&mut tx, old_token_hash, revoke_reason).await? {
-            tx.rollback().await?;
-            return Ok(None);
-        }
-
-        let row = Self::insert_refresh_token(&mut tx, &new_token, now).await?;
-        Self::record_rotation_on(&mut tx, family_id, Some(old_token_hash), &new_token.token_hash, rotation_reason, now)
-            .await?;
-
-        tx.commit().await?;
-        Ok(Some(row))
-    }
-
     /// See [`get_rotations`].
     pub async fn get_rotations(&self, family_id: &str) -> Result<Vec<RefreshTokenRotation>, sqlx::Error> {
         let rows = sqlx::query_as!(
@@ -1138,6 +1115,26 @@ impl RefreshTokenStoreApi for RefreshTokenStorage {
 
     async fn revoke_token_cas(&self, token_hash: &str, reason: &str) -> Result<bool, sqlx::Error> {
         self.revoke_token_cas(token_hash, reason).await
+    }
+
+    async fn revoke_on_rotation(
+        &self,
+        old_refresh_token_hash: &str,
+        old_access_token_hash: Option<&str>,
+        binding_hashes: &[String],
+        user_id: &str,
+        reason: &str,
+        blacklist_expires_at_ms: i64,
+    ) -> Result<Option<RotationRevocationOutcome>, sqlx::Error> {
+        self.revoke_on_rotation(
+            old_refresh_token_hash,
+            old_access_token_hash,
+            binding_hashes,
+            user_id,
+            reason,
+            blacklist_expires_at_ms,
+        )
+        .await
     }
 
     async fn revoke_token_by_id(&self, id: i64, reason: &str) -> Result<(), sqlx::Error> {

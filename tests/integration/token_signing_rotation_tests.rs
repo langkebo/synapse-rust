@@ -136,7 +136,7 @@ async fn normal_rotation_keeps_sessions_and_emergency_rotation_revokes_all() {
     assert_eq!(emergency.previous_active_kid.as_deref(), Some("kid-new"));
     assert!(emergency.emergency_rotation);
     assert_eq!(emergency.deleted_bindings, 2);
-    assert_eq!(emergency.deleted_access_tokens, 1);
+    assert_eq!(emergency.revoked_access_tokens, 1);
     assert_eq!(emergency.revoked_refresh_tokens, 1);
     assert!(emergency.binding_hashes.contains(&binding_access));
     assert!(emergency.binding_hashes.contains(&binding_refresh));
@@ -147,9 +147,21 @@ async fn normal_rotation_keeps_sessions_and_emergency_rotation_revokes_all() {
 
     assert!(storage.find_binding(&binding_access).await.expect("find binding").is_none());
     assert!(storage.find_binding(&binding_refresh).await.expect("find binding").is_none());
-    let remaining_access: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM access_tokens").fetch_one(&*pool).await.expect("count access tokens");
-    assert_eq!(remaining_access, 0, "emergency rotation must delete all access tokens");
+    // B-07：应急轮换不再 DELETE access_tokens 行，而是显式吊销（保留行）+ 黑名单兜底，
+    // 否则行被删后 `is_token_revoked` 查不到记录、缓存未命中会重新放行。
+    let access_revoked: bool = sqlx::query_scalar("SELECT is_revoked FROM access_tokens WHERE token_hash = $1")
+        .bind(&access_hash)
+        .fetch_one(&*pool)
+        .await
+        .expect("emergency rotation must keep and revoke access token row");
+    assert!(access_revoked, "emergency rotation must explicitly revoke access tokens");
+    let blacklisted: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM token_blacklist WHERE token_hash = $1)")
+        .bind(&access_hash)
+        .fetch_one(&*pool)
+        .await
+        .expect("query blacklist");
+    assert!(blacklisted, "emergency rotation must blacklist revoked access tokens");
+    assert!(emergency.revocation_hashes.contains(&access_hash));
     let (is_revoked, revoked_reason): (bool, Option<String>) =
         sqlx::query_as("SELECT is_revoked, revoked_reason FROM refresh_tokens WHERE token_hash = $1")
             .bind(&refresh_hash)
@@ -172,6 +184,102 @@ async fn normal_rotation_keeps_sessions_and_emergency_rotation_revokes_all() {
         .expect("idempotent reconcile");
     assert!(!repeated.emergency_rotation);
     assert_eq!(repeated.previous_active_kid, None);
+}
+
+/// B-07：仅移除非 active 旧 kid 时，必须按密钥环集合差异定向清理该 kid 的绑定及
+/// 关联 access/refresh token，同时保持当前 active kid 的会话不受影响。
+#[tokio::test]
+async fn removing_non_active_old_kid_revokes_only_bound_sessions_of_that_kid() {
+    let pool = crate::require_test_pool().await;
+    let (user_id, device_id) = seed_user_device(&pool, "kidremoved").await;
+    let storage = ClientAccessStorage::new((*pool).clone());
+    let state = TokenSigningStateStorage::new((*pool).clone());
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let expires_at = now_ms + 3_600_000;
+
+    let old_access = format!("old_access_{user_id}");
+    let old_refresh = format!("old_refresh_{user_id}");
+    let new_access = format!("new_access_{user_id}");
+    let new_refresh = format!("new_refresh_{user_id}");
+    for (hash, refresh) in [(&old_access, false), (&new_access, false)] {
+        seed_access_token(&pool, &user_id, &device_id, hash, expires_at, refresh).await;
+    }
+    for hash in [&old_refresh, &new_refresh] {
+        seed_refresh_token(&pool, &user_id, &device_id, hash, expires_at, false).await;
+    }
+    let bind_old_access = format!("bind_old_access_{user_id}");
+    let bind_old_refresh = format!("bind_old_refresh_{user_id}");
+    let bind_new_access = format!("bind_new_access_{user_id}");
+    let bind_new_refresh = format!("bind_new_refresh_{user_id}");
+    for (binding, kind, kid, store_hash) in [
+        (&bind_old_access, "access", "kid-old", &old_access),
+        (&bind_old_refresh, "refresh", "kid-old", &old_refresh),
+        (&bind_new_access, "access", "kid-new", &new_access),
+        (&bind_new_refresh, "refresh", "kid-new", &new_refresh),
+    ] {
+        storage
+            .bind_token(binding, "inst-kidremoved", "key-k", kind, Some(kid), store_hash, &user_id, &device_id)
+            .await
+            .expect("bind token");
+    }
+
+    // 首次记录：密钥环同时包含 kid-old / kid-new，active 为 kid-new，不触发清理。
+    let initial = state
+        .reconcile_active_kid("kid-new", &["kid-old".to_string(), "kid-new".to_string()], now_ms)
+        .await
+        .expect("record initial kids");
+    assert!(!initial.emergency_rotation);
+    assert!(initial.removed_kids.is_empty());
+    assert!(storage.find_binding(&bind_old_access).await.expect("find binding").is_some());
+
+    // 仅移除 kid-old：active 未变化，必须走定向清理而非全量应急轮换。
+    let cleanup = state
+        .reconcile_active_kid("kid-new", &["kid-new".to_string()], now_ms + 1)
+        .await
+        .expect("remove non-active kid");
+    assert!(!cleanup.emergency_rotation);
+    assert_eq!(cleanup.previous_active_kid, None);
+    assert_eq!(cleanup.removed_kids, vec!["kid-old".to_string()]);
+    assert_eq!(cleanup.deleted_bindings, 2);
+    assert_eq!(cleanup.revoked_access_tokens, 1);
+    assert_eq!(cleanup.revoked_refresh_tokens, 1);
+    assert!(cleanup.binding_hashes.contains(&bind_old_access));
+    assert!(cleanup.binding_hashes.contains(&bind_old_refresh));
+    assert!(cleanup.revocation_hashes.contains(&old_access));
+    assert!(cleanup.revocation_hashes.contains(&old_refresh));
+    assert!(cleanup.affected_user_ids.is_empty(), "targeted cleanup must not set global logout markers");
+
+    assert!(storage.find_binding(&bind_old_access).await.expect("find binding").is_none());
+    assert!(storage.find_binding(&bind_old_refresh).await.expect("find binding").is_none());
+    assert!(storage.find_binding(&bind_new_access).await.expect("find binding").is_some());
+    assert!(storage.find_binding(&bind_new_refresh).await.expect("find binding").is_some());
+
+    let old_access_revoked: bool = sqlx::query_scalar("SELECT is_revoked FROM access_tokens WHERE token_hash = $1")
+        .bind(&old_access)
+        .fetch_one(&*pool)
+        .await
+        .expect("load old access");
+    assert!(old_access_revoked, "removed kid's bound access token must be explicitly revoked");
+    let new_access_revoked: bool = sqlx::query_scalar("SELECT is_revoked FROM access_tokens WHERE token_hash = $1")
+        .bind(&new_access)
+        .fetch_one(&*pool)
+        .await
+        .expect("load new access");
+    assert!(!new_access_revoked, "active kid's access token must remain valid");
+    let (old_refresh_revoked, old_reason): (bool, Option<String>) =
+        sqlx::query_as("SELECT is_revoked, revoked_reason FROM refresh_tokens WHERE token_hash = $1")
+            .bind(&old_refresh)
+            .fetch_one(&*pool)
+            .await
+            .expect("load old refresh");
+    assert!(old_refresh_revoked, "removed kid's bound refresh token must be revoked");
+    assert_eq!(old_reason.as_deref(), Some("token_signing_kid_removed"));
+    let new_refresh_revoked: bool = sqlx::query_scalar("SELECT is_revoked FROM refresh_tokens WHERE token_hash = $1")
+        .bind(&new_refresh)
+        .fetch_one(&*pool)
+        .await
+        .expect("load new refresh");
+    assert!(!new_refresh_revoked, "active kid's refresh token must remain valid");
 }
 
 #[tokio::test]

@@ -57,7 +57,8 @@ scripts/ops/auth_secret_rotate.sh generate-secret --purpose email_token_hmac --k
 
 约束：
 
-- `kid` 仅允许 `[A-Za-z0-9._-]`，长度 1..64；建议使用 `YYYY-MM` 或 `YYYY-MM-emergency` 便于审计排序；
+- `kid` 仅允许 `[A-Za-z0-9._-]`，长度 1..64；建议使用 `YYYY-MM` 或 `YYYY-MM-emergency` 便于审计排序；服务端在配置校验、运行时解析与 JWT header 解析三处强制校验该字符集；
+- 配置 `email_token_hmac` 时必须同时设置 `legacy_email_hash_valid_until`（RFC3339 UTC，如 `2027-06-30T00:00:00Z`），否则拒绝启动；超过该时间后不再生成或接受旧无前缀邮箱哈希；
 - 私钥必须是 PKCS#8 PEM（`-----BEGIN PRIVATE KEY-----`），ES256 对应 P-256，EdDSA 对应 Ed25519；
 - 文件权限固定 `0600`，脚本拒绝覆盖已存在的密钥文件；
 - 不带 `--apply` 只做 dry-run，不写任何文件。
@@ -87,9 +88,14 @@ scripts/ops/auth_secret_rotate.sh normal-rotate --purpose token_signing --new-ki
 ### 4.2 运行时行为与验证点
 
 - `auth_secrets.token_signing` 生效后 access token 为 ES256/EdDSA JWT；未配置时保持 HS256 旧行为；
-- 启动会对比 `db_metadata` 记录的上一 `active_kid`：
+- 启动会按 `db_metadata` 记录的上一 `active_kid` 与完整密钥环集合（`auth_secrets.token_signing.configured_kids`）差异对账：
   - 旧 `active_kid` 仍在密钥环 → 正常轮换，只记录审计（`auth_secrets.token_signing.rotate` / `token_signing_normal_rotation`），旧会话继续有效；
-- `email_token_hmac` 新 token 落库格式 `v1:<base64url(kid)>:<base64url(HMAC)>`，旧格式在过渡期仍可校验；
+  - 旧 `active_kid` 已移除 → 应急轮换（见 §5.2）；
+  - 仅移除非 active 旧 `kid` → 定向清理：删除该 `kid` 的 `token_client_bindings`，在同一事务内显式吊销其绑定的 access token（保留行 `is_revoked=TRUE` + 黑名单）与 refresh token（`revoked_reason='token_signing_kid_removed'`），清理对应 `client:binding:*` / `token:revocation_ok:*` 缓存，并记录 `token_signing_kid_removed` 日志与 `auth_secrets.token_signing.kid_removed` 审计；当前 active `kid` 的会话不受影响；
+- refresh token 为不透明随机串：绑定会话在密钥环中记录签发时 `signing_kid`；被移除 `kid` 的已绑定 refresh token 会被吊销，客户端刷新失败后必须重新登录；未建立绑定的旧式 refresh token（例如 Proof 未启用时的历史会话）无法按 `kid` 区分，仍可用新 `active_kid` 换发 access token；
+- refresh 轮换语义：旧 refresh token 以 CAS 标记 `Rotated`，同一事务内显式吊销旧 access token（保留行 + 黑名单）并解绑旧 access/refresh 绑定，随后清理 token 缓存、撤销检查标记与绑定缓存；旧 refresh token 再被使用按重放处理（吊销该设备会话链）；
+- 过期 leeway 统一为 5 秒（`JWT_LEEWAY_SECS`）：token_signing、HS256 校验与 `validate_token` 一致；`user:logout_all` 标记与 Token `iat_ms` 为毫秒级，避免同秒签发/登出边界绕过；
+- `email_token_hmac` 新 token 落库格式 `v1:<base64url(kid)>:<base64url(HMAC)>`，旧无前缀格式仅在 `legacy_email_hash_valid_until` 之前可校验/查询；
 - `password_pepper` 新密码哈希带 `$tjg-pepper-v1$<base64url(kid)>$` 前缀，旧哈希登录成功后自动升级；未知 `kid` fail-closed。
 
 ### 4.3 正常轮换检查清单
@@ -128,8 +134,8 @@ scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
 
 当 `auth_secrets.token_signing.active_kid` 与 `db_metadata` 记录不同，且旧 `active_kid` 已不在密钥环中时，`src/server/client_access_tasks.rs` 判定为应急轮换：
 
-1. 在事务内删除全部 `token_client_bindings`、`access_tokens`，吊销全部 `refresh_tokens`（`revoked_reason='token_signing_emergency_rotation'`）；
-2. 提交后清理 Redis 缓存：`client:binding:*`、`client:installation:*`、`token:revocation_ok:*`，并写入 `user:logout_all:<user_id>` 强制登出标记（TTL 300s）；
+1. 在同一事务内删除全部 `token_client_bindings`；对全部 `access_tokens` 显式吊销（保留行并置 `is_revoked=TRUE`，同时写 `token_blacklist` 兜底，不再 `DELETE` 行）；吊销全部 `refresh_tokens`（`revoked_reason='token_signing_emergency_rotation'`）；
+2. 提交后清理缓存：`client:binding:*`、`client:installation:*`、`token:revocation_ok:*`，并写入 `user:logout_all:<user_id>` 强制登出标记（TTL 300s，值为毫秒时间戳，与 Token `iat_ms` 比较）；
 3. 输出结构化审计日志（`target="security_audit"`，`event="token_signing_emergency_rotation"`，含 `request_id`/`user_id`/`install_id`/`kid`/`revoked_kid` 与吊销计数）；
 4. 写入 `audit_events`：`action="auth_secrets.token_signing.emergency_rotate"`，`resource_id=<旧 kid>`，`details` 包含新旧 kid 与各项清理数量。
 
@@ -137,7 +143,7 @@ scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
 
 ### 5.3 其它密钥泄露时的应急处理
 
-- `email_token_hmac`：`normal-rotate` 新增 `kid` 并立即移除旧 `kid` 条目（重写 `keys` 仅保留新 key）并重启，使未使用旧 HMAC 的邮箱 token 全部失效；通知相关用户重新发起邮箱验证；
+- `email_token_hmac`：`normal-rotate` 新增 `kid` 并立即移除旧 `kid` 条目（重写 `keys` 仅保留新 key）并重启，使未使用旧 HMAC 的邮箱 token 全部失效；通知相关用户重新发起邮箱验证；迁移截止时间由 `legacy_email_hash_valid_until` 控制，需确保在截止前完成过渡（截止后可移除旧无前缀哈希兼容逻辑）；
 - `password_pepper`：无法无损吊销已加 pepper 的密码哈希。若确认泄露，除轮换 pepper 外需评估当前哈希是否依赖 pepper 的保密性，并强制受影响用户重置密码；记录事件并审计；
 - `smtp_password`：在邮件服务商侧立即吊销旧凭据，更新引用后重启；
 - 客户端设备密钥泄露/设备丢失：走管理员设备吊销接口（`DELETE`/吊销 `client_installations`），不要轮换服务端 `token_signing`（服务端轮换不能恢复泄露的设备私钥，只会导致全局登出）。
@@ -155,7 +161,7 @@ scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
 ### 5.5 回滚
 
 - 正常轮换：把 `active_kid` 改回旧 `kid`（旧 key 仍在 `keys` 中）并重启，或恢复配置备份并重启；
-- 应急轮换后**不要**直接恢复旧 key 作为 `active_kid`，因为旧会话已被吊销；仅在确认旧密钥未泄露、且需要恢复旧签名能力时才回滚配置备份，且回滚本身也会再次触发对账逻辑（旧 kid 重新出现并成为 active → 不会恢复已删除的 token）。回滚后仍需用户重新登录。
+- 应急轮换后**不要**直接恢复旧 key 作为 `active_kid`，因为旧会话已被吊销；仅在确认旧密钥未泄露、且需要恢复旧签名能力时才回滚配置备份，且回滚本身也会再次触发对账逻辑（旧 kid 重新出现并成为 active → 已被显式吊销的 token 行仍保持 `is_revoked=TRUE` 且留在黑名单中，不会恢复）。回滚后仍需用户重新登录。
 
 ## 6. 演练（不触碰真实环境）
 

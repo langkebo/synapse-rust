@@ -5,6 +5,7 @@ use super::TOKEN_CACHE_TTL_SECS;
 use super::USER_ACTIVE_CACHE_TTL_SECS;
 use chrono::{Duration, Utc};
 use jsonwebtoken::{encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use synapse_common::auth_secrets_runtime::JWT_LEEWAY_SECS;
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
 use synapse_storage::refresh_token::CreateRefreshTokenRequest;
@@ -71,7 +72,8 @@ impl AuthService {
             ApiError::authentication("Invalid token".to_string())
         })?;
 
-        if claims.exp < Utc::now().timestamp() {
+        // B-07：与 token_signing / HS256 校验统一使用同一过期 leeway。
+        if claims.exp + JWT_LEEWAY_SECS < Utc::now().timestamp() {
             ::tracing::debug!(target: "token_validation", "Token expired");
             return Err(ApiError::authentication("Token expired".to_string()));
         }
@@ -82,8 +84,12 @@ impl AuthService {
         // reads L1. If the request hits a different instance, the logout marker
         // would be missed - a security issue (logout bypass).
         if let Some(marker_val) = self.cache.get_raw_shared(&logout_marker).await {
-            if let Ok(logout_ts) = marker_val.parse::<i64>() {
-                if claims.iat < logout_ts {
+            if let Ok(raw_cutoff) = marker_val.parse::<i64>() {
+                // B-07：新标记为毫秒级；兼容旧版秒级标记（< 1e12 视为秒）。
+                let logout_cutoff_ms =
+                    if raw_cutoff < 1_000_000_000_000 { raw_cutoff.saturating_mul(1000) } else { raw_cutoff };
+                let issued_ms = claims.iat_ms.unwrap_or_else(|| claims.iat.saturating_mul(1000));
+                if issued_ms < logout_cutoff_ms {
                     ::tracing::debug!(target: "token_validation", "User has been logged out from all devices (token issued before logout)");
                     return Err(ApiError::authentication("Token has been revoked".to_string()));
                 }
@@ -287,6 +293,7 @@ impl AuthService {
             .is_admin(admin)
             .exp((now + Duration::seconds(self.token_expiry)).timestamp())
             .iat(now.timestamp())
+            .iat_ms(now.timestamp_millis())
             .device_id(Some(device_id.to_string()))
             .iss(&self.server_name)
             .aud(&self.server_name)
@@ -431,7 +438,7 @@ impl AuthService {
             return Err(jsonwebtoken::errors::ErrorKind::InvalidAlgorithm.into());
         }
         let mut validation = Validation::new(Algorithm::HS256);
-        validation.leeway = 5;
+        validation.leeway = JWT_LEEWAY_SECS as u64;
         validation.set_required_spec_claims(&["exp", "iat", "sub"]);
         // P1-18: Validate issuer and audience to prevent token confusion when
         // jwt_secret is reused across services. server_name is both issuer and
@@ -542,5 +549,18 @@ mod s4_revocation_cache_tests {
             h.cache.get_raw_shared(&super::AuthService::revocation_ok_key(&token)).await.is_none(),
             "S4: 被撤销的 token 不得写入撤销检查标记（负结果不缓存）"
         );
+    }
+
+    /// B-07：`validate_token` 的过期判断必须与 token_signing / HS256 的 leeway 一致。
+    #[tokio::test]
+    async fn validate_token_uses_shared_exp_leeway() {
+        let mut h = build_test_auth_service();
+        h.service.token_expiry = -(super::JWT_LEEWAY_SECS - 3);
+        let within_leeway = h.service.generate_access_token("@alice:example.com", "DEV1", false).await.unwrap();
+        h.service.validate_token(&within_leeway).await.expect("exp 在共享 leeway 内的 token 必须通过 validate_token");
+
+        h.service.token_expiry = -(super::JWT_LEEWAY_SECS + 3);
+        let expired = h.service.generate_access_token("@alice:example.com", "DEV1", false).await.unwrap();
+        assert!(h.service.validate_token(&expired).await.is_err(), "超过 leeway 的过期 token 必须拒绝");
     }
 }

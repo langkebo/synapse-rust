@@ -22,7 +22,7 @@ use crate::crypto::{encode_base64, hash_token, hmac_sha256, secure_compare};
 
 mod token_signing;
 
-pub use token_signing::TokenSigningJwtError;
+pub use token_signing::{TokenSigningJwtError, JWT_LEEWAY_SECS};
 
 /// 供启动配置校验调用的 `token_signing` 私钥解析与算法匹配校验。
 pub(crate) fn validate_token_signing_private_key(kid: &str, algorithm: Option<&str>, pem: &str) -> Result<(), String> {
@@ -67,6 +67,8 @@ struct AuthSecretsRuntime {
     token_signing: Option<token_signing::TokenSigningRing>,
     /// 是否允许继续接受/签发 legacy HS256 共享密钥令牌。
     allow_legacy_hs256: bool,
+    /// B-07：旧无前缀邮箱哈希最后可校验时间（Unix 秒）。
+    legacy_email_hash_deadline_ts: Option<i64>,
 }
 
 static AUTH_SECRETS_RUNTIME: OnceLock<AuthSecretsRuntime> = OnceLock::new();
@@ -118,15 +120,34 @@ fn build_runtime(config: &AuthSecretsConfig) -> Result<AuthSecretsRuntime, Strin
         Some(ring) => Some(token_signing::resolve_ring(&ring.active_kid, &ring.keys)?),
         None => None,
     };
+    let legacy_email_hash_deadline_ts = config
+        .legacy_email_hash_valid_until
+        .as_deref()
+        .map(crate::config::auth_secrets::parse_email_hash_deadline)
+        .transpose()?;
+    if email_token_hmac.is_some() && legacy_email_hash_deadline_ts.is_none() {
+        return Err(
+            "auth_secrets.legacy_email_hash_valid_until is required when email_token_hmac is configured".to_string()
+        );
+    }
     // 未配置非对称密钥环时 HS256 仍是唯一可用路径；配置后默认拒绝 HS256，
     // 只有显式 allow_legacy_hs256=true 才保留迁移窗口。
     let allow_legacy_hs256 = token_signing.is_none() || config.allow_legacy_hs256;
-    Ok(AuthSecretsRuntime { email_token_hmac, password_pepper, token_signing, allow_legacy_hs256 })
+    Ok(AuthSecretsRuntime {
+        email_token_hmac,
+        password_pepper,
+        token_signing,
+        allow_legacy_hs256,
+        legacy_email_hash_deadline_ts,
+    })
 }
 
 fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry], purpose: &str) -> Result<KeyRing, String> {
     if active_kid.trim().is_empty() {
         return Err(format!("auth_secrets.{purpose}.active_kid must not be empty"));
+    }
+    if !crate::config::auth_secrets::is_valid_kid(active_kid) {
+        return Err(format!("auth_secrets.{purpose}.active_kid '{}' must match [A-Za-z0-9._-]{{1,64}}", active_kid));
     }
     if entries.is_empty() {
         return Err(format!("auth_secrets.{purpose}.keys must not be empty"));
@@ -135,6 +156,9 @@ fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry], purpose: &str) -> 
     for entry in entries {
         if entry.kid.trim().is_empty() {
             return Err(format!("auth_secrets.{purpose}.keys contains an empty kid"));
+        }
+        if !crate::config::auth_secrets::is_valid_kid(&entry.kid) {
+            return Err(format!("auth_secrets.{purpose}.keys.{} must match [A-Za-z0-9._-]{{1,64}}", entry.kid));
         }
         if keys.iter().any(|key: &KeyMaterial| key.kid == entry.kid) {
             return Err(format!("auth_secrets.{purpose}.keys contains duplicate kid '{}'", entry.kid));
@@ -175,7 +199,22 @@ fn digest_with_ring(ring: Option<&KeyRing>, token: &str) -> String {
     }
 }
 
+fn legacy_email_hash_allowed_for(runtime: Option<&AuthSecretsRuntime>, now_secs: i64) -> bool {
+    match runtime.and_then(|runtime| runtime.legacy_email_hash_deadline_ts) {
+        Some(deadline) => now_secs <= deadline,
+        None => true,
+    }
+}
+
+fn legacy_email_hash_allowed() -> bool {
+    legacy_email_hash_allowed_for(runtime(), chrono::Utc::now().timestamp())
+}
+
 fn candidates_with_ring(ring: Option<&KeyRing>, token: &str) -> Vec<String> {
+    candidates_with_ring_policy(ring, token, legacy_email_hash_allowed())
+}
+
+fn candidates_with_ring_policy(ring: Option<&KeyRing>, token: &str, legacy_allowed: bool) -> Vec<String> {
     match ring {
         Some(ring) if !ring.keys.is_empty() => {
             let mut candidates: Vec<String> = ring
@@ -189,8 +228,11 @@ fn candidates_with_ring(ring: Option<&KeyRing>, token: &str) -> Vec<String> {
                     )
                 })
                 .collect();
-            // 兼容配置启用前签发的短时邮件 token（无前缀 legacy 哈希）。
-            candidates.push(hash_token(token));
+            // 兼容配置启用前签发的短时邮件 token（无前缀 legacy 哈希）；
+            // 超过迁移截止时间后不再生成/查询 legacy 形态。
+            if legacy_allowed {
+                candidates.push(hash_token(token));
+            }
             candidates
         }
         _ => vec![hash_token(token)],
@@ -219,13 +261,21 @@ fn parse_email_token_hash(stored: &str) -> Option<(String, &str)> {
 }
 
 fn verify_with_ring(ring: Option<&KeyRing>, token: &str, stored: &str) -> bool {
+    verify_with_ring_policy(ring, token, stored, legacy_email_hash_allowed())
+}
+
+fn verify_with_ring_policy(ring: Option<&KeyRing>, token: &str, stored: &str, legacy_allowed: bool) -> bool {
     if let Some((kid, digest)) = parse_email_token_hash(stored) {
         let Some(key) = ring.and_then(|ring| ring.key(&kid)) else {
             return false;
         };
         return secure_compare(&email_token_digest(&key.secret, token), digest);
     }
-    // 无前缀哈希沿用既有 `hash_token` 语义（未配置或滚动切换期间）。
+    // 无前缀哈希沿用既有 `hash_token` 语义（未配置或滚动切换期间）；
+    // 已配置密钥环且超过迁移截止时间后拒绝 legacy 无前缀哈希。
+    if ring.is_some() && !legacy_allowed {
+        return false;
+    }
     secure_compare(&hash_token(token), stored)
 }
 
@@ -412,6 +462,18 @@ pub fn decode_token_signing_jwt(
 mod tests {
     use super::*;
     use crate::crypto::{hash_password_with_params, verify_password};
+
+    #[test]
+    fn legacy_email_hash_deadline_rejects_after_cutoff() {
+        let runtime = AuthSecretsRuntime { legacy_email_hash_deadline_ts: Some(1_000), ..Default::default() };
+        assert!(legacy_email_hash_allowed_for(Some(&runtime), 1_000));
+        assert!(!legacy_email_hash_allowed_for(Some(&runtime), 1_001));
+        let keyring = ring("v1", &[("v1", "secret-1")]);
+        let legacy = hash_token("email-token");
+        assert!(verify_with_ring_policy(Some(&keyring), "email-token", &legacy, true));
+        assert!(!verify_with_ring_policy(Some(&keyring), "email-token", &legacy, false));
+        assert!(!candidates_with_ring_policy(Some(&keyring), "email-token", false).contains(&legacy));
+    }
 
     #[test]
     fn legacy_hs256_policy_defaults_to_allowed_only_without_token_signing() {
