@@ -872,24 +872,6 @@ run_optional_profile() {
     fi
 
     echo ""
-    echo "SSO Login"
-    http_json GET "$SERVER_URL/_matrix/client/v3/login/sso/redirect" ""
-    if [[ "$HTTP_STATUS" == 2* ]] || [[ "$HTTP_STATUS" == 3* ]]; then
-        pass "SSO Login"
-    else
-        skip "SSO Login" "not supported"
-    fi
-
-    echo ""
-    echo "SSO User Info"
-    http_json GET "$SERVER_URL/_matrix/client/v3/login/sso/userinfo" "$TOKEN"
-    if [[ "$HTTP_STATUS" == 2* ]]; then
-        pass "SSO User Info"
-    else
-        skip "SSO User Info" "not supported"
-    fi
-
-    echo ""
     echo "Reset Password"
     skip "Reset Password" "destructive test"
 
@@ -1914,20 +1896,6 @@ else
     skip "Admin Room Listings" "admin authentication unavailable"
     skip "Admin Room State" "admin authentication unavailable"
 fi
-
-# 31. OIDC/Authentication
-echo ""
-echo "=========================================="
-echo "93. OIDC/Authentication"
-echo "=========================================="
-echo "93. Well-Known OIDC"
-http_json GET "$SERVER_URL/.well-known/openid-configuration" ""
-check_success_json "$HTTP_BODY" "$HTTP_STATUS" "issuer" && pass "Well-Known OIDC" || skip "Well-Known OIDC (not implemented)"
-
-echo ""
-echo "94. OIDC Discovery"
-http_json GET "$SERVER_URL/.well-known/openid-configuration" ""
-check_success_json "$HTTP_BODY" "$HTTP_STATUS" "issuer" && pass "OIDC Discovery" || skip "OIDC Discovery (not implemented)"
 
 # 31. Invite Blocklist/Allowlist APIs
 echo ""
@@ -3456,30 +3424,6 @@ if [[ "$HTTP_STATUS" == 2* ]]; then
     pass "Get Client Config"
 else
     skip "Client Config (not found)"
-fi
-
-# 104. SSOS
-if [ "$API_INTEGRATION_PROFILE" = "full" ]; then
-    echo ""
-    echo "=========================================="
-    echo "281. SSOS"
-    echo "=========================================="
-    echo "281. SSO Login"
-    http_json GET "$SERVER_URL/_matrix/client/v3/login/sso/redirect" ""
-    if [[ "$HTTP_STATUS" == 2* || "$HTTP_STATUS" == 3* ]]; then
-        pass "SSO Login"
-    else
-        skip "SSO Login" "not supported"
-    fi
-
-    echo ""
-    echo "282. SSO User Info"
-    http_json GET "$SERVER_URL/_matrix/client/v3/login/sso/userinfo" "$TOKEN"
-    if [[ "$HTTP_STATUS" == 2* ]]; then
-        pass "SSO User Info"
-    else
-        skip "SSO User Info" "not supported"
-    fi
 fi
 
 # 105. Room Alias Admin

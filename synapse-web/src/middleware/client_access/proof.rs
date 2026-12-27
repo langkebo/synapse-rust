@@ -3,8 +3,8 @@
 use axum::http::HeaderMap;
 use synapse_common::error::{ApiError, ApiErrorKind, MatrixErrorCode};
 use synapse_services::client_access::{
-    ClientAccessError, ClientProofError, ClientProofHeaders, HEADER_INSTALL_ID, HEADER_KEY_ID, HEADER_NONCE,
-    HEADER_PROOF, HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP, HEADER_TOKEN_HASH,
+    ClientAccessError, ClientProofError, ClientProofHeaders, HEADER_ATTESTATION, HEADER_INSTALL_ID, HEADER_KEY_ID,
+    HEADER_NONCE, HEADER_PROOF, HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP, HEADER_TOKEN_HASH,
 };
 
 fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -30,7 +30,18 @@ pub(super) fn parse_proof_headers(headers: &HeaderMap) -> ClientProofHeaders {
         token_hash: header_value(headers, HEADER_TOKEN_HASH),
         public_key: header_value(headers, HEADER_PUBLIC_KEY),
         proof: header_value(headers, HEADER_PROOF),
+        attestation: header_value(headers, HEADER_ATTESTATION),
     }
+}
+
+/// 应用服务（Application Service）内部通道路径：使用 `as_token`/HS token 鉴权，
+/// 不经过桌面端/移动端客户端 Proof 校验。
+fn is_appservice_path(path: &str) -> bool {
+    path.starts_with("/_matrix/client/v3/appservice/")
+        || path.starts_with("/_matrix/client/v1/appservice/")
+        || path.starts_with("/_matrix/client/unstable/io.element.msc4512/appservice/")
+        || path.starts_with("/_matrix/app/v1/")
+        || (path.starts_with("/_matrix/client/v1/user/") && path.ends_with("/appservice"))
 }
 
 /// 内部通道 / 协议探测路径豁免客户端 Proof 校验。
@@ -42,6 +53,7 @@ pub(super) fn is_exempt(path: &str) -> bool {
         || path.starts_with("/_matrix/federation/")
         || path.starts_with("/_matrix/key/")
         || path.starts_with("/_synapse/worker/")
+        || is_appservice_path(path)
 }
 
 /// 浏览器回退页：`app_only` 模式下必须拒绝，避免回落到浏览器登录面。

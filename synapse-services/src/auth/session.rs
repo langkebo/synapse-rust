@@ -111,7 +111,7 @@ impl AuthService {
     }
 
     /// See [`refresh_token`].
-    pub async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String)> {
+    pub async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String, String)> {
         let token_hash = synapse_common::crypto::hash_token(refresh_token);
 
         let token_data = self
@@ -309,7 +309,7 @@ impl AuthService {
                 // next rotation cycle.
                 let new_refresh_token = self.generate_refresh_token(&u.user_id, &device_id, &new_access_token).await?;
 
-                Ok((new_access_token, new_refresh_token, device_id))
+                Ok((new_access_token, new_refresh_token, device_id, u.user_id))
             }
             _ => Err(ApiError::authentication("User not found".to_string())),
         }

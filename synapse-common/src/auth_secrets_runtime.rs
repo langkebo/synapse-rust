@@ -24,6 +24,11 @@ mod token_signing;
 
 pub use token_signing::TokenSigningJwtError;
 
+/// 供启动配置校验调用的 `token_signing` 私钥解析与算法匹配校验。
+pub(crate) fn validate_token_signing_private_key(kid: &str, algorithm: Option<&str>, pem: &str) -> Result<(), String> {
+    token_signing::validate_private_key(kid, algorithm, pem)
+}
+
 /// 带 pepper 的密码哈希前缀。
 const PASSWORD_PEPPER_HASH_PREFIX: &str = "$tjg-pepper-v1$";
 /// 邮箱验证 token 哈希版本前缀。

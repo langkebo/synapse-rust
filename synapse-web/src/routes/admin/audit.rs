@@ -159,6 +159,7 @@ pub(crate) async fn record_audit_event(
     request_id: String,
     details: Value,
 ) -> Result<(), ApiError> {
+    let details_for_audit = details.clone();
     let result = ctx
         .admin_audit_service
         .create_event(CreateAuditEventRequest {
@@ -167,10 +168,26 @@ pub(crate) async fn record_audit_event(
             resource_type: resource_type.to_string(),
             resource_id: resource_id.to_string(),
             result: "success".to_string(),
-            request_id,
+            request_id: request_id.clone(),
             details: Some(details),
         })
         .await;
+
+    let install_id = details_for_audit.get("install_id").and_then(Value::as_str).unwrap_or("unknown");
+    crate::routes::client_access::log_security_audit(
+        action,
+        &request_id,
+        actor_id,
+        install_id,
+        &crate::routes::client_access::signing_kid_for_audit(),
+        &json!({
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "details": details_for_audit,
+            "audit_write_ok": result.is_ok(),
+        })
+        .to_string(),
+    );
 
     if let Err(error) = result {
         ::tracing::warn!(
@@ -184,3 +201,20 @@ pub(crate) async fn record_audit_event(
 }
 
 use crate::routes::extractors::EventId;
+
+/// 记录管理员用户管理写操作（建号/批量建号等）：DB 审计事件 + 结构化安全审计日志。
+pub(crate) async fn audit_user_write(
+    ctx: &AdminContext,
+    actor_id: &str,
+    action: &str,
+    target_user_id: &str,
+    headers: &HeaderMap,
+    mut details: Value,
+) -> Result<(), ApiError> {
+    if let Some(object) = details.as_object_mut() {
+        object
+            .entry("install_id")
+            .or_insert_with(|| Value::String(crate::routes::client_access::audit_install_id(None, headers)));
+    }
+    record_audit_event(ctx, actor_id, action, "user", target_user_id, resolve_request_id(headers), details).await
+}

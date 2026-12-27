@@ -29,6 +29,8 @@ pub const HEADER_TOKEN_HASH: &str = "x-tjg-token-hash";
 pub const HEADER_PUBLIC_KEY: &str = "x-tjg-public-key";
 /// Proof 头名称。
 pub const HEADER_PROOF: &str = "x-tjg-proof";
+/// 应用证明凭证头名称（Play Integrity / App Attest 等）。
+pub const HEADER_ATTESTATION: &str = "x-tjg-attestation";
 /// 匿名请求使用的 Token 哈希占位符。
 pub const ANONYMOUS_TOKEN_HASH: &str = "anonymous";
 
@@ -51,6 +53,8 @@ pub struct ClientProofHeaders {
     pub public_key: Option<String>,
     /// `X-Tjg-Proof`。
     pub proof: Option<String>,
+    /// `X-Tjg-Attestation`（`require_attestation=true` 时必需）。
+    pub attestation: Option<String>,
 }
 
 /// Proof 校验失败原因，对应 §5.7 错误码。
@@ -237,7 +241,10 @@ fn validate_nonce(nonce: &str) -> Result<(), ClientProofError> {
 /// `expected_token_hash` 由调用方按路由语义给出（匿名 / access token 哈希 /
 /// refresh token 哈希）；`public_key_jwk` 为已绑定设备的公钥，匿名首次登录时传
 /// 请求头中的公钥。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "校验所需字段全部来自协议头与路由上下文，逐项传入避免构造额外校验上下文结构体"
+)]
 pub fn verify_proof_headers(
     headers: &ClientProofHeaders,
     public_key_jwk: &str,
@@ -432,6 +439,7 @@ mod tests {
             token_hash: None,
             public_key: None,
             proof: Some(proof),
+            attestation: None,
         };
         let verified = verify_proof_headers(
             &headers,
@@ -472,6 +480,7 @@ mod tests {
             token_hash: None,
             public_key: None,
             proof: Some(proof),
+            attestation: None,
         };
         assert!(verify_proof_headers(
             &headers,
@@ -504,5 +513,59 @@ mod tests {
             1_790_000_000_000
         )
         .is_err());
+    }
+
+    #[test]
+    fn shared_fixture_vectors_match_protocol_contract() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../docs/contracts/fixtures/tjg-client-proof-v1-vectors.json"))
+                .expect("fixture json");
+        let jwk = fixture["test_key"]["canonical_public_jwk"].as_str().expect("canonical jwk");
+        let expected_key_id = fixture["test_key"]["key_id"].as_str().expect("key id");
+        assert_eq!(fixture["test_key"]["key_id"].as_str(), Some(key_id_for_jwk(jwk).expect("key id").as_str()));
+        let vectors = fixture["vectors"].as_array().expect("vectors");
+        assert!(vectors.len() >= 9);
+        for vector in vectors {
+            let name = vector["name"].as_str().expect("name");
+            let raw_headers = &vector["headers"];
+            let header = |key: &str| raw_headers.get(key).and_then(Value::as_str).map(str::to_string);
+            let headers = ClientProofHeaders {
+                version: header("X-Tjg-Proof-Version"),
+                install_id: header("X-Tjg-Install-Id"),
+                key_id: header("X-Tjg-Key-Id"),
+                timestamp: header("X-Tjg-Timestamp"),
+                nonce: header("X-Tjg-Nonce"),
+                token_hash: header("X-Tjg-Token-Hash"),
+                public_key: header("X-Tjg-Public-Key"),
+                proof: header("X-Tjg-Proof"),
+                attestation: None,
+            };
+            let verify = &vector["verify"];
+            let expected_token_hash = verify["expected_token_hash"].as_str().expect("expected token hash");
+            let result = verify_proof_headers(
+                &headers,
+                verify["public_key_jwk"].as_str().expect("jwk"),
+                expected_token_hash,
+                verify["method"].as_str().expect("method"),
+                verify["path"].as_str().expect("path"),
+                verify["max_clock_skew_seconds"].as_i64().expect("skew"),
+                verify["now_ms"].as_i64().expect("now"),
+            );
+            let expected = &vector["expected"];
+            if expected["valid"].as_bool() == Some(true) {
+                let verified = result.unwrap_or_else(|error| panic!("{name}: expected valid, got {}", error.code()));
+                assert_eq!(verified.key_id, expected_key_id, "{name}");
+                assert_eq!(verified.token_hash, expected_token_hash, "{name}");
+            } else {
+                let error = result.expect_err(&format!("{name}: expected rejection, got ok"));
+                assert_eq!(error.code(), expected["matrix_code"].as_str().expect("matrix code"), "{name}");
+            }
+            let payload_part = headers.proof.as_deref().expect("proof").split('.').nth(1).expect("payload");
+            let payload: Value =
+                serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload_part).expect("b64")).expect("payload json");
+            assert_eq!(payload["install_id"].as_str(), headers.install_id.as_deref(), "{name}");
+            assert_eq!(payload["nonce"].as_str(), headers.nonce.as_deref(), "{name}");
+            assert_eq!(payload["ts"].as_i64().map(|ts| ts.to_string()), headers.timestamp, "{name}");
+        }
     }
 }

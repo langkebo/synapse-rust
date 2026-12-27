@@ -271,12 +271,14 @@ delayedevents
 dep
 deprecations
 deps
+der
 desc
 deserialization
 deserializer
 deslop
 dest
 dev
+devicecheck
 devicecontext
 devicekeystorage
 devicerepository
@@ -580,6 +582,7 @@ livekit
 ljf
 llm
 llvm
+loadcredential
 loc
 localcache
 localhost
@@ -927,6 +930,7 @@ sdk
 searchindexstorage
 searchindexstoreapi
 searchservice
+secp
 securenoncegenerator
 sed
 sem
@@ -1210,6 +1214,7 @@ worktree
 worktrees
 wq
 ws
+xfcc
 xff
 xml
 xmldsig

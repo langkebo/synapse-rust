@@ -1,0 +1,170 @@
+# TJG-Client-Proof v1 协议契约
+
+- 状态：生效（`client_access.proof_version = 1`）
+- 适用范围：`synapse-rust` 服务端中间件与 `Tjg` 客户端（含 Tauri Rust 侧 `device_identity`）
+- 设计背景：`docs/CLIENT_ACCESS_SECURITY_OPTIMIZATION_2026-12-27.md` §3.3
+- 固定测试向量：`docs/contracts/fixtures/tjg-client-proof-v1-vectors.json`
+
+本文是前后端唯一权威的字节级契约。实现与本契约不一致时，以固定 fixture 在两侧测试中的校验结果为准。
+
+## 1. 协议版本与请求头
+
+当前唯一支持的版本为 `1`（`X-Tjg-Proof-Version: 1`）。`client_access.proof_version` 配置必须为 `1`，其它值在启动期拒绝。
+
+| 请求头 | 必需场景 | 语义 |
+|---|---|---|
+| `X-Tjg-Proof-Version` | 所有受保护请求 | 固定字符串 `1` |
+| `X-Tjg-Install-Id` | 所有受保护请求 | 每次安装生成的安装 ID，1..=128 字节 |
+| `X-Tjg-Key-Id` | 所有受保护请求 | 设备 P-256 公钥指纹（见 §4），1..=128 字节 |
+| `X-Tjg-Timestamp` | 所有受保护请求 | Unix 毫秒时间戳（十进制整数） |
+| `X-Tjg-Nonce` | 所有受保护请求 | base64url 随机值，长度 16..=64，字符集 `[A-Za-z0-9_-]` |
+| `X-Tjg-Token-Hash` | 所有受保护请求（服务端强制比对；refresh 必填） | `anonymous` 或 64 位小写十六进制 SHA-256 |
+| `X-Tjg-Public-Key` | 匿名首次绑定（登录/注册） | `base64url(规范化 JWK JSON)`，无填充 |
+| `X-Tjg-Proof` | 所有受保护请求 | `v1.<payload>.<signature>`（见 §3） |
+| `X-Tjg-Attestation` | `client_access.require_attestation=true` | 应用证明凭证，由配置的验证服务校验 |
+
+所有请求头值两侧均做首尾空白 trim；空值视为缺失。每次发送（包括重试）都必须重新生成 `X-Tjg-Timestamp` 与 `X-Tjg-Nonce`，不得复用旧 Proof。
+
+## 2. 载荷与签名原文
+
+### 2.1 Proof 载荷（payload JSON）
+
+`X-Tjg-Proof` 的第二段为载荷 JSON 的 base64url（无填充）编码，字段固定为：
+
+```json
+{
+  "install_id": "install-7f3a9c2e5b1d4a60",
+  "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+  "ts": 1790000000000,
+  "nonce": "anon-login-nonce-0001",
+  "method": "POST",
+  "path": "/_matrix/client/v3/login",
+  "token_hash": "anonymous"
+}
+```
+
+- `ts` 为毫秒整数，必须与 `X-Tjg-Timestamp` 一致；
+- `method` 必须为请求方法的大写形式（服务端按大小写不敏感比较，但签名原文使用大写）；
+- `path` 必须与请求的 `path_and_query` 完全一致（含 query，不含 scheme/host）；
+- 载荷字段必须与对应请求头逐项一致，任何不一致均拒绝；
+- 服务端只接受上述字段，载荷中出现未知字段不构成扩展点（v1 不扩展）。
+
+### 2.2 签名原文（signing input）
+
+签名原文为 UTF-8 字符串，固定 8 行、以单个 `\n` 连接，**末尾没有换行符**：
+
+```text
+v1
+<install_id>
+<key_id>
+<ts>
+<nonce>
+<METHOD>
+<PATH_WITH_QUERY>
+<TOKEN_HASH>
+```
+
+等价模板：`v1\n{install_id}\n{key_id}\n{ts}\n{nonce}\n{METHOD}\n{path}\n{token_hash}`。
+
+### 2.3 `token_hash` 语义
+
+| 路由语义 | 值 |
+|---|---|
+| 匿名（登录 / 注册 / 密码重置等匿名入口） | 字面量 `anonymous` |
+| 普通已认证请求 | `lowercase_hex(sha256(access_token 原始字符串 UTF-8))` |
+| 刷新（`POST .../refresh`） | `lowercase_hex(sha256(refresh_token 原始字符串 UTF-8))` |
+
+`token_hash` 只对 Token 原文做 SHA-256，不包含 `Bearer` 前缀，不做二次编码。刷新请求的 `X-Tjg-Token-Hash` 与载荷 `token_hash` 必须一致，且 Handler 校验请求体中的 refresh token 哈希与其一致。
+
+### 2.4 匿名路由分类
+
+以下路径（精确匹配，r0 与 v3 双前缀）按匿名语义校验 `token_hash = anonymous`：
+
+- `/_matrix/client/{v3,r0}/login`
+- `/_matrix/client/{v3,r0}/register`
+- `/_matrix/client/{v3,r0}/register/available`
+- `/_matrix/client/{v3,r0}/register/email/{requestToken,submitToken}`
+- `/_matrix/client/{v3,r0}/account/password`
+- `/_matrix/client/{v3,r0}/account/password/email/{requestToken,submitToken}`
+- `/_synapse/admin/v1/register`、`/_synapse/admin/v1/register/nonce`
+
+`POST` 且路径以 `/refresh` 结尾按刷新语义校验；其余路径按已认证语义校验。
+
+### 2.5 豁免路径（不校验 Proof）
+
+- `/health`、`/_matrix/client/versions`、`/_matrix/client/v3/versions`
+- `/.well-known/*`
+- `/_matrix/federation/*`、`/_matrix/key/*`
+- `/_synapse/worker/*`
+- 应用服务内部通道：`/_matrix/client/v3/appservice/*`、`/_matrix/client/v1/appservice/*`、
+  `/_matrix/client/unstable/io.element.msc4512/appservice/*`、`/_matrix/app/v1/*`、
+  `/_matrix/client/v1/user/*/appservice`
+
+`app_only` 模式下，浏览器回退页（`/_matrix/static/client/login*` 与 `/_matrix/client/*/fallback/web`）直接拒绝。
+
+## 3. 线格式与签名编码
+
+```text
+X-Tjg-Proof = "v1." + base64url_nopad(payload_json_utf8) + "." + base64url_nopad(signature_r||s)
+```
+
+- base64url 一律使用无填充（RFC 4648 §5）字母表；服务端解码时容忍尾部的 `=` 填充，但编码端必须无填充；
+- 签名算法固定 `ES256`（P-256 / secp256r1 ECDSA + SHA-256）；
+- 签名为固定 64 字节 `r || s`（各 32 字节大端），不是 DER 编码；客户端从 DER 转换时必须严格校验 DER 结构。
+
+## 4. 公钥 JWK 与 `key_id`
+
+- 公钥为 P-256 JWK，字段固定为 `{"crv":"P-256","kty":"EC","x":"<base64url(32字节)>","y":"<base64url(32字节)>"}`，禁止携带 `d`（私钥材料不得上行）。
+- 规范化 JSON：对象键按字典序排列、无多余空白，即 `{"crv":"P-256","kty":"EC","x":"...","y":"..."}`。
+- `key_id = base64url_nopad(sha256(规范化 JWK UTF-8 的前 16 字节))`（22 个字符）。
+- `X-Tjg-Public-Key` 的值为 `base64url_nopad(规范化 JWK UTF-8)`；也可以直接传原始 JWK JSON（服务端对解码失败的输入不做宽容）。客户端统一按 base64url 传递。
+- 服务端由公钥重算 `key_id`，必须与 `X-Tjg-Key-Id` 一致；注册绑定后以 `key_id` 为主键索引设备安装。
+
+## 5. 校验流程与时序约束
+
+1. 检查 `X-Tjg-Proof-Version == "1"` 与各必需头；
+2. 校验时间戳：`|now_ms - ts| <= proof_max_clock_skew_seconds * 1000`（默认 60 秒，允许范围 10..=600）；
+3. 校验 nonce 字符/长度，并在验签通过后通过 Redis 单命令 `SET NX PX` 占用 `client:proof:nonce:{key_id}:{nonce}`，TTL 为 `proof_nonce_ttl_seconds`（默认 120 秒，必须 ≥ 时钟偏差）；
+4. 按路由语义取得设备公钥（匿名首次绑定取 `X-Tjg-Public-Key`；匿名后续与已认证/刷新请求取 `client_installations` 记录，缓存未命中回源数据库），设备不存在或已吊销即拒绝；
+5. 重算 `key_id`、核对载荷与请求头、核对 `token_hash`，最后执行 ES256 验签；
+6. 非匿名请求同时校验 access/refresh token 的 `token_client_bindings` 绑定与 `install_id`/`key_id` 一致性。
+
+时间窗校验失败、字段不一致、未知设备或验签失败均映射为 `M_CLIENT_PROOF_REQUIRED`（HTTP 401）；Token 绑定不一致映射为 `M_CLIENT_BINDING_MISMATCH`（HTTP 403）。
+
+## 6. 错误码
+
+| `errcode` | HTTP | 触发条件 |
+|---|---|---|
+| `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少/无效 Proof、版本不支持、时间戳超窗、nonce 格式非法、公钥/`key_id` 不符、载荷与头/请求不匹配、验签失败、首次绑定冲突 |
+| `M_CLIENT_PROOF_REPLAY` | 403 | nonce 在 TTL 内已被使用 |
+| `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表、`app_only` 访问浏览器回退页、`require_mtls=true` 但未提供可信 mTLS 客户端证书 |
+| `M_CLIENT_REVOKED` | 403 | 设备安装已吊销 |
+| `M_CLIENT_ATTESTATION_REQUIRED` | 403 | `require_attestation=true` 时缺少凭证、验证服务返回非 2xx 或 `{"valid":true}` 之外的响应 |
+| `M_CLIENT_BINDING_MISMATCH` | 403 | Token 未绑定、绑定类型不符（access/refresh）、`install_id`/`key_id` 与绑定不一致、`token_hash` 不匹配 |
+
+## 7. 应用证明与 mTLS（可选增强）
+
+- `require_attestation=true`：客户端必须在 `X-Tjg-Attestation` 提供凭证；服务端 POST `attestation_verification_url`，请求体 `{"attestation": "...", "install_id": "...", "key_id": "..."}`，2xx 且响应 JSON `{"valid": true}` 视为通过，超时 `attestation_timeout_seconds`（默认 5 秒）。验证服务不可用时请求被拒绝（fail-closed）。
+- `require_mtls=true`：服务端本身不终结 TLS，由可信网关（`mtls_trusted_proxies` 中的 IP/CIDR）终止 mTLS 并透传已验证客户端证书头（`mtls_client_cert_header`，默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM 与 XFCC `Cert="..."`）。配置 `mtls_allowed_cert_sha256` 时还会校验证书 DER 的 SHA-256 指纹白名单。非可信 peer 注入的头一律忽略。
+
+## 8. 固定测试向量
+
+`docs/contracts/fixtures/tjg-client-proof-v1-vectors.json` 是版本化共享 fixture，包含：
+
+- `test_key`：仅用于测试向量的 P-256 密钥对、规范化 JWK 与 `key_id`；
+- 9 条 `vectors`：4 条有效向量（匿名首次绑定、匿名省略公钥、带 query 的已认证请求、刷新请求）与 5 条无效向量（时钟偏差越界、`token_hash` 不匹配、路径不匹配、`key_id` 不匹配、签名篡改）；
+- 每条向量包含完整请求头、载荷、签名原文、`X-Tjg-Proof`、服务端校验上下文（`verify`）与期望结果（`expected`）。
+
+消费方：
+
+- 服务端：`synapse-services/src/client_access/proof.rs` 的 `shared_fixture_vectors_match_protocol_contract` 测试逐条调用 `verify_proof_headers`；
+- 客户端 Rust：`Tjg/src-tauri/src/utils/device_identity.rs` 的 `shared_protocol_fixture_vectors_verify_with_device_identity` 测试重算 `key_id`、签名原文并执行 P-256 验签；
+- 客户端 JS：`Tjg/src/services/matrix/network/__tests__/clientAuthProof.test.ts` 用 fixture 校验请求头映射。
+
+`Tjg/src/services/matrix/network/__tests__/fixtures/tjg-client-proof-v1-vectors.json` 必须与本文档 fixture 逐字节一致（新增/修改向量时两侧同步提交）。
+
+## 9. 升级与兼容性要求
+
+- 协议变更必须升版本（`X-Tjg-Proof-Version`），不得在 v1 内改变签名原文、字段含义或编码规则；
+- 服务端在 `client_access.mode=audit` 阶段只记录不拦截，便于客户端灰度；切到 `app_only` 前客户端必须以 `VITE_CLIENT_PROOF_MODE=enforce` 发布并确保设备身份密钥可用；
+- 客户端遇到 `M_CLIENT_PROOF_REQUIRED`/`M_CLIENT_PROOF_REPLAY` 应使用新 nonce/timestamp 重签重试一次；遇到 `M_CLIENT_REVOKED` 应清理会话并重新走设备绑定；遇到 `M_CLIENT_ATTESTATION_REQUIRED`/`M_CLIENT_FORBIDDEN` 应提示客户端升级或环境不受支持，不得绕过。

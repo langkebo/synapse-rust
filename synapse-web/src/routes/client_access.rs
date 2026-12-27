@@ -42,6 +42,45 @@ fn platform_and_version(headers: &HeaderMap) -> (String, String) {
     (header_or_unknown(headers, "x-tjg-platform"), header_or_unknown(headers, "x-tjg-app-version"))
 }
 
+/// 请求关联 ID（优先 `Idempotency-Key` / `X-Request-Id`，缺失时生成）。
+pub(crate) fn audit_request_id(headers: &HeaderMap) -> String {
+    crate::utils::auth::resolve_request_id(headers)
+}
+
+/// 结构化审计用 `install_id`：Proof 上下文优先，其次请求头，缺失记为 `unknown`。
+pub(crate) fn audit_install_id(proof: Option<&ClientProofContext>, headers: &HeaderMap) -> String {
+    proof.map_or_else(|| header_or_unknown(headers, "x-tjg-install-id"), |context| context.install_id.clone())
+}
+
+/// 当前生效的 `token_signing` kid（未配置时为 `none`），用于结构化审计日志。
+pub(crate) fn signing_kid_for_audit() -> String {
+    synapse_common::auth_secrets_runtime::token_signing_active_kid().unwrap_or_else(|| "none".to_string())
+}
+
+/// 统一输出包含 `request_id` / `user_id` / `install_id` / `kid` 的结构化安全审计日志。
+///
+/// 仅记录标识与事件元数据，不记录密钥明文与明文 Token。
+pub(crate) fn log_security_audit(
+    event: &str,
+    request_id: &str,
+    user_id: &str,
+    install_id: &str,
+    kid: &str,
+    details: &str,
+) {
+    let kid = if kid.is_empty() { "none" } else { kid };
+    tracing::info!(
+        target: "security_audit",
+        event = %event,
+        request_id = %request_id,
+        user_id = %user_id,
+        install_id = %install_id,
+        kid = %kid,
+        details = %details,
+        "security audit event"
+    );
+}
+
 fn audit_or_error(state: &AppState, context: &str, error: ClientAccessError) -> Result<(), ApiError> {
     if state.services.core.config.client_access.mode == ClientAccessMode::AppOnly {
         return Err(client_access_api_error(error));

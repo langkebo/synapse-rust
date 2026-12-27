@@ -12,6 +12,7 @@
 //! - [`tests`]：中间件自身独立单测。
 
 mod binding;
+mod mtls;
 mod nonce;
 mod origin;
 mod proof;
@@ -69,8 +70,27 @@ pub async fn client_access_middleware(
         return next.run(request).await;
     }
 
-    let mode = state.services.core.config.client_access.mode;
+    let client_access = &state.services.core.config.client_access;
+    let mode = client_access.mode;
     let enforce = mode == ClientAccessMode::AppOnly;
+    if client_access.require_mtls {
+        let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0);
+        if !mtls::mtls_verified(client_access, request.headers(), peer) {
+            record_rejection(mode, "mtls_required");
+            tracing::warn!(
+                mode = %mode_label(mode),
+                reason = "mtls_required",
+                path = %path,
+                "client access rejected"
+            );
+            if enforce {
+                let error = ClientAccessError::Proof(ClientProofError::Forbidden(
+                    "client certificate (mTLS) verification is required".to_string(),
+                ));
+                return error_response(error);
+            }
+        }
+    }
     let headers = parse_proof_headers(request.headers());
     let install_id = headers.install_id.as_deref().unwrap_or("");
     if enforce && is_browser_fallback_path(&path) {

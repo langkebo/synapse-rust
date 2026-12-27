@@ -20,15 +20,15 @@ use super::with_local_connect_info;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-struct TestInstall {
-    install_id: String,
-    key_id: String,
-    public_key_b64: String,
-    signing_key: SigningKey,
+pub(super) struct TestInstall {
+    pub(super) install_id: String,
+    pub(super) key_id: String,
+    pub(super) public_key_b64: String,
+    pub(super) signing_key: SigningKey,
 }
 
 impl TestInstall {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let digest = Sha256::digest(label.as_bytes());
         let mut bytes = [0u8; 32];
         bytes.copy_from_slice(&digest);
@@ -49,7 +49,7 @@ impl TestInstall {
         }
     }
 
-    fn proof_headers(
+    pub(super) fn proof_headers(
         &self,
         method: &str,
         uri: &str,
@@ -90,16 +90,16 @@ impl TestInstall {
     }
 }
 
-fn sha256_hex(value: &str) -> String {
+pub(super) fn sha256_hex(value: &str) -> String {
     let digest = Sha256::digest(value.as_bytes());
     hex::encode(&digest[..])
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
-fn unique_nonce() -> String {
+pub(super) fn unique_nonce() -> String {
     let mut bytes = [0u8; 16];
     for (index, slot) in bytes.iter_mut().enumerate() {
         *slot = (index as u8).wrapping_mul(13).wrapping_add(rand::random::<u8>());
@@ -108,7 +108,7 @@ fn unique_nonce() -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn signed_request(
+pub(super) async fn signed_request(
     app: &Router,
     install: &TestInstall,
     method: &str,
@@ -145,7 +145,7 @@ async fn signed_request(
     (status, json)
 }
 
-async fn setup_app_only() -> (Router, synapse_web::routes::state::AppState) {
+pub(super) async fn setup_app_only() -> (Router, synapse_web::routes::state::AppState) {
     super::setup_fresh_test_app_with_raw_config(|config| {
         config.client_access.mode = ClientAccessMode::AppOnly;
     })
@@ -568,7 +568,7 @@ async fn app_only_rejects_stale_wrong_binding_unknown_install_and_non_admin() {
         &app,
         &install,
         "GET",
-        &format!("/_synapse/admin/v1/client_installations?user_id=@none:example.org"),
+        "/_synapse/admin/v1/client_installations?user_id=@none:example.org",
         &access_hash,
         None,
         Some(&access_token),

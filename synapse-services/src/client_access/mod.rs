@@ -3,6 +3,7 @@
 //! 仅在 `client_access.mode` 为 `audit`/`app_only` 时由路由层调用；默认
 //! `matrix_open` 不挂载中间件，本模块不会产生任何每请求开销。
 
+mod attestation;
 /// Proof 协议解析与 P-256 验签。
 pub mod proof;
 
@@ -19,8 +20,8 @@ use synapse_storage::{ClientInstallation, ClientInstallationUpsert, TokenClientB
 
 pub use proof::{
     key_id_for_jwk, parse_public_key_jwk, sha256_hex, verify_proof_headers, ClientProofError, ClientProofHeaders,
-    VerifiedProof, ANONYMOUS_TOKEN_HASH, HEADER_INSTALL_ID, HEADER_KEY_ID, HEADER_NONCE, HEADER_PROOF,
-    HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP, HEADER_TOKEN_HASH,
+    VerifiedProof, ANONYMOUS_TOKEN_HASH, HEADER_ATTESTATION, HEADER_INSTALL_ID, HEADER_KEY_ID, HEADER_NONCE,
+    HEADER_PROOF, HEADER_PROOF_VERSION, HEADER_PUBLIC_KEY, HEADER_TIMESTAMP, HEADER_TOKEN_HASH,
 };
 
 const CACHE_TTL_SECS: u64 = 60;
@@ -116,12 +117,13 @@ pub struct ClientAccessService {
     storage: ClientAccessStorage,
     cache: Arc<CacheManager>,
     config: ClientAccessConfig,
+    http: reqwest::Client,
 }
 
 impl ClientAccessService {
     /// 构造服务。
     pub fn new(storage: ClientAccessStorage, cache: Arc<CacheManager>, config: ClientAccessConfig) -> Self {
-        Self { storage, cache, config }
+        Self { storage, cache, config, http: reqwest::Client::new() }
     }
 
     /// 当前配置引用。
@@ -140,7 +142,7 @@ impl ClientAccessService {
         now_ms: i64,
     ) -> Result<ClientProofContext, ClientAccessError> {
         if self.config.require_attestation {
-            return Err(ClientProofError::AttestationRequired.into());
+            attestation::verify_attestation(&self.http, &self.config, headers).await?;
         }
         let (expected_token_hash, public_key_jwk, installation_for_seen) = match route_kind {
             ProofRouteKind::Anonymous => {
@@ -195,7 +197,9 @@ impl ClientAccessService {
                     ClientProofError::ProofRequired("missing bearer access token for proof verification".into())
                 })?;
                 let token_hash = sha256_hex(token);
-                let binding = self.get_binding(&token_hash).await?.ok_or(ClientProofError::BindingMismatch)?;
+                let Some(binding) = self.get_binding(&token_hash).await? else {
+                    return Err(self.missing_binding_error(headers).await?);
+                };
                 if binding.token_kind != "access" {
                     return Err(ClientProofError::BindingMismatch.into());
                 }
@@ -215,7 +219,9 @@ impl ClientAccessService {
                         )
                     })?
                     .to_ascii_lowercase();
-                let binding = self.get_binding(&expected).await?.ok_or(ClientProofError::BindingMismatch)?;
+                let Some(binding) = self.get_binding(&expected).await? else {
+                    return Err(self.missing_binding_error(headers).await?);
+                };
                 if binding.token_kind != "refresh" {
                     return Err(ClientProofError::BindingMismatch.into());
                 }
@@ -314,6 +320,21 @@ impl ClientAccessService {
         Ok(installation)
     }
 
+    /// 绑定缺失时优先识别"设备已吊销"，否则返回绑定不匹配。
+    async fn missing_binding_error(
+        &self,
+        headers: &ClientProofHeaders,
+    ) -> Result<ClientAccessError, ClientAccessError> {
+        if let Some(key_id) = headers.key_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            if let Some(installation) = self.get_installation_by_key_id(key_id).await? {
+                if !installation.is_active() {
+                    return Ok(ClientProofError::Revoked.into());
+                }
+            }
+        }
+        Ok(ClientProofError::BindingMismatch.into())
+    }
+
     /// 从缓存或数据库读取安装记录。
     async fn get_installation_by_key_id(&self, key_id: &str) -> Result<Option<CachedInstallation>, ClientAccessError> {
         let cache_key = format!("{INSTALLATION_CACHE_PREFIX}{key_id}");
@@ -384,7 +405,10 @@ impl ClientAccessService {
     }
 
     /// 登录/注册/刷新成功后写入设备安装与 Token 绑定。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "入参直接对应登录/刷新响应中的签发上下文，扁平参数避免为一次性调用引入临时结构体"
+    )]
     pub async fn bind_issued_tokens(
         &self,
         proof: &ClientProofContext,
@@ -491,12 +515,16 @@ impl ClientAccessService {
         Ok(())
     }
 
-    /// 清理某用户的全部 Token 绑定（logout_all / 账号注销）。
+    /// 清理某用户的全部 Token 绑定（logout_all / 账号注销），并立即失效对应绑定缓存。
     pub async fn clear_user_bindings(&self, user_id: &str) -> Result<u64, ClientAccessError> {
-        self.storage
+        let hashes = self
+            .storage
             .delete_bindings_for_user(user_id)
             .await
-            .map_err(|e| ClientAccessError::Internal(format!("clear user bindings failed: {e}")))
+            .map_err(|e| ClientAccessError::Internal(format!("clear user bindings failed: {e}")))?;
+        let keys: Vec<String> = hashes.iter().map(|hash| format!("{BINDING_CACHE_PREFIX}{hash}")).collect();
+        self.cache.delete_batch(&keys).await;
+        Ok(hashes.len() as u64)
     }
 
     /// 列出设备安装记录。
@@ -520,22 +548,31 @@ impl ClientAccessService {
             .map_err(|e| ClientAccessError::Internal(format!("count client installations failed: {e}")))
     }
 
-    /// 吊销设备安装并清理缓存与绑定；返回是否命中记录。
-    pub async fn revoke_installation(&self, install_id: &str, reason: &str) -> Result<bool, ClientAccessError> {
+    /// 吊销设备安装并清理缓存与绑定；返回被吊销的安装记录（未命中时为 `None`）。
+    ///
+    /// 同时失效 `client:installation:*` 与全部 `client:binding:*` 缓存（含跨实例广播），
+    /// 不依赖 60 秒 TTL 兜底。
+    pub async fn revoke_installation(
+        &self,
+        install_id: &str,
+        reason: &str,
+    ) -> Result<Option<ClientInstallation>, ClientAccessError> {
         let existing = self
             .storage
             .find_installation_by_install_id(install_id)
             .await
             .map_err(|e| ClientAccessError::Internal(format!("load installation failed: {e}")))?;
         let Some(existing) = existing else {
-            return Ok(false);
+            return Ok(None);
         };
-        let revoked = self
+        let (_revoked, binding_hashes) = self
             .storage
             .revoke_installation(install_id, reason)
             .await
             .map_err(|e| ClientAccessError::Internal(format!("revoke installation failed: {e}")))?;
-        self.cache.delete(&format!("{INSTALLATION_CACHE_PREFIX}{}", existing.key_id)).await;
-        Ok(revoked)
+        let mut keys: Vec<String> = binding_hashes.iter().map(|hash| format!("{BINDING_CACHE_PREFIX}{hash}")).collect();
+        keys.push(format!("{INSTALLATION_CACHE_PREFIX}{}", existing.key_id));
+        self.cache.delete_batch(&keys).await;
+        Ok(Some(existing))
     }
 }

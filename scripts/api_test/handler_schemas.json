@@ -6,6 +6,12 @@
         "put"
       ]
     ],
+    "run_archive_cycle": [
+      [
+        "/_synapse/admin/v1/archive/run",
+        "post"
+      ]
+    ],
     "create_audit_event": [
       [
         "/_synapse/admin/v1/audit/events",
@@ -27,6 +33,12 @@
     "cleanup_tokens": [
       [
         "/_synapse/admin/v1/cleanup/tokens",
+        "post"
+      ]
+    ],
+    "verify_user_device_admin": [
+      [
+        "/_synapse/admin/v1/users/{user_id}/devices/{device_id}/verify",
         "post"
       ]
     ],
@@ -404,9 +416,35 @@
         "post"
       ]
     ],
+    "handlers::rtc_livekit::post_livekit_get_token": [
+      [
+        "/_matrix/client/v1/rtc/livekit/get_token",
+        "post"
+      ],
+      [
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token",
+        "post"
+      ]
+    ],
+    "handlers::rtc_livekit::post_livekit_delegate_delayed_leave": [
+      [
+        "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+        "post"
+      ],
+      [
+        "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",
+        "post"
+      ]
+    ],
     "handlers::account_status::client_account_status": [
       [
         "/_matrix/client/unstable/org.matrix.msc3720/account_status",
+        "post"
+      ]
+    ],
+    "handlers::profile_query::post_profile_query": [
+      [
+        "/_matrix/client/unstable/org.matrix.msc4536/profile/query",
         "post"
       ]
     ],
@@ -578,6 +616,12 @@
         "put"
       ]
     ],
+    "track_burn": [
+      [
+        "/_matrix/vendor/v1/rooms/{room_id}/burn/track",
+        "post"
+      ]
+    ],
     "mark_burn_read": [
       [
         "/_matrix/vendor/v1/rooms/{room_id}/burn/{event_id}",
@@ -605,18 +649,6 @@
     "cleanup_expired": [
       [
         "/_synapse/admin/v1/captcha/cleanup",
-        "post"
-      ]
-    ],
-    "register_service": [
-      [
-        "/_synapse/admin/v1/cas/services",
-        "post"
-      ]
-    ],
-    "set_user_attribute": [
-      [
-        "/_synapse/admin/v1/cas/users/{user_id}/attributes",
         "post"
       ]
     ],
@@ -711,6 +743,12 @@
     "create_room_key_request": [
       [
         "/room_keys/request",
+        "post"
+      ]
+    ],
+    "fulfill_room_key_request": [
+      [
+        "/room_keys/request/{request_id}/fulfill",
         "post"
       ]
     ],
@@ -1072,6 +1110,12 @@
         "post"
       ]
     ],
+    "send": [
+      [
+        "/_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}",
+        "put"
+      ]
+    ],
     "presence_list": [
       [
         "/_matrix/client/v3/presence/list",
@@ -1392,30 +1436,6 @@
         "post"
       ]
     ],
-    "saml_login": [
-      [
-        "/_matrix/client/v3/login/sso/redirect/saml",
-        "post"
-      ]
-    ],
-    "saml_callback_post": [
-      [
-        "/_matrix/client/v3/login/saml/callback",
-        "post"
-      ]
-    ],
-    "refresh_idp_metadata": [
-      [
-        "/_synapse/admin/v1/saml/metadata/refresh",
-        "post"
-      ]
-    ],
-    "saml_logout_admin": [
-      [
-        "/_synapse/admin/v1/saml/logout",
-        "post"
-      ]
-    ],
     "sliding_sync": [
       [
         "/_matrix/client/v1/sync",
@@ -1679,18 +1699,17 @@
     "set_app_service_state": "SetStateBody",
     "register_virtual_user": "RegisterVirtualUserBody",
     "push_event": "PushEventBody",
+    "refresh_token": "RefreshTokenBody",
     "request_email_verification": "RequestEmailTokenBody",
     "submit_email_token": "SubmitEmailTokenBody",
-    "refresh_token": "RefreshTokenBody",
     "create_update": "CreateUpdateBody",
     "update_progress": "UpdateProgressBody",
     "fail_update": "FailUpdateBody",
     "enable_burn": "EnableBurnRequest",
+    "track_burn": "TrackBurnRequest",
     "set_global_burn_config": "SetGlobalBurnConfigRequest",
     "send_captcha": "SendCaptchaBody",
     "verify_captcha": "VerifyCaptchaBody",
-    "register_service": "RegisterServiceBody",
-    "set_user_attribute": "SetAttributeBody",
     "manage_delayed_event": "ManageDelayedEventBody",
     "update_device": "UpdateDeviceBody",
     "get_device_list_updates": "GetDeviceListUpdatesBody",
@@ -1705,6 +1724,9 @@
     "create_dm_room": "CreateDmRequest",
     "update_dm_room": "UpdateDmRequest",
     "restore_secure_backup": "RestoreSecureBackupRequest",
+    "upload_device_signing": "DeviceSigningUploadBody",
+    "query_keys": "KeysQueryBody",
+    "claim_keys": "KeysClaimBody",
     "create_report": "CreateReportBody",
     "update_report": "UpdateReportBody",
     "resolve_report": "ResolveReportBody",
@@ -1740,6 +1762,7 @@
     "ban_user": "BanUserBody",
     "unban_user": "UnbanUserBody",
     "set_read_markers": "SetReadMarkersBody",
+    "post_livekit_get_token": "GetTokenRequest",
     "search": "SearchRequest",
     "search_recipients": "SearchRecipientsRequest",
     "search_rooms": "SearchRoomsRequest",
@@ -1773,8 +1796,6 @@
     "create_password_auth_provider": "CreatePasswordAuthProviderBody",
     "create_media_callback": "CreateMediaCallbackBody",
     "create_account_data_callback": "CreateAccountDataCallbackBody",
-    "oidc_token": "OidcTokenRequest",
-    "oidc_logout": "OidcLogoutRequest",
     "claim_one_time_invite": "ClaimOneTimeInviteRequest",
     "pin_event": "PinRequest",
     "set_pusher": "SetPusherBody",
@@ -1788,6 +1809,7 @@
     "update_session": "UpdateSessionBody",
     "send_message": "SendMessageBody",
     "set_anti_screenshot": "AntiScreenshotPayload",
+    "set_private_room": "PrivateRoomPayload",
     "create_room_summary": "CreateRoomSummaryRequest",
     "create_internal_room_summary": "CreateRoomSummaryRequest",
     "update_room_summary": "UpdateSummaryBody",
@@ -1795,10 +1817,6 @@
     "update_member": "UpdateMemberBody",
     "update_state": "UpdateStateBody",
     "batch_get_room_summaries": "RoomSummaryBatchRequest",
-    "saml_login": "SamlLoginBody",
-    "saml_callback_post": "SamlCallbackBody",
-    "update_saml_mapping_admin": "UpdateSamlMappingBody",
-    "saml_logout_admin": "SamlLogoutAdminBody",
     "add_child": "AddChildBody",
     "create_space": "CreateSpaceBody",
     "update_space": "UpdateSpaceBody",
@@ -3184,6 +3202,25 @@
       "file": "synapse-web/src/routes/app_service.rs",
       "field_count": 5
     },
+    "RefreshTokenBody": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "file": "synapse-web/src/routes/auth_compat/login.rs",
+      "field_count": 1
+    },
     "RequestEmailTokenBody": {
       "schema": {
         "type": "object",
@@ -3231,7 +3268,7 @@
           }
         }
       },
-      "file": "synapse-web/src/routes/auth_compat.rs",
+      "file": "synapse-web/src/routes/auth_compat/tokens.rs",
       "field_count": 4
     },
     "SubmitEmailTokenBody": {
@@ -3270,27 +3307,8 @@
           }
         }
       },
-      "file": "synapse-web/src/routes/auth_compat.rs",
+      "file": "synapse-web/src/routes/auth_compat/tokens.rs",
       "field_count": 3
-    },
-    "RefreshTokenBody": {
-      "schema": {
-        "type": "object",
-        "properties": {
-          "refresh_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "file": "synapse-web/src/routes/auth_compat.rs",
-      "field_count": 1
     },
     "CreateUpdateBody": {
       "schema": {
@@ -3469,6 +3487,34 @@
       },
       "file": "synapse-web/src/routes/burn_after_read.rs",
       "field_count": 2
+    },
+    "TrackBurnRequest": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "ttl_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "rust: synapse_services::burn_after_read_service::BurnMediaInput",
+              "x-unknown-rust-type": "synapse_services::burn_after_read_service::BurnMediaInput"
+            }
+          }
+        },
+        "required": [
+          "event_id",
+          "ttl_ms"
+        ]
+      },
+      "file": "synapse-web/src/routes/burn_after_read.rs",
+      "field_count": 3
     },
     "SetGlobalBurnConfigRequest": {
       "schema": {
@@ -4752,6 +4798,17 @@
               }
             ]
           },
+          "auth": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version": {
             "anyOf": [
               {
@@ -4765,7 +4822,7 @@
         }
       },
       "file": "synapse-web/src/routes/key_backup.rs",
-      "field_count": 3
+      "field_count": 4
     },
     "RecoverKeysBody": {
       "schema": {
@@ -5914,109 +5971,6 @@
       "file": "synapse-web/src/routes/room_summary.rs",
       "field_count": 2
     },
-    "SamlLoginBody": {
-      "schema": {
-        "type": "object",
-        "properties": {
-          "redirectUrl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "file": "synapse-web/src/routes/saml.rs",
-      "field_count": 1
-    },
-    "SamlCallbackBody": {
-      "schema": {
-        "type": "object",
-        "properties": {
-          "SAMLResponse": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "SAMLRequest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "RelayState": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "file": "synapse-web/src/routes/saml.rs",
-      "field_count": 3
-    },
-    "UpdateSamlMappingBody": {
-      "schema": {
-        "type": "object",
-        "properties": {
-          "user_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "attributes": {
-            "anyOf": [
-              {
-                "type": "object",
-                "additionalProperties": true
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "file": "synapse-web/src/routes/saml.rs",
-      "field_count": 2
-    },
-    "SamlLogoutAdminBody": {
-      "schema": {
-        "type": "object",
-        "properties": {
-          "user_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id"
-        ]
-      },
-      "file": "synapse-web/src/routes/saml.rs",
-      "field_count": 1
-    },
     "CreateSpaceBody": {
       "schema": {
         "type": "object",
@@ -6667,17 +6621,7 @@
       "post",
       "ChangePasswordBody"
     ],
-    "post /_matrix/client/v1/account/password": [
-      "/account/password",
-      "post",
-      "ChangePasswordBody"
-    ],
     "post /_matrix/client/v3/account/password/email/requestToken": [
-      "/account/password/email/requestToken",
-      "post",
-      "RequestEmailTokenBody"
-    ],
-    "post /_matrix/client/v1/account/password/email/requestToken": [
       "/account/password/email/requestToken",
       "post",
       "RequestEmailTokenBody"
@@ -6687,17 +6631,7 @@
       "post",
       "DeactivateAccountBody"
     ],
-    "post /_matrix/client/v1/account/deactivate": [
-      "/account/deactivate",
-      "post",
-      "DeactivateAccountBody"
-    ],
     "post /_matrix/client/v3/account/3pid/add": [
-      "/account/3pid/add",
-      "post",
-      "AddThreepidBody"
-    ],
-    "post /_matrix/client/v1/account/3pid/add": [
       "/account/3pid/add",
       "post",
       "AddThreepidBody"
@@ -6707,17 +6641,7 @@
       "post",
       "AddThreepidBody"
     ],
-    "post /_matrix/client/v1/account/3pid/bind": [
-      "/account/3pid/bind",
-      "post",
-      "AddThreepidBody"
-    ],
     "post /_matrix/client/v3/account/3pid/email/requestToken": [
-      "/account/3pid/email/requestToken",
-      "post",
-      "RequestEmailTokenBody"
-    ],
-    "post /_matrix/client/v1/account/3pid/email/requestToken": [
       "/account/3pid/email/requestToken",
       "post",
       "RequestEmailTokenBody"
@@ -6727,20 +6651,15 @@
       "post",
       "DeleteThreepidRequest"
     ],
-    "post /_matrix/client/v1/account/3pid/delete": [
-      "/account/3pid/delete",
-      "post",
-      "DeleteThreepidRequest"
-    ],
     "post /_matrix/client/v3/account/3pid/unbind": [
       "/account/3pid/unbind",
       "post",
       "DeleteThreepidRequest"
     ],
-    "post /_matrix/client/v1/account/3pid/unbind": [
-      "/account/3pid/unbind",
+    "post /_matrix/client/v3/refresh": [
+      "/refresh",
       "post",
-      "DeleteThreepidRequest"
+      "RefreshTokenBody"
     ],
     "post /_matrix/client/v3/register/email/requestToken": [
       "/register/email/requestToken",
@@ -6757,30 +6676,20 @@
       "post",
       "SubmitEmailTokenBody"
     ],
-    "post /_matrix/client/v1/account/password/email/submitToken": [
-      "/account/password/email/submitToken",
-      "post",
-      "SubmitEmailTokenBody"
-    ],
     "post /_matrix/client/v3/account/3pid/email/submitToken": [
       "/account/3pid/email/submitToken",
       "post",
       "SubmitEmailTokenBody"
     ],
-    "post /_matrix/client/v1/account/3pid/email/submitToken": [
-      "/account/3pid/email/submitToken",
-      "post",
-      "SubmitEmailTokenBody"
-    ],
-    "post /_matrix/client/v3/refresh": [
-      "/refresh",
-      "post",
-      "RefreshTokenBody"
-    ],
     "put /_matrix/vendor/v1/rooms/{room_id}/burn": [
       "/_matrix/vendor/v1/rooms/{room_id}/burn",
       "put",
       "EnableBurnRequest"
+    ],
+    "post /_matrix/vendor/v1/rooms/{room_id}/burn/track": [
+      "/_matrix/vendor/v1/rooms/{room_id}/burn/track",
+      "post",
+      "TrackBurnRequest"
     ],
     "put /_matrix/vendor/v1/user/burn/config": [
       "/_matrix/vendor/v1/user/burn/config",
@@ -6817,11 +6726,6 @@
       "post",
       "ReportEventBody"
     ],
-    "post /_matrix/client/v1/rooms/{room_id}/report/{event_id}": [
-      "/rooms/{room_id}/report/{event_id}",
-      "post",
-      "ReportEventBody"
-    ],
     "post /_matrix/client/v3/rooms/{room_id}/report": [
       "/rooms/{room_id}/report",
       "post",
@@ -6841,6 +6745,21 @@
       "/keys/backup/secure/{backup_id}/restore",
       "post",
       "RestoreSecureBackupRequest"
+    ],
+    "post /_matrix/client/v3/keys/device_signing/upload": [
+      "/keys/device_signing/upload",
+      "post",
+      "DeviceSigningUploadBody"
+    ],
+    "post /_matrix/client/v3/keys/query": [
+      "/keys/query",
+      "post",
+      "KeysQueryBody"
+    ],
+    "post /_matrix/client/v3/keys/claim": [
+      "/keys/claim",
+      "post",
+      "KeysClaimBody"
     ],
     "put /_matrix/vendor/v1/external_services/{service_id}": [
       "/_matrix/vendor/v1/external_services/{service_id}",
@@ -6942,17 +6861,7 @@
       "post",
       "RecoverKeysBody"
     ],
-    "post /_matrix/client/v1/room_keys/recover": [
-      "/room_keys/recover",
-      "post",
-      "RecoverKeysBody"
-    ],
     "post /_matrix/client/v3/room_keys/batch_recover": [
-      "/room_keys/batch_recover",
-      "post",
-      "BatchRecoverBody"
-    ],
-    "post /_matrix/client/v1/room_keys/batch_recover": [
       "/room_keys/batch_recover",
       "post",
       "BatchRecoverBody"
@@ -7012,16 +6921,6 @@
       "put",
       "SendMessageBody"
     ],
-    "post /_matrix/client/v3/login/sso/redirect/saml": [
-      "/_matrix/client/v3/login/sso/redirect/saml",
-      "post",
-      "SamlLoginBody"
-    ],
-    "post /_matrix/client/v3/login/saml/callback": [
-      "/_matrix/client/v3/login/saml/callback",
-      "post",
-      "SamlCallbackBody"
-    ],
     "put /_matrix/client/v3/user/{user_id}/rooms/{room_id}/tags/{tag}": [
       "/user/{user_id}/rooms/{room_id}/tags/{tag}",
       "put",
@@ -7062,6 +6961,10 @@
     {
       "type_name": "UpgradeGuestRequest",
       "file": "synapse-web/src/routes/guest.rs"
+    },
+    {
+      "type_name": "GetTokenRequest",
+      "file": "synapse-web/src/routes/handlers/rtc_livekit.rs"
     }
   ]
 }

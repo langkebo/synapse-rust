@@ -81,7 +81,7 @@ impl crate::auth::TokenAuth for FakeTokenAuth {
         Err(ApiError::unauthorized("mock token_auth: generate_refresh_token not configured"))
     }
 
-    async fn refresh_token(&self, _refresh_token: &str) -> ApiResult<(String, String, String)> {
+    async fn refresh_token(&self, _refresh_token: &str) -> ApiResult<(String, String, String, String)> {
         Err(ApiError::unauthorized("mock token_auth: refresh_token not configured"))
     }
 

@@ -293,6 +293,15 @@ async fn register(
         .await
         .map_err(|e| map_admin_register_service_error(&e))?;
 
+    crate::routes::client_access::log_security_audit(
+        "admin.user.register",
+        &crate::routes::client_access::audit_request_id(&headers),
+        &response.user_id,
+        &crate::routes::client_access::audit_install_id(None, &headers),
+        &crate::routes::client_access::signing_kid_for_audit(),
+        &format!("device_id={}", response.device_id),
+    );
+
     Ok(Json(RegisterResponse {
         access_token: response.access_token,
         refresh_token: response.refresh_token,

@@ -669,3 +669,87 @@ groups:
             ② 只有部分失败时查 `sfu_cleanup` 的 warn 日志里的 HTTP 状态码。
             连接会在凭证过期后自行消散，但期间持续占用 SFU 侧配额，不要只靠自然过期。
 
+  # === 客户端访问控制 / TJG-Client-Proof（2026-12-27）===
+  # 数据源：`synapse-common/src/server_metrics.rs` 注册的
+  #   client_access_rejections_total{mode,reason}
+  #   client_access_proof_verification_duration_ms (histogram -> _bucket/_sum/_count)
+  #   client_access_active_installations
+  # `client_access.mode=matrix_open` 时中间件不启用，上述序列不存在，本组规则不会产生结果
+  # （包括 active_installations 规则 —— 不会对未启用部署误报）。
+  # 告警口径与处置见 docs/monitoring/client-access.md。
+  - name: client-access
+    rules:
+      - alert: ClientAccessRejectionRateHigh
+        expr: |
+          sum(rate(client_access_rejections_total[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "客户端访问拒绝率超过 5%（当前 {{ $value | humanizePercentage }}）"
+          description: |-
+            过去 5 分钟 `client_access_rejections_total` 占全部 HTTP 请求比例超过 5%。
+            先按 reason 标签区分：客户端版本不匹配（`M_CLIENT_PROOF_REQUIRED`）、
+            设备被吊销（`M_CLIENT_REVOKED`）、Token 绑定错配（`M_CLIENT_BINDING_MISMATCH`）、
+            mTLS 证书缺失（`mtls_required`）或 Origin 被拒（`origin_not_allowed`）。
+            `mode="audit"` 时仅记录不拦截，用于灰度评估；`app_only` 时代表真实用户受阻。
+            排查：`sum by (mode, reason) (rate(client_access_rejections_total[5m]))` 与中间件日志
+            （target=security_audit / "client access rejected"）。
+
+      - alert: ClientAccessCriticalRejections
+        expr: |
+          sum by (mode, reason) (
+            rate(client_access_rejections_total{
+              reason=~"M_CLIENT_PROOF_REQUIRED|M_CLIENT_BINDING_MISMATCH|M_CLIENT_REVOKED|mtls_required|origin_not_allowed"
+            }[5m])
+          ) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "客户端访问关键拒绝持续出现（mode={{ $labels.mode }}，reason={{ $labels.reason }}）"
+          description: |-
+            指定拒绝原因持续超过 0.2 次/秒（约 12 次/分钟）5 分钟。
+            `M_CLIENT_PROOF_REQUIRED` 激增通常意味着旧客户端未升级或客户端时钟偏差；
+            `M_CLIENT_BINDING_MISMATCH` / `M_CLIENT_REVOKED` 需结合设备吊销与应急密钥轮换审计事件；
+            `mtls_required` 需检查可信网关是否正确透传客户端证书头；
+            `origin_not_allowed` 需检查 `client_access.allowed_origins` 与前端域名变更。
+
+      - alert: ClientAccessProofVerificationSlow
+        expr: |
+          histogram_quantile(0.99, sum(rate(client_access_proof_verification_duration_ms_bucket[5m])) by (le)) > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+          service: synapse-rust
+        annotations:
+          summary: "客户端 Proof 验签 P99 超过 100ms（当前 {{ $value | humanize }}ms）"
+          description: |-
+            ES256 验签本身应在数毫秒内完成。P99 持续超过 100ms 通常来自：
+            ① proof nonce 写入/读取 Redis 变慢；② `client_installations` 缓存未命中导致频繁回源
+            PostgreSQL；③ 进程 CPU 饱和或启用应用证明（`require_attestation`）后验证服务变慢。
+            查看 `client_access_proof_verification_duration_ms` 与 Redis/DB 延迟指标。
+
+      - alert: ClientAccessActiveInstallationsZero
+        expr: max(client_access_active_installations) == 0
+        for: 15m
+        labels:
+          severity: warning
+          category: security
+          service: synapse-rust
+        annotations:
+          summary: "已启用客户端访问控制但活跃安装数为 0"
+          description: |-
+            `client_access_active_installations` 只有在启用客户端访问控制时才会被写入，
+            因此本告警仅对 `client_access.mode != matrix_open` 部署生效。
+            持续 15 分钟为 0 说明所有设备绑定都已过期/被吊销，或 `client_installations`
+            写入链路异常（登录/刷新未写绑定）。检查 `token_client_bindings` 清理任务日志与
+            最近的设备吊销/应急轮换审计事件。若确实处于刚部署尚无用户登录，可确认后静默。
+

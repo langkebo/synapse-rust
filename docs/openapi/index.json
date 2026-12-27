@@ -1,72 +1,43 @@
 {
   "schema_version": "1",
-  "generated_at": "2026-11-15T06:56:39Z",
+  "generated_at": "2026-05-02T00:00:00Z",
   "primary_profile": "default",
   "specs": {
     "default": {
       "file": "openapi/client.yaml",
       "ledger_file": "scripts/api_test/reports/ledger_default.json",
       "profile_flags": {
-        "oidc_enabled": false,
         "worker_enabled": false,
-        "saml_enabled": false
+        "extensions_enabled": false
       },
-      "ledger_generated_at": "2026-11-15T06:56:23Z",
-      "client_server_endpoints": 327,
-      "operations": 327,
-      "tags": 42
-    },
-    "oidc": {
-      "file": "openapi/client-oidc.yaml",
-      "ledger_file": "scripts/api_test/reports/ledger_oidc.json",
-      "profile_flags": {
-        "oidc_enabled": true,
-        "worker_enabled": false,
-        "saml_enabled": false
-      },
-      "ledger_generated_at": "2026-11-15T06:56:28Z",
-      "client_server_endpoints": 335,
-      "operations": 335,
-      "tags": 43
+      "ledger_generated_at": "2026-05-02T00:00:00Z",
+      "client_server_endpoints": 321,
+      "operations": 321,
+      "tags": 40
     },
     "worker": {
       "file": "openapi/client-worker.yaml",
       "ledger_file": "scripts/api_test/reports/ledger_worker.json",
       "profile_flags": {
-        "oidc_enabled": false,
         "worker_enabled": true,
-        "saml_enabled": false
+        "extensions_enabled": false
       },
-      "ledger_generated_at": "2026-11-15T06:56:31Z",
-      "client_server_endpoints": 327,
-      "operations": 327,
-      "tags": 42
-    },
-    "saml": {
-      "file": "openapi/client-saml.yaml",
-      "ledger_file": "scripts/api_test/reports/ledger_saml.json",
-      "profile_flags": {
-        "oidc_enabled": true,
-        "worker_enabled": false,
-        "saml_enabled": true
-      },
-      "ledger_generated_at": "2026-11-15T06:56:35Z",
-      "client_server_endpoints": 335,
-      "operations": 335,
-      "tags": 43
+      "ledger_generated_at": "2026-05-02T00:00:00Z",
+      "client_server_endpoints": 321,
+      "operations": 321,
+      "tags": 40
     },
     "all": {
       "file": "openapi/client-all.yaml",
       "ledger_file": "scripts/api_test/reports/ledger_all.json",
       "profile_flags": {
-        "oidc_enabled": true,
         "worker_enabled": true,
-        "saml_enabled": true
+        "extensions_enabled": false
       },
-      "ledger_generated_at": "2026-11-15T06:56:39Z",
-      "client_server_endpoints": 335,
-      "operations": 335,
-      "tags": 43
+      "ledger_generated_at": "2026-05-02T00:00:00Z",
+      "client_server_endpoints": 321,
+      "operations": 321,
+      "tags": 40
     }
   }
 }

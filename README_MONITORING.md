@@ -113,6 +113,7 @@ docker exec synapse-grafana grafana-cli admin reset-admin-password '<新密码>'
 | `storage-performance.json` | 存储性能 |
 | `network-connections.json` | 网络连接 |
 | `security-auth.json` | 安全与认证 |
+| `client-access.json` | 客户端访问控制（Proof 拒绝/验签延迟/活跃安装数，口径见 `docs/monitoring/client-access.md`） |
 | `alert-manager.json` | 告警管理 |
 
 数据源已由 `grafana/provisioning/datasources/datasources.yml` 预置：

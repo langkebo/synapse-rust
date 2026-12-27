@@ -49,7 +49,6 @@ _METHOD_FN_RE = re.compile(r"\b(get|post|put|patch|delete)\s*\(\s*([\w:]+)")
 DERIVED_TABLES: tuple[tuple[str, str], ...] = (
     ("always", "derived_route_table_always.inc.rs"),
     ("worker", "derived_route_table_worker.inc.rs"),
-    ("oidc", "derived_route_table_oidc.inc.rs"),
 )
 
 _DERIVED_ROW_RE = re.compile(

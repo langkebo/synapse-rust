@@ -10,8 +10,11 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use synapse_common::ApiError;
+use synapse_services::client_access::ClientProofContext;
 
-use crate::routes::client_access::service as client_access_service;
+use crate::routes::client_access::{
+    audit_install_id, log_security_audit, service as client_access_service, signing_kid_for_audit,
+};
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::{MatrixPath, MatrixQuery};
 use crate::routes::{AdminUser, AppState};
@@ -80,24 +83,45 @@ pub async fn revoke_client_installation(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
     State(state): State<AppState>,
+    proof: Option<axum::Extension<ClientProofContext>>,
     MatrixPath(install_id): MatrixPath<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let service = client_access_service(&state);
-    let revoked = service.revoke_installation(&install_id, "admin_revoked").await.map_err(to_api_error)?;
-    if !revoked {
+    let Some(installation) = service.revoke_installation(&install_id, "admin_revoked").await.map_err(to_api_error)?
+    else {
         return Err(ApiError::not_found(format!("Client installation not found: {install_id}")));
-    }
+    };
+    let proof = proof.map(|axum::Extension(context)| context);
+    let request_id = resolve_request_id(&headers);
     record_audit_event(
         &ctx,
         &admin.user_id,
         "admin.client_installation.revoke",
         "client_installation",
         &install_id,
-        resolve_request_id(&headers),
-        json!({ "install_id": install_id, "revoked": true }),
+        request_id.clone(),
+        json!({
+            "install_id": install_id,
+            "target_user_id": installation.user_id,
+            "key_id": installation.key_id,
+            "revoked": true,
+        }),
     )
     .await?;
+    log_security_audit(
+        "admin.client_installation.revoke",
+        &request_id,
+        &installation.user_id,
+        &install_id,
+        &signing_kid_for_audit(),
+        &format!(
+            "actor={} actor_install_id={} key_id={}",
+            admin.user_id,
+            audit_install_id(proof.as_ref(), &headers),
+            installation.key_id
+        ),
+    );
     Ok(Json(json!({ "install_id": install_id, "revoked": true })))
 }
 

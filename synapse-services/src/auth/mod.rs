@@ -386,7 +386,7 @@ impl crate::auth::TokenAuth for AuthService {
         self.generate_refresh_token(user_id, device_id, access_token).await
     }
 
-    async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String)> {
+    async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String, String)> {
         self.refresh_token(refresh_token).await
     }
 

@@ -241,10 +241,6 @@ _AUTH_HEURISTICS: list[tuple[str, str, str]] = [
     # Worker 端点 (worker profile 才会启用)
     (r"path", r"^/_synapse/worker/", "user"),
     (r"module", r"::worker::", "user"),
-    # SAML OIDC CAS 认证入口 (未登录访问)
-    (r"module", r"::saml::", "optional"),
-    (r"module", r"::oidc::", "optional"),
-    (r"module", r"::cas::", "optional"),
     # 公共 fallback — 大多数端点需要 user auth
     (r"default", r"", "user"),
 ]
@@ -395,7 +391,7 @@ def build_openapi(
     Args:
         ledger: 从 ledger.json 解析的 dict
         server_url: server base URL
-        profile_name: profile 名 (default/oidc/worker/saml/all),空则用 ledger 自带
+        profile_name: profile 名 (default/worker/all),空则用 ledger 自带
     """
     entries = [e for e in ledger["entries"] if "/_matrix/client/" in e["path"]]
     profile_label = profile_name or ledger.get("state_profile", "default")
@@ -446,7 +442,7 @@ def build_openapi(
             "iteratively:"
         ),
         "- Week 1 Task 1: metadata + status codes (default profile)",
-        "- Week 1 Task 2: profile-driven splitting (default/oidc/worker/saml/all) + auth heuristic",
+        "- Week 1 Task 2: profile-driven splitting (default/worker/all) + auth heuristic",
         "- Week 2: scan handler signatures for request body schemas",
         "- Week 3: probe live server for response schemas via schemathesis",
         "",
@@ -518,9 +514,7 @@ def build_openapi(
 PROFILE_TO_PATH: dict[str, str] = {
     "default": "scripts/api_test/reports/ledger_default.json",  # export_ledger.sh 的默认输出
     # 其他 profile 需要先跑 export_ledger.sh 重新生成,模板路径如下:
-    "oidc": "scripts/api_test/reports/ledger_oidc.json",
     "worker": "scripts/api_test/reports/ledger_worker.json",
-    "saml": "scripts/api_test/reports/ledger_saml.json",
     "all": "scripts/api_test/reports/ledger_all.json",
 }
 
@@ -629,7 +623,7 @@ def main() -> int:
             "Usage:\n"
             "  单 profile: python3 generate_openapi.py --ledger ledger.json --output client.yaml\n"
             "  多 profile: python3 generate_openapi.py --all-profiles\n"
-            "  显式 profile: python3 generate_openapi.py --profiles default,oidc,worker"
+            "  显式 profile: python3 generate_openapi.py --profiles default,worker,all"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -649,12 +643,12 @@ def main() -> int:
     ap.add_argument(
         "--all-profiles",
         action="store_true",
-        help="生成所有已知 profile 的 spec (default/oidc/worker/saml/all)",
+        help="生成所有已知 profile 的 spec (default/worker/all)",
     )
     ap.add_argument(
         "--profiles",
         default="",
-        help="逗号分隔的 profile 列表,例如: default,oidc,worker,saml,all (配合 --all-profiles 或单独使用)",
+        help="逗号分隔的 profile 列表,例如: default,worker,all (配合 --all-profiles 或单独使用)",
     )
     ap.add_argument(
         "--index",

@@ -206,7 +206,7 @@ async fn test_refresh_token_success_returns_new_tokens() {
         h.service.login("@alice:test", password, None, None).await.expect("login should succeed");
 
     // 刷新 token：旧 access_token 应被撤销，返回新 token
-    let (new_access, _new_refresh, _device) =
+    let (new_access, _new_refresh, _device, _user_id) =
         h.service.refresh_token(&refresh_token).await.expect("refresh should succeed");
 
     assert!(!new_access.is_empty(), "new access token must be non-empty");

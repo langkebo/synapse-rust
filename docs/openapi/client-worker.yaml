@@ -7,13 +7,13 @@ info:
 
     **Source**: `synapse_ledger_export` binary, schema_version=4, profile=`worker`
 
-    **Profile flags**: {''oidc_enabled'': False, ''worker_enabled'': True, ''saml_enabled'': False}
+    **Profile flags**: {''worker_enabled'': True, ''extensions_enabled'': False}
 
-    **Generated at**: 2026-11-15T06:56:31Z
+    **Generated at**: 2026-05-02T00:00:00Z
 
-    **Endpoint count**: 327 (Client-Server only)
+    **Endpoint count**: 321 (Client-Server only)
 
-    **Auth coverage (heuristic)**: optional=39, user_or_admin=288
+    **Auth coverage (heuristic)**: optional=33, user_or_admin=288
 
 
     **Coverage**: This spec currently exposes endpoint **metadata** (path, method, auth, path/query params) auto-derived from
@@ -21,7 +21,7 @@ info:
 
     - Week 1 Task 1: metadata + status codes (default profile)
 
-    - Week 1 Task 2: profile-driven splitting (default/oidc/worker/saml/all) + auth heuristic
+    - Week 1 Task 2: profile-driven splitting (default/worker/all) + auth heuristic
 
     - Week 2: scan handler signatures for request body schemas
 
@@ -45,12 +45,12 @@ tags:
   description: 33 operation(s) (auto-grouped by ledger source module prefix)
 - name: e2ee
   description: 23 operation(s) (auto-grouped by ledger source module prefix)
+- name: assembly::create_router
+  description: 20 operation(s) (auto-grouped by ledger source module prefix)
 - name: assembly::account_compat
   description: 18 operation(s) (auto-grouped by ledger source module prefix)
 - name: push
   description: 17 operation(s) (auto-grouped by ledger source module prefix)
-- name: assembly::create_router
-  description: 16 operation(s) (auto-grouped by ledger source module prefix)
 - name: account_data
   description: 15 operation(s) (auto-grouped by ledger source module prefix)
 - name: app_service
@@ -62,8 +62,6 @@ tags:
 - name: presence
   description: 9 operation(s) (auto-grouped by ledger source module prefix)
 - name: relations
-  description: 8 operation(s) (auto-grouped by ledger source module prefix)
-- name: saml
   description: 8 operation(s) (auto-grouped by ledger source module prefix)
 - name: delayed_events
   description: 7 operation(s) (auto-grouped by ledger source module prefix)
@@ -77,11 +75,11 @@ tags:
   description: 6 operation(s) (auto-grouped by ledger source module prefix)
 - name: thirdparty
   description: 6 operation(s) (auto-grouped by ledger source module prefix)
+- name: msc4388_rendezvous
+  description: 5 operation(s) (auto-grouped by ledger source module prefix)
 - name: search
   description: 5 operation(s) (auto-grouped by ledger source module prefix)
 - name: typing
-  description: 5 operation(s) (auto-grouped by ledger source module prefix)
-- name: assembly::voip_tracking
   description: 5 operation(s) (auto-grouped by ledger source module prefix)
 - name: sliding_sync
   description: 4 operation(s) (auto-grouped by ledger source module prefix)
@@ -109,8 +107,6 @@ tags:
   description: 2 operation(s) (auto-grouped by ledger source module prefix)
 - name: assembly::media_config
   description: 2 operation(s) (auto-grouped by ledger source module prefix)
-- name: cas
-  description: 2 operation(s) (auto-grouped by ledger source module prefix)
 - name: assembly::upload_provider
   description: 2 operation(s) (auto-grouped by ledger source module prefix)
 - name: room_summary
@@ -124,6 +120,439 @@ tags:
 - name: reactions
   description: 1 operation(s) (auto-grouped by ledger source module prefix)
 paths:
+  /_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave:
+    post:
+      summary: POST /_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_unstable_rtc_livekit_delegate_delayed_leave
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+  /_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token:
+    post:
+      summary: POST /_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_unstable_rtc_livekit_get_token
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+  /_matrix/client/unstable/io.element.msc4388/rendezvous:
+    get:
+      summary: GET /_matrix/client/unstable/io.element.msc4388/rendezvous
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `msc4388_rendezvous`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: get_unstable_rendezvous
+      tags:
+      - msc4388_rendezvous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+    post:
+      summary: POST /_matrix/client/unstable/io.element.msc4388/rendezvous
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `msc4388_rendezvous`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_unstable_rendezvous
+      tags:
+      - msc4388_rendezvous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+  /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}:
+    delete:
+      summary: DELETE /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `msc4388_rendezvous`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: delete_unstable_rendezvous_id
+      tags:
+      - msc4388_rendezvous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Path parameter 'id'
+        schema:
+          type: string
+          example: ${id}
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+    get:
+      summary: GET /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `msc4388_rendezvous`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: get_unstable_rendezvous_id
+      tags:
+      - msc4388_rendezvous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Path parameter 'id'
+        schema:
+          type: string
+          example: ${id}
+      security:
+      - AccessToken: []
+  /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}:
+    put:
+      summary: PUT /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `msc4388_rendezvous`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: put_unstable_rendezvous_id_txn_id
+      tags:
+      - msc4388_rendezvous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Path parameter 'id'
+        schema:
+          type: string
+          example: ${id}
+      - name: txn_id
+        in: path
+        required: true
+        description: Path parameter 'txn_id'
+        schema:
+          type: string
+          example: ${txn_id}
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
   /_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy:
     post:
       summary: POST /_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy
@@ -184,58 +613,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/unstable/org.matrix.msc2965/auth_metadata:
-    get:
-      summary: GET /_matrix/client/unstable/org.matrix.msc2965/auth_metadata
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::create_router`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_unstable_auth_metadata
-      tags:
-      - assembly::create_router
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security:
-      - AccessToken: []
   /_matrix/client/unstable/org.matrix.msc3575/sync:
     post:
       summary: POST /_matrix/client/unstable/org.matrix.msc3575/sync
@@ -1735,6 +2112,66 @@ paths:
             schema:
               type: object
               additionalProperties: true
+  /_matrix/client/unstable/org.matrix.msc4536/profile/query:
+    post:
+      summary: POST /_matrix/client/unstable/org.matrix.msc4536/profile/query
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_unstable_profile_query
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
   /_matrix/client/unstable/org.matrix.simplified_msc3575/sync:
     post:
       summary: POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync
@@ -2226,58 +2663,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v1/auth_metadata:
-    get:
-      summary: GET /_matrix/client/v1/auth_metadata
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::create_router`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_auth_metadata
-      tags:
-      - assembly::create_router
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security:
-      - AccessToken: []
   /_matrix/client/v1/config/client:
     get:
       summary: GET /_matrix/client/v1/config/client
@@ -4974,6 +5359,178 @@ paths:
           type: string
       security:
       - AccessToken: []
+  /_matrix/client/v1/rtc/livekit/delegate_delayed_leave:
+    post:
+      summary: POST /_matrix/client/v1/rtc/livekit/delegate_delayed_leave
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_rtc_livekit_delegate_delayed_leave
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+  /_matrix/client/v1/rtc/livekit/get_token:
+    post:
+      summary: POST /_matrix/client/v1/rtc/livekit/get_token
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: post_rtc_livekit_get_token
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
+      requestBody:
+        required: false
+        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+  /_matrix/client/v1/rtc/transports:
+    get:
+      summary: GET /_matrix/client/v1/rtc/transports
+      description: 'Auto-generated from RouteLedger.
+
+        Source module: `assembly::create_router`.
+
+        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
+      operationId: get_rtc_transports
+      tags:
+      - assembly::create_router
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatrixError'
+      security:
+      - AccessToken: []
   /_matrix/client/v1/spaces/{space_id}/hierarchy:
     get:
       summary: GET /_matrix/client/v1/spaces/{space_id}/hierarchy
@@ -5032,6 +5589,12 @@ paths:
         schema:
           type: string
           example: ${space_id}
+      - name: limit
+        in: query
+        required: false
+        description: 'Query parameter ''limit'' — TODO: type and description will be filled from handler signatures'
+        schema:
+          type: string
       - name: max_depth
         in: query
         required: false
@@ -8761,396 +9324,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v3/login/saml/callback:
-    get:
-      summary: GET /_matrix/client/v3/login/saml/callback
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_login_saml_callback
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: RelayState
-        in: query
-        required: false
-        description: 'Query parameter ''RelayState'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: SAMLRequest
-        in: query
-        required: false
-        description: 'Query parameter ''SAMLRequest'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: SAMLResponse
-        in: query
-        required: false
-        description: 'Query parameter ''SAMLResponse'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: relay_state
-        in: query
-        required: false
-        description: 'Query parameter ''relay_state'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: saml_request
-        in: query
-        required: false
-        description: 'Query parameter ''saml_request'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: saml_response
-        in: query
-        required: false
-        description: 'Query parameter ''saml_response'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      security: []
-    post:
-      summary: POST /_matrix/client/v3/login/saml/callback
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: post_login_saml_callback
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-  /_matrix/client/v3/login/sso/redirect/cas:
-    get:
-      summary: GET /_matrix/client/v3/login/sso/redirect/cas
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `cas`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_login_sso_redirect_cas
-      tags:
-      - cas
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: redirect_after
-        in: query
-        required: false
-        description: 'Query parameter ''redirect_after'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      security: []
-  /_matrix/client/v3/login/sso/redirect/cas/callback:
-    get:
-      summary: GET /_matrix/client/v3/login/sso/redirect/cas/callback
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `cas`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_login_sso_redirect_cas_callback
-      tags:
-      - cas
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: redirect_after
-        in: query
-        required: false
-        description: 'Query parameter ''redirect_after'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: ticket
-        in: query
-        required: false
-        description: 'Query parameter ''ticket'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      security: []
-  /_matrix/client/v3/login/sso/redirect/saml:
-    get:
-      summary: GET /_matrix/client/v3/login/sso/redirect/saml
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_login_sso_redirect_saml
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: redirectUrl
-        in: query
-        required: false
-        description: 'Query parameter ''redirectUrl'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: redirect_url
-        in: query
-        required: false
-        description: 'Query parameter ''redirect_url'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      security: []
-    post:
-      summary: POST /_matrix/client/v3/login/sso/redirect/saml
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: post_login_sso_redirect_saml
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
   /_matrix/client/v3/logout:
     post:
       summary: POST /_matrix/client/v3/logout
@@ -9271,147 +9444,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v3/logout/saml:
-    get:
-      summary: GET /_matrix/client/v3/logout/saml
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_logout_saml
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security:
-      - AccessToken: []
-  /_matrix/client/v3/logout/saml/callback:
-    get:
-      summary: GET /_matrix/client/v3/logout/saml/callback
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_logout_saml_callback
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: RelayState
-        in: query
-        required: false
-        description: 'Query parameter ''RelayState'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: SAMLRequest
-        in: query
-        required: false
-        description: 'Query parameter ''SAMLRequest'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: SAMLResponse
-        in: query
-        required: false
-        description: 'Query parameter ''SAMLResponse'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: relay_state
-        in: query
-        required: false
-        description: 'Query parameter ''relay_state'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: saml_request
-        in: query
-        required: false
-        description: 'Query parameter ''saml_request'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      - name: saml_response
-        in: query
-        required: false
-        description: 'Query parameter ''saml_response'' — TODO: type and description will be filled from handler signatures'
-        schema:
-          type: string
-      security:
-      - AccessToken: []
   /_matrix/client/v3/media/config:
     get:
       summary: GET /_matrix/client/v3/media/config
@@ -12535,6 +12567,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MatrixError'
+      parameters:
+      - name: auth
+        in: query
+        required: false
+        description: 'Query parameter ''auth'' — TODO: type and description will be filled from handler signatures'
+        schema:
+          type: string
       security:
       - AccessToken: []
   /_matrix/client/v3/room_keys/export/{version}:
@@ -12595,6 +12634,12 @@ paths:
         schema:
           type: string
           example: ${version}
+      - name: auth
+        in: query
+        required: false
+        description: 'Query parameter ''auth'' — TODO: type and description will be filled from handler signatures'
+        schema:
+          type: string
       security:
       - AccessToken: []
   /_matrix/client/v3/room_keys/import:
@@ -15385,73 +15430,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v3/rooms/{room_id}/call/{call_id}:
-    get:
-      summary: GET /_matrix/client/v3/rooms/{room_id}/call/{call_id}
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::voip_tracking`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_rooms_room_id_call_call_id
-      tags:
-      - assembly::voip_tracking
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: room_id
-        in: path
-        required: true
-        description: Path parameter 'room_id'
-        schema:
-          type: string
-          example: ${room_id}
-      - name: call_id
-        in: path
-        required: true
-        description: Path parameter 'call_id'
-        schema:
-          type: string
-          example: ${call_id}
-      security:
-      - AccessToken: []
   /_matrix/client/v3/rooms/{room_id}/context/{event_id}:
     get:
       summary: GET /_matrix/client/v3/rooms/{room_id}/context/{event_id}
@@ -17310,306 +17288,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v3/rooms/{room_id}/send/m.call.answer/{txn_id}:
-    put:
-      summary: PUT /_matrix/client/v3/rooms/{room_id}/send/m.call.answer/{txn_id}
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::voip_tracking`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: put_rooms_room_id_send_m_call_answer_txn_id
-      tags:
-      - assembly::voip_tracking
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: room_id
-        in: path
-        required: true
-        description: Path parameter 'room_id'
-        schema:
-          type: string
-          example: ${room_id}
-      - name: txn_id
-        in: path
-        required: true
-        description: Path parameter 'txn_id'
-        schema:
-          type: string
-          example: ${txn_id}
-      security:
-      - AccessToken: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-  /_matrix/client/v3/rooms/{room_id}/send/m.call.candidates/{txn_id}:
-    put:
-      summary: PUT /_matrix/client/v3/rooms/{room_id}/send/m.call.candidates/{txn_id}
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::voip_tracking`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: put_rooms_room_id_send_m_call_candidates_txn_id
-      tags:
-      - assembly::voip_tracking
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: room_id
-        in: path
-        required: true
-        description: Path parameter 'room_id'
-        schema:
-          type: string
-          example: ${room_id}
-      - name: txn_id
-        in: path
-        required: true
-        description: Path parameter 'txn_id'
-        schema:
-          type: string
-          example: ${txn_id}
-      security:
-      - AccessToken: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-  /_matrix/client/v3/rooms/{room_id}/send/m.call.hangup/{txn_id}:
-    put:
-      summary: PUT /_matrix/client/v3/rooms/{room_id}/send/m.call.hangup/{txn_id}
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::voip_tracking`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: put_rooms_room_id_send_m_call_hangup_txn_id
-      tags:
-      - assembly::voip_tracking
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: room_id
-        in: path
-        required: true
-        description: Path parameter 'room_id'
-        schema:
-          type: string
-          example: ${room_id}
-      - name: txn_id
-        in: path
-        required: true
-        description: Path parameter 'txn_id'
-        schema:
-          type: string
-          example: ${txn_id}
-      security:
-      - AccessToken: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-  /_matrix/client/v3/rooms/{room_id}/send/m.call.invite/{txn_id}:
-    put:
-      summary: PUT /_matrix/client/v3/rooms/{room_id}/send/m.call.invite/{txn_id}
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `assembly::voip_tracking`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: put_rooms_room_id_send_m_call_invite_txn_id
-      tags:
-      - assembly::voip_tracking
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      parameters:
-      - name: room_id
-        in: path
-        required: true
-        description: Path parameter 'room_id'
-        schema:
-          type: string
-          example: ${room_id}
-      - name: txn_id
-        in: path
-        required: true
-        description: Path parameter 'txn_id'
-        schema:
-          type: string
-          example: ${txn_id}
-      security:
-      - AccessToken: []
-      requestBody:
-        required: false
-        description: 'TODO: Per-endpoint request body schema will be filled from handler signatures'
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
   /_matrix/client/v3/rooms/{room_id}/send/m.reaction/{txn_id}:
     put:
       summary: PUT /_matrix/client/v3/rooms/{room_id}/send/m.reaction/{txn_id}
@@ -19170,110 +18848,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-  /_matrix/client/v3/saml/metadata:
-    get:
-      summary: GET /_matrix/client/v3/saml/metadata
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_saml_metadata
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security:
-      - AccessToken: []
-  /_matrix/client/v3/saml/sp_metadata:
-    get:
-      summary: GET /_matrix/client/v3/saml/sp_metadata
-      description: 'Auto-generated from RouteLedger.
-
-        Source module: `saml`.
-
-        TODO: Hand-written description, request body schema, and detailed response schema will be added in subsequent iterations.'
-      operationId: get_saml_sp_metadata
-      tags:
-      - saml
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '204':
-          description: No Content
-        '400':
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '404':
-          description: Not Found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-        '429':
-          description: Too Many Requests
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MatrixError'
-      security:
-      - AccessToken: []
   /_matrix/client/v3/search:
     post:
       summary: POST /_matrix/client/v3/search
@@ -19548,6 +19122,12 @@ paths:
         schema:
           type: string
           example: ${space_id}
+      - name: limit
+        in: query
+        required: false
+        description: 'Query parameter ''limit'' — TODO: type and description will be filled from handler signatures'
+        schema:
+          type: string
       - name: max_depth
         in: query
         required: false

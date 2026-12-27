@@ -319,11 +319,6 @@ overrides:
   "GET /_matrix/client/v3/account/whoami":
     force_auth: true
 
-  # CAS SSO 重定向：302/303/307 为正常的浏览器跳转，非错误状态码；
-  # 不带 redirect_after（或值为空）时是 400 M_MISSING_PARAM，不再静默 302。
-  "GET /_matrix/client/v3/login/sso/redirect/cas":
-    expect_status: [302, 303, 307, 400]
-
   # 注册/验证码系列：受频率限制，429 与参数校验 4xx 均为预期结果
   "GET /_matrix/client/v3/register/available":
     expect_status: [200, 400, 401, 403, 429]
@@ -405,66 +400,6 @@ overrides:
   #   - 405 一律**不在**列表里：台账声明了该方法却「方法不允许」= 接线错误。
   #   - 5xx 一律**不在**列表里。
   # ===========================================================================
-
-  # ---- SSO / SAML：断言由 IdP 直接 POST 到 ACS，本工具不带断言 ----
-  #
-  # 开发栈未启用 SAML 时统一 403 M_FORBIDDEN；启用后变成 302（重定向 IdP）或
-  # 200（成功/元数据 XML）。三种都属于公开契约。
-  "GET /_matrix/client/v3/login/sso/redirect/saml":
-    expect_status: [302, 303, 400, 403]
-  "POST /_matrix/client/v3/login/sso/redirect/saml":
-    expect_status: [302, 303, 400, 403]
-  "GET /_matrix/client/v3/login/saml/callback":
-    expect_status: [302, 303, 400, 403]
-  "POST /_matrix/client/v3/login/saml/callback":
-    expect_status: [302, 303, 400, 403]
-  "POST /_matrix/client/v3/login/saml/bind":
-    expect_status: [200, 400, 403]
-  "GET /_matrix/client/v3/logout/saml/callback":
-    expect_status: [302, 303, 400, 403]
-  # POST 绑定：`SAMLResponse` 在 JSON body 里，缺参 400，未启用 403。
-  "POST /_matrix/client/v3/logout/saml/callback":
-    expect_status: [400, 403]
-  # 元数据是 XML（`text/xml`），未启用时 403；启用后 200。不做 JSON 形状断言。
-  "GET /_matrix/client/v3/saml/metadata":
-    expect_status: [200, 403]
-  "GET /_matrix/client/v3/saml/sp_metadata":
-    expect_status: [200, 403]
-
-  # ---- CAS：页面/票据校验端点，均不含 bearer 凭据 ----
-  #
-  # 未启用 CAS 时全部 404 M_UNRECOGNIZED；启用后 login 会 302 到 IdP、票据校验
-  # 端点返回 `text/plain` 的 yes/no 或 XML。`POST /login` 额外允许 401：CAS 表单
-  # 自己校验用户名口令，错凭据就该 401，与 bearer 鉴权无关。
-  "GET /_synapse/cas/login":
-    expect_status: [200, 302, 303, 400, 404]
-  "POST /_synapse/cas/login":
-    expect_status: [200, 302, 303, 400, 401, 404]
-  "GET /_synapse/cas/logout":
-    expect_status: [200, 302, 303, 404]
-  "GET /_synapse/cas/serviceValidate":
-    expect_status: [200, 400, 404]
-  "GET /_synapse/cas/p3/serviceValidate":
-    expect_status: [200, 400, 404]
-  "GET /_synapse/cas/proxyValidate":
-    expect_status: [200, 400, 404]
-  "GET /_synapse/cas/proxy":
-    expect_status: [200, 400, 404]
-
-  # ---- OIDC：授权码/令牌端点由 RP 或浏览器直接访问 ----
-  "GET /_matrix/client/v3/login/sso/redirect":
-    expect_status: [302, 303, 400, 404]
-  "GET /_matrix/client/v3/login/sso/redirect/cas/callback":
-    expect_status: [302, 303, 400, 404]
-  "GET /_matrix/client/v3/oidc/authorize":
-    expect_status: [302, 303, 400, 404]
-  "GET /_matrix/client/v3/oidc/callback":
-    expect_status: [302, 303, 400, 404]
-  "POST /_matrix/client/v3/oidc/login":
-    expect_status: [200, 400, 404]
-  # token 端点自带 client 认证：错 client/授权码 → 400/401 都属协议正常响应。
-  "POST /_matrix/client/v3/oidc/token":
-    expect_status: [200, 400, 401, 404]
 
   # ---- 客户端认证元数据（MSC2965 的 v1 / unstable 入口）----
   # 未开认证发现能力时 404 M_UNRECOGNIZED；开启后 200 JSON。
@@ -569,15 +504,8 @@ overrides:
 # 与「公开契约」的判定口径不一致。
 baseline:
   base_url: "http://localhost:8008"
-  summary: {"probed": 51, "got_2xx": 7, "got_4xx": 44, "errors": 0}
+  summary: {"probed": 43, "got_2xx": 7, "got_4xx": 36, "errors": 0}
   results:
-    "get /_matrix/client/v1/auth_metadata":
-      path: "/_matrix/client/v1/auth_metadata"
-      method: get
-      status: 404
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v1/config/client":
       path: "/_matrix/client/v1/config/client"
       method: get
@@ -594,6 +522,13 @@ baseline:
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v1/media/preview_url":
       path: "/_matrix/client/v1/media/preview_url"
+      method: get
+      status: 401
+      needs_auth: true
+      content_type: "application/json"
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
+    "get /_matrix/client/v1/rtc/transports":
+      path: "/_matrix/client/v1/rtc/transports"
       method: get
       status: 401
       needs_auth: true
@@ -690,48 +625,6 @@ baseline:
       needs_auth: false
       content_type: "application/json"
       schema: {"type":"object","properties":{"flows":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string"}},"required":["type"]}}},"required":["flows"]}
-    "get /_matrix/client/v3/login/saml/callback":
-      path: "/_matrix/client/v3/login/saml/callback"
-      method: get
-      status: 403
-      needs_auth: false
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/login/sso/redirect/cas":
-      path: "/_matrix/client/v3/login/sso/redirect/cas"
-      method: get
-      status: 404
-      needs_auth: false
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/login/sso/redirect/cas/callback":
-      path: "/_matrix/client/v3/login/sso/redirect/cas/callback"
-      method: get
-      status: 404
-      needs_auth: false
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/login/sso/redirect/saml":
-      path: "/_matrix/client/v3/login/sso/redirect/saml"
-      method: get
-      status: 403
-      needs_auth: false
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/logout/saml":
-      path: "/_matrix/client/v3/logout/saml"
-      method: get
-      status: 405
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/logout/saml/callback":
-      path: "/_matrix/client/v3/logout/saml/callback"
-      method: get
-      status: 403
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/media/config":
       path: "/_matrix/client/v3/media/config"
       method: get
@@ -841,20 +734,6 @@ baseline:
       path: "/_matrix/client/v3/room_keys/version"
       method: get
       status: 401
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/saml/metadata":
-      path: "/_matrix/client/v3/saml/metadata"
-      method: get
-      status: 403
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/saml/sp_metadata":
-      path: "/_matrix/client/v3/saml/sp_metadata"
-      method: get
-      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}

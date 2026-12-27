@@ -1,0 +1,352 @@
+{
+  "contract": "TJG-Client-Proof v1",
+  "contract_version": "1",
+  "description": "共享固定测试向量：synapse-rust 后端与 Tjg 客户端都必须逐向量通过。测试私钥仅用于 fixture，不得用于任何部署环境。",
+  "test_key": {
+    "algorithm": "ES256",
+    "note": "仅测试向量使用；生产密钥由运维侧生成并存放于 env/file/HSM/KMS。",
+    "private_key_jwk": {
+      "kty": "EC",
+      "x": "l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU",
+      "y": "WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU",
+      "crv": "P-256",
+      "d": "4wsnzHNH60qILccO_AXJgstVRrWKg6WhNrBjfAWjhe8"
+    },
+    "public_key_jwk": {
+      "crv": "P-256",
+      "kty": "EC",
+      "x": "l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU",
+      "y": "WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU"
+    },
+    "canonical_public_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+    "key_id": "Ha6FR6D_fNdqGQdonJ4kpA"
+  },
+  "vectors": [
+    {
+      "name": "anonymous_login_first_binding",
+      "description": "首次登录匿名请求：token_hash=anonymous，附带 X-Tjg-Public-Key（base64url(规范化 JWK)）。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000000000",
+        "X-Tjg-Nonce": "anon-login-nonce-0001",
+        "X-Tjg-Token-Hash": "anonymous",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAwMDAwLCJub25jZSI6ImFub24tbG9naW4tbm9uY2UtMDAwMSIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.idHTEPdeqkeGhUXX-Wroz6hDGtFiP3GPUCvXqekze074GnwjHWDBrmVp71Cfoz5oByc9TZrBLu8JghWC-CerEQ",
+        "X-Tjg-Public-Key": "eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImxfNldxQ0h3T2p6MnlydW45bmVVUlFrTnZLV3RFYU9SWnByelNPemtmZlUiLCJ5IjoiV2d6V2NwRVRILVFsbmZMemtXZ2VTZnAtLTRVQmpnMl9rRlBmbHlMZ2dWVSJ9"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000000000,
+        "nonce": "anon-login-nonce-0001",
+        "method": "POST",
+        "path": "/_matrix/client/v3/login",
+        "token_hash": "anonymous"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000000000\nanon-login-nonce-0001\nPOST\n/_matrix/client/v3/login\nanonymous",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAwMDAwLCJub25jZSI6ImFub24tbG9naW4tbm9uY2UtMDAwMSIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.idHTEPdeqkeGhUXX-Wroz6hDGtFiP3GPUCvXqekze074GnwjHWDBrmVp71Cfoz5oByc9TZrBLu8JghWC-CerEQ",
+      "verify": {
+        "method": "POST",
+        "path": "/_matrix/client/v3/login",
+        "expected_token_hash": "anonymous",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000000500
+      },
+      "expected": {
+        "valid": true,
+        "matrix_code": null
+      }
+    },
+    {
+      "name": "anonymous_login_without_public_key",
+      "description": "已完成首次绑定的登录请求：省略 X-Tjg-Public-Key，服务端使用已存公钥验签。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000000600",
+        "X-Tjg-Nonce": "anon-login-nonce-0002",
+        "X-Tjg-Token-Hash": "anonymous",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAwNjAwLCJub25jZSI6ImFub24tbG9naW4tbm9uY2UtMDAwMiIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3IwL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.uO6bdmcJuRrfvUB6fidvTz9F70qWptkfk5eD967GmQrkSlLWVfEk42Pdu_EVdb-q_XJVJJrqZ5-qP4H2j4xuUg"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000000600,
+        "nonce": "anon-login-nonce-0002",
+        "method": "POST",
+        "path": "/_matrix/client/r0/login",
+        "token_hash": "anonymous"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000000600\nanon-login-nonce-0002\nPOST\n/_matrix/client/r0/login\nanonymous",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAwNjAwLCJub25jZSI6ImFub24tbG9naW4tbm9uY2UtMDAwMiIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3IwL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.uO6bdmcJuRrfvUB6fidvTz9F70qWptkfk5eD967GmQrkSlLWVfEk42Pdu_EVdb-q_XJVJJrqZ5-qP4H2j4xuUg",
+      "verify": {
+        "method": "POST",
+        "path": "/_matrix/client/r0/login",
+        "expected_token_hash": "anonymous",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000001100
+      },
+      "expected": {
+        "valid": true,
+        "matrix_code": null
+      }
+    },
+    {
+      "name": "authenticated_sync_with_query",
+      "description": "普通已认证请求：token_hash=sha256(access_token) 小写 hex，路径含 query 且原样参与签名。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000001000",
+        "X-Tjg-Nonce": "auth-sync-nonce-000001",
+        "X-Tjg-Token-Hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAxMDAwLCJub25jZSI6ImF1dGgtc3luYy1ub25jZS0wMDAwMDEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmM_dGltZW91dD0zMDAwMCZzaW5jZT1zMSIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.Cn04WoiI5ePNjaEvHQTueKEVicnmq8p2_zEwOnovWPywQSPXthVszCkdmsTBocgEojcUrLWGLQbUxlLHt6G-Ng"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000001000,
+        "nonce": "auth-sync-nonce-000001",
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync?timeout=30000&since=s1",
+        "token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000001000\nauth-sync-nonce-000001\nGET\n/_matrix/client/v3/sync?timeout=30000&since=s1\n691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAxMDAwLCJub25jZSI6ImF1dGgtc3luYy1ub25jZS0wMDAwMDEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmM_dGltZW91dD0zMDAwMCZzaW5jZT1zMSIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.Cn04WoiI5ePNjaEvHQTueKEVicnmq8p2_zEwOnovWPywQSPXthVszCkdmsTBocgEojcUrLWGLQbUxlLHt6G-Ng",
+      "verify": {
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync?timeout=30000&since=s1",
+        "expected_token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000001500
+      },
+      "expected": {
+        "valid": true,
+        "matrix_code": null
+      }
+    },
+    {
+      "name": "refresh_with_token_hash_header",
+      "description": "刷新请求：token_hash=sha256(refresh_token) 小写 hex，X-Tjg-Token-Hash 与载荷一致。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000001500",
+        "X-Tjg-Nonce": "refresh-nonce-00000001",
+        "X-Tjg-Token-Hash": "1b4823b4a187d73a30847f437e717794045572f28087254aae7208523c19b622",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAxNTAwLCJub25jZSI6InJlZnJlc2gtbm9uY2UtMDAwMDAwMDEiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9fbWF0cml4L2NsaWVudC92My9yZWZyZXNoIiwidG9rZW5faGFzaCI6IjFiNDgyM2I0YTE4N2Q3M2EzMDg0N2Y0MzdlNzE3Nzk0MDQ1NTcyZjI4MDg3MjU0YWFlNzIwODUyM2MxOWI2MjIifQ.CeSD6oC0gQjGfm2EXPW6E2p9knE_CpXQ_nsuwfSVE8xLfuRUF1lto9nEflwbD6Cbc75Rt5bUgIzDSqHhg6Nyjg"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000001500,
+        "nonce": "refresh-nonce-00000001",
+        "method": "POST",
+        "path": "/_matrix/client/v3/refresh",
+        "token_hash": "1b4823b4a187d73a30847f437e717794045572f28087254aae7208523c19b622"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000001500\nrefresh-nonce-00000001\nPOST\n/_matrix/client/v3/refresh\n1b4823b4a187d73a30847f437e717794045572f28087254aae7208523c19b622",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAxNTAwLCJub25jZSI6InJlZnJlc2gtbm9uY2UtMDAwMDAwMDEiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9fbWF0cml4L2NsaWVudC92My9yZWZyZXNoIiwidG9rZW5faGFzaCI6IjFiNDgyM2I0YTE4N2Q3M2EzMDg0N2Y0MzdlNzE3Nzk0MDQ1NTcyZjI4MDg3MjU0YWFlNzIwODUyM2MxOWI2MjIifQ.CeSD6oC0gQjGfm2EXPW6E2p9knE_CpXQ_nsuwfSVE8xLfuRUF1lto9nEflwbD6Cbc75Rt5bUgIzDSqHhg6Nyjg",
+      "verify": {
+        "method": "POST",
+        "path": "/_matrix/client/v3/refresh",
+        "expected_token_hash": "1b4823b4a187d73a30847f437e717794045572f28087254aae7208523c19b622",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000002000
+      },
+      "expected": {
+        "valid": true,
+        "matrix_code": null
+      }
+    },
+    {
+      "name": "clock_skew_60s_boundary_exceeded",
+      "description": "签名本身有效，但校验时刻超出 60 秒时钟偏差窗口。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000002000",
+        "X-Tjg-Nonce": "clock-skew-nonce-0001",
+        "X-Tjg-Token-Hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAyMDAwLCJub25jZSI6ImNsb2NrLXNrZXctbm9uY2UtMDAwMSIsIm1ldGhvZCI6IkdFVCIsInBhdGgiOiIvX21hdHJpeC9jbGllbnQvdjMvc3luYyIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.ZQMTINrTdDmL0B872S9khhvV_nXJTRjnLS6mnH8xac2HFDQwfK6d01FfkL3jxAZJBt-bY4riiEEj0njZ_1lGJA"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000002000,
+        "nonce": "clock-skew-nonce-0001",
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000002000\nclock-skew-nonce-0001\nGET\n/_matrix/client/v3/sync\n691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAyMDAwLCJub25jZSI6ImNsb2NrLXNrZXctbm9uY2UtMDAwMSIsIm1ldGhvZCI6IkdFVCIsInBhdGgiOiIvX21hdHJpeC9jbGllbnQvdjMvc3luYyIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.ZQMTINrTdDmL0B872S9khhvV_nXJTRjnLS6mnH8xac2HFDQwfK6d01FfkL3jxAZJBt-bY4riiEEj0njZ_1lGJA",
+      "verify": {
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "expected_token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000062001
+      },
+      "expected": {
+        "valid": false,
+        "matrix_code": "M_CLIENT_PROOF_REQUIRED"
+      }
+    },
+    {
+      "name": "token_hash_mismatch",
+      "description": "签名有效，但服务端期望的 token_hash 与载荷/请求头不一致。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000002500",
+        "X-Tjg-Nonce": "token-mismatch-nonce01",
+        "X-Tjg-Token-Hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAyNTAwLCJub25jZSI6InRva2VuLW1pc21hdGNoLW5vbmNlMDEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmMiLCJ0b2tlbl9oYXNoIjoiNjkxMTI5ZDQ0ZTA2NGFlODYyZTEzODllYzdiZDQxYmNjMTFkZDZlNWUyMWEzODQ5MDVjZTZjNjQ3NjcxZmJhNSJ9.atXGK4h8eBiMd5qoHOYDnslDuj7TQIoqyc4c-zPlhYuhrexDfTE73jYVSxJRa-SakVBtN7nCCEtSK8m09XcREw"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000002500,
+        "nonce": "token-mismatch-nonce01",
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000002500\ntoken-mismatch-nonce01\nGET\n/_matrix/client/v3/sync\n691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAyNTAwLCJub25jZSI6InRva2VuLW1pc21hdGNoLW5vbmNlMDEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmMiLCJ0b2tlbl9oYXNoIjoiNjkxMTI5ZDQ0ZTA2NGFlODYyZTEzODllYzdiZDQxYmNjMTFkZDZlNWUyMWEzODQ5MDVjZTZjNjQ3NjcxZmJhNSJ9.atXGK4h8eBiMd5qoHOYDnslDuj7TQIoqyc4c-zPlhYuhrexDfTE73jYVSxJRa-SakVBtN7nCCEtSK8m09XcREw",
+      "verify": {
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "expected_token_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000003000
+      },
+      "expected": {
+        "valid": false,
+        "matrix_code": "M_CLIENT_BINDING_MISMATCH"
+      }
+    },
+    {
+      "name": "path_mismatch",
+      "description": "签名有效，但请求路径与 Proof 载荷内路径不同（例如路径替换攻击）。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000003000",
+        "X-Tjg-Nonce": "path-mismatch-nonce01",
+        "X-Tjg-Token-Hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAzMDAwLCJub25jZSI6InBhdGgtbWlzbWF0Y2gtbm9uY2UwMSIsIm1ldGhvZCI6IkdFVCIsInBhdGgiOiIvX21hdHJpeC9jbGllbnQvdjMvc3luYyIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.VJvhFvK9-kV1XbUWWKavDWJ9gZzA-bguTKDTek1yP2lhm0Vm10ZoP5kkJ--4Isj6oTvzUQ5K7ms0jm50j65ZSg"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000003000,
+        "nonce": "path-mismatch-nonce01",
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000003000\npath-mismatch-nonce01\nGET\n/_matrix/client/v3/sync\n691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAzMDAwLCJub25jZSI6InBhdGgtbWlzbWF0Y2gtbm9uY2UwMSIsIm1ldGhvZCI6IkdFVCIsInBhdGgiOiIvX21hdHJpeC9jbGllbnQvdjMvc3luYyIsInRva2VuX2hhc2giOiI2OTExMjlkNDRlMDY0YWU4NjJlMTM4OWVjN2JkNDFiY2MxMWRkNmU1ZTIxYTM4NDkwNWNlNmM2NDc2NzFmYmE1In0.VJvhFvK9-kV1XbUWWKavDWJ9gZzA-bguTKDTek1yP2lhm0Vm10ZoP5kkJ--4Isj6oTvzUQ5K7ms0jm50j65ZSg",
+      "verify": {
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync?timeout=1",
+        "expected_token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000003500
+      },
+      "expected": {
+        "valid": false,
+        "matrix_code": "M_CLIENT_PROOF_REQUIRED"
+      }
+    },
+    {
+      "name": "key_id_header_mismatch",
+      "description": "X-Tjg-Key-Id 与公钥 JWK 指纹不一致。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "X-Tjg-Timestamp": "1790000003500",
+        "X-Tjg-Nonce": "key-id-mismatch-nonce1",
+        "X-Tjg-Token-Hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAzNTAwLCJub25jZSI6ImtleS1pZC1taXNtYXRjaC1ub25jZTEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmMiLCJ0b2tlbl9oYXNoIjoiNjkxMTI5ZDQ0ZTA2NGFlODYyZTEzODllYzdiZDQxYmNjMTFkZDZlNWUyMWEzODQ5MDVjZTZjNjQ3NjcxZmJhNSJ9.eeCXJY7rya_MTt_MsshisTmry1c-xni3rBCpwqnj0Kzm1nr9CaT6xfi1iekmO_RY3ss8MBX-huPqucGy0WYMGA"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000003500,
+        "nonce": "key-id-mismatch-nonce1",
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000003500\nkey-id-mismatch-nonce1\nGET\n/_matrix/client/v3/sync\n691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDAzNTAwLCJub25jZSI6ImtleS1pZC1taXNtYXRjaC1ub25jZTEiLCJtZXRob2QiOiJHRVQiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL3N5bmMiLCJ0b2tlbl9oYXNoIjoiNjkxMTI5ZDQ0ZTA2NGFlODYyZTEzODllYzdiZDQxYmNjMTFkZDZlNWUyMWEzODQ5MDVjZTZjNjQ3NjcxZmJhNSJ9.eeCXJY7rya_MTt_MsshisTmry1c-xni3rBCpwqnj0Kzm1nr9CaT6xfi1iekmO_RY3ss8MBX-huPqucGy0WYMGA",
+      "verify": {
+        "method": "GET",
+        "path": "/_matrix/client/v3/sync",
+        "expected_token_hash": "691129d44e064ae862e1389ec7bd41bcc11dd6e5e21a384905ce6c647671fba5",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000004000
+      },
+      "expected": {
+        "valid": false,
+        "matrix_code": "M_CLIENT_PROOF_REQUIRED"
+      }
+    },
+    {
+      "name": "tampered_signature",
+      "description": "改动签名末字节，验签必须失败。",
+      "headers": {
+        "X-Tjg-Proof-Version": "1",
+        "X-Tjg-Install-Id": "install-7f3a9c2e5b1d4a60",
+        "X-Tjg-Key-Id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "X-Tjg-Timestamp": "1790000004000",
+        "X-Tjg-Nonce": "tampered-sig-nonce-01",
+        "X-Tjg-Token-Hash": "anonymous",
+        "X-Tjg-Proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDA0MDAwLCJub25jZSI6InRhbXBlcmVkLXNpZy1ub25jZS0wMSIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.fD3JbOVBiDVyFaZQqqMJef9H9gi0U2z8pLZlWf2tYbR5cn3Sz4Fs8oDz3GyostbmixJ-FnZ6jwVDa6aUf3HUKw",
+        "X-Tjg-Public-Key": "eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImxfNldxQ0h3T2p6MnlydW45bmVVUlFrTnZLV3RFYU9SWnByelNPemtmZlUiLCJ5IjoiV2d6V2NwRVRILVFsbmZMemtXZ2VTZnAtLTRVQmpnMl9rRlBmbHlMZ2dWVSJ9"
+      },
+      "payload": {
+        "install_id": "install-7f3a9c2e5b1d4a60",
+        "key_id": "Ha6FR6D_fNdqGQdonJ4kpA",
+        "ts": 1790000004000,
+        "nonce": "tampered-sig-nonce-01",
+        "method": "POST",
+        "path": "/_matrix/client/v3/login",
+        "token_hash": "anonymous"
+      },
+      "signing_input": "v1\ninstall-7f3a9c2e5b1d4a60\nHa6FR6D_fNdqGQdonJ4kpA\n1790000004000\ntampered-sig-nonce-01\nPOST\n/_matrix/client/v3/login\nanonymous",
+      "proof": "v1.eyJpbnN0YWxsX2lkIjoiaW5zdGFsbC03ZjNhOWMyZTViMWQ0YTYwIiwia2V5X2lkIjoiSGE2RlI2RF9mTmRxR1Fkb25KNGtwQSIsInRzIjoxNzkwMDAwMDA0MDAwLCJub25jZSI6InRhbXBlcmVkLXNpZy1ub25jZS0wMSIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL19tYXRyaXgvY2xpZW50L3YzL2xvZ2luIiwidG9rZW5faGFzaCI6ImFub255bW91cyJ9.fD3JbOVBiDVyFaZQqqMJef9H9gi0U2z8pLZlWf2tYbR5cn3Sz4Fs8oDz3GyostbmixJ-FnZ6jwVDa6aUf3HUKw",
+      "verify": {
+        "method": "POST",
+        "path": "/_matrix/client/v3/login",
+        "expected_token_hash": "anonymous",
+        "public_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"l_6WqCHwOjz2yrun9neURQkNvKWtEaORZprzSOzkffU\",\"y\":\"WgzWcpETH-QlnfLzkWgeSfp--4UBjg2_kFPflyLggVU\"}",
+        "max_clock_skew_seconds": 60,
+        "now_ms": 1790000004500
+      },
+      "expected": {
+        "valid": false,
+        "matrix_code": "M_CLIENT_PROOF_REQUIRED"
+      }
+    }
+  ]
+}

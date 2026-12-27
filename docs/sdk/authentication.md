@@ -16,6 +16,7 @@
 - [第三方标识 3PID](#第三方标识-3pid)
 - [Guest 访客](#guest-访客)
 - [QR 登录令牌](#qr-登录令牌)
+- [客户端访问 Proof 与 app_only 接入](#客户端访问-proof-与-app_only-接入)
 - [客户端易错点清单](#客户端易错点清单)
 
 ---
@@ -434,6 +435,81 @@ async function refresh(base: string, refreshToken: string) {
 
 ---
 
+## 客户端访问 Proof 与 app_only 接入
+
+当服务端 `client_access.mode` 为 `audit` 或 `app_only` 时，除豁免路径外，每个请求都必须携带
+`TJG-Client-Proof v1` 请求头。完整字节级契约与测试向量见
+[`docs/contracts/tjg-client-proof-v1.md`](../contracts/tjg-client-proof-v1.md)，本节是 SDK 接入摘要。
+
+### 接入前提
+
+- 客户端版本必须内置设备身份（P-256 密钥对 + `install_id` + `key_id`），并能对任意请求生成 Proof 头；
+- `Tjg` 已通过 `VITE_CLIENT_PROOF_MODE=off|audit|enforce` 控制是否注入：默认 `off`（对接 `matrix_open`），
+  `audit` 只记录失败，`enforce` 签不出 Proof 时直接阻断请求且生产构建禁止回退浏览器 fetch；
+- Proof 私钥只存放在客户端 Rust 侧安全存储（桌面 keyring / Android Keystore / iOS Keychain），
+  JS 层只拿公开身份与已签名 Header，禁止将私钥写入 localStorage 或上传服务端；
+- 服务端 `app_only` 前必须先以 `audit` 模式灰度，确认拒绝原因中不再有正常客户端；
+- 启用 `require_attestation=true` 时客户端还需在请求头附带 `X-Tjg-Attestation`（Play Integrity / App Attest /
+  DeviceCheck 凭证）；启用 `require_mtls=true` 时需通过部署侧分发的客户端证书经可信网关访问。
+
+### 请求头（每次请求与重试都要重新生成 timestamp/nonce）
+
+```http
+Authorization: Bearer <access_token>
+X-Tjg-Proof-Version: 1
+X-Tjg-Install-Id: <install_id>
+X-Tjg-Key-Id: <key_id>
+X-Tjg-Timestamp: <unix_ms>
+X-Tjg-Nonce: <base64url 随机值，16..=64 字符>
+X-Tjg-Token-Hash: <sha256 hex 或 anonymous>
+X-Tjg-Public-Key: <base64url(规范化 JWK)，仅首次匿名绑定/登录注册时需要>
+X-Tjg-Proof: v1.<base64url(payload JSON)>.<base64url(64字节 r||s)>
+```
+
+- `X-Tjg-Timestamp` 必须与服务端时钟偏差在 `proof_max_clock_skew_seconds`（默认 60s）内；
+- `X-Tjg-Nonce` 在 `proof_nonce_ttl_seconds`（默认 120s）内不可复用；
+- 匿名入口（登录/注册/密码重置等）`X-Tjg-Token-Hash` 与载荷 `token_hash` 固定为 `anonymous`，
+  首次请求通过 `X-Tjg-Public-Key` 提交公钥并绑定 `install_id`；
+- 已认证请求 `token_hash = sha256(access_token 原文)` 小写十六进制；刷新请求
+  `token_hash = sha256(refresh_token 原文)` 小写十六进制，同时放在 `X-Tjg-Token-Hash` 头；
+- 签名原文为 8 行 `\n` 分隔（末尾无换行）：`v1`、`install_id`、`key_id`、`ts`、`nonce`、`METHOD`（大写）、
+  `path_with_query`、`token_hash`。
+
+### 设备安装绑定与生命周期
+
+| 时机 | 客户端动作 | 服务端动作 |
+|---|---|---|
+| 首次启动 | 生成/加载 P-256 密钥对与 `install_id`，计算 `key_id` | — |
+| 登录/注册成功 | 沿用同一设备身份，`X-Tjg-Public-Key` 提交公钥 | upsert `client_installations`，写入新签发 access/refresh token 的 `token_client_bindings` |
+| 普通请求 | 用 `sha256(access_token)` 生成 Proof | 校验 Proof + 设备状态 + Token 绑定 |
+| 刷新 | 用 `sha256(refresh_token)` 生成 Proof | 校验后把新 access/refresh token 延续绑定到同一 `install_id`/`key_id` |
+| 登出 | 正常调用 `/logout` 或 `/logout/all` | 删除对应 Token 绑定 |
+| 设备被吊销 | 收到 `M_CLIENT_REVOKED`，停止使用旧 Token | 安装标记 `revoked`、删除该安装全部 Token 绑定并即时清理缓存 |
+| 更换设备/重装 | 生成新密钥对与 `install_id`，重新登录完成绑定 | — |
+
+### Proof 错误码
+
+| errcode | HTTP | 含义 | 客户端处理 |
+|---|---|---|---|
+| `M_CLIENT_PROOF_REQUIRED` | 401 | 缺少/无效 Proof（版本、头、时间窗、签名、公钥格式、载荷不匹配、首次绑定冲突） | 校准时钟后用新 nonce/ts 重签重试一次；仍失败提示升级客户端 |
+| `M_CLIENT_PROOF_REPLAY` | 403 | nonce 已使用 | 重新生成 nonce/ts 重签重试 |
+| `M_CLIENT_FORBIDDEN` | 403 | Origin 不在允许列表、`app_only` 访问浏览器回退页、mTLS 客户端证书缺失或不受信 | 停止本次请求并提示环境不受支持；mTLS 场景检查客户端证书部署 |
+| `M_CLIENT_REVOKED` | 403 | 设备安装已吊销 | 清理本地 Token/会话并重新登录/重新绑定 |
+| `M_CLIENT_ATTESTATION_REQUIRED` | 403 | 需要有效应用证明凭证，或验证服务判定不通过 | 重新采集 `X-Tjg-Attestation` 后重试；无法采集时提示升级 |
+| `M_CLIENT_BINDING_MISMATCH` | 403 | Token 未绑定安装，或 `install_id`/`key_id`/`token_hash` 与绑定不一致 | 清理本地会话与 Token，重新登录建立新绑定 |
+
+### 客户端升级要求
+
+- 旧版未实现 Proof 的客户端在 `app_only` 下会收到 `M_CLIENT_PROOF_REQUIRED`，必须升级到支持
+  `TJG-Client-Proof v1` 的版本；仅支持 `matrix_open` 的构建不应对接 `app_only` 服务端；
+- 新版本必须同时覆盖匿名首次绑定、access 请求、refresh 请求三类 Proof，并在重试时刷新 timestamp/nonce；
+- 服务端可随时通过 `require_attestation` / `require_mtls` 收紧策略：客户端若收到
+  `M_CLIENT_ATTESTATION_REQUIRED` / `M_CLIENT_FORBIDDEN`，属于策略不满足而非网络错误，不得无限重试；
+- 协议版本升级将提升 `X-Tjg-Proof-Version`，服务端 `client_access.proof_version` 切换前会先灰度；
+  客户端应按 `M_CLIENT_PROOF_REQUIRED` + 提示升级处理不兼容版本。
+
+---
+
 ## 客户端易错点清单
 
 | # | 易错点 | 正确做法 |
@@ -446,3 +522,6 @@ async function refresh(base: string, refreshToken: string) {
 | 6 | 改密/停用不带 `auth` | 都会 401 + `flows`，先走 UIA |
 | 7 | 忘掉 refresh 轮换 | 新 `refresh_token` 覆盖旧值 |
 | 8 | 用 `?access_token=` 给 `<img>` 传 token | 用非鉴权 `/_matrix/media/v3/thumbnail/...`，或 fetch 成 blob |
+| 9 | `app_only` 下普通请求不带 `TJG-Client-Proof` 头 | 按 [客户端访问 Proof](#客户端访问-proof-与-app_only-接入) 每次请求重签，重试刷新 timestamp/nonce |
+| 10 | 刷新请求不把 `sha256(refresh_token)` 放进 `X-Tjg-Token-Hash` | 刷新 Proof 的 `token_hash` 必须是 refresh token 哈希，并与请求体一致 |
+| 11 | 把 `M_CLIENT_REVOKED` / `M_CLIENT_BINDING_MISMATCH` 当网络错误重试 | 清理本地会话并重新登录绑定 |

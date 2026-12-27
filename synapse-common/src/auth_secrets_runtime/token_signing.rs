@@ -222,6 +222,11 @@ pub(crate) fn resolve_ring(active_kid: &str, entries: &[SecretKeyEntry]) -> Resu
     Ok(TokenSigningRing { active_kid: active_kid.to_string(), keys })
 }
 
+/// 启动配置校验入口：真实解析 PKCS#8 私钥并校验与声明算法匹配。
+pub(crate) fn validate_private_key(kid: &str, algorithm: Option<&str>, pem: &str) -> Result<(), String> {
+    parse_key(kid, algorithm, pem).map(|_| ())
+}
+
 fn parse_es256_key(pem: &str) -> Result<p256::ecdsa::SigningKey, String> {
     let secret =
         <p256::SecretKey as p256::pkcs8::DecodePrivateKey>::from_pkcs8_pem(pem).map_err(|error| error.to_string())?;

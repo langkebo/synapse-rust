@@ -6,8 +6,8 @@ use synapse_services::client_access::ClientProofContext;
 
 use super::*;
 use crate::routes::client_access::{
-    bind_new_session_tokens, clear_user_token_bindings_best_effort, rebind_refreshed_tokens,
-    unbind_access_token_best_effort,
+    audit_install_id, audit_request_id, bind_new_session_tokens, clear_user_token_bindings_best_effort,
+    log_security_audit, rebind_refreshed_tokens, signing_kid_for_audit, unbind_access_token_best_effort,
 };
 use crate::routes::extractors::AuthenticatedUser;
 use crate::routes::formatting::format_token_response;
@@ -112,6 +112,14 @@ pub(crate) async fn login(
             &[(&access_token, "access"), (&refresh_token, "refresh")],
         )
         .await?;
+        log_security_audit(
+            "auth.login.m_token",
+            &audit_request_id(&headers),
+            &user_id,
+            &audit_install_id(proof.as_ref(), &headers),
+            &signing_kid_for_audit(),
+            &format!("device_id={device_id}"),
+        );
         return Ok(Json(format_token_response(
             &access_token,
             &refresh_token,
@@ -171,6 +179,22 @@ pub(crate) async fn login(
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to generate refresh token", e))?;
 
+        bind_new_session_tokens(
+            &state,
+            proof.as_ref(),
+            &headers,
+            user_id,
+            &[(&access_token, "access"), (&refresh_token, "refresh")],
+        )
+        .await?;
+        log_security_audit(
+            "auth.login.application_service",
+            &audit_request_id(&headers),
+            user_id,
+            &audit_install_id(proof.as_ref(), &headers),
+            &signing_kid_for_audit(),
+            &format!("device_id={device_id} as_id={}", service.as_id),
+        );
         return Ok(Json(format_token_response(
             &access_token,
             &refresh_token,
@@ -272,6 +296,14 @@ pub(crate) async fn login(
         &[(&access_token, "access"), (&refresh_token, "refresh")],
     )
     .await?;
+    log_security_audit(
+        "auth.login.password",
+        &audit_request_id(&headers),
+        &user.user_id(),
+        &audit_install_id(proof.as_ref(), &headers),
+        &signing_kid_for_audit(),
+        &format!("device_id={device_id}"),
+    );
 
     Ok(Json(format_token_response(
         &access_token,
@@ -403,7 +435,7 @@ pub(crate) async fn refresh_token(
         }
     }
 
-    let (new_access, new_refresh, device_id) = ctx.token_auth.refresh_token(refresh_token).await?;
+    let (new_access, new_refresh, device_id, user_id) = ctx.token_auth.refresh_token(refresh_token).await?;
     rebind_refreshed_tokens(
         &state,
         proof.as_ref(),
@@ -412,6 +444,14 @@ pub(crate) async fn refresh_token(
         &[(&new_access, "access"), (&new_refresh, "refresh")],
     )
     .await?;
+    log_security_audit(
+        "auth.refresh",
+        &audit_request_id(&headers),
+        &user_id,
+        &audit_install_id(proof.as_ref(), &headers),
+        &signing_kid_for_audit(),
+        &format!("device_id={device_id}"),
+    );
 
     Ok(Json(json!({
         "access_token": new_access,

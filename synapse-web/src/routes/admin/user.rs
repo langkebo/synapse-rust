@@ -1,4 +1,4 @@
-use super::audit::{record_audit_event, resolve_request_id};
+use super::audit::{audit_user_write, record_audit_event, resolve_request_id};
 use crate::routes::context::AdminContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::AdminUser;
@@ -848,6 +848,7 @@ pub async fn create_or_update_user_v2(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
     MatrixPath(user_id): MatrixPath<UserId>,
+    headers: HeaderMap,
     MatrixJson(body): MatrixJson<CreateUpdateUserRequest>,
 ) -> Result<Json<Value>, ApiError> {
     if body.admin.is_some() || body.user_type.is_some() {
@@ -858,7 +859,6 @@ pub async fn create_or_update_user_v2(
         let target_is_admin = ctx.user_service.get_user(&user_id).await?.is_some_and(|user| user.is_admin);
         ensure_super_admin_when_target_is_admin(target_is_admin, &admin)?;
     }
-
     ctx.admin_user_service
         .create_or_update_user_v2(
             &user_id,
@@ -870,7 +870,7 @@ pub async fn create_or_update_user_v2(
             body.password.as_deref(),
         )
         .await?;
-
+    audit_user_write(&ctx, &admin.user_id, "admin.user.create_or_update", &user_id, &headers, json!({})).await?;
     Ok(Json(json!({})))
 }
 
@@ -941,13 +941,13 @@ pub struct BatchCreateUser {
 pub async fn batch_create_users(
     admin: AdminUser,
     State(ctx): State<AdminContext>,
+    headers: HeaderMap,
     MatrixJson(body): MatrixJson<BatchCreateUsersRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let has_admin_request = body.users.iter().any(|u| u.admin.unwrap_or(false));
     if has_admin_request {
         ensure_super_admin_for_privilege_change(&admin)?;
     }
-
     let users: Vec<(String, String, Option<String>, bool)> = body
         .users
         .iter()
@@ -961,7 +961,7 @@ pub async fn batch_create_users(
         })
         .collect();
     let result = ctx.admin_user_service.batch_create_users(&users).await?;
-
+    audit_user_write(&ctx, &admin.user_id, "admin.user.batch_create", "batch", &headers, json!({})).await?;
     Ok(Json(json!({
         "created": result.succeeded,
         "failed": result.failed,

@@ -428,7 +428,7 @@ def iter_fn_defs(src: str):
     signature, so the query struct a handler deserializes is invisible there.
 
     The predicates are the `cfg(...)` gates on the item itself. They matter:
-    `#[cfg(feature = "saml-sso")] impl RouteModule for SamlModule` is a whole
+    `#[cfg(feature = "server-notifications")] impl RouteModule for ...` is a whole
     conditional surface, and a definition that cannot compile in a lane must not
     be treated as a callable root in that lane.
     """
@@ -1032,8 +1032,8 @@ def parse_use_tree(text: str, prefix=None) -> list:
 #     the `default` set (the golden fixtures) and `default + all-extensions`
 #     (the maximally complete lane the SDK ingests).
 #   * RUN TIME — `ProfileFlags`. This is the *profile*: `default` / `worker` /
-#     `all`. Exactly two routers are merged only when their flag is on
-#     (`worker::create_worker_body_router`, `oidc::create_oidc_router`).
+#     `all`. A router is merged only when its flag is on
+#     (`worker::create_worker_body_router`).
 #
 # Collapsing them hides two different lies: a route the ledger promises in a
 # lane that cannot compile it, and a route it promises in a profile whose router
@@ -1128,8 +1128,8 @@ def gated_router_builders(files: dict) -> dict:
     Read out of `route_module.rs::*::merge_into`, the one place where a runtime
     flag chooses *between* two routers::
 
-        if oidc::oidc_enabled(&sso_ctx) { router.merge(oidc::create_oidc_router(state)) }
-        else                           { router.merge(oidc::create_oidc_fallback_router()) }
+        if flags.worker_enabled { router.merge(worker::create_worker_body_router(state)) }
+        else                    { router.merge(worker::create_worker_fallback_router()) }
 
     Only the `if` branch is gated: the `else` branch's router is merged whenever
     the module is, so its routes are always-on. The map is not taken on faith —
@@ -1185,12 +1185,9 @@ def resolve_label(path: str, registrars, table: list):
     unqualified per-function rule, then a file-level rule.
 
     File order — rather than "highest priority wins" — is what lets the ledger
-    differ by lane. `/.well-known/jwks.json` is `oidc_fallback` in the default
-    lane and `oidc` in `all-extensions`: the latter compiles the full OIDC
-    router as well, so the route has two registrars there, and the ledger
-    records whichever registered first. Listing the `create_oidc_router` rule
-    above the fallback one reproduces exactly that, without the extractor
-    needing to know anything about lanes.
+    differ by lane: when two lanes both register a path, the rule listed first
+    reproduces the ledger without the extractor needing to know anything about
+    lanes.
 
     Returns `None` when nothing decides: rules disagree with nothing to order
     them by. The caller fails loudly — an arbitrary pick would silently rename
@@ -2297,7 +2294,7 @@ def check_annotation_fidelity(res=None) -> list:
     # The handler/query layers below need the evaluated union surface anyway;
     # compute it once here so layer 4 can tell "shipped but missing from the
     # fixture" (a real failure) from "declared but not shipped" (P4-2: a route
-    # gated on a feature `all-extensions` no longer enables, e.g. `cas-sso`).
+    # gated on a feature not enabled by the current lane, e.g. `privacy-ext`).
     guard_res = res
     if guard_res is None:
         guard_res = Resolver(load_sources())
@@ -2633,7 +2630,7 @@ class Resolver:
         for rel, src in files.items():
             for name, params, body, preds in iter_fn_defs(src):
                 # A definition that cannot compile in this lane is not callable
-                # here; keeping it would let a `#[cfg(feature = "saml-sso")] impl`
+                # here; keeping it would let a `#[cfg(feature = "server-notifications")] impl`
                 # leak its routes into the default-feature lane.
                 if not cfg_all_allow(preds, features):
                     continue
@@ -2938,13 +2935,11 @@ class Resolver:
 
         Composed of two things that are each insufficient alone:
 
-        * **the module gates of every registering file.** A route defined in
-          `cas.rs` is compiled only with `cas-sso`, no matter who mounts it.
-          This is also what fixes `/login`: the relative path `/login` is
-          registered by both the CAS router (gated) and the auth-compat router
-          (not), and the ledger key is the absolute path — so the ungated claim
-          leaks in. Unioning the registering files' gates restores the
-          condition that actually governs the row.
+        * **the module gates of every registering file.** A route defined in a
+          feature-gated module is compiled only with that feature, no matter who
+          mounts it. Unioning the registering files' gates restores the
+          condition that actually governs the row (and prevents an ungated
+          absolute-path claim from leaking into lanes that cannot compile it).
         * **the narrowest recorded `cfg` scope.** The defining function's own
           `#[cfg(feature = "voip-tracking")] { .. }` block is not a module gate,
           so it can only come from here. Narrowest rather than union: the
@@ -3801,8 +3796,8 @@ def load_lanes() -> dict:
 def all_declared_features() -> frozenset:
     """`Cargo.toml` 声明的**全部** feature 闭包（并集，不按 lane 裁剪）。
 
-    P4-2 起 `cas-sso` 是"已声明、但不随 `all-extensions` 出货"的 feature。
-    它仍会参与编译（`#[cfg(feature = "cas-sso")]`），所以：
+    `Cargo.toml` 中声明的 feature 即使不在默认 lane（golden）或 `all-extensions`
+    组合内，也仍可能被显式开启参与编译，所以：
       * 派生表必须按本函数建表，否则显式开该 feature 时路由会静默消失；
       * S-14 / R3 用它识别"合法缺席 ledger"的门控路由。
     """
@@ -3820,7 +3815,7 @@ def profile_sets(res: Resolver) -> dict:
     merged there:
       * `default` — always-merged routers only
       * `worker`  — plus the `worker_enabled` router
-      * `all`     — plus the `oidc_enabled` router
+      * `all`     — plus the `worker_enabled` router (same surface as `worker`)
 
     Monotone by construction. The committed fixtures were produced by the
     hand-written `*_route_manifest()` functions, *not* by this code, so agreeing
@@ -3873,10 +3868,10 @@ def unexplained_undeclared(router_set: set, ledger_all: set) -> list:
     """S-14 predicate with the P4-2 exemption applied.
 
     A route gated **solely** on a feature that `Cargo.toml` declares but that no
-    ledger lane compiles (currently `cas-sso`, removed from `all-extensions`)
-    may legitimately be absent from both fixtures: it is served only when a
-    caller opts into that feature explicitly, and the shipped combination does
-    not include it. Anything else missing from both lanes is a genuine omission.
+    ledger lane compiles may legitimately be absent from both fixtures: it is
+    served only when a caller opts into that feature explicitly, and the shipped
+    combination does not include it. Anything else missing from both lanes is a
+    genuine omission.
 
     The gate is read from a resolver built with *all declared* features, so the
     `#[cfg]` predicates exist; `all_routes()` is required because that pass — not
@@ -4039,9 +4034,8 @@ def main() -> int:
     #   ledger_export_sdk/  `all-extensions` compile — the maximally complete
     #                       lane the SDK ingests
     # Judging completeness against the golden lane alone makes every
-    # feature-gated router look "undeclared" — voice, cas, saml,
-    # server-notifications, voip-tracking and builtin-oidc are simply not
-    # compiled there. That is how the real omissions hid: 102 entries, 102 of
+    # feature-gated router look "undeclared" — optional feature routers are
+    # simply not compiled there. That is how the real omissions hid: 102 entries, 102 of
     # which were noise, so nobody looked at the list. Against the union the
     # same measurement is 22, every one a genuinely missing declaration.
     ledger = load_lane("ledger_export")

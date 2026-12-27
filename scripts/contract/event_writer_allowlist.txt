@@ -26,7 +26,9 @@
 # ── 审计表写入：`record_audit_event` → `admin_audit_service.create_event` → `audit_events` ──
 # 管理操作留痕，不产生房间 PDU/EDU；对联邦无广播，因此不占 `events` 流。
 acknowledge_alert	POST	/_synapse/admin/v1/telemetry/alerts/{alert_id}/ack	# 直接调 admin_audit_service.create_event 写 audit_events（告警确认留痕），不写房间 DAG
+batch_create_users	POST	/_synapse/admin/v1/users/batch	# 经 audit_user_write → record_audit_event 写 audit_events；批量建号留痕不写房间 DAG
 create_audit_event	POST	/_synapse/admin/v1/audit/events	# 本路由就是审计事件的公开写入端点，目标表 audit_events
+create_or_update_user_v2	PUT	/_synapse/admin/v2/users/{user_id}	# 经 audit_user_write → record_audit_event 写 audit_events；建号/改号留痕不写房间 DAG
 deactivate_user	POST	/_synapse/admin/v1/deactivate/{user_id}	# 经 record_audit_event 写 audit_events；反激活本身不发房间事件
 deactivate_user	POST	/_synapse/admin/v1/users/{user_id}/deactivate	# 同上（v1 路径别名）
 delete_user	DELETE	/_synapse/admin/v1/users/{user_id}	# 经 record_audit_event 写 audit_events；删号不写房间 DAG

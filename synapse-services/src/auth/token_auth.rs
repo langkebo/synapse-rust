@@ -35,8 +35,8 @@ pub trait TokenAuth: Send + Sync {
     /// cache invalidation during rotation (P2-12, Synapse v1.154 #19483).
     async fn generate_refresh_token(&self, user_id: &str, device_id: &str, access_token: &str) -> ApiResult<String>;
 
-    /// See [`refresh_token`].
-    async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String)>;
+    /// See [`refresh_token`]; returns `(access_token, refresh_token, device_id, user_id)`.
+    async fn refresh_token(&self, refresh_token: &str) -> ApiResult<(String, String, String, String)>;
 
     /// See [`logout`].
     async fn logout(&self, access_token: &str, device_id: Option<&str>) -> ApiResult<()>;

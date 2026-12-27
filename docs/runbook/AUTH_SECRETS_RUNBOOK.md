@@ -1,0 +1,190 @@
+# auth_secrets 密钥运维手册
+
+适用配置段：`auth_secrets:`（`token_signing`、`email_token_hmac`、`password_pepper`、`smtp_password`）。
+相关文档：
+
+- 设计依据：`docs/CLIENT_ACCESS_SECURITY_OPTIMIZATION_2026-12-27.md` §3.4
+- 协议与固定向量：`docs/contracts/tjg-client-proof-v1.md`
+- 监控告警：`docs/monitoring/client-access.md`
+- 配置模板：`docker/config/homeserver.yaml` 的 `auth_secrets:` / `client_access:` 注释示例
+- 运维脚本：`scripts/ops/auth_secret_rotate.sh`、`scripts/ops/auth_secret_rotation_drill.sh`
+
+## 1. 密钥清单与边界
+
+| 配置路径 | 用途 | 算法 / 格式 | 轮换策略 | 是否可下发前端 |
+|---|---|---|---|---|
+| `auth_secrets.token_signing.keys[*]` | 签发/校验 access token（JWT） | `ES256` 或 `EdDSA`；PKCS#8 PEM 私钥，算法必须与声明匹配 | 正常轮换双 key 过渡；泄露时应急轮换 | 禁止 |
+| `auth_secrets.email_token_hmac.keys[*]` | 邮箱验证 token 的 HMAC 后落库 | 对称密钥，生产至少 32 字节 | 正常轮换，旧 key 保留至旧 token 过期 | 禁止 |
+| `auth_secrets.password_pepper.keys[*]` | 密码 Argon2 前的服务端 pepper（`enabled: true` 时生效） | 对称密钥，生产至少 32 字节 | 正常轮换，登录成功时平滑升级 | 禁止 |
+| `auth_secrets.smtp_password` | 覆盖 `smtp.password` | 任意非空串 | 在邮件服务商侧轮换后同步引用 | 禁止 |
+
+原则：
+
+- 真实密钥只进 `env:`、`file:` 或 `kms:`/`hsm:` 引用，禁止进入 Git、镜像层、日志或测试夹具；
+- 各类密钥相互独立，禁止复用同一密钥或同一 `kid` 语义；
+- `Debug`/配置转储/日志只允许出现 `kid`、算法与来源（`env`/`file`/`kms`），不得打印密钥值或明文 Token；
+- 启动时一次性解析并校验：引用缺失、对称密钥过弱、私钥无法解析为 PKCS#8、算法不匹配、`active_kid` 不存在、重复 `kid`、生产环境占位/默认值，均拒绝启动。
+
+## 2. 密钥来源
+
+| 引用形式 | 解析方式 | 适用场景 |
+|---|---|---|
+| `env:VAR_NAME` | 读取环境变量 | 容器/编排注入 secret |
+| `file:/run/secrets/<name>` | 读取文件并去掉尾部 CR/LF；建议属主为服务用户、权限 `0600` | 默认推荐（Docker secret / systemd LoadCredential） |
+| `kms:<REF>` / `hsm:<REF>` | 调用环境变量 `SYNAPSE_AUTH_SECRETS_RESOLVER` 指定的外部命令，参数为完整引用字符串（如 `kms:projects/...` 或 `hsm:slot=0;label=token-signing`），stdout 输出密钥值 | 云 KMS / HSM |
+
+KMS/HSM 解析器要求：
+
+- 必须是可执行文件/脚本，启动期同步调用，**快速、非交互、无网络交互确认**；
+- 成功 exit 0 且 stdout 仅输出密钥值（可带单个尾部换行）；失败返回非 0 或输出空值会阻止启动；
+- 解析器自身凭据（如云 KMS 访问令牌）走运行环境，不要写进命令行参数；
+- 解析结果只在进程内按 `kid` 缓存，请求热路径不访问 KMS/HSM；轮换后需重启或滚动重载；
+- 本仓库不内置任何云厂商 SDK，解析器由部署方按环境提供（示例：`SYNAPSE_AUTH_SECRETS_RESOLVER=/usr/local/bin/fetch-auth-secret`）。
+
+## 3. 密钥生成
+
+统一使用脚本，避免手工格式/权限错误：
+
+```bash
+# token_signing（默认 ES256；EdDSA 用 --algorithm EdDSA）
+scripts/ops/auth_secret_rotate.sh generate-key --kid 2027-01 --algorithm ES256 \
+    --out /run/secrets/auth_token_signing_2027-01.pem --apply
+
+# email_token_hmac / password_pepper（48 字节随机密钥）
+scripts/ops/auth_secret_rotate.sh generate-secret --purpose email_token_hmac --kid 2027-01 \
+    --out /run/secrets/auth_email_token_hmac_2027-01.secret --apply
+```
+
+约束：
+
+- `kid` 仅允许 `[A-Za-z0-9._-]`，长度 1..64；建议使用 `YYYY-MM` 或 `YYYY-MM-emergency` 便于审计排序；
+- 私钥必须是 PKCS#8 PEM（`-----BEGIN PRIVATE KEY-----`），ES256 对应 P-256，EdDSA 对应 Ed25519；
+- 文件权限固定 `0600`，脚本拒绝覆盖已存在的密钥文件；
+- 不带 `--apply` 只做 dry-run，不写任何文件。
+
+## 4. 正常轮换（旧会话不失效）
+
+目标：新增 `kid` 并设为 `active_kid`，旧 key 留在密钥环中继续验证旧 token，直到旧 token 过期后再移除。
+
+### 4.1 操作步骤
+
+```bash
+# 1) 预览（不写文件）
+scripts/ops/auth_secret_rotate.sh normal-rotate --purpose token_signing --new-kid 2027-01 \
+    --config docker/config/homeserver.yaml --secrets-dir /run/secrets
+
+# 2) 执行：生成 0600 新密钥、备份配置、更新 active_kid 并在 keys 追加新条目
+scripts/ops/auth_secret_rotate.sh normal-rotate --purpose token_signing --new-kid 2027-01 \
+    --config docker/config/homeserver.yaml --secrets-dir /run/secrets --apply
+
+# 3) 滚动重启所有服务实例
+# 4) 验证新 token 的 kid 为 2027-01；旧 token 仍可用（旧 kid 仍在密钥环）
+# 5) 等待旧 access token 过期且旧 refresh token 轮换完成（或确认无旧会话），再从 keys 移除旧 kid 并重启
+```
+
+`email_token_hmac` / `password_pepper` 使用相同子命令，把 `--purpose` 换成对应值即可（对称密钥无需 `--algorithm`）。
+
+### 4.2 运行时行为与验证点
+
+- `auth_secrets.token_signing` 生效后 access token 为 ES256/EdDSA JWT；未配置时保持 HS256 旧行为；
+- 启动会对比 `db_metadata` 记录的上一 `active_kid`：
+  - 旧 `active_kid` 仍在密钥环 → 正常轮换，只记录审计（`auth_secrets.token_signing.rotate` / `token_signing_normal_rotation`），旧会话继续有效；
+- `email_token_hmac` 新 token 落库格式 `v1:<base64url(kid)>:<base64url(HMAC)>`，旧格式在过渡期仍可校验；
+- `password_pepper` 新密码哈希带 `$tjg-pepper-v1$<base64url(kid)>$` 前缀，旧哈希登录成功后自动升级；未知 `kid` fail-closed。
+
+### 4.3 正常轮换检查清单
+
+- [ ] 新 `kid` 未与现有 `kid` 冲突，密钥文件权限 `0600`；
+- [ ] 配置备份 `<config>.bak.<UTC 时间戳>` 已生成；
+- [ ] 启动日志无 `auth_secrets` 校验失败；
+- [ ] 审计日志出现 `token_signing_normal_rotation`（或对应 kid 记录）；
+- [ ] 监控 `ClientAccessRejectionRateHigh` / `ClientAccessProofVerificationSlow` 无异常；
+- [ ] 旧 `kid` 移除前已确认旧 token/旧密码哈希已过期或迁移完成。
+
+## 5. 应急轮换（密钥泄露 / 强制全局重新登录）
+
+触发条件（任一）：`token_signing` 私钥疑似泄露、配置文件/secret 文件权限失控、核心维护者设备丢失且存有密钥、审计要求立即吊销全部旧会话。
+
+### 5.1 一键执行
+
+```bash
+# 默认 dry-run：只打印计划
+scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
+    --config docker/config/homeserver.yaml --secrets-dir /run/secrets
+
+# 执行：生成新 key、仅保留新 kid（移除全部旧 key）、备份配置
+scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
+    --config docker/config/homeserver.yaml --secrets-dir /run/secrets --apply
+
+# 可选：执行后立即重启（示例：docker compose 栈）
+scripts/ops/auth_secret_rotate.sh emergency-rotate --new-kid 2026-12-emergency \
+    --config docker/config/homeserver.yaml --secrets-dir /run/secrets --apply \
+    --restart-cmd "docker compose -f docker/deploy/docker-compose.yml restart synapse"
+```
+
+`emergency-rotate` 专用于 `token_signing`（其它用途的应急处理见 §5.3）。
+
+### 5.2 服务端自动动作（重启后启动对账）
+
+当 `auth_secrets.token_signing.active_kid` 与 `db_metadata` 记录不同，且旧 `active_kid` 已不在密钥环中时，`src/server/client_access_tasks.rs` 判定为应急轮换：
+
+1. 在事务内删除全部 `token_client_bindings`、`access_tokens`，吊销全部 `refresh_tokens`（`revoked_reason='token_signing_emergency_rotation'`）；
+2. 提交后清理 Redis 缓存：`client:binding:*`、`client:installation:*`、`token:revocation_ok:*`，并写入 `user:logout_all:<user_id>` 强制登出标记（TTL 300s）；
+3. 输出结构化审计日志（`target="security_audit"`，`event="token_signing_emergency_rotation"`，含 `request_id`/`user_id`/`install_id`/`kid`/`revoked_kid` 与吊销计数）；
+4. 写入 `audit_events`：`action="auth_secrets.token_signing.emergency_rotate"`，`resource_id=<旧 kid>`，`details` 包含新旧 kid 与各项清理数量。
+
+应急轮换后的效果：所有用户 session 失效、旧 access token 401、旧 refresh token 刷新失败、客户端需重新登录并重新绑定设备与 Token。
+
+### 5.3 其它密钥泄露时的应急处理
+
+- `email_token_hmac`：`normal-rotate` 新增 `kid` 并立即移除旧 `kid` 条目（重写 `keys` 仅保留新 key）并重启，使未使用旧 HMAC 的邮箱 token 全部失效；通知相关用户重新发起邮箱验证；
+- `password_pepper`：无法无损吊销已加 pepper 的密码哈希。若确认泄露，除轮换 pepper 外需评估当前哈希是否依赖 pepper 的保密性，并强制受影响用户重置密码；记录事件并审计；
+- `smtp_password`：在邮件服务商侧立即吊销旧凭据，更新引用后重启；
+- 客户端设备密钥泄露/设备丢失：走管理员设备吊销接口（`DELETE`/吊销 `client_installations`），不要轮换服务端 `token_signing`（服务端轮换不能恢复泄露的设备私钥，只会导致全局登出）。
+
+### 5.4 应急轮换检查清单
+
+- [ ] 新 `kid` 唯一（建议带 `-emergency` 后缀）且新私钥权限 `0600`；
+- [ ] 配置备份已生成，旧 key 文件保留在磁盘作为离线取证（不留在生效密钥环中）；
+- [ ] 所有实例已重启，启动日志无校验失败；
+- [ ] 审计日志出现 `token_signing_emergency_rotation`，`audit_events` 出现 `auth_secrets.token_signing.emergency_rotate`（含新旧 kid 与计数）；
+- [ ] 抽查旧 access token 返回 401、旧 refresh token 刷新失败、客户端重新登录成功并建立新绑定；
+- [ ] 监控 `ClientAccessCriticalRejections`（短时 `M_CLIENT_PROOF_REQUIRED`/`M_CLIENT_BINDING_MISMATCH`）回落，`ClientAccessActiveInstallationsZero` 不持续触发；
+- [ ] 记录事件时间线（谁触发、何原因、影响范围、回滚决定）。
+
+### 5.5 回滚
+
+- 正常轮换：把 `active_kid` 改回旧 `kid`（旧 key 仍在 `keys` 中）并重启，或恢复配置备份并重启；
+- 应急轮换后**不要**直接恢复旧 key 作为 `active_kid`，因为旧会话已被吊销；仅在确认旧密钥未泄露、且需要恢复旧签名能力时才回滚配置备份，且回滚本身也会再次触发对账逻辑（旧 kid 重新出现并成为 active → 不会恢复已删除的 token）。回滚后仍需用户重新登录。
+
+## 6. 演练（不触碰真实环境）
+
+```bash
+bash scripts/ops/auth_secret_rotation_drill.sh
+```
+
+演练在 `mktemp` 临时目录中自动验证：
+
+1. dry-run 无副作用（配置校验和/密钥目录均不产生）；
+2. `normal-rotate`：生成 0600 PKCS#8 私钥，旧 kid 保留，配置 YAML 仍可解析且注释保留，自动备份；
+3. `emergency-rotate`：仅保留新 kid（旧 kid 被移除），输出应急审计校验提示；
+4. `email_token_hmac` 对称密钥轮换（≥32 字节、0600）；
+5. `password_pepper` 缺失段自动补全；
+6. `generate-key`（ES256/EdDSA）与 `generate-secret` 可被 `openssl` 解析；
+7. 非法 `kid`（路径穿越）返回 exit 2，缺少 `auth_secrets:` 段返回 exit 1；
+8. 已存在密钥文件拒绝覆盖（exit 1）。
+
+建议每季度或每次变更 `auth_secret_rotate.sh` 后运行演练，并在预发/测试环境做一次真实的正常轮换演练（重启 + 新 token `kid` 检查 + 旧 token 兼容检查）。
+
+## 7. 审计与日志脱敏
+
+- 结构化审计日志统一 `target="security_audit"`，字段：`event`、`request_id`、`user_id`、`install_id`、`kid`、`details`；
+- 覆盖事件：登录成功（密码/`m.login.token`/`m.login.application_service`）、refresh、管理员建号/批量建号、管理员设备吊销、`token_signing` 正常轮换与应急轮换；
+- 禁止记录：密钥值（含 KMS/HSM 解析结果）、明文 access/refresh token、密码、SMTP 口令；
+- `audit_events` 表同步记录管理类与密钥轮换事件，便于与日志/指标交叉核对。
+
+## 8. 客户端接入相关运维开关
+
+- `client_access.require_mtls=true`：必须同时配置 `mtls_trusted_proxies`（可信网关 IP/CIDR），由网关终止 mTLS 并透传 `mtls_client_cert_header`（默认 `x-forwarded-client-cert`，支持纯 PEM、percent-encoded PEM、XFCC `Cert="..."`）；可配置 `mtls_allowed_cert_sha256` 指纹白名单。服务端会校验 peer IP 属于可信代理，非可信来源伪造的证书头会被忽略并拒绝。Nginx 示例：`proxy_set_header X-Forwarded-Client-Cert $ssl_client_escaped_cert;` 并配置 `ssl_client_certificate` / `ssl_verify_client on`。
+- `client_access.require_attestation=true`：必须同时配置 `attestation_verification_url`；客户端在 `X-Tjg-Attestation` 提供凭证，服务端 POST `{attestation, install_id, key_id}`（超时 `attestation_timeout_seconds`，默认 5s），仅 2xx 且响应 JSON `{"valid": true}` 视为通过，验证服务不可用时 fail-closed。
+- 启用上述开关后同步观察 `docs/monitoring/client-access.md` 中的 `mtls_required` 等拒绝原因与 `ClientAccessCriticalRejections` 告警。

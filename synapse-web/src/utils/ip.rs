@@ -147,7 +147,7 @@ fn parse_forwarded_headers(headers: &HeaderMap, priority: &[String], trusted_pro
 }
 
 /// Check whether `ip` matches any of the CIDR strings in `networks`.
-fn is_trusted_peer(ip: &IpAddr, networks: &[String]) -> bool {
+pub(crate) fn is_trusted_peer(ip: &IpAddr, networks: &[String]) -> bool {
     networks.iter().any(|cidr| ip_matches_cidr(ip, cidr))
 }
 
@@ -175,6 +175,9 @@ fn rightmost_untrusted_hop(xff: &str, trusted_proxies: &[String]) -> Option<Stri
 /// Match an IP address against a CIDR string (e.g. "10.0.0.0/8" or "127.0.0.1/32").
 fn ip_matches_cidr(ip: &IpAddr, cidr: &str) -> bool {
     let parts: Vec<&str> = cidr.split('/').collect();
+    if parts.len() == 1 {
+        return cidr.parse::<IpAddr>().is_ok_and(|single| single == *ip);
+    }
     if parts.len() != 2 {
         return false;
     }

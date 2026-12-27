@@ -1,0 +1,416 @@
+//! 客户端访问控制加固场景集成测试：
+//! appservice 内部通道豁免、mTLS、应用证明验证服务、吊销/登出的缓存即时失效。
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::State as AxumState;
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use base64::Engine;
+use hyper::Request;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use synapse_common::config::ClientAccessMode;
+use synapse_services::client_access::{ClientAccessService, ClientAccessStorage};
+
+use super::api_client_access_tests::{now_ms, setup_app_only, sha256_hex, signed_request, unique_nonce, TestInstall};
+use super::with_local_connect_info;
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn xfcc_header(der: &[u8]) -> String {
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    let pem = format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----");
+    format!("By=spiffe://gateway;Cert=\"{}\"", percent_encode(&pem))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn signed_request_with_extra_headers(
+    app: &Router,
+    install: &TestInstall,
+    method: &str,
+    uri: &str,
+    token_hash: &str,
+    body: Option<Value>,
+    bearer: Option<&str>,
+    origin: Option<&str>,
+    include_public_key: bool,
+    extras: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let nonce = unique_nonce();
+    let ts = now_ms();
+    let headers = install.proof_headers(method, uri, token_hash, &nonce, ts, include_public_key);
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    for (name, value) in extras {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(bearer) = bearer {
+        builder = builder.header("Authorization", format!("Bearer {bearer}"));
+    }
+    if let Some(origin) = origin {
+        builder = builder.header("Origin", origin);
+    }
+    let request = if let Some(body) = body {
+        builder.header("Content-Type", "application/json").body(Body::from(body.to_string())).unwrap()
+    } else {
+        builder.body(Body::empty()).unwrap()
+    };
+    let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 2 * 1024 * 1024).await.unwrap();
+    let json = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&bytes)}));
+    (status, json)
+}
+
+async fn register_user(app: &Router, install: &TestInstall, prefix: &str) -> (String, String, String) {
+    let username = format!("{prefix}_{}", rand::random::<u32>());
+    let (status, body) = signed_request(
+        app,
+        install,
+        "POST",
+        "/_matrix/client/v3/register",
+        "anonymous",
+        Some(json!({
+            "username": username,
+            "password": "HardeningTest@123",
+            "auth": {"type": "m.login.dummy"},
+        })),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (
+        body["user_id"].as_str().expect("user_id").to_string(),
+        body["access_token"].as_str().expect("access_token").to_string(),
+        body["refresh_token"].as_str().expect("refresh_token").to_string(),
+    )
+}
+
+#[tokio::test]
+async fn app_only_exempts_appservice_internal_paths() {
+    let (app, _state) = setup_app_only().await;
+    for uri in [
+        "/_matrix/client/v3/appservice/user?userid=@alice:example.org",
+        "/_matrix/client/v3/appservice/alias?alias=%23room:example.org",
+        "/_matrix/client/v1/appservice/fed_proxy",
+        "/_matrix/client/v1/user/@alice:example.org/appservice",
+        "/_matrix/app/v1/ping",
+    ] {
+        let request = Request::builder().method("GET").uri(uri).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let body: Value =
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&bytes)}));
+        assert_ne!(
+            body["errcode"], "M_CLIENT_PROOF_REQUIRED",
+            "appservice path must bypass client proof middleware: {uri} -> {status} {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn app_only_requires_mtls_certificate_from_trusted_proxy() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_mtls = true;
+        config.client_access.mtls_trusted_proxies = vec!["127.0.0.1".to_string()];
+    })
+    .await;
+    let install = TestInstall::new("mtls-basic");
+    let (status, body) =
+        signed_request(&app, &install, "GET", "/_matrix/client/v3/login", "anonymous", None, None, None, true, None)
+            .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let invalid_header = "By=spiffe://gateway;Hash=deadbeef";
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", invalid_header)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let header = xfcc_header(b"test-client-cert-der");
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", header.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["flows"].is_array());
+}
+
+#[tokio::test]
+async fn app_only_mtls_fingerprint_allowlist_is_enforced() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_mtls = true;
+        config.client_access.mtls_trusted_proxies = vec!["127.0.0.1/32".to_string()];
+        config.client_access.mtls_allowed_cert_sha256 = vec![sha256_hex("allowed-client-cert")];
+    })
+    .await;
+    let install = TestInstall::new("mtls-allowlist");
+    let allowed = xfcc_header(b"allowed-client-cert");
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", allowed.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let denied = xfcc_header(b"other-client-cert");
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-forwarded-client-cert", denied.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+}
+
+async fn handle_attestation(
+    AxumState(seen): AxumState<Arc<Mutex<Vec<Value>>>>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let valid = payload.get("attestation").and_then(Value::as_str) == Some("good-attestation")
+        && payload.get("install_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+        && payload.get("key_id").and_then(Value::as_str).is_some_and(|value| !value.is_empty());
+    seen.lock().expect("verifier state poisoned").push(payload);
+    Json(json!({ "valid": valid }))
+}
+
+#[tokio::test]
+async fn app_only_attestation_verifier_accepts_and_rejects() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind verifier");
+    let url = format!("http://{}/verify", listener.local_addr().expect("verifier addr"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let verifier = Router::new().route("/verify", post(handle_attestation)).with_state(seen.clone());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, verifier).await;
+    });
+
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(move |config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_attestation = true;
+        config.client_access.attestation_verification_url = Some(url);
+        config.client_access.attestation_timeout_seconds = 3;
+    })
+    .await;
+    let install = TestInstall::new("attestation");
+
+    let (status, body) =
+        signed_request(&app, &install, "GET", "/_matrix/client/v3/login", "anonymous", None, None, None, true, None)
+            .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
+    assert!(seen.lock().expect("verifier state").is_empty(), "missing header must not call verifier");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-attestation", "bad-attestation")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_ATTESTATION_REQUIRED");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-attestation", "good-attestation")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["flows"].is_array());
+
+    let payloads = seen.lock().expect("verifier state").clone();
+    assert_eq!(payloads.len(), 2, "bad and good attestations must both be verified");
+    assert_eq!(payloads[0]["attestation"], "bad-attestation");
+    assert_eq!(payloads[1]["attestation"], "good-attestation");
+    assert_eq!(payloads[1]["install_id"], install.install_id.as_str());
+    assert_eq!(payloads[1]["key_id"], install.key_id.as_str());
+    server.abort();
+}
+
+#[tokio::test]
+async fn app_only_revocation_and_logout_all_immediately_invalidate_caches() {
+    let (app, state) = setup_app_only().await;
+    let install = TestInstall::new("cache-revoke");
+    let (_user_id, access_token, refresh_token) = register_user(&app, &install, "cache").await;
+    let access_hash = sha256_hex(&access_token);
+    let refresh_hash = sha256_hex(&refresh_token);
+    let binding_key = format!("client:binding:{access_hash}");
+    let refresh_binding_key = format!("client:binding:{refresh_hash}");
+    let installation_key = format!("client:installation:{}", install.key_id);
+
+    // 预热缓存：一次已认证请求同时写入绑定与安装缓存。
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &access_hash,
+        None,
+        Some(&access_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.cache.get_raw_shared(&binding_key).await.is_some(), "binding cache should be warm");
+    assert!(state.cache.get_raw_shared(&installation_key).await.is_some(), "installation cache should be warm");
+
+    // 直接调用服务层吊销，验证数据库绑定 + 绑定/安装缓存同步失效（不依赖 TTL）。
+    let storage = ClientAccessStorage::new((*state.services.database_pool()).clone());
+    let service =
+        ClientAccessService::new(storage, state.cache.clone(), state.services.core.config.client_access.clone());
+    let revoked = service.revoke_installation(&install.install_id, "integration_test").await.expect("revoke");
+    assert!(revoked.is_some());
+    assert!(state.cache.get_raw_shared(&binding_key).await.is_none(), "access binding cache must be cleared");
+    assert!(state.cache.get_raw_shared(&refresh_binding_key).await.is_none(), "refresh binding cache must be cleared");
+    assert!(state.cache.get_raw_shared(&installation_key).await.is_none(), "installation cache must be cleared");
+
+    let (status, body) = signed_request(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &access_hash,
+        None,
+        Some(&access_token),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_REVOKED");
+
+    // logout/all 清空用户全部绑定并立即失效绑定缓存。
+    let logout_install = TestInstall::new("cache-logout");
+    let (_user_id, logout_access, logout_refresh) = register_user(&app, &logout_install, "logout").await;
+    let logout_hash = sha256_hex(&logout_access);
+    let logout_refresh_hash = sha256_hex(&logout_refresh);
+    let logout_binding_key = format!("client:binding:{logout_hash}");
+    let logout_refresh_key = format!("client:binding:{logout_refresh_hash}");
+    let (status, body) = signed_request(
+        &app,
+        &logout_install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &logout_hash,
+        None,
+        Some(&logout_access),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.cache.get_raw_shared(&logout_binding_key).await.is_some());
+
+    let (status, body) = signed_request(
+        &app,
+        &logout_install,
+        "POST",
+        "/_matrix/client/v3/logout/all",
+        &logout_hash,
+        None,
+        Some(&logout_access),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.cache.get_raw_shared(&logout_binding_key).await.is_none(), "logout/all must clear binding cache");
+    assert!(
+        state.cache.get_raw_shared(&logout_refresh_key).await.is_none(),
+        "logout/all must clear refresh binding cache"
+    );
+
+    let (status, body) = signed_request(
+        &app,
+        &logout_install,
+        "GET",
+        "/_matrix/client/v3/account/whoami",
+        &logout_hash,
+        None,
+        Some(&logout_access),
+        None,
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["errcode"], "M_CLIENT_BINDING_MISMATCH");
+}

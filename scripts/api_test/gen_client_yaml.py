@@ -164,9 +164,8 @@ def main() -> int:
             "  参照物应是你先前生成并留存的快照，例如：\n"
             "    python3 scripts/api_test/gen_client_yaml.py --ledger <ledger> "
             "--check --expected /tmp/client.prev.yaml\n"
-            "  注意 `docs/openapi/*.yaml` 里入库的都是**分变体** spec "
-            "（client-all / client-worker），"
-            "与 default profile 的产出不可逐字节比对。",
+            "  注意分变体 spec（client-all / client-worker）与 default profile 的产出"
+            "不可逐字节比对。",
             file=sys.stderr,
         )
         return 1

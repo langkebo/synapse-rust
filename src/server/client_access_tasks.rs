@@ -36,13 +36,35 @@ impl SynapseServer {
             }
             Ok(outcome) => {
                 if let Some(previous) = outcome.previous_active_kid {
+                    let now_ms = current_timestamp_millis();
+                    let request_id = format!("startup:{now_ms}");
                     tracing::info!(
                         target: "security_audit",
                         event = "token_signing_normal_rotation",
+                        request_id = %request_id,
+                        user_id = "system:auth_secrets",
+                        install_id = "none",
+                        kid = %active_kid,
                         old_kid = %previous,
-                        new_kid = %active_kid,
                         "token_signing active kid rotated; old kid remains in key ring"
                     );
+                    let request = CreateAuditEventRequest {
+                        actor_id: "system:auth_secrets".to_string(),
+                        action: "auth_secrets.token_signing.rotate".to_string(),
+                        resource_type: "token_signing".to_string(),
+                        resource_id: previous.clone(),
+                        result: "success".to_string(),
+                        request_id,
+                        details: Some(serde_json::json!({
+                            "old_active_kid": previous,
+                            "new_active_kid": active_kid,
+                            "emergency": false,
+                        })),
+                    };
+                    let audit = AuditEventStorage::new(&pool);
+                    if let Err(error) = audit.create_event(&uuid::Uuid::new_v4().to_string(), now_ms, &request).await {
+                        tracing::warn!(%error, "failed to write token_signing normal rotation audit event");
+                    }
                 }
             }
             Err(error) => {
@@ -78,11 +100,17 @@ impl SynapseServer {
             None => "unknown".to_string(),
         };
         let new_active_kid = auth_secrets_runtime::token_signing_active_kid();
+        let new_kid = new_active_kid.clone().unwrap_or_else(|| "unknown".to_string());
         let cleared_caches =
             outcome.binding_hashes.len() + outcome.installation_key_ids.len() + outcome.revocation_hashes.len();
+        let request_id = format!("startup:{}", current_timestamp_millis());
         tracing::warn!(
             target: "security_audit",
             event = "token_signing_emergency_rotation",
+            request_id = %request_id,
+            user_id = "system:auth_secrets",
+            install_id = "none",
+            kid = %new_kid,
             revoked_kid = %revoked_kid,
             deleted_bindings = outcome.deleted_bindings,
             deleted_access_tokens = outcome.deleted_access_tokens,
@@ -98,9 +126,9 @@ impl SynapseServer {
             resource_type: "token_signing".to_string(),
             resource_id: revoked_kid,
             result: "success".to_string(),
-            request_id: format!("startup:{}", current_timestamp_millis()),
+            request_id: request_id.clone(),
             details: Some(serde_json::json!({
-                "new_active_kid": new_active_kid.as_deref().unwrap_or("unknown"),
+                "new_active_kid": new_kid,
                 "deleted_bindings": outcome.deleted_bindings,
                 "deleted_access_tokens": outcome.deleted_access_tokens,
                 "revoked_refresh_tokens": outcome.revoked_refresh_tokens,

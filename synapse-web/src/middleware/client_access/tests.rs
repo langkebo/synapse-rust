@@ -72,11 +72,17 @@ fn exempt_routes_skip_proof_verification() {
         "/_matrix/federation/v1/version",
         "/_matrix/key/v2/server",
         "/_synapse/worker/ping",
+        "/_matrix/client/v3/appservice/user",
+        "/_matrix/client/v3/appservice/alias",
+        "/_matrix/client/v1/appservice/fed_proxy",
+        "/_matrix/client/v1/user/@alice:example.com/appservice",
+        "/_matrix/app/v1/ping",
     ] {
         assert!(is_exempt(path), "{path} should be exempt");
     }
     assert!(!is_exempt("/_matrix/client/v3/sync"));
     assert!(!is_exempt("/_matrix/client/v3/login"));
+    assert!(!is_exempt("/_matrix/client/v1/user/@alice:example.com/profile"));
 }
 
 #[test]
@@ -149,4 +155,71 @@ fn error_code_and_text_cover_internal_errors() {
     let proof_error = ClientAccessError::Proof(ClientProofError::Revoked);
     assert_eq!(error_code(&proof_error), "M_CLIENT_REVOKED");
     assert!(super::proof::error_text(&proof_error).contains("revoked"));
+}
+
+fn percent_encode_pem(pem: &str) -> String {
+    let mut encoded = String::new();
+    for byte in pem.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn mtls_config() -> synapse_common::config::ClientAccessConfig {
+    synapse_common::config::ClientAccessConfig {
+        require_mtls: true,
+        mtls_trusted_proxies: vec!["10.0.0.0/8".to_string(), "127.0.0.1".to_string()],
+        ..synapse_common::config::ClientAccessConfig::default()
+    }
+}
+
+#[test]
+fn mtls_requires_trusted_gateway_and_forwarded_certificate() {
+    let config = mtls_config();
+    let peer = Some("10.1.2.3:4433".parse().expect("peer addr"));
+    let untrusted_peer = Some("192.168.1.10:4433".parse().expect("peer addr"));
+    let pem = "-----BEGIN CERTIFICATE-----\nZmFrZS1kZXItY2VydA==\n-----END CERTIFICATE-----";
+
+    let mut headers = HeaderMap::new();
+    headers.insert("x-forwarded-client-cert", HeaderValue::from_str(&percent_encode_pem(pem)).expect("header"));
+    assert!(super::mtls::mtls_verified(&config, &headers, peer));
+    assert!(!super::mtls::mtls_verified(&config, &headers, untrusted_peer));
+    assert!(!super::mtls::mtls_verified(&config, &headers, None));
+
+    let mut xfcc = HeaderMap::new();
+    xfcc.insert(
+        "x-forwarded-client-cert",
+        HeaderValue::from_str(&format!("Hash=abc;Cert=\"{}\";Subject=\"CN=client\"", percent_encode_pem(pem)))
+            .expect("header"),
+    );
+    assert!(super::mtls::mtls_verified(&config, &xfcc, peer));
+
+    let mut invalid = HeaderMap::new();
+    invalid.insert("x-forwarded-client-cert", HeaderValue::from_static("not-a-certificate"));
+    assert!(!super::mtls::mtls_verified(&config, &invalid, peer));
+    assert!(!super::mtls::mtls_verified(&config, &HeaderMap::new(), peer));
+}
+
+#[test]
+fn mtls_fingerprint_allowlist_matches_certificate_der_sha256() {
+    use sha2::{Digest, Sha256};
+
+    let mut config = mtls_config();
+    let peer = Some("127.0.0.1:8443".parse().expect("peer addr"));
+    // HTTP 头不能携带裸换行，网关透传时会对 PEM 做百分号编码（如 nginx `$ssl_client_escaped_cert`）。
+    let encoded_pem = "-----BEGIN%20CERTIFICATE-----%0AZmFrZS1kZXItY2VydA%3D%3D%0A-----END%20CERTIFICATE-----";
+    let mut headers = HeaderMap::new();
+    headers.insert("x-forwarded-client-cert", HeaderValue::from_static(encoded_pem));
+
+    let digest = Sha256::digest(b"fake-der-cert");
+    let fingerprint = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    config.mtls_allowed_cert_sha256 = vec![fingerprint.to_uppercase()];
+    assert!(super::mtls::mtls_verified(&config, &headers, peer));
+
+    config.mtls_allowed_cert_sha256 = vec!["0".repeat(64)];
+    assert!(!super::mtls::mtls_verified(&config, &headers, peer));
 }

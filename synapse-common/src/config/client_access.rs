@@ -33,10 +33,21 @@ pub struct ClientAccessConfig {
     pub proof_max_clock_skew_seconds: i64,
     /// nonce 防重放保留时长（秒），默认 120。
     pub proof_nonce_ttl_seconds: u64,
-    /// 是否要求应用证明（高风险场景开关；未接入证明实现时按拒绝处理）。
+    /// 是否要求应用证明（客户端在 `X-Tjg-Attestation` 提供 Play Integrity / App Attest 凭证，
+    /// 由 `attestation_verification_url` 指定的验证服务校验）。
     pub require_attestation: bool,
-    /// 是否要求客户端证书（mTLS）。
+    /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id}`，返回 `{"valid": true}` 视为通过。
+    pub attestation_verification_url: Option<String>,
+    /// 应用证明验证请求超时（秒），默认 5。
+    pub attestation_timeout_seconds: u64,
+    /// 是否要求客户端证书（mTLS）：由可信网关终止 mTLS 并透传已验证客户端证书头。
     pub require_mtls: bool,
+    /// 可信网关透传的客户端证书头（支持 PEM / percent-encoded PEM / XFCC `Cert="..."`）。
+    pub mtls_client_cert_header: String,
+    /// 允许注入 `mtls_client_cert_header` 的网关 IP/CIDR 列表；`require_mtls=true` 时必须非空。
+    pub mtls_trusted_proxies: Vec<String>,
+    /// 可选客户端证书 SHA-256 白名单（证书 DER 的小写十六进制指纹）；为空表示信任网关的链校验结果。
+    pub mtls_allowed_cert_sha256: Vec<String>,
 }
 
 impl Default for ClientAccessConfig {
@@ -52,7 +63,12 @@ impl Default for ClientAccessConfig {
             proof_max_clock_skew_seconds: 60,
             proof_nonce_ttl_seconds: 120,
             require_attestation: false,
+            attestation_verification_url: None,
+            attestation_timeout_seconds: 5,
             require_mtls: false,
+            mtls_client_cert_header: "x-forwarded-client-cert".to_string(),
+            mtls_trusted_proxies: Vec::new(),
+            mtls_allowed_cert_sha256: Vec::new(),
         }
     }
 }
@@ -95,11 +111,64 @@ impl ClientAccessConfig {
                     .to_string(),
             );
         }
-        if self.require_mtls {
+        self.validate_mtls()?;
+        self.validate_attestation()?;
+        Ok(())
+    }
+
+    fn validate_mtls(&self) -> Result<(), String> {
+        let header = self.mtls_client_cert_header.trim();
+        if header.is_empty() {
+            return Err("client_access.mtls_client_cert_header must not be empty".to_string());
+        }
+        if !header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(format!("client_access.mtls_client_cert_header is not a valid header name: {header}"));
+        }
+        for proxy in &self.mtls_trusted_proxies {
+            if !valid_ip_or_cidr(proxy) {
+                return Err(format!(
+                    "client_access.mtls_trusted_proxies entry must be an IP or CIDR: {}",
+                    proxy.trim()
+                ));
+            }
+        }
+        for fingerprint in &self.mtls_allowed_cert_sha256 {
+            let trimmed = fingerprint.trim();
+            if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!(
+                    "client_access.mtls_allowed_cert_sha256 entry must be a 64-char hex SHA-256 fingerprint: {trimmed}"
+                ));
+            }
+        }
+        if self.require_mtls && self.mtls_trusted_proxies.is_empty() {
             return Err(
-                "client_access.require_mtls is not implemented yet; terminate mTLS at the ingress proxy and keep require_mtls=false"
+                "client_access.require_mtls requires non-empty client_access.mtls_trusted_proxies (gateway IP/CIDR)"
                     .to_string(),
             );
+        }
+        Ok(())
+    }
+
+    fn validate_attestation(&self) -> Result<(), String> {
+        if !(1..=30).contains(&self.attestation_timeout_seconds) {
+            return Err("client_access.attestation_timeout_seconds must be between 1 and 30".to_string());
+        }
+        match self.attestation_verification_url.as_deref().map(str::trim) {
+            Some(url) if !url.is_empty() => {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err(format!(
+                        "client_access.attestation_verification_url must use http:// or https://: {url}"
+                    ));
+                }
+            }
+            _ => {
+                if self.require_attestation {
+                    return Err(
+                        "client_access.require_attestation requires client_access.attestation_verification_url"
+                            .to_string(),
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -115,19 +184,60 @@ impl ClientAccessConfig {
     }
 }
 
+/// 校验 `IP` 或 `CIDR` 字面量（IPv4/IPv6）。
+fn valid_ip_or_cidr(entry: &str) -> bool {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    match trimmed.split_once('/') {
+        Some((ip, prefix)) => {
+            let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
+                return false;
+            };
+            let Ok(prefix) = prefix.parse::<u8>() else {
+                return false;
+            };
+            prefix <= if ip.is_ipv4() { 32 } else { 128 }
+        }
+        None => trimmed.parse::<std::net::IpAddr>().is_ok(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn app_only_requires_origins_and_rejects_unsupported_mtls() {
+    fn app_only_requires_origins_and_mtls_requires_trusted_proxies() {
         let mut config = ClientAccessConfig { mode: ClientAccessMode::AppOnly, ..ClientAccessConfig::default() };
         config.allowed_client_origins = vec!["tauri://localhost".to_string()];
         config.validate().expect("valid app_only config");
 
         let mut mtls = config;
         mtls.require_mtls = true;
-        assert!(mtls.validate().expect_err("require_mtls must fail fast").contains("require_mtls"));
+        assert!(mtls.validate().expect_err("require_mtls without proxies must fail").contains("mtls_trusted_proxies"));
+
+        mtls.mtls_trusted_proxies = vec!["10.0.0.0/8".to_string(), "127.0.0.1".to_string()];
+        mtls.validate().expect("valid mtls config");
+        mtls.mtls_allowed_cert_sha256 = vec!["abc".to_string()];
+        assert!(mtls.validate().expect_err("bad fingerprint").contains("64-char hex"));
+        mtls.mtls_allowed_cert_sha256 = vec!["a".repeat(64)];
+        mtls.mtls_trusted_proxies = vec!["not-an-ip".to_string()];
+        assert!(mtls.validate().expect_err("bad proxy").contains("IP or CIDR"));
+    }
+
+    #[test]
+    fn attestation_requires_verification_url_and_valid_timeout() {
+        let mut config = ClientAccessConfig { require_attestation: true, ..ClientAccessConfig::default() };
+        assert!(config.validate().expect_err("missing verifier").contains("attestation_verification_url"));
+        config.attestation_verification_url = Some("https://attestation.internal/verify".to_string());
+        config.validate().expect("valid attestation config");
+        config.attestation_timeout_seconds = 0;
+        assert!(config.validate().expect_err("bad timeout").contains("between 1 and 30"));
+        config.attestation_timeout_seconds = 5;
+        config.attestation_verification_url = Some("ftp://attestation.internal".to_string());
+        assert!(config.validate().expect_err("bad scheme").contains("http:// or https://"));
     }
 
     #[test]

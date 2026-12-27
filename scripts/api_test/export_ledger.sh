@@ -6,7 +6,7 @@
 # 输出全部 (method, path) 路由声明。测试执行器依赖该清单自动遍历所有路由。
 #
 # 用法：
-#   ./export_ledger.sh [--profile=default|oidc|worker|saml|all] [--output=FILE]
+#   ./export_ledger.sh [--profile=default|worker|all] [--output=FILE]
 # =============================================================================
 set -euo pipefail
 
@@ -15,7 +15,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROFILE="default"
 OUTPUT=""
 
-# 位置参数形式的 profile（`export_ledger.sh oidc`）。⚠️ 必须先判 `--` 前缀：
+# 位置参数形式的 profile（`export_ledger.sh worker`）。⚠️ 必须先判 `--` 前缀：
 # 旧版直接写 `PROFILE="${1:-default}"`，于是 `--output=X` 被当成 profile，
 # 最终以 `--profile=--output=X` 调用导出器而失败。
 if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then

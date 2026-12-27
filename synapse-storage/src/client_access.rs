@@ -235,29 +235,32 @@ impl ClientAccessStorage {
         Ok(())
     }
 
-    /// 删除某设备安装的全部 Token 绑定。
-    pub async fn delete_bindings_for_install(&self, install_id: &str) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query("DELETE FROM token_client_bindings WHERE install_id = $1")
+    /// 删除某设备安装的全部 Token 绑定，返回被删除绑定的 `token_hash`（用于清理缓存）。
+    pub async fn delete_bindings_for_install(&self, install_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("DELETE FROM token_client_bindings WHERE install_id = $1 RETURNING token_hash")
             .bind(install_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected())
+            .fetch_all(&self.pool)
+            .await
     }
 
-    /// 删除某用户所有设备的 Token 绑定。
-    pub async fn delete_bindings_for_user(&self, user_id: &str) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query(
+    /// 删除某用户所有设备的 Token 绑定，返回被删除绑定的 `token_hash`（用于清理缓存）。
+    pub async fn delete_bindings_for_user(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
             "DELETE FROM token_client_bindings \
-             WHERE install_id IN (SELECT install_id FROM client_installations WHERE user_id = $1)",
+             WHERE install_id IN (SELECT install_id FROM client_installations WHERE user_id = $1) \
+             RETURNING token_hash",
         )
         .bind(user_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected())
+        .fetch_all(&self.pool)
+        .await
     }
 
-    /// 吊销设备安装并清理其全部 Token 绑定。
-    pub async fn revoke_installation(&self, install_id: &str, reason: &str) -> Result<bool, sqlx::Error> {
+    /// 吊销设备安装并清理其全部 Token 绑定；返回是否命中未吊销记录与被删除绑定的 `token_hash`。
+    pub async fn revoke_installation(
+        &self,
+        install_id: &str,
+        reason: &str,
+    ) -> Result<(bool, Vec<String>), sqlx::Error> {
         let result = sqlx::query(
             "UPDATE client_installations \
              SET status = 'revoked', revoked_at = NOW(), revoke_reason = $2 \
@@ -267,8 +270,8 @@ impl ClientAccessStorage {
         .bind(reason)
         .execute(&self.pool)
         .await?;
-        self.delete_bindings_for_install(install_id).await?;
-        Ok(result.rows_affected() > 0)
+        let binding_hashes = self.delete_bindings_for_install(install_id).await?;
+        Ok((result.rows_affected() > 0, binding_hashes))
     }
 
     /// 列出设备安装；`user_id` 为 `None` 时返回全部用户。

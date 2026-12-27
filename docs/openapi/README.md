@@ -7,7 +7,8 @@
 | 文件 | 说明 |
 | --- | --- |
 | `client.yaml` | **主 spec（生成物，不入库）** — 当前 profile (default) 的完整 Client-Server API。由 `scripts/api_test/gen_client_yaml.py` 生成，CI 作 artifact 上传（见 `.github/workflows/ci.yml` 的 `openapi-artifact` job）；本地不入库、按需重生成 |
-| `index.json` | Manifest 索引 — 所有 profile 的 spec 路径 + 元数据 |
+| `client-worker.yaml` / `client-all.yaml` | worker / all profile 的 OpenAPI 3.0.3 变体（入库，由 `generate_openapi.py --all-profiles` 刷新；已清理旧 OIDC/SAML/CAS 路由） |
+| `index.json` | Manifest 索引 — `default` / `worker` / `all` 三个 profile 的 spec 路径 + 元数据 |
 | `route-table.json` | 路由表（入库，CI 对账 drift）— golden lane × default profile |
 | `route-table-sdk.json` | 路由表超集（入库，对账 drift）— sdk lane × all profile，含全部 feature-gated 路由 |
 
@@ -57,13 +58,13 @@ python3 scripts/contract/check_route_surface_reconciliation.py
 
 ## client.yaml 概况 (default profile)
 
-- **端点**: 898 operations / 704 paths
+- **端点**: 321 operations / 234 paths
 - **覆盖**: 仅 `/_matrix/client/` 前缀 (Client-Server API)
-- **版本**: synapse-rust 6.3.0, 来自 ledger schema_version=1
+- **版本**: synapse-rust 6.3.0, 来自 ledger schema_version=4
 - **生成方式**: `scripts/api_test/generate_openapi.py`
 - **Auth 覆盖率**: **100%** (启发式推断 + ledger 字段优先)
-  - `optional`: 50 端点 (login, register, capabilities, versions 等公开端点)
-  - `user_or_admin`: 834 端点
+  - `optional`: 33 端点 (login, register, capabilities, versions 等公开端点)
+  - `user_or_admin`: 288 端点
   - `federation`: 0 端点 (default profile 不含 federation 端点)
 
 ## 刷新流程 (CI / 本地开发)
@@ -131,19 +132,19 @@ ledger `auth` 字段 > 启发式推断,已标记的端点以 ledger 为准。
 > ⚠️ **两个计数口径不可混用**：
 > - 导出的 ledger 全量（含所有前缀）—— 下面两个数字是 **2026-08 的快照**，随 feature/路由增删而变，
 >   请以 `python3 -c "import json;print(json.load(open('scripts/api_test/reports/ledger_default.json'))['entry_count'])"` 为准。
-> - `client.yaml` default profile = **898** operations（仅 `/_matrix/client/`，是 ledger 全量的客户端子集）。
+> - `client.yaml` default profile = **321** operations（仅 `/_matrix/client/`，是 ledger 全量的客户端子集）。
 >
-> 下方覆盖度表按 `client.yaml`（898）口径统计。
+> 下方覆盖度表按 `client.yaml`（321）口径统计。
 
 ## 当前覆盖度
 
 | 维度 | 状态 | 负责人 |
 | --- | --- | --- |
-| Endpoint metadata (path/method/auth/rate-limit) | ✅ 898/898（client.yaml default profile） | Week 1 Task 1+2 |
+| Endpoint metadata (path/method/auth/rate-limit) | ✅ 321/321（client.yaml default profile） | Week 1 Task 1+2 |
 | Path parameters (user_id, room_id 等) | ✅ 来自 ledger.path_params | Week 1 Task 1 |
 | Query parameters | ✅ 来自 ledger.query_params | Week 1 Task 1 |
-| Auth field (client.yaml 内 897 MISSING → 启发式补全) | ✅ **100% 覆盖** | Week 1 Task 2 |
-| Multi-profile splitting (oidc/worker/saml/all) | ✅ 接口就绪 | Week 1 Task 2 |
+| Auth field (client.yaml 内缺失字段 → 启发式补全) | ✅ **100% 覆盖** | Week 1 Task 2 |
+| Multi-profile splitting (default/worker/all) | ✅ 接口就绪（旧 OIDC/SAML profile 已删除） | Week 1 Task 2 |
 | Request body schemas | ⏳ TODO | Week 2 |
 | Response body schemas | ⏳ TODO | Week 2~3 |
 | Federation API (/\_matrix/federation/) | ⏳ TODO | Week 2 |
@@ -185,8 +186,8 @@ git diff --stat docs/openapi/route-table.json
 ```
 RouteLedger (Rust) → synapse_ledger_export binary → reports/ledger_{profile}.json (JSON)
                                                      ↓
-                           generate_openapi.py        →  client.yaml (OpenAPI 3.0.3)
-                           refresh_openapi_specs.py  →  client-{oidc,worker,saml,all}.yaml + index.json
+                           generate_openapi.py        →  client.yaml / client-{worker,all}.yaml (OpenAPI 3.0.3)
+                           refresh_openapi_specs.py  →  client-{worker,all}.yaml + index.json
 ```
 
 - **零 Rust 代码改动** — 不需要 `utoipa` 或在 handler 上加宏
