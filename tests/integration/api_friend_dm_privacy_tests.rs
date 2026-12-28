@@ -189,3 +189,67 @@ async fn private_flag_on_existing_dm_does_not_rewrite_retention() {
 
     assert_eq!(retention_policy_count(&ctx.pool, &room_id).await, 0, "existing room must not gain a retention policy");
 }
+
+#[tokio::test]
+async fn dm_invitee_can_restore_privacy_state_without_power_level_entry() {
+    let ctx = super::TestContext::new().await;
+    let app = ctx.app.clone();
+
+    let (token_a, _user_a) = register_user(&app, "privacy_restore_creator").await;
+    let (token_b, user_b) = register_user(&app, "privacy_restore_peer").await;
+
+    let (status, body) = create_friend_dm(&app, &token_a, &user_b, Some(json!({ "is_private": true }))).await;
+    assert_eq!(status, StatusCode::OK, "friends/dm(is_private) failed: {body}");
+    let room_id = body["room_id"].as_str().expect("room_id").to_string();
+
+    // 邀请方（非创建者）加入房间，PL 为 0。
+    let join_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/client/v3/join/{room_id}"))
+        .header("Authorization", format!("Bearer {token_b}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let join_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), join_request).await.unwrap();
+    assert_eq!(join_response.status(), StatusCode::OK, "invitee join must succeed");
+
+    // 新房间初始 power_levels.events 必须显式放开 com.hula.privacy: 0。
+    let pl_request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.power_levels"))
+        .header("Authorization", format!("Bearer {token_a}"))
+        .body(Body::empty())
+        .unwrap();
+    let pl_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), pl_request).await.unwrap();
+    assert_eq!(pl_response.status(), StatusCode::OK);
+    let pl_body = axum::body::to_bytes(pl_response.into_body(), 1 << 20).await.unwrap();
+    let power_levels: Value = serde_json::from_slice(&pl_body).unwrap();
+    assert_eq!(
+        power_levels["events"]["com.hula.privacy"],
+        json!(0),
+        "1:1 DM initial power levels must allow members to update privacy: {power_levels}"
+    );
+
+    // 非创建者恢复普通会话（is_private=false）不能被 state_default(50) 拒绝。
+    let put_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/com.hula.privacy/"))
+        .header("Authorization", format!("Bearer {token_b}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "is_private": false }).to_string()))
+        .unwrap();
+    let put_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), put_request).await.unwrap();
+    let put_status = put_response.status();
+    let put_body = axum::body::to_bytes(put_response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(
+        put_status,
+        StatusCode::OK,
+        "non-creator DM member must be able to restore privacy state: {}",
+        String::from_utf8_lossy(&put_body)
+    );
+
+    let privacy = state_content(&app, &token_b, &room_id, "com.hula.privacy")
+        .await
+        .expect("com.hula.privacy must remain readable");
+    assert_eq!(privacy["is_private"], false, "privacy flag must be restored: {privacy}");
+}

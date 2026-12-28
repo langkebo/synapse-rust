@@ -283,6 +283,18 @@ fn mtls_proxy_chain_requires_every_intermediate_proxy_trusted() {
 }
 
 #[test]
+fn mobile_platform_header_defers_missing_mtls_to_client_proof() {
+    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "android")));
+    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "ios")));
+    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "iPhone")));
+    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "macos")));
+    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "windows")));
+    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "linux")));
+    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "unknown")));
+    assert!(!super::mtls::mobile_proof_platform(&HeaderMap::new()));
+}
+
+#[test]
 fn mtls_mode_rejection_matrix_distinguishes_optional_and_required() {
     use synapse_common::config::MtlsMode;
 

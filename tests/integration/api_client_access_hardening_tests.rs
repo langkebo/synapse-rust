@@ -183,6 +183,96 @@ async fn app_only_requires_mtls_certificate_from_trusted_proxy() {
 }
 
 #[tokio::test]
+async fn app_only_mtls_required_defers_missing_cert_for_mobile_proof_clients() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.client_access.mode = ClientAccessMode::AppOnly;
+        config.client_access.require_mtls = true;
+        config.client_access.mtls_trusted_proxies = vec!["127.0.0.1".to_string()];
+        config.client_access.mtls_trust_gateway_chain_validation = true;
+    })
+    .await;
+    let install = TestInstall::new("mtls-mobile");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "android")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "android proof without cert should pass: {body}");
+    assert!(body["flows"].is_array());
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "ios")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "ios proof without cert should pass: {body}");
+
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "macos")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "desktop without cert must stay rejected: {body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let invalid_header = "By=spiffe://gateway;Hash=deadbeef";
+    let (status, body) = signed_request_with_extra_headers(
+        &app,
+        &install,
+        "GET",
+        "/_matrix/client/v3/login",
+        "anonymous",
+        None,
+        None,
+        None,
+        true,
+        &[("x-tjg-platform", "android"), ("x-forwarded-client-cert", invalid_header)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "invalid cert must not be bypassed on mobile: {body}");
+    assert_eq!(body["errcode"], "M_CLIENT_FORBIDDEN");
+
+    let request = Request::builder()
+        .method("GET")
+        .uri("/_matrix/client/v3/login")
+        .header("x-tjg-platform", "android")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body: Value =
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&bytes)}));
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "mobile without proof must still fail: {body}");
+    assert_eq!(body["errcode"], "M_CLIENT_PROOF_REQUIRED");
+}
+
+#[tokio::test]
 async fn app_only_mtls_fingerprint_allowlist_is_enforced() {
     let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
         config.client_access.mode = ClientAccessMode::AppOnly;

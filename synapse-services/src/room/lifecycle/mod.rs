@@ -6,6 +6,8 @@ pub mod create_events;
 pub mod create_sequence;
 /// Graph metadata for the linear event sequence a room creation emits.
 pub(crate) mod creation_graph;
+/// Single-DM initial power-level helper (B-18).
+mod dm_privacy_policy;
 /// The `service` module.
 pub mod service;
 #[cfg(test)]

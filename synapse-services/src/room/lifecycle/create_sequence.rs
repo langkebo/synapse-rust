@@ -7,6 +7,7 @@
 use super::super::service::CreateRoomConfig;
 use super::create::RoomCreationPrep;
 use super::creation_graph::CreationGraph;
+use super::dm_privacy_policy::allow_single_dm_privacy_write;
 use super::service::LifecycleService;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -211,6 +212,10 @@ impl LifecycleService {
                 }
             }
         }
+        // B-18：1:1 DM 双方都应能切换/恢复 `com.hula.privacy`（私密聊天/防截屏）。
+        // v12+ 初始 `users` 会剥离创建者，非创建者成员等级为 0；若 `events` 未显式
+        // 声明该事件，会落到 `state_default`(50) 导致「移出私密并打开」返回 403。
+        allow_single_dm_privacy_write(&mut power_levels, config);
         // MSC4289 rule 10.4: a v12+ `m.room.power_levels` must **not** name a creator in
         // `users`. The creator's power is unlimited (`AuthService::CREATOR_POWER_LEVEL`), so
         // the entry can never be enforced — but it does make the event itself invalid, and

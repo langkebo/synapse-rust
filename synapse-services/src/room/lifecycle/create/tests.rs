@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::room::lifecycle::create_sequence::strip_creators_from_power_levels;
+use crate::room::lifecycle::dm_privacy_policy::allow_single_dm_privacy_write;
 
 // ── determine_join_rule ────────────────────────────────────────
 
@@ -145,4 +146,72 @@ fn strip_creators_is_a_no_op_without_a_users_map() {
         assert!(stripped.is_empty(), "没有可用 users 时不应报告剥离：{content}");
         assert_eq!(content, before, "没有可用 users 时不得改动内容：{content}");
     }
+}
+
+#[test]
+fn single_dm_initial_power_levels_allow_privacy_state_by_members() {
+    let config = CreateRoomConfig {
+        is_direct: Some(true),
+        invite_list: Some(vec!["@bob:ex.com".to_string()]),
+        ..Default::default()
+    };
+    let mut power_levels = json!({
+        "users": {},
+        "users_default": 0,
+        "events_default": 0,
+        "state_default": 50,
+        "events": { "m.room.name": 50 },
+        "invite": 50,
+    });
+
+    allow_single_dm_privacy_write(&mut power_levels, &config);
+
+    assert_eq!(power_levels["events"]["com.hula.privacy"], json!(0));
+    assert_eq!(power_levels["events"]["m.room.name"], json!(50), "既有 events 条目必须保留");
+    assert_eq!(power_levels["state_default"], json!(50));
+}
+
+#[test]
+fn multi_party_dm_and_non_direct_room_do_not_open_privacy_state() {
+    let group_dm = CreateRoomConfig {
+        is_direct: Some(true),
+        invite_list: Some(vec!["@bob:ex.com".to_string(), "@carol:ex.com".to_string()]),
+        ..Default::default()
+    };
+    let mut group_power_levels = json!({ "events": {}, "state_default": 50 });
+    allow_single_dm_privacy_write(&mut group_power_levels, &group_dm);
+    assert!(group_power_levels["events"].get("com.hula.privacy").is_none());
+
+    let normal_room = CreateRoomConfig { invite_list: Some(vec!["@bob:ex.com".to_string()]), ..Default::default() };
+    let mut normal_power_levels = json!({ "events": {}, "state_default": 50 });
+    allow_single_dm_privacy_write(&mut normal_power_levels, &normal_room);
+    assert!(normal_power_levels["events"].get("com.hula.privacy").is_none());
+}
+
+#[test]
+fn single_dm_explicit_privacy_override_is_preserved() {
+    let config = CreateRoomConfig {
+        is_direct: Some(true),
+        invite_list: Some(vec!["@bob:ex.com".to_string()]),
+        ..Default::default()
+    };
+    let mut power_levels = json!({ "events": { "com.hula.privacy": 50 }, "state_default": 50 });
+
+    allow_single_dm_privacy_write(&mut power_levels, &config);
+
+    assert_eq!(power_levels["events"]["com.hula.privacy"], json!(50));
+}
+
+#[test]
+fn single_dm_privacy_write_creates_missing_events_map() {
+    let config = CreateRoomConfig {
+        is_direct: Some(true),
+        invite_list: Some(vec!["@bob:ex.com".to_string()]),
+        ..Default::default()
+    };
+    let mut power_levels = json!({ "state_default": 50 });
+
+    allow_single_dm_privacy_write(&mut power_levels, &config);
+
+    assert_eq!(power_levels["events"]["com.hula.privacy"], json!(0));
 }
