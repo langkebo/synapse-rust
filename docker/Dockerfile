@@ -203,6 +203,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     install -Dm755 target/release/synapse_worker        /out/app/synapse_worker && \
     install -Dm755 target/release/healthcheck           /out/app/healthcheck && \
     install -Dm755 docker/db_migrate.sh                 /out/app/scripts/db_migrate.sh && \
+    install -Dm755 docker/scripts/check_client_access_runtime_env.sh /out/app/scripts/check_client_access_runtime_env.sh && \
     install -Dm755 docker/deploy/scripts/container-migrate.sh /out/app/scripts/container-migrate.sh && \
     # [O3-7] 移除 docker/healthcheck.sh — 未被任何 compose/Dockerfile 引用，且依赖 curl
     # 实际使用的是 Rust 二进制 /app/healthcheck（直接走 /health 端点）

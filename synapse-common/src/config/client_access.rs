@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use super::auth_secrets::SecretRef;
 
+mod modes;
+mod validate;
+
+pub use modes::{AttestationVerifierMode, MtlsMode};
+
 /// 应用证明按平台/客户端类型的执行策略。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +80,37 @@ impl<'de> Deserialize<'de> for ClientAccessMode {
     }
 }
 
+/// 解析 bool 字段，同时兼容 `${ENV:-default}` 占位符字符串（YAML 原生 bool 无法插值）。
+fn deserialize_bool_or_placeholder<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BoolOrPlaceholder {
+        Bool(bool),
+        String(String),
+    }
+
+    match BoolOrPlaceholder::deserialize(deserializer)? {
+        BoolOrPlaceholder::Bool(value) => Ok(value),
+        BoolOrPlaceholder::String(raw) => {
+            let resolved = if raw.contains("${") {
+                super::loader::resolve_env_in_string(&raw).map_err(serde::de::Error::custom)?
+            } else {
+                raw
+            };
+            match resolved.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Ok(true),
+                "false" | "0" | "no" | "off" => Ok(false),
+                other => Err(serde::de::Error::custom(format!(
+                    "invalid client_access.allow_development_verifier `{other}`, expected a boolean"
+                ))),
+            }
+        }
+    }
+}
+
 /// `client_access:` 配置段。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -98,8 +134,16 @@ pub struct ClientAccessConfig {
     /// 按平台分组的应用证明策略：key 支持 `android`/`ios`/`desktop`/`unknown`；
     /// 未显式配置时，desktop 默认 `optional`，其余按 `require_attestation` 决定。
     pub attestation_platform_policy: BTreeMap<String, AttestationPlatformMode>,
-    /// 验证服务返回的包名/Bundle ID 必须与之匹配（可选）。
+    /// 验证服务返回的包名/Bundle ID 必须与之匹配（可选，作为未按平台配置时的兼容回退）。
     pub attestation_expected_package_name: Option<String>,
+    /// 按平台分组的期望包名/Bundle ID（android/ios），优先于全局 `attestation_expected_package_name`。
+    pub attestation_expected_package_names: BTreeMap<String, String>,
+    /// 应用证明验证服务模式：`development`（别名 `dev_stub`）仅用于本地/显式测试 stub；`production` 要求真实平台验证服务并严格校验绑定字段，默认 `production`。
+    pub attestation_verifier_mode: AttestationVerifierMode,
+    /// 显式测试环境开关：仅当 `mode=app_only` 且仍使用 `development` stub verifier 时需要设为 `true`，
+    /// 否则启动校验直接拒绝，防止生产配置误用开发 stub；默认 `false`。
+    #[serde(default, deserialize_with = "deserialize_bool_or_placeholder")]
+    pub allow_development_verifier: bool,
     /// 应用证明验证服务地址：POST JSON `{attestation, install_id, key_id, nonce, challenge, platform,
     /// expected_package_name, timestamp_ms, method, path}`，返回 `{"valid": true}` 或
     /// `{"integrity_ok": true}` 视为通过；临时不可用返回 503 `M_CLIENT_ATTESTATION_UNAVAILABLE`。
@@ -111,7 +155,10 @@ pub struct ClientAccessConfig {
     /// 应用证明验证成功结果缓存时长（秒），0 表示禁用缓存，默认 60。
     pub attestation_cache_ttl_seconds: u64,
     /// 是否要求客户端证书（mTLS）：由可信网关终止 mTLS 并透传已验证客户端证书头。
+    /// 兼容旧开关；显式配置 `mtls_mode` 时以 `mtls_mode` 为准。
     pub require_mtls: bool,
+    /// mTLS 客户端证书模式：`off` / `optional` / `required`；未设置时按 `require_mtls` 推导。
+    pub mtls_mode: Option<MtlsMode>,
     /// 是否要求每个受保护请求都携带 `Origin`；默认 `false` 以兼容不发送 Origin
     /// 的原生客户端。Origin 仅作为浏览器来源辅助约束，不能替代 Proof。
     pub require_origin: bool,
@@ -150,11 +197,15 @@ impl Default for ClientAccessConfig {
             require_attestation: false,
             attestation_platform_policy: BTreeMap::new(),
             attestation_expected_package_name: None,
+            attestation_expected_package_names: BTreeMap::new(),
+            attestation_verifier_mode: AttestationVerifierMode::Production,
+            allow_development_verifier: false,
             attestation_verification_url: None,
             attestation_timeout_seconds: 5,
             attestation_verifier_auth_token: None,
             attestation_cache_ttl_seconds: 60,
             require_mtls: false,
+            mtls_mode: None,
             require_origin: false,
             mtls_client_cert_header: "x-forwarded-client-cert".to_string(),
             mtls_trusted_proxies: Vec::new(),
@@ -218,142 +269,6 @@ impl ClientAccessConfig {
         Ok(())
     }
 
-    fn validate_mtls(&self) -> Result<(), String> {
-        let header = self.mtls_client_cert_header.trim();
-        if header.is_empty() {
-            return Err("client_access.mtls_client_cert_header must not be empty".to_string());
-        }
-        if !header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return Err(format!("client_access.mtls_client_cert_header is not a valid header name: {header}"));
-        }
-        let chain_header = self.mtls_proxy_chain_header.trim();
-        if chain_header.is_empty() {
-            return Err("client_access.mtls_proxy_chain_header must not be empty".to_string());
-        }
-        if !chain_header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return Err(format!("client_access.mtls_proxy_chain_header is not a valid header name: {chain_header}"));
-        }
-        if chain_header.eq_ignore_ascii_case(header) {
-            return Err("client_access.mtls_proxy_chain_header must differ from mtls_client_cert_header".to_string());
-        }
-        if !(1..=8).contains(&self.mtls_trusted_proxy_hops) {
-            return Err("client_access.mtls_trusted_proxy_hops must be between 1 and 8".to_string());
-        }
-        for identity in &self.mtls_allowed_forwarder_identities {
-            if identity.trim().is_empty() {
-                return Err(
-                    "client_access.mtls_allowed_forwarder_identities must not contain empty entries".to_string()
-                );
-            }
-        }
-        for proxy in &self.mtls_trusted_proxies {
-            if !valid_ip_or_cidr(proxy) {
-                return Err(format!(
-                    "client_access.mtls_trusted_proxies entry must be an IP or CIDR: {}",
-                    proxy.trim()
-                ));
-            }
-        }
-        for fingerprint in &self.mtls_allowed_cert_sha256 {
-            let trimmed = fingerprint.trim();
-            if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(format!(
-                    "client_access.mtls_allowed_cert_sha256 entry must be a 64-char hex SHA-256 fingerprint: {trimmed}"
-                ));
-            }
-        }
-        if self.require_mtls && self.mtls_trusted_proxies.is_empty() {
-            return Err(
-                "client_access.require_mtls requires non-empty client_access.mtls_trusted_proxies (gateway IP/CIDR)"
-                    .to_string(),
-            );
-        }
-        if self.require_mtls && self.mtls_allowed_cert_sha256.is_empty() && !self.mtls_trust_gateway_chain_validation {
-            return Err("client_access.require_mtls requires either mtls_allowed_cert_sha256 or explicit \
-                 mtls_trust_gateway_chain_validation=true"
-                .to_string());
-        }
-        Ok(())
-    }
-
-    fn validate_attestation(&self) -> Result<(), String> {
-        if !(1..=30).contains(&self.attestation_timeout_seconds) {
-            return Err("client_access.attestation_timeout_seconds must be between 1 and 30".to_string());
-        }
-        if self.attestation_cache_ttl_seconds > 3600 {
-            return Err("client_access.attestation_cache_ttl_seconds must be between 0 and 3600".to_string());
-        }
-        if let Some(token) = &self.attestation_verifier_auth_token {
-            if token.source_kind() == "unsupported" {
-                return Err(
-                    "client_access.attestation_verifier_auth_token must use env:, file:, kms: or hsm:".to_string()
-                );
-            }
-        }
-        for (platform, mode) in &self.attestation_platform_policy {
-            if !matches!(platform.as_str(), "android" | "ios" | "desktop" | "unknown") {
-                return Err(format!(
-                    "client_access.attestation_platform_policy contains unsupported platform '{platform}' \
-                     (expected android, ios, desktop or unknown)"
-                ));
-            }
-            if platform == "desktop" && *mode == AttestationPlatformMode::Required {
-                return Err(
-                    "client_access.attestation_platform_policy.desktop must not be required (desktop attestation \
-                     collection is unavailable; use optional or exempt)"
-                        .to_string(),
-                );
-            }
-        }
-        if self.require_attestation && !self.attestation_platform_policy.is_empty() {
-            let any_required = ["android", "ios", "unknown"]
-                .iter()
-                .any(|platform| self.attestation_mode_for(Some(platform)) == AttestationPlatformMode::Required);
-            if !any_required {
-                return Err(
-                    "client_access.require_attestation has no applicable platform to enforce; set android/ios/unknown \
-                     to required or disable require_attestation"
-                        .to_string(),
-                );
-            }
-        }
-        if let Some(package_name) = &self.attestation_expected_package_name {
-            if package_name.trim().is_empty() {
-                return Err("client_access.attestation_expected_package_name must not be empty".to_string());
-            }
-        }
-        match self.attestation_verification_url.as_deref().map(str::trim) {
-            Some(url) if !url.is_empty() => {
-                let parsed = url::Url::parse(url)
-                    .map_err(|_| format!("client_access.attestation_verification_url is not a valid URL: {url}"))?;
-                if !matches!(parsed.scheme(), "http" | "https") {
-                    return Err(format!(
-                        "client_access.attestation_verification_url must use http:// or https://: {url}"
-                    ));
-                }
-                if parsed.host_str().is_none() {
-                    return Err(format!("client_access.attestation_verification_url must include a host: {url}"));
-                }
-                if !parsed.username().is_empty() || parsed.password().is_some() {
-                    return Err("client_access.attestation_verification_url must not contain credentials".to_string());
-                }
-                let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"));
-                if parsed.scheme() == "http" && !loopback {
-                    return Err(format!(
-                        "client_access.attestation_verification_url must use https:// for non-loopback hosts: {url}"
-                    ));
-                }
-            }
-            _ => {
-                if self.any_attestation_required() {
-                    return Err("client_access attestation policy requires client_access.attestation_verification_url"
-                        .to_string());
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// 是否需要在路由层挂载客户端 Proof 中间件。
     pub fn middleware_enabled(&self) -> bool {
         self.mode != ClientAccessMode::MatrixOpen
@@ -386,6 +301,29 @@ impl ClientAccessConfig {
             || ["android", "ios", "unknown"]
                 .iter()
                 .any(|platform| self.attestation_mode_for(Some(platform)) == AttestationPlatformMode::Required)
+    }
+
+    /// 解析有效的 mTLS 模式：显式 `mtls_mode` 优先，否则兼容 `require_mtls`。
+    pub fn effective_mtls_mode(&self) -> MtlsMode {
+        match self.mtls_mode {
+            Some(mode) => mode,
+            None if self.require_mtls => MtlsMode::Required,
+            None => MtlsMode::Off,
+        }
+    }
+
+    /// 按平台分组解析期望包名/Bundle ID：平台映射优先，其次兼容全局字段。
+    pub fn expected_package_name_for(&self, platform: Option<&str>) -> Option<&str> {
+        let group = attestation_platform_group(platform);
+        if let Some(package_name) = self.attestation_expected_package_names.get(group) {
+            return Some(package_name.as_str());
+        }
+        self.attestation_expected_package_name.as_deref()
+    }
+
+    /// 应用证明验证服务是否处于生产真实模式。
+    pub fn attestation_verifier_production(&self) -> bool {
+        self.attestation_verifier_mode == AttestationVerifierMode::Production
     }
 }
 
@@ -450,7 +388,11 @@ mod tests {
 
     #[test]
     fn attestation_requires_verification_url_and_valid_timeout() {
-        let mut config = ClientAccessConfig { require_attestation: true, ..ClientAccessConfig::default() };
+        let mut config = ClientAccessConfig {
+            require_attestation: true,
+            attestation_verifier_mode: AttestationVerifierMode::Development,
+            ..ClientAccessConfig::default()
+        };
         assert!(config.validate().expect_err("missing verifier").contains("attestation_verification_url"));
         config.attestation_verification_url = Some("https://attestation.internal/verify".to_string());
         config.validate().expect("valid attestation config");
@@ -483,6 +425,7 @@ mod tests {
     fn platform_attestation_policy_keeps_desktop_usable_and_rejects_empty_global_policy() {
         let mut config = ClientAccessConfig {
             require_attestation: true,
+            attestation_verifier_mode: AttestationVerifierMode::Development,
             attestation_verification_url: Some("https://attestation.internal/verify".to_string()),
             ..ClientAccessConfig::default()
         };
@@ -510,6 +453,115 @@ mod tests {
         config.attestation_platform_policy.remove("bogus");
         config.attestation_expected_package_name = Some("com.example.tjg".to_string());
         config.validate().expect("expected package name accepted");
+    }
+
+    #[test]
+    fn production_attestation_requires_real_verifier_and_platform_package_names() {
+        let mut config = ClientAccessConfig {
+            require_attestation: true,
+            attestation_verification_url: Some("https://attestation.internal/verify".to_string()),
+            ..ClientAccessConfig::default()
+        };
+        assert_eq!(config.attestation_verifier_mode, AttestationVerifierMode::Production);
+        assert!(config.validate().expect_err("missing token").contains("attestation_verifier_auth_token"));
+        config.attestation_verifier_auth_token = Some(SecretRef::from("env:ATTESTATION_VERIFIER_TOKEN"));
+        assert!(config.validate().expect_err("missing package names").contains("expected_package_names"));
+        config.attestation_expected_package_names.insert("android".to_string(), "com.tjg.app".to_string());
+        assert!(config.validate().expect_err("missing ios package").contains("`ios`"));
+        config.attestation_expected_package_names.insert("ios".to_string(), "com.tjg.ios".to_string());
+        config.validate().expect("valid production attestation config");
+        assert_eq!(config.expected_package_name_for(Some("iphone")), Some("com.tjg.ios"));
+        assert_eq!(config.expected_package_name_for(Some("android")), Some("com.tjg.app"));
+        assert_eq!(config.expected_package_name_for(Some("windows")), None);
+
+        config.attestation_expected_package_names.insert("bogus".to_string(), "x".to_string());
+        assert!(config.validate().expect_err("unsupported package platform").contains("unsupported platform"));
+        config.attestation_expected_package_names.remove("bogus");
+
+        config.attestation_verification_url = Some("http://attestation.internal/verify".to_string());
+        assert!(config.validate().expect_err("plain http production").contains("https://"));
+        config.attestation_verification_url = Some("https://127.0.0.1:8443/verify".to_string());
+        assert!(config.validate().expect_err("loopback production").contains("loopback"));
+        config.attestation_verification_url = Some("http://127.0.0.1:8099/v1/client-attestation".to_string());
+        config.attestation_verifier_mode = AttestationVerifierMode::Development;
+        config.validate().expect("development verifier may use loopback stub");
+    }
+
+    #[test]
+    fn app_only_rejects_development_verifier_without_explicit_opt_in() {
+        let mut config = ClientAccessConfig {
+            mode: ClientAccessMode::AppOnly,
+            require_attestation: true,
+            attestation_verifier_mode: AttestationVerifierMode::Development,
+            attestation_verification_url: Some("http://127.0.0.1:8099/v1/client-attestation".to_string()),
+            ..ClientAccessConfig::default()
+        };
+        let error = config.validate().expect_err("app_only must refuse dev stub by default");
+        assert!(error.contains("allow_development_verifier"), "unexpected error: {error}");
+
+        config.allow_development_verifier = true;
+        config.validate().expect("explicit test opt-in allows development verifier");
+
+        config.allow_development_verifier = false;
+        config.attestation_verifier_mode = AttestationVerifierMode::Production;
+        config.attestation_verification_url = Some("https://attestation.internal/verify".to_string());
+        config.attestation_verifier_auth_token = Some(SecretRef::from("env:ATTESTATION_VERIFIER_TOKEN"));
+        config.attestation_expected_package_names.insert("android".to_string(), "com.tjg.app".to_string());
+        config.attestation_expected_package_names.insert("ios".to_string(), "com.tjg.ios".to_string());
+        config.validate().expect("production verifier accepted in app_only");
+    }
+
+    #[test]
+    fn allow_development_verifier_accepts_bool_and_placeholder() {
+        let config: ClientAccessConfig =
+            serde_json::from_str(r#"{"allow_development_verifier": true}"#).expect("bool true");
+        assert!(config.allow_development_verifier);
+        let config: ClientAccessConfig =
+            serde_json::from_str(r#"{"allow_development_verifier": "false"}"#).expect("bool string");
+        assert!(!config.allow_development_verifier);
+        let config: ClientAccessConfig = serde_json::from_str(
+            r#"{"allow_development_verifier": "${TJG_TEST_ALLOW_DEV_VERIFIER_PLACEHOLDER:-false}"}"#,
+        )
+        .expect("placeholder default false");
+        assert!(!config.allow_development_verifier);
+        let empty: ClientAccessConfig = serde_json::from_str("{}").expect("default");
+        assert!(!empty.allow_development_verifier);
+    }
+
+    #[test]
+    fn attestation_verifier_mode_accepts_dev_stub_alias() {
+        let mode: AttestationVerifierMode = serde_json::from_str("\"dev_stub\"").expect("dev_stub alias");
+        assert_eq!(mode, AttestationVerifierMode::Development);
+        let mode: AttestationVerifierMode = serde_json::from_str("\"production\"").expect("production");
+        assert_eq!(mode, AttestationVerifierMode::Production);
+    }
+
+    #[test]
+    fn mtls_mode_optional_and_required_validation() {
+        let mut config = ClientAccessConfig {
+            mtls_mode: Some(MtlsMode::Optional),
+            mtls_trusted_proxies: vec!["127.0.0.1".to_string()],
+            mtls_trust_gateway_chain_validation: true,
+            ..ClientAccessConfig::default()
+        };
+        assert_eq!(config.effective_mtls_mode(), MtlsMode::Optional);
+        config.validate().expect("optional mtls config valid");
+
+        config.mtls_mode = Some(MtlsMode::Required);
+        config.mtls_trusted_proxies.clear();
+        assert!(config.validate().expect_err("required needs proxies").contains("mtls_trusted_proxies"));
+        config.mtls_trusted_proxies = vec!["127.0.0.1".to_string()];
+        config.validate().expect("required mtls config valid");
+
+        config.require_mtls = true;
+        config.mtls_mode = Some(MtlsMode::Optional);
+        assert!(config.validate().expect_err("conflicting legacy switch").contains("conflicts"));
+        config.mtls_mode = None;
+        assert_eq!(config.effective_mtls_mode(), MtlsMode::Required);
+        config.require_mtls = false;
+        assert_eq!(config.effective_mtls_mode(), MtlsMode::Off);
+        config.mtls_mode = Some(MtlsMode::Off);
+        config.validate().expect("off mode ignores proxy requirements");
     }
 
     #[test]

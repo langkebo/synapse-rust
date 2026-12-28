@@ -1,28 +1,59 @@
-//! 本地/测试环境用客户端应用证明验证器（TJG-Client-Proof v1 契约）。
+//! 客户端应用证明验证器（TJG-Client-Proof v1 契约）。
 //!
-//! 仅用于内网验证链路：接收 `synapse-rust` 在 Proof 验签与 nonce 防重放之后
-//! POST 的证明请求，校验 Bearer Token、包名与 nonce/challenge 绑定，并按契约
-//! 返回 `{valid, integrity_ok, nonce, challenge, package_name}`。
+//! 两种运行模式：
+//! - `development`（默认）：本地/测试用契约 stub，只校验 Bearer Token、字段、nonce/challenge、
+//!   平台包名与 attestation 字符串规则，不做平台签名校验；`app_only` 下会打印强告警。
+//! - `production`：调用真实平台验证能力（Google Play Integrity 标准 API、Apple DeviceCheck
+//!   `validate_device_token`），严格校验平台返回的包名、nonce 与 verdict；上游不可用返回 503。
 //!
-//! 生产环境必须把 `client_access.attestation_verification_url` 指向真实的
-//! Play Integrity / App Attest / DeviceCheck 校验服务；本二进制不做平台
-//! 签名密钥校验，启动时会明确打印开发模式告警。
+//! 服务接收 `synapse-rust` 在 Proof 验签与 nonce 防重放之后 POST 的证明请求，并按契约返回
+//! `{valid, integrity_ok, nonce, challenge, package_name, reason}`。
+
+#[path = "attestation_verifier/providers.rs"]
+mod providers;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use providers::{ProductionProviders, ProviderError, ProviderRequest};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 const DEFAULT_BIND: &str = "127.0.0.1:8099";
-const DEFAULT_PACKAGE_NAME: &str = "com.tjg.app";
+const DEFAULT_ANDROID_PACKAGE: &str = "com.tjg.app";
+const DEFAULT_IOS_PACKAGE: &str = "com.tjg.ios";
 const MAX_ATTESTATION_LEN: usize = 16 * 1024;
 
-#[derive(Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifierMode {
+    Development,
+    Production,
+}
+
+impl VerifierMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Development => "development",
+            Self::Production => "production",
+        }
+    }
+}
+
 struct VerifierConfig {
     token: String,
+    mode: VerifierMode,
+    expected_package_names: BTreeMap<String, String>,
     expected_package_name: String,
+    production: Option<ProductionProviders>,
+}
+
+impl VerifierConfig {
+    fn expected_package_for(&self, platform_group: &str) -> &str {
+        self.expected_package_names.get(platform_group).map_or(self.expected_package_name.as_str(), String::as_str)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +85,19 @@ struct VerificationResponse {
     reason: &'static str,
 }
 
+enum EvaluateError {
+    InvalidRequest(&'static str),
+    Unavailable(&'static str),
+}
+
+impl std::fmt::Display for EvaluateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidRequest(reason) | Self::Unavailable(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
 fn verify_authorization(config: &VerifierConfig, headers: &HeaderMap) -> bool {
     let raw = headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok());
     let Some(raw) = raw else { return false };
@@ -78,11 +122,28 @@ fn verdict(
     }
 }
 
+/// 归一化平台分组：android / ios / desktop / unknown。
+pub(crate) fn platform_group(platform: &str) -> &'static str {
+    match platform.trim().to_ascii_lowercase().as_str() {
+        "android" => "android",
+        "ios" | "iphone" | "ipad" => "ios",
+        "desktop" | "windows" | "macos" | "linux" => "desktop",
+        _ => "unknown",
+    }
+}
+
+fn normalize_platform(raw: &str) -> &'static str {
+    platform_group(raw)
+}
+
 /// 按契约处理一次校验请求；包名/nonce/challenge 不匹配属于凭证无效（200 + valid=false），
-/// 请求自身缺字段或认证失败属于调用方错误（4xx）。
-fn evaluate(config: &VerifierConfig, request: &VerificationRequest) -> Result<VerificationResponse, &'static str> {
+/// 请求自身缺字段或认证失败属于调用方错误（4xx），上游不可用返回 503。
+async fn evaluate(
+    config: &VerifierConfig,
+    request: &VerificationRequest,
+) -> Result<VerificationResponse, EvaluateError> {
     if config.token.is_empty() {
-        return Err("verifier_auth_not_configured");
+        return Err(EvaluateError::InvalidRequest("verifier_auth_not_configured"));
     }
     if request.attestation.trim().is_empty()
         || request.attestation.len() > MAX_ATTESTATION_LEN
@@ -93,26 +154,82 @@ fn evaluate(config: &VerifierConfig, request: &VerificationRequest) -> Result<Ve
         || request.method.trim().is_empty()
         || !request.path.starts_with('/')
     {
-        return Err("invalid_request");
+        return Err(EvaluateError::InvalidRequest("invalid_request"));
     }
     let challenge = request.challenge.as_deref().unwrap_or(request.nonce.as_str());
+    let group = platform_group(&request.platform);
+    let configured_package = config.expected_package_for(group).to_string();
     if challenge != request.nonce {
-        return Ok(verdict("nonce_mismatch", false, &request.nonce, challenge, &config.expected_package_name));
+        return Ok(verdict("nonce_mismatch", false, &request.nonce, challenge, &configured_package));
     }
-    if let Some(expected) = request.expected_package_name.as_deref() {
-        if expected.trim() != config.expected_package_name {
-            return Ok(verdict("package_mismatch", false, &request.nonce, challenge, &config.expected_package_name));
+    match config.mode {
+        VerifierMode::Development => evaluate_development(config, request, group, challenge),
+        VerifierMode::Production => evaluate_production(config, request, group, challenge).await,
+    }
+}
+
+fn evaluate_development(
+    config: &VerifierConfig,
+    request: &VerificationRequest,
+    group: &str,
+    challenge: &str,
+) -> Result<VerificationResponse, EvaluateError> {
+    let configured_package = config.expected_package_for(group);
+    if let Some(expected) = request.expected_package_name.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        if expected != configured_package {
+            return Ok(verdict("package_mismatch", false, &request.nonce, challenge, configured_package));
         }
     }
     let attestation = request.attestation.to_ascii_lowercase();
     if request.attestation.trim().len() < 16
         || attestation.contains("invalid")
         || attestation.starts_with("expired")
-        || !matches!(request.platform.trim().to_ascii_lowercase().as_str(), "android" | "ios" | "unknown")
+        || !matches!(group, "android" | "ios" | "unknown")
     {
-        return Ok(verdict("attestation_rejected", false, &request.nonce, challenge, &config.expected_package_name));
+        return Ok(verdict("attestation_rejected", false, &request.nonce, challenge, configured_package));
     }
-    Ok(verdict("ok", true, &request.nonce, challenge, &config.expected_package_name))
+    Ok(verdict("ok", true, &request.nonce, challenge, configured_package))
+}
+
+async fn evaluate_production(
+    config: &VerifierConfig,
+    request: &VerificationRequest,
+    group: &str,
+    challenge: &str,
+) -> Result<VerificationResponse, EvaluateError> {
+    let expected = request
+        .expected_package_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| config.expected_package_for(group));
+    if let Some(configured) = config.expected_package_names.get(group) {
+        if expected != configured {
+            return Ok(verdict("package_mismatch", false, &request.nonce, challenge, expected));
+        }
+    }
+    if !matches!(group, "android" | "ios") {
+        return Ok(verdict("platform_not_supported", false, &request.nonce, challenge, expected));
+    }
+    let Some(production) = &config.production else {
+        return Err(EvaluateError::Unavailable("verifier_not_configured"));
+    };
+    let provider_request = ProviderRequest {
+        platform_group: group,
+        attestation: &request.attestation,
+        nonce: &request.nonce,
+        expected_package: expected,
+    };
+    match production.verify(&provider_request).await {
+        Ok(verified) => {
+            if verified.package_name != expected {
+                return Ok(verdict("package_mismatch", false, &request.nonce, challenge, &verified.package_name));
+            }
+            Ok(verdict("ok", true, &request.nonce, challenge, &verified.package_name))
+        }
+        Err(ProviderError::Invalid(reason)) => Ok(verdict(reason, false, &request.nonce, challenge, expected)),
+        Err(ProviderError::Unavailable(reason)) => Err(EvaluateError::Unavailable(reason)),
+    }
 }
 
 async fn verify_handler(
@@ -120,18 +237,22 @@ async fn verify_handler(
     headers: HeaderMap,
     Json(request): Json<VerificationRequest>,
 ) -> (StatusCode, Json<VerificationResponse>) {
+    let group = platform_group(&request.platform);
+    let package = config.expected_package_for(group).to_string();
     if !verify_authorization(&config, &headers) {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(verdict("unauthorized", false, &request.nonce, &request.nonce, &config.expected_package_name)),
+            Json(verdict("unauthorized", false, &request.nonce, &request.nonce, &package)),
         );
     }
-    match evaluate(&config, &request) {
+    match evaluate(&config, &request).await {
         Ok(response) => (StatusCode::OK, Json(response)),
-        Err(reason) => (
-            StatusCode::BAD_REQUEST,
-            Json(verdict(reason, false, &request.nonce, &request.nonce, &config.expected_package_name)),
-        ),
+        Err(EvaluateError::InvalidRequest(reason)) => {
+            (StatusCode::BAD_REQUEST, Json(verdict(reason, false, &request.nonce, &request.nonce, &package)))
+        }
+        Err(EvaluateError::Unavailable(reason)) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(verdict(reason, false, &request.nonce, &request.nonce, &package)))
+        }
     }
 }
 
@@ -166,14 +287,99 @@ fn read_token() -> Result<String, String> {
     Ok(token)
 }
 
+fn read_mode() -> Result<VerifierMode, String> {
+    let raw = std::env::var("ATTESTATION_VERIFIER_MODE").unwrap_or_else(|_| "development".to_string());
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "development" | "dev" => Ok(VerifierMode::Development),
+        "production" | "prod" => Ok(VerifierMode::Production),
+        other => Err(format!("unsupported ATTESTATION_VERIFIER_MODE `{other}` (expected development or production)")),
+    }
+}
+
+fn parse_expected_package_names() -> Result<(BTreeMap<String, String>, String), String> {
+    let mut packages = BTreeMap::new();
+    packages.insert("android".to_string(), DEFAULT_ANDROID_PACKAGE.to_string());
+    packages.insert("ios".to_string(), DEFAULT_IOS_PACKAGE.to_string());
+    if let Ok(legacy) = std::env::var("ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAME") {
+        let legacy = legacy.trim();
+        if !legacy.is_empty() {
+            packages.insert("android".to_string(), legacy.to_string());
+        }
+    }
+    if let Ok(raw) = std::env::var("ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAMES") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with('{') {
+                let parsed: BTreeMap<String, String> = serde_json::from_str(trimmed)
+                    .map_err(|error| format!("invalid ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAMES json: {error}"))?;
+                for (platform, package) in parsed {
+                    insert_expected_package(&mut packages, &platform, &package)?;
+                }
+            } else {
+                for pair in trimmed.split(',').map(str::trim).filter(|pair| !pair.is_empty()) {
+                    let Some((platform, package)) = pair.split_once('=') else {
+                        return Err(format!(
+                            "ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAMES entry must be platform=package: `{pair}`"
+                        ));
+                    };
+                    insert_expected_package(&mut packages, platform, package)?;
+                }
+            }
+        }
+    }
+    let fallback = packages
+        .get("android")
+        .or_else(|| packages.get("ios"))
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_ANDROID_PACKAGE.to_string());
+    Ok((packages, fallback))
+}
+
+fn insert_expected_package(
+    packages: &mut BTreeMap<String, String>,
+    platform: &str,
+    package: &str,
+) -> Result<(), String> {
+    let group = platform_group(platform);
+    if !matches!(group, "android" | "ios") {
+        return Err(format!("unsupported platform `{platform}` in expected package names"));
+    }
+    let package = package.trim();
+    if package.is_empty() {
+        return Err(format!("expected package name for `{group}` must not be empty"));
+    }
+    packages.insert(group.to_string(), package.to_string());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let bind = std::env::var("ATTESTATION_VERIFIER_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
-    let expected_package_name = std::env::var("ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAME")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_PACKAGE_NAME.to_string());
+    let mode = match read_mode() {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("attestation_verifier startup failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    let (expected_package_names, expected_package_name) = match parse_expected_package_names() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("attestation_verifier startup failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    let production = if mode == VerifierMode::Production {
+        match ProductionProviders::from_env() {
+            Ok(providers) => Some(providers),
+            Err(error) => {
+                eprintln!("attestation_verifier production startup failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
     let token = match read_token() {
         Ok(token) => token,
         Err(error) => {
@@ -181,7 +387,12 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let config = Arc::new(VerifierConfig { token, expected_package_name });
+    let platforms = production
+        .as_ref()
+        .map_or_else(|| "contract-stub".to_string(), |providers| providers.configured_platforms().join(","));
+    let package_summary: Vec<String> =
+        expected_package_names.iter().map(|(platform, package)| format!("{platform}={package}")).collect();
+    let config = Arc::new(VerifierConfig { token, mode, expected_package_names, expected_package_name, production });
     let app = build_router(config);
     let listener = match tokio::net::TcpListener::bind(&bind).await {
         Ok(listener) => listener,
@@ -191,10 +402,17 @@ async fn main() {
         }
     };
     eprintln!(
-        "attestation_verifier listening on http://{bind} (development contract verifier, expected_package_name={})",
-        std::env::var("ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAME")
-            .unwrap_or_else(|_| DEFAULT_PACKAGE_NAME.to_string())
+        "attestation_verifier listening on http://{bind} (mode={}, platforms={}, packages={})",
+        mode.label(),
+        platforms,
+        package_summary.join(",")
     );
+    if mode == VerifierMode::Development {
+        eprintln!(
+            "WARNING: development contract verifier performs NO platform signature verification; \
+             use ATTESTATION_VERIFIER_MODE=production with real platform credentials in production"
+        );
+    }
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("attestation_verifier stopped: {error}");
         std::process::exit(1);
@@ -213,7 +431,16 @@ mod tests {
     }
 
     fn config() -> VerifierConfig {
-        VerifierConfig { token: "secret-token".to_string(), expected_package_name: "com.tjg.app".to_string() }
+        let mut expected_package_names = BTreeMap::new();
+        expected_package_names.insert("android".to_string(), DEFAULT_ANDROID_PACKAGE.to_string());
+        expected_package_names.insert("ios".to_string(), DEFAULT_IOS_PACKAGE.to_string());
+        VerifierConfig {
+            token: "secret-token".to_string(),
+            mode: VerifierMode::Development,
+            expected_package_names,
+            expected_package_name: DEFAULT_ANDROID_PACKAGE.to_string(),
+            production: None,
+        }
     }
 
     fn request(attestation: &str, expected_package_name: Option<&str>) -> VerificationRequest {
@@ -231,10 +458,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn accepts_valid_attestation_with_nonce_and_package() {
-        let response =
-            ok(evaluate(&config(), &request("dev-play-integrity-token-123", Some("com.tjg.app"))), "valid request");
+    #[tokio::test]
+    async fn accepts_valid_attestation_with_nonce_and_package() {
+        let response = ok(
+            evaluate(&config(), &request("dev-play-integrity-token-123", Some("com.tjg.app"))).await,
+            "valid request",
+        );
         assert!(response.valid);
         assert!(response.integrity_ok);
         assert_eq!(response.nonce, "nonce-1234567890");
@@ -242,34 +471,61 @@ mod tests {
         assert_eq!(response.package_name, "com.tjg.app");
     }
 
-    #[test]
-    fn rejects_invalid_attestation_and_package_mismatch() {
-        let rejected =
-            ok(evaluate(&config(), &request("invalid-attestation-token-123", Some("com.tjg.app"))), "rejected request");
+    #[tokio::test]
+    async fn rejects_invalid_attestation_and_package_mismatch() {
+        let rejected = ok(
+            evaluate(&config(), &request("invalid-attestation-token-123", Some("com.tjg.app"))).await,
+            "rejected request",
+        );
         assert!(!rejected.valid);
         assert_eq!(rejected.reason, "attestation_rejected");
 
         let package = ok(
-            evaluate(&config(), &request("dev-play-integrity-token-123", Some("com.other.app"))),
+            evaluate(&config(), &request("dev-play-integrity-token-123", Some("com.other.app"))).await,
             "package mismatch",
         );
         assert!(!package.valid);
         assert_eq!(package.reason, "package_mismatch");
     }
 
-    #[test]
-    fn rejects_challenge_mismatch_and_missing_fields() {
+    #[tokio::test]
+    async fn rejects_challenge_mismatch_and_missing_fields() {
         let mut mismatch = request("dev-play-integrity-token-123", Some("com.tjg.app"));
         mismatch.challenge = Some("different-nonce".to_string());
-        let response = ok(evaluate(&config(), &mismatch), "challenge mismatch");
+        let response = ok(evaluate(&config(), &mismatch).await, "challenge mismatch");
         assert!(!response.valid);
         assert_eq!(response.reason, "nonce_mismatch");
 
         let mut missing = request("", Some("com.tjg.app"));
-        assert!(evaluate(&config(), &missing).is_err());
+        assert!(evaluate(&config(), &missing).await.is_err());
         missing.attestation = "dev-play-integrity-token-123".to_string();
         missing.nonce.clear();
-        assert!(evaluate(&config(), &missing).is_err());
+        assert!(evaluate(&config(), &missing).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn development_mode_uses_platform_package_mapping() {
+        let mut ios = request("dev-devicecheck-token-123456", Some("com.tjg.ios"));
+        ios.platform = "ios".to_string();
+        let accepted = ok(evaluate(&config(), &ios).await, "ios package");
+        assert!(accepted.valid);
+        assert_eq!(accepted.package_name, "com.tjg.ios");
+
+        ios.expected_package_name = Some("com.tjg.app".to_string());
+        let rejected = ok(evaluate(&config(), &ios).await, "ios mismatch");
+        assert!(!rejected.valid);
+        assert_eq!(rejected.reason, "package_mismatch");
+    }
+
+    #[tokio::test]
+    async fn production_mode_requires_configured_provider() {
+        let mut production = config();
+        production.mode = VerifierMode::Production;
+        let error = evaluate(&production, &request("play-integrity-token-1234", Some("com.tjg.app")))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("production without provider must be unavailable"));
+        assert!(matches!(error, EvaluateError::Unavailable("verifier_not_configured")));
     }
 
     #[test]

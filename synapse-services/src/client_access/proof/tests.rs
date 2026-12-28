@@ -215,3 +215,42 @@ fn shared_fixture_vectors_match_protocol_contract() {
         assert_eq!(payload["ts"].as_i64().map(|ts| ts.to_string()), headers.timestamp, "{name}");
     }
 }
+
+#[test]
+fn shared_contract_source_matches_rust_headers_and_error_codes() {
+    let contract: Value = serde_json::from_str(include_str!("../../../../docs/contracts/client-access-contract.json"))
+        .expect("contract source json");
+    let headers = &contract["headers"];
+    let header = |key: &str| headers[key].as_str().expect("header value");
+    assert_eq!(header("proof_version"), crate::client_access::proof::HEADER_PROOF_VERSION);
+    assert_eq!(header("install_id"), crate::client_access::proof::HEADER_INSTALL_ID);
+    assert_eq!(header("key_id"), crate::client_access::proof::HEADER_KEY_ID);
+    assert_eq!(header("timestamp"), crate::client_access::proof::HEADER_TIMESTAMP);
+    assert_eq!(header("nonce"), crate::client_access::proof::HEADER_NONCE);
+    assert_eq!(header("token_hash"), crate::client_access::proof::HEADER_TOKEN_HASH);
+    assert_eq!(header("public_key"), crate::client_access::proof::HEADER_PUBLIC_KEY);
+    assert_eq!(header("proof"), crate::client_access::proof::HEADER_PROOF);
+    assert_eq!(header("attestation"), crate::client_access::proof::HEADER_ATTESTATION);
+    assert_eq!(header("platform"), crate::client_access::proof::HEADER_PLATFORM);
+    assert_eq!(header("key_backing"), crate::client_access::proof::HEADER_KEY_BACKING);
+    assert_eq!(contract["anonymous_token_hash"].as_str(), Some(crate::client_access::proof::ANONYMOUS_TOKEN_HASH));
+    let contract_codes: Vec<&str> =
+        contract["error_codes"].as_object().expect("error codes").values().filter_map(|v| v["code"].as_str()).collect();
+    let rust_codes: Vec<&str> = [
+        crate::client_access::proof::ClientProofError::ProofRequired(String::new()),
+        crate::client_access::proof::ClientProofError::Replay,
+        crate::client_access::proof::ClientProofError::Forbidden(String::new()),
+        crate::client_access::proof::ClientProofError::Revoked,
+        crate::client_access::proof::ClientProofError::AttestationRequired,
+        crate::client_access::proof::ClientProofError::AttestationUnavailable,
+        crate::client_access::proof::ClientProofError::BindingMismatch,
+    ]
+    .iter()
+    .map(crate::client_access::proof::ClientProofError::code)
+    .collect();
+    let mut contract_codes = contract_codes;
+    let mut rust_codes = rust_codes;
+    contract_codes.sort_unstable();
+    rust_codes.sort_unstable();
+    assert_eq!(contract_codes, rust_codes);
+}

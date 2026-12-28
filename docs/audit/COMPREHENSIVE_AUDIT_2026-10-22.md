@@ -40,7 +40,7 @@
 
 - 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
-- 当前 **全部 74 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 4.94% 与基线一致、
+- 当前 **全部 75 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 4.93% 与基线一致、
   依赖分裂 31 → **10 组**（实质改进；12-16 按 §8.4 落地三条下压方案后由 13 组再降）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
@@ -58,7 +58,7 @@
   `extract_registered.py` 中语音端点的陈旧 `501 M_UNRECOGNIZED` 注释同步订正为 `404 M_UNRECOGNIZED`。
 
 > 复审复跑：`preflight.sh` RC=0、`check_doc_metrics.py` OK（块内 17 项 / 内联 89 处）、
-> `check_doc_line_refs.py` 漂移 48 = 基线 48、`check_gate_reachability.py` 80 个脚本可达（豁免 1 条）、
+> `check_doc_line_refs.py` 漂移 48 = 基线 48、`check_gate_reachability.py` 81 个脚本可达（豁免 1 条）、
 > `check_route_contract.sh` EXIT=0。新增的 `federation-interop.yml` / `load-test.yml` 需外部环境，
 > 本次只核对脚本与接线，未触发远端运行（见附录 B）。
 
@@ -71,19 +71,19 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1760** / **572422** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1765** / **574076** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **424**（`.rs` **337**；unit **137** / integration **189** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **963** / **963** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
-| clippy allow | **169 处 / 1407 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
-| `tokio::time::sleep` | **94** 站点（PROD **25** / TEST_INLINE **25** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
+| clippy allow | **169 处 / 1412 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
+| `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **26** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5516）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **8**（最大 `sync_inner` 429 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **10 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降，12-16 落地三条下压方案后为本地可达下限** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
-| `check_*` 门禁脚本 | **74 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 80 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
+| `check_*` 门禁脚本 | **75 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 81 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
-| 生产静默吞错（P3-2） | 生产 **711** 站点 / **268** 个文件有命中 / **1000** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **254**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
+| 生产静默吞错（P3-2） | 生产 **711** 站点 / **268** 个文件有命中 / **1002** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **254**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
 | 鉴权覆盖 | **963** 路由：**834** 带提取器 / **129** 登记；需凭证 **94.4%**，真正公开 **54（5.6%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **4.94%**（基线 4.94；clones 2090，21174 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
+| 重复率 | **4.93%**（基线 4.93；clones 2091，21180 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **424**、活路由 993 → **963**（移除 OIDC/SAML/CAS/SSO 后）、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **10**。代码在增长，但**结构性债务在下降**。
@@ -270,7 +270,7 @@ PY
 
 **无开放项。**
 
-- `check_gate_reachability.py`：**74 个 `check_*` 全部可达或已登记，豁免 0**（另有 6 个关键手工冒烟脚本并入同一检查，共 80 个；唯一豁免项是 `scripts/ops/archive_restore_drill.sh`，需真实 manifest 与人工确认参数）
+- `check_gate_reachability.py`：**75 个 `check_*` 全部可达或已登记，豁免 0**（另有 6 个关键手工冒烟脚本并入同一检查，共 81 个；唯一豁免项是 `scripts/ops/archive_restore_drill.sh`，需真实 manifest 与人工确认参数）
 - 分层无违规：`scripts/quality/check_route_layering.sh` → `PASS`
 - 依赖分裂 31 → **10 组**（`check_duplicate_deps_ratchet.py`）
 - 生产 `>2000` 行文件 **0 个**；`#[allow]` 无理由 **0 处**
@@ -406,17 +406,17 @@ TEST-08（P2，**本轮新发现，已关闭** `9a65f960f`）零引用守卫曾�
 
 ---
 
-## 附录 A：本轮实测通过的门禁清单（节选 18 项；完整 74 个 `check_*` 由 `check_gate_reachability.py` 现算）
+## 附录 A：本轮实测通过的门禁清单（节选 18 项；完整 75 个 `check_*` 由 `check_gate_reachability.py` 现算）
 
 ```
-check_gate_reachability.py            74 个 check_* 全部可达，豁免 0（另含 6 个手工冒烟，共 80 个；豁免 1 条 archive_restore_drill.sh）
+check_gate_reachability.py            75 个 check_* 全部可达，豁免 0（另含 6 个手工冒烟，共 81 个；豁免 1 条 archive_restore_drill.sh）
 check_silent_error_ratchet.py         732 站点 / 277 文件；DB 11 / let _ 18 / .ok() 320 / if let Ok 115 / unwrap_or_default 268（= 基线）
 check_clippy_allow_ratchet.py         169 处 / 0 无理由（基线 0）
-check_sleep_ratchet.py                94 站点，未增加
-check_file_size_ratchet.py            1405 文件 / 126 超 600 行（= 基线）
+check_sleep_ratchet.py                95 站点，未增加
+check_file_size_ratchet.py            1410 文件 / 126 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       10 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
-check_duplication_ratchet.py          4.94%（= 基线）
+check_duplication_ratchet.py          4.93%（= 基线）
 check_axum_path_syntax.py             OK
 check_route_auth.py                   963 路由 / 94.4% 需凭证
 check_capability_ledger.py            C1–C4 全通过

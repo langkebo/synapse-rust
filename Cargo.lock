@@ -4516,6 +4516,7 @@ dependencies = [
  "hyper",
  "image",
  "insta",
+ "jsonwebtoken",
  "lettre",
  "libc",
  "opentelemetry_sdk",

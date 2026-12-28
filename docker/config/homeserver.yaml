@@ -641,11 +641,28 @@ client_access:
     ios: required
     desktop: exempt
     unknown: optional
-  # 默认与 Tjg Android applicationId 对齐；iOS 包名/真实验证服务在生产切换为
-  # Play Integrity / App Attest / DeviceCheck 时按平台校验服务返回的 package_name 配置。
+  # 按平台配置期望包名/Bundle ID；生产模式要求所有 required 平台均有值，
+  # 验证服务返回的 package_name 必须与对应平台值一致。
+  attestation_expected_package_names:
+    android: "com.tjg.app"
+    ios: "com.tjg.ios"
+  # 兼容回退（平台映射缺失时使用）；新部署应优先配置上面的平台映射。
   attestation_expected_package_name: "com.tjg.app"
-  # 本地/内网部署使用容器内回环契约验证器（ATTESTATION_VERIFIER_EMBEDDED=true）。
-  # 生产环境必须指向真实 HTTPS verifier，并关闭内嵌 verifier。
+  # 验证器模式：`development` 仅允许本地/测试契约 stub（启动会告警，不做平台签名校验）；
+  # `production` 要求真实 HTTPS 非回环独立验证服务、Bearer Token、平台包名映射，并强制校验
+  # 返回的 nonce/challenge/package_name 绑定。切换 production 时必须同时设置容器运行环境：
+  #   ATTESTATION_VERIFIER_EMBEDDED=false、CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER=false、
+  #   ATTESTATION_VERIFICATION_URL=https://<独立 verifier 主机>/v1/client-attestation
+  # 否则 deploy.sh 与 entrypoint.sh 在启动前 fail-fast（见
+  # docker/deploy/attestation-verifier.production.env.example）。参考部署当前默认保持 development stub。
+  # 别名 `dev_stub` 等价于 `development`。app_only 下若仍为 development 且未显式开启下方
+  # allow_development_verifier，启动校验直接失败，防止生产配置误用开发 stub。
+  attestation_verifier_mode: "${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-development}"
+  # 仅本地/显式测试环境可设为 true；生产必须保持 false 并切到 production verifier。
+  allow_development_verifier: "${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-false}"
+  # 本地/内网参考部署使用容器内回环契约验证器（ATTESTATION_VERIFIER_EMBEDDED=true，Token 由
+  # deploy.sh 生成到 /app/data/attestation_verifier_token，0600 不入库）。
+  # production 必须关闭内嵌 verifier 并指向真实 HTTPS 独立验证服务。
   attestation_verification_url: "${ATTESTATION_VERIFICATION_URL:-http://127.0.0.1:8099/v1/client-attestation}"
   attestation_timeout_seconds: 5
   attestation_verifier_auth_token: "file:/app/data/attestation_verifier_token"
@@ -654,7 +671,11 @@ client_access:
   require_origin: true
   # mTLS：nginx 使用 ssl_client_certificate 校验客户端证书，并通过
   # $ssl_client_escaped_cert 覆盖 X-Forwarded-Client-Cert；后端只信任代理子网。
-  require_mtls: true
+  # 灰度：off -> optional（缺证书放行，携带证书仍严格校验）-> required（强制证书）。
+  # 参考/生产部署默认 required（deploy compose 与 .env 显式 required，客户端证书已分发到
+  # Tjg/certs/client-mtls/）；这里的 optional 仅是没有注入环境变量的本地/CI 开发栈兜底。
+  require_mtls: false
+  mtls_mode: "${CLIENT_ACCESS_MTLS_MODE:-optional}"
   mtls_client_cert_header: "x-forwarded-client-cert"
   mtls_trusted_proxies:
     # 仅信任固定 IP 的 nginx 容器；不能信任整个 Docker 子网（端口发布 SNAT 源为网关 IP，
@@ -691,17 +712,19 @@ auth_secrets:
   #     - kid: "2026-12"
   #       algorithm: "ES256"
   #       key: "kms:projects/example/locations/global/keyRings/auth/cryptoKeys/token-signing/versions/1"
-  # 按需启用（需注入对应环境变量）：
-  # email_token_hmac:
-  #   active_kid: "2026-12"
-  #   keys:
-  #     - kid: "2026-12"
-  #       key: "env:AUTH_EMAIL_TOKEN_HMAC_2026_12"
-  # legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"  # 配置 email_token_hmac 时必填
-  # password_pepper:
-  #   enabled: false
-  #   active_kid: "2026-12"
-  #   keys:
-  #     - kid: "2026-12"
-  #       key: "env:AUTH_PASSWORD_PEPPER_2026_12"
+  # 邮箱验证 token HMAC：密钥文件位于数据卷 `/app/data/`（0600，不入库/镜像），
+  # 由 deploy.sh/轮换脚本在缺失时生成；旧无前缀邮箱哈希在迁移截止时间前仍可校验。
+  email_token_hmac:
+    active_kid: "2026-12"
+    keys:
+      - kid: "2026-12"
+        key: "file:/app/data/auth_email_token_hmac_2026_12.secret"
+  legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"
+  # 密码 pepper：新密码哈希写入带 kid 前缀；旧哈希首次成功登录后自动升级。
+  password_pepper:
+    enabled: true
+    active_kid: "2026-12"
+    keys:
+      - kid: "2026-12"
+        key: "file:/app/data/auth_password_pepper_2026_12.secret"
   # smtp_password: "env:SMTP_PASSWORD"

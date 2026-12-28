@@ -54,10 +54,11 @@ fn attestation_unavailable(reason: &str, detail: impl Into<String>) -> ClientAcc
 ///
 /// 契约：
 /// - 请求携带 `attestation`、`install_id`、`key_id`、`nonce`/`challenge`、`platform`、`method`、`path`、
-///   `timestamp_ms` 以及可选 `expected_package_name`；
+///   `timestamp_ms` 以及按平台解析的 `expected_package_name`；
 /// - 验证服务必须校验凭证完整性、包名/Bundle ID，并把 nonce/challenge 与请求中的 `nonce` 绑定；
 /// - 2xx 响应需返回 `{"valid": true}` 或 `{"integrity_ok": true}`（显式为 false 视为无效）；
-///   若返回 `nonce`/`challenge` 字段必须与请求 nonce 一致；配置了预期包名时返回的 `package_name` 必须匹配；
+///   若返回 `nonce`/`challenge` 字段必须与请求 nonce 一致；生产模式必须同时返回两者并与请求 nonce 一致；
+///   配置了预期包名（平台映射优先）时返回的 `package_name` 必须匹配；
 /// - 网络失败、超时、非 2xx、响应超限/非法 JSON 视为临时不可用（`M_CLIENT_ATTESTATION_UNAVAILABLE`，可重试），
 ///   凭证无效/过期/包名或 nonce 不匹配视为升级必需（`M_CLIENT_ATTESTATION_REQUIRED`）。
 ///
@@ -100,6 +101,7 @@ pub(super) async fn verify_attestation(
         return Ok(());
     }
 
+    let expected_package_name = config.expected_package_name_for(Some(request.platform));
     let payload = serde_json::json!({
         "attestation": attestation,
         "install_id": request.install_id,
@@ -107,7 +109,7 @@ pub(super) async fn verify_attestation(
         "nonce": request.nonce,
         "challenge": request.nonce,
         "platform": request.platform,
-        "expected_package_name": config.attestation_expected_package_name,
+        "expected_package_name": expected_package_name,
         "timestamp_ms": request.timestamp_ms,
         "method": request.method.to_ascii_uppercase(),
         "path": request.path_with_query,
@@ -156,14 +158,18 @@ pub(super) async fn verify_attestation(
     if valid_field != Some(true) && integrity_field != Some(true) {
         return Err(attestation_invalid("missing_verdict"));
     }
+    let production = config.attestation_verifier_production();
     for field in ["nonce", "challenge"] {
-        if let Some(returned) = body.get(field).and_then(serde_json::Value::as_str) {
-            if returned != request.nonce {
+        match body.get(field).and_then(serde_json::Value::as_str) {
+            Some(returned) if returned != request.nonce => {
                 return Err(attestation_invalid("nonce_mismatch"));
             }
+            Some(_) => {}
+            None if production => return Err(attestation_invalid("missing_nonce_binding")),
+            None => {}
         }
     }
-    if let Some(expected) = config.attestation_expected_package_name.as_deref() {
+    if let Some(expected) = expected_package_name {
         if body.get("package_name").and_then(serde_json::Value::as_str) != Some(expected) {
             return Err(attestation_invalid("package_mismatch"));
         }

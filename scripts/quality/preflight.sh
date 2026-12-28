@@ -111,6 +111,9 @@ run "./scripts/check_fmt_ratchet.sh" ./scripts/check_fmt_ratchet.sh
 # 会让**任何人的任何提交**都被无关的历史文件拦住。存量清理由 CI 的全量扫描负责。
 run "file_size_ratchet --staged" python3 scripts/ci/check_file_size_ratchet.py --staged
 
+step "客户端访问契约单源"
+run "check_client_access_contract.py" python3 scripts/contract/check_client_access_contract.py
+
 if [ -n "$py" ] || [ -n "$rs" ] || [ -n "$(printf '%s\n' "$changed" | grep -E '\.(json|ya?ml|sh)$' || true)" ]; then
     if [ "$slow" -eq 1 ]; then
         step "Format Governance 同款入口（ruff / shfmt / yamllint / check-json / format_audit）"

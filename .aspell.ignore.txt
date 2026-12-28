@@ -195,6 +195,7 @@ clippy
 clokep
 cloner
 cmd
+cn
 codebase
 codecov
 codegen
@@ -620,6 +621,7 @@ mautrix
 mcp
 mcs
 md
+mdm
 mediacontext
 megolm
 megolmshareslow
@@ -863,6 +865,7 @@ requestknown
 requesttoken
 reqwest
 resolved
+responder
 reviewable
 rg
 rgv

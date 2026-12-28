@@ -13,7 +13,7 @@ use hyper::Request;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use synapse_common::config::{AttestationPlatformMode, ClientAccessMode};
+use synapse_common::config::{AttestationPlatformMode, AttestationVerifierMode, ClientAccessMode};
 use synapse_services::client_access::{ClientAccessService, ClientAccessStorage};
 
 use super::api_client_access_support::{now_ms, setup_app_only, sha256_hex, signed_request, unique_nonce, TestInstall};
@@ -293,6 +293,8 @@ async fn app_only_attestation_verifier_accepts_and_rejects() {
     let (app, _state) = super::setup_fresh_test_app_with_raw_config(move |config| {
         config.client_access.mode = ClientAccessMode::AppOnly;
         config.client_access.require_attestation = true;
+        config.client_access.attestation_verifier_mode = AttestationVerifierMode::Development;
+        config.client_access.allow_development_verifier = true;
         config.client_access.attestation_verification_url = Some(url);
         config.client_access.attestation_timeout_seconds = 3;
         config.client_access.attestation_cache_ttl_seconds = 60;
@@ -564,6 +566,8 @@ async fn app_only_attestation_verifier_auth_failure_is_fail_closed() {
     let (app, _state) = super::setup_fresh_test_app_with_raw_config(move |config| {
         config.client_access.mode = ClientAccessMode::AppOnly;
         config.client_access.require_attestation = true;
+        config.client_access.attestation_verifier_mode = AttestationVerifierMode::Development;
+        config.client_access.allow_development_verifier = true;
         config.client_access.attestation_verification_url = Some(url);
         config.client_access.attestation_timeout_seconds = 3;
     })
@@ -675,6 +679,8 @@ async fn app_only_attestation_platform_policy_requires_mobile_but_not_desktop() 
     let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
         config.client_access.mode = ClientAccessMode::AppOnly;
         config.client_access.require_attestation = false;
+        config.client_access.attestation_verifier_mode = AttestationVerifierMode::Development;
+        config.client_access.allow_development_verifier = true;
         config.client_access.attestation_verification_url =
             Some("http://127.0.0.1:1/client-attestation/verify".to_string());
         config.client_access.attestation_platform_policy = [

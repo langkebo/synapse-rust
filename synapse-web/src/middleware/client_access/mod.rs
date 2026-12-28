@@ -25,7 +25,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
-use synapse_common::config::ClientAccessMode;
+use synapse_common::config::{ClientAccessMode, MtlsMode};
 use synapse_services::client_access::{ClientAccessError, ClientProofError};
 
 pub(crate) use binding::client_access_service;
@@ -33,6 +33,7 @@ pub(crate) use proof::client_access_api_error;
 
 use crate::routes::AppState;
 use binding::{proof_route_kind, request_token};
+use mtls::{mtls_rejection, mtls_status};
 use nonce::validate_nonce_header;
 use origin::origin_allowed;
 use proof::{error_code, error_text, is_browser_fallback_path, is_exempt, parse_proof_headers};
@@ -84,20 +85,20 @@ pub async fn client_access_middleware(
     let client_access = &state.services.core.config.client_access;
     let mode = client_access.mode;
     let enforce = mode == ClientAccessMode::AppOnly;
-    if client_access.require_mtls {
+    let mtls_mode = client_access.effective_mtls_mode();
+    if mtls_mode != MtlsMode::Off {
         let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0);
-        if !mtls::mtls_verified(client_access, request.headers(), peer) {
-            record_rejection(mode, "mtls_required");
+        let status = mtls_status(client_access, request.headers(), peer);
+        if let Some((reason, message)) = mtls_rejection(mtls_mode, status) {
+            record_rejection(mode, reason);
             tracing::warn!(
                 mode = %mode_label(mode),
-                reason = "mtls_required",
+                reason,
                 path = %path,
                 "client access rejected"
             );
             if enforce {
-                let error = ClientAccessError::Proof(ClientProofError::Forbidden(
-                    "client certificate (mTLS) verification is required".to_string(),
-                ));
+                let error = ClientAccessError::Proof(ClientProofError::Forbidden(message.to_string()));
                 return error_response(error);
             }
         }

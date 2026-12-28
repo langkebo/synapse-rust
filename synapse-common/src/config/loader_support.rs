@@ -114,6 +114,9 @@ pub(crate) fn resolve_client_access_env(
     {
         *value = super::resolve_env_in_string(value)?;
     }
+    for value in config.attestation_expected_package_names.values_mut() {
+        *value = super::resolve_env_in_string(value)?;
+    }
     for list in [
         &mut config.mtls_trusted_proxies,
         &mut config.mtls_allowed_cert_sha256,
@@ -223,6 +226,30 @@ pub(crate) fn log_startup_advisories(config: &Config) {
                 "matrix_rtc transport is advertised without livekit_api_key + livekit_api_secret; it will be announced but cannot issue LiveKit tokens"
             );
         }
+    }
+
+    let client_access = &config.client_access;
+    if client_access.middleware_enabled()
+        && client_access.attestation_verifier_mode == crate::config::client_access::AttestationVerifierMode::Development
+    {
+        tracing::warn!(
+            "client_access attestation verifier is in DEVELOPMENT mode (contract stub without platform signature \
+             verification){opt_in}; replace it with a production Play Integrity / App Attest / DeviceCheck verifier \
+             before relying on attestation for real clients",
+            opt_in = if client_access.allow_development_verifier {
+                " and explicitly allowed via client_access.allow_development_verifier=true for local/testing"
+            } else {
+                ""
+            }
+        );
+    }
+    if client_access.middleware_enabled()
+        && client_access.effective_mtls_mode() == crate::config::client_access::MtlsMode::Optional
+    {
+        tracing::info!(
+            "client_access mTLS mode is optional: clients without a certificate are allowed, presented gateway \
+             certificates are still verified; switch to required after client certificate rollout"
+        );
     }
 }
 

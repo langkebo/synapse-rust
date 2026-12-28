@@ -7,9 +7,12 @@
 #   3. Info 告警 → 静默记录，不发送通知
 #
 # 接收器：
-#   - webhook: 内部告警系统
-#   - dingtalk: 钉钉群机器人（可选）
-#   - wecom: 企业微信机器人（可选）
+#   - default-receiver / critical-webhook / warning-webhook: 投递到 alert-handler
+#   - null: info 静默
+# 外部通知渠道（钉钉/企业微信/任意 webhook）统一由 alert-handler 出口转发：
+#   在 docker/deploy/.env 配置 ALERT_FORWARD_URL 与 ALERT_FORWARD_FORMAT
+#   （raw/dingtalk/wecom），由 docker-compose.monitoring.yml 注入 alert-handler。
+#   不要在此文件直接放外部 webhook URL（避免凭据进入 git 跟踪的配置）。
 # =============================================================================
 
 global:
@@ -72,15 +75,6 @@ receivers:
     webhook_configs:
       - url: 'http://alert-handler:8080/api/v1/alerts/warning'
         send_resolved: true
-
-  - name: 'dingtalk'
-    # 需要配置钉钉 webhook URL
-    # url: 'https://oapi.dingtalk.com/robot/send?access_token=...'
-    webhook_configs: []
-
-  - name: 'wecom'
-    # 需要配置企业微信群机器人 webhook URL
-    webhook_configs: []
 
   - name: 'null'
     # 空接收器，用于 info 级别静默

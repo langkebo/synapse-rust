@@ -1061,60 +1061,21 @@ ensure_ssl_certs() {
 # =============================================================================
 ensure_mtls_client_certs() {
     DEPLOYMENT_PHASE="mtls-client-certs"
-    local ssl_dir="ssl"
-    local ca_key="${ssl_dir}/client-ca.key"
-    local ca_cert="${ssl_dir}/client-ca.pem"
-    local client_key="${ssl_dir}/client-tjg.key"
+    local ssl_dir="$DEPLOY_ROOT/ssl"
+    local mtls_script="$PROJECT_ROOT/scripts/ops/client_mtls_cert.sh"
     local client_cert="${ssl_dir}/client-tjg.pem"
     mkdir -p "$ssl_dir"
-
-    if [ ! -s "$ca_cert" ] || [ ! -s "$ca_key" ]; then
-        log_info "生成 mTLS 客户端 CA..."
-        local tmp_key="${ca_key}.tmp.$$"
-        local tmp_cert="${ca_cert}.tmp.$$"
-        if ! (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-            -keyout "$tmp_key" -out "$tmp_cert" -days 3650 -sha256 \
-            -subj "/CN=TJG Client CA/O=TJG" \
-            -addext "basicConstraints=critical,CA:TRUE" \
-            -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1); then
-            rm -f "$tmp_key" "$tmp_cert"
-            log_error "生成 mTLS 客户端 CA 失败"
-            return 1
-        fi
-        mv -f "$tmp_key" "$ca_key"
-        mv -f "$tmp_cert" "$ca_cert"
-        chmod 600 "$ca_key"
-        chmod 644 "$ca_cert"
-        rm -f "$client_cert"
+    if [ ! -f "$mtls_script" ]; then
+        log_error "缺少 mTLS 证书管理脚本: $mtls_script"
+        return 1
     fi
-    chmod 644 "$ca_cert"
-    chmod 600 "$ca_key"
-
-    if [ ! -s "$client_cert" ] || [ ! -s "$client_key" ]; then
-        log_info "签发 mTLS 测试客户端证书（CN=tjg-client）..."
-        local tmp_key="${client_key}.tmp.$$"
-        local tmp_csr="${ssl_dir}/client-tjg.csr.tmp.$$"
-        local tmp_cert="${client_cert}.tmp.$$"
-        local ext_file="${ssl_dir}/client-tjg.ext.tmp.$$"
-        printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' >"$ext_file"
-        if ! (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-            -keyout "$tmp_key" -out "$tmp_csr" -subj "/CN=tjg-client/O=TJG" >/dev/null 2>&1 &&
-            openssl x509 -req -in "$tmp_csr" -CA "$ca_cert" -CAkey "$ca_key" -CAcreateserial \
-                -out "$tmp_cert" -days 3650 -sha256 -extfile "$ext_file" >/dev/null 2>&1); then
-            rm -f "$tmp_key" "$tmp_csr" "$tmp_cert" "$ext_file"
-            log_error "签发 mTLS 客户端证书失败"
-            return 1
-        fi
-        mv -f "$tmp_key" "$client_key"
-        mv -f "$tmp_cert" "$client_cert"
-        rm -f "$tmp_csr" "$ext_file"
-        chmod 600 "$client_key"
-        chmod 644 "$client_cert"
-        log_success "已签发 mTLS 客户端证书: $client_cert / $client_key"
+    if ! MTLS_SSL_DIR="$ssl_dir" bash "$mtls_script" issue client-tjg 3650; then
+        log_error "初始化 mTLS CA / CRL 或签发客户端证书失败"
+        return 1
     fi
     local fingerprint
     fingerprint="$(openssl x509 -in "$client_cert" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
-    log_success "mTLS 客户端 CA 与客户端证书已就绪（client cert SHA-256: ${fingerprint:-unknown}）"
+    log_success "mTLS 客户端 CA、CRL 与客户端证书已就绪（client cert SHA-256: ${fingerprint:-unknown}）"
 }
 
 # =============================================================================
@@ -1158,6 +1119,12 @@ ensure_app_data_keys() {
     mkdir -p "$data_dir"
     ensure_auth_token_signing_key "$data_dir" || return 1
     ensure_attestation_verifier_token "$data_dir" || return 1
+    # production 模式再次校验共享 Bearer Token 文件（含本次新生成的文件）确实可读非空
+    if ! bash "$PROJECT_ROOT/docker/scripts/check_client_access_runtime_env.sh" --token-file "${data_dir}/attestation_verifier_token"; then
+        return 1
+    fi
+    ensure_auth_symmetric_secret "$data_dir" "auth_email_token_hmac_2026_12.secret" "email_token_hmac" || return 1
+    ensure_auth_symmetric_secret "$data_dir" "auth_password_pepper_2026_12.secret" "password_pepper" || return 1
 
     if [ -s "$key_file" ]; then
         # 已在位：只做完整性校验，绝不重写。
@@ -1230,6 +1197,41 @@ ensure_auth_token_signing_key() {
     mv -f "$tmp_file" "$key_file"
     chmod 600 "$key_file"
     log_success "已生成 token 签名私钥: ${key_file}（权限 0600）；请做好备份，丢失会导致全量会话无法验签"
+}
+
+ensure_auth_symmetric_secret() {
+    local data_dir="$1"
+    local file_name="$2"
+    local purpose="$3"
+    local secret_file="${data_dir}/${file_name}"
+
+    if [ -s "$secret_file" ]; then
+        local secret_len
+        secret_len="$(tr -d '[:space:]' <"$secret_file" | wc -c | tr -d '[:space:]')"
+        if [ "$secret_len" -lt 32 ]; then
+            log_error "现有 ${purpose} 密钥过短: ${secret_file}（至少 32 字节）"
+            return 1
+        fi
+        local current_mode
+        current_mode="$(stat -f '%Lp' "$secret_file" 2>/dev/null || stat -c '%a' "$secret_file" 2>/dev/null || echo '')"
+        if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
+            chmod 600 "$secret_file"
+            log_warning "已将 ${file_name} 权限由 ${current_mode} 收紧为 600"
+        fi
+        log_success "auth_secrets.${purpose} 密钥已存在（kid=2026-12）"
+        return 0
+    fi
+
+    log_info "生成 auth_secrets.${purpose} 密钥（kid=2026-12，32 字节随机）..."
+    local tmp_file="${secret_file}.tmp.$$"
+    if ! (umask 077 && openssl rand -base64 32 >"$tmp_file" && [ -s "$tmp_file" ]); then
+        log_error "生成 auth_secrets.${purpose} 密钥失败: ${secret_file}"
+        rm -f "$tmp_file"
+        return 1
+    fi
+    mv -f "$tmp_file" "$secret_file"
+    chmod 600 "$secret_file"
+    log_success "已生成 auth_secrets.${purpose} 密钥: ${secret_file}（权限 0600）"
 }
 
 ensure_attestation_verifier_token() {
@@ -1657,6 +1659,23 @@ check_env_file() {
     fi
 
     load_env
+
+    # 客户端访问运行模式门禁：与容器 entrypoint 共用同一校验脚本。
+    # attestation_verifier_mode=production 时必须关闭内嵌 verifier、禁用 development stub、
+    # 配置非回环 HTTPS 独立 verifier URL；错误组合在重建/下线前直接拒绝部署。
+    if ! bash "$PROJECT_ROOT/docker/scripts/check_client_access_runtime_env.sh"; then
+        log_error "客户端访问运行模式配置无效，拒绝部署。"
+        log_error "  production 切换示例: docker/deploy/attestation-verifier.production.env.example"
+        exit 1
+    fi
+    case "$(printf '%s' "${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-${ATTESTATION_VERIFIER_MODE:-development}}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+        production | prod)
+            log_info "应用证明验证器模式: production（ATTESTATION_VERIFIER_EMBEDDED=false，独立 verifier: ${ATTESTATION_VERIFICATION_URL}）"
+            ;;
+        *)
+            log_info "应用证明验证器模式: development（参考/测试契约 stub；生产切换见 docker/deploy/attestation-verifier.production.env.example）"
+            ;;
+    esac
 
     local required_vars=(
         SERVER_NAME

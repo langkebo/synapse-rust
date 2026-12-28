@@ -1,6 +1,6 @@
 # 客户端访问控制监控与告警口径
 
-适用版本：`client_access` 中间件启用（`audit` / `app_only`）。当前参考部署已按 `matrix_open → audit → app_only` 灰度路线切换为 `app_only`，并启用 `require_attestation` / `require_mtls` / `require_origin`；`matrix_open` 或 `audit` 回退时相关强制拒绝指标与告警行为按模式区分。
+适用版本：`client_access` 中间件启用（`audit` / `app_only`）。当前参考部署已按 `matrix_open → audit → app_only` 灰度路线切换为 `app_only`，并启用 `require_attestation` / `attestation_verifier_mode`（参考默认 `development` 契约 stub，生产切 `production` 指向真实 Play Integrity / DeviceCheck 验证器）/ `mtls_mode`（参考默认 `optional`，证书分发完成后切 `required`）/ `require_origin`；`matrix_open` 或 `audit` 回退时相关强制拒绝指标与告警行为按模式区分。`optional` 下证书缺失放行、证书无效返回 `mtls_invalid`；`required` 下缺失返回 `mtls_required`。
 
 ## 指标来源
 
@@ -24,7 +24,7 @@
 `reason` 取值：
 
 - 协议错误码：`M_CLIENT_PROOF_REQUIRED`、`M_CLIENT_PROOF_REPLAY`、`M_CLIENT_FORBIDDEN`、`M_CLIENT_REVOKED`、`M_CLIENT_ATTESTATION_REQUIRED`、`M_CLIENT_ATTESTATION_UNAVAILABLE`、`M_CLIENT_BINDING_MISMATCH`
-- 中间件本地拒绝原因：`mtls_required`、`origin_not_allowed`、`browser_fallback`、`attestation_required`（以中间件实际记录为准）
+- 中间件本地拒绝原因：`mtls_required`、`mtls_invalid`、`origin_not_allowed`、`browser_fallback`、`attestation_required`（以中间件实际记录为准）
 - `app_only` 下 Redis nonce 存储不可用时 fail-closed 返回 500 `M_UNKNOWN`，同时输出 `Client proof nonce store unavailable; failing closed` 错误日志；`audit` 模式回退本地表并告警。
 
 仪表盘：`docker/deploy/grafana/dashboards/client-access.json`（Grafana uid `client-access`），包含：

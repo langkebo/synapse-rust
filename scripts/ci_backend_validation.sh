@@ -103,6 +103,9 @@ CSRF_SECRET=ci-csrf-secret-ci-csrf-secret-ci-csrf-secret-01
 # 守卫：`tests/unit/ci_test_scope_tests.rs::ci_env_seeds_every_required_variable`。
 TOKEN_HASH_SECRET=ci-token-hash-secret-ci-token-hash-secret-01
 ADMIN_SHARED_SECRET=ci-admin-secret
+# 本地/CI 参考栈显式允许 development attestation stub（homeserver.yaml 默认 app_only，
+# 生产配置不得设置本项；生产必须切 production verifier）。
+CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER=true
 FEDERATION_SIGNING_KEY=ci-federation-signing-key
 FEDERATION_KEY_ID=ed25519:ci
 RUN_MIGRATIONS=true

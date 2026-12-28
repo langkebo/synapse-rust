@@ -283,6 +283,25 @@ fn mtls_proxy_chain_requires_every_intermediate_proxy_trusted() {
 }
 
 #[test]
+fn mtls_mode_rejection_matrix_distinguishes_optional_and_required() {
+    use synapse_common::config::MtlsMode;
+
+    use super::mtls::{mtls_rejection, MtlsStatus};
+
+    assert_eq!(mtls_rejection(MtlsMode::Off, MtlsStatus::Missing), None);
+    assert_eq!(mtls_rejection(MtlsMode::Off, MtlsStatus::Invalid), None);
+    assert_eq!(mtls_rejection(MtlsMode::Optional, MtlsStatus::Missing), None);
+    assert_eq!(mtls_rejection(MtlsMode::Optional, MtlsStatus::Verified), None);
+    assert_eq!(mtls_rejection(MtlsMode::Optional, MtlsStatus::Invalid).map(|(reason, _)| reason), Some("mtls_invalid"));
+    assert_eq!(
+        mtls_rejection(MtlsMode::Required, MtlsStatus::Missing).map(|(reason, _)| reason),
+        Some("mtls_required")
+    );
+    assert_eq!(mtls_rejection(MtlsMode::Required, MtlsStatus::Invalid).map(|(reason, _)| reason), Some("mtls_invalid"));
+    assert_eq!(mtls_rejection(MtlsMode::Required, MtlsStatus::Verified), None);
+}
+
+#[test]
 fn mtls_allowed_forwarder_identity_checks_xfcc_by() {
     let encoded_pem = "-----BEGIN%20CERTIFICATE-----%0AZmFrZS1kZXItY2VydA%3D%3D%0A-----END%20CERTIFICATE-----";
     let peer = Some("10.1.2.3:4433".parse().expect("peer addr"));

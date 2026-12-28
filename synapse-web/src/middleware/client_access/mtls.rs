@@ -11,7 +11,7 @@ use std::net::{IpAddr, SocketAddr};
 use axum::http::HeaderMap;
 use base64::Engine;
 use sha2::{Digest, Sha256};
-use synapse_common::config::ClientAccessConfig;
+use synapse_common::config::{ClientAccessConfig, MtlsMode};
 
 use crate::utils::ip::is_trusted_peer;
 
@@ -130,38 +130,79 @@ fn certificate_fingerprint(pem: &str) -> Option<String> {
     Some(fingerprint)
 }
 
-/// 请求是否通过 mTLS 校验：peer 必须是可信网关，透传头必须包含客户端证书；
+/// mTLS 证书校验结果：区分“未呈现证书”和“呈现但校验失败”，供 optional 模式使用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MtlsStatus {
+    /// 无可用客户端证书：peer 不可信、未携带透传头或未呈现证书。
+    Missing,
+    /// 证书来自可信网关并通过指纹/链与转发者校验。
+    Verified,
+    /// 携带了证书但格式、转发者或指纹校验失败。
+    Invalid,
+}
+
+/// 请求的 mTLS 校验状态：peer 必须是可信网关，透传头必须包含客户端证书；
 /// 配置了 `mtls_allowed_cert_sha256` 时还必须命中证书 DER 的 SHA-256 指纹。
-pub(super) fn mtls_verified(config: &ClientAccessConfig, headers: &HeaderMap, peer_addr: Option<SocketAddr>) -> bool {
+pub(super) fn mtls_status(
+    config: &ClientAccessConfig,
+    headers: &HeaderMap,
+    peer_addr: Option<SocketAddr>,
+) -> MtlsStatus {
     let Some(peer_addr) = peer_addr else {
-        return false;
+        return MtlsStatus::Missing;
     };
     if !is_trusted_peer(&peer_addr.ip(), &config.mtls_trusted_proxies) {
-        return false;
+        return MtlsStatus::Missing;
     }
     if !proxy_chain_verified(config, headers) {
-        return false;
+        return MtlsStatus::Missing;
     }
     let Some(value) = headers.get(config.mtls_client_cert_header.trim()) else {
-        return false;
+        return MtlsStatus::Missing;
     };
     let Ok(raw) = value.to_str() else {
-        return false;
+        return MtlsStatus::Invalid;
     };
     let Some((pem, forwarder)) = decode_forwarded_cert(raw) else {
-        return false;
+        return MtlsStatus::Invalid;
     };
     if !config.mtls_allowed_forwarder_identities.is_empty()
         && !forwarder
             .as_deref()
             .is_some_and(|by| config.mtls_allowed_forwarder_identities.iter().any(|allowed| allowed.trim() == by))
     {
-        return false;
+        return MtlsStatus::Invalid;
     }
     if config.mtls_allowed_cert_sha256.is_empty() {
-        return true;
+        return MtlsStatus::Verified;
     }
-    certificate_fingerprint(&pem).is_some_and(|fingerprint| {
+    let verified = certificate_fingerprint(&pem).is_some_and(|fingerprint| {
         config.mtls_allowed_cert_sha256.iter().any(|allowed| allowed.trim().eq_ignore_ascii_case(&fingerprint))
-    })
+    });
+    if verified {
+        MtlsStatus::Verified
+    } else {
+        MtlsStatus::Invalid
+    }
+}
+
+/// 按 `mtls_mode` 与证书状态决定是否拒绝：optional 仅拒绝“呈现但无效”的证书，
+/// required 同时拒绝缺失与无效证书，off 不拦截。
+pub(super) fn mtls_rejection(mode: MtlsMode, status: MtlsStatus) -> Option<(&'static str, &'static str)> {
+    match (mode, status) {
+        (_, MtlsStatus::Verified) | (MtlsMode::Off, _) => None,
+        (MtlsMode::Optional, MtlsStatus::Missing) => None,
+        (MtlsMode::Required, MtlsStatus::Missing) => {
+            Some(("mtls_required", "client certificate (mTLS) verification is required"))
+        }
+        (MtlsMode::Optional | MtlsMode::Required, MtlsStatus::Invalid) => {
+            Some(("mtls_invalid", "client certificate (mTLS) verification failed"))
+        }
+    }
+}
+
+/// 请求是否通过 mTLS 校验（兼容旧调用；仅测试使用）。
+#[cfg(test)]
+pub(super) fn mtls_verified(config: &ClientAccessConfig, headers: &HeaderMap, peer_addr: Option<SocketAddr>) -> bool {
+    mtls_status(config, headers, peer_addr) == MtlsStatus::Verified
 }

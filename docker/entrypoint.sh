@@ -104,6 +104,23 @@ verify_schema() {
     fi
 }
 
+# 校验客户端访问运行模式约束（与 deploy.sh 共用同一脚本）：
+# - 禁止非法 MTLS/verifier 模式；
+# - attestation_verifier_mode=production 时必须关闭内嵌 verifier（false）、
+#   禁用 development 契约 stub（allow=false）、配置非回环 HTTPS 独立 verifier URL
+#   与共享 Bearer Token 文件。校验失败在等待数据库前即 fail-fast。
+validate_client_access_runtime_config() {
+    local checker="/app/scripts/check_client_access_runtime_env.sh"
+    if [ ! -f "$checker" ]; then
+        log_error "缺少客户端访问运行模式校验脚本: ${checker}"
+        exit 1
+    fi
+    if ! bash "$checker" --token-file /app/data/attestation_verifier_token; then
+        log_error "客户端访问运行模式配置无效，拒绝启动（参见 docker/deploy/attestation-verifier.production.env.example）"
+        exit 1
+    fi
+}
+
 # 可选：在容器内回环地址启动契约验证器，供本地/内网部署验证 B-08 验证链路。
 # 生产环境应关闭本开关并把 client_access.attestation_verification_url 指向真实校验服务。
 start_embedded_attestation_verifier() {
@@ -143,6 +160,9 @@ main() {
         cp /app/config_defaults/rate_limit.yaml /app/config/rate_limit.yaml 2>/dev/null ||
             log_warning "Could not seed default rate_limit.yaml (read-only filesystem?)"
     fi
+
+    # 运行模式校验必须在等待数据库之前 fail-fast（错误组合不应拖到 DB 就绪后才发现）
+    validate_client_access_runtime_config
 
     # 等待数据库
     if ! wait_for_db; then

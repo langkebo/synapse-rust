@@ -78,7 +78,9 @@ pub mod worker;
 /// 后端专用密钥引用配置类型。
 pub use auth_secrets::{AuthSecretsConfig, PasswordPepperConfig, SecretKeyEntry, SecretRef, SecretRingConfig};
 /// 客户端接入策略配置类型。
-pub use client_access::{AttestationPlatformMode, ClientAccessConfig, ClientAccessMode};
+pub use client_access::{
+    AttestationPlatformMode, AttestationVerifierMode, ClientAccessConfig, ClientAccessMode, MtlsMode,
+};
 /// Re-exported item.
 pub use database::{CircuitBreakerConfig, DatabaseConfig, RedisConfig};
 /// Re-exported item.

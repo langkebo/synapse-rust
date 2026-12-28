@@ -10,6 +10,7 @@
 //! | POST | `/api/v1/alerts/warning` | `warning` |
 //! | POST | `/webhook` | `legacy`（旧配置兼容） |
 //! | GET | `/health` | → `{"status":"healthy"}` |
+//! | GET | `/status` | 转发配置与计数快照（不返回 URL/密钥） |
 //!
 //! 历史 bug（2026-09-21，Python 版）：只提供 `/webhook`，而 `alertmanager.yml` 投递到
 //! `/api/v1/alerts*`，于是每条通知都 404 并被丢弃。下方路由测试就是为这条守的 ——
@@ -56,6 +57,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/alerts/warning", post(alerts_warning))
         .route("/webhook", post(alerts_legacy))
         .route("/health", get(health))
+        .route("/status", get(status))
         .with_state(state)
 }
 
@@ -77,6 +79,23 @@ async fn alerts_legacy(State(state): State<AppState>, headers: HeaderMap, body: 
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "healthy" })))
+}
+
+async fn status(State(state): State<AppState>) -> impl IntoResponse {
+    let forward = state.forwarder.status();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "forwarding_configured": forward.configured,
+            "forward_format": forward.format,
+            "forward_timeout_seconds": forward.timeout_seconds,
+            "webhook_auth_configured": state.webhook_secret.is_some(),
+            "forward_attempts": forward.attempts,
+            "forward_successes": forward.successes,
+            "forward_failures": forward.failures,
+        })),
+    )
 }
 
 /// MED-21: 常量时间比较，避免共享密钥被逐字节时序侧信道猜出。
@@ -292,6 +311,83 @@ mod tests {
         let response = app().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body_json(response).await, json!({ "status": "healthy" }));
+    }
+
+    #[tokio::test]
+    async fn status_reports_forwarding_without_leaking_url_or_secret() {
+        let request = Request::builder().uri("/status").body(Body::empty()).unwrap();
+        let response = app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body["status"], json!("ok"));
+        assert_eq!(body["forwarding_configured"], json!(false));
+        assert_eq!(body["forward_format"], json!("raw"));
+        assert_eq!(body["webhook_auth_configured"], json!(false));
+        assert_eq!(body["forward_attempts"], json!(0));
+    }
+
+    #[tokio::test]
+    async fn forwards_alert_to_downstream_and_records_success() {
+        use axum::routing::post as axum_post;
+        use tokio::sync::oneshot;
+
+        let (sender, receiver) = oneshot::channel::<Value>();
+        let sender = Arc::new(std::sync::Mutex::new(Some(sender)));
+        let sink = Router::new().route(
+            "/sink",
+            axum_post({
+                let sender = Arc::clone(&sender);
+                move |Json(body): Json<Value>| {
+                    let sender = Arc::clone(&sender);
+                    async move {
+                        if let Ok(mut guard) = sender.lock() {
+                            if let Some(sender) = guard.take() {
+                                let _ = sender.send(body);
+                            }
+                        }
+                        StatusCode::OK
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, sink).await;
+        });
+
+        let config = Config {
+            forward_url: Some(format!("http://{address}/sink")),
+            forward_timeout: Duration::from_secs(5),
+            forward_format: Format::Raw,
+            webhook_secret: Some("s3cr3t".to_string()),
+        };
+        let forwarder = Arc::new(Forwarder::new(&config).unwrap());
+        let router = router(AppState { forwarder: Arc::clone(&forwarder), webhook_secret: Some(Arc::from("s3cr3t")) });
+        let payload = r#"{"version":"4","status":"firing","alerts":[{"labels":{"alertname":"DiskFull"}}]}"#;
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/alerts/critical")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer s3cr3t")
+            .body(Body::from(payload))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let forwarded = tokio::time::timeout(Duration::from_secs(3), receiver).await.unwrap().unwrap();
+        assert_eq!(forwarded["status"], json!("firing"));
+        for _ in 0..50 {
+            if forwarder.status().successes == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let status = forwarder.status();
+        assert_eq!(status.attempts, 1);
+        assert_eq!(status.successes, 1);
+        assert_eq!(status.failures, 0);
+        server.abort();
     }
 
     #[tokio::test]

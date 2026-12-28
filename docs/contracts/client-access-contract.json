@@ -1,0 +1,166 @@
+{
+  "schema": "tjg-client-access-contract-v1",
+  "contract": "TJG-Client-Proof v1",
+  "contract_version": "1",
+  "headers": {
+    "proof_version": "x-tjg-proof-version",
+    "install_id": "x-tjg-install-id",
+    "key_id": "x-tjg-key-id",
+    "timestamp": "x-tjg-timestamp",
+    "nonce": "x-tjg-nonce",
+    "token_hash": "x-tjg-token-hash",
+    "public_key": "x-tjg-public-key",
+    "proof": "x-tjg-proof",
+    "attestation": "x-tjg-attestation",
+    "platform": "x-tjg-platform",
+    "key_backing": "x-tjg-key-backing"
+  },
+  "anonymous_token_hash": "anonymous",
+  "error_codes": {
+    "proof_required": {
+      "code": "M_CLIENT_PROOF_REQUIRED",
+      "http_status": 401
+    },
+    "proof_replay": {
+      "code": "M_CLIENT_PROOF_REPLAY",
+      "http_status": 403
+    },
+    "forbidden": {
+      "code": "M_CLIENT_FORBIDDEN",
+      "http_status": 403
+    },
+    "revoked": {
+      "code": "M_CLIENT_REVOKED",
+      "http_status": 403
+    },
+    "attestation_required": {
+      "code": "M_CLIENT_ATTESTATION_REQUIRED",
+      "http_status": 403
+    },
+    "attestation_unavailable": {
+      "code": "M_CLIENT_ATTESTATION_UNAVAILABLE",
+      "http_status": 503
+    },
+    "binding_mismatch": {
+      "code": "M_CLIENT_BINDING_MISMATCH",
+      "http_status": 403
+    }
+  },
+  "anonymous_paths": [
+    "/_matrix/client/v3/login",
+    "/_matrix/client/r0/login",
+    "/_matrix/client/v3/register",
+    "/_matrix/client/r0/register",
+    "/_matrix/client/v3/register/available",
+    "/_matrix/client/r0/register/available",
+    "/_matrix/client/v3/register/email/requestToken",
+    "/_matrix/client/r0/register/email/requestToken",
+    "/_matrix/client/v3/register/email/submitToken",
+    "/_matrix/client/r0/register/email/submitToken",
+    "/_matrix/client/v3/account/guest",
+    "/_matrix/client/r0/account/guest",
+    "/_matrix/client/v3/account/password",
+    "/_matrix/client/r0/account/password",
+    "/_matrix/client/v3/account/password/email/requestToken",
+    "/_matrix/client/r0/account/password/email/requestToken",
+    "/_matrix/client/v3/account/password/email/submitToken",
+    "/_matrix/client/r0/account/password/email/submitToken",
+    "/_synapse/admin/v1/register",
+    "/_synapse/admin/v1/register/nonce"
+  ],
+  "non_anonymous_examples": [
+    "/_matrix/client/v3/account/deactivate",
+    "/_matrix/client/v3/account/guest/upgrade",
+    "/_matrix/client/v3/sync"
+  ],
+  "exempt_path_prefixes": [
+    "/health",
+    "/_matrix/client/versions",
+    "/_matrix/client/v3/versions",
+    "/.well-known/",
+    "/_matrix/federation/",
+    "/_matrix/key/",
+    "/_synapse/worker/",
+    "/_matrix/client/v3/appservice/",
+    "/_matrix/client/v1/appservice/",
+    "/_matrix/client/unstable/io.element.msc4512/appservice/",
+    "/_matrix/app/v1/"
+  ],
+  "exempt_suffix_rules": [
+    {
+      "prefix": "/_matrix/client/v1/user/",
+      "suffix": "/appservice"
+    }
+  ],
+  "proof_retryable_codes": [
+    "M_CLIENT_PROOF_REQUIRED",
+    "M_CLIENT_PROOF_REPLAY",
+    "M_CLIENT_ATTESTATION_REQUIRED",
+    "M_CLIENT_ATTESTATION_UNAVAILABLE"
+  ],
+  "reauth_required_codes": [
+    "M_CLIENT_REVOKED",
+    "M_CLIENT_BINDING_MISMATCH"
+  ],
+  "attestation": {
+    "verifier_modes": [
+      "development",
+      "production"
+    ],
+    "development_aliases": [
+      "dev",
+      "dev_stub"
+    ],
+    "platform_groups": [
+      "android",
+      "ios",
+      "desktop",
+      "unknown"
+    ],
+    "required_platform_package_names": {
+      "android": "com.tjg.app",
+      "ios": "com.tjg.ios"
+    },
+    "request_fields": [
+      "attestation",
+      "install_id",
+      "key_id",
+      "nonce",
+      "challenge",
+      "platform",
+      "expected_package_name",
+      "timestamp_ms",
+      "method",
+      "path"
+    ],
+    "response_fields": [
+      "valid",
+      "integrity_ok",
+      "nonce",
+      "challenge",
+      "package_name",
+      "reason"
+    ],
+    "production_binding_fields": [
+      "nonce",
+      "challenge",
+      "package_name"
+    ]
+  },
+  "mtls": {
+    "modes": [
+      "off",
+      "optional",
+      "required"
+    ],
+    "client_cert_header": "x-forwarded-client-cert",
+    "trusted_proxy_chain_header": "x-forwarded-for",
+    "cert_sha256_role": "pinned_allowlist_override",
+    "ca_validation": "trusted_gateway_chain",
+    "revocation": "crl"
+  },
+  "media": {
+    "authenticated_endpoint": true,
+    "query_access_token_allowed": false
+  }
+}

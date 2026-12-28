@@ -88,6 +88,7 @@ chrono = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
 
 reqwest = { workspace = true, features = ["json", "stream"] }
+jsonwebtoken = "9"
 synapse-common = { path = "synapse-common" }
 synapse-cache = { path = "synapse-cache" }
 synapse-e2ee = { path = "synapse-e2ee", default-features = false }
