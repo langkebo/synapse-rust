@@ -126,6 +126,7 @@ pub struct RegistrationUiaStageDeclaration {
 pub const REGISTRATION_UIA_STAGES: &[RegistrationUiaStageDeclaration] = &[
     RegistrationUiaStageDeclaration { stage: AUTH_TYPE_REGISTRATION_CAPTCHA, enabled: registration_captcha_enabled },
     RegistrationUiaStageDeclaration { stage: AUTH_TYPE_DUMMY, enabled: registration_dummy_enabled },
+    RegistrationUiaStageDeclaration { stage: AUTH_TYPE_EMAIL_IDENTITY, enabled: registration_email_enabled },
     RegistrationUiaStageDeclaration { stage: AUTH_TYPE_REGISTRATION_TOKEN, enabled: registration_token_enabled },
 ];
 
@@ -138,6 +139,11 @@ fn registration_captcha_enabled(config: &Config) -> bool {
 /// （captcha 开启后 dummy 不得再作为开放注册入口）。
 fn registration_dummy_enabled(config: &Config) -> bool {
     !config.server.enable_registration_captcha && config.server.enable_registration_without_verification
+}
+
+/// 邮箱验证注册是否启用：验证码投递依赖 SMTP。
+fn registration_email_enabled(config: &Config) -> bool {
+    config.smtp.enabled
 }
 
 /// 注册令牌门禁是否启用。
@@ -335,6 +341,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn registration_email_identity_follows_smtp_enabled() {
+        let mut config = Config::default();
+        assert!(!registration_stage_enabled(&config, AUTH_TYPE_EMAIL_IDENTITY));
+        assert!(registration_stages(&config).is_empty());
+
+        config.smtp.enabled = true;
+        assert_eq!(registration_stages(&config), vec![AUTH_TYPE_EMAIL_IDENTITY.to_string()]);
+        assert!(registration_stage_enabled(&config, AUTH_TYPE_EMAIL_IDENTITY));
     }
 
     #[test]

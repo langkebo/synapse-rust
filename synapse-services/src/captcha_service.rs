@@ -276,18 +276,19 @@ impl CaptchaService {
         }
     }
 
-    async fn send_email(&self, to: &str, subject: Option<&str>, content: &str) -> Result<(), ApiError> {
+    /// Enqueue an email for SMTP delivery through the background worker.
+    pub async fn send_email(&self, to: &str, subject: Option<&str>, content: &str) -> Result<(), ApiError> {
         if !self.smtp_enabled {
-            warn!(target = %to, "captcha email delivery requested but smtp is disabled");
+            warn!(target = %to, "email delivery requested but smtp is disabled");
             return Err(ApiError::not_implemented(
-                "Captcha email delivery is not configured. Enable SMTP and the background task queue first.",
+                "Email delivery is not configured. Enable SMTP and the background task queue first.",
             ));
         }
 
         let queue = self.task_queue.as_ref().ok_or_else(|| {
-            warn!(target = %to, "captcha email delivery requested without configured background task queue");
+            warn!(target = %to, "email delivery requested without configured background task queue");
             ApiError::not_implemented(
-                "Captcha email delivery queue is not configured. Enable the background worker before using email captcha.",
+                "Email delivery queue is not configured. Enable the background worker before sending email verification codes.",
             )
         })?;
 
@@ -298,7 +299,7 @@ impl CaptchaService {
                 body: content.to_string(),
             })
             .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to enqueue captcha email delivery", e))?;
+            .map_err(|e| ApiError::internal_with_cause("Failed to enqueue email delivery", e))?;
 
         Ok(())
     }

@@ -2,7 +2,17 @@
 
 use super::*;
 use crate::utils::auth::resolve_request_id;
+use rand::TryRngCore;
 use synapse_common::MatrixErrorCode;
+
+/// 生成 6 位数字邮箱注册验证码（与客户端 6 位 PIN 输入一致）。
+fn generate_email_registration_code() -> Result<String, ApiError> {
+    let mut bytes = [0u8; 4];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| ApiError::internal_with_context("OS entropy source unavailable", &e))?;
+    Ok(format!("{:06}", u32::from_le_bytes(bytes) % 1_000_000))
+}
 
 /// Which `/requestToken` flow is being served.
 ///
@@ -89,17 +99,19 @@ pub struct RequestEmailTokenBody {
 /// See [`request_email_verification`].
 pub(crate) async fn request_email_verification(
     State(ctx): State<AuthContext>,
+    State(state): State<crate::routes::AppState>,
     headers: HeaderMap,
     MatrixJson(body): MatrixJson<RequestEmailTokenBody>,
 ) -> Result<Json<Value>, ApiError> {
     let request_id = resolve_request_id(&headers);
-    request_email_verification_with_submit_path(
+    request_email_verification_inner(
         &ctx,
         &body,
         "/_matrix/client/v3/register/email/submitToken",
         None,
         RequestTokenPurpose::Register,
         &request_id,
+        Some(state.services.admin.security.captcha_service.as_ref()),
     )
     .await
 }
@@ -127,6 +139,18 @@ pub(crate) async fn request_email_verification_with_submit_path(
     actor_user_id: Option<&str>,
     purpose: RequestTokenPurpose,
     request_id: &str,
+) -> Result<Json<Value>, ApiError> {
+    request_email_verification_inner(ctx, body, submit_path, actor_user_id, purpose, request_id, None).await
+}
+
+async fn request_email_verification_inner(
+    ctx: &AuthContext,
+    body: &RequestEmailTokenBody,
+    submit_path: &str,
+    actor_user_id: Option<&str>,
+    purpose: RequestTokenPurpose,
+    request_id: &str,
+    captcha_service: Option<&synapse_services::captcha_service::CaptchaService>,
 ) -> Result<Json<Value>, ApiError> {
     let email = body.email.as_deref().ok_or_else(|| ApiError::bad_request("Email is required".to_string()))?;
 
@@ -175,15 +199,27 @@ pub(crate) async fn request_email_verification_with_submit_path(
 
     let purpose_marker = purpose.as_str();
 
-    let token = ctx.credential_auth.generate_email_verification_token().map_err(|e| {
-        ::tracing::error!(
-            request_id = %request_id,
-            purpose = %purpose_marker,
-            error = %e,
-            "Failed to generate email verification token"
-        );
-        e
-    })?;
+    let token = if purpose == RequestTokenPurpose::Register {
+        generate_email_registration_code().map_err(|e| {
+            ::tracing::error!(
+                request_id = %request_id,
+                purpose = %purpose_marker,
+                error = %e,
+                "Failed to generate email registration code"
+            );
+            e
+        })?
+    } else {
+        ctx.credential_auth.generate_email_verification_token().map_err(|e| {
+            ::tracing::error!(
+                request_id = %request_id,
+                purpose = %purpose_marker,
+                error = %e,
+                "Failed to generate email verification token"
+            );
+            e
+        })?
+    };
 
     let mut session_data = serde_json::json!({
         "client_secret": client_secret,
@@ -210,6 +246,29 @@ pub(crate) async fn request_email_verification_with_submit_path(
             );
             ApiError::internal("Failed to store verification token. Please try again later.".to_string())
         })?;
+
+    if purpose == RequestTokenPurpose::Register && ctx.config.smtp.enabled {
+        let captcha_service =
+            captcha_service.ok_or_else(|| ApiError::internal("Email delivery service unavailable".to_string()))?;
+        let content = format!(
+            "您的邮箱注册验证码为：{token}\n\n验证码 60 分钟内有效，请勿泄露给他人。\n如果这不是您本人的操作，请忽略此邮件。"
+        );
+        captcha_service.send_email(email, Some("邮箱注册验证码"), &content).await.map_err(|e| {
+            ::tracing::error!(
+                request_id = %request_id,
+                purpose = %purpose_marker,
+                error = %e,
+                "Failed to enqueue registration verification email"
+            );
+            e
+        })?;
+        ::tracing::info!(
+            request_id = %request_id,
+            purpose = %purpose_marker,
+            sid = %token_id,
+            "Registration verification email enqueued"
+        );
+    }
 
     let sid = format!("{token_id}");
 
@@ -275,4 +334,18 @@ pub(crate) async fn submit_email_token(
     Ok(Json(json!({
         "success": true
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_email_code_is_six_digits() {
+        for _ in 0..64 {
+            let code = generate_email_registration_code().expect("OS entropy should be available");
+            assert_eq!(code.len(), 6);
+            assert!(code.bytes().all(|byte| byte.is_ascii_digit()));
+        }
+    }
 }

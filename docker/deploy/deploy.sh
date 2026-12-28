@@ -2238,6 +2238,17 @@ start_services() {
     compose up -d --no-deps synapse
     wait_for_container_health synapse-app "${HEALTHCHECK_RETRIES:-30}" "${HEALTHCHECK_INTERVAL:-5}"
 
+    # 邮箱验证码等异步任务依赖 worker 消费 Redis 队列；漏启会导致队列只涨不落。
+    log_info "启动后台任务 Worker..."
+    compose up -d --no-deps synapse_worker
+    sleep 2
+    if ! docker inspect -f '{{.State.Running}}' synapse-worker 2>/dev/null | grep -q true; then
+        log_error "synapse-worker 启动失败"
+        docker logs --tail 50 synapse-worker 2>&1 || true
+        exit 1
+    fi
+    log_success "synapse-worker 已启动"
+
     log_info "启动 Nginx..."
     compose up -d --no-deps nginx
     wait_for_container_health synapse-nginx "${HEALTHCHECK_RETRIES:-30}" "${HEALTHCHECK_INTERVAL:-5}"

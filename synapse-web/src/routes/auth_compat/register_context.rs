@@ -32,6 +32,10 @@ pub(crate) struct RegisterContext {
     pub captcha_service: Arc<synapse_services::captcha_service::CaptchaService>,
     /// `m.login.registration_token` 阶段校验并消费注册 token。
     pub registration_token_service: Arc<synapse_services::registration_token_service::RegistrationTokenService>,
+    /// `m.login.email.identity` 阶段校验已提交的邮箱会话并消费。
+    pub email_verification_service: Arc<synapse_services::email_verification_service::EmailVerificationService>,
+    /// 邮箱占用检查与注册成功后的已验证邮箱绑定。
+    pub account_identity_service: Arc<synapse_services::account_identity_service::AccountIdentityService>,
 }
 
 impl FromRef<AppState> for RegisterContext {
@@ -46,6 +50,8 @@ impl FromRef<AppState> for RegisterContext {
             app_service_manager: state.services.admin.modules.app_service_manager.clone(),
             captcha_service: state.services.admin.security.captcha_service.clone(),
             registration_token_service: state.services.admin.user.registration_token_service.clone(),
+            email_verification_service: state.services.admin.user.email_verification_service.clone(),
+            account_identity_service: state.services.account.account_identity_service.clone(),
         }
     }
 }

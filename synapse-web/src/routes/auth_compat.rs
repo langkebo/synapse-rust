@@ -148,7 +148,10 @@ pub(crate) async fn register(
     // P1-1：令牌上的注册范围限制（`allowed_user_ids` / `allowed_email_domains`）此前
     // 只在管理端存取与回显，注册流程从不校验 —— 配了等于没配。这里在建号前落实：
     // 不命中直接拒绝，且 token 不会被消费（建号失败可重试）。
-    let registration_email = body.get("email").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    let registration_email = proof
+        .email
+        .as_deref()
+        .or_else(|| body.get("email").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()));
     if let Some(token) = proof.token.as_deref() {
         ctx.registration_token_service
             .check_registration_allowed(token, &username, username_provided, registration_email)
@@ -186,6 +189,30 @@ pub(crate) async fn register(
     let response =
         ctx.registration_service.register_user(&username, password, displayname, initial_device_display_name).await?;
     let user_id = response.get("user_id").and_then(Value::as_str).unwrap_or_default().to_string();
+
+    if let Some(email) = proof.email.as_deref() {
+        let now = synapse_common::current_timestamp_millis();
+        match ctx.account_identity_service.add_verified_threepid(&user_id, "email", email, now, now).await {
+            Ok(1) => {
+                ::tracing::info!(user_id = %user_id, "Email verified during registration");
+            }
+            Ok(_) => {
+                ::tracing::error!(
+                    target: "security_audit",
+                    user_id = %user_id,
+                    "注册成功但邮箱已被其他账号占用，未能绑定"
+                );
+            }
+            Err(err) => {
+                ::tracing::error!(
+                    target: "security_audit",
+                    user_id = %user_id,
+                    error = %err,
+                    "注册成功但绑定已验证邮箱失败"
+                );
+            }
+        }
+    }
 
     // 先建号再消费凭证：token / captcha 的校验已在建号前完成，这里失败只影响
     // 用量统计，不应把已成功的注册回滚成错误响应。
@@ -248,6 +275,8 @@ struct RegistrationProof {
     token: Option<String>,
     /// `captcha` 阶段通过的 captcha id（成功建号后作废，防止复用）。
     captcha_id: Option<String>,
+    /// `m.login.email.identity` 阶段已校验的邮箱（成功建号后绑定）。
+    email: Option<String>,
 }
 
 /// 校验 `auth` 指向的阶段，并按阶段校验/记录凭证。
@@ -273,7 +302,60 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
             let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
             let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
             verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
-            Ok(RegistrationProof { token: None, captcha_id: Some(captcha_id) })
+            Ok(RegistrationProof { captcha_id: Some(captcha_id), ..Default::default() })
+        }
+        auth_capabilities::AUTH_TYPE_EMAIL_IDENTITY => {
+            let threepid_creds = auth.get("threepid_creds").unwrap_or(auth);
+            let sid = require_auth_str(threepid_creds, "sid")
+                .ok_or_else(|| error_response(ApiError::bad_request("Session ID (sid) is required".to_string())))?;
+            let client_secret = require_auth_str(threepid_creds, "client_secret")
+                .ok_or_else(|| error_response(ApiError::bad_request("Client secret is required".to_string())))?;
+            let sid_int: i64 = sid
+                .parse()
+                .map_err(|_| error_response(ApiError::bad_request("Invalid session ID format".to_string())))?;
+
+            let verification_token = ctx
+                .email_verification_service
+                .claim_used_token(sid_int)
+                .await
+                .map_err(|e| {
+                    tracing::error!(sid = sid_int, error = %e, "Failed to claim registration email token");
+                    error_response(ApiError::database("Database error".to_string()))
+                })?
+                .ok_or_else(|| {
+                    error_response(ApiError::bad_request(
+                        "Verification session is invalid, expired, or has not been submitted".to_string(),
+                    ))
+                })?;
+
+            if session_client_secret(verification_token.session_data.as_ref()) != Some(client_secret.as_str()) {
+                return Err(error_response(ApiError::bad_request("Client secret mismatch".to_string())));
+            }
+            let session_purpose =
+                verification_token.session_data.as_ref().and_then(|data| data.get("purpose")).and_then(Value::as_str);
+            if session_purpose != Some(RequestTokenPurpose::Register.as_str()) || verification_token.user_id.is_some() {
+                return Err(error_response(ApiError::bad_request(
+                    "Verification session is not valid for registration".to_string(),
+                )));
+            }
+            if ctx.validator.validate_email(&verification_token.email).is_err() {
+                return Err(error_response(ApiError::bad_request("Invalid email address format".to_string())));
+            }
+
+            // requestToken 阶段允许对已注册邮箱返回占位会话以防枚举；真正建号前必须拒绝。
+            if ctx
+                .account_identity_service
+                .resolve_user_id_by_email(&verification_token.email, "register")
+                .await
+                .is_some()
+            {
+                return Err(error_response(
+                    ApiError::bad_request("Email is already in use".to_string())
+                        .with_code(synapse_common::MatrixErrorCode::ThreepidInUse),
+                ));
+            }
+
+            Ok(RegistrationProof { email: Some(verification_token.email), ..Default::default() })
         }
         auth_capabilities::AUTH_TYPE_REGISTRATION_TOKEN => {
             let token = require_auth_str(auth, "token")
@@ -290,7 +372,7 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
             } else {
                 None
             };
-            Ok(RegistrationProof { token: Some(token), captcha_id })
+            Ok(RegistrationProof { token: Some(token), captcha_id, ..Default::default() })
         }
         other => Err(challenge(&format!("Unrecognised auth type: {other}"))),
     }
