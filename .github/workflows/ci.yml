@@ -322,6 +322,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_script_refs.py
 
+      # 客户端访问契约单源（Rust 路由/错误码/Proof 头 + SDK 生成常量 + Tjg fixture）。
+      # 兄弟仓库不在场时脚本只校验本仓；release/** 由 matrix-js-sdk 的
+      # cross-repo-pin 工作流做三仓全量校验。
+      - name: Client access contract single-source check
+        if: ${{ !cancelled() }}
+        run: python3 scripts/contract/check_client_access_contract.py
+
       # Same invariant, wider net: no `crate::storage` import, `sqlx::query` or
       # raw `PgPool` anywhere under synapse-web/src/routes/. This script existed
       # since before the crate extraction but was never wired into CI, so the
