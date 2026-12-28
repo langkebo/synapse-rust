@@ -4,7 +4,7 @@
 覆盖：
 - mTLS 客户端证书（nginx -> X-Forwarded-Client-Cert）与缺失证书拒绝；
 - Origin 强制校验；
-- 平台应用证明策略（desktop exempt / android,ios required + 验证器契约）；
+- 平台应用证明策略（desktop exempt / android,ios required 或 optional + 验证器契约）；
 - Proof nonce 防重放（可指定第二实例 URL 验证 Redis 跨实例 SET NX PX）；
 - 注册、登录、whoami、refresh 与 X-Tjg-Key-Backing 上报。
 
@@ -276,7 +276,7 @@ def run(args: argparse.Namespace) -> int:
             f"{status} {raw[:200]}",
         )
 
-        # 3) 应用证明：android/ios required，desktop exempt
+        # 3) 应用证明：desktop exempt；android/ios 按 --attestation-policy 强制或非强制
         valid_attestation = "dev-play-integrity-attestation-valid-0123456789"
         status, body, raw, _ = signed_request(
             client,
@@ -299,11 +299,14 @@ def run(args: argparse.Namespace) -> int:
             platform="android",
             attestation=None,
         )
-        checker.check(
-            "android missing attestation -> 403 M_CLIENT_ATTESTATION_REQUIRED",
-            status == 403 and body.get("errcode") == "M_CLIENT_ATTESTATION_REQUIRED",
-            f"{status} {raw[:200]}",
-        )
+        if args.attestation_policy == "required":
+            checker.check(
+                "android missing attestation -> 403 M_CLIENT_ATTESTATION_REQUIRED",
+                status == 403 and body.get("errcode") == "M_CLIENT_ATTESTATION_REQUIRED",
+                f"{status} {raw[:200]}",
+            )
+        else:
+            checker.check("android missing attestation (optional) -> 200", status == 200, f"{status} {raw[:200]}")
         status, body, raw, _ = signed_request(
             client,
             android,
@@ -330,6 +333,18 @@ def run(args: argparse.Namespace) -> int:
             attestation="dev-app-attest-token-valid-0123456789",
         )
         checker.check("ios valid attestation -> 200", status == 200, f"{status} {raw[:200]}")
+        if args.attestation_policy == "optional":
+            status, body, raw, _ = signed_request(
+                client,
+                ios,
+                "GET",
+                "/_matrix/client/v3/login",
+                "anonymous",
+                include_public_key=True,
+                platform="ios",
+                attestation=None,
+            )
+            checker.check("ios missing attestation (optional) -> 200", status == 200, f"{status} {raw[:200]}")
 
         # 4) nonce 防重放（可跨第二实例验证 Redis SET NX PX）
         fixed_nonce = b64url(os.urandom(18))
@@ -441,6 +456,12 @@ def main() -> int:
     parser.add_argument("--replay-base-url", default="", help="第二实例 URL（验证跨实例 Redis nonce）")
     parser.add_argument("--client-cert", default="docker/deploy/ssl/client-tjg.pem")
     parser.add_argument("--client-key", default="docker/deploy/ssl/client-tjg.key")
+    parser.add_argument(
+        "--attestation-policy",
+        choices=("required", "optional"),
+        default="required",
+        help="android/ios 应用证明策略：required 时缺失应 403，optional 时缺失应 200（提供无效凭证仍 403）",
+    )
     return run(parser.parse_args())
 
 

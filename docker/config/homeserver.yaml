@@ -619,6 +619,9 @@ experimental:
 client_access:
   # 灰度最终阶段：app_only 强制所有受保护请求携带并校验 Proof / 绑定 / mTLS / Origin /
   # 平台应用证明。可按灰度流程以 CLIENT_ACCESS_MODE=audit 或 matrix_open 临时回退。
+  # 当前参考部署缺少 Play Integrity / DeviceCheck 外部凭据，平台应用证明临时降为 optional
+  # （如下 require_attestation=false）；Proof / nonce 防重放 / mTLS / Origin 仍为强制项，
+  # 凭据就绪后按下方说明切 production 并把 android/ios 恢复 required。
   mode: "${CLIENT_ACCESS_MODE:-app_only}"
   allowed_client_origins:
     - "tauri://localhost"
@@ -635,10 +638,10 @@ client_access:
   # expires_at_ms / expires_in_seconds）。临时不可用返回 503 M_CLIENT_ATTESTATION_UNAVAILABLE，客户端可重试。
   # 平台策略：未显式配置时 desktop 恒为 optional，android/ios/unknown 按 require_attestation 决定；
   # desktop 不允许设为 required（桌面端无法采集证明），启动校验会拒绝此类配置。
-  require_attestation: true
+  require_attestation: false
   attestation_platform_policy:
-    android: required
-    ios: required
+    android: optional
+    ios: optional
     desktop: exempt
     unknown: optional
   # 按平台配置期望包名/Bundle ID；生产模式要求所有 required 平台均有值，
