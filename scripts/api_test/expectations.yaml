@@ -497,54 +497,54 @@ overrides:
 # 与「公开契约」的判定口径不一致。
 baseline:
   base_url: "http://localhost:8008"
-  summary: {"probed": 43, "got_2xx": 7, "got_4xx": 36, "errors": 0}
+  summary: {"probed": 43, "got_2xx": 2, "got_4xx": 41, "errors": 0}
   results:
     "get /_matrix/client/v1/config/client":
       path: "/_matrix/client/v1/config/client"
       method: get
-      status: 200
+      status: 403
       needs_auth: true
       content_type: "application/json"
-      schema: {"type":"object","properties":{"defaults":{"type":"object","properties":{"client_info":{"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"]}},"required":["client_info"]},"email":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"features":{"type":"object","properties":{"e2ee":{"type":"boolean"},"spaces":{"type":"boolean"},"threads":{"type":"boolean"},"voip":{"type":"boolean"}},"required":["e2ee","spaces","threads","voip"]},"homeserver":{"type":"object","properties":{"base_url":{"type":"string"},"server_name":{"type":"string"}},"required":["base_url","server_name"]},"identity_server":{"type":"object","properties":{"base_url":{"type":"string"}},"required":["base_url"]},"push":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}},"required":["defaults","email","features","homeserver","identity_server","push"]}
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v1/media/config":
       path: "/_matrix/client/v1/media/config"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v1/media/preview_url":
       path: "/_matrix/client/v1/media/preview_url"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v1/rtc/transports":
       path: "/_matrix/client/v1/rtc/transports"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/account/3pid":
       path: "/_matrix/client/v3/account/3pid"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/account/guest":
       path: "/_matrix/client/v3/account/guest"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/account/whoami":
       path: "/_matrix/client/v3/account/whoami"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
@@ -565,203 +565,203 @@ baseline:
     "get /_matrix/client/v3/capabilities":
       path: "/_matrix/client/v3/capabilities"
       method: get
-      status: 200
+      status: 403
       needs_auth: false
       content_type: "application/json"
-      schema: {"type":"object","properties":{"capabilities":{"type":"object","properties":{"io.element.msc4452.preview_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.3pid_changes":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.change_password":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.forget_forced_upon_leave":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.hula.privacy":{"type":"object","properties":{"server_holds_room_keys":{"type":"boolean"}},"required":["server_holds_room_keys"]},"m.preview_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.profile_fields":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room.suggested":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room.summary":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.room_versions":{"type":"object","properties":{"available":{"type":"object","properties":{"12":{"type":"string"}},"required":["12"]},"default":{"type":"string"}},"required":["available","default"]},"m.set_avatar_url":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.set_displayname":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.thread":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"m.voice":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]},"org.matrix.msc3720.account_status":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}},"required":["io.element.msc4452.preview_url","m.3pid_changes","m.change_password","m.forget_forced_upon_leave","m.hula.privacy","m.preview_url","m.profile_fields","m.room.suggested","m.room.summary","m.room_versions","m.set_avatar_url","m.set_displayname","m.thread","m.voice","org.matrix.msc3720.account_status"]},"unstable_features":{"type":"object","properties":{"io.hula.burn_after_read":{"type":"boolean"},"io.hula.friends":{"type":"boolean"},"m.lazy_load_members":{"type":"boolean"},"m.require_identity_server":{"type":"boolean"},"m.supports_login_via_phone_number":{"type":"boolean"},"org.matrix.msc1763":{"type":"boolean"},"org.matrix.msc3245":{"type":"boolean"},"org.matrix.msc3245.voice":{"type":"boolean"},"org.matrix.msc3266":{"type":"boolean"},"org.matrix.msc3814":{"type":"boolean"},"org.matrix.msc3873":{"type":"boolean"},"org.matrix.msc3882":{"type":"boolean"},"org.matrix.msc3886.sliding_sync":{"type":"boolean"},"org.matrix.msc3912":{"type":"boolean"},"org.matrix.msc3981":{"type":"boolean"},"org.matrix.msc3981.stable":{"type":"boolean"},"org.matrix.msc3983":{"type":"boolean"},"org.matrix.msc3983.thread":{"type":"boolean"},"org.matrix.msc4108":{"type":"boolean"},"org.matrix.msc4140":{"type":"boolean"},"org.matrix.msc4143":{"type":"boolean"},"org.matrix.msc4155":{"type":"boolean"},"org.matrix.msc4186":{"type":"boolean"},"org.matrix.msc4195.stable":{"type":"boolean"},"org.matrix.msc4354":{"type":"boolean"},"org.matrix.msc4445.initial_sync_timeline_topological_ordering":{"type":"boolean"},"org.matrix.msc4446":{"type":"boolean"},"org.matrix.msc4536":{"type":"boolean"},"org.matrix.simplified_msc3575":{"type":"boolean"},"uk.half-shot.msc2666.query_mutual_rooms":{"type":"boolean"},"uk.tcpip.msc4133":{"type":"boolean"}},"required":["io.hula.burn_after_read","io.hula.friends","m.lazy_load_members","m.require_identity_server","m.supports_login_via_phone_number","org.matrix.msc1763","org.matrix.msc3245","org.matrix.msc3245.voice","org.matrix.msc3266","org.matrix.msc3814","org.matrix.msc3873","org.matrix.msc3882","org.matrix.msc3886.sliding_sync","org.matrix.msc3912","org.matrix.msc3981","org.matrix.msc3981.stable","org.matrix.msc3983","org.matrix.msc3983.thread","org.matrix.msc4108","org.matrix.msc4140","org.matrix.msc4143","org.matrix.msc4155","org.matrix.msc4186","org.matrix.msc4195.stable","org.matrix.msc4354","org.matrix.msc4445.initial_sync_timeline_topological_ordering","org.matrix.msc4446","org.matrix.msc4536","org.matrix.simplified_msc3575","uk.half-shot.msc2666.query_mutual_rooms","uk.tcpip.msc4133"]}},"required":["capabilities","unstable_features"]}
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/devices":
       path: "/_matrix/client/v3/devices"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/events":
       path: "/_matrix/client/v3/events"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/joined_rooms":
       path: "/_matrix/client/v3/joined_rooms"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/keys/backup/secure":
       path: "/_matrix/client/v3/keys/backup/secure"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/keys/changes":
       path: "/_matrix/client/v3/keys/changes"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/keys/history":
       path: "/_matrix/client/v3/keys/history"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/login":
       path: "/_matrix/client/v3/login"
       method: get
-      status: 200
+      status: 403
       needs_auth: false
       content_type: "application/json"
-      schema: {"type":"object","properties":{"flows":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string"}},"required":["type"]}}},"required":["flows"]}
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/media/config":
       path: "/_matrix/client/v3/media/config"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/notifications":
       path: "/_matrix/client/v3/notifications"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/presence/list":
       path: "/_matrix/client/v3/presence/list"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/publicRooms":
       path: "/_matrix/client/v3/publicRooms"
       method: get
-      status: 200
+      status: 403
       needs_auth: false
       content_type: "application/json"
-      schema: {"type":"object","properties":{"chunk":{"type":"array","items":{"type":"object","properties":{"avatar_url":{"type":"null"},"canonical_alias":{"type":"null"},"guest_can_join":{"type":"boolean"},"join_rule":{"type":"string"},"name":{"type":"string"},"num_joined_members":{"type":"integer"},"room_id":{"type":"string"},"room_type":{"type":"null"},"topic":{"type":"null"},"world_readable":{"type":"boolean"}},"required":["guest_can_join","join_rule","name","num_joined_members","room_id","world_readable"]}},"next_batch":{"type":"string"},"total_room_count_estimate":{"type":"integer"}},"required":["chunk","next_batch","total_room_count_estimate"]}
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/pushers":
       path: "/_matrix/client/v3/pushers"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/pushers/":
       path: "/_matrix/client/v3/pushers/"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/pushrules":
       path: "/_matrix/client/v3/pushrules"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/pushrules/":
       path: "/_matrix/client/v3/pushrules/"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/pushrules/global/":
       path: "/_matrix/client/v3/pushrules/global/"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/register":
       path: "/_matrix/client/v3/register"
       method: get
-      status: 200
+      status: 403
       needs_auth: false
       content_type: "application/json"
-      schema: {"type":"object","properties":{"flows":{"type":"array","items":{"type":"object","properties":{"stages":{"type":"array","items":{"type":"string"}}},"required":["stages"]}},"params":{"type":"object","properties":{}}},"required":["flows","params"]}
+      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/register/available":
       path: "/_matrix/client/v3/register/available"
       method: get
-      status: 400
+      status: 403
       needs_auth: false
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/register/captcha/status":
       path: "/_matrix/client/v3/register/captcha/status"
       method: get
-      status: 400
+      status: 403
       needs_auth: false
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/room_keys/export":
       path: "/_matrix/client/v3/room_keys/export"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/room_keys/keys":
       path: "/_matrix/client/v3/room_keys/keys"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/room_keys/request":
       path: "/_matrix/client/v3/room_keys/request"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/room_keys/version":
       path: "/_matrix/client/v3/room_keys/version"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/sync":
       path: "/_matrix/client/v3/sync"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/thirdparty/location":
       path: "/_matrix/client/v3/thirdparty/location"
       method: get
-      status: 401
+      status: 403
       needs_auth: false
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/thirdparty/protocols":
       path: "/_matrix/client/v3/thirdparty/protocols"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/thirdparty/user":
       path: "/_matrix/client/v3/thirdparty/user"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/upload/provider":
       path: "/_matrix/client/v3/upload/provider"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
@@ -775,21 +775,21 @@ baseline:
     "get /_matrix/client/v3/voip/config":
       path: "/_matrix/client/v3/voip/config"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/voip/turnServer":
       path: "/_matrix/client/v3/voip/turnServer"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/voip/turnServer/guest":
       path: "/_matrix/client/v3/voip/turnServer/guest"
       method: get
-      status: 401
+      status: 403
       needs_auth: true
       content_type: "application/json"
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}

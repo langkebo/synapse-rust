@@ -252,6 +252,7 @@ services:
       # 与 networks.synapse-network.ipam 同源；homeserver.yaml/rate_limit.yaml 的
       # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。
       SYNAPSE_NETWORK_SUBNET: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}
+      SYNAPSE_NGINX_IP: ${SYNAPSE_NGINX_IP:-192.168.97.254}
       PUBLIC_BASEURL: ${PUBLIC_BASEURL:?PUBLIC_BASEURL must be set}
       # 双名环境变量已收敛为 `*_SHARED_SECRET`（与 homeserver.yaml 占位符一致）。
       ADMIN_SHARED_SECRET: ${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET must be set}
@@ -294,6 +295,16 @@ services:
       # （启动 WARN 会列出被覆盖键），不再在 compose 里再写一份默认值（审计 #23）。
       # /metrics 抓取凭证：public: false 时依赖 bearer token（文件挂载见 volumes）。
       PROMETHEUS_AUTH_TOKEN_FILE: /run/secrets/prometheus-app-token
+      # 本地/内网 B-08 应用证明验证链路：内嵌 verifier 仅监听 127.0.0.1，Bearer Token
+      # 来自 /app/data/attestation_verifier_token（deploy.sh 生成，0600，不入库）。
+      # 生产环境关闭本开关并将 homeserver.yaml 的 attestation_verification_url 改为真实服务。
+      ATTESTATION_VERIFIER_EMBEDDED: ${ATTESTATION_VERIFIER_EMBEDDED:-true}
+      ATTESTATION_VERIFIER_BIND: ${ATTESTATION_VERIFIER_BIND:-127.0.0.1:8099}
+      ATTESTATION_VERIFIER_TOKEN_FILE: /app/data/attestation_verifier_token
+      ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAME: ${ATTESTATION_EXPECTED_PACKAGE_NAME:-com.tjg.app}
+      # 灰度切换唯一入口（matrix_open -> audit -> app_only）；compose environment 优先于
+      # env_file，支持 `CLIENT_ACCESS_MODE=audit docker compose up -d synapse` 临时切换。
+      CLIENT_ACCESS_MODE: ${CLIENT_ACCESS_MODE:-app_only}
     volumes:
       # 必须挂载宿主机**目录**，不要改回 `synapse_data` 命名卷。
       #
@@ -431,6 +442,8 @@ services:
       # 与 networks.synapse-network.ipam 同源；homeserver.yaml/rate_limit.yaml 的
       # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。
       SYNAPSE_NETWORK_SUBNET: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}
+      SYNAPSE_NGINX_IP: ${SYNAPSE_NGINX_IP:-192.168.97.254}
+      CLIENT_ACCESS_MODE: ${CLIENT_ACCESS_MODE:-app_only}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
       # worker 启动即 `ensure_token_hash_secret_or_exit`（缺失直接退出）；
       # 且必须与主进程同值，否则两边产出的 token 哈希互不认。
@@ -519,7 +532,10 @@ services:
         max-size: "10m"
         max-file: "5"
     networks:
-      - synapse-network
+      synapse-network:
+        # 固定 nginx 网关 IP，使后端 mtls_trusted_proxies 可仅信任该 /32，
+        # 避免 Docker 端口发布 SNAT 到网关 IP 被误判为“客户端命中可信代理”。
+        ipv4_address: ${SYNAPSE_NGINX_IP:-192.168.97.254}
 
 networks:
   synapse-network:

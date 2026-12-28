@@ -104,6 +104,33 @@ verify_schema() {
     fi
 }
 
+# 可选：在容器内回环地址启动契约验证器，供本地/内网部署验证 B-08 验证链路。
+# 生产环境应关闭本开关并把 client_access.attestation_verification_url 指向真实校验服务。
+start_embedded_attestation_verifier() {
+    if [ "${ATTESTATION_VERIFIER_EMBEDDED:-false}" != "true" ]; then
+        return 0
+    fi
+    if [ ! -x /app/attestation_verifier ]; then
+        log_error "ATTESTATION_VERIFIER_EMBEDDED=true 但镜像缺少 /app/attestation_verifier"
+        exit 1
+    fi
+    local bind="${ATTESTATION_VERIFIER_BIND:-127.0.0.1:8099}"
+    local port="${bind##*:}"
+    log_info "Starting embedded client attestation verifier on ${bind}..."
+    /app/attestation_verifier &
+    local attempt=0
+    while [ "$attempt" -lt 20 ]; do
+        if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+            log_success "Embedded attestation verifier is ready"
+            return 0
+        fi
+        attempt=$((attempt + 1))
+        sleep 0.5
+    done
+    log_error "Embedded attestation verifier failed to become ready on ${bind}"
+    exit 1
+}
+
 # 主流程
 main() {
     log_info "Starting Synapse Rust entrypoint..."
@@ -130,6 +157,9 @@ main() {
 
     # 验证架构
     verify_schema
+
+    # 可选内嵌本地应用证明验证器（仅受信任回环 127.0.0.1；生产应指向真实外部 verifier）
+    start_embedded_attestation_verifier
 
     log_success "Initialization complete, starting application..."
 

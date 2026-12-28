@@ -193,8 +193,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
         printf '[source.crates-io]\nreplace-with = "mirror"\n\n[source.mirror]\nregistry = "sparse+%s"\n' \
             "${CARGO_REGISTRY}" >> .cargo/config.toml; \
     fi && \
-    cargo build --release --locked ${CARGO_FEATURE_ARGS} --bin synapse-rust --bin synapse_worker --bin healthcheck && \
+    cargo build --release --locked ${CARGO_FEATURE_ARGS} --bin synapse-rust --bin synapse_worker --bin healthcheck --bin attestation_verifier && \
     install -Dm755 target/release/synapse-rust          /out/app/synapse-rust && \
+    install -Dm755 target/release/attestation_verifier  /out/app/attestation_verifier && \
     # W-D: the worker process binary. Without it a containerised multi-process
     # topology cannot start a single worker — `synapse_worker` consumes the Redis
     # job queue, registers/heartbeats against the master, and serves its own

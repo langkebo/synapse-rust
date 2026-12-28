@@ -617,7 +617,9 @@ experimental:
 # 默认 matrix_open 不挂载新中间件，行为与性能保持不变；audit 只记录不拦截；
 # app_only 仅允许携带有效设备 Proof 的桌面端/移动端访问。
 client_access:
-  mode: "${CLIENT_ACCESS_MODE:-matrix_open}"
+  # 灰度最终阶段：app_only 强制所有受保护请求携带并校验 Proof / 绑定 / mTLS / Origin /
+  # 平台应用证明。可按灰度流程以 CLIENT_ACCESS_MODE=audit 或 matrix_open 临时回退。
+  mode: "${CLIENT_ACCESS_MODE:-app_only}"
   allowed_client_origins:
     - "tauri://localhost"
     - "http://tauri.localhost"
@@ -633,29 +635,36 @@ client_access:
   # expires_at_ms / expires_in_seconds）。临时不可用返回 503 M_CLIENT_ATTESTATION_UNAVAILABLE，客户端可重试。
   # 平台策略：未显式配置时 desktop 恒为 optional，android/ios/unknown 按 require_attestation 决定；
   # desktop 不允许设为 required（桌面端无法采集证明），启动校验会拒绝此类配置。
-  require_attestation: false
-  # attestation_platform_policy:
-  #   android: required
-  #   ios: required
-  #   desktop: exempt
-  #   unknown: optional
-  # attestation_expected_package_name: "com.example.tjg"
-  # attestation_verification_url: "https://verifier.internal/v1/client-attestation"
+  require_attestation: true
+  attestation_platform_policy:
+    android: required
+    ios: required
+    desktop: exempt
+    unknown: optional
+  # 默认与 Tjg Android applicationId 对齐；iOS 包名/真实验证服务在生产切换为
+  # Play Integrity / App Attest / DeviceCheck 时按平台校验服务返回的 package_name 配置。
+  attestation_expected_package_name: "com.tjg.app"
+  # 本地/内网部署使用容器内回环契约验证器（ATTESTATION_VERIFIER_EMBEDDED=true）。
+  # 生产环境必须指向真实 HTTPS verifier，并关闭内嵌 verifier。
+  attestation_verification_url: "${ATTESTATION_VERIFICATION_URL:-http://127.0.0.1:8099/v1/client-attestation}"
   attestation_timeout_seconds: 5
-  # attestation_verifier_auth_token: "env:ATTESTATION_VERIFIER_TOKEN"  # 可选：Bearer Token（SecretRef）
+  attestation_verifier_auth_token: "file:/app/data/attestation_verifier_token"
   attestation_cache_ttl_seconds: 60
-  # Origin 仅作为浏览器来源辅助约束，不能替代 Proof；默认允许原生客户端不带 Origin。
-  # 需要强制所有受保护请求携带并匹配 allowed_client_origins 时设为 true。
-  require_origin: false
-  # 可选增强：mTLS。由可信网关终止 TLS 客户端证书并透传已验证证书头；服务端只接受可信代理来源。
-  require_mtls: false
-  # mtls_client_cert_header: "x-forwarded-client-cert"
-  # mtls_trusted_proxies: ["10.0.0.0/8", "172.16.0.0/12"]
-  # mtls_allowed_cert_sha256: []   # 可选：客户端证书 DER 的 SHA-256 小写十六进制白名单
-  # mtls_trust_gateway_chain_validation: false  # 白名单为空时必须显式 true，确认信任网关链/吊销校验
-  # mtls_trusted_proxy_hops: 1     # 可信代理链总层数（含直连 peer）；多级代理必须设为实际层数并配置下一行链头
-  # mtls_proxy_chain_header: "x-forwarded-for"  # 链头必须精确包含 hops 条（客户端 + 各中间代理，不含直连 peer）
-  # mtls_allowed_forwarder_identities: []       # 可选：XFCC By 转发者身份白名单（如 "edge-gateway"）
+  # Origin 强制匹配 allowed_client_origins（Tauri WebView 与浏览器客户端）。
+  require_origin: true
+  # mTLS：nginx 使用 ssl_client_certificate 校验客户端证书，并通过
+  # $ssl_client_escaped_cert 覆盖 X-Forwarded-Client-Cert；后端只信任代理子网。
+  require_mtls: true
+  mtls_client_cert_header: "x-forwarded-client-cert"
+  mtls_trusted_proxies:
+    # 仅信任固定 IP 的 nginx 容器；不能信任整个 Docker 子网（端口发布 SNAT 源为网关 IP，
+    # 会与 mTLS 代理链“客户端地址不得命中可信代理”规则冲突，且扩大伪造面）。
+    - "${SYNAPSE_NGINX_IP:-192.168.97.254}/32"
+  mtls_allowed_cert_sha256: []
+  mtls_trust_gateway_chain_validation: true
+  mtls_trusted_proxy_hops: 1
+  mtls_proxy_chain_header: "x-forwarded-for"
+  mtls_allowed_forwarder_identities: []
   binding_cleanup_interval_seconds: 3600
   binding_cleanup_legacy_grace_seconds: 604800
 

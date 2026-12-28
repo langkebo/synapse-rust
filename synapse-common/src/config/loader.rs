@@ -13,7 +13,7 @@ use super::Config;
 #[path = "loader_support.rs"]
 pub(crate) mod loader_support;
 use super::loader_mapping::{explain_upstream_only_section, reject_upstream_shapes};
-use loader_support::{normalize_server_name, single_underscore_env_aliases};
+use loader_support::{normalize_server_name, resolve_client_access_env, single_underscore_env_aliases};
 
 /// Assemble the file + environment sources shared by [`Config::load`] and its tests.
 ///
@@ -253,6 +253,9 @@ impl Config {
         for proxy in &mut self.rate_limit.trusted_proxies {
             *proxy = resolve_env_in_string(proxy)?;
         }
+
+        // B-08/B-09：client_access 的 URL、包名、Origin 与代理/证书白名单解析 env 占位符。
+        resolve_client_access_env(&mut self.client_access)?;
 
         // server_name 单一真相源：归一化三处 `server_name`（见 loader_support 模块）。
         normalize_server_name(self);

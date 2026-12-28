@@ -1057,6 +1057,67 @@ ensure_ssl_certs() {
 }
 
 # =============================================================================
+# mTLS 客户端 CA 与测试客户端证书（不入库；供 nginx ssl_client_certificate 使用）
+# =============================================================================
+ensure_mtls_client_certs() {
+    DEPLOYMENT_PHASE="mtls-client-certs"
+    local ssl_dir="ssl"
+    local ca_key="${ssl_dir}/client-ca.key"
+    local ca_cert="${ssl_dir}/client-ca.pem"
+    local client_key="${ssl_dir}/client-tjg.key"
+    local client_cert="${ssl_dir}/client-tjg.pem"
+    mkdir -p "$ssl_dir"
+
+    if [ ! -s "$ca_cert" ] || [ ! -s "$ca_key" ]; then
+        log_info "生成 mTLS 客户端 CA..."
+        local tmp_key="${ca_key}.tmp.$$"
+        local tmp_cert="${ca_cert}.tmp.$$"
+        if ! (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -keyout "$tmp_key" -out "$tmp_cert" -days 3650 -sha256 \
+            -subj "/CN=TJG Client CA/O=TJG" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1); then
+            rm -f "$tmp_key" "$tmp_cert"
+            log_error "生成 mTLS 客户端 CA 失败"
+            return 1
+        fi
+        mv -f "$tmp_key" "$ca_key"
+        mv -f "$tmp_cert" "$ca_cert"
+        chmod 600 "$ca_key"
+        chmod 644 "$ca_cert"
+        rm -f "$client_cert"
+    fi
+    chmod 644 "$ca_cert"
+    chmod 600 "$ca_key"
+
+    if [ ! -s "$client_cert" ] || [ ! -s "$client_key" ]; then
+        log_info "签发 mTLS 测试客户端证书（CN=tjg-client）..."
+        local tmp_key="${client_key}.tmp.$$"
+        local tmp_csr="${ssl_dir}/client-tjg.csr.tmp.$$"
+        local tmp_cert="${client_cert}.tmp.$$"
+        local ext_file="${ssl_dir}/client-tjg.ext.tmp.$$"
+        printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' >"$ext_file"
+        if ! (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -keyout "$tmp_key" -out "$tmp_csr" -subj "/CN=tjg-client/O=TJG" >/dev/null 2>&1 &&
+            openssl x509 -req -in "$tmp_csr" -CA "$ca_cert" -CAkey "$ca_key" -CAcreateserial \
+                -out "$tmp_cert" -days 3650 -sha256 -extfile "$ext_file" >/dev/null 2>&1); then
+            rm -f "$tmp_key" "$tmp_csr" "$tmp_cert" "$ext_file"
+            log_error "签发 mTLS 客户端证书失败"
+            return 1
+        fi
+        mv -f "$tmp_key" "$client_key"
+        mv -f "$tmp_cert" "$client_cert"
+        rm -f "$tmp_csr" "$ext_file"
+        chmod 600 "$client_key"
+        chmod 644 "$client_cert"
+        log_success "已签发 mTLS 客户端证书: $client_cert / $client_key"
+    fi
+    local fingerprint
+    fingerprint="$(openssl x509 -in "$client_cert" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
+    log_success "mTLS 客户端 CA 与客户端证书已就绪（client cert SHA-256: ${fingerprint:-unknown}）"
+}
+
+# =============================================================================
 # /app/data 密钥供给 (megolm.key)
 # =============================================================================
 # SYNAPSE__SERVER__MEGOLM_ENCRYPTION_KEY_PATH 指向 /app/data/megolm.key，
@@ -1096,6 +1157,7 @@ ensure_app_data_keys() {
 
     mkdir -p "$data_dir"
     ensure_auth_token_signing_key "$data_dir" || return 1
+    ensure_attestation_verifier_token "$data_dir" || return 1
 
     if [ -s "$key_file" ]; then
         # 已在位：只做完整性校验，绝不重写。
@@ -1168,6 +1230,30 @@ ensure_auth_token_signing_key() {
     mv -f "$tmp_file" "$key_file"
     chmod 600 "$key_file"
     log_success "已生成 token 签名私钥: ${key_file}（权限 0600）；请做好备份，丢失会导致全量会话无法验签"
+}
+
+ensure_attestation_verifier_token() {
+    local data_dir="$1"
+    local token_file="${data_dir}/attestation_verifier_token"
+    if [ -s "$token_file" ]; then
+        local current_mode
+        current_mode="$(stat -f '%Lp' "$token_file" 2>/dev/null || stat -c '%a' "$token_file" 2>/dev/null || echo '')"
+        if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
+            chmod 600 "$token_file"
+            log_warning "已将 attestation_verifier_token 权限由 ${current_mode} 收紧为 600"
+        fi
+        return 0
+    fi
+    log_info "生成应用证明验证器 Bearer Token（0600，不入库）..."
+    local tmp_file="${token_file}.tmp.$$"
+    if ! (umask 077 && openssl rand -hex 32 >"$tmp_file" && [ -s "$tmp_file" ]); then
+        log_error "生成 attestation_verifier_token 失败"
+        rm -f "$tmp_file"
+        return 1
+    fi
+    mv -f "$tmp_file" "$token_file"
+    chmod 600 "$token_file"
+    log_success "已生成 attestation_verifier_token: ${token_file}（权限 0600）"
 }
 
 ensure_prometheus_tokens() {
@@ -2698,6 +2784,7 @@ main() {
     run_step "目录准备" create_directories
     run_step "LAN_IP 漂移校验" verify_lan_ip_consistency
     run_step "SSL 证书准备" ensure_ssl_certs
+    run_step "mTLS 客户端证书准备" ensure_mtls_client_certs
     run_step "应用数据密钥准备" ensure_app_data_keys
     run_step "Prometheus 抓取凭证准备" ensure_prometheus_tokens
     run_step "hosts 检查" ensure_hosts_entry

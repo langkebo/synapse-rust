@@ -1,6 +1,6 @@
 # 客户端访问控制监控与告警口径
 
-适用版本：`client_access` 中间件启用（`audit` / `app_only`）。默认 `matrix_open` 部署下相关指标序列不存在，告警规则不会产生结果（不会被误报）。
+适用版本：`client_access` 中间件启用（`audit` / `app_only`）。当前参考部署已按 `matrix_open → audit → app_only` 灰度路线切换为 `app_only`，并启用 `require_attestation` / `require_mtls` / `require_origin`；`matrix_open` 或 `audit` 回退时相关强制拒绝指标与告警行为按模式区分。
 
 ## 指标来源
 
@@ -91,4 +91,6 @@ sum by (reason) (increase(client_access_rejections_total[1h])) / sum(increase(cl
 
 - 规则语法：`python3 scripts/ci/check_prometheus_config.py`（依赖 `promtool` 或 Docker）
 - 面板指标可达性：`python3 scripts/ci/check_dashboard_metrics.py`
+- 部署后重载/校验：`docker restart synapse-prometheus` 后用 `curl -fsS http://127.0.0.1:9092/api/v1/rules | grep ClientAccess` 确认 `client-access` 规则组已加载；`curl -fsS 'http://127.0.0.1:9092/api/v1/query?query=client_access_old_kid_bindings'` 确认指标存在。
+- 灰度验收脚本：`python3 scripts/ops/client_access_gray_acceptance.py --base-url https://10.168.1.231`（覆盖 mTLS、Origin、平台 attestation、Proof 防重放、注册/登录/refresh 与 `X-Tjg-Key-Backing` 上报；多实例场景配合 `--replay-base-url`）。
 - 阈值依据：拒绝率 5% 对应灰度阶段"少数客户端异常可接受、批量不兼容必须止血"的分界；P99 100ms 对应 ES256 + 一次 Redis 命令的十倍冗余；关键原因 0.2/s 过滤偶发单机重试但能在一分钟内发现批量异常。

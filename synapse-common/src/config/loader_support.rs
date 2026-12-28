@@ -101,6 +101,31 @@ where
 ///
 /// 差异告警统一由 [`log_startup_advisories`] 在日志系统初始化后输出（`Config::load`
 /// 里的 `tracing::warn!` 会被丢弃，见审计 #19）。
+/// B-08/B-09：`client_access` 的 URL、包名、Origin 与代理/证书白名单支持
+/// `${ENV:-default}` 占位符（与 `rate_limit.trusted_proxies` 共用解析逻辑）。
+pub(crate) fn resolve_client_access_env(
+    config: &mut crate::config::client_access::ClientAccessConfig,
+) -> Result<(), String> {
+    for origin in &mut config.allowed_client_origins {
+        *origin = super::resolve_env_in_string(origin)?;
+    }
+    for value in
+        [&mut config.attestation_verification_url, &mut config.attestation_expected_package_name].into_iter().flatten()
+    {
+        *value = super::resolve_env_in_string(value)?;
+    }
+    for list in [
+        &mut config.mtls_trusted_proxies,
+        &mut config.mtls_allowed_cert_sha256,
+        &mut config.mtls_allowed_forwarder_identities,
+    ] {
+        for item in list {
+            *item = super::resolve_env_in_string(item)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn normalize_server_name(config: &mut Config) {
     let canonical = match config.server.server_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => name.to_string(),
