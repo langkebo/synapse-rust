@@ -9,7 +9,8 @@
   * matrix-js-sdk: docs/contracts/client-access-contract.json 与 vectors fixture
 源码常量校验：
   * Rust: Proof 头常量、错误码、匿名路径与豁免路径（synapse-services / synapse-web）
-  * SDK: src/@types/errors.ts 的头常量、错误码与 HTTP 状态映射
+  * SDK: src/@types/client-access-contract.generated.ts（头常量、错误码、匿名路由、豁免前缀、媒体能力）
+  * SDK: src/@types/errors.ts 仅消费生成常量，禁止手抄 M_CLIENT_* / X-Tjg-* 字面量
 
 用法：
   python3 scripts/contract/check_client_access_contract.py           # 校验
@@ -42,6 +43,7 @@ TJG_VECTORS = (
 SDK_CONTRACT = SDK_ROOT / "docs/contracts/client-access-contract.json"
 SDK_VECTORS = SDK_ROOT / "docs/contracts/fixtures/tjg-client-proof-v1-vectors.json"
 SDK_ERRORS_TS = SDK_ROOT / "src/@types/errors.ts"
+SDK_GENERATED_TS = SDK_ROOT / "src/@types/client-access-contract.generated.ts"
 
 RUST_PROOF_RS = ROOT / "synapse-services/src/client_access/proof.rs"
 RUST_BINDING_RS = ROOT / "synapse-web/src/middleware/client_access/binding.rs"
@@ -117,7 +119,7 @@ def render_prettier_json(
     return json.dumps(value, ensure_ascii=False)
 
 
-def render_sdk_contract(contract: dict, vectors_bytes: bytes) -> str:
+def sdk_contract_payload(contract: dict, vectors_bytes: bytes) -> dict:
     headers = {
         SDK_HEADER_KEYS[key]: header_title(value)
         for key, value in contract["headers"].items()
@@ -126,21 +128,94 @@ def render_sdk_contract(contract: dict, vectors_bytes: bytes) -> str:
         entry["code"]: entry["http_status"]
         for entry in contract["error_codes"].values()
     }
-    payload = {
+    media = contract["media"]
+    return {
         "contract": "client-access-contract",
         "version": contract["contract_version"],
         "sourceDocument": "docs/contracts/tjg-client-proof-v1.md",
         "proofVersion": contract["contract_version"],
+        "anonymousTokenHash": contract["anonymous_token_hash"],
         "headers": headers,
         "anonymousPaths": contract["anonymous_paths"],
         "exemptPathPrefixes": contract["exempt_path_prefixes"],
         "errorCodes": error_codes,
         "proofRetryableCodes": contract["proof_retryable_codes"],
         "reauthRequiredCodes": contract["reauth_required_codes"],
+        "media": {
+            "authenticatedEndpoint": media["authenticated_endpoint"],
+            "queryAccessTokenAllowed": media["query_access_token_allowed"],
+        },
         "fixture": "docs/contracts/fixtures/tjg-client-proof-v1-vectors.json",
         "fixtureSha256": hashlib.sha256(vectors_bytes).hexdigest(),
     }
-    return render_prettier_json(payload) + "\n"
+
+
+def render_sdk_contract(contract: dict, vectors_bytes: bytes) -> str:
+    return render_prettier_json(sdk_contract_payload(contract, vectors_bytes)) + "\n"
+
+
+def _ts_literal(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render_sdk_generated_ts(payload: dict) -> str:
+    lines = [
+        "// AUTO-GENERATED FILE. DO NOT EDIT.",
+        "// Source: synapse-rust/docs/contracts/client-access-contract.json",
+        "// Regenerate: python3 synapse-rust/scripts/contract/check_client_access_contract.py --write",
+        "",
+        "export const CLIENT_ACCESS_CONTRACT_METADATA = {",
+    ]
+    for key in (
+        "contract",
+        "version",
+        "sourceDocument",
+        "proofVersion",
+        "anonymousTokenHash",
+        "fixture",
+        "fixtureSha256",
+    ):
+        lines.append(f'    {key}: {_ts_literal(payload[key])},')
+    lines += ["} as const;", "", f'export const CLIENT_PROOF_VERSION = {_ts_literal(payload["proofVersion"])} as const;', ""]
+
+    lines.append("export const CLIENT_PROOF_HEADERS = {")
+    for key, value in payload["headers"].items():
+        ts_key = re.sub(r"(?<!^)(?=[A-Z])", "_", key).upper()
+        lines.append(f"    {ts_key}: {_ts_literal(header_title(value))},")
+    lines += ["} as const;", ""]
+
+    lines.append("export const CLIENT_ACCESS_ERROR_CODES = {")
+    for code in payload["errorCodes"]:
+        lines.append(f"    {code}: {_ts_literal(code)},")
+    lines += ["} as const;", ""]
+
+    lines.append("export const CLIENT_ACCESS_ERROR_HTTP_STATUS = {")
+    for code, status in payload["errorCodes"].items():
+        lines.append(f"    {code}: {status},")
+    lines += ["} as const;", ""]
+
+    def append_array(name: str, values: list[str]) -> None:
+        compact = f'export const {name} = [{", ".join(_ts_literal(v) for v in values)}] as const;'
+        if len(compact) <= 120:
+            lines.append(compact)
+        else:
+            lines.append(f"export const {name} = [")
+            lines.extend(f"    {_ts_literal(v)}," for v in values)
+            lines.append("] as const;")
+        lines.append("")
+
+    append_array("CLIENT_ACCESS_PROOF_RETRYABLE_CODES", payload["proofRetryableCodes"])
+    append_array("CLIENT_ACCESS_REAUTH_REQUIRED_CODES", payload["reauthRequiredCodes"])
+    append_array("CLIENT_ACCESS_ANONYMOUS_PATHS", payload["anonymousPaths"])
+    append_array("CLIENT_ACCESS_EXEMPT_PATH_PREFIXES", payload["exemptPathPrefixes"])
+
+    lines.append("export const CLIENT_ACCESS_MEDIA_CAPABILITIES = {")
+    for key, value in payload["media"].items():
+        lines.append(f"    {key}: {_ts_literal(value)},")
+    lines += ["} as const;", ""]
+    return "\n".join(lines)
 
 
 def validate_contract(contract: dict) -> list[str]:
@@ -358,23 +433,31 @@ def check_sdk_constants(contract: dict) -> list[str]:
         return []
     errors: list[str] = []
     text = SDK_ERRORS_TS.read_text(encoding="utf-8")
-    for value in contract["headers"].values():
-        title = header_title(value)
-        if f'"{title}"' not in text:
-            errors.append(
-                f"SDK {SDK_ERRORS_TS.name} 缺少 Proof 头常量 {title}（来自单源 headers）"
-            )
-    for entry in contract["error_codes"].values():
-        code = entry["code"]
-        status = entry["http_status"]
-        if not re.search(rf'\b{re.escape(code)}\s*:\s*"{re.escape(code)}"', text):
-            errors.append(f"SDK {SDK_ERRORS_TS.name} MatrixErrorCode 缺少 {code}")
-        if not re.search(
-            rf"\[MatrixErrorCode\.{re.escape(code)}\]\s*:\s*{status}\b", text
-        ):
-            errors.append(
-                f"SDK {SDK_ERRORS_TS.name} MATRIX_ERROR_HTTP_STATUS 缺少 {code}: {status}"
-            )
+    import_match = re.search(
+        r'import\s*\{([^}]+)\}\s*from\s*"\./client-access-contract\.generated"',
+        text,
+        re.DOTALL,
+    )
+    imported = set(re.findall(r"\b[A-Z][A-Z0-9_]*\b", import_match.group(1))) if import_match else set()
+    required_imports = {
+        "CLIENT_ACCESS_ERROR_CODES",
+        "CLIENT_ACCESS_ERROR_HTTP_STATUS",
+        "CLIENT_ACCESS_PROOF_RETRYABLE_CODES",
+        "CLIENT_ACCESS_REAUTH_REQUIRED_CODES",
+    }
+    missing_imports = sorted(required_imports - imported)
+    if missing_imports:
+        errors.append(
+            f"SDK {SDK_ERRORS_TS.name} 必须从 client-access-contract.generated 消费生成常量，缺少：{missing_imports}"
+        )
+    hand_copied = sorted(
+        set(re.findall(r'"(M_CLIENT_[A-Z0-9_]+)"', text))
+        | set(re.findall(r'"(X-Tjg-[A-Za-z0-9-]+)"', text))
+    )
+    if hand_copied:
+        errors.append(
+            f"SDK {SDK_ERRORS_TS.name} 存在手抄契约常量（应改由生成文件导出）：{hand_copied}"
+        )
     return errors
 
 
@@ -383,6 +466,7 @@ def sync_targets(
     routes_text: str,
     vectors_bytes: bytes,
     sdk_contract_text: str,
+    sdk_generated_text: str,
     write: bool,
 ) -> list[str]:
     errors: list[str] = []
@@ -391,7 +475,10 @@ def sync_targets(
         ("Tjg vectors", TJG_VECTORS, vectors_bytes),
         ("SDK vectors", SDK_VECTORS, vectors_bytes),
     ]
-    text_targets = [("SDK contract", SDK_CONTRACT, sdk_contract_text)]
+    text_targets = [
+        ("SDK contract", SDK_CONTRACT, sdk_contract_text),
+        ("SDK generated constants", SDK_GENERATED_TS, sdk_generated_text),
+    ]
 
     if write:
         ROUTES_FIXTURE.write_text(routes_text, encoding="utf-8")
@@ -400,6 +487,7 @@ def sync_targets(
                 path.write_bytes(payload)
         if SDK_ROOT.is_dir():
             SDK_CONTRACT.write_text(sdk_contract_text, encoding="utf-8")
+            SDK_GENERATED_TS.write_text(sdk_generated_text, encoding="utf-8")
     else:
         if not ROUTES_FIXTURE.exists():
             errors.append(f"缺少 routes fixture：{ROUTES_FIXTURE}")
@@ -460,10 +548,17 @@ def main() -> int:
         if vectors_bytes:
             errors.extend(check_vectors(contract, vectors_bytes))
 
+    sdk_payload = sdk_contract_payload(contract, vectors_bytes)
     sdk_contract_text = render_sdk_contract(contract, vectors_bytes)
+    sdk_generated_text = render_sdk_generated_ts(sdk_payload)
     errors.extend(
         sync_targets(
-            contract, expected_routes, vectors_bytes, sdk_contract_text, args.write
+            contract,
+            expected_routes,
+            vectors_bytes,
+            sdk_contract_text,
+            sdk_generated_text,
+            args.write,
         )
     )
     errors.extend(check_rust_sources(contract))
@@ -474,7 +569,7 @@ def main() -> int:
             print(f"ERROR {error}", file=sys.stderr)
         return 1
     if args.write:
-        print("OK 已按契约单源重生成 routes fixture、SDK 契约镜像与兄弟仓库 fixture")
+        print("OK 已按契约单源重生成 routes fixture、SDK 契约镜像/生成常量与兄弟仓库 fixture")
     else:
         print("OK 客户端访问契约单源校验通过（Rust / SDK / Tjg）")
     return 0
