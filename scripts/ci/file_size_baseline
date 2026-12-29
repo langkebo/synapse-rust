@@ -5,14 +5,13 @@
 # Threshold: 600 lines.
 
 1252 synapse-storage/src/federation_blacklist.rs
-1248 synapse-storage/src/refresh_token/mod.rs
 1248 synapse-web/src/routes/federation/keys.rs
 1245 synapse-storage/src/friend_room/db_tests.rs
+1245 synapse-storage/src/refresh_token/mod.rs
 1244 synapse-storage/src/worker/db_tests.rs
 1219 synapse-common/src/test_schema_guard.rs
 1216 synapse-services/src/search_service.rs
 1210 synapse-storage/src/membership/mod.rs
-1199 synapse-services/src/auth/power_levels.rs
 1188 synapse-services/src/application_service/transaction.rs
 1180 synapse-storage/src/rendezvous.rs
 1142 synapse-storage/src/invite_blocklist.rs
@@ -26,17 +25,17 @@
 1096 synapse-web/src/federation/edu.rs
 1070 synapse-storage/src/admin_federation.rs
 1069 synapse-services/src/account_deactivation_service.rs
-1067 synapse-e2ee/src/device_keys/storage.rs
+1065 synapse-e2ee/src/device_keys/storage.rs
 1058 synapse-services/src/worker/manager.rs
 1057 synapse-storage/src/friend_room/repository.rs
 1054 synapse-web/src/routes/handlers/thread.rs
 1052 synapse-storage/src/user/db_tests.rs
-1044 synapse-web/src/routes/admin/user.rs
 1043 synapse-storage/src/push/mod.rs
 1042 synapse-services/src/thread_service.rs
 1042 synapse-web/src/routes/federation/events.rs
 1039 synapse-web/src/routes/key_backup.rs
 1034 synapse-storage/src/media/chunked_upload.rs
+1034 synapse-web/src/routes/admin/user.rs
 1031 synapse-storage/src/dehydrated_device.rs
 1029 synapse-cache/src/circuit_breaker.rs
 1022 synapse-storage/src/event_report/db_tests.rs
@@ -49,10 +48,10 @@
 989 synapse-cache/src/tests.rs
 976 synapse-federation/src/key_rotation.rs
 975 synapse-storage/src/room/admin.rs
-967 synapse-e2ee/src/device_keys/service.rs
 967 synapse-services/src/telemetry_service.rs
 965 synapse-services/src/admin_user_service.rs
 963 synapse-storage/src/server_notification/repository.rs
+962 synapse-e2ee/src/device_keys/service.rs
 962 synapse-web/src/routes/app_service.rs
 957 synapse-services/src/refresh_token_service.rs
 954 synapse-storage/src/privacy.rs
@@ -92,6 +91,7 @@
 733 synapse-storage/src/test_mocks/member.rs
 728 synapse-federation/src/client/tests.rs
 721 synapse-storage/src/room_account_data.rs
+717 synapse-services/src/auth/power_levels.rs
 711 synapse-common/src/config/tests.rs
 707 synapse-services/src/test_mocks.rs
 693 synapse-services/src/account_data_service.rs

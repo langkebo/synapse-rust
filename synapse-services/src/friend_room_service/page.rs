@@ -139,7 +139,27 @@ impl FriendRoomService {
         // W6: cursor 翻页起点解析。partition_point 二分 O(log n)，
         // 消除 W3 review TODO 4 的 O(n) scan。
         let start_index = resolve_cursor_start_index(items, &request);
-        let paged_items = items.iter().skip(start_index).take(safe_limit).cloned().collect::<Vec<_>>();
+        let mut paged_items = items.iter().skip(start_index).take(safe_limit).cloned().collect::<Vec<_>>();
+        // 排序缓存只按好友列表 shard version 失效，而用户资料/在线状态独立变化；
+        // 这里对本页条目用最新资料与 presence 快照覆盖，避免昵称、头像、在线态最长滞后 300s。
+        let page_user_ids: Vec<String> = paged_items.iter().map(|item| item.user_id.clone()).collect();
+        if !page_user_ids.is_empty() {
+            let profiles = self.user_storage.get_user_profiles_map(&page_user_ids).await?;
+            let presence_map = self.presence_storage.get_presence_snapshots(&page_user_ids).await?;
+            for item in &mut paged_items {
+                if let Some(profile) = profiles.get(&item.user_id) {
+                    item.username = Some(profile.username.clone());
+                    item.display_name = profile.displayname.clone();
+                    item.avatar_url = profile.avatar_url.clone();
+                }
+                if let Some(snapshot) = presence_map.get(&item.user_id) {
+                    item.presence = snapshot.presence.clone();
+                    item.online = snapshot.presence == "online";
+                    item.last_active_ts = snapshot.last_active_ts;
+                    item.last_seen_ts = snapshot.last_active_ts;
+                }
+            }
+        }
         let next_offset =
             request.from.is_none().then_some(start_index + paged_items.len()).filter(|next| *next < total);
         let next_batch = if start_index + paged_items.len() < total {
@@ -182,11 +202,11 @@ impl FriendRoomService {
             .filter_map(|friend| {
                 let user_id = friend.get("user_id")?.as_str()?.to_string();
                 let profile = profiles.get(&user_id);
-                let displayname = friend
-                    .get("displayname")
-                    .and_then(|value| value.as_str())
-                    .map(ToOwned::to_owned)
-                    .or_else(|| profile.and_then(|value| value.displayname.clone()));
+                // 好友列表 shard 里的 displayname 是加好友时的快照，用户改昵称不会回写；
+                // 资料表是权威来源，优先使用 profile，再回退快照。
+                let displayname = profile
+                    .and_then(|value| value.displayname.clone())
+                    .or_else(|| friend.get("displayname").and_then(|value| value.as_str()).map(ToOwned::to_owned));
                 let username = profile.map(|value| value.username.clone());
                 let fallback_name = displayname.clone().or(username.clone()).unwrap_or_else(|| user_id.clone());
                 let presence = presence_map

@@ -6,9 +6,7 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::map_database;
 use synapse_common::ApiError;
 
-/// Internal query struct that mirrors the `device_keys` table column types
-/// (BIGINT timestamps) for direct `sqlx::query_as!` mapping. The public
-/// `DeviceKey` struct uses `DateTime<Utc>`, so we convert after the row lands.
+/// Internal row mirroring `device_keys` (BIGINT timestamps) for `sqlx::query_as!`.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DeviceKeyRow {
     /// The `user_id` field.
@@ -34,6 +32,8 @@ pub struct DeviceKeyRow {
     /// The `is_fallback` field.
     pub is_fallback: Option<bool>,
 }
+
+use super::signature_store::KeySignatureRow;
 
 /// Implementation of [`DeviceKeyRow`] methods.
 impl DeviceKeyRow {
@@ -92,10 +92,7 @@ pub struct DeviceKeyStorage {
 pub trait DeviceKeyStoreApi: Send + Sync {
     /// Append a device-list change: one `device_lists_stream` row plus the matching
     /// `device_lists_changes` row that `/keys/changes` reads.
-    ///
-    /// Fallible on purpose (D-07): it used to return `()` and swallow both failures, so a
-    /// dropped device-list change was invisible — peers would never learn about a new or
-    /// removed device. Each caller now decides explicitly whether it can tolerate that.
+    /// Fallible on purpose (D-07): callers must not silently drop device-list changes.
     async fn record_device_list_change(
         &self,
         user_id: &str,
@@ -108,12 +105,7 @@ pub trait DeviceKeyStoreApi: Send + Sync {
     async fn create_fallback_key(&self, key: &DeviceKey) -> Result<(), ApiError>;
     /// Delete all fallback keys for a given device.
     async fn delete_fallback_keys(&self, user_id: &str, device_id: &str) -> Result<(), ApiError>;
-    /// Returns algorithms of fallback keys that have NOT been claimed yet.
-    ///
-    /// Per Matrix spec, once a fallback key is claimed (OTK stock exhausted),
-    /// it is marked as `fallback_used = TRUE` and disappears from this list.
-    /// The client sees the algorithm disappear and uploads a new fallback key.
-    /// The old fallback key is NOT deleted (can be reused by other sessions).
+    /// Algorithms of fallback keys that have not been claimed (`fallback_used = FALSE`).
     async fn get_unused_fallback_key_types(&self, user_id: &str, device_id: &str) -> Result<Vec<String>, ApiError>;
     /// Get a single device key by user/device/algorithm.
     async fn get_device_key(
@@ -176,6 +168,8 @@ pub trait DeviceKeyStoreApi: Send + Sync {
         signing_key_id: &str,
         signature: &str,
     ) -> Result<(), ApiError>;
+    /// Load every persisted signature targeting any of `user_ids`.
+    async fn get_signatures_for_users(&self, user_ids: &[String]) -> Result<Vec<KeySignatureRow>, ApiError>;
 }
 
 /// Implementation of [`DeviceKeyStorage`] methods.
@@ -809,6 +803,10 @@ impl DeviceKeyStoreApi for DeviceKeyStorage {
         .map_err(map_database!("Failed to store signature"))?;
 
         Ok(())
+    }
+
+    async fn get_signatures_for_users(&self, user_ids: &[String]) -> Result<Vec<KeySignatureRow>, ApiError> {
+        self.load_signatures_for_users(user_ids).await
     }
 }
 

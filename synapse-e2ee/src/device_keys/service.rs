@@ -163,11 +163,7 @@ impl DeviceKeyService {
                     fetched
                 };
 
-                // MSC3814 — merge the user's dehydrated device into the keys
-                // response so that senders can discover it and address
-                // to-device messages to it. We never cache this branch since
-                // the dehydrated device can be rotated independently of the
-                // regular device key set.
+                // MSC3814 — merge the dehydrated device (never cached, it rotates independently).
                 if let Some(dh_storage) = &self.dehydrated_device_storage {
                     if let Ok(Some(record)) = dh_storage.get_by_user(user_id).await {
                         let include = device_ids.is_empty()
@@ -229,13 +225,15 @@ impl DeviceKeyService {
             }
         }
 
-        Ok(KeyQueryResponse {
+        let mut response = KeyQueryResponse {
             device_keys: serde_json::Value::Object(device_keys),
             master_keys: serde_json::Value::Object(master_keys),
             self_signing_keys: serde_json::Value::Object(self_signing_keys),
             user_signing_keys: serde_json::Value::Object(user_signing_keys),
             failures: serde_json::Value::Object(failures),
-        })
+        };
+        super::signature_overlay::overlay_persisted_signatures(&self.storage, &mut response).await?;
+        Ok(response)
     }
 
     /// See [`upload_keys`].
@@ -929,10 +927,7 @@ impl DeviceKeyService {
 
     fn populate_user_keys(target: &mut serde_json::Map<String, Value>, keys: Vec<DeviceKey>) {
         for key in keys {
-            // Only device identity keys (ed25519, curve25519) belong in the
-            // device_keys `keys` map.  OTK algorithms like signed_curve25519
-            // must be excluded — they are returned separately via
-            // one_time_key_counts / one_time_keys, not in device_keys.
+            // Only identity keys (ed25519, curve25519) belong in `device_keys`; OTKs are excluded.
             if key.algorithm != "ed25519" && key.algorithm != "curve25519" {
                 continue;
             }

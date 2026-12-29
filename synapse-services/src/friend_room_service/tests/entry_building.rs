@@ -33,6 +33,27 @@ fn build_friend_entries_from_raw_data() {
 }
 
 #[test]
+fn build_friend_entries_profile_overrides_stale_snapshot() {
+    let raw = vec![json!({"user_id": "@alice:ex.com", "displayname": "Old Snapshot"})];
+    let mut profiles = HashMap::new();
+    profiles.insert(
+        "@alice:ex.com".to_string(),
+        synapse_storage::UserProfile {
+            user_id: "@alice:ex.com".to_string(),
+            displayname: Some("Alice New".to_string()),
+            avatar_url: Some("mxc://ex.com/new-avatar".to_string()),
+            username: "alice".to_string(),
+            created_ts: 0,
+            updated_ts: Some(1),
+        },
+    );
+    let entries = FriendRoomService::build_friend_entries(raw, &profiles, &HashMap::new());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].display_name.as_deref(), Some("Alice New"));
+    assert_eq!(entries[0].avatar_url.as_deref(), Some("mxc://ex.com/new-avatar"));
+}
+
+#[test]
 fn build_friend_entries_falls_back_to_profile() {
     let raw = vec![json!({"user_id": "@bob:ex.com"})];
     let mut profiles = HashMap::new();

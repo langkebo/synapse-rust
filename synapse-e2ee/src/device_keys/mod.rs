@@ -2,6 +2,9 @@
 pub mod models;
 /// The `service` module.
 pub mod service;
+mod signature_overlay;
+/// The `signature_store` module.
+pub mod signature_store;
 /// The `storage` module.
 pub mod storage;
 
