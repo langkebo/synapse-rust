@@ -374,18 +374,16 @@ impl SpaceStorage {
         let contains_pattern = format!("%{escaped}%");
 
         match user_id {
-            Some(uid) => {
+            Some(_uid) => {
                 let name_rank = TrigramRanking::new("s.name", "spaces s");
                 let topic_rank = TrigramRanking::new("s.topic", "spaces s");
 
                 let sql = format!(
                     r"
                     WITH visible_spaces AS (
-                        SELECT DISTINCT s.space_id
+                        SELECT s.space_id
                         FROM spaces s
-                        LEFT JOIN space_members sm
-                            ON sm.space_id = s.space_id AND sm.user_id = $5 AND sm.membership = 'join'
-                        WHERE s.is_public = TRUE OR s.creator = $5 OR sm.user_id IS NOT NULL
+                        WHERE s.is_public = TRUE
                     ),
                     candidate_matches AS (
                         SELECT
@@ -433,7 +431,7 @@ impl SpaceStorage {
                         cm.match_priority ASC,
                         cm.match_similarity DESC,
                         s.created_ts DESC
-                    LIMIT $6
+                    LIMIT $5
                     ",
                     name_rank.match_priority_case(),
                     name_rank.similarity_expr(),
@@ -448,7 +446,6 @@ impl SpaceStorage {
                     .bind(&prefix_pattern)
                     .bind(&contains_pattern)
                     .bind(normalized)
-                    .bind(uid)
                     .bind(limit)
                     .fetch_all(&*self.pool)
                     .await

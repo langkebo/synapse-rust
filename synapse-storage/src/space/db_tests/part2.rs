@@ -49,7 +49,7 @@ async fn test_search_spaces_anonymous_finds_public() {
 
 // === Test 19: search_spaces (with user finds private spaces) ===
 #[tokio::test]
-async fn test_search_spaces_with_user_finds_private() {
+async fn test_search_spaces_with_user_excludes_private() {
     let (_isolated, pool) = test_pool().await;
     let storage = SpaceStorage::new(&pool, "example.com");
     let room_id = format!("!sp_search_priv_{}:example.com", uuid::Uuid::new_v4());
@@ -72,12 +72,15 @@ async fn test_search_spaces_with_user_finds_private() {
         storage.search_spaces("PrivateKeywordSpace", 10, None).await.expect("anonymous search should succeed");
     assert!(!anon_results.iter().any(|s| s.space_id == space.space_id), "anonymous should not find private space");
 
-    // Owner search SHOULD find the private space (creator is a member)
+    // Logged-in discovery search must also exclude private spaces
     let owner_results = storage
         .search_spaces("PrivateKeywordSpace", 10, Some("@priv_owner:example.com"))
         .await
         .expect("owner search should succeed");
-    assert!(owner_results.iter().any(|s| s.space_id == space.space_id), "owner should find private space");
+    assert!(
+        !owner_results.iter().any(|s| s.space_id == space.space_id),
+        "discovery search must not expose private space to any user"
+    );
 
     cleanup(&pool, &space.space_id).await;
 }
