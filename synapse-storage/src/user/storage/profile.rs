@@ -34,6 +34,7 @@ impl UserStorage {
         .execute(&*self.pool)
         .await?;
 
+        self.cache.delete(&format!("user:profile:{user_id}")).await;
         match self.get_user_profile(user_id).await {
             Ok(Some(profile)) => {
                 let key = format!("user:profile:{user_id}");
@@ -63,6 +64,7 @@ impl UserStorage {
         .execute(&*self.pool)
         .await?;
 
+        self.cache.delete(&format!("user:profile:{user_id}")).await;
         match self.get_user_profile(user_id).await {
             Ok(Some(profile)) => {
                 let key = format!("user:profile:{user_id}");
@@ -123,6 +125,7 @@ impl UserStorage {
         }
 
         // Refresh the profile cache so subsequent lookups return the new value.
+        self.cache.delete(&format!("user:profile:{user_id}")).await;
         match self.get_user_profile(user_id).await {
             Ok(Some(profile)) => {
                 let key = format!("user:profile:{user_id}");
