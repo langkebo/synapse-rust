@@ -293,9 +293,9 @@ DELETE	/_matrix/vendor/v1/spaces/{space_id}	-
 PUT	/_matrix/vendor/v1/spaces/{space_id}	-
 POST	/_matrix/vendor/v1/spaces/{space_id}/children	-
 DELETE	/_matrix/vendor/v1/spaces/{space_id}/children/{room_id}	-
-POST	/_matrix/vendor/v1/spaces/{space_id}/invite	-
-POST	/_matrix/vendor/v1/spaces/{space_id}/join	-
-POST	/_matrix/vendor/v1/spaces/{space_id}/leave	-
+POST	/_matrix/vendor/v1/spaces/{space_id}/invite	events
+POST	/_matrix/vendor/v1/spaces/{space_id}/join	events
+POST	/_matrix/vendor/v1/spaces/{space_id}/leave	events
 POST	/_matrix/vendor/v1/threads	-
 POST	/_matrix/vendor/v1/translate	-
 PUT	/_matrix/vendor/v1/user/burn/config	-

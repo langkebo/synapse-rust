@@ -52,6 +52,23 @@ async fn create_room(app: &axum::Router, token: &str, name: &str) -> String {
     json["room_id"].as_str().unwrap().to_string()
 }
 
+async fn create_public_room(app: &axum::Router, token: &str, name: &str) -> String {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/createRoom")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": name, "preset": "public_chat" }).to_string()))
+        .unwrap();
+
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    json["room_id"].as_str().unwrap().to_string()
+}
+
 async fn get_user_id(app: &axum::Router, token: &str) -> String {
     let request = Request::builder()
         .method("GET")
@@ -819,7 +836,7 @@ async fn test_space_shared_write_routes_reject_joined_non_creator() {
     let member_token = register_user(&app, "space_write_member").await;
     let target_token = register_user(&app, "space_write_target").await;
     let target_user_id = get_user_id(&app, &target_token).await;
-    let room_id = create_room(&app, &owner_token, "Shared Write Space").await;
+    let room_id = create_public_room(&app, &owner_token, "Shared Write Space").await;
     let child_room_id = create_room(&app, &owner_token, "Shared Write Child").await;
 
     let space = create_space(

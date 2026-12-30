@@ -477,6 +477,8 @@ pub fn stream_for_write(method: &str, path: &str) -> Option<WriteStream> {
         ["rooms", _room_id, "invite" | "join" | "leave" | "kick" | "ban" | "unban" | "upgrade"] => {
             Some(WriteStream::Events)
         }
+        // Vendor space 成员操作会同步写 m.room.member（房间 DAG）。
+        ["spaces", _space_id, "invite" | "join" | "leave"] => Some(WriteStream::Events),
         // MSC4354 sticky events persist metadata *and* broadcast an EDU to every
         // federated peer in the room.
         ["rooms", _room_id, "sticky_events", ..] => Some(WriteStream::Events),

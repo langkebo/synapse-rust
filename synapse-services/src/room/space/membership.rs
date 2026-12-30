@@ -131,6 +131,15 @@ impl SpaceService {
         Ok(member)
     }
 
+    /// 当房间属于某个 space 时，同步移除该 space 的成员记录（如踢人后清理）。
+    #[instrument(skip(self))]
+    pub async fn leave_space_for_room(&self, room_id: &str, user_id: &str) -> Result<(), ApiError> {
+        if let Some(space) = self.get_space_by_room(room_id).await? {
+            self.leave_space(&space.space_id, user_id).await?;
+        }
+        Ok(())
+    }
+
     /// See [`leave_space`].
     #[instrument(skip(self))]
     pub async fn leave_space(&self, space_id: &str, user_id: &str) -> Result<(), ApiError> {

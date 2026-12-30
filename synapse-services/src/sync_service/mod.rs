@@ -162,6 +162,14 @@ impl SyncService {
         })
     }
 
+    /// 唤醒指定用户的本地同步长轮询（用户槽位）。用于不写入房间事件流、
+    /// 但需要尽快下发给客户端的用户级状态变化（如 presence 上下线）。
+    pub fn notify_user(&self, user_id: &str) {
+        if let Some(notifier) = &self.event_notifier {
+            notifier.notify_user(user_id);
+        }
+    }
+
     /// See [`sync`].
     // reason: `sync` 是协议/存储字段的直传签名：参数逐个来自调用点，打包成结构体只会把同一份字段列表抄两遍
     #[allow(clippy::too_many_arguments)]

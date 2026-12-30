@@ -5,6 +5,7 @@ use synapse_common::error::{ApiError, ApiResult};
 
 use synapse_federation::event_broadcaster::EventBroadcaster;
 use synapse_storage::presence::PresenceStoreApi;
+mod subscribers;
 
 /// Presence status tuple: (presence_state, status_msg, last_active_ts)
 pub type PresenceRecord = (String, Option<String>, Option<i64>);
@@ -57,8 +58,7 @@ fn extract_remote_servers(subscribers: &[String], local_server: &str) -> HashSet
 pub struct PresenceService {
     storage: Arc<dyn PresenceStoreApi>,
     tuning: PresenceTuning,
-    /// Federation event broadcaster for outbound presence EDU federation.
-    /// Wrapped in RwLock for late binding after federation services are built.
+    /// Federation event broadcaster for outbound presence EDU federation; RwLock for late binding.
     federation: RwLock<FederationOutbound>,
 }
 

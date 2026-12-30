@@ -745,15 +745,14 @@ pub(crate) async fn kick_user(
     MatrixJson(body): MatrixJson<KickUserBody>,
 ) -> Result<Json<Value>, ApiError> {
     validate_room_id(&room_id)?;
-
     let target = body.user_id.as_str();
-
     validate_user_id(target)?;
-
     let reason = body.reason.as_deref();
     validate_moderation_reason(reason)?;
 
     ctx.room_service.membership().kick_user(&room_id, target, &auth_user.user_id, reason).await?;
+
+    ctx.space_service.leave_space_for_room(&room_id, target).await?;
 
     Ok(Json(json!({})))
 }

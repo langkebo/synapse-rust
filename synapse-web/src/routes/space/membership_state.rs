@@ -101,6 +101,9 @@ pub(super) async fn invite_user(
     validate_request(&body)?;
 
     with_resolved_space(ctx, space_id.to_string(), |ctx, space| async move {
+        // 空间注册表与 Matrix 房间成员必须同源：邀请先写 m.room.member invite，
+        // 再写 vendor space_members，避免接受邀请加入时 Matrix join 报未被邀请。
+        ctx.room_service.membership().invite_user(&space.room_id, &auth_user.user_id, &body.user_id, None).await?;
         let member: synapse_services::room::space::SpaceMember =
             ctx.space_service.invite_user(&space.space_id, &body.user_id, &auth_user.user_id).await?;
 
@@ -116,6 +119,9 @@ pub(super) async fn join_space(
     auth_user: AuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
     with_resolved_space(ctx, space_id.to_string(), |ctx, space| async move {
+        // 先完成 Matrix 房间加入（受房间 join_rule / 邀请状态约束），再登记 vendor 成员，
+        // 保证空间成员列表、权限校验与实际房间成员一致。
+        ctx.room_service.membership().join_room_with_reason(&space.room_id, &auth_user.user_id, None, None).await?;
         let member: synapse_services::room::space::SpaceMember =
             ctx.space_service.join_space(&space.space_id, &auth_user.user_id).await?;
 
@@ -131,6 +137,7 @@ pub(super) async fn leave_space(
     auth_user: AuthenticatedUser,
 ) -> Result<impl IntoResponse, ApiError> {
     with_resolved_space(ctx, space_id.to_string(), |ctx, space| async move {
+        ctx.room_service.membership().leave_room(&space.room_id, &auth_user.user_id).await?;
         ctx.space_service.leave_space(&space.space_id, &auth_user.user_id).await?;
 
         Ok(StatusCode::NO_CONTENT)

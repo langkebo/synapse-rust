@@ -146,6 +146,19 @@ pub(crate) async fn set_presence(
 
     let started = std::time::Instant::now();
     ctx.presence_service.set_presence(&user_id, presence_state.as_str(), status_msg).await?;
+    // 在线状态变化不写入房间事件流；若不显式唤醒订阅者的 Sliding Sync 长轮询，
+    // 客户端只能等到 long-poll 超时后下一次响应才看到新状态（实测约 12~19s）。
+    // 失败仅影响时延，不影响已落库的状态，故降级为告警不返回错误。
+    match ctx.presence_service.get_subscribers(&user_id).await {
+        Ok(subscribers) => {
+            for subscriber in subscribers {
+                ctx.sync_service.notify_user(&subscriber);
+            }
+        }
+        Err(e) => {
+            tracing::warn!(user_id = %user_id, error = %e, "Failed to wake presence subscribers");
+        }
+    }
     // P2-5: `record_presence_update` 此前零调用；服务层是冻结文件，故在最热的 HTTP 入口计时。
     if let Some(metrics) = synapse_common::server_metrics::global_server_metrics() {
         metrics.record_presence_update(started.elapsed().as_secs_f64());

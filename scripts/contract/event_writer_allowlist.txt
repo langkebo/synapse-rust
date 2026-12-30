@@ -48,6 +48,3 @@ set_user_rate_limit	PUT	/_synapse/admin/v1/users/{user_id}/rate_limit	# 经 reco
 shadow_ban_user	POST	/_synapse/admin/v1/users/{user_id}/shadow_ban	# 经 record_audit_event 写 audit_events；影子封禁不改成员关系
 unshadow_ban_user	DELETE	/_synapse/admin/v1/users/{user_id}/shadow_ban	# 同上（解除影子封禁）
 update_account	POST	/_synapse/admin/v1/account/{user_id}	# 经 record_audit_event 写 audit_events；改账户属性不动房间事件
-
-# ── space 表写入：`space_service.invite_user` → `space_events`，不进房间 DAG ──
-invite_user	POST	/_matrix/vendor/v1/spaces/{space_id}/invite	# 写 space_events（本项目自建 space 表）；同名方法易与房间邀请混淆，故逐条登记
