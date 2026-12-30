@@ -3,7 +3,7 @@
 > **版本**: v2.0.0
 > **更新日期**: 2026-08-12
 > **部署方式**: 本地构建镜像 `synapse-rust:local`，一键脚本部署
-> **域名**: `matrix.test`（HTTPS + 联邦端口 8448）
+> **域名**: `matrix.top`（HTTPS + 联邦端口 8448）
 
 ---
 
@@ -38,7 +38,7 @@
 | migrator | postgres:16-alpine | 一次性数据库迁移/校验服务 |
 | coturn | coturn/coturn:latest | 本地 TURN/STUN 服务（独立于本目录，见 [VoIP/TURN](#voip--turn-集成)） |
 
-**HTTPS 访问**：`https://matrix.test`（需要 `/etc/hosts` 包含 `127.0.0.1 matrix.test`，证书由 mkcert 自动生成并受本机信任）。
+**HTTPS 访问**：`https://matrix.top`（需要 `/etc/hosts` 包含 `127.0.0.1 matrix.top`，证书由 mkcert 自动生成并受本机信任）。
 
 ---
 
@@ -49,7 +49,7 @@
 | Docker | 24+ | 含 Docker Compose v2 插件 |
 | curl / tar / awk / grep / openssl | 任意 | 部署脚本运行依赖 |
 | mkcert | 推荐 | 可选；用于生成受系统信任的 HTTPS 证书，缺失时回退 openssl 自签名 |
-| /etc/hosts | - | 需包含 `127.0.0.1 matrix.test` |
+| /etc/hosts | - | 需包含 `127.0.0.1 matrix.top` |
 
 **自动安装依赖**：`./deploy.sh --install-deps` 会在 macOS (brew) / Debian (apt) / RHEL (yum) 上自动安装缺失的依赖。
 
@@ -129,7 +129,7 @@ docker/deploy/
 ├── nginx/
 │   ├── nginx.conf                # Nginx 主配置（限流 zone / upstream）
 │   └── conf.d/
-│       ├── default.conf          # matrix.test HTTPS 站点
+│       ├── default.conf          # matrix.top HTTPS 站点
 │       └── federation.conf       # 联邦 8448 端口
 ├── prometheus/
 │   ├── prometheus.yml            # 抓取配置
@@ -194,9 +194,9 @@ docker/deploy/
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| SERVER_NAME | matrix.test | 服务器域名 |
+| SERVER_NAME | matrix.top | 服务器域名 |
 | SYNAPSE_NETWORK_SUBNET | 192.168.97.0/24 | Docker 网络子网，同时注入 `homeserver.yaml` / `rate_limit.yaml` 的 `trusted_proxies`（唯一来源） |
-| PUBLIC_BASEURL | https://matrix.test | 对外公开 URL |
+| PUBLIC_BASEURL | https://matrix.top | 对外公开 URL |
 | SYNAPSE_IMAGE | 自动推导 | **不要手工设置**。deploy.sh 按 `synapse-rust:<Cargo.toml version>-<git short HEAD>[-dirty]` 现算；`.env` 里的同名项会被忽略并告警。远程镜像走 `--image <ref>` |
 | POSTGRES_PASSWORD | (必填) | 数据库密码。**弱口令会被拒绝部署**（见下"数据库口令的三条约定"） |
 | REDIS_PASSWORD | (必填) | Redis 密码 |
@@ -414,7 +414,7 @@ compose 的 `synapse_worker` 服务消费（`event_persister` 已改为根二进
 
 ```bash
 cd docker/deploy
-mkcert -cert-file ssl/cert.pem -key-file ssl/key.pem matrix.test localhost 127.0.0.1
+mkcert -cert-file ssl/cert.pem -key-file ssl/key.pem matrix.top localhost 127.0.0.1
 ```
 
 ---
@@ -447,7 +447,7 @@ docker compose down         # 停止
 |------|--------|
 | coturn turnserver.conf | `static-auth-secret=<强随机值>` |
 | .env | `TURN_SHARED_SECRET=<与 coturn 相同的强随机值>` |
-| homeserver.yaml `voip:` | `turn_shared_secret: ${TURN_SHARED_SECRET}` + `turn_uris` 指向 `matrix.test:3478/5349` |
+| homeserver.yaml `voip:` | `turn_shared_secret: ${TURN_SHARED_SECRET}` + `turn_uris` 指向 `matrix.top:3478/5349` |
 
 > 若 coturn 密钥被修改，必须同步修改 `.env` 中 `TURN_SHARED_SECRET` 并重启 synapse。
 
@@ -466,9 +466,9 @@ docker compose down -v       # 停止并删除数据卷（危险，数据丢失�
 ```
 
 健康端点：
-- `https://matrix.test/health`
+- `https://matrix.top/health`
 - `http://localhost:8008/health`
-- `https://matrix.test/_matrix/client/versions`
+- `https://matrix.top/_matrix/client/versions`
 
 ---
 
@@ -568,7 +568,7 @@ cd docker/deploy
 
 | 现象 | 可能原因 | 处理 |
 |------|---------|------|
-| `https://matrix.test` 无法访问 | /etc/hosts 缺映射 | `sudo sh -c 'echo "127.0.0.1 matrix.test" >> /etc/hosts'` |
+| `https://matrix.top` 无法访问 | /etc/hosts 缺映射 | `sudo sh -c 'echo "127.0.0.1 matrix.top" >> /etc/hosts'` |
 | 浏览器证书警告 | 自签名证书未被信任 | 使用 mkcert 重新生成并 `mkcert -install` |
 | `port 3478 already allocated` | 多个 coturn 实例 | `docker ps` 检查重复容器并清理 |
 | TURN 无法分配中继 | coturn 密钥不一致 | 校验 `.env` 的 TURN_SHARED_SECRET |

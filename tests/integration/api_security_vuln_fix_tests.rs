@@ -70,7 +70,7 @@ async fn vuln_01_media_r1_download_without_auth_returns_401() {
     // 不存在的 media_id — 修复前返回 200 + {}，修复后应返回 401（无 token）
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/media/r1/download/matrix.test/nonexistent_media_id_12345")
+        .uri("/_matrix/media/r1/download/matrix.top/nonexistent_media_id_12345")
         .body(Body::empty())
         .unwrap();
 
@@ -101,7 +101,7 @@ async fn vuln_01_media_r1_download_with_auth_still_works() {
     // 带 token 请求不存在的 media — 修复后应返回 404（资源不存在），而非 401
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/media/r1/download/matrix.test/nonexistent_media_id_12345")
+        .uri("/_matrix/media/r1/download/matrix.top/nonexistent_media_id_12345")
         .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
@@ -126,7 +126,7 @@ async fn vuln_02_media_r1_download_with_filename_without_auth_returns_401() {
 
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/media/r1/download/matrix.test/nonexistent_media_id_12345/test.png")
+        .uri("/_matrix/media/r1/download/matrix.top/nonexistent_media_id_12345/test.png")
         .body(Body::empty())
         .unwrap();
 
@@ -159,7 +159,7 @@ async fn sec_06_msc3916_client_media_download_without_auth_returns_401() {
 
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/client/v1/media/download/matrix.test/nonexistent_media_id_12345")
+        .uri("/_matrix/client/v1/media/download/matrix.top/nonexistent_media_id_12345")
         .body(Body::empty())
         .unwrap();
 
@@ -184,7 +184,7 @@ async fn sec_06_msc3916_client_media_download_with_filename_without_auth_returns
 
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/client/v1/media/download/matrix.test/nonexistent_media_id_12345/test.png")
+        .uri("/_matrix/client/v1/media/download/matrix.top/nonexistent_media_id_12345/test.png")
         .body(Body::empty())
         .unwrap();
 
@@ -206,7 +206,7 @@ async fn sec_06_msc3916_client_media_thumbnail_without_auth_returns_401() {
 
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/client/v1/media/thumbnail/matrix.test/nonexistent_media_id_12345?width=32&height=32")
+        .uri("/_matrix/client/v1/media/thumbnail/matrix.top/nonexistent_media_id_12345?width=32&height=32")
         .body(Body::empty())
         .unwrap();
 
@@ -236,7 +236,7 @@ async fn sec_06_msc3916_client_media_download_with_auth_not_blocked() {
 
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/client/v1/media/download/matrix.test/nonexistent_media_id_12345")
+        .uri("/_matrix/client/v1/media/download/matrix.top/nonexistent_media_id_12345")
         .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
@@ -262,7 +262,7 @@ async fn sec_06_legacy_media_v3_download_stays_anonymous() {
     // 已在 docker/deploy/README.md 登记为「按设计保留」；不得在此处回退成 401。
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/media/v3/download/matrix.test/nonexistent_media_id_12345")
+        .uri("/_matrix/media/v3/download/matrix.top/nonexistent_media_id_12345")
         .body(Body::empty())
         .unwrap();
 

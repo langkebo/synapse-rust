@@ -28,7 +28,7 @@ Synapse-Rust 全量 API 路由健康测试执行器
      落 report_dir/history/history.jsonl，下次运行对比出「新增失败 / 已修复」
 
 用法示例：
-    # 使用 config.yaml 默认配置（https://matrix.test）
+    # 使用 config.yaml 默认配置（https://matrix.top）
     python3 run_api_tests.py
 
     # 指定环境与地址
@@ -391,13 +391,13 @@ GENERIC_VALUE = "apitest-placeholder"
 
 # 参数名 → 值（与 config.yaml path_params 合并，这里提供启发式兜底）
 DEFAULT_PARAM_VALUES: dict[str, str] = {
-    "user_id": "@testuser1:matrix.test",
+    "user_id": "@testuser1:matrix.top",
     "user": "testuser1",
     "user_name": "testuser1",
-    "room_id": "!apitest-nosuchroom:matrix.test",
-    "room": "!apitest-nosuchroom:matrix.test",
-    "room_alias": "#apitest-nosuchalias:matrix.test",
-    "event_id": "$apitest-nosuchevent:matrix.test",
+    "room_id": "!apitest-nosuchroom:matrix.top",
+    "room": "!apitest-nosuchroom:matrix.top",
+    "room_alias": "#apitest-nosuchalias:matrix.top",
+    "event_id": "$apitest-nosuchevent:matrix.top",
     "txn_id": "apitest-txn-00000000",
     "transaction_id": "apitest-txn-00000000",
     "device_id": "APITESTDEVICE0000",
@@ -406,9 +406,9 @@ DEFAULT_PARAM_VALUES: dict[str, str] = {
     "tag": "m.favourite",
     "scope": "global",
     "media_id": "doesnotexist",
-    "server_name": "matrix.test",
-    "sender": "@testuser1:matrix.test",
-    "thread_id": "$apitest-nosuchevent:matrix.test",
+    "server_name": "matrix.top",
+    "sender": "@testuser1:matrix.top",
+    "thread_id": "$apitest-nosuchevent:matrix.top",
     "token": "apitest-token-0000",
     "id": "apitest-0000",
     "name": "apitest-name",
@@ -2754,7 +2754,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--env", help="环境名 dev|test|prod（覆盖 config.yaml）")
-    p.add_argument("--base-url", help="目标基础 URL，如 https://matrix.test")
+    p.add_argument("--base-url", help="目标基础 URL，如 https://matrix.top")
     p.add_argument("--token", help="访问令牌（跳过自动登录）")
     p.add_argument(
         "--ledger", help="显式指定路由清单 JSON 路径（缺省则用 cargo 现导出）"

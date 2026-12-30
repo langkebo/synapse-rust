@@ -77,7 +77,7 @@ for k in ("algorithm","auth_data","count","etag","version"):
 PY
 pass "specific GET returns spec-shaped object"
 
-ROOM='!r1:matrix.test'
+ROOM='!r1:matrix.top'
 SESS='abcsession'
 
 echo "=== 6. PUT /room_keys/keys/{room}/{session}?version=$VER ==="
@@ -93,7 +93,7 @@ echo "  $put"
 pass "room batch PUT accepted"
 
 echo "=== 8. PUT /room_keys/keys?version=$VER (all rooms batch) ==="
-all_body='{"rooms":{"!r2:matrix.test":{"sessions":{"sess3":{"first_message_index":0,"forwarded_count":0,"is_verified":false,"session_data":{"ephemeral":"e3","ciphertext":"c3","mac":"m3"}}}}}}'
+all_body='{"rooms":{"!r2:matrix.top":{"sessions":{"sess3":{"first_message_index":0,"forwarded_count":0,"is_verified":false,"session_data":{"ephemeral":"e3","ciphertext":"c3","mac":"m3"}}}}}}'
 put=$("${CURL[@]}" "${AUTH[@]}" -X PUT "$BASE/_matrix/client/v3/room_keys/keys?version=$VER" -d "$all_body")
 echo "  $put"
 pass "all-rooms PUT accepted"
@@ -114,10 +114,10 @@ import json
 d=json.loads('''$got''')
 rooms=d.get("rooms",{})
 assert "$ROOM" in rooms, f"missing $ROOM"
-assert "!r2:matrix.test" in rooms, f"missing !r2"
+assert "!r2:matrix.top" in rooms, f"missing !r2"
 assert "abcsession" in rooms["$ROOM"]["sessions"]
 assert "sess2" in rooms["$ROOM"]["sessions"]
-assert "sess3" in rooms["!r2:matrix.test"]["sessions"]
+assert "sess3" in rooms["!r2:matrix.top"]["sessions"]
 PY
 pass "all-rooms read returns full {rooms:{...}} tree"
 

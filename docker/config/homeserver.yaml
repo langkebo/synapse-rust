@@ -469,7 +469,20 @@ cors:
   # 唯一真相源：本列表即生效的 CORS 允许源（`ALLOWED_ORIGINS` 环境变量仅作回退，
   # 与本列表同时存在时会被忽略并告警）。
   allowed_origins:
-    - "https://matrix.test"
+    - "https://matrix.top"
+    - "http://matrix.top"
+    - "http://matrix.top:444"
+    - "http://matrix.top:8448"
+    - "http://47.98.178.161"
+    - "http://47.98.178.161:444"
+    - "http://47.98.178.161:8448"
+    - "https://47.98.178.161"
+    - "https://47.98.178.161:444"
+    - "https://47.98.178.161:8448"
+    - "http://10.168.3.101"
+    - "http://10.168.3.101:443"
+    - "https://10.168.3.101"
+    - "https://10.168.3.101:443"
     - "https://element.test"
     - "http://localhost:8008"
     - "http://127.0.0.1:8008"
@@ -501,13 +514,13 @@ cors:
   max_age_seconds: 3600
 
 voip:
-  # TURN 主机由部署环境的 TURN_HOST 决定：`matrix.test` 只在本机 /etc/hosts 里解析到
+  # TURN 主机由部署环境的 TURN_HOST 决定：`matrix.top` 只在本机 /etc/hosts 里解析到
   # 127.0.0.1，手机等局域网设备既解析不到、也连不上 127.0.0.1。局域网联调时在
   # docker/deploy/.env 里把 TURN_HOST 设为宿主机 LAN IP（如 10.168.1.231）。
   turn_uris:
-    - "turn:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}?transport=udp"
-    - "turn:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}?transport=tcp"
-    - "turns:${TURN_HOST:-matrix.test}:${TURNS_PORT:-5349}?transport=tcp"
+    - "turn:${TURN_HOST:-matrix.top}:${TURN_PORT:-3478}?transport=udp"
+    - "turn:${TURN_HOST:-matrix.top}:${TURN_PORT:-3478}?transport=tcp"
+    - "turns:${TURN_HOST:-matrix.top}:${TURNS_PORT:-5349}?transport=tcp"
   # 必须与本地 coturn 的 static-auth-secret 一致（见 /Users/ljf/Desktop/hu_ts/coturn/turnserver.conf）
   #
   # ⚠️ 2026-12-12 起由 `:?`（必填）改为 `:-`（可空）：`voip` 段与 `matrix_rtc` 是
@@ -521,7 +534,7 @@ voip:
   turn_user_lifetime: "1h"
   turn_allow_guests: false
   stun_uris:
-    - "stun:${TURN_HOST:-matrix.test}:${TURN_PORT:-3478}"
+    - "stun:${TURN_HOST:-matrix.top}:${TURN_PORT:-3478}"
 
 # ── MatrixRTC / LiveKit SFU（与上面的 voip 段互相独立）───────────────────────
 # 两个来源分别供给 `/_matrix/client/v1/rtc/transports` 的两类 transport：

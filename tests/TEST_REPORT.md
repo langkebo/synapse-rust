@@ -11,11 +11,11 @@
 
 | 用户名 | User ID | 用途 | 密码 |
 |--------|---------|------|------|
-| admin_test | @admin_test:matrix.test | 管理员测试 | AdminTest123! |
-| user_basic | @user_basic:matrix.test | 基础用户 | BasicUser123! |
-| user_voice | @user_voice:matrix.test | 语音消息 | VoiceUser123! |
-| user_media | @user_media:matrix.test | 媒体上传 | MediaUser123! |
-| bot_account | @bot_account:matrix.test | Bot 账户 | BotUser123! |
+| admin_test | @admin_test:matrix.top | 管理员测试 | AdminTest123! |
+| user_basic | @user_basic:matrix.top | 基础用户 | BasicUser123! |
+| user_voice | @user_voice:matrix.top | 语音消息 | VoiceUser123! |
+| user_media | @user_media:matrix.top | 媒体上传 | MediaUser123! |
+| bot_account | @bot_account:matrix.top | Bot 账户 | BotUser123! |
 
 > 所有账户 token 保存在 `tests/accounts.txt`
 
@@ -55,14 +55,14 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8008/_matrix/client/
 **创建房间响应示例**:
 ```json
 {
-  "room_id": "!xxxxx:matrix.test"
+  "room_id": "!xxxxx:matrix.top"
 }
 ```
 
 **发送消息响应示例**:
 ```json
 {
-  "event_id": "$yyyyy:matrix.test"
+  "event_id": "$yyyyy:matrix.top"
 }
 ```
 
@@ -76,7 +76,7 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8008/_matrix/client/
 **上传响应示例**:
 ```json
 {
-  "content_uri": "mxc://matrix.test/xxxxx"
+  "content_uri": "mxc://matrix.top/xxxxx"
 }
 ```
 

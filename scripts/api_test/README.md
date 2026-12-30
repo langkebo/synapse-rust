@@ -38,7 +38,7 @@
 # 1.（首次建议）导出最新路由清单 —— 需要 cargo，编译约数分钟
 ./export_ledger.sh
 
-# 2. 运行全量测试（默认目标 https://matrix.test，自动登录获取 token）
+# 2. 运行全量测试（默认目标 https://matrix.top，自动登录获取 token）
 python3 run_api_tests.py
 
 # 3. 查看报告
@@ -245,7 +245,7 @@ PASS，「公开」必须是人写的声明 + 期望。
   解决: `generate_openapi.py` 用自定义 `NoAliasDumper` 关闭 anchor detection。
 - **HTTP method case-sensitivity**: curl `-X get` (小写) 让 curl 发送字面量 "get" 而非 HTTP GET → 405。
   解决: 在 `curl_request()` 里强制 `.upper()`。
-- **cross-origin token**: 从 matrix.test 拿的 token 在 localhost:8008 上无效 → 正确做法是先探服务器是否可达。
+- **cross-origin token**: 从 matrix.top 拿的 token 在 localhost:8008 上无效 → 正确做法是先探服务器是否可达。
 
 **验证**:
 ```bash

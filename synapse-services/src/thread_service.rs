@@ -361,6 +361,21 @@ impl ThreadService {
             .map_err(|e| ApiError::internal_with_cause("Failed to get thread root", e))
     }
 
+    /// O-05：把客户端传入的线程标识归一成 `thread_roots.thread_id`。
+    ///
+    /// MSC3440 客户端会把**根事件 id** 当作 `thread_id` 传入；`get_thread` 早已按
+    /// 「先查 thread_id，再回退按根事件 id 查」兼容，但 replies/stats 直接查子表，
+    /// 传根事件 id 时会得到空列表或 `null`。统一在此归一，避免各端点口径漂移。
+    async fn resolve_canonical_thread_id(&self, room_id: &str, thread_id: &str) -> Result<Option<String>, ApiError> {
+        if let Some(root) = self.get_thread_root(room_id, thread_id).await? {
+            return Ok(Some(root.thread_id.unwrap_or_else(|| thread_id.to_string())));
+        }
+        if let Some(root) = self.get_thread_root_by_event(room_id, thread_id).await? {
+            return Ok(Some(root.thread_id.unwrap_or_else(|| thread_id.to_string())));
+        }
+        Ok(None)
+    }
+
     /// See [`get_thread_replies`].
     pub async fn get_thread_replies(
         &self,
@@ -369,8 +384,10 @@ impl ThreadService {
         limit: Option<i32>,
         from: Option<String>,
     ) -> Result<Vec<ThreadReply>, ApiError> {
+        let canonical =
+            self.resolve_canonical_thread_id(room_id, thread_id).await?.unwrap_or_else(|| thread_id.to_string());
         self.storage
-            .get_thread_replies(room_id, thread_id, limit, from)
+            .get_thread_replies(room_id, &canonical, limit, from)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get replies", e))
     }
@@ -386,8 +403,10 @@ impl ThreadService {
         limit: Option<i32>,
         from: Option<&str>,
     ) -> Result<Option<Vec<ThreadReply>>, ApiError> {
+        let canonical =
+            self.resolve_canonical_thread_id(room_id, thread_id).await?.unwrap_or_else(|| thread_id.to_string());
         self.storage
-            .get_thread_replies_page(room_id, thread_id, direction, limit, from)
+            .get_thread_replies_page(room_id, &canonical, direction, limit, from)
             .await
             .map_err(|e| ApiError::internal_with_cause("Failed to get replies", e))
     }
@@ -939,7 +958,10 @@ impl ThreadService {
         room_id: &str,
         thread_id: &str,
     ) -> Result<Option<synapse_storage::thread::ThreadStatistics>, ApiError> {
-        self.storage.get_thread_statistics(room_id, thread_id).await.map_err(|e| {
+        let Some(canonical) = self.resolve_canonical_thread_id(room_id, thread_id).await? else {
+            return Ok(None);
+        };
+        self.storage.get_thread_statistics(room_id, &canonical).await.map_err(|e| {
             warn!(error = %e, "Failed to get thread statistics");
             ApiError::internal_with_cause("Failed to get statistics", e)
         })

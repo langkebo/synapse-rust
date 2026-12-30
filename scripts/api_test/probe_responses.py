@@ -69,10 +69,10 @@ baseline:
 
 # path params 默认值 (从 config.yaml 复用)
 DEFAULT_PATH_PARAMS = {
-    "user_id": "@testuser1:matrix.test",
-    "room_id": "!apitest-nosuchroom:matrix.test",
-    "room_alias": "#apitest-nosuchalias:matrix.test",
-    "event_id": "$apitest-nosuchevent:matrix.test",
+    "user_id": "@testuser1:matrix.top",
+    "room_id": "!apitest-nosuchroom:matrix.top",
+    "room_alias": "#apitest-nosuchalias:matrix.top",
+    "event_id": "$apitest-nosuchevent:matrix.top",
     "txn_id": "apitest-txn-00000000",
     "transaction_id": "apitest-txn-00000000",
     "device_id": "APITESTDEVICE0000",
@@ -81,10 +81,10 @@ DEFAULT_PATH_PARAMS = {
     "tag": "m.favourite",
     "scope": "global",
     "media_id": "doesnotexist",
-    "server_name": "matrix.test",
+    "server_name": "matrix.top",
     "user": "testuser1",
-    "sender": "@testuser1:matrix.test",
-    "thread_id": "$apitest-nosuchevent:matrix.test",
+    "sender": "@testuser1:matrix.top",
+    "thread_id": "$apitest-nosuchevent:matrix.top",
     "token": "apitest-token-0000",
     "id": "apitest-0000",
     "name": "apitest-name",
@@ -224,7 +224,7 @@ def infer_schema(value, max_depth: int = 8) -> dict:
 
 def detect_server() -> tuple[str, bool] | None:
     """按固定顺序探测可用服务器，返回 `(base_url, verify_tls)`。"""
-    for candidate in ("http://localhost:8008", "https://matrix.test"):
+    for candidate in ("http://localhost:8008", "https://matrix.top"):
         status, _, _ = curl_request(
             f"{candidate}/_matrix/client/v3/versions", timeout=5
         )
@@ -407,7 +407,7 @@ def check_mode() -> int:
     detected = detect_server()
     if detected is None:
         print(
-            "[probe] SKIP: 无活服务器（tried localhost:8008, matrix.test）—— 本步只在有服务端时比对"
+            "[probe] SKIP: 无活服务器（tried localhost:8008, matrix.top）—— 本步只在有服务端时比对"
         )
         return 0
     base_url, verify_tls = detected
@@ -482,7 +482,7 @@ def main() -> int:
     detected = detect_server()
     if detected is None:
         print(
-            "[probe] ERROR: no server reachable (tried localhost:8008, matrix.test)",
+            "[probe] ERROR: no server reachable (tried localhost:8008, matrix.top)",
             file=sys.stderr,
         )
         return 1

@@ -163,13 +163,14 @@ impl MembershipService {
             leave_event
         };
 
-        self.event_writer.on_event_committed(&leave_event).await;
-
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
         // P0-2: fold the committed leave into the room's resolved-state record.
         self.project_member_state(room_id, &leave_event.event_id, user_id).await;
+
+        // O-14：投影完成后再唤醒 long-poll，确保 sliding sync 读到新 membership。
+        self.event_writer.on_event_committed(&leave_event).await;
 
         // Best-effort: sign and broadcast the leave event to federation peers.
         if let Err(e) = self.sign_and_broadcast_event(&leave_event).await {
@@ -422,12 +423,13 @@ impl MembershipService {
         // Best-effort post-commit work — same as leave_room. Failures
         // here are logged but not surfaced to the client; the
         // authoritative state is in the DB.
-        self.event_writer.on_event_committed(&leave_event).await;
-
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
         // P0-2: fold the committed leave into the room's resolved-state record.
         self.project_member_state(room_id, &leave_event.event_id, user_id).await;
+
+        // O-14：投影完成后再唤醒 long-poll，确保 sliding sync 读到新 membership。
+        self.event_writer.on_event_committed(&leave_event).await;
 
         if let Err(e) = self.sign_and_broadcast_event(&leave_event).await {
             ::tracing::warn!(

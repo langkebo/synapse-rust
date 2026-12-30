@@ -386,7 +386,7 @@ async fn admin_protect_is_idempotent_and_keeps_media_available() {
 async fn admin_quarantine_unknown_media_is_404_without_orphan_audit_rows() {
     let app = super::setup_fresh_test_app().await;
     let (admin, _admin_name) = super::get_admin_token(&app).await;
-    let server = "matrix.test";
+    let server = "matrix.top";
     let media_id = "p12-does-not-exist";
 
     for (path, what) in [

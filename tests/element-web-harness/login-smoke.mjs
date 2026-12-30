@@ -14,7 +14,7 @@ const browser = await chromium.launch({
     headless,
     args: [
         "--disable-dev-shm-usage",
-        "--host-resolver-rules=MAP matrix.test 127.0.0.1, MAP element.test 127.0.0.1",
+        "--host-resolver-rules=MAP matrix.top 127.0.0.1, MAP element.test 127.0.0.1",
         "--ignore-certificate-errors",
     ],
 });

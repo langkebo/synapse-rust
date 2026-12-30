@@ -158,8 +158,20 @@ where
         let headers = parts.headers.clone();
         let method = parts.method.clone();
         let path = parts.uri.path().to_string();
+        // O-17：`admin_auth_middleware` 已经完成鉴权（含敏感接口的 TOTP 校验）时，
+        // 直接复用这次结果。再调一次 `authorize_admin_from_services` 会让 per-user
+        // TOTP 的防重放检查把同一个合法验证码当成“已使用”而返回 403。
+        let authorized = parts.extensions.get::<crate::utils::admin_auth::AuthorizedAdmin>().cloned();
 
         async move {
+            if let Some(admin) = authorized {
+                return Ok(Self {
+                    user_id: admin.user_id,
+                    device_id: admin.device_id,
+                    access_token: admin.access_token,
+                    role: admin.role,
+                });
+            }
             let admin = authorize_admin_from_services(
                 state.token_auth().as_ref(),
                 state.user_service().as_ref(),

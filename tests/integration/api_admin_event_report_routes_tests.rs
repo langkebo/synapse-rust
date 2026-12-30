@@ -92,7 +92,7 @@ async fn create_report(app: &Router, token: &str, event_id: &str, room_id: &str,
     let mut payload = json!({
         "event_id": event_id,
         "room_id": room_id,
-        "reported_user_id": "@reported:matrix.test",
+        "reported_user_id": "@reported:matrix.top",
         "reason": "spam",
         "description": "self-test report",
     });
@@ -118,8 +118,8 @@ async fn create_report_returns_201_and_is_listed_with_expected_fields() {
     let (token, _username) = get_admin_token(&app).await;
     let actor = admin_user_id(&app, &token).await;
 
-    let event_id = "$p11-create:matrix.test";
-    let room_id = "!p11-create:matrix.test";
+    let event_id = "$p11-create:matrix.top";
+    let room_id = "!p11-create:matrix.top";
     let created = create_report(&app, &token, event_id, room_id, Some(5)).await;
 
     assert!(report_id(&created) > 0, "id 必须是正整数: {created}");
@@ -160,8 +160,8 @@ async fn list_pagination_uses_score_ts_id_cursor_and_clamps_limit() {
         create_report(
             &app,
             &token,
-            &format!("$p11-page-{index}:matrix.test"),
-            &format!("!p11-page-{index}:matrix.test"),
+            &format!("$p11-page-{index}:matrix.top"),
+            &format!("!p11-page-{index}:matrix.top"),
             Some(0),
         )
         .await;
@@ -220,7 +220,7 @@ async fn anonymous_access_is_401_missing_token() {
         "POST",
         BASE,
         None,
-        Some(json!({ "event_id": "$anon:matrix.test", "room_id": "!anon:matrix.test" })),
+        Some(json!({ "event_id": "$anon:matrix.top", "room_id": "!anon:matrix.top" })),
     )
     .await;
     assert_error(status, &body, StatusCode::UNAUTHORIZED, "M_MISSING_TOKEN", "匿名写举报");
@@ -234,7 +234,7 @@ async fn anonymous_access_is_401_missing_token() {
 async fn non_admin_token_is_forbidden_on_read_and_write() {
     let app = new_app().await;
     let (admin_token, _username) = get_admin_token(&app).await;
-    let created = create_report(&app, &admin_token, "$p11-authz:matrix.test", "!p11-authz:matrix.test", None).await;
+    let created = create_report(&app, &admin_token, "$p11-authz:matrix.top", "!p11-authz:matrix.top", None).await;
     let id = report_id(&created);
 
     let user_token = create_test_user(&app).await;
@@ -266,7 +266,7 @@ async fn non_admin_token_is_forbidden_on_read_and_write() {
 async fn auditor_can_read_but_not_write() {
     let app = new_app().await;
     let (admin_token, _username) = get_admin_token(&app).await;
-    let created = create_report(&app, &admin_token, "$p11-auditor:matrix.test", "!p11-auditor:matrix.test", None).await;
+    let created = create_report(&app, &admin_token, "$p11-auditor:matrix.top", "!p11-auditor:matrix.top", None).await;
     let id = report_id(&created);
 
     let (auditor_token, _username) = get_admin_token_with_role(&app, "auditor").await;
@@ -298,7 +298,7 @@ async fn auditor_can_read_but_not_write() {
         "POST",
         BASE,
         Some(&auditor_token),
-        Some(json!({ "event_id": "$a:matrix.test", "room_id": "!a:matrix.test" })),
+        Some(json!({ "event_id": "$a:matrix.top", "room_id": "!a:matrix.top" })),
     )
     .await;
     assert_forbidden(status, &body, "auditor 创建举报");
@@ -354,7 +354,7 @@ async fn resolve_report_records_actor_reason_and_timestamp() {
     let (token, _username) = get_admin_token(&app).await;
     let actor = admin_user_id(&app, &token).await;
     let id =
-        report_id(&create_report(&app, &token, "$p11-resolve:matrix.test", "!p11-resolve:matrix.test", None).await);
+        report_id(&create_report(&app, &token, "$p11-resolve:matrix.top", "!p11-resolve:matrix.top", None).await);
 
     let (status, resolved) =
         send(&app, "POST", &format!("{BASE}/{id}/resolve"), Some(&token), Some(json!({ "reason": "handled" }))).await;
@@ -374,7 +374,7 @@ async fn dismiss_report_marks_dismissed() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
     let id =
-        report_id(&create_report(&app, &token, "$p11-dismiss:matrix.test", "!p11-dismiss:matrix.test", None).await);
+        report_id(&create_report(&app, &token, "$p11-dismiss:matrix.top", "!p11-dismiss:matrix.top", None).await);
 
     let (status, dismissed) =
         send(&app, "POST", &format!("{BASE}/{id}/dismiss"), Some(&token), Some(json!({ "reason": "noise" }))).await;
@@ -392,7 +392,7 @@ async fn escalate_report_raises_score_and_accepts_missing_reason() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
     let id = report_id(
-        &create_report(&app, &token, "$p11-escalate:matrix.test", "!p11-escalate:matrix.test", Some(7)).await,
+        &create_report(&app, &token, "$p11-escalate:matrix.top", "!p11-escalate:matrix.top", Some(7)).await,
     );
 
     // escalate 的 reason 可选：空体也必须成功（否则"升级"会被 400 挡掉）。
@@ -418,7 +418,7 @@ async fn escalate_report_raises_score_and_accepts_missing_reason() {
 async fn resolve_and_dismiss_require_reason_field() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
-    let id = report_id(&create_report(&app, &token, "$p11-reason:matrix.test", "!p11-reason:matrix.test", None).await);
+    let id = report_id(&create_report(&app, &token, "$p11-reason:matrix.top", "!p11-reason:matrix.top", None).await);
 
     for action in ["resolve", "dismiss"] {
         let (status, body) = send(&app, "POST", &format!("{BASE}/{id}/{action}"), Some(&token), Some(json!({}))).await;
@@ -440,7 +440,7 @@ async fn put_report_updates_status_and_score() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
     let id =
-        report_id(&create_report(&app, &token, "$p11-update:matrix.test", "!p11-update:matrix.test", Some(1)).await);
+        report_id(&create_report(&app, &token, "$p11-update:matrix.top", "!p11-update:matrix.top", Some(1)).await);
 
     let (status, updated) =
         send(&app, "PUT", &format!("{BASE}/{id}"), Some(&token), Some(json!({ "status": "resolved", "score": 42 })))
@@ -459,7 +459,7 @@ async fn put_report_updates_status_and_score() {
 async fn delete_report_is_204_and_removes_the_report() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
-    let id = report_id(&create_report(&app, &token, "$p11-delete:matrix.test", "!p11-delete:matrix.test", None).await);
+    let id = report_id(&create_report(&app, &token, "$p11-delete:matrix.top", "!p11-delete:matrix.top", None).await);
 
     let (status, body) = send(&app, "DELETE", &format!("{BASE}/{id}"), Some(&token), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "DELETE 应 204: {status} {body}");
@@ -483,10 +483,10 @@ async fn filters_only_match_their_reports_and_counts_agree() {
     let (token, _username) = get_admin_token(&app).await;
     let actor = admin_user_id(&app, &token).await;
 
-    let room_a = "!p11-filter-a:matrix.test";
-    let room_b = "!p11-filter-b:matrix.test";
-    let event_a = "$p11-filter-a:matrix.test";
-    let event_b = "$p11-filter-b:matrix.test";
+    let room_a = "!p11-filter-a:matrix.top";
+    let room_b = "!p11-filter-b:matrix.top";
+    let event_a = "$p11-filter-a:matrix.top";
+    let event_b = "$p11-filter-b:matrix.top";
     let a = report_id(&create_report(&app, &token, event_a, room_a, None).await);
     let b = report_id(&create_report(&app, &token, event_b, room_b, None).await);
 
@@ -585,7 +585,7 @@ async fn rate_limit_block_and_unblock_round_trip() {
 
     // 不存在的用户：必须 404 M_NOT_FOUND。`report_rate_limits.user_id` 的外键
     // 曾让这里直接冒 500 M_UNKNOWN（block）/ 204（unblock），口径不一致且不可诊断。
-    let unknown = format!("{BASE}/rate_limit/{}", enc("@p11-nobody:matrix.test"));
+    let unknown = format!("{BASE}/rate_limit/{}", enc("@p11-nobody:matrix.top"));
     let (status, body) = send(
         &app,
         "POST",
@@ -624,12 +624,12 @@ async fn create_report_rejects_unknown_and_missing_fields() {
         "POST",
         BASE,
         Some(&token),
-        Some(json!({ "event_id": "$p11-shape:matrix.test", "room_id": "!p11-shape:matrix.test", "unexpected": 1 })),
+        Some(json!({ "event_id": "$p11-shape:matrix.top", "room_id": "!p11-shape:matrix.top", "unexpected": 1 })),
     )
     .await;
     assert_error(status, &body, StatusCode::BAD_REQUEST, "M_BAD_JSON", "create 未知字段");
 
     let (status, body) =
-        send(&app, "POST", BASE, Some(&token), Some(json!({ "event_id": "$p11-shape:matrix.test" }))).await;
+        send(&app, "POST", BASE, Some(&token), Some(json!({ "event_id": "$p11-shape:matrix.top" }))).await;
     assert_error(status, &body, StatusCode::BAD_REQUEST, "M_BAD_JSON", "create 缺 room_id");
 }

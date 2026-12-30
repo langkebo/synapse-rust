@@ -35,7 +35,7 @@ fn test_resolve_env_variables_resolves_worker_replication_config() -> Result<(),
         InstanceLocationConfig { host: "${TEST_WORKER_HOST:?missing}".to_string(), port: 8008, tls: false },
     );
     config.worker.replication.enabled = true;
-    config.worker.replication.server_name = "${TEST_WORKER_HOST:-matrix.test}".to_string();
+    config.worker.replication.server_name = "${TEST_WORKER_HOST:-matrix.top}".to_string();
     config.worker.replication.http.enabled = true;
     config.worker.replication.http.host = "${TEST_WORKER_HOST:-0.0.0.0}".to_string();
     config.worker.replication.http.secret = Some("${TEST_REPLICATION_SECRET:?missing}".to_string());

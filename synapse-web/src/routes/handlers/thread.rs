@@ -734,11 +734,14 @@ async fn get_stats(
     State(ctx): State<RoomContext>,
     MatrixPath((room_id, thread_id)): MatrixPath<(RoomId, String)>,
     auth_user: AuthenticatedUser,
-) -> Result<Json<Option<synapse_services::thread_service::ThreadStatistics>>, ApiError> {
+) -> Result<Json<synapse_services::thread_service::ThreadStatistics>, ApiError> {
     ensure_thread_room_access(&ctx, &auth_user, room_id.as_str()).await?;
 
-    let stats: Option<synapse_services::thread_service::ThreadStatistics> =
-        ctx.thread_service.get_thread_statistics(room_id.as_str(), &thread_id).await?;
+    let stats = ctx
+        .thread_service
+        .get_thread_statistics(room_id.as_str(), &thread_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Thread not found"))?;
     Ok(Json(stats))
 }
 

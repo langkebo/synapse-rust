@@ -969,16 +969,104 @@ verify_lan_ip_consistency() {
 }
 
 # =============================================================================
-# SSL 证书检查与自动生成 (matrix.test)
-# 优先使用 mkcert（生成受本机信任的 CA 证书），回退到 openssl 自签名。
+# SSL 证书检查与自动生成 (matrix.top)
+# 优先使用 mkcert（生成受本机信任的 CA 证书），回退到 openssl 生成本地 CA 链：
+#   Root CA (ca.crt) -> Server CA (server-ca.crt) -> 叶证书 (server.crt)
+# nginx 下发 fullchain.pem（叶证书 + Server CA），根 CA ca.crt 分发给客户端导入。
+# 注意：不要再用 openssl req -x509 直接把自签根当服务器证书，否则
+# rustls/webpki 客户端会报 CaUsedAsEndEntity（自签证书 CA:TRUE 不能作为终端实体）。
 # =============================================================================
+sync_nginx_cert_aliases() {
+    local ssl_dir="$1" cert_file="$2" key_file="$3"
+    mkdir -p "$ssl_dir"
+    if [ ! -f "$ssl_dir/fullchain.pem" ] || [ "$cert_file" -nt "$ssl_dir/fullchain.pem" ]; then
+        cp -f "$cert_file" "$ssl_dir/fullchain.pem"
+    fi
+    chmod 644 "$ssl_dir/fullchain.pem"
+    if [ ! -f "$ssl_dir/server.key" ] || [ "$key_file" -nt "$ssl_dir/server.key" ]; then
+        cp -f "$key_file" "$ssl_dir/server.key"
+    fi
+    chmod 600 "$ssl_dir/server.key"
+}
+
+generate_openssl_ca_chain() {
+    local ssl_dir="$1" cert_file="$2" key_file="$3" server_name="$4" lan_ip="$5"
+    local tmpdir
+    tmpdir="$(mktemp -d 2>/dev/null || mktemp -d -t synapse-ssl)" || return 1
+
+    # 从 PUBLIC_BASEURL 提取公网主机/IP，写入 SAN（NPS 公网 IP HTTPS 访问需要）
+    local public_host=""
+    if [ -n "${PUBLIC_BASEURL:-}" ]; then
+        public_host="${PUBLIC_BASEURL#*://}"
+        public_host="${public_host%%/*}"
+        public_host="${public_host%%:*}"
+    fi
+
+    local san="DNS:${server_name},DNS:localhost,IP:127.0.0.1"
+    [ -n "$lan_ip" ] && san="${san},IP:${lan_ip}"
+    if [ -n "$public_host" ] && [ "$public_host" != "$server_name" ] && [ "$public_host" != "$lan_ip" ]; then
+        case "$public_host" in
+            *[!0-9.]*) san="${san},DNS:${public_host}" ;;
+            *) san="${san},IP:${public_host}" ;;
+        esac
+    fi
+
+    printf '%s\n' \
+        'basicConstraints=critical,CA:TRUE,pathlen:0' \
+        'keyUsage=critical,keyCertSign,cRLSign' \
+        'subjectKeyIdentifier=hash' \
+        'authorityKeyIdentifier=keyid:always' > "$tmpdir/server-ca.ext"
+    printf '%s\n' \
+        'basicConstraints=critical,CA:FALSE' \
+        'keyUsage=critical,digitalSignature,keyEncipherment' \
+        'extendedKeyUsage=serverAuth' \
+        "subjectAltName=${san}" \
+        'subjectKeyIdentifier=hash' \
+        'authorityKeyIdentifier=keyid:always' > "$tmpdir/server.ext"
+
+    if ! (
+        set -e
+        openssl genrsa -out "$ssl_dir/ca.key" 2048 >/dev/null 2>&1
+        openssl req -x509 -new -nodes -key "$ssl_dir/ca.key" -sha256 -days 3650 \
+            -subj "/CN=synapse-rust Local Root CA/O=synapse-rust" \
+            -addext "basicConstraints=critical,CA:TRUE,pathlen:1" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -addext "subjectKeyIdentifier=hash" \
+            -addext "authorityKeyIdentifier=keyid:always" \
+            -out "$ssl_dir/ca.crt" >/dev/null 2>&1
+        openssl genrsa -out "$ssl_dir/server-ca.key" 2048 >/dev/null 2>&1
+        openssl req -new -key "$ssl_dir/server-ca.key" -subj "/CN=synapse-rust Server CA/O=synapse-rust" \
+            -out "$tmpdir/server-ca.csr" >/dev/null 2>&1
+        openssl x509 -req -in "$tmpdir/server-ca.csr" -CA "$ssl_dir/ca.crt" -CAkey "$ssl_dir/ca.key" \
+            -CAcreateserial -out "$ssl_dir/server-ca.crt" -days 3650 -sha256 \
+            -extfile "$tmpdir/server-ca.ext" >/dev/null 2>&1
+        openssl genrsa -out "$ssl_dir/server.key" 2048 >/dev/null 2>&1
+        openssl req -new -key "$ssl_dir/server.key" -subj "/CN=${server_name}" \
+            -out "$tmpdir/server.csr" >/dev/null 2>&1
+        openssl x509 -req -in "$tmpdir/server.csr" -CA "$ssl_dir/server-ca.crt" -CAkey "$ssl_dir/server-ca.key" \
+            -CAcreateserial -out "$ssl_dir/server.crt" -days 825 -sha256 \
+            -extfile "$tmpdir/server.ext" >/dev/null 2>&1
+        cat "$ssl_dir/server.crt" "$ssl_dir/server-ca.crt" > "$ssl_dir/fullchain.pem"
+        cp -f "$ssl_dir/fullchain.pem" "$cert_file"
+        cp -f "$ssl_dir/server.key" "$key_file"
+    ); then
+        [ -n "$tmpdir" ] && [ "$tmpdir" != "/" ] && rm -rf -- "$tmpdir"
+        return 1
+    fi
+
+    [ -n "$tmpdir" ] && [ "$tmpdir" != "/" ] && rm -rf -- "$tmpdir"
+    chmod 644 "$ssl_dir/ca.crt" "$ssl_dir/server-ca.crt" "$ssl_dir/server.crt" "$ssl_dir/fullchain.pem" "$cert_file"
+    chmod 600 "$ssl_dir/ca.key" "$ssl_dir/server-ca.key" "$ssl_dir/server.key" "$key_file"
+    return 0
+}
+
 ensure_ssl_certs() {
     DEPLOYMENT_PHASE="ssl-certs"
     log_info "检查 SSL 证书..."
 
     local cert_file="ssl/${SSL_CERT:-cert.pem}"
     local key_file="ssl/${SSL_KEY:-key.pem}"
-    local server_name="${SERVER_NAME:-matrix.test}"
+    local server_name="${SERVER_NAME:-matrix.top}"
 
     # TURN 客户端拿到的是 IP（.env 的 TURN_HOST），所以证书必须带该 IP 的 SAN，
     # 否则 turns: 在客户端做主机名校验时必然失败。取默认路由网卡的地址：
@@ -1016,6 +1104,7 @@ ensure_ssl_certs() {
         if command -v mkcert >/dev/null 2>&1 && cert_is_self_signed; then
             log_warning "检测到自签名证书（浏览器不信任），将用 mkcert 重新签发..."
         else
+            sync_nginx_cert_aliases "ssl" "$cert_file" "$key_file"
             log_success "SSL 证书已存在且匹配域名 $server_name${lan_ip:+ / IP $lan_ip}"
             return
         fi
@@ -1037,14 +1126,11 @@ ensure_ssl_certs() {
         fi
         mkcert -cert-file "$cert_file" -key-file "$key_file" "${cert_hosts[@]}"
     else
-        log_warning "未找到 mkcert，使用 openssl 生成自签名证书（需手动信任）..."
-        local san="DNS:$server_name,DNS:localhost,IP:127.0.0.1"
-        [ -n "$lan_ip" ] && san="$san,IP:$lan_ip"
-        openssl req -x509 -newkey rsa:2048 -nodes \
-            -keyout "$key_file" -out "$cert_file" -days 3650 \
-            -subj "/CN=$server_name" \
-            -addext "subjectAltName=$san" \
-            >/dev/null 2>&1
+        log_warning "未找到 mkcert，使用 openssl 生成本地 CA + 服务器证书链..."
+        if ! generate_openssl_ca_chain "ssl" "$cert_file" "$key_file" "$server_name" "$lan_ip"; then
+            log_error "SSL 证书链生成失败: $cert_file / $key_file"
+            exit 1
+        fi
     fi
 
     [ -f "$cert_file" ] && [ -f "$key_file" ] || {
@@ -1052,8 +1138,9 @@ ensure_ssl_certs() {
         exit 1
     }
     chmod 600 "$key_file"
+    sync_nginx_cert_aliases "ssl" "$cert_file" "$key_file"
     SSL_CERTS_REGENERATED=true
-    log_success "SSL 证书已生成: $cert_file / $key_file"
+    log_success "SSL 证书已生成: $cert_file / $key_file（nginx 使用 fullchain.pem / server.key）"
 }
 
 # =============================================================================
@@ -1140,7 +1227,7 @@ ensure_app_data_keys() {
         # 顺手收紧权限：历史遗留的密钥是 0644（宿主机任何本地用户可读）。与
         # ensure_ssl_certs 对 TLS 私钥的处理保持一致，统一 0600。
         local current_mode
-        current_mode="$(stat -f '%Lp' "$key_file" 2>/dev/null || stat -c '%a' "$key_file" 2>/dev/null || echo '')"
+        current_mode="$(stat -c '%a' "$key_file" 2>/dev/null || stat -f '%Lp' "$key_file" 2>/dev/null || echo '')"
         if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
             chmod 600 "$key_file"
             log_warning "已将 megolm.key 权限由 ${current_mode} 收紧为 600"
@@ -1175,7 +1262,7 @@ ensure_auth_token_signing_key() {
             return 1
         fi
         local current_mode
-        current_mode="$(stat -f '%Lp' "$key_file" 2>/dev/null || stat -c '%a' "$key_file" 2>/dev/null || echo '')"
+        current_mode="$(stat -c '%a' "$key_file" 2>/dev/null || stat -f '%Lp' "$key_file" 2>/dev/null || echo '')"
         if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
             chmod 600 "$key_file"
             log_warning "已将 auth_token_signing_2026_12.pem 权限由 ${current_mode} 收紧为 600"
@@ -1213,7 +1300,7 @@ ensure_auth_symmetric_secret() {
             return 1
         fi
         local current_mode
-        current_mode="$(stat -f '%Lp' "$secret_file" 2>/dev/null || stat -c '%a' "$secret_file" 2>/dev/null || echo '')"
+        current_mode="$(stat -c '%a' "$secret_file" 2>/dev/null || stat -f '%Lp' "$secret_file" 2>/dev/null || echo '')"
         if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
             chmod 600 "$secret_file"
             log_warning "已将 ${file_name} 权限由 ${current_mode} 收紧为 600"
@@ -1239,7 +1326,7 @@ ensure_attestation_verifier_token() {
     local token_file="${data_dir}/attestation_verifier_token"
     if [ -s "$token_file" ]; then
         local current_mode
-        current_mode="$(stat -f '%Lp' "$token_file" 2>/dev/null || stat -c '%a' "$token_file" 2>/dev/null || echo '')"
+        current_mode="$(stat -c '%a' "$token_file" 2>/dev/null || stat -f '%Lp' "$token_file" 2>/dev/null || echo '')"
         if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
             chmod 600 "$token_file"
             log_warning "已将 attestation_verifier_token 权限由 ${current_mode} 收紧为 600"
@@ -1282,17 +1369,17 @@ ensure_prometheus_tokens() {
 }
 
 # =============================================================================
-# /etc/hosts 域名映射检查 (matrix.test -> ${LAN_IP:-127.0.0.1})
+# /etc/hosts 域名映射检查 (matrix.top -> ${LAN_IP:-127.0.0.1})
 # =============================================================================
 ensure_hosts_entry() {
     DEPLOYMENT_PHASE="hosts-check"
     log_info "检查 /etc/hosts 域名映射..."
-    local server_name="${SERVER_NAME:-matrix.test}"
+    local server_name="${SERVER_NAME:-matrix.top}"
 
     # nginx 端口发布在 `${LAN_IP:-0.0.0.0}:...`（见 docker-compose.yml）：设了
     # LAN_IP 时回环地址上没有监听，/etc/hosts 必须指向 LAN_IP；只有未设 LAN_IP
     # （或显式为 0.0.0.0）时解析到 127.0.0.1 才可用。2026-11-23 起本机把
-    # matrix.test 改指向 LAN_IP 供局域网设备访问，旧检查只认 127.0.0.1 会误报。
+    # matrix.top 改指向 LAN_IP 供局域网设备访问，旧检查只认 127.0.0.1 会误报。
     local expected_ip="${LAN_IP:-127.0.0.1}"
     case "$expected_ip" in
         0.0.0.0 | "") expected_ip="127.0.0.1" ;;
@@ -1303,7 +1390,7 @@ ensure_hosts_entry() {
     #   grep -Eq "(^|[[:space:]])127\.0\.0\.1([[:space:]]+.*)?${server_name}\b"
     # 这种写法：BSD grep 走最左最长匹配，会把 `([[:space:]]+.*)?` 一路吃到行尾，
     # 之后再要求匹配域名就永远失败 —— 于是对**正确**的 hosts（形如
-    # `127.0.0.1 matrix.test element.test`，域名不在首位）误报「缺少域名映射」，
+    # `127.0.0.1 matrix.top element.test`，域名不在首位）误报「缺少域名映射」，
     # 还会诱导运维再追加一条重复记录（2026-09-21 在本机 /etc/hosts 上实测：
     # 旧正则不匹配、新写法匹配）。字段比较同时天然避开注释行与 IPv6 行。
     if awk -v host="$server_name" -v ip="$expected_ip" '
@@ -1354,7 +1441,7 @@ coturn_cert_is_stale() {
         sed 's/^.*=//' || true)"
     [ -n "$host_fp" ] || return 1
     served_fp="$(echo | openssl s_client -connect "127.0.0.1:${TURNS_PORT:-5349}" \
-        -servername "${SERVER_NAME:-matrix.test}" 2>/dev/null |
+        -servername "${SERVER_NAME:-matrix.top}" 2>/dev/null |
         openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/^.*=//' || true)"
     # 取不到服务端证书（端口未起/被防火墙拦）时不做判断，交给后续连通性检查。
     [ -n "$served_fp" ] && [ "$host_fp" != "$served_fp" ]
@@ -1541,22 +1628,22 @@ start_monitoring() {
 }
 
 # =============================================================================
-# HTTPS 端点验证 (https://matrix.test)
+# HTTPS 端点验证 (https://matrix.top)
 # =============================================================================
 verify_https_endpoints() {
     DEPLOYMENT_PHASE="verify-https"
-    log_info "验证 HTTPS 端点 (${SERVER_NAME:-matrix.test})..."
+    log_info "验证 HTTPS 端点 (${SERVER_NAME:-matrix.top})..."
 
     local https_port="${HTTPS_PORT:-443}"
-    local server_name="${SERVER_NAME:-matrix.test}"
+    local server_name="${SERVER_NAME:-matrix.top}"
     local base="https://${server_name}"
     [ "$https_port" != "443" ] && base="$base:$https_port"
 
     # 与 verify_health_endpoints 同理：nginx 的宿主端口绑在 `${LAN_IP:-0.0.0.0}`
     # （见 docker-compose.yml），设了 LAN_IP 时回环地址上没有监听，而 /etc/hosts
-    # 通常把 matrix.test 指到 127.0.0.1 —— 直连会得到
+    # 通常把 matrix.top 指到 127.0.0.1 —— 直连会得到
     # `curl: (35) LibreSSL SSL_connect: SSL_ERROR_SYSCALL`（连接被重置）。
-    # 用 `--resolve` 把 TCP 目标换成 LAN_IP，SNI/Host 仍是 matrix.test，
+    # 用 `--resolve` 把 TCP 目标换成 LAN_IP，SNI/Host 仍是 matrix.top，
     # 这样校验的才是"局域网设备真正访问的那条路径"。
     local resolve_opts=()
     case "${LAN_IP:-0.0.0.0}" in
@@ -1594,7 +1681,7 @@ verify_https_endpoints() {
 #
 # `../.env`（docker/docker-compose.yml 用的那份）同样含密钥，一并收紧。
 env_file_mode() {
-    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null
+    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null
 }
 
 harden_env_permissions() {
@@ -2761,7 +2848,7 @@ rollback_deployment() {
 
 show_access_info() {
     local https_port="${HTTPS_PORT:-443}"
-    local https_base="https://${SERVER_NAME:-matrix.test}"
+    local https_base="https://${SERVER_NAME:-matrix.top}"
     [ "$https_port" != "443" ] && https_base="$https_base:$https_port"
 
     echo ""

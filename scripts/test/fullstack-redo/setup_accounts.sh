@@ -45,7 +45,7 @@ ADMIN_SHARED_SECRET="${ADMIN_SHARED_SECRET:-dev_admin_secret_dev_admin_secret_de
 TOKEN_E2EADMIN=$(login_user "$ADMIN_USERNAME" "$ADMIN_PASSWORD")
 if [ -n "$TOKEN_E2EADMIN" ]; then
     echo "✅ e2eadmin already exists — using existing token"
-    USER_E2EADMIN="@$ADMIN_USERNAME:matrix.test"
+    USER_E2EADMIN="@$ADMIN_USERNAME:matrix.top"
 else
     echo "→ e2eadmin not found, registering via admin_registration API..."
     # 2a. Get nonce from inside the container (localhost-only endpoint)
@@ -143,14 +143,14 @@ TOKEN_E2ETEST1="$TOKEN_E2ETEST1"
 TOKEN_E2ETEST2="$TOKEN_E2ETEST2"
 TOKEN_E2EADMIN="$TOKEN_E2EADMIN"
 TOKEN_E2EGUEST="$TOKEN_E2EGUEST"
-USER_E2ETEST1="@e2etest1:matrix.test"
-USER_E2ETEST2="@e2etest2:matrix.test"
+USER_E2ETEST1="@e2etest1:matrix.top"
+USER_E2ETEST2="@e2etest2:matrix.top"
 USER_E2EADMIN="$USER_E2EADMIN"
 USER_E2EGUEST="$USER_E2EGUEST"
 EOF
 echo ""
 echo "=== Credentials written to $CREDS_FILE ==="
-echo "USER_E2ETEST1=@e2etest1:matrix.test"
-echo "USER_E2ETEST2=@e2etest2:matrix.test"
+echo "USER_E2ETEST1=@e2etest1:matrix.top"
+echo "USER_E2ETEST2=@e2etest2:matrix.top"
 echo "USER_E2EADMIN=$USER_E2EADMIN"
 echo "USER_E2EGUEST=$USER_E2EGUEST"

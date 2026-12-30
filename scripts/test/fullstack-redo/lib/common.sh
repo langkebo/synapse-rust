@@ -15,7 +15,7 @@ set -uo pipefail
 # ---------------------------------------------------------------------------
 # Deployment constants
 # ---------------------------------------------------------------------------
-BASE="${BASE:-https://matrix.test}"
+BASE="${BASE:-https://matrix.top}"
 CONTAINER_NAME="${CONTAINER_NAME:-synapse-rust}"
 INTERNAL_URL="${INTERNAL_URL:-http://localhost:8008}" # reachable inside container
 

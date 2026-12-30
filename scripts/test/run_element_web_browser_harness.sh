@@ -8,7 +8,7 @@ HARNESS_DIR="${HARNESS_DIR:-$BACKEND_ROOT/tests/element-web-harness}"
 BASE_COMPOSE_FILE="${BASE_COMPOSE_FILE:-$DOCKER_DIR/docker-compose.yml}"
 WEB_COMPOSE_FILE="${WEB_COMPOSE_FILE:-$DOCKER_DIR/docker-compose.web.yml}"
 DOCKER_ENV_FILE="${DOCKER_ENV_FILE:-$DOCKER_DIR/.env}"
-MATRIX_BASE_URL="${MATRIX_BASE_URL:-https://matrix.test}"
+MATRIX_BASE_URL="${MATRIX_BASE_URL:-https://matrix.top}"
 ELEMENT_BASE_URL="${ELEMENT_BASE_URL:-https://element.test}"
 WAIT_SECONDS="${WAIT_SECONDS:-240}"
 KEEP_STACK_RUNNING="${KEEP_STACK_RUNNING:-0}"
@@ -80,9 +80,9 @@ SYNAPSE_PORT=8008
 FEDERATION_PORT=8448
 DB_EXPOSE_PORT=5432
 REDIS_EXPOSE_PORT=6379
-SERVER_NAME=matrix.test
-PUBLIC_BASEURL=https://matrix.test
-ALLOWED_ORIGINS=https://matrix.test,https://element.test,http://localhost:8008,http://127.0.0.1:8008
+SERVER_NAME=matrix.top
+PUBLIC_BASEURL=https://matrix.top
+ALLOWED_ORIGINS=https://matrix.top,https://element.test,http://localhost:8008,http://127.0.0.1:8008
 DB_USER=synapse
 DB_PASSWORD=synapse
 DB_NAME=synapse
@@ -144,7 +144,7 @@ PY
 
     response="$(
         curl -fsS \
-            --resolve matrix.test:443:127.0.0.1 \
+            --resolve matrix.top:443:127.0.0.1 \
             -k \
             -H 'Content-Type: application/json' \
             -X POST \
@@ -221,7 +221,7 @@ log "Waiting for Matrix HTTPS endpoint"
 wait_for_url \
     "Matrix HTTPS endpoint" \
     "$MATRIX_BASE_URL/_matrix/client/versions" \
-    --resolve matrix.test:443:127.0.0.1 \
+    --resolve matrix.top:443:127.0.0.1 \
     -k
 
 log "Waiting for Element Web"

@@ -23,7 +23,7 @@ env: dev
 allow_write: true
 
 # 目标服务器基础 URL（测试目标）
-base_url: "https://matrix.test"
+base_url: "https://matrix.top"
 
 # 直接指定访问令牌；留空时若配置了 auth.username/password 则尝试自动登录获取
 auth_token: ""
@@ -92,10 +92,10 @@ ledger_path: "auto"
 # 资源名。user_id / room_id / room_alias / tag / scope / server_name 等**不**加
 # 后缀：它们是鉴权主体或枚举值，改了会改变权限语义。
 path_params:
-  user_id: "@testuser1:matrix.test"
-  room_id: "!apitest-nosuchroom:matrix.test"
-  room_alias: "#apitest-nosuchalias:matrix.test"
-  event_id: "$apitest-nosuchevent:matrix.test"
+  user_id: "@testuser1:matrix.top"
+  room_id: "!apitest-nosuchroom:matrix.top"
+  room_alias: "#apitest-nosuchalias:matrix.top"
+  event_id: "$apitest-nosuchevent:matrix.top"
   txn_id: "apitest-txn-00000000"
   transaction_id: "apitest-txn-00000000"
   device_id: "APITESTDEVICE0000"
@@ -104,10 +104,10 @@ path_params:
   tag: "m.favourite"
   scope: "global"
   media_id: "doesnotexist"
-  server_name: "matrix.test"
+  server_name: "matrix.top"
   user: "testuser1"
-  sender: "@testuser1:matrix.test"
-  thread_id: "$apitest-nosuchevent:matrix.test"
+  sender: "@testuser1:matrix.top"
+  thread_id: "$apitest-nosuchevent:matrix.top"
   token: "apitest-token-0000"
   id: "apitest-0000"
   name: "apitest-name"

@@ -3257,7 +3257,7 @@ DEACTIVATE_TEST_USER="deactivate_probe_${TEST_ROLE}"
 # SERVER_NAME env, then the config default. A hardcoded domain here would
 # produce a user ID that the server rejects (wrong server_name).
 DEACTIVATE_SERVER_NAME="${USER_ID##*:}"
-DEACTIVATE_SERVER_NAME="${DEACTIVATE_SERVER_NAME:-${SERVER_NAME:-matrix.test}}"
+DEACTIVATE_SERVER_NAME="${DEACTIVATE_SERVER_NAME:-${SERVER_NAME:-matrix.top}}"
 DEACTIVATE_USER_ID="@${DEACTIVATE_TEST_USER}:${DEACTIVATE_SERVER_NAME}"
 DEACTIVATE_USER_ID_ENC=$(url_encode "$DEACTIVATE_USER_ID")
 http_json POST "$SERVER_URL/_matrix/client/v3/register" "" "{\"auth\": {\"type\": \"m.login.dummy\"}, \"username\": \"$DEACTIVATE_TEST_USER\", \"password\": \"Test@123\"}"

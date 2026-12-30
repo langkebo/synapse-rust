@@ -45,5 +45,13 @@ impl MembershipService {
 
         // 投影失败也要收尾：SFU 清理只依赖「事件已提交」这一事实，与 record 无关。
         self.after_membership_committed(room_id, event_id, state_key).await;
+
+        // O-14：投影完成后再失效一次 `room_state:{room_id}`。
+        //
+        // 各 membership 调用方此前只在投影**前**清缓存；投影期间如果有 sliding sync
+        // 读到了旧的 resolved state 并回填缓存，投影完成后不会再清，旧 invite 就会
+        // 一直留在缓存里直到 TTL 到期或下一次状态事件。放在汇点里兜底，保证所有
+        // 成员关系路径（本地与联邦）最终都清掉投影完成后的缓存。
+        crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
     }
 }

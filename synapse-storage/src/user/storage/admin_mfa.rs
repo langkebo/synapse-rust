@@ -16,20 +16,25 @@ impl UserStorage {
         Ok(row.and_then(|row| row.admin_totp_secret))
     }
 
-    /// 以**单调递增**的方式认领一个 TOTP 时间步，返回是否认领成功。
+    /// 以**单调不减**的方式记录最近使用的 TOTP 时间步，返回是否允许放行。
     ///
-    /// `true` 表示 `step` 比此前记录的都新（首次使用也算），调用方可以放行；
-    /// `false` 表示该时间步（或更早的）已经被用过，属于重放。
+    /// `true` 表示 `step` 不早于最近使用的时间步（首次使用、或同一 30 秒窗口内
+    /// 复用刚输入过的验证码），调用方可以放行；`false` 表示该时间步早于最近使用
+    /// 的步骤，属于旧码重放。
     ///
-    /// 用单条 `UPDATE ... WHERE` 而不是"先读再写"：并发下两次相同请求只有一次能
-    /// 让 `rows_affected() == 1`，不需要额外的锁或 Redis 键。
+    /// O-17 后续优化：登录和后续敏感操作会在同一 30 秒窗口内复用同一个验证码，
+    /// 因此同一 `step` 允许重复认领；代价是同一时间步的码在有效窗口内可被重放，
+    /// 但仍拒绝早于最近使用时间步的旧码，且下一步的时间步仍可正常推进。
+    ///
+    /// 用单条 `UPDATE ... WHERE` 而不是"先读再写"：并发下同一时间步的请求均可
+    /// 放行，更早时间步的请求不会覆盖已记录的较新时间步，不需要额外的锁或 Redis 键。
     pub async fn claim_admin_totp_step(&self, user_id: &str, step: i64) -> Result<bool, sqlx::Error> {
         let result = sqlx::query!(
             r#"
             UPDATE users
             SET admin_totp_last_used_step = $1
             WHERE user_id = $2
-              AND (admin_totp_last_used_step IS NULL OR admin_totp_last_used_step < $1)
+              AND (admin_totp_last_used_step IS NULL OR admin_totp_last_used_step <= $1)
             "#,
             step,
             user_id

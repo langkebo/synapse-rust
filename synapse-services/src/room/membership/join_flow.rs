@@ -189,13 +189,16 @@ impl MembershipService {
 
         // The row is only visible after the commit above, so post-commit
         // decorators run here — the same contract `MessagesService` follows.
-        self.event_writer.on_event_committed(&join_event).await;
-
         // Invalidate room-state cache after membership state change.
         crate::room_state_cache::invalidate_room_state(&self.cache, room_id).await;
 
         // P0-2: fold the committed join into the room's resolved-state record.
         self.project_member_state(room_id, &join_event.event_id, user_id).await;
+
+        // O-14：通知必须放在 membership 投影完成之后。否则 `on_event_committed`
+        // 会先唤醒 parked 的 sliding sync，让它在 record 仍是旧 invite 时构建并缓存
+        // 房间状态；客户端看到旧 invite 后，直到下一个状态事件才刷新。
+        self.event_writer.on_event_committed(&join_event).await;
 
         // P2-3: bump the joiner's device-list stream entry. `/sync` derives
         // `device_lists.changed` by filtering this table to shared rooms, so a

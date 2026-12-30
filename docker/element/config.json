@@ -1,8 +1,8 @@
 {
   "default_server_config": {
     "m.homeserver": {
-      "base_url": "https://matrix.test",
-      "server_name": "matrix.test"
+      "base_url": "https://matrix.top",
+      "server_name": "matrix.top"
     }
   },
   "disable_custom_urls": false,
@@ -16,7 +16,7 @@
   "default_theme": "light",
   "room_directory": {
     "servers": [
-      "matrix.test"
+      "matrix.top"
     ]
   },
   "setting_defaults": {
@@ -29,9 +29,9 @@
   "jitsi": {
     "preferred_domain": "meet.jit.si"
   },
-  "bug_report_endpoint_url": "https://matrix.test/bugs/submit",
+  "bug_report_endpoint_url": "https://matrix.top/bugs/submit",
   "rageshake": {
-    "submit_url": "https://matrix.test/bugs/submit",
+    "submit_url": "https://matrix.top/bugs/submit",
     "collect_logs": true
   }
 }

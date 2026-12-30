@@ -260,7 +260,7 @@ fn guest_path_is_blocked(path: &str) -> bool {
 /// See [`admin_auth_middleware`].
 pub async fn admin_auth_middleware(
     State(ctx): State<AdminContext>,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: axum::middleware::Next,
 ) -> Response {
     let method = request.method().clone();
@@ -326,6 +326,10 @@ pub async fn admin_auth_middleware(
             return response;
         }
     };
+
+    // O-17：把已完成的鉴权结果交给下游 `AdminUser` extractor 复用，避免重复校验
+    // 敏感接口的 TOTP（per-user 密钥有防重放，第二次校验必然报 already used）。
+    request.extensions_mut().insert(admin.clone());
 
     let mut response = next.run(request).await;
     let result = if response.status().is_success() { "success" } else { "failure" };

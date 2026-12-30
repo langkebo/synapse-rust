@@ -1077,7 +1077,7 @@ async fn test_admin_purge_room_is_404_for_unknown_and_actually_deletes() {
         "POST",
         "/_synapse/admin/v1/purge_room",
         &super_admin,
-        Some(json!({ "room_id": "!doesnotexist:matrix.test" })),
+        Some(json!({ "room_id": "!doesnotexist:matrix.top" })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "未知房间必须 404：{body}");
@@ -1145,7 +1145,7 @@ async fn test_admin_forward_extremities_shape_matches_upstream() {
     let (status, body) = admin_room_call(
         &app,
         "GET",
-        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.test/forward_extremities",
+        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.top/forward_extremities",
         &admin_token,
         None,
     )
@@ -1284,7 +1284,7 @@ async fn test_admin_make_admin_promotes_without_demoting_existing_admins() {
     let (status, body) = admin_room_call(
         &app,
         "POST",
-        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.test/make_admin",
+        "/_synapse/admin/v1/rooms/%21missing%3Amatrix.top/make_admin",
         &super_admin,
         Some(json!({ "user_id": target_id })),
     )
@@ -1296,7 +1296,7 @@ async fn test_admin_make_admin_promotes_without_demoting_existing_admins() {
         "POST",
         &format!("/_synapse/admin/v1/rooms/{encoded_room}/make_admin"),
         &super_admin,
-        Some(json!({ "user_id": "@ghost:matrix.test" })),
+        Some(json!({ "user_id": "@ghost:matrix.top" })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "未知用户必须 404：{body}");

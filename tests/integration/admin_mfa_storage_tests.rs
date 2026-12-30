@@ -11,7 +11,7 @@ use synapse_storage::user::UserStorage;
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[tokio::test]
-async fn admin_totp_secret_round_trip_and_monotonic_replay_claim() {
+async fn admin_totp_secret_round_trip_and_step_reuse_claim() {
     let pool = crate::require_test_pool().await;
     let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
     let storage = UserStorage::new(&pool, cache);
@@ -36,18 +36,23 @@ async fn admin_totp_secret_round_trip_and_monotonic_replay_claim() {
         Some("JBSWY3DPEHPK3PXP")
     );
 
-    // 重放保护：认领是单调的——首次成功，同一步与更早的步失败，更新的步成功。
+    // 重放保护：记录的时间步单调不减——首次成功，同一时间步允许复用（登录后
+    // 敏感操作复用同一验证码），更早的步失败，更新的步成功。
     let step = 100_i64;
     assert!(storage.claim_admin_totp_step(&user_id, step).await.expect("claim"), "first use must pass");
     assert!(
-        !storage.claim_admin_totp_step(&user_id, step).await.expect("claim"),
-        "replaying the same TOTP step must be rejected"
+        storage.claim_admin_totp_step(&user_id, step).await.expect("claim"),
+        "reusing the current TOTP step within the same 30s window must pass"
     );
     assert!(
         !storage.claim_admin_totp_step(&user_id, step - 1).await.expect("claim"),
         "an older TOTP step (drift window) must be rejected after a newer one was used"
     );
     assert!(storage.claim_admin_totp_step(&user_id, step + 1).await.expect("claim"), "the next TOTP step must pass");
+    assert!(
+        storage.claim_admin_totp_step(&user_id, step + 1).await.expect("claim"),
+        "the new step is reusable too"
+    );
 
     sqlx::query("DELETE FROM users WHERE user_id = $1").bind(&user_id).execute(&*pool).await.expect("cleanup");
 }

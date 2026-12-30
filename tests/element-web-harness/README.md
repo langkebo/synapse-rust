@@ -69,7 +69,7 @@ KEEP_STACK_RUNNING=1 BROWSER_ONLY_OVERLAY=1 SKIP_NODE_INSTALL=1 bash scripts/tes
 
 你也可以直接运行 Playwright 测试脚本，前提是：
 1. 所有 Docker 服务都在运行
-2. 你已在 `/etc/hosts` 配置了 `matrix.test` 和 `element.test` 指向 localhost
+2. 你已在 `/etc/hosts` 配置了 `matrix.top` 和 `element.test` 指向 localhost
 3. 你已安装了 Node.js 依赖和 Playwright
 
 ```bash

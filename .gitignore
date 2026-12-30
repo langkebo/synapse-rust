@@ -79,6 +79,7 @@ wal_archive/
 
 # Docker deploy 目录敏感文件
 docker/deploy/.env
+docker/deploy/.admin_credentials
 docker/deploy/media/
 docker/deploy/ssl/
 docker/deploy/test-results/
