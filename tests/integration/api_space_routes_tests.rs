@@ -196,7 +196,7 @@ async fn test_space_children_hierarchy_suite_keeps_nested_chain_verified() {
 
     let token = register_user(&app, "space_hierarchy_suite").await;
     let root_room_id = create_room(&app, &token, "Hierarchy Root Space").await;
-    let child_space_room_id = create_room(&app, &token, "Hierarchy Child Space").await;
+    let child_space_room_id = create_public_room(&app, &token, "Hierarchy Child Space").await;
     let leaf_room_id = create_room(&app, &token, "Hierarchy Leaf Room").await;
 
     let root_space = create_space(
