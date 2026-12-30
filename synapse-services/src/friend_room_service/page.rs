@@ -13,7 +13,8 @@ impl FriendRoomService {
 
         // W5 热路径调优：shard 快照缓存（5s TTL），避免每次 get_friends_page 必读 DB。
         // 写路径 send_state_event(m.friends.list) 主动 delete，确保 strong consistency。
-        let shard_cache_key = format!("friends:list:v5:snapshot:{}", room_id);
+        // v6：缓存条目需要携带 displayname_updated_ts，避免旧结构丢失备注标记。
+        let shard_cache_key = format!("friends:list:v6:snapshot:{}", room_id);
         let shards: Vec<(String, Value)> = match self.cache.get::<Vec<(String, Value)>>(&shard_cache_key).await {
             Ok(Some(cached)) => cached,
             Ok(None) => {
@@ -78,8 +79,8 @@ impl FriendRoomService {
             .collect::<Vec<_>>()
             .join("|");
 
-        // v6: 固定 key，不含 fingerprint，fingerprint 在 value 内校验
-        let sort_cache_key = format!("friends:list:v6:sort:{}:{}:{}", user_id, room_id, request.sort_by);
+        // v7: 固定 key，不含 fingerprint，fingerprint 在 value 内校验；升版清除不含备注标记的旧缓存条目
+        let sort_cache_key = format!("friends:list:v7:sort:{}:{}:{}", user_id, room_id, request.sort_by);
         let mut sort_cache_hit = false;
 
         // 读取 v6 cache
@@ -149,7 +150,10 @@ impl FriendRoomService {
             for item in &mut paged_items {
                 if let Some(profile) = profiles.get(&item.user_id) {
                     item.username = Some(profile.username.clone());
-                    item.display_name = profile.displayname.clone();
+                    // 用户显式设置的备注名优先，资料昵称只覆盖加好友时的旧快照。
+                    if item.displayname_updated_ts.is_none() {
+                        item.display_name = profile.displayname.clone();
+                    }
                     item.avatar_url = profile.avatar_url.clone();
                 }
                 if let Some(snapshot) = presence_map.get(&item.user_id) {
@@ -202,11 +206,15 @@ impl FriendRoomService {
             .filter_map(|friend| {
                 let user_id = friend.get("user_id")?.as_str()?.to_string();
                 let profile = profiles.get(&user_id);
-                // 好友列表 shard 里的 displayname 是加好友时的快照，用户改昵称不会回写；
-                // 资料表是权威来源，优先使用 profile，再回退快照。
-                let displayname = profile
-                    .and_then(|value| value.displayname.clone())
-                    .or_else(|| friend.get("displayname").and_then(|value| value.as_str()).map(ToOwned::to_owned));
+                // 用户主动设置过的备注名必须保留；未设置时资料昵称优先于加好友时的旧快照。
+                let displayname_updated_ts = friend.get("displayname_updated_ts").and_then(|value| value.as_i64());
+                let displayname = if displayname_updated_ts.is_some() {
+                    friend.get("displayname").and_then(|value| value.as_str()).map(ToOwned::to_owned)
+                } else {
+                    profile
+                        .and_then(|value| value.displayname.clone())
+                        .or_else(|| friend.get("displayname").and_then(|value| value.as_str()).map(ToOwned::to_owned))
+                };
                 let username = profile.map(|value| value.username.clone());
                 let fallback_name = displayname.clone().or(username.clone()).unwrap_or_else(|| user_id.clone());
                 let presence = presence_map
@@ -218,6 +226,7 @@ impl FriendRoomService {
                     user_id,
                     username,
                     display_name: displayname,
+                    displayname_updated_ts,
                     avatar_url: profile.and_then(|value| value.avatar_url.clone()),
                     note: friend.get("note").and_then(|value| value.as_str()).map(ToOwned::to_owned),
                     status: friend.get("status").and_then(|value| value.as_str()).unwrap_or("normal").to_string(),

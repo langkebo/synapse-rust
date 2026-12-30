@@ -96,6 +96,7 @@ pub(super) fn make_entry(display_name: Option<&str>, username: Option<&str>, use
         user_id: user_id.to_string(),
         username: username.map(Into::into),
         display_name: display_name.map(Into::into),
+        displayname_updated_ts: None,
         avatar_url: None,
         note: None,
         status: "normal".to_string(),

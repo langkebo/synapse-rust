@@ -54,6 +54,30 @@ fn build_friend_entries_profile_overrides_stale_snapshot() {
 }
 
 #[test]
+fn build_friend_entries_keeps_custom_remark_over_profile_name() {
+    let raw = vec![json!({
+        "user_id": "@alice:ex.com",
+        "displayname": "My Remark",
+        "displayname_updated_ts": 1700000000000_i64
+    })];
+    let mut profiles = HashMap::new();
+    profiles.insert(
+        "@alice:ex.com".to_string(),
+        synapse_storage::UserProfile {
+            user_id: "@alice:ex.com".to_string(),
+            displayname: Some("Alice Profile".to_string()),
+            avatar_url: None,
+            username: "alice".to_string(),
+            created_ts: 0,
+            updated_ts: Some(1),
+        },
+    );
+    let entries = FriendRoomService::build_friend_entries(raw, &profiles, &HashMap::new());
+    assert_eq!(entries[0].display_name.as_deref(), Some("My Remark"));
+    assert_eq!(entries[0].displayname_updated_ts, Some(1700000000000));
+}
+
+#[test]
 fn build_friend_entries_falls_back_to_profile() {
     let raw = vec![json!({"user_id": "@bob:ex.com"})];
     let mut profiles = HashMap::new();

@@ -73,6 +73,9 @@ pub struct FriendListEntry {
     #[serde(rename = "displayname")]
     /// The `display_name` field.
     pub display_name: Option<String>,
+    /// 用户主动设置好友备注名的时间戳；存在时列表不得用资料昵称覆盖该备注。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displayname_updated_ts: Option<i64>,
     /// The `avatar_url` field.
     pub avatar_url: Option<String>,
     /// The `note` field.
@@ -132,16 +135,8 @@ pub struct FriendListPage {
     pub generated_ts: i64,
 }
 
-/// W3: 缓存排序后的完整好友列表（不应用 limit/offset），
-/// 使不同 limit 请求共享同一缓存条目，提升缓存命中率 ~3x。
-///
-/// W6 优化：v6 版 key-value 结构
-/// - key: `friends:list:v6:sort:{user_id}:{room_id}:{sort_by}`（不含 version/fingerprint，单键固定）
-/// - value: JSON 序列化的 [`FriendListSortCacheV6`]，内嵌 `fingerprint` 做时效校验
-/// - 读取：get value → compare fingerprint → 命中则用，未命中则 re-calc + set（覆盖旧）
-/// - 写入：set value（旧 key 自动覆盖），消除 Redis key 膨胀问题
-///
-/// 为维持 `version` 字段的语义仍保留，便于后续版本回溯。
+/// W3/W7: 缓存排序后的完整好友列表，key 固定为 `friends:list:v7:sort:*`，
+/// value 内嵌 shard fingerprint 做时效校验，避免 Redis key 膨胀。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FriendListSortCache {
     /// The `version` field.
