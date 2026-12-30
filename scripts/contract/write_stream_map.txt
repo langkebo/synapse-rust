@@ -394,6 +394,7 @@ POST	/_synapse/admin/v1/captcha/cleanup	-
 POST	/_synapse/admin/v1/cleanup/all	-
 POST	/_synapse/admin/v1/cleanup/rooms	-
 POST	/_synapse/admin/v1/cleanup/tokens	-
+DELETE	/_synapse/admin/v1/client_installations/{install_id}	-
 POST	/_synapse/admin/v1/deactivate/{user_id}	-
 POST	/_synapse/admin/v1/event_reports	-
 POST	/_synapse/admin/v1/event_reports/rate_limit/{user_id}/block	-
@@ -466,6 +467,7 @@ POST	/_synapse/admin/v1/rooms/cleanup	-
 POST	/_synapse/admin/v1/rooms/search	-
 DELETE	/_synapse/admin/v1/rooms/{room_id}	-
 POST	/_synapse/admin/v1/rooms/{room_id}/backfill	events
+POST	/_synapse/admin/v1/rooms/{room_id}/cascade_redact	-
 POST	/_synapse/admin/v1/rooms/{room_id}/ban	events
 POST	/_synapse/admin/v1/rooms/{room_id}/ban/{user_id}	events
 POST	/_synapse/admin/v1/rooms/{room_id}/block	-

@@ -428,7 +428,11 @@ fn the_admin_section_of_the_map_is_exactly_the_writers() {
     // 161 而不是 160：2026-12-16 补齐 `POST /_synapse/admin/v1/archive/run`（ARCH-04），
     // 它只触发事件冷归档周期（写归档 manifest / 外部对象存储，不动任何房间事件流），
     // 归属记 `-` ⇒ 总数再 +1，`attributed` 仍为 16。
-    assert_eq!(rows.len(), 161, "the admin write surface changed; re-decide every new row");
+    // 154 而不是 161：认证方式收敛移除 SAML/CAS 管理路由行后写面缩小；2026-12-30 补齐
+    // `DELETE /_synapse/admin/v1/client_installations/{install_id}` 与
+    // `POST /_synapse/admin/v1/rooms/{room_id}/cascade_redact` 两行漏登记，
+    // 二者都不写受管流（仅审计 / 回填 `events.redacted_by`），归属记 `-`，`attributed` 仍为 16。
+    assert_eq!(rows.len(), 154, "the admin write surface changed; re-decide every new row");
     let attributed: Vec<&Row> = rows.iter().filter(|row| row.stream.is_some()).collect();
     assert_eq!(attributed.len(), 16, "admin rows attributed to a stream: {attributed:?}");
     assert_eq!(attributed.iter().filter(|row| row.stream.as_deref() == Some("events")).count(), 12);
