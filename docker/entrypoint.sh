@@ -110,6 +110,9 @@ verify_schema() {
 #   禁用 development 契约 stub（allow=false）、配置非回环 HTTPS 独立 verifier URL
 #   与共享 Bearer Token 文件。校验失败在等待数据库前即 fail-fast。
 validate_client_access_runtime_config() {
+    # 默认开启部署锁定：即使绕过 compose 直接 docker run，也不允许降级到
+    # matrix_open/optional/off。仅显式注入 0 且使用独立开发配置时才可豁免。
+    export SYNAPSE_DEPLOYMENT_LOCKDOWN="${SYNAPSE_DEPLOYMENT_LOCKDOWN:-1}"
     local checker="/app/scripts/check_client_access_runtime_env.sh"
     if [ ! -f "$checker" ]; then
         log_error "缺少客户端访问运行模式校验脚本: ${checker}"

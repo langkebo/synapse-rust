@@ -20,6 +20,19 @@ fn smtp_password_secret_overrides_smtp_password_on_config_load() {
     crate::config::test_env::remove(&var);
 }
 
+#[test]
+fn smtp_password_can_be_supplied_only_by_auth_secrets_when_smtp_enabled() {
+    let var = unique_env("TEST_AUTH_SMTP_PASSWORD_ONLY");
+    crate::config::test_env::set(&var, "resolved-smtp-secret");
+    let mut config = crate::config::Config::default();
+    config.smtp.enabled = true;
+    config.smtp.password = String::new();
+    config.auth_secrets = serde_norway::from_str(&format!("smtp_password: \"env:{var}\"")).expect("yaml");
+    config.resolve_env_variables().expect("auth_secrets password must satisfy enabled smtp");
+    assert_eq!(config.smtp.password, "resolved-smtp-secret");
+    crate::config::test_env::remove(&var);
+}
+
 fn es256_pem() -> String {
     use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
     p256::SecretKey::from_slice(&[7u8; 32]).expect("secret key").to_pkcs8_pem(LineEnding::LF).expect("pem").to_string()

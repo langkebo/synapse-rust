@@ -255,14 +255,12 @@ services:
       SYNAPSE_NGINX_IP: ${SYNAPSE_NGINX_IP:-192.168.97.254}
       PUBLIC_BASEURL: ${PUBLIC_BASEURL:?PUBLIC_BASEURL must be set}
       # 双名环境变量已收敛为 `*_SHARED_SECRET`（与 homeserver.yaml 占位符一致）。
-      ADMIN_SHARED_SECRET: ${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET must be set}
-      REGISTRATION_SHARED_SECRET: ${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET must be set}
+      # ADMIN_SHARED_SECRET / REGISTRATION_SHARED_SECRET 通过 /run/secrets 只读文件注入
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
       # C9: 部署侧默认开启管理员 MFA（TOTP）。`admin_mfa_required` 是 bool 字段，
       # 无法用 homeserver.yaml 的 `${VAR}` 插值，只能由这里的 `SYNAPSE__` 环境变量
       # 覆盖（config 0.14 会把 "true" 转成 bool）。共享的 homeserver.yaml 保持默认
       # 关闭，避免影响 dev 栈。secret 非空由 `:?` 强制，否则 validate() 启动即失败。
-      ADMIN_MFA_SHARED_SECRET: ${ADMIN_MFA_SHARED_SECRET:?ADMIN_MFA_SHARED_SECRET must be set (base32 TOTP secret, or scripts/generate-secrets.sh missing)}
       SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED: ${ADMIN_MFA_REQUIRED:-true}
       MACAROON_SECRET: ${MACAROON_SECRET:?MACAROON_SECRET must be set}
       FORM_SECRET: ${FORM_SECRET:?FORM_SECRET must be set}
@@ -307,11 +305,10 @@ services:
       # 生产独立 verifier 地址（env_file 透传的同名变量也供 homeserver.yaml 插值）；
       # development 参考部署可留空，走 homeserver.yaml 默认回环契约 stub。
       ATTESTATION_VERIFICATION_URL: ${ATTESTATION_VERIFICATION_URL:-http://127.0.0.1:8099/v1/client-attestation}
-      # 灰度切换唯一入口（matrix_open -> audit -> app_only）；compose environment 优先于
-      # env_file，支持 `CLIENT_ACCESS_MODE=audit docker compose up -d synapse` 临时切换。
-      CLIENT_ACCESS_MODE: ${CLIENT_ACCESS_MODE:-app_only}
-      # 参考部署默认强制 mTLS（客户端证书已由 deploy.sh 签发并分发）；回滚可显式设 optional/off。
-      CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-required}
+      # 项目不提供 Web 客户端：部署强制 app_only + mTLS required，禁止通过环境变量放宽。
+      CLIENT_ACCESS_MODE: "app_only"
+      CLIENT_ACCESS_MTLS_MODE: "required"
+      SYNAPSE_DEPLOYMENT_LOCKDOWN: "1"
       CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE: ${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-development}
       CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER: ${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-false}
     volumes:
@@ -359,6 +356,32 @@ services:
       # ensure_prometheus_tokens 在启动核心栈前生成，与 prometheus.yml 的
       # synapse-rust job 共用同一份文件）。
       - ./prometheus/auth/app-token:/run/secrets/prometheus-app-token:ro
+    secrets:
+      - source: smtp_password
+        target: smtp_password
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: turn_shared_secret
+        target: turn_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: admin_shared_secret
+        target: admin_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: registration_shared_secret
+        target: registration_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: admin_mfa_shared_secret
+        target: admin_mfa_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
     healthcheck:
       test: [ "CMD", "/app/healthcheck" ]
       interval: 30s
@@ -452,8 +475,10 @@ services:
       # `trusted_proxies` 占位符 `${SYNAPSE_NETWORK_SUBNET:-...}` 读取容器内该值。
       SYNAPSE_NETWORK_SUBNET: ${SYNAPSE_NETWORK_SUBNET:-192.168.97.0/24}
       SYNAPSE_NGINX_IP: ${SYNAPSE_NGINX_IP:-192.168.97.254}
-      CLIENT_ACCESS_MODE: ${CLIENT_ACCESS_MODE:-app_only}
-      CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-required}
+      # 与主服务同锁：worker 部署也不得放宽客户端访问模式。
+      CLIENT_ACCESS_MODE: "app_only"
+      CLIENT_ACCESS_MTLS_MODE: "required"
+      SYNAPSE_DEPLOYMENT_LOCKDOWN: "1"
       CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE: ${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-development}
       CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER: ${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-false}
       ATTESTATION_VERIFIER_MODE: ${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-development}
@@ -471,7 +496,6 @@ services:
       # 这类覆盖对 worker 同样有效 —— 两边读同一份 homeserver.yaml。
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       # SMTP 端口/TLS 唯一来源：homeserver.yaml 的 `smtp.*` 字面量；临时覆盖用
       # `SYNAPSE__SMTP__PORT` / `SYNAPSE__SMTP__TLS` / `SYNAPSE__SMTP__FORCE_TLS`。
@@ -481,6 +505,32 @@ services:
       # 与主进程同源：配置唯一真相源是 `docker/config/`，且只读。
       - ../config:/app/config:ro
       - ./synapse-data:/app/data
+    secrets:
+      - source: smtp_password
+        target: smtp_password
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: turn_shared_secret
+        target: turn_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: admin_shared_secret
+        target: admin_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: registration_shared_secret
+        target: registration_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      - source: admin_mfa_shared_secret
+        target: admin_mfa_shared_secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 30s
@@ -527,7 +577,11 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./ssl:/etc/nginx/ssl:ro
+      # 禁止整目录挂载 ssl：client-ca.key / client-tjg.key 绝不能进入 nginx 容器。
+      - ./ssl/cert.pem:/etc/nginx/ssl/cert.pem:ro
+      - ./ssl/key.pem:/etc/nginx/ssl/key.pem:ro
+      - ./ssl/client-ca.pem:/etc/nginx/ssl/client-ca.pem:ro
+      - ./ssl/client-ca.crl:/etc/nginx/ssl/client-ca.crl:ro
     # [O3-2] 日志已改为 stdout，无需挂载 nginx_logs
     healthcheck:
       test: [ "CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || exit 1" ]
@@ -572,6 +626,22 @@ networks:
     #   network synapse-monitoring_network declared as external, but could not be found
     # 用一个**独立**的变量名做「网络名」这一个用途，两个 compose 才不会随 `-p` 漂移。
     name: ${SYNAPSE_NETWORK_NAME:-synapse_network}
+
+secrets:
+  # 固定共享凭据：由 scripts/ops/provision_secrets.sh 显式导入到 ./secrets/（不入 Git）。
+  # 缺失时 compose 直接失败（fail-closed），不会在部署时自动生成新值。
+  # 生产建议将 TJG_SECRETS_DIR 指向仓库外的固定密钥目录（如 /etc/tjg/secrets/prod）；
+  # 未设置时默认使用 ./secrets（本地开发/单机部署，同样已 Git 忽略）。
+  smtp_password:
+    file: ${TJG_SECRETS_DIR:-./secrets}/smtp_password
+  turn_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/turn_shared_secret
+  admin_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/admin_shared_secret
+  registration_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/registration_shared_secret
+  admin_mfa_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/admin_mfa_shared_secret
 
 volumes:
   # [O3-14] 数据卷标签：标识用途与备份策略，便于运维自动化发现与恢复

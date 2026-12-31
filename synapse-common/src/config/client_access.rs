@@ -266,6 +266,7 @@ impl ClientAccessConfig {
         }
         self.validate_mtls()?;
         self.validate_attestation()?;
+        self.validate_deployment_lockdown()?;
         Ok(())
     }
 

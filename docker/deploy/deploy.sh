@@ -35,6 +35,7 @@
 #   ./deploy.sh --restore-db-on-rollback # 回滚时**同时**把数据库还原到部署前备份
 #                                 # （默认只回滚镜像；仅当本次失败确由不可逆迁移引起时才用）
 #   ./deploy.sh --stop-timeout 30 # 容器优雅停止(SIGTERM)等待秒数，默认 30
+#   ./deploy.sh --provision-secrets # 显式一次性预置/校验固定密钥与证书（不启动/重建服务）
 #
 # 完整流程: 环境检查 → 依赖安装(可选) → 配置检查 → 功能选择 → 目录准备 →
 #           SSL 证书自动生成 → 应用数据密钥( megolm.key )准备 → /etc/hosts 检查 →
@@ -94,6 +95,9 @@ REMOTE_IMAGE=""
 USE_REMOTE_IMAGE=false
 INSTALL_DEPS=false
 CHECK_TURN=true
+# 仅显式 `--provision-secrets` 允许首次预置缺失的固定密钥/证书；
+# 常规部署必须 fail-closed，不得在重建/清缓存/换机时静默生成新值。
+PROVISION_SECRETS_ONLY=false
 # 监控栈（prometheus/alertmanager/grafana/node-exporter/alert-handler）随部署启动。
 # 它是**非致命**步骤：失败只告警，不触发核心栈回滚（监控不在对外服务关键路径上）。
 CHECK_MONITORING="${CHECK_MONITORING:-true}"
@@ -214,6 +218,9 @@ parse_args() {
                 ;;
             --no-turn)
                 CHECK_TURN=false
+                ;;
+            --provision-secrets)
+                PROVISION_SECRETS_ONLY=true
                 ;;
             --no-monitoring)
                 CHECK_MONITORING=false
@@ -1146,19 +1153,55 @@ ensure_ssl_certs() {
 # =============================================================================
 # mTLS 客户端 CA 与测试客户端证书（不入库；供 nginx ssl_client_certificate 使用）
 # =============================================================================
+require_explicit_secret_provision() {
+    local target="$1"
+    if [ "${PROVISION_SECRETS_ONLY:-false}" = "true" ]; then
+        return 0
+    fi
+    log_error "缺少固定密钥/证书: ${target}"
+    log_error "常规部署不会自动随机生成密钥，请先显式执行一次性预置："
+    log_error "  ./deploy.sh --provision-secrets"
+    return 1
+}
+
 ensure_mtls_client_certs() {
     DEPLOYMENT_PHASE="mtls-client-certs"
     local ssl_dir="$DEPLOY_ROOT/ssl"
     local mtls_script="$PROJECT_ROOT/scripts/ops/client_mtls_cert.sh"
     local client_cert="${ssl_dir}/client-tjg.pem"
+    local client_key="${ssl_dir}/client-tjg.key"
+    local ca_cert="${ssl_dir}/client-ca.pem"
+    local crl_file="${ssl_dir}/client-ca.crl"
     mkdir -p "$ssl_dir"
     if [ ! -f "$mtls_script" ]; then
         log_error "缺少 mTLS 证书管理脚本: $mtls_script"
         return 1
     fi
-    if ! MTLS_SSL_DIR="$ssl_dir" bash "$mtls_script" issue client-tjg 3650; then
-        log_error "初始化 mTLS CA / CRL 或签发客户端证书失败"
+    if [ ! -s "$client_cert" ] || [ ! -s "$client_key" ] || [ ! -s "$ca_cert" ] || [ ! -s "$crl_file" ]; then
+        require_explicit_secret_provision "mTLS 客户端 CA / CRL / client-tjg 证书与私钥（${ssl_dir}）" || return 1
+        if ! MTLS_SSL_DIR="$ssl_dir" bash "$mtls_script" issue client-tjg 3650; then
+            log_error "初始化 mTLS CA / CRL 或签发客户端证书失败"
+            return 1
+        fi
+    fi
+    # 既有文件只做校验，不重签、不刷新，避免每次部署改变客户端证书指纹/CRL。
+    if ! openssl verify -crl_check -CAfile "$ca_cert" -CRLfile "$crl_file" "$client_cert" >/dev/null 2>&1; then
+        log_error "mTLS 客户端证书校验失败（CA/CRL 可能过期或证书已吊销）: ${client_cert}"
+        log_error "请显式执行证书轮换/CRL 刷新，而不是由部署脚本自动重签：$mtls_script"
         return 1
+    fi
+    if ! openssl x509 -in "$client_cert" -noout -checkend 86400 >/dev/null 2>&1; then
+        log_error "mTLS 客户端证书 24 小时内过期或已过期: ${client_cert}"
+        return 1
+    fi
+    if ! openssl x509 -in "$client_cert" -noout -checkend 2592000 >/dev/null 2>&1; then
+        log_warning "mTLS 客户端证书将在 30 天内过期，请按轮换 Runbook 更新客户端凭证包: ${client_cert}"
+    fi
+    local current_mode
+    current_mode="$(stat -f '%Lp' "$client_key" 2>/dev/null || stat -c '%a' "$client_key" 2>/dev/null || echo '')"
+    if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
+        chmod 600 "$client_key"
+        log_warning "已将 client-tjg.key 权限由 ${current_mode} 收紧为 600"
     fi
     local fingerprint
     fingerprint="$(openssl x509 -in "$client_cert" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
@@ -1236,8 +1279,9 @@ ensure_app_data_keys() {
     fi
 
     if [ -e "$key_file" ]; then
-        log_warning "megolm.key 存在但为空，视为未供给，重新生成..."
+        log_warning "megolm.key 存在但为空，视为未供给..."
     fi
+    require_explicit_secret_provision "megolm.key（${key_file}）" || return 1
     log_info "生成新的 megolm 静态加密密钥..."
     # `openssl rand -base64 32` 恰好给出 base64(32 字节)。先写临时文件再原子改名，
     # 避免中途失败留下半截文件 —— 半截文件同样会让服务 fail-closed。
@@ -1272,8 +1316,9 @@ ensure_auth_token_signing_key() {
     fi
 
     if [ -e "$key_file" ]; then
-        log_warning "token 签名私钥存在但为空，视为未供给，重新生成..."
+        log_warning "token 签名私钥存在但为空，视为未供给..."
     fi
+    require_explicit_secret_provision "auth_secrets.token_signing 私钥（${key_file}）" || return 1
     log_info "生成 auth_secrets.token_signing 私钥（ES256 / P-256，kid=2026-12）..."
     local tmp_file="${key_file}.tmp.$$"
     if ! (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp_file" 2>/dev/null && [ -s "$tmp_file" ]); then
@@ -1309,6 +1354,7 @@ ensure_auth_symmetric_secret() {
         return 0
     fi
 
+    require_explicit_secret_provision "auth_secrets.${purpose} 密钥（${secret_file}）" || return 1
     log_info "生成 auth_secrets.${purpose} 密钥（kid=2026-12，32 字节随机）..."
     local tmp_file="${secret_file}.tmp.$$"
     if ! (umask 077 && openssl rand -base64 32 >"$tmp_file" && [ -s "$tmp_file" ]); then
@@ -1333,6 +1379,7 @@ ensure_attestation_verifier_token() {
         fi
         return 0
     fi
+    require_explicit_secret_provision "attestation_verifier_token（${token_file}）" || return 1
     log_info "生成应用证明验证器 Bearer Token（0600，不入库）..."
     local tmp_file="${token_file}.tmp.$$"
     if ! (umask 077 && openssl rand -hex 32 >"$tmp_file" && [ -s "$tmp_file" ]); then
@@ -1343,6 +1390,54 @@ ensure_attestation_verifier_token() {
     mv -f "$tmp_file" "$token_file"
     chmod 600 "$token_file"
     log_success "已生成 attestation_verifier_token: ${token_file}（权限 0600）"
+}
+
+sync_runtime_secret_files() {
+    local script="$PROJECT_ROOT/scripts/ops/provision_secrets.sh"
+    if [ ! -f "$script" ]; then
+        log_error "缺少固定密钥预置脚本: ${script}"
+        return 1
+    fi
+    if [ -n "${SECRETS_SOURCE_DIR:-}" ]; then
+        bash "$script" --env "${DEPLOY_ENV:-dev-local}" --source "$SECRETS_SOURCE_DIR" || return 1
+    else
+        bash "$script" --env "${DEPLOY_ENV:-dev-local}" --from-env || return 1
+    fi
+}
+
+verify_runtime_secret_files() {
+    local dir
+    if [ -n "${TJG_SECRETS_DIR:-}" ]; then
+        case "$TJG_SECRETS_DIR" in
+            /*) dir="$TJG_SECRETS_DIR" ;;
+            *) dir="$DEPLOY_ROOT/$TJG_SECRETS_DIR" ;;
+        esac
+    else
+        dir="$DEPLOY_ROOT/secrets"
+    fi
+    local name
+    for name in smtp_password turn_shared_secret admin_shared_secret registration_shared_secret admin_mfa_shared_secret; do
+        if [ ! -s "$dir/$name" ]; then
+            log_error "缺少固定运行密钥文件: ${dir}/${name}"
+            log_error "请先显式执行一次性预置： ./deploy.sh --provision-secrets（或由密钥库导入 ${TJG_SECRETS_DIR:-$DEPLOY_ROOT/secrets}）"
+            return 1
+        fi
+        if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
+            local mode
+            mode="$(stat -f '%Lp' "$dir/$name" 2>/dev/null || stat -c '%a' "$dir/$name" 2>/dev/null || echo '')"
+            if [ -n "$mode" ] && [ "$((8#$mode & 077))" -ne 0 ]; then
+                log_error "固定运行密钥文件权限过宽（${dir}/${name} 当前 ${mode}，要求 600）"
+                return 1
+            fi
+        fi
+    done
+    local verifier="$PROJECT_ROOT/scripts/ops/verify_secrets.py"
+    if [ -f "$verifier" ]; then
+        local coturn_conf="${COTURN_DIR:-$PROJECT_ROOT/../coturn}/turnserver.conf"
+        python3 "$verifier" --secrets-dir "$dir" --data-dir "$DEPLOY_ROOT/synapse-data" \
+            --coturn-conf "$coturn_conf" || return 1
+    fi
+    return 0
 }
 
 ensure_prometheus_tokens() {
@@ -1358,6 +1453,7 @@ ensure_prometheus_tokens() {
         fi
         # 必须先生成再启动容器 —— 源文件不存在时 Docker 会建一个**目录**再挂载，
         # 容器内读取 token 失败，/metrics 将按 fail-closed 一直 401。
+        require_explicit_secret_provision "Prometheus 抓取凭证（${token_file}）" || return 1
         if openssl rand -hex 32 >"$token_file" 2>/dev/null; then
             chmod 600 "$token_file" 2>/dev/null || true
             log_info "已生成 prometheus $name"
@@ -1429,6 +1525,17 @@ COTURN_DIR="${COTURN_DIR:-/Users/ljf/Desktop/hu_ts/coturn}"
 # `-p` 优先级最高，可覆盖继承来的 COMPOSE_PROJECT_NAME，使两条路径归入同一项目。
 COTURN_PROJECT="${COTURN_PROJECT:-coturn}"
 
+# coturn 通过 Docker secret 读取 /run/secrets/turn_shared_secret；把密钥目录
+# 解析为绝对路径传给独立 compose 项目，避免相对路径按 coturn 目录解析错位。
+coturn_compose() {
+    local secrets_dir="${TJG_SECRETS_DIR:-$DEPLOY_ROOT/secrets}"
+    case "$secrets_dir" in
+        /*) ;;
+        *) secrets_dir="$DEPLOY_ROOT/$secrets_dir" ;;
+    esac
+    (cd "$COTURN_DIR" && TJG_SECRETS_DIR="$secrets_dir" docker compose -p "$COTURN_PROJECT" "$@")
+}
+
 # coturn 只在启动时把证书读进内存，之后替换文件不会生效。单文件 bind mount 绑的是
 # inode，而 mkcert 重签是**原地截断写**（inode 不变）——宿主文件内容会更新，容器里
 # 看到的也是新内容，但进程内存里的仍是旧证书。所以证书一旦变更就必须重建容器，
@@ -1465,7 +1572,7 @@ check_local_turn() {
         # 证书刚重签过、或 5349 实际送出的指纹与 ssl/cert.pem 不一致 → 重建容器
         if [ "$SSL_CERTS_REGENERATED" = "true" ] || coturn_cert_is_stale; then
             log_warning "证书已变更，但 coturn 启动时已把旧证书载入内存，重建容器..."
-            if (cd "$COTURN_DIR" && docker compose -p "$COTURN_PROJECT" up -d --force-recreate coturn); then
+            if coturn_compose up -d --force-recreate coturn; then
                 sleep 2
                 if coturn_cert_is_stale; then
                     log_warning "重建后 5349 仍在送与 ssl/cert.pem 不一致的证书，请检查 compose 挂载路径"
@@ -1493,7 +1600,7 @@ check_local_turn() {
     if ! $turn_ok; then
         if [ -d "$COTURN_DIR" ] && [ -f "$COTURN_DIR/docker-compose.yml" ]; then
             log_warning "coturn 未运行，尝试启动 ($COTURN_DIR)..."
-            if (cd "$COTURN_DIR" && docker compose -p "$COTURN_PROJECT" up -d); then
+            if coturn_compose up -d; then
                 sleep 3
                 if nc -z -w 2 "$turn_host" "$turn_port" >/dev/null 2>&1 ||
                     docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'coturn'; then
@@ -1515,27 +1622,50 @@ check_local_turn() {
     if $turn_ok; then
         local coturn_secret=""
         if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'coturn'; then
+            # 新布局：入口从 /run/secrets 渲染到 /tmp/turnserver.conf；旧容器回退读模板。
             coturn_secret="$(
                 docker exec coturn sh -c '
-                    grep -h "static-auth-secret" /etc/coturn/turnserver.conf 2>/dev/null |
-                    grep -v "^#" | head -1 | awk -F= "{gsub(/[ \t\r]/,\"\",\$2); print \$2}"
+                    if [ -r /run/secrets/turn_shared_secret ]; then
+                        tr -d "\r\n" < /run/secrets/turn_shared_secret
+                    elif [ -r /tmp/turnserver.conf ]; then
+                        grep -h "^[[:space:]]*static-auth-secret=" /tmp/turnserver.conf 2>/dev/null |
+                            head -1 | awk -F= "{gsub(/[ \t\r]/,\"\",\$2); print \$2}"
+                    else
+                        grep -h "^[[:space:]]*static-auth-secret=" /etc/coturn/turnserver.conf 2>/dev/null |
+                            head -1 | awk -F= "{gsub(/[ \t\r]/,\"\",\$2); print \$2}"
+                    fi
                 ' 2>/dev/null || true
             )"
         fi
         if [ -z "$coturn_secret" ] && [ -f "$COTURN_DIR/turnserver.conf" ]; then
             coturn_secret="$(
-                grep -h "static-auth-secret" "$COTURN_DIR/turnserver.conf" 2>/dev/null |
-                    grep -v "^#" | head -1 | awk -F= '{gsub(/[ \t\r]/,"",$2); print $2}'
+                grep -h "^[[:space:]]*static-auth-secret=" "$COTURN_DIR/turnserver.conf" 2>/dev/null |
+                    head -1 | awk -F= '{gsub(/[ \t\r]/,"",$2); print $2}'
             )"
         fi
 
-        local synapse_secret="${TURN_SHARED_SECRET:-}"
-        if [ -z "$synapse_secret" ] || [[ "$synapse_secret" == *"CHANGE_ME"* ]]; then
-            log_error "TURN_SHARED_SECRET 未设置或仍为占位符，拒绝使用弱默认密钥"
-            log_error "请在 .env 设置强随机值（如 openssl rand -hex 32），并同步 coturn 的 static-auth-secret"
-        elif [ -n "$coturn_secret" ] && [ "$coturn_secret" != "$synapse_secret" ]; then
-            log_warning "TURN 共享密钥不一致: coturn='$coturn_secret' vs synapse='$synapse_secret'"
-            log_warning "请修改 .env 中的 TURN_SHARED_SECRET 为 '$coturn_secret'"
+        local synapses_dir="${TJG_SECRETS_DIR:-$DEPLOY_ROOT/secrets}"
+        case "$synapses_dir" in
+            /*) ;;
+            *) synapses_dir="$DEPLOY_ROOT/$synapses_dir" ;;
+        esac
+        local synapse_secret=""
+        if [ -s "$synapses_dir/turn_shared_secret" ]; then
+            synapse_secret="$(tr -d '\r\n' <"$synapses_dir/turn_shared_secret")"
+        else
+            synapse_secret="${TURN_SHARED_SECRET:-}"
+        fi
+        if [ -z "$synapse_secret" ] || [[ "$synapse_secret" == *"CHANGE_ME"* ]] || [[ "$synapse_secret" == __REQUIRED_* ]]; then
+            log_error "TURN 共享密钥未设置或仍为占位符，拒绝使用弱默认密钥"
+            log_error "请通过 scripts/ops/provision_secrets.sh 导入固定密钥，并同步 coturn 的 /run/secrets/turn_shared_secret"
+            return 1
+        elif [ -z "$coturn_secret" ]; then
+            log_error "coturn 未挂载或未读取 /run/secrets/turn_shared_secret（拒绝跳过一致性校验）"
+            log_error "请确认 coturn compose 已挂载该 secret 并通过 turnserver-entrypoint.sh 启动"
+            return 1
+        elif [ "$coturn_secret" != "$synapse_secret" ]; then
+            log_error "TURN 共享密钥不一致（值已脱敏）；请同步 coturn 与固定密钥源后重新预置/部署"
+            return 1
         else
             log_success "TURN 共享密钥一致"
         fi
@@ -1723,36 +1853,48 @@ check_env_file() {
     log_info "检查环境变量配置..."
 
     if [ ! -f ".env" ]; then
-        cp .env.example .env
-        log_warning "已从 .env.example 创建 .env"
+        if [ "$PROVISION_SECRETS_ONLY" = "true" ]; then
+            cp .env.example .env
+            log_warning "已从 .env.example 创建 .env（显式预置模式）"
+        else
+            log_error "缺少 docker/deploy/.env；常规部署不再自动复制模板或生成随机密钥。"
+            log_error "请先显式执行一次性预置： ./deploy.sh --provision-secrets"
+            exit 1
+        fi
     fi
 
     harden_env_permissions
 
-    chmod +x scripts/generate-secrets.sh
-    ./scripts/generate-secrets.sh missing >/dev/null
+    # 仅显式 --provision-secrets 允许为缺失项生成固定值；常规部署只校验，
+    # 绝不重建/清缓存/换机时静默生成新密钥导致全端失配。
+    if [ "$PROVISION_SECRETS_ONLY" = "true" ]; then
+        chmod +x scripts/generate-secrets.sh
+        ./scripts/generate-secrets.sh missing >/dev/null
+    fi
 
     # 口令强度闸门。
     #
-    # `missing` 已经把弱口令轮换掉了，这里再判一次不是重复生成，而是**挡住**
-    # 另外两条路径：① `.env` 被人手工改回弱值；② 生成脚本因故没跑到。
     # 判据复用 generate-secrets.sh 的 `check-password`（口令强度的单一实现），
     # 不在这里另抄一份弱口令名单 —— 两份名单必然漂移。
     if ! ./scripts/generate-secrets.sh check-password postgres >/dev/null 2>&1; then
         log_error "POSTGRES_PASSWORD 属于弱口令，拒绝部署。"
-        log_error "  改强： ./scripts/generate-secrets.sh postgres   （生成 32 字符随机值并写回 .env）"
+        log_error "  请通过显式密钥预置/轮换写入固定强口令： ./deploy.sh --provision-secrets"
         log_error "  或显式放行（不推荐）： ALLOW_WEAK_DB_PASSWORD=1 ./deploy.sh <命令>"
         exit 1
     fi
 
     load_env
 
-    # 客户端访问运行模式门禁：与容器 entrypoint 共用同一校验脚本。
-    # attestation_verifier_mode=production 时必须关闭内嵌 verifier、禁用 development stub、
-    # 配置非回环 HTTPS 独立 verifier URL；错误组合在重建/下线前直接拒绝部署。
-    if ! bash "$PROJECT_ROOT/docker/scripts/check_client_access_runtime_env.sh"; then
+    # 部署强制 app_only + mTLS required：与容器 entrypoint 共用同一校验脚本。
+    # 通过 compose 同款默认值补齐未显式写入 .env 的项；若 .env 显式写了放宽值则
+    # 这里会收到该值并直接拒绝，不允许 matrix_open/audit/optional/off。
+    if ! env \
+        SYNAPSE_DEPLOYMENT_LOCKDOWN=1 \
+        CLIENT_ACCESS_MODE="${CLIENT_ACCESS_MODE:-app_only}" \
+        CLIENT_ACCESS_MTLS_MODE="${CLIENT_ACCESS_MTLS_MODE:-required}" \
+        bash "$PROJECT_ROOT/docker/scripts/check_client_access_runtime_env.sh"; then
         log_error "客户端访问运行模式配置无效，拒绝部署。"
-        log_error "  production 切换示例: docker/deploy/attestation-verifier.production.env.example"
+        log_error "  项目不支持 Web 客户端，部署必须保持 CLIENT_ACCESS_MODE=app_only 与 CLIENT_ACCESS_MTLS_MODE=required。"
         exit 1
     fi
     case "$(printf '%s' "${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-${ATTESTATION_VERIFIER_MODE:-development}}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
@@ -2895,6 +3037,22 @@ main() {
     if [ "$INSTALL_DEPS" = "true" ]; then
         run_step "安装缺失依赖" install_missing_deps
     fi
+    if [ "$PROVISION_SECRETS_ONLY" = "true" ]; then
+        log_warning "显式预置模式（--provision-secrets）：仅初始化/校验缺失的固定密钥与证书，不启动或重建服务。"
+        run_step "配置文件检查" check_env_file
+        run_step "功能选择" select_features
+        run_step "功能摘要" show_feature_summary
+        run_step "目录准备" create_directories
+        run_step "LAN_IP 漂移校验" verify_lan_ip_consistency
+        run_step "SSL 证书准备" ensure_ssl_certs
+        run_step "mTLS 客户端证书准备" ensure_mtls_client_certs
+        run_step "应用数据密钥准备" ensure_app_data_keys
+        run_step "运行 Secret 文件预置" sync_runtime_secret_files
+        run_step "运行 Secret 文件校验" verify_runtime_secret_files
+        run_step "Prometheus 抓取凭证准备" ensure_prometheus_tokens
+        log_success "固定密钥/证书预置完成；后续常规部署只校验与挂载，不再自动生成新值。"
+        exit 0
+    fi
     run_step "配置文件检查" check_env_file
     run_step "功能选择" select_features
     run_step "功能摘要" show_feature_summary
@@ -2903,6 +3061,7 @@ main() {
     run_step "SSL 证书准备" ensure_ssl_certs
     run_step "mTLS 客户端证书准备" ensure_mtls_client_certs
     run_step "应用数据密钥准备" ensure_app_data_keys
+    run_step "运行 Secret 文件校验" verify_runtime_secret_files
     run_step "Prometheus 抓取凭证准备" ensure_prometheus_tokens
     run_step "hosts 检查" ensure_hosts_entry
     run_step "本地 TURN 检查" check_local_turn

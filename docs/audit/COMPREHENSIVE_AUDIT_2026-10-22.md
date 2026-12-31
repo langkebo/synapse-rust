@@ -71,10 +71,10 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1771** / **575096** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1773** / **575363** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **424**（`.rs` **337**；unit **137** / integration **189** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **963** / **963** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
-| clippy allow | **169 处 / 1418 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
+| clippy allow | **169 处 / 1420 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **26** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
 | `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5516）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **8**（最大 `sync_inner` 429 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
@@ -413,7 +413,7 @@ check_gate_reachability.py            75 个 check_* 全部可达，豁免 0（�
 check_silent_error_ratchet.py         732 站点 / 277 文件；DB 11 / let _ 18 / .ok() 320 / if let Ok 115 / unwrap_or_default 268（= 基线）
 check_clippy_allow_ratchet.py         169 处 / 0 无理由（基线 0）
 check_sleep_ratchet.py                95 站点，未增加
-check_file_size_ratchet.py            1416 文件 / 126 超 600 行（= 基线）
+check_file_size_ratchet.py            1418 文件 / 125 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       10 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
 check_duplication_ratchet.py          4.92%（= 基线）

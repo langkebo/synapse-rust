@@ -8,7 +8,7 @@ use regex::Regex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::Config;
+use super::{Config, SecretRef};
 
 #[path = "loader_support.rs"]
 pub(crate) mod loader_support;
@@ -100,8 +100,12 @@ impl Config {
         self.server.macaroon_secret_key =
             self.server.macaroon_secret_key.take().map(|v| resolve_env_in_string(&v)).transpose()?;
         self.server.server_name = self.server.server_name.take().map(|v| resolve_env_in_string(&v)).transpose()?;
-        self.server.registration_shared_secret =
-            self.server.registration_shared_secret.take().map(|v| resolve_env_in_string(&v)).transpose()?;
+        self.server.registration_shared_secret = self
+            .server
+            .registration_shared_secret
+            .take()
+            .map(|v| resolve_optional_secret_or_env(&v).map_err(|e| format!("server.registration_shared_secret: {e}")))
+            .transpose()?;
         self.server.admin_contact = self.server.admin_contact.take().map(|v| resolve_env_in_string(&v)).transpose()?;
         self.server.web_client_location =
             self.server.web_client_location.take().map(|v| resolve_env_in_string(&v)).transpose()?;
@@ -162,28 +166,34 @@ impl Config {
         }
 
         self.security.secret = resolve_env_in_string(&self.security.secret)?;
-        self.security.admin_mfa_shared_secret = resolve_env_in_string(&self.security.admin_mfa_shared_secret)?;
+        self.security.admin_mfa_shared_secret = resolve_optional_secret_or_env(&self.security.admin_mfa_shared_secret)
+            .map_err(|e| format!("security.admin_mfa_shared_secret: {e}"))?;
 
         self.search.elasticsearch_url = resolve_env_in_string(&self.search.elasticsearch_url)?;
 
         if self.smtp.enabled {
             self.smtp.host = resolve_env_in_string(&self.smtp.host)?;
             self.smtp.username = resolve_env_in_string(&self.smtp.username)?;
-            self.smtp.password = resolve_env_in_string(&self.smtp.password)?;
             self.smtp.from = resolve_env_in_string(&self.smtp.from)?;
         }
 
         // `auth_secrets.smtp_password` 是服务器侧口令来源：配置后覆盖 `smtp.password`，
         // 使主进程与邮件 worker 使用同一份解析后的口令（配置转储仍保持脱敏）。
+        // 注意：homeserver.yaml 的 `smtp.password` 此时可以为空（由本段提供唯一口令），
+        // 因此必须先解析本段，再决定是否回退解析 `smtp.password`；否则会在空值上提前报错。
         if let Some(smtp_password) = &self.auth_secrets.smtp_password {
             let value = smtp_password.resolve().map_err(|e| format!("auth_secrets.smtp_password: {e}"))?;
             if value.is_empty() {
                 return Err("auth_secrets.smtp_password must not be empty".to_string());
             }
             self.smtp.password = value;
+        } else if self.smtp.enabled {
+            self.smtp.password =
+                resolve_secret_or_env(&self.smtp.password).map_err(|e| format!("smtp.password: {e}"))?;
         }
 
-        self.admin_registration.shared_secret = resolve_env_in_string(&self.admin_registration.shared_secret)?;
+        self.admin_registration.shared_secret = resolve_optional_secret_or_env(&self.admin_registration.shared_secret)
+            .map_err(|e| format!("admin_registration.shared_secret: {e}"))?;
         self.admin_registration.ip_whitelist = self
             .admin_registration
             .ip_whitelist
@@ -201,8 +211,24 @@ impl Config {
         self.matrix_rtc.resolve_env()?;
 
         if self.voip.is_enabled() {
-            self.voip.turn_shared_secret =
-                self.voip.turn_shared_secret.take().map(|v| resolve_env_in_string(&v)).transpose()?;
+            self.voip.turn_shared_secret = self
+                .voip
+                .turn_shared_secret
+                .take()
+                .map(|v| resolve_secret_or_env(&v).map_err(|e| format!("voip.turn_shared_secret: {e}")))
+                .transpose()?;
+            if self.voip.turn_shared_secret.is_none() {
+                if let Some(path) = self.voip.turn_shared_secret_path.take() {
+                    let path = resolve_env_in_string(&path)?;
+                    let value = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("voip.turn_shared_secret_path {path}: {e}"))?;
+                    let value = value.trim_end_matches(['\r', '\n']).to_string();
+                    if value.is_empty() {
+                        return Err(format!("voip.turn_shared_secret_path {path} is empty"));
+                    }
+                    self.voip.turn_shared_secret = Some(value);
+                }
+            }
             // `turn_uris` / `stun_uris` 里的主机名由部署环境决定（本机 127.0.0.1 只对宿主机
             // 有效，局域网设备必须拿到宿主机的 LAN IP），因此同样支持 `${TURN_HOST}` 插值。
             for uri in &mut self.voip.turn_uris {
@@ -275,6 +301,35 @@ pub(crate) fn resolve_env_in_string(value: &str) -> Result<String, String> {
     resolve_env_in_string_with(value, &|var| std::env::var(var))
 }
 
+/// 允许未启用功能保留空值的敏感字段：空值原样返回，非空时按 `resolve_secret_or_env`
+/// 执行占位符/空值/长度 fail-closed 校验。
+pub(crate) fn resolve_optional_secret_or_env(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Ok(value.to_string());
+    }
+    resolve_secret_or_env(value)
+}
+
+/// 解析敏感配置值：先展开 `${ENV}`，再按统一 SecretRef 规则解析
+/// `env:` / `file:` / `kms:` / `hsm:` 引用；普通明文（仅本地兼容）原样返回。
+pub(crate) fn resolve_secret_or_env(value: &str) -> Result<String, String> {
+    let expanded = resolve_env_in_string(value)?;
+    let trimmed = expanded.trim();
+    let is_ref = ["env:", "file:", "kms:", "hsm:"].iter().any(|prefix| trimmed.starts_with(prefix));
+    let resolved = if is_ref { SecretRef::from(trimmed).resolve()? } else { expanded };
+    let resolved_trimmed = resolved.trim();
+    if resolved_trimmed.is_empty() {
+        return Err("resolved secret is empty".to_string());
+    }
+    if resolved_trimmed.starts_with("__REQUIRED_")
+        || resolved_trimmed.starts_with("__PROVISIONED_")
+        || resolved_trimmed.contains("CHANGE_ME")
+    {
+        return Err("resolved secret is still a placeholder".to_string());
+    }
+    Ok(resolved)
+}
+
 #[allow(
     clippy::expect_used,
     reason = "the regex literal is static and its capture groups 0/1 always exist for a match"
@@ -336,265 +391,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{builder_with_env_sources, resolve_env_in_string_with, single_underscore_env_aliases};
-    use std::collections::HashMap;
-    use std::env::VarError;
-
-    fn lookup_from<'a>(map: &'a HashMap<&str, &str>) -> impl Fn(&str) -> Result<String, VarError> + 'a {
-        |var: &str| map.get(var).map(|v| v.to_string()).ok_or(VarError::NotPresent)
-    }
-
-    // ── 环境变量**覆盖**的拼写（INF-10）────────────────────────────
-
-    /// README 曾写 `SYNAPSE_REDIS__HOST`（`SYNAPSE` 后**单**下划线），而
-    /// `config::Environment` 只认 `SYNAPSE__REDIS__HOST`（**双**下划线）。
-    ///
-    /// INF-10 的处理：保留双下划线为规范写法，同时把单下划线形式当作别名
-    /// （见 [`single_underscore_env_aliases`]），两者都生效；同时设置时规范写法优先。
-    /// 本用例断言真实装配路径（[`builder_with_env_sources`]），不反序列化整份
-    /// `Config`，避免被无关字段的必填性干扰。
-    #[test]
-    fn env_override_accepts_both_separators_after_the_prefix() {
-        let yaml = "redis:\n  host: from-file\n  port: 6379\n";
-        let build = || {
-            builder_with_env_sources(config::File::from_str(yaml, config::FileFormat::Yaml))
-                .build()
-                .expect("config build")
-        };
-
-        // 场景 A：双下划线（规范写法）—— 必须生效。
-        crate::config::test_env::set("SYNAPSE__REDIS__HOST", "double-underscore");
-        assert_eq!(
-            build().get_string("redis.host").expect("redis.host"),
-            "double-underscore",
-            "`SYNAPSE__REDIS__HOST` 必须能覆盖配置文件里的 redis.host"
-        );
-        crate::config::test_env::remove("SYNAPSE__REDIS__HOST");
-
-        // 场景 B：单下划线（README 的旧写法）—— 作为别名生效。
-        crate::config::test_env::set("SYNAPSE_REDIS__HOST", "single-underscore");
-        assert_eq!(
-            build().get_string("redis.host").expect("redis.host"),
-            "single-underscore",
-            "`SYNAPSE_REDIS__HOST`（前缀后单下划线）必须作为别名生效"
-        );
-        crate::config::test_env::remove("SYNAPSE_REDIS__HOST");
-
-        // 场景 C：两者同时设置 —— 规范写法优先。
-        crate::config::test_env::set("SYNAPSE_REDIS__HOST", "single-underscore");
-        crate::config::test_env::set("SYNAPSE__REDIS__HOST", "double-underscore");
-        assert_eq!(
-            build().get_string("redis.host").expect("redis.host"),
-            "double-underscore",
-            "同时设置时 `SYNAPSE__REDIS__HOST` 必须覆盖别名"
-        );
-        crate::config::test_env::remove("SYNAPSE__REDIS__HOST");
-        crate::config::test_env::remove("SYNAPSE_REDIS__HOST");
-    }
-
-    /// 运行时开关（`SYNAPSE_` 后单下划线、**没有** `__` 分隔层级）不能被当成
-    /// 配置别名 —— 否则 `Config` 的 `deny_unknown_fields` 会让启动失败。
-    #[test]
-    fn single_underscore_aliases_ignore_runtime_switches() {
-        let vars = vec![
-            ("SYNAPSE_CONFIG_PATH".to_string(), "./homeserver.yaml".to_string()),
-            ("SYNAPSE_WORKER_ID".to_string(), "worker-1".to_string()),
-            ("SYNAPSE_SKIP_DB_INIT".to_string(), "1".to_string()),
-        ];
-        assert!(single_underscore_env_aliases(vars).is_empty());
-    }
-
-    /// 只有 `__` 嵌套 + 已知顶层 section 才被别名化；未知 section 与非 Unicode
-    /// 之外的杂项一律忽略，避免把拼错的名字变成启动期错误。
-    #[test]
-    fn single_underscore_aliases_only_map_known_sections() {
-        let vars = vec![
-            ("SYNAPSE_REDIS__HOST".to_string(), "legacy".to_string()),
-            ("SYNAPSE_ADMIN_REGISTRATION__SHARED_SECRET".to_string(), "s3cret".to_string()),
-            ("SYNAPSE_FOO__BAR".to_string(), "ignored".to_string()),
-            ("SYNAPSE_REDIS___HOST".to_string(), "malformed".to_string()),
-            ("SYNAPSE_REDIS__PASSWORD".to_string(), String::new()),
-        ];
-        let aliases = single_underscore_env_aliases(vars);
-
-        assert_eq!(aliases.get("REDIS__HOST").map(String::as_str), Some("legacy"));
-        assert_eq!(aliases.get("ADMIN_REGISTRATION__SHARED_SECRET").map(String::as_str), Some("s3cret"));
-        assert!(!aliases.contains_key("FOO__BAR"), "未知顶层 section 不能被别名化");
-        assert!(!aliases.contains_key("REDIS___HOST"), "畸形分隔符（三下划线）必须忽略");
-        assert!(!aliases.contains_key("REDIS__PASSWORD"), "空值不能覆盖配置文件");
-    }
-
-    // ── C9: 部署侧用 env 覆盖 bool（管理员 MFA）──────────────────────
-
-    /// C9 的支点：`security.admin_mfa_required` 是 **bool**，`homeserver.yaml`
-    /// 的 `${VAR}` 插值只作用于 String 字段，无法用它开启 MFA。部署侧只能靠
-    /// `SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED=true` 覆盖 —— 依赖 config crate
-    /// 把环境变量里的字符串 "true" 强制转成 bool。钉死这条行为，否则 config
-    /// 升级后可能静默失效，管理员 MFA 会在无人察觉的情况下被关掉。
-    #[test]
-    fn env_override_coerces_string_to_bool_for_admin_mfa() {
-        let yaml = "security:\n  admin_mfa_required: false\n";
-        let build = || {
-            config::Config::builder()
-                .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
-                .add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
-                .build()
-                .expect("config build")
-        };
-
-        crate::config::test_env::set("SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED", "true");
-        assert!(
-            build().get_bool("security.admin_mfa_required").expect("admin_mfa_required"),
-            "`SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED=true` 必须把字符串强制转成 bool true"
-        );
-        crate::config::test_env::remove("SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED");
-    }
-
-    // ── 登录锁定豁免名单是列表：env 覆盖**不可用**（实测）────────────
-
-    /// 实测：`security.login_lockout_ip_allowlist`（`Vec<String>`）**无法**用
-    /// `SYNAPSE__…` 环境变量覆盖。三种格式均失败（config crate 0.14）：
-    /// 逗号分隔 / JSON 数组 / 带下标（`…_ALLOWLIST__0`）—— 前两者报
-    /// `expected an array`，带下标则退化成 map 仍报 `expected an array`。
-    ///
-    /// 钉死该事实是为了**防止**运维手册写出「用 `SYNAPSE__SECURITY__..._ALLOWLIST`
-    /// 开豁免」这种看似合理、实则静默不生效的指引。结论：只能写在 `homeserver.yaml`。
-    #[test]
-    fn list_valued_security_field_cannot_be_overridden_by_env() {
-        let yaml = "security:\n  login_lockout_ip_allowlist: []\n";
-        let build = || {
-            config::Config::builder()
-                .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
-                .add_source(config::Environment::with_prefix("SYNAPSE").separator("__"))
-                .build()
-                .expect("config build")
-        };
-        for (label, value) in [("comma", "127.0.0.1,10.0.0.0/8"), ("json", "[\"127.0.0.1\"]")] {
-            crate::config::test_env::set("SYNAPSE__SECURITY__LOGIN_LOCKOUT_IP_ALLOWLIST", value);
-            assert!(
-                build().get_array("security.login_lockout_ip_allowlist").is_err(),
-                "格式 `{label}` 若开始生效，说明 config crate 行为变了 —— 应更新用例与文档"
-            );
-            crate::config::test_env::remove("SYNAPSE__SECURITY__LOGIN_LOCKOUT_IP_ALLOWLIST");
-        }
-        // 对照：YAML 列表是唯一可行通道，必须真的解析成两项。
-        let parsed: crate::config::security::SecurityConfig = serde_norway::from_str(
-            "secret: s\nexpiry_time: 1\nrefresh_token_expiry: 2\n\
-             login_lockout_ip_allowlist:\n  - 127.0.0.1\n  - 10.0.0.0/8\n",
-        )
-        .expect("yaml list must deserialize");
-        assert_eq!(parsed.login_lockout_ip_allowlist.len(), 2, "YAML 才是该字段的官方通道");
-    }
-
-    // ── ${VAR} simple substitution ─────────────────────────────────
-
-    #[test]
-    fn resolves_env_var() {
-        let vars = HashMap::from([("HOST", "localhost")]);
-        let result = resolve_env_in_string_with("${HOST}:8080", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "localhost:8080");
-    }
-
-    #[test]
-    fn unresolved_var_becomes_empty() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("host=${MISSING}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "host=");
-    }
-
-    #[test]
-    fn no_placeholders_returns_unchanged() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("plain text", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "plain text");
-    }
-
-    #[test]
-    fn resolves_multiple_vars() {
-        let vars = HashMap::from([("HOST", "example.com"), ("PORT", "443")]);
-        let result = resolve_env_in_string_with("https://${HOST}:${PORT}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "https://example.com:443");
-    }
-
-    // ── ${VAR:-default} syntax ─────────────────────────────────────
-
-    #[test]
-    fn default_syntax_uses_var_when_set() {
-        let vars = HashMap::from([("HOST", "prod.example.com")]);
-        let result = resolve_env_in_string_with("${HOST:-localhost}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "prod.example.com");
-    }
-
-    #[test]
-    fn default_syntax_falls_back_to_default() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("${HOST:-localhost}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "localhost");
-    }
-
-    #[test]
-    fn default_syntax_with_empty_default() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("${HOST:-}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "");
-    }
-
-    // ── ${VAR:=assign} syntax ──────────────────────────────────────
-
-    #[test]
-    fn assign_syntax_uses_var_when_set() {
-        let vars = HashMap::from([("TOKEN", "secret123")]);
-        let result = resolve_env_in_string_with("${TOKEN:=fallback}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "secret123");
-    }
-
-    #[test]
-    fn assign_syntax_falls_back_to_default() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("${TOKEN:=fallback}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "fallback");
-    }
-
-    // ── ${VAR:?error} syntax ───────────────────────────────────────
-
-    #[test]
-    fn required_syntax_returns_value_when_set() {
-        let vars = HashMap::from([("SECRET", "key123")]);
-        let result = resolve_env_in_string_with("${SECRET:?Must set SECRET}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "key123");
-    }
-
-    #[test]
-    fn required_syntax_errors_when_unset() {
-        let vars = HashMap::new();
-        let err = resolve_env_in_string_with("${SECRET:?Must set SECRET}", &lookup_from(&vars)).unwrap_err();
-        assert!(err.contains("SECRET is required"));
-        assert!(err.contains("Must set SECRET"));
-    }
-
-    // ── Edge cases ─────────────────────────────────────────────────
-
-    #[test]
-    fn empty_string_input() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "");
-    }
-
-    #[test]
-    fn adjacent_placeholders() {
-        let vars = HashMap::from([("A", "hello"), ("B", "world")]);
-        let result = resolve_env_in_string_with("${A}${B}", &lookup_from(&vars)).unwrap();
-        assert_eq!(result, "helloworld");
-    }
-
-    #[test]
-    fn nested_braces_in_default_value() {
-        let vars = HashMap::new();
-        let result = resolve_env_in_string_with("${VAR:-default{with}braces}", &lookup_from(&vars)).unwrap();
-        // Regex \$\{([^}]+)\} stops at the first }, so it captures
-        // "VAR:-default{with" and "braces}" remains as literal text.
-        assert_eq!(result, "default{withbraces}");
-    }
-}
+mod tests;

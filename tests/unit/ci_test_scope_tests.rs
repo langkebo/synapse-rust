@@ -472,7 +472,7 @@ fn supply_chain_gate_resets_the_cached_advisory_db() {
 /// ③ baseline == 实测计数（松了会放过新增，紧了会假红）。
 ///
 /// **扫描面排除本文件**：本守卫必须写出被禁模式（文档注释、断言消息、它自己那条 `git grep`
-/// 命令），否则无法自证能变红；不排除的话这 8 处自指命中会把实测值从 39 抬到 47。这里的
+/// 命令），否则无法自证能变红；不排除的话这 8 处自指命中会把实测值从 33 抬到 41。这里的
 /// 排除路径与 `scripts/ci/check_rand_rng_ratchet.sh` 的 `EXCLUDE_GUARD` **必须一致**，
 /// 否则两者算出的实测值不同 —— 本测试当场变红。
 ///
@@ -488,7 +488,7 @@ fn rand_rng_step_is_a_ratchet_with_an_honest_baseline() {
     );
     assert!(
         !ci.contains("Assert rand::rng() is unused"),
-        "不得回到绝对禁令步骤 `Assert rand::rng() is unused`：树上有 47 处存量，政策是禁止新增"
+        "不得回到绝对禁令步骤 `Assert rand::rng() is unused`：树上有 33 处存量，政策是禁止新增"
     );
 
     let measured = std::process::Command::new("bash")
@@ -591,12 +591,13 @@ fn integration_step_reports_every_failure() {
 ///
 /// 2026-09-22 收紧：B'（`298f74b8`）把那 2 处 production unsafe 搬进了测试目标，基线却一直
 /// 停在 2/8 ⇒ 门禁此后每次都报"production unsafe decreased (2 -> 0)"。实测（10/10 workspace 包
-/// prod 全 0、`packages_without_metrics` 为空）后基线改为 **prod=0 / test=9**，本测试随之更新。
+/// prod 全 0、`packages_without_metrics` 为空）后基线改为 **prod=0 / test=9**；
+/// 2026-12-31 重新实测（同口径）后 test-only 由 9 收紧到 **8**（prod 仍为 0）。
 ///
 /// 本测试用**合成报告**离线驱动脚本（不需要 cargo-geiger），钉住 5 件事：
-/// ① 与仓库基线一致的 prod=0 / test=9 ⇒ exit 0；② prod=1 ⇒ exit 1（有人新增）：
+/// ① 与仓库基线一致的 prod=0 / test=8 ⇒ exit 0；② prod=1 ⇒ exit 1（有人新增）：
 /// ③ prod=0 对**合成基线 prod=1** ⇒ exit 1（好事，但必须收紧基线；仓库基线已是 0，无法表达下降，
-/// 故用合成基线保住这条分支的红证明）；④ test=10 ⇒ exit 1；⑤ 逐条清单之和与总数
+/// 故用合成基线保住这条分支的红证明）；④ test=9 ⇒ exit 1；⑤ 逐条清单之和与总数
 /// 不一致的基线 ⇒ exit 2。
 ///
 /// **红证明**：把 Gate 1 改回硬零（`prod_total > 0 ⇒ FAIL`）→ ① 变成 exit 1，本测试 FAILED；
@@ -646,9 +647,9 @@ fn cargo_geiger_gate_is_a_one_way_ratchet() {
         code
     };
 
-    assert_eq!(run(0, 9, "ok", &repo_baseline), 0, "基线内的 prod=0/test=9 必须 PASS");
-    assert_eq!(run(1, 9, "prod-increase", &repo_baseline), 1, "prod 从 0 增加到 1 必须 FAIL（单向棘轮）");
-    assert_eq!(run(0, 10, "test-increase", &repo_baseline), 1, "test-only 超过基线必须 FAIL");
+    assert_eq!(run(0, 8, "ok", &repo_baseline), 0, "基线内的 prod=0/test=8 必须 PASS");
+    assert_eq!(run(1, 8, "prod-increase", &repo_baseline), 1, "prod 从 0 增加到 1 必须 FAIL（单向棘轮）");
+    assert_eq!(run(0, 9, "test-increase", &repo_baseline), 1, "test-only 超过基线必须 FAIL");
 
     // ③ 仓库基线已经是 prod=0，"下降"无法用它表达 ⇒ 用合成基线 prod=1 保住这条分支的红证明。
     let prod_one_baseline = tmp.join("prod-one-baseline.json");

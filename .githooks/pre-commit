@@ -19,6 +19,16 @@
 #    本 hook 会拦下并要求重新 `git add`（否则会把未格式化的暂存快照提交进去）。
 set -uo pipefail
 
+# ── Stage 0（阻断）：暂存区密钥/私钥扫描 ─────────────────────────────────────
+if [ ! -f ./scripts/ci/scan_staged_secrets.sh ]; then
+  echo "❌ 找不到 ./scripts/ci/scan_staged_secrets.sh —— 拒绝在无法执行密钥门禁时提交。"
+  exit 1
+fi
+if ! bash ./scripts/ci/scan_staged_secrets.sh; then
+  echo "❌ 提交被拦下：暂存区密钥扫描未通过。"
+  exit 1
+fi
+
 if [ ! -x ./scripts/quality/preflight.sh ]; then
   echo "❌ 找不到可执行的 ./scripts/quality/preflight.sh —— 拒绝在无法执行门禁时提交。"
   echo "   （门禁绝不允许因'工具缺失'而静默通过；紧急情况用 git commit --no-verify）"

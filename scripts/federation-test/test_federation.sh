@@ -97,7 +97,7 @@ register_user() {
     local container="$1" base_url="$2" username="$3" password="$4"
     local secret nonce
 
-    secret=$(docker exec "$container" printenv ADMIN_SHARED_SECRET 2>/dev/null || echo "")
+    secret=$(docker exec "$container" cat /run/secrets/admin_shared_secret 2>/dev/null || docker exec "$container" printenv ADMIN_SHARED_SECRET 2>/dev/null || echo "")
     if [[ -z "$secret" ]]; then
         warn "$container: ADMIN_SHARED_SECRET unavailable, skipping registration"
         return 1

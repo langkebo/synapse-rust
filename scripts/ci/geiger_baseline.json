@@ -1,26 +1,26 @@
 {
   "prod_unsafe_total": 0,
-  "test_unsafe_total": 9,
-  "note": "cargo-geiger one-way ratchet for BOTH counters: production may only go DOWN (and an unexplained decrease fails, so the number cannot rot into a loose ceiling), test-only may not go UP. 2026-09-22 tightening: the 2 production units recorded on 2026-09-21 were relocated into test targets by the B' landing (commit 298f74b8) and the baseline was never updated, so the gate had been reporting `production unsafe decreased (2 -> 0)`. Re-measured with the gate itself (`python3 scripts/ci/run_cargo_geiger.py`, artifact `artifacts/cargo-geiger.json`): all 10 workspace packages report 0 in every counter of the prod scan, `packages_without_metrics` is empty (nothing silently skipped), and the with-tests scan reports 9 test-only units. Test-only therefore went 8 -> 9, and that +1 is itemised below as the hand-written `libc::atexit` that B' moved out of the production build. Background: docs/archive/audit/GATE_INTEGRITY_FOLLOWUP_2026-09-19_LOG.md.",
+  "test_unsafe_total": 8,
+  "note": "cargo-geiger one-way ratchet for BOTH counters: production may only go DOWN (and an unexplained decrease fails, so the number cannot rot into a loose ceiling), test-only may not go UP. 2026-09-22 tightening: the 2 production units recorded on 2026-09-21 were relocated into test targets by the B' landing (commit 298f74b8) and the baseline was never updated, so the gate had been reporting `production unsafe decreased (2 -> 0)`. 2026-12-31 re-measurement with the gate itself (`python3 scripts/ci/run_cargo_geiger.py`, artifact `artifacts/cargo-geiger.json`): all 10 workspace packages report 0 in every counter of the prod scan, `packages_without_metrics` is empty (nothing silently skipped), and the with-tests scan reports 8 test-only units (synapse-common=2, synapse-services=2, synapse-rust=4). Test-only went 9 -> 8, so the baseline is tightened to 8 and the site justifications below are refreshed with current line numbers. Background: docs/archive/audit/GATE_INTEGRITY_FOLLOWUP_2026-09-19_LOG.md.",
   "prod_unsafe_sites": [],
   "test_unsafe_sites": [
     {
       "package": "synapse-common",
       "count": 2,
-      "why": "Hand-written `#[cfg(test)]` blocks calling `std::env::set_var`/`remove_var` in synapse-common/src/config/mod.rs (:2316, :2322) — Rust 2024 requires `unsafe` for those.",
-      "review_by": "2026-12-21"
+      "why": "The only test-env access helpers in the crate: `std::env::set_var` / `remove_var` at synapse-common/src/config/mod.rs:558 and :564 (inside the `#[cfg(test)]`-only helper module started at :543). Rust 2024 requires `unsafe` for process-env mutation; production builds never compile these calls.",
+      "review_by": "2027-06-30"
     },
     {
       "package": "synapse-services",
       "count": 2,
-      "why": "Same pattern in synapse-services/src/worker/topology_validator.rs (:725, :737, inside `mod tests`).",
-      "review_by": "2026-12-21"
+      "why": "Same `std::env::set_var` / `remove_var` test-only helper pattern in synapse-services/src/worker/topology_validator.rs:858 and :870 (inside `mod tests`); no production unsafe in the crate.",
+      "review_by": "2027-06-30"
     },
     {
       "package": "synapse-rust",
-      "count": 5,
-      "why": "Two kinds, both test-build-only (the production build is 0): (a) 1 hand-written unit — `synapse-common/tests-support/exit_hook_impl.rs:62` (single `#[path]`-included file since 2026-10-23; the four byte-identical `src/test_exit_hook.rs:29` copies it replaced are gone, per-crate unit count unchanged), `unsafe { libc::atexit(synapse_common::test_schema_guard::drain_schemas_at_exit) }`, added by the B' landing (298f74b8) so the process-exit schema drain is registered without any `unsafe` in a shipped binary; `libc` is a `[dev-dependencies]` entry. (b) 4 cargo-geiger span/target attribution products (one per test target) from macro expansion — the same `format_args!` / `.await`-tokio-macro class as the historical entries; `tests/` itself contains no `unsafe` literal. This 5 is the old 4 plus (a); the production side of B' is the 2 -> 0 decrease that this file now records.",
-      "review_by": "2026-12-21"
+      "count": 4,
+      "why": "Two kinds, both test-build-only (the production build is 0): (a) 1 hand-written unit — `synapse-common/tests-support/exit_hook_impl.rs:66` (single `#[path]`-included file), `unsafe { libc::atexit(synapse_common::test_schema_guard::drain_schemas_at_exit) }`, added by the B' landing (298f74b8) so the process-exit schema drain is registered without any `unsafe` in a shipped binary; `libc` is a `[dev-dependencies]` entry. (b) 3 cargo-geiger span/target attribution products (one per test target) from macro expansion — the same `format_args!` / `.await`-tokio-macro class as historical entries; `tests/` contains no non-comment `unsafe` literal (verified 2026-12-31: grep for `unsafe {` finds only the sites listed here and in the two crates above). This count went 5 -> 4 in the 2026-12-31 re-measurement (one attribution unit disappeared); the hand-written site and the 2+2 env helpers above are all still present.",
+      "review_by": "2027-06-30"
     }
   ]
 }

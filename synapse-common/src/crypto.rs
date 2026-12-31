@@ -955,7 +955,6 @@ mod tests {
     // 改变输出格式（大端/小端、大小写、是否带分隔符），而 `state_record` 的
     // 房间状态哈希与 `ledger_export` 的路由面指纹都是**持久化/对外**的值。
     // 所以这里把 hex 的**逐字符**形态也钉住。
-
     #[test]
     fn sha256_matches_nist_vectors_and_hex_lowercase() {
         assert_eq!(
@@ -1084,6 +1083,7 @@ mod tests {
             checked,
             vec![
                 "admin_totp.rs",
+                "attestation_verifier.rs",
                 "federation_sign_request.rs",
                 "generate_test_keypair.rs",
                 "healthcheck.rs",

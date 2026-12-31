@@ -215,14 +215,9 @@ async fn anonymous_access_is_401_missing_token() {
     let (status, body) = send(&app, "GET", BASE, None, None).await;
     assert_error(status, &body, StatusCode::UNAUTHORIZED, "M_MISSING_TOKEN", "匿名读列表");
 
-    let (status, body) = send(
-        &app,
-        "POST",
-        BASE,
-        None,
-        Some(json!({ "event_id": "$anon:matrix.top", "room_id": "!anon:matrix.top" })),
-    )
-    .await;
+    let (status, body) =
+        send(&app, "POST", BASE, None, Some(json!({ "event_id": "$anon:matrix.top", "room_id": "!anon:matrix.top" })))
+            .await;
     assert_error(status, &body, StatusCode::UNAUTHORIZED, "M_MISSING_TOKEN", "匿名写举报");
 }
 
@@ -353,8 +348,7 @@ async fn resolve_report_records_actor_reason_and_timestamp() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
     let actor = admin_user_id(&app, &token).await;
-    let id =
-        report_id(&create_report(&app, &token, "$p11-resolve:matrix.top", "!p11-resolve:matrix.top", None).await);
+    let id = report_id(&create_report(&app, &token, "$p11-resolve:matrix.top", "!p11-resolve:matrix.top", None).await);
 
     let (status, resolved) =
         send(&app, "POST", &format!("{BASE}/{id}/resolve"), Some(&token), Some(json!({ "reason": "handled" }))).await;
@@ -373,8 +367,7 @@ async fn resolve_report_records_actor_reason_and_timestamp() {
 async fn dismiss_report_marks_dismissed() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
-    let id =
-        report_id(&create_report(&app, &token, "$p11-dismiss:matrix.top", "!p11-dismiss:matrix.top", None).await);
+    let id = report_id(&create_report(&app, &token, "$p11-dismiss:matrix.top", "!p11-dismiss:matrix.top", None).await);
 
     let (status, dismissed) =
         send(&app, "POST", &format!("{BASE}/{id}/dismiss"), Some(&token), Some(json!({ "reason": "noise" }))).await;
@@ -391,9 +384,8 @@ async fn dismiss_report_marks_dismissed() {
 async fn escalate_report_raises_score_and_accepts_missing_reason() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
-    let id = report_id(
-        &create_report(&app, &token, "$p11-escalate:matrix.top", "!p11-escalate:matrix.top", Some(7)).await,
-    );
+    let id =
+        report_id(&create_report(&app, &token, "$p11-escalate:matrix.top", "!p11-escalate:matrix.top", Some(7)).await);
 
     // escalate 的 reason 可选：空体也必须成功（否则"升级"会被 400 挡掉）。
     let (status, escalated) = send(&app, "POST", &format!("{BASE}/{id}/escalate"), Some(&token), None).await;
@@ -439,8 +431,7 @@ async fn resolve_and_dismiss_require_reason_field() {
 async fn put_report_updates_status_and_score() {
     let app = new_app().await;
     let (token, _username) = get_admin_token(&app).await;
-    let id =
-        report_id(&create_report(&app, &token, "$p11-update:matrix.top", "!p11-update:matrix.top", Some(1)).await);
+    let id = report_id(&create_report(&app, &token, "$p11-update:matrix.top", "!p11-update:matrix.top", Some(1)).await);
 
     let (status, updated) =
         send(&app, "PUT", &format!("{BASE}/{id}"), Some(&token), Some(json!({ "status": "resolved", "score": 42 })))

@@ -106,6 +106,16 @@ x-worker-base: &worker-base
     REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
     RUST_LOG: ${RUST_LOG:-info}
     TZ: ${TZ:-Asia/Shanghai}
+    # 与基础 dev 栈一致：worker 只绑定内部网络，显式声明非部署锁定并沿用 dev mTLS 默认值。
+    CLIENT_ACCESS_MODE: "app_only"
+    CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-optional}
+    SYNAPSE_DEPLOYMENT_LOCKDOWN: ${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}
+  secrets:
+    - smtp_password
+    - turn_shared_secret
+    - admin_shared_secret
+    - registration_shared_secret
+    - admin_mfa_shared_secret
   volumes:
     - ./config:/app/config:ro
     - ./data:/app/data

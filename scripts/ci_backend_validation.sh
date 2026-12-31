@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOCKER_DIR="$ROOT_DIR/docker"
 MODE="${1:-all}"
 TEMP_ENV_CREATED=false
+CREATED_SECRET_FILES=()
 IMAGE_BUILT=false
 SERVICES_STARTED=false
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.dev-host-access.yml)
@@ -103,6 +104,8 @@ CSRF_SECRET=ci-csrf-secret-ci-csrf-secret-ci-csrf-secret-01
 # 守卫：`tests/unit/ci_test_scope_tests.rs::ci_env_seeds_every_required_variable`。
 TOKEN_HASH_SECRET=ci-token-hash-secret-ci-token-hash-secret-01
 ADMIN_SHARED_SECRET=ci-admin-secret
+ADMIN_MFA_SHARED_SECRET=CIADMINMFASHAREDSECRET234567
+SMTP_PASSWORD=ci-smtp-password
 # 本地/CI 参考栈显式允许 development attestation stub（homeserver.yaml 默认 app_only，
 # 生产配置不得设置本项；生产必须切 production verifier）。
 CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER=true
@@ -124,10 +127,43 @@ load_docker_env() {
     set +a
 }
 
+# dev/CI 栈的 homeserver.yaml 通过 /run/secrets 读取固定共享密钥；compose 在宿主侧
+# 用 ./secrets/ 作为 Docker secret 文件源。缺失时从已加载的 .env 值物化(0600)。
+ensure_docker_secret_files() {
+    local dir="$DOCKER_DIR/secrets"
+    mkdir -p "$dir"
+    chmod 700 "$dir" 2>/dev/null || true
+    local pair name env_name value
+    for pair in \
+        smtp_password=SMTP_PASSWORD \
+        turn_shared_secret=TURN_SHARED_SECRET \
+        admin_shared_secret=ADMIN_SHARED_SECRET \
+        registration_shared_secret=REGISTRATION_SHARED_SECRET \
+        admin_mfa_shared_secret=ADMIN_MFA_SHARED_SECRET; do
+        name="${pair%%=*}"
+        env_name="${pair##*=}"
+        if [ -s "$dir/$name" ]; then
+            continue
+        fi
+        value="${!env_name:-}"
+        if [ -z "$value" ]; then
+            log "缺少 ${env_name}，无法物化 dev secret 文件: $dir/$name"
+            return 1
+        fi
+        (umask 077; printf '%s\n' "$value" >"$dir/$name")
+        CREATED_SECRET_FILES+=("$dir/$name")
+    done
+}
+
 cleanup() {
     if [ "$SERVICES_STARTED" = true ]; then
         docker_compose down -v --remove-orphans >/dev/null 2>&1 || true
     fi
+    local secret_file
+    for secret_file in ${CREATED_SECRET_FILES[@]+"${CREATED_SECRET_FILES[@]}"}; do
+        rm -f "$secret_file"
+    done
+    rmdir "$DOCKER_DIR/secrets" 2>/dev/null || true
     if [ "$TEMP_ENV_CREATED" = true ]; then
         rm -f "$DOCKER_DIR/.env"
     fi
@@ -523,6 +559,7 @@ trap on_error ERR
 
 ensure_docker_env
 load_docker_env
+ensure_docker_secret_files
 ensure_auth_token_signing_key
 ensure_clean_stack
 

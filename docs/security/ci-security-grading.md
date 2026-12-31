@@ -12,7 +12,7 @@
 | `cargo-audit` | CVE / 安全公告 | **Grade A (阻断)** | 高危/中危 CVE 未列入 ignore 清单 | `.cargo/audit.toml` |
 | `cargo-geiger` | `unsafe` 代码检测 | **Grade A (阻断)** | production `unsafe` 单向棘轮（只许减少；减少须收紧基线）| `scripts/ci/run_cargo_geiger.py` + `geiger_baseline.json` |
 | `cargo-outdated` | 依赖新鲜度 | **Grade B (警告)** | 安全相关 crate 有更新时告警 | CI 步骤 (`continue-on-error: true`) |
-| `rand::rng()` 扫描 | 特定漏洞防护 | **Grade A (阻断)** | **新增** `rand::rng()` 调用（棘轮，baseline 47）| `scripts/ci/check_rand_rng_ratchet.sh` |
+| `rand::rng()` 扫描 | 特定漏洞防护 | **Grade A (阻断)** | **新增** `rand::rng()` 调用（棘轮，baseline 33）| `scripts/ci/check_rand_rng_ratchet.sh` |
 
 ---
 

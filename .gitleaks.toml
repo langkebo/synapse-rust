@@ -1,0 +1,23 @@
+title = "TJG secrets policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "tjg-env-credential-assignment"
+description = "Hardcoded TJG credential assignment"
+regex = '''(?i)\b(TURN_SHARED_SECRET|SMTP_PASSWORD|POSTGRES_PASSWORD|REDIS_PASSWORD|ADMIN_SHARED_SECRET|REGISTRATION_SHARED_SECRET|ADMIN_MFA_SHARED_SECRET|TOKEN_HASH_SECRET|ATTESTATION_VERIFIER_TOKEN)\b\s*[:=]\s*["']?([A-Za-z0-9+/=._-]{12,})'''
+secretGroup = 2
+
+[rules.allowlist]
+description = "Only templates and explicit docs examples may contain placeholder-like assignments"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)docs/''',
+]
+
+[allowlist]
+description = "Exact-path allowlist for public test fixtures only (never broad directories)"
+paths = [
+  '''^src/bin/attestation_verifier/testdata/apple-test-key\.p8$''',
+]

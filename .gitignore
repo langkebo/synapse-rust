@@ -16,6 +16,16 @@ docker/.env
 # 签名密钥（不应入仓）
 *.key
 signing.key
+*.pem
+*.p12
+*.pfx
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+# 公开测试夹具（仅测试用假密钥）显式放行
+!src/bin/attestation_verifier/testdata/apple-test-key.p8
 
 # 生产配置文件（包含真实密码）。锚定根目录：入仓模板 docker/config/homeserver.yaml
 # 在任意层级都叫这个名字，未锚定会一并匹配，故收紧为根级规则。
@@ -90,6 +100,10 @@ docker/deploy/logs/
 # 由部署流程生成，绝不可入仓；目录内只保留可提交的 README 说明。
 docker/deploy/prometheus/auth/*
 !docker/deploy/prometheus/auth/README.md
+
+# 固定共享 Secret 文件（由显式 provision 导入，绝不可入仓）
+docker/deploy/secrets/
+docker/secrets/
 
 # /app/data 的宿主机落点（compose 把 `./synapse-data` 挂到容器的 /app/data）。
 # 内含服务端 megolm 静态密钥 megolm.key、联邦签名私钥 signing.key（二者已由上面的

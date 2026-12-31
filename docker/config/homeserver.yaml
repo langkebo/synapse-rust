@@ -7,7 +7,7 @@ server:
   public_baseurl: "${PUBLIC_BASEURL:-http://localhost:8008}"
   signing_key_path: "/app/data/signing.key"
   macaroon_secret_key: "${MACAROON_SECRET:?MACAROON_SECRET is required}"
-  registration_shared_secret: "${REGISTRATION_SHARED_SECRET:?REGISTRATION_SHARED_SECRET is required}"
+  registration_shared_secret: "file:/run/secrets/registration_shared_secret"
   max_upload_size: 209715200
   # 单个请求的墙钟上限（秒）。缺省（不写）即 30s；长轮询端点（/sync、/events）另有
   # 上限（缺省 90s，并会与请求里的 ?timeout= 取较大者再加 15s 余量）。
@@ -200,7 +200,9 @@ smtp:
   host: "${SMTP_HOST:-}"
   port: 587
   username: "${SMTP_USERNAME:-}"
-  password: "${SMTP_PASSWORD:-}"
+  # 不直接写值：由 auth_secrets.smtp_password 的 file: SecretRef 覆盖，
+  # 文件由 docker-compose secrets 只读挂载到 /run/secrets/smtp_password。
+  password: ""
   from: "${SMTP_FROM:-}"
   # true = STARTTLS（587 端口常见）；内网纯明文中继才设 false ——
   # 那意味着验证码在链路上明文可见。
@@ -295,10 +297,10 @@ security:
   csrf_secret: "${CSRF_SECRET:?CSRF_SECRET is required}"
   expiry_time: 86400
   refresh_token_expiry: 604800
-  # P1-02: lowered from m=65536/t=3 to m=32768/t=2 to cut per-login Argon2 cost.
+  # 恢复 OWASP 推荐下限（m=65536 / t=3 / p=1），避免启动时告警。
   # Only affects newly created hashes; existing hashes keep their embedded params.
-  argon2_m_cost: 32768
-  argon2_t_cost: 2
+  argon2_m_cost: 65536
+  argon2_t_cost: 3
   argon2_p_cost: 4
   allow_legacy_hashes: false
   login_failure_lockout_threshold: 5
@@ -340,11 +342,11 @@ security:
   # C9: 管理员 MFA 的 TOTP 共享密钥（base32）。默认空——dev 栈不设置
   # ADMIN_MFA_SHARED_SECRET 时 admin_mfa_required 保持 false；部署栈由
   # docker-compose 注入 SYNAPSE__SECURITY__ADMIN_MFA_REQUIRED=true 并强制本项非空。
-  admin_mfa_shared_secret: "${ADMIN_MFA_SHARED_SECRET:-}"
+  admin_mfa_shared_secret: "file:/run/secrets/admin_mfa_shared_secret"
 
 admin_registration:
   enabled: true
-  shared_secret: "${ADMIN_SHARED_SECRET:?ADMIN_SHARED_SECRET is required}"
+  shared_secret: "file:/run/secrets/admin_shared_secret"
   nonce_timeout_seconds: 60
   allow_external_access: false
   production_only: false
@@ -530,7 +532,9 @@ voip:
   # 语义变化说明（不是放宽安全）：值为空时 `generate_turn_credentials` 返回错误，
   # `/voip/turnServer` 与 `rtc/transports` 的 ICE server 条目**都不再下发** ——
   # 也就是「不配就没有 TURN」，而不是「用弱默认密钥」。生产环境仍应配强口令。
-  turn_shared_secret: "${TURN_SHARED_SECRET:-}"
+  # 固定密钥来自只读 secret 文件（与 coturn static-auth-secret 保持一致）；
+  # 禁止把真实值直接写进 YAML/.env.example。
+  turn_shared_secret: "file:/run/secrets/turn_shared_secret"
   turn_user_lifetime: "1h"
   turn_allow_guests: false
   stun_uris:
@@ -630,12 +634,15 @@ experimental:
 # 默认 matrix_open 不挂载新中间件，行为与性能保持不变；audit 只记录不拦截；
 # app_only 仅允许携带有效设备 Proof 的桌面端/移动端访问。
 client_access:
-  # 灰度最终阶段：app_only 强制所有受保护请求携带并校验 Proof / 绑定 / mTLS / Origin /
-  # 平台应用证明。可按灰度流程以 CLIENT_ACCESS_MODE=audit 或 matrix_open 临时回退。
-  # 当前参考部署缺少 Play Integrity / DeviceCheck 外部凭据，平台应用证明临时降为 optional
-  # （如下 require_attestation=false）；Proof / nonce 防重放 / mTLS / Origin 仍为强制项，
-  # 凭据就绪后按下方说明切 production 并把 android/ios 恢复 required。
+  # 项目明确不支持 Web 客户端：后端部署强制 app_only + mTLS required，受保护请求必须
+  # 携带并校验 Proof / 绑定 / mTLS / Origin / 平台应用证明。deploy.sh、容器 entrypoint
+  # 与运行时校验（SYNAPSE_DEPLOYMENT_LOCKDOWN=1）三层拒绝 matrix_open/audit/optional/off。
+  # 本地非部署 dev-local 可独立覆盖；当前参考部署缺少 Play Integrity / DeviceCheck 外部
+  # 凭据，平台应用证明临时降为 optional（如下 require_attestation=false）；Proof / nonce
+  # 防重放 / mTLS / Origin 仍为强制项，凭据就绪后按下方说明切 production 并把 android/ios
+  # 恢复 required。
   mode: "${CLIENT_ACCESS_MODE:-app_only}"
+  # 仅允许 Tauri WebView 来源；禁止加入 http(s)://localhost:* 等浏览器来源。
   allowed_client_origins:
     - "tauri://localhost"
     - "http://tauri.localhost"
@@ -683,15 +690,14 @@ client_access:
   attestation_timeout_seconds: 5
   attestation_verifier_auth_token: "file:/app/data/attestation_verifier_token"
   attestation_cache_ttl_seconds: 60
-  # Origin 强制匹配 allowed_client_origins（Tauri WebView 与浏览器客户端）。
+  # Origin 强制匹配 allowed_client_origins（仅 Tauri WebView 来源，不支持浏览器客户端）。
   require_origin: true
   # mTLS：nginx 使用 ssl_client_certificate 校验客户端证书，并通过
   # $ssl_client_escaped_cert 覆盖 X-Forwarded-Client-Cert；后端只信任代理子网。
-  # 灰度：off -> optional（缺证书放行，携带证书仍严格校验）-> required（强制证书）。
-  # 参考/生产部署默认 required（deploy compose 与 .env 显式 required，客户端证书已分发到
-  # Tjg/certs/client-mtls/）；这里的 optional 仅是没有注入环境变量的本地/CI 开发栈兜底。
+  # 部署强制 required（compose 字面量 + SYNAPSE_DEPLOYMENT_LOCKDOWN=1 双重锁定）。
+  # 本地 dev-local 如需调试可在独立 dev 配置中显式覆盖，但禁止外层部署继承。
   require_mtls: false
-  mtls_mode: "${CLIENT_ACCESS_MTLS_MODE:-optional}"
+  mtls_mode: "${CLIENT_ACCESS_MTLS_MODE:-required}"
   mtls_client_cert_header: "x-forwarded-client-cert"
   mtls_trusted_proxies:
     # 仅信任固定 IP 的 nginx 容器；不能信任整个 Docker 子网（端口发布 SNAT 源为网关 IP，
@@ -743,4 +749,4 @@ auth_secrets:
     keys:
       - kid: "2026-12"
         key: "file:/app/data/auth_password_pepper_2026_12.secret"
-  # smtp_password: "env:SMTP_PASSWORD"
+  smtp_password: "file:/run/secrets/smtp_password"

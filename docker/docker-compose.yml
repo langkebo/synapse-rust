@@ -70,8 +70,19 @@ services:
       SYNAPSE_SKIP_SCHEMA_CHECK: ${SYNAPSE_SKIP_SCHEMA_CHECK:-false}
       SYNAPSE__SERVER__MEGOLM_ENCRYPTION_KEY_PATH: ${SYNAPSE_MEGOLM_ENCRYPTION_KEY_PATH:-/app/data/megolm.key}
       TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRET must be set (>=32 bytes)}
+      # dev 栈只绑定 127.0.0.1：显式声明非部署锁定（部署栈由 deploy compose 锁定为 1），
+      # 并将 mTLS 默认为 optional 以保留本地无证书联调能力；模式仍固定 app_only。
+      CLIENT_ACCESS_MODE: "app_only"
+      CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-optional}
+      SYNAPSE_DEPLOYMENT_LOCKDOWN: ${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}
       RUST_LOG: ${RUST_LOG:-info}
       TZ: ${TZ:-Asia/Shanghai}
+    secrets:
+      - smtp_password
+      - turn_shared_secret
+      - admin_shared_secret
+      - registration_shared_secret
+      - admin_mfa_shared_secret
     volumes:
       # [O3-13] 移除 ./logs 挂载：homeserver.yaml 未配置文件日志路径，
       # 日志走 stdout（docker logs 采集），此挂载语义为空。
@@ -155,6 +166,12 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       RUST_LOG: ${RUST_LOG:-info}
       TZ: ${TZ:-Asia/Shanghai}
+    secrets:
+      - smtp_password
+      - turn_shared_secret
+      - admin_shared_secret
+      - registration_shared_secret
+      - admin_mfa_shared_secret
     volumes:
       - ./data:/app/data
       - ./config:/app/config:ro
@@ -267,6 +284,20 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+# dev/CI 固定共享密钥（由 scripts/ops/provision_secrets.sh 或 CI 种子写入 ./secrets/，
+# 目录已 git 忽略）。缺失时 compose 直接失败（fail-closed），不会自动生成新值。
+secrets:
+  smtp_password:
+    file: ${TJG_SECRETS_DIR:-./secrets}/smtp_password
+  turn_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/turn_shared_secret
+  admin_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/admin_shared_secret
+  registration_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/registration_shared_secret
+  admin_mfa_shared_secret:
+    file: ${TJG_SECRETS_DIR:-./secrets}/admin_mfa_shared_secret
+
 volumes:
   # [O3-14] 数据卷标签：便于运维发现与备份
   postgres_data:

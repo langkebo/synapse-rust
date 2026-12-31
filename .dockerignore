@@ -86,6 +86,12 @@ docker/deploy/wal_archive/
 docker/deploy/logs/
 docker/deploy/media/
 docker/deploy/ssl/
+# 部署期密钥、监控凭据与 nginx 证书（含 server.key / htpasswd），
+# 运行时通过挂载注入，不得进入构建上下文或 builder 缓存。
+docker/deploy/secrets/
+docker/deploy/prometheus/auth/
+docker/deploy/nginx/
+docker/secrets/
 docker/deploy/test-results/
 docker/deploy/synapse-data/
 

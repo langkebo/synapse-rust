@@ -354,6 +354,7 @@ fn insert_expected_package(
 
 #[tokio::main]
 async fn main() {
+    synapse_rust::common::crypto::ensure_token_hash_secret_or_exit("attestation_verifier");
     let bind = std::env::var("ATTESTATION_VERIFIER_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
     let mode = match read_mode() {
         Ok(mode) => mode,

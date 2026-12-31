@@ -59,6 +59,27 @@ if [ -n "${CLIENT_ACCESS_MTLS_MODE:-}" ]; then
     esac
 fi
 
+# 部署锁定：项目不提供 Web 客户端，所有后端部署强制 app_only + mTLS required。
+# 本地非部署开发（未设置 SYNAPSE_DEPLOYMENT_LOCKDOWN=1）不受此分支限制。
+if [ "$(normalize_lower "${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}")" = "1" ]; then
+    mode="$(normalize_lower "${CLIENT_ACCESS_MODE:-}")"
+    if [ "$mode" != "app_only" ]; then
+        fail "部署环境强制 CLIENT_ACCESS_MODE=app_only（当前值: ${CLIENT_ACCESS_MODE:-<未设置>}）；禁止 matrix_open/audit 或缺失"
+    fi
+    mtls_mode="$(normalize_lower "${CLIENT_ACCESS_MTLS_MODE:-}")"
+    if [ "$mtls_mode" != "required" ]; then
+        fail "部署环境强制 CLIENT_ACCESS_MTLS_MODE=required（当前值: ${CLIENT_ACCESS_MTLS_MODE:-<未设置>}）；禁止 optional/off"
+    fi
+    require_mtls="$(normalize_lower "${CLIENT_ACCESS_REQUIRE_MTLS:-}")"
+    if [ -n "$require_mtls" ] && [ "$require_mtls" != "true" ]; then
+        fail "部署环境禁止 CLIENT_ACCESS_REQUIRE_MTLS=false（当前值: ${CLIENT_ACCESS_REQUIRE_MTLS}）"
+    fi
+    allow_dev_verifier="$(normalize_lower "${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-false}")"
+    if [ "$verifier_mode" = "production" ] && [ "$allow_dev_verifier" != "false" ]; then
+        fail "attestation_verifier_mode=production 时必须设置 CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER=false（当前值: ${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-<未设置>}）"
+    fi
+fi
+
 if [ "$verifier_mode" != "production" ]; then
     exit 0
 fi

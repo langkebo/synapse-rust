@@ -49,10 +49,7 @@ async fn admin_totp_secret_round_trip_and_step_reuse_claim() {
         "an older TOTP step (drift window) must be rejected after a newer one was used"
     );
     assert!(storage.claim_admin_totp_step(&user_id, step + 1).await.expect("claim"), "the next TOTP step must pass");
-    assert!(
-        storage.claim_admin_totp_step(&user_id, step + 1).await.expect("claim"),
-        "the new step is reusable too"
-    );
+    assert!(storage.claim_admin_totp_step(&user_id, step + 1).await.expect("claim"), "the new step is reusable too");
 
     sqlx::query("DELETE FROM users WHERE user_id = $1").bind(&user_id).execute(&*pool).await.expect("cleanup");
 }

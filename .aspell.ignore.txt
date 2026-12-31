@@ -90,6 +90,7 @@ argparse
 args
 argv
 arraybuffer
+asar
 asc
 asic
 asid
@@ -308,6 +309,7 @@ doctest
 dod
 domainless
 dos
+dpapi
 dpop
 dsig
 dsl
@@ -561,6 +563,7 @@ keyverificationmanager
 kib
 kms
 kpi
+kubernetes
 langkebo
 launchd
 lcov
@@ -911,6 +914,7 @@ rtc
 rto
 rtt
 rulebook
+ruleset
 ruma
 runbook
 runtimefetch
