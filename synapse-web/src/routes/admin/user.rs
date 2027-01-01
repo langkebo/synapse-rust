@@ -447,15 +447,14 @@ pub async fn deactivate_user(
     MatrixPath(user_id): MatrixPath<UserId>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    let user = resolve_user(&ctx, &user_id).await?;
     // A4 (API 路由审计 2026-09-04): 拒绝 admin 停用自己——单 admin 部署会失去全部管理
-    // 能力且无回退。返回 400 而非 403：这是业务约束，不是权限不足。
-    if admin.user_id == user_id.as_str() {
+    // 能力且无回退。用规范化后的 user_id 比较，避免大小写/别名路径绕过自停用守卫。
+    if admin.user_id == user.user_id {
         return Err(ApiError::bad_request(
             "Cannot deactivate your own admin account; ask another admin to perform this action".to_string(),
         ));
     }
-
-    let user = resolve_user(&ctx, &user_id).await?;
 
     // 停用管理员同样是"可用性族"：单 super_admin 部署里被停用后无人能恢复。
     ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
@@ -1003,6 +1002,7 @@ pub async fn update_account(
     if body.admin.is_some() {
         ensure_super_admin_for_privilege_change(&admin)?;
     }
+    ensure_super_admin_when_target_is_admin(user.is_admin, &admin)?;
     ctx.admin_user_service
         .update_account(canonical_user_id, body.displayname.as_deref(), body.avatar_url.as_deref(), body.admin)
         .await?;

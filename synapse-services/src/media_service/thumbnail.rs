@@ -9,6 +9,8 @@ const MAX_TOTAL_THUMBNAIL_FILES: usize = 100_000;
 const MAX_TOTAL_THUMBNAIL_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const MAX_ANIMATED_FRAMES: usize = 256;
 const MAX_ANIMATED_TOTAL_PIXELS: u64 = 64_000_000;
+/// 串行化「配额检查 + 目标文件占位」，关闭并发请求之间的配额 TOCTOU。
+static THUMBNAIL_QUOTA_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl MediaService {
     /// 把请求尺寸向上归一到固定档位；超过上限的请求落在最大档位。
@@ -101,7 +103,29 @@ impl MediaService {
             return Ok(content);
         }
 
-        self.ensure_thumbnail_quota(media_id).await?;
+        // 配额检查与占位文件同一临界区：并发请求看到占位文件后计入配额，
+        // 不会出现多个请求同时通过检查后一起写爆配额/变体上限。
+        let reserved = {
+            let _guard = THUMBNAIL_QUOTA_LOCK.lock().await;
+            if thumbnail_path.exists() {
+                false
+            } else {
+                self.ensure_thumbnail_quota(media_id).await?;
+                match tokio::fs::OpenOptions::new().write(true).create_new(true).open(&thumbnail_path).await {
+                    Ok(_) => true,
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+                    Err(error) => {
+                        return Err(ApiError::internal_with_cause("Failed to reserve thumbnail file", error));
+                    }
+                }
+            }
+        };
+        if !reserved {
+            match tokio::fs::read(&thumbnail_path).await {
+                Ok(content) if !content.is_empty() => return Ok(content),
+                _ => {}
+            }
+        }
 
         let original_content = self.download_media(server_name, media_id).await?;
 
@@ -114,17 +138,28 @@ impl MediaService {
             Ok(Ok(t)) => t,
             // BE-25: 生成失败不再静默回退整份原图；保留原错误语义（400 不支持 / 500 失败）。
             Ok(Err(e)) => {
+                if reserved {
+                    drop(tokio::fs::remove_file(&thumbnail_path).await);
+                }
                 ::tracing::warn!(media_id = %media_id, width = width, height = height, method = %method, error = %e, "Thumbnail generation failed");
                 return Err(e);
             }
-            Err(e) => return Err(ApiError::internal_with_cause("Thumbnail generation task panicked", e)),
+            Err(e) => {
+                if reserved {
+                    drop(tokio::fs::remove_file(&thumbnail_path).await);
+                }
+                return Err(ApiError::internal_with_cause("Thumbnail generation task panicked", e));
+            }
         };
 
         if let Err(e) = tokio::fs::write(&thumbnail_path, &thumbnail).await {
+            if reserved {
+                drop(tokio::fs::remove_file(&thumbnail_path).await);
+            }
             ::tracing::warn!(
                 media_id = %media_id,
-                width,
-                height,
+                width = width,
+                height = height,
                 method = %method,
                 animated = %animated,
                 thumbnail_filename = %thumbnail_filename,
@@ -136,54 +171,6 @@ impl MediaService {
         }
 
         Ok(thumbnail)
-    }
-
-    /// Best-effort index row for one generated thumbnail variant.
-    ///
-    /// The file on disk stays the source of truth for serving; this row is the
-    /// queryable index of what has been generated, so failures are logged and
-    /// swallowed — a request must never fail because the index is unwritable.
-    ///
-    /// `width` / `height` are the clamped request dimensions (identical to the
-    /// cache key and the file name), not the decoded output size (which
-    /// `Scale` may shrink to preserve aspect ratio); see
-    /// [`AdminMediaStorage::upsert_thumbnail`].
-    async fn register_thumbnail(
-        &self,
-        media_id: &str,
-        width: u32,
-        height: u32,
-        method: &str,
-        animated: bool,
-        size: i64,
-    ) {
-        let Some(storage) = &self.admin_media_storage else {
-            return;
-        };
-        let (Ok(width), Ok(height)) = (i32::try_from(width), i32::try_from(height)) else {
-            ::tracing::warn!(
-                media_id = %media_id,
-                width,
-                height,
-                "Thumbnail dimensions exceed INTEGER range; skipping index row"
-            );
-            return;
-        };
-        let content_type = if animated { "image/webp" } else { "image/jpeg" };
-        if let Err(e) = storage
-            .upsert_thumbnail(media_id, width, height, method, content_type, size, current_timestamp_millis(), animated)
-            .await
-        {
-            ::tracing::error!(
-                media_id = %media_id,
-                width,
-                height,
-                method = %method,
-                animated,
-                error = %e,
-                "Failed to record thumbnail index row"
-            );
-        }
     }
 
     /// Remove every cached thumbnail file belonging to `media_id`.
@@ -286,6 +273,9 @@ impl MediaService {
         reader.limits(Self::image_decode_limits(MAX_IMAGE_DIMENSION));
 
         let mut img = reader.decode().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
+        // 禁止把小图放大到请求尺寸（如 1x1 放大到 2048x2048），避免无意义的内存与 CPU 放大。
+        let target_width = target_width.min(img.width()).max(1);
+        let target_height = target_height.min(img.height()).max(1);
 
         let thumbnail = match method {
             ThumbnailMethod::Crop => {
@@ -348,6 +338,9 @@ impl MediaService {
         let mut out_h = 0u32;
         let mut frame_count = 0usize;
         let mut total_pixels = 0u64;
+        let mut total_output_pixels = 0u64;
+        let mut effective_width = target_width;
+        let mut effective_height = target_height;
         let mut current_timestamp: i32 = 0;
 
         for frame_result in frames {
@@ -376,7 +369,12 @@ impl MediaService {
             };
 
             let img = DynamicImage::ImageRgba8(frame.into_buffer());
-            let transformed = Self::process_thumbnail_image(img, target_width, target_height, method);
+            if encoder.is_none() {
+                // 禁止小帧放大到请求尺寸，并限制累计输出像素，阻断 1x1x256 帧放大 DoS。
+                effective_width = target_width.min(frame_w).max(1);
+                effective_height = target_height.min(frame_h).max(1);
+            }
+            let transformed = Self::process_thumbnail_image(img, effective_width, effective_height, method);
 
             if encoder.is_none() {
                 out_w = transformed.width();
@@ -391,6 +389,12 @@ impl MediaService {
             } else {
                 transformed
             };
+            total_output_pixels = total_output_pixels.saturating_add(u64::from(out_w).saturating_mul(u64::from(out_h)));
+            if total_output_pixels > MAX_ANIMATED_TOTAL_PIXELS {
+                return Err(ApiError::bad_request(format!(
+                    "Animated thumbnail output exceeds the {MAX_ANIMATED_TOTAL_PIXELS}-pixel cumulative limit"
+                )));
+            }
             let rgba_data = final_img
                 .as_rgba8()
                 .ok_or_else(|| ApiError::internal("Failed to convert frame to RGBA8 for WebP encoding"))?;
@@ -556,34 +560,4 @@ impl MediaService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn thumbnail_dimensions_normalize_to_buckets() {
-        assert_eq!(MediaService::normalize_thumbnail_dimension(1), 32);
-        assert_eq!(MediaService::normalize_thumbnail_dimension(33), 64);
-        assert_eq!(MediaService::normalize_thumbnail_dimension(96), 96);
-        assert_eq!(MediaService::normalize_thumbnail_dimension(100), 128);
-        assert_eq!(MediaService::normalize_thumbnail_dimension(100_000), MAX_THUMB_OUTPUT_DIMENSION);
-    }
-
-    #[test]
-    fn animated_thumbnail_rejects_excessive_frame_count() {
-        let frames = (0..=MAX_ANIMATED_FRAMES)
-            .map(|_| Ok(image::Frame::new(image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])))));
-        let error = MediaService::encode_animated_frames(frames, 32, 32, ThumbnailMethod::Scale)
-            .expect_err("frame count above MAX_ANIMATED_FRAMES must be rejected");
-        assert!(error.message.contains("frame"), "unexpected error: {error:?}");
-    }
-
-    #[test]
-    fn animated_thumbnail_rejects_cumulative_pixel_budget() {
-        // 1024x1024 * 64 帧 = 64Mi pixels；第 65 帧超预算。
-        let frames = (0..65)
-            .map(|_| Ok(image::Frame::new(image::RgbaImage::from_pixel(1024, 1024, image::Rgba([0, 0, 0, 255])))));
-        let error = MediaService::encode_animated_frames(frames, 32, 32, ThumbnailMethod::Scale)
-            .expect_err("cumulative pixel budget must be enforced");
-        assert!(error.message.contains("pixel"), "unexpected error: {error:?}");
-    }
-}
+mod tests;

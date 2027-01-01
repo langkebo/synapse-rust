@@ -394,30 +394,6 @@ impl InboundPduPipeline {
             return PduOutcome::Rejected { event_id, error: rejection.user_error };
         }
 
-        // fill_in_prev_events: if the PDU references prev_events that we don't
-        // have locally, ask the origin server to fill the gap via
-        // `/get_missing_events`. Errors are logged but do not block PDU
-        // persistence; only a failed local lookup aborts the transaction.
-        if !prev_events.is_empty() {
-            if let Err(error) = gap_fill::fill_missing_prev_events(gap_fill::GapFillRequest {
-                room_service: &self.room_service,
-                room_auth: self.room_auth.as_ref(),
-                federation_client: self.federation_client.as_ref(),
-                verifier: self.verifier.as_ref(),
-                room_version: &room_version,
-                origin,
-                room_id: &room_id,
-                prev_events: &prev_events,
-                event_id: &event_id,
-                request_id,
-                txn_id,
-            })
-            .await
-            {
-                return PduOutcome::Fatal(error);
-            }
-        }
-
         let params = crate::event::CreateEventParams {
             event_id: event_id.clone(),
             room_id: room_id.to_string(),
@@ -453,6 +429,33 @@ impl InboundPduPipeline {
                     },
                 )
                 .await;
+
+                // 父 PDU 成功落库后再补洞，避免被拒绝的 PDU 触发状态写入。
+                if !prev_events.is_empty() {
+                    if let Err(error) = gap_fill::fill_missing_prev_events(gap_fill::GapFillRequest {
+                        room_service: &self.room_service,
+                        room_auth: self.room_auth.as_ref(),
+                        federation_client: self.federation_client.as_ref(),
+                        verifier: self.verifier.as_ref(),
+                        room_version: &room_version,
+                        origin,
+                        room_id: &room_id,
+                        prev_events: &prev_events,
+                        event_id: &event_id,
+                        request_id,
+                        txn_id,
+                    })
+                    .await
+                    {
+                        ::tracing::warn!(
+                            target: "security_audit",
+                            event_id = %event_id,
+                            room_id = %room_id,
+                            error = %error,
+                            "Gap-fill after PDU persistence failed; ignoring"
+                        );
+                    }
+                }
 
                 self.metrics.inc_counter("federation_inbound_txn_pdu_success_total");
                 PduOutcome::Accepted { event_id }

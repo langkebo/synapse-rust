@@ -397,10 +397,10 @@
 | 上游条目 | 版本 | 本仓实测 | 证据 |
 |---|---|---|---|
 | **`rc_reports` 限流应用于房间举报端点** | 1.161 | **TRUE（已实现，2026-09-25 复核）** | `synapse-web/src/routes/directory_reporting.rs:235,293` 在 `report_room`/`report_user` 内按用户取桶（`take_rc_reports_token`，`:638-645`）；规则可配（`rate_limit.rc_reports`） |
-| `M_APPSERVICE_LOGIN_UNSUPPORTED`（Matrix 1.17 稳定码） | 1.161 | **TRUE（已实现，2026-10-24 订正）** | AS 登录：`synapse-web/src/routes/auth_compat/login.rs:145`（as_token + 命名空间校验 + 设备物化 + 令牌签发）；错误码：定义 `synapse-common/src/error/code.rs:46,140,266`、构造器 `error.rs:389`（400，与上游同码同状态）、使用点 `auth_compat.rs:447`（`POST /register` 未带 `inhibit_login: true` 时返回）。**原判「全仓 0 命中」不成立**，审计 FUNC-04 已订正 |
+| `M_APPSERVICE_LOGIN_UNSUPPORTED`（Matrix 1.17 稳定码） | 1.161 | **TRUE（已实现，2026-10-24 订正）** | AS 登录：`synapse-web/src/routes/auth_compat/login.rs:145`（as_token + 命名空间校验 + 设备物化 + 令牌签发）；错误码：定义 `synapse-common/src/error/code.rs:46,140,266`、构造器 `error.rs:389`（400，与上游同码同状态）、使用点 `auth_compat.rs:484`（`POST /register` 未带 `inhibit_login: true` 时返回）。**原判「全仓 0 命中」不成立**，审计 FUNC-04 已订正 |
 | MSC4178 3PID `requestToken` 非法邮箱/国家码返回 `M_INVALID_PARAM` | 1.161 | **未核对** | — |
 | MSC3866：`GET /_synapse/admin/v2/users` 在未启用时省略 approval 标记 | 1.161 | **未核对** | — |
-| Profile 自定义字段：PUT/DELETE 返回 403 + `M_FORBIDDEN` | 1.161 | **已实现（另一触发路径）** | `account_compat.rs:216,252`（标准字段）、`extended_profile.rs:172,199`（自定义字段）在调用者 ≠ 目标用户时返回 `forbidden("Access denied")` |
+| Profile 自定义字段：PUT/DELETE 返回 403 + `M_FORBIDDEN` | 1.161 | **已实现（另一触发路径）** | `account_compat.rs:214,250`（标准字段）、`extended_profile.rs:172,199`（自定义字段）在调用者 ≠ 目标用户时返回 `forbidden("Access denied")` |
 | Profile 不存在用户写自定义字段返回 404 而非 500 | 1.161 | **TRUE（已对齐，2026-09）** | `synapse-storage/src/user/storage.rs:726` 的 `user_exists` 为纯行存在性判定（**对已停用账户亦为 true**，见 `:718-725` 注释，对齐上游 #20172）；`extended_profile.rs:62-73` 用它 ⇒ 仅"真正不存在"返回 404、"已停用但存在"写字段成功。需要"可操作账户"的调用点另用 `active_user_exists`（`:738`） |
 | MSC4222 `/sync` 左房 `state_after` 成员泄漏修复 | 1.161 | **PARTIAL（订正：本仓已有 MSC4222 `state_after` 支持）** | ~~全仓 `state_after` / `MSC4222` = 0~~（旧判已作废）：`synapse-services/src/sync_service/types.rs:192,195,238`、`synapse-web/src/routes/handlers/sync.rs:35,80,164,185` 均有 `state_after` 透传；本仓**未做** v1.162 #20171 的「since 落在持久化批次内」worker 边界修复（见 §5.4） |
 | MSC3912 关系性撤回（room version > 10 时 `redacts` 置入 `content`） | 1.161 | **已实现（格式已修 + 客户端/管理端级联均通）** | ① **格式**：Phase 1 起由服务层按房间版本注入 `content.redacts`（v11+），出站 PDU 不再重复写顶层 `redacts`，有回归用例锁定；② **级联**：`synapse-storage/src/event/cascade.rs` + `synapse-services/src/event_redaction_service.rs:58,120` + 端点 `POST /_synapse/admin/v1/rooms/{room_id}/cascade_redact`（深度默认 5、上限 10）；**订正（2026-10-04）**：客户端撤回路径在 `with_rel_types` 非空时亦调 `cascade_redact_related_events`（`synapse-web/src/routes/handlers/room/events/redaction.rs:224-236`），为单层级联、不递归、不触碰父事件；原"客户端路径不级联 / `:990` 只撤回单条 / 级联仅管理端可达"旧判作废 |
@@ -427,7 +427,7 @@
 | #20130 默认房间版本提升到 `"12"` | **TRUE** | `synapse-common/src/room_versions.rs:94` `DEFAULT_ROOM_VERSION = "12"`（本仓此前已采用 v12 默认，见 §5.1 首行） |
 | #20162 E2EE 一次性密钥每设备每算法上限 **500**，超限返回 `400` | **TRUE** | `synapse-e2ee/src/device_keys/service.rs:20-21` `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE = 500`、`:305-319` 计数并拒绝；单测 `:1010,1028,1039` |
 | #20187 Redis 连接支持 `username`（Redis 6+ ACL 认证） | **TRUE** | `synapse-common/src/config/database.rs:150,183,186,188` 依 `username`/`password` 拼 `redis://[username[:password]@]host:port/`；单测 `:295,307` |
-| #20218 客户端 profile 查询限流（`rc_profile`） | **TRUE** | `synapse-common/src/config/rate_limit.rs:95-97,110` 定义 `rc_profile`；`synapse-web/src/routes/account_compat.rs:113,134,206,242` 应用桶（桶函数 `:267,289`） |
+| #20218 客户端 profile 查询限流（`rc_profile`） | **TRUE** | `synapse-common/src/config/rate_limit.rs:95-97,110` 定义 `rc_profile`；`synapse-web/src/routes/account_compat.rs:111,132,204,240` 应用桶（桶函数 `:265,287`） |
 
 **Bugfixes（11）**
 

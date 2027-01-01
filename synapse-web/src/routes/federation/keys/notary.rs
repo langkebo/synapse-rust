@@ -1,5 +1,19 @@
 use super::*;
 
+/// 校验 notary 查询中的 key_id，阻止路径/查询串注入与键名污染。
+pub(super) fn validate_notary_key_id(key_id: &str) -> Result<(), ApiError> {
+    if key_id.is_empty()
+        || key_id.len() > 128
+        || (key_id != "*"
+            && !key_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-' | b'+' | b'/' | b'=')))
+    {
+        return Err(ApiError::bad_request("Invalid key_id in notary query".to_string()));
+    }
+    Ok(())
+}
+
 /// P2-16: `POST /_matrix/key/v2/query` — spec-defined batch notary query.
 ///
 /// Accepts a request body of the form:
@@ -15,9 +29,11 @@ use super::*;
 /// server_keys array in the response."
 pub(crate) async fn key_query_batch(
     State(ctx): State<FederationContext>,
+    headers: axum::http::HeaderMap,
+    peer: crate::utils::ip::PeerAddr,
     MatrixJson(body): MatrixJson<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    enforce_notary_rate_limit(&ctx).await?;
+    enforce_notary_rate_limit(&ctx, &headers, peer).await?;
     let Some(request_map) = body.get("server_keys").and_then(|v| v.as_object()) else {
         return Ok(Json(json!({ "server_keys": [] })));
     };
@@ -31,8 +47,18 @@ pub(crate) async fn key_query_batch(
             "Too many servers in notary query (max {NOTARY_MAX_BATCH_ENTRIES})"
         )));
     }
-    for server_name in request_map.keys() {
+    for (server_name, criteria) in request_map {
         validate_notary_server_name(server_name)?;
+        if let Some(obj) = criteria.as_object() {
+            for key_id in obj.keys() {
+                validate_notary_key_id(key_id)?;
+            }
+            if obj.len() > 1 {
+                return Err(ApiError::bad_request(
+                    "Notary batch query accepts at most one key_id per server".to_string(),
+                ));
+            }
+        }
     }
 
     let entries: Vec<(String, Value)> = request_map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();

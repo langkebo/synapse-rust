@@ -1,5 +1,7 @@
 use super::*;
 
+mod ipv6_embedded;
+
 #[test]
 fn test_replay_protection_cache() {
     let config = ReplayProtectionConfig::default();

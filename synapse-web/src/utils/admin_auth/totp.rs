@@ -48,20 +48,17 @@ pub(super) async fn verify_totp_code(
         .as_secs();
     let drift = security.admin_mfa_allowed_drift_steps as i64;
 
-    let (secret, enforce_replay) = match user_service.get_admin_totp_secret(&user.user_id).await? {
-        Some(secret) => {
-            let decoded = decode_secret(&secret).ok_or_else(|| {
-                ::tracing::error!(
-                    target: "admin_auth",
-                    user_id = %user.user_id,
-                    "Admin TOTP secret is not valid base32 - re-register it with the admin_totp CLI"
-                );
-                ApiError::internal(
-                    "Admin TOTP secret is not valid base32; re-register it with the admin_totp CLI".to_string(),
-                )
-            })?;
-            (decoded, true)
-        }
+    let secret = match user_service.get_admin_totp_secret(&user.user_id).await? {
+        Some(secret) => decode_secret(&secret).ok_or_else(|| {
+            ::tracing::error!(
+                target: "admin_auth",
+                user_id = %user.user_id,
+                "Admin TOTP secret is not valid base32 - re-register it with the admin_totp CLI"
+            );
+            ApiError::internal(
+                "Admin TOTP secret is not valid base32; re-register it with the admin_totp CLI".to_string(),
+            )
+        })?,
         None => {
             FALLBACK_WARNED.call_once(|| {
                 ::tracing::warn!(
@@ -70,7 +67,7 @@ pub(super) async fn verify_totp_code(
                      Register a per-admin secret with `admin_totp set <user_id> <base32_secret>`."
                 );
             });
-            (shared_totp_secret(security)?, false)
+            shared_totp_secret(security)?
         }
     };
 
@@ -78,7 +75,8 @@ pub(super) async fn verify_totp_code(
         ::tracing::warn!(target: "admin_auth", user_id = %user.user_id, "Admin MFA verification failed");
     })?;
 
-    if enforce_replay && !user_service.claim_admin_totp_step(&user.user_id, step as i64).await? {
+    // 共享密钥回退分支同样必须防重放（按 admin user_id + 时间步记录）。
+    if !user_service.claim_admin_totp_step(&user.user_id, step as i64).await? {
         ::tracing::warn!(
             target: "admin_auth",
             user_id = %user.user_id,

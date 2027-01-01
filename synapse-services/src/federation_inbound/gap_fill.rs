@@ -80,9 +80,7 @@ async fn authorize_gap_fill_event(
     event: GapFillEvent<'_>,
 ) -> Result<(), ApiError> {
     let GapFillEvent { sender, event_type, state_key, content, redacts_target } = event;
-    if event_type != "m.room.create" {
-        super::visibility::ensure_origin_in_room(room_service, room_id, origin).await?;
-    }
+    super::visibility::ensure_origin_in_room(room_service, room_id, origin).await?;
 
     if event_type == "m.room.member" {
         let membership = match content.get("membership").and_then(|v| v.as_str()) {
@@ -179,11 +177,10 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                 fetched_count = events.len(),
                 "Received missing events from origin"
             );
+            // 两阶段处理：先校验整批，任一事件不合法则整批拒绝（不落库任何一条），
+            // 全部通过后再统一持久化，避免恶意/损坏批次中的合法前缀污染房间状态。
+            let mut validated = Vec::new();
             for missing_pdu in events {
-                // Best-effort persist: extract fields and store via
-                // `create_event_with_graph` so the fetched events also persist
-                // their prev_events.
-                //
                 // U-13: gap-fill PDUs have the same identity rule as transaction
                 // PDUs. Previously this required a top-level `event_id`, so every
                 // v3+ gap-fill event was silently skipped.
@@ -199,9 +196,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                                 origin = origin,
                                 room_version = %room_version,
                                 error = %error,
-                                "Gap-fill PDU has no derivable event ID — skipping"
+                                "Gap-fill PDU has no derivable event ID — rejecting batch"
                             );
-                            continue;
+                            return Ok(());
                         }
                     };
 
@@ -224,9 +221,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         origin = origin,
                         event_id = %missing_event_id,
                         error = %e,
-                        "Missing event PDU exceeded size limits — skipping"
+                        "Missing event PDU exceeded size limits — rejecting batch"
                     );
-                    continue;
+                    return Ok(());
                 }
 
                 if let Err(e) = synapse_federation::signing::verify_event_content_hash(missing_pdu) {
@@ -238,9 +235,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         origin = origin,
                         event_id = %missing_event_id,
                         error = %e,
-                        "Missing event PDU content hash verification failed — skipping"
+                        "Missing event PDU content hash verification failed — rejecting batch"
                     );
-                    continue;
+                    return Ok(());
                 }
 
                 if let Err(e) = verifier.verify_pdu_signature(room_version, missing_pdu).await {
@@ -252,9 +249,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         origin = origin,
                         event_id = %missing_event_id,
                         error = %e,
-                        "Missing event PDU sender signature verification failed — skipping"
+                        "Missing event PDU sender signature verification failed — rejecting batch"
                     );
-                    continue;
+                    return Ok(());
                 }
 
                 let (missing_user_id, missing_event_type, missing_state_key) =
@@ -270,9 +267,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                                 room_id = room_id,
                                 event_id = %missing_event_id,
                                 error = %error,
-                                "Gap-fill PDU failed room/sender/origin validation — skipping"
+                                "Gap-fill PDU failed room/sender/origin validation — rejecting batch"
                             );
-                            continue;
+                            return Ok(());
                         }
                     };
                 let missing_content = missing_pdu.get("content").cloned().unwrap_or_else(|| json!({}));
@@ -285,9 +282,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         txn_id = %txn_id,
                         origin = origin,
                         event_id = %missing_event_id,
-                        "Gap-fill PDU missing origin_server_ts — skipping"
+                        "Gap-fill PDU missing origin_server_ts — rejecting batch"
                     );
-                    continue;
+                    return Ok(());
                 };
 
                 let event = GapFillEvent {
@@ -309,9 +306,9 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         event_type = missing_event_type,
                         event_id = %missing_event_id,
                         error = %error,
-                        "Gap-fill PDU failed origin/ACL/membership/power authorization — skipping"
+                        "Gap-fill PDU failed origin/ACL/membership/power authorization — rejecting batch"
                     );
-                    continue;
+                    return Ok(());
                 }
 
                 let missing_prev: Vec<String> = missing_pdu
@@ -346,20 +343,27 @@ pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Res
                         "{}",
                         rejection.log_message
                     );
-                    continue;
+                    return Ok(());
                 }
                 let missing_depth = missing_pdu.get("depth").and_then(|v| v.as_i64()).unwrap_or(0);
-
-                let missing_params = CreateEventParams {
-                    event_id: missing_event_id.clone(),
-                    room_id: room_id.to_string(),
-                    user_id: missing_user_id.to_string(),
-                    event_type: missing_event_type.to_string(),
-                    content: missing_content,
-                    state_key: missing_state_key.map(String::from),
-                    origin_server_ts: missing_ost,
-                    redacts: None,
-                };
+                validated.push((
+                    CreateEventParams {
+                        event_id: missing_event_id.clone(),
+                        room_id: room_id.to_string(),
+                        user_id: missing_user_id.to_string(),
+                        event_type: missing_event_type.to_string(),
+                        content: missing_content,
+                        state_key: missing_state_key.map(String::from),
+                        origin_server_ts: missing_ost,
+                        redacts: None,
+                    },
+                    missing_prev,
+                    missing_auth,
+                    missing_depth,
+                ));
+            }
+            for (missing_params, missing_prev, missing_auth, missing_depth) in validated {
+                let missing_event_id = missing_params.event_id.clone();
                 if let Err(e) = room_service
                     .messaging()
                     .create_event_with_graph(missing_params, &missing_prev, &missing_auth, missing_depth, None)

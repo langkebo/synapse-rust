@@ -19,6 +19,7 @@ mod maintenance;
 mod room_access;
 mod streaming;
 mod thumbnail;
+mod thumbnail_index;
 mod upload;
 
 /// 负缓存（见 [`MediaService::negative_cache`]）容量上限。

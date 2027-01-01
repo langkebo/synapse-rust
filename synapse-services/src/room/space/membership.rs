@@ -17,6 +17,15 @@ impl SpaceService {
             .map_err(|e| ApiError::internal_with_cause("Failed to get space members", e))
     }
 
+    /// See [`get_space_members`].
+    #[instrument(skip(self))]
+    pub async fn get_space_member(&self, space_id: &str, user_id: &str) -> Result<Option<SpaceMember>, ApiError> {
+        self.space_storage
+            .get_space_member(space_id, user_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get space member", e))
+    }
+
     /// See [`get_space_members_paginated`].
     #[instrument(skip(self))]
     pub async fn get_space_members_paginated(

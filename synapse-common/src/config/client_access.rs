@@ -28,13 +28,12 @@ pub enum AttestationPlatformMode {
     Required,
 }
 
-/// 将 `X-Tjg-Platform`（android/ios/windows/macos/linux/desktop 等）归一化为策略分组。
+/// 将 `X-Tjg-Platform`（android/ios/windows/macos/linux/desktop 等）归一化为策略分组；未知值归入 `unknown`。
 pub fn attestation_platform_group(platform: Option<&str>) -> &'static str {
     match platform.map(|value| value.trim().to_ascii_lowercase()) {
         Some(value) if value == "android" => "android",
         Some(value) if matches!(value.as_str(), "ios" | "iphone" | "ipad") => "ios",
-        Some(value) if value == "unknown" => "unknown",
-        Some(value) if !value.is_empty() => "desktop",
+        Some(value) if matches!(value.as_str(), "windows" | "macos" | "linux" | "desktop") => "desktop",
         _ => "unknown",
     }
 }
@@ -128,8 +127,8 @@ pub struct ClientAccessConfig {
     /// 是否要求应用证明（客户端在 `X-Tjg-Attestation` 提供 Play Integrity / App Attest 凭证，
     /// 由 `attestation_verification_url` 指定的验证服务校验）。
     ///
-    /// 兼容开关：未配置 `attestation_platform_policy` 时对 android/ios/unknown 生效，
-    /// desktop 始终不会被全局强制（避免锁死不支持采集凭证的桌面端）。
+    /// 兼容开关：未配置 `attestation_platform_policy` 时对所有平台分组（含 desktop）
+    /// 强制应用证明；确需豁免桌面端时必须显式配置 `attestation_platform_policy.desktop`。
     pub require_attestation: bool,
     /// 按平台分组的应用证明策略：key 支持 `android`/`ios`/`desktop`/`unknown`；
     /// 未显式配置时，desktop 默认 `optional`，其余按 `require_attestation` 决定。
@@ -286,10 +285,10 @@ impl ClientAccessConfig {
         if let Some(mode) = self.attestation_platform_policy.get(group) {
             return *mode;
         }
-        if group == "desktop" {
-            return AttestationPlatformMode::Optional;
-        }
-        if self.require_attestation {
+        // 未显式配置分组不能因自称 desktop 而默认放宽；全局或任一平台要求证明时未登记分组一律 Required。
+        if self.require_attestation
+            || self.attestation_platform_policy.values().any(|mode| *mode == AttestationPlatformMode::Required)
+        {
             AttestationPlatformMode::Required
         } else {
             AttestationPlatformMode::Exempt
@@ -430,16 +429,18 @@ mod tests {
             attestation_verification_url: Some("https://attestation.internal/verify".to_string()),
             ..ClientAccessConfig::default()
         };
-        // Legacy global switch: mobile/unknown enforced, desktop remains optional.
+        // Global switch enforces every platform group, including desktop and unknown strings.
         assert_eq!(config.attestation_mode_for(Some("android")), AttestationPlatformMode::Required);
         assert_eq!(config.attestation_mode_for(Some("ios")), AttestationPlatformMode::Required);
-        assert_eq!(config.attestation_mode_for(Some("windows")), AttestationPlatformMode::Optional);
+        assert_eq!(config.attestation_mode_for(Some("windows")), AttestationPlatformMode::Required);
+        assert_eq!(config.attestation_mode_for(Some("spoofed-platform")), AttestationPlatformMode::Required);
         config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Exempt);
         config.attestation_platform_policy.insert("android".to_string(), AttestationPlatformMode::Required);
         config.validate().expect("valid per-platform policy");
+        assert_eq!(config.attestation_mode_for(Some("windows")), AttestationPlatformMode::Exempt);
 
         config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Required);
-        assert!(config.validate().expect_err("desktop required must fail").contains("desktop"));
+        config.validate().expect("explicit desktop required accepted");
         config.attestation_platform_policy.insert("desktop".to_string(), AttestationPlatformMode::Exempt);
         config.attestation_platform_policy.insert("android".to_string(), AttestationPlatformMode::Optional);
         config.attestation_platform_policy.insert("ios".to_string(), AttestationPlatformMode::Optional);

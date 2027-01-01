@@ -24,23 +24,26 @@ const EMAIL_RESEND_TTL_SECS: u64 = 3600;
 const EMAIL_LOCK_BASE_MS: i64 = 5_000;
 const EMAIL_LOCK_MAX_MS: i64 = 300_000;
 
-fn email_attempt_failure_key(sid: i64) -> String {
-    format!("email_verification:fail:{sid}")
+fn client_secret_fingerprint(client_secret: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(client_secret.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn email_attempt_lock_key(sid: i64) -> String {
-    format!("email_verification:lock:{sid}")
+fn email_attempt_failure_key(sid: i64, client_secret: &str) -> String {
+    format!("email_verification:fail:{sid}:{}", client_secret_fingerprint(client_secret))
+}
+
+fn email_attempt_lock_key(sid: i64, client_secret: &str) -> String {
+    format!("email_verification:lock:{sid}:{}", client_secret_fingerprint(client_secret))
 }
 
 /// 计算第 `failures` 次失败后的指数退避锁定时间（毫秒）。
 fn email_failure_backoff_ms(failures: u64) -> i64 {
-    let exponent = failures.saturating_sub(1).min(16) as u32;
-    let backoff = EMAIL_LOCK_BASE_MS.saturating_mul(1_i64 << exponent);
     if failures >= EMAIL_LOGIN_MAX_FAILURES {
-        EMAIL_LOCK_MAX_MS.max(backoff)
-    } else {
-        backoff.min(EMAIL_LOCK_MAX_MS)
+        return EMAIL_LOCK_MAX_MS;
     }
+    let exponent = failures.saturating_sub(1).min(16) as u32;
+    EMAIL_LOCK_BASE_MS.saturating_mul(1_i64 << exponent).min(EMAIL_LOCK_MAX_MS)
 }
 
 /// Which `/requestToken` flow is being served.
@@ -331,15 +334,6 @@ async fn request_email_verification_inner(
     })))
 }
 
-/// See [`session_client_secret`].
-pub(crate) fn session_client_secret(session_data: Option<&Value>) -> Option<&str> {
-    match session_data {
-        Some(Value::String(secret)) => Some(secret.as_str()),
-        Some(Value::Object(map)) => map.get("client_secret").and_then(|v| v.as_str()),
-        _ => None,
-    }
-}
-
 /// Request body for [`submit_email_token`].
 #[derive(Debug, Deserialize)]
 pub struct SubmitEmailTokenBody {
@@ -363,8 +357,9 @@ pub(crate) async fn submit_email_token(
 
     let sid_int: i64 = sid.parse().map_err(|_| ApiError::bad_request("Invalid session ID format".to_string()))?;
 
-    // 每个验证会话的失败次数上限与指数退避锁定。
-    let lock_key = email_attempt_lock_key(sid_int);
+    // 每个验证会话的失败次数上限与指数退避锁定；键绑定 client_secret 指纹，
+    // 避免只知道/猜到 sid 的第三方用错误请求锁定受害者会话（DoS）。
+    let lock_key = email_attempt_lock_key(sid_int, client_secret);
     let now_ms = synapse_common::current_timestamp_millis();
     if let Some(locked_until) = ctx
         .cache
@@ -384,7 +379,7 @@ pub(crate) async fn submit_email_token(
     // so the difference is trivial to walk.
     match ctx.email_verification_service.validate_and_consume_token(sid_int, token, client_secret, inhibit).await {
         Ok(_) => {
-            let fail_key = email_attempt_failure_key(sid_int);
+            let fail_key = email_attempt_failure_key(sid_int, client_secret);
             ctx.cache.delete(&fail_key).await;
             ctx.cache.delete(&lock_key).await;
             Ok(Json(json!({
@@ -392,7 +387,7 @@ pub(crate) async fn submit_email_token(
             })))
         }
         Err(error) => {
-            let fail_key = email_attempt_failure_key(sid_int);
+            let fail_key = email_attempt_failure_key(sid_int, client_secret);
             let failures = ctx
                 .cache
                 .increment_counter(&fail_key, EMAIL_LOGIN_FAILURE_TTL_SECS)
@@ -438,5 +433,14 @@ mod tests {
         assert_eq!(email_failure_backoff_ms(3), 20_000);
         assert_eq!(email_failure_backoff_ms(5), 300_000);
         assert_eq!(email_failure_backoff_ms(20), 300_000);
+    }
+
+    #[test]
+    fn attempt_keys_are_scoped_to_client_secret() {
+        let first = email_attempt_lock_key(1, "secret-a");
+        let second = email_attempt_lock_key(1, "secret-b");
+        assert_ne!(first, second);
+        assert!(!first.contains("secret-a"));
+        assert_eq!(first, email_attempt_lock_key(1, "secret-a"));
     }
 }

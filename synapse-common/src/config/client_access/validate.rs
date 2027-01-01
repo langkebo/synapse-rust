@@ -125,23 +125,16 @@ impl ClientAccessConfig {
                 return Err(format!("client_access.attestation_expected_package_names.{platform} must not be empty"));
             }
         }
-        for (platform, mode) in &self.attestation_platform_policy {
+        for platform in self.attestation_platform_policy.keys() {
             if !matches!(platform.as_str(), "android" | "ios" | "desktop" | "unknown") {
                 return Err(format!(
                     "client_access.attestation_platform_policy contains unsupported platform '{platform}' \
                      (expected android, ios, desktop or unknown)"
                 ));
             }
-            if platform == "desktop" && *mode == AttestationPlatformMode::Required {
-                return Err(
-                    "client_access.attestation_platform_policy.desktop must not be required (desktop attestation \
-                     collection is unavailable; use optional or exempt)"
-                        .to_string(),
-                );
-            }
         }
         if self.require_attestation && !self.attestation_platform_policy.is_empty() {
-            let any_required = ["android", "ios", "unknown"]
+            let any_required = ["android", "ios", "desktop", "unknown"]
                 .iter()
                 .any(|platform| self.attestation_mode_for(Some(platform)) == AttestationPlatformMode::Required);
             if !any_required {

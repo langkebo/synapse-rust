@@ -1,0 +1,333 @@
+//! Regression tests for the second-round security audit follow-ups.
+
+use std::sync::Arc;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine as _;
+use ed25519_dalek::Signer;
+use serde_json::{json, Value};
+use synapse_web::federation::signing::canonical_federation_request_bytes;
+use tower::ServiceExt;
+
+async fn setup_federation_app(
+) -> (axum::Router, Arc<sqlx::PgPool>, String, ed25519_dalek::SigningKey, Arc<synapse_rust::cache::CacheManager>) {
+    let key_id = "ed25519:test";
+    let signing_key_seed = [23u8; 32];
+    let signing_key_b64 = STANDARD_NO_PAD.encode(signing_key_seed);
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&signing_key_seed);
+
+    let pool = super::require_test_pool().await;
+    let mut container = synapse_services::ServiceContainer::new_test_with_pool(pool.clone()).await;
+    super::config_mut(&mut container).server.name = "localhost".to_string();
+    container.core.server_name = "localhost".to_string();
+    super::config_mut(&mut container).federation.enabled = true;
+    super::config_mut(&mut container).federation.allow_ingress = true;
+    super::config_mut(&mut container).federation.server_name = "localhost".to_string();
+    super::config_mut(&mut container).federation.key_id = Some(key_id.to_string());
+    super::config_mut(&mut container).federation.signing_key = Some(signing_key_b64.clone());
+    let _ = container.federation.key_rotation_manager.initialize(&signing_key_b64, key_id).await;
+    assert!(container.federation.key_rotation_manager.get_current_key().await.expect("key read").is_some());
+    let cache = Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
+    let state = synapse_web::routes::state::AppState::new(container, cache.clone());
+    let app = synapse_web::create_router(state);
+    (app, pool, key_id.to_string(), signing_key, cache)
+}
+
+async fn register_remote_verify_key(
+    cache: &synapse_rust::cache::CacheManager,
+    origin: &str,
+    key_id: &str,
+    signing_key: &ed25519_dalek::SigningKey,
+) {
+    let public_key_b64 = STANDARD_NO_PAD.encode(signing_key.verifying_key().to_bytes());
+    let cache_key = format!("federation:verify_key:{origin}:{key_id}");
+    let _ = cache.set::<String>(&cache_key, public_key_b64, 3600).await;
+}
+
+fn signed_fed_request_as(
+    method: &str,
+    uri: &str,
+    origin: &str,
+    destination: &str,
+    key_id: &str,
+    signing_key: &ed25519_dalek::SigningKey,
+    content: Option<&Value>,
+) -> Request<Body> {
+    let signed_bytes = canonical_federation_request_bytes(method, uri, origin, destination, content).unwrap();
+    let sig = signing_key.sign(&signed_bytes);
+    let sig_b64 = STANDARD_NO_PAD.encode(sig.to_bytes());
+    let mut builder = Request::builder().method(method).uri(uri).header(
+        "Authorization",
+        format!("X-Matrix origin=\"{origin}\",destination=\"{destination}\",key=\"{key_id}\",sig=\"{sig_b64}\""),
+    );
+    if content.is_some() {
+        builder = builder.header("Content-Type", "application/json");
+    }
+    builder.body(Body::from(content.map(Value::to_string).unwrap_or_default())).unwrap()
+}
+
+async fn register_user(app: &axum::Router, username: &str) -> (String, String) {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/register")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "username": format!("{}_{}", username, rand::random::<u32>()),
+                "password": "Password123!",
+                "auth": { "type": "m.login.dummy" }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    (json["access_token"].as_str().unwrap().to_string(), json["user_id"].as_str().unwrap().to_string())
+}
+
+async fn create_room_with_version(app: &axum::Router, token: &str, room_version: &str) -> String {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/createRoom")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "preset": "public_chat", "room_version": room_version }).to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 2048).await.unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    json["room_id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn registration_dummy_stage_cannot_bypass_required_token() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.server.enable_registration = true;
+        config.server.registration_requires_token = true;
+        config.server.enable_registration_without_verification = true;
+    })
+    .await;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/register")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "username": format!("bypass_{}", rand::random::<u32>()),
+                "password": "Password123!",
+                "auth": { "type": "m.login.dummy" }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "dummy UIA stage must not bypass a required token");
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("Registration token required"), "unexpected body: {body}");
+}
+
+#[tokio::test]
+async fn notary_query_rejects_invalid_key_id() {
+    let app = super::setup_fresh_test_app().await;
+    let request = Request::builder()
+        .method("GET")
+        .uri("/_matrix/key/v2/query/localhost/ed25519:bad..id")
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "malformed key_id must be rejected before outbound fetch");
+}
+
+#[tokio::test]
+async fn send_join_v2_rejects_origin_blocked_by_server_acl() {
+    let (app, _pool, _local_key_id, _local_signing_key, cache) = setup_federation_app().await;
+    let remote_origin = "evil.example";
+    let remote_key_id = "ed25519:remote_acl_v2";
+    let remote_signing_key = ed25519_dalek::SigningKey::from_bytes(&[67u8; 32]);
+    register_remote_verify_key(&cache, remote_origin, remote_key_id, &remote_signing_key).await;
+
+    let (token, _creator_id) = register_user(&app, "acl_v2_creator").await;
+    let room_id = create_room_with_version(&app, &token, "12").await;
+    let acl_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.server_acl/"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "allow": ["localhost"], "deny": ["*"] }).to_string()))
+        .unwrap();
+    let acl_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), acl_request).await.unwrap();
+    assert_eq!(acl_response.status(), StatusCode::OK);
+
+    let remote_user = format!("@joiner:{remote_origin}");
+    let event_id = format!("$join_acl_v2_{}:localhost", rand::random::<u32>());
+    let body = json!({
+        "type": "m.room.member",
+        "content": { "membership": "join" },
+        "sender": remote_user,
+        "state_key": remote_user,
+        "room_id": room_id,
+        "event_id": event_id,
+        "origin": remote_origin,
+        "origin_server_ts": chrono::Utc::now().timestamp_millis()
+    });
+    let uri = format!("/_matrix/federation/v2/send_join/{room_id}/{event_id}");
+    let request =
+        signed_fed_request_as("PUT", &uri, remote_origin, "localhost", remote_key_id, &remote_signing_key, Some(&body));
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "send_join_v2 from an origin denied by m.room.server_acl must be rejected"
+    );
+}
+
+#[tokio::test]
+async fn federation_media_download_denies_unreferenced_local_media() {
+    let (app, _pool, _local_key_id, _local_signing_key, cache) = setup_federation_app().await;
+    let remote_origin = "media.example";
+    let remote_key_id = "ed25519:remote_media";
+    let remote_signing_key = ed25519_dalek::SigningKey::from_bytes(&[71u8; 32]);
+    register_remote_verify_key(&cache, remote_origin, remote_key_id, &remote_signing_key).await;
+
+    let (token, _user_id) = register_user(&app, "media_uploader").await;
+    let upload_request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/media/v3/upload?filename=plain.txt")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "text/plain")
+        .body(Body::from("unreferenced local media bytes"))
+        .unwrap();
+    let upload_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), upload_request).await.unwrap();
+    assert_eq!(upload_response.status(), StatusCode::OK);
+    let upload_body = axum::body::to_bytes(upload_response.into_body(), 2048).await.unwrap();
+    let upload_json: Value = serde_json::from_slice(&upload_body).unwrap();
+    let content_uri = upload_json["content_uri"].as_str().expect("upload must return content_uri");
+    let media_id = content_uri.rsplit('/').next().unwrap_or_default();
+
+    let uri = format!("/_matrix/federation/v1/media/download/localhost/{media_id}");
+    let request =
+        signed_fed_request_as("GET", &uri, remote_origin, "localhost", remote_key_id, &remote_signing_key, None);
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "federation download must deny local media that is not referenced by any room"
+    );
+}
+
+#[tokio::test]
+async fn admin_self_deactivate_via_localpart_is_rejected() {
+    let app = super::setup_fresh_test_app().await;
+    let (admin_token, admin_localpart) = super::get_admin_token(&app).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/_synapse/admin/v1/users/{admin_localpart}/deactivate"))
+        .header("Authorization", format!("Bearer {admin_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::BAD_REQUEST,
+        "bare localpart must resolve to the admin's MXID before the self-deactivate guard runs"
+    );
+}
+
+#[tokio::test]
+async fn plain_admin_cannot_update_super_admin_profile() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_admin_token, _) = super::get_admin_token(&app).await;
+    let (_super_admin_token, super_localpart) = super::get_super_admin_token(&app).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/_synapse/admin/v1/account/{super_localpart}"))
+        .header("Authorization", format!("Bearer {plain_admin_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "displayname": "hijacked", "avatar_url": "mxc://localhost/evil" }).to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "plain admin must not modify a super_admin's profile fields");
+}
+
+#[tokio::test]
+async fn space_reinvite_of_joined_member_is_rejected_without_removal() {
+    let app = super::setup_fresh_test_app().await;
+    let (owner_token, owner_id) = register_user(&app, "space_owner").await;
+    let (member_token, member_id) = register_user(&app, "space_member").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+
+    let create_request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/vendor/v1/spaces")
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "room_id": room_id,
+                "name": "Existing Member Space",
+                "join_rule": "invite",
+                "visibility": "private",
+                "is_public": false
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let create_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), create_request).await.unwrap();
+    assert_eq!(create_response.status(), StatusCode::CREATED);
+    let create_body = axum::body::to_bytes(create_response.into_body(), 4096).await.unwrap();
+    let create_json: Value = serde_json::from_slice(&create_body).unwrap();
+    let space_id = create_json["space_id"].as_str().unwrap_or(room_id.as_str()).to_string();
+
+    let invite = |user_id: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/_matrix/vendor/v1/spaces/{space_id}/invite"))
+            .header("Authorization", format!("Bearer {owner_token}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!({ "user_id": user_id }).to_string()))
+            .unwrap()
+    };
+    let invite_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), invite(&member_id)).await.unwrap();
+    assert_eq!(invite_response.status(), StatusCode::CREATED);
+
+    let join_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/vendor/v1/spaces/{space_id}/join"))
+        .header("Authorization", format!("Bearer {member_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let join_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), join_request).await.unwrap();
+    assert_eq!(join_response.status(), StatusCode::OK);
+
+    let reinvite_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), invite(&member_id)).await.unwrap();
+    assert_eq!(
+        reinvite_response.status(),
+        StatusCode::FORBIDDEN,
+        "inviting an existing joined member must be rejected instead of triggering leave-space compensation"
+    );
+
+    let members_request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/vendor/v1/spaces/{space_id}/members"))
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let members_response = ServiceExt::<Request<Body>>::oneshot(app, members_request).await.unwrap();
+    assert_eq!(members_response.status(), StatusCode::OK);
+    let members_body = axum::body::to_bytes(members_response.into_body(), 8192).await.unwrap();
+    let members_json: Value = serde_json::from_slice(&members_body).unwrap();
+    let joined = members_json["members"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["user_id"] == member_id.as_str()))
+        .and_then(|row| row["membership"].as_str());
+    assert_eq!(joined, Some("join"), "existing member must remain joined; owner={owner_id}");
+}

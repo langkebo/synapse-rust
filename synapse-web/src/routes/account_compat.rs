@@ -1,6 +1,4 @@
-use super::auth_compat::{
-    request_email_verification_with_submit_path, session_client_secret, RequestEmailTokenBody, RequestTokenPurpose,
-};
+use super::auth_compat::{request_email_verification_with_submit_path, RequestEmailTokenBody, RequestTokenPurpose};
 use crate::routes::context::AuthContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::UserId;
@@ -471,9 +469,12 @@ pub(crate) async fn change_password_uia(
 
             let verification_token = ctx
                 .email_verification_service
-                .claim_used_token(sid_int)
+                .claim_used_token_with_secret(sid_int, client_secret)
                 .await
                 .map_err(|e| {
+                    if e.http_status() == StatusCode::BAD_REQUEST {
+                        return e;
+                    }
                     tracing::error!(
                         request_id = %request_id,
                         sid = sid_int,
@@ -489,17 +490,6 @@ pub(crate) async fn change_password_uia(
                         "Verification session is invalid, expired, or has not been submitted".to_string(),
                     )
                 })?;
-
-            if session_client_secret(verification_token.session_data.as_ref()) != Some(client_secret) {
-                ::tracing::warn!(
-                    target: "security_audit",
-                    request_id = %request_id,
-                    event = "password_reset_client_secret_mismatch",
-                    sid = sid_int,
-                    "client_secret mismatch on consumed verification token"
-                );
-                return Err(ApiError::bad_request("Client secret mismatch".to_string()));
-            }
 
             let user_id = verification_token.user_id.ok_or_else(|| {
                 ApiError::bad_request("Verification session is not valid for password reset".to_string())
@@ -710,9 +700,12 @@ pub(crate) async fn add_threepid(
     // 任何后续校验失败时 token 都已物理销毁，不能被重放。
     let verification_token = ctx
         .email_verification_service
-        .claim_used_token(sid_int)
+        .claim_used_token_with_secret(sid_int, client_secret)
         .await
         .map_err(|e| {
+            if e.http_status() == StatusCode::BAD_REQUEST {
+                return e;
+            }
             tracing::error!(
                 request_id = %request_id,
                 sid = sid_int,
@@ -726,17 +719,6 @@ pub(crate) async fn add_threepid(
         .ok_or_else(|| {
             ApiError::bad_request("Verification session is invalid, expired, or has not been submitted".to_string())
         })?;
-
-    if session_client_secret(verification_token.session_data.as_ref()) != Some(client_secret) {
-        ::tracing::warn!(
-            target: "security_audit",
-            event = "threepid_add_client_secret_mismatch",
-            sid = sid_int,
-            user_id = user_id.as_str(),
-            "client_secret mismatch on consumed verification token"
-        );
-        return Err(ApiError::bad_request("Client secret mismatch".to_string()));
-    }
 
     let session_purpose =
         verification_token.session_data.as_ref().and_then(|d| d.get("purpose")).and_then(|v| v.as_str());

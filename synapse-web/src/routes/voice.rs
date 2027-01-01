@@ -254,6 +254,8 @@ async fn upload_voice_message(
         .upload_media(&auth_user.user_id, &content, &content_type, None)
         .await?;
 
+    let uploader = auth_user.user_id.clone();
+    let media_uri = media_result.get("content_uri").and_then(Value::as_str).map(str::to_string);
     let result = voice_service
         .record_uploaded_voice(
             VoiceMessageUploadParams {
@@ -264,9 +266,12 @@ async fn upload_voice_message(
                 duration_ms,
                 waveform,
             },
-            media_result,
+            media_result.clone(),
         )
         .await;
+    if result.is_err() {
+        super::voice_cleanup::rollback_uploaded_media(&app, &ctx.server_name, media_uri.as_deref(), &uploader).await;
+    }
     voice_upload_response(result)
 }
 

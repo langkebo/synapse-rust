@@ -400,6 +400,10 @@ pub(crate) async fn exchange_third_party_invite(
         return Err(ApiError::bad_request("Invalid room_id format"));
     }
 
+    if ctx.room_service.messaging().get_room_create_event_id(&room_id).await?.is_none() {
+        return Err(ApiError::not_found("Room not found".to_string()));
+    }
+    super::check_server_acl(&ctx, &room_id, &auth.origin).await?;
     let room_version = federatable_room_version(&ctx, &room_id).await?;
 
     // Generate a default event_id if not provided in the body.
@@ -420,7 +424,33 @@ pub(crate) async fn exchange_third_party_invite(
         body.get("origin_server_ts").and_then(|v| v.as_i64()).unwrap_or_else(current_timestamp_millis);
 
     let (sender, state_key) = validate_federation_exchange_third_party_invite_event(&auth.origin, &room_id, &body)?;
+    // 请求方是受邀者所在服务器：state_key 必须是请求方本地用户。
+    if synapse_common::types::mxid_server_segment(state_key) != auth.origin {
+        return Err(ApiError::forbidden(
+            "Third-party invite target must be a user on the requesting server".to_string(),
+        ));
+    }
     let content = body.get("content").cloned().unwrap_or_else(|| json!({}));
+    let signed = content.get("third_party_invite").and_then(|v| v.get("signed"));
+    let signed_mxid = signed.and_then(|v| v.get("mxid")).and_then(Value::as_str);
+    let token = signed.and_then(|v| v.get("token")).and_then(Value::as_str).filter(|value| !value.is_empty());
+    let (Some(signed_mxid), Some(token)) = (signed_mxid, token) else {
+        return Err(ApiError::bad_request(
+            "Third-party invite content requires signed.mxid and signed.token".to_string(),
+        ));
+    };
+    if signed_mxid != state_key {
+        return Err(ApiError::bad_request("Third-party invite signed.mxid must match state_key".to_string()));
+    }
+    let tpi_events =
+        ctx.room_service.messaging().get_state_events_by_type(&room_id, "m.room.third_party_invite").await?;
+    if !tpi_events.iter().any(|event| event.get("state_key").and_then(Value::as_str) == Some(token)) {
+        return Err(ApiError::forbidden("Third-party invite token is not in room state".to_string()));
+    }
+    ctx.room_service
+        .membership()
+        .authorize_inbound_member_transition(&room_id, sender, state_key, Membership::Invite)
+        .await?;
 
     // Build the event JSON that will be signed and returned to the requesting
     // (invitee's) homeserver.  The requesting server persists the event; we

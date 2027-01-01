@@ -346,7 +346,7 @@ async fn thumbnail_cache_filename_uses_canonical_method() {
     let thumbnail = service.get_thumbnail("test.server", "m_case", 8, 8, "CROP", false).await.unwrap();
     assert!(!thumbnail.is_empty());
     assert!(
-        service.thumbnail_path.join("m_case_8x8_crop.jpg").exists(),
+        service.thumbnail_path.join("m_case_32x32_crop.jpg").exists(),
         "uppercase request method must use the canonical lowercase cache filename"
     );
 }

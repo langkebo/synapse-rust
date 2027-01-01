@@ -14,14 +14,26 @@ use synapse_common::*;
 mod notary;
 pub(crate) use notary::key_query_batch;
 
-const NOTARY_MAX_BATCH_ENTRIES: usize = 20;
+const NOTARY_MAX_BATCH_ENTRIES: usize = 10;
 const NOTARY_MAX_SERVER_NAME_LEN: usize = 255;
 const NOTARY_BATCH_CONCURRENCY: usize = 4;
 const NOTARY_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// 匿名 notary 查询的严格全局限流，防止通过批量外部抓取放大出站请求。
-async fn enforce_notary_rate_limit(ctx: &FederationContext) -> Result<(), ApiError> {
-    let key = format!("{}federation:notary:query", ctx.config.redis.key_prefix);
+/// 匿名 notary 查询按调用方 IP 分桶限流，避免单个匿名调用方耗尽全局限流饿死其它联邦对端。
+async fn enforce_notary_rate_limit(
+    ctx: &FederationContext,
+    headers: &axum::http::HeaderMap,
+    peer: crate::utils::ip::PeerAddr,
+) -> Result<(), ApiError> {
+    let rate_limit = &ctx.config.rate_limit;
+    let client_ip = crate::utils::ip::effective_client_ip(
+        headers,
+        peer.0,
+        rate_limit.trust_forwarded,
+        &rate_limit.ip_header_priority,
+        &rate_limit.trusted_proxies,
+    );
+    let key = format!("{}federation:notary:query:{client_ip}", ctx.config.redis.key_prefix);
     let decision = ctx
         .cache
         .rate_limit_token_bucket_take(&key, 5, 20)
@@ -60,10 +72,13 @@ pub(super) async fn server_key(State(ctx): State<FederationContext>) -> Result<J
 /// See [`key_query`].
 pub(super) async fn key_query(
     State(ctx): State<FederationContext>,
+    headers: axum::http::HeaderMap,
+    peer: crate::utils::ip::PeerAddr,
     MatrixPath((server_name, key_id)): MatrixPath<(ServerName, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    enforce_notary_rate_limit(&ctx).await?;
+    enforce_notary_rate_limit(&ctx, &headers, peer).await?;
     validate_notary_server_name(&server_name)?;
+    notary::validate_notary_key_id(&key_id)?;
     // P2-16: Spec-compliant notary query returns { "server_keys": [Server Keys] }
     // wrapped in an array. This is required for interoperability with
     // Synapse/Dendrite which expect the wrapped format from all notary
@@ -105,9 +120,11 @@ pub(super) async fn key_query(
 /// fetches from the origin server (or serves from cache).
 pub(super) async fn key_query_all(
     State(ctx): State<FederationContext>,
+    headers: axum::http::HeaderMap,
+    peer: crate::utils::ip::PeerAddr,
     MatrixPath(server_name): MatrixPath<ServerName>,
 ) -> Result<Json<Value>, ApiError> {
-    enforce_notary_rate_limit(&ctx).await?;
+    enforce_notary_rate_limit(&ctx, &headers, peer).await?;
     validate_notary_server_name(&server_name)?;
     // Local server: return own keys.
     if server_name == ctx.server_name.as_str() || server_name == ctx.config.federation.server_name.as_str() {
@@ -378,10 +395,10 @@ async fn fetch_remote_server_keys_response(
             server_name.to_string()
         }
     };
-    let urls = [
-        format!("{scheme}://{authority}/_matrix/key/v2/server"),
-        format!("{scheme}://{authority}/_matrix/key/v2/query/{server_name}/{key_id}"),
-    ];
+    let mut urls = vec![format!("{scheme}://{authority}/_matrix/key/v2/server")];
+    if key_id != "*" {
+        urls.push(format!("{scheme}://{authority}/_matrix/key/v2/query/{server_name}/{key_id}"));
+    }
 
     for url in &urls {
         // S2: check_url_and_resolve 返回 (host, verified_ips)；

@@ -135,6 +135,8 @@ pub mod friend_room;
 /// The `voice` module.
 #[cfg(feature = "voice-extended")]
 pub mod voice;
+#[cfg(feature = "voice-extended")]
+mod voice_cleanup;
 
 /// The `widget` module.
 #[cfg(feature = "widgets")]

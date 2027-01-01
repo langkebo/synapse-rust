@@ -50,10 +50,11 @@ async fn ensure_federation_media_origin_access(
     media_id: &str,
 ) -> Result<(), ApiError> {
     let Some(access) = ctx.media_service.media_room_access(server_name, media_id, None).await? else {
-        return Ok(());
+        return Err(ApiError::not_found("Media not found".to_string()));
     };
+    // 未被任何房间引用的本地媒体无法向联邦证明可公开性，默认拒绝（fail-closed）。
     if !access.room_scoped {
-        return Ok(());
+        return Err(ApiError::not_found("Media not found".to_string()));
     }
     if ctx.media_service.media_room_server_access(server_name, media_id, origin).await?.unwrap_or(false) {
         return Ok(());

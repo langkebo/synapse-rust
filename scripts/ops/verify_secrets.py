@@ -155,12 +155,14 @@ def main() -> int:
         checked += 1
         failures += check_file(entry, base_dir)
 
-    if args.coturn_conf:
-        for entry in entries:
-            if entry.get("id") == "turn_shared_secret":
-                failures += check_turn_consistency(
-                    secrets_dir / entry["file"], Path(args.coturn_conf)
-                )
+    for entry in entries:
+        if entry.get("id") == "turn_shared_secret":
+            if not args.coturn_conf:
+                fail("turn_shared_secret is in the manifest but --coturn-conf was not provided")
+                return 1
+            failures += check_turn_consistency(
+                secrets_dir / entry["file"], Path(args.coturn_conf)
+            )
 
     if failures:
         fail(f"{failures} check(s) failed (checked={checked}, values redacted)")

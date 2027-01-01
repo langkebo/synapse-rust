@@ -114,6 +114,7 @@ mod database_integrity_tests;
 mod federation_error_tests;
 mod federation_existence_leak_tests;
 mod metrics_tests;
+mod security_audit_followup_tests;
 mod token_signing_rotation_tests;
 // W8 / NEW-05：MSC4108 rendezvous 的**真实 HTTP 往返**（真 router + 真库）。
 // 与 `tests/unit/msc4108_rendezvous_route_tests.rs`（只锁路由台账面）互补，

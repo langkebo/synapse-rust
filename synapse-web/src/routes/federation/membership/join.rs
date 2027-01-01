@@ -301,6 +301,7 @@ pub(crate) async fn send_join_v2(
             super::validate_federation_origin(&auth.origin, Some(origin))?;
         }
         let sender = validate_federation_member_event(&auth.origin, &room_id, &event_id, &body, "join")?;
+        super::check_server_acl(&ctx, &room_id, &auth.origin).await?;
         // The joining user is remote; ensure a local placeholder row exists so
         // the later `room_memberships` insert does not violate its FK to `users`.
         ctx.user_service.ensure_remote_user(sender).await?;

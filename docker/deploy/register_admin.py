@@ -80,7 +80,7 @@ def register_admin():
         # 2. 计算 HMAC
         print("2. 计算 HMAC-SHA256")
         mac = calculate_mac(SHARED_SECRET, nonce, USERNAME, PASSWORD, admin=True)
-        print(f"   MAC: {mac}")
+        print("   MAC: [已隐藏，不会输出到 stdout]")
 
         # 3. 注册
         print("3. 注册管理员账号")
@@ -153,7 +153,7 @@ def test_admin_login():
             result = json.loads(resp.read())
             print("   ✅ 登录成功!")
             print(f"   User ID: {result.get('user_id')}")
-            print(f"   Access Token: {result.get('access_token', 'N/A')[:60]}...")
+            print("   Access Token: [已隐藏，不会输出到 stdout]")
             return result
 
     except urllib.error.HTTPError as e:

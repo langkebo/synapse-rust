@@ -104,20 +104,27 @@ pub(super) async fn invite_user(
         // 必须先完成空间创建者权限校验，再进行任何矩阵成员写入。
         ctx.space_service.authorize_space_invite(&space.space_id, &auth_user.user_id).await?;
 
-        // 先写 vendor space_members，再写 Matrix invite；若 Matrix 邀请失败则补偿撤销空间成员记录，
-        // 避免出现空间侧已邀请但房间侧无 invite 的残留（或权限失败时房间 invite 已落库）。
+        // 已是空间成员时不能再被“邀请”覆盖，否则失败补偿的 leave_space 会把已有成员误删。
+        let previous = ctx.space_service.get_space_member(&space.space_id, &body.user_id).await?;
+        if previous.as_ref().is_some_and(|member| member.membership == "join") {
+            return Err(ApiError::forbidden("User is already a member of this space".to_string()));
+        }
+        // 先写 vendor space_members，再写 Matrix invite；若 Matrix 邀请失败则仅补偿本次新建的记录，
+        // 避免出现空间侧已邀请但房间侧无 invite 的残留，同时不误删原有成员/邀请。
         let member: synapse_services::room::space::SpaceMember =
             ctx.space_service.invite_user(&space.space_id, &body.user_id, &auth_user.user_id).await?;
         if let Err(error) =
             ctx.room_service.membership().invite_user(&space.room_id, &auth_user.user_id, &body.user_id, None).await
         {
-            if let Err(compensation_error) = ctx.space_service.leave_space(&space.space_id, &body.user_id).await {
-                ::tracing::warn!(
-                    space_id = %space.space_id,
-                    user_id = %body.user_id,
-                    error = %compensation_error,
-                    "Failed to compensate space invite after Matrix invite failure"
-                );
+            if previous.is_none() {
+                if let Err(compensation_error) = ctx.space_service.leave_space(&space.space_id, &body.user_id).await {
+                    ::tracing::warn!(
+                        space_id = %space.space_id,
+                        user_id = %body.user_id,
+                        error = %compensation_error,
+                        "Failed to compensate space invite after Matrix invite failure"
+                    );
+                }
             }
             return Err(error);
         }

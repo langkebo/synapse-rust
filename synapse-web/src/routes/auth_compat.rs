@@ -327,13 +327,13 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
     if !auth_capabilities::registration_stage_enabled(&ctx.config, auth_type) {
         return Err(challenge(&format!("Unrecognised auth type: {auth_type}")));
     }
-    match auth_type {
-        auth_capabilities::AUTH_TYPE_DUMMY => Ok(RegistrationProof::default()),
+    let mut proof = match auth_type {
+        auth_capabilities::AUTH_TYPE_DUMMY => RegistrationProof::default(),
         auth_capabilities::AUTH_TYPE_REGISTRATION_CAPTCHA => {
             let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
             let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
             verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
-            Ok(RegistrationProof { captcha_id: Some(captcha_id), ..Default::default() })
+            RegistrationProof { captcha_id: Some(captcha_id), ..Default::default() }
         }
         auth_capabilities::AUTH_TYPE_EMAIL_IDENTITY => {
             let threepid_creds = auth.get("threepid_creds").unwrap_or(auth);
@@ -347,11 +347,15 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
 
             let verification_token = ctx
                 .email_verification_service
-                .claim_used_token(sid_int)
+                .claim_used_token_with_secret(sid_int, &client_secret)
                 .await
                 .map_err(|e| {
-                    tracing::error!(sid = sid_int, error = %e, "Failed to claim registration email token");
-                    error_response(ApiError::database("Database error".to_string()))
+                    if e.http_status() == StatusCode::BAD_REQUEST {
+                        error_response(e)
+                    } else {
+                        tracing::error!(sid = sid_int, error = %e, "Failed to claim registration email token");
+                        error_response(ApiError::database("Database error".to_string()))
+                    }
                 })?
                 .ok_or_else(|| {
                     error_response(ApiError::bad_request(
@@ -359,9 +363,6 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
                     ))
                 })?;
 
-            if session_client_secret(verification_token.session_data.as_ref()) != Some(client_secret.as_str()) {
-                return Err(error_response(ApiError::bad_request("Client secret mismatch".to_string())));
-            }
             let session_purpose =
                 verification_token.session_data.as_ref().and_then(|data| data.get("purpose")).and_then(Value::as_str);
             if session_purpose != Some(RequestTokenPurpose::Register.as_str()) || verification_token.user_id.is_some() {
@@ -386,27 +387,32 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
                 ));
             }
 
-            Ok(RegistrationProof { email: Some(verification_token.email), ..Default::default() })
+            RegistrationProof { email: Some(verification_token.email), ..Default::default() }
         }
         auth_capabilities::AUTH_TYPE_REGISTRATION_TOKEN => {
             let token = require_auth_str(auth, "token")
                 .ok_or_else(|| error_response(ApiError::bad_request("Registration token required".to_string())))?;
             validate_registration_token(ctx, &token).await.map_err(error_response)?;
-
-            // 同时开启 captcha 时，token 不能替代人机校验。
-            let captcha_id = if captcha_required {
-                let captcha_id =
-                    require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
-                let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
-                verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
-                Some(captcha_id)
-            } else {
-                None
-            };
-            Ok(RegistrationProof { token: Some(token), captcha_id, ..Default::default() })
+            RegistrationProof { token: Some(token), ..Default::default() }
         }
-        other => Err(challenge(&format!("Unrecognised auth type: {other}"))),
+        other => return Err(challenge(&format!("Unrecognised auth type: {other}"))),
+    };
+
+    // 门禁是合取语义：开启注册令牌/captcha 后，任选其它 UIA 阶段都不能跳过
+    // 这些硬性校验。client 可把 token / captcha_id / code 放在同一个 auth 对象里。
+    if ctx.config.server.registration_requires_token && proof.token.is_none() {
+        let token = require_auth_str(auth, "token")
+            .ok_or_else(|| error_response(ApiError::bad_request("Registration token required".to_string())))?;
+        validate_registration_token(ctx, &token).await.map_err(error_response)?;
+        proof.token = Some(token);
     }
+    if captcha_required && proof.captcha_id.is_none() {
+        let captcha_id = require_auth_str(auth, "captcha_id").ok_or_else(|| error_response(missing_captcha()))?;
+        let code = require_auth_str(auth, "code").ok_or_else(|| error_response(missing_captcha()))?;
+        verify_captcha(ctx, &captcha_id, &code).await.map_err(error_response)?;
+        proof.captcha_id = Some(captcha_id);
+    }
+    Ok(proof)
 }
 
 fn require_auth_str(auth: &Value, field: &str) -> Option<String> {

@@ -23,14 +23,20 @@ pub(crate) async fn thirdparty_invite(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ApiError::bad_request("sender required".to_string()))?;
     super::super::validate_federation_user_origin(&auth.origin, sender)?;
+    // 第三方邀请的落地用户必须是本服务器用户，否则本端不应代其写入邀请。
+    super::super::invite_policy::ensure_local_invite_target(invitee, &ctx.server_name)?;
     // OPT-017: Check room access BEFORE room version to prevent existence leaking.
     super::super::validate_federation_origin_can_observe_room(&ctx, room_id, &auth.origin).await?;
     let _room_version = federatable_room_version(&ctx, room_id).await?;
+    if ctx.room_service.messaging().get_room_create_event_id(room_id).await?.is_none() {
+        return Err(ApiError::not_found("Room not found".to_string()));
+    }
 
-    // Same gate as the client invite path: a remote inviter must not be able
-    // to place an invite that the room's lists or the invitee's own account
-    // policy would have refused locally.
-    ctx.room_service.membership().authorize_invite_policy(room_id, sender, invitee).await?;
+    // 完整校验发送者已加入且具备邀请权限（含房间级 invite 策略）。
+    ctx.room_service
+        .membership()
+        .authorize_inbound_member_transition(room_id, sender, invitee, Membership::Invite)
+        .await?;
 
     // A placeholder for the third-party token below only: the write entry below
     // replaces it with the final ID (reference hash for v3+), which is the value

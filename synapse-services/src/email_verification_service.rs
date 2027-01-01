@@ -61,6 +61,28 @@ impl EmailVerificationService {
             .map_err(|e| ApiError::internal_with_cause("Failed to claim used email verification token", e))
     }
 
+    /// 仅在 `client_secret` 与已验证会话匹配时才物理删除 token 行。
+    ///
+    /// 否则任意知道/猜中 `sid` 的调用方都能用错误 secret 触发 claim，把受害者
+    /// 尚未兑换的会话提前删除（拒绝服务）。校验失败时不触碰落库状态。
+    pub async fn claim_used_token_with_secret(
+        &self,
+        token_id: i64,
+        client_secret: &str,
+    ) -> Result<Option<EmailVerificationToken>, ApiError> {
+        let Some(token) = self.get_verification_token_by_id(token_id).await? else {
+            return Ok(None);
+        };
+        if !token.is_used {
+            return Ok(None);
+        }
+        if !session_secret_matches(token.session_data.as_ref(), client_secret) {
+            return Err(ApiError::bad_request("Client secret mismatch".to_string()));
+        }
+        // 先校验 secret 再 claim：错误 secret 不会删除会话行。
+        self.claim_used_token(token_id).await
+    }
+
     /// Fetch a token row by id (used to assert on token state in flows and
     /// tests; returns `None` once the row has been consumed).
     pub async fn get_verification_token_by_id(
@@ -79,5 +101,30 @@ impl EmailVerificationService {
             .cleanup_expired_tokens()
             .await
             .map_err(|e| ApiError::internal_with_cause("Email token cleanup failed", e))
+    }
+}
+
+/// 提取并比对会话数据中的 client_secret（字符串或对象两种历史格式）。
+pub(crate) fn session_secret_matches(session_data: Option<&serde_json::Value>, client_secret: &str) -> bool {
+    let stored = match session_data {
+        Some(serde_json::Value::String(secret)) => Some(secret.as_str()),
+        Some(serde_json::Value::Object(map)) => map.get("client_secret").and_then(|v| v.as_str()),
+        _ => None,
+    };
+    stored == Some(client_secret)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_secret_matches;
+    use serde_json::json;
+
+    #[test]
+    fn session_secret_matches_supported_formats() {
+        assert!(session_secret_matches(Some(&json!("s3cret")), "s3cret"));
+        assert!(session_secret_matches(Some(&json!({"client_secret": "s3cret"})), "s3cret"));
+        assert!(!session_secret_matches(Some(&json!("other")), "s3cret"));
+        assert!(!session_secret_matches(Some(&json!({})), "s3cret"));
+        assert!(!session_secret_matches(None, "s3cret"));
     }
 }

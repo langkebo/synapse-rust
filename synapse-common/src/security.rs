@@ -261,9 +261,39 @@ pub fn is_ip_in_blacklist(ip: &IpAddr, blacklist: &[String]) -> bool {
         return true;
     }
     match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| blacklist_matches(&IpAddr::V4(v4), blacklist)),
+        IpAddr::V6(v6) => {
+            // 除 IPv4-mapped 外，还需要检查 IPv4-compatible / NAT64 / 6to4 中嵌入的 IPv4。
+            embedded_ipv4(v6).is_some_and(|v4| blacklist_matches(&IpAddr::V4(v4), blacklist))
+        }
         IpAddr::V4(_) => false,
     }
+}
+
+/// 提取 IPv6 地址中嵌入的 IPv4（IPv4-mapped `::ffff:a.b.c.d`、IPv4-compatible
+/// `::a.b.c.d`、NAT64 well-known `64:ff9b::/96`、6to4 `2002::/16`）。
+fn embedded_ipv4(v6: &std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    use std::net::Ipv4Addr;
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return Some(mapped);
+    }
+    let segments = v6.segments();
+    let last_two =
+        |s: &[u16; 8]| Ipv4Addr::new((s[6] >> 8) as u8, (s[6] & 0xff) as u8, (s[7] >> 8) as u8, (s[7] & 0xff) as u8);
+    if segments[..6] == [0, 0, 0, 0, 0, 0] {
+        return Some(last_two(&segments));
+    }
+    if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6] == [0, 0, 0, 0] {
+        return Some(last_two(&segments));
+    }
+    if segments[0] == 0x2002 {
+        return Some(Ipv4Addr::new(
+            (segments[1] >> 8) as u8,
+            (segments[1] & 0xff) as u8,
+            (segments[2] >> 8) as u8,
+            (segments[2] & 0xff) as u8,
+        ));
+    }
+    None
 }
 
 fn blacklist_matches(ip: &IpAddr, blacklist: &[String]) -> bool {
@@ -343,17 +373,23 @@ fn is_intrinsically_forbidden_ip(ip: &IpAddr) -> bool {
                 || v4.is_broadcast()
         }
         IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_intrinsically_forbidden_ip(&IpAddr::V4(mapped));
+            if let Some(mapped) = embedded_ipv4(v6) {
+                if is_intrinsically_forbidden_ip(&IpAddr::V4(mapped)) {
+                    return true;
+                }
             }
-            let first = v6.segments()[0];
+            let segments = v6.segments();
+            let first = segments[0];
             v6.is_unspecified()
                 || v6.is_loopback()
                 || v6.is_multicast()
                 || (first & 0xffc0) == 0xfe80
                 || (first & 0xfe00) == 0xfc00
-                || (first == 0x2001 && v6.segments()[1] == 0x0db8)
-                || (first == 0x0100 && v6.segments()[1] == 0 && v6.segments()[2] == 0 && v6.segments()[3] == 0)
+                || (first == 0x2001 && segments[1] == 0x0db8)
+                || (first == 0x2001 && segments[1] == 0x0000) // Teredo
+                || first == 0x2002 // 6to4
+                || (first == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001) // NAT64 local-use
+                || (first == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0)
         }
     }
 }

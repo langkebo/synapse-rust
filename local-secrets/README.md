@@ -117,7 +117,8 @@ python3 scripts/ops/verify_secrets.py \
   --secrets-dir docker/deploy/secrets \
   --data-dir docker/deploy/synapse-data \
   --ssl-dir docker/deploy/ssl \
-  --prometheus-auth-dir docker/deploy/prometheus/auth
+  --prometheus-auth-dir docker/deploy/prometheus/auth \
+  --coturn-conf ../coturn/turnserver.conf
 ```
 
 ## 前端恢复
