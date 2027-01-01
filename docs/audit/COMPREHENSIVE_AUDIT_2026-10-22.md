@@ -71,8 +71,8 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1783** / **578215** | `python3 scripts/ci/check_doc_metrics.py --print` |
-| 测试文件 | **425**（`.rs` **338**；unit **137** / integration **190** / e2e **3** / perf **5**） | 同上 |
+| `.rs` 文件 / 行数 | **1784** / **578446** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| 测试文件 | **426**（`.rs` **339**；unit **137** / integration **191** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **963** / **963** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **169 处 / 1429 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **26** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
@@ -85,7 +85,7 @@
 | 鉴权覆盖 | **963** 路由：**834** 带提取器 / **129** 登记；需凭证 **94.4%**，真正公开 **54（5.6%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **4.92%**（基线 4.92；clones 2091，21180 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
-> 与上一版对比：测试文件 408 → **425**、活路由 993 → **963**（移除 OIDC/SAML/CAS/SSO 后）、可空 `updated_ts` 42 → **0**、
+> 与上一版对比：测试文件 408 → **426**、活路由 993 → **963**（移除 OIDC/SAML/CAS/SSO 后）、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **10**。代码在增长，但**结构性债务在下降**。
 
 ---

@@ -12,7 +12,7 @@ use crate::federation_inbound::InboundPduVerifier;
 use crate::room::RoomService;
 
 /// Everything [`fill_missing_prev_events`] needs for one PDU.
-pub(crate) struct GapFillRequest<'a> {
+pub struct GapFillRequest<'a> {
     /// Room service providing event storage.
     pub room_service: &'a RoomService,
     /// Room-level authorisation for gap-filled state/message events.
@@ -131,7 +131,7 @@ async fn authorize_gap_fill_event(
 /// block PDU persistence — the event graph will have a gap, but the PDU itself is
 /// still stored. Only a failed local lookup of an already-stored event aborts
 /// the transaction.
-pub(crate) async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Result<(), ApiError> {
+pub async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Result<(), ApiError> {
     let GapFillRequest {
         room_service,
         room_auth,

@@ -113,6 +113,7 @@ mod common;
 mod database_integrity_tests;
 mod federation_error_tests;
 mod federation_existence_leak_tests;
+mod gap_fill_atomic_tests;
 mod metrics_tests;
 mod security_audit_followup_tests;
 mod token_signing_rotation_tests;

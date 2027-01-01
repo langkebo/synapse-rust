@@ -21,6 +21,9 @@ use crate::room::RoomService;
 
 mod auth_chain;
 mod gap_fill;
+#[cfg(feature = "test-utils")]
+#[doc(hidden)]
+pub use gap_fill::{fill_missing_prev_events, GapFillRequest};
 mod persist;
 mod room_version;
 mod validation;
