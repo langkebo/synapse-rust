@@ -1198,7 +1198,7 @@ ensure_mtls_client_certs() {
         log_warning "mTLS 客户端证书将在 30 天内过期，请按轮换 Runbook 更新客户端凭证包: ${client_cert}"
     fi
     local current_mode
-    current_mode="$(stat -f '%Lp' "$client_key" 2>/dev/null || stat -c '%a' "$client_key" 2>/dev/null || echo '')"
+    current_mode="$(stat -c '%a' "$client_key" 2>/dev/null || stat -f '%Lp' "$client_key" 2>/dev/null || echo '')"
     if [ -n "$current_mode" ] && [ "$current_mode" != "600" ]; then
         chmod 600 "$client_key"
         log_warning "已将 client-tjg.key 权限由 ${current_mode} 收紧为 600"
@@ -1424,8 +1424,8 @@ verify_runtime_secret_files() {
         fi
         if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
             local mode
-            mode="$(stat -f '%Lp' "$dir/$name" 2>/dev/null || stat -c '%a' "$dir/$name" 2>/dev/null || echo '')"
-            if [ -n "$mode" ] && [ "$((8#$mode & 077))" -ne 0 ]; then
+            mode="$(stat -c '%a' "$dir/$name" 2>/dev/null || stat -f '%Lp' "$dir/$name" 2>/dev/null || echo '')"
+            if [ -n "$mode" ] && [[ "$mode" =~ ^[0-7]+$ ]] && [ "$((8#$mode & 077))" -ne 0 ]; then
                 log_error "固定运行密钥文件权限过宽（${dir}/${name} 当前 ${mode}，要求 600）"
                 return 1
             fi
