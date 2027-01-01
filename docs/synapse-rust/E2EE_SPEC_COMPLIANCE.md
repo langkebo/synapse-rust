@@ -18,7 +18,7 @@
 > - `content/client-server-api/modules/secrets.md`（Secret Storage / SSSS，**全文已取得**）
 >
 > **核查范围**：`synapse-e2ee`（device_keys / cross_signing / megolm / olm / backup /
-> secure_backup / ssss / to_device / key_request / key_rotation / crypto）、
+> ssss / to_device / key_request / key_rotation / crypto）、
 > `synapse-web/src/routes/{e2ee/*,key_backup.rs,account_data.rs}`、
 > `synapse-services/src/wiring/e2ee.rs`、`migrations/00000000_unified_schema_v12.sql`。
 >
@@ -223,8 +223,8 @@
 | B-3 | 上传/读取房间键为**客户端密文** | `#server-side-key-backups` | ✅ | PUT `/room_keys/keys*` 全走 `upload_session` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L391-L509) |
 | B-4 | 恢复路径（单键/房间/批量）齐全 | `#server-side-key-backups` | ✅ | `recover_keys` / `recover_session_key` / `batch_recover_keys` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L626-L686) |
 | B-5 | 版本回滚保护 | （安全实践） | ✅ | [backup/service.rs](../../synapse-e2ee/src/backup/service.rs#L573-L639) |
-| B-6 | 服务端不派生口令、不解密 session key | `#server-side-key-backups` | ✅ | [secure_backup/service.rs](../../synapse-e2ee/src/secure_backup/service.rs#L67-L184) |
-| B-7 | 旧 passphrase 模式**已移除** | `#server-side-key-backups`（现无 passphrase） | ✅ | `passphrase mode removed` 400 [backup.rs](../../synapse-web/src/routes/e2ee/backup.rs#L46-L77)；verify 返回 410 `#L158-L168` |
+| B-6 | 服务端不派生口令、不解密 session key | `#server-side-key-backups` | ✅ | 标准 `/room_keys/*` 仅存客户端密文 [backup/service.rs](../../synapse-e2ee/src/backup/service.rs)；自定义 secure backup 服务已移除（P1-7） |
+| B-7 | 自定义 `/keys/backup/secure/*` 端点已下线 | `#server-side-key-backups` | ✅ | 密钥备份只保留标准 `/room_keys/*` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs) |
 
 ### 3.5 Secret Storage（SSSS）
 
@@ -293,14 +293,13 @@
 - 结果：服务端不存在把明文 `session_key` 交回调用方的接口；`key_request` 单测 25 passed。
 - 说明：Matrix 房间密钥共享是**客户端到客户端**（to-device `m.room_key`），服务端**不应**代发密钥。
 
-**R-4（P4，遗留字段）标注 `SecureBackupAuthData{salt, iterations}` 为 deprecated**
-- 现状：[secure_backup/service.rs](../../synapse-e2ee/src/secure_backup/service.rs#L26-L65) 保留旧 `salt`/`iterations`
-  （缺失时默认空/0，兼容规范形状）；当前规范 `auth_data` 无此二字段。
-- 动作：在结构体字段与文档注释中标注 `deprecated`，规划后续版本移除；不改变现有兼容读取。
+**R-4（P4，遗留字段）`SecureBackupAuthData{salt, iterations}` 已随自定义 secure backup 服务下线移除**
+- 现状：`synapse-e2ee/src/secure_backup/`（含旧 `salt`/`iterations` 结构体）已整体删除（P1-7）。
+- 动作：无需再维护该遗留字段。
 
-**R-5（P4，可选）`/room_keys/request` 与 secure-backup 端点属 vendor 扩展**
-- 现状：`/room_keys/request*`、`/keys/backup/secure/*` 为**非规范路径**的附加能力。
-- 动作：确认这些仅服务自有客户端、不影响标准客户端；在 API 文档中标注为 vendor/扩展，避免与规范路径混淆。
+**R-5（P4，可选）`/room_keys/request` 属 vendor 扩展**
+- 现状：`/room_keys/request*` 为非规范路径的附加能力；自定义 `/keys/backup/secure/*` 已下线（P1-7）。
+- 动作：确认该扩展仅服务自有客户端、不影响标准客户端；在 API 文档中标注为 vendor/扩展，避免与规范路径混淆。
 
 ### 4.3 无需整改但需知晓
 
@@ -343,7 +342,7 @@
 | `olm_accounts` / `olm_sessions` | :778 / :791 | **加密**的 Olm pickle |
 | `e2ee_key_requests` | :806 | 房间键请求元数据 |
 | `e2ee_secret_storage_keys` / `e2ee_stored_secrets` | :901 / :916 | SSSS 键 / secret（**密文**） |
-| `secure_key_backups` | :928 | secure backup（**客户端密文**） |
+| `secure_key_backups` | :928 | 历史保留表（自定义 secure backup 端点与服务已下线，P1-7） |
 | `megolm_session_keys` | :2194 | 共享键存档（**at-rest 加密**） |
 | `to_device_messages` | :2726 | to-device 暂存（读后即删） |
 

@@ -96,7 +96,6 @@ fn reported_count(counts: &PurgedUserData, table: &str) -> u64 {
         "thread_subscriptions" => counts.thread_subscriptions_deleted,
         "user_threepids" => counts.threepids_removed,
         "key_backups" => counts.key_backups_deleted,
-        "secure_key_backups" => counts.secure_backups_deleted,
         "room_tags" => counts.room_tags_deleted,
         "event_receipts" => counts.event_receipts_deleted,
         "event_receipts_stream" => counts.event_receipts_stream_deleted,
@@ -160,10 +159,6 @@ async fn seed_all_purged_tables(pool: &sqlx::PgPool, user_id: &str, room_id: &st
         ),
         format!(
             "INSERT INTO key_backups (user_id, algorithm, created_ts) VALUES ('{user_id}', 'm.megolm_backup.v1.curve25519-aes-sha2', 1)"
-        ),
-        format!(
-            "INSERT INTO secure_key_backups (user_id, backup_id, version, algorithm, auth_data) \
-             VALUES ('{user_id}', 'backup_{suffix}', '1', 'm.megolm_backup.v1.curve25519-aes-sha2', '{{}}')"
         ),
         format!(
             "INSERT INTO room_tags (user_id, room_id, tag, created_ts) VALUES ('{user_id}', '{room_id}', 'm.favourite_{suffix}', 1)"

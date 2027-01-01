@@ -13,7 +13,6 @@ cross-signing、密钥备份、密钥轮换与脱水设备。
 - [设备间消息 `sendToDevice`](#设备间消息-sendtodevice)
 - [Cross-Signing](#cross-signing)
 - [密钥备份 `room_keys`](#密钥备份-room_keys)
-- [服务端安全备份 `keys/backup/secure`](#服务端安全备份-keysbackupsecure)
 - [密钥变更历史 `/keys/history`](#密钥变更历史-keyshistory)
 - [Megolm 密钥轮换（vendor）](#megolm-密钥轮换vendor)
 - [脱水设备（MSC3814）](#脱水设备msc3814)
@@ -325,23 +324,11 @@ interface DeviceKeys {
 
 ---
 
-## 服务端安全备份 `keys/backup/secure`
+## 自定义安全备份端点已下线
 
-本仓另有**按 `backup_id` 索引**的安全备份（与 `room_keys` 并存，不是替代）：
-
-| 方法 | 端点 | 说明 |
-|---|---|---|
-| `POST` | `/keys/backup/secure` | 建备份 → `{backup_id, version, algorithm, auth_data, key_count}`；需 `algorithm` + `auth_data` |
-| `GET` | `/keys/backup/secure` | 列出全部（响应是 `backup_id → 对象` 的**映射**，不是数组） |
-| `GET` | `/keys/backup/secure/{backup_id}` | 单个；不存在 404 |
-| `DELETE` | `/keys/backup/secure/{backup_id}` | 删除 |
-| `POST` | `/keys/backup/secure/{backup_id}/keys` | 存密钥 → `{count, key_count}` |
-| `POST` | `/keys/backup/secure/{backup_id}/restore` | 恢复 → `{total_keys, sessions}`（**返回密文**，客户端自行解密） |
-| `POST`/`GET` | `/keys/backup/secure/{backup_id}/verify` | 校验口令/密钥 |
-
-> 两套备份的差别：`room_keys` 是 Matrix 标准面（其他客户端/SDK 认它）；
-> `keys/backup/secure` 是本仓自有面（`backup_id` 语义、列表是映射）。
-> **新客户端应优先用 `room_keys`**，否则用户换到 Element 等客户端会看不到备份。
+早期版本提供的 `/keys/backup/secure/*` 自定义端点及其存储实现已移除
+（E2EE 审查 P1-7）。密钥备份只保留 Matrix 标准的 `/room_keys/*` 端点
+（见上一节），与其他客户端/SDK 互通。
 
 ---
 
@@ -418,6 +405,6 @@ E2EE 客户端必须读这几个 `/sync` 字段（详见 [sync.md](./sync.md)）
 2. **OTK 低位就补**：不要等 0——两个客户端同时认领会瞬间耗尽。
 3. **`failures` 不是"没有设备"**：远端服务器超时必须重试。
 4. **cross-signing 上传要 UIA**：忘记带 `auth` 会拿 401，且 `flows` 里通常只有 password。
-5. **备份优先 `room_keys`**：`keys/backup/secure` 是私有面。
+5. **备份只用 `room_keys`**：自定义的 `keys/backup/secure` 端点已下线。
 6. **不要轮询 `/keys/changes`**：`/sync` 已经带了。
 7. **`sendToDevice` 不保证送达**：重要密钥要配合 `m.room_key_request` 重试机制。

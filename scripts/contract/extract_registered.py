@@ -1435,13 +1435,6 @@ EXPECTED_ANNOTATIONS = {
     # room-key backup payloads, UIA `Value` bodies, federation
     # PDUs/transactions, and `Bytes` bodies the handler parses itself
     # (`friends/search`) deliberately have no addressable field list.
-    ("POST", "/_matrix/client/v3/keys/backup/secure/{backup_id}/keys"): {
-        "body_opaque": True
-    },
-    ("POST", "/_matrix/client/v3/keys/backup/secure/{backup_id}/verify"): {
-        "body_opaque": True,
-        "unsupported": True,
-    },
     ("POST", "/_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}"): {
         "query_params": "after,before"
     },
@@ -1550,7 +1543,6 @@ EXPECTED_ANNOTATIONS = {
     },
     ("POST", "/_matrix/client/v1/appservice/fed_proxy"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/delete_devices"): {"body_opaque": True},
-    ("POST", "/_matrix/client/v3/keys/backup/secure"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/keys/device_list/update"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/keys/signatures/upload"): {"body_opaque": True},
     ("POST", "/_matrix/client/v3/keys/upload"): {"body_opaque": True},

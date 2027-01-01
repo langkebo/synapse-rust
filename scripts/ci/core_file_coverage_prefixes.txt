@@ -45,7 +45,6 @@ synapse-e2ee/olm/
 synapse-e2ee/megolm/
 synapse-e2ee/cross_signing/
 synapse-e2ee/device_keys/
-synapse-e2ee/secure_backup/
 synapse-e2ee/to_device/
 synapse-e2ee/key_rotation/
 synapse-storage/e2ee/

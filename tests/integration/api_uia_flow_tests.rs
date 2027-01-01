@@ -6,7 +6,7 @@
 //! 握手后的业务体一旦解析错、写错版本、或把导出体拼错，负向用例仍然全绿。
 //!
 //! 这里补两条正向链路：
-//! 1. `GET /room_keys/export/{version}`：先 401 + `M_UIA_REQUIRED`，用
+//! 1. `GET /room_keys/export/{version}`：先 401 + `flows`/`session` 挑战，用
 //!    `m.login.password` 完成握手后 200，并校验导出体里确实有刚写入的密钥；
 //! 2. `POST /room_keys/import` 同样先挑战再握手，成功后 `count=1`、`failed=0`，
 //!    并回读 `GET /room_keys/keys/{room_id}/{session_id}` 确认落库。
@@ -135,11 +135,12 @@ async fn room_keys_export_succeeds_after_password_uia_and_returns_written_key() 
     let (status, body) = send(&f.app, "PUT", &key_path, Some(&f.token), Some(key_body.clone())).await;
     assert_eq!(status, StatusCode::OK, "写入备份密钥失败: {body}");
 
-    // 3) 无 UIA → 401 + M_UIA_REQUIRED + session
+    // 3) 无 UIA → 401 + flows/session 挑战
     let export_path = format!("/_matrix/client/v3/room_keys/export/{}", enc(&version));
     let (status, body) = send(&f.app, "GET", &export_path, Some(&f.token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "导出必须先要 UIA: {status} {body}");
-    assert_eq!(body["errcode"], "M_UIA_REQUIRED", "UIA 挑战错误码: {body}");
+    assert!(body.get("errcode").is_none(), "标准 UIA 挑战不应携带 errcode: {body}");
+    assert!(body["flows"].is_array(), "UIA 挑战缺少 flows: {body}");
     let session = body["session"].as_str().expect("UIA session").to_string();
 
     // 4) 完成 m.login.password 握手 → 200，且导出体里有刚写入的密钥

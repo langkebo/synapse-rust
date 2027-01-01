@@ -24,8 +24,7 @@ STANDARD_ERRCODES = {
     "M_UNKNOWN_TOKEN",
     "M_MISSING_TOKEN",
     "M_UNAUTHORIZED",
-    # 用户交互认证 (UIA)
-    "M_UIA_REQUIRED",
+    # 用户交互认证 (UIA) 现返回标准 401 + flows/session（无 errcode）
     "M_USER_IN_USE",
     # 请求格式
     "M_BAD_JSON",
@@ -35,6 +34,7 @@ STANDARD_ERRCODES = {
     "M_MAX_UPLOAD_SIZE_EXCEEDED",
     # 参数
     "M_INVALID_ARGUMENT",
+    "M_INVALID_PARAM",
     "M_UNRECOGNIZED",
     "M_NOT_FOUND",
     # 用户/账号
@@ -86,6 +86,7 @@ _BASE_AUTH = {
     "M_BAD_JSON",
     "M_NOT_JSON",
     "M_INVALID_ARGUMENT",
+    "M_INVALID_PARAM",
     "M_UNRECOGNIZED",
     "M_UNKNOWN",
 }
@@ -96,6 +97,7 @@ _BASE_OPTIONAL = {  # optional 端点可匿名访问,不该有 M_MISSING_TOKEN/M
     "M_BAD_JSON",
     "M_NOT_JSON",
     "M_INVALID_ARGUMENT",
+    "M_INVALID_PARAM",
     "M_UNRECOGNIZED",
     "M_UNKNOWN",
 }
@@ -104,6 +106,7 @@ _POST_BODY = {
     "M_BAD_JSON",
     "M_NOT_JSON",
     "M_INVALID_ARGUMENT",
+    "M_INVALID_PARAM",
     "M_TOO_LARGE",
     "M_PARTIAL_REQUEST",
     "M_UNRECOGNIZED",
@@ -176,7 +179,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
         | {
             "M_THREEPID_IN_USE",
             "M_3PID_INVALID",
-            "M_UIA_REQUIRED",
         },
     ),
     (
@@ -186,7 +188,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
         | {
             "M_THREEPID_IN_USE",
             "M_3PID_INVALID",
-            "M_UIA_REQUIRED",
         },
     ),
     (
@@ -195,7 +196,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
         _BASE_AUTH
         | {
             "M_THREEPID_NOT_FOUND",
-            "M_UIA_REQUIRED",
         },
     ),
     (
@@ -205,7 +205,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
         | {
             "M_THREEPID_NOT_FOUND",
             "M_3PID_INVALID",
-            "M_UIA_REQUIRED",
         },
     ),
     (
@@ -217,7 +216,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
             "M_THREEPID_NOT_FOUND",
             "M_3PID_INVALID",
             "M_LIMIT_EXCEEDED",
-            "M_UIA_REQUIRED",
         },
     ),
     (
@@ -230,13 +228,12 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
             "M_THREEPID_NOT_FOUND",
             "M_3PID_INVALID",
             "M_LIMIT_EXCEEDED",
-            "M_UIA_REQUIRED",
         },
     ),
     (
         "/account/deactivate",
         {"POST"},
-        _BASE_AUTH | {"M_USER_SUSPENDED", "M_UIA_REQUIRED"},
+        _BASE_AUTH | {"M_USER_SUSPENDED"},
     ),
     ("/account/whoami", {"GET"}, _BASE_AUTH),
     ("/account/guest/upgrade", {"POST"}, _BASE_AUTH),
@@ -252,18 +249,18 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     ),
     # ---- Token 刷新 / Logout ----
     # logout 随机 body 触发 token 验证失败 → M_UNAUTHORIZED 或 M_MISSING_TOKEN
-    ("/logout", {"POST"}, _BASE_AUTH | {"M_UIA_REQUIRED"}),
+    ("/logout", {"POST"}, _BASE_AUTH),
     (
         "/refresh",
         {"POST"},
-        _BASE_AUTH | {"M_UIA_REQUIRED", "M_INVALID_ARGUMENT", "M_LIMIT_EXCEEDED"},
+        _BASE_AUTH | {"M_INVALID_ARGUMENT", "M_LIMIT_EXCEEDED"},
     ),
     # ---- 设备管理 ----
     ("/devices", {"GET"}, _BASE_AUTH | {"M_NOT_FOUND"}),
     (
         "/delete_devices",
         {"POST"},
-        _BASE_AUTH | {"M_INVALID_DEVICE_ID", "M_UIA_REQUIRED"},
+        _BASE_AUTH | {"M_INVALID_DEVICE_ID"},
     ),
     # ---- Push 通知 ----
     ("/push/devices", {"GET", "POST"}, _BASE_AUTH | {"M_NOT_FOUND"}),
@@ -282,6 +279,8 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     ("/search_recipients", {"POST"}, _BASE_AUTH),
     ("/search_rooms", {"POST"}, _BASE_AUTH),
     ("/user_directory", {"POST"}, _BASE_AUTH | {"M_LIMIT_EXCEEDED"}),
+    # ---- 账号数据 (写入校验 event_type/路径/大小上限) ----
+    ("/account_data", {"POST", "PUT", "DELETE"}, _BASE_AUTH | {"M_INVALID_PARAM", "M_TOO_LARGE"}),
     # ---- 密钥管理 / E2EE ----
     ("/keys/claim", {"POST"}, _BASE_AUTH | {"M_INVALID_DEVICE"}),
     ("/keys/upload", {"POST"}, _BASE_AUTH),
@@ -295,7 +294,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
         _BASE_AUTH
         | {
             "M_INVALID_SIGNATURE",
-            "M_UIA_REQUIRED",
         },
     ),
     # `/keys/qr_code/*` 与 `/keys/verification/*` 的规则已于 2026-09-25 删除：
@@ -368,11 +366,6 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     # GET /rooms/{room_id}/... 返回 M_NOT_FOUND 当 room 不存在是合法行为
     ("/rooms/", {"GET"}, _BASE_AUTH | {"M_NOT_FOUND"}),
     # ---- 密钥备份 (keys/backup/...) ----
-    (
-        "/keys/backup/secure/",
-        {"GET", "POST", "PUT", "DELETE"},
-        _BASE_AUTH | {"M_NOT_FOUND"},
-    ),
     ("/keys/backup/", {"GET"}, _BASE_AUTH | {"M_NOT_FOUND"}),
     # ---- voice (HuLa extended) — 未实现时返回 M_UNRECOGNIZED ----
     ("/voice/", {"GET", "POST"}, _BASE_AUTH | {"M_NOT_FOUND", "M_UNRECOGNIZED"}),

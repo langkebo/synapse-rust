@@ -95,7 +95,7 @@ IMP-03（MSC4536）、IMP-04（MSC4388 限流/可配 TTL）均已实现并完成
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,784 个 `.rs` / 578,550 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,782 个 `.rs` / 577,549 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -135,10 +135,10 @@ dynamic=961 static=1375 total=2336 ratio=0.4114 query_builder=17
 
 ### 3.4 路由契约
 
-以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2026-12-26 生成）。**当前为 963 条注册路由**
-（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、767 条唯一路径、748 个逻辑端点，
+以机器抽取的 `docs/synapse-rust/ROUTE_CONTRACT.md` 为准（2027-01-01 生成）。**当前为 956 条注册路由**
+（唯一 `(method, absolute_path)`，已解析 `.nest()` 前缀）、762 条唯一路径、743 个逻辑端点，
 分布在 **67 个模块**中；另有 11 条受 profile 门控（worker 11），默认构建不注册。
-其中 **963 条是出货组合**（`sdk` lane × `all` profile，即 `tests/unit/fixtures/ledger_export_sdk/all.json`），
+其中 **956 条是出货组合**（`sdk` lane × `all` profile，即 `tests/unit/fixtures/ledger_export_sdk/all.json`），
 源码可见面与出货面一致；OIDC/SAML/CAS/SSO 路由已随认证收敛删除，不再存在对应 feature 门控路由。
 路由面差分由 `check_route_surface_reconciliation.py` 守护。
 

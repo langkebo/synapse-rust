@@ -29,9 +29,10 @@
    `expires_in` 单位是**秒**（默认 `3600`，来自服务端 `token_expiry()`；不是毫秒）。
    唯一例外是 QR 登录令牌 `POST /_matrix/client/v1/login/qr_token`，它返回 `expires_in_ms`。
 4. 需要用户二次验证的操作走 **UIA**：不带 `auth` 时返回 **401** + `flows`/`session`，
-   客户端选一个 flow 带上 `auth` 重试。**401 体不保证带 errcode**：
-   `POST /register` 只有 `flows`/`params`/`session`；改密、停用、删设备等端点额外带
-   `errcode: "M_UIA_REQUIRED"`。**不要把"401 没有 errcode"当成异常**。
+   客户端选一个 flow 带上 `auth` 重试。标准 UIA 挑战体只含 `flows`/`params`/`session`
+   （及 `completed`），**不带 `errcode`**（不再返回非标准 `M_UIA_REQUIRED`）；
+   密码错误、会话失效等失败场景才携带标准 Matrix errcode（如 `M_FORBIDDEN`、`M_UNKNOWN`、
+   `M_INVALID_PARAM`）。**不要把"401 没有 errcode"当成异常**。
 
 ---
 
@@ -338,7 +339,7 @@ async function refresh(base: string, refreshToken: string) {
 
 **UIA 语义（本仓实测行为）**
 
-- 不带 `auth.type` → **401**，体为 `{errcode: "M_UIA_REQUIRED", error: "...", flows, params, session}`
+- 不带 `auth.type` → **401**，体为 `{flows, params, session, completed}`（标准 UIA 挑战，不带 `errcode`）
   （`UiaService::get_password_change_flows()` 决定 `flows`：`m.login.password` 与
   `m.login.email.identity` 两个单阶段流，后者对应下面的邮箱改密流程）。
 - `auth.type = m.login.password` 时校验 `auth.password`；`auth.identifier.user` /
@@ -352,7 +353,7 @@ async function refresh(base: string, refreshToken: string) {
 | 场景 | 状态 | errcode |
 |---|---|---|
 | 缺 `new_password` | 400 | `M_BAD_JSON`（`New password required`） |
-| 未完成 UIA | 401 | `M_UIA_REQUIRED` |
+| 未完成 UIA | 401 | 无 `errcode`（标准 UIA `flows`/`session` 挑战） |
 | 当前密码错 | 403 | `M_FORBIDDEN` |
 | 新密码不达策略 | 400 | `M_INVALID_PARAM` |
 | `logout_devices: false` 但无可用设备上下文 | 400 | `M_BAD_JSON` |

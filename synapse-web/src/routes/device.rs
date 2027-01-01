@@ -16,8 +16,13 @@ use synapse_common::current_timestamp_millis;
 use synapse_common::types::DeviceId;
 use synapse_services::uia_service::UiaSession;
 
-/// 统一的 UIA 挑战响应（9 处调用只差 errcode 与提示文案）。
-fn uia_challenge(ctx: &DeviceContext, session: &UiaSession, errcode: &str, error: &str) -> Response {
+/// 标准的 UIA 401 挑战响应（仅 `flows`/`params`/`session`/`completed`）。
+fn uia_challenge(ctx: &DeviceContext, session: &UiaSession) -> Response {
+    (StatusCode::UNAUTHORIZED, Json(ctx.uia_service.build_uia_challenge(session))).into_response()
+}
+
+/// 带标准 Matrix 错误码的 UIA 401 响应（密码错误、会话失效等）。
+fn uia_error(ctx: &DeviceContext, session: &UiaSession, errcode: &str, error: &str) -> Response {
     (StatusCode::UNAUTHORIZED, Json(ctx.uia_service.build_uia_response(session, errcode, error))).into_response()
 }
 
@@ -48,7 +53,7 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
                     synapse_services::uia_service::UiaService::get_delete_device_flows(),
                 )
                 .await;
-            return Some(uia_challenge(ctx, &session, "M_UIA_REQUIRED", "User-Interactive Authentication required"));
+            return Some(uia_challenge(ctx, &session));
         }
         Some(auth_val) => {
             // P-054: Do not delegate to `validate_auth` here. That helper marks
@@ -66,7 +71,7 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
                     Some(s) if s.user_id == auth_user.user_id => s,
                     Some(_) => {
                         let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                        return Some(uia_challenge(
+                        return Some(uia_error(
                             ctx,
                             &new_session,
                             "M_FORBIDDEN",
@@ -75,17 +80,12 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
                     }
                     None => {
                         let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                        return Some(uia_challenge(ctx, &new_session, "M_UNKNOWN", "Unknown or expired session"));
+                        return Some(uia_error(ctx, &new_session, "M_UNKNOWN", "Unknown or expired session"));
                     }
                 },
                 None => {
                     let new_session = ctx.uia_service.create_session(&auth_user.user_id, flows).await;
-                    return Some(uia_challenge(
-                        ctx,
-                        &new_session,
-                        "M_UIA_REQUIRED",
-                        "User-Interactive Authentication required",
-                    ));
+                    return Some(uia_challenge(ctx, &new_session));
                 }
             };
 
@@ -94,7 +94,7 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
             // Reject auth types that are not part of any configured flow.
             let valid_stages: Vec<String> = session.flows.iter().flat_map(|f| f.stages.iter().cloned()).collect();
             if !valid_stages.contains(&auth_type.to_string()) {
-                return Some(uia_challenge(
+                return Some(uia_error(
                     ctx,
                     &session,
                     "M_INVALID_PARAM",
@@ -109,11 +109,11 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
                     if let Err(e) =
                         ctx.uia_service.verify_password_stage(auth_val, &auth_user.user_id, &ctx.credential_auth).await
                     {
-                        return Some(uia_challenge(ctx, &session, "M_FORBIDDEN", &e.to_string()));
+                        return Some(uia_error(ctx, &session, "M_FORBIDDEN", &e.to_string()));
                     }
                 }
                 _ => {
-                    return Some(uia_challenge(
+                    return Some(uia_error(
                         ctx,
                         &session,
                         "M_INVALID_PARAM",
@@ -126,12 +126,7 @@ async fn require_password_uia(ctx: &DeviceContext, auth_user: &AuthenticatedUser
             let session = ctx.uia_service.complete_stage(&session.session_id, auth_type).await.unwrap_or(session);
 
             if !ctx.uia_service.is_session_complete(&session) {
-                return Some(uia_challenge(
-                    ctx,
-                    &session,
-                    "M_UIA_REQUIRED",
-                    "Additional authentication stages required",
-                ));
+                return Some(uia_challenge(ctx, &session));
             }
 
             // Flow complete — remove the session and fall through to Ok(()).

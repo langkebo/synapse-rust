@@ -31,7 +31,6 @@
 #   sticky_event.rs 2 sites -> set_sticky_events / clear_sticky_event
 #   tags.rs         2 sites -> put_tag / delete_tag
 #   voip.rs         2 sites -> call_candidates / call_hangup
-#   e2ee/backup.rs  1 site  -> delete_secure_backup
 #   e2ee/devices.rs 1 site  -> delete_room_key_request
 
 # AppService routes (spec-allowed / real ACK after successful namespace or
@@ -55,5 +54,4 @@ voip.rs::call_hangup
 
 # E2EE routes (real ACK after persisted send-to-device, cross-signing, or
 # key-request cancellation)
-e2ee/backup.rs::delete_secure_backup
 e2ee/devices.rs::delete_room_key_request

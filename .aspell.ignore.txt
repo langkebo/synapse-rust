@@ -1246,3 +1246,19 @@ zeroizeondrop
 zipkin
 zsh
 zstd
+# 追加（2027-01-01，next-gen-e2ee-im-plan）：下一代安全/隐私/性能方案术语。
+apm
+dlp
+im
+libcrux
+merkle
+mls
+openmls
+pq
+pqxdh
+proverif
+quic
+sbom
+sth
+tamarin
+treekem

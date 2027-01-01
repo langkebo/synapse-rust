@@ -204,8 +204,12 @@ impl UiaService {
         false
     }
 
-    /// See [`build_uia_response`].
-    pub fn build_uia_response(&self, session: &UiaSession, errcode: &str, error: &str) -> Value {
+    /// Build a spec-compliant user-interactive authentication challenge body.
+    ///
+    /// Per the Matrix C-S spec the 401 challenge body carries `flows`,
+    /// `params`, `session` and `completed`; it is not an error payload and
+    /// therefore does not include a non-standard `errcode`.
+    pub fn build_uia_challenge(&self, session: &UiaSession) -> Value {
         let flows: Vec<Value> = session.flows.iter().map(|f| json!({ "stages": f.stages })).collect();
 
         // No offered stage requires extra params to complete: 3PID stages are
@@ -213,13 +217,21 @@ impl UiaService {
         let params = serde_json::Map::new();
 
         json!({
-            "errcode": errcode,
-            "error": error,
             "flows": flows,
             "params": params,
             "session": session.session_id,
             "completed": session.completed
         })
+    }
+
+    /// See [`build_uia_response`].
+    pub fn build_uia_response(&self, session: &UiaSession, errcode: &str, error: &str) -> Value {
+        let mut body = self.build_uia_challenge(session);
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("errcode".into(), json!(errcode));
+            obj.insert("error".into(), json!(error));
+        }
+        body
     }
 
     /// See [`validate_auth`].
@@ -251,22 +263,12 @@ impl UiaService {
             }
         } else {
             let new_session = self.create_session(user_id, flows).await;
-            return Err(self.build_uia_response(
-                &new_session,
-                "M_UIA_REQUIRED",
-                "User-Interactive Authentication required",
-            ));
+            return Err(self.build_uia_challenge(&new_session));
         };
 
         let stage = match auth_type {
             Some(t) => t.to_string(),
-            None => {
-                return Err(self.build_uia_response(
-                    &session,
-                    "M_UIA_REQUIRED",
-                    "User-Interactive Authentication required",
-                ));
-            }
+            None => return Err(self.build_uia_challenge(&session)),
         };
 
         let valid_stages: Vec<String> = session.flows.iter().flat_map(|f| f.stages.iter().cloned()).collect();
@@ -289,11 +291,7 @@ impl UiaService {
                     params: json!({}),
                 });
             }
-            return Err(self.build_uia_response(
-                &session,
-                "M_UIA_REQUIRED",
-                "Additional authentication stages required",
-            ));
+            return Err(self.build_uia_challenge(&session));
         }
 
         session = self.complete_stage(&session.session_id, &stage).await.unwrap_or(session);
@@ -308,7 +306,7 @@ impl UiaService {
             });
         }
 
-        Err(self.build_uia_response(&session, "M_UIA_REQUIRED", "Additional authentication stages required"))
+        Err(self.build_uia_challenge(&session))
     }
 
     /// See [`verify_password_stage`].
@@ -418,7 +416,7 @@ impl UiaService {
     /// Perform full UIA verification for a route handler.
     ///
     /// This consolidates the common pattern shared by UIA-protected endpoints:
-    /// 1. If no `auth` field → create session, return 401 with M_UIA_REQUIRED
+    /// 1. If no `auth` field → create session, return 401 with `flows`/`session`
     /// 2. Call `validate_auth` → if error, return 401 with UIA response
     /// 3. Dispatch to `verify_password_stage` based on auth_type
     /// 4. Return `Ok(())` if all verification passes
@@ -434,11 +432,7 @@ impl UiaService {
         let auth_val = match auth {
             None => {
                 let session = self.create_session(user_id, flows).await;
-                return Err(self.build_uia_response(
-                    &session,
-                    "M_UIA_REQUIRED",
-                    "User-Interactive Authentication required",
-                ));
+                return Err(self.build_uia_challenge(&session));
             }
             Some(v) => v,
         };

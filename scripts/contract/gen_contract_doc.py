@@ -533,10 +533,6 @@ _UNSUPPORTED_META = {
         "`404 M_NOT_FOUND`",
         "本机未配置第三方身份桥（user），保留路由以区分「无桥」与未知路径（RD-15）",
     ),
-    ("POST", "/_matrix/client/v3/keys/backup/secure/{backup_id}/verify"): (
-        "`410`（`M_NOT_FOUND`）",
-        "服务端不再持有备份密钥，无法校验 passphrase；由客户端本地校验",
-    ),
     (
         "POST",
         "/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave",

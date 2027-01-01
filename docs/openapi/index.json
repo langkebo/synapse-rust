@@ -11,8 +11,8 @@
         "extensions_enabled": false
       },
       "ledger_generated_at": "2026-05-02T00:00:00Z",
-      "client_server_endpoints": 321,
-      "operations": 321,
+      "client_server_endpoints": 314,
+      "operations": 314,
       "tags": 40
     },
     "worker": {
@@ -23,8 +23,8 @@
         "extensions_enabled": false
       },
       "ledger_generated_at": "2026-05-02T00:00:00Z",
-      "client_server_endpoints": 321,
-      "operations": 321,
+      "client_server_endpoints": 314,
+      "operations": 314,
       "tags": 40
     },
     "all": {
@@ -35,8 +35,8 @@
         "extensions_enabled": false
       },
       "ledger_generated_at": "2026-05-02T00:00:00Z",
-      "client_server_endpoints": 321,
-      "operations": 321,
+      "client_server_endpoints": 314,
+      "operations": 314,
       "tags": 40
     }
   }

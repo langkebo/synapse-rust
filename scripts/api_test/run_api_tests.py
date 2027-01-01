@@ -1490,7 +1490,7 @@ def classify_verdict(result: ProbeResult, override: dict, rule: dict) -> str:
                     f"认证探测被 {status} 拒绝（{errcode}：token 无效）"
                 )
                 return VERDICT_FAIL
-            # M_UIA_REQUIRED / M_UNAUTHORIZED 及其它：无法确认是 token 问题还是
+            # UIA 401（flows/session）/ M_UNAUTHORIZED 及其它：无法确认是 token 问题还是
             # 权限语义 → 存疑。注意这里**不能**放宽成 PASS：UIA 成功路径本应有
             # 独立用例覆盖（见 api_uia_flow_tests），否则等于用白名单消警告。
             result.checks.append(

@@ -39,8 +39,6 @@ pub mod key_rotation;
 pub mod megolm;
 /// The `olm` module.
 pub mod olm;
-/// The `secure_backup` module.
-pub mod secure_backup;
 /// The `signature` module.
 /// The `signed_json` module.
 pub mod signed_json;
@@ -67,12 +65,6 @@ pub use backup::models::{
 };
 pub use backup::service::KeyBackupService;
 
-// Explicit exports for secure_backup (Phase 3, client-side encryption only)
-pub use secure_backup::models::{
-    BackupVersion as SecureBackupVersion, EncryptedSessionKey, RestoreResponse, RestoreSecureBackupRequest,
-    SecureBackupAuthData, SecureBackupInfo, SecureBackupResponse, SessionKeyData,
-};
-pub use secure_backup::service::SecureBackupService;
 // Explicit exports to avoid ambiguous glob re-exports
 pub use cross_signing::models::CrossSigningKey;
 pub use cross_signing::models::CrossSigningKeys;

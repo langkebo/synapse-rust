@@ -29,10 +29,10 @@
   | lane（编译期 `#[cfg(feature = "…")]`） | `golden` / `sdk` | golden = 默认特性闭包；sdk = `default + all-extensions`。差值不是单一开关，而是整组 `all-extensions` 编译进来的门控路由：sdk 相对 golden 在 default / all profile 均多 33 条（`server-notifications` 15 / `voice-extended` 13 / `voip-tracking` 5）；OIDC/SAML/CAS/SSO 路由已删除 |
   | profile（运行期 guard） | `default ⊂ worker ⊂ all` | 由 `ProfileFlags` 的 `worker_enabled` 决定（`all` 与 `worker` 等价），派生表按 `RouteProfile` 单调过滤（按 `(method,path)`；高 rank 的碰撞孪生会**替换**低 rank 条目，不新增 path） |
 
-- **权威计数** = sdk lane × all profile = **963**（出货组合的最大完整面，SDK 实际摄入的
+- **权威计数** = sdk lane × all profile = **956**（出货组合的最大完整面，SDK 实际摄入的
   lane；等于 `tests/unit/fixtures/ledger_export_sdk/all.json` 的 `entry_count`）。其余数字
   都是该坐标的**子集**，不是并列权威。`ROUTE_CONTRACT.md` 的总览计数是**源码可见面**
-  **963**（= 出货 963 + 未随 `all-extensions` 出货的 feature 门控 0 条；以 reconciler R3 为准）。
+  **956**（= 出货 956 + 未随 `all-extensions` 出货的 feature 门控 0 条；以 reconciler R3 为准）。
 - 6 个合法坐标的 fixture 落在 `tests/unit/fixtures/ledger_export{,_sdk}/{default,worker,all}.json`。
 - `docs/openapi/route-table.json` 是 **golden lane × default profile** 的扁平视图；其头部
   `lane` / `profile` / `profile_flags` / `ledger_schema_version` **自描述**该坐标与来源 ledger
@@ -58,13 +58,13 @@ python3 scripts/contract/check_route_surface_reconciliation.py
 
 ## client.yaml 概况 (default profile)
 
-- **端点**: 321 operations / 234 paths
+- **端点**: 314 operations / 229 paths
 - **覆盖**: 仅 `/_matrix/client/` 前缀 (Client-Server API)
 - **版本**: synapse-rust 6.3.0, 来自 ledger schema_version=4
 - **生成方式**: `scripts/api_test/generate_openapi.py`
 - **Auth 覆盖率**: **100%** (启发式推断 + ledger 字段优先)
   - `optional`: 33 端点 (login, register, capabilities, versions 等公开端点)
-  - `user_or_admin`: 288 端点
+  - `user_or_admin`: 281 端点
   - `federation`: 0 端点 (default profile 不含 federation 端点)
 
 ## 刷新流程 (CI / 本地开发)
@@ -132,15 +132,15 @@ ledger `auth` 字段 > 启发式推断,已标记的端点以 ledger 为准。
 > ⚠️ **两个计数口径不可混用**：
 > - 导出的 ledger 全量（含所有前缀）—— 下面两个数字是 **2026-08 的快照**，随 feature/路由增删而变，
 >   请以 `python3 -c "import json;print(json.load(open('scripts/api_test/reports/ledger_default.json'))['entry_count'])"` 为准。
-> - `client.yaml` default profile = **321** operations（仅 `/_matrix/client/`，是 ledger 全量的客户端子集）。
+> - `client.yaml` default profile = **314** operations（仅 `/_matrix/client/`，是 ledger 全量的客户端子集）。
 >
-> 下方覆盖度表按 `client.yaml`（321）口径统计。
+> 下方覆盖度表按 `client.yaml`（314）口径统计。
 
 ## 当前覆盖度
 
 | 维度 | 状态 | 负责人 |
 | --- | --- | --- |
-| Endpoint metadata (path/method/auth/rate-limit) | ✅ 321/321（client.yaml default profile） | Week 1 Task 1+2 |
+| Endpoint metadata (path/method/auth/rate-limit) | ✅ 314/314（client.yaml default profile） | Week 1 Task 1+2 |
 | Path parameters (user_id, room_id 等) | ✅ 来自 ledger.path_params | Week 1 Task 1 |
 | Query parameters | ✅ 来自 ledger.query_params | Week 1 Task 1 |
 | Auth field (client.yaml 内缺失字段 → 启发式补全) | ✅ **100% 覆盖** | Week 1 Task 2 |

@@ -14,7 +14,7 @@ use synapse_common::types::DeviceId;
 use synapse_common::ApiError;
 use tracing::instrument;
 
-use super::backup::*;
+use super::backup::get_key_history;
 use super::devices::*;
 
 /// See [`parse_stream_id`].
@@ -41,13 +41,7 @@ fn create_e2ee_compat_router() -> Router<AppState> {
 }
 
 fn create_e2ee_v3_only_router() -> Router<AppState> {
-    Router::new()
-        .route("/keys/backup/secure", post(create_secure_backup).get(get_secure_backup_list))
-        .route("/keys/backup/secure/{backup_id}", get(get_secure_backup).delete(delete_secure_backup))
-        .route("/keys/backup/secure/{backup_id}/keys", post(store_secure_backup_keys))
-        .route("/keys/backup/secure/{backup_id}/restore", post(restore_secure_backup))
-        .route("/keys/backup/secure/{backup_id}/verify", post(verify_secure_backup_passphrase))
-        .route("/keys/history", get(get_key_history))
+    Router::new().route("/keys/history", get(get_key_history))
 }
 
 /// See [`create_e2ee_router`].

@@ -640,17 +640,6 @@
       "target": 100.0
     },
     {
-      "path": "synapse-e2ee/secure_backup/models.rs",
-      "line_pct": 100.0,
-      "lines_found": 186,
-      "target": 100.0
-    },
-    {
-      "path": "synapse-e2ee/secure_backup/service.rs",
-      "line_pct": 97.1,
-      "target": 95.0
-    },
-    {
       "path": "synapse-e2ee/signed_json.rs",
       "line_pct": 97.74
     },

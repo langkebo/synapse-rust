@@ -214,8 +214,6 @@ pub struct E2eeRoomContext {
     pub room_service: Arc<synapse_services::room::RoomService>,
     /// The `e2ee_backup_service` field.
     pub e2ee_backup_service: synapse_e2ee::backup::KeyBackupService,
-    /// The `secure_backup_service` field.
-    pub secure_backup_service: synapse_e2ee::secure_backup::SecureBackupService,
     /// The `validator` field.
     pub validator: Arc<synapse_common::validation::Validator>,
     /// The `token_auth` field.
@@ -238,7 +236,6 @@ impl FromRef<AppState> for E2eeRoomContext {
             e2ee_audit_service: state.services.admin.modules.e2ee_audit_service.clone(),
             room_service: state.services.rooms.room_service.clone(),
             e2ee_backup_service: state.services.e2ee.backup_service.clone(),
-            secure_backup_service: state.services.e2ee.secure_backup_service.clone(),
             validator: state.services.core.validator.clone(),
             token_auth: state.services.core.token_auth.clone(),
             credential_auth: state.services.core.credential_auth.clone(),

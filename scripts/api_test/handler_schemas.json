@@ -758,30 +758,6 @@
         "put"
       ]
     ],
-    "create_secure_backup": [
-      [
-        "/keys/backup/secure",
-        "post"
-      ]
-    ],
-    "store_secure_backup_keys": [
-      [
-        "/keys/backup/secure/{backup_id}/keys",
-        "post"
-      ]
-    ],
-    "restore_secure_backup": [
-      [
-        "/keys/backup/secure/{backup_id}/restore",
-        "post"
-      ]
-    ],
-    "verify_secure_backup_passphrase": [
-      [
-        "/keys/backup/secure/{backup_id}/verify",
-        "post"
-      ]
-    ],
     "create_report": [
       [
         "/_synapse/admin/v1/event_reports",
@@ -1642,6 +1618,8 @@
     ]
   },
   "handler_signatures": {
+    "delete_threepid": "DeleteThreepidRequest",
+    "unbind_threepid": "DeleteThreepidRequest",
     "update_displayname": "UpdateDisplaynameBody",
     "update_avatar": "UpdateAvatarBody",
     "change_password_uia": "ChangePasswordBody",
@@ -1649,8 +1627,6 @@
     "deactivate_account": "DeactivateAccountBody",
     "add_threepid": "AddThreepidBody",
     "request_3pid_add_email_verification": "RequestEmailTokenBody",
-    "delete_threepid": "DeleteThreepidRequest",
-    "unbind_threepid": "DeleteThreepidRequest",
     "create_audit_event": "CreateAuditEventBody",
     "cleanup_all": "CleanupRequest",
     "cleanup_rooms": "CleanupRequest",
@@ -1699,6 +1675,7 @@
     "set_app_service_state": "SetStateBody",
     "register_virtual_user": "RegisterVirtualUserBody",
     "push_event": "PushEventBody",
+    "generate_qr_login_token": "QrLoginTokenBody",
     "refresh_token": "RefreshTokenBody",
     "request_email_verification": "RequestEmailTokenBody",
     "submit_email_token": "SubmitEmailTokenBody",
@@ -1723,7 +1700,6 @@
     "query_public_rooms": "PublicRoomsBody",
     "create_dm_room": "CreateDmRequest",
     "update_dm_room": "UpdateDmRequest",
-    "restore_secure_backup": "RestoreSecureBackupRequest",
     "upload_device_signing": "DeviceSigningUploadBody",
     "query_keys": "KeysQueryBody",
     "claim_keys": "KeysClaimBody",
@@ -6616,6 +6592,16 @@
     }
   },
   "joined_mapping": {
+    "post /_matrix/client/v3/account/3pid/delete": [
+      "/account/3pid/delete",
+      "post",
+      "DeleteThreepidRequest"
+    ],
+    "post /_matrix/client/v3/account/3pid/unbind": [
+      "/account/3pid/unbind",
+      "post",
+      "DeleteThreepidRequest"
+    ],
     "post /_matrix/client/v3/account/password": [
       "/account/password",
       "post",
@@ -6645,16 +6631,6 @@
       "/account/3pid/email/requestToken",
       "post",
       "RequestEmailTokenBody"
-    ],
-    "post /_matrix/client/v3/account/3pid/delete": [
-      "/account/3pid/delete",
-      "post",
-      "DeleteThreepidRequest"
-    ],
-    "post /_matrix/client/v3/account/3pid/unbind": [
-      "/account/3pid/unbind",
-      "post",
-      "DeleteThreepidRequest"
     ],
     "post /_matrix/client/v3/refresh": [
       "/refresh",
@@ -6740,11 +6716,6 @@
       "/_matrix/vendor/v1/create_dm",
       "post",
       "CreateDmRequest"
-    ],
-    "post /_matrix/client/v3/keys/backup/secure/{backup_id}/restore": [
-      "/keys/backup/secure/{backup_id}/restore",
-      "post",
-      "RestoreSecureBackupRequest"
     ],
     "post /_matrix/client/v3/keys/device_signing/upload": [
       "/keys/device_signing/upload",

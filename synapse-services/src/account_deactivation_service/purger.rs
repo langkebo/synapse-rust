@@ -12,7 +12,6 @@ use sqlx::PgPool;
 use synapse_cache::CacheManager;
 use synapse_common::{ApiError, ApiResult};
 use synapse_e2ee::backup::storage::KeyBackupStorage;
-use synapse_e2ee::secure_backup::SecureBackupService;
 use synapse_storage::account_data::AccountDataStorage;
 use synapse_storage::presence::PresenceStorage;
 use synapse_storage::push::PushStorage;
@@ -40,8 +39,6 @@ pub struct PurgedUserData {
     pub threepids_removed: u64,
     /// `key_backups` rows (their `backup_keys` cascade away with them).
     pub key_backups_deleted: u64,
-    /// `secure_key_backups` rows (their session keys cascade away with them).
-    pub secure_backups_deleted: u64,
     /// `room_tags` rows (per-room favourites / low-priority ordering).
     pub room_tags_deleted: u64,
     /// `event_receipts` rows (current read-receipt state).
@@ -78,7 +75,6 @@ pub const ACCOUNT_DEACTIVATION_PURGED_TABLES: &[&str] = &[
     "thread_subscriptions",
     "user_threepids",
     "key_backups",
-    "secure_key_backups",
     "room_tags",
     "event_receipts",
     "event_receipts_stream",
@@ -112,7 +108,6 @@ pub struct StorageUserDataPurger {
     thread_storage: ThreadStorage,
     threepid_storage: ThreepidStorage,
     key_backup_storage: KeyBackupStorage,
-    secure_backup: SecureBackupService,
     room_tag_storage: RoomTagStorage,
     room_storage: RoomStorage,
     presence: PresenceStorage,
@@ -136,7 +131,6 @@ impl StorageUserDataPurger {
             thread_storage: ThreadStorage::new(pool),
             threepid_storage: ThreepidStorage::new(pool.as_ref()),
             key_backup_storage: KeyBackupStorage::new(pool),
-            secure_backup: SecureBackupService::new(pool),
             room_tag_storage: RoomTagStorage::new(pool.clone()),
             room_storage: RoomStorage::new(pool),
             presence: PresenceStorage::new(pool.clone(), cache),
@@ -172,7 +166,6 @@ impl UserDataPurger for StorageUserDataPurger {
                 })?,
             threepids_removed: self.threepid_storage.remove_threepids_by_user(user_id).await?,
             key_backups_deleted: self.key_backup_storage.delete_all_for_user(user_id).await?,
-            secure_backups_deleted: self.secure_backup.delete_all_for_user(user_id).await?,
             room_tags_deleted: self.room_tag_storage.delete_all_tags_for_user(user_id).await.map_err(|e| {
                 ApiError::internal_with_cause("Failed to delete room tags during account deactivation", e)
             })?,

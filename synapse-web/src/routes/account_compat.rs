@@ -333,15 +333,7 @@ pub(crate) async fn change_password_uia(
         let user_id =
             auth_user.user_id.as_deref().ok_or_else(|| ApiError::missing_token("Access token required".to_string()))?;
         let session = ctx.uia_service.create_session(user_id, UiaService::get_password_change_flows()).await;
-        return Ok((
-            StatusCode::UNAUTHORIZED,
-            Json(ctx.uia_service.build_uia_response(
-                &session,
-                "M_UIA_REQUIRED",
-                "User-Interactive Authentication required",
-            )),
-        )
-            .into_response());
+        return Ok((StatusCode::UNAUTHORIZED, Json(ctx.uia_service.build_uia_challenge(&session))).into_response());
     }
 
     match auth_type {
@@ -516,15 +508,7 @@ pub(crate) async fn change_password_uia(
                 .as_deref()
                 .ok_or_else(|| ApiError::missing_token("Access token required".to_string()))?;
             let session = ctx.uia_service.create_session(user_id, UiaService::get_password_change_flows()).await;
-            Ok((
-                StatusCode::UNAUTHORIZED,
-                Json(ctx.uia_service.build_uia_response(
-                    &session,
-                    "M_UIA_REQUIRED",
-                    "User-Interactive Authentication required",
-                )),
-            )
-                .into_response())
+            Ok((StatusCode::UNAUTHORIZED, Json(ctx.uia_service.build_uia_challenge(&session))).into_response())
         }
     }
 }

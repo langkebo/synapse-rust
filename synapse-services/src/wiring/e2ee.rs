@@ -36,8 +36,6 @@ pub struct E2eeServices {
     pub backup_service: KeyBackupService,
     /// The `dehydrated_device_service` field.
     pub dehydrated_device_service: crate::dehydrated_device_service::DehydratedDeviceService,
-    /// The `secure_backup_service` field.
-    pub secure_backup_service: synapse_e2ee::secure_backup::SecureBackupService,
     /// The `to_device_service` field.
     pub to_device_service: ToDeviceService,
     /// The `to_device_storage` field.
@@ -101,8 +99,6 @@ impl E2eeServices {
         let key_backup_storage = synapse_e2ee::backup::KeyBackupStorage::new(pool);
         let backup_service = KeyBackupService::new(&key_backup_storage).with_device_key_storage(device_key_storage_arc);
 
-        let secure_backup_service = synapse_e2ee::secure_backup::SecureBackupService::new(pool);
-
         let to_device_storage = synapse_e2ee::to_device::ToDeviceStorage::new(pool);
         let to_device_service = ToDeviceService::new(std::sync::Arc::new(to_device_storage.clone())
             as std::sync::Arc<dyn synapse_e2ee::to_device::ToDeviceStorageApi>)
@@ -116,7 +112,6 @@ impl E2eeServices {
             ssss_service,
             backup_service,
             dehydrated_device_service,
-            secure_backup_service,
             to_device_service,
             to_device_storage,
         })

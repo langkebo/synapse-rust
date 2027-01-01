@@ -36,5 +36,13 @@
 #   `score` / `scanner_info` 已改打 `/_matrix/vendor/v1`（此前打 client 前缀 ⇒ 必然 404），
 #   本节原本的 2 条豁免按「失效条件」自行作废、已删除。
 #   过程记录：docs/audit/MIXED_MODULE_PRIVATE_ROUTES_PLAN_2026-10-08.md §3.1。
-#
-# 当前共 0 条。
+
+# ── E2EE-P1-7 ── 后端已下线自定义 /keys/backup/secure/* 端点（2027-01-01）
+#   后端按 E2EE 审查 P1-7 移除 7 条非标 secure backup 路由，只保留标准 /room_keys/*。
+#   SDK fork 的 src/client-secure-backup-requests.ts 仍保留 3 处 URL 字面量（死代码，
+#   前端未调用）。
+
+# 当前共 3 条。
+* /keys/backup/secure/$backupId # P1-7 后端已下线自定义 secure backup；SDK 侧待清理死代码（matrix-js-sdk follow-up）
+* /keys/backup/secure/$backupId/keys # P1-7 后端已下线自定义 secure backup；SDK 侧待清理死代码（matrix-js-sdk follow-up）
+* /keys/backup/secure/$backupId/restore # P1-7 后端已下线自定义 secure backup；SDK 侧待清理死代码（matrix-js-sdk follow-up）

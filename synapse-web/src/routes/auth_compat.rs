@@ -114,11 +114,7 @@ pub(crate) async fn register(
     // Returning 200 makes Element interpret the body as a successful
     // registration and crash reading a missing user_id.
     let Some(auth) = body.get("auth") else {
-        return Ok(registration_uia_challenge(
-            &ctx.config,
-            "M_UIA_REQUIRED",
-            "User-Interactive Authentication required",
-        ));
+        return Ok(registration_uia_challenge(&ctx.config));
     };
 
     // WEB-05：门禁在此真正生效 —— `m.login.registration_token` 会校验并消费
@@ -281,16 +277,17 @@ pub(crate) async fn register(
 
 /// 401 UIA challenge for `POST /register`.
 ///
+/// Standard Matrix UIA challenge body: `flows` / `params` / `session` only —
+/// no non-standard `errcode`.
+///
 /// WEB-05：flows 与 `POST /register` 的阶段门禁同源
 /// （[`auth_capabilities::registration_uia_flows`]），两者不会漂移。
-fn registration_uia_challenge(config: &synapse_common::config::Config, errcode: &str, error: &str) -> Response {
+fn registration_uia_challenge(config: &synapse_common::config::Config) -> Response {
     let flows: Vec<Value> =
         auth_capabilities::registration_uia_flows(config).iter().map(|flow| json!({ "stages": flow.stages })).collect();
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({
-            "errcode": errcode,
-            "error": error,
             "flows": flows,
             "params": {},
             "session": uuid::Uuid::new_v4().to_string()
@@ -316,16 +313,16 @@ struct RegistrationProof {
 /// `Box` 是为了不触发 `clippy::result_large_err`。
 async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result<RegistrationProof, Box<Response>> {
     let error_response = |err: ApiError| Box::new(err.into_response());
-    let challenge = |message: &str| Box::new(registration_uia_challenge(&ctx.config, "M_UIA_REQUIRED", message));
+    let challenge = || Box::new(registration_uia_challenge(&ctx.config));
 
     let Some(auth_type) = auth.get("type").and_then(Value::as_str) else {
-        return Err(challenge("User-Interactive Authentication required"));
+        return Err(challenge());
     };
 
     let captcha_required = ctx.config.server.enable_registration_captcha;
     // CS-12：阶段门禁与 `GET /register/flows` 广播同源（单一真源模块）。
     if !auth_capabilities::registration_stage_enabled(&ctx.config, auth_type) {
-        return Err(challenge(&format!("Unrecognised auth type: {auth_type}")));
+        return Err(challenge());
     }
     let mut proof = match auth_type {
         auth_capabilities::AUTH_TYPE_DUMMY => RegistrationProof::default(),
@@ -395,7 +392,9 @@ async fn verify_registration_auth(ctx: &RegisterContext, auth: &Value) -> Result
             validate_registration_token(ctx, &token).await.map_err(error_response)?;
             RegistrationProof { token: Some(token), ..Default::default() }
         }
-        other => return Err(challenge(&format!("Unrecognised auth type: {other}"))),
+        other => {
+            return Err(error_response(ApiError::invalid_param(format!("Unrecognised auth type: {other}"))));
+        }
     };
 
     // 门禁是合取语义：开启注册令牌/captcha 后，任选其它 UIA 阶段都不能跳过

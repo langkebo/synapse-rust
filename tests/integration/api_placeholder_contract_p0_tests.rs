@@ -405,25 +405,31 @@ async fn test_change_password_uia_rejects_dummy_auth() {
     let username = format!("change_password_dummy_{}", rand::random::<u32>());
     let (token, _) = register_user(&app, &username).await;
 
-    assert_matrix_error(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri("/_matrix/client/v3/account/password")
-            .header("Authorization", format!("Bearer {}", token))
-            .header("Content-Type", "application/json")
-            .body(Body::from(
-                json!({
-                    "new_password": "NewPassword123!",
-                    "auth": { "type": "m.login.dummy" }
-                })
-                .to_string(),
-            ))
-            .unwrap(),
-        StatusCode::UNAUTHORIZED,
-        "M_UIA_REQUIRED",
-    )
-    .await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/_matrix/client/v3/account/password")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "new_password": "NewPassword123!",
+                        "auth": { "type": "m.login.dummy" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let challenge: Value = serde_json::from_slice(&body).unwrap();
+    assert!(challenge.get("errcode").is_none(), "standard UIA challenge has no errcode: {challenge}");
+    assert!(challenge["flows"].is_array(), "missing flows: {challenge}");
+    assert!(challenge["session"].is_string(), "missing session: {challenge}");
 }
 
 #[tokio::test]
@@ -453,7 +459,7 @@ async fn test_add_threepid_requires_uia() {
 
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let challenge: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(challenge["errcode"], "M_UIA_REQUIRED");
+    assert!(challenge.get("errcode").is_none(), "standard UIA challenge has no errcode: {challenge}");
     let stages: Vec<String> = challenge["flows"]
         .as_array()
         .expect("UIA response missing flows")

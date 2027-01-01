@@ -69,7 +69,7 @@ if [ -z "$ADMIN_USER_TYPE" ]; then
             ;;
     esac
 fi
-ADMIN_SHARED_SECRET="${ADMIN_SHARED_SECRET:-change-me-admin-shared-secret}"
+ADMIN_SHARED_SECRET="${ADMIN_SHARED_SECRET:-change-me-admin-shared-secret}" # placeholder local-test default
 # Admin MFA (TOTP) —— 敏感 admin 操作需要 x-admin-mfa-code 头
 ADMIN_MFA_SHARED_SECRET="${ADMIN_MFA_SHARED_SECRET:-}"
 ADMIN_MFA_REQUIRED="${ADMIN_MFA_REQUIRED:-}"
@@ -450,7 +450,7 @@ if [ "$ADMIN_SHARED_SECRET" = "change-me-admin-shared-secret" ]; then
             if [ -n "$ADMIN_SHARED_SECRET" ] && [ "$ADMIN_SHARED_SECRET" != "change-me-admin-shared-secret" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SECRET__" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SHARED_SECRET__" ]; then
                 break
             fi
-            ADMIN_SHARED_SECRET="change-me-admin-shared-secret"
+            ADMIN_SHARED_SECRET="change-me-admin-shared-secret" # placeholder local-test default
         fi
     done
 fi
@@ -6713,7 +6713,7 @@ echo "472. Keys Device Signing Upload"
 http_json POST "$SERVER_URL/_matrix/client/v3/keys/device_signing/upload" "$TOKEN" '{}'
 if [[ "$HTTP_STATUS" == 2* ]]; then
     pass "Keys Device Signing Upload"
-elif echo "$HTTP_BODY" | grep -q "M_UIA_REQUIRED\|M_UNKNOWN_TOKEN"; then
+elif echo "$HTTP_BODY" | grep -q "\"flows\"\|M_UNKNOWN_TOKEN"; then
     skip "Keys Device Signing Upload" "UIA / re-auth required"
 else
     fail "Keys Device Signing Upload" "${ASSERT_ERROR:-HTTP $HTTP_STATUS}"
@@ -6754,62 +6754,6 @@ echo "477. SendToDevice"
 http_json PUT "$SERVER_URL/_matrix/client/v3/sendToDevice/m.room_key_request/txn_test" "$TOKEN" '{"messages": {}}'
 assert_success_json "SendToDevice" "$HTTP_BODY" "$HTTP_STATUS"
 
-echo ""
-echo "483. Keys Backup Secure"
-# 服务器已移除 passphrase 模式；改用 algorithm + auth_data (m.megolm_backup.v1)
-http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure" "$TOKEN" '{"algorithm": "m.megolm_backup.v1", "auth_data": {"public_key": "AAAAbase64EncodedPubKeyPlaceholderForTest"}}'
-if check_success_json "$HTTP_BODY" "$HTTP_STATUS" "backup_id"; then
-    pass "Keys Backup Secure"
-    SECURE_BACKUP_ID=$(json_get "$HTTP_BODY" "backup_id")
-else
-    fail "Keys Backup Secure" "${ASSERT_ERROR:-HTTP $HTTP_STATUS}"
-    SECURE_BACKUP_ID=""
-fi
-
-echo ""
-echo "484. Keys Backup Secure by ID"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json GET "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID" "$TOKEN"
-    assert_success_json "Keys Backup Secure by ID" "$HTTP_BODY" "$HTTP_STATUS" "backup_id" "algorithm"
-else
-    skip "Keys Backup Secure by ID" "backup not created"
-fi
-
-echo ""
-echo "485. Keys Backup Secure Keys"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/keys" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\", \"session_keys\": []}"
-    assert_success_json "Keys Backup Secure Keys" "$HTTP_BODY" "$HTTP_STATUS" "key_count"
-else
-    skip "Keys Backup Secure Keys" "backup not created"
-fi
-
-echo ""
-echo "486. Keys Backup Secure Restore"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/restore" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\"}"
-    # The restore endpoint returns { total_keys, sessions } per the Matrix key-backup spec.
-    assert_success_json "Keys Backup Secure Restore" "$HTTP_BODY" "$HTTP_STATUS" "total_keys" "sessions"
-else
-    skip "Keys Backup Secure Restore" "backup not created"
-fi
-
-echo ""
-echo "487. Keys Backup Secure Verify"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/verify" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\"}"
-    if [[ "$HTTP_STATUS" == "410" ]]; then
-        # ISSUE-6.3: server-side passphrase verification removed (the server never
-        # receives the passphrase). 410 Gone is the by-design response.
-        pass "Keys Backup Secure Verify" "410 as designed (server-side passphrase verification removed, verify client-side)"
-    else
-        assert_success_json "Keys Backup Secure Verify" "$HTTP_BODY" "$HTTP_STATUS" "valid"
-    fi
-else
-    skip "Keys Backup Secure Verify" "backup not created"
-fi
-
-echo ""
 echo "488. Keys Changes v3"
 http_json GET "$SERVER_URL/_matrix/client/v3/keys/changes" "$TOKEN"
 admin_endpoint_check "Keys Changes v3" "$HTTP_BODY" "$HTTP_STATUS""${ASSERT_ERROR:-HTTP $HTTP_STATUS}"
@@ -6824,7 +6768,7 @@ echo "490. Keys Device Signing Upload v3"
 http_json POST "$SERVER_URL/_matrix/client/v3/keys/device_signing/upload" "$TOKEN" '{}'
 if [[ "$HTTP_STATUS" == 2* ]]; then
     pass "Keys Device Signing Upload v3"
-elif echo "$HTTP_BODY" | grep -q "M_UIA_REQUIRED\|M_UNKNOWN_TOKEN"; then
+elif echo "$HTTP_BODY" | grep -q "\"flows\"\|M_UNKNOWN_TOKEN"; then
     skip "Keys Device Signing Upload v3" "UIA / re-auth required"
 else
     fail "Keys Device Signing Upload v3" "${ASSERT_ERROR:-HTTP $HTTP_STATUS}"

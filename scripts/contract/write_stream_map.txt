@@ -97,11 +97,6 @@ PUT	/_matrix/client/v3/directory/room/{room_alias}	-
 DELETE	/_matrix/client/v3/directory/room/{room_id}/alias/{room_alias}	-
 PUT	/_matrix/client/v3/directory/room/{room_id}/alias/{room_alias}	-
 POST	/_matrix/client/v3/join/{room_id_or_alias}	events
-POST	/_matrix/client/v3/keys/backup/secure	-
-DELETE	/_matrix/client/v3/keys/backup/secure/{backup_id}	-
-POST	/_matrix/client/v3/keys/backup/secure/{backup_id}/keys	-
-POST	/_matrix/client/v3/keys/backup/secure/{backup_id}/restore	-
-POST	/_matrix/client/v3/keys/backup/secure/{backup_id}/verify	-
 POST	/_matrix/client/v3/keys/claim	-
 POST	/_matrix/client/v3/keys/device_list/update	-
 POST	/_matrix/client/v3/keys/device_list_updates	-

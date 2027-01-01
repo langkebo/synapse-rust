@@ -160,15 +160,20 @@ fn test_build_uia_response() {
         ],
     };
 
-    let response = service.build_uia_response(&session, "M_UIA_REQUIRED", "Auth required");
+    let response = service.build_uia_challenge(&session);
 
-    assert_eq!(response["errcode"], "M_UIA_REQUIRED");
-    assert_eq!(response["error"], "Auth required");
+    assert!(response.get("errcode").is_none());
+    assert!(response.get("error").is_none());
     assert_eq!(response["session"], "sid123");
     assert!(response["flows"].is_array());
     assert_eq!(response["flows"].as_array().unwrap().len(), 2);
     assert!(response["completed"].is_array());
     assert_eq!(response["completed"].as_array().unwrap().len(), 1);
+
+    let error = service.build_uia_response(&session, "M_FORBIDDEN", "Invalid password");
+    assert_eq!(error["errcode"], "M_FORBIDDEN");
+    assert_eq!(error["error"], "Invalid password");
+    assert_eq!(error["session"], "sid123");
 }
 
 #[test]

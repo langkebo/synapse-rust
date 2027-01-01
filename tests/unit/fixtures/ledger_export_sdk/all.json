@@ -7,7 +7,7 @@
     "worker_enabled": true,
     "extensions_enabled": true
   },
-  "entry_count": 963,
+  "entry_count": 956,
   "entries": [
     {
       "method": "GET",
@@ -1269,65 +1269,6 @@
       "path": "/_matrix/client/v3/joined_rooms",
       "registered_by": "sync",
       "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/v3/keys/backup/secure",
-      "registered_by": "e2ee",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_matrix/client/v3/keys/backup/secure",
-      "registered_by": "e2ee",
-      "path_params": [],
-      "query_params": []
-    },
-    {
-      "method": "DELETE",
-      "path": "/_matrix/client/v3/keys/backup/secure/{backup_id}",
-      "registered_by": "e2ee",
-      "path_params": [
-        "backup_id"
-      ],
-      "query_params": []
-    },
-    {
-      "method": "GET",
-      "path": "/_matrix/client/v3/keys/backup/secure/{backup_id}",
-      "registered_by": "e2ee",
-      "path_params": [
-        "backup_id"
-      ],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_matrix/client/v3/keys/backup/secure/{backup_id}/keys",
-      "registered_by": "e2ee",
-      "path_params": [
-        "backup_id"
-      ],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_matrix/client/v3/keys/backup/secure/{backup_id}/restore",
-      "registered_by": "e2ee",
-      "path_params": [
-        "backup_id"
-      ],
-      "query_params": []
-    },
-    {
-      "method": "POST",
-      "path": "/_matrix/client/v3/keys/backup/secure/{backup_id}/verify",
-      "registered_by": "e2ee",
-      "path_params": [
-        "backup_id"
-      ],
       "query_params": []
     },
     {

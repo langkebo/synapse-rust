@@ -547,6 +547,19 @@ fn voice_multipart_body(audio: &[u8]) -> (String, Vec<u8>) {
 /// 定长 body 一定会带；而 `oneshot` 不会自动补 header。两者的失败**位置**不同 ——
 /// 带 header 时上限层在进入 handler 前就拒（413），不带时由限流 body 在读取中报错、
 /// 经 `Multipart` 解析器转成 400。这个差异必须显式覆盖，否则测试会以为"413 永远成立"。
+async fn quota_stats(app: &axum::Router, token: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri("/_matrix/media/v1/quota/stats")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+}
+
 async fn upload_voice_body(
     app: &axum::Router,
     token: &str,
@@ -595,6 +608,52 @@ async fn test_voice_upload_accepts_body_above_the_axum_default_limit() {
         status,
         StatusCode::OK,
         "2.5 MiB 语音必须被接受：`/voice/config` 宣告的上限是 {MAX_UPLOAD} 字节，响应: {json}"
+    );
+}
+
+/// 回归：媒体已落盘后语音元数据校验失败，必须回滚媒体并释放配额，不能留下孤儿文件。
+///
+/// 当 `server.max_upload_size` 大于语音域校验上限 `MAX_VOICE_SIZE` 时，超限请求会先
+/// 通过路由层与 `MediaDomainService` 落盘，再在 `record_uploaded_voice` 被拒。此用例
+/// 验证失败路径调用 `rollback_uploaded_media`，用户配额占用与媒体数量回到上传前。
+#[tokio::test]
+async fn test_voice_upload_rolls_back_media_when_metadata_validation_fails() {
+    use synapse_services::voice_service::MAX_VOICE_SIZE;
+
+    // 给路由层/全局请求体上限留出 multipart 封装开销，同时让音频本体越过
+    // `record_uploaded_voice` 的 `MAX_VOICE_SIZE` 校验。
+    let upload_limit = (MAX_VOICE_SIZE + 4096) as u64;
+    let (app, _state) = super::setup_fresh_test_app_with_config(|container| {
+        super::config_mut(container).server.max_upload_size = upload_limit;
+    })
+    .await;
+
+    let token = create_test_user(&app).await;
+    let (status, before) = quota_stats(&app, &token).await;
+    assert_eq!(status, StatusCode::OK, "上传前 quota/stats 必须 200：{before}");
+    let before_bytes = before["storage_bytes"].as_i64().unwrap_or_else(|| panic!("缺少 storage_bytes：{before}"));
+    let before_count = before["media_count"].as_i64().unwrap_or_else(|| panic!("缺少 media_count：{before}"));
+
+    let mut audio = vec![0u8; MAX_VOICE_SIZE + 1];
+    audio[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+    let (status, json) = upload_voice_body(&app, &token, &audio, "multipart/form-data", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "超过 MAX_VOICE_SIZE 的语音必须被元数据校验拒绝，实际响应：{json}");
+    assert!(
+        json["error"].as_str().unwrap_or_default().contains("Voice message too large"),
+        "拒绝应来自 record_uploaded_voice 的大小校验（证明媒体已先落盘）：{json}"
+    );
+
+    let (status, after) = quota_stats(&app, &token).await;
+    assert_eq!(status, StatusCode::OK, "上传后 quota/stats 必须 200：{after}");
+    assert_eq!(
+        after["storage_bytes"].as_i64(),
+        Some(before_bytes),
+        "失败上传已回滚媒体，配额占用不得增长：before={before} after={after}"
+    );
+    assert_eq!(
+        after["media_count"].as_i64(),
+        Some(before_count),
+        "失败上传已回滚媒体，媒体数量不得增长：before={before} after={after}"
     );
 }
 

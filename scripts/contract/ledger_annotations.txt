@@ -95,8 +95,6 @@
 # fidelity test is the self-proof that the guard is real, not a tautology.
 
 # -- body_opaque: protocol-arbitrary JSON bodies with no addressable field list.
-POST /_matrix/client/v3/keys/backup/secure/{backup_id}/keys	body_opaque=true
-POST /_matrix/client/v3/keys/backup/secure/{backup_id}/verify	body_opaque=true unsupported=true
 POST /_matrix/client/v3/pushrules/{scope}/{kind}/{rule_id}	query_params=after,before
 POST /_matrix/client/v3/register	query_params=kind body_opaque=true
 POST /_matrix/client/v3/room_keys/import	body_opaque=true
@@ -139,7 +137,6 @@ PUT /_matrix/client/unstable/io.element.msc4388/rendezvous/{id}/{txn_id}	body_op
 POST /_matrix/client/unstable/io.element.msc4512/appservice/fed_proxy	body_opaque=true
 POST /_matrix/client/v1/appservice/fed_proxy	body_opaque=true
 POST /_matrix/client/v3/delete_devices	body_opaque=true
-POST /_matrix/client/v3/keys/backup/secure	body_opaque=true
 POST /_matrix/client/v3/keys/device_list/update	body_opaque=true
 POST /_matrix/client/v3/keys/signatures/upload	body_opaque=true
 POST /_matrix/client/v3/keys/upload	body_opaque=true

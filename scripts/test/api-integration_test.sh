@@ -44,7 +44,7 @@ if [ -z "$ADMIN_PASS" ]; then
     exit 1
 fi
 ADMIN_USER_TYPE="${ADMIN_USER_TYPE:-super_admin}"
-ADMIN_SHARED_SECRET="${ADMIN_SHARED_SECRET:-change-me-admin-shared-secret}"
+ADMIN_SHARED_SECRET="${ADMIN_SHARED_SECRET:-change-me-admin-shared-secret}" # placeholder local-test default
 DB_CONTAINER="${DB_CONTAINER:-${COMPOSE_PROJECT_NAME:-synapse}-postgres}"
 DB_USER="${DB_USER:-synapse}"
 DB_NAME="${DB_NAME:-synapse}"
@@ -87,7 +87,7 @@ if [ "$ADMIN_SHARED_SECRET" = "change-me-admin-shared-secret" ]; then
             if [ -n "$ADMIN_SHARED_SECRET" ] && [ "$ADMIN_SHARED_SECRET" != "change-me-admin-shared-secret" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SECRET__" ] && [ "$ADMIN_SHARED_SECRET" != "__REQUIRED_SET_ADMIN_SHARED_SECRET__" ]; then
                 break
             fi
-            ADMIN_SHARED_SECRET="change-me-admin-shared-secret"
+            ADMIN_SHARED_SECRET="change-me-admin-shared-secret" # placeholder local-test default
         fi
     done
 fi
@@ -5405,55 +5405,6 @@ echo ""
 echo "477. SendToDevice r0"
 http_json PUT "$SERVER_URL/_matrix/client/r0/sendToDevice/m.room_key_request/txn_test" "$TOKEN" '{"messages": {}}'
 assert_success_json "SendToDevice r0" "$HTTP_BODY" "$HTTP_STATUS"
-echo ""
-echo "483. Keys Backup Secure"
-SECURE_BACKUP_PASSPHRASE="passphrase-${RANDOM}-${RANDOM}"
-http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\"}"
-if check_success_json "$HTTP_BODY" "$HTTP_STATUS" "backup_id"; then
-    pass "Keys Backup Secure"
-    SECURE_BACKUP_ID=$(json_get "$HTTP_BODY" "backup_id")
-else
-    fail "Keys Backup Secure" "${ASSERT_ERROR:-HTTP $HTTP_STATUS}"
-    SECURE_BACKUP_ID=""
-fi
-
-echo ""
-echo "484. Keys Backup Secure by ID"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json GET "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID" "$TOKEN"
-    assert_success_json "Keys Backup Secure by ID" "$HTTP_BODY" "$HTTP_STATUS" "backup_id" "algorithm"
-else
-    skip "Keys Backup Secure by ID" "backup not created"
-fi
-
-echo ""
-echo "485. Keys Backup Secure Keys"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/keys" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\", \"session_keys\": []}"
-    assert_success_json "Keys Backup Secure Keys" "$HTTP_BODY" "$HTTP_STATUS" "key_count"
-else
-    skip "Keys Backup Secure Keys" "backup not created"
-fi
-
-echo ""
-echo "486. Keys Backup Secure Restore"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/restore" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\"}"
-    assert_success_json "Keys Backup Secure Restore" "$HTTP_BODY" "$HTTP_STATUS" "success" "key_count"
-else
-    skip "Keys Backup Secure Restore" "backup not created"
-fi
-
-echo ""
-echo "487. Keys Backup Secure Verify"
-if [ -n "$SECURE_BACKUP_ID" ]; then
-    http_json POST "$SERVER_URL/_matrix/client/v3/keys/backup/secure/$SECURE_BACKUP_ID/verify" "$TOKEN" "{\"passphrase\": \"$SECURE_BACKUP_PASSPHRASE\"}"
-    assert_success_json "Keys Backup Secure Verify" "$HTTP_BODY" "$HTTP_STATUS" "valid"
-else
-    skip "Keys Backup Secure Verify" "backup not created"
-fi
-
-echo ""
 echo "488. Keys Changes v3"
 http_json GET "$SERVER_URL/_matrix/client/v3/keys/changes" "$TOKEN"
 check_success_json "$HTTP_BODY" "$HTTP_STATUS" "changed" "left" && pass "Keys Changes v3" || fail "Keys Changes v3" "${ASSERT_ERROR:-HTTP $HTTP_STATUS}"

@@ -168,7 +168,7 @@ fn test_is_session_complete_empty_flows() {
 }
 
 #[test]
-fn test_build_uia_response_structure() {
+fn test_build_uia_challenge_structure() {
     let service = create_service();
     let session = UiaSession {
         session_id: "sid-123".to_string(),
@@ -180,9 +180,9 @@ fn test_build_uia_response_structure() {
             UiaFlow { stages: vec!["m.login.email.identity".to_string()] },
         ],
     };
-    let response = service.build_uia_response(&session, "M_UIA_REQUIRED", "Authentication required");
-    assert_eq!(response["errcode"], "M_UIA_REQUIRED");
-    assert_eq!(response["error"], "Authentication required");
+    let response = service.build_uia_challenge(&session);
+    assert!(response.get("errcode").is_none());
+    assert!(response.get("error").is_none());
     assert_eq!(response["session"], "sid-123");
     assert_eq!(response["params"], serde_json::json!({}));
     assert_eq!(response["completed"], serde_json::json!(["m.login.password"]));
@@ -190,6 +190,11 @@ fn test_build_uia_response_structure() {
     assert_eq!(flows.len(), 2);
     assert_eq!(flows[0]["stages"], serde_json::json!(["m.login.password"]));
     assert_eq!(flows[1]["stages"], serde_json::json!(["m.login.email.identity"]));
+
+    let error = service.build_uia_response(&session, "M_FORBIDDEN", "Invalid password");
+    assert_eq!(error["errcode"], "M_FORBIDDEN");
+    assert_eq!(error["error"], "Invalid password");
+    assert_eq!(error["session"], "sid-123");
 }
 
 #[test]
@@ -309,7 +314,7 @@ async fn test_validate_auth_no_session() {
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert_eq!(err["errcode"], "M_UIA_REQUIRED");
+    assert!(err.get("errcode").is_none());
     assert!(err["session"].is_string());
     assert!(err["flows"].is_array());
 }
@@ -354,7 +359,9 @@ async fn test_validate_auth_no_type() {
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert_eq!(err["errcode"], "M_UIA_REQUIRED");
+    assert!(err.get("errcode").is_none());
+    assert!(err["session"].is_string());
+    assert!(err["flows"].is_array());
 }
 
 #[tokio::test]
@@ -415,7 +422,8 @@ async fn test_validate_auth_multi_stage_partial() {
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert_eq!(err["errcode"], "M_UIA_REQUIRED");
+    assert!(err.get("errcode").is_none());
+    assert!(err["session"].is_string());
     let completed = err["completed"].as_array().unwrap();
     assert!(completed.iter().any(|v| v == "m.login.password"));
 }
@@ -455,7 +463,8 @@ async fn test_validate_auth_already_completed_stage() {
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert_eq!(err["errcode"], "M_UIA_REQUIRED");
+    assert!(err.get("errcode").is_none());
+    assert!(err["flows"].is_array());
 }
 
 #[tokio::test]
@@ -484,7 +493,9 @@ async fn test_validate_auth_empty_auth_object() {
     let result = service.validate_auth(&auth, "@user:localhost", flows).await;
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert_eq!(err["errcode"], "M_UIA_REQUIRED");
+    assert!(err.get("errcode").is_none());
+    assert!(err["flows"].is_array());
+    assert!(err["session"].is_string());
 }
 
 #[tokio::test]

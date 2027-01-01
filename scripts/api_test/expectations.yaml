@@ -336,7 +336,7 @@ overrides:
     expect_status: [200, 400, 401, 403, 422, 429]
 
   # device_signing/upload：须经 UIA（User-Interactive Auth）二次认证，
-  # 返回 401 M_UIA_REQUIRED + flows 是 Matrix 规范的预期行为（非 token 失效）。
+  # 返回 401 + flows/session 挑战是 Matrix 规范的预期行为（非 token 失效）。
   # 200 表示 UIA 会话完成后成功。
   "POST /_matrix/client/v1/keys/device_signing/upload":
     expect_status: [200, 400, 401, 403, 429]
@@ -344,8 +344,8 @@ overrides:
     expect_status: [200, 400, 401, 403, 429]
 
   # key backup 导出：同样经 UIA 门控（`require_key_backup_uia`，防止被盗 token
-  # 一次性导出全部房间密钥）。不带 `auth` 查询参数时恒返回 401 M_UIA_REQUIRED
-  # + flows，属设计行为；本工具不构造 UIA 会话，因此 401 是这两条的常态，
+  # 一次性导出全部房间密钥）。不带 `auth` 查询参数时恒返回 401 + flows/session
+  # 挑战，属设计行为；本工具不构造 UIA 会话，因此 401 是这两条的常态，
   # 200 只在带完整 `auth` 握手时出现。
   "GET /_matrix/client/v3/room_keys/export":
     expect_status: [200, 400, 401, 403, 429]
@@ -585,13 +585,6 @@ baseline:
       schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
     "get /_matrix/client/v3/joined_rooms":
       path: "/_matrix/client/v3/joined_rooms"
-      method: get
-      status: 403
-      needs_auth: true
-      content_type: "application/json"
-      schema: {"type":"object","properties":{"errcode":{"type":"string"},"error":{"type":"string"}},"required":["errcode","error"]}
-    "get /_matrix/client/v3/keys/backup/secure":
-      path: "/_matrix/client/v3/keys/backup/secure"
       method: get
       status: 403
       needs_auth: true

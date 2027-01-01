@@ -26,16 +26,13 @@ fn attach_matrix_signature(value: &mut Value, signer_user_id: &str, key_id: &str
     });
 }
 
-/// P2-1: 密钥备份创建与恢复完整闭环
-/// 验证：用户可以创建密钥备份、存储会话密钥、恢复备份
+/// P1-7: 自定义 `/keys/backup/secure/*` 端点已下线（返回 404），
+/// 密钥备份只走标准 `/room_keys/*`。
 #[tokio::test]
-async fn test_e2ee_key_backup_lifecycle() {
+async fn test_secure_backup_custom_endpoints_removed() {
     let app = setup_fresh_test_app().await;
 
-    let (_admin_token, _) = get_admin_token(&app).await;
-
-    // 1. 创建测试用户
-    let username = format!("backup_user_{}", rand::random::<u32>());
+    let username = format!("backup_removed_user_{}", rand::random::<u32>());
     let register_request = Request::builder()
         .method("POST")
         .uri("/_matrix/client/v3/register")
@@ -49,181 +46,32 @@ async fn test_e2ee_key_backup_lifecycle() {
             .to_string(),
         ))
         .unwrap();
-
     let response = app.clone().oneshot(register_request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let user_token = json["access_token"].as_str().unwrap().to_string();
 
-    // 2. 创建密钥备份
-    // ISSUE-6.3: passphrase mode was removed — the server must never receive
-    // the passphrase. Clients derive the key locally and upload the public
-    // part via `algorithm` + `auth_data`.
-    let recovery_public_key = STANDARD.encode([9u8; 32]);
-    let create_backup_request = Request::builder()
-        .method("POST")
-        .uri("/_matrix/client/v3/keys/backup/secure")
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "algorithm": "m.megolm_backup.v1.secure",
-                "auth_data": { "public_key": recovery_public_key }
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let response = app.clone().oneshot(create_backup_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "Key backup creation should return 200 OK");
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let backup_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert!(backup_json["backup_id"].is_string());
-    let backup_id = backup_json["backup_id"].as_str().unwrap().to_string();
-    assert!(backup_json["version"].is_string());
-    assert!(backup_json["algorithm"].is_string());
-
-    // 2.1 列出安全备份，确保列表端点返回可消费的数据结构
-    let list_backups_request = Request::builder()
-        .method("GET")
-        .uri("/_matrix/client/v3/keys/backup/secure")
-        .header("Authorization", format!("Bearer {}", user_token))
-        .body(Body::empty())
-        .unwrap();
-
-    let response = app.clone().oneshot(list_backups_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "List backups should return 200 OK");
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let list_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(list_json[&backup_id]["backup_id"], backup_id);
-    assert_eq!(list_json[&backup_id]["algorithm"], "m.megolm_backup.v1.secure");
-
-    // 3. 查询备份信息
-    let get_backup_request = Request::builder()
-        .method("GET")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .body(Body::empty())
-        .unwrap();
-
-    let response = app.clone().oneshot(get_backup_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "Get backup info should return 200 OK");
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let info_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(info_json["backup_id"], backup_id);
-
-    // 4. 存储会话密钥到备份
-    let store_keys_request = Request::builder()
-        .method("POST")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}/keys", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "session_keys": [
-                    {
-                        "room_id": "!test_room:localhost",
-                        "session_id": "session_123",
-                        "first_message_index": 0,
-                        "forwarded_count": 0,
-                        "is_verified": true,
-                        "session_data": {
-                            "algorithm": "m.megolm.v1.aes-sha2",
-                            "sender_key": "test_sender_key",
-                            "session_key": "test_session_key_data"
-                        }
-                    },
-                    {
-                        "room_id": "!test_room_2:localhost",
-                        "session_id": "session_456",
-                        "first_message_index": 1,
-                        "forwarded_count": 0,
-                        "is_verified": false,
-                        "session_data": {
-                            "algorithm": "m.megolm.v1.aes-sha2",
-                            "sender_key": "test_sender_key_2",
-                            "session_key": "test_session_key_data_2"
-                        }
-                    }
-                ]
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let response = app.clone().oneshot(store_keys_request).await.unwrap();
-    let store_status = response.status();
-    assert_eq!(store_status, StatusCode::OK);
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let store_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(store_json["count"].as_i64().unwrap(), 2, "Should store 2 session keys");
-
-    // 5. 验证密码（ISSUE-6.3：passphrase verification was removed server-side —
-    // the server has no key. Clients verify locally with the recovery key,
-    // so the endpoint must answer 410 Gone.)
-    let verify_request = Request::builder()
-        .method("POST")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}/verify", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "passphrase": "unused" }).to_string()))
-        .unwrap();
-
-    let response = app.clone().oneshot(verify_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::GONE, "Verify passphrase should be 410 Gone after ISSUE-6.3");
-
-    // 6. 恢复备份（ISSUE-6.3：restore returns ciphertext `sessions`; the
-    // client decrypts locally. `rooms` still filters which keys are returned.)
-    let restore_request = Request::builder()
-        .method("POST")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}/restore", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "rooms": ["!test_room:localhost"]
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let response = app.clone().oneshot(restore_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "Restore backup should return 200 OK");
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let restore_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(restore_json["total_keys"].as_i64().unwrap(), 2);
-    let sessions = restore_json["sessions"].as_array().expect("sessions array");
-    assert_eq!(sessions.len(), 1, "rooms filter should return only the !test_room session");
-    assert_eq!(sessions[0]["room_id"], "!test_room:localhost");
-
-    // 7. 删除备份
-    let delete_request = Request::builder()
-        .method("DELETE")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .body(Body::empty())
-        .unwrap();
-
-    let response = app.clone().oneshot(delete_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "Delete backup should return 200 OK");
-
-    // 8. 验证备份已删除
-    let verify_deleted_request = Request::builder()
-        .method("GET")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .body(Body::empty())
-        .unwrap();
-
-    let response = app.clone().oneshot(verify_deleted_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND, "Deleted backup should return 404");
+    let removed_endpoints = [
+        ("POST", "/_matrix/client/v3/keys/backup/secure"),
+        ("GET", "/_matrix/client/v3/keys/backup/secure"),
+        ("GET", "/_matrix/client/v3/keys/backup/secure/some_backup_id"),
+        ("DELETE", "/_matrix/client/v3/keys/backup/secure/some_backup_id"),
+        ("POST", "/_matrix/client/v3/keys/backup/secure/some_backup_id/keys"),
+        ("POST", "/_matrix/client/v3/keys/backup/secure/some_backup_id/restore"),
+        ("POST", "/_matrix/client/v3/keys/backup/secure/some_backup_id/verify"),
+    ];
+    for (method, uri) in removed_endpoints {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Authorization", format!("Bearer {}", user_token))
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!({}).to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {uri} must be removed");
+    }
 }
 
 /// P2-2: 交叉签名完整流程
@@ -354,7 +202,8 @@ async fn test_e2ee_cross_signing_flow() {
 
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let challenge_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(challenge_json["errcode"], "M_UIA_REQUIRED");
+    assert!(challenge_json.get("errcode").is_none(), "standard UIA challenge has no errcode: {challenge_json}");
+    assert!(challenge_json["flows"].is_array(), "missing UIA flows: {challenge_json}");
     let session = challenge_json["session"].as_str().expect("missing UIA session").to_string();
 
     let complete_cross_signing_request = Request::builder()
@@ -455,84 +304,6 @@ async fn test_e2ee_cross_signing_flow() {
 
     let response = app.clone().oneshot(security_summary_request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND, "security/summary 必须已随去服务端私钥重构移除（应 404）");
-}
-
-/// P2-3: 密钥备份错误处理
-/// 验证：ISSUE-6.3 后 verify 端点已移除（410 Gone），不存在的备份返回 404
-#[tokio::test]
-async fn test_e2ee_key_backup_error_handling() {
-    let app = setup_fresh_test_app().await;
-
-    let (_admin_token, _) = get_admin_token(&app).await;
-
-    // 1. 创建测试用户
-    let username = format!("backup_error_user_{}", rand::random::<u32>());
-    let register_request = Request::builder()
-        .method("POST")
-        .uri("/_matrix/client/v3/register")
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "username": username,
-                "password": "Password123!",
-                "auth": { "type": "m.login.dummy" }
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let response = app.clone().oneshot(register_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let user_token = json["access_token"].as_str().unwrap().to_string();
-
-    // 2. 创建密钥备份（ISSUE-6.3: client-derived key via algorithm + auth_data）
-    let create_backup_request = Request::builder()
-        .method("POST")
-        .uri("/_matrix/client/v3/keys/backup/secure")
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "algorithm": "m.megolm_backup.v1.secure",
-                "auth_data": { "public_key": STANDARD.encode([10u8; 32]) }
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let response = app.clone().oneshot(create_backup_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let backup_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let backup_id = backup_json["backup_id"].as_str().unwrap().to_string();
-
-    // 3. 验证端点已随 ISSUE-6.3 移除：服务端不再持有密钥，passphrase
-    // 校验必须由客户端用 recovery key 本地完成 —— 端点应答 410 Gone。
-    let wrong_verify_request = Request::builder()
-        .method("POST")
-        .uri(format!("/_matrix/client/v3/keys/backup/secure/{}/verify", backup_id))
-        .header("Authorization", format!("Bearer {}", user_token))
-        .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "passphrase": "anything" }).to_string()))
-        .unwrap();
-
-    let response = app.clone().oneshot(wrong_verify_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::GONE, "verify endpoint should be removed (410 Gone) after ISSUE-6.3");
-
-    // 4. 测试不存在的备份 ID
-    let nonexistent_backup_request = Request::builder()
-        .method("GET")
-        .uri("/_matrix/client/v3/keys/backup/secure/nonexistent_backup_id_12345")
-        .header("Authorization", format!("Bearer {}", user_token))
-        .body(Body::empty())
-        .unwrap();
-
-    let response = app.clone().oneshot(nonexistent_backup_request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND, "Nonexistent backup should return 404");
 }
 
 /// D5：`POST /room_keys/request/{request_id}/fulfill` 收口密钥请求。

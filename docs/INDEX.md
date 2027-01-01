@@ -93,6 +93,7 @@
 | [`PERFORMANCE_BASELINE.md`](./PERFORMANCE_BASELINE.md) | 性能基线 |
 | [`LOW_MEMORY_TESTING_GUIDE.md`](./LOW_MEMORY_TESTING_GUIDE.md) | 低内存环境跑测试的实操指南 |
 | [`SIGTERM_QUICK_REFERENCE.md`](./SIGTERM_QUICK_REFERENCE.md) | 优雅停机排查速查 |
+| [`next-gen-e2ee-im-plan-2027-01-01.md`](./next-gen-e2ee-im-plan-2027-01-01.md) | 下一代端到端加密、去中心化 IM 演进方案（现状缺口 / Trusted Communication Mesh 蓝图 / 分阶段路线图 / AI-native 与性能安全治理） |
 | [`observability-metric-fix-plan.md`](./observability-metric-fix-plan.md) | 观测面建设参考（PromQL/provisioning/指标名） |
 | [`monitoring/monitoring-ops-guide.md`](./monitoring/monitoring-ops-guide.md) | 监控运维指南 |
 | [`monitoring/alerting-rates.md`](./monitoring/alerting-rates.md) | 告警阈值与速率窗口 |

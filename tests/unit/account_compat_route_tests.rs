@@ -416,7 +416,7 @@ fn test_change_password_rejects_missing_new_password() {
 #[test]
 fn test_change_password_returns_uia_challenge_when_auth_absent() {
     // When `auth.type` is empty/missing, the handler creates a UIA session
-    // and returns HTTP 401 with M_UIA_REQUIRED.
+    // and returns HTTP 401 with `flows`/`session`.
     let body = json!({ "new_password": "new_pass_123" });
     let auth = body.get("auth").cloned().unwrap_or(json!({}));
     let auth_type = auth.get("type").and_then(|v| v.as_str()).unwrap_or("");
