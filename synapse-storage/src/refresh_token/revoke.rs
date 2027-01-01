@@ -77,30 +77,31 @@ impl RefreshTokenStorage {
         };
 
         if let Some(access_hash) = old_access_token_hash {
-            let result =
-                sqlx::query("UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash = $1 AND is_revoked = FALSE")
-                    .bind(access_hash)
-                    .execute(&mut *tx)
-                    .await?;
-            outcome.revoked_old_access_token = result.rows_affected() > 0;
-            sqlx::query(
-                "INSERT INTO token_blacklist \
-                 (token_hash, token, token_type, user_id, is_revoked, expires_at, reason) \
-                 VALUES ($1, NULL, 'access', $2, TRUE, $3, $4) \
-                 ON CONFLICT (token_hash) DO NOTHING",
+            let result = sqlx::query!(
+                "UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash = $1 AND is_revoked = FALSE",
+                access_hash
             )
-            .bind(access_hash)
-            .bind(user_id)
-            .bind(blacklist_expires_at_ms)
-            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+            outcome.revoked_old_access_token = result.rows_affected() > 0;
+            sqlx::query!(
+                r#"INSERT INTO token_blacklist
+                 (token_hash, token, token_type, user_id, is_revoked, expires_at, reason)
+                 VALUES ($1, NULL, 'access', $2, TRUE, $3, $4)
+                 ON CONFLICT (token_hash) DO NOTHING"#,
+                access_hash,
+                user_id,
+                blacklist_expires_at_ms,
+                reason,
+            )
             .execute(&mut *tx)
             .await?;
         }
 
-        outcome.deleted_binding_hashes = sqlx::query_scalar::<_, String>(
-            "DELETE FROM token_client_bindings WHERE token_hash = ANY($1) RETURNING token_hash",
+        outcome.deleted_binding_hashes = sqlx::query_scalar!(
+            "DELETE FROM token_client_bindings WHERE token_hash = ANY($1::TEXT[]) RETURNING token_hash",
+            binding_hashes
         )
-        .bind(binding_hashes)
         .fetch_all(&mut *tx)
         .await?;
 

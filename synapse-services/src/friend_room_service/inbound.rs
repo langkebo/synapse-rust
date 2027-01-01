@@ -102,7 +102,7 @@ impl FriendRoomService {
         // W6：在消耗 links 前收集受影响 friend list room 的 snapshot key，
         // 写入完成后批量失效（strong consistency：DM 状态变更后读必须见最新）。
         let snapshot_keys: Vec<String> =
-            links.iter().map(|link| format!("friends:list:v5:snapshot:{}", link.friend_room_id)).collect();
+            links.iter().map(|link| format!("friends:list:v6:snapshot:{}", link.friend_room_id)).collect();
 
         // Phase 2: concurrent state writes
         let room_service = Arc::clone(&self.room_service);
@@ -278,7 +278,7 @@ impl FriendRoomService {
         // W5：m.friends.list 写入后失效 shard 快照缓存，确保 strong consistency。
         // CacheManager::delete 内部已处理 Redis 错误并广播跨实例失效。
         if event_type == "m.friends.list" {
-            let shard_cache_key = format!("friends:list:v5:snapshot:{}", room_id);
+            let shard_cache_key = format!("friends:list:v6:snapshot:{}", room_id);
             self.cache.delete(&shard_cache_key).await;
         }
 

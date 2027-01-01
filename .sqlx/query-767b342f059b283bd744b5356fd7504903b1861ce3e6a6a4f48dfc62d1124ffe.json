@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT target_user_id, target_key_id, signing_user_id, signing_key_id, signature\n            FROM key_signatures\n            WHERE target_user_id = ANY($1::TEXT[])\n            ORDER BY id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "target_user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_signatures",
+            "name": "target_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "target_key_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_signatures",
+            "name": "target_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "signing_user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_signatures",
+            "name": "signing_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "signing_key_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_signatures",
+            "name": "signing_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "signature",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_signatures",
+            "name": "signature"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "767b342f059b283bd744b5356fd7504903b1861ce3e6a6a4f48dfc62d1124ffe"
+}

@@ -111,13 +111,13 @@ impl TokenSigningStateStorage {
         value: &str,
         now_ms: i64,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_ts = EXCLUDED.updated_ts",
+        sqlx::query!(
+            r#"INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_ts = EXCLUDED.updated_ts"#,
+            key,
+            value,
+            now_ms,
         )
-        .bind(key)
-        .bind(value)
-        .bind(now_ms)
         .execute(&mut *conn)
         .await?;
         Ok(())
@@ -130,8 +130,9 @@ impl TokenSigningStateStorage {
         collector: &mut CleanupCollector,
         clear_installations: bool,
     ) -> Result<(), sqlx::Error> {
-        let bindings = sqlx::query_as::<_, BindingRow>(
-            "DELETE FROM token_client_bindings RETURNING token_hash, key_id, token_store_hash",
+        let bindings = sqlx::query_as!(
+            BindingRow,
+            "DELETE FROM token_client_bindings RETURNING token_hash, key_id, token_store_hash"
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -145,27 +146,29 @@ impl TokenSigningStateStorage {
         }
 
         // 黑名单兜底：即使后续 access_tokens 行被清理/跨实例缓存仍能拒绝旧 token。
-        sqlx::query(
-            "INSERT INTO token_blacklist \
-             (token_hash, token, token_type, user_id, is_revoked, expires_at, reason) \
-             SELECT token_hash, NULL, 'access', user_id, TRUE, NULLIF(expires_at, 0), $1 \
-             FROM access_tokens WHERE is_revoked IS NOT TRUE \
-             ON CONFLICT (token_hash) DO NOTHING",
+        sqlx::query!(
+            r#"INSERT INTO token_blacklist
+             (token_hash, token, token_type, user_id, is_revoked, expires_at, reason)
+             SELECT token_hash, NULL, 'access', user_id, TRUE, NULLIF(expires_at, 0), $1
+             FROM access_tokens WHERE is_revoked IS NOT TRUE
+             ON CONFLICT (token_hash) DO NOTHING"#,
+            reason
         )
-        .bind(reason)
         .execute(&mut *tx)
         .await?;
-        let access_tokens = sqlx::query_as::<_, TokenRow>(
-            "UPDATE access_tokens SET is_revoked = TRUE WHERE is_revoked IS NOT TRUE \
-             RETURNING token_hash, user_id",
+        let access_tokens = sqlx::query_as!(
+            TokenRow,
+            r#"UPDATE access_tokens SET is_revoked = TRUE WHERE is_revoked IS NOT TRUE
+             RETURNING token_hash, user_id"#
         )
         .fetch_all(&mut *tx)
         .await?;
-        let refresh_tokens = sqlx::query_as::<_, TokenRow>(
-            "UPDATE refresh_tokens SET is_revoked = TRUE, revoked_reason = $1 \
-             WHERE is_revoked IS NOT TRUE RETURNING token_hash, user_id",
+        let refresh_tokens = sqlx::query_as!(
+            TokenRow,
+            r#"UPDATE refresh_tokens SET is_revoked = TRUE, revoked_reason = $1
+             WHERE is_revoked IS NOT TRUE RETURNING token_hash, user_id"#,
+            reason
         )
-        .bind(reason)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -184,11 +187,12 @@ impl TokenSigningStateStorage {
         removed_kids: &[String],
         collector: &mut CleanupCollector,
     ) -> Result<(), sqlx::Error> {
-        let bindings = sqlx::query_as::<_, BindingRow>(
-            "DELETE FROM token_client_bindings WHERE signing_kid = ANY($1) \
-             RETURNING token_hash, key_id, token_store_hash",
+        let bindings = sqlx::query_as!(
+            BindingRow,
+            r#"DELETE FROM token_client_bindings WHERE signing_kid = ANY($1::TEXT[])
+             RETURNING token_hash, key_id, token_store_hash"#,
+            removed_kids
         )
-        .bind(removed_kids)
         .fetch_all(&mut *tx)
         .await?;
         let mut store_hashes: Vec<String> = Vec::new();
@@ -204,30 +208,34 @@ impl TokenSigningStateStorage {
             return Ok(());
         }
 
-        sqlx::query(
-            "INSERT INTO token_blacklist \
-             (token_hash, token, token_type, user_id, is_revoked, expires_at, reason) \
-             SELECT token_hash, NULL, 'access', user_id, TRUE, NULLIF(expires_at, 0), $2 \
-             FROM access_tokens WHERE token_hash = ANY($1) AND is_revoked IS NOT TRUE \
-             ON CONFLICT (token_hash) DO NOTHING",
+        sqlx::query!(
+            r#"INSERT INTO token_blacklist
+             (token_hash, token, token_type, user_id, is_revoked, expires_at, reason)
+             SELECT token_hash, NULL, 'access', user_id, TRUE, NULLIF(expires_at, 0), $2
+             FROM access_tokens WHERE token_hash = ANY($1::TEXT[]) AND is_revoked IS NOT TRUE
+             ON CONFLICT (token_hash) DO NOTHING"#,
+            &store_hashes,
+            REVOKED_REASON_KID_REMOVED,
         )
-        .bind(&store_hashes)
-        .bind(REVOKED_REASON_KID_REMOVED)
         .execute(&mut *tx)
         .await?;
-        let access_tokens = sqlx::query_as::<_, TokenRow>(
-            "UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash = ANY($1) AND is_revoked IS NOT TRUE \
-             RETURNING token_hash, user_id",
+        let access_tokens = sqlx::query_as!(
+            TokenRow,
+            r#"UPDATE access_tokens SET is_revoked = TRUE
+             WHERE token_hash = ANY($1::TEXT[]) AND is_revoked IS NOT TRUE
+             RETURNING token_hash, user_id"#,
+            &store_hashes
         )
-        .bind(&store_hashes)
         .fetch_all(&mut *tx)
         .await?;
-        let refresh_tokens = sqlx::query_as::<_, TokenRow>(
-            "UPDATE refresh_tokens SET is_revoked = TRUE, revoked_reason = $2 \
-             WHERE token_hash = ANY($1) AND is_revoked IS NOT TRUE RETURNING token_hash, user_id",
+        let refresh_tokens = sqlx::query_as!(
+            TokenRow,
+            r#"UPDATE refresh_tokens SET is_revoked = TRUE, revoked_reason = $2
+             WHERE token_hash = ANY($1::TEXT[]) AND is_revoked IS NOT TRUE
+             RETURNING token_hash, user_id"#,
+            &store_hashes,
+            REVOKED_REASON_KID_REMOVED,
         )
-        .bind(&store_hashes)
-        .bind(REVOKED_REASON_KID_REMOVED)
         .fetch_all(&mut *tx)
         .await?;
         for row in access_tokens.iter().chain(refresh_tokens.iter()) {
@@ -249,25 +257,27 @@ impl TokenSigningStateStorage {
         now_ms: i64,
     ) -> Result<TokenSigningRotationOutcome, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3) \
-             ON CONFLICT (key) DO NOTHING",
+        sqlx::query!(
+            r#"INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3)
+             ON CONFLICT (key) DO NOTHING"#,
+            TOKEN_SIGNING_ACTIVE_KID_META_KEY,
+            current_active_kid,
+            now_ms,
         )
-        .bind(TOKEN_SIGNING_ACTIVE_KID_META_KEY)
-        .bind(current_active_kid)
-        .bind(now_ms)
         .execute(&mut *tx)
         .await?;
-        let previous: String = sqlx::query_scalar("SELECT value FROM db_metadata WHERE key = $1 FOR UPDATE")
-            .bind(TOKEN_SIGNING_ACTIVE_KID_META_KEY)
-            .fetch_one(&mut *tx)
-            .await?;
+        let previous: String = sqlx::query_scalar!(
+            "SELECT value FROM db_metadata WHERE key = $1 FOR UPDATE",
+            TOKEN_SIGNING_ACTIVE_KID_META_KEY
+        )
+        .fetch_one(&mut *tx)
+        .await?;
 
         let configured_value = configured_kids.join(",");
-        let previous_kids_row: Option<String> = sqlx::query_scalar("SELECT value FROM db_metadata WHERE key = $1")
-            .bind(TOKEN_SIGNING_CONFIGURED_KIDS_META_KEY)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let previous_kids_row: Option<String> =
+            sqlx::query_scalar!("SELECT value FROM db_metadata WHERE key = $1", TOKEN_SIGNING_CONFIGURED_KIDS_META_KEY)
+                .fetch_optional(&mut *tx)
+                .await?;
         let current_set: HashSet<&str> = configured_kids.iter().map(String::as_str).collect();
         let removed_kids: Vec<String> = previous_kids_row
             .as_deref()

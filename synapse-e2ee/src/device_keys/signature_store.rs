@@ -29,15 +29,16 @@ impl DeviceKeyStorage {
             return Ok(Vec::new());
         }
 
-        sqlx::query_as::<_, KeySignatureRow>(
+        sqlx::query_as!(
+            KeySignatureRow,
             r"
             SELECT target_user_id, target_key_id, signing_user_id, signing_key_id, signature
             FROM key_signatures
-            WHERE target_user_id = ANY($1)
+            WHERE target_user_id = ANY($1::TEXT[])
             ORDER BY id
             ",
+            user_ids
         )
-        .bind(user_ids)
         .fetch_all(&*self.pool)
         .await
         .map_err(map_database!("Failed to load key signatures"))

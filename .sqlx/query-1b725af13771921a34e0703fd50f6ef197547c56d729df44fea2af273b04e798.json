@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"count!\" FROM client_installations ci\n             WHERE ($1::TEXT IS NULL OR EXISTS (\n               SELECT 1 FROM client_installation_users ciu\n               WHERE ciu.install_id = ci.install_id AND ciu.user_id = $1\n             ))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1b725af13771921a34e0703fd50f6ef197547c56d729df44fea2af273b04e798"
+}

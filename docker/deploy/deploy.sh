@@ -1022,14 +1022,14 @@ generate_openssl_ca_chain() {
         'basicConstraints=critical,CA:TRUE,pathlen:0' \
         'keyUsage=critical,keyCertSign,cRLSign' \
         'subjectKeyIdentifier=hash' \
-        'authorityKeyIdentifier=keyid:always' > "$tmpdir/server-ca.ext"
+        'authorityKeyIdentifier=keyid:always' >"$tmpdir/server-ca.ext"
     printf '%s\n' \
         'basicConstraints=critical,CA:FALSE' \
         'keyUsage=critical,digitalSignature,keyEncipherment' \
         'extendedKeyUsage=serverAuth' \
         "subjectAltName=${san}" \
         'subjectKeyIdentifier=hash' \
-        'authorityKeyIdentifier=keyid:always' > "$tmpdir/server.ext"
+        'authorityKeyIdentifier=keyid:always' >"$tmpdir/server.ext"
 
     if ! (
         set -e
@@ -1053,7 +1053,7 @@ generate_openssl_ca_chain() {
         openssl x509 -req -in "$tmpdir/server.csr" -CA "$ssl_dir/server-ca.crt" -CAkey "$ssl_dir/server-ca.key" \
             -CAcreateserial -out "$ssl_dir/server.crt" -days 825 -sha256 \
             -extfile "$tmpdir/server.ext" >/dev/null 2>&1
-        cat "$ssl_dir/server.crt" "$ssl_dir/server-ca.crt" > "$ssl_dir/fullchain.pem"
+        cat "$ssl_dir/server.crt" "$ssl_dir/server-ca.crt" >"$ssl_dir/fullchain.pem"
         cp -f "$ssl_dir/fullchain.pem" "$cert_file"
         cp -f "$ssl_dir/server.key" "$key_file"
     ); then

@@ -177,8 +177,13 @@ def render_sdk_generated_ts(payload: dict) -> str:
         "fixture",
         "fixtureSha256",
     ):
-        lines.append(f'    {key}: {_ts_literal(payload[key])},')
-    lines += ["} as const;", "", f'export const CLIENT_PROOF_VERSION = {_ts_literal(payload["proofVersion"])} as const;', ""]
+        lines.append(f"    {key}: {_ts_literal(payload[key])},")
+    lines += [
+        "} as const;",
+        "",
+        f"export const CLIENT_PROOF_VERSION = {_ts_literal(payload['proofVersion'])} as const;",
+        "",
+    ]
 
     lines.append("export const CLIENT_PROOF_HEADERS = {")
     for key, value in payload["headers"].items():
@@ -197,7 +202,7 @@ def render_sdk_generated_ts(payload: dict) -> str:
     lines += ["} as const;", ""]
 
     def append_array(name: str, values: list[str]) -> None:
-        compact = f'export const {name} = [{", ".join(_ts_literal(v) for v in values)}] as const;'
+        compact = f"export const {name} = [{', '.join(_ts_literal(v) for v in values)}] as const;"
         if len(compact) <= 120:
             lines.append(compact)
         else:
@@ -438,7 +443,11 @@ def check_sdk_constants(contract: dict) -> list[str]:
         text,
         re.DOTALL,
     )
-    imported = set(re.findall(r"\b[A-Z][A-Z0-9_]*\b", import_match.group(1))) if import_match else set()
+    imported = (
+        set(re.findall(r"\b[A-Z][A-Z0-9_]*\b", import_match.group(1)))
+        if import_match
+        else set()
+    )
     required_imports = {
         "CLIENT_ACCESS_ERROR_CODES",
         "CLIENT_ACCESS_ERROR_HTTP_STATUS",
@@ -569,7 +578,9 @@ def main() -> int:
             print(f"ERROR {error}", file=sys.stderr)
         return 1
     if args.write:
-        print("OK 已按契约单源重生成 routes fixture、SDK 契约镜像/生成常量与兄弟仓库 fixture")
+        print(
+            "OK 已按契约单源重生成 routes fixture、SDK 契约镜像/生成常量与兄弟仓库 fixture"
+        )
     else:
         print("OK 客户端访问契约单源校验通过（Rust / SDK / Tjg）")
     return 0

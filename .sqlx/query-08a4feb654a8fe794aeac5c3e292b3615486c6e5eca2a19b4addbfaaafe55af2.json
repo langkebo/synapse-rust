@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE client_installations\n             SET status = 'revoked', revoked_at = NOW(), revoke_reason = $2\n             WHERE install_id = $1 AND status <> 'revoked'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08a4feb654a8fe794aeac5c3e292b3615486c6e5eca2a19b4addbfaaafe55af2"
+}

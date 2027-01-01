@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3)\n             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_ts = EXCLUDED.updated_ts",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "327a5c5cdf340674c93b68431e5785a1e8d70528e443d0177c9b7b061fe9f0d6"
+}

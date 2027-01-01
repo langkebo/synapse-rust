@@ -34,3 +34,4 @@ RoomMessagesQuery
 AdminUsersQuery
 UserRoomsQuery
 AdminUsersV2Query
+ListClientInstallationsQuery

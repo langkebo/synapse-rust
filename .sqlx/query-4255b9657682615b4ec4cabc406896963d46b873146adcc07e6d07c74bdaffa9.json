@@ -1,0 +1,151 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT r.room_id AS \"room_id!\",\n                       COALESCE(rs.name, r.name) AS name,\n                       COALESCE(rs.topic, r.topic) AS topic,\n                       COALESCE(rs.avatar_url, r.avatar_url) AS avatar_url,\n                       r.canonical_alias,\n                       COALESCE(rs.join_rules, r.join_rules) AS join_rule,\n                       r.creator AS creator_user_id,\n                       r.room_version,\n                       r.is_public,\n                       COALESCE(rs.member_count, 0) AS \"member_count?\",\n                       rs.is_encrypted AS \"is_encrypted?\",\n                       r.history_visibility,\n                       r.created_ts AS \"created_ts!\"\n                FROM rooms r\n                LEFT JOIN room_summaries rs ON rs.room_id = r.room_id\n                WHERE r.is_public = TRUE AND (r.created_ts < $2 OR (r.created_ts = $2 AND r.room_id < $3))\n                  AND ($4::TEXT[] IS NULL\n                       OR rs.room_type = ANY($4::TEXT[])\n                       OR ($5::BOOLEAN AND rs.room_type IS NULL))\n                ORDER BY r.created_ts DESC, r.room_id DESC\n                LIMIT $1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "room_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "topic",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "avatar_url",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "canonical_alias",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "canonical_alias"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "join_rule",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "creator_user_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "creator"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "room_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "room_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "is_public",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "is_public"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "member_count?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "is_encrypted?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "room_summaries",
+            "name": "is_encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "history_visibility",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "history_visibility"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_ts!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "rooms",
+            "name": "created_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "TextArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      true,
+      null,
+      true,
+      true,
+      true,
+      null,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "4255b9657682615b4ec4cabc406896963d46b873146adcc07e6d07c74bdaffa9"
+}

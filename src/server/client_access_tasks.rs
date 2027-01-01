@@ -20,11 +20,11 @@ pub(super) async fn refresh_old_kid_binding_gauge(pool: &sqlx::PgPool) {
     if configured_kids.is_empty() {
         return;
     }
-    match sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM token_client_bindings \
-         WHERE signing_kid IS NOT NULL AND NOT (signing_kid = ANY($1))",
+    match sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!" FROM token_client_bindings
+         WHERE signing_kid IS NOT NULL AND NOT (signing_kid = ANY($1::TEXT[]))"#,
+        &configured_kids
     )
-    .bind(&configured_kids)
     .fetch_one(pool)
     .await
     {

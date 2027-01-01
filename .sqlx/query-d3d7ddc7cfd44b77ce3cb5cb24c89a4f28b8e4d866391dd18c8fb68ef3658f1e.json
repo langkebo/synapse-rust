@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM client_installation_users ciu\n             WHERE NOT EXISTS (SELECT 1 FROM client_installations ci WHERE ci.install_id = ciu.install_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d3d7ddc7cfd44b77ce3cb5cb24c89a4f28b8e4d866391dd18c8fb68ef3658f1e"
+}

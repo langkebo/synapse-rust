@@ -150,7 +150,10 @@ ensure_docker_secret_files() {
             log "缺少 ${env_name}，无法物化 dev secret 文件: $dir/$name"
             return 1
         fi
-        (umask 077; printf '%s\n' "$value" >"$dir/$name")
+        (
+            umask 077
+            printf '%s\n' "$value" >"$dir/$name"
+        )
         CREATED_SECRET_FILES+=("$dir/$name")
     done
 }

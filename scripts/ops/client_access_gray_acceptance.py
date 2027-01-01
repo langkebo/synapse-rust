@@ -46,13 +46,30 @@ class P256Install:
         self.install_id = f"install-gray-{label}-{secrets.token_hex(6)}"
         self.key_path = workdir / f"{label}.key.pem"
         subprocess.run(
-            ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(self.key_path)],
+            [
+                "openssl",
+                "ecparam",
+                "-name",
+                "prime256v1",
+                "-genkey",
+                "-noout",
+                "-out",
+                str(self.key_path),
+            ],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
         pub_der = subprocess.run(
-            ["openssl", "pkey", "-in", str(self.key_path), "-pubout", "-outform", "DER"],
+            [
+                "openssl",
+                "pkey",
+                "-in",
+                str(self.key_path),
+                "-pubout",
+                "-outform",
+                "DER",
+            ],
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -64,7 +81,9 @@ class P256Install:
         y = b64url(point[33:65])
         self.canonical_jwk = f'{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}'
         self.public_key_b64 = b64url(self.canonical_jwk.encode("utf-8"))
-        self.key_id = b64url(hashlib.sha256(self.canonical_jwk.encode("utf-8")).digest()[:16])
+        self.key_id = b64url(
+            hashlib.sha256(self.canonical_jwk.encode("utf-8")).digest()[:16]
+        )
 
     def _sign(self, signing_input: str) -> bytes:
         der = subprocess.run(
@@ -83,7 +102,9 @@ class P256Install:
             raise RuntimeError("unexpected ECDSA DER signature (s)")
         s_len = der[idx + 1]
         s = der[idx + 2 : idx + 2 + s_len]
-        return r.lstrip(b"\x00").rjust(32, b"\x00") + s.lstrip(b"\x00").rjust(32, b"\x00")
+        return r.lstrip(b"\x00").rjust(32, b"\x00") + s.lstrip(b"\x00").rjust(
+            32, b"\x00"
+        )
 
     def proof_headers(
         self,
@@ -111,11 +132,22 @@ class P256Install:
             separators=(",", ":"),
         )
         signing_input = "\n".join(
-            ["v1", self.install_id, self.key_id, str(ts), nonce, method, path, token_hash]
+            [
+                "v1",
+                self.install_id,
+                self.key_id,
+                str(ts),
+                nonce,
+                method,
+                path,
+                token_hash,
+            ]
         )
         if attestation is not None and attestation.strip():
             signing_input = f"{signing_input}\n{sha256_hex(attestation.strip())}"
-        proof = f"v1.{b64url(payload.encode('utf-8'))}.{b64url(self._sign(signing_input))}"
+        proof = (
+            f"v1.{b64url(payload.encode('utf-8'))}.{b64url(self._sign(signing_input))}"
+        )
         headers = {
             "X-Tjg-Proof-Version": "1",
             "X-Tjg-Install-Id": self.install_id,
@@ -156,9 +188,15 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             hdrs.setdefault("Content-Type", "application/json")
-        cls = http.client.HTTPSConnection if self.scheme == "https" else http.client.HTTPConnection
-        conn = cls(self.host, self.port, context=self.context, timeout=20) if self.scheme == "https" else cls(
-            self.host, self.port, timeout=20
+        cls = (
+            http.client.HTTPSConnection
+            if self.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        conn = (
+            cls(self.host, self.port, context=self.context, timeout=20)
+            if self.scheme == "https"
+            else cls(self.host, self.port, timeout=20)
         )
         try:
             conn.request(method, full_path, body=data, headers=hdrs)
@@ -240,11 +278,23 @@ def run(args: argparse.Namespace) -> int:
 
         # 1) mTLS：带证书通过、无证书被拒
         status, body, raw, _ = signed_request(
-            client, desktop, "GET", "/_matrix/client/v3/login", "anonymous", include_public_key=True
+            client,
+            desktop,
+            "GET",
+            "/_matrix/client/v3/login",
+            "anonymous",
+            include_public_key=True,
         )
-        checker.check("mtls+origin+desktop_exempt -> 200", status == 200, f"{status} {raw[:200]}")
+        checker.check(
+            "mtls+origin+desktop_exempt -> 200", status == 200, f"{status} {raw[:200]}"
+        )
         status, body, raw, _ = signed_request(
-            no_cert_client, desktop, "GET", "/_matrix/client/v3/login", "anonymous", include_public_key=True
+            no_cert_client,
+            desktop,
+            "GET",
+            "/_matrix/client/v3/login",
+            "anonymous",
+            include_public_key=True,
         )
         checker.check(
             "missing mtls client cert -> 403 M_CLIENT_FORBIDDEN",
@@ -254,7 +304,13 @@ def run(args: argparse.Namespace) -> int:
 
         # 2) Origin 强制
         status, body, raw, _ = signed_request(
-            client, desktop, "GET", "/_matrix/client/v3/login", "anonymous", include_public_key=True, origin=None
+            client,
+            desktop,
+            "GET",
+            "/_matrix/client/v3/login",
+            "anonymous",
+            include_public_key=True,
+            origin=None,
         )
         checker.check(
             "missing origin -> 403 M_CLIENT_FORBIDDEN",
@@ -288,7 +344,9 @@ def run(args: argparse.Namespace) -> int:
             platform="android",
             attestation=valid_attestation,
         )
-        checker.check("android valid attestation -> 200", status == 200, f"{status} {raw[:200]}")
+        checker.check(
+            "android valid attestation -> 200", status == 200, f"{status} {raw[:200]}"
+        )
         status, body, raw, _ = signed_request(
             client,
             android,
@@ -302,11 +360,16 @@ def run(args: argparse.Namespace) -> int:
         if args.attestation_policy == "required":
             checker.check(
                 "android missing attestation -> 403 M_CLIENT_ATTESTATION_REQUIRED",
-                status == 403 and body.get("errcode") == "M_CLIENT_ATTESTATION_REQUIRED",
+                status == 403
+                and body.get("errcode") == "M_CLIENT_ATTESTATION_REQUIRED",
                 f"{status} {raw[:200]}",
             )
         else:
-            checker.check("android missing attestation (optional) -> 200", status == 200, f"{status} {raw[:200]}")
+            checker.check(
+                "android missing attestation (optional) -> 200",
+                status == 200,
+                f"{status} {raw[:200]}",
+            )
         status, body, raw, _ = signed_request(
             client,
             android,
@@ -332,7 +395,9 @@ def run(args: argparse.Namespace) -> int:
             platform="ios",
             attestation="dev-app-attest-token-valid-0123456789",
         )
-        checker.check("ios valid attestation -> 200", status == 200, f"{status} {raw[:200]}")
+        checker.check(
+            "ios valid attestation -> 200", status == 200, f"{status} {raw[:200]}"
+        )
         if args.attestation_policy == "optional":
             status, body, raw, _ = signed_request(
                 client,
@@ -344,7 +409,11 @@ def run(args: argparse.Namespace) -> int:
                 platform="ios",
                 attestation=None,
             )
-            checker.check("ios missing attestation (optional) -> 200", status == 200, f"{status} {raw[:200]}")
+            checker.check(
+                "ios missing attestation (optional) -> 200",
+                status == 200,
+                f"{status} {raw[:200]}",
+            )
 
         # 4) nonce 防重放（可跨第二实例验证 Redis SET NX PX）
         fixed_nonce = b64url(os.urandom(18))
@@ -357,9 +426,15 @@ def run(args: argparse.Namespace) -> int:
             include_public_key=True,
             nonce=fixed_nonce,
         )
-        checker.check("replay first request -> 200", status == 200, f"{status} {raw[:200]}")
-        replay_client = Client(args.replay_base_url, cert, key) if args.replay_base_url else client
-        status, body, raw = replay_client.request("GET", "/_matrix/client/v3/login", headers)
+        checker.check(
+            "replay first request -> 200", status == 200, f"{status} {raw[:200]}"
+        )
+        replay_client = (
+            Client(args.replay_base_url, cert, key) if args.replay_base_url else client
+        )
+        status, body, raw = replay_client.request(
+            "GET", "/_matrix/client/v3/login", headers
+        )
         checker.check(
             "replay same nonce -> 403 M_CLIENT_PROOF_REPLAY",
             status == 403 and body.get("errcode") == "M_CLIENT_PROOF_REPLAY",
@@ -377,7 +452,11 @@ def run(args: argparse.Namespace) -> int:
             "anonymous",
             include_public_key=True,
             key_backing="software",
-            body={"username": username, "password": password, "auth": {"type": "m.login.dummy"}},
+            body={
+                "username": username,
+                "password": password,
+                "auth": {"type": "m.login.dummy"},
+            },
         )
         access = body.get("access_token")
         checker.check(
@@ -394,7 +473,9 @@ def run(args: argparse.Namespace) -> int:
                 sha256_hex(access),
                 bearer=access,
             )
-            checker.check("whoami with bound token -> 200", status == 200, f"{status} {raw[:200]}")
+            checker.check(
+                "whoami with bound token -> 200", status == 200, f"{status} {raw[:200]}"
+            )
 
         status, body, raw, _ = signed_request(
             client,
@@ -413,7 +494,9 @@ def run(args: argparse.Namespace) -> int:
         refresh_token = body.get("refresh_token")
         checker.check(
             "password login with proof + software key backing -> 200",
-            status == 200 and isinstance(login_access, str) and isinstance(refresh_token, str),
+            status == 200
+            and isinstance(login_access, str)
+            and isinstance(refresh_token, str),
             f"{status} {raw[:200]}",
         )
         if status == 200 and isinstance(refresh_token, str):
@@ -441,7 +524,11 @@ def run(args: argparse.Namespace) -> int:
                     sha256_hex(new_access),
                     bearer=new_access,
                 )
-                checker.check("whoami after refresh -> 200", status == 200, f"{status} {raw[:200]}")
+                checker.check(
+                    "whoami after refresh -> 200",
+                    status == 200,
+                    f"{status} {raw[:200]}",
+                )
 
     if checker.failures:
         print(f"FAILED checks: {', '.join(checker.failures)}", file=sys.stderr)
@@ -453,7 +540,9 @@ def run(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="https://10.168.1.231")
-    parser.add_argument("--replay-base-url", default="", help="第二实例 URL（验证跨实例 Redis nonce）")
+    parser.add_argument(
+        "--replay-base-url", default="", help="第二实例 URL（验证跨实例 Redis nonce）"
+    )
     parser.add_argument("--client-cert", default="docker/deploy/ssl/client-tjg.pem")
     parser.add_argument("--client-key", default="docker/deploy/ssl/client-tjg.key")
     parser.add_argument(

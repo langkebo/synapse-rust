@@ -33,18 +33,25 @@
 #    **无条件编译**的测试基础设施，census 只按 `#[cfg(test)]` 切分，因此其 SQL
 #    计入 production。这是既有口径；改口径会连带影响同类站点，须独立批次评估。
 #
-# ── 当前实测（2026-12-16，python3 scripts/ci/sqlx_query_census.py --json）──────
-#   dynamic_production = 36      dynamic_test = 968
-#   static             = 1522（production 1521 + test 1）
-#   dynamic            = 1004    query_builder = 17
-#   total              = 2526    ratio = 0.3975
+# ── 当前实测（2027-01-01，python3 scripts/ci/sqlx_query_census.py --json）──────
+#   dynamic_production = 36      dynamic_test = 941
+#   static             = 1489（production 1488 + test 1）
+#   dynamic            = 977     query_builder = 17
+#   total              = 2466    ratio = 0.3962
 #
 # ── production 36 处的构成（按文件聚合，聚合值才是棘轮判据）────────────────────
-#   20  synapse-test-utils/src/lib.rs
+#    6  synapse-test-utils/src/template_schema.rs
+#    4  synapse-test-utils/src/schema_pool_db.rs
+#    3  synapse-test-utils/src/db_url.rs
+#    2  synapse-test-utils/src/pool_prepare.rs
 #    2  synapse-test-utils/src/db_isolation.rs
+#    2  synapse-test-utils/src/acquire_pool.rs
 #    2  synapse-storage/src/user/storage/search.rs
 #    2  synapse-storage/src/space/repository.rs
 #    2  synapse-storage/src/maintenance.rs
+#    1  synapse-test-utils/src/template_schema_ops.rs
+#    1  synapse-test-utils/src/template_clone.rs
+#    1  synapse-test-utils/src/env_config.rs
 #    1  synapse-storage/src/room/cleanup.rs
 #    1  synapse-storage/src/room_summary/repository/state.rs
 #    1  synapse-storage/src/room_summary/repository/members.rs
@@ -129,10 +136,18 @@
 #            services/test_utils.rs −5、database_initializer/mod.rs −5、
 #            event/db_tests/part6.rs −3、backup/storage.rs −2（拆出）。
 #            static 1488→1522（+34 = 归档/留存/管理端归档端点新增的编译期查询）。
+# 2027-01-01 补账（e044a9f9a 认证方式收敛删除 SAML/CAS 路由与 4 个
+#            deny_unknown_fields 配置结构后未同步基线；同时把新增的 37 处生产
+#            动态 SQL 全部宏化：client_access 18、token_signing_state 12、
+#            refresh_token/revoke 3、room/read 2、signature_store 1、
+#            client_access_tasks 1）：
+#            production 73→36（回到原基线）、test 968→941（随删除路由减少）、
+#            static 1522→1489（−70 为被删模块查询、+37 为本次宏化与旧缓存对齐）；
+#            这是**删除 + 静态化**，没有把静态查询改回动态。
 #
 # ── 唯一赋值块（每个键只能出现一次；check_sqlx_dynamic_ratio.sh 会先校验）──────
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=968
-BASELINE_STATIC=1522
-BASELINE_DYNAMIC=1004
+BASELINE_DYNAMIC_TEST_INFRA=941
+BASELINE_STATIC=1489
+BASELINE_DYNAMIC=977
 BASELINE_QUERY_BUILDER=17

@@ -2194,10 +2194,16 @@ D-65 / D-66 / D-67 / D-68 / D-69 / D-70 / D-71 / D-72 / D-73 / D-74 / D-75 / D-7
 <!-- sqlx-plan-numbers:start -->
 <!-- 以下数字由 `scripts/ci/check_plan_numbers_fresh.sh` 与基线/实测现算比对；改基线必须同步改这里。 -->
 BASELINE_DYNAMIC_PRODUCTION=36
-BASELINE_DYNAMIC_TEST_INFRA=968
-BASELINE_STATIC=1522
+BASELINE_DYNAMIC_TEST_INFRA=941
+BASELINE_STATIC=1489
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1481
+SQLX_CACHE_ENTRIES=1447
+<!-- 2027-01-01（代码质量审计收口）:
+     BASELINE_DYNAMIC_TEST_INFRA 968 → 941、BASELINE_STATIC 1522 → 1489：
+     `e044a9f9a` 认证方式收敛删除 SAML/CAS 路由与 `deny_unknown_fields` 配置导致静态查询减少；
+     同时将新增的 37 处生产动态 SQL 全部宏化（production 仍为 36，未放宽）。
+     SQLX_CACHE_ENTRIES 1481 → 1447（净 −34）：随上述删除/静态化重新生成离线缓存，
+     并完成 `check_sqlx_cache_fresh.sh --compile` 验证。 -->
 <!-- 2026-12-17（K-40 / K-44 space 修复）:
      SQLX_CACHE_ENTRIES 1480 → 1481（净 +1）：`create_space` 改为按 `room_id` 幂等 upsert
      （`ON CONFLICT (room_id)`），并新增 `events` 表 `m.space.child` 状态事件查询

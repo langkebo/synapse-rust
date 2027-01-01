@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO client_installation_users (install_id, user_id)\n             VALUES ($1, $2)\n             ON CONFLICT (install_id, user_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "13e82bb6d8cbe1e2f6869c9bb0e57202e51f1bb5c883f179259f55f00761ebbd"
+}

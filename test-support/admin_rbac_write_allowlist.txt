@@ -36,10 +36,6 @@ POST /_synapse/admin/v1/background_updates/{job_name}/start
 # --- captcha ---
 POST /_synapse/admin/v1/captcha/cleanup
 
-# --- cas ---
-# 服务增删（`cas/services`）已收紧到 super_admin：SSO 集成配置，与 `saml/config` 同类。
-POST /_synapse/admin/v1/cas/users/{user_id}/attributes
-
 # --- cleanup ---
 # `cleanup/all` 与其破坏性主体 `cleanup/rooms` 都已收紧；这里只剩清过期令牌。
 POST /_synapse/admin/v1/cleanup/tokens
@@ -141,11 +137,6 @@ POST /_synapse/admin/v1/rooms/{room_id}/unban/{user_id}
 POST /_synapse/admin/v1/rooms/{room_id}/unblock
 PUT /_synapse/admin/v1/rooms/{room_id}/listings/public
 PUT /_synapse/admin/v1/rooms/{room_id}/members/{user_id}
-
-# --- saml ---
-# `saml/mapping/{name_id}` 增改删已收紧到 super_admin（身份映射，与 `saml/config` 同类）。
-POST /_synapse/admin/v1/saml/logout
-POST /_synapse/admin/v1/saml/metadata/refresh
 
 # --- server_notices ---
 DELETE /_synapse/admin/v1/server_notices/{notice_id}

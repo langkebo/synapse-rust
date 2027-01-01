@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM token_client_bindings WHERE signing_kid = ANY($1::TEXT[])\n             RETURNING token_hash, key_id, token_store_hash",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "token_client_bindings",
+            "name": "token_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "token_client_bindings",
+            "name": "key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "token_store_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "token_client_bindings",
+            "name": "token_store_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4bf1d39bbc3b88192c7218e67c86569360e038c85b5f68fe23dad40d264244cb"
+}

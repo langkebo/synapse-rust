@@ -52,10 +52,6 @@ GET /_synapse/admin/v1/background_updates/status/{status}/count
 GET /_synapse/admin/v1/background_updates/{job_name}
 GET /_synapse/admin/v1/background_updates/{job_name}/history
 
-# --- v1/cas ---
-GET /_synapse/admin/v1/cas/services
-GET /_synapse/admin/v1/cas/users/{user_id}/attributes
-
 # --- v1/event_reports ---
 GET /_synapse/admin/v1/event_reports
 GET /_synapse/admin/v1/event_reports/count
@@ -157,11 +153,6 @@ GET /_synapse/admin/v1/rooms/{room_id}/reports/{report_id}
 GET /_synapse/admin/v1/rooms/{room_id}/state
 GET /_synapse/admin/v1/rooms/{room_id}/token_sync
 GET /_synapse/admin/v1/rooms/{room_id}/version
-
-# --- v1/saml ---
-GET /_synapse/admin/v1/saml/config
-GET /_synapse/admin/v1/saml/mapping/{name_id}
-GET /_synapse/admin/v1/saml/mappings
 
 # --- v1/server_notices ---
 GET /_synapse/admin/v1/server_notices

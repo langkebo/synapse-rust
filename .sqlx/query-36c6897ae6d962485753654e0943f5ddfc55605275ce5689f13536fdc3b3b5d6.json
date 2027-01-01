@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO token_blacklist\n             (token_hash, token, token_type, user_id, is_revoked, expires_at, reason)\n             SELECT token_hash, NULL, 'access', user_id, TRUE, NULLIF(expires_at, 0), $1\n             FROM access_tokens WHERE is_revoked IS NOT TRUE\n             ON CONFLICT (token_hash) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36c6897ae6d962485753654e0943f5ddfc55605275ce5689f13536fdc3b3b5d6"
+}

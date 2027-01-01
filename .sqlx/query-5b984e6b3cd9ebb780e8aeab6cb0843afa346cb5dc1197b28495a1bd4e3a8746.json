@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"count!\" FROM token_client_bindings\n         WHERE signing_kid IS NOT NULL AND NOT (signing_kid = ANY($1::TEXT[]))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5b984e6b3cd9ebb780e8aeab6cb0843afa346cb5dc1197b28495a1bd4e3a8746"
+}

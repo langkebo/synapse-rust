@@ -202,6 +202,9 @@ fn every_room_dag_entry_point_is_attributed_to_events() {
         ("POST", "/_matrix/vendor/v1/rooms/create_private"),
         ("POST", "/_matrix/vendor/v1/friends/dm/@a:b"),
         ("POST", "/_matrix/vendor/v1/invites/claim"),
+        ("POST", "/_matrix/vendor/v1/spaces/!s/invite"),
+        ("POST", "/_matrix/vendor/v1/spaces/!s/join"),
+        ("POST", "/_matrix/vendor/v1/spaces/!s/leave"),
         ("PUT", "/_matrix/vendor/v1/rooms/!r/anti_screenshot"),
         ("PUT", "/_matrix/vendor/v1/rooms/!r/private"),
         ("POST", "/_matrix/vendor/v1/rooms/!r/pinned_events"),
@@ -266,11 +269,10 @@ fn the_device_management_surface_is_attributed_to_device_lists() {
 fn writes_that_touch_no_stream_stay_unmapped() {
     // These are real writes, and mapping them would cost a pointless hop without
     // buying a single-writer guarantee: they touch this server's own tables
-    // (threads, spaces, friends, delayed-event queue) or another stream entirely.
+    // (threads, friends, delayed-event queue) or another stream entirely.
     for (method, path) in [
         ("POST", "/_matrix/client/v3/rooms/!r/forget"),
         ("POST", "/_matrix/vendor/v1/rooms/!r/threads"),
-        ("POST", "/_matrix/vendor/v1/spaces/!s/join"),
         ("POST", "/_matrix/vendor/v1/rooms/!r/summary"),
         ("POST", "/_matrix/vendor/v1/rooms/!r/convert/$e"),
         ("PUT", "/_matrix/client/unstable/org.matrix.msc4140/rooms/!r/delayed_event/m.room.message/t1"),

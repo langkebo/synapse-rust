@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM token_client_bindings b\n             WHERE (\n               b.token_store_hash <> '' AND NOT (\n                 (b.token_kind = 'access' AND EXISTS (\n                   SELECT 1 FROM access_tokens a\n                   WHERE a.token_hash = b.token_store_hash\n                     AND a.is_revoked IS NOT TRUE\n                     AND (a.expires_at IS NULL OR a.expires_at >= $1)\n                 ))\n                 OR (b.token_kind = 'refresh' AND EXISTS (\n                   SELECT 1 FROM refresh_tokens r\n                   WHERE r.token_hash = b.token_store_hash\n                     AND r.is_revoked IS NOT TRUE\n                     AND (r.expires_at IS NULL OR r.expires_at >= $1)\n                 ))\n               )\n             )\n             OR (b.token_store_hash = '' AND b.created_at < NOW() - ($2::BIGINT * INTERVAL '1 second'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3aeed2ea745f21e7fa2f0f1ed99ca99cb50978f070002bf4e0d5030627fbc3b7"
+}

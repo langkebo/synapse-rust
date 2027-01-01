@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """校验固定密钥清单与运行文件（只输出 id/状态，绝不输出密钥值）。"""
+
 from __future__ import annotations
 
 import argparse
@@ -27,8 +28,7 @@ def check_file(entry: dict, base_dir: Path) -> int:
     max_mode = int(str(entry.get("max_mode", "0600")), 8)
     if mode & ~max_mode:
         fail(
-            f"permissions too open for id={secret_id} "
-            f"(max {max_mode:04o}): {oct(mode)}"
+            f"permissions too open for id={secret_id} (max {max_mode:04o}): {oct(mode)}"
         )
         return 1
     try:
@@ -65,21 +65,33 @@ def check_turn_consistency(secret_path: Path, coturn_conf: Path) -> int:
         if not line:
             continue
         if line.startswith("#"):
-            if line == "# tjg-secret-ref: turn_shared_secret=/run/secrets/turn_shared_secret":
+            if (
+                line
+                == "# tjg-secret-ref: turn_shared_secret=/run/secrets/turn_shared_secret"
+            ):
                 entrypoint = coturn_conf.with_name("turnserver-entrypoint.sh")
                 if not entrypoint.is_file():
-                    fail("coturn entrypoint missing for secret-ref mode: turnserver-entrypoint.sh")
+                    fail(
+                        "coturn entrypoint missing for secret-ref mode: turnserver-entrypoint.sh"
+                    )
                     return 1
                 script = entrypoint.read_text(encoding="utf-8", errors="ignore")
-                if "/run/secrets/turn_shared_secret" not in script or "static-auth-secret=" not in script:
-                    fail("coturn entrypoint does not render static-auth-secret from /run/secrets/turn_shared_secret")
+                if (
+                    "/run/secrets/turn_shared_secret" not in script
+                    or "static-auth-secret=" not in script
+                ):
+                    fail(
+                        "coturn entrypoint does not render static-auth-secret from /run/secrets/turn_shared_secret"
+                    )
                     return 1
                 return 0
             continue
         if line.startswith("static-auth-secret="):
             actual = line.split("=", 1)[1].strip()
             if actual != expected:
-                fail("TURN shared secret mismatch between runtime secret file and coturn config (values redacted)")
+                fail(
+                    "TURN shared secret mismatch between runtime secret file and coturn config (values redacted)"
+                )
                 return 1
             return 0
         if line.startswith("static-auth-secret-file="):
@@ -88,7 +100,9 @@ def check_turn_consistency(secret_path: Path, coturn_conf: Path) -> int:
                 fail(f"coturn static-auth-secret-file is missing: {ref}")
                 return 1
             if ref.read_text(encoding="utf-8").strip() != expected:
-                fail("TURN shared secret mismatch between runtime secret file and coturn secret file (values redacted)")
+                fail(
+                    "TURN shared secret mismatch between runtime secret file and coturn secret file (values redacted)"
+                )
                 return 1
             return 0
     fail("coturn config has no static-auth-secret entry or tjg-secret-ref marker")
@@ -98,8 +112,12 @@ def check_turn_consistency(secret_path: Path, coturn_conf: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
-    parser.add_argument("--secrets-dir", default=str(ROOT / "docker" / "deploy" / "secrets"))
-    parser.add_argument("--data-dir", default=str(ROOT / "docker" / "deploy" / "synapse-data"))
+    parser.add_argument(
+        "--secrets-dir", default=str(ROOT / "docker" / "deploy" / "secrets")
+    )
+    parser.add_argument(
+        "--data-dir", default=str(ROOT / "docker" / "deploy" / "synapse-data")
+    )
     parser.add_argument("--coturn-conf", default="")
     parser.add_argument("--ssl-dir", default=str(ROOT / "docker" / "deploy" / "ssl"))
     parser.add_argument(
@@ -136,7 +154,9 @@ def main() -> int:
     if args.coturn_conf:
         for entry in entries:
             if entry.get("id") == "turn_shared_secret":
-                failures += check_turn_consistency(secrets_dir / entry["file"], Path(args.coturn_conf))
+                failures += check_turn_consistency(
+                    secrets_dir / entry["file"], Path(args.coturn_conf)
+                )
 
     if failures:
         fail(f"{failures} check(s) failed (checked={checked}, values redacted)")

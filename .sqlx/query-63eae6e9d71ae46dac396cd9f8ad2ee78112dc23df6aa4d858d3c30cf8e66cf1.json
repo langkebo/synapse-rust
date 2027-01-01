@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO db_metadata (key, value, created_ts, updated_ts) VALUES ($1, $2, $3, $3)\n             ON CONFLICT (key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63eae6e9d71ae46dac396cd9f8ad2ee78112dc23df6aa4d858d3c30cf8e66cf1"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE access_tokens SET is_revoked = TRUE WHERE token_hash = $1 AND is_revoked = FALSE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c05f79863954672dfbe9018a8d0000af25d45ec8642433b52bad8d1c2a68748"
+}

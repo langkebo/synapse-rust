@@ -2,14 +2,11 @@
 # 生成/收紧：python3 scripts/ci/check_deny_unknown_fields_ratchet.py --update
 # 口径：容器级 `#[serde(… deny_unknown_fields …)]` 属性算 1 个站点；
 #       已剥离注释与字符串；扫描 9 个生产源码根（不含 tests/、benches/）。
-# 实测：179 个站点 / 59 个文件。
+# 实测：181 个站点 / 63 个文件。
 # 格式：<count> <path>
-# 2026-12-08 复核 `admin/room/types.rs` 8 -> 7：不是守卫被丢，而是整个请求体被删 ——
-#   `59ab71eea`（清理零引用 pub API）移除零引用 `CascadeRedactRequest`（原 MSC3912 预留），
-#   连带其 `#[serde(deny_unknown_fields)]`。全仓站点 177 -> 180 仍为净增，门禁目标不变。
-# 2026-12-09 复核 `captcha.rs` 4 -> 3：同属零引用清理 —— `d4b6130ca` 删除零引用
-#   `SendCaptchaQuery`（send 端点改用 body `SendCaptchaBody`，query 版无任何引用），
-#   连带其 `#[serde(deny_unknown_fields)]`。全仓 180 -> 179，仍无新增回退。
+# 2027-01-01 复核：e044a9f9a 认证方式收敛删除 SAML/CAS 路由（saml.rs / cas/mod.rs /
+#   saml_admin.rs）与 rate_limit_config.rs 的 4 个配置结构；新增 client_access 等
+#   严格请求体后全仓净增为 181 站点 / 63 文件，门禁继续 fail-closed。
 
 11 synapse-web/src/routes/module.rs
 9 synapse-web/src/routes/worker.rs
@@ -20,34 +17,38 @@
 7 synapse-web/src/routes/admin/room/management.rs
 7 synapse-web/src/routes/admin/room/types.rs
 7 synapse-web/src/routes/admin/user.rs
-7 synapse-web/src/routes/saml.rs
 5 synapse-web/src/routes/app_service.rs
 5 synapse-web/src/routes/event_report.rs
 5 synapse-web/src/routes/push_notification.rs
 5 synapse-web/src/routes/room_summary.rs
-4 synapse-common/src/rate_limit_config.rs
+4 synapse-common/src/config/auth_secrets.rs
+4 synapse-common/src/rate_limit_config/schema.rs
 4 synapse-web/src/routes/background_update.rs
 4 synapse-web/src/routes/key_rotation.rs
 4 synapse-web/src/routes/widget.rs
+3 synapse-common/src/config/database.rs
 3 synapse-web/src/routes/admin/token.rs
 3 synapse-web/src/routes/captcha.rs
 3 synapse-web/src/routes/handlers/room/events/translate.rs
 3 synapse-web/src/routes/handlers/thread.rs
-3 synapse-web/src/routes/saml_admin.rs
 2 synapse-common/src/config/mod.rs
+2 synapse-common/src/config/password_config.rs
+2 synapse-common/src/config/rendezvous.rs
 2 synapse-services/src/one_time_invite_service.rs
 2 synapse-web/src/routes/admin/audit.rs
 2 synapse-web/src/routes/admin/invite_lists.rs
 2 synapse-web/src/routes/admin/media.rs
 2 synapse-web/src/routes/admin/retention.rs
 2 synapse-web/src/routes/admin/room/mod.rs
-2 synapse-web/src/routes/cas/mod.rs
 2 synapse-web/src/routes/dm.rs
 2 synapse-web/src/routes/external_service.rs
 2 synapse-web/src/routes/key_backup.rs
 2 synapse-web/src/routes/room.rs
 2 synapse-web/src/routes/voice.rs
+1 synapse-common/src/config/client_access.rs
 1 synapse-common/src/config/rate_limit.rs
+1 synapse-common/src/config/voip.rs
+1 synapse-web/src/routes/admin/archive.rs
 1 synapse-web/src/routes/admin/cleanup.rs
 1 synapse-web/src/routes/admin/policy.rs
 1 synapse-web/src/routes/admin/register.rs

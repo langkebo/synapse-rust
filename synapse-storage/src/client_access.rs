@@ -89,39 +89,39 @@ impl ClientAccessStorage {
     /// 不再允许通过重新绑定"复活"，返回 `false`。
     pub async fn upsert_installation(&self, input: &ClientInstallationUpsert) -> Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query(
-            "INSERT INTO client_installations \
-             (install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status, last_seen_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', NOW()) \
-             ON CONFLICT (install_id) DO UPDATE SET \
-               platform = EXCLUDED.platform, \
-               app_version = EXCLUDED.app_version, \
-               key_id = EXCLUDED.key_id, \
-               public_key_jwk = EXCLUDED.public_key_jwk, \
-               algorithm = EXCLUDED.algorithm, \
-               last_seen_at = NOW() \
-             WHERE client_installations.status <> 'revoked'",
+        let result = sqlx::query!(
+            r#"INSERT INTO client_installations
+             (install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', NOW())
+             ON CONFLICT (install_id) DO UPDATE SET
+               platform = EXCLUDED.platform,
+               app_version = EXCLUDED.app_version,
+               key_id = EXCLUDED.key_id,
+               public_key_jwk = EXCLUDED.public_key_jwk,
+               algorithm = EXCLUDED.algorithm,
+               last_seen_at = NOW()
+             WHERE client_installations.status <> 'revoked'"#,
+            input.install_id,
+            input.user_id,
+            input.platform,
+            input.app_version,
+            input.key_id,
+            input.public_key_jwk,
+            input.algorithm,
         )
-        .bind(&input.install_id)
-        .bind(&input.user_id)
-        .bind(&input.platform)
-        .bind(&input.app_version)
-        .bind(&input.key_id)
-        .bind(&input.public_key_jwk)
-        .bind(&input.algorithm)
         .execute(&mut *tx)
         .await?;
         if result.rows_affected() == 0 {
             tx.commit().await?;
             return Ok(false);
         }
-        sqlx::query(
-            "INSERT INTO client_installation_users (install_id, user_id) \
-             VALUES ($1, $2) \
-             ON CONFLICT (install_id, user_id) DO NOTHING",
+        sqlx::query!(
+            r#"INSERT INTO client_installation_users (install_id, user_id)
+             VALUES ($1, $2)
+             ON CONFLICT (install_id, user_id) DO NOTHING"#,
+            input.install_id,
+            input.user_id,
         )
-        .bind(&input.install_id)
-        .bind(&input.user_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -130,12 +130,13 @@ impl ClientAccessStorage {
 
     /// 按 `key_id` 查询安装记录。
     pub async fn find_installation_by_key_id(&self, key_id: &str) -> Result<Option<ClientInstallation>, sqlx::Error> {
-        let row = sqlx::query_as::<_, ClientInstallation>(
-            "SELECT install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status, \
-                    created_at, last_seen_at, revoked_at, revoke_reason \
-             FROM client_installations WHERE key_id = $1",
+        let row = sqlx::query_as!(
+            ClientInstallation,
+            r#"SELECT install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status,
+                    created_at, last_seen_at, revoked_at, revoke_reason
+             FROM client_installations WHERE key_id = $1"#,
+            key_id
         )
-        .bind(key_id)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row)
@@ -146,12 +147,13 @@ impl ClientAccessStorage {
         &self,
         install_id: &str,
     ) -> Result<Option<ClientInstallation>, sqlx::Error> {
-        let row = sqlx::query_as::<_, ClientInstallation>(
-            "SELECT install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status, \
-                    created_at, last_seen_at, revoked_at, revoke_reason \
-             FROM client_installations WHERE install_id = $1",
+        let row = sqlx::query_as!(
+            ClientInstallation,
+            r#"SELECT install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status,
+                    created_at, last_seen_at, revoked_at, revoke_reason
+             FROM client_installations WHERE install_id = $1"#,
+            install_id
         )
-        .bind(install_id)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row)
@@ -174,28 +176,28 @@ impl ClientAccessStorage {
         user_id: &str,
         device_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO token_client_bindings \
-             (token_hash, install_id, key_id, token_kind, signing_kid, token_store_hash, user_id, device_id) \
-             VALUES ($1, $2, $3, $4, COALESCE($5::TEXT, ''), $6, $7, $8) \
-             ON CONFLICT (token_hash) DO UPDATE SET \
-               install_id = EXCLUDED.install_id, \
-               key_id = EXCLUDED.key_id, \
-               token_kind = EXCLUDED.token_kind, \
-               signing_kid = EXCLUDED.signing_kid, \
-               token_store_hash = EXCLUDED.token_store_hash, \
-               user_id = EXCLUDED.user_id, \
-               device_id = EXCLUDED.device_id, \
-               created_at = NOW()",
+        sqlx::query!(
+            r#"INSERT INTO token_client_bindings
+             (token_hash, install_id, key_id, token_kind, signing_kid, token_store_hash, user_id, device_id)
+             VALUES ($1, $2, $3, $4, COALESCE($5::TEXT, ''), $6, $7, $8)
+             ON CONFLICT (token_hash) DO UPDATE SET
+               install_id = EXCLUDED.install_id,
+               key_id = EXCLUDED.key_id,
+               token_kind = EXCLUDED.token_kind,
+               signing_kid = EXCLUDED.signing_kid,
+               token_store_hash = EXCLUDED.token_store_hash,
+               user_id = EXCLUDED.user_id,
+               device_id = EXCLUDED.device_id,
+               created_at = NOW()"#,
+            token_hash,
+            install_id,
+            key_id,
+            token_kind,
+            signing_kid,
+            token_store_hash,
+            user_id,
+            device_id,
         )
-        .bind(token_hash)
-        .bind(install_id)
-        .bind(key_id)
-        .bind(token_kind)
-        .bind(signing_kid)
-        .bind(token_store_hash)
-        .bind(user_id)
-        .bind(device_id)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -209,34 +211,34 @@ impl ClientAccessStorage {
     /// - 历史行未记录 `token_store_hash` 且创建时间超过 `legacy_grace_secs` 秒。
     pub async fn cleanup_expired_bindings(&self, now_ms: i64, legacy_grace_secs: i64) -> Result<u64, sqlx::Error> {
         // 回收已不存在安装记录的账号关联（孤儿安装关系）。
-        sqlx::query(
-            "DELETE FROM client_installation_users ciu \
-             WHERE NOT EXISTS (SELECT 1 FROM client_installations ci WHERE ci.install_id = ciu.install_id)",
+        sqlx::query!(
+            r#"DELETE FROM client_installation_users ciu
+             WHERE NOT EXISTS (SELECT 1 FROM client_installations ci WHERE ci.install_id = ciu.install_id)"#
         )
         .execute(&self.pool)
         .await?;
-        let result = sqlx::query(
-            "DELETE FROM token_client_bindings b \
-             WHERE ( \
-               b.token_store_hash <> '' AND NOT ( \
-                 (b.token_kind = 'access' AND EXISTS ( \
-                   SELECT 1 FROM access_tokens a \
-                   WHERE a.token_hash = b.token_store_hash \
-                     AND a.is_revoked IS NOT TRUE \
-                     AND (a.expires_at IS NULL OR a.expires_at >= $1) \
-                 )) \
-                 OR (b.token_kind = 'refresh' AND EXISTS ( \
-                   SELECT 1 FROM refresh_tokens r \
-                   WHERE r.token_hash = b.token_store_hash \
-                     AND r.is_revoked IS NOT TRUE \
-                     AND (r.expires_at IS NULL OR r.expires_at >= $1) \
-                 )) \
-               ) \
-             ) \
-             OR (b.token_store_hash = '' AND b.created_at < NOW() - ($2::BIGINT * INTERVAL '1 second'))",
+        let result = sqlx::query!(
+            r#"DELETE FROM token_client_bindings b
+             WHERE (
+               b.token_store_hash <> '' AND NOT (
+                 (b.token_kind = 'access' AND EXISTS (
+                   SELECT 1 FROM access_tokens a
+                   WHERE a.token_hash = b.token_store_hash
+                     AND a.is_revoked IS NOT TRUE
+                     AND (a.expires_at IS NULL OR a.expires_at >= $1)
+                 ))
+                 OR (b.token_kind = 'refresh' AND EXISTS (
+                   SELECT 1 FROM refresh_tokens r
+                   WHERE r.token_hash = b.token_store_hash
+                     AND r.is_revoked IS NOT TRUE
+                     AND (r.expires_at IS NULL OR r.expires_at >= $1)
+                 ))
+               )
+             )
+             OR (b.token_store_hash = '' AND b.created_at < NOW() - ($2::BIGINT * INTERVAL '1 second'))"#,
+            now_ms,
+            legacy_grace_secs,
         )
-        .bind(now_ms)
-        .bind(legacy_grace_secs)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected())
@@ -244,11 +246,12 @@ impl ClientAccessStorage {
 
     /// 查询 Token 绑定。
     pub async fn find_binding(&self, token_hash: &str) -> Result<Option<TokenClientBinding>, sqlx::Error> {
-        let row = sqlx::query_as::<_, TokenClientBinding>(
-            "SELECT token_hash, install_id, key_id, token_kind, created_at \
-             FROM token_client_bindings WHERE token_hash = $1",
+        let row = sqlx::query_as!(
+            TokenClientBinding,
+            r#"SELECT token_hash, install_id, key_id, token_kind, created_at
+             FROM token_client_bindings WHERE token_hash = $1"#,
+            token_hash
         )
-        .bind(token_hash)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row)
@@ -256,17 +259,13 @@ impl ClientAccessStorage {
 
     /// 删除单条 Token 绑定。
     pub async fn delete_binding(&self, token_hash: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM token_client_bindings WHERE token_hash = $1")
-            .bind(token_hash)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query!("DELETE FROM token_client_bindings WHERE token_hash = $1", token_hash).execute(&self.pool).await?;
         Ok(())
     }
 
     /// 删除某设备安装的全部 Token 绑定，返回被删除绑定的 `token_hash`（用于清理缓存）。
     pub async fn delete_bindings_for_install(&self, install_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("DELETE FROM token_client_bindings WHERE install_id = $1 RETURNING token_hash")
-            .bind(install_id)
+        sqlx::query_scalar!("DELETE FROM token_client_bindings WHERE install_id = $1 RETURNING token_hash", install_id)
             .fetch_all(&self.pool)
             .await
     }
@@ -275,8 +274,7 @@ impl ClientAccessStorage {
     ///
     /// 按绑定自身的 `user_id` 精确清理，避免同一设备上其他账号的绑定被连带删除。
     pub async fn delete_bindings_for_user(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("DELETE FROM token_client_bindings WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
+        sqlx::query_scalar!("DELETE FROM token_client_bindings WHERE user_id = $1 RETURNING token_hash", user_id)
             .fetch_all(&self.pool)
             .await
     }
@@ -287,26 +285,26 @@ impl ClientAccessStorage {
         user_id: &str,
         device_id: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar(
-            "DELETE FROM token_client_bindings \
-             WHERE user_id = $1 AND device_id <> $2 \
-             RETURNING token_hash",
+        sqlx::query_scalar!(
+            r#"DELETE FROM token_client_bindings
+             WHERE user_id = $1 AND device_id <> $2
+             RETURNING token_hash"#,
+            user_id,
+            device_id
         )
-        .bind(user_id)
-        .bind(device_id)
         .fetch_all(&self.pool)
         .await
     }
 
     /// 删除某用户在指定设备上的全部 Token 绑定（单设备登出/设备删除时使用）。
     pub async fn delete_bindings_for_device(&self, user_id: &str, device_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar(
-            "DELETE FROM token_client_bindings \
-             WHERE user_id = $1 AND device_id = $2 \
-             RETURNING token_hash",
+        sqlx::query_scalar!(
+            r#"DELETE FROM token_client_bindings
+             WHERE user_id = $1 AND device_id = $2
+             RETURNING token_hash"#,
+            user_id,
+            device_id
         )
-        .bind(user_id)
-        .bind(device_id)
         .fetch_all(&self.pool)
         .await
     }
@@ -317,13 +315,13 @@ impl ClientAccessStorage {
         install_id: &str,
         reason: &str,
     ) -> Result<(bool, Vec<String>), sqlx::Error> {
-        let result = sqlx::query(
-            "UPDATE client_installations \
-             SET status = 'revoked', revoked_at = NOW(), revoke_reason = $2 \
-             WHERE install_id = $1 AND status <> 'revoked'",
+        let result = sqlx::query!(
+            r#"UPDATE client_installations
+             SET status = 'revoked', revoked_at = NOW(), revoke_reason = $2
+             WHERE install_id = $1 AND status <> 'revoked'"#,
+            install_id,
+            reason
         )
-        .bind(install_id)
-        .bind(reason)
         .execute(&self.pool)
         .await?;
         let binding_hashes = self.delete_bindings_for_install(install_id).await?;
@@ -337,20 +335,22 @@ impl ClientAccessStorage {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<ClientInstallation>, sqlx::Error> {
-        let rows = sqlx::query_as::<_, ClientInstallation>(
-            "SELECT install_id, user_id, platform, app_version, key_id, public_key_jwk, algorithm, status, \
-                    created_at, last_seen_at, revoked_at, revoke_reason \
-             FROM client_installations ci \
-             WHERE ($1::TEXT IS NULL OR EXISTS ( \
-               SELECT 1 FROM client_installation_users ciu \
-               WHERE ciu.install_id = ci.install_id AND ciu.user_id = $1 \
-             )) \
-             ORDER BY ci.created_at DESC \
-             LIMIT $2 OFFSET $3",
+        let rows = sqlx::query_as!(
+            ClientInstallation,
+            r#"SELECT ci.install_id, ci.user_id, ci.platform, ci.app_version, ci.key_id,
+                    ci.public_key_jwk, ci.algorithm, ci.status,
+                    ci.created_at, ci.last_seen_at, ci.revoked_at, ci.revoke_reason
+             FROM client_installations ci
+             WHERE ($1::TEXT IS NULL OR EXISTS (
+               SELECT 1 FROM client_installation_users ciu
+               WHERE ciu.install_id = ci.install_id AND ciu.user_id = $1
+             ))
+             ORDER BY ci.created_at DESC
+             LIMIT $2 OFFSET $3"#,
+            user_id,
+            limit,
+            offset
         )
-        .bind(user_id)
-        .bind(limit)
-        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)
@@ -358,14 +358,14 @@ impl ClientAccessStorage {
 
     /// 统计设备安装数量。
     pub async fn count_installations(&self, user_id: Option<&str>) -> Result<i64, sqlx::Error> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM client_installations ci \
-             WHERE ($1::TEXT IS NULL OR EXISTS ( \
-               SELECT 1 FROM client_installation_users ciu \
-               WHERE ciu.install_id = ci.install_id AND ciu.user_id = $1 \
-             ))",
+        let count: i64 = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) AS "count!" FROM client_installations ci
+             WHERE ($1::TEXT IS NULL OR EXISTS (
+               SELECT 1 FROM client_installation_users ciu
+               WHERE ciu.install_id = ci.install_id AND ciu.user_id = $1
+             ))"#,
+            user_id
         )
-        .bind(user_id)
         .fetch_one(&self.pool)
         .await?;
         Ok(count)
@@ -373,22 +373,23 @@ impl ClientAccessStorage {
 
     /// 统计处于 `active` 状态的设备安装数量（指标用）。
     pub async fn count_active_installations(&self) -> Result<i64, sqlx::Error> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM client_installations WHERE status = 'active'")
-            .fetch_one(&self.pool)
-            .await?;
+        let count: i64 =
+            sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM client_installations WHERE status = 'active'"#)
+                .fetch_one(&self.pool)
+                .await?;
         Ok(count)
     }
 
     /// 节流更新 `last_seen_at`：仅当距上次更新超过 `min_interval_secs` 秒时写入。
     pub async fn touch_last_seen(&self, install_id: &str, min_interval_secs: i64) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE client_installations \
-             SET last_seen_at = NOW() \
-             WHERE install_id = $1 \
-               AND (last_seen_at IS NULL OR last_seen_at < NOW() - ($2 * INTERVAL '1 second'))",
+        sqlx::query!(
+            r#"UPDATE client_installations
+             SET last_seen_at = NOW()
+             WHERE install_id = $1
+               AND (last_seen_at IS NULL OR last_seen_at < NOW() - ($2::BIGINT * INTERVAL '1 second'))"#,
+            install_id,
+            min_interval_secs
         )
-        .bind(install_id)
-        .bind(min_interval_secs)
         .execute(&self.pool)
         .await?;
         Ok(())
