@@ -30,8 +30,7 @@ const TOTP_STEP_SECONDS: u64 = 30;
 /// 校验管理员 MFA 码。
 ///
 /// 密钥来源优先级：`users.admin_totp_secret` → `security.admin_mfa_shared_secret`。
-/// 只有 per-user 路径做重放认领——共享密钥被多个管理员共用，按时间步认领会把
-/// "同一 30 秒窗口里的第二个管理员"误判成重放。
+/// 两条路径都按 `admin user_id + 时间步` 做一次性认领，共享密钥回退分支同样禁止重放。
 pub(super) async fn verify_totp_code(
     security: &SecurityConfig,
     provided_code: &str,

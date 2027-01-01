@@ -9,7 +9,9 @@ use axum::{
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use base64::Engine as _;
 use ed25519_dalek::Signer;
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Value};
+use sha1::Sha1;
 use synapse_web::federation::signing::canonical_federation_request_bytes;
 use tower::ServiceExt;
 
@@ -89,6 +91,19 @@ async fn register_user(app: &axum::Router, username: &str) -> (String, String) {
     let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
     (json["access_token"].as_str().unwrap().to_string(), json["user_id"].as_str().unwrap().to_string())
+}
+
+fn totp_code_now(secret: &[u8]) -> String {
+    let step = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs() / 30;
+    let mut mac = Hmac::<Sha1>::new_from_slice(secret).expect("hmac");
+    mac.update(&step.to_be_bytes());
+    let hash = mac.finalize().into_bytes();
+    let offset = (hash[19] & 0x0f) as usize;
+    let binary = ((u32::from(hash[offset]) & 0x7f) << 24)
+        | (u32::from(hash[offset + 1]) << 16)
+        | (u32::from(hash[offset + 2]) << 8)
+        | u32::from(hash[offset + 3]);
+    format!("{:06}", binary % 1_000_000)
 }
 
 async fn create_room_with_version(app: &axum::Router, token: &str, room_version: &str) -> String {
@@ -330,4 +345,189 @@ async fn space_reinvite_of_joined_member_is_rejected_without_removal() {
         .and_then(|rows| rows.iter().find(|row| row["user_id"] == member_id.as_str()))
         .and_then(|row| row["membership"].as_str());
     assert_eq!(joined, Some("join"), "existing member must remain joined; owner={owner_id}");
+}
+
+#[tokio::test]
+async fn thirdparty_invite_rejects_remote_invitee() {
+    let (app, _pool, _local_key_id, _local_signing_key, cache) = setup_federation_app().await;
+    let remote_key_id = "ed25519:evil";
+    let remote_key = ed25519_dalek::SigningKey::from_bytes(&[51u8; 32]);
+    register_remote_verify_key(&cache, "evil.example", remote_key_id, &remote_key).await;
+
+    let content = json!({
+        "room_id": "!room:localhost",
+        "sender": "@attacker:evil.example",
+        "invitee": "@target:evil.example"
+    });
+    let request = signed_fed_request_as(
+        "POST",
+        "/_matrix/federation/v1/thirdparty/invite",
+        "evil.example",
+        "localhost",
+        remote_key_id,
+        &remote_key,
+        Some(&content),
+    );
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "thirdparty/invite must only target a local user on the receiving server"
+    );
+}
+
+#[tokio::test]
+async fn thirdparty_invite_requires_sender_membership() {
+    let (app, _pool, local_key_id, local_signing_key, cache) = setup_federation_app().await;
+    register_remote_verify_key(&cache, "localhost", &local_key_id, &local_signing_key).await;
+    let (owner_token, _owner_id) = register_user(&app, "tp_owner").await;
+    let (_outsider_token, outsider_id) = register_user(&app, "tp_outsider").await;
+    let (_invitee_token, invitee_id) = register_user(&app, "tp_invitee").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+
+    let content = json!({
+        "room_id": room_id,
+        "sender": outsider_id,
+        "invitee": invitee_id
+    });
+    let request = signed_fed_request_as(
+        "POST",
+        "/_matrix/federation/v1/thirdparty/invite",
+        "localhost",
+        "localhost",
+        &local_key_id,
+        &local_signing_key,
+        Some(&content),
+    );
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "thirdparty/invite must reject a sender who is not joined to the room"
+    );
+}
+
+fn exchange_invite_event(room_id: &str, state_key: &str, token: &str) -> Value {
+    json!({
+        "origin": "evil.example",
+        "sender": "@attacker:evil.example",
+        "room_id": room_id,
+        "type": "m.room.member",
+        "state_key": state_key,
+        "content": {
+            "membership": "invite",
+            "third_party_invite": {
+                "signed": { "mxid": state_key, "token": token }
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn exchange_third_party_invite_rejects_foreign_state_key() {
+    let (app, _pool, _local_key_id, _local_signing_key, cache) = setup_federation_app().await;
+    let remote_key_id = "ed25519:evil";
+    let remote_key = ed25519_dalek::SigningKey::from_bytes(&[52u8; 32]);
+    register_remote_verify_key(&cache, "evil.example", remote_key_id, &remote_key).await;
+    let (owner_token, _) = register_user(&app, "exchange_owner").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+
+    let event = exchange_invite_event(&room_id, "@victim:localhost", "any-token");
+    let uri = format!("/_matrix/federation/v1/exchange_third_party_invite/{room_id}");
+    let request =
+        signed_fed_request_as("PUT", &uri, "evil.example", "localhost", remote_key_id, &remote_key, Some(&event));
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "exchange_third_party_invite must only mint invites for a user on the requesting origin"
+    );
+}
+
+#[tokio::test]
+async fn exchange_third_party_invite_requires_existing_invite_token() {
+    let (app, _pool, _local_key_id, _local_signing_key, cache) = setup_federation_app().await;
+    let remote_key_id = "ed25519:evil";
+    let remote_key = ed25519_dalek::SigningKey::from_bytes(&[53u8; 32]);
+    register_remote_verify_key(&cache, "evil.example", remote_key_id, &remote_key).await;
+    let (owner_token, _) = register_user(&app, "exchange_token_owner").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+
+    let event = exchange_invite_event(&room_id, "@user:evil.example", "missing-token");
+    let uri = format!("/_matrix/federation/v1/exchange_third_party_invite/{room_id}");
+    let request =
+        signed_fed_request_as("PUT", &uri, "evil.example", "localhost", remote_key_id, &remote_key, Some(&event));
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "exchange_third_party_invite must require the token to exist in m.room.third_party_invite state"
+    );
+}
+
+#[tokio::test]
+async fn admin_shared_totp_code_cannot_be_replayed() {
+    let (app, _state) = super::setup_fresh_test_app_with_raw_config(|config| {
+        config.security.admin_mfa_required = true;
+        config.security.admin_mfa_shared_secret = "JBSWY3DPEHPK3PXP".to_string();
+    })
+    .await;
+    let (admin_token, _) = super::get_admin_token(&app).await;
+    let code = totp_code_now(b"Hello!\xde\xad\xbe\xef");
+    let request = || {
+        Request::builder()
+            .method("GET")
+            .uri("/_synapse/admin/v1/registration_tokens")
+            .header("Authorization", format!("Bearer {admin_token}"))
+            .header("x-admin-mfa-code", &code)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first = ServiceExt::<Request<Body>>::oneshot(app.clone(), request()).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK, "first use of a valid shared-secret TOTP code must pass");
+    let second = ServiceExt::<Request<Body>>::oneshot(app, request()).await.unwrap();
+    assert_eq!(
+        second.status(),
+        StatusCode::FORBIDDEN,
+        "shared-secret fallback TOTP codes must be claimed once per admin and step"
+    );
+}
+
+#[tokio::test]
+async fn email_claim_with_wrong_client_secret_keeps_used_token_row() {
+    let pool = super::require_test_pool().await;
+    let service = synapse_services::email_verification_service::EmailVerificationService::new(Arc::new(
+        synapse_storage::email_verification::EmailVerificationStorage::new(&pool),
+    ));
+    let secret = "correct-secret";
+    let sid = service
+        .create_verification_token(
+            "victim@example.com",
+            "valid-token-value",
+            3600,
+            None,
+            Some(json!({ "client_secret": secret })),
+        )
+        .await
+        .expect("create token");
+    service.validate_and_consume_token(sid, "valid-token-value", secret, false).await.expect("validate token");
+    assert!(service.get_verification_token_by_id(sid).await.expect("read").is_some(), "used row must exist");
+
+    let error = service
+        .claim_used_token_with_secret(sid, "wrong-secret")
+        .await
+        .expect_err("wrong client_secret must be rejected");
+    assert_eq!(error.http_status(), StatusCode::BAD_REQUEST);
+    assert!(
+        service.get_verification_token_by_id(sid).await.expect("read").is_some(),
+        "a wrong client_secret must not physically delete the used token row"
+    );
+
+    let claimed = service
+        .claim_used_token_with_secret(sid, secret)
+        .await
+        .expect("claim with correct secret")
+        .expect("row returned");
+    assert_eq!(claimed.id, sid);
+    assert!(service.get_verification_token_by_id(sid).await.expect("read").is_none());
 }

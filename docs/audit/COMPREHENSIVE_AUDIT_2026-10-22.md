@@ -71,7 +71,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1783** / **578016** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1783** / **578215** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **425**（`.rs` **338**；unit **137** / integration **190** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **963** / **963** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **169 处 / 1429 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |

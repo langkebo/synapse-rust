@@ -121,6 +121,7 @@ serde_norway = { workspace = true }
 rand = { workspace = true }
 sha2 = { workspace = true, features = ["oid"] }
 hmac = { workspace = true }
+sha1 = { workspace = true }
 futures = { workspace = true }
 regex = { workspace = true }
 url = { workspace = true }
