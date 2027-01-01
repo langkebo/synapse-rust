@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import stat
 import sys
 from pathlib import Path
 
@@ -24,9 +23,13 @@ def check_file(entry: dict, base_dir: Path) -> int:
     if not path.is_file():
         fail(f"missing fixed secret file for id={secret_id}: {path}")
         return 1
-    mode = path.stat().st_mode
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        fail(f"permissions too open for id={secret_id} (require 0600/0400): {oct(mode & 0o777)}")
+    mode = path.stat().st_mode & 0o777
+    max_mode = int(str(entry.get("max_mode", "0600")), 8)
+    if mode & ~max_mode:
+        fail(
+            f"permissions too open for id={secret_id} "
+            f"(max {max_mode:04o}): {oct(mode)}"
+        )
         return 1
     try:
         text = path.read_text(encoding="utf-8")
@@ -98,6 +101,11 @@ def main() -> int:
     parser.add_argument("--secrets-dir", default=str(ROOT / "docker" / "deploy" / "secrets"))
     parser.add_argument("--data-dir", default=str(ROOT / "docker" / "deploy" / "synapse-data"))
     parser.add_argument("--coturn-conf", default="")
+    parser.add_argument("--ssl-dir", default=str(ROOT / "docker" / "deploy" / "ssl"))
+    parser.add_argument(
+        "--prometheus-auth-dir",
+        default=str(ROOT / "docker" / "deploy" / "prometheus" / "auth"),
+    )
     args = parser.parse_args()
 
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
@@ -108,11 +116,20 @@ def main() -> int:
 
     secrets_dir = Path(args.secrets_dir)
     data_dir = Path(args.data_dir)
+    ssl_dir = Path(args.ssl_dir)
+    prometheus_auth_dir = Path(args.prometheus_auth_dir)
     failures = 0
     checked = 0
     for entry in entries:
         scope = entry.get("scope", "runtime")
-        base_dir = data_dir if scope == "app_data" else secrets_dir
+        if scope == "app_data":
+            base_dir = data_dir
+        elif scope == "pki":
+            base_dir = ssl_dir
+        elif scope == "observability":
+            base_dir = prometheus_auth_dir
+        else:
+            base_dir = secrets_dir
         checked += 1
         failures += check_file(entry, base_dir)
 

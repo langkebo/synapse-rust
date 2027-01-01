@@ -1435,6 +1435,8 @@ verify_runtime_secret_files() {
     if [ -f "$verifier" ]; then
         local coturn_conf="${COTURN_DIR:-$PROJECT_ROOT/../coturn}/turnserver.conf"
         python3 "$verifier" --secrets-dir "$dir" --data-dir "$DEPLOY_ROOT/synapse-data" \
+            --ssl-dir "$DEPLOY_ROOT/ssl" \
+            --prometheus-auth-dir "$DEPLOY_ROOT/prometheus/auth" \
             --coturn-conf "$coturn_conf" || return 1
     fi
     return 0

@@ -194,3 +194,8 @@ target_arm64/
 # nginx Basic Auth 密码库：本地用 docker/deploy/nginx/generate_htpasswd.sh 生成，
 # 绝不入库（2026-09-30 曾误入库一条 bcrypt 哈希，见 docs/audit/DOCKER_REVIEW_2026-09-19.md P0-4）。
 docker/deploy/nginx/auth/.htpasswd
+
+# 本地固定密钥交付目录（前后端握手证书、运行时密钥、应用数据密钥等）。
+# 仅 README.md 入库作为保管说明，其余内容绝不提交；禁止 git add -f 绕过。
+local-secrets/*
+!local-secrets/README.md

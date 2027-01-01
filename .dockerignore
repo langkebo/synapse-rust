@@ -92,6 +92,7 @@ docker/deploy/secrets/
 docker/deploy/prometheus/auth/
 docker/deploy/nginx/
 docker/secrets/
+local-secrets/
 docker/deploy/test-results/
 docker/deploy/synapse-data/
 
