@@ -21,6 +21,7 @@ pub(super) async fn authorize_invite_v2(
     let room_is_hosted = ctx.room_service.messaging().get_room_create_event_id(room_id).await?.is_some();
     if room_is_hosted {
         super::check_server_acl(ctx, room_id, origin).await?;
+        ctx.space_service.authorize_space_room_invite(room_id, sender).await?;
         ctx.room_service
             .membership()
             .authorize_inbound_member_transition(room_id, sender, state_key, Membership::Invite)

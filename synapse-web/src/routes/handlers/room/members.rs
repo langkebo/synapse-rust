@@ -393,7 +393,7 @@ pub(crate) async fn invite_user(
     }
 
     ctx.room_auth.can_invite_user(&room_id, &auth_user.user_id).await?;
-
+    ctx.space_service.authorize_space_room_invite(&room_id, &auth_user.user_id).await?;
     ctx.room_service.membership().invite_user(&room_id, &auth_user.user_id, invitee, body.reason.as_deref()).await?;
 
     Ok(Json(json!({
@@ -437,6 +437,7 @@ async fn invite_by_3pid(
     }
 
     ctx.room_auth.can_invite_user(room_id, inviter).await?;
+    ctx.space_service.authorize_space_room_invite(room_id, inviter).await?;
 
     let invitee = match ctx.identity_service.lookup_3pid(medium, address).await? {
         Some(user_id) => user_id,

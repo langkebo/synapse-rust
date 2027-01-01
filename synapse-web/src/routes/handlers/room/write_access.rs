@@ -65,6 +65,9 @@ pub(crate) async fn ensure_room_state_write_access(
         let target = state_key
             .ok_or_else(|| ApiError::bad_request("m.room.member requires an explicit state_key".to_string()))?;
         ctx.room_auth.verify_membership_state_write(room_id, &auth_user.user_id, target, content).await?;
+        if content.get("membership").and_then(|v| v.as_str()) == Some("invite") {
+            ctx.space_service.authorize_space_room_invite(room_id, &auth_user.user_id).await?;
+        }
     }
 
     // A power-levels event must also satisfy the power-levels *change* rules

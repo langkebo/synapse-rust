@@ -950,3 +950,91 @@ async fn test_space_shared_write_routes_reject_joined_non_creator() {
     let owner_update_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), owner_update_request).await.unwrap();
     assert_eq!(owner_update_response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn test_space_room_standard_invite_paths_enforce_creator_only() {
+    let app = super::setup_fresh_test_app().await;
+
+    let owner_token = register_user(&app, "space_std_invite_owner").await;
+    let member_token = register_user(&app, "space_std_invite_member").await;
+    let target_token = register_user(&app, "space_std_invite_target").await;
+    let target_user_id = get_user_id(&app, &target_token).await;
+    let room_id = create_public_room(&app, &owner_token, "Standard Invite Space").await;
+
+    let space = create_space(
+        &app,
+        &owner_token,
+        &room_id,
+        json!({
+            "room_id": room_id,
+            "name": "Standard Invite Space",
+            "join_rule": "public",
+            "visibility": "public",
+            "is_public": true
+        }),
+    )
+    .await;
+    let space_id = space["space_id"].as_str().unwrap().to_string();
+
+    let join_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/vendor/v1/spaces/{}/join", space_id))
+        .header("Authorization", format!("Bearer {}", member_token))
+        .body(Body::empty())
+        .unwrap();
+    let join_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), join_request).await.unwrap();
+    assert_eq!(join_response.status(), StatusCode::OK);
+
+    let member_invite_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/client/v3/rooms/{}/invite", room_id))
+        .header("Authorization", format!("Bearer {}", member_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "user_id": target_user_id }).to_string()))
+        .unwrap();
+    let member_invite_response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), member_invite_request).await.unwrap();
+    assert_eq!(
+        member_invite_response.status(),
+        StatusCode::FORBIDDEN,
+        "joined space member must not invite through the standard room invite endpoint"
+    );
+
+    let member_state_invite_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{}/state/m.room.member/{}", room_id, target_user_id))
+        .header("Authorization", format!("Bearer {}", member_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "membership": "invite" }).to_string()))
+        .unwrap();
+    let member_state_invite_response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), member_state_invite_request).await.unwrap();
+    assert_eq!(
+        member_state_invite_response.status(),
+        StatusCode::FORBIDDEN,
+        "joined space member must not invite through m.room.member state writes"
+    );
+
+    let state_lookup = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/client/v3/rooms/{}/state/m.room.member/{}", room_id, target_user_id))
+        .header("Authorization", format!("Bearer {}", owner_token))
+        .body(Body::empty())
+        .unwrap();
+    let state_lookup_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), state_lookup).await.unwrap();
+    assert_eq!(
+        state_lookup_response.status(),
+        StatusCode::NOT_FOUND,
+        "rejected space invites must not persist an m.room.member invite event"
+    );
+
+    let owner_invite_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/client/v3/rooms/{}/invite", room_id))
+        .header("Authorization", format!("Bearer {}", owner_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "user_id": target_user_id }).to_string()))
+        .unwrap();
+    let owner_invite_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), owner_invite_request).await.unwrap();
+    assert_eq!(owner_invite_response.status(), StatusCode::OK);
+}
