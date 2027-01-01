@@ -119,7 +119,9 @@ def register_admin():
                     os.close(fd)
                 print(f"   Token 已安全写入 {token_file} (0600, 独占创建)")
             else:
-                print("   Token 未写入任何文件；如需保存，请设置 ADMIN_TOKEN_FILE 指向新文件路径")
+                print(
+                    "   Token 未写入任何文件；如需保存，请设置 ADMIN_TOKEN_FILE 指向新文件路径"
+                )
 
             return result
 

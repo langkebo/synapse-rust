@@ -158,7 +158,9 @@ def main() -> int:
     for entry in entries:
         if entry.get("id") == "turn_shared_secret":
             if not args.coturn_conf:
-                fail("turn_shared_secret is in the manifest but --coturn-conf was not provided")
+                fail(
+                    "turn_shared_secret is in the manifest but --coturn-conf was not provided"
+                )
                 return 1
             failures += check_turn_consistency(
                 secrets_dir / entry["file"], Path(args.coturn_conf)

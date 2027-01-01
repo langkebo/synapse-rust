@@ -280,7 +280,11 @@ _RULES: list[tuple[str, set[str], set[str]]] = [
     ("/search_rooms", {"POST"}, _BASE_AUTH),
     ("/user_directory", {"POST"}, _BASE_AUTH | {"M_LIMIT_EXCEEDED"}),
     # ---- 账号数据 (写入校验 event_type/路径/大小上限) ----
-    ("/account_data", {"POST", "PUT", "DELETE"}, _BASE_AUTH | {"M_INVALID_PARAM", "M_TOO_LARGE"}),
+    (
+        "/account_data",
+        {"POST", "PUT", "DELETE"},
+        _BASE_AUTH | {"M_INVALID_PARAM", "M_TOO_LARGE"},
+    ),
     # ---- 密钥管理 / E2EE ----
     ("/keys/claim", {"POST"}, _BASE_AUTH | {"M_INVALID_DEVICE"}),
     ("/keys/upload", {"POST"}, _BASE_AUTH),
