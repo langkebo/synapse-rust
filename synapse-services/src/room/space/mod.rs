@@ -499,6 +499,11 @@ impl SpaceService {
     }
 
     /// See [`ensure_space_creator_access`].
+    /// 空间邀请的前置授权：只允许空间创建者邀请成员。
+    pub async fn authorize_space_invite(&self, space_id: &str, user_id: &str) -> Result<(), ApiError> {
+        self.ensure_space_creator_access(space_id, user_id).await.map(|_| ())
+    }
+
     pub(crate) async fn ensure_space_creator_access(&self, space_id: &str, user_id: &str) -> Result<Space, ApiError> {
         let space = self
             .space_storage

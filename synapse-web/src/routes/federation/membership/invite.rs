@@ -17,87 +17,8 @@ use super::{
 use crate::routes::extractors::RoomId;
 use crate::routes::MatrixJson;
 
-/// See [`thirdparty_invite`].
-pub(crate) async fn thirdparty_invite(
-    State(ctx): State<FederationContext>,
-    Extension(auth): Extension<FederationRequestAuth>,
-    MatrixJson(body): MatrixJson<Value>,
-) -> Result<Json<Value>, ApiError> {
-    let room_id = body
-        .get("room_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ApiError::bad_request("room_id required".to_string()))?;
-    if !synapse_common::room_id::is_well_formed_room_id(room_id) {
-        return Err(ApiError::bad_request("Invalid room_id format".to_string()));
-    }
-
-    let invitee = body
-        .get("invitee")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ApiError::bad_request("invitee required".to_string()))?;
-    let sender = body
-        .get("sender")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ApiError::bad_request("sender required".to_string()))?;
-    super::validate_federation_user_origin(&auth.origin, sender)?;
-    // OPT-017: Check room access BEFORE room version to prevent existence leaking.
-    super::validate_federation_origin_can_observe_room(&ctx, room_id, &auth.origin).await?;
-    let _room_version = federatable_room_version(&ctx, room_id).await?;
-
-    // Same gate as the client invite path: a remote inviter must not be able
-    // to place an invite that the room's lists or the invitee's own account
-    // policy would have refused locally.
-    ctx.room_service.membership().authorize_invite_policy(room_id, sender, invitee).await?;
-
-    // A placeholder for the third-party token below only: the write entry below
-    // replaces it with the final ID (reference hash for v3+), which is the value
-    // consumed further down. `generate_event_id` already carries its own `$`.
-    let event_id = synapse_common::crypto::generate_event_id(&ctx.server_name);
-
-    let content = json!({
-        "membership": "invite",
-        "third_party_invite": {
-            "signed": {
-                "mxid": invitee,
-                "token": format!("third_party_token_{}", event_id)
-            }
-        }
-    });
-    let params = synapse_services::event::CreateEventParams {
-        event_id: event_id.clone(),
-        room_id: room_id.to_string(),
-        user_id: sender.to_string(),
-        event_type: "m.room.member".to_string(),
-        content: content.clone(),
-        state_key: Some(invitee.to_string()),
-        origin_server_ts: current_timestamp_millis(),
-        redacts: None,
-    };
-
-    let stored = ctx
-        .room_service
-        .messaging()
-        .create_event(params, None)
-        .await
-        .map_err(|e| ApiError::internal_with_cause("Failed to create invite event", e))?;
-
-    // The write entry point owns event identity (§4.1): consume the ID it
-    // returns rather than the locally generated placeholder, otherwise the row
-    // lookup below finds nothing and the invite stays unsigned.
-    let event_id = stored.event_id;
-
-    // F-03: sign the PDU the persisted row projects to, so other origins can
-    // verify the invite. The helper reads the row back itself — a
-    // hand-assembled partial dict would hash bytes no peer can reproduce.
-    re_sign_pdu_locally(&ctx, &event_id).await;
-    dispatch_federation_member_event_to_appservice(&ctx, &event_id, room_id, sender, &content, Some(invitee)).await;
-
-    Ok(Json(json!({
-        "event_id": event_id,
-        "room_id": room_id,
-        "state": "invited"
-    })))
-}
+mod thirdparty;
+pub(crate) use thirdparty::thirdparty_invite;
 
 /// See [`invite_v2`].
 pub(crate) async fn invite_v2(
@@ -125,6 +46,7 @@ pub(crate) async fn invite_v2(
         super::validate_federation_origin(&auth.origin, Some(origin))?;
     }
     let (sender, state_key) = validate_federation_invite_event(&auth.origin, &room_id, event)?;
+    super::invite_policy::ensure_local_invite_target(state_key, &ctx.server_name)?;
 
     // H-2 / MSC4311: the *stripped-state payload* shape is what this MSC changes
     // (sender side must send full PDUs; strict receiver-side validation is
@@ -164,8 +86,19 @@ pub(crate) async fn invite_v2(
 
     let content = event.get("content").cloned().unwrap_or(json!({}));
 
-    // Same gate as the client invite path — see `thirdparty_invite`.
-    ctx.room_service.membership().authorize_invite_policy(&room_id, sender, state_key).await?;
+    // Whether we already hold this room's `m.room.create`. If we do, the invite
+    // belongs to a room we host; if we do not, this request is how we first
+    // learn the room exists.
+    let room_is_hosted = super::invite_policy::authorize_invite_v2(
+        &ctx,
+        &room_id,
+        &auth.origin,
+        sender,
+        state_key,
+        &room_version,
+        event,
+    )
+    .await?;
 
     let content_for_as = content.clone();
 
@@ -192,13 +125,6 @@ pub(crate) async fn invite_v2(
         .membership()
         .ensure_room_record_for_remote_invite(&room_id, &room_version, sender, &invite_join_rule)
         .await?;
-
-    // Whether we already hold this room's `m.room.create`. If we do, the invite
-    // belongs to a room we host; if we do not, this request is how we first
-    // learn the room exists, so every `prev_events` entry is a parent we have
-    // never seen and the event is stored as an outlier (graph columns kept
-    // verbatim, no parent rows required).
-    let room_is_hosted = ctx.room_service.messaging().get_room_create_event_id(&room_id).await?.is_some();
 
     let params = synapse_services::event::CreateEventParams {
         event_id: persisted_event_id.clone(),
@@ -444,7 +370,8 @@ pub(crate) async fn invite(
     if let Some(origin) = body.get("origin").and_then(|v| v.as_str()) {
         super::validate_federation_origin(&auth.origin, Some(origin))?;
     }
-    validate_federation_invite_event(&auth.origin, &room_id, &body)?;
+    let (_sender, state_key) = validate_federation_invite_event(&auth.origin, &room_id, &body)?;
+    super::invite_policy::ensure_local_invite_target(state_key, &ctx.server_name)?;
     // OPT-017: Check room access BEFORE room version to prevent existence leaking.
     super::validate_federation_origin_can_observe_room(&ctx, &room_id, &auth.origin).await?;
     let _room_version = federatable_room_version(&ctx, &room_id).await?;

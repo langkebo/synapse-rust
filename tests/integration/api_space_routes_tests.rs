@@ -921,6 +921,20 @@ async fn test_space_shared_write_routes_reject_joined_non_creator() {
     let invite_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), invite_request).await.unwrap();
     assert_eq!(invite_response.status(), StatusCode::FORBIDDEN);
 
+    // 空间权限校验必须在写入任何 Matrix invite 之前完成：403 后不能残留成员状态事件。
+    let state_request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/client/v3/rooms/{space_id}/state/m.room.member/{target_user_id}"))
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let state_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), state_request).await.unwrap();
+    assert_eq!(
+        state_response.status(),
+        StatusCode::NOT_FOUND,
+        "rejected space invite must not persist an m.room.member invite event"
+    );
+
     let owner_update_request = Request::builder()
         .method("PUT")
         .uri(format!("/_matrix/vendor/v1/spaces/{}", space_id))

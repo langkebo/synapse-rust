@@ -2,7 +2,68 @@
 
 use super::*;
 
+/// 允许的缩略图尺寸桶：请求值向上归一到固定档位，限制单图可生成的变体数量。
+const THUMBNAIL_SIZE_BUCKETS: [u32; 13] = [32, 64, 96, 128, 192, 256, 320, 480, 640, 800, 1024, 1280, 2048];
+const MAX_THUMBNAIL_VARIANTS_PER_MEDIA: usize = 64;
+const MAX_TOTAL_THUMBNAIL_FILES: usize = 100_000;
+const MAX_TOTAL_THUMBNAIL_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const MAX_ANIMATED_FRAMES: usize = 256;
+const MAX_ANIMATED_TOTAL_PIXELS: u64 = 64_000_000;
+
 impl MediaService {
+    /// 把请求尺寸向上归一到固定档位；超过上限的请求落在最大档位。
+    pub(super) fn normalize_thumbnail_dimension(requested: u32) -> u32 {
+        let clamped = requested.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        THUMBNAIL_SIZE_BUCKETS.iter().copied().find(|bucket| *bucket >= clamped).unwrap_or(MAX_THUMB_OUTPUT_DIMENSION)
+    }
+
+    /// 生成新变体前检查单媒体与全局缩略图数量/容量配额。
+    async fn ensure_thumbnail_quota(&self, media_id: &str) -> Result<(), ApiError> {
+        let path = self.thumbnail_path.clone();
+        let media_id = media_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut media_variants = 0usize;
+            let mut total_files = 0usize;
+            let mut total_bytes = 0u64;
+            let entries = match std::fs::read_dir(&path) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(());
+                }
+                Err(error) => {
+                    return Err(ApiError::internal_with_cause(
+                        "Failed to read thumbnail directory while checking quota",
+                        error,
+                    ));
+                }
+            };
+            for entry in entries.flatten() {
+                total_files += 1;
+                let meta = match entry.metadata() {
+                    Ok(meta) => meta,
+                    Err(error) => {
+                        ::tracing::warn!(%error, path = %entry.path().display(), "Failed to stat thumbnail file");
+                        continue;
+                    }
+                };
+                total_bytes = total_bytes.saturating_add(meta.len());
+                let name = entry.file_name().to_string_lossy().to_string();
+                if thumbnail_file_matches_id(&name, &media_id) {
+                    media_variants += 1;
+                }
+            }
+            if media_variants >= MAX_THUMBNAIL_VARIANTS_PER_MEDIA {
+                return Err(ApiError::bad_request("Thumbnail variant quota exceeded for this media".to_string()));
+            }
+            if total_files >= MAX_TOTAL_THUMBNAIL_FILES || total_bytes >= MAX_TOTAL_THUMBNAIL_BYTES {
+                return Err(ApiError::bad_request("Thumbnail storage quota exceeded".to_string()));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Thumbnail quota check task panicked", e))?
+    }
+
     /// See [`get_thumbnail`].
     pub async fn get_thumbnail(
         &self,
@@ -15,11 +76,11 @@ impl MediaService {
     ) -> Result<Vec<u8>, ApiError> {
         Self::validate_media_id(media_id)?;
         let thumbnail_method = ThumbnailMethod::from_str(method).map_err(ApiError::bad_request)?;
-        // M-3: 先收敛尺寸再拼缓存键。生成阶段本来就会 clamp，但文件名曾用未收敛的
+        // M-3: 先归一尺寸再拼缓存键。生成阶段本来就会 clamp，但文件名曾用未收敛的
         // 原始请求值 ⇒ 每个不同的超大 width/height 都会留下一个独立文件（磁盘耗尽）。
-        // 下界 1 防止 `width=0` 产生退化尺寸的文件名与解码路径。
-        let width = width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
-        let height = height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        // 现已归一到固定档位，阻止任意宽高组合生成海量缓存变体。
+        let width = Self::normalize_thumbnail_dimension(width);
+        let height = Self::normalize_thumbnail_dimension(height);
         // Cache key includes animated flag to distinguish animated vs static thumbnails
         // Animated thumbnails use .webp extension, static use .jpg
         let method_key = thumbnail_method.as_str();
@@ -39,6 +100,8 @@ impl MediaService {
             );
             return Ok(content);
         }
+
+        self.ensure_thumbnail_quota(media_id).await?;
 
         let original_content = self.download_media(server_name, media_id).await?;
 
@@ -265,143 +328,150 @@ impl MediaService {
         false
     }
 
-    /// Phase 2: Generate animated WebP thumbnail from all frames
-    /// Decodes all frames, processes each frame (resize/crop), and encodes as animated WebP
-    fn generate_animated_thumbnail(
-        image_data: &[u8],
+    /// Phase 2: Generate animated WebP thumbnail by streaming frames.
+    ///
+    /// Frames are consumed one at a time (never collected into a `Vec<Frame>`),
+    /// bounded by frame count and a cumulative decoded-pixel budget.
+    fn encode_animated_frames<I>(
+        frames: I,
         target_width: u32,
         target_height: u32,
         method: ThumbnailMethod,
-    ) -> Result<Vec<u8>, ApiError> {
+    ) -> Result<Vec<u8>, ApiError>
+    where
+        I: Iterator<Item = image::ImageResult<image::Frame>>,
+    {
         use webp_animation::Encoder;
 
-        // Review #1: Decompression bomb protection
-        const MAX_IMAGE_DIMENSION: u32 = 8192;
-
-        // MEDIA-01: 与静态路径共用同一输出尺寸上限。
-        let target_width = target_width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
-        let target_height = target_height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
-
-        // Decode all frames from source (GIF or WebP)
-        let frames = Self::decode_all_frames(image_data, MAX_IMAGE_DIMENSION)?;
-
-        if frames.is_empty() {
-            return Err(ApiError::internal("No frames decoded from animated image"));
-        }
-
-        // Extract delays from original frames before consuming them
-        let delays_ms: Vec<i32> = frames
-            .iter()
-            .map(|frame| {
-                let delay = frame.delay();
-                let (num, denom) = delay.numer_denom_ms();
-                if denom == 0 {
-                    100 // Default 100ms if delay is invalid
-                } else {
-                    ((num as u64 * 1000) / (denom as u64)).clamp(10, 5000) as i32
-                }
-            })
-            .collect();
-
-        // Determine output dimensions from the first frame (after transformation)
-        let first_frame = &frames[0];
-        let first_img = DynamicImage::ImageRgba8(first_frame.buffer().clone());
-        let first_transformed = Self::process_thumbnail_image(first_img, target_width, target_height, method);
-        let (out_w, out_h) = (first_transformed.width(), first_transformed.height());
-
-        // Initialize WebP animation encoder
-        let mut encoder = Encoder::new((out_w, out_h))
-            .map_err(|e| ApiError::internal_with_cause("Failed to initialize WebP animation encoder", e))?;
-
-        // Process each frame: resize/crop and add to encoder with cumulative timestamps
+        let mut encoder: Option<Encoder> = None;
+        let mut out_w = 0u32;
+        let mut out_h = 0u32;
+        let mut frame_count = 0usize;
+        let mut total_pixels = 0u64;
         let mut current_timestamp: i32 = 0;
-        for (idx, frame) in frames.iter().enumerate() {
-            let img = DynamicImage::ImageRgba8(frame.buffer().clone());
+
+        for frame_result in frames {
+            let frame =
+                frame_result.map_err(|e| ApiError::internal_with_cause("Failed to decode animated frame", e))?;
+            frame_count += 1;
+            if frame_count > MAX_ANIMATED_FRAMES {
+                return Err(ApiError::bad_request(format!(
+                    "Animated image exceeds the {MAX_ANIMATED_FRAMES}-frame limit"
+                )));
+            }
+            let (frame_w, frame_h) = (frame.buffer().width(), frame.buffer().height());
+            total_pixels = total_pixels.saturating_add(u64::from(frame_w) * u64::from(frame_h));
+            if total_pixels > MAX_ANIMATED_TOTAL_PIXELS {
+                return Err(ApiError::bad_request(format!(
+                    "Animated image exceeds the {MAX_ANIMATED_TOTAL_PIXELS}-pixel cumulative limit"
+                )));
+            }
+
+            let delay = frame.delay();
+            let (num, denom) = delay.numer_denom_ms();
+            let duration_ms = if denom == 0 {
+                100
+            } else {
+                ((u128::from(num) * 1000 / u128::from(denom)) as u64).clamp(10, 5000) as i32
+            };
+
+            let img = DynamicImage::ImageRgba8(frame.into_buffer());
             let transformed = Self::process_thumbnail_image(img, target_width, target_height, method);
 
-            // Ensure consistent dimensions (crop if slightly different)
+            if encoder.is_none() {
+                out_w = transformed.width();
+                out_h = transformed.height();
+                encoder =
+                    Some(Encoder::new((out_w, out_h)).map_err(|e| {
+                        ApiError::internal_with_cause("Failed to initialize WebP animation encoder", e)
+                    })?);
+            }
             let final_img = if transformed.width() != out_w || transformed.height() != out_h {
                 transformed.resize_exact(out_w, out_h, image::imageops::FilterType::Lanczos3)
             } else {
                 transformed
             };
-
             let rgba_data = final_img
                 .as_rgba8()
                 .ok_or_else(|| ApiError::internal("Failed to convert frame to RGBA8 for WebP encoding"))?;
-            let rgba_bytes = rgba_data.as_raw().to_vec();
-
-            let duration_ms = delays_ms.get(idx).copied().unwrap_or(100);
-            current_timestamp += duration_ms;
-
-            encoder
-                .add_frame(&rgba_bytes, current_timestamp)
-                .map_err(|e| ApiError::internal_with_cause("Failed to add frame to WebP encoder", e))?;
-
-            ::tracing::debug!(
-                "Added frame {}/{} with timestamp {}ms to animated WebP encoder",
-                idx + 1,
-                frames.len(),
-                current_timestamp
-            );
+            current_timestamp = current_timestamp.saturating_add(duration_ms);
+            if let Some(encoder) = encoder.as_mut() {
+                encoder
+                    .add_frame(rgba_data.as_raw().as_slice(), current_timestamp)
+                    .map_err(|e| ApiError::internal_with_cause("Failed to add frame to WebP encoder", e))?;
+            }
         }
 
-        // Finalize and get WebP data
-        let final_timestamp = current_timestamp + 100; // Ensure last frame is displayed
+        let Some(encoder) = encoder else {
+            return Err(ApiError::bad_request("No frames decoded from animated image".to_string()));
+        };
+        let final_timestamp = current_timestamp + 100;
         let webp_data = encoder
             .finalize(final_timestamp)
             .map_err(|e| ApiError::internal_with_cause("Failed to finalize animated WebP encoding", e))?;
 
         ::tracing::info!(
             "Successfully generated animated WebP thumbnail with {} frames, {} bytes output",
-            frames.len(),
+            frame_count,
             webp_data.len()
         );
 
         Ok(webp_data.to_vec())
     }
 
-    /// Helper function to decode all frames from animated image (GIF or WebP)
-    fn decode_all_frames(image_data: &[u8], max_dimension: u32) -> Result<Vec<image::Frame>, ApiError> {
+    /// Phase 2 entry: dispatch animated GIF/WebP decoder and stream its frames.
+    fn generate_animated_thumbnail(
+        image_data: &[u8],
+        target_width: u32,
+        target_height: u32,
+        method: ThumbnailMethod,
+    ) -> Result<Vec<u8>, ApiError> {
         use image::{AnimationDecoder, ImageDecoder, ImageReader};
         use std::io::Cursor;
 
-        let limits = Self::image_decode_limits(max_dimension);
+        const MAX_ANIMATED_SOURCE_DIMENSION: u32 = 8192;
+        let target_width = target_width.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
+        let target_height = target_height.clamp(1, MAX_THUMB_OUTPUT_DIMENSION);
 
-        // Try GIF first
+        let gif_limits = Self::image_decode_limits(MAX_ANIMATED_SOURCE_DIMENSION);
         if let Ok(mut gif_decoder) = image::codecs::gif::GifDecoder::new(Cursor::new(image_data)) {
             gif_decoder
-                .set_limits(limits)
+                .set_limits(gif_limits)
                 .map_err(|e| ApiError::bad_request(format!("Invalid animated image data: {e}")))?;
-            let frames: Vec<image::Frame> = gif_decoder
-                .into_frames()
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| ApiError::internal_with_cause("Failed to decode GIF frames", e))?;
-            return Ok(frames);
+            let (width, height) = gif_decoder.dimensions();
+            Self::check_total_pixels(width, height)?;
+            return Self::encode_animated_frames(gif_decoder.into_frames(), target_width, target_height, method);
         }
 
-        // Try WebP
+        let webp_limits = Self::image_decode_limits(MAX_ANIMATED_SOURCE_DIMENSION);
         if let Ok(mut webp_decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(image_data)) {
             webp_decoder
-                .set_limits(limits)
+                .set_limits(webp_limits)
                 .map_err(|e| ApiError::bad_request(format!("Invalid animated image data: {e}")))?;
-            let frames: Vec<image::Frame> = webp_decoder
-                .into_frames()
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| ApiError::internal_with_cause("Failed to decode WebP frames", e))?;
-            return Ok(frames);
+            let (width, height) = webp_decoder.dimensions();
+            Self::check_total_pixels(width, height)?;
+            return Self::encode_animated_frames(webp_decoder.into_frames(), target_width, target_height, method);
         }
 
         // Fallback: treat as single-frame static image
         let mut reader = ImageReader::new(Cursor::new(image_data))
             .with_guessed_format()
             .map_err(|e| ApiError::bad_request(format!("Unsupported image format: {e}")))?;
-        reader.limits(Self::image_decode_limits(max_dimension));
-
+        reader.limits(Self::image_decode_limits(MAX_ANIMATED_SOURCE_DIMENSION));
+        let (width, height) =
+            reader.into_dimensions().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
+        Self::check_total_pixels(width, height)?;
+        let mut reader = ImageReader::new(Cursor::new(image_data))
+            .with_guessed_format()
+            .map_err(|e| ApiError::bad_request(format!("Unsupported image format: {e}")))?;
+        reader.limits(Self::image_decode_limits(MAX_ANIMATED_SOURCE_DIMENSION));
         let img = reader.decode().map_err(|e| ApiError::bad_request(format!("Invalid image data: {e}")))?;
-
-        // Single frame (non-animated)
-        Ok(vec![image::Frame::new(img.into_rgba8())])
+        Self::encode_animated_frames(
+            std::iter::once(Ok::<_, image::ImageError>(image::Frame::new(img.into_rgba8()))),
+            target_width,
+            target_height,
+            method,
+        )
     }
 
     /// Helper function to process a DynamicImage into a thumbnail
@@ -482,5 +552,38 @@ impl MediaService {
         }
 
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumbnail_dimensions_normalize_to_buckets() {
+        assert_eq!(MediaService::normalize_thumbnail_dimension(1), 32);
+        assert_eq!(MediaService::normalize_thumbnail_dimension(33), 64);
+        assert_eq!(MediaService::normalize_thumbnail_dimension(96), 96);
+        assert_eq!(MediaService::normalize_thumbnail_dimension(100), 128);
+        assert_eq!(MediaService::normalize_thumbnail_dimension(100_000), MAX_THUMB_OUTPUT_DIMENSION);
+    }
+
+    #[test]
+    fn animated_thumbnail_rejects_excessive_frame_count() {
+        let frames = (0..=MAX_ANIMATED_FRAMES)
+            .map(|_| Ok(image::Frame::new(image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])))));
+        let error = MediaService::encode_animated_frames(frames, 32, 32, ThumbnailMethod::Scale)
+            .expect_err("frame count above MAX_ANIMATED_FRAMES must be rejected");
+        assert!(error.message.contains("frame"), "unexpected error: {error:?}");
+    }
+
+    #[test]
+    fn animated_thumbnail_rejects_cumulative_pixel_budget() {
+        // 1024x1024 * 64 帧 = 64Mi pixels；第 65 帧超预算。
+        let frames = (0..65)
+            .map(|_| Ok(image::Frame::new(image::RgbaImage::from_pixel(1024, 1024, image::Rgba([0, 0, 0, 255])))));
+        let error = MediaService::encode_animated_frames(frames, 32, 32, ThumbnailMethod::Scale)
+            .expect_err("cumulative pixel budget must be enforced");
+        assert!(error.message.contains("pixel"), "unexpected error: {error:?}");
     }
 }

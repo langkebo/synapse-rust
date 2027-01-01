@@ -355,19 +355,38 @@ pub(crate) async fn login(
     )))
 }
 
+/// QR 登录令牌请求体：只接受可选的 UIA `auth` 字段，避免裸 `Value` 请求体。
+#[derive(serde::Deserialize)]
+pub(crate) struct QrLoginTokenBody {
+    #[serde(default)]
+    auth: Option<Value>,
+}
+
 /// Generate a short-lived login token for QR sign-in.
 /// POST /_matrix/client/v1/login/qr_token
-/// Requires authentication (the existing device must be logged in).
+/// Requires authentication (the existing device must be logged in) plus UIA:
+/// the token grants a new client full access, so a stolen access token alone
+/// must not be able to mint one.
 pub(crate) async fn generate_qr_login_token(
     State(ctx): State<AuthContext>,
     auth_user: AuthenticatedUser,
-) -> Result<Json<Value>, ApiError> {
+    MatrixJson(body): MatrixJson<QrLoginTokenBody>,
+) -> Result<Response, ApiError> {
+    if let Err(uia_response) = ctx
+        .account_identity_service
+        .require_login_token_uia(&ctx.uia_service, body.auth.as_ref(), &auth_user.user_id, &ctx.credential_auth)
+        .await
+    {
+        return Ok((StatusCode::UNAUTHORIZED, Json(uia_response)).into_response());
+    }
+
     let token = ctx.login_token_service.generate(&auth_user.user_id, auth_user.device_id.as_deref()).await?;
 
     Ok(Json(json!({
         "login_token": token,
         "expires_in_ms": ctx.login_token_service.ttl_ms()
-    })))
+    }))
+    .into_response())
 }
 
 /// Generate a login token for the `m.login.token` flow (MSC3882).

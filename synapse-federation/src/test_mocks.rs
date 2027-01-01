@@ -47,6 +47,8 @@ pub struct MockFederationClient {
     send_leave_responses: Arc<RwLock<HashMap<String, SendLeaveResponse>>>,
     invite_responses: Arc<RwLock<HashMap<String, InviteResponse>>>,
     backfill_responses: Arc<RwLock<HashMap<String, BackfillResponse>>>,
+    /// Pre-seeded `/get_missing_events` responses keyed by room_id.
+    missing_events_responses: Arc<RwLock<HashMap<String, serde_json::Value>>>,
     /// MSC3720: pre-seeded account-status responses keyed by destination.
     account_status_responses: Arc<RwLock<HashMap<String, serde_json::Value>>>,
     /// MSC3720: recorded `(destination, user_ids)` lookups.
@@ -70,6 +72,7 @@ impl MockFederationClient {
             send_leave_responses: Arc::new(RwLock::new(HashMap::new())),
             invite_responses: Arc::new(RwLock::new(HashMap::new())),
             backfill_responses: Arc::new(RwLock::new(HashMap::new())),
+            missing_events_responses: Arc::new(RwLock::new(HashMap::new())),
             account_status_responses: Arc::new(RwLock::new(HashMap::new())),
             account_status_calls: Arc::new(RwLock::new(Vec::new())),
             send_join_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -95,10 +98,12 @@ impl MockFederationClient {
         self.send_join_responses.write().await.insert(room_id.into(), response);
     }
 
+    /// Pre-seed the `/get_missing_events` response returned for `room_id`.
+    pub async fn seed_missing_events(&self, room_id: impl Into<String>, response: serde_json::Value) {
+        self.missing_events_responses.write().await.insert(room_id.into(), response);
+    }
+
     /// MSC3720: seed the account-status response for `destination`.
-    ///
-    /// A destination without a seeded response fails the lookup, which is how
-    /// tests exercise the "federation unreachable" path.
     pub async fn seed_account_status(&self, destination: impl Into<String>, response: serde_json::Value) {
         self.account_status_responses.write().await.insert(destination.into(), response);
     }
@@ -108,8 +113,7 @@ impl MockFederationClient {
         self.account_status_calls.read().await.clone()
     }
 
-    /// Record an outbound PDU/EDU transaction (call from production code path
-    /// under test, or directly from test setup to assert outbound behaviour).
+    /// Record an outbound PDU/EDU transaction.
     pub async fn record_transaction(&self, transaction: FederationTransaction) {
         self.sent_transactions.write().await.push(transaction);
     }
@@ -120,28 +124,17 @@ impl MockFederationClient {
     }
 
     /// 让后续 `send_transaction` 一律返回错误。
-    ///
-    /// 用于覆盖**发送失败后落库重试**的路径（`event_broadcaster::send_batch` 的失败分支）——
-    /// 那条路径此前没有任何真实覆盖（该文件也没有 in-file DB 测试）。
     pub fn fail_send_transactions(&self, fail: bool) {
         self.fail_send_transaction.store(fail, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// How many times `send_join` has been called.
-    ///
-    /// Used to prove that a rejected `make_join` template aborts the flow
-    /// **before** anything is signed or submitted.
     pub fn send_join_call_count(&self) -> usize {
         self.send_join_calls.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
-// ============================================================================
-// FederationClientApi impl
-// ============================================================================
-
 #[async_trait::async_trait]
-/// Implementation of [`crate`] methods.
 impl crate::client_api::FederationClientApi for MockFederationClient {
     fn server_name(&self) -> &str {
         &self.server_name
@@ -293,13 +286,18 @@ impl crate::client_api::FederationClientApi for MockFederationClient {
     async fn get_missing_events(
         &self,
         _destination: &str,
-        _room_id: &str,
+        room_id: &str,
         _earliest_events: &[String],
         _latest_events: &[String],
         _limit: u32,
         _min_depth: Option<i64>,
     ) -> Result<serde_json::Value, FederationClientError> {
-        Err(FederationClientError::InvalidResponse("mock: get_missing_events not configured".into()))
+        self.missing_events_responses
+            .read()
+            .await
+            .get(room_id)
+            .cloned()
+            .ok_or_else(|| FederationClientError::InvalidResponse(format!("missing events not seeded for {room_id}")))
     }
 
     async fn get_user_devices(

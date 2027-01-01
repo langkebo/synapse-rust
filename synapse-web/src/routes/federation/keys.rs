@@ -11,6 +11,40 @@ use synapse_common::check_url_and_resolve;
 use synapse_common::current_timestamp_millis;
 use synapse_common::*;
 
+mod notary;
+pub(crate) use notary::key_query_batch;
+
+const NOTARY_MAX_BATCH_ENTRIES: usize = 20;
+const NOTARY_MAX_SERVER_NAME_LEN: usize = 255;
+const NOTARY_BATCH_CONCURRENCY: usize = 4;
+const NOTARY_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// 匿名 notary 查询的严格全局限流，防止通过批量外部抓取放大出站请求。
+async fn enforce_notary_rate_limit(ctx: &FederationContext) -> Result<(), ApiError> {
+    let key = format!("{}federation:notary:query", ctx.config.redis.key_prefix);
+    let decision = ctx
+        .cache
+        .rate_limit_token_bucket_take(&key, 5, 20)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Notary rate limiter unavailable", e))?;
+    if !decision.allowed {
+        return Err(ApiError::rate_limited_with_retry(decision.retry_after_seconds.saturating_mul(1000)));
+    }
+    Ok(())
+}
+
+/// 校验 notary 请求中的服务器域名，拦截超长或带路径注入的输入。
+fn validate_notary_server_name(server_name: &str) -> Result<(), ApiError> {
+    if server_name.is_empty()
+        || server_name.len() > NOTARY_MAX_SERVER_NAME_LEN
+        || server_name.contains("..")
+        || server_name.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@'))
+    {
+        return Err(ApiError::bad_request("Invalid server name in notary query".to_string()));
+    }
+    Ok(())
+}
+
 /// See [`server_key`].
 pub(super) async fn server_key(State(ctx): State<FederationContext>) -> Result<Json<Value>, ApiError> {
     // 尚无当前密钥时初始化；失败也继续——下面仍可用配置里的密钥响应（密钥管理器在接线时已拿到 `federation.signing_key`）。
@@ -28,30 +62,36 @@ pub(super) async fn key_query(
     State(ctx): State<FederationContext>,
     MatrixPath((server_name, key_id)): MatrixPath<(ServerName, String)>,
 ) -> Result<Json<Value>, ApiError> {
+    enforce_notary_rate_limit(&ctx).await?;
+    validate_notary_server_name(&server_name)?;
     // P2-16: Spec-compliant notary query returns { "server_keys": [Server Keys] }
     // wrapped in an array. This is required for interoperability with
     // Synapse/Dendrite which expect the wrapped format from all notary
     // endpoints (including the Synapse-extension {keyId} path).
-    let server_key =
-        if server_name == ctx.server_name.as_str() || server_name == ctx.config.federation.server_name.as_str() {
-            resolve_server_keys(&ctx).await?
-        } else {
-            let response = fetch_remote_server_keys_response(&ctx, &server_name, &key_id).await?;
+    let server_key = if server_name == ctx.server_name.as_str()
+        || server_name == ctx.config.federation.server_name.as_str()
+    {
+        resolve_server_keys(&ctx).await?
+    } else {
+        let response =
+            tokio::time::timeout(NOTARY_QUERY_TIMEOUT, fetch_remote_server_keys_response(&ctx, &server_name, &key_id))
+                .await
+                .map_err(|_| ApiError::internal("Notary key query timed out".to_string()))??;
 
-            // P2-15: Defensive validation of the response before returning it to the
-            // client. Invalid responses are never cached (see
-            // `fetch_remote_server_keys_response`); this check only logs a warning so
-            // we can observe stale/malformed keys slipping through (e.g. an expired
-            // cached entry). We still return the response rather than erroring.
-            if validate_server_key_response(&response, &server_name).is_none() {
-                ::tracing::warn!(
-                    server_name = %server_name,
-                    key_id = %key_id,
-                    "Federation key query response failed validation; returning without caching"
-                );
-            }
-            response
-        };
+        // P2-15: Defensive validation of the response before returning it to the
+        // client. Invalid responses are never cached (see
+        // `fetch_remote_server_keys_response`); this check only logs a warning so
+        // we can observe stale/malformed keys slipping through (e.g. an expired
+        // cached entry). We still return the response rather than erroring.
+        if validate_server_key_response(&response, &server_name).is_none() {
+            ::tracing::warn!(
+                server_name = %server_name,
+                key_id = %key_id,
+                "Federation key query response failed validation; returning without caching"
+            );
+        }
+        response
+    };
 
     // Wrap in the spec-compliant { "server_keys": [...] } format.
     Ok(Json(json!({ "server_keys": [server_key] })))
@@ -67,6 +107,8 @@ pub(super) async fn key_query_all(
     State(ctx): State<FederationContext>,
     MatrixPath(server_name): MatrixPath<ServerName>,
 ) -> Result<Json<Value>, ApiError> {
+    enforce_notary_rate_limit(&ctx).await?;
+    validate_notary_server_name(&server_name)?;
     // Local server: return own keys.
     if server_name == ctx.server_name.as_str() || server_name == ctx.config.federation.server_name.as_str() {
         let server_key = resolve_server_keys(&ctx).await?;
@@ -76,7 +118,10 @@ pub(super) async fn key_query_all(
     // Remote server: fetch from origin. Without a specific key_id, use the
     // wildcard "*" to signal "all keys". The remote /_matrix/key/v2/server
     // endpoint returns all keys regardless of key_id, so this works.
-    let response = fetch_remote_server_keys_response(&ctx, &server_name, "*").await?;
+    let response =
+        tokio::time::timeout(NOTARY_QUERY_TIMEOUT, fetch_remote_server_keys_response(&ctx, &server_name, "*"))
+            .await
+            .map_err(|_| ApiError::internal("Notary key query timed out".to_string()))??;
     if validate_server_key_response(&response, &server_name).is_none() {
         ::tracing::warn!(
             server_name = %server_name,
@@ -84,80 +129,6 @@ pub(super) async fn key_query_all(
         );
     }
     Ok(Json(json!({ "server_keys": [response] })))
-}
-
-/// P2-16: `POST /_matrix/key/v2/query` — spec-defined batch notary query.
-///
-/// Accepts a request body of the form:
-/// ```json
-/// { "server_keys": { "example.org": { "ed25519:abc": { "minimum_valid_until_ts": 123 } } } }
-/// ```
-/// Returns the spec-compliant wrapped format:
-/// ```json
-/// { "server_keys": [ { "server_name": ..., "verify_keys": ..., ... } ] }
-/// ```
-///
-/// Per spec: "If no servers are given, the notary server must return an empty
-/// server_keys array in the response."
-pub(super) async fn key_query_batch(
-    State(ctx): State<FederationContext>,
-    MatrixJson(body): MatrixJson<Value>,
-) -> Result<Json<Value>, ApiError> {
-    let Some(request_map) = body.get("server_keys").and_then(|v| v.as_object()) else {
-        return Ok(Json(json!({ "server_keys": [] })));
-    };
-
-    if request_map.is_empty() {
-        // Spec: empty request → empty server_keys array.
-        return Ok(Json(json!({ "server_keys": [] })));
-    }
-
-    let mut results: Vec<Value> = Vec::with_capacity(request_map.len());
-
-    for (server_name, criteria) in request_map {
-        // Local server: return own keys.
-        if server_name == &ctx.server_name || server_name == &ctx.config.federation.server_name {
-            match resolve_server_keys(&ctx).await {
-                Ok(key) => results.push(key),
-                Err(e) => ::tracing::warn!(
-                    server_name = %server_name,
-                    error = ?e,
-                    "Failed to resolve own server keys for batch notary query"
-                ),
-            }
-            continue;
-        }
-
-        // Remote server: fetch from origin. Use "*" for "all keys".
-        // Extract a specific key_id if the criteria object has one.
-        let key_id = criteria.as_object().and_then(|obj| obj.keys().next()).map_or("*", |k| k.as_str());
-
-        match fetch_remote_server_keys_response(&ctx, server_name, key_id).await {
-            Ok(response) => {
-                if validate_server_key_response(&response, server_name).is_none() {
-                    ::tracing::warn!(
-                        server_name = %server_name,
-                        key_id = %key_id,
-                        "Batch notary query response failed validation; skipping"
-                    );
-                    continue;
-                }
-                results.push(response);
-            }
-            Err(e) => {
-                ::tracing::warn!(
-                    server_name = %server_name,
-                    key_id = %key_id,
-                    error = ?e,
-                    "Failed to fetch remote server keys for batch notary query"
-                );
-                // Per spec: "Servers which are offline and have no cached keys
-                // will not be included in the result."
-            }
-        }
-    }
-
-    Ok(Json(json!({ "server_keys": results })))
 }
 
 /// See [`key_clone`].

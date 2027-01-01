@@ -241,6 +241,48 @@ async fn send_join_v2_no_existence_leak_private_room_vs_nonexistent() {
 }
 
 // ---------------------------------------------------------------------------
+// Tests: 联邦 make_join 必须遵守 m.room.server_acl
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn make_join_rejects_origin_blocked_by_server_acl() {
+    let (app, _pool, _local_key_id, _local_key_b64, _local_signing_key, cache) = setup_federation_app().await;
+
+    let remote_origin = "evil.example";
+    let remote_key_id = "ed25519:remote_acl";
+    let remote_signing_key = ed25519_dalek::SigningKey::from_bytes(&[61u8; 32]);
+    register_remote_verify_key(&cache, remote_origin, remote_key_id, &remote_signing_key).await;
+
+    let (token, _creator_id) = register_user(&app, "acl_creator").await;
+    let room_id = create_room_with_version(&app, &token, "12").await;
+
+    let acl_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.server_acl/"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "allow": ["localhost"], "deny": ["*"] }).to_string()))
+        .unwrap();
+    let acl_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), acl_request).await.unwrap();
+    assert_eq!(acl_response.status(), StatusCode::OK, "server ACL state event must be accepted");
+
+    let remote_user = format!("@joiner:{remote_origin}");
+    let uri = format!(
+        "/_matrix/federation/v1/make_join/{}/{}",
+        urlencoding::encode(&room_id),
+        urlencoding::encode(&remote_user)
+    );
+    let request =
+        signed_fed_request_as("GET", &uri, remote_origin, "localhost", remote_key_id, &remote_signing_key, None);
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "make_join from an origin denied by m.room.server_acl must be rejected"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Tests: send_leave_v2 existence leak
 // ---------------------------------------------------------------------------
 

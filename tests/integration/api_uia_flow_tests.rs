@@ -278,3 +278,62 @@ fn uia_password_auth_dict_matches_spec_shape() {
     // user_id 字段不应出现在密码阶段（否则服务端解析路径会走偏）
     assert!(value.get("user_id").is_none());
 }
+
+/// QR login token minting grants a brand-new session, so a stolen access token
+/// alone must not be enough: the endpoint must issue a UIA challenge first.
+#[tokio::test]
+async fn qr_login_token_requires_uia_then_returns_token() {
+    let f = new_fixture().await;
+
+    let (status, challenge) =
+        send(&f.app, "POST", "/_matrix/client/v1/login/qr_token", Some(&f.token), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "qr_token without UIA must be challenged: {challenge}");
+    assert!(challenge["flows"].is_array(), "UIA challenge must list flows: {challenge}");
+    assert!(challenge.get("login_token").is_none(), "no token may be issued before UIA: {challenge}");
+    let session = challenge["session"].as_str().expect("UIA challenge must include a session").to_string();
+
+    let auth: Value = serde_json::from_str(&uia_auth(&f.localpart, &session)).expect("uia_auth is valid JSON");
+    let (status, body) =
+        send(&f.app, "POST", "/_matrix/client/v1/login/qr_token", Some(&f.token), Some(json!({ "auth": auth }))).await;
+    assert_eq!(status, StatusCode::OK, "qr_token after password UIA must succeed: {body}");
+    assert!(body["login_token"].as_str().is_some_and(|t| !t.is_empty()), "must return login_token: {body}");
+}
+
+/// Deleting a 3PID must require UIA so a stolen access token cannot detach the
+/// victim's email or phone number.
+#[tokio::test]
+async fn account_3pid_delete_requires_uia() {
+    let f = new_fixture().await;
+    let (status, body) = send(
+        &f.app,
+        "POST",
+        "/_matrix/client/v3/account/3pid/delete",
+        Some(&f.token),
+        Some(json!({ "medium": "email", "address": "victim@example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "3pid/delete without UIA must be challenged: {body}");
+    assert!(body["flows"].is_array(), "UIA challenge must list flows: {body}");
+}
+
+/// Unbinding a 3PID must require UIA and must not fire the remote identity
+/// server call before the user proves ownership of the account.
+#[tokio::test]
+async fn account_3pid_unbind_requires_uia() {
+    let f = new_fixture().await;
+    let (status, body) = send(
+        &f.app,
+        "POST",
+        "/_matrix/client/v3/account/3pid/unbind",
+        Some(&f.token),
+        Some(json!({
+            "medium": "email",
+            "address": "victim@example.com",
+            "id_server": "https://identity.example.com",
+            "id_access_token": "stolen"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "3pid/unbind without UIA must be challenged: {body}");
+    assert!(body["flows"].is_array(), "UIA challenge must list flows: {body}");
+}

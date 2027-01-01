@@ -28,12 +28,42 @@ impl MediaDomainService {
         metrics: &MetricsCollector,
     ) -> Result<(), ApiError> {
         let completed = self.chunked_upload_service.load_completed_upload(upload_id, user_id).await?;
-        let kind = classify_content_type(completed.content_type.as_deref());
+        let (_, kind) = sniff_content_type(&completed.data, completed.content_type.as_deref());
         scan_when_enabled(scanner, metrics, user_id, completed.data, kind).await
     }
 }
 
-/// 按声明的 MIME 归类，供扫描策略选择（与普通上传的映射保持一致）。
+/// 分片完成时只需要归一后的 MIME 字符串，扫描分类由调用方另行处理。
+pub(crate) fn sniff_mime(data: &[u8], declared: Option<&str>) -> String {
+    sniff_content_type(data, declared).0
+}
+
+/// 与普通上传一致的字节嗅探：服务端识别类型为准，嗅探失败或与声明冲突时
+/// 降级为 `application/octet-stream`，并返回对应的扫描分类。
+pub(crate) fn sniff_content_type(data: &[u8], declared: Option<&str>) -> (String, ContentType) {
+    let Some(kind) = infer::get(data) else {
+        tracing::warn!(
+            declared_content_type = ?declared,
+            "chunked upload MIME sniffing failed; storing as application/octet-stream"
+        );
+        return ("application/octet-stream".to_string(), ContentType::MediaFile);
+    };
+    let sniffed = kind.mime_type();
+    let declared = declared.unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ct = if declared.is_empty() || declared == "application/octet-stream" || declared == sniffed {
+        sniffed
+    } else {
+        tracing::warn!(
+            declared_content_type = %declared,
+            sniffed_content_type = %sniffed,
+            "chunked upload declared content type disagrees with sniffed type; storing as application/octet-stream"
+        );
+        "application/octet-stream"
+    };
+    (ct.to_string(), classify_content_type(Some(ct)))
+}
+
+/// 按归一后的 MIME 归类，供扫描策略选择（与普通上传的映射保持一致）。
 fn classify_content_type(content_type: Option<&str>) -> ContentType {
     let mime = content_type.unwrap_or_default().split(';').next().unwrap_or_default().trim();
     match mime {
@@ -55,5 +85,21 @@ mod tests {
         assert!(matches!(classify_content_type(Some("audio/ogg")), ContentType::MediaAudio));
         assert!(matches!(classify_content_type(Some("application/pdf")), ContentType::MediaFile));
         assert!(matches!(classify_content_type(None), ContentType::MediaFile));
+    }
+
+    #[test]
+    fn sniffed_content_type_overrides_forged_declaration() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        let (ct, kind) = sniff_content_type(&png, Some("image/png"));
+        assert_eq!(ct, "image/png");
+        assert!(matches!(kind, ContentType::MediaImage));
+
+        let (ct, kind) = sniff_content_type(b"<html>not an image</html>", Some("image/png"));
+        assert_eq!(ct, "application/octet-stream");
+        assert!(matches!(kind, ContentType::MediaFile));
+
+        let (ct, kind) = sniff_content_type(&png, Some("image/jpeg"));
+        assert_eq!(ct, "application/octet-stream", "mismatched declaration must be downgraded");
+        assert!(matches!(kind, ContentType::MediaFile));
     }
 }

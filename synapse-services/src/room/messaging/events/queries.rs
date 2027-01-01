@@ -98,6 +98,11 @@ impl MessagingService {
         Ok(Self::event_to_client_json(&event))
     }
 
+    /// Load a stored event by id regardless of room (for cross-room checks).
+    pub(crate) async fn get_event_by_id(&self, event_id: &str) -> ApiResult<Option<synapse_storage::RoomEvent>> {
+        self.event_reader.get_event(event_id).await.map_err(|e| ApiError::internal_with_cause("Failed to get event", e))
+    }
+
     /// Client-facing read of a single event that honours
     /// `m.room.history_visibility`.
     ///

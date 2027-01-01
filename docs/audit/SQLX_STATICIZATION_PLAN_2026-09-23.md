@@ -2197,7 +2197,13 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=941
 BASELINE_STATIC=1489
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1447
+SQLX_CACHE_ENTRIES=1449
+<!-- 2027-01-01（安全漏洞清单收口）:
+     SQLX_CACHE_ENTRIES 1448 → 1449（净 +1）：`registration_token/repository.rs`
+     新增原子占用/释放注册令牌的静态 SQL；同时更新媒体归属反查（覆盖加密附件与缩略图）。 -->
+<!-- 2027-01-01（联邦入站 / 媒体访问控制加固）:
+     SQLX_CACHE_ENTRIES 1447 → 1448（净 +1）：`synapse-storage/src/media/room_access.rs`
+     新增 `lookup_server_access` 静态查询（按请求方服务器校验引用房间的已加入成员）。 -->
 <!-- 2027-01-01（代码质量审计收口）:
      BASELINE_DYNAMIC_TEST_INFRA 968 → 941、BASELINE_STATIC 1522 → 1489：
      `e044a9f9a` 认证方式收敛删除 SAML/CAS 路由与 `deny_unknown_fields` 配置导致静态查询减少；

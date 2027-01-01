@@ -1,9 +1,10 @@
+use crate::middleware::FederationRequestAuth;
 use crate::routes::context::FederationContext;
 use crate::routes::extractors::MatrixPath;
 use crate::routes::extractors::MatrixQuery;
 use crate::routes::extractors::{MediaId, ServerName};
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use synapse_common::*;
 use tokio_util::io::ReaderStream;
@@ -40,6 +41,26 @@ async fn ensure_federation_media_not_quarantined(
     Ok(())
 }
 
+/// Federation media reads are only allowed when the authenticated origin server
+/// still has a joined member in at least one room that references the media.
+async fn ensure_federation_media_origin_access(
+    ctx: &FederationContext,
+    origin: &str,
+    server_name: &str,
+    media_id: &str,
+) -> Result<(), ApiError> {
+    let Some(access) = ctx.media_service.media_room_access(server_name, media_id, None).await? else {
+        return Ok(());
+    };
+    if !access.room_scoped {
+        return Ok(());
+    }
+    if ctx.media_service.media_room_server_access(server_name, media_id, origin).await?.unwrap_or(false) {
+        return Ok(());
+    }
+    Err(ApiError::not_found("Media not found".to_string()))
+}
+
 fn parse_federation_query_i64(raw: Option<&str>, key: &str, default: i64) -> Result<i64, ApiError> {
     match raw {
         Some(value) => value.parse::<i64>().map_err(|_| ApiError::bad_request(format!("Invalid '{key}' parameter"))),
@@ -50,9 +71,11 @@ fn parse_federation_query_i64(raw: Option<&str>, key: &str, default: i64) -> Res
 /// See [`media_download`].
 pub(super) async fn media_download(
     State(ctx): State<FederationContext>,
+    Extension(auth): Extension<FederationRequestAuth>,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
 ) -> Result<Response, ApiError> {
     validate_federation_media_server_name(&ctx, &server_name)?;
+    ensure_federation_media_origin_access(&ctx, &auth.origin, &server_name, &media_id).await?;
     ensure_federation_media_not_quarantined(&ctx, &server_name, &media_id).await?;
 
     // BE-16: 复用统一的流式接口，文件边读边转发，不再整份读入内存。
@@ -65,10 +88,12 @@ pub(super) async fn media_download(
 /// See [`media_thumbnail`].
 pub(super) async fn media_thumbnail(
     State(ctx): State<FederationContext>,
+    Extension(auth): Extension<FederationRequestAuth>,
     MatrixPath((server_name, media_id)): MatrixPath<(ServerName, MediaId)>,
     MatrixQuery(query): MatrixQuery<FederationThumbnailQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_federation_media_server_name(&ctx, &server_name)?;
+    ensure_federation_media_origin_access(&ctx, &auth.origin, &server_name, &media_id).await?;
     ensure_federation_media_not_quarantined(&ctx, &server_name, &media_id).await?;
 
     let width = parse_federation_query_i64(query.width.as_deref(), "width", 100)?;

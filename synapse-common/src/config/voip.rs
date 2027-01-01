@@ -102,17 +102,7 @@ fn parse_duration(s: &str) -> Option<i64> {
 }
 
 fn default_ip_blacklist() -> Vec<String> {
-    vec![
-        "127.0.0.0/8".to_string(),
-        "10.0.0.0/8".to_string(),
-        "172.16.0.0/12".to_string(),
-        "192.168.0.0/16".to_string(),
-        "100.64.0.0/10".to_string(),
-        "169.254.0.0/16".to_string(),
-        "::1/128".to_string(),
-        "fe80::/10".to_string(),
-        "fc00::/7".to_string(),
-    ]
+    crate::security::ssrf_blacklist()
 }
 
 /// URL preview configuration.

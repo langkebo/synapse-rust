@@ -56,8 +56,12 @@ def check_file(entry: dict, base_dir: Path) -> int:
 
 
 def check_turn_consistency(secret_path: Path, coturn_conf: Path) -> int:
-    if not coturn_conf.is_file() or not secret_path.is_file():
-        return 0
+    if not coturn_conf.is_file():
+        fail(f"coturn config file is missing: {coturn_conf}")
+        return 1
+    if not secret_path.is_file():
+        fail(f"TURN shared secret file is missing: {secret_path}")
+        return 1
     expected = secret_path.read_text(encoding="utf-8").strip()
     lines = coturn_conf.read_text(encoding="utf-8", errors="ignore").splitlines()
     for raw in lines:

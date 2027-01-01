@@ -283,15 +283,21 @@ fn mtls_proxy_chain_requires_every_intermediate_proxy_trusted() {
 }
 
 #[test]
-fn mobile_platform_header_defers_missing_mtls_to_client_proof() {
-    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "android")));
-    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "ios")));
-    assert!(super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "iPhone")));
-    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "macos")));
-    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "windows")));
-    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "linux")));
-    assert!(!super::mtls::mobile_proof_platform(&headers_with("x-tjg-platform", "unknown")));
-    assert!(!super::mtls::mobile_proof_platform(&HeaderMap::new()));
+fn mobile_platform_header_does_not_bypass_missing_mtls() {
+    use synapse_common::config::MtlsMode;
+
+    use super::mtls::{mtls_rejection, MtlsStatus};
+
+    for platform in ["android", "ios", "iPhone"] {
+        let headers = headers_with("x-tjg-platform", platform);
+        let status = super::mtls::mtls_status(&mtls_config(), &headers, None);
+        assert_eq!(status, MtlsStatus::Missing, "forged platform header cannot prove mTLS");
+        assert_eq!(
+            mtls_rejection(MtlsMode::Required, status).map(|(reason, _)| reason),
+            Some("mtls_required"),
+            "platform header must not bypass required mTLS"
+        );
+    }
 }
 
 #[test]

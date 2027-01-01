@@ -255,27 +255,32 @@ async fn sec_06_msc3916_client_media_download_with_auth_not_blocked() {
 }
 
 #[tokio::test]
-async fn sec_06_legacy_media_v3_download_stays_anonymous() {
+async fn sec_06_legacy_media_v3_download_requires_auth_for_local_media() {
     let app = setup_app().await;
 
-    // legacy `/_matrix/media/v3/download` 对**未被房间引用的媒体**仍是匿名读路径，
-    // 已在 docker/deploy/README.md 登记为「按设计保留」；不得在此处回退成 401。
+    let Some((token, _)) = register_user(&app, &format!("sec06_local_{}", rand::random::<u32>())).await else {
+        return;
+    };
+    let Some((server_name, media_id)) = sec06_upload_media(&app, &token, "local.png").await else {
+        return;
+    };
+
     let request = Request::builder()
         .method("GET")
-        .uri("/_matrix/media/v3/download/matrix.top/nonexistent_media_id_12345")
+        .uri(format!("/_matrix/media/v3/download/{server_name}/{media_id}"))
         .body(Body::empty())
         .unwrap();
+    let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "未被公开事件引用的本地媒体默认拒绝匿名访问");
 
-    let request = super::with_local_connect_info(request);
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-
-    assert_ne!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "SEC-06: 未被房间引用的 legacy media v3 download 应保持匿名读（不得 401），实际 {}",
-        status
-    );
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/media/v3/download/{server_name}/{media_id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "登录用户仍可下载自己的未引用媒体");
 }
 
 // --------------------------------------------------------------------------- //
@@ -402,7 +407,7 @@ async fn sec_06_room_media_on_legacy_path_requires_token_and_membership() {
 }
 
 #[tokio::test]
-async fn sec_06_unreferenced_media_on_legacy_path_is_readable_anonymously() {
+async fn sec_06_unreferenced_media_on_legacy_path_is_not_anonymous() {
     let app = setup_app().await;
 
     let Some((token, _)) = register_user(&app, &format!("sec06_plain_{}", rand::random::<u32>())).await else {
@@ -420,9 +425,18 @@ async fn sec_06_unreferenced_media_on_legacy_path_is_readable_anonymously() {
         .body(Body::empty())
         .unwrap();
     let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "SEC-06: 未被房间引用的媒体应保持匿名可读");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "未被房间引用的本地媒体默认拒绝匿名访问");
+
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/media/v3/download/{server_name}/{media_id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(super::with_local_connect_info(request)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "SEC-06: 登录用户可下载未引用媒体");
     let content = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
-    assert_eq!(content.as_ref(), b"sec-06-room-media", "SEC-06: 匿名下载应拿到原始字节");
+    assert_eq!(content.as_ref(), b"sec-06-room-media", "SEC-06: 认证下载应拿到原始字节");
 }
 
 // --------------------------------------------------------------------------- //

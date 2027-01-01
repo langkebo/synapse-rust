@@ -471,6 +471,34 @@ async fn test_local_key_query_reuses_server_key_response() {
     assert!(first["verify_keys"].get(&key_id).is_some());
 }
 
+/// 匿名 notary 批量查询必须限制条目数与非法域名，避免放大出站请求。
+#[tokio::test]
+async fn test_notary_batch_query_enforces_entry_and_server_name_limits() {
+    let app = setup_test_app().await;
+
+    let mut too_many = serde_json::Map::new();
+    for index in 0..21 {
+        too_many.insert(format!("server{index}.example.com"), json!({ "ed25519:key": {} }));
+    }
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/key/v2/query")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "server_keys": too_many }).to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "batch size above 20 must be rejected");
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/key/v2/query")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "server_keys": { "evil.example/path": {} } }).to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app, request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "server names with path separators must be rejected");
+}
+
 #[tokio::test]
 async fn test_remote_key_query_fetches_real_remote_server_response() {
     // The key_query handler enforces HTTPS-only remote fetches and SSRF IP

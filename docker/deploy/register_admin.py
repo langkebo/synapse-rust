@@ -103,14 +103,23 @@ def register_admin():
             result = json.loads(resp.read())
             print("\n✅ 注册成功!")
             print(f"   User ID: {result.get('user_id')}")
-            print(f"   Access Token: {result.get('access_token', 'N/A')[:80]}...")
-            print("\n保存以下信息用于测试:")
-            print(f"   ADMIN_TOKEN='{result.get('access_token')}'")
+            print("   Access Token: [已隐藏，不会输出到 stdout]")
 
-            # 保存到文件
-            with open("/tmp/admin_token.txt", "w") as f:
-                f.write(result.get("access_token", ""))
-            print("\n   Token 已保存到 /tmp/admin_token.txt")
+            # 仅在显式指定 ADMIN_TOKEN_FILE 时写入；使用 0600 + O_EXCL 且绝不覆盖
+            # 已有文件或跟随符号链接，避免同机用户读取或链接覆盖攻击。
+            token_file = os.environ.get("ADMIN_TOKEN_FILE", "")
+            if token_file:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(token_file, flags, 0o600)
+                try:
+                    os.write(fd, result.get("access_token", "").encode("utf-8"))
+                finally:
+                    os.close(fd)
+                print(f"   Token 已安全写入 {token_file} (0600, 独占创建)")
+            else:
+                print("   Token 未写入任何文件；如需保存，请设置 ADMIN_TOKEN_FILE 指向新文件路径")
 
             return result
 
@@ -159,7 +168,7 @@ if __name__ == "__main__":
     print("=" * 60)
     print(f"Server: {SERVER}")
     print(f"Username: {USERNAME}")
-    print(f"Password: {PASSWORD}")
+    print("Password: [已隐藏，不会输出到 stdout]")
     print("=" * 60)
 
     result = register_admin()

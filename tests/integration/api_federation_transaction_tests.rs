@@ -17,9 +17,11 @@ use std::sync::Arc;
 use synapse_common::event_id::resolve_received_event_id;
 use synapse_common::pdu::{build_pdu, PduParts};
 use synapse_common::test_isolation::IsolatedTestPool;
+use synapse_federation::client_api::FederationClientApi;
 use synapse_federation::event_broadcaster::FederationBroadcastError;
 use synapse_federation::event_finalize::finalize_local_pdu;
 use synapse_federation::signing::{compute_event_content_hash, sign_and_hash_event};
+use synapse_federation::test_mocks::MockFederationClient;
 use synapse_federation::EventBroadcaster;
 use synapse_storage::event::{EventStorage, StateEvent};
 use synapse_storage::membership::RoomMemberStorage;
@@ -62,6 +64,15 @@ pub(super) async fn build_federation_txn_app(
     key_id: &str,
     signing_key_b64: &str,
 ) -> axum::Router {
+    build_federation_txn_app_with_client(pool, key_id, signing_key_b64, None).await
+}
+
+async fn build_federation_txn_app_with_client(
+    pool: Arc<sqlx::PgPool>,
+    key_id: &str,
+    signing_key_b64: &str,
+    federation_client: Option<Arc<dyn FederationClientApi>>,
+) -> axum::Router {
     let mut container = synapse_services::ServiceContainer::new_test_with_pool(pool).await;
     super::config_mut(&mut container).server.name = "localhost".to_string();
     container.core.server_name = "localhost".to_string();
@@ -85,6 +96,9 @@ pub(super) async fn build_federation_txn_app(
         container.federation.key_rotation_manager.get_current_key().await.expect("key read").is_some(),
         "the deterministic test signing key must be installed for PDU signing (initialize returned {init_result:?})"
     );
+    if let Some(federation_client) = federation_client {
+        container.federation.federation_client = federation_client;
+    }
     let cache =
         std::sync::Arc::new(synapse_rust::cache::CacheManager::new(&synapse_rust::cache::CacheConfig::default()));
     let state = synapse_web::routes::state::AppState::new(container, cache);
@@ -1181,4 +1195,374 @@ async fn broadcast_event_surfaces_membership_lookup_failure() {
         .expect_err("成员查询失败不能伪造成「没有远端」并返回 Ok");
 
     assert!(matches!(err, FederationBroadcastError::StorageError(_)), "错误必须保留为 StorageError，实际为 {err:?}");
+}
+
+// =============================================================================
+// CRITICAL #2: gap-fill 缺失事件必须与正常入站 PDU 走同等授权校验
+// =============================================================================
+
+struct GapFillInjectionFixture {
+    app: axum::Router,
+    pool: Arc<sqlx::PgPool>,
+    key_id: String,
+    signing_key_b64: String,
+    creator: String,
+    room_id: String,
+    create_event_id: String,
+    other_room_id: String,
+    other_create_event_id: String,
+    mock: Arc<MockFederationClient>,
+}
+
+impl GapFillInjectionFixture {
+    async fn setup(key_id: &str, seed: [u8; 32], prefix: &str) -> (IsolatedTestPool, Self) {
+        let isolated = IsolatedTestPool::new(BASELINE_SQL)
+            .await
+            .unwrap_or_else(|error| panic!("gap-fill injection fixture failed (isolated schema): {error}"));
+        let pool = isolated.pool();
+        let signing_key_b64 = STANDARD_NO_PAD.encode(seed);
+        let mock = Arc::new(MockFederationClient::new("localhost"));
+        let app =
+            build_federation_txn_app_with_client(pool.clone(), key_id, &signing_key_b64, Some(mock.clone())).await;
+
+        let (token, creator) = register_user_via_client(&app, prefix).await;
+        let room_id = create_room_with_version(&app, &token, "12").await;
+        let other_room_id = create_room_with_version(&app, &token, "12").await;
+        let create_event_id = create_event_id_of(&pool, &room_id).await;
+        let other_create_event_id = create_event_id_of(&pool, &other_room_id).await;
+        assert_ne!(room_id, other_room_id, "the fixture needs two distinct rooms");
+
+        (
+            isolated,
+            Self {
+                app,
+                pool,
+                key_id: key_id.to_string(),
+                signing_key_b64,
+                creator,
+                room_id,
+                create_event_id,
+                other_room_id,
+                other_create_event_id,
+                mock,
+            },
+        )
+    }
+
+    fn signing_key(&self) -> ed25519_dalek::SigningKey {
+        let seed: [u8; 32] = STANDARD_NO_PAD
+            .decode(&self.signing_key_b64)
+            .expect("seed decodes")
+            .as_slice()
+            .try_into()
+            .expect("32 bytes");
+        ed25519_dalek::SigningKey::from_bytes(&seed)
+    }
+
+    /// Send a valid child PDU whose `prev_events` is absent locally, with the
+    /// mocked origin answering `/get_missing_events` with `malicious_pdu`.
+    async fn send_with_missing_event(&self, txn_id: &str, malicious_pdu: &Value) -> (Value, String) {
+        self.mock.seed_missing_events(&self.room_id, json!({ "events": [malicious_pdu] })).await;
+        let missing_prev = format!("$gap_fill_missing_{}:localhost", uuid::Uuid::new_v4().as_simple());
+        let (child, child_id) = build_signed_state_pdu(
+            "12",
+            &self.room_id,
+            &self.creator,
+            std::slice::from_ref(&missing_prev),
+            std::slice::from_ref(&self.create_event_id),
+            &self.key_id,
+            &self.signing_key_b64,
+        );
+        let body = json!({ "origin": "localhost", "pdus": [child] });
+        let request = signed_federation_request(
+            "PUT",
+            &format!("/_matrix/federation/v1/send/{txn_id}"),
+            "localhost",
+            &self.key_id,
+            &self.signing_key(),
+            Some(&body),
+        );
+        let response = ServiceExt::<Request<Body>>::oneshot(self.app.clone(), request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "the verdict is in `results`, not the status");
+        let bytes = axum::body::to_bytes(response.into_body(), 8192).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&bytes).expect("the response body must be JSON");
+        let first = SignedPduFixture::single_result(&parsed).clone();
+        assert_eq!(first["success"], json!(true), "the child PDU itself is valid and must be accepted: {first}");
+        assert!(first.get("error").is_none(), "an accepted child PDU must not carry an error: {first}");
+        (parsed, child_id)
+    }
+
+    async fn event_stored(&self, event_id: &str) -> bool {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_one(&*self.pool)
+            .await
+            .expect("events table must be readable");
+        count > 0
+    }
+}
+
+/// A gap-filled event claiming a different room than the `prev_events` host
+/// must be dropped before persistence — otherwise any origin can inject state
+/// events into arbitrary rooms via `/get_missing_events`.
+#[tokio::test]
+async fn test_gap_fill_rejects_event_for_another_room() {
+    let key_id = "ed25519:gap_fill_room";
+    let (_isolated, fixture) = GapFillInjectionFixture::setup(key_id, [80u8; 32], "gap_fill_room").await;
+
+    // auth_events 故意引用**请求房间**的 create，使房间版本授权链检查单独无法
+    // 发现错房间；只有信封级的 room_id 一致性校验能拦住它（隔离变异验证）。
+    let (malicious_pdu, malicious_id) = build_signed_state_pdu(
+        "12",
+        &fixture.other_room_id,
+        &fixture.creator,
+        std::slice::from_ref(&fixture.other_create_event_id),
+        std::slice::from_ref(&fixture.create_event_id),
+        &fixture.key_id,
+        &fixture.signing_key_b64,
+    );
+
+    let _ = fixture.send_with_missing_event("gap_fill_room_txn", &malicious_pdu).await;
+    assert!(
+        !fixture.event_stored(&malicious_id).await,
+        "a gap-fill event whose room_id differs from the requested room must never be persisted: {malicious_id}"
+    );
+}
+
+/// Even in the correct room, a gap-filled state event from a sender who is not
+/// a joined member (and thus has no room power level) must be rejected.
+#[tokio::test]
+async fn test_gap_fill_rejects_state_event_from_unauthorized_sender() {
+    let key_id = "ed25519:gap_fill_auth";
+    let (_isolated, fixture) = GapFillInjectionFixture::setup(key_id, [81u8; 32], "gap_fill_auth").await;
+
+    let (malicious_pdu, malicious_id) = build_signed_state_pdu(
+        "12",
+        &fixture.room_id,
+        "@gap_fill_attacker:localhost",
+        std::slice::from_ref(&fixture.create_event_id),
+        std::slice::from_ref(&fixture.create_event_id),
+        &fixture.key_id,
+        &fixture.signing_key_b64,
+    );
+
+    let _ = fixture.send_with_missing_event("gap_fill_auth_txn", &malicious_pdu).await;
+    assert!(
+        !fixture.event_stored(&malicious_id).await,
+        "a gap-fill state event from a non-member must never be persisted: {malicious_id}"
+    );
+}
+
+/// Fields needed to build and sign an arbitrary state event PDU.
+struct SignedStateEvent<'a> {
+    event_type: &'a str,
+    state_key: &'a str,
+    content: &'a Value,
+    room_id: &'a str,
+    sender: &'a str,
+    create_event_id: &'a str,
+    key_id: &'a str,
+    signing_key_b64: &'a str,
+}
+
+/// Build and sign an arbitrary state event PDU for inbound federation tests.
+fn build_signed_state_event_pdu(event: &SignedStateEvent<'_>) -> (Value, String) {
+    let prev_events = vec![event.create_event_id.to_string()];
+    let auth_events = vec![event.create_event_id.to_string()];
+    let parts = PduParts {
+        room_version: SIG_ASSERT_ROOM_VERSION,
+        event_id: None,
+        room_id: event.room_id,
+        sender: event.sender,
+        event_type: event.event_type,
+        content: event.content,
+        state_key: Some(event.state_key),
+        origin_server_ts: 1_750_000_000_200,
+        origin: "localhost",
+        depth: 3,
+        prev_events: &prev_events,
+        auth_events: &auth_events,
+        redacts: None,
+    };
+
+    let mut pdu = build_pdu(&parts);
+    let finalized = finalize_local_pdu(&parts).expect("the assembled state PDU must be finalizable");
+    pdu.as_object_mut().expect("a PDU is a JSON object").insert("hashes".to_string(), finalized.hashes.clone());
+    sign_and_hash_event(SIG_ASSERT_ROOM_VERSION, "localhost", event.key_id, event.signing_key_b64, &mut pdu)
+        .expect("sign_and_hash_event must sign our own PDU");
+
+    (pdu, finalized.event_id)
+}
+
+/// Register a second local user and seed their joined membership in `room_id`.
+///
+/// The minimal federation transaction router does not carry the full client join
+/// wiring, so membership is seeded through the real membership table instead.
+async fn register_and_join_room(
+    app: &axum::Router,
+    pool: &Arc<sqlx::PgPool>,
+    room_id: &str,
+    prefix: &str,
+) -> (String, String) {
+    let (token, user_id) = register_user_via_client(app, prefix).await;
+    sqlx::query("INSERT INTO room_memberships (room_id, user_id, membership) VALUES ($1, $2, 'join')")
+        .bind(room_id)
+        .bind(&user_id)
+        .execute(&**pool)
+        .await
+        .expect("seeding joined membership for the second test user must succeed");
+    (token, user_id)
+}
+
+async fn fetch_create_event_id(pool: &Arc<sqlx::PgPool>, room_id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT event_id FROM events WHERE room_id = $1 AND event_type = 'm.room.create' \
+         ORDER BY origin_server_ts ASC LIMIT 1",
+    )
+    .bind(room_id)
+    .fetch_one(&**pool)
+    .await
+    .expect("the room must have an m.room.create event")
+}
+
+#[tokio::test]
+async fn test_inbound_redaction_from_low_power_member_is_rejected() {
+    let key_id = "ed25519:u8_redact_auth";
+    let Some((_isolated, fixture)) = signed_pdu_fixture(key_id, [94u8; 32], "u8_redact_auth").await else {
+        return;
+    };
+    let creator = fixture.pdu["sender"].as_str().expect("fixture sender").to_string();
+    let (_attacker_token, attacker) =
+        register_and_join_room(&fixture.app, &fixture.pool, &fixture.room_id, "u8_redactor").await;
+    let target = seed_redaction_target(&fixture.pool, &fixture.room_id, &creator).await;
+    let create_event_id = fetch_create_event_id(&fixture.pool, &fixture.room_id).await;
+
+    let (pdu, _) = build_signed_redaction_pdu(
+        &fixture.room_id,
+        &attacker,
+        &target,
+        &create_event_id,
+        key_id,
+        &fixture.signing_key_b64,
+    );
+    let response = fixture.send("u8_redact_auth_1", &pdu).await;
+    let result = SignedPduFixture::single_result(&response);
+    assert_ne!(result["success"], json!(true), "low-power member must not redact another user's event: {result}");
+    assert!(result.get("error").is_some(), "rejection must explain itself: {result}");
+
+    let redacted: bool = sqlx::query_scalar("SELECT is_redacted FROM events WHERE event_id = $1")
+        .bind(&target)
+        .fetch_one(&*fixture.pool)
+        .await
+        .unwrap();
+    assert!(!redacted, "rejected redaction must not mutate the target event");
+}
+
+#[tokio::test]
+async fn test_inbound_member_ban_from_low_power_member_is_rejected() {
+    let key_id = "ed25519:u8_member_auth";
+    let Some((_isolated, fixture)) = signed_pdu_fixture(key_id, [95u8; 32], "u8_member_auth").await else {
+        return;
+    };
+    let creator = fixture.pdu["sender"].as_str().expect("fixture sender").to_string();
+    let (_attacker_token, attacker) =
+        register_and_join_room(&fixture.app, &fixture.pool, &fixture.room_id, "u8_member_attacker").await;
+    let create_event_id = fetch_create_event_id(&fixture.pool, &fixture.room_id).await;
+
+    let (pdu, event_id) = build_signed_state_event_pdu(&SignedStateEvent {
+        event_type: "m.room.member",
+        state_key: &creator,
+        content: &json!({ "membership": "ban", "reason": "forged inbound ban" }),
+        room_id: &fixture.room_id,
+        sender: &attacker,
+        create_event_id: &create_event_id,
+        key_id,
+        signing_key_b64: &fixture.signing_key_b64,
+    });
+    let response = fixture.send("u8_member_auth_1", &pdu).await;
+    let result = SignedPduFixture::single_result(&response);
+    assert_ne!(result["success"], json!(true), "low-power member must not ban the creator: {result}");
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("ban") || error.contains("permission"), "unexpected rejection reason: {result}");
+
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_one(&*fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0, "rejected member event must not be persisted");
+}
+
+#[tokio::test]
+async fn test_inbound_power_levels_self_escalation_is_rejected() {
+    let key_id = "ed25519:u8_pl_auth";
+    let Some((_isolated, fixture)) = signed_pdu_fixture(key_id, [96u8; 32], "u8_pl_auth").await else {
+        return;
+    };
+    let creator = fixture.pdu["sender"].as_str().expect("fixture sender").to_string();
+    let (_attacker_token, attacker) =
+        register_and_join_room(&fixture.app, &fixture.pool, &fixture.room_id, "u8_pl_escalator").await;
+
+    // Seed a power_levels state where the attacker sits at PL 50 and the
+    // m.room.power_levels write threshold is 50, so `verify_state_event_write`
+    // passes and only `verify_power_levels_change` can stop the escalation.
+    let mut current = json!({
+        "users_default": 0,
+        "events_default": 0,
+        "state_default": 50,
+        "ban": 50,
+        "kick": 50,
+        "redact": 50,
+        "invite": 0,
+        "users": {},
+        "events": { "m.room.power_levels": 50 }
+    });
+    current["users"][&attacker] = json!(50);
+    let seeded_pl_id = format!("$seed_pl_{}:localhost", uuid::Uuid::new_v4().as_simple());
+    let storage = EventStorage::new(&fixture.pool, "localhost".to_string());
+    storage
+        .create_event(
+            synapse_storage::event::CreateEventParams {
+                event_id: seeded_pl_id.clone(),
+                room_id: fixture.room_id.clone(),
+                user_id: creator.clone(),
+                event_type: "m.room.power_levels".to_string(),
+                content: current.clone(),
+                state_key: Some(String::new()),
+                origin_server_ts: chrono::Utc::now().timestamp_millis() + 60_000,
+                redacts: None,
+            },
+            None,
+        )
+        .await
+        .expect("seeding the intermediate power_levels state must succeed");
+
+    let create_event_id = fetch_create_event_id(&fixture.pool, &fixture.room_id).await;
+    let mut escalation = current.clone();
+    escalation["users"][&attacker] = json!(100);
+    let (pdu, event_id) = build_signed_state_event_pdu(&SignedStateEvent {
+        event_type: "m.room.power_levels",
+        state_key: "",
+        content: &escalation,
+        room_id: &fixture.room_id,
+        sender: &attacker,
+        create_event_id: &create_event_id,
+        key_id,
+        signing_key_b64: &fixture.signing_key_b64,
+    });
+    let response = fixture.send("u8_pl_auth_1", &pdu).await;
+    let result = SignedPduFixture::single_result(&response);
+    assert_ne!(result["success"], json!(true), "PL-50 member must not raise itself above its own level: {result}");
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("power level") || error.contains("higher"),
+        "escalation must be rejected by verify_power_levels_change: {result}"
+    );
+
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_one(&*fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0, "rejected power_levels event must not be persisted");
 }

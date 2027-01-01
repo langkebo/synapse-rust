@@ -587,7 +587,9 @@ async fn test_voice_upload_accepts_body_above_the_axum_default_limit() {
 
     let token = create_test_user(&app).await;
     // 2.5 MiB：> 2 MiB（axum 默认），< 4 MiB（权威上限）。
-    let audio = vec![0u8; 2_621_440];
+    // 前 4 字节是合法 MP3 帧头，保证服务端 MIME 嗅探识别为 audio/mpeg。
+    let mut audio = vec![0u8; 2_621_440];
+    audio[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
     let (status, json) = upload_voice_body(&app, &token, &audio, "multipart/form-data", true).await;
     assert_eq!(
         status,
@@ -836,4 +838,13 @@ async fn test_voice_upload_streamed_body_without_content_length_is_still_rejecte
         "流式超限 body 必须被拒（要么 413，要么解析层 400），实得 {status}: {json}"
     );
     assert!(status != StatusCode::OK, "流式超限 body 绝不能成功，响应: {json}");
+}
+
+#[tokio::test]
+async fn test_voice_upload_rejects_non_audio_bytes_despite_audio_declaration() {
+    let app = super::setup_fresh_test_app().await;
+    let token = create_test_user(&app).await;
+    let (status, json) =
+        upload_voice_body(&app, &token, b"this is not an audio file at all", "multipart/form-data", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "伪造 audio/mpeg 的非音频字节必须被嗅探拒绝: {json}");
 }

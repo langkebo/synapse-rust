@@ -16,9 +16,12 @@ impl super::MediaDomainService {
     ///
     /// - 管理员：放行（与 quarantine 口径一致）；
     /// - 未接入数据库：放行（单元测试 / 未配置 pool）；
-    /// - 非房间媒体：放行（头像、表情、上传后未发送的文件）；
     /// - 房间媒体 + 匿名：401 `M_MISSING_TOKEN`；
-    /// - 房间媒体 + 非成员：403 `M_FORBIDDEN`。
+    /// - 房间媒体 + 非成员：403 `M_FORBIDDEN`；
+    /// - 未被房间引用的本地媒体 + 匿名：默认拒绝（401 `M_MISSING_TOKEN`），
+    ///   避免私密或加密附件 URI 泄露后绕过成员校验；登录用户仍可访问头像等
+    ///   非消息媒体；
+    /// - 未被房间引用的远端缓存媒体 + 匿名：保持 legacy 代理语义放行。
     ///
     /// 带有效签名（`?signature=&expires=`）的 URL 由 web 层直接放行，不进入这里。
     pub async fn ensure_media_room_membership(
@@ -36,17 +39,27 @@ impl super::MediaDomainService {
             return Ok(());
         };
 
-        if !access.room_scoped || access.is_member {
+        if access.is_member {
             return Ok(());
         }
 
-        match user_id {
-            Some(_) => Err(ApiError::forbidden(format!(
-                "Media {server_name}/{media_id} is referenced by a room the user has not joined"
-            ))),
-            None => Err(ApiError::missing_token(format!(
-                "Media {server_name}/{media_id} is referenced by a room; an access token is required"
-            ))),
+        if access.room_scoped {
+            return match user_id {
+                Some(_) => Err(ApiError::forbidden(format!(
+                    "Media {server_name}/{media_id} is referenced by a room the user has not joined"
+                ))),
+                None => Err(ApiError::missing_token(format!(
+                    "Media {server_name}/{media_id} is referenced by a room; an access token is required"
+                ))),
+            };
         }
+
+        // 未被任何房间事件引用的媒体无法证明其公开性：本地媒体默认要求认证，
+        // 防止加密附件或缩略图因反查遗漏而被匿名读取。
+        if user_id.is_none() && server_name == self.media_service.server_name() {
+            return Err(ApiError::missing_token(format!("Media {server_name}/{media_id} requires an access token")));
+        }
+
+        Ok(())
     }
 }

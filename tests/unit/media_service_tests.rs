@@ -272,13 +272,14 @@ fn test_get_thumbnail_success() {
     let rt = Runtime::new().unwrap();
     rt.block_on(async {
         let (media_service, _temp_dir) = create_test_media_service().await;
-        let content = create_decodable_png(64);
+        let content = create_decodable_png(256);
 
         let upload_result =
             media_service.upload_media("@alice:example.com", &content, "image/png", None).await.unwrap();
 
         let media_id = upload_result["media_id"].as_str().unwrap();
 
+        // 请求 100 会归一到固定尺寸桶 128。
         let result = media_service.get_thumbnail("example.com", media_id, 100, 100, "scale", false).await;
 
         assert!(result.is_ok(), "Should get thumbnail");
@@ -290,8 +291,8 @@ fn test_get_thumbnail_success() {
         let decoded = image::load_from_memory(&thumbnail).expect("thumbnail should decode as an image");
         assert_eq!(
             (decoded.width(), decoded.height()),
-            (100, 100),
-            "scale to 100x100 from a square source must yield exactly 100x100"
+            (128, 128),
+            "scale request 100x100 must normalize to the 128x128 bucket"
         );
     });
 }
@@ -443,4 +444,46 @@ fn test_upload_large_content() {
         let file_metadata = std::fs::metadata(file_path.unwrap()).expect("Failed to read file metadata");
         assert_eq!(file_metadata.len(), 1024 * 1024);
     });
+}
+
+#[tokio::test]
+async fn test_cleanup_stale_upload_temp_files() {
+    let (media_service, temp_dir) = create_test_media_service().await;
+    let old_file = temp_dir.path().join(".upload-old.tmp");
+    let fresh_file = temp_dir.path().join(".upload-fresh.tmp");
+    let unrelated = temp_dir.path().join("keep.tmp");
+    fs::write(&old_file, b"old").unwrap();
+    fs::write(&fresh_file, b"fresh").unwrap();
+    fs::write(&unrelated, b"keep").unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&old_file)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(old_time))
+        .unwrap();
+
+    let removed = media_service
+        .cleanup_stale_upload_temp_files(std::time::Duration::from_secs(3600))
+        .await
+        .expect("cleanup should succeed");
+    assert_eq!(removed, 1);
+    assert!(!old_file.exists(), "stale temp upload must be removed");
+    assert!(fresh_file.exists(), "fresh temp upload must be kept");
+    assert!(unrelated.exists(), "non-temp-upload file must be kept");
+}
+
+#[tokio::test]
+async fn test_thumbnail_dimensions_are_normalized_to_buckets() {
+    let (media_service, _temp_dir) = create_test_media_service().await;
+    let content = create_decodable_png(128);
+    let upload = media_service.upload_media("@alice:example.com", &content, "image/png", None).await.unwrap();
+    let media_id = upload["media_id"].as_str().unwrap();
+
+    let tiny_a = media_service.get_thumbnail("test.local", media_id, 33, 33, "scale", false).await.unwrap();
+    let tiny_b = media_service.get_thumbnail("test.local", media_id, 64, 64, "scale", false).await.unwrap();
+    assert_eq!(tiny_a, tiny_b, "33x33 and 64x64 must normalize to the same bucket and cache entry");
+
+    let larger = media_service.get_thumbnail("test.local", media_id, 65, 65, "scale", false).await.unwrap();
+    assert_ne!(tiny_a, larger, "next bucket must produce a distinct thumbnail");
 }

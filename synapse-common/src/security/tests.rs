@@ -443,11 +443,14 @@ fn test_resolve_host_checked_localhost_rejected_by_loopback_blacklist() {
 }
 
 #[test]
-fn test_resolve_host_checked_localhost_allowed_returns_loopback() {
-    // 空黑名单：localhost 解析成功且返回 127.0.0.1（供钉扎）。
+fn test_resolve_host_checked_rejects_loopback_even_with_empty_blacklist() {
+    // 即使调用方传入空黑名单，loopback / unspecified 等特殊地址也必须被硬编码拒绝。
     let blacklist: Vec<String> = vec![];
-    let ips = resolve_host_checked("localhost", &blacklist).expect("localhost resolves via hosts file");
-    assert!(ips.contains(&"127.0.0.1".parse::<IpAddr>().unwrap()));
+    assert!(resolve_host_checked("localhost", &blacklist).is_err());
+    assert!(resolve_host_checked("127.0.0.1", &blacklist).is_err());
+    assert!(resolve_host_checked("0.0.0.0", &blacklist).is_err());
+    assert!(resolve_host_checked("::", &blacklist).is_err());
+    assert!(resolve_host_checked("::ffff:127.0.0.1", &blacklist).is_err());
 }
 
 #[test]

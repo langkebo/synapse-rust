@@ -653,17 +653,8 @@ impl MembershipService {
     /// events skipped the transition table the client path enforces.
     ///
     /// Deliberately narrow to avoid rejecting legitimate backfilled state:
-    /// - `leave` (leave / kick / unban) is accepted idempotently.
-    /// - Power-level authorization is validated via the event's auth-event
-    ///   chain elsewhere, not here, so power is delegated (state-only ctx).
-    /// - For joins, join-rule authorization is deferred to the resident server
-    ///   that signed the join, so a permissive rule is used; only the ban
-    ///   dimension is enforced locally (a banned user cannot re-join).
-    /// - For knocks, the room's real join rule is enforced (the room must
-    ///   actually allow knocking).
-    ///
-    /// Fails closed on illegal transitions (banned re-join, invite of a banned
-    /// user, self-ban, already-joined re-invite, knock into a non-knock room).
+    /// Validate an inbound federated membership event using the room's real
+    /// join rule, visibility/ban state and power-level permissions.
     pub async fn authorize_inbound_member_transition(
         &self,
         room_id: &str,
@@ -671,23 +662,30 @@ impl MembershipService {
         target: &str,
         to: Membership,
     ) -> ApiResult<()> {
-        if to == Membership::Leave {
-            return Ok(());
-        }
         let (from, target_is_banned) = self.resolve_membership_from(room_id, target).await?;
-        let join_rule = if to == Membership::Knock { self.resolve_join_rule(room_id).await? } else { JoinRule::Public };
-        let ctx = TransitionCtx::state_only(join_rule, sender == target, target_is_banned, /* restricted */ true);
+        let (join_rule, allowed_rooms) = self.resolve_join_rule_and_allow(room_id).await?;
+        let restricted_join_authorized =
+            if to == Membership::Join && matches!(join_rule, JoinRule::Restricted | JoinRule::KnockRestricted) {
+                let mut authorized = false;
+                for allowed_room in &allowed_rooms {
+                    let (membership, _) = self.resolve_membership_from(allowed_room, target).await?;
+                    if membership == Some(Membership::Join) {
+                        authorized = true;
+                        break;
+                    }
+                }
+                authorized
+            } else {
+                false
+            };
+        let ctx = TransitionCtx::state_only(join_rule, sender == target, target_is_banned, restricted_join_authorized);
         is_legal(from, to, &ctx).map_err(ApiError::from)?;
+        let content = serde_json::json!({ "membership": to.to_string() });
+        self.room_auth.verify_membership_state_write(room_id, sender, target, &content).await?;
 
-        // An invite arriving over federation is the same invite as one issued
-        // locally, so it goes through the same gate. Checked after the
-        // transition table so a locally-illegal invite does not cost a query.
         if to == Membership::Invite {
             self.authorize_invite_policy(room_id, sender, target).await?;
         }
-
-        // B-3: an inbound join is still an admission decision — a blocked user
-        // must not gain membership through the federation path.
         if to == Membership::Join {
             self.invite_policy_gate.check_join_allowed(room_id, target).await?;
         }

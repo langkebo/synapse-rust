@@ -38,6 +38,15 @@ impl MembershipService {
         // and a remote invitee must not be a way around the policy.
         self.authorize_invite_policy(room_id, inviter_id, invitee_id).await?;
 
+        // Authorisation and state-machine validation must run for remote invitees
+        // too: the federation branch must never bypass the inviter's power level
+        // or invite transition rules.
+        self.room_auth.can_invite_user(room_id, inviter_id).await?;
+        let (from, target_is_banned) = self.resolve_membership_from(room_id, invitee_id).await?;
+        let ctx =
+            TransitionCtx::state_only(JoinRule::Invite, /* actor_is_target */ false, target_is_banned, false);
+        is_legal(from, Membership::Invite, &ctx)?;
+
         // If the invitee is on a remote server, use the federation invite
         // flow instead of the local invite path.
         if self.is_remote_user(invitee_id) {
@@ -54,15 +63,6 @@ impl MembershipService {
         {
             return Err(ApiError::not_found("User not found".to_string()));
         }
-
-        self.room_auth.can_invite_user(room_id, inviter_id).await?;
-
-        // State-machine gate: reject inviting a banned/already-joined user.
-        // Power was enforced by `can_invite_user` above.
-        let (from, target_is_banned) = self.resolve_membership_from(room_id, invitee_id).await?;
-        let ctx =
-            TransitionCtx::state_only(JoinRule::Invite, /* actor_is_target */ false, target_is_banned, false);
-        is_legal(from, Membership::Invite, &ctx)?;
 
         // Admission runs before the state change so a refusal leaves no residue.
         let event_id = generate_event_id(&self.server_name);

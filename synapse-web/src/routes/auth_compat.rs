@@ -186,8 +186,32 @@ pub(crate) async fn register(
         Some(text)
     });
 
-    let response =
-        ctx.registration_service.register_user(&username, password, displayname, initial_device_display_name).await?;
+    // Atomically reserve the registration token before account creation so
+    // concurrent requests cannot all pass validation and exceed the quota.
+    let token_id = if let Some(token) = proof.token.as_deref() {
+        match ctx.registration_token_service.reserve_token(token).await? {
+            Some(id) => Some(id),
+            None => return Err(ApiError::bad_request("Registration token is invalid or exhausted".to_string())),
+        }
+    } else {
+        None
+    };
+
+    let response = match ctx
+        .registration_service
+        .register_user(&username, password, displayname, initial_device_display_name)
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            if let Some(token_id) = token_id {
+                if let Err(release_error) = ctx.registration_token_service.release_token_reservation(token_id).await {
+                    tracing::error!(token_id, error = %release_error, "Failed to release registration token reservation");
+                }
+            }
+            return Err(error);
+        }
+    };
     let user_id = response.get("user_id").and_then(Value::as_str).unwrap_or_default().to_string();
 
     if let Some(email) = proof.email.as_deref() {
@@ -214,15 +238,22 @@ pub(crate) async fn register(
         }
     }
 
-    // 先建号再消费凭证：token / captcha 的校验已在建号前完成，这里失败只影响
-    // 用量统计，不应把已成功的注册回滚成错误响应。
-    if let Some(token) = proof.token {
+    // 注册 token 已在建号前原子占用；这里只补记用量审计行，失败不影响已成功注册。
+    if let (Some(token), Some(token_id)) = (proof.token.as_deref(), token_id) {
         if let Err(err) = ctx
             .registration_token_service
-            .use_token(&token, &user_id, Some(&username), registration_email, Some(&client_ip), user_agent)
+            .record_token_usage(synapse_services::registration_token_service::TokenAuditInput {
+                token_id,
+                token,
+                user_id: &user_id,
+                username: Some(&username),
+                email: registration_email,
+                ip_address: Some(&client_ip),
+                user_agent,
+            })
             .await
         {
-            tracing::error!(user_id = %user_id, "注册成功但消费注册 token 失败: {err}");
+            tracing::error!(user_id = %user_id, "注册成功但记录注册 token 用量失败: {err}");
         }
     }
     if let Some(captcha_id) = proof.captcha_id {

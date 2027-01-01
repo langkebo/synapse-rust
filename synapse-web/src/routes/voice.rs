@@ -151,9 +151,10 @@ async fn get_voice_config(
     })))
 }
 
-#[axum::debug_handler]
+#[axum::debug_handler(state = AppState)]
 async fn upload_voice_message(
     State(ctx): State<RoomContext>,
+    State(app): State<AppState>,
     auth_user: AuthenticatedUser,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, ApiError> {
@@ -226,13 +227,8 @@ async fn upload_voice_message(
         return Err(ApiError::bad_request(format!("Voice message too large. Max size is {} bytes", max_size)));
     }
 
-    let content_type = content_type
-        .unwrap_or_else(|| infer::get(&content).map_or_else(|| "audio/ogg".to_string(), |k| k.mime_type().to_string()));
-    // 归一化：接受 `audio/mp3` 别名、大小写与 `;` 参数，落库统一为规范 MIME。
-    let content_type = synapse_services::voice_service::VoiceService::normalize_audio_content_type(&content_type);
-
-    // Validate audio content type
-    synapse_services::voice_service::VoiceService::validate_audio_content_type(&content_type)?;
+    let declared_content_type = content_type.as_deref().unwrap_or("");
+    let content_type = sniff_voice_content_type(declared_content_type, &content)?;
 
     // Check room membership if room_id is provided
     if let Some(ref rid) = room_id {
@@ -240,17 +236,67 @@ async fn upload_voice_message(
             .await?;
     }
 
+    // 与普通媒体上传一致：内容扫描在落盘前执行，扫描器启用时 fail-closed。
+    synapse_services::content_scanner::scan_when_enabled(
+        ctx.content_scanner.as_ref(),
+        ctx.metrics.as_ref(),
+        &auth_user.user_id,
+        content.clone(),
+        synapse_common::content_scanner::ContentType::MediaAudio,
+    )
+    .await?;
+
+    // 统一走 MediaDomainService：配额检查、用量登记与媒体落盘一次完成。
+    let media_result = app
+        .services
+        .extensions
+        .media_domain_service
+        .upload_media(&auth_user.user_id, &content, &content_type, None)
+        .await?;
+
     let result = voice_service
-        .upload_voice_message(VoiceMessageUploadParams {
-            user_id: auth_user.user_id,
-            room_id,
-            content,
-            content_type,
-            duration_ms,
-            waveform,
-        })
+        .record_uploaded_voice(
+            VoiceMessageUploadParams {
+                user_id: auth_user.user_id,
+                room_id,
+                content,
+                content_type,
+                duration_ms,
+                waveform,
+            },
+            media_result,
+        )
         .await;
     voice_upload_response(result)
+}
+
+/// 对语音内容做字节嗅探并校验其与客户端声明一致。
+///
+/// 语音只能保存服务端识别出的音频类型；嗅探失败、类型不在白名单或与声明冲突
+/// 一律拒绝，避免把任意字节伪装成音频绕过媒体策略。
+fn sniff_voice_content_type(declared: &str, content: &[u8]) -> Result<String, ApiError> {
+    use synapse_services::voice_service::VoiceService;
+
+    let Some(kind) = infer::get(content) else {
+        return Err(ApiError::bad_request("Unable to detect audio content type".to_string()));
+    };
+    let sniffed = match kind.mime_type() {
+        "application/ogg" => "audio/ogg",
+        "video/webm" => "audio/webm",
+        "video/mp4" => "audio/mp4",
+        "audio/x-wav" | "audio/wave" => "audio/wav",
+        "audio/x-flac" => "audio/flac",
+        other => other,
+    };
+    let sniffed = VoiceService::normalize_audio_content_type(sniffed);
+    VoiceService::validate_audio_content_type(&sniffed)?;
+    let declared = VoiceService::normalize_audio_content_type(declared);
+    if !declared.is_empty() && declared != "application/octet-stream" && declared != sniffed {
+        return Err(ApiError::bad_request(format!(
+            "Declared content type {declared} does not match detected audio type {sniffed}"
+        )));
+    }
+    Ok(sniffed)
 }
 
 #[axum::debug_handler]

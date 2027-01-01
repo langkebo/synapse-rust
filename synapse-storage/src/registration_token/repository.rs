@@ -11,6 +11,24 @@ pub struct RegistrationTokenStorage {
     pool: Arc<PgPool>,
 }
 
+/// Fields recorded in the registration token usage audit row.
+pub struct TokenAuditInput<'a> {
+    /// Surrogate id of the reserved token row.
+    pub token_id: i64,
+    /// Token string used for registration.
+    pub token: &'a str,
+    /// Matrix user id created with the token.
+    pub user_id: &'a str,
+    /// Local username chosen at registration.
+    pub username: Option<&'a str>,
+    /// Registered email address, if any.
+    pub email: Option<&'a str>,
+    /// Caller IP address, if known.
+    pub ip_address: Option<&'a str>,
+    /// Caller User-Agent header, if known.
+    pub user_agent: Option<&'a str>,
+}
+
 impl RegistrationTokenStorage {
     /// See [`new`].
     pub fn new(pool: &Arc<PgPool>) -> Self {
@@ -188,45 +206,53 @@ impl RegistrationTokenStorage {
         }
     }
 
-    /// See [`use_token`].
-    pub async fn use_token(
-        &self,
-        token: &str,
-        user_id: &str,
-        username: Option<&str>,
-        email: Option<&str>,
-        ip_address: Option<&str>,
-        user_agent: Option<&str>,
-    ) -> Result<bool, sqlx::Error> {
-        let validation = self.validate_token(token).await?;
-
-        if !validation.is_valid {
-            return Ok(false);
-        }
-
-        let token_id = match validation.token_id {
-            Some(id) => id,
-            None => {
-                tracing::error!("Token validation succeeded but token_id is None");
-                return Ok(false);
-            }
-        };
+    /// Atomically reserve one use of `token` before account creation.
+    ///
+    /// The quota predicate lives in the `WHERE` clause so concurrent requests
+    /// for a single-use or `max_uses` token can never both pass.
+    pub async fn reserve_token(&self, token: &str) -> Result<Option<i64>, sqlx::Error> {
         let now = current_timestamp_millis();
-
-        sqlx::query!(
+        let row = sqlx::query!(
             r"
             UPDATE registration_tokens
             SET uses_count = uses_count + 1,
                 is_used = CASE WHEN token_type = 'single_use' THEN TRUE ELSE is_used END,
                 last_used_ts = $2
+            WHERE token = $1
+              AND is_enabled = TRUE
+              AND (expires_at IS NULL OR expires_at > $2)
+              AND (max_uses = 0 OR uses_count < max_uses)
+              AND (token_type <> 'single_use' OR is_used = FALSE)
+            RETURNING id
+            ",
+            token,
+            now,
+        )
+        .fetch_optional(&*self.pool)
+        .await?;
+        Ok(row.map(|row| row.id))
+    }
+
+    /// Release a reservation when account creation fails after the atomic reserve.
+    pub async fn release_token_reservation(&self, token_id: i64) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r"
+            UPDATE registration_tokens
+            SET uses_count = GREATEST(uses_count - 1, 0),
+                is_used = CASE WHEN token_type = 'single_use' THEN FALSE ELSE is_used END
             WHERE id = $1
             ",
             token_id,
-            now,
         )
         .execute(&*self.pool)
         .await?;
+        Ok(())
+    }
 
+    /// Record the usage audit row after the account has been created.
+    pub async fn record_token_usage(&self, usage: TokenAuditInput<'_>) -> Result<(), sqlx::Error> {
+        let TokenAuditInput { token_id, token, user_id, username, email, ip_address, user_agent } = usage;
+        let now = current_timestamp_millis();
         sqlx::query!(
             r"
             INSERT INTO registration_token_usage (
@@ -244,7 +270,24 @@ impl RegistrationTokenStorage {
         )
         .execute(&*self.pool)
         .await?;
+        Ok(())
+    }
 
+    /// See [`use_token`].
+    pub async fn use_token(
+        &self,
+        token: &str,
+        user_id: &str,
+        username: Option<&str>,
+        email: Option<&str>,
+        ip_address: Option<&str>,
+        user_agent: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(token_id) = self.reserve_token(token).await? else {
+            return Ok(false);
+        };
+        self.record_token_usage(TokenAuditInput { token_id, token, user_id, username, email, ip_address, user_agent })
+            .await?;
         Ok(true)
     }
 

@@ -5,13 +5,42 @@ use crate::utils::auth::resolve_request_id;
 use rand::TryRngCore;
 use synapse_common::MatrixErrorCode;
 
-/// 生成 6 位数字邮箱注册验证码（与客户端 6 位 PIN 输入一致）。
+/// 生成 12 位 base32 邮箱注册验证码（60 位熵），避免 6 位数字可被穷举。
 fn generate_email_registration_code() -> Result<String, ApiError> {
-    let mut bytes = [0u8; 4];
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    const CODE_LEN: usize = 12;
+    let mut bytes = [0u8; CODE_LEN];
     rand::rngs::OsRng
         .try_fill_bytes(&mut bytes)
         .map_err(|e| ApiError::internal_with_context("OS entropy source unavailable", &e))?;
-    Ok(format!("{:06}", u32::from_le_bytes(bytes) % 1_000_000))
+    // 256 % 32 == 0：直接取低 5 位无取模偏差。
+    Ok(bytes.iter().map(|byte| ALPHABET[(byte & 0x1F) as usize] as char).collect())
+}
+
+const EMAIL_LOGIN_MAX_FAILURES: u64 = 5;
+const EMAIL_LOGIN_FAILURE_TTL_SECS: u64 = 3600;
+const EMAIL_RESEND_MAX_PER_HOUR: u64 = 5;
+const EMAIL_RESEND_TTL_SECS: u64 = 3600;
+const EMAIL_LOCK_BASE_MS: i64 = 5_000;
+const EMAIL_LOCK_MAX_MS: i64 = 300_000;
+
+fn email_attempt_failure_key(sid: i64) -> String {
+    format!("email_verification:fail:{sid}")
+}
+
+fn email_attempt_lock_key(sid: i64) -> String {
+    format!("email_verification:lock:{sid}")
+}
+
+/// 计算第 `failures` 次失败后的指数退避锁定时间（毫秒）。
+fn email_failure_backoff_ms(failures: u64) -> i64 {
+    let exponent = failures.saturating_sub(1).min(16) as u32;
+    let backoff = EMAIL_LOCK_BASE_MS.saturating_mul(1_i64 << exponent);
+    if failures >= EMAIL_LOGIN_MAX_FAILURES {
+        EMAIL_LOCK_MAX_MS.max(backoff)
+    } else {
+        backoff.min(EMAIL_LOCK_MAX_MS)
+    }
 }
 
 /// Which `/requestToken` flow is being served.
@@ -162,6 +191,17 @@ async fn request_email_verification_inner(
         body.client_secret.as_deref().ok_or_else(|| ApiError::bad_request("client_secret is required".to_string()))?;
 
     let _send_attempt = body.send_attempt.unwrap_or(1);
+
+    // 重发频率限制：同一邮箱 + 用途每小时最多 5 次，缓存不可用时 fail-closed。
+    let resend_key = format!("email_verification:request:{}:{}", purpose.as_str(), email.to_ascii_lowercase());
+    let resend_count = ctx
+        .cache
+        .increment_counter(&resend_key, EMAIL_RESEND_TTL_SECS)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Email verification rate limiter unavailable", e))?;
+    if resend_count > EMAIL_RESEND_MAX_PER_HOUR {
+        return Err(ApiError::rate_limited_with_retry(EMAIL_RESEND_TTL_SECS * 1000));
+    }
 
     // ── Anti-enumeration gate ────────────────────────────────────────────────
     // Resolve the address once, then decide whether what we learned is something
@@ -323,17 +363,56 @@ pub(crate) async fn submit_email_token(
 
     let sid_int: i64 = sid.parse().map_err(|_| ApiError::bad_request("Invalid session ID format".to_string()))?;
 
+    // 每个验证会话的失败次数上限与指数退避锁定。
+    let lock_key = email_attempt_lock_key(sid_int);
+    let now_ms = synapse_common::current_timestamp_millis();
+    if let Some(locked_until) = ctx
+        .cache
+        .get::<i64>(&lock_key)
+        .await
+        .map_err(|e| ApiError::internal_with_cause("Email verification lock lookup failed", e))?
+    {
+        if locked_until > now_ms {
+            return Err(ApiError::rate_limited_with_retry((locked_until - now_ms).max(0) as u64));
+        }
+    }
+
+    let inhibit = ctx.config.server.request_token_inhibit_3pid_errors;
     // `request_token_inhibit_3pid_errors` (default true) also hides *which*
     // session ids exist: without it, an unknown `sid` and a wrong token are
     // rejected with different messages, and `sid` is a small sequential integer,
     // so the difference is trivial to walk.
-    ctx.email_verification_service
-        .validate_and_consume_token(sid_int, token, client_secret, ctx.config.server.request_token_inhibit_3pid_errors)
-        .await?;
+    match ctx.email_verification_service.validate_and_consume_token(sid_int, token, client_secret, inhibit).await {
+        Ok(_) => {
+            let fail_key = email_attempt_failure_key(sid_int);
+            ctx.cache.delete(&fail_key).await;
+            ctx.cache.delete(&lock_key).await;
+            Ok(Json(json!({
+                "success": true
+            })))
+        }
+        Err(error) => {
+            let fail_key = email_attempt_failure_key(sid_int);
+            let failures = ctx
+                .cache
+                .increment_counter(&fail_key, EMAIL_LOGIN_FAILURE_TTL_SECS)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Email verification failure counter failed", e))?;
+            let lock_ms = email_failure_backoff_ms(failures);
+            let locked_until = synapse_common::current_timestamp_millis().saturating_add(lock_ms);
+            let ttl_secs = (lock_ms.max(1000) / 1000) as u64;
+            ctx.cache
+                .set::<i64>(&lock_key, locked_until, ttl_secs)
+                .await
+                .map_err(|e| ApiError::internal_with_cause("Email verification lock write failed", e))?;
 
-    Ok(Json(json!({
-        "success": true
-    })))
+            if inhibit {
+                Err(ApiError::bad_request("Invalid verification token".to_string()))
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -341,11 +420,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registration_email_code_is_six_digits() {
+    fn registration_email_code_has_sufficient_entropy() {
+        let mut observed = std::collections::HashSet::new();
         for _ in 0..64 {
             let code = generate_email_registration_code().expect("OS entropy should be available");
-            assert_eq!(code.len(), 6);
-            assert!(code.bytes().all(|byte| byte.is_ascii_digit()));
+            assert_eq!(code.len(), 12);
+            assert!(code.bytes().all(|byte| byte.is_ascii_uppercase() || (b'2'..=b'7').contains(&byte)));
+            observed.insert(code);
         }
+        assert!(observed.len() > 60, "codes must not repeat trivially");
+    }
+
+    #[test]
+    fn email_failure_backoff_grows_and_caps() {
+        assert_eq!(email_failure_backoff_ms(1), 5_000);
+        assert_eq!(email_failure_backoff_ms(2), 10_000);
+        assert_eq!(email_failure_backoff_ms(3), 20_000);
+        assert_eq!(email_failure_backoff_ms(5), 300_000);
+        assert_eq!(email_failure_backoff_ms(20), 300_000);
     }
 }

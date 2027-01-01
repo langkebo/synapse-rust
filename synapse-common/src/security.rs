@@ -299,7 +299,7 @@ pub fn resolve_host_checked(host: &str, blacklist: &[String]) -> Result<Vec<IpAd
     // parsed (and therefore blacklist-checked) as the address it is.
     let host = strip_ipv6_brackets(host);
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_ip_in_blacklist(&ip, blacklist) {
+        if is_intrinsically_forbidden_ip(&ip) || is_ip_in_blacklist(&ip, blacklist) {
             return Err(format!("IP {ip} is in blacklist"));
         }
         return Ok(vec![ip]);
@@ -311,13 +311,50 @@ pub fn resolve_host_checked(host: &str, blacklist: &[String]) -> Result<Vec<IpAd
                 return Err(format!("Host {host} resolved to no addresses"));
             }
             for addr in &addrs {
-                if is_ip_in_blacklist(addr, blacklist) {
+                if is_intrinsically_forbidden_ip(addr) || is_ip_in_blacklist(addr, blacklist) {
                     return Err(format!("Host {host} resolves to blacklisted IP {addr}"));
                 }
             }
             Ok(addrs)
         }
         Err(e) => Err(format!("Failed to resolve host {host}: {e}")),
+    }
+}
+
+/// 即使调用方传入的黑名单不完整，也必须拒绝的特殊用途地址：
+/// unspecified、loopback、link-local、multicast、保留/私有/文档等网段。
+fn is_intrinsically_forbidden_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            a == 0
+                || a == 10
+                || a == 127
+                || (a == 100 && (b & 0xc0) == 64)
+                || (a == 169 && b == 254)
+                || (a == 172 && (b & 0xf0) == 16)
+                || (a == 192 && b == 168)
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 192 && b == 0 && c == 2)
+                || (a == 198 && (b == 18 || b == 19))
+                || (a == 198 && b == 51 && c == 100)
+                || (a == 203 && b == 0 && c == 113)
+                || a >= 224
+                || v4.is_broadcast()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_intrinsically_forbidden_ip(&IpAddr::V4(mapped));
+            }
+            let first = v6.segments()[0];
+            v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || (first & 0xffc0) == 0xfe80
+                || (first & 0xfe00) == 0xfc00
+                || (first == 0x2001 && v6.segments()[1] == 0x0db8)
+                || (first == 0x0100 && v6.segments()[1] == 0 && v6.segments()[2] == 0 && v6.segments()[3] == 0)
+        }
     }
 }
 

@@ -74,6 +74,7 @@ pub(crate) async fn make_join(
 
     let result: Result<Json<Value>, ApiError> = async {
         validate_federation_user_origin(&auth.origin, &user_id)?;
+        super::check_server_acl(&ctx, &room_id, &auth.origin).await?;
 
         let room_version = federatable_room_version(&ctx, &room_id).await?;
 
@@ -141,6 +142,7 @@ pub(crate) async fn send_join(
 
         let event = body.get("event").ok_or_else(|| ApiError::bad_request("Event required".to_string()))?;
         let user_id = validate_federation_member_event(&auth.origin, &room_id, &event_id, event, "join")?;
+        super::check_server_acl(&ctx, &room_id, &auth.origin).await?;
         // The joining user is remote; ensure a local placeholder row exists so
         // the later `room_memberships` insert does not violate its FK to `users`.
         ctx.user_service.ensure_remote_user(user_id).await?;

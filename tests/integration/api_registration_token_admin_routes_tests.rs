@@ -198,3 +198,43 @@ async fn registration_token_requires_admin() {
     assert_eq!(status, StatusCode::FORBIDDEN, "普通用户必须 403：{value}");
     assert_eq!(value["errcode"], "M_FORBIDDEN", "errcode：{value}");
 }
+
+/// single_use / max_uses=1 令牌并发占用时只能有一个请求成功。
+#[tokio::test]
+async fn registration_token_reservation_is_atomic_under_concurrency() {
+    let ctx = super::TestContext::new().await;
+    let service = ctx.state.services.admin.user.registration_token_service.clone();
+    let token = format!(
+        "single-use-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    );
+    service
+        .create_token(synapse_storage::registration_token::CreateRegistrationTokenRequest {
+            token: Some(token.clone()),
+            token_type: Some("single_use".to_string()),
+            max_uses: Some(1),
+            ..Default::default()
+        })
+        .await
+        .expect("token creation should succeed");
+
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let service = service.clone();
+        let token = token.clone();
+        handles.push(tokio::spawn(async move { service.reserve_token(&token).await }));
+    }
+    let mut winners = Vec::new();
+    for handle in handles {
+        if let Some(id) = handle.await.expect("reserve task must not panic").expect("reserve must succeed") {
+            winners.push(id);
+        }
+    }
+    assert_eq!(winners.len(), 1, "exactly one concurrent request may reserve a single-use token");
+
+    service.release_token_reservation(winners[0]).await.expect("release must succeed");
+    assert!(
+        service.reserve_token(&token).await.expect("reserve must succeed").is_some(),
+        "released reservation must be reusable after a failed registration"
+    );
+}

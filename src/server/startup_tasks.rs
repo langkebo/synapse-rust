@@ -239,6 +239,9 @@ impl SynapseServer {
         let mut media_cleanup_counter: u64 = 0;
         let mut federation_retry_counter: u64 = 0;
         tokio::spawn(async move {
+            if let Err(e) = media_service.cleanup_stale_uploads().await {
+                ::tracing::warn!("Upload temp cleanup at startup failed: {e}");
+            }
             // C1（§19.5 批次 C）：启动时先重放 `federation_queue` 里遗留的 pending 事务。
             // 内存重试队列启动时恒为空 ⇒ 不重放则重启前的失败事务"留痕即丢"。
             match event_broadcaster.replay_pending_transactions().await {
@@ -283,6 +286,11 @@ impl SynapseServer {
                             // 目录只增不减。与媒体清理同一节奏（约每 60 个 tick）执行。
                             if let Err(e) = media_service.cleanup_old_thumbnails(THUMBNAIL_RETENTION_DAYS).await {
                                 ::tracing::warn!("Thumbnail cleanup failed: {}", e);
+                            }
+                            if let Err(e) =
+                                media_service.cleanup_stale_upload_temp_files(std::time::Duration::from_secs(3600)).await
+                            {
+                                ::tracing::warn!("Upload temp cleanup failed: {}", e);
                             }
                         }
                         federation_retry_counter += 1;

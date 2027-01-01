@@ -93,10 +93,16 @@ impl VoiceService {
         room_id.is_some() && is_room_member
     }
 
-    /// See [`upload_voice_message`].
-    pub async fn upload_voice_message(&self, params: VoiceMessageUploadParams) -> ApiResult<serde_json::Value> {
+    /// 记录一段已通过统一媒体域上传链路（配额、内容扫描、MIME 嗅探）的语音消息。
+    ///
+    /// 路由层必须先把内容交给 `MediaDomainService::upload_media`，再把返回结果
+    /// 传入这里，避免绕过媒体配额与内容扫描。
+    pub async fn record_uploaded_voice(
+        &self,
+        params: VoiceMessageUploadParams,
+        media_result: serde_json::Value,
+    ) -> ApiResult<serde_json::Value> {
         Self::validate_audio_content_type(&params.content_type)?;
-
         if params.content.len() > MAX_VOICE_SIZE {
             return Err(ApiError::bad_request(format!(
                 "Voice message too large: {} bytes (max {} bytes)",
@@ -104,9 +110,6 @@ impl VoiceService {
                 MAX_VOICE_SIZE
             )));
         }
-
-        let media_result =
-            self.media_service.upload_media(&params.user_id, &params.content, &params.content_type, None).await?;
 
         let content_uri = media_result["content_uri"].as_str().unwrap_or_default().to_string();
 

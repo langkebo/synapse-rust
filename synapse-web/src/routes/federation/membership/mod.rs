@@ -1,5 +1,6 @@
 /// The `invite` module.
 pub(crate) mod invite;
+mod invite_policy;
 /// The `join` module.
 pub(crate) mod join;
 /// The `knock` module.
@@ -26,9 +27,10 @@ use synapse_common::*;
 // `super::` (instead of the more verbose `super::super::`).
 // ---------------------------------------------------------------------------
 use super::{
-    acquire_with_timeout, decrement_gauge, increment_counter, increment_gauge, observe_histogram, sender_server_name,
-    user_matches_origin, validate_federation_invite_origin_can_observe_room, validate_federation_origin,
-    validate_federation_origin_can_observe_room, validate_federation_origin_shares_user_room,
+    acquire_with_timeout, check_server_acl, decrement_gauge, increment_counter, increment_gauge, observe_histogram,
+    sender_server_name, user_matches_origin, validate_federation_invite_origin_can_observe_room,
+    validate_federation_origin, validate_federation_origin_can_observe_room,
+    validate_federation_origin_shares_user_room,
 };
 
 // ---------------------------------------------------------------------------

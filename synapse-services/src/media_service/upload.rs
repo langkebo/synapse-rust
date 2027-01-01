@@ -68,6 +68,79 @@ impl MediaService {
         Ok(self.media_path.join(format!(".upload-{}.tmp", random_string(16))))
     }
 
+    /// 按默认一小时阈值清理残留上传临时文件。
+    pub async fn cleanup_stale_uploads(&self) -> ApiResult<u64> {
+        self.cleanup_stale_upload_temp_files(std::time::Duration::from_secs(3600)).await
+    }
+
+    /// 清理媒体目录中超过 `max_age` 的 `.upload-*.tmp` 残留文件。
+    ///
+    /// 进程崩溃、请求取消或早期版本缺少 Drop guard 时会留下这些文件；启动时
+    /// 与周期性清理任务调用本方法，防止临时文件不计入配额却无限增长。
+    pub async fn cleanup_stale_upload_temp_files(&self, max_age: std::time::Duration) -> ApiResult<u64> {
+        let media_path = self.media_path.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut removed = 0u64;
+            let entries = match std::fs::read_dir(&media_path) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                Err(error) => {
+                    return Err(ApiError::internal_with_cause(
+                        "Failed to read media directory while cleaning temp uploads",
+                        error,
+                    ));
+                }
+            };
+            let now = std::time::SystemTime::now();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !(name.starts_with(".upload-") && name.ends_with(".tmp")) {
+                    continue;
+                }
+                let metadata = match entry.metadata() {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        ::tracing::warn!(path = %entry.path().display(), %error, "Failed to stat upload temp entry");
+                        continue;
+                    }
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let modified = match metadata.modified() {
+                    Ok(modified) => modified,
+                    Err(error) => {
+                        ::tracing::warn!(path = %entry.path().display(), %error, "Failed to read upload temp file mtime");
+                        continue;
+                    }
+                };
+                let age = match now.duration_since(modified) {
+                    Ok(age) => age,
+                    Err(error) => {
+                        ::tracing::warn!(path = %entry.path().display(), %error, "Upload temp file mtime is in the future");
+                        continue;
+                    }
+                };
+                if age >= max_age {
+                    match std::fs::remove_file(entry.path()) {
+                        Ok(()) => removed += 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            ::tracing::warn!(
+                                path = %entry.path().display(),
+                                %error,
+                                "Failed to remove stale upload temp file"
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(removed)
+        })
+        .await
+        .map_err(|error| ApiError::internal_with_cause("Stale upload cleanup task panicked", error))?
+    }
+
     pub(super) async fn store_media_with_id(
         &self,
         user_id: &str,

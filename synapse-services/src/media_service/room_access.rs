@@ -26,4 +26,21 @@ impl MediaService {
             .map(Some)
             .map_err(|e| ApiError::internal_with_cause("Failed to check room media access", e))
     }
+
+    /// 查询请求方服务器是否在引用该媒体的任一房间中仍有已加入成员。
+    pub async fn media_room_server_access(
+        &self,
+        server_name: &str,
+        media_id: &str,
+        origin_server: &str,
+    ) -> ApiResult<Option<bool>> {
+        let Some(storage) = self.room_access_storage.as_ref() else {
+            return Ok(None);
+        };
+        storage
+            .lookup_server_access(server_name, media_id, origin_server)
+            .await
+            .map(Some)
+            .map_err(|e| ApiError::internal_with_cause("Failed to check room media access", e))
+    }
 }

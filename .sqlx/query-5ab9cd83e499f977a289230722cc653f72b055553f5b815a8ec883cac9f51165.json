@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH refs AS (\n                SELECT DISTINCT room_id\n                FROM events\n                CROSS JOIN LATERAL (\n                    VALUES\n                        (content->>'url'),\n                        (content->'file'->>'url'),\n                        (content->'info'->>'thumbnail_url'),\n                        (content->>'thumbnail_url'),\n                        (content->'info'->'thumbnail_file'->>'url')\n                ) AS candidate(url)\n                WHERE event_type IN ('m.room.message', 'm.sticker', 'm.room.encrypted')\n                  AND candidate.url LIKE 'mxc://%'\n                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 1) = $1\n                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 2) = $2\n            )\n            SELECT EXISTS (\n                SELECT 1\n                FROM refs r\n                JOIN room_memberships rm ON rm.room_id = r.room_id\n                WHERE rm.membership = 'join'\n                  AND SUBSTRING(rm.user_id FROM POSITION(':' IN rm.user_id) + 1) = $3\n            ) AS \"allowed!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "allowed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5ab9cd83e499f977a289230722cc653f72b055553f5b815a8ec883cac9f51165"
+}

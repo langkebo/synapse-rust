@@ -201,20 +201,6 @@ pub(super) fn mtls_rejection(mode: MtlsMode, status: MtlsStatus) -> Option<(&'st
     }
 }
 
-/// 是否为无法参与桌面端 mTLS 证书分发的移动端平台。
-///
-/// 移动端依赖应用层 Client Proof 识别官方客户端；缺少 mTLS 证书时不应在
-/// 进入 Proof 校验前被拦截，否则 `mtls_mode=required` 会直接阻断 Android/iOS。
-pub(super) fn mobile_proof_platform(headers: &HeaderMap) -> bool {
-    let Some(value) = headers.get(synapse_services::client_access::HEADER_PLATFORM) else {
-        return false;
-    };
-    let Ok(platform) = value.to_str() else {
-        return false;
-    };
-    matches!(synapse_common::config::client_access::attestation_platform_group(Some(platform)), "android" | "ios")
-}
-
 /// 请求是否通过 mTLS 校验（兼容旧调用；仅测试使用）。
 #[cfg(test)]
 pub(super) fn mtls_verified(config: &ClientAccessConfig, headers: &HeaderMap, peer_addr: Option<SocketAddr>) -> bool {

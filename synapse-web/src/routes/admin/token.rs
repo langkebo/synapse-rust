@@ -219,11 +219,14 @@ pub async fn get_user_tokens(
 /// See [`delete_user_token`].
 #[axum::debug_handler]
 pub async fn delete_user_token(
-    _admin: AdminUser,
+    admin: AdminUser,
     State(ctx): State<AdminContext>,
     MatrixPath((user_id, token_id)): MatrixPath<(UserId, i64)>,
 ) -> Result<Json<Value>, ApiError> {
     ensure_user_exists(&ctx, user_id.as_str()).await?;
+
+    // 删除访问 token 等价于吊销会话：目标是管理员时与 refresh token 一样要求 super_admin。
+    super::ensure_super_admin_when_target_user_is_admin(&ctx, user_id.as_str(), &admin).await?;
 
     ctx.admin_token_service.delete_user_access_token(user_id.as_str(), token_id).await?;
 

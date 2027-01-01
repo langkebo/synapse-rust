@@ -5,9 +5,8 @@
 //! 2. 码在允许的漂移窗口内可以重复使用（没有重放保护）。
 //!
 //! 现在优先读取 `users.admin_totp_secret`（per-user 密钥，通过 `admin_totp` CLI 登记），
-//! 未配置时回落到共享密钥以兼容存量管理员；per-user 路径上每次成功校验都会记录
-//! `admin_totp_last_used_step`，拒绝早于该时间步的旧码，但允许同一 30 秒时间步内
-//! 复用验证码（例如管理员登录后紧接着执行敏感写操作）。
+//! 未配置时回落到共享密钥以兼容存量管理员；per-user 路径上每次成功校验都会原子
+//! 认领 `admin_totp_last_used_step`，同一时间步或更早时间步的验证码一律拒绝重放。
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
@@ -87,9 +86,6 @@ pub(super) async fn verify_totp_code(
         );
         return Err(ApiError::forbidden("Admin MFA code has already been used".to_string()));
     }
-    // 同一时间步允许复用（O-17 后续优化），因此上面的 `claim` 只在 step 早于
-    // 最近使用步骤时才返回 false；登录后同一 30 秒窗口内的敏感操作可直接复用刚输入的码。
-
     Ok(())
 }
 

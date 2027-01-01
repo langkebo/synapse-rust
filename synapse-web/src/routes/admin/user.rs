@@ -732,14 +732,15 @@ pub async fn create_or_update_user_v2(
     if body.admin.is_some() || body.user_type.is_some() {
         ensure_super_admin_for_privilege_change(&admin)?;
     }
-    // 改密码是另一条接管路径：目标已存在且是管理员时同样要求 super_admin。
-    if body.password.is_some() {
-        let target_is_admin = ctx.user_service.get_user(&user_id).await?.is_some_and(|user| user.is_admin);
-        ensure_super_admin_when_target_is_admin(target_is_admin, &admin)?;
+    // 与服务层一致解析裸用户名；改密/停用管理员目标要求 super_admin，防止绕过守卫。
+    let existing_target = ctx.user_service.get_user_by_identifier(&user_id).await?;
+    if body.password.is_some() || body.deactivated.is_some() {
+        ensure_super_admin_when_target_is_admin(existing_target.as_ref().is_some_and(|u| u.is_admin), &admin)?;
     }
+    let target_user_id = existing_target.as_ref().map_or(user_id.as_str(), |user| user.user_id.as_str());
     ctx.admin_user_service
         .create_or_update_user_v2(
-            &user_id,
+            target_user_id,
             body.displayname.as_deref(),
             body.avatar_url.as_deref(),
             body.admin,
@@ -748,7 +749,7 @@ pub async fn create_or_update_user_v2(
             body.password.as_deref(),
         )
         .await?;
-    audit_user_write(&ctx, &admin.user_id, "admin.user.create_or_update", &user_id, &headers, json!({})).await?;
+    audit_user_write(&ctx, &admin.user_id, "admin.user.create_or_update", target_user_id, &headers, json!({})).await?;
     Ok(Json(json!({})))
 }
 
@@ -756,7 +757,6 @@ pub async fn create_or_update_user_v2(
 #[axum::debug_handler]
 pub async fn get_user_stats(_admin: AdminUser, State(ctx): State<AdminContext>) -> Result<Json<Value>, ApiError> {
     let stats = ctx.admin_user_service.get_user_stats().await?;
-
     Ok(Json(json!({
         "total_users": stats.total_users,
         "active_users": stats.active_users,

@@ -242,48 +242,61 @@ impl InboundPduPipeline {
                 self.pdu_error();
                 return PduOutcome::Rejected { event_id, error: error.to_string() };
             }
+            if event_type == "m.room.power_levels" {
+                if let Err(error) = self.room_auth.verify_power_levels_change(&room_id, user_id, &content).await {
+                    self.pdu_error();
+                    return PduOutcome::Rejected { event_id, error: error.to_string() };
+                }
+            }
         }
 
-        // S5 gap 2: authorize inbound `m.room.member` transitions against the
-        // membership state machine (banned re-join, invite-of-banned, self-ban,
-        // knock into a non-knock room). Power is validated via the auth-event
-        // chain; this fails closed only on illegal state transitions.
+        // 非状态事件同样需要成员资格与发送权限校验，否则已入房低权限远端用户
+        // 可以绕过本地写路径的 power level 检查（尤其是 redaction）。
+        if state_key.is_none() {
+            if let Err(error) = self.room_auth.verify_message_event_write(&room_id, user_id, event_type).await {
+                self.pdu_error();
+                return PduOutcome::Rejected { event_id, error: error.to_string() };
+            }
+        }
+
+        // S5 gap 2: authorize inbound `m.room.member` transitions against the room's
+        // real join rule, membership state machine and power-level checks.
         if event_type == "m.room.member" {
-            let to_membership = content.get("membership").and_then(|v| v.as_str()).and_then(|s| {
-                match s.parse::<Membership>() {
+            let to_membership =
+                content.get("membership").and_then(|v| v.as_str()).and_then(|s| match s.parse::<Membership>() {
                     Ok(m) => Some(m),
                     Err(_) => {
                         ::tracing::warn!(
+                            target: "security_audit",
+                            event = "federation_invalid_membership",
                             event_id = event_id,
                             membership = %s,
-                            "Inbound m.room.member event with unknown membership value; will rely on auth-event chain for validation"
+                            "Rejected inbound m.room.member with unknown membership value"
                         );
                         None
                     }
-                }
-            });
-            if let Some(to) = to_membership {
-                let target = state_key.unwrap_or(user_id);
-                if let Err(error) = self
-                    .room_service
-                    .membership()
-                    .authorize_inbound_member_transition(&room_id, user_id, target, to)
-                    .await
-                {
-                    self.pdu_error();
-                    ::tracing::warn!(
-                        target: "security_audit",
-                        event = "federation_illegal_member_transition",
-                        room_id = room_id,
-                        sender = user_id,
-                        target = target,
-                        membership = ?to,
-                        event_id = event_id,
-                        error = %error,
-                        "Rejected inbound m.room.member with illegal state transition"
-                    );
-                    return PduOutcome::Rejected { event_id, error: error.to_string() };
-                }
+                });
+            let Some(to) = to_membership else {
+                self.pdu_error();
+                return PduOutcome::Rejected { event_id, error: "Invalid m.room.member membership value".to_string() };
+            };
+            let target = state_key.unwrap_or(user_id);
+            if let Err(error) =
+                self.room_service.membership().authorize_inbound_member_transition(&room_id, user_id, target, to).await
+            {
+                self.pdu_error();
+                ::tracing::warn!(
+                    target: "security_audit",
+                    event = "federation_illegal_member_transition",
+                    room_id = room_id,
+                    sender = user_id,
+                    target = target,
+                    membership = ?to,
+                    event_id = event_id,
+                    error = %error,
+                    "Rejected inbound m.room.member with illegal state transition"
+                );
+                return PduOutcome::Rejected { event_id, error: error.to_string() };
             }
         }
 
@@ -297,6 +310,47 @@ impl InboundPduPipeline {
         } else {
             None
         };
+
+        if event_type == "m.room.redaction" {
+            let Some(target_id) = redacts_target.as_deref() else {
+                self.pdu_error();
+                return PduOutcome::Rejected {
+                    event_id,
+                    error: "Redaction event is missing its target event id".to_string(),
+                };
+            };
+            let target_event = match self.room_service.messaging().get_event_by_id(target_id).await {
+                Ok(target) => target,
+                Err(error) => {
+                    self.pdu_error();
+                    return PduOutcome::Rejected { event_id, error: error.to_string() };
+                }
+            };
+            let target_sender = if let Some(target) = target_event {
+                if target.room_id != room_id {
+                    self.pdu_error();
+                    return PduOutcome::Rejected {
+                        event_id,
+                        error: "Redaction target belongs to another room".to_string(),
+                    };
+                }
+                if target.state_key.is_some() && target.user_id != user_id {
+                    if let Err(error) =
+                        self.room_auth.verify_state_event_write(&room_id, user_id, &target.event_type).await
+                    {
+                        self.pdu_error();
+                        return PduOutcome::Rejected { event_id, error: error.to_string() };
+                    }
+                }
+                target.user_id
+            } else {
+                String::new()
+            };
+            if let Err(error) = self.room_auth.can_redact_event(&room_id, user_id, &target_sender).await {
+                self.pdu_error();
+                return PduOutcome::Rejected { event_id, error: error.to_string() };
+            }
+        }
 
         // Extract DAG metadata so we can persist it and detect gaps in the event
         // graph. `prev_events` and `auth_events` are arrays of event id strings;
@@ -347,6 +401,7 @@ impl InboundPduPipeline {
         if !prev_events.is_empty() {
             if let Err(error) = gap_fill::fill_missing_prev_events(gap_fill::GapFillRequest {
                 room_service: &self.room_service,
+                room_auth: self.room_auth.as_ref(),
                 federation_client: self.federation_client.as_ref(),
                 verifier: self.verifier.as_ref(),
                 room_version: &room_version,

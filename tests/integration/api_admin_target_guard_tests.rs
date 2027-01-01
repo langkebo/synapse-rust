@@ -173,6 +173,110 @@ async fn test_plain_admin_cannot_shadow_ban_super_admin() {
     assert_forbidden(call(&app, "POST", &uri, &plain_token, None).await, "POST /v1/users/{user}/shadow_ban");
 }
 
+/// v2 PUT 的密码分支必须解析成规范 user_id 后再判断目标是否为管理员。
+///
+/// 裸用户名（`root`）与完整 MXID 指向同一个 super_admin；服务层
+/// `create_or_update_user_v2` 内部会按裸用户名回退查询，因此守卫只查精确 MXID
+/// 时可以用裸用户名绕过。
+#[tokio::test]
+async fn test_plain_admin_cannot_reset_super_admin_password_via_v2_bare_username() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_token, _) = super::get_admin_token(&app).await;
+    let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
+    let body = json!({ "password": "NewPassword123!" });
+
+    assert_forbidden(
+        call(&app, "PUT", &format!("/_synapse/admin/v2/users/{super_localpart}"), &plain_token, Some(body.clone()))
+            .await,
+        "PUT /v2/users/{裸用户名} 修改 super_admin 密码",
+    );
+    assert_forbidden(
+        call(
+            &app,
+            "PUT",
+            &format!("/_synapse/admin/v2/users/{}", path_user_id(&super_localpart)),
+            &plain_token,
+            Some(body),
+        )
+        .await,
+        "PUT /v2/users/{完整 MXID} 修改 super_admin 密码",
+    );
+}
+
+/// v2 PUT 的 `deactivated` 分支与 v1 `/deactivate` 是同一权限面，不能成为停用 super_admin 的旁路。
+#[tokio::test]
+async fn test_plain_admin_cannot_deactivate_super_admin_via_v2() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_token, _) = super::get_admin_token(&app).await;
+    let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
+    let body = json!({ "deactivated": true });
+
+    assert_forbidden(
+        call(&app, "PUT", &format!("/_synapse/admin/v2/users/{super_localpart}"), &plain_token, Some(body.clone()))
+            .await,
+        "PUT /v2/users/{裸用户名} 停用 super_admin",
+    );
+    assert_forbidden(
+        call(
+            &app,
+            "PUT",
+            &format!("/_synapse/admin/v2/users/{}", path_user_id(&super_localpart)),
+            &plain_token,
+            Some(body),
+        )
+        .await,
+        "PUT /v2/users/{完整 MXID} 停用 super_admin",
+    );
+}
+
+/// 删除访问 token 可以吊销 super_admin 的会话，与吊销 refresh token 同级，必须同样受目标守卫保护。
+#[tokio::test]
+async fn test_plain_admin_cannot_delete_super_admin_token() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_token, _) = super::get_admin_token(&app).await;
+    let (_super_token, super_localpart) = super::get_super_admin_token(&app).await;
+
+    assert_forbidden(
+        call(&app, "DELETE", &format!("/_synapse/admin/v1/users/{super_localpart}/tokens/1"), &plain_token, None).await,
+        "DELETE /v1/users/{裸用户名}/tokens/{token} 删除 super_admin token",
+    );
+    assert_forbidden(
+        call(
+            &app,
+            "DELETE",
+            &format!("/_synapse/admin/v1/users/{}/tokens/1", path_user_id(&super_localpart)),
+            &plain_token,
+            None,
+        )
+        .await,
+        "DELETE /v1/users/{完整 MXID}/tokens/{token} 删除 super_admin token",
+    );
+}
+
+/// 负控：目标为普通用户时，v2 改密仍可由普通 admin 执行。
+#[tokio::test]
+async fn test_plain_admin_can_reset_plain_user_password_via_v2() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_token, _) = super::get_admin_token(&app).await;
+    let plain_target = register_plain_user(&app).await;
+    let uri = format!("/_synapse/admin/v2/users/{plain_target}");
+
+    let (status, body) = call(&app, "PUT", &uri, &plain_token, Some(json!({ "password": "NewPassword123!" }))).await;
+    assert_eq!(status, StatusCode::OK, "普通 admin 重置普通用户密码不应被误拦；body = {body}");
+}
+
+/// 负控：目标为普通用户时，删除 token 请求会走到服务层（不存在时 404，而不是 403）。
+#[tokio::test]
+async fn test_plain_admin_token_delete_guard_allows_plain_user() {
+    let app = super::setup_fresh_test_app().await;
+    let (plain_token, _) = super::get_admin_token(&app).await;
+    let plain_target = register_plain_user(&app).await;
+    let uri = format!("/_synapse/admin/v1/users/{plain_target}/tokens/999999999");
+
+    let (status, body) = call(&app, "DELETE", &uri, &plain_token, None).await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "普通 admin 删除普通用户 token 不应被目标守卫拒绝；body = {body}");
+}
+
 /// 负控：守卫只看"目标是不是管理员"。普通用户仍然可以被普通 admin 停用
 /// —— 否则这把守卫就把日常运维一起收走了。
 ///

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE registration_tokens\n            SET uses_count = uses_count + 1,\n                is_used = CASE WHEN token_type = 'single_use' THEN TRUE ELSE is_used END,\n                last_used_ts = $2\n            WHERE token = $1\n              AND is_enabled = TRUE\n              AND (expires_at IS NULL OR expires_at > $2)\n              AND (max_uses = 0 OR uses_count < max_uses)\n              AND (token_type <> 'single_use' OR is_used = FALSE)\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registration_tokens",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "13a6150cd68020d59e62b786dc05e08049360eb7b281faa6a93b306d3522c972"
+}

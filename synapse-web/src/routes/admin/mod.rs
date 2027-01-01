@@ -97,7 +97,8 @@ pub(crate) async fn ensure_super_admin_when_target_user_is_admin(
     target_user_id: &str,
     admin: &crate::routes::AdminUser,
 ) -> Result<(), synapse_common::ApiError> {
-    let target_is_admin = ctx.user_service.get_user(target_user_id).await?.is_some_and(|user| user.is_admin);
+    let target_is_admin =
+        ctx.user_service.get_user_by_identifier(target_user_id).await?.is_some_and(|user| user.is_admin);
     ensure_super_admin_when_target_is_admin(target_is_admin, admin)
 }
 

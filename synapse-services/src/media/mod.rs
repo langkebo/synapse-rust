@@ -408,7 +408,7 @@ impl MediaDomainService {
         let completed = self.chunked_upload_service.load_completed_upload(upload_id, user_id).await?;
 
         let media_id = random_string(32);
-        let content_type = completed.content_type.as_deref().unwrap_or("application/octet-stream");
+        let content_type = chunked_upload::scan::sniff_mime(&completed.data, completed.content_type.as_deref());
         let size = completed.data.len() as i64;
 
         // FUNC-03: finalizing is an upload, so it goes through the same
@@ -419,7 +419,7 @@ impl MediaDomainService {
                 user_id,
                 &media_id,
                 UploadSource::Buffered(&completed.data),
-                content_type,
+                &content_type,
                 completed.filename.as_deref(),
                 Some(upload_id),
             )

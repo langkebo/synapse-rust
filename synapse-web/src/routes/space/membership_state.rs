@@ -101,11 +101,26 @@ pub(super) async fn invite_user(
     validate_request(&body)?;
 
     with_resolved_space(ctx, space_id.to_string(), |ctx, space| async move {
-        // 空间注册表与 Matrix 房间成员必须同源：邀请先写 m.room.member invite，
-        // 再写 vendor space_members，避免接受邀请加入时 Matrix join 报未被邀请。
-        ctx.room_service.membership().invite_user(&space.room_id, &auth_user.user_id, &body.user_id, None).await?;
+        // 必须先完成空间创建者权限校验，再进行任何矩阵成员写入。
+        ctx.space_service.authorize_space_invite(&space.space_id, &auth_user.user_id).await?;
+
+        // 先写 vendor space_members，再写 Matrix invite；若 Matrix 邀请失败则补偿撤销空间成员记录，
+        // 避免出现空间侧已邀请但房间侧无 invite 的残留（或权限失败时房间 invite 已落库）。
         let member: synapse_services::room::space::SpaceMember =
             ctx.space_service.invite_user(&space.space_id, &body.user_id, &auth_user.user_id).await?;
+        if let Err(error) =
+            ctx.room_service.membership().invite_user(&space.room_id, &auth_user.user_id, &body.user_id, None).await
+        {
+            if let Err(compensation_error) = ctx.space_service.leave_space(&space.space_id, &body.user_id).await {
+                ::tracing::warn!(
+                    space_id = %space.space_id,
+                    user_id = %body.user_id,
+                    error = %compensation_error,
+                    "Failed to compensate space invite after Matrix invite failure"
+                );
+            }
+            return Err(error);
+        }
 
         Ok(created_json_from::<_, SpaceMemberResponse>(SpaceMemberResponse::from(member)))
     })

@@ -33,7 +33,7 @@ pub(crate) use proof::client_access_api_error;
 
 use crate::routes::AppState;
 use binding::{proof_route_kind, request_token};
-use mtls::{mobile_proof_platform, mtls_rejection, mtls_status, MtlsStatus};
+use mtls::{mtls_rejection, mtls_status};
 use nonce::validate_nonce_header;
 use origin::origin_allowed;
 use proof::{error_code, error_text, is_browser_fallback_path, is_exempt, parse_proof_headers};
@@ -90,24 +90,16 @@ pub async fn client_access_middleware(
         let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|info| info.0);
         let status = mtls_status(client_access, request.headers(), peer);
         if let Some((reason, message)) = mtls_rejection(mtls_mode, status) {
-            if status == MtlsStatus::Missing && mobile_proof_platform(request.headers()) {
-                tracing::debug!(
-                    mode = %mode_label(mode),
-                    path = %path,
-                    "mobile client without mTLS certificate; deferring to client proof"
-                );
-            } else {
-                record_rejection(mode, reason);
-                tracing::warn!(
-                    mode = %mode_label(mode),
-                    reason,
-                    path = %path,
-                    "client access rejected"
-                );
-                if enforce {
-                    let error = ClientAccessError::Proof(ClientProofError::Forbidden(message.to_string()));
-                    return error_response(error);
-                }
+            record_rejection(mode, reason);
+            tracing::warn!(
+                mode = %mode_label(mode),
+                reason,
+                path = %path,
+                "client access rejected"
+            );
+            if enforce {
+                let error = ClientAccessError::Proof(ClientProofError::Forbidden(message.to_string()));
+                return error_response(error);
             }
         }
     }

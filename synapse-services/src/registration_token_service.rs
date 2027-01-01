@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use synapse_common::ApiError;
 pub use synapse_storage::registration_token::decode_registration_token_cursor;
+pub use synapse_storage::registration_token::TokenAuditInput;
 use synapse_storage::registration_token::*;
 use tracing::{info, instrument};
 
@@ -98,6 +99,29 @@ impl RegistrationTokenService {
         Ok(result)
     }
 
+    /// Atomically reserve one use of a registration token before account creation.
+    ///
+    /// Returns `Ok(None)` when the token is unknown, disabled, expired or exhausted.
+    pub async fn reserve_token(&self, token: &str) -> Result<Option<i64>, ApiError> {
+        self.storage.reserve_token(token).await.map_err(|e| ApiError::internal_with_cause("Failed to reserve token", e))
+    }
+
+    /// Release an atomic reservation if account creation failed.
+    pub async fn release_token_reservation(&self, token_id: i64) -> Result<(), ApiError> {
+        self.storage
+            .release_token_reservation(token_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to release token reservation", e))
+    }
+
+    /// Record the usage audit row after the account has been created.
+    pub async fn record_token_usage(&self, usage: TokenAuditInput<'_>) -> Result<(), ApiError> {
+        self.storage
+            .record_token_usage(usage)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to record token usage", e))
+    }
+
     /// See [`use_token`].
     #[instrument(skip(self))]
     pub async fn use_token(
@@ -111,20 +135,13 @@ impl RegistrationTokenService {
     ) -> Result<bool, ApiError> {
         info!(user_id = %user_id, "Using registration token");
 
-        let validation = self.validate_token(token).await?;
-
-        if !validation.is_valid {
-            return Err(ApiError::bad_request(validation.error_message.unwrap_or_else(|| "Invalid token".to_string())));
-        }
-
-        let success = self
-            .storage
-            .use_token(token, user_id, username, email, ip_address, user_agent)
-            .await
-            .map_err(|e| ApiError::internal_with_cause("Failed to use token", e))?;
-
-        if !success {
+        let Some(token_id) = self.reserve_token(token).await? else {
             return Err(ApiError::bad_request("Failed to use token"));
+        };
+        let usage = TokenAuditInput { token_id, token, user_id, username, email, ip_address, user_agent };
+        if let Err(error) = self.record_token_usage(usage).await {
+            drop(self.release_token_reservation(token_id).await);
+            return Err(error);
         }
 
         info!(user_id = %user_id, "Used registration token");

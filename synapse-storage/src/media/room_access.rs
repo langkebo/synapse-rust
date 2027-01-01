@@ -1,17 +1,17 @@
 //! 房间媒体的访问判定（MSC3916 / SEC-06）。
 //!
 //! `media_metadata` 不记录媒体属于哪个房间：上传与「把媒体发到房间」是两条独立
-//! 路径（上传时没有房间上下文）。因此房间归属只能从事件内容反查：消息 / 贴纸
-//! 事件的 `content.url` 形如 `mxc://server_name/media_id`。
+//! 路径（上传时没有房间上下文）。因此房间归属只能从事件内容反查：消息 / 贴纸 /
+//! 加密事件的 `content.url`、`content.file.url` 及其缩略图引用均形如
+//! `mxc://server_name/media_id`。
 //!
-//! 这里用与 `idx_events_media_id` 完全一致的表达式取出 `media_id`，一次查询同时
-//! 给出「是否被房间引用」与「请求者是否为引用房间的成员」，避免两次往返。
+//! 一次查询同时给出「是否被房间引用」与「请求者是否为引用房间的成员」，避免两次
+//! 往返。未接入数据库时由服务层跳过校验；接入后未被引用的本地媒体默认拒绝匿名访问
+//! （见 `MediaDomainService::ensure_media_room_membership`）。
 //!
 //! 已知盲区（接受）：
-//! - `m.room.encrypted` 的 `content` 是密文，没有顶层 `url`，其引用的媒体反查
-//!   不到，仍按「非房间媒体」处理；
-//! - 房间头像等状态事件（`m.room.avatar`）不参与判定，保持匿名可读；
-//! - 仅在消息被发送后才有房间归属：上传后未发送的媒体仍是匿名可读。
+//! - 房间头像等状态事件（`m.room.avatar`）不参与判定，登录用户仍可访问；
+//! - 仅在消息被发送后才有房间归属。
 
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -48,17 +48,26 @@ impl MediaRoomAccessStorage {
         media_id: &str,
         user_id: Option<&str>,
     ) -> Result<MediaRoomAccess, sqlx::Error> {
-        // 表达式与 `idx_events_media_id` 的一致性是索引可用的前提，改动时同步迁移。
+        // 覆盖明文消息、贴纸与加密事件（content.file.url / info.thumbnail_url 等），
+        // 避免加密附件或缩略图逃出房间归属反查。
         sqlx::query_as!(
             MediaRoomAccess,
             r#"
             WITH refs AS (
                 SELECT DISTINCT room_id
                 FROM events
-                WHERE event_type IN ('m.room.message', 'm.sticker')
-                  AND content->>'url' LIKE 'mxc://%'
-                  AND SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 1) = $1
-                  AND SPLIT_PART(SUBSTRING(content->>'url' FROM 7), '/', 2) = $2
+                CROSS JOIN LATERAL (
+                    VALUES
+                        (content->>'url'),
+                        (content->'file'->>'url'),
+                        (content->'info'->>'thumbnail_url'),
+                        (content->>'thumbnail_url'),
+                        (content->'info'->'thumbnail_file'->>'url')
+                ) AS candidate(url)
+                WHERE event_type IN ('m.room.message', 'm.sticker', 'm.room.encrypted')
+                  AND candidate.url LIKE 'mxc://%'
+                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 1) = $1
+                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 2) = $2
             )
             SELECT
                 EXISTS (SELECT 1 FROM refs) AS "room_scoped!",
@@ -73,6 +82,47 @@ impl MediaRoomAccessStorage {
             server_name,
             media_id,
             user_id
+        )
+        .fetch_one(&*self.pool)
+        .await
+    }
+
+    /// 媒体被房间引用时，检查 `origin_server` 在任一引用房间中是否仍有 `join` 成员。
+    pub async fn lookup_server_access(
+        &self,
+        server_name: &str,
+        media_id: &str,
+        origin_server: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar!(
+            r#"
+            WITH refs AS (
+                SELECT DISTINCT room_id
+                FROM events
+                CROSS JOIN LATERAL (
+                    VALUES
+                        (content->>'url'),
+                        (content->'file'->>'url'),
+                        (content->'info'->>'thumbnail_url'),
+                        (content->>'thumbnail_url'),
+                        (content->'info'->'thumbnail_file'->>'url')
+                ) AS candidate(url)
+                WHERE event_type IN ('m.room.message', 'm.sticker', 'm.room.encrypted')
+                  AND candidate.url LIKE 'mxc://%'
+                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 1) = $1
+                  AND SPLIT_PART(SUBSTRING(candidate.url FROM 7), '/', 2) = $2
+            )
+            SELECT EXISTS (
+                SELECT 1
+                FROM refs r
+                JOIN room_memberships rm ON rm.room_id = r.room_id
+                WHERE rm.membership = 'join'
+                  AND SUBSTRING(rm.user_id FROM POSITION(':' IN rm.user_id) + 1) = $3
+            ) AS "allowed!"
+            "#,
+            server_name,
+            media_id,
+            origin_server
         )
         .fetch_one(&*self.pool)
         .await

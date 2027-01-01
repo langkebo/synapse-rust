@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE registration_tokens\n            SET uses_count = GREATEST(uses_count - 1, 0),\n                is_used = CASE WHEN token_type = 'single_use' THEN FALSE ELSE is_used END\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f7db592f5bf20ade2c71ba5044901de1a42f2b4c0e203271c5a39faa020299f9"
+}

@@ -71,6 +71,7 @@ async fn test_media_routes_share_content_across_versions() {
     let v3_download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
 
@@ -158,6 +159,7 @@ async fn test_media_upload_with_id_accepts_over_2mb_body() {
     let download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let download_response = ServiceExt::<Request<Body>>::oneshot(app, download_request).await.unwrap();
@@ -230,6 +232,7 @@ async fn test_media_preview_and_delete_boundaries() {
     let missing_thumbnail_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/r0/thumbnail/{}/{}?width=64&height=64", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let missing_thumbnail_response =
@@ -239,6 +242,7 @@ async fn test_media_preview_and_delete_boundaries() {
     let download_after_delete_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let download_after_delete_response =
@@ -372,6 +376,7 @@ async fn test_media_delete_forbids_admin_override() {
     let owner_download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", owner_token))
         .body(Body::empty())
         .unwrap();
 
@@ -380,16 +385,16 @@ async fn test_media_delete_forbids_admin_override() {
 }
 
 #[tokio::test]
-async fn test_media_download_is_public_but_delete_requires_authentication() {
+async fn test_media_download_requires_authentication_for_unreferenced_local_media() {
     let app = setup_test_app().await;
     let token = register_user(&app, &format!("media_routes_public_read_{}", rand::random::<u32>())).await;
 
     let upload_request = Request::builder()
         .method("POST")
-        .uri("/_matrix/media/v3/upload?filename=public-read.txt")
+        .uri("/_matrix/media/v3/upload?filename=authenticated-read.txt")
         .header("Authorization", format!("Bearer {}", token))
         .header("Content-Type", "text/plain")
-        .body(Body::from("public-media"))
+        .body(Body::from("authenticated-media"))
         .unwrap();
     let upload_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), upload_request).await.unwrap();
     assert_eq!(upload_response.status(), StatusCode::OK);
@@ -405,10 +410,23 @@ async fn test_media_download_is_public_but_delete_requires_authentication() {
         .unwrap();
     let anonymous_download_response =
         ServiceExt::<Request<Body>>::oneshot(app.clone(), anonymous_download_request).await.unwrap();
-    assert_eq!(anonymous_download_response.status(), StatusCode::OK);
+    assert_eq!(
+        anonymous_download_response.status(),
+        StatusCode::UNAUTHORIZED,
+        "unreferenced local media must not be downloadable anonymously"
+    );
 
-    let body = axum::body::to_bytes(anonymous_download_response.into_body(), 2048).await.unwrap();
-    assert_eq!(body.as_ref(), b"public-media");
+    let authenticated_download_request = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let authenticated_download_response =
+        ServiceExt::<Request<Body>>::oneshot(app.clone(), authenticated_download_request).await.unwrap();
+    assert_eq!(authenticated_download_response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(authenticated_download_response.into_body(), 2048).await.unwrap();
+    assert_eq!(body.as_ref(), b"authenticated-media");
 
     let anonymous_delete_request = Request::builder()
         .method("POST")
@@ -516,6 +534,7 @@ async fn test_named_media_upload_uses_provided_media_id() {
     let download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, named_media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let download_response = ServiceExt::<Request<Body>>::oneshot(app, download_request).await.unwrap();
@@ -647,6 +666,7 @@ async fn test_media_delete_rejects_foreign_server_namespace() {
     let local_download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{}/{}", server_name, media_id))
+        .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let local_download_response = ServiceExt::<Request<Body>>::oneshot(app, local_download_request).await.unwrap();
@@ -864,6 +884,7 @@ async fn unsafe_scan_verdict_blocks_upload_and_stores_nothing() {
     let download_request = Request::builder()
         .method("GET")
         .uri(format!("/_matrix/media/v3/download/{server_name}/{media_id}"))
+        .header("Authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();
     let download_response = ServiceExt::<Request<Body>>::oneshot(app, download_request).await.unwrap();
@@ -1040,4 +1061,221 @@ async fn test_thumbnail_request_records_index_row_and_delete_clears_it() {
         .await
         .expect("thumbnails count must succeed");
     assert_eq!(row_count, 0, "deleting the media must remove its thumbnail index rows");
+}
+
+/// Federation media reads must require the requesting origin server to still have a
+/// joined member in a room that references the media. Leaving/being banned removes access.
+#[tokio::test]
+async fn test_media_room_server_access_tracks_joined_membership() {
+    let ctx = super::TestContext::new().await;
+    let app = ctx.app.clone();
+    let token = register_user(&app, &format!("media_srv_access_{}", rand::random::<u32>())).await;
+
+    let create_room = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/createRoom")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "preset": "public_chat" }).to_string()))
+        .unwrap();
+    let room_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), create_room).await.unwrap();
+    assert_eq!(room_response.status(), StatusCode::OK);
+    let room_body = axum::body::to_bytes(room_response.into_body(), 4096).await.unwrap();
+    let room_json: Value = serde_json::from_slice(&room_body).unwrap();
+    let room_id = room_json["room_id"].as_str().expect("createRoom must return room_id").to_string();
+
+    let upload = Request::builder()
+        .method("POST")
+        .uri("/_matrix/media/v1/upload?filename=room-secret.png")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "image/png")
+        .body(Body::from(tiny_png()))
+        .unwrap();
+    let upload_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), upload).await.unwrap();
+    assert_eq!(upload_response.status(), StatusCode::OK);
+    let upload_body = axum::body::to_bytes(upload_response.into_body(), 4096).await.unwrap();
+    let upload_json: Value = serde_json::from_slice(&upload_body).unwrap();
+    let content_uri = upload_json["content_uri"].as_str().expect("upload must return content_uri");
+    let (server_name, media_id) = parse_mxc_uri(content_uri);
+
+    let send = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/send/m.room.message/room_media_ref"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "msgtype": "m.image",
+                "body": "room-secret.png",
+                "url": content_uri
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let send_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), send).await.unwrap();
+    assert_eq!(send_response.status(), StatusCode::OK, "sending the room message must succeed");
+
+    let media_service = &ctx.state.services.core.media_service;
+    let access = media_service.media_room_access(&server_name, &media_id, None).await.unwrap();
+    assert!(
+        access.expect("test app is wired to the database").room_scoped,
+        "media referenced by a message is room-scoped"
+    );
+
+    assert_eq!(
+        media_service.media_room_server_access(&server_name, &media_id, "evil.example").await.unwrap(),
+        Some(false),
+        "origin without any room member must be denied"
+    );
+
+    let remote_user = "@bob:evil.example";
+    sqlx::query("INSERT INTO users (user_id, username, is_admin, created_ts) VALUES ($1, 'bob_evil', FALSE, $2)")
+        .bind(remote_user)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .execute(&*ctx.pool)
+        .await
+        .expect("seeding a remote user row must succeed");
+    sqlx::query("INSERT INTO room_memberships (room_id, user_id, membership) VALUES ($1, $2, 'join')")
+        .bind(&room_id)
+        .bind(remote_user)
+        .execute(&*ctx.pool)
+        .await
+        .expect("seeding a remote member must succeed");
+    assert_eq!(
+        media_service.media_room_server_access(&server_name, &media_id, "evil.example").await.unwrap(),
+        Some(true),
+        "origin with a joined member in the referencing room must be allowed"
+    );
+
+    for membership in ["leave", "ban"] {
+        sqlx::query("UPDATE room_memberships SET membership = $1 WHERE room_id = $2 AND user_id = $3")
+            .bind(membership)
+            .bind(&room_id)
+            .bind(remote_user)
+            .execute(&*ctx.pool)
+            .await
+            .expect("updating remote membership must succeed");
+        assert_eq!(
+            media_service.media_room_server_access(&server_name, &media_id, "evil.example").await.unwrap(),
+            Some(false),
+            "origin whose only member is {membership} must be denied"
+        );
+    }
+}
+
+/// 加密附件与缩略图字段必须同样参与房间归属反查，匿名访问默认被拒绝。
+#[tokio::test]
+async fn test_media_room_access_covers_encrypted_and_thumbnail_references() {
+    let ctx = super::TestContext::new().await;
+    let app = ctx.app.clone();
+    let token = register_user(&app, &format!("media_enc_ref_{}", rand::random::<u32>())).await;
+
+    let create_room = Request::builder()
+        .method("POST")
+        .uri("/_matrix/client/v3/createRoom")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "preset": "public_chat" }).to_string()))
+        .unwrap();
+    let room_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), create_room).await.unwrap();
+    assert_eq!(room_response.status(), StatusCode::OK);
+    let room_body = axum::body::to_bytes(room_response.into_body(), 4096).await.unwrap();
+    let room_id = serde_json::from_slice::<Value>(&room_body).unwrap()["room_id"].as_str().unwrap().to_string();
+
+    // 先启用房间加密，否则服务端会拒绝发送 m.room.encrypted。
+    let encryption_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.encryption/"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({"algorithm": "m.megolm.v1.aes-sha2"}).to_string()))
+        .unwrap();
+    let encryption_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), encryption_request).await.unwrap();
+    assert_eq!(encryption_response.status(), StatusCode::OK, "enabling room encryption must succeed");
+
+    // 1) m.room.encrypted + content.file.url
+    let (server, id) = upload_bytes(&app, &token, &tiny_png(), "enc-file.png").await;
+    let uri = format!("mxc://{server}/{id}");
+    send_room_event(
+        &app,
+        &token,
+        &room_id,
+        "m.room.encrypted/enc_file",
+        json!({
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "ZmFrZQ==",
+            "session_id": "test-session",
+            "device_id": "TESTDEVICE",
+            "sender_key": "curve25519:test",
+            "file": {"url": uri}
+        }),
+    )
+    .await;
+    let media_service = &ctx.state.services.core.media_service;
+    assert!(
+        media_service.media_room_access(&server, &id, None).await.unwrap().unwrap().room_scoped,
+        "content.file.url must mark media as room-scoped"
+    );
+
+    // 2) info.thumbnail_url inside m.room.encrypted
+    let (thumb_server, thumb_id) = upload_bytes(&app, &token, &tiny_png(), "enc-thumb.png").await;
+    let thumb_uri = format!("mxc://{thumb_server}/{thumb_id}");
+    send_room_event(
+        &app,
+        &token,
+        &room_id,
+        "m.room.encrypted/enc_thumb",
+        json!({
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "ZmFrZQ==",
+            "session_id": "test-session",
+            "device_id": "TESTDEVICE",
+            "sender_key": "curve25519:test",
+            "info": {"thumbnail_url": thumb_uri}
+        }),
+    )
+    .await;
+    assert!(
+        media_service.media_room_access(&thumb_server, &thumb_id, None).await.unwrap().unwrap().room_scoped,
+        "info.thumbnail_url must mark media as room-scoped"
+    );
+
+    // 3) m.room.message + content.file.url
+    let (file_server, file_id) = upload_bytes(&app, &token, &tiny_png(), "message-file.png").await;
+    let file_uri = format!("mxc://{file_server}/{file_id}");
+    send_room_event(
+        &app,
+        &token,
+        &room_id,
+        "m.room.message/msg_file",
+        json!({"msgtype":"m.image","body":"x","file":{"url":file_uri}}),
+    )
+    .await;
+    assert!(
+        media_service.media_room_access(&file_server, &file_id, None).await.unwrap().unwrap().room_scoped,
+        "content.file.url in m.room.message must mark media as room-scoped"
+    );
+
+    // 匿名读取加密附件应被拒绝
+    let anonymous = Request::builder()
+        .method("GET")
+        .uri(format!("/_matrix/media/v3/download/{server}/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), anonymous).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+async fn send_room_event(app: &axum::Router, token: &str, room_id: &str, suffix: &str, content: Value) {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/send/{suffix}?ts={}", rand::random::<u32>()))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(content.to_string()))
+        .unwrap();
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 2048).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "sending {suffix} must succeed: {}", String::from_utf8_lossy(&body));
 }
