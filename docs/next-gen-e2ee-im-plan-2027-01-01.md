@@ -396,7 +396,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
   基于本地 advisory DB 通过；`ml-dsa 0.1.3` 与 `ml-kem 0.3.7` 均为
   `Apache-2.0 OR MIT`（RustCrypto 仓库），`ml-dsa` README 明确“从未独立审计”，故生产
   默认关闭、未做体积/跨平台性能基线前不灰度；当前存储为单进程内存态，重启/多 worker
-  不共享，key backup/设备验证签名扩展与客户端互操作向量仍待做。
+  不共享，key backup/设备验证签名扩展仍待做；互操作测试向量已补（见上表 #6 与 ADR-006）。
 - **#7 MLS-over-Matrix Matrix 层互通**：新增 `synapse-e2ee/src/mls_over_matrix.rs`
   （+`mls_over_matrix/tests.rs`），6 个单测通过：信封与算法钉死、迁移状态机阻断/回滚安全
   边界/重新公告、epoch 乱序与重放拒绝、离线 to-device Welcome/GroupInfo 投递、旧客户端
