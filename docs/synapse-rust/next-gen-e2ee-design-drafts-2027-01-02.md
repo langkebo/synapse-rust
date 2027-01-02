@@ -106,7 +106,18 @@ RustCrypto 生态；二者当前仅用于 PoC 与测试向量，生产默认关�
   哈希）+ ChaCha20Poly1305，256 字节桶对齐填充，`open_envelope` 校验 `expected_room_id`；
 - `SealedDeliveryLog`：仅记录 `token_id`、收件人、房间、填充桶、密文长度与接收时间，
   不含发送者/明文 token/正文；解密后 payload 可定位 sender（供滥用举报）；
-- 尚未接入实际投递路由/客户端隐私档位开关。
+- **投递路由接线（2027-01-02）**：`SealedSenderService`（`synapse-e2ee`）持有哈希 token 存储、
+  收件人 X25519 公钥、按收件人限界的有界 inbox 与有界投递日志；`synapse-web` 新增 6 个 vendor 路由：
+  `PUT /_matrix/vendor/v1/sealed_sender/key`、`GET .../key/{user_id}`、
+  `POST .../token`、`POST .../token/{token_id}/revoke`、`POST .../deliver`（不要求 access token，
+  凭信封内 relay token）、`POST .../inbox/claim`。`POST .../token` 校验 room id 与调用者房间成员身份；
+  `deliver` 仅校验信封线格式（X25519 公钥、256 字节桶密文长度）后按 token 存储的权威作用域
+  redeem 并入队，先查 inbox 容量再 consume，失败不消耗 token；重放/撤销/过期/未知 token 统一
+  401 `M_UNKNOWN_TOKEN`；错误与成功均计入 token 校验指标，日志只含 token_id/密文长度/填充桶。
+  `sealed_sender.enabled` 默认 false（关闭时全部 404）；零值边界启动失败。
+- **当前限制**：token/inbox/公钥/日志为单进程内存态，重启或多 worker 不共享；客户端隐私档位
+  开关、持久化（Redis/Postgres）与滥用举报 HTTP 端点尚未接入；举报审计仅保留 `SealedDeliveryLog`
+  与解密后客户端 payload 定位能力。
 
 **验收**：
 

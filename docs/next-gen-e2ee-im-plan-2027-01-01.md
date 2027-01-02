@@ -345,7 +345,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 | 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 仓库实现完成：存储三表 + 设备上传 fail-closed append + 6 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点（新增 `gossip/status` 供客户端轮询）+ witness STH gossip + witness quorum 仲裁服务（按冲突根去重来源、达到阈值输出 confirmed 告警）；客户端告警 UI 原型 [`key-transparency-alert-ui-prototype.html`](./synapse-rust/key-transparency-alert-ui-prototype.html) 覆盖正常/首次接触/split-view 确认/回滚四态；文档见 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；真实客户端接入、Prometheus 指标/外部 notary 上报待做 |
 | 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 仓库实现完成：`synapse-e2ee/src/pq_hybrid.rs` 实现 X25519+ML-KEM-768 混合 KEM 与 Ed25519+ML-DSA-65 双签双验、HKDF transcript 绑定、缺失 PQ 半段/全零 DH/经典-only 签名一律拒绝（`DowngradeNotPermitted`），9 个单测通过；仍为库 PoC，未接入上传/HTTP 路径，依赖审计与许可证门控待复核 |
 | 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | Matrix 层实现完成：`synapse-e2ee/src/mls_over_matrix.rs` 落地信封/能力门控、Megolm→MLS 迁移状态机（阻断/回滚保护/重新公告）、epoch 乱序与重放拒绝、离线 Welcome/GroupInfo 投递、旧客户端 fail-closed 拒绝，6 个单测通过；RFC 9420 密码学互通（OpenMLS 接入）依赖阻塞待做 |
-| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文），5 个单测通过（重放/跨房/错误收件人/篡改全拒）；未接入投递路由 |
+| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文）；已接入 `synapse-e2ee/src/sealed_sender_service.rs` 与 `synapse-web/src/routes/sealed_sender.rs` 的 6 个 vendor 路由（key 发布/查询、token 签发/撤销、`deliver` 公开 relay-token 投递、`inbox/claim` 拉取），配置 `sealed_sender.enabled` 默认关闭（关闭时全 404）、token/信封作用域与重放/撤销/过期全 fail-closed、投递打点仅记 token_id/长度且失败计入 token 校验指标；当前为单进程内存 PoC 状态（重启/多 worker 不共享），生产前需持久化/Redis 与端侧隐私档位开关 |
 | 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；compose 与脚本语法校验通过，实机演练待 staging 环境执行；Cell 路由/双写迁移仍为设计评审项 |
 | 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 仓库实现完成：`agent_capability.rs`（能力令牌/次数追踪/来源签名）+ `end_side_assistant.rs`（本地模型 trait/离线模板模型、能力令牌授权、provenance 验证、secret/URL 出口拦截、工具白名单、最小化审计、审批中心 approve/reject/revoke），5 个单测通过；审批 UI 原型见 [`agent-approval-ui-prototype.html`](./synapse-rust/agent-approval-ui-prototype.html)（内联 CSS/JS/SVG，未在浏览器实测）；服务端存储/传输与真实端侧模型待接 |
 
@@ -385,6 +385,17 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 - **#8 sealed sender PoC**：新增 `synapse-e2ee/src/sealed_sender.rs`（+`sealed_sender/tests.rs`），
   5 个单测通过：token 哈希存储/作用域/单次/过期/撤销/限流、密封信封往返与发送者隐藏、
   256 字节桶填充、最小化投递日志（不含 sender/明文 token/正文）、篡改与跨房/错误收件人拒绝。
+  **投递路由接线（2027-01-02）**：新增 `synapse-e2ee/src/sealed_sender_service.rs`
+  （+`sealed_sender_service/tests.rs`，5 个单测通过）与 `synapse-web/src/routes/sealed_sender.rs`；
+  vendor 路由 6 个：`PUT key`、`GET key/{user_id}`、`POST token`、`POST token/{token_id}/revoke`、
+  `POST deliver`（登记为公开 manual relay-token 路由）、`POST inbox/claim`；新增
+  `synapse-common/src/config/sealed_sender.rs` 配置（默认 `enabled=false`，零值边界启动即拒绝）。
+  服务层在锁内先校验信封线格式与 inbox 容量、再原子 redeem token，失败不消耗 token；
+  重放/撤销/过期/未知 token 统一 401 `M_UNKNOWN_TOKEN`，错误/成功均计入
+  `record_token_validation` 且只记录 token_id/密文长度/填充桶，不记录 sender/明文 token。
+  `tests/integration/api_sealed_sender_tests.rs` 2 个用例通过（默认关闭 404、端到端密钥发布→
+  token→deliver→claim→open、wire 无 sender/room、重放 401、撤销后 401）。当前状态仍为单进程
+  内存 PoC（重启/多 worker 丢失），滥用举报端点与客户端隐私档位开关、持久化存储属后续项。
 - **#9 staging 多实例演练**：新增 `docker/docker-compose.staging.yml`、
   `docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与
   `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`；覆盖跨实例同步唤醒（双向）、连接池容量

@@ -246,5 +246,6 @@ pub fn build_test_config() -> Config {
         redaction_allowed_period: None,
         third_party_rules: synapse_common::config::ThirdPartyRulesConfig::default(),
         key_transparency: synapse_common::config::KeyTransparencyConfig::default(),
+        sealed_sender: synapse_common::config::SealedSenderConfig::default(),
     }
 }

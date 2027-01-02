@@ -74,6 +74,15 @@ pub enum SealedSenderError {
     /// Recipient public key was all-zero.
     #[error("invalid recipient public key")]
     InvalidRecipientKey,
+    /// Recipient has not published a sealed-sender public key.
+    #[error("recipient sealed sender key not found")]
+    RecipientKeyNotFound,
+    /// Recipient inbox reached its configured bound.
+    #[error("recipient sealed sender inbox is full")]
+    InboxFull,
+    /// In-memory sealed sender state lock was poisoned.
+    #[error("sealed sender state unavailable")]
+    StateUnavailable,
     /// Payload exceeded the maximum allowed size.
     #[error("sealed payload too large: max {max} bytes")]
     PayloadTooLarge {
@@ -120,6 +129,27 @@ struct RelayTokenRecord {
     max_uses: u32,
     uses: u32,
     revoked: bool,
+}
+
+fn token_hash(token: &str) -> Result<[u8; 32], SealedSenderError> {
+    let decoded = URL_SAFE_NO_PAD.decode(token).map_err(|_| SealedSenderError::UnknownToken)?;
+    if decoded.len() != RELAY_TOKEN_BYTES {
+        return Err(SealedSenderError::UnknownToken);
+    }
+    Ok(Sha256::digest(&decoded).into())
+}
+
+fn check_record_usable(record: &RelayTokenRecord, now_ms: i64) -> Result<(), SealedSenderError> {
+    if record.revoked {
+        return Err(SealedSenderError::TokenRevoked);
+    }
+    if now_ms >= record.expires_at_ms {
+        return Err(SealedSenderError::TokenExpired);
+    }
+    if record.uses >= record.max_uses {
+        return Err(SealedSenderError::TokenConsumed);
+    }
+    Ok(())
 }
 
 /// In-memory relay token store keyed by SHA-256(token).
@@ -215,6 +245,17 @@ impl RelayTokenStore {
         Ok(())
     }
 
+    /// Revoke a token only when it belongs to `recipient_user_id`.
+    pub fn revoke_for_recipient(&mut self, token_id: &str, recipient_user_id: &str) -> Result<(), SealedSenderError> {
+        let hash = self.ids.get(token_id).ok_or(SealedSenderError::UnknownToken)?;
+        let record = self.records.get_mut(hash).ok_or(SealedSenderError::UnknownToken)?;
+        if record.recipient_user_id != recipient_user_id {
+            return Err(SealedSenderError::ScopeMismatch("recipient"));
+        }
+        record.revoked = true;
+        Ok(())
+    }
+
     /// Redeem a relay token for a delivery to `recipient_user_id` in `room_id`.
     pub fn redeem(
         &mut self,
@@ -223,26 +264,14 @@ impl RelayTokenStore {
         recipient_user_id: &str,
         now_ms: i64,
     ) -> Result<RedeemedRelay, SealedSenderError> {
-        let token_bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| SealedSenderError::UnknownToken)?;
-        if token_bytes.len() != RELAY_TOKEN_BYTES {
-            return Err(SealedSenderError::UnknownToken);
-        }
-        let hash: [u8; 32] = Sha256::digest(&token_bytes).into();
+        let hash = token_hash(token)?;
         let record = self.records.get_mut(&hash).ok_or(SealedSenderError::UnknownToken)?;
-        if record.revoked {
-            return Err(SealedSenderError::TokenRevoked);
-        }
-        if now_ms >= record.expires_at_ms {
-            return Err(SealedSenderError::TokenExpired);
-        }
+        check_record_usable(record, now_ms)?;
         if record.room_id != room_id {
             return Err(SealedSenderError::ScopeMismatch("room"));
         }
         if record.recipient_user_id != recipient_user_id {
             return Err(SealedSenderError::ScopeMismatch("recipient"));
-        }
-        if record.uses >= record.max_uses {
-            return Err(SealedSenderError::TokenConsumed);
         }
         record.uses += 1;
         let token_id = self
@@ -251,6 +280,39 @@ impl RelayTokenStore {
             .find_map(|(id, h)| if h == &hash { Some(id.clone()) } else { None })
             .ok_or(SealedSenderError::UnknownToken)?;
         Ok(RedeemedRelay { token_id, remaining_uses: record.max_uses - record.uses })
+    }
+
+    /// Read the room/recipient scope of a currently usable token without
+    /// consuming a use. Delivery uses this to check inbox capacity before the
+    /// token is atomically redeemed.
+    pub fn peek_delivery_scope(&self, token: &str, now_ms: i64) -> Result<(String, String), SealedSenderError> {
+        let hash = token_hash(token)?;
+        let record = self.records.get(&hash).ok_or(SealedSenderError::UnknownToken)?;
+        check_record_usable(record, now_ms)?;
+        Ok((record.room_id.clone(), record.recipient_user_id.clone()))
+    }
+
+    /// Redeem a token without being told its scope, returning the authoritative
+    /// room and recipient stored at issuance.
+    pub fn redeem_for_delivery(
+        &mut self,
+        token: &str,
+        now_ms: i64,
+    ) -> Result<(RedeemedRelay, String, String), SealedSenderError> {
+        let hash = token_hash(token)?;
+        let record = self.records.get_mut(&hash).ok_or(SealedSenderError::UnknownToken)?;
+        check_record_usable(record, now_ms)?;
+        record.uses += 1;
+        let token_id = self
+            .ids
+            .iter()
+            .find_map(|(id, h)| if h == &hash { Some(id.clone()) } else { None })
+            .ok_or(SealedSenderError::UnknownToken)?;
+        Ok((
+            RedeemedRelay { token_id, remaining_uses: record.max_uses - record.uses },
+            record.room_id.clone(),
+            record.recipient_user_id.clone(),
+        ))
     }
 
     /// Whether the store retains the raw bearer token bytes as a storage key.

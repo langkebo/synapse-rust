@@ -174,6 +174,7 @@ fn create_test_config() -> Config {
         third_party_rules: synapse_rust::common::config::ThirdPartyRulesConfig::default(),
         self_destruct: synapse_rust::common::config::SelfDestructConfig::default(),
         key_transparency: Default::default(),
+        sealed_sender: Default::default(),
     }
 }
 

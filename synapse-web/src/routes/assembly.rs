@@ -121,6 +121,15 @@ pub fn create_vendor_router() -> Router<AppState> {
         .route("/key_transparency/proof/inclusion/{leaf_index}", get(key_transparency::get_inclusion_proof))
         .route("/key_transparency/proof/consistency/{first_size}", get(key_transparency::get_consistency_proof))
         .route("/key_transparency/gossip/status", get(key_transparency::get_gossip_status))
+        // Sealed sender delivery surface (Top 10 #8). Delivery authenticates only
+        // the opaque relay token inside the envelope; the remaining routes are
+        // authenticated as the token/key/inbox owner.
+        .route("/sealed_sender/key", put(sealed_sender::publish_key))
+        .route("/sealed_sender/key/{user_id}", get(sealed_sender::get_key))
+        .route("/sealed_sender/token", post(sealed_sender::issue_token))
+        .route("/sealed_sender/token/{token_id}/revoke", post(sealed_sender::revoke_token))
+        .route("/sealed_sender/deliver", post(sealed_sender::deliver))
+        .route("/sealed_sender/inbox/claim", post(sealed_sender::claim_inbox))
 }
 
 /// See [`create_router`].

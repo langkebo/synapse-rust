@@ -42,6 +42,8 @@ pub struct E2eeServices {
     pub to_device_storage: synapse_e2ee::to_device::ToDeviceStorage,
     /// Key Transparency service (Top 10 #5); `None` when disabled in config.
     pub key_transparency_service: Option<synapse_e2ee::key_transparency_service::KeyTransparencyService>,
+    /// Sealed sender delivery state (Top 10 #8); `None` when disabled in config.
+    pub sealed_sender_service: Option<Arc<synapse_e2ee::sealed_sender_service::SealedSenderService>>,
 }
 
 impl E2eeServices {
@@ -60,6 +62,7 @@ impl E2eeServices {
         megolm_encryption_key_path: Option<&str>,
         macaroon_secret_key: Option<&str>,
         key_transparency: &synapse_common::config::KeyTransparencyConfig,
+        sealed_sender: &synapse_common::config::SealedSenderConfig,
     ) -> Result<Self, String> {
         let key_transparency_service = key_transparency.signing_key_bytes()?.map(|seed| {
             synapse_e2ee::key_transparency_service::KeyTransparencyService::new(
@@ -68,6 +71,34 @@ impl E2eeServices {
                 seed,
             )
         });
+        sealed_sender.validate()?;
+        let sealed_sender_service = if sealed_sender.enabled {
+            let token_ttl_ms = match i64::try_from(sealed_sender.token_ttl_secs) {
+                Ok(secs) => secs
+                    .checked_mul(1_000)
+                    .ok_or_else(|| "sealed_sender.token_ttl_secs overflows milliseconds".to_string())?,
+                Err(_) => return Err("sealed_sender.token_ttl_secs overflows milliseconds".to_string()),
+            };
+            let token_window_ms = match i64::try_from(sealed_sender.token_window_secs) {
+                Ok(secs) => secs
+                    .checked_mul(1_000)
+                    .ok_or_else(|| "sealed_sender.token_window_secs overflows milliseconds".to_string())?,
+                Err(_) => return Err("sealed_sender.token_window_secs overflows milliseconds".to_string()),
+            };
+            let limits = synapse_e2ee::sealed_sender_service::SealedSenderLimits {
+                token_ttl_ms,
+                token_max_uses: sealed_sender.token_max_uses,
+                tokens_per_window: sealed_sender.tokens_per_window,
+                token_window_ms,
+                max_pending_per_recipient: sealed_sender.max_pending_per_recipient,
+                max_delivery_logs: sealed_sender.max_delivery_logs,
+            };
+            let service = synapse_e2ee::sealed_sender_service::SealedSenderService::new(limits)
+                .map_err(|error| format!("sealed_sender configuration rejected: {error}"))?;
+            Some(Arc::new(service))
+        } else {
+            None
+        };
         let device_key_storage = synapse_e2ee::device_keys::DeviceKeyStorage::new(pool);
         let device_key_storage_arc: Arc<dyn DeviceKeyStoreApi> = match &key_transparency_service {
             Some(service) => Arc::new(synapse_e2ee::key_transparency_device_store::KeyTransparencyDeviceStore::new(
@@ -131,6 +162,7 @@ impl E2eeServices {
             to_device_service,
             to_device_storage,
             key_transparency_service,
+            sealed_sender_service,
         })
     }
 }

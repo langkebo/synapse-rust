@@ -81,6 +81,7 @@ mod api_room_summary_routes_tests;
 mod api_room_sync_tests;
 mod api_route_ledger_tests;
 mod api_route_snapshots_tests;
+mod api_sealed_sender_tests;
 mod api_search_thread_tests;
 mod api_security_headers_tests;
 mod api_security_vuln_fix_tests;

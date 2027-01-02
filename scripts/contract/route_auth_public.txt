@@ -130,6 +130,7 @@ POST /_matrix/client/v3/register/captcha/verify	public	captcha challenge during 
 POST /_matrix/client/v3/register/email/requestToken	public	email validation request issued before a session exists
 POST /_matrix/client/v3/register/email/submitToken	public	email validation token in the body is the credential
 POST /_matrix/client/v3/register/guest	public	guest registration (no session yet)
+POST /_matrix/vendor/v1/sealed_sender/deliver	manual	sealed sender: opaque relay token in the sealed envelope is validated inside the handler (hashed store, scoped, single-use, revocable)
 POST /_matrix/federation/unstable/org.matrix.msc3720/account_status	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/unstable/io.element.msc4195/rtc/livekit/get_token	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token
 POST /_matrix/federation/v1/get_missing_events/{room_id}	federation	signed with X-Matrix by federation_auth_middleware (route_layer), not a user token

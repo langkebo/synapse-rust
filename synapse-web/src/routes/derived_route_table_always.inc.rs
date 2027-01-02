@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(951);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(957);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -3427,6 +3427,34 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             axum::http::Method::PUT,
             "/_matrix/vendor/v1/rooms/{room_id}/widgets/{widget_id}/capabilities",
             "widget",
+        );
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/vendor/v1/sealed_sender/deliver", "vendor");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/vendor/v1/sealed_sender/inbox/claim", "vendor");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::PUT, "/_matrix/vendor/v1/sealed_sender/key", "vendor");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/sealed_sender/key/{user_id}", "vendor");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::POST, "/_matrix/vendor/v1/sealed_sender/token", "vendor");
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(
+            axum::http::Method::POST,
+            "/_matrix/vendor/v1/sealed_sender/token/{token_id}/revoke",
+            "vendor",
         );
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }

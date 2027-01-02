@@ -45,6 +45,8 @@ pub mod rate_limit;
 pub mod rendezvous;
 /// Module `retention`.
 pub mod retention;
+/// Module `sealed_sender`.
+pub mod sealed_sender;
 /// Module `search`.
 pub mod search;
 /// Module `security`.
@@ -111,6 +113,8 @@ pub use rate_limit::{RateLimitConfig, RateLimitEndpointRule, RateLimitMatchType,
 pub use rendezvous::{RendezvousConfig, RendezvousRateLimit};
 /// Re-exported item.
 pub use retention::{ArchiveBackend, ArchiveConfig, RetentionConfig, S3ArchiveConfig, S3ServerSideEncryption};
+/// Re-exported item.
+pub use sealed_sender::SealedSenderConfig;
 /// Re-exported item.
 pub use search::{PostgresFtsConfig, PostgresFtsWeights, SearchConfig};
 /// Re-exported item.
@@ -286,6 +290,9 @@ pub struct Config {
     #[serde(default)]
     /// `key_transparency` field.
     pub key_transparency: KeyTransparencyConfig,
+    /// Sealed sender delivery routes（默认关闭）.
+    #[serde(default)]
+    pub sealed_sender: SealedSenderConfig,
 }
 
 /// `media:` section — the upstream-compatible switchboard for media behaviour.

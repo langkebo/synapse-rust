@@ -511,6 +511,12 @@ overrides:
   "GET /_matrix/vendor/v1/key_transparency/proof/consistency/{first_size}":
     expect_status: [200, 400, 404]
 
+  # Sealed sender (#8): delivery is public by relay-token capability. Disabled
+  # servers answer 404; enabled servers answer 200 on first use and 401 on
+  # replayed/expired/revoked tokens.
+  "POST /_matrix/vendor/v1/sealed_sender/deliver":
+    expect_status: [200, 400, 401, 404, 429]
+
 baseline:
   base_url: "http://localhost:8008"
   summary: {"probed": 43, "got_2xx": 2, "got_4xx": 41, "errors": 0}

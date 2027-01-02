@@ -57,6 +57,8 @@ pub mod olm;
 pub mod pq_hybrid;
 /// The `sealed_sender` module (Top 10 #8 sealed sender / relay token PoC).
 pub mod sealed_sender;
+/// Shared in-memory sealed sender service state (Top 10 #8 route wiring).
+pub mod sealed_sender_service;
 /// The `signature` module.
 /// The `signed_json` module.
 pub mod signed_json;

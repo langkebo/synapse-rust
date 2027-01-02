@@ -98,6 +98,8 @@ pub mod room_summary;
 pub mod route_ledger;
 /// The `route_module` module.
 pub mod route_module;
+/// Sealed sender delivery HTTP endpoints (Top 10 #8).
+pub mod sealed_sender;
 /// The `sliding_sync` module.
 pub mod sliding_sync;
 /// The `space` module.
