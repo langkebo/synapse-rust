@@ -85,7 +85,8 @@ teardown() {
     fi
     log "收栈"
     # 先 down 再删临时 secrets：compose 解析 secrets 文件缺失会拒绝执行 down，导致栈残留。
-    compose down --remove-orphans >/dev/null 2>&1 || true
+    # -v：演练栈使用专用项目名与一次性数据卷，收栈时一并清掉避免残留。
+    compose down --remove-orphans -v >/dev/null 2>&1 || true
     rm -rf "$tmp_dir"
 }
 

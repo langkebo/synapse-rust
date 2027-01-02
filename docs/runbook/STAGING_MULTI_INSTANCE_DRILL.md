@@ -127,6 +127,6 @@ docker compose -p synapse-staging-drill \
   - `sync_worker_b` 缺少 `SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS`（生产校验拒绝 `file:` 引用）已补到 `docker-compose.staging.yml`；
   - app_only 的 Tauri Proof/mTLS 无法由 curl 构造：脚本在 `SYNAPSE_DEPLOYMENT_LOCKDOWN=0` 的演练栈临时叠加 `CLIENT_ACCESS_MODE=audit`（不修改仓库 compose）；
   - 断言修正：event_id 为 v4 无域名格式（`$<base64>`），`while read` 循环内 `docker compose exec psql` 需 `</dev/null` 防止吞 stdin；
-  - `teardown` 先 `compose down` 再删临时 secrets，并用 EXIT trap + `main || status=$?` 保证失败时也收栈与输出结论。
+  - `teardown` 先 `compose down --remove-orphans -v`（清理演练专用一次性数据卷）再删临时 secrets，并用 EXIT trap + `main || status=$?` 保证失败时也收栈与输出结论。
 - `nginx -t` 未单独执行：`staging-multi-instance.conf` 的 upstream 主机名（`sync_worker_b` 等）只在 compose 网络内可解析，
   脱离 compose 网络启动 nginx 必然失败（与 `docker/nginx/worker-routing.conf` 同一约束）。
