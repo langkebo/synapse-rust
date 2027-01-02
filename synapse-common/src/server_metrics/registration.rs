@@ -17,6 +17,17 @@ impl ServerMetrics {
             token_validation_errors: collector.register_counter("token_validation_errors".to_string()),
             pq_hybrid_downgrade_rejections_total: collector
                 .register_counter("pq_hybrid_downgrade_rejections_total".to_string()),
+            key_transparency_gossip_poll_failures_total: collector
+                .register_counter("key_transparency_gossip_poll_failures_total".to_string()),
+            key_transparency_split_view_observations_total: collector
+                .register_counter("key_transparency_split_view_observations_total".to_string()),
+            key_transparency_split_view_confirmed_total: collector
+                .register_counter("key_transparency_split_view_confirmed_total".to_string()),
+            key_transparency_notary_reports_total: collector
+                .register_counter("key_transparency_notary_reports_total".to_string()),
+            key_transparency_notary_report_errors_total: collector
+                .register_counter("key_transparency_notary_report_errors_total".to_string()),
+            key_transparency_tree_size: collector.register_gauge("key_transparency_tree_size".to_string()),
 
             db_query_duration: collector
                 .register_histogram_with_labels("db_query_duration_ms".to_string(), Self::labels(&[("unit", "ms")])),

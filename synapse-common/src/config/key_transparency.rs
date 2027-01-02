@@ -32,6 +32,14 @@ fn default_witness_quorum() -> usize {
     1
 }
 
+fn default_notary_timeout_secs() -> u64 {
+    10
+}
+
+fn default_notary_report_cooldown_secs() -> u64 {
+    300
+}
+
 /// Configuration for the append-only device-key transparency log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -52,6 +60,14 @@ pub struct KeyTransparencyConfig {
     pub witness_quorum: usize,
     /// Per-request timeout for witness polls, in seconds.
     pub gossip_timeout_secs: u64,
+    /// Full HTTPS URLs of external notaries that receive split-view evidence
+    /// reports after witness quorum arbitration. Empty disables reporting.
+    pub notary_report_urls: Vec<String>,
+    /// Per-request timeout for notary reports, in seconds.
+    pub notary_timeout_secs: u64,
+    /// Minimum delay before the same split-view conflict is reported to the
+    /// configured notaries again, in seconds.
+    pub notary_report_cooldown_secs: u64,
 }
 
 impl Default for KeyTransparencyConfig {
@@ -64,6 +80,9 @@ impl Default for KeyTransparencyConfig {
             witness_urls: Vec::new(),
             witness_quorum: default_witness_quorum(),
             gossip_timeout_secs: default_gossip_timeout_secs(),
+            notary_report_urls: Vec::new(),
+            notary_timeout_secs: default_notary_timeout_secs(),
+            notary_report_cooldown_secs: default_notary_report_cooldown_secs(),
         }
     }
 }
@@ -104,6 +123,19 @@ impl KeyTransparencyConfig {
                 self.witness_urls.len()
             ));
         }
+        if self.notary_timeout_secs == 0 {
+            return Err("key_transparency.notary_timeout_secs must be greater than 0".to_string());
+        }
+        if self.notary_report_cooldown_secs == 0 {
+            return Err("key_transparency.notary_report_cooldown_secs must be greater than 0".to_string());
+        }
+        let mut unique_notaries = std::collections::BTreeSet::new();
+        for url in &self.notary_report_urls {
+            validate_notary_report_url(url)?;
+            if !unique_notaries.insert(url.as_str()) {
+                return Err(format!("key_transparency.notary_report_urls contains duplicate entry {url:?}"));
+            }
+        }
         if self.signing_key_base64.is_empty() {
             return Err("key_transparency.signing_key_base64 is required when enabled".to_string());
         }
@@ -138,6 +170,26 @@ fn validate_witness_url(witness: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Notary report targets are full operator-configured endpoints; only HTTPS
+/// (or loopback HTTP for local drills) is accepted so split-view evidence is
+/// never shipped over plaintext to a remote host.
+fn validate_notary_report_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.len() > 2048 {
+        return Err("key_transparency.notary_report_urls entries must be 1..=2048 bytes".to_string());
+    }
+    if url.trim() != url || url.chars().any(char::is_whitespace) {
+        return Err(format!("key_transparency.notary_report_urls entry {url:?} must not contain whitespace"));
+    }
+    let allowed =
+        url.starts_with("https://") || url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:");
+    if !allowed {
+        return Err(format!(
+            "key_transparency.notary_report_urls entry {url:?} must use https:// (http is only allowed for localhost)"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +217,29 @@ mod tests {
 
         let duplicate = enabled_config(&["https://w1.example", "https://w1.example"], 2);
         assert!(duplicate.signing_key_bytes().unwrap_err().contains("duplicate entry"));
+    }
+
+    #[test]
+    fn notary_report_targets_are_validated_when_enabled() {
+        let mut ok = enabled_config(&["https://w1.example"], 1);
+        ok.notary_report_urls = vec!["https://notary.example/kt/report".to_string()];
+        assert!(ok.signing_key_bytes().unwrap().is_some());
+
+        let mut plaintext = enabled_config(&["https://w1.example"], 1);
+        plaintext.notary_report_urls = vec!["http://notary.example/report".to_string()];
+        assert!(plaintext.signing_key_bytes().unwrap_err().contains("must use https://"));
+
+        let mut duplicate = enabled_config(&["https://w1.example"], 1);
+        duplicate.notary_report_urls =
+            vec!["https://n1.example/report".to_string(), "https://n1.example/report".to_string()];
+        assert!(duplicate.signing_key_bytes().unwrap_err().contains("duplicate entry"));
+
+        let mut zero_timeout = enabled_config(&["https://w1.example"], 1);
+        zero_timeout.notary_timeout_secs = 0;
+        assert!(zero_timeout.signing_key_bytes().unwrap_err().contains("notary_timeout_secs"));
+
+        let mut zero_cooldown = enabled_config(&["https://w1.example"], 1);
+        zero_cooldown.notary_report_cooldown_secs = 0;
+        assert!(zero_cooldown.signing_key_bytes().unwrap_err().contains("notary_report_cooldown_secs"));
     }
 }

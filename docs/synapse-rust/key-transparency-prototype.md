@@ -26,11 +26,20 @@
     `log_id`，同尺寸异根判定 split-view 并写入 `key_transparency_gossip_observations`
     留存证据、同时以 `error` 级日志（target `key_transparency.gossip`）输出供告警接入；
     由 `synapse-services/src/container/assembly.rs` 在
-    `witness_urls` 非空时 spawn；
+    `witness_urls` 非空时 spawn；每轮刷新 `key_transparency_tree_size` gauge，
+    witness 不可达计 `key_transparency_gossip_poll_failures_total`，split-view 仲裁结果计
+    `key_transparency_split_view_observations_total` / `..._confirmed_total`；
+  - 外部 notary 上报：[`synapse-services/src/key_transparency_notary.rs`](../../synapse-services/src/key_transparency_notary.rs)
+    在 split-view 仲裁后构造 `NotarySplitViewReport` JSON，按 `notary_report_urls` 逐个 POST；
+    2xx 计 `key_transparency_notary_reports_total`，非 2xx/传输失败计
+    `key_transparency_notary_report_errors_total`；同一 `(tree_size, conflicting_root, confirmed)`
+    在 `notary_report_cooldown_secs` 内去重；日志对 URL 去除 userinfo/query/fragment；
   - 配置：`key_transparency.{enabled, log_id, signing_key_base64, gossip_interval_secs,
-    witness_urls, witness_quorum, gossip_timeout_secs}`，默认 `enabled=false`、
-    `witness_quorum=1`；开启时缺少/非法 32 字节 Ed25519 seed、重复 witness、
-    quorum 超出 witness 数量或为 0 直接启动失败（fail-closed，不退回临时密钥）。
+    witness_urls, witness_quorum, gossip_timeout_secs, notary_report_urls, notary_timeout_secs,
+    notary_report_cooldown_secs}`，默认 `enabled=false`、`witness_quorum=1`、
+    `notary_report_urls=[]`（关闭上报）；开启时缺少/非法 32 字节 Ed25519 seed、重复 witness、
+    quorum 超出 witness 数量或为 0、notary URL 非 HTTPS（localhost HTTP 仅用于本地演练）或重复、
+    notary 超时/冷却为 0 直接启动失败（fail-closed，不退回临时密钥）。
 - **notary 查询并非“未实现”**：现有 `/_matrix/key/v2/query`（单服务器、全量查询与批量
   notary 查询）已经支持本地/远端服务器密钥抓取、响应校验、按 IP 限流与批量并发上限，见
   [`synapse-web/src/routes/federation/keys.rs`](../../synapse-web/src/routes/federation/keys.rs)
@@ -79,7 +88,7 @@
 | 威胁 | 已有能力 | 仍需后续实现 |
 |---|---|---|
 | 恶意服务器隐藏/替换设备密钥 | 设备上传后 append 到持久化日志（失败 fail-closed）；客户端可用 inclusion proof + STH 验证绑定确在日志内 | 客户端缓存与首次接触校验 UI、外部审计/第三方 witness 运营 |
-| 分裂视图（对不同用户给不同根） | `detect_split_view` + 周期 witness gossip：同尺寸异根写入 observation 表并 error 日志告警；`arbitrate_witness_quorum` 按冲突根聚合去重 witness，达到 quorum 输出 `SPLIT VIEW CONFIRMED` 告警；客户端告警 UI 原型见 [`key-transparency-alert-ui-prototype.html`](./key-transparency-alert-ui-prototype.html) | 真实客户端 App 接入与本地持久化、Prometheus/外部 notary 上报 |
+| 分裂视图（对不同用户给不同根） | `detect_split_view` + 周期 witness gossip：同尺寸异根写入 observation 表并 error 日志告警；`arbitrate_witness_quorum` 按冲突根聚合去重 witness，达到 quorum 输出 `SPLIT VIEW CONFIRMED` 告警；Prometheus 指标（poll 失败、split-view 观察/确认、notary 上报成功/失败、本地 tree size）与外部 notary 节流上报已接线；客户端告警 UI 原型见 [`key-transparency-alert-ui-prototype.html`](./key-transparency-alert-ui-prototype.html) | 真实客户端 App 接入与本地持久化、第三方 witness/notary 运营 |
 | 历史重写 | consistency proof 拒绝回滚或分叉 | 客户端持久化上次 STH、后台一致性抽查 |
 | 日志服务宕机或拒绝服务 | 查询端点受全局限流；gossip 对单个 witness 不可达容错并继续 | 多日志/仲裁 quorum、缓存与退避策略 |
 
@@ -133,13 +142,22 @@ head/key/inclusion/consistency 端点返回可本地验签/验根、禁用时 40
 5. **客户端告警 UI 原型（2027-01-02 续）**：
    [`key-transparency-alert-ui-prototype.html`](./key-transparency-alert-ui-prototype.html)
    覆盖正常验证、首次接触、split-view quorum 确认、树头回滚四态，使用内联 CSS/JS/SVG，
-   展示本地/远端根对比、去重 witness 仲裁进度、证据导出与阻断发送状态（未接入真实客户端）。
+   展示本地/远端根对比、去重 witness 仲裁进度、证据导出与阻断发送状态（未接入真实客户端）；
+6. **Prometheus 指标与外部 notary 上报（2027-01-02 续）**：
+   `ServerMetrics` 注册 5 个 Key Transparency Counter 与 1 个 tree size Gauge
+   （`key_transparency_gossip_poll_failures_total`、`key_transparency_split_view_observations_total`、
+   `key_transparency_split_view_confirmed_total`、`key_transparency_notary_reports_total`、
+   `key_transparency_notary_report_errors_total`、`key_transparency_tree_size`），gossip worker
+   在每轮 poll 与仲裁路径写指标；新增 `key_transparency_notary.rs` 将仲裁后的 split-view 证据
+   JSON POST 到配置的完整 HTTPS URL（localhost HTTP 允许用于演练），成功/失败更新指标并输出
+   脱敏日志；`notary_report_cooldown_secs` 内相同冲突去重，配置在 `enabled=true` 时 fail-closed
+   校验 URL/超时/冷却；单元测试覆盖配置校验、节流去重、URL 脱敏与 wiremock 2xx/5xx 上报。
 
 后续（未纳入本轮）：
 
 1. 将告警 UI 接入真实客户端（Tauri/移动端）并落地本地 STH 持久化、首次接触确认、
    验签失败/回滚/split-view 时阻断发送的真实链路（当前为可交互原型）；
-2. 将 quorum 仲裁状态接入 Prometheus 指标与外部 notary 上报（客户端已可通过
-   `GET /_matrix/vendor/v1/key_transparency/gossip/status` 轮询）；
+2. 运营真实第三方 witness/notary 端点并演练 quorum 确认到外部上报的端到端链路
+   （客户端已可通过 `GET /_matrix/vendor/v1/key_transparency/gossip/status` 轮询）；
 3. 将服务器密钥轮换、cross-signing key 变更纳入同一日志，并定义撤销/墓碑与保留策略；
 4. 评估日志条目的隐私增强（哈希承诺/加密分片）与日志扩容性能。

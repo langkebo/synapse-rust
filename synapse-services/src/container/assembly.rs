@@ -183,6 +183,7 @@ impl ServiceContainer {
                     key_transparency,
                     config.key_transparency.clone(),
                     infra.shutdown_token.clone(),
+                    infra.server_metrics.clone(),
                 );
             }
         }

@@ -112,6 +112,18 @@ pub struct ServerMetrics {
     pub token_validation_errors: Counter,
     /// PQ hybrid key uploads rejected because a post-quantum algorithm was missing.
     pub pq_hybrid_downgrade_rejections_total: Counter,
+    /// Witness STH polls that failed transport, status, validation or storage checks.
+    pub key_transparency_gossip_poll_failures_total: Counter,
+    /// Split-view observations recorded by the gossip worker.
+    pub key_transparency_split_view_observations_total: Counter,
+    /// Split-view conflicts confirmed by witness quorum.
+    pub key_transparency_split_view_confirmed_total: Counter,
+    /// Successful external notary split-view reports.
+    pub key_transparency_notary_reports_total: Counter,
+    /// Failed external notary split-view reports.
+    pub key_transparency_notary_report_errors_total: Counter,
+    /// Current local Key Transparency tree size (0 when no head exists).
+    pub key_transparency_tree_size: Gauge,
 
     /// Per-query database duration histogram (ms).
     pub db_query_duration: Histogram,

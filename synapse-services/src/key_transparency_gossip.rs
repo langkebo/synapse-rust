@@ -7,12 +7,19 @@
 //! `key_transparency.gossip` target so alerting can hook into it; the conflict
 //! is also persisted in `key_transparency_gossip_observations` for evidence.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use synapse_common::config::KeyTransparencyConfig;
+use synapse_common::current_timestamp_millis;
+use synapse_common::server_metrics::ServerMetrics;
 use synapse_e2ee::key_transparency::{detect_split_view, verify_signed_tree_head, SignedTreeHead, VerifyingKey};
 use synapse_e2ee::key_transparency_service::{GossipVerdict, KeyTransparencyService, KeyTransparencyServiceError};
 use tokio_util::sync::CancellationToken;
+
+use crate::key_transparency_notary::{
+    build_notary_client, report_split_view, report_throttle_key, NotaryReportThrottle, NotarySplitViewReport,
+};
 
 /// Path appended to a witness origin to fetch its current signed tree head.
 pub const WITNESS_HEAD_PATH: &str = "/_matrix/vendor/v1/key_transparency/head";
@@ -106,6 +113,7 @@ pub fn spawn(
     service: KeyTransparencyService,
     config: KeyTransparencyConfig,
     shutdown: CancellationToken,
+    metrics: Arc<ServerMetrics>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let timeout = Duration::from_secs(config.gossip_timeout_secs.max(1));
@@ -116,6 +124,19 @@ pub fn spawn(
                 return;
             }
         };
+        let notary_client = if config.notary_report_urls.is_empty() {
+            None
+        } else {
+            match build_notary_client(&config) {
+                Ok(client) => Some(client),
+                Err(err) => {
+                    tracing::error!(target: "key_transparency.notary", error = %err, "failed to build notary HTTP client; reporting disabled");
+                    None
+                }
+            }
+        };
+        let cooldown = Duration::from_secs(config.notary_report_cooldown_secs.max(1));
+        let mut throttle = NotaryReportThrottle::new();
         let interval = Duration::from_secs(config.gossip_interval_secs.max(1));
         let mut ticker = tokio::time::interval(interval);
         ticker.tick().await; // first tick fires immediately; skip it on startup
@@ -126,18 +147,29 @@ pub fn spawn(
                     break;
                 }
                 _ = ticker.tick() => {
+                    match service.current_head().await {
+                        Ok(head) => metrics.set_key_transparency_tree_size(head.tree_size),
+                        Err(err) => tracing::debug!(target: "key_transparency.gossip", error = %err, "failed to read local STH for metrics"),
+                    }
                     let mut splits = Vec::new();
                     for witness in &config.witness_urls {
-                        if let WitnessPollOutcome::SplitView {
-                            witness,
-                            tree_size,
-                            local_root,
-                            conflicting_root,
-                        } = poll_witness(&service, &client, witness).await
-                        {
-                            splits.push((witness, tree_size, local_root, conflicting_root));
+                        match poll_witness(&service, &client, witness).await {
+                            WitnessPollOutcome::SplitView { witness, tree_size, local_root, conflicting_root } => {
+                                splits.push((witness, tree_size, local_root, conflicting_root));
+                            }
+                            WitnessPollOutcome::Unavailable => {
+                                metrics.record_key_transparency_gossip_poll_failure();
+                            }
+                            WitnessPollOutcome::Shared(_) => {}
                         }
                     }
+                    let mut reporter = NotaryReporter {
+                        client: notary_client.as_ref(),
+                        urls: &config.notary_report_urls,
+                        metrics: &metrics,
+                        throttle: &mut throttle,
+                        cooldown,
+                    };
                     for (witness, tree_size, local_root, conflicting_root) in splits {
                         report_witness_arbitration(
                             &service,
@@ -146,6 +178,7 @@ pub fn spawn(
                             tree_size,
                             &local_root,
                             &conflicting_root,
+                            &mut reporter,
                         )
                         .await;
                     }
@@ -210,8 +243,17 @@ pub async fn poll_witness(
     }
 }
 
-/// Re-evaluate persisted witness conflicts after a split-view observation and
-/// emit a distinct critical log once enough distinct witnesses agree.
+/// Shared handles used when arbitrating a split-view observation.
+struct NotaryReporter<'a> {
+    client: Option<&'a reqwest::Client>,
+    urls: &'a [String],
+    metrics: &'a ServerMetrics,
+    throttle: &'a mut NotaryReportThrottle,
+    cooldown: Duration,
+}
+
+/// Re-evaluate persisted witness conflicts after a split-view observation,
+/// emit metrics/logs, and optionally report evidence to external notaries.
 async fn report_witness_arbitration(
     service: &KeyTransparencyService,
     quorum: usize,
@@ -219,20 +261,24 @@ async fn report_witness_arbitration(
     tree_size: u64,
     local_root: &str,
     conflicting_root: &str,
+    reporter: &mut NotaryReporter<'_>,
 ) {
     match service.arbitrate_witness_quorum(tree_size, local_root, quorum).await {
         Ok(statuses) => {
-            if let Some(confirmed) =
-                statuses.iter().find(|status| status.confirmed && status.conflicting_root == conflicting_root)
-            {
+            let status = statuses.iter().find(|status| status.conflicting_root == conflicting_root);
+            let confirmed = status.is_some_and(|status| status.confirmed);
+            let witnesses = status.map_or_else(|| vec![witness.to_string()], |status| status.witnesses.clone());
+            let quorum_required = status.map_or(quorum, |status| status.quorum_required);
+            reporter.metrics.record_key_transparency_split_view(confirmed);
+            if confirmed {
                 tracing::error!(
                     target: "key_transparency.gossip",
                     witness,
                     tree_size,
                     local_root,
                     conflicting_root,
-                    witnesses = confirmed.witnesses.len(),
-                    quorum_required = confirmed.quorum_required,
+                    witnesses = witnesses.len(),
+                    quorum_required,
                     "KEY TRANSPARENCY SPLIT VIEW CONFIRMED BY WITNESS QUORUM"
                 );
             } else {
@@ -242,12 +288,44 @@ async fn report_witness_arbitration(
                     tree_size,
                     local_root,
                     conflicting_root,
-                    quorum_required = quorum,
+                    quorum_required,
                     "split view observed but witness quorum is not reached"
                 );
             }
+            if let Some(client) = reporter.client {
+                let key = report_throttle_key(tree_size, conflicting_root, confirmed);
+                if reporter.throttle.should_report(&key, Instant::now(), reporter.cooldown) {
+                    let report = NotarySplitViewReport {
+                        log_id: service.log_id().to_string(),
+                        tree_size,
+                        local_root: local_root.to_string(),
+                        conflicting_root: conflicting_root.to_string(),
+                        witness: witness.to_string(),
+                        witnesses,
+                        quorum_required,
+                        confirmed,
+                        reported_at_ms: current_timestamp_millis(),
+                    };
+                    let outcome = report_split_view(client, reporter.urls, &report).await;
+                    for _ in 0..outcome.delivered {
+                        reporter.metrics.record_key_transparency_notary_report(true);
+                    }
+                    for _ in 0..outcome.failed {
+                        reporter.metrics.record_key_transparency_notary_report(false);
+                    }
+                    tracing::info!(
+                        target: "key_transparency.notary",
+                        tree_size,
+                        confirmed,
+                        delivered = outcome.delivered,
+                        failed = outcome.failed,
+                        "split-view evidence reported to external notaries"
+                    );
+                }
+            }
         }
         Err(err) => {
+            reporter.metrics.record_key_transparency_split_view(false);
             tracing::error!(
                 target: "key_transparency.gossip",
                 witness,

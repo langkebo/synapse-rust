@@ -26,6 +26,33 @@ impl ServerMetrics {
         self.pq_hybrid_downgrade_rejections_total.inc();
     }
 
+    /// Records a witness STH poll that could not be completed.
+    pub fn record_key_transparency_gossip_poll_failure(&self) {
+        self.key_transparency_gossip_poll_failures_total.inc();
+    }
+
+    /// Records one split-view observation and whether witness quorum confirmed it.
+    pub fn record_key_transparency_split_view(&self, confirmed: bool) {
+        self.key_transparency_split_view_observations_total.inc();
+        if confirmed {
+            self.key_transparency_split_view_confirmed_total.inc();
+        }
+    }
+
+    /// Records the outcome of reporting split-view evidence to external notaries.
+    pub fn record_key_transparency_notary_report(&self, success: bool) {
+        if success {
+            self.key_transparency_notary_reports_total.inc();
+        } else {
+            self.key_transparency_notary_report_errors_total.inc();
+        }
+    }
+
+    /// Updates the gauge for the current local Key Transparency tree size.
+    pub fn set_key_transparency_tree_size(&self, tree_size: u64) {
+        self.key_transparency_tree_size.set(tree_size as f64);
+    }
+
     /// Observes a DB query duration and increments error counter on failure.
     pub fn record_db_query(&self, duration_ms: f64, success: bool) {
         self.db_query_duration.observe(duration_ms);
