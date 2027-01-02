@@ -363,13 +363,15 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 - **#5 Key Transparency 接线**：新增 `synapse-common/src/config/key_transparency.rs` 配置段（默认
   `enabled=false`，开启时 32 字节 Ed25519 seed 缺失/非法即启动失败）、迁移末尾三张表
   `key_transparency_entries/heads/gossip_observations`、`synapse-storage/src/key_transparency.rs`
-  （新增 13 个 `.sqlx` 离线查询）、`synapse-e2ee/src/key_transparency_service.rs` 与
+  （新增 14 个 `.sqlx` 离线查询）、`synapse-e2ee/src/key_transparency_service.rs` 与
   `key_transparency_device_store.rs`（装饰器在 `create_device_key` 成功后 append，失败
   fail-closed）、`synapse-services/src/key_transparency_gossip.rs`（周期拉取 witness STH，
   split-view 证据落库 + error 日志，4 单测）、`synapse-web/src/routes/key_transparency.rs`
   （5 个公开只读 GET 端点，登记于 `scripts/contract/route_auth_public.txt`）及
   `tests/integration/api_key_transparency_tests.rs`（2 用例通过）；`key_transparency_gossip`
   4 用例通过。清理 gossip 测试的未使用赋值告警。
+  变异验证：临时禁用 `KeyTransparencyDeviceStore::create_device_key` 的 append 后，
+  `device_key_upload_is_logged_and_queries_return_verifiable_proofs` 失败；恢复后通过。
 - **#6 PQ 混合 PoC**：新增 `synapse-e2ee/src/pq_hybrid.rs`（+`pq_hybrid/tests.rs`），
   `synapse-e2ee/Cargo.toml` 新增 `ml-kem 0.3`、`ml-dsa 0.1`、`x25519-dalek 3.0`
   （随机数复用工作区 `rand` 的 `OsRng`，未引入 rand_core 0.6 新旧代分裂；依赖分裂门禁保持 10 组）；
