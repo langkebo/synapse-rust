@@ -18,6 +18,7 @@ const KEY_PATH: &str = "/_matrix/vendor/v1/sealed_sender/key";
 const TOKEN_PATH: &str = "/_matrix/vendor/v1/sealed_sender/token";
 const DELIVER_PATH: &str = "/_matrix/vendor/v1/sealed_sender/deliver";
 const CLAIM_PATH: &str = "/_matrix/vendor/v1/sealed_sender/inbox/claim";
+const REPORT_PATH: &str = "/_matrix/vendor/v1/sealed_sender/report";
 
 async fn send(app: &Router, method: &str, uri: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
     let mut builder = Request::builder().method(method).uri(uri);
@@ -90,6 +91,15 @@ async fn sealed_sender_routes_are_disabled_by_default() {
     assert!(status == StatusCode::NOT_FOUND || status == StatusCode::BAD_REQUEST, "unexpected: {status}");
     let (status, body) = send(&app, "POST", DELIVER_PATH, None, Some(serde_json::to_value(envelope).unwrap())).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "disabled delivery must be 404: {body}");
+    let (status, body) = send(
+        &app,
+        "POST",
+        REPORT_PATH,
+        Some(&bob_token),
+        Some(json!({ "token_id": "tok", "room_id": "!room:test", "reason": "spam" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "disabled abuse report must be 404: {body}");
 }
 
 #[tokio::test]
@@ -137,6 +147,41 @@ async fn sealed_sender_delivery_round_trip_and_fail_closed_replay() {
     let (status, body) = send(&app, "POST", DELIVER_PATH, None, Some(wire)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "replay must be rejected: {body}");
     assert_eq!(body["errcode"], "M_UNKNOWN_TOKEN");
+
+    // Recipient-only abuse report: matches the delivery log and echoes no sender/token.
+    let (status, body) = send(
+        &app,
+        "POST",
+        REPORT_PATH,
+        Some(&alice_token),
+        Some(json!({
+            "token_id": token_id,
+            "room_id": room_id,
+            "reason": "spam"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "non-recipient report must fail closed: {body}");
+    let (status, body) = send(
+        &app,
+        "POST",
+        REPORT_PATH,
+        Some(&bob_token),
+        Some(json!({
+            "token_id": token_id,
+            "room_id": room_id,
+            "event_id": "$evt:test",
+            "reason": "spam"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "report failed: {body}");
+    assert_eq!(body["reported"], true);
+    assert_eq!(body["token_id"], token_id);
+    assert_eq!(body["room_id"], room_id);
+    assert!(!body["report_id"].as_str().unwrap_or_default().is_empty());
+    assert!(!body.to_string().contains(&alice_id));
+    assert!(!body.to_string().contains(&token));
 
     let (status, body) = send(&app, "POST", CLAIM_PATH, Some(&bob_token), None).await;
     assert_eq!(status, StatusCode::OK, "claim failed: {body}");

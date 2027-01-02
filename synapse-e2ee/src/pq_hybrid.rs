@@ -437,6 +437,40 @@ pub fn negotiate_hybrid_suite(offered: &[impl AsRef<str>]) -> Result<HybridSuite
     }
 }
 
+/// Deterministic encapsulation for published interop test vectors.
+///
+/// Production callers must use [`encapsulate`] (OS randomness). This helper
+/// only exists so the fixed KAT vectors can be regenerated/verified in tests.
+#[cfg(test)]
+pub(crate) fn encapsulate_deterministic_for_tests(
+    recipient: &HybridKemPublicKey,
+    ephemeral_seed: [u8; 32],
+    ml_kem_m: [u8; 32],
+) -> Result<(HybridKemCiphertext, [u8; 32]), PqHybridError> {
+    if recipient.ml_kem.len() != ML_KEM_768_EK_LEN {
+        return Err(PqHybridError::InvalidLength { expected: ML_KEM_768_EK_LEN, actual: recipient.ml_kem.len() });
+    }
+    if recipient.x25519.iter().all(|b| *b == 0) {
+        return Err(PqHybridError::InvalidPublicKey("all-zero X25519 key"));
+    }
+    let ek_array: ml_kem::Key<MlKem768EncapsulationKey> =
+        recipient.ml_kem.as_slice().try_into().map_err(|_| PqHybridError::InvalidPublicKey("bad ML-KEM key"))?;
+    let ek = MlKem768EncapsulationKey::new(&ek_array).map_err(|_| PqHybridError::InvalidPublicKey("bad ML-KEM key"))?;
+    let m = ml_kem::B32::try_from(ml_kem_m.as_slice()).map_err(|_| PqHybridError::EncapsulationFailed)?;
+    let (ct, ss_pq) = ek.encapsulate_deterministic(&m);
+
+    let ephemeral = X25519StaticSecret::from(ephemeral_seed);
+    let ephemeral_public = X25519PublicKey::from(&ephemeral);
+    let peer = X25519PublicKey::from(recipient.x25519);
+    let ss_x = ephemeral.diffie_hellman(&peer).to_bytes();
+
+    let ciphertext =
+        HybridKemCiphertext { x25519_ephemeral: ephemeral_public.to_bytes(), ml_kem: ct.as_slice().to_vec() };
+    let transcript = kem_transcript(recipient, &ciphertext);
+    let shared = combine_shared_secrets(&ss_x, ss_pq.as_slice(), &transcript)?;
+    Ok((ciphertext, shared))
+}
+
 /// Build the domain-separated, length-prefixed transcript that a client signs
 /// with its hybrid signing key when uploading PQ hybrid device keys.
 ///

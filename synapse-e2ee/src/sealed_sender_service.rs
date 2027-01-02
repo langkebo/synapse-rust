@@ -9,14 +9,92 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
-use serde::Serialize;
+use rand::rngs::OsRng;
+use rand::TryRngCore as _;
+use serde::{Deserialize, Serialize};
 
 use crate::sealed_sender::{
-    IssuedRelayToken, RelayTokenStore, SealedDeliveryLog, SealedEnvelope, SealedSenderError, SEALED_MAX_PLAINTEXT_LEN,
+    IssuedRelayToken, RelayTokenStore, SealedEnvelope, SealedSenderError, SEALED_MAX_PLAINTEXT_LEN,
     SEALED_PADDING_BUCKET,
 };
+
+/// Maximum abuse report reason length in bytes.
+pub const SEALED_ABUSE_REASON_MAX_LEN: usize = 512;
+/// Maximum reported event id length in bytes.
+pub const SEALED_ABUSE_EVENT_ID_MAX_LEN: usize = 512;
+
+/// Metadata-minimized delivery log entry: contains no sender identity and no
+/// plaintext relay token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedDeliveryLog {
+    /// Public token identifier (not the bearer token).
+    pub token_id: String,
+    /// Recipient user ID.
+    pub recipient_user_id: String,
+    /// Room ID.
+    pub room_id: String,
+    /// Coarse padding bucket of the ciphertext.
+    pub padding_bucket: usize,
+    /// Ciphertext length in bytes.
+    pub ciphertext_len: usize,
+    /// Server receive timestamp in milliseconds.
+    pub received_at_ms: i64,
+}
+
+impl SealedDeliveryLog {
+    /// Build a delivery log entry from a redeemed token and envelope.
+    pub fn new(
+        token_id: &str,
+        recipient_user_id: &str,
+        room_id: &str,
+        envelope: &SealedEnvelope,
+        received_at_ms: i64,
+    ) -> Result<Self, SealedSenderError> {
+        let ciphertext_len = STANDARD
+            .decode(&envelope.ciphertext)
+            .map_err(|_| SealedSenderError::MalformedEnvelope("ciphertext"))?
+            .len();
+        Ok(Self {
+            token_id: token_id.to_string(),
+            recipient_user_id: recipient_user_id.to_string(),
+            room_id: room_id.to_string(),
+            padding_bucket: SEALED_PADDING_BUCKET,
+            ciphertext_len,
+            received_at_ms,
+        })
+    }
+
+    /// Serialize to JSON for audit/log storage.
+    pub fn to_log_json(&self) -> Result<String, SealedSenderError> {
+        serde_json::to_string(self).map_err(|_| SealedSenderError::CryptoFailed("serialize delivery log"))
+    }
+}
+
+/// Bounded, metadata-minimized abuse report filed by a sealed-message recipient.
+///
+/// It never records sender identity, sender IP or device; it only links the
+/// recipient-visible delivery log (`token_id`/`room_id`) and an optional event
+/// id supplied by the recipient through the authenticated report endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedAbuseReport {
+    /// Public report identifier.
+    pub report_id: String,
+    /// Public relay token identifier from the delivery receipt/log.
+    pub token_id: String,
+    /// Authenticated reporter (the recipient) user ID.
+    pub reporter_user_id: String,
+    /// Room bound to the delivery.
+    pub room_id: String,
+    /// Optional recipient-visible event ID for moderator follow-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    /// User-provided reason (bounded length).
+    pub reason: String,
+    /// Server receive timestamp in milliseconds.
+    pub reported_at_ms: i64,
+}
 
 /// Runtime bounds for sealed sender tokens and delivery storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,31 +111,8 @@ pub struct SealedSenderLimits {
     pub max_pending_per_recipient: usize,
     /// Maximum delivery log entries retained for abuse investigation.
     pub max_delivery_logs: usize,
-}
-
-impl SealedSenderLimits {
-    /// Validate all positive bounds before the service is constructed.
-    pub fn validate(&self) -> Result<(), String> {
-        if self.token_ttl_ms <= 0 {
-            return Err("sealed_sender.token_ttl_secs must be positive".to_string());
-        }
-        if self.token_max_uses == 0 {
-            return Err("sealed_sender.token_max_uses must be positive".to_string());
-        }
-        if self.tokens_per_window == 0 {
-            return Err("sealed_sender.tokens_per_window must be positive".to_string());
-        }
-        if self.token_window_ms <= 0 {
-            return Err("sealed_sender.token_window_secs must be positive".to_string());
-        }
-        if self.max_pending_per_recipient == 0 {
-            return Err("sealed_sender.max_pending_per_recipient must be positive".to_string());
-        }
-        if self.max_delivery_logs == 0 {
-            return Err("sealed_sender.max_delivery_logs must be positive".to_string());
-        }
-        Ok(())
-    }
+    /// Maximum abuse report entries retained.
+    pub max_abuse_reports: usize,
 }
 
 /// Result returned to the sender after an envelope is accepted.
@@ -87,6 +142,7 @@ struct SealedSenderInner {
     keys: HashMap<String, [u8; 32]>,
     inboxes: HashMap<String, VecDeque<PendingSealedMessage>>,
     delivery_logs: VecDeque<SealedDeliveryLog>,
+    abuse_reports: VecDeque<SealedAbuseReport>,
 }
 
 /// Shared sealed sender state attached to `E2eeServices`.
@@ -110,6 +166,9 @@ impl SealedSenderService {
         if limits.token_max_uses == 0 {
             return Err(SealedSenderError::InvalidMaxUses);
         }
+        if limits.max_abuse_reports == 0 {
+            return Err(SealedSenderError::InvalidAbuseReportLimit);
+        }
         let tokens = RelayTokenStore::with_rate_limit(limits.tokens_per_window, limits.token_window_ms);
         Ok(Self {
             limits,
@@ -118,6 +177,7 @@ impl SealedSenderService {
                 keys: HashMap::new(),
                 inboxes: HashMap::new(),
                 delivery_logs: VecDeque::new(),
+                abuse_reports: VecDeque::new(),
             }),
         })
     }
@@ -227,10 +287,83 @@ impl SealedSenderService {
         }
     }
 
+    /// Record a bounded abuse report for a delivered sealed message.
+    ///
+    /// The report must match an existing delivery log entry for the reporting
+    /// recipient, `token_id` and room; failures are indistinguishable from an
+    /// unknown delivery. No sender identity, IP or device is recorded.
+    pub fn report_abuse(
+        &self,
+        reporter_user_id: &str,
+        token_id: &str,
+        room_id: &str,
+        event_id: Option<&str>,
+        reason: &str,
+        now_ms: i64,
+    ) -> Result<SealedAbuseReport, SealedSenderError> {
+        if reporter_user_id.is_empty() {
+            return Err(SealedSenderError::EmptyField("user_id"));
+        }
+        if token_id.is_empty() {
+            return Err(SealedSenderError::EmptyField("token_id"));
+        }
+        if room_id.is_empty() {
+            return Err(SealedSenderError::EmptyField("room_id"));
+        }
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(SealedSenderError::EmptyField("reason"));
+        }
+        if reason.len() > SEALED_ABUSE_REASON_MAX_LEN {
+            return Err(SealedSenderError::InvalidReport("reason too long"));
+        }
+        if let Some(event_id) = event_id {
+            if event_id.is_empty()
+                || event_id.len() > SEALED_ABUSE_EVENT_ID_MAX_LEN
+                || !event_id.starts_with('$')
+                || event_id.chars().any(char::is_whitespace)
+            {
+                return Err(SealedSenderError::InvalidReport("event_id"));
+            }
+        }
+        let mut inner = self.lock()?;
+        let delivery_exists = inner
+            .delivery_logs
+            .iter()
+            .any(|log| log.token_id == token_id && log.recipient_user_id == reporter_user_id && log.room_id == room_id);
+        if !delivery_exists {
+            return Err(SealedSenderError::DeliveryNotFound);
+        }
+        let mut report_bytes = [0u8; 16];
+        OsRng.try_fill_bytes(&mut report_bytes).map_err(|_| SealedSenderError::RandomnessUnavailable)?;
+        let report = SealedAbuseReport {
+            report_id: URL_SAFE_NO_PAD.encode(report_bytes),
+            token_id: token_id.to_string(),
+            reporter_user_id: reporter_user_id.to_string(),
+            room_id: room_id.to_string(),
+            event_id: event_id.map(str::to_string),
+            reason: reason.to_string(),
+            reported_at_ms: now_ms,
+        };
+        while inner.abuse_reports.len() >= self.limits.max_abuse_reports {
+            inner.abuse_reports.pop_front();
+        }
+        inner.abuse_reports.push_back(report.clone());
+        Ok(report)
+    }
+
     #[cfg(test)]
     fn delivery_log_snapshot(&self) -> Vec<SealedDeliveryLog> {
         match self.lock() {
             Ok(inner) => inner.delivery_logs.iter().cloned().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn abuse_report_snapshot(&self) -> Vec<SealedAbuseReport> {
+        match self.lock() {
+            Ok(inner) => inner.abuse_reports.iter().cloned().collect(),
             Err(_) => Vec::new(),
         }
     }

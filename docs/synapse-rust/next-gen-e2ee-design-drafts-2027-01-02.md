@@ -57,13 +57,18 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
   `github.com/RustCrypto/signatures` / `github.com/RustCrypto/KEMs`；
 - `ml-dsa` README 明确标注“从未独立审计，USE AT YOUR OWN RISK”，故仍不进入生产默认路径。
 
+**互操作测试向量（2027-01-02）**：新增 [`pq-hybrid-test-vectors.json`](./pq-hybrid-test-vectors.json)
+与 `pq_hybrid_interop_vectors_known_answer` KAT 单测：固定种子覆盖混合 KEM 公钥/密文/共享密钥与
+双签验证密钥/签名的确定性向量，正例校验解封装与验签、篡改密文/消息/双签任一或两半段拒绝，并
+显式拒绝经典-only（X25519/Ed25519 截断）与 PQ-only（ML-KEM/ML-DSA 截断）输入；确定性封装仅以
+`#[cfg(test)]` helper 暴露供向量复核，生产路径仍强制 OS 随机数。
+
 **当前限制**：`PqHybridService` 的 key 存储为单进程内存态（重启/多 worker 不共享，后续
-需持久化/Redis）；key backup、设备验证的混合签名扩展、客户端互操作测试向量与旧设备零回归
-验收尚未完成。
+需持久化/Redis）；key backup、设备验证的混合签名扩展与旧设备零回归验收尚未完成。
 
 **落地与验收**：
 
-1. 互操作测试向量（经典仅 / PQ 仅 / 混合三组，正反例）；
+1. 互操作测试向量（经典仅 / PQ 仅 / 混合三组，正反例）——**已补 2027-01-02**；
 2. 协商降级探测用例（服务端或对端裁剪算法时握手失败且指标记录原因）；
 3. 依赖门控：许可证、维护状态、体积与各平台性能基线复核通过后再灰度；
 4. 回滚：能力字段关闭后回到现有 Curve25519/Ed25519 流程，不改变已存密文可读性。
@@ -125,7 +130,7 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
 - `SealedDeliveryLog`：仅记录 `token_id`、收件人、房间、填充桶、密文长度与接收时间，
   不含发送者/明文 token/正文；解密后 payload 可定位 sender（供滥用举报）；
 - **投递路由接线（2027-01-02）**：`SealedSenderService`（`synapse-e2ee`）持有哈希 token 存储、
-  收件人 X25519 公钥、按收件人限界的有界 inbox 与有界投递日志；`synapse-web` 新增 6 个 vendor 路由：
+  收件人 X25519 公钥、按收件人限界的有界 inbox 与有界投递日志；`synapse-web` 新增 7 个 vendor 路由：
   `PUT /_matrix/vendor/v1/sealed_sender/key`、`GET .../key/{user_id}`、
   `POST .../token`、`POST .../token/{token_id}/revoke`、`POST .../deliver`（不要求 access token，
   凭信封内 relay token）、`POST .../inbox/claim`。`POST .../token` 校验 room id 与调用者房间成员身份；
@@ -133,16 +138,24 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
   redeem 并入队，先查 inbox 容量再 consume，失败不消耗 token；重放/撤销/过期/未知 token 统一
   401 `M_UNKNOWN_TOKEN`；错误与成功均计入 token 校验指标，日志只含 token_id/密文长度/填充桶。
   `sealed_sender.enabled` 默认 false（关闭时全部 404）；零值边界启动失败。
-- **当前限制**：token/inbox/公钥/日志为单进程内存态，重启或多 worker 不共享；客户端隐私档位
-  开关、持久化（Redis/Postgres）与滥用举报 HTTP 端点尚未接入；举报审计仅保留 `SealedDeliveryLog`
-  与解密后客户端 payload 定位能力。
+- **滥用举报端点（2027-01-02）**：新增 `POST /_matrix/vendor/v1/sealed_sender/report`，仅接受
+  通过 access token 认证的收件人本人对已存在投递日志（`token_id` + `room_id`）的举报；校验
+  投递日志必须匹配 reporter/recipient 与房间，否则统一 404 `M_NOT_FOUND`（fail-closed、不泄露
+  token 是否存在）；可选 `event_id`（`$` 前缀、≤512、无空白）与 `reason`（trim 后非空、≤512），
+  非法 400；报告记录 `report_id`（16 字节随机 base64url）、`token_id`、收件人、`room_id`、
+  可选 `event_id` 与 `reason`，**不含**发送者身份/IP/设备/原始 relay token，按
+  `sealed_sender.max_abuse_reports`（默认 1024，零值启动失败）FIFO 有界；审计日志只记录
+  `token_id` 与“报告已记录”。相关单测 10 个 + 集成用例断言越权 404、成功 200 与响应/日志脱敏。
+- **当前限制**：token/inbox/公钥/日志/举报报告仍为单进程内存态，重启或多 worker 不共享；客户端
+  隐私档位开关与持久化（Redis/Postgres）尚未接入。
 
 **验收**：
 
 1. 发送者身份在 relay 日志不可见（字段存在性测试与日志白名单检查）；
 2. token 重放、越权房间/收件人、过期 token 全部被拒并打点；
 3. 投递延迟与批量开销在 SLO 内，关闭隐私档位可即时回退；
-4. 滥用治理测试：举报链路仍可定位消息事件（非发送者 IP/设备）。
+4. 滥用治理测试：举报链路仍可定位消息事件（非发送者 IP/设备）——**HTTP 端点与审计已补
+   2027-01-02**。
 
 ## 4. ADR-009：Worker 多实例参考拓扑与 Cell 化（Top 10 #9）
 

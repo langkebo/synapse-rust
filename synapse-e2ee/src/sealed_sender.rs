@@ -53,6 +53,9 @@ pub enum SealedSenderError {
     /// Token max uses was zero.
     #[error("relay token max uses must be positive")]
     InvalidMaxUses,
+    /// Abuse report retention limit was zero.
+    #[error("sealed sender max abuse reports must be positive")]
+    InvalidAbuseReportLimit,
     /// Issuance rate limit exceeded for the room.
     #[error("relay token issuance rate limited for room")]
     RateLimited,
@@ -98,6 +101,12 @@ pub enum SealedSenderError {
     /// Crypto backend refused the operation.
     #[error("sealed sender crypto error: {0}")]
     CryptoFailed(&'static str),
+    /// No delivery log entry matches the reporter, token and room.
+    #[error("sealed delivery not found")]
+    DeliveryNotFound,
+    /// Abuse report payload was invalid.
+    #[error("invalid sealed sender abuse report: {0}")]
+    InvalidReport(&'static str),
 }
 
 /// Public identity of an issued relay token. The plaintext token is returned
@@ -545,53 +554,6 @@ pub fn open_envelope(
         return Err(SealedSenderError::MalformedEnvelope("payload identity"));
     }
     Ok(payload)
-}
-
-/// Metadata-minimized delivery log entry: contains no sender identity and no
-/// plaintext relay token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SealedDeliveryLog {
-    /// Public token identifier (not the bearer token).
-    pub token_id: String,
-    /// Recipient user ID.
-    pub recipient_user_id: String,
-    /// Room ID.
-    pub room_id: String,
-    /// Coarse padding bucket of the ciphertext.
-    pub padding_bucket: usize,
-    /// Ciphertext length in bytes.
-    pub ciphertext_len: usize,
-    /// Server receive timestamp in milliseconds.
-    pub received_at_ms: i64,
-}
-
-impl SealedDeliveryLog {
-    /// Build a delivery log entry from a redeemed token and envelope.
-    pub fn new(
-        token_id: &str,
-        recipient_user_id: &str,
-        room_id: &str,
-        envelope: &SealedEnvelope,
-        received_at_ms: i64,
-    ) -> Result<Self, SealedSenderError> {
-        let ciphertext_len = STANDARD
-            .decode(&envelope.ciphertext)
-            .map_err(|_| SealedSenderError::MalformedEnvelope("ciphertext"))?
-            .len();
-        Ok(Self {
-            token_id: token_id.to_string(),
-            recipient_user_id: recipient_user_id.to_string(),
-            room_id: room_id.to_string(),
-            padding_bucket: SEALED_PADDING_BUCKET,
-            ciphertext_len,
-            received_at_ms,
-        })
-    }
-
-    /// Serialize to JSON for audit/log storage.
-    pub fn to_log_json(&self) -> Result<String, SealedSenderError> {
-        serde_json::to_string(self).map_err(|_| SealedSenderError::CryptoFailed("serialize delivery log"))
-    }
 }
 
 #[cfg(test)]

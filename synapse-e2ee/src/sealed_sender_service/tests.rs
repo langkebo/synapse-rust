@@ -10,6 +10,7 @@ fn limits(max_pending: usize) -> SealedSenderLimits {
         token_window_ms: 60_000,
         max_pending_per_recipient: max_pending,
         max_delivery_logs: 16,
+        max_abuse_reports: 16,
     }
 }
 
@@ -78,6 +79,35 @@ fn delivery_round_trips_and_audit_log_minimizes_metadata() {
     assert!(!object.contains_key("sender_user_id"));
     assert!(!object.contains_key("relay_token"));
     assert_eq!(object.get("token_id").and_then(|v| v.as_str()), Some(token.token_id.as_str()));
+
+    // Recipient can file a metadata-minimized abuse report only for that delivery.
+    assert_eq!(
+        service.report_abuse("@alice:test", &token.token_id, "!room:test", None, "spam", 1_200),
+        Err(SealedSenderError::DeliveryNotFound)
+    );
+    assert_eq!(
+        service.report_abuse("@bob:test", &token.token_id, "!other:test", None, "spam", 1_200),
+        Err(SealedSenderError::DeliveryNotFound)
+    );
+    assert_eq!(
+        service.report_abuse("@bob:test", &token.token_id, "!room:test", Some("bad"), "spam", 1_200),
+        Err(SealedSenderError::InvalidReport("event_id"))
+    );
+    let report = service
+        .report_abuse("@bob:test", &token.token_id, "!room:test", Some("$evt:test"), " spam ", 1_200)
+        .expect("report");
+    assert_eq!(report.token_id, token.token_id);
+    assert_eq!(report.reporter_user_id, "@bob:test");
+    assert_eq!(report.reason, "spam");
+    assert_eq!(report.event_id.as_deref(), Some("$evt:test"));
+    assert_eq!(report.reported_at_ms, 1_200);
+    assert!(!report.report_id.is_empty());
+    let reports = service.abuse_report_snapshot();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0], report);
+    let report_json = serde_json::to_string(&reports[0]).expect("report json");
+    assert!(!report_json.contains("@alice:test"));
+    assert!(!report_json.contains(&token.token));
 }
 
 #[test]
@@ -140,4 +170,27 @@ fn inbox_bound_rejects_without_consuming_token_and_malformed_is_not_redeemed() {
     let claimed = service.claim_inbox("@bob:test").expect("claim");
     assert_eq!(claimed.len(), 1);
     service.deliver(second_envelope, 1_400).expect("capacity restored, token still usable");
+}
+
+#[test]
+fn abuse_reports_are_bounded_by_limit() {
+    let mut limits = limits(4);
+    limits.max_abuse_reports = 1;
+    let service = SealedSenderService::new(limits).expect("service");
+    let recipient = recipient_keys();
+    let mut last_report = None;
+    for index in 0..2 {
+        let token = service.issue_token("@bob:test", "!room:test", 1_000 + index).expect("issue");
+        let envelope =
+            seal_envelope(&recipient.public_key(), &payload("@alice:test", "!room:test"), &token.token).expect("seal");
+        service.deliver(envelope, 1_100 + index).expect("deliver");
+        last_report = Some(
+            service
+                .report_abuse("@bob:test", &token.token_id, "!room:test", None, "spam", 1_200 + index)
+                .expect("report"),
+        );
+    }
+    let reports = service.abuse_report_snapshot();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(Some(&reports[0]), last_report.as_ref());
 }

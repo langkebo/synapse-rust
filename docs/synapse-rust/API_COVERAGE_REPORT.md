@@ -211,9 +211,9 @@
 <!-- ROUTE_METRICS:TOTALS BEGIN — 由 scripts/contract/route_metrics.py --write 生成，勿手改 -->
 | 口径 | 含义 | 全部 | `/_matrix/client` | `/_synapse/admin` | 其他命名空间 |
 |---|---|---:|---:|---:|---:|
-| **注册条目** | 唯一 `(method, absolute_path)` 对 | **976** | 319 | 298 | 359 |
-| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **782** | 234 | 236 | 312 |
-| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **763** | 217 | 234 | 312 |
+| **注册条目** | 唯一 `(method, absolute_path)` 对 | **977** | 319 | 298 | 360 |
+| **唯一路径** | 去掉方法后的唯一 `absolute_path` | **783** | 234 | 236 | 313 |
+| **逻辑端点** | 在唯一路径基础上折叠版本前缀（`v1`/`v3`/`r0`/`unstable/<seg>` → `vX`） | **764** | 217 | 234 | 313 |
 <!-- ROUTE_METRICS:TOTALS END -->
 
 > 🔒 **本节数字不是手写的**：上表由 `scripts/contract/route_metrics.py` 从

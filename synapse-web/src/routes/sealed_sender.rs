@@ -30,6 +30,15 @@ pub struct IssueTokenRequest {
     pub room_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ReportAbuseRequest {
+    pub token_id: String,
+    pub room_id: String,
+    #[serde(default)]
+    pub event_id: Option<String>,
+    pub reason: String,
+}
+
 fn service(state: &AppState) -> Result<&SealedSenderService, ApiError> {
     state
         .services
@@ -51,12 +60,15 @@ fn map_error(err: SealedSenderError) -> ApiError {
         SealedSenderError::RecipientKeyNotFound => {
             ApiError::not_found("Recipient sealed sender key not found".to_string())
         }
+        SealedSenderError::DeliveryNotFound => ApiError::not_found("Sealed delivery not found".to_string()),
         SealedSenderError::EmptyField(_)
         | SealedSenderError::InvalidTtl
         | SealedSenderError::InvalidMaxUses
+        | SealedSenderError::InvalidAbuseReportLimit
         | SealedSenderError::InvalidRecipientKey
         | SealedSenderError::MalformedEnvelope(_)
-        | SealedSenderError::PayloadTooLarge { .. } => ApiError::bad_request(err.to_string()),
+        | SealedSenderError::PayloadTooLarge { .. }
+        | SealedSenderError::InvalidReport(_) => ApiError::bad_request(err.to_string()),
         other => {
             tracing::error!(error = %other, "sealed sender request failed");
             ApiError::internal("Sealed sender request failed".to_string())
@@ -161,4 +173,38 @@ pub async fn claim_inbox(State(state): State<AppState>, auth_user: Authenticated
     let svc = service(&state)?;
     let messages = svc.claim_inbox(&auth_user.user_id).map_err(map_error)?;
     Ok(Json(json!({ "messages": messages })))
+}
+
+/// `POST /_matrix/vendor/v1/sealed_sender/report`
+///
+/// Recipient-only abuse report linked to an existing delivery log entry. The
+/// report records no sender identity, IP or device and never echoes the raw
+/// relay token.
+pub async fn report_abuse(
+    State(state): State<AppState>,
+    auth_user: AuthenticatedUser,
+    MatrixJson(body): MatrixJson<ReportAbuseRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let svc = service(&state)?;
+    let report = svc
+        .report_abuse(
+            &auth_user.user_id,
+            &body.token_id,
+            &body.room_id,
+            body.event_id.as_deref(),
+            &body.reason,
+            current_timestamp_millis(),
+        )
+        .map_err(map_error)?;
+    tracing::info!(
+        target: "synapse_rust::sealed_sender",
+        token_id = %report.token_id,
+        "sealed sender abuse report recorded"
+    );
+    Ok(Json(json!({
+        "reported": true,
+        "report_id": report.report_id,
+        "token_id": report.token_id,
+        "room_id": report.room_id,
+    })))
 }

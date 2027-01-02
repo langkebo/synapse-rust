@@ -71,18 +71,18 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1822** / **589254** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1822** / **589626** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **431**（`.rs` **344**；unit **137** / integration **196** / e2e **3** / perf **5**） | 同上 |
-| 活路由 / 派生表行 | **976** / **976** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
+| 活路由 / 派生表行 | **977** / **977** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **169 处 / 1462 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **26** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
-| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6197、`derived_route_table_always.inc.rs` 5588）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
+| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6197、`derived_route_table_always.inc.rs` 5592）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **8**（最大 `sync_inner` 430 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **10 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降，12-16 落地三条下压方案后为本地可达下限** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **75 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 81 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
 | 生产静默吞错（P3-2） | 生产 **710** 站点 / **268** 个文件有命中 / **1034** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **253**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
-| 鉴权覆盖 | **976** 路由：**840** 带提取器 / **136** 登记；需凭证 **93.9%**，真正公开 **60（6.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
+| 鉴权覆盖 | **977** 路由：**841** 带提取器 / **136** 登记；需凭证 **93.9%**，真正公开 **60（6.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
 | 重复率 | **4.84%**（基线 4.84；clones 2110，21378 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **431**、活路由 993 → **963**（移除 OIDC/SAML/CAS/SSO 后）、可空 `updated_ts` 42 → **0**、
@@ -418,7 +418,7 @@ check_duplicate_deps_ratchet.py       10 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
 check_duplication_ratchet.py          4.84%（= 基线）
 check_axum_path_syntax.py             OK
-check_route_auth.py                   976 路由 / 93.9% 需凭证
+check_route_auth.py                   977 路由 / 93.9% 需凭证
 check_capability_ledger.py            C1–C4 全通过
 check_unsupported_endpoints.py        15 by-design 全部对应
 check_route_contract.sh               EXIT=0

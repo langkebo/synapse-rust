@@ -98,6 +98,7 @@ impl E2eeServices {
                 token_window_ms,
                 max_pending_per_recipient: sealed_sender.max_pending_per_recipient,
                 max_delivery_logs: sealed_sender.max_delivery_logs,
+                max_abuse_reports: sealed_sender.max_abuse_reports,
             };
             let service = synapse_e2ee::sealed_sender_service::SealedSenderService::new(limits)
                 .map_err(|error| format!("sealed_sender configuration rejected: {error}"))?;

@@ -130,6 +130,7 @@ pub fn create_vendor_router() -> Router<AppState> {
         .route("/sealed_sender/token/{token_id}/revoke", post(sealed_sender::revoke_token))
         .route("/sealed_sender/deliver", post(sealed_sender::deliver))
         .route("/sealed_sender/inbox/claim", post(sealed_sender::claim_inbox))
+        .route("/sealed_sender/report", post(sealed_sender::report_abuse))
         // PQ hybrid device key upload/query (Top 10 #6). Uploads must be
         // dual-signed and bound to the device's existing Ed25519 identity.
         .route("/pq_hybrid/keys", put(pq_hybrid::upload_keys))

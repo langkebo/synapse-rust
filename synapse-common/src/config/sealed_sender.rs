@@ -29,6 +29,10 @@ fn default_max_delivery_logs() -> usize {
     1024
 }
 
+fn default_max_abuse_reports() -> usize {
+    1024
+}
+
 /// Configuration for the sealed sender delivery routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -47,6 +51,8 @@ pub struct SealedSenderConfig {
     pub max_pending_per_recipient: usize,
     /// Maximum metadata-minimized delivery log entries retained.
     pub max_delivery_logs: usize,
+    /// Maximum metadata-minimized abuse report entries retained.
+    pub max_abuse_reports: usize,
 }
 
 impl Default for SealedSenderConfig {
@@ -59,6 +65,7 @@ impl Default for SealedSenderConfig {
             token_window_secs: default_token_window_secs(),
             max_pending_per_recipient: default_max_pending_per_recipient(),
             max_delivery_logs: default_max_delivery_logs(),
+            max_abuse_reports: default_max_abuse_reports(),
         }
     }
 }
@@ -84,6 +91,9 @@ impl SealedSenderConfig {
         }
         if self.max_delivery_logs == 0 {
             return Err("sealed_sender.max_delivery_logs must be positive".to_string());
+        }
+        if self.max_abuse_reports == 0 {
+            return Err("sealed_sender.max_abuse_reports must be positive".to_string());
         }
         Ok(())
     }
@@ -114,6 +124,8 @@ mod tests {
         config = SealedSenderConfig { max_pending_per_recipient: 0, ..SealedSenderConfig::default() };
         assert!(config.validate().is_err());
         config = SealedSenderConfig { max_delivery_logs: 0, ..SealedSenderConfig::default() };
+        assert!(config.validate().is_err());
+        config = SealedSenderConfig { max_abuse_reports: 0, ..SealedSenderConfig::default() };
         assert!(config.validate().is_err());
     }
 }

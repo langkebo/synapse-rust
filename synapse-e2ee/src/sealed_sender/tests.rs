@@ -84,8 +84,14 @@ fn sealed_envelope_hides_sender_and_round_trips() {
     assert_eq!(wire.as_object().unwrap().len(), 3);
 
     let delivered = store.redeem(&sealed.relay_token, "!room:example.org", "@bob:example.org", 2_000).unwrap();
-    let log =
-        SealedDeliveryLog::new(&delivered.token_id, "@bob:example.org", "!room:example.org", &sealed, 2_000).unwrap();
+    let log = crate::sealed_sender_service::SealedDeliveryLog::new(
+        &delivered.token_id,
+        "@bob:example.org",
+        "!room:example.org",
+        &sealed,
+        2_000,
+    )
+    .unwrap();
     let log_json = log.to_log_json().unwrap();
     assert!(!log_json.contains("@alice:example.org"));
     assert!(!log_json.contains(&sealed.relay_token));
