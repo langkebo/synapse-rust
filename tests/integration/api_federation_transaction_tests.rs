@@ -1566,3 +1566,49 @@ async fn test_inbound_power_levels_self_escalation_is_rejected() {
         .unwrap();
     assert_eq!(stored, 0, "rejected power_levels event must not be persisted");
 }
+
+#[tokio::test]
+async fn test_inbound_space_room_invite_from_non_creator_is_rejected() {
+    let key_id = "ed25519:u8_space_invite";
+    let Some((_isolated, fixture)) = signed_pdu_fixture(key_id, [97u8; 32], "u8_space_invite").await else {
+        return;
+    };
+    let creator = fixture.pdu["sender"].as_str().expect("fixture sender").to_string();
+    let (_attacker_token, attacker) =
+        register_and_join_room(&fixture.app, &fixture.pool, &fixture.room_id, "u8_space_inviter").await;
+    let (_target_token, target) = register_user_via_client(&fixture.app, "u8_space_invitee").await;
+    sqlx::query(
+        "INSERT INTO spaces (space_id, room_id, creator, join_rule, visibility, is_public, created_ts) \
+         VALUES ($1, $1, $2, 'public', 'public', TRUE, $3)",
+    )
+    .bind(&fixture.room_id)
+    .bind(&creator)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(&*fixture.pool)
+    .await
+    .expect("registering the room as a space must succeed");
+    let create_event_id = fetch_create_event_id(&fixture.pool, &fixture.room_id).await;
+
+    let (pdu, event_id) = build_signed_state_event_pdu(&SignedStateEvent {
+        event_type: "m.room.member",
+        state_key: &target,
+        content: &json!({ "membership": "invite" }),
+        room_id: &fixture.room_id,
+        sender: &attacker,
+        create_event_id: &create_event_id,
+        key_id,
+        signing_key_b64: &fixture.signing_key_b64,
+    });
+    let response = fixture.send("u8_space_invite_1", &pdu).await;
+    let result = SignedPduFixture::single_result(&response);
+    assert_ne!(result["success"], json!(true), "non-creator must not invite into a space room via /send: {result}");
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("space creator"), "the rejection must come from the space creator check: {result}");
+
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_one(&*fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0, "rejected space invite must not be persisted");
+}

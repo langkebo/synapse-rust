@@ -134,6 +134,7 @@ pub(super) async fn send_transaction(
     // onto the `results` array.
     let pipeline = InboundPduPipeline {
         room_service: ctx.room_service.clone(),
+        space_service: ctx.space_service.clone(),
         room_auth: ctx.room_auth.clone(),
         federation_client: ctx.federation_client.clone(),
         config: ctx.config.clone(),

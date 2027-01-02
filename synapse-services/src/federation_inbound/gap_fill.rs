@@ -9,12 +9,14 @@ use crate::auth::RoomAuth;
 use crate::event::CreateEventParams;
 use crate::federation_inbound::validation::origin_server_ts;
 use crate::federation_inbound::InboundPduVerifier;
-use crate::room::RoomService;
+use crate::room::{space::SpaceService, RoomService};
 
 /// Everything [`fill_missing_prev_events`] needs for one PDU.
 pub struct GapFillRequest<'a> {
     /// Room service providing event storage.
     pub room_service: &'a RoomService,
+    /// Space service enforcing creator-only invites for space rooms.
+    pub space_service: &'a SpaceService,
     /// Room-level authorisation for gap-filled state/message events.
     pub room_auth: &'a dyn RoomAuth,
     /// Federation client used to ask the origin for the missing events.
@@ -74,6 +76,7 @@ struct GapFillEvent<'a> {
 /// inbound pipeline performs, plus message/member power checks for backfilled events.
 async fn authorize_gap_fill_event(
     room_service: &RoomService,
+    space_service: &SpaceService,
     room_auth: &dyn RoomAuth,
     origin: &str,
     room_id: &str,
@@ -91,6 +94,9 @@ async fn authorize_gap_fill_event(
                 return Err(ApiError::bad_request("Gap-fill m.room.member event is missing membership".to_string()));
             }
         };
+        if membership == Membership::Invite {
+            space_service.authorize_space_room_invite(room_id, sender).await?;
+        }
         let target = state_key.unwrap_or(sender);
         room_service.membership().authorize_inbound_member_transition(room_id, sender, target, membership).await?;
     } else if state_key.is_some() {
@@ -134,6 +140,7 @@ async fn authorize_gap_fill_event(
 pub async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Result<(), ApiError> {
     let GapFillRequest {
         room_service,
+        space_service,
         room_auth,
         federation_client,
         verifier,
@@ -294,7 +301,9 @@ pub async fn fill_missing_prev_events(request: GapFillRequest<'_>) -> Result<(),
                     content: &missing_content,
                     redacts_target: synapse_common::redaction::extract_redacts(missing_pdu),
                 };
-                if let Err(error) = authorize_gap_fill_event(room_service, room_auth, origin, room_id, event).await {
+                if let Err(error) =
+                    authorize_gap_fill_event(room_service, space_service, room_auth, origin, room_id, event).await
+                {
                     ::tracing::warn!(
                         target: "security_audit",
                         event = "federation_missing_event_authorization_failed",

@@ -32,6 +32,8 @@ pub(crate) async fn thirdparty_invite(
         return Err(ApiError::not_found("Room not found".to_string()));
     }
 
+    // 空间底层房间只允许空间创建者发起邀请，避免绕过 vendor 空间邀请校验。
+    ctx.space_service.authorize_space_room_invite(room_id, sender).await?;
     // 完整校验发送者已加入且具备邀请权限（含房间级 invite 策略）。
     ctx.room_service
         .membership()

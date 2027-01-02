@@ -17,7 +17,7 @@ use synapse_common::{ApiError, Membership};
 use synapse_federation::client_api::FederationClientApi;
 
 use crate::auth::RoomAuth;
-use crate::room::RoomService;
+use crate::room::{space::SpaceService, RoomService};
 
 mod auth_chain;
 mod gap_fill;
@@ -74,6 +74,8 @@ pub enum PduOutcome {
 pub struct InboundPduPipeline {
     /// Room service providing event/state/membership access.
     pub room_service: Arc<RoomService>,
+    /// Space service enforcing creator-only invites for space rooms.
+    pub space_service: Arc<SpaceService>,
     /// Room-level authorisation for inbound state events.
     pub room_auth: Arc<dyn RoomAuth>,
     /// Federation client used to backfill missing `prev_events`.
@@ -284,9 +286,21 @@ impl InboundPduPipeline {
                 return PduOutcome::Rejected { event_id, error: "Invalid m.room.member membership value".to_string() };
             };
             let target = state_key.unwrap_or(user_id);
-            if let Err(error) =
-                self.room_service.membership().authorize_inbound_member_transition(&room_id, user_id, target, to).await
-            {
+            let space_gate = if to == Membership::Invite {
+                self.space_service.authorize_space_room_invite(&room_id, user_id).await
+            } else {
+                Ok(())
+            };
+            let transition = match space_gate {
+                Ok(()) => {
+                    self.room_service
+                        .membership()
+                        .authorize_inbound_member_transition(&room_id, user_id, target, to)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = transition {
                 self.pdu_error();
                 ::tracing::warn!(
                     target: "security_audit",
@@ -437,6 +451,7 @@ impl InboundPduPipeline {
                 if !prev_events.is_empty() {
                     if let Err(error) = gap_fill::fill_missing_prev_events(gap_fill::GapFillRequest {
                         room_service: &self.room_service,
+                        space_service: &self.space_service,
                         room_auth: self.room_auth.as_ref(),
                         federation_client: self.federation_client.as_ref(),
                         verifier: self.verifier.as_ref(),

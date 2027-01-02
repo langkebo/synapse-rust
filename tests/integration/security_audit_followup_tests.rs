@@ -407,10 +407,10 @@ async fn thirdparty_invite_requires_sender_membership() {
     );
 }
 
-fn exchange_invite_event(room_id: &str, state_key: &str, token: &str) -> Value {
+fn exchange_invite_event_from(origin: &str, sender: &str, room_id: &str, state_key: &str, token: &str) -> Value {
     json!({
-        "origin": "evil.example",
-        "sender": "@attacker:evil.example",
+        "origin": origin,
+        "sender": sender,
         "room_id": room_id,
         "type": "m.room.member",
         "state_key": state_key,
@@ -421,6 +421,41 @@ fn exchange_invite_event(room_id: &str, state_key: &str, token: &str) -> Value {
             }
         }
     })
+}
+
+fn exchange_invite_event(room_id: &str, state_key: &str, token: &str) -> Value {
+    exchange_invite_event_from("evil.example", "@attacker:evil.example", room_id, state_key, token)
+}
+
+async fn seed_joined_member(pool: &sqlx::PgPool, room_id: &str, user_id: &str) {
+    // room_memberships.user_id 外键指向 users，远端成员需先落一条最小用户记录。
+    sqlx::query(
+        "INSERT INTO users (user_id, username, created_ts) VALUES ($1, $1, $2) ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(pool)
+    .await
+    .expect("seeding the federated user row must succeed");
+    sqlx::query("INSERT INTO room_memberships (room_id, user_id, membership) VALUES ($1, $2, 'join')")
+        .bind(room_id)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .expect("seeding joined membership must succeed");
+}
+
+async fn register_space_room(pool: &sqlx::PgPool, room_id: &str, creator: &str) {
+    sqlx::query(
+        "INSERT INTO spaces (space_id, room_id, creator, join_rule, visibility, is_public, created_ts) \
+         VALUES ($1, $1, $2, 'public', 'public', TRUE, $3)",
+    )
+    .bind(room_id)
+    .bind(creator)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(pool)
+    .await
+    .expect("registering a space for the room must succeed");
 }
 
 #[tokio::test]
@@ -462,6 +497,109 @@ async fn exchange_third_party_invite_requires_existing_invite_token() {
         response.status(),
         StatusCode::FORBIDDEN,
         "exchange_third_party_invite must require the token to exist in m.room.third_party_invite state"
+    );
+}
+
+#[tokio::test]
+async fn thirdparty_invite_in_space_room_requires_space_creator() {
+    let (app, pool, local_key_id, local_signing_key, cache) = setup_federation_app().await;
+    register_remote_verify_key(&cache, "localhost", &local_key_id, &local_signing_key).await;
+    let remote_key_id = "ed25519:evil_space_tp";
+    let remote_key = ed25519_dalek::SigningKey::from_bytes(&[54u8; 32]);
+    register_remote_verify_key(&cache, "evil.example", remote_key_id, &remote_key).await;
+
+    let (owner_token, owner_id) = register_user(&app, "tp_space_owner").await;
+    let (_invitee_token, invitee_id) = register_user(&app, "tp_space_invitee").await;
+    let (_creator_invitee_token, creator_invitee_id) = register_user(&app, "tp_space_creator_invitee").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+    let attacker = "@attacker:evil.example";
+    seed_joined_member(&pool, &room_id, attacker).await;
+    register_space_room(&pool, &room_id, &owner_id).await;
+
+    let content = json!({ "room_id": room_id, "sender": attacker, "invitee": invitee_id });
+    let request = signed_fed_request_as(
+        "POST",
+        "/_matrix/federation/v1/thirdparty/invite",
+        "evil.example",
+        "localhost",
+        remote_key_id,
+        &remote_key,
+        Some(&content),
+    );
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "non-creator member must not invite through federated thirdparty/invite in a space room"
+    );
+
+    let creator_content = json!({ "room_id": room_id, "sender": owner_id, "invitee": creator_invitee_id });
+    let creator_request = signed_fed_request_as(
+        "POST",
+        "/_matrix/federation/v1/thirdparty/invite",
+        "localhost",
+        "localhost",
+        &local_key_id,
+        &local_signing_key,
+        Some(&creator_content),
+    );
+    let creator_response = ServiceExt::<Request<Body>>::oneshot(app, creator_request).await.unwrap();
+    assert_eq!(creator_response.status(), StatusCode::OK, "space creator must still be able to invite");
+}
+
+#[tokio::test]
+async fn exchange_third_party_invite_in_space_room_requires_space_creator() {
+    let (app, pool, local_key_id, local_signing_key, cache) = setup_federation_app().await;
+    register_remote_verify_key(&cache, "localhost", &local_key_id, &local_signing_key).await;
+    let remote_key_id = "ed25519:evil_space_exchange";
+    let remote_key = ed25519_dalek::SigningKey::from_bytes(&[55u8; 32]);
+    register_remote_verify_key(&cache, "evil.example", remote_key_id, &remote_key).await;
+
+    let (owner_token, owner_id) = register_user(&app, "exchange_space_owner").await;
+    let (_target_token, local_target_id) = register_user(&app, "exchange_space_target").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+    let attacker = "@attacker:evil.example";
+    seed_joined_member(&pool, &room_id, attacker).await;
+    register_space_room(&pool, &room_id, &owner_id).await;
+
+    let invite_token = format!("space_tpi_{}", rand::random::<u32>());
+    let state_request = Request::builder()
+        .method("PUT")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/state/m.room.third_party_invite/{invite_token}"))
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "display_name": "invitee" }).to_string()))
+        .unwrap();
+    let state_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), state_request).await.unwrap();
+    assert_eq!(state_response.status(), StatusCode::OK, "owner must be able to seed the invite token state");
+
+    let uri = format!("/_matrix/federation/v1/exchange_third_party_invite/{room_id}");
+    let evil_event =
+        exchange_invite_event_from("evil.example", attacker, &room_id, "@target:evil.example", &invite_token);
+    let request =
+        signed_fed_request_as("PUT", &uri, "evil.example", "localhost", remote_key_id, &remote_key, Some(&evil_event));
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "non-creator member must not mint invites through exchange_third_party_invite in a space room"
+    );
+
+    let creator_event = exchange_invite_event_from("localhost", &owner_id, &room_id, &local_target_id, &invite_token);
+    let creator_request = signed_fed_request_as(
+        "PUT",
+        &uri,
+        "localhost",
+        "localhost",
+        &local_key_id,
+        &local_signing_key,
+        Some(&creator_event),
+    );
+    let creator_response = ServiceExt::<Request<Body>>::oneshot(app, creator_request).await.unwrap();
+    assert_eq!(
+        creator_response.status(),
+        StatusCode::OK,
+        "space creator must still be able to exchange third-party invites"
     );
 }
 

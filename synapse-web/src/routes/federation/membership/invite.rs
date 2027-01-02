@@ -447,6 +447,8 @@ pub(crate) async fn exchange_third_party_invite(
     if !tpi_events.iter().any(|event| event.get("state_key").and_then(Value::as_str) == Some(token)) {
         return Err(ApiError::forbidden("Third-party invite token is not in room state".to_string()));
     }
+    // 空间底层房间只允许空间创建者发起邀请，避免绕过 vendor 空间邀请校验。
+    ctx.space_service.authorize_space_room_invite(&room_id, sender).await?;
     ctx.room_service
         .membership()
         .authorize_inbound_member_transition(&room_id, sender, state_key, Membership::Invite)

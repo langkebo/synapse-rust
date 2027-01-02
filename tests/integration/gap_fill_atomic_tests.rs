@@ -124,6 +124,7 @@ async fn gap_fill_rejects_entire_batch_when_one_event_is_unauthorized() {
     let prev_events = vec![valid_id.clone(), invalid_id.clone()];
     fill_missing_prev_events(GapFillRequest {
         room_service: &room_service,
+        space_service: state.services.rooms.space_service.as_ref(),
         room_auth: state.services.core.room_auth.as_ref(),
         federation_client: mock.as_ref(),
         verifier: &AcceptAllVerifier,
@@ -206,6 +207,7 @@ async fn gap_fill_rejects_create_event_from_origin_outside_room() {
     let prev_events = vec![evil_create_id.clone()];
     fill_missing_prev_events(GapFillRequest {
         room_service: &room_service,
+        space_service: state.services.rooms.space_service.as_ref(),
         room_auth: state.services.core.room_auth.as_ref(),
         federation_client: mock.as_ref(),
         verifier: &AcceptAllVerifier,
@@ -223,5 +225,92 @@ async fn gap_fill_rejects_create_event_from_origin_outside_room() {
     assert!(
         room_service.messaging().get_event_record(&evil_create_id).await.unwrap().is_none(),
         "m.room.create from an origin with no member in the room must be rejected in gap-fill"
+    );
+}
+
+#[tokio::test]
+async fn gap_fill_rejects_space_room_invite_from_non_creator() {
+    let (app, state) = super::setup_fresh_test_app_with_raw_config(|_| {}).await;
+    let (owner_token, _owner_id) = register_user(&app, "gap_space_owner").await;
+    let (member_token, member_id) = register_user(&app, "gap_space_member").await;
+    let (_invitee_token, invitee_id) = register_user(&app, "gap_space_invitee").await;
+    let room_id = create_room_with_version(&app, &owner_token, "12").await;
+    let room_service = state.services.rooms.room_service.clone();
+    let create_event_id =
+        room_service.messaging().get_room_create_event_id(&room_id).await.unwrap().expect("room create event id");
+
+    let join_request = Request::builder()
+        .method("POST")
+        .uri(format!("/_matrix/client/v3/rooms/{room_id}/join"))
+        .header("Authorization", format!("Bearer {member_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let join_response = ServiceExt::<Request<Body>>::oneshot(app.clone(), join_request).await.unwrap();
+    assert_eq!(join_response.status(), StatusCode::OK, "non-creator member must be able to join the public room");
+
+    let space_request = Request::builder()
+        .method("POST")
+        .uri("/_matrix/vendor/v1/spaces")
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "room_id": room_id,
+                "name": "Gap Fill Space",
+                "join_rule": "public",
+                "visibility": "public",
+                "is_public": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let space_response = ServiceExt::<Request<Body>>::oneshot(app, space_request).await.unwrap();
+    assert_eq!(space_response.status(), StatusCode::CREATED, "registering the room as a space must succeed");
+
+    let invite_content = json!({ "membership": "invite" });
+    let prev = vec![create_event_id.clone()];
+    let auth = vec![create_event_id.clone()];
+    let parts = PduParts {
+        room_version: "12",
+        event_id: None,
+        room_id: &room_id,
+        sender: &member_id,
+        event_type: "m.room.member",
+        content: &invite_content,
+        state_key: Some(&invitee_id),
+        origin_server_ts: chrono::Utc::now().timestamp_millis(),
+        origin: "localhost",
+        depth: 5,
+        prev_events: &prev,
+        auth_events: &auth,
+        redacts: None,
+    };
+    let (invite_id, invite_pdu) = pdu_with_id(&parts, "localhost");
+
+    let mock = Arc::new(MockFederationClient::new("localhost"));
+    mock.seed_missing_events(&room_id, json!({ "events": [invite_pdu] })).await;
+
+    let prev_events = vec![invite_id.clone()];
+    fill_missing_prev_events(GapFillRequest {
+        room_service: &room_service,
+        space_service: state.services.rooms.space_service.as_ref(),
+        room_auth: state.services.core.room_auth.as_ref(),
+        federation_client: mock.as_ref(),
+        verifier: &AcceptAllVerifier,
+        room_version: "12",
+        origin: "localhost",
+        room_id: &room_id,
+        prev_events: &prev_events,
+        event_id: "$referencing_space_invite_gap_event",
+        request_id: "req-gap-space-invite",
+        txn_id: "txn-gap-space-invite",
+    })
+    .await
+    .expect("gap-fill failure is non-fatal");
+
+    assert!(
+        room_service.messaging().get_event_record(&invite_id).await.unwrap().is_none(),
+        "gap-filled invite from a non-creator member into a space room must be rejected"
     );
 }
