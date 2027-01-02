@@ -62,6 +62,7 @@ mod api_one_time_invite_routes_tests;
 mod api_placeholder_contract_p0_tests;
 mod api_placeholder_contract_p1p2_tests;
 mod api_power_levels_v12_creator_tests;
+mod api_pq_hybrid_tests;
 mod api_privacy_posture_tests;
 mod api_profile_query_tests;
 mod api_profile_tests;

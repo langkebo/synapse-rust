@@ -55,6 +55,8 @@ pub mod mls_over_matrix;
 pub mod olm;
 /// The `pq_hybrid` module (Top 10 #6 post-quantum hybrid PoC).
 pub mod pq_hybrid;
+/// Shared in-memory PQ hybrid device key service (Top 10 #6 route wiring).
+pub mod pq_hybrid_service;
 /// The `sealed_sender` module (Top 10 #8 sealed sender / relay token PoC).
 pub mod sealed_sender;
 /// Shared in-memory sealed sender service state (Top 10 #8 route wiring).

@@ -15,6 +15,8 @@ impl ServerMetrics {
                 .register_counter_with_labels("auth_success_total".to_string(), Self::labels(&[("type", "success")])),
             token_validations_total: collector.register_counter("token_validations_total".to_string()),
             token_validation_errors: collector.register_counter("token_validation_errors".to_string()),
+            pq_hybrid_downgrade_rejections_total: collector
+                .register_counter("pq_hybrid_downgrade_rejections_total".to_string()),
 
             db_query_duration: collector
                 .register_histogram_with_labels("db_query_duration_ms".to_string(), Self::labels(&[("unit", "ms")])),

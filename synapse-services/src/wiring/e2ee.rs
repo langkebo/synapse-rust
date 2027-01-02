@@ -44,6 +44,8 @@ pub struct E2eeServices {
     pub key_transparency_service: Option<synapse_e2ee::key_transparency_service::KeyTransparencyService>,
     /// Sealed sender delivery state (Top 10 #8); `None` when disabled in config.
     pub sealed_sender_service: Option<Arc<synapse_e2ee::sealed_sender_service::SealedSenderService>>,
+    /// PQ hybrid device key state (Top 10 #6); `None` when disabled in config.
+    pub pq_hybrid_service: Option<Arc<synapse_e2ee::pq_hybrid_service::PqHybridService>>,
 }
 
 impl E2eeServices {
@@ -59,10 +61,10 @@ impl E2eeServices {
         pool: &Arc<sqlx::PgPool>,
         cache: &Arc<CacheManager>,
         user_storage: &Arc<dyn UserStore>,
-        megolm_encryption_key_path: Option<&str>,
-        macaroon_secret_key: Option<&str>,
+        server: &synapse_common::config::ServerConfig,
         key_transparency: &synapse_common::config::KeyTransparencyConfig,
         sealed_sender: &synapse_common::config::SealedSenderConfig,
+        pq_hybrid: &synapse_common::config::PqHybridConfig,
     ) -> Result<Self, String> {
         let key_transparency_service = key_transparency.signing_key_bytes()?.map(|seed| {
             synapse_e2ee::key_transparency_service::KeyTransparencyService::new(
@@ -99,6 +101,8 @@ impl E2eeServices {
         } else {
             None
         };
+        let pq_hybrid_service =
+            pq_hybrid.enabled.then(|| Arc::new(synapse_e2ee::pq_hybrid_service::PqHybridService::new()));
         let device_key_storage = synapse_e2ee::device_keys::DeviceKeyStorage::new(pool);
         let device_key_storage_arc: Arc<dyn DeviceKeyStoreApi> = match &key_transparency_service {
             Some(service) => Arc::new(synapse_e2ee::key_transparency_device_store::KeyTransparencyDeviceStore::new(
@@ -119,7 +123,8 @@ impl E2eeServices {
 
         // Propagated, not panicked: the message names the two config keys and is
         // surfaced by the composition root as a startup error.
-        let at_rest_key = resolve_at_rest_key(megolm_encryption_key_path, macaroon_secret_key)?;
+        let at_rest_key =
+            resolve_at_rest_key(server.megolm_encryption_key_path.as_deref(), server.macaroon_secret_key.as_deref())?;
         let at_rest = KeyAtRest::new(at_rest_key);
         // The same key protects both the server-side session store (`session_key`,
         // S-10) and the shared-key archive (`megolm_session_keys`, S-9).
@@ -163,6 +168,7 @@ impl E2eeServices {
             to_device_storage,
             key_transparency_service,
             sealed_sender_service,
+            pq_hybrid_service,
         })
     }
 }

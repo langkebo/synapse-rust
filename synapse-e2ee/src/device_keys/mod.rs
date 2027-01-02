@@ -1,3 +1,5 @@
+/// Single-key identity lookup helpers.
+mod identity_lookup;
 /// The `models` module.
 pub mod models;
 /// The `service` module.

@@ -21,6 +21,11 @@ impl ServerMetrics {
         }
     }
 
+    /// Increments the counter for rejected post-quantum hybrid downgrade attempts.
+    pub fn record_pq_hybrid_downgrade_rejection(&self) {
+        self.pq_hybrid_downgrade_rejections_total.inc();
+    }
+
     /// Observes a DB query duration and increments error counter on failure.
     pub fn record_db_query(&self, duration_ms: f64, success: bool) {
         self.db_query_duration.observe(duration_ms);

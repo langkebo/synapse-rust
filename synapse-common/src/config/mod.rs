@@ -37,6 +37,8 @@ pub mod password_config;
 pub mod performance;
 /// Module `policy_server`.
 pub mod policy_server;
+/// Module `pq_hybrid`.
+pub mod pq_hybrid;
 /// Module `push`.
 pub mod push;
 /// Module `rate_limit`.
@@ -105,6 +107,8 @@ pub use password_config::{PasswordConfig, PasswordPolicyConfig};
 pub use performance::PerformanceConfig;
 /// Re-exported item.
 pub use policy_server::PolicyServerConfig;
+/// Re-exported item.
+pub use pq_hybrid::PqHybridConfig;
 /// Re-exported item.
 pub use push::{ApnsConfig, FcmConfig, PushConfig, WebPushConfig};
 /// Re-exported item.
@@ -290,6 +294,9 @@ pub struct Config {
     #[serde(default)]
     /// `key_transparency` field.
     pub key_transparency: KeyTransparencyConfig,
+    /// PQ hybrid device key routes（默认关闭）.
+    #[serde(default)]
+    pub pq_hybrid: PqHybridConfig,
     /// Sealed sender delivery routes（默认关闭）.
     #[serde(default)]
     pub sealed_sender: SealedSenderConfig,

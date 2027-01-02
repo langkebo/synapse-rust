@@ -29,7 +29,7 @@ const MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE: i64 = 500;
 #[derive(Clone)]
 /// The `DeviceKeyService` type.
 pub struct DeviceKeyService {
-    storage: Arc<dyn DeviceKeyStoreApi>,
+    pub(super) storage: Arc<dyn DeviceKeyStoreApi>,
     cross_signing_storage: Option<Arc<CrossSigningStorage>>,
     dehydrated_device_storage: Option<DehydratedDeviceStorage>,
     cache: Arc<CacheManager>,

@@ -110,6 +110,8 @@ pub struct ServerMetrics {
     pub token_validations_total: Counter,
     /// Token validation failures (signature, expiry, format, etc.).
     pub token_validation_errors: Counter,
+    /// PQ hybrid key uploads rejected because a post-quantum algorithm was missing.
+    pub pq_hybrid_downgrade_rejections_total: Counter,
 
     /// Per-query database duration histogram (ms).
     pub db_query_duration: Histogram,

@@ -343,7 +343,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 | 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 | 已完成：`05d40e1cf`，[`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) |
 | 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE | 已完成：[`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) 与 `tests/integration/api_e2ee_compliance_tests.rs` |
 | 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 仓库实现完成：存储三表 + 设备上传 fail-closed append + 6 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点（新增 `gossip/status` 供客户端轮询）+ witness STH gossip + witness quorum 仲裁服务（按冲突根去重来源、达到阈值输出 confirmed 告警）；客户端告警 UI 原型 [`key-transparency-alert-ui-prototype.html`](./synapse-rust/key-transparency-alert-ui-prototype.html) 覆盖正常/首次接触/split-view 确认/回滚四态；文档见 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；真实客户端接入、Prometheus 指标/外部 notary 上报待做 |
-| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 仓库实现完成：`synapse-e2ee/src/pq_hybrid.rs` 实现 X25519+ML-KEM-768 混合 KEM 与 Ed25519+ML-DSA-65 双签双验、HKDF transcript 绑定、缺失 PQ 半段/全零 DH/经典-only 签名一律拒绝（`DowngradeNotPermitted`），9 个单测通过；仍为库 PoC，未接入上传/HTTP 路径，依赖审计与许可证门控待复核 |
+| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 仓库实现完成：`synapse-e2ee/src/pq_hybrid.rs` 实现 X25519+ML-KEM-768 混合 KEM 与 Ed25519+ML-DSA-65 双签双验、HKDF transcript 绑定、缺失 PQ 半段/全零 DH/经典-only 签名一律拒绝（`DowngradeNotPermitted`）；**上传/HTTP 接线（2027-01-02）**：`pq_hybrid_service.rs` + 2 个 vendor 路由（`PUT/GET /_matrix/vendor/v1/pq_hybrid/keys...`，`pq_hybrid.enabled` 默认关闭），上传须双签绑定 user/device/algorithms/双公钥、签名公钥 Ed25519 半段须等于设备已上传 Ed25519 身份，缺任一 PQ 算法 400 并计入 `pq_hybrid_downgrade_rejections_total`；`cargo deny` licenses/bans/sources/advisories（本地 DB）全过，但 `ml-dsa 0.1.3` 仍自述未独立审计，生产默认关闭；当前为单进程内存态，key backup/设备验证签名扩展与端侧互操作向量待做 |
 | 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | Matrix 层实现完成：`synapse-e2ee/src/mls_over_matrix.rs` 落地信封/能力门控、Megolm→MLS 迁移状态机（阻断/回滚保护/重新公告）、epoch 乱序与重放拒绝、离线 Welcome/GroupInfo 投递、旧客户端 fail-closed 拒绝，6 个单测通过；RFC 9420 密码学互通（OpenMLS 接入）依赖阻塞待做 |
 | 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文）；已接入 `synapse-e2ee/src/sealed_sender_service.rs` 与 `synapse-web/src/routes/sealed_sender.rs` 的 6 个 vendor 路由（key 发布/查询、token 签发/撤销、`deliver` 公开 relay-token 投递、`inbox/claim` 拉取），配置 `sealed_sender.enabled` 默认关闭（关闭时全 404）、token/信封作用域与重放/撤销/过期全 fail-closed、投递打点仅记 token_id/长度且失败计入 token 校验指标；当前为单进程内存 PoC 状态（重启/多 worker 不共享），生产前需持久化/Redis 与端侧隐私档位开关 |
 | 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；compose 与脚本语法校验通过，实机演练待 staging 环境执行；Cell 路由/双写迁移仍为设计评审项 |
@@ -377,6 +377,25 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
   （随机数复用工作区 `rand` 的 `OsRng`，未引入 rand_core 0.6 新旧代分裂；依赖分裂门禁保持 10 组）；
   9 个单元测试通过。设计说明已写明 ML-DSA-65 选型，且 `ml-dsa` 0.1.3
   自述尚未独立审计——生产默认关闭、仅作为 PoC，不进入任何上传/HTTP 路径。
+- **#6 PQ 上传与 HTTP 路径接线（2027-01-02）**：`pq_hybrid.rs` 新增
+  `pq_key_upload_message`（域分离 + 长度前缀绑定 user_id/device_id/algorithms/双公钥）并将
+  `HybridVerifyKey::from_bytes` 收紧为 1984 字节定长；新增
+  `synapse-e2ee/src/pq_hybrid_service.rs`（+6 单测：往返、缺任一 PQ 算法拒绝、Ed25519/ML-DSA
+  半段篡改各自拒绝、身份不匹配拒绝、经典-only/截断/坏 base64 拒绝、跨用户/设备重放拒绝）。
+  `DeviceKeyService::get_device_key` 暴露单键查询；`PqHybridService::upload_keys` 要求混合签名
+  公钥的 Ed25519 半段等于该设备已上传的 `ed25519` 身份键，缺身份键直接拒绝。HTTP 接入
+  `synapse-web/src/routes/pq_hybrid.rs`：`PUT /_matrix/vendor/v1/pq_hybrid/keys` 与
+  `GET /_matrix/vendor/v1/pq_hybrid/keys/{user_id}/{device_id}`，配置
+  `synapse-common/src/config/pq_hybrid.rs`（`enabled` 默认 false，关闭全 404）；上传绑定
+  token 设备、缺 PQ 算法返回 400 并累加 `pq_hybrid_downgrade_rejections_total` 指标（接入
+  `ServerMetrics` 注册与记录器），不存储任何失败上传；日志不含密钥材料。
+  `tests/integration/api_pq_hybrid_tests.rs` 3 用例通过（默认关闭 404、上传/查询往返、
+  降级/篡改/身份不匹配/设备不匹配/无身份键 fail-closed 且指标 +1）。
+  **依赖审计**：`cargo deny check licenses bans sources` 通过；`cargo deny check -d advisories`
+  基于本地 advisory DB 通过；`ml-dsa 0.1.3` 与 `ml-kem 0.3.7` 均为
+  `Apache-2.0 OR MIT`（RustCrypto 仓库），`ml-dsa` README 明确“从未独立审计”，故生产
+  默认关闭、未做体积/跨平台性能基线前不灰度；当前存储为单进程内存态，重启/多 worker
+  不共享，key backup/设备验证签名扩展与客户端互操作向量仍待做。
 - **#7 MLS-over-Matrix Matrix 层互通**：新增 `synapse-e2ee/src/mls_over_matrix.rs`
   （+`mls_over_matrix/tests.rs`），6 个单测通过：信封与算法钉死、迁移状态机阻断/回滚安全
   边界/重新公告、epoch 乱序与重放拒绝、离线 to-device Welcome/GroupInfo 投递、旧客户端

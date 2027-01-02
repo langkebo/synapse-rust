@@ -72,6 +72,8 @@ pub mod msc4512_proxy;
 pub mod one_time_invite;
 /// The `pinned` module.
 pub mod pinned;
+/// Sealed sender delivery HTTP endpoints (Top 10 #8).
+pub mod pq_hybrid;
 /// The `presence` module.
 pub mod presence;
 /// The `public_rooms_filter` module.
@@ -98,7 +100,6 @@ pub mod room_summary;
 pub mod route_ledger;
 /// The `route_module` module.
 pub mod route_module;
-/// Sealed sender delivery HTTP endpoints (Top 10 #8).
 pub mod sealed_sender;
 /// The `sliding_sync` module.
 pub mod sliding_sync;

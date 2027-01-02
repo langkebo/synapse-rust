@@ -175,6 +175,7 @@ fn create_test_config() -> Config {
         self_destruct: synapse_rust::common::config::SelfDestructConfig::default(),
         key_transparency: Default::default(),
         sealed_sender: Default::default(),
+        pq_hybrid: Default::default(),
     }
 }
 

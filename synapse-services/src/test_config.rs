@@ -247,5 +247,6 @@ pub fn build_test_config() -> Config {
         third_party_rules: synapse_common::config::ThirdPartyRulesConfig::default(),
         key_transparency: synapse_common::config::KeyTransparencyConfig::default(),
         sealed_sender: synapse_common::config::SealedSenderConfig::default(),
+        pq_hybrid: synapse_common::config::PqHybridConfig::default(),
     }
 }

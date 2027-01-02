@@ -34,14 +34,32 @@
 - 签名：`Ed25519 + ML-DSA-65` 双签双验（`ml-dsa 0.1.3`）；公钥/签名线格式要求两半同时存在，
   `from_bytes` 拒绝经典-only 截断，`negotiate_hybrid_suite` 缺失任一 PQ 算法返回
   `DowngradeNotPermitted`（无静默降级）；
-- 依赖：新增 `ml-kem 0.3`（0.3.7）、`ml-dsa 0.1`（0.1.3）、`x25519-dalek 3.0`（仅库依赖，
-  未接入 key upload/HTTP 生产路径；模块默认不被任何端点引用）。ML-KEM 私钥导出采用
-  FIPS 203 的 64 字节 seed 形态（`ML_KEM_768_DK_LEN=64`），随机数复用工作区 `rand` 的
-  `OsRng`（`try_fill_bytes` fail-closed），因此依赖分裂门禁保持 10 组不上升。
+- **上传/HTTP 接线（2027-01-02）**：`pq_key_upload_message` 以域分离 + 长度前缀绑定
+  `user_id`、`device_id`、`algorithms` 与双公钥；`HybridVerifyKey::from_bytes` 收紧为 1984
+  字节定长。`synapse-e2ee/src/pq_hybrid_service.rs`（+6 单测）校验双签、强制两个 PQ 算法
+  同时出现、要求签名公钥的 Ed25519 半段等于设备已上传的 `ed25519` 身份键（仅持有 access
+  token 无法注入新 PQ 身份），仅存公钥。`synapse-web/src/routes/pq_hybrid.rs` 提供
+  `PUT /_matrix/vendor/v1/pq_hybrid/keys`（要求 token 设备与 body `device_id` 一致）与
+  `GET /_matrix/vendor/v1/pq_hybrid/keys/{user_id}/{device_id}`；配置
+  `synapse-common/src/config/pq_hybrid.rs` 的 `enabled` 默认 false（关闭时全部 404）。
+  缺任一 PQ 算法返回 400 并累加 `pq_hybrid_downgrade_rejections_total`，失败上传不落存储，
+  错误/告警日志不含密钥材料。`tests/integration/api_pq_hybrid_tests.rs` 3 用例通过。
+- 依赖：新增 `ml-kem 0.3`（0.3.7）、`ml-dsa 0.1`（0.1.3）、`x25519-dalek 3.0`。ML-KEM 私钥
+  导出采用 FIPS 203 的 64 字节 seed 形态（`ML_KEM_768_DK_LEN=64`），随机数复用工作区
+  `rand` 的 `OsRng`（`try_fill_bytes` fail-closed），因此依赖分裂门禁保持 10 组不上升。
 
 **依赖门控说明**：`ml-dsa` 0.1.3 的 README 自述尚未完成独立第三方审计，`ml-kem 0.3.7` 属
-RustCrypto 生态；二者当前仅用于 PoC 与测试向量，生产默认关闭，需通过许可证/维护/体积/各平台
-性能基线复核后再灰度。
+RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过维护状态/体积/各平台性能基线及
+独立审计后再灰度。**本轮审计结果（2027-01-02）**：
+- `cargo deny check licenses bans sources` 通过；
+- `cargo deny check -d advisories`（本地 advisory DB）通过；
+- `ml-dsa 0.1.3` 与 `ml-kem 0.3.7` 许可证均为 `Apache-2.0 OR MIT`，来源为
+  `github.com/RustCrypto/signatures` / `github.com/RustCrypto/KEMs`；
+- `ml-dsa` README 明确标注“从未独立审计，USE AT YOUR OWN RISK”，故仍不进入生产默认路径。
+
+**当前限制**：`PqHybridService` 的 key 存储为单进程内存态（重启/多 worker 不共享，后续
+需持久化/Redis）；key backup、设备验证的混合签名扩展、客户端互操作测试向量与旧设备零回归
+验收尚未完成。
 
 **落地与验收**：
 

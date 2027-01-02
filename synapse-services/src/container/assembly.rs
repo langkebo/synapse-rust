@@ -172,10 +172,10 @@ impl ServiceContainer {
             pool,
             cache,
             &storage.user_storage,
-            config.server.megolm_encryption_key_path.as_deref(),
-            config.server.macaroon_secret_key.as_deref(),
+            &config.server,
             &config.key_transparency,
             &config.sealed_sender,
+            &config.pq_hybrid,
         )?;
         if let Some(key_transparency) = e2ee.key_transparency_service.clone() {
             if !config.key_transparency.witness_urls.is_empty() {

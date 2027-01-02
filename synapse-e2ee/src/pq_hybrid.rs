@@ -40,6 +40,11 @@ pub const ML_KEM_768_CT_LEN: usize = 1088;
 /// Encoded ML-KEM-768 decapsulation (private) key seed length in bytes (FIPS 203 seed form).
 pub const ML_KEM_768_DK_LEN: usize = 64;
 
+/// Encoded ML-DSA-65 verifying key length in bytes.
+pub const ML_DSA_65_VK_LEN: usize = 1952;
+/// Encoded hybrid verify key length in bytes (`ed25519 (32) || ml_dsa_vk`).
+pub const HYBRID_VERIFY_KEY_LEN: usize = ED25519_KEY_LEN + ML_DSA_65_VK_LEN;
+
 const ED25519_KEY_LEN: usize = 32;
 const ED25519_SIG_LEN: usize = 64;
 const HYBRID_KEM_PUBLIC_KEY_LEN: usize = 32 + ML_KEM_768_EK_LEN;
@@ -339,16 +344,16 @@ impl HybridSignature {
 impl HybridVerifyKey {
     /// Encode as `ed25519_pk (32) || ml_dsa_vk (1952)`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(ED25519_KEY_LEN + 1952);
+        let mut out = Vec::with_capacity(HYBRID_VERIFY_KEY_LEN);
         out.extend_from_slice(self.ed25519.as_bytes());
         out.extend_from_slice(self.ml_dsa.encode().as_slice());
         out
     }
 
-    /// Decode from fixed-size bytes. Missing post-quantum bytes are rejected.
+    /// Decode from fixed-size bytes. Missing or trailing post-quantum bytes are rejected.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, PqHybridError> {
-        if bytes.len() <= ED25519_KEY_LEN {
-            return Err(PqHybridError::InvalidLength { expected: ED25519_KEY_LEN + 1952, actual: bytes.len() });
+        if bytes.len() != HYBRID_VERIFY_KEY_LEN {
+            return Err(PqHybridError::InvalidLength { expected: HYBRID_VERIFY_KEY_LEN, actual: bytes.len() });
         }
         let mut ed_bytes = [0u8; ED25519_KEY_LEN];
         ed_bytes.copy_from_slice(&bytes[..ED25519_KEY_LEN]);
@@ -430,6 +435,36 @@ pub fn negotiate_hybrid_suite(offered: &[impl AsRef<str>]) -> Result<HybridSuite
         (false, _) => Err(PqHybridError::DowngradeNotPermitted("hybrid KEM")),
         (_, false) => Err(PqHybridError::DowngradeNotPermitted("hybrid signature")),
     }
+}
+
+/// Build the domain-separated, length-prefixed transcript that a client signs
+/// with its hybrid signing key when uploading PQ hybrid device keys.
+///
+/// Binding the user id, device id, advertised algorithm list and both encoded
+/// public keys prevents a valid bundle from being replayed to another device or
+/// having its post-quantum algorithms stripped in transit.
+pub fn pq_key_upload_message(
+    user_id: &str,
+    device_id: &str,
+    algorithms: &[impl AsRef<str>],
+    kem_public_key: &[u8],
+    sign_verify_key: &[u8],
+) -> Vec<u8> {
+    fn push_field(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(bytes);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"synapse.pq_hybrid.v1 key upload");
+    push_field(&mut out, user_id.as_bytes());
+    push_field(&mut out, device_id.as_bytes());
+    out.extend_from_slice(&(algorithms.len() as u32).to_be_bytes());
+    for algorithm in algorithms {
+        push_field(&mut out, algorithm.as_ref().as_bytes());
+    }
+    push_field(&mut out, kem_public_key);
+    push_field(&mut out, sign_verify_key);
+    out
 }
 
 #[cfg(test)]

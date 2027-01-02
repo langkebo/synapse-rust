@@ -9,7 +9,7 @@
     "worker_enabled": false,
     "extensions_enabled": false
   },
-  "total_routes": 924,
+  "total_routes": 926,
   "_meta": {
     "generated_by": "gen_route_table.py",
     "note": "本文件由 CI 自动生成，禁止手改。如需刷新: python3 scripts/api_test/gen_route_table.py"
@@ -4876,6 +4876,25 @@
       "path": "/_matrix/vendor/v1/my_rooms",
       "registered_by": "room",
       "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "PUT",
+      "path": "/_matrix/vendor/v1/pq_hybrid/keys",
+      "registered_by": "vendor",
+      "path_params": [],
+      "query_params": [],
+      "auth": null
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/vendor/v1/pq_hybrid/keys/{user_id}/{device_id}",
+      "registered_by": "vendor",
+      "path_params": [
+        "user_id",
+        "device_id"
+      ],
       "query_params": [],
       "auth": null
     },

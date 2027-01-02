@@ -517,6 +517,13 @@ overrides:
   "POST /_matrix/vendor/v1/sealed_sender/deliver":
     expect_status: [200, 400, 401, 404, 429]
 
+  # PQ hybrid (#6): disabled servers answer 404; enabled uploads require a
+  # device-bound access token and a dual-signed bundle.
+  "PUT /_matrix/vendor/v1/pq_hybrid/keys":
+    expect_status: [200, 400, 403, 404]
+  "GET /_matrix/vendor/v1/pq_hybrid/keys/{user_id}/{device_id}":
+    expect_status: [200, 400, 403, 404]
+
 baseline:
   base_url: "http://localhost:8008"
   summary: {"probed": 43, "got_2xx": 2, "got_4xx": 41, "errors": 0}
