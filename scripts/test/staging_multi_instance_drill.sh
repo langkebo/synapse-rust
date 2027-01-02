@@ -66,17 +66,27 @@ assert_eq() { # assert_eq <实际> <期望> <说明>
 }
 
 compose() {
-    docker compose -p "$PROJECT_NAME" -f "$COMPOSE_BASE" -f "$COMPOSE_WORKERS" -f "$COMPOSE_STAGING" "$@"
+    local files=(-f "$COMPOSE_BASE" -f "$COMPOSE_WORKERS" -f "$COMPOSE_STAGING")
+    if [[ -f "${tmp_dir}/client-access-override.yml" ]]; then
+        files+=(-f "${tmp_dir}/client-access-override.yml")
+    fi
+    docker compose -p "$PROJECT_NAME" "${files[@]}" "$@"
 }
 
+teardown_done=0
 teardown() {
-    rm -rf "$tmp_dir"
+    if [[ "$teardown_done" == "1" ]]; then
+        return
+    fi
+    teardown_done=1
     if [[ "${KEEP_STACK:-0}" == "1" ]]; then
-        printf 'KEEP_STACK=1 ⇒ 栈保留；清理：docker compose -p %s -f docker/docker-compose.yml -f docker/docker-compose.workers.yml -f docker/docker-compose.staging.yml down\n' "$PROJECT_NAME"
+        printf 'KEEP_STACK=1 ⇒ 栈保留，临时目录 %s（含演练 secrets）保留；清理：docker compose -p %s -f docker/docker-compose.yml -f docker/docker-compose.workers.yml -f docker/docker-compose.staging.yml down\n' "$tmp_dir" "$PROJECT_NAME"
         return
     fi
     log "收栈"
+    # 先 down 再删临时 secrets：compose 解析 secrets 文件缺失会拒绝执行 down，导致栈残留。
     compose down --remove-orphans >/dev/null 2>&1 || true
+    rm -rf "$tmp_dir"
 }
 
 require_commands() {
@@ -123,6 +133,80 @@ assert_ports_free() {
 
 env_value() { # env_value <KEY>
     grep -E "^$1=" "$ROOT_DIR/docker/.env" | head -n1 | cut -d= -f2- | tr -d '\r"'
+}
+
+# 演练自包含：docker/secrets 被 .gitignore 排除，在干净检出上不存在。
+# 在临时目录生成与 docker/.env 匹配的 ADMIN_SHARED_SECRET 及其他占位 secret，
+# 通过 TJG_SECRETS_DIR 注入 compose，避免依赖宿主机预置密钥文件。
+prepare_secrets() {
+    local secrets_dir="${tmp_dir}/secrets" name admin_secret
+    mkdir -p "$secrets_dir"
+    admin_secret="${ADMIN_SHARED_SECRET:-$(env_value ADMIN_SHARED_SECRET)}"
+    if [[ -z "$admin_secret" ]]; then
+        admin_secret="$(openssl rand -hex 24)"
+    fi
+    printf '%s' "$admin_secret" >"${secrets_dir}/admin_shared_secret"
+    for name in smtp_password turn_shared_secret registration_shared_secret admin_mfa_shared_secret; do
+        printf 'staging-drill-%s' "$name" >"${secrets_dir}/${name}"
+    done
+    export TJG_SECRETS_DIR="$secrets_dir"
+    export ADMIN_SHARED_SECRET="$admin_secret"
+    ok "已生成演练临时 secrets（TJG_SECRETS_DIR=${secrets_dir}）"
+}
+
+# app_only 模式要求 Tauri Proof/mTLS，脚本化 curl 无法构造；演练只验证多实例同步、
+# 落库、故障转移与回滚（非安全面），故在 SYNAPSE_DEPLOYMENT_LOCKDOWN=0 的本地栈
+# 临时把应用进程切到 audit 模式放行并保留拒绝日志。绝不修改仓库内 compose 文件。
+prepare_client_access_override() {
+    local override="${tmp_dir}/client-access-override.yml" svc
+    {
+        printf 'services:\n'
+        for svc in synapse-rust sync_worker sync_worker_b client_reader event_persister \
+            federation_reader synapse_worker media_repository; do
+            printf '  %s:\n    environment:\n      CLIENT_ACCESS_MODE: "audit"\n      SYNAPSE_DEPLOYMENT_LOCKDOWN: "0"\n' "$svc"
+        done
+    } >"$override"
+    ok "已生成演练 client_access=audit 覆盖（仅本地演练栈）"
+}
+
+# `/app/data` 挂载到 docker/data（gitignored，干净检出为空）。主进程按
+# auth_secrets.* 配置对缺失文件 fail-closed 拒绝启动，因此演练在文件缺失时
+# 按 deploy.sh 同一格式生成临时数据密钥；已存在的文件绝不覆盖（保留现役密钥）。
+prepare_data_keys() {
+    local data_dir="${ROOT_DIR}/docker/data"
+    mkdir -p "$data_dir"
+    if [[ ! -s "${data_dir}/auth_token_signing_2026_12.pem" ]]; then
+        (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+            -out "${data_dir}/auth_token_signing_2026_12.pem") || return 1
+    fi
+    local secret
+    for secret in auth_email_token_hmac_2026_12.secret auth_password_pepper_2026_12.secret; do
+        if [[ ! -s "${data_dir}/${secret}" ]]; then
+            (umask 077 && openssl rand -base64 32 >"${data_dir}/${secret}") || return 1
+        fi
+    done
+    if [[ ! -s "${data_dir}/attestation_verifier_token" ]]; then
+        (umask 077 && openssl rand -hex 32 >"${data_dir}/attestation_verifier_token") || return 1
+    fi
+    if [[ ! -s "${data_dir}/megolm.key" ]]; then
+        (umask 077 && openssl rand -base64 32 >"${data_dir}/megolm.key") || return 1
+    fi
+    if [[ ! -s "${data_dir}/signing.key" ]]; then
+        # server.signing_key_path 与 federation.signing_key 必须同种子，否则启动即失败。
+        local seed version
+        seed="${FEDERATION_SIGNING_KEY:-$(env_value FEDERATION_SIGNING_KEY)}"
+        if [[ -z "$seed" ]]; then
+            printf 'FAIL docker/.env 缺少 FEDERATION_SIGNING_KEY，无法生成一致的 signing.key\n' >&2
+            return 1
+        fi
+        version="${FEDERATION_KEY_ID:-$(env_value FEDERATION_KEY_ID)}"
+        version="${version#ed25519:}"
+        [[ -n "$version" ]] || version="dev"
+        (umask 077 && printf 'ed25519 %s %s\n' "$version" "$seed" >"${data_dir}/signing.key") || return 1
+    fi
+    chmod 600 "${data_dir}"/*.pem "${data_dir}"/*.secret "${data_dir}/attestation_verifier_token" \
+        "${data_dir}/megolm.key" "${data_dir}/signing.key" 2>/dev/null || true
+    ok "已确保演练数据密钥就绪（$(basename "$data_dir")）"
 }
 
 wait_for_url() { # wait_for_url <url> <说明>
@@ -188,8 +272,9 @@ send_message() { # send_message <token> <room_id> <txn> <body> → event_id
 
 event_in_db() { # event_in_db <event_id>
     local row
+    # </dev/null：避免 docker compose exec 吞掉调用方 while read 的 stdin，导致循环只跑一轮。
     row="$(compose exec -T db psql -U "$DB_USER" -d "$DB_NAME" -tAc \
-        "SELECT event_id FROM events WHERE event_id = '$1'" 2>/dev/null | tr -d '[:space:]')"
+        "SELECT event_id FROM events WHERE event_id = '$1'" </dev/null 2>/dev/null | tr -d '[:space:]')"
     [[ "$row" == "$1" ]]
 }
 
@@ -232,7 +317,7 @@ assert_cross_instance_wake() { # assert_cross_instance_wake <poll_base> <label> 
     else
         fail "${label}：事件未落库（event_id=${event_id}）"
     fi
-    if [[ "$event_id" =~ ^\$[A-Za-z0-9_-]+: ]]; then
+    if [[ "$event_id" =~ ^\$[A-Za-z0-9_-]+(:[^[:space:]]+)?$ ]]; then
         printf '%s\n' "$event_id" >>"${tmp_dir}/event_ids"
     else
         fail "${label}：event_id 格式异常（${event_id}）"
@@ -318,6 +403,9 @@ main() {
     : >"${tmp_dir}/event_ids"
     require_commands || return 1
     require_env_file || return 1
+    prepare_secrets
+    prepare_client_access_override
+    prepare_data_keys || return 1
     assert_ports_free || return 1
 
     if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
@@ -348,8 +436,11 @@ main() {
     return 0
 }
 
-main
-status=$?
+trap teardown EXIT
+# 以 `main || status=$?` 调用：避免 set -e 在起栈/健康检查失败时直接退出而跳过总结，
+# 同时让 EXIT trap 兜底清理残留容器。
+status=0
+main || status=$?
 teardown
 
 log "结论"

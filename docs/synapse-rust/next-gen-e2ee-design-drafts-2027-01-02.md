@@ -166,8 +166,10 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
   唤醒 <20s）、连接池静态/运行态预算、停 `sync_worker` 后 ingress 仍可达且事件落库、
   停 staging 覆盖层后 master 仍可读回全部事件；
 - `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`：拓扑、前置条件、判据、容量模型与回滚；
-- 验证：`docker compose ... config -q` exit 0、`bash -n` 通过；**完整实机演练待 staging 环境
-  执行并回填实测延迟/连接数**。
+- 验证：`docker compose ... config -q` exit 0、`bash -n` 通过；**2027-01-02 本机 Docker 8 容器
+  实机演练 4 项验收全部通过（exit 0）**：双向/failover 唤醒均 1s、当前库连接 71/250、停
+  `sync_worker` 后 ingress `/sync` 返 401 且事件落库、回滚后 3 个事件全部读回；实机修复见
+  [`STAGING_MULTI_INSTANCE_DRILL.md`](../runbook/STAGING_MULTI_INSTANCE_DRILL.md) §8。
 - **Cell 路由与双写迁移设计稿（2027-01-02 续）**：
   [`cell-routing-migration-design-2027-01-02.md`](./cell-routing-migration-design-2027-01-02.md)
   定义全局目录路由表、房间 epoch/fencing、`steady→planned→backfilling→dual_write→verifying→cutover→cleanup`

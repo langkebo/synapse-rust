@@ -81,6 +81,8 @@ services:
       CLIENT_ACCESS_MODE: "app_only"
       CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-optional}
       SYNAPSE_DEPLOYMENT_LOCKDOWN: ${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}
+      # 与 base/workers 栈保持一致：本地/参考演练栈允许 file: 密钥引用，否则启动即校验失败。
+      SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS: ${ALLOW_LOCAL_SECRET_REFS:-true}
       # 第二个 sync 实例使用独立实例名，避免与 sync_worker 争抢同一注册行/心跳。
       # 静态拓扑校验对未在 instance_map 声明的实例名给 warning 而非 error
       # （topology.strict 保持 false），演练不阻断启动。

@@ -47,7 +47,10 @@
 
 1. Docker Engine + Compose v2 可用；
 2. `docker/.env` 存在且包含非空 `DB_PASSWORD`、`REDIS_PASSWORD`、`WORKER_REPLICATION_SECRET`、
-   `ADMIN_SHARED_SECRET`、`SYNAPSE_IMAGE_TAG` 等必填项；
+   `ADMIN_SHARED_SECRET`、`SYNAPSE_IMAGE_TAG` 等必填项；脚本会在临时目录生成缺失的
+   compose secrets 占位文件（`TJG_SECRETS_DIR`）与 `docker/data` 缺失的数据密钥；若
+   `docker/data/signing.key` 缺失，需提供 `FEDERATION_SIGNING_KEY`（env 或 `docker/.env`）
+   以生成与 `federation.signing_key` 同种子的密钥文件；
 3. 镜像可用（脚本默认 `up -d --build` 构建；迭代时用 `SKIP_BUILD=1` 复用）；
 4. 宿主端口空闲：默认 `DRILL_SYNAPSE_PORT=18108`、`DRILL_FEDERATION_PORT=28450`、
    `STAGING_INGRESS_PORT=18020`、`STAGING_SYNC_WORKER_B_PORT=18014`、`WORKER_SYNC_WORKER_PORT=18010`、
@@ -105,12 +108,25 @@ docker compose -p synapse-staging-drill \
 3. **配置回滚**：移除 `-f docker/docker-compose.staging.yml` 即回到原 workers 拓扑，base/workers 文件未被修改；
 4. 如 `sync_worker_b` 的拓扑 warning 影响后续严格校验，上线前须把它登记进 `worker.instance_map` 或保持覆盖层不用于生产。
 
-## 8. 本轮实测结果
+## 8. 本轮实测结果（2027-01-02，本机 Docker）
 
+- 环境：本机 Docker Engine + Compose v2，叠加 base + workers + staging 三层共 11 个容器
+  （`db`、`redis`、master、`sync_worker`、`sync_worker_b`、5 个 worker 进程、`staging-ingress`）；
+  镜像由当前工作区 release 构建（`SYNAPSE_IMAGE_TAG=latest`，`SKIP_BUILD=1` 复用）；
+  因宿主 `18014` 被占用，使用 `STAGING_SYNC_WORKER_B_PORT=18017`。
 - `docker compose --env-file .env -f docker-compose.yml -f docker-compose.workers.yml -f docker-compose.staging.yml config -q`：**exit 0**（叠加配置可解析、锚点覆写已合并）；
 - `bash -n scripts/test/staging_multi_instance_drill.sh`：**通过**；
-- 完整实机演练（起 8 容器 + 长轮询断言）：**本轮未执行**，原因：需要构建 release 镜像并启动容器、占用宿主端口，
-  属于运维/CI 演练车道；脚本内的 `SKIP_BUILD=1` 与 `KEEP_STACK=1` 已为真机复现预留。在 staging 环境跑通后
-  请把实际输出（尤其唤醒延迟秒数与连接数）回填到本节。
+- 实机演练脚本（`SKIP_BUILD=1 STAGING_SYNC_WORKER_B_PORT=18017 bash scripts/test/staging_multi_instance_drill.sh`）：**exit 0，4 项验收全部通过**：
+  1. 跨实例唤醒：长轮询落 `sync_worker_b`（`18017`）与 `sync_worker`（`18010`），master 写入后均 **1s** 返回并带回消息正文（< 20s），事件均在 `events` 表可查；
+  2. 连接池：`SHOW max_connections=250`，当前库连接 **71**（活动 1），静态预算 `8×20+20=180 ≤ 250`、运行态 `71+20=91 ≤ 250`；
+  3. 单实例故障：`compose stop sync_worker` 后 ingress `/sync` 返回 **401**（未 5xx），长轮询落 `sync_worker_b` 仍 **1s** 被唤醒并落库；
+  4. 回滚：停 `staging-ingress` + `sync_worker_b` 后，3 个演练 `event_id` 全部直查 `events` 表可读回，master `/health` 200。
+- 本轮为打通实机演练修复的自包含问题：
+  - 干净检出无 `docker/secrets/*`：脚本在临时目录生成 `admin_shared_secret` 等占位 secret 并通过 `TJG_SECRETS_DIR` 注入；
+  - `docker/data` 为空导致启动 fail-closed：脚本按需生成 `auth_token_signing_2026_12.pem`、`*.secret`、`attestation_verifier_token`、`megolm.key` 与同 `FEDERATION_SIGNING_KEY` 种子的 `signing.key`（已存在不覆盖）；
+  - `sync_worker_b` 缺少 `SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS`（生产校验拒绝 `file:` 引用）已补到 `docker-compose.staging.yml`；
+  - app_only 的 Tauri Proof/mTLS 无法由 curl 构造：脚本在 `SYNAPSE_DEPLOYMENT_LOCKDOWN=0` 的演练栈临时叠加 `CLIENT_ACCESS_MODE=audit`（不修改仓库 compose）；
+  - 断言修正：event_id 为 v4 无域名格式（`$<base64>`），`while read` 循环内 `docker compose exec psql` 需 `</dev/null` 防止吞 stdin；
+  - `teardown` 先 `compose down` 再删临时 secrets，并用 EXIT trap + `main || status=$?` 保证失败时也收栈与输出结论。
 - `nginx -t` 未单独执行：`staging-multi-instance.conf` 的 upstream 主机名（`sync_worker_b` 等）只在 compose 网络内可解析，
   脱离 compose 网络启动 nginx 必然失败（与 `docker/nginx/worker-routing.conf` 同一约束）。

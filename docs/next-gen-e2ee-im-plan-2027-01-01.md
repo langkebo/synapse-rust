@@ -347,7 +347,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 | 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 仓库实现完成：`synapse-e2ee/src/pq_hybrid.rs` 实现 X25519+ML-KEM-768 混合 KEM 与 Ed25519+ML-DSA-65 双签双验、HKDF transcript 绑定、缺失 PQ 半段/全零 DH/经典-only 签名一律拒绝（`DowngradeNotPermitted`）；**上传/HTTP 接线（2027-01-02）**：`pq_hybrid_service.rs` + 2 个 vendor 路由（`PUT/GET /_matrix/vendor/v1/pq_hybrid/keys...`，`pq_hybrid.enabled` 默认关闭），上传须双签绑定 user/device/algorithms/双公钥、签名公钥 Ed25519 半段须等于设备已上传 Ed25519 身份，缺任一 PQ 算法 400 并计入 `pq_hybrid_downgrade_rejections_total`；`cargo deny` licenses/bans/sources/advisories（本地 DB）全过，但 `ml-dsa 0.1.3` 仍自述未独立审计，生产默认关闭；当前为单进程内存态，key backup/设备验证签名扩展与端侧互操作向量待做 |
 | 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | Matrix 层实现完成：`synapse-e2ee/src/mls_over_matrix.rs` 落地信封/能力门控、Megolm→MLS 迁移状态机（阻断/回滚保护/重新公告）、epoch 乱序与重放拒绝、离线 Welcome/GroupInfo 投递、旧客户端 fail-closed 拒绝，6 个单测通过；RFC 9420 密码学互通（OpenMLS 接入）依赖阻塞待做 |
 | 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文）；已接入 `synapse-e2ee/src/sealed_sender_service.rs` 与 `synapse-web/src/routes/sealed_sender.rs` 的 6 个 vendor 路由（key 发布/查询、token 签发/撤销、`deliver` 公开 relay-token 投递、`inbox/claim` 拉取），配置 `sealed_sender.enabled` 默认关闭（关闭时全 404）、token/信封作用域与重放/撤销/过期全 fail-closed、投递打点仅记 token_id/长度且失败计入 token 校验指标；当前为单进程内存 PoC 状态（重启/多 worker 不共享），生产前需持久化/Redis 与端侧隐私档位开关 |
-| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；compose 与脚本语法校验通过，实机演练待 staging 环境执行；**Cell 路由与双写迁移设计稿已落**：[`cell-routing-migration-design-2027-01-02.md`](./synapse-rust/cell-routing-migration-design-2027-01-02.md) 覆盖全局目录路由、epoch fencing、双写迁移/回滚状态机、单 Cell 故障隔离与跨 Cell 一致性测试计划（待评审，代码未实现） |
+| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 多实例演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；**2027-01-02 本机 Docker 8 容器实机演练 4 项验收全部通过（exit 0）**：双向/故障切换唤醒均 1s、当前库连接 71/250（静态预算 180≤250）、停 `sync_worker` 后 ingress `/sync` 返 401 且事件落库、回滚后 3 个演练事件全部可读回；**Cell 路由与双写迁移设计稿已落**：[`cell-routing-migration-design-2027-01-02.md`](./synapse-rust/cell-routing-migration-design-2027-01-02.md) 覆盖全局目录路由、epoch fencing、双写迁移/回滚状态机、单 Cell 故障隔离与跨 Cell 一致性测试计划（待评审，代码未实现） |
 | 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 仓库实现完成：`agent_capability.rs`（能力令牌/次数追踪/来源签名）+ `end_side_assistant.rs`（本地模型 trait/离线模板模型、能力令牌授权、provenance 验证、secret/URL 出口拦截、工具白名单、最小化审计、审批中心 approve/reject/revoke），5 个单测通过；审批 UI 原型见 [`agent-approval-ui-prototype.html`](./synapse-rust/agent-approval-ui-prototype.html)（内联 CSS/JS/SVG，未在浏览器实测）；**服务端存储/传输（2027-01-02）**：`agent_service.rs` + 6 个 vendor 路由（能力令牌注册/查询/撤销/授权使用计数、摘要-only provenance 写入/按 output_digest 查询，`agent.enabled` 默认关闭全 404），插件/服务装配与 `DeviceKeyService` 设备身份键绑定，失败一律 fail-closed 不落库；当前为单进程内存态，持久化/多 worker 共享与真实端侧模型待做 |
 
 ### 6.1 本轮执行记录（2027-01-02）
@@ -416,13 +416,19 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
   `tests/integration/api_sealed_sender_tests.rs` 2 个用例通过（默认关闭 404、端到端密钥发布→
   token→deliver→claim→open、wire 无 sender/room、重放 401、撤销后 401）。当前状态仍为单进程
   内存 PoC（重启/多 worker 丢失），滥用举报端点与客户端隐私档位开关、持久化存储属后续项。
-- **#9 staging 多实例演练**：新增 `docker/docker-compose.staging.yml`、
+- **#9 staging 多实例演练（2027-01-02 实机通过）**：新增 `docker/docker-compose.staging.yml`、
   `docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与
   `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`；覆盖跨实例同步唤醒（双向）、连接池容量
   （8 进程 × 20 + 20 保留 = 180 ≤ max_connections 250）、单实例故障不静默丢事件、回滚路径。
-  `docker compose ... config -q` exit 0、`bash -n` 通过；**实机演练未在本轮执行**（需构建镜像并
-  占用宿主端口，按 runbook 在 staging 环境运行并回填实测延迟/连接数）；Cell 路由/双写迁移仍
-  属设计评审项。
+  **本机 Docker 实机结果（8 容器栈 + 当前工作区构建的 release 镜像，exit 0）**：sync_worker_b
+  长轮询与 sync_worker 长轮询均被 master 写入唤醒并带回事件（各 1s < 20s）；`SHOW max_connections=250`、
+  当前库连接 71（活动 1），静态 180≤250、运行态 71+20=91≤250；停 `sync_worker` 后 ingress `/sync`
+  返回 401、长轮询落 `sync_worker_b` 1s 唤醒且事件落库；停 `staging-ingress` + `sync_worker_b`
+  后直连 master `/health` 200，3 个演练事件全部在 `events` 表可读回。实机演练修复了脚本/覆盖层的
+  自包含缺陷：临时 `secrets/` 与 `docker/data` 缺失密钥生成、`sync_worker_b` 补
+  `SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS`、演练栈临时 `CLIENT_ACCESS_MODE=audit`
+  （`SYNAPSE_DEPLOYMENT_LOCKDOWN=0`，不修改仓库 compose）、event_id v4 无域名格式断言、
+  `psql` 在 while read 循环中重定向 stdin。Cell 路由/双写迁移仍属设计评审项（Cell 代码未实现）。
 - **#10 端侧助手与审批 UI**：新增 `synapse-e2ee/src/end_side_assistant.rs`
   （+`end_side_assistant_tests.rs`），5 个单测通过：审批→生成→provenance 验证/篡改与错 key
   拒绝/审计仅摘要、拒绝/重复/非法声明/撤销后 `TokenRevoked`、跨房/过期/次数/缺动作/身份
@@ -445,7 +451,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 - **阶段一加固（2027-01-02）**：`auth_secrets` 生产校验默认只接受 `kms:`/`hsm:` 引用（`env:`/`file:` 需显式 `allow_local_secret_refs=true` 并输出 WARNING），补充 `${VAR:-default}` 引用展开与测试；部署锁定环境强制 `attestation_verifier_mode=production`，reference deploy compose/`.env.example` 默认 production + 独立 verifier；备份恢复演练脚本新增模拟异地副本校验/恢复与 RTO 记录。真实 KMS/HSM 凭据、独立 attestation verifier 与异地铁桶仍需部署环境提供并验收。
 - **#5 Key Transparency 收尾（2027-01-02 续）**：新增 `key_transparency.witness_quorum` 配置（默认 1；拒绝 0、重复 witness、quorum 超过 witness 数量）；`KeyTransparencyService::arbitrate_witness_quorum` 按冲突根聚合去重 witness 来源并标记 quorum 确认，gossip worker 达到阈值时输出 `SPLIT VIEW CONFIRMED BY WITNESS QUORUM` error 日志，未达到输出 warn；补充配置/服务单测与集成断言（重复观察不叠加 quorum）；新增内联 CSS/JS/SVG 的客户端告警 UI 原型（四态可切换，未接入真实客户端）。
 - **#5 Prometheus 指标与外部 notary 上报（2027-01-02 续）**：`ServerMetrics` 新增并注册 `key_transparency_gossip_poll_failures_total`、`key_transparency_split_view_observations_total`、`key_transparency_split_view_confirmed_total`、`key_transparency_notary_reports_total`、`key_transparency_notary_report_errors_total` 与 `key_transparency_tree_size` gauge 及对应记录器；gossip worker `spawn` 接收 `Arc<ServerMetrics>`，每轮刷新 tree size、统计 witness 不可达与 split-view 观察/确认；新增 `synapse-services/src/key_transparency_notary.rs`（+5 单测：冷却去重与 pending/confirmed 独立、节流表裁剪、URL 脱敏、wiremock 2xx/5xx 上报）与配置 `key_transparency.notary_report_urls/notary_timeout_secs/notary_report_cooldown_secs`（`enabled=true` 时校验非空/HTTPS 或 localhost HTTP/无重复/非零超时冷却，fail-closed）；仲裁后按 `(tree_size, conflicting_root, confirmed)` 冷却去重 POST `NotarySplitViewReport` JSON，成功/失败计数并记录脱敏日志。`synapse-common` 2 个配置用例、`synapse-services` 9 个 key_transparency 用例通过。**剩余**：真实客户端（Tauri/移动端）告警与本地 STH 持久化接入、第三方 witness/notary 实网运营。
-- **#9 Cell 路由与双写迁移设计（2027-01-02 续）**：新增 [`cell-routing-migration-design-2027-01-02.md`](./synapse-rust/cell-routing-migration-design-2027-01-02.md)，定义全局目录 `cell_room_routing`（`active_cell/epoch/phase/target_cell/fallback_cell`）与缓存失效、`steady→planned→backfilling→dual_write→verifying→cutover→cleanup` 状态机、按 `event_id` 幂等的双写与空洞/冲突 fail-closed、delta 回滚与反向迁移、单 Cell 断路器隔离与降级、跨 Cell 一致性测试矩阵及容量/指标/评审清单。**状态**：设计稿待评审；Cell 代码、迁移工具与 staging 实机演练仍未执行。
+- **#9 Cell 路由与双写迁移设计（2027-01-02 续）**：新增 [`cell-routing-migration-design-2027-01-02.md`](./synapse-rust/cell-routing-migration-design-2027-01-02.md)，定义全局目录 `cell_room_routing`（`active_cell/epoch/phase/target_cell/fallback_cell`）与缓存失效、`steady→planned→backfilling→dual_write→verifying→cutover→cleanup` 状态机、按 `event_id` 幂等的双写与空洞/冲突 fail-closed、delta 回滚与反向迁移、单 Cell 断路器隔离与降级、跨 Cell 一致性测试矩阵及容量/指标/评审清单。**状态**：staging 多实例实机演练已通过（见上条）；Cell 设计稿待评审，Cell 代码与迁移工具尚未实现。
 - **本地开发/测试库清理**：清理开发库历史测试数据（约 1 GB 量级），保留约定基础账号
   `@admin:matrix.test`、`@testuser1:matrix.test`、`@testuser2:matrix.test`；应用 `/health`
   与 `/_matrix/client/versions` 返回 200。同步清理测试集群 24 个孤儿 schema 与 1118 个
