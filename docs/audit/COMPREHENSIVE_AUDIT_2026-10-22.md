@@ -71,12 +71,12 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1790** / **580383** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1790** / **580558** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **427**（`.rs` **340**；unit **137** / integration **192** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **956** / **956** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **168 处 / 1434 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
 | `tokio::time::sleep` | **95** 站点（PROD **25** / TEST_INLINE **26** / TEST_FILE **44**） | 同上（`SLEEP_*`） |
-| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6150、`derived_route_table_always.inc.rs` 5478）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
+| `>2000` 行 `.rs` | **2**（均为测试/生成：`room_service_tests_migrated.rs` 6197、`derived_route_table_always.inc.rs` 5478）；**生产 0** | 同上（`BIG_RS_FILES` / `BIG_PROD_RS_FILES` / `RTS_MIGRATED_LINES` / `DERIVED_TABLE_INC_LINES`） |
 | `>300` 行生产函数 | **8**（最大 `sync_inner` 430 行）；测试上下文（`#[cfg(test)]`）**无 ≥300 行函数**（最长 172） | 同上（`LONG_PROD_FUNCTIONS` / `MAX_PROD_FUNCTION_LINES` / `MAX_TEST_FUNCTION_LINES`；口径见 §二） |
 | 依赖分裂 | **10 组**（逐名明细与复现命令见 `docs/synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md` §0）——**较上版 31 组大幅下降，12-16 落地三条下压方案后为本地可达下限** | 同上（`SPLIT_DEPS_GROUPS`；原脚本 `check_duplicate_deps_ratchet.py`） |
 | `check_*` 门禁脚本 | **75 个，全部可达或已登记**（另有 6 个关键手工冒烟并入同一检查，共 81 个；豁免 1 条 `archive_restore_drill.sh`） | 同上（`GATE_SCRIPTS`；可达性由 `check_gate_reachability.py` 现算） |

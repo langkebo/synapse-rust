@@ -27,6 +27,9 @@ pub(super) async fn authorize_invite_v2(
             .authorize_inbound_member_transition(room_id, sender, state_key, Membership::Invite)
             .await?;
     } else {
+        // 未托管房间也可能是本地已登记空间的底层房间（例如 create 事件缺失的异常状态）。
+        // 空间创建者校验不依赖 create 事件是否存在，必须在 not-hosted 分支同样执行。
+        ctx.space_service.authorize_space_room_invite(room_id, sender).await?;
         ctx.room_service.membership().authorize_invite_policy(room_id, sender, state_key).await?;
     }
     super::verify_inbound_membership_pdu_integrity(ctx, room_version, event).await?;

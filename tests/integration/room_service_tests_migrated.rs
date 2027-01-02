@@ -847,6 +847,53 @@ async fn test_invite_user_success() {
 }
 
 #[tokio::test]
+async fn test_invite_user_service_layer_enforces_space_creator() {
+    let pool = crate::require_test_pool().await;
+
+    let id = unique_id();
+    let creator_id = format!("@space_creator_{id}:localhost");
+    let member_id = format!("@space_member_{id}:localhost");
+    let target_id = format!("@space_target_{id}:localhost");
+    create_test_user(&pool, &creator_id, &format!("space_creator_{id}")).await;
+    create_test_user(&pool, &member_id, &format!("space_member_{id}")).await;
+    create_test_user(&pool, &target_id, &format!("space_target_{id}")).await;
+
+    let cache = Arc::new(CacheManager::new(&CacheConfig::default()));
+    let room_service = create_room_service_with_production_membership_writes(&pool, cache);
+    let room_val = room_service.lifecycle.create_room(&creator_id, CreateRoomConfig::default()).await.unwrap();
+    let room_id = room_val["room_id"].as_str().unwrap();
+
+    // 普通成员拥有房间邀请权限，但不是空间创建者。
+    room_service.membership.invite_user(room_id, &creator_id, &member_id, None).await.unwrap();
+    room_service.membership.join_room(room_id, &member_id).await.unwrap();
+
+    sqlx::query(
+        "INSERT INTO spaces (space_id, room_id, creator, join_rule, visibility, is_public, created_ts) \
+         VALUES ($1, $1, $2, 'invite', 'private', FALSE, $3)",
+    )
+    .bind(room_id)
+    .bind(&creator_id)
+    .bind(current_timestamp_millis())
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let result = room_service.membership.invite_user(room_id, &member_id, &target_id, None).await;
+    let err = result.expect_err("non-creator must not bypass the space invite guard at the service layer");
+    assert!(
+        err.message.contains("space creator"),
+        "service-layer rejection must come from the space creator guard, got: {}",
+        err.message
+    );
+
+    let member_storage = RoomMemberStorage::new(&pool, "localhost");
+    assert!(
+        member_storage.get_member(room_id, &target_id).await.unwrap().is_none(),
+        "rejected service-layer invite must not persist a membership"
+    );
+}
+
+#[tokio::test]
 async fn test_invite_user_enqueues_appservice_membership_event() {
     let pool = crate::require_test_pool().await;
 

@@ -164,7 +164,8 @@ def _rs_under(prefix: str) -> int:
 
 def baseline_index_names() -> list[str]:
     """按守卫测试口径解析基线 SQL 的索引名（跳过整行注释，只认四种前缀）。"""
-    text = (REPO / BASELINE_SQL).read_text(encoding="utf-8")
+    blobs = index_blobs(BASELINE_SQL)
+    text = blobs.get(BASELINE_SQL, (REPO / BASELINE_SQL).read_bytes()).decode("utf-8")
     names: list[str] = []
     for line in text.splitlines():
         stripped = line.lstrip()
@@ -182,7 +183,8 @@ def baseline_index_names() -> list[str]:
 
 def indexes_doc_rows() -> int:
     """`INDEXES.md` 人工表里登记的索引行数（含划删除线的历史行，它们是文档事实）。"""
-    text = (REPO / INDEXES_DOC).read_text(encoding="utf-8")
+    blobs = index_blobs(INDEXES_DOC)
+    text = blobs.get(INDEXES_DOC, (REPO / INDEXES_DOC).read_bytes()).decode("utf-8")
     return len(
         re.findall(
             r"^\|\s*[A-Za-z_][A-Za-z0-9_]*\s*\|\s*~{0,2}\s*idx_[A-Za-z0-9_]+\s*~{0,2}\s*\|",

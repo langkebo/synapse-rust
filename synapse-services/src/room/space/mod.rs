@@ -509,8 +509,35 @@ impl SpaceService {
     /// 所有标准邀请入口（`POST /rooms/{roomId}/invite`、`m.room.member` 状态写入、
     /// 联邦入站 invite）都必须经过这里，避免绕过 vendor 空间邀请的创建者校验。
     pub async fn authorize_space_room_invite(&self, room_id: &str, user_id: &str) -> Result<(), ApiError> {
-        if let Some(space) = self.get_space_by_room(room_id).await? {
-            self.authorize_space_invite(&space.space_id, user_id).await?;
+        Self::enforce_space_room_invite(&self.space_storage, room_id, user_id).await
+    }
+
+    /// 服务层入口（如 `MembershipService::invite_user`）可能尚未持有 `SpaceService`，
+    /// 直接基于连接池执行同一空间创建者校验，避免绕过路由层守卫。
+    pub async fn authorize_space_room_invite_from_pool(
+        pool: &sqlx::PgPool,
+        room_id: &str,
+        user_id: &str,
+    ) -> Result<(), ApiError> {
+        let pool = Arc::new(pool.clone());
+        let space_storage = synapse_storage::space::SpaceStorage::new(&pool, "");
+        Self::enforce_space_room_invite(&space_storage, room_id, user_id).await
+    }
+
+    async fn enforce_space_room_invite(
+        space_storage: &synapse_storage::space::SpaceStorage,
+        room_id: &str,
+        user_id: &str,
+    ) -> Result<(), ApiError> {
+        let Some(space) = space_storage
+            .get_space_by_room(room_id)
+            .await
+            .map_err(|e| ApiError::internal_with_cause("Failed to get space", e))?
+        else {
+            return Ok(());
+        };
+        if space.creator != user_id {
+            return Err(ApiError::forbidden("Only the space creator can modify this space"));
         }
         Ok(())
     }

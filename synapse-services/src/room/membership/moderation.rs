@@ -42,6 +42,18 @@ impl MembershipService {
         // too: the federation branch must never bypass the inviter's power level
         // or invite transition rules.
         self.room_auth.can_invite_user(room_id, inviter_id).await?;
+        match self.db_pool.as_ref() {
+            Some(pool) => {
+                crate::room::space::SpaceService::authorize_space_room_invite_from_pool(pool, room_id, inviter_id)
+                    .await?;
+            }
+            #[cfg(any(test, feature = "test-utils"))]
+            None => {}
+            #[cfg(not(any(test, feature = "test-utils")))]
+            None => {
+                return Err(ApiError::internal("Space invite authorization requires a database pool"));
+            }
+        }
         let (from, target_is_banned) = self.resolve_membership_from(room_id, invitee_id).await?;
         let ctx =
             TransitionCtx::state_only(JoinRule::Invite, /* actor_is_target */ false, target_is_banned, false);

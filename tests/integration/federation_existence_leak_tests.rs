@@ -1021,6 +1021,92 @@ async fn invite_v2_keeps_the_origin_signature_in_the_row_and_the_response() {
         .expect("the echoed PDU must reproduce the origin's content hash");
 }
 
+#[tokio::test]
+async fn invite_v2_non_hosted_room_registered_as_space_rejects_non_creator() {
+    let (app, pool, _key_id, _key_b64, _signing_key, cache) = setup_federation_app().await;
+
+    let remote_origin = "remote.example";
+    let remote_key_id = "ed25519:remote_space_guard";
+    let remote_seed = [89u8; 32];
+    let remote_signing_key = ed25519_dalek::SigningKey::from_bytes(&remote_seed);
+    let remote_key_b64 = STANDARD_NO_PAD.encode(remote_seed);
+    register_remote_verify_key(&cache, remote_origin, remote_key_id, &remote_signing_key).await;
+
+    let (_invitee_token, invitee_id) = register_user(&app, "non_hosted_space_invitee").await;
+    let creator = format!("@space_creator:{remote_origin}");
+    let attacker = format!("@space_attacker:{remote_origin}");
+    let room_id = format!("!non_hosted_space_{}:localhost", rand::random::<u32>());
+
+    // 模拟“本地已登记为空间，但本端没有 m.room.create（room_is_hosted=false）”的异常状态：
+    // 空间创建者校验不能因 create 事件缺失而被跳过。
+    sqlx::query(
+        "INSERT INTO spaces (space_id, room_id, creator, join_rule, visibility, is_public, created_ts) \
+         VALUES ($1, $1, $2, 'public', 'public', TRUE, $3)",
+    )
+    .bind(&room_id)
+    .bind(&creator)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(pool.as_ref())
+    .await
+    .expect("registering the unhosted room as a space must succeed");
+
+    let (body, event_id, _content) = signed_foreign_member_pdu(
+        remote_origin,
+        remote_key_id,
+        &remote_key_b64,
+        &room_id,
+        &attacker,
+        &invitee_id,
+        None,
+    );
+    let uri = format!("/_matrix/federation/v2/invite/{room_id}/{event_id}");
+    let request =
+        signed_fed_request_as("PUT", &uri, remote_origin, "localhost", remote_key_id, &remote_signing_key, Some(&body));
+    let response = ServiceExt::<Request<Body>>::oneshot(app.clone(), request).await.unwrap();
+    let status = response.status();
+    let response_body = axum::body::to_bytes(response.into_body(), 16384).await.unwrap();
+    let response_json: Value = serde_json::from_slice(&response_body).unwrap();
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "non-creator must not invite into a registered space even when the room is not hosted, got {status}: {response_json}"
+    );
+    assert!(
+        response_json["error"].as_str().unwrap_or_default().contains("space creator"),
+        "rejection must come from the space creator check: {response_json}"
+    );
+
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE event_id = $1")
+        .bind(&event_id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(stored, 0, "rejected space invite must not be persisted");
+
+    // 正向对照：空间创建者仍然可以邀请。
+    let (creator_body, creator_event_id, _) =
+        signed_foreign_member_pdu(remote_origin, remote_key_id, &remote_key_b64, &room_id, &creator, &invitee_id, None);
+    let creator_uri = format!("/_matrix/federation/v2/invite/{room_id}/{creator_event_id}");
+    let creator_request = signed_fed_request_as(
+        "PUT",
+        &creator_uri,
+        remote_origin,
+        "localhost",
+        remote_key_id,
+        &remote_signing_key,
+        Some(&creator_body),
+    );
+    let creator_response = ServiceExt::<Request<Body>>::oneshot(app, creator_request).await.unwrap();
+    let creator_status = creator_response.status();
+    let creator_body = axum::body::to_bytes(creator_response.into_body(), 16384).await.unwrap();
+    let creator_json: Value = serde_json::from_slice(&creator_body).unwrap();
+    assert_eq!(
+        creator_status,
+        StatusCode::OK,
+        "space creator must still be able to invite, got {creator_status}: {creator_json}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Tests: U-13-R9 — the v≤11 write path must persist `depth` / `prev_events` /
 // `auth_events`, not only the v12 `create_event_with_pdu` path
