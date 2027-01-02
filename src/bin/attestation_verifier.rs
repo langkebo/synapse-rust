@@ -1,10 +1,11 @@
 //! 客户端应用证明验证器（TJG-Client-Proof v1 契约）。
 //!
 //! 两种运行模式：
-//! - `development`（默认）：本地/测试用契约 stub，只校验 Bearer Token、字段、nonce/challenge、
-//!   平台包名与 attestation 字符串规则，不做平台签名校验；`app_only` 下会打印强告警。
-//! - `production`：调用真实平台验证能力（Google Play Integrity 标准 API、Apple DeviceCheck
-//!   `validate_device_token`），严格校验平台返回的包名、nonce 与 verdict；上游不可用返回 503。
+//! - `development`（必须显式设置）：本地/测试用契约 stub，只校验 Bearer Token、字段、
+//!   nonce/challenge、平台包名与 attestation 字符串规则，不做平台签名校验；`app_only` 下会打印强告警。
+//! - `production`（默认）：调用真实平台验证能力（Google Play Integrity 标准 API、
+//!   Apple DeviceCheck `validate_device_token` 或 App Attest 证书链/nonce 校验），严格校验平台返回的
+//!   包名、nonce 与 verdict；上游不可用返回 503。
 //!
 //! 服务接收 `synapse-rust` 在 Proof 验签与 nonce 防重放之后 POST 的证明请求，并按契约返回
 //! `{valid, integrity_ok, nonce, challenge, package_name, reason}`。
@@ -288,10 +289,12 @@ fn read_token() -> Result<String, String> {
 }
 
 fn read_mode() -> Result<VerifierMode, String> {
-    let raw = std::env::var("ATTESTATION_VERIFIER_MODE").unwrap_or_else(|_| "development".to_string());
+    // 生产默认 fail-closed：未显式声明 development 时不进入契约 stub。
+    let raw = std::env::var("ATTESTATION_VERIFIER_MODE").unwrap_or_else(|_| "production".to_string());
     match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "development" | "dev" => Ok(VerifierMode::Development),
+        "development" | "dev" => Ok(VerifierMode::Development),
         "production" | "prod" => Ok(VerifierMode::Production),
+        "" => Err("ATTESTATION_VERIFIER_MODE must not be empty (expected development or production)".to_string()),
         other => Err(format!("unsupported ATTESTATION_VERIFIER_MODE `{other}` (expected development or production)")),
     }
 }

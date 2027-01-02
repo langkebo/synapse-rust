@@ -1,6 +1,7 @@
-//! 生产模式平台应用证明验证器：Google Play Integrity 与 Apple DeviceCheck。
+//! 生产模式平台应用证明验证器：Google Play Integrity 与 Apple DeviceCheck / App Attest。
 
 mod apple;
+mod apple_attest;
 mod google;
 
 use std::time::Duration;
@@ -30,10 +31,17 @@ pub(crate) enum ProviderError {
     Unavailable(&'static str),
 }
 
+/// Apple 平台证明提供者：生产默认使用 DeviceCheck 兼容旧凭据，配置 App Attest
+/// 根证书与 Team ID 后可切换到 App Attest。
+pub(crate) enum AppleProvider {
+    DeviceCheck(apple::AppleDeviceCheckConfig),
+    AppAttest(apple_attest::AppAttestConfig),
+}
+
 pub(crate) struct ProductionProviders {
     client: reqwest::Client,
     google: Option<google::GooglePlayConfig>,
-    apple: Option<apple::AppleDeviceCheckConfig>,
+    apple: Option<AppleProvider>,
 }
 
 impl ProductionProviders {
@@ -51,11 +59,8 @@ impl ProductionProviders {
         } else {
             None
         };
-        let apple = if platforms.iter().any(|platform| platform == "ios") {
-            Some(apple::AppleDeviceCheckConfig::from_env()?)
-        } else {
-            None
-        };
+        let apple =
+            if platforms.iter().any(|platform| platform == "ios") { Some(apple_provider_from_env()?) } else { None };
         Ok(Self { client, google, apple })
     }
 
@@ -77,11 +82,39 @@ impl ProductionProviders {
                 None => Err(ProviderError::Invalid("platform_not_configured")),
             },
             "ios" => match &self.apple {
-                Some(config) => apple::verify(&self.client, config, request).await,
+                Some(AppleProvider::DeviceCheck(config)) => apple::verify(&self.client, config, request).await,
+                Some(AppleProvider::AppAttest(config)) => apple_attest::verify(config, request),
                 None => Err(ProviderError::Invalid("platform_not_configured")),
             },
             _ => Err(ProviderError::Invalid("platform_not_supported")),
         }
+    }
+}
+
+/// 解析 Apple 证明提供者：
+/// - `ATTESTATION_APPLE_PROVIDER=app_attest` 强制 App Attest；
+/// - `device_check` 强制 DeviceCheck；
+/// - 未设置时：配置了 `ATTESTATION_APPLE_APPATTEST_ROOT_CA_FILE` 走 App Attest，否则回退 DeviceCheck。
+fn apple_provider_from_env() -> Result<AppleProvider, String> {
+    let raw = std::env::var("ATTESTATION_APPLE_PROVIDER").unwrap_or_default();
+    let choice = raw.trim().to_ascii_lowercase();
+    match choice.as_str() {
+        "" => {
+            let root_configured =
+                std::env::var("ATTESTATION_APPLE_APPATTEST_ROOT_CA_FILE").is_ok_and(|value| !value.trim().is_empty());
+            if root_configured {
+                Ok(AppleProvider::AppAttest(apple_attest::AppAttestConfig::from_env()?))
+            } else {
+                Ok(AppleProvider::DeviceCheck(apple::AppleDeviceCheckConfig::from_env()?))
+            }
+        }
+        "app_attest" | "appattest" | "app-attest" => {
+            Ok(AppleProvider::AppAttest(apple_attest::AppAttestConfig::from_env()?))
+        }
+        "device_check" | "devicecheck" | "device-check" => {
+            Ok(AppleProvider::DeviceCheck(apple::AppleDeviceCheckConfig::from_env()?))
+        }
+        other => Err(format!("unsupported ATTESTATION_APPLE_PROVIDER `{other}` (expected app_attest or device_check)")),
     }
 }
 

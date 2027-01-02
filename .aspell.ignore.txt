@@ -32,6 +32,7 @@
 # 追加（2026-10-16，对比报告 §19 上游 v1.163.0 重判）：ug（`UG-n` 差距编号被 aspell 按连字符切出的片段）。
 # 追加（2026-10-22，W-I 阶段 4 复核）：addr（`peer addr` 被按空格切出的片段，docs/audit/COMPREHENSIVE_AUDIT_2026-10-22.md）。
 # 追加（2026-12-15，ARCH-04 F1 S3 归档后端）：ecs、gcs、imdsv、irsa、kms、sigv、sts、webidentity（S3/云凭据技术记号，被脚本小写化/切词）。
+# 追加（2027-01-01，next-gen-e2ee-im-plan）：下一代安全/隐私/性能方案术语。
 aarch
 abi
 abnormalroomcreatefailurerate
@@ -79,6 +80,7 @@ api
 apierror
 apiresult
 apis
+apm
 apng
 apns
 appender
@@ -270,6 +272,7 @@ deferrable
 dehydrateddevice
 dehydrateddeviceservice
 dehydrateddevicestoreapi
+dek
 delayedevent
 delayedevents
 dep
@@ -297,6 +300,7 @@ displayname
 distroless
 dl
 dla
+dlp
 dlq
 dm
 dml
@@ -482,6 +486,7 @@ idp
 idx
 iframe
 ilike
+im
 imdsv
 impl
 implementer
@@ -550,6 +555,7 @@ kat
 kb
 kdf
 kegsay
+kek
 keyatrest
 keychain
 keygen
@@ -571,6 +577,7 @@ lettre
 lf
 lh
 libc
+libcrux
 libcrypto
 libolm
 libpcre
@@ -637,6 +644,7 @@ memberstoreapi
 memswap
 mergeable
 mergeappend
+merkle
 messagequeuebacklog
 messagingservice
 messagingserviceconfig
@@ -656,6 +664,7 @@ mitm
 mjw
 mkcert
 mkdir
+mls
 mmap
 mockall
 mockfederationclient
@@ -719,6 +728,7 @@ openapi
 openclaw
 opengraph
 openid
+openmls
 openssl
 opentelemetry
 orbstack
@@ -767,7 +777,9 @@ posix
 postgres
 postgresql
 powerset
+pq
 pqh
+pqxdh
 pragma
 pre
 preconditionfailed
@@ -785,6 +797,7 @@ prometheusql
 promql
 promtool
 prost
+proverif
 proxying
 prs
 psycopg
@@ -815,6 +828,7 @@ quarantinedmediachange
 quarantinedmediachangestorage
 querybuilder
 querycache
+quic
 quickcheck
 raii
 rankers
@@ -933,6 +947,7 @@ sargable
 sarif
 sas
 sbg
+sbom
 scheduledtasks
 schema
 schemas
@@ -1023,6 +1038,7 @@ stderr
 stdin
 stdlib
 stdout
+sth
 sto
 stonith
 storages
@@ -1058,6 +1074,7 @@ systemd
 table
 tagserror
 takedown
+tamarin
 taskqueue
 taskscheduler
 tauri
@@ -1102,6 +1119,7 @@ tradeoffs
 trae
 transitionctx
 transitionerror
+treekem
 treq
 trgm
 triggerable
@@ -1246,19 +1264,3 @@ zeroizeondrop
 zipkin
 zsh
 zstd
-# 追加（2027-01-01，next-gen-e2ee-im-plan）：下一代安全/隐私/性能方案术语。
-apm
-dlp
-im
-libcrux
-merkle
-mls
-openmls
-pq
-pqxdh
-proverif
-quic
-sbom
-sth
-tamarin
-treekem

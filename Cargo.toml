@@ -88,6 +88,9 @@ chrono = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
 
 reqwest = { workspace = true, features = ["json", "stream"] }
+# App Attest 证书链与 nonce 校验（attestation_verifier 生产二进制）
+p256 = { version = "0.14", features = ["arithmetic", "ecdsa", "getrandom", "pkcs8", "pem"] }
+sha2 = { workspace = true, features = ["oid"] }
 jsonwebtoken = "9"
 synapse-common = { path = "synapse-common" }
 synapse-cache = { path = "synapse-cache" }
@@ -119,7 +122,6 @@ tower = { workspace = true }
 hyper = { workspace = true }
 serde_norway = { workspace = true }
 rand = { workspace = true }
-sha2 = { workspace = true, features = ["oid"] }
 hmac = { workspace = true }
 sha1 = { workspace = true }
 futures = { workspace = true }
@@ -129,7 +131,6 @@ urlencoding = { workspace = true }
 validator = { version = "0.20.0", features = ["derive"] }
 image = "0.25"
 hex = "0.4.3"
-p256 = { version = "0.14", features = ["arithmetic", "getrandom"] }
 
 # atexit hook for the schema janitor: registered by this crate's **test** build only
 # (B' — keeps the `unsafe` out of the production build).

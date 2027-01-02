@@ -139,13 +139,28 @@ fn resolve_at_rest_key(
     macaroon_secret_key: Option<&str>,
 ) -> Result<[u8; 32], String> {
     match megolm_encryption_key_path.map(str::trim).filter(|path| !path.is_empty()) {
-        Some(path) => KeyAtRest::load_plaintext(path).map_err(|error| {
-            format!(
-                "server.megolm_encryption_key_path is configured ({path}) but unusable: {error}. \
-                 Refusing to start rather than protecting server-side megolm sessions with a key \
-                 the operator did not intend."
-            )
-        }),
+        Some(path) => {
+            let loaded = if path.starts_with("env:")
+                || path.starts_with("file:")
+                || path.starts_with("kms:")
+                || path.starts_with("hsm:")
+            {
+                // 支持从 KMS/HSM/env/file 引用解析 32 字节密钥（base64 明文），
+                // 让密钥托管与部署文件解耦；解析失败保持 fail-closed。
+                synapse_common::config::auth_secrets::SecretRef::from(path)
+                    .resolve()
+                    .and_then(|secret| KeyAtRest::decode_plaintext_base64(&secret).map_err(|error| error.message))
+            } else {
+                KeyAtRest::load_plaintext(path).map_err(|error| error.message)
+            };
+            loaded.map_err(|error| {
+                format!(
+                    "server.megolm_encryption_key_path is configured ({path}) but unusable: {error}. \
+                     Refusing to start rather than protecting server-side megolm sessions with a key \
+                     the operator did not intend."
+                )
+            })
+        }
         None => {
             let secret = macaroon_secret_key.map(str::trim).filter(|secret| !secret.is_empty()).ok_or_else(|| {
                 "neither server.megolm_encryption_key_path nor server.macaroon_secret_key is \
@@ -211,5 +226,24 @@ mod at_rest_key_tests {
     #[test]
     fn derivation_is_domain_separated() {
         assert_ne!(derive_at_rest_key("a"), derive_at_rest_key("b"));
+    }
+
+    #[test]
+    fn env_reference_resolves_base64_key() {
+        use base64::Engine as _;
+        let key = [0x2a_u8; 32];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(key);
+        let var = "SYNAPSE_TEST_MEGOLM_AT_REST_ENV_REF";
+        std::env::set_var(var, encoded);
+        let loaded = resolve_at_rest_key(Some(&format!("env:{var}")), None).expect("env ref should resolve");
+        std::env::remove_var(var);
+        assert_eq!(loaded, key);
+    }
+
+    #[test]
+    fn invalid_reference_stays_fail_closed() {
+        let error = resolve_at_rest_key(Some("env:SYNAPSE_TEST_MEGOLM_AT_REST_MISSING"), None)
+            .expect_err("missing env ref must fail closed");
+        assert!(error.contains("megolm_encryption_key_path is configured"), "{error}");
     }
 }

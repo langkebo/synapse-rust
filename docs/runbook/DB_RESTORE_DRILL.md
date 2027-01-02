@@ -16,6 +16,8 @@
 | 能力 | 状态 | 落点 |
 |---|---|---|
 | 每日逻辑备份 | 有脚本（`scripts/backup_database.sh`）+ 定时模板（`docker/deploy/systemd/`） | `BACKUP_DIR`（**必须在数据卷之外**） |
+| **备份信封加密** | ✅ `scripts/ops/backup_crypto.sh`：KEK/DEK（AES-256-CBC + HMAC-SHA256），KEK 支持 `env:`/`file:`/`kms:`/`hsm:` 引用；加密后回读校验并删除明文 dump | 配置 `BACKUP_ENCRYPTION_KEY_REF` 或 `BACKUP_ENCRYPTION_KEY_FILE` 即启用 |
+| **加密备份演练** | ✅ `scripts/ci/backup_restore_drill.sh` 默认 `DRILL_ENCRYPT_BACKUP=true`：加密 → 错误 KEK/篡改密文必须被拒 → 解密还原后恢复比对 | `.github/workflows/backup-restore-drill.yml` |
 | Redis 备份 | 同上（RDB） | 同上 |
 | **WAL 连续归档（PITR 前提）** | ❌ **已关闭**（2026-10-30 起 `archive_mode=off`，`archive_command`/`archive_timeout` 一并注销） | 无落点：bind mount 已移除，历史目录（59 GB）已删除 |
 | 异地副本 | 脚本支持（`BACKUP_OFFSITE_REMOTE`），**未配置时显式 WARNING**；systemd 经 `EnvironmentFile=-/etc/synapse-rust/backup.env` 注入（模板 `docker/deploy/systemd/backup.env.example`） | **机制已就绪；2026-12-03 决策按 R-3 显式例外接受**（不填 remote，每次发布记录写明接受该风险）；具备存储后填 `/etc/synapse-rust/backup.env` 即启用 |
@@ -152,7 +154,7 @@ EOF
 
 ## 5. 遗留风险（明示）
 
-1. **异地副本未配置真实落点**（BE-08 机制已就绪）：主机/磁盘损毁 = 备份与数据同时丢失。配置入口是 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`（模板 `docker/deploy/systemd/backup.env.example`）；填上即生效，未填时脚本显式 WARNING，且 §6 的 R-3 要求发布记录里显式写明例外。**2026-12-03 决策**：按 R-3 显式例外接受该风险（每次发布在记录中复述，模板见 §6）；将来具备异地存储时填 env 即启用，无需改代码。
+1. **异地副本未配置真实落点**（BE-08 机制已就绪）：主机/磁盘损毁 = 备份与数据同时丢失。配置入口是 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`（模板 `docker/deploy/systemd/backup.env.example`）；填上即生效，未填时脚本显式 WARNING，且 §6 的 R-3 要求发布记录里显式写明例外。**2026-12-03 决策**：按 R-3 显式例外接受该风险（每次发布在记录中复述，模板见 §6）；将来具备异地存储时填 env 即启用，无需改代码。配置异地同步时必须同时启用信封加密（`BACKUP_ENCRYPTION_KEY_REF` 或 `BACKUP_ENCRYPTION_KEY_FILE`），否则 `scripts/backup_database.sh` 直接失败；真实云 KMS/HSM 凭据、异地桶与生产 RTO/RPO 实测仍需部署方提供并验收。
 2. **无备份新鲜度告警**：定时任务失败目前只能靠 `systemctl --failed` 或日志发现（方案 B2.2）。
 3. **无 PITR**（2026-10-30 起归档关闭）：任何事故最多只能回到最近一次逻辑备份，备份点之后的写入不可挽回。
 
@@ -165,7 +167,7 @@ EOF
 
 | # | 前置项 | 证据（可直接粘贴到发布记录） | 不满足时 |
 |---|---|---|---|
-| R-1 | 最近一次备份**可读** | `docker exec -i <pg> pg_restore --list < "$(ls -t "$BACKUP_DIR"/synapse_pg_*.dump \| head -1)"` 退出码 0 | 阻断发布，先修备份 |
+| R-1 | 最近一次备份**可读** | 明文备份：`docker exec -i <pg> pg_restore --list < "$(ls -t "$BACKUP_DIR"/synapse_pg_*.dump \| head -1)"` 退出码 0；加密备份（`.dump.enc`）：先用 `scripts/ops/backup_crypto.sh` 的 `backup_crypto_decrypt` 解密到临时文件后执行同一 `pg_restore --list`，并立即删除临时明文 | 阻断发布，先修备份 |
 | R-2 | 恢复演练**在有效期内** | §2.3 记录表最近一行距今 ≤ 90 天，一致性列全绿 | 先补演练（§2.1），再发布 |
 | R-3 | 异地副本状态**明确** | `BACKUP_OFFSITE_REMOTE` 已配置且最近一次同步成功；**或**发布记录写明“本次接受无异地副本风险” | 阻断发布（除非显式例外） |
 | R-4 | 迁移策略与破坏性变更**已审** | 本次发布不含 `.undo.sql`；破坏性 DDL 已按 `migrations/README.md`「破坏性变更审计」逐条签字 | 阻断发布 |

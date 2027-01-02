@@ -18,6 +18,11 @@
 #                            设置后把"最近成功备份时间戳/体积"上报，供
 #                            PostgresBackupStale / PostgresBackupMetricMissing 告警使用
 #   BACKUP_MIN_BYTES - 备份体积下限 (默认: 1024)，低于它即判失败（防"空备份记成功"）
+#   BACKUP_ENCRYPTION_KEY_FILE / BACKUP_ENCRYPTION_KEY_REF - 设置后对 PostgreSQL dump 做
+#                        KEK/DEK 信封加密（AES-256-CBC + HMAC-SHA256），回读校验后删除明文；
+#                        KEY_REF 支持 env:/file:/kms:/hsm:（kms/hsm 需 SYNAPSE_AUTH_SECRETS_RESOLVER）
+#   BACKUP_ALLOW_PLAINTEXT_OFFSITE - 默认 false；设置 BACKUP_OFFSITE_REMOTE 但未配置加密时直接失败，
+#                        只有显式设为 true 才允许明文异地同步
 #
 # Crontab 示例 (每日凌晨 2 点执行):
 # SCRIPT_DIR=/path/to/synapse-rust/scripts
@@ -29,6 +34,10 @@
 # pg_dump 失败会产出**空备份**并打印 "backup completed"，即"静默空备份"。
 # 详见 docs/audit/DB_REVIEW_2026-10-15.md §1 与 DB_OPTIMIZATION_PLAN_2026-10-15.md §B1.3。
 set -eo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ops/backup_crypto.sh
+source "$SCRIPT_DIR/ops/backup_crypto.sh"
 
 # 配置
 # ⚠️ 默认值从 /tmp/backups 改为仓库同级 ./backups：/tmp 是易失目录（重启/系统清理即丢），
@@ -150,6 +159,34 @@ main() {
         exit 1
     fi
 
+    # ③ 可选信封加密：配置了 KEK 即启用；启用后回读解密比对，再删除明文 dump。
+    local encrypt_backup=false
+    if [ -n "${BACKUP_ENCRYPTION_KEY_FILE:-}" ] || [ -n "${BACKUP_ENCRYPTION_KEY_REF:-}" ]; then
+        encrypt_backup=true
+    fi
+    if [ -n "$BACKUP_OFFSITE_REMOTE" ] && [ "$encrypt_backup" != true ] && [ "${BACKUP_ALLOW_PLAINTEXT_OFFSITE:-false}" != "true" ]; then
+        log_error "异地同步要求先加密备份：请设置 BACKUP_ENCRYPTION_KEY_FILE 或 BACKUP_ENCRYPTION_KEY_REF"
+        log_error "  （仅显式接受明文异地风险时才设 BACKUP_ALLOW_PLAINTEXT_OFFSITE=true）"
+        exit 1
+    fi
+    if [ "$encrypt_backup" = true ]; then
+        PG_ENCRYPTED_FILE="${PG_BACKUP_FILE}.enc"
+        PG_VERIFY_FILE="${PG_BACKUP_FILE}.verify"
+        if ! backup_crypto_encrypt "$PG_BACKUP_FILE" "$PG_ENCRYPTED_FILE"; then
+            log_error "PostgreSQL backup encryption failed"
+            exit 1
+        fi
+        if ! backup_crypto_decrypt "$PG_ENCRYPTED_FILE" "$PG_VERIFY_FILE" || ! cmp -s "$PG_BACKUP_FILE" "$PG_VERIFY_FILE"; then
+            rm -f "$PG_ENCRYPTED_FILE" "$PG_VERIFY_FILE"
+            log_error "加密备份回读校验失败（解密结果与原始 dump 不一致），已清理产物"
+            exit 1
+        fi
+        rm -f "$PG_VERIFY_FILE" "$PG_BACKUP_FILE"
+        PG_BACKUP_FINAL="$PG_ENCRYPTED_FILE"
+        PG_BYTES=$(wc -c <"$PG_BACKUP_FINAL" | tr -d '[:space:]')
+        log_success "PostgreSQL backup encrypted (KEK/DEK envelope): $PG_BACKUP_FINAL"
+    fi
+
     log_success "PostgreSQL backup completed: $PG_BACKUP_FINAL"
 
     # 记录备份文件大小
@@ -239,6 +276,17 @@ main() {
     # 生成备份清单
     # ----------------------------------------------------------------------------
     MANIFEST_FILE="$BACKUP_DIR/backup_manifest_${DATE}.txt"
+    local restore_section
+    if [ "$encrypt_backup" = true ]; then
+        restore_section="# 1) 解密（KEK 通过 BACKUP_ENCRYPTION_KEY_FILE 或 BACKUP_ENCRYPTION_KEY_REF 提供）
+source scripts/ops/backup_crypto.sh
+backup_crypto_decrypt \"$PG_BACKUP_FINAL\" /tmp/synapse_restore.dump
+# 2) 恢复
+docker exec -i $PG_CONTAINER pg_restore -U synapse -d synapse --clean --if-exists < /tmp/synapse_restore.dump
+rm -f /tmp/synapse_restore.dump"
+    else
+        restore_section="docker exec -i $PG_CONTAINER pg_restore -U synapse -d synapse --clean --if-exists < $PG_BACKUP_FINAL"
+    fi
     cat >"$MANIFEST_FILE" <<EOF
 # Database Backup Manifest
 # Date: $DATE
@@ -248,18 +296,19 @@ main() {
 File: $PG_BACKUP_FINAL
 Size: $PG_SIZE
 Compressed: $COMPRESS
+Encrypted: $encrypt_backup (KEK/DEK envelope, AES-256-CBC + HMAC-SHA256)
 
 ## Redis Backup
 File: $REDIS_BACKUP_FINAL
 Compressed: $COMPRESS
 
 ## Backup Command
-docker exec $PG_CONTAINER pg_dump -U synapse -d synapse -Fc -b > $PG_BACKUP_FINAL
+docker exec $PG_CONTAINER pg_dump -U synapse -d synapse -Fc -b > ${PG_BACKUP_FILE}
 体积下限检查: >= ${BACKUP_MIN_BYTES} bytes
-可读性校验: docker exec -i $PG_CONTAINER pg_restore --list < $PG_BACKUP_FINAL
+可读性校验: docker exec -i $PG_CONTAINER pg_restore --list < ${PG_BACKUP_FILE}
 
 ## Restore Command
-docker exec -i $PG_CONTAINER pg_restore -U synapse -d synapse --clean --if-exists < $PG_BACKUP_FINAL
+$restore_section
 
 ## Offsite
 Remote: ${BACKUP_OFFSITE_REMOTE:-<未配置：备份与数据同机>}

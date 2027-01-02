@@ -36,8 +36,14 @@
 #   MIN_DUMP_BYTES- dump 体积下限，默认 65536（自定义格式的真实 schema 远大于此）
 #   MIN_TABLES    - public 表数下限，默认 200
 #   MIN_INDEXES   - public 索引数下限，默认 300
+#   DRILL_ENCRYPT_BACKUP - 默认 true：使用临时 KEK 做信封加密，验证错误 KEK/篡改密文
+#                          被拒绝、正确密钥解密还原后仍能恢复并通过全部比对
 # =============================================================================
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../ops/backup_crypto.sh
+source "$SCRIPT_DIR/../ops/backup_crypto.sh"
 
 PGHOST="${PGHOST:-127.0.0.1}"
 PGPORT="${PGPORT:-5432}"
@@ -198,6 +204,33 @@ SQL
     [ "$list_entries" -gt 0 ] || fail "pg_restore --list 没有列出任何对象"
     log "pg_restore --list entries: $list_entries"
 
+    # 3.5) 加密备份演练：加密 → 错误 KEK 拒绝 → 篡改密文拒绝 → 正确解密还原
+    local encrypted=false
+    if [ "${DRILL_ENCRYPT_BACKUP:-true}" = "true" ]; then
+        local key_file="$WORK_DIR/drill-kek.key"
+        local wrong_key="$WORK_DIR/drill-wrong.key"
+        local enc_file="$WORK_DIR/synapse_drill.dump.enc"
+        local dec_file="$WORK_DIR/synapse_drill.decrypted.dump"
+        (umask 077 && openssl rand -base64 48 >"$key_file")
+        printf '%s' "wrong-key-0000000000000000000000000000000000000000" >"$wrong_key"
+        BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_encrypt "$DUMP_FILE" "$enc_file" ||
+            fail "备份信封加密失败"
+        if BACKUP_ENCRYPTION_KEY_FILE="$wrong_key" backup_crypto_decrypt "$enc_file" "$WORK_DIR/wrong.out" >/dev/null 2>&1; then
+            fail "错误 KEK 竟然解密成功（加密校验失效）"
+        fi
+        cp "$enc_file" "$WORK_DIR/tampered.dump.enc"
+        printf '\x00' >>"$WORK_DIR/tampered.dump.enc"
+        if BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_decrypt "$WORK_DIR/tampered.dump.enc" "$WORK_DIR/tampered.out" >/dev/null 2>&1; then
+            fail "篡改密文竟然解密成功（HMAC 校验失效）"
+        fi
+        BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_decrypt "$enc_file" "$dec_file" ||
+            fail "加密备份解密失败"
+        cmp -s "$DUMP_FILE" "$dec_file" || fail "解密后的 dump 与原 dump 不一致"
+        mv "$dec_file" "$DUMP_FILE"
+        encrypted=true
+        log "encrypted backup round-trip verified (wrong KEK and tampered ciphertext rejected)"
+    fi
+
     # 4) 恢复到另一个库（先清空，保证可重复执行）
     log "recreating $TARGET_DB ..."
     psql -X -q -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres \
@@ -239,6 +272,7 @@ SQL
         echo "| 表数（源 / 恢复） | ${src_tables} / ${dst_tables} |"
         echo "| 索引数（源 / 恢复） | ${src_indexes} / ${dst_indexes} |"
         echo "| 探针表行数:校验和 | ${probe_dst} |"
+        echo "| 信封加密演练 | ${encrypted}（错误 KEK / 篡改密文被拒） |"
         echo "| 结论 | 备份可恢复，结构与数据逐项一致 |"
     } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 

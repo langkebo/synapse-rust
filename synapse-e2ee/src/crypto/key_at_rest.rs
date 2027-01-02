@@ -116,6 +116,11 @@ impl KeyAtRest {
                 std::io::Error::new(e.kind(), format!("{path}: {e}")),
             )
         })?;
+        Self::decode_plaintext_base64(&content)
+    }
+
+    /// 解码来自 `env:`/`file:`/`kms:`/`hsm:` 引用的 base64 明文 32 字节密钥。
+    pub fn decode_plaintext_base64(content: &str) -> Result<[u8; 32], ApiError> {
         let trimmed = content.trim();
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(trimmed)
