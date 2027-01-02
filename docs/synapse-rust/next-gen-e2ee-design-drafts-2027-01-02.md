@@ -198,10 +198,17 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
   `ApprovalCenter` 支持 `submit/pending/approve/reject/revoke` 状态机；
 - 审批 UI 原型：`docs/synapse-rust/agent-approval-ui-prototype.html`（自包含，内联 CSS/JS 与
   内联 SVG 图标、无外部资源；覆盖 pending→approved/rejected/revoked 状态、权限明细、风险
-  提示、最小化审计记录与详细设计规范折叠区）。
+  提示、最小化审计记录与详细设计规范折叠区）；
+- 服务端存储/传输（2027-01-02 续）：`synapse-e2ee/src/agent_service.rs`（+`agent_service/tests.rs`）
+  与 `synapse-web/src/routes/agent.rs` 提供 6 个 `/_matrix/vendor/v1/agent/*` vendor 路由，
+  配置 `agent.enabled` 默认关闭（关闭全 404）：能力令牌注册/查询/撤销/授权使用计数
+  （`max_uses` 服务端计数）、摘要-only provenance 写入/按 `output_digest` 查询。注册/撤销仅
+  issuer 且设备匹配 `issuer_key_id`，授权仅绑定 Agent 用户+设备；签名用设备已上传 Ed25519
+  身份键校验，同摘要 provenance 幂等、冲突 409，任何失败均不落库；集成测试
+  `tests/integration/api_agent_tests.rs` 4 用例通过。
 
-**待接**：服务端/端侧持久化存储、真实端侧模型（含 TEE 远程证明路径）、审批 UI 与客户端
-网络层联调；HTML 原型尚未在浏览器实测。
+**待接**：服务端/端侧持久化存储（当前 `AgentService` 为单进程内存态，重启/多 worker 不共享）、
+真实端侧模型（含 TEE 远程证明路径）、审批 UI 与客户端网络层联调；HTML 原型尚未在浏览器实测。
 
 **边界**：
 

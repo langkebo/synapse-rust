@@ -176,6 +176,7 @@ fn create_test_config() -> Config {
         key_transparency: Default::default(),
         sealed_sender: Default::default(),
         pq_hybrid: Default::default(),
+        agent: Default::default(),
     }
 }
 

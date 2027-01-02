@@ -46,6 +46,8 @@ pub struct E2eeServices {
     pub sealed_sender_service: Option<Arc<synapse_e2ee::sealed_sender_service::SealedSenderService>>,
     /// PQ hybrid device key state (Top 10 #6); `None` when disabled in config.
     pub pq_hybrid_service: Option<Arc<synapse_e2ee::pq_hybrid_service::PqHybridService>>,
+    /// AI agent capability/provenance state (Top 10 #10); `None` when disabled in config.
+    pub agent_service: Option<Arc<synapse_e2ee::agent_service::AgentService>>,
 }
 
 impl E2eeServices {
@@ -57,6 +59,7 @@ impl E2eeServices {
     /// stop startup with the operator-facing message from [`resolve_at_rest_key`].
     /// It used to be `-> Self` with a scoped `#[allow(clippy::panic)]` pending
     /// exactly this change (gate-integrity sweep, §1.6 of the follow-up doc).
+    #[allow(clippy::too_many_arguments)] // 每个 E2EE 可选面独立传引用，避免为加一个配置段重组全部调用点
     pub fn new(
         pool: &Arc<sqlx::PgPool>,
         cache: &Arc<CacheManager>,
@@ -65,6 +68,7 @@ impl E2eeServices {
         key_transparency: &synapse_common::config::KeyTransparencyConfig,
         sealed_sender: &synapse_common::config::SealedSenderConfig,
         pq_hybrid: &synapse_common::config::PqHybridConfig,
+        agent: &synapse_common::config::AgentConfig,
     ) -> Result<Self, String> {
         let key_transparency_service = key_transparency.signing_key_bytes()?.map(|seed| {
             synapse_e2ee::key_transparency_service::KeyTransparencyService::new(
@@ -103,6 +107,7 @@ impl E2eeServices {
         };
         let pq_hybrid_service =
             pq_hybrid.enabled.then(|| Arc::new(synapse_e2ee::pq_hybrid_service::PqHybridService::new()));
+        let agent_service = agent.enabled.then(|| Arc::new(synapse_e2ee::agent_service::AgentService::new()));
         let device_key_storage = synapse_e2ee::device_keys::DeviceKeyStorage::new(pool);
         let device_key_storage_arc: Arc<dyn DeviceKeyStoreApi> = match &key_transparency_service {
             Some(service) => Arc::new(synapse_e2ee::key_transparency_device_store::KeyTransparencyDeviceStore::new(
@@ -169,6 +174,7 @@ impl E2eeServices {
             key_transparency_service,
             sealed_sender_service,
             pq_hybrid_service,
+            agent_service,
         })
     }
 }

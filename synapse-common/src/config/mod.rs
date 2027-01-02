@@ -12,6 +12,8 @@ pub(crate) use loader::loader_support::deserialize_env_string_list;
 // Sub-module declarations
 // ============================================================================
 
+/// AI agent capability/provenance transport settings（`agent:`）。
+pub mod agent;
 /// 后端专用密钥引用（`auth_secrets:`）。
 pub mod auth_secrets;
 /// 客户端接入策略（`client_access:`）。
@@ -80,6 +82,8 @@ pub mod worker;
 // Re-exports for backward compatibility
 // ============================================================================
 
+/// AI agent capability/provenance transport config type.
+pub use agent::AgentConfig;
 /// 后端专用密钥引用配置类型。
 pub use auth_secrets::{AuthSecretsConfig, PasswordPepperConfig, SecretKeyEntry, SecretRef, SecretRingConfig};
 /// 客户端接入策略配置类型。
@@ -300,6 +304,9 @@ pub struct Config {
     /// Sealed sender delivery routes（默认关闭）.
     #[serde(default)]
     pub sealed_sender: SealedSenderConfig,
+    /// AI agent capability/provenance routes（默认关闭）.
+    #[serde(default)]
+    pub agent: AgentConfig,
 }
 
 /// `media:` section — the upstream-compatible switchboard for media behaviour.

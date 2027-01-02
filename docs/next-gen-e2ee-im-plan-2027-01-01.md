@@ -348,7 +348,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 | 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | Matrix 层实现完成：`synapse-e2ee/src/mls_over_matrix.rs` 落地信封/能力门控、Megolm→MLS 迁移状态机（阻断/回滚保护/重新公告）、epoch 乱序与重放拒绝、离线 Welcome/GroupInfo 投递、旧客户端 fail-closed 拒绝，6 个单测通过；RFC 9420 密码学互通（OpenMLS 接入）依赖阻塞待做 |
 | 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文）；已接入 `synapse-e2ee/src/sealed_sender_service.rs` 与 `synapse-web/src/routes/sealed_sender.rs` 的 6 个 vendor 路由（key 发布/查询、token 签发/撤销、`deliver` 公开 relay-token 投递、`inbox/claim` 拉取），配置 `sealed_sender.enabled` 默认关闭（关闭时全 404）、token/信封作用域与重放/撤销/过期全 fail-closed、投递打点仅记 token_id/长度且失败计入 token 校验指标；当前为单进程内存 PoC 状态（重启/多 worker 不共享），生产前需持久化/Redis 与端侧隐私档位开关 |
 | 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；compose 与脚本语法校验通过，实机演练待 staging 环境执行；**Cell 路由与双写迁移设计稿已落**：[`cell-routing-migration-design-2027-01-02.md`](./synapse-rust/cell-routing-migration-design-2027-01-02.md) 覆盖全局目录路由、epoch fencing、双写迁移/回滚状态机、单 Cell 故障隔离与跨 Cell 一致性测试计划（待评审，代码未实现） |
-| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 仓库实现完成：`agent_capability.rs`（能力令牌/次数追踪/来源签名）+ `end_side_assistant.rs`（本地模型 trait/离线模板模型、能力令牌授权、provenance 验证、secret/URL 出口拦截、工具白名单、最小化审计、审批中心 approve/reject/revoke），5 个单测通过；审批 UI 原型见 [`agent-approval-ui-prototype.html`](./synapse-rust/agent-approval-ui-prototype.html)（内联 CSS/JS/SVG，未在浏览器实测）；服务端存储/传输与真实端侧模型待接 |
+| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 仓库实现完成：`agent_capability.rs`（能力令牌/次数追踪/来源签名）+ `end_side_assistant.rs`（本地模型 trait/离线模板模型、能力令牌授权、provenance 验证、secret/URL 出口拦截、工具白名单、最小化审计、审批中心 approve/reject/revoke），5 个单测通过；审批 UI 原型见 [`agent-approval-ui-prototype.html`](./synapse-rust/agent-approval-ui-prototype.html)（内联 CSS/JS/SVG，未在浏览器实测）；**服务端存储/传输（2027-01-02）**：`agent_service.rs` + 6 个 vendor 路由（能力令牌注册/查询/撤销/授权使用计数、摘要-only provenance 写入/按 output_digest 查询，`agent.enabled` 默认关闭全 404），插件/服务装配与 `DeviceKeyService` 设备身份键绑定，失败一律 fail-closed 不落库；当前为单进程内存态，持久化/多 worker 共享与真实端侧模型待做 |
 
 ### 6.1 本轮执行记录（2027-01-02）
 
@@ -428,6 +428,20 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
   拒绝/审计仅摘要、拒绝/重复/非法声明/撤销后 `TokenRevoked`、跨房/过期/次数/缺动作/身份
   不匹配拒绝、secret 与 URL 出口拦截、工具白名单与 `network.*` 拒绝；审批 UI 原型
   `docs/synapse-rust/agent-approval-ui-prototype.html` 使用内联 CSS/JS 与 SVG 图标、无外部资源。
+- **#10 服务端存储/传输（2027-01-02 续）**：新增 `synapse-e2ee/src/agent_service.rs`
+  （+`agent_service/tests.rs`，6 个单测）、`synapse-web/src/routes/agent.rs` 与配置段
+  `synapse-common/src/config/agent.rs`（`agent.enabled` 默认 false，关闭时全部 404）。
+  6 个 vendor 路由：`PUT /_matrix/vendor/v1/agent/capabilities`、`GET .../capabilities/{token_id}`、
+  `POST .../capabilities/{token_id}/revoke`、`POST .../capabilities/{token_id}/authorize`、
+  `PUT /_matrix/vendor/v1/agent/provenance`、`GET .../provenance/{output_digest}`。令牌注册/撤销
+  仅允许 issuer 且提交设备须匹配 `issuer_key_id`（格式 `ed25519:<device_id>`），用已上传的
+  Ed25519 设备身份键验签；过期令牌注册即拒、不落库。授权端点仅允许令牌绑定的 Agent 用户+设备，
+  服务端重验签名/房间/动作/时间窗/撤销状态并维护 `max_uses` 计数；provenance 仅接受摘要字段并由
+  Agent 设备键验签，相同摘要重复提交幂等、同 `output_digest` 冲突返回 409、失败不落库；
+  查询 provenance 仅需登录、能力令牌仅 issuer/agent 可读。集成测试
+  `tests/integration/api_agent_tests.rs` 4 用例通过（默认关闭 404、注册-授权-计数-撤销往返、
+  各类篡改/错 key/错设备/越权/过期 fail-closed、provenance 幂等/冲突/跨身份拒绝）。
+  当前状态为单进程内存 PoC（重启/多 worker 不共享），持久化存储与真实端侧模型/客户端联调待做。
 - **阶段一加固（2027-01-02）**：`auth_secrets` 生产校验默认只接受 `kms:`/`hsm:` 引用（`env:`/`file:` 需显式 `allow_local_secret_refs=true` 并输出 WARNING），补充 `${VAR:-default}` 引用展开与测试；部署锁定环境强制 `attestation_verifier_mode=production`，reference deploy compose/`.env.example` 默认 production + 独立 verifier；备份恢复演练脚本新增模拟异地副本校验/恢复与 RTO 记录。真实 KMS/HSM 凭据、独立 attestation verifier 与异地铁桶仍需部署环境提供并验收。
 - **#5 Key Transparency 收尾（2027-01-02 续）**：新增 `key_transparency.witness_quorum` 配置（默认 1；拒绝 0、重复 witness、quorum 超过 witness 数量）；`KeyTransparencyService::arbitrate_witness_quorum` 按冲突根聚合去重 witness 来源并标记 quorum 确认，gossip worker 达到阈值时输出 `SPLIT VIEW CONFIRMED BY WITNESS QUORUM` error 日志，未达到输出 warn；补充配置/服务单测与集成断言（重复观察不叠加 quorum）；新增内联 CSS/JS/SVG 的客户端告警 UI 原型（四态可切换，未接入真实客户端）。
 - **#5 Prometheus 指标与外部 notary 上报（2027-01-02 续）**：`ServerMetrics` 新增并注册 `key_transparency_gossip_poll_failures_total`、`key_transparency_split_view_observations_total`、`key_transparency_split_view_confirmed_total`、`key_transparency_notary_reports_total`、`key_transparency_notary_report_errors_total` 与 `key_transparency_tree_size` gauge 及对应记录器；gossip worker `spawn` 接收 `Arc<ServerMetrics>`，每轮刷新 tree size、统计 witness 不可达与 split-view 观察/确认；新增 `synapse-services/src/key_transparency_notary.rs`（+5 单测：冷却去重与 pending/confirmed 独立、节流表裁剪、URL 脱敏、wiremock 2xx/5xx 上报）与配置 `key_transparency.notary_report_urls/notary_timeout_secs/notary_report_cooldown_secs`（`enabled=true` 时校验非空/HTTPS 或 localhost HTTP/无重复/非零超时冷却，fail-closed）；仲裁后按 `(tree_size, conflicting_root, confirmed)` 冷却去重 POST `NotarySplitViewReport` JSON，成功/失败计数并记录脱敏日志。`synapse-common` 2 个配置用例、`synapse-services` 9 个 key_transparency 用例通过。**剩余**：真实客户端（Tauri/移动端）告警与本地 STH 持久化接入、第三方 witness/notary 实网运营。

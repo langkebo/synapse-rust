@@ -11,6 +11,7 @@ mod api_admin_rbac_wire_tests;
 mod api_admin_room_lifecycle_tests;
 mod api_admin_target_guard_tests;
 mod api_admin_user_lifecycle_tests;
+mod api_agent_tests;
 mod api_appservice_p1_tests;
 mod api_appservice_tests;
 mod api_auth_routes_tests;

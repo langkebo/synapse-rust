@@ -176,6 +176,7 @@ impl ServiceContainer {
             &config.key_transparency,
             &config.sealed_sender,
             &config.pq_hybrid,
+            &config.agent,
         )?;
         if let Some(key_transparency) = e2ee.key_transparency_service.clone() {
             if !config.key_transparency.witness_urls.is_empty() {

@@ -524,6 +524,21 @@ overrides:
   "GET /_matrix/vendor/v1/pq_hybrid/keys/{user_id}/{device_id}":
     expect_status: [200, 400, 403, 404]
 
+  # AI agent (#10): disabled servers answer 404; enabled routes require an
+  # authenticated user bound to the capability issuer or agent identity.
+  "PUT /_matrix/vendor/v1/agent/capabilities":
+    expect_status: [200, 400, 403, 404, 409]
+  "GET /_matrix/vendor/v1/agent/capabilities/{token_id}":
+    expect_status: [200, 400, 403, 404]
+  "POST /_matrix/vendor/v1/agent/capabilities/{token_id}/revoke":
+    expect_status: [200, 400, 403, 404]
+  "POST /_matrix/vendor/v1/agent/capabilities/{token_id}/authorize":
+    expect_status: [200, 400, 403, 404]
+  "PUT /_matrix/vendor/v1/agent/provenance":
+    expect_status: [200, 400, 403, 404, 409]
+  "GET /_matrix/vendor/v1/agent/provenance/{output_digest}":
+    expect_status: [200, 400, 403, 404]
+
 baseline:
   base_url: "http://localhost:8008"
   summary: {"probed": 43, "got_2xx": 2, "got_4xx": 41, "errors": 0}

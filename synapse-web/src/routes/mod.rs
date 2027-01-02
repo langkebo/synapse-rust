@@ -6,6 +6,8 @@ mod account_compat;
 pub mod account_data;
 /// The `admin` module.
 pub mod admin;
+/// AI agent capability/provenance HTTP endpoints (Top 10 #10).
+pub mod agent;
 /// The `app_service` module.
 pub mod app_service;
 mod assembly;

@@ -25,6 +25,8 @@
 
 /// The `agent_capability` module.
 pub mod agent_capability;
+/// Shared in-memory agent capability/provenance service (Top 10 #10 route wiring).
+pub mod agent_service;
 /// The `backup` module.
 pub mod backup;
 /// The `cross_signing` module.

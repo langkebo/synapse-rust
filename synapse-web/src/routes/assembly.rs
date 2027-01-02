@@ -134,6 +134,15 @@ pub fn create_vendor_router() -> Router<AppState> {
         // dual-signed and bound to the device's existing Ed25519 identity.
         .route("/pq_hybrid/keys", put(pq_hybrid::upload_keys))
         .route("/pq_hybrid/keys/{user_id}/{device_id}", get(pq_hybrid::get_keys))
+        // AI agent capability/provenance transport (Top 10 #10). Capability
+        // registration/revocation is issuer-device bound; provenance is
+        // agent-device bound and stores digests only.
+        .route("/agent/capabilities", put(agent::register_capability))
+        .route("/agent/capabilities/{token_id}", get(agent::get_capability))
+        .route("/agent/capabilities/{token_id}/revoke", post(agent::revoke_capability))
+        .route("/agent/capabilities/{token_id}/authorize", post(agent::authorize_capability))
+        .route("/agent/provenance", put(agent::store_provenance))
+        .route("/agent/provenance/{output_digest}", get(agent::get_provenance))
 }
 
 /// See [`create_router`].
