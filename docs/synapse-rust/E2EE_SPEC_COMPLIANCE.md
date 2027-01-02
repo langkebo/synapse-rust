@@ -1,8 +1,8 @@
 # Matrix E2EE 规范符合性核查报告（synapse-rust）
 
-> **状态（2026-11-13）**：**基线 v6.2.0**。本文取证于包版本 v6.2.0 的 `main`，
-> **v6.3.0 的 E2EE 变更尚未复核**。引用本文任何"符合 / 不符合"结论时须注明"截至 v6.2.0"；
-> 在按 v6.3.0 重新取证前，不得作为发布门禁或对外合规声明的依据。
+> **状态（2027-01-02）**：**基线 v6.3.0**（已按 v6.3.0 变更重新取证）。本文取证于当前
+> `main`（`9e497db1d` 之后），涵盖 v6.3.0 的 B-6..B-9 与 2027-01 收口（E2EE 符合性可执行
+> 回归测试）。引用本文结论时须注明"截至 v6.3.0"；后续版本若修改 E2EE 相关代码，需重新复核后再沿用。
 
 > **报告目的**：系统解读 Matrix E2EE 规范关于**密钥存储**的核心要求与**标准实现流程/行为准则**，
 > 并对照 `synapse-rust` 当前实现**逐模块核查**合规性，明确标注符合项 / 不符合项 / 部分符合项，
@@ -22,7 +22,7 @@
 > `synapse-web/src/routes/{e2ee/*,key_backup.rs,account_data.rs}`、
 > `synapse-services/src/wiring/e2ee.rs`、`migrations/00000000_unified_schema_v12.sql`。
 >
-> **版本**：v1.0（2026-10-09）· 项目版本 v6.2.0
+> **版本**：v1.1（2027-01-02，复核 v6.3.0）· 项目版本 v6.3.0
 
 ---
 
@@ -42,6 +42,7 @@
 | 设备信任体系 | ✅ **符合** | cross-signing 严格信任链 master→self_signing→device；`device_signing/upload` 强制 UIA；验证事件按规范**原样中继** |
 | 密钥备份与恢复 | ✅ **符合** | server-side key backup 强制 `public_key`、只存客户端密文、回滚保护；passphrase 模式移除 |
 | **纵深防御加固** | ✅ **符合** | 服务端自有 `megolm_sessions.session_key`（outbound/inbound pickle）已 at-rest 加密（S-10，AES-256-GCM）；原 3 项 🟡（S-11/S-12/SS-5）均为**未对外暴露**的内部路径，已随本轮删除死代码清零（R-2/R-3） |
+| **v6.3.0 变更复核** | ✅ **符合** | 私密房间/DM 默认短 Megolm 轮换（1 天 / 50 条）、服务端持有房间密钥可观测且默认关闭、to-device 反滥用限流、自定义 secure backup 端点下线、at-rest 密钥支持 `env:`/`file:`/`kms:`/`hsm:` 引用（V-1..V-6） |
 
 **未发现任何违反规范 `MUST` 的行为**；原需整改的 3 项均属**纵深防御/代码卫生**级（🟡 建议），
 已在本轮以删除死代码方式消除，现无 🟡 项、不影响协议互操作性。详见 §3、§4。
@@ -172,17 +173,17 @@
 | # | 核查项 | 规范条款 | 结论 | 证据 |
 |---|---|---|---|---|
 | S-1 | 设备身份键只存**公钥 + 签名**，不存任何私钥 | `#uploading-keys` | ✅ | [device_keys/storage.rs](../../synapse-e2ee/src/device_keys/storage.rs)（device_keys/fallback_keys 仅公钥）；[device_keys/service.rs](../../synapse-e2ee/src/device_keys/service.rs) |
-| S-2 | OTK 认领后**一次性丢弃** | `#one-time-and-fallback-keys` | ✅ | `claim_one_time_key` 领取即删 [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L569) |
-| S-3 | OTK 每算法**上限**（防 DoS/囤积） | `#one-time-and-fallback-keys`（隐含） | ✅ | `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE = 500` [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L21) |
+| S-2 | OTK 认领后**一次性丢弃** | `#one-time-and-fallback-keys` | ✅ | `claim_one_time_key` 领取即删 [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L594) |
+| S-3 | OTK 每算法**上限**（防 DoS/囤积） | `#one-time-and-fallback-keys`（隐含） | ✅ | `MAX_ONE_TIME_KEYS_PER_ALGORITHM_PER_DEVICE = 500` [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L27) |
 | S-4 | cross-signing 只存**公钥 JSON + 签名** | `#cross-signing` | ✅ | [cross_signing/storage.rs](../../synapse-e2ee/src/cross_signing/storage.rs#L37-L60)（`into_key()` 仅映射 `key_data` 公钥/usage）；写入见 `#L151-L175`（仅 `key_data`+`signatures`） |
 | S-5 | server-side key backup 只存**客户端密文** | `#server-side-key-backups` | ✅ | `upload_session` 逐字存 `session_data`；`recover_session_key` 仅回密文 [backup/service.rs](../../synapse-e2ee/src/backup/service.rs) |
-| S-6 | SSSS secret 只存**客户端密文**（可达路径） | `secrets.md` | ✅ | `store_account_data_key` 读 `auth_data.key`（规范客户端不含）→ `encrypted_key` 空 [ssss/service.rs](../../synapse-e2ee/src/ssss/service.rs#L87-L117) |
+| S-6 | SSSS secret 只存**客户端密文**（可达路径） | `secrets.md` | ✅ | `store_account_data_key` 读 `auth_data.key`（规范客户端不含）→ `encrypted_key` 空 [ssss/service.rs](../../synapse-e2ee/src/ssss/service.rs#L88-L126) |
 | S-7 | OLM account/session pickle **加密落库** | （安全实践） | ✅ | 强制 `OLM_PICKLE_KEY`，缺失启动失败 [olm/service.rs](../../synapse-e2ee/src/olm/service.rs) |
-| S-8 | 服务端**不能解密用户消息**（无解密切口） | `#end-to-end-encryption` | ✅ | `megolm.decrypt` 无 web 路由入口；`/room_key_distribution` 主动 403 [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L100-L110) |
-| S-9 | `megolm_session_keys`（共享键存档）**at-rest 加密** | （安全实践） | ✅ | `at_rest.seal()` [vodozemac_megolm.rs](../../synapse-e2ee/src/vodozemac_megolm.rs#L340-L430)；AES-256-GCM [key_at_rest.rs](../../synapse-e2ee/src/crypto/key_at_rest.rs) |
+| S-8 | 服务端**不能解密用户消息**（无解密切口） | `#end-to-end-encryption` | ✅ | `megolm.decrypt` 无 web 路由入口；`/room_key_distribution` 主动 403 [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L99-L112) |
+| S-9 | `megolm_session_keys`（共享键存档）**at-rest 加密** | （安全实践） | ✅ | `at_rest.seal()` [vodozemac_megolm.rs](../../synapse-e2ee/src/vodozemac_megolm.rs#L380-L430)；AES-256-GCM [key_at_rest.rs](../../synapse-e2ee/src/crypto/key_at_rest.rs) |
 | S-10 | **服务端自有** `megolm_sessions.session_key`（outbound/inbound pickle）**at-rest 加密** | （安全实践/纵深防御） | ✅ | `seal_session_key`/`open_session_key`（AES-256-GCM，`v1:` 前缀）覆盖 create/get/update [megolm/storage.rs](../../synapse-e2ee/src/megolm/storage.rs#L84-L101)；存量明文惰性迁移（无 `v1:` 前缀按原样读、下次写回 seal），db_tests [storage.rs](../../synapse-e2ee/src/megolm/storage.rs#L748-L793) |
 | S-11 | SSSS 不在库中明文保存**原始 32 字节 key** | `secrets.md` | ✅ | 会写入明文原始 key 的 `store_key`/`create_key`/`create_aes_hmac_key` **已删除**（见 §4.2 R-2）；可达路径 `store_account_data_key` 仅镜像 `auth_data.key` [ssss/service.rs](../../synapse-e2ee/src/ssss/service.rs#L87-L117) |
-| S-12 | key request 不把明文 `session_key` 交回调用方 | `#end-to-end-encryption` | ✅ | 会返回明文 `session_key` 的 `KeyRequestService::fulfill_request` **已删除**（见 §4.2 R-3）；剩余接口仅落库/查询元数据 [key_request/service.rs](../../synapse-e2ee/src/key_request/service.rs) |
+| S-12 | key request 不把明文 `session_key` 交回调用方 | `#end-to-end-encryption` | ✅ | 旧的明文返回实现已删除；现存 `fulfill_pending_request`/`fulfill_request` 仅写 `is_fulfilled`/`fulfilled_by_device`/`fulfilled_ts` 元数据 [key_request/service.rs](../../synapse-e2ee/src/key_request/service.rs#L69-L106)；扩展端点 `POST /room_keys/request/{id}/fulfill` 的 `session_key` body 字段**不落库** [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L427-L457)；回归见 `tests/integration/api_e2ee_compliance_tests.rs` |
 
 **对 S-10 的规范定性（重要）**：
 `megolm_sessions` 存的是**服务端自己生成**的 Megolm 会话（供 bridge / key_rotation 使用），
@@ -194,14 +195,14 @@
 
 | # | 核查项 | 规范条款 | 结论 | 证据 |
 |---|---|---|---|---|
-| E-1 | `/keys/upload` **强制验签**，失败即拒 | `#uploading-keys` | ✅ | [device_keys/service.rs](../../synapse-e2ee/src/device_keys/service.rs#L239-L253) |
-| E-2 | `signed_curve25519` OTK **强制验签** | `#key-algorithms` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L336-L379) |
-| E-3 | fallback key **强制验签** + `fallback:true` | `#one-time-and-fallback-keys` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L406-L501) |
+| E-1 | `/keys/upload` **强制验签**，失败即拒 | `#uploading-keys` | ✅ | [device_keys/service.rs](../../synapse-e2ee/src/device_keys/service.rs#L265-L275) |
+| E-2 | `signed_curve25519` OTK **强制验签** | `#key-algorithms` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L373-L392) |
+| E-3 | fallback key **强制验签** + `fallback:true` | `#one-time-and-fallback-keys` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L431-L518) |
 | E-4 | `/keys/query`、`/keys/claim`、`/keys/changes` 齐全 | `#key-distribution` | ✅ | [keys.rs](../../synapse-web/src/routes/e2ee/keys.rs) |
-| E-5 | `/keys/changes` 按**共享房间**过滤变更 | `#tracking-the-device-list-for-a-user` | ✅ | `filter_users_with_shared_rooms` [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L17-L98) |
-| E-6 | 签名上传**拒绝以他人名义**上传 | `#uploading-keys` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L673-L696) |
-| E-7 | `m.room_key`/`m.forwarded_room_key` 校验 `session_key` 非空 | `#sharing-keys-between-devices` | ✅ | [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L155-L175) |
-| E-8 | to-device **原样中继** + 大小/收件人限额 | `#send-to-device-messaging` | ✅ | [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L112-L190)（对齐 Synapse v1.155 #19617） |
+| E-5 | `/keys/changes` 按**共享房间**过滤变更 | `#tracking-the-device-list-for-a-user` | ✅ | `filter_users_with_shared_rooms` [response_helpers.rs](../../synapse-web/src/routes/response_helpers.rs#L55-L75) |
+| E-6 | 签名上传**拒绝以他人名义**上传 | `#uploading-keys` | ✅ | [service.rs](../../synapse-e2ee/src/device_keys/service.rs#L741-L748) |
+| E-7 | `m.room_key`/`m.forwarded_room_key` 校验 `session_key` 非空 | `#sharing-keys-between-devices` | ✅ | [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L165-L180) |
+| E-8 | to-device **原样中继** + 大小/收件人限额 | `#send-to-device-messaging` | ✅ | [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L124-L191)（对齐 Synapse v1.155 #19617） |
 | E-9 | `m.key.verification.*` **原样中继**、可经 `/sync` 取走 | `#device-verification` | ✅ | [api_verification_relay_tests.rs](../../tests/integration/api_verification_relay_tests.rs#L52-L119) |
 
 ### 3.3 设备信任体系（cross-signing / SAS / QR）
@@ -209,8 +210,8 @@
 | # | 核查项 | 规范条款 | 结论 | 证据 |
 |---|---|---|---|---|
 | T-1 | master 须设备 ed25519 签名；self/user-signing 须 master 签名 | `#cross-signing` | ✅ | [cross_signing/service.rs](../../synapse-e2ee/src/cross_signing/service.rs#L222-L253) |
-| T-2 | 严格信任链 master→self_signing→device | `#cross-signing` | ✅ | [service.rs](../../synapse-e2ee/src/cross_signing/service.rs#L671-L677)、`get_verified_devices_batch` `#L716-L778` |
-| T-3 | `/keys/device_signing/upload` **强制 UIA** | `#cross-signing` | ✅ | `require_cross_signing_uia` [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L204-L264) |
+| T-2 | 严格信任链 master→self_signing→device | `#cross-signing` | ✅ | [service.rs](../../synapse-e2ee/src/cross_signing/service.rs#L661-L675)、`get_verified_devices_batch` `#L511` |
+| T-3 | `/keys/device_signing/upload` **强制 UIA** | `#cross-signing` | ✅ | `require_cross_signing_uia` [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L260-L275) |
 | T-4 | 跨用户验证走 cross-signing（非仅设备键） | `#recommended-client-behaviour` | ✅ | `get_verified_devices_batch` 基于 cross-signing 链 |
 | T-5 | 服务端仅中继 SAS/QR 事件（不自造验证） | `#device-verification` | ✅ | [devices.rs](../../synapse-web/src/routes/e2ee/devices.rs) + relay 测试 |
 
@@ -218,11 +219,11 @@
 
 | # | 核查项 | 规范条款 | 结论 | 证据 |
 |---|---|---|---|---|
-| B-1 | `/room_keys/version` 建版本时**强制 `public_key`** | `#server-side-key-backups` | ✅ | `auth_data must contain public_key`（400）[key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L118-L138) |
-| B-2 | 默认算法 `m.megolm_backup.v1.curve25519-aes-sha2` | `#server-side-key-backups` | ✅ | 同上 |
-| B-3 | 上传/读取房间键为**客户端密文** | `#server-side-key-backups` | ✅ | PUT `/room_keys/keys*` 全走 `upload_session` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L391-L509) |
-| B-4 | 恢复路径（单键/房间/批量）齐全 | `#server-side-key-backups` | ✅ | `recover_keys` / `recover_session_key` / `batch_recover_keys` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L626-L686) |
-| B-5 | 版本回滚保护 | （安全实践） | ✅ | [backup/service.rs](../../synapse-e2ee/src/backup/service.rs#L573-L639) |
+| B-1 | `/room_keys/version` 建版本时**强制 `public_key`** | `#server-side-key-backups` | ✅ | `auth_data needs public_key`（400）[key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L157-L167) |
+| B-2 | 默认算法 `m.megolm_backup.v1.curve25519-aes-sha2` | `#server-side-key-backups` | ✅ | 算法白名单 `unsupported backup algorithm`（400）[key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L157-L162) |
+| B-3 | 上传/读取房间键为**客户端密文** | `#server-side-key-backups` | ✅ | PUT `/room_keys/keys*` 全走 `upload_session` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L450-L560)、[upload.rs](../../synapse-e2ee/src/backup/service/upload.rs#L31-L146) |
+| B-4 | 恢复路径（单键/房间/批量）齐全 | `#server-side-key-backups` | ✅ | `recover_keys` / `recover_session_key` / `batch_recover_keys` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs#L674-L760) |
+| B-5 | 版本回滚保护（恢复仅允许当前版本） | （安全实践） | ✅ | `recover_keys` 拒绝 `backup.version != current.version` [recovery.rs](../../synapse-e2ee/src/backup/service/recovery.rs#L7-L35) |
 | B-6 | 服务端不派生口令、不解密 session key | `#server-side-key-backups` | ✅ | 标准 `/room_keys/*` 仅存客户端密文 [backup/service.rs](../../synapse-e2ee/src/backup/service.rs)；自定义 secure backup 服务已移除（P1-7） |
 | B-7 | 自定义 `/keys/backup/secure/*` 端点已下线 | `#server-side-key-backups` | ✅ | 密钥备份只保留标准 `/room_keys/*` [key_backup.rs](../../synapse-web/src/routes/key_backup.rs) |
 
@@ -230,10 +231,10 @@
 
 | # | 核查项 | 规范条款 | 结论 | 证据 |
 |---|---|---|---|---|
-| SS-1 | SSSS 只接受 `m.secret_storage.v1.aes-hmac-sha2`（服务端不生成 key；MSC2697/未知算法 400） | `secrets.md` | ✅ | [ssss/service.rs](../../synapse-e2ee/src/ssss/service.rs#L143-L150)（encrypt）、[#L179-L186](../../synapse-e2ee/src/ssss/service.rs#L179-L186)（decrypt） |
-| SS-2 | 可达的 `store_account_data_key` 不落原始 key | `secrets.md` | ✅ | [service.rs](../../synapse-e2ee/src/ssss/service.rs#L87-L117) |
-| SS-3 | `m.secret_storage.key.<id>` 合成响应**不含原始 key** | `secrets.md` | ✅ | get_account_data 兼容桥 [account_data.rs](../../synapse-web/src/routes/account_data.rs#L157-L180) |
-| SS-4 | secret 解密为 encrypt-then-MAC（先校 MAC 再 AES-CTR） | `secrets.md` | ✅ | [service.rs](../../synapse-e2ee/src/ssss/service.rs#L179-L205)（MAC 失败 403） |
+| SS-1 | SSSS 只接受 `m.secret_storage.v1.aes-hmac-sha2`（服务端不生成 key；MSC2697/未知算法 400） | `secrets.md` | ✅ | [ssss/service.rs](../../synapse-e2ee/src/ssss/service.rs#L145-L156)（encrypt）、[#L181-L190](../../synapse-e2ee/src/ssss/service.rs#L181-L190)（decrypt） |
+| SS-2 | 可达的 `store_account_data_key` 不落原始 key | `secrets.md` | ✅ | [service.rs](../../synapse-e2ee/src/ssss/service.rs#L89-L126) |
+| SS-3 | `m.secret_storage.key.<id>` 合成响应**不含原始 key** | `secrets.md` | ✅ | get_account_data 兼容桥 [account_data.rs](../../synapse-web/src/routes/account_data.rs#L165-L195) |
+| SS-4 | secret 解密为 encrypt-then-MAC（先校 MAC 再 AES-CTR） | `secrets.md` | ✅ | [service.rs](../../synapse-e2ee/src/ssss/service.rs#L181-L210)（MAC 失败 403） |
 | SS-5 | `store_key` 明文路径不对外暴露 | `secrets.md` | ✅ | 该明文路径**已删除**，见 §3.1 S-11 / §4.2 R-2 |
 
 ### 3.6 其他（to-device / 会话生命周期）
@@ -242,8 +243,22 @@
 |---|---|---|---|
 | O-1 | to-device 事务去重 | ✅ | [to_device/service.rs](../../synapse-e2ee/src/to_device/service.rs#L1-L140) |
 | O-2 | to-device 读后即删 + 24h 过期清理 | ✅ | 同上 |
-| O-3 | `key_request` 拒绝同设备自满足 | ✅ | 可代发密钥的 `fulfill_request` **已删除**（§4.2 R-3），无自满足路径 [key_request/service.rs](../../synapse-e2ee/src/key_request/service.rs) |
-| O-4 | 过期 Megolm 会话清理任务 | ✅ | [server/mod.rs](../../src/server/mod.rs#L474-L512) |
+| O-3 | `key_request` 拒绝同设备自满足 | ✅ | `fulfill_pending_request` 跳过 `device_id == fulfilled_by_device` 的请求 [key_request/service.rs](../../synapse-e2ee/src/key_request/service.rs#L69-L100)；`fulfill_request` 仅写元数据（§4.2 R-3） |
+| O-4 | 过期 Megolm 会话与 key request 清理任务 | ✅ | 周期 pruning（key request 保留 7 天）[startup_tasks.rs](../../src/server/startup_tasks.rs#L589) |
+
+### 3.7 v6.3.0 变更复核（2027-01-02）
+
+> 复核对象：v6.3.0（2026-10-28）相对 v6.2.0 的 E2EE / 隐私相关变更，以及 2027-01 收口的
+> at-rest 密钥引用。逐项对照当前 `main` 代码与回归用例。
+
+| # | 核查项 | 结论 | 证据 |
+|---|---|---|---|
+| V-1 | 私密房间 / DM 默认使用短 Megolm 轮换（`rotation_period_ms=86400000`、`rotation_period_msgs=50`）；room admin 可调、普通成员不可调 | ✅ | `DM_MEGOLM_ROTATION_PERIOD_MS/MSGS` [membership.rs](../../synapse-services/src/friend_room_service/membership.rs#L129-L130)、[dm.rs](../../synapse-web/src/routes/dm.rs#L441-L442)；回归 [api_megolm_rotation_tests.rs](../../tests/integration/api_megolm_rotation_tests.rs) |
+| V-2 | 服务端是否持有房间密钥**默认关闭且运行时可观测**：仅 `server.megolm_device_id` 非空且非 `none` 时为真；capabilities 暴露 `m.hula.privacy.server_holds_room_keys`；启动写 `security_audit` 日志 | ✅ | `server_holds_room_keys()` [server.rs](../../synapse-common/src/config/server.rs#L628-L633)、[versions.rs](../../synapse-web/src/routes/handlers/versions.rs#L127-L146)、[server/mod.rs](../../src/server/mod.rs#L174-L188)；静态门禁 `scripts/check_deploy_privacy.sh`；回归 [api_privacy_posture_tests.rs](../../tests/integration/api_privacy_posture_tests.rs) |
+| V-3 | to-device 反滥用限流：每发送方总桶 5/s 突发 100；共享房间对 (sender, recipient) 2/s 突发 40；无共享房间 1/s 突发 5；超限返回 429。限流后端故障时放行并记 `to_device_rate_limit_unavailable` 审计日志 | ✅（可用性取舍已记录） | `enforce_to_device_rate_limit` [to_device.rs](../../synapse-web/src/routes/e2ee/devices/to_device.rs#L15-L115)、[devices.rs](../../synapse-web/src/routes/e2ee/devices.rs#L191)；回归 [api_to_device_rate_limit_tests.rs](../../tests/integration/api_to_device_rate_limit_tests.rs) |
+| V-4 | 自定义 `/keys/backup/secure/*` 端点与服务已下线（恒 404），仅保留标准 `/room_keys/*` | ✅ | [backup.rs](../../synapse-web/src/routes/e2ee/backup.rs#L57)、[api_e2ee_advanced_tests.rs](../../tests/integration/api_e2ee_advanced_tests.rs#L29-L62) |
+| V-5 | 服务端自有 Megolm at-rest 密钥支持 `env:`/`file:`/`kms:`/`hsm:` 引用（经 `SecretRef` 解析为 32 字节 base64），解析失败 fail-closed，不必明文落盘 | ✅ | `resolve_at_rest_key` [wiring/e2ee.rs](../../synapse-services/src/wiring/e2ee.rs#L138-L165)、`decode_plaintext_base64` [key_at_rest.rs](../../synapse-e2ee/src/crypto/key_at_rest.rs)；回归 `at_rest_key_tests` |
+| V-6 | v6.3.0 非 E2EE 的同批安全变更（一次性邀请 / 私密 DM retention）不改变本报告 E2EE 结论，由独立回归覆盖 | ✅ | [api_one_time_invite_routes_tests.rs](../../tests/integration/api_one_time_invite_routes_tests.rs) |
 
 ---
 
@@ -253,15 +268,16 @@
 
 | 结论 | 条目数 | 条目 |
 |---|---|---|
-| ✅ 符合 | 42 | S-1..S-12、E-1..E-9、T-1..T-5、B-1..B-7、SS-1..SS-5、O-1..O-4 |
+| ✅ 符合 | 48 | S-1..S-12、E-1..E-9、T-1..T-5、B-1..B-7、SS-1..SS-5、O-1..O-4、V-1..V-6 |
 | 🟡 部分符合 / 建议加固 | 0 | — |
 | ❌ 不符合（违反 `MUST`） | 0 | — |
 | ⚪ 不适用 | — | 规范中"客户端 SHOULD/MUST"条款的服务端对应义务已由本项目以服务端能力形式落实 |
 
-> **总判定**：本项目 E2EE 实现**完全符合 Matrix E2EE 规范定义的协议行为**；
+> **总判定**（截至 v6.3.0）：本项目 E2EE 实现**完全符合 Matrix E2EE 规范定义的协议行为**；
 > 无 MUST 违规、无 🟡 待加固项。原 3 个 🟡（S-11/S-12/SS-5）均为**纵深防御 / 代码卫生**问题、
 > 且属**未对外暴露的内部路径**，已在本轮以删除死代码方式消除（见 R-2/R-3）；
-> 服务端自有会话密钥已 at-rest 加密（S-10，见 R-1）。
+> 服务端自有会话密钥已 at-rest 加密（S-10，见 R-1）；v6.3.0 变更（V-1..V-6）复核通过，
+> 其中 V-3 的限流后端故障放行属已记录的可用性取舍（非规范项）。
 
 ### 4.2 整改建议（按优先级）
 
@@ -291,6 +307,9 @@
 - 动作：采纳方案①，**删除** `KeyRequestService::fulfill_request`；随之孤立的 `megolm_service` 字段与
   `KeyShareResponse`/`MegolmProvider` 导入一并移除，构造器精简为 `new(storage)`（唯一调用点已同步）。
 - 结果：服务端不存在把明文 `session_key` 交回调用方的接口；`key_request` 单测 25 passed。
+- v6.3.0 复核补充：当前 `fulfill_pending_request`/`fulfill_request` 仅写兑现元数据
+  （`is_fulfilled`/`fulfilled_by_device`/`fulfilled_ts`），不接收/不返回 `session_key`；
+  `fulfill_pending_request` 拒绝同设备自兑现；扩展端点 body 中的 `session_key` 不落库（S-12/O-3）。
 - 说明：Matrix 房间密钥共享是**客户端到客户端**（to-device `m.room_key`），服务端**不应**代发密钥。
 
 **R-4（P4，遗留字段）`SecureBackupAuthData{salt, iterations}` 已随自定义 secure backup 服务下线移除**
@@ -301,6 +320,14 @@
 - 现状：`/room_keys/request*` 为非规范路径的附加能力；自定义 `/keys/backup/secure/*` 已下线（P1-7）。
 - 动作：确认该扩展仅服务自有客户端、不影响标准客户端；在 API 文档中标注为 vendor/扩展，避免与规范路径混淆。
 
+**R-6（P1-4）✅ 已完成：v6.3.0 E2EE 复核与可执行符合性回归测试**
+- 复核 v6.3.0 的 Megolm 短轮换、服务端持钥可观测且默认关闭、to-device 限流、secure backup 下线，
+  以及 2027-01 收口的 KMS/HSM at-rest 密钥引用（见 §3.7 V-1..V-6）。
+- 新增可执行回归 `tests/integration/api_e2ee_compliance_tests.rs`，覆盖：设备密钥与 OTK 上传验签、
+  OTK 一次性领取、key backup 版本 `public_key` 校验与客户端密文原样往返、SSSS 未知算法拒绝、
+  key request 兑现不泄露明文 `session_key`。
+- 本文所有证据行号已按当前 `main` 重新取证；后续改动需同步复核本文件。
+
 ### 4.3 无需整改但需知晓
 
 - **服务端可持有 Megolm 密钥（bridge/rotation 场景）是规范允许的**：规范不禁止 bridge，
@@ -308,6 +335,15 @@
   属此类。**前提**是客户端消息**默认**不经过服务端解密（本项目满足，S-8）。
 - **规范 v1.18 的 MUST/SHOULD 均为客户端义务**，本项目以服务端能力（`/keys/*`、to-device 中继、
   account-data、cross-signing/backup 存储）支撑，不存在"服务端缺 `MUST`"问题。
+- **服务端持钥默认关闭且可观测（v6.3.0 B-7）**：`server_holds_room_keys()` 仅在显式配置
+  `server.megolm_device_id`（非空且非 `none`）时为真；启动日志与 capabilities 的
+  `m.hula.privacy.server_holds_room_keys` 会暴露该事实，仓库内静态门禁禁止部署配置开启。
+- **Megolm 轮换提示（v6.3.0 B-6）**：私密房间/DM 创建时写入 `m.room.encryption` 的
+  `rotation_period_ms=86400000` 与 `rotation_period_msgs=50`，客户端据此轮换会话；
+  服务端 `key_rotation` 清理任务仍是兜底。
+- **to-device 限流的故障语义（v6.3.0 B-8）**：限流后端（Redis）故障时放行并记录
+  `to_device_rate_limit_unavailable` 审计事件；这是为避免缓存故障导致 E2EE 协商全面不可用
+  而做的显式可用性取舍，非规范强制项。
 
 ---
 
@@ -334,17 +370,17 @@
 
 | 表 | 行 | 存什么 |
 |---|---|---|
-| `device_keys` | :650 | 设备**公钥** + 签名 |
-| `cross_signing_keys` | :672 | master/self/user-signing **公钥 JSON** |
-| `key_signatures` | :685 | 设备签名（**公钥域**） |
-| `megolm_sessions` | :708（`session_key` :713） | **服务端自有** Megolm pickle（**at-rest 加密** `v1:`，S-10） |
-| `key_backups` / `backup_keys` | :748 / :764 | 备份版本元数据 / **客户端密文** |
-| `olm_accounts` / `olm_sessions` | :778 / :791 | **加密**的 Olm pickle |
-| `e2ee_key_requests` | :806 | 房间键请求元数据 |
-| `e2ee_secret_storage_keys` / `e2ee_stored_secrets` | :901 / :916 | SSSS 键 / secret（**密文**） |
-| `secure_key_backups` | :928 | 历史保留表（自定义 secure backup 端点与服务已下线，P1-7） |
-| `megolm_session_keys` | :2194 | 共享键存档（**at-rest 加密**） |
-| `to_device_messages` | :2726 | to-device 暂存（读后即删） |
+| `device_keys` | :817 | 设备**公钥** + 签名 |
+| `cross_signing_keys` | :839 | master/self/user-signing **公钥 JSON** |
+| `key_signatures` | :852 | 设备签名（**公钥域**） |
+| `megolm_sessions` | :875（`session_key` :880） | **服务端自有** Megolm pickle（**at-rest 加密** `v1:`，S-10） |
+| `key_backups` / `backup_keys` | :915 / :931 | 备份版本元数据 / **客户端密文** |
+| `olm_accounts` / `olm_sessions` | :945 / :958 | **加密**的 Olm pickle |
+| `e2ee_key_requests` | :973 | 房间键请求元数据 |
+| `e2ee_secret_storage_keys` / `e2ee_stored_secrets` | :1068 / :1083 | SSSS 键 / secret（**密文**） |
+| `secure_key_backups` | :1095 | 历史保留表（自定义 secure backup 端点与服务已下线，P1-7） |
+| `megolm_session_keys` | :2422 | 共享键存档（**at-rest 加密**） |
+| `to_device_messages` | :3002 | to-device 暂存（读后即删） |
 
 ### 5.3 核查方法
 
@@ -352,3 +388,5 @@
 - 全仓 grep 定位每条 e2ee 能力在 `synapse-e2ee` / `synapse-web` / `synapse-services` 的唯一落点，
   逐一比照条款语义；对"服务端是否持有私钥"类条款，**追溯数据流**确认服务端永不接收私钥。
 - 对"未暴露路径"（S-11/S-12/SS-5）以全仓调用点检索确认**无生产调用方**后，删除该死代码路径（见 §4.2 R-2/R-3）。
+- 2027-01-02 复核 v6.3.0：按 CHANGELOG v6.3.0 的 E2EE/隐私变更逐项对照当前 `main` 代码与集成回归
+  （§3.7 V-1..V-6），并同步校正全部证据行号。

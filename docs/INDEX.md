@@ -37,7 +37,7 @@
 | [`archive/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md`](./archive/synapse-rust/ELEMENT_SYNAPSE_GAP_ANALYSIS_2026-07-28.md) | 历史快照（基线 v1.156.0，已归档）；现行上游基线以 `API_COVERAGE_REPORT.md` 的 v1.162.0 为准 |
 | [`MSC_SEMANTICS.md`](./synapse-rust/MSC_SEMANTICS.md) | MSC 实现的语义口径（含"有意不实现"清单） |
 | [`LEDGER_EXPORT_SCHEMA.md`](./synapse-rust/LEDGER_EXPORT_SCHEMA.md) | 账本导出 Schema 契约，`schema_version` 由 `tests/unit/ledger_export_tests.rs` 绑定 |
-| [`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) | E2EE 规范符合性核查（v1.0，基线 v6.2.0；v6.3.0 变更未复核） |
+| [`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) | E2EE 规范符合性核查（v1.1，基线 v6.3.0；已复核 v6.3.0 变更并补齐可执行回归） |
 | [`CONFIG_MAPPING.md`](./synapse-rust/CONFIG_MAPPING.md) | 上游 Synapse 配置 → synapse-rust 映射（注册/认证/密钥/根级键、bool `${VAR}` 规则与 env 覆盖告警） |
 | [`admin-registration-guide.md`](./synapse-rust/admin-registration-guide.md) | 管理员注册流程 |
 | [`DEPENDENCY_UPGRADE_TRACKER.md`](./synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md) | 依赖重复/升级追踪（唯一权威口径） |
@@ -91,6 +91,7 @@
 | [`security/ci-security-grading.md`](./security/ci-security-grading.md) | CI 安全评级 |
 | [`coverage_policy.md`](./coverage_policy.md) | 覆盖率口径与门禁策略 |
 | [`PERFORMANCE_BASELINE.md`](./PERFORMANCE_BASELINE.md) | 性能基线 |
+| [`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) | 首份压测与故障演练 SLO 报告（长轮询 / 大房间 / 联邦积压 / Redis 与 DB 故障注入，可复现脚本见 `scripts/load-test/`） |
 | [`LOW_MEMORY_TESTING_GUIDE.md`](./LOW_MEMORY_TESTING_GUIDE.md) | 低内存环境跑测试的实操指南 |
 | [`SIGTERM_QUICK_REFERENCE.md`](./SIGTERM_QUICK_REFERENCE.md) | 优雅停机排查速查 |
 | [`next-gen-e2ee-im-plan-2027-01-01.md`](./next-gen-e2ee-im-plan-2027-01-01.md) | 下一代端到端加密、去中心化 IM 演进方案（现状缺口 / Trusted Communication Mesh 蓝图 / 分阶段路线图 / AI-native 与性能安全治理） |

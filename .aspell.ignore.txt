@@ -146,6 +146,7 @@ bigserial
 binaryheap
 biome
 blackbox
+blackhole
 bool
 booleans
 br
@@ -343,6 +344,7 @@ entrypoints
 enum
 enums
 env
+eof
 epipe
 errcode
 errexit
@@ -1167,6 +1169,7 @@ unix
 unknowntoken
 unmerged
 unpadded
+unpause
 unprocessable
 unprotect
 unquarantine
