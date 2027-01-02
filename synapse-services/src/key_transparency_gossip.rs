@@ -39,6 +39,26 @@ pub enum GossipAssessment {
     Invalid(String),
 }
 
+/// Outcome of polling one witness for the latest tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WitnessPollOutcome {
+    /// Witness agreed with the local view (or was merely ahead/behind).
+    Shared(GossipVerdict),
+    /// Witness signed a conflicting root for a tree size the local log signed.
+    SplitView {
+        /// Witness origin that returned the conflicting head.
+        witness: String,
+        /// Tree size where the two views diverge.
+        tree_size: u64,
+        /// Root published by the local log.
+        local_root: String,
+        /// Conflicting root reported by the witness.
+        conflicting_root: String,
+    },
+    /// Witness was unreachable, returned non-success, malformed, or invalid data.
+    Unavailable,
+}
+
 /// Return the head URL for a configured witness origin.
 pub fn witness_head_url(witness: &str) -> String {
     format!("{}{}", witness.trim_end_matches('/'), WITNESS_HEAD_PATH)
@@ -106,8 +126,28 @@ pub fn spawn(
                     break;
                 }
                 _ = ticker.tick() => {
+                    let mut splits = Vec::new();
                     for witness in &config.witness_urls {
-                        poll_witness(&service, &client, witness).await;
+                        if let WitnessPollOutcome::SplitView {
+                            witness,
+                            tree_size,
+                            local_root,
+                            conflicting_root,
+                        } = poll_witness(&service, &client, witness).await
+                        {
+                            splits.push((witness, tree_size, local_root, conflicting_root));
+                        }
+                    }
+                    for (witness, tree_size, local_root, conflicting_root) in splits {
+                        report_witness_arbitration(
+                            &service,
+                            config.witness_quorum,
+                            &witness,
+                            tree_size,
+                            &local_root,
+                            &conflicting_root,
+                        )
+                        .await;
                     }
                 }
             }
@@ -123,29 +163,29 @@ pub async fn poll_witness(
     service: &KeyTransparencyService,
     client: &reqwest::Client,
     witness: &str,
-) -> Option<GossipVerdict> {
+) -> WitnessPollOutcome {
     let url = witness_head_url(witness);
     let remote = match client.get(&url).send().await {
         Ok(response) if response.status().is_success() => match response.json::<SignedTreeHead>().await {
             Ok(head) => head,
             Err(err) => {
                 tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness returned malformed STH");
-                return None;
+                return WitnessPollOutcome::Unavailable;
             }
         },
         Ok(response) => {
             tracing::warn!(target: "key_transparency.gossip", witness, status = %response.status(), "witness STH request failed");
-            return None;
+            return WitnessPollOutcome::Unavailable;
         }
         Err(err) => {
             tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness STH request errored");
-            return None;
+            return WitnessPollOutcome::Unavailable;
         }
     };
     match service.observe_remote_head(&remote, witness).await {
         Ok(verdict) => {
             tracing::debug!(target: "key_transparency.gossip", witness, ?verdict, "witness STH observed");
-            Some(verdict)
+            WitnessPollOutcome::Shared(verdict)
         }
         Err(KeyTransparencyServiceError::SplitView { tree_size, first_root, second_root }) => {
             tracing::error!(
@@ -156,11 +196,65 @@ pub async fn poll_witness(
                 second_root,
                 "KEY TRANSPARENCY SPLIT VIEW: witness presented a conflicting root"
             );
-            None
+            WitnessPollOutcome::SplitView {
+                witness: witness.to_string(),
+                tree_size,
+                local_root: first_root,
+                conflicting_root: second_root,
+            }
         }
         Err(err) => {
             tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness STH rejected");
-            None
+            WitnessPollOutcome::Unavailable
+        }
+    }
+}
+
+/// Re-evaluate persisted witness conflicts after a split-view observation and
+/// emit a distinct critical log once enough distinct witnesses agree.
+async fn report_witness_arbitration(
+    service: &KeyTransparencyService,
+    quorum: usize,
+    witness: &str,
+    tree_size: u64,
+    local_root: &str,
+    conflicting_root: &str,
+) {
+    match service.arbitrate_witness_quorum(tree_size, local_root, quorum).await {
+        Ok(statuses) => {
+            if let Some(confirmed) =
+                statuses.iter().find(|status| status.confirmed && status.conflicting_root == conflicting_root)
+            {
+                tracing::error!(
+                    target: "key_transparency.gossip",
+                    witness,
+                    tree_size,
+                    local_root,
+                    conflicting_root,
+                    witnesses = confirmed.witnesses.len(),
+                    quorum_required = confirmed.quorum_required,
+                    "KEY TRANSPARENCY SPLIT VIEW CONFIRMED BY WITNESS QUORUM"
+                );
+            } else {
+                tracing::warn!(
+                    target: "key_transparency.gossip",
+                    witness,
+                    tree_size,
+                    local_root,
+                    conflicting_root,
+                    quorum_required = quorum,
+                    "split view observed but witness quorum is not reached"
+                );
+            }
+        }
+        Err(err) => {
+            tracing::error!(
+                target: "key_transparency.gossip",
+                witness,
+                tree_size,
+                error = %err,
+                "failed to arbitrate witness quorum after split view"
+            );
         }
     }
 }

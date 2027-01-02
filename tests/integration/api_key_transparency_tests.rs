@@ -24,6 +24,7 @@ use crate::setup_fresh_test_app_with_raw_config;
 
 const HEAD_PATH: &str = "/_matrix/vendor/v1/key_transparency/head";
 const KEY_PATH: &str = "/_matrix/vendor/v1/key_transparency/key";
+const GOSSIP_STATUS_PATH: &str = "/_matrix/vendor/v1/key_transparency/gossip/status";
 const TEST_LOG_ID: &str = "kt.integration.test";
 const TEST_SEED: [u8; 32] = [42u8; 32];
 
@@ -142,6 +143,7 @@ async fn device_key_upload_is_logged_and_queries_return_verifiable_proofs() {
         config.key_transparency.enabled = true;
         config.key_transparency.log_id = TEST_LOG_ID.to_string();
         config.key_transparency.signing_key_base64 = STANDARD.encode(TEST_SEED);
+        config.key_transparency.witness_quorum = 2;
     })
     .await;
 
@@ -254,6 +256,36 @@ async fn device_key_upload_is_logged_and_queries_return_verifiable_proofs() {
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].source, "witness.invalid");
     assert_eq!(evidence[0].root_hash, forged.root_hash);
+
+    // Witness quorum arbitration: one witness is not enough for quorum 2, but
+    // a second distinct witness reporting the same conflicting root confirms it.
+    let pending = service.arbitrate_witness_quorum(2, &head2.root_hash, 2).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].conflicting_root, forged.root_hash);
+    assert_eq!(pending[0].witnesses, vec!["witness.invalid".to_string()]);
+    assert!(!pending[0].confirmed);
+    service
+        .observe_remote_head(&forged, "witness2.invalid")
+        .await
+        .expect_err("second split view observation must fail closed too");
+    let confirmed = service.arbitrate_witness_quorum(2, &head2.root_hash, 2).await.unwrap();
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].witnesses.len(), 2);
+    assert!(confirmed[0].confirmed);
+    assert!(matches!(
+        service.arbitrate_witness_quorum(2, &head2.root_hash, 0).await.unwrap_err(),
+        KeyTransparencyServiceError::InvalidQuorum
+    ));
+
+    // The public gossip status endpoint exposes the quorum-ranked conflicts
+    // for client alert UIs and verifies its head signature in the client.
+    let (status, gossip_json) = send(&app, "GET", GOSSIP_STATUS_PATH, None, None).await;
+    assert_eq!(status, StatusCode::OK, "gossip status failed: {gossip_json}");
+    assert_eq!(gossip_json["quorum_required"], 2);
+    assert_eq!(gossip_json["head"]["tree_size"], 2);
+    assert_eq!(gossip_json["conflicts"][0]["conflicting_root"], forged.root_hash);
+    assert_eq!(gossip_json["conflicts"][0]["witnesses"].as_array().unwrap().len(), 2);
+    assert_eq!(gossip_json["conflicts"][0]["confirmed"], true);
 }
 
 #[tokio::test]

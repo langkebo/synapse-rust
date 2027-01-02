@@ -6,6 +6,7 @@
 //! the persisted leaf hashes, so proofs are verifiable against a head that is
 //! itself persisted (and therefore cannot silently change after a restart).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
@@ -56,6 +57,9 @@ pub enum KeyTransparencyServiceError {
     /// A signed tree head failed signature or shape validation.
     #[error("invalid signed tree head: {0}")]
     InvalidHead(String),
+    /// Witness quorum must be at least one distinct witness.
+    #[error("witness quorum must be greater than 0")]
+    InvalidQuorum,
 }
 
 impl From<sqlx::Error> for KeyTransparencyServiceError {
@@ -113,6 +117,34 @@ pub struct EntryBundle {
     pub head: SignedTreeHead,
     /// Inclusion proof for `entry.leaf_index`.
     pub inclusion_proof: InclusionProof,
+}
+
+/// Public gossip arbitration state for the current signed tree head.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GossipStatus {
+    /// Current local signed tree head.
+    pub head: SignedTreeHead,
+    /// Distinct witnesses required to confirm equivocation.
+    pub quorum_required: usize,
+    /// Conflicting roots grouped by distinct witnesses, strongest first.
+    pub conflicts: Vec<WitnessQuorumStatus>,
+}
+
+/// Quorum arbitration result for one conflicting root observed at a tree size.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WitnessQuorumStatus {
+    /// Tree size where witnesses disagree with the local root.
+    pub tree_size: u64,
+    /// Root published by the local log.
+    pub local_root: String,
+    /// Conflicting root reported by one or more witnesses.
+    pub conflicting_root: String,
+    /// Distinct witness origins that reported `conflicting_root`.
+    pub witnesses: Vec<String>,
+    /// Distinct witnesses required to confirm equivocation.
+    pub quorum_required: usize,
+    /// Whether `witnesses.len() >= quorum_required`.
+    pub confirmed: bool,
 }
 
 /// JSON view of a stored binding (matches the leaf serialisation).
@@ -384,6 +416,65 @@ impl KeyTransparencyService {
     ) -> Result<Vec<synapse_storage::key_transparency::KeyTransparencyGossipRow>, KeyTransparencyServiceError> {
         Ok(self.storage.conflicting_observations(&self.log_id, tree_size as i64, root_hash).await?)
     }
+
+    /// Group persisted witness conflicts by conflicting root and count distinct
+    /// witness sources. A root is quorum-confirmed once at least `quorum`
+    /// distinct witnesses report it for the same tree size.
+    pub async fn arbitrate_witness_quorum(
+        &self,
+        tree_size: u64,
+        local_root: &str,
+        quorum: usize,
+    ) -> Result<Vec<WitnessQuorumStatus>, KeyTransparencyServiceError> {
+        if quorum == 0 {
+            return Err(KeyTransparencyServiceError::InvalidQuorum);
+        }
+        let rows = self.conflicting_observations(tree_size, local_root).await?;
+        Ok(build_witness_quorum_statuses(rows, tree_size, local_root, quorum))
+    }
+
+    /// Return the current signed tree head together with quorum-ranked
+    /// conflicting roots observed by gossip witnesses.
+    pub async fn gossip_status(&self, quorum: usize) -> Result<GossipStatus, KeyTransparencyServiceError> {
+        if quorum == 0 {
+            return Err(KeyTransparencyServiceError::InvalidQuorum);
+        }
+        let head = self.current_head().await?;
+        let conflicts = self.arbitrate_witness_quorum(head.tree_size, &head.root_hash, quorum).await?;
+        Ok(GossipStatus { head, quorum_required: quorum, conflicts })
+    }
+}
+
+/// Pure grouping logic for witness arbitration, kept separate from storage so
+/// distinct-source deduplication and quorum thresholds are unit-testable.
+fn build_witness_quorum_statuses(
+    rows: Vec<synapse_storage::key_transparency::KeyTransparencyGossipRow>,
+    tree_size: u64,
+    local_root: &str,
+    quorum: usize,
+) -> Vec<WitnessQuorumStatus> {
+    let mut groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in rows {
+        groups.entry(row.root_hash).or_default().insert(row.source);
+    }
+    let mut statuses: Vec<WitnessQuorumStatus> = groups
+        .into_iter()
+        .map(|(conflicting_root, sources)| {
+            let witnesses: Vec<String> = sources.into_iter().collect();
+            WitnessQuorumStatus {
+                tree_size,
+                local_root: local_root.to_string(),
+                conflicting_root,
+                confirmed: witnesses.len() >= quorum,
+                witnesses,
+                quorum_required: quorum,
+            }
+        })
+        .collect();
+    statuses.sort_by(|a, b| {
+        b.witnesses.len().cmp(&a.witnesses.len()).then_with(|| a.conflicting_root.cmp(&b.conflicting_root))
+    });
+    statuses
 }
 
 fn decode_root(root_base64: &str) -> Result<[u8; 32], KeyTransparencyServiceError> {
@@ -402,5 +493,58 @@ pub fn binding_for_device_key(user_id: &str, device_id: &str, key_id: &str, publ
         device_id: device_id.to_string(),
         key_id: key_id.to_string(),
         public_key: public_key.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use synapse_storage::key_transparency::KeyTransparencyGossipRow;
+
+    fn row(source: &str, root_hash: &str) -> KeyTransparencyGossipRow {
+        KeyTransparencyGossipRow {
+            source: source.to_string(),
+            tree_size: 2,
+            root_hash: root_hash.to_string(),
+            signed_ts: 100,
+            signature: "sig".to_string(),
+            observed_ts: 200,
+        }
+    }
+
+    #[test]
+    fn witness_quorum_counts_distinct_sources_per_conflicting_root() {
+        let statuses = build_witness_quorum_statuses(
+            vec![
+                row("https://w1.example", "evil-root"),
+                row("https://w1.example", "evil-root"),
+                row("https://w2.example", "evil-root"),
+                row("https://w3.example", "other-root"),
+            ],
+            2,
+            "local-root",
+            2,
+        );
+        assert_eq!(statuses.len(), 2);
+        assert_eq!(statuses[0].conflicting_root, "evil-root");
+        assert_eq!(statuses[0].witnesses, vec!["https://w1.example", "https://w2.example"]);
+        assert_eq!(statuses[0].quorum_required, 2);
+        assert!(statuses[0].confirmed);
+        assert_eq!(statuses[1].conflicting_root, "other-root");
+        assert_eq!(statuses[1].witnesses, vec!["https://w3.example"]);
+        assert!(!statuses[1].confirmed);
+    }
+
+    #[test]
+    fn one_witness_cannot_reach_a_higher_quorum_by_repeating_observations() {
+        let statuses = build_witness_quorum_statuses(
+            vec![row("https://w1.example", "evil-root"), row("https://w1.example", "evil-root")],
+            2,
+            "local-root",
+            2,
+        );
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].witnesses, vec!["https://w1.example"]);
+        assert!(!statuses[0].confirmed);
     }
 }

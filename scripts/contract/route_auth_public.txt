@@ -95,6 +95,7 @@ GET /_matrix/media/v3/download_signed/{server_name}/{media_id}/{filename}	public
 GET /_matrix/server_version	public	server version probe (public by design)
 GET /_matrix/static/client/login/	public	static login fallback page (public by design)
 GET /_matrix/vendor/v1/key_transparency/entry/{user_id}/{device_id}	public	Key Transparency: append-only public log entry lookup (no credential; log is public)
+GET /_matrix/vendor/v1/key_transparency/gossip/status	public	Key Transparency: current head and quorum-ranked witness conflicts for client alerts (no credential)
 GET /_matrix/vendor/v1/key_transparency/head	public	Key Transparency: signed tree head of the public append-only log (no credential)
 GET /_matrix/vendor/v1/key_transparency/key	public	Key Transparency: public key binding lookup in the append-only log (no credential)
 GET /_matrix/vendor/v1/key_transparency/proof/consistency/{first_size}	public	Key Transparency: inclusion/consistency proof over the public log (no credential)

@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>密钥透明度安全告警 · 原型</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f6fa;
+    --surface: #ffffff;
+    --surface-soft: #f8fafc;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --brand: #2563eb;
+    --brand-soft: #eff6ff;
+    --ok: #15803d;
+    --ok-soft: #f0fdf4;
+    --warn: #b45309;
+    --warn-soft: #fffbeb;
+    --danger: #b91c1c;
+    --danger-soft: #fef2f2;
+    --radius: 16px;
+    --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 500px at 85% -10%, #dbeafe 0%, transparent 55%),
+      radial-gradient(800px 420px at -10% 110%, #dcfce7 0%, transparent 50%),
+      var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .shell { max-width: 1180px; margin: 0 auto; padding: 28px 22px 48px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
+    background: #0f172a; color: #fff; box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+  }
+  .brand h1 { font-size: 18px; margin: 0; letter-spacing: 0.01em; }
+  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: 999px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.8); font-size: 12px; color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill svg { width: 14px; height: 14px; }
+  .scenario-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px;
+    border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.74); margin-bottom: 18px;
+    backdrop-filter: blur(8px);
+  }
+  .scenario-label { font-size: 12px; color: var(--muted); padding: 0 6px; }
+  .scenario-btn {
+    border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
+    padding: 8px 12px; border-radius: 10px; cursor: pointer; transition: .16s ease;
+  }
+  .scenario-btn:hover { background: var(--surface-soft); color: var(--ink); }
+  .scenario-btn[aria-pressed="true"] { background: var(--ink); color: #fff; box-shadow: 0 6px 14px rgba(15,23,42,.16); }
+  .hero {
+    border-radius: var(--radius); padding: 24px; border: 1px solid var(--line); background: var(--surface);
+    box-shadow: var(--shadow); display: grid; grid-template-columns: 1.25fr .9fr; gap: 22px; margin-bottom: 18px;
+    position: relative; overflow: hidden;
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 5px; background: var(--accent, var(--brand));
+  }
+  .hero.ok { --accent: var(--ok); --accent-soft: var(--ok-soft); }
+  .hero.warn { --accent: var(--warn); --accent-soft: var(--warn-soft); }
+  .hero.danger { --accent: var(--danger); --accent-soft: var(--danger-soft); }
+  .status-row { display: flex; align-items: flex-start; gap: 14px; }
+  .status-icon {
+    flex: 0 0 auto; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 22%, white);
+  }
+  .status-icon svg { width: 24px; height: 24px; }
+  .eyebrow { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-bottom: 5px; }
+  .hero h2 { margin: 0; font-size: 24px; line-height: 1.25; }
+  .hero .lede { margin: 8px 0 0; color: var(--muted); line-height: 1.6; font-size: 14px; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink); padding: 9px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    transition: .16s ease;
+  }
+  .btn:hover { border-color: #cbd5e1; transform: translateY(-1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .btn svg { width: 15px; height: 15px; }
+  .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-content: start; }
+  .meta-card { border: 1px solid var(--line); background: var(--surface-soft); border-radius: 12px; padding: 12px; }
+  .meta-card span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+  .meta-card strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .meta-card code { font-size: 11px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; align-items: start; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05); padding: 20px;
+  }
+  .panel + .panel { margin-top: 18px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .panel-head h3 { margin: 0; font-size: 15px; }
+  .panel-head span { font-size: 12px; color: var(--muted); }
+  .root-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .root-box { border: 1px solid var(--line); border-radius: 12px; padding: 13px; background: var(--surface-soft); }
+  .root-box.bad { border-color: #fecaca; background: #fff7f7; }
+  .root-box .label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+  .root-box .root { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; line-height: 1.55; }
+  .root-box .sub { font-size: 11px; color: var(--muted); margin-top: 7px; }
+  .witness-list { display: grid; gap: 9px; }
+  .witness {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  }
+  .witness-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .witness-dot { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-soft); color: var(--muted); }
+  .witness-dot svg { width: 15px; height: 15px; }
+  .witness-dot.ok { background: var(--ok-soft); color: var(--ok); }
+  .witness-dot.bad { background: var(--danger-soft); color: var(--danger); }
+  .witness-dot.off { background: #f1f5f9; color: #94a3b8; }
+  .witness-name { font-size: 13px; font-weight: 600; }
+  .witness-root { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .tag { font-size: 11px; padding: 4px 8px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); white-space: nowrap; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.bad { background: var(--danger-soft); color: var(--danger); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .progress-wrap { margin: 14px 0 4px; }
+  .progress-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 7px; }
+  .progress { height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+  .progress > i { display: block; height: 100%; border-radius: inherit; background: var(--accent, var(--brand)); transition: width .25s ease; }
+  .evidence-list { display: grid; gap: 10px; }
+  .evidence-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+  .evidence-item:last-child { border-bottom: 0; }
+  .evidence-item span { color: var(--muted); }
+  .evidence-item strong { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .proof-box { display: none; margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; background: #0f172a; color: #dbeafe; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.65; white-space: pre-wrap; }
+  .proof-box.open { display: block; }
+  .toast {
+    position: fixed; right: 22px; bottom: 22px; max-width: 360px; background: #0f172a; color: #fff;
+    padding: 12px 14px; border-radius: 12px; font-size: 13px; box-shadow: var(--shadow); opacity: 0;
+    transform: translateY(8px); pointer-events: none; transition: .2s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .footnote { margin-top: 18px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+  @media (max-width: 880px) {
+    .hero, .layout { grid-template-columns: 1fr; }
+    .meta-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 560px) {
+    .shell { padding: 18px 14px 36px; }
+    .root-compare { grid-template-columns: 1fr; }
+    .hero h2 { font-size: 20px; }
+    .topbar { align-items: flex-start; flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3 5 6v5c0 4.5 2.8 8.1 7 10 4.2-1.9 7-5.5 7-10V6l-7-3Z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>密钥透明度 · 安全告警</h1>
+        <p>设备密钥日志的客户端侧验证与证据面板</p>
+      </div>
+    </div>
+    <div class="pill" id="connectionPill">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h4l2-5 4 10 2-5h4"/></svg>
+      <span>日志服务：在线</span>
+    </div>
+  </header>
+
+  <div class="scenario-bar" role="group" aria-label="切换告警演示场景">
+    <span class="scenario-label">演示场景</span>
+    <button class="scenario-btn" data-scenario="normal" aria-pressed="false">正常验证</button>
+    <button class="scenario-btn" data-scenario="first_contact" aria-pressed="false">首次接触</button>
+    <button class="scenario-btn" data-scenario="split_view" aria-pressed="true">分裂视图（quorum 确认）</button>
+    <button class="scenario-btn" data-scenario="rollback" aria-pressed="false">树头回滚</button>
+  </div>
+
+  <section class="hero danger" id="hero">
+    <div>
+      <div class="status-row">
+        <div class="status-icon" id="statusIcon" aria-hidden="true"></div>
+        <div>
+          <div class="eyebrow" id="eyebrow">SPLIT VIEW CONFIRMED</div>
+          <h2 id="headline">已阻断：日志出现分裂视图</h2>
+          <p class="lede" id="lede"></p>
+        </div>
+      </div>
+      <div class="hero-actions" id="heroActions"></div>
+    </div>
+    <div class="meta-grid">
+      <div class="meta-card"><span>日志 ID</span><strong>synapse.keytransparency.local</strong><code>Ed25519 · v1</code></div>
+      <div class="meta-card"><span>当前树尺寸</span><strong id="treeSize">42</strong><code>leaf index 41</code></div>
+      <div class="meta-card"><span>本地固定树头</span><strong id="pinnedSize">42</strong><code id="pinnedShort">root 9f2c…7a1d</code></div>
+      <div class="meta-card"><span>见证人 quorum</span><strong id="quorumMeta">2 / 3</strong><code>要求 ≥ 2</code></div>
+    </div>
+  </section>
+
+  <main class="layout">
+    <div>
+      <section class="panel">
+        <div class="panel-head">
+          <h3>树头证据</h3>
+          <span id="evidenceTime">最近校验：刚刚</span>
+        </div>
+        <div class="root-compare">
+          <div class="root-box">
+            <div class="label">本地已签名树头（可信基线）</div>
+            <div class="root" id="localRoot">9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d</div>
+            <div class="sub" id="localMeta">tree_size 42 · 缓存于本机</div>
+          </div>
+          <div class="root-box bad" id="remoteBox">
+            <div class="label" id="remoteLabel">见证人回报的冲突树头</div>
+            <div class="root" id="remoteRoot">c41e8b60aa7d2f19e04c5b8d7a6f0e1d2c3b4a59687766554433221100ffeedd</div>
+            <div class="sub" id="remoteMeta">tree_size 42 · 由 w1 / w2 独立回报</div>
+          </div>
+        </div>
+        <div class="witness-list" id="witnessList"></div>
+        <div class="progress-wrap">
+          <div class="progress-label"><span>仲裁进度</span><strong id="quorumText">2 / 3 个独立见证人一致</strong></div>
+          <div class="progress"><i id="quorumBar" style="width:66%"></i></div>
+        </div>
+      </section>
+
+      <section class="panel" id="proofPanel" hidden>
+        <div class="panel-head">
+          <h3>一致性 / 包含性证明</h3>
+          <span>本地验签通过后才渲染</span>
+        </div>
+        <div class="evidence-list" id="proofList"></div>
+        <div class="proof-box" id="proofBox"></div>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel">
+        <div class="panel-head">
+          <h3>客户端固定状态</h3>
+          <span>本地安全存储</span>
+        </div>
+        <div class="evidence-list">
+          <div class="evidence-item"><span>首次接触</span><strong id="firstSeen">2027-01-02 09:12:04</strong></div>
+          <div class="evidence-item"><span>上次成功固定</span><strong id="lastPinned">tree_size 42</strong></div>
+          <div class="evidence-item"><span>上次一致性校验</span><strong id="lastConsistency">通过 · 41 → 42</strong></div>
+          <div class="evidence-item"><span>发送能力</span><strong id="sendState">已阻断（保护模式）</strong></div>
+          <div class="evidence-item"><span>证据保留</span><strong id="evidenceCount">2 条 witness 观察</strong></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>建议操作</h3>
+          <span>按风险动态生成</span>
+        </div>
+        <div class="evidence-list" id="recommendations"></div>
+      </section>
+    </div>
+  </main>
+
+  <p class="footnote">
+    原型说明：本页仅使用内联 CSS / JavaScript 与 SVG 图标，无外部资源。数据为演示数据，
+    用于定义客户端告警信息结构与交互；正式接入时由客户端本地验证 STH、inclusion proof 与
+    consistency proof 后驱动，且分裂视图 / 回滚确认后必须默认阻断新设备信任与发送。
+  </p>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var icons = {
+    ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 3.8 18.5h16.4L12 4Z"/><path d="M12 9v4.5"/><circle cx="12" cy="16.4" r=".8" fill="currentColor"/></svg>',
+    danger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 3.8 18.5h16.4L12 4Z"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 2.8 8.1 7 10 4.2-1.9 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>'
+  };
+
+  var scenarios = {
+    normal: {
+      tone: "ok", icon: "ok", eyebrow: "VERIFIED", headline: "所有设备密钥均可验证",
+      lede: "本地固定树头与日志服务一致，inclusion proof 与 consistency proof 均通过 Ed25519 验签。Witness gossip 未发现异常。",
+      treeSize: "42", pinnedSize: "42", pinnedShort: "root 9f2c…7a1d", quorumMeta: "3 / 3",
+      localRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      localMeta: "tree_size 42 · 已固定并缓存于本机",
+      remoteLabel: "日志服务当前树头", remoteRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      remoteMeta: "tree_size 42 · 与本地固定值完全一致", remoteBad: false,
+      quorumText: "3 / 3 个独立见证人一致", quorumPct: "100%",
+      witnesses: [
+        { name: "w1 · kt-witness.example", root: "root 9f2c…7a1d", state: "ok", label: "一致" },
+        { name: "w2 · transparency-2.example", root: "root 9f2c…7a1d", state: "ok", label: "一致" },
+        { name: "w3 · community-witness.example", root: "root 9f2c…7a1d", state: "ok", label: "一致" }
+      ],
+      firstSeen: "2026-12-20 09:12:04", lastPinned: "tree_size 42", lastConsistency: "通过 · 41 → 42",
+      sendState: "正常（已验证）", evidenceCount: "无冲突观察",
+      recommendations: [["定期复验树头", "客户端后台每 6 小时执行一次 witness gossip。"], ["保留本地固定记录", "升级或重装前导出本地固定树头，避免回滚到首次接触状态。"]],
+      actions: [
+        { label: "重新校验", style: "primary", icon: "refresh", toast: "已重新校验：树头一致，证明有效。" },
+        { label: "查看证明详情", style: "", icon: "eye", toggleProof: true }
+      ],
+      proofs: [
+        ["inclusion proof", "通过 · leaf 41"], ["consistency proof", "通过 · 41 → 42"], ["树头签名", "Ed25519 验签通过"]
+      ],
+      proofText: "leaf_hash = 5b8e…a20c\naudit_path_len = 5\nroot_hash = 9f2c4a8e…7a1d\nsth_signature = ed25519:valid\ntree_size = 42\n"
+    },
+    first_contact: {
+      tone: "warn", icon: "shield", eyebrow: "FIRST CONTACT", headline: "首次接触此密钥透明度日志",
+      lede: "本机没有固定过该日志的树头。请先核对验证公钥指纹，再决定是否固定；确认前不会自动信任新设备密钥。",
+      treeSize: "42", pinnedSize: "未固定", pinnedShort: "等待用户确认", quorumMeta: "1 / 3",
+      localRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      localMeta: "首次获取 · 尚未写入本机固定存储",
+      remoteLabel: "待确认的树头", remoteRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      remoteMeta: "tree_size 42 · 与日志服务返回一致", remoteBad: false,
+      quorumText: "1 / 3 个见证人已响应", quorumPct: "33%",
+      witnesses: [
+        { name: "w1 · kt-witness.example", root: "root 9f2c…7a1d", state: "ok", label: "一致" },
+        { name: "w2 · transparency-2.example", root: "尚未响应", state: "off", label: "等待" },
+        { name: "w3 · community-witness.example", root: "尚未响应", state: "off", label: "等待" }
+      ],
+      firstSeen: "2027-01-02 09:12:04", lastPinned: "无", lastConsistency: "不适用（首次接触）",
+      sendState: "受限（等待用户确认）", evidenceCount: "1 条观察",
+      recommendations: [["核对验证公钥", "通过带外渠道比对日志 Ed25519 公钥指纹后再固定。"], ["不要跳过固定", "首次接触提示被关闭会让后续回滚或分裂视图更难被发现。"]],
+      actions: [
+        { label: "信任并固定树头", style: "primary", icon: "lock", toast: "已固定 tree_size 42 与验证公钥（原型演示）。" },
+        { label: "查看证明详情", style: "", icon: "eye", toggleProof: true }
+      ],
+      proofs: [["inclusion proof", "通过 · leaf 41"], ["consistency proof", "不适用 · 首次接触"], ["树头签名", "Ed25519 验签通过"]],
+      proofText: "verification_key_fingerprint = SHA256:8a4f…c19e\nlog_id = synapse.keytransparency.local\nfirst_pinned_tree_size = 42\n"
+    },
+    split_view: {
+      tone: "danger", icon: "danger", eyebrow: "SPLIT VIEW CONFIRMED", headline: "已阻断：日志出现分裂视图",
+      lede: "同一 tree_size=42 出现两个不同根。两个独立见证人回报了相同的冲突根，已达到 quorum ≥ 2；在用户明确介入前，新设备信任与发送保持阻断。",
+      treeSize: "42", pinnedSize: "42", pinnedShort: "root 9f2c…7a1d", quorumMeta: "2 / 3",
+      localRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      localMeta: "tree_size 42 · 本地已签名的可信基线",
+      remoteLabel: "见证人回报的冲突树头", remoteRoot: "c41e8b60aa7d2f19e04c5b8d7a6f0e1d2c3b4a59687766554433221100ffeedd",
+      remoteMeta: "tree_size 42 · 由 w1 / w2 独立回报", remoteBad: true,
+      quorumText: "2 / 3 个独立见证人一致", quorumPct: "66%",
+      witnesses: [
+        { name: "w1 · kt-witness.example", root: "root c41e…eedd", state: "bad", label: "冲突根" },
+        { name: "w2 · transparency-2.example", root: "root c41e…eedd", state: "bad", label: "冲突根" },
+        { name: "w3 · community-witness.example", root: "root 9f2c…7a1d", state: "ok", label: "本地一致" }
+      ],
+      firstSeen: "2026-12-20 09:12:04", lastPinned: "tree_size 42", lastConsistency: "通过 · 41 → 42",
+      sendState: "已阻断（分裂视图保护）", evidenceCount: "2 条冲突观察已持久化",
+      recommendations: [["暂停对新设备密钥的信任", "在确认哪个树头为真之前，不要把新设备加入可信设备列表。"], ["导出证据并联系运维", "导出两个树头、签名与 witness 观察记录，提交安全事件。"], ["检查网络与 CDN 中间层", "确认是否被代理/CDN 返回了不同副本，或本机被定向投毒。"]],
+      actions: [
+        { label: "查看证据详情", style: "danger", icon: "eye", toggleProof: true },
+        { label: "导出证据包", style: "", icon: "download", toast: "已生成证据包（原型演示）：两个树头 + 2 条 witness 观察。" },
+        { label: "重新校验", style: "", icon: "refresh", toast: "重新校验完成：quorum 仍为 2 / 3，阻断保持。" }
+      ],
+      proofs: [
+        ["冲突树尺寸", "42（同尺寸异根）"], ["冲突根", "c41e…eedd ≠ 9f2c…7a1d"], ["witness 一致数", "2 / 3（quorum ≥ 2）"],
+        ["本地签名校验", "两个树头均为同一日志键签名"], ["证据状态", "已持久化到本地"]
+      ],
+      proofText: "log_id = synapse.keytransparency.local\ntree_size = 42\nlocal_root = 9f2c4a8e…7a1d\nconflicting_root = c41e8b60…eedd\nwitnesses = [w1, w2]\nquorum_required = 2\nconfirmed = true\n"
+    },
+    rollback: {
+      tone: "danger", icon: "warn", eyebrow: "TREE ROLLBACK", headline: "已阻断：日志树头发生回滚",
+      lede: "日志服务返回的 tree_size=41 小于本机已固定的 42，且缺少从 42 到当前树头的合法一致证明。发送已被阻断，直到问题排查完成。",
+      treeSize: "41", pinnedSize: "42", pinnedShort: "root 9f2c…7a1d", quorumMeta: "1 / 3",
+      localRoot: "9f2c4a8e1b7d0c6f3e5a2b9d8c7f6e5d4c3b2a1908f7e6d5c4b3a2910f8e7a1d",
+      localMeta: "本地固定 tree_size 42（不可回退）",
+      remoteLabel: "日志服务返回的较小树头", remoteRoot: "6d0a1f3c9b2e4d7a8c5f0e1d2b3a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
+      remoteMeta: "tree_size 41 < 本地固定 42 · 回滚证据", remoteBad: true,
+      quorumText: "1 / 3 个见证人回报较小树头", quorumPct: "33%",
+      witnesses: [
+        { name: "w1 · kt-witness.example", root: "root 6d0a…4c5d", state: "bad", label: "回滚" },
+        { name: "w2 · transparency-2.example", root: "root 9f2c…7a1d", state: "ok", label: "本地一致" },
+        { name: "w3 · community-witness.example", root: "尚未响应", state: "off", label: "等待" }
+      ],
+      firstSeen: "2026-12-20 09:12:04", lastPinned: "tree_size 42", lastConsistency: "拒绝 · 无法证明 42 ≤ 41",
+      sendState: "已阻断（回滚保护）", evidenceCount: "1 条回滚观察",
+      recommendations: [["禁止接受较小树头", "客户端必须始终把已固定树头作为下界，不能自动回退。"], ["联系日志运维", "核实是否发生数据库恢复、快照回滚或配置指向了错误日志。"], ["保留本地固定记录", "在恢复完成并给出合法 consistency proof 前不要清除本机固定值。"]],
+      actions: [
+        { label: "查看回滚证据", style: "danger", icon: "eye", toggleProof: true },
+        { label: "导出证据包", style: "", icon: "download", toast: "已生成回滚证据包（原型演示）。" }
+      ],
+      proofs: [["本地固定树尺寸", "42"], ["远端返回树尺寸", "41（小于固定值）"], ["consistency proof", "拒绝 · 树头回滚"], ["发送能力", "已阻断"]],
+      proofText: "pinned_tree_size = 42\nobserved_tree_size = 41\nconsistency_check = FAILED_TREE_ROLLBACK\naction = BLOCK_SENDING\n"
+    }
+  };
+
+  var current = "split_view";
+  var proofOpen = false;
+  var toastTimer = null;
+
+  function el(id) { return document.getElementById(id); }
+
+  function showToast(message) {
+    var toast = el("toast");
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 2600);
+  }
+
+  function renderActions(data) {
+    var wrap = el("heroActions");
+    wrap.innerHTML = "";
+    data.actions.forEach(function (action) {
+      var button = document.createElement("button");
+      button.className = "btn " + (action.style || "");
+      button.type = "button";
+      button.innerHTML = icons[action.icon || "eye"] + "<span>" + action.label + "</span>";
+      button.addEventListener("click", function () {
+        if (action.toggleProof) {
+          proofOpen = !proofOpen;
+          el("proofPanel").hidden = !proofOpen;
+          if (proofOpen) el("proofPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else if (action.toast) {
+          showToast(action.toast);
+          if (current === "first_contact" && action.label.indexOf("信任") === 0) {
+            current = "normal";
+            proofOpen = false;
+            render();
+          }
+        }
+      });
+      wrap.appendChild(button);
+    });
+  }
+
+  function renderWitnesses(data) {
+    var list = el("witnessList");
+    list.innerHTML = "";
+    data.witnesses.forEach(function (w) {
+      var row = document.createElement("div");
+      row.className = "witness";
+      var left = document.createElement("div");
+      left.className = "witness-left";
+      var dot = document.createElement("div");
+      dot.className = "witness-dot " + w.state;
+      dot.innerHTML = w.state === "off" ? icons.lock : (w.state === "ok" ? icons.ok : icons.warn);
+      var text = document.createElement("div");
+      var name = document.createElement("div");
+      name.className = "witness-name";
+      name.textContent = w.name;
+      var root = document.createElement("div");
+      root.className = "witness-root";
+      root.textContent = w.root;
+      text.appendChild(name);
+      text.appendChild(root);
+      left.appendChild(dot);
+      left.appendChild(text);
+      var tag = document.createElement("span");
+      tag.className = "tag " + (w.state === "ok" ? "ok" : (w.state === "bad" ? "bad" : ""));
+      tag.textContent = w.label;
+      row.appendChild(left);
+      row.appendChild(tag);
+      list.appendChild(row);
+    });
+  }
+
+  function renderProofs(data) {
+    var list = el("proofList");
+    list.innerHTML = "";
+    data.proofs.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "evidence-item";
+      var label = document.createElement("span");
+      label.textContent = item[0];
+      var value = document.createElement("strong");
+      value.textContent = item[1];
+      row.appendChild(label);
+      row.appendChild(value);
+      list.appendChild(row);
+    });
+    el("proofBox").textContent = data.proofText;
+    el("proofBox").classList.toggle("open", proofOpen);
+    el("proofPanel").hidden = !proofOpen;
+  }
+
+  function renderRecommendations(data) {
+    var list = el("recommendations");
+    list.innerHTML = "";
+    data.recommendations.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "evidence-item";
+      var label = document.createElement("span");
+      label.textContent = item[0];
+      var value = document.createElement("strong");
+      value.textContent = item[1];
+      row.appendChild(label);
+      row.appendChild(value);
+      list.appendChild(row);
+    });
+  }
+
+  function render() {
+    var data = scenarios[current];
+    var hero = el("hero");
+    hero.className = "hero " + data.tone;
+    el("statusIcon").innerHTML = icons[data.icon];
+    el("eyebrow").textContent = data.eyebrow;
+    el("headline").textContent = data.headline;
+    el("lede").textContent = data.lede;
+    el("treeSize").textContent = data.treeSize;
+    el("pinnedSize").textContent = data.pinnedSize;
+    el("pinnedShort").textContent = data.pinnedShort;
+    el("quorumMeta").textContent = data.quorumMeta;
+    el("localRoot").textContent = data.localRoot;
+    el("localMeta").textContent = data.localMeta;
+    el("remoteLabel").textContent = data.remoteLabel;
+    el("remoteRoot").textContent = data.remoteRoot;
+    el("remoteMeta").textContent = data.remoteMeta;
+    el("remoteBox").classList.toggle("bad", data.remoteBad);
+    el("quorumText").textContent = data.quorumText;
+    el("quorumBar").style.width = data.quorumPct;
+    el("quorumBar").style.background = data.tone === "danger" ? "#b91c1c" : (data.tone === "warn" ? "#b45309" : "#15803d");
+    el("firstSeen").textContent = data.firstSeen;
+    el("lastPinned").textContent = data.lastPinned;
+    el("lastConsistency").textContent = data.lastConsistency;
+    el("sendState").textContent = data.sendState;
+    el("evidenceCount").textContent = data.evidenceCount;
+
+    renderWitnesses(data);
+    renderProofs(data);
+    renderRecommendations(data);
+    renderActions(data);
+
+    document.querySelectorAll(".scenario-btn").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.scenario === current));
+    });
+    var connection = el("connectionPill").querySelector("span");
+    connection.textContent = data.tone === "danger" ? "日志服务：告警已触发" : "日志服务：在线";
+  }
+
+  document.querySelectorAll(".scenario-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      current = btn.dataset.scenario;
+      proofOpen = false;
+      render();
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

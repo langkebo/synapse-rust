@@ -120,6 +120,7 @@ pub fn create_vendor_router() -> Router<AppState> {
         .route("/key_transparency/entry/{user_id}/{device_id}", get(key_transparency::get_entry))
         .route("/key_transparency/proof/inclusion/{leaf_index}", get(key_transparency::get_inclusion_proof))
         .route("/key_transparency/proof/consistency/{first_size}", get(key_transparency::get_consistency_proof))
+        .route("/key_transparency/gossip/status", get(key_transparency::get_gossip_status))
 }
 
 /// See [`create_router`].
@@ -423,7 +424,6 @@ fn create_auth_router() -> Router<AppState> {
             post(auth_compat::get_login_token),
         )
 }
-
 fn create_account_compat_router() -> Router<AppState> {
     Router::new()
         .route("/account/whoami", get(whoami))

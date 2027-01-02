@@ -7,7 +7,7 @@
     "worker_enabled": true,
     "extensions_enabled": true
   },
-  "entry_count": 961,
+  "entry_count": 962,
   "entries": [
     {
       "method": "GET",
@@ -4345,6 +4345,13 @@
       "query_params": [
         "key_id"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/_matrix/vendor/v1/key_transparency/gossip/status",
+      "registered_by": "vendor",
+      "path_params": [],
+      "query_params": []
     },
     {
       "method": "GET",

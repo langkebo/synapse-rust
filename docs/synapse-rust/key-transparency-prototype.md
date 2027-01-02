@@ -28,8 +28,9 @@
     由 `synapse-services/src/container/assembly.rs` 在
     `witness_urls` 非空时 spawn；
   - 配置：`key_transparency.{enabled, log_id, signing_key_base64, gossip_interval_secs,
-    witness_urls, gossip_timeout_secs}`，默认 `enabled=false`；开启时缺少/非法 32 字节
-    Ed25519 seed 直接启动失败（fail-closed，不退回临时密钥）。
+    witness_urls, witness_quorum, gossip_timeout_secs}`，默认 `enabled=false`、
+    `witness_quorum=1`；开启时缺少/非法 32 字节 Ed25519 seed、重复 witness、
+    quorum 超出 witness 数量或为 0 直接启动失败（fail-closed，不退回临时密钥）。
 - **notary 查询并非“未实现”**：现有 `/_matrix/key/v2/query`（单服务器、全量查询与批量
   notary 查询）已经支持本地/远端服务器密钥抓取、响应校验、按 IP 限流与批量并发上限，见
   [`synapse-web/src/routes/federation/keys.rs`](../../synapse-web/src/routes/federation/keys.rs)
@@ -50,6 +51,7 @@
 | `verify_consistency` | 校验旧树是新树前缀（`first_size == 0` 与等长场景单独处理） |
 | `detect_split_view` | 同 `log_id`、同 `tree_size` 但根不同即输出 `EquivocationEvidence::SplitView` |
 | `KeyTransparencyMonitor`（`key_transparency_monitor.rs`） | 固定最新可信 STH：校验签名/log_id，识别首次接触、无变化、合法推进，并对 split-view、回滚、缺失/不匹配 consistency proof 输出 `KeyTransparencyAlert` |
+| `WitnessQuorumStatus` / `KeyTransparencyService::arbitrate_witness_quorum` | 按 `(tree_size, local_root)` 聚合冲突观察，按冲突根分组并统计**去重后的独立 witness 来源**；达到 `witness_quorum` 才标记 `confirmed=true`，供 gossip 告警与客户端告警 UI 使用 |
 
 哈希与签名口径：
 
@@ -77,7 +79,7 @@
 | 威胁 | 已有能力 | 仍需后续实现 |
 |---|---|---|
 | 恶意服务器隐藏/替换设备密钥 | 设备上传后 append 到持久化日志（失败 fail-closed）；客户端可用 inclusion proof + STH 验证绑定确在日志内 | 客户端缓存与首次接触校验 UI、外部审计/第三方 witness 运营 |
-| 分裂视图（对不同用户给不同根） | `detect_split_view` + 周期 witness gossip：同尺寸异根写入 observation 表并 error 日志告警 | 多见证人 quorum 仲裁接口、告警 UI |
+| 分裂视图（对不同用户给不同根） | `detect_split_view` + 周期 witness gossip：同尺寸异根写入 observation 表并 error 日志告警；`arbitrate_witness_quorum` 按冲突根聚合去重 witness，达到 quorum 输出 `SPLIT VIEW CONFIRMED` 告警；客户端告警 UI 原型见 [`key-transparency-alert-ui-prototype.html`](./key-transparency-alert-ui-prototype.html) | 真实客户端 App 接入与本地持久化、Prometheus/外部 notary 上报 |
 | 历史重写 | consistency proof 拒绝回滚或分叉 | 客户端持久化上次 STH、后台一致性抽查 |
 | 日志服务宕机或拒绝服务 | 查询端点受全局限流；gossip 对单个 witness 不可达容错并继续 | 多日志/仲裁 quorum、缓存与退避策略 |
 
@@ -122,11 +124,22 @@ head/key/inclusion/consistency 端点返回可本地验签/验根、禁用时 40
    `ROUTE_HANDLERS.json` 与公开鉴权白名单；
 3. **STH gossip**：`key_transparency.gossip_interval_secs` 周期拉取 `witness_urls` 的
    `/_matrix/vendor/v1/key_transparency/head`，同尺寸异根判定 split-view 并持久化证据 +
-   error 日志。
+   error 日志；
+4. **witness quorum 仲裁（2027-01-02 续）**：新增 `key_transparency.witness_quorum`
+   （默认 1，校验重复 witness 与 quorum 上限）与
+   `KeyTransparencyService::arbitrate_witness_quorum`，按冲突根聚合去重 witness 来源；
+   达到 quorum 后 gossip 输出 `KEY TRANSPARENCY SPLIT VIEW CONFIRMED BY WITNESS QUORUM`
+   error 日志，未达到时输出 warn；服务层与集成测试覆盖“重复观察不叠加 quorum”；
+5. **客户端告警 UI 原型（2027-01-02 续）**：
+   [`key-transparency-alert-ui-prototype.html`](./key-transparency-alert-ui-prototype.html)
+   覆盖正常验证、首次接触、split-view quorum 确认、树头回滚四态，使用内联 CSS/JS/SVG，
+   展示本地/远端根对比、去重 witness 仲裁进度、证据导出与阻断发送状态（未接入真实客户端）。
 
 后续（未纳入本轮）：
 
-1. 客户端持久化上次 STH、首次接触提示、一致性校验失败/split-view 时阻断发送并展示证据 UI；
-2. 见证人 quorum 仲裁接口与外部 notary 上报，告警接入 Prometheus 指标；
+1. 将告警 UI 接入真实客户端（Tauri/移动端）并落地本地 STH 持久化、首次接触确认、
+   验签失败/回滚/split-view 时阻断发送的真实链路（当前为可交互原型）；
+2. 将 quorum 仲裁状态接入 Prometheus 指标与外部 notary 上报（客户端已可通过
+   `GET /_matrix/vendor/v1/key_transparency/gossip/status` 轮询）；
 3. 将服务器密钥轮换、cross-signing key 变更纳入同一日志，并定义撤销/墓碑与保留策略；
 4. 评估日志条目的隐私增强（哈希承诺/加密分片）与日志扩容性能。

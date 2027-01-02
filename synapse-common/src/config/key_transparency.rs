@@ -28,6 +28,10 @@ fn default_gossip_timeout_secs() -> u64 {
     10
 }
 
+fn default_witness_quorum() -> usize {
+    1
+}
+
 /// Configuration for the append-only device-key transparency log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -43,6 +47,9 @@ pub struct KeyTransparencyConfig {
     pub gossip_interval_secs: u64,
     /// Witness base URLs polled for STH gossip.
     pub witness_urls: Vec<String>,
+    /// Number of distinct witnesses that must agree on the same conflicting
+    /// root before split-view evidence is reported as quorum-confirmed.
+    pub witness_quorum: usize,
     /// Per-request timeout for witness polls, in seconds.
     pub gossip_timeout_secs: u64,
 }
@@ -55,6 +62,7 @@ impl Default for KeyTransparencyConfig {
             signing_key_base64: String::new(),
             gossip_interval_secs: default_gossip_interval_secs(),
             witness_urls: Vec::new(),
+            witness_quorum: default_witness_quorum(),
             gossip_timeout_secs: default_gossip_timeout_secs(),
         }
     }
@@ -79,8 +87,22 @@ impl KeyTransparencyConfig {
         if self.gossip_timeout_secs == 0 {
             return Err("key_transparency.gossip_timeout_secs must be greater than 0".to_string());
         }
+        if self.witness_quorum == 0 {
+            return Err("key_transparency.witness_quorum must be greater than 0".to_string());
+        }
+        let mut unique_witnesses = std::collections::BTreeSet::new();
         for witness in &self.witness_urls {
             validate_witness_url(witness)?;
+            if !unique_witnesses.insert(witness.as_str()) {
+                return Err(format!("key_transparency.witness_urls contains duplicate entry {witness:?}"));
+            }
+        }
+        if !self.witness_urls.is_empty() && self.witness_quorum > self.witness_urls.len() {
+            return Err(format!(
+                "key_transparency.witness_quorum ({}) exceeds configured witness_urls count ({})",
+                self.witness_quorum,
+                self.witness_urls.len()
+            ));
         }
         if self.signing_key_base64.is_empty() {
             return Err("key_transparency.signing_key_base64 is required when enabled".to_string());
@@ -114,4 +136,34 @@ fn validate_witness_url(witness: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enabled_config(witness_urls: &[&str], witness_quorum: usize) -> KeyTransparencyConfig {
+        KeyTransparencyConfig {
+            enabled: true,
+            signing_key_base64: BASE64.encode([5u8; 32]),
+            witness_urls: witness_urls.iter().map(|value| (*value).to_string()).collect(),
+            witness_quorum,
+            ..KeyTransparencyConfig::default()
+        }
+    }
+
+    #[test]
+    fn witness_quorum_must_fit_configured_distinct_witnesses() {
+        let ok = enabled_config(&["https://w1.example", "https://w2.example"], 2);
+        assert!(ok.signing_key_bytes().unwrap().is_some());
+
+        let too_high = enabled_config(&["https://w1.example"], 2);
+        assert!(too_high.signing_key_bytes().unwrap_err().contains("exceeds configured witness_urls count"));
+
+        let zero = enabled_config(&["https://w1.example"], 0);
+        assert!(zero.signing_key_bytes().unwrap_err().contains("must be greater than 0"));
+
+        let duplicate = enabled_config(&["https://w1.example", "https://w1.example"], 2);
+        assert!(duplicate.signing_key_bytes().unwrap_err().contains("duplicate entry"));
+    }
 }

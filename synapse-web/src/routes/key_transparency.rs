@@ -8,6 +8,8 @@
 //!   newest device-key binding plus its inclusion proof
 //! * `GET /_matrix/vendor/v1/key_transparency/proof/inclusion/{leaf_index}`
 //! * `GET /_matrix/vendor/v1/key_transparency/proof/consistency/{first_size}`
+//! * `GET /_matrix/vendor/v1/key_transparency/gossip/status` — current head plus
+//!   quorum-ranked conflicting witness roots for client alert UIs
 //!
 //! The log is public audit material: clients verify heads, proofs and
 //! signatures locally, so these endpoints do not require a bearer token.
@@ -22,7 +24,7 @@ use serde::Deserialize;
 use synapse_common::ApiError;
 use synapse_e2ee::key_transparency::{KeyTransparencyError, SignedTreeHead};
 use synapse_e2ee::key_transparency_service::{
-    ConsistencyBundle, EntryBundle, InclusionBundle, KeyTransparencyService, KeyTransparencyServiceError,
+    ConsistencyBundle, EntryBundle, GossipStatus, InclusionBundle, KeyTransparencyService, KeyTransparencyServiceError,
     KeyTransparencyVerificationKey,
 };
 
@@ -98,4 +100,11 @@ pub async fn get_consistency_proof(
 ) -> Result<Json<ConsistencyBundle>, ApiError> {
     let svc = service(&state)?;
     svc.consistency_proof(first_size).await.map(Json).map_err(map_error)
+}
+
+/// `GET /_matrix/vendor/v1/key_transparency/gossip/status`
+pub async fn get_gossip_status(State(state): State<AppState>) -> Result<Json<GossipStatus>, ApiError> {
+    let svc = service(&state)?;
+    let quorum = state.services.core.config.key_transparency.witness_quorum;
+    svc.gossip_status(quorum).await.map(Json).map_err(map_error)
 }

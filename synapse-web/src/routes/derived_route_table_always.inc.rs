@@ -1,5 +1,5 @@
 fn all_derived_always_rows() -> Vec<DerivedRoute> {
-    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(950);
+    let mut rows: Vec<DerivedRoute> = Vec::with_capacity(951);
     {
         let e = RouteEntry::new(axum::http::Method::GET, "/", "assembly::create_router");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
@@ -2774,6 +2774,10 @@ fn all_derived_always_rows() -> Vec<DerivedRoute> {
             "vendor",
         )
         .with_query_params(&["key_id"]);
+        rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
+    }
+    {
+        let e = RouteEntry::new(axum::http::Method::GET, "/_matrix/vendor/v1/key_transparency/gossip/status", "vendor");
         rows.push(DerivedRoute { entry: e, rank: RouteProfile::Always });
     }
     {
