@@ -167,7 +167,12 @@ RustCrypto 生态；二者当前仅用于 PoC，生产默认关闭，需通过�
   停 staging 覆盖层后 master 仍可读回全部事件；
 - `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`：拓扑、前置条件、判据、容量模型与回滚；
 - 验证：`docker compose ... config -q` exit 0、`bash -n` 通过；**完整实机演练待 staging 环境
-  执行并回填实测延迟/连接数**。Cell 路由/双写迁移仍为设计评审项，本次未涉及。
+  执行并回填实测延迟/连接数**。
+- **Cell 路由与双写迁移设计稿（2027-01-02 续）**：
+  [`cell-routing-migration-design-2027-01-02.md`](./cell-routing-migration-design-2027-01-02.md)
+  定义全局目录路由表、房间 epoch/fencing、`steady→planned→backfilling→dual_write→verifying→cutover→cleanup`
+  迁移状态机、幂等双写与冲突 fail-closed、回滚规则、单 Cell 故障隔离、跨 Cell 一致性测试计划、
+  指标与评审清单；待设计评审，Cell 代码与迁移工具尚未实现。
 
 **验收**：
 

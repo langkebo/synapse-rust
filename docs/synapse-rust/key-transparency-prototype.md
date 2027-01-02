@@ -19,7 +19,7 @@
     以装饰器方式包裹 `DeviceKeyStoreApi`，设备密钥上传成功后追加绑定，追加失败 **fail-closed**
     返回错误（不会静默吞掉日志写入失败）；
   - HTTP：[`synapse-web/src/routes/key_transparency.rs`](../../synapse-web/src/routes/key_transparency.rs)
-    提供 5 个公开只读 GET 端点（见 §2.1），禁用时统一 404 `M_NOT_FOUND`；公开白名单登记于
+    提供 6 个公开只读 GET 端点（见 §2.1），禁用时统一 404 `M_NOT_FOUND`；公开白名单登记于
     `scripts/contract/route_auth_public.txt`；
   - gossip：[`synapse-services/src/key_transparency_gossip.rs`](../../synapse-services/src/key_transparency_gossip.rs)
     按 `key_transparency.gossip_interval_secs` 周期拉取 `witness_urls` 的 STH，校验签名与
@@ -79,6 +79,7 @@
 | `GET /_matrix/vendor/v1/key_transparency/entry/{user_id}/{device_id}` | 最新设备密钥绑定及 inclusion proof（可选 `?key_id=` 精确过滤） |
 | `GET /_matrix/vendor/v1/key_transparency/proof/inclusion/{leaf_index}` | 指定叶子的 inclusion proof 与对应 STH |
 | `GET /_matrix/vendor/v1/key_transparency/proof/consistency/{first_size}` | 从 `first_size` 到当前树头的 consistency proof |
+| `GET /_matrix/vendor/v1/key_transparency/gossip/status` | 当前树头与 witness quorum 仲裁状态（供客户端轮询告警） |
 
 所有端点受全局 IP 限流保护；`key_transparency.enabled = false` 时统一返回 404 `M_NOT_FOUND`
 （不暴露“功能存在但未授权”的差异）。
@@ -129,7 +130,7 @@ head/key/inclusion/consistency 端点返回可本地验签/验根、禁用时 40
 1. **存储与写入**：`key_transparency_entries`（`(log_id, leaf_index)` 主键、绑定唯一约束、
    32 字节叶子哈希检查）/ `key_transparency_heads` / `key_transparency_gossip_observations`
    三张表；`KeyTransparencyDeviceStore` 以装饰器包住设备密钥上传，append 失败即让上传失败；
-2. **查询 HTTP 面**：5 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点，已登记 manifest、
+2. **查询 HTTP 面**：6 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点，已登记 manifest、
    `ROUTE_HANDLERS.json` 与公开鉴权白名单；
 3. **STH gossip**：`key_transparency.gossip_interval_secs` 周期拉取 `witness_urls` 的
    `/_matrix/vendor/v1/key_transparency/head`，同尺寸异根判定 split-view 并持久化证据 +
