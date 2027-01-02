@@ -74,6 +74,9 @@ if [ "$(normalize_lower "${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}")" = "1" ]; then
     if [ -n "$require_mtls" ] && [ "$require_mtls" != "true" ]; then
         fail "部署环境禁止 CLIENT_ACCESS_REQUIRE_MTLS=false（当前值: ${CLIENT_ACCESS_REQUIRE_MTLS}）"
     fi
+    if [ "$verifier_mode" != "production" ]; then
+        fail "部署环境强制 attestation_verifier_mode=production（当前值: ${verifier_mode_raw:-<未设置>}）；development 契约 stub 仅允许本地非锁定开发栈"
+    fi
     allow_dev_verifier="$(normalize_lower "${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-false}")"
     if [ "$verifier_mode" = "production" ] && [ "$allow_dev_verifier" != "false" ]; then
         fail "attestation_verifier_mode=production 时必须设置 CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER=false（当前值: ${CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER:-<未设置>}）"

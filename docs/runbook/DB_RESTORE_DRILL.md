@@ -103,7 +103,10 @@ docker exec -u postgres synapse-postgres psql -U synapse -d postgres -c "DROP DA
 - 证明：备份格式与恢复链路可用，且结构与数据**逐项**一致；schema 改动若破坏可恢复性会当场红。
 - 不证明：生产数据量下的 **RTO**，以及"备份内容与当前线上库一致" —— CI 用的是空 schema +
   合成种子数据。这两点仍以 §2.1 的人工演练（真实备份 + 真实库）为准，每季度一次、留记录。
-- 异地副本仍未纳入本车道（§5.1 的遗留风险不变）。
+- 异地副本演练：CI 车道现在会把密文复制到独立 `offsite` 目录、写/校验 sha256、删除本地
+  明文与密文后仅从异地副本解密恢复，并在 summary 记录实测 `RTO`；设置
+  `DRILL_OFFSITE_REMOTE=rclone:remote:path` 可将同一流程指向真实异地对象存储。
+  真实云桶凭据与生产数据量 RTO/RPO 仍需部署方验收（§5.1 的遗留风险首条不变）。
 
 ---
 
@@ -154,7 +157,7 @@ EOF
 
 ## 5. 遗留风险（明示）
 
-1. **异地副本未配置真实落点**（BE-08 机制已就绪）：主机/磁盘损毁 = 备份与数据同时丢失。配置入口是 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`（模板 `docker/deploy/systemd/backup.env.example`）；填上即生效，未填时脚本显式 WARNING，且 §6 的 R-3 要求发布记录里显式写明例外。**2026-12-03 决策**：按 R-3 显式例外接受该风险（每次发布在记录中复述，模板见 §6）；将来具备异地存储时填 env 即启用，无需改代码。配置异地同步时必须同时启用信封加密（`BACKUP_ENCRYPTION_KEY_REF` 或 `BACKUP_ENCRYPTION_KEY_FILE`），否则 `scripts/backup_database.sh` 直接失败；真实云 KMS/HSM 凭据、异地桶与生产 RTO/RPO 实测仍需部署方提供并验收。
+1. **异地副本未配置真实落点**（BE-08 机制已就绪）：主机/磁盘损毁 = 备份与数据同时丢失。配置入口是 `/etc/synapse-rust/backup.env` 的 `BACKUP_OFFSITE_REMOTE`（模板 `docker/deploy/systemd/backup.env.example`）；填上即生效，未填时脚本显式 WARNING，且 §6 的 R-3 要求发布记录里显式写明例外。**2026-12-03 决策**：按 R-3 显式例外接受该风险（每次发布在记录中复述，模板见 §6）；将来具备异地存储时填 env 即启用，无需改代码。配置异地同步时必须同时启用信封加密（`BACKUP_ENCRYPTION_KEY_REF` 或 `BACKUP_ENCRYPTION_KEY_FILE`），否则 `scripts/backup_database.sh` 直接失败；`scripts/ci/backup_restore_drill.sh` 已支持模拟异地副本（`DRILL_OFFSITE_DIR`）与 rclone 异地回拉（`DRILL_OFFSITE_REMOTE`）及 RTO 记录，真实云 KMS/HSM 凭据、异地桶与生产 RTO/RPO 实测仍需部署方提供并验收。
 2. **无备份新鲜度告警**：定时任务失败目前只能靠 `systemctl --failed` 或日志发现（方案 B2.2）。
 3. **无 PITR**（2026-10-30 起归档关闭）：任何事故最多只能回到最近一次逻辑备份，备份点之后的写入不可挽回。
 

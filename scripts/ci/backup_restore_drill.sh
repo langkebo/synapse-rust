@@ -38,6 +38,9 @@
 #   MIN_INDEXES   - public 索引数下限，默认 300
 #   DRILL_ENCRYPT_BACKUP - 默认 true：使用临时 KEK 做信封加密，验证错误 KEK/篡改密文
 #                          被拒绝、正确密钥解密还原后仍能恢复并通过全部比对
+#   DRILL_OFFSITE_DIR    - 模拟异地存储目录，默认 $WORK_DIR/offsite；演练会删除本地备份，
+#                          仅从该目录的副本校验、解密并恢复（验证异地副本可用性）
+#   DRILL_OFFSITE_REMOTE - 可选 rclone remote:path；设置后先上传密文再回拉，模拟真实异地对象存储
 # =============================================================================
 set -euo pipefail
 
@@ -64,6 +67,14 @@ log() { echo "[drill] $*"; }
 fail() {
     echo "[drill][FAIL] $*" >&2
     exit 1
+}
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
 }
 
 # 统一的 psql 调用：-X 忽略 psqlrc，-q 静音，-A -t 输出纯值，-v ON_ERROR_STOP=1 失败即退
@@ -144,6 +155,9 @@ fingerprint() {
 main() {
     mkdir -p "$WORK_DIR"
     log "source=$SOURCE_DB target=$TARGET_DB work_dir=$WORK_DIR"
+    local offsite_mode="disabled"
+    local offsite_restored=false
+    local restore_seconds=""
 
     # 0) 前置：客户端主版本必须**等于**服务端主版本。
     #
@@ -205,7 +219,7 @@ SQL
     log "pg_restore --list entries: $list_entries"
 
     # 3.5) 加密备份演练：加密 → 错误 KEK 拒绝 → 篡改密文拒绝 → 正确解密还原
-    local encrypted=false
+    local encrypted=false offsite_restored=false offsite_mode="disabled"
     if [ "${DRILL_ENCRYPT_BACKUP:-true}" = "true" ]; then
         local key_file="$WORK_DIR/drill-kek.key"
         local wrong_key="$WORK_DIR/drill-wrong.key"
@@ -223,12 +237,55 @@ SQL
         if BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_decrypt "$WORK_DIR/tampered.dump.enc" "$WORK_DIR/tampered.out" >/dev/null 2>&1; then
             fail "篡改密文竟然解密成功（HMAC 校验失效）"
         fi
-        BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_decrypt "$enc_file" "$dec_file" ||
-            fail "加密备份解密失败"
-        cmp -s "$DUMP_FILE" "$dec_file" || fail "解密后的 dump 与原 dump 不一致"
+        local offsite_dir="${DRILL_OFFSITE_DIR:-$WORK_DIR/offsite}"
+        local offsite_file="$offsite_dir/synapse_drill.dump.enc"
+        local source_dump_sha
+        source_dump_sha="$(sha256_file "$DUMP_FILE")"
+        mkdir -p "$offsite_dir"
+        if [ -n "${DRILL_OFFSITE_REMOTE:-}" ]; then
+            command -v rclone >/dev/null 2>&1 || fail "DRILL_OFFSITE_REMOTE 需要安装 rclone"
+            rclone copyto "$enc_file" "${DRILL_OFFSITE_REMOTE%/}/synapse_drill.dump.enc" ||
+                fail "异地副本上传失败"
+            rclone copyto "${DRILL_OFFSITE_REMOTE%/}/synapse_drill.dump.enc" "$offsite_file" ||
+                fail "异地副本回拉失败"
+            offsite_mode="rclone:${DRILL_OFFSITE_REMOTE}"
+        else
+            cp "$enc_file" "$offsite_file" || fail "写入模拟异地目录失败"
+            offsite_mode="local-dir:$offsite_dir"
+        fi
+        [ "$(sha256_file "$offsite_file")" = "$(sha256_file "$enc_file")" ] ||
+            fail "异地副本密文校验和不一致"
+        # 模拟本地主机丢失：删除本地明文 dump 与密文，后续解密/恢复只用异地副本。
+        rm -f "$DUMP_FILE" "$enc_file"
+        BACKUP_ENCRYPTION_KEY_FILE="$key_file" backup_crypto_decrypt "$offsite_file" "$dec_file" ||
+            fail "异地副本解密失败"
+        [ "$(sha256_file "$dec_file")" = "$source_dump_sha" ] ||
+            fail "异地副本解密后的 dump 与源 dump 不一致"
         mv "$dec_file" "$DUMP_FILE"
         encrypted=true
-        log "encrypted backup round-trip verified (wrong KEK and tampered ciphertext rejected)"
+        offsite_restored=true
+        log "offsite encrypted backup verified (mode=$offsite_mode; wrong KEK/tampered ciphertext rejected)"
+    elif [ "${DRILL_OFFSITE_ENABLED:-true}" = "true" ]; then
+        local offsite_dir="${DRILL_OFFSITE_DIR:-$WORK_DIR/offsite}"
+        local offsite_file="$offsite_dir/synapse_drill.dump"
+        mkdir -p "$offsite_dir"
+        if [ -n "${DRILL_OFFSITE_REMOTE:-}" ]; then
+            command -v rclone >/dev/null 2>&1 || fail "DRILL_OFFSITE_REMOTE 需要安装 rclone"
+            rclone copyto "$DUMP_FILE" "${DRILL_OFFSITE_REMOTE%/}/synapse_drill.dump" ||
+                fail "异地副本上传失败"
+            rclone copyto "${DRILL_OFFSITE_REMOTE%/}/synapse_drill.dump" "$offsite_file" ||
+                fail "异地副本回拉失败"
+            offsite_mode="rclone:${DRILL_OFFSITE_REMOTE}"
+        else
+            cp "$DUMP_FILE" "$offsite_file" || fail "写入模拟异地目录失败"
+            offsite_mode="local-dir:$offsite_dir"
+        fi
+        [ "$(sha256_file "$offsite_file")" = "$(sha256_file "$DUMP_FILE")" ] ||
+            fail "异地副本校验和不一致"
+        rm -f "$DUMP_FILE"
+        DUMP_FILE="$offsite_file"
+        offsite_restored=true
+        log "offsite plaintext backup verified (mode=$offsite_mode)"
     fi
 
     # 4) 恢复到另一个库（先清空，保证可重复执行）
@@ -237,8 +294,12 @@ SQL
         -c "DROP DATABASE IF EXISTS \"$TARGET_DB\"" \
         -c "CREATE DATABASE \"$TARGET_DB\""
     log "pg_restore -> $TARGET_DB"
+    local restore_start restore_end
+    restore_start="$(date +%s)"
     pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" \
         --no-owner --no-privileges --exit-on-error "$DUMP_FILE"
+    restore_end="$(date +%s)"
+    restore_seconds=$((restore_end - restore_start))
 
     # 5) 恢复后指纹 + 逐项比对
     fingerprint "$TARGET_DB" "$DST_FINGERPRINT"
@@ -273,7 +334,9 @@ SQL
         echo "| 索引数（源 / 恢复） | ${src_indexes} / ${dst_indexes} |"
         echo "| 探针表行数:校验和 | ${probe_dst} |"
         echo "| 信封加密演练 | ${encrypted}（错误 KEK / 篡改密文被拒） |"
-        echo "| 结论 | 备份可恢复，结构与数据逐项一致 |"
+        echo "| 异地副本恢复 | ${offsite_restored}（模式: ${offsite_mode}；本地源已删除） |"
+        echo "| RTO（pg_restore 实测） | ${restore_seconds} s |"
+        echo "| 结论 | 异地备份可恢复，结构与数据逐项一致 |"
     } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 
     log "OK: 备份 → 恢复 → 逐项比对全部通过"

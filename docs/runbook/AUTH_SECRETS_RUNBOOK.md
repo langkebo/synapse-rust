@@ -24,14 +24,15 @@
 - 各类密钥相互独立，禁止复用同一密钥或同一 `kid` 语义；
 - `Debug`/配置转储/日志只允许出现 `kid`、算法与来源（`env`/`file`/`kms`），不得打印密钥值或明文 Token；`SmtpConfig` 的 `Debug` 已将 `password` 脱敏为 `***REDACTED***`；
 - 启动时一次性解析并校验：引用缺失、对称密钥过弱、私钥无法解析为 PKCS#8、算法不匹配、`active_kid` 不存在、重复 `kid`、生产环境占位/默认值，均拒绝启动；
+- **生产信任根（阶段一）**：生产环境默认只允许 `kms:`/`hsm:` 引用；配置了 `env:`/`file:` 会直接拒绝启动并报错，除非显式设置 `auth_secrets.allow_local_secret_refs: true`（或部署环境变量 `SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS=true`，仅限本地/迁移窗口，启动会输出 WARNING）。密钥引用支持 `${VAR:-default}` 环境占位符覆盖（如 `"${AUTH_TOKEN_SIGNING_KEY_REF:-file:/app/data/...}"`）；
 - 配置校验阶段解析出的 `token_signing`/`email_token_hmac`/`password_pepper` 值会按配置指纹暂存为 prepared runtime，`initialize_from_config` 直接复用，不再二次读取 env/file/KMS/HSM；轮换与 `smtp_password` 变更均在重启后生效，无在线热重载。
 
 ## 2. 密钥来源
 
 | 引用形式 | 解析方式 | 适用场景 |
 |---|---|---|
-| `env:VAR_NAME` | 读取环境变量 | 容器/编排注入 secret |
-| `file:/run/secrets/<name>` | 读取文件并去掉尾部 CR/LF；建议属主为服务用户、权限 `0600` | 默认推荐（Docker secret / systemd LoadCredential） |
+| `env:VAR_NAME` | 读取环境变量 | 本地开发/迁移窗口（生产默认拒绝） |
+| `file:/run/secrets/<name>` | 读取文件并去掉尾部 CR/LF；建议属主为服务用户、权限 `0600` | 本地开发/迁移窗口（生产默认拒绝） |
 | `kms:<REF>` / `hsm:<REF>` | 调用环境变量 `SYNAPSE_AUTH_SECRETS_RESOLVER` 指定的外部命令，参数为完整引用字符串（如 `kms:projects/...` 或 `hsm:slot=0;label=token-signing`），stdout 输出密钥值 | 云 KMS / HSM |
 
 KMS/HSM 解析器要求：
@@ -240,7 +241,7 @@ bash scripts/ops/auth_secret_rotation_drill.sh
   - 部署侧 `docker/deploy/deploy.sh ensure_mtls_client_certs` 调用脚本签发 `client-tjg` 测试证书并确保 CRL 存在；`docker/deploy/nginx/conf.d/default.conf` 已启用 `ssl_client_certificate`、`ssl_crl /etc/nginx/ssl/client-ca.crl`、`ssl_verify_client optional`，并用 `$ssl_client_escaped_cert` 覆盖入站证书头、`$remote_addr` 清洗 XFF。参考部署已切 `CLIENT_ACCESS_MTLS_MODE=required`，证书已分发到 `Tjg/certs/client-mtls/`；注意仅分发客户端证书/私钥/CA 与契约文件，`client-ca.key`、`key.pem`、`rootCA-key.pem`、`attestation_verifier_token`、token 签名私钥、email HMAC/password pepper、`.env`、Google/Apple 凭据等后端密钥严禁交付前端。
 - `client_access.require_attestation`、`attestation_platform_policy`、`attestation_verifier_mode`：按 `X-Tjg-Platform` 分组（`android`/`ios`/`desktop`/`unknown`）配置 `exempt`/`optional`/`required`。未显式配置时 `desktop` 恒为 `optional`（禁止设为 `required`），移动端与 `unknown` 由 `require_attestation` 决定；`require_attestation=true` 且 policy 无任何生效的 `required` 平台时启动校验拒绝。
   - 平台包名：`attestation_expected_package_names`（`android`/`ios`，参考配置 `com.tjg.app` / `com.tjg.ios`）优先于兼容字段 `attestation_expected_package_name`；服务端向验证服务发送按平台解析的 `expected_package_name`。
-  - 验证器模式：`attestation_verifier_mode: development | production`（别名 `dev`/`dev_stub` 等价 `development`；参考配置经 `CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE` 默认 `development`；启动会对 development 输出强告警）。`mode=app_only` 且仍为 `development` 时必须显式设置 `client_access.allow_development_verifier=true`（通过 `CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER` 透传，默认 `false`），否则启动校验直接失败；生产必须切 `production` 并保持该开关为 `false`。`production` 启动校验要求 HTTPS 且非回环 `attestation_verification_url`、`attestation_verifier_auth_token`、以及所有 `required` 平台的包名映射；服务端响应校验要求验证器明确返回 `nonce` 与 `challenge` 且两者均等于请求 nonce，`package_name` 必须匹配平台期望值。
+  - 验证器模式：`attestation_verifier_mode: development | production`（别名 `dev`/`dev_stub` 等价 `development`；参考配置经 `CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE` 默认 `production`（本地非锁定开发栈可显式改回 `development`）；启动会对 development 输出强告警）。`mode=app_only` 且仍为 `development` 时必须显式设置 `client_access.allow_development_verifier=true`（通过 `CLIENT_ACCESS_ALLOW_DEVELOPMENT_VERIFIER` 透传，默认 `false`），否则启动校验直接失败；生产必须切 `production` 并保持该开关为 `false`。`production` 启动校验要求 HTTPS 且非回环 `attestation_verification_url`、`attestation_verifier_auth_token`、以及所有 `required` 平台的包名映射；服务端响应校验要求验证器明确返回 `nonce` 与 `challenge` 且两者均等于请求 nonce，`package_name` 必须匹配平台期望值。
   - 内嵌验证器（`src/bin/attestation_verifier.rs`）支持 `ATTESTATION_VERIFIER_MODE=development|production`：
     - `development`：契约 stub，按 `ATTESTATION_VERIFIER_EXPECTED_PACKAGE_NAMES`（如 `android=com.tjg.app,ios=com.tjg.ios`）校验包名并回显 nonce/challenge/package_name，不做平台签名校验；
     - `production`：调用真实平台验证能力。Google Play Integrity 标准 API 需要 `ATTESTATION_GOOGLE_SERVICE_ACCOUNT_FILE`（service account JSON，RS256 JWT 换 OAuth2 token，调用 `decodeIntegrityToken`，校验 `requestDetails.nonce`/`requestPackageName`/`timestampMillis`、`appRecognitionVerdict` 与 `deviceRecognitionVerdict`）；Apple DeviceCheck 需要 `ATTESTATION_APPLE_DEVICECHECK_KEY_FILE`（P-256 PKCS#8 `.p8` 私钥）、`ATTESTATION_APPLE_KEY_ID`、`ATTESTATION_APPLE_TEAM_ID`（ES256 JWT 调用 `validate_device_token`；DeviceCheck 令牌本身不含 nonce，防重放依赖 Proof 的 nonce/timestamp，后续可迁移 App Attest 实现内嵌挑战绑定）。可用 `ATTESTATION_VERIFIER_PLATFORMS`（默认 `android,ios`）裁剪平台；启动前必须为每个启用平台提供对应凭据，上游不可达/认证失败返回 503（后端映射 `M_CLIENT_ATTESTATION_UNAVAILABLE`），凭证/包名/nonce/verdict 校验失败返回 200 + `valid=false`（后端映射 `M_CLIENT_ATTESTATION_REQUIRED`）。

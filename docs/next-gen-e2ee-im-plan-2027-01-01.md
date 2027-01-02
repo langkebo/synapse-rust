@@ -338,8 +338,8 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 
 | 序号 | 动作 | 交付物 / 验收 | 负责面 | 状态（2027-01-02） |
 |---|---|---|---|---|
-| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 | 仓库实现完成：`9e497db1d` 接入 App Attest，`src/bin/attestation_verifier/providers.rs` 覆盖 Play Integrity/DeviceCheck/App Attest 且生产 fail-closed；生产凭据与实机验收待做 |
-| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 仓库实现与演练脚本完成：`9e497db1d` 加密备份信封 + `kms:`/`hsm:` 引用解析，`scripts/ci/backup_restore_drill.sh`、`docs/runbook/DB_RESTORE_DRILL.md`；生产 KMS/HSM 联调与异地演练待做 |
+| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 | 仓库实现完成：`9e497db1d` 接入 App Attest，`src/bin/attestation_verifier/providers.rs` 覆盖 Play Integrity/DeviceCheck/App Attest 且生产 fail-closed；阶段一加固：部署锁定（`SYNAPSE_DEPLOYMENT_LOCKDOWN=1`）强制 `attestation_verifier_mode=production`，deploy compose / `.env.example` 默认切 production + 独立 verifier，缺真实 URL 直接 fail-fast；真实凭据、独立 verifier 与移动端实机验收待做 |
+| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 仓库实现与演练脚本完成：`9e497db1d` 加密备份信封 + `kms:`/`hsm:` 引用解析；阶段一加固：生产默认拒绝 `env:`/`file:` 密钥引用（`allow_local_secret_refs` 默认 false，仅显式迁移窗口放开并告警），密钥引用支持 `${VAR:-default}` 覆盖；`backup_restore_drill.sh` 新增模拟异地副本（sha256 校验、删除本地后仅从 offsite 副本解密恢复、记录 RTO）及 `DRILL_OFFSITE_REMOTE` rclone 入口；真实 KMS/HSM 凭据、异地铁桶与生产 RTO/RPO 实测待做 |
 | 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 | 已完成：`05d40e1cf`，[`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) |
 | 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE | 已完成：[`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) 与 `tests/integration/api_e2ee_compliance_tests.rs` |
 | 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 仓库实现完成：存储三表 + 设备上传 fail-closed append + 5 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点 + witness STH gossip（split-view 证据落库/error 日志）+ 集成与 gossip 单测；文档见 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；客户端告警 UI 与 witness quorum 仲裁待做 |
@@ -397,6 +397,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
   拒绝/审计仅摘要、拒绝/重复/非法声明/撤销后 `TokenRevoked`、跨房/过期/次数/缺动作/身份
   不匹配拒绝、secret 与 URL 出口拦截、工具白名单与 `network.*` 拒绝；审批 UI 原型
   `docs/synapse-rust/agent-approval-ui-prototype.html` 使用内联 CSS/JS 与 SVG 图标、无外部资源。
+- **阶段一加固（2027-01-02）**：`auth_secrets` 生产校验默认只接受 `kms:`/`hsm:` 引用（`env:`/`file:` 需显式 `allow_local_secret_refs=true` 并输出 WARNING），补充 `${VAR:-default}` 引用展开与测试；部署锁定环境强制 `attestation_verifier_mode=production`，reference deploy compose/`.env.example` 默认 production + 独立 verifier；备份恢复演练脚本新增模拟异地副本校验/恢复与 RTO 记录。真实 KMS/HSM 凭据、独立 attestation verifier 与异地铁桶仍需部署环境提供并验收。
 - **本地开发/测试库清理**：清理开发库历史测试数据（约 1 GB 量级），保留约定基础账号
   `@admin:matrix.test`、`@testuser1:matrix.test`、`@testuser2:matrix.test`；应用 `/health`
   与 `/_matrix/client/versions` 返回 200。同步清理测试集群 24 个孤儿 schema 与 1118 个

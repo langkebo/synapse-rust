@@ -34,28 +34,44 @@ impl SecretRef {
         &self.0
     }
 
-    /// 来源类别（`env`/`file`/`unsupported`），用于脱敏日志。
-    pub fn source_kind(&self) -> &'static str {
-        if self.0.starts_with("env:") {
+    /// 展开 `${VAR}`/`${VAR:-default}` 占位符后的引用字符串。
+    fn expanded(&self) -> Result<String, String> {
+        crate::config::loader::resolve_env_in_string(&self.0)
+    }
+
+    fn kind_of(reference: &str) -> &'static str {
+        if reference.starts_with("env:") {
             "env"
-        } else if self.0.starts_with("file:") {
+        } else if reference.starts_with("file:") {
             "file"
-        } else if self.0.starts_with("kms:") || self.0.starts_with("hsm:") {
+        } else if reference.starts_with("kms:") || reference.starts_with("hsm:") {
             "kms_or_hsm"
         } else {
             "unsupported"
         }
     }
 
+    /// 来源类别（`env`/`file`/`kms_or_hsm`/`unsupported`），用于脱敏日志与生产信任根校验。
+    pub fn source_kind(&self) -> &'static str {
+        self.expanded().map_or("unsupported", |value| Self::kind_of(value.trim()))
+    }
+
+    /// 引用是否指向外部 KMS/HSM 信任根（生产环境强制要求）。
+    pub fn is_external_provider(&self) -> bool {
+        matches!(self.source_kind(), "kms_or_hsm")
+    }
+
     /// 解析引用并返回真实密钥值。
     pub fn resolve(&self) -> Result<String, String> {
-        if let Some(var) = self.0.strip_prefix("env:") {
+        let expanded = self.expanded()?;
+        let reference = expanded.trim();
+        if let Some(var) = reference.strip_prefix("env:") {
             let name = var.trim();
             if name.is_empty() {
                 return Err("auth_secrets env reference is empty".to_string());
             }
             std::env::var(name).map_err(|_| format!("auth_secrets environment variable not found: {name}"))
-        } else if let Some(path) = self.0.strip_prefix("file:") {
+        } else if let Some(path) = reference.strip_prefix("file:") {
             let path = path.trim();
             if path.is_empty() {
                 return Err("auth_secrets file reference is empty".to_string());
@@ -63,8 +79,8 @@ impl SecretRef {
             let content = std::fs::read_to_string(Path::new(path))
                 .map_err(|e| format!("auth_secrets file cannot be read: {path}: {e}"))?;
             Ok(content.trim_end_matches(['\r', '\n']).to_string())
-        } else if self.0.starts_with("kms:") || self.0.starts_with("hsm:") {
-            self.resolve_external()
+        } else if reference.starts_with("kms:") || reference.starts_with("hsm:") {
+            self.resolve_external(reference)
         } else {
             Err(format!(
                 "auth_secrets reference must use env:<VAR>, file:<PATH>, kms:<REF> or hsm:<REF> (got source kind {})",
@@ -74,9 +90,8 @@ impl SecretRef {
     }
 
     /// 通过外部解析器命令接入云 KMS/HSM：命令接收完整引用作为唯一参数，stdout 输出密钥值。
-    fn resolve_external(&self) -> Result<String, String> {
-        let kind = self.source_kind();
-        let reference = self.0.trim();
+    fn resolve_external(&self, reference: &str) -> Result<String, String> {
+        let kind = Self::kind_of(reference);
         let suffix = reference.split_once(':').map_or("", |(_, rest)| rest).trim();
         if suffix.is_empty() {
             return Err(format!("auth_secrets {kind} reference is empty"));
@@ -199,6 +214,7 @@ fn validate_key_ring(
     keys: &[SecretKeyEntry],
     expect_private_pem: bool,
     production: bool,
+    require_external_provider: bool,
 ) -> Result<Vec<(String, String)>, String> {
     if active_kid.trim().is_empty() {
         return Err(format!("auth_secrets.{purpose}.active_kid must not be empty"));
@@ -236,6 +252,14 @@ fn validate_key_ring(
                 }
             }
         }
+        if require_external_provider && !entry.key.is_external_provider() {
+            return Err(format!(
+                "auth_secrets.{purpose}.keys.{} uses local source '{}' which is rejected in production; \
+                 configure kms:/hsm: with SYNAPSE_AUTH_SECRETS_RESOLVER (or set allow_local_secret_refs=true only for transitional local deployments)",
+                entry.kid,
+                entry.key.source_kind()
+            ));
+        }
         let value = entry.key.resolve().map_err(|e| format!("auth_secrets.{purpose}.keys.{}: {e}", entry.kid))?;
         if value.len() < 32 {
             return Err(format!(
@@ -260,7 +284,8 @@ fn validate_key_ring(
 impl SecretRingConfig {
     /// 校验引用完整性并加载一次密钥值，确认长度、强度与格式。
     pub fn validate(&self, purpose: &str, expect_private_pem: bool) -> Result<(), String> {
-        validate_key_ring(purpose, &self.active_kid, &self.keys, expect_private_pem, is_production_env()).map(|_| ())
+        let production = is_production_env();
+        validate_key_ring(purpose, &self.active_kid, &self.keys, expect_private_pem, production, production).map(|_| ())
     }
 }
 
@@ -285,7 +310,8 @@ impl PasswordPepperConfig {
         let active_kid = self.active_kid.as_deref().unwrap_or_default();
         let keys =
             self.keys.as_deref().ok_or_else(|| "auth_secrets.password_pepper.keys must not be empty".to_string())?;
-        validate_key_ring("password_pepper", active_kid, keys, false, is_production_env()).map(|_| ())
+        let production = is_production_env();
+        validate_key_ring("password_pepper", active_kid, keys, false, production, production).map(|_| ())
     }
 }
 
@@ -315,6 +341,12 @@ pub struct AuthSecretsConfig {
     /// 未配置 `token_signing` 时 HS256 仍是唯一签发路径，本开关不生效。
     #[serde(default)]
     pub allow_legacy_hs256: bool,
+    /// 是否允许生产环境使用 `env:`/`file:` 本地密钥来源。
+    ///
+    /// 默认 `false`：生产必须通过 `kms:`/`hsm:` 外部信任根解析密钥。仅在本地/测试
+    /// 或明确的迁移窗口由部署环境变量显式打开；打开期间启动日志会记录告警。
+    #[serde(default)]
+    pub allow_local_secret_refs: bool,
 }
 
 impl AuthSecretsConfig {
@@ -324,14 +356,44 @@ impl AuthSecretsConfig {
     }
 
     fn validate_with_production(&self, production: bool) -> Result<(), String> {
+        let require_external_provider = production && !self.allow_local_secret_refs;
+        if production && self.allow_local_secret_refs {
+            tracing::warn!(
+                "auth_secrets.allow_local_secret_refs=true is enabled in production; \
+                 env:/file: key material is a transitional exception, migrate to kms:/hsm:"
+            );
+        }
+        if require_external_provider {
+            if let Some(smtp) = &self.smtp_password {
+                if !smtp.is_external_provider() {
+                    return Err(format!(
+                        "auth_secrets.smtp_password uses local source '{}' which is rejected in production; \
+                         configure kms:/hsm: (or set allow_local_secret_refs=true only for transitional local deployments)",
+                        smtp.source_kind()
+                    ));
+                }
+            }
+        }
         let mut resolved = crate::auth_secrets_runtime::ResolvedSecretValues::default();
         if let Some(ring) = &self.token_signing {
-            resolved.token_signing =
-                validate_key_ring("token_signing", &ring.active_kid, &ring.keys, true, production)?;
+            resolved.token_signing = validate_key_ring(
+                "token_signing",
+                &ring.active_kid,
+                &ring.keys,
+                true,
+                production,
+                require_external_provider,
+            )?;
         }
         if let Some(ring) = &self.email_token_hmac {
-            resolved.email_token_hmac =
-                validate_key_ring("email_token_hmac", &ring.active_kid, &ring.keys, false, production)?;
+            resolved.email_token_hmac = validate_key_ring(
+                "email_token_hmac",
+                &ring.active_kid,
+                &ring.keys,
+                false,
+                production,
+                require_external_provider,
+            )?;
             let deadline = self.legacy_email_hash_valid_until.as_deref().ok_or_else(|| {
                 "auth_secrets.legacy_email_hash_valid_until is required when email_token_hmac is configured".to_string()
             })?;
@@ -346,7 +408,14 @@ impl AuthSecretsConfig {
                     .keys
                     .as_deref()
                     .ok_or_else(|| "auth_secrets.password_pepper.keys must not be empty".to_string())?;
-                resolved.password_pepper = validate_key_ring("password_pepper", active_kid, keys, false, production)?;
+                resolved.password_pepper = validate_key_ring(
+                    "password_pepper",
+                    active_kid,
+                    keys,
+                    false,
+                    production,
+                    require_external_provider,
+                )?;
             }
         }
         // smtp_password 已由配置加载阶段解析进 smtp.password，这里不再重复解析同一 SecretRef。

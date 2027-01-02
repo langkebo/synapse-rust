@@ -722,12 +722,15 @@ client_access:
 # 不配置 `key` 指向真实密钥时不要启用本段；`allow_legacy_hs256` 默认 false（拒绝 HS256 降级）。
 auth_secrets:
   allow_legacy_hs256: false
+  # 生产环境默认禁止 env:/file: 本地密钥来源（必须用 kms:/hsm: + SYNAPSE_AUTH_SECRETS_RESOLVER）；
+  # 本地/测试栈通过 `SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS=true` 显式放开迁移窗口。
+  # 密钥引用支持 `${VAR:-default}` 覆盖；生产部署应将 *_**_KEY_REF 设为 kms:/hsm: 引用。
   token_signing:
     active_kid: "2026-12"
     keys:
       - kid: "2026-12"
         algorithm: "ES256"   # ES256 或 EdDSA（PKCS#8 私钥，需与算法匹配）
-        key: "file:/app/data/auth_token_signing_2026_12.pem"
+        key: "${AUTH_TOKEN_SIGNING_KEY_REF:-file:/app/data/auth_token_signing_2026_12.pem}"
   # 示例：KMS/HSM 引用（需同时配置 SYNAPSE_AUTH_SECRETS_RESOLVER）
   #   active_kid: "2026-12"
   #   keys:
@@ -740,7 +743,7 @@ auth_secrets:
     active_kid: "2026-12"
     keys:
       - kid: "2026-12"
-        key: "file:/app/data/auth_email_token_hmac_2026_12.secret"
+        key: "${AUTH_EMAIL_TOKEN_HMAC_KEY_REF:-file:/app/data/auth_email_token_hmac_2026_12.secret}"
   legacy_email_hash_valid_until: "2027-06-30T00:00:00Z"
   # 密码 pepper：新密码哈希写入带 kid 前缀；旧哈希首次成功登录后自动升级。
   password_pepper:
@@ -748,5 +751,5 @@ auth_secrets:
     active_kid: "2026-12"
     keys:
       - kid: "2026-12"
-        key: "file:/app/data/auth_password_pepper_2026_12.secret"
-  smtp_password: "file:/run/secrets/smtp_password"
+        key: "${AUTH_PASSWORD_PEPPER_KEY_REF:-file:/app/data/auth_password_pepper_2026_12.secret}"
+  smtp_password: "${AUTH_SMTP_PASSWORD_REF:-file:/run/secrets/smtp_password}"

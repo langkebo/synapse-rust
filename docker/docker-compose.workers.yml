@@ -75,6 +75,7 @@ x-worker-base: &worker-base
     # 于是每个 worker 的心跳都会宣告 worker_name="master" ⇒ 5 个声明的实例全部仍报 missing。
     # 这是部署级开关（同一份配置每个进程都读），不是"只有 master 才需要"。
     SYNAPSE__WORKER__ENABLED: "true"
+    SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS: ${ALLOW_LOCAL_SECRET_REFS:-true}
     # B1：写转发 e2e 的开关。默认 false（与生产默认一致）；烟测用
     # `SMOKE_WRITE_FORWARDING=1` 打开，才能断言"写打到 reader、由 writer 落库"。
     # ⚠️ 打开后 `events` 是通知绑定流 ⇒ 必须有 Redis，否则启动直接 fatal（A2）。

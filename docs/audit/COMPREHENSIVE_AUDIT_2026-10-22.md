@@ -40,7 +40,7 @@
 
 - 上轮我报告的 4 个问题（transaction 源码守卫失效、`ServerMetrics` 锚点漂移、
   CODE-11 allow 回归、NEW-20 体积回归）**全部已被开发者修复** → 移入附录 D，本文不再显示。
-- 当前 **全部 75 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 4.87% 与基线一致、
+- 当前 **全部 75 个 `check_*` 门禁脚本绿**、契约链 `EXIT=0`、重复率 4.86% 与基线一致、
   依赖分裂 31 → **10 组**（实质改进；12-16 按 §8.4 落地三条下压方案后由 13 组再降）。
 - 零引用守卫的 4 项 RTC 死代码已清掉（TEST-08 关闭）；语音域的 2 处真实冗余（RED-28 / RED-30）本轮关闭。
 
@@ -71,7 +71,7 @@
 
 | 度量 | 真值 | 复现命令 |
 |---|---|---|
-| `.rs` 文件 / 行数 | **1805** / **585236** | `python3 scripts/ci/check_doc_metrics.py --print` |
+| `.rs` 文件 / 行数 | **1805** / **585343** | `python3 scripts/ci/check_doc_metrics.py --print` |
 | 测试文件 | **428**（`.rs` **341**；unit **137** / integration **193** / e2e **3** / perf **5**） | 同上 |
 | 活路由 / 派生表行 | **961** / **961** | 同上（`LIVE_ROUTES` / `DERIVED_TABLE_ROWS`） |
 | clippy allow | **168 处 / 1448 文件**；**无理由 0 / 0**（棘轮基线） | 同上（`CLIPPY_ALLOW_*`；原脚本 `check_clippy_allow_ratchet.py`） |
@@ -83,7 +83,7 @@
 | 基线 SQL `updated_ts` | **87 列**：`NOT NULL` **87** / 可空 **0**（可空列已清零） | 同上（`UPDATED_TS_*`） |
 | 生产静默吞错（P3-2） | 生产 **710** 站点 / **268** 个文件有命中 / **1023** 个文件参与统计；分档：DB **10** / `let _` **18** / `.ok()` **317** / `if let Ok` **112** / `unwrap_or_default()` **253**；防作弊守卫：`.unwrap()` **0** / `.expect()` **46** / panic 宏 **2** | 同上（`SILENT_PROD_*`；脚本 `check_silent_error_ratchet.py`，仅生产、按风险分档） |
 | 鉴权覆盖 | **961** 路由：**827** 带提取器 / **134** 登记；需凭证 **93.9%**，真正公开 **59（6.1%）** | 同上（`AUTH_*`；原脚本 `check_route_auth.py`） |
-| 重复率 | **4.87%**（基线 4.87；clones 2102，21318 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
+| 重复率 | **4.86%**（基线 4.86；clones 2102，21318 行） | 同上（`DUP_PERCENTAGE` / `DUP_CLONES` / `DUP_DUPLICATED_LINES`） |
 
 > 与上一版对比：测试文件 408 → **428**、活路由 993 → **963**（移除 OIDC/SAML/CAS/SSO 后）、可空 `updated_ts` 42 → **0**、
 > 依赖分裂 31 → **10**。代码在增长，但**结构性债务在下降**。
@@ -416,7 +416,7 @@ check_sleep_ratchet.py                95 站点，未增加
 check_file_size_ratchet.py            1446 文件 / 123 超 600 行（= 基线）
 check_duplicate_deps_ratchet.py       10 组（= 基线）
 check_schema_timestamp_convention.py  NOT NULL 87 / 可空 0
-check_duplication_ratchet.py          4.87%（= 基线）
+check_duplication_ratchet.py          4.86%（= 基线）
 check_axum_path_syntax.py             OK
 check_route_auth.py                   961 路由 / 93.9% 需凭证
 check_capability_ledger.py            C1–C4 全通过

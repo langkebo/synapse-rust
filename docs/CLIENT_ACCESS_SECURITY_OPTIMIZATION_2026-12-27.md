@@ -1,5 +1,7 @@
 # 客户端访问限制与认证收敛方案优化说明（2026-12-27）
 
+> 阶段一更新（2027-01-02）：部署锁定环境（`SYNAPSE_DEPLOYMENT_LOCKDOWN=1`）强制 `CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE=production`，reference deploy compose/`.env.example` 默认切到 production + 独立 verifier；开发 compose `homeserver.yaml` 的 development 默认仅保留给本地非锁定开发栈。
+
 > 文档性质：方案优化说明与实施蓝图。
 > 适用范围：`synapse-rust` 后端与 `Tjg` 桌面端/移动端客户端。
 > 实施状态：2026-12-27 已按本方案完成 `synapse-rust` 后端改造（认证方式收敛、`client_access` 门禁、`auth_secrets` 与安装管理面）与 `Tjg` 客户端改造（删除 OIDC/SAML/CAS/SSO、设备身份/Proof 注入与启动门禁）；落地记录与验证见 4.4。下述 4.1/4.2 为方案文档阶段的历史验证记录。

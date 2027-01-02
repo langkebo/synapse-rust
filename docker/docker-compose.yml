@@ -73,6 +73,8 @@ services:
       # dev 栈只绑定 127.0.0.1：显式声明非部署锁定（部署栈由 deploy compose 锁定为 1），
       # 并将 mTLS 默认为 optional 以保留本地无证书联调能力；模式仍固定 app_only。
       CLIENT_ACCESS_MODE: "app_only"
+      # 本地/参考开发栈默认保留 file: 密钥引用；生产/部署栈（deploy compose）默认拒绝本地来源。
+      SYNAPSE__AUTH_SECRETS__ALLOW_LOCAL_SECRET_REFS: ${ALLOW_LOCAL_SECRET_REFS:-true}
       CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-optional}
       SYNAPSE_DEPLOYMENT_LOCKDOWN: ${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}
       RUST_LOG: ${RUST_LOG:-info}

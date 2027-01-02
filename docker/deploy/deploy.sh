@@ -1899,7 +1899,7 @@ check_env_file() {
         log_error "  项目不支持 Web 客户端，部署必须保持 CLIENT_ACCESS_MODE=app_only 与 CLIENT_ACCESS_MTLS_MODE=required。"
         exit 1
     fi
-    case "$(printf '%s' "${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-${ATTESTATION_VERIFIER_MODE:-development}}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    case "$(printf '%s' "${CLIENT_ACCESS_ATTESTATION_VERIFIER_MODE:-${ATTESTATION_VERIFIER_MODE:-production}}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
         production | prod)
             log_info "应用证明验证器模式: production（ATTESTATION_VERIFIER_EMBEDDED=false，独立 verifier: ${ATTESTATION_VERIFICATION_URL}）"
             ;;

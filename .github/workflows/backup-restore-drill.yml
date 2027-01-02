@@ -15,8 +15,9 @@ name: Backup Restore Drill
 # 无法复用。因此这里调用 scripts/ci/backup_restore_drill.sh，它只依赖
 # psql/pg_dump/pg_restore，与生产备份用的是同一种 `-Fc` 格式。
 #
-# 异地备份（BACKUP_OFFSITE_REMOTE）本轮仍保持"未配置则显式 WARNING"的行为，
-# 未纳入本车道，作为遗留风险记录在 docs/runbook/DB_RESTORE_DRILL.md。
+# 本车道同时演练"模拟异地副本恢复"：密文写入独立 offsite 目录并校验 sha256，
+# 删除本地明文/密文后仅从异地副本解密恢复到临时库，并记录 RTO；真实云存储/桶的
+# BACKUP_OFFSITE_REMOTE 仍按遗留风险在 docs/runbook/DB_RESTORE_DRILL.md 跟踪。
 
 on:
   schedule:
