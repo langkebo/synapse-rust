@@ -338,22 +338,25 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 
 | 序号 | 动作 | 交付物 / 验收 | 负责面 | 状态（2027-01-02） |
 |---|---|---|---|---|
-| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 | 部分完成：`9e497db1d` 已加 App Attest 验证；生产 rollout/实机验收未完成 |
-| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 部分完成：`9e497db1d` 已加加密备份信封；KMS/HSM 与异地恢复演练未完成 |
+| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 | 仓库实现完成：`9e497db1d` 接入 App Attest，`src/bin/attestation_verifier/providers.rs` 覆盖 Play Integrity/DeviceCheck/App Attest 且生产 fail-closed；生产凭据与实机验收待做 |
+| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 仓库实现与演练脚本完成：`9e497db1d` 加密备份信封 + `kms:`/`hsm:` 引用解析，`scripts/ci/backup_restore_drill.sh`、`docs/runbook/DB_RESTORE_DRILL.md`；生产 KMS/HSM 联调与异地演练待做 |
 | 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 | 已完成：`05d40e1cf`，[`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) |
 | 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE | 已完成：[`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) 与 `tests/integration/api_e2ee_compliance_tests.rs` |
-| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 原型/设计已落：[`key_transparency.rs`](../synapse-e2ee/src/key_transparency.rs) 与 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；HTTP/存储/gossip 待接 |
+| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 原型/设计已落：[`key_transparency.rs`](../synapse-e2ee/src/key_transparency.rs)、[`key_transparency_monitor.rs`](../synapse-e2ee/src/key_transparency_monitor.rs) 与 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；HTTP/存储/gossip 待接 |
 | 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 设计草案已落（[`design drafts`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md) §1）；PoC 与依赖门控待实现 |
 | 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | 设计草案已落（同上 §2）；互通测试与形式化评审待执行 |
 | 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 设计草案已落（同上 §3）；PoC 待实现 |
 | 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | 设计草案已落（同上 §4）；staging 演练待执行 |
-| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 设计草案已落（同上 §5）；端侧原型待实现 |
+| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 原型/设计已落：`synapse-e2ee/src/agent_capability.rs`（能力令牌/次数追踪/来源签名）与 design drafts §5；端侧模型与审批 UI 待实现 |
 
 ### 6.1 本轮执行记录（2027-01-02）
 
-- **#5 验证原型**：新增 `synapse-e2ee/src/key_transparency.rs`，实现 RFC 6962 域分离 Merkle
-  树、Ed25519 STH、inclusion/consistency proof 与 split-view 检测，7 个单元测试通过；
+- **#5 验证原型**：新增 `synapse-e2ee/src/key_transparency.rs` 与
+  `key_transparency_monitor.rs`，实现 RFC 6962 域分离 Merkle 树、Ed25519 STH、
+  inclusion/consistency proof、split-view 检测及客户端 STH 监控告警，共 14 个单元测试通过；
   notary 查询现状按代码同步为“批量/远端查询已实现，缺透明日志与仲裁”。
+- **#10 能力令牌/来源签名原型**：新增 `synapse-e2ee/src/agent_capability.rs`，实现用户签名
+  能力令牌（房间/动作/有效期/次数上限）、本地使用追踪器与 Agent 来源签名，5 个单元测试通过。
 - **#6–#10 设计草案**：汇总于
   [`next-gen-e2ee-design-drafts-2027-01-02.md`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md)，
   每项含决策、兼容边界、验收与回滚门禁，未引入未审计密码学实现。

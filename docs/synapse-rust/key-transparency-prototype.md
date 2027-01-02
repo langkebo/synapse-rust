@@ -9,7 +9,8 @@
 - 本仓库已落地**纯 Rust 的 Key Transparency 验证原型**：RFC 6962 域分离 Merkle 树、Ed25519
   签名树头（STH）、inclusion/consistency proof 校验与 split-view（equivocation）检测，
   配套 7 个单元测试。该模块不涉及自研密码学原语（SHA-256 与 Ed25519 均复用既有 RustCrypto
-  依赖），也尚未接入 HTTP 路由或数据库存储。
+  依赖），并配套客户端侧 STH 监控器（首次接触固定、回滚/分裂视图/不一致告警），
+  但尚未接入 HTTP 路由或数据库存储。
 - **notary 查询并非“未实现”**：现有 `/_matrix/key/v2/query`（单服务器、全量查询与批量
   notary 查询）已经支持本地/远端服务器密钥抓取、响应校验、按 IP 限流与批量并发上限，见
   [`synapse-web/src/routes/federation/keys.rs`](../../synapse-web/src/routes/federation/keys.rs)
@@ -29,6 +30,7 @@
 | `verify_inclusion` | 按 RFC 9162 迭代算法校验叶子存在性与根一致性 |
 | `verify_consistency` | 校验旧树是新树前缀（`first_size == 0` 与等长场景单独处理） |
 | `detect_split_view` | 同 `log_id`、同 `tree_size` 但根不同即输出 `EquivocationEvidence::SplitView` |
+| `KeyTransparencyMonitor`（`key_transparency_monitor.rs`） | 固定最新可信 STH：校验签名/log_id，识别首次接触、无变化、合法推进，并对 split-view、回滚、缺失/不匹配 consistency proof 输出 `KeyTransparencyAlert` |
 
 哈希与签名口径：
 
@@ -57,7 +59,8 @@ cargo test -p synapse-e2ee key_transparency
 ```
 
 当前覆盖：1–9 叶子形状的全部 inclusion proof、1–12 叶子的全部 consistency 组合、篡改
-audit path/根哈希/树大小/签名密钥的拒绝、split-view 正反例，以及越界与非法区间错误。
+audit path/根哈希/树大小/签名密钥的拒绝、split-view 正反例、越界与非法区间错误，以及
+monitor 的首次接触/无变化/推进/分裂视图/回滚/不一致/坏签名与 log_id 错配（共 14 个用例）。
 
 ## 5. 后续接线顺序
 

@@ -23,6 +23,8 @@
 //! (e.g. `olm`, `megolm`, `backup`, `ssss`); consumers normally reach
 //! them through the high-level `*Service` types re-exported below.
 
+/// The `agent_capability` module.
+pub mod agent_capability;
 /// The `backup` module.
 pub mod backup;
 /// The `cross_signing` module.
@@ -37,6 +39,8 @@ pub mod key_request;
 pub mod key_rotation;
 /// The `key_transparency` module.
 pub mod key_transparency;
+/// The `key_transparency_monitor` module.
+pub mod key_transparency_monitor;
 /// The `megolm` module.
 pub mod megolm;
 /// The `olm` module.
