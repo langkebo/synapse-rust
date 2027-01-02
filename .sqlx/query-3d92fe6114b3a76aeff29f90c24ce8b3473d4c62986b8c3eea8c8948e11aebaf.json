@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT log_id, tree_size, root_hash, signed_ts, signature\n            FROM key_transparency_heads\n            WHERE log_id = $1\n            ORDER BY tree_size DESC\n            LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "log_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_heads",
+            "name": "log_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tree_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_heads",
+            "name": "tree_size"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "root_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_heads",
+            "name": "root_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "signed_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_heads",
+            "name": "signed_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "signature",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_heads",
+            "name": "signature"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3d92fe6114b3a76aeff29f90c24ce8b3473d4c62986b8c3eea8c8948e11aebaf"
+}

@@ -77,6 +77,8 @@ pub mod filter;
 pub mod infra;
 /// The `invite_blocklist` module.
 pub mod invite_blocklist;
+/// The `key_transparency` module.
+pub mod key_transparency;
 /// The `login_token` module.
 pub mod login_token;
 /// The `maintenance` module.

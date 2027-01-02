@@ -115,6 +115,11 @@ pub fn create_vendor_router() -> Router<AppState> {
         // claim consumes it atomically and creates the deferred room.
         .route("/invites/one-time", post(one_time_invite::create_one_time_invite))
         .route("/invites/claim", post(one_time_invite::claim_one_time_invite))
+        .route("/key_transparency/head", get(key_transparency::get_head))
+        .route("/key_transparency/key", get(key_transparency::get_key))
+        .route("/key_transparency/entry/{user_id}/{device_id}", get(key_transparency::get_entry))
+        .route("/key_transparency/proof/inclusion/{leaf_index}", get(key_transparency::get_inclusion_proof))
+        .route("/key_transparency/proof/consistency/{first_size}", get(key_transparency::get_consistency_proof))
 }
 
 /// See [`create_router`].

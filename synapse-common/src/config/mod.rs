@@ -26,6 +26,7 @@ pub mod experimental;
 pub mod federation;
 /// Module `identity`.
 pub mod identity;
+pub mod key_transparency;
 /// Module `logging`.
 pub mod logging;
 /// Module `smtp`.
@@ -91,6 +92,7 @@ pub use experimental::{ExperimentalConfig, Msc4388Mode};
 pub use federation::{FederationConfig, FederationRateLimitConfig, TrustedKeyServer};
 /// Re-exported item.
 pub use identity::IdentityConfig;
+pub use key_transparency::KeyTransparencyConfig;
 /// Re-exported item.
 pub use logging::LoggingConfig;
 /// Re-exported item.
@@ -280,6 +282,10 @@ pub struct Config {
     #[serde(default)]
     /// `third_party_rules` field.
     pub third_party_rules: ThirdPartyRulesConfig,
+    /// Key Transparency 透明日志（默认关闭）。
+    #[serde(default)]
+    /// `key_transparency` field.
+    pub key_transparency: KeyTransparencyConfig,
 }
 
 /// `media:` section — the upstream-compatible switchboard for media behaviour.

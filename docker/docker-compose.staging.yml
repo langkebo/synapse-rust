@@ -1,0 +1,137 @@
+# =============================================================================
+# staging 多实例演练覆盖层（Top 10 #9）
+# =============================================================================
+# 叠加顺序（缺一不可）：
+#   docker compose -p synapse-staging \
+#     -f docker/docker-compose.yml \
+#     -f docker/docker-compose.workers.yml \
+#     -f docker/docker-compose.staging.yml up -d
+#
+# 本覆盖层只做两件事：
+#   1. 新增第二个 sync 实例 `sync_worker_b`（与 sync_worker 同二进制、同角色，
+#      不同实例名/容器名/端口），与共享 Postgres/Redis 构成水平扩展；
+#   2. 新增 `staging-ingress`（nginx），把 `/_matrix/client/*/sync` 轮询到
+#      sync_worker + sync_worker_b，其余请求交付 master。
+#
+# 配置源仍是唯一一份 `docker/config/`（挂目录，不挂单文件）。
+# 演练脚本：scripts/test/staging_multi_instance_drill.sh
+# 运维文档：docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md
+# =============================================================================
+
+# 连接预算：staging 栈共 8 个进程（master + 5 worker + sync_worker_b +
+# synapse_worker 任务消费者）。按生产默认 pool=50 会 8×50=400 > max_connections(250)。
+# 覆写为 20：8×20 + 20 保留 = 180 ≤ 250（容量模型见 runbook §连接池容量）。
+x-staging-db-budget: &staging-db-budget
+  SYNAPSE__DATABASE__MAX_SIZE: ${STAGING_DB_MAX_SIZE:-20}
+
+services:
+  synapse-rust:
+    environment:
+      <<: *staging-db-budget
+  client_reader:
+    environment:
+      <<: *staging-db-budget
+  event_persister:
+    environment:
+      <<: *staging-db-budget
+  sync_worker:
+    environment:
+      <<: *staging-db-budget
+  federation_reader:
+    environment:
+      <<: *staging-db-budget
+  media_repository:
+    environment:
+      <<: *staging-db-budget
+  synapse_worker:
+    environment:
+      <<: *staging-db-budget
+
+  sync_worker_b:
+    image: ${SYNAPSE_IMAGE:-synapse-rust}:${SYNAPSE_IMAGE_TAG:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-synapse}-sync-worker-b
+    restart: unless-stopped
+    cpus: ${WORKER_CPU_LIMIT:-0.5}
+    mem_limit: ${WORKER_MEMORY_LIMIT:-512m}
+    pids_limit: ${WORKER_PIDS_LIMIT:-256}
+    env_file:
+      - ./.env
+    networks:
+      - synapse_network
+    command: [ "/app/synapse-rust" ]
+    ports:
+      - "127.0.0.1:${STAGING_SYNC_WORKER_B_PORT:-18014}:8008"
+    environment:
+      SYNAPSE_CONFIG_PATH: /app/config/homeserver.yaml
+      SYNAPSE__WORKER__ENABLED: "true"
+      SYNAPSE__WORKER__WRITE_FORWARDING: ${SMOKE_WRITE_FORWARDING:-false}
+      WORKER_EVENT_WRITER: event_persister
+      RUN_MIGRATIONS: "false"
+      VERIFY_SCHEMA: "false"
+      SYNAPSE_WORKER_BASE_URL: http://synapse-rust:8008
+      WORKER_REPLICATION_SECRET: ${WORKER_REPLICATION_SECRET:?WORKER_REPLICATION_SECRET must be set}
+      DB_HOST: db
+      DB_USER: ${DB_USER:-synapse}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_NAME: ${DB_NAME:-synapse}
+      DATABASE_URL: postgres://${DB_USER:-synapse}:${DB_PASSWORD:?DB_PASSWORD must be set}@db:5432/${DB_NAME:-synapse}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
+      RUST_LOG: ${RUST_LOG:-info}
+      TZ: ${TZ:-Asia/Shanghai}
+      CLIENT_ACCESS_MODE: "app_only"
+      CLIENT_ACCESS_MTLS_MODE: ${CLIENT_ACCESS_MTLS_MODE:-optional}
+      SYNAPSE_DEPLOYMENT_LOCKDOWN: ${SYNAPSE_DEPLOYMENT_LOCKDOWN:-0}
+      # 第二个 sync 实例使用独立实例名，避免与 sync_worker 争抢同一注册行/心跳。
+      # 静态拓扑校验对未在 instance_map 声明的实例名给 warning 而非 error
+      # （topology.strict 保持 false），演练不阻断启动。
+      WORKER_INSTANCE_NAME: sync_worker_b
+      SYNAPSE_WORKER_ID: sync_worker_b
+      SYNAPSE__WORKER__SURFACE_GATE: "true"
+      SYNAPSE__DATABASE__MAX_SIZE: ${STAGING_DB_MAX_SIZE:-20}
+    secrets:
+      - smtp_password
+      - turn_shared_secret
+      - admin_shared_secret
+      - registration_shared_secret
+      - admin_mfa_shared_secret
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      synapse-rust:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    security_opt:
+      - no-new-privileges:true
+
+  staging-ingress:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    container_name: ${COMPOSE_PROJECT_NAME:-synapse}-staging-ingress
+    restart: unless-stopped
+    networks:
+      - synapse_network
+    ports:
+      - "127.0.0.1:${STAGING_INGRESS_PORT:-18020}:80"
+    volumes:
+      - ./nginx/staging-multi-instance.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/proxy_headers.inc:/etc/nginx/conf.d/proxy_headers.inc:ro
+    depends_on:
+      synapse-rust:
+        condition: service_healthy
+      sync_worker:
+        condition: service_started
+      sync_worker_b:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true

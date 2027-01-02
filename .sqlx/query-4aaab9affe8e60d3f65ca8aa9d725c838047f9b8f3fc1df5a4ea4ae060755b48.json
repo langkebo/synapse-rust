@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT leaf_index\n            FROM key_transparency_entries\n            WHERE log_id = $1 AND user_id = $2 AND device_id = $3 AND key_id = $4 AND public_key = $5\n            LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "leaf_index",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_entries",
+            "name": "leaf_index"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4aaab9affe8e60d3f65ca8aa9d725c838047f9b8f3fc1df5a4ea4ae060755b48"
+}

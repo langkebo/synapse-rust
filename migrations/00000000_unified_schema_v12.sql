@@ -6791,3 +6791,52 @@ SET device_id = COALESCE(
     ''
 )
 WHERE b.device_id = '';
+
+-- ============================================================================
+-- Key Transparency (Top 10 #5): append-only device-key bindings, signed tree
+-- heads and witness STH gossip observations. Rows are insert-only; the
+-- `(log_id, leaf_index)` primary key plus the advisory-lock append path make
+-- leaf order total, so inclusion/consistency proofs are reproducible.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS key_transparency_entries (
+    log_id TEXT NOT NULL,
+    leaf_index BIGINT NOT NULL,
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    leaf_hash BYTEA NOT NULL,
+    created_ts BIGINT NOT NULL,
+    CONSTRAINT pk_key_transparency_entries PRIMARY KEY (log_id, leaf_index),
+    CONSTRAINT uq_key_transparency_entries_binding UNIQUE (log_id, user_id, device_id, key_id, public_key),
+    CONSTRAINT ck_key_transparency_entries_leaf_index CHECK (leaf_index >= 0),
+    CONSTRAINT ck_key_transparency_entries_leaf_hash CHECK (octet_length(leaf_hash) = 32)
+);
+
+CREATE INDEX IF NOT EXISTS idx_key_transparency_entries_lookup
+    ON key_transparency_entries (log_id, user_id, device_id, created_ts);
+
+CREATE TABLE IF NOT EXISTS key_transparency_heads (
+    log_id TEXT NOT NULL,
+    tree_size BIGINT NOT NULL,
+    root_hash BYTEA NOT NULL,
+    signed_ts BIGINT NOT NULL,
+    signature TEXT NOT NULL,
+    created_ts BIGINT NOT NULL,
+    CONSTRAINT pk_key_transparency_heads PRIMARY KEY (log_id, tree_size),
+    CONSTRAINT ck_key_transparency_heads_tree_size CHECK (tree_size >= 0),
+    CONSTRAINT ck_key_transparency_heads_root_hash CHECK (octet_length(root_hash) = 32)
+);
+
+CREATE TABLE IF NOT EXISTS key_transparency_gossip_observations (
+    observation_id BIGSERIAL PRIMARY KEY,
+    log_id TEXT NOT NULL,
+    tree_size BIGINT NOT NULL,
+    root_hash TEXT NOT NULL,
+    source TEXT NOT NULL,
+    signed_ts BIGINT NOT NULL,
+    signature TEXT NOT NULL,
+    observed_ts BIGINT NOT NULL,
+    CONSTRAINT uq_key_transparency_gossip_observation UNIQUE (log_id, tree_size, root_hash, source),
+    CONSTRAINT ck_key_transparency_gossip_tree_size CHECK (tree_size >= 0)
+);

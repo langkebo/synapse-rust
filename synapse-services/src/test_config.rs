@@ -245,5 +245,6 @@ pub fn build_test_config() -> Config {
         content_scanner: synapse_common::content_scanner::ContentScannerConfig::default(),
         redaction_allowed_period: None,
         third_party_rules: synapse_common::config::ThirdPartyRulesConfig::default(),
+        key_transparency: synapse_common::config::KeyTransparencyConfig::default(),
     }
 }

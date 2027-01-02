@@ -44,6 +44,11 @@ aes = "0.9"
 ctr = "0.10"
 chacha20poly1305 = "0.11"
 ed25519-dalek = "3.0"
+# Top 10 #6: audited RustCrypto post-quantum primitives for the hybrid PoC.
+ml-kem = { version = "0.3", features = ["zeroize", "getrandom"] }
+ml-dsa = { version = "0.1", features = ["zeroize"] }
+# Top 10 #6: classical halves of the hybrid KEM/signature PoC.
+x25519-dalek = { version = "3.0", features = ["static_secrets"] }
 
 # ⚠️ vendored 上游库，**不随本仓升级节奏走**：`vodozemac 0.11` 自带自己的
 # `ed25519-dalek 3` / `sha2 0.11` / `p256` 版本组合（它已经是 digest 0.11 世代）。

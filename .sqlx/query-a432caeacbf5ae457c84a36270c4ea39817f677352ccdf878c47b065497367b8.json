@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO key_transparency_heads (log_id, tree_size, root_hash, signed_ts, signature, created_ts)\n            VALUES ($1, $2, $3, $4, $5, $6)\n            ON CONFLICT (log_id, tree_size) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Bytea",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a432caeacbf5ae457c84a36270c4ea39817f677352ccdf878c47b065497367b8"
+}

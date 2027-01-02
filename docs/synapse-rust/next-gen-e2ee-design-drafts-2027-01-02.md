@@ -29,6 +29,20 @@
   拒绝而非降级；
 - key upload、设备验证与 key backup 的签名格式需同步扩展，兼容只支持 Ed25519 的旧设备。
 
+**实现状态（2027-01-02）**：`synapse-e2ee/src/pq_hybrid.rs`（9 个单测通过）已落库 PoC：
+- KEM：`X25519 + ML-KEM-768`，共享秘密经 HKDF-SHA256 绑定完整 transcript，拒绝全零/非贡献秘密；
+- 签名：`Ed25519 + ML-DSA-65` 双签双验（`ml-dsa 0.1.3`）；公钥/签名线格式要求两半同时存在，
+  `from_bytes` 拒绝经典-only 截断，`negotiate_hybrid_suite` 缺失任一 PQ 算法返回
+  `DowngradeNotPermitted`（无静默降级）；
+- 依赖：新增 `ml-kem 0.3`（0.3.7）、`ml-dsa 0.1`（0.1.3）、`x25519-dalek 3.0`（仅库依赖，
+  未接入 key upload/HTTP 生产路径；模块默认不被任何端点引用）。ML-KEM 私钥导出采用
+  FIPS 203 的 64 字节 seed 形态（`ML_KEM_768_DK_LEN=64`），随机数复用工作区 `rand` 的
+  `OsRng`（`try_fill_bytes` fail-closed），因此依赖分裂门禁保持 10 组不上升。
+
+**依赖门控说明**：`ml-dsa` 0.1.3 的 README 自述尚未完成独立第三方审计，`ml-kem 0.3.7` 属
+RustCrypto 生态；二者当前仅用于 PoC 与测试向量，生产默认关闭，需通过许可证/维护/体积/各平台
+性能基线复核后再灰度。
+
 **落地与验收**：
 
 1. 互操作测试向量（经典仅 / PQ 仅 / 混合三组，正反例）；
@@ -49,6 +63,17 @@
 - 迁移采用逐房间开关与双栈过渡期（可读旧历史、新消息走 MLS 或先只读观察），禁止回写
   已发送的 Megolm 消息；
 - 服务端不解析明文群组状态，只做路由、持久化与投递。
+
+**实现状态（2027-01-02）**：`synapse-e2ee/src/mls_over_matrix.rs`（+tests，6 个单测通过）
+已落 **Matrix 层互通测试骨架**：`m.mls.v1` 信封校验（算法钉死/base64/epoch）、设备能力门控、
+`LegacyMegolm → Announcing → Active → RolledBack` 迁移状态机（存在旧设备时阻断激活、
+`RollbackUnsafe` 保护、回滚后可重新公告）、epoch 乱序/重放拒绝、离线 `ToDeviceQueue`
+按序投递 Welcome/GroupInfo、旧客户端遇 `m.mls.v1` fail-closed 拒绝。
+
+**依赖阻塞（未完成）**：RFC 9420 协议级密码学互通需要接入 OpenMLS（`openmls` +
+`openmls_rust_crypto`），当前依赖门控尚未通过（体积/编译时间/审计状态评审），因此
+两成员建组/加入/更新密钥/移除、commit 冲突解决、跨 homeserver 互通等**尚未实现**，
+不得视为已完成；上述骨架只锁定 Matrix 传输/迁移/拒绝语义。
 
 **互通测试计划**：
 
@@ -73,6 +98,16 @@
   防骚扰与反垃圾；
 - 固定填充批量投递需评估延迟、带宽与移动端耗电，明确最大等待窗口与退避。
 
+**实现状态（2027-01-02）**：`synapse-e2ee/src/sealed_sender.rs`（+tests，5 个单测通过）
+已落库 PoC：
+- `RelayTokenStore`：32 字节随机 token 仅存 SHA-256 哈希，绑定收件人 + 房间作用域，
+  支持 TTL、`max_uses`、撤销、每房间窗口限流；`retains_plaintext_token` 可断言不存明文；
+- `SealedEnvelope`：X25519 临时密钥 + HKDF-SHA256（transcript 绑定收件人/临时公钥/token
+  哈希）+ ChaCha20Poly1305，256 字节桶对齐填充，`open_envelope` 校验 `expected_room_id`；
+- `SealedDeliveryLog`：仅记录 `token_id`、收件人、房间、填充桶、密文长度与接收时间，
+  不含发送者/明文 token/正文；解密后 payload 可定位 sender（供滥用举报）；
+- 尚未接入实际投递路由/客户端隐私档位开关。
+
 **验收**：
 
 1. 发送者身份在 relay 日志不可见（字段存在性测试与日志白名单检查）；
@@ -92,6 +127,19 @@
 - 同步长连接按实例分布，跨实例唤醒走 Redis 广播；联邦出站队列持久化并支持背压；
 - Cell 路由表包含房间归属、灰度比例与回退 Cell；迁移使用双写校验/只读窗口与可回滚切换。
 
+**实现状态（2027-01-02）**：
+- `docker/docker-compose.staging.yml`：叠加在 base + workers 上，新增第二 sync 实例
+  `sync_worker_b` 与 nginx `staging-ingress`，并把 8 个进程的
+  `SYNAPSE__DATABASE__MAX_SIZE` 覆写为 20（8×20+20=180 ≤ 250）；
+- `docker/nginx/staging-multi-instance.conf`：`/_matrix/client/*/sync` 与房间级 sync
+  轮询到 `sync_worker` + `sync_worker_b`，其余与 `/_synapse/` 回 master；
+- `scripts/test/staging_multi_instance_drill.sh`：自动起栈并断言跨实例同步唤醒（双向，
+  唤醒 <20s）、连接池静态/运行态预算、停 `sync_worker` 后 ingress 仍可达且事件落库、
+  停 staging 覆盖层后 master 仍可读回全部事件；
+- `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`：拓扑、前置条件、判据、容量模型与回滚；
+- 验证：`docker compose ... config -q` exit 0、`bash -n` 通过；**完整实机演练待 staging 环境
+  执行并回填实测延迟/连接数**。Cell 路由/双写迁移仍为设计评审项，本次未涉及。
+
 **验收**：
 
 1. staging 多实例演练：跨实例同步唤醒、连接池容量、单实例故障无静默丢事件；
@@ -104,10 +152,22 @@
 能力令牌获得房间级/时间级/工具级授权；服务端不引入明文可见性，高能力模型路径必须用户
 显式授权并可验证（如 TEE 远程证明）。
 
-**已落原型**：`synapse-e2ee/src/agent_capability.rs` 实现用户 Ed25519 签名的能力令牌
-（`room_id`/动作/有效期/`max_uses`）、本地使用次数追踪器与 Agent 签名的来源声明
-（模型、提示/上下文/工具调用/输出摘要），5 个单元测试覆盖过期、越房、越权动作、次数上限、
-篡改签名与非法声明；存储、审批 UI 与端侧模型调用链路待接。
+**已落原型（2027-01-02）**：
+- `synapse-e2ee/src/agent_capability.rs`：用户 Ed25519 签名的能力令牌（`room_id`/动作/有效期/
+  `max_uses`）、本地使用次数追踪器与 Agent 签名的来源声明（模型、提示/上下文/工具调用/输出
+  摘要），5 个单元测试覆盖过期、越房、越权动作、次数上限、篡改签名与非法声明；
+- `synapse-e2ee/src/end_side_assistant.rs`（+`end_side_assistant_tests.rs`，5 个单测通过）：
+  `LocalModel` trait 与离线模板模型 `OfflineTemplateModel`（无网络）；`EndSideAssistant`
+  生成回复前校验令牌身份/撤销、`ReadContext` + `SendMessage` 授权，校验 prompt/context/output
+  中不得出现 PEM/私钥/恢复密钥/access_token 等敏感材料与外部 URL，产出 `SignedProvenance`
+  与仅含摘要的最小化审计记录；`invoke_tool` 白名单且始终拒绝 `network.*`；
+  `ApprovalCenter` 支持 `submit/pending/approve/reject/revoke` 状态机；
+- 审批 UI 原型：`docs/synapse-rust/agent-approval-ui-prototype.html`（自包含，内联 CSS/JS 与
+  内联 SVG 图标、无外部资源；覆盖 pending→approved/rejected/revoked 状态、权限明细、风险
+  提示、最小化审计记录与详细设计规范折叠区）。
+
+**待接**：服务端/端侧持久化存储、真实端侧模型（含 TEE 远程证明路径）、审批 UI 与客户端
+网络层联调；HTML 原型尚未在浏览器实测。
 
 **边界**：
 

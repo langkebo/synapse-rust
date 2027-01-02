@@ -40,6 +40,8 @@ pub struct E2eeServices {
     pub to_device_service: ToDeviceService,
     /// The `to_device_storage` field.
     pub to_device_storage: synapse_e2ee::to_device::ToDeviceStorage,
+    /// Key Transparency service (Top 10 #5); `None` when disabled in config.
+    pub key_transparency_service: Option<synapse_e2ee::key_transparency_service::KeyTransparencyService>,
 }
 
 impl E2eeServices {
@@ -57,9 +59,23 @@ impl E2eeServices {
         user_storage: &Arc<dyn UserStore>,
         megolm_encryption_key_path: Option<&str>,
         macaroon_secret_key: Option<&str>,
+        key_transparency: &synapse_common::config::KeyTransparencyConfig,
     ) -> Result<Self, String> {
+        let key_transparency_service = key_transparency.signing_key_bytes()?.map(|seed| {
+            synapse_e2ee::key_transparency_service::KeyTransparencyService::new(
+                pool,
+                key_transparency.log_id.clone(),
+                seed,
+            )
+        });
         let device_key_storage = synapse_e2ee::device_keys::DeviceKeyStorage::new(pool);
-        let device_key_storage_arc: Arc<dyn DeviceKeyStoreApi> = Arc::new(device_key_storage);
+        let device_key_storage_arc: Arc<dyn DeviceKeyStoreApi> = match &key_transparency_service {
+            Some(service) => Arc::new(synapse_e2ee::key_transparency_device_store::KeyTransparencyDeviceStore::new(
+                Arc::new(device_key_storage),
+                service.clone(),
+            )),
+            None => Arc::new(device_key_storage),
+        };
         let cross_signing_storage = synapse_e2ee::cross_signing::CrossSigningStorage::new(pool);
         let cross_signing_storage_arc = Arc::new(cross_signing_storage.clone());
         let dehydrated_device_storage = synapse_storage::DehydratedDeviceStorage::new(pool);
@@ -114,6 +130,7 @@ impl E2eeServices {
             dehydrated_device_service,
             to_device_service,
             to_device_storage,
+            key_transparency_service,
         })
     }
 }

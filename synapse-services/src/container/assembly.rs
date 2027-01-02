@@ -174,7 +174,17 @@ impl ServiceContainer {
             &storage.user_storage,
             config.server.megolm_encryption_key_path.as_deref(),
             config.server.macaroon_secret_key.as_deref(),
+            &config.key_transparency,
         )?;
+        if let Some(key_transparency) = e2ee.key_transparency_service.clone() {
+            if !config.key_transparency.witness_urls.is_empty() {
+                crate::key_transparency_gossip::spawn(
+                    key_transparency,
+                    config.key_transparency.clone(),
+                    infra.shutdown_token.clone(),
+                );
+            }
+        }
 
         // B-4: 设备密钥清理器是晚绑定依赖（auth 先于 E2EE 装配），绑到路由层持有的同一实例。
         storage.auth_concrete.set_device_key_purger(Arc::new(e2ee.device_keys_service.clone()));

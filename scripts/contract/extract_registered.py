@@ -1939,6 +1939,7 @@ EXPECTED_ANNOTATIONS = {
     ("GET", "/_matrix/media/r0/preview_url"): {"query_params": "ts,url"},
     ("GET", "/_matrix/media/v1/preview_url"): {"query_params": "ts,url"},
     ("GET", "/_matrix/media/v3/preview_url"): {"query_params": "ts,url"},
+    ("GET", "/_matrix/vendor/v1/key_transparency/entry/{user_id}/{device_id}"): {"query_params": "key_id"},
     ("GET", "/_matrix/vendor/v1/keys/rotation/check"): {"query_params": "key_id"},
     ("POST", "/_matrix/vendor/v1/keys/rotation/check"): {"query_params": "key_id"},
     # P2: the same treatment for the remaining handlers that used to accept a

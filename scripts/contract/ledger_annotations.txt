@@ -444,3 +444,6 @@ PUT /_matrix/vendor/v1/rooms/{room_id}/report/{event_id}/score	unsupported=true
 # Currently empty: `GET /` (the last entry) is an inline closure and is now
 # pinned in `EXPLICIT_ROUTE_HANDLERS` (gen_route_handlers.py) with evidence,
 # instead of being excused here. An empty list is the intended steady state.
+
+# Key Transparency proof lookup accepts an optional `key_id` filter.
+GET /_matrix/vendor/v1/key_transparency/entry/{user_id}/{device_id}	query_params=key_id

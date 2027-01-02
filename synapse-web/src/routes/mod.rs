@@ -52,6 +52,8 @@ pub mod invite_blocklist;
 pub mod key_backup;
 /// The `key_rotation` module.
 pub mod key_rotation;
+/// Key Transparency HTTP endpoints (Top 10 #5).
+pub mod key_transparency;
 /// The `ledger_export` module.
 pub mod ledger_export;
 /// The `media` module.

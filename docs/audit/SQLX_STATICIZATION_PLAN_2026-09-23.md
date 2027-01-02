@@ -2197,7 +2197,9 @@ BASELINE_DYNAMIC_PRODUCTION=36
 BASELINE_DYNAMIC_TEST_INFRA=941
 BASELINE_STATIC=1480
 BASELINE_QUERY_BUILDER=17
-SQLX_CACHE_ENTRIES=1449
+SQLX_CACHE_ENTRIES=1463
+<!-- 2027-01-02（下一代 E2EE #5 Key Transparency）:
+     SQLX_CACHE_ENTRIES 1449 → 1463（净 +14）：Key Transparency 存储层/Gossip 观测静态 SQL 查询。 -->
 <!-- 2027-01-01（安全漏洞清单收口）:
      SQLX_CACHE_ENTRIES 1448 → 1449（净 +1）：`registration_token/repository.rs`
      新增原子占用/释放注册令牌的静态 SQL；同时更新媒体归属反查（覆盖加密附件与缩略图）。 -->

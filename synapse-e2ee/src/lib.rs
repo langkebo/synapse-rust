@@ -33,18 +33,30 @@ pub mod cross_signing;
 pub mod crypto;
 /// The `device_keys` module.
 pub mod device_keys;
+/// The `end_side_assistant` module (Top 10 #10 end-side assistant runtime).
+pub mod end_side_assistant;
 /// The `key_request` module.
 pub mod key_request;
 /// The `key_rotation` module.
 pub mod key_rotation;
 /// The `key_transparency` module.
 pub mod key_transparency;
+/// The `key_transparency_device_store` module.
+pub mod key_transparency_device_store;
 /// The `key_transparency_monitor` module.
 pub mod key_transparency_monitor;
+/// The `key_transparency_service` module.
+pub mod key_transparency_service;
 /// The `megolm` module.
 pub mod megolm;
+/// The `mls_over_matrix` module (Top 10 #7 MLS-over-Matrix interop PoC).
+pub mod mls_over_matrix;
 /// The `olm` module.
 pub mod olm;
+/// The `pq_hybrid` module (Top 10 #6 post-quantum hybrid PoC).
+pub mod pq_hybrid;
+/// The `sealed_sender` module (Top 10 #8 sealed sender / relay token PoC).
+pub mod sealed_sender;
 /// The `signature` module.
 /// The `signed_json` module.
 pub mod signed_json;

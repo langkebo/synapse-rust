@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT source, tree_size, root_hash, signed_ts, signature, observed_ts\n            FROM key_transparency_gossip_observations\n            WHERE log_id = $1 AND tree_size = $2 AND root_hash <> $3\n            ORDER BY observation_id ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tree_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "tree_size"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "root_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "root_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "signed_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "signed_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "signature",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "signature"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "observed_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "key_transparency_gossip_observations",
+            "name": "observed_ts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "be1a1f5e25ff1327aa3e695f6ddf3a822010d1bc1b5a33945f4f6d6c44f31cc5"
+}

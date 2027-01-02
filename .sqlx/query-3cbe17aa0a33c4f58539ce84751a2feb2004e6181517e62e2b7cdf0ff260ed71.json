@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COALESCE(MAX(leaf_index) + 1, 0) AS \"next_index!\"\n            FROM key_transparency_entries\n            WHERE log_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "next_index!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3cbe17aa0a33c4f58539ce84751a2feb2004e6181517e62e2b7cdf0ff260ed71"
+}

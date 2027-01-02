@@ -10,7 +10,8 @@
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine as _;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, Verifier};
+pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -232,6 +233,21 @@ impl KeyTransparencyLog {
             second_root: HASH_BASE64.encode(self.root_hash()),
             proof: proof.iter().map(|hash| HASH_BASE64.encode(hash)).collect(),
         })
+    }
+
+    /// Rebuild a log from immutable leaf hashes loaded out of persisted storage.
+    ///
+    /// This is the bridge between the in-memory proof prototype and the
+    /// database-backed service: the caller passes the stored leaf hashes in
+    /// `leaf_index` order so proofs stay byte-for-byte compatible with the
+    /// append path.
+    pub fn from_leaf_hashes(log_id: impl Into<String>, signing_key: SigningKey, leaves: Vec<[u8; 32]>) -> Self {
+        Self { log_id: log_id.into(), signing_key, leaves }
+    }
+
+    /// Borrow the leaf hashes in append order.
+    pub fn leaf_hashes(&self) -> &[[u8; 32]] {
+        &self.leaves
     }
 }
 

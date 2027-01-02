@@ -173,6 +173,7 @@ fn create_test_config() -> Config {
         redaction_allowed_period: None,
         third_party_rules: synapse_rust::common::config::ThirdPartyRulesConfig::default(),
         self_destruct: synapse_rust::common::config::SelfDestructConfig::default(),
+        key_transparency: Default::default(),
     }
 }
 

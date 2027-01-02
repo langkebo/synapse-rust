@@ -342,12 +342,12 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 | 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 仓库实现与演练脚本完成：`9e497db1d` 加密备份信封 + `kms:`/`hsm:` 引用解析，`scripts/ci/backup_restore_drill.sh`、`docs/runbook/DB_RESTORE_DRILL.md`；生产 KMS/HSM 联调与异地演练待做 |
 | 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 | 已完成：`05d40e1cf`，[`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) |
 | 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE | 已完成：[`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) 与 `tests/integration/api_e2ee_compliance_tests.rs` |
-| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 原型/设计已落：[`key_transparency.rs`](../synapse-e2ee/src/key_transparency.rs)、[`key_transparency_monitor.rs`](../synapse-e2ee/src/key_transparency_monitor.rs) 与 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；HTTP/存储/gossip 待接 |
-| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 设计草案已落（[`design drafts`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md) §1）；PoC 与依赖门控待实现 |
-| 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | 设计草案已落（同上 §2）；互通测试与形式化评审待执行 |
-| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 设计草案已落（同上 §3）；PoC 待实现 |
-| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | 设计草案已落（同上 §4）；staging 演练待执行 |
-| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 原型/设计已落：`synapse-e2ee/src/agent_capability.rs`（能力令牌/次数追踪/来源签名）与 design drafts §5；端侧模型与审批 UI 待实现 |
+| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 仓库实现完成：存储三表 + 设备上传 fail-closed append + 5 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点 + witness STH gossip（split-view 证据落库/error 日志）+ 集成与 gossip 单测；文档见 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；客户端告警 UI 与 witness quorum 仲裁待做 |
+| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 仓库实现完成：`synapse-e2ee/src/pq_hybrid.rs` 实现 X25519+ML-KEM-768 混合 KEM 与 Ed25519+ML-DSA-65 双签双验、HKDF transcript 绑定、缺失 PQ 半段/全零 DH/经典-only 签名一律拒绝（`DowngradeNotPermitted`），9 个单测通过；仍为库 PoC，未接入上传/HTTP 路径，依赖审计与许可证门控待复核 |
+| 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | Matrix 层实现完成：`synapse-e2ee/src/mls_over_matrix.rs` 落地信封/能力门控、Megolm→MLS 迁移状态机（阻断/回滚保护/重新公告）、epoch 乱序与重放拒绝、离线 Welcome/GroupInfo 投递、旧客户端 fail-closed 拒绝，6 个单测通过；RFC 9420 密码学互通（OpenMLS 接入）依赖阻塞待做 |
+| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 仓库实现完成：`synapse-e2ee/src/sealed_sender.rs` 落地哈希存储的短期/单次/作用域绑定 relay token（撤销/过期/限流）、X25519+ChaCha20Poly1305 密封信封、256 字节桶对齐填充、最小化投递日志（不含发送者/token 明文），5 个单测通过（重放/跨房/错误收件人/篡改全拒）；未接入投递路由 |
+| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | staging 演练交付物已落：`docker/docker-compose.staging.yml`（第二 sync 实例 + nginx ingress + 8 进程连接池覆写）、`docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与 [`STAGING_MULTI_INSTANCE_DRILL.md`](./runbook/STAGING_MULTI_INSTANCE_DRILL.md)；compose 与脚本语法校验通过，实机演练待 staging 环境执行；Cell 路由/双写迁移仍为设计评审项 |
+| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 仓库实现完成：`agent_capability.rs`（能力令牌/次数追踪/来源签名）+ `end_side_assistant.rs`（本地模型 trait/离线模板模型、能力令牌授权、provenance 验证、secret/URL 出口拦截、工具白名单、最小化审计、审批中心 approve/reject/revoke），5 个单测通过；审批 UI 原型见 [`agent-approval-ui-prototype.html`](./synapse-rust/agent-approval-ui-prototype.html)（内联 CSS/JS/SVG，未在浏览器实测）；服务端存储/传输与真实端侧模型待接 |
 
 ### 6.1 本轮执行记录（2027-01-02）
 
@@ -360,6 +360,41 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 - **#6–#10 设计草案**：汇总于
   [`next-gen-e2ee-design-drafts-2027-01-02.md`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md)，
   每项含决策、兼容边界、验收与回滚门禁，未引入未审计密码学实现。
+- **#5 Key Transparency 接线**：新增 `synapse-common/src/config/key_transparency.rs` 配置段（默认
+  `enabled=false`，开启时 32 字节 Ed25519 seed 缺失/非法即启动失败）、迁移末尾三张表
+  `key_transparency_entries/heads/gossip_observations`、`synapse-storage/src/key_transparency.rs`
+  （新增 13 个 `.sqlx` 离线查询）、`synapse-e2ee/src/key_transparency_service.rs` 与
+  `key_transparency_device_store.rs`（装饰器在 `create_device_key` 成功后 append，失败
+  fail-closed）、`synapse-services/src/key_transparency_gossip.rs`（周期拉取 witness STH，
+  split-view 证据落库 + error 日志，4 单测）、`synapse-web/src/routes/key_transparency.rs`
+  （5 个公开只读 GET 端点，登记于 `scripts/contract/route_auth_public.txt`）及
+  `tests/integration/api_key_transparency_tests.rs`（2 用例通过）；`key_transparency_gossip`
+  4 用例通过。清理 gossip 测试的未使用赋值告警。
+- **#6 PQ 混合 PoC**：新增 `synapse-e2ee/src/pq_hybrid.rs`（+`pq_hybrid/tests.rs`），
+  `synapse-e2ee/Cargo.toml` 新增 `ml-kem 0.3`、`ml-dsa 0.1`、`x25519-dalek 3.0`
+  （随机数复用工作区 `rand` 的 `OsRng`，未引入 rand_core 0.6 新旧代分裂；依赖分裂门禁保持 10 组）；
+  9 个单元测试通过。设计说明已写明 ML-DSA-65 选型，且 `ml-dsa` 0.1.3
+  自述尚未独立审计——生产默认关闭、仅作为 PoC，不进入任何上传/HTTP 路径。
+- **#7 MLS-over-Matrix Matrix 层互通**：新增 `synapse-e2ee/src/mls_over_matrix.rs`
+  （+`mls_over_matrix/tests.rs`），6 个单测通过：信封与算法钉死、迁移状态机阻断/回滚安全
+  边界/重新公告、epoch 乱序与重放拒绝、离线 to-device Welcome/GroupInfo 投递、旧客户端
+  遇 `m.mls.v1` fail-closed。**未完成**：RFC 9420 协议级密码学互通（OpenMLS 接入、真实
+  两成员建组/加入/更新密钥/移除、commit 冲突、跨 homeserver）因依赖门控阻塞，未做完成宣称。
+- **#8 sealed sender PoC**：新增 `synapse-e2ee/src/sealed_sender.rs`（+`sealed_sender/tests.rs`），
+  5 个单测通过：token 哈希存储/作用域/单次/过期/撤销/限流、密封信封往返与发送者隐藏、
+  256 字节桶填充、最小化投递日志（不含 sender/明文 token/正文）、篡改与跨房/错误收件人拒绝。
+- **#9 staging 多实例演练**：新增 `docker/docker-compose.staging.yml`、
+  `docker/nginx/staging-multi-instance.conf`、`scripts/test/staging_multi_instance_drill.sh` 与
+  `docs/runbook/STAGING_MULTI_INSTANCE_DRILL.md`；覆盖跨实例同步唤醒（双向）、连接池容量
+  （8 进程 × 20 + 20 保留 = 180 ≤ max_connections 250）、单实例故障不静默丢事件、回滚路径。
+  `docker compose ... config -q` exit 0、`bash -n` 通过；**实机演练未在本轮执行**（需构建镜像并
+  占用宿主端口，按 runbook 在 staging 环境运行并回填实测延迟/连接数）；Cell 路由/双写迁移仍
+  属设计评审项。
+- **#10 端侧助手与审批 UI**：新增 `synapse-e2ee/src/end_side_assistant.rs`
+  （+`end_side_assistant_tests.rs`），5 个单测通过：审批→生成→provenance 验证/篡改与错 key
+  拒绝/审计仅摘要、拒绝/重复/非法声明/撤销后 `TokenRevoked`、跨房/过期/次数/缺动作/身份
+  不匹配拒绝、secret 与 URL 出口拦截、工具白名单与 `network.*` 拒绝；审批 UI 原型
+  `docs/synapse-rust/agent-approval-ui-prototype.html` 使用内联 CSS/JS 与 SVG 图标、无外部资源。
 - **本地开发/测试库清理**：清理开发库历史测试数据（约 1 GB 量级），保留约定基础账号
   `@admin:matrix.test`、`@testuser1:matrix.test`、`@testuser2:matrix.test`；应用 `/health`
   与 `/_matrix/client/versions` 返回 200。同步清理测试集群 24 个孤儿 schema 与 1118 个

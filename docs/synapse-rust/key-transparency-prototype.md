@@ -9,13 +9,32 @@
 - 本仓库已落地**纯 Rust 的 Key Transparency 验证原型**：RFC 6962 域分离 Merkle 树、Ed25519
   签名树头（STH）、inclusion/consistency proof 校验与 split-view（equivocation）检测，
   配套 7 个单元测试。该模块不涉及自研密码学原语（SHA-256 与 Ed25519 均复用既有 RustCrypto
-  依赖），并配套客户端侧 STH 监控器（首次接触固定、回滚/分裂视图/不一致告警），
-  但尚未接入 HTTP 路由或数据库存储。
+  依赖），并配套客户端侧 STH 监控器（首次接触固定、回滚/分裂视图/不一致告警）。
+- **存储、HTTP 端点与 gossip 已接线**（2027-01-02）：
+  - 存储：[`synapse-storage/src/key_transparency.rs`](../../synapse-storage/src/key_transparency.rs)
+    落三张表 `key_transparency_entries` / `key_transparency_heads` /
+    `key_transparency_gossip_observations`（DDL 见 `migrations/00000000_unified_schema_v12.sql` 末尾）；
+  - 业务与写入：[`synapse-e2ee/src/key_transparency_service.rs`](../../synapse-e2ee/src/key_transparency_service.rs)
+    提供 head / key / entry / inclusion / consistency 查询；`key_transparency_device_store.rs`
+    以装饰器方式包裹 `DeviceKeyStoreApi`，设备密钥上传成功后追加绑定，追加失败 **fail-closed**
+    返回错误（不会静默吞掉日志写入失败）；
+  - HTTP：[`synapse-web/src/routes/key_transparency.rs`](../../synapse-web/src/routes/key_transparency.rs)
+    提供 5 个公开只读 GET 端点（见 §2.1），禁用时统一 404 `M_NOT_FOUND`；公开白名单登记于
+    `scripts/contract/route_auth_public.txt`；
+  - gossip：[`synapse-services/src/key_transparency_gossip.rs`](../../synapse-services/src/key_transparency_gossip.rs)
+    按 `key_transparency.gossip_interval_secs` 周期拉取 `witness_urls` 的 STH，校验签名与
+    `log_id`，同尺寸异根判定 split-view 并写入 `key_transparency_gossip_observations`
+    留存证据、同时以 `error` 级日志（target `key_transparency.gossip`）输出供告警接入；
+    由 `synapse-services/src/container/assembly.rs` 在
+    `witness_urls` 非空时 spawn；
+  - 配置：`key_transparency.{enabled, log_id, signing_key_base64, gossip_interval_secs,
+    witness_urls, gossip_timeout_secs}`，默认 `enabled=false`；开启时缺少/非法 32 字节
+    Ed25519 seed 直接启动失败（fail-closed，不退回临时密钥）。
 - **notary 查询并非“未实现”**：现有 `/_matrix/key/v2/query`（单服务器、全量查询与批量
   notary 查询）已经支持本地/远端服务器密钥抓取、响应校验、按 IP 限流与批量并发上限，见
   [`synapse-web/src/routes/federation/keys.rs`](../../synapse-web/src/routes/federation/keys.rs)
   与 [`synapse-web/src/routes/federation/keys/notary.rs`](../../synapse-web/src/routes/federation/keys/notary.rs)。
-  当前缺口是**透明日志、STH gossip、仲裁与客户端告警**，而不是查询入口本身。
+  当前缺口是**服务器密钥轮换的日志锚点、外部仲裁 quorum 与客户端告警 UI**，而不是查询入口本身。
 
 ## 2. 原型 API 与线格式
 
@@ -40,17 +59,31 @@
   u64_be(tree_size) || root_hash(32B) || i64_be(timestamp_ms)`；
 - 哈希与签名使用标准 base64，解码兼容带/不带填充。
 
+### 2.1 已接线的 HTTP 端点（公开只读，无 bearer token）
+
+| 方法与路径 | 返回 |
+|---|---|
+| `GET /_matrix/vendor/v1/key_transparency/head` | 当前签名树头 `SignedTreeHead` |
+| `GET /_matrix/vendor/v1/key_transparency/key` | STH 验签公钥 `KeyTransparencyVerificationKey` |
+| `GET /_matrix/vendor/v1/key_transparency/entry/{user_id}/{device_id}` | 最新设备密钥绑定及 inclusion proof（可选 `?key_id=` 精确过滤） |
+| `GET /_matrix/vendor/v1/key_transparency/proof/inclusion/{leaf_index}` | 指定叶子的 inclusion proof 与对应 STH |
+| `GET /_matrix/vendor/v1/key_transparency/proof/consistency/{first_size}` | 从 `first_size` 到当前树头的 consistency proof |
+
+所有端点受全局 IP 限流保护；`key_transparency.enabled = false` 时统一返回 404 `M_NOT_FOUND`
+（不暴露“功能存在但未授权”的差异）。
+
 ## 3. 威胁模型与边界
 
-| 威胁 | 原型能力 | 仍需后续实现 |
+| 威胁 | 已有能力 | 仍需后续实现 |
 |---|---|---|
-| 恶意服务器隐藏/替换设备密钥 | 客户端可用 inclusion proof + STH 验证绑定确在日志内 | 日志写入与查询 HTTP 端点、客户端缓存与首次接触校验 |
-| 分裂视图（对不同用户给不同根） | `detect_split_view` 输出可公开举证证据 | STH gossip / 多见证人（witness）协议与告警 UI |
+| 恶意服务器隐藏/替换设备密钥 | 设备上传后 append 到持久化日志（失败 fail-closed）；客户端可用 inclusion proof + STH 验证绑定确在日志内 | 客户端缓存与首次接触校验 UI、外部审计/第三方 witness 运营 |
+| 分裂视图（对不同用户给不同根） | `detect_split_view` + 周期 witness gossip：同尺寸异根写入 observation 表并 error 日志告警 | 多见证人 quorum 仲裁接口、告警 UI |
 | 历史重写 | consistency proof 拒绝回滚或分叉 | 客户端持久化上次 STH、后台一致性抽查 |
-| 日志服务宕机或拒绝服务 | 验证逻辑离线可运行 | 多日志/仲裁 quorum、缓存与退避策略 |
+| 日志服务宕机或拒绝服务 | 查询端点受全局限流；gossip 对单个 witness 不可达容错并继续 | 多日志/仲裁 quorum、缓存与退避策略 |
 
 本原型**不**提供：密钥历史隐私（日志内容对运维可见时需要加密或哈希承诺策略，需单独评审）、
-匿名读取、防拒绝服务、持久化存储，以及删除/撤销语义（需在协议层定义 tombstone 与保留策略）。
+匿名读取、防拒绝服务，以及删除/撤销语义（需在协议层定义 tombstone 与保留策略）。
+当前日志仅覆盖**设备密钥上传**的 append 路径；跨签名密钥与服务器密钥轮换尚未写入同一日志。
 
 ## 4. 验证与复现
 
@@ -62,13 +95,38 @@ cargo test -p synapse-e2ee key_transparency
 audit path/根哈希/树大小/签名密钥的拒绝、split-view 正反例、越界与非法区间错误，以及
 monitor 的首次接触/无变化/推进/分裂视图/回滚/不一致/坏签名与 log_id 错配（共 14 个用例）。
 
-## 5. 后续接线顺序
+接线后的回归入口：
 
-1. **存储与写入**：新增日志表（append-only，按 `tree_size` 递增）与签名密钥轮换；写入路径
-   挂接设备密钥上传/变更。
-2. **查询 HTTP 面**：新增 `/_matrix/key/v2/query` 之外的独立命名空间（或 vendor 扩展）返回
-   STH、inclusion proof 与 consistency proof，并在路由契约中登记 manifest。
-3. **STH gossip 与仲裁**：客户端/见证人定期拉取 STH，比较同尺寸根；冲突时上报 notary 仲裁
-   并触发高优先级安全告警指标。
-4. **客户端告警路径**：本地缓存上次 STH；首次接触提示；一致性校验失败或 split-view 时阻断
-   发送并展示可验证证据。
+```bash
+# 存储 + 业务服务 + 装饰器用例（synapse-storage / synapse-e2ee）
+cargo test -p synapse-e2ee --lib key_transparency
+cargo test -p synapse-storage --lib key_transparency
+# gossip 周期任务与判定单测
+cargo test -p synapse-services --lib --features "test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications" key_transparency_gossip
+# 真实 HTTP 端到端 + 设备密钥上传触发 append 的集成测试
+cargo test --features "test-utils,privacy-ext,voice-extended,voip-tracking,beacons,server-notifications" --test integration key_transparency
+```
+
+集成测试 `tests/integration/api_key_transparency_tests.rs` 覆盖：设备密钥上传后条目可查、
+head/key/inclusion/consistency 端点返回可本地验签/验根、禁用时 404、以及去掉装饰器 append
+后条目缺失（变异验证靶点）。
+
+## 5. 接线现状与后续
+
+已完成（2027-01-02）：
+
+1. **存储与写入**：`key_transparency_entries`（`(log_id, leaf_index)` 主键、绑定唯一约束、
+   32 字节叶子哈希检查）/ `key_transparency_heads` / `key_transparency_gossip_observations`
+   三张表；`KeyTransparencyDeviceStore` 以装饰器包住设备密钥上传，append 失败即让上传失败；
+2. **查询 HTTP 面**：5 个 `/_matrix/vendor/v1/key_transparency/*` 只读端点，已登记 manifest、
+   `ROUTE_HANDLERS.json` 与公开鉴权白名单；
+3. **STH gossip**：`key_transparency.gossip_interval_secs` 周期拉取 `witness_urls` 的
+   `/_matrix/vendor/v1/key_transparency/head`，同尺寸异根判定 split-view 并持久化证据 +
+   error 日志。
+
+后续（未纳入本轮）：
+
+1. 客户端持久化上次 STH、首次接触提示、一致性校验失败/split-view 时阻断发送并展示证据 UI；
+2. 见证人 quorum 仲裁接口与外部 notary 上报，告警接入 Prometheus 指标；
+3. 将服务器密钥轮换、cross-signing key 变更纳入同一日志，并定义撤销/墓碑与保留策略；
+4. 评估日志条目的隐私增强（哈希承诺/加密分片）与日志扩容性能。

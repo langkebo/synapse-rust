@@ -1,0 +1,241 @@
+//! STH gossip worker for the Key Transparency log (Top 10 #5).
+//!
+//! Each tick pulls the signed tree head from every configured witness
+//! (`/<witness>/_matrix/vendor/v1/key_transparency/head`), verifies it against
+//! the local log key, persists the observation and compares it with the local
+//! log. A same-size/different-root conflict is logged at `error` level with the
+//! `key_transparency.gossip` target so alerting can hook into it; the conflict
+//! is also persisted in `key_transparency_gossip_observations` for evidence.
+
+use std::time::Duration;
+
+use synapse_common::config::KeyTransparencyConfig;
+use synapse_e2ee::key_transparency::{detect_split_view, verify_signed_tree_head, SignedTreeHead, VerifyingKey};
+use synapse_e2ee::key_transparency_service::{GossipVerdict, KeyTransparencyService, KeyTransparencyServiceError};
+use tokio_util::sync::CancellationToken;
+
+/// Path appended to a witness origin to fetch its current signed tree head.
+pub const WITNESS_HEAD_PATH: &str = "/_matrix/vendor/v1/key_transparency/head";
+
+/// Result of validating a witness head before any database write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GossipAssessment {
+    /// Same tree size and identical root.
+    Matches,
+    /// Witness tree is smaller than the local tree.
+    RemoteBehind,
+    /// Witness tree is larger than the local tree.
+    RemoteAhead,
+    /// Same tree size but a different root: equivocation evidence.
+    SplitView {
+        /// Tree size where the two views diverge.
+        tree_size: u64,
+        /// Root reported by the local log.
+        first_root: String,
+        /// Root reported by the witness.
+        second_root: String,
+    },
+    /// The witness head failed shape, log id or signature validation.
+    Invalid(String),
+}
+
+/// Return the head URL for a configured witness origin.
+pub fn witness_head_url(witness: &str) -> String {
+    format!("{}{}", witness.trim_end_matches('/'), WITNESS_HEAD_PATH)
+}
+
+/// Stateless validation of a witness head against the local head and key.
+///
+/// Kept free of I/O so the split-view and forgery rules can be unit tested
+/// without a database or HTTP server.
+pub fn assess_remote_head(
+    local: &SignedTreeHead,
+    remote: &SignedTreeHead,
+    verifying_key: &VerifyingKey,
+) -> GossipAssessment {
+    if remote.log_id != local.log_id {
+        return GossipAssessment::Invalid(format!(
+            "log_id mismatch: witness {} vs local {}",
+            remote.log_id, local.log_id
+        ));
+    }
+    if let Err(err) = verify_signed_tree_head(remote, verifying_key) {
+        return GossipAssessment::Invalid(err.to_string());
+    }
+    if let Some(evidence) = detect_split_view(local, remote) {
+        return match evidence {
+            synapse_e2ee::key_transparency::EquivocationEvidence::SplitView {
+                tree_size,
+                first_root,
+                second_root,
+                ..
+            } => GossipAssessment::SplitView { tree_size, first_root, second_root },
+        };
+    }
+    if remote.tree_size < local.tree_size {
+        GossipAssessment::RemoteBehind
+    } else if remote.tree_size > local.tree_size {
+        GossipAssessment::RemoteAhead
+    } else {
+        GossipAssessment::Matches
+    }
+}
+
+/// Spawn the periodic gossip worker. The task exits when `shutdown` is cancelled.
+pub fn spawn(
+    service: KeyTransparencyService,
+    config: KeyTransparencyConfig,
+    shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let timeout = Duration::from_secs(config.gossip_timeout_secs.max(1));
+        let client = match reqwest::Client::builder().timeout(timeout).build() {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::error!(target: "key_transparency.gossip", error = %err, "failed to build gossip HTTP client");
+                return;
+            }
+        };
+        let interval = Duration::from_secs(config.gossip_interval_secs.max(1));
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await; // first tick fires immediately; skip it on startup
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => {
+                    tracing::info!(target: "key_transparency.gossip", "key transparency gossip worker stopped");
+                    break;
+                }
+                _ = ticker.tick() => {
+                    for witness in &config.witness_urls {
+                        poll_witness(&service, &client, witness).await;
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Poll one witness once, record the observation and report the verdict.
+///
+/// Transport errors, non-success statuses and malformed heads are logged and
+/// skipped: a single unreachable witness must not stop gossip with the others.
+pub async fn poll_witness(
+    service: &KeyTransparencyService,
+    client: &reqwest::Client,
+    witness: &str,
+) -> Option<GossipVerdict> {
+    let url = witness_head_url(witness);
+    let remote = match client.get(&url).send().await {
+        Ok(response) if response.status().is_success() => match response.json::<SignedTreeHead>().await {
+            Ok(head) => head,
+            Err(err) => {
+                tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness returned malformed STH");
+                return None;
+            }
+        },
+        Ok(response) => {
+            tracing::warn!(target: "key_transparency.gossip", witness, status = %response.status(), "witness STH request failed");
+            return None;
+        }
+        Err(err) => {
+            tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness STH request errored");
+            return None;
+        }
+    };
+    match service.observe_remote_head(&remote, witness).await {
+        Ok(verdict) => {
+            tracing::debug!(target: "key_transparency.gossip", witness, ?verdict, "witness STH observed");
+            Some(verdict)
+        }
+        Err(KeyTransparencyServiceError::SplitView { tree_size, first_root, second_root }) => {
+            tracing::error!(
+                target: "key_transparency.gossip",
+                witness,
+                tree_size,
+                first_root,
+                second_root,
+                "KEY TRANSPARENCY SPLIT VIEW: witness presented a conflicting root"
+            );
+            None
+        }
+        Err(err) => {
+            tracing::warn!(target: "key_transparency.gossip", witness, error = %err, "witness STH rejected");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+    use synapse_e2ee::key_transparency::{KeyBinding, KeyTransparencyLog, SigningKey};
+
+    fn signed_head(seed: [u8; 32], leaves: usize, timestamp_ms: i64) -> SignedTreeHead {
+        let mut log = KeyTransparencyLog::new("kt.test", SigningKey::from_bytes(&seed));
+        for i in 0..leaves {
+            log.append(&KeyBinding {
+                user_id: format!("@u{i}:test"),
+                device_id: "DEV".to_string(),
+                key_id: "ed25519:DEV".to_string(),
+                public_key: format!("pk{i}"),
+            })
+            .expect("binding hashes");
+        }
+        log.signed_tree_head(timestamp_ms)
+    }
+
+    #[test]
+    fn matching_head_is_accepted() {
+        let seed = [7u8; 32];
+        let key = SigningKey::from_bytes(&seed).verifying_key();
+        let local = signed_head(seed, 2, 100);
+        let remote = local.clone();
+        assert_eq!(assess_remote_head(&local, &remote, &key), GossipAssessment::Matches);
+    }
+
+    #[test]
+    fn same_size_different_root_is_split_view() {
+        let seed = [7u8; 32];
+        let key = SigningKey::from_bytes(&seed).verifying_key();
+        let local = signed_head(seed, 2, 100);
+        // Re-sign a conflicting head with different leaves so the split view cannot be
+        // dismissed as a bad signature.
+        let mut log = KeyTransparencyLog::new("kt.test", SigningKey::from_bytes(&seed));
+        for i in 0..2 {
+            log.append(&KeyBinding {
+                user_id: format!("@evil{i}:test"),
+                device_id: "DEV".to_string(),
+                key_id: "ed25519:DEV".to_string(),
+                public_key: format!("pk{i}"),
+            })
+            .unwrap();
+        }
+        let remote = log.signed_tree_head(100);
+        assert_eq!(
+            assess_remote_head(&local, &remote, &key),
+            GossipAssessment::SplitView { tree_size: 2, first_root: local.root_hash, second_root: remote.root_hash }
+        );
+    }
+
+    #[test]
+    fn tampered_signature_is_rejected() {
+        let seed = [7u8; 32];
+        let key = SigningKey::from_bytes(&seed).verifying_key();
+        let local = signed_head(seed, 1, 100);
+        let mut remote = local.clone();
+        remote.signature = base64::engine::general_purpose::STANDARD.encode([0u8; 64]);
+        assert!(matches!(assess_remote_head(&local, &remote, &key), GossipAssessment::Invalid(_)));
+    }
+
+    #[test]
+    fn size_comparison_reports_ahead_and_behind() {
+        let seed = [7u8; 32];
+        let key = SigningKey::from_bytes(&seed).verifying_key();
+        let local = signed_head(seed, 2, 100);
+        let ahead = signed_head(seed, 3, 200);
+        let behind = signed_head(seed, 1, 50);
+        assert_eq!(assess_remote_head(&local, &ahead, &key), GossipAssessment::RemoteAhead);
+        assert_eq!(assess_remote_head(&local, &behind, &key), GossipAssessment::RemoteBehind);
+    }
+}

@@ -118,6 +118,8 @@ pub mod identity;
 pub mod infra;
 /// The `invite_blocklist_service` module.
 pub mod invite_blocklist_service;
+/// Key Transparency STH gossip worker (Top 10 #5).
+pub mod key_transparency_gossip;
 /// The `login_token_service` module.
 pub mod login_token_service;
 /// The `media` module.
