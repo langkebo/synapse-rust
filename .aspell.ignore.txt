@@ -316,6 +316,7 @@ domainless
 dos
 dpapi
 dpop
+dsa
 dsig
 dsl
 dsn
@@ -558,6 +559,7 @@ kb
 kdf
 kegsay
 kek
+kem
 keyatrest
 keychain
 keygen

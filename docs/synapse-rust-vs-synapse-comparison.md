@@ -95,7 +95,7 @@ IMP-03（MSC4536）、IMP-04（MSC4388 限流/可配 TTL）均已实现并完成
 | --- | --- | --- |
 | 主要语言 | Python 3.11+（v1.165.0 起不再支持 3.10） | Rust 2021，MSRV **1.93.0**（`Cargo.toml:8`） |
 | 当前版本 | v1.165.0 | **6.3.0** |
-| 代码规模 | 未在本轮测量 | **1,787 个 `.rs` / 579,110 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
+| 代码规模 | 未在本轮测量 | **1,788 个 `.rs` / 579,673 行**（暂存区快照：`python3 scripts/ci/check_doc_metrics.py --print` 的 `RS_FILES` / `RS_LINES`） |
 | 数据库 | PostgreSQL / SQLite | PostgreSQL 单栈（sqlx） |
 | 缓存 / 队列 | Redis（tx-redis） | Redis（deadpool-redis） |
 | 运行时 | Twisted reactor（单线程事件循环） | Tokio（多线程 work-stealing） |
@@ -197,7 +197,7 @@ dynamic=961 static=1375 total=2336 ratio=0.4114 query_builder=17
 | --- | --- |
 | Python/GIL/Twisted/poetry 类内部改动（#20246、#20252、#20267、#20354） | 语言与运行时不同 |
 | TLS 监听只提供 P-256（1.165 #20374） | 本仓不内建 TLS 监听（TLS 由反代终止；见 P2-1 的配置面结论） |
-| notary 密钥过期合并（1.165 #20406） | 未实现 notary 查询（`/_matrix/key/v2/query` 只回本地密钥） |
+| notary 密钥过期合并（1.165 #20406） | notary 单查询/批量远端查询已实现（`/_matrix/key/v2/query`，含校验与限流）；1.165 的过期密钥合并策略仍待对齐 |
 | 3PID 邀请时身份服务器错误变 500（1.165 #20401） | 无身份服务器的 3PID 邀请调用面 |
 | 初始同步并发竞态（1.165 #20433、1.166 #20435） | `SyncService` 无按设备的 in-flight 响应快照，成员每次从存储读（见 §6 V-6） |
 | 超限上传遗留孤儿文件（1.164 #20006） | 请求体边读边计数落盘，超限立即删临时文件（P3-5），不留孤儿 |

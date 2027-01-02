@@ -38,6 +38,8 @@
 | [`MSC_SEMANTICS.md`](./synapse-rust/MSC_SEMANTICS.md) | MSC 实现的语义口径（含"有意不实现"清单） |
 | [`LEDGER_EXPORT_SCHEMA.md`](./synapse-rust/LEDGER_EXPORT_SCHEMA.md) | 账本导出 Schema 契约，`schema_version` 由 `tests/unit/ledger_export_tests.rs` 绑定 |
 | [`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) | E2EE 规范符合性核查（v1.1，基线 v6.3.0；已复核 v6.3.0 变更并补齐可执行回归） |
+| [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md) | Key Transparency 验证原型（Merkle/STH/inclusion/consistency/equivocation）与 notary 查询现状 |
+| [`next-gen-e2ee-design-drafts-2027-01-02.md`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md) | 下一代 E2EE 设计草案汇总（#6 PQ 混合 / #7 MLS-over-Matrix / #8 sealed sender / #9 Cell 化 / #10 AI Agent） |
 | [`CONFIG_MAPPING.md`](./synapse-rust/CONFIG_MAPPING.md) | 上游 Synapse 配置 → synapse-rust 映射（注册/认证/密钥/根级键、bool `${VAR}` 规则与 env 覆盖告警） |
 | [`admin-registration-guide.md`](./synapse-rust/admin-registration-guide.md) | 管理员注册流程 |
 | [`DEPENDENCY_UPGRADE_TRACKER.md`](./synapse-rust/DEPENDENCY_UPGRADE_TRACKER.md) | 依赖重复/升级追踪（唯一权威口径） |

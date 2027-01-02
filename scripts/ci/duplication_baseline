@@ -4,7 +4,5 @@
 #       + --format rust --min-tokens 50 --min-lines 5，
 #       显式 --max-lines 100000 --max-size 10mb（扫描 100% 源码，不跳过大文件），
 #       扫描八个成员 crate + 根 src；值是 statistics.total.percentage。
-RUST_PERCENTAGE=4.92
+RUST_PERCENTAGE=4.91
 # 复核上下文（不参与判据）：clones=2098 duplicated_lines=21270
-# 2027-01-01 归因：删除未使用的 secure_backup/自定义 key backup 端点使扫描总行数下降，clones/duplicated_lines 与 HEAD 相同（2098/21270），4.92→4.93 仅由分母变化引起。
-# 2027-01-01 归因：新增 App Attest 校验模块为非重复实现使扫描总行数回升，clones/duplicated_lines 仍为 2098/21270，4.93→4.92，按棘轮收紧基线。

@@ -1,6 +1,7 @@
 # 下一代端到端加密、去中心化 IM 演进方案（2027-01-01）
 
-> 基线：`main` 截至 `5916020e6`（2027-01-01）。本文是面向下一阶段的战略与技术方案，不替代
+> 基线：`main` 截至 `5916020e6`（2027-01-01）；进度同步：2027-01-02（见 §6 状态列与
+> §6.1 本轮执行记录）。本文是面向下一阶段的战略与技术方案，不替代
 > [综合审计](./audit/COMPREHENSIVE_AUDIT_2026-10-22.md) 与 [后端遗留问题](./audit/BACKEND_REMAINING_ISSUES_2026-12-02.md)
 > 的逐条缺陷追踪；两者分别回答“现在有没有 bug”和“下一代平台怎么建”。
 
@@ -18,7 +19,8 @@ SSSS、key backup、Megolm）已按规范落地，客户端访问面已进入 mT
 1. **隐私边界仍停留在内容层**：E2EE 保护消息正文，但服务器和联邦参与方仍能看到成员关系、
    收发时间、设备、IP、媒体元数据等社交图谱信息。
 2. **密码学代际需要升级**：Megolm/Olm 是成熟的第一代群组与会话方案，但没有 MLS 的树形群组
-   前向/后向安全，也没有抗量子混合密钥交换、可验证密钥透明日志与完整的 notary 查询。
+   前向/后向安全，也没有抗量子混合密钥交换与可验证密钥透明日志；notary 查询入口已实现，
+   但缺少透明日志、STH gossip 与仲裁锚点。
 3. **去中心化深度不足**：当前是“联邦 homeserver”模型，不是“不可信网络上的可验证通信网格”。
    身份、发现、媒体、推送、RTC 与可用性仍高度依赖中心节点。
 4. **AI 时代缺少原生安全协议**：没有面向 AI Agent 的设备身份、能力授权、端到端上下文与
@@ -82,8 +84,9 @@ Communication Mesh）”**。演进必须坚持两条底线：**不破坏现有 
 **现状**：Megolm 提供消息级前向保密，但群组会话的**后妥协安全**依赖定期轮换；加密套件是
 Curve25519/Ed25519 体系，没有 MLS（RFC 9420）的 TreeKEM 群组状态机，也没有混合后量子
 密钥交换与签名。另据 [对照报告](./synapse-rust-vs-synapse-comparison.md) §5，
-`/_matrix/key/v2/query` 目前只回本地密钥，**notary 密钥查询/过期合并未实现**，跨服务器
-密钥轮换与撤销的可验证性不足。
+`/_matrix/key/v2/query` 的本地/远端查询与批量 notary 查询已经实现（含响应校验与限流，见
+`synapse-web/src/routes/federation/keys.rs` 与 `keys/notary.rs`），但上游 1.165 的过期密钥
+合并策略仍待对齐，且跨服务器密钥轮换与撤销仍缺少可验证的透明日志锚点。
 
 **危害**：
 
@@ -109,7 +112,7 @@ Curve25519/Ed25519 体系，没有 MLS（RFC 9420）的 TreeKEM 群组状态机�
 
 - 身份与房间归属绑定 homeserver；用户迁移、导出、恢复依赖服务器配合；
 - 端到端可达依赖对端服务器在线且可被 DNS/443/8448 访问，没有 relay/P2P 兜底；
-- notary 未实现，联邦密钥信任链缺少第三方可验证锚点；
+- notary 查询已具备，但缺少透明日志/仲裁等第三方可验证锚点；
 - 媒体对象存储、推送网关、RTC SFU/TURN 仍是中心化资源；
 - 数据层以单 PostgreSQL 写库为核心，跨单元水平扩展尚未形成参考拓扑。
 
@@ -273,7 +276,7 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 
 - 设计并实现 **PQ 混合密钥交换/双签名**，在设备会话与 key upload 中灰度；禁止降级。
 - 实现 **Key Transparency + notary 查询**：Merkle 日志、STH gossip、notary quorum、
-  客户端告警与冲突检测。
+  客户端告警与冲突检测（验证原型与设计已落，见 §6 #5；HTTP/存储/gossip 接线待续）。
 - 设计并 PoC **MLS-over-Matrix**：新房间双栈协商、群组重密钥、成员变更与旧客户端兼容边界；
   完成形式化分析与第三方密码学评审。
 - 试点 **sealed sender / relay token / 固定填充与批量投递**；建立元数据保留与脱敏策略。
@@ -333,18 +336,31 @@ AI Agent 的一等身份、授权与证明协议。若直接把模型放在服�
 
 ## 6. 立即可执行的 Top 10 动作
 
-| 序号 | 动作 | 交付物 / 验收 | 负责面 |
-|---|---|---|---|
-| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 |
-| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 |
-| 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 |
-| 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE |
-| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 |
-| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 |
-| 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 |
-| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 |
-| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 |
-| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 |
+| 序号 | 动作 | 交付物 / 验收 | 负责面 | 状态（2027-01-02） |
+|---|---|---|---|---|
+| 1 | 生产 attestation 与 App Attest 接入，移除 development stub 依赖 | production 配置 fail-closed；移动端实机验收 | 安全/客户端/运维 | 部分完成：`9e497db1d` 已加 App Attest 验证；生产 rollout/实机验收未完成 |
+| 2 | KMS/HSM 信封加密与异地加密备份恢复演练 | 密钥不落文件/env 明文；演练报告与 RTO/RPO | 平台/运维 | 部分完成：`9e497db1d` 已加加密备份信封；KMS/HSM 与异地恢复演练未完成 |
+| 3 | 建立生产级压测与 chaos 框架并产出第一份 SLO 报告 | 可复现脚本 + 报告：长轮询、大房间、联邦积压、故障注入 | 性能/基础设施 | 已完成：`05d40e1cf`，[`SLO_REPORT_2027-01-02.md`](./SLO_REPORT_2027-01-02.md) |
+| 4 | 复核 E2EE v6.3 并补齐符合性测试 | 更新核查文档与门禁用例 | 安全/E2EE | 已完成：[`E2EE_SPEC_COMPLIANCE.md`](./synapse-rust/E2EE_SPEC_COMPLIANCE.md) 与 `tests/integration/api_e2ee_compliance_tests.rs` |
+| 5 | Key Transparency + notary 查询设计与原型 | Merkle 日志/STH/仲裁 PoC；客户端告警路径 | 密码学/后端 | 原型/设计已落：[`key_transparency.rs`](../synapse-e2ee/src/key_transparency.rs) 与 [`key-transparency-prototype.md`](./synapse-rust/key-transparency-prototype.md)；HTTP/存储/gossip 待接 |
+| 6 | PQ 混合密钥交换与双签名 PoC | 互操作测试向量；无降级协商 | 密码学/客户端 | 设计草案已落（[`design drafts`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md) §1）；PoC 与依赖门控待实现 |
+| 7 | MLS-over-Matrix 设计草案与双栈迁移方案 | ADR + 互通测试计划 + 旧客户端兼容边界 | 协议/后端 | 设计草案已落（同上 §2）；互通测试与形式化评审待执行 |
+| 8 | sealed sender / relay token / 元数据最小化 PoC | 可选隐私档位；滥用治理与审计不退化 | 隐私/后端 | 设计草案已落（同上 §3）；PoC 待实现 |
+| 9 | Worker 多实例参考拓扑与 Cell 化设计 | staging 多实例读写分离演练；Cell 路由与迁移设计 | 架构/运维 | 设计草案已落（同上 §4）；staging 演练待执行 |
+| 10 | AI Agent E2EE 能力模型与端侧助手原型 | 独立 Agent 身份、能力令牌、端侧推理与来源签名 | AI/客户端/安全 | 设计草案已落（同上 §5）；端侧原型待实现 |
+
+### 6.1 本轮执行记录（2027-01-02）
+
+- **#5 验证原型**：新增 `synapse-e2ee/src/key_transparency.rs`，实现 RFC 6962 域分离 Merkle
+  树、Ed25519 STH、inclusion/consistency proof 与 split-view 检测，7 个单元测试通过；
+  notary 查询现状按代码同步为“批量/远端查询已实现，缺透明日志与仲裁”。
+- **#6–#10 设计草案**：汇总于
+  [`next-gen-e2ee-design-drafts-2027-01-02.md`](./synapse-rust/next-gen-e2ee-design-drafts-2027-01-02.md)，
+  每项含决策、兼容边界、验收与回滚门禁，未引入未审计密码学实现。
+- **本地开发/测试库清理**：清理开发库历史测试数据（约 1 GB 量级），保留约定基础账号
+  `@admin:matrix.test`、`@testuser1:matrix.test`、`@testuser2:matrix.test`；应用 `/health`
+  与 `/_matrix/client/versions` 返回 200。同步清理测试集群 24 个孤儿 schema 与 1118 个
+  残留 `test_*` 数据库（合计约 31 GB）；清理前已将开发库备份到本机临时目录。
 
 ---
 

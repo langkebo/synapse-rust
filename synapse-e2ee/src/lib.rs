@@ -35,6 +35,8 @@ pub mod device_keys;
 pub mod key_request;
 /// The `key_rotation` module.
 pub mod key_rotation;
+/// The `key_transparency` module.
+pub mod key_transparency;
 /// The `megolm` module.
 pub mod megolm;
 /// The `olm` module.
